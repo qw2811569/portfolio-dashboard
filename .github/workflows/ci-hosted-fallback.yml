@@ -1,0 +1,40 @@
+name: CI hosted fallback
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+# Event-only controller: idle periods produce no queued self-hosted jobs.
+# Separate source attempts cannot evict each other while waiting for a runner.
+concurrency:
+  group: ci-hosted-fallback-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  # Hosted mode must never dispatch the legacy self-hosted PR replay.
+  recover:
+    if: >-
+      vars.CI_HOSTED_AVAILABLE != 'true' &&
+      (github.event.workflow_run.event == 'pull_request' &&
+      (github.event.workflow_run.conclusion == 'failure' ||
+      github.event.workflow_run.conclusion == 'startup_failure'))
+    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","jcv-dev"]') }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write
+      checks: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Observe platform refusal and dispatch the same PR head
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ci-hosted-fallback.mjs watch

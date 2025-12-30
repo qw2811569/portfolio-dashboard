@@ -1,0 +1,96 @@
+name: main
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: backlog-sentinel-${{ github.sha }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  backlog-tracker:
+    name: backlog-tracker
+    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","jcv-dev"]') }}
+    timeout-minutes: 10
+    env:
+      TZ: Asia/Taipei
+    steps:
+      - name: Checkout merged main SHA
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect backlog-related changes
+        id: detect-backlog
+        shell: bash
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          backlog=true
+          reason='before SHA unavailable; failing open'
+          if git rev-parse --verify "${BEFORE_SHA}^{commit}" >/dev/null 2>&1; then
+            if git diff --quiet "${BEFORE_SHA}^{commit}" "${AFTER_SHA}^{commit}" -- \
+              scripts/backlog-tracker.mjs \
+              tests/scripts/backlog-tracker.test.mjs \
+              docs/audits/2026-07-project-backlog \
+              package.json \
+              package-lock.json \
+              'vitest.config.*' \
+              .github/workflows/backlog-sentinel.yml
+            then
+              backlog=false
+              reason='no backlog-related changes'
+            else
+              backlog=true
+              reason='backlog-related change or diff error; failing open'
+            fi
+          fi
+
+          echo "backlog=${backlog}" >> "$GITHUB_OUTPUT"
+          echo "reason=${reason}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node.js
+        if: steps.detect-backlog.outputs.backlog == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        if: steps.detect-backlog.outputs.backlog == 'true'
+        run: npm ci
+
+      - name: Backlog-tracker sandbox, output, and wiring teeth
+        id: tracker-test
+        if: steps.detect-backlog.outputs.backlog == 'true'
+        run: npx vitest run tests/scripts/backlog-tracker.test.mjs
+
+      - name: Publish sentinel identity and coverage
+        if: always()
+        env:
+          TRIGGERING_SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BACKLOG_RELEVANT: ${{ steps.detect-backlog.outputs.backlog }}
+          DETECTION_REASON: ${{ steps.detect-backlog.outputs.reason }}
+          TRACKER_OUTCOME: ${{ steps.tracker-test.outcome }}
+        run: |
+          tracker_ran=no
+          case "${TRACKER_OUTCOME:-skipped}" in
+            success|failure) tracker_ran=yes ;;
+          esac
+
+          {
+            echo '## Backlog sentinel'
+            echo
+            echo "- Triggering SHA: \`${TRIGGERING_SHA}\`"
+            echo "- Run URL: [${RUN_URL}](${RUN_URL})"
+            echo "- Tracker test ran: ${tracker_ran} (outcome: \`${TRACKER_OUTCOME:-skipped}\`)"
+            echo "- Backlog-related diff: \`${BACKLOG_RELEVANT:-unknown}\` (${DETECTION_REASON:-unavailable})"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,235 @@
+name: Runner cancellation canary
+
+# Every admitted run carries an API-observable correlation key. The external
+# operator rejects zero or multiple exact matches rather than selecting latest.
+run-name: ${{ inputs.role != 'none' && format('runner-cleanup-canary:{0}:{1}:{2}', inputs.role, inputs.campaign_id, inputs.victim_run_id || 'none') || format('runner-cleanup-canary:inert:{0}', github.run_id) }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      role:
+        description: Runner cleanup canary role. Keep none unless an exact live charter authorizes a campaign.
+        required: true
+        default: none
+        type: choice
+        options:
+          - none
+          - victim
+          - successor
+      campaign_kind:
+        description: Positive cleanup witness or the isolated identity-refusal campaign.
+        required: true
+        default: positive
+        type: choice
+        options:
+          - positive
+          - identity-negative
+      campaign_id:
+        description: Authorization-bound 32-hex cleanup canary campaign id.
+        required: false
+        type: string
+      victim_run_id:
+        description: Exact victim run id; required only for successor.
+        required: false
+        type: string
+      expected_head:
+        description: Exact reviewed 40-hex commit for the canary.
+        required: false
+        type: string
+      authorization_id:
+        description: Non-secret live-operation charter identifier.
+        required: false
+        type: string
+      authorization_expires_at:
+        description: RFC3339 charter expiry, at most 30 minutes in the future.
+        required: false
+        type: string
+      charter_sha256:
+        description: SHA-256 of the separately approved live-operation charter.
+        required: false
+        type: string
+      identity_field:
+        description: none for positive; runner_tracking_id for the negative campaign.
+        required: true
+        default: none
+        type: choice
+        options:
+          - none
+          - runner_tracking_id
+      expected_identity_sha256:
+        description: Reserved empty pre-A; root watcher derives the exact expected digest from ACTIVE.
+        required: false
+        type: string
+      observed_identity_sha256:
+        description: Charter-bound mutant identity digest for a negative campaign.
+        required: false
+        type: string
+
+# Malformed or inert dispatches get a run-unique group. Only successful hosted
+# preflight exposes the shared campaign key to victim/successor jobs below.
+concurrency:
+  group: ${{ inputs.role != 'none' && format('runner-cleanup-canary-preflight-{0}', github.run_id) || format('runner-cleanup-canary-inert-{0}', github.run_id) }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Input validation runs outside the self-hosted runner and outside the shared
+  # cancellation key. Invalid input cannot cancel a valid campaign before it
+  # has been validated.
+  runner-canary-preflight:
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.role == 'victim' || inputs.role == 'successor') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    outputs:
+      eligible: ${{ steps.validate.outputs.eligible }}
+      cancellation_group: ${{ steps.validate.outputs.cancellation_group }}
+    steps:
+      - name: Checkout dispatched commit for the pure validator
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          ref: ${{ github.sha }}
+
+      - name: Validate exact canary dispatch identity
+        id: validate
+        env:
+          CANARY_ROLE: ${{ inputs.role }}
+          CANARY_CAMPAIGN_KIND: ${{ inputs.campaign_kind }}
+          CANARY_CAMPAIGN_ID: ${{ inputs.campaign_id }}
+          CANARY_VICTIM_RUN_ID: ${{ inputs.victim_run_id }}
+          CANARY_EXPECTED_HEAD: ${{ inputs.expected_head }}
+          CANARY_AUTHORIZATION_ID: ${{ inputs.authorization_id }}
+          CANARY_AUTHORIZATION_EXPIRES_AT: ${{ inputs.authorization_expires_at }}
+          CANARY_CHARTER_SHA256: ${{ inputs.charter_sha256 }}
+          CANARY_IDENTITY_FIELD: ${{ inputs.identity_field }}
+          CANARY_EXPECTED_IDENTITY_SHA256: ${{ inputs.expected_identity_sha256 }}
+          CANARY_OBSERVED_IDENTITY_SHA256: ${{ inputs.observed_identity_sha256 }}
+        run: |
+          actual_head="$(/usr/bin/git rev-parse HEAD)"
+          /usr/bin/env node scripts/run-runner-cancel-canary.mjs workflow-preflight \
+            --role "${CANARY_ROLE}" \
+            --campaign-kind "${CANARY_CAMPAIGN_KIND}" \
+            --campaign-id "${CANARY_CAMPAIGN_ID}" \
+            --victim-run-id "${CANARY_VICTIM_RUN_ID}" \
+            --expected-head "${CANARY_EXPECTED_HEAD}" \
+            --actual-head "${actual_head}" \
+            --authorization-id "${CANARY_AUTHORIZATION_ID}" \
+            --authorization-expires-at "${CANARY_AUTHORIZATION_EXPIRES_AT}" \
+            --charter-sha256 "${CANARY_CHARTER_SHA256}" \
+            --identity-field "${CANARY_IDENTITY_FIELD}" \
+            --expected-identity-sha256 "${CANARY_EXPECTED_IDENTITY_SHA256}" \
+            --observed-identity-sha256 "${CANARY_OBSERVED_IDENTITY_SHA256}" \
+            --github-output "${GITHUB_OUTPUT}"
+
+  # Destructive live canary. The job-level validated campaign concurrency is
+  # what cancels A after it dispatches B.
+  runner-cancel-victim:
+    needs: runner-canary-preflight
+    if: ${{ needs.runner-canary-preflight.outputs.eligible == 'true' && inputs.role == 'victim' }}
+    runs-on: [self-hosted, jcv-dev]
+    timeout-minutes: 10
+    concurrency:
+      group: ${{ needs.runner-canary-preflight.outputs.cancellation_group }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Checkout exact reviewed head
+        id: checkout
+        uses: actions/checkout@v4
+        with:
+          # 0 不是 1：self-hosted 共用的持久 .git 被 shallow 一次就會在下一支
+          # fetch-depth: 0 的 job 多一個 ~680MB pack（#1137）。exact head 仍由 ref 釘。
+          fetch-depth: 0
+          ref: ${{ inputs.expected_head }}
+
+      - name: Run victim and dispatch exact successor
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CANARY_ROLE: ${{ inputs.role }}
+          CANARY_CAMPAIGN_KIND: ${{ inputs.campaign_kind }}
+          CANARY_CAMPAIGN_ID: ${{ inputs.campaign_id }}
+          CANARY_EXPECTED_HEAD: ${{ inputs.expected_head }}
+          CANARY_AUTHORIZATION_ID: ${{ inputs.authorization_id }}
+          CANARY_AUTHORIZATION_EXPIRES_AT: ${{ inputs.authorization_expires_at }}
+          CANARY_CHARTER_SHA256: ${{ inputs.charter_sha256 }}
+          CANARY_IDENTITY_FIELD: ${{ inputs.identity_field }}
+          CANARY_EXPECTED_IDENTITY_SHA256: ${{ inputs.expected_identity_sha256 }}
+          CANARY_OBSERVED_IDENTITY_SHA256: ${{ inputs.observed_identity_sha256 }}
+          JCV_CANARY_CHARTER_PATH: ${{ vars.JCV_CANARY_CHARTER_PATH }}
+          JCV_CANARY_PROTECTED_PIDS: ${{ vars.JCV_CANARY_PROTECTED_PIDS }}
+        run: |
+          actual_head="$(/usr/bin/git rev-parse HEAD)"
+          "${JCV_RUNNER_HOOK_NODE}" scripts/check-test-output-isolation.mjs -- \
+            "${JCV_RUNNER_HOOK_NODE}" scripts/run-runner-cancel-canary.mjs victim \
+              --role "${CANARY_ROLE}" \
+              --campaign-kind "${CANARY_CAMPAIGN_KIND}" \
+              --campaign-id "${CANARY_CAMPAIGN_ID}" \
+              --expected-head "${CANARY_EXPECTED_HEAD}" \
+              --actual-head "${actual_head}" \
+              --authorization-id "${CANARY_AUTHORIZATION_ID}" \
+              --authorization-expires-at "${CANARY_AUTHORIZATION_EXPIRES_AT}" \
+              --charter-sha256 "${CANARY_CHARTER_SHA256}" \
+              --identity-field "${CANARY_IDENTITY_FIELD}" \
+              --expected-identity-sha256 "${CANARY_EXPECTED_IDENTITY_SHA256}" \
+              --observed-identity-sha256 "${CANARY_OBSERVED_IDENTITY_SHA256}" \
+              --workflow runner-cancel-canary.yml \
+              --ref "${GITHUB_REF}"
+
+  runner-cancel-successor:
+    needs: runner-canary-preflight
+    if: ${{ needs.runner-canary-preflight.outputs.eligible == 'true' && inputs.role == 'successor' }}
+    runs-on: [self-hosted, jcv-dev]
+    timeout-minutes: 10
+    concurrency:
+      group: ${{ needs.runner-canary-preflight.outputs.cancellation_group }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout exact reviewed head
+        id: checkout
+        uses: actions/checkout@v4
+        with:
+          # 0 不是 1：self-hosted 共用的持久 .git 被 shallow 一次就會在下一支
+          # fetch-depth: 0 的 job 多一個 ~680MB pack（#1137）。exact head 仍由 ref 釘。
+          fetch-depth: 0
+          ref: ${{ inputs.expected_head }}
+
+      - name: Verify cancellation and external cleanup evidence
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CANARY_ROLE: ${{ inputs.role }}
+          CANARY_CAMPAIGN_KIND: ${{ inputs.campaign_kind }}
+          CANARY_CAMPAIGN_ID: ${{ inputs.campaign_id }}
+          CANARY_VICTIM_RUN_ID: ${{ inputs.victim_run_id }}
+          CANARY_EXPECTED_HEAD: ${{ inputs.expected_head }}
+          CANARY_AUTHORIZATION_ID: ${{ inputs.authorization_id }}
+          CANARY_AUTHORIZATION_EXPIRES_AT: ${{ inputs.authorization_expires_at }}
+          CANARY_CHARTER_SHA256: ${{ inputs.charter_sha256 }}
+          CANARY_IDENTITY_FIELD: ${{ inputs.identity_field }}
+          CANARY_EXPECTED_IDENTITY_SHA256: ${{ inputs.expected_identity_sha256 }}
+          CANARY_OBSERVED_IDENTITY_SHA256: ${{ inputs.observed_identity_sha256 }}
+          JCV_CANARY_CHARTER_PATH: ${{ vars.JCV_CANARY_CHARTER_PATH }}
+          JCV_CANARY_PROTECTED_PIDS: ${{ vars.JCV_CANARY_PROTECTED_PIDS }}
+        run: |
+          actual_head="$(/usr/bin/git rev-parse HEAD)"
+          "${JCV_RUNNER_HOOK_NODE}" scripts/run-runner-cancel-canary.mjs verify-successor \
+            --role "${CANARY_ROLE}" \
+            --campaign-kind "${CANARY_CAMPAIGN_KIND}" \
+            --campaign-id "${CANARY_CAMPAIGN_ID}" \
+            --victim-run-id "${CANARY_VICTIM_RUN_ID}" \
+            --expected-head "${CANARY_EXPECTED_HEAD}" \
+            --actual-head "${actual_head}" \
+            --authorization-id "${CANARY_AUTHORIZATION_ID}" \
+            --authorization-expires-at "${CANARY_AUTHORIZATION_EXPIRES_AT}" \
+            --charter-sha256 "${CANARY_CHARTER_SHA256}" \
+            --identity-field "${CANARY_IDENTITY_FIELD}" \
+            --expected-identity-sha256 "${CANARY_EXPECTED_IDENTITY_SHA256}" \
+            --observed-identity-sha256 "${CANARY_OBSERVED_IDENTITY_SHA256}"

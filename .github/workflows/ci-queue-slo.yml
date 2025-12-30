@@ -1,0 +1,90 @@
+name: CI queue SLO
+
+# `detect-paths` 從 self-hosted 搬到 GitHub-hosted 的**驗收條件**，做成會自己跑的東西。
+#
+# 為什麼需要這支：Codex review #931 F3 指出驗收條件是散文——「merge 後兩週重測
+# p90，沒降到 ≤2:00 就 roll back」，沒有 owner、沒有指令、沒有 schedule、沒有
+# artifact，「沒有人會被叫醒」。
+#
+# 上一輪只補了**指令**（`scripts/check-ci-queue-slo.mjs`），schedule／owner／
+# artifact 三項仍然是零——而那支腳本自己的 docblock 引的正是鐵律 15
+# 「做成一支可重跑指令**並接上 CLI／CI／timer**」與「工具存在≠工具會跑」。
+# rebase 後的獨立稽核抓到：全 repo 對 `ci-queue-slo` 的引用只有 package.json
+# 的定義、腳本自己、和它自己的測試——**沒有任何鏈會執行它**。
+#
+# 這支就是那條鏈。候選路由到受限開發 CI，只讀 GitHub REST API。
+#
+# #1064：量的對象從 hosted 的 `detect-paths`（結構上不會排隊、永遠綠）改成
+# self-hosted 的 `verify-local`——真正會排隊的那支。只收實際跑在 self-hosted
+# 的樣本；沒有任何 self-hosted 樣本、或判斷不了 runner 池時 exit 2。
+#
+# 失敗＝p90 超過門檻或有 job 拿不到 runner，job 紅、GitHub 寄通知，訊息裡帶處置。
+# 量不到回 exit 2，那是「量不到」不是「合格」——同樣算失敗，
+# 因為兩週都沒有足夠的 PR 活動這件事本身就該有人知道。
+
+on:
+  schedule:
+    # 每週一 09:00 Asia/Taipei（cron 是 UTC）。兩週窗的驗收看連續兩次的結果。
+    - cron: '0 1 * * 1'
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: '掃描最近幾個 run；bootstrap-1a 僅驗收隔離開發 runner'
+        required: false
+        default: '100'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  queue-slo:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.limit != 'bootstrap-1a' }}
+    # Opt-in hosted observer; unset/false retains the independent self-hosted fallback.
+    # Measurement still selects historical self-hosted samples and fails if none exist.
+    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","jcv-dev"]') }}
+    timeout-minutes: 10
+    steps:
+      # 持久 `_work` 共用一顆 .git；shallow checkout 會觸發 shallow/unshallow 來回
+      # 疊 pack（#1137）。gate：scripts/check-self-hosted-checkout-depth.mjs。
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Measure verify-local (self-hosted) queue p90
+        env:
+          # 腳本預設 `/opt/homebrew/bin/gh`（開發機的 Homebrew 路徑）。
+          # runner 上的 gh 在 PATH 上，要明講——不然這支會 spawn 失敗，
+          # 而那個失敗看起來會像「量不到」。
+          GH_BIN: gh
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node scripts/check-ci-queue-slo.mjs \
+            --job verify-local \
+            --limit "${{ github.event.inputs.limit || '100' }}" \
+            --json | tee queue-slo.json
+
+      - name: Upload measurement
+        # 量到就留檔——「artifact」是 Codex F3 列的四項之一。
+        # `always()`：紅燈那次的數字才是最需要留下來的。
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-queue-slo
+          path: queue-slo.json
+          if-no-files-found: warn
+          retention-days: 90
+
+  runner-bootstrap:
+    permissions:
+      contents: read
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.limit == 'bootstrap-1a' }}
+    # 本 repo 的 callee 取同一 commit；不得用 bootstrap 成功替代正式遷移驗收。
+    uses: ./.github/workflows/ci-runner-bootstrap.yml

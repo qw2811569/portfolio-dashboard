@@ -1,0 +1,63 @@
+name: Weekly Codebase Health
+
+on:
+  schedule:
+    # Every Monday 02:00 Taipei (UTC 18:00 Sunday)
+    - cron: '0 18 * * 0'
+  workflow_dispatch:
+
+jobs:
+  health:
+    # 2026-06-18: moved off GitHub-hosted ubuntu-latest (blocked by the
+    # account spending limit → perpetual false-red on main) onto the same
+    # self-hosted jcv-dev runner verify-local uses. Report-only workflow.
+    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","jcv-dev"]') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          # lts/* (Node 22+) — scripts/health-baseline.mjs uses fs.globSync,
+          # which Node 20 does not export. setup-node installs it into the
+          # self-hosted runner tool cache.
+          node-version: 'lts/*'
+          cache: 'npm'
+      - run: npm ci
+
+      - name: Health baseline
+        id: baseline
+        run: |
+          node scripts/health-baseline.mjs --output=baseline.json
+          composite=$(node -e "console.log(JSON.parse(require('fs').readFileSync('baseline.json','utf8')).metrics.composite)")
+          echo "composite=$composite" >> "$GITHUB_OUTPUT"
+          echo "Composite score: $composite / 10"
+
+      - name: Lint (warn-only · capture count)
+        run: |
+          npm run lint 2>&1 | tail -3 | tee lint-summary.txt || true
+          warnings=$(grep -oE '[0-9]+ warnings?' lint-summary.txt | head -1 | awk '{print $1}')
+          errors=$(grep -oE '[0-9]+ errors?' lint-summary.txt | head -1 | awk '{print $1}')
+          echo "Warnings: $warnings · Errors: $errors"
+
+      - name: Typecheck
+        run: npm run typecheck:js-critical
+
+      - name: Stop rule check (per docs/decisions/2026-05-03-stop-rule.md)
+        run: |
+          # Trigger 4: composite score < 7 for 2 consecutive weeks
+          composite="${{ steps.baseline.outputs.composite }}"
+          echo "::notice title=Weekly health::composite=$composite"
+          # 2-week trend tracking left to artifact-based comparison in future iteration
+          if [ "$(echo "$composite < 7" | bc -l 2>/dev/null || echo 0)" = "1" ]; then
+            echo "::warning title=Health below 7::Stop rule trigger 4 candidate · review docs/learnings/"
+          fi
+
+      - name: Upload baseline artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: weekly-health-${{ github.run_number }}
+          path: |
+            baseline.json
+            lint-summary.txt
+          retention-days: 90

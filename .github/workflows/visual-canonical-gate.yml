@@ -1,0 +1,132 @@
+# Historical workflow name retained for existing check consumers.
+# Active contract: production PR-base vs exact-head regression, not old mockup parity.
+name: Visual Canonical Gate
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'index.html'
+      - 'public/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'vite.config.*'
+      - 'docs/design-handoff/**'
+      - 'docs/charters/**'
+      - 'scripts/capture-canonical-baselines.mjs'
+      - 'tests/visual/**'
+      - 'tests/canonical-canvas/**'
+      - 'playwright.config.mjs'
+      - '.github/workflows/visual-canonical-gate.yml'
+      - 'config/ci-webkit-packages.json'
+      - 'scripts/ci-webkit-package-preflight.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visual-canonical-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  canonical-visual:
+    name: daily-waiting
+    # Self-hosted verifies root-provisioned packages; hosted installs in its disposable VM.
+    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","jcv-ci-1"]') }}
+    timeout-minutes: 30
+    env:
+      TZ: Asia/Taipei
+      VISUAL_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      VISUAL_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
+    steps:
+      - name: Checkout exact head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Record native OS package plan before installation
+        if: vars.CI_HOSTED_AVAILABLE != 'true'
+        run: python3 scripts/ci-webkit-package-preflight.py
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright browsers and OS dependencies
+        run: npx playwright install --with-deps chromium webkit
+
+      - name: Build independent pinned base and exact head
+        run: |
+          test "$(git rev-parse HEAD)" = "$VISUAL_HEAD_SHA"
+          comparison_base=$(git merge-base "$VISUAL_BASE_SHA" "$VISUAL_HEAD_SHA")
+          mkdir -p .tmp/visual-base .tmp/visual-regression
+          git archive "$comparison_base" | tar -x -C .tmp/visual-base
+          npm ci --prefix .tmp/visual-base
+          npm run build --prefix .tmp/visual-base
+          npm run build
+          printf 'base_tip=%s\ncomparison_base=%s\nhead=%s\n' "$VISUAL_BASE_SHA" "$comparison_base" "$VISUAL_HEAD_SHA" | tee .tmp/visual-regression/revisions.txt
+          node --version > .tmp/visual-regression/node-version.txt
+          npm ls --all --json > .tmp/visual-regression/npm-freeze.json
+          dpkg-query -W > .tmp/visual-regression/dpkg-freeze.txt
+
+      - name: Start local production builds
+        run: |
+          npm run preview --prefix .tmp/visual-base -- --host 127.0.0.1 --port 4172 --strictPort > .tmp/visual-regression/base-server.log 2>&1 &
+          echo "$!" > .tmp/visual-regression/base-server.pid
+          npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > .tmp/visual-regression/head-server.log 2>&1 &
+          echo "$!" > .tmp/visual-regression/head-server.pid
+          for attempt in {1..60}; do
+            if curl -fsS http://127.0.0.1:4172/ >/dev/null && curl -fsS http://127.0.0.1:4173/ >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          cat .tmp/visual-regression/*-server.log
+          exit 1
+
+      - name: Compare both browsers against PR base
+        env:
+          VISUAL_BASE_URL: http://127.0.0.1:4172
+          CANONICAL_BASE_URL: http://127.0.0.1:4173
+          PLAYWRIGHT_JSON_OUTPUT_FILE: .tmp/visual-regression/results.json
+        run: >
+          npx playwright test tests/visual/canonical/daily-waiting.spec.mjs
+          --project=canonical-chromium --project=canonical-webkit
+          --update-snapshots=none --retries=0
+          --reporter=line,json
+
+      - name: Confirm both required comparisons ran
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict'
+          import { readFileSync } from 'node:fs'
+          const result = JSON.parse(readFileSync('.tmp/visual-regression/results.json', 'utf8'))
+          assert.equal(result.stats.expected, 2)
+          for (const key of ['unexpected', 'skipped', 'flaky']) assert.equal(result.stats[key], 0)
+          const tests = (suites) => suites.flatMap(s => [...s.specs.flatMap(spec => spec.tests), ...tests(s.suites || [])])
+          assert.deepEqual(tests(result.suites).map(t => t.projectName).sort(), ['canonical-chromium', 'canonical-webkit'])
+          JS
+
+      - name: Stop local production builds
+        if: always()
+        run: |
+          for pidfile in .tmp/visual-regression/*-server.pid; do
+            if [ -f "$pidfile" ]; then kill "$(cat "$pidfile")" || true; fi
+          done
+
+      - name: Upload comparison evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-daily-waiting-regression
+          path: |
+            .tmp/visual-regression/
+            tests/visual/diffs/
+            test-results/
+            playwright-report/

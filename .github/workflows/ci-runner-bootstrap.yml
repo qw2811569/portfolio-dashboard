@@ -1,0 +1,47 @@
+name: CI runner bootstrap
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  runner-bootstrap:
+    # Reusable workflows inherit the caller event; PR callers cannot reach this VM in hosted mode.
+    if: ${{ vars.CI_HOSTED_AVAILABLE != 'true' || github.event_name == 'workflow_dispatch' }}
+    permissions:
+      contents: read
+    # 同 commit 的明確 callee；真 server path/SHA 仍由 Worker 精確驗證。
+    runs-on: [self-hosted, jcv-staging-ci-1307-20261009]
+    timeout-minutes: 45
+    steps:
+      - name: Checkout approved SHA
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Record isolated runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(id -u)" = 997
+          node --version
+          npm --version
+          printf 'head=%s uid=%s runner=%s\n' "$GITHUB_SHA" "$(id -u)" "$RUNNER_NAME"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test shared controller and CI routing contracts
+        run: |
+          python3 scripts/with-heavy-slot.test.py
+          npm run test:ci-runner-offline
+          npx vitest run tests/scripts/check-ci-queue-slo.test.mjs tests/scripts/check-ci-development-routing.test.mjs
+          node scripts/check-ci-development-routing.mjs
+
+      - name: Build dashboard
+        run: npm run build

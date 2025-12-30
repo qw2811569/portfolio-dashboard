@@ -1,0 +1,37 @@
+name: Nightly Codebase Health
+
+on:
+  schedule:
+    - cron: '0 18 * * *' # 02:00 Taipei daily
+  workflow_dispatch:
+
+jobs:
+  health:
+    # 2026-06-18: moved off GitHub-hosted ubuntu-latest (blocked by the
+    # account spending limit → perpetual false-red on main) onto the same
+    # self-hosted jcv-dev runner verify-local uses. Report-only workflow.
+    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","jcv-dev"]') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          # lts/* (Node 22+) — scripts/health-baseline.mjs uses fs.globSync,
+          # which Node 20 does not export. setup-node installs it into the
+          # self-hosted runner tool cache.
+          node-version: 'lts/*'
+          cache: 'npm'
+      - run: npm ci
+      - name: Run health-baseline
+        run: node scripts/health-baseline.mjs --output=baseline.json
+      - name: Run lint (warn-only · not blocking)
+        run: npm run lint || true
+      - name: Run typecheck
+        run: npm run typecheck:js-critical
+      - name: Check eslint-disable expiry (warn-only · per governance §3)
+        run: node scripts/check-eslint-disable-expiry.mjs || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nightly-baseline
+          path: baseline.json

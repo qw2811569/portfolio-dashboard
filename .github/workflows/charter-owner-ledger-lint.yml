@@ -1,0 +1,41 @@
+name: Charter Owner Ledger Lint
+
+# 2026-05-23: scoped triggers to cut Actions minutes on private repo.
+# Was: every push + every PR fired this (115 runs in 3d ≈ 600 min/month
+# even at ~30s per run). The linter only inspects
+# `docs/status/charter-owner-ledger.json` (verified by reading
+# `scripts/lint-charter-owner-ledger.mjs` — it reads exactly one file).
+# Now: only fire when the ledger / linter / workflow itself changes,
+# AND only on PR (push to main is implicitly covered by the merge PR).
+on:
+  pull_request:
+    paths:
+      - 'docs/status/charter-owner-ledger.json'
+      - 'scripts/lint-charter-owner-ledger.mjs'
+      - '.github/workflows/charter-owner-ledger-lint.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: charter-owner-ledger-lint-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Lint charter owner ledger
+        run: node scripts/lint-charter-owner-ledger.mjs

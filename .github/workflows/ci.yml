@@ -1,0 +1,802 @@
+name: CI
+run-name: ${{ inputs.source_run && format('CI fallback {0}/{1}', inputs.source_run, inputs.source_attempt) || github.event.pull_request.title || 'CI' }}
+
+on:
+  pull_request:
+    branches:
+      - main
+    # 2026-08-01：`edited` 移到 `pr-scope.yml`。
+    #
+    # 原本收 `edited` 的理由（防止有人在 CI 綠之後把 scope 宣告刪掉）仍然成立，
+    # 但代價是**每改一次 PR body 就重跑一次 26 分鐘的完整 CI**——scope check
+    # 本身跑不到一秒。拆開之後 body 編輯只跑 `pr-scope`（秒級）。
+    #
+    # base retarget 也是 `edited`，那個**必須**重跑 heavy——由 `pr-scope.yml`
+    # 對 `changes.base` fail-closed 擋下，要求作者推 commit 觸發這裡。
+    types: [opened, synchronize, reopened]
+  # Every merged main SHA runs the full P1 chain. Never cancel an earlier main witness.
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: '未啟用 CI_HOSTED_AVAILABLE 時只覆寫 detect-paths；啟用時所有一般 job 都用 hosted。'
+        required: false
+        default: hosted
+        type: choice
+        options:
+          - hosted
+          - self-hosted
+
+      raw_number_closure:
+        description: '明確要求 #941 全 C closure 驗證；PR-1 pending 時預期失敗'
+        type: boolean
+        required: false
+        default: false
+
+      source_run:
+        description: '自動回退來源 run ID；canary 留空'
+        type: string
+        required: false
+      source_attempt:
+        description: '來源 attempt'
+        type: string
+        required: false
+      source_head:
+        description: '來源 PR head SHA'
+        type: string
+        required: false
+      source_base:
+        description: '來源 PR base SHA'
+        type: string
+        required: false
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || 'pr' }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  # 2026-06-01: split into per-area jobs (dashboard vs agent-bridge) so PRs
+  # that only touch one side skip the unrelated 9min verify-local chain.
+  #
+  # 2026-06-03 (W1-A follow-up · Codex CI speed analysis): switched back to
+  # `ubuntu-latest` after measuring 645s `Run verify:local` on jcv-dev
+  # (4 vCPU e2-standard-4 shared with prod app · pm2 jcv-api / agent-bridge /
+  # cron timers). Hosted runner finishes the same chain in ~2-4 min and PR
+  # gate concurrency is independent (jcv-dev serialized everything). At
+  # ~100 verify runs/month × ~3 min ≈ 300 min, comfortably under the private
+  # repo Free tier (2,000 min/month per
+  # https://docs.github.com/en/billing/concepts/product-billing/github-actions).
+  # No payment method on file → GitHub blocks new runs instead of charging
+  # if the quota is ever exceeded (user explicit 2026-06-03: free tier only,
+  # do not pay).
+  # 2026-06-03 (CI speed Codex consensus · D-first): finer path classes so
+  # tests-only PRs skip build/smoke and docs-only PRs run only static checks.
+  # See `.tmp/ci-speed-followup/codex-ci-parallel-report.md` — 4-shard A
+  # rejected (22-30 billable min/PR); D-first paths-filter is the quota-safe
+  # path that respects both constraints (wall-clock + Free tier 2000 min/mo).
+  #
+  # Outputs (each filter is independent; mutex is expressed in job `if:`):
+  #   dashboard     — any dashboard-touching file (src/api/tests/scripts/public/docs/configs)
+  #                   gates whether ANY verify-local job should run at all
+  #   app-changed   — production code (src/api/scripts/public/vite/package/tsconfig/eslint/ci.yml/index.html)
+  #                   normally gates the heavy build + smoke stage
+  #   tests-changed — tests/** outside agent-bridge
+  #                   together with app-changed gates whether vitest must rerun
+  #   a11y-e2e      — narrow browser-a11y specs/helpers whose own edits must
+  #                   rerun the live Chromium build chain
+  #   agent-bridge  — agent-bridge subtree gates its own verify (unchanged)
+  #   backlog-tracker — narrow PR-stage tracker/sentinel contract
+  #
+  # Derived rules used in job conditions below:
+  #   verify-local-static — runs whenever `dashboard==true`
+  #   verify-local-tests  — runs whenever `app-changed==true OR tests-changed==true`
+  #                         (docs-only PR skips vitest)
+  #   verify-local-build  — runs when `app-changed==true OR a11y-e2e==true`
+  #                         (other tests-only and docs-only PRs skip build/smoke)
+  detect-paths:
+    # PR light jobs default to self-hosted when hosted quota is unavailable.
+    # CI_HOSTED_AVAILABLE=true routes every ordinary job to hosted, including dispatch.
+    # pull_request uses the PR merge workflow, so a routing PR can run its own changed route.
+    # workflow_dispatch is also available on branches that predate this variable switch.
+    runs-on: ${{ (vars.CI_HOSTED_AVAILABLE == 'true' || github.event_name == 'workflow_dispatch' && inputs.runner == 'hosted') && 'ubuntu-latest' || fromJSON('["self-hosted","jcv-dev"]') }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pool: ${{ steps.pool.outputs.pool }}
+      dashboard: ${{ github.event_name == 'workflow_dispatch' && 'true' || github.event_name == 'push' && 'true' || steps.filter.outputs.dashboard }}
+      app-changed: ${{ github.event_name == 'workflow_dispatch' && 'true' || github.event_name == 'push' && 'true' || steps.filter.outputs.app-changed }}
+      tests-changed: ${{ github.event_name == 'workflow_dispatch' && 'true' || github.event_name == 'push' && 'true' || steps.filter.outputs.tests-changed }}
+      agent-bridge: ${{ github.event_name == 'push' && 'false' || github.event_name == 'workflow_dispatch' && 'true' || steps.filter.outputs.agent-bridge }}
+      a11y-e2e: ${{ github.event_name == 'workflow_dispatch' && 'true' || github.event_name == 'push' && 'true' || steps.filter.outputs.a11y-e2e }}
+      backlog-tracker: ${{ github.event_name == 'workflow_dispatch' && 'true' || github.event_name == 'push' && 'true' || steps.filter.outputs.backlog-tracker }}
+    steps:
+      # Preserve the default shared-pool output; each consumer applies the hosted opt-in.
+      - name: Select shared heavy pool
+        id: pool
+        run: |
+          printf 'pool=["self-hosted","jcv-dev"]\n' >> "$GITHUB_OUTPUT"
+
+      - name: Path filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          # 2026-06-03 R2 (Codex hostile review §A1): replaced leading-negation
+          # `!tests/agent-bridge/**` with positive extglob `tests/!(agent-bridge)/**`.
+          # dorny v3 defaults `predicate-quantifier` to `some`, so a leading
+          # `!pattern` returns true for paths OUTSIDE the negated pattern —
+          # which made `docs/foo.md` accidentally set `tests-changed=true`,
+          # `agent-bridge-standalone/**` set `dashboard=true`, etc. The whole
+          # mutex story was false until this commit. picomatch verified:
+          # `tests/!(agent-bridge)/**` matches `tests/hooks/foo.test.jsx` and
+          # `tests/setup.js`; rejects `tests/agent-bridge/foo.test.mjs`.
+          filters: |
+            dashboard:
+              - 'src/**'
+              - 'api/**'
+              - 'tests/!(agent-bridge)/**'
+              - 'scripts/**'
+              - 'public/**'
+              - 'docs/**'
+              # 2026-07-25 (claude-md slim R6): root rule file was invisible to
+              # this filter, so claude-md-only PRs merged with verify-local
+              # SKIPPED (#833/#818/#556). Both cases listed to stay matched
+              # across the PR-B case-only rename.
+              - 'claude.md'
+              - 'CLAUDE.md'
+              # 2026-08-04：boundary gate 自己的設定檔原本不在任何 filter 裡，
+              # 只改這兩檔的 PR 會 SKIP 掉 verify:local:static，綠燈是空的
+              # （同 2026-07-25 claude.md 那次的形狀）。
+              - '.gitignore'
+              - '.prettierignore'
+              # 2026-09-02：PR-0c 把「什麼算污染」的判準搬進
+              # `config/ignored-pollution-policy.tsv`，但 config/ 不在任何 filter 裡——
+              # **只改判準的 PR 會 SKIP 掉 verify:local:static**，也就是改規則的 PR 反而不驗。
+              # 與 claude.md / .gitignore / .claude/skills / .vscode 四次同一個形狀。
+              # 用整個目錄而不是列舉檔名：列舉的預設是「沒列到的放行」，
+              # 下一個 config gate 輸入還會再中一次。
+              - 'config/**'
+              # 2026-08-25：`tests/deploy/vm-address-drift.test.js` 掃的就是 `deploy/`，
+              # 但 deploy-only 的 PR 不觸發這個 filter——**掃 deploy 的 gate 在改
+              # deploy 的 PR 上不會跑**。同 2026-07-25 CLAUDE.md、2026-08-04 .gitignore
+              # 那兩次的形狀：gate 存在、綠燈是空的。
+              # 代價是 deploy-only PR 多跑一次 verify-local，而 deploy 改動正是
+              # 最該驗的那類（鐵律 8）。
+              - 'deploy/**'
+              - 'ops/**'
+              # 2026-07-25 (PR-A confirm3 F12): spec-preflight smoke extracts its
+              # snippet from .claude/skills/**; skill-only PRs must reach
+              # verify:local:static or a broken fence merges under a skipped gate.
+              - '.claude/skills/**'
+              # 2026-08-20：`.agents/skills/**` 是 check:agent-skill-adapters 的
+              # 唯一輸入，卻不在任何 filter 裡 —— 只改 Codex adapter 的 PR 會
+              # SKIP 掉 verify:local:static，那支 gate 在它唯一該守的路徑上不存在。
+              # 與 claude.md / .gitignore / .claude/skills 三次是同一個形狀。
+              - '.agents/**'
+              # 2026-07-30 (parse gate): check:parseable 掃**所有** tracked
+              # .mjs/.cjs，但 scanner 的掃描集合大於這個 filter 的觸發集合——
+              # 只改 playwright.config.mjs 或 deploy/pm2-ecosystem.config.cjs 時
+              # dashboard=false，static 整段跳過，那支 gate 等於沒跑。
+              # 掃什麼就要被什麼觸發，否則「tracked module 壞 syntax 必擋」是假話。
+              # 2026-08-25：`check:dead-invocations` 的兩個輸入是 `scripts/*.sh`
+              # 與 `.vscode/tasks.json`，後者不在任何 filter 裡 —— 只改 VSCode task
+              # 的 PR 會 SKIP 掉 verify:local:static，那支 gate 在它一半的守備範圍上
+              # 不存在。與 claude.md / .gitignore / .claude/skills / .agents 四次
+              # 同一個形狀：掃什麼就要被什麼觸發。
+              - '.vscode/**'
+              # 2026-08-25 · Codex 複審：`check:workflow-readme` 讀
+              # `.github/README-workflows.md`，而 filter 只列了三支具名的 workflow yml
+              # —— 只改那份 README 的 PR 會 SKIP 掉 verify:local:static，
+              # **那支 gate 在它唯一該守的檔案上不會跑**。改成整個 .github/。
+              - '.github/**'
+              - '**/*.mjs'
+              - '**/*.cjs'
+              # #935：check:parseable 擴到 tracked .js 與 .py。eslint-rules/、根目錄
+              # index.js 等原本不在任何 filter 裡——只改它們的 PR 會 SKIP static，
+              # parse gate 在剛被改的檔案上沒跑。掃什麼就要被什麼觸發。
+              - '**/*.js'
+              - '**/*.py'
+              - 'vite.config.*'
+              - 'vitest.config.*'
+              - 'index.html'
+              - 'package.json'
+              - 'package-lock.json'
+              - 'tsconfig*.json'
+              - 'eslint.config.*'
+              - '.eslintrc*'
+              # Coercion debt baselines are executable gate inputs. A config-only PR must run
+              # static checks; otherwise it can pre-authorize growth for a later code PR.
+              # 2026-09-02：從列舉兩個檔名改成整個目錄——`ignored-pollution-policy.tsv`
+              # 一加進來就落在列舉之外，而列舉對未知形狀的預設是放行。
+              - 'config/**'
+              # 2026-08-27 (Codex R14)：本 PR 新增的 check:dead-invocations 明掃
+              # `.vscode/tasks.json`（scripts/check-dead-invocations.mjs 的 VSCODE_RE），
+              # 但這個路徑不在任何 filter 裡 —— 只改 VSCode task 的 PR 會 SKIP 掉
+              # verify:local:static，那支 gate 在它一半的守備範圍上等於不存在。
+              # 與 claude.md / .gitignore / .claude/skills / .agents 四次是同一個形狀：
+              # **掃什麼就要被什麼觸發**。
+              - '.vscode/**'
+              # 2026-08-28 (Codex R15c 的連帶)：同一支 scanner 的 SHELL_ROOTS 是
+              # `scripts/ ops/ deploy/`，但這裡只有 `scripts/**`。`deploy/` 底下有 5 支
+              # tracked shell（install-cron-systemd.sh、actions-runner/*.sh …），
+              # 只改它們的 PR 會 dashboard=false → verify:local:static 整段 SKIP，
+              # 於是 gate 在**剛被改的那個檔案**上沒跑。`deploy/**` 原本只在
+              # tests-changed 裡，那個 filter 管的是 vitest，救不到 static。
+              # 這兩條是上一版 witness 看不見的：它用壞掉的字串 slice，實質只斷言
+              # 「全檔任何地方有一行 - '.vscode/**'」。改成真的解析 YAML 之後當場紅。
+              - 'ops/**'
+              - 'deploy/**'
+              - '.github/workflows/ci.yml'
+              # `pr-scope.yml` 也要在這裡：只改它的話 `verify-local` 會跳過
+              # static 與 Vitest，而守它的 wiring witness 就在那兩支裡
+              # ——workflow 可以改壞自己而沒有東西會紅（Codex review #937）。
+              - '.github/workflows/pr-scope.yml'
+              - '.github/workflows/backlog-sentinel.yml'
+              # 2026-06-03 R2 (Codex §A5): shared paths under agent-bridge
+              # that the dashboard depends on. Listed here so verify-local
+              # runs at all when these change (verify-local gates on
+              # `dashboard==true`).
+              - 'agent-bridge-standalone/lib/auth-tiers.mjs'
+              - 'agent-bridge-standalone/workers/**'
+            app-changed:
+              - 'src/**'
+              - 'api/**'
+              - 'scripts/**'
+              - 'public/**'
+              - 'vite.config.*'
+              - 'vitest.config.*'
+              - 'index.html'
+              - 'package.json'
+              - 'package-lock.json'
+              - 'tsconfig*.json'
+              - 'eslint.config.*'
+              - '.eslintrc*'
+              - '.github/workflows/ci.yml'
+              # `pr-scope.yml` 也要在這裡：只改它的話 `verify-local` 會跳過
+              # static 與 Vitest，而守它的 wiring witness 就在那兩支裡
+              # ——workflow 可以改壞自己而沒有東西會紅（Codex review #937）。
+              - '.github/workflows/pr-scope.yml'
+            tests-changed:
+              # A1 policy-only PR must execute the runtime wrapper and its witnesses.
+              - 'config/test-output-isolation-policy.tsv'
+              # deploy/ 是 tests/deploy/cron-systemd-syntax.test.js 的**輸入**：那支
+              # 測試讀 deploy/systemd/*.service 並斷言 ExecStart 等欄位。但 deploy/
+              # 原本不在任何觸發 vitest 的 filter 裡，所以只改 deploy/systemd/ 的 PR
+              # 綠燈通過而守它的測試根本沒跑 —— #999 就是這樣把一支過期斷言帶進
+              # main，直到下一個動 scripts/ 的 PR 才炸出來。與 #947（.gitignore）／
+              # #949（docs-only）同一類：gate 自己的輸入不在 filter 裡。
+              - 'deploy/**'
+              # 2026-08-05：gate 的**設定檔**也算 test 輸入。
+              # 實測 #949（docs-only）：verify:local:static 有跑，但 vitest 被
+              # `app-changed || tests-changed` 擋掉——於是一支只放寬
+              # content-boundary policy 的 PR，會完全跳過那支 gate 自己的
+              # policy-integrity 測試（包括「allowlist 不得整個放行受保護 root」）。
+              # 跟 #947 修掉的 .gitignore 缺口同一類：gate 自己的輸入不在 filter 裡。
+              - 'docs/content-boundary-policy.json'
+              # 2026-06-03 R2 (Codex §A5): explicit cross-tree paths that
+              # belong to agent-bridge by location but feed dashboard's
+              # vitest suite. Listed paths so that an agent-bridge author
+              # editing these knows the dashboard tests will re-run.
+              #   - api/telemetry.js imports lib/auth-tiers.mjs
+              #   - tests/workers/{morning-note,snapshot}-worker.test.js
+              #     cover workers/**
+              - 'tests/!(agent-bridge)/**'
+              - 'vitest.config.*'
+              - 'agent-bridge-standalone/lib/auth-tiers.mjs'
+              - 'agent-bridge-standalone/workers/**'
+            # 2026-07-26: browser a11y gates are otherwise gated on app-changed,
+            # which excludes tests/**. A PR touching only a spec/helper could
+            # weaken a gate without running it. Keep one narrow filter for every
+            # browser-a11y source whose own edits must rerun the build chain.
+            # 2026-09-30 (#1203): the HPI consumers spec joined; its own edits and
+            # edits to the fixtures it reads must run it too.
+            a11y-e2e:
+              - 'tests/e2e/a11yLiveBrowser.spec.mjs'
+              - 'tests/e2e/mobileSearchCloseFocus.spec.mjs'
+              - 'tests/e2e/headerPnlVisible.spec.mjs'
+              - 'tests/fixtures/price-envelope.js'
+              - 'tests/e2e/drawerBackgroundInert.spec.mjs'
+              - 'tests/e2e/support/overlayBoundaryHarness.mjs'
+              - 'tests/e2e/support/qaHelpers.mjs'
+              - 'tests/e2e/globalTapTargets.spec.mjs'
+              - 'tests/e2e/helpers/globalTapTargetAudit.mjs'
+              - 'tests/e2e/helpers/globalTapTargetFixtures.mjs'
+              - 'tests/e2e/hpiConsumersEndToEnd.spec.mjs'
+              - 'tests/e2e/chipsVerdictTrack.spec.mjs'
+              - 'tests/e2e/portfolioBackupReadings.spec.mjs'
+              - 'tests/e2e/bug-repros/mdd-cash-flow-unadjusted/**'
+              - 'tests/fixtures/dailyReports.js'
+              # 2026-10-03 (#18): the evidence-output browser witness — its spec/config, the guard it
+              # drives, and the UX writer that now routes through that guard — must run it when edited alone
+              # (the runner itself is scripts/e2e-evidence-witness.mjs, already app-changed).
+              - 'tests/e2e-evidence-witness/**'
+              - 'tests/e2e/support/evidenceOutput.mjs'
+              - 'tests/e2e/uxSimulation.spec.mjs'
+              # Codex #18 R13: the witness also executes the hero poster's evidence step and the helper it uses.
+              - 'tests/e2e/support/heroPosterEvidence.mjs'
+              - 'tests/e2e/support/evidenceConsumers.mjs'
+              # #18 R20: the screenshot chokepoint every Playwright config loads first.
+              - 'tests/e2e/support/screenshotChokepoint.mjs'
+              # the runner config itself (testDir, chromium project, retries): a PR
+              # touching only this file must still run both browser gates.
+              - 'playwright.config.mjs'
+            agent-bridge:
+              - 'agent-bridge-standalone/**'
+              - 'tests/agent-bridge/**'
+              - 'package.json'
+              - 'package-lock.json'
+              - '.github/workflows/ci.yml'
+              # `pr-scope.yml` 也要在這裡：只改它的話 `verify-local` 會跳過
+              # static 與 Vitest，而守它的 wiring witness 就在那兩支裡
+              # ——workflow 可以改壞自己而沒有東西會紅（Codex review #937）。
+              - '.github/workflows/pr-scope.yml'
+            # Narrow PR-stage tracker/sentinel gate. Backlog docs stay OUT of
+            # tests-changed so routine worklist maintenance does not run the
+            # full 8,600+ Vitest suite; verify-local has a targeted step below.
+            backlog-tracker:
+              - 'scripts/backlog-tracker.mjs'
+              - 'tests/scripts/backlog-tracker.test.mjs'
+              - 'docs/audits/2026-07-project-backlog/**'
+              - 'package.json'
+              - 'package-lock.json'
+              - 'vitest.config.*'
+              - '.github/workflows/backlog-sentinel.yml'
+
+  verify-local:
+    needs: detect-paths
+    # `always()` 是**刻意的**，跟下面第一步的 fail-closed 是一組，不要拆開。
+    #
+    # 沒有它的話：`detect-paths` 失敗 → 這支被 implicit skip → 而
+    # **GitHub 把 skipped 的 required check 當成成功**，於是一支完全沒跑
+    # scope/static/tests/build 的 PR 在 server side 是可以合的。
+    # https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks
+    #
+    # 這不是推演。run 27166980181（2026-06-08(Mon) 21:06:46 UTC）活演過：
+    #
+    #     detect-paths          failure  runner=""  steps=0   ← account spending limit
+    #     verify-local          skipped  runner=""  steps=0   ← required check，卻是 skipped-success
+    #     verify-agent-bridge   skipped  runner=""  steps=0
+    #
+    # `detect-paths` 2026-08-01 搬到 hosted runner 之後，這條路徑從「self-hosted
+    # 掛掉」變成「帳戶額度用完」也會踩到——後者不需要機器出事，只要月底到了。
+    # 本機的 `scripts/merge-pr.mjs` 會拒絕 skipped，但那是 convention gate，
+    # 擋不住網頁的 Merge 按鈕（Codex review #931 F1）。
+    #
+    # 用 `!cancelled()` 不是 `always()`：整個 run 被 concurrency 取代而 cancel 時，
+    # 這支該跟著 cancel，不該紅——那個紅是假的，而且會蓋掉真正在跑的新 run 的訊號。
+    if: ${{ !cancelled() }}
+    # Keep this required-check job present for every PR: it is the one context the
+    # main ruleset requires, so it must exist on every PR even when everything
+    # inside it is path-gated away.
+    #
+    # 2026-08-01：scope check **已經不在這個 job 裡了**，搬到 `pr-scope.yml`。
+    # 這段註解原本寫「非 dashboard 的 PR 只跑下面那個輕量 scope step」與
+    # 「scope failure 藏不進一個非 required 的新 job」——同一支 PR 把 step 刪掉的
+    # 同時，那兩句話就被自己推翻了（窮舉 sweep 抓到）。
+    #
+    # 拆出去之後 `pr-scope` **確實**是一個非 required 的 job（GitHub 的 ruleset
+    # 在本方案改不了）。補的是 `scripts/merge-pr.mjs` 的 `LOCAL_REQUIRED_CHECKS`
+    # 下限——只覆蓋走 `npm run pr:merge` 的合併，擋不住網頁的 Merge 按鈕。
+    # The opt-in hosted route takes precedence; unset/false preserves the shared pool.
+    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-latest' || fromJSON(needs.detect-paths.outputs.pool || '["self-hosted","jcv-dev"]') }}
+    # 時間預算（docs/decisions/2026-10-04-ci-step-budgets.md；.tmp/ci-time-budget R1–R4）：
+    # 50m 是 2026-07-29 #902 從 30m 調上來的「backstop」，2026-10-04 兩次被加總越線
+    # （run 37175991563、37178653738：每一步都成功、總和超過 50m 被系統取消）。
+    # 改成每一步有自己的原生 timeout（下面 env 的 BUDGET_*_MIN，單一來源），
+    # job 上限＝各步預算總和＋3 分鐘 reserve，**由 scripts/check-ci-step-budgets.mjs 核對相等**——
+    # 加步驟或調某步預算卻沒調這裡，static 就紅；只調高這裡、不交代是哪一步變胖，也紅。
+    # 越線時是那一步自己 timeout，失敗訊息指名步驟，不再吃別段的餘裕。
+    # 2026-07-28(Tue) 那次 30m 撞線的逐案分析見 #902（`8b6e39249`）。
+    # Hosted: private standard Linux is smaller; keep six hours until measured.
+    timeout-minutes: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 360 || 154 }}
+    permissions:
+      contents: read
+      pull-requests: read
+      # 最後一步讀本 job 的 steps API 印使用率（只讀；scripts/ci-verify-local-final.mjs）
+      actions: read
+      checks: read
+    env:
+      TZ: Asia/Taipei
+      # 每一步的原生 timeout（分鐘）。步驟只准寫 `timeout-minutes: ${{ fromJSON(env.BUDGET_<ID>_MIN) }}`，
+      # <ID> 由步驟 id 換成大寫底線。初版政策：max(2, ceil(1.3 × 近期成功最大秒數 / 60))；
+      # npm-ci 與 playwright-install 冷快取沒量過，先給 5。數字與樣本 run 見 decision。
+      BUDGET_DETECT_GUARD_MIN: '2'
+      BUDGET_CHECKOUT_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '4' || '2' }}
+      BUDGET_SETUP_NODE_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '4' || '2' }}
+      BUDGET_RUNNER_PROFILE_MIN: '2'
+      BUDGET_NO_GITLINK_MIN: '2'
+      BUDGET_SKILL_ADAPTERS_MIN: '2'
+      BUDGET_CONTENT_BOUNDARY_MIN: '2'
+      BUDGET_PRE_DELETE_MIN: '2'
+      BUDGET_NPM_CI_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '10' || '5' }}
+      BUDGET_TSCHECK_NEW_MIN: '2'
+      # #941 PR-1 FIX4: R4 estimates FIX3 CI static at 1333–1444s (2026-10-16(Fri));
+      # ceil(1.3 * 1444 / 60) = 32; recalibrate with exact-head CI step readback.
+      BUDGET_STATIC_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '96' || '32' }}
+      BUDGET_LAUNCHER_SMOKE_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '26' || '13' }}
+      BUDGET_TESTS_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '90' || '30' }}
+      BUDGET_BACKLOG_TRACKER_MIN: '2'
+      BUDGET_PLAYWRIGHT_INSTALL_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '10' || '5' }}
+      BUDGET_DEV_SERVER_START_MIN: '2'
+      BUDGET_A11Y_E2E_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '4' || '2' }}
+      BUDGET_HPI_E2E_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '4' || '2' }}
+      BUDGET_CHIPS_VERDICT_E2E_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '12' || '8' }}
+      BUDGET_EVIDENCE_WITNESS_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '9' || '6' }}
+      BUDGET_BUILD_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '66' || '22' }}
+      BUDGET_DEV_SERVER_STOP_MIN: '2'
+      BUDGET_FINAL_GUARD_MIN: '2'
+      # detect-paths 的結果與 verify-local 用到的五個 filter，第一步與最後一步都讀這裡
+      DETECT_RESULT: ${{ needs.detect-paths.result }}
+      DETECT_DASHBOARD: ${{ needs.detect-paths.outputs.dashboard }}
+      DETECT_APP_CHANGED: ${{ needs.detect-paths.outputs.app-changed }}
+      DETECT_TESTS_CHANGED: ${{ needs.detect-paths.outputs.tests-changed }}
+      DETECT_A11Y_E2E: ${{ needs.detect-paths.outputs.a11y-e2e }}
+      DETECT_BACKLOG_TRACKER: ${{ needs.detect-paths.outputs.backlog-tracker }}
+      # 2026-05-23 (R3, Codex R2 P3): the webhook test now picks its own
+      # high random port inside the test file (tests/scripts/vmDeployWebhook.test.js)
+      # to avoid VM-global port reservation. No CI-level WEBHOOK_PORT env
+      # needed any more.
+    steps:
+      # 這一步必須是**第一步**，而且在 checkout 之前——上游沒過的時候，
+      # 這支唯一該做的事就是紅掉，不是先花時間 clone。
+      # **沒有 if:**（ci-time-budget R4）：成功時也要驗五個 filter 都是完整的 'true'／'false'。
+      # 缺欄位、空值或未知值時，下面每個 path-gated 步驟都會被跳過、job 綠著結束——
+      # 跟 detect-paths 失敗是同一種假綠。最後一步會再用同一組值判定哪些步驟該跑。
+      - name: Refuse to pass when detect-paths did not succeed
+        id: detect-guard
+        timeout-minutes: ${{ fromJSON(env.BUDGET_DETECT_GUARD_MIN) }}
+        run: |
+          if [ "$DETECT_RESULT" != 'success' ]; then
+            printf '::error::detect-paths 的結論是 %s，不是 success。\n' "$DETECT_RESULT" >&2
+            printf '::error::這支是 ruleset 唯一 require 的 check。讓它被 skip 等於讓 GitHub\n' >&2
+            printf '::error::把「沒跑」當成「通過」（skipped required check 視為成功）。\n' >&2
+            printf '::error::常見原因：帳戶 Actions 額度／spending limit 用盡，hosted job 拿不到 runner\n' >&2
+            printf '::error::私有庫回退：先確認 CI_HOSTED_AVAILABLE 未設／false，再於同 PR branch 選 runner=self-hosted。\n' >&2
+            printf '::error::true 時此選項不會回退；公開庫禁止以關閉變數讓 PR 回到 VM。\n' >&2
+            exit 1
+          fi
+          bad=0
+          for pair in "dashboard=$DETECT_DASHBOARD" "app-changed=$DETECT_APP_CHANGED" \
+            "tests-changed=$DETECT_TESTS_CHANGED" "a11y-e2e=$DETECT_A11Y_E2E" \
+            "backlog-tracker=$DETECT_BACKLOG_TRACKER"; do
+            case "${pair#*=}" in
+              true | false) ;;
+              *)
+                printf '::error::detect-paths 的 %s 是「%s」，不是 true／false。\n' "${pair%%=*}" "${pair#*=}" >&2
+                bad=1
+                ;;
+            esac
+          done
+          exit "$bad"
+
+      - name: Checkout
+        id: checkout
+        timeout-minutes: ${{ fromJSON(env.BUDGET_CHECKOUT_MIN) }}
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+
+      - name: Setup Node.js
+        id: setup-node
+        timeout-minutes: ${{ fromJSON(env.BUDGET_SETUP_NODE_MIN) }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      # 這一步**不得加 if:**。invariant 是「全 index 無 gitlink」，
+      # 而 dashboard filter 不是全 repo 覆蓋——所有改動路徑都落在 filter 外的 PR
+      # 不會跑 verify:local:static，只掛 chain 就漏得掉。
+      # 位置：Setup Node.js（無條件）之後、Install dependencies（被 dashboard 擋）之前。
+      # 這支 CLI 只用 node builtins，沒有 npm ci 也跑得動——非 dashboard PR 正是這條路徑。
+      # run 字串與 package.json chain 入口逐字相同，鎖死雙掛同源、防兩處實作漂移。
+      - name: Bind recovery identity and report runner capacity
+        id: runner-profile
+        timeout-minutes: ${{ fromJSON(env.BUDGET_RUNNER_PROFILE_MIN) }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/ci-hosted-fallback.mjs profile
+
+      - name: 'check:no-gitlink-entries (embedded repo guard)'
+        id: no-gitlink
+        timeout-minutes: ${{ fromJSON(env.BUDGET_NO_GITLINK_MIN) }}
+        run: npm run check:no-gitlink-entries
+
+      # 同樣**不得加 if:**，理由同上。
+      # 必須帶 --base：沒有 base 時這支會退化成全樹模式，只驗 forbidden 與 legacy 漂移，
+      # allowlist 與 corpus 形狀兩條**完全不會執行**——那是看不出來的 gate 缺口。
+      # 同樣**不得加 if:**。這支 gate 掃 `.agents/skills/**` 並逐支比對
+      # `.claude/skills/**` 的 canonical（兩邊都讀），而 dashboard filter 是逐案
+      # 補出來的清單 —— 它漏過 claude.md、.gitignore、.claude/skills，這是第四次。
+      # 只讀 node builtins，不需要 npm ci。
+      # run 字串與 package.json chain 入口逐字相同，鎖死雙掛同源；
+      # `tests/scripts/pre-delete-check.test.mjs` 另外釘住這兩支 script 仍指向真檔
+      # 且 CI 這一步沒有 if:（把 package script 改成 `echo disabled` 曾能全綠通過）。
+      - name: 'check:agent-skill-adapters (Codex skill 入口 guard)'
+        id: skill-adapters
+        timeout-minutes: ${{ fromJSON(env.BUDGET_SKILL_ADAPTERS_MIN) }}
+        run: npm run check:agent-skill-adapters
+
+      - name: 'check:content-boundary (內容回流 guard)'
+        id: content-boundary
+        timeout-minutes: ${{ fromJSON(env.BUDGET_CONTENT_BOUNDARY_MIN) }}
+        run: |
+          base='${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha || inputs.source_base }}'
+          if [ -z "$base" ]; then base="$(git merge-base origin/main HEAD)"; fi
+          npm run check:content-boundary -- --base "$base"
+
+      # 同樣**不得加 if:**：刪除可以發生在任何 PR，被 dashboard filter 擋掉就等於
+      # 這道 gate 在最需要它的那種 PR（純清理、不碰 dashboard）上不存在。
+      # 只用 node builtins + git，沒有 npm ci 也跑得動，所以位置在 Install 之前。
+      # 只對 discovery surface 的刪除要求 receipt——對一般檔案刪除不吵，
+      # 一支在每個 PR 都響的 gate 會被繞過而不是被滿足。
+      - name: 'check:pre-delete (鐵律 17 破壞性裁決跨模型複審)'
+        id: pre-delete
+        timeout-minutes: ${{ fromJSON(env.BUDGET_PRE_DELETE_MIN) }}
+        run: npm run check:pre-delete -- --from-git "${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha || inputs.source_base || 'origin/main' }}"
+
+      - name: Install dependencies
+        id: npm-ci
+        timeout-minutes: ${{ fromJSON(env.BUDGET_NPM_CI_MIN) }}
+        if: needs.detect-paths.outputs.dashboard == 'true'
+        run: npm ci
+
+      # 2026-05-23: removed standalone `npm run lint` step — `verify:local`
+      # already runs lint in its chain (see package.json). Codex+Qwen R1
+      # caught the duplicate. Saves ~30s/run.
+
+      - name: Check @ts-check on new src files
+        id: tscheck-new
+        timeout-minutes: ${{ fromJSON(env.BUDGET_TSCHECK_NEW_MIN) }}
+        if: needs.detect-paths.outputs.dashboard == 'true'
+        run: npm run check:tscheck-new
+
+      # 2026-06-03 (Codex D-first consensus · D1 inner timing): split the
+      # serial verify:local chain so each sub-stage gets its own GitHub
+      # Actions step duration in the log. Previously the chain was opaque
+      # (10m58s as one step) → no way to know which step dominated. Now we
+      # can see static / tests / build durations independently and target
+      # the slowest one next.
+      - name: 'verify:local:static (lint + typecheck + checks)'
+        id: static
+        timeout-minutes: ${{ fromJSON(env.BUDGET_STATIC_MIN) }}
+        if: needs.detect-paths.outputs.dashboard == 'true'
+        env:
+          # Pin every ratchet comparison to the immutable PR base. HEAD^ lets a later commit
+          # launder earlier growth.
+          RAW_NUMBER_RATCHET_BASE_REF: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha || inputs.source_base }}
+          FINITE_FLOW_RATCHET_BASE_REF: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha || inputs.source_base }}
+          RAW_NUMBER_RATCHET_CLOSURE: ${{ inputs.raw_number_closure || false }}
+        run: |
+          node scripts/ci-static-without-launcher.mjs
+          if [ "$RAW_NUMBER_RATCHET_CLOSURE" = "true" ]; then
+            npm run check:raw-number-ratchet-closure
+          fi
+
+      # Same dashboard condition as the original full static chain; no path-based skip.
+      - name: 'test:launcher-smoke'
+        id: launcher-smoke
+        timeout-minutes: ${{ fromJSON(env.BUDGET_LAUNCHER_SMOKE_MIN) }}
+        if: needs.detect-paths.outputs.dashboard == 'true'
+        run: npm run test:launcher-smoke
+
+      # #1126: Vitest includes real Chromium build witnesses. Install before tests,
+      # including tests-only PRs; a missing browser is a failure, never a skip.
+      - name: Install Playwright Chromium
+        id: playwright-install
+        timeout-minutes: ${{ fromJSON(env.BUDGET_PLAYWRIGHT_INSTALL_MIN) }}
+        if: (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.tests-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')
+        run: npx playwright install --with-deps chromium
+
+      - name: 'verify:local:tests (vitest)'
+        id: tests
+        timeout-minutes: ${{ fromJSON(env.BUDGET_TESTS_MIN) }}
+        # Skip when only docs changed. tests-only PRs still need to run
+        # vitest (the tests themselves are the production code being changed).
+        if: needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.tests-changed == 'true'
+        run: npm run verify:local:tests
+
+      - name: 'backlog-tracker targeted contract'
+        id: backlog-tracker
+        timeout-minutes: ${{ fromJSON(env.BUDGET_BACKLOG_TRACKER_MIN) }}
+        if: needs.detect-paths.outputs.backlog-tracker == 'true'
+        run: npx vitest run tests/scripts/backlog-tracker.test.mjs
+
+      # #35：dev server 用 scripts/ci-dev-server.mjs 起停——npm run dev 在自己的程序群組（detached），
+      # stop 對整組送 SIGTERM 並從 /proc 確認群組與 LISTEN 3002 都清空；確認不了就紅。舊的 stop 只殺 npm 父程序。
+      - name: Start local dev server
+        id: dev-server-start
+        timeout-minutes: ${{ fromJSON(env.BUDGET_DEV_SERVER_START_MIN) }}
+        if: (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')
+        run: node scripts/ci-dev-server.mjs start
+
+      # smoke:ui is a marker check, not a Playwright runner, so the accessibility
+      # e2e needs its own step or its evidence never exists in CI.
+      # The spec self-skips when PORTFOLIO_BASE_URL is not the local dev server;
+      # a skip would leave this step green with zero coverage, so assert that
+      # tests actually ran and none were skipped.
+      #
+      # KNOWN GAP (2026-07-26 · PR #880): accuracyGate.spec.mjs,
+      # dailyPrincipleFreshness.spec.mjs and dataErrorStates.spec.mjs stay
+      # local-only. Clean Chromium runs on origin/main@4a387760 and PR
+      # HEAD@a6d9b14 land on the same first failures; repeated runs of main gave
+      # 0/6 four times out of five and 1/6 once (a holdings target-price 404),
+      # so the suites are dead but the exact count is flaky, not fixed.
+      # The stale part is the scenario contracts, not the product:
+      # accuracy-gate-block[data-resource=dashboard] never renders,
+      # research-panel is not visible after the tab click, and the
+      # stale-badge / data-error expectations no longer match. The testids
+      # themselves still exist in src. Updating only the navigation locators
+      # still leaves the suites failing. Wiring them in as-is would turn every
+      # app PR red; runtime cost is acceptable, semantic reliability is not.
+      # Repair or retire the scenarios without weakening their assertions,
+      # then add them behind the same non-zero/no-skip evidence guard below.
+      - name: 'a11y e2e (browser accessibility tree)'
+        id: a11y-e2e
+        timeout-minutes: ${{ fromJSON(env.BUDGET_A11Y_E2E_MIN) }}
+        if: (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')
+        run: |
+          PORTFOLIO_BASE_URL=http://127.0.0.1:3002 \
+            npx playwright test tests/e2e/a11yLiveBrowser.spec.mjs \
+            --project=chromium --reporter=json > .tmp/a11y-e2e.json
+          node -e '
+            const r = require("./.tmp/a11y-e2e.json")
+            const tests = (r.suites ?? []).flatMap(function walk(s) {
+              return [...(s.specs ?? []).flatMap(sp => sp.tests ?? []), ...(s.suites ?? []).flatMap(walk)]
+            })
+            const status = tests.map(t => t.status ?? t.results?.[0]?.status)
+            const skipped = status.filter(s => s === "skipped").length
+            const expected = status.filter(s => s === "expected" || s === "passed").length
+            console.log(`a11y e2e: ${expected} passed, ${skipped} skipped, ${tests.length} total`)
+            if (tests.length === 0) throw new Error("a11y e2e ran no tests — the accessibility evidence does not exist")
+            if (skipped > 0) throw new Error(`a11y e2e skipped ${skipped} test(s) — a skip is not evidence`)
+          '
+
+      # #1203: only a real browser shows the HPI response reaching Overview KPI,
+      # Dashboard hero and Daily print through hook -> workflows -> composer ->
+      # AppPanels; the unit tests inject the state. Same evidence guard as the
+      # a11y step above: zero tests or any skip fails the step.
+      - name: 'HPI consumers e2e (hook to three surfaces)'
+        id: hpi-e2e
+        timeout-minutes: ${{ fromJSON(env.BUDGET_HPI_E2E_MIN) }}
+        if: (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')
+        run: |
+          PORTFOLIO_BASE_URL=http://127.0.0.1:3002 \
+            npx playwright test tests/e2e/hpiConsumersEndToEnd.spec.mjs \
+            --project=chromium --reporter=json > .tmp/hpi-consumers-e2e.json
+          node -e '
+            const r = require("./.tmp/hpi-consumers-e2e.json")
+            const tests = (r.suites ?? []).flatMap(function walk(s) {
+              return [...(s.specs ?? []).flatMap(sp => sp.tests ?? []), ...(s.suites ?? []).flatMap(walk)]
+            })
+            const status = tests.map(t => t.status ?? t.results?.[0]?.status)
+            const skipped = status.filter(s => s === "skipped").length
+            const expected = status.filter(s => s === "expected" || s === "passed").length
+            console.log(`HPI consumers e2e: ${expected} passed, ${skipped} skipped, ${tests.length} total`)
+            if (tests.length === 0) throw new Error("HPI consumers e2e ran no tests — the evidence does not exist")
+            if (skipped > 0) throw new Error(`HPI consumers e2e skipped ${skipped} test(s) — a skip is not evidence`)
+          '
+
+      # #1318: chips verdict geometry exists only in a real browser — the jsdom grid strings
+      # cannot see a right-aligned verdict spilling left, or header and row columns drifting
+      # apart. Same evidence guard as above: zero tests or any skip fails the step.
+      - name: 'chips verdict geometry e2e (375 / 1280)'
+        id: chips-verdict-e2e
+        timeout-minutes: ${{ fromJSON(env.BUDGET_CHIPS_VERDICT_E2E_MIN) }}
+        if: (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')
+        run: |
+          PORTFOLIO_BASE_URL=http://127.0.0.1:3002 \
+            npx playwright test tests/e2e/chipsVerdictTrack.spec.mjs \
+            --project=chromium --reporter=json > .tmp/chips-verdict-e2e.json
+          node -e '
+            const r = require("./.tmp/chips-verdict-e2e.json")
+            const tests = (r.suites ?? []).flatMap(function walk(s) {
+              return [...(s.specs ?? []).flatMap(sp => sp.tests ?? []), ...(s.suites ?? []).flatMap(walk)]
+            })
+            const status = tests.map(t => t.status ?? t.results?.[0]?.status)
+            const skipped = status.filter(s => s === "skipped").length
+            const expected = status.filter(s => s === "expected" || s === "passed").length
+            console.log(`chips verdict e2e: ${expected} passed, ${skipped} skipped, ${tests.length} total`)
+            if (tests.length === 0) throw new Error("chips verdict e2e ran no tests — the geometry evidence does not exist")
+            if (skipped > 0) throw new Error(`chips verdict e2e skipped ${skipped} test(s) — a skip is not evidence`)
+          '
+
+      # #18: E2E evidence screenshots stay out of tracked trees, observed from outside a real Playwright run
+      # (five cases: default output, /tmp --output, the retired PLAYWRIGHT_SNAPSHOT_DIR, a retry, --output aimed
+      # at the baseline tree). The runner fails on zero tests, an unexpected skip, or any change under the
+      # protected roots. Needs only Chromium, not the dev server.
+      - name: 'e2e evidence output witness (screenshots stay out of tracked trees)'
+        id: evidence-witness
+        timeout-minutes: ${{ fromJSON(env.BUDGET_EVIDENCE_WITNESS_MIN) }}
+        if: (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')
+        run: node scripts/e2e-evidence-witness.mjs
+
+      - name: 'verify:local:build (build + health + smoke + spectrum + global tap-target + overlay)'
+        id: build
+        timeout-minutes: ${{ fromJSON(env.BUDGET_BUILD_MIN) }}
+        # Most tests-only PRs use main's last-good build. Browser-a11y gate
+        # sources are the exception: changing a spec/helper must execute the
+        # build chain that owns the live Chromium gate.
+        if: (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')
+        run: npm run verify:local:build
+
+      - name: Stop local dev server
+        id: dev-server-stop
+        timeout-minutes: ${{ fromJSON(env.BUDGET_DEV_SERVER_STOP_MIN) }}
+        if: always() && (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')
+        env:
+          # start 被跳過（outcome=skipped）時 stop 不讀舊 state；其餘情況都要有本輪 state 才清
+          START_OUTCOME: ${{ steps.dev-server-start.outcome }}
+        run: node scripts/ci-dev-server.mjs stop
+      # 最後一步（ci-time-budget R4）：
+      # ① 成功守門——依 config/ci-verify-local-steps.json 每一步的 if 與上面五個 filter，
+      #    算出「該跑」的步驟，`steps.<id>.outcome` 必須是 success；不該跑的必須是 skipped。
+      #    該跑卻 skipped（if 被改成恆假、前一步失敗）一律紅，不靠 job 自然結論。
+      # ② 使用率——讀本 run／attempt 的 jobs API，逐步印「實際秒數／預算／使用率」，≥80% 發
+      #    warning；讀不到就印「無法量測」並 warning，不當作 0%。它只量到此前已完成的步驟。
+      - name: 'Step outcomes and time budget report'
+        id: final-guard
+        timeout-minutes: ${{ fromJSON(env.BUDGET_FINAL_GUARD_MIN) }}
+        if: always()
+        env:
+          STEP_OUTCOMES: ${{ toJSON(steps) }}
+          GITHUB_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        # checkout 沒跑時（前面已失敗）腳本不存在：說清楚原因再紅，不要只留 `Cannot find module`
+        # （隔離 fixture run 37192951911 只印出 `cp: cannot stat`）。
+        run: |
+          if [ ! -f scripts/ci-verify-local-final.mjs ]; then
+            printf '::error::checkout 沒有跑（前面的步驟已失敗），無法依步驟結果判定；以前面那個失敗為準。\n' >&2
+            exit 1
+          fi
+          node scripts/ci-hosted-fallback.mjs bind
+          node scripts/ci-verify-local-final.mjs
+
+  verify-agent-bridge:
+    needs: detect-paths
+    if: needs.detect-paths.outputs.agent-bridge == 'true'
+    # Legacy in-tree Bridge check retains its required work when path-filtered on;
+    # the standalone P2 owner manages the separate repo's CI. Dispatch is full lane.
+    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-latest' || fromJSON(needs.detect-paths.outputs.pool || '["self-hosted","jcv-dev"]') }}
+    timeout-minutes: 15
+    env:
+      TZ: Asia/Taipei
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      # 2026-07-30 (parse gate)：agent-bridge job 只跑 lint（=eslint src/ api/）、
+      # typecheck 與自己的 vitest，全都碰不到 agent-bridge-standalone/ 底下的
+      # .mjs。agent-bridge-only 的 PR 若 dashboard=false，parse gate 就一次都沒跑。
+      - name: Parse gate (tracked .mjs/.cjs/.js/.py)
+        run: npm run check:parseable
+
+      - name: Agent-bridge unit tests
+        run: npx vitest run tests/agent-bridge/

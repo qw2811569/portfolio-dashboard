@@ -1,0 +1,131 @@
+name: PR scope
+
+# 從 `ci.yml` 的 `verify-local` 拆出來（2026-08-01）。
+#
+# 為什麼拆：scope check 本身跑不到一秒，但它住在 26 分鐘的 `verify-local` 裡，
+# 而 `ci.yml` 的 trigger 收 `edited`（刻意的：防止有人在 CI 綠之後把 scope
+# 宣告刪掉）。結果是**每改一次 PR body 就重跑一次 26 分鐘的完整 CI**。
+# 2026-07-31 那天我改了四次 body ＝ 四次多餘的全套。
+#
+# 拆開之後：body 編輯只跑這支（秒級），`ci.yml` 不再收 `edited`。
+#
+# ## base retarget 的處理（Codex review 指出的坑）
+#
+# `edited` 不只在 body 改動時發生——**改 title 與改 base 也是 `edited`**。
+# 把 `edited` 從 `ci.yml` 拿掉之後，改 base 就不會重跑 heavy CI，
+# 而不同的 base 代表不同的 merge 結果，舊的綠燈不再成立。
+#
+# 所以這支對 base 改動**fail-closed**：偵測到 `changes.base` 就直接紅，
+# 要求作者推一個 commit 讓 heavy CI 在新 base 上重跑。
+# 這比「靜默沿用舊綠燈」安全，也比「讓 body 編輯重跑 26 分鐘」便宜。
+#
+# 另一層保險已經存在：`scripts/merge-pr.mjs` 合併前會驗
+# 「origin/main 是 tested head 的 ancestor」，base 前進造成的 stale-green
+# 在那裡會被擋下。這支擋的是更早的那一步。
+
+on:
+  pull_request:
+    branches:
+      - main
+    types: [opened, synchronize, reopened, edited]
+
+concurrency:
+  group: pr-scope-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  pr-scope:
+    # Only the literal true opts into hosted; unset/false keeps both required checks runnable.
+    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","jcv-dev"]') }}
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          # 逐字沿用 ci.yml 的表達式：`check-pr-scope.test.mjs` 的 wiring
+          # tooth 會字面比對它，換寫法會讓那條 witness 失效。
+          # 本 workflow 只在 PR 上跑，兩個分支等價。
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+
+      # 判斷本身在 `scripts/check-base-retarget.mjs`，這裡只剩薄接線
+      # ——所以它排在 checkout 之後（script 在 repo 裡）。
+      #
+      # 原本是一行 step `if:`，而 witness 是 parse YAML 比對條件字串。
+      # 那擋不住靜態繳械：`continue-on-error: true`、`if: false && <原條件>`、
+      # 以及 Codex 打出來的**互斥但保留所有既有子串**
+      #（`action == 'synchronize' && action == 'edited' && …`——guard 永遠
+      # 不可達，而 21/21 仍綠）。把 vector 一個個加進 regex allowlist 是輸的遊戲。
+      #
+      # 搬進 script 之後，測試餵 event fixture 驗**行為**，條件寫成什麼形狀
+      # 都不影響結論。**這一步沒有 `if:`**——它自己讀 event 自己決定。
+      #
+      # 順帶解掉 shell injection：ref 名稱不再展開進 `run:`
+      #（`evil$(id)` 通得過 `git check-ref-format --branch`）。
+      - name: Refuse a base retarget without a fresh heavy run
+        run: node scripts/check-base-retarget.mjs
+
+      - name: Check Authorized scope against every touched file
+        # 這條 `if` 在本 workflow 是恆真（trigger 只有 pull_request），
+        # 保留是為了讓 check-pr-scope.test.mjs 的 wiring tooth 仍然釘得住
+        # 「gate 只在 PR 事件跑」這個不變式——搬家不該讓 witness 變弱。
+        if: github.event_name == 'pull_request'
+        env:
+          PR_SCOPE_BASE_REF: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git rev-parse --verify "$PR_SCOPE_BASE_REF^{commit}" > /dev/null
+
+          gate_source="$(mktemp "${RUNNER_TEMP:?RUNNER_TEMP must be set}/check-pr-scope-base.XXXXXX.mjs")"
+          trap 'rm -f -- "$gate_source"' EXIT
+
+          # Resolve the gate from a ref by mode, not by name. A git symlink is also
+          # a `blob`, so a type check alone would accept one and then `git show`
+          # would emit its target path as if it were source. Only regular files
+          # (100644/100755) are accepted, from the base first and this branch second.
+          gate_path=scripts/check-pr-scope.mjs
+          entry_meta() { git ls-tree "$1" -- "$gate_path" | awk '{print $1, $2}'; }
+          is_regular_blob() {
+            case "$1" in
+              '100644 blob' | '100755 blob') return 0 ;;
+              *) return 1 ;;
+            esac
+          }
+
+          base_meta="$(entry_meta "$PR_SCOPE_BASE_REF")"
+          head_meta="$(entry_meta HEAD)"
+
+          if is_regular_blob "$base_meta"; then
+            git show "$PR_SCOPE_BASE_REF:$gate_path" > "$gate_source"
+            echo "[check-pr-scope] Gate source: base branch $PR_SCOPE_BASE_REF."
+          elif [ -n "$base_meta" ]; then
+            echo "[check-pr-scope] FAIL: base ($PR_SCOPE_BASE_REF) has $gate_path as '$base_meta', not a regular file." >&2
+            exit 2
+          elif is_regular_blob "$head_meta"; then
+            # Read from the commit rather than the worktree so an index-only or
+            # locally-deleted file cannot silently change what runs.
+            git show "HEAD:$gate_path" > "$gate_source"
+            echo "[check-pr-scope] KNOWN GAP S3 bootstrap fallback: verified base has no $gate_path; gate source is PR head."
+          elif [ -n "$head_meta" ]; then
+            echo "[check-pr-scope] FAIL: this branch has $gate_path as '$head_meta', not a regular file." >&2
+            exit 2
+          else
+            # Neither the verified base nor this branch carries the gate. Seen live
+            # on PRs branched before the gate landed and never rebased: `cp` failed
+            # with a bare "cannot stat", which says nothing about the actual cause.
+            echo "[check-pr-scope] FAIL: neither the verified base ($PR_SCOPE_BASE_REF) nor this branch contains $gate_path." >&2
+            echo "[check-pr-scope] This branch predates the scope gate. Rebase onto main to pick it up:" >&2
+            echo "[check-pr-scope]   git fetch origin main && git rebase origin/main" >&2
+            exit 2
+          fi
+
+          node "$gate_source" --base "$PR_SCOPE_BASE_REF"
+
+      - name: Record workflow provenance
+        run: |
+          printf 'workflow_ref=%s\nworkflow_sha=%s\nref=%s\nsha=%s\n' \
+            "$GITHUB_WORKFLOW_REF" "$GITHUB_WORKFLOW_SHA" "$GITHUB_REF" "$GITHUB_SHA"

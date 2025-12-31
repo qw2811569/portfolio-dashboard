@@ -1,0 +1,24 @@
+{
+  "executor": "claude",
+  "targets": [
+    "tests/e2e/mViewCompareStrip.spec.mjs",
+    "tests/e2e/snapshots/chromium/b5-holiday-overview-freshness.png"
+  ],
+  "cross_model_review": {
+    "reviewer": "codex",
+    "verdict": "approve_with_findings",
+    "round": ".tmp/overview-compare-1099/discussion.md Round 4（有條件的設計裁決）、Round 6 與 Round 8（接受把 375px 斷言搬進 b5）、Round 14（實作的 source 複審，並更正 desktop 那支的有效期待）、Round 16（更正：route.overview 不等於原本的互動期待）；Round 18（要求把退役畫面移出現行 snapshot 路徑、b5 改寫到忽略的輸出）；Round 20（依鐵律 17 複審並接受刪除這張截圖，三維 10.0 LGTM）",
+    "condition": "刪除前先把 375×667 時 overview-summary-metrics-grid 的 gridTemplateColumns 為 minmax(0px,1fr) 的斷言搬到可正常進 overview 的 E2E（Round 4 原文：「可刪整支 spec，但須先把該唯一 375px browser assertion 移到可正常進 overview 的 E2E」）",
+    "how": "Round 4：Codex 以 git grep 掃 origin/main 的 src/tests/scripts/docs，列出 dashboard-compare-(strip|summary|insight) 與 buildDashboardCompareStrip 的每個引用並逐項處置；三支 test 都先經 seedDashboard 要求一個 dashboard 不渲染的 strip 可見（fd8b66c0:tests/e2e/mViewCompareStrip.spec.mjs:57-73），所以三支都跑不到後面的斷言。Round 14：Codex 在 detached worktree 逐項核對實作並跑 6 支 mutation，更正 Round 4 的「唯一有效斷言」說法——第一支在舊 strip click 之後驗 overview grid 可見（:92-97）仍是有效的頁面期待，只是舊 click 路徑作廢；第三支全是退役 strip。"
+  },
+  "per_test_disposition": {
+    "desktop dashboard compare strip, then overview grid visible (:77-99)": "舊的「點 dashboard strip 進 overview、看到 grid」這條互動隨 strip 退役，沒有替代的互動 E2E（未覆蓋）。globalTapTargets 的 route.overview 只證明直接開 /overview 可達，而且 marker 容許 overview-empty-state，不保證有資料的 grid；有資料時 grid 的單欄呈現由 b5 的 component harness 驗（Codex Round 16 更正）",
+    "iphone se overview summary metrics collapse (:101-117)": "唯一沒被其他路徑覆蓋、需要搬移的斷言：已搬到 tests/e2e/b5FreshnessDogfood.spec.mjs 的「overview summary metrics collapse to one column at 375px」，同一個 375×667 viewport、同一個正規化比對，改成直接 mount OverviewPanel（component harness，不驗完整 app 路由）",
+    "iphone se compare strip readable on dashboard (:119-129)": "全部是退役 strip，沒有要保留的期待",
+    "tests/e2e/snapshots/chromium/b5-holiday-overview-freshness.png": "tracked 證據截圖，畫面仍是退役前的「今日休市 · 兩組合都先停在前一個交易日的收盤價」headline，與現行 b5 的「沒有 headline」斷言相反（Codex Round 18）。b5 的總覽截圖改寫到 Playwright 被忽略的 per-test 輸出（testInfo.outputPath），這張已沒有任何產生者，所以刪除；舊畫面留在 git 歷史：`git show 98871542a:tests/e2e/snapshots/chromium/b5-holiday-overview-freshness.png`。同 spec 的 Saturday 截圖跟 #1099 無關，維持原樣，由 followups #18 處理共用機制。"
+  },
+  "condition_fulfilled_by": "source：b5 新增那支（見上）。瀏覽器：2026-09-30 本機系統 Chrome＋vite dev server（port 3012）跑 b5 三支 3/3 通過，其中 375px 那支 910ms；globalTapTargets route-matrix 320px／375px 2/2 通過。截圖（本機 Chrome，未進版控，Codex Round 16：不放進共用的 snapshots/chromium）存在 .tmp/overview-compare-1099/evidence/local-chrome-2026-09-30-b5-overview-summary-grid-375.png（sha256 ddd550b9ca3a60322e7deebb3466db3aacccbda2bde7ffa895e5219e8831a501），三張卡單欄直排。CI 用的是 repo config 的 chromium，本機因為沒有 build 1217 改用 channel: chrome。",
+  "discovery_smoke": {},
+  "not_a_discovery_surface": "tests/e2e/ 不在 scripts/pre-delete-check.mjs 的 DISCOVERY_SURFACES。Playwright 以 testDir 列舉 spec；逐檔 `npx playwright test --list --project=chromium tests/e2e/b5FreshnessDogfood.spec.mjs` 在刪除後列出 3 支（含新的 375px 那支）。整個目錄一起 --list 會因既有的 `Cannot redefine property: Symbol($$jest-matchers-object)` 回 0 支，那不是證據，沒有採用。`--from-git` 只證明刪除不在 discovery surface，不是人工裁決完成的證據。",
+  "ci_coverage": "被刪的 spec 與 b5 都不在 CI 的 e2e 步驟裡，兩者都是手動跑；globalTapTargets 在 CI 的 a11y-e2e 裡。"
+}

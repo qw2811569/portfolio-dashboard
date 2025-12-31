@@ -1,0 +1,1326 @@
+{
+  "$comment": "Machine-generated finite-flow fingerprints for legacy raw Number coercions that reach controlling Number.isFinite guards. Each entry binds file + source anchor + complete guard anchor; entries may only be removed, never added or replaced relative to the PR base.",
+  "version": 1,
+  "scope": {
+    "directories": ["src", "api"],
+    "rule": "codebase-rules/no-isfinite-number-coercion"
+  },
+  "total": 235,
+  "fileCount": 98,
+  "flows": [
+    {
+      "file": "api/_lib/ai-provider.js",
+      "sourceAnchor": "const thinkingBudget = Number(process.env.AI_THINKING_BUDGET_TOKENS || 2048)",
+      "guardAnchor": "Number.isFinite(thinkingBudget)",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/analysis-history.js",
+      "sourceAnchor": "const numericCode = Number(error?.code || error?.status || error?.statusCode)",
+      "guardAnchor": "Number.isFinite(numericCode) && numericCode >= 500",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/append-log-store.js",
+      "sourceAnchor": "const generation = Number(versionToken)",
+      "guardAnchor": "!Number.isFinite(generation) || generation < 0",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/append-log-store.js",
+      "sourceAnchor": "const maxRetries = Number.isFinite(Number(options.maxRetries))",
+      "guardAnchor": "Number.isFinite(Number(options.maxRetries))",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/append-log-store.js",
+      "sourceAnchor": "const retryDelayMs = Number.isFinite(Number(options.retryDelayMs))",
+      "guardAnchor": "Number.isFinite(Number(options.retryDelayMs))",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/benchmark-snapshots.js",
+      "sourceAnchor": "const numeric = Number(value)",
+      "guardAnchor": "Number.isFinite(numeric)",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/brain-store.js",
+      "sourceAnchor": "const millis = Number(match[1])",
+      "guardAnchor": "Number.isFinite(millis)",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/brain-store.js",
+      "sourceAnchor": "const parsed = Number(process.env.HOLDINGS_BACKUP_RETENTION_DAYS)",
+      "guardAnchor": "Number.isFinite(parsed) && parsed >= 0",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/brain-store.js",
+      "sourceAnchor": "const parsed = Number(process.env.PERSISTENT_STATE_BACKUP_RETENTION_DAYS)",
+      "guardAnchor": "Number.isFinite(parsed) && parsed >= 0",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/chips/aggregate.js",
+      "sourceAnchor": "const n = Number(value)",
+      "guardAnchor": "Number.isFinite(n)",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/chips/build-record.js",
+      "sourceAnchor": "const first = Number(clean[0].close)",
+      "guardAnchor": "!Number.isFinite(first) || !Number.isFinite(last) || first === 0",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/chips/build-record.js",
+      "sourceAnchor": "const last = Number(clean[clean.length - 1].close)",
+      "guardAnchor": "!Number.isFinite(first) || !Number.isFinite(last) || first === 0",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/chips/build-record.js",
+      "sourceAnchor": "const timeoutMs = Number(options.priceTimeoutMs ?? options.timeoutMs)",
+      "guardAnchor": "Number.isFinite(timeoutMs) && timeoutMs > 0",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/chips/divergence.js",
+      "sourceAnchor": "const n = Number(value)",
+      "guardAnchor": "Number.isFinite(n)",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/chips/focus-series.js",
+      "sourceAnchor": "const n = Number(v)",
+      "guardAnchor": "Number.isFinite(n)",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/chips/sector-flow-builder.js",
+      "sourceAnchor": "const n = Number(String(value).replace(/,/g, ''))",
+      "guardAnchor": "Number.isFinite(n)",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/chips/sector-flow-resolver.js",
+      "sourceAnchor": "const numeric = Number(value)",
+      "guardAnchor": "!Number.isFinite(numeric) || numeric <= 0",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/cnyes-target-price.js",
+      "sourceAnchor": "Number.isFinite(Number(aggregate.firmsCount)) ? `${aggregate.firmsCount} 家機構估值` : '',",
+      "guardAnchor": "Number.isFinite(Number(aggregate.firmsCount))",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/cnyes-target-price.js",
+      "sourceAnchor": "Number.isFinite(Number(aggregate.max)) ? `最高 ${aggregate.max}` : '',",
+      "guardAnchor": "Number.isFinite(Number(aggregate.max))",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/cnyes-target-price.js",
+      "sourceAnchor": "Number.isFinite(Number(aggregate.meanTarget)) ? `均值 ${aggregate.meanTarget}` : '',",
+      "guardAnchor": "Number.isFinite(Number(aggregate.meanTarget))",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/cnyes-target-price.js",
+      "sourceAnchor": "Number.isFinite(Number(aggregate.medianTarget)) ? `中位數 ${aggregate.medianTarget}` : '',",
+      "guardAnchor": "Number.isFinite(Number(aggregate.medianTarget))",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/cnyes-target-price.js",
+      "sourceAnchor": "Number.isFinite(Number(aggregate.min)) ? `最低 ${aggregate.min}` : '',",
+      "guardAnchor": "Number.isFinite(Number(aggregate.min))",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/cnyes-target-price.js",
+      "sourceAnchor": "const firmsCount = Number(row.numEst)",
+      "guardAnchor": "!Number.isFinite(firmsCount) || firmsCount <= 0",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/cnyes-target-price.js",
+      "sourceAnchor": "const parsed = Number(value)",
+      "guardAnchor": "Number.isFinite(parsed) && parsed > 0",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/cron-lock.js",
+      "sourceAnchor": "const acquiredAt = Number(parsed.acquiredAt)",
+      "guardAnchor": "!Number.isFinite(pid) || !Number.isFinite(acquiredAt) || !Number.isFinite(expiresAt)",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/cron-lock.js",
+      "sourceAnchor": "const expiresAt = Number(parsed.expiresAt)",
+      "guardAnchor": "!Number.isFinite(pid) || !Number.isFinite(acquiredAt) || !Number.isFinite(expiresAt)",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/cron-lock.js",
+      "sourceAnchor": "const pid = Number(parsed.pid)",
+      "guardAnchor": "!Number.isFinite(pid) || !Number.isFinite(acquiredAt) || !Number.isFinite(expiresAt)",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/cron-lock.js",
+      "sourceAnchor": "const pid = Number(parsed?.pid)",
+      "guardAnchor": "!Number.isFinite(pid) || pid <= 0",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/daily-snapshot.js",
+      "sourceAnchor": "const numeric = Number(payload?.schemaVersion)",
+      "guardAnchor": "Number.isFinite(numeric)",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/daily-snapshot.js",
+      "sourceAnchor": "schemaVersion: Number.isFinite(Number(schemaVersion)) ? Number(schemaVersion) : null,",
+      "guardAnchor": "Number.isFinite(Number(schemaVersion))",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/finmind-day-cache.js",
+      "sourceAnchor": "const ts = Number(parsed.ts)",
+      "guardAnchor": "!Number.isFinite(ts)",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/finmind-day-cache.js",
+      "sourceAnchor": "return Number.isFinite(Number(value)) && Number(value) >= 0",
+      "guardAnchor": "Number.isFinite(Number(value)) && Number(value) >= 0",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/finmind-governor.js",
+      "sourceAnchor": "const raw = Number(process.env.FINMIND_RATE_LIMIT_COOLDOWN_MS)",
+      "guardAnchor": "!Number.isFinite(raw) || raw <= 0",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/finmind-server-cache.js",
+      "sourceAnchor": "const ts = Number(parsed?.ts)",
+      "guardAnchor": "Number.isFinite(ts)",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/gcs-storage.js",
+      "sourceAnchor": "const numeric = Number(value)",
+      "guardAnchor": "Number.isFinite(numeric) && numeric >= 0",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/gcs-storage.js",
+      "sourceAnchor": "const parsed = Number(raw)",
+      "guardAnchor": "Number.isFinite(parsed) && parsed > 0",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/gcs-storage.js",
+      "sourceAnchor": "if (value === 0 || Number.isFinite(Number(value))) {",
+      "guardAnchor": "value === 0 || Number.isFinite(Number(value))",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/hybrid-store.js",
+      "sourceAnchor": "const generation = Number(value)",
+      "guardAnchor": "Number.isFinite(generation) && generation >= 0",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/hybrid-store.js",
+      "sourceAnchor": "const numeric = Number(candidate)",
+      "guardAnchor": "!Number.isFinite(numeric) || numeric < 0",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/hybrid-store.js",
+      "sourceAnchor": "const numericCode = Number(item?.code || item?.status || item?.statusCode)",
+      "guardAnchor": "Number.isFinite(numericCode) && numericCode >= 500",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/portfolio-policy.js",
+      "sourceAnchor": "if (!Number.isFinite(Number(payload.exp)) || Number(payload.exp) <= now) return null",
+      "guardAnchor": "!Number.isFinite(Number(payload.exp)) || Number(payload.exp) <= now",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/portfolio-snapshots.js",
+      "sourceAnchor": "const count = Number(sourceCounts?.[normalized])",
+      "guardAnchor": "Number.isFinite(count) && count > 0",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/portfolio-snapshots.js",
+      "sourceAnchor": "const numeric = Number(value)",
+      "guardAnchor": "Number.isFinite(numeric)",
+      "count": 2
+    },
+    {
+      "file": "api/_lib/prefix-store.js",
+      "sourceAnchor": "const numeric = Number(value)",
+      "guardAnchor": "!Number.isFinite(numeric) || numeric < 0",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/prefix-store.js",
+      "sourceAnchor": "const numeric = Number(value)",
+      "guardAnchor": "!Number.isFinite(numeric) || numeric <= 0",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/prefix-store.js",
+      "sourceAnchor": "const numeric = Number(value)",
+      "guardAnchor": "Number.isFinite(numeric) && numeric >= 0",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/retry-with-backoff.js",
+      "sourceAnchor": "const number = Number(value)",
+      "guardAnchor": "Number.isFinite(number)",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/retry-with-backoff.js",
+      "sourceAnchor": "const seconds = Number(raw)",
+      "guardAnchor": "Number.isFinite(seconds)",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/silent-drop-log-summary.js",
+      "sourceAnchor": "const number = Number(value)",
+      "guardAnchor": "Number.isFinite(number)",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/silent-drop-mute-store.js",
+      "sourceAnchor": "const durationMs = Number(value)",
+      "guardAnchor": "!Number.isFinite(durationMs) || durationMs <= 0",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/silentDropLog.js",
+      "sourceAnchor": "const maxBytes = Number.isFinite(Number(options.maxBytes))",
+      "guardAnchor": "Number.isFinite(Number(options.maxBytes))",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/silentDropLog.js",
+      "sourceAnchor": "const number = Number(value)",
+      "guardAnchor": "Number.isFinite(number)",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/singleton-store.js",
+      "sourceAnchor": "const generation = Number(versionToken)",
+      "guardAnchor": "!Number.isFinite(generation) || generation < 0",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/singleton-store.js",
+      "sourceAnchor": "const numeric = Number(value)",
+      "guardAnchor": "!Number.isFinite(numeric) || numeric < 0",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/snapshot-walkback.js",
+      "sourceAnchor": "const numeric = Number(value)",
+      "guardAnchor": "!Number.isFinite(numeric) || numeric < 0",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/tracked-stocks-store.js",
+      "sourceAnchor": "const generation = Number(versionToken)",
+      "guardAnchor": "!Number.isFinite(generation) || generation < 0",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/twse-market-data.js",
+      "sourceAnchor": "const parsed = Number(raw)",
+      "guardAnchor": "Number.isFinite(parsed)",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/twse-market-data.js",
+      "sourceAnchor": "const status = Number(error?.status ?? error?.statusCode ?? error?.response?.status)",
+      "guardAnchor": "Number.isFinite(status)",
+      "count": 1
+    },
+    {
+      "file": "api/_lib/twse-official-daily-limiter.js",
+      "sourceAnchor": "const raw = Number(globalThis.process?.env?.TWSE_OFFICIAL_DAILY_MAX_IN_FLIGHT)",
+      "guardAnchor": "!Number.isFinite(raw) || raw <= 0",
+      "count": 1
+    },
+    {
+      "file": "api/analyst-reports.js",
+      "sourceAnchor": "const confidence = Number(insight?.confidence)",
+      "guardAnchor": "Number.isFinite(confidence)",
+      "count": 1
+    },
+    {
+      "file": "api/analyst-reports.js",
+      "sourceAnchor": "const target = Number(match?.[1])",
+      "guardAnchor": "Number.isFinite(target) && target > 0",
+      "count": 1
+    },
+    {
+      "file": "api/analyst-reports.js",
+      "sourceAnchor": "const targetFromInsight = Number(insight?.target)",
+      "guardAnchor": "Number.isFinite(targetFromInsight) && targetFromInsight > 0 && (targetType === 'price-target' || TARGET_CUE_REGEX.test(itemText))",
+      "count": 1
+    },
+    {
+      "file": "api/brain.js",
+      "sourceAnchor": "const parsed = Number(value)",
+      "guardAnchor": "Number.isFinite(parsed) && parsed > 0",
+      "count": 1
+    },
+    {
+      "file": "api/chips-overview.js",
+      "sourceAnchor": "const n = Number(value)",
+      "guardAnchor": "Number.isFinite(n)",
+      "count": 1
+    },
+    {
+      "file": "api/close-price.js",
+      "sourceAnchor": "const close = Number(row?.close)",
+      "guardAnchor": "Number.isFinite(close) && close > 0",
+      "count": 1
+    },
+    {
+      "file": "api/close-price.js",
+      "sourceAnchor": "const prevClose = Number(row?.previousClose)",
+      "guardAnchor": "Number.isFinite(prevClose) && prevClose > 0",
+      "count": 1
+    },
+    {
+      "file": "api/cmoney-notes.js",
+      "sourceAnchor": "const parsed = Number(normalized)",
+      "guardAnchor": "Number.isFinite(parsed)",
+      "count": 1
+    },
+    {
+      "file": "api/cron/collect-chips.js",
+      "sourceAnchor": "const normalized = Number(value)",
+      "guardAnchor": "!Number.isFinite(normalized) || normalized < 1",
+      "count": 1
+    },
+    {
+      "file": "api/cron/collect-close.js",
+      "sourceAnchor": "const numeric = Number(value)",
+      "guardAnchor": "!Number.isFinite(numeric) || numeric < 1",
+      "count": 2
+    },
+    {
+      "file": "api/cron/collect-close.js",
+      "sourceAnchor": "const timeout = Number(options.timeoutMs || process.env.COLLECT_CLOSE_TIMEOUT_MS)",
+      "guardAnchor": "Number.isFinite(timeout) && timeout > 0",
+      "count": 1
+    },
+    {
+      "file": "api/cron/collect-news.js",
+      "sourceAnchor": "const status = Number(value?.status ?? value?.statusCode ?? value?.response?.status)",
+      "guardAnchor": "Number.isFinite(status)",
+      "count": 1
+    },
+    {
+      "file": "api/cron/collect-news.js",
+      "sourceAnchor": "fallbackRawItemCount: Number.isFinite(Number(result?.fallbackRawItemCount))",
+      "guardAnchor": "Number.isFinite(Number(result?.fallbackRawItemCount))",
+      "count": 1
+    },
+    {
+      "file": "api/cron/collect-news.js",
+      "sourceAnchor": "queryCount: Number.isFinite(Number(result?.queryCount)) ? Number(result.queryCount) : 1,",
+      "guardAnchor": "Number.isFinite(Number(result?.queryCount))",
+      "count": 1
+    },
+    {
+      "file": "api/cron/compute-valuations.js",
+      "sourceAnchor": "const price = Number(row?.close)",
+      "guardAnchor": "!code || !Number.isFinite(price) || price <= 0",
+      "count": 1
+    },
+    {
+      "file": "api/cron/confirm-daily-report.js",
+      "sourceAnchor": "const applicableDatasets = Number(item?.applicableDatasets)",
+      "guardAnchor": "Number.isFinite(applicableDatasets) && applicableDatasets >= 0",
+      "count": 1
+    },
+    {
+      "file": "api/cron/confirm-daily-report.js",
+      "sourceAnchor": "const direct = Number(report?.finmindConfirmation?.applicableDatasets)",
+      "guardAnchor": "Number.isFinite(direct) && direct >= 0",
+      "count": 1
+    },
+    {
+      "file": "api/cron/confirm-daily-report.js",
+      "sourceAnchor": "const hour = Number(parts.hour)",
+      "guardAnchor": "!Number.isFinite(hour) || !Number.isFinite(minute)",
+      "count": 1
+    },
+    {
+      "file": "api/cron/confirm-daily-report.js",
+      "sourceAnchor": "const minute = Number(parts.minute)",
+      "guardAnchor": "!Number.isFinite(hour) || !Number.isFinite(minute)",
+      "count": 1
+    },
+    {
+      "file": "api/cron/confirm-daily-report.js",
+      "sourceAnchor": "const totalDatasets = Number(item?.totalDatasets)",
+      "guardAnchor": "Number.isFinite(totalDatasets) && totalDatasets >= 0",
+      "count": 1
+    },
+    {
+      "file": "api/cron/generate-daily-analysis.js",
+      "sourceAnchor": "const fallbackRank = Number.isFinite(Number(result.fallbackRank))",
+      "guardAnchor": "Number.isFinite(Number(result.fallbackRank))",
+      "count": 1
+    },
+    {
+      "file": "api/cron/generate-daily-analysis.js",
+      "sourceAnchor": "const monthsBack = Number.isFinite(Number(result.monthsBack ?? canonicalRevenue?.monthsBack))",
+      "guardAnchor": "Number.isFinite(Number(result.monthsBack ?? canonicalRevenue?.monthsBack))",
+      "count": 1
+    },
+    {
+      "file": "api/cron/generate-daily-analysis.js",
+      "sourceAnchor": "const number = Number(String(value).replace(/,/g, '').replace(/[%％]/g, '').trim())",
+      "guardAnchor": "Number.isFinite(number)",
+      "count": 1
+    },
+    {
+      "file": "api/cron/generate-daily-analysis.js",
+      "sourceAnchor": "fallbackRank: Number.isFinite(Number(result.fallbackRank)) ? Number(result.fallbackRank) : -1,",
+      "guardAnchor": "Number.isFinite(Number(result.fallbackRank))",
+      "count": 1
+    },
+    {
+      "file": "api/cron/generate-daily-analysis.js",
+      "sourceAnchor": "fallbackRank: Number.isFinite(Number(result.fallbackRank)) ? Number(result.fallbackRank) : 0,",
+      "guardAnchor": "Number.isFinite(Number(result.fallbackRank))",
+      "count": 1
+    },
+    {
+      "file": "api/cron/generate-daily-analysis.js",
+      "sourceAnchor": "monthsBack: Number.isFinite(Number(result.monthsBack)) ? Number(result.monthsBack) : 0,",
+      "guardAnchor": "Number.isFinite(Number(result.monthsBack))",
+      "count": 2
+    },
+    {
+      "file": "api/cron/snapshot-portfolios.js",
+      "sourceAnchor": "const price = Number(row?.close)",
+      "guardAnchor": "!code || !Number.isFinite(price) || price <= 0",
+      "count": 1
+    },
+    {
+      "file": "api/cron/snapshot-portfolios.js",
+      "sourceAnchor": "const price = Number(row?.closingPrice)",
+      "guardAnchor": "!code || !Number.isFinite(price) || price <= 0",
+      "count": 2
+    },
+    {
+      "file": "api/event-calendar.js",
+      "sourceAnchor": "const numeric = Number(rangeDays)",
+      "guardAnchor": "!Number.isFinite(numeric)",
+      "count": 1
+    },
+    {
+      "file": "api/event-calendar.js",
+      "sourceAnchor": "const offset = Number(days)",
+      "guardAnchor": "!key || !Number.isFinite(offset)",
+      "count": 1
+    },
+    {
+      "file": "api/event-calendar.js",
+      "sourceAnchor": "const year = Number(todayKey?.slice(0, 4))",
+      "guardAnchor": "!todayKey || !endDate || !Number.isFinite(year)",
+      "count": 1
+    },
+    {
+      "file": "api/finmind.js",
+      "sourceAnchor": "const dayNumber = Number(day)",
+      "guardAnchor": "!Number.isFinite(rocYear) || !Number.isFinite(monthNumber) || !Number.isFinite(dayNumber)",
+      "count": 1
+    },
+    {
+      "file": "api/finmind.js",
+      "sourceAnchor": "const explicitDays = Number(readQueryValue(days))",
+      "guardAnchor": "Number.isFinite(explicitDays) && explicitDays > 0",
+      "count": 1
+    },
+    {
+      "file": "api/finmind.js",
+      "sourceAnchor": "const explicitWindowDays = Number(readQueryValue(windowDays))",
+      "guardAnchor": "Number.isFinite(explicitWindowDays) && explicitWindowDays > 0",
+      "count": 1
+    },
+    {
+      "file": "api/finmind.js",
+      "sourceAnchor": "const monthNumber = Number(month)",
+      "guardAnchor": "!Number.isFinite(rocYear) || !Number.isFinite(monthNumber) || !Number.isFinite(dayNumber)",
+      "count": 1
+    },
+    {
+      "file": "api/finmind.js",
+      "sourceAnchor": "const number = Number(normalized)",
+      "guardAnchor": "Number.isFinite(number)",
+      "count": 1
+    },
+    {
+      "file": "api/finmind.js",
+      "sourceAnchor": "const publishHour = Number(publishWindow.hour)",
+      "guardAnchor": "!Number.isFinite(publishHour) && !Number.isFinite(publishMinute)",
+      "count": 1
+    },
+    {
+      "file": "api/finmind.js",
+      "sourceAnchor": "const publishHour = Number(publishWindow.hour)",
+      "guardAnchor": "Number.isFinite(publishHour)",
+      "count": 1
+    },
+    {
+      "file": "api/finmind.js",
+      "sourceAnchor": "const publishMinute = Number(publishWindow.minute)",
+      "guardAnchor": "!Number.isFinite(publishHour) && !Number.isFinite(publishMinute)",
+      "count": 1
+    },
+    {
+      "file": "api/finmind.js",
+      "sourceAnchor": "const publishMinute = Number(publishWindow.minute)",
+      "guardAnchor": "Number.isFinite(publishMinute)",
+      "count": 1
+    },
+    {
+      "file": "api/finmind.js",
+      "sourceAnchor": "const rocYear = Number(year)",
+      "guardAnchor": "!Number.isFinite(rocYear) || !Number.isFinite(monthNumber) || !Number.isFinite(dayNumber)",
+      "count": 1
+    },
+    {
+      "file": "api/finmind.js",
+      "sourceAnchor": "const status = Number(error?.status)",
+      "guardAnchor": "!Number.isFinite(status)",
+      "count": 1
+    },
+    {
+      "file": "api/finmind.js",
+      "sourceAnchor": "const windowDays = Number(daysRequested)",
+      "guardAnchor": "!endDate && Number.isFinite(windowDays) && windowDays > 1",
+      "count": 1
+    },
+    {
+      "file": "api/mops-announcements.js",
+      "sourceAnchor": "const status = Number(value?.status ?? value?.statusCode ?? value?.response?.status)",
+      "guardAnchor": "Number.isFinite(status)",
+      "count": 1
+    },
+    {
+      "file": "api/mops-revenue.js",
+      "sourceAnchor": "const month = Number(match[2])",
+      "guardAnchor": "!Number.isFinite(year) || !Number.isFinite(month)",
+      "count": 1
+    },
+    {
+      "file": "api/mops-revenue.js",
+      "sourceAnchor": "const number = Number(normalized)",
+      "guardAnchor": "Number.isFinite(number)",
+      "count": 2
+    },
+    {
+      "file": "api/mops-revenue.js",
+      "sourceAnchor": "const number = Number(value)",
+      "guardAnchor": "Number.isFinite(number)",
+      "count": 1
+    },
+    {
+      "file": "api/mops-revenue.js",
+      "sourceAnchor": "const rowMonth = Number(row?.revenue_month ?? row?.revenueMonth)",
+      "guardAnchor": "!Number.isFinite(rowYear) || !Number.isFinite(rowMonth)",
+      "count": 1
+    },
+    {
+      "file": "api/mops-revenue.js",
+      "sourceAnchor": "const rowYear = Number(row?.revenue_year ?? row?.revenueYear)",
+      "guardAnchor": "!Number.isFinite(rowYear) || !Number.isFinite(rowMonth)",
+      "count": 1
+    },
+    {
+      "file": "api/mops-revenue.js",
+      "sourceAnchor": "const status = Number(value?.status ?? value?.statusCode ?? value?.response?.status)",
+      "guardAnchor": "Number.isFinite(status)",
+      "count": 1
+    },
+    {
+      "file": "api/mops-revenue.js",
+      "sourceAnchor": "if (Number.isFinite(Number(month)) && Number(month) !== detailPeriod.month) return null",
+      "guardAnchor": "Number.isFinite(Number(month)) && Number(month) !== detailPeriod.month",
+      "count": 1
+    },
+    {
+      "file": "api/mops-revenue.js",
+      "sourceAnchor": "if (Number.isFinite(Number(year)) && Number(year) !== detailPeriod.year) return null",
+      "guardAnchor": "Number.isFinite(Number(year)) && Number(year) !== detailPeriod.year",
+      "count": 1
+    },
+    {
+      "file": "api/report.js",
+      "sourceAnchor": "const leftId = Number(left?.id)",
+      "guardAnchor": "Number.isFinite(leftId) && Number.isFinite(rightId) && leftId !== rightId",
+      "count": 1
+    },
+    {
+      "file": "api/report.js",
+      "sourceAnchor": "const rightId = Number(right?.id)",
+      "guardAnchor": "Number.isFinite(leftId) && Number.isFinite(rightId) && leftId !== rightId",
+      "count": 1
+    },
+    {
+      "file": "api/research.js",
+      "sourceAnchor": "Number.isFinite(Number(entry?.confidence))",
+      "guardAnchor": "Number.isFinite(Number(entry?.confidence))",
+      "count": 1
+    },
+    {
+      "file": "api/research.js",
+      "sourceAnchor": "Number.isFinite(Number(rule.confidence))",
+      "guardAnchor": "Number.isFinite(Number(rule.confidence))",
+      "count": 1
+    },
+    {
+      "file": "api/research.js",
+      "sourceAnchor": "Number.isFinite(Number(rule.evidenceCount)) && Number(rule.evidenceCount) > 0",
+      "guardAnchor": "Number.isFinite(Number(rule.evidenceCount)) && Number(rule.evidenceCount) > 0",
+      "count": 1
+    },
+    {
+      "file": "api/research.js",
+      "sourceAnchor": "Number.isFinite(Number(rule.validationScore))",
+      "guardAnchor": "Number.isFinite(Number(rule.validationScore))",
+      "count": 1
+    },
+    {
+      "file": "api/research.js",
+      "sourceAnchor": "const target = Number(report?.target)",
+      "guardAnchor": "!Number.isFinite(target) || target <= 0",
+      "count": 1
+    },
+    {
+      "file": "api/silent-drop-mute.js",
+      "sourceAnchor": "const status = Number.isFinite(Number(error?.status)) ? Number(error.status) : 400",
+      "guardAnchor": "Number.isFinite(Number(error?.status))",
+      "count": 1
+    },
+    {
+      "file": "api/status-datasets.js",
+      "sourceAnchor": "const hour = Number(publishWindow.hour)",
+      "guardAnchor": "!Number.isFinite(hour)",
+      "count": 1
+    },
+    {
+      "file": "api/status-datasets.js",
+      "sourceAnchor": "const minute = Number(publishWindow.minute)",
+      "guardAnchor": "Number.isFinite(minute)",
+      "count": 1
+    },
+    {
+      "file": "api/telemetry.js",
+      "sourceAnchor": "const contentLength = Number(getHeader(req, 'content-length'))",
+      "guardAnchor": "maxBytes != null && Number.isFinite(contentLength) && contentLength > maxBytes",
+      "count": 1
+    },
+    {
+      "file": "api/twse-institutional.js",
+      "sourceAnchor": "const number = Number(normalized)",
+      "guardAnchor": "Number.isFinite(number)",
+      "count": 1
+    },
+    {
+      "file": "src/components/chips/ChipsPanel.jsx",
+      "sourceAnchor": "const n = Number(value)",
+      "guardAnchor": "Number.isFinite(n) && n >= 0",
+      "count": 1
+    },
+    {
+      "file": "src/components/holdings/HoldingsTable.jsx",
+      "sourceAnchor": "const number = Number(value)",
+      "guardAnchor": "!Number.isFinite(number)",
+      "count": 1
+    },
+    {
+      "file": "src/components/holdings/HoldingsTopWinLoss.jsx",
+      "sourceAnchor": "Number.isFinite(Number(totalVal)) && Number(totalVal) > 0",
+      "guardAnchor": "Number.isFinite(Number(totalVal)) && Number(totalVal) > 0",
+      "count": 1
+    },
+    {
+      "file": "src/components/holdings/IndustryNewsCard.jsx",
+      "sourceAnchor": "const rawDroppedCount = Number(droppedCount)",
+      "guardAnchor": "Number.isFinite(rawDroppedCount) && rawDroppedCount > 0",
+      "count": 1
+    },
+    {
+      "file": "src/components/news/InformationEventDrawer.jsx",
+      "sourceAnchor": "const time = Number(event?.time)",
+      "guardAnchor": "Number.isFinite(time) && time >= 13.5",
+      "count": 1
+    },
+    {
+      "file": "src/components/overview/DashboardPanel.jsx",
+      "sourceAnchor": "const number = Number(value)",
+      "guardAnchor": "!Number.isFinite(number)",
+      "count": 1
+    },
+    {
+      "file": "src/components/reports/AnalyzingState.jsx",
+      "sourceAnchor": "Number.isFinite(Number(progress?.currentStep)) && Number.isFinite(Number(progress?.totalSteps))",
+      "guardAnchor": "Number.isFinite(Number(progress?.currentStep)) && Number.isFinite(Number(progress?.totalSteps))",
+      "count": 2
+    },
+    {
+      "file": "src/components/reports/AnalyzingState.jsx",
+      "sourceAnchor": "const rawPercent = Number(progress?.percentEstimate)",
+      "guardAnchor": "Number.isFinite(rawPercent) => hasProgress",
+      "count": 1
+    },
+    {
+      "file": "src/components/reports/DailyV3RitualSurface.jsx",
+      "sourceAnchor": "const target = Number(meta?.targetCount)",
+      "guardAnchor": "Number.isFinite(target) && target > 0 && Number.isFinite(valid) && valid >= 0",
+      "count": 1
+    },
+    {
+      "file": "src/components/reports/DailyV3RitualSurface.jsx",
+      "sourceAnchor": "const valid = Number(meta?.validCount)",
+      "guardAnchor": "Number.isFinite(target) && target > 0 && Number.isFinite(valid) && valid >= 0",
+      "count": 1
+    },
+    {
+      "file": "src/components/trade/TradeWizard.jsx",
+      "sourceAnchor": "const price = Number(row?.price ?? row?.close ?? row?.currentPrice)",
+      "guardAnchor": "!code || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(price) || price <= 0",
+      "count": 1
+    },
+    {
+      "file": "src/components/trade/TradeWizard.jsx",
+      "sourceAnchor": "const qty = Number(row?.qty ?? row?.quantity ?? row?.shares)",
+      "guardAnchor": "!code || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(price) || price <= 0",
+      "count": 1
+    },
+    {
+      "file": "src/components/trade/TradeWizard.jsx",
+      "sourceAnchor": "const rawConfidence = Number(row?.confidence ?? row?.conf)",
+      "guardAnchor": "Number.isFinite(rawConfidence) && rawConfidence > 0",
+      "count": 1
+    },
+    {
+      "file": "src/components/trade/TradeWizardStep2Parse.jsx",
+      "sourceAnchor": "const value = Number(raw)",
+      "guardAnchor": "Number.isFinite(value) && value >= 0",
+      "count": 1
+    },
+    {
+      "file": "src/components/trade/tradeMessages.js",
+      "sourceAnchor": "Number.isFinite(Number(count)) && Number(count) > 0 ? Math.floor(Number(count)) : 1",
+      "guardAnchor": "Number.isFinite(Number(count)) && Number(count) > 0",
+      "count": 1
+    },
+    {
+      "file": "src/hooks/useDailyAnalysisWorkflow.js",
+      "sourceAnchor": "const hydrationTimeoutMs = Number(finmindHydrationTimeoutMs)",
+      "guardAnchor": "Number.isFinite(hydrationTimeoutMs) && hydrationTimeoutMs > 0",
+      "count": 1
+    },
+    {
+      "file": "src/hooks/useDailyAnalysisWorkflow.js",
+      "sourceAnchor": "const timeoutBudget = Number(timeoutMs)",
+      "guardAnchor": "Number.isFinite(timeoutBudget) && timeoutBudget > 0",
+      "count": 1
+    },
+    {
+      "file": "src/hooks/useLocalBackupWorkflow.js",
+      "sourceAnchor": "const schemaVersion = Number(parsedStorage.data[SCHEMA_VERSION_KEY])",
+      "guardAnchor": "!Number.isFinite(schemaVersion)",
+      "count": 1
+    },
+    {
+      "file": "src/hooks/usePortfolioDerivedData.js",
+      "sourceAnchor": ": Number.isFinite(Number(aggregate.meanTarget)) && Number(aggregate.meanTarget) > 0",
+      "guardAnchor": "Number.isFinite(Number(aggregate.meanTarget)) && Number(aggregate.meanTarget) > 0",
+      "count": 1
+    },
+    {
+      "file": "src/hooks/usePortfolioDerivedData.js",
+      "sourceAnchor": "Number.isFinite(Number(aggregate.medianTarget)) && Number(aggregate.medianTarget) > 0",
+      "guardAnchor": "Number.isFinite(Number(aggregate.medianTarget)) && Number(aggregate.medianTarget) > 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/accuracyGateUi.js",
+      "sourceAnchor": "const nextRetryAt = Number(context.nextRetryAt)",
+      "guardAnchor": "!Number.isFinite(nextRetryAt) || nextRetryAt <= 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/accuracyGateUi.js",
+      "sourceAnchor": "const timestamp = Number(value)",
+      "guardAnchor": "!Number.isFinite(timestamp) || timestamp <= 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/brainRuntime.js",
+      "sourceAnchor": "const numeric = Number(value)",
+      "guardAnchor": "!Number.isFinite(numeric)",
+      "count": 1
+    },
+    {
+      "file": "src/lib/brainRuntime.js",
+      "sourceAnchor": "const raw = Number(rule?.confidence)",
+      "guardAnchor": "!Number.isFinite(raw) || raw < 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/brainRuntime.js",
+      "sourceAnchor": "rule.confidence != null && Number.isFinite(Number(rule.confidence))",
+      "guardAnchor": "rule.confidence != null && Number.isFinite(Number(rule.confidence))",
+      "count": 1
+    },
+    {
+      "file": "src/lib/chipsProvenance.js",
+      "sourceAnchor": "const numeric = Number(value)",
+      "guardAnchor": "Number.isFinite(numeric) && numeric >= 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dailyAnalysisRuntime.js",
+      "sourceAnchor": "const id = Number(idMatch[1])",
+      "guardAnchor": "!Number.isFinite(id) || id < 1",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dailyAnalysisRuntime.js",
+      "sourceAnchor": "const month = Number(monthText)",
+      "guardAnchor": "!Number.isFinite(month) || month < 1 || month > 12",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dailyAnalysisRuntime.js",
+      "sourceAnchor": "const number = Number(value)",
+      "guardAnchor": "!Number.isFinite(number)",
+      "count": 2
+    },
+    {
+      "file": "src/lib/dailyAnalysisRuntime.js",
+      "sourceAnchor": "const rawLookback = Number(options.lookbackDays)",
+      "guardAnchor": "Number.isFinite(rawLookback) && rawLookback >= 1",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dailyAnalysisRuntime.js",
+      "sourceAnchor": "const rawMax = Number(options.maxMistakes)",
+      "guardAnchor": "Number.isFinite(rawMax) && rawMax >= 1",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dailyAnalysisRuntime.js",
+      "sourceAnchor": "const revenueLastYear = Number( :: Number( latestRevenue?.lastYearRevenue || latestRevenue?.lastYear || latestRevenue?.previousYearValue )",
+      "guardAnchor": "Number.isFinite(revenueValue) && Number.isFinite(revenueLastYear) && revenueLastYear > 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dailyAnalysisRuntime.js",
+      "sourceAnchor": "const revenueValue = Number( :: Number( latestRevenue?.revenue || latestRevenue?.value || latestRevenue?.current )",
+      "guardAnchor": "Number.isFinite(revenueValue) && Number.isFinite(revenueLastYear) && revenueLastYear > 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dailyPrintPayload.js",
+      "sourceAnchor": "const explicit = Number(holding?.value)",
+      "guardAnchor": "Number.isFinite(explicit) && explicit > 0",
+      "count": 2
+    },
+    {
+      "file": "src/lib/dailyPrintPayload.js",
+      "sourceAnchor": "const number = Number(value)",
+      "guardAnchor": "!Number.isFinite(number)",
+      "count": 2
+    },
+    {
+      "file": "src/lib/dailyPrintPayload.js",
+      "sourceAnchor": "const pct = Number(c.changePct)",
+      "guardAnchor": "!Number.isFinite(pct)",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dailyPrintPayload.js",
+      "sourceAnchor": "const price = Number(holding?.price)",
+      "guardAnchor": "Number.isFinite(price) && Number.isFinite(qty) && price > 0 && qty > 0",
+      "count": 2
+    },
+    {
+      "file": "src/lib/dailyPrintPayload.js",
+      "sourceAnchor": "const qty = Number(holding?.qty)",
+      "guardAnchor": "Number.isFinite(price) && Number.isFinite(qty) && price > 0 && qty > 0",
+      "count": 2
+    },
+    {
+      "file": "src/lib/dailyPrintPayload.js",
+      "sourceAnchor": "const todayPnl = Number(c?.todayPnl)",
+      "guardAnchor": "!Number.isFinite(todayPnl)",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dailyReportHelpers.js",
+      "sourceAnchor": "const number = Number(p)",
+      "guardAnchor": "!Number.isFinite(number)",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dailyReportHelpers.js",
+      "sourceAnchor": "const number = Number(trimmed)",
+      "guardAnchor": "!Number.isFinite(number)",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dashboardWeeklyHitRate.js",
+      "sourceAnchor": "const hits = Number(fraction[1])",
+      "guardAnchor": "!Number.isFinite(hits) || !Number.isFinite(total) || total <= 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dashboardWeeklyHitRate.js",
+      "sourceAnchor": "const hours = Number(match[1])",
+      "guardAnchor": "!Number.isFinite(hours) || !Number.isFinite(minutes)",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dashboardWeeklyHitRate.js",
+      "sourceAnchor": "const minutes = Number(match[2])",
+      "guardAnchor": "!Number.isFinite(hours) || !Number.isFinite(minutes)",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dashboardWeeklyHitRate.js",
+      "sourceAnchor": "const total = Number(fraction[2])",
+      "guardAnchor": "!Number.isFinite(hits) || !Number.isFinite(total) || total <= 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dataAdapters/finmindClient.js",
+      "sourceAnchor": "const months = Number(request?.months ?? request?.windowMonths)",
+      "guardAnchor": "Number.isFinite(months) && months > 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dataAdapters/finmindClient.js",
+      "sourceAnchor": "const requestedTimeoutMs = Number(options?.timeoutMs)",
+      "guardAnchor": "Number.isFinite(requestedTimeoutMs) && requestedTimeoutMs > 0",
+      "count": 2
+    },
+    {
+      "file": "src/lib/dataAdapters/finmindClient.js",
+      "sourceAnchor": "const timestamp = Number(ts)",
+      "guardAnchor": "!Number.isFinite(timestamp)",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dataAdapters/finmindClient.js",
+      "sourceAnchor": "const windowDays = Number(daysRequested)",
+      "guardAnchor": "!endDate && Number.isFinite(windowDays) && windowDays > 1",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dataAdapters/finmindDatasetRegistry.js",
+      "sourceAnchor": "const windowDays = Number(mergedRequest.days ?? mergedRequest.windowDays)",
+      "guardAnchor": "Number.isFinite(windowDays) && windowDays > 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dataAdapters/finmindDatasetRegistry.js",
+      "sourceAnchor": "const windowMonths = Number(mergedRequest.months ?? mergedRequest.windowMonths)",
+      "guardAnchor": "config.requestKind === 'months' && Number.isFinite(windowMonths) && windowMonths > 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dataAdapters/finmindFundamentalsMapper.js",
+      "sourceAnchor": "const month = Number(match[2])",
+      "guardAnchor": "!Number.isFinite(year) || !Number.isFinite(month)",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dataAdapters/finmindFundamentalsMapper.js",
+      "sourceAnchor": "const year = Number(match[1])",
+      "guardAnchor": "!Number.isFinite(year) || !Number.isFinite(month)",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dataAdapters/finmindMethods.js",
+      "sourceAnchor": "const value = Number(FINMIND_DATASET_REGISTRY?.[datasetKey]?.defaultRequest?.[field])",
+      "guardAnchor": "Number.isFinite(value) && value > 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dataAdapters/sourceAdapter.js",
+      "sourceAnchor": "const number = Number(value)",
+      "guardAnchor": "Number.isFinite(number) && number >= 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dataAdapters/tdccLargeHolderAdapter.js",
+      "sourceAnchor": "const fromEnv = Number(process.env.TDCC_LIVE_FETCH_BUDGET_CAP)",
+      "guardAnchor": "Number.isFinite(fromEnv) && fromEnv >= 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dataAdapters/tdccLargeHolderAdapter.js",
+      "sourceAnchor": "const raw = Number(budget?.limit ?? budget?.cap ?? resolveDefaultLiveFetchBudgetLimit())",
+      "guardAnchor": "!Number.isFinite(raw) || raw < 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dataAdapters/tdccLargeHolderAdapter.js",
+      "sourceAnchor": "const raw = Number(budget?.used ?? budget?.count ?? 0)",
+      "guardAnchor": "Number.isFinite(raw) && raw >= 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dataAdapters/twseOfficialUtils.js",
+      "sourceAnchor": "const days = Number(request?.days)",
+      "guardAnchor": "Number.isFinite(days) && days > 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dataAdapters/twseOfficialUtils.js",
+      "sourceAnchor": "const dd = Number(day)",
+      "guardAnchor": "!Number.isFinite(yyyy) || !Number.isFinite(mm) || !Number.isFinite(dd)",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dataAdapters/twseOfficialUtils.js",
+      "sourceAnchor": "const mm = Number(month)",
+      "guardAnchor": "!Number.isFinite(yyyy) || !Number.isFinite(mm) || !Number.isFinite(dd)",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dataAdapters/twseOfficialUtils.js",
+      "sourceAnchor": "const windowDays = Number(request?.window_days ?? request?.windowDays)",
+      "guardAnchor": "Number.isFinite(windowDays) && windowDays > 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dataAdapters/twseOfficialUtils.js",
+      "sourceAnchor": "const yyyy = Number(year)",
+      "guardAnchor": "!Number.isFinite(yyyy) || !Number.isFinite(mm) || !Number.isFinite(dd)",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dataAdapters/twseShareholdingAdapter.js",
+      "sourceAnchor": "const dd = Number(day)",
+      "guardAnchor": "!Number.isFinite(yyyy) || !Number.isFinite(mm) || !Number.isFinite(dd)",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dataAdapters/twseShareholdingAdapter.js",
+      "sourceAnchor": "const mm = Number(month)",
+      "guardAnchor": "!Number.isFinite(yyyy) || !Number.isFinite(mm) || !Number.isFinite(dd)",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dataAdapters/twseShareholdingAdapter.js",
+      "sourceAnchor": "const yyyy = Number(year)",
+      "guardAnchor": "!Number.isFinite(yyyy) || !Number.isFinite(mm) || !Number.isFinite(dd)",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dossierUtils.js",
+      "sourceAnchor": "const dividendYield = Number(valuation?.dividendYield ?? latest?.dividendYield)",
+      "guardAnchor": "Number.isFinite(dividendYield) && dividendYield !== 0",
+      "count": 2
+    },
+    {
+      "file": "src/lib/dossierUtils.js",
+      "sourceAnchor": "const number = Number(value)",
+      "guardAnchor": "!Number.isFinite(number)",
+      "count": 1
+    },
+    {
+      "file": "src/lib/dossierUtils.js",
+      "sourceAnchor": "const pbr = Number(valuation?.pbr ?? latest?.pbr)",
+      "guardAnchor": "Number.isFinite(pbr) && pbr !== 0",
+      "count": 2
+    },
+    {
+      "file": "src/lib/dossierUtils.js",
+      "sourceAnchor": "const per = Number(valuation?.pe ?? latest?.per)",
+      "guardAnchor": "Number.isFinite(per) && per > 0",
+      "count": 2
+    },
+    {
+      "file": "src/lib/eventsPanelHelpers.js",
+      "sourceAnchor": "const cashDividend = Number(event?.cashDividend)",
+      "guardAnchor": "Number.isFinite(cashDividend) && cashDividend > 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/eventsPanelHelpers.js",
+      "sourceAnchor": "const stockDividend = Number(event?.stockDividend)",
+      "guardAnchor": "Number.isFinite(stockDividend) && stockDividend > 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/financialMagnitude.js",
+      "sourceAnchor": "const number = Number(value)",
+      "guardAnchor": "!Number.isFinite(number)",
+      "count": 1
+    },
+    {
+      "file": "src/lib/finmindPeriodUtils.js",
+      "sourceAnchor": "const month = Number(match[2])",
+      "guardAnchor": "!Number.isFinite(year) || !Number.isFinite(month) || month < 1 || month > 12",
+      "count": 1
+    },
+    {
+      "file": "src/lib/finmindPeriodUtils.js",
+      "sourceAnchor": "const year = Number(match[1])",
+      "guardAnchor": "!Number.isFinite(year) || !Number.isFinite(month) || month < 1 || month > 12",
+      "count": 1
+    },
+    {
+      "file": "src/lib/freshnessResult.js",
+      "sourceAnchor": "const numeric = Number(value)",
+      "guardAnchor": "!Number.isFinite(numeric) || numeric < 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/holdingsFilters.js",
+      "sourceAnchor": "const cost = Number(holding?.cost ?? dossier?.position?.cost)",
+      "guardAnchor": "Number.isFinite(cost) && cost > 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/holdingsFilters.js",
+      "sourceAnchor": "const explicitStopLoss = Number(dossier?.thesis?.stopLoss ?? holding?.stopLoss)",
+      "guardAnchor": "Number.isFinite(explicitStopLoss) && explicitStopLoss > 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/market.js",
+      "sourceAnchor": "const price = Number(quote.price)",
+      "guardAnchor": "!Number.isFinite(price) || price <= 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/market.js",
+      "sourceAnchor": "const yesterday = Number(quote.yesterday)",
+      "guardAnchor": "Number.isFinite(yesterday) && yesterday > 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/marketQuoteFallback.js",
+      "sourceAnchor": "const parsed = Number(value)",
+      "guardAnchor": "Number.isFinite(parsed) && parsed > 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/morningNoteBuilder.js",
+      "sourceAnchor": "if (net == null || net === '' || !Number.isFinite(Number(net))) return '持平'",
+      "guardAnchor": "net == null || net === '' || !Number.isFinite(Number(net))",
+      "count": 1
+    },
+    {
+      "file": "src/lib/officialCloseOverlay.js",
+      "sourceAnchor": "const close = Number(row.close)",
+      "guardAnchor": "!Number.isFinite(close) || close <= 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/officialCloseOverlay.js",
+      "sourceAnchor": "const close = Number(row?.close)",
+      "guardAnchor": "!Number.isFinite(close) || close <= 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/officialCloseOverlay.js",
+      "sourceAnchor": "const close = Number(row?.close)",
+      "guardAnchor": "!Number.isFinite(close) || close <= 0 || !Number.isFinite(previousClose) || previousClose <= 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/officialCloseOverlay.js",
+      "sourceAnchor": "const previousClose = Number(row.previousClose)",
+      "guardAnchor": "Number.isFinite(previousClose) && previousClose > 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/officialCloseOverlay.js",
+      "sourceAnchor": "const previousClose = Number(row?.previousClose)",
+      "guardAnchor": "!Number.isFinite(close) || close <= 0 || !Number.isFinite(previousClose) || previousClose <= 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/officialCloseOverlay.js",
+      "sourceAnchor": "const previousClose = Number(row?.previousClose)",
+      "guardAnchor": "!Number.isFinite(previousClose) || previousClose <= 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/portfolioMetrics.js",
+      "sourceAnchor": "const safeCost = Number(cost)",
+      "guardAnchor": "!Number.isFinite(safeCost) || safeCost <= 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/promptBudget.js",
+      "sourceAnchor": "const budget = Number(maxChars)",
+      "guardAnchor": "!Number.isFinite(budget) || budget <= 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/promptBudget.js",
+      "sourceAnchor": "const budget = Number(maxChars)",
+      "guardAnchor": "Number.isFinite(budget) && budget > 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/promptBudget.js",
+      "sourceAnchor": "if (Number.isFinite(Number(maxChars)) && Number(maxChars) > 0 && fullText.length <= maxChars) {",
+      "guardAnchor": "Number.isFinite(Number(maxChars)) && Number(maxChars) > 0 && fullText.length <= maxChars",
+      "count": 2
+    },
+    {
+      "file": "src/lib/watchlistReference.js",
+      "sourceAnchor": "number = Number(trimmed)",
+      "guardAnchor": "Number.isFinite(number) && number > 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/watchlistUtils.js",
+      "sourceAnchor": "number = Number(trimmed)",
+      "guardAnchor": "Number.isFinite(number) && number > 0",
+      "count": 1
+    },
+    {
+      "file": "src/theme.js",
+      "sourceAnchor": "const numeric = Number(raw)",
+      "guardAnchor": "!Number.isFinite(numeric) || numeric < 0 || numeric > 1",
+      "count": 1
+    },
+    {
+      "file": "src/utils.js",
+      "sourceAnchor": "const numeric = Number(value)",
+      "guardAnchor": "!Number.isFinite(numeric)",
+      "count": 1
+    }
+  ]
+}

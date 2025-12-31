@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly Monday 02:30 Asia/Taipei deep scan timer
+
+[Timer]
+Unit=jcv-deep-scan.service
+OnCalendar=Mon *-*-* 02:30:00 Asia/Taipei
+Persistent=true
+AccuracySec=1m
+
+[Install]
+WantedBy=timers.target

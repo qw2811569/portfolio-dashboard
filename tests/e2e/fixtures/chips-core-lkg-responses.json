@@ -1,0 +1,1717 @@
+{
+  "c6": {
+    "date": "2026-09-18",
+    "holdings": [
+      {
+        "code": "2330",
+        "coreBuild": {
+          "domain": {
+            "schemaVersion": 1,
+            "snapshotDay": "2026-09-18",
+            "code": "2330",
+            "requestedStartDate": "2026-09-09",
+            "requestedEndDate": "2026-09-18",
+            "aggregationVersion": "chips-core-v2",
+            "includePriceSanity": true,
+            "priceStartDate": "2026-09-04",
+            "priceEndDate": "2026-09-18",
+            "priceAggregationVersion": "chips-price-sanity-v1"
+          },
+          "attemptId": "00000000-0000-4000-8000-000000000002",
+          "builtCompletedAt": "2026-09-19T02:00:00.000Z",
+          "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+          "observations": {
+            "institutional": [
+              {
+                "usedDate": "2026-09-18",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-18",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-18\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-17",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-17",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-17\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-16",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-16",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-16\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-15",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-15",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-15\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-14",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-14",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-14\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              }
+            ],
+            "margin": [
+              {
+                "usedDate": "2026-09-18",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-18",
+                    "component": "twse:margin",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"示例\",\"shortName\":\"示例\",\"date\":\"2026-09-18\",\"marginBuy\":1,\"marginSell\":2,\"marginCashRepayment\":3,\"marginPrevBalance\":100,\"marginBalance\":102,\"marginLimit\":6,\"shortBuy\":7,\"shortSell\":8,\"shortStockRepayment\":9,\"shortPrevBalance\":10,\"shortBalance\":11,\"shortLimit\":12,\"offset\":13,\"note\":null}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-14",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-14",
+                    "component": "twse:margin",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"示例\",\"shortName\":\"示例\",\"date\":\"2026-09-14\",\"marginBuy\":1,\"marginSell\":2,\"marginCashRepayment\":3,\"marginPrevBalance\":100,\"marginBalance\":100,\"marginLimit\":6,\"shortBuy\":7,\"shortSell\":8,\"shortStockRepayment\":9,\"shortPrevBalance\":10,\"shortBalance\":11,\"shortLimit\":12,\"offset\":13,\"note\":null}"
+                  }
+                ]
+              }
+            ]
+          },
+          "market": "listed"
+        },
+        "inst": 600,
+        "big": 0,
+        "margin": 2,
+        "latestForeignLots": 120,
+        "priceWindowDeltaPct": null,
+        "institutional": { "foreign": 600, "investment": 0, "dealer": 0, "total": 600 },
+        "verdict": "背離",
+        "tone": "negative",
+        "reason": "法人買 + 融資追進",
+        "isFallback": false,
+        "status": "ok",
+        "asOf": { "inst": "2026-09-18", "margin": "2026-09-18", "big": "2026-09-18" },
+        "asOfWindow": {
+          "inst": ["2026-09-18", "2026-09-17", "2026-09-16", "2026-09-15", "2026-09-14"],
+          "margin": ["2026-09-18", "2026-09-14"]
+        },
+        "sources": {
+          "institutional": {
+            "source": "twse",
+            "freshness": "live",
+            "fallbackReason": null,
+            "isPartial": false,
+            "errors": [],
+            "status": "ok"
+          },
+          "margin": {
+            "source": "twse",
+            "freshness": "live",
+            "fallbackReason": null,
+            "isPartial": false,
+            "errors": [],
+            "rangeCoverage": {
+              "source": "twse",
+              "requestedDays": [
+                "2026-09-09",
+                "2026-09-10",
+                "2026-09-11",
+                "2026-09-12",
+                "2026-09-13",
+                "2026-09-14",
+                "2026-09-15",
+                "2026-09-16",
+                "2026-09-17",
+                "2026-09-18"
+              ],
+              "attempted": [
+                "2026-09-09",
+                "2026-09-10",
+                "2026-09-11",
+                "2026-09-12",
+                "2026-09-13",
+                "2026-09-14",
+                "2026-09-15",
+                "2026-09-16",
+                "2026-09-17",
+                "2026-09-18"
+              ],
+              "succeeded": [
+                "2026-09-09",
+                "2026-09-10",
+                "2026-09-11",
+                "2026-09-12",
+                "2026-09-13",
+                "2026-09-14",
+                "2026-09-15",
+                "2026-09-16",
+                "2026-09-17",
+                "2026-09-18"
+              ],
+              "absence": ["2026-09-09", "2026-09-10", "2026-09-11", "2026-09-12", "2026-09-13"],
+              "failed": [],
+              "notAttempted": [],
+              "stopReason": null
+            },
+            "status": "ok"
+          },
+          "tdcc": { "status": "ok" }
+        }
+      }
+    ],
+    "focusSeries": null,
+    "sectorFlow": null,
+    "provenance": {
+      "status": "live",
+      "portfolioId": "me",
+      "resolvedTradingDay": "2026-09-18",
+      "version": "2026-09-19T02:00:00.000Z",
+      "coverage": { "requested": 1, "resolved": 1, "unavailable": 0 }
+    },
+    "meta": {
+      "historyStatus": "zero-history",
+      "sections": {
+        "holdings": {
+          "status": "live-resolved",
+          "historyStatus": "zero-history",
+          "resolvedDate": "2026-09-18",
+          "isFallback": false,
+          "scannedDates": ["2026-09-18"],
+          "failedDate": null,
+          "errorCode": null,
+          "storage": {
+            "source": "live",
+            "degraded": false,
+            "degradedReason": null,
+            "cacheUpdatedAt": null,
+            "remoteGeneration": null
+          }
+        },
+        "focus": {
+          "status": "window-exhausted",
+          "historyStatus": "zero-history",
+          "resolvedDate": null,
+          "isFallback": false,
+          "scannedDates": [
+            "2026-09-18",
+            "2026-09-17",
+            "2026-09-16",
+            "2026-09-15",
+            "2026-09-14",
+            "2026-09-13",
+            "2026-09-12",
+            "2026-09-11",
+            "2026-09-10",
+            "2026-09-09",
+            "2026-09-08",
+            "2026-09-07",
+            "2026-09-06",
+            "2026-09-05",
+            "2026-09-04",
+            "2026-09-03",
+            "2026-09-02"
+          ],
+          "failedDate": null,
+          "errorCode": null,
+          "storage": null
+        },
+        "sectorFlow": {
+          "tier": "tier3",
+          "status": "unavailable",
+          "resolvedTradingDay": null,
+          "historyStatus": "zero-history",
+          "reason": "no-verified-sector-history",
+          "isFallback": false,
+          "scannedDates": ["2026-09-18"],
+          "failedDate": null,
+          "errorCode": null,
+          "errors": [],
+          "skippedCorruptCount": 0,
+          "storage": null,
+          "latestAttempt": null,
+          "latestAttemptStatus": "unknown",
+          "candidateSource": null,
+          "latestAttemptDiagnostic": "LATEST_ATTEMPT_UNCONFIRMED"
+        }
+      },
+      "freshness": {
+        "status": "fresh",
+        "action": "serve",
+        "asOf": "2026-09-18",
+        "reason": "live-fresh"
+      },
+      "storage": {
+        "source": "live",
+        "degraded": false,
+        "degradedReason": null,
+        "cacheUpdatedAt": null,
+        "remoteGeneration": null
+      },
+      "cacheHit": false,
+      "snapshotDate": null,
+      "cachedAt": null,
+      "generatedAt": "2026-09-19T02:00:00.000Z",
+      "bigAsOf": "2026-09-18",
+      "bigAsOfCoverage": { "dated": 1, "undated": 0, "weeks": ["2026-09-18"] }
+    }
+  },
+  "p6": {
+    "date": "2026-09-18",
+    "holdings": [
+      {
+        "code": "2330",
+        "coreBuild": {
+          "domain": {
+            "schemaVersion": 1,
+            "snapshotDay": "2026-09-18",
+            "code": "2330",
+            "requestedStartDate": "2026-09-09",
+            "requestedEndDate": "2026-09-18",
+            "aggregationVersion": "chips-core-v2",
+            "includePriceSanity": true,
+            "priceStartDate": "2026-09-04",
+            "priceEndDate": "2026-09-18",
+            "priceAggregationVersion": "chips-price-sanity-v1"
+          },
+          "attemptId": "00000000-0000-4000-8000-000000000003",
+          "builtCompletedAt": "2026-09-19T02:00:00.000Z",
+          "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+          "observations": {
+            "institutional": [
+              {
+                "usedDate": "2026-09-18",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-18",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-18\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-17",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-17",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-17\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-16",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-16",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-16\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-14",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-14",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-14\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              }
+            ],
+            "margin": [
+              {
+                "usedDate": "2026-09-18",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-18",
+                    "component": "twse:margin",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"示例\",\"shortName\":\"示例\",\"date\":\"2026-09-18\",\"marginBuy\":1,\"marginSell\":2,\"marginCashRepayment\":3,\"marginPrevBalance\":100,\"marginBalance\":102,\"marginLimit\":6,\"shortBuy\":7,\"shortSell\":8,\"shortStockRepayment\":9,\"shortPrevBalance\":10,\"shortBalance\":11,\"shortLimit\":12,\"offset\":13,\"note\":null}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-14",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-14",
+                    "component": "twse:margin",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"示例\",\"shortName\":\"示例\",\"date\":\"2026-09-14\",\"marginBuy\":1,\"marginSell\":2,\"marginCashRepayment\":3,\"marginPrevBalance\":100,\"marginBalance\":100,\"marginLimit\":6,\"shortBuy\":7,\"shortSell\":8,\"shortStockRepayment\":9,\"shortPrevBalance\":10,\"shortBalance\":11,\"shortLimit\":12,\"offset\":13,\"note\":null}"
+                  }
+                ]
+              }
+            ]
+          },
+          "market": "listed"
+        },
+        "inst": 480,
+        "big": 0,
+        "margin": 2,
+        "latestForeignLots": 120,
+        "priceWindowDeltaPct": null,
+        "institutional": { "foreign": 480, "investment": 0, "dealer": 0, "total": 480 },
+        "verdict": "背離",
+        "tone": "negative",
+        "reason": "法人買 + 融資追進",
+        "isFallback": false,
+        "status": "partial",
+        "asOf": { "inst": "2026-09-18", "margin": "2026-09-18", "big": "2026-09-18" },
+        "asOfWindow": {
+          "inst": ["2026-09-18", "2026-09-17", "2026-09-16", "2026-09-14"],
+          "margin": ["2026-09-18", "2026-09-14"]
+        },
+        "sources": {
+          "institutional": {
+            "source": "twse",
+            "freshness": "fallback",
+            "fallbackReason": "twse-partial",
+            "isPartial": true,
+            "errors": [{ "date": "2026-09-15", "reason": "http-5xx" }],
+            "status": "partial"
+          },
+          "margin": {
+            "source": "twse",
+            "freshness": "live",
+            "fallbackReason": null,
+            "isPartial": false,
+            "errors": [],
+            "rangeCoverage": {
+              "source": "twse",
+              "requestedDays": [
+                "2026-09-09",
+                "2026-09-10",
+                "2026-09-11",
+                "2026-09-12",
+                "2026-09-13",
+                "2026-09-14",
+                "2026-09-15",
+                "2026-09-16",
+                "2026-09-17",
+                "2026-09-18"
+              ],
+              "attempted": [
+                "2026-09-09",
+                "2026-09-10",
+                "2026-09-11",
+                "2026-09-12",
+                "2026-09-13",
+                "2026-09-14",
+                "2026-09-15",
+                "2026-09-16",
+                "2026-09-17",
+                "2026-09-18"
+              ],
+              "succeeded": [
+                "2026-09-09",
+                "2026-09-10",
+                "2026-09-11",
+                "2026-09-12",
+                "2026-09-13",
+                "2026-09-14",
+                "2026-09-15",
+                "2026-09-16",
+                "2026-09-17",
+                "2026-09-18"
+              ],
+              "absence": ["2026-09-09", "2026-09-10", "2026-09-11", "2026-09-12", "2026-09-13"],
+              "failed": [],
+              "notAttempted": [],
+              "stopReason": null
+            },
+            "status": "ok"
+          },
+          "tdcc": { "status": "ok" }
+        }
+      }
+    ],
+    "focusSeries": null,
+    "sectorFlow": null,
+    "provenance": {
+      "status": "live",
+      "portfolioId": "me",
+      "resolvedTradingDay": "2026-09-18",
+      "version": "2026-09-19T02:00:00.000Z",
+      "coverage": { "requested": 1, "resolved": 1, "unavailable": 0 }
+    },
+    "meta": {
+      "historyStatus": "zero-history",
+      "sections": {
+        "holdings": {
+          "status": "live-resolved",
+          "historyStatus": "zero-history",
+          "resolvedDate": "2026-09-18",
+          "isFallback": false,
+          "scannedDates": ["2026-09-18"],
+          "failedDate": null,
+          "errorCode": null,
+          "storage": {
+            "source": "live",
+            "degraded": false,
+            "degradedReason": null,
+            "cacheUpdatedAt": null,
+            "remoteGeneration": null
+          }
+        },
+        "focus": {
+          "status": "window-exhausted",
+          "historyStatus": "zero-history",
+          "resolvedDate": null,
+          "isFallback": false,
+          "scannedDates": [
+            "2026-09-18",
+            "2026-09-17",
+            "2026-09-16",
+            "2026-09-15",
+            "2026-09-14",
+            "2026-09-13",
+            "2026-09-12",
+            "2026-09-11",
+            "2026-09-10",
+            "2026-09-09",
+            "2026-09-08",
+            "2026-09-07",
+            "2026-09-06",
+            "2026-09-05",
+            "2026-09-04",
+            "2026-09-03",
+            "2026-09-02"
+          ],
+          "failedDate": null,
+          "errorCode": null,
+          "storage": null
+        },
+        "sectorFlow": {
+          "tier": "tier3",
+          "status": "unavailable",
+          "resolvedTradingDay": null,
+          "historyStatus": "zero-history",
+          "reason": "no-verified-sector-history",
+          "isFallback": false,
+          "scannedDates": ["2026-09-18"],
+          "failedDate": null,
+          "errorCode": null,
+          "errors": [],
+          "skippedCorruptCount": 0,
+          "storage": null,
+          "latestAttempt": null,
+          "latestAttemptStatus": "unknown",
+          "candidateSource": null,
+          "latestAttemptDiagnostic": "LATEST_ATTEMPT_UNCONFIRMED"
+        }
+      },
+      "freshness": {
+        "status": "fresh",
+        "action": "serve",
+        "asOf": "2026-09-18",
+        "reason": "live-fresh"
+      },
+      "storage": {
+        "source": "live",
+        "degraded": false,
+        "degradedReason": null,
+        "cacheUpdatedAt": null,
+        "remoteGeneration": null
+      },
+      "cacheHit": false,
+      "snapshotDate": null,
+      "cachedAt": null,
+      "generatedAt": "2026-09-19T02:00:00.000Z",
+      "bigAsOf": "2026-09-18",
+      "bigAsOfCoverage": { "dated": 1, "undated": 0, "weeks": ["2026-09-18"] }
+    }
+  },
+  "c5": {
+    "date": "2026-09-18",
+    "holdings": [
+      {
+        "code": "2330",
+        "coreBuild": {
+          "domain": {
+            "schemaVersion": 1,
+            "snapshotDay": "2026-09-18",
+            "code": "2330",
+            "requestedStartDate": "2026-09-09",
+            "requestedEndDate": "2026-09-18",
+            "aggregationVersion": "chips-core-v2",
+            "includePriceSanity": true,
+            "priceStartDate": "2026-09-04",
+            "priceEndDate": "2026-09-18",
+            "priceAggregationVersion": "chips-price-sanity-v1"
+          },
+          "attemptId": "00000000-0000-4000-8000-000000000004",
+          "builtCompletedAt": "2026-09-19T02:00:00.000Z",
+          "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+          "observations": {
+            "institutional": [
+              {
+                "usedDate": "2026-09-18",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-18",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-18\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-17",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-17",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-17\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-16",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-16",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-16\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-15",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-15",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-15\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-14",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-14",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-14\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              }
+            ],
+            "margin": [
+              {
+                "usedDate": "2026-09-18",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-18",
+                    "component": "twse:margin",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"示例\",\"shortName\":\"示例\",\"date\":\"2026-09-18\",\"marginBuy\":1,\"marginSell\":2,\"marginCashRepayment\":3,\"marginPrevBalance\":100,\"marginBalance\":102,\"marginLimit\":6,\"shortBuy\":7,\"shortSell\":8,\"shortStockRepayment\":9,\"shortPrevBalance\":10,\"shortBalance\":11,\"shortLimit\":12,\"offset\":13,\"note\":null}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-14",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-14",
+                    "component": "twse:margin",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"示例\",\"shortName\":\"示例\",\"date\":\"2026-09-14\",\"marginBuy\":1,\"marginSell\":2,\"marginCashRepayment\":3,\"marginPrevBalance\":100,\"marginBalance\":100,\"marginLimit\":6,\"shortBuy\":7,\"shortSell\":8,\"shortStockRepayment\":9,\"shortPrevBalance\":10,\"shortBalance\":11,\"shortLimit\":12,\"offset\":13,\"note\":null}"
+                  }
+                ]
+              }
+            ]
+          },
+          "market": "listed"
+        },
+        "inst": 600,
+        "big": null,
+        "margin": 2,
+        "latestForeignLots": 120,
+        "priceWindowDeltaPct": null,
+        "institutional": { "foreign": 600, "investment": 0, "dealer": 0, "total": 600 },
+        "verdict": "背離",
+        "tone": "negative",
+        "reason": "法人買，融資追進",
+        "isFallback": true,
+        "status": "partial",
+        "asOf": { "inst": "2026-09-18", "margin": "2026-09-18", "big": null },
+        "asOfWindow": {
+          "inst": ["2026-09-18", "2026-09-17", "2026-09-16", "2026-09-15", "2026-09-14"],
+          "margin": ["2026-09-18", "2026-09-14"]
+        },
+        "sources": {
+          "institutional": {
+            "source": "twse",
+            "freshness": "live",
+            "fallbackReason": null,
+            "isPartial": false,
+            "errors": [],
+            "status": "ok"
+          },
+          "margin": {
+            "source": "twse",
+            "freshness": "live",
+            "fallbackReason": null,
+            "isPartial": false,
+            "errors": [],
+            "rangeCoverage": {
+              "source": "twse",
+              "requestedDays": [
+                "2026-09-09",
+                "2026-09-10",
+                "2026-09-11",
+                "2026-09-12",
+                "2026-09-13",
+                "2026-09-14",
+                "2026-09-15",
+                "2026-09-16",
+                "2026-09-17",
+                "2026-09-18"
+              ],
+              "attempted": [
+                "2026-09-09",
+                "2026-09-10",
+                "2026-09-11",
+                "2026-09-12",
+                "2026-09-13",
+                "2026-09-14",
+                "2026-09-15",
+                "2026-09-16",
+                "2026-09-17",
+                "2026-09-18"
+              ],
+              "succeeded": [
+                "2026-09-09",
+                "2026-09-10",
+                "2026-09-11",
+                "2026-09-12",
+                "2026-09-13",
+                "2026-09-14",
+                "2026-09-15",
+                "2026-09-16",
+                "2026-09-17",
+                "2026-09-18"
+              ],
+              "absence": ["2026-09-09", "2026-09-10", "2026-09-11", "2026-09-12", "2026-09-13"],
+              "failed": [],
+              "notAttempted": [],
+              "stopReason": null
+            },
+            "status": "ok"
+          },
+          "tdcc": { "status": "empty" }
+        }
+      }
+    ],
+    "focusSeries": null,
+    "sectorFlow": null,
+    "provenance": {
+      "status": "live",
+      "portfolioId": "me",
+      "resolvedTradingDay": "2026-09-18",
+      "version": "2026-09-19T02:00:00.000Z",
+      "coverage": { "requested": 1, "resolved": 1, "unavailable": 0 }
+    },
+    "meta": {
+      "historyStatus": "zero-history",
+      "sections": {
+        "holdings": {
+          "status": "live-resolved",
+          "historyStatus": "zero-history",
+          "resolvedDate": "2026-09-18",
+          "isFallback": false,
+          "scannedDates": ["2026-09-18"],
+          "failedDate": null,
+          "errorCode": null,
+          "storage": {
+            "source": "live",
+            "degraded": false,
+            "degradedReason": null,
+            "cacheUpdatedAt": null,
+            "remoteGeneration": null
+          }
+        },
+        "focus": {
+          "status": "window-exhausted",
+          "historyStatus": "zero-history",
+          "resolvedDate": null,
+          "isFallback": false,
+          "scannedDates": [
+            "2026-09-18",
+            "2026-09-17",
+            "2026-09-16",
+            "2026-09-15",
+            "2026-09-14",
+            "2026-09-13",
+            "2026-09-12",
+            "2026-09-11",
+            "2026-09-10",
+            "2026-09-09",
+            "2026-09-08",
+            "2026-09-07",
+            "2026-09-06",
+            "2026-09-05",
+            "2026-09-04",
+            "2026-09-03",
+            "2026-09-02"
+          ],
+          "failedDate": null,
+          "errorCode": null,
+          "storage": null
+        },
+        "sectorFlow": {
+          "tier": "tier3",
+          "status": "unavailable",
+          "resolvedTradingDay": null,
+          "historyStatus": "zero-history",
+          "reason": "no-verified-sector-history",
+          "isFallback": false,
+          "scannedDates": ["2026-09-18"],
+          "failedDate": null,
+          "errorCode": null,
+          "errors": [],
+          "skippedCorruptCount": 0,
+          "storage": null,
+          "latestAttempt": null,
+          "latestAttemptStatus": "unknown",
+          "candidateSource": null,
+          "latestAttemptDiagnostic": "LATEST_ATTEMPT_UNCONFIRMED"
+        }
+      },
+      "freshness": {
+        "status": "fresh",
+        "action": "serve",
+        "asOf": "2026-09-18",
+        "reason": "live-fresh"
+      },
+      "storage": {
+        "source": "live",
+        "degraded": false,
+        "degradedReason": null,
+        "cacheUpdatedAt": null,
+        "remoteGeneration": null
+      },
+      "cacheHit": false,
+      "snapshotDate": null,
+      "cachedAt": null,
+      "generatedAt": "2026-09-19T02:00:00.000Z",
+      "bigAsOf": null,
+      "bigAsOfCoverage": { "dated": 0, "undated": 0, "weeks": [] }
+    }
+  },
+  "pairP6": {
+    "date": "2026-09-18",
+    "holdings": [
+      {
+        "code": "2330",
+        "coreBuild": {
+          "domain": {
+            "schemaVersion": 1,
+            "snapshotDay": "2026-09-18",
+            "code": "2330",
+            "requestedStartDate": "2026-09-09",
+            "requestedEndDate": "2026-09-18",
+            "aggregationVersion": "chips-core-v2",
+            "includePriceSanity": true,
+            "priceStartDate": "2026-09-04",
+            "priceEndDate": "2026-09-18",
+            "priceAggregationVersion": "chips-price-sanity-v1"
+          },
+          "attemptId": "00000000-0000-4000-8000-000000000005",
+          "builtCompletedAt": "2026-09-19T02:00:00.000Z",
+          "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+          "observations": {
+            "institutional": [
+              {
+                "usedDate": "2026-09-18",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-18",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-18\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-17",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-17",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-17\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-16",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-16",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-16\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-14",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-14",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-14\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              }
+            ],
+            "margin": [
+              {
+                "usedDate": "2026-09-18",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-18",
+                    "component": "twse:margin",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"示例\",\"shortName\":\"示例\",\"date\":\"2026-09-18\",\"marginBuy\":1,\"marginSell\":2,\"marginCashRepayment\":3,\"marginPrevBalance\":100,\"marginBalance\":102,\"marginLimit\":6,\"shortBuy\":7,\"shortSell\":8,\"shortStockRepayment\":9,\"shortPrevBalance\":10,\"shortBalance\":11,\"shortLimit\":12,\"offset\":13,\"note\":null}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-14",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-14",
+                    "component": "twse:margin",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"示例\",\"shortName\":\"示例\",\"date\":\"2026-09-14\",\"marginBuy\":1,\"marginSell\":2,\"marginCashRepayment\":3,\"marginPrevBalance\":100,\"marginBalance\":100,\"marginLimit\":6,\"shortBuy\":7,\"shortSell\":8,\"shortStockRepayment\":9,\"shortPrevBalance\":10,\"shortBalance\":11,\"shortLimit\":12,\"offset\":13,\"note\":null}"
+                  }
+                ]
+              }
+            ]
+          },
+          "market": "listed"
+        },
+        "inst": 480,
+        "big": 0,
+        "margin": 2,
+        "latestForeignLots": 120,
+        "priceWindowDeltaPct": null,
+        "institutional": { "foreign": 480, "investment": 0, "dealer": 0, "total": 480 },
+        "verdict": "背離",
+        "tone": "negative",
+        "reason": "法人買 + 融資追進",
+        "isFallback": false,
+        "status": "partial",
+        "asOf": { "inst": "2026-09-18", "margin": "2026-09-18", "big": "2026-09-18" },
+        "asOfWindow": {
+          "inst": ["2026-09-18", "2026-09-17", "2026-09-16", "2026-09-14"],
+          "margin": ["2026-09-18", "2026-09-14"]
+        },
+        "sources": {
+          "institutional": {
+            "source": "twse",
+            "freshness": "fallback",
+            "fallbackReason": "twse-partial",
+            "isPartial": true,
+            "errors": [{ "date": "2026-09-15", "reason": "http-5xx" }],
+            "status": "partial"
+          },
+          "margin": {
+            "source": "twse",
+            "freshness": "live",
+            "fallbackReason": null,
+            "isPartial": false,
+            "errors": [],
+            "rangeCoverage": {
+              "source": "twse",
+              "requestedDays": [
+                "2026-09-09",
+                "2026-09-10",
+                "2026-09-11",
+                "2026-09-12",
+                "2026-09-13",
+                "2026-09-14",
+                "2026-09-15",
+                "2026-09-16",
+                "2026-09-17",
+                "2026-09-18"
+              ],
+              "attempted": [
+                "2026-09-09",
+                "2026-09-10",
+                "2026-09-11",
+                "2026-09-12",
+                "2026-09-13",
+                "2026-09-14",
+                "2026-09-15",
+                "2026-09-16",
+                "2026-09-17",
+                "2026-09-18"
+              ],
+              "succeeded": [
+                "2026-09-09",
+                "2026-09-10",
+                "2026-09-11",
+                "2026-09-12",
+                "2026-09-13",
+                "2026-09-14",
+                "2026-09-15",
+                "2026-09-16",
+                "2026-09-17",
+                "2026-09-18"
+              ],
+              "absence": ["2026-09-09", "2026-09-10", "2026-09-11", "2026-09-12", "2026-09-13"],
+              "failed": [],
+              "notAttempted": [],
+              "stopReason": null
+            },
+            "status": "ok"
+          },
+          "tdcc": { "status": "ok" }
+        }
+      },
+      {
+        "code": "2454",
+        "coreBuild": {
+          "domain": {
+            "schemaVersion": 1,
+            "snapshotDay": "2026-09-18",
+            "code": "2454",
+            "requestedStartDate": "2026-09-09",
+            "requestedEndDate": "2026-09-18",
+            "aggregationVersion": "chips-core-v2",
+            "includePriceSanity": true,
+            "priceStartDate": "2026-09-04",
+            "priceEndDate": "2026-09-18",
+            "priceAggregationVersion": "chips-price-sanity-v1"
+          },
+          "attemptId": "00000000-0000-4000-8000-000000000006",
+          "builtCompletedAt": "2026-09-19T02:00:00.000Z",
+          "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+          "observations": {
+            "institutional": [
+              {
+                "usedDate": "2026-09-18",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-18",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2454",
+                    "value": "{\"code\":\"2454\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-18\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-17",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-17",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2454",
+                    "value": "{\"code\":\"2454\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-17\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-16",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-16",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2454",
+                    "value": "{\"code\":\"2454\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-16\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-14",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-14",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2454",
+                    "value": "{\"code\":\"2454\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-14\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              }
+            ],
+            "margin": [
+              {
+                "usedDate": "2026-09-18",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-18",
+                    "component": "twse:margin",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2454",
+                    "value": "{\"code\":\"2454\",\"name\":\"示例\",\"shortName\":\"示例\",\"date\":\"2026-09-18\",\"marginBuy\":1,\"marginSell\":2,\"marginCashRepayment\":3,\"marginPrevBalance\":100,\"marginBalance\":102,\"marginLimit\":6,\"shortBuy\":7,\"shortSell\":8,\"shortStockRepayment\":9,\"shortPrevBalance\":10,\"shortBalance\":11,\"shortLimit\":12,\"offset\":13,\"note\":null}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-14",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-14",
+                    "component": "twse:margin",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2454",
+                    "value": "{\"code\":\"2454\",\"name\":\"示例\",\"shortName\":\"示例\",\"date\":\"2026-09-14\",\"marginBuy\":1,\"marginSell\":2,\"marginCashRepayment\":3,\"marginPrevBalance\":100,\"marginBalance\":100,\"marginLimit\":6,\"shortBuy\":7,\"shortSell\":8,\"shortStockRepayment\":9,\"shortPrevBalance\":10,\"shortBalance\":11,\"shortLimit\":12,\"offset\":13,\"note\":null}"
+                  }
+                ]
+              }
+            ]
+          },
+          "market": "listed"
+        },
+        "inst": 480,
+        "big": 0,
+        "margin": 2,
+        "latestForeignLots": 120,
+        "priceWindowDeltaPct": null,
+        "institutional": { "foreign": 480, "investment": 0, "dealer": 0, "total": 480 },
+        "verdict": "背離",
+        "tone": "negative",
+        "reason": "法人買 + 融資追進",
+        "isFallback": false,
+        "status": "partial",
+        "asOf": { "inst": "2026-09-18", "margin": "2026-09-18", "big": "2026-09-18" },
+        "asOfWindow": {
+          "inst": ["2026-09-18", "2026-09-17", "2026-09-16", "2026-09-14"],
+          "margin": ["2026-09-18", "2026-09-14"]
+        },
+        "sources": {
+          "institutional": {
+            "source": "twse",
+            "freshness": "fallback",
+            "fallbackReason": "twse-partial",
+            "isPartial": true,
+            "errors": [{ "date": "2026-09-15", "reason": "http-5xx" }],
+            "status": "partial"
+          },
+          "margin": {
+            "source": "twse",
+            "freshness": "live",
+            "fallbackReason": null,
+            "isPartial": false,
+            "errors": [],
+            "rangeCoverage": {
+              "source": "twse",
+              "requestedDays": [
+                "2026-09-09",
+                "2026-09-10",
+                "2026-09-11",
+                "2026-09-12",
+                "2026-09-13",
+                "2026-09-14",
+                "2026-09-15",
+                "2026-09-16",
+                "2026-09-17",
+                "2026-09-18"
+              ],
+              "attempted": [
+                "2026-09-09",
+                "2026-09-10",
+                "2026-09-11",
+                "2026-09-12",
+                "2026-09-13",
+                "2026-09-14",
+                "2026-09-15",
+                "2026-09-16",
+                "2026-09-17",
+                "2026-09-18"
+              ],
+              "succeeded": [
+                "2026-09-09",
+                "2026-09-10",
+                "2026-09-11",
+                "2026-09-12",
+                "2026-09-13",
+                "2026-09-14",
+                "2026-09-15",
+                "2026-09-16",
+                "2026-09-17",
+                "2026-09-18"
+              ],
+              "absence": ["2026-09-09", "2026-09-10", "2026-09-11", "2026-09-12", "2026-09-13"],
+              "failed": [],
+              "notAttempted": [],
+              "stopReason": null
+            },
+            "status": "ok"
+          },
+          "tdcc": { "status": "ok" }
+        }
+      }
+    ],
+    "focusSeries": null,
+    "sectorFlow": null,
+    "provenance": {
+      "status": "live",
+      "portfolioId": "me",
+      "resolvedTradingDay": "2026-09-18",
+      "version": "2026-09-19T02:00:00.000Z",
+      "coverage": { "requested": 2, "resolved": 2, "unavailable": 0 }
+    },
+    "meta": {
+      "historyStatus": "zero-history",
+      "sections": {
+        "holdings": {
+          "status": "live-resolved",
+          "historyStatus": "zero-history",
+          "resolvedDate": "2026-09-18",
+          "isFallback": false,
+          "scannedDates": ["2026-09-18"],
+          "failedDate": null,
+          "errorCode": null,
+          "storage": {
+            "source": "live",
+            "degraded": false,
+            "degradedReason": null,
+            "cacheUpdatedAt": null,
+            "remoteGeneration": null
+          }
+        },
+        "focus": {
+          "status": "window-exhausted",
+          "historyStatus": "zero-history",
+          "resolvedDate": null,
+          "isFallback": false,
+          "scannedDates": [
+            "2026-09-18",
+            "2026-09-17",
+            "2026-09-16",
+            "2026-09-15",
+            "2026-09-14",
+            "2026-09-13",
+            "2026-09-12",
+            "2026-09-11",
+            "2026-09-10",
+            "2026-09-09",
+            "2026-09-08",
+            "2026-09-07",
+            "2026-09-06",
+            "2026-09-05",
+            "2026-09-04",
+            "2026-09-03",
+            "2026-09-02"
+          ],
+          "failedDate": null,
+          "errorCode": null,
+          "storage": null
+        },
+        "sectorFlow": {
+          "tier": "tier3",
+          "status": "unavailable",
+          "resolvedTradingDay": null,
+          "historyStatus": "zero-history",
+          "reason": "no-verified-sector-history",
+          "isFallback": false,
+          "scannedDates": ["2026-09-18"],
+          "failedDate": null,
+          "errorCode": null,
+          "errors": [],
+          "skippedCorruptCount": 0,
+          "storage": null,
+          "latestAttempt": null,
+          "latestAttemptStatus": "unknown",
+          "candidateSource": null,
+          "latestAttemptDiagnostic": "LATEST_ATTEMPT_UNCONFIRMED"
+        }
+      },
+      "freshness": {
+        "status": "fresh",
+        "action": "serve",
+        "asOf": "2026-09-18",
+        "reason": "live-fresh"
+      },
+      "storage": {
+        "source": "live",
+        "degraded": false,
+        "degradedReason": null,
+        "cacheUpdatedAt": null,
+        "remoteGeneration": null
+      },
+      "cacheHit": false,
+      "snapshotDate": null,
+      "cachedAt": null,
+      "generatedAt": "2026-09-19T02:00:00.000Z",
+      "bigAsOf": "2026-09-18",
+      "bigAsOfCoverage": { "dated": 2, "undated": 0, "weeks": ["2026-09-18"] }
+    }
+  },
+  "c5Short": {
+    "date": "2026-09-18",
+    "holdings": [
+      {
+        "code": "2330",
+        "coreBuild": {
+          "domain": {
+            "schemaVersion": 1,
+            "snapshotDay": "2026-09-18",
+            "code": "2330",
+            "requestedStartDate": "2026-09-09",
+            "requestedEndDate": "2026-09-18",
+            "aggregationVersion": "chips-core-v2",
+            "includePriceSanity": true,
+            "priceStartDate": "2026-09-04",
+            "priceEndDate": "2026-09-18",
+            "priceAggregationVersion": "chips-price-sanity-v1"
+          },
+          "attemptId": "00000000-0000-4000-8000-000000000007",
+          "builtCompletedAt": "2026-09-19T02:00:00.000Z",
+          "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+          "observations": {
+            "institutional": [
+              {
+                "usedDate": "2026-09-18",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-18",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-18\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-17",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-17",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-17\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-16",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-16",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-16\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-15",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-15",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-15\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-14",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-14",
+                    "component": "twse:institutional",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"台積電\",\"shortName\":\"台積電\",\"date\":\"2026-09-14\",\"foreignBuy\":0,\"foreignSell\":0,\"foreignNet\":120000,\"foreignDealerBuy\":0,\"foreignDealerSell\":0,\"foreignDealerNet\":0,\"investmentTrustBuy\":0,\"investmentTrustSell\":0,\"investmentTrustNet\":0,\"dealerNet\":0,\"dealerBuy\":0,\"dealerSell\":0,\"dealerSelfBuy\":0,\"dealerSelfSell\":0,\"dealerSelfNet\":0,\"dealerHedgeBuy\":0,\"dealerHedgeSell\":0,\"dealerHedgeNet\":0,\"totalNet\":120000}"
+                  }
+                ]
+              }
+            ],
+            "margin": [
+              {
+                "usedDate": "2026-09-18",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-18",
+                    "component": "twse:margin",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"示例\",\"shortName\":\"示例\",\"date\":\"2026-09-18\",\"marginBuy\":1,\"marginSell\":2,\"marginCashRepayment\":3,\"marginPrevBalance\":100,\"marginBalance\":102,\"marginLimit\":6,\"shortBuy\":7,\"shortSell\":8,\"shortStockRepayment\":9,\"shortPrevBalance\":10,\"shortBalance\":11,\"shortLimit\":12,\"offset\":13,\"note\":null}"
+                  }
+                ]
+              },
+              {
+                "usedDate": "2026-09-14",
+                "evidence": [
+                  {
+                    "schemaVersion": 1,
+                    "provider": "twse",
+                    "usedDate": "2026-09-14",
+                    "component": "twse:margin",
+                    "observedAt": "2026-09-19T02:00:00.000Z",
+                    "clockAuthority": "jcv-runtime-utc-v1:00000000-0000-4000-8000-000000000001",
+                    "stockCode": "2330",
+                    "value": "{\"code\":\"2330\",\"name\":\"示例\",\"shortName\":\"示例\",\"date\":\"2026-09-14\",\"marginBuy\":1,\"marginSell\":2,\"marginCashRepayment\":3,\"marginPrevBalance\":100,\"marginBalance\":100,\"marginLimit\":6,\"shortBuy\":7,\"shortSell\":8,\"shortStockRepayment\":9,\"shortPrevBalance\":10,\"shortBalance\":11,\"shortLimit\":12,\"offset\":13,\"note\":null}"
+                  }
+                ]
+              }
+            ]
+          },
+          "market": "listed"
+        },
+        "inst": 600,
+        "big": null,
+        "margin": 2,
+        "latestForeignLots": 120,
+        "priceWindowDeltaPct": null,
+        "institutional": { "foreign": 600, "investment": 0, "dealer": 0, "total": 600 },
+        "verdict": "背離",
+        "tone": "negative",
+        "reason": "法人買，融資追進",
+        "isFallback": true,
+        "status": "partial",
+        "asOf": { "inst": "2026-09-18", "margin": "2026-09-18", "big": "2026-09-11" },
+        "asOfWindow": {
+          "inst": ["2026-09-18", "2026-09-17", "2026-09-16", "2026-09-15", "2026-09-14"],
+          "margin": ["2026-09-18", "2026-09-14"]
+        },
+        "sources": {
+          "institutional": {
+            "source": "twse",
+            "freshness": "live",
+            "fallbackReason": null,
+            "isPartial": false,
+            "errors": [],
+            "status": "ok"
+          },
+          "margin": {
+            "source": "twse",
+            "freshness": "live",
+            "fallbackReason": null,
+            "isPartial": false,
+            "errors": [],
+            "rangeCoverage": {
+              "source": "twse",
+              "requestedDays": [
+                "2026-09-09",
+                "2026-09-10",
+                "2026-09-11",
+                "2026-09-12",
+                "2026-09-13",
+                "2026-09-14",
+                "2026-09-15",
+                "2026-09-16",
+                "2026-09-17",
+                "2026-09-18"
+              ],
+              "attempted": [
+                "2026-09-09",
+                "2026-09-10",
+                "2026-09-11",
+                "2026-09-12",
+                "2026-09-13",
+                "2026-09-14",
+                "2026-09-15",
+                "2026-09-16",
+                "2026-09-17",
+                "2026-09-18"
+              ],
+              "succeeded": [
+                "2026-09-09",
+                "2026-09-10",
+                "2026-09-11",
+                "2026-09-12",
+                "2026-09-13",
+                "2026-09-14",
+                "2026-09-15",
+                "2026-09-16",
+                "2026-09-17",
+                "2026-09-18"
+              ],
+              "absence": ["2026-09-09", "2026-09-10", "2026-09-11", "2026-09-12", "2026-09-13"],
+              "failed": [],
+              "notAttempted": [],
+              "stopReason": null
+            },
+            "status": "ok"
+          },
+          "tdcc": { "status": "ok" }
+        }
+      }
+    ],
+    "focusSeries": null,
+    "sectorFlow": null,
+    "provenance": {
+      "status": "live",
+      "portfolioId": "me",
+      "resolvedTradingDay": "2026-09-18",
+      "version": "2026-09-19T02:00:00.000Z",
+      "coverage": { "requested": 1, "resolved": 1, "unavailable": 0 }
+    },
+    "meta": {
+      "historyStatus": "zero-history",
+      "sections": {
+        "holdings": {
+          "status": "live-resolved",
+          "historyStatus": "zero-history",
+          "resolvedDate": "2026-09-18",
+          "isFallback": false,
+          "scannedDates": ["2026-09-18"],
+          "failedDate": null,
+          "errorCode": null,
+          "storage": {
+            "source": "live",
+            "degraded": false,
+            "degradedReason": null,
+            "cacheUpdatedAt": null,
+            "remoteGeneration": null
+          }
+        },
+        "focus": {
+          "status": "window-exhausted",
+          "historyStatus": "zero-history",
+          "resolvedDate": null,
+          "isFallback": false,
+          "scannedDates": [
+            "2026-09-18",
+            "2026-09-17",
+            "2026-09-16",
+            "2026-09-15",
+            "2026-09-14",
+            "2026-09-13",
+            "2026-09-12",
+            "2026-09-11",
+            "2026-09-10",
+            "2026-09-09",
+            "2026-09-08",
+            "2026-09-07",
+            "2026-09-06",
+            "2026-09-05",
+            "2026-09-04",
+            "2026-09-03",
+            "2026-09-02"
+          ],
+          "failedDate": null,
+          "errorCode": null,
+          "storage": null
+        },
+        "sectorFlow": {
+          "tier": "tier3",
+          "status": "unavailable",
+          "resolvedTradingDay": null,
+          "historyStatus": "zero-history",
+          "reason": "no-verified-sector-history",
+          "isFallback": false,
+          "scannedDates": ["2026-09-18"],
+          "failedDate": null,
+          "errorCode": null,
+          "errors": [],
+          "skippedCorruptCount": 0,
+          "storage": null,
+          "latestAttempt": null,
+          "latestAttemptStatus": "unknown",
+          "candidateSource": null,
+          "latestAttemptDiagnostic": "LATEST_ATTEMPT_UNCONFIRMED"
+        }
+      },
+      "freshness": {
+        "status": "fresh",
+        "action": "serve",
+        "asOf": "2026-09-18",
+        "reason": "live-fresh"
+      },
+      "storage": {
+        "source": "live",
+        "degraded": false,
+        "degradedReason": null,
+        "cacheUpdatedAt": null,
+        "remoteGeneration": null
+      },
+      "cacheHit": false,
+      "snapshotDate": null,
+      "cachedAt": null,
+      "generatedAt": "2026-09-19T02:00:00.000Z",
+      "bigAsOf": null,
+      "bigAsOfCoverage": { "dated": 0, "undated": 0, "weeks": [] }
+    }
+  }
+}

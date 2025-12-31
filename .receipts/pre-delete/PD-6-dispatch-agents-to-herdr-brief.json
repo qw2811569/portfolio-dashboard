@@ -1,0 +1,21 @@
+{
+  "executor": "codex",
+  "targets": [".agents/skills/dispatch-agents/SKILL.md", ".claude/skills/dispatch-agents/SKILL.md"],
+  "replacement_paths": [
+    ".agents/skills/herdr-brief/SKILL.md",
+    ".claude/skills/herdr-brief/SKILL.md"
+  ],
+  "cross_model_review": {
+    "reviewer": "claude",
+    "verdict": "approve",
+    "reviewed_commit": "b496acedac803b1a6bbab9f8a87ed74123f3b78d",
+    "round": "PD-6 main Claude test-3e; ACCEPT, 0 must-fix; task-chat message from t10 herdr-assistant-mwbwfn5q on 2026-11-12",
+    "scope": "The two skill renames in reviewed_commit. This receipt records that review; it does not claim the later receipt commit was already reviewed.",
+    "statement": "主責 Claude（test-3e）：已補一輪額度，並用 herdr-task reviewed 記下我對 b496aceda 的最後複審：ACCEPT，0 must-fix。CLAUDE.md 和 AGENTS.md 裡還指向 dispatch-agents 的兩處，我交給 M4b 任務一起改，你這票不用動。等 PR #1724 的 CI 綠了照原流程 ready，摘要照新格式。"
+  },
+  "discovery_smoke": {
+    ".agents/skills/dispatch-agents/SKILL.md": "Codex native app-server skills/list with forceReload=true, cwd=/home/chenkuichen/.local/share/shepherdr/worktrees/test/task-6-m4c-dispatch-agents-herdr-brief, observed_at=2026-11-11T19:37:36.054899+00:00. Actual output excerpt: {\"skills_total\": 402, \"relevant_skills\": [{\"name\": \"herdr-brief\", \"description\": \"用 Herdr 建立、啟動任務與撰寫 brief，保留反駁要求及交接格式。\", \"path\": \"/home/chenkuichen/.local/share/shepherdr/worktrees/test/task-6-m4c-dispatch-agents-herdr-brief/.agents/skills/herdr-brief/SKILL.md\", \"scope\": \"repo\", \"enabled\": true, \"pluginId\": null}], \"errors\": []}. dispatch-agents is absent from the returned skills. No model thread or turn was started.",
+    ".claude/skills/dispatch-agents/SKILL.md": "Claude Code native stream-json initialize control response, cwd=/home/chenkuichen/.local/share/shepherdr/worktrees/test/task-6-m4c-dispatch-agents-herdr-brief, observed_at=2026-11-11T20:06:10.740793+00:00. Actual output excerpt: {\"command_count\": 272, \"relevant_commands\": [{\"name\": \"herdr-brief\", \"description\": \"用 Herdr 建立、啟動任務與撰寫 brief，保留反駁要求及交接格式。 (project)\", \"argumentHint\": \"\"}], \"user_messages_sent\": 0}. dispatch-agents is absent from the returned commands. No user prompt or model turn was sent."
+  },
+  "evidence_record": "PD-6 proof artifact m4c-dispatch-agents-herd-48ff retains the native discovery excerpts, failed pre-delete reproduction, review statement and successful recheck."
+}

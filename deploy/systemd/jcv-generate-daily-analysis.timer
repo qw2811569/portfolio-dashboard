@@ -1,0 +1,11 @@
+[Unit]
+Description=JCV cron timer · generate-daily-analysis
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 14:30:00 Asia/Taipei
+Persistent=true
+AccuracySec=1m
+Unit=jcv-generate-daily-analysis.service
+
+[Install]
+WantedBy=timers.target

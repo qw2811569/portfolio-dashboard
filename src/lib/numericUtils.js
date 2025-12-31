@@ -1,0 +1,121 @@
+// @ts-check
+
+/**
+ * Audit Phase 1 R2 (Qwen R1 nit) — shared `toNullableNumber` previously
+ * duplicated in `dossierUtils.js`, `finmindFundamentalsMapper.js`, and
+ * `api/finmind.js`. Extracted here as the canonical environment-neutral
+ * definition used by both browser-side adapters and Node API handlers.
+ *
+ * Preserves `null` for fields where missing data is semantically
+ * distinct from a real zero. The `Number(null) === 0` trap shipped 5x
+ * per memory `feedback_number_null_zero_trap`; this helper stops the
+ * coercion at module-boundary normalizers so downstream consumers can
+ * distinguish "no data" from "real zero".
+ *
+ * Audit Phase 1 R4 (Codex R3 P1) — reject boolean inputs explicitly.
+ * `Number(false) === 0` and `Number(true) === 1` are finite, so the
+ * naive `Number.isFinite(Number(x))` guard silently accepted booleans
+ * as legitimate numerics and fabricated `0` / `1`. API data for
+ * numeric fields (price close, revenue YoY, fundamentals) is never
+ * supposed to arrive as boolean, so rejecting these is a tightening,
+ * not a behavior change for the realistic input set.
+ *
+ * @param {unknown} value
+ * @returns {number | null}
+ */
+export function toNullableNumber(value) {
+  // 2026-06-02 W1-D-sign R2 · per Codex hostile review (codex-review-pr326-pr327-report.md §327 A2):
+  // Reject arrays / objects / Symbol / Date before Number() coerce.
+  // Pre-R2 only null/boolean were rejected, leaving `Number([85]) === 85`,
+  // `Number(new Date()) === <timestamp>`, `Number({valueOf: () => 5}) === 5`
+  // routing garbage values to downstream formatters (`formatSignedMoney`,
+  // `formatSignedPct` in holdingsGlanceMetrics still call through this).
+  if (typeof value !== 'number' && typeof value !== 'string') return null
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (trimmed === '' || trimmed === '-' || trimmed === 'N/A') return null
+    const n = Number(trimmed)
+    return Number.isFinite(n) ? n : null
+  }
+  // typeof value === 'number'
+  return Number.isFinite(value) ? value : null
+}
+
+/**
+ * Audit Phase 1 R4 (Codex R3 P1) — exported boolean-checking predicate
+ * for downstream code that needs to filter array rows or guard inline
+ * coercions. Returns `true` ONLY when `value` represents a real,
+ * usable numeric (not boolean, not null, not empty string, not
+ * dash/N-A, not NaN/Infinity). Equivalent to `toNullableNumber(value)
+ * !== null` but reads better at call sites.
+ *
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+export function isUsableNumeric(value) {
+  return toNullableNumber(value) !== null
+}
+
+/**
+ * Convert a truthy/falsy value into an explicit comparator key.
+ *
+ * This is intentionally not a numeric parser: callers use it only when a boolean ordering
+ * dimension must participate in subtraction-based sort comparators. Naming the conversion keeps
+ * it out of the nullable-number extraction family (an inline boolean-to-number coercion is too
+ * easy to mistake for boundary parsing during audits).
+ *
+ * @param {unknown} value
+ * @returns {0 | 1}
+ */
+export function booleanSortKey(value) {
+  return value ? 1 : 0
+}
+
+/**
+ * SCAN-R4 signed-zero root cause: signed percent/money formatters that pick the +/− sign from the RAW
+ * value BEFORE rounding to display precision render a misleading "-0.0%" / "−0.0% 低於成本" / "-$0" for a
+ * fractionally-negative input that rounds to zero (e.g. -0.02 at 1dp). Round HERE first and collapse the
+ * result of -0 (or any sub-precision magnitude that rounds to zero) to a clean +0, so the caller derives
+ * its sign from this value and a rounds-to-zero input reads as the non-negative "0.0". Returns null for
+ * non-numeric input (caller decides the placeholder). Mirrors the existing guard at DashboardPanel §recap
+ * (`Number(item.pct.toFixed(2)) !== 0`).
+ *
+ * @param {unknown} value
+ * @param {number} [digits=1]
+ * @returns {number | null}
+ */
+export function roundForSignedDisplay(value, digits = 1) {
+  const number = toNullableNumber(value)
+  if (number == null) return null
+  const rounded = Number(number.toFixed(digits))
+  // `-0 === 0` is true, so this returns a positive zero and normalizes the sign for the -0 case.
+  return rounded === 0 ? 0 : rounded
+}
+
+/**
+ * Audit Phase 4A R2 (Codex R1 P1 + Qwen R1 F-2) — parse a nullable
+ * percent-like number from string inputs (`'85%'`, `'+1.2%'`,
+ * `' 5.4% '`) or raw numerics (`85`, `0.85`). Returns the numeric
+ * portion without the `%` suffix; the caller decides whether the
+ * scale is 0-1 or 0-100. Rejects arrays, booleans, null, empty
+ * string, dash, `N/A`, `NaN`, `Infinity`, and `'85%%'` style
+ * doubled-percent garbage. Domain-neutral so callers in accountability
+ * rows / confidence chips / EventsTimeline can all share one parser.
+ *
+ * @param {unknown} value
+ * @returns {number | null}
+ */
+export function parseNullablePercent(value) {
+  if (Array.isArray(value)) return null
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (trimmed === '') return null
+    if (trimmed.endsWith('%')) {
+      const stripped = trimmed.slice(0, -1).trim()
+      if (stripped === '' || stripped.endsWith('%')) return null
+      const parsed = Number(stripped)
+      return Number.isFinite(parsed) ? parsed : null
+    }
+  }
+  return toNullableNumber(value)
+}

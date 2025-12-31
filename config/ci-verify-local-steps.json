@@ -1,0 +1,144 @@
+{
+  "job": "verify-local",
+  "reserveMinutes": 3,
+  "steps": [
+    {
+      "id": "detect-guard",
+      "name": "Refuse to pass when detect-paths did not succeed",
+      "if": null,
+      "sha256": "1736259a98ad1b9fef0d6c1bd86b7cc5378e9368b636fb6160a19d3edaf4383c"
+    },
+    {
+      "id": "checkout",
+      "name": "Checkout",
+      "if": null,
+      "sha256": "b64639bad277c4f41eeabba98078438724b13fab9e364d83622b7ccd319e3e3c"
+    },
+    {
+      "id": "setup-node",
+      "name": "Setup Node.js",
+      "if": null,
+      "sha256": "91fc9ffa17369cd18674260a93495651aceb593ede72d58e066662a74ab0a775"
+    },
+    {
+      "id": "runner-profile",
+      "name": "Bind recovery identity and report runner capacity",
+      "if": null,
+      "sha256": "16b85a9498b7508f8a923bbdb39442c3b330ed7c5111a7b7e3bf71e1a26a4e0a"
+    },
+    {
+      "id": "no-gitlink",
+      "name": "check:no-gitlink-entries (embedded repo guard)",
+      "if": null,
+      "sha256": "19b719ccd9817d51e75cb181474f1be61e4b760ea0bfdd97673800295681882d"
+    },
+    {
+      "id": "skill-adapters",
+      "name": "check:agent-skill-adapters (Codex skill 入口 guard)",
+      "if": null,
+      "sha256": "da471d970063efa3f5dcbce87e9d118e70c0893dc82b9d69981fb20740a1d3bf"
+    },
+    {
+      "id": "content-boundary",
+      "name": "check:content-boundary (內容回流 guard)",
+      "if": null,
+      "sha256": "9e0d282ea2317f3a325208f71fcd816314c969a9657fb4de1c1d3d6943b546ba"
+    },
+    {
+      "id": "pre-delete",
+      "name": "check:pre-delete (鐵律 17 破壞性裁決跨模型複審)",
+      "if": null,
+      "sha256": "3ce3fff7af34ad6607fb85f1209e96df67f3102adc1eca052f09aa4ed9188c0f"
+    },
+    {
+      "id": "npm-ci",
+      "name": "Install dependencies",
+      "if": "needs.detect-paths.outputs.dashboard == 'true'",
+      "sha256": "14879d9157607c9d40012f6a9cb3b907931690fe7f2394bb428e99034cb22951"
+    },
+    {
+      "id": "tscheck-new",
+      "name": "Check @ts-check on new src files",
+      "if": "needs.detect-paths.outputs.dashboard == 'true'",
+      "sha256": "a209bd175aa88fcfec699a75d154554e2d26c3de1ea726a7b762b6ef890ebf44"
+    },
+    {
+      "id": "static",
+      "name": "verify:local:static (lint + typecheck + checks)",
+      "if": "steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.dashboard == 'true')",
+      "sha256": "b03caad56841ddde5e84802368beaf51744821370308d0e5f63c95a38f9eef0c"
+    },
+    {
+      "id": "launcher-smoke",
+      "name": "test:launcher-smoke",
+      "if": "steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.dashboard == 'true')",
+      "sha256": "82be9b33f4c69fc0cdebc533d05ab8197abdcaf14777e65a7f9032954524eea7"
+    },
+    {
+      "id": "playwright-install",
+      "name": "Install Playwright Chromium",
+      "if": "steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.tests-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')",
+      "sha256": "90f8e35cb08aa4d7759079fad7494b78c000d3cb811ae3fe21819e21fa73b265"
+    },
+    {
+      "id": "tests",
+      "name": "verify:local:tests (vitest)",
+      "if": "steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.tests-changed == 'true')",
+      "sha256": "e48d6c0502c99e01e2c8e99714cde5e3b1d63f78eef62215667a3e597f31f582"
+    },
+    {
+      "id": "backlog-tracker",
+      "name": "backlog-tracker targeted contract",
+      "if": "needs.detect-paths.outputs.backlog-tracker == 'true'",
+      "sha256": "58c411829fa8ed4710383e3ec26f31a0df6a41d1ca2c2a8b9318dae61f8b57d2"
+    },
+    {
+      "id": "dev-server-start",
+      "name": "Start local dev server",
+      "if": "steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')",
+      "sha256": "3f0f2dc1ce9c3c2dfd583dad67b49e528d3907d7bb38806311059abc2d344ac4"
+    },
+    {
+      "id": "a11y-e2e",
+      "name": "a11y e2e (browser accessibility tree)",
+      "if": "steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')",
+      "sha256": "20b5eb9a52a30b56af1a24d61a341d5188b83658bf435f2b20eeb9bdb664923c"
+    },
+    {
+      "id": "hpi-e2e",
+      "name": "HPI consumers e2e (hook to three surfaces)",
+      "if": "steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')",
+      "sha256": "db25feea7e28dd86a1e57499895cb9d1f16d633978822ce35ccb8a202b571f3e"
+    },
+    {
+      "id": "chips-verdict-e2e",
+      "name": "chips verdict geometry e2e (375 / 1280)",
+      "if": "steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')",
+      "sha256": "476b3cf1e3a1310ab8a97d5b6c1f9a0bcf21b170f9f3ac424fb2c5eae920dbdd"
+    },
+    {
+      "id": "evidence-witness",
+      "name": "e2e evidence output witness (screenshots stay out of tracked trees)",
+      "if": "steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')",
+      "sha256": "afb58d99e2536dc3aabab2d5956089ea0bfa03b7730bae3a6bdd984c30334037"
+    },
+    {
+      "id": "build",
+      "name": "verify:local:build (build + health + smoke + spectrum + global tap-target + overlay)",
+      "if": "steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')",
+      "sha256": "8978e945ba6f56939ed7f03ee0f839b9c19c83eb406e01675cbd725db6d3ecdf"
+    },
+    {
+      "id": "dev-server-stop",
+      "name": "Stop local dev server",
+      "if": "always() && steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')",
+      "sha256": "b4aa276934b1c646a2614a597e3280bc0d0ec0a449ea90c9423e4a2966bbabb8"
+    },
+    {
+      "id": "final-guard",
+      "name": "Step outcomes and time budget report",
+      "if": "always()",
+      "sha256": "998a6b75552592a345635c7437572a292806e474e39f72f7e4d6753119823ddd"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+[Unit]
+Description=Weekday 16:30 Asia/Taipei · warm FinMind shareholding day-cache
+Requires=jcv-warm-finmind-dataset@shareholding.service
+
+[Timer]
+Unit=jcv-warm-finmind-dataset@shareholding.service
+# Same TPE time as institutional but offset by RandomizedDelaySec so they
+# don't fire at the exact same second.
+OnCalendar=Mon..Fri *-*-* 16:30:00 Asia/Taipei
+Persistent=true
+AccuracySec=1m
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,113 @@
+{
+  "base": "3da9aa4974275320ad9882ed7465f38755be3240",
+  "scope": "offline pure imports; exact AST-extracted server calendar predicates; synthetic storage existence only; no HTTP, credentials, full handler or live UI",
+  "cases": [
+    {
+      "date": "2026-10-22(Thu)",
+      "classification": {
+        "status": "scheduled-open",
+        "refs": []
+      },
+      "isTradingDay": true,
+      "resolvedLastTradingDay": "2026-10-22(Thu)",
+      "server": {
+        "weekdayGate": true,
+        "annualHoliday": false,
+        "passesCalendarGates": true
+      },
+      "walkback": {
+        "status": "resolved",
+        "resolvedDate": "2026-10-22(Thu)",
+        "scannedDates": ["2026-10-22(Thu)"]
+      },
+      "morningNoteFallback": false,
+      "tradingDayLag": 0
+    },
+    {
+      "date": "2026-10-23(Fri)",
+      "classification": {
+        "status": "scheduled-open",
+        "refs": []
+      },
+      "isTradingDay": true,
+      "resolvedLastTradingDay": "2026-10-23(Fri)",
+      "server": {
+        "weekdayGate": true,
+        "annualHoliday": false,
+        "passesCalendarGates": true
+      },
+      "walkback": {
+        "status": "walkback-resolved",
+        "resolvedDate": "2026-10-22(Thu)",
+        "scannedDates": ["2026-10-23(Fri)", "2026-10-22(Thu)"]
+      },
+      "morningNoteFallback": true,
+      "tradingDayLag": 1
+    },
+    {
+      "date": "2026-10-26(Mon)",
+      "classification": {
+        "status": "closed",
+        "refs": ["twse-2026#row=25", "tpex-html-2026#row=22"]
+      },
+      "isTradingDay": false,
+      "resolvedLastTradingDay": "2026-10-23(Fri)",
+      "server": {
+        "weekdayGate": true,
+        "annualHoliday": true,
+        "passesCalendarGates": false
+      },
+      "walkback": {
+        "status": "walkback-resolved",
+        "resolvedDate": "2026-10-22(Thu)",
+        "scannedDates": [
+          "2026-10-26(Mon)",
+          "2026-10-25(Sun)",
+          "2026-10-24(Sat)",
+          "2026-10-23(Fri)",
+          "2026-10-22(Thu)"
+        ]
+      },
+      "morningNoteFallback": true,
+      "tradingDayLag": 1
+    },
+    {
+      "date": "2026-10-27(Tue)",
+      "classification": {
+        "status": "scheduled-open",
+        "refs": []
+      },
+      "isTradingDay": true,
+      "resolvedLastTradingDay": "2026-10-27(Tue)",
+      "server": {
+        "weekdayGate": true,
+        "annualHoliday": false,
+        "passesCalendarGates": true
+      },
+      "walkback": {
+        "status": "walkback-resolved",
+        "resolvedDate": "2026-10-22(Thu)",
+        "scannedDates": [
+          "2026-10-27(Tue)",
+          "2026-10-26(Mon)",
+          "2026-10-25(Sun)",
+          "2026-10-24(Sat)",
+          "2026-10-23(Fri)",
+          "2026-10-22(Thu)"
+        ]
+      },
+      "morningNoteFallback": true,
+      "tradingDayLag": 2
+    }
+  ],
+  "sourceSha256": {
+    "src/lib/market.js": "9a286e3eed066c54a6161646ad2118b4952c84086555781ec8506547818c66ac",
+    "src/lib/twse-holidays.js": "a3df50689437c70953efa9703c0b5b8e2e9add52bf07c7296249490ffad01dfc",
+    "api/_lib/snapshot-walkback.js": "54f5a6b4bc49bd354aad2e837242e0c602032555a8ea9c26014b78e7af1d971d",
+    "api/cron/generate-daily-analysis.js": "ddcbfa8c4a4f44165f5d25741e1e42ab6581f5fa4e7a5c9460a8867039d20770",
+    "src/lib/dataAdapters/finmindDatasetRegistry.js": "b92f7be8bf4be3fa89c6283e7bd4301686f798ffb48adf60efa846f094fc36f6",
+    "src/lib/datetime.js": "50640feb33b353ac7d866854bc60a7add4e56ef378d2a56d18775287d3e052d4",
+    "api/morning-note.js": "4881456c554659d2aae5c256ffd7ccbbad07016f6b990aad97be704303a818c3",
+    "api/report.js": "06b4dd4a54b4ec175a14e5a752f054efb4b5bd00ae2f52e26b945c825b5a04d2"
+  }
+}

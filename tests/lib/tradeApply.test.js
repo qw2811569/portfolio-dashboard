@@ -1,0 +1,529 @@
+// @vitest-environment jsdom
+
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { persistTradeApply, previewTradeApply } from '../../src/lib/tradeApply.js'
+
+function installLocalStorageMap(initialEntries = []) {
+  const storage = new Map(
+    initialEntries.map(([key, value]) => [String(key), value == null ? value : String(value)])
+  )
+  window.localStorage.getItem.mockReset()
+  window.localStorage.setItem.mockReset()
+  window.localStorage.removeItem.mockReset()
+  window.localStorage.clear.mockReset()
+  window.localStorage.getItem.mockImplementation((key) =>
+    storage.has(String(key)) ? storage.get(String(key)) : null
+  )
+  window.localStorage.setItem.mockImplementation((key, value) => {
+    storage.set(String(key), String(value))
+  })
+  window.localStorage.removeItem.mockImplementation((key) => {
+    storage.delete(String(key))
+  })
+  window.localStorage.clear.mockImplementation(() => {
+    storage.clear()
+  })
+  return storage
+}
+
+function buildQuotaExceededError() {
+  const err = new Error('The quota has been exceeded.')
+  err.name = 'QuotaExceededError'
+  return err
+}
+
+describe('lib/tradeApply', () => {
+  beforeEach(() => {
+    installLocalStorageMap()
+    global.fetch = vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }))
+  })
+
+  it('previews holdings quantity changes before apply', () => {
+    const preview = previewTradeApply({
+      holdings: [{ code: '2330', name: '台積電', qty: 10, cost: 900, price: 950, value: 9500 }],
+      trades: [{ code: '2330', name: '台積電', action: '買進', qty: 5, price: 960 }],
+    })
+
+    expect(preview.changes[0]).toMatchObject({
+      code: '2330',
+      beforeQty: 10,
+      afterQty: 15,
+    })
+  })
+
+  it('filters zero or invalid qty and price out of the applicable preview trades', () => {
+    const preview = previewTradeApply({
+      holdings: [],
+      trades: [
+        { code: '2330', name: '台積電', action: '買進', qty: 100, price: 950 },
+        { code: '2454', name: '聯發科', action: '買進', qty: 0, price: 1200 },
+        { code: '2317', name: '鴻海', action: '買進', qty: 100, price: 0 },
+      ],
+    })
+
+    expect(preview.trades).toEqual([
+      expect.objectContaining({ code: '2330', qty: 100, price: 950 }),
+    ])
+    expect(preview.changes).toHaveLength(1)
+    expect(preview.changes[0]).toMatchObject({ code: '2330', afterQty: 100 })
+  })
+
+  // Audit Phase 3A R3 (Codex R2 P1) — corrupted existing holding with
+  // `qty: true` / `value: true` previously showed `beforeQty: 1` /
+  // `beforeValue: 1` in trade preview via `Number(true) === 1`. Now
+  // strict coercion collapses booleans to 0 so the preview reflects
+  // honest missing-data, not fabricated "1 share / $1 value".
+  it('does not fabricate beforeQty:1 / beforeValue:1 from corrupted holding (Phase 3A R3)', () => {
+    const preview = previewTradeApply({
+      holdings: [{ code: '2330', name: '台積電', qty: true, cost: 900, price: 950, value: true }],
+      trades: [{ code: '2330', name: '台積電', action: '買進', qty: 5, price: 960 }],
+    })
+
+    // Corrupt qty (`true`) collapses to 0 → the before side is treated as an EMPTY position, whose value
+    // is a genuine $0 (not a fabricated "1 share / $1"). Phase-3A intent preserved. (A HELD position whose
+    // *price* is missing — qty>0, value null — is the separate "市值 —" case, covered below.)
+    expect(preview.changes[0]).toMatchObject({
+      code: '2330',
+      beforeQty: 0,
+      beforeValue: 0,
+    })
+  })
+
+  // ROOT-A (Codex R2 P1): the preview must distinguish an EMPTY side (qty 0 → 市值 0) from a HELD position
+  // whose price is unresolvable (qty>0, value null → 市值 —). Conflating them showed a new buy's before /
+  // a sold-out after as 市值 — instead of 市值 0.
+  it('a brand-new buy shows beforeValue 0 (empty position), not null', () => {
+    const preview = previewTradeApply({
+      holdings: [],
+      trades: [{ code: '2330', name: '台積電', action: '買進', qty: 100, price: 950 }],
+    })
+    expect(preview.changes[0]).toMatchObject({ code: '2330', beforeQty: 0, beforeValue: 0 })
+  })
+
+  it('selling a position to 0 shows afterValue 0 (cleared position), not null', () => {
+    const preview = previewTradeApply({
+      holdings: [{ code: '2330', name: '台積電', qty: 100, cost: 900, price: 950, value: 95000 }],
+      trades: [{ code: '2330', name: '台積電', action: '賣出', qty: 100, price: 960 }],
+    })
+    expect(preview.changes[0]).toMatchObject({ code: '2330', afterQty: 0, afterValue: 0 })
+  })
+
+  it('a held position with an unresolvable price keeps beforeValue null (→ 市值 —), not 0', () => {
+    const preview = previewTradeApply({
+      holdings: [{ code: '2330', name: '台積電', qty: 100, cost: 900 }], // no resolvable price/value
+      trades: [{ code: '2330', name: '台積電', action: '買進', qty: 50, price: 960 }],
+      marketQuotes: null,
+    })
+    const change = preview.changes.find((c) => c.code === '2330')
+    expect(change.beforeQty).toBe(100)
+    expect(change.beforeValue).toBeNull()
+  })
+
+  it('blocks sell orders that exceed current holdings in preview', () => {
+    const preview = previewTradeApply({
+      holdings: [{ code: '2330', name: '台積電', qty: 100, cost: 900, price: 950, value: 95000 }],
+      trades: [{ code: '2330', name: '台積電', action: 'sell', qty: 120, price: 960 }],
+    })
+
+    expect(preview.trades[0]).toMatchObject({ action: '賣出', qty: 120 })
+    expect(preview.warnings).toEqual([
+      expect.objectContaining({
+        type: 'sell-overshoot',
+        code: '2330',
+        requestedQty: 120,
+        availableQty: 100,
+      }),
+    ])
+    expect(preview.blockReasons[0]).toContain('賣出 120 股，但目前持有 100 股')
+  })
+
+  it('sorts preview/apply by trade date and stable source order before overshoot checks', () => {
+    const buy = {
+      sourceRowId: 'buy-row',
+      sourceIndex: 0,
+      date: '2026/07/17',
+      code: '2330',
+      name: '台積電',
+      action: '買進',
+      qty: 100,
+      price: 950,
+    }
+    const sell = {
+      sourceRowId: 'sell-row',
+      sourceIndex: 1,
+      date: '2026/07/18',
+      code: '2330',
+      name: '台積電',
+      action: '賣出',
+      qty: 40,
+      price: 960,
+    }
+
+    const chronological = previewTradeApply({ holdings: [], trades: [buy, sell] })
+    const reversed = previewTradeApply({ holdings: [], trades: [sell, buy] })
+
+    expect(reversed.blockReasons).toEqual([])
+    expect(reversed.trades.map((trade) => trade.sourceRowId)).toEqual(['buy-row', 'sell-row'])
+    expect(reversed.after).toEqual(chronological.after)
+    expect(reversed.changes).toEqual(chronological.changes)
+  })
+
+  it('rejects sell-overshoot apply before holdings, log, storage, or audit side effects', async () => {
+    const setHoldings = vi.fn()
+    const setTradeLog = vi.fn()
+
+    await expect(
+      persistTradeApply({
+        portfolioId: 'me',
+        holdings: [{ code: '2330', name: '台積電', qty: 100, cost: 900, price: 950, value: 95000 }],
+        tradeLog: [],
+        setHoldings,
+        setTradeLog,
+        trades: [{ code: '2330', name: '台積電', action: '賣出', qty: 120, price: 960 }],
+        tradeDate: '2026-06-13',
+        now: new Date('2026-06-13T04:00:00.000Z'),
+        disclaimerAckedAt: '2026-06-13T00:00:00.000Z',
+      })
+    ).rejects.toMatchObject({
+      status: 422,
+      code: 'trade_apply_blocked',
+      publicMessage: expect.stringContaining('賣出 120 股，但目前持有 100 股'),
+    })
+
+    expect(setHoldings).not.toHaveBeenCalled()
+    expect(setTradeLog).not.toHaveBeenCalled()
+    expect(window.localStorage.setItem).not.toHaveBeenCalled()
+    expect(global.fetch).not.toHaveBeenCalled()
+  })
+
+  it('keeps a stale sell plus valid buys atomic instead of silently applying a filtered batch', async () => {
+    const setHoldings = vi.fn()
+    const setTradeLog = vi.fn()
+    const buys = Array.from({ length: 9 }, (_, index) => ({
+      sourceRowId: `buy-${index + 1}`,
+      sourceIndex: index + 1,
+      date: '2026/07/18',
+      code: String(2400 + index),
+      name: `買進 ${index + 1}`,
+      action: '買進',
+      qty: 100,
+      price: 50 + index,
+    }))
+    const batch = [
+      {
+        sourceRowId: 'stale-sell',
+        sourceIndex: 0,
+        date: '2026/07/18',
+        code: '2330',
+        name: '台積電',
+        action: '賣出',
+        qty: 100,
+        price: 960,
+      },
+      ...buys,
+    ]
+    let blockedError = null
+
+    try {
+      await persistTradeApply({
+        portfolioId: 'me',
+        holdings: [],
+        tradeLog: [],
+        setHoldings,
+        setTradeLog,
+        trades: batch,
+        now: new Date('2026-07-18T04:00:00.000Z'),
+        disclaimerAckedAt: '2026-07-18T00:00:00.000Z',
+      })
+    } catch (error) {
+      blockedError = error
+    }
+
+    expect(blockedError).toMatchObject({
+      code: 'trade_apply_blocked',
+      applied: false,
+      blockReasons: [expect.stringContaining('2330 台積電')],
+      errors: [
+        expect.objectContaining({
+          type: 'sell-overshoot',
+          errorCode: 'sell_overshoot',
+          sourceRowId: 'stale-sell',
+          sourceIndex: 0,
+          code: '2330',
+          selectable: true,
+        }),
+      ],
+    })
+
+    // Rejected means rejected: none of the nine valid buys may leak through.
+    expect(setHoldings).not.toHaveBeenCalled()
+    expect(setTradeLog).not.toHaveBeenCalled()
+    expect(window.localStorage.setItem).not.toHaveBeenCalled()
+    expect(global.fetch).not.toHaveBeenCalled()
+
+    // A filtered batch is a separate, explicit caller decision. Only after the
+    // rejected row is selected by sourceRowId and removed do the nine buys apply.
+    const rejectedSourceRowIds = new Set(
+      blockedError.errors.map((rowError) => rowError.sourceRowId)
+    )
+    const filteredBatch = batch.filter((trade) => !rejectedSourceRowIds.has(trade.sourceRowId))
+    expect(filteredBatch).toHaveLength(9)
+
+    const filteredResult = await persistTradeApply({
+      portfolioId: 'me',
+      holdings: [],
+      tradeLog: [],
+      setHoldings,
+      setTradeLog,
+      trades: filteredBatch,
+      now: new Date('2026-07-18T04:01:00.000Z'),
+      disclaimerAckedAt: '2026-07-18T00:00:00.000Z',
+    })
+
+    expect(filteredResult).toMatchObject({
+      applied: true,
+      auditSaved: true,
+      retryable: false,
+    })
+    expect(filteredResult.entries).toHaveLength(9)
+    expect(setHoldings).toHaveBeenCalledTimes(1)
+    expect(setTradeLog).toHaveBeenCalledTimes(1)
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('applies trades to holdings, tradeLog, localStorage, and audit endpoint', async () => {
+    const setHoldings = vi.fn()
+    const setTradeLog = vi.fn()
+
+    const result = await persistTradeApply({
+      portfolioId: 'me',
+      holdings: [{ code: '2330', name: '台積電', qty: 10, cost: 900, price: 950, value: 9500 }],
+      tradeLog: [],
+      setHoldings,
+      setTradeLog,
+      trades: [{ code: '2454', name: '聯發科', action: '買進', qty: 2, price: 1250 }],
+      tradeDate: '2026-04-26',
+      now: new Date('2026-04-26T04:00:00.000Z'),
+      disclaimerAckedAt: '2026-04-26T00:00:00.000Z',
+    })
+
+    expect(result.entries[0]).toMatchObject({ code: '2454', qty: 2, price: 1250 })
+    expect(result.appliedAt).toBe('2026-04-26T04:00:00.000Z')
+    expect(result).toMatchObject({
+      applied: true,
+      auditSaved: true,
+      retryable: false,
+    })
+    expect(setHoldings).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ code: '2454' })])
+    )
+    expect(setTradeLog).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ code: '2454' })])
+    )
+    expect(window.localStorage.setItem).toHaveBeenCalledWith(
+      'pf-me-holdings-v2',
+      expect.stringContaining('2454')
+    )
+    expect(window.localStorage.setItem).toHaveBeenCalledWith(
+      'pf-me-log-v2',
+      expect.stringContaining('2454')
+    )
+    expect(global.fetch).toHaveBeenCalledWith('/api/trade-audit', expect.any(Object))
+    const auditPayload = JSON.parse(global.fetch.mock.calls.at(-1)?.[1]?.body || '{}')
+    expect(auditPayload.appliedAt).toBe('2026-04-26T04:00:00.000Z')
+  })
+
+  it.each([
+    ['network rejection', () => Promise.reject(new Error('audit network unavailable')), true],
+    ['HTTP 503 failure', () => Promise.resolve({ ok: false, status: 503 }), true],
+    ['HTTP 401 failure', () => Promise.resolve({ ok: false, status: 401 }), false],
+  ])(
+    'classifies audit retryability honestly after a %s',
+    async (_label, auditResponse, expectedRetryable) => {
+      const setHoldings = vi.fn()
+      const setTradeLog = vi.fn()
+      global.fetch = vi.fn(auditResponse)
+
+      const result = await persistTradeApply({
+        portfolioId: 'me',
+        holdings: [],
+        tradeLog: [],
+        setHoldings,
+        setTradeLog,
+        trades: [{ code: '2454', name: '聯發科', action: '買進', qty: 2, price: 1250 }],
+        tradeDate: '2026-04-26',
+        now: new Date('2026-04-26T04:00:00.000Z'),
+        disclaimerAckedAt: '2026-04-26T00:00:00.000Z',
+      })
+
+      expect(result).toMatchObject({
+        applied: true,
+        auditSaved: false,
+        retryable: expectedRetryable,
+      })
+      expect(setHoldings).toHaveBeenCalledTimes(1)
+      expect(setTradeLog).toHaveBeenCalledTimes(1)
+      expect(window.localStorage.setItem).toHaveBeenCalledWith(
+        'pf-me-holdings-v2',
+        expect.stringContaining('2454')
+      )
+    }
+  )
+
+  it('rejects localStorage quota failure before state setters or audit side effects', async () => {
+    const setHoldings = vi.fn()
+    const setTradeLog = vi.fn()
+    window.localStorage.setItem.mockImplementation(() => {
+      throw buildQuotaExceededError()
+    })
+
+    await expect(
+      persistTradeApply({
+        portfolioId: 'me',
+        holdings: [{ code: '2330', name: '台積電', qty: 10, cost: 900, price: 950, value: 9500 }],
+        tradeLog: [],
+        setHoldings,
+        setTradeLog,
+        trades: [{ code: '2454', name: '聯發科', action: '買進', qty: 2, price: 1250 }],
+        tradeDate: '2026-04-26',
+        now: new Date('2026-04-26T04:00:00.000Z'),
+        disclaimerAckedAt: '2026-04-26T00:00:00.000Z',
+      })
+    ).rejects.toMatchObject({
+      status: 507,
+      code: 'trade_local_storage_failed',
+      publicMessage: '本機儲存失敗（空間不足？），未寫入部位，請清理空間後重試',
+    })
+
+    expect(setHoldings).not.toHaveBeenCalled()
+    expect(setTradeLog).not.toHaveBeenCalled()
+    expect(global.fetch).not.toHaveBeenCalled()
+  })
+
+  it('rolls back the holdings key when tradeLog localStorage write fails', async () => {
+    const storage = installLocalStorageMap([
+      ['pf-me-holdings-v2', '[{"code":"OLD","qty":1}]'],
+      ['pf-me-log-v2', '[{"id":"old-log"}]'],
+    ])
+    const setHoldings = vi.fn()
+    const setTradeLog = vi.fn()
+
+    window.localStorage.setItem.mockImplementation((key, value) => {
+      if (key === 'pf-me-log-v2') throw buildQuotaExceededError()
+      storage.set(String(key), String(value))
+    })
+
+    await expect(
+      persistTradeApply({
+        portfolioId: 'me',
+        holdings: [{ code: '2330', name: '台積電', qty: 10, cost: 900, price: 950, value: 9500 }],
+        tradeLog: [{ id: 'old-log', code: 'OLD' }],
+        setHoldings,
+        setTradeLog,
+        trades: [{ code: '2454', name: '聯發科', action: '買進', qty: 2, price: 1250 }],
+        tradeDate: '2026-04-26',
+        now: new Date('2026-04-26T04:00:00.000Z'),
+        disclaimerAckedAt: '2026-04-26T00:00:00.000Z',
+      })
+    ).rejects.toMatchObject({
+      code: 'trade_local_storage_failed',
+    })
+
+    expect(storage.get('pf-me-holdings-v2')).toBe('[{"code":"OLD","qty":1}]')
+    expect(storage.get('pf-me-log-v2')).toBe('[{"id":"old-log"}]')
+    expect(setHoldings).not.toHaveBeenCalled()
+    expect(setTradeLog).not.toHaveBeenCalled()
+    expect(global.fetch).not.toHaveBeenCalled()
+  })
+
+  it('rejects apply before any side effects when disclaimerAckedAt is missing', async () => {
+    const setHoldings = vi.fn()
+    const setTradeLog = vi.fn()
+
+    await expect(
+      persistTradeApply({
+        portfolioId: 'me',
+        holdings: [{ code: '2330', name: '台積電', qty: 10, cost: 900, price: 950, value: 9500 }],
+        tradeLog: [],
+        setHoldings,
+        setTradeLog,
+        trades: [{ code: '2454', name: '聯發科', action: '買進', qty: 2, price: 1250 }],
+        tradeDate: '2026-04-26',
+        now: new Date('2026-04-26T04:00:00.000Z'),
+      })
+    ).rejects.toMatchObject({
+      status: 428,
+      code: 'trade_disclaimer_required',
+      publicMessage: '套用前需先簽署使用聲明。',
+    })
+
+    expect(setHoldings).not.toHaveBeenCalled()
+    expect(setTradeLog).not.toHaveBeenCalled()
+    expect(window.localStorage.setItem).not.toHaveBeenCalled()
+    expect(global.fetch).not.toHaveBeenCalled()
+  })
+
+  // B-NEW-001 (full-sweep 2026-05-25): persistTradeApply now accepts
+  // an optional `tradeNote` which flows into trade-log memo fields
+  // (`memoQuestions: ['交易備註']` + `memoAnswers: [note]`) and the
+  // audit payload's `memoAnswers`. Empty / whitespace-only notes are
+  // skipped so the legacy "no memo" entries stay byte-stable.
+  it('B-NEW-001: persistTradeApply maps non-empty tradeNote to memoQuestions / memoAnswers', async () => {
+    const setHoldings = vi.fn()
+    const setTradeLog = vi.fn()
+    let capturedAuditBody = null
+    global.fetch = vi.fn((url, init) => {
+      capturedAuditBody = init?.body ? JSON.parse(init.body) : null
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) })
+    })
+
+    const result = await persistTradeApply({
+      portfolioId: 'me',
+      holdings: [{ code: '2330', name: '台積電', qty: 10, cost: 900, price: 950, value: 9500 }],
+      tradeLog: [],
+      setHoldings,
+      setTradeLog,
+      trades: [{ code: '2330', name: '台積電', action: '買進', qty: 5, price: 960 }],
+      tradeDate: '2026-04-26',
+      now: new Date('2026-04-26T04:00:00.000Z'),
+      disclaimerAckedAt: '2026-04-26T00:00:00.000Z',
+      tradeNote: '這次加碼是因為法人連續買超 3 天',
+    })
+
+    // The memo answer survives into the trade-log entry's `qa[]`
+    // array (the canonical shape produced by `buildTradeLogEntries`).
+    expect(result.entries[0]).toMatchObject({
+      code: '2330',
+      qa: [{ q: '交易備註', a: '這次加碼是因為法人連續買超 3 天' }],
+    })
+    // And into the audit payload.
+    expect(capturedAuditBody?.after?.memoAnswers).toEqual(['這次加碼是因為法人連續買超 3 天'])
+  })
+
+  it('B-NEW-001: empty / whitespace tradeNote leaves entries memo-free (no fake 交易備註)', async () => {
+    const setHoldings = vi.fn()
+    const setTradeLog = vi.fn()
+    let capturedAuditBody = null
+    global.fetch = vi.fn((url, init) => {
+      capturedAuditBody = init?.body ? JSON.parse(init.body) : null
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) })
+    })
+
+    const result = await persistTradeApply({
+      portfolioId: 'me',
+      holdings: [{ code: '2330', name: '台積電', qty: 10, cost: 900, price: 950, value: 9500 }],
+      tradeLog: [],
+      setHoldings,
+      setTradeLog,
+      trades: [{ code: '2330', name: '台積電', action: '買進', qty: 5, price: 960 }],
+      tradeDate: '2026-04-26',
+      now: new Date('2026-04-26T04:00:00.000Z'),
+      disclaimerAckedAt: '2026-04-26T00:00:00.000Z',
+      tradeNote: '   ', // whitespace only — must NOT mint a fake memo
+    })
+
+    // Empty note → entry's qa[] stays empty (no fake memoQ surfacing).
+    expect(result.entries[0].qa).toEqual([])
+    expect(capturedAuditBody?.after?.memoAnswers).toEqual([])
+  })
+})

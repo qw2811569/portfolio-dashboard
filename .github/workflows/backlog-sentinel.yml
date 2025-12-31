@@ -14,10 +14,12 @@ permissions:
 jobs:
   backlog-tracker:
     name: backlog-tracker
-    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","jcv-dev"]') }}
+    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON('["self-hosted","jcv-code-dev-ci"]') }}
     timeout-minutes: 10
     env:
       TZ: Asia/Taipei
+      # PD-35 第四輪：兩台 P1 runner 共用 4 核配額，各 2 個 worker；hosted 留空＝照可用 CPU。
+      VITEST_MAX_WORKERS: ${{ vars.CI_HOSTED_AVAILABLE != 'true' && '2' || '' }}
     steps:
       - name: Checkout merged main SHA
         uses: actions/checkout@v4

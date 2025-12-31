@@ -1,0 +1,190 @@
+{
+  "$note": "Layer3 freshness banned-copy allowlist. Each entry whitelists ONE verified-legitimate occurrence, keyed by file + token + anchor (the trimmed source line). A banned token on a src/ line not covered here FAILS scripts/check-freshness-banned-copy.mjs. Regenerate with `node scripts/check-freshness-banned-copy.mjs --update` then review the git diff + set kind/justification.",
+  "version": 1,
+  "allow": [
+    {
+      "file": "src/components/chips/ChipHoldingRow.jsx",
+      "token": "資料未齊",
+      "anchor": "*     verdict: '集中' | '沉澱' | '背離' | '鬆動' | '觀察' | '資料未齊',",
+      "lineHint": 31,
+      "kind": "chips-footnote",
+      "justification": "Per-row chip footnote/comment on an otherwise-populated holdings table (real inst/margin values render); TDCC 大戶 weekly partial is annotated, not a today-missing blackout."
+    },
+    {
+      "file": "src/components/chips/ChipsPanel.jsx",
+      "token": "資料補齊中",
+      "anchor": "// weekly 大戶 freshness (Codex R11 honesty fix; the footnote「N 檔大戶資料補齊中」",
+      "lineHint": 165,
+      "kind": "chips-conditional",
+      "justification": "Chips surface (deep-scan 2026-06-18 verified live-healthy: renders 主流還沒換邊 + 4/4). These branches are isLoading-transient / focus-genuinely-unavailable / comments — not a today-missing-with-history render."
+    },
+    {
+      "file": "src/components/chips/ChipsPanel.jsx",
+      "token": "尚未產出",
+      "anchor": "// collapsing the two would tell a clean portfolio \"尚未產出\" (Qwen",
+      "lineHint": 426,
+      "kind": "chips-conditional",
+      "justification": "Chips surface (deep-scan 2026-06-18 verified live-healthy: renders 主流還沒換邊 + 4/4). These branches are isLoading-transient / focus-genuinely-unavailable / comments — not a today-missing-with-history render."
+    },
+    {
+      "file": "src/components/chips/ChipsPanel.jsx",
+      "token": "資料更新中",
+      "anchor": "isLoading ? '資料更新中' : '盤後更新'",
+      "lineHint": 472,
+      "kind": "chips-conditional",
+      "justification": "Chips surface (deep-scan 2026-06-18 verified live-healthy: renders 主流還沒換邊 + 4/4). These branches are isLoading-transient / focus-genuinely-unavailable / comments — not a today-missing-with-history render."
+    },
+    {
+      "file": "src/components/chips/ChipsPanel.jsx",
+      "token": "尚未產出",
+      "anchor": "? '本期焦點分析尚未產出（盤後更新），資料更新中。'",
+      "lineHint": 478,
+      "kind": "chips-conditional",
+      "justification": "Chips surface (deep-scan 2026-06-18 verified live-healthy: renders 主流還沒換邊 + 4/4). These branches are isLoading-transient / focus-genuinely-unavailable / comments — not a today-missing-with-history render."
+    },
+    {
+      "file": "src/components/chips/ChipsPanel.jsx",
+      "token": "資料更新中",
+      "anchor": "? '本期焦點分析尚未產出（盤後更新），資料更新中。'",
+      "lineHint": 478,
+      "kind": "chips-conditional",
+      "justification": "Chips surface (deep-scan 2026-06-18 verified live-healthy: renders 主流還沒換邊 + 4/4). These branches are isLoading-transient / focus-genuinely-unavailable / comments — not a today-missing-with-history render."
+    },
+    {
+      "file": "src/components/chips/ChipsPanel.jsx",
+      "token": "尚未產出",
+      "anchor": ": '本期焦點分析尚未產出（盤後更新）。'",
+      "lineHint": 479,
+      "kind": "chips-conditional",
+      "justification": "Chips surface (deep-scan 2026-06-18 verified live-healthy: renders 主流還沒換邊 + 4/4). These branches are isLoading-transient / focus-genuinely-unavailable / comments — not a today-missing-with-history render."
+    },
+    {
+      "file": "src/components/chips/ChipsPanel.jsx",
+      "token": "資料未齊",
+      "anchor": "'連線異常，資料未齊'",
+      "lineHint": 534,
+      "kind": "chips-conditional",
+      "justification": "Chips surface (deep-scan 2026-06-18 verified live-healthy: renders 主流還沒換邊 + 4/4). These branches are isLoading-transient / focus-genuinely-unavailable / comments — not a today-missing-with-history render."
+    },
+    {
+      "file": "src/components/chips/ChipsPanel.jsx",
+      "token": "資料補齊中",
+      "anchor": "partialCount > 0 ? `${partialCount} 檔大戶資料補齊中（TDCC 週更）。` : '',",
+      "lineHint": 599,
+      "kind": "chips-conditional",
+      "justification": "Chips surface (deep-scan 2026-06-18 verified live-healthy: renders 主流還沒換邊 + 4/4). These branches are isLoading-transient / focus-genuinely-unavailable / comments — not a today-missing-with-history render."
+    },
+    {
+      "file": "src/components/chips/ChipsPanel.jsx",
+      "token": "資料未齊",
+      "anchor": "failedCount > 0 ? `${failedCount} 檔籌碼資料未齊。` : '',",
+      "lineHint": 1041,
+      "kind": "per-metric-unavailable",
+      "justification": "#1385 DC authority §4 and CHIPS LOCK 5.1 require unresolved requested stock rows to remain row-level 資料未齊 + degraded after verified DC/LKG admission. This counts only fetch_failed/no_coverage placeholders and makes no promise to supply missing data; it does not replace historical walkback or claim zero history."
+    },
+    {
+      "file": "src/components/chips/ChipsPanel.jsx",
+      "token": "資料未齊",
+      "anchor": "coreGapCount > 0 ? `${coreGapCount} 檔法人／融資資料未齊或來源完整度未確認。` : '',",
+      "lineHint": 826,
+      "kind": "per-metric-unavailable",
+      "justification": "PR-F2 refs #1292; CHIPS LOCK 5.1 (PR-L #1305) requires this exact per-row core gap/completeness disclosure. Keeps actual rows, finite metrics and R1/R4 historical walkback; neither page empty state nor a promise to supply missing data."
+    },
+    {
+      "file": "src/components/chips/ChipsPanel.jsx",
+      "token": "資料未齊",
+      "anchor": "chip: { inst: null, big: null, margin: null, verdict: '資料未齊' },",
+      "lineHint": 691,
+      "kind": "chips-conditional",
+      "justification": "Chips surface (deep-scan 2026-06-18 verified live-healthy: renders 主流還沒換邊 + 4/4). These branches are isLoading-transient / focus-genuinely-unavailable / comments — not a today-missing-with-history render."
+    },
+    {
+      "file": "src/components/holdings/ValuationNumberLine.jsx",
+      "token": "資料補齊中",
+      "anchor": "*   - 0 bands → render \"資料補齊中\" empty state",
+      "lineHint": 20,
+      "kind": "loading-transient",
+      "justification": "Valuation line loading/skeleton placeholder during /api/valuation fetch, not a resolved-day today-missing render."
+    },
+    {
+      "file": "src/components/holdings/ValuationNumberLine.jsx",
+      "token": "資料補齊中",
+      "anchor": "估值資料補齊中 — 歷史本益比 / 股價淨值比 / 殖利率樣本累積中",
+      "lineHint": 200,
+      "kind": "loading-transient",
+      "justification": "Valuation line loading/skeleton placeholder during /api/valuation fetch, not a resolved-day today-missing render."
+    },
+    {
+      "file": "src/components/reports/DatasetTimelineStrip.jsx",
+      "token": "資料補齊中",
+      "anchor": "* Renders inside DailyReportPanel to replace the \"資料補齊中\" generic",
+      "lineHint": 14,
+      "kind": "loading-transient",
+      "justification": "Dataset timeline strip loading-state chip during fetch, not a today-missing fallback."
+    },
+    {
+      "file": "src/hooks/useDailyAnalysisWorkflow.js",
+      "token": "資料補齊中",
+      "anchor": "// margin per stock (1503 ~13-21s) → 「目標價/外資買賣超 資料補齊中」. The gentle",
+      "lineHint": 804,
+      "kind": "hook-plumbing",
+      "justification": "Daily analysis workflow status string, not a today-missing render."
+    },
+    {
+      "file": "src/hooks/usePortfolioPanelsContextComposer.js",
+      "token": "資料補齊中",
+      "anchor": "nextActionLabel = '資料補齊中 · 研究結論會跟著更新'",
+      "lineHint": 372,
+      "kind": "hook-plumbing",
+      "justification": "Composer hook plumbing string, not a direct today-missing render."
+    },
+    {
+      "file": "src/lib/newsPanelHelpers.js",
+      "token": "資料補齊中",
+      "anchor": "if (coverageRows.length === 0) return metadata.usingPreview ? '資料補齊中' : ''",
+      "lineHint": 304,
+      "kind": "loading-transient",
+      "justification": "News preview/coverage helper: returns the string only while metadata.usingPreview / pre-fetch, i.e. a loading-transient state, not a resolved-day today-missing render."
+    },
+    {
+      "file": "src/lib/newsPanelHelpers.js",
+      "token": "資料補齊中",
+      "anchor": "if (statuses.length === 0) return metadata.usingPreview ? '資料補齊中' : ''",
+      "lineHint": 307,
+      "kind": "loading-transient",
+      "justification": "News preview/coverage helper: returns the string only while metadata.usingPreview / pre-fetch, i.e. a loading-transient state, not a resolved-day today-missing render."
+    },
+    {
+      "file": "src/lib/newsPanelHelpers.js",
+      "token": "資料補齊中",
+      "anchor": "return '資料補齊中'",
+      "lineHint": 311,
+      "kind": "loading-transient",
+      "justification": "News preview/coverage helper: returns the string only while metadata.usingPreview / pre-fetch, i.e. a loading-transient state, not a resolved-day today-missing render."
+    },
+    {
+      "file": "src/lib/newsPanelHelpers.js",
+      "token": "資料補齊中",
+      "anchor": "if (metadata.usingPreview) return '資料補齊中'",
+      "lineHint": 313,
+      "kind": "loading-transient",
+      "justification": "News preview/coverage helper: returns the string only while metadata.usingPreview / pre-fetch, i.e. a loading-transient state, not a resolved-day today-missing render."
+    },
+    {
+      "file": "src/lib/dailyStoredCopy.js",
+      "token": "尚未產出",
+      "anchor": "['AI 分析逾時，個股判定尚未產出 · 可在面板重試', STOCK_SIGNAL_FALLBACK_TIMEOUT],",
+      "lineHint": 14,
+      "kind": "compare-only",
+      "justification": "DAILY LOCK contract 10.6: exact-match key for a sentence already stored in archived reports; it is replaced before rendering and never displayed."
+    },
+    {
+      "file": "src/lib/chipsClientLkg.js",
+      "token": "資料未齊",
+      "anchor": "verdict: '資料未齊',",
+      "lineHint": 386,
+      "kind": "per-metric-unavailable",
+      "justification": "#1385 DC authority §4 forbids unverified rows. HTTP admission clears unverified metrics before verified LKG backfill; any unresolved row keeps this existing row-level verdict plus degraded. This is neither a page-level today-missing empty state nor a zero-history claim."
+    }
+  ]
+}

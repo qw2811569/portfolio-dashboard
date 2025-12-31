@@ -1,0 +1,10 @@
+# jcv CI heavy slot, from the reviewed bundle. Create-only lines; nothing is ever removed.
+# The slot lock lives on per-boot /run and must keep one inode for the whole boot:
+# `f` creates it only when missing and never truncates or replaces an existing file.
+# The persistent fence (/var/lib/jcv-ci/heavy/private) survives reboots by design.
+d /run/jcv-heavy 0755 root root -
+f /run/jcv-heavy/slot.lock 0644 root root -
+d /var/lib/jcv-ci 0755 root root -
+d /var/lib/jcv-ci/tasks 0755 root root -
+d /var/lib/jcv-ci/heavy 0755 root root -
+d /var/lib/jcv-ci/heavy/private 0700 root root -

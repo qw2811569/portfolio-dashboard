@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily 03:30 Asia/Taipei holdings price index timer
+
+[Timer]
+Unit=jcv-holdings-price-index.service
+OnCalendar=*-*-* 03:30:00 Asia/Taipei
+Persistent=true
+AccuracySec=1m
+
+[Install]
+WantedBy=timers.target

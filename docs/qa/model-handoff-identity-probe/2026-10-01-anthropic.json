@@ -1,0 +1,162 @@
+{
+  "schema_version": 1,
+  "probe": "model-handoff-identity",
+  "probed_at": "2026-10-01T01:39:03.477Z",
+  "provider": "anthropic",
+  "pin": "claude-haiku-4-5-20251001",
+  "cli": {
+    "version": "2.1.285 (Claude Code)",
+    "executable": {
+      "name": "claude",
+      "path": "<opaque sha256:c3f37a3a4c96>"
+    },
+    "argv": [
+      "claude",
+      "--print",
+      "--model",
+      "claude-haiku-4-5-20251001",
+      "--safe-mode",
+      "--permission-mode",
+      "bypassPermissions",
+      "--no-session-persistence",
+      "--output-format",
+      "stream-json",
+      "--verbose"
+    ]
+  },
+  "launcher_exit": {
+    "status": 0,
+    "signal": null
+  },
+  "adapter_exit": 0,
+  "output_parse_error": null,
+  "events": [
+    {
+      "index": 0,
+      "type": "system",
+      "subtype": "init"
+    },
+    {
+      "index": 1,
+      "type": "rate_limit_event"
+    },
+    {
+      "index": 2,
+      "type": "system",
+      "subtype": "thinking_tokens"
+    },
+    {
+      "index": 3,
+      "type": "system",
+      "subtype": "thinking_tokens"
+    },
+    {
+      "index": 4,
+      "type": "assistant"
+    },
+    {
+      "index": 5,
+      "type": "assistant"
+    },
+    {
+      "index": 6,
+      "type": "result",
+      "subtype": "success"
+    }
+  ],
+  "model_fields": [
+    {
+      "event_index": 0,
+      "type": "system",
+      "path": "$.model",
+      "equals_pin": true,
+      "value": "claude-haiku-4-5-20251001",
+      "nature": "session_config"
+    },
+    {
+      "event_index": 4,
+      "type": "assistant",
+      "path": "$.message.model",
+      "equals_pin": true,
+      "value": "claude-haiku-4-5-20251001",
+      "nature": "assistant_message"
+    },
+    {
+      "event_index": 5,
+      "type": "assistant",
+      "path": "$.message.model",
+      "equals_pin": true,
+      "value": "claude-haiku-4-5-20251001",
+      "nature": "assistant_message"
+    },
+    {
+      "event_index": 6,
+      "type": "result",
+      "path": "$.modelUsage[\"claude-haiku-4-5-20251001\"]",
+      "equals_pin": true,
+      "value": "claude-haiku-4-5-20251001",
+      "nature": "usage"
+    }
+  ],
+  "final_answer": {
+    "event_index": 5,
+    "sha256": "f9ca0531ab3a18d8372bf4e37fc303dbd7683e01e4277ff76388538bfeff0826"
+  },
+  "answer_model_association": {
+    "kind": "same_event",
+    "event_index": 5,
+    "path": "$.message.model",
+    "model": "claude-haiku-4-5-20251001"
+  },
+  "fd3_receipt_lines": 1,
+  "fd3_receipt": {
+    "schema_version": 2,
+    "source": "provider_structured_output",
+    "provider": "anthropic",
+    "expected_model": "claude-haiku-4-5-20251001",
+    "model_verified": true,
+    "actual_model": "claude-haiku-4-5-20251001",
+    "answer_bound_model": "claude-haiku-4-5-20251001",
+    "unverified_reason": null,
+    "answer": {
+      "event_index": 5,
+      "sha256": "f9ca0531ab3a18d8372bf4e37fc303dbd7683e01e4277ff76388538bfeff0826"
+    },
+    "observations": [
+      {
+        "event_index": 0,
+        "type": "system",
+        "path": "$.model",
+        "equals_pin": true,
+        "value": "claude-haiku-4-5-20251001",
+        "nature": "session_config"
+      },
+      {
+        "event_index": 4,
+        "type": "assistant",
+        "path": "$.message.model",
+        "equals_pin": true,
+        "value": "claude-haiku-4-5-20251001",
+        "nature": "assistant_message"
+      },
+      {
+        "event_index": 5,
+        "type": "assistant",
+        "path": "$.message.model",
+        "equals_pin": true,
+        "value": "claude-haiku-4-5-20251001",
+        "nature": "assistant_message"
+      },
+      {
+        "event_index": 6,
+        "type": "result",
+        "path": "$.modelUsage[\"claude-haiku-4-5-20251001\"]",
+        "equals_pin": true,
+        "value": "claude-haiku-4-5-20251001",
+        "nature": "usage"
+      }
+    ]
+  },
+  "judgment": "verified_answer_bound",
+  "judgment_reason": null
+}

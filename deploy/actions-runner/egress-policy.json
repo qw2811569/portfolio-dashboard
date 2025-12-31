@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "hosts": [
+    "github.com",
+    "api.github.com",
+    "codeload.github.com",
+    "raw.githubusercontent.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "*.actions.githubusercontent.com",
+    "*.blob.core.windows.net",
+    "registry.npmjs.org",
+    "nodejs.org"
+  ]
+}

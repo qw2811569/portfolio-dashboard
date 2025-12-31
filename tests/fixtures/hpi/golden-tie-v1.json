@@ -1,0 +1,350 @@
+{
+  "fixtureVersion": "hpi-golden-tie-v1",
+  "decision": "docs/decisions/2026-09-09-holdings-price-index.md §3.3 half-even tie",
+  "rationalProof": {
+    "formula": "100 * (((1 * 1.0000) + (1 * 1999999.0001)) / ((1 * 1.0000) + (1 * 1999999.0000)) - 1)",
+    "numerator": "1",
+    "denominator": "200000000",
+    "exactDecimalExpansion": "0.000000005",
+    "ninthDecimalDigit": "5",
+    "followingDigits": "0 (terminating)",
+    "halfEvenScale": "8",
+    "expectedDailyReturnPctBytes": "0.00000000",
+    "exactIndexLevel": "1.00000000005",
+    "expectedIndexLevelBytes": "1.000000000050"
+  },
+  "predecessor": {
+    "envelope": {
+      "hashSchema": "hpi-envelope-v1",
+      "calcVersion": "hpi-v1",
+      "portfolioId": "golden",
+      "observationDate": "2026-07-14",
+      "policy": {
+        "rebalanceTiming": "previous-close",
+        "instrumentScope": [
+          "equity",
+          "etf"
+        ],
+        "dividendTreatment": "raw-price-drop",
+        "corporateActionTreatment": "certified-quantity-factor",
+        "coveragePolicy": "all-eligible-or-break",
+        "indexBase": "1",
+        "drawdownDefinition": "max-drawdown-whole-series"
+      },
+      "predecessor": null,
+      "holdings": {
+        "previous": null,
+        "current": {
+          "economicDate": "2026-07-14",
+          "sealedAt": "2026-07-14T14:00:00.000Z",
+          "sourceKey": "holdings-evidence/portfolios/golden/2026-07-14.json",
+          "sourceRecordHash": "51d00f96935070dcf003e17ce0910939c5c528be991a56c691b445fc8e7dfef2",
+          "supersession": null,
+          "rows": [
+            {
+              "code": "0050",
+              "qty": "1"
+            },
+            {
+              "code": "2330",
+              "qty": "1"
+            }
+          ]
+        }
+      },
+      "prices": {
+        "previous": null,
+        "current": {
+          "marketDate": "2026-07-14",
+          "sourceKey": "close-price/2026-07-14.json",
+          "sourceRecordHash": "4dfeafab3bbfcc20e2d37e4cf321571633cef3ecc46a69a16ed26196e44fee03",
+          "supersession": null,
+          "rows": [
+            {
+              "code": "0050",
+              "close": "1.0000"
+            },
+            {
+              "code": "2330",
+              "close": "1999999.0000"
+            }
+          ]
+        }
+      },
+      "instrumentIdentities": [
+        {
+          "code": "0050",
+          "market": "twse",
+          "instrumentType": "etf",
+          "sourceKey": "security-master/identities/0050.json",
+          "sourceRecordHash": "29ad0f55f4a868b03ba956cb76950a6696c70f32c6c6510cc0756f49a1bae67b"
+        },
+        {
+          "code": "2330",
+          "market": "twse",
+          "instrumentType": "equity",
+          "sourceKey": "security-master/identities/2330.json",
+          "sourceRecordHash": "d4e04b6026223084fd508e8661228a66253ea3d6a8dfbc4bdc555b431033b7b1"
+        }
+      ],
+      "corporateActions": [],
+      "coverageCertificates": [
+        {
+          "domain": "quantity-actions",
+          "code": "0050",
+          "market": "twse",
+          "periodStart": "2026-06-01",
+          "periodEnd": "2026-07-31",
+          "status": "complete",
+          "sources": [
+            {
+              "sourceKey": "corporate-action-manifests/twse/0050/2026-06-01_2026-07-31/finmind/v1.json",
+              "sourceRecordHash": "a94bc85bb1f99f919c1267a7760a1801759e10341ea4321f6848c4707a1dada2"
+            },
+            {
+              "sourceKey": "corporate-action-manifests/twse/0050/2026-06-01_2026-07-31/official/v1.json",
+              "sourceRecordHash": "c7db96bb2e836d1e56bc585d337d5262d3d257d7a0234d207e0481180b3f64b0"
+            }
+          ]
+        },
+        {
+          "domain": "quantity-actions",
+          "code": "2330",
+          "market": "twse",
+          "periodStart": "2026-06-01",
+          "periodEnd": "2026-07-31",
+          "status": "complete",
+          "sources": [
+            {
+              "sourceKey": "corporate-action-manifests/twse/2330/2026-06-01_2026-07-31/finmind/v1.json",
+              "sourceRecordHash": "2dbe3376ec82f1eb420a5c87d71da3b7067e92cc8059e4b69240851ca0560beb"
+            },
+            {
+              "sourceKey": "corporate-action-manifests/twse/2330/2026-06-01_2026-07-31/official/v1.json",
+              "sourceRecordHash": "c88380a580f866748fc879ac54f4dbd0f4112648db1e43ed8d59c180d516e39b"
+            }
+          ]
+        }
+      ]
+    },
+    "inputHashJcsSha256": "e31bece5e6bec243afeb738677edfd389a057ad5cc26087a2f3852529923f747",
+    "expectedRecordHash": "17d06488a0670d24af4324e441c8e5b47d352032fe20c0a7375fd44c50f1ee7f",
+    "expectedRecord": {
+      "kind": "candidate",
+      "inputHash": "e31bece5e6bec243afeb738677edfd389a057ad5cc26087a2f3852529923f747",
+      "recordHash": "17d06488a0670d24af4324e441c8e5b47d352032fe20c0a7375fd44c50f1ee7f",
+      "payload": {
+        "seriesId": "7dedf88380742e63",
+        "policyHash": "220b28f720ba9db9c056128e61b631f4b5fa844ab340b401b3fa7d61b987fb70",
+        "calcVersion": "hpi-v1",
+        "observationDate": "2026-07-14",
+        "previousDate": null,
+        "linked": false,
+        "indexLevel": "1.000000000000",
+        "dailyReturnPct": null,
+        "weights": [],
+        "coverage": {
+          "heldCount": 2,
+          "eligibleCount": 2,
+          "pricedCount": 2,
+          "excludedCount": 0,
+          "excluded": []
+        }
+      }
+    }
+  },
+  "envelope": {
+    "hashSchema": "hpi-envelope-v1",
+    "calcVersion": "hpi-v1",
+    "portfolioId": "golden",
+    "observationDate": "2026-07-15",
+    "policy": {
+      "rebalanceTiming": "previous-close",
+      "instrumentScope": [
+        "equity",
+        "etf"
+      ],
+      "dividendTreatment": "raw-price-drop",
+      "corporateActionTreatment": "certified-quantity-factor",
+      "coveragePolicy": "all-eligible-or-break",
+      "indexBase": "1",
+      "drawdownDefinition": "max-drawdown-whole-series"
+    },
+    "predecessor": {
+      "kind": "candidate",
+      "observationDate": "2026-07-14",
+      "seriesId": "7dedf88380742e63",
+      "recordHash": "17d06488a0670d24af4324e441c8e5b47d352032fe20c0a7375fd44c50f1ee7f",
+      "indexLevel": "1.000000000000",
+      "policyHash": "220b28f720ba9db9c056128e61b631f4b5fa844ab340b401b3fa7d61b987fb70",
+      "calcVersion": "hpi-v1"
+    },
+    "holdings": {
+      "previous": {
+        "economicDate": "2026-07-14",
+        "sealedAt": "2026-07-14T14:00:00.000Z",
+        "sourceKey": "holdings-evidence/portfolios/golden/2026-07-14.json",
+        "sourceRecordHash": "51d00f96935070dcf003e17ce0910939c5c528be991a56c691b445fc8e7dfef2",
+        "supersession": null,
+        "rows": [
+          {
+            "code": "0050",
+            "qty": "1"
+          },
+          {
+            "code": "2330",
+            "qty": "1"
+          }
+        ]
+      },
+      "current": {
+        "economicDate": "2026-07-15",
+        "sealedAt": "2026-07-15T14:00:00.000Z",
+        "sourceKey": "holdings-evidence/portfolios/golden/2026-07-15.json",
+        "sourceRecordHash": "01105eedef9741c626a70d78b81aadd753bda309ee963b1ff96d714dc10d46b2",
+        "supersession": null,
+        "rows": [
+          {
+            "code": "0050",
+            "qty": "1"
+          },
+          {
+            "code": "2330",
+            "qty": "1"
+          }
+        ]
+      }
+    },
+    "prices": {
+      "previous": {
+        "marketDate": "2026-07-14",
+        "sourceKey": "close-price/2026-07-14.json",
+        "sourceRecordHash": "4dfeafab3bbfcc20e2d37e4cf321571633cef3ecc46a69a16ed26196e44fee03",
+        "supersession": null,
+        "rows": [
+          {
+            "code": "0050",
+            "close": "1.0000"
+          },
+          {
+            "code": "2330",
+            "close": "1999999.0000"
+          }
+        ]
+      },
+      "current": {
+        "marketDate": "2026-07-15",
+        "sourceKey": "close-price/2026-07-15.json",
+        "sourceRecordHash": "b1b3c04693ac6ef516777f296be174794d199ff9f3af084db756facecce01f02",
+        "supersession": null,
+        "rows": [
+          {
+            "code": "0050",
+            "close": "1.0000"
+          },
+          {
+            "code": "2330",
+            "close": "1999999.0001"
+          }
+        ]
+      }
+    },
+    "instrumentIdentities": [
+      {
+        "code": "0050",
+        "market": "twse",
+        "instrumentType": "etf",
+        "sourceKey": "security-master/identities/0050.json",
+        "sourceRecordHash": "29ad0f55f4a868b03ba956cb76950a6696c70f32c6c6510cc0756f49a1bae67b"
+      },
+      {
+        "code": "2330",
+        "market": "twse",
+        "instrumentType": "equity",
+        "sourceKey": "security-master/identities/2330.json",
+        "sourceRecordHash": "d4e04b6026223084fd508e8661228a66253ea3d6a8dfbc4bdc555b431033b7b1"
+      }
+    ],
+    "corporateActions": [],
+    "coverageCertificates": [
+      {
+        "domain": "quantity-actions",
+        "code": "0050",
+        "market": "twse",
+        "periodStart": "2026-06-01",
+        "periodEnd": "2026-07-31",
+        "status": "complete",
+        "sources": [
+          {
+            "sourceKey": "corporate-action-manifests/twse/0050/2026-06-01_2026-07-31/finmind/v1.json",
+            "sourceRecordHash": "a94bc85bb1f99f919c1267a7760a1801759e10341ea4321f6848c4707a1dada2"
+          },
+          {
+            "sourceKey": "corporate-action-manifests/twse/0050/2026-06-01_2026-07-31/official/v1.json",
+            "sourceRecordHash": "c7db96bb2e836d1e56bc585d337d5262d3d257d7a0234d207e0481180b3f64b0"
+          }
+        ]
+      },
+      {
+        "domain": "quantity-actions",
+        "code": "2330",
+        "market": "twse",
+        "periodStart": "2026-06-01",
+        "periodEnd": "2026-07-31",
+        "status": "complete",
+        "sources": [
+          {
+            "sourceKey": "corporate-action-manifests/twse/2330/2026-06-01_2026-07-31/finmind/v1.json",
+            "sourceRecordHash": "2dbe3376ec82f1eb420a5c87d71da3b7067e92cc8059e4b69240851ca0560beb"
+          },
+          {
+            "sourceKey": "corporate-action-manifests/twse/2330/2026-06-01_2026-07-31/official/v1.json",
+            "sourceRecordHash": "c88380a580f866748fc879ac54f4dbd0f4112648db1e43ed8d59c180d516e39b"
+          }
+        ]
+      }
+    ]
+  },
+  "inputHashJcsSha256": "6195fe440a76f81eaaba2140370b06989d62510cbc9c1624e7caee592f162b8c",
+  "expectedRecordHash": "5f2994be6afafd3a8c75d51b907478abeecfc7a9f161ea7cf5e28fe0cd4ede10",
+  "expectedRecord": {
+    "kind": "candidate",
+    "inputHash": "6195fe440a76f81eaaba2140370b06989d62510cbc9c1624e7caee592f162b8c",
+    "recordHash": "5f2994be6afafd3a8c75d51b907478abeecfc7a9f161ea7cf5e28fe0cd4ede10",
+    "payload": {
+      "seriesId": "7dedf88380742e63",
+      "policyHash": "220b28f720ba9db9c056128e61b631f4b5fa844ab340b401b3fa7d61b987fb70",
+      "calcVersion": "hpi-v1",
+      "observationDate": "2026-07-15",
+      "previousDate": "2026-07-14",
+      "linked": true,
+      "indexLevel": "1.000000000050",
+      "dailyReturnPct": "0.00000000",
+      "weights": [
+        {
+          "code": "0050",
+          "qty": "1",
+          "numerator": "1",
+          "denominator": "1",
+          "prevClose": "1.0000",
+          "close": "1.0000"
+        },
+        {
+          "code": "2330",
+          "qty": "1",
+          "numerator": "1",
+          "denominator": "1",
+          "prevClose": "1999999.0000",
+          "close": "1999999.0001"
+        }
+      ],
+      "coverage": {
+        "heldCount": 2,
+        "eligibleCount": 2,
+        "pricedCount": 2,
+        "excludedCount": 0,
+        "excluded": []
+      }
+    }
+  }
+}

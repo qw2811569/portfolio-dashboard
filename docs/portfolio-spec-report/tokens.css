@@ -1,0 +1,120 @@
+:root {
+  /* Core palette · Editorial Quiet v2 */
+  --app-bg: #FAFAFA;
+  --bone: #F4F1EC;
+  --bone-soft: #FAFAF7;
+  --bone-deep: #E5E2DD;
+  --surface: #F2EDE5;
+  --surface-muted: #E5E5E2;
+  --surface-strong: rgba(255, 255, 255, 0.76);
+  --raised: #FFFFFF;
+  --ink: #0B120E;
+  --ink-soft: #2A312E;
+  --charcoal: #2A312E;
+  --iron: #6B7672;
+  --warning: #F0A145;
+  --cta: #EC662D;
+  --cta-soft: #C8884A;
+  --positive: #EC662D;
+  --hot: #FC6D2B;
+  /* 2026-05-24 (Charter P2 R3 fix #2): --negative is deep gray, NOT red.
+   * Per UI-UX-SPEC.md §1.1: "負值用 --negative 深灰，不用紅。這是去焦慮
+   * 的關鍵設計決策。" Pre-R3 the token was #B83A3A (saturated red), which
+   * silently propagated red to 94+ negative/down/danger consumers and
+   * violated the hard "no red/green" brand rule (§8 rule #1). */
+  --negative: #3C3C3C;
+  /* 2026-06-01 v2 PR 0: dense-context positive/negative tokens.
+     --negative: #3C3C3C 主介面 anti-anxiety (2026-05-24) keep.
+     --pos / --neg-strong only used in dense tables, PDF, or any surface
+     where information density requires red/green disambiguation. */
+  --pos: #2F7A45;
+  --neg-strong: #B83A3A;
+
+  /* Typography scale */
+  --font-serif: "Source Serif 4", "Source Han Serif TC", "Noto Serif TC", serif;
+  --font-sans: "Source Han Sans TC", "Noto Sans TC", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", "SF Mono", monospace;
+  --font-display: var(--font-serif);
+  --font-title: var(--font-serif);
+  --font-section: var(--font-serif);
+  --font-body: var(--font-sans);
+  --font-caption: var(--font-mono);
+  --font-headline: var(--font-sans);
+  --font-head: var(--font-sans);
+  --font-num: 'IBM Plex Mono', 'SF Mono', monospace;
+
+  --fs-hero: clamp(96px, 17vw, 240px);
+  --fs-display-xl: clamp(56px, 7.5vw, 104px);
+  --fs-display-lg: clamp(44px, 4.8vw, 68px);
+  --fs-display-md: clamp(28px, 2.8vw, 40px);
+  --fs-body: 16px;
+  --fs-body-sm: 14px;
+  --fs-caption: 12px;
+  --fs-caps: 11px;
+
+  /* Spacing scale */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+  --sp-7: 48px;
+  --sp-8: 64px;
+  --sp-9: 80px;
+  --sp-10: 120px;
+  --space-1: var(--sp-1);
+  --space-2: var(--sp-2);
+  --space-3: var(--sp-3);
+  --space-4: var(--sp-4);
+  --space-5: var(--sp-5);
+  --space-6: var(--sp-6);
+  --space-7: var(--sp-7);
+  --space-8: var(--sp-8);
+
+  /* Shape */
+  --r-xs: 2px;
+  --r-sm: 4px;
+  --r-md: 8px;
+  --r-lg: 16px;
+  --r-xl: 24px;
+  --r-pill: 999px;
+  --radius-sm: var(--r-md);
+  --radius-md: 12px;
+  --radius-lg: var(--r-lg);
+
+  /* Lines, shadows, semantic aliases */
+  --border-faint: 1px solid rgba(11, 18, 14, 0.06);
+  --border-soft: 1px solid rgba(11, 18, 14, 0.08);
+  --border-medium: 1px solid rgba(11, 18, 14, 0.12);
+  --border-strong: 1px solid rgba(11, 18, 14, 0.24);
+  --line: var(--bone-deep);
+  --line-soft: rgba(42, 49, 46, 0.14);
+  --shadow: 0 1px 0 rgba(42, 49, 46, 0.05), 0 18px 48px rgba(42, 49, 46, 0.08);
+  --shadow-card: 0 4px 12px rgba(11, 18, 14, 0.06);
+  --shadow-modal: 0 20px 60px rgba(11, 18, 14, 0.08);
+  --shadow-bottom-sheet: 0 -20px 60px rgba(11, 18, 14, 0.18);
+  --focus-ring: 0 0 0 3px rgba(236, 102, 45, 0.22);
+  --up: var(--positive);
+  --down: var(--negative);
+  --danger: var(--negative);
+  --warning-soft: rgba(240, 161, 69, 0.24);
+  --positive-soft: rgba(236, 102, 45, 0.16);
+  --cta-soft-bg: rgba(236, 102, 45, 0.12);
+  --hot-soft: rgba(252, 109, 43, 0.12);
+  --negative-soft: rgba(60, 60, 60, 0.12);
+
+  /* Motion */
+  --ease-out: cubic-bezier(.2, .7, .2, 1);
+  --ease-in: cubic-bezier(.6, .04, .98, .34);
+  --ease-bezier: cubic-bezier(.4, 0, .2, 1);
+  --dur-fast: 140ms;
+  --dur-base: 200ms;
+  --dur-medium: 280ms;
+  --dur-slow: 380ms;
+  --dur-slowest: 600ms;
+
+  /* Layout */
+  --shell-max: 1280px;
+  --shell-pad: 32px;
+}

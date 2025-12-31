@@ -1,0 +1,2744 @@
+{
+  "schemaVersion": 2,
+  "entry": "src/main.jsx",
+  "baseline": {
+    "reachableFiles": 441,
+    "candidates": 247,
+    "jsxCandidates": 68,
+    "createElementCandidates": 179
+  },
+  "entries": [
+    {
+      "fingerprint": "src/components/common/AccuracyGateBlock.jsx::AccuracyGateBlock::a::data-testid=accuracy-gate-login",
+      "file": "src/components/common/AccuracyGateBlock.jsx",
+      "component": "AccuracyGateBlock",
+      "tag": "a",
+      "syntax": "createElement",
+      "testId": "accuracy-gate-login",
+      "identity": "data-testid=accuracy-gate-login",
+      "scenarios": ["shell.base"]
+    },
+    {
+      "fingerprint": "src/components/common/AccuracyGateBlock.jsx::AccuracyGateBlock::Button::data-testid=accuracy-gate-dismiss",
+      "file": "src/components/common/AccuracyGateBlock.jsx",
+      "component": "AccuracyGateBlock",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": "accuracy-gate-dismiss",
+      "identity": "data-testid=accuracy-gate-dismiss",
+      "scenarios": ["shell.base"]
+    },
+    {
+      "fingerprint": "src/components/common/AccuracyGateBlock.jsx::AccuracyGateBlock::Button::data-testid=accuracy-gate-login",
+      "file": "src/components/common/AccuracyGateBlock.jsx",
+      "component": "AccuracyGateBlock",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": "accuracy-gate-login",
+      "identity": "data-testid=accuracy-gate-login",
+      "scenarios": ["shell.base"]
+    },
+    {
+      "fingerprint": "src/components/common/AccuracyGateBlock.jsx::AccuracyGateBlock::Button::data-testid=accuracy-gate-retry",
+      "file": "src/components/common/AccuracyGateBlock.jsx",
+      "component": "AccuracyGateBlock",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": "accuracy-gate-retry",
+      "identity": "data-testid=accuracy-gate-retry",
+      "scenarios": ["shell.base"]
+    },
+    {
+      "fingerprint": "src/components/common/AuthExpiredOverlay.jsx::AuthExpiredOverlay::button::type=button",
+      "file": "src/components/common/AuthExpiredOverlay.jsx",
+      "component": "AuthExpiredOverlay",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "type=button",
+      "scenarios": ["shell.auth-expired"]
+    },
+    {
+      "fingerprint": "src/components/common/Base.jsx::Button::button::content={children}",
+      "file": "src/components/common/Base.jsx",
+      "component": "Button",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content={children}",
+      "scenarios": ["shell.base"]
+    },
+    {
+      "fingerprint": "src/components/common/CmdKPalette.jsx::CmdKPalette::button::aria-label=開啟全局搜尋",
+      "file": "src/components/common/CmdKPalette.jsx",
+      "component": "CmdKPalette",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "aria-label=開啟全局搜尋",
+      "scenarios": ["shell.cmdk.empty", "shell.cmdk.results"]
+    },
+    {
+      "fingerprint": "src/components/common/CmdKPalette.jsx::CmdKPalette::button::data-testid=cmd-k-close",
+      "file": "src/components/common/CmdKPalette.jsx",
+      "component": "CmdKPalette",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "cmd-k-close",
+      "identity": "data-testid=cmd-k-close",
+      "scenarios": ["shell.cmdk.empty", "shell.cmdk.results"]
+    },
+    {
+      "fingerprint": "src/components/common/CmdKPalette.jsx::CmdKPalette::div::id=getResultOptionId(idPrefix, item._index)",
+      "file": "src/components/common/CmdKPalette.jsx",
+      "component": "CmdKPalette",
+      "tag": "div",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "id=getResultOptionId(idPrefix, item._index)",
+      "scenarios": ["shell.cmdk.empty", "shell.cmdk.results"]
+    },
+    {
+      "fingerprint": "src/components/common/CmdKPalette.jsx::CmdKPalette::input::aria-label=搜尋內容",
+      "file": "src/components/common/CmdKPalette.jsx",
+      "component": "CmdKPalette",
+      "tag": "input",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "aria-label=搜尋內容",
+      "scenarios": ["shell.cmdk.empty", "shell.cmdk.results"]
+    },
+    {
+      "fingerprint": "src/components/common/DataError.jsx::DataError::Button::content={resolveRetryLabel(normalizedStatus)}",
+      "file": "src/components/common/DataError.jsx",
+      "component": "DataError",
+      "tag": "Button",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "content={resolveRetryLabel(normalizedStatus)}",
+      "scenarios": ["shell.data-error"]
+    },
+    {
+      "fingerprint": "src/components/common/DataError.jsx::DataError::Button::content=先收起",
+      "file": "src/components/common/DataError.jsx",
+      "component": "DataError",
+      "tag": "Button",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "content=先收起",
+      "scenarios": ["shell.data-error"]
+    },
+    {
+      "fingerprint": "src/components/common/Dialogs.jsx::ConfirmDialog::Button::content={busy ? '處理中...' : confirmLabel}",
+      "file": "src/components/common/Dialogs.jsx",
+      "component": "ConfirmDialog",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content={busy ? '處理中...' : confirmLabel}",
+      "scenarios": ["shell.confirm-dialog"]
+    },
+    {
+      "fingerprint": "src/components/common/Dialogs.jsx::ConfirmDialog::Button::content={cancelLabel}",
+      "file": "src/components/common/Dialogs.jsx",
+      "component": "ConfirmDialog",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content={cancelLabel}",
+      "scenarios": ["shell.confirm-dialog"]
+    },
+    {
+      "fingerprint": "src/components/common/Dialogs.jsx::DialogShell::Button::content=關閉",
+      "file": "src/components/common/Dialogs.jsx",
+      "component": "DialogShell",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=關閉",
+      "scenarios": ["shell.confirm-dialog"]
+    },
+    {
+      "fingerprint": "src/components/common/Dialogs.jsx::TextFieldDialog::Button::content={busy ? '處理中...' : submitLabel}",
+      "file": "src/components/common/Dialogs.jsx",
+      "component": "TextFieldDialog",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content={busy ? '處理中...' : submitLabel}",
+      "scenarios": ["shell.text-dialog"]
+    },
+    {
+      "fingerprint": "src/components/common/Dialogs.jsx::TextFieldDialog::Button::content={cancelLabel}",
+      "file": "src/components/common/Dialogs.jsx",
+      "component": "TextFieldDialog",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content={cancelLabel}",
+      "scenarios": ["shell.text-dialog"]
+    },
+    {
+      "fingerprint": "src/components/common/Dialogs.jsx::TextFieldDialog::input::control",
+      "file": "src/components/common/Dialogs.jsx",
+      "component": "TextFieldDialog",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "control",
+      "scenarios": ["shell.text-dialog"]
+    },
+    {
+      "fingerprint": "src/components/common/EmptyState.jsx::EmptyState::Button::content={meta.actionLabel}",
+      "file": "src/components/common/EmptyState.jsx",
+      "component": "EmptyState",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content={meta.actionLabel}",
+      "scenarios": ["shell.base"]
+    },
+    {
+      "fingerprint": "src/components/common/UpstreamHealthBanner.jsx::UpstreamHealthBanner::a::href=resolvedLoginHref",
+      "file": "src/components/common/UpstreamHealthBanner.jsx",
+      "component": "UpstreamHealthBanner",
+      "tag": "a",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "href=resolvedLoginHref",
+      "scenarios": ["shell.upstream-health"]
+    },
+    {
+      "fingerprint": "src/components/common/UpstreamHealthBanner.jsx::UpstreamHealthBanner::Button::data-testid=upstream-health-login",
+      "file": "src/components/common/UpstreamHealthBanner.jsx",
+      "component": "UpstreamHealthBanner",
+      "tag": "Button",
+      "syntax": "jsx",
+      "testId": "upstream-health-login",
+      "identity": "data-testid=upstream-health-login",
+      "scenarios": ["shell.upstream-health"]
+    },
+    {
+      "fingerprint": "src/components/common/UpstreamHealthBanner.jsx::UpstreamHealthBanner::Button::data-testid=upstream-health-retry",
+      "file": "src/components/common/UpstreamHealthBanner.jsx",
+      "component": "UpstreamHealthBanner",
+      "tag": "Button",
+      "syntax": "jsx",
+      "testId": "upstream-health-retry",
+      "identity": "data-testid=upstream-health-retry",
+      "scenarios": ["shell.upstream-health"]
+    },
+    {
+      "fingerprint": "src/components/ErrorBoundary.jsx::render::button::content={actionLabel}",
+      "file": "src/components/ErrorBoundary.jsx",
+      "component": "render",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content={actionLabel}",
+      "scenarios": ["shell.data-error"]
+    },
+    {
+      "fingerprint": "src/components/ErrorBoundary.jsx::render::button::content={boundaryThis.state.uploadPending ? '上傳中...' : '上傳本機歷史紀錄'}",
+      "file": "src/components/ErrorBoundary.jsx",
+      "component": "render",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content={boundaryThis.state.uploadPending ? '上傳中...' : '上傳本機歷史紀錄'}",
+      "scenarios": ["shell.data-error"]
+    },
+    {
+      "fingerprint": "src/components/ErrorBoundary.jsx::render::summary::content=查看錯誤詳情",
+      "file": "src/components/ErrorBoundary.jsx",
+      "component": "render",
+      "tag": "summary",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=查看錯誤詳情",
+      "scenarios": ["shell.data-error"]
+    },
+    {
+      "fingerprint": "src/components/events/EventsGroupSection.jsx::EventGroupSummary::summary::content={h('span', null, `${label} ${count} 件`)} {helper && h('span', { style: { color: C.textMute, fontWeight: 600 } }, helper)",
+      "file": "src/components/events/EventsGroupSection.jsx",
+      "component": "EventGroupSummary",
+      "tag": "summary",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content={h('span', null, `${label} ${count} 件`)} {helper && h('span', { style: { color: C.textMute, fontWeight: 600 } }, helper)",
+      "scenarios": ["route.events"]
+    },
+    {
+      "fingerprint": "src/components/events/EventsPanel.jsx::EventsPanel::Button::content={showInformational ? '收合資訊型' : '展開資訊型'}",
+      "file": "src/components/events/EventsPanel.jsx",
+      "component": "EventsPanel",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content={showInformational ? '收合資訊型' : '展開資訊型'}",
+      "scenarios": ["route.events"]
+    },
+    {
+      "fingerprint": "src/components/events/EventsTimeline.jsx::EventsTimeline::button::aria-label=event.fullLabel",
+      "file": "src/components/events/EventsTimeline.jsx",
+      "component": "EventsTimeline",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "aria-label=event.fullLabel",
+      "scenarios": ["route.events"]
+    },
+    {
+      "fingerprint": "src/components/events/EventsTimeline.jsx::EventsTimeline::summary::content={h( 'div', null, h('div', { className: 'events-timeline__title' }, '事件時間軸'), h( 'div', { className: 'events-timeline__su",
+      "file": "src/components/events/EventsTimeline.jsx",
+      "component": "EventsTimeline",
+      "tag": "summary",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content={h( 'div', null, h('div', { className: 'events-timeline__title' }, '事件時間軸'), h( 'div', { className: 'events-timeline__su",
+      "scenarios": ["route.events"]
+    },
+    {
+      "fingerprint": "src/components/events/EventsTimeline.jsx::TimelineMarker::button::aria-label=event.fullLabel",
+      "file": "src/components/events/EventsTimeline.jsx",
+      "component": "TimelineMarker",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "aria-label=event.fullLabel",
+      "scenarios": ["route.events"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::button::content={portfolioSwitching ? '切換中...' : '＋ 新組合'}",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content={portfolioSwitching ? '切換中...' : '＋ 新組合'}",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::button::content={refreshing ? '同步中...' : '同步收盤價'}",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content={refreshing ? '同步中...' : '同步收盤價'}",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::button::content={showPortfolioManager ? '收合管理' : '管理組合'}",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content={showPortfolioManager ? '收合管理' : '管理組合'}",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::button::content={viewMode === OVERVIEW_VIEW_MODE ? '返回組合' : '後台總覽'}",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content={viewMode === OVERVIEW_VIEW_MODE ? '返回組合' : '後台總覽'}",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::button::content=刪除",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=刪除",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::button::content=打開這組",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=打開這組",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::button::content=改名",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=改名",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::button::content=返回目前組合",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=返回目前組合",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::button::data-testid=backup-export",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "backup-export",
+      "identity": "data-testid=backup-export",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::button::data-testid=backup-import",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "backup-import",
+      "identity": "data-testid=backup-import",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::button::data-testid=header-completion-details-action",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "header-completion-details-action",
+      "identity": "data-testid=header-completion-details-action",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::button::data-testid=header-desktop-more-toggle",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "header-desktop-more-toggle",
+      "identity": "data-testid=header-desktop-more-toggle",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::button::data-testid=header-mobile-actions-close",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "header-mobile-actions-close",
+      "identity": "data-testid=header-mobile-actions-close",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::button::data-testid=header-mobile-overflow-toggle",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "header-mobile-overflow-toggle",
+      "identity": "data-testid=header-mobile-overflow-toggle",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::button::data-testid=header-mobile-search",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "header-mobile-search",
+      "identity": "data-testid=header-mobile-search",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::button::data-testid=header-notice-toggle",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "header-notice-toggle",
+      "identity": "data-testid=header-notice-toggle",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::button::data-testid=mobile-tabs-drawer-close",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "mobile-tabs-drawer-close",
+      "identity": "data-testid=mobile-tabs-drawer-close",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::button::data-testid=mobile-tabs-more-toggle::variant=07e1fa2141",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "mobile-tabs-more-toggle",
+      "identity": "data-testid=mobile-tabs-more-toggle",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::button::data-testid=mobile-tabs-more-toggle::variant=42defcdf74",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "mobile-tabs-more-toggle",
+      "identity": "data-testid=mobile-tabs-more-toggle",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::button::data-testid=onboarding-help",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "onboarding-help",
+      "identity": "data-testid=onboarding-help",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::button::data-testid=weekly-export-copy",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "weekly-export-copy",
+      "identity": "data-testid=weekly-export-copy",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::button::data-testid=weekly-export-md",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "weekly-export-md",
+      "identity": "data-testid=weekly-export-md",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::button::data-testid=weekly-export-pdf",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "weekly-export-pdf",
+      "identity": "data-testid=weekly-export-pdf",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::button::type=button",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "type=button",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::input::aria-label=操作偏好",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "aria-label=操作偏好",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::input::aria-label=風險屬性",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "aria-label=風險屬性",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::input::id=backupInputId",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "id=backupInputId",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::select::data-testid=portfolio-select",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "select",
+      "syntax": "createElement",
+      "testId": "portfolio-select",
+      "identity": "data-testid=portfolio-select",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::Header::textarea::aria-label=自訂備註",
+      "file": "src/components/Header.jsx",
+      "component": "Header",
+      "tag": "textarea",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "aria-label=自訂備註",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/Header.jsx::renderTabButton::button::data-testid=tab-${tabItem.k}",
+      "file": "src/components/Header.jsx",
+      "component": "renderTabButton",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "tab-${tabItem.k}",
+      "identity": "data-testid=tab-${tabItem.k}",
+      "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingCompletionDetails.jsx::HoldingCompletionDetails::button::data-testid=holdings-completion-toggle",
+      "file": "src/components/holdings/HoldingCompletionDetails.jsx",
+      "component": "HoldingCompletionDetails",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "holdings-completion-toggle",
+      "identity": "data-testid=holdings-completion-toggle",
+      "scenarios": ["route.holdings", "holdings.list"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingCompletionDetails.jsx::renderRow::button::data-testid=holding-completion-open-detail",
+      "file": "src/components/holdings/HoldingCompletionDetails.jsx",
+      "component": "renderRow",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "holding-completion-open-detail",
+      "identity": "data-testid=holding-completion-open-detail",
+      "scenarios": ["route.holdings", "holdings.list"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingDetailPane.jsx::HoldingDetailPane::a::data-testid=holding-drawer-technical-chart-action",
+      "file": "src/components/holdings/HoldingDetailPane.jsx",
+      "component": "HoldingDetailPane",
+      "tag": "a",
+      "syntax": "jsx",
+      "testId": "holding-drawer-technical-chart-action",
+      "identity": "data-testid=holding-drawer-technical-chart-action",
+      "scenarios": ["holdings.drawer.base", "holdings.drawer.news", "holdings.drawer.hidden-filter"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingDetailPane.jsx::HoldingDetailPane::a::href=event.link",
+      "file": "src/components/holdings/HoldingDetailPane.jsx",
+      "component": "HoldingDetailPane",
+      "tag": "a",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "href=event.link",
+      "scenarios": ["holdings.drawer.base", "holdings.drawer.news", "holdings.drawer.hidden-filter"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingDetailPane.jsx::HoldingDetailPane::button::data-testid=holding-detail-pane-close-top",
+      "file": "src/components/holdings/HoldingDetailPane.jsx",
+      "component": "HoldingDetailPane",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "holding-detail-pane-close-top",
+      "identity": "data-testid=holding-detail-pane-close-top",
+      "scenarios": ["holdings.drawer.base", "holdings.drawer.news", "holdings.drawer.hidden-filter"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingDetailPane.jsx::HoldingDetailPane::button::data-testid=holding-drawer-edit-thesis-primary",
+      "file": "src/components/holdings/HoldingDetailPane.jsx",
+      "component": "HoldingDetailPane",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "holding-drawer-edit-thesis-primary",
+      "identity": "data-testid=holding-drawer-edit-thesis-primary",
+      "scenarios": ["holdings.drawer.base", "holdings.drawer.news", "holdings.drawer.hidden-filter"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingDetailPane.jsx::HoldingDetailPane::button::data-testid=holding-drawer-hidden-filter-clear",
+      "file": "src/components/holdings/HoldingDetailPane.jsx",
+      "component": "HoldingDetailPane",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "holding-drawer-hidden-filter-clear",
+      "identity": "data-testid=holding-drawer-hidden-filter-clear",
+      "scenarios": ["holdings.drawer.base", "holdings.drawer.news", "holdings.drawer.hidden-filter"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingDrillPane.jsx::TargetReferenceRows::a::href=sanitizeHref(item.source)",
+      "file": "src/components/holdings/HoldingDrillPane.jsx",
+      "component": "TargetReferenceRows",
+      "tag": "a",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "href=sanitizeHref(item.source)",
+      "scenarios": ["holdings.drawer.base", "holdings.drawer.news", "holdings.drawer.hidden-filter"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingsFilterChipBar.jsx::HoldingsFilterChipBar::button::data-testid=holdings-filter-clear",
+      "file": "src/components/holdings/HoldingsFilterChipBar.jsx",
+      "component": "HoldingsFilterChipBar",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "holdings-filter-clear",
+      "identity": "data-testid=holdings-filter-clear",
+      "scenarios": ["route.holdings", "holdings.list"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingsFilterChipBar.jsx::HoldingsFilterChipBar::button::data-testid=holdings-filter-desktop-collapse",
+      "file": "src/components/holdings/HoldingsFilterChipBar.jsx",
+      "component": "HoldingsFilterChipBar",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "holdings-filter-desktop-collapse",
+      "identity": "data-testid=holdings-filter-desktop-collapse",
+      "scenarios": ["route.holdings", "holdings.list"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingsFilterChipBar.jsx::HoldingsFilterChipBar::button::data-testid=holdings-filter-mobile-toggle",
+      "file": "src/components/holdings/HoldingsFilterChipBar.jsx",
+      "component": "HoldingsFilterChipBar",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "holdings-filter-mobile-toggle",
+      "identity": "data-testid=holdings-filter-mobile-toggle",
+      "scenarios": ["route.holdings", "holdings.list"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingsFilterChipBar.jsx::HoldingsFilterChipBar::button::data-testid=holdings-filter-save",
+      "file": "src/components/holdings/HoldingsFilterChipBar.jsx",
+      "component": "HoldingsFilterChipBar",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "holdings-filter-save",
+      "identity": "data-testid=holdings-filter-save",
+      "scenarios": ["route.holdings", "holdings.list"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingsFilterChipBar.jsx::HoldingsFilterChipBar::input::data-testid=holdings-filter-search",
+      "file": "src/components/holdings/HoldingsFilterChipBar.jsx",
+      "component": "HoldingsFilterChipBar",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": "holdings-filter-search",
+      "identity": "data-testid=holdings-filter-search",
+      "scenarios": ["route.holdings", "holdings.list"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingsFilterChipBar.jsx::HoldingsFilterChipBar::select::data-testid=holdings-filter-saved-select",
+      "file": "src/components/holdings/HoldingsFilterChipBar.jsx",
+      "component": "HoldingsFilterChipBar",
+      "tag": "select",
+      "syntax": "createElement",
+      "testId": "holdings-filter-saved-select",
+      "identity": "data-testid=holdings-filter-saved-select",
+      "scenarios": ["route.holdings", "holdings.list"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingsFilterChipBar.jsx::HoldingsFilterChipBar::select::data-testid=holdings-v2-sort-select",
+      "file": "src/components/holdings/HoldingsFilterChipBar.jsx",
+      "component": "HoldingsFilterChipBar",
+      "tag": "select",
+      "syntax": "createElement",
+      "testId": "holdings-v2-sort-select",
+      "identity": "data-testid=holdings-v2-sort-select",
+      "scenarios": ["route.holdings", "holdings.list"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingsFilterChipBar.jsx::renderChipButton::button::data-testid=testId",
+      "file": "src/components/holdings/HoldingsFilterChipBar.jsx",
+      "component": "renderChipButton",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "testId",
+      "identity": "data-testid=testId",
+      "scenarios": ["route.holdings", "holdings.list"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingsGlanceViews.jsx::AgateRow::button::data-testid=holdings-glance-agate-row-${row.code}",
+      "file": "src/components/holdings/HoldingsGlanceViews.jsx",
+      "component": "AgateRow",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "holdings-glance-agate-row-${row.code}",
+      "identity": "data-testid=holdings-glance-agate-row-${row.code}",
+      "scenarios": ["holdings.agate", "holdings.spectrum"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingsGlanceViews.jsx::SpectrumView::button::data-testid=holdings-glance-spectrum-bar-${row.code}",
+      "file": "src/components/holdings/HoldingsGlanceViews.jsx",
+      "component": "SpectrumView",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "holdings-glance-spectrum-bar-${row.code}",
+      "identity": "data-testid=holdings-glance-spectrum-bar-${row.code}",
+      "scenarios": ["holdings.agate", "holdings.spectrum"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingsPanel.jsx::HoldingsPanel::button::data-testid=holdings-refresh-prices",
+      "file": "src/components/holdings/HoldingsPanel.jsx",
+      "component": "HoldingsPanel",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "holdings-refresh-prices",
+      "identity": "data-testid=holdings-refresh-prices",
+      "scenarios": ["route.holdings", "holdings.list"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingsPanel.jsx::HoldingsPanel::button::type=button",
+      "file": "src/components/holdings/HoldingsPanel.jsx",
+      "component": "HoldingsPanel",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "type=button",
+      "scenarios": ["route.holdings", "holdings.list"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingsPanel.jsx::SegmentedControl::button::data-testid=${testId}-${option.value}",
+      "file": "src/components/holdings/HoldingsPanel.jsx",
+      "component": "SegmentedControl",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "${testId}-${option.value}",
+      "identity": "data-testid=${testId}-${option.value}",
+      "scenarios": ["route.holdings", "holdings.list"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingsTable.jsx::HoldingEditorialExpandedDetails::button::data-testid=holding-expanded-detail-${holding?.code || 'unknown'}",
+      "file": "src/components/holdings/HoldingsTable.jsx",
+      "component": "HoldingEditorialExpandedDetails",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "holding-expanded-detail-${holding?.code || 'unknown'}",
+      "identity": "data-testid=holding-expanded-detail-${holding?.code || 'unknown'}",
+      "scenarios": ["route.holdings", "holdings.list"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingsTable.jsx::HoldingExpandedDetails::input::placeholder=如：跌破月線",
+      "file": "src/components/holdings/HoldingsTable.jsx",
+      "component": "HoldingExpandedDetails",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "placeholder=如：跌破月線",
+      "scenarios": ["route.holdings", "holdings.list"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingsTable.jsx::HoldingExpandedDetails::input::placeholder=輸入目標價",
+      "file": "src/components/holdings/HoldingsTable.jsx",
+      "component": "HoldingExpandedDetails",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "placeholder=輸入目標價",
+      "scenarios": ["route.holdings", "holdings.list"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingsTable.jsx::HoldingRow::div::data-testid=holding-row-${holding.code}",
+      "file": "src/components/holdings/HoldingsTable.jsx",
+      "component": "HoldingRow",
+      "tag": "div",
+      "syntax": "createElement",
+      "testId": "holding-row-${holding.code}",
+      "identity": "data-testid=holding-row-${holding.code}",
+      "scenarios": ["route.holdings", "holdings.list"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingsTable.jsx::HoldingsFilteredEmptyState::Button::data-testid=holdings-filtered-empty-clear",
+      "file": "src/components/holdings/HoldingsTable.jsx",
+      "component": "HoldingsFilteredEmptyState",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": "holdings-filtered-empty-clear",
+      "identity": "data-testid=holdings-filtered-empty-clear",
+      "scenarios": ["route.holdings", "holdings.list"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingsTable.jsx::renderCanonicalFooter::button::type=button",
+      "file": "src/components/holdings/HoldingsTable.jsx",
+      "component": "renderCanonicalFooter",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "type=button",
+      "scenarios": ["route.holdings", "holdings.list"]
+    },
+    {
+      "fingerprint": "src/components/holdings/IndustryNewsCard.jsx::IndustryNewsCard::button::data-testid=industry-news-expand",
+      "file": "src/components/holdings/IndustryNewsCard.jsx",
+      "component": "IndustryNewsCard",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "industry-news-expand",
+      "identity": "data-testid=industry-news-expand",
+      "scenarios": ["route.holdings", "holdings.list"]
+    },
+    {
+      "fingerprint": "src/components/holdings/ThesisQuickFormCard.jsx::ThesisQuickFormCard::button::type=button::variant=ab54808302",
+      "file": "src/components/holdings/ThesisQuickFormCard.jsx",
+      "component": "ThesisQuickFormCard",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "type=button",
+      "scenarios": ["holdings.thesis-modal"]
+    },
+    {
+      "fingerprint": "src/components/holdings/ThesisQuickFormCard.jsx::ThesisQuickFormCard::button::type=button::variant=eed1393dd5",
+      "file": "src/components/holdings/ThesisQuickFormCard.jsx",
+      "component": "ThesisQuickFormCard",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "type=button",
+      "scenarios": ["holdings.thesis-modal"]
+    },
+    {
+      "fingerprint": "src/components/holdings/ThesisQuickFormCard.jsx::ThesisQuickFormCard::textarea::placeholder=field.placeholder",
+      "file": "src/components/holdings/ThesisQuickFormCard.jsx",
+      "component": "ThesisQuickFormCard",
+      "tag": "textarea",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "placeholder=field.placeholder",
+      "scenarios": ["holdings.thesis-modal"]
+    },
+    {
+      "fingerprint": "src/components/holdings/ThesisQuickFormModal.jsx::ThesisQuickFormModal::button::aria-label=關閉投資理由表單",
+      "file": "src/components/holdings/ThesisQuickFormModal.jsx",
+      "component": "ThesisQuickFormModal",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "aria-label=關閉投資理由表單",
+      "scenarios": ["holdings.thesis-modal"]
+    },
+    {
+      "fingerprint": "src/components/HoldingsSyncConflictBanner.jsx::HoldingsSyncConflictBanner::button::data-testid=holdings-sync-${key}",
+      "file": "src/components/HoldingsSyncConflictBanner.jsx",
+      "component": "HoldingsSyncConflictBanner",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "holdings-sync-${key}",
+      "identity": "data-testid=holdings-sync-${key}",
+      "scenarios": ["shell.sync-conflict"]
+    },
+    {
+      "fingerprint": "src/components/log/LogPanel.jsx::LogPanel::button::data-testid=trade-log-filter-${key}",
+      "file": "src/components/log/LogPanel.jsx",
+      "component": "LogPanel",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "trade-log-filter-${key}",
+      "identity": "data-testid=trade-log-filter-${key}",
+      "scenarios": [
+        "route.log",
+        "log.empty",
+        "log.populated",
+        "log.search",
+        "log.filter",
+        "log.selected-row"
+      ]
+    },
+    {
+      "fingerprint": "src/components/log/LogPanel.jsx::LogPanel::input::data-testid=trade-log-search",
+      "file": "src/components/log/LogPanel.jsx",
+      "component": "LogPanel",
+      "tag": "input",
+      "syntax": "jsx",
+      "testId": "trade-log-search",
+      "identity": "data-testid=trade-log-search",
+      "scenarios": [
+        "route.log",
+        "log.empty",
+        "log.populated",
+        "log.search",
+        "log.filter",
+        "log.selected-row"
+      ]
+    },
+    {
+      "fingerprint": "src/components/log/LogPanel.jsx::LogRow::button::data-testid=trade-log-entry-button",
+      "file": "src/components/log/LogPanel.jsx",
+      "component": "LogRow",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "trade-log-entry-button",
+      "identity": "data-testid=trade-log-entry-button",
+      "scenarios": [
+        "route.log",
+        "log.empty",
+        "log.populated",
+        "log.search",
+        "log.filter",
+        "log.selected-row"
+      ]
+    },
+    {
+      "fingerprint": "src/components/Md.jsx::renderInline::a::href=m[2]",
+      "file": "src/components/Md.jsx",
+      "component": "renderInline",
+      "tag": "a",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "href=m[2]",
+      "scenarios": ["shell.base"]
+    },
+    {
+      "fingerprint": "src/components/news/CanonicalNewsSurface.jsx::CanonicalNewsStream::button::aria-label=查看說明",
+      "file": "src/components/news/CanonicalNewsSurface.jsx",
+      "component": "CanonicalNewsStream",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "aria-label=查看說明",
+      "scenarios": ["route.news", "news.empty", "news.populated"]
+    },
+    {
+      "fingerprint": "src/components/news/CanonicalNewsSurface.jsx::CanonicalNewsStream::Button::content={item.genericSystemEvent ? '查看收盤分析' : '查看收盤分析中的影響'}",
+      "file": "src/components/news/CanonicalNewsSurface.jsx",
+      "component": "CanonicalNewsStream",
+      "tag": "Button",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "content={item.genericSystemEvent ? '查看收盤分析' : '查看收盤分析中的影響'}",
+      "scenarios": ["route.news", "news.empty", "news.populated"]
+    },
+    {
+      "fingerprint": "src/components/news/CanonicalNewsSurface.jsx::CanonicalNewsSurface::button::type=button::variant=0764179b1b",
+      "file": "src/components/news/CanonicalNewsSurface.jsx",
+      "component": "CanonicalNewsSurface",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "type=button",
+      "scenarios": ["route.news", "news.empty", "news.populated"]
+    },
+    {
+      "fingerprint": "src/components/news/CanonicalNewsSurface.jsx::CanonicalNewsSurface::button::type=button::variant=3bf7928716",
+      "file": "src/components/news/CanonicalNewsSurface.jsx",
+      "component": "CanonicalNewsSurface",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "type=button",
+      "scenarios": ["route.news", "news.empty", "news.populated"]
+    },
+    {
+      "fingerprint": "src/components/news/InformationEventDrawer.jsx::InformationEventDrawer::Button::content={genericSystemEvent ? '查看收盤分析' : '查看收盤分析中的影響'}",
+      "file": "src/components/news/InformationEventDrawer.jsx",
+      "component": "InformationEventDrawer",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content={genericSystemEvent ? '查看收盤分析' : '查看收盤分析中的影響'}",
+      "scenarios": ["news.event-drawer"]
+    },
+    {
+      "fingerprint": "src/components/news/InformationEventDrawer.jsx::InformationEventDrawer::button::data-testid=information-event-drawer-close",
+      "file": "src/components/news/InformationEventDrawer.jsx",
+      "component": "InformationEventDrawer",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "information-event-drawer-close",
+      "identity": "data-testid=information-event-drawer-close",
+      "scenarios": ["news.event-drawer"]
+    },
+    {
+      "fingerprint": "src/components/news/NewsTimelineControls.jsx::InformationSegmentedControl::button::type=button",
+      "file": "src/components/news/NewsTimelineControls.jsx",
+      "component": "InformationSegmentedControl",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "type=button",
+      "scenarios": [
+        "news.timeline.lanes",
+        "news.timeline.window.editorial-9d",
+        "news.timeline.window.week",
+        "news.timeline.window.month",
+        "news.timeline.window.quarter",
+        "news.timeline.window.all"
+      ]
+    },
+    {
+      "fingerprint": "src/components/news/NewsTimelineControls.jsx::TimelineEventCard::button::type=button",
+      "file": "src/components/news/NewsTimelineControls.jsx",
+      "component": "TimelineEventCard",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "type=button",
+      "scenarios": [
+        "news.timeline.lanes",
+        "news.timeline.window.editorial-9d",
+        "news.timeline.window.week",
+        "news.timeline.window.month",
+        "news.timeline.window.quarter",
+        "news.timeline.window.all"
+      ]
+    },
+    {
+      "fingerprint": "src/components/news/NewsTimelineControls.jsx::TimelineLanePills::button::type=button",
+      "file": "src/components/news/NewsTimelineControls.jsx",
+      "component": "TimelineLanePills",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "type=button",
+      "scenarios": [
+        "news.timeline.lanes",
+        "news.timeline.window.editorial-9d",
+        "news.timeline.window.week",
+        "news.timeline.window.month",
+        "news.timeline.window.quarter",
+        "news.timeline.window.all"
+      ]
+    },
+    {
+      "fingerprint": "src/components/news/NewsTimelineControls.jsx::TimelineWindowPills::button::type=button",
+      "file": "src/components/news/NewsTimelineControls.jsx",
+      "component": "TimelineWindowPills",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "type=button",
+      "scenarios": [
+        "news.timeline.lanes",
+        "news.timeline.window.editorial-9d",
+        "news.timeline.window.week",
+        "news.timeline.window.month",
+        "news.timeline.window.quarter",
+        "news.timeline.window.all"
+      ]
+    },
+    {
+      "fingerprint": "src/components/news/NewsTimelineViews.jsx::InformationTimelineMobile::button::data-testid=information-timeline-mobile-event",
+      "file": "src/components/news/NewsTimelineViews.jsx",
+      "component": "InformationTimelineMobile",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "information-timeline-mobile-event",
+      "identity": "data-testid=information-timeline-mobile-event",
+      "scenarios": ["news.timeline.lanes", "news.timeline.tooltip"]
+    },
+    {
+      "fingerprint": "src/components/onboarding/OnboardingTour.jsx::OnboardingTour::button::data-testid=onboarding-next",
+      "file": "src/components/onboarding/OnboardingTour.jsx",
+      "component": "OnboardingTour",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "onboarding-next",
+      "identity": "data-testid=onboarding-next",
+      "scenarios": [
+        "shell.onboarding.step1",
+        "shell.onboarding.step2",
+        "shell.onboarding.step3",
+        "shell.onboarding.step4"
+      ]
+    },
+    {
+      "fingerprint": "src/components/onboarding/OnboardingTour.jsx::OnboardingTour::button::type=button",
+      "file": "src/components/onboarding/OnboardingTour.jsx",
+      "component": "OnboardingTour",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "type=button",
+      "scenarios": [
+        "shell.onboarding.step1",
+        "shell.onboarding.step2",
+        "shell.onboarding.step3",
+        "shell.onboarding.step4"
+      ]
+    },
+    {
+      "fingerprint": "src/components/overview/DashboardHeroMetrics.jsx::DashboardHeroMetrics::summary::data-testid=dashboard-recent-hit-details-toggle",
+      "file": "src/components/overview/DashboardHeroMetrics.jsx",
+      "component": "DashboardHeroMetrics",
+      "tag": "summary",
+      "syntax": "createElement",
+      "testId": "dashboard-recent-hit-details-toggle",
+      "identity": "data-testid=dashboard-recent-hit-details-toggle",
+      "scenarios": ["route.dashboard"]
+    },
+    {
+      "fingerprint": "src/components/overview/DashboardPanel.jsx::DashboardRecapSection::button::type=button",
+      "file": "src/components/overview/DashboardPanel.jsx",
+      "component": "DashboardRecapSection",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "type=button",
+      "scenarios": ["route.dashboard"]
+    },
+    {
+      "fingerprint": "src/components/overview/DashboardPanel.jsx::TodayPnlHero::button::data-testid=dashboard-hero-cta-review-holdings",
+      "file": "src/components/overview/DashboardPanel.jsx",
+      "component": "TodayPnlHero",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "dashboard-hero-cta-review-holdings",
+      "identity": "data-testid=dashboard-hero-cta-review-holdings",
+      "scenarios": ["route.dashboard"]
+    },
+    {
+      "fingerprint": "src/components/overview/DashboardPanel.jsx::TodayPnlHero::button::data-testid=dashboard-hero-cta-start-ritual",
+      "file": "src/components/overview/DashboardPanel.jsx",
+      "component": "TodayPnlHero",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "dashboard-hero-cta-start-ritual",
+      "identity": "data-testid=dashboard-hero-cta-start-ritual",
+      "scenarios": ["route.dashboard"]
+    },
+    {
+      "fingerprint": "src/components/overview/KpiCards.jsx::KpiCard::Button::content={actionLabel}",
+      "file": "src/components/overview/KpiCards.jsx",
+      "component": "KpiCard",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content={actionLabel}",
+      "scenarios": ["route.dashboard"]
+    },
+    {
+      "fingerprint": "src/components/overview/OverviewPanel.jsx::OverviewHeader::Button::content=返回目前組合",
+      "file": "src/components/overview/OverviewPanel.jsx",
+      "component": "OverviewHeader",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=返回目前組合",
+      "scenarios": ["route.overview"]
+    },
+    {
+      "fingerprint": "src/components/overview/OverviewPanel.jsx::PendingItems::Button::content=去處理",
+      "file": "src/components/overview/OverviewPanel.jsx",
+      "component": "PendingItems",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=去處理",
+      "scenarios": ["route.dashboard"]
+    },
+    {
+      "fingerprint": "src/components/overview/OverviewPanel.jsx::PortfolioSummaryList::Button::content=打開這組",
+      "file": "src/components/overview/OverviewPanel.jsx",
+      "component": "PortfolioSummaryList",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=打開這組",
+      "scenarios": ["route.dashboard"]
+    },
+    {
+      "fingerprint": "src/components/overview/PrincipleCards.jsx::PrincipleCard::summary::content=英文原文",
+      "file": "src/components/overview/PrincipleCards.jsx",
+      "component": "PrincipleCard",
+      "tag": "summary",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=英文原文",
+      "scenarios": ["route.dashboard"]
+    },
+    {
+      "fingerprint": "src/components/reports/AIInsightSection.jsx::AIInsightSection::Button::content=👍",
+      "file": "src/components/reports/AIInsightSection.jsx",
+      "component": "AIInsightSection",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=👍",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/AIInsightSection.jsx::AIInsightSection::Button::content=👎",
+      "file": "src/components/reports/AIInsightSection.jsx",
+      "component": "AIInsightSection",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=👎",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyAnalysisCtas.jsx::DailyAnalysisErrorCard::Button::content={analyzing ? '分析中...' : '重新開始 AI 分析'}",
+      "file": "src/components/reports/DailyAnalysisCtas.jsx",
+      "component": "DailyAnalysisErrorCard",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content={analyzing ? '分析中...' : '重新開始 AI 分析'}",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyArchiveTimeline.jsx::DailyArchiveTimeline::Button::content={itemDate.slice(5) || itemDate}",
+      "file": "src/components/reports/DailyArchiveTimeline.jsx",
+      "component": "DailyArchiveTimeline",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content={itemDate.slice(5) || itemDate}",
+      "scenarios": ["daily.archive"]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyArchiveTimeline.jsx::DailyArchiveTimeline::button::data-testid=daily-archive-diagnostic-toggle",
+      "file": "src/components/reports/DailyArchiveTimeline.jsx",
+      "component": "DailyArchiveTimeline",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "daily-archive-diagnostic-toggle",
+      "identity": "data-testid=daily-archive-diagnostic-toggle",
+      "scenarios": ["daily.archive"]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyArchiveTimeline.jsx::DailyArchiveTimeline::input::data-testid=daily-archive-date-input",
+      "file": "src/components/reports/DailyArchiveTimeline.jsx",
+      "component": "DailyArchiveTimeline",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": "daily-archive-date-input",
+      "identity": "data-testid=daily-archive-date-input",
+      "scenarios": ["daily.archive"]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyEventReviewSections.jsx::EventAssessments::Button::content=前往結案",
+      "file": "src/components/reports/DailyEventReviewSections.jsx",
+      "component": "EventAssessments",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=前往結案",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyEventReviewSections.jsx::NeedsReviewSection::Button::content=查看情報脈絡",
+      "file": "src/components/reports/DailyEventReviewSections.jsx",
+      "component": "NeedsReviewSection",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=查看情報脈絡",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyHero.jsx::DailyHero::Button::data-testid=daily-copy-summary",
+      "file": "src/components/reports/DailyHero.jsx",
+      "component": "DailyHero",
+      "tag": "Button",
+      "syntax": "jsx",
+      "testId": "daily-copy-summary",
+      "identity": "data-testid=daily-copy-summary",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyPartialState.jsx::DailyPartialState::button::data-testid=daily-partial-action-start-cta",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "component": "DailyPartialState",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "daily-partial-action-start-cta",
+      "identity": "data-testid=daily-partial-action-start-cta",
+      "scenarios": ["daily.partial"]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyPartialState.jsx::DailyPartialState::button::data-testid=daily-partial-delay-cta",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "component": "DailyPartialState",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "daily-partial-delay-cta",
+      "identity": "data-testid=daily-partial-delay-cta",
+      "scenarios": ["daily.partial"]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyPartialState.jsx::DailyPartialState::button::data-testid=daily-partial-review-holdings-cta",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "component": "DailyPartialState",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "daily-partial-review-holdings-cta",
+      "identity": "data-testid=daily-partial-review-holdings-cta",
+      "scenarios": ["daily.partial"]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyPartialState.jsx::DailyPartialState::button::data-testid=daily-partial-start-cta",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "component": "DailyPartialState",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "daily-partial-start-cta",
+      "identity": "data-testid=daily-partial-start-cta",
+      "scenarios": ["daily.partial"]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyPartialState.jsx::renderAnalysisTraceDiagnostics::summary::content={`分析計時診斷 · ${formatTraceMs(analysisTrace.totalMs)}`}",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "component": "renderAnalysisTraceDiagnostics",
+      "tag": "summary",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content={`分析計時診斷 · ${formatTraceMs(analysisTrace.totalMs)}`}",
+      "scenarios": ["daily.partial"]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyReadyMetaDisclosure.jsx::DailyReadyMetaDisclosure::summary::content=查看儀式後設",
+      "file": "src/components/reports/DailyReadyMetaDisclosure.jsx",
+      "component": "DailyReadyMetaDisclosure",
+      "tag": "summary",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=查看儀式後設",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyReadyMetaDisclosure.jsx::renderActionControls::Button::data-testid=go-research-btn",
+      "file": "src/components/reports/DailyReadyMetaDisclosure.jsx",
+      "component": "renderActionControls",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": "go-research-btn",
+      "identity": "data-testid=go-research-btn",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyReadyMetaDisclosure.jsx::renderActionControls::Button::data-testid=run-daily-analysis-btn",
+      "file": "src/components/reports/DailyReadyMetaDisclosure.jsx",
+      "component": "renderActionControls",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": "run-daily-analysis-btn",
+      "identity": "data-testid=run-daily-analysis-btn",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyReadyState.jsx::AnalysisTraceDiagnostics::summary::content={`分析計時診斷 · ${formatTraceMs(analysisTrace.totalMs)}`}",
+      "file": "src/components/reports/DailyReadyState.jsx",
+      "component": "AnalysisTraceDiagnostics",
+      "tag": "summary",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "content={`分析計時診斷 · ${formatTraceMs(analysisTrace.totalMs)}`}",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyReadyState.jsx::DailyReadyState::button::data-testid=daily-pdf-cover-${option.toLowerCase()}",
+      "file": "src/components/reports/DailyReadyState.jsx",
+      "component": "DailyReadyState",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "daily-pdf-cover-${option.toLowerCase()}",
+      "identity": "data-testid=daily-pdf-cover-${option.toLowerCase()}",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyReadyState.jsx::DailyReadyState::button::data-testid=daily-pdf-export-button",
+      "file": "src/components/reports/DailyReadyState.jsx",
+      "component": "DailyReadyState",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "daily-pdf-export-button",
+      "identity": "data-testid=daily-pdf-export-button",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyReadyState.jsx::DailyReadyState::button::data-testid=daily-preview-report-button",
+      "file": "src/components/reports/DailyReadyState.jsx",
+      "component": "DailyReadyState",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "daily-preview-report-button",
+      "identity": "data-testid=daily-preview-report-button",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyReportEvidenceSections.jsx::CrossPortfolioEventsSection::summary::content=跨組合事件",
+      "file": "src/components/reports/DailyReportEvidenceSections.jsx",
+      "component": "CrossPortfolioEventsSection",
+      "tag": "summary",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=跨組合事件",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyReportEvidenceSections.jsx::DailyReportEvidenceSections::Button::data-testid=daily-pdf-export-button",
+      "file": "src/components/reports/DailyReportEvidenceSections.jsx",
+      "component": "DailyReportEvidenceSections",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": "daily-pdf-export-button",
+      "identity": "data-testid=daily-pdf-export-button",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyReportEvidenceSections.jsx::renderArchiveSection::summary::content=歷史紀錄",
+      "file": "src/components/reports/DailyReportEvidenceSections.jsx",
+      "component": "renderArchiveSection",
+      "tag": "summary",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=歷史紀錄",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyReportSections.jsx::HoldingsChanges::button::data-testid=holdings-changes-filter-chip-${f.key}",
+      "file": "src/components/reports/DailyReportSections.jsx",
+      "component": "HoldingsChanges",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "holdings-changes-filter-chip-${f.key}",
+      "identity": "data-testid=holdings-changes-filter-chip-${f.key}",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyReportSections.jsx::HoldingsChanges::button::data-testid=holdings-changes-others-toggle",
+      "file": "src/components/reports/DailyReportSections.jsx",
+      "component": "HoldingsChanges",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "holdings-changes-others-toggle",
+      "identity": "data-testid=holdings-changes-others-toggle",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyReportStateRouter.jsx::DailyReportStateRouter::button::data-testid=daily-hit-history-toggle",
+      "file": "src/components/reports/DailyReportStateRouter.jsx",
+      "component": "DailyReportStateRouter",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "daily-hit-history-toggle",
+      "identity": "data-testid=daily-hit-history-toggle",
+      "scenarios": ["route.daily", "daily.partial", "daily.ready"]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyReportStateRouter.jsx::renderDisabledPreliminaryPdfSlot::button::data-testid=daily-pdf-export-button",
+      "file": "src/components/reports/DailyReportStateRouter.jsx",
+      "component": "renderDisabledPreliminaryPdfSlot",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "daily-pdf-export-button",
+      "identity": "data-testid=daily-pdf-export-button",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyReportSummary.jsx::DailyReportSummary::button::aria-label=expanded ? '收起逐筆驗證明細' : '展開逐筆驗證明細",
+      "file": "src/components/reports/DailyReportSummary.jsx",
+      "component": "DailyReportSummary",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "aria-label=expanded ? '收起逐筆驗證明細' : '展開逐筆驗證明細",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyReportSummary.jsx::DailyReportSummary::Button::data-testid=daily-kb-expand-button",
+      "file": "src/components/reports/DailyReportSummary.jsx",
+      "component": "DailyReportSummary",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": "daily-kb-expand-button",
+      "identity": "data-testid=daily-kb-expand-button",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyReportSummary.jsx::DailyReportSummary::button::type=button",
+      "file": "src/components/reports/DailyReportSummary.jsx",
+      "component": "DailyReportSummary",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "type=button",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyRitualStateToggle.jsx::DailyRitualStateToggle::button::data-testid=daily-ritual-state-pill-${option.key}",
+      "file": "src/components/reports/DailyRitualStateToggle.jsx",
+      "component": "DailyRitualStateToggle",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "daily-ritual-state-pill-${option.key}",
+      "identity": "data-testid=daily-ritual-state-pill-${option.key}",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyWaitingState.jsx::DailyWaitingState::button::data-testid=daily-hit-history-toggle",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "component": "DailyWaitingState",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "daily-hit-history-toggle",
+      "identity": "data-testid=daily-hit-history-toggle",
+      "scenarios": ["daily.waiting"]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyWaitingState.jsx::DailyWaitingState::button::data-testid=daily-waiting-archive-day-${itemDate}",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "component": "DailyWaitingState",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "daily-waiting-archive-day-${itemDate}",
+      "identity": "data-testid=daily-waiting-archive-day-${itemDate}",
+      "scenarios": ["daily.waiting"]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyWaitingState.jsx::DailyWaitingState::button::data-testid=daily-waiting-quicklink-unresolved",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "component": "DailyWaitingState",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "daily-waiting-quicklink-unresolved",
+      "identity": "data-testid=daily-waiting-quicklink-unresolved",
+      "scenarios": ["daily.waiting"]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyWaitingState.jsx::DailyWaitingState::button::data-testid=daily-waiting-quicklink-watchlist",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "component": "DailyWaitingState",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "daily-waiting-quicklink-watchlist",
+      "identity": "data-testid=daily-waiting-quicklink-watchlist",
+      "scenarios": ["daily.waiting"]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyWaitingState.jsx::DailyWaitingState::button::data-testid=daily-waiting-quicklink-yesterday-recap",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "component": "DailyWaitingState",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "daily-waiting-quicklink-yesterday-recap",
+      "identity": "data-testid=daily-waiting-quicklink-yesterday-recap",
+      "scenarios": ["daily.waiting"]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyWaitingState.jsx::DailyWaitingState::button::data-testid=daily-waiting-view-yesterday",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "component": "DailyWaitingState",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "daily-waiting-view-yesterday",
+      "identity": "data-testid=daily-waiting-view-yesterday",
+      "scenarios": ["daily.waiting"]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyWaitingState.jsx::DailyWaitingState::button::type=button",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "component": "DailyWaitingState",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "type=button",
+      "scenarios": ["daily.waiting"]
+    },
+    {
+      "fingerprint": "src/components/reports/MorningNoteSection.jsx::MorningNoteSection::button::data-testid=morning-note-daily-handoff",
+      "file": "src/components/reports/MorningNoteSection.jsx",
+      "component": "MorningNoteSection",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "morning-note-daily-handoff",
+      "identity": "data-testid=morning-note-daily-handoff",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/MorningNoteSection.jsx::MorningNoteSection::button::data-testid=morning-note-event-row",
+      "file": "src/components/reports/MorningNoteSection.jsx",
+      "component": "MorningNoteSection",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "morning-note-event-row",
+      "identity": "data-testid=morning-note-event-row",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/MorningNoteSection.jsx::MorningNoteSection::button::data-testid=testId",
+      "file": "src/components/reports/MorningNoteSection.jsx",
+      "component": "MorningNoteSection",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "testId",
+      "identity": "data-testid=testId",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/ReviewGateCard.jsx::ReviewGateCard::Button::content=查看情報脈絡",
+      "file": "src/components/reports/ReviewGateCard.jsx",
+      "component": "ReviewGateCard",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=查看情報脈絡",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/SameDayDiffCard.jsx::SameDayDiffCard::Button::data-testid=daily-diff-toggle",
+      "file": "src/components/reports/SameDayDiffCard.jsx",
+      "component": "SameDayDiffCard",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": "daily-diff-toggle",
+      "identity": "data-testid=daily-diff-toggle",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/StockBreakdownSection.jsx::StockBreakdownSection::button::data-testid=stock-breakdown-collapse-button",
+      "file": "src/components/reports/StockBreakdownSection.jsx",
+      "component": "StockBreakdownSection",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "stock-breakdown-collapse-button",
+      "identity": "data-testid=stock-breakdown-collapse-button",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/StockBreakdownSection.jsx::StockBreakdownSection::button::data-testid=stock-breakdown-expand-button",
+      "file": "src/components/reports/StockBreakdownSection.jsx",
+      "component": "StockBreakdownSection",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "stock-breakdown-expand-button",
+      "identity": "data-testid=stock-breakdown-expand-button",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/StockBreakdownSection.jsx::StockBreakdownSection::button::data-testid=stock-breakdown-filter-chip-${filter.key}",
+      "file": "src/components/reports/StockBreakdownSection.jsx",
+      "component": "StockBreakdownSection",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "stock-breakdown-filter-chip-${filter.key}",
+      "identity": "data-testid=stock-breakdown-filter-chip-${filter.key}",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/StockBreakdownSection.jsx::StockBreakdownSection::button::data-testid=stock-breakdown-mobile-show-all",
+      "file": "src/components/reports/StockBreakdownSection.jsx",
+      "component": "StockBreakdownSection",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "stock-breakdown-mobile-show-all",
+      "identity": "data-testid=stock-breakdown-mobile-show-all",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/StockBreakdownSection.jsx::StockBreakdownSection::button::data-testid=stock-breakdown-mobile-show-fewer",
+      "file": "src/components/reports/StockBreakdownSection.jsx",
+      "component": "StockBreakdownSection",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "stock-breakdown-mobile-show-fewer",
+      "identity": "data-testid=stock-breakdown-mobile-show-fewer",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeDisclaimerModal.jsx::TradeDisclaimerModal::a::href=docHref",
+      "file": "src/components/trade/TradeDisclaimerModal.jsx",
+      "component": "TradeDisclaimerModal",
+      "tag": "a",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "href=docHref",
+      "scenarios": ["trade.disclaimer"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeDisclaimerModal.jsx::TradeDisclaimerModal::Button::data-testid=trade-disclaimer-cancel-btn",
+      "file": "src/components/trade/TradeDisclaimerModal.jsx",
+      "component": "TradeDisclaimerModal",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": "trade-disclaimer-cancel-btn",
+      "identity": "data-testid=trade-disclaimer-cancel-btn",
+      "scenarios": ["trade.disclaimer"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeDisclaimerModal.jsx::TradeDisclaimerModal::Button::data-testid=trade-disclaimer-enter-btn",
+      "file": "src/components/trade/TradeDisclaimerModal.jsx",
+      "component": "TradeDisclaimerModal",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": "trade-disclaimer-enter-btn",
+      "identity": "data-testid=trade-disclaimer-enter-btn",
+      "scenarios": ["trade.disclaimer"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeDisclaimerModal.jsx::TradeDisclaimerModal::input::data-testid=trade-disclaimer-checkbox",
+      "file": "src/components/trade/TradeDisclaimerModal.jsx",
+      "component": "TradeDisclaimerModal",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": "trade-disclaimer-checkbox",
+      "identity": "data-testid=trade-disclaimer-checkbox",
+      "scenarios": ["trade.disclaimer"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradePanel.jsx::ManualTradeEntry::Button::data-testid=manual-trade-submit-btn",
+      "file": "src/components/trade/TradePanel.jsx",
+      "component": "ManualTradeEntry",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": "manual-trade-submit-btn",
+      "identity": "data-testid=manual-trade-submit-btn",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradePanel.jsx::ManualTradeEntry::input::data-testid=manual-trade-code-input",
+      "file": "src/components/trade/TradePanel.jsx",
+      "component": "ManualTradeEntry",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": "manual-trade-code-input",
+      "identity": "data-testid=manual-trade-code-input",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradePanel.jsx::ManualTradeEntry::input::data-testid=manual-trade-name-input",
+      "file": "src/components/trade/TradePanel.jsx",
+      "component": "ManualTradeEntry",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": "manual-trade-name-input",
+      "identity": "data-testid=manual-trade-name-input",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradePanel.jsx::ManualTradeEntry::input::data-testid=manual-trade-price-input",
+      "file": "src/components/trade/TradePanel.jsx",
+      "component": "ManualTradeEntry",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": "manual-trade-price-input",
+      "identity": "data-testid=manual-trade-price-input",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradePanel.jsx::ManualTradeEntry::input::data-testid=manual-trade-qty-input",
+      "file": "src/components/trade/TradePanel.jsx",
+      "component": "ManualTradeEntry",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": "manual-trade-qty-input",
+      "identity": "data-testid=manual-trade-qty-input",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradePanel.jsx::ManualTradeEntry::select::data-testid=manual-trade-action-select",
+      "file": "src/components/trade/TradePanel.jsx",
+      "component": "ManualTradeEntry",
+      "tag": "select",
+      "syntax": "createElement",
+      "testId": "manual-trade-action-select",
+      "identity": "data-testid=manual-trade-action-select",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradePanel.jsx::ManualUpdateForms::Button::content=儲存財報 / 營收摘要",
+      "file": "src/components/trade/TradePanel.jsx",
+      "component": "ManualUpdateForms",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=儲存財報 / 營收摘要",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradePanel.jsx::ManualUpdateForms::Button::content=新增 / 更新目標價",
+      "file": "src/components/trade/TradePanel.jsx",
+      "component": "ManualUpdateForms",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=新增 / 更新目標價",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradePanel.jsx::ManualUpdateForms::input::aria-label=券商",
+      "file": "src/components/trade/TradePanel.jsx",
+      "component": "ManualUpdateForms",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "aria-label=券商",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradePanel.jsx::ManualUpdateForms::input::aria-label=目標價（元）",
+      "file": "src/components/trade/TradePanel.jsx",
+      "component": "ManualUpdateForms",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "aria-label=目標價（元）",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradePanel.jsx::ManualUpdateForms::input::aria-label=股票代碼",
+      "file": "src/components/trade/TradePanel.jsx",
+      "component": "ManualUpdateForms",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "aria-label=股票代碼",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradePanel.jsx::ManualUpdateForms::input::data-testid=manual-target-report-date",
+      "file": "src/components/trade/TradePanel.jsx",
+      "component": "ManualUpdateForms",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": "manual-target-report-date",
+      "identity": "data-testid=manual-target-report-date",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradePanel.jsx::ManualUpdateForms::input::data-testid=manual-target-report-source",
+      "file": "src/components/trade/TradePanel.jsx",
+      "component": "ManualUpdateForms",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": "manual-target-report-source",
+      "identity": "data-testid=manual-target-report-source",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradePanel.jsx::ManualUpdateForms::input::placeholder=如 2026/03/24",
+      "file": "src/components/trade/TradePanel.jsx",
+      "component": "ManualUpdateForms",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "placeholder=如 2026/03/24",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradePanel.jsx::ManualUpdateForms::input::placeholder=如 6274",
+      "file": "src/components/trade/TradePanel.jsx",
+      "component": "ManualUpdateForms",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "placeholder=如 6274",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradePanel.jsx::ParseResults::Button::content={memoStep === qs.length - 1 ? '完成備忘 · 前往預覽' : `下一題 (${memoStep + 1}/${qs.length})`}",
+      "file": "src/components/trade/TradePanel.jsx",
+      "component": "ParseResults",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content={memoStep === qs.length - 1 ? '完成備忘 · 前往預覽' : `下一題 (${memoStep + 1}/${qs.length})`}",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradePanel.jsx::ParseResults::Button::content=查看交易提醒",
+      "file": "src/components/trade/TradePanel.jsx",
+      "component": "ParseResults",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=查看交易提醒",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradePanel.jsx::ParseResults::Button::data-testid=skip-memo-btn",
+      "file": "src/components/trade/TradePanel.jsx",
+      "component": "ParseResults",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": "skip-memo-btn",
+      "identity": "data-testid=skip-memo-btn",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradePanel.jsx::ParseResults::Button::data-testid=trade-confirm-btn",
+      "file": "src/components/trade/TradePanel.jsx",
+      "component": "ParseResults",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": "trade-confirm-btn",
+      "identity": "data-testid=trade-confirm-btn",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradePanel.jsx::ParseResults::input::data-testid=trade-date-input",
+      "file": "src/components/trade/TradePanel.jsx",
+      "component": "ParseResults",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": "trade-date-input",
+      "identity": "data-testid=trade-date-input",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradePanel.jsx::ParseResults::textarea::placeholder=輸入你的想法... (Enter 送出)",
+      "file": "src/components/trade/TradePanel.jsx",
+      "component": "ParseResults",
+      "tag": "textarea",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "placeholder=輸入你的想法... (Enter 送出)",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradePanel.jsx::UploadDropzone::button::aria-label=移除 ${upload.name}",
+      "file": "src/components/trade/TradePanel.jsx",
+      "component": "UploadDropzone",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "aria-label=移除 ${upload.name}",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradePanel.jsx::UploadDropzone::button::content={`${index + 1}. ${upload.name}`}",
+      "file": "src/components/trade/TradePanel.jsx",
+      "component": "UploadDropzone",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content={`${index + 1}. ${upload.name}`}",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradePanel.jsx::UploadDropzone::Button::content={parsing ? '解析中...' : `解析目前這張${uploadCount > 1 ? `（${activeUploadIndex + 1}/${uploadCount}）` : ''}`}",
+      "file": "src/components/trade/TradePanel.jsx",
+      "component": "UploadDropzone",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content={parsing ? '解析中...' : `解析目前這張${uploadCount > 1 ? `（${activeUploadIndex + 1}/${uploadCount}）` : ''}`}",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradePanel.jsx::UploadDropzone::Button::content=清空全部",
+      "file": "src/components/trade/TradePanel.jsx",
+      "component": "UploadDropzone",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=清空全部",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradePanel.jsx::UploadDropzone::input::data-testid=trade-upload-input",
+      "file": "src/components/trade/TradePanel.jsx",
+      "component": "UploadDropzone",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": "trade-upload-input",
+      "identity": "data-testid=trade-upload-input",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizard.jsx::TradeWizard::button::type=button",
+      "file": "src/components/trade/TradeWizard.jsx",
+      "component": "TradeWizard",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "type=button",
+      "scenarios": ["route.trade"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep1Upload.jsx::TradeWizardStep1Upload::button::data-testid=manual-trade-submit-btn",
+      "file": "src/components/trade/TradeWizardStep1Upload.jsx",
+      "component": "TradeWizardStep1Upload",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "manual-trade-submit-btn",
+      "identity": "data-testid=manual-trade-submit-btn",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep1Upload.jsx::TradeWizardStep1Upload::button::data-testid=trade-wizard-parse-text-btn",
+      "file": "src/components/trade/TradeWizardStep1Upload.jsx",
+      "component": "TradeWizardStep1Upload",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "trade-wizard-parse-text-btn",
+      "identity": "data-testid=trade-wizard-parse-text-btn",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep1Upload.jsx::TradeWizardStep1Upload::button::type=button::variant=0d147ff60d",
+      "file": "src/components/trade/TradeWizardStep1Upload.jsx",
+      "component": "TradeWizardStep1Upload",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "type=button",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep1Upload.jsx::TradeWizardStep1Upload::button::type=button::variant=3c5ebc056b",
+      "file": "src/components/trade/TradeWizardStep1Upload.jsx",
+      "component": "TradeWizardStep1Upload",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "type=button",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep1Upload.jsx::TradeWizardStep1Upload::input::data-testid=manual-trade-code-input",
+      "file": "src/components/trade/TradeWizardStep1Upload.jsx",
+      "component": "TradeWizardStep1Upload",
+      "tag": "input",
+      "syntax": "jsx",
+      "testId": "manual-trade-code-input",
+      "identity": "data-testid=manual-trade-code-input",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep1Upload.jsx::TradeWizardStep1Upload::input::data-testid=manual-trade-date-input",
+      "file": "src/components/trade/TradeWizardStep1Upload.jsx",
+      "component": "TradeWizardStep1Upload",
+      "tag": "input",
+      "syntax": "jsx",
+      "testId": "manual-trade-date-input",
+      "identity": "data-testid=manual-trade-date-input",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep1Upload.jsx::TradeWizardStep1Upload::input::data-testid=manual-trade-name-input",
+      "file": "src/components/trade/TradeWizardStep1Upload.jsx",
+      "component": "TradeWizardStep1Upload",
+      "tag": "input",
+      "syntax": "jsx",
+      "testId": "manual-trade-name-input",
+      "identity": "data-testid=manual-trade-name-input",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep1Upload.jsx::TradeWizardStep1Upload::input::data-testid=manual-trade-price-input",
+      "file": "src/components/trade/TradeWizardStep1Upload.jsx",
+      "component": "TradeWizardStep1Upload",
+      "tag": "input",
+      "syntax": "jsx",
+      "testId": "manual-trade-price-input",
+      "identity": "data-testid=manual-trade-price-input",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep1Upload.jsx::TradeWizardStep1Upload::input::data-testid=manual-trade-qty-input",
+      "file": "src/components/trade/TradeWizardStep1Upload.jsx",
+      "component": "TradeWizardStep1Upload",
+      "tag": "input",
+      "syntax": "jsx",
+      "testId": "manual-trade-qty-input",
+      "identity": "data-testid=manual-trade-qty-input",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep1Upload.jsx::TradeWizardStep1Upload::input::data-testid=trade-upload-input",
+      "file": "src/components/trade/TradeWizardStep1Upload.jsx",
+      "component": "TradeWizardStep1Upload",
+      "tag": "input",
+      "syntax": "jsx",
+      "testId": "trade-upload-input",
+      "identity": "data-testid=trade-upload-input",
+      "exclusion": {
+        "reason": "Hidden compatibility upload hook; it is not a user-operable target.",
+        "evidence": "TradeWizardStep1Upload.jsx sets the duplicate input hidden; the associated #fi input and its wrapping upload label own the visible interaction."
+      }
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep1Upload.jsx::TradeWizardStep1Upload::input::data-testid=trade-wizard-file-input",
+      "file": "src/components/trade/TradeWizardStep1Upload.jsx",
+      "component": "TradeWizardStep1Upload",
+      "tag": "input",
+      "syntax": "jsx",
+      "testId": "trade-wizard-file-input",
+      "identity": "data-testid=trade-wizard-file-input",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep1Upload.jsx::TradeWizardStep1Upload::select::data-testid=manual-trade-action-select",
+      "file": "src/components/trade/TradeWizardStep1Upload.jsx",
+      "component": "TradeWizardStep1Upload",
+      "tag": "select",
+      "syntax": "jsx",
+      "testId": "manual-trade-action-select",
+      "identity": "data-testid=manual-trade-action-select",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep1Upload.jsx::TradeWizardStep1Upload::textarea::data-testid=trade-wizard-text-input",
+      "file": "src/components/trade/TradeWizardStep1Upload.jsx",
+      "component": "TradeWizardStep1Upload",
+      "tag": "textarea",
+      "syntax": "jsx",
+      "testId": "trade-wizard-text-input",
+      "identity": "data-testid=trade-wizard-text-input",
+      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep2Parse.jsx::TradeWizardStep2Parse::button::data-testid=trade-wizard-to-preview",
+      "file": "src/components/trade/TradeWizardStep2Parse.jsx",
+      "component": "TradeWizardStep2Parse",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "trade-wizard-to-preview",
+      "identity": "data-testid=trade-wizard-to-preview",
+      "scenarios": ["trade.step2"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep2Parse.jsx::TradeWizardStep2Parse::button::type=button",
+      "file": "src/components/trade/TradeWizardStep2Parse.jsx",
+      "component": "TradeWizardStep2Parse",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "type=button",
+      "scenarios": ["trade.step2"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep2Parse.jsx::TradeWizardStep2Parse::input::data-testid=trade-row-date-input",
+      "file": "src/components/trade/TradeWizardStep2Parse.jsx",
+      "component": "TradeWizardStep2Parse",
+      "tag": "input",
+      "syntax": "jsx",
+      "testId": "trade-row-date-input",
+      "identity": "data-testid=trade-row-date-input",
+      "scenarios": ["trade.step2"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep2Parse.jsx::TradeWizardStep2Parse::input::data-testid=trade-row-price-input",
+      "file": "src/components/trade/TradeWizardStep2Parse.jsx",
+      "component": "TradeWizardStep2Parse",
+      "tag": "input",
+      "syntax": "jsx",
+      "testId": "trade-row-price-input",
+      "identity": "data-testid=trade-row-price-input",
+      "scenarios": ["trade.step2"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep2Parse.jsx::TradeWizardStep2Parse::input::data-testid=trade-row-qty-input",
+      "file": "src/components/trade/TradeWizardStep2Parse.jsx",
+      "component": "TradeWizardStep2Parse",
+      "tag": "input",
+      "syntax": "jsx",
+      "testId": "trade-row-qty-input",
+      "identity": "data-testid=trade-row-qty-input",
+      "scenarios": ["trade.step2"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep2Parse.jsx::TradeWizardStep2Parse::select::aria-label=第 ${index + 1} 筆方向",
+      "file": "src/components/trade/TradeWizardStep2Parse.jsx",
+      "component": "TradeWizardStep2Parse",
+      "tag": "select",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "aria-label=第 ${index + 1} 筆方向",
+      "scenarios": ["trade.step2"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep2Parse.jsx::TradeWizardStep2Parse::textarea::data-testid=trade-note-textarea",
+      "file": "src/components/trade/TradeWizardStep2Parse.jsx",
+      "component": "TradeWizardStep2Parse",
+      "tag": "textarea",
+      "syntax": "jsx",
+      "testId": "trade-note-textarea",
+      "identity": "data-testid=trade-note-textarea",
+      "scenarios": ["trade.step2"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep3Preview.jsx::TradeWizardStep3Preview::button::data-testid=trade-confirm-btn",
+      "file": "src/components/trade/TradeWizardStep3Preview.jsx",
+      "component": "TradeWizardStep3Preview",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "trade-confirm-btn",
+      "identity": "data-testid=trade-confirm-btn",
+      "scenarios": ["trade.step3"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep3Preview.jsx::TradeWizardStep3Preview::button::data-testid=trade-confirm-filtered-btn",
+      "file": "src/components/trade/TradeWizardStep3Preview.jsx",
+      "component": "TradeWizardStep3Preview",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "trade-confirm-filtered-btn",
+      "identity": "data-testid=trade-confirm-filtered-btn",
+      "scenarios": ["trade.step3"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep3Preview.jsx::TradeWizardStep3Preview::button::data-testid=trade-disclaimer-open-btn",
+      "file": "src/components/trade/TradeWizardStep3Preview.jsx",
+      "component": "TradeWizardStep3Preview",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "trade-disclaimer-open-btn",
+      "identity": "data-testid=trade-disclaimer-open-btn",
+      "scenarios": ["trade.step3"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep3Preview.jsx::TradeWizardStep3Preview::button::type=button",
+      "file": "src/components/trade/TradeWizardStep3Preview.jsx",
+      "component": "TradeWizardStep3Preview",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "type=button",
+      "scenarios": ["trade.step3"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep3Preview.jsx::TradeWizardStep3Preview::input::aria-label=排除${rowNumber ? `第 ${rowNumber} 筆 ` : ''}${label || sourceRowId}",
+      "file": "src/components/trade/TradeWizardStep3Preview.jsx",
+      "component": "TradeWizardStep3Preview",
+      "tag": "input",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "aria-label=排除${rowNumber ? `第 ${rowNumber} 筆 ` : ''}${label || sourceRowId}",
+      "scenarios": ["trade.step3"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep4Apply.jsx::FallbackLogButton::button::data-testid=trade-go-log-btn",
+      "file": "src/components/trade/TradeWizardStep4Apply.jsx",
+      "component": "FallbackLogButton",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "trade-go-log-btn",
+      "identity": "data-testid=trade-go-log-btn",
+      "scenarios": ["trade.step4"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep4Apply.jsx::RoutedLogButton::button::data-testid=trade-go-log-btn",
+      "file": "src/components/trade/TradeWizardStep4Apply.jsx",
+      "component": "RoutedLogButton",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "trade-go-log-btn",
+      "identity": "data-testid=trade-go-log-btn",
+      "scenarios": ["trade.step4"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep4Apply.jsx::TradeWizardStep4Apply::button::type=button",
+      "file": "src/components/trade/TradeWizardStep4Apply.jsx",
+      "component": "TradeWizardStep4Apply",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "type=button",
+      "scenarios": ["trade.step4"]
+    },
+    {
+      "fingerprint": "src/components/watchlist/WatchlistEditor.jsx::WatchlistEditor::Button::content={editingItem ? '儲存變更' : '加入觀察'}",
+      "file": "src/components/watchlist/WatchlistEditor.jsx",
+      "component": "WatchlistEditor",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content={editingItem ? '儲存變更' : '加入觀察'}",
+      "scenarios": ["watchlist.editor", "watchlist.delete-confirm"]
+    },
+    {
+      "fingerprint": "src/components/watchlist/WatchlistEditor.jsx::WatchlistEditor::Button::content=刪除",
+      "file": "src/components/watchlist/WatchlistEditor.jsx",
+      "component": "WatchlistEditor",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=刪除",
+      "scenarios": ["watchlist.editor", "watchlist.delete-confirm"]
+    },
+    {
+      "fingerprint": "src/components/watchlist/WatchlistEditor.jsx::WatchlistEditor::Button::content=取消",
+      "file": "src/components/watchlist/WatchlistEditor.jsx",
+      "component": "WatchlistEditor",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=取消",
+      "scenarios": ["watchlist.editor", "watchlist.delete-confirm"]
+    },
+    {
+      "fingerprint": "src/components/watchlist/WatchlistEditor.jsx::WatchlistEditor::Button::content=關閉",
+      "file": "src/components/watchlist/WatchlistEditor.jsx",
+      "component": "WatchlistEditor",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=關閉",
+      "scenarios": ["watchlist.editor", "watchlist.delete-confirm"]
+    },
+    {
+      "fingerprint": "src/components/watchlist/WatchlistEditor.jsx::WatchlistEditor::input::placeholder=0::variant=19011074e1",
+      "file": "src/components/watchlist/WatchlistEditor.jsx",
+      "component": "WatchlistEditor",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "placeholder=0",
+      "scenarios": ["watchlist.editor", "watchlist.delete-confirm"]
+    },
+    {
+      "fingerprint": "src/components/watchlist/WatchlistEditor.jsx::WatchlistEditor::input::placeholder=0::variant=27279436ca",
+      "file": "src/components/watchlist/WatchlistEditor.jsx",
+      "component": "WatchlistEditor",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "placeholder=0",
+      "scenarios": ["watchlist.editor", "watchlist.delete-confirm"]
+    },
+    {
+      "fingerprint": "src/components/watchlist/WatchlistEditor.jsx::WatchlistEditor::input::placeholder=2330",
+      "file": "src/components/watchlist/WatchlistEditor.jsx",
+      "component": "WatchlistEditor",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "placeholder=2330",
+      "scenarios": ["watchlist.editor", "watchlist.delete-confirm"]
+    },
+    {
+      "fingerprint": "src/components/watchlist/WatchlistEditor.jsx::WatchlistEditor::input::placeholder=台積電",
+      "file": "src/components/watchlist/WatchlistEditor.jsx",
+      "component": "WatchlistEditor",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "placeholder=台積電",
+      "scenarios": ["watchlist.editor", "watchlist.delete-confirm"]
+    },
+    {
+      "fingerprint": "src/components/watchlist/WatchlistEditor.jsx::WatchlistEditor::input::placeholder=觀察中 / 追蹤中",
+      "file": "src/components/watchlist/WatchlistEditor.jsx",
+      "component": "WatchlistEditor",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "placeholder=觀察中 / 追蹤中",
+      "scenarios": ["watchlist.editor", "watchlist.delete-confirm"]
+    },
+    {
+      "fingerprint": "src/components/watchlist/WatchlistEditor.jsx::WatchlistEditor::select::data-testid=watchlist-tone-select",
+      "file": "src/components/watchlist/WatchlistEditor.jsx",
+      "component": "WatchlistEditor",
+      "tag": "select",
+      "syntax": "createElement",
+      "testId": "watchlist-tone-select",
+      "identity": "data-testid=watchlist-tone-select",
+      "scenarios": ["watchlist.editor", "watchlist.delete-confirm"]
+    },
+    {
+      "fingerprint": "src/components/watchlist/WatchlistEditor.jsx::WatchlistEditor::select::data-testid=watchlist-type-select",
+      "file": "src/components/watchlist/WatchlistEditor.jsx",
+      "component": "WatchlistEditor",
+      "tag": "select",
+      "syntax": "createElement",
+      "testId": "watchlist-type-select",
+      "identity": "data-testid=watchlist-type-select",
+      "scenarios": ["watchlist.editor", "watchlist.delete-confirm"]
+    },
+    {
+      "fingerprint": "src/components/watchlist/WatchlistEditor.jsx::WatchlistEditor::textarea::placeholder=例：法說、營收回升、新產品量產",
+      "file": "src/components/watchlist/WatchlistEditor.jsx",
+      "component": "WatchlistEditor",
+      "tag": "textarea",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "placeholder=例：法說、營收回升、新產品量產",
+      "scenarios": ["watchlist.editor", "watchlist.delete-confirm"]
+    },
+    {
+      "fingerprint": "src/components/watchlist/WatchlistEditor.jsx::WatchlistEditor::textarea::placeholder=把進場條件、風險、驗證點記在這裡",
+      "file": "src/components/watchlist/WatchlistEditor.jsx",
+      "component": "WatchlistEditor",
+      "tag": "textarea",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "placeholder=把進場條件、風險、驗證點記在這裡",
+      "scenarios": ["watchlist.editor", "watchlist.delete-confirm"]
+    },
+    {
+      "fingerprint": "src/components/watchlist/WatchlistPanel.jsx::WatchlistPanel::Button::content=＋ 新增觀察股::variant=e752ac5d70",
+      "file": "src/components/watchlist/WatchlistPanel.jsx",
+      "component": "WatchlistPanel",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=＋ 新增觀察股",
+      "scenarios": [
+        "route.watchlist",
+        "watchlist.empty",
+        "watchlist.populated",
+        "watchlist.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/watchlist/WatchlistPanel.jsx::WatchlistPanel::Button::content=＋ 新增觀察股::variant=e752ac5d70::instance=2",
+      "file": "src/components/watchlist/WatchlistPanel.jsx",
+      "component": "WatchlistPanel",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=＋ 新增觀察股",
+      "scenarios": [
+        "route.watchlist",
+        "watchlist.empty",
+        "watchlist.populated",
+        "watchlist.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/watchlist/WatchlistPanel.jsx::WatchlistPanel::input::data-testid=watchlist-search",
+      "file": "src/components/watchlist/WatchlistPanel.jsx",
+      "component": "WatchlistPanel",
+      "tag": "input",
+      "syntax": "createElement",
+      "testId": "watchlist-search",
+      "identity": "data-testid=watchlist-search",
+      "scenarios": [
+        "route.watchlist",
+        "watchlist.empty",
+        "watchlist.populated",
+        "watchlist.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/watchlist/WatchlistPanel.jsx::WatchlistPanel::select::data-testid=watchlist-sort",
+      "file": "src/components/watchlist/WatchlistPanel.jsx",
+      "component": "WatchlistPanel",
+      "tag": "select",
+      "syntax": "createElement",
+      "testId": "watchlist-sort",
+      "identity": "data-testid=watchlist-sort",
+      "scenarios": [
+        "route.watchlist",
+        "watchlist.empty",
+        "watchlist.populated",
+        "watchlist.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/watchlist/WatchlistRow.jsx::WatchlistRow::Button::content=刪除",
+      "file": "src/components/watchlist/WatchlistRow.jsx",
+      "component": "WatchlistRow",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=刪除",
+      "scenarios": [
+        "route.watchlist",
+        "watchlist.empty",
+        "watchlist.populated",
+        "watchlist.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/watchlist/WatchlistRow.jsx::WatchlistRow::Button::content=編輯",
+      "file": "src/components/watchlist/WatchlistRow.jsx",
+      "component": "WatchlistRow",
+      "tag": "Button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "content=編輯",
+      "scenarios": [
+        "route.watchlist",
+        "watchlist.empty",
+        "watchlist.populated",
+        "watchlist.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/watchlist/WatchlistRow.jsx::WatchlistRow::div::data-testid=watchlist-row-toggle",
+      "file": "src/components/watchlist/WatchlistRow.jsx",
+      "component": "WatchlistRow",
+      "tag": "div",
+      "syntax": "createElement",
+      "testId": "watchlist-row-toggle",
+      "identity": "data-testid=watchlist-row-toggle",
+      "scenarios": [
+        "route.watchlist",
+        "watchlist.empty",
+        "watchlist.populated",
+        "watchlist.expanded"
+      ]
+    }
+  ]
+}

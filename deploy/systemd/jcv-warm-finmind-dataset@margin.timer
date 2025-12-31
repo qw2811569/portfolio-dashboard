@@ -1,0 +1,18 @@
+[Unit]
+Description=Weekday 21:00 Asia/Taipei · warm FinMind margin/short day-cache
+Requires=jcv-warm-finmind-dataset@margin.service
+
+[Timer]
+Unit=jcv-warm-finmind-dataset@margin.service
+# Wave 6.4a R2 (2026-05-18): Codex R2 live-probed TWSE MI_MARGN at 19:50 CST
+# and 2026-05-18 still had no rows. The 18:00 plan was unsafe — would write
+# empty-day markers to day-cache before TWSE had today's data, poisoning
+# subsequent cache_ok=1 reads. Reverted to 21:00 until publish readiness is
+# empirically proven.
+OnCalendar=Mon..Fri *-*-* 21:00:00 Asia/Taipei
+Persistent=true
+AccuracySec=1m
+RandomizedDelaySec=30
+
+[Install]
+WantedBy=timers.target

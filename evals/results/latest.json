@@ -1,0 +1,172 @@
+{
+  "generatedAt": "2026-07-24T12:34:00.325Z",
+  "summary": {
+    "total": 10,
+    "passed": 10,
+    "failed": 0,
+    "avgScore": 100
+  },
+  "results": [
+    {
+      "id": "analog-dimensions-001",
+      "type": "brain-validation",
+      "file": "evals/cases/brain-validation/analog-dimensions-001.json",
+      "pass": true,
+      "score": 100,
+      "result": {
+        "matchedDimensions": [
+          "positionType",
+          "strategyClass",
+          "eventPhase",
+          "catalystTags",
+          "holdingPeriod",
+          "fundamentalState",
+          "priceState"
+        ],
+        "mismatchedDimensions": ["industryTheme"]
+      },
+      "failures": []
+    },
+    {
+      "id": "liquidity-difference-001",
+      "type": "brain-validation",
+      "file": "evals/cases/brain-validation/liquidity-difference-001.json",
+      "pass": true,
+      "score": 100,
+      "result": {
+        "matchedDimensions": [
+          "positionType",
+          "strategyClass",
+          "eventPhase",
+          "catalystTags",
+          "industryTheme",
+          "holdingPeriod",
+          "fundamentalState",
+          "priceState"
+        ],
+        "mismatchedDimensions": []
+      },
+      "failures": []
+    },
+    {
+      "id": "sector-rotation-001",
+      "type": "brain-validation",
+      "file": "evals/cases/brain-validation/sector-rotation-001.json",
+      "pass": true,
+      "score": 100,
+      "result": {
+        "matchedDimensions": [
+          "positionType",
+          "strategyClass",
+          "eventPhase",
+          "catalystTags",
+          "holdingPeriod"
+        ],
+        "mismatchedDimensions": ["industryTheme", "fundamentalState", "priceState"]
+      },
+      "failures": []
+    },
+    {
+      "id": "conference-window-001",
+      "type": "daily-analysis",
+      "file": "evals/cases/daily-analysis/conference-window-001.json",
+      "pass": true,
+      "score": 100,
+      "result": {
+        "bucket": "stale",
+        "issues": ["法說", "目標價/報告"]
+      },
+      "failures": []
+    },
+    {
+      "id": "earnings-report-freshness-001",
+      "type": "daily-analysis",
+      "file": "evals/cases/daily-analysis/earnings-report-freshness-001.json",
+      "pass": true,
+      "score": 100,
+      "result": {
+        "bucket": "stale",
+        "issues": ["財報"]
+      },
+      "failures": []
+    },
+    {
+      "id": "freshness-gating-001",
+      "type": "daily-analysis",
+      "file": "evals/cases/daily-analysis/freshness-gating-001.json",
+      "pass": true,
+      "score": 100,
+      "result": {
+        "bucket": "stale",
+        "issues": ["月營收", "法說", "財報", "目標價/報告"]
+      },
+      "failures": []
+    },
+    {
+      "id": "monthly-revenue-cadence-001",
+      "type": "daily-analysis",
+      "file": "evals/cases/daily-analysis/monthly-revenue-cadence-001.json",
+      "pass": true,
+      "score": 100,
+      "result": {
+        "bucket": "stale",
+        "issues": ["月營收"]
+      },
+      "failures": []
+    },
+    {
+      "id": "event-timing-difference-001",
+      "type": "event-review",
+      "file": "evals/cases/event-review/event-timing-difference-001.json",
+      "pass": true,
+      "score": 100,
+      "result": [
+        {
+          "code": "3491",
+          "name": "華星光",
+          "actual": "down",
+          "changePct": -3.8,
+          "outcomeLabel": "contradicted"
+        }
+      ],
+      "failures": []
+    },
+    {
+      "id": "per-stock-review-001",
+      "type": "event-review",
+      "file": "evals/cases/event-review/per-stock-review-001.json",
+      "pass": true,
+      "score": 100,
+      "result": [
+        {
+          "code": "6274",
+          "name": "台燿",
+          "actual": "up",
+          "changePct": 6.53,
+          "outcomeLabel": "supported"
+        },
+        {
+          "code": "3017",
+          "name": "奇鋐",
+          "actual": "down",
+          "changePct": -2.76,
+          "outcomeLabel": "contradicted"
+        }
+      ],
+      "failures": []
+    },
+    {
+      "id": "nullable-history-001",
+      "type": "research-prompt",
+      "file": "evals/cases/research-prompt/nullable-history-001.json",
+      "pass": true,
+      "score": 100,
+      "result": {
+        "eventSummary": "[⏳] 2026/07/08 方向尚未標註事件 預測方向未知",
+        "historySummary": "2026/07/08 損益未知 等待收盤資料...",
+        "prompt": "[⏳] 2026/07/08 方向尚未標註事件 預測方向未知\n2026/07/08 損益未知 等待收盤資料..."
+      },
+      "failures": []
+    }
+  ]
+}

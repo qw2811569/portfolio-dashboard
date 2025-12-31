@@ -1,0 +1,11 @@
+[Unit]
+Description=JCV cron timer · confirm-daily-report
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 13:30:00 UTC
+Persistent=true
+AccuracySec=1m
+Unit=jcv-confirm-daily-report.service
+
+[Install]
+WantedBy=timers.target

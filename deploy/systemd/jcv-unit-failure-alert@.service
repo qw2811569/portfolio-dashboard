@@ -1,0 +1,12 @@
+[Unit]
+Description=JCV systemd failure alert · unit=%i
+
+[Service]
+Type=oneshot
+User=chenkuichen
+WorkingDirectory=/home/chenkuichen/app/portfolio-dashboard
+EnvironmentFile=/home/chenkuichen/app/portfolio-dashboard/.env.local
+EnvironmentFile=-/etc/agent-bridge/secrets.env
+ExecStart=/usr/bin/node /var/www/app/current/scripts/notify-unit-failure.mjs %i
+StandardOutput=journal
+StandardError=journal

@@ -1,0 +1,45 @@
+#!/bin/sh
+# Pre-commit hook · runs before every `git commit`.
+# Goal: catch the cheap stuff locally so CI doesn't have to fail PRs.
+# Order matters — fast bail-outs first, expensive work after lint-staged formatting.
+set -e
+
+# Pick up the right Node version when committing from a shell that didn't activate nvm.
+export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+if [ -s "$NVM_DIR/nvm.sh" ]; then
+  . "$NVM_DIR/nvm.sh"
+  nvm use --silent >/dev/null 2>&1 || true
+fi
+
+# Step 1 · theme drift: theme tokens are generated from a canonical source;
+# if anyone hand-edited the artifact, fail before they accidentally ship it.
+npm run theme:check || {
+  echo "❌ theme drift. Run: npm run theme:sync"
+  exit 1
+}
+
+# Step 2 · locale: catch user-facing strings sneaking into wrong contexts
+# (e.g., raw 中文 in API responses, Chinese in code comments where untranslated).
+npm run check:locale
+
+# Step 3 · @ts-check on new files (Phase B.9 · warn-only here, hard-error in CI).
+# Pre-commit warns so dev sees it instantly; CI is the actual gate.
+npm run check:tscheck-new || {
+  echo "⚠️ [B9] check:tscheck-new is currently warning-only in pre-commit (1-week grace period)."
+}
+
+# Step 4 · auto-fix + format staged files (eslint --fix + prettier --write).
+# This may rewrite theme-related files, which is why we re-run theme:check after.
+npx lint-staged
+
+# Step 5 · re-check theme: lint-staged auto-fix can touch generated theme files.
+# Re-run is cheap and prevents a sneaky drift slipping through after formatting.
+npm run theme:check || {
+  echo "❌ theme drift after staged formatting. Run: npm run theme:sync"
+  exit 1
+}
+
+# Step 6 · facade alias guard: prevents new direct imports of internal modules
+# that should go through the facade (per docs/decisions/...). Scoped to staged
+# files so commits adding new violations get blocked here, not in CI.
+npm run check:facade-alias -- --staged

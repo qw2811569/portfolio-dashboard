@@ -40,7 +40,7 @@ permissions:
 jobs:
   pr-scope:
     # Only the literal true opts into hosted; unset/false keeps both required checks runnable.
-    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","jcv-dev"]') }}
+    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON('["self-hosted","jcv-code-dev-ci"]') }}
     timeout-minutes: 5
     steps:
       - name: Checkout
@@ -51,6 +51,12 @@ jobs:
           # tooth 會字面比對它，換寫法會讓那條 witness 失效。
           # 本 workflow 只在 PR 上跑，兩個分支等價。
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+
+      - name: Quick diff and script syntax checks
+        env:
+          QUICK_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          QUICK_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/ci-quick-check.mjs
 
       # 判斷本身在 `scripts/check-base-retarget.mjs`，這裡只剩薄接線
       # ——所以它排在 checkout 之後（script 在 repo 裡）。

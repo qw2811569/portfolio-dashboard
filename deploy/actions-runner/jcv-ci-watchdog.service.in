@@ -1,0 +1,27 @@
+[Unit]
+Description=Root CI watchdog: read-only P2/P4 guard, claim lease and owned CI drain
+After=local-fs.target
+# Never give up restarting: a dead guard is a failed probe (claims refuse, owned CI drains).
+StartLimitIntervalSec=0
+
+[Service]
+# Resident 5-second loop; there is deliberately no watchdog timer.
+Type=simple
+ExecStart=/usr/bin/python3 -B @BUNDLE@/staging-ci-watchdog.py
+User=root
+Restart=always
+RestartSec=2
+WatchdogSec=30
+NotifyAccess=main
+TimeoutStopSec=15
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=read-only
+PrivateTmp=yes
+MemoryMax=128M
+CPUQuota=25%
+TasksMax=16
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,77 @@
+{
+  "synthetic": true,
+  "market": "TWSE",
+  "start": "2026-10-12",
+  "end": "2026-10-14",
+  "calendar": {
+    "market": "TWSE",
+    "version": "synthetic-calendar-v1",
+    "source": "synthetic-fixture",
+    "verified": true,
+    "rawHash": "b7876e35060bc05dbaf1fed962b44edf3a6dd035915673f8c72363f20d37a7fc",
+    "days": [
+      {
+        "date": "2026-10-12",
+        "status": "open"
+      },
+      {
+        "date": "2026-10-13",
+        "status": "open"
+      },
+      {
+        "date": "2026-10-14",
+        "status": "open"
+      }
+    ],
+    "rawBytes": "{\"market\":\"TWSE\",\"version\":\"synthetic-calendar-v1\",\"source\":\"synthetic-fixture\",\"days\":[{\"date\":\"2026-10-12\",\"status\":\"open\"},{\"date\":\"2026-10-13\",\"status\":\"open\"},{\"date\":\"2026-10-14\",\"status\":\"open\"}]}"
+  },
+  "codes": [
+    "1101",
+    "2881",
+    "5871"
+  ],
+  "responses": [
+    {
+      "market": "TWSE",
+      "kind": "history",
+      "date": "2026-10-12",
+      "file": "twse-history-20261012.json",
+      "httpStatus": 200,
+      "evidence": {
+        "complete": true,
+        "pageCount": 1,
+        "expectedPageCount": 1,
+        "totalRows": 3,
+        "truncated": false
+      }
+    },
+    {
+      "market": "TWSE",
+      "kind": "history",
+      "date": "2026-10-13",
+      "file": "twse-history-20261013.json",
+      "httpStatus": 200,
+      "evidence": {
+        "complete": true,
+        "pageCount": 1,
+        "expectedPageCount": 1,
+        "totalRows": 3,
+        "truncated": false
+      }
+    },
+    {
+      "market": "TWSE",
+      "kind": "history",
+      "date": "2026-10-14",
+      "file": "twse-history-20261014.json",
+      "httpStatus": 200,
+      "evidence": {
+        "complete": true,
+        "pageCount": 1,
+        "expectedPageCount": 1,
+        "totalRows": 3,
+        "truncated": false
+      }
+    }
+  ]
+}

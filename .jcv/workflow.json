@@ -1,0 +1,29 @@
+{
+  "id": "P1",
+  "root": "/home/chenkuichen/app/test",
+  "repository": "qw2811569/portfolio-dashboard",
+  "checks": [
+    [
+      "npm",
+      "run",
+      "check:no-gitlink-entries"
+    ],
+    [
+      "npm",
+      "run",
+      "check:agent-skill-adapters"
+    ],
+    [
+      "npm",
+      "run",
+      "lint"
+    ],
+    [
+      "npm",
+      "run",
+      "typecheck"
+    ]
+  ],
+  "perRepoLimit": 1,
+  "agentAvailability": "/home/chenkuichen/.config/jcv-workflow/availability.json"
+}

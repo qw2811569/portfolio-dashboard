@@ -1,0 +1,21 @@
+[Unit]
+Description=JCV Server Health report-only checker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=chenkuichen
+WorkingDirectory=/home/chenkuichen/app/portfolio-dashboard
+EnvironmentFile=-/home/chenkuichen/app/portfolio-dashboard/.env.local
+EnvironmentFile=-/etc/agent-bridge/secrets.env
+Environment=JCV_API_ORIGIN=http://127.0.0.1:3000
+Environment=JCV_PUBLIC_ORIGIN=http://34.80.207.76
+Environment=SERVER_HEALTH_OUTPUT_DIR=/home/chenkuichen/app/portfolio-dashboard/.tmp/server-health
+Environment=PATH=/home/chenkuichen/.npm-global/bin:/usr/local/bin:/usr/bin:/bin
+# 程式碼來自已部署的 release，狀態留在 runtime repo（WorkingDirectory 與
+# WORKSPACE_ROOT 都不動）。deploy v2 起兩者是不同目錄，見
+# docs/decisions/2026-08-22-timer-fleet-stranded-on-pre-v2-tree.md
+ExecStart=/usr/bin/env node /var/www/app/current/scripts/server-health-report.mjs
+StandardOutput=journal
+StandardError=journal

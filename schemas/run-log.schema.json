@@ -1,0 +1,139 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/qw2811569/test/schemas/run-log.schema.json",
+  "title": "Podcast Cron run.log.jsonl entry",
+  "description": "Structured log line for each podcast cron run attempt. Append-only.",
+  "type": "object",
+  "required": [
+    "run_id",
+    "attempt_id",
+    "as_of",
+    "version",
+    "level",
+    "sources_used",
+    "duration_s",
+    "verdict"
+  ],
+  "properties": {
+    "run_id": {
+      "type": "string",
+      "pattern": "^[0-9]{8}-[0-9]{4}$",
+      "description": "YYYYMMDD-HHMM in Asia/Taipei, matches systemd OnCalendar fire time."
+    },
+    "attempt_id": {
+      "type": "string",
+      "pattern": "^[0-9]{8}-[0-9]{4}-a[0-9]{2,}$",
+      "description": "run_id + 'a' + decimal attempt number within that run_id, zero-padded to at least 2 digits, no upper bound (a01..a99, a100, ...). Consumers must not assume a fixed width."
+    },
+    "as_of": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "version": {
+      "type": "string",
+      "enum": ["V1", "V2", "V3"],
+      "description": "V1=Mon, V2=Wed, V3=Fri per plan §4.1"
+    },
+    "level": {
+      "type": "string",
+      "enum": ["L0", "L1", "L2", "L3", "L4", "BLOCK"]
+    },
+    "sources_used": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": ["FinMind", "TWSE", "TPEx", "MOPS", "GoogleNewsRSS", "snapshot-fallback"]
+      }
+    },
+    "sources_rate_limited": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Sources hit RATE_LIMITED but had fallback (NOT a missing data signal)."
+    },
+    "sources_failed": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Sources where fallback also failed (= true MISSING)."
+    },
+    "fields_filled_rate": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "conflicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["field", "sources", "severity"],
+        "properties": {
+          "field": { "type": "string" },
+          "sources": { "type": "array", "items": { "type": "string" } },
+          "severity": {
+            "type": "string",
+            "enum": ["info", "tolerance", "significant", "directional"]
+          }
+        }
+      }
+    },
+    "need_fill": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "quality_gate": {
+      "type": "object",
+      "required": ["passed", "gates_run", "gates_failed"],
+      "properties": {
+        "passed": { "type": "boolean" },
+        "gates_run": { "type": "array", "items": { "type": "string" } },
+        "gates_failed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["gate", "detail"],
+            "properties": {
+              "gate": { "type": "string" },
+              "detail": { "type": "string" },
+              "is_group_catalyst": {
+                "type": "boolean",
+                "description": "If true, downgrade to INFO (per plan §7.3 group-aware mode)."
+              }
+            }
+          }
+        },
+        "failed_codes": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Per-stock QUALITY-GATE trip set (1-d): codes that tripped a non-group-catalyst quality gate (completeness / ranges / non-catalyst 2σ mutation). QUALITY-GATE-ONLY — a stock can ALSO be decision-degraded to 觀望 via the SEPARATE decision gate (stale snapshot_age / low val_confidence / per-row fill < 0.95) WITHOUT appearing here; that path is surfaced per-row in trade-decision.md. So failed_codes ⊆ degraded stocks, never necessarily ==. Audit trail so a post-mortem need not parse truncated detail strings."
+        }
+      }
+    },
+    "emergency_carryover": { "type": "boolean", "default": false },
+    "original_run_id": {
+      "type": "string",
+      "description": "Set only when emergency_carryover=true."
+    },
+    "duration_s": {
+      "type": "number",
+      "minimum": 0
+    },
+    "verdict": {
+      "type": "string",
+      "enum": ["READY_FOR_USER_POLISH", "REVISION", "BLOCK", "EMERGENCY_CARRYOVER", "ADOPTED"]
+    },
+    "next_step": {
+      "type": "string"
+    },
+    "cron_host_id": {
+      "type": "string",
+      "description": "Hostname (jcv-dev / bigstock). Used for dual-VM clock-drift guard per plan §7.3."
+    },
+    "spec_version_pinned": {
+      "type": "string",
+      "pattern": "^v\\d+\\.\\d{6}\\.\\d{4}$"
+    },
+    "universe_version_pinned": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}\\.\\d{3}$"
+    }
+  }
+}

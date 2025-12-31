@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "jsx": "preserve",
+    "noEmit": true,
+    "noEmitOnError": false,
+    "strict": false,
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true
+  },
+  "include": ["src/**/*.js", "src/**/*.jsx", "src/vite-env.d.ts"],
+  "exclude": ["node_modules", "tests", "dist", "**/*.test.js", "**/*.test.jsx"]
+}

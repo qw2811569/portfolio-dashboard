@@ -1,0 +1,18 @@
+{
+  "basis": "STD section6 and PR0 section10",
+  "asOf": "2026-09-16",
+  "windowStart": "2025-09-19",
+  "windowEnd": "2026-09-16",
+  "validCount": 240,
+  "multiples": [14.842, 16.77, 18.91],
+  "peerMeanRounded4": 14.8586,
+  "peerCodes": ["2382", "2356", "2317", "2324", "2376", "3706", "6669"],
+  "derivedEps": {
+    "price": 183,
+    "officialPe": 14.54,
+    "verifiedActual": false,
+    "derived": true
+  },
+  "stationsRounded0": [187, 211, 238],
+  "peerRounded0": 187
+}

@@ -1,0 +1,15 @@
+[Unit]
+Description=Weekday 15:30 Asia/Taipei · warm FinMind price day-cache
+Requires=jcv-warm-finmind-dataset@price.service
+
+[Timer]
+Unit=jcv-warm-finmind-dataset@price.service
+OnCalendar=Mon..Fri *-*-* 15:30:00 Asia/Taipei
+Persistent=true
+AccuracySec=1m
+# Spread firing across 30 seconds so 5 daily-trading timers don't all spawn
+# at exact same second (CPU/IO spike).
+RandomizedDelaySec=30
+
+[Install]
+WantedBy=timers.target

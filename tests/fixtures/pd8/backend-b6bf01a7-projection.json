@@ -1,0 +1,383 @@
+{
+  "provenance": {
+    "backendSha": "b6bf01a7569770c7160588aef703779bfc73158c",
+    "backendTree": "0b70aa29e9890d2a289c97c1c614c94ad9422145",
+    "generator": "tmp/pd8/ui-projection-b6bf01a7/generate-projection.mjs (git archive of fixed runtime source paths)",
+    "transport": "offline fixture",
+    "finmindCallsInWindow": 0,
+    "finmindCallsAt0700": 1
+  },
+  "finmindPriceWarm": {
+    "success": true,
+    "dataset": "price",
+    "code": "2330",
+    "startDate": "2026-11-30",
+    "endDate": "2026-12-04",
+    "count": 2,
+    "data": [
+      {
+        "date": "2026-12-04",
+        "code": "2330",
+        "open": 1000,
+        "high": 1020,
+        "low": 995,
+        "close": 1015,
+        "spread": 15,
+        "volume": 1
+      },
+      {
+        "date": "2026-12-03",
+        "code": "2330",
+        "open": 990,
+        "high": 1010,
+        "low": 980,
+        "close": 1000,
+        "spread": 5,
+        "volume": 1
+      }
+    ],
+    "source": "finmind",
+    "fetchedAt": "2026-12-03T17:58:42.579Z",
+    "provenance": {
+      "source": "finmind",
+      "fetchedAt": "2026-12-03T17:58:42.579Z",
+      "freshness": "live",
+      "preliminary": false,
+      "fallbackReason": null
+    }
+  },
+  "finmindPriceInWindowLastGood": {
+    "success": true,
+    "dataset": "price",
+    "code": "2330",
+    "startDate": "2026-11-30",
+    "endDate": "2026-12-04",
+    "count": 1,
+    "data": [
+      {
+        "date": "2026-12-03",
+        "code": "2330",
+        "open": 990,
+        "high": 1010,
+        "low": 980,
+        "close": 1000,
+        "spread": 5,
+        "volume": 1
+      }
+    ],
+    "source": "day-cache-maintenance",
+    "fetchedAt": "2026-12-03T17:58:42.581Z",
+    "cacheHit": true,
+    "coverage": {
+      "has": 1,
+      "total": 5
+    },
+    "missingDays": ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-04"],
+    "provenance": {
+      "source": "finmind",
+      "fetchedAt": "2026-12-03T17:58:42.581Z",
+      "freshness": "fallback",
+      "preliminary": false,
+      "fallbackReason": "finmind-maintenance"
+    },
+    "degraded": true,
+    "degradedMeta": {
+      "reason": "finmind-maintenance",
+      "liveError": "FinMind 維護中",
+      "maintenance": true,
+      "resumeAt": "2026-12-05T23:00:00.000Z",
+      "recoveredFromCache": true,
+      "cachedAt": "2026-12-03T17:58:42.581Z",
+      "attempts": 1
+    }
+  },
+  "finmindValuationWarm": {
+    "success": true,
+    "dataset": "valuation",
+    "code": "2330",
+    "startDate": "2026-11-01",
+    "endDate": "2026-12-04",
+    "count": 2,
+    "data": [
+      {
+        "date": "2026-12-04",
+        "per": 20.4,
+        "pbr": 5.2,
+        "dividendYield": 1.5
+      },
+      {
+        "date": "2026-12-03",
+        "per": 20.1,
+        "pbr": 5.1,
+        "dividendYield": 1.5
+      }
+    ],
+    "source": "finmind",
+    "fetchedAt": "2026-12-03T17:58:42.582Z",
+    "provenance": {
+      "source": "finmind",
+      "fetchedAt": "2026-12-03T17:58:42.582Z",
+      "freshness": "live",
+      "preliminary": false,
+      "fallbackReason": null
+    }
+  },
+  "finmindValuationInWindowLastGood": {
+    "success": true,
+    "dataset": "valuation",
+    "code": "2330",
+    "startDate": "2026-11-01",
+    "endDate": "2026-12-04",
+    "count": 1,
+    "data": [
+      {
+        "date": "2026-12-03",
+        "per": 20.1,
+        "pbr": 5.1,
+        "dividendYield": 1.5
+      }
+    ],
+    "source": "day-cache-maintenance",
+    "fetchedAt": "2026-12-03T17:58:42.584Z",
+    "cacheHit": true,
+    "coverage": {
+      "has": 10,
+      "total": 34
+    },
+    "missingDays": [
+      "2026-11-02",
+      "2026-11-03",
+      "2026-11-04",
+      "2026-11-05",
+      "2026-11-06",
+      "2026-11-09",
+      "2026-11-10",
+      "2026-11-11",
+      "2026-11-12",
+      "2026-11-13",
+      "2026-11-16",
+      "2026-11-17",
+      "2026-11-18",
+      "2026-11-19",
+      "2026-11-20",
+      "2026-11-23",
+      "2026-11-24",
+      "2026-11-25",
+      "2026-11-26",
+      "2026-11-27",
+      "2026-11-30",
+      "2026-12-01",
+      "2026-12-02",
+      "2026-12-04"
+    ],
+    "provenance": {
+      "source": "finmind",
+      "fetchedAt": "2026-12-03T17:58:42.584Z",
+      "freshness": "fallback",
+      "preliminary": false,
+      "fallbackReason": "finmind-maintenance"
+    },
+    "degraded": true,
+    "degradedMeta": {
+      "reason": "finmind-maintenance",
+      "liveError": "FinMind 維護中",
+      "maintenance": true,
+      "resumeAt": "2026-12-05T23:00:00.000Z",
+      "recoveredFromCache": true,
+      "cachedAt": "2026-12-03T17:58:42.584Z",
+      "attempts": 1
+    }
+  },
+  "finmindValuationInWindowEmpty": {
+    "success": true,
+    "degraded": true,
+    "dataset": "valuation",
+    "code": "2330",
+    "startDate": "2026-10-01",
+    "endDate": "2026-10-31",
+    "count": 0,
+    "data": [],
+    "source": "finmind-degraded",
+    "fetchedAt": "2026-12-03T17:58:42.587Z",
+    "provenance": {
+      "source": "finmind",
+      "fetchedAt": "2026-12-03T17:58:42.587Z",
+      "freshness": "fallback",
+      "preliminary": false,
+      "fallbackReason": "finmind-maintenance"
+    },
+    "degradedMeta": {
+      "reason": "finmind-maintenance",
+      "liveError": "FinMind 維護中",
+      "attempts": 1,
+      "fallbackAt": null,
+      "snapshotDate": null,
+      "snapshotPath": null,
+      "hasFallbackSnapshot": false,
+      "maintenance": true,
+      "resumeAt": "2026-12-05T23:00:00.000Z"
+    },
+    "fallbackSnapshot": null
+  },
+  "eventCalendarFastInWindow": {
+    "success": true,
+    "events": [
+      {
+        "id": "fomc-2026-12-09",
+        "date": "2026-12-09",
+        "eventDate": "2026-12-09",
+        "type": "macro",
+        "eventType": "macro",
+        "source": "auto-calendar",
+        "title": "FOMC 利率決議",
+        "detail": "聯準會利率決議公布，影響全球股債市場。升息利空成長股、降息利多",
+        "stocks": [],
+        "status": "pending",
+        "pred": "neutral",
+        "predReason": "利率決議結果不確定",
+        "catalystType": "macro",
+        "impact": "high",
+        "marketContext": true,
+        "sourceUpdatedAt": "2026-12-03T17:58:42.587Z"
+      },
+      {
+        "id": "rev-2026-12-10",
+        "date": "2026-12-10",
+        "type": "revenue",
+        "eventType": "earnings",
+        "source": "auto-calendar",
+        "title": "12/10 公布｜2026/11 月營收",
+        "detail": "2026/11 月營收公布截止 · 關注持股：2330",
+        "stocks": ["2330"],
+        "status": "pending",
+        "pred": "neutral",
+        "predReason": "月營收是基本面追蹤的定期事件",
+        "catalystType": "earnings",
+        "impact": "medium",
+        "eventDate": "2026-12-10",
+        "sourceUpdatedAt": "2026-12-03T17:58:42.587Z"
+      },
+      {
+        "id": "rev-2027-01-10",
+        "date": "2027-01-10",
+        "type": "revenue",
+        "eventType": "earnings",
+        "source": "auto-calendar",
+        "title": "1/10 公布｜2026/12 月營收",
+        "detail": "2026/12 月營收公布截止 · 關注持股：2330",
+        "stocks": ["2330"],
+        "status": "pending",
+        "pred": "neutral",
+        "predReason": "月營收是基本面追蹤的定期事件",
+        "catalystType": "earnings",
+        "impact": "medium",
+        "eventDate": "2027-01-10",
+        "sourceUpdatedAt": "2026-12-03T17:58:42.587Z"
+      },
+      {
+        "id": "fomc-2027-01-27",
+        "date": "2027-01-27",
+        "eventDate": "2027-01-27",
+        "type": "macro",
+        "eventType": "macro",
+        "source": "auto-calendar",
+        "title": "FOMC 利率決議",
+        "detail": "聯準會利率決議公布，影響全球股債市場。升息利空成長股、降息利多",
+        "stocks": [],
+        "status": "pending",
+        "pred": "neutral",
+        "predReason": "利率決議結果不確定",
+        "catalystType": "macro",
+        "impact": "high",
+        "marketContext": true,
+        "sourceUpdatedAt": "2026-12-03T17:58:42.587Z"
+      }
+    ],
+    "mode": "fast",
+    "sources": ["revenue-calendar", "fixed-calendar", "dividend-season"],
+    "finmindMaintenance": {
+      "reason": "finmind-maintenance",
+      "label": "FinMind 維護中",
+      "resumeAt": "2026-12-05T23:00:00.000Z"
+    },
+    "generatedAt": "2026-12-03T17:58:42.587Z"
+  },
+  "eventCalendarFastAt0700": {
+    "success": true,
+    "events": [
+      {
+        "id": "fomc-2026-12-09",
+        "date": "2026-12-09",
+        "eventDate": "2026-12-09",
+        "type": "macro",
+        "eventType": "macro",
+        "source": "auto-calendar",
+        "title": "FOMC 利率決議",
+        "detail": "聯準會利率決議公布，影響全球股債市場。升息利空成長股、降息利多",
+        "stocks": [],
+        "status": "pending",
+        "pred": "neutral",
+        "predReason": "利率決議結果不確定",
+        "catalystType": "macro",
+        "impact": "high",
+        "marketContext": true,
+        "sourceUpdatedAt": "2026-12-03T17:58:42.588Z"
+      },
+      {
+        "id": "rev-2026-12-10",
+        "date": "2026-12-10",
+        "type": "revenue",
+        "eventType": "earnings",
+        "source": "auto-calendar",
+        "title": "12/10 公布｜2026/11 月營收",
+        "detail": "2026/11 月營收公布截止 · 關注持股：2330",
+        "stocks": ["2330"],
+        "status": "pending",
+        "pred": "neutral",
+        "predReason": "月營收是基本面追蹤的定期事件",
+        "catalystType": "earnings",
+        "impact": "medium",
+        "eventDate": "2026-12-10",
+        "sourceUpdatedAt": "2026-12-03T17:58:42.588Z"
+      },
+      {
+        "id": "rev-2027-01-10",
+        "date": "2027-01-10",
+        "type": "revenue",
+        "eventType": "earnings",
+        "source": "auto-calendar",
+        "title": "1/10 公布｜2026/12 月營收",
+        "detail": "2026/12 月營收公布截止 · 關注持股：2330",
+        "stocks": ["2330"],
+        "status": "pending",
+        "pred": "neutral",
+        "predReason": "月營收是基本面追蹤的定期事件",
+        "catalystType": "earnings",
+        "impact": "medium",
+        "eventDate": "2027-01-10",
+        "sourceUpdatedAt": "2026-12-03T17:58:42.588Z"
+      },
+      {
+        "id": "fomc-2027-01-27",
+        "date": "2027-01-27",
+        "eventDate": "2027-01-27",
+        "type": "macro",
+        "eventType": "macro",
+        "source": "auto-calendar",
+        "title": "FOMC 利率決議",
+        "detail": "聯準會利率決議公布，影響全球股債市場。升息利空成長股、降息利多",
+        "stocks": [],
+        "status": "pending",
+        "pred": "neutral",
+        "predReason": "利率決議結果不確定",
+        "catalystType": "macro",
+        "impact": "high",
+        "marketContext": true,
+        "sourceUpdatedAt": "2026-12-03T17:58:42.588Z"
+      }
+    ],
+    "mode": "fast",
+    "sources": ["revenue-calendar", "fixed-calendar", "dividend-season"],
+    "generatedAt": "2026-12-03T17:58:42.588Z"
+  }
+}

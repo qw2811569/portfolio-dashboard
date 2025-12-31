@@ -1,0 +1,21 @@
+{
+  "portfolioId": "me",
+  "mdd": null,
+  "reason": "cash_flow_unadjusted",
+  "snapshots": 7,
+  "pricedSnapshots": 7,
+  "peak": null,
+  "trough": null,
+  "peakDate": null,
+  "troughDate": null,
+  "basis": {
+    "unadjustedRaw": true,
+    "mixedBasis": false,
+    "sources": ["shioaji"],
+    "bases": ["shioaji-raw"],
+    "missingMetaCount": 0,
+    "missingCodes": [],
+    "degraded": false,
+    "degradedSnapshotCount": 0
+  }
+}

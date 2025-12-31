@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "probe": "model-handoff-identity",
+  "probed_at": "2026-10-01T01:39:08.153Z",
+  "provider": "openai",
+  "pin": "gpt-6-sol",
+  "cli": {
+    "version": "codex-cli 0.159.2",
+    "executable": {
+      "name": "codex",
+      "path": "<opaque sha256:fef5745e80cb>"
+    },
+    "argv": [
+      "codex",
+      "exec",
+      "--model",
+      "gpt-6-sol",
+      "--dangerously-bypass-approvals-and-sandbox",
+      "--skip-git-repo-check",
+      "--ephemeral",
+      "--ignore-user-config",
+      "--ignore-rules",
+      "-C",
+      "<opaque sha256:f570410ff92d>",
+      "--add-dir",
+      "<opaque sha256:f570410ff92d>",
+      "--json",
+      "-"
+    ]
+  },
+  "launcher_exit": {
+    "status": 0,
+    "signal": null
+  },
+  "adapter_exit": 0,
+  "output_parse_error": null,
+  "events": [
+    {
+      "index": 0,
+      "type": "thread.started"
+    },
+    {
+      "index": 1,
+      "type": "turn.started"
+    },
+    {
+      "index": 2,
+      "type": "item.completed",
+      "item_type": "agent_message"
+    },
+    {
+      "index": 3,
+      "type": "turn.completed"
+    }
+  ],
+  "model_fields": [],
+  "final_answer": {
+    "event_index": 2,
+    "sha256": "f9ca0531ab3a18d8372bf4e37fc303dbd7683e01e4277ff76388538bfeff0826"
+  },
+  "answer_model_association": {
+    "kind": "none",
+    "reason": "openai_answer_binding_unproven"
+  },
+  "fd3_receipt_lines": 1,
+  "fd3_receipt": {
+    "schema_version": 2,
+    "source": "provider_structured_output",
+    "provider": "openai",
+    "expected_model": "gpt-6-sol",
+    "model_verified": false,
+    "actual_model": null,
+    "answer_bound_model": null,
+    "unverified_reason": "openai_answer_binding_unproven",
+    "answer": {
+      "event_index": 2,
+      "sha256": "f9ca0531ab3a18d8372bf4e37fc303dbd7683e01e4277ff76388538bfeff0826"
+    },
+    "observations": []
+  },
+  "judgment": "unverified",
+  "judgment_reason": "openai_answer_binding_unproven"
+}

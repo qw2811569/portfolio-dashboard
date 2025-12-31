@@ -1,0 +1,112 @@
+{
+  "version": "v3",
+  "rules": {
+    "ledger_cap": 3,
+    "implementation_review_must_differ": true,
+    "qa_always": "codex-playwright"
+  },
+  "rounds": [
+    {
+      "round_id": "v3-tier-1-daily-toggle-ungate",
+      "pr": "#49",
+      "merged_commit": "9dec757",
+      "implementation_owner": "claude",
+      "review_owner": "codex-retro",
+      "qa_owner": "codex-playwright",
+      "completed_at": "2026-05-08T18:19:45+08:00",
+      "owner_load_before": {
+        "claude_in_flight": 0,
+        "codex_in_flight": 0
+      },
+      "owner_load_after": {
+        "claude_in_flight": 0,
+        "codex_in_flight": 0
+      }
+    },
+    {
+      "round_id": "v3-tier-2-holdings-canonical-port",
+      "pr": "#50",
+      "merged_commit": "73c2cce",
+      "implementation_owner": "codex",
+      "review_owner": "claude",
+      "qa_owner": "codex-playwright",
+      "completed_at": "2026-05-08T18:50:10+08:00",
+      "owner_load_before": {
+        "claude_in_flight": 0,
+        "codex_in_flight": 0
+      },
+      "owner_load_after": {
+        "claude_in_flight": 0,
+        "codex_in_flight": 0
+      }
+    },
+    {
+      "round_id": "v3-tier-3-drawer-canonical-port",
+      "pr": "#51",
+      "merged_commit": "3a01003",
+      "implementation_owner": "codex",
+      "review_owner": "claude",
+      "qa_owner": "codex-playwright",
+      "completed_at": "2026-05-08T19:24:26+08:00",
+      "owner_load_before": {
+        "claude_in_flight": 0,
+        "codex_in_flight": 0
+      },
+      "owner_load_after": {
+        "claude_in_flight": 0,
+        "codex_in_flight": 0
+      }
+    },
+    {
+      "round_id": "v3-charter-pr-1-canvas-design-state-hook",
+      "pr": "#52",
+      "merged_commit": "286e15b",
+      "implementation_owner": "claude",
+      "review_owner": "codex-retro",
+      "qa_owner": "codex-playwright",
+      "completed_at": "2026-05-08T23:12:45+08:00",
+      "owner_load_before": {
+        "claude_in_flight": 0,
+        "codex_in_flight": 0
+      },
+      "owner_load_after": {
+        "claude_in_flight": 0,
+        "codex_in_flight": 0
+      }
+    },
+    {
+      "round_id": "v3-charter-pr-2-capture-canonical-baselines",
+      "pr": "#53",
+      "merged_commit": "59d9740",
+      "implementation_owner": "codex",
+      "review_owner": "claude",
+      "qa_owner": "codex-playwright",
+      "completed_at": "2026-05-08T23:37:08+08:00",
+      "owner_load_before": {
+        "claude_in_flight": 0,
+        "codex_in_flight": 0
+      },
+      "owner_load_after": {
+        "claude_in_flight": 0,
+        "codex_in_flight": 0
+      }
+    },
+    {
+      "round_id": "v3-charter-pr-3-visual-canonical-gate",
+      "pr": "#54",
+      "merged_commit": "3a2b074",
+      "implementation_owner": "codex",
+      "review_owner": "claude",
+      "qa_owner": "codex-playwright",
+      "completed_at": "2026-05-09T00:39:30+08:00",
+      "owner_load_before": {
+        "claude_in_flight": 0,
+        "codex_in_flight": 0
+      },
+      "owner_load_after": {
+        "claude_in_flight": 0,
+        "codex_in_flight": 0
+      }
+    }
+  ]
+}

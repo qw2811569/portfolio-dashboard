@@ -1,0 +1,18 @@
+# `scripts/check-test-output-isolation.mjs` 專用的污染 policy —— 跟
+# `config/ignored-pollution-policy.tsv`（attestation 的歷史信任根）是**兩份獨立檔案**。
+#
+# ⚠️ 為什麼要分開（Codex R68 · D5 實測到的事故）：兩個 gate 原本共用同一份 policy。
+# #1069 的污染修好之後，那五條規則從「每輪都命中」變成「零命中」——而 policy 自己的
+# 規則是「零命中也擋」。要嘛留著五條讓**現在**的乾淨跑動被誤擋，要嘛刪掉讓
+# `scripts/verify-mutation-attestation.mjs` 重驗**過去**的 evidence bundle 時失敗
+# （那些 bundle 是在污染還在時產生的，它們的「零命中」判定本來就該吻合舊 policy）。
+# 兩個系統要驗的東西根本不同：這支 gate 驗「這一次跑乾不乾淨」，
+# 那支 verifier 驗「那一輪跑得跟它宣稱的一樣」。把它們釘在同一份檔案上，
+# 修好污染就變成一定會弄壞其中一邊。
+#
+# 這份檔案從空白開始：#1069 修完之後，`test:run` 不應該再產生任何已知污染。
+# 下一次真的出現需要豁免的污染，才照格式加進來。
+#
+# 欄位：同 `config/ignored-pollution-policy.tsv`（category / matcher / issue / expiry / max）。
+#
+# category	matcher	issue	expiry	max

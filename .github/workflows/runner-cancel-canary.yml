@@ -80,7 +80,7 @@ jobs:
   # has been validated.
   runner-canary-preflight:
     if: ${{ github.event_name == 'workflow_dispatch' && (inputs.role == 'victim' || inputs.role == 'successor') }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions:
       contents: read
@@ -130,7 +130,7 @@ jobs:
   runner-cancel-victim:
     needs: runner-canary-preflight
     if: ${{ needs.runner-canary-preflight.outputs.eligible == 'true' && inputs.role == 'victim' }}
-    runs-on: [self-hosted, jcv-dev]
+    runs-on: [self-hosted, jcv-code-dev-ci]
     timeout-minutes: 10
     concurrency:
       group: ${{ needs.runner-canary-preflight.outputs.cancellation_group }}
@@ -184,7 +184,7 @@ jobs:
   runner-cancel-successor:
     needs: runner-canary-preflight
     if: ${{ needs.runner-canary-preflight.outputs.eligible == 'true' && inputs.role == 'successor' }}
-    runs-on: [self-hosted, jcv-dev]
+    runs-on: [self-hosted, jcv-code-dev-ci]
     timeout-minutes: 10
     concurrency:
       group: ${{ needs.runner-canary-preflight.outputs.cancellation_group }}

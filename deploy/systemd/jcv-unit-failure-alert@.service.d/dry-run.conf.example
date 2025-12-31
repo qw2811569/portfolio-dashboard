@@ -1,0 +1,4 @@
+# Copy to /etc/systemd/system/jcv-unit-failure-alert@.service.d/dry-run.conf only for a canary.
+# Remove it and run `systemctl daemon-reload` before production use.
+[Service]
+Environment=HPI_ALERT_DRY_RUN=1

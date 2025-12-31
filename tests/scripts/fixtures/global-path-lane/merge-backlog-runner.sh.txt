@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# Single sequential merge runner over .tmp/merge-backlog.txt (one PR number per line, in order).
+# Only one instance (flock). For each PR not yet in .tmp/merge-backlog.done: wait until no other
+# queue-with-chain-resolve driver is running, run it once; on a transient GitHub 5xx STOP, retry
+# once; record the outcome and move on (a STOP never blocks the rest of the list).
+set -u
+umask 077
+T=/home/chenkuichen/app/test
+# Tests override both destinations with private fixture paths; production defaults stay canonical.
+COORDINATION=${MERGE_RUNNER_COORDINATION:-$T/.tmp/session-coordination.md}
+INBOX=${MERGE_RUNNER_INBOX:-$T/.tmp/test-3d-inbox.md}
+lane_exit_state=""; lane_exit_raw=none
+runner_exit() {
+  local rc=$? at reason=tool-precheck raw=none line destination
+  trap - EXIT
+  if [ "$rc" -ne 0 ]; then
+    # claim runs in command substitution; its last event must cross that subshell boundary.
+    if [ -n "$lane_exit_state" ] && [ -r "$lane_exit_state" ]; then
+      { IFS= read -r reason; IFS= read -r raw; } <"$lane_exit_state" || true
+    fi
+    [ -d "$raw" ] || raw=none
+    LC_ALL=C TZ=Asia/Taipei printf -v at '%(%Y-%m-%d(%a)T%H:%M:%S%z)T' -1
+    printf -v line -- '- %s merge-backlog-runner EXIT rc=%s reason=%s raw=%s' "$at" "$rc" "$reason" "$raw"
+    for destination in "$COORDINATION" "$INBOX"; do
+      printf '%s\n' "$line" >>"$destination" || true
+    done
+  fi
+  [ -z "$lane_exit_state" ] || rm -f "$lane_exit_state" || true
+  exit "$rc"
+}
+trap runner_exit EXIT
+for tool in python3 timeout cmp node mktemp; do
+  command -v "$tool" >/dev/null || exit 1
+done
+timeout --version >/dev/null 2>&1 || exit 1
+LANE=$T.worktrees/queue-head/scripts/global-path-lane.mjs
+[ -f "$LANE" ] || { echo "update the reviewed queue checkout before using the lane runner" >&2; exit 1; }
+LIST=$T/.tmp/merge-backlog.txt; DONE=$T/.tmp/merge-backlog.done; LOGDIR=$T/.tmp/merge-backlog-logs
+mkdir -p "$LOGDIR" && touch "$DONE" "$LIST" || exit 1
+exec 8>"$T/.tmp/merge-backlog.lock"; flock -n 8 || { echo "runner already active"; exit 0; }
+lane_exit_state=$(mktemp "$LOGDIR/runner-exit.XXXXXXXX") || exit 1
+printf 'tool-precheck\nnone\n' >"$lane_exit_state" || exit 1
+echo $$ > "$T/.tmp/merge-backlog.pid"
+others() { pgrep -f '^bash /home/chenkuichen/app/test/[.]tmp/tools/queue-with-chain-resolve[.]sh' | grep -vx "$$" || true; }
+# 75 = proven pre-transaction acquisition refusal; 76 = stop/readback.
+lane_clock() { python3 -c 'import time; print(time.monotonic_ns() // 1000000000)'; }
+lane_note() {
+  printf '%s\n%s\n' "$*" "$lane_exit_raw" >"$lane_exit_state" || return 1
+  LC_ALL=C python3 - "$@" >>"$LOGDIR/runner.log" <<'PY_NOTE'
+from datetime import datetime
+import json, sys, time
+print(json.dumps({"at": datetime.now().astimezone().strftime("%Y-%m-%d(%a)T%H:%M:%S.%f%z"),
+                  "mono_ns": time.monotonic_ns(), "event": sys.argv[1:]}))
+PY_NOTE
+}
+lane_metadata_burst() {
+  local limit=$1; shift
+  local started now budget try delay tmp rc op=$1
+  local expected='[global-path-lane] REFUSED: main safety mutation lock unavailable after bounded wait'
+  started=$(lane_clock) || return 76
+  for ((try=1; try<=limit; try++)); do
+    now=$(lane_clock) || return 76
+    budget=$((60 - (now - started) - 2))
+    ((budget > 0)) || return 75
+    tmp=$(mktemp -d "$LOGDIR/lane-call.XXXXXXXX") || return 76
+    lane_exit_raw=$tmp
+    lane_note request "$op" "$try" "$limit" "$budget" "$tmp" || return 76
+    # BW-R7 known limit (Claude accepted): detached output-FD owners may survive timeout;
+    # queue-head/scripts/lib/main-ci-safety.mjs:169-184 uses stdio ['pipe','ignore','ignore'],
+    # and its real holder exits on stdin EOF; no cgroup/subreaper cleanup is claimed here.
+    GH_BIN=/usr/bin/gh timeout --signal=TERM --kill-after=1s "${budget}s" \
+      node "$LANE" "$@" >"$tmp/out" 2>"$tmp/err"
+    rc=$?
+    lane_note result "$op" "$try" "$rc" "$tmp" || return 76
+    if [ "$rc" -eq 0 ]; then
+      cat "$tmp/out" || return 76
+      rm -f "$tmp/out" "$tmp/err" && rmdir "$tmp" || return 76
+      return 0
+    fi
+    # Check raw output bytes; command substitution would discard trailing newlines.
+    if { [ "$rc" -eq 1 ] || [ "$rc" -eq 4 ]; } &&
+       [ ! -s "$tmp/out" ] &&
+       cmp -s "$tmp/err" <(printf '%s\n' "$expected"); then
+      rm -f "$tmp/out" "$tmp/err" && rmdir "$tmp" || return 76
+    else
+      lane_note stop-readback "$op" "$rc" "$tmp" || true
+      return 76  # timeout/signal, partial output, receipt/I/O/release errors: retain files
+    fi
+    ((try < limit)) || break
+    case "$try" in 1) delay=7;; 2) delay=11;; *) delay=13;; esac
+    now=$(lane_clock) || return 76
+    ((now - started + delay + 2 < 60)) || return 75
+    lane_note backoff "$op" "$delay" || return 76
+    sleep "$delay" || return 76
+  done
+  return 75
+}
+while true; do
+  pr=""; lane_claim=""
+  # One-shot priority metadata, never append or rewrite merge-backlog.
+  # 10-31: a transient failure (e.g. safety mutation lock busy) used to exit the whole runner (dead 10h).
+  # Only the exact pre-transaction acquisition refusal is safe to retry.
+  choice=$(lane_metadata_burst 4 --claim-next); claim_rc=$?
+  if [ "$claim_rc" -ne 0 ]; then
+    [ "$claim_rc" -eq 75 ] || exit 1
+    lane_note claim-burst-exhausted retry-in-60s || exit 1
+    sleep 60 || exit 1; continue
+  fi
+  if [ -n "$choice" ]; then read -r pr lane_claim <<< "$choice"; fi
+  if [ -z "$pr" ]; then
+  while read -r n; do n=${n%%#*}; n=$(echo $n); [ -z "$n" ] && continue; grep -q "^$n " "$DONE" || { pr=$n; break; }; done < "$LIST"
+  fi
+  [ -z "$pr" ] && { sleep 60; continue; }   # idle: wait for new entries
+  while [ -n "$(others)" ]; do sleep 30; done
+  for attempt in 1 2; do
+    L=$LOGDIR/$pr-$attempt.log
+    bash $T/.tmp/tools/queue-with-chain-resolve.sh "$L" "$pr"; rc=$?
+    last=$(grep '^\[driver\]' "$L" | tail -1)
+    if [ $rc -eq 0 ]; then echo "$pr merged $(date '+%F %T')" >> "$DONE"; echo "[runner] #$pr merged" >> $LOGDIR/runner.log; break; fi
+    if [ $attempt -eq 1 ] && grep -qE 'HTTP 5[0-9][0-9]|gh 讀取失敗' "$L"; then echo "[runner] #$pr transient GitHub error, retrying" >> $LOGDIR/runner.log; sleep 60; continue; fi
+    echo "$pr stopped $(date '+%F %T') ${last:-rc=$rc}" >> "$DONE"; echo "[runner] #$pr STOP ${last:-rc=$rc}" >> $LOGDIR/runner.log; break
+  done
+  if [ -n "$lane_claim" ]; then
+    claim_args=(--finish-claim "$lane_claim")
+    [ "$rc" -ne 0 ] || claim_args+=(--success)
+    # Driver normalizes inner exit 5 to 1: only the durable yield sequence can requeue.
+    # At most 4+4+2 actual calls, always the same token and --success argument.
+    ok=""; for burst_limit in 4 4 2; do
+      lane_metadata_burst "$burst_limit" "${claim_args[@]}" >>"$LOGDIR/runner.log"
+      finish_rc=$?
+      if [ "$finish_rc" -eq 0 ]; then ok=1; break; fi
+      [ "$finish_rc" -eq 75 ] || exit 1
+      lane_note finish-burst-exhausted "$burst_limit" retry-in-60s || exit 1
+      sleep 60 || exit 1
+    done
+    [ -n "$ok" ] || exit 1   # still fail-closed if the claim cannot be finished
+  fi
+done

@@ -1,0 +1,89 @@
+{
+  "$comment": "Marathon CLASS LEDGER. Each entry is a bug CLASS that was killed AND fenced with a permanent CI gate (an ESLint rule or a canonical helper + tests), so the class cannot silently recur. scripts/loop/regression-check.mjs (run in CI via tests/loop/ledger-regression.test.js) asserts every gate below is still wired — deleting a gate from eslint.config.js, or its rule/test file, fails CI. This is the structural memory of the loop: gates over vigilance.",
+  "version": 1,
+  "classes": [
+    {
+      "id": "missing-as-zero",
+      "title": "Number(x)||0 fabricates 0 for missing/blank/null input",
+      "rootCause": "Number(x)||0 / parseFloat(x)||0 / Number(x)??0 coerce null/''/false/[] to a real 0, so 'no data' is rendered as a fake $0 instead of an empty/unknown state.",
+      "gateType": "eslint",
+      "gateRule": "codebase-rules/no-missing-as-zero",
+      "representativeFile": "src/components/trade/TradePanel.jsx",
+      "gateFile": "eslint-rules/no-missing-as-zero.js",
+      "testFile": "tests/lib/eslint-no-missing-as-zero.test.js",
+      "canonicalHelper": "src/lib/numericUtils.js :: toNullableNumber",
+      "prs": [
+        "pre-marathon (ROOT-A, #592)"
+      ]
+    },
+    {
+      "id": "browser-local-datetime",
+      "title": "browser-local time display + new Date('YYYY-MM-DD') UTC-midnight drift",
+      "rootCause": "toLocale{Time,Date}String / new Date().toLocaleString without timeZone, and new Date(slash-date.replace(...)) parsed as UTC midnight, both drift for non-Taipei viewers on a Taipei-market surface.",
+      "gateType": "eslint",
+      "gateRule": "codebase-rules/no-browser-local-datetime",
+      "representativeFile": "src/components/trade/TradePanel.jsx",
+      "gateFile": "eslint-rules/no-browser-local-datetime.js",
+      "testFile": "tests/lib/eslint-no-browser-local-datetime.test.js",
+      "prs": [
+        "#637",
+        "#638"
+      ]
+    },
+    {
+      "id": "date-compare-consistency",
+      "title": "ad-hoc date diffs drift across DST / viewer timezone",
+      "rootCause": "Subtracting raw Date ms or feeding viewer-local Dates into day-diff math gives off-by-one countdowns across DST and non-Taipei viewers. Canonical resolver calendarDaysBetween (Taipei-calendar-day diff via Date.UTC) replaces them; fed market-date STRINGS, not pre-converted Dates.",
+      "gateType": "helper",
+      "canonicalHelper": "src/lib/datetime.js :: calendarDaysBetween",
+      "helperFile": "src/lib/datetime.js",
+      "helperSymbol": "calendarDaysBetween",
+      "testFile": "tests/lib/datetime.test.js",
+      "prs": [
+        "#639"
+      ]
+    },
+    {
+      "id": "isfinite-number-coercion",
+      "title": "Number.isFinite(Number(x)) ? ... : fallback fabricates a value for missing input",
+      "rootCause": "Number(null/false/'') is a FINITE 0, so the isFinite test passes on missing data and the truthy branch returns a fabricated value (0, or a Math.max/clamp of 0) instead of the fallback. Covers bare, Math-wrapped, and if-return forms.",
+      "gateType": "eslint",
+      "gateRule": "codebase-rules/no-isfinite-number-coercion",
+      "representativeFile": "src/lib/brainRuntime.js",
+      "gateFile": "eslint-rules/no-isfinite-number-coercion.js",
+      "testFile": "tests/lib/eslint-no-isfinite-number-coercion.test.js",
+      "canonicalHelper": "src/lib/numericUtils.js :: toNullableNumber",
+      "prs": [
+        "#640",
+        "#641",
+        "#642"
+      ]
+    },
+    {
+      "id": "aria-selected-unsupported-role",
+      "title": "aria-selected on an element whose role does not support it",
+      "rootCause": "aria-selected is valid ARIA only on gridcell/option/row/tab/columnheader/rowheader/treeitem. On a bare <button> it is silently ignored by screen readers, so the selection state is never announced.",
+      "gateType": "eslint",
+      "gateRule": "codebase-rules/no-aria-selected-without-supporting-role",
+      "representativeFile": "src/components/log/LogPanel.jsx",
+      "gateFile": "eslint-rules/no-aria-selected-without-supporting-role.js",
+      "testFile": "tests/lib/eslint-no-aria-selected-without-supporting-role.test.js",
+      "prs": [
+        "#643"
+      ]
+    },
+    {
+      "id": "unguarded-optional-stringify",
+      "title": "x?.toLocaleString() renders the literal text 'undefined'",
+      "rootCause": "An optional-chained toLocaleString/toFixed/toString short-circuits to undefined when the value is nullish; dropped into a template literal it renders the literal text 'undefined' (e.g. ${x?.toLocaleString()}元 -> 'undefined元'). Needs a real fallback (x != null ? ... : '—', or ?? '').",
+      "gateType": "eslint",
+      "gateRule": "codebase-rules/no-unguarded-optional-stringify",
+      "representativeFile": "src/components/trade/TradePanel.jsx",
+      "gateFile": "eslint-rules/no-unguarded-optional-stringify.js",
+      "testFile": "tests/lib/eslint-no-unguarded-optional-stringify.test.js",
+      "prs": [
+        "#644"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,181 @@
+{
+  "version": 4,
+  "_deprecated": true,
+  "_deprecatedAt": "2026-05-05",
+  "_deprecatedReason": "雙來源失同步 · 此檔僅 14 task last-update 2026-04-15；canonical agent-bridge-standalone/data/tasks.json 有 56 task last-update 2026-04-27。CLAUDE.md must-read 第 3 點曾指向此舊版，誤導 LLM 派工。",
+  "_canonicalSource": "agent-bridge-standalone/data/tasks.json",
+  "_decisionRef": "docs/decisions/2026-05-05-agent-bridge-dogfood-revival.md (S6)",
+  "_action": "新派工 / task state 查詢一律走 _canonicalSource。本檔留作 archive，不再寫入。",
+  "generatedFrom": "sync-with-project-status-2026-04-15",
+  "notes": "[DEPRECATED 2026-05-05] owner 欄對齊 project-status.json；p0-01~p0-04 已於 2026-04-13 完成 (見 project-status.json.completed)，此處移除避免重複派工。",
+  "dispatchPolicy": {
+    "defaultLanes": ["codex", "claude", "qwen", "gemini"],
+    "requireConsensusForMajorChanges": true,
+    "geminiPolicy": "run-when-available-otherwise-mark-blocked",
+    "requireEvidenceForComplete": true,
+    "consensusApprovalQuorum": 2
+  },
+  "tasks": [
+    {
+      "id": "infra-01",
+      "title": "VM: Knowledge API — runtime 讀 JSON 取代 build-time 打包",
+      "lane": "infrastructure",
+      "owner": "claude",
+      "ownerRole": "architect",
+      "implementer": "codex",
+      "status": "in-design",
+      "priority": "critical",
+      "dependsOn": [],
+      "summary": "Claude 設計架構 → Codex 實作。在 VM agent-bridge-standalone/server.mjs 加 Knowledge API (GET /api/knowledge/*) runtime 讀 JSON，前端改打 VM。改 JSON 立刻生效不用 redeploy。涉及 11 個 import 點。",
+      "dispatchPrompt": "[AFTER claude architecture brief approved] Build Knowledge API on VM agent-bridge-standalone/server.mjs. Add routes: GET /api/knowledge/profiles, /themes, /supply-chain, /stock-meta, /analysis-frameworks. Runtime read JSON files from ~/app/src/data/ and ~/app/src/lib/knowledge-base/."
+    },
+    {
+      "id": "infra-02",
+      "title": "VM: HTTPS + Auth token",
+      "lane": "infrastructure",
+      "owner": "codex",
+      "status": "pending",
+      "priority": "high",
+      "dependsOn": [],
+      "summary": "VM HTTP only + 無 auth。需要 Nginx 反向代理 + Let's Encrypt SSL + BRIDGE_AUTH_TOKEN。",
+      "dispatchPrompt": "Set up HTTPS and auth on GCP VM (35.236.155.62). Nginx reverse proxy + Let's Encrypt + BRIDGE_AUTH_TOKEN. Block unauthenticated writes to Agent Bridge."
+    },
+    {
+      "id": "infra-03",
+      "title": "VM: 安裝 LLM CLIs (Codex/Qwen/Gemini)",
+      "lane": "infrastructure",
+      "owner": "qwen",
+      "status": "pending",
+      "priority": "high",
+      "dependsOn": ["infra-02"],
+      "summary": "VM 上裝 Codex CLI, Qwen CLI, Gemini CLI + API keys。讓 Agent Bridge 可以 dispatch。",
+      "dispatchPrompt": "Install Codex CLI, Qwen CLI, Gemini CLI on GCP VM (35.236.155.62). Configure API keys in secure env vars. Verify Agent Bridge can spawn each CLI end-to-end."
+    },
+    {
+      "id": "infra-04",
+      "title": "前端 11 個 static import 改打 VM Knowledge API",
+      "lane": "infrastructure",
+      "owner": "codex",
+      "status": "blocked",
+      "blockedBy": "infra-01",
+      "priority": "critical",
+      "dependsOn": ["infra-01"],
+      "summary": "stockClassifier.js(3), coverageAdapter.js(3), knowledgeBase.js(7), knowledgeEvolutionRuntime.js, brainRuntime.js 共 11 個 static JSON import 改成 fetch VM API。",
+      "dispatchPrompt": "Refactor 11 static JSON imports to fetch from VM Knowledge API. Files: stockClassifier.js, coverageAdapter.js, knowledgeBase.js, knowledgeEvolutionRuntime.js, brainRuntime.js. Add error fallback to local snapshot."
+    },
+    {
+      "id": "feat-01",
+      "title": "接通 cron target-price 到前端 (7/30 天規則)",
+      "lane": "feature",
+      "owner": "codex",
+      "status": "completed",
+      "completedDate": "2026-04-15",
+      "completedBy": "qwen-verification",
+      "priority": "high",
+      "dependsOn": [],
+      "summary": "2026-04-15 Qwen 驗證 complete — cron + fetch + 7/30 freshness + UI badge + aging warn 均到位。見 .tmp/dispatch-logs/feat-01-qwen.log。",
+      "dispatchPrompt": "[DONE — verification only. See .tmp/feat-01-target-price/brief.md]"
+    },
+    {
+      "id": "feat-02",
+      "title": "News vs Events UI 完全分離",
+      "lane": "feature",
+      "owner": "codex",
+      "status": "pending",
+      "priority": "high",
+      "dependsOn": [],
+      "summary": "加 type discriminator，渲染 split by type。news = 純資訊，event = 預測+復盤。改 NewsPanel + EventsPanel。",
+      "dispatchPrompt": "Implement news vs events UI separation. type:'news'|'event' discriminator, split rendering, news=info style, event=prediction+review. Update NewsPanel + EventsPanel."
+    },
+    {
+      "id": "feat-03",
+      "title": "權證→標的股 UI + 目標價連動",
+      "lane": "feature",
+      "owner": "codex",
+      "status": "pending",
+      "priority": "medium",
+      "dependsOn": [],
+      "summary": "UI 顯示（標的：台積電），用 targets[underlyingCode] 的報告。加負測試。",
+      "dispatchPrompt": "Implement warrant→underlying UI. Show underlying name, use underlying targets. Add negative-path tests."
+    },
+    {
+      "id": "feat-04",
+      "title": "Target freshness 7/30 天 + noise 評估",
+      "lane": "feature",
+      "owner": "qwen",
+      "status": "pending",
+      "priority": "medium",
+      "dependsOn": [],
+      "summary": "computeFreshnessGrade 30/90/120 → 7/30。先 snapshot 再改，避免 UI 爆量警告。",
+      "dispatchPrompt": "Change target freshness thresholds 30/90/120 → 7/30 in dateUtils.js. Snapshot before/after to assess UI noise."
+    },
+    {
+      "id": "feat-05",
+      "title": "全組合研究行為驗證 — 權證策略框架",
+      "lane": "verification",
+      "owner": "qwen",
+      "status": "pending",
+      "priority": "medium",
+      "dependsOn": [],
+      "summary": "跑一次 /api/research portfolio mode，確認權證真的用 Delta/Theta/IV。",
+      "dispatchPrompt": "Trigger full portfolio research. Verify warrant sections use Delta/Theta/IV framework."
+    },
+    {
+      "id": "feat-06",
+      "title": "Auto-classifier 增量重分類 + 低信心 badge",
+      "lane": "feature",
+      "owner": "codex",
+      "status": "blocked",
+      "blockedBy": "infra-01",
+      "priority": "medium",
+      "dependsOn": ["infra-01"],
+      "summary": "classifier 改 incremental（只重算 stale/unknown）。低信心用 badge 標示。配合 Knowledge API。",
+      "dispatchPrompt": "Implement incremental reclassification in stockClassifier.js. Add UI badges for low-confidence labels."
+    },
+    {
+      "id": "feat-07",
+      "title": "Dashboard 視覺改《去他的世界末日》風格",
+      "lane": "feature",
+      "owner": "codex",
+      "status": "completed",
+      "completedDate": "2026-04-14",
+      "priority": "medium",
+      "dependsOn": [],
+      "summary": "已完成 (見 project-status.json.completed)。commit 326311d/5518b9d/8d6b567。"
+    },
+    {
+      "id": "test-01",
+      "title": "補齊權證 enrichment 負測試",
+      "lane": "testing",
+      "owner": "qwen",
+      "status": "pending",
+      "priority": "medium",
+      "dependsOn": [],
+      "summary": "dossierUtils.js 缺：missing underlyingCode、cron fetch fail、fallback。",
+      "dispatchPrompt": "Write negative-path tests for warrant enrichment in dossierUtils.js."
+    },
+    {
+      "id": "test-02",
+      "title": "補齊 freshness 邊界測試 (7/30 天)",
+      "lane": "testing",
+      "owner": "qwen",
+      "status": "blocked",
+      "blockedBy": "feat-04",
+      "priority": "medium",
+      "dependsOn": ["feat-04"],
+      "summary": "computeFreshnessGrade boundary: 6d=fresh, 7d=aging, 29d=aging, 30d=stale。",
+      "dispatchPrompt": "Write boundary tests for computeFreshnessGrade at 7/30 day thresholds."
+    },
+    {
+      "id": "test-03",
+      "title": "補齊 multi-stock event inference 測試",
+      "lane": "testing",
+      "owner": "qwen",
+      "status": "pending",
+      "priority": "medium",
+      "dependsOn": [],
+      "summary": "autoReviewEvent 沒驗 entry/exit code overlap。加 basket event tests。",
+      "dispatchPrompt": "Write tests for autoReviewEvent basket events. Validate entry/exit code overlap."
+    }
+  ]
+}

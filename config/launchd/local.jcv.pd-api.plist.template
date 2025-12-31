@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  PD-1 範本：mac-mini 正式 API (local.jcv.pd-api) 的不可變 release 啟動設定。
+  HA 安裝前請把 __PLACEHOLDER__ 替換為實際絕對路徑與值；施工者不碰正式機。
+
+  建議固定 Node 路徑：/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/node
+  （由現有本機 Node v24.13.1 工具鏈複製，不另行安裝，不依賴使用者家目錄動態版本管理器）。
+
+  Placeholder 清單：
+    * __NODE_BIN__               固定 Node 絕對路徑（例如 /Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/node）
+    * __NODE_BIN_DIR__           固定 Node bin 目錄（例如 /Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin）
+    * __RELEASE_ROOT__           不可變 release 目錄（例如 /Volumes/JCV-Projects/runtime/portfolio-dashboard/releases/<sha>）
+    * __TARGET_SHA__             40 字元完整 git commit SHA
+    * __DEPLOY_ENV_DIR__         正式環境檔目錄（含正式 .env.local，不得指向開發 clone）
+    * __STORAGE_LOCAL_DATA_DIR__ 正式持久資料目錄（不得指向開發 clone 或 release 目錄內）
+    * __HOME__                   執行帳號家目錄（例如 /Users/chenkuichen）
+    * __API_PORT__               API 監聽埠（例如 3000）
+    * __LOG_DIR__                私有日誌目錄（例如 /Volumes/JCV-Projects/runtime/portfolio-dashboard/logs）
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>local.jcv.pd-api</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__NODE_BIN__</string>
+    <string>__RELEASE_ROOT__/scripts/vercel-api-server.mjs</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>__RELEASE_ROOT__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>APP_BUILD_SHA</key>
+    <string>__TARGET_SHA__</string>
+    <key>DEPLOY_ENV_DIR</key>
+    <string>__DEPLOY_ENV_DIR__</string>
+    <key>EXPECTED_REPO_DIR</key>
+    <string>__RELEASE_ROOT__</string>
+    <key>HOME</key>
+    <string>__HOME__</string>
+    <key>HOST</key>
+    <string>127.0.0.1</string>
+    <key>NODE_ENV</key>
+    <string>production</string>
+    <key>PATH</key>
+    <string>__NODE_BIN_DIR__:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>PORT</key>
+    <string>__API_PORT__</string>
+    <key>STORAGE_LOCAL_DATA_DIR</key>
+    <string>__STORAGE_LOCAL_DATA_DIR__</string>
+    <key>TZ</key>
+    <string>Asia/Taipei</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>__LOG_DIR__/pd-api.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>__LOG_DIR__/pd-api.err.log</string>
+</dict>
+</plist>

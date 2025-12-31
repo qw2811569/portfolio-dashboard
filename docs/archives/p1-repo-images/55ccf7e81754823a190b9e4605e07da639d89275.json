@@ -1,0 +1,3083 @@
+{
+  "schema": "p1-repo-image-archive-v1",
+  "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+  "execution_base": "f4bd0760e588bacd4e89b8ae8cbf8e9f8ace10c4",
+  "cross_model_review": {
+    "agent": "claude",
+    "verdict": "APPROVED_WITH_AMENDMENT",
+    "sha256": "561873e74b4fd45d12542c6fd85becf005c5fb700195a2ffe72f3e4ac61d9e3a"
+  },
+  "archive_root": "/mnt/data/p1-repo-image-archive/55ccf7e81754823a190b9e4605e07da639d89275",
+  "archived_count": 117,
+  "archived_bytes": 268215871,
+  "batch1_ledger_count": 30,
+  "files": [
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/login-dark.png",
+      "bytes": 192101,
+      "sha256": "3711b5e6cff70f7e807f91f390410d56686a2dc432fe0047e4a5cefba2b2e53c",
+      "git_blob": "7f682dbcec209045ab7858a383b4c7e46904a9ba",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/r121f-local-focus.png",
+      "bytes": 237584,
+      "sha256": "b881256ab76bdae5464ae77da86f533d64bdca8502e86a01114ac342cd0f0d18",
+      "git_blob": "867450ea6572179b3068f2dbac0820eca3072fdc",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/r121f-local-hero.png",
+      "bytes": 255494,
+      "sha256": "734ecde622c7476d76ed7a28ded8d8ff809b268ac098a51effff94116e65950f",
+      "git_blob": "2baae7eaa5d542ef8772d06af7b250c3d35f48ad",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/r121f-local-week.png",
+      "bytes": 259905,
+      "sha256": "e46abdf2965661424c56f720591d1876d56a5529a0009e15d594e7417bc300e2",
+      "git_blob": "3402eef80f17c480656e76cb264f6d8e7d23d89c",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/v3-desktop.png",
+      "bytes": 395405,
+      "sha256": "8fe843f1271cca84b683657b9ffa36019d9c13e85648d020625d6b58d83a7bd2",
+      "git_blob": "784456d8cc246d10ec0f63d839c16ee18635a6c5",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 594,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/v3-iphone.png",
+      "bytes": 1181610,
+      "sha256": "165ba4792e20f8c0abdf1258810e7381de160e5020ba9764c6325d4a6436b3b8",
+      "git_blob": "b171da27a7dfa9b19117c26e0a9f3c0fad3620ab",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 595,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/v3-local-desktop.png",
+      "bytes": 565332,
+      "sha256": "abd880ce9ed66783fc5e4eec253e631cc66a94aecc24c2280b3f47d41a0e675c",
+      "git_blob": "6f512e2ba06744f3000732e6930e260b5b4b3a3d",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/v3-local-iphone.png",
+      "bytes": 1511721,
+      "sha256": "763d10b835f1dae980352eae81eaf9320105e83fb243262a2a2aa47307b40dd9",
+      "git_blob": "618f1e63fa83c10044e4c4d8fbfc3cdc56e96dd4",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/v4-desktop-lower.png",
+      "bytes": 410760,
+      "sha256": "125e35a5459fe4a1394a092bc529ed8b869c6831f196eecbc95c29c4d25f9270",
+      "git_blob": "aaaf3e57a33509ca3584a37375e99195252bc9d8",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/product/agent-bridge-spec.md",
+          "line": 1483,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/v4-desktop.png",
+      "bytes": 1584589,
+      "sha256": "6f60b60066f0cdd640198ddbc1d31ee00e1d445fded2df2392197b83e69637b1",
+      "git_blob": "a138b68a668aef6b81fadd330ee406c424a8f3a0",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/product/agent-bridge-spec.md",
+          "line": 1482,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/v4-iphone-dark-final.png",
+      "bytes": 609480,
+      "sha256": "284220dee7fa48c5ff14cccba6cf994e61b45a8a4e67b046d2c35d2332315a4e",
+      "git_blob": "74b65d9d8db0e1defb645dc33890ff0cc5ea80ad",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/v4-iphone-dark.png",
+      "bytes": 625303,
+      "sha256": "d194259f3e1ad2d69defae6ab1c134f47dc50ac1666c8ed89dde80538c92eb5d",
+      "git_blob": "a933b7c6a723d835aae1d5292ef838ec4e8041cd",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/v4-iphone-dark2.png",
+      "bytes": 194541,
+      "sha256": "d4c1205700d690fba31960c806ed26d82c3dad0db3cfcfb7d197930ec5be48f9",
+      "git_blob": "8279a0d3b5f4a7f2616b337851de91cabd133a09",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/v4-iphone-dark3.png",
+      "bytes": 786852,
+      "sha256": "e4527392e25d79fd3cf1a177d2f9466a389014a075c90fc9ccf198e2bff6fcca",
+      "git_blob": "b02f6979c8c8bfabf2bab7aff87697ec11ab6e72",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/v4-iphone-lower.png",
+      "bytes": 191303,
+      "sha256": "05f813e0cde2ba6b0ab471ab4fb47a074054a59ffd807b2cec8e67ec86cf2544",
+      "git_blob": "d1ef07fa8c7ec66d6c168e5ea7c559a298e61291",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/product/agent-bridge-spec.md",
+          "line": 1481,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/v4-iphone.png",
+      "bytes": 565138,
+      "sha256": "b208340f379c73afa968362580cbf866c1ca19eb659b8da25f0f63c783b3f90e",
+      "git_blob": "b56fcd30b42220e2bf8d910bd5b79f7a9eb90965",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/product/agent-bridge-spec.md",
+          "line": 1480,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/v5-commits.png",
+      "bytes": 133908,
+      "sha256": "34b98cc3e692744e9ac744835024b8e0638572a429ae43d83945ee324c29e655",
+      "git_blob": "41394f7d2696c21e6b282530c649a4a4c996d8b6",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 633,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/v5-debug-commits.png",
+      "bytes": 133908,
+      "sha256": "34b98cc3e692744e9ac744835024b8e0638572a429ae43d83945ee324c29e655",
+      "git_blob": "41394f7d2696c21e6b282530c649a4a4c996d8b6",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/v5-debug-hero.png",
+      "bytes": 194077,
+      "sha256": "4a41a8be1bb1c948ba1c4ca2bd9c806e0700df77bfa4013b131cd2cf7f3ffdc1",
+      "git_blob": "b2419b4768131907263a7e8a73dbe3b7d15da4b9",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/v5-debug-progress.png",
+      "bytes": 334231,
+      "sha256": "ed4296f3a74134a3cb87b398b98172779e9fc3e88ce1729f6e3164fe0bda52c6",
+      "git_blob": "b4785a5afe9990c224821e63fdf4b30d597a9291",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/v5-hero.png",
+      "bytes": 192936,
+      "sha256": "c901ebb575ad2e10c61a4b763c1f28e5320cb7f0e427243d1a8fba0713318bbc",
+      "git_blob": "46d94f2587afb31c14b434b8264ff4dafd142d19",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 631,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/v5-progress.png",
+      "bytes": 331896,
+      "sha256": "356afb0a6632321c302f45a3a6e043280541c7fad8b77d9d47a04a2d419c0387",
+      "git_blob": "e0bfdc1bc103f768dc6b26a038aff95796bb9c58",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 632,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/v5d-focus.png",
+      "bytes": 402568,
+      "sha256": "dfc4e7e88a6cb1f6fec84594b6d2ab02cd8e72f1eafbd44e49ae6fa7f662a7e1",
+      "git_blob": "28dd81431255156ca6abf943092464496332ca61",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 662,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/v5d-hero.png",
+      "bytes": 407551,
+      "sha256": "ef54ae7cedf0dc30310f3227abe951744ee808901bd9406ed695f4b5c115647b",
+      "git_blob": "36ab536ddf07c909d3203c01489be20fb96e2733",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 661,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/v5d-week.png",
+      "bytes": 426902,
+      "sha256": "f1b9ef7e10133bb417ca2c9f81e017e19b1bd936ace216489f07b7bcefb8d653",
+      "git_blob": "c7bca26e9d15e8faac4a4653d91c44f705333920",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 663,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/v5e-hero-zh.png",
+      "bytes": 238722,
+      "sha256": "557e017f8cdb317c5c71505c2beadfc4d144505e8517629a406444026d033939",
+      "git_blob": "1b35836902a3b01cca69faf2ae926d7d45a908cc",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/v5f-hero-bilingual.png",
+      "bytes": 259141,
+      "sha256": "a4b4027c22bfcdc06a64f11c3e3358204cbe2e1a6d25875939b65b6081cce4bc",
+      "git_blob": "c7aa24ab26ae04808af1d3e63dad89fcd7bd5c29",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/v5g-pm-reviewed.png",
+      "bytes": 607186,
+      "sha256": "1789be8ca88dba2d5a04c5a31cf724dcc3e6ef821cbfe245b3b42cf0bf998c81",
+      "git_blob": "99810f48ec49198e5cb45c0e62c33276311b1e8b",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/v5h-pending-1.png",
+      "bytes": 309688,
+      "sha256": "9196676a8ea3584231dbc8e96a35ad1169d8cb102a662fea11ebe4213db9bd5f",
+      "git_blob": "5622116b62182be90d738d83777af44ad437997c",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "agent-bridge-standalone/dashboard/assets/v5h-pending-empty.png",
+      "bytes": 245057,
+      "sha256": "d280ef1fa4397ede326c5cb2177ae44e65d8b64604dd75eeebba63261dc86af0",
+      "git_blob": "311406e80e7479ee81ea912bb41b431ddd0ee287",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "BATCH1_LEDGER_ONLY",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "DEFER_TO_BATCH1_NO_COPY"
+    },
+    {
+      "path": "design-mockups/agent-bridge-2026-04-17-v3/01-iphone.png",
+      "bytes": 503531,
+      "sha256": "2daff6cd697fbce83792355e86ecc8480f7abca9a687633e0eec3e92f2b4b229",
+      "git_blob": "6d8a45061c42e472707b2fda76a200994cd39dfb",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/agent-bridge-2026-04-17-v3/02-desktop.png",
+      "bytes": 504981,
+      "sha256": "450677ef532f4425d8aa810999d27cd6fd3e0acfabef20e1ce5ede65b813d323",
+      "git_blob": "eac6f26b2d6b5aa7d57aed70765d62f466c988b8",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/agent-bridge-2026-04-17-v3/03-desktop-focused.png",
+      "bytes": 462337,
+      "sha256": "12f05111ce14397a2beca71deecb695a2758059e3a030248ae3847fce00b2cc4",
+      "git_blob": "7826b2d18101433f51e297287be0869c33d1ae41",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/agent-bridge-2026-04-17-v3/03-fullpage.png",
+      "bytes": 1461151,
+      "sha256": "0e6047ef20da97ca0772ced49bac1f98c4a8dc5d4bf9ff63521d276cfcc5bdd1",
+      "git_blob": "a68eb9979920f51a1bf7d824f6f845d60d54c542",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-17/01.jpg",
+      "bytes": 51602,
+      "sha256": "284ac3bf9d3ebba237021326baa60ef93d23e3b9950cadbe38c5ecd5a36e455a",
+      "git_blob": "ebf22403ec61b55ce89cd7d257379ebdee1ecd2f",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 3679,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-17/02.jpg",
+      "bytes": 23107,
+      "sha256": "7dcd427926992787fe63085fb7bee9d31dc930477caacba6d543573168770748",
+      "git_blob": "8d026a45d06b408e26f096cc94689d84f0edc1e1",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-17/03.jpg",
+      "bytes": 91634,
+      "sha256": "0d6e81c8dbd1b7e290fdac80ba251558e8a51256e6f200590cdffa1e30e4fd2b",
+      "git_blob": "3cbf8265f9bb72d01bb6db50f32613f69d30f45e",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-17/04.jpg",
+      "bytes": 72215,
+      "sha256": "71133685450d3d9210449ddc973cd1373ac20d8f75293b69fa7d08832fdc0774",
+      "git_blob": "d694c9a08928cccc9003d7c9b74343acea327c10",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 98,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 6453,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/research/dashboard-redesign/refs/22-awwwards-sotd/page-text.md",
+          "line": 161,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/research/dashboard-redesign/refs/24-land-book/page-text.md",
+          "line": 41,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/research/dashboard-redesign/refs/25-refero/page-text.md",
+          "line": 31,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-17/05.jpg",
+      "bytes": 20885,
+      "sha256": "4cfe675c2e7513ae8a69d13093bdf195a9916749d3386c9d4e90bad7f967559a",
+      "git_blob": "0a4dc61782854c5e8079dbe41a42092909ce5cd3",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 99,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/research/dashboard-redesign/refs/17-muzli-dashboard-2026/page-text.md",
+          "line": 65,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/research/dashboard-redesign/refs/25-refero/page-text.md",
+          "line": 32,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-17/06.jpg",
+      "bytes": 71975,
+      "sha256": "9b6444654fde3af7288de2825ef5786620bc22d04807669c65b4acc4b8e4d602",
+      "git_blob": "d83111085d2a175eb09d7aaeb5d48c87a120d082",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": ".tmp/r156-full-execute/round6/codex-execution-report.md",
+          "line": 6,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 100,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/decisions/2026-04-26-motion-relax.md",
+          "line": 61,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/research/dashboard-redesign/refs/17-muzli-dashboard-2026/page-text.md",
+          "line": 79,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/research/dashboard-redesign/refs/25-refero/page-text.md",
+          "line": 33,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-17/badge-comparison.png",
+      "bytes": 235758,
+      "sha256": "cb4e1e856a419e76ecdb4d39273c7adfd776daffe5fbae979def7c7c6c8d0753",
+      "git_blob": "e70f70025c0ebedaf9142f25f6a3c4a9fcc34c78",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 3703,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 4382,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-17/color-swatch-test.png",
+      "bytes": 274818,
+      "sha256": "f20874e432bad4c63a8853f565e48ff6f63db624971010830cf3b230e93bd2f5",
+      "git_blob": "920d77570e637211c18680a7150945ce3d0a8813",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 3434,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-17/danger-2step-modal-preview.png",
+      "bytes": 603397,
+      "sha256": "0bf00e8159a77b56d4d30cc1bc77a433f9b55d9317d57e4e3e43c09414ca64d3",
+      "git_blob": "bf355440f5ddb088ff065e73aee4eaf03477f7e1",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 4554,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-17/mockup-01-tangerine-preview.png",
+      "bytes": 746911,
+      "sha256": "7254c7fa0f998ca931712d405bd1d62e2a2c0d442aeca8b482beaf642d1b3716",
+      "git_blob": "85dadfccd07c0db6f0688952be4b327907a10079",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": ".tmp/r156-full-execute/round6/codex-execution-report.md",
+          "line": 7,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 3658,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 3678,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 4751,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-17/mockup-01-terracotta-retired-preview.png",
+      "bytes": 500821,
+      "sha256": "4db2ea59c6e2b2e2dbbaabb3ff0c99a18d9224a33f9f17fc3ab2bc307ebe54c5",
+      "git_blob": "0fa0cc93cd663a469286f06f4f11254abfcd0516",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 75,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 4305,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 5144,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-17/mockup-02-holdings-tangerine-preview.png",
+      "bytes": 245851,
+      "sha256": "ca74583624756bc098192abba8a9af463d587a80e44207029d6465ad98bdb71b",
+      "git_blob": "29aca9306efa40a1163ca28437136df0834908aa",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": ".tmp/r156-full-execute/round6/codex-execution-report.md",
+          "line": 7,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 3908,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 4752,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-17/mockup-02-terracotta-retired-preview.png",
+      "bytes": 625554,
+      "sha256": "3bc0679183ebc8f7fa8f52f7e50eb1f7881184a022fa4cb4b6d38a0486f96daf",
+      "git_blob": "1f89f8c3741c14ef6f05957944abcbe88b78cc4b",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 76,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 4306,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 6454,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-17/mockup-03-research-tangerine-preview.png",
+      "bytes": 332714,
+      "sha256": "1512ca109eb4215ec11a73a07a06779ff78676b00a8da47b5e8103918c1a6d49",
+      "git_blob": "7ed7e8ec5990d42b893a91fc7c057a2d75a08b12",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 3913,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-17/mockup-daily-preview.png",
+      "bytes": 450447,
+      "sha256": "a6edc903e0152e106ec3cfa729bec0de4fb096a1a646559ad097dc44309550ba",
+      "git_blob": "b22026f474341e4722baf2ad9a52bd57c6fa7b3d",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 4673,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 4755,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-17/mockup-events-preview.png",
+      "bytes": 313754,
+      "sha256": "afad89bd15444bfee5ea03f446cfcda0cdb358e352e48411b34305f7e6b9569d",
+      "git_blob": "32bf65ce2786274dfc7a67ca85d945b00daccda4",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 105,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 4753,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-17/mockup-log-preview.png",
+      "bytes": 355616,
+      "sha256": "14dfd53f8b5c11cf56373bc58fdd22fd2e11f8655b48ef19b27bafc86196a0a7",
+      "git_blob": "64dec26219e2e8bf2a8ff850ba77bd268a47cda1",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 4734,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 4758,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-17/mockup-news-preview.png",
+      "bytes": 345127,
+      "sha256": "0a005791fe2ad628724e230e63180b6149b775884ae77cc1721d31357e33e27d",
+      "git_blob": "13b424b21e107fe18efe74368fa7add81546ad54",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 4655,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 4754,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-17/mockup-research-preview.png",
+      "bytes": 570289,
+      "sha256": "e4ae5b271a6e61229d47b453dba4305aa49863cc25da9f1c6b7cf32d739e9ac4",
+      "git_blob": "13e7a49a0e089b596530f6dbda7e589a624e6107",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 4692,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 4756,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-17/mockup-trade-preview.png",
+      "bytes": 369752,
+      "sha256": "f03499d0f7342d7f7f50d15b8594ac4f42c13b6431c70a0cd5810834b380a07c",
+      "git_blob": "a2378bb001c34460baf0593a9df7f693df662e11",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 4713,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 4757,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-17/palette-01.jpg",
+      "bytes": 57416,
+      "sha256": "81211fc29db91be5e22b444eec0c99e516459ba2fb65dd9eb9aeea76b6e9ac02",
+      "git_blob": "3b2cb43cf108f5a921bf75977f9a1be4e8d8fa83",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-17/palette-02.jpg",
+      "bytes": 36133,
+      "sha256": "6b14eff244da626877d1c266e8014c5b6b4c47f44a93193f979584466a97fd53",
+      "git_blob": "ec06257b922d01cb6f1f64cc536448d17ff66f3b",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-17/palette-03.jpg",
+      "bytes": 18434,
+      "sha256": "5101704bf92590da795e84882eab8b17ed8060fe090eb57c9df9973160fd4630",
+      "git_blob": "79f018b10a082239f9c3385ffa230891180aefee",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-17/palette-04.jpg",
+      "bytes": 18497,
+      "sha256": "ecc6a894eafbbc7e07e9cf32fad412e60bbd92ef1bec0e6d5b28f998b46a6147",
+      "git_blob": "ec503958178e5dc0281524500eab1773dff74a4d",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-17/sand-attention-preview.png",
+      "bytes": 692318,
+      "sha256": "14f9b7da0c2761cc3a34b0a6640eb6bba3b0dfac111e6fa9b531a6c9a4583b3e",
+      "git_blob": "45aa9aaedded927305937142d3bfc95e22a22bbc",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 4559,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-18/01.jpg",
+      "bytes": 36133,
+      "sha256": "6b14eff244da626877d1c266e8014c5b6b4c47f44a93193f979584466a97fd53",
+      "git_blob": "ec06257b922d01cb6f1f64cc536448d17ff66f3b",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-18/02.jpg",
+      "bytes": 18497,
+      "sha256": "ecc6a894eafbbc7e07e9cf32fad412e60bbd92ef1bec0e6d5b28f998b46a6147",
+      "git_blob": "ec503958178e5dc0281524500eab1773dff74a4d",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/inspiration-2026-04-18/03.jpg",
+      "bytes": 14639,
+      "sha256": "48952c599b70d8d83f44eda84bfca9a7eb00799c26ca0fc7dd1e35c5b8d9a0d1",
+      "git_blob": "ef71bda9f26c8ce8c26db772671c2ee91872f874",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/r131-theme-flip/after-home-v2.png",
+      "bytes": 8758474,
+      "sha256": "913b74fe84758d528faf5641dbaf8119c501557a5891a85263c0eb26cbf82e43",
+      "git_blob": "d6415ae2af4577e0e18079be67cb3838e7938dab",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/r131-theme-flip/after-home.png",
+      "bytes": 2455460,
+      "sha256": "384031fbeec1bd024c9b8377be1df910854e720c7d70a912a547f48ed26407ca",
+      "git_blob": "5000b4a284e4d738f07e7dc408beafb0e3e682cb",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/r131-theme-flip/before-home.png",
+      "bytes": 2500495,
+      "sha256": "16167c713b8d48d21d5455905b68856c7758acfa51e16e855b164c83f4b2b6cf",
+      "git_blob": "51c9affbbb41cec19da3ef71799e5d2e7d247e14",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/vm-dashboard-2026-04-16-v2/01-hero.png",
+      "bytes": 155231,
+      "sha256": "33f7b55ed1273deaa4b8fb6df8de0a5b1268ba5646b0fd9b5de8e03d1f00813e",
+      "git_blob": "7821270112b8e39901f5ee10e73d724035765027",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/product/agent-bridge-spec.md",
+          "line": 195,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/vm-dashboard-2026-04-16-v2/02-sessions.png",
+      "bytes": 137966,
+      "sha256": "aea1ecfe3355a1140f8aaf650fc8e6d398604e7f28bd088274a345714bb415a5",
+      "git_blob": "c5e10878a8fc0259198e24f9d84347ff1d024337",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/vm-dashboard-2026-04-16-v2/03-tasks.png",
+      "bytes": 164055,
+      "sha256": "9115fd37212afe47803e3cc524553a3c3b6a7b91fb253f0c71053cba4d8aeb88",
+      "git_blob": "47d56822974591bea8bf762a89e57edd72a18324",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/vm-dashboard-2026-04-16-v2/04-timeline.png",
+      "bytes": 161195,
+      "sha256": "c8febccbde5cce9db6b873d5be363092b4fb68a5762e518809bc05f8eb898bf1",
+      "git_blob": "482d36852e9b19dde55efccaeaf2bb19e14e0f32",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/vm-dashboard-2026-04-16-v2/05-projects.png",
+      "bytes": 156975,
+      "sha256": "4834b631612a452a99178da990dc36c5173dbd2e6a487f9858d7083c458011fa",
+      "git_blob": "7b44795c07e36d2a7d6951c5a64abf52e496529a",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/vm-dashboard-2026-04-16/01-hero.png",
+      "bytes": 146756,
+      "sha256": "dab0b7da3bc928831e6f0b080f3218a7a60ead046e59ffae6a4cb68d0fad5be2",
+      "git_blob": "d6487ab22c6d1900fb7656d751b306a8fb476931",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/vm-dashboard-2026-04-16/02-sessions.png",
+      "bytes": 108647,
+      "sha256": "310052e60734cd1b7a7d031bc552771bee602a04062e54247333de9b4f67cede",
+      "git_blob": "abefa442cec9faa329e059523620df22b1cd758f",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/vm-dashboard-2026-04-16/03-tasks.png",
+      "bytes": 123721,
+      "sha256": "db59aadb4ccf7bbc5aea4b4e6822a29657ac2de7376cfbca63600b71ebe2fa3d",
+      "git_blob": "d9ece340e5168dd7e17419722ae687c4e87c7b43",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/vm-dashboard-2026-04-16/04-timeline.png",
+      "bytes": 135270,
+      "sha256": "55875326ab990f06dc0fba968a022e729ce1938266c8761c071067e026fe77b2",
+      "git_blob": "b9d6724b63c736974efdd58bb8e79105034b5011",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/vm-dashboard-2026-04-16/05-projects.png",
+      "bytes": 136601,
+      "sha256": "e7246799535af658104639026960517ae0ca904389546fedf409c03682356ffc",
+      "git_blob": "4962bc2f097c8778c37540404f61f5cef2435228",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "design-mockups/vm-dashboard-2026-04-16/_preview-full.png",
+      "bytes": 630883,
+      "sha256": "04184ff5e231bc48919edab5464759adea422f6a0db54f01aad9edc8bdadb528",
+      "git_blob": "210f2d8cd0f0d23b225f65c8ec6be60aa6d38257",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "docs/assets/ux/daily-report-page.png",
+      "bytes": 106240,
+      "sha256": "a25e329facf9cb30d1ae28a00101b461ff18925c5180dc26984f7fa0e9502d57",
+      "git_blob": "ec3133034cb23477ff82306dd0d27f52ab1a9fa8",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "project_presentation.html",
+          "line": 600,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "docs/assets/ux/events-page.png",
+      "bytes": 136415,
+      "sha256": "37af7d67e112892d3f7c4b47c1f9501a4c4f72f1cbdcd3ed45e656e0d81c098d",
+      "git_blob": "3cddc5c0c977d7aa8ab2ecfe0a63c6a962e3cf29",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "project_presentation.html",
+          "line": 594,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "docs/assets/ux/holdings-page.png",
+      "bytes": 151727,
+      "sha256": "5ce1e31439871033f3a8e9defb820b6e93dde57d4318e7774ffeb89a8d62f607",
+      "git_blob": "41301654b27b3ed3170e1433489e566a1c5b3985",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "project_presentation.html",
+          "line": 588,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "docs/portfolio-spec-report/assets/architecture-desktop.png",
+      "bytes": 3303613,
+      "sha256": "0c7f650efd9f950124e4d436c6eae76868fc7acd3d6610bd11fb3a9920e00789",
+      "git_blob": "e08a34b899798fe0ef78ae4c6633f32726d8f14b",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "SHRINK",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 28,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 46,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 174,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "docs/portfolio-spec-report/assets/architecture-mobile.png",
+      "bytes": 16786736,
+      "sha256": "30d94a554a3487bbcbb5ed89239a40fef051d8a1038654d72cccb78247a9ff82",
+      "git_blob": "762570c12589058f58b5f44fa1ccbd800549d7ea",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "SHRINK",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 29,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 47,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 175,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "docs/portfolio-spec-report/assets/font-blind-desktop.png",
+      "bytes": 1332558,
+      "sha256": "596fcc0b3ba33c6381e984d2680cb1acbca9069d61a3d2ed9e5fe1490bdae2b8",
+      "git_blob": "4ff5ca0e6745b473e6c3d0b730eaa9576db8ad0a",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 235,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "docs/portfolio-spec-report/assets/font-blind-mobile.png",
+      "bytes": 13539567,
+      "sha256": "1a0922a8ee4698e89e81dc6a9234311a7a519e229aa57a39936400e51323859d",
+      "git_blob": "727176220230a03ca59162ac7c5973726b0427cb",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 236,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "docs/portfolio-spec-report/assets/mobile-daily-preview.png",
+      "bytes": 3310039,
+      "sha256": "2a8eadde18568e9b8db0916ccea09e531b6d3c4772be44d33d3f5ef505942aa0",
+      "git_blob": "58a346ee9a9d0f6c305c2c8bd6a983b725fd5302",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "SHRINK",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 6253,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 6373,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 6686,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/spec-report-publish/index.html",
+          "line": 1078,
+          "category": "document_reference",
+          "purpose": "歷史 portal 的舊發布 assets 引用（目前相對路徑須修復）",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "docs/portfolio-spec-report/assets/mobile-dashboard-preview.png",
+      "bytes": 1503882,
+      "sha256": "953772a37902b827f9056951555c0619a35b805b98b144160140b0edaed387c2",
+      "git_blob": "99d34058035f4d8deca441972c5d29cfbd4bda1f",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "SHRINK",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 6249,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 6371,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 6683,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 300,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 309,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/spec-report-publish/index.html",
+          "line": 1030,
+          "category": "document_reference",
+          "purpose": "歷史 portal 的舊發布 assets 引用（目前相對路徑須修復）",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/spec-report-publish/index.html",
+          "line": 1294,
+          "category": "document_reference",
+          "purpose": "歷史 portal 的舊發布 assets 引用（目前相對路徑須修復）",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/decisions/2026-10-01-overview-cross-portfolio-today-verdict-withheld.md",
+          "line": 40,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "docs/portfolio-spec-report/assets/mobile-events-preview.png",
+      "bytes": 2799823,
+      "sha256": "cf24ce976282bd91292621c9942ed1d0bedc92035852825672515d7ecc638036",
+      "git_blob": "623b2e6578d946264b189db8b2efba25cc4ab33b",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "SHRINK",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 6250,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 6685,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/spec-report-publish/index.html",
+          "line": 1054,
+          "category": "document_reference",
+          "purpose": "歷史 portal 的舊發布 assets 引用（目前相對路徑須修復）",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "docs/portfolio-spec-report/assets/mobile-holdings-preview.png",
+      "bytes": 1846101,
+      "sha256": "5d6c99721eb503d3256fd97ec1e335c2c3703a56f9cc3a23329e7c06c82af7dc",
+      "git_blob": "de7fcf91d0a64f8929f0c458805bcc0e5adde3be",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "SHRINK",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 6251,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 6372,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 6684,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/spec-report-publish/index.html",
+          "line": 1042,
+          "category": "document_reference",
+          "purpose": "歷史 portal 的舊發布 assets 引用（目前相對路徑須修復）",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/spec-report-publish/index.html",
+          "line": 1322,
+          "category": "document_reference",
+          "purpose": "歷史 portal 的舊發布 assets 引用（目前相對路徑須修復）",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "docs/portfolio-spec-report/assets/mobile-log-preview.png",
+      "bytes": 2851848,
+      "sha256": "c891275bde3ce90a9be830dc4c78b58c7691066bba7bd765915e86320b507073",
+      "git_blob": "df85e8a28379d70a11e55562690d3b1e249dc999",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "SHRINK",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 6256,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 6374,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 6688,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 338,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/spec-report-publish/index.html",
+          "line": 1114,
+          "category": "document_reference",
+          "purpose": "歷史 portal 的舊發布 assets 引用（目前相對路徑須修復）",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "docs/portfolio-spec-report/assets/mobile-news-preview.png",
+      "bytes": 2138757,
+      "sha256": "ec6e33cb52d2a32ded3755447563ee33d33351617ac71e39a592e3877dbccd4e",
+      "git_blob": "052cf6af63823f35667f8510b16fcc61930291dc",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "SHRINK",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 6252,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 6687,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/spec-report-publish/index.html",
+          "line": 1066,
+          "category": "document_reference",
+          "purpose": "歷史 portal 的舊發布 assets 引用（目前相對路徑須修復）",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/spec-report-publish/index.html",
+          "line": 1323,
+          "category": "document_reference",
+          "purpose": "歷史 portal 的舊發布 assets 引用（目前相對路徑須修復）",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "docs/portfolio-spec-report/assets/mobile-research-preview.png",
+      "bytes": 5352222,
+      "sha256": "4b2fd67a5f425423c8b930d56cdfbf75960468e1368c4e7e00107ada44be6f61",
+      "git_blob": "4b306e101164bb6f5d3f1054c2414c83e9179353",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "SHRINK",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 6254,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 6689,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 287,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 302,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 311,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/spec-report-publish/index.html",
+          "line": 1090,
+          "category": "document_reference",
+          "purpose": "歷史 portal 的舊發布 assets 引用（目前相對路徑須修復）",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/spec-report-publish/index.html",
+          "line": 1324,
+          "category": "document_reference",
+          "purpose": "歷史 portal 的舊發布 assets 引用（目前相對路徑須修復）",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "docs/portfolio-spec-report/assets/mobile-trade-preview.png",
+      "bytes": 3494951,
+      "sha256": "ba2534e5a3337fddac02dbf58db92303e0021f0eab2887659e291635bc1bc76d",
+      "git_blob": "5141e31fd465c312ad38931864b11c98f318eb63",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "SHRINK",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 6255,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 6690,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/spec-report-publish/index.html",
+          "line": 1102,
+          "category": "document_reference",
+          "purpose": "歷史 portal 的舊發布 assets 引用（目前相對路徑須修復）",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "docs/portfolio-spec-report/assets/mockup-daily-preview.png",
+      "bytes": 436768,
+      "sha256": "af17ec3120ed841fe7aba0d20287331421cee1fbe75610b1b8cbde5b04550839",
+      "git_blob": "62739c3c4b808243b5ec0a632e122199fac08ca2",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "SHRINK",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/spec-report-publish/index.html",
+          "line": 848,
+          "category": "document_reference",
+          "purpose": "歷史 portal 的舊發布 assets 引用（目前相對路徑須修復）",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/spec-report-publish/index.html",
+          "line": 1078,
+          "category": "document_reference",
+          "purpose": "歷史 portal 的舊發布 assets 引用（目前相對路徑須修復）",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "docs/portfolio-spec-report/assets/mockup-dashboard-preview.png",
+      "bytes": 472405,
+      "sha256": "53f301db4affe635f4fd7298187b4a09d9594586d8b215258b9da7089886911b",
+      "git_blob": "c845898481c977e0563335d6e0a904080e9188a3",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "SHRINK",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 6674,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 299,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 308,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 337,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/spec-report-publish/index.html",
+          "line": 828,
+          "category": "document_reference",
+          "purpose": "歷史 portal 的舊發布 assets 引用（目前相對路徑須修復）",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/spec-report-publish/index.html",
+          "line": 1030,
+          "category": "document_reference",
+          "purpose": "歷史 portal 的舊發布 assets 引用（目前相對路徑須修復）",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/audits/2026-04-26-pm-ux-audit.md",
+          "line": 361,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/decisions/2026-10-01-overview-cross-portfolio-today-verdict-withheld.md",
+          "line": 40,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "docs/portfolio-spec-report/assets/mockup-events-preview.png",
+      "bytes": 346968,
+      "sha256": "5ba0d17e783e4e022ea79236c9225e4aece8c33218913d854cd369edb9e3f0ce",
+      "git_blob": "5e6c3445522ead5018d6cfb1aeffd85807a6e6c0",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "SHRINK",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/spec-report-publish/index.html",
+          "line": 838,
+          "category": "document_reference",
+          "purpose": "歷史 portal 的舊發布 assets 引用（目前相對路徑須修復）",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/spec-report-publish/index.html",
+          "line": 1054,
+          "category": "document_reference",
+          "purpose": "歷史 portal 的舊發布 assets 引用（目前相對路徑須修復）",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "docs/portfolio-spec-report/assets/mockup-holdings-preview.png",
+      "bytes": 640694,
+      "sha256": "63ff653f8806078d8ff1cdfb1feb297d1950e608ec6ceac8ac25d799c1453cc9",
+      "git_blob": "8e6a1e36b43476a4907de8f25f48e2789665b4cb",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "SHRINK",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md",
+          "line": 6675,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/spec-report-publish/index.html",
+          "line": 833,
+          "category": "document_reference",
+          "purpose": "歷史 portal 的舊發布 assets 引用（目前相對路徑須修復）",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/spec-report-publish/index.html",
+          "line": 1042,
+          "category": "document_reference",
+          "purpose": "歷史 portal 的舊發布 assets 引用（目前相對路徑須修復）",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/audits/2026-04-26-pm-ux-audit.md",
+          "line": 359,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "docs/portfolio-spec-report/assets/mockup-log-preview.png",
+      "bytes": 380867,
+      "sha256": "b5e2d11e0cc8cc80ea6f6a4d17c3fa7119268c3638ffa3506608fbeb66cd13a8",
+      "git_blob": "596d317783d59122976bc46aeed09cc26dc358b3",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "SHRINK",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/spec-report-publish/index.html",
+          "line": 863,
+          "category": "document_reference",
+          "purpose": "歷史 portal 的舊發布 assets 引用（目前相對路徑須修復）",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/spec-report-publish/index.html",
+          "line": 1114,
+          "category": "document_reference",
+          "purpose": "歷史 portal 的舊發布 assets 引用（目前相對路徑須修復）",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "docs/portfolio-spec-report/assets/mockup-news-preview.png",
+      "bytes": 276844,
+      "sha256": "9cf81d331063f5e3b0f44af99eb9f6d59755b94a68bf3256d01bf4cd5247a926",
+      "git_blob": "e753a82e97e9f6383df3f9fbd944fd6aeb4ed42d",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "SHRINK",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/spec-report-publish/index.html",
+          "line": 843,
+          "category": "document_reference",
+          "purpose": "歷史 portal 的舊發布 assets 引用（目前相對路徑須修復）",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/spec-report-publish/index.html",
+          "line": 1066,
+          "category": "document_reference",
+          "purpose": "歷史 portal 的舊發布 assets 引用（目前相對路徑須修復）",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "docs/portfolio-spec-report/assets/mockup-research-preview.png",
+      "bytes": 551462,
+      "sha256": "133df3c9c4f24be246dfecae3a7e61a594b1bcd9b9fb1b1273fda09635440ea6",
+      "git_blob": "5e967ee405c1565dcf1065455b493c7bdea37b75",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "SHRINK",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/spec-report-publish/index.html",
+          "line": 853,
+          "category": "document_reference",
+          "purpose": "歷史 portal 的舊發布 assets 引用（目前相對路徑須修復）",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/archive/2026-Q2/spec-report-publish/index.html",
+          "line": 1090,
+          "category": "document_reference",
+          "purpose": "歷史 portal 的舊發布 assets 引用（目前相對路徑須修復）",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "docs/portfolio-spec-report/assets/progress-desktop.png",
+      "bytes": 565812,
+      "sha256": "1a7009d45fe3055e7c0445596405e431a7c429a5e893d9767a1293c38b530743",
+      "git_blob": "5fe7a47af86dad804f603ef3bb11b403aaecb789",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 544,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "docs/portfolio-spec-report/assets/progress-mobile.png",
+      "bytes": 2092844,
+      "sha256": "ed6c248565e652cb109ff30e446e4058df93a69117ebe8f12950e54a62084de2",
+      "git_blob": "7014bd6db05165435444612c4359effa5d30b632",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/archive/2026-Q2/product-history/portfolio-spec-report-spec.md",
+          "line": 545,
+          "category": "document_reference",
+          "purpose": "文件紀錄中的唯一同名圖；屬歷史證據提及，不是 runtime 讀檔",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "docs/portfolio-spec-report/assets/todo-desktop.png",
+      "bytes": 4144712,
+      "sha256": "b728b42fc8e9ed98007192795da7959a46dc394e14a0c31d4ad498a676fcdb6e",
+      "git_blob": "3bbe93cc16283e6bd884057d8f723de64547d34b",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "SHRINK",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "docs/portfolio-spec-report/assets/todo-mobile.png",
+      "bytes": 58922753,
+      "sha256": "86edd3cf28b2d14df799b428cb765353ecd1a94c1e23e395382f8a500fc25825",
+      "git_blob": "fa06e948f1e854b0b2da7d96afd98998649198bc",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "SHRINK",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/chromium/01-home.png",
+      "bytes": 1213139,
+      "sha256": "9a20f8bae7f6d4044c872800721e2477575262f2df8cd01a1b0b36f152f808dd",
+      "git_blob": "522acaf4a5b98b6a33031b196d169e695e5732f5",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/qa/cross-browser-matrix.md",
+          "line": 47,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 85,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "tests/scripts/check-e2e-evidence-output.test.js",
+          "line": 201,
+          "category": "source_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "tests/scripts/e2e-evidence-witness.test.js",
+          "line": 10,
+          "category": "source_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "tests/scripts/e2e-evidence-witness.test.js",
+          "line": 15,
+          "category": "source_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "tests/scripts/e2e-evidence-witness.test.js",
+          "line": 19,
+          "category": "source_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/chromium/02-owner-holdings.png",
+      "bytes": 1491165,
+      "sha256": "07e4b96383ecb8c8dab456e52f815bb989f9c5446e0eb7e63d7b843d84daca74",
+      "git_blob": "bb9901121b3ea2d57982c97fcf11ffc141d95f77",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/qa/cross-browser-matrix.md",
+          "line": 48,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 86,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/chromium/02a-watchlist.png",
+      "bytes": 741021,
+      "sha256": "bb4a3b3960bf52d5ac9b62781c7018cfada5b038fae8cb417cf125aea722fb8b",
+      "git_blob": "eca8f127a6af677437d37b86efb852a87d861986",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/chromium/03-research.png",
+      "bytes": 1228863,
+      "sha256": "7a06adf802699788678dd4f66461511d11d9892722393fba26d937744938d801",
+      "git_blob": "5fee05830275e843e3c77c679cb88163a0941a93",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/qa/cross-browser-matrix.md",
+          "line": 52,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 87,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/chromium/04-events.png",
+      "bytes": 1487896,
+      "sha256": "9cbd70020538b68a31d6a23c76518ad829f8dc8accf84dc091749d930c762e3c",
+      "git_blob": "d6cd1e8e1f50c7d5488a11bc2011998e2fe6c2e7",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/qa/cross-browser-matrix.md",
+          "line": 49,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 88,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/chromium/05-news.png",
+      "bytes": 1147617,
+      "sha256": "7c99addeab4a382efd212ede108034786cfdcd0efa2967dad1b7dbc9d2435686",
+      "git_blob": "dc2d3208b768bb11907b4bc06bb2f46f7d721461",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/qa/cross-browser-matrix.md",
+          "line": 50,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 89,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/chromium/06-daily.png",
+      "bytes": 790877,
+      "sha256": "f73e8078d81451b0c921b56a51dc359f9864cd59defa9e858a6b52e0afc2f9a3",
+      "git_blob": "be718139f106682bd4275e3a47d8a5610a7a3d32",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/qa/cross-browser-matrix.md",
+          "line": 51,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 90,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/chromium/07-trade-log.png",
+      "bytes": 566821,
+      "sha256": "9783201b571cb7fe7baa1d2c8c12650b0e59ae149bab450a992f994f0f3910d0",
+      "git_blob": "3b2f2f11a336f9f7c89c66298d3d6ecd67fc2dc9",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/qa/cross-browser-matrix.md",
+          "line": 54,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 91,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/chromium/08-upload-log.png",
+      "bytes": 598400,
+      "sha256": "f679840daf02fdb3ac6c6bf63bbeca41a1849c9dd37cc20a7c58db385dc26d5f",
+      "git_blob": "95a0dba9fe30a518e3b9d671100772c9b98260b9",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 92,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/chromium/09-logout.png",
+      "bytes": 1145692,
+      "sha256": "6d92ea9df7c0474706c16239689c2478fd8bd0d99916464137c3d488dfcb071c",
+      "git_blob": "cee13ae9c72a8b760ef8bd109204008e8327d31d",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 93,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/chromium/agent-01-hero.png",
+      "bytes": 168713,
+      "sha256": "a5c75d77618e54f0615bb0e7ab19131e36777b7587091b42dc625c05a59340ca",
+      "git_blob": "35e302967fc945b9077e1be353839963bb341494",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 94,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/chromium/agent-02-focus.png",
+      "bytes": 153571,
+      "sha256": "e5385a005ee8b3f936e73c0c236e96d212f34214a78bfef2d051157f9605a3aa",
+      "git_blob": "cdf60fdd0886c0992222ec7d5c09602206bda21d",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 95,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/chromium/agent-03-week.png",
+      "bytes": 119894,
+      "sha256": "ab39d6d84a5d16941d4398d58dbb18011de1e1da84fd87870ced56b362d128db",
+      "git_blob": "f9c9e9ab137db488aa2350b2624a16bb18b90f9f",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 96,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/chromium/b5-saturday-dashboard-freshness.png",
+      "bytes": 809678,
+      "sha256": "3a19b4f924e51dbbed0a942b93994474bbabd344e15490b69a25ef66c25fa402",
+      "git_blob": "4f37c9021968b986faefbf3ceaf6e308f1e376a6",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/chromium/keyboard-tab-01.png",
+      "bytes": 1539263,
+      "sha256": "f74e4831025277321d1f5275847282f3e125653c526bc5ffa3e9a4d1fe2ef2ee",
+      "git_blob": "617edf89d20de8067ce0832baa0fd8811f95a65f",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/chromium/keyboard-tab-02.png",
+      "bytes": 1539084,
+      "sha256": "145d13ebb6ba4c4ddf8b8d85294b54c5b468c350c23a5b37d2720b7af7d95333",
+      "git_blob": "042ef60b736ebcfb8b2683524633a2b744b7920d",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/chromium/keyboard-tab-03.png",
+      "bytes": 1539069,
+      "sha256": "4d141b0df263cb4f7657be255afbcfa39cedd932ee37e756a3f3b2bedb261cc5",
+      "git_blob": "3e03667353a004be4e5f4dc9bb01c210041b8d7b",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/chromium/keyboard-tab-04.png",
+      "bytes": 1539124,
+      "sha256": "6226a5eeec65e173157578b1910c5a0bba283f5630c2fb0b0f638bda974cb1b1",
+      "git_blob": "94232dfb98170a9baab583ec9ee82bb186fad052",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/chromium/keyboard-tab-05.png",
+      "bytes": 1542295,
+      "sha256": "ef2a0e82e846c24327eda635f9f5e6d0cd7921803c799335791fd82de70420d6",
+      "git_blob": "9420304d2e9ad93c884c1281d9bd6d93e7d0ce4f",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/ios-safari/01-home.png",
+      "bytes": 4774856,
+      "sha256": "40f046a7793f3e4c7614857e0b58796b2e03704a5462dbf4e4182db085364965",
+      "git_blob": "1d07e45aa00aeed2c7090ca718d9cc7bd9d489e5",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/qa/cross-browser-matrix.md",
+          "line": 47,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 97,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/ios-safari/02-owner-holdings.png",
+      "bytes": 11631939,
+      "sha256": "41795e15633462ea8347f17898d73c1430c6e4147aac0f5993b5ac5cb753c0a6",
+      "git_blob": "5dcd018bd335110035627b0f430cbceaee4a8444",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/qa/cross-browser-matrix.md",
+          "line": 48,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 98,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/ios-safari/02a-watchlist.png",
+      "bytes": 3264315,
+      "sha256": "a3bd2f9db97603543706d1397e961bee5fe2d3dec7a1570fb674882a66e6dbd1",
+      "git_blob": "7975c3d4638ad039366d5216dc089f7b76813476",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/ios-safari/03-research.png",
+      "bytes": 5380931,
+      "sha256": "41588ed98292a0b7350e8e21d54e48807040b0a575952d1e37f97724e7afa0d8",
+      "git_blob": "d4c0ef147bc9f9718cefdb4313419c3a9df07a9e",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/qa/cross-browser-matrix.md",
+          "line": 52,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 99,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/ios-safari/04-events.png",
+      "bytes": 6802306,
+      "sha256": "f07a857b108b739f1fb4c6d3b76b8e5ad1d72c9eefbabd1a92421470936de99f",
+      "git_blob": "2d4c9a1c509d41677054634d44dbc4f4a20d56ac",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/qa/cross-browser-matrix.md",
+          "line": 49,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 100,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/ios-safari/05-news.png",
+      "bytes": 5049039,
+      "sha256": "e2c0e2820a3036428bb056861cf9e7b30e99bc9a1c2238ec9ef193aed6f9af80",
+      "git_blob": "97ba6916874ebd8315fe3446a089e246fe94f623",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/qa/cross-browser-matrix.md",
+          "line": 50,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/qa/cross-browser-matrix.md",
+          "line": 144,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 101,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/ios-safari/06-daily.png",
+      "bytes": 3416601,
+      "sha256": "aa8f04eaa591263862898f808f8823b8f381a92cda68529ac34348bf5d326ffd",
+      "git_blob": "517313517f8cff6d6b0bb6b41e6dfa8990693841",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/qa/cross-browser-matrix.md",
+          "line": 51,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 102,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/ios-safari/07-trade-log.png",
+      "bytes": 2701158,
+      "sha256": "c643d7b62cd2944752c4edcbd568c07b7991df87ef4a9295e0da2b1d2b27130c",
+      "git_blob": "f16365f57c0eb14629d9013c31f579d9240f3952",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/qa/cross-browser-matrix.md",
+          "line": 54,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 103,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/ios-safari/08-upload-log.png",
+      "bytes": 2817869,
+      "sha256": "5b255bd0b544bf60938f4dfca65575b656b8cf927c189f3201dcdbf0af7a7167",
+      "git_blob": "9906b44683bf0a474d6113a4267921a4c228b3fd",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 104,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/ios-safari/09-logout.png",
+      "bytes": 2817869,
+      "sha256": "5b255bd0b544bf60938f4dfca65575b656b8cf927c189f3201dcdbf0af7a7167",
+      "git_blob": "9906b44683bf0a474d6113a4267921a4c228b3fd",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 105,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/ios-safari/agent-01-hero.png",
+      "bytes": 411464,
+      "sha256": "11cefdc66ab6724c84f337c53b3adbbfa8634ec121163f083af05e63f4ea98fb",
+      "git_blob": "48b20d422500c9c420330987de075e69255fcbfb",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 106,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/ios-safari/agent-02-focus.png",
+      "bytes": 716798,
+      "sha256": "6b992c2098a2215a7492dad550e591e6b5aebb3495dbedf88a5b800880c2a27c",
+      "git_blob": "6c4d94d748e70c1a11839fb0e99c53aac745a6d2",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 107,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/ios-safari/agent-03-week.png",
+      "bytes": 678808,
+      "sha256": "ba46fab128078abb31ff4df5c1970db92c637e0275483af07f246ba454842c77",
+      "git_blob": "8a489a6736f5618d0cd439f627bf39d44bded01a",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 108,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/webkit/01-home.png",
+      "bytes": 4734640,
+      "sha256": "b9bca44078ea8d4f68436dc144cafa2f23b4dd571b1226e9092c89324d0f33cd",
+      "git_blob": "66294d0bc7dd0d72c5b3367d2797a17e4b6facca",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/qa/cross-browser-matrix.md",
+          "line": 47,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 109,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/webkit/02-owner-holdings.png",
+      "bytes": 8796833,
+      "sha256": "7848705754ff4923b495d9ef13ba63f521d63d64d119f7891bc86895c6b05e64",
+      "git_blob": "9a413197d61ff5ac2c914d9990ed3c9901450f6f",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/qa/cross-browser-matrix.md",
+          "line": 48,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 110,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/webkit/03-research.png",
+      "bytes": 4942022,
+      "sha256": "3f705bee6dd3b5484a21c0b4e0ee1d2a3c0f4c3a1387fe4bf5d033c8b7301721",
+      "git_blob": "3e8d450f3d4969610441856e8d85725d9797c0ef",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/qa/cross-browser-matrix.md",
+          "line": 52,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 111,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/webkit/04-events.png",
+      "bytes": 5693881,
+      "sha256": "135e86f0d03f1908c540be3d7e8e92ed003550acd4f75cba3c7e9ffaec2ec656",
+      "git_blob": "2d75d687cd8eb976e2b05d0d24f1ff798d335d48",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/qa/cross-browser-matrix.md",
+          "line": 49,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 112,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/webkit/05-news.png",
+      "bytes": 3716351,
+      "sha256": "c54d427b0a77c0adbb3d21bce82fda57d7b7b918fb7b87815e70de246d3c54ad",
+      "git_blob": "e1c1a5136b1175615b88453dd25cebb6fcb8d34f",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/qa/cross-browser-matrix.md",
+          "line": 50,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 113,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/webkit/06-daily.png",
+      "bytes": 3754166,
+      "sha256": "3d7e51d1d4dae5de2bde1363787f4eefaee3497c2e893b25959d555fff845a12",
+      "git_blob": "155643b4eab36088bf8e240c6ac5558e01ef4322",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/qa/cross-browser-matrix.md",
+          "line": 51,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 114,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/webkit/07-trade-log.png",
+      "bytes": 3255601,
+      "sha256": "8937aa003f2203d308c7978145df8665f2e112fb6d8c77a9bd4bbc82d8cca2db",
+      "git_blob": "8b2a27dcd48b0da01ebcdde573886ebc9c15a204",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/qa/cross-browser-matrix.md",
+          "line": 54,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        },
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 115,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/webkit/08-upload-log.png",
+      "bytes": 3379342,
+      "sha256": "b8cbd2e90c6031b415d0e84b40132d2b2388d156d8cda721b4b07684d0dbeb26",
+      "git_blob": "9de76bbdad8b9ef99f519e218108df1175c6b410",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 116,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/webkit/09-logout.png",
+      "bytes": 3379342,
+      "sha256": "b8cbd2e90c6031b415d0e84b40132d2b2388d156d8cda721b4b07684d0dbeb26",
+      "git_blob": "9de76bbdad8b9ef99f519e218108df1175c6b410",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 117,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/webkit/agent-01-hero.png",
+      "bytes": 1014750,
+      "sha256": "701c8be9ee5fc5cd84c03372b32253e992debd16b25ccabca8dcf16b2b86fa35",
+      "git_blob": "196317a4a13c60ba82a3fd59c7b8c320a5ba02a7",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 118,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/webkit/agent-02-focus.png",
+      "bytes": 951608,
+      "sha256": "5c6cf35abfed2fa83587cc06da98067cec40aedc5d22714d5229cc041abb1317",
+      "git_blob": "c59486d07a44e900dacffcbf7022ec6cd449263e",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 119,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tests/e2e/snapshots/webkit/agent-03-week.png",
+      "bytes": 909666,
+      "sha256": "e2772fcdb0a6399ba2de98f61ad09463632f19e467843bef0150c81ec90d234c",
+      "git_blob": "42e19978d88220dbe0a876a9ba5e217399fd1f47",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [
+        {
+          "path": "docs/release/internal-beta-signoff.md",
+          "line": 120,
+          "category": "document_reference",
+          "purpose": "精確路徑或相對路徑引用；用途見分類",
+          "revision": "55ccf7e81754823a190b9e4605e07da639d89275"
+        }
+      ],
+      "status": "READBACK_PASS"
+    },
+    {
+      "path": "tmp-whitepage-fixed.png",
+      "bytes": 476903,
+      "sha256": "e566300e291812f82138b9fa3874471e7925bc22f59073a97af7e376955b8331",
+      "git_blob": "20d9a9d5e122861aa2b790d9208d94365afcee81",
+      "source_commit": "55ccf7e81754823a190b9e4605e07da639d89275",
+      "disposition": "ARCHIVE",
+      "original_disposition": "ARCHIVE",
+      "references": [],
+      "status": "READBACK_PASS"
+    }
+  ]
+}

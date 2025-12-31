@@ -1,0 +1,8 @@
+{
+  "recommendations": [
+    "qwenlm.qwen-code-vscode-ide-companion",
+    "eamodio.gitlens",
+    "blameprompt.blameprompt",
+    "openai.chatgpt"
+  ]
+}

@@ -1,0 +1,10 @@
+[Unit]
+Description=Hourly runner release observation
+
+[Timer]
+OnCalendar=*-*-* *:10:00 UTC
+Persistent=yes
+Unit=jcv-ci-release-watch.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,96 @@
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
+
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { _resetRetrySpacingForTest } from '../../../api/_lib/retry-with-backoff.js'
+import {
+  enumerateCalendarDaysIso,
+  fetchJsonWithTimeout,
+  postTpexJson,
+} from '../../../src/lib/dataAdapters/twseOfficialUtils.js'
+
+const originalFetch = global.fetch
+
+function mockJsonResponse(payload, { ok = true, status = 200 } = {}) {
+  return {
+    ok,
+    status,
+    json: async () => payload,
+  }
+}
+
+describe('twseOfficialUtils retry/logging boundary', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    global.fetch = originalFetch
+    _resetRetrySpacingForTest()
+  })
+
+  it('caps an overlong range at the newest calendar days in chronological order', () => {
+    expect(
+      enumerateCalendarDaysIso('2026-01-01', '2026-04-15', {
+        maxDays: 3,
+      })
+    ).toEqual(['2026-04-13', '2026-04-14', '2026-04-15'])
+  })
+
+  it('retries official JSON fetches on transient 503', async () => {
+    const sleep = vi.fn().mockResolvedValue(undefined)
+    const silentDropRecorder = vi.fn().mockResolvedValue(undefined)
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(mockJsonResponse({}, { ok: false, status: 503 }))
+      .mockResolvedValueOnce(mockJsonResponse({ stat: 'ok', data: [1] }))
+
+    await expect(
+      fetchJsonWithTimeout('https://www.tpex.org.tw/openapi/v1/example?response=json', {
+        source: 'tpex',
+        dataset: 'tpex-example',
+        silentDropRecorder,
+        retryOptions: { maxAttempts: 3, minSpacingMs: 0, sleep, random: () => 0 },
+      })
+    ).resolves.toEqual({ stat: 'ok', data: [1] })
+
+    expect(global.fetch).toHaveBeenCalledTimes(2)
+    expect(sleep).toHaveBeenCalledWith(1000)
+    expect(silentDropRecorder).not.toHaveBeenCalled()
+  })
+
+  it('classifies TPEx non-ok stat as shape-mismatch and records once', async () => {
+    const silentDropRecorder = vi.fn().mockResolvedValue(undefined)
+    global.fetch = vi.fn().mockResolvedValue(mockJsonResponse({ stat: '系統忙碌' }))
+
+    await expect(
+      postTpexJson(
+        'margin/balance',
+        { date: '20260511' },
+        {
+          silentDropRecorder,
+          retryOptions: { maxAttempts: 3, minSpacingMs: 0 },
+        }
+      )
+    ).rejects.toThrow(/系統忙碌/)
+
+    expect(silentDropRecorder).toHaveBeenCalledTimes(1)
+    expect(silentDropRecorder.mock.calls[0][0]).toMatchObject({
+      context: 'twseOfficialUtils.postTpexJson',
+      source: 'tpex',
+      reason: 'shape-mismatch',
+      dataset: 'tpex-margin-balance',
+      method: 'GET',
+      attempts: 1,
+    })
+  })
+
+  it('keeps the src utility free of silentDropLog imports', async () => {
+    const source = await readFile(
+      path.join(process.cwd(), 'src/lib/dataAdapters/twseOfficialUtils.js'),
+      'utf8'
+    )
+
+    expect(source).not.toContain('api/_lib/silentDropLog')
+    expect(source).not.toContain('_lib/silentDropLog')
+    expect(source).not.toContain('recordSilentDrop')
+  })
+})

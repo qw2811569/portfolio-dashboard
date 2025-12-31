@@ -1,0 +1,21 @@
+{
+  "commit": "87e010737373944ab835aab077a83c7e364c5c41",
+  "files": [
+    {
+      "path": "src/components/reports/DailyPartialState.jsx",
+      "sha256": "8aad762617833bccbcb8fa28f1c2019e54a14af71e6ed635174f94201109e613"
+    },
+    {
+      "path": "src/components/reports/DailyReadyState.jsx",
+      "sha256": "e7b0b1abf9f139aba4569c56b98a23143c68da4725162554638255785563e8ab"
+    },
+    {
+      "path": "src/lib/dailyRitualCopy.js",
+      "sha256": "bde57c50a78d96edbdeb3779db71064a59e51ba8637d9e8e79835a88fc1861b1"
+    },
+    {
+      "path": "src/lib/dashboardHeadlineEngine.js",
+      "sha256": "e98dd349efb81215ccf44d77b1814a7936fbc067a98932153a0fc29b2e96e39b"
+    }
+  ]
+}

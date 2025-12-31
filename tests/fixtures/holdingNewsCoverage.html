@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>持倉新聞 synthetic fixture</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { HoldingNewsRuntimeHarness } from './holdingNewsRuntimeHarness.jsx'
+      import '../../src/index.css'
+
+      window.history.replaceState({}, '', '/portfolio/me/holdings')
+      createRoot(document.getElementById('root')).render(
+        React.createElement(HoldingNewsRuntimeHarness, {
+          newsEvents: [
+            {
+              id: 'news-feed-history',
+              canonicalSource: 'news-feed',
+              recordType: 'news',
+              title: '2330 歷史新聞（synthetic fixture）',
+              pubDate: '2026-09-01T08:00:00+08:00',
+              relatedStocks: [{ code: '2330' }],
+              source: '公開資訊觀測站',
+              newsFeedProvenance: 'previous-session:1',
+              status: 'tracking',
+            },
+          ],
+        })
+      )
+    </script>
+  </body>
+</html>

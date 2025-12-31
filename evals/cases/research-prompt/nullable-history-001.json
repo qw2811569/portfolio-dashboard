@@ -1,0 +1,26 @@
+{
+  "id": "nullable-history-001",
+  "type": "research-prompt",
+  "goal": "研究校準 prompt 不得把缺失預測猜成跌，也不得把 nullable P&L 字串化成 null 或 undefined。",
+  "input": {
+    "events": [
+      {
+        "date": "2026/07/08",
+        "title": "方向尚未標註事件",
+        "prediction": null,
+        "correct": null
+      }
+    ],
+    "analysisHistory": [
+      {
+        "date": "2026/07/08",
+        "pnl": null,
+        "aiInsight": "等待收盤資料"
+      }
+    ]
+  },
+  "expect": {
+    "mustContain": ["預測方向未知", "損益未知"],
+    "mustNotContain": ["預測跌", "null", "undefined"]
+  }
+}

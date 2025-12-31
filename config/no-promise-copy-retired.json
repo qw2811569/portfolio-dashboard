@@ -1,0 +1,1064 @@
+{
+  "version": 1,
+  "scope": "DAILY LOCK 契約 10.4 退役句，逐字清單；只管這些檔案，不加寬也不放寬 PROMISE_FAMILY。",
+  "authority": "docs/design-handoff/2026-06-09設計交接檔/project/v2/DAILY-PAGE-NO-PROMISE-INVENTORY.md",
+  "rules": "「承諾」句在任何一個列名檔案裡都不得再出現（含被包在長句裡）；不到 10 字或帶值的承諾句標 own，只擋原檔，免得擋到別頁的字；其餘標 exact，只擋原檔的整句。U+FFFC 是執行期帶入的值。",
+  "extraFiles": [
+    {
+      "file": "src/lib/dailyStoredCopy.js",
+      "why": "契約 10.6 的轉換表會印在本頁；右側新句不得是退役句。"
+    }
+  ],
+  "entries": [
+    {
+      "id": "D342",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "text": "下次儀式 · 倒數",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D349",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "text": "等明早 08:30。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D350",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "text": "今天還沒收盤，現在做沒意義。明早 08:30 後再回來。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D351",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "text": "等收盤資料",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D352",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "text": "14:30 後抓齊",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D354",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "text": "明早 08:30",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D355",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "text": "昨天的判斷，",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D356",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "text": "。今天明早再驗。",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D357",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "text": "尚無昨日紀錄。明早再開始累積。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D358",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "text": "盤還沒收，分析現在做沒意義。但你可以先看昨天 AI 對不對，再看今天盤中發生了什麼。等明早 08:30 再做判斷。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D359",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "text": "盤還沒收，分析現在做沒意義。等明早 08:30 後，第一份判斷會從今天開始留下課責紀錄。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D362",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "text": "昨天 AI 判斷 · 今日盤中驗證 · ￼",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D363",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "text": "明早確認後寫入課責",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D364",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "text": "昨天 AI 判斷今日盤中驗證",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D365",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "text": "尚無昨日紀錄",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D366",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "text": "今天盤中 · 3 件值得明早看的事",
+      "mark": "承諾"
+    },
+    {
+      "id": "D367",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "text": "明早 AI 將展開",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D373",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "text": "之前完整報告",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D374",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "text": "之前完整報告",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D375",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "text": "今天還在等。先看之前的完整報告。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D377",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "text": "把今天的成交補登好，明早 AI 一次拆解",
+      "mark": "承諾"
+    },
+    {
+      "id": "D378",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "text": "看完整昨日分析",
+      "mark": "使用者動作",
+      "exact": true
+    },
+    {
+      "id": "D379",
+      "file": "src/components/reports/DailyWaitingState.jsx",
+      "text": "還沒有昨天的報告，明早跑完就能看到。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D085",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "AI 不藏錯。本週還在累積判斷紀錄，等湊滿一輪會把錯的那幾條原樣保留下來。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D089",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "￼，但今天它￼ — 這條會被記入下週的進化提案。",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D090",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "￼，這條會被記入下週的進化提案。",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D094",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "✗ 失敗 (背景重試)",
+      "mark": "承諾"
+    },
+    {
+      "id": "D095",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "• 處理中",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D096",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "• 等待中",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D106",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "已產出",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D122",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "此功能由系統自動處理",
+      "mark": "承諾"
+    },
+    {
+      "id": "D123",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "自動確認中…",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D124",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "資料確認版完成後可輸出 PDF。",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D125",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "今日資料剛剛抓齊，￼。",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D126",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "今日資料已收齊，但準確性閘門尚未通過。先處理下方重試或稍後再看。",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D127",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "今日資料剛剛抓齊，AI 正自動展開分析，約 8 分鐘。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D128",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "今日資料剛剛抓齊，但 AI 還沒分析。點下面按鈕開始，約 8 分鐘。",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D129",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "資料已收齊。",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D130",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "日報已產出",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D132",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "自動進行中",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D133",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "待你開始",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D135",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "今天",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D140",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "￼。今天還沒抓到值得看的事。",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D141",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "AI 正在自動拉資料 — 因為這是儀式，不是通知。先看看今天值不值得花 8 分鐘。",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D142",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "今天還沒抓到值得看的事，AI 已在背景自動準備一輪。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D143",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "AI 不會自己跑 — 因為這是儀式，不是通知。先看看今天值不值得花 8 分鐘。",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D144",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "今天還沒抓到值得看的事，AI 稍後再幫你掃一輪。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D145",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "AI 已在自動確認最新資料 — 約 8 分鐘",
+      "mark": "承諾"
+    },
+    {
+      "id": "D146",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "AI 不會自己跑 — 因為這是儀式。",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D154",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "尚無本週課責紀錄",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D155",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "今天 AI 預備分析 · 5 件事",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D156",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "尚未產生預備分析",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D158",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "今日儀式 · 系統處理中",
+      "mark": "承諾"
+    },
+    {
+      "id": "D159",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "今日儀式 · 自動進行中",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D160",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "今日儀式 · 待開始",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D161",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "系統正在自動拉取最新資料並產出分析，等一下就好",
+      "mark": "承諾"
+    },
+    {
+      "id": "D162",
+      "file": "src/components/reports/DailyPartialState.jsx",
+      "text": "8 分鐘，由你決定何時開始",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D176",
+      "file": "src/components/reports/DailyReadyState.jsx",
+      "text": "✗ 失敗 (背景重試)",
+      "mark": "承諾"
+    },
+    {
+      "id": "D177",
+      "file": "src/components/reports/DailyReadyState.jsx",
+      "text": "• 處理中",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D178",
+      "file": "src/components/reports/DailyReadyState.jsx",
+      "text": "• 等待中",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D190",
+      "file": "src/components/reports/DailyReadyState.jsx",
+      "text": "持倉資料尚未更新",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D193",
+      "file": "src/components/reports/DailyReadyState.jsx",
+      "text": "等資料確認版才能輸出 PDF",
+      "mark": "承諾"
+    },
+    {
+      "id": "D198",
+      "file": "src/components/reports/DailyReadyState.jsx",
+      "text": "輸出今日 PDF（等資料確認版）",
+      "mark": "承諾"
+    },
+    {
+      "id": "D217",
+      "file": "src/components/reports/DailyReadyState.jsx",
+      "text": "AI 還沒給結論 · 等資料齊全會自動補上",
+      "mark": "承諾"
+    },
+    {
+      "id": "D219",
+      "file": "src/components/reports/DailyReadyState.jsx",
+      "text": "帶一份今日報告走，明早 08:30 再見。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D565",
+      "file": "src/components/reports/WeeklyExportNarrativeCard.jsx",
+      "text": "從上方複製週報素材時，會一併附上「本週敘事」；若組合處於合規壓縮模式，也會自動補上合規備註。",
+      "mark": "使用者動作",
+      "exact": true
+    },
+    {
+      "id": "D275",
+      "file": "src/components/reports/DailyReportStateRouter.jsx",
+      "text": "等資料確認版才能輸出 PDF",
+      "mark": "承諾"
+    },
+    {
+      "id": "D276",
+      "file": "src/components/reports/DailyReportStateRouter.jsx",
+      "text": "輸出今日 PDF（等資料確認版）",
+      "mark": "承諾"
+    },
+    {
+      "id": "D278",
+      "file": "src/components/reports/DailyReportStateRouter.jsx",
+      "text": "準確性閘門待確認",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D281",
+      "file": "src/components/reports/DailyReportStateRouter.jsx",
+      "text": "自動確認中…",
+      "mark": "現況",
+      "exact": true,
+      "kept": [
+        {
+          "file": "src/components/reports/DailyReportStateRouter.jsx",
+          "count": 1,
+          "why": "D279：同字但只在 autoConfirmState.status 為 checking 時印，綁 live 訊號（契約 10.2 N3）。"
+        }
+      ]
+    },
+    {
+      "id": "D284",
+      "file": "src/components/reports/DailyReportStateRouter.jsx",
+      "text": "等明早 08:30。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D285",
+      "file": "src/components/reports/DailyReportStateRouter.jsx",
+      "text": "資料已收齊。",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D287",
+      "file": "src/components/reports/DailyReportStateRouter.jsx",
+      "text": "今天還沒收盤，現在做沒意義。明早 08:30 後再回來。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D288",
+      "file": "src/components/reports/DailyReportStateRouter.jsx",
+      "text": "今日資料剛剛抓齊，但 AI 還沒分析。點下面按鈕開始，約 8 分鐘。",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D063",
+      "file": "src/components/reports/DailyHero.jsx",
+      "text": "等明早",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D318",
+      "file": "src/components/reports/DailyV3RitualSurface.jsx",
+      "text": "資料收齊中",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D319",
+      "file": "src/components/reports/DailyV3RitualSurface.jsx",
+      "text": "等待收盤",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D320",
+      "file": "src/components/reports/DailyV3RitualSurface.jsx",
+      "text": "明早 08:30",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D321",
+      "file": "src/components/reports/DailyV3RitualSurface.jsx",
+      "text": "產生日報",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D322",
+      "file": "src/components/reports/DailyV3RitualSurface.jsx",
+      "text": "資料穩定後",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D323",
+      "file": "src/components/reports/DailyV3RitualSurface.jsx",
+      "text": "資料收齊",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D331",
+      "file": "src/components/reports/DailyV3RitualSurface.jsx",
+      "text": "￼ · 等收盤",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D332",
+      "file": "src/components/reports/DailyV3RitualSurface.jsx",
+      "text": "￼ · 補資料中",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D313",
+      "file": "src/components/reports/DailyRitualStateToggle.jsx",
+      "text": "等收盤",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D314",
+      "file": "src/components/reports/DailyRitualStateToggle.jsx",
+      "text": "補資料中",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D014",
+      "file": "src/components/reports/AnalysisStageCard.jsx",
+      "text": "大戶持股待更新",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D024",
+      "file": "src/components/reports/AutoConfirmCard.jsx",
+      "text": "正在檢查 FinMind 收盤後資料，若今天資料已齊全，系統會自動補跑資料確認版。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D025",
+      "file": "src/components/reports/AutoConfirmCard.jsx",
+      "text": "剛檢查過，仍有 ￼ 檔還在等 FinMind 收盤後資料；稍後回到這頁會再自動重試。",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D026",
+      "file": "src/components/reports/AutoConfirmCard.jsx",
+      "text": "剛檢查過，但收盤後資料仍未完全到齊；稍後回到這頁會再自動重試。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D027",
+      "file": "src/components/reports/AutoConfirmCard.jsx",
+      "text": "剛檢查過一次，為了避免重複打 API，這一版會先暫停自動重試。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D028",
+      "file": "src/components/reports/AutoConfirmCard.jsx",
+      "text": "自動檢查 FinMind 日終資料時發生問題，稍後回到這頁會再重試。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D419",
+      "file": "src/components/reports/ReviewGateCard.jsx",
+      "text": "事件自動驗證中 · ￼件",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D420",
+      "file": "src/components/reports/ReviewGateCard.jsx",
+      "text": "系統會用收盤價與原本預測自動驗證事件；今日收盤分析會帶入已完成驗證的事件結論與仍在觀察中的事件清單。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D423",
+      "file": "src/components/reports/ReviewGateCard.jsx",
+      "text": "事件驗證會自動併入￼，這張卡只提供脈絡，不是前置步驟。",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D031",
+      "file": "src/components/reports/DailyAnalysisCtas.jsx",
+      "text": "AI 分析剛剛沒有完成",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D225",
+      "file": "src/components/reports/DailyReportEvidenceSections.jsx",
+      "text": "基本面資料已收錄，等待完整 AI 評論補齊。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D228",
+      "file": "src/components/reports/DailyReportEvidenceSections.jsx",
+      "text": "等待補齊",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D232",
+      "file": "src/components/reports/DailyReportEvidenceSections.jsx",
+      "text": "等待補齊",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D246",
+      "file": "src/components/reports/DailyReportPanel.jsx",
+      "text": "今日收盤分析已完成：￼。",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D247",
+      "file": "src/components/reports/DailyReportPanel.jsx",
+      "text": "今日收盤分析已完成。",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D248",
+      "file": "src/components/reports/DailyReportPanel.jsx",
+      "text": "今日預覽事件已更新，共 ￼ 件。",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D249",
+      "file": "src/components/reports/DailyReportPanel.jsx",
+      "text": "今日資料已收齊，AI 分析會接著更新。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D250",
+      "file": "src/components/reports/DailyReportPanel.jsx",
+      "text": "收盤分析尚未開始，明早會自動更新。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D251",
+      "file": "src/components/reports/DailyReportPanel.jsx",
+      "text": "收盤分析尚未開始，明早會自動更新。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D023",
+      "file": "src/components/reports/AnalyzingState.jsx",
+      "text": "AI 正在分析持股、事件與市場變化，請稍候...",
+      "mark": "承諾"
+    },
+    {
+      "id": "D384",
+      "file": "src/components/reports/DatasetTimelineStrip.jsx",
+      "text": "等待更新",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D805",
+      "file": "src/hooks/useDatasetStatus.js",
+      "text": "下一批 ￼",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D806",
+      "file": "src/hooks/useDatasetStatus.js",
+      "text": "下一批 ￼",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D807",
+      "file": "src/hooks/useDatasetStatus.js",
+      "text": "下一批 ￼ ￼",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D862",
+      "file": "src/lib/appMessages.js",
+      "text": "整理 FinMind 資料中（最多 12 秒）...",
+      "mark": "承諾"
+    },
+    {
+      "id": "D864",
+      "file": "src/lib/appMessages.js",
+      "text": "AI 策略分析中（約15-30秒）...",
+      "mark": "承諾"
+    },
+    {
+      "id": "D865",
+      "file": "src/lib/appMessages.js",
+      "text": "AI 串流輸出中（應在 5-10 秒內看到首段）...",
+      "mark": "承諾"
+    },
+    {
+      "id": "D640",
+      "file": "src/lib/dailyConfirmationStatus.js",
+      "text": "📈 初步盤後分析完成 · 融資融券資料預計今晚 19:00-21:30 陸續補齊",
+      "mark": "承諾"
+    },
+    {
+      "id": "D641",
+      "file": "src/lib/dailyConfirmationStatus.js",
+      "text": "📊 估值＋籌碼已就位 · 融資融券資料預計稍晚補上（通常 19:00-21:30）",
+      "mark": "承諾"
+    },
+    {
+      "id": "D642",
+      "file": "src/lib/dailyConfirmationStatus.js",
+      "text": "✅ 今日收盤分析確認完成 · 可輸出 PDF 或存檔備查",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D643",
+      "file": "src/lib/dailyConfirmationStatus.js",
+      "text": "✅ 確認版已產出 · 準確性仍待補齊",
+      "mark": "承諾"
+    },
+    {
+      "id": "D657",
+      "file": "src/lib/dailyReportComposer.js",
+      "text": "今日資料整理中，先維持既有計畫。",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D658",
+      "file": "src/lib/dailyReportComposer.js",
+      "text": "今日資料整理中，先維持既有計畫。",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D665",
+      "file": "src/lib/dailyReportComposer.js",
+      "text": "基本面等待營收、財報或法說資料補齊。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D670",
+      "file": "src/lib/dailyReportComposer.js",
+      "text": "資料已收齊 · 點下方按鈕開始分析",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D671",
+      "file": "src/lib/dailyReportComposer.js",
+      "text": "等明早 08:30 收盤後再開",
+      "mark": "承諾"
+    },
+    {
+      "id": "D676",
+      "file": "src/lib/dailyReportComposer.js",
+      "text": "等明早 08:30（台北時間）資料補齊。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D714",
+      "file": "src/lib/dailyReportHelpers.js",
+      "text": "資料還在補",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D719",
+      "file": "src/lib/dailyReportHelpers.js",
+      "text": "￼（大戶持股沿用前次資料）",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D720",
+      "file": "src/lib/dailyReportHelpers.js",
+      "text": "仍有 ￼ 檔還在等 FinMind 收盤後資料",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D721",
+      "file": "src/lib/dailyReportHelpers.js",
+      "text": "FinMind 的收盤後資料還沒到齊",
+      "mark": "承諾"
+    },
+    {
+      "id": "D722",
+      "file": "src/lib/dailyReportHelpers.js",
+      "text": "這是較早版本的分析，當時還沒有補做資料確認",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D739",
+      "file": "src/lib/dailyRitualCopy.js",
+      "text": "資料齊了，剩下的是你的 8 分鐘。",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D741",
+      "file": "src/lib/dailyRitualCopy.js",
+      "text": "AI 分析已完成，等更多摘要資料補齊後會更新這段敘事。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D742",
+      "file": "src/lib/dailyRitualCopy.js",
+      "text": "AI 分析仍在彙整中，請稍候。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D743",
+      "file": "src/lib/dailyRitualCopy.js",
+      "text": "等資料補齊後，再寫入可引用的總體結論。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D745",
+      "file": "src/lib/dailyRitualCopy.js",
+      "text": "待今日收盤驗證",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D746",
+      "file": "src/lib/dailyRitualCopy.js",
+      "text": "待驗證",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D747",
+      "file": "src/lib/dailyRitualCopy.js",
+      "text": "尚無昨日紀錄",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D748",
+      "file": "src/lib/dailyRitualCopy.js",
+      "text": "尚無本週課責紀錄",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D600",
+      "file": "src/lib/accuracyGateUi.js",
+      "text": "￼ 這輪先停在收盤快版",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D601",
+      "file": "src/lib/accuracyGateUi.js",
+      "text": "這輪先停在收盤快版",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D602",
+      "file": "src/lib/accuracyGateUi.js",
+      "text": "，還有 ￼ 檔在等 FinMind 收盤後資料",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D603",
+      "file": "src/lib/accuracyGateUi.js",
+      "text": "，FinMind 收盤後資料還沒完全到齊",
+      "mark": "承諾"
+    },
+    {
+      "id": "D767",
+      "file": "src/lib/stockSignalContract.js",
+      "text": "個股判定待補",
+      "mark": "承諾",
+      "own": true
+    },
+    {
+      "id": "D768",
+      "file": "src/lib/stockSignalContract.js",
+      "text": "個股判定待補（待 AI 升級補上）",
+      "mark": "承諾",
+      "kept": [
+        {
+          "file": "src/lib/dailyStoredCopy.js",
+          "count": 1,
+          "why": "契約 10.6：封存日報舊句的比對鍵，印出前就換成新句，不顯示。"
+        }
+      ]
+    },
+    {
+      "id": "D769",
+      "file": "src/lib/stockSignalContract.js",
+      "text": "明天先等個股 AI 判定補齊，再做加減碼結論。",
+      "mark": "承諾"
+    },
+    {
+      "id": "D771",
+      "file": "src/lib/stockSignalContract.js",
+      "text": "AI 個股分析失敗，請點重試重新產出這批判定。",
+      "mark": "使用者動作",
+      "exact": true,
+      "kept": [
+        {
+          "file": "src/lib/dailyStoredCopy.js",
+          "count": 1,
+          "why": "契約 10.6：封存日報舊句的比對鍵，印出前就換成新句，不顯示。"
+        }
+      ]
+    },
+    {
+      "id": "D772",
+      "file": "src/lib/stockSignalContract.js",
+      "text": "AI 分析逾時，個股判定尚未產出 · 可在面板重試",
+      "mark": "承諾",
+      "kept": [
+        {
+          "file": "src/lib/dailyStoredCopy.js",
+          "count": 1,
+          "why": "契約 10.6：封存日報舊句的比對鍵，印出前就換成新句，不顯示。"
+        }
+      ]
+    },
+    {
+      "id": "D776",
+      "file": "src/lib/stockSignalContract.js",
+      "text": "尚未跑收盤 AI · 點重新分析後補上個股判定",
+      "mark": "承諾",
+      "kept": [
+        {
+          "file": "src/lib/dailyStoredCopy.js",
+          "count": 1,
+          "why": "契約 10.6：封存日報舊句的比對鍵，印出前就換成新句，不顯示。"
+        }
+      ]
+    },
+    {
+      "id": "D779",
+      "file": "src/lib/brainRuntime.js",
+      "text": "今日分析未明確覆蓋此舊規則，先標記為待更新，避免在缺乏驗證時被當成仍然有效。",
+      "mark": "承諾",
+      "kept": [
+        {
+          "file": "src/lib/dailyStoredCopy.js",
+          "count": 1,
+          "why": "契約 10.6：封存日報舊句的比對鍵，印出前就換成新句，不顯示。"
+        }
+      ]
+    },
+    {
+      "id": "D526",
+      "file": "src/components/reports/StockBreakdownSection.jsx",
+      "text": "順風 +￼% · AI 還沒給結論",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D527",
+      "file": "src/components/reports/StockBreakdownSection.jsx",
+      "text": "逆風 ￼% · AI 還沒給結論",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D528",
+      "file": "src/components/reports/StockBreakdownSection.jsx",
+      "text": "平盤 ￼% · AI 還沒給結論",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D534",
+      "file": "src/components/reports/StockBreakdownSection.jsx",
+      "text": "￼ 持續驗證",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D542",
+      "file": "src/components/reports/StockBreakdownSection.jsx",
+      "text": "AI 還沒給結論",
+      "mark": "現況",
+      "exact": true
+    },
+    {
+      "id": "D551",
+      "file": "src/components/reports/StockBreakdownSection.jsx",
+      "text": "資料證據 · 無 AI 評論",
+      "mark": "現況",
+      "exact": true
+    }
+  ]
+}

@@ -1,0 +1,630 @@
+/* v2 Editorial Quiet — brand token (per src/theme.generated.js) */
+:root {
+  --bone:       #E7E0D6;
+  --bone-soft:  #FAFAFA;
+  --bone-deep:  #D9D3D1;
+  --surface:    #EFEEEC;
+  --ink:        #0B120E;
+  --ink-soft:   #2F3232;
+  --iron:       #838585;
+  --cta:        #EC662D;   /* 主橘 — 唯一的「大聲色」 */
+  --cta-soft:   #F0A145;
+  --positive:   #EF7D2F;   /* 漲：橘 */
+  --negative:   #3C3C3C;   /* 跌：深灰，不用紅 */
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: var(--bone-soft);
+  color: var(--ink);
+  font-family: 'Noto Sans TC', 'PingFang TC', 'Source Han Sans TC', -apple-system, system-ui, sans-serif;
+  font-weight: 600;
+  font-feature-settings: 'kern', 'palt';
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  position: relative;
+}
+p { font-weight: 500; }
+
+/* Grain noise — global texture · 5% opacity */
+body::before {
+  content: '';
+  position: fixed; inset: 0;
+  pointer-events: none;
+  z-index: 9999;
+  opacity: 0.06;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.92' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.6 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  background-size: 240px 240px;
+}
+
+/* Type system — 中文標題用超粗黑體（hi-contrast 時尚感） */
+.serif { font-family: 'Noto Sans TC', 'PingFang TC', 'Source Han Sans TC', sans-serif !important; font-weight: 900 !important; letter-spacing: -0.02em; }
+h1.serif, h2.serif, h3.serif, h4.serif { font-weight: 900 !important; }
+.mono  { font-family: 'IBM Plex Mono', 'SF Mono', monospace; font-feature-settings: 'tnum'; font-weight: 600; }
+.num   { font-family: 'Source Serif 4', serif; font-variant-numeric: tabular-nums; font-feature-settings: 'tnum'; font-weight: 700; }
+/* 內文中的數字：oldstyle 字形，融入 serif 句子 */
+.num-oldstyle { font-family: 'Source Serif 4', serif; font-variant-numeric: oldstyle-nums proportional-nums; }
+.caps  { font-family: 'IBM Plex Mono', monospace; letter-spacing: 0.24em; text-transform: uppercase; font-size: 10px; font-weight: 500; color: var(--iron); }
+
+/* Hero number — 戲劇化大小：對比約 10x metadata · slashed-zero · negative letter-spacing 收緊 */
+.hero-num {
+  font-size: clamp(96px, 17vw, 240px);
+  line-height: 0.88;
+  letter-spacing: -0.055em;
+  font-weight: 600;
+  font-feature-settings: 'tnum', 'zero', 'ss01';
+  font-variant-numeric: tabular-nums slashed-zero;
+}
+.hero-num .sym { font-size: 0.42em; vertical-align: 0.32em; letter-spacing: 0; opacity: 0.55; margin-right: 0.04em; display: inline-block; line-height: 1; font-weight: 700; }
+.hero-num .sign { font-size: 0.42em; vertical-align: 0.32em; letter-spacing: 0; opacity: 0.7; margin-right: 0.04em; display: inline-block; line-height: 1; font-weight: 700; }
+.display-xl { font-size: clamp(64px, 8vw, 112px); line-height: 0.98; letter-spacing: -0.04em; font-weight: 900; }
+.display-lg { font-size: clamp(44px, 4.8vw, 68px); line-height: 1.05; letter-spacing: -0.03em; font-weight: 900; }
+.display-md { font-size: clamp(28px, 2.8vw, 40px); line-height: 1.15; letter-spacing: -0.02em; font-weight: 800; }
+
+/* Layout shell */
+.shell { max-width: 1180px; margin: 0 auto; padding: 0 32px; }
+@media (max-width: 640px) { .shell { padding: 0 20px; } }
+
+/* Sunburst — 真的做出呼吸感 */
+.sunburst {
+  position: absolute; inset: -20% -10% auto -10%; height: 90%; pointer-events: none; z-index: 0;
+  background:
+    radial-gradient(ellipse 60% 50% at 50% 30%, rgba(236,102,45,0.20) 0%, rgba(236,102,45,0) 70%),
+    radial-gradient(ellipse 30% 25% at 70% 40%, rgba(240,161,69,0.18) 0%, rgba(240,161,69,0) 70%);
+  filter: blur(2px);
+  animation: breath 7s ease-in-out infinite;
+}
+@keyframes breath {
+  0%, 100% { transform: scale(1) translateY(0); opacity: 0.85; }
+  50%      { transform: scale(1.06) translateY(-8px); opacity: 1; }
+}
+
+/* Holding row — hover sweep */
+.row {
+  position: relative; display: grid;
+  grid-template-columns: 16px 64px 1fr 72px auto auto;
+  align-items: center; gap: 16px;
+  padding: 18px 8px;
+  border-bottom: 1px solid rgba(11,18,14,0.06);
+  cursor: pointer;
+  transition: background 220ms ease;
+}
+.row::before {
+  content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 0;
+  background: var(--cta); transition: width 280ms cubic-bezier(.2,.7,.2,1);
+}
+.row:hover { background: rgba(236,102,45,0.04); }
+.row:hover::before { width: 3px; }
+.row.expanded::before { width: 3px; background: var(--ink); }
+.row .chev { color: var(--iron); transition: transform 240ms ease, color 200ms; font-size: 18px; }
+.row.expanded .chev { transform: rotate(90deg); color: var(--ink); }
+
+/* Industry color bar */
+.bar {
+  width: 4px; height: 36px; border-radius: 2px;
+  background: var(--bone-deep);
+}
+.bar.up      { background: var(--cta); }
+.bar.flat    { background: var(--bone-deep); }
+.bar.down    { background: var(--negative); }
+.bar.warning { background: var(--cta-soft); }
+
+/* Accordion body — height auto via grid trick */
+.acc {
+  display: grid; grid-template-rows: 0fr;
+  transition: grid-template-rows 320ms cubic-bezier(.2,.7,.2,1);
+}
+.acc-inner { overflow: hidden; }
+.row.expanded + .acc { grid-template-rows: 1fr; }
+.acc-pad { padding: 8px 8px 28px 96px; }
+@media (max-width: 640px) {
+  .row { grid-template-columns: 8px 44px 1fr auto 18px; gap: 10px; padding: 14px 4px; }
+  .row .industry { display: none; }
+  .row .row-spark { display: none !important; }
+  .row .row-spark-mobile { display: inline-flex !important; }
+  .acc-pad { padding: 8px 4px 20px 56px; }
+}
+
+/* PnL color */
+.pos { color: var(--cta); }
+.neg { color: var(--negative); }
+.flat-c { color: var(--iron); }
+
+/* Buttons — full pill, 加大 */
+.btn {
+  display: inline-flex; align-items: center; gap: 10px;
+  padding: 14px 24px; border-radius: 9999px;
+  font-size: 13px; font-weight: 600; letter-spacing: 0.01em;
+  border: 1px solid transparent; cursor: pointer;
+  transition: all 180ms ease;
+  line-height: 1;
+}
+.btn.primary { background: var(--ink); color: var(--bone-soft); }
+.btn.primary:hover { background: var(--cta); color: var(--bone-soft); transform: translateY(-1px); box-shadow: 0 6px 18px rgba(236,102,45,0.25); }
+.btn.ghost   { background: transparent; color: var(--ink-soft); border-color: rgba(11,18,14,0.14); padding: 13px 23px; }
+.btn.ghost:hover { border-color: var(--ink); color: var(--ink); background: rgba(11,18,14,0.03); }
+.btn.cta     { background: var(--cta); color: var(--bone-soft); }
+.btn.cta:hover { background: var(--ink); transform: translateY(-1px); }
+.btn.sm      { padding: 9px 16px; font-size: 12px; }
+.btn.lg      { padding: 18px 32px; font-size: 14px; gap: 12px; }
+.btn.lg.ghost { padding: 17px 31px; }
+
+/* Pull quote — 網紅語錄 */
+.pullquote {
+  font-family: 'Source Serif 4', 'Noto Serif TC', serif;
+  font-size: clamp(18px, 1.7vw, 22px);
+  line-height: 1.55; font-weight: 400;
+  color: var(--ink-soft);
+  font-style: italic;
+}
+.pullquote::before {
+  content: '"'; font-size: 1.2em; color: var(--cta); margin-right: 4px;
+}
+
+/* Tabs — full pill */
+.tabs { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
+.tab {
+  padding: 10px 18px; border-radius: 9999px; font-size: 13px; font-weight: 600;
+  color: var(--iron); background: transparent; border: 0; cursor: pointer; white-space: nowrap;
+  transition: all 200ms ease;
+  line-height: 1;
+}
+.tab:hover { color: var(--ink); background: rgba(11,18,14,0.04); }
+.tab.active { background: var(--ink); color: var(--bone-soft); }
+.tab.active:hover { background: var(--ink); }
+
+/* Layer fade-in · 只動 transform 不動 opacity，避免 webview 動畫卡 pending 時整片消失 */
+.fade-up { animation: fadeUp 540ms cubic-bezier(.2,.7,.2,1) both; }
+@keyframes fadeUp { from { transform: translateY(8px); } to { transform: none; } }
+.delay-1 { animation-delay: 80ms; }
+.delay-2 { animation-delay: 160ms; }
+.delay-3 { animation-delay: 240ms; }
+.delay-4 { animation-delay: 320ms; }
+.delay-5 { animation-delay: 400ms; }
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
+/* Header */
+.topbar {
+  position: sticky; top: 0; z-index: 50;
+  background: rgba(250,250,250,0.85); backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(11,18,14,0.06);
+}
+
+/* Drawer (Layer 3) */
+.drawer-backdrop {
+  position: fixed; inset: 0; background: rgba(11,18,14,0.4); z-index: 80;
+  opacity: 0; pointer-events: none; transition: opacity 280ms ease;
+}
+.drawer-backdrop.open { opacity: 1; pointer-events: auto; }
+
+/* Drawer-open: stage 主畫面 scale + dim · 主從感 */
+body.drawer-open .stage {
+  transform: scale(0.97);
+  filter: brightness(0.78) saturate(0.85);
+  transform-origin: center top;
+  pointer-events: none;
+  transition: transform 360ms cubic-bezier(.2,.7,.2,1), filter 360ms ease;
+}
+body:not(.drawer-open) .stage {
+  transition: transform 360ms cubic-bezier(.2,.7,.2,1), filter 360ms ease;
+  transform-origin: center top;
+}
+.drawer {
+  position: fixed; right: 0; top: 0; bottom: 0; width: min(560px, 100vw);
+  background: var(--bone-soft); z-index: 81;
+  transform: translateX(100%); transition: transform 360ms cubic-bezier(.2,.7,.2,1);
+  overflow-y: auto;
+}
+.drawer.open { transform: translateX(0); }
+
+/* Drawer becomes bottom sheet on real mobile (narrow) AND inside mobile-frame stages */
+.drawer-handle { display: none; }
+.stage-mobile .drawer,
+.stage-both .drawer,
+@media (max-width: 640px) {}
+.stage-mobile .drawer, .stage-both .drawer {
+  position: absolute; right: 0; top: auto; bottom: 0; left: 0;
+  width: 100%; max-height: 86%; border-radius: 24px 24px 0 0;
+  transform: translateY(100%);
+  box-shadow: 0 -20px 60px rgba(11,18,14,0.18);
+}
+.stage-mobile .drawer.open, .stage-both .drawer.open { transform: translateY(0); }
+.stage-mobile .drawer-backdrop, .stage-both .drawer-backdrop { position: absolute; }
+.stage-mobile .drawer-handle, .stage-both .drawer-handle {
+  display: block; position: sticky; top: 0; padding: 10px 0 4px; background: var(--bone-soft); z-index: 2;
+  text-align: center;
+}
+.stage-mobile .drawer-handle::after, .stage-both .drawer-handle::after {
+  content: ''; display: inline-block; width: 36px; height: 4px;
+  border-radius: 999px; background: rgba(11,18,14,0.18);
+}
+@media (max-width: 640px) {
+  .drawer {
+    right: 0; top: auto; bottom: 0; left: 0;
+    width: 100%; max-height: 86dvh; border-radius: 24px 24px 0 0;
+    transform: translateY(100%);
+  }
+  .drawer.open { transform: translateY(0); }
+  .drawer-handle { display: block; position: sticky; top: 0; padding: 10px 0 4px; background: var(--bone-soft); z-index: 2; text-align: center; }
+  .drawer-handle::after { content: ''; display: inline-block; width: 36px; height: 4px; border-radius: 999px; background: rgba(11,18,14,0.18); }
+}
+
+/* Section divider */
+.divider { height: 1px; background: rgba(11,18,14,0.08); margin: 80px 0; }
+@media (max-width: 640px) { .divider { margin: 56px 0; } }
+
+/* Selectable / focus */
+.tile {
+  display: block; padding: 24px; border-radius: 18px;
+  background: #fff; border: 1px solid rgba(11,18,14,0.06);
+  cursor: pointer; transition: all 220ms ease;
+  text-align: left; width: 100%;
+}
+.tile:hover { transform: translateY(-2px); box-shadow: 0 12px 28px rgba(11,18,14,0.06); }
+.tile.active { background: var(--ink); color: var(--bone-soft); border-color: var(--ink); }
+.tile.active .caps { color: rgba(250,250,250,0.6); }
+
+/* Spotlight cursor for hero — intra-page micro-int */
+.spotlight-host { position: relative; }
+.spotlight-dot {
+  position: absolute; width: 240px; height: 240px; border-radius: 50%;
+  background: radial-gradient(circle, rgba(236,102,45,0.18) 0%, transparent 70%);
+  pointer-events: none; transform: translate(-50%, -50%); transition: opacity 300ms;
+  opacity: 0; mix-blend-mode: multiply;
+}
+
+/* Industry palette (per kind) */
+.col-warrant  { background: var(--cta); }
+.col-etf      { background: #5A8C7B; }
+.col-stock-up { background: var(--cta); opacity: 0.55; }
+.col-stock-dn { background: var(--negative); opacity: 0.4; }
+
+/* Watermark · 大字 wordmark, 角落視覺資產 */
+.watermark {
+  position: absolute;
+  font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+  font-weight: 900;
+  font-size: clamp(120px, 22vw, 320px);
+  letter-spacing: -0.04em;
+  line-height: 0.85;
+  color: var(--ink);
+  opacity: 0.04;
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
+  text-transform: uppercase;
+  z-index: 1;
+}
+.watermark.bottom-right { right: -2vw; bottom: -1vw; }
+.watermark.top-right    { right: -2vw; top: -2vw; }
+.stage-mobile .watermark, .stage-both .watermark { display: none; }
+
+/* Footer */
+.foot { padding: 80px 0 60px; color: var(--iron); font-size: 12px; }
+
+/* Topbar inner */
+.topbar-inner { display: flex; align-items: center; justify-content: space-between; padding: 14px 32px; }
+
+/* Pane fade on tab change · 只動 transform */
+.pane-fade { animation: paneFade 380ms cubic-bezier(.2,.7,.2,1); }
+@keyframes paneFade { from { transform: translateY(8px); } to { transform: translateY(0); } }
+main { opacity: 1; }
+
+/* Now-pulse · timeline today indicator */
+.now-pulse { animation: nowPulse 1800ms ease-in-out infinite; box-shadow: 0 0 0 0 rgba(236,102,45,0.55); }
+@keyframes nowPulse {
+  0%   { box-shadow: 0 0 0 0   rgba(236,102,45,0.55); }
+  70%  { box-shadow: 0 0 0 10px rgba(236,102,45,0);    }
+  100% { box-shadow: 0 0 0 0   rgba(236,102,45,0);    }
+}
+
+/* Now-sweep · 雷達掃光 8s loop */
+.now-sweep {
+  position: absolute;
+  left: -2px; right: -2px;
+  width: 5px;
+  top: 0;
+  height: 80px;
+  background: linear-gradient(to bottom,
+    rgba(236,102,45,0) 0%,
+    rgba(236,102,45,0.55) 40%,
+    rgba(236,102,45,0.85) 50%,
+    rgba(236,102,45,0.55) 60%,
+    rgba(236,102,45,0) 100%);
+  filter: blur(0.5px);
+  animation: nowSweep 7s cubic-bezier(.4,0,.6,1) infinite;
+  pointer-events: none;
+}
+@keyframes nowSweep {
+  0%   { transform: translateY(-80px); opacity: 0; }
+  10%  { opacity: 1; }
+  90%  { opacity: 1; }
+  100% { transform: translateY(640px); opacity: 0; }
+}
+
+/* Event card hover */
+.event-card:hover {
+  border-color: rgba(11,18,14,0.24) !important;
+  background: #fff !important;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(11,18,14,0.06);
+}
+
+/* Pane slide on tab change · for mobile · direction-aware */
+.pane-slide-l { animation: paneSlideL 320ms cubic-bezier(.2,.7,.2,1); }
+.pane-slide-r { animation: paneSlideR 320ms cubic-bezier(.2,.7,.2,1); }
+@keyframes paneSlideL { from { opacity: 0; transform: translateX(40px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes paneSlideR { from { opacity: 0; transform: translateX(-40px); } to { opacity: 1; transform: translateX(0); } }
+
+/* Device stage */
+.stage { padding-bottom: 80px; }
+.stage-desktop .frame-desktop { width: 100%; }
+
+.stage-mobile { display: flex; justify-content: center; padding: 32px 16px 100px; background: linear-gradient(#E5E2DD, #FAFAFA 320px); min-height: 100vh; }
+.stage-mobile .frame-mobile { width: 390px; max-width: 100%; min-height: 760px; background: var(--bone-soft); border-radius: 36px; overflow: hidden; box-shadow: 0 30px 80px rgba(11,18,14,0.12), 0 0 0 8px var(--ink); position: relative; }
+.stage-mobile .frame-mobile .topbar { background: rgba(250,250,250,0.95); border-bottom: 1px solid rgba(11,18,14,0.06); }
+.stage-mobile .frame-mobile .shell { padding: 0 20px; }
+.stage-mobile .frame-mobile .hero-num { font-size: clamp(64px, 18vw, 84px) !important; }
+.stage-mobile .frame-mobile .display-xl { font-size: clamp(34px, 9vw, 44px) !important; }
+.stage-mobile .frame-mobile .display-lg { font-size: clamp(26px, 7vw, 34px) !important; }
+.stage-mobile .frame-mobile .row { grid-template-columns: 6px 44px 1fr auto 18px; gap: 10px; padding: 14px 4px; }
+.stage-mobile .frame-mobile .row .industry { display: none; }
+.stage-mobile .frame-mobile .row .row-spark { display: none !important; }
+.stage-mobile .frame-mobile .row .row-spark-mobile { display: inline-flex !important; }
+.stage-mobile .frame-mobile .acc-pad { padding: 8px 4px 20px 56px; }
+.stage-mobile .frame-mobile .sunburst { inset: -10% -20% auto -20%; }
+.stage-mobile .frame-mobile .foot { padding: 40px 0 100px; }
+.stage-mobile .frame-mobile .topbar-inner { padding: 14px 20px; }
+.stage-mobile .frame-mobile .divider { margin: 48px 0; }
+
+/* === Mobile-frame layout normalisation (shared by stage-mobile + stage-both) === */
+.frame-mobile section { padding-top: 32px !important; padding-bottom: 40px !important; }
+.frame-mobile .pane-fade > div[style*="grid-template-columns"],
+.frame-mobile .pane-fade [style*="grid-template-columns"] {
+  /* fall back to single column for any inline grid we wrote for desktop */
+}
+/* Force every inline-grid layout in panes back to single-column on phone width */
+.frame-mobile .pane-fade > * > [style*="grid-template-columns"],
+.frame-mobile .pane-fade > [style*="grid-template-columns"] {
+  grid-template-columns: 1fr !important;
+}
+/* Steps row → still horizontal but condensed (max 3 small cols) */
+.frame-mobile .pane-fade > div:first-child[style*="repeat(3, 1fr)"] {
+  grid-template-columns: repeat(3, 1fr) !important;
+  gap: 6px !important;
+}
+.frame-mobile .pane-fade > div:first-child[style*="repeat(3, 1fr)"] > div {
+  padding: 12px !important;
+  border-radius: 10px !important;
+}
+.frame-mobile .pane-fade > div:first-child[style*="repeat(3, 1fr)"] .serif {
+  font-size: 14px !important;
+}
+.frame-mobile .pane-fade > div:first-child[style*="repeat(3, 1fr)"] .caps {
+  font-size: 9px !important; letter-spacing: 0.08em !important;
+}
+.frame-mobile .pane-fade > div:first-child[style*="repeat(3, 1fr)"] > div > div:first-child {
+  gap: 6px !important;
+}
+
+/* Hero ink block: tighten paddings + headline */
+/* NOTE: must require [style*="border-radius"] too — otherwise the substring
+   match also hits 2×14 tick marks in PriceAxis (holdings.jsx) whose inline
+   style is `background: var(--ink)`, ballooning them into giant black squares
+   on mobile. See bug fix re: 持倉打開的價格位置跑版. */
+.frame-mobile .pane-fade [style*="background: var(--ink)"][style*="border-radius"] {
+  padding: 24px 22px 26px !important;
+}
+.frame-mobile .pane-fade [style*="background: var(--ink)"][style*="border-radius"] h3.serif {
+  font-size: 26px !important;
+  line-height: 1.22 !important;
+}
+.frame-mobile .pane-fade [style*="background: var(--ink)"][style*="border-radius"] p {
+  font-size: 13px !important;
+}
+
+/* White info card: tighten paddings */
+.frame-mobile .pane-fade [style*="background: #fff"][style*="border: 1px solid"] {
+  padding: 22px 20px 22px !important;
+}
+
+/* Section conclusion big serif */
+.frame-mobile .pane-fade h3.serif[style*="clamp(40px"] {
+  font-size: 32px !important;
+  line-height: 1.08 !important;
+  letter-spacing: -0.025em !important;
+}
+.frame-mobile .pane-fade p.pullquote {
+  font-size: 16px !important;
+  line-height: 1.5 !important;
+}
+
+/* Section title kicker / lead — already responsive, just nudge */
+.frame-mobile .pane-fade .display-xl,
+.frame-mobile .pane-fade h2.serif {
+  font-size: 36px !important;
+  line-height: 1.04 !important;
+}
+
+/* === Tabular rows in panes (waiting/partial/ready accountability + previews + breakdown) === */
+/* Tag any inline grid row by its column-template signatures and collapse to stacked layout */
+.frame-mobile .pane-fade [style*="grid-template-columns: '90px"],
+.frame-mobile .pane-fade [style*="grid-template-columns: \"90px"],
+.frame-mobile .pane-fade [style*="gridTemplateColumns: '90px"] {
+  display: flex !important; flex-direction: column !important; gap: 8px !important;
+  padding: 14px 0 !important;
+}
+.frame-mobile .pane-fade [style*="grid-template-columns: '70px"],
+.frame-mobile .pane-fade [style*="gridTemplateColumns: '70px"] {
+  display: grid !important;
+  grid-template-columns: 60px 1fr 24px !important;
+  grid-template-rows: auto auto !important;
+  gap: 6px 12px !important;
+}
+.frame-mobile .pane-fade [style*="grid-template-columns: '40px 56px"] {
+  display: grid !important;
+  grid-template-columns: 28px 40px 1fr 50px !important;
+  gap: 8px !important;
+}
+.frame-mobile .pane-fade [style*="grid-template-columns: '64px 1fr 64px"] {
+  grid-template-columns: 60px 1fr 56px !important;
+  gap: 8px !important;
+}
+
+/* Stock breakdown: stack L+R columns (old + new colour-stripe variant) */
+.frame-mobile .pane-fade [style*="grid-template-columns: 'minmax(0, 1fr) minmax(0, 1.5fr)'"],
+.frame-mobile .pane-fade [style*="gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.5fr)'"] {
+  grid-template-columns: 1fr !important;
+  gap: 20px !important;
+  padding: 24px 0 !important;
+}
+.frame-mobile .stock-bd-card {
+  grid-template-columns: 1fr !important;
+  gap: 20px !important;
+  padding: 22px 0 22px 20px !important;
+}
+.frame-mobile .stock-bd-card .kpi-row,
+.frame-mobile .stock-bd-card [style*="repeat(3, 1fr)"] {
+  grid-template-columns: repeat(3, 1fr) !important;
+}
+.frame-mobile .stock-bd-card h4 {
+  font-size: 17px !important;
+  line-height: 1.4 !important;
+}
+.frame-mobile .stock-bd-card p {
+  font-size: 13px !important;
+  line-height: 1.7 !important;
+}
+.frame-mobile .pane-fade [style*="minmax(0, 1.15fr) minmax(0, 1fr)"] {
+  grid-template-columns: 1fr !important;
+}
+
+/* Headlines inside breakdown */
+.frame-mobile .pane-fade h4.serif {
+  font-size: 18px !important;
+  line-height: 1.35 !important;
+}
+.frame-mobile .pane-fade h4.serif + p.pullquote { font-size: 14px !important; }
+
+/* Action row: stack */
+.frame-mobile .pane-fade > div:last-child[style*="justify-content: space-between"] {
+  flex-direction: column !important;
+  align-items: stretch !important;
+  gap: 16px !important;
+}
+.frame-mobile .pane-fade > div:last-child[style*="justify-content: space-between"] .btn {
+  width: 100% !important;
+  justify-content: center !important;
+}
+
+/* Teaser cards (3-up) → 1 col on phone */
+.frame-mobile .pane-fade > div[style*="repeat(3, 1fr)"][style*="gap: 14"] {
+  grid-template-columns: 1fr !important;
+  gap: 10px !important;
+}
+
+/* Buttons inside ink hero — full width on phone */
+.frame-mobile .btn { font-size: 13px !important; padding: 10px 14px !important; }
+
+/* =============== /log (PaneLog) — stack list + detail on phone ===============
+   .log-grid 預設是 1.4fr / 1fr 兩欄；在 390px 寬的 mobile frame 內
+   左欄壓到 ~150px 寬，中文 row 會被切成「晟/銘/電」直書、右側 aside 也擠成
+   「備 註」「實現損 益」這種斷字慘況。整個改成單欄堆疊即可解決。 */
+.frame-mobile .log-grid {
+  grid-template-columns: 1fr !important;
+  gap: 20px !important;
+}
+.frame-mobile .log-grid > aside {
+  position: static !important;
+  top: auto !important;
+}
+/* Log rows: trim the column template + nowrap quantity so nothing breaks
+   characters vertically in narrow widths. */
+.frame-mobile .log-grid > div:first-child > div[style*="grid-template-columns"] {
+  grid-template-columns: 4px 52px 42px 1fr auto !important;
+  gap: 10px !important;
+  padding: 14px 6px !important;
+}
+.frame-mobile .log-grid > div:first-child > div[style*="grid-template-columns"] > .chev {
+  display: none !important;
+}
+.frame-mobile .log-grid .num {
+  white-space: nowrap;
+}
+
+/* state switcher (waiting/partial/ready toggle) — wrap */
+.frame-mobile .pane-fade > div[style*="display: inline-flex"][style*="border-radius: 999"] {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  width: 100% !important;
+}
+
+.stage-both { display: grid; grid-template-columns: 1fr 410px; gap: 32px; padding: 24px 24px 100px; align-items: start; background: linear-gradient(#E5E2DD, #FAFAFA 480px); min-height: 100vh; }
+.stage-both .frame-desktop { background: var(--bone-soft); border-radius: 16px; overflow: hidden; box-shadow: 0 20px 60px rgba(11,18,14,0.08); position: sticky; top: 24px; max-height: calc(100vh - 48px); overflow-y: auto; }
+.stage-both .frame-desktop .topbar { position: sticky; top: 0; }
+.stage-both .frame-mobile { width: 390px; min-height: 760px; background: var(--bone-soft); border-radius: 36px; overflow: hidden; box-shadow: 0 30px 80px rgba(11,18,14,0.12), 0 0 0 8px var(--ink); position: sticky; top: 24px; max-height: calc(100vh - 48px); overflow-y: auto; }
+.stage-both .frame-mobile .topbar-inner { padding: 14px 20px; }
+.stage-both .frame-mobile .shell { padding: 0 20px; }
+.stage-both .frame-mobile .hero-num { font-size: clamp(56px, 16vw, 76px) !important; }
+.stage-both .frame-mobile .display-xl { font-size: clamp(30px, 8vw, 40px) !important; }
+.stage-both .frame-mobile .display-lg { font-size: clamp(24px, 6vw, 30px) !important; }
+.stage-both .frame-mobile .row { grid-template-columns: 6px 44px 1fr auto 18px; gap: 10px; padding: 14px 4px; }
+.stage-both .frame-mobile .row .industry { display: none; }
+.stage-both .frame-mobile .row .row-spark { display: none !important; }
+.stage-both .frame-mobile .row .row-spark-mobile { display: inline-flex !important; }
+.stage-both .frame-mobile .acc-pad { padding: 8px 4px 20px 56px; }
+.stage-both .frame-mobile .sunburst { inset: -10% -20% auto -20%; }
+
+@media (max-width: 900px) {
+  .stage-both { grid-template-columns: 1fr; }
+  .stage-both .frame-desktop, .stage-both .frame-mobile { position: relative; top: 0; max-height: none; }
+}
+
+/* Mobile bottom nav (only for mobile frame) */
+.mobile-bottomnav {
+  position: sticky; bottom: 0; left: 0; right: 0;
+  display: grid; grid-template-columns: repeat(7, 1fr);
+  background: rgba(250,250,250,0.96); backdrop-filter: blur(12px);
+  border-top: 1px solid rgba(11,18,14,0.08);
+  padding: 8px 4px;
+  z-index: 30;
+}
+
+/* Log grid responsive */
+@media (max-width: 880px) {
+  .log-grid { grid-template-columns: 1fr !important; }
+  .log-grid > aside { position: static !important; }
+}
+.mobile-bottomnav .mtab {
+  display: flex !important; flex-direction: column; align-items: center; gap: 4px;
+  padding: 8px 4px !important; background: transparent !important;
+  border: 0 !important; border-radius: 0 !important; cursor: pointer;
+  -webkit-appearance: none; appearance: none;
+  font-family: inherit; font-size: 11px; font-weight: 600;
+  color: var(--iron); transition: color 200ms, transform 140ms;
+}
+.mobile-bottomnav .mtab:active { transform: scale(0.92); }
+.mtab .midot { width: 6px; height: 6px; border-radius: 999px; background: transparent; transition: background 200ms; }
+.mtab.active { color: var(--ink); }
+.mtab.active .midot { background: var(--cta); }
+
+/* Holdings 報紙(agate) — stack the two broadsheet columns on phone */
+.frame-mobile .agate-cols { grid-template-columns: 1fr !important; gap: 0 !important; }
+.frame-mobile .agate-cols > div:nth-child(2) { display: none !important; }
+@media (max-width: 640px) {
+  .agate-cols { grid-template-columns: 1fr !important; gap: 0 !important; }
+  .agate-cols > div:nth-child(2) { display: none !important; }
+}
+/* Holdings 報紙 rows — narrower fixed cols on phone so names aren't crushed */
+.frame-mobile .agate-cols [style*="grid-template-columns"] {
+  grid-template-columns: 44px 1fr 58px 62px 44px !important; gap: 8px !important;
+}
+/* Holdings glance header — fixed size in phone frame (vw clamps break inside it) */
+.frame-mobile .glance-headline { font-size: 25px !important; line-height: 1.2 !important; }
+.frame-mobile .glance-num { font-size: 40px !important; }

@@ -1,0 +1,211 @@
+// @ts-check
+import { createElement as h, useMemo, useState } from 'react'
+// useNavigate removed — component must work without Router context (App.jsx)
+import { C, alpha } from '../../theme.js'
+import { AsOfLabel, Card, Button, OperatingContextCard, StaleBadge } from '../common'
+import { EmptyState } from '../common/EmptyState.jsx'
+import { EventsTimeline } from './EventsTimeline.jsx'
+import { EventCard } from './EventCard.jsx'
+import { EventsGroupSection } from './EventsGroupSection.jsx'
+import { EventsFilter, CatalystFilter } from './EventsFilters.jsx'
+import { groupEventCardsByWindow } from '../../lib/eventWindows.js'
+import { ALL_EVENTS_FILTER_LABEL, shouldCollapseEventByDefault } from '../../lib/eventTypeMeta.js'
+import { buildEventKey, resolveEventFeedMeta } from '../../lib/eventsPanelHelpers.js'
+import { getEventStockCodes } from '../../lib/eventUtils.js'
+
+/**
+ * Main Events Panel
+ */
+export function EventsPanel({
+  filterType,
+  setFilterType,
+  filteredEvents,
+  catalystFilter,
+  setCatalystFilter,
+  eventSourceEvents = null,
+  operatingContext = null,
+  viewMode = 'retail',
+  insiderStockCodes = [],
+  holdingCodes = [],
+  holdings = [],
+}) {
+  const insiderViewMode = viewMode === 'insider-compressed' || viewMode === 'insider'
+  const normalizedInsiderCodes = (Array.isArray(insiderStockCodes) ? insiderStockCodes : [])
+    .map((code) => String(code || '').trim())
+    .filter(Boolean)
+  function isInsiderSelfStock(event) {
+    if (!insiderViewMode || !normalizedInsiderCodes.length) return false
+    return getEventStockCodes(event).some((stock) => {
+      const stockCode = String(stock || '')
+        .replace(/[^A-Z0-9]/gi, '')
+        .toUpperCase()
+      return normalizedInsiderCodes.some((code) => stockCode.includes(code.toUpperCase()))
+    })
+  }
+  const [showInformational, setShowInformational] = useState(false)
+  const resolvedHoldingCodes = useMemo(() => {
+    if (Array.isArray(holdingCodes) && holdingCodes.length > 0) return holdingCodes
+    return (Array.isArray(holdings) ? holdings : []).map((holding) => holding?.code).filter(Boolean)
+  }, [holdingCodes, holdings])
+  const eventCards = (Array.isArray(filteredEvents) ? filteredEvents : []).filter(
+    (event) => event?.recordType !== 'news'
+  )
+  const eventFeedMeta = resolveEventFeedMeta(
+    Array.isArray(eventSourceEvents) ? eventSourceEvents : eventCards
+  )
+  const informationalCards = eventCards.filter((event) => shouldCollapseEventByDefault(event))
+  const primaryCards =
+    filterType === ALL_EVENTS_FILTER_LABEL
+      ? eventCards.filter((event) => !shouldCollapseEventByDefault(event))
+      : eventCards
+  const primaryCardGroups = groupEventCardsByWindow(primaryCards)
+
+  return h(
+    'div',
+    { 'data-testid': 'events-panel', style: { maxWidth: '100%', overflowX: 'hidden' } },
+    h(
+      'section',
+      { 'data-testid': 'events-hero', style: { marginBottom: 16 } },
+      h('div', { className: 'caps', style: { color: C.textMute, marginBottom: 6 } }, '事件'),
+      h(
+        'h2',
+        { className: 'serif display-soft', style: { margin: 0, color: C.text } },
+        '事件來之前，先看清楚。'
+      ),
+      h(
+        'p',
+        {
+          style: {
+            margin: '8px 0 0',
+            color: C.textSec,
+            // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+            fontSize: 14,
+            // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+            lineHeight: 1.6,
+            maxWidth: 640,
+          },
+        },
+        '財報、股東會、總經 — 未來會影響部位的事，這裡排好順序。'
+      )
+    ),
+    h(OperatingContextCard, { context: operatingContext, countLabelMode: 'explicit' }),
+    h(
+      'div',
+      {
+        style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' },
+      },
+      // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+      h('div', { style: { fontSize: 12, color: C.textMute, fontWeight: 600 } }, '資料狀態'),
+      h(StaleBadge, {
+        status: eventFeedMeta.status,
+        showFresh: true,
+        title: 'events feed freshness',
+      }),
+      h(AsOfLabel, {
+        label: '事件來源',
+        resolvedTradingDay: eventFeedMeta.resolvedTradingDay,
+        isFallback: eventFeedMeta.isFallback,
+        fallbackLag: eventFeedMeta.fallbackLag,
+        updateAvailability: eventFeedMeta.updateAvailability,
+      })
+    ),
+    // Filter buttons
+    h(EventsFilter, { filterType, setFilterType }),
+
+    // Catalyst type filter buttons (only shown if props provided)
+    setCatalystFilter && h(CatalystFilter, { catalystFilter, setCatalystFilter }),
+
+    h(EventsTimeline, {
+      events: eventCards,
+      summaryCount: operatingContext?.activeEventCount || eventCards.length,
+      holdingCodes: resolvedHoldingCodes,
+    }),
+
+    // Events list — empty state
+    primaryCards.length === 0 &&
+      informationalCards.length === 0 &&
+      h(EmptyState, { resource: 'events' }),
+
+    filterType === ALL_EVENTS_FILTER_LABEL &&
+      informationalCards.length > 0 &&
+      h(
+        Card,
+        {
+          variant: 'subtle',
+          style: {
+            marginBottom: 8,
+            borderLeft: `2px solid ${alpha(C.textMute, '38')}`,
+          },
+          'data-testid': 'events-informational-collapse',
+        },
+        h(
+          'div',
+          {
+            style: {
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 8,
+              flexWrap: 'wrap',
+            },
+          },
+          h(
+            'div',
+            null,
+            h(
+              'div',
+              // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+              { style: { fontSize: 12, fontWeight: 600, color: C.text } },
+              `資訊型 · ${informationalCards.length} 則`
+            ),
+            h(
+              'div',
+              // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+              { style: { fontSize: 12, color: C.textMute, marginTop: 4, lineHeight: 1.6 } },
+              '資訊型提醒預設摺疊，因為它們通常只需要備查，不需要重看論述。'
+            )
+          ),
+          h(
+            Button,
+            {
+              onClick: () => setShowInformational((value) => !value),
+              style: {
+                // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                borderRadius: C.radii.lg,
+                padding: '4px 10px',
+                // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                fontSize: 12,
+                // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                fontWeight: 600,
+                cursor: 'pointer',
+                border: `1px solid ${C.border}`,
+                background: showInformational ? C.surfaceMuted : 'transparent',
+                color: C.textSec,
+              },
+            },
+            showInformational ? '收合資訊型' : '展開資訊型'
+          )
+        )
+      ),
+
+    // Events list
+    primaryCardGroups.map((group) =>
+      h(EventsGroupSection, {
+        key: group.key,
+        group,
+        insiderViewMode,
+        isInsiderSelfStock,
+        defaultOpen: false,
+      })
+    ),
+
+    filterType === ALL_EVENTS_FILTER_LABEL &&
+      showInformational &&
+      informationalCards.map((event, index) =>
+        h(EventCard, {
+          key: `${buildEventKey(event, index)}::informational`,
+          event,
+        })
+      )
+  )
+}

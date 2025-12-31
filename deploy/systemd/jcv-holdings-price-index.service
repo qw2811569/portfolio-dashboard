@@ -1,0 +1,27 @@
+[Unit]
+Description=JCV holdings price index runner
+Wants=jcv-daily-snapshot.service
+After=jcv-daily-snapshot.service
+StartLimitIntervalSec=43200
+StartLimitBurst=6
+OnFailure=jcv-unit-failure-alert@%p.service
+
+[Service]
+Type=oneshot
+User=chenkuichen
+WorkingDirectory=/home/chenkuichen/app/portfolio-dashboard
+Environment=WORKSPACE_ROOT=/home/chenkuichen/app/portfolio-dashboard
+EnvironmentFile=/home/chenkuichen/app/portfolio-dashboard/.env.local
+EnvironmentFile=-/etc/agent-bridge/secrets.env
+ExecStart=/usr/bin/node /var/www/app/current/scripts/compute-holdings-price-index.mjs --mode shadow
+Restart=on-failure
+RestartSec=300s
+TimeoutStartSec=1800
+TimeoutStopSec=60
+RestartPreventExitStatus=1
+KillMode=mixed
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

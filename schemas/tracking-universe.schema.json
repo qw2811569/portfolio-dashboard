@@ -1,0 +1,134 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/qw2811569/test/schemas/tracking-universe.schema.json",
+  "title": "Tracking Universe",
+  "description": "Authoritative 10-stock universe for podcast-h2-tracking portfolio. Source of truth: docs/podcast/tracking-universe.md.",
+  "type": "object",
+  "required": [
+    "universe_schema_version",
+    "universe_version",
+    "last_updated",
+    "content_hash",
+    "portfolio_id",
+    "stocks"
+  ],
+  "properties": {
+    "universe_schema_version": {
+      "type": "integer",
+      "const": 1,
+      "description": "Schema version. Bump only for breaking schema changes."
+    },
+    "universe_version": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}\\.\\d{3}$",
+      "description": "Universe version as YYYY-MM-DD.NNN (e.g. 2026-05-29.001). Bump for any stock change."
+    },
+    "last_updated": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "content_hash": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{64}|pending)$",
+      "description": "SHA256 of stocks table body. 'pending' allowed only between Edit and sync run."
+    },
+    "portfolio_id": {
+      "type": "string",
+      "const": "podcast-h2-tracking"
+    },
+    "authoritative": {
+      "type": "boolean",
+      "const": true
+    },
+    "maintainer": {
+      "type": "string"
+    },
+    "review_policy": {
+      "type": "string"
+    },
+    "stocks": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": { "$ref": "#/definitions/Stock" }
+    }
+  },
+  "definitions": {
+    "Stock": {
+      "type": "object",
+      "required": [
+        "code",
+        "name",
+        "source",
+        "primary_label",
+        "valuation_method",
+        "status",
+        "joined_date"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[0-9]{4,5}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "創意圖卡",
+            "真重疊",
+            "5-28 A 級",
+            "創意圖卡 + 真重疊",
+            "創意圖卡 + 5-28 A 級",
+            "真重疊 + 5-28 A 級",
+            "user-added"
+          ],
+          "description": "原始 source 組合。Future allowed: user-added."
+        },
+        "primary_label": {
+          "type": "string",
+          "enum": [
+            "便宜還沒被搶光",
+            "吹的牛開始變營收",
+            "聰明錢先進場排隊",
+            "便宜還沒被搶光 + 吹的牛開始變營收",
+            "便宜還沒被搶光 + 聰明錢先進場排隊",
+            "吹的牛開始變營收 + 聰明錢先進場排隊",
+            "條件型",
+            "n/a"
+          ]
+        },
+        "valuation_method": {
+          "type": "string",
+          "description": "P/E / P/S / PER / PBR / EV/營收 / EV/EBITDA / 等。Free-form 因股性而異。"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["主攻", "Watch", "Radar", "C 級", "NEED_FILL"]
+        },
+        "event_horizon": {
+          "type": ["string", "null"],
+          "description": "ISO date or null (for 持續追蹤). If set, cron auto-flags expiry at horizon + 7 days."
+        },
+        "exit_signals": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "joined_date": {
+          "type": "string",
+          "format": "date"
+        },
+        "removal_rationale": {
+          "type": "string",
+          "description": "Filled only on removal. Required per spec §6.6."
+        },
+        "addition_rationale": {
+          "type": "string",
+          "description": "Required for new additions per spec §6.6."
+        }
+      }
+    }
+  }
+}

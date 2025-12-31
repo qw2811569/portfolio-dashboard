@@ -1,0 +1,15 @@
+{
+  "version": "2.338.0",
+  "commit": "197ca027b90de199464dee3bb9ff198a1db60967",
+  "sourceSha256": "7abd101f91fcd500c11b1140dc6856ff9eea75789cc5501be8c6392f99980d42",
+  "packageSha256": "af4b794c1bc41d73d40535e3fe092a39f9679cd8d965954c2aca25a05ca41d32",
+  "sdkVersion": "8.0.425",
+  "nodeVersion": "24.13.1",
+  "nodeSha256": "30215f90ea3cd04dfbc06e762c021393fa173a1d392974298bbc871a8e461089",
+  "lockDigests": {
+    "Sdk": "b833270dc24013047708ef8d01c4ea366ea7dac3b83dfc046b84a30546b98b89",
+    "Runner.Sdk": "ab77e80d5908b0b6ceb53338407bf5dae735e8183910d9f82891f7bacec68f4b",
+    "Runner.Common": "71492464fbc2f2fd63f1a502c1b9d424193019445794e1c95d73ddb013aa974b",
+    "Runner.Worker": "865a3889ded553866ee3dd5574dfdd02f627848a29eb424243ba5e5cd504e49f"
+  }
+}

@@ -1,0 +1,179 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/qw2811569/test/schemas/podcast-cron-health.schema.json",
+  "title": "Podcast cron health JSON (dashboard input)",
+  "description": "Written to .tmp/server-health/podcast-cron-latest.json after each run. Read by dashboard view 2 + notification helpers.",
+  "type": "object",
+  "required": [
+    "run_id",
+    "attempt_id",
+    "level",
+    "verdict",
+    "as_of",
+    "max_age_sec",
+    "stale_after",
+    "cron_host_id"
+  ],
+  "properties": {
+    "run_id": {
+      "type": "string",
+      "pattern": "^[0-9]{8}-[0-9]{4}$"
+    },
+    "attempt_id": {
+      "type": "string",
+      "pattern": "^[0-9]{8}-[0-9]{4}-a[0-9]{2,}$"
+    },
+    "level": {
+      "type": "string",
+      "enum": ["L0", "L1", "L2", "L3", "L4", "BLOCK"]
+    },
+    "verdict": {
+      "type": "string",
+      "enum": ["ADOPTED", "REVISION", "BLOCK", "EMERGENCY_CARRYOVER"]
+    },
+    "as_of": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "max_age_sec": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Per plan §8.3 — after this many seconds dashboard marks 過期紅燈."
+    },
+    "stale_after": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "next_expected_run": {
+      "type": ["string", "null"],
+      "description": "ISO-8601 UTC of the next scheduled cron run (Mon 16:40 / Wed 13:35 / Fri 13:35 Asia/Taipei). Single source of truth for the dashboard's missed-run / liveness detection. null only if no slot resolves (never with the current schedule)."
+    },
+    "snapshot_as_of": {
+      "type": ["string", "null"],
+      "format": "date",
+      "description": "Run-level representative close snapshot date across decision_rows, chosen by majority date with latest-date tie break."
+    },
+    "snapshot_freshness_status": {
+      "type": ["string", "null"],
+      "enum": ["fresh", "stale", "missing", null],
+      "description": "Trading-day-aware run-level freshness for snapshot_as_of from src/lib/freshness.js."
+    },
+    "snapshot_lag_trading_days": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "description": "Trading days elapsed from run-level snapshot_as_of to the run's Taipei market date."
+    },
+    "crashed": {
+      "type": "boolean",
+      "description": "true only for the minimal marker written by writeCrashHealth() when the cron throws before completing. Tells the dashboard to render an explicit CRASHED state."
+    },
+    "last_error": {
+      "type": "string",
+      "description": "Truncated error message accompanying a crashed marker."
+    },
+    "trustworthy_for_recording": { "type": "boolean" },
+    "cron_host_id": { "type": "string" },
+    "sources_used": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Data sources used by the cron run; rendered in the dashboard freshness/status bar."
+    },
+    "universe_version_pinned": { "type": "string" },
+    "spec_version_pinned": { "type": "string" },
+    "decision_rows": {
+      "type": "array",
+      "description": "Dashboard-ready per-stock decision rows. Carries true 4-dimension scores that are not representable in the legacy markdown table.",
+      "items": {
+        "type": "object",
+        "required": ["code", "name", "status", "signal_score", "action", "dimensions"],
+        "properties": {
+          "code": { "type": "string" },
+          "name": { "type": "string" },
+          "label": { "type": "string" },
+          "status": { "type": "string" },
+          "signal_score": { "type": ["number", "null"] },
+          "action": { "type": "string" },
+          "secondary_action": { "type": ["string", "null"] },
+          "rationale": { "type": "string" },
+          "chip_regime": { "type": "string" },
+          "valuation_band": { "type": "string" },
+          "dimensions": {
+            "type": "object",
+            "required": ["value", "growth", "flow", "risk"],
+            "properties": {
+              "value": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+              "growth": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+              "flow": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+              "risk": { "type": ["number", "null"], "minimum": 0, "maximum": 100 }
+            }
+          },
+          "dimension_rationales": { "type": "object" },
+          "triggers_matched": { "type": "array" },
+          "exit_signals_remaining": { "type": "array" },
+          "trigger_lines": {
+            "type": ["object", "null"],
+            "properties": {
+              "hold": { "type": "string" },
+              "exit": { "type": "string" },
+              "watch": { "type": "string" }
+            }
+          },
+          "decision_degraded": {},
+          "action_capped_by_chip": {},
+          "snapshot_as_of": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "Latest price row date used for the close snapshot."
+          },
+          "snapshot_age_minutes": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "description": "Raw minutes since snapshot_as_of close time; kept for audit and may be large across holidays."
+          },
+          "snapshot_freshness_status": {
+            "type": ["string", "null"],
+            "enum": ["fresh", "stale", "missing", null],
+            "description": "Trading-day-aware freshness status for the latest price row."
+          },
+          "snapshot_freshness_reason": {
+            "type": ["string", "null"],
+            "description": "Machine-readable freshness reason from src/lib/freshness.js."
+          },
+          "snapshot_lag_trading_days": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "description": "Trading days elapsed from snapshot_as_of to the run's Taipei market date."
+          }
+        }
+      }
+    },
+    "last_5_runs": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "required": ["run_id", "attempt_id", "level", "verdict", "duration_s"],
+        "properties": {
+          "run_id": { "type": "string" },
+          "attempt_id": { "type": "string" },
+          "level": { "type": "string" },
+          "verdict": { "type": "string" },
+          "duration_s": { "type": "number" }
+        }
+      }
+    },
+    "open_issues": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["dedupe_key", "level"],
+        "properties": {
+          "dedupe_key": { "type": "string" },
+          "level": { "type": "string" },
+          "first_seen": { "type": "string", "format": "date-time" },
+          "occurrences": { "type": "integer", "minimum": 1 }
+        }
+      }
+    }
+  }
+}

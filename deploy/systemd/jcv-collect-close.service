@@ -1,0 +1,15 @@
+[Unit]
+Description=JCV cron · collect-close
+After=network.target
+
+[Service]
+Type=oneshot
+User=chenkuichen
+WorkingDirectory=/home/chenkuichen/app/portfolio-dashboard
+EnvironmentFile=/home/chenkuichen/app/portfolio-dashboard/.env.local
+ExecStartPre=/usr/bin/curl -fsS --max-time 5 --retry 30 --retry-delay 2 --retry-connrefused http://127.0.0.1:3000/healthz
+ExecStart=/usr/bin/curl -fsSL --max-time 300 \
+  -H "Authorization: Bearer ${CRON_SECRET}" \
+  http://127.0.0.1:3000/api/cron/collect-close
+StandardOutput=journal
+StandardError=journal

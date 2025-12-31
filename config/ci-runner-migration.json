@@ -1,0 +1,129 @@
+{
+  "schemaVersion": 1,
+  "targetLabel": "jcv-staging-ci",
+  "status": "bootstrap-candidate-not-activated",
+  "owner": "Codex",
+  "jobs": [
+    {
+      "workflow": "ci.yml",
+      "job": "detect-paths",
+      "disposition": "pending-development-ci",
+      "purpose": "manual hosted-quota fallback"
+    },
+    {
+      "workflow": "ci.yml",
+      "job": "verify-local",
+      "disposition": "pending-development-ci",
+      "purpose": "install, static checks, tests, build"
+    },
+    {
+      "workflow": "ci.yml",
+      "job": "verify-agent-bridge",
+      "disposition": "pending-development-ci",
+      "purpose": "install and Bridge tests"
+    },
+    {
+      "workflow": "visual-canonical-gate.yml",
+      "job": "canonical-visual",
+      "disposition": "pending-development-ci",
+      "purpose": "build and visual regression"
+    },
+    {
+      "workflow": "backlog-sentinel.yml",
+      "job": "backlog-tracker",
+      "disposition": "pending-development-ci",
+      "purpose": "backlog code tests"
+    },
+    {
+      "workflow": "nightly-health.yml",
+      "job": "health",
+      "disposition": "pending-development-ci",
+      "purpose": "codebase lint and typecheck, not production health"
+    },
+    {
+      "workflow": "weekly-health.yml",
+      "job": "health",
+      "disposition": "pending-development-ci",
+      "purpose": "codebase baseline, lint and typecheck"
+    },
+    {
+      "workflow": "ci-queue-slo.yml",
+      "job": "queue-slo",
+      "disposition": "pending-development-ci",
+      "purpose": "GitHub queue observation"
+    },
+    {
+      "workflow": "ci-runner-bootstrap.yml",
+      "job": "runner-bootstrap",
+      "callerWorkflow": "ci-queue-slo.yml",
+      "callerJob": "runner-bootstrap",
+      "disposition": "development-ci",
+      "targetLabel": "jcv-staging-ci-1307-20261009",
+      "purpose": "isolated JIT acceptance only; not standard route activation"
+    },
+    {
+      "workflow": "runner-cancel-canary.yml",
+      "job": "runner-cancel-victim",
+      "disposition": "pending-retire-with-production-runner",
+      "purpose": "legacy root watcher cannot be transplanted by changing a label"
+    },
+    {
+      "workflow": "runner-cancel-canary.yml",
+      "job": "runner-cancel-successor",
+      "disposition": "pending-retire-with-production-runner",
+      "purpose": "legacy root watcher cannot be transplanted by changing a label"
+    },
+    {
+      "workflow": "visual-canonical-gate.yml",
+      "job": "detect-paths",
+      "disposition": "pending-development-ci",
+      "purpose": "merge-ready visual path filter; same light runner route"
+    }
+  ],
+  "activationPrerequisites": [
+    "independent review of the exact artifact",
+    "isolated low UID and bounded disk, CPU, memory and tasks",
+    "metadata, host network, HOME and socket negative controls",
+    "CI and agent share the host kernel lock throughout command and writer cleanup",
+    "root-owned exact revision admission before any unreviewed job code executes",
+    "actual GitHub install/build/test logs and all migrated observation jobs",
+    "production baseline/readback and old jobs drained before disabling old runner"
+  ],
+  "phase": "bootstrap-only",
+  "baseSha": "f8720105521728f1c9746070af202ace377da31a",
+  "baselineRoutes": {
+    "backlog-sentinel.yml:backlog-tracker": "${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON('[\"self-hosted\",\"jcv-code-dev-ci\"]') }}",
+    "charter-owner-ledger-lint.yml:lint": "ubuntu-24.04",
+    "ci-hosted-fallback.yml:recover": "${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON('[\"self-hosted\",\"jcv-code-dev-ci\"]') }}",
+    "ci-queue-slo.yml:queue-slo": "${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON('[\"self-hosted\",\"jcv-code-dev-ci\"]') }}",
+    "ci.yml:detect-paths": "${{ (vars.CI_HOSTED_AVAILABLE == 'true' || github.event_name == 'workflow_dispatch' && inputs.runner == 'hosted') && 'ubuntu-24.04' || fromJSON('[\"self-hosted\",\"jcv-code-dev-ci\"]') }}",
+    "ci.yml:verify-local": "${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON(needs.detect-paths.outputs.pool || '[\"self-hosted\",\"jcv-code-dev-ci\"]') }}",
+    "ci.yml:verify-agent-bridge": "${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON(needs.detect-paths.outputs.pool || '[\"self-hosted\",\"jcv-code-dev-ci\"]') }}",
+    "nightly-health.yml:health": "${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON('[\"self-hosted\",\"jcv-code-dev-ci\"]') }}",
+    "pr-scope.yml:pr-scope": "${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON('[\"self-hosted\",\"jcv-code-dev-ci\"]') }}",
+    "runner-cancel-canary.yml:runner-canary-preflight": "ubuntu-24.04",
+    "runner-cancel-canary.yml:runner-cancel-victim": ["self-hosted", "jcv-code-dev-ci"],
+    "runner-cancel-canary.yml:runner-cancel-successor": ["self-hosted", "jcv-code-dev-ci"],
+    "visual-canonical-gate.yml:canonical-visual": "${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON('[\"self-hosted\",\"jcv-code-dev-ci\"]') }}",
+    "weekly-health.yml:health": "${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON('[\"self-hosted\",\"jcv-code-dev-ci\"]') }}",
+    "visual-canonical-gate.yml:detect-paths": "${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON('[\"self-hosted\",\"jcv-code-dev-ci\"]') }}"
+  },
+  "hostedLane": {
+    "status": "candidate-canary-pending",
+    "controller": "ci-hosted-fallback.yml",
+    "canaryRequired": true,
+    "requestedLabels": ["self-hosted", "jcv-code-dev-ci"],
+    "heavyAdmission": "disabled"
+  },
+  "runner21Retained": true,
+  "baselineWorkflowDigests": {
+    "ci.yml": "2e48209a3193a434b54ff67fb554eb4a767637c258d4ec1f453eda1304da7855",
+    "backlog-sentinel.yml": "730f933f02772f367b8b522880f6ad36ed2500d8ff7eb640ed7f1c434638d1ff",
+    "nightly-health.yml": "cb6f9a765a14e5125fe3e31aea9a7bc832990e0c47d17215de882a83e349020c",
+    "runner-cancel-canary.yml": "69fe79bf42416a75c085c621273d02df185fc2d37ed333cb474f970fe6f82efb",
+    "visual-canonical-gate.yml": "462e69352793c5a971aa3e0ba09939e85d9412798c2efb995b38b5ae7846fec5",
+    "weekly-health.yml": "1af7f62944b2b365da6922030e42cd2fc9b96e7a5c6f147821d885ebc87bd336",
+    "pr-scope.yml": "889dbb67698b1e7dcb06ec96df4f8cfda99bc20c4ff5c5e79745a47955321d44",
+    "ci-hosted-fallback.yml": "8af9732fd5f4745a5614a75238445ec1be2bdd4e2a42810fba8ee2ecf2e822bb"
+  }
+}

@@ -1,0 +1,503 @@
+{
+  "project": "Portfolio Dashboard — 持倉分析系統",
+  "updated": "2026-09-28",
+  "architecture": {
+    "frontend": {
+      "stack": "Vite + React 18 + Zustand + React Query",
+      "deploy": "Each dev VM serves nginx + dist (atomic releases). webhook on push auto-stashes dirty worktree before pull, checks deep-scan blocksDeploy gate (`summary.blocksDeploy === true` blocks; `[skip deep-scan]` bypass; stale/missing report skips), runs npm ci + build + atomic dist swap, reloads jcv-api, and drops the deploy stash after success. Vercel disconnected 2026-04-28 (cold backup only).",
+      "entry": "src/main.jsx → src/App.jsx → AppShellFrame",
+      "panels": ["holdings", "events", "news", "daily", "research", "trade", "log"]
+    },
+    "backend": {
+      "stack": "Express on pm2 (scripts/vercel-api-server.mjs · runs on each dev VM · Node 20+)",
+      "endpoints": 18,
+      "crons": "23 systemd timer units source-expected (18 core + 5 FinMind warmers after PR-HPI-3g; 20 services / 43 unit files in source). Installer ran on jcv-dev after #1201 merged (2026-09-29 Taipei): systemctl list-timers shows 23 timers incl. jcv-benchmark-lane-verify.timer, installed unit hashes equal the release (.tmp/vm-benchmark-verify-install/02-verify.txt, local receipt). Source of truth: deploy/install-cron-systemd.sh; inventory: docs/runbooks/vm-full-stack-sync.md §timers",
+      "ai": "Claude Sonnet 4.6 via Anthropic API",
+      "storage": "GCS primary (22 keyspace · STORAGE_PRIMARY_*=gcs since 2026-04-26) · Vercel Blob shadow read on (write off · cost=0)"
+    },
+    "vms": {
+      "model": "Two independent symmetric dev environments (each runs full stack)",
+      "instances": [
+        {
+          "name": "bigstock",
+          "ip": "35.236.155.62",
+          "url": "https://35.236.155.62.sslip.io/",
+          "owner": "sovereign dev VM"
+        },
+        {
+          "name": "jcv-dev",
+          "ip": "34.80.207.76",
+          "url": "http://34.80.207.76/",
+          "owner": "sovereign dev VM · 2026-04-28 切離 Vercel hosting"
+        }
+      ],
+      "host": "GCP e2-standard-4 (asia-east1-b)",
+      "services_per_vm": [
+        "nginx (持倉看板 root)",
+        "Agent Bridge (port 9527 · /agent-bridge/)",
+        "jcv-api (Express · port 3000)",
+        "jcv-deploy-webhook (port 3010)",
+        "systemd cron timers"
+      ],
+      "purpose": "Each VM = sovereign complete dev env (持倉看板 + Agent Bridge + cron + GCS + LLM orchestration)"
+    },
+    "knowledgeBase": {
+      "status": "STATIC (build-time) → migrating to RUNTIME (VM API)",
+      "files": {
+        "src/data/companyProfiles.json": "35 stocks — company profiles",
+        "src/data/themeClassification.json": "30 stocks — theme/supply-chain mapping",
+        "src/data/themes.json": "industry themes + upstream/midstream/downstream",
+        "src/data/supplyChain.json": "supply chain relationships",
+        "src/lib/knowledge-base/*.json": "7 analysis frameworks"
+      },
+      "importPoints": 11,
+      "migration": "infra-01 + infra-04"
+    },
+    "dataFlow": {
+      "FinMind API": "台股財報/營收/籌碼/估值 (1600 req/hr)",
+      "Google News RSS": "每日盤後 systemd timer 自動蒐集 → GCS bucket → /api/news-feed",
+      "Anthropic Claude": "收盤分析 + 深度研究 (server-side)",
+      "GCS primary": "news-feed, target-prices, brain-state, research artifacts (22 keyspace · 2026-04-26 起 primary)",
+      "Vercel Blob (legacy)": "shadow read still on for divergence detection · write disabled · cold backup only",
+      "localStorage": "持股/事件/研究歷史 (client-side, 無 DB)"
+    }
+  },
+  "health": {
+    "tests": "1349 passed / 225 files (R31 closure 2026-04-28)",
+    "lint": "0 errors, 0 warnings",
+    "build": "clean (0 vite circular chunk warnings since R31+1 fix · single 847KB initial bundle)",
+    "lighthouse": "perf 0.86 / LCP 3.31s / FCP 3.16s / CLS 0 / TBT 0 (R31 R8 mobile)",
+    "lastSprint": "R31 (R29-R30 hostile QA bug consensus · 19/19 HIGH closed · LCP 30.6s → 3.31s · 9 round mutual QA)",
+    "activeSprint": "R32 docs cleanup (in progress · 168 → ~80 active md target)",
+    "auditTrail": "docs/audits/2026-04-28-r29-r30-bug-consensus.md",
+    "taskBacklog": {
+      "P0": 0,
+      "P1": 4,
+      "P2": 8,
+      "P3-future": 2,
+      "total": 14
+    }
+  },
+  "workDivision": {
+    "Claude": {
+      "focus": "架構決策 + 自寫 production code（component / hook / lib / test）+ deploy 操作 + multi-LLM 跨人格 review · 跟 Codex 平行下海",
+      "activeTaskIds": ["infra-01"],
+      "load": "high",
+      "color": "#E87B35",
+      "note": "2026-04-26 RULE 0 修訂：撤掉「Claude 不碰實作」舊紀律 · Claude 與 Codex 都下海寫 code、互相 review · 仍 Claude 主辦架構 / spec / decision / memory / 跨 LLM 協調"
+    },
+    "Codex": {
+      "focus": "production code 實作（UI / runtime / 重構 / 大量 callsite refactor）+ deploy 操作 + Vercel cold backup ops · 跟 Claude 平行下海",
+      "activeTaskIds": ["infra-02", "infra-04", "feat-02", "feat-03", "feat-06"],
+      "load": "high",
+      "color": "#10A37F"
+    },
+    "Qwen": {
+      "focus": "QA + 廣度測試補齊 + 邊界 / 機械 gap 檢測 · 真需要廣度並行研究時才派",
+      "activeTaskIds": ["feat-04", "feat-05", "test-01", "test-02", "test-03"],
+      "load": "on-demand",
+      "color": "#615EFF",
+      "note": "2026-04-24 起：CLI 安裝改派 Codex（Qwen 燒錢 · per memory feedback_qwen_costs_money）；Qwen 只在 hostile QA / 廣度並行才上"
+    },
+    "Gemini": {
+      "focus": "用戶盲點審查 + multi-LLM 反駁 + 競品 visual reference scan（不做資料蒐集 · FinMind 統一處理）",
+      "activeTaskIds": ["infra-01-consensus"],
+      "load": "on-demand",
+      "color": "#EA4335",
+      "note": "2026-04-15 角色調整：廢除公開資料蒐集 lane · 改 consensus round 反駁者 · 外部資料走 FinMind"
+    }
+  },
+  "improvements": [
+    {
+      "id": "infra-01",
+      "category": "infrastructure",
+      "priority": "P0",
+      "title": "Knowledge API runtime 化",
+      "why": "知識庫 JSON 目前 build-time 打包 — 每改一次要重 build dist + atomic deploy。搬到 VM runtime 讀，改 JSON 立刻生效不用 redeploy",
+      "owner": "Claude"
+    },
+    {
+      "id": "infra-04",
+      "category": "infrastructure",
+      "priority": "P0",
+      "title": "前端 11 個 static import 改 fetch VM API",
+      "why": "stockClassifier(3) + coverageAdapter(3) + knowledgeBase(7) 等 11 個 import 改成 runtime fetch",
+      "owner": "Codex"
+    },
+    {
+      "id": "infra-02",
+      "category": "infrastructure",
+      "priority": "P1",
+      "title": "VM 加 HTTPS + Auth token",
+      "why": "目前 HTTP 裸奔 + 無 auth — 任何人打 API 都能動 task。Nginx + Let's Encrypt + BRIDGE_AUTH_TOKEN",
+      "owner": "Codex"
+    },
+    {
+      "id": "infra-03",
+      "category": "infrastructure",
+      "priority": "P1",
+      "title": "VM 裝 Codex/Qwen/Gemini CLI + API keys",
+      "why": "Agent Bridge dispatch 需要 CLI 跑在 VM。現在沒裝，沒法真的派工",
+      "owner": "Qwen"
+    },
+    {
+      "id": "feat-02",
+      "category": "features",
+      "priority": "P1",
+      "title": "News vs Events UI 完全分離",
+      "why": "consensus: news=純資訊無方向，event=預測+復盤。目前卡片長一樣用戶會搞混",
+      "owner": "Codex"
+    },
+    {
+      "id": "feat-03",
+      "category": "features",
+      "priority": "P2",
+      "title": "權證 → 標的股 UI + 目標價連動",
+      "why": "權證有 underlyingCode 但 UI 沒顯示標的名稱；應用標的股的券商報告",
+      "owner": "Codex"
+    },
+    {
+      "id": "feat-04",
+      "category": "features",
+      "priority": "P2",
+      "title": "Target freshness 調 7/30 天 + UI noise 評估",
+      "why": "用戶決定 7/30 比 30/90/120 合理，但要先 snapshot 避免警告爆量",
+      "owner": "Qwen"
+    },
+    {
+      "id": "feat-05",
+      "category": "verification",
+      "priority": "P2",
+      "title": "全組合研究權證策略行為驗證",
+      "why": "commit 6f98f0c 加了 Delta/Theta/IV 框架但沒跑真的 research 驗 AI 是否遵守",
+      "owner": "Qwen"
+    },
+    {
+      "id": "feat-06",
+      "category": "features",
+      "priority": "P2",
+      "title": "Auto-classifier 增量重分類 + 低信心 badge",
+      "why": "現在每次 full recompute；低信心標示還是純文字 — 應改 badge + 只重算 stale",
+      "owner": "Codex"
+    },
+    {
+      "id": "feat-07",
+      "category": "features",
+      "priority": "P2",
+      "title": "Dashboard 視覺改《去他的世界末日》風格",
+      "why": "目前深色 tech 風跟產品氣氛不合 — 改成 1970s 英式公路片調性（奶油底、鼠尾草綠、赤陶紅、打字機字型）",
+      "owner": "Codex"
+    },
+    {
+      "id": "test-01",
+      "category": "testing",
+      "priority": "P2",
+      "title": "權證 enrichment 負測試",
+      "why": "missing underlyingCode / cron fetch fail / fallback 沒 test 保護",
+      "owner": "Qwen"
+    },
+    {
+      "id": "test-02",
+      "category": "testing",
+      "priority": "P2",
+      "title": "Freshness 邊界測試 (7/30 天)",
+      "why": "6d=fresh / 7d=aging / 29d=aging / 30d=stale 邊界沒測 → regression risk",
+      "owner": "Qwen"
+    },
+    {
+      "id": "test-03",
+      "category": "testing",
+      "priority": "P2",
+      "title": "Multi-stock event inference 測試",
+      "why": "autoReviewEvent basket event 的 entry/exit code overlap 沒驗",
+      "owner": "Qwen"
+    },
+    {
+      "id": "struct-01",
+      "category": "architecture",
+      "priority": "P3-future",
+      "title": "持股/事件資料持久化 (PostgreSQL / SQLite)",
+      "why": "目前全 localStorage — 換瀏覽器就沒資料、無法多裝置同步、無歷史追蹤",
+      "owner": "TBD"
+    },
+    {
+      "id": "struct-02",
+      "category": "architecture",
+      "priority": "P3-future",
+      "title": "Vercel API → VM 打長任務",
+      "why": "Vercel serverless 最長 300s；全組合研究可能超時。VM 可跑無限時長",
+      "owner": "TBD"
+    },
+    {
+      "id": "rc1b-01",
+      "category": "robustness",
+      "priority": "P1",
+      "title": "RC1b: bound cron/storage-layer upstream fetches (deferred from PR #755)",
+      "why": "RC1 (#755) 只綁 user-facing 熱路徑 fetch。剩 cron/storage 未界定 fetch，各站 timeout 語意不同(cron failure-marker vs storage-retry)故延後。最高優先 api/cron/finmind-health.js:~28 — 無界 fetch 讓 handler 進不了 catch → failure marker 沒寫(破 RC2 #754 契約)。其餘: collect-target-prices/snapshot-portfolios/warm-finmind-dataset/confirm-daily-report/generate-daily-analysis(x2)/_lib/signed-url/_lib/singleton-store。多數走注入 fetchImpl/store adapter,naive grep 抓不到。",
+      "owner": "Claude"
+    },
+    {
+      "id": "proc-01",
+      "category": "process",
+      "priority": "P2",
+      "title": "派工 brief 送出前檢查 CLAIM→WITNESS matrix（或「無量詞」宣告）",
+      "why": "#1163 在 multi-llm 派工範本加了 CLAIM→WITNESS matrix，#1165 的派工 brief（從同一個 main 開工）卻沒填也照樣送出——規則只在範本裡、沒有東西在派工時檢查（鐵律 15：工具存在≠工具會跑）。候選：scripts/launch-codex.sh 送出前檢查 brief 有 matrix 或明文「無量詞」，缺就拒送並印理由。來源：.tmp/1165-trace-flake/consensus.md Retro R2。",
+      "owner": "Claude"
+    },
+    {
+      "id": "struct-03",
+      "category": "architecture",
+      "priority": "P3",
+      "title": "getTaipeiClock 兩份實作合一",
+      "why": "src/lib/datetime.js:275 與 src/lib/utils.js:83 各有一份 getTaipeiClock（同樣的 Intl 參數與 normalizeClockHour），改一份另一份不會跟著改；同一個時鐘兩個權威。#1105 discovery 時發現，不在 #1105 範圍。",
+      "owner": "TBD"
+    },
+    {
+      "id": "infra-05",
+      "category": "infrastructure",
+      "priority": "P2",
+      "title": "check:entry-guard：production script 的主程式判斷一律走 isMainModule",
+      "why": "systemd 經 /var/www/app/current（symlink）啟動 script；拿 argv[1] 直接比 import.meta.url 的寫法會跳過 main、exit 0、什麼都不印，systemd 還記成功。#1000 修過一次（scripts/lib/is-main-module.mjs），HPI-3e 的 scripts/notify-unit-failure.mjs 又寫了一次＝同一類第二次（鐵律 16）。做一支 gate 掃 scripts/**/*.mjs 與 agent-bridge-standalone/workers/*.mjs，接 verify:local:static。",
+      "owner": "TBD"
+    },
+    {
+      "id": "proc-02",
+      "category": "process",
+      "priority": "P2",
+      "title": "worktree 封存流程做成 runner（sandbox:gc 的 --archive 模式）",
+      "why": "2026-09-28 同一天手動跑了四批：status -uall --ignored → tar＋sha256＋解出比對 OK 行數 → 逐檔 blob 對 main → archive ref＋bundle。輸出由輸入決定、會再跑（鐵律 15）。runner 只產封存與 coverage 報告，刪除仍要非執行模型複審（鐵律 17）。流程與踩過的坑：.tmp/worktree-archive-2026-09-28{,b,c,d}/。",
+      "owner": "TBD"
+    },
+    {
+      "id": "proc-03",
+      "category": "process",
+      "priority": "P3",
+      "title": "派工 brief 裡給 agent 的暫存目錄不得寫進測試",
+      "why": "HPI-3e Impl A 的 brief 叫 Codex「沙箱放 .tmp-codex/」，結果兩支測試共用它，一支 afterAll 刪整個目錄、一支 check-then-delete，平行跑時互刪（ea36e04d）。brief 範本加一行：測試一律 mkdtemp(os.tmpdir())，brief 的暫存路徑只給 agent 自己用。",
+      "owner": "Claude"
+    },
+    {
+      "id": "test-04",
+      "category": "testing",
+      "priority": "P2",
+      "title": "週報 live witness 的資料形狀 manifest",
+      "why": "#1103 retro 雙方同意的落地 2：tests/e2e/weeklyExportLive.spec.mjs 的 expected 由 fixture 算出，但 fixture 本身的形狀（哪些列、哪些欄位、哪些邊界）沒有獨立宣告；改 fixture 就會讓 oracle 跟著變。要一份不自動重生、改動會在 review 顯示 diff 的 manifest。來源：.tmp/1172-paused-duration/retro.md、.tmp/1103-weekly-export-asof/retro.md。",
+      "owner": "TBD"
+    },
+    {
+      "id": "feat-08",
+      "category": "feature",
+      "priority": "P2",
+      "title": "HPI runner 的 target 封存完成閘門",
+      "why": "decision v29 §3.7 G8 把預設 target 改成「台北今天之前的最後交易日」，但雙方明文不宣稱完成性：collect-close 22:00 只是開始、不是封存完成的 oracle，前一晚延遲到 03:30 之後時，昨天一樣會寫 holdings_missing tombstone。需要一個封存就緒 oracle 與對應的 terminal tuple（不能假報成 invalid_target）。來源：.tmp/hpi-3e/discussion.md Round 37。",
+      "owner": "TBD"
+    },
+    {
+      "id": "proc-04",
+      "category": "process",
+      "priority": "P2",
+      "title": "mutation runner：執行前 manifest、patch digest 去重、只有「預測的斷言以預測的理由紅」才算 KILLED",
+      "why": "#1156 retro 雙方同意（.tmp/1156-group-leader-fallback/retro.md）：兩支同一注入的 mutant 被報成兩支；HPI-3e 同日也有兩支「紅了但理由不對」被當成 KILLED。規則寫在範本裡擋不住（鐵律 15），要 runner：執行前 manifest（mutation_id、patch、要破壞的行為維度、預期具名斷言與訊息特徵、對照）、patch digest 拒絕重複、乾淨 BASE 先綠、從原始 log 取具名紅燈；預測不符列 REVIEW_REQUIRED 由另一方讀 log，runner 不代簽語義。原型：.tmp/hpi-3e/claude-evidence/{supervisor,worker}-mutation/mutants.py。",
+      "owner": "TBD"
+    },
+    {
+      "id": "infra-06",
+      "category": "infrastructure",
+      "priority": "P1",
+      "title": "部署狀態機做 systemd timer reconcile，不再靠人手在 VM 跑 installer",
+      "why": "PR-HPI-2b 加了 timer，VM 沒跑 installer；server-health 的 REQUIRED_TIMERS 由 source 產生 ⇒ deep-scan P0 ⇒ webhook 部署閘門從 2026-09-25 起擋下 33 次部署（9/28 手動解除，.tmp/vm-unblock-2026-09-28/）。source 要求的集合與 VM 已安裝的集合由人手同步是根因。前提（Codex，.tmp/hpi-3e/retro.md）：從 content-addressed 已審 release 產生差異計畫、先 replay、保存 live baseline（unit bytes／enabled／active）、失敗能還原舊 unit bytes、安裝後讀回 hash 與集合再跑 deep-scan 才承認 deployed；舊報告只因待安裝的同一組 timer 而 P0 時，修復路徑只對該差異開。過渡期：新增 timer 的 PR body 必須寫合併後的 installer＋deep-scan 步驟。",
+      "owner": "TBD"
+    },
+    {
+      "id": "proc-05",
+      "category": "process",
+      "priority": "P2",
+      "title": "side-effect hook 的入口 witness：no-op 預設的 hook 必須從正式入口證明真的送得出去",
+      "why": "HPI runner 的 notifyAlert 預設是 no-op，worker 沒傳，而且等級 'warning' 被 notify-alert 拒絕、錯誤被 runner 吞掉——兩種告警從來送不出去，runner 單元測試注入的 mock 什麼都收（PR-HPI-3e R42／R43）。Codex 反駁「grep 到有 production 傳入」不夠：要從正式入口觸發（same_day_input_conflict、revision attempt ≥ 3），驗 notifier 實收合法 P0–P2、dedupe key、skipped／throw 有記錄且主 outcome 不變。紅輸入：worker 刪掉 notifyAlert 傳參；P1 改回 warning。",
+      "owner": "TBD"
+    },
+    {
+      "id": "test-05",
+      "category": "testing",
+      "priority": "P3",
+      "title": "append-only 測試四條共用一次全 repo 掃描",
+      "why": "tests/scripts/check-append-only-prettier-stable.test.mjs 四條各自 runCheck({ root: REPO_ROOT })；#1199 隔離後單獨跑仍 16.4／16.8／8.4／7.2 s（上限 30 s，餘裕約 1.8 倍）。評估共用一份掃描結果，以 CI 實測確認時間與覆蓋不變（Codex HPI-3e R63，non-blocking）。",
+      "owner": "TBD"
+    },
+    {
+      "id": "infra-07",
+      "category": "infrastructure",
+      "priority": "P3",
+      "title": "benchmark priceReturn lane 人工單 key 修補工具（有缺口才做）",
+      "why": "HPI decision §2.3 v30「跨日人工修補另案」：writer 不 backfill，某個 storage date 的 lane 壞掉或缺漏時沒有工具補。觸發條件＝PR-HPI-3g verifier 真的對某個 key 告警；不預先做。",
+      "owner": "TBD"
+    },
+    {
+      "id": "proc-06",
+      "category": "process",
+      "priority": "P3",
+      "title": "check:doc-freshness-stamp 的「今天」改用台北日期",
+      "why": "gate 用 UTC 判今天：台北 00:00–08:00 寫台北日期的戳記會被判成未來日（2026-09-29 #1199 實際踩到，改寫 09-28 才過）。評估改 Asia/Taipei，並保留「未來日」拒絕。",
+      "owner": "TBD"
+    },
+    {
+      "id": "infra-08",
+      "category": "infrastructure",
+      "priority": "P3",
+      "title": "benchmark verifier 的 GCS generation 格式與 HPI store 對齊",
+      "why": "api/_lib/benchmark-lane-verifier.js:28 與 scripts/verify-benchmark-price-return.mjs:47 用 /^\\d+$/，會接受 \"0\"、\"007\"；api/_lib/holdings-price-index-store.js:1160 用 /^[1-9][0-9]*$/。G5 admission 走 verifier 的 regex，所以一個回 \"0\" 的非 GCS 讀取會被當 authoritative。GCS 實際不會給 0，現行無已知觸發；統一成單一 export 並補 \"0\"／前導零的拒絕測試。",
+      "owner": "TBD"
+    },
+    {
+      "id": "ops-token-01",
+      "category": "security",
+      "priority": "P2",
+      "title": "GITHUB_TOKEN 只給送告警的 unit",
+      "why": "2026-09-30 權杖寫入 /etc/agent-bridge/secrets.env 後，引用該檔的 unit 都拿到它；其中 collect-corporate-action-preannouncements、morning-note 沒有 GitHub 告警路徑（Codex secrets-units R8／R10 盤點；podcast 經 gh 開 issue，屬 ALERTING）。拆出只給 ALERTING 的 env 檔，或從這兩個 unit 移除該行（先確認它們不需要檔內其他鍵）。同 UID 可讀彼此 /proc/<pid>/environ，隔離本來就弱。另：podcast 的 GH_BIN 預設是 Mac 路徑 /opt/homebrew/bin/gh，VM 上是否可用要讀回。",
+      "owner": "Claude"
+    },
+    {
+      "id": "podcast-notion-sync-shared-lock",
+      "category": "robustness",
+      "priority": "P2",
+      "title": "Podcast Notion 同步工具：共用 delivery job 的 production lock；逐字稿首跑無 sidecar 時 fail-closed；逐字稿記錄 readback_at",
+      "why": "2026-10-01 Notion 共同維護（R052）覆核時 Codex R2 查到：只有 run-podcast-delivery-job.mjs:946 取 withProductionLock；sync-staged-recording-notion.mjs:16-33 與 sync-transcript-to-notion.mjs:1742-1787,1806-1837 會寫同集頁卻不取鎖，現在靠『只在沒有 job 時手動跑』的程序規則。另 R4 查到 sync-transcript-to-notion.mjs:1440-1445 在 data/notion-sync-state.json 沒有該頁紀錄時只印 live_drift=UNKNOWN 就放行 --apply，可覆蓋無歸屬頁尾，現靠人工先 dry-run＋fetch 確認。R5 另查到逐字稿工具讀回後沒有記錄明確的 readback_at（synced_at 是寫 sidecar 的時間），收據目前只能寫『已讀回、時間未記錄』。EP60 前不動 podcast 工具，另案 PR。見 docs/decisions/2026-10-01-notion-joint-maintenance.md §4、§5。",
+      "owner": "TBD"
+    },
+    {
+      "id": "proc-codex-slot-runner",
+      "category": "process",
+      "priority": "P2",
+      "title": "Codex 派工佔用改由 runner 寫：取得鎖與啟動同一段、失敗釋放、異常退出／stale owner",
+      "why": "本機 Codex 一次只跑一個，現在靠各對話讀寫 .tmp/session-coordination.md 散文行排隊。2026-10-04(Sun) 失守兩次：①test-7b 02:26 登記的插隊行被 test-c1 漏讀，之後連派四輪；②test-7b 的等待殼層在 2 小時上限被系統停掉，Codex 04:26 已交報告，但「跑完」那行沒寫，另一方收不到釋放訊號。這兩次只證明「散文檔的佔用／釋放會失守」，不代表已重現兩邊同秒 check-then-launch 的競態。依鐵律 15 做成 runner：佔用與釋放兩行由 runner 自己寫（不是發起對話的等待殼層），處理 stale owner；--wait-free 只是候選介面名。共識：.tmp/claude-agents-md-optimization/discussion.md R3／R5／R6。不升 CLAUDE.md（要升就要同 PR 接上 runner）。",
+      "owner": "TBD"
+    },
+    {
+      "id": "1128-news-window-action",
+      "category": "ui",
+      "priority": "P2",
+      "title": "新聞時間窗建議與抽屜操作不一致",
+      "why": "window-filtered-out 沿用單一 authority 句子，但抽屜無拉長時間範圍控制。依 HOLDINGS 契約10另案設計，本PR不新增操作。",
+      "owner": "Claude"
+    },
+    {
+      "id": "1128-news-as-of",
+      "category": "ui",
+      "priority": "P2",
+      "title": "持倉新聞卡缺新聞來源時間標示",
+      "why": "另案定新聞source時間語意；不可借交易日 AsOfLabel 補新聞時間窗。依 HOLDINGS 契約10本PR不加日期UI。",
+      "owner": "Claude"
+    },
+    {
+      "id": "1128-information-state-only",
+      "category": "ui",
+      "priority": "P2",
+      "title": "情報頁無原因 fallback 的存在性宣稱",
+      "why": "目前沒有持倉相關新聞。未由coverage原因背書；另案評估state-only。本PR只處理持倉抽屜，不改情報fallback文案。",
+      "owner": "Codex"
+    },
+    {
+      "id": "1128-news-persistence-review",
+      "category": "ui",
+      "priority": "P2",
+      "title": "auto-events重抓清追蹤價格／歷史的既有語意",
+      "why": "重抓新聞可能清priceAtEvent／priceHistory，會影響是否自動驗證；本PR依Claude W3差分維持HEAD writer行為。另案評估，不在抽屜空態PR改資料或準確率數字。",
+      "owner": "Codex"
+    },
+    {
+      "id": "1128-reason-historical-provenance",
+      "category": "ui",
+      "priority": "P2",
+      "title": "歷史新聞來源不同使抽屜原因句保守不顯示",
+      "why": "newsEvents未修剪且每個session來源token不同，留有過窗news-feed事件的股票常退state-only。依現行LOCK異次payload規則保留；另案評估只核卡片會引用集合的LOCK修訂，不在本PR放寬同源。",
+      "owner": "Codex"
+    },
+    {
+      "id": "global-path-lane-followup-shelved",
+      "category": "infrastructure",
+      "priority": "P2",
+      "title": "Global-path lane follow-up 擱置：MANUAL 開窗與 claim-next 鎖爭用",
+      "why": "待解問題：(a) MANUAL 窗口改成從 CI 全綠起算（#1625 實例）；(b) claim-next 與 safety lock 爭用。R1–R3＋v2 後，v2 最終 correctness 9.5／regression-safety 10／coverage 9.5，NOT LGTM；主責 Claude test-58 裁示擱置，不再修。保存 branch fix/global-path-lane-followup，head 6fb04d94de65c702d8fa579bac4985a421757b98；交接 .tmp/codex-handoffs/2026-11-01-lane-followup-v2.md。若另案重開，先做交接 next best step 1–2：收窄 decision doc 的 mixed-writer 描述，明列 pending nullable publication → 新工具開窗（含 renewExpiredWait）→ 舊 main 恢復讀寫 → 下一次 MANUAL reserve 再拒，不能宣稱永久自動隔離；把 legacy-manual-transition-v2-r2.json 的 .tmp transition probe 固定成正式測試，涵蓋逾期開窗、舊 claim-next 寫回、新工具接讀、下一次 MANUAL 再拒，並保留原 TTL 不恢復的 witness。不改 clock／(a)(b) 邏輯。",
+      "owner": "Codex"
+    }
+  ],
+  "completed": [
+    {
+      "id": "ops-chapter-a-d",
+      "title": "Ops chapter A-D: 12 PR ship · 9 systemd timers · webhook blocksDeploy gate · snapshot fallback hardening",
+      "date": "2026-05-14"
+    },
+    {
+      "id": "p0-01",
+      "title": "P0: stale enrichment invalidation 修復",
+      "date": "2026-04-13"
+    },
+    {
+      "id": "p0-02",
+      "title": "P0: lifecycle sync 移除 tab-gating",
+      "date": "2026-04-13"
+    },
+    {
+      "id": "p0-03",
+      "title": "P0: Events filter type regression test",
+      "date": "2026-04-13"
+    },
+    {
+      "id": "p0-04",
+      "title": "P0: useEventLifecycleSync null date guard",
+      "date": "2026-04-13"
+    },
+    {
+      "id": "vm-bootstrap",
+      "title": "VM Agent Bridge 獨立 server 上線",
+      "date": "2026-04-13"
+    },
+    {
+      "id": "dashboard-v1",
+      "title": "Dashboard 加 Work Division + Improvements + Roadmap",
+      "date": "2026-04-14"
+    },
+    {
+      "id": "feat-07",
+      "title": "Dashboard 視覺改《去他的世界末日》",
+      "date": "2026-04-14"
+    },
+    {
+      "id": "llm-dispatch",
+      "title": "LLM 派工架構整合 (launch-codex.sh)",
+      "date": "2026-04-14"
+    },
+    {
+      "id": "status-bridge",
+      "title": "Mac ↔ VM Status 雙軌互通",
+      "date": "2026-04-14"
+    },
+    {
+      "id": "role-cards-verify",
+      "title": "驗證 CODEX/QWEN/GEMINI.md 被 CLI 讀取",
+      "date": "2026-04-14"
+    },
+    {
+      "id": "feat-01",
+      "title": "feat-01: cron target-price 接通 (7/30 天規則) — Qwen 2026-04-15 驗證 complete",
+      "date": "2026-04-15"
+    }
+  ],
+  "roadmap": {
+    "now": {
+      "label": "本週 — 解鎖生產力",
+      "taskIds": ["infra-01", "infra-04", "feat-02"],
+      "rationale": "知識庫 runtime 化是最大 leverage — 其他功能都等這個解鎖"
+    },
+    "next": {
+      "label": "下一階段 — 穩定化 + 測試",
+      "taskIds": ["infra-02", "infra-03", "feat-03", "feat-04", "test-01", "test-02", "test-03"],
+      "rationale": "VM production 安全 + 測試補齊，讓系統可信賴"
+    },
+    "later": {
+      "label": "未來 — 產品深化",
+      "taskIds": ["feat-05", "feat-06", "struct-01", "struct-02", "D-chat-ui"],
+      "rationale": "有 DB 和 VM 長任務後才能做的事 (含手機聊天 UI)"
+    }
+  }
+}

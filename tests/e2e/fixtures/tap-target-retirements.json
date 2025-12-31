@@ -1,0 +1,11 @@
+[
+  {
+    "file": "src/components/overview/AnxietyMetricsPanel.jsx",
+    "disposition": "deleted",
+    "authorization": "--accept-removed-file=src/components/overview/AnxietyMetricsPanel.jsx",
+    "fingerprints": [
+      "src/components/overview/AnxietyMetricsPanel.jsx::MetricCard::Button::data-testid=anxiety-metric-handoff-${metric.id}",
+      "src/components/overview/AnxietyMetricsPanel.jsx::MetricCard::button::data-testid=anxiety-metric-toggle-${metric.id}"
+    ]
+  }
+]

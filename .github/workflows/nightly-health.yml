@@ -10,7 +10,7 @@ jobs:
     # 2026-06-18: moved off GitHub-hosted ubuntu-latest (blocked by the
     # account spending limit → perpetual false-red on main) onto the same
     # self-hosted jcv-dev runner verify-local uses. Report-only workflow.
-    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","jcv-dev"]') }}
+    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON('["self-hosted","jcv-code-dev-ci"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,6 +32,9 @@ jobs:
       - name: Check eslint-disable expiry (warn-only · per governance §3)
         run: node scripts/check-eslint-disable-expiry.mjs || true
       - uses: actions/upload-artifact@v4
+        # Report-only artifact: storage quota exhaustion must not fail health.
+        continue-on-error: true
         with:
           name: nightly-baseline
           path: baseline.json
+          retention-days: 7

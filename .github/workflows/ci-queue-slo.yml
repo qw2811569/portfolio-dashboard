@@ -42,7 +42,7 @@ jobs:
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.limit != 'bootstrap-1a' }}
     # Opt-in hosted observer; unset/false retains the independent self-hosted fallback.
     # Measurement still selects historical self-hosted samples and fails if none exist.
-    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","jcv-dev"]') }}
+    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON('["self-hosted","jcv-code-dev-ci"]') }}
     timeout-minutes: 10
     steps:
       # 持久 `_work` 共用一顆 .git；shallow checkout 會觸發 shallow/unshallow 來回

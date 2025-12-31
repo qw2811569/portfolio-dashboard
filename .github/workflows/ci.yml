@@ -12,9 +12,9 @@ on:
     # 本身跑不到一秒。拆開之後 body 編輯只跑 `pr-scope`（秒級）。
     #
     # base retarget 也是 `edited`，那個**必須**重跑 heavy——由 `pr-scope.yml`
-    # 對 `changes.base` fail-closed 擋下，要求作者推 commit 觸發這裡。
-    types: [opened, synchronize, reopened]
-  # Every merged main SHA runs the full P1 chain. Never cancel an earlier main witness.
+    # 對 `changes.base` fail-closed 擋下，要求作者推 commit 更新輕量檢查，再明確準備完整 CI。
+    types: [opened, synchronize, reopened, labeled]
+  # Every main SHA keeps a witness; identical fully verified PR trees may reuse heavy work.
   push:
     branches: [main]
   workflow_dispatch:
@@ -52,13 +52,17 @@ on:
         required: false
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || 'pr' }}
+  group: ci-${{ github.workflow }}-${{ inputs.source_run && github.run_id || github.event.action == 'labeled' && github.event.label.name != 'ci:merge-ready' && github.run_id || github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.event.pull_request.head.ref || github.ref_name }}-${{ github.event_name == 'push' && github.sha || 'pr' }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 permissions:
   contents: read
   pull-requests: read
 
+# 2026-11-16 (PD-31): pin all GitHub-hosted routes to ubuntu-24.04. Ubuntu 26.04
+# changed Python to 3.14.4 (JSON depth regression, PD-30/#1759) and is unsupported
+# by the locked Playwright 1.59.1 Chromium installer (run 43759520925). Keep the
+# Python 3.12 environment and browser baselines without upgrading dependencies.
 jobs:
   # 2026-06-01: split into per-area jobs (dashboard vs agent-bridge) so PRs
   # that only touch one side skip the unrelated 9min verify-local chain.
@@ -99,11 +103,13 @@ jobs:
   #   verify-local-build  — runs when `app-changed==true OR a11y-e2e==true`
   #                         (other tests-only and docs-only PRs skip build/smoke)
   detect-paths:
+    # Legacy replay requests are inert: no runner and no cancellation of a newer full run.
+    if: ${{ !inputs.source_run }}
     # PR light jobs default to self-hosted when hosted quota is unavailable.
     # CI_HOSTED_AVAILABLE=true routes every ordinary job to hosted, including dispatch.
     # pull_request uses the PR merge workflow, so a routing PR can run its own changed route.
     # workflow_dispatch is also available on branches that predate this variable switch.
-    runs-on: ${{ (vars.CI_HOSTED_AVAILABLE == 'true' || github.event_name == 'workflow_dispatch' && inputs.runner == 'hosted') && 'ubuntu-latest' || fromJSON('["self-hosted","jcv-dev"]') }}
+    runs-on: ${{ (vars.CI_HOSTED_AVAILABLE == 'true' || github.event_name == 'workflow_dispatch' && inputs.runner == 'hosted') && 'ubuntu-24.04' || fromJSON('["self-hosted","jcv-code-dev-ci"]') }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -121,7 +127,7 @@ jobs:
       - name: Select shared heavy pool
         id: pool
         run: |
-          printf 'pool=["self-hosted","jcv-dev"]\n' >> "$GITHUB_OUTPUT"
+          printf 'pool=["self-hosted","jcv-code-dev-ci"]\n' >> "$GITHUB_OUTPUT"
 
       - name: Path filter
         if: github.event_name == 'pull_request'
@@ -327,6 +333,7 @@ jobs:
               # the runner config itself (testDir, chromium project, retries): a PR
               # touching only this file must still run both browser gates.
               - 'playwright.config.mjs'
+              - 'tests/e2e/holdingsSpectrumTapTargets.spec.mjs'
             agent-bridge:
               - 'agent-bridge-standalone/**'
               - 'tests/agent-bridge/**'
@@ -351,41 +358,12 @@ jobs:
 
   verify-local:
     needs: detect-paths
-    # `always()` 是**刻意的**，跟下面第一步的 fail-closed 是一組，不要拆開。
-    #
-    # 沒有它的話：`detect-paths` 失敗 → 這支被 implicit skip → 而
-    # **GitHub 把 skipped 的 required check 當成成功**，於是一支完全沒跑
-    # scope/static/tests/build 的 PR 在 server side 是可以合的。
-    # https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks
-    #
-    # 這不是推演。run 27166980181（2026-06-08(Mon) 21:06:46 UTC）活演過：
-    #
-    #     detect-paths          failure  runner=""  steps=0   ← account spending limit
-    #     verify-local          skipped  runner=""  steps=0   ← required check，卻是 skipped-success
-    #     verify-agent-bridge   skipped  runner=""  steps=0
-    #
-    # `detect-paths` 2026-08-01 搬到 hosted runner 之後，這條路徑從「self-hosted
-    # 掛掉」變成「帳戶額度用完」也會踩到——後者不需要機器出事，只要月底到了。
-    # 本機的 `scripts/merge-pr.mjs` 會拒絕 skipped，但那是 convention gate，
-    # 擋不住網頁的 Merge 按鈕（Codex review #931 F1）。
-    #
-    # 用 `!cancelled()` 不是 `always()`：整個 run 被 concurrency 取代而 cancel 時，
-    # 這支該跟著 cancel，不該紅——那個紅是假的，而且會蓋掉真正在跑的新 run 的訊號。
-    if: ${{ !cancelled() }}
-    # Keep this required-check job present for every PR: it is the one context the
-    # main ruleset requires, so it must exist on every PR even when everything
-    # inside it is path-gated away.
-    #
-    # 2026-08-01：scope check **已經不在這個 job 裡了**，搬到 `pr-scope.yml`。
-    # 這段註解原本寫「非 dashboard 的 PR 只跑下面那個輕量 scope step」與
-    # 「scope failure 藏不進一個非 required 的新 job」——同一支 PR 把 step 刪掉的
-    # 同時，那兩句話就被自己推翻了（窮舉 sweep 抓到）。
-    #
-    # 拆出去之後 `pr-scope` **確實**是一個非 required 的 job（GitHub 的 ruleset
-    # 在本方案改不了）。補的是 `scripts/merge-pr.mjs` 的 `LOCAL_REQUIRED_CHECKS`
-    # 下限——只覆蓋走 `npm run pr:merge` 的合併，擋不住網頁的 Merge 按鈕。
+    # PD-23: ordinary pushes leave the required context ABSENT, never skipped-success.
+    # A retained label is not authorization: only its labeled event requests full CI.
+    name: ${{ (github.event_name != 'pull_request' && !inputs.source_run || github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'ci:merge-ready') && 'verify-local' || 'verify-local-deferred' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' && !inputs.source_run || github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'ci:merge-ready') }}
     # The opt-in hosted route takes precedence; unset/false preserves the shared pool.
-    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-latest' || fromJSON(needs.detect-paths.outputs.pool || '["self-hosted","jcv-dev"]') }}
+    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON(needs.detect-paths.outputs.pool || '["self-hosted","jcv-code-dev-ci"]') }}
     # 時間預算（docs/decisions/2026-10-04-ci-step-budgets.md；.tmp/ci-time-budget R1–R4）：
     # 50m 是 2026-07-29 #902 從 30m 調上來的「backstop」，2026-10-04 兩次被加總越線
     # （run 37175991563、37178653738：每一步都成功、總和超過 50m 被系統取消）。
@@ -394,8 +372,8 @@ jobs:
     # 加步驟或調某步預算卻沒調這裡，static 就紅；只調高這裡、不交代是哪一步變胖，也紅。
     # 越線時是那一步自己 timeout，失敗訊息指名步驟，不再吃別段的餘裕。
     # 2026-07-28(Tue) 那次 30m 撞線的逐案分析見 #902（`8b6e39249`）。
-    # Hosted: private standard Linux is smaller; keep six hours until measured.
-    timeout-minutes: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 360 || 154 }}
+    # PD-35: the four-core development runner uses the reviewed hosted budgets too.
+    timeout-minutes: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 360 || 360 }}
     permissions:
       contents: read
       pull-requests: read
@@ -404,32 +382,34 @@ jobs:
       checks: read
     env:
       TZ: Asia/Taipei
+      # PD-35 第四輪：兩台 P1 runner 共用 4 核配額，各 2 個 worker；hosted 留空＝照可用 CPU。
+      VITEST_MAX_WORKERS: ${{ vars.CI_HOSTED_AVAILABLE != 'true' && '2' || '' }}
       # 每一步的原生 timeout（分鐘）。步驟只准寫 `timeout-minutes: ${{ fromJSON(env.BUDGET_<ID>_MIN) }}`，
       # <ID> 由步驟 id 換成大寫底線。初版政策：max(2, ceil(1.3 × 近期成功最大秒數 / 60))；
-      # npm-ci 與 playwright-install 冷快取沒量過，先給 5。數字與樣本 run 見 decision。
+      # PD-35 第二輪：自架的條件式 Y 比照 hosted；數字與樣本 run 見 decision。
       BUDGET_DETECT_GUARD_MIN: '2'
-      BUDGET_CHECKOUT_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '4' || '2' }}
-      BUDGET_SETUP_NODE_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '4' || '2' }}
+      BUDGET_CHECKOUT_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '4' || '4' }}
+      BUDGET_SETUP_NODE_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '4' || '4' }}
       BUDGET_RUNNER_PROFILE_MIN: '2'
       BUDGET_NO_GITLINK_MIN: '2'
       BUDGET_SKILL_ADAPTERS_MIN: '2'
       BUDGET_CONTENT_BOUNDARY_MIN: '2'
       BUDGET_PRE_DELETE_MIN: '2'
-      BUDGET_NPM_CI_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '10' || '5' }}
+      BUDGET_NPM_CI_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '10' || '10' }}
       BUDGET_TSCHECK_NEW_MIN: '2'
       # #941 PR-1 FIX4: R4 estimates FIX3 CI static at 1333–1444s (2026-10-16(Fri));
-      # ceil(1.3 * 1444 / 60) = 32; recalibrate with exact-head CI step readback.
-      BUDGET_STATIC_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '96' || '32' }}
-      BUDGET_LAUNCHER_SMOKE_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '26' || '13' }}
-      BUDGET_TESTS_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '90' || '30' }}
+      # Original calibration was 32m; PD-35 attempt 2 timed out there, so use 96m.
+      BUDGET_STATIC_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '96' || '96' }}
+      BUDGET_LAUNCHER_SMOKE_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '26' || '26' }}
+      BUDGET_TESTS_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '90' || '90' }}
       BUDGET_BACKLOG_TRACKER_MIN: '2'
-      BUDGET_PLAYWRIGHT_INSTALL_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '10' || '5' }}
+      BUDGET_PLAYWRIGHT_INSTALL_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '10' || '10' }}
       BUDGET_DEV_SERVER_START_MIN: '2'
-      BUDGET_A11Y_E2E_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '4' || '2' }}
-      BUDGET_HPI_E2E_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '4' || '2' }}
-      BUDGET_CHIPS_VERDICT_E2E_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '12' || '8' }}
-      BUDGET_EVIDENCE_WITNESS_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '9' || '6' }}
-      BUDGET_BUILD_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '66' || '22' }}
+      BUDGET_A11Y_E2E_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '4' || '4' }}
+      BUDGET_HPI_E2E_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '4' || '4' }}
+      BUDGET_CHIPS_VERDICT_E2E_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '12' || '12' }}
+      BUDGET_EVIDENCE_WITNESS_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '9' || '9' }}
+      BUDGET_BUILD_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '66' || '66' }}
       BUDGET_DEV_SERVER_STOP_MIN: '2'
       BUDGET_FINAL_GUARD_MIN: '2'
       # detect-paths 的結果與 verify-local 用到的五個 filter，第一步與最後一步都讀這裡
@@ -489,7 +469,7 @@ jobs:
         timeout-minutes: ${{ fromJSON(env.BUDGET_SETUP_NODE_MIN) }}
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
 
       # 這一步**不得加 if:**。invariant 是「全 index 無 gitlink」，
@@ -548,7 +528,12 @@ jobs:
         id: npm-ci
         timeout-minutes: ${{ fromJSON(env.BUDGET_NPM_CI_MIN) }}
         if: needs.detect-paths.outputs.dashboard == 'true'
-        run: npm ci
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CI_MAIN_TREE_REUSE: ${{ vars.CI_MAIN_TREE_REUSE }}
+        run: |
+          npm ci
+          node scripts/ci-reuse-pr-verification.mjs probe
 
       # 2026-05-23: removed standalone `npm run lint` step — `verify:local`
       # already runs lint in its chain (see package.json). Codex+Qwen R1
@@ -558,7 +543,11 @@ jobs:
         id: tscheck-new
         timeout-minutes: ${{ fromJSON(env.BUDGET_TSCHECK_NEW_MIN) }}
         if: needs.detect-paths.outputs.dashboard == 'true'
-        run: npm run check:tscheck-new
+        env:
+          PR_TREE_REUSE_PROOF: ${{ steps.npm-ci.outputs.proof }}
+        run: |
+          npm run check:tscheck-new
+          node scripts/ci-reuse-pr-verification.mjs report
 
       # 2026-06-03 (Codex D-first consensus · D1 inner timing): split the
       # serial verify:local chain so each sub-stage gets its own GitHub
@@ -569,7 +558,7 @@ jobs:
       - name: 'verify:local:static (lint + typecheck + checks)'
         id: static
         timeout-minutes: ${{ fromJSON(env.BUDGET_STATIC_MIN) }}
-        if: needs.detect-paths.outputs.dashboard == 'true'
+        if: steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.dashboard == 'true')
         env:
           # Pin every ratchet comparison to the immutable PR base. HEAD^ lets a later commit
           # launder earlier growth.
@@ -586,7 +575,7 @@ jobs:
       - name: 'test:launcher-smoke'
         id: launcher-smoke
         timeout-minutes: ${{ fromJSON(env.BUDGET_LAUNCHER_SMOKE_MIN) }}
-        if: needs.detect-paths.outputs.dashboard == 'true'
+        if: steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.dashboard == 'true')
         run: npm run test:launcher-smoke
 
       # #1126: Vitest includes real Chromium build witnesses. Install before tests,
@@ -594,7 +583,7 @@ jobs:
       - name: Install Playwright Chromium
         id: playwright-install
         timeout-minutes: ${{ fromJSON(env.BUDGET_PLAYWRIGHT_INSTALL_MIN) }}
-        if: (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.tests-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')
+        if: steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.tests-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')
         run: npx playwright install --with-deps chromium
 
       - name: 'verify:local:tests (vitest)'
@@ -602,7 +591,7 @@ jobs:
         timeout-minutes: ${{ fromJSON(env.BUDGET_TESTS_MIN) }}
         # Skip when only docs changed. tests-only PRs still need to run
         # vitest (the tests themselves are the production code being changed).
-        if: needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.tests-changed == 'true'
+        if: steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.tests-changed == 'true')
         run: npm run verify:local:tests
 
       - name: 'backlog-tracker targeted contract'
@@ -611,12 +600,13 @@ jobs:
         if: needs.detect-paths.outputs.backlog-tracker == 'true'
         run: npx vitest run tests/scripts/backlog-tracker.test.mjs
 
-      # #35：dev server 用 scripts/ci-dev-server.mjs 起停——npm run dev 在自己的程序群組（detached），
-      # stop 對整組送 SIGTERM 並從 /proc 確認群組與 LISTEN 3002 都清空；確認不了就紅。舊的 stop 只殺 npm 父程序。
+      # PD-42：每個 job 一個 port。start 核對 listener 屬於自己後才輸出 url；用到 server 的步驟各自宣告 env。
+      # 輸出是空的就落到解析不到的 .invalid——不能讓 spec 退回 3002（別的 job）或正式機。
+      # stop 對本 job 的程序群組送 SIGTERM，並確認群組與本 job 的 port 皆清空。
       - name: Start local dev server
         id: dev-server-start
         timeout-minutes: ${{ fromJSON(env.BUDGET_DEV_SERVER_START_MIN) }}
-        if: (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')
+        if: steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')
         run: node scripts/ci-dev-server.mjs start
 
       # smoke:ui is a marker check, not a Playwright runner, so the accessibility
@@ -643,13 +633,15 @@ jobs:
       - name: 'a11y e2e (browser accessibility tree)'
         id: a11y-e2e
         timeout-minutes: ${{ fromJSON(env.BUDGET_A11Y_E2E_MIN) }}
-        if: (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')
+        if: steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')
+        env:
+          PORTFOLIO_BASE_URL: ${{ steps.dev-server-start.outputs.url || 'http://dev-server-url.invalid' }}
         run: |
-          PORTFOLIO_BASE_URL=http://127.0.0.1:3002 \
-            npx playwright test tests/e2e/a11yLiveBrowser.spec.mjs \
-            --project=chromium --reporter=json > .tmp/a11y-e2e.json
-          node -e '
-            const r = require("./.tmp/a11y-e2e.json")
+          report=$(mktemp "${RUNNER_TEMP:?}/a11y-e2e.XXXXXX")
+          npx playwright test tests/e2e/a11yLiveBrowser.spec.mjs \
+            --project=chromium --reporter=json > "$report"
+          E2E_REPORT="$report" node --input-type=commonjs -e '
+            const r = JSON.parse(require("node:fs").readFileSync(process.env.E2E_REPORT, "utf8"))
             const tests = (r.suites ?? []).flatMap(function walk(s) {
               return [...(s.specs ?? []).flatMap(sp => sp.tests ?? []), ...(s.suites ?? []).flatMap(walk)]
             })
@@ -668,13 +660,15 @@ jobs:
       - name: 'HPI consumers e2e (hook to three surfaces)'
         id: hpi-e2e
         timeout-minutes: ${{ fromJSON(env.BUDGET_HPI_E2E_MIN) }}
-        if: (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')
+        if: steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')
+        env:
+          PORTFOLIO_BASE_URL: ${{ steps.dev-server-start.outputs.url || 'http://dev-server-url.invalid' }}
         run: |
-          PORTFOLIO_BASE_URL=http://127.0.0.1:3002 \
-            npx playwright test tests/e2e/hpiConsumersEndToEnd.spec.mjs \
-            --project=chromium --reporter=json > .tmp/hpi-consumers-e2e.json
-          node -e '
-            const r = require("./.tmp/hpi-consumers-e2e.json")
+          report=$(mktemp "${RUNNER_TEMP:?}/hpi-consumers-e2e.XXXXXX")
+          npx playwright test tests/e2e/hpiConsumersEndToEnd.spec.mjs \
+            --project=chromium --reporter=json > "$report"
+          E2E_REPORT="$report" node --input-type=commonjs -e '
+            const r = JSON.parse(require("node:fs").readFileSync(process.env.E2E_REPORT, "utf8"))
             const tests = (r.suites ?? []).flatMap(function walk(s) {
               return [...(s.specs ?? []).flatMap(sp => sp.tests ?? []), ...(s.suites ?? []).flatMap(walk)]
             })
@@ -692,23 +686,67 @@ jobs:
       - name: 'chips verdict geometry e2e (375 / 1280)'
         id: chips-verdict-e2e
         timeout-minutes: ${{ fromJSON(env.BUDGET_CHIPS_VERDICT_E2E_MIN) }}
-        if: (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')
+        if: steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')
+        env:
+          PORTFOLIO_BASE_URL: ${{ steps.dev-server-start.outputs.url || 'http://dev-server-url.invalid' }}
         run: |
-          PORTFOLIO_BASE_URL=http://127.0.0.1:3002 \
-            npx playwright test tests/e2e/chipsVerdictTrack.spec.mjs \
-            --project=chromium --reporter=json > .tmp/chips-verdict-e2e.json
-          node -e '
-            const r = require("./.tmp/chips-verdict-e2e.json")
-            const tests = (r.suites ?? []).flatMap(function walk(s) {
-              return [...(s.specs ?? []).flatMap(sp => sp.tests ?? []), ...(s.suites ?? []).flatMap(walk)]
-            })
-            const status = tests.map(t => t.status ?? t.results?.[0]?.status)
-            const skipped = status.filter(s => s === "skipped").length
-            const expected = status.filter(s => s === "expected" || s === "passed").length
+          report=$(mktemp "${RUNNER_TEMP:?}/chips-verdict-e2e.XXXXXX")
+          # Keep raw test errors in the report and summarize it even when Playwright fails.
+          if npx playwright test tests/e2e/chipsVerdictTrack.spec.mjs \
+            --project=chromium --reporter=json > "$report"; then
+            playwright_rc=0
+          else
+            playwright_rc=$?
+          fi
+          if E2E_REPORT="$report" node --input-type=commonjs -e '
+            const { stripVTControlCharacters } = require("node:util")
+            const r = JSON.parse(require("node:fs").readFileSync(process.env.E2E_REPORT, "utf8"))
+            function firstErrorLine(error) {
+              const message = error?.message ?? error?.value ?? ""
+              const line = stripVTControlCharacters(message).trimStart().split(/[\r\n]/, 1)[0]
+              return line.slice(0, 240) || "No error message reported"
+            }
+            function walk(suite, parents = []) {
+              const titles = [...parents, suite.title]
+              return [
+                ...(suite.specs ?? []).flatMap(spec => (spec.tests ?? []).map(test => {
+                  const result = test.results?.at(-1)
+                  return {
+                    title: [...titles, spec.title].filter(Boolean).join(" › "),
+                    status: test.status ?? result?.status,
+                    result,
+                  }
+                })),
+                ...(suite.suites ?? []).flatMap(child => walk(child, titles)),
+              ]
+            }
+            const tests = (r.suites ?? []).flatMap(suite => walk(suite))
+            const skipped = tests.filter(t => t.status === "skipped").length
+            const expected = tests.filter(t => t.status === "expected" || t.status === "passed").length
             console.log(`chips verdict e2e: ${expected} passed, ${skipped} skipped, ${tests.length} total`)
+            const reportErrors = r.errors ?? []
+            for (const error of reportErrors) console.error(`Playwright error: ${firstErrorLine(error)}`)
+            let failed = false
+            for (const { title, status, result } of tests) {
+              const duration = result?.duration ?? "unknown"
+              if (["expected", "passed", "skipped", "flaky"].includes(status)) {
+                console.log(`  ${title} | ${status === "expected" ? "passed" : status} | ${duration} ms`)
+                continue
+              }
+              failed = true
+              const error = result?.error ?? result?.errors?.[0]
+              console.error(`  ${title} | ${result?.status ?? status ?? "unknown"} | ${duration} ms | ${firstErrorLine(error)}`)
+            }
             if (tests.length === 0) throw new Error("chips verdict e2e ran no tests — the geometry evidence does not exist")
             if (skipped > 0) throw new Error(`chips verdict e2e skipped ${skipped} test(s) — a skip is not evidence`)
-          '
+            if (failed || reportErrors.length > 0) process.exitCode = 1
+          '; then
+            exit "$playwright_rc"
+          else
+            summary_rc=$?
+          fi
+          if (( playwright_rc != 0 )); then exit "$playwright_rc"; fi
+          exit "$summary_rc"
 
       # #18: E2E evidence screenshots stay out of tracked trees, observed from outside a real Playwright run
       # (five cases: default output, /tmp --output, the retired PLAYWRIGHT_SNAPSHOT_DIR, a retry, --output aimed
@@ -717,7 +755,7 @@ jobs:
       - name: 'e2e evidence output witness (screenshots stay out of tracked trees)'
         id: evidence-witness
         timeout-minutes: ${{ fromJSON(env.BUDGET_EVIDENCE_WITNESS_MIN) }}
-        if: (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')
+        if: steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')
         run: node scripts/e2e-evidence-witness.mjs
 
       - name: 'verify:local:build (build + health + smoke + spectrum + global tap-target + overlay)'
@@ -726,13 +764,16 @@ jobs:
         # Most tests-only PRs use main's last-good build. Browser-a11y gate
         # sources are the exception: changing a spec/helper must execute the
         # build chain that owns the live Chromium gate.
-        if: (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')
+        if: steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')
+        env:
+          PORTFOLIO_BASE_URL: ${{ steps.dev-server-start.outputs.url || 'http://dev-server-url.invalid' }}
+          APP_URL: ${{ steps.dev-server-start.outputs.url || 'http://dev-server-url.invalid' }}
         run: npm run verify:local:build
 
       - name: Stop local dev server
         id: dev-server-stop
         timeout-minutes: ${{ fromJSON(env.BUDGET_DEV_SERVER_STOP_MIN) }}
-        if: always() && (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')
+        if: always() && steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')
         env:
           # start 被跳過（outcome=skipped）時 stop 不讀舊 state；其餘情況都要有本輪 state 才清
           START_OUTCOME: ${{ steps.dev-server-start.outcome }}
@@ -763,13 +804,15 @@ jobs:
 
   verify-agent-bridge:
     needs: detect-paths
-    if: needs.detect-paths.outputs.agent-bridge == 'true'
+    if: ${{ (github.event_name != 'pull_request' && !inputs.source_run || github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'ci:merge-ready') && needs.detect-paths.outputs.agent-bridge == 'true' }}
     # Legacy in-tree Bridge check retains its required work when path-filtered on;
-    # the standalone P2 owner manages the separate repo's CI. Dispatch is full lane.
-    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-latest' || fromJSON(needs.detect-paths.outputs.pool || '["self-hosted","jcv-dev"]') }}
+    # the standalone P2 owner manages the separate repo's CI. Explicit dispatch is full lane; automatic recovery stays light.
+    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON(needs.detect-paths.outputs.pool || '["self-hosted","jcv-code-dev-ci"]') }}
     timeout-minutes: 15
     env:
       TZ: Asia/Taipei
+      # PD-35 第四輪：兩台 P1 runner 共用 4 核配額，各 2 個 worker；hosted 留空＝照可用 CPU。
+      VITEST_MAX_WORKERS: ${{ vars.CI_HOSTED_AVAILABLE != 'true' && '2' || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -780,7 +823,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
 
       - name: Install dependencies

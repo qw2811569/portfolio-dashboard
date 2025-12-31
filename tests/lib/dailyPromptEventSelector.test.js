@@ -1,0 +1,138 @@
+import { describe, expect, it } from 'vitest'
+import {
+  DAILY_PROMPT_AUTO_EVENT_LIMIT,
+  getDailyPromptEventId,
+  selectDailyPromptEventIds,
+  selectDailyPromptNewsEvents,
+  shouldIncludeDailyPromptNewsEvent,
+} from '../../src/lib/dailyPromptEventSelector.js'
+
+function buildEvent(index, overrides = {}) {
+  return {
+    id: `event-${index}`,
+    date: `2026-05-${String(index).padStart(2, '0')}`,
+    source: '經濟日報',
+    title: `重要情報 ${index}`,
+    link: `https://example.com/news/${index}`,
+    ...overrides,
+  }
+}
+
+describe('dailyPromptEventSelector', () => {
+  it('exports the daily prompt auto-event limit', () => {
+    expect(DAILY_PROMPT_AUTO_EVENT_LIMIT).toBe(10)
+  })
+
+  it('preserves selector order from newsEvents', () => {
+    const selected = selectDailyPromptNewsEvents({
+      newsEvents: [buildEvent(1), buildEvent(2), buildEvent(3)],
+    })
+
+    expect(selected.map((event) => event.id)).toEqual(['event-1', 'event-2', 'event-3'])
+  })
+
+  it('caps auto-included events at the top 10 by default', () => {
+    const selected = selectDailyPromptNewsEvents({
+      newsEvents: Array.from({ length: 12 }, (_, index) => buildEvent(index + 1)),
+    })
+
+    expect(selected).toHaveLength(10)
+    expect(selected.at(-1).id).toBe('event-10')
+  })
+
+  it('supports a custom limit', () => {
+    const selected = selectDailyPromptNewsEvents({
+      newsEvents: Array.from({ length: 4 }, (_, index) => buildEvent(index + 1)),
+      limit: 2,
+    })
+
+    expect(selected.map((event) => event.id)).toEqual(['event-1', 'event-2'])
+  })
+
+  it('preserves Array.isArray(newsEvents) source semantics even when newsEvents is empty', () => {
+    const selected = selectDailyPromptNewsEvents({
+      newsEvents: [],
+      defaultNewsEvents: [buildEvent(1)],
+    })
+
+    expect(selected).toEqual([])
+  })
+
+  it('falls back to defaultNewsEvents only when newsEvents is not an array', () => {
+    const selected = selectDailyPromptNewsEvents({
+      newsEvents: null,
+      defaultNewsEvents: [buildEvent(1), buildEvent(2)],
+    })
+
+    expect(selected.map((event) => event.id)).toEqual(['event-1', 'event-2'])
+  })
+
+  it('excludes hard-tier events when source quality is enforced', () => {
+    expect(
+      shouldIncludeDailyPromptNewsEvent(
+        buildEvent(1, { qualityPolicyMode: 'enforce', qualityTier: 'hard' })
+      )
+    ).toBe(false)
+    expect(
+      selectDailyPromptNewsEvents({
+        newsEvents: [
+          buildEvent(1, { qualityPolicyMode: 'enforce', qualityTier: 'hard' }),
+          buildEvent(2, { qualityPolicyMode: 'enforce', qualityTier: 'clean' }),
+        ],
+      }).map((event) => event.id)
+    ).toEqual(['event-2'])
+  })
+
+  it('classifies hard forum rows when enforcement is on even without a qualityTier stamp', () => {
+    const selected = selectDailyPromptNewsEvents({
+      newsEvents: [
+        buildEvent(1, {
+          qualityPolicyMode: 'enforce',
+          qualityTier: '',
+          title: '台積電 今日股價與討論-股市爆料同學會',
+          link: 'https://www.cmoney.tw/forum/article/1',
+        }),
+        buildEvent(2, { qualityPolicyMode: 'enforce', title: '台積電乾淨新聞' }),
+      ],
+    })
+
+    expect(selected.map((event) => event.id)).toEqual(['event-2'])
+  })
+
+  it('keeps hard-looking rows in shadow mode because enforcement is off', () => {
+    const selected = selectDailyPromptNewsEvents({
+      newsEvents: [
+        buildEvent(1, {
+          qualityPolicyMode: 'shadow',
+          qualityTier: 'hard',
+          title: '台積電 今日股價與討論-股市爆料同學會',
+        }),
+      ],
+    })
+
+    expect(selected).toHaveLength(1)
+  })
+
+  it('builds stable IDs with id, link, then date/source/title fallback precedence', () => {
+    expect(getDailyPromptEventId({ id: 'explicit', link: 'https://example.com/a' })).toBe(
+      'explicit'
+    )
+    expect(getDailyPromptEventId({ link: 'https://example.com/a', title: 'A' })).toBe(
+      'https://example.com/a'
+    )
+    expect(
+      getDailyPromptEventId({ eventDate: '2026-05-19', source: '央行', title: '利率決議' })
+    ).toBe('2026-05-19|央行|利率決議')
+  })
+
+  it('returns a Set of selected top-10 event IDs', () => {
+    const ids = selectDailyPromptEventIds({
+      newsEvents: Array.from({ length: 11 }, (_, index) => buildEvent(index + 1)),
+    })
+
+    expect(ids).toBeInstanceOf(Set)
+    expect(ids.has('event-1')).toBe(true)
+    expect(ids.has('event-10')).toBe(true)
+    expect(ids.has('event-11')).toBe(false)
+  })
+})

@@ -1,0 +1,7 @@
+# B1 offline fixtures
+
+All payloads and securities are synthetic schema fixtures. No official endpoint was called, and no stock values or dates here are market evidence. Raw JSON bytes are sealed by SHA256SUMS and ignored by prettier.
+
+The modeled field names come from the PR-B plan and existing adapters, not a new live sample. TWSE date tokens follow repo-sealed real responses: seven-digit ROC `出表日期`／`Date` (`tests/fixtures/corporate-actions/twse/t187ap03_L-listed-catalog.json`, BWIBBU_ALL shape contract) and BWIBBU_d `date` plus its own `total` row count (`tests/fixtures/valuation-rulers/wistron/bwibbu_d-20260916-all.json`); the B1 test also parses those two real files directly. TPEx tokens and count fields are still unproven. Actual official date reachability, table schema and completeness remain unverified until a separately authorized capture. The supplied synthetic transport completeness assertion is part of the test oracle; HTTP 200/row count alone cannot supply it. Calendar and instrument evidence are synthetic and do not prove historical identities or a real trading calendar.
+
+Run `npm run valuation:backfill:offline -- --offline tests/fixtures/valuation-official-b1/bundle.json --ledger .tmp/b1-ledger --report .tmp/b1-report.json`. `--max-days 1` leaves an honest partial report (exit 2); rerun without it to resume from immutable completed day chunks. No timer or network transport is installed. Crash-stale batch/day locks require operator confirmation of no active owner before manual recovery; the collector never steals a lock by TTL.

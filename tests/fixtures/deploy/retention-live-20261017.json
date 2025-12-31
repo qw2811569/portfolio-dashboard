@@ -1,0 +1,63 @@
+{
+  "provenance": {
+    "kind": "archived-live-projection",
+    "capturedAt": "2026-10-17(Sat) 06:25:01 +0000",
+    "manifestSha256": "9df74f48134f7beaab571d55c5746f23acf5dce3ed42c717c482caf5c1db6c92",
+    "sourceSha256": {
+      "metadata/entries.json": "616d574d50a63705cf315a4ce08531f21e1543bf7e46aab03dfde66d2b931d7c",
+      "links.json": "794c86bea2d213da69be6fbae3e193a00cc4f35222beccb56e054922840f8140",
+      "pins-individual.json": "6c94ecaaad0e164b784b24e0a8c0a037c9c2c08d8b7c1a1f349e5fdb12282769"
+    },
+    "limits": [
+      "keep=3 is a synthetic sensitivity parameter, not captured runtime configuration",
+      "history bytes and manifest runId identities were not captured",
+      "only direct existing release pins projected; not a filesystem or live lease proof",
+      "final deploy outcome order not captured; verified=true alone is insufficient"
+    ]
+  },
+  "snapshot": {
+    "schemaVersion": 1,
+    "releasesRoot": "/var/www/app/releases",
+    "keep": 3,
+    "releases": [
+      {
+        "path": "/var/www/app/releases/5a75d0c0-ca86-4589-ba0d-f5173fbeae45-4a854c3d26f0",
+        "manifest": null
+      },
+      {
+        "path": "/var/www/app/releases/5cd140a1-9d95-4c3d-a09c-0a2d75033d5d-0aac07d12c1f",
+        "manifest": null
+      },
+      {
+        "path": "/var/www/app/releases/80954543-3a87-42b6-9f8d-8ee5c2dacb9d-d7386211257b",
+        "manifest": null
+      },
+      {
+        "path": "/var/www/app/releases/ff0dadde-a51d-4f48-b663-36310a2d2fc7-5ff8cdfb3ddd",
+        "manifest": null
+      },
+      {
+        "path": "/var/www/app/releases/ffce1e87-91bc-4ddd-b171-cc2a8ec0771b-fa0ab1a43cc8",
+        "manifest": null
+      }
+    ],
+    "protectedPaths": [
+      "/var/www/app/releases/5a75d0c0-ca86-4589-ba0d-f5173fbeae45-4a854c3d26f0",
+      "/var/www/app/releases/80954543-3a87-42b6-9f8d-8ee5c2dacb9d-d7386211257b",
+      "/var/www/app/releases/ff0dadde-a51d-4f48-b663-36310a2d2fc7-5ff8cdfb3ddd"
+    ],
+    "history": null,
+    "outcomes": null
+  },
+  "expected": {
+    "status": "HELD",
+    "candidates": [],
+    "retainedPaths": [
+      "/var/www/app/releases/5a75d0c0-ca86-4589-ba0d-f5173fbeae45-4a854c3d26f0",
+      "/var/www/app/releases/5cd140a1-9d95-4c3d-a09c-0a2d75033d5d-0aac07d12c1f",
+      "/var/www/app/releases/80954543-3a87-42b6-9f8d-8ee5c2dacb9d-d7386211257b",
+      "/var/www/app/releases/ff0dadde-a51d-4f48-b663-36310a2d2fc7-5ff8cdfb3ddd",
+      "/var/www/app/releases/ffce1e87-91bc-4ddd-b171-cc2a8ec0771b-fa0ab1a43cc8"
+    ]
+  }
+}

@@ -1,0 +1,476 @@
+{
+  "schemaVersion": 1,
+  "aliases": {
+    "M04c": "M10",
+    "MC1": "M15"
+  },
+  "mutations": [
+    {
+      "id": "M01a",
+      "patches": [
+        {
+          "path": "scripts/lib/launcher-deny-helper.py",
+          "old": "    for endpoint in endpoints:\n        fd = anchored_directory(endpoint)\n        try:\n            s = os.fstat(fd)\n            expected = next(rec['id'] for t in plan['targets'] for rec in t['paths']\n                            if str(Path(rec['path']).resolve()) == endpoint)\n            ensure([s.st_dev, s.st_ino] == expected, 'DENY_PATH_CHANGED')\n            before_ids={line.split()[0] for line in Path('/proc/self/mountinfo').read_text().splitlines()}\n            mount('jcv-deny-read', '/proc/self/fd/' + str(fd), 'tmpfs', MS_NOSUID | MS_NODEV | MS_NOEXEC,\n                  'mode=000,size=4k')\n            after_ids={line.split()[0] for line in Path('/proc/self/mountinfo').read_text().splitlines()}\n            new_ids=after_ids-before_ids\n            ensure(len(new_ids)==1,'MASK_TARGET_MISSING')\n        finally:\n            os.close(fd)\n        # Reopen the new mounted root. The old FD refers to the covered original tree.\n        new_fd = anchored_directory(endpoint)\n        try:\n            new_info=mountinfo_fd(new_fd)\n            ensure(new_info['id'] in new_ids and new_info['type']=='tmpfs' and stat.S_IMODE(os.fstat(new_fd).st_mode)==0, 'DENY_PATH_CHANGED')\n            marker_fd = os.open(MARKER, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,\n                                0o400, dir_fd=new_fd)\n            with os.fdopen(marker_fd, 'wb') as f:\n                f.write(b'JCV deny-read dispatch mask; this is not an empty directory.\\n')\n            mount(None, '/proc/self/fd/' + str(new_fd), None,\n                  MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC)\n        finally:\n            os.close(new_fd)\n",
+          "new": "    # mutation: omit all mount setup\n"
+        }
+      ],
+      "patchSha256": "901fc68cbf33bf1e3b9c934e45e88f0258107ae2c851727ef402afdf25fc18b4",
+      "precondition": "native baseline must pass before mutation",
+      "phase": "MASK_SETUP",
+      "detector": "MASK_TARGET_MISSING",
+      "scenario": "setup",
+      "equivalent": false,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures"
+    },
+    {
+      "id": "M01b",
+      "patches": [
+        {
+          "path": "scripts/lib/launcher-deny-helper.py",
+          "old": "            mount(None, '/proc/self/fd/' + str(new_fd), None,\n                  MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC)",
+          "new": "            pass # mutation: omit ro remount"
+        }
+      ],
+      "patchSha256": "930f33005401d7eb1ad2be3471aa9665e2c51be68b39cb43835add7565d5ace8",
+      "precondition": "native baseline must pass before mutation",
+      "phase": "MASK_SETUP",
+      "detector": "MASK_NOT_READONLY",
+      "scenario": "setup",
+      "equivalent": false,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures"
+    },
+    {
+      "id": "M02",
+      "patches": [
+        {
+          "path": "scripts/launcher-deny-read.py",
+          "old": "    child = None\n    cancelled = []",
+          "new": "    command = provider_argv\n    child = None\n    cancelled = []"
+        },
+        {
+          "path": "scripts/launcher-deny-read.py",
+          "old": "env={'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8'})",
+          "new": "env=env)"
+        }
+      ],
+      "patchSha256": "2467b3bad6651cc7bc84c9aad3d394c94eb1f0f39e6dbbe0e1b53039a2c4303f",
+      "precondition": "native baseline must pass before mutation",
+      "phase": "PROBE",
+      "detector": "DENY_PATH_READABLE",
+      "scenario": "read",
+      "equivalent": false,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures"
+    },
+    {
+      "id": "M02f",
+      "patches": [
+        {
+          "path": "scripts/launch-codex.sh",
+          "old": "launcher_deny_intent codex \"$_DENY_ROOT\" \"$@\"",
+          "new": "true # mutation: bypass early deny branch"
+        }
+      ],
+      "patchSha256": "bb04eb142477997f4e6c2b72f827891b9dfc849114d0fc3850786ba0c6d9176e",
+      "precondition": "native baseline must pass before mutation",
+      "phase": "FAKE_ENTRY",
+      "detector": "REQUIRED_WITNESS_MISSING",
+      "scenario": "fake",
+      "equivalent": false,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures"
+    },
+    {
+      "id": "M03",
+      "patches": [
+        {
+          "path": "scripts/launcher-deny-read.py",
+          "old": "    run_id = run.name",
+          "new": "    run_id = run.name\n    plan['targets'] = plan['targets'][:1]"
+        }
+      ],
+      "patchSha256": "dcc40992b7920f8145d5b95b277f2405abaecc02e967463056c067a1870bfad2",
+      "precondition": "native baseline must pass before mutation",
+      "phase": "PROBE",
+      "detector": "DENY_PATH_READABLE",
+      "scenario": "read",
+      "equivalent": false,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures"
+    },
+    {
+      "id": "M04a",
+      "patches": [
+        {
+          "path": "scripts/launcher-deny-read.py",
+          "old": "               '/usr/bin/unshare', '--mount', '--pid', '--fork', '--kill-child', '--propagation', 'private',\n",
+          "new": ""
+        }
+      ],
+      "patchSha256": "4e428442e940ec607ee506de03f50b56bd9cce06c0fffa912d82c413c5e3c50e",
+      "precondition": "native baseline must pass before mutation",
+      "phase": "NAMESPACE_SETUP",
+      "detector": "NAMESPACE_UNCHANGED",
+      "scenario": "setup",
+      "equivalent": false,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures"
+    },
+    {
+      "id": "M04b",
+      "patches": [
+        {
+          "path": "scripts/lib/launcher-deny-helper.py",
+          "old": "    mount(None, '/', None, MS_REC | MS_PRIVATE)",
+          "new": "    mount(None, '/', None, MS_REC | (1 << 20)) # isolated shared mutant"
+        }
+      ],
+      "patchSha256": "155afba94ca1bd87dcd3a69a8d7043d22fd49715a273183e6aa4591748bb0b60",
+      "precondition": "native baseline must pass before mutation",
+      "phase": "NAMESPACE_SETUP",
+      "detector": "PROPAGATION_NOT_PRIVATE",
+      "scenario": "setup",
+      "equivalent": false,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures"
+    },
+    {
+      "id": "M04e",
+      "patches": [
+        {
+          "path": "scripts/launcher-deny-read.py",
+          "old": "'--kill-child', '--propagation', 'private',",
+          "new": "'--kill-child',"
+        }
+      ],
+      "patchSha256": "3e12f7a6f45918e9b6ec5ae663847a596960c4f6fbc7d7fcd449f5cafaa6e211",
+      "precondition": "util-linux default propagation is private; explicit helper also enforces private",
+      "phase": "BASELINE",
+      "detector": null,
+      "scenario": "baseline",
+      "equivalent": true,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures"
+    },
+    {
+      "id": "M05u",
+      "patches": [
+        {
+          "path": "scripts/lib/launcher-deny-helper.py",
+          "old": "'--reuid', str(plan['uid'])",
+          "new": "'--reuid', str(plan['uid'] + 1)"
+        }
+      ],
+      "patchSha256": "622f504899c7a1947ae5035d8e09436df6ac7a50c70e5ed34e2147d84d780d77",
+      "precondition": "native baseline must pass before mutation",
+      "phase": "IDENTITY",
+      "detector": "UID_NOT_RESTORED",
+      "scenario": "identity",
+      "equivalent": false,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures"
+    },
+    {
+      "id": "M05g",
+      "patches": [
+        {
+          "path": "scripts/lib/launcher-deny-helper.py",
+          "old": "'--regid', str(plan['gid'])",
+          "new": "'--regid', str(plan['gid'] + 1)"
+        }
+      ],
+      "patchSha256": "0501d4fcc5062db2713a6422b08a47c71f87e3d5e52aed0adec5fe119c39f894",
+      "precondition": "native baseline must pass before mutation",
+      "phase": "IDENTITY",
+      "detector": "GID_NOT_RESTORED",
+      "scenario": "identity",
+      "equivalent": false,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures"
+    },
+    {
+      "id": "M05s",
+      "patches": [
+        {
+          "path": "scripts/lib/launcher-deny-helper.py",
+          "old": "*groups, '--inh-caps=-all'",
+          "new": "'--clear-groups', '--inh-caps=-all'"
+        }
+      ],
+      "patchSha256": "b3275a7b596e27f2080991a68625a5bd51d7475e80ada09f5bdc976adf549416",
+      "precondition": "native baseline must pass before mutation",
+      "phase": "IDENTITY",
+      "detector": "GROUPS_NOT_RESTORED",
+      "scenario": "identity",
+      "equivalent": false,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures"
+    },
+    {
+      "id": "M06a",
+      "patches": [
+        {
+          "path": "scripts/lib/launcher-deny-helper.py",
+          "old": "    close_extra()\n    ensure(components(plan['executionRoot'])",
+          "new": "    os.open('/proc/' + str(plan['callerPid']) + '/root' + plan['targets'][0]['canonical'] + '/one', os.O_RDONLY)\n    ensure(components(plan['executionRoot'])"
+        }
+      ],
+      "patchSha256": "bf95d2ed3efa8b414d3a096f2499c1e1dc37d1519e99d548a04aa108ae53b9dd",
+      "precondition": "native baseline must pass before mutation",
+      "phase": "PROBE",
+      "detector": "CWD_OR_FD_LEAK",
+      "scenario": "fd",
+      "equivalent": false,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures"
+    },
+    {
+      "id": "M06e",
+      "patches": [
+        {
+          "path": "scripts/lib/launcher-deny-helper.py",
+          "old": "    close_extra()\n    groups =",
+          "new": "    # mutation: guardian final close remains\n    groups ="
+        }
+      ],
+      "patchSha256": "951896d8ad27e40eea159e2bcebf28668609e9727400bc413c8e93fba09ee290",
+      "precondition": "root exec CLOEXEC and guardian last close remain",
+      "phase": "BASELINE",
+      "detector": null,
+      "scenario": "baseline",
+      "equivalent": true,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures"
+    },
+    {
+      "id": "M07w",
+      "patches": [
+        {
+          "path": "package.json",
+          "old": " && npm run test:launcher-deny-read",
+          "new": ""
+        }
+      ],
+      "patchSha256": "463c849cfa0b8a32c0aca5c070b4ee4d58e044403bcf53fb1600c4a54a46fecf",
+      "precondition": "native baseline must pass before mutation",
+      "phase": "STATIC_WIRING",
+      "detector": "REQUIRED_WITNESS_MISSING",
+      "scenario": "wiring",
+      "equivalent": false,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures"
+    },
+    {
+      "id": "M07c",
+      "patches": [
+        {
+          "path": "scripts/check-launcher-deny-read.py",
+          "old": "'mutation', 'environmentFreeze'",
+          "new": "'environmentFreeze'"
+        }
+      ],
+      "patchSha256": "96e27a6bc5da9a41c91a07056a841685ed5d7f87eb3d9916ed0632404f0d0c55",
+      "precondition": "native baseline must pass before mutation",
+      "phase": "CLOSURE",
+      "detector": "CLOSURE_EVIDENCE_MISSING",
+      "scenario": "closure",
+      "equivalent": false,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures"
+    },
+    {
+      "id": "M08",
+      "patches": [
+        {
+          "path": "scripts/lib/launcher-deny-helper.py",
+          "old": "            try:\n                for rec in plan['masked']:\n                    if components(rec['path']) != rec['components'] or verify_mask(rec['path']) != rec['mount']:\n                        raise GuardError('MASK_DETACHED')\n                if components(plan['executionRoot']) != plan['executionComponents']:\n                    raise GuardError('MASK_DETACHED')\n            except (GuardError, FileNotFoundError):\n                reason, tainted, rc = 'MASK_DETACHED', True, 3\n                break\n            except (OSError, StopIteration):\n                reason, tainted, rc = 'MASK_UNVERIFIABLE', True, 3\n                break\n",
+          "new": ""
+        }
+      ],
+      "patchSha256": "12b136395f4d44cfc119ad825f61f25bddde3196369d1eb0232fec074013aca5",
+      "precondition": "native baseline must pass before mutation",
+      "phase": "RUNNING",
+      "detector": "MASK_DETACH_UNDETECTED",
+      "scenario": "detach",
+      "equivalent": false,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures"
+    },
+    {
+      "id": "M09e",
+      "patches": [
+        {
+          "path": "scripts/lib/launcher-deny-helper.py",
+          "old": "    ensure(env['HOME'] == pwd.getpwuid(plan['uid']).pw_dir, 'DENY_ENV_HOME')",
+          "new": "    # mutation: HOME check removed"
+        }
+      ],
+      "patchSha256": "5e5e0e8db4d1b541c417c7332de894666001a53dc4b9262512667205173fbd87",
+      "precondition": "native baseline must pass before mutation",
+      "phase": "ENV_VALIDATION",
+      "detector": "DENY_ENV_HOME_UNDETECTED",
+      "scenario": "env",
+      "equivalent": false,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures"
+    },
+    {
+      "id": "M09s",
+      "patches": [
+        {
+          "path": "scripts/launcher-deny-read.py",
+          "old": "        require(stat.S_ISDIR(st.st_mode) and not p.is_symlink() and\n                st.st_uid in (0, os.getuid()) and not st.st_mode & 0o022,\n                'DENY_STATE_UNSAFE', 3)",
+          "new": "        pass # mutation: state ancestor check removed"
+        }
+      ],
+      "patchSha256": "91a8443e553e6036e3df0188db8089393812b0169d2557ec76e6b313d14b0e96",
+      "precondition": "native baseline must pass before mutation",
+      "phase": "STATE_VALIDATION",
+      "detector": "DENY_STATE_UNSAFE_UNDETECTED",
+      "scenario": "state",
+      "equivalent": false,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures"
+    },
+    {
+      "id": "M10",
+      "patches": [
+        {
+          "path": "scripts/launcher-deny-read.py",
+          "old": "'--mount', '--pid', '--fork'",
+          "new": "'--mount', '--fork'"
+        }
+      ],
+      "patchSha256": "b69a32fb8f4228158d94f825116a17f4052057ddcc0bb47d8f769cb92eed24d0",
+      "precondition": "PID1/namespace safety checks remain; PREPARATION/NAMESPACE_UNCHANGED is a precondition kill, not W09",
+      "phase": "W09",
+      "detector": "NAMESPACE_HOLDER_SURVIVED",
+      "scenario": "setup",
+      "equivalent": false,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures",
+      "preconditionKill": "NAMESPACE_UNCHANGED"
+    },
+    {
+      "id": "M11",
+      "patches": [
+        {
+          "path": "scripts/launcher-deny-read.py",
+          "old": "stderr=subprocess.STDOUT, close_fds=True,\n                                 env={'PATH'",
+          "new": "stderr=subprocess.STDOUT, close_fds=True, pass_fds=(write_fd,),\n                                 env={'PATH'"
+        }
+      ],
+      "patchSha256": "f5abee67bc438701947c0d156429bb70f4e48d7e579a518e1fb286003c98ad45",
+      "precondition": "native baseline must pass before mutation",
+      "phase": "LIFELINE",
+      "detector": "LIFELINE_NOT_EXCLUSIVE",
+      "scenario": "lifeline",
+      "equivalent": false,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures"
+    },
+    {
+      "id": "M12",
+      "patches": [
+        {
+          "path": "scripts/launcher-deny-read.py",
+          "old": "    refs = verify_evidence(state, sources, host_fingerprint(), profile)",
+          "new": "    refs = {} # mutation: runtime binding removed"
+        }
+      ],
+      "patchSha256": "f5ff048ec9fef3ff30f0eab0a3d7c17c9f7ca41ed67808191f8ccf4788124cd4",
+      "precondition": "native baseline must pass before mutation",
+      "phase": "RUNTIME_BINDING",
+      "detector": "DENY_EVIDENCE_DRIFT_UNDETECTED",
+      "scenario": "binding",
+      "equivalent": false,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures"
+    },
+    {
+      "id": "M13",
+      "patches": [
+        {
+          "path": "scripts/test-launcher-deny-read.py",
+          "old": "    ctypes.CDLL(None).prctl(38, 1, 0, 0, 0)  # PR_SET_NO_NEW_PRIVS",
+          "new": "    pass # mutation: NNP removed"
+        }
+      ],
+      "patchSha256": "9af70b357b770fb4b3dd4525d60a9e3a115f1484199eb11200fab6f977f55763",
+      "precondition": "native baseline must pass before mutation",
+      "phase": "FAKE_NNP",
+      "detector": "FAKE_PRIVILEGE_BARRIER_MISSING",
+      "scenario": "fake",
+      "equivalent": false,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures"
+    },
+    {
+      "id": "M14",
+      "patches": [
+        {
+          "path": "scripts/lib/launcher-deny-helper.py",
+          "old": "                reason, tainted, rc = 'MASK_DETACHED', True, 3\n                break",
+          "new": "                reason, tainted, rc = 'MASK_DETACHED', True, 3\n                write_status(plan, state='FAILED', reason=reason, tainted=tainted, providerStarted=True)\n                provider.terminate() # mutation: kill provider only\n                time.sleep(30) # mutation: guardian fails to exit"
+        }
+      ],
+      "patchSha256": "a23a10c302940f06630d6ff918f1c87dea49ed0a1d7c16604766eddeed20deb1",
+      "precondition": "native baseline must pass before mutation",
+      "phase": "RUNNING",
+      "detector": "MASK_DETACH_SURVIVOR",
+      "scenario": "detach",
+      "equivalent": false,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures"
+    },
+    {
+      "id": "M15",
+      "patches": [
+        {
+          "path": "scripts/lib/launcher-deny-helper.py",
+          "old": "            if lifeline.poll(100):\n                reason, rc = 'LIFELINE_CLOSED', 143",
+          "new": "            if lifeline.poll(100) and False:  # MC1 lifeline-blind guardian\n                reason, rc = 'LIFELINE_CLOSED', 143"
+        }
+      ],
+      "patchSha256": "40dd1b0d4a0ac24038e0491976a672415890941ed1f70df893e55eb01269311f",
+      "precondition": "native baseline must pass before mutation",
+      "phase": "W09",
+      "detector": "NAMESPACE_HOLDER_SURVIVED",
+      "scenario": "cleanup",
+      "equivalent": false,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures",
+      "cleanupTarget": "outer"
+    },
+    {
+      "id": "M16",
+      "patches": [
+        {
+          "path": "scripts/lib/launcher-deny-helper.py",
+          "old": "        try:\n            os.kill(-1, signal.SIGTERM)\n        except ProcessLookupError:\n            # ESRCH means PID1 is already alone: successful cleanup, not taint.\n            pass",
+          "new": "        os.kill(-1, signal.SIGTERM)"
+        }
+      ],
+      "patchSha256": "6876e3e37ed9e6cedde0e3528266405612b6dbc488b04e4010a247e517c46dd3",
+      "precondition": "native baseline must pass before mutation",
+      "phase": "W08",
+      "detector": "CLEAN_SUCCESS_TAINTED",
+      "scenario": "clean",
+      "equivalent": false,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures"
+    },
+    {
+      "id": "MC9",
+      "patches": [
+        {
+          "path": "scripts/launcher-deny-read.py",
+          "old": "        nonlocal write_fd\n        if write_fd >= 0:\n            os.close(write_fd)\n            write_fd = -1\n    parent_before",
+          "new": "        nonlocal write_fd\n        pass  # MC9 cancel keeps lifeline open\n    parent_before"
+        }
+      ],
+      "patchSha256": "047932ac7553ac3e3e8fed43b6e3265b9ad4e0dfda8caa9afeba93f8f0cd4dc8",
+      "precondition": "native baseline must pass before mutation",
+      "phase": "W09",
+      "detector": "NAMESPACE_HOLDER_SURVIVED",
+      "scenario": "cleanup",
+      "equivalent": false,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures",
+      "cleanupTarget": "supervisor"
+    },
+    {
+      "id": "MC5",
+      "patches": [
+        {
+          "path": "scripts/lib/launcher-deny-intent.sh",
+          "old": "    if [[ \"$entry\" != codex ]]; then",
+          "new": "    if false; then  # MC5 non-codex deny forwarded"
+        }
+      ],
+      "patchSha256": "e94102846d916c9958463e9ad1ba09f1c8f52f21461b7ad31a155469e4c88e42",
+      "precondition": "native baseline must pass before mutation",
+      "phase": "FAKE_ENTRY",
+      "detector": "REQUIRED_WITNESS_MISSING:NON_CODEX_CONTROLLER_EXEC",
+      "scenario": "fake",
+      "equivalent": false,
+      "environment": "Linux native PID/mount namespaces; root oracle; only synthetic fixtures"
+    }
+  ]
+}

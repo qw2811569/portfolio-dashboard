@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "codex-linux-local-v1",
+  "argv": [
+    "--dangerously-bypass-approvals-and-sandbox",
+    "--skip-git-repo-check",
+    "--ephemeral",
+    "--ignore-user-config",
+    "-c",
+    "mcp_servers={}",
+    "-c",
+    "features.apps=false",
+    "-c",
+    "features.js_repl=false",
+    "-c",
+    "features.use_linux_sandbox_bwrap=false"
+  ],
+  "toolTopology": "local shell/tool descendants only; user config ignored; project config rejected; actual native tool child requires Tier P oracle"
+}

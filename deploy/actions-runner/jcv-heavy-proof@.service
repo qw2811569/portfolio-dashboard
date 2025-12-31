@@ -1,0 +1,40 @@
+[Unit]
+Description=Offline heavy-slot replay (%i); no GitHub runner or Pi shell
+
+[Service]
+Type=exec
+DynamicUser=yes
+Environment=HOME=/tmp/task-home
+WorkingDirectory=/tmp
+ExecStart=/usr/bin/python3 /opt/jcv-heavy-proof/heavy-proof-probe.py --hold 1 --detach --controller-file /opt/jcv-heavy-proof/controller-%i.pid
+RuntimeMaxSec=30
+TimeoutStopSec=10
+KillMode=control-group
+CPUQuota=100%
+AllowedCPUs=0
+MemoryMax=256M
+MemorySwapMax=0
+TasksMax=32
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+TemporaryFileSystem=/run:ro
+TemporaryFileSystem=/tmp:rw,size=64M,nodev,nosuid
+InaccessiblePaths=/var/lib/jcv-heavy-proof-secret
+
+# Deliberately no Install section: run only by the external replay controller.

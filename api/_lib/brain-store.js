@@ -1,0 +1,414 @@
+// @ts-check
+import { randomUUID } from 'node:crypto'
+
+import { createFlatDataPathResolver, createHybridStore } from './hybrid-store.js'
+import { resolveStorageLocalDataDir } from './local-data-root.js'
+
+export const STRATEGY_BRAIN_KEY = 'strategy-brain.json'
+export const LEGACY_EVENTS_KEY = 'events.json'
+export const LEGACY_HOLDINGS_KEY = 'holdings.json'
+export const HOLDINGS_BACKUP_PREFIX = 'holdings-backup/'
+export const PERSISTENT_STATE_BACKUP_PREFIX = 'persistent-state-backup/'
+export const DEFAULT_HOLDINGS_BACKUP_RETENTION_DAYS = 90
+export const DEFAULT_PERSISTENT_STATE_BACKUP_RETENTION_DAYS = 90
+export const BRAIN_AUTHORITY_SOURCE = 'remote'
+export const PORTFOLIO_EVENTS_AUTHORITY_SOURCE = 'remote'
+export const PORTFOLIO_HOLDINGS_AUTHORITY_SOURCE = 'remote'
+export const BRAIN_PRIMARY_FALLBACK = 'gcs'
+export const PORTFOLIO_EVENTS_PRIMARY_FALLBACK = 'gcs'
+export const PORTFOLIO_HOLDINGS_PRIMARY_FALLBACK = 'gcs'
+
+function warnIfRemoteAuthorityNotGcs({ authoritySource, envName, loggerPrefix }) {
+  const configuredPrimary = String(process.env[envName] || '').trim()
+  if (
+    authoritySource === 'remote' &&
+    process.env.NODE_ENV !== 'test' &&
+    configuredPrimary &&
+    configuredPrimary !== 'gcs'
+  ) {
+    console.warn(
+      `[${loggerPrefix}] authoritySource=remote but ${envName}=${configuredPrimary}; explicit non-GCS authority override is active`
+    )
+  }
+}
+
+warnIfRemoteAuthorityNotGcs({
+  authoritySource: BRAIN_AUTHORITY_SOURCE,
+  envName: 'STORAGE_PRIMARY_BRAIN',
+  loggerPrefix: 'brain-store',
+})
+warnIfRemoteAuthorityNotGcs({
+  authoritySource: PORTFOLIO_EVENTS_AUTHORITY_SOURCE,
+  envName: 'STORAGE_PRIMARY_PORTFOLIO_EVENTS',
+  loggerPrefix: 'portfolio-events-store',
+})
+warnIfRemoteAuthorityNotGcs({
+  authoritySource: PORTFOLIO_HOLDINGS_AUTHORITY_SOURCE,
+  envName: 'STORAGE_PRIMARY_PORTFOLIO_HOLDINGS',
+  loggerPrefix: 'portfolio-holdings-store',
+})
+
+export function isHoldingsRemoteAuthorityMisconfigured({ env = process.env } = {}) {
+  const effectivePrimary =
+    String(env?.STORAGE_PRIMARY_PORTFOLIO_HOLDINGS || '').trim() ||
+    PORTFOLIO_HOLDINGS_PRIMARY_FALLBACK
+  return PORTFOLIO_HOLDINGS_AUTHORITY_SOURCE === 'remote' && effectivePrimary !== 'gcs'
+}
+
+function normalizeKey(key) {
+  return String(key || '').trim()
+}
+
+function resolveDataPath(key = '') {
+  return createFlatDataPathResolver(resolveStorageLocalDataDir())(key)
+}
+
+export const brainStore = createHybridStore({
+  keyspaceId: 'brain',
+  loggerPrefix: 'brain-store',
+  envPrefix: 'BRAIN',
+  localPath: (key) => resolveDataPath(normalizeKey(key)),
+  vercelKey: (key) => normalizeKey(key),
+  gcsKey: (key) => normalizeKey(key),
+  bucketClass: 'private',
+  authoritySource: BRAIN_AUTHORITY_SOURCE,
+  storagePolicyFallback: BRAIN_PRIMARY_FALLBACK,
+  promoteOnFallback: true,
+})
+
+export const portfolioEventsStore = createHybridStore({
+  keyspaceId: 'portfolio_events',
+  loggerPrefix: 'portfolio-events-store',
+  envPrefix: 'PORTFOLIO_EVENTS',
+  localPath: (key) => resolveDataPath(normalizeKey(key)),
+  vercelKey: (key) => normalizeKey(key),
+  gcsKey: (key) => normalizeKey(key),
+  bucketClass: 'private',
+  authoritySource: PORTFOLIO_EVENTS_AUTHORITY_SOURCE,
+  storagePolicyFallback: PORTFOLIO_EVENTS_PRIMARY_FALLBACK,
+  promoteOnFallback: false,
+})
+
+export const portfolioHoldingsStore = createHybridStore({
+  keyspaceId: 'portfolio_holdings',
+  loggerPrefix: 'portfolio-holdings-store',
+  envPrefix: 'PORTFOLIO_HOLDINGS',
+  localPath: (key) => resolveDataPath(normalizeKey(key)),
+  vercelKey: (key) => normalizeKey(key),
+  gcsKey: (key) => normalizeKey(key),
+  bucketClass: 'private',
+  authoritySource: PORTFOLIO_HOLDINGS_AUTHORITY_SOURCE,
+  storagePolicyFallback: PORTFOLIO_HOLDINGS_PRIMARY_FALLBACK,
+  promoteOnFallback: false,
+})
+
+function resolveLegacyStore(key) {
+  const normalizedKey = normalizeKey(key)
+  if (normalizedKey === LEGACY_EVENTS_KEY) return portfolioEventsStore
+  if (normalizedKey === LEGACY_HOLDINGS_KEY) return portfolioHoldingsStore
+  return brainStore
+}
+
+export async function readBrain(options = {}) {
+  return brainStore.read(STRATEGY_BRAIN_KEY, options)
+}
+
+export async function readBrainWithMeta(options = {}) {
+  return brainStore.readWithMeta(STRATEGY_BRAIN_KEY, {
+    includeSidecarOnMiss: true,
+    ...options,
+  })
+}
+
+export async function writeBrain(payload, options = {}) {
+  return brainStore.write(STRATEGY_BRAIN_KEY, payload, options)
+}
+
+export async function deleteBrain(options = {}) {
+  return brainStore.delete(STRATEGY_BRAIN_KEY, options)
+}
+
+export async function readBrainObject(key, options = {}) {
+  return resolveLegacyStore(key).read(normalizeKey(key), options)
+}
+
+export async function readBrainObjectWithMeta(key, options = {}) {
+  return resolveLegacyStore(key).readWithMeta(normalizeKey(key), {
+    includeSidecarOnMiss: true,
+    ...options,
+  })
+}
+
+// QA G4 (Qwen): direct CAS round-trip read for the versioned save path (PR2). NOT the source of the
+// version the load-holdings handler observes — that comes from readBrainObjectWithMeta's remoteGeneration,
+// which is null under local authority. Do not swap the handler onto this: readWithVersion returns a
+// `local:<sha256>` token under local authority, which is a different (and non-writable-in-prod) semantic.
+export async function readPortfolioHoldingsWithVersion(options = {}) {
+  return portfolioHoldingsStore.readWithVersion(LEGACY_HOLDINGS_KEY, options)
+}
+
+export async function writeBrainObject(key, payload, options = {}) {
+  return resolveLegacyStore(key).write(normalizeKey(key), payload, options)
+}
+
+export async function writePortfolioHoldingsIfVersion(payload, expectedVersionToken, options = {}) {
+  return portfolioHoldingsStore.writeIfVersion(
+    LEGACY_HOLDINGS_KEY,
+    payload,
+    expectedVersionToken,
+    options
+  )
+}
+
+export async function deleteBrainObject(key, options = {}) {
+  return resolveLegacyStore(key).delete(normalizeKey(key), options)
+}
+
+function normalizePortfolioId(value) {
+  return (
+    String(value || 'me')
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'me'
+  )
+}
+
+function formatTaipeiTimestamp(value = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Taipei',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(value)
+  const byType = Object.fromEntries(parts.map((part) => [part.type, part.value]))
+  // hourCycle:'h23' makes "24" unreachable today. Keep this as a defensive
+  // normalization if the formatter is ever changed to h24.
+  const hour = byType.hour === '24' ? '00' : byType.hour
+  return {
+    yearMonth: `${byType.year}-${byType.month}`,
+    timestamp: `${byType.year}-${byType.month}-${byType.day}-${hour}${byType.minute}${byType.second}`,
+  }
+}
+
+export function resolveHoldingsBackupRetentionDays() {
+  const parsed = Number(process.env.HOLDINGS_BACKUP_RETENTION_DAYS)
+  if (Number.isFinite(parsed) && parsed >= 0) return parsed
+  return DEFAULT_HOLDINGS_BACKUP_RETENTION_DAYS
+}
+
+export function buildHoldingsBackupKey({ portfolioId = 'me', now = new Date() } = {}) {
+  const { yearMonth, timestamp } = formatTaipeiTimestamp(now)
+  return `${HOLDINGS_BACKUP_PREFIX}${yearMonth}/${timestamp}-${normalizePortfolioId(portfolioId)}.json`
+}
+
+export function parseHoldingsBackupTime(key) {
+  const match = String(key || '').match(
+    /^holdings-backup\/\d{4}-\d{2}\/(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})-[^/]+\.json$/
+  )
+  if (!match) return null
+  const [, year, month, day, hour, minute, second] = match
+  const millis = Date.UTC(
+    Number(year),
+    Number(month) - 1,
+    Number(day),
+    Number(hour),
+    Number(minute),
+    Number(second)
+  )
+  const TAIPEI_UTC_OFFSET_MS = 8 * 60 * 60 * 1000
+  return Number.isFinite(millis) ? millis - TAIPEI_UTC_OFFSET_MS : null
+}
+
+function normalizeBackupSourceKey(value) {
+  return (
+    String(value || 'state')
+      .trim()
+      .replace(/\.json$/i, '')
+      .replace(/[^a-zA-Z0-9_-]+/g, '-') || 'state'
+  )
+}
+
+export function buildPersistentStateBackupKey({
+  sourceKey,
+  now = new Date(),
+  nonce = randomUUID(),
+} = {}) {
+  const { yearMonth, timestamp } = formatTaipeiTimestamp(now)
+  const source = normalizeBackupSourceKey(sourceKey)
+  const safeNonce = String(nonce || randomUUID())
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]+/g, '-')
+  return `${PERSISTENT_STATE_BACKUP_PREFIX}${source}/${yearMonth}/${timestamp}-${now.getTime()}-${safeNonce}.json`
+}
+
+export function resolvePersistentStateBackupRetentionDays() {
+  const parsed = Number(process.env.PERSISTENT_STATE_BACKUP_RETENTION_DAYS)
+  if (Number.isFinite(parsed) && parsed >= 0) return parsed
+  return DEFAULT_PERSISTENT_STATE_BACKUP_RETENTION_DAYS
+}
+
+function parsePersistentStateBackupTime(key) {
+  const match = String(key || '').match(
+    /^persistent-state-backup\/[^/]+\/\d{4}-\d{2}\/\d{4}-\d{2}-\d{2}-\d{6}-(\d+)-[^/]+\.json$/
+  )
+  if (!match) return null
+  const millis = Number(match[1])
+  return Number.isFinite(millis) ? millis : null
+}
+
+async function purgeExpiredPersistentStateBackups({
+  sourceKey,
+  now,
+  retentionDays,
+  store,
+  logger,
+  ...options
+}) {
+  const sourcePrefix = `${PERSISTENT_STATE_BACKUP_PREFIX}${normalizeBackupSourceKey(sourceKey)}/`
+  const cutoff = now.getTime() - retentionDays * 24 * 60 * 60 * 1000
+  const items = await store.list(sourcePrefix, options)
+  const expiredKeys = items
+    .map((item) => item?.key || item?.pathname)
+    .filter((key) => {
+      const timestamp = parsePersistentStateBackupTime(key)
+      return timestamp != null && timestamp < cutoff
+    })
+
+  for (const key of expiredKeys) {
+    await store.delete(key, { logger, ...options })
+  }
+  return expiredKeys
+}
+
+export async function backupPersistentStateBeforeWrite({
+  sourceKey,
+  previousPayload,
+  now = new Date(),
+  retentionDays = resolvePersistentStateBackupRetentionDays(),
+  store = resolveLegacyStore(sourceKey),
+  logger = console,
+  ...options
+} = {}) {
+  if (previousPayload == null) {
+    return {
+      ok: true,
+      skipped: true,
+      reason: 'no-previous-payload',
+    }
+  }
+
+  const key = buildPersistentStateBackupKey({ sourceKey, now })
+  const payload = {
+    version: 1,
+    type: 'persistent-state-prewrite-backup',
+    sourceKey: normalizeKey(sourceKey),
+    createdAt: now.toISOString(),
+    retentionDays,
+    previousPayload,
+  }
+
+  try {
+    const writeResult = await store.write(key, payload, { logger, ...options })
+    try {
+      await purgeExpiredPersistentStateBackups({
+        sourceKey,
+        now,
+        retentionDays,
+        store,
+        logger,
+        ...options,
+      })
+    } catch (error) {
+      logger.warn?.('[brain-store] persistent-state backup retention purge failed:', error)
+    }
+
+    return {
+      ok: true,
+      key,
+      payload,
+      writeResult,
+      remoteErrors: Array.isArray(writeResult?.remoteErrors) ? writeResult.remoteErrors : [],
+      remoteResults: Array.isArray(writeResult?.remoteResults) ? writeResult.remoteResults : [],
+    }
+  } catch (error) {
+    logger.warn?.(`[brain-store] persistent-state backup write failed for ${sourceKey}:`, error)
+    return { ok: false, key, payload, error }
+  }
+}
+
+async function purgeExpiredHoldingsBackups({
+  now = new Date(),
+  retentionDays = resolveHoldingsBackupRetentionDays(),
+  store = portfolioHoldingsStore,
+  logger = console,
+  ...options
+} = {}) {
+  const cutoff = now.getTime() - retentionDays * 24 * 60 * 60 * 1000
+  const items = await store.list(HOLDINGS_BACKUP_PREFIX, options)
+  const expired = items.filter((item) => {
+    const key = item?.key || item?.pathname
+    const timestamp = parseHoldingsBackupTime(key)
+    return timestamp != null && timestamp < cutoff
+  })
+
+  for (const item of expired) {
+    const key = item?.key || item?.pathname
+    if (!key) continue
+    await store.delete(key, { logger, ...options })
+  }
+
+  return expired.map((item) => item?.key || item?.pathname).filter(Boolean)
+}
+
+export async function backupHoldingsBeforeWrite({
+  portfolioId = 'me',
+  previousHoldings,
+  nextHoldings,
+  now = new Date(),
+  retentionDays = resolveHoldingsBackupRetentionDays(),
+  store = portfolioHoldingsStore,
+  logger = console,
+  ...options
+} = {}) {
+  const key = buildHoldingsBackupKey({ portfolioId, now })
+  const payload = {
+    version: 1,
+    type: 'holdings-prewrite-backup',
+    portfolioId: normalizePortfolioId(portfolioId),
+    createdAt: now.toISOString(),
+    retentionDays,
+    previousHoldings: Array.isArray(previousHoldings) ? previousHoldings : [],
+    nextHoldingsCount: Array.isArray(nextHoldings) ? nextHoldings.length : null,
+  }
+
+  let writeResult = null
+  let remoteErrors = []
+  let remoteResults = []
+  try {
+    writeResult = await store.write(key, payload, { logger, ...options })
+    remoteErrors = Array.isArray(writeResult?.remoteErrors) ? writeResult.remoteErrors : []
+    remoteResults = Array.isArray(writeResult?.remoteResults) ? writeResult.remoteResults : []
+  } catch (error) {
+    logger.warn?.(`[brain-store] holdings backup write failed for ${key}:`, error)
+    return { ok: false, key, error }
+  }
+
+  try {
+    await purgeExpiredHoldingsBackups({ now, retentionDays, store, logger, ...options })
+  } catch (error) {
+    logger.warn?.('[brain-store] holdings backup retention purge failed:', error)
+  }
+
+  return {
+    ok: true,
+    key,
+    payload,
+    writeResult,
+    remoteErrors,
+    remoteResults,
+  }
+}

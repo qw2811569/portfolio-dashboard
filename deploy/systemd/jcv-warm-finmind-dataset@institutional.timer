@@ -1,0 +1,13 @@
+[Unit]
+Description=Weekday 16:30 Asia/Taipei · warm FinMind institutional day-cache
+Requires=jcv-warm-finmind-dataset@institutional.service
+
+[Timer]
+Unit=jcv-warm-finmind-dataset@institutional.service
+OnCalendar=Mon..Fri *-*-* 16:30:00 Asia/Taipei
+Persistent=true
+AccuracySec=1m
+RandomizedDelaySec=30
+
+[Install]
+WantedBy=timers.target

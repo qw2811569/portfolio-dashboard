@@ -1,0 +1,21 @@
+[Unit]
+Description=JCV Chips Correctness Gate VM worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=chenkuichen
+WorkingDirectory=/home/chenkuichen/app/portfolio-dashboard
+Environment=WORKSPACE_ROOT=/home/chenkuichen/app/portfolio-dashboard
+EnvironmentFile=/home/chenkuichen/app/portfolio-dashboard/.env.local
+EnvironmentFile=-/etc/agent-bridge/secrets.env
+# 程式碼來自已部署的 release，狀態留在 runtime repo（WorkingDirectory 與
+# WORKSPACE_ROOT 都不動）。deploy v2 起兩者是不同目錄，見
+# docs/decisions/2026-08-22-timer-fleet-stranded-on-pre-v2-tree.md
+ExecStart=/usr/bin/node /var/www/app/current/scripts/chips-correctness-cron.mjs
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,640 @@
+// @ts-check
+
+import { API_ENDPOINTS } from './apiEndpoints.js'
+
+export const HOLDINGS_SYNC_SCHEMA_VERSION = 1
+
+/**
+ * The navigation owner changes before React renders the new portfolio.
+ * Callers without an owner supply their current render-ref value at call time.
+ * @param {string} portfolioId
+ * @param {{ getSnapshot: () => { activePortfolioId: string | null } } | null} readingsOwner
+ * @param {string | null | undefined} fallbackPortfolioId
+ */
+export function isHoldingsSyncPortfolioCurrent(portfolioId, readingsOwner, fallbackPortfolioId) {
+  return (
+    (readingsOwner ? readingsOwner.getSnapshot().activePortfolioId : fallbackPortfolioId) ===
+    portfolioId
+  )
+}
+
+const HOLDINGS_USER_EDITABLE_FIELDS = [
+  'code',
+  'name',
+  'qty',
+  'cost',
+  'type',
+  'alert',
+  'expire',
+  'targetPrice',
+]
+
+/** @param {unknown} value */
+function toOpaqueVersion(value) {
+  return value == null ? null : String(value)
+}
+
+/** @param {unknown} value */
+function isRecord(value) {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value))
+}
+
+/** @param {unknown} holdings */
+export function stableHashHoldingsForCloudSync(holdings) {
+  if (!Array.isArray(holdings)) return ''
+  const projection = holdings
+    .filter((holding) => isRecord(holding) && holding.code)
+    .map((holding) => {
+      /** @type {Record<string, unknown>} */
+      const row = {}
+      for (const key of HOLDINGS_USER_EDITABLE_FIELDS) row[key] = holding[key] ?? null
+      return row
+    })
+    .sort((left, right) => {
+      const codeDelta = String(left.code).localeCompare(String(right.code))
+      if (codeDelta !== 0) return codeDelta
+      // eslint-disable-next-line codebase-rules/no-missing-as-zero -- stable sort fallback only; fingerprint projection retains nulls
+      const qtyDelta = Number(left.qty ?? 0) - Number(right.qty ?? 0)
+      if (qtyDelta !== 0) return qtyDelta
+      // eslint-disable-next-line codebase-rules/no-missing-as-zero -- stable sort fallback only; fingerprint projection retains nulls
+      return Number(left.cost ?? 0) - Number(right.cost ?? 0)
+    })
+  return JSON.stringify(projection)
+}
+
+/** @param {string} portfolioId */
+export function getHoldingsSyncKey(portfolioId) {
+  return `pf-${portfolioId}-holdings-sync-v1`
+}
+
+/** @param {string} portfolioId */
+export function getHoldingsStorageKey(portfolioId) {
+  return `pf-${portfolioId}-holdings-v2`
+}
+
+/** @param {Storage | null | undefined} storage */
+function resolveStorage(storage) {
+  if (storage) return storage
+  return typeof localStorage === 'undefined' ? null : localStorage
+}
+
+/** @param {unknown} value */
+function normalizeConflict(value) {
+  if (!isRecord(value)) return null
+  if (value.kind !== 'concurrent' && value.kind !== 'migration') return null
+  return {
+    kind: value.kind,
+    cloudVersion: toOpaqueVersion(value.cloudVersion),
+    cloudFingerprint: String(value.cloudFingerprint || ''),
+    detectedAt: String(value.detectedAt || ''),
+  }
+}
+
+/** @param {unknown} value */
+export function normalizeHoldingsSyncMeta(value) {
+  if (!isRecord(value) || value.schemaVersion !== HOLDINGS_SYNC_SCHEMA_VERSION) return null
+  return {
+    schemaVersion: HOLDINGS_SYNC_SCHEMA_VERSION,
+    baseVersion: toOpaqueVersion(value.baseVersion),
+    baseFingerprint: typeof value.baseFingerprint === 'string' ? value.baseFingerprint : null,
+    dirty: value.dirty === true,
+    conflict: normalizeConflict(value.conflict),
+  }
+}
+
+/**
+ * @param {string} portfolioId
+ * @param {Storage | null} [storage]
+ */
+export function readHoldingsSyncMeta(portfolioId, storage = null) {
+  const target = resolveStorage(storage)
+  if (!target) return null
+  try {
+    const raw = target.getItem(getHoldingsSyncKey(portfolioId))
+    return raw == null ? null : normalizeHoldingsSyncMeta(JSON.parse(raw))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * @param {string} portfolioId
+ * @param {unknown} meta
+ * @param {Storage | null} [storage]
+ */
+export function writeHoldingsSyncMeta(portfolioId, meta, storage = null) {
+  const target = resolveStorage(storage)
+  const normalized = normalizeHoldingsSyncMeta(meta)
+  if (!target || !normalized) return false
+  try {
+    target.setItem(getHoldingsSyncKey(portfolioId), JSON.stringify(normalized))
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * QA F6 (Qwen) / design §6: before the FIRST versioned arbitration (no sync meta yet) ever adopts cloud
+ * or opens a migration conflict, snapshot the current local rows to a one-off backup key so a wrong
+ * decision — or a later manual "adopt cloud" — can never make the pre-migration local edits unrecoverable.
+ * No-op when there are no real local rows to preserve.
+ * @param {string} portfolioId
+ * @param {unknown} holdings
+ * @param {string} timestamp
+ * @param {Storage | null} [storage]
+ */
+export function writeHoldingsPreMigrationBackup(portfolioId, holdings, timestamp, storage = null) {
+  const target = resolveStorage(storage)
+  if (!target || !Array.isArray(holdings) || holdings.length === 0) return false
+  const stamp = String(timestamp || '').replace(/[^0-9A-Za-z-]+/g, '')
+  try {
+    target.setItem(`holdings-pre-migration-${portfolioId}-${stamp}`, JSON.stringify(holdings))
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * @param {string} portfolioId
+ * @param {Storage | null} [storage]
+ */
+export function hasStoredHoldingsKey(portfolioId, storage = null) {
+  const target = resolveStorage(storage)
+  if (!target) return false
+  try {
+    return target.getItem(getHoldingsStorageKey(portfolioId)) != null
+  } catch {
+    return false
+  }
+}
+
+/** @param {string | null} baseVersion @param {unknown} holdings */
+export function createCleanHoldingsSyncMeta(baseVersion, holdings) {
+  return {
+    schemaVersion: HOLDINGS_SYNC_SCHEMA_VERSION,
+    baseVersion: toOpaqueVersion(baseVersion),
+    baseFingerprint: stableHashHoldingsForCloudSync(holdings),
+    dirty: false,
+    conflict: null,
+  }
+}
+
+/**
+ * @param {string} portfolioId
+ * @param {unknown} holdings
+ * @param {Storage | null} [storage]
+ */
+export function markHoldingsSyncDirty(portfolioId, holdings, storage = null) {
+  const current = readHoldingsSyncMeta(portfolioId, storage)
+  const next = {
+    schemaVersion: HOLDINGS_SYNC_SCHEMA_VERSION,
+    baseVersion: current?.baseVersion ?? null,
+    baseFingerprint: current?.baseFingerprint ?? null,
+    dirty: true,
+    conflict: current?.conflict ?? null,
+  }
+  writeHoldingsSyncMeta(portfolioId, next, storage)
+  return next
+}
+
+/**
+ * @param {Record<string, any>} args
+ */
+function createConflictMeta({ syncMeta, cloudVersion, cloudFingerprint, kind, now }) {
+  return {
+    schemaVersion: HOLDINGS_SYNC_SCHEMA_VERSION,
+    baseVersion: syncMeta?.baseVersion ?? toOpaqueVersion(cloudVersion),
+    baseFingerprint: syncMeta?.baseFingerprint ?? cloudFingerprint,
+    dirty: true,
+    conflict: {
+      kind,
+      cloudVersion: toOpaqueVersion(cloudVersion),
+      cloudFingerprint,
+      detectedAt: String(now || ''),
+    },
+  }
+}
+
+/**
+ * Pure boot arbiter. Versions are opaque equality tokens; they are never parsed or ordered.
+ * @param {Record<string, any>} args
+ */
+export function arbitrateHoldingsBootstrap({
+  localHoldings,
+  cloudHoldings,
+  cloudVersion,
+  cloudAvailable,
+  localKeyExists,
+  localIsSeedFallback,
+  syncMeta,
+  now,
+}) {
+  if (!cloudAvailable || !Array.isArray(cloudHoldings)) {
+    return {
+      decision: 'defer',
+      migration: !syncMeta,
+      shouldAdoptCloud: false,
+      shouldWriteMeta: false,
+      canAutoSave: false,
+      nextMeta: syncMeta || null,
+    }
+  }
+
+  const normalizedVersion = toOpaqueVersion(cloudVersion)
+  const localFingerprint = stableHashHoldingsForCloudSync(localHoldings)
+  const cloudFingerprint = stableHashHoldingsForCloudSync(cloudHoldings)
+  const normalizedMeta = normalizeHoldingsSyncMeta(syncMeta)
+
+  if (!normalizedMeta) {
+    if (!localKeyExists || localIsSeedFallback) {
+      return {
+        decision: 'adopt-cloud',
+        migration: true,
+        shouldAdoptCloud: true,
+        shouldWriteMeta: true,
+        canAutoSave: false,
+        nextMeta: createCleanHoldingsSyncMeta(normalizedVersion, cloudHoldings),
+      }
+    }
+
+    if (normalizedVersion == null) {
+      const nextMeta = {
+        schemaVersion: HOLDINGS_SYNC_SCHEMA_VERSION,
+        baseVersion: null,
+        baseFingerprint: cloudFingerprint,
+        dirty: true,
+        conflict: null,
+      }
+      return {
+        decision: 'keep-local',
+        migration: true,
+        shouldAdoptCloud: false,
+        shouldWriteMeta: true,
+        canAutoSave: true,
+        nextMeta,
+      }
+    }
+
+    if (localFingerprint === cloudFingerprint) {
+      return {
+        decision: 'metadata-only',
+        migration: true,
+        shouldAdoptCloud: false,
+        shouldWriteMeta: true,
+        canAutoSave: false,
+        nextMeta: createCleanHoldingsSyncMeta(normalizedVersion, localHoldings),
+      }
+    }
+
+    const nextMeta = createConflictMeta({
+      syncMeta: null,
+      cloudVersion: normalizedVersion,
+      cloudFingerprint,
+      kind: 'migration',
+      now,
+    })
+    return {
+      decision: 'conflict',
+      migration: true,
+      shouldAdoptCloud: false,
+      shouldWriteMeta: true,
+      canAutoSave: false,
+      nextMeta,
+    }
+  }
+
+  if (localFingerprint === cloudFingerprint) {
+    return {
+      decision: 'metadata-only',
+      migration: false,
+      shouldAdoptCloud: false,
+      shouldWriteMeta: true,
+      canAutoSave: false,
+      nextMeta: createCleanHoldingsSyncMeta(normalizedVersion, localHoldings),
+    }
+  }
+
+  const effectiveDirty =
+    normalizedMeta.dirty ||
+    normalizedMeta.conflict != null ||
+    localFingerprint !== normalizedMeta.baseFingerprint
+  const tokenUnchanged = normalizedVersion === normalizedMeta.baseVersion
+
+  if (tokenUnchanged && !effectiveDirty) {
+    return {
+      decision: 'keep-local',
+      quadrant: 'unchanged-clean',
+      migration: false,
+      shouldAdoptCloud: false,
+      shouldWriteMeta: true,
+      canAutoSave: false,
+      nextMeta: createCleanHoldingsSyncMeta(normalizedMeta.baseVersion, localHoldings),
+    }
+  }
+
+  if (tokenUnchanged && effectiveDirty) {
+    const nextMeta = { ...normalizedMeta, dirty: true }
+    return {
+      decision: normalizedMeta.conflict ? 'conflict' : 'keep-local',
+      quadrant: 'unchanged-dirty',
+      migration: false,
+      shouldAdoptCloud: false,
+      shouldWriteMeta: true,
+      canAutoSave: normalizedMeta.conflict == null,
+      nextMeta,
+    }
+  }
+
+  if (!effectiveDirty) {
+    return {
+      decision: 'adopt-cloud',
+      quadrant: 'changed-clean',
+      migration: false,
+      shouldAdoptCloud: true,
+      shouldWriteMeta: true,
+      canAutoSave: false,
+      nextMeta: createCleanHoldingsSyncMeta(normalizedVersion, cloudHoldings),
+    }
+  }
+
+  const nextMeta = createConflictMeta({
+    syncMeta: normalizedMeta,
+    cloudVersion: normalizedVersion,
+    cloudFingerprint,
+    kind: 'concurrent',
+    now,
+  })
+  return {
+    decision: 'conflict',
+    quadrant: 'changed-dirty',
+    migration: false,
+    shouldAdoptCloud: false,
+    shouldWriteMeta: true,
+    canAutoSave: false,
+    nextMeta,
+  }
+}
+
+/** @param {Record<string, any>} args */
+export async function fetchCloudHoldingsSnapshot({ fetchImpl = globalThis.fetch } = {}) {
+  if (typeof fetchImpl !== 'function') throw new Error('holdings cloud fetch unavailable')
+  const response = await fetchImpl(API_ENDPOINTS.BRAIN, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'load-holdings' }),
+  })
+  if (!response || response.ok === false) {
+    const error = new Error('load-holdings failed')
+    error.status = response?.status
+    throw error
+  }
+  const body = await response.json()
+  const hasVersion = Object.prototype.hasOwnProperty.call(body || {}, 'version')
+  if (
+    !Array.isArray(body?.holdings) ||
+    !hasVersion ||
+    body?.degraded === true ||
+    body?.storage?.writable === false
+  ) {
+    throw new Error('load-holdings returned an unavailable snapshot')
+  }
+  return {
+    holdings: body.holdings,
+    version: toOpaqueVersion(body.version),
+  }
+}
+
+/**
+ * #1387: a caller whose authority is gone (an import paused after it captured the rows)
+ * gets this instead of any metadata commit, onMetaChange or success status.
+ * @param {string} portfolioId @param {Storage | null} storage */
+function supersededResult(portfolioId, storage) {
+  return { status: 'superseded', meta: readHoldingsSyncMeta(portfolioId, storage) }
+}
+
+/** @param {Record<string, any>} args */
+async function reconcileHoldingsVersionConflict({
+  portfolioId,
+  holdings,
+  previousMeta,
+  fetchImpl,
+  storage,
+  now,
+  onMetaChange,
+  canCommit,
+}) {
+  let cloud
+  try {
+    cloud = await fetchCloudHoldingsSnapshot({ fetchImpl })
+  } catch {
+    if (!canCommit()) return supersededResult(portfolioId, storage)
+    return { status: 'deferred', meta: previousMeta }
+  }
+  if (!canCommit()) return supersededResult(portfolioId, storage)
+
+  if (stableHashHoldingsForCloudSync(cloud.holdings) === stableHashHoldingsForCloudSync(holdings)) {
+    const cleanMeta = createCleanHoldingsSyncMeta(cloud.version, holdings)
+    writeHoldingsSyncMeta(portfolioId, cleanMeta, storage)
+    onMetaChange?.(cleanMeta)
+    return { status: 'clean', meta: cleanMeta, cloudHoldings: cloud.holdings }
+  }
+
+  const conflictMeta = createConflictMeta({
+    syncMeta: previousMeta,
+    cloudVersion: cloud.version,
+    cloudFingerprint: stableHashHoldingsForCloudSync(cloud.holdings),
+    kind: 'concurrent',
+    now,
+  })
+  writeHoldingsSyncMeta(portfolioId, conflictMeta, storage)
+  onMetaChange?.(conflictMeta)
+  return { status: 'conflict', meta: conflictMeta, cloudHoldings: cloud.holdings }
+}
+
+/**
+ * Shared client producer for every holdings cloud mutation.
+ * `canCommit` is checked right before each metadata commit and success status, with no
+ * await in between; callers without an import-epoch capture keep the default.
+ * @param {Record<string, any>} args
+ */
+export async function saveVersionedHoldings({
+  portfolioId,
+  holdings,
+  fetchImpl = globalThis.fetch,
+  storage = null,
+  confirmOverwrite = false,
+  confirmEmpty = false,
+  expectedVersionOverride,
+  now = new Date().toISOString(),
+  onMetaChange,
+  canCommit = () => true,
+} = {}) {
+  if (!portfolioId || !Array.isArray(holdings) || typeof fetchImpl !== 'function') {
+    return { status: 'deferred', meta: null }
+  }
+
+  let meta = readHoldingsSyncMeta(portfolioId, storage)
+  const hasExpectedOverride = Object.prototype.hasOwnProperty.call(
+    arguments[0] || {},
+    'expectedVersionOverride'
+  )
+
+  if (!hasExpectedOverride && (!meta || meta.baseFingerprint == null)) {
+    let cloud
+    try {
+      cloud = await fetchCloudHoldingsSnapshot({ fetchImpl })
+    } catch {
+      if (!canCommit()) return supersededResult(portfolioId, storage)
+      const dirtyMeta = markHoldingsSyncDirty(portfolioId, holdings, storage)
+      onMetaChange?.(dirtyMeta)
+      return { status: 'deferred', meta: dirtyMeta }
+    }
+    if (!canCommit()) return supersededResult(portfolioId, storage)
+    const arbitration = arbitrateHoldingsBootstrap({
+      localHoldings: holdings,
+      cloudHoldings: cloud.holdings,
+      cloudVersion: cloud.version,
+      cloudAvailable: true,
+      localKeyExists: true,
+      localIsSeedFallback: false,
+      syncMeta: null,
+      now,
+    })
+    meta = arbitration.nextMeta
+    if (meta) writeHoldingsSyncMeta(portfolioId, meta, storage)
+    onMetaChange?.(meta)
+    if (!arbitration.canAutoSave) {
+      return {
+        status: arbitration.decision === 'metadata-only' ? 'clean' : arbitration.decision,
+        meta,
+        cloudHoldings: cloud.holdings,
+      }
+    }
+  }
+
+  if (!canCommit()) return supersededResult(portfolioId, storage)
+  meta = meta || markHoldingsSyncDirty(portfolioId, holdings, storage)
+  const dirtyMeta = { ...meta, dirty: true }
+  writeHoldingsSyncMeta(portfolioId, dirtyMeta, storage)
+  onMetaChange?.(dirtyMeta)
+  const expectedVersion = hasExpectedOverride
+    ? toOpaqueVersion(expectedVersionOverride)
+    : dirtyMeta.baseVersion
+
+  let response
+  try {
+    response = await fetchImpl(API_ENDPOINTS.BRAIN, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'save-holdings',
+        data: holdings,
+        expectedVersion,
+        ...(confirmOverwrite ? { confirmOverwrite: true } : {}),
+        ...(confirmEmpty ? { confirmEmpty: true } : {}),
+      }),
+    })
+  } catch {
+    if (!canCommit()) return supersededResult(portfolioId, storage)
+    return { status: 'deferred', meta: dirtyMeta }
+  }
+
+  if (response?.status === 409) {
+    return reconcileHoldingsVersionConflict({
+      portfolioId,
+      holdings,
+      previousMeta: dirtyMeta,
+      fetchImpl,
+      storage,
+      now,
+      onMetaChange,
+      canCommit,
+    })
+  }
+
+  if (!response || response.ok === false) {
+    return { status: 'deferred', meta: dirtyMeta }
+  }
+
+  let body
+  try {
+    body = await response.json()
+  } catch {
+    return { status: 'deferred', meta: dirtyMeta }
+  }
+  if (
+    body?.ok !== true ||
+    !Object.prototype.hasOwnProperty.call(body || {}, 'version') ||
+    body.version == null
+  ) {
+    return { status: 'deferred', meta: dirtyMeta }
+  }
+
+  // A historical receipt is not the current sync state: never let it replace newer meta.
+  if (!canCommit()) return supersededResult(portfolioId, storage)
+  const cleanMeta = createCleanHoldingsSyncMeta(toOpaqueVersion(body.version), holdings)
+  writeHoldingsSyncMeta(portfolioId, cleanMeta, storage)
+  onMetaChange?.(cleanMeta)
+  return { status: 'saved', meta: cleanMeta }
+}
+
+/**
+ * Explicit conflict action: refetch a fresh token, then CAS the current local rows.
+ * @param {Record<string, any>} args
+ */
+export async function overwriteCloudHoldingsWithLocal(args = {}) {
+  const canCommit = args.canCommit || (() => true)
+  let cloud
+  try {
+    cloud = await fetchCloudHoldingsSnapshot({ fetchImpl: args.fetchImpl })
+  } catch {
+    if (!canCommit()) return supersededResult(args.portfolioId, args.storage)
+    return { status: 'deferred', meta: readHoldingsSyncMeta(args.portfolioId, args.storage) }
+  }
+  if (!canCommit()) return supersededResult(args.portfolioId, args.storage)
+  if (
+    stableHashHoldingsForCloudSync(cloud.holdings) === stableHashHoldingsForCloudSync(args.holdings)
+  ) {
+    const cleanMeta = createCleanHoldingsSyncMeta(cloud.version, args.holdings)
+    writeHoldingsSyncMeta(args.portfolioId, cleanMeta, args.storage)
+    args.onMetaChange?.(cleanMeta)
+    return { status: 'clean', meta: cleanMeta }
+  }
+  return saveVersionedHoldings({
+    ...args,
+    expectedVersionOverride: cloud.version,
+    confirmOverwrite: true,
+    confirmEmpty: Array.isArray(args.holdings) && args.holdings.length === 0,
+  })
+}
+
+/**
+ * Explicit conflict action: adopt the latest cloud rows locally, then mark the exact rows clean.
+ * @param {Record<string, any>} args
+ */
+export async function adoptCloudHoldingsLocally({
+  portfolioId,
+  fetchImpl = globalThis.fetch,
+  normalizeHoldings = (rows) => rows,
+  persistHoldings,
+  storage = null,
+  onMetaChange,
+} = {}) {
+  let cloud
+  try {
+    cloud = await fetchCloudHoldingsSnapshot({ fetchImpl })
+  } catch {
+    return { status: 'deferred', meta: readHoldingsSyncMeta(portfolioId, storage) }
+  }
+  const normalized = normalizeHoldings(cloud.holdings)
+  if (!Array.isArray(normalized) || typeof persistHoldings !== 'function') {
+    return { status: 'deferred', meta: readHoldingsSyncMeta(portfolioId, storage) }
+  }
+  await persistHoldings(normalized)
+  const cleanMeta = createCleanHoldingsSyncMeta(cloud.version, normalized)
+  writeHoldingsSyncMeta(portfolioId, cleanMeta, storage)
+  onMetaChange?.(cleanMeta)
+  return { status: 'adopted', meta: cleanMeta, holdings: normalized }
+}

@@ -1,0 +1,60 @@
+/*
+ * Global pointer-target invariant.
+ *
+ * This file intentionally loads after index.css. Component-local dimensions,
+ * including inline min-height declarations, must not be able to shrink a live
+ * pointer target below the 44px product contract.
+ */
+:where(
+  button,
+  a[href],
+  input:not([type='hidden' i]):not([type='checkbox' i]):not([type='radio' i]):not([type='file' i]),
+  select,
+  textarea,
+  summary,
+  [role='button'],
+  [role='link'],
+  [role='option'],
+  [role='tab'],
+  [tabindex]:not([tabindex='-1'])
+) {
+  /*
+   * The half-pixel guard keeps transformed/percentage layouts from exposing a
+   * Chromium raw bbox of 43.99999 while the authored size is exactly 44px.
+   * The detector remains strict at >= 44 with no epsilon.
+   */
+  min-inline-size: 44.5px !important;
+  min-block-size: 44.5px !important;
+}
+
+/*
+ * Native links otherwise remain inline boxes, where min-block-size has no
+ * effect. Inline flex preserves sentence flow while making the measured link
+ * box authoritative for Chromium's bbox gate.
+ */
+:where(a[href], [role='link']) {
+  display: inline-flex;
+  align-items: center;
+}
+
+/*
+ * PR #873 owns the production Spectrum track component. Until that lands, the
+ * base markup places every bar directly under the scroll root. This direct-child
+ * fallback gives those 44px targets non-overlapping grid tracks. Once #873 adds
+ * its nested `.holdings-glance-spectrum-track`, these selectors no longer match
+ * and the upstream implementation owns layout without a merge conflict.
+ */
+.holdings-glance-spectrum:has(> .holdings-glance-spectrum-item) {
+  display: grid;
+  grid-auto-columns: 45px;
+  grid-auto-flow: column;
+  column-gap: 4px;
+}
+
+.holdings-glance-spectrum > .holdings-glance-spectrum-item {
+  position: relative;
+  inset: auto;
+  width: 45px;
+  min-width: 45px;
+  transform: none;
+}

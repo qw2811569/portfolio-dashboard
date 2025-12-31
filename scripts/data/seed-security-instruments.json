@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "instruments": [
+    {
+      "code": "00637L",
+      "names": ["滬深300正2"],
+      "instrumentType": "etf",
+      "files": ["src/seedData.js"],
+      "sources": ["https://www.twse.com.tw/zh/products/securities/etf/products/list.html"],
+      "reason": "ETF is absent from company catalogs; exact existing seed display label."
+    },
+    {
+      "code": "053848",
+      "names": ["亞翔凱基5B購"],
+      "instrumentType": "warrant",
+      "files": ["src/seedData.js"],
+      "sources": [
+        "https://www.twse.com.tw/zh/products/securities/warrant/products/list.html",
+        "https://www.tpex.org.tw/zh-tw/mainboard/trading/warrant.html"
+      ],
+      "reason": "Historical warrant is absent from company catalogs; preserve existing abbreviated seed label (code-only metadata has no instrument name). This declaration does not certify live membership."
+    },
+    {
+      "code": "702157",
+      "names": ["華星光元大58購"],
+      "instrumentType": "warrant",
+      "files": ["src/seedData.js"],
+      "sources": [
+        "https://www.twse.com.tw/zh/products/securities/warrant/products/list.html",
+        "https://www.tpex.org.tw/zh-tw/mainboard/trading/warrant.html"
+      ],
+      "reason": "Historical warrant is absent from company catalogs; preserve existing abbreviated seed label (code-only metadata has no instrument name). This declaration does not certify live membership."
+    },
+    {
+      "code": "705200",
+      "names": ["加百裕國票58購01"],
+      "instrumentType": "warrant",
+      "files": ["src/seedData.js"],
+      "sources": [
+        "https://www.twse.com.tw/zh/products/securities/warrant/products/list.html",
+        "https://www.tpex.org.tw/zh-tw/mainboard/trading/warrant.html"
+      ],
+      "reason": "Historical warrant is absent from company catalogs; preserve existing abbreviated seed label (code-only metadata has no instrument name). This declaration does not certify live membership."
+    },
+    {
+      "code": "0050",
+      "names": ["元大台灣50"],
+      "instrumentType": "etf",
+      "files": ["src/seedData.js", "src/seedDataDemoinsider.js"],
+      "sources": ["https://www.twse.com.tw/zh/products/securities/etf/products/list.html"],
+      "reason": "ETF is absent from company catalogs; exact existing seed display label."
+    },
+    {
+      "code": "00635U",
+      "names": ["期元大S&P黃金"],
+      "instrumentType": "etf",
+      "files": ["src/seedData.js", "src/seedDataDemoinsider.js"],
+      "sources": ["https://www.twse.com.tw/zh/products/securities/etf/products/list.html"],
+      "reason": "ETF is absent from company catalogs; exact existing seed display label."
+    },
+    {
+      "code": "00918",
+      "names": ["大華優利高填息30"],
+      "instrumentType": "etf",
+      "files": ["src/seedData.js", "src/seedDataDemoinsider.js"],
+      "sources": ["https://www.twse.com.tw/zh/products/securities/etf/products/list.html"],
+      "reason": "ETF is absent from company catalogs; exact existing seed display label."
+    },
+    {
+      "code": "00981A",
+      "names": ["主動統一台股增長"],
+      "instrumentType": "etf",
+      "files": ["src/seedData.js", "src/seedDataDemoinsider.js"],
+      "sources": ["https://www.twse.com.tw/zh/products/securities/etf/products/list.html"],
+      "reason": "ETF is absent from company catalogs; exact existing seed display label."
+    },
+    {
+      "code": "039108",
+      "names": [],
+      "instrumentType": "warrant",
+      "files": ["src/seedData.js", "src/constants.js"],
+      "codeOnly": true,
+      "sources": [
+        "https://www.twse.com.tw/zh/products/securities/warrant/products/list.html",
+        "https://www.tpex.org.tw/zh-tw/mainboard/trading/warrant.html"
+      ],
+      "reason": "Historical warrant is absent from company catalogs; preserve the existing constants display label and code-only seed metadata. This declaration does not certify live membership.",
+      "namesByFile": {
+        "src/constants.js": ["禾伸堂元富57購"]
+      }
+    }
+  ]
+}

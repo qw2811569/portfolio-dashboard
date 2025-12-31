@@ -1,0 +1,14 @@
+# EVENTS · 事件頁共用摘要目標來源契約 · LOCK
+
+**Authority**：本人 2026-10-10(Sat) 裁決；HOLDINGS LOCK 契約 9。
+**Last reconciled**：2026-10-10(Sat) by Codex against frozen main `31c1fa3a`。
+**Test**：`tests/design-fidelity/events.test.jsx`（後續建立）。
+**生效範圍**：後續讀側 PR；保留事件價格變化、復盤與清單順序。
+
+## 契約 1 · OperatingContextCard 注意數與目標資料缺口
+
+實際受影響者是 attentionCount 與 refreshBacklogCount，不新造 operating-target-verdict。未知／待釐清目標的 legacy isNew 不增加目標注意數（只讀投影不改raw旗標）；writer後續亦僅合格新報告才設該訊號。reference-only 的現存數字不當尚未取得、不列目標缺口數，不說「資料到位後」。none 才算尚無目標資料；抓取 error 與資料存在性分列。其他事件／alert／虧損等獨立注意原因照原規則。
+
+focus.upsideLabel 是距進場，使用entryPrice，沿用原語意，不套報告日資格。
+
+**Selector／oracle**：從 `events-panel` 真入口驗共享卡片的「需注意 N 檔」及刷新摘要全文，後續可在既有數字加 `operating-attention-count`／`operating-target-backlog-count`。unknown-only且無其他注意原因時兩數不增加；含獨立事件仍正常計數。none／reference-only／eligible／fetch-error各一，owner／示範乙、375px／桌面驗。不只驗 helper，也不把未知說成尚無目標。

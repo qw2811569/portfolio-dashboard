@@ -1,0 +1,59 @@
+[Unit]
+Description=Root-approved development task @TASK_ID@
+
+[Service]
+Type=exec
+User=jcv-ci-task
+Group=jcv-ci-task
+RootDirectory=@TASK_ROOT@
+MountAPIVFS=yes
+WorkingDirectory=/work
+ExecStart=/usr/bin/python3 /bundle/ci-task.py
+BindReadOnlyPaths=/usr
+BindReadOnlyPaths=/etc/alternatives
+BindReadOnlyPaths=/etc/ssl/certs
+BindReadOnlyPaths=/etc/ssl/openssl.cnf
+BindReadOnlyPaths=@NODE_ROOT@:/tools/node
+BindReadOnlyPaths=@BUNDLE@:/bundle
+BindReadOnlyPaths=@POLICY@:/policy
+BindReadOnlyPaths=/run/jcv-ci-egress/proxy.sock:/run/egress.sock
+BindReadOnlyPaths=@RUNNER_BIN@:/runner/bin
+BindReadOnlyPaths=@RUNNER_EXTERNALS@:/runner/externals
+ReadWritePaths=+/work +/runner
+PrivateNetwork=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProcSubset=all
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+TemporaryFileSystem=/tmp:rw,size=1G,mode=1777,nodev,nosuid
+TemporaryFileSystem=/run:ro
+UMask=0077
+CPUQuota=200%
+AllowedCPUs=2-3
+MemoryHigh=7G
+MemoryMax=8G
+MemorySwapMax=0
+TasksMax=512
+LimitCORE=0
+RuntimeMaxSec=7200
+TimeoutStopSec=10
+KillMode=control-group
+# No Install section. The external controller holds the host lock until drain.

@@ -1,0 +1,13 @@
+[Unit]
+Description=Weekday 18:00 Asia/Taipei · warm FinMind valuation (PER/PBR/yield) day-cache
+Requires=jcv-warm-finmind-dataset@valuation.service
+
+[Timer]
+Unit=jcv-warm-finmind-dataset@valuation.service
+OnCalendar=Mon..Fri *-*-* 18:00:00 Asia/Taipei
+Persistent=true
+AccuracySec=1m
+RandomizedDelaySec=30
+
+[Install]
+WantedBy=timers.target

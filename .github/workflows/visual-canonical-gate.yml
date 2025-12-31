@@ -4,35 +4,52 @@ name: Visual Canonical Gate
 
 on:
   pull_request:
-    paths:
-      - 'src/**'
-      - 'index.html'
-      - 'public/**'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'vite.config.*'
-      - 'docs/design-handoff/**'
-      - 'docs/charters/**'
-      - 'scripts/capture-canonical-baselines.mjs'
-      - 'tests/visual/**'
-      - 'tests/canonical-canvas/**'
-      - 'playwright.config.mjs'
-      - '.github/workflows/visual-canonical-gate.yml'
-      - 'config/ci-webkit-packages.json'
-      - 'scripts/ci-webkit-package-preflight.py'
+    types: [opened, synchronize, reopened, labeled]
 
 permissions:
   contents: read
 
 concurrency:
-  group: visual-canonical-gate-${{ github.event.pull_request.number || github.ref }}
+  group: visual-canonical-gate-${{ github.event.action == 'labeled' && github.event.label.name != 'ci:merge-ready' && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
+  detect-paths:
+    if: github.event.action == 'labeled' && github.event.label.name == 'ci:merge-ready'
+    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON('["self-hosted","jcv-code-dev-ci"]') }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      visual: ${{ steps.filter.outputs.visual }}
+    steps:
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            visual:
+              - 'src/**'
+              - 'index.html'
+              - 'public/**'
+              - 'package.json'
+              - 'package-lock.json'
+              - 'vite.config.*'
+              - 'docs/design-handoff/**'
+              - 'docs/charters/**'
+              - 'scripts/capture-canonical-baselines.mjs'
+              - 'tests/visual/**'
+              - 'tests/canonical-canvas/**'
+              - 'playwright.config.mjs'
+              - '.github/workflows/visual-canonical-gate.yml'
+              - 'config/ci-webkit-packages.json'
+              - 'scripts/ci-webkit-package-preflight.py'
   canonical-visual:
-    name: daily-waiting
+    needs: detect-paths
+    name: ${{ needs.detect-paths.outputs.visual == 'true' && 'daily-waiting' || 'daily-waiting-deferred' }}
+    if: ${{ !cancelled() && needs.detect-paths.result != 'skipped' && (needs.detect-paths.result != 'success' || needs.detect-paths.outputs.visual == 'true') }}
     # Self-hosted verifies root-provisioned packages; hosted installs in its disposable VM.
-    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","jcv-ci-1"]') }}
+    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON('["self-hosted","jcv-code-dev-ci"]') }}
     timeout-minutes: 30
     env:
       TZ: Asia/Taipei
@@ -40,6 +57,10 @@ jobs:
       VISUAL_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
 
     steps:
+      - name: Require successful path detection
+        env:
+          DETECT_RESULT: ${{ needs.detect-paths.result }}
+        run: test "$DETECT_RESULT" = success
       - name: Checkout exact head
         uses: actions/checkout@v4
         with:
@@ -47,8 +68,16 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Allocate job-local visual workspace
+        id: visual-work
+        run: |
+          work=$(mktemp -d "${RUNNER_TEMP:?}/canonical-visual.XXXXXX")
+          printf 'dir=%s\n' "$work" >> "$GITHUB_OUTPUT"
+
       - name: Record native OS package plan before installation
         if: vars.CI_HOSTED_AVAILABLE != 'true'
+        env:
+          WEBKIT_PACKAGE_EVIDENCE_DIR: ${{ steps.visual-work.outputs.dir }}/evidence
         run: python3 scripts/ci-webkit-package-preflight.py
 
       - name: Setup Node
@@ -64,69 +93,50 @@ jobs:
         run: npx playwright install --with-deps chromium webkit
 
       - name: Build independent pinned base and exact head
+        env:
+          VISUAL_WORK: ${{ steps.visual-work.outputs.dir }}
         run: |
           test "$(git rev-parse HEAD)" = "$VISUAL_HEAD_SHA"
           comparison_base=$(git merge-base "$VISUAL_BASE_SHA" "$VISUAL_HEAD_SHA")
-          mkdir -p .tmp/visual-base .tmp/visual-regression
-          git archive "$comparison_base" | tar -x -C .tmp/visual-base
-          npm ci --prefix .tmp/visual-base
-          npm run build --prefix .tmp/visual-base
-          npm run build
-          printf 'base_tip=%s\ncomparison_base=%s\nhead=%s\n' "$VISUAL_BASE_SHA" "$comparison_base" "$VISUAL_HEAD_SHA" | tee .tmp/visual-regression/revisions.txt
-          node --version > .tmp/visual-regression/node-version.txt
-          npm ls --all --json > .tmp/visual-regression/npm-freeze.json
-          dpkg-query -W > .tmp/visual-regression/dpkg-freeze.txt
-
-      - name: Start local production builds
-        run: |
-          npm run preview --prefix .tmp/visual-base -- --host 127.0.0.1 --port 4172 --strictPort > .tmp/visual-regression/base-server.log 2>&1 &
-          echo "$!" > .tmp/visual-regression/base-server.pid
-          npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > .tmp/visual-regression/head-server.log 2>&1 &
-          echo "$!" > .tmp/visual-regression/head-server.pid
-          for attempt in {1..60}; do
-            if curl -fsS http://127.0.0.1:4172/ >/dev/null && curl -fsS http://127.0.0.1:4173/ >/dev/null; then exit 0; fi
-            sleep 1
-          done
-          cat .tmp/visual-regression/*-server.log
-          exit 1
+          mkdir -p "$VISUAL_WORK/base" "$VISUAL_WORK/evidence"
+          git archive "$comparison_base" | tar -x -C "$VISUAL_WORK/base"
+          npm ci --prefix "$VISUAL_WORK/base"
+          npm run build --prefix "$VISUAL_WORK/base"
+          npm run build -- --outDir "$VISUAL_WORK/head/dist"
+          printf 'base_tip=%s\ncomparison_base=%s\nhead=%s\n' "$VISUAL_BASE_SHA" "$comparison_base" "$VISUAL_HEAD_SHA" | tee "$VISUAL_WORK/evidence/revisions.txt"
+          node --version > "$VISUAL_WORK/evidence/node-version.txt"
+          npm ls --all --json > "$VISUAL_WORK/evidence/npm-freeze.json"
+          dpkg-query -W > "$VISUAL_WORK/evidence/dpkg-freeze.txt"
 
       - name: Compare both browsers against PR base
         env:
-          VISUAL_BASE_URL: http://127.0.0.1:4172
-          CANONICAL_BASE_URL: http://127.0.0.1:4173
-          PLAYWRIGHT_JSON_OUTPUT_FILE: .tmp/visual-regression/results.json
+          VISUAL_WORK: ${{ steps.visual-work.outputs.dir }}
+          VISUAL_BASELINE_DIR: ${{ steps.visual-work.outputs.dir }}/evidence/baselines
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ steps.visual-work.outputs.dir }}/evidence/results.json
         run: >
-          npx playwright test tests/visual/canonical/daily-waiting.spec.mjs
+          node tests/visual/support/ci-visual-preview.mjs "$VISUAL_WORK/base" "$VISUAL_WORK/head"
+          test tests/visual/canonical/daily-waiting.spec.mjs
           --project=canonical-chromium --project=canonical-webkit
           --update-snapshots=none --retries=0
-          --reporter=line,json
+          --reporter=line,json --output="$VISUAL_WORK/evidence/diffs"
 
       - name: Confirm both required comparisons ran
+        env:
+          VISUAL_REPORT: ${{ steps.visual-work.outputs.dir }}/evidence/results.json
         run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict'
           import { readFileSync } from 'node:fs'
-          const result = JSON.parse(readFileSync('.tmp/visual-regression/results.json', 'utf8'))
+          const result = JSON.parse(readFileSync(process.env.VISUAL_REPORT, 'utf8'))
           assert.equal(result.stats.expected, 2)
           for (const key of ['unexpected', 'skipped', 'flaky']) assert.equal(result.stats[key], 0)
           const tests = (suites) => suites.flatMap(s => [...s.specs.flatMap(spec => spec.tests), ...tests(s.suites || [])])
           assert.deepEqual(tests(result.suites).map(t => t.projectName).sort(), ['canonical-chromium', 'canonical-webkit'])
           JS
 
-      - name: Stop local production builds
-        if: always()
-        run: |
-          for pidfile in .tmp/visual-regression/*-server.pid; do
-            if [ -f "$pidfile" ]; then kill "$(cat "$pidfile")" || true; fi
-          done
-
       - name: Upload comparison evidence
-        if: always()
+        if: always() && steps.visual-work.outputs.dir != ''
         uses: actions/upload-artifact@v4
         with:
           name: visual-daily-waiting-regression
-          path: |
-            .tmp/visual-regression/
-            tests/visual/diffs/
-            test-results/
-            playwright-report/
+          path: ${{ steps.visual-work.outputs.dir }}/evidence/

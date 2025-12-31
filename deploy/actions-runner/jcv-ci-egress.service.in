@@ -1,0 +1,40 @@
+[Unit]
+Description=Public HTTPS egress for isolated development tasks
+Requires=jcv-ci-egress.socket
+After=jcv-ci-egress.socket
+
+[Service]
+Type=exec
+DynamicUser=yes
+ExecStart=/usr/bin/python3 @BUNDLE@/egress-proxy.py --policy @BUNDLE@/egress-policy.json
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=localhost link-local 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7 64:ff9b::/96 2002::/16
+# Host DNS uses systemd-resolved's fixed stub; CONNECT still rejects this IP.
+IPAddressAllow=127.0.0.53/32
+UMask=0077
+MemoryMax=512M
+MemorySwapMax=0
+CPUQuota=50%
+TasksMax=32
+LimitNOFILE=512
+LimitCORE=0
+TimeoutStopSec=10
+KillMode=control-group
+
+# Host networking is confined to this low-UID CONNECT proxy.

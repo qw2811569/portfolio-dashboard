@@ -1,0 +1,21 @@
+{
+  "$comment": "check:parseable 的 classic-script 宣告清單（#935）。列在這裡的 tracked .js 是瀏覽器用 <script src>（沒有 type=module）載入的 classic script，gate 改用 vm.Script（sloppy script goal）編譯，不走 node --check 的 ESM goal。每一筆都要附 loadedBy 證據；列了卻不是 tracked .js 也會擋。",
+  "classicScripts": [
+    {
+      "path": "docs/archive/2026-Q2/docs-site/script.js",
+      "loadedBy": "docs/archive/2026-Q2/docs-site/index.html:185 <script src=\"script.js\">"
+    },
+    {
+      "path": "docs/design-handoff/2026-05-05設計交接檔/project/v2/data.js",
+      "loadedBy": "docs/design-handoff/2026-05-05設計交接檔/project/v2/index.html:15 <script src=\"data.js\">"
+    },
+    {
+      "path": "docs/design-handoff/2026-06-09設計交接檔/project/v2/data.js",
+      "loadedBy": "docs/design-handoff/2026-06-09設計交接檔/project/v2/index.html:15 <script src=\"data.js\">"
+    },
+    {
+      "path": "public/daily-print-render.js",
+      "loadedBy": "public/daily-report-print.html:1262 <script src=\"/daily-print-render.js\">"
+    }
+  ]
+}

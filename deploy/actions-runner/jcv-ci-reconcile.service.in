@@ -1,0 +1,14 @@
+[Unit]
+Description=Root CI reconcile: boot inventory, lease policy and owned allocation cleanup
+After=local-fs.target systemd-tmpfiles-setup.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B @BUNDLE@/staging-ci-reconcile.py --operation reconcile --trigger timer
+User=root
+# No mount-namespace sandboxing (PrivateTmp/ProtectSystem/...): cleanup must see and
+# act in the host mount, cgroup and pid namespaces, and refuses otherwise.
+NoNewPrivileges=yes
+TimeoutStartSec=600
+MemoryMax=256M
+CPUQuota=50%

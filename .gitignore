@@ -1,0 +1,81 @@
+node_modules/
+dist/
+dist-from-vercel/
+.env
+.env.local
+.DS_Store
+.vercel
+.env*.local
+/data/
+blob-backup/
+
+# VM runtime JSONL logs (append-only operational evidence; not source)
+logs/
+
+# BlamePrompt staging (auto-generated)
+.blameprompt/
+.gstack/
+data/finmind-cache/
+
+# docs-site derived state (synced from docs/status/ via sync-state.sh)
+docs-site/state.json
+docs-site/ai-activity.json
+docs-site/ai-activity-log.json
+docs-site/current-work.md
+
+# .tmp is transient LLM dispatch artifacts (per CLAUDE.md)
+.tmp/
+
+# scratchpad/ 是本機驗證的暫存區（live probe 輸出、cookie jar、抓下來的頁面）。
+# 2026-07-28 實查：scratchpad/live-verify/cookies.txt 有一行疑似憑證，而該路徑
+# 當時不在任何 ignore 規則內 —— 一個 `git add -A` 就會推出去。
+scratchpad/
+
+# Claude auto-memory (per-user, not tracked)
+memory/
+
+# Local Claude task lock
+.claude/scheduled_tasks.lock
+.claude/settings.local.json
+
+# Qwen CLI auto-extracted skills（frontmatter `source: auto-skill` + 機器 extracted_at）。
+# 98 檔全機器產生、repo 內零消費者、CLI 可再生。.qwen/settings.json 不在此列（是 repo 級
+# permission 設定，維持追蹤）。歷史上 6176a3b4 曾把一個 pending-skill 夾進 feature PR。
+.qwen/pending-skills/
+.qwen/skills/
+# skill-curator.json 是 CLI lifecycle state；只忽略單檔，避免整個 .qwen/ 吞掉需追蹤的 repo 級 permission 設定 settings.json。
+.qwen/skill-curator.json
+
+# Playwright runtime outputs
+.playwright-artifacts/
+playwright-report/
+test-results/
+tests/visual/diffs/
+screenshots-pr*/
+
+# Historical UX audit artifacts (round-specific, not regression baseline)
+tests/e2e/snapshots/ux-round*/
+tests/e2e/snapshots/ux-*-verify/
+tests/e2e/snapshots/ux-*-polish/
+
+# Runtime alert log
+coordination/llm-bus/alerts.jsonl
+shioaji.log
+
+# Runtime status / bridge state (local truth, not repo history)
+docs/status/ai-activity.json
+docs/status/ai-activity-log.json
+docs/status/data-coverage-*.md
+agent-bridge-standalone/data/tasks.json
+.test-tmp/
+docs/partners/
+
+# Python bytecode
+__pycache__/
+*.py[cod]
+
+# 巢狀私人 repo：docs/self-media/ 是 github.com/qw2811569/jcv-self-media 的工作樹，
+# 不屬持倉看板產品。未 ignore 時 `git add -A` 會把它當 embedded gitlink 加進版控
+# （實測輸出：warning: adding embedded git repository: docs/self-media）。
+# 這是防誤 stage，不是安全邊界——`git add -f` 仍可繞過，review 要拒絕 mode 160000。
+/docs/self-media/

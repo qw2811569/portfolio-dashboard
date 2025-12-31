@@ -1,0 +1,728 @@
+import { toSlashDate } from './eventUtils.js'
+import { formatTaipeiClockHHMM } from './datetime.js'
+// Phase 6.4 R14 (Codex R13 P1): hardened scalar parser for the OCR import
+// boundary. The trade-capture pipeline (Number(String(value).replace(',', '')))
+// pre-R14 accepted `[1200] → "1200" → 1200` (Array coerces via String()
+// concatenation). Codex repro: a malformed OCR target update array reached
+// the dossier via `useTradeCaptureRuntime → upsertTargetReport`.
+import { toNullableNumber } from './numericUtils.js'
+import { parseTargetReportDay } from './targetEligibility.js'
+
+const DATE_FALLBACK_WARNING = '日期無法解析，已用今天'
+const HOLDING_SKIPPED_WARNING = '庫存(非成交)已略過'
+const TARGET_PRICE_INVALID_WARNING = '目標價異常已略過，請人工確認'
+const CANONICAL_QTY_UNIT = 'shares'
+const UNICODE_DECIMAL_DIGIT = /\p{Nd}/u
+
+function unicodeDecimalDigitToAscii(char) {
+  if (/^[0-9]$/.test(char)) return char
+  const codePoint = char.codePointAt(0)
+  if (codePoint == null) return char
+
+  // Unicode decimal digits are allocated in contiguous groups of ten. Some
+  // styled groups sit directly beside one another, so use the offset within
+  // the whole Nd run modulo ten instead of maintaining a partial block list.
+  let runStart = codePoint
+  while (runStart > 0 && UNICODE_DECIMAL_DIGIT.test(String.fromCodePoint(runStart - 1))) {
+    runStart -= 1
+  }
+  return String((codePoint - runStart) % 10)
+}
+
+/**
+ * Normalize compatibility-width punctuation and every Unicode decimal digit
+ * before a trade boundary attempts regex or Number coercion.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function normalizeTradeNumericText(value) {
+  if (typeof value === 'symbol') return ''
+  if (Array.isArray(value)) return ''
+  if (typeof value === 'object' && value !== null) return ''
+
+  return (
+    String(value ?? '')
+      .normalize('NFKC')
+      .replace(/\p{Nd}/gu, unicodeDecimalDigitToAscii)
+      .replace(/[\u066c]/g, ',')
+      .replace(/[\u066b]/g, '.')
+      .replace(/[−﹣‐‑‒–—]/g, '-')
+      // US-broker sell conventions (IBKR/Schwab): accounting-negative (1,000) and
+      // trailing-sign 1000- both mean a negative qty. Without this they parse to a
+      // sentinel 0, get dropped by the qty<=0 gate, and the user sees a misleading
+      // "欄位缺少" warning instead of a sell (Qwen 9a catch). Anchored so a mid-cell
+      // paren/dash is untouched.
+      .replace(/^\s*\(\s*([\d.,]+)\s*\)\s*$/, '-$1')
+      .replace(/^\s*([\d.,]+)\s*-\s*$/, '-$1')
+  )
+}
+
+/**
+ * Parse a strict scalar trade number after Unicode/unit normalization.
+ * Invalid or non-scalar values use the existing numeric sentinel `0`.
+ *
+ * @param {unknown} value
+ * @returns {number}
+ */
+export function normalizeTradeNumber(value) {
+  const stripped = normalizeTradeNumericText(value)
+    .replace(/,/g, '')
+    .replace(/[股張元$]/g, '')
+    .replace(/\s/g, '')
+    .trim()
+  const normalized = toNullableNumber(stripped)
+  return normalized != null ? normalized : 0
+}
+
+function normalizeTradeQtyUnit(value) {
+  const raw = normalizeTradeNumericText(value).trim().toLowerCase()
+  return /^(?:張|lots?)$/.test(raw) ? 'lots' : CANONICAL_QTY_UNIT
+}
+
+function resolveSourceIndex(row, fallbackIndex) {
+  return Number.isInteger(row?.sourceIndex) && row.sourceIndex >= 0
+    ? row.sourceIndex
+    : fallbackIndex
+}
+
+export function resolveTradeSourceRowId(row, fallbackIndex) {
+  const sourceIndex = resolveSourceIndex(row, fallbackIndex)
+  const explicit = String(row?.sourceRowId ?? row?.source_row_id ?? '').trim()
+  return explicit || `source-row-${sourceIndex + 1}`
+}
+
+function isValidCalendarDate(year, month, day) {
+  if (
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    !Number.isInteger(day) ||
+    year < 1 ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31
+  ) {
+    return false
+  }
+
+  const probe = new Date(Date.UTC(year, month - 1, day))
+  return (
+    probe.getUTCFullYear() === year &&
+    probe.getUTCMonth() === month - 1 &&
+    probe.getUTCDate() === day
+  )
+}
+
+function canonicalSlashDate(year, month, day) {
+  return `${String(year).padStart(4, '0')}/${String(month).padStart(2, '0')}/${String(day).padStart(2, '0')}`
+}
+
+function normalizeDateParts(year, month, day) {
+  if (!isValidCalendarDate(year, month, day)) return null
+  return canonicalSlashDate(year, month, day)
+}
+
+function normalizeDateCandidate(value, fallbackYear) {
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return null
+    return canonicalSlashDate(value.getFullYear(), value.getMonth() + 1, value.getDate())
+  }
+
+  const raw = normalizeTradeNumericText(value).trim()
+  if (!raw) return null
+
+  const fullYearMatch = raw.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/)
+  if (fullYearMatch) {
+    return normalizeDateParts(
+      Number(fullYearMatch[1]),
+      Number(fullYearMatch[2]),
+      Number(fullYearMatch[3])
+    )
+  }
+
+  // SWEEP-40: Western "D/M/YYYY" or "M/D/YYYY" (4-digit year LAST). M/D vs D/M is ambiguous, so only parse
+  // when one field is unambiguously the day (> 12); otherwise return null and let the caller fall back +
+  // raise DATE_FALLBACK_WARNING. Never guess silently — the old loose `extracted` regex used to truncate
+  // "7/4/2026" to the substring "7/4/20" → ROC year 7 → "1918/04/20", persisted with NO warning.
+  const trailingYearMatch = raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/)
+  if (trailingYearMatch) {
+    const first = Number(trailingYearMatch[1])
+    const second = Number(trailingYearMatch[2])
+    const year = Number(trailingYearMatch[3])
+    if (first > 12 && second >= 1 && second <= 12) {
+      return normalizeDateParts(year, second, first) // first > 12 → it must be the day (D/M/YYYY)
+    }
+    if (second > 12 && first >= 1 && first <= 12) {
+      return normalizeDateParts(year, first, second) // second > 12 → it must be the day (M/D/YYYY)
+    }
+    return null // both fields ≤ 12 (month/day indistinguishable) or invalid → fall back + warn, never guess
+  }
+
+  const rocYearMatch = raw.match(/^(\d{1,3})[/-](\d{1,2})[/-](\d{1,2})$/)
+  if (rocYearMatch) {
+    const rocYear = Number(rocYearMatch[1])
+    if (rocYear >= 1 && rocYear <= 300) {
+      return normalizeDateParts(rocYear + 1911, Number(rocYearMatch[2]), Number(rocYearMatch[3]))
+    }
+  }
+
+  const compactFullYear = raw.match(/^(\d{4})(\d{2})(\d{2})$/)
+  if (compactFullYear) {
+    return normalizeDateParts(
+      Number(compactFullYear[1]),
+      Number(compactFullYear[2]),
+      Number(compactFullYear[3])
+    )
+  }
+
+  const compactRocYear = raw.match(/^(\d{3})(\d{2})(\d{2})$/)
+  if (compactRocYear) {
+    const rocYear = Number(compactRocYear[1])
+    if (rocYear >= 1 && rocYear <= 300) {
+      return normalizeDateParts(
+        rocYear + 1911,
+        Number(compactRocYear[2]),
+        Number(compactRocYear[3])
+      )
+    }
+  }
+
+  const monthDayMatch = raw.match(/^(\d{1,2})[/-](\d{1,2})$/)
+  if (monthDayMatch) {
+    return normalizeDateParts(fallbackYear, Number(monthDayMatch[1]), Number(monthDayMatch[2]))
+  }
+
+  // SWEEP-40 R2: extract an embedded date from noisy text (prefix/suffix/time). The 4-digit-TRAILING-year
+  // alternative MUST come before the loose `\d{1,3}[/-]\d{1,2}[/-]\d{1,2}` one — otherwise "成交 7/4/2026"
+  // gets its year truncated to the substring "7/4/20" and re-parsed as ROC 民國7年 → "1918/04/20". Grabbing
+  // the whole "7/4/2026" instead re-enters normalizeDateCandidate through the anchored trailingYearMatch,
+  // which parses it unambiguously or falls back with a warning — never a silent 19xx date.
+  const extracted = raw.match(
+    /(\d{4}[/-]\d{1,2}[/-]\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{4}|\d{1,3}[/-]\d{1,2}[/-]\d{1,2}|\b\d{8}\b|\b\d{7}\b|\b\d{1,2}[/-]\d{1,2}\b)/
+  )
+  if (extracted?.[1] && extracted[1] !== raw) {
+    return normalizeDateCandidate(extracted[1], fallbackYear)
+  }
+
+  const parsed = new Date(raw)
+  if (!Number.isNaN(parsed.getTime())) {
+    return canonicalSlashDate(parsed.getFullYear(), parsed.getMonth() + 1, parsed.getDate())
+  }
+
+  return null
+}
+
+function normalizeFallbackDate(fallbackDate = toSlashDate()) {
+  const current = toSlashDate()
+  const fallbackYear = Number(String(current).slice(0, 4)) || new Date().getFullYear()
+  return normalizeDateCandidate(fallbackDate, fallbackYear) || current
+}
+
+function normalizeTradeDateInfo(value, fallbackDate = toSlashDate()) {
+  const fallback = normalizeFallbackDate(fallbackDate)
+  const fallbackYear = Number(fallback.slice(0, 4))
+  const raw = String(value || '').trim()
+  if (!raw) return { date: fallback, usedFallback: false }
+
+  const normalized = normalizeDateCandidate(value, fallbackYear)
+  if (normalized) return { date: normalized, usedFallback: false }
+
+  return { date: fallback, usedFallback: true, warning: DATE_FALLBACK_WARNING }
+}
+
+export function normalizeTradeDate(value, fallbackDate = toSlashDate()) {
+  return normalizeTradeDateInfo(value, fallbackDate).date
+}
+
+function normalizeTradeTime(value, fallbackTime) {
+  const raw = String(value || '').trim()
+  if (!raw) return fallbackTime
+  return raw
+}
+
+export function classifyTradeAction(value) {
+  const raw = String(value || '').trim()
+  // NOTE: single-char S/B are intentionally NOT matched — they are ambiguous
+  // across brokers (S could be "settled", B "balance"), so an ambiguous code
+  // falls through to unknown → needsActionConfirmation (the user resolves it)
+  // rather than risk silently mis-mapping it to a real buy/sell (Qwen Batch A #1).
+  if (/^(sell|sold|賣出|賣|現賣|現股賣出)$/i.test(raw)) {
+    return { action: '賣出', kind: 'trade', needsActionConfirmation: false }
+  }
+  if (/^(buy|bought|買進|買|現買|現股買進)$/i.test(raw)) {
+    return { action: '買進', kind: 'trade', needsActionConfirmation: false }
+  }
+  if (/^(hold|持有|庫存)$/i.test(raw)) {
+    return { action: '', kind: 'holding', needsActionConfirmation: false }
+  }
+  return { action: '', kind: 'unknown', needsActionConfirmation: true }
+}
+
+export function normalizeTradeAction(value) {
+  return classifyTradeAction(value).action
+}
+
+function normalizeTradeNumeric(value) {
+  return normalizeTradeNumber(value)
+}
+
+function normalizeConfidence(value) {
+  if (value == null || value === '') return undefined
+  return String(value).trim()
+}
+
+function pushRowWarning(rowWarnings, row, index, issue) {
+  const sourceIndex = resolveSourceIndex(row, index)
+  const sourceRowId = resolveTradeSourceRowId(row, sourceIndex)
+  rowWarnings.push({
+    index: sourceIndex,
+    sourceIndex,
+    sourceRowId,
+    code: String(row?.code || row?.stock_code || row?.stockCode || row?.symbol || '').trim(),
+    name: String(row?.name || row?.stock_name || row?.stockName || '').trim(),
+    issues: [issue],
+  })
+}
+
+function normalizeIncomingRowWarning(warning) {
+  if (!warning || typeof warning !== 'object') return null
+  const issues = Array.isArray(warning.issues)
+    ? warning.issues.map((issue) => String(issue || '').trim()).filter(Boolean)
+    : [String(warning.issue || '').trim()].filter(Boolean)
+  if (!issues.length) return null
+  const sourceIndex = Number.isInteger(warning.sourceIndex)
+    ? warning.sourceIndex
+    : Number.isInteger(warning.index)
+      ? warning.index
+      : null
+  const sourceRowId = String(warning.sourceRowId || '').trim()
+  const normalized = {
+    index: sourceIndex,
+    sourceIndex,
+    sourceRowId,
+    code: String(warning.code || '').trim(),
+    name: String(warning.name || '').trim(),
+    issues,
+  }
+  const errorCode = String(warning.errorCode || '').trim()
+  if (errorCode) normalized.errorCode = errorCode
+  return normalized
+}
+
+function normalizeTradeRow(row, fallbackDate, index, rowWarnings, options = {}) {
+  if (!row || typeof row !== 'object') return null
+
+  const sourceIndex = resolveSourceIndex(row, index)
+  const sourceRowId = resolveTradeSourceRowId(row, sourceIndex)
+  const code = String(row.code || row.stock_code || row.stockCode || row.symbol || '').trim()
+  const name = String(row.name || row.stock_name || row.stockName || '').trim()
+  if (!code && !name) return null
+  const rawAction = row.action ?? row.side ?? row.direction
+  if (options.missingActionIsHolding && !String(rawAction || '').trim()) {
+    pushRowWarning(rowWarnings, row, index, HOLDING_SKIPPED_WARNING)
+    return null
+  }
+  const rawQty = row.qty ?? row.quantity ?? row.shares ?? row.volume
+  const sourceQtyUnit = normalizeTradeQtyUnit(
+    row.qtyUnit ?? row.quantityUnit ?? row.quantity_unit ?? row.unit
+  )
+  const signedQty = normalizeTradeNumeric(rawQty) * (sourceQtyUnit === 'lots' ? 1000 : 1)
+  const classifiedAction = classifyTradeAction(rawAction)
+  const actionInfo =
+    signedQty < 0
+      ? { action: '賣出', kind: 'trade', needsActionConfirmation: false }
+      : classifiedAction
+  if (actionInfo.kind === 'holding') {
+    pushRowWarning(rowWarnings, row, index, HOLDING_SKIPPED_WARNING)
+    return null
+  }
+
+  const rawDate = row.date ?? row.tradeDate ?? row.trade_date ?? row.transactionDate
+  const dateInfo = normalizeTradeDateInfo(rawDate, fallbackDate)
+  if (dateInfo.usedFallback) {
+    pushRowWarning(rowWarnings, row, index, DATE_FALLBACK_WARNING)
+  }
+
+  const amount = row.amount ?? row.value ?? row.total
+  const fee = row.fee ?? row.commission
+  const tax = row.tax ?? row.transactionTax
+
+  return {
+    sourceRowId,
+    sourceIndex,
+    action: actionInfo.action,
+    code,
+    name,
+    qty: Math.abs(signedQty),
+    qtyUnit: CANONICAL_QTY_UNIT,
+    price: normalizeTradeNumeric(row.price || row.close || row.currentPrice),
+    amount: amount == null ? null : normalizeTradeNumeric(amount),
+    fee: fee == null ? null : normalizeTradeNumeric(fee),
+    tax: tax == null ? null : normalizeTradeNumeric(tax),
+    date: dateInfo.date,
+    time: String(row.time || '').trim(),
+    cost: row.cost != null ? normalizeTradeNumeric(row.cost ?? row.avgCost) : null,
+    confidence: normalizeConfidence(row.confidence ?? row.conf),
+    needsActionConfirmation:
+      actionInfo.needsActionConfirmation || Boolean(row.needsActionConfirmation),
+  }
+}
+
+function tradeDateSortKey(trade) {
+  const raw = String(trade?.date ?? trade?.tradeDate ?? '').trim()
+  if (!raw) return '9999/12/31'
+  const dateInfo = normalizeTradeDateInfo(raw, '9999/12/31')
+  return dateInfo.usedFallback ? '9999/12/31' : dateInfo.date
+}
+
+/**
+ * Stable chronological order for preview and apply. Same-date rows keep their
+ * source order even when an OCR provider returns its array out of order.
+ *
+ * @param {unknown[]} trades
+ * @returns {unknown[]}
+ */
+export function sortTradeDraftsChronologically(trades = []) {
+  return (Array.isArray(trades) ? trades : [])
+    .map((trade, inputIndex) => ({
+      trade,
+      inputIndex,
+      date: tradeDateSortKey(trade),
+      sourceIndex: resolveSourceIndex(trade, inputIndex),
+    }))
+    .sort((left, right) => {
+      if (left.date !== right.date) return left.date < right.date ? -1 : 1
+      if (left.sourceIndex !== right.sourceIndex) return left.sourceIndex - right.sourceIndex
+      return left.inputIndex - right.inputIndex
+    })
+    .map(({ trade }) => trade)
+}
+
+function normalizeTargetPriceUpdate(update, invalidWarnings) {
+  if (!update || typeof update !== 'object') return null
+  const code = String(update.code || '').trim()
+  const firm = String(update.firm || update.source || 'OCR').trim()
+  const target = normalizeTradeNumeric(update.target ?? update.targetPrice)
+  if (!code || !firm || !Number.isFinite(target)) return null
+  if (target <= 0) {
+    invalidWarnings?.push({
+      code,
+      firm,
+      target,
+      message: `${code} ${firm} 目標價 ${target.toLocaleString()} 元異常，請人工確認。`,
+    })
+    return null
+  }
+
+  // Keep original-document references, but never import an OCR-supplied owner attestation.
+  const references = Object.fromEntries(
+    [
+      'sourceUrl',
+      'reportUrl',
+      'sourceDocumentId',
+      'documentHash',
+      'contentHash',
+      'observationId',
+      'evidence',
+      'sourceQuote',
+    ]
+      .map((key) => [key, update[key] ?? update.provenance?.[key]])
+      .filter(([, value]) => typeof value === 'string' && value.trim())
+      .map(([key, value]) => [key, value.trim()])
+  )
+  return {
+    code,
+    firm,
+    target,
+    targetPrice: target,
+    date: parseTargetReportDay(update.date),
+    source: String(update.source || 'OCR').trim() || 'OCR',
+    ...references,
+    provenance: { evidenceKind: 'unknown', ingestionChannel: 'ocr' },
+  }
+}
+
+export function normalizeTradeParseResult(raw, fallbackDate = toSlashDate()) {
+  const tradeDate = normalizeTradeDate(raw?.tradeDate, fallbackDate)
+  const hasTrades = Array.isArray(raw?.trades)
+  const hasTransactions = Array.isArray(raw?.transactions)
+  const hasHoldings = Array.isArray(raw?.holdings)
+  const rawTrades = hasTrades
+    ? raw.trades
+    : hasTransactions
+      ? raw.transactions
+      : hasHoldings
+        ? raw.holdings
+        : Array.isArray(raw?.data)
+          ? raw.data
+          : []
+  const missingActionIsHolding = !hasTrades && !hasTransactions && hasHoldings
+  const rowWarnings = Array.isArray(raw?.rowWarnings)
+    ? raw.rowWarnings.map(normalizeIncomingRowWarning).filter(Boolean)
+    : []
+  const invalidTargetPriceWarnings = []
+  const trades = Array.isArray(rawTrades)
+    ? rawTrades
+        .map((row, index) =>
+          normalizeTradeRow(row, tradeDate, index, rowWarnings, { missingActionIsHolding })
+        )
+        .filter(Boolean)
+    : []
+  const skippedHoldingsCount = rowWarnings.filter((warning) =>
+    warning.issues?.includes(HOLDING_SKIPPED_WARNING)
+  ).length
+  const targetPriceUpdates = [
+    ...(Array.isArray(raw?.targetPriceUpdates) ? raw.targetPriceUpdates : []),
+    ...(raw?.targetPrice && typeof raw.targetPrice === 'object' ? [raw.targetPrice] : []),
+  ]
+    .map((update) => normalizeTargetPriceUpdate(update, invalidTargetPriceWarnings))
+    .filter(Boolean)
+
+  const noteParts = [String(raw?.note || '').trim()]
+  if (skippedHoldingsCount > 0) {
+    noteParts.push(`${skippedHoldingsCount} 筆庫存(非成交)已略過`)
+  }
+  if (invalidTargetPriceWarnings.length > 0) {
+    noteParts.push(`${invalidTargetPriceWarnings.length} 筆${TARGET_PRICE_INVALID_WARNING}`)
+  }
+
+  return {
+    tradeDate,
+    trades,
+    targetPriceUpdates,
+    targetPriceWarnings: invalidTargetPriceWarnings,
+    rowWarnings,
+    note: noteParts.filter(Boolean).join('；'),
+    confidence: normalizeConfidence(raw?.confidence) ?? 'unknown',
+  }
+}
+
+export function getTradeBatchMode(trades = []) {
+  const actions = new Set(
+    (Array.isArray(trades) ? trades : [])
+      .map((trade) => String(trade?.action || '').trim())
+      .filter(Boolean)
+  )
+
+  if (actions.size === 1) return Array.from(actions)[0]
+  if (actions.size > 1) return '混合'
+  return '買進'
+}
+
+export function buildTradeLogEntries({
+  parsed,
+  tradeDate = toSlashDate(),
+  memoQuestions = [],
+  memoAnswers = [],
+  now = new Date(),
+}) {
+  const fallbackTime = formatTaipeiClockHHMM(now)
+  const trades = sortTradeDraftsChronologically(Array.isArray(parsed?.trades) ? parsed.trades : [])
+
+  // loggedAt stamps the wall-clock moment the batch was applied (UTC ISO),
+  // distinct from `date`/`time` which carry the *trade* date/time. The
+  // upload page's "最近一次上傳" surface groups entries by this stamp so a
+  // screenshot補登 of last week's trades still reports "you uploaded today",
+  // not the trade date. Every entry in one apply() shares the same `now`.
+  const loggedAt = now.toISOString()
+
+  return trades.map((trade, index) => {
+    const entry = {
+      id: Number(`${now.getTime()}${index}`),
+      loggedAt,
+      date: normalizeTradeDate(trade.date || tradeDate, tradeDate),
+      time: normalizeTradeTime(trade.time, fallbackTime),
+      action: normalizeTradeAction(trade.action),
+      code: String(trade.code || '').trim(),
+      name: String(trade.name || '').trim(),
+      qty: normalizeTradeNumeric(trade.qty),
+      price: normalizeTradeNumeric(trade.price),
+      qa: memoQuestions.map((question, questionIndex) => ({
+        q: question,
+        a: memoAnswers[questionIndex] || '',
+      })),
+    }
+    if (trade.fee != null) entry.fee = normalizeTradeNumeric(trade.fee)
+    if (trade.tax != null) entry.tax = normalizeTradeNumeric(trade.tax)
+    if (trade.amount != null) entry.amount = normalizeTradeNumeric(trade.amount)
+    return entry
+  })
+}
+
+export function applyParsedTradesToHoldings({
+  holdings = [],
+  parsed,
+  applyTradeEntryToHoldings,
+  marketQuotes = null,
+}) {
+  const trades = sortTradeDraftsChronologically(Array.isArray(parsed?.trades) ? parsed.trades : [])
+  return trades.reduce(
+    (rows, trade) => applyTradeEntryToHoldings(rows, trade, marketQuotes),
+    Array.isArray(holdings) ? holdings : []
+  )
+}
+
+export function summarizeTradeBatch(parsed) {
+  const trades = Array.isArray(parsed?.trades) ? parsed.trades : []
+  const summary = trades.reduce(
+    (acc, trade) => {
+      // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
+      const notional = Number(trade.amount) || (Number(trade.qty) || 0) * (Number(trade.price) || 0)
+      if (trade.action === '賣出') acc.sellCount += 1
+      if (trade.action === '買進') acc.buyCount += 1
+      acc.tradeCount += 1
+      acc.totalNotional += notional
+      if (trade.code) acc.codes.add(trade.code)
+      return acc
+    },
+    {
+      tradeCount: 0,
+      buyCount: 0,
+      sellCount: 0,
+      totalNotional: 0,
+      codes: new Set(),
+    }
+  )
+
+  return {
+    tradeCount: summary.tradeCount,
+    buyCount: summary.buyCount,
+    sellCount: summary.sellCount,
+    totalNotional: summary.totalNotional,
+    codes: Array.from(summary.codes),
+    targetUpdateCount: Array.isArray(parsed?.targetPriceUpdates)
+      ? parsed.targetPriceUpdates.length
+      : 0,
+  }
+}
+
+/**
+ * Summarize the most recent upload batch from a (newest-first) trade log.
+ *
+ * The persisted trade log is `[...newEntries, ...previous]`, so `tradeLog[0]`
+ * is the newest entry. We group the most-recent batch by shared `loggedAt`
+ * (every entry from one apply() carries the same stamp). Legacy entries from
+ * before loggedAt existed have no stamp → we fall back to the single top
+ * entry so the surface still shows *something* honest rather than mislabeling
+ * older trades as one batch.
+ *
+ * Read-only. Powers the upload page's "最近一次上傳" surface so a long gap
+ * since the last upload is visible at a glance.
+ *
+ * @param {any[]} tradeLog
+ * @returns {{
+ *   hasUpload: boolean,
+ *   loggedAt: string,
+ *   dateLabel: string,
+ *   entries: any[],
+ *   tradeCount: number,
+ *   buyCount: number,
+ *   sellCount: number,
+ *   codes: string[],
+ * }}
+ */
+export function summarizeLastUpload(tradeLog) {
+  const log = Array.isArray(tradeLog) ? tradeLog.filter(Boolean) : []
+  if (log.length === 0) {
+    return {
+      hasUpload: false,
+      loggedAt: '',
+      dateLabel: '',
+      entries: [],
+      tradeCount: 0,
+      buyCount: 0,
+      sellCount: 0,
+      codes: [],
+    }
+  }
+
+  // Select the newest batch by the MAX valid loggedAt rather than trusting
+  // array order — snapshot/import restores call setTradeLog(snapshot.tradeLog)
+  // without re-sorting, so log[0] is not guaranteed newest. A valid stamp is a
+  // non-empty ISO string that Date.parse accepts; corrupt/non-string stamps
+  // (e.g. an object that String()s to "[object Object]") are ignored so they
+  // can't collide-group. ISO-Z strings sort lexicographically == chronologically.
+  const isValidStamp = (value) => typeof value === 'string' && !Number.isNaN(Date.parse(value))
+  let newestEntry = null
+  let topLoggedAt = ''
+  for (const entry of log) {
+    const stamp = entry?.loggedAt
+    if (isValidStamp(stamp) && stamp > topLoggedAt) {
+      topLoggedAt = stamp
+      newestEntry = entry
+    }
+  }
+  // No valid stamp anywhere → legacy log: fall back to the first entry.
+  const top = newestEntry || log[0]
+  const batch = topLoggedAt ? log.filter((entry) => entry?.loggedAt === topLoggedAt) : [top]
+  const batchSummary = summarizeTradeBatch({ trades: batch })
+
+  return {
+    hasUpload: true,
+    loggedAt: topLoggedAt,
+    dateLabel: String(top?.date || ''),
+    entries: batch,
+    tradeCount: batchSummary.tradeCount,
+    buyCount: batchSummary.buyCount,
+    sellCount: batchSummary.sellCount,
+    codes: batchSummary.codes,
+  }
+}
+
+export function assessTradeParseQuality(parsed) {
+  const confidence = normalizeConfidence(parsed?.confidence) ?? 'unknown'
+  const note = String(parsed?.note || '').trim()
+  const trades = Array.isArray(parsed?.trades) ? parsed.trades : []
+  const targetPriceWarnings = Array.isArray(parsed?.targetPriceWarnings)
+    ? parsed.targetPriceWarnings
+    : []
+  const computedRowWarnings = trades
+    .map((trade, index) => {
+      const issues = []
+      if (!String(trade.code || '').trim()) issues.push('代碼缺失')
+      if (!String(trade.name || '').trim()) issues.push('名稱缺失')
+      // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
+      if ((Number(trade.qty) || 0) <= 0) issues.push('股數異常')
+      // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
+      if ((Number(trade.price) || 0) <= 0) issues.push('成交價異常')
+      if (trade.needsActionConfirmation) issues.push('未指定動作')
+      // A row flagged low-confidence with no field-level issue above means the line carried unconsumed
+      // trailing content (a note, garbage, or a second same-line trade the parser could not take) — give
+      // it a concrete manual-review warning instead of leaving only the generic low-confidence note.
+      if (issues.length === 0 && normalizeConfidence(trade.confidence) === 'low') {
+        issues.push('可能含未解析內容，請人工確認')
+      }
+      const sourceIndex = resolveSourceIndex(trade, index)
+      return issues.length > 0
+        ? {
+            index: sourceIndex,
+            sourceIndex,
+            sourceRowId: resolveTradeSourceRowId(trade, sourceIndex),
+            code: String(trade.code || '').trim(),
+            name: String(trade.name || '').trim(),
+            issues,
+          }
+        : null
+    })
+    .filter(Boolean)
+  const explicitRowWarnings = Array.isArray(parsed?.rowWarnings) ? parsed.rowWarnings : []
+  const rowWarnings = [...explicitRowWarnings, ...computedRowWarnings]
+
+  const issues = []
+  if (confidence === 'low') issues.push('模型自評為低信心，建議逐筆檢查。')
+  if (confidence === 'medium') issues.push('模型自評為中等信心，建議至少核對代碼、股數與成交價。')
+  if (note) issues.push(`模型備註：${note}`)
+  if (rowWarnings.length > 0) issues.push(`有 ${rowWarnings.length} 筆交易欄位不完整或數值異常。`)
+  if (targetPriceWarnings.length > 0) {
+    issues.push(`有 ${targetPriceWarnings.length} 筆目標價異常，請人工確認。`)
+  }
+
+  return {
+    confidence,
+    note,
+    rowWarnings,
+    issues,
+    needsManualReview: issues.length > 0,
+  }
+}

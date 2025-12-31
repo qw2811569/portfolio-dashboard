@@ -1,0 +1,2131 @@
+import { buildFinmindFailureRows, buildFinmindMaintenanceRows } from '../../lib/finmindHistory.js'
+import { FinmindFailureRows, FinmindMaintenanceRows } from '../common/FinmindFailureRows.jsx'
+import { createElement as h, useMemo, useState } from 'react'
+import { C, alpha } from '../../theme.js'
+import { buildDashboardHeadline } from '../../lib/dashboardHeadline.js'
+import { buildDashboardHeroHeadline } from '../../lib/dashboardHeadlineEngine.js'
+import { calendarDaysBetween, formatTaipeiMonthDayClock } from '../../lib/datetime.js'
+import { normalizeEventType } from '../../lib/eventTypeMeta.js'
+import { displayPortfolioName } from '../../lib/portfolioDisplay.js'
+import { isViewModeEnabled } from '../../lib/viewModeContract.js'
+import {
+  aggregateHoldingMetrics,
+  getHoldingDisplayMetric,
+  isMissingPriceLike,
+  isUnpricedAggregate,
+} from '../../lib/holdingDisplayMetrics.js'
+import { summarizeHoldingsGlance } from '../../lib/holdingsGlanceMetrics.js'
+import { normalizeHoldings } from '../../lib/holdings.js'
+import {
+  confirmedMetricField,
+  effectiveMetricHoldings,
+  metricHoldingsFromSelection,
+} from '../../lib/dashboardMetricMeaning.js'
+import { DashboardHeroMetrics } from './DashboardHeroMetrics.jsx'
+import { roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.js'
+import { useIsMobile } from '../../hooks/useIsMobile.js'
+import { useUpstreamHealth } from '../../hooks/useUpstreamHealth.js'
+import { useCountUp } from '../../hooks/useCountUp.js'
+import { PORTFOLIO_CLOUD_FAILURE_REASONS } from '../../hooks/usePortfolioReadingsRuntime.js'
+import { deriveAccuracyGateDisplayConfidence } from '../../lib/accuracyGateDisplayConfidence.js'
+import { resolveRuntimeDailyReport } from '../../lib/dailyReportRuntimeSelection.js'
+import { sanitizeDailyReportForHoldings } from '../../lib/dailyReportVisibility.js'
+import {
+  AccuracyGateBlock,
+  AsOfLabel,
+  Card,
+  formatAsOfMonthDay,
+  MarkdownText,
+  StaleBadge,
+  UpstreamHealthBanner,
+} from '../common'
+import { MorningNoteSection } from '../reports/MorningNoteSection.jsx'
+import { EmptyState } from '../common/EmptyState.jsx'
+import { TodayPriorityList } from './TodayPriorityList.jsx'
+import { PrincipleCards } from './PrincipleCards.jsx'
+
+/**
+ * Signed percent for the dashboard hero return + recap KPI. Rounds to the displayed precision FIRST so a
+ * value that rounds to zero never renders a misleading signed "-0.00%" on an effectively-flat book. Keeps
+ * this surface's existing unsigned-zero convention (the old `> 0 ? '+' : ''` already showed exact 0 as
+ * "0.00%", never "+0.00%"): a value that rounds to zero reads "0.00%", positives get "+", negatives keep
+ * their real "-". Non-finite → '' (the caller decides the placeholder).
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function formatDashboardSignedPct(value) {
+  // Guard null/undefined BEFORE Number() — Number(null) === 0 would fabricate a "0.00%" for missing data.
+  if (value == null) return ''
+  const number = Number(value)
+  if (!Number.isFinite(number)) return ''
+  const rounded = Number(number.toFixed(2))
+  return `${rounded > 0 ? '+' : ''}${rounded.toFixed(2)}%`
+}
+
+const lbl = {
+  fontSize: 12,
+  color: C.textMute,
+  letterSpacing: '0.18em',
+  fontWeight: 500,
+  marginBottom: 4,
+}
+
+const TODAY_IN_MARKETS_MAX_ITEMS = 6
+const TODAY_IN_MARKETS_STALE_MS = 4 * 60 * 60 * 1000
+const TODAY_IN_MARKETS_CATEGORY_META = {
+  'central-bank': {
+    label: '央行',
+    order: 0,
+    color: C.text,
+    border: alpha(C.fillTeal, '32'),
+    background: alpha(C.fillTeal, '10'),
+  },
+  macro: {
+    label: '總經',
+    order: 1,
+    color: C.text,
+    border: alpha(C.amber, '32'),
+    background: alpha(C.amber, '10'),
+  },
+  calendar: {
+    label: '行事曆',
+    order: 2,
+    color: C.text,
+    border: alpha(C.up, '28'),
+    background: alpha(C.up, '10'),
+  },
+  regulator: {
+    label: '金管會',
+    order: 3,
+    color: C.text,
+    border: alpha(C.orange, '28'),
+    background: alpha(C.orange, '10'),
+  },
+  market: {
+    label: '大盤',
+    order: 4,
+    color: C.text,
+    border: alpha(C.ink, '22'),
+    background: alpha(C.ink, '08'),
+  },
+}
+const TODAY_IN_MARKETS_CATEGORY_PRIORITY = Object.keys(TODAY_IN_MARKETS_CATEGORY_META)
+const TODAY_IN_MARKETS_SOURCE_LABELS = {
+  'cbc-calendar': '央行排程',
+  'cbc-news': '央行公告',
+  'dgbas-calendar': '主計總處',
+  'mof-calendar': '財政部',
+  'fsc-rss': '金管會',
+  'twse-ex-rights': 'TWSE',
+  'auto-calendar': '市場行事曆',
+  'market-cache': '盤面整理',
+}
+
+function isSafeExternalUrl(value) {
+  if (!value) return false
+  // eslint-disable-next-line codebase-rules/no-component-trycatch -- reason: URL constructor throws on malformed input; pure validator returning bool
+  try {
+    const parsed = new URL(String(value))
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+  } catch {
+    return false
+  }
+}
+
+function toMarketDateString(value) {
+  const raw = String(value || '')
+    .trim()
+    .replace(/\//g, '-')
+    .slice(0, 10)
+  return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : ''
+}
+
+function formatMarketItemDate(value) {
+  const normalized = toMarketDateString(value)
+  if (!normalized) return ''
+  const parsed = new Date(`${normalized}T00:00:00`)
+  if (Number.isNaN(parsed.getTime())) return normalized
+  return new Intl.DateTimeFormat('zh-TW', {
+    month: 'numeric',
+    day: 'numeric',
+  }).format(parsed)
+}
+
+function formatMarketItemDateTime(value, time = '') {
+  const dateLabel = formatMarketItemDate(value)
+  const timeLabel = String(time || '').trim()
+  return [dateLabel, timeLabel].filter(Boolean).join(' ')
+}
+
+function formatTodayInMarketsRelativeLabel(value) {
+  const parsed = parseEventTimestamp(value)
+  if (!parsed) return ''
+
+  const diffMs = Math.max(0, Date.now() - parsed.getTime())
+  const hourMs = 60 * 60 * 1000
+  const dayMs = 24 * hourMs
+  if (diffMs < hourMs) return '剛剛'
+  if (diffMs < dayMs) return `${Math.max(1, Math.floor(diffMs / hourMs))} 小時前`
+  return `${Math.max(1, Math.floor(diffMs / dayMs))} 天前`
+}
+
+function parseEventTimestamp(value) {
+  const raw = String(value || '').trim()
+  if (!raw) return null
+  const parsed = new Date(raw)
+  return Number.isNaN(parsed.getTime()) ? null : parsed
+}
+
+function resolveTodayInMarketsCategory(event = {}) {
+  const eventType = normalizeEventType(event?.eventType || event?.type)
+  const type = String(event?.type || '')
+    .trim()
+    .toLowerCase()
+  const catalystType = String(event?.catalystType || '')
+    .trim()
+    .toLowerCase()
+  const source = String(event?.source || '')
+    .trim()
+    .toLowerCase()
+  const segment = String(event?.marketSegment || '')
+    .trim()
+    .toLowerCase()
+  const combinedText = `${event?.title || ''} ${event?.detail || ''}`.toLowerCase()
+
+  if (
+    segment === 'central-bank' ||
+    source === 'cbc-news' ||
+    source === 'cbc-calendar' ||
+    /央行|外匯存底|匯率/.test(combinedText)
+  ) {
+    return { key: 'central-bank', ...TODAY_IN_MARKETS_CATEGORY_META['central-bank'] }
+  }
+
+  if (
+    segment === 'macro' ||
+    source === 'dgbas-calendar' ||
+    source === 'mof-calendar' ||
+    type === 'macro' ||
+    catalystType === 'macro'
+  ) {
+    return { key: 'macro', ...TODAY_IN_MARKETS_CATEGORY_META.macro }
+  }
+
+  if (segment === 'regulator' || source === 'fsc-rss') {
+    return { key: 'regulator', ...TODAY_IN_MARKETS_CATEGORY_META.regulator }
+  }
+
+  if (
+    segment === 'calendar' ||
+    source === 'auto-calendar' ||
+    [
+      'twse-ex-rights',
+      'finmind-dividend',
+      'finmind-capital-reduction',
+      'mops-shareholder',
+    ].includes(source) ||
+    ['revenue', 'conference', 'earnings', 'dividend', 'shareholder'].includes(type) ||
+    ['earnings', 'ex-dividend', 'shareholding-meeting', 'strategic'].includes(
+      String(eventType || '')
+    ) ||
+    ['earnings', 'dividend', 'conference'].includes(catalystType)
+  ) {
+    return { key: 'calendar', ...TODAY_IN_MARKETS_CATEGORY_META.calendar }
+  }
+
+  if (
+    ['market', 'market-summary', 'index', 'indices'].includes(type) ||
+    source === 'market-cache'
+  ) {
+    return { key: 'market', ...TODAY_IN_MARKETS_CATEGORY_META.market }
+  }
+
+  return null
+}
+
+function resolveTodayInMarketsCopy(event, category) {
+  const text = `${event?.title || ''} ${event?.detail || ''}`
+
+  if (category?.key === 'central-bank') {
+    if (/理監事|利率|信用管制/.test(text)) {
+      return '央行今天會定調利率與信用管制，金融、營建與高股息族群通常會先被拿出來看。'
+    }
+    if (/外匯存底|匯率|外匯/.test(text)) {
+      return '央行下午會更新外匯數字，台幣、壽險與金控題材常會先有討論。'
+    }
+    return '央行這週有新訊息，金融與匯率敏感族群通常會先看市場怎麼接。'
+  }
+
+  if (category?.key === 'regulator') {
+    return '金管會本週有新公告，金融股、券商與保險題材可能先反映情緒。'
+  }
+
+  if (category?.key === 'macro') {
+    if (/CPI|PPI|物價/.test(text)) {
+      return '物價數字一更新，利率敏感與內需股通常會先被重新估值。'
+    }
+    if (/GDP|國民所得|經濟成長/.test(text)) {
+      return 'GDP 與展望更新時，出口鏈和景氣循環股通常會先被重新比較。'
+    }
+    if (/出口|進出口|海關/.test(text)) {
+      return '出口數字一公布，電子鏈、航運與景氣循環股通常會很快被重估。'
+    }
+    return '今天有總經節點，市場通常會先重排成長、內需與利率敏感族群的節奏。'
+  }
+
+  if (category?.key === 'calendar') {
+    if (normalizeEventType(event?.eventType || event?.type) === 'strategic') {
+      return '策略變動這類新聞若真的牽動管理層或資本配置，通常要立刻回頭重看投資理由。'
+    }
+    if (/除權|除息/.test(text)) {
+      return '除權息時程靠近時，殖利率與填息題材通常會重新回到盤面。'
+    }
+    if (/股東會|紀念品/.test(text)) {
+      return '股東會本身是時間點事件；若只是紀念品資訊，通常偏資訊備查，不直接改投資理由。'
+    }
+    if (/營收/.test(text)) {
+      return '營收公布日靠近時，市場通常會先看強勢股能不能把節奏延續下去。'
+    }
+    return '今天的行事曆偏密，市場通常會先挑最接近催化的個股出來反應。'
+  }
+
+  return String(event?.detail || '').trim() || '市場焦點先整理到這裡，後續看盤面怎麼接。'
+}
+
+function resolveTodayInMarketsSourceLabel(source = '') {
+  return (
+    TODAY_IN_MARKETS_SOURCE_LABELS[
+      String(source || '')
+        .trim()
+        .toLowerCase()
+    ] || '官方來源'
+  )
+}
+
+/**
+ * 今天/本週/近一週 window label for a 今日市場 event date. The event date strings are Asia/Taipei calendar
+ * days, so the distance from "today" must be measured in Taipei calendar days too — the old code anchored
+ * "today" to the DEVICE-local day (`new Date(); setHours(0,0,0,0)`), which mislabels 今天 vs 本週 and
+ * mis-sorts for any viewer whose device zone differs from Taipei. `calendarDaysBetween` (src/lib/datetime.js)
+ * resolves BOTH sides to their Taipei calendar day (a Date via getTaipeiClock, a YMD string read directly),
+ * so the diff is DST-immune and independent of the runner/device zone. Same class as the merged #54 tz fix.
+ * `todayRef` is threaded from the caller so a single "now" labels + sorts a whole build deterministically.
+ * @param {string} [dateValue]
+ * @param {Date} [todayRef]
+ * @returns {string}
+ */
+export function resolveTodayInMarketsWindowLabel(dateValue = '', todayRef = new Date()) {
+  const normalized = toMarketDateString(dateValue)
+  if (!normalized) return ''
+
+  const diffDays = calendarDaysBetween(todayRef, normalized)
+  if (diffDays == null) return ''
+  if (diffDays === 0) return '今天'
+  if (diffDays > 0 && diffDays <= 6) return '本週'
+  if (diffDays < 0 && diffDays >= -6) return '近一週'
+  return ''
+}
+
+function selectTodayInMarketsItems(items = [], limit = TODAY_IN_MARKETS_MAX_ITEMS) {
+  const grouped = new Map()
+  for (const key of TODAY_IN_MARKETS_CATEGORY_PRIORITY) grouped.set(key, [])
+  for (const item of items) {
+    if (!grouped.has(item.categoryKey)) grouped.set(item.categoryKey, [])
+    grouped.get(item.categoryKey).push(item)
+  }
+
+  const selected = []
+  const selectedIds = new Set()
+
+  for (const key of TODAY_IN_MARKETS_CATEGORY_PRIORITY) {
+    const firstItem = grouped.get(key)?.[0]
+    if (!firstItem) continue
+    selected.push(firstItem)
+    selectedIds.add(firstItem.id)
+    if (selected.length >= limit) return selected
+  }
+
+  for (const key of TODAY_IN_MARKETS_CATEGORY_PRIORITY) {
+    for (const item of grouped.get(key) || []) {
+      if (selectedIds.has(item.id)) continue
+      selected.push(item)
+      selectedIds.add(item.id)
+      if (selected.length >= limit) return selected
+    }
+  }
+
+  return selected
+}
+
+function resolveTodayInMarketsFreshness(items = []) {
+  const timestamps = items
+    .map((item) => parseEventTimestamp(item.updatedAt))
+    .filter(Boolean)
+    .sort((left, right) => right.getTime() - left.getTime())
+
+  if (timestamps.length === 0) return { staleStatus: '', updatedAt: '', label: '' }
+
+  const latest = timestamps[0]
+  return {
+    staleStatus: Date.now() - latest.getTime() > TODAY_IN_MARKETS_STALE_MS ? 'stale' : '',
+    updatedAt: latest.toISOString(),
+    label: formatTodayInMarketsRelativeLabel(latest),
+  }
+}
+
+/**
+ * Hero summary — total assets with supporting context
+ */
+function buildDashboardRiskLine(holdings = []) {
+  const riskHolding = holdings
+    .map((holding) => {
+      const metric = getHoldingDisplayMetric(holding)
+      return {
+        code: holding.code || holding.stockCode || '',
+        name: holding.name || holding.displayName || holding.code || '這檔',
+        pct: metric.pct,
+      }
+    })
+    .filter((item) => Number.isFinite(item.pct))
+    .sort((a, b) => a.pct - b.pct)[0]
+
+  if (riskHolding && riskHolding.pct < 0) {
+    return `${riskHolding.name} 目前 ${riskHolding.pct.toFixed(2)}% · 今晚先檢查論述是否破壞。`
+  }
+
+  const largestHolding = holdings
+    .map((holding) => {
+      const metric = getHoldingDisplayMetric(holding)
+      return {
+        name: holding.name || holding.displayName || holding.code || '最大部位',
+        value: Number.isFinite(metric.value) ? Math.max(0, metric.value) : null,
+      }
+    })
+    .filter((item) => item.value > 0)
+    .sort((a, b) => b.value - a.value)[0]
+
+  if (largestHolding) {
+    return `${largestHolding.name} 是目前最大部位；今晚先確認論述與資料是否完整。`
+  }
+
+  return holdings.length
+    ? '目前沒有可比較的有效持倉市值，不能據此判定沒有虧損。'
+    : '目前沒有持倉部位可供查看。'
+}
+
+function firstFiniteDashboardNumber(values = []) {
+  for (const value of values) {
+    const number = toNullableNumber(value)
+    if (number != null) return number
+  }
+  return null
+}
+
+// Audit Phase 2C R2 (Codex R1 P1) — pre-fix this branch always rendered
+// `看好利多剛兌現，主力沒收手。台達電、奇鋐、華通三檔權值補漲...` regardless
+// of the user's portfolio or the actual top contributors for today.
+// Users without those names still saw fabricated stock-specific copy.
+// Now we derive the names from `dailyReport.changes` (with positive
+// todayPnl) and fall through to a generic positive line when no real
+// names are available.
+function buildPositivePnlPullquote(dailyReport, holdings = []) {
+  const changes = Array.isArray(dailyReport?.changes) ? dailyReport.changes : []
+  const positiveContributors = changes
+    .filter((change) => {
+      const pnl = Number(change?.todayPnl)
+      return Number.isFinite(pnl) && pnl > 0
+    })
+    // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
+    .sort((a, b) => Number(b?.todayPnl || 0) - Number(a?.todayPnl || 0))
+    .slice(0, 3)
+    .map((change) => String(change?.name || change?.code || '').trim())
+    .filter(Boolean)
+  if (positiveContributors.length === 0) {
+    // Final fallback: holdings list (positive-weighted snapshot).
+    const holdingNames = (Array.isArray(holdings) ? holdings : [])
+      .slice(0, 3)
+      .map((holding) => String(holding?.name || holding?.code || '').trim())
+      .filter(Boolean)
+    if (holdingNames.length === 0) {
+      return '看好利多剛兌現，主力沒收手。你的部位在順風帶。'
+    }
+    return `看好利多剛兌現，主力沒收手。${holdingNames.join('、')}持續撐住組合，你的部位在順風帶。`
+  }
+  // Audit Phase 2C R3 (Codex R2 P1) — count-aware copy. Previously the
+  // sentence always said `三檔權值補漲` even when only 1-2 contributors
+  // were available, fabricating the count alongside the names. Now the
+  // count is omitted when fewer than 3, and rendered numerically only
+  // when the slice has exactly 3 (the canonical "top 3" framing).
+  const namesText = positiveContributors.join('、')
+  if (positiveContributors.length >= 3) {
+    return `看好利多剛兌現，主力沒收手。${namesText}三檔權值補漲，你的部位在順風帶。`
+  }
+  return `看好利多剛兌現，主力沒收手。${namesText}撐住組合，你的部位在順風帶。`
+}
+
+function TodayPnlHero({
+  holdingsReadConfirmed = false,
+  holdingsHaveConfirmedValues = false,
+  todayPnlReadConfirmed = holdingsReadConfirmed,
+  weeklyHitRateDetails = null,
+  tradeLog = null,
+  attentionCount = 0,
+  todayTotalPnl = 0,
+  todayPnlHasPriceData = true,
+  // #46: the canonical day-over-day pct, computed upstream against the PRIOR-CLOSE book
+  // (usePortfolioDerivedData → todayRetPct). null when today has no usable price data.
+  todayRetPct = null,
+  todayPnlCoverage = null,
+  todayPnlIsStale = false,
+  holdings = [],
+  portfolioName = '',
+  headline = '',
+  headlineGate = null,
+  collapseUpstreamBanners = false,
+  finmindFailureRows = [],
+  finmindMaintenanceRows = [],
+  dataRefreshRows = [],
+  onRefreshReminder = null,
+  dailyReport = null,
+  holdingsDailyReport = null,
+  analysisHistory = [],
+  holdingsPriceIndexState = null,
+  resolvedTradingDay = null,
+  asOfIsFallback = false,
+  asOfUpdateAvailability = 'available',
+  // Phase 6.5 R3 #6 (Charter P2 F-5, Claude R2 CC-2 upgrade P2 → P1):
+  // canvas `project/v2/hero.jsx:153-156` ships TWO action buttons after
+  // the NextLine grid ("現在開始復盤 →" primary + "先看 [risk-code] 細節"
+  // ghost). Pre-F5 the live hero rendered NextLine rows as inert text
+  // divs only, losing the canvas's primary call-to-action. Threading
+  // `onNavigate` from DashboardPanel into the hero so the buttons can
+  // route to /daily and /holdings respectively. Falls through to text-
+  // only when `onNavigate` is unavailable (no regression).
+  onNavigate = null,
+  // B-019 R3 (Codex R2 P1 follow-up): TodayPnlHero must know the
+  // viewMode so it can suppress per-stock content (pullquote with
+  // holding names / risk line built from holdings) in insider-
+  // compressed mode. Defaults to retail for legacy callers.
+  viewMode = 'retail',
+}) {
+  const isMobileFold = useIsMobile('(max-width: 600px)')
+  const [dismissedGateKey, setDismissedGateKey] = useState('')
+  // B-019 R3: shared derive used by the pullquote + risk-line
+  // branches below. When false (insider-compressed), generic
+  // insider-safe copy replaces builders that read holding names.
+  const showHoldingsRowsInHero = isViewModeEnabled('showHoldingsRows', viewMode)
+  const holdingsFactsReportCandidate = holdingsDailyReport || dailyReport
+  const holdingsFactsReportTradingDay = toMarketDateString(
+    holdingsFactsReportCandidate?.marketDate ||
+      holdingsFactsReportCandidate?.displayDate ||
+      holdingsFactsReportCandidate?.date
+  )
+  const heroResolvedTradingDay = toMarketDateString(resolvedTradingDay)
+  const holdingsFactsReport = heroResolvedTradingDay
+    ? holdingsFactsReportTradingDay === heroResolvedTradingDay
+      ? holdingsFactsReportCandidate
+      : null
+    : holdingsFactsReportCandidate
+  const todayPnlNumber = toNullableNumber(todayTotalPnl)
+  const todayPnlHasUsableNumber =
+    holdingsHaveConfirmedValues &&
+    todayPnlNumber != null &&
+    todayPnlHasPriceData &&
+    !todayPnlIsStale
+  // 缺價→假損失 (family B): derive the cumulative-P&L $ fallback from the SAME integrity-aware
+  // aggregate the return % uses (below), so (1) a missing-price leg can never fabricate a loss equal
+  // to its full cost — its value AND cost are both excluded — and (2) it stays exact for
+  // negative-cost / zero-cost corruption rows, where the raw `totalVal - totalCost` (pricedValue -
+  // costBasis) diverges from the honest aggregate.pnl. `holdings` is the hero's authoritative
+  // source; it already drives the cumulative return % on the line below.
+  const cumulativeAggregate = useMemo(() => aggregateHoldingMetrics(holdings), [holdings])
+  const fallbackTotalPnl = cumulativeAggregate.pnl
+  // 缺價→假損失 (family B): when there is NO live today-P&L and EVERY holding is unpriced, the
+  // cumulative P&L is genuinely UNKNOWN — aggregate.pnl is 0, but rendering「累積 P&L $0」is a
+  // confident lie (reads as breakeven). Render — instead (muted, per DASHBOARD-LOCK 契約 2 palette).
+  // A partial-missing book still has a real priced-subset P&L, so this only fires when nothing priced.
+  const cumulativePnlUnknown =
+    !holdingsHaveConfirmedValues ||
+    (!holdingsReadConfirmed && holdings.length === 0) ||
+    (!todayPnlHasUsableNumber &&
+      (isUnpricedAggregate(cumulativeAggregate) || cumulativeAggregate.pnl == null))
+  // 持倉總值 (market value) is UNKNOWN whenever every holding is unpriced — independent of whether a
+  // walk-back today-P&L happens to exist — so it guards on isUnpricedAggregate alone. Without this the
+  // 4-DCell prints「持倉總值 0」for a total-outage book (a fabricated zero, same family as the P&L lie).
+  const primaryPnlValue = todayPnlHasUsableNumber ? todayPnlNumber : fallbackTotalPnl
+  const primaryPnlLabel = todayPnlHasUsableNumber ? '今日 P&L' : '累積 P&L'
+  // SWEEP-44: the cumulative-fallback % must be the honest costed return (excludes zero-cost). The
+  // old `fallbackTotalPnl / totalCost` put a gifted holding's full value in the numerator over a
+  // costed denominator → the same inflation the aggregate fix removed. Reuse the canonical
+  // aggregate's retPct (null when no costed basis → hero shows no %, matching '—').
+  const cumulativeReturnPct = cumulativeAggregate.retPct
+  // #46: `較昨日收盤` must divide by yesterday's closing VALUE, not by cost. Dividing today's move
+  // by the cost basis answers "how much of my cost did today move", which on a book carrying any
+  // unrealized gain reads far larger than the day actually was — and the caption claimed otherwise.
+  // The correct series already exists upstream (`todayRetPct`), and it also gates its denominator to
+  // holdings that have a usable today delta, so an unpriced holding cannot dilute it toward 0.
+  // Without that value the hero shows no % rather than reconstructing a wrong one from cost.
+  const todayRetPctNumber = toNullableNumber(todayRetPct)
+  const primaryPnlPct = cumulativePnlUnknown
+    ? null
+    : todayPnlHasUsableNumber
+      ? todayRetPctNumber
+      : cumulativeReturnPct
+  const color = cumulativePnlUnknown
+    ? C.textMute
+    : primaryPnlValue > 0
+      ? C.cta
+      : primaryPnlValue < 0
+        ? C.down
+        : C.textSec
+  // First-mount count-up roll for hero P&L (per v2 zero-click awareness mission).
+  // Subsequent prop changes snap. Count-up values render directly instead of
+  // through AnimatedNumber to avoid settle-per-frame jank during RAF updates.
+  const animatedPnl = useCountUp(primaryPnlValue, 1100)
+  const animatedSign = animatedPnl > 0.5 ? '+' : animatedPnl < -0.5 ? '-' : ''
+  const pnlMagnitude = Math.abs(Math.round(animatedPnl)).toLocaleString()
+  // SWEEP-41: a large / cumulative-fallback P&L (7+ digits, e.g. a 董座-scale portfolio's 累積 P&L on a
+  // weekend) renders wider than a 375px viewport at the mobile hero scale; with `whiteSpace:nowrap` + body
+  // `overflow-x:hidden` the trailing digits are silently CLIPPED off-screen (a 7-digit number already clips
+  // at 375px per browser measurement). A denser CSS scale (class, not inline font — avoids
+  // no-style-typography) keeps the WHOLE number readable. Keyed off the FINAL primaryPnlValue, not the
+  // count-up animatedPnl, so the scale is stable from first paint (no mid-animation font jump/clip as the
+  // roll crosses a digit boundary).
+  const heroPnlIsDense =
+    !cumulativePnlUnknown && Math.abs(Math.round(primaryPnlValue)).toString().length >= 7
+  // v2 handoff §3.1 — wrap `+`/`-` and `$` in `.sign` / `.sym` spans so
+  // the symbols shrink to 0.42em and baseline-align (mockup atoms.jsx
+  // fmtMoneyTSX). The full visual subtree is `aria-hidden` and the parent
+  // div carries the plain `aria-label`, so AT consistently announces
+  // "正/負 美元 數字" without partially exposing magnitude as an
+  // unwrapped text node (Codex Retro R1 #3 a11y).
+  // all-unpriced cumulative P&L is UNKNOWN → visual '—', accessible name '無法計算' (never a fake $0).
+  // NB: not a "being-updated" placeholder (those are banned by check-freshness-banned-copy / R4) —
+  // this is a genuine no-priced-data unknown, phrased like the codebase's 報酬率無法計算.
+  const pnlText = cumulativePnlUnknown ? '無法計算' : `${animatedSign}$${pnlMagnitude}`
+  const pnlVisualNodes = cumulativePnlUnknown
+    ? ['—']
+    : [
+        animatedSign && h('span', { key: 'sign', className: 'sign' }, animatedSign),
+        h('span', { key: 'sym', className: 'sym' }, '$'),
+        pnlMagnitude,
+      ].filter(Boolean)
+  const pnlPctText = primaryPnlPct == null ? '' : formatDashboardSignedPct(primaryPnlPct)
+  const pnlPctBasisLabel = todayPnlHasUsableNumber ? '較昨日收盤' : '累積報酬'
+  const portfolioLabel = displayPortfolioName({ displayName: portfolioName }) || '目前組合'
+  const safeRefreshRows = Array.isArray(dataRefreshRows) ? dataRefreshRows : []
+  const pendingRefreshRows = safeRefreshRows.filter((row) => {
+    const status = String(row?.targetStatus || '')
+      .trim()
+      .toLowerCase()
+    return status === 'missing' || status === 'failed'
+  })
+  const todayPnlCoverageExpectedValue = toNullableNumber(todayPnlCoverage?.expectedCount)
+  const todayPnlCoverageExpectedCount =
+    todayPnlCoverageExpectedValue == null ? 0 : Math.max(0, todayPnlCoverageExpectedValue)
+  const todayPnlCoverageCoveredValue = toNullableNumber(todayPnlCoverage?.coveredCount)
+  const todayPnlCoverageCoveredCount = Math.min(
+    todayPnlCoverageExpectedCount,
+    todayPnlCoverageCoveredValue == null ? 0 : Math.max(0, todayPnlCoverageCoveredValue)
+  )
+  const todayPnlCoverageMissingCount = Math.max(
+    0,
+    todayPnlCoverageExpectedCount - todayPnlCoverageCoveredCount
+  )
+  const todayPnlCoverageIncomplete = Boolean(
+    todayPnlCoverageExpectedCount > 0 &&
+    todayPnlCoverage?.isFullyCovered === false &&
+    todayPnlCoverageMissingCount > 0
+  )
+  const pendingDataCount = Math.max(pendingRefreshRows.length, todayPnlCoverageMissingCount)
+  const hasResolvedTradingDay = formatAsOfMonthDay(resolvedTradingDay) != null
+  const showAsOfLabel =
+    hasResolvedTradingDay || asOfUpdateAvailability === 'temporarily-unavailable'
+  const headlineText = String(headline || '').trim() || '今日持倉重點'
+  // 2026-05-18 audit: prefer buildDashboardHeroHeadline over the hard-coded
+  // v3HeadlinePositive/Negative copy when the engine has enough market/report
+  // signal; keep the legacy v3 copy as the conservative fallback. Engine
+  // returns { headline, highlight }; we split headline around the highlight
+  // substring to produce the 3-part [prefix, highlight, suffix] shape the
+  // existing renderer (lines below) consumes.
+  // Audit 2026-05-18 (user re-frame): pre-market-close the user wants to see
+  // yesterday's data, NOT wait for today's close. The engine is happy with
+  // "the most recent completed trading day's delta". For market = 0050 last
+  // 2 trading closes (works pre-/post-close automatically). For portfolio =
+  // weighted close-to-close delta across all holdings using FinMind history
+  // (independent of today's intraday price feed status).
+  // DASHBOARD 契約 5: the relative verdict reads only the admitted HPI pair, so the old
+  // portfolioLatest／taiexProxy deltas (and the notes that explained why they were withheld) are gone.
+  // The coverage note below is about the hero's own today-P&L number, not the comparison.
+  const portfolioIncompleteNote = todayPnlCoverageIncomplete
+    ? `今日報酬資料不全（${todayPnlCoverageCoveredCount}/${todayPnlCoverageExpectedCount} 檔取得收盤價，${todayPnlCoverageMissingCount} 檔未取得），暫不計算整組今日報酬。`
+    : ''
+  const engineHeadline = useMemo(
+    () =>
+      buildDashboardHeroHeadline({
+        holdings: holdingsReadConfirmed ? holdings : [],
+        dailyReport: holdingsReadConfirmed ? dailyReport : null,
+        analysisHistory: holdingsReadConfirmed ? analysisHistory : [],
+        holdingsPriceIndex: holdingsReadConfirmed ? holdingsPriceIndexState : null,
+      }),
+    [holdingsReadConfirmed, holdings, dailyReport, analysisHistory, holdingsPriceIndexState]
+  )
+  // Audit Phase 3A (Codex Phase 3 finding 2) — pre-fix the conservative
+  // path (no daily report, no market snapshot) rendered hardcoded
+  // action headlines asserting `該收手` / `該處理` even with no
+  // evidence of any specific stock-level action. Now we drop the
+  // legacy action copy and show a neutral data-pending headline; the
+  // engine's `headline` is preferred when it has signal.
+  //
+  // engine returns `state` = 'insufficient-data' on the conservative path
+  // (no daily report, no market snapshot). In that case we render the
+  // neutral data-pending headline — the engine drives once it has signal.
+  //
+  const engineIsConservative =
+    !holdingsReadConfirmed ||
+    String(engineHeadline?.state || '') === 'insufficient-data' ||
+    String(engineHeadline?.marketRegime || '') === 'pending'
+  const engineParts = useMemo(() => {
+    const full = String(engineHeadline?.headline || '').trim()
+    const hl = String(engineHeadline?.highlight || '').trim()
+    if (!full) return null
+    if (!hl) return [full, '', '']
+    const idx = full.indexOf(hl)
+    if (idx < 0) return [full, '', '']
+    return [full.slice(0, idx), hl, full.slice(idx + hl.length)]
+  }, [engineHeadline])
+  // Neutral fallback for the conservative state — no fabricated
+  // stock-level action language. Highlight conveys "data settling"
+  // without claiming a specific position needs attention.
+  // 2026-06-09 dogfood follow-up to PR #408 (keyframe opacity removal):
+  // The dashboard hero used to render this fallback during the brief window
+  // before `useTaiexProxyTodayPct` and `usePortfolioLatestDailyPct` (both
+  // removed in PR-HPI-6, #1209; the hero now reads the HPI hook) finished
+  // their async fetch. Pre-PR #408 the `.fade-up` keyframe started at
+  // `opacity: 0` so the fallback render was invisible until the engine
+  // resolved — only the resolved headline was ever seen. PR #408 dropped
+  // opacity from the entry keyframe (per v2 §7.99 "只動 transform"), so the
+  // fallback became visible and flashed against the engine's "no claim"
+  // headline ("今日先看資料完整度") on the second render.
+  //
+  // Fix: align the fallback to the engine's state-agnostic editorial
+  // reminder. That copy is honest in all states (loading / no-claim /
+  // has-claim is a separate branch) and avoids the state-bound promise
+  // of "等資料補齊" which would be a lie in the no-claim resolved state.
+  // The "稍候再看" highlight token shifts to "不把未完成分析當結論".
+  const conservativeFallbackParts = ['今日先看資料完整度。\n', '不把未完成分析當結論', '。']
+  const v3HeadlineParts = engineParts || conservativeFallbackParts
+  const v3HeadlineText = v3HeadlineParts.join('')
+  const headlineGateKey = headlineGate
+    ? [headlineGate.resource, headlineGate.reason, portfolioLabel].filter(Boolean).join(':')
+    : ''
+  const showHeadlineGate = Boolean(
+    headlineGate && !collapseUpstreamBanners && dismissedGateKey !== headlineGateKey
+  )
+  const hpiComparison = engineIsConservative ? null : engineHeadline?.hpiComparison || null
+  const candidateHeadlineVisible =
+    !headlineGate &&
+    !engineIsConservative &&
+    engineHeadline?.hasUsableDailyEvidence === true &&
+    Boolean(hpiComparison)
+  const claimSubcopyMounted =
+    !engineIsConservative &&
+    showHoldingsRowsInHero &&
+    Boolean(engineHeadline?.subcopy) &&
+    engineHeadline?.hasUsableDailyEvidence === true &&
+    Boolean(hpiComparison)
+  // DASHBOARD 契約 5: basis line + four §1.1 disclosures only while an HPI comparison is on screen
+  const showComparisonBasis = !showHeadlineGate && (candidateHeadlineVisible || claimSubcopyMounted)
+  const safeHeadlineText = headlineGate
+    ? '重點還沒有把握，先別把這段當成結論。'
+    : v3HeadlineText || headlineText
+  const headlineColor = C.text
+  // AccuracyGate **display** confidence derivation (spec :260 AA+DD pattern) —
+  // sourced from src/lib/accuracyGateDisplayConfidence.js. This is a UI tier
+  // emitted after the gate has already passed, NOT the model's raw confidence.
+  // Decision record: docs/decisions/2026-05-07-v2-accuracy-gate-display-confidence.md
+  const headlineConfidencePct = deriveAccuracyGateDisplayConfidence({
+    todayPnlUsable: todayPnlHasUsableNumber,
+    todayPnlStale: todayPnlIsStale,
+  })
+  const riskLineBody = !holdingsReadConfirmed
+    ? '目前無法確認持倉，先別據此判斷風險。'
+    : buildDashboardRiskLine(effectiveMetricHoldings(holdings))
+
+  const handleSpotlightMove = (event) => {
+    const host = event.currentTarget
+    const rect = host.getBoundingClientRect()
+    host.style.setProperty('--spotlight-x', `${event.clientX - rect.left}px`)
+    host.style.setProperty('--spotlight-y', `${event.clientY - rect.top}px`)
+    host.style.setProperty('--spotlight-opacity', '1')
+  }
+  const handleSpotlightLeave = (event) => {
+    event.currentTarget.style.setProperty('--spotlight-opacity', '0')
+  }
+
+  return h(
+    'section',
+    {
+      'data-testid': 'dashboard-poster-hero',
+      className: 'editorial-stage spotlight-host editorial-dashboard-hero',
+      onMouseMove: handleSpotlightMove,
+      onMouseLeave: handleSpotlightLeave,
+      style: {
+        position: 'relative',
+        overflow: 'hidden',
+        marginBottom: 0,
+        paddingTop: isMobileFold ? 58 : 64,
+        paddingBottom: isMobileFold ? 64 : 88,
+        background: 'transparent',
+        border: 'none',
+        // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+        boxShadow: 'none',
+      },
+    },
+    h('div', { className: 'editorial-sunburst' }),
+    // Editorial watermark wordmark · final decision 2026-05-07 (user pick A):
+    // use the localised product name "持倉看板" rather than the v2 mockup's
+    // Latin "PORTFOLIO". Rationale: docs/specs/2026-05-07-v2-claude-design-handoff.md
+    // §1 names the product in Chinese; the locale lint (check-user-facing-locale.mjs)
+    // expects Chinese literals in user-facing components; bleed-off-screen
+    // editorial silhouette still works at clamp(120-320px). If a future round
+    // wants to override to "PORTFOLIO" for visual contrast, add an entry to
+    // .locale-known-fails.json with reason linking back to that decision doc.
+    h(
+      'div',
+      {
+        className: 'editorial-watermark bottom-right',
+        'aria-hidden': 'true',
+      },
+      '持倉看板'
+    ),
+    h(
+      'div',
+      {
+        className: 'editorial-shell',
+        style: {
+          position: 'relative',
+          zIndex: 2,
+          display: 'grid',
+          gap: isMobileFold ? 32 : 50,
+        },
+      },
+      h(
+        'div',
+        {
+          className: 'fade-up',
+          style: {
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'baseline',
+            flexWrap: 'wrap',
+            gap: 16,
+          },
+        },
+        h(
+          'div',
+          { className: 'caps' },
+          showAsOfLabel
+            ? h(AsOfLabel, {
+                resolvedTradingDay,
+                isFallback: asOfIsFallback,
+                label: '持倉看板 ·',
+                updateAvailability: asOfUpdateAvailability,
+              })
+            : '持倉看板'
+        ),
+        h(
+          'div',
+          {
+            // DASHBOARD-PAGE-DESIGN-LOCK §「契約 3」: hero status caption
+            // testid + the caption color stays var(--cta) (NO red — §契約 2).
+            'data-testid': 'dashboard-hero-status',
+            className: 'caps',
+            style: {
+              color: C.cta,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 10,
+            },
+          },
+          '● ',
+          pendingDataCount > 0 ? `資料待補 ${pendingDataCount} 檔` : '資料已更新',
+          showAsOfLabel
+            ? [
+                ' · ',
+                h(AsOfLabel, {
+                  key: 'as-of',
+                  resolvedTradingDay,
+                  isFallback: asOfIsFallback,
+                  updateAvailability: asOfUpdateAvailability,
+                }),
+                ' 收盤',
+              ]
+            : null
+        )
+      ),
+      holdingsReadConfirmed &&
+        h(FinmindFailureRows, { rows: finmindFailureRows, aggregateOnly: !showHoldingsRowsInHero }),
+      holdingsReadConfirmed &&
+        h(FinmindMaintenanceRows, {
+          rows: finmindMaintenanceRows,
+          aggregateOnly: !showHoldingsRowsInHero,
+        }),
+      holdingsReadConfirmed &&
+        (showHeadlineGate
+          ? h(AccuracyGateBlock, {
+              reason: headlineGate.reason,
+              resource: headlineGate.resource,
+              context: headlineGate.context,
+              onRetry: typeof onRefreshReminder === 'function' ? onRefreshReminder : null,
+              onDismiss: () => setDismissedGateKey(headlineGateKey),
+            })
+          : h(
+              'div',
+              { className: 'fade-up delay-1', style: { display: 'grid', gap: 12 } },
+              !headlineGate &&
+                h(
+                  'div',
+                  {
+                    'data-testid': 'dashboard-headline-confidence-chip',
+                    className: 'editorial-confidence-chip caps',
+                    'aria-label': `資料品質檢核已通過 · 信心 ${headlineConfidencePct}% · AI 洞察達顯示門檻`,
+                  },
+                  h(
+                    'span',
+                    { className: 'editorial-confidence-chip__mark', 'aria-hidden': 'true' },
+                    '✓'
+                  ),
+                  ` 資料品質 · 信心 ${headlineConfidencePct}%`
+                ),
+              h(
+                'h2',
+                {
+                  'data-testid': 'dashboard-headline',
+                  className: 'serif display-headline',
+                  style: {
+                    margin: 0,
+                    ...(isMobileFold ? { fontSize: 42 } : {}),
+                    color: headlineColor,
+                    maxWidth: isMobileFold ? 342 : 1080,
+                    whiteSpace: 'pre-line',
+                  },
+                  'aria-label': safeHeadlineText,
+                },
+                headlineGate
+                  ? safeHeadlineText
+                  : // PR #416: wrap the dynamic headline body in a `key`-changed
+                    // span so React unmounts the previous version and remounts
+                    // the new one. The CSS animation `dashboard-headline-reveal`
+                    // (transform-only, no opacity, per v2 §7.99) gives the
+                    // new headline a 4px slide-up reveal — smooths the
+                    // ~1.5 s no-claim → has-claim transition that used to
+                    // pop in instantly once the AI claim resolved.
+                    h(
+                      'span',
+                      {
+                        key: v3HeadlineText,
+                        className: 'dashboard-headline-body',
+                        style: { display: 'inline' },
+                      },
+                      v3HeadlineParts[0],
+                      h(
+                        'span',
+                        {
+                          key: 'kw',
+                          'data-testid': 'dashboard-headline-highlight',
+                          style: { color: C.cta },
+                        },
+                        v3HeadlineParts[1]
+                      ),
+                      v3HeadlineParts[2]
+                    )
+              ),
+              // Charter P5 fix (Codex R1 §B.5 item #2 · 2026-05-24): spec
+              // `docs/specs/2026-05-12-dashboard-headline-engine.md` §8 step 2
+              // requires DashboardPanel to render `headline`, `highlight`, AND
+              // `subcopy`. Pre-fix only headline+highlight were rendered; the
+              // engine-computed `subcopy` (sourceDate + claim + contributors)
+              // was dropped on the floor. Renders below the highlight in a
+              // smaller editorial register, distinct from the PnL pullquote
+              // below (which serves an emotional-anchor role, different
+              // purpose).
+              // B-019 R5 (Codex R4 P1 #1): `engineHeadline.subcopy` is
+              // built from `report.aiInsight` + `summarizeHoldingsPair`
+              // — it interpolates raw in-portfolio names/codes that
+              // `sanitizeDailyReportForHoldings` intentionally
+              // preserves. Suppress the subcopy mount in insider mode.
+              !engineIsConservative &&
+                showHoldingsRowsInHero &&
+                engineHeadline?.subcopy &&
+                h(
+                  'p',
+                  {
+                    'data-testid': 'dashboard-headline-subcopy',
+                    className: 'serif',
+                    style: {
+                      margin: 0,
+                      marginTop: isMobileFold ? 8 : 10,
+                      maxWidth: isMobileFold ? 342 : 760,
+                      // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=charter-p5 reason=dashboard-subcopy/2026-05-24
+                      fontSize: isMobileFold ? 15 : 17,
+                      // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=charter-p5 reason=dashboard-subcopy/2026-05-24
+                      lineHeight: 1.55,
+                      color: C.textSec,
+                    },
+                  },
+                  engineHeadline.subcopy
+                ),
+              showComparisonBasis &&
+                h(
+                  'p',
+                  {
+                    'data-testid': 'dashboard-hero-comparison-basis',
+                    className: 'serif',
+                    style: {
+                      margin: 0,
+                      maxWidth: isMobileFold ? 342 : 760,
+                      color: C.textMute,
+                    },
+                  },
+                  '持股 vs 大盤（價格）｜大盤＝0050 價格報酬 ',
+                  h(AsOfLabel, { resolvedTradingDay: hpiComparison.latestDate })
+                ),
+              showComparisonBasis &&
+                hpiComparison.disclosures.map((line) =>
+                  h(
+                    'p',
+                    {
+                      key: line.token,
+                      'data-testid': 'dashboard-hero-disclosure',
+                      'data-token': line.token,
+                      className: 'serif',
+                      style: {
+                        margin: 0,
+                        maxWidth: isMobileFold ? 342 : 760,
+                        color: C.textMute,
+                      },
+                    },
+                    line.text
+                  )
+                ),
+              portfolioIncompleteNote &&
+                h(
+                  'p',
+                  {
+                    'data-testid': 'dashboard-portfolio-incomplete-note',
+                    className: 'serif',
+                    style: {
+                      margin: 0,
+                      marginTop: isMobileFold ? 8 : 10,
+                      maxWidth: isMobileFold ? 342 : 760,
+                      // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=sweep-42 reason=portfolio-return-incomplete-note
+                      fontSize: isMobileFold ? 15 : 17,
+                      // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=sweep-42 reason=portfolio-return-incomplete-note
+                      lineHeight: 1.55,
+                      color: C.textSec,
+                    },
+                  },
+                  portfolioIncompleteNote
+                )
+            )),
+      h(
+        'div',
+        {
+          className: 'fade-up delay-2',
+          style: {
+            display: 'grid',
+            gap: isMobileFold ? 8 : 10,
+            alignItems: 'end',
+          },
+        },
+        h('div', { className: 'caps', style: { color: C.textMute } }, primaryPnlLabel),
+        h(
+          'div',
+          {
+            'data-testid': 'dashboard-today-pnl-value',
+            className: `num hero-num${heroPnlIsDense ? ' hero-num--dense' : ''}`,
+            style: { color, whiteSpace: 'nowrap' },
+            // v2 handoff §3.1 a11y — parent's `aria-label` is the accessible
+            // name; the entire visual subtree is `aria-hidden` so AT does
+            // not recurse into the decomposed `+` / `$` / magnitude. No
+            // non-standard `role="text"` (Codex Retro R2 #1) and no DOM
+            // text duplication via sr-only sibling.
+            'aria-label': pnlText,
+          },
+          h('span', { 'aria-hidden': 'true' }, ...pnlVisualNodes)
+        ),
+        pnlPctText &&
+          h(
+            'div',
+            {
+              className: 'num display-md',
+              style: {
+                color,
+                opacity: 0.86,
+                // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                fontWeight: 600,
+              },
+            },
+            `${pnlPctText} · ${pnlPctBasisLabel}`
+          )
+      ),
+      h(
+        'p',
+        {
+          className: 'editorial-pullquote fade-up delay-3',
+          style: {
+            margin: 0,
+            maxWidth: 900,
+            // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+            fontSize: isMobileFold ? 18 : 'clamp(28px, 2.6vw, 38px)',
+            // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+            lineHeight: 1.42,
+            color: C.text,
+          },
+        },
+        !holdingsReadConfirmed
+          ? todayPnlHasUsableNumber
+            ? null
+            : cumulativePnlUnknown
+              ? '目前沒有可核對的完整單日損益，先別據此判斷單日變動。'
+              : '上方是累積損益，不能當成單日變動。'
+          : !todayPnlHasUsableNumber
+            ? cumulativePnlUnknown
+              ? '目前沒有可核對的完整單日損益，先別據此判斷單日變動。'
+              : '上方是累積損益，不能當成單日變動。'
+            : !showHoldingsRowsInHero
+              ? // B-019 R3 (Codex R2 P1 follow-up): insider mode hides
+                // the per-stock pullquote (`buildPositivePnlPullquote`
+                // reads `holdings`/`dailyReport.changes` names). Render
+                // a generic aggregate-safe message instead.
+                primaryPnlValue >= 0
+                ? '組合整體先看總帳。個股細節這輪不展開，等收盤分析再說。'
+                : '組合整體先撐住。今天先看總帳，不抓單一標的的解讀。'
+              : primaryPnlValue >= 0
+                ? buildPositivePnlPullquote(holdingsFactsReport, holdings)
+                : '先不用急著重寫整個組合。找到破壞論述的那一檔，交給收盤分析驗證再決定。'
+      ),
+      h(DashboardHeroMetrics, {
+        holdings,
+        holdingsReadConfirmed,
+        tradeLog,
+        weeklyHitRateDetails,
+        attentionCount,
+        todayTotalPnl: todayPnlNumber,
+        todayPnlHasUsableNumber,
+        todayPnlReadConfirmed,
+      }),
+      h(
+        'div',
+        {
+          className: 'fade-up delay-5',
+          style: {
+            display: 'grid',
+            gap: isMobileFold ? 14 : 18,
+            maxWidth: 760,
+            borderTop: `1px solid ${alpha(C.ink, '10')}`,
+            paddingTop: isMobileFold ? 18 : 24,
+          },
+        },
+        h(DashboardNextLine, {
+          kind: 'action',
+          label: '下一步',
+          body: '查看既有盤後事件驗證結果',
+        }),
+        holdingsReadConfirmed && holdings.length > 0 && !todayPnlHasUsableNumber
+          ? h(DashboardNextLine, {
+              kind: 'warn',
+              label: '提醒',
+              body:
+                todayPnlCoverageCoveredCount > 0 && todayPnlCoverageMissingCount > 0
+                  ? '有部位未計入這個損益讀數，先別把它當成整個組合的變動。'
+                  : '先別把不完整的損益讀數當成整個組合的變動。',
+            })
+          : h(DashboardNextLine, {
+              kind: 'warn',
+              label: '提醒',
+              // B-019 R3 (Codex R2 P1 follow-up): `riskLineBody` is
+              // `buildDashboardRiskLine(holdings)` which can spell
+              // out a per-stock code/name in insider mode. Swap to
+              // an aggregate-safe sentence.
+              body: showHoldingsRowsInHero
+                ? riskLineBody
+                : '組合層級先觀察。個股風險敘事這輪不展開，等收盤分析再說。',
+            }),
+        // Phase 6.5 R3 #6 (Charter P2 F-5): canvas hero.jsx:153-156
+        // anchors the hero CTA row with TWO interactive buttons after
+        // the NextLine prose. Primary routes to the closing-analysis
+        // ritual; ghost routes to the holdings table where the user
+        // can drill into a flagged risk. Only rendered when navigation
+        // is available (no regression for embed/preview contexts).
+        // R3 #6.1 (Qwen R4 F1 + F2): pre-fix used non-existent CSS classes
+        // `delay-6` (only `.delay-1` to `.delay-5` defined in index.css) and
+        // `btn.lg` (no `.lg` size modifier on `.btn`). Fixed: use `delay-5`
+        // (last cascade tier, ~400ms) so the CTA row still staggers in after
+        // the NextLine rows, and drop `.lg` since the button base padding is
+        // appropriate for the hero (canvas spec uses larger but `.lg` was
+        // never wired). Visual polish can revisit when a dedicated hero-cta
+        // size class is added.
+        typeof onNavigate === 'function' &&
+          h(
+            'div',
+            {
+              className: 'fade-up delay-5',
+              style: {
+                marginTop: isMobileFold ? 18 : 24,
+                display: 'flex',
+                gap: 12,
+                flexWrap: 'wrap',
+              },
+            },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'btn primary',
+                'data-testid': 'dashboard-hero-cta-start-ritual',
+                onClick: () => onNavigate('daily'),
+                'aria-label': '前往今日收盤分析儀式',
+              },
+              '現在開始復盤 →'
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'btn ghost',
+                'data-testid': 'dashboard-hero-cta-review-holdings',
+                onClick: () => onNavigate('holdings'),
+                'aria-label': '前往持倉看細節',
+              },
+              '看持倉細節'
+            )
+          )
+      )
+    )
+  )
+}
+
+function DashboardNextLine({ kind = 'action', label, body }) {
+  const color = kind === 'warn' ? C.ctaSoft || C.amber : C.cta
+  const symbol = kind === 'warn' ? '!' : '›'
+  return h(
+    'div',
+    {
+      style: {
+        display: 'flex',
+        alignItems: 'flex-start',
+        gap: 14,
+      },
+    },
+    h(
+      'span',
+      {
+        'aria-hidden': 'true',
+        className: 'num',
+        style: {
+          color,
+          // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+          fontSize: 18,
+          // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+          fontWeight: 700,
+          // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+          lineHeight: 1.3,
+          flexShrink: 0,
+        },
+      },
+      symbol
+    ),
+    h(
+      'div',
+      { style: { minWidth: 0 } },
+      h('div', { className: 'caps', style: { color } }, label),
+      h(
+        'div',
+        {
+          style: {
+            marginTop: 6,
+            // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+            fontSize: 16,
+            // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+            lineHeight: 1.5,
+            color: C.text,
+          },
+        },
+        body
+      )
+    )
+  )
+}
+
+function DashboardRecapSection({ holdings = [], winners = [], losers = [], onNavigate = null }) {
+  const rows = [...(winners || []), ...(losers || [])].filter(Boolean)
+  const fallbackRows = Array.isArray(holdings) ? holdings : []
+  const useRawRows = rows.length > 0
+  const candidates = (useRawRows ? rows : fallbackRows)
+    .map((item) => {
+      if (isMissingPriceLike(item)) return null
+      const metric = useRawRows ? null : getHoldingDisplayMetric(item)
+      const pnl = useRawRows
+        ? firstFiniteDashboardNumber([item.pnl, item.unrealizedPnl, item.totalPnl])
+        : metric.pnl
+      const pct = useRawRows
+        ? firstFiniteDashboardNumber([item.pct, item.pnlPct, item.returnPct])
+        : metric.pct
+      if (!Number.isFinite(pnl)) return null
+      return {
+        code: item.code || item.stockCode || '',
+        name: item.name || item.displayName || item.code || '未命名',
+        pnl,
+        pct,
+        reason: item.reason || item.thesis || '',
+      }
+    })
+    .filter(Boolean)
+    .sort((a, b) => Math.abs(b.pnl) - Math.abs(a.pnl))
+    .slice(0, 3)
+
+  if (candidates.length === 0) return null
+
+  return h(
+    'section',
+    {
+      className: 'dashboard-recap-section pane-fade editorial-shell',
+      style: {
+        margin: 'clamp(56px, 7vw, 88px) 0',
+        paddingTop: 36,
+        borderTop: `1px solid ${alpha(C.ink, '10')}`,
+      },
+    },
+    h(
+      'div',
+      { style: { display: 'grid', gap: 18, marginBottom: 40 } },
+      h('div', { className: 'caps' }, '本週 · 你做對了什麼'),
+      h(
+        'h2',
+        {
+          className: 'serif display-xl',
+          style: {
+            margin: 0,
+            color: C.text,
+            // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+            lineHeight: 1.05,
+          },
+        },
+        '三件事，一句話。'
+      )
+    ),
+    h(
+      'div',
+      {
+        style: {
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+          gap: 'clamp(24px, 3vw, 40px)',
+        },
+      },
+      candidates.map((item) => h(DashboardRecapItem, { key: item.code || item.name, item }))
+    ),
+    typeof onNavigate === 'function' &&
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'btn ghost',
+          onClick: () => onNavigate('holdings'),
+          style: { marginTop: 32 },
+        },
+        '看完整持倉'
+      )
+  )
+}
+
+function DashboardRecapItem({ item }) {
+  const positive = item.pnl >= 0
+  // Per DASHBOARD-PAGE-DESIGN-LOCK §「契約 1」 + UI-UX-SPEC.md:187 +
+  // panes.jsx:46-49 canonical: warn-tone is `cta-soft` (灰橘 within the
+  // brand-orange family), NOT generic `negative` (deep gray). The recap
+  // accents must stay tonally adjacent to CTA so the editorial rhythm
+  // reads as "順風 / 緩順風" instead of "好 / 中性".
+  // BG audit wf_9535e63d MED finding.
+  const color = positive ? C.cta : C.ctaSoft || C.cta
+  // Guard on the ROUNDED value so an effectively-flat mover (e.g. -0.004 → "-0.00%") is hidden like an
+  // exact zero, instead of rendering a misleading signed zero.
+  const pctLabel =
+    Number.isFinite(item.pct) && Number(item.pct.toFixed(2)) !== 0
+      ? formatDashboardSignedPct(item.pct)
+      : ''
+  const roundedPnl = roundForSignedDisplay(item.pnl, 0) ?? 0
+  const pnlLabel = `${roundedPnl >= 0 ? '+' : '-'}${Math.abs(roundedPnl).toLocaleString()}`
+  return h(
+    'article',
+    {
+      'data-testid': 'dashboard-recap-item',
+      'data-tone': positive ? 'positive' : 'warn',
+      style: {
+        paddingTop: 24,
+        borderTop: `2px solid ${color}`,
+      },
+    },
+    // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+    h('div', { className: 'num', style: { fontSize: 12, color: C.textMute } }, item.code || '—'),
+    h(
+      'div',
+      {
+        className: 'serif',
+        style: {
+          marginTop: 4,
+          // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+          fontSize: 22,
+          // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+          letterSpacing: '-0.01em',
+          color: C.text,
+        },
+      },
+      item.name
+    ),
+    h(
+      'div',
+      {
+        className: 'num',
+        style: {
+          marginTop: 8,
+          // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+          fontSize: 28,
+          // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+          fontWeight: 600,
+          color,
+        },
+      },
+      pctLabel || pnlLabel
+    ),
+    h(
+      'p',
+      {
+        style: {
+          marginTop: 14,
+          // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+          fontSize: 14,
+          // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+          lineHeight: 1.65,
+          color: C.textSec,
+        },
+      },
+      item.reason ||
+        (positive
+          ? '這檔正在替組合提供順風，先確認它是否仍符合原本論述。'
+          : '這檔正在拖累組合，今晚先看它有沒有破壞買進理由。')
+    )
+  )
+}
+
+/**
+ * AI Quick Summary — latest closing analysis excerpt
+ */
+function AiQuickSummary({ latestInsight }) {
+  if (!latestInsight) return null
+  const full = String(latestInsight || '')
+  const firstBreak = full.search(/\n#{1,3}\s|\n---/)
+  const summary = firstBreak > 0 ? full.slice(0, firstBreak).trim() : full.slice(0, 200).trim()
+  if (!summary) return null
+
+  return h(
+    Card,
+    { style: { marginBottom: 8, borderLeft: `3px solid ${C.neutralIron}` } },
+    h(
+      'div',
+      {
+        style: {
+          ...lbl,
+          color: C.neutralIron,
+          marginBottom: 4,
+        },
+      },
+      'AI 快評'
+    ),
+    h(MarkdownText, { text: summary, color: C.textSec })
+  )
+}
+
+export function buildTodayInMarketsItems(newsEvents = []) {
+  const safeEvents = Array.isArray(newsEvents) ? newsEvents : []
+  // Single "now" for the whole build so every window label + distance is measured against the same
+  // Asia/Taipei calendar day (deterministic even if a render straddles Taipei midnight).
+  const today = new Date()
+
+  const items = safeEvents
+    .map((event, index) => {
+      const category = resolveTodayInMarketsCategory(event)
+      if (!category) return null
+
+      const source = String(event?.source || '')
+        .trim()
+        .toLowerCase()
+      const date = toMarketDateString(event?.eventDate || event?.date)
+      const time = String(event?.time || '').trim()
+      const link = [event?.link, event?.url, event?.sourceUrl, event?.source_url]
+        .map((value) => String(value || '').trim())
+        .find((value) => isSafeExternalUrl(value))
+      // Distance in Taipei calendar days (DST-immune, device-zone-independent) — the mis-sort in NEW-C
+      // came from anchoring this to the device-local day.
+      const diffDays = date ? calendarDaysBetween(today, date) : null
+      const dateDistance = diffDays == null ? Number.POSITIVE_INFINITY : Math.abs(diffDays)
+      const title = String(event?.title || '').trim() || '未命名市場事件'
+      const detail = String(event?.detail || event?.summary || '').trim()
+
+      return {
+        id: event?.id || `market-${index}`,
+        title,
+        detail,
+        copy: resolveTodayInMarketsCopy({ ...event, title, detail }, category),
+        date,
+        time,
+        dateLabel: formatMarketItemDateTime(date, time),
+        link,
+        sourceLabel: resolveTodayInMarketsSourceLabel(source),
+        windowLabel: resolveTodayInMarketsWindowLabel(date, today),
+        updatedAt: String(event?.sourceUpdatedAt || event?.updatedAt || '').trim(),
+        categoryKey: category.key,
+        categoryLabel: category.label,
+        categoryMeta: category,
+        categoryOrder: category.order,
+        dateDistance,
+      }
+    })
+    .filter(Boolean)
+
+  items.sort((left, right) => {
+    if (left.categoryOrder !== right.categoryOrder) {
+      return left.categoryOrder - right.categoryOrder
+    }
+    if (left.dateDistance !== right.dateDistance) {
+      return left.dateDistance - right.dateDistance
+    }
+    return String(left.date || '9999-99-99').localeCompare(String(right.date || '9999-99-99'))
+  })
+
+  return selectTodayInMarketsItems(items, TODAY_IN_MARKETS_MAX_ITEMS)
+}
+
+function formatSnapshotTimestamp(value) {
+  // SWEEP-45: route through the canonical Taipei formatter so a midnight snapshot renders "00:07",
+  // not the CI/VM h24 "24:07". The raw Intl call here rendered "24:07" on the VM.
+  return formatTaipeiMonthDayClock(value, { padDate: false })
+}
+
+function TodayInMarketsCard({ newsEvents = [] }) {
+  const isMobile = useIsMobile()
+  const items = buildTodayInMarketsItems(newsEvents)
+  const freshness = resolveTodayInMarketsFreshness(items)
+  const updatedAtLabel = formatSnapshotTimestamp(freshness.updatedAt)
+
+  return h(
+    Card,
+    {
+      'data-testid': 'today-in-markets-card',
+      style: {
+        marginBottom: 8,
+        borderLeft: `3px solid ${alpha(C.fillTeal, '42')}`,
+        background: alpha(C.surface, 'f6'),
+      },
+    },
+    h(
+      'div',
+      {
+        style: {
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: 8,
+          flexWrap: 'wrap',
+        },
+      },
+      h(
+        'div',
+        {
+          style: {
+            display: 'grid',
+            gap: 4,
+          },
+        },
+        h('div', { style: { ...lbl, marginBottom: 0, color: C.textSec } }, '今日市場'),
+        h(
+          'div',
+          {
+            style: {
+              // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+              fontSize: 12,
+              color: C.textSec,
+              // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+              lineHeight: 1.7,
+            },
+          },
+          '今天先看總經、央行與行事曆節點，挑最接近台股節奏的幾條整理給你。'
+        )
+      ),
+      h(
+        'div',
+        {
+          style: {
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            flexWrap: 'wrap',
+            justifyContent: 'flex-end',
+          },
+        },
+        freshness.staleStatus &&
+          h(StaleBadge, {
+            status: freshness.staleStatus,
+            label: freshness.label,
+            title: 'today in markets freshness',
+            'data-testid': 'today-in-markets-stale-badge',
+          }),
+        updatedAtLabel &&
+          h(
+            'span',
+            {
+              'data-testid': 'today-in-markets-updated-at',
+              // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+              style: { fontSize: 11, color: C.textMute },
+            },
+            `更新 ${updatedAtLabel}`
+          ),
+        h(
+          'span',
+          // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+          { style: { fontSize: 11, color: C.textMute } },
+          items.length > 0 ? `${items.length} 則` : 'v1'
+        )
+      )
+    ),
+    items.length === 0
+      ? h(
+          'div',
+          {
+            'data-testid': 'today-in-markets-empty',
+            style: {
+              // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+              fontSize: 11,
+              color: C.textMute,
+              marginTop: 8,
+            },
+          },
+          '市場資訊暫無更新'
+        )
+      : h(
+          'div',
+          {
+            'data-testid': 'today-in-markets-list',
+            'data-layout': isMobile ? 'mobile-single-column' : 'desktop-stack',
+            style: {
+              display: 'grid',
+              gap: 10,
+              marginTop: 12,
+            },
+          },
+          items.map((item) =>
+            h(
+              'div',
+              {
+                key: item.id,
+                'data-testid': 'today-in-markets-item',
+                style: {
+                  display: 'grid',
+                  gap: 10,
+                  padding: '12px 14px',
+                  // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                  borderRadius: C.radii.md,
+                  border: `1px solid ${item.categoryMeta.border}`,
+                  background: item.categoryMeta.background,
+                },
+              },
+              h(
+                'div',
+                {
+                  style: {
+                    display: 'grid',
+                    gridTemplateColumns: isMobile ? '1fr' : 'minmax(0, 1fr) auto',
+                    gap: 10,
+                    alignItems: 'start',
+                  },
+                },
+                h(
+                  'div',
+                  {
+                    style: {
+                      display: 'grid',
+                      gap: 8,
+                    },
+                  },
+                  h(
+                    'div',
+                    {
+                      style: {
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        flexWrap: 'wrap',
+                      },
+                    },
+                    h(
+                      'span',
+                      {
+                        style: {
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          padding: '4px 8px',
+                          // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                          borderRadius: 8,
+                          border: `1px solid ${item.categoryMeta.border}`,
+                          background: item.categoryMeta.background,
+                          color: item.categoryMeta.color,
+                          // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                          fontSize: 11,
+                          // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                          fontWeight: 700,
+                          // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                          lineHeight: 1.2,
+                          // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                          letterSpacing: '0.04em',
+                        },
+                      },
+                      item.categoryLabel
+                    ),
+                    item.windowLabel
+                      ? h(
+                          'span',
+                          {
+                            style: {
+                              // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                              fontSize: 11,
+                              color: C.textMute,
+                            },
+                          },
+                          item.windowLabel
+                        )
+                      : null,
+                    h(
+                      'span',
+                      {
+                        style: {
+                          // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                          fontSize: 11,
+                          color: C.textMute,
+                        },
+                      },
+                      item.sourceLabel
+                    )
+                  ),
+                  h(
+                    item.link ? 'a' : 'div',
+                    {
+                      ...(item.link
+                        ? {
+                            href: item.link,
+                            target: '_blank',
+                            rel: 'noreferrer',
+                          }
+                        : {}),
+                      style: {
+                        color: C.text,
+                        // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                        fontSize: 14,
+                        // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                        fontWeight: 700,
+                        // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                        lineHeight: 1.6,
+                        textDecoration: 'none',
+                      },
+                    },
+                    item.title
+                  ),
+                  h(
+                    'div',
+                    {
+                      style: {
+                        // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                        fontSize: 12,
+                        color: C.textSec,
+                        // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                        lineHeight: 1.8,
+                      },
+                    },
+                    item.copy
+                  )
+                ),
+                item.dateLabel || item.windowLabel
+                  ? h(
+                      'span',
+                      {
+                        style: {
+                          // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                          fontSize: 11,
+                          color: C.textMute,
+                          flexShrink: 0,
+                          justifySelf: isMobile ? 'start' : 'end',
+                          whiteSpace: 'nowrap',
+                        },
+                      },
+                      item.dateLabel || item.windowLabel
+                    )
+                  : null
+              )
+            )
+          )
+        )
+  )
+}
+
+/**
+ * Main Dashboard Panel — first-glance overview for retail investors
+ */
+export function DashboardPanel({
+  portfolioReadings = null,
+  dashboardMetricRead = null,
+  holdings = [],
+  holdingDossiers = [],
+  dataRefreshRows = [],
+  morningNote = null,
+  dailySnapshotStatus: _dailySnapshotStatus = null,
+  dailyReport = null,
+  holdingsDailyReport = null,
+  holdingsDailyReportFreshness = null,
+  analysisHistory = [],
+  holdingsPriceIndexState = null,
+  resolvedTradingDay = null,
+  asOfIsFallback = false,
+  asOfUpdateAvailability = 'available',
+  holdingsResolvedTradingDay = null,
+  holdingsDailyReportIsFallback = false,
+  todayTotalPnl = 0,
+  todayPnlHasPriceData = true,
+  // #46: canonical day-over-day pct from usePortfolioDerivedData (prior-close denominator).
+  todayRetPct = null,
+  todayPnlIsStale = false,
+  totalVal = 0,
+  totalCost = 0,
+  weeklyHitRateDetails = null,
+  attentionCount = 0,
+  winners = [],
+  losers = [],
+  latestInsight = null,
+  newsEvents = [],
+  portfolioName = '',
+  portfolioId = '',
+  viewMode = 'retail',
+  stockMeta: _stockMeta = null,
+  reportRefreshMeta = {},
+  marketPriceSync = null,
+  onRefreshReminder = null,
+  onNavigate = null,
+  onMorningNoteHandoff = null,
+}) {
+  const dashboardHeadline = useMemo(
+    () => buildDashboardHeadline(holdingDossiers, { viewMode }),
+    [holdingDossiers, viewMode]
+  )
+  const upstreamHealth = useUpstreamHealth({
+    panel: 'dashboard',
+    activePortfolioId: portfolioId,
+    holdingDossiers,
+    dataRefreshRows,
+    marketPriceSync,
+    reportRefreshMeta,
+  })
+  const dashboardHeadlineGate = upstreamHealth.accuracyGate
+  const holdingsReading = portfolioReadings?.fields?.holdings
+  const holdingsSelection = holdingsReading?.selected
+  const metricHoldings = useMemo(
+    () => metricHoldingsFromSelection(holdingsSelection, holdings),
+    [holdingsSelection, holdings]
+  )
+  const visibleDailyReport = useMemo(() => {
+    const selectedReport = resolveRuntimeDailyReport({
+      dailyReport,
+      history: Array.isArray(analysisHistory) ? analysisHistory.slice(0, 30) : [],
+    })
+    return selectedReport
+      ? sanitizeDailyReportForHoldings(selectedReport, holdings, { allowUnknownWhenEmpty: true })
+      : null
+  }, [analysisHistory, dailyReport, holdings])
+  const marketResolvedTradingDay = toMarketDateString(resolvedTradingDay)
+  const normalizedHoldingsResolvedTradingDay = toMarketDateString(holdingsResolvedTradingDay)
+  const holdingsReportMatchesMarketDay = Boolean(
+    marketResolvedTradingDay &&
+    normalizedHoldingsResolvedTradingDay &&
+    (normalizedHoldingsResolvedTradingDay === marketResolvedTradingDay ||
+      (normalizedHoldingsResolvedTradingDay < marketResolvedTradingDay &&
+        holdingsDailyReportFreshness?.data === holdingsDailyReport &&
+        holdingsDailyReportFreshness?.isFallback === true))
+  )
+  const holdingsTodaySummary = useMemo(
+    () =>
+      holdingsReportMatchesMarketDay
+        ? summarizeHoldingsGlance(metricHoldings, holdingsDailyReport, 'today')
+        : null,
+    [metricHoldings, holdingsDailyReport, holdingsReportMatchesMarketDay]
+  )
+  const metricSelection = confirmedMetricField(portfolioReadings, portfolioId, 'holdings')
+  const metricReadMatches =
+    dashboardMetricRead?.portfolioId === portfolioId &&
+    dashboardMetricRead?.requestId === metricSelection?.requestId &&
+    dashboardMetricRead?.dataVersion === metricSelection?.dataVersion &&
+    dashboardMetricRead?.status === 'confirmed'
+  const quoteMetricDay = toMarketDateString(dashboardMetricRead?.resolvedTradingDay)
+  const quoteMetricComplete = Boolean(
+    metricReadMatches && quoteMetricDay && dashboardMetricRead?.daily?.isFullyCovered
+  )
+  const useHoldingsTodaySummary = Boolean(
+    holdingsTodaySummary?.hasAnyPnl &&
+    holdingsTodaySummary?.isFullyCovered &&
+    (!quoteMetricComplete || normalizedHoldingsResolvedTradingDay >= quoteMetricDay)
+  )
+  const sourceTodayTotalPnl = dashboardMetricRead
+    ? quoteMetricComplete
+      ? dashboardMetricRead.daily.todayTotalPnl
+      : null
+    : todayTotalPnl
+  const heroTodayTotalPnl = useHoldingsTodaySummary
+    ? holdingsTodaySummary.netPnl
+    : sourceTodayTotalPnl
+  const heroTodayPnlHasPriceData = useHoldingsTodaySummary
+    ? true
+    : dashboardMetricRead
+      ? quoteMetricComplete
+      : holdingsTodaySummary?.expectedCount > 0
+        ? holdingsTodaySummary.isFullyCovered
+        : todayPnlHasPriceData
+  const heroTodayPnlIsStale = useHoldingsTodaySummary
+    ? false
+    : dashboardMetricRead
+      ? !quoteMetricComplete
+      : todayPnlIsStale
+  const heroHoldingsDailyReport = useHoldingsTodaySummary ? holdingsDailyReport : null
+  const heroResolvedTradingDay = useHoldingsTodaySummary
+    ? holdingsResolvedTradingDay
+    : quoteMetricDay || resolvedTradingDay
+  const heroAsOfIsFallback = useHoldingsTodaySummary
+    ? Boolean(holdingsDailyReportIsFallback || asOfIsFallback)
+    : Boolean(asOfIsFallback)
+  const heroDailyCoverage = useHoldingsTodaySummary
+    ? holdingsTodaySummary
+    : metricReadMatches
+      ? dashboardMetricRead.daily
+      : holdingsTodaySummary
+  const resolvedLatestInsight =
+    visibleDailyReport?.aiInsight || visibleDailyReport?.insight || latestInsight
+  // The subscribed reading can settle before the legacy snapshot is applied.
+  // Match the book (quotes may refresh independently) before using its status.
+  const holdingsMatchSelection = useMemo(() => {
+    const selectedRows = normalizeHoldings(holdingsSelection?.value)
+    const displayedRows = normalizeHoldings(holdings)
+    return (
+      selectedRows.length === displayedRows.length &&
+      selectedRows.every(
+        (row, index) =>
+          row.code === displayedRows[index].code &&
+          row.qty === displayedRows[index].qty &&
+          row.cost === displayedRows[index].cost
+      )
+    )
+  }, [holdings, holdingsSelection?.value])
+  const holdingsHaveConfirmedValues = Boolean(
+    holdingsMatchSelection &&
+    portfolioId &&
+    portfolioReadings?.activePortfolioId === portfolioId &&
+    holdingsReading?.portfolioId === portfolioId &&
+    holdingsSelection?.portfolioId === portfolioId &&
+    holdingsSelection?.status === 'confirmed' &&
+    Array.isArray(holdingsSelection.value) &&
+    !holdings.some((holding) => holding?.__seedFallback === true)
+  )
+  const holdingsReadConfirmed = Boolean(
+    holdingsHaveConfirmedValues &&
+    Number.isInteger(holdingsSelection.requestId) &&
+    Number.isInteger(holdingsSelection.dataVersion) &&
+    (holdingsReading?.latestAttempt?.status === 'confirmed' ||
+      (holdingsReading?.latestAttempt?.status === 'failed' &&
+        PORTFOLIO_CLOUD_FAILURE_REASONS.includes(holdingsReading.latestAttempt.reason))) &&
+    holdingsReading.latestAttempt.selectedRequestId === holdingsSelection.requestId &&
+    holdingsReading.latestAttempt.selectedDataVersion === holdingsSelection.dataVersion
+  )
+  const dailyReadConfirmed =
+    holdingsReadConfirmed &&
+    (useHoldingsTodaySummary ||
+      quoteMetricComplete ||
+      (!dashboardMetricRead ? true : holdingsDailyReportFreshness?.status === 'confirmed'))
+  // [] and zero aggregates also occur after failed reads. Only the active,
+  // completed holdings selection certifies empty; daily PnL stays null.
+  const showHoldingsEmptyState =
+    holdingsReadConfirmed && holdingsSelection.value.length === 0 && holdings.length === 0
+  const handleRetryAll = () => {
+    if (typeof window !== 'undefined') {
+      window.location.reload()
+      return
+    }
+    onRefreshReminder?.()
+  }
+
+  if (showHoldingsEmptyState) {
+    return h(
+      'div',
+      null,
+      h(EmptyState, {
+        resource: 'holdings',
+        onAction:
+          typeof onNavigate === 'function'
+            ? () => {
+                onNavigate('trade')
+              }
+            : null,
+      }),
+      h(DashboardHeroMetrics, {
+        holdings,
+        holdingsReadConfirmed,
+        tradeLog: confirmedMetricField(portfolioReadings, portfolioId, 'tradeLog')?.value ?? null,
+        weeklyHitRateDetails,
+        attentionCount,
+        todayTotalPnl: null,
+        todayPnlHasUsableNumber: false,
+        todayPnlReadConfirmed: dailyReadConfirmed,
+      }),
+      h(PrincipleCards),
+      h(TodayInMarketsCard, { newsEvents })
+    )
+  }
+
+  return h(
+    'div',
+    { className: 'editorial-dashboard-page' },
+    // B-014 (Wave 4c R2 hostile-UX E1 fix · full-sweep 2026-05-25):
+    // TodayPriorityList answers "今天該關注什麼" and lives ABOVE
+    // the hero so it is actually visible in the first viewport.
+    // Wave 4c R1 mounted it AFTER the hero, but live measurement
+    // showed the hero is ~1338px tall on 1280x800 — the priority
+    // surface started at y=1411, below the fold. PUNCH-LIST line 67
+    // had originally specified "3-item ranked card above hero";
+    // the Wave 4b spec mis-stated the position as "between hero and
+    // morning note." The spec doc was updated alongside this move.
+    // Ranking lives in src/lib/todayPriorityRanking.js (Wave 4b
+    // design); this mount is the consumer. Insider-compressed
+    // branch is handled inside the component (returns aggregate
+    // counts only, no per-code leak).
+    holdingsReadConfirmed &&
+      h(TodayPriorityList, {
+        holdings,
+        holdingDossiers,
+        newsEvents,
+        totalVal,
+        viewMode,
+        onNavigate,
+      }),
+    h(TodayPnlHero, {
+      holdingsReadConfirmed,
+      holdingsHaveConfirmedValues,
+      todayPnlReadConfirmed: dailyReadConfirmed,
+      holdings: metricHoldings,
+      headline: [dashboardHeadline.headline, dashboardHeadline.targetComposition]
+        .filter(Boolean)
+        .join(' · '),
+      headlineGate: dashboardHeadlineGate,
+      collapseUpstreamBanners: upstreamHealth.shouldCollapseBanners,
+      finmindFailureRows: buildFinmindFailureRows(holdingDossiers),
+      finmindMaintenanceRows: buildFinmindMaintenanceRows(holdingDossiers),
+      dataRefreshRows,
+      onRefreshReminder,
+      totalVal,
+      totalCost,
+      tradeLog: confirmedMetricField(portfolioReadings, portfolioId, 'tradeLog')?.value ?? null,
+      weeklyHitRateDetails,
+      attentionCount,
+      todayTotalPnl: heroTodayTotalPnl,
+      todayPnlHasPriceData: heroTodayPnlHasPriceData,
+      todayRetPct,
+      todayPnlCoverage: heroDailyCoverage,
+      todayPnlIsStale: heroTodayPnlIsStale,
+      marketPriceSync,
+      portfolioName: displayPortfolioName({ displayName: portfolioName, id: portfolioId }),
+      dailyReport,
+      holdingsDailyReport: heroHoldingsDailyReport,
+      analysisHistory,
+      holdingsPriceIndexState,
+      resolvedTradingDay: heroResolvedTradingDay,
+      asOfIsFallback: heroAsOfIsFallback,
+      asOfUpdateAvailability,
+      onNavigate,
+      // B-019 R3 (Codex R2 P1 follow-up): plumb viewMode so the
+      // hero can suppress per-stock pullquote + risk line in
+      // insider-compressed mode.
+      viewMode,
+    }),
+    // Charter P5 #1 (SA §5 + §6.2 · 2026-05-25): Morning Note is the
+    // Dashboard upstream entry point. Mounted after TodayPnlHero (v3
+    // hero-first contract preserved) and before DashboardRecapSection.
+    // onHandoff routes to events/holdings/daily via composer.
+    // R2-R3 (Codex eng #1 + hostile-UX #1 + UX #1 carry-over):
+    // `.editorial-shell` defines `width:100%; padding-inline:32px` with
+    // default `box-sizing: content-box`, so width 100% + padding pushes
+    // the wrapper past the viewport on mobile (probe 390px → shell width
+    // 438px, card overflows to right=414). Force `border-box` + cap at
+    // 100% so padding stays inside the viewport.
+    // B-019 R5 (Codex R4 P1 #2): MorningNoteSection renders
+    // `todayEvents.title` (e.g. `台積電法說`), `watchlistAlerts`
+    // as `${name}(${code})`, and `announcements` as `${code} ${name}`.
+    // Internal `showPerStockDiff` only sanitizes the holdingStatus
+    // section; the other 3 sections still leak. Suppress the entire
+    // mount on the dashboard in insider mode (parity with the recap
+    // + AI quick summary suppressions).
+    holdingsReadConfirmed &&
+      isViewModeEnabled('showHoldingsRows', viewMode) &&
+      h(
+        'div',
+        {
+          className: 'editorial-shell',
+          'data-testid': 'dashboard-morning-note-shell',
+          style: { boxSizing: 'border-box', maxWidth: '100%' },
+        },
+        h(MorningNoteSection, {
+          morningNote,
+          viewMode,
+          dailyReport,
+          onHandoff: onMorningNoteHandoff,
+        })
+      ),
+    // B-019 R3 (Codex R2 P1 follow-up): DashboardRecapSection lists
+    // per-stock rows (`item.code` + `item.name`) directly from
+    // winners/losers/holdings. In insider-compressed mode the
+    // entire section is suppressed — its content cannot be made
+    // aggregate-only without rewriting the entire recap data model.
+    holdingsReadConfirmed && isViewModeEnabled('showHoldingsRows', viewMode)
+      ? h(DashboardRecapSection, { holdings, winners, losers, onNavigate })
+      : null,
+    h(
+      'section',
+      {
+        className: 'editorial-shell',
+        style: {
+          display: 'grid',
+          gap: 16,
+          paddingBottom: 88,
+        },
+      },
+      h(UpstreamHealthBanner, {
+        banner: upstreamHealth.banner,
+        onRetryAll: handleRetryAll,
+      }),
+      // B-019 R4 (Codex R3 finding): `AiQuickSummary` renders free-
+      // form `aiInsight` / `latestInsight` text that the existing
+      // sanitizer intentionally preserves when names/codes are
+      // in-portfolio. In insider mode that channel still leaks the
+      // very identities we hide on the row + drawer surfaces.
+      // Suppress the AI quick-summary mount entirely; insider users
+      // still see the AccuracyGate state and the aggregate hero —
+      // the per-stock commentary is the leak vector.
+      holdingsReadConfirmed && isViewModeEnabled('showHoldingsRows', viewMode)
+        ? h(AiQuickSummary, { latestInsight: resolvedLatestInsight })
+        : null
+    )
+  )
+}

@@ -1,0 +1,7 @@
+{
+  "schema": "optimistic-merge-policy/v1",
+  "scope": "qw2811569/portfolio-dashboard:main",
+  "activation": "requires initialized shared journal and live pinned main CI watch",
+  "maxUnverifiedMerges": 3,
+  "decision": "docs/decisions/2026-10-25-optimistic-merge.md"
+}

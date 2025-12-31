@@ -1,0 +1,378 @@
+// @vitest-environment jsdom
+// Phase 4C F8 — null-guard against malformed morning-note payloads.
+// Codex design: harden MorningNoteSection so a remote payload missing
+// `sections` doesn't crash the daily panel via TypeError.
+
+import { cleanup, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
+import { MorningNoteSection } from '../../src/components/reports/MorningNoteSection.jsx'
+import { buildMorningNote, renderMorningNotePlainText } from '../../src/lib/morningNoteBuilder.js'
+import { buildWeeklyReportTemplate } from '../../src/lib/promptTemplateCatalog.js'
+import { formatWatchlistReferenceSegment } from '../../src/lib/watchlistReference.js'
+
+describe('components/MorningNoteSection · F8 null-guard', () => {
+  afterEach(() => cleanup())
+
+  it('returns null when morningNote is null/undefined', () => {
+    const { container: c1 } = render(<MorningNoteSection morningNote={null} />)
+    expect(c1.textContent).toBe('')
+
+    const { container: c2 } = render(<MorningNoteSection morningNote={undefined} />)
+    expect(c2.textContent).toBe('')
+  })
+
+  it('returns null when morningNote has no sections (does NOT crash)', () => {
+    // Pre-F8: `const { sections } = morningNote` then `sections.todayEvents?.length`
+    // → TypeError when sections is undefined. R1 defaults sections to {}.
+    expect(() => render(<MorningNoteSection morningNote={{}} />)).not.toThrow()
+    const { container } = render(<MorningNoteSection morningNote={{}} />)
+    expect(container.textContent).toBe('')
+  })
+
+  it('returns null when sections is empty object (no content)', () => {
+    const { container } = render(<MorningNoteSection morningNote={{ sections: {} }} />)
+    expect(container.textContent).toBe('')
+  })
+
+  it('returns null when all section arrays are empty', () => {
+    const { container } = render(
+      <MorningNoteSection
+        morningNote={{
+          sections: {
+            todayEvents: [],
+            holdingStatus: [],
+            watchlistAlerts: [],
+            announcements: [],
+          },
+        }}
+      />
+    )
+    expect(container.textContent).toBe('')
+  })
+
+  it('renders quiet day card (headline once + supporting line) when sections empty but headline exists', () => {
+    const { container } = render(
+      <MorningNoteSection
+        morningNote={{
+          headline: '今天市場平靜',
+          sections: {
+            todayEvents: [],
+            holdingStatus: [],
+            watchlistAlerts: [],
+            announcements: [],
+          },
+        }}
+      />
+    )
+    // Freshness contract R4: a quiet-day note (valid note, no section rows) must render,
+    // NOT a blank — returning null here regressed the #482 API walk-back at the UI layer.
+    expect(container.textContent).not.toBe('')
+    expect(container.textContent).toContain('今天市場平靜')
+    // headline appears exactly once (title), never duplicated into the message line.
+    expect(container.textContent.match(/今天市場平靜/g)).toHaveLength(1)
+    // a calm supporting line is shown when there is no summary/lead/fallback body.
+    expect(container.textContent).toContain('今天沒有需要特別留意的事件')
+  })
+
+  it('quiet day card with no headline uses 今日無顯著主題 + generic line, never leaks summary markdown', () => {
+    const { container } = render(
+      <MorningNoteSection
+        morningNote={{
+          summary: '## 量縮整理\n**靜待方向**',
+          sections: {
+            todayEvents: [],
+            holdingStatus: [],
+            watchlistAlerts: [],
+            announcements: [],
+          },
+        }}
+      />
+    )
+    expect(container.textContent).toContain('今日無顯著主題')
+    expect(container.textContent).toContain('今天沒有需要特別留意的事件')
+    // summary/lead are the verbose markdown body — must NOT leak into the card.
+    expect(container.textContent).not.toContain('## ')
+    expect(container.textContent).not.toContain('**')
+  })
+
+  it('returns null only for a true zero-history missing note', () => {
+    // buildMorningNoteFallbackNote yields staleStatus missing/failed + empty headline + only
+    // a fallbackMessage. The parent (DashboardPanel v3 homepage) suppresses that retired copy,
+    // so MorningNoteSection must render NOTHING, not a quiet-day card (Qwen PR #484 D-1/E-1).
+    const { container } = render(
+      <MorningNoteSection
+        morningNote={{
+          staleStatus: 'missing',
+          loadAvailability: 'zero-history',
+          headline: '',
+          fallbackMessage: '今天還沒到開盤時間 · 09:00 開盤後會有早盤摘要',
+          sections: {
+            todayEvents: [],
+            holdingStatus: [],
+            watchlistAlerts: [],
+            announcements: [],
+          },
+        }}
+      />
+    )
+    expect(container.textContent).toBe('')
+  })
+
+  it('renders last-known-good content with a muted temporary load label', () => {
+    render(
+      <MorningNoteSection
+        morningNote={{
+          resolvedTradingDay: '2026-06-12',
+          isFallback: true,
+          loadAvailability: 'temporarily-unavailable',
+          headline: '上一份晨報',
+          sections: {
+            todayEvents: [{ title: '台積電法說會' }],
+            holdingStatus: [],
+            watchlistAlerts: [],
+            announcements: [],
+          },
+        }}
+      />
+    )
+
+    expect(screen.getByText('台積電法說會')).toBeInTheDocument()
+    expect(screen.getByText(/每日交易備忘 — 截至 6\/12/)).toHaveTextContent(
+      '每日交易備忘 — 截至 6/12 · 暫時無法載入'
+    )
+    expect(screen.getByText('· 暫時無法載入')).toHaveStyle({ opacity: '0.72' })
+  })
+
+  it('renders card when at least one section has content', () => {
+    render(
+      <MorningNoteSection
+        morningNote={{
+          sections: {
+            todayEvents: [{ title: '台積電法說會', pillar: '營收' }],
+            holdingStatus: [],
+            watchlistAlerts: [],
+            announcements: [],
+          },
+        }}
+      />
+    )
+    // Section heading present — the morning note card actually rendered
+    expect(screen.getByText(/今晨備忘|今早備忘|Morning|備忘/i)).toBeInTheDocument()
+  })
+
+  it('does not render a fake +0.0% stop-loss distance when the built note has no stop loss', () => {
+    const morningNote = buildMorningNote({
+      holdings: [{ code: '2330', name: '台積電', price: 950 }],
+      theses: [],
+      today: '2026/06/20',
+    })
+
+    expect(morningNote.sections.holdingStatus[0].stopLossDistance).toBeNull()
+
+    render(<MorningNoteSection morningNote={morningNote} />)
+
+    const row = screen.getByTestId('morning-note-holding-2330')
+    expect(row).toHaveTextContent('台積電')
+    expect(row).not.toHaveTextContent('距停損 +0.0%')
+    expect(row).not.toHaveTextContent('距停損')
+  })
+
+  it('keeps a real zero stop-loss distance visible', () => {
+    const morningNote = buildMorningNote({
+      holdings: [{ code: '2330', name: '台積電', price: 950 }],
+      theses: [{ stockId: '2330', stopLoss: 950 }],
+      today: '2026/06/20',
+    })
+
+    expect(morningNote.sections.holdingStatus[0].stopLossDistance).toBe(0)
+
+    render(<MorningNoteSection morningNote={morningNote} />)
+
+    expect(screen.getByTestId('morning-note-holding-2330')).toHaveTextContent('距停損 +0.0%')
+  })
+
+  it('renders a dated manual watchlist price as provenance beside the distance', () => {
+    const morningNote = buildMorningNote({
+      watchlist: [
+        {
+          code: '2454',
+          name: '聯發科',
+          entryPrice: 100,
+          currentPrice: 102,
+          asOf: '2026-07-18',
+        },
+      ],
+      today: '2026/07/20',
+    })
+
+    render(<MorningNoteSection morningNote={morningNote} />)
+
+    const alert = screen.getByText(/^聯發科\(2454\) 接近進場價/)
+    expect(alert).toHaveTextContent(
+      '聯發科(2454) 接近進場價 100（距離 +2.0% · 手動參考價102（截至 2026-07-18，偏舊））'
+    )
+    expect(alert).toHaveTextContent('手動參考價')
+    expect(alert).toHaveTextContent('截至 2026-07-18')
+    expect(alert).toHaveTextContent('偏舊')
+    expect(alert.textContent).not.toMatch(/（距離 \+2\.0%）$/)
+  })
+
+  it('labels an undated manual watchlist price as stale without inventing a date', () => {
+    const morningNote = buildMorningNote({
+      watchlist: [
+        {
+          code: '3037',
+          name: '欣興',
+          entryPrice: 100,
+          currentPrice: 98,
+        },
+      ],
+      today: '2026/07/20',
+    })
+
+    render(<MorningNoteSection morningNote={morningNote} />)
+
+    const alert = screen.getByText(/^欣興\(3037\) 接近進場價/)
+    expect(alert).toHaveTextContent(
+      '欣興(3037) 接近進場價 100（距離 -2.0% · 手動參考價98（截至 日期未記錄，偏舊））'
+    )
+    expect(alert).toHaveTextContent('手動參考價98')
+    expect(alert).toHaveTextContent('截至 日期未記錄')
+    expect(alert).toHaveTextContent('偏舊')
+    expect(alert.textContent).not.toMatch(/（距離 -2\.0%）$/)
+  })
+
+  it('does not claim present-tense proximity when a malformed alert has no reference price', () => {
+    render(
+      <MorningNoteSection
+        morningNote={{
+          sections: {
+            watchlistAlerts: [
+              {
+                code: '2317',
+                name: '鴻海',
+                entryPrice: 100,
+                distance: 0.5,
+              },
+            ],
+          },
+        }}
+      />
+    )
+
+    const alert = screen.getByText(/^鴻海\(2317\)/)
+    expect(alert).toHaveTextContent('鴻海(2317) 進場價 100（報價未取得）')
+    expect(alert).not.toHaveTextContent('接近')
+    expect(alert).not.toHaveTextContent('距離')
+    expect(alert).not.toHaveTextContent('undefined')
+  })
+
+  it('keeps the canonical reference segment byte-identical across all three surfaces', () => {
+    const row = {
+      code: '2454',
+      name: '聯發科',
+      entryPrice: 100,
+      currentPrice: 102,
+      asOf: '2026-07-18',
+      distance: 2,
+    }
+    const referenceSegment = formatWatchlistReferenceSegment(row)
+    const weeklyPrompt = buildWeeklyReportTemplate({ watchlist: [row] })
+    const plainText = renderMorningNotePlainText({
+      date: '2026/07/20',
+      sections: { watchlistAlerts: [row] },
+    })
+
+    const { container } = render(
+      <MorningNoteSection morningNote={{ sections: { watchlistAlerts: [row] } }} />
+    )
+
+    expect(referenceSegment).toBe('手動參考價102（截至 2026-07-18，偏舊）')
+    expect(weeklyPrompt).toContain(referenceSegment)
+    expect(plainText).toContain(referenceSegment)
+    expect(container.textContent).toContain(referenceSegment)
+  })
+
+  // buildWatchlistAlerts strips priceSource, so this directly tests the render-surface contract.
+  it('directly keeps a positive market reference byte-identical across all three surfaces', () => {
+    const row = {
+      code: '2330',
+      name: '台積電',
+      entryPrice: 1450,
+      currentPrice: 1500,
+      asOf: '2026-07-18',
+      distance: 3.45,
+      priceSource: 'market',
+    }
+    const referenceSegment = formatWatchlistReferenceSegment(row)
+    const weeklyPrompt = buildWeeklyReportTemplate({ watchlist: [row] })
+    const plainText = renderMorningNotePlainText({
+      date: '2026/07/20',
+      sections: { watchlistAlerts: [row] },
+    })
+
+    const { container } = render(
+      <MorningNoteSection morningNote={{ sections: { watchlistAlerts: [row] } }} />
+    )
+
+    expect(referenceSegment).toBe('收盤價1500（截至 2026-07-18）')
+    expect(weeklyPrompt).toContain(referenceSegment)
+    expect(plainText).toContain(referenceSegment)
+    expect(container.textContent).toContain(referenceSegment)
+  })
+
+  it('rejects market plus zero across the helper and all three direct render surfaces', () => {
+    const row = {
+      code: '2330',
+      name: '台積電',
+      entryPrice: 1450,
+      currentPrice: 0,
+      asOf: '2026-07-18',
+      distance: 3.45,
+      priceSource: 'market',
+    }
+    const referenceSegment = formatWatchlistReferenceSegment(row)
+    const weeklyPrompt = buildWeeklyReportTemplate({ watchlist: [row] })
+    const plainText = renderMorningNotePlainText({
+      date: '2026/07/20',
+      sections: { watchlistAlerts: [row] },
+    })
+
+    const { container } = render(
+      <MorningNoteSection morningNote={{ sections: { watchlistAlerts: [row] } }} />
+    )
+    const renderedSurfaces = [referenceSegment, weeklyPrompt, plainText, container.textContent]
+
+    expect(referenceSegment).toBe('報價未取得')
+    renderedSurfaces.forEach((surface) => {
+      expect(surface).toContain('報價未取得')
+      expect(surface).not.toContain('收盤價0')
+    })
+    expect(plainText).not.toContain('接近')
+    expect(plainText).not.toContain('距離')
+    expect(container.textContent).not.toContain('接近')
+    expect(container.textContent).not.toContain('距離')
+  })
+
+  it('labels fallback notes by resolvedTradingDay instead of the requested date echo', () => {
+    render(
+      <MorningNoteSection
+        morningNote={{
+          date: '2026/06/14',
+          requestedTradingDay: '2026-06-14',
+          resolvedTradingDay: '2026-06-12',
+          isFallback: true,
+          sections: {
+            todayEvents: [{ title: '台積電法說會' }],
+            holdingStatus: [],
+            watchlistAlerts: [],
+            announcements: [],
+          },
+        }}
+      />
+    )
+
+    expect(screen.getByText('每日交易備忘 — 截至 6/12')).toBeInTheDocument()
+    expect(screen.queryByText(/2026\/06\/14/)).not.toBeInTheDocument()
+  })
+})

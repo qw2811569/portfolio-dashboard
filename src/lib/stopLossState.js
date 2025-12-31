@@ -1,0 +1,86 @@
+// @ts-check
+import { getHoldingDisplayMetric, isMissingPriceLike } from './holdingDisplayMetrics.js'
+
+/**
+ * Stop-loss severity ladder — the single source of truth so the glance header sentence,
+ * the holdings card tag, and (future) the action rail / daily composer / near-stop filter
+ * never disagree about whether the SAME holding has hit its stop-loss on the SAME page.
+ *
+ * Dogfood F2 root cause: before G2 the header (`resolveDangerHolding`) fired ONLY on an
+ * explicit `signal` of cut/danger and ignored the drawdown %, while the card
+ * (`getHoldingSignalTag`) fired ONLY on pct<=-12 and ignored the signal. So a -15% holding
+ * with no cut signal showed a 停損 card yet the header said "還沒有觸發停損", and a cut-signalled
+ * holding at -5% did the reverse. Routing both consumers through this contract removes the
+ * contradiction: `triggered` means signal cut/danger OR pct<=-12, computed from one place.
+ *
+ * The `near`/`watch` bands give the other three consumers (holdingsActionRail pct<=-10,
+ * dailyReportComposer pct<=-8, holdingsFilters near-stop) a documented home to migrate onto
+ * in a follow-up PR without re-deriving thresholds. This PR only rewires header + card.
+ */
+export const STOP_LOSS_LEVELS = Object.freeze({
+  none: 'none',
+  watch: 'watch',
+  near: 'near',
+  triggered: 'triggered',
+})
+
+const LEVEL_RANK = Object.freeze({ none: 0, watch: 1, near: 2, triggered: 3 })
+
+// Thresholds carry their authority so a future migration can trace where each number came from.
+const TRIGGERED_DRAWDOWN_PCT = -12 // 停損 — authority: HoldingsTable getHoldingSignalTag
+const NEAR_DRAWDOWN_PCT = -10 // 接近停損 — authority: holdingsActionRail risk item
+const WATCH_DRAWDOWN_PCT = -6 // 驗證 — authority: HoldingsTable getHoldingSignalTag
+
+function normalizeSignal(holding) {
+  return String(holding?.signal || holding?.signalType || holding?.tone || '')
+    .trim()
+    .toLowerCase()
+}
+
+/**
+ * Resolve one holding's stop-loss severity from a single, shared rule set.
+ * @param {any} holding
+ * @param {{ pct?: number | null }} [options] optional pre-computed display pct (else derived)
+ * @returns {{ level: 'none' | 'watch' | 'near' | 'triggered', pct: number | null, reasons: string[] }}
+ */
+export function resolveStopLossState(holding = {}, options = {}) {
+  // C1: a missing-price holding carries a fabricated pct (-100); its price is unknown, not
+  // crashing — never derive a stop-loss from it. See project_c1_missing_price_consumer_honesty.
+  if (isMissingPriceLike(holding)) {
+    return { level: STOP_LOSS_LEVELS.none, pct: null, reasons: [] }
+  }
+
+  const signal = normalizeSignal(holding)
+  const rawPct = options?.pct != null ? Number(options.pct) : getHoldingDisplayMetric(holding).pct
+  const pct = Number.isFinite(rawPct) ? rawPct : null
+  const reasons = []
+  let level = STOP_LOSS_LEVELS.none
+  const bump = (next, reason) => {
+    reasons.push(reason)
+    if (LEVEL_RANK[next] > LEVEL_RANK[level]) level = next
+  }
+
+  if (signal === 'cut' || signal === 'danger') bump(STOP_LOSS_LEVELS.triggered, 'signal')
+  if (pct != null) {
+    if (pct <= TRIGGERED_DRAWDOWN_PCT) bump(STOP_LOSS_LEVELS.triggered, `drawdown<=${TRIGGERED_DRAWDOWN_PCT}`)
+    else if (pct <= NEAR_DRAWDOWN_PCT) bump(STOP_LOSS_LEVELS.near, `drawdown<=${NEAR_DRAWDOWN_PCT}`)
+    else if (pct <= WATCH_DRAWDOWN_PCT) bump(STOP_LOSS_LEVELS.watch, `drawdown<=${WATCH_DRAWDOWN_PCT}`)
+  }
+
+  return { level, pct, reasons }
+}
+
+/**
+ * @returns {boolean} true when the holding has crossed its stop-loss (signal cut/danger OR pct<=-12).
+ */
+export function isStopLossTriggered(holding, options) {
+  return resolveStopLossState(holding, options).level === STOP_LOSS_LEVELS.triggered
+}
+
+/**
+ * @param {any[]} holdings
+ * @returns {any[]} the holdings whose stop-loss is triggered, preserving input order.
+ */
+export function collectStopLossTriggered(holdings = []) {
+  return (Array.isArray(holdings) ? holdings : []).filter((holding) => isStopLossTriggered(holding))
+}

@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+# Sequential merge-queue driver. For each PR: run merge-queue for that single PR. If it stops
+# because the rebase onto origin/main conflicted, retry once via the bounded local resolvers.
+# Unknown shapes and failed per-file gates STOP. CI still runs the full chain on the pushed head.
+set -u
+REPO=/home/chenkuichen/app/test
+QH=/home/chenkuichen/app/test.worktrees/queue-head
+TOOLS=$REPO/.tmp/tools
+LOG=$1; shift
+# Shared generated-data proof; PR SHA was captured before the tracked queue attempt.
+refresh_ratchet_after_rebase() {
+  local base=${1:?captured base SHA required}
+  bash "$TOOLS/static-slot.sh" python3 "$TOOLS/regenerate-queue-baselines.py" \
+    --final "$base" "$expected_remote" --fold
+}
+# Use the SHA emitted by the tracked queue's attempt, including conflict/range-diff fallback.
+# Missing tracked helper (not merged yet) is a hard stop, never an opt-out.
+main_health_guard() {
+  local pinned=${1:?pinned main required}
+  [[ "$pinned" =~ ^[0-9a-f]{40}$ ]] || return 1
+  node "$QH/scripts/check-main-health.mjs" --base-sha "$pinned" >> "$LOG" 2>&1 || return 1
+  local current
+  current=$(git -C "$QH" ls-remote origin refs/heads/main) || return 1
+  [ "${current%%[[:space:]]*}" = "$pinned" ] || {
+    echo "[driver] STOP main moved after health check pinned=$pinned" >> "$LOG"; return 1;
+  }
+}
+: > "$LOG"
+# Quiet windows (.tmp/quiet-windows.txt): this driver rebases, regenerates inventories and runs
+# prepush locally, so wait out [start-30min, end) instead of loading the shared dev VM.
+while qend=$(bash "$TOOLS/quiet-window.sh" 30); do
+  echo "[driver] quiet window until $(date -d @"$qend" '+%F %T') — waiting" >> "$LOG"
+  sleep $(( qend - $(date +%s) + 5 ))
+done
+for pr in "$@"; do
+  for attempt in 1 2; do
+    git -C "$QH" fetch -q origin main && git -C "$QH" merge -q --ff-only origin/main || exit 1
+    br=$(/usr/bin/gh pr view "$pr" --json headRefName -q .headRefName) || exit 1
+    expected_remote=$(git -C "$QH" ls-remote origin "refs/heads/$br") || exit 1
+    expected_remote=${expected_remote%%[[:space:]]*}
+    [[ "$expected_remote" =~ ^[0-9a-f]{40}$ ]] || exit 1
+    out=$(cd "$QH" && GH_BIN=/usr/bin/gh timeout 19200 node scripts/merge-queue.mjs --pr "$pr" --wait 300 --receipt-file "$REPO/.tmp/merge-queue-driver.ndjson" 2>&1)
+    rc=$?
+    printf '%s\n' "$out" >> "$LOG"
+    # A main failure stops the entire driver before retry/rerun/repair can run.
+    case "$out" in
+      *MAIN_RED*|*MAIN_HEALTH_UNVERIFIED*) echo "[driver] STOP main-health failure #$pr" >> "$LOG"; exit 1 ;;
+      *"main moved or unavailable after health check"*) echo "[driver] STOP main moved #$pr; inspect rebased local HEAD before restart" >> "$LOG"; exit 1 ;;
+    esac
+    pinned=$(printf '%s\n' "$out" | sed -n 's/.*MAIN_HEALTH_PIN=\([0-9a-f]\{40\}\).*/\1/p' | tail -1)
+    if [ "$rc" -eq 0 ]; then
+      echo "[driver] #$pr merged" >> "$LOG"
+      # Advisory only: detach before GitHub lookup/fetch, closing queue flock descriptors.
+      # A failed sweep never blocks the next PR or changes its merge verdict.
+      python3 "$TOOLS/gate-sweep-after-merge.py" --detach "$pr" >> "$LOG" 2>&1 \
+        || echo "[driver] WARNING #$pr gate-sweep enqueue failed" >> "$LOG"
+      break
+    fi
+    if [ "$attempt" -eq 2 ]; then echo "[driver] STOP #$pr failed after retry (rc=$rc)" >> "$LOG"; exit 1; fi
+    case "$out" in
+      *"rebase onto origin/main conflicted"*) ;;
+      *"ratchet hash refresh refused:"*)
+        wt=$(git -C "$REPO" worktree list --porcelain | awk -v b="refs/heads/$br" '$1=="worktree"{w=$2} $1=="branch" && $2==b{print w}')
+        [ -n "$wt" ] || exit 1
+        rebase_base=$pinned
+        main_health_guard "$rebase_base" || exit 1
+        if ! (cd "$wt" && refresh_ratchet_after_rebase "$rebase_base" >> "$LOG" 2>&1); then
+          echo "[driver] STOP #$pr generated-data/evidence revalidation refused; no automatic review renewal" >> "$LOG"
+          exit 1
+        fi
+        # The original tracked proof already verified range identity. All required head checks
+        # remain enforced on retry; only this bounded generated refresh may be folded.
+        (cd "$wt" && bash "$TOOLS/prepush-ci-only.sh" >> "$LOG" 2>&1) || exit 1
+        main_health_guard "$rebase_base" || exit 1
+        git -C "$wt" push -q "--force-with-lease=refs/heads/$br:$expected_remote" origin "$br" >> "$LOG" 2>&1 || exit 1
+        continue ;;
+      *"range-diff changed or unavailable"*)
+        br=$(/usr/bin/gh pr view "$pr" --json headRefName -q .headRefName)
+        wt=$(git -C "$REPO" worktree list --porcelain | awk -v b="refs/heads/$br" '$1=="worktree"{w=$2} $1=="branch" && $2==b{print w}')
+        # Queue already rebased this tree; origin/main may have advanced since then.
+        rebase_base=$pinned
+        main_health_guard "$rebase_base" || exit 1
+        git -C "$wt" merge-base --is-ancestor "$rebase_base" HEAD || exit 1
+        if (cd "$wt" && refresh_ratchet_after_rebase "$rebase_base" >> "$LOG" 2>&1 \
+            && python3 "$TOOLS/check-rebased-pkg-delta.py" "$expected_remote" "$rebase_base" >> "$LOG" 2>&1 \
+            && node scripts/check-global-tap-target-inventory.mjs >> "$LOG" 2>&1 \
+            && bash "$TOOLS/prepush-ci-only.sh" >> "$LOG" 2>&1 \
+            && timeout 600 npx vitest run tests/scripts/verify-chain-wiring.test.js >> "$LOG" 2>&1); then
+          main_health_guard "$rebase_base" || exit 1
+          git -C "$wt" push -q "--force-with-lease=refs/heads/$br:$expected_remote" origin "$br" >> "$LOG" 2>&1 || exit 1
+          echo "[driver] #$pr range-diff only in package.json context; verified and pushed $(git -C "$wt" rev-parse --short HEAD); retrying" >> "$LOG"
+          continue
+        fi
+        echo "[driver] STOP #$pr range-diff changed beyond package.json context" >> "$LOG"; exit 1 ;;
+      *"completed/cancelled on "*)
+        # Queued CI for PRs that are not next in line gets cancelled so the single runner serves the
+        # PR being merged. If main did not move before this PR's turn, its head still carries that
+        # cancelled run: re-run it once and wait again instead of stopping. Any other result stops.
+        sha=$(printf '%s\n' "$out" | grep -oE 'completed/cancelled on [0-9a-f]+' | head -1 | awk '{print $3}')
+        ids=$(/usr/bin/gh run list --commit "$(git -C "$QH" rev-parse "$sha" 2>/dev/null || echo "$sha")" --json databaseId,conclusion -q '.[]|select(.conclusion=="cancelled")|.databaseId' 2>/dev/null)
+        [ -z "$ids" ] && ids=$(/usr/bin/gh run list --limit 40 --json databaseId,headSha,conclusion -q ".[]|select(.conclusion==\"cancelled\" and (.headSha|startswith(\"$sha\")))|.databaseId" 2>/dev/null)
+        if [ "$attempt" -eq 1 ] && [ -n "$ids" ]; then
+          for id in $ids; do /usr/bin/gh run rerun "$id" >> "$LOG" 2>&1; done
+          echo "[driver] #$pr head $sha had cancelled CI; re-ran $(echo $ids | wc -w) run(s), retrying" >> "$LOG"
+          sleep 30; continue
+        fi
+        echo "[driver] STOP #$pr cancelled CI and no re-run possible (rc=$rc)" >> "$LOG"; exit 1 ;;
+      *"is completed/failure on "*)
+        # Flaky tests (drawerBackgroundInert focus/header, auth-tiers timeout) failed several PRs on
+        # 10-14 whose code was unrelated. Re-run only the failed jobs of that exact head ONCE; a real
+        # failure fails again and attempt 2 stops ("failed after retry"). Same head, so no stale green.
+        sha=$(printf '%s\n' "$out" | grep -oE 'completed/failure on [0-9a-f]+' | head -1 | awk '{print $3}')
+        full=$(git -C "$QH" rev-parse "$sha" 2>/dev/null || echo "$sha")
+        # A run can still be in progress while its required job already failed: include it, wait below.
+        ids=$(/usr/bin/gh run list --commit "$full" --json databaseId,conclusion,status,workflowName -q '.[]|select(.workflowName!="PR scope")|select(.conclusion=="failure" or .status!="completed")|.databaseId' 2>/dev/null)
+        if [ "$attempt" -eq 1 ] && [ -n "$ids" ]; then
+          for id in $ids; do
+            for _ in $(seq 1 60); do
+              st=$(/usr/bin/gh run view "$id" --json status -q .status 2>/dev/null)
+              [ "$st" = completed ] && break; sleep 60
+            done
+            /usr/bin/gh run rerun "$id" --failed >> "$LOG" 2>&1
+          done
+          echo "[driver] #$pr head $sha had failed CI; re-ran failed jobs of $(echo $ids | wc -w) run(s) once, retrying" >> "$LOG"
+          sleep 30; continue
+        fi
+        echo "[driver] STOP #$pr failed CI and no re-run possible (rc=$rc)" >> "$LOG"; exit 1 ;;
+      *) echo "[driver] STOP #$pr non-conflict failure (rc=$rc)" >> "$LOG"; exit 1 ;;
+    esac
+    br=$(/usr/bin/gh pr view "$pr" --json headRefName -q .headRefName)
+    wt=$(git -C "$REPO" worktree list --porcelain | awk -v b="refs/heads/$br" '$1=="worktree"{w=$2} $1=="branch" && $2==b{print w}')
+    if [ -z "$wt" ]; then echo "[driver] STOP #$pr no worktree for $br" >> "$LOG"; exit 1; fi
+    rebase_base=$pinned
+    main_health_guard "$rebase_base" || exit 1
+    git -C "$wt" rebase "$rebase_base" >> "$LOG" 2>&1
+    # Resolve via the same local-only entry exercised by historical replay.
+    # Derived metadata is gated before continuing; content gates run on the final tree.
+    resolved_paths=()
+    guard=0
+    while test -d "$(git -C "$wt" rev-parse --git-dir)/rebase-merge" && [ "$guard" -lt 10 ]; do
+      guard=$((guard+1))
+      mapfile -d '' step_paths < <(git -C "$wt" diff --name-only --diff-filter=U -z)
+      resolved_paths+=("${step_paths[@]}")
+      if ! (cd "$wt" && bash "$TOOLS/static-slot.sh" bash "$TOOLS/resolve-queue-step.sh" >> "$LOG" 2>&1); then
+        echo "[driver] STOP #$pr registration resolver or step gate refused" >> "$LOG"
+        git -C "$wt" rebase --abort; exit 1
+      fi
+      (cd "$wt" && GIT_EDITOR=true git rebase --continue >> "$LOG" 2>&1)
+    done
+    if test -d "$(git -C "$wt" rev-parse --git-dir)/rebase-merge"; then
+      echo "[driver] STOP #$pr rebase did not finish" >> "$LOG"; exit 1
+    fi
+    if ! (cd "$wt" && bash "$TOOLS/static-slot.sh" env QUEUE_BASELINE_MAIN_SHA="$rebase_base" QUEUE_BASELINE_PR_SHA="$expected_remote" bash "$TOOLS/check-registration-resolutions.sh" --final "${resolved_paths[@]}" >> "$LOG" 2>&1); then
+      echo "[driver] STOP #$pr registration final gate failed" >> "$LOG"; exit 1
+    fi
+    # Final gates may only regenerate the derived decision counts.
+    if [ -n "$(git -C "$wt" status --porcelain -- docs/decisions/index.md)" ]; then
+      git -C "$wt" add docs/decisions/index.md
+      (cd "$wt" && git commit -q --amend --no-edit >> "$LOG" 2>&1) || exit 1
+    fi
+    # The three files may carry the PR's own non-prettier hunks (scripts/*.mjs is not in the
+    # commit hook); format them and fold any change into the last rebased commit.
+    (cd "$wt" && npx prettier --write package.json scripts/check-hooks-wired.mjs tests/scripts/verify-chain-wiring.test.js >> "$LOG" 2>&1)
+    if [ -n "$(git -C "$wt" status --porcelain -- package.json scripts/check-hooks-wired.mjs tests/scripts/verify-chain-wiring.test.js)" ]; then
+      git -C "$wt" add package.json scripts/check-hooks-wired.mjs tests/scripts/verify-chain-wiring.test.js
+      (cd "$wt" && git commit -q --amend --no-edit >> "$LOG" 2>&1)
+      echo "[driver] #$pr folded prettier formatting into last commit" >> "$LOG"
+    fi
+    if ! (cd "$wt" && refresh_ratchet_after_rebase "$rebase_base" >> "$LOG" 2>&1 \
+          && npx prettier --check package.json scripts/check-hooks-wired.mjs tests/scripts/verify-chain-wiring.test.js >> "$LOG" 2>&1 \
+          && node scripts/check-hooks-wired.mjs >> "$LOG" 2>&1 \
+          && node scripts/check-global-tap-target-inventory.mjs >> "$LOG" 2>&1 \
+          && bash "$TOOLS/prepush-ci-only.sh" >> "$LOG" 2>&1 \
+          && timeout 600 npx vitest run tests/scripts/verify-chain-wiring.test.js >> "$LOG" 2>&1); then
+      echo "[driver] STOP #$pr post-resolve check failed" >> "$LOG"; exit 1
+    fi
+    main_health_guard "$rebase_base" || exit 1
+    git -C "$wt" push -q "--force-with-lease=refs/heads/$br:$expected_remote" origin "$br" >> "$LOG" 2>&1 || exit 1
+    echo "[driver] #$pr resolved static chain and pushed $(git -C "$wt" rev-parse --short HEAD); retrying" >> "$LOG"
+  done
+done
+echo "[driver] all done" >> "$LOG"

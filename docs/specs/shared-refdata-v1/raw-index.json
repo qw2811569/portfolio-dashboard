@@ -1,0 +1,179 @@
+{
+  "scope": "archived public official bodies; no current retrieval; hashes verify bytes not authority/time/completeness",
+  "sources": [
+    {
+      "path": "raw/twse-emergency-20261023.html.gz",
+      "sha256": "b385695bbaa23cefaf07f93f6ff7fbb559121061306d938bd4a4447c2338a819",
+      "bytes": 4767,
+      "officialUrl": "https://eshop.twse.com.tw/zh/",
+      "archivedFrom": "P4 6d09874ca91a5fb326236d14dd1997f5e2ae9dfe research/calendar/2026.json extraClosures[0].source.bytes",
+      "locator": "h3:115.10.23颱風假休市公告",
+      "bodySha256": "0bff0055acf7fcd115ef48542b6a6c11dbc845612141f4f389480ba0bdcc3b85",
+      "bodyBytes": 16427,
+      "encoding": "gzip",
+      "requestParams": {},
+      "acquiredAt": null,
+      "declaredPublishedAt": null,
+      "acquisitionEvidence": {
+        "kind": "archive-date-only",
+        "acquiredOn": "2026-10-23",
+        "source": "P4 pinned calendar extraClosures[0].source.acquiredOn",
+        "reason": "date-only; exact acquisition time unknown",
+        "acquiredOnLabel": "2026-10-23(Fri)"
+      },
+      "evidenceClass": "twse-eshop-notice",
+      "compressionRecipe": "Python 3.12 gzip.compress(body, compresslevel=9, mtime=0); body unchanged"
+    },
+    {
+      "path": "raw/twse-newlisting-20261022.json.gz",
+      "sha256": "44b56b86b2ab3d2c0bbf8cf2edd0cea6e9d2ea59ae0263ae868ac9194fa5bb3a",
+      "bytes": 29385,
+      "officialUrl": "https://www.twse.com.tw/rwd/zh/company/newlisting?response=json",
+      "archivedFrom": "P4 6d09874ca91a5fb326236d14dd1997f5e2ae9dfe:lecture/新手投資講座/industry-map/pipeline/market-migrations/twse-newlisting-20261022.json",
+      "locator": "code=8908",
+      "bodySha256": "5bacd57581159fef5c2f4d61509b54b133db2aa12e397b33732ca3705348c67b",
+      "bodyBytes": 97726,
+      "encoding": "gzip",
+      "requestParams": {
+        "response": "json"
+      },
+      "acquiredAt": null,
+      "declaredPublishedAt": null,
+      "acquisitionEvidence": {
+        "kind": "unknown",
+        "reason": "archive_did_not_retain_exact_acquisition_time; never infer from filename or mtime"
+      },
+      "evidenceClass": "twse-exchange-api",
+      "compressionRecipe": "Python 3.12 gzip.compress(body, compresslevel=9, mtime=0); body unchanged"
+    },
+    {
+      "path": "raw/tpex-profile-20261024.json.gz",
+      "sha256": "6e0309ef83c3b4a858c5d5d51b45f249086d4a332acbd2a58f0d5b805ef46089",
+      "bytes": 179972,
+      "bodySha256": "72143d444ddb8483d03e27f2f4f72e44ebcb52ad7967895bb8edee36fc364662",
+      "bodyBytes": 1075669,
+      "encoding": "gzip",
+      "officialUrl": "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O",
+      "archivedFrom": "/home/chenkuichen/.local/share/jcv-imap-gdata05-20261024/saved/raw/72143d444ddb8483d03e27f2f4f72e44ebcb52ad7967895bb8edee36fc364662.json.gz",
+      "locator": "SecuritiesCompanyCode=2249, DateOfListing=20261022",
+      "requestParams": {},
+      "acquiredAt": null,
+      "declaredPublishedAt": null,
+      "acquisitionEvidence": {
+        "kind": "unknown",
+        "reason": "archive_did_not_retain_exact_acquisition_time; never infer from filename or mtime"
+      },
+      "evidenceClass": "tpex-profile-api",
+      "compressionRecipe": "preserved archive gzip; do not recompress"
+    },
+    {
+      "path": "raw/twt49u-2025-06.json.gz",
+      "sha256": "92d2e3dbbd331f4a6775842d35df1b035e8bc4266fef3e7bd736879cf214153f",
+      "bytes": 11511,
+      "officialUrl": "https://www.twse.com.tw/rwd/zh/exRight/TWT49U?startDate=20250601&endDate=20250630&response=json",
+      "archivedFrom": "P1 3da9aa4974275320ad9882ed7465f38755be3240:tests/fixtures/corporate-actions/twse/twt49u-2025-06.json",
+      "locator": "code=1773, effective 2025-06-13(Fri)",
+      "bodySha256": "1914fbf49a5bd6f2129a669ef8b839da89b5ecd0265c67109337581f980a5ed1",
+      "bodyBytes": 49866,
+      "encoding": "gzip",
+      "requestParams": {
+        "startDate": "20250601",
+        "endDate": "20250630",
+        "response": "json"
+      },
+      "acquiredAt": "2026-09-10T23:18:06+08:00",
+      "declaredPublishedAt": null,
+      "acquisitionEvidence": {
+        "kind": "archived-manifest-row",
+        "sourceRevision": "3da9aa4974275320ad9882ed7465f38755be3240",
+        "path": "tests/fixtures/corporate-actions/twse/MANIFEST.md",
+        "row": "twt49u-2025-06.json",
+        "precision": "second"
+      },
+      "evidenceClass": "twse-exchange-api",
+      "compressionRecipe": "Python 3.12 gzip.compress(body, compresslevel=9, mtime=0); body unchanged"
+    },
+    {
+      "path": "raw/twt49u-detail-1773-2025-06-13.json.gz",
+      "sha256": "7d6391579f991f1082080f2c88df36a89c18bad294334a02cb70439f30716c9a",
+      "bytes": 320,
+      "officialUrl": "https://www.twse.com.tw/rwd/zh/exRight/TWT49UDetail?STK_NO=1773&T1=20250613&response=json",
+      "archivedFrom": "P1 3da9aa4974275320ad9882ed7465f38755be3240:tests/fixtures/corporate-actions/twse/twt49u-detail-1773-2025-06-13.json",
+      "locator": "fields/data[0]",
+      "bodySha256": "5f94b34e8a275a4fb38a9e640a7f38b2c3bcfabe4e649a43c60aa8f6469e6023",
+      "bodyBytes": 483,
+      "encoding": "gzip",
+      "requestParams": {
+        "STK_NO": "1773",
+        "T1": "20250613",
+        "response": "json"
+      },
+      "acquiredAt": "2026-09-10T23:18:06+08:00",
+      "declaredPublishedAt": null,
+      "acquisitionEvidence": {
+        "kind": "archived-manifest-row",
+        "sourceRevision": "3da9aa4974275320ad9882ed7465f38755be3240",
+        "path": "tests/fixtures/corporate-actions/twse/MANIFEST.md",
+        "row": "twt49u-detail-1773-2025-06-13.json",
+        "precision": "second"
+      },
+      "evidenceClass": "twse-exchange-api",
+      "compressionRecipe": "Python 3.12 gzip.compress(body, compresslevel=9, mtime=0); body unchanged"
+    },
+    {
+      "path": "raw/twtauu-2024.json.gz",
+      "sha256": "3b5ed6d30f1ae4822df116ae03bd90a319b4f17376b4c940744140cbd5ae336a",
+      "bytes": 1772,
+      "officialUrl": "https://www.twse.com.tw/rwd/zh/reducation/TWTAUU?startDate=20240101&endDate=20251231&response=json",
+      "archivedFrom": "P1 3da9aa4974275320ad9882ed7465f38755be3240:tests/fixtures/corporate-actions/twse/twtauu-2024.json",
+      "locator": "code=2363, resume 2024-07-29(Mon)",
+      "bodySha256": "4337c70cfa59157c03a896a855de33f503e70c9ed52d888b8e22f189e00dd5a8",
+      "bodyBytes": 4671,
+      "encoding": "gzip",
+      "requestParams": {
+        "startDate": "20240101",
+        "endDate": "20251231",
+        "response": "json"
+      },
+      "acquiredAt": "2026-09-10T23:18:06+08:00",
+      "declaredPublishedAt": null,
+      "acquisitionEvidence": {
+        "kind": "archived-manifest-row",
+        "sourceRevision": "3da9aa4974275320ad9882ed7465f38755be3240",
+        "path": "tests/fixtures/corporate-actions/twse/MANIFEST.md",
+        "row": "twtauu-2024.json",
+        "precision": "second"
+      },
+      "evidenceClass": "twse-exchange-api",
+      "compressionRecipe": "Python 3.12 gzip.compress(body, compresslevel=9, mtime=0); body unchanged"
+    },
+    {
+      "path": "raw/twtavu-detail-2363-2024-07-29.json.gz",
+      "sha256": "5a53740382a7499a10409f0a4c06fbd2d4e6cc679dbbe74ece1d03b26ded7684",
+      "bytes": 326,
+      "officialUrl": "https://www.twse.com.tw/rwd/zh/reducation/TWTAVUDetail?STK_NO=2363&FILE_DATE=20240718&response=json",
+      "archivedFrom": "P1 3da9aa4974275320ad9882ed7465f38755be3240:tests/fixtures/corporate-actions/twse/twtavu-detail-2363-2024-07-29.json",
+      "locator": "fields/data[0]",
+      "bodySha256": "8c0c53b7d5ea2ee57dcc1d9005437bb6815ab0bc00a5517c3c9b018746631e83",
+      "bodyBytes": 487,
+      "encoding": "gzip",
+      "requestParams": {
+        "STK_NO": "2363",
+        "FILE_DATE": "20240718",
+        "response": "json"
+      },
+      "acquiredAt": "2026-09-10T23:19:49+08:00",
+      "declaredPublishedAt": null,
+      "acquisitionEvidence": {
+        "kind": "archived-manifest-row",
+        "sourceRevision": "3da9aa4974275320ad9882ed7465f38755be3240",
+        "path": "tests/fixtures/corporate-actions/twse/MANIFEST.md",
+        "row": "twtavu-detail-2363-2024-07-29.json",
+        "precision": "second"
+      },
+      "evidenceClass": "twse-exchange-api",
+      "compressionRecipe": "Python 3.12 gzip.compress(body, compresslevel=9, mtime=0); body unchanged"
+    }
+  ],
+  "sha256Definition": "sha256/bytes = stored gzip file; bodySha256/bodyBytes = decompressed HTTP body; maps to storedSha256/storedBytes in proposed contract"
+}

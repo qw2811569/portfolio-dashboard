@@ -1,0 +1,20 @@
+# 全套測試**已知**會動到的 ignored 路徑（`.tmp/` 以外）。
+#
+# 這不是 allowlist。allowlist 的意思是「這一區不要檢查」，對未知形狀預設放行。
+# 這是 **policy**：每一條都要說清楚是誰的、追蹤單是哪張、什麼時候到期、最多幾筆。
+# 清單外的路徑一律擋；清單列了卻沒發生也擋（過期的條目會讓人以為還有東西沒修）。
+#
+# 為什麼住在版控裡：`.tmp/` 是 gitignore 的，放在那裡等於「改 policy 不留痕跡」，
+# 而 policy 決定什麼算違規——改它就是改判準。
+#
+# 欄位：
+#   category  added / removed / modified
+#   matcher   `path:<完整路徑>` 或 `dir:<固定目錄>|base:<單層 basename 的 regex>`
+#             刻意**不用任意前綴 glob**：`foo/*` 這種寫法可以無限擴張，
+#             而且「零次命中也合法」等於永久豁免（Codex R48）。
+#   issue     追蹤單，沒有單號的宣稱等於叫下一個人停止檢查
+#   expiry    ISO 日期，台北日曆、含到期日當天：當天仍有效，翌日台北 00:00 起擋——policy 不該無限期存在
+#             （followups #25；舊版比的是 UTC 日）
+#   max       這一條最多允許幾筆。cardinality 也是一種不變式
+#
+# category	matcher	issue	expiry	max

@@ -1,0 +1,15 @@
+# Source only. Pin its accepted revision using git worktree lock --reason main-ci-safety-pin.
+# Read back ExecMainStatus/NRestarts after the owner installs the unit; node path is explicit.
+# Source only. The owner installs/switches this after the two reviewed policy PRs land.
+[Unit]
+Description=P1 pinned main CI compensation watch
+
+[Service]
+Type=simple
+WorkingDirectory=%h/app/test.worktrees/merge-safety-pinned-20261025
+ExecStart=%h/.local/share/node-v24.13.1-linux-x64/bin/node scripts/main-ci-safety.mjs watch --state %h/app/test/.git/jcv-main-safety.json
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

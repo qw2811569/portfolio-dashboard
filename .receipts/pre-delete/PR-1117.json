@@ -1,0 +1,24 @@
+{
+  "executor": "claude",
+  "targets": [
+    "src/components/Toast.jsx",
+    "src/components/holdings/SupplyChainView.jsx",
+    "src/components/reports/StressResult.jsx",
+    "src/lib/logger.js"
+  ],
+  "cross_model_review": {
+    "reviewer": "codex",
+    "verdict": "approve",
+    "round": "PR #1117 Round 14 + Round 16（.tmp/dead-894/discussion.md：Round 14 §刪除／保留裁決與 R13 三問；Round 16 §Verdict「四個刪檔的實質無引用裁決仍簽」）",
+    "how": "非執行模型（Codex）在 R14 以 base blob 原樣暫時還原四檔（blob hash 全等於 30459d88），git grep 掃 source/test/api/scripts/index/config 的 static import、literal import()、require()、path/basename/export symbols，再以 walker 與真 Vite build 交叉：四檔各為 walker=false / vite=false；R16 對 rebase 後 HEAD 再簽。Claude（執行者）在 R13/R15 提供 walker/oracle 證據，未自簽。",
+    "per_target": {
+      "src/components/Toast.jsx": "zero importer；`useSavedToast` 是 src/hooks/useSavedToast.js（由 useAppRuntime.js import），不是此元件",
+      "src/components/holdings/SupplyChainView.jsx": "zero importer；docs/design-handoff/2026-04-30-dashboard-architecture-and-content.md:229 的 file-evidence 於 R17 標為已刪",
+      "src/components/reports/StressResult.jsx": "zero importer；`setStressResult` 命中皆為 state setter / prop，不是此元件",
+      "src/lib/logger.js": "zero importer；`logger.*` 命中皆為函式注入參數"
+    }
+  },
+  "discovery_smoke": {},
+  "not_a_discovery_surface": "node scripts/pre-delete-check.mjs --from-git origin/main：4 個刪除目標、0 個落在 discovery surface。Door 2 不適用；本 receipt 存在是為了鐵律 17 的 Door 1（跨模型複審必須是 versioned receipt，不只是 discussion 原文）。",
+  "future_dispositions_not_claimed": "config/unreachable-src-modules.json 內 12 個 test-fed 條目的 disposition（delete / rewire / move-fixture）是 #1126 各自 PR 的裁決，不由本 receipt 背書。"
+}

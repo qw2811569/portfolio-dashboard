@@ -1,0 +1,493 @@
+// @vitest-environment node
+// PD-1：不可變正式 release 打包腳本與 launchd API 範本測試。
+
+import { spawn, spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+
+import { afterEach, describe, expect, it } from 'vitest'
+
+import {
+  assertLocalImportsResolved,
+  assertNoForbiddenEntries,
+  buildRelease,
+  stripJsComments,
+  verifyRelease,
+} from '../../scripts/build-pd-release.mjs'
+import { resolveRuntimeReleaseIdentity } from '../../scripts/vercel-api-server-runtime.mjs'
+
+const REPO = process.cwd()
+const API_PLIST = path.join(REPO, 'config', 'launchd', 'local.jcv.pd-api.plist.template')
+const ENSURE_SERVER = path.join(REPO, 'scripts', 'ensure-server.sh')
+const SAMPLE_SHA = '0123456789abcdef0123456789abcdef01234567'
+
+const cleanups = []
+afterEach(async () => {
+  for (const fn of cleanups.splice(0).reverse()) {
+    await fn()
+  }
+})
+
+function makeTempDir(prefix) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }))
+  return fs.realpathSync(dir)
+}
+
+function writeFile(filePath, content) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true })
+  fs.writeFileSync(filePath, content, 'utf8')
+}
+
+function createSyntheticRepo() {
+  const root = makeTempDir('pd1-repo-')
+  // 必要執行期檔案
+  writeFile(path.join(root, 'package.json'), '{"name":"pd-fixture","type":"module"}\n')
+  writeFile(path.join(root, 'package-lock.json'), '{"name":"pd-fixture","lockfileVersion":3}\n')
+  writeFile(path.join(root, 'api', 'healthz.js'), 'import { x } from "../src/lib/helper.js"; export default () => x;\n')
+  writeFile(path.join(root, 'api', 'foo.test.js'), 'export const badTest = true;\n')
+  writeFile(path.join(root, 'src', 'lib', 'helper.js'), 'import data from "../data/items.json" with { type: "json" }; export const x = data;\n')
+  writeFile(path.join(root, 'src', 'lib', 'frontend-only.js'), 'import { useFoo } from "../hooks/useFoo.js"; export const f = useFoo;\n')
+  writeFile(path.join(root, 'src', 'hooks', 'useFoo.js'), 'export const useFoo = () => null;\n')
+  writeFile(path.join(root, 'src', 'lib', 'knowledge-base', 'kb.json'), '{"ok":true}\n')
+  writeFile(path.join(root, 'src', 'data', 'items.json'), '[1,2,3]\n')
+  for (const rel of [
+    'src/constants.js',
+    'src/seedData.js',
+    'src/seedDataEvents.js',
+    'src/seedDataDemoinsider.js',
+    'src/theme.js',
+    'src/theme.generated.js',
+    'agent-bridge-standalone/server/process-topology.mjs',
+    'agent-bridge-standalone/lib/auth-tiers.mjs',
+    'scripts/vercel-api-server.mjs',
+    'scripts/vercel-api-server-runtime.mjs',
+    'scripts/vercel-api-server-topology.mjs',
+    'scripts/local-preview-server.mjs',
+    'scripts/ensure-server.sh',
+    'scripts/notify-alert.mjs',
+    'scripts/lib/github-token.mjs',
+    'scripts/lib/is-main-module.mjs',
+    'scripts/lib/official-corporate-actions.mjs',
+    'scripts/lib/podcast-official-events.mjs',
+    'scripts/lib/total-return-calc.mjs',
+    'scripts/shioaji/collect_close.py',
+    'config/broker-redaction-env.json',
+    'config/launchd/com.portfolio.local-server.plist.template',
+    'config/launchd/local.jcv.pd-api.plist.template',
+  ]) {
+    writeFile(path.join(root, rel), `// fixture: ${rel}\n`)
+  }
+  // 預先 build 的 dist（含一個應被排除的 .DS_Store 與 .vite manifest）
+  writeFile(path.join(root, 'dist', 'index.html'), '<!doctype html><title>pd1</title>\n')
+  writeFile(path.join(root, 'dist', 'assets', 'app.js'), 'console.log("pd1");\n')
+  writeFile(path.join(root, 'dist', '.DS_Store'), 'junk\n')
+  writeFile(path.join(root, 'dist', '.vite', 'module-ids.json'), '{}\n')
+
+  // 應被完全排除的開發／機密／測試目錄與檔案
+  writeFile(path.join(root, '.codex', 'config.toml'), 'dev=true\n')
+  writeFile(path.join(root, '.claude', 'settings.json'), '{}\n')
+  writeFile(path.join(root, '.gstack', 'state.json'), '{}\n')
+  writeFile(path.join(root, '.git', 'HEAD'), 'ref: refs/heads/main\n')
+  writeFile(path.join(root, 'tests', 'unit.test.js'), 'test\n')
+  writeFile(path.join(root, 'docs', 'secret.md'), 'doc\n')
+  writeFile(path.join(root, '.env.local'), 'FAKE_KEY=should-never-ship\n')
+  writeFile(path.join(root, 'data', 'runtime.json'), '{"holding":"private"}\n')
+  writeFile(path.join(root, 'blob-backup', 'dump.json'), '{}')
+  return root
+}
+
+async function freeLoopbackPort() {
+  const srv = net.createServer()
+  await new Promise((resolve) => srv.listen({ host: '127.0.0.1', port: 0 }, resolve))
+  const addr = srv.address()
+  const port = typeof addr === 'object' && addr ? addr.port : 0
+  await new Promise((resolve) => srv.close(resolve))
+  if (port === 3002 || port === 3000) return freeLoopbackPort()
+  return port
+}
+
+describe('build-pd-release：不可變 release 打包與驗證', () => {
+  it('合成 repo 打包：排除 .codex/.claude/.gstack/tests/docs/.env*/data/測試檔，且通過 SHA256SUMS', () => {
+    const sourceRoot = createSyntheticRepo()
+    const outRoot = makeTempDir('pd1-out-')
+
+    const summary = buildRelease({
+      sourceRoot,
+      outRoot,
+      sha: SAMPLE_SHA,
+      skipBuild: true,
+      skipInstall: true,
+      allowDirty: true,
+    })
+
+    const releaseDir = path.join(outRoot, SAMPLE_SHA)
+    expect(summary.releaseDir).toBe(releaseDir)
+    expect(summary.targetSha).toBe(SAMPLE_SHA)
+    expect(fs.existsSync(path.join(releaseDir, 'dist', 'index.html'))).toBe(true)
+    expect(fs.existsSync(path.join(releaseDir, 'dist', 'release-manifest.json'))).toBe(true)
+    expect(fs.existsSync(path.join(releaseDir, '.jcv-release-manifest.json'))).toBe(true)
+    expect(fs.existsSync(path.join(releaseDir, 'SHA256SUMS'))).toBe(true)
+    expect(fs.existsSync(path.join(releaseDir, 'src', 'lib', 'helper.js'))).toBe(true)
+    expect(fs.existsSync(path.join(releaseDir, 'src', 'data', 'items.json'))).toBe(true)
+
+    // 前端專用、開發、機密、測試項目皆不得存在
+    for (const absent of [
+      '.codex',
+      '.claude',
+      '.gstack',
+      '.git',
+      'tests',
+      'docs',
+      '.env.local',
+      'data',
+      'blob-backup',
+      'api/foo.test.js',
+      'dist/.DS_Store',
+      'dist/.vite',
+      'src/lib/frontend-only.js',
+      'src/hooks',
+    ]) {
+      expect(fs.existsSync(path.join(releaseDir, absent))).toBe(false)
+    }
+
+    expect(() => verifyRelease(releaseDir)).toThrow(/node_modules/)
+    expect(verifyRelease(releaseDir, { requireNodeModules: false }).ok).toBe(true)
+
+    const shasum = spawnSync('shasum', ['-a', '256', '-c', 'SHA256SUMS'], {
+      cwd: releaseDir,
+      encoding: 'utf8',
+    })
+    expect(shasum.status).toBe(0)
+  })
+
+  it('verifyRelease 預設要求 node_modules/express/package.json 且擋下外指 node_modules symlink', () => {
+    const sourceRoot = createSyntheticRepo()
+    const outRoot = makeTempDir('pd1-nm-')
+
+    buildRelease({
+      sourceRoot,
+      outRoot,
+      sha: SAMPLE_SHA,
+      skipBuild: true,
+      skipInstall: true,
+      allowDirty: true,
+    })
+    const releaseDir = path.join(outRoot, SAMPLE_SHA)
+    expect(() => verifyRelease(releaseDir)).toThrow(/node_modules/)
+
+    // 補齊 node_modules/express/package.json 即可通過預設驗證
+    writeFile(path.join(releaseDir, 'node_modules', 'express', 'package.json'), '{"name":"express"}\n')
+    expect(verifyRelease(releaseDir).ok).toBe(true)
+
+    // 若 node_modules 本身是指向外部的 symlink，必須失敗
+    fs.rmSync(path.join(releaseDir, 'node_modules'), { recursive: true, force: true })
+    const outsideNm = makeTempDir('pd1-outside-nm-')
+    writeFile(path.join(outsideNm, 'express', 'package.json'), '{"name":"express"}\n')
+    fs.symlinkSync(outsideNm, path.join(releaseDir, 'node_modules'))
+    expect(() => assertNoForbiddenEntries(releaseDir)).toThrow(/symlink.*node_modules/)
+    expect(() => verifyRelease(releaseDir)).toThrow(/symlink.*node_modules/)
+  })
+
+  it('--dist 必須搭配 --skip-build，否則立即拒絕以免建置與指定 dist 不一致', () => {
+    const sourceRoot = createSyntheticRepo()
+    const outRoot = makeTempDir('pd1-conflict-')
+    const fakeDist = makeTempDir('pd1-dist-conflict-')
+    writeFile(path.join(fakeDist, 'index.html'), '<!doctype html>\n')
+
+    expect(() =>
+      buildRelease({
+        sourceRoot,
+        outRoot,
+        sha: SAMPLE_SHA,
+        dist: fakeDist,
+        skipBuild: false,
+        skipInstall: true,
+      })
+    ).toThrow(/--dist 必須搭配 --skip-build/)
+  })
+
+  it('dirty git worktree 未傳 allowDirty 時拒絕打包，傳入 allowDirty 可打包', () => {
+    const repo = createSyntheticRepo()
+    const init = spawnSync('git', ['init'], { cwd: repo, encoding: 'utf8' })
+    expect(init.status).toBe(0)
+    spawnSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo, encoding: 'utf8' })
+    spawnSync('git', ['config', 'user.name', 'Test'], { cwd: repo, encoding: 'utf8' })
+    spawnSync('git', ['add', 'package.json'], { cwd: repo, encoding: 'utf8' })
+    const commit = spawnSync('git', ['commit', '-m', 'init'], { cwd: repo, encoding: 'utf8' })
+    expect(commit.status).toBe(0)
+    const headSha = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).stdout.trim()
+
+    // 其餘檔案未進版控 -> dirty
+    const outRoot = makeTempDir('pd1-dirty-')
+    expect(() =>
+      buildRelease({
+        sourceRoot: repo,
+        outRoot,
+        sha: headSha,
+        skipBuild: true,
+        skipInstall: true,
+      })
+    ).toThrow(/未提交變更/)
+
+    const okSummary = buildRelease({
+      sourceRoot: repo,
+      outRoot,
+      sha: headSha,
+      skipBuild: true,
+      skipInstall: true,
+      allowDirty: true,
+    })
+    expect(okSummary.targetSha).toBe(headSha)
+  })
+
+  it('不可變保證：同 SHA 第二次打包拒絕覆寫且不殘留 staging 目錄', () => {
+    const sourceRoot = createSyntheticRepo()
+    const outRoot = makeTempDir('pd1-immutable-')
+
+    buildRelease({
+      sourceRoot,
+      outRoot,
+      sha: SAMPLE_SHA,
+      skipBuild: true,
+      skipInstall: true,
+      allowDirty: true,
+    })
+
+    expect(() =>
+      buildRelease({
+        sourceRoot,
+        outRoot,
+        sha: SAMPLE_SHA,
+        skipBuild: true,
+        skipInstall: true,
+        allowDirty: true,
+      })
+    ).toThrow(/已存在/)
+
+    const entries = fs.readdirSync(outRoot)
+    expect(entries).toEqual([SAMPLE_SHA])
+  })
+
+  it('竄改偵測：修改內容或塞入未登記檔案都會讓 verifyRelease 與 shasum 失敗', () => {
+    const sourceRoot = createSyntheticRepo()
+    const outRoot = makeTempDir('pd1-tamper-')
+    buildRelease({
+      sourceRoot,
+      outRoot,
+      sha: SAMPLE_SHA,
+      skipBuild: true,
+      skipInstall: true,
+      allowDirty: true,
+    })
+    const releaseDir = path.join(outRoot, SAMPLE_SHA)
+
+    // 塞入未登記檔案
+    const extraFile = path.join(releaseDir, 'api', 'rogue.js')
+    fs.writeFileSync(extraFile, 'export default () => {}\n')
+    expect(() => verifyRelease(releaseDir, { requireNodeModules: false })).toThrow(/未納入/)
+    fs.unlinkSync(extraFile)
+    expect(verifyRelease(releaseDir, { requireNodeModules: false }).ok).toBe(true)
+
+    // 竄改既有檔案內容
+    fs.appendFileSync(path.join(releaseDir, 'dist', 'index.html'), '<!-- tampered -->\n')
+    expect(() => verifyRelease(releaseDir, { requireNodeModules: false })).toThrow(/不符|失敗/)
+    const shasum = spawnSync('shasum', ['-a', '256', '-c', 'SHA256SUMS'], {
+      cwd: releaseDir,
+      encoding: 'utf8',
+    })
+    expect(shasum.status).not.toBe(0)
+  })
+
+  it('assertNoForbiddenEntries 擋下 .codex/.claude/.gstack/tests/docs/.env.local/oauth.json 與 symlink', () => {
+    const envDir = makeTempDir('pd1-env-')
+    writeFile(path.join(envDir, '.env.local'), 'SECRET=1')
+    expect(() => assertNoForbiddenEntries(envDir)).toThrow(/包含環境憑證檔/)
+
+    for (const rel of [
+      '.codex/x',
+      '.claude/x',
+      '.gstack/x',
+      'tests/x.js',
+      'docs/x.md',
+      '.env.local',
+      'oauth.json',
+    ]) {
+      const dir = makeTempDir('pd1-forbid-')
+      writeFile(path.join(dir, rel), 'x')
+      expect(() => assertNoForbiddenEntries(dir)).toThrow(/禁止項目/)
+    }
+
+    const symDir = makeTempDir('pd1-symlink-')
+    const outside = makeTempDir('pd1-outside-')
+    writeFile(path.join(outside, 'secret.txt'), 'nope')
+    fs.symlinkSync(path.join(outside, 'secret.txt'), path.join(symDir, 'leak.txt'))
+    expect(() => assertNoForbiddenEntries(symDir)).toThrow(/symlink/)
+  })
+
+  it('assertLocalImportsResolved 與 stripJsComments 正確處理 regex 字面值內的引號與斜線', () => {
+    const dir = makeTempDir('pd1-import-')
+    writeFile(path.join(dir, 'api', 'broken.js'), 'import { x } from "./missing-module.js"\nexport default x\n')
+    expect(() => assertLocalImportsResolved(dir)).toThrow(/無法解析.*missing-module\.js/su)
+
+    // 迴歸測試：api/_lib/local-env.js 形態的 /^['"]|['"]$/g 不應讓引號狀態失真，註解範例應被剝除
+    const regexQuotesDir = makeTempDir('pd1-regex-quotes-')
+    writeFile(path.join(regexQuotesDir, 'api', 'ok-helper.js'), 'export const ok = 1;\n')
+    writeFile(
+      path.join(regexQuotesDir, 'api', 'env-like.js'),
+      [
+        "const value = rawValue.replace(/^['\"]|['\"]$/g, '')",
+        '// import { ghost } from "./commented-nonexistent.js"',
+        'import { ok } from "./ok-helper.js"',
+        'export default value || ok',
+      ].join('\n')
+    )
+    expect(() => assertLocalImportsResolved(regexQuotesDir)).not.toThrow()
+
+    // 迴歸測試：/https?:\/\// 後方的同行真實 import 仍須被抓到
+    const regexSlashDir = makeTempDir('pd1-regex-slash-')
+    writeFile(
+      path.join(regexSlashDir, 'api', 'slash.js'),
+      "const re = /https?:\\/\\//i; const mod = import('./missing-after-regex.js'); export default [re, mod];\n"
+    )
+    expect(() => assertLocalImportsResolved(regexSlashDir)).toThrow(/missing-after-regex\.js/u)
+
+    const stripped = stripJsComments('const r = /https?:\\/\\//i; /* c */ // tail\nconst s = `${/*c*/ 1}`')
+    expect(stripped).toContain('/https?:\\/\\//i')
+    expect(stripped).not.toContain('tail')
+  })
+
+  it('真實 repo 打包（合成 dist，免 install）通過全部相對模組檢查、身分驗證並可起 local-preview-server 驗證', async () => {
+    const outRoot = makeTempDir('pd1-real-')
+    const fakeDist = makeTempDir('pd1-dist-')
+    writeFile(path.join(fakeDist, 'index.html'), '<!doctype html><title>real-smoke</title>\n')
+    writeFile(path.join(fakeDist, 'assets', 'main.js'), 'console.log("ok");\n')
+
+    const summary = buildRelease({
+      sourceRoot: REPO,
+      outRoot,
+      sha: SAMPLE_SHA,
+      dist: fakeDist,
+      skipBuild: true,
+      skipInstall: true,
+      allowDirty: true,
+    })
+
+    expect(summary.sections.api.files).toBeGreaterThanOrEqual(180)
+    expect(verifyRelease(summary.releaseDir, { requireNodeModules: false }).ok).toBe(true)
+    expect(
+      resolveRuntimeReleaseIdentity({
+        cwd: summary.releaseDir,
+        env: { APP_BUILD_SHA: SAMPLE_SHA },
+      })
+    ).toEqual({
+      gitCommit: SAMPLE_SHA,
+      releasePath: fs.realpathSync(summary.releaseDir),
+    })
+
+    const shasum = spawnSync('shasum', ['-a', '256', '-c', 'SHA256SUMS'], {
+      cwd: summary.releaseDir,
+      encoding: 'utf8',
+    })
+    expect(shasum.status).toBe(0)
+
+    const port = await freeLoopbackPort()
+    const serverScript = path.join(summary.releaseDir, 'scripts', 'local-preview-server.mjs')
+    const distDir = path.join(summary.releaseDir, 'dist')
+    const child = spawn(
+      process.execPath,
+      [serverScript, 'serve', '--root', distDir, '--host', '127.0.0.1', '--port', String(port)],
+      { cwd: summary.releaseDir, stdio: ['ignore', 'pipe', 'pipe'] }
+    )
+    cleanups.push(async () => {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGTERM')
+        await new Promise((resolve) => child.once('exit', resolve))
+      }
+    })
+
+    await new Promise((resolve, reject) => {
+      let stderr = ''
+      const timer = setTimeout(() => reject(new Error(`preview server timeout: ${stderr}`)), 10_000)
+      child.stderr.setEncoding('utf8').on('data', (chunk) => {
+        stderr += chunk
+        if (stderr.includes('"event":"listening"')) {
+          clearTimeout(timer)
+          resolve(undefined)
+        }
+      })
+      child.once('exit', (code) => {
+        clearTimeout(timer)
+        reject(new Error(`preview server exited early (${code}): ${stderr}`))
+      })
+    })
+
+    const verify = spawnSync(
+      process.execPath,
+      [
+        serverScript,
+        'verify',
+        '--root',
+        distDir,
+        '--url',
+        `http://127.0.0.1:${port}`,
+        '--asset',
+        'assets/main.js',
+      ],
+      { cwd: summary.releaseDir, encoding: 'utf8' }
+    )
+    expect(verify.status).toBe(0)
+  })
+})
+
+describe('config/launchd/local.jcv.pd-api.plist.template 與 scripts/ensure-server.sh', () => {
+  it('無 .nvm 或開發複本路徑，且替換 placeholder 後通過 plutil -lint 與 plutil -p 檢查', () => {
+    const content = fs.readFileSync(API_PLIST, 'utf8')
+    expect(content).not.toMatch(/\.nvm|96b7ddec-copy|app\/test|api-release|npx/)
+    expect(content).toContain('<string>local.jcv.pd-api</string>')
+    expect(content).toContain('__RELEASE_ROOT__/scripts/vercel-api-server.mjs')
+    expect(content).toContain('<key>NODE_ENV</key>')
+    expect(content).toContain('<string>production</string>')
+    expect(content).toContain('<key>DEPLOY_ENV_DIR</key>')
+    expect(content).toContain('<key>STORAGE_LOCAL_DATA_DIR</key>')
+
+    if (process.platform === 'darwin') {
+      const lint = spawnSync('/usr/bin/plutil', ['-lint', API_PLIST], { encoding: 'utf8' })
+      expect(lint.status).toBe(0)
+
+      const tmpDir = makeTempDir('pd1-plist-')
+      const rendered = path.join(tmpDir, 'local.jcv.pd-api.plist')
+      const replaced = content
+        .replaceAll('__NODE_BIN__', '/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/node')
+        .replaceAll('__NODE_BIN_DIR__', '/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin')
+        .replaceAll('__RELEASE_ROOT__', `/Volumes/JCV-Projects/runtime/portfolio-dashboard/releases/${SAMPLE_SHA}`)
+        .replaceAll('__TARGET_SHA__', SAMPLE_SHA)
+        .replaceAll('__DEPLOY_ENV_DIR__', '/Volumes/JCV-Projects/runtime/portfolio-dashboard/config')
+        .replaceAll('__STORAGE_LOCAL_DATA_DIR__', '/Volumes/JCV-Projects/runtime/portfolio-dashboard/data')
+        .replaceAll('__HOME__', '/Users/chenkuichen')
+        .replaceAll('__API_PORT__', '3000')
+        .replaceAll('__LOG_DIR__', '/Volumes/JCV-Projects/runtime/portfolio-dashboard/logs')
+      fs.writeFileSync(rendered, replaced, 'utf8')
+
+      const renderedLint = spawnSync('/usr/bin/plutil', ['-lint', rendered], { encoding: 'utf8' })
+      expect(renderedLint.status).toBe(0)
+      const parsed = spawnSync('/usr/bin/plutil', ['-p', rendered], { encoding: 'utf8' })
+      expect(parsed.status).toBe(0)
+      expect(parsed.stdout).not.toMatch(/\.nvm|96b7ddec-copy|app\/test|api-release|__[A-Z0-9_]+__/)
+    }
+  })
+
+  it('ensure-server.sh 優先使用固定 toolchain node（在 command -v 與 ~/.nvm 之前）且仍支援 PD_PREVIEW_NODE 覆寫', () => {
+    const src = fs.readFileSync(ENSURE_SERVER, 'utf8')
+    const idxOverride = src.indexOf('PD_PREVIEW_NODE')
+    const idxToolchain = src.indexOf('/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/node')
+    const idxCommand = src.indexOf('command -v node')
+    const idxNvm = src.indexOf('$HOME/.nvm/versions/node/v24.13.1/bin/node')
+    expect(idxOverride).toBeGreaterThan(-1)
+    expect(idxToolchain).toBeGreaterThan(idxOverride)
+    expect(idxCommand).toBeGreaterThan(idxToolchain)
+    expect(idxNvm).toBeGreaterThan(idxCommand)
+  })
+})

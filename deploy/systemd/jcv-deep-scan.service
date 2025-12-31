@@ -1,0 +1,32 @@
+[Unit]
+Description=JCV Deep Scan report-only checker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=chenkuichen
+WorkingDirectory=/home/chenkuichen/app/portfolio-dashboard
+EnvironmentFile=/home/chenkuichen/app/portfolio-dashboard/.env.local
+EnvironmentFile=-/etc/agent-bridge/secrets.env
+Environment=JCV_API_ORIGIN=http://127.0.0.1:3000
+Environment=JCV_PUBLIC_ORIGIN=http://34.80.207.76
+Environment=DEEP_SCAN_OUTPUT_DIR=/home/chenkuichen/app/portfolio-dashboard/.tmp/deep-scan
+Environment=PATH=/home/chenkuichen/.npm-global/bin:/usr/local/bin:/usr/bin:/bin
+# Code comes from the deployed release, state stays with the runtime repo.
+#
+# deploy v2 (2026-07-21 02:15 UTC) moved builds to throwaway checkouts under
+# /var/lib/jcv-deploy/checkouts and stopped updating the runtime repo's working
+# tree, which has sat at 3d8fa932 ever since. Every unit still exec'ing from
+# there runs code frozen that day. WorkingDirectory and the EnvironmentFile stay
+# put on purpose — data, .env.local and DEEP_SCAN_OUTPUT_DIR all live in the
+# runtime repo, and DEEP_SCAN_OUTPUT_DIR is absolute, so the gate artifact the
+# deploy webhook reads keeps its path. `current` is a symlink resolved at exec
+# time, so each run picks up the release that is live at that moment.
+#
+# See docs/decisions/2026-08-22-timer-fleet-stranded-on-pre-v2-tree.md.
+# This is the first of six units to move; the rest follow once this one has run
+# clean on its weekly schedule.
+ExecStart=/usr/bin/env node /var/www/app/current/scripts/deep-scan.mjs
+StandardOutput=journal
+StandardError=journal

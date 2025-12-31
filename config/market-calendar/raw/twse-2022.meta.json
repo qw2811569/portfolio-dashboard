@@ -1,0 +1,33 @@
+{
+  "exchange": "twse",
+  "year": 2022,
+  "url": "https://www.twse.com.tw/holidaySchedule/holidaySchedule?response=json&date=20220101",
+  "status": 200,
+  "headers": [
+    ["Server", "HiNetCDN"],
+    ["Date", "Sat, 10 Oct 2026 09:43:07 GMT"],
+    ["Content-Type", "application/json;charset=UTF-8"],
+    ["Transfer-Encoding", "chunked"],
+    ["Connection", "close"],
+    ["Vary", "Accept-Encoding"],
+    ["X-Application-Context", "application:production"],
+    [
+      "Set-Cookie",
+      "JSESSIONID=19329D58E3AEDE7B0830DBF6B47D70B6; Path=/rwd; secure; SameSite=None; Secure; HttpOnly"
+    ],
+    ["vary", "accept-encoding"],
+    [
+      "Content-Security-Policy",
+      "frame-ancestors 'self' *.twse.com.tw *.tdcc.com.tw http://digitalprocesssyst-epassbook.cdn.hinet.net digitalprocesssys-epassbook.cdn.hinet.net;"
+    ],
+    ["X-Content-Type-Options", "nosniff"],
+    ["Referrer-Policy", "strict-origin-when-cross-origin"],
+    ["Permissions-Policy", "camera=(),microphone=(),geolocation=(),sync-xhr=*,gyroscope=()"],
+    ["Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload"],
+    ["Access-Control-Allow-Origin", "*"],
+    ["X-Cache", "MISS, MISS, MISS"],
+    ["x-request-id", "d34b86c603925d856d02d2736f62ab08"]
+  ],
+  "acquiredAt": "2026-10-10T09:43:07.757339+00:00",
+  "sha256": "c49edf8212319a24ce1a964e4997b86409971c79cc300bb3e614749ccf7bce8d"
+}

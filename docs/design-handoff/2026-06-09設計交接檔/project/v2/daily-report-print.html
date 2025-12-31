@@ -1,0 +1,2222 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<title>收盤分析 · 2025.04.28（一）· 持倉看板</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@400;500;600;700;900&family=Noto+Sans+TC:wght@400;500;600;700;900&family=IBM+Plex+Mono:wght@400;500;600;700&family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400;1,500;1,600&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<style>
+
+  :root {
+    --ink: #0B120E;
+    --ink-soft: #2A312E;
+    --iron: #6B7672;
+    --bone: #F4F1EC;
+    --bone-soft: #FAFAF7;
+    --bone-deep: #E5E2DD;
+    --cta: #EC662D;
+    --cta-soft: #C8884A;
+    --pos: #2F7A45;
+    --neg: #B83A3A;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    background: #d8d6d1;
+    font-family: 'Noto Sans TC', sans-serif;
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+    padding: 24px 0 80px;
+  }
+  .banner {
+    max-width: 210mm; margin: 0 auto 14px; padding: 0 4px;
+    display: flex; justify-content: space-between; align-items: baseline;
+    font-family: 'DM Mono', monospace; font-size: 10px;
+    letter-spacing: 0.22em; text-transform: uppercase; color: #333;
+  }
+  .banner .right {
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    letter-spacing: 0.02em; text-transform: none; font-size: 13px;
+  }
+  .page {
+    width: 210mm; min-height: 297mm;
+    margin: 0 auto 28px; padding: 22mm 18mm 22mm 18mm;
+    background: white;
+    position: relative;
+    box-shadow: 0 16px 48px rgba(0,0,0,0.14);
+    overflow: hidden;
+  }
+
+  /* ============ page header / footer ============ */
+  .ph {
+    display: grid; grid-template-columns: 1fr 2fr 1fr;
+    align-items: baseline;
+    padding-bottom: 4mm; border-bottom: 1px solid var(--ink);
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.22em; text-transform: uppercase; color: var(--ink);
+  }
+  .ph .l { text-align: left; }
+  .ph .r { text-align: right; }
+  .ph .mid {
+    text-align: center;
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 12px; letter-spacing: 0.04em; text-transform: none;
+  }
+  .pf {
+    position: absolute; bottom: 14mm; left: 18mm; right: 18mm;
+    display: grid; grid-template-columns: 1fr 2fr 1fr;
+    align-items: baseline;
+    padding-top: 4mm; border-top: 1px solid var(--ink);
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.22em; text-transform: uppercase; color: var(--ink);
+  }
+  .pf .l { text-align: left; }
+  .pf .r { text-align: right; }
+  .pf .mid {
+    text-align: center;
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 11px; letter-spacing: 0.04em; text-transform: none;
+  }
+
+  /* ============ 12-col body ============ */
+  .body {
+    margin-top: 10mm;
+    display: grid;
+    grid-template-columns: repeat(12, 1fr);
+    column-gap: 4mm;
+    align-items: start;
+  }
+  .marg { grid-column: 1 / 4; padding-right: 6mm; border-right: 1px solid var(--ink); min-height: 220mm;
+    display: flex; flex-direction: column; text-align: right;
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.16em; color: var(--iron); text-transform: uppercase;
+  }
+  .main { grid-column: 4 / 13; padding-left: 6mm; }
+
+  /* ============ shared section header ============ */
+  .section-num {
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 14px; color: var(--cta); letter-spacing: 0.05em;
+  }
+  h2.section-title {
+    margin-top: 6px;
+    font-family: 'Noto Sans TC', sans-serif;
+    font-weight: 900; font-size: 44px; line-height: 1.06;
+    letter-spacing: -0.035em; color: var(--ink);
+    text-wrap: pretty;
+  }
+  h2.section-title em { color: var(--cta); font-style: normal; }
+  .section-zh-en {
+    margin-top: 8px;
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 14px; color: var(--iron); letter-spacing: 0.02em;
+  }
+
+  /* ============ marginalia · shared ============ */
+  .m-date {
+    color: var(--ink); font-size: 10px; line-height: 1.7; font-weight: 500;
+  }
+  .m-date strong {
+    display: block; font-family: 'Cormorant Garamond', serif;
+    font-style: italic; font-weight: 400; text-transform: none;
+    font-size: 22px; letter-spacing: 0.01em; color: var(--cta);
+    margin-bottom: 4px;
+  }
+  .m-rule { margin: 10mm 0 8mm; height: 1px; background: var(--ink); opacity: 0.4; }
+  .m-tag-label {
+    font-size: 8px; letter-spacing: 0.22em; color: var(--cta);
+    margin-bottom: 3mm;
+  }
+
+  /* ============ THEME PAGE (P3-P5) ============ */
+  /* Marginalia: "also today" supporting stocks */
+  .m-side-stock {
+    margin-bottom: 8mm; padding-top: 5mm; border-top: 1px solid var(--bone-deep);
+    text-align: right;
+  }
+  .m-side-stock:first-of-type { border-top: none; padding-top: 0; }
+  .m-side-stock .ss-contri {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 22px; font-weight: 700; letter-spacing: -0.01em;
+    color: var(--cta); line-height: 1;
+  }
+  .m-side-stock .ss-contri.neg { color: var(--neg); }
+  .m-side-stock .ss-name {
+    margin-top: 3mm;
+    font-family: 'Noto Sans TC', sans-serif;
+    font-weight: 900; font-size: 14px; color: var(--ink);
+    letter-spacing: -0.01em; text-transform: none;
+  }
+  .m-side-stock .ss-name .code {
+    font-family: 'IBM Plex Mono', monospace; font-weight: 500;
+    font-size: 10px; color: var(--iron); margin-right: 4px;
+    letter-spacing: 0.02em;
+  }
+  .m-side-stock .ss-meta {
+    margin-top: 1.5mm; font-size: 8px; line-height: 1.5;
+  }
+  .m-side-stock .ss-meta strong {
+    font-family: 'IBM Plex Mono', monospace; font-weight: 600;
+    letter-spacing: 0; color: var(--ink);
+  }
+  .m-side-stock .ss-spark { margin-top: 3mm; }
+  .m-side-stock .ss-spark svg { width: 100%; height: 18px; display: block; }
+
+  .m-section-pull {
+    margin-top: auto; padding-top: 8mm;
+    border-top: 1px dotted var(--bone-deep);
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 13px; letter-spacing: 0.01em; text-transform: none;
+    color: var(--ink); line-height: 1.5;
+  }
+  .m-section-pull span { color: var(--cta); }
+
+  /* ===== Hero stock card · editorial / no fill ===== */
+  .hero-card {
+    margin-top: 10mm; padding: 6mm 0 5mm;
+    border-top: 2px solid var(--ink);
+    border-bottom: 1px solid var(--ink);
+    background: transparent;
+  }
+  .hc-kicker {
+    display: flex; justify-content: space-between; align-items: baseline;
+  }
+  .hc-kicker .ka {
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 13px; color: var(--cta); letter-spacing: 0.04em;
+  }
+  .hc-kicker .kb {
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.22em; text-transform: uppercase; color: var(--iron);
+  }
+  .hc-main {
+    margin-top: 6mm;
+    display: grid; grid-template-columns: 1.25fr 1fr;
+    gap: 8mm; align-items: end;
+  }
+  .hc-big {
+    font-family: 'Noto Sans TC', sans-serif;
+    font-weight: 900; font-size: 108px; line-height: 0.86;
+    letter-spacing: -0.05em; color: var(--cta);
+    font-feature-settings: 'tnum' 1;
+  }
+  .hc-big .sym {
+    font-size: 0.4em; vertical-align: 0.4em;
+    margin-right: 0.02em; opacity: 0.7;
+  }
+  .hc-name-block {
+    padding-bottom: 4mm;
+    display: flex; flex-direction: column;
+  }
+  .hc-name {
+    font-family: 'Noto Sans TC', sans-serif;
+    font-weight: 900; font-size: 36px; line-height: 1;
+    letter-spacing: -0.025em; color: var(--ink);
+  }
+  .hc-code {
+    margin-top: 3mm;
+    font-family: 'IBM Plex Mono', monospace; font-size: 10px;
+    letter-spacing: 0.08em; color: var(--iron); text-transform: uppercase;
+  }
+  .hc-name-extra {
+    margin-top: 5mm;
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 14px; line-height: 1.4; color: var(--ink-soft);
+    max-width: 56mm;
+  }
+  .hc-name-extra em { color: var(--cta); font-style: italic; }
+
+  /* Chart band: thin orange line on white, no container */
+  .hc-chart {
+    margin-top: 7mm;
+  }
+  .hc-chart-label {
+    display: flex; justify-content: space-between; align-items: baseline;
+    padding-bottom: 2mm;
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.2em; text-transform: uppercase; color: var(--iron);
+  }
+  .hc-chart-label .pct {
+    font-family: 'IBM Plex Mono', monospace; font-size: 11px;
+    color: var(--cta); letter-spacing: 0; font-weight: 600;
+  }
+  .hc-chart svg {
+    width: 100%; height: 18mm; display: block;
+  }
+  .hc-chart-foot {
+    margin-top: 2mm; padding-top: 2mm;
+    border-top: 1px dotted var(--bone-deep);
+    display: flex; justify-content: space-between;
+    font-family: 'IBM Plex Mono', monospace; font-size: 9px;
+    color: var(--iron); letter-spacing: 0.05em;
+  }
+  .hc-chart-foot .mid {
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    letter-spacing: 0.02em; color: var(--ink-soft);
+  }
+
+  /* Bottom stat strip: inline mono line above hairline */
+  .hc-strip {
+    margin-top: 6mm; padding-top: 4mm;
+    border-top: 1px solid var(--ink);
+    display: flex; justify-content: space-between; align-items: baseline;
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.22em; text-transform: uppercase; color: var(--iron);
+  }
+  .hc-strip .item .lbl { color: var(--iron); }
+  .hc-strip .item .val {
+    margin-left: 6px;
+    font-family: 'IBM Plex Mono', monospace; font-size: 13px;
+    font-weight: 600; color: var(--ink); letter-spacing: 0.02em;
+    text-transform: none;
+  }
+  .hc-strip .item .val.cta { color: var(--cta); }
+
+  /* Theme narrative with drop cap */
+  .t-lede {
+    margin-top: 9mm;
+    font-family: 'Noto Serif TC', serif; font-weight: 500;
+    font-size: 14px; line-height: 1.9;
+    color: var(--ink-soft);
+    text-wrap: pretty;
+    max-width: 122mm;
+  }
+  .t-lede em { color: var(--cta); font-style: normal; font-weight: 700; }
+  .t-lede .dcap {
+    float: left;
+    font-family: 'Noto Sans TC', sans-serif;
+    font-weight: 900;
+    font-size: 72px;
+    line-height: 0.85;
+    color: var(--cta);
+    padding: 4px 12px 0 0;
+    letter-spacing: -0.04em;
+  }
+  .t-body {
+    margin-top: 5mm;
+    font-family: 'Noto Serif TC', serif; font-weight: 500;
+    font-size: 13px; line-height: 1.88;
+    color: var(--ink-soft);
+    text-wrap: pretty;
+    max-width: 122mm;
+  }
+  .t-body em { color: var(--cta); font-style: normal; font-weight: 700; }
+
+  /* Pull quote: hanging into marginalia, huge italic */
+  .pq {
+    margin: 14mm 0 0 -10mm;
+    max-width: 132mm;
+  }
+  .pq blockquote {
+    font-family: 'Cormorant Garamond', 'Noto Serif TC', serif;
+    font-style: italic; font-weight: 500;
+    font-size: 38px; line-height: 1.18;
+    color: var(--ink); letter-spacing: 0.005em;
+    text-wrap: balance;
+  }
+  .pq blockquote em { color: var(--cta); font-style: italic; }
+  .pq blockquote::before {
+    content: '"'; color: var(--cta); margin-right: 0.05em;
+  }
+  .pq blockquote::after {
+    content: '"'; color: var(--cta); margin-left: 0.05em;
+  }
+  .pq cite {
+    display: block; margin-top: 6mm; margin-left: 10mm;
+    font-style: normal; font-family: 'DM Mono', monospace;
+    font-size: 9px; letter-spacing: 0.22em;
+    text-transform: uppercase; color: var(--iron);
+  }
+  .pq cite::before { content: '——'; color: var(--cta); margin-right: 0.6em; letter-spacing: 0; }
+
+  /* ============ ROLL CALL (P7) ============ */
+  .rc-marg-total {
+    text-align: right; margin-bottom: 0;
+  }
+  .rc-marg-total .lbl {
+    font-size: 8px; letter-spacing: 0.22em; color: var(--cta);
+    margin-bottom: 3mm;
+  }
+  .rc-marg-total .big {
+    font-family: 'Noto Sans TC', sans-serif;
+    font-weight: 900; font-size: 42px; line-height: 0.92;
+    letter-spacing: -0.04em; color: var(--cta);
+    text-transform: none;
+  }
+  .rc-marg-total .sub {
+    margin-top: 3mm;
+    font-family: 'Noto Serif TC', serif; font-size: 11px;
+    color: var(--ink-soft); line-height: 1.6;
+    letter-spacing: 0; text-transform: none;
+    text-align: right;
+  }
+  .rc-marg-note {
+    margin-top: 14mm; padding-top: 6mm;
+    border-top: 1px solid var(--ink);
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 12px; letter-spacing: 0.01em; text-transform: none;
+    color: var(--ink-soft); line-height: 1.55;
+  }
+  .rc-marg-note em { color: var(--cta); font-style: italic; }
+
+  .rc-marg-mini {
+    margin-top: 14mm; padding-top: 6mm;
+    border-top: 1px dotted var(--bone-deep);
+  }
+  .rc-marg-mini .lbl {
+    font-size: 8px; letter-spacing: 0.22em; color: var(--iron);
+    margin-bottom: 3mm;
+  }
+  .rc-marg-mini .item {
+    display: flex; justify-content: space-between; align-items: baseline;
+    padding: 1.5mm 0; border-bottom: 1px dotted var(--bone-deep);
+    font-family: 'IBM Plex Mono', monospace; font-size: 9px;
+    letter-spacing: 0.02em; text-transform: none;
+    color: var(--ink);
+  }
+  .rc-marg-mini .item:last-child { border-bottom: none; }
+  .rc-marg-mini .item .iname { color: var(--ink-soft); }
+  .rc-marg-mini .item .ival { color: var(--cta); font-weight: 600; }
+
+  /* Industry group */
+  .rc-group { margin-top: 8mm; }
+  .rc-group:first-of-type { margin-top: 4mm; }
+  .rc-group-header {
+    display: flex; justify-content: space-between; align-items: baseline;
+    padding-bottom: 3mm; border-bottom: 2px solid var(--ink);
+    margin-bottom: 1mm;
+  }
+  .rc-group-header .gname {
+    font-family: 'Noto Sans TC', sans-serif;
+    font-weight: 900; font-size: 18px; letter-spacing: -0.015em;
+  }
+  .rc-group-header .gname .gen {
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-weight: 400; font-size: 13px; color: var(--iron);
+    margin-left: 8px; letter-spacing: 0.02em;
+  }
+  .rc-group-header .gsum {
+    font-family: 'IBM Plex Mono', monospace; font-size: 11px;
+    color: var(--iron); letter-spacing: 0.04em;
+  }
+  .rc-group-header .gsum strong {
+    font-family: 'Noto Sans TC', sans-serif; font-size: 16px;
+    font-weight: 900; letter-spacing: -0.01em; color: var(--cta);
+    margin: 0 4px;
+  }
+  .rc-group-header .gsum strong.neg { color: var(--neg); }
+
+  .rc-row {
+    display: grid;
+    grid-template-columns: 44px 1fr 30mm 56px 64px 36px;
+    gap: 6px; padding: 2.6mm 0;
+    border-bottom: 1px dotted var(--bone-deep);
+    align-items: center;
+    font-size: 11px;
+  }
+  .rc-row:last-child { border-bottom: none; }
+  .rc-row .r-code {
+    font-family: 'IBM Plex Mono', monospace;
+    color: var(--iron); font-size: 10px; letter-spacing: 0.04em;
+  }
+  .rc-row .r-name {
+    font-family: 'Noto Sans TC', sans-serif;
+    font-weight: 700; font-size: 12.5px; letter-spacing: -0.005em;
+  }
+  .rc-row .r-spark svg { width: 100%; height: 16px; display: block; }
+  .rc-row .r-pct, .rc-row .r-contri {
+    font-family: 'IBM Plex Mono', monospace; text-align: right;
+    font-size: 11px; font-feature-settings: 'tnum' 1;
+  }
+  .rc-row .r-pct.pos, .rc-row .r-contri.pos { color: var(--pos); }
+  .rc-row .r-pct.neg, .rc-row .r-contri.neg { color: var(--neg); }
+  .rc-row .r-pct.flat, .rc-row .r-contri.flat { color: var(--iron); }
+  .rc-row .r-days {
+    font-family: 'IBM Plex Mono', monospace; text-align: right;
+    font-size: 9px; color: var(--iron); letter-spacing: 0.02em;
+  }
+  /* highlight top performer per group */
+  .rc-row.lead .r-name { color: var(--ink); }
+  .rc-row.lead::before {
+    content: ''; display: none;
+  }
+  .rc-row.lead .r-contri { font-weight: 700; font-size: 12.5px; }
+
+  /* ============ LAYOUT A · Lead + Supporting Pair ============ */
+  .sup-cast {
+    margin-top: 10mm;
+  }
+  .sup-cast-header {
+    display: flex; justify-content: space-between; align-items: baseline;
+    padding-bottom: 3mm; border-bottom: 1px solid var(--ink);
+  }
+  .sup-cast-header .scka {
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 13px; color: var(--cta); letter-spacing: 0.04em;
+  }
+  .sup-cast-header .sckb {
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.22em; text-transform: uppercase; color: var(--iron);
+  }
+  .sup-cast-row {
+    margin-top: 6mm;
+    display: grid; grid-template-columns: 1fr 1fr;
+    gap: 0;
+  }
+  .sup-card { padding: 0 6mm 4mm 0; }
+  .sup-card + .sup-card { padding-left: 6mm; padding-right: 0; border-left: 1px solid var(--bone-deep); }
+
+  .sup-kicker {
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 12px; color: var(--iron); letter-spacing: 0.03em;
+  }
+  .sup-kicker em { color: var(--cta); font-style: italic; }
+  .sup-big {
+    margin-top: 4mm;
+    font-family: 'Noto Sans TC', sans-serif;
+    font-weight: 900; font-size: 60px; line-height: 0.88;
+    letter-spacing: -0.045em; color: var(--cta);
+    font-feature-settings: 'tnum' 1;
+  }
+  .sup-big.neg { color: var(--neg); }
+  .sup-big.muted { color: var(--iron); }
+  .sup-big .sym {
+    font-size: 0.4em; vertical-align: 0.42em;
+    margin-right: 0.04em; opacity: 0.7;
+  }
+  .sup-name {
+    margin-top: 5mm;
+    font-family: 'Noto Sans TC', sans-serif;
+    font-weight: 900; font-size: 22px; letter-spacing: -0.02em;
+    color: var(--ink);
+  }
+  .sup-code {
+    margin-top: 1.5mm;
+    font-family: 'IBM Plex Mono', monospace; font-size: 9.5px;
+    color: var(--iron); letter-spacing: 0.06em; text-transform: uppercase;
+  }
+  .sup-spark { margin-top: 5mm; }
+  .sup-spark svg { width: 100%; height: 14mm; display: block; }
+  .sup-strip {
+    margin-top: 3mm; padding-top: 2.5mm; border-top: 1px dotted var(--bone-deep);
+    display: flex; justify-content: space-between;
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.2em; text-transform: uppercase; color: var(--iron);
+  }
+  .sup-strip .val {
+    font-family: 'IBM Plex Mono', monospace; font-size: 11px;
+    color: var(--ink); text-transform: none; letter-spacing: 0.02em;
+    margin-left: 4px; font-weight: 600;
+  }
+  .sup-strip .val.neg { color: var(--neg); }
+  .sup-strip .val.pos { color: var(--cta); }
+
+  /* ============ LAYOUT B · Diptych (two equal) ============ */
+  .diptych {
+    margin-top: 10mm;
+    display: grid; grid-template-columns: 1fr 1fr;
+    gap: 0;
+    border-top: 2px solid var(--ink);
+    border-bottom: 1px solid var(--ink);
+    background: transparent;
+  }
+  .dip-cell { padding: 6mm 0 5mm; position: relative; }
+  .dip-cell:first-child { padding-right: 8mm; border-right: 1px solid var(--ink); }
+  .dip-cell:last-child { padding-left: 8mm; }
+
+  .dip-kicker {
+    display: flex; justify-content: space-between; align-items: baseline;
+  }
+  .dip-kicker .ka {
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 12px; color: var(--cta); letter-spacing: 0.04em;
+  }
+  .dip-kicker .kb {
+    font-family: 'DM Mono', monospace; font-size: 8px;
+    letter-spacing: 0.22em; text-transform: uppercase; color: var(--iron);
+  }
+  .dip-big {
+    margin-top: 6mm;
+    font-family: 'Noto Sans TC', sans-serif;
+    font-weight: 900; font-size: 78px; line-height: 0.86;
+    letter-spacing: -0.048em; color: var(--cta);
+    font-feature-settings: 'tnum' 1;
+  }
+  .dip-big.muted { color: var(--iron); }
+  .dip-big .sym {
+    font-size: 0.4em; vertical-align: 0.42em;
+    margin-right: 0.04em; opacity: 0.7;
+  }
+  .dip-name-row {
+    margin-top: 6mm;
+    display: flex; justify-content: space-between; align-items: baseline;
+    padding-bottom: 2mm; border-bottom: 1px dotted var(--bone-deep);
+  }
+  .dip-name {
+    font-family: 'Noto Sans TC', sans-serif;
+    font-weight: 900; font-size: 26px; letter-spacing: -0.02em;
+  }
+  .dip-code {
+    font-family: 'IBM Plex Mono', monospace; font-size: 10px;
+    color: var(--iron); letter-spacing: 0.06em; text-transform: uppercase;
+  }
+  .dip-note {
+    margin-top: 3mm;
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 13px; line-height: 1.45; color: var(--ink-soft);
+  }
+  .dip-note em { color: var(--cta); font-style: italic; }
+  .dip-chart {
+    margin-top: 5mm;
+  }
+  .dip-chart svg { width: 100%; height: 14mm; display: block; }
+  .dip-strip {
+    margin-top: 3mm; padding-top: 2mm; border-top: 1px solid var(--ink);
+    display: flex; justify-content: space-between;
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.2em; text-transform: uppercase; color: var(--iron);
+  }
+  .dip-strip .val {
+    font-family: 'IBM Plex Mono', monospace; font-size: 11px;
+    color: var(--ink); text-transform: none; letter-spacing: 0.02em;
+    margin-left: 4px; font-weight: 600;
+  }
+  .dip-strip .val.cta { color: var(--cta); }
+
+  /* "Absent today" small note for diptych */
+  .dip-absent {
+    margin-top: 8mm; padding-top: 4mm;
+    border-top: 1px dotted var(--bone-deep);
+    display: flex; justify-content: space-between; align-items: baseline;
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.2em; text-transform: uppercase; color: var(--iron);
+  }
+  .dip-absent .name {
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 12px; letter-spacing: 0.02em; text-transform: none;
+    color: var(--ink-soft);
+  }
+  .dip-absent .name em { color: var(--cta); font-style: italic; }
+
+  /* ============ RICH CHART · reference + VWAP + volume ============ */
+  .hc-chart.rich svg { width: 100%; height: 26mm; }
+  .hc-chart.rich.netval svg { height: 22mm; }
+  .cr-head {
+    display: flex; justify-content: space-between; align-items: baseline;
+    gap: 10px; flex-wrap: wrap; padding-bottom: 2.5mm;
+  }
+  .cr-head .cr-t {
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.2em; text-transform: uppercase; color: var(--iron);
+  }
+  .cr-head .pct {
+    font-family: 'IBM Plex Mono', monospace; font-size: 11px;
+    color: var(--cta); font-weight: 600; letter-spacing: 0.02em;
+  }
+  .cr-legend { display: flex; gap: 9px; flex-wrap: wrap; }
+  .cr-legend .lg {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-family: 'DM Mono', monospace; font-size: 8px;
+    letter-spacing: 0.08em; text-transform: uppercase; color: var(--iron);
+  }
+  .cr-legend .sw { width: 12px; height: 7px; position: relative; display: inline-block; }
+  .cr-legend .sw.price::before, .cr-legend .sw.vwap::before,
+  .cr-legend .sw.ref::before, .cr-legend .sw.twii::before {
+    content: ''; position: absolute; left: 0; right: 0; top: 50%;
+  }
+  .cr-legend .sw.price::before { border-top: 1.8px solid var(--cta); }
+  .cr-legend .sw.vwap::before { border-top: 1.3px dashed var(--iron); }
+  .cr-legend .sw.twii::before { border-top: 1.3px dashed var(--iron); }
+  .cr-legend .sw.ref::before { border-top: 1px dashed rgba(11,18,14,0.4); }
+  .cr-legend .sw.vol { background: rgba(236,102,45,0.4); width: 7px; height: 9px; align-self: center; }
+  .cr-axis {
+    margin-top: 2.5mm; padding-top: 2mm; border-top: 1px dotted var(--bone-deep);
+    display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px;
+    font-family: 'DM Mono', monospace; font-size: 8.5px;
+    letter-spacing: 0.12em; text-transform: uppercase; color: var(--iron);
+  }
+  .cr-axis b {
+    font-family: 'IBM Plex Mono', monospace; font-weight: 600;
+    color: var(--ink); letter-spacing: 0;
+  }
+
+  /* ============ P8 · §5 questions ============ */
+  .q-hero { margin-top: 11mm; padding-bottom: 2mm; }
+  .q-hero blockquote {
+    font-family: 'Cormorant Garamond', 'Noto Serif TC', serif;
+    font-style: italic; font-weight: 500;
+    font-size: 42px; line-height: 1.18; color: var(--ink);
+    letter-spacing: 0.005em; text-wrap: balance;
+  }
+  .q-hero blockquote em { color: var(--cta); font-style: italic; }
+  .q-hero blockquote::before { content: '“'; color: var(--cta); margin-right: 0.05em; }
+  .q-hero blockquote::after { content: '”'; color: var(--cta); margin-left: 0.03em; }
+  .q-list { margin-top: 8mm; border-top: 2px solid var(--ink); }
+  .q-item {
+    display: grid; grid-template-columns: 26px 1fr auto;
+    gap: 6mm; align-items: baseline;
+    padding: 5.5mm 0; border-bottom: 1px solid var(--bone-deep);
+  }
+  .q-item:last-child { border-bottom: 1px solid var(--ink); }
+  .q-item .rn {
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 20px; color: var(--cta);
+  }
+  .q-item .qt {
+    font-family: 'Noto Serif TC', serif; font-weight: 500;
+    font-size: 13.5px; line-height: 1.65; color: var(--ink-soft); text-wrap: pretty;
+  }
+  .q-item .qt strong {
+    font-family: 'Noto Sans TC', sans-serif; font-weight: 900;
+    color: var(--ink); font-size: 14px; letter-spacing: -0.01em;
+  }
+  .q-item .qc {
+    font-family: 'IBM Plex Mono', monospace; font-size: 10px;
+    color: var(--iron); letter-spacing: 0.06em; text-align: right; white-space: nowrap;
+  }
+  .colophon {
+    margin-top: 12mm; padding-top: 5mm; border-top: 1px solid var(--ink);
+    display: flex; justify-content: space-between; align-items: baseline;
+    gap: 8px; flex-wrap: wrap;
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.22em; text-transform: uppercase; color: var(--iron);
+  }
+  .colophon .mid {
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 13px; letter-spacing: 0.03em; text-transform: none; color: var(--ink-soft);
+  }
+
+
+
+/* ===== print additions ===== */
+/* ========== Toolbar (screen only) ========== */
+  .toolbar {
+    position: sticky; top: 0; z-index: 100;
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 14px 32px;
+    background: rgba(11,18,14,0.96); color: var(--bone-soft);
+    backdrop-filter: blur(12px);
+  }
+  .toolbar .meta { font-size: 12px; letter-spacing: 0.06em; opacity: 0.7; }
+  .toolbar .actions { display: flex; gap: 10px; align-items: center; }
+  .toolbar .cover-toggle {
+    display: inline-flex; gap: 0; border: 1px solid rgba(250,250,250,0.2); border-radius: 999px; overflow: hidden;
+    margin-right: 12px;
+  }
+  .toolbar .cover-toggle button {
+    padding: 8px 16px; font-size: 11px; letter-spacing: 0.06em;
+    border: 0; background: transparent; color: var(--bone-soft);
+    cursor: pointer; font-family: inherit;
+  }
+  .toolbar .cover-toggle button.active { background: var(--cta); color: white; }
+  .toolbar > .actions > button {
+    padding: 8px 18px; border-radius: 999px; font-size: 12px;
+    border: 1px solid rgba(250,250,250,0.2); background: transparent; color: var(--bone-soft);
+    cursor: pointer; font-family: inherit; letter-spacing: 0.05em;
+  }
+  .toolbar > .actions > button.primary {
+    background: var(--cta); border-color: var(--cta);
+  }
+
+  /* ========== Cover C — 黑色窄高條書脊 ========== */
+  .cover-c {
+    background: white;
+  }
+  .cover-c .top-rules {
+    position: absolute; top: 56px; left: 56px; right: 56px;
+  }
+  .cover-c .top-rules::before, .cover-c .top-rules::after {
+    content: ''; display: block; height: 1px; background: var(--ink);
+  }
+  .cover-c .top-rules::after { margin-top: 4px; }
+  .cover-c .masthead {
+    position: absolute; top: 76px; left: 56px; right: 56px;
+    display: flex; justify-content: space-between;
+    font-family: 'DM Mono', monospace; font-size: 9px; letter-spacing: 0.3em;
+    text-transform: uppercase; color: var(--ink);
+  }
+
+  /* spine */
+  .cover-c .spine {
+    position: absolute; top: 130px; left: 56px;
+    width: 56px; height: 580px; background: var(--ink); color: white;
+    display: flex; flex-direction: column; justify-content: space-between;
+    align-items: center; padding: 24px 0;
+  }
+  .cover-c .spine .top-vert {
+    writing-mode: vertical-rl; transform: rotate(180deg);
+    font-family: 'DM Mono', monospace; font-size: 10px;
+    letter-spacing: 0.3em; text-transform: uppercase; color: white;
+  }
+  .cover-c .spine .glyph {
+    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-weight: 900; font-size: 22px; color: var(--cta);
+    letter-spacing: -0.02em; line-height: 1;
+  }
+  .cover-c .spine .bot-vert {
+    writing-mode: vertical-rl;
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.3em; text-transform: uppercase;
+    color: rgba(255,255,255,0.6);
+  }
+
+  /* main title block */
+  .cover-c .main {
+    position: absolute; top: 150px; left: 140px; right: 56px;
+  }
+  .cover-c .kicker {
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 13px; letter-spacing: 0.04em; color: var(--cta);
+    margin-bottom: 28px; line-height: 1.5;
+  }
+  .cover-c .kicker .iron { color: var(--iron); }
+  .cover-c .date {
+    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-weight: 900; font-size: 96px; line-height: 0.92;
+    letter-spacing: -0.04em; color: var(--ink);
+  }
+  .cover-c .label {
+    margin-top: 18px; padding-top: 14px; border-top: 2px solid var(--ink);
+    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-weight: 900; font-size: 56px; line-height: 1;
+    letter-spacing: -0.03em; color: var(--cta);
+  }
+  .cover-c .tagline {
+    margin-top: 14px;
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 16px; color: var(--ink-soft); letter-spacing: 0.02em;
+  }
+
+  /* contents */
+  .cover-c .toc {
+    position: absolute; top: 540px; left: 140px; right: 56px;
+    padding-top: 14px; border-top: 1px solid var(--ink);
+  }
+  .cover-c .toc-label {
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.25em; text-transform: uppercase; color: var(--cta);
+    margin-bottom: 10px;
+  }
+  .cover-c .toc-item {
+    display: grid; grid-template-columns: 30px 1fr auto;
+    padding: 8px 0; border-bottom: 1px dotted var(--bone-deep);
+    font-family: 'Noto Serif TC', serif; font-size: 12px;
+    color: var(--ink); align-items: baseline;
+  }
+  .cover-c .toc-item:last-child { border-bottom: none; }
+  .cover-c .toc-item .sec {
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    color: var(--cta);
+  }
+  .cover-c .toc-item .pn {
+    font-family: 'DM Mono', monospace; font-size: 10px; color: var(--iron);
+  }
+
+  /* bottom rules */
+  .cover-c .bot-rules {
+    position: absolute; bottom: 56px; left: 56px; right: 56px;
+  }
+  .cover-c .bot-rules::before, .cover-c .bot-rules::after {
+    content: ''; display: block; height: 1px; background: var(--ink);
+  }
+  .cover-c .bot-rules::after { margin-top: 4px; }
+  .cover-c .colophon {
+    position: absolute; bottom: 32px; left: 56px; right: 56px;
+    display: flex; justify-content: space-between;
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.22em; text-transform: uppercase; color: var(--ink);
+  }
+
+  /* ========== Cover D — 超大 28 typographic poster ========== */
+  .cover-d {
+    background: white;
+  }
+  .cover-d .masthead {
+    position: absolute; top: 56px; left: 56px; right: 56px;
+    display: flex; justify-content: space-between;
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.3em; text-transform: uppercase; color: var(--ink);
+    padding-bottom: 12px; border-bottom: 1px solid var(--ink);
+  }
+  .cover-d .ym {
+    position: absolute; top: 90px; left: 56px;
+    font-family: 'DM Mono', monospace; font-size: 11px;
+    letter-spacing: 0.3em; text-transform: uppercase;
+    color: var(--ink); font-weight: 500;
+  }
+  .cover-d .day {
+    position: absolute; top: 124px; left: 30px;
+    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-weight: 900; font-size: 540px; line-height: 0.78;
+    letter-spacing: -0.06em; color: var(--ink);
+  }
+  .cover-d .label-vert {
+    position: absolute; top: 200px; right: 56px;
+    writing-mode: vertical-rl;
+    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-weight: 900; font-size: 64px;
+    letter-spacing: -0.02em; color: var(--cta); line-height: 1;
+  }
+  .cover-d .pull-strip {
+    position: absolute; top: 580px; left: 56px; right: 56px;
+    padding-top: 16px; border-top: 2px solid var(--ink);
+    display: flex; justify-content: space-between; align-items: baseline;
+  }
+  .cover-d .pull-strip .left {
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 16px; color: var(--cta); letter-spacing: 0.02em;
+    line-height: 1.4;
+  }
+  .cover-d .pull-strip .right {
+    text-align: right;
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 22px; color: var(--ink); letter-spacing: 0.01em;
+  }
+  .cover-d .toc {
+    position: absolute; bottom: 90px; left: 56px; width: 280px;
+  }
+  .cover-d .toc-label {
+    font-family: 'DM Mono', monospace; font-size: 8px;
+    letter-spacing: 0.25em; text-transform: uppercase; color: var(--cta);
+    margin-bottom: 8px;
+  }
+  .cover-d .toc-item {
+    display: grid; grid-template-columns: 26px 1fr auto;
+    padding: 4px 0;
+    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-size: 11px; font-weight: 600; color: var(--ink); align-items: baseline;
+  }
+  .cover-d .toc-item .sec {
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    color: var(--cta); font-weight: 400;
+  }
+  .cover-d .toc-item .pn {
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    color: var(--iron); font-weight: 400;
+  }
+  .cover-d .for-you {
+    position: absolute; bottom: 90px; right: 56px; text-align: right;
+  }
+  .cover-d .for-you .big {
+    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-weight: 900; font-size: 64px; line-height: 1;
+    letter-spacing: -0.04em; color: var(--ink);
+  }
+  .cover-d .for-you .num-sub {
+    margin-top: 8px;
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.25em; text-transform: uppercase; color: var(--iron);
+  }
+  .cover-d .colophon {
+    position: absolute; bottom: 36px; left: 56px; right: 56px;
+    padding-top: 8px; border-top: 1px solid var(--ink);
+    display: flex; justify-content: space-between;
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.22em; text-transform: uppercase; color: var(--ink);
+  }
+
+  /* ========== P6 持有狀態速寫 ========== */
+  .stat-grid-2 {
+    margin-top: 10mm;
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10mm;
+  }
+  .stat-block {
+    border-top: 2px solid var(--ink); padding-top: 6mm;
+  }
+  .stat-block .lbl {
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.22em; text-transform: uppercase; color: var(--cta);
+    margin-bottom: 4mm;
+  }
+  .stat-block .val {
+    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-weight: 900; font-size: 48px; line-height: 1;
+    letter-spacing: -0.03em; color: var(--ink);
+  }
+  .stat-block .sub {
+    margin-top: 4mm;
+    font-family: 'Noto Serif TC', serif; font-size: 12px;
+    color: var(--ink-soft); line-height: 1.6;
+  }
+
+  .donut-row {
+    margin-top: 12mm; padding-top: 8mm; border-top: 1px solid var(--ink);
+    display: grid; grid-template-columns: 60mm 1fr; gap: 10mm; align-items: center;
+  }
+  .donut-row svg { width: 100%; height: auto; }
+  .donut-legend {
+    display: flex; flex-direction: column; gap: 3mm;
+  }
+  .donut-legend .item {
+    display: grid; grid-template-columns: 14px 1fr auto auto;
+    gap: 8px; align-items: baseline;
+    font-family: 'Noto Serif TC', serif; font-size: 12px;
+  }
+  .donut-legend .swatch { width: 12px; height: 12px; }
+  .donut-legend .pct {
+    font-family: 'DM Mono', monospace; font-size: 11px; color: var(--iron);
+  }
+  .donut-legend .n {
+    font-family: 'DM Mono', monospace; font-size: 10px; color: var(--iron);
+  }
+
+  
+/* ===== print / standalone overrides ===== */
+html, body { background: #ddd; }
+body { padding: 0 !important; }
+.num { font-family: 'IBM Plex Mono', monospace; font-feature-settings: 'tnum' 1; }
+.serif { font-family: 'Noto Serif TC', 'Source Serif 4', Georgia, serif; }
+.pos { color: var(--pos); } .neg { color: var(--neg); }
+.page { margin: 24px auto !important; page-break-after: always; }
+.page:last-of-type { page-break-after: auto; }
+.page.cover-c, .page.cover-d { padding: 0 !important; }
+.cover-c.hidden, .cover-d.hidden { display: none; }
+
+/* ===== A4 one-sheet compression (content pages) =====
+   The editorial system was authored as a scroll showcase; pinning each
+   content page to a fixed 297mm and tightening block rhythm so every section
+   prints on a single A4 sheet (footer stays anchored, no spill to 2nd page). */
+.page { height: 297mm; }
+.marg { min-height: 210mm; }
+.body { margin-top: 7mm; }
+.section-num { font-size: 12px; }
+h2.section-title { font-size: 36px; line-height: 1.04; }
+.section-zh-en { font-size: 13px; margin-top: 5px; }
+
+/* hero card */
+.hero-card { margin-top: 6mm; padding: 5mm 0 4mm; }
+.hc-kicker .ka { font-size: 12px; }
+.hc-main { margin-top: 4mm; }
+.hc-big { font-size: 64px; }
+.hc-name { font-size: 28px; }
+.hc-name-extra { font-size: 12px; margin-top: 3mm; }
+.hc-chart { margin-top: 4mm; }
+.hc-chart.rich svg { height: 18mm; }
+.hc-chart.rich.netval svg { height: 16mm; }
+.cr-head { padding-bottom: 2mm; }
+.cr-axis { margin-top: 2mm; padding-top: 1.5mm; }
+.hc-strip { margin-top: 3mm; padding-top: 2.5mm; }
+
+/* supporting pair */
+.sup-cast { margin-top: 5mm; }
+.sup-cast-row { margin-top: 4mm; }
+.sup-big { font-size: 42px; margin-top: 2mm; }
+.sup-name { margin-top: 3mm; font-size: 20px; }
+.sup-spark { margin-top: 3mm; }
+.sup-spark svg { height: 10mm; }
+.sup-strip { margin-top: 2mm; padding-top: 2mm; }
+
+/* diptych */
+.diptych { margin-top: 6mm; }
+.dip-cell { padding: 5mm 0 4mm; }
+.dip-big { font-size: 56px; margin-top: 4mm; }
+.dip-name-row { margin-top: 4mm; }
+.dip-chart { margin-top: 4mm; }
+.dip-chart svg { height: 11mm; }
+.dip-absent { margin-top: 5mm; padding-top: 3mm; }
+
+/* narrative + pull quote */
+.t-lede { margin-top: 5mm; font-size: 12.5px; line-height: 1.7; }
+.t-lede .dcap { font-size: 56px; padding: 2px 10px 0 0; }
+.t-body { margin-top: 4mm; font-size: 12px; line-height: 1.65; }
+.pq { margin-top: 6mm; }
+.pq blockquote { font-size: 30px; line-height: 1.16; }
+.pq cite { margin-top: 4mm; }
+
+/* §3 stat + donut */
+.stat-grid-2 { margin-top: 6mm; gap: 6mm; }
+.stat-block { padding-top: 4mm; }
+.stat-block .val { font-size: 40px; }
+.stat-block .sub { font-size: 11.5px; margin-top: 3mm; }
+.donut-row { margin-top: 7mm; padding-top: 5mm; }
+
+/* §4 roll call */
+.rc-group { margin-top: 4mm; }
+.rc-group:first-of-type { margin-top: 3mm; }
+.rc-group-header { padding-bottom: 2mm; }
+.rc-group-header .gname { font-size: 16px; }
+.rc-row { padding: 1.4mm 0; font-size: 10.5px; }
+.rc-row .r-name { font-size: 11.5px; }
+.rc-row .r-spark svg { height: 13px; }
+
+/* §5 questions */
+.q-hero { margin-top: 7mm; }
+.q-hero blockquote { font-size: 34px; line-height: 1.16; }
+.q-list { margin-top: 6mm; }
+.q-item { padding: 4mm 0; }
+.colophon { margin-top: 8mm; }
+
+@page { size: A4; margin: 0; }
+@media print {
+  html, body { background: white; }
+  .toolbar { display: none !important; }
+  .page { margin: 0 !important; box-shadow: none; page-break-after: always; }
+  .page:last-of-type { page-break-after: auto; }
+  .cover-c.hidden, .cover-d.hidden { display: none !important; }
+}
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <div class="meta">收盤分析 · 2025.04.28（一）</div>
+  <div class="actions">
+    <div class="cover-toggle" role="tablist" aria-label="封面樣式">
+      <button id="btn-c" class="active" onclick="setCover('c')">C 版 · 書脊</button>
+      <button id="btn-d" onclick="setCover('d')">D 版 · 大字</button>
+    </div>
+    <button onclick="window.close()">關閉</button>
+    <button class="primary" onclick="window.print()">列印 / 存為 PDF</button>
+  </div>
+</div>
+
+<!-- ===== P1 · COVER C — 黑色窄高條書脊 ===== -->
+<div class="page cover-c" id="cover-c">
+  <div class="top-rules"></div>
+  <div class="masthead">
+    <span>順 · Shun</span>
+    <span>Vol. I · No. XLVII</span>
+  </div>
+
+  <div class="spine">
+    <div class="top-vert">MON · 28 IV MMXXV</div>
+    <div class="glyph">順</div>
+    <div class="bot-vert">№ 047</div>
+  </div>
+
+  <div class="main">
+    <div class="kicker">
+      An edition prepared for a single reader.<br/>
+      <span class="iron">—— for 你</span>
+    </div>
+    <div class="date">2025.<br/>04.28</div>
+    <div class="label">收盤分析</div>
+    <div class="tagline">A Tailwind Day.</div>
+  </div>
+
+  <div class="toc">
+    <div class="toc-label">contents</div>
+    <div class="toc-item"><span class="sec">§1</span><span>今日場上 · The day in brief</span><span class="pn">02</span></div>
+    <div class="toc-item"><span class="sec">§2</span><span>主題策展 · Three currents</span><span class="pn">03</span></div>
+    <div class="toc-item"><span class="sec">§3</span><span>持有狀態 · The shape of holding</span><span class="pn">06</span></div>
+    <div class="toc-item"><span class="sec">§4</span><span>群像成績 · The roll call</span><span class="pn">07</span></div>
+    <div class="toc-item"><span class="sec">§5</span><span>明日之問 · A question for tomorrow</span><span class="pn">08</span></div>
+  </div>
+
+  <div class="bot-rules"></div>
+  <div class="colophon">
+    <span>Mon · 28 Apr · MMXXV</span>
+    <span>Edition for 你</span>
+  </div>
+</div>
+
+<!-- ===== P1 · COVER D — 超大 28 typographic poster ===== -->
+<div class="page cover-d hidden" id="cover-d">
+  <div class="masthead">
+    <span>順 · Shun · Vol. I</span>
+    <span>No. 047</span>
+  </div>
+
+  <div class="ym">2025 · IV · MON</div>
+  <div class="day">28</div>
+  <div class="label-vert">收盤分析</div>
+
+  <div class="pull-strip">
+    <div class="left">An edition prepared<br/>for a single reader.</div>
+    <div class="right">A Tailwind Day.</div>
+  </div>
+
+  <div class="toc">
+    <div class="toc-label">contents</div>
+    <div class="toc-item"><span class="sec">§1</span><span>今日場上</span><span class="pn">02</span></div>
+    <div class="toc-item"><span class="sec">§2</span><span>主題策展</span><span class="pn">03</span></div>
+    <div class="toc-item"><span class="sec">§3</span><span>持有狀態</span><span class="pn">06</span></div>
+    <div class="toc-item"><span class="sec">§4</span><span>群像成績</span><span class="pn">07</span></div>
+    <div class="toc-item"><span class="sec">§5</span><span>明日之問</span><span class="pn">08</span></div>
+  </div>
+
+  <div class="for-you">
+    <div class="big">For<br/>你</div>
+    <div class="num-sub">№ 047</div>
+  </div>
+
+  <div class="colophon">
+    <span>Mon · 28 · IV · MMXXV</span>
+    <span>順 · Shun · 047</span>
+  </div>
+</div>
+
+<!-- ===== P2 · §1 今日場上 ===== -->
+<div class="page">
+  <div class="ph">
+    <span class="l">28 · IV · MMXXV</span>
+    <span class="mid">§ 1 · the day in brief</span>
+    <span class="r">p. 02</span>
+  </div>
+
+  <div class="body">
+
+    <aside class="marg">
+      <div class="m-date">
+        <strong>Mon</strong>
+        28 · IV<br/>
+        MMXXV
+      </div>
+
+      <div class="m-rule"></div>
+
+      <div class="m-section-pull" style="margin-top: 0; padding-top: 0; border-top: none;">
+        a tailwind,<br/>
+        <span>mostly from</span><br/>
+        one direction.
+      </div>
+
+      <div class="rc-marg-mini" style="margin-top: auto;">
+        <div class="lbl">today · 20 holdings</div>
+        <div class="item"><span class="iname">上漲</span><span class="ival">13 檔</span></div>
+        <div class="item"><span class="iname">下跌</span><span class="ival" style="color:var(--neg)">5 檔</span></div>
+        <div class="item"><span class="iname">平盤</span><span class="ival" style="color:var(--iron)">2 檔</span></div>
+      </div>
+    </aside>
+
+    <div class="main">
+
+      <div class="section-num">§ 1</div>
+      <h2 class="section-title">今天，<em>半導體</em><br/>替你扃了大半。</h2>
+      <div class="section-zh-en">The day in brief · a tailwind, mostly from one direction.</div>
+
+      <!-- HERO: the portfolio, as one number + vs-market chart -->
+      <div class="hero-card">
+        <div class="hc-kicker">
+          <span class="ka">the day, in one number</span>
+          <span class="kb">§ 1 · the tally</span>
+        </div>
+
+        <div class="hc-main">
+          <div class="hc-big"><span class="sym">+$</span>18,420</div>
+          <div class="hc-name-block">
+            <div class="hc-name">組合淨值</div>
+            <div class="hc-code">20 holdings · $3,012,840</div>
+            <div class="hc-name-extra">+0.61% on the day — <em>ahead of the market by 0.21pp.</em></div>
+          </div>
+        </div>
+
+        <div class="hc-chart rich netval">
+          <div class="cr-head">
+            <span class="cr-t">net value · vs. TAIEX · 09:00–13:30</span>
+            <span class="cr-legend">
+              <span class="lg"><i class="sw price"></i>組合</span>
+              <span class="lg"><i class="sw twii"></i>TWII</span>
+              <span class="lg"><i class="sw ref"></i>平盤</span>
+            </span>
+            <span class="pct">+0.61%</span>
+          </div>
+          <svg viewBox="0 0 600 100" preserveAspectRatio="none">
+            <!-- outperformance fill: between 組合 and TWII -->
+            <polygon points="0,78 50,76 100,73 150,70 200,66 250,61 300,56 350,51 400,45 450,40 500,34 550,28 600,22 600,40 550,43 500,47 450,51 400,55 350,60 300,64 250,68 200,71 150,74 100,76 50,78 0,78" fill="#EC662D" opacity="0.10" />
+            <!-- 平盤 reference -->
+            <line x1="0" y1="78" x2="600" y2="78" stroke="rgba(11,18,14,0.32)" stroke-width="0.8" stroke-dasharray="4 4" />
+            <!-- TWII -->
+            <polyline points="0,78 50,78 100,76 150,74 200,71 250,68 300,64 350,60 400,55 450,51 500,47 550,43 600,40" fill="none" stroke="#6B7672" stroke-width="1.2" stroke-dasharray="5 4" stroke-linejoin="round" />
+            <!-- 組合 -->
+            <polyline points="0,78 50,76 100,73 150,70 200,66 250,61 300,56 350,51 400,45 450,40 500,34 550,28 600,22" fill="none" stroke="#EC662D" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round" />
+          </svg>
+          <div class="cr-axis">
+            <span>平盤 <b>0.00%</b></span>
+            <span>組合 <b>+0.61%</b></span>
+            <span>TWII <b>+0.40%</b></span>
+            <span>領先 <b>+0.21pp</b></span>
+          </div>
+          <div class="hc-chart-foot">
+            <span>09:00 · flat</span>
+            <span class="mid">— pulled ahead after 11:00.</span>
+            <span>13:30 · +0.61%</span>
+          </div>
+        </div>
+
+        <div class="hc-strip">
+          <div class="item"><span class="lbl">%</span><span class="val cta">+0.61</span></div>
+          <div class="item"><span class="lbl">vs twii</span><span class="val cta">+0.21pp</span></div>
+          <div class="item"><span class="lbl">主貢獻</span><span class="val">2330</span></div>
+          <div class="item"><span class="lbl">positions</span><span class="val">20</span></div>
+        </div>
+      </div>
+
+      <p class="t-lede">
+        <span class="dcap">今</span>天的盤面，是一場 <em>半導體權值的回流</em>。外資買超 96 億，41% 集中在台積電一檔；聯電、世界先進跟漲。你的部位剛好踩在這條風帶上 —— <em>「AI 與半導體」一組吃下今天 73% 的貢獻</em>，金融小漲、傳產分歧。
+      </p>
+
+      <p class="t-body">
+        今天真正有戲的只有 8 檔，其餘 12 檔在自己的節奏裡（收在最後一頁的成績單）。本期的編輯重點是三條支流：AI、半導體下游、金融。
+      </p>
+
+      <div class="pq">
+        <blockquote>
+          順之日，風自一處；<br/>
+          來日逆風，亦自<em>此處</em>。
+        </blockquote>
+        <cite>editorial · § 1 · on tailwinds</cite>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="pf">
+    <span class="l">順 · 047</span>
+    <span class="mid">a quiet daily</span>
+    <span class="r">02</span>
+  </div>
+</div>
+
+<!-- ===== P3 · §2.1 AI ===== -->
+<div class="page">
+  <div class="ph">
+    <span class="l">28 · IV · MMXXV</span>
+    <span class="mid">§ 2.1 · the AI current</span>
+    <span class="r">p. 03</span>
+  </div>
+
+  <div class="body">
+
+    <!-- marginalia: also today + section pull -->
+    <aside class="marg">
+      <div class="m-date">
+        <strong>§ 2.1</strong>
+        the AI<br/>
+        current
+      </div>
+
+      <div class="m-rule"></div>
+
+      <div class="m-tag-label">also today</div>
+
+      <div class="m-side-stock">
+        <div class="ss-contri">+1,240</div>
+        <div class="ss-name"><span class="code">2454</span>聯發科</div>
+        <div class="ss-meta"><strong>+0.88%</strong> · held 280d</div>
+        <div class="ss-spark">
+          <svg viewBox="0 0 100 24" preserveAspectRatio="none">
+            <polyline points="0,16 10,17 20,15 30,14 40,12 50,13 60,11 70,9 80,10 90,7 100,5"
+              fill="none" stroke="#EC662D" stroke-width="1.4" stroke-linejoin="round" />
+            <circle cx="100" cy="5" r="1.6" fill="#EC662D" />
+          </svg>
+        </div>
+      </div>
+
+      <div class="m-side-stock">
+        <div class="ss-contri neg">−320</div>
+        <div class="ss-name"><span class="code">2317</span>鴻海</div>
+        <div class="ss-meta"><strong>−0.18%</strong> · held 195d</div>
+        <div class="ss-spark">
+          <svg viewBox="0 0 100 24" preserveAspectRatio="none">
+            <polyline points="0,10 10,11 20,9 30,11 40,12 50,13 60,12 70,14 80,15 90,17 100,18"
+              fill="none" stroke="#B83A3A" stroke-width="1.4" stroke-linejoin="round" />
+            <circle cx="100" cy="18" r="1.6" fill="#B83A3A" />
+          </svg>
+        </div>
+      </div>
+
+      <div class="m-section-pull">
+        the cast<br/>
+        <span>rotates,</span><br/>
+        but the room<br/>
+        is the same.
+      </div>
+    </aside>
+
+    <!-- main -->
+    <div class="main">
+
+      <div class="section-num">§ 2.1</div>
+      <h2 class="section-title">AI 這一邊，<br/><em>主角換人</em>了。</h2>
+      <div class="section-zh-en">The AI current · the cast rotates.</div>
+
+      <!-- Hero stock · editorial, no fill, hairlines + typography -->
+      <div class="hero-card">
+        <div class="hc-kicker">
+          <span class="ka">today's anchor</span>
+          <span class="kb">§ 2.1 · the lead</span>
+        </div>
+
+        <div class="hc-main">
+          <div class="hc-big"><span class="sym">+$</span>5,820</div>
+          <div class="hc-name-block">
+            <div class="hc-name">台積電</div>
+            <div class="hc-code">2330 · TAIEX · semicon</div>
+            <div class="hc-name-extra">It carried <em>32%</em> of today's gain on its own.</div>
+          </div>
+        </div>
+
+        <div class="hc-chart rich">
+          <div class="cr-head">
+            <span class="cr-t">intraday · 09:00–13:30</span>
+            <span class="cr-legend">
+              <span class="lg"><i class="sw price"></i>價</span>
+              <span class="lg"><i class="sw vwap"></i>均價</span>
+              <span class="lg"><i class="sw ref"></i>昨收</span>
+              <span class="lg"><i class="sw vol"></i>量</span>
+            </span>
+            <span class="pct">+1.42%</span>
+          </div>
+          <svg viewBox="0 0 600 132" preserveAspectRatio="none">
+            <!-- fill area: price down to 昨收 -->
+            <polygon points="0,70 24,68 48,65 72,66 96,60 120,57 144,53 168,50 192,47 216,44 240,41 264,38 288,35 312,32 336,29 360,26 384,23 408,20 432,18 456,16 480,14 504,12 528,11 552,10 576,9 600,8 600,70 0,70" fill="#EC662D" opacity="0.08" />
+            <!-- 昨收 reference -->
+            <line x1="0" y1="70" x2="600" y2="70" stroke="rgba(11,18,14,0.32)" stroke-width="0.8" stroke-dasharray="4 4" />
+            <!-- VWAP 均價 -->
+            <polyline points="0,70 60,67 120,63 180,59 240,54 300,49 360,44 420,39 480,34 540,30 600,28" fill="none" stroke="#6B7672" stroke-width="1.1" stroke-dasharray="5 4" stroke-linejoin="round" />
+            <!-- price -->
+            <polyline points="0,70 24,68 48,65 72,66 96,60 120,57 144,53 168,50 192,47 216,44 240,41 264,38 288,35 312,32 336,29 360,26 384,23 408,20 432,18 456,16 480,14 504,12 528,11 552,10 576,9 600,8" fill="none" stroke="#EC662D" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" />
+            <!-- volume separator -->
+            <line x1="0" y1="92" x2="600" y2="92" stroke="rgba(11,18,14,0.10)" stroke-width="0.5" />
+            <!-- volume bars (base y=128) -->
+            <rect x="4"   y="119" width="20" height="9"  fill="#6B7672" opacity="0.22" />
+            <rect x="36"  y="121" width="20" height="7"  fill="#6B7672" opacity="0.22" />
+            <rect x="68"  y="117" width="20" height="11" fill="#6B7672" opacity="0.22" />
+            <rect x="100" y="120" width="20" height="8"  fill="#6B7672" opacity="0.22" />
+            <rect x="132" y="115" width="20" height="13" fill="#6B7672" opacity="0.22" />
+            <rect x="164" y="118" width="20" height="10" fill="#6B7672" opacity="0.22" />
+            <rect x="196" y="113" width="20" height="15" fill="#6B7672" opacity="0.22" />
+            <rect x="228" y="116" width="20" height="12" fill="#6B7672" opacity="0.22" />
+            <rect x="260" y="111" width="20" height="17" fill="#6B7672" opacity="0.22" />
+            <rect x="292" y="114" width="20" height="14" fill="#6B7672" opacity="0.22" />
+            <rect x="324" y="109" width="20" height="19" fill="#6B7672" opacity="0.28" />
+            <rect x="356" y="112" width="20" height="16" fill="#6B7672" opacity="0.28" />
+            <rect x="388" y="107" width="20" height="21" fill="#EC662D" opacity="0.45" />
+            <rect x="420" y="110" width="20" height="18" fill="#EC662D" opacity="0.45" />
+            <rect x="452" y="104" width="20" height="24" fill="#EC662D" opacity="0.55" />
+            <rect x="484" y="106" width="20" height="22" fill="#EC662D" opacity="0.55" />
+            <rect x="516" y="101" width="20" height="27" fill="#EC662D" opacity="0.6" />
+            <rect x="548" y="98"  width="20" height="30" fill="#EC662D" opacity="0.6" />
+          </svg>
+          <div class="cr-axis">
+            <span>昨收 <b>$983</b></span>
+            <span>高 <b>$998</b></span>
+            <span>低 <b>$982</b></span>
+            <span>VWAP <b>$991</b></span>
+            <span>VOL <b>14,820</b> 張</span>
+          </div>
+          <div class="hc-chart-foot">
+            <span>open · $983</span>
+            <span class="mid">— it never came back down.</span>
+            <span>close · $997</span>
+          </div>
+        </div>
+
+        <div class="hc-strip">
+          <div class="item"><span class="lbl">%</span><span class="val cta">+1.42</span></div>
+          <div class="item"><span class="lbl">share</span><span class="val cta">32%</span></div>
+          <div class="item"><span class="lbl">held</span><span class="val">412d</span></div>
+          <div class="item"><span class="lbl">last note</span><span class="val">04 / 22</span></div>
+        </div>
+      </div>
+
+      <!-- narrative with drop cap -->
+      <p class="t-lede">
+        <span class="dcap">台</span>積電法說會的餘溫還沒散去。週四宣布的資本支出維持高檔，週一資金又流回 — 一個我們已經看過很多次的循環。<em>+5,820 中的 5,820</em>，就是它一檔扛下的。
+      </p>
+
+      <p class="t-body">
+        聯發科今天罕見地跟上節奏 — 過去一週它落後台積電約 2.1 個百分點，今天追回了 0.5。這不算翻身，但值得記下。鴻海是這一組的逆風者：AI 伺服器消息冷卻 + 法人下修出貨預期 — 不是大事，但是訊號。<em>它已經連續第 3 天小跌</em>，需要繼續觀察。
+      </p>
+
+      <!-- pull quote: hangs into marginalia -->
+      <div class="pq">
+        <blockquote>
+          當組合的順風日來自一處，<br/>
+          逆風日也將來自<em>同處</em>。
+        </blockquote>
+        <cite>editorial · § 2.1 · on concentration</cite>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="pf">
+    <span class="l">順 · 047</span>
+    <span class="mid">a quiet daily</span>
+    <span class="r">03</span>
+  </div>
+</div>
+
+<!-- ===== P4 · §2.2 下游 ===== -->
+<div class="page">
+  <div class="ph">
+    <span class="l">28 · IV · MMXXV</span>
+    <span class="mid">§ 2.2 · the downstream current</span>
+    <span class="r">p. 04</span>
+  </div>
+
+  <div class="body">
+
+    <aside class="marg">
+      <div class="m-date">
+        <strong>§ 2.2</strong>
+        the<br/>
+        downstream<br/>
+        current
+      </div>
+
+      <div class="m-rule"></div>
+
+      <div class="m-section-pull" style="margin-top: 0; padding-top: 0; border-top: none;">
+        one carries<br/>
+        the room.<br/>
+        <span>two diverge.</span>
+      </div>
+
+      <div class="rc-marg-mini" style="margin-top: auto;">
+        <div class="lbl">today, downstream</div>
+        <div class="item"><span class="iname">3017 奇鋐</span><span class="ival">+3,140</span></div>
+        <div class="item"><span class="iname">2382 廣達</span><span class="ival" style="color:var(--iron)">+180</span></div>
+        <div class="item"><span class="iname">3231 緯創</span><span class="ival" style="color:var(--neg)">−640</span></div>
+      </div>
+    </aside>
+
+    <div class="main">
+
+      <div class="section-num">§ 2.2</div>
+      <h2 class="section-title">下游分歧，<br/><em>奇鋐</em>單兵突進。</h2>
+      <div class="section-zh-en">The downstream current · one name carries a divided room.</div>
+
+      <!-- HERO: 奇鋐 -->
+      <div class="hero-card">
+        <div class="hc-kicker">
+          <span class="ka">today's anchor</span>
+          <span class="kb">§ 2.2 · the lead</span>
+        </div>
+
+        <div class="hc-main">
+          <div class="hc-big"><span class="sym">+$</span>3,140</div>
+          <div class="hc-name-block">
+            <div class="hc-name">奇鋐</div>
+            <div class="hc-code">3017 · TAIEX · cooling</div>
+            <div class="hc-name-extra">Morgan raised the target before open. <em>Buyers followed.</em></div>
+          </div>
+        </div>
+
+        <div class="hc-chart rich">
+          <div class="cr-head">
+            <span class="cr-t">intraday · 09:00–13:30</span>
+            <span class="cr-legend">
+              <span class="lg"><i class="sw price"></i>價</span>
+              <span class="lg"><i class="sw vwap"></i>均價</span>
+              <span class="lg"><i class="sw ref"></i>昨收</span>
+              <span class="lg"><i class="sw vol"></i>量</span>
+            </span>
+            <span class="pct">+2.81%</span>
+          </div>
+          <svg viewBox="0 0 600 132" preserveAspectRatio="none">
+            <polygon points="0,70 24,68 48,63 72,66 96,60 120,54 144,49 168,44 192,41 216,35 240,32 264,28 288,25 312,22 336,20 360,18 384,16 408,14 432,12 456,11 480,10 504,9 528,8 552,8 576,7 600,6 600,70 0,70" fill="#EC662D" opacity="0.08" />
+            <line x1="0" y1="70" x2="600" y2="70" stroke="rgba(11,18,14,0.32)" stroke-width="0.8" stroke-dasharray="4 4" />
+            <polyline points="0,70 60,66 120,60 180,53 240,46 300,40 360,34 420,28 480,22 540,16 600,12" fill="none" stroke="#6B7672" stroke-width="1.1" stroke-dasharray="5 4" stroke-linejoin="round" />
+            <polyline points="0,70 24,68 48,63 72,66 96,60 120,54 144,49 168,44 192,41 216,35 240,32 264,28 288,25 312,22 336,20 360,18 384,16 408,14 432,12 456,11 480,10 504,9 528,8 552,8 576,7 600,6" fill="none" stroke="#EC662D" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" />
+            <line x1="0" y1="92" x2="600" y2="92" stroke="rgba(11,18,14,0.10)" stroke-width="0.5" />
+            <rect x="4"   y="118" width="20" height="10" fill="#6B7672" opacity="0.22" />
+            <rect x="36"  y="120" width="20" height="8"  fill="#6B7672" opacity="0.22" />
+            <rect x="68"  y="115" width="20" height="13" fill="#6B7672" opacity="0.22" />
+            <rect x="100" y="117" width="20" height="11" fill="#6B7672" opacity="0.22" />
+            <rect x="132" y="112" width="20" height="16" fill="#EC662D" opacity="0.4" />
+            <rect x="164" y="114" width="20" height="14" fill="#6B7672" opacity="0.28" />
+            <rect x="196" y="109" width="20" height="19" fill="#EC662D" opacity="0.45" />
+            <rect x="228" y="112" width="20" height="16" fill="#EC662D" opacity="0.45" />
+            <rect x="260" y="106" width="20" height="22" fill="#EC662D" opacity="0.5" />
+            <rect x="292" y="109" width="20" height="19" fill="#EC662D" opacity="0.5" />
+            <rect x="324" y="103" width="20" height="25" fill="#EC662D" opacity="0.55" />
+            <rect x="356" y="106" width="20" height="22" fill="#EC662D" opacity="0.55" />
+            <rect x="388" y="100" width="20" height="28" fill="#EC662D" opacity="0.6" />
+            <rect x="420" y="104" width="20" height="24" fill="#EC662D" opacity="0.6" />
+            <rect x="452" y="99"  width="20" height="29" fill="#EC662D" opacity="0.65" />
+            <rect x="484" y="102" width="20" height="26" fill="#EC662D" opacity="0.65" />
+            <rect x="516" y="97"  width="20" height="31" fill="#EC662D" opacity="0.7" />
+            <rect x="548" y="95"  width="20" height="33" fill="#EC662D" opacity="0.7" />
+          </svg>
+          <div class="cr-axis">
+            <span>昨收 <b>$270</b></span>
+            <span>高 <b>$279</b></span>
+            <span>低 <b>$269</b></span>
+            <span>VWAP <b>$275</b></span>
+            <span>VOL <b>38,400</b> 張</span>
+          </div>
+          <div class="hc-chart-foot">
+            <span>open · $270</span>
+            <span class="mid">— morgan raised target at 09:05.</span>
+            <span>close · $278</span>
+          </div>
+        </div>
+
+        <div class="hc-strip">
+          <div class="item"><span class="lbl">%</span><span class="val cta">+2.81</span></div>
+          <div class="item"><span class="lbl">share</span><span class="val cta">17%</span></div>
+          <div class="item"><span class="lbl">held</span><span class="val">96d</span></div>
+          <div class="item"><span class="lbl">last note</span><span class="val">04 / 14</span></div>
+        </div>
+      </div>
+
+      <!-- SUPPORTING PAIR -->
+      <div class="sup-cast">
+        <div class="sup-cast-header">
+          <span class="scka">the rest of the cast</span>
+          <span class="sckb">two names · divided</span>
+        </div>
+
+        <div class="sup-cast-row">
+          <div class="sup-card">
+            <div class="sup-kicker">held the line — <em>barely.</em></div>
+            <div class="sup-big muted"><span class="sym">+$</span>180</div>
+            <div class="sup-name">廣達 <span class="sup-code">2382 · ODM</span></div>
+            <div class="sup-spark">
+              <svg viewBox="0 0 200 40" preserveAspectRatio="none">
+                <line x1="0" y1="28" x2="200" y2="28" stroke="rgba(11,18,14,0.12)" stroke-width="0.6" stroke-dasharray="3 4" />
+                <polyline points="0,28 25,27 50,28 75,27 100,28 125,27 150,26 175,26 200,25"
+                  fill="none" stroke="#6B7672" stroke-width="1.4" stroke-linejoin="round" />
+                <circle cx="200" cy="25" r="2" fill="#6B7672" />
+              </svg>
+            </div>
+            <div class="sup-strip">
+              <span><span>%</span><span class="val">+0.12</span></span>
+              <span><span>held</span><span class="val">158d</span></span>
+            </div>
+          </div>
+
+          <div class="sup-card">
+            <div class="sup-kicker">broke the 5-day. <em>fourth in a row.</em></div>
+            <div class="sup-big neg"><span class="sym">−$</span>640</div>
+            <div class="sup-name">緯創 <span class="sup-code">3231 · ODM</span></div>
+            <div class="sup-spark">
+              <svg viewBox="0 0 200 40" preserveAspectRatio="none">
+                <line x1="0" y1="18" x2="200" y2="18" stroke="rgba(11,18,14,0.12)" stroke-width="0.6" stroke-dasharray="3 4" />
+                <polyline points="0,18 25,19 50,21 75,22 100,24 125,26 150,28 175,30 200,32"
+                  fill="none" stroke="#B83A3A" stroke-width="1.4" stroke-linejoin="round" />
+                <circle cx="200" cy="32" r="2" fill="#B83A3A" />
+              </svg>
+            </div>
+            <div class="sup-strip">
+              <span><span>%</span><span class="val neg">−0.54</span></span>
+              <span><span>held</span><span class="val">243d</span></span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <p class="t-lede">
+        <span class="dcap">今</span>天的下游是分裂的。奇鋐 +2.81%、單檔貢獻 +3,140，是今天第二大功臣 — <em>散熱類股的主導再度被它領走</em>。法人摩根今早上修目標價，盤中明顯有買盤。緯創、廣達則沒能跟上 — 當奇鋐單兵衝刺、<em>同類股出現顯著落後</em>，這不是健康的訊號。
+      </p>
+
+    </div>
+  </div>
+
+  <div class="pf">
+    <span class="l">順 · 047</span>
+    <span class="mid">a quiet daily</span>
+    <span class="r">04</span>
+  </div>
+</div>
+
+<!-- ===== P5 · §2.3 金融 ===== -->
+<div class="page">
+  <div class="ph">
+    <span class="l">28 · IV · MMXXV</span>
+    <span class="mid">§ 2.3 · the banks current</span>
+    <span class="r">p. 05</span>
+  </div>
+
+  <div class="body">
+
+    <aside class="marg">
+      <div class="m-date">
+        <strong>§ 2.3</strong>
+        the banks<br/>
+        current
+      </div>
+
+      <div class="m-rule"></div>
+
+      <div class="m-section-pull" style="margin-top: 0; padding-top: 0; border-top: none;">
+        a held line —<br/>
+        <span>no leader.</span>
+      </div>
+
+      <div class="rc-marg-note" style="margin-top: 16mm;">
+        升息預期<br/>
+        從本月初<br/>
+        <em>65%</em> →<br/>
+        本日 <em>38%</em>。<br/>
+        利差預期<br/>
+        偏負面，<br/>
+        市場尚未<br/>
+        消化。
+      </div>
+
+      <div class="rc-marg-mini" style="margin-top: auto;">
+        <div class="lbl">next event</div>
+        <div class="item"><span class="iname">5 / 15</span><span class="ival">央行理監事</span></div>
+      </div>
+    </aside>
+
+    <div class="main">
+
+      <div class="section-num">§ 2.3</div>
+      <h2 class="section-title">金融三檔，<br/><em>守住</em>但沒人帶頭。</h2>
+      <div class="section-zh-en">The banks current · a held line, no leader.</div>
+
+      <!-- DIPTYCH: 中信金 / 國泰金 -->
+      <div class="diptych">
+        <div class="dip-cell">
+          <div class="dip-kicker">
+            <span class="ka">the only one with a pulse</span>
+            <span class="kb">§ 2.3 · 01</span>
+          </div>
+          <div class="dip-big"><span class="sym">+$</span>820</div>
+          <div class="dip-name-row">
+            <span class="dip-name">中信金</span>
+            <span class="dip-code">2891 · TAIEX</span>
+          </div>
+          <div class="dip-note">外資連 3 日小買，量縮但價穩。<em>族群裡唯一有點力氣的一檔。</em></div>
+          <div class="dip-chart">
+            <svg viewBox="0 0 200 36" preserveAspectRatio="none">
+              <line x1="0" y1="22" x2="200" y2="22" stroke="rgba(11,18,14,0.12)" stroke-width="0.6" stroke-dasharray="3 4" />
+              <polyline points="0,22 25,21 50,19 75,18 100,17 125,16 150,15 175,14 200,13"
+                fill="none" stroke="#EC662D" stroke-width="1.4" stroke-linejoin="round" />
+              <circle cx="200" cy="13" r="2.2" fill="#EC662D" />
+              <circle cx="0" cy="22" r="1.8" fill="white" stroke="#0B120E" stroke-width="0.7" />
+            </svg>
+          </div>
+          <div class="dip-strip">
+            <span><span>%</span><span class="val cta">+0.44</span></span>
+            <span><span>held</span><span class="val">312d</span></span>
+            <span><span>share</span><span class="val">4%</span></span>
+          </div>
+        </div>
+
+        <div class="dip-cell">
+          <div class="dip-kicker">
+            <span class="ka">a held line, no story</span>
+            <span class="kb">§ 2.3 · 02</span>
+          </div>
+          <div class="dip-big muted"><span class="sym">+$</span>120</div>
+          <div class="dip-name-row">
+            <span class="dip-name">國泰金</span>
+            <span class="dip-code">2882 · TAIEX</span>
+          </div>
+          <div class="dip-note">幾乎沒動。<em>「沒事就是好事」</em>—— 在這種日子裡。</div>
+          <div class="dip-chart">
+            <svg viewBox="0 0 200 36" preserveAspectRatio="none">
+              <line x1="0" y1="20" x2="200" y2="20" stroke="rgba(11,18,14,0.12)" stroke-width="0.6" stroke-dasharray="3 4" />
+              <polyline points="0,20 25,20 50,19 75,20 100,20 125,19 150,20 175,19 200,19"
+                fill="none" stroke="#6B7672" stroke-width="1.4" stroke-linejoin="round" />
+              <circle cx="200" cy="19" r="2.2" fill="#6B7672" />
+              <circle cx="0" cy="20" r="1.8" fill="white" stroke="#0B120E" stroke-width="0.7" />
+            </svg>
+          </div>
+          <div class="dip-strip">
+            <span><span>%</span><span class="val">+0.08</span></span>
+            <span><span>held</span><span class="val">287d</span></span>
+            <span><span>share</span><span class="val">1%</span></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Absent today note -->
+      <div class="dip-absent">
+        <span>absent today</span>
+        <span class="name"><em>富邦金</em> · 2881 · ex-dividend, 04 / 25 — light catch-up at open.</span>
+        <span>+$20</span>
+      </div>
+
+      <p class="t-lede" style="margin-top: 9mm;">
+        <span class="dcap">金</span>融三檔今天沒有故事 — 中信金小漲、國泰金持平、富邦金昨日除息今早小幅補漲。這是一個 <em>「沒事就是好事」</em> 的章節。
+      </p>
+
+      <p class="t-body">
+        五月升息預期持續鬆動 — 從本月初的 65% 機率降到今天的 38%。對銀行股的利差預期偏負面，但今天市場還沒消化。值得記下：<em>金融類股的下一個事件，在 5/15 央行理監事會</em>。
+      </p>
+
+      <div class="pq">
+        <blockquote>
+          持有，是一種<br/>
+          比交易更費力的事 ——<br/>
+          尤其是在<em>「什麼都沒發生」</em>的日子裡。
+        </blockquote>
+        <cite>editorial · § 2.3 · on stillness</cite>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="pf">
+    <span class="l">順 · 047</span>
+    <span class="mid">a quiet daily</span>
+    <span class="r">05</span>
+  </div>
+</div>
+
+<!-- ===== P6 · §3 持有狀態 ===== -->
+<div class="page">
+  <div class="ph">
+    <span class="l">28 · IV · MMXXV</span>
+    <span class="mid">§ 3 · the shape of holding</span>
+    <span class="r">p. 06</span>
+  </div>
+
+  <div class="body">
+
+    <aside class="marg">
+      <div class="m-date">
+        <strong>§ 3</strong>
+        the shape<br/>
+        of holding
+      </div>
+
+      <div class="m-rule"></div>
+
+      <div class="m-section-pull" style="margin-top: 0; padding-top: 0; border-top: none;">
+        one name,<br/>
+        <span>a third</span><br/>
+        of the room.
+      </div>
+
+      <div class="rc-marg-mini" style="margin-top: auto;">
+        <div class="lbl">concentration</div>
+        <div class="item"><span class="iname">AI / 半導體</span><span class="ival">60%</span></div>
+        <div class="item"><span class="iname">散熱 / 代工</span><span class="ival" style="color:var(--iron)">22%</span></div>
+        <div class="item"><span class="iname">金融</span><span class="ival" style="color:var(--iron)">12%</span></div>
+        <div class="item"><span class="iname">其他</span><span class="ival" style="color:var(--iron)">6%</span></div>
+      </div>
+    </aside>
+
+    <div class="main">
+
+      <div class="section-num">§ 3</div>
+      <h2 class="section-title">你今天的<br/><em>持有狀態</em>。</h2>
+      <div class="section-zh-en">The shape of holding · a snapshot of the room.</div>
+
+      <div class="stat-grid-2">
+        <div class="stat-block">
+          <div class="lbl">集中度 · top 1</div>
+          <div class="val">32%</div>
+          <div class="sub">台積電一檔 · 較上週 +1.8pp。當組合的命運越來越繫於一檔，順風日很爽，逆風日很痛。</div>
+        </div>
+        <div class="stat-block">
+          <div class="lbl">平均持有天數</div>
+          <div class="val">218<span style="font-size:24px;color:var(--iron);"> 天</span></div>
+          <div class="sub">中位數 195 天。最久 412 天（台積電）、最短 31 天（廣達加碼）。</div>
+        </div>
+        <div class="stat-block">
+          <div class="lbl">今日 vs 大盤</div>
+          <div class="val" style="color: var(--cta);">+0.21<span style="font-size:24px;">pp</span></div>
+          <div class="sub">今日 +0.61% vs 大盤 +0.40%。連續 3 日跑贏。</div>
+        </div>
+        <div class="stat-block">
+          <div class="lbl">5 日累積</div>
+          <div class="val">+1.24<span style="font-size:24px;">%</span></div>
+          <div class="sub">同期大盤 +0.88%。命中率 4 / 5 天，唯一逆風日是上週四（−0.18%）。</div>
+        </div>
+      </div>
+
+      <div class="donut-row">
+        <svg viewBox="0 0 120 120" aria-label="產業集中度">
+      <circle cx="60" cy="60" r="48" fill="none" stroke="#E5E2DD" stroke-width="22" />
+      <!-- AI 半導體 60% (216°) -->
+      <circle cx="60" cy="60" r="48" fill="none" stroke="#0B120E" stroke-width="22"
+              stroke-dasharray="180.96 301.59" transform="rotate(-90 60 60)" />
+      <!-- 散熱代工 22% (79°) start at 216° = -90+216 = 126° -->
+      <circle cx="60" cy="60" r="48" fill="none" stroke="#EC662D" stroke-width="22"
+              stroke-dasharray="66.36 301.59" stroke-dashoffset="-180.96" transform="rotate(-90 60 60)" />
+      <!-- 金融 12% -->
+      <circle cx="60" cy="60" r="48" fill="none" stroke="#6B7672" stroke-width="22"
+              stroke-dasharray="36.19 301.59" stroke-dashoffset="-247.32" transform="rotate(-90 60 60)" />
+      <!-- 其他 6% -->
+      <circle cx="60" cy="60" r="48" fill="none" stroke="#C8884A" stroke-width="22"
+              stroke-dasharray="18.10 301.59" stroke-dashoffset="-283.51" transform="rotate(-90 60 60)" />
+    </svg>
+        <div class="donut-legend">
+          <div class="item"><span class="swatch" style="background:#0B120E"></span><span>AI / 半導體</span><span class="pct">60%</span><span class="n">5 檔</span></div>
+          <div class="item"><span class="swatch" style="background:#EC662D"></span><span>散熱 / 代工</span><span class="pct">22%</span><span class="n">3 檔</span></div>
+          <div class="item"><span class="swatch" style="background:#6B7672"></span><span>金融</span><span class="pct">12%</span><span class="n">3 檔</span></div>
+          <div class="item"><span class="swatch" style="background:#C8884A"></span><span>其他</span><span class="pct">6%</span><span class="n">9 檔</span></div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="pf">
+    <span class="l">順 · 047</span>
+    <span class="mid">a quiet daily</span>
+    <span class="r">06</span>
+  </div>
+</div>
+
+<!-- ===== P7 · §4 群像成績 ===== -->
+<div class="page">
+  <div class="ph">
+    <span class="l">28 · IV · MMXXV</span>
+    <span class="mid">§ 4 · the roll call</span>
+    <span class="r">p. 07</span>
+  </div>
+
+  <div class="body">
+
+    <!-- marginalia: total + winners/losers summary -->
+    <aside class="marg">
+      <div class="m-date">
+        <strong>§ 4</strong>
+        the roll<br/>
+        call
+      </div>
+
+      <div class="m-rule"></div>
+
+      <div class="rc-marg-total">
+        <div class="lbl">today total</div>
+        <div class="big">+13,100</div>
+        <div class="sub">across 20 holdings,<br/>13 ↑ &nbsp;5 ↓ &nbsp;2 ─</div>
+      </div>
+
+      <div class="rc-marg-note">
+        <em>"</em>八檔有戲，<br/>
+        其餘十二檔<br/>
+        在自己的<br/>
+        節奏裡。<em>"</em>
+      </div>
+
+      <div class="rc-marg-mini">
+        <div class="lbl">top 3 today</div>
+        <div class="item"><span class="iname">2330 台積電</span><span class="ival">+5,820</span></div>
+        <div class="item"><span class="iname">3017 奇鋐</span><span class="ival">+3,140</span></div>
+        <div class="item"><span class="iname">2454 聯發科</span><span class="ival">+1,240</span></div>
+      </div>
+
+      <div class="rc-marg-mini">
+        <div class="lbl">bottom 3</div>
+        <div class="item"><span class="iname">3231 緯創</span><span class="ival" style="color:var(--neg)">−640</span></div>
+        <div class="item"><span class="iname">2317 鴻海</span><span class="ival" style="color:var(--neg)">−320</span></div>
+        <div class="item"><span class="iname">1301 台塑</span><span class="ival" style="color:var(--neg)">−240</span></div>
+      </div>
+    </aside>
+
+    <!-- main -->
+    <div class="main">
+
+      <div class="section-num">§ 4</div>
+      <h2 class="section-title">20 檔的<br/><em>今日成績</em>。</h2>
+      <div class="section-zh-en">The roll call · grouped by industry, ordered by code.</div>
+
+      <!-- AI / semicon -->
+      <div class="rc-group">
+        <div class="rc-group-header">
+          <span class="gname">AI / 半導體 <span class="gen">five names.</span></span>
+          <span class="gsum">5 檔 · today <strong>+6,740</strong></span>
+        </div>
+        <div class="rc-row lead">
+          <span class="r-code">2330</span>
+          <span class="r-name">台積電</span>
+          <span class="r-spark"><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline points="0,18 12,16 24,14 36,12 48,10 60,8 72,7 84,5 96,3 100,3" fill="none" stroke="#2F7A45" stroke-width="1.4" /></svg></span>
+          <span class="r-pct pos">+1.42%</span>
+          <span class="r-contri pos">+5,820</span>
+          <span class="r-days">412d</span>
+        </div>
+        <div class="rc-row">
+          <span class="r-code">2317</span>
+          <span class="r-name">鴻海</span>
+          <span class="r-spark"><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline points="0,11 12,10 24,12 36,11 48,13 60,12 72,14 84,15 96,17 100,17" fill="none" stroke="#B83A3A" stroke-width="1.4" /></svg></span>
+          <span class="r-pct neg">−0.18%</span>
+          <span class="r-contri neg">−320</span>
+          <span class="r-days">195d</span>
+        </div>
+        <div class="rc-row">
+          <span class="r-code">2454</span>
+          <span class="r-name">聯發科</span>
+          <span class="r-spark"><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline points="0,16 12,17 24,15 36,14 48,12 60,13 72,11 84,9 96,8 100,7" fill="none" stroke="#2F7A45" stroke-width="1.4" /></svg></span>
+          <span class="r-pct pos">+0.88%</span>
+          <span class="r-contri pos">+1,240</span>
+          <span class="r-days">280d</span>
+        </div>
+        <div class="rc-row">
+          <span class="r-code">3034</span>
+          <span class="r-name">聯詠</span>
+          <span class="r-spark"><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline points="0,14 12,13 24,14 36,13 48,12 60,13 72,12 84,11 96,12 100,11" fill="none" stroke="#2F7A45" stroke-width="1.4" /></svg></span>
+          <span class="r-pct pos">+0.31%</span>
+          <span class="r-contri pos">+220</span>
+          <span class="r-days">122d</span>
+        </div>
+        <div class="rc-row">
+          <span class="r-code">3711</span>
+          <span class="r-name">日月光投控</span>
+          <span class="r-spark"><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline points="0,12 12,12 24,13 36,12 48,13 60,14 72,13 84,14 96,15 100,14" fill="none" stroke="#B83A3A" stroke-width="1.4" /></svg></span>
+          <span class="r-pct neg">−0.14%</span>
+          <span class="r-contri neg">−220</span>
+          <span class="r-days">163d</span>
+        </div>
+      </div>
+
+      <!-- 散熱 / 代工 -->
+      <div class="rc-group">
+        <div class="rc-group-header">
+          <span class="gname">散熱 / 代工 <span class="gen">three names.</span></span>
+          <span class="gsum">3 檔 · today <strong>+2,680</strong></span>
+        </div>
+        <div class="rc-row">
+          <span class="r-code">2382</span>
+          <span class="r-name">廣達</span>
+          <span class="r-spark"><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline points="0,14 12,14 24,13 36,14 48,13 60,14 72,13 84,13 96,12 100,12" fill="none" stroke="#6B7672" stroke-width="1.4" /></svg></span>
+          <span class="r-pct pos">+0.12%</span>
+          <span class="r-contri pos">+180</span>
+          <span class="r-days">158d</span>
+        </div>
+        <div class="rc-row lead">
+          <span class="r-code">3017</span>
+          <span class="r-name">奇鋐</span>
+          <span class="r-spark"><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline points="0,20 12,18 24,15 36,12 48,10 60,8 72,6 84,4 96,3 100,2" fill="none" stroke="#2F7A45" stroke-width="1.4" /></svg></span>
+          <span class="r-pct pos">+2.81%</span>
+          <span class="r-contri pos">+3,140</span>
+          <span class="r-days">96d</span>
+        </div>
+        <div class="rc-row">
+          <span class="r-code">3231</span>
+          <span class="r-name">緯創</span>
+          <span class="r-spark"><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline points="0,10 12,11 24,13 36,14 48,15 60,16 72,17 84,18 96,19 100,19" fill="none" stroke="#B83A3A" stroke-width="1.4" /></svg></span>
+          <span class="r-pct neg">−0.54%</span>
+          <span class="r-contri neg">−640</span>
+          <span class="r-days">243d</span>
+        </div>
+      </div>
+
+      <!-- 金融 -->
+      <div class="rc-group">
+        <div class="rc-group-header">
+          <span class="gname">金融 <span class="gen">three names.</span></span>
+          <span class="gsum">3 檔 · today <strong>+960</strong></span>
+        </div>
+        <div class="rc-row">
+          <span class="r-code">2882</span>
+          <span class="r-name">國泰金</span>
+          <span class="r-spark"><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline points="0,13 12,13 24,12 36,13 48,12 60,12 72,12 84,12 96,11 100,11" fill="none" stroke="#6B7672" stroke-width="1.4" /></svg></span>
+          <span class="r-pct pos">+0.08%</span>
+          <span class="r-contri pos">+120</span>
+          <span class="r-days">287d</span>
+        </div>
+        <div class="rc-row lead">
+          <span class="r-code">2891</span>
+          <span class="r-name">中信金</span>
+          <span class="r-spark"><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline points="0,15 12,14 24,13 36,12 48,11 60,11 72,10 84,9 96,8 100,8" fill="none" stroke="#2F7A45" stroke-width="1.4" /></svg></span>
+          <span class="r-pct pos">+0.44%</span>
+          <span class="r-contri pos">+820</span>
+          <span class="r-days">312d</span>
+        </div>
+        <div class="rc-row">
+          <span class="r-code">2881</span>
+          <span class="r-name">富邦金</span>
+          <span class="r-spark"><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline points="0,13 12,13 24,12 36,13 48,13 60,12 72,12 84,12 96,12 100,12" fill="none" stroke="#6B7672" stroke-width="1.4" /></svg></span>
+          <span class="r-pct pos">+0.05%</span>
+          <span class="r-contri pos">+20</span>
+          <span class="r-days">298d</span>
+        </div>
+      </div>
+
+      <!-- 其他 -->
+      <div class="rc-group">
+        <div class="rc-group-header">
+          <span class="gname">其他 <span class="gen">nine names.</span></span>
+          <span class="gsum">9 檔 · today <strong>+2,720</strong></span>
+        </div>
+        <div class="rc-row">
+          <span class="r-code">0050</span>
+          <span class="r-name">元大台灣 50</span>
+          <span class="r-spark"><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline points="0,14 12,13 24,12 36,13 48,12 60,11 72,11 84,10 96,10 100,9" fill="none" stroke="#2F7A45" stroke-width="1.4" /></svg></span>
+          <span class="r-pct pos">+0.41%</span>
+          <span class="r-contri pos">+820</span>
+          <span class="r-days">524d</span>
+        </div>
+        <div class="rc-row">
+          <span class="r-code">1216</span>
+          <span class="r-name">統一</span>
+          <span class="r-spark"><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline points="0,13 12,13 24,12 36,13 48,12 60,13 72,12 84,12 96,12 100,12" fill="none" stroke="#2F7A45" stroke-width="1.4" /></svg></span>
+          <span class="r-pct pos">+0.22%</span>
+          <span class="r-contri pos">+180</span>
+          <span class="r-days">198d</span>
+        </div>
+        <div class="rc-row">
+          <span class="r-code">1301</span>
+          <span class="r-name">台塑</span>
+          <span class="r-spark"><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline points="0,11 12,12 24,12 36,13 48,14 60,15 72,15 84,16 96,17 100,17" fill="none" stroke="#B83A3A" stroke-width="1.4" /></svg></span>
+          <span class="r-pct neg">−0.31%</span>
+          <span class="r-contri neg">−240</span>
+          <span class="r-days">217d</span>
+        </div>
+        <div class="rc-row">
+          <span class="r-code">1303</span>
+          <span class="r-name">南亞</span>
+          <span class="r-spark"><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline points="0,12 12,12 24,13 36,13 48,14 60,14 72,14 84,15 96,15 100,15" fill="none" stroke="#B83A3A" stroke-width="1.4" /></svg></span>
+          <span class="r-pct neg">−0.18%</span>
+          <span class="r-contri neg">−140</span>
+          <span class="r-days">217d</span>
+        </div>
+        <div class="rc-row">
+          <span class="r-code">2002</span>
+          <span class="r-name">中鋼</span>
+          <span class="r-spark"><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline points="0,13 12,13 24,13 36,13 48,13 60,13 72,13 84,13 96,13 100,13" fill="none" stroke="#6B7672" stroke-width="1.4" /></svg></span>
+          <span class="r-pct flat">±0.00%</span>
+          <span class="r-contri flat">±0</span>
+          <span class="r-days">385d</span>
+        </div>
+        <div class="rc-row">
+          <span class="r-code">2207</span>
+          <span class="r-name">和泰車</span>
+          <span class="r-spark"><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline points="0,14 12,13 24,12 36,11 48,11 60,10 72,10 84,9 96,9 100,8" fill="none" stroke="#2F7A45" stroke-width="1.4" /></svg></span>
+          <span class="r-pct pos">+0.55%</span>
+          <span class="r-contri pos">+440</span>
+          <span class="r-days">142d</span>
+        </div>
+        <div class="rc-row">
+          <span class="r-code">2412</span>
+          <span class="r-name">中華電</span>
+          <span class="r-spark"><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline points="0,13 12,12 24,12 36,12 48,12 60,11 72,11 84,11 96,11 100,11" fill="none" stroke="#2F7A45" stroke-width="1.4" /></svg></span>
+          <span class="r-pct pos">+0.16%</span>
+          <span class="r-contri pos">+260</span>
+          <span class="r-days">412d</span>
+        </div>
+        <div class="rc-row lead">
+          <span class="r-code">2603</span>
+          <span class="r-name">長榮</span>
+          <span class="r-spark"><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline points="0,16 12,14 24,12 36,10 48,8 60,7 72,6 84,5 96,4 100,4" fill="none" stroke="#2F7A45" stroke-width="1.4" /></svg></span>
+          <span class="r-pct pos">+1.24%</span>
+          <span class="r-contri pos">+1,140</span>
+          <span class="r-days">88d</span>
+        </div>
+        <div class="rc-row">
+          <span class="r-code">2912</span>
+          <span class="r-name">統一超</span>
+          <span class="r-spark"><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline points="0,13 12,13 24,12 36,12 48,12 60,11 72,11 84,11 96,11 100,10" fill="none" stroke="#2F7A45" stroke-width="1.4" /></svg></span>
+          <span class="r-pct pos">+0.31%</span>
+          <span class="r-contri pos">+260</span>
+          <span class="r-days">175d</span>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="pf">
+    <span class="l">順 · 047</span>
+    <span class="mid">a quiet daily</span>
+    <span class="r">07</span>
+  </div>
+</div>
+
+<!-- ===== P8 · §5 明日之問 ===== -->
+<div class="page">
+  <div class="ph">
+    <span class="l">28 · IV · MMXXV</span>
+    <span class="mid">§ 5 · tomorrow's question</span>
+    <span class="r">p. 08</span>
+  </div>
+
+  <div class="body">
+
+    <aside class="marg">
+      <div class="m-date">
+        <strong>§ 5</strong>
+        tomorrow's<br/>
+        question
+      </div>
+
+      <div class="m-rule"></div>
+
+      <div class="m-section-pull" style="margin-top: 0; padding-top: 0; border-top: none;">
+        one portfolio,<br/>
+        <span>one fragility</span><br/>
+        worth naming.
+      </div>
+
+      <div class="rc-marg-mini" style="margin-top: auto;">
+        <div class="lbl">tomorrow · watch</div>
+        <div class="item"><span class="iname">台積電 季線</span><span class="ival">$952</span></div>
+        <div class="item"><span class="iname">大盤 月線</span><span class="ival">21,480</span></div>
+        <div class="item"><span class="iname">奇鰐 前高</span><span class="ival">$281</span></div>
+      </div>
+
+      <div class="rc-marg-mini">
+        <div class="lbl">events</div>
+        <div class="item"><span class="iname">5 / 15</span><span class="ival">央行理監事</span></div>
+      </div>
+    </aside>
+
+    <div class="main">
+
+      <div class="section-num">§ 5</div>
+      <h2 class="section-title">明日，最該<br/><em>盯住</em>的一件事。</h2>
+      <div class="section-zh-en">Tomorrow's question · one fragility, named.</div>
+
+      <div class="q-hero">
+        <blockquote>若台積電明日回吐 <em>1.5%</em>，<br/>你的組合，靠誰扃？</blockquote>
+      </div>
+
+      <div class="q-list">
+        <div class="q-item">
+          <span class="rn">i.</span>
+          <span class="qt">集中度是今天的功臣，<strong>也是明天的風險</strong>。台積電一檔扃 32%，回檔時也會一檔拖累 32%。</span>
+          <span class="qc">2330</span>
+        </div>
+        <div class="q-item">
+          <span class="rn">ii.</span>
+          <span class="qt">奇鰐單兵衝刺到 <strong>+2.81%</strong>，留意明日是否量縮拉回 —— 法人目標價已反映。</span>
+          <span class="qc">3017</span>
+        </div>
+        <div class="q-item">
+          <span class="rn">iii.</span>
+          <span class="qt">緯創連 <strong>4 日</strong>破線，這檔的買進邏輯是否還在？今晚 ritual 該確認停損。</span>
+          <span class="qc">3231</span>
+        </div>
+        <div class="q-item">
+          <span class="rn">iv.</span>
+          <span class="qt">金融三檔沒有故事，但 <strong>5/15 央行</strong>是轉折點 —— 利差預期偏負，先別加碼。</span>
+          <span class="qc">2891 · 2882</span>
+        </div>
+      </div>
+
+      <div class="colophon">
+        <span>順 · Shun · 047</span>
+        <span class="mid">— a quiet daily, prepared for 你.</span>
+        <span>End · p. 08</span>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="pf">
+    <span class="l">順 · 047</span>
+    <span class="mid">a quiet daily</span>
+    <span class="r">08</span>
+  </div>
+</div>
+
+<script>
+function setCover(which) {
+  const c = document.getElementById('cover-c');
+  const d = document.getElementById('cover-d');
+  const bc = document.getElementById('btn-c');
+  const bd = document.getElementById('btn-d');
+  if (which === 'c') {
+    c.classList.remove('hidden');
+    d.classList.add('hidden');
+    bc.classList.add('active');
+    bd.classList.remove('active');
+  } else {
+    c.classList.add('hidden');
+    d.classList.remove('hidden');
+    bc.classList.remove('active');
+    bd.classList.add('active');
+  }
+  try { localStorage.setItem('shun_cover', which); } catch(e) {}
+}
+// restore preference
+try {
+  const pref = localStorage.getItem('shun_cover');
+  if (pref === 'd') setCover('d');
+} catch(e) {}
+</script>
+
+</body>
+</html>

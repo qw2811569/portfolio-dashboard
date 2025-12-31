@@ -1,0 +1,11 @@
+[Unit]
+Description=Natural CI reconcile after every boot and every 30 seconds
+
+[Timer]
+OnBootSec=20s
+OnUnitInactiveSec=30s
+AccuracySec=1s
+Unit=jcv-ci-reconcile.service
+
+[Install]
+WantedBy=timers.target

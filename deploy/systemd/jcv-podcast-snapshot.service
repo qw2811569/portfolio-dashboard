@@ -1,0 +1,33 @@
+[Unit]
+Description=JCV Podcast Cron Snapshot VM worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=chenkuichen
+WorkingDirectory=/home/chenkuichen/app/portfolio-dashboard
+Environment=WORKSPACE_ROOT=/home/chenkuichen/app/portfolio-dashboard
+# R4 fix: cron internally publishes dashboard HTML to nginx root (no longer
+# relies on ExecStartPost — that only fired on `systemctl start`, not on
+# manual node-runs, leaving /var/www stale).
+Environment=PODCAST_DASHBOARD_PUBLISH_PATH=/var/www/podcast-dashboard/index.html
+EnvironmentFile=/home/chenkuichen/app/portfolio-dashboard/.env.local
+EnvironmentFile=-/etc/agent-bridge/secrets.env
+# 2026-06-05 (dashboard-honesty §D4): entry is the bootstrap, which dynamic-imports
+# podcast-cron.mjs and writes a crash-health marker even if a bad deploy makes the
+# cron module fail to LOAD (syntax error / missing dep) — so the dashboard turns
+# red instead of staying frozen-green. Requires `systemctl daemon-reload` + a unit
+# reinstall on deploy (the webhook does not auto-reinstall systemd units).
+# 程式碼來自已部署的 release，狀態留在 runtime repo（WorkingDirectory 與
+# WORKSPACE_ROOT 都不動；腳本改讀 WORKSPACE_ROOT 而非模組位置）。見
+# docs/decisions/2026-08-22-timer-fleet-stranded-on-pre-v2-tree.md
+ExecStart=/usr/bin/env node /var/www/app/current/scripts/podcast-cron-bootstrap.mjs
+# R2 fix S-C extension: after each cron run, publish dashboard HTML to nginx root.
+# Non-fatal — uses `-` prefix so cron run is not marked failed if cp errors.
+ExecStartPost=-/bin/sh -c 'cp /home/chenkuichen/app/portfolio-dashboard/.tmp/podcast-dashboard/index.html /var/www/podcast-dashboard/index.html 2>&1 | systemd-cat -t jcv-podcast-snapshot-publish'
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,102 @@
+name: Vitest Shadow
+run-name: Vitest shadow for CI ${{ github.event.workflow_run.id }}/${{ github.event.workflow_run.run_attempt }}
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  vitest-shadow:
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON('["self-hosted","jcv-code-dev-ci"]') }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Identify the exact CI attempt
+        id: source
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # No checkout, cache, or artifact from the triggering run before this step.
+        run: |
+          node --input-type=module <<'JS'
+          import { execFileSync } from 'node:child_process'
+          import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
+
+          const env = process.env
+          const { workflow_run: run, repository } = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'))
+          const sha = /^[a-f0-9]{40}$/
+          const positive = (n) => Number.isSafeInteger(n) && n > 0
+          const summary = (line) => appendFileSync(env.GITHUB_STEP_SUMMARY, line + '\n')
+          if (!positive(run?.id) || !positive(run?.run_attempt)) throw new Error('Invalid source run identity')
+          summary(`Source CI run: ${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${run.id}/attempts/${run.run_attempt}`)
+
+          const pr = run.pull_requests?.[0]
+          if (
+            run.event !== 'pull_request' || run.path !== '.github/workflows/ci.yml' ||
+            run.status !== 'completed' || !positive(repository?.id) ||
+            run.head_repository?.id !== repository.id ||
+            run.pull_requests?.length !== 1 || pr?.head?.repo?.id !== repository.id ||
+            pr?.base?.repo?.id !== repository.id || pr.base.ref !== 'main' ||
+            !sha.test(run.head_sha) || pr.head.sha !== run.head_sha || !sha.test(pr.base.sha)
+          ) {
+            summary('Unmeasured: no unique same-repository main PR snapshot for this CI attempt.')
+            process.exit(0)
+          }
+
+          const res = JSON.parse(execFileSync('gh', [
+            'api',
+            `repos/${env.GITHUB_REPOSITORY}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`,
+          ], { encoding: 'utf8', timeout: 15000, maxBuffer: 4194304 }))
+          // The main policy judges this record together with the workflow and command chain.
+          const record = { run: { id: run.id, run_attempt: run.run_attempt, head_sha: run.head_sha }, inventory: res }
+          writeFileSync(`${env.RUNNER_TEMP}/vitest-shadow-source.json`, JSON.stringify(record))
+          appendFileSync(env.GITHUB_OUTPUT, `base=${pr.base.sha}\nhead=${run.head_sha}\n`)
+          JS
+      - uses: actions/checkout@v4
+        if: steps.source.outputs.head != ''
+        with:
+          fetch-depth: 0
+          ref: ${{ steps.source.outputs.head }}
+          persist-credentials: false
+      # Classify and bind the source run before installing anything from the PR head.
+      # The default-branch policy runs from RUNNER_TEMP and imports only Node built-ins.
+      - name: Classify with the main policy before install
+        id: classify
+        if: steps.source.outputs.head != ''
+        timeout-minutes: 1
+        env:
+          VITEST_SHADOW_BASE: ${{ steps.source.outputs.base }}
+          VITEST_SHADOW_HEAD: ${{ steps.source.outputs.head }}
+          VITEST_SHADOW_TRUSTED_MAIN: ${{ github.sha }}
+          VITEST_SHADOW_SOURCE: ${{ runner.temp }}/vitest-shadow-source.json
+        run: |
+          policy="$(mktemp -d "$RUNNER_TEMP/vitest-shadow-policy.XXXXXX")"
+          trap 'rm -rf -- "$policy"' EXIT
+          git show "$GITHUB_SHA:scripts/vitest-shadow-selection.mjs" > "$policy/vitest-shadow-selection.mjs"
+          git show "$GITHUB_SHA:scripts/vitest-shadow-smoke.json" > "$policy/vitest-shadow-smoke.json"
+          timeout -k 2s 30s node "$policy/vitest-shadow-selection.mjs" classify "$VITEST_SHADOW_BASE" "$VITEST_SHADOW_HEAD"
+      # Only a measured related candidate installs and loads Vitest from the PR head.
+      - if: steps.classify.outputs.next == 'select'
+        run: npm ci --ignore-scripts
+      - name: Record Vitest shadow selection
+        if: steps.classify.outputs.next == 'select'
+        timeout-minutes: 1
+        env:
+          VITEST_SHADOW_BASE: ${{ steps.source.outputs.base }}
+          VITEST_SHADOW_HEAD: ${{ steps.source.outputs.head }}
+          VITEST_SHADOW_TRUSTED_MAIN: ${{ github.sha }}
+          VITEST_SHADOW_SOURCE: ${{ runner.temp }}/vitest-shadow-source.json
+        run: |
+          policy="$(mktemp -d "$RUNNER_TEMP/vitest-shadow-policy.XXXXXX")"
+          trap 'rm -rf -- "$policy"' EXIT
+          git show "$GITHUB_SHA:scripts/vitest-shadow-selection.mjs" > "$policy/vitest-shadow-selection.mjs"
+          git show "$GITHUB_SHA:scripts/vitest-shadow-smoke.json" > "$policy/vitest-shadow-smoke.json"
+          timeout -k 2s 30s node "$policy/vitest-shadow-selection.mjs" select "$VITEST_SHADOW_BASE" "$VITEST_SHADOW_HEAD"

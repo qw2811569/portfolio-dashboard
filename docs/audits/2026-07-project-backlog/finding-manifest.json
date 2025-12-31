@@ -1,0 +1,1119 @@
+{
+  "baseline": "b6ae37da8",
+  "generated": "2026-07-23",
+  "count": 185,
+  "sha256": "97b2c8bb013c420cb2ef0556fbb9195b282519dcebf94c9d4168c290e2139385",
+  "note": "Frozen canonical projection (file+line+priority+batch) of the 2026-07 sweep. check pins each id/field against worklist+roadmap AND recomputes this sha256, comparing to EXPECTED_MANIFEST_SHA in backlog-tracker.mjs — editing this json is tamper-evident. status/desc are LIVE.",
+  "projection": {
+    "A-#10": {
+      "file": "api/brain.js",
+      "line": "468",
+      "priority": "P2",
+      "batch": 1
+    },
+    "A-#12": {
+      "file": "api/silent-drop-mute.js",
+      "line": "62",
+      "priority": "P2",
+      "batch": 1
+    },
+    "A-#14": {
+      "file": "api/_lib/auth-middleware.js",
+      "line": "76",
+      "priority": "P3",
+      "batch": 2
+    },
+    "A-#148": {
+      "file": "api/_lib/finmind-snapshot-fallback.js",
+      "line": "105",
+      "priority": "P2",
+      "batch": 1
+    },
+    "A-#15": {
+      "file": "api/_lib/auth-middleware.js",
+      "line": "50",
+      "priority": "P3",
+      "batch": 2
+    },
+    "A-#18": {
+      "file": "api/brain.js",
+      "line": "426",
+      "priority": "P3",
+      "batch": 1
+    },
+    "A-#19": {
+      "file": "api/debug-bridge-auth.js",
+      "line": "13",
+      "priority": "P3",
+      "batch": 2
+    },
+    "A-#194": {
+      "file": "api/report.js",
+      "line": "313",
+      "priority": "P2",
+      "batch": 1
+    },
+    "A-#8": {
+      "file": "api/brain.js",
+      "line": "398",
+      "priority": "P2",
+      "batch": 4
+    },
+    "B-#149": {
+      "file": "api/_lib/benchmark-snapshots.js",
+      "line": "20",
+      "priority": "P2",
+      "batch": 7
+    },
+    "B-#175": {
+      "file": "api/_lib/snapshot-walkback.js",
+      "line": "16",
+      "priority": "P3",
+      "batch": 5
+    },
+    "B-#20": {
+      "file": "api/daily-snapshot-status.js",
+      "line": "36",
+      "priority": "P3",
+      "batch": 2
+    },
+    "B-#97": {
+      "file": "api/cron/snapshot-portfolios.js",
+      "line": "469",
+      "priority": "P3",
+      "batch": 3
+    },
+    "C-#114": {
+      "file": "src/lib/tradeCsvParser.js",
+      "line": null,
+      "priority": "P3",
+      "batch": 9
+    },
+    "C-#119": {
+      "file": "src/components/log/LogPanel.jsx",
+      "line": "275",
+      "priority": "P2",
+      "batch": 11
+    },
+    "C-#145": {
+      "file": "src/lib/dataAdapters/twseShareholdingAdapter.js",
+      "line": "31",
+      "priority": "P2",
+      "batch": 8
+    },
+    "C-#182": {
+      "file": "api/research.js",
+      "line": "870",
+      "priority": "P3",
+      "batch": 10
+    },
+    "C-#195": {
+      "file": "api/finmind.js",
+      "line": "318",
+      "priority": "P3",
+      "batch": 8
+    },
+    "C-#201": {
+      "file": "src/lib/dailyPrintPayload.js",
+      "line": null,
+      "priority": "P3",
+      "batch": 6
+    },
+    "C-#203": {
+      "file": "src/components/holdings/HoldingSparkline.jsx",
+      "line": "59",
+      "priority": "P2",
+      "batch": 6
+    },
+    "C-#206": {
+      "file": "src/components/chips/ChipsPanel.jsx",
+      "line": "293",
+      "priority": "P3",
+      "batch": 13
+    },
+    "C-#23": {
+      "file": "src/components/holdings/HoldingDetailPane.jsx",
+      "line": "1829",
+      "priority": "P3",
+      "batch": 6
+    },
+    "C-#25": {
+      "file": "src/components/holdings/HoldingsGlanceViews.jsx",
+      "line": "279",
+      "priority": "P3",
+      "batch": 6
+    },
+    "C-#36": {
+      "file": "src/components/reports/DailyReadyState.jsx",
+      "line": "686",
+      "priority": "P2",
+      "batch": 10
+    },
+    "C-#37": {
+      "file": "api/cron/generate-daily-analysis.js",
+      "line": "2435",
+      "priority": "P2",
+      "batch": 6
+    },
+    "C-#40": {
+      "file": "src/lib/dailyReportHelpers.js",
+      "line": null,
+      "priority": "P2",
+      "batch": 6
+    },
+    "C-#52": {
+      "file": "src/components/overview/DashboardPanel.jsx",
+      "line": "1069",
+      "priority": "P2",
+      "batch": 5
+    },
+    "C-#57": {
+      "file": "src/lib/overviewCompare.js",
+      "line": "117",
+      "priority": "P2",
+      "batch": 5
+    },
+    "C-#59": {
+      "file": "src/lib/anxietyMetrics.js",
+      "line": "465",
+      "priority": "P2",
+      "batch": 7
+    },
+    "C-#60": {
+      "file": "src/lib/concentrationMetrics.js",
+      "line": "72",
+      "priority": "P2",
+      "batch": 6
+    },
+    "C-#62": {
+      "file": "src/hooks/usePortfolioManagement.js",
+      "line": null,
+      "priority": "P2",
+      "batch": 6
+    },
+    "C-#63": {
+      "file": "src/hooks/usePortfolioDerivedData.js",
+      "line": null,
+      "priority": "P2",
+      "batch": 6
+    },
+    "C-#67": {
+      "file": "src/lib/portfolioMetrics.js",
+      "line": null,
+      "priority": "P3",
+      "batch": 14
+    },
+    "C-#7": {
+      "file": "scripts/vm-deploy-webhook.mjs",
+      "line": "148",
+      "priority": "P2",
+      "batch": 3
+    },
+    "D-#105": {
+      "file": "src/components/trade/TradePanel.jsx",
+      "line": "788",
+      "priority": "P2",
+      "batch": 9
+    },
+    "D-#123": {
+      "file": "api/_lib/trade-audit.js",
+      "line": "103",
+      "priority": "P3",
+      "batch": 1
+    },
+    "D-#136": {
+      "file": "api/cron/collect-target-prices.js",
+      "line": "296",
+      "priority": "P3",
+      "batch": 3
+    },
+    "D-#137": {
+      "file": "api/cron/finmind-health.js",
+      "line": "60",
+      "priority": "P3",
+      "batch": 3
+    },
+    "D-#138": {
+      "file": "deploy/systemd/jcv-warm-finmind-dataset@.service",
+      "line": null,
+      "priority": "P3",
+      "batch": 3
+    },
+    "D-#144": {
+      "file": "src/lib/dataAdapters/finmindRevenueAdapter.js",
+      "line": "55",
+      "priority": "P2",
+      "batch": 8
+    },
+    "D-#153": {
+      "file": "src/lib/dataAdapters/finmindFundamentalsMapper.js",
+      "line": "106",
+      "priority": "P2",
+      "batch": 7
+    },
+    "D-#158": {
+      "file": "src/lib/dataAdapters/finmindValuationAdapter.js",
+      "line": "137",
+      "priority": "P3",
+      "batch": 8
+    },
+    "D-#160": {
+      "file": "src/lib/dataAdapters/finmindTargetsMapper.js",
+      "line": "53",
+      "priority": "P3",
+      "batch": 5
+    },
+    "D-#165": {
+      "file": "src/lib/dataAdapters/twseShareholdingAdapter.js",
+      "line": "189",
+      "priority": "P3",
+      "batch": 8
+    },
+    "D-#172": {
+      "file": "api/_lib/chips-snapshot-store.js",
+      "line": "131",
+      "priority": "P3",
+      "batch": 13
+    },
+    "D-#181": {
+      "file": "src/lib/stockSignalsBatch.js",
+      "line": null,
+      "priority": "P2",
+      "batch": 7
+    },
+    "D-#214": {
+      "file": "src/components/AppPanels.jsx",
+      "line": "303",
+      "priority": "P2",
+      "batch": 14
+    },
+    "D-#231": {
+      "file": "src/hooks/useContributionPoints.js",
+      "line": null,
+      "priority": "P3",
+      "batch": 14
+    },
+    "D-#31": {
+      "file": "src/components/chips/ChipsPanel.jsx",
+      "line": "99",
+      "priority": "P2",
+      "batch": 13
+    },
+    "D-#45": {
+      "file": "src/lib/dailyReportHelpers.js",
+      "line": "221",
+      "priority": "P3",
+      "batch": 4
+    },
+    "D-#56": {
+      "file": "src/lib/portfolioMetrics.js",
+      "line": "97",
+      "priority": "P2",
+      "batch": 7
+    },
+    "D-#61": {
+      "file": "src/lib/anxietyMetrics.js",
+      "line": null,
+      "priority": "P2",
+      "batch": 7
+    },
+    "D-#70": {
+      "file": "api/cron/collect-news.js",
+      "line": "444",
+      "priority": "P3",
+      "batch": 12
+    },
+    "D-#94": {
+      "file": "src/lib/morningNoteBuilder.js",
+      "line": "130",
+      "priority": "P3",
+      "batch": 12
+    },
+    "E-#134": {
+      "file": "scripts/lib/podcast-scoring.mjs",
+      "line": null,
+      "priority": "P2",
+      "batch": 7
+    },
+    "E-#139": {
+      "file": "scripts/podcast-walk-forward-smoke.mjs",
+      "line": null,
+      "priority": "P3",
+      "batch": 7
+    },
+    "E-#140": {
+      "file": "scripts/lib/podcast-cron-history.mjs",
+      "line": null,
+      "priority": "P3",
+      "batch": 3
+    },
+    "E-#141": {
+      "file": "scripts/podcast-momentum-backtest.mjs",
+      "line": null,
+      "priority": "P3",
+      "batch": 7
+    },
+    "F-#101": {
+      "file": "src/lib/tradeApply.js",
+      "line": "245-247",
+      "priority": "P2",
+      "batch": 9
+    },
+    "F-#116": {
+      "file": "src/components/log/LogPanel.jsx",
+      "line": "631",
+      "priority": "P2",
+      "batch": 11
+    },
+    "F-#132": {
+      "file": "api/cron/collect-chips.js",
+      "line": "172",
+      "priority": "P2",
+      "batch": 3
+    },
+    "F-#133": {
+      "file": "api/cron/collect-chips.js",
+      "line": "329",
+      "priority": "P2",
+      "batch": 3
+    },
+    "F-#156": {
+      "file": "api/_lib/twse-market-data.js",
+      "line": "457",
+      "priority": "P2",
+      "batch": 5
+    },
+    "F-#167": {
+      "file": "api/close-price.js",
+      "line": "51",
+      "priority": "P2",
+      "batch": 5
+    },
+    "F-#171": {
+      "file": "api/cron/collect-chips.js",
+      "line": "39",
+      "priority": "P3",
+      "batch": 13
+    },
+    "F-#176": {
+      "file": "api/_lib/hybrid-store.js",
+      "line": null,
+      "priority": "P3",
+      "batch": 4
+    },
+    "F-#207": {
+      "file": "src/hooks/api/useChipsOverview.js",
+      "line": "38",
+      "priority": "P2",
+      "batch": 13
+    },
+    "F-#212": {
+      "file": "src/components/reports/DailyReadyState.jsx",
+      "line": "558",
+      "priority": "P3",
+      "batch": 10
+    },
+    "F-#219": {
+      "file": "src/hooks/useLocalBackupWorkflow.js",
+      "line": null,
+      "priority": "P2",
+      "batch": 4
+    },
+    "F-#220": {
+      "file": "src/components/Header.jsx",
+      "line": "154",
+      "priority": "P3",
+      "batch": 14
+    },
+    "F-#224": {
+      "file": "src/hooks/usePostCloseSilentSync.js",
+      "line": "28",
+      "priority": "P3",
+      "batch": 5
+    },
+    "F-#233": {
+      "file": "src/hooks/api/useAnalysis.js",
+      "line": "63",
+      "priority": "P3",
+      "batch": 14
+    },
+    "F-#239": {
+      "file": "src/components/Header.jsx",
+      "line": null,
+      "priority": "P2",
+      "batch": 14
+    },
+    "F-#29": {
+      "file": "src/components/chips/ChipsPanel.jsx",
+      "line": "210",
+      "priority": "P2",
+      "batch": 13
+    },
+    "F-#32": {
+      "file": "src/hooks/api/useChipsOverview.js",
+      "line": "38",
+      "priority": "P3",
+      "batch": 13
+    },
+    "F-#38": {
+      "file": "src/hooks/useDailyAnalysisWorkflow.js",
+      "line": "703",
+      "priority": "P2",
+      "batch": 10
+    },
+    "F-#39": {
+      "file": "src/lib/dailyReportDiff.js",
+      "line": null,
+      "priority": "P2",
+      "batch": 10
+    },
+    "F-#41": {
+      "file": "src/components/reports/DailyReadyState.jsx",
+      "line": "686",
+      "priority": "P3",
+      "batch": 10
+    },
+    "F-#43": {
+      "file": "src/lib/dailyReportVisibility.js",
+      "line": null,
+      "priority": "P3",
+      "batch": 10
+    },
+    "F-#44": {
+      "file": "src/lib/dailyReportComposer.js",
+      "line": null,
+      "priority": "P3",
+      "batch": 10
+    },
+    "F-#77": {
+      "file": "src/hooks/useRouteEventsPage.js",
+      "line": "24 (showRelayPlan:true) → src/components/events/RelayPlanCard.jsx:5 → src/seedDataEvents.js:174-274 (RELAY_PLAN)",
+      "priority": "P2",
+      "batch": 12
+    },
+    "F-#78": {
+      "file": "src/components/events/EventsPanel.jsx",
+      "line": "29 (staleStatus='fresh' default), :100 (StaleBadge); src/hooks/useRouteEventsPage.js:23-35 never returns staleStatus/operatingContext; src/pages/EventsPage.jsx:13 passes hook props straight through",
+      "priority": "P2",
+      "batch": 12
+    },
+    "F-#84": {
+      "file": "/Users/chenkuichen/app/test/src/hooks/useEventLifecycleSync.js",
+      "line": null,
+      "priority": "P2",
+      "batch": 12
+    },
+    "F-#87": {
+      "file": "api/cron/collect-daily-events.js",
+      "line": "13,91-92",
+      "priority": "P3",
+      "batch": 3
+    },
+    "F-#92": {
+      "file": "src/hooks/usePortfolioDerivedData.js",
+      "line": "619",
+      "priority": "P2",
+      "batch": 12
+    },
+    "F-#95": {
+      "file": "api/morning-note.js",
+      "line": "67",
+      "priority": "P3",
+      "batch": 5
+    },
+    "G-#118": {
+      "file": "src/components/log/LogPanel.jsx",
+      "line": "210",
+      "priority": "P2",
+      "batch": 11
+    },
+    "G-#120": {
+      "file": "src/components/log/LogPanel.jsx",
+      "line": "597",
+      "priority": "P2",
+      "batch": 11
+    },
+    "G-#122": {
+      "file": "src/components/log/LogPanel.jsx",
+      "line": "569",
+      "priority": "P3",
+      "batch": 11
+    },
+    "G-#124": {
+      "file": "src/components/log/LogPanel.jsx",
+      "line": "8",
+      "priority": "P3",
+      "batch": 11
+    },
+    "G-#125": {
+      "file": "src/components/log/LogPanel.jsx",
+      "line": "615",
+      "priority": "P3",
+      "batch": 11
+    },
+    "G-#126": {
+      "file": "src/components/log/LogPanel.jsx",
+      "line": "101",
+      "priority": "P3",
+      "batch": 11
+    },
+    "G-#196": {
+      "file": "src/components/chips/ChipsPanel.jsx",
+      "line": "301",
+      "priority": "P3",
+      "batch": 13
+    },
+    "G-#204": {
+      "file": "src/components/chips/ChipsPanel.jsx",
+      "line": "127",
+      "priority": "P2",
+      "batch": 13
+    },
+    "G-#215": {
+      "file": "src/components/AppPanels.jsx",
+      "line": "224",
+      "priority": "P2",
+      "batch": 13
+    },
+    "G-#235": {
+      "file": "src/components/chips/ChipsPanel.jsx",
+      "line": "127",
+      "priority": "P2",
+      "batch": 13
+    },
+    "G-#236": {
+      "file": "src/components/Header.jsx",
+      "line": null,
+      "priority": "P2",
+      "batch": 14
+    },
+    "G-#238": {
+      "file": "src/components/common/UpstreamHealthBanner.jsx",
+      "line": null,
+      "priority": "P2",
+      "batch": 14
+    },
+    "G-#33": {
+      "file": "src/components/chips/ChipsPanel.jsx",
+      "line": "130",
+      "priority": "P3",
+      "batch": 13
+    },
+    "G-#55": {
+      "file": "src/components/overview/KpiCards.jsx",
+      "line": "333",
+      "priority": "P2",
+      "batch": 7
+    },
+    "G-#64": {
+      "file": "src/components/overview/OverviewPanel.jsx",
+      "line": "113",
+      "priority": "P3",
+      "batch": 7
+    },
+    "G-#74": {
+      "file": "src/components/news/NewsPanel.jsx",
+      "line": "14",
+      "priority": "P3",
+      "batch": 12
+    },
+    "G-#80": {
+      "file": "src/lib/eventsPanelHelpers.js",
+      "line": "89-95 (getReviewMeta) + src/components/events/EventCard.jsx:213 (unconditional reviewMeta.label) & :215-231 (autoReviewReady '待驗證')",
+      "priority": "P2",
+      "batch": 12
+    },
+    "G-#90": {
+      "file": "/Users/chenkuichen/app/test/src/components/events/EventCountdownBadge.jsx",
+      "line": null,
+      "priority": "P3",
+      "batch": 12
+    },
+    "P1-#10": {
+      "file": "api/portfolio-benchmark-zscore.js",
+      "line": "68",
+      "priority": "P1",
+      "batch": 1
+    },
+    "P1-#14": {
+      "file": "api/trade-audit.js",
+      "line": "31",
+      "priority": "P1",
+      "batch": 1
+    },
+    "P1-#16": {
+      "file": "scripts/lib/podcast-return-reconciliation.mjs",
+      "line": "47",
+      "priority": "P1",
+      "batch": 7
+    },
+    "P1-#18": {
+      "file": "src/lib/finmindPeriodUtils.js",
+      "line": "123",
+      "priority": "P1",
+      "batch": 7
+    },
+    "P1-#5": {
+      "file": "src/lib/holdings.js",
+      "line": "285",
+      "priority": "P1",
+      "batch": 4
+    },
+    "P1-#9": {
+      "file": "api/portfolio-mdd.js",
+      "line": "19",
+      "priority": "P1",
+      "batch": 1
+    },
+    "Z-#100": {
+      "file": "src/lib/tradeApply.js",
+      "line": "79-104",
+      "priority": "P2",
+      "batch": 9
+    },
+    "Z-#102": {
+      "file": "api/parse.js",
+      "line": "195-200",
+      "priority": "P2",
+      "batch": 9
+    },
+    "Z-#103": {
+      "file": "src/lib/tradeCsvParser.js",
+      "line": "74",
+      "priority": "P2",
+      "batch": 9
+    },
+    "Z-#104": {
+      "file": "src/lib/tradeCsvParser.js",
+      "line": "161",
+      "priority": "P2",
+      "batch": 9
+    },
+    "Z-#106": {
+      "file": "src/lib/tradeCsvParser.js",
+      "line": null,
+      "priority": "P2",
+      "batch": 9
+    },
+    "Z-#107": {
+      "file": "src/lib/tradeCsvParser.js",
+      "line": null,
+      "priority": "P2",
+      "batch": 9
+    },
+    "Z-#109": {
+      "file": "src/lib/tradeApply.js",
+      "line": "270-295",
+      "priority": "P3",
+      "batch": 9
+    },
+    "Z-#11": {
+      "file": "scripts/redact-secrets-stream.sh",
+      "line": null,
+      "priority": "P2",
+      "batch": 2
+    },
+    "Z-#110": {
+      "file": "src/components/trade/TradeWizardStep3Preview.jsx",
+      "line": "131",
+      "priority": "P3",
+      "batch": 9
+    },
+    "Z-#111": {
+      "file": "src/lib/tradeParser.js",
+      "line": "79",
+      "priority": "P3",
+      "batch": 9
+    },
+    "Z-#112": {
+      "file": "src/lib/tradeCsvParser.js",
+      "line": null,
+      "priority": "P3",
+      "batch": 9
+    },
+    "Z-#113": {
+      "file": "src/lib/tradeParser.js",
+      "line": null,
+      "priority": "P3",
+      "batch": 9
+    },
+    "Z-#121": {
+      "file": "src/index.css",
+      "line": "6610",
+      "priority": "P2",
+      "batch": 11
+    },
+    "Z-#13": {
+      "file": "scripts/vm-deploy-webhook.mjs",
+      "line": "262",
+      "priority": "P3",
+      "batch": 3
+    },
+    "Z-#147": {
+      "file": "src/lib/dataAdapters/twseShareholdingAdapter.js",
+      "line": "232",
+      "priority": "P2",
+      "batch": 8
+    },
+    "Z-#154": {
+      "file": "api/mops-revenue.js",
+      "line": null,
+      "priority": "P2",
+      "batch": 7
+    },
+    "Z-#155": {
+      "file": "src/lib/dataAdapters/twseInstitutionalAdapter.js",
+      "line": "350",
+      "priority": "P2",
+      "batch": 8
+    },
+    "Z-#157": {
+      "file": "src/lib/dataAdapters/sourceAdapter.js",
+      "line": "132",
+      "priority": "P2",
+      "batch": 8
+    },
+    "Z-#16": {
+      "file": "api/knowledge.js",
+      "line": "118",
+      "priority": "P3",
+      "batch": 2
+    },
+    "Z-#161": {
+      "file": "src/lib/dataAdapters/twseInstitutionalAdapter.js",
+      "line": "343",
+      "priority": "P3",
+      "batch": 8
+    },
+    "Z-#162": {
+      "file": "src/lib/dataAdapters/twseOfficialUtils.js",
+      "line": "324",
+      "priority": "P3",
+      "batch": 5
+    },
+    "Z-#163": {
+      "file": "src/lib/dataAdapters/twseShareholdingAdapter.js",
+      "line": "257",
+      "priority": "P3",
+      "batch": 5
+    },
+    "Z-#164": {
+      "file": "src/lib/dataAdapters/twseRiskAdapter.js",
+      "line": "116",
+      "priority": "P3",
+      "batch": 8
+    },
+    "Z-#168": {
+      "file": "api/_lib/chips-snapshot-store.js",
+      "line": "66",
+      "priority": "P2",
+      "batch": 4
+    },
+    "Z-#169": {
+      "file": "api/_lib/local-json-store.js",
+      "line": "259",
+      "priority": "P2",
+      "batch": 4
+    },
+    "Z-#17": {
+      "file": "api/telemetry.js",
+      "line": "304",
+      "priority": "P3",
+      "batch": 2
+    },
+    "Z-#173": {
+      "file": "api/_lib/brain-store.js",
+      "line": "184",
+      "priority": "P3",
+      "batch": 4
+    },
+    "Z-#174": {
+      "file": "api/_lib/brain-store.js",
+      "line": "160",
+      "priority": "P3",
+      "batch": 4
+    },
+    "Z-#178": {
+      "file": "src/hooks/useResearchWorkflow.js",
+      "line": "402",
+      "priority": "P2",
+      "batch": 4
+    },
+    "Z-#179": {
+      "file": "api/analyze.js",
+      "line": "44",
+      "priority": "P2",
+      "batch": 10
+    },
+    "Z-#183": {
+      "file": "api/gemini-research.js",
+      "line": "22",
+      "priority": "P3",
+      "batch": 2
+    },
+    "Z-#185": {
+      "file": "api/brain.js",
+      "line": "385",
+      "priority": "P3",
+      "batch": 4
+    },
+    "Z-#186": {
+      "file": "api/research.js",
+      "line": "1157",
+      "priority": "P3",
+      "batch": 10
+    },
+    "Z-#187": {
+      "file": "src/lib/dataUtils.js",
+      "line": "82",
+      "priority": "P3",
+      "batch": 14
+    },
+    "Z-#192": {
+      "file": "src/lib/market.js",
+      "line": "42",
+      "priority": "P2",
+      "batch": 6
+    },
+    "Z-#200": {
+      "file": "api/twse-institutional.js",
+      "line": "120",
+      "priority": "P3",
+      "batch": 8
+    },
+    "Z-#205": {
+      "file": "src/components/chips/ChipHoldingRow.jsx",
+      "line": "155",
+      "priority": "P2",
+      "batch": 13
+    },
+    "Z-#217": {
+      "file": "src/hooks/useAppShellUiState.js",
+      "line": "390",
+      "priority": "P2",
+      "batch": 14
+    },
+    "Z-#218": {
+      "file": "src/lib/portfolioUtils.js",
+      "line": null,
+      "priority": "P2",
+      "batch": 4
+    },
+    "Z-#22": {
+      "file": "src/components/holdings/HoldingsGlanceViews.jsx",
+      "line": "56",
+      "priority": "P3",
+      "batch": 6
+    },
+    "Z-#221": {
+      "file": "src/hooks/useCmdK.js",
+      "line": "38",
+      "priority": "P3",
+      "batch": 14
+    },
+    "Z-#222": {
+      "file": "src/hooks/api/useChipsOverview.js",
+      "line": "34",
+      "priority": "P3",
+      "batch": 13
+    },
+    "Z-#223": {
+      "file": "src/App.routes.jsx",
+      "line": "31",
+      "priority": "P3",
+      "batch": 14
+    },
+    "Z-#225": {
+      "file": "src/hooks/usePostCloseSelfHealSync.js",
+      "line": "18",
+      "priority": "P3",
+      "batch": 5
+    },
+    "Z-#226": {
+      "file": "src/hooks/useAppRuntimeComposer.inputs.js",
+      "line": "136",
+      "priority": "P3",
+      "batch": 14
+    },
+    "Z-#227": {
+      "file": "src/hooks/useAppRuntimeComposer.inputs.js",
+      "line": "3",
+      "priority": "P3",
+      "batch": 14
+    },
+    "Z-#228": {
+      "file": "src/hooks/api/useResearch.js",
+      "line": "48",
+      "priority": "P3",
+      "batch": 14
+    },
+    "Z-#229": {
+      "file": "src/hooks/api/useAnalysis.js",
+      "line": "111",
+      "priority": "P3",
+      "batch": 14
+    },
+    "Z-#230": {
+      "file": "src/hooks/api/useResearch.js",
+      "line": "108",
+      "priority": "P3",
+      "batch": 14
+    },
+    "Z-#232": {
+      "file": "src/hooks/api/useResearch.js",
+      "line": "46",
+      "priority": "P3",
+      "batch": 14
+    },
+    "Z-#234": {
+      "file": "src/hooks/useTrackedStocksSync.js",
+      "line": null,
+      "priority": "P3",
+      "batch": 14
+    },
+    "Z-#242": {
+      "file": "src/components/common/CmdKPalette.jsx",
+      "line": "243",
+      "priority": "P3",
+      "batch": 14
+    },
+    "Z-#243": {
+      "file": "src/index.css",
+      "line": "1138",
+      "priority": "P3",
+      "batch": 14
+    },
+    "Z-#244": {
+      "file": "src/index.css",
+      "line": "647",
+      "priority": "P3",
+      "batch": 14
+    },
+    "Z-#245": {
+      "file": "src/index.css",
+      "line": "6699",
+      "priority": "P3",
+      "batch": 13
+    },
+    "Z-#246": {
+      "file": "src/index.css",
+      "line": "6970",
+      "priority": "P3",
+      "batch": 13
+    },
+    "Z-#247": {
+      "file": "src/index.css",
+      "line": "6820",
+      "priority": "P3",
+      "batch": 13
+    },
+    "Z-#249": {
+      "file": "src/index.css",
+      "line": "1017",
+      "priority": "P3",
+      "batch": 6
+    },
+    "Z-#28": {
+      "file": "src/hooks/useHolding52wRange.js",
+      "line": null,
+      "priority": "P3",
+      "batch": 7
+    },
+    "Z-#34": {
+      "file": "api/_lib/chips/aggregate.js",
+      "line": null,
+      "priority": "P3",
+      "batch": 13
+    },
+    "Z-#65": {
+      "file": "src/hooks/useRouteDashboardPage.js",
+      "line": "84",
+      "priority": "P3",
+      "batch": 14
+    },
+    "Z-#66": {
+      "file": "src/components/overview/index.js",
+      "line": "1",
+      "priority": "P3",
+      "batch": 14
+    },
+    "Z-#68": {
+      "file": "src/components/news/CanonicalNewsSurface.jsx",
+      "line": "444",
+      "priority": "P2",
+      "batch": 12
+    },
+    "Z-#69": {
+      "file": "src/components/news/NewsTimelineControls.jsx",
+      "line": "38",
+      "priority": "P2",
+      "batch": 12
+    },
+    "Z-#71": {
+      "file": "src/components/news/CanonicalNewsSurface.jsx",
+      "line": "547",
+      "priority": "P3",
+      "batch": 12
+    },
+    "Z-#73": {
+      "file": "src/components/news/CanonicalNewsSurface.jsx",
+      "line": "557",
+      "priority": "P3",
+      "batch": 12
+    },
+    "Z-#75": {
+      "file": "api/news-feed.js",
+      "line": "113",
+      "priority": "P3",
+      "batch": 12
+    },
+    "Z-#81": {
+      "file": "api/event-calendar.js",
+      "line": "1611 (for-loop d.setMonth(d.getMonth()+1))",
+      "priority": "P2",
+      "batch": 12
+    },
+    "Z-#82": {
+      "file": "src/lib/seasonalityMetrics.js",
+      "line": "106",
+      "priority": "P2",
+      "batch": 7
+    },
+    "Z-#83": {
+      "file": "src/lib/seasonalityMetrics.js",
+      "line": "127",
+      "priority": "P2",
+      "batch": 7
+    },
+    "Z-#85": {
+      "file": "/Users/chenkuichen/app/test/api/event-calendar.js",
+      "line": null,
+      "priority": "P2",
+      "batch": 12
+    },
+    "Z-#88": {
+      "file": "api/event-calendar.js",
+      "line": "1599-1603 (isDateInRange uses today.toISOString()/endDate.toISOString())",
+      "priority": "P3",
+      "batch": 12
+    },
+    "Z-#91": {
+      "file": "/Users/chenkuichen/app/test/src/lib/eventPredictionEngine.js",
+      "line": null,
+      "priority": "P3",
+      "batch": 12
+    },
+    "Z-#96": {
+      "file": "src/hooks/useWatchlistActions.js",
+      "line": "34",
+      "priority": "P3",
+      "batch": 12
+    },
+    "Z-#98": {
+      "file": "src/hooks/useMorningNoteRuntime.js",
+      "line": "114",
+      "priority": "P3",
+      "batch": 5
+    }
+  }
+}

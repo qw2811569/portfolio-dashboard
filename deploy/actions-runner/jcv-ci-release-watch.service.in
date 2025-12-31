@@ -1,0 +1,19 @@
+[Unit]
+Description=Observe pinned runner release; a new release blocks new CI admission
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 @BUNDLE@/runner-release-watch.py
+User=root
+ProtectSystem=strict
+StateDirectory=jcv-ci
+StateDirectoryMode=0755
+UMask=0077
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+MemoryMax=128M
+CPUQuota=25%
+TimeoutStartSec=30

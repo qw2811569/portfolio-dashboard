@@ -1,0 +1,429 @@
+{
+  "_meta": {
+    "window": {
+      "start": "2024-07-01",
+      "end": "2025-07-20",
+      "join": "2024-06-30",
+      "asOf": "2025-07-20"
+    },
+    "_vintage": "2026-07-22",
+    "source": "FinMind live probe (Claude, rule 8)"
+  },
+  "stocks": {
+    "2330": {
+      "adj": {
+        "start": {
+          "date": "2024-07-01",
+          "open": 939.006009,
+          "close": 939.006009
+        },
+        "effective": {
+          "date": "2025-07-18",
+          "open": 1139.806944,
+          "close": 1139.806944
+        }
+      },
+      "raw": {
+        "start": {
+          "date": "2024-07-01",
+          "open": 968,
+          "close": 968
+        },
+        "effective": {
+          "date": "2025-07-18",
+          "open": 1155,
+          "close": 1155
+        }
+      },
+      "events": {
+        "dividendResult": [
+          {
+            "date": "2024-09-12",
+            "stock_id": "2330",
+            "before_price": 901,
+            "after_price": 896.99,
+            "stock_and_cache_dividend": 4,
+            "stock_or_cache_dividend": "息",
+            "max_price": 986,
+            "min_price": 808,
+            "open_price": 897,
+            "reference_price": 896.99
+          },
+          {
+            "date": "2024-12-12",
+            "stock_id": "2330",
+            "before_price": 1045,
+            "after_price": 1041,
+            "stock_and_cache_dividend": 4,
+            "stock_or_cache_dividend": "息",
+            "max_price": 1145,
+            "min_price": 937,
+            "open_price": 1040,
+            "reference_price": 1041
+          },
+          {
+            "date": "2025-03-18",
+            "stock_id": "2330",
+            "before_price": 970,
+            "after_price": 965.49,
+            "stock_and_cache_dividend": 4.5,
+            "stock_or_cache_dividend": "息",
+            "max_price": 1060,
+            "min_price": 869,
+            "open_price": 965,
+            "reference_price": 965.49
+          },
+          {
+            "date": "2025-06-12",
+            "stock_id": "2330",
+            "before_price": 1065,
+            "after_price": 1060.49,
+            "stock_and_cache_dividend": 4.5,
+            "stock_or_cache_dividend": "息",
+            "max_price": 1165,
+            "min_price": 955,
+            "open_price": 1060,
+            "reference_price": 1060.49
+          }
+        ]
+      }
+    },
+    "2412": {
+      "adj": {
+        "start": {
+          "date": "2024-07-01",
+          "open": 112.364023,
+          "close": 112.809912
+        },
+        "effective": {
+          "date": "2025-07-18",
+          "open": 125.635484,
+          "close": 124.191398
+        }
+      },
+      "raw": {
+        "start": {
+          "date": "2024-07-01",
+          "open": 126,
+          "close": 126.5
+        },
+        "effective": {
+          "date": "2025-07-18",
+          "open": 130.5,
+          "close": 129
+        }
+      },
+      "events": {
+        "dividendResult": [
+          {
+            "date": "2024-07-04",
+            "stock_id": "2412",
+            "before_price": 125.5,
+            "after_price": 120.74,
+            "stock_and_cache_dividend": 4.76,
+            "stock_or_cache_dividend": "息",
+            "max_price": 132.5,
+            "min_price": 109,
+            "open_price": 120.5,
+            "reference_price": 120.74
+          },
+          {
+            "date": "2025-07-03",
+            "stock_id": "2412",
+            "before_price": 134.5,
+            "after_price": 129.5,
+            "stock_and_cache_dividend": 5,
+            "stock_or_cache_dividend": "息",
+            "max_price": 142,
+            "min_price": 117,
+            "open_price": 129.5,
+            "reference_price": 129.5
+          }
+        ]
+      }
+    },
+    "2884": {
+      "adj": {
+        "start": {
+          "date": "2024-07-01",
+          "open": 26.164436,
+          "close": 26.347725
+        },
+        "effective": {
+          "date": "2025-07-18",
+          "open": 32.304601,
+          "close": 32.075491
+        }
+      },
+      "raw": {
+        "start": {
+          "date": "2024-07-01",
+          "open": 28.55,
+          "close": 28.75
+        },
+        "effective": {
+          "date": "2025-07-18",
+          "open": 35.25,
+          "close": 35
+        }
+      },
+      "events": {
+        "dividendResult": [
+          {
+            "date": "2024-07-25",
+            "stock_id": "2884",
+            "before_price": 29.8,
+            "after_price": 28.03,
+            "stock_and_cache_dividend": 1.76,
+            "stock_or_cache_dividend": "權息",
+            "max_price": 30.8,
+            "min_price": 25.25,
+            "open_price": 28.05,
+            "reference_price": 28.03
+          }
+        ]
+      }
+    },
+    "2892": {
+      "adj": {
+        "start": {
+          "date": "2024-07-01",
+          "open": 25.102224,
+          "close": 24.924194
+        },
+        "effective": {
+          "date": "2025-07-18",
+          "open": 28.266439,
+          "close": 28.171902
+        }
+      },
+      "raw": {
+        "start": {
+          "date": "2024-07-01",
+          "open": 28.2,
+          "close": 28
+        },
+        "effective": {
+          "date": "2025-07-18",
+          "open": 29.9,
+          "close": 29.8
+        }
+      },
+      "events": {
+        "dividendResult": [
+          {
+            "date": "2024-08-08",
+            "stock_id": "2892",
+            "before_price": 28.25,
+            "after_price": 26.6,
+            "stock_and_cache_dividend": 1.65,
+            "stock_or_cache_dividend": "權息",
+            "max_price": 29.25,
+            "min_price": 23.95,
+            "open_price": 26.6,
+            "reference_price": 26.6
+          }
+        ]
+      }
+    },
+    "6161": {
+      "adj": {
+        "start": {
+          "date": "2024-07-01",
+          "open": 64.017748,
+          "close": 63.798133
+        },
+        "effective": {
+          "date": "2025-07-18",
+          "open": 39.631655,
+          "close": 39.005421
+        }
+      },
+      "raw": {
+        "start": {
+          "date": "2024-07-01",
+          "open": 58.3,
+          "close": 58.1
+        },
+        "effective": {
+          "date": "2025-07-18",
+          "open": 44.3,
+          "close": 43.6
+        }
+      },
+      "events": {
+        "dividendResult": [
+          {
+            "date": "2024-07-18",
+            "stock_id": "6161",
+            "before_price": 61.1,
+            "after_price": 59.1,
+            "stock_and_cache_dividend": 2,
+            "stock_or_cache_dividend": "除息",
+            "max_price": 65,
+            "min_price": 53.2,
+            "open_price": 59.1,
+            "reference_price": 59.1
+          }
+        ],
+        "capitalReduction": [
+          {
+            "date": "2024-10-21",
+            "stock_id": "6161",
+            "ClosingPriceonTheLastTradingDay": 45.55,
+            "PostReductionReferencePrice": 57.4,
+            "LimitUp": 63.1,
+            "LimitDown": 51.7,
+            "OpeningReferencePrice": 57.4,
+            "ExrightReferencePrice": 0,
+            "ReasonforCapitalReduction": "現金減資"
+          }
+        ]
+      }
+    },
+    "0056": {
+      "adj": {
+        "start": {
+          "date": "2024-07-01",
+          "open": 32.598556,
+          "close": 32.543464
+        },
+        "effective": {
+          "date": "2025-07-18",
+          "open": 31.548049,
+          "close": 31.503802
+        }
+      },
+      "raw": {
+        "start": {
+          "date": "2024-07-01",
+          "open": 41.42,
+          "close": 41.35
+        },
+        "effective": {
+          "date": "2025-07-18",
+          "open": 35.65,
+          "close": 35.6
+        }
+      },
+      "events": {
+        "dividendResult": [
+          {
+            "date": "2024-07-16",
+            "stock_id": "0056",
+            "before_price": 42.37,
+            "after_price": 41.3,
+            "stock_and_cache_dividend": 1.07,
+            "stock_or_cache_dividend": "息",
+            "max_price": 45.43,
+            "min_price": 37.17,
+            "open_price": 41.3,
+            "reference_price": 41.3
+          },
+          {
+            "date": "2024-10-17",
+            "stock_id": "0056",
+            "before_price": 39.02,
+            "after_price": 37.95,
+            "stock_and_cache_dividend": 1.07,
+            "stock_or_cache_dividend": "息",
+            "max_price": 41.74,
+            "min_price": 34.16,
+            "open_price": 37.95,
+            "reference_price": 37.95
+          },
+          {
+            "date": "2025-01-17",
+            "stock_id": "0056",
+            "before_price": 36.39,
+            "after_price": 35.32,
+            "stock_and_cache_dividend": 1.07,
+            "stock_or_cache_dividend": "息",
+            "max_price": 38.85,
+            "min_price": 31.79,
+            "open_price": 35.32,
+            "reference_price": 35.32
+          },
+          {
+            "date": "2025-04-23",
+            "stock_id": "0056",
+            "before_price": 31.98,
+            "after_price": 30.91,
+            "stock_and_cache_dividend": 1.07,
+            "stock_or_cache_dividend": "息",
+            "max_price": 34,
+            "min_price": 27.82,
+            "open_price": 30.91,
+            "reference_price": 30.91
+          }
+        ]
+      }
+    },
+    "0050": {
+      "adj": {
+        "start": {
+          "date": "2024-07-01",
+          "open": 44.541632,
+          "close": 44.55357
+        },
+        "effective": {
+          "date": "2025-07-18",
+          "open": 50.025561,
+          "close": 50.074224
+        }
+      },
+      "raw": {
+        "start": {
+          "date": "2024-07-01",
+          "open": 186.55,
+          "close": 186.6
+        },
+        "effective": {
+          "date": "2025-07-18",
+          "open": 51.4,
+          "close": 51.45
+        }
+      },
+      "events": {
+        "dividendResult": [
+          {
+            "date": "2024-07-16",
+            "stock_id": "0050",
+            "before_price": 196.7,
+            "after_price": 195.7,
+            "stock_and_cache_dividend": 1,
+            "stock_or_cache_dividend": "息",
+            "max_price": 215.25,
+            "min_price": 176.15,
+            "open_price": 195.7,
+            "reference_price": 195.7
+          },
+          {
+            "date": "2025-01-17",
+            "stock_id": "0050",
+            "before_price": 198.05,
+            "after_price": 195.35,
+            "stock_and_cache_dividend": 2.7,
+            "stock_or_cache_dividend": "息",
+            "max_price": 214.85,
+            "min_price": 175.85,
+            "open_price": 195.35,
+            "reference_price": 195.35
+          }
+        ],
+        "split": [
+          {
+            "date": "2025-06-18",
+            "stock_id": "0050",
+            "type": "分割",
+            "before_price": 188.65,
+            "after_price": 47.16,
+            "max_price": 51.85,
+            "min_price": 42.45,
+            "open_price": 47.16
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,152 @@
+{
+  "$comment": "#894 · modules under src/ that Vite does not resolve from index.html (the oracle is `vite build` with the repo config), each with why it is still kept AND verified evidence (Codex R2/R4/R6 on #1117). test-fed: `tests` under tests/ that reach it, plus a lifecycle — trackingIssue, disposition (delete | rewire | move-fixture | governance), exitCriteria — because a test importer is not a reason to keep a module; runtime-import: source importers under api/ scripts/ workers/ agent-bridge-standalone/ that reach it; cjs-twin: the `twin` ESM module (parity kept by tests/lib/contracts-dual-format-parity.test.js). Paths are canonical and git-tracked. Entries may only be removed (delete the module or wire it); adding one needs a reviewed reason. Checked by scripts/check-unreachable-src-modules.mjs.",
+  "modules": [
+    {
+      "path": "src/components/news/InformationContextBand.jsx",
+      "reason": "test-fed",
+      "tests": ["tests/components/newsAnalysisPanel.test.jsx"],
+      "disposition": "delete",
+      "trackingIssue": "#1126",
+      "exitCriteria": "retired news cluster (NewsFeedSection + NewsFeedCard + this) deleted with its tests"
+    },
+    {
+      "path": "src/components/news/NewsFeedCard.jsx",
+      "reason": "test-fed",
+      "tests": ["tests/design-fidelity/news.test.jsx"],
+      "disposition": "delete",
+      "trackingIssue": "#1126",
+      "exitCriteria": "retired news cluster deleted with its tests"
+    },
+    {
+      "path": "src/components/news/NewsFeedSection.jsx",
+      "reason": "test-fed",
+      "tests": ["tests/components/newsAnalysisPanel.test.jsx"],
+      "disposition": "delete",
+      "trackingIssue": "#1126",
+      "exitCriteria": "retired news cluster deleted with its tests"
+    },
+    {
+      "path": "src/components/ops/SilentDropLogBadge.jsx",
+      "reason": "test-fed",
+      "tests": ["tests/components/SilentDropLogBadge.test.jsx"],
+      "disposition": "rewire",
+      "trackingIssue": "#1126",
+      "exitCriteria": "mounted on the live Daily surface, or retired together with /api/silent-drop-log-summary"
+    },
+    {
+      "path": "src/hooks/useSilentDropLogSummary.js",
+      "reason": "test-fed",
+      "tests": ["tests/hooks/useSilentDropLogSummary.test.jsx"],
+      "disposition": "rewire",
+      "trackingIssue": "#1126",
+      "exitCriteria": "mounted on the live Daily surface, or retired together with /api/silent-drop-log-summary"
+    },
+    {
+      "path": "src/lib/backtestRuntime.js",
+      "reason": "runtime-import",
+      "importers": ["scripts/backtest.mjs"]
+    },
+    {
+      "path": "src/lib/calendarFixedEvents.js",
+      "reason": "runtime-import",
+      "importers": [
+        "api/cron/collect-daily-events.js",
+        "api/event-calendar.js",
+        "scripts/server-health-report.mjs"
+      ]
+    },
+    {
+      "path": "src/lib/contracts/index.js",
+      "reason": "cjs-twin",
+      "twin": "src/lib/contracts/index.mjs"
+    },
+    {
+      "path": "src/lib/cronLastSuccess.js",
+      "reason": "runtime-import",
+      "importers": [
+        "api/cron/collect-chips.js",
+        "api/cron/collect-close.js",
+        "api/cron/collect-daily-events.js",
+        "api/cron/collect-news.js",
+        "api/cron/collect-target-prices.js",
+        "api/cron/compute-valuations.js"
+      ]
+    },
+    {
+      "path": "src/lib/dataAdapters/tdccLargeHolderAdapter.js",
+      "reason": "runtime-import",
+      "importers": ["api/_lib/chips/build-record.js", "scripts/lib/podcast-finmind-fetcher.mjs"]
+    },
+    {
+      "path": "src/lib/errorTypes.js",
+      "reason": "test-fed",
+      "tests": ["tests/lib/errorTypes.test.js"],
+      "disposition": "governance",
+      "trackingIssue": "#1123",
+      "exitCriteria": "wired into the runtime logger / ErrorBoundary, or the error-handling decision superseded"
+    },
+    {
+      "path": "src/lib/freshness.js",
+      "reason": "runtime-import",
+      "importers": [
+        "api/_lib/silent-drop-log-summary.js",
+        "api/chips-overview.js",
+        "api/telemetry.js",
+        "scripts/lib/podcast-finmind-fetcher.mjs",
+        "scripts/lib/trade-decision-algo.mjs",
+        "scripts/podcast-cron.mjs"
+      ]
+    },
+    {
+      "path": "src/lib/investorProfile.js",
+      "reason": "test-fed",
+      "tests": ["tests/lib/investorProfile.test.js"],
+      "disposition": "delete",
+      "trackingIssue": "#1126",
+      "exitCriteria": "no live contract: module and test deleted"
+    },
+    {
+      "path": "src/lib/morningNoteRuntime.js",
+      "reason": "runtime-import",
+      "importers": ["api/_lib/morning-note.js"]
+    },
+    {
+      "path": "src/lib/pdfNarrativeTemplate.js",
+      "reason": "test-fed",
+      "tests": ["tests/lib/pdfNarrativeTemplate.test.js"],
+      "disposition": "delete",
+      "trackingIssue": "#1126",
+      "exitCriteria": "deterministic differential receipt against dailyPrintPayload, then deleted"
+    },
+    {
+      "path": "src/lib/researchPromptSummary.js",
+      "reason": "runtime-import",
+      "importers": ["api/research.js", "scripts/eval_brain.mjs"]
+    },
+    {
+      "path": "src/lib/researchRequestRuntime.js",
+      "reason": "runtime-import",
+      "importers": ["api/research.js"]
+    },
+    {
+      "path": "src/lib/valuationRulers.js",
+      "reason": "test-fed",
+      "tests": ["tests/lib/valuationRulers.test.js"],
+      "disposition": "rewire",
+      "trackingIssue": "#1409",
+      "exitCriteria": "PR-A pure engine intentionally unconnected per valuation-v1 decision section8; PR-B qualifies input and PR-C connects all consumers once to the single result."
+    },
+    {
+      "path": "src/lib/x1ZScore.js",
+      "reason": "runtime-import",
+      "importers": ["api/holdings-price-index.js", "api/_lib/holdings-price-index-reader.js"]
+    },
+    {
+      "path": "src/lib/missingDataCopy.js",
+      "reason": "runtime-import",
+      "importers": ["scripts/lib/missing-data-schedule-sources.mjs"],
+      "trackingIssue": "#1124",
+      "exitCriteria": "wire into visible consumers only after per-page LOCK migration"
+    }
+  ]
+}

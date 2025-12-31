@@ -1,0 +1,19 @@
+# Podcast cron daily output dirs are runtime artifacts, not source.
+# Without this gitignore, webhook deploy `git stash push -u` (which includes
+# untracked files) sweeps these into the stash and they vanish from worktree
+# until manually popped. With it, git treats them as ignored, stash skips
+# them, and cron output persists across deploys.
+#
+# Pattern matches YYYY-MM-DD/ directories (the run_id date).
+[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/
+
+# Keep editorial / hand-curated dirs (2026-05-06, 2026-05-15) by NEGATING the
+# pattern when needed — they were checked in before this ignore landed.
+!2026-05-06/
+!2026-05-15/
+!2026-05-25/
+!2026-05-27/
+!2026-05-28/
+
+# BlamePrompt staging (auto-generated)
+.blameprompt/

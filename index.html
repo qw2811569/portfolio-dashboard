@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-TW" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700;8..60,900&family=Noto+Serif+TC:wght@400;600;700;900&family=Noto+Sans+TC:wght@400;500;700;900&family=IBM+Plex+Mono:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <title>持倉看板</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body { background: var(--app-bg, #fafafa); }
+      #root { min-height: 100vh; }
+
+      @keyframes spin {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(360deg); }
+      }
+
+      @keyframes indeterminate {
+        0% { transform: translateX(-100%); }
+        50% { transform: translateX(30%); }
+        100% { transform: translateX(100%); }
+      }
+
+      @keyframes pulse {
+        0%, 100% { opacity: 0.4; }
+        50% { opacity: 0.7; }
+      }
+
+      .boot-shell {
+        min-height: 100vh;
+        padding: 24px 16px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #fafafa;
+        color: #202823;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      }
+
+      /* PR #418 (2026-06-09): the static boot-shell card was the source of
+         the cold-start "兩個版本快閃" user report — it rendered immediately
+         on HTML parse with full splash content ("正在啟動投組工作台" +
+         skeleton bars), then React replaced it with the workbench ~300 ms
+         later, producing a visible swap on warm reloads. Delay the card's
+         reveal so on the warm path (React mounts in <500 ms) the splash
+         is never visible: the browser shows the plain `--app-bg` colored
+         shell which matches React's PR #417 hold-shell placeholder, and
+         the transition into the real app is invisible (background → app
+         with no intermediate). On slow cold starts the card fades in
+         after the delay so the original white-flash-prevention role is
+         preserved. */
+      .boot-card {
+        width: min(560px, 100%);
+        padding: 24px 18px;
+        border-radius: 28px;
+        border: 1px solid rgba(11, 18, 14, 0.12);
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(250, 250, 250, 0.96));
+        box-shadow: 0 18px 34px rgba(11, 18, 14, 0.08);
+        opacity: 0;
+        animation: boot-card-reveal 200ms ease-out 500ms forwards;
+      }
+
+      @keyframes boot-card-reveal {
+        to {
+          opacity: 1;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .boot-card {
+          animation-duration: 0.01ms;
+        }
+      }
+
+      .boot-chip-row,
+      .boot-skeleton-row {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .boot-chip {
+        border-radius: 999px;
+        padding: 6px 10px;
+        border: 1px solid rgba(11, 18, 14, 0.12);
+        background: rgba(255, 255, 255, 0.86);
+        color: rgba(11, 18, 14, 0.72);
+        font-size: 12px;
+      }
+
+      .boot-kicker {
+        margin-top: 18px;
+        margin-bottom: 10px;
+        font-size: 11px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: rgba(11, 18, 14, 0.56);
+      }
+
+      .boot-title {
+        font-family: Georgia, 'Times New Roman', serif;
+        font-size: clamp(28px, 4.4vw, 40px);
+        line-height: 1.08;
+        margin-bottom: 8px;
+      }
+
+      .boot-copy {
+        font-size: 13px;
+        line-height: 1.8;
+        color: rgba(11, 18, 14, 0.78);
+        margin-bottom: 18px;
+      }
+
+      .boot-skeleton {
+        display: block;
+        position: relative;
+        overflow: hidden;
+        border-radius: 999px;
+        background: rgba(11, 18, 14, 0.12);
+        animation: pulse 1.6s ease-in-out infinite;
+      }
+
+      .boot-skeleton-circle {
+        width: 40px;
+        height: 40px;
+        border-radius: 999px;
+      }
+
+      .boot-skeleton-line {
+        height: 12px;
+        border-radius: 999px;
+      }
+
+      .boot-skeleton-card {
+        display: grid;
+        grid-template-columns: 40px 1fr;
+        gap: 12px;
+        align-items: center;
+        padding: 14px;
+        margin-top: 12px;
+        border-radius: 20px;
+        border: 1px solid rgba(11, 18, 14, 0.1);
+        background: rgba(255, 255, 255, 0.82);
+      }
+
+      .boot-skeleton-copy {
+        display: grid;
+        gap: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <div class="boot-shell" data-skeleton="boot-fallback">
+        <div class="boot-card">
+          <div class="boot-chip-row">
+            <span class="boot-chip">持倉</span>
+            <span class="boot-chip">事件</span>
+            <span class="boot-chip">收盤分析</span>
+            <span class="boot-chip">研究</span>
+          </div>
+          <div class="boot-kicker">Portfolio OS</div>
+          <div class="boot-title">正在啟動投組工作台</div>
+          <div class="boot-copy">先把主畫面骨架立起來，避免 cold start 直接掉進白屏。</div>
+          <div class="boot-skeleton-row">
+            <span class="boot-skeleton boot-skeleton-line" style="width: 38%"></span>
+            <span class="boot-skeleton boot-skeleton-line" style="width: 62%"></span>
+          </div>
+          <div class="boot-skeleton-card">
+            <span class="boot-skeleton boot-skeleton-circle"></span>
+            <div class="boot-skeleton-copy">
+              <span class="boot-skeleton boot-skeleton-line" style="width: 34%"></span>
+              <span class="boot-skeleton boot-skeleton-line" style="width: 68%"></span>
+            </div>
+          </div>
+          <div class="boot-skeleton-card">
+            <span class="boot-skeleton boot-skeleton-circle"></span>
+            <div class="boot-skeleton-copy">
+              <span class="boot-skeleton boot-skeleton-line" style="width: 28%"></span>
+              <span class="boot-skeleton boot-skeleton-line" style="width: 58%"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

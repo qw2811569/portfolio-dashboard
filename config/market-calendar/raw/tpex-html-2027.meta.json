@@ -1,0 +1,36 @@
+{
+  "exchange": "tpex-html",
+  "year": 2027,
+  "url": "https://www.tpex.org.tw/storage/zh-tw/web/bulletin/trading_date/trading_date_116.htm",
+  "status": 200,
+  "headers": [
+    ["Date", "Tue, 24 Nov 2026 00:25:12 GMT"],
+    ["Content-Type", "text/html"],
+    ["Transfer-Encoding", "chunked"],
+    ["Connection", "close"],
+    ["Server", "cloudflare"],
+    ["Last-Modified", "Thu, 19 Nov 2026 01:40:04 GMT"],
+    ["Server-Timing", "cfCacheStatus;desc=\"DYNAMIC\""],
+    ["Server-Timing", "cfEdge;dur=2,cfOrigin;dur=1029"],
+    [
+      "Content-Security-Policy",
+      "frame-ancestors 'self' *.twse.com.tw *.tdcc.com.tw digitalprocesssys-epassbook.cdn.hinet.net http://digitalprocesssyst-epassbook.cdn.hinet.net;"
+    ],
+    ["Strict-Transport-Security", "max-age=31535000; includeSubDomains; preload"],
+    ["Referrer-Policy", "strict-origin-when-cross-origin"],
+    [
+      "Permissions-Policy",
+      "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+    ],
+    ["X-Frame-Options", "SAMEORIGIN"],
+    ["X-Content-Type-Options", "nosniff"],
+    ["X-XSS-Protection", "1; mode=block"],
+    ["Cache-Control", "max-age=600, private, must-revalidate"],
+    ["Cache-Control", "private"],
+    ["Accept-Ranges", "bytes"],
+    ["cf-cache-status", "DYNAMIC"],
+    ["CF-RAY", "a5f4466869aeca04-TPE"]
+  ],
+  "acquiredAt": "2026-11-24T00:25:11.714031+00:00",
+  "sha256": "924f0e33d194d7683fe1ae32c58cbe1072ad490c9dae7c0dee9fbac97ddee864"
+}

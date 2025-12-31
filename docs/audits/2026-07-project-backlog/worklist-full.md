@@ -1,0 +1,516 @@
+# 2026-07-11 Bug 稽核 · 185 待處理 findings 完整 worklist(2026-07-18 複驗後)
+
+> 原始 sweep 驗證基準：`origin/main` = b6ae37da8（2026-07-18 複驗，findings 的 file:line 是當時座標）。
+> **每條的 `[OPEN]/[PARTIAL]/[CLOSED]` 是 LIVE 狀態**，隨 PR merge 維護。查現況/下一批：`npm run backlog:status`。動手修前對「當下 merged main」重驗 open/closed。
+
+## P0/P1 剩餘（6 · 最高優先）
+
+- #5 [CLOSED] P1 `src/lib/holdings.js:285` — 雲端持股覆寫本地較新編輯·無 updatedAt 仲裁 · closed #831
+- #9 [CLOSED] P1 `api/portfolio-mdd.js:19` — MDD IDOR·caller portfolioId 無 owner check(只 withApiAuth) · guard 已就位（`api/portfolio-mdd.js:52` requirePortfolioOrLocalDev，實作來自 #901）；payload 級不外洩 tooth（403 body exact key set）補於 #919 · closed #919
+- #10 [CLOSED] P1 `api/portfolio-benchmark-zscore.js:68` — zscore IDOR·任何登入者讀任意 portfolio value series · guard 已就位（實作來自 #901）；「他人 value series 未回傳」斷言補於 #919 · closed #919
+- #14 [CLOSED] P1 `api/trade-audit.js:31` — trade-audit POST write-IDOR·可注入偽造 entry 進他人 log · closed #895
+- #16 [CLOSED] P1 `scripts/lib/podcast-return-reconciliation.mjs:47` — 十檔報酬對帳起算價用 FinMind raw open·除權息未復權 · closed #838
+    - 證據：merged main 已由 `computeAdjustedSeriesReturn` 以同一 vintage 的 adjusted start/end 計 headline total return，raw 價差只留獨立欄；但 price point 尚未帶 canonical basis，cross-check 也未 gate basis mismatch。
+    - 關閉：沿用既有 adjusted provider，新增 `raw|adjusted|total-return` basis contract、adjusted price-point provenance 與 mismatch fail-closed；exact tooth 斷言除息前 100／息 2／除息後 98 時 total-return=0%、raw=-2%。
+- #18 [CLOSED] P1 `src/lib/finmindPeriodUtils.js:123` — Q3 9M 累計 EPS 未 decumulate·EPS/PER ~3x 高估 · closed #838
+    - 證據：verify-first 確認 merged main 的 `sumPriorStandaloneMetrics` 已要求完整前季鏈，累計列會減去前季 standalone；缺任一前季回 `null + missing-prior-standalone`，不再把 9M 累計值直送下游。
+    - 關閉：保留已合併的 root fix，不重寫 normalizer；新增 exact tooth 直接斷言累計 EPS `[2,5,9,12]` 只輸出單季 `[2,3,4,3]`。
+
+## 族 A·auth/security/IDOR（9 項 · P2=5 P3=4）
+
+- #8 [CLOSED] P2 `api/brain.js:398` — save-events and save-brain skip the seed-fallback/empty-overwrite/pre-write-backup guards that save-holdings enforces, so a transient empty or seed payload permanently wipes the owner's cloud events.json / strategy-brain.json · closed #831
+    - 證據：api/brain.js:380 — `save-brain` and `save-events` still write directly, without the previous-state, empty-overwrite, and pre-write-backup guards used by `save-h
+- #10 [CLOSED] P2 `api/brain.js:468` — /api/brain returns the primary account's global holdings/events/strategy-brain/analysis-history to any authenticated principal with no requirePortfolio owner check · ⚠ 稽核當時的 :468 現已漂移到無關的 assertHoldingsRemoteAuthorityConfigured；真正的讀取路徑在 `api/brain.js:548-595` · 由 #922 的 withPrimaryAccountOwnerAuth 收口（全域單例 store 的邊界＝primary-owner/operator，非 portfolio scope） · closed #922
+    - 證據：api/brain.js:468 — the endpoint is still wrapped only by `withApiAuth`, so authenticated non-owners can reach the global holdings/events/brain/history reads; PR
+- #12 [CLOSED] P2 `api/silent-drop-mute.js:62` — silent-drop-mute 寫入靜音規則無 owner 檢查(withApiAuth-only)——任何登入者可改共享告警靜音 · closed #896
+    - 證據：api/silent-drop-mute.js:62 — mute writes remain protected only by `withApiAuth(handler)` and never call a portfolio-owner guard.
+- #14 [CLOSED] P3 `api/_lib/auth-middleware.js:76` — VITEST env var grants blanket auth bypass if it leaks into the server process · closed #827
+    - 證據：api/_lib/auth-middleware.js:91 — `process.env.VITEST` still returns blanket authorization before token or signed-claim validation.
+- #15 [CLOSED] P3 `api/_lib/auth-middleware.js:50` — Internal API bearer token compared with non-constant-time string equality · closed #827
+    - 證據：api/_lib/auth-middleware.js:67 — accepted internal bearer tokens are still compared with ordinary `token === presented` string equality.
+- #18 [CLOSED] P3 `api/brain.js:426` — brain.js write path has no requirePortfolio ownership check and trusts a body-supplied portfolioId for the holdings-backup key · ⚠ 本條有兩個子句，只有後半被否證：backup key 已由 normalizePortfolioId sanitize（`api/_lib/brain-store.js:167-173,203-205`），路徑遍歷不可行、僅命名空間污染。**前半的 global holdings write 缺 ownership check 仍然成立**，與 #10/#194 同一 trust boundary，由 #922 一併收口 · closed #922
+    - 證據：api/brain.js:425 — the write path still has no `requirePortfolio` check and derives the holdings-backup portfolio key from body-supplied `portfolioId` at line 4
+- #19 [CLOSED] P3 `api/debug-bridge-auth.js:13` — debug-bridge-auth allowAnonymous+crossOrigin 洩漏 bridge token/baseUrl 是否已設定 · closed #827
+    - 證據：api/debug-bridge-auth.js:13 — the diagnostic endpoint still uses `allowAnonymous:true, allowCrossOrigin:true` and exposes whether bridge token/base URL are conf
+- #148 [CLOSED] P2 `api/_lib/finmind-snapshot-fallback.js:105` — FinMind degraded snapshot-fallback returns the FIRST portfolio's private dossier/targets/portfolioId with no owner check, on an endpoint wrapped only in withApiAuth (not requirePortfolio) · closed #901
+    - 證據：api/_lib/finmind-snapshot-fallback.js:105 — fallback 仍遍歷 snapshot 內所有 portfolio 並回傳第一筆命中資料；caller `/api/finmind` 仍只有 `withApiAuth`、沒有 owner/portfolio scope。
+- #194 [CLOSED] P2 `api/report.js:313` — GET /api/report exposes the primary account's full holdings + strategy brain + analysis history to any authenticated principal with no owner (requirePortfolio) check · 由 #922 的 withPrimaryAccountOwnerAuth 收口（全域單例 store 的邊界＝primary-owner/operator，非 portfolio scope） · closed #922
+    - 證據：api/report.js:337 — `withApiAuth(handler)` only validates token/auth-claim/localhost. No `requirePortfolio` or owner check. Any authenticated principal can read
+
+## 族 B·MDD/zscore 估值序列（4 項 · P2=1 P3=3）
+
+- #20 [CLOSED] P3 `api/daily-snapshot-status.js:36` — daily-snapshot-status withApiAuth-only 把 cron 健康/新鮮度洩漏給任何登入者 · closed #827
+    - 證據：api/daily-snapshot-status.js:36 — cron health/freshness remains gated only by `withApiAuth`, with no portfolio-owner or operator-role check.
+- #97 [CLOSED] P3 `api/cron/snapshot-portfolios.js:469` — snapshot-portfolios cron endpoint skips auth entirely when CRON_SECRET is unset · verified already closed in Batch 3
+    - 證據：`api/cron/snapshot-portfolios.js:550-553` — Auth guard: `if (cronSecret && req.headers.authorization !== ...)`. When `CRON_SECRET` unset, `getCronSecret()` retu
+    - 關閉：Batch 3 複驗現行 handler 在 secret unset/empty 時直接回 401；既有 regression test 斷言未進入任何 snapshot write。
+- #149 [CLOSED] P2 `api/_lib/benchmark-snapshots.js:20` — 0050 benchmark 改為同一 vintage 的 adjusted endpoints → total-return daily return；legacy raw basis 不進 z-score · closed #839
+    - 關閉：`api/_lib/benchmark-snapshots.js:143-225` 以 `adjusted` 兩端呼叫 basis contract 並產出 `total-return`，consumer 只接受此契約；`agent-bridge-standalone/workers/snapshot-worker.mjs:810-818` 改抓 `adjustedPrice`。Exact tooth 斷言 raw close -2% 但 total-return 0% 時 z-score 維持 normal。
+- #175 [CLOSED] P3 `api/_lib/snapshot-walkback.js:16` — parseIsoDateUtc accepts digit-valid but out-of-range dates and silently rolls over to a wrong day · closed #832
+    - 證據：api/_lib/snapshot-walkback.js:9 — `parseIsoDateUtc` still validates only digit shape/nonzero components and lets `Date.UTC` normalize out-of-range dates.
+    - 關閉：merged main 已有 strict UTC round-trip guard；既有 tooth 斷言 `2026-02-29`、`2026-02-31`、`2026-13-01` 全為 `invalid-request`，合法閏日 `2024-02-29` 可讀。
+
+## 族 C·缺價/假數字/合計口徑（21 項 · P2=13 P3=8）
+
+- #7 [CLOSED] P2 `scripts/vm-deploy-webhook.mjs:148` — Deep-scan deploy gate fails open on stale / missing / errored report · closed as wontfix in Batch 3
+    - 證據：scripts/vm-deploy-webhook.mjs:246 — stale, missing, and parse/error deep-scan reports still all return `gated:false`, so the deploy gate remains fail-open.
+    - 關閉：這是 `docs/decisions/2026-05-14-webhook-blocks-deploy-gate.md` 的既有安全決策；stale/missing/parse-error 不永久擋 deploy，避免 fresh VM 或壞 report 把修復 deploy 自鎖。
+- #23 [CLOSED] P3 `src/components/holdings/HoldingDetailPane.jsx:1829` — 缺價持股詳情抽屜的損益區塊把『—』染成獲利色(is-positive/橘) · closed #836
+    - 證據：src/components/holdings/HoldingDetailPane.jsx:1881 — `drawerTone = metrics.pnl != null && metrics.pnl < 0 ? 'negative' : 'positive'` defaults to `'positive'` wh
+    - 關閉：缺價 holding 的抽屜損益與報酬都維持 `—` 並套用 `is-neutral`；exact tooth 同時斷言不得落入正負色。
+- #25 [CLOSED] P3 `src/components/holdings/HoldingsGlanceViews.jsx:279` — 報紙檢視頁尾『合計市值/合計損益』口徑不一致:缺價列市值算 0、損益只加部分 · closed #836
+    - 證據：src/components/holdings/HoldingsGlanceViews.jsx:286-329 — `marketTotal` sums ALL rows via `finiteNumber(row.marketValue, 0)` (missing = $0), while `pnlValues` f
+    - 關閉：頁尾改用 canonical missing-price predicate；partial 明示「已定價 k/N 檔」並標「已知市值／已知損益」，all-missing 兩值皆為 `—`。
+- #36 [CLOSED] P2 `src/components/reports/DailyReadyState.jsx:686` — Dismissing a failed trust-reason accuracy gate flips READY-surface honesty badges back to a green ✓ (passed) · closed #845
+    - 證據：src/components/reports/DailyReadyState.jsx:689 — Dismissing accuracy gate sets `showDailyAccuracyGate=false`, making prop null. DailyReadyState renders `(DD ✓)`
+    - 關閉：READY badge 改讀不可由 dismiss 改寫的 `dailyAccuracyGate` domain state，`showDailyAccuracyGate` 只控制 gate block；dismiss 後仍顯示 `DD 未通過` 且整個 badge 無 `✓`。
+- #37 [CLOSED] P2 `api/cron/generate-daily-analysis.js:2435` — Missing-price holdings counted as 0 P&L in the aggregate 今日盈虧 (producer + insider-compressed consumer) · closed #836
+    - 證據：api/cron/generate-daily-analysis.js:2475 — `Number(change.todayPnl) || 0` converts null to 0 in aggregate. UI path `useDailyAnalysisWorkflow.js:743` uses `chang
+    - 關閉：producer 與 consumer 共用 nullable 今日損益 coverage aggregate；partial 只加 priced 子集並保存 priced/missing count，all-missing 的 `totalTodayPnl` 精確為 `null`。
+- #40 [CLOSED] P2 `src/lib/dailyReportHelpers.js` — Compressed-mode daily aggregate 持倉今日變化 understates portfolio today-P&L by silently zeroing holdings whose todayPnl is null while still counting them in 追蹤 N 檔 · closed #836
+    - 證據：src/lib/dailyReportHelpers.js:157-159 — `summarizeDailyChanges` uses `toNullableNumber(change?.todayPnl)`: null values increment `missingTodayPnlCount` and are 
+    - 關閉：compressed summary 現在回傳 nullable total 與 coverage counts；all-missing UI 顯示「—（N 檔今日無報價，未計入）」而非 `+0`。
+- #52 [CLOSED] P2 `src/components/overview/DashboardPanel.jsx:1069` — Weekend/holiday cumulative-fallback P&L is labeled both "累積 P&L" and "較昨日收盤" — a since-inception return tagged as a one-day move · closed #832
+    - 證據：src/components/overview/DashboardPanel.jsx:1192 — Dollar label correctly switches to "累積 P&L" on cumulative fallback. But `%` sub-line at line 1192 hard-codes `
+    - 關閉：百分比尾綴改由同一 P&L basis 決定；cumulative tooth 精確斷言 `+5.56% · 累積報酬` 且不得出現 `較昨日收盤`，Dashboard DESIGN-LOCK fidelity test 維持全綠。
+- #57 [CLOSED] P2 `src/lib/overviewCompare.js:117` — 總覽對比條在國定假日盤中誤標「盤前」而非「今日休市」 · closed #832
+    - 證據：src/lib/overviewCompare.js:118-138 — `isMarketClosedDay` only checks weekday + trading-hours (09:00-13:30). Comment: "National holidays are NOT detected (would 
+    - 關閉：改接 canonical `getTaipeiClock` + `isTradingDay`（含 TWSE holiday set）；2026-06-19 10:00 Taipei tooth 精確斷言兩組皆為「今日休市」且無「盤前」。
+    - 2027 follow-up（B5-R2，必須在 2027 前完成）：2026-07-24 查 TWSE 官方 `holidaySchedule?queryYear=2027` 仍回 `title=115 年市場開休市日期`、`queryYear=2026`，尚無可採用的 2027 官方日曆，故本 PR 不猜日期、不加現在必紅的 forcing test。官方公告後須補齊 `src/lib/twse-holidays.js`、將 `HOLIDAY_CALENDAR_COVERED_THROUGH` 推到 `2027-12-31`，並新增 `isTradingDay('2027-01-01') === false`；在此之前，`scripts/server-health-report.mjs` 的 coverage check 會於到期前 60 天送 P2、過期後送 P1。
+    - 2027 follow-up 完成（2026-11-24，PD-54）：TWSE／TPEx 官方 2027 年度表已公布並封存，`HOLIDAY_CALENDAR_COVERED_THROUGH` 為 `2027-12-31`；`tests/lib/historical-market-calendar.test.js` 的 2027 逐日人工 oracle 含 `isTradingDay('2027-01-01') === false`。
+- #59 [CLOSED] P2 `src/lib/anxietyMetrics.js:465` — Anxiety X3 large-holder delta subtracts percentages from DIFFERENT definitions across dates, fabricating a 大戶 buy/sell signal · closed #840
+    - 現況證據：src/lib/anxietyMetrics.js:432-535 — holder snapshots now carry an explicit/fallback `definition`; `aggregateLargeHolderDelta` returns `{status:'incomparable', delta:null}` before subtraction when latest/baseline definitions differ.
+    - 關閉：`tests/lib/anxietyMetrics.test.js` mixes `over-1000-lots` with `tdcc-level-15` and asserts exact incomparable status plus null delta.
+- #60 [CLOSED] P2 `src/lib/concentrationMetrics.js:72` — Concentration dashboard silently drops missing-price holdings, understating HHI / top-weight and suppressing risk warnings · closed #836
+    - 證據：src/lib/concentrationMetrics.js:72-86 — `calculateConcentration` silently drops missing-price holdings. No field indicating excluded count. HHI/top-weight thres
+    - 關閉：verify-first 確認 merged main 已透過 canonical `isMissingPriceLike` 回報 excluded count，缺價時 HHI/top-weight 顯示 `—` 且已有 exact tests；本批不重寫 predicate 或 production code。
+- #62 [CLOSED] P2 `src/hooks/usePortfolioManagement.js` — Portfolio switcher + active-portfolio header subtitle + overview per-portfolio 報酬/損益 fabricate a loss when a portfolio holds an unpriced stock · closed #836
+    - 證據：src/hooks/usePortfolioDerivedData.js:1361 — Per-portfolio `retPct` correctly null when `isUnpricedAggregate`. But `totalPnl: aggregate.pnl` (line 1456) has no s
+    - 關閉：portfolio switcher、active header 與 overview per-portfolio contract 對 all-unpriced 統一切斷 value/pnl/retPct 為 `null`，顯示層為 `—`；partial 保留已定價 subtotal。
+- #63 [CLOSED] P2 `src/hooks/usePortfolioDerivedData.js` — 全組合 overview aggregate 總損益/報酬% fabricates a whole-group loss when any holding across portfolios has an unresolvable price · closed #836
+    - 證據：src/hooks/usePortfolioDerivedData.js:1498 — `overviewRetPct` correctly null when `overviewCostBasis <= 0`. But `overviewTotalPnl` raw-sums per-portfolio values 
+    - 關閉：全組合 aggregate 只在 all-unpriced 時切斷 totalValue/totalPnl/retPct 為 `null`；含 priced holding 的 partial 組合維持已定價 subtotal，避免把可用資料一併清空。
+- #67 [CLOSED] P3 `src/lib/portfolioMetrics.js` — portfolioMetrics.calculateMaxDrawdown treats value===0 as a valid equity point, fabricating up to a 100% drawdown from a single zero/missing snapshot · closed #872
+    - 證據：src/lib/portfolioMetrics.js:137 — Library function passes `value===0` as valid equity point (can fabricate 100% drawdown). BUT production API path `portfolio-sn
+- #114 [CLOSED] P3 `src/lib/tradeCsvParser.js` — CSV trade-import drops negatively-signed qty rows and reports a misleading 'missing fields' warning · closed #843
+    - 證據：src/lib/tradeCsvParser.js:282 — 負 qty row 仍被當成 missing/invalid 丟棄並回通用「欄位缺少」warning，未辨識為 signed sell。
+    - 關閉：CSV 與共同 TradeDraft boundary 現以 signed qty 決定 `賣出`，數量轉絕對 shares；`-100` exact tooth 保留為 sell 100 且不再產生 missing-fields warning。
+- #119 [CLOSED] P2 `src/components/log/LogPanel.jsx:275` — 無 appendedTradeLogEntries 的 audit 紀錄被合成為假的 BUY / "Trade Audit" / 0×$0 列 · closed #847
+    - 證據：src/components/log/LogPanel.jsx:262 — 沒有 local tradeLog 時，無 appendedTradeLogEntries 的 audit 仍被合成硬編 BUY、空 code、0×$0 的假交易列。
+    - 關閉：projection 改為 `trade | audit-event` tagged union；audit-only row 精確顯示「稽核事件 / AUDIT」，不渲染 BUY 或交易數值格。
+- #145 [CLOSED] P2 `src/lib/dataAdapters/twseShareholdingAdapter.js:31` — Shareholding adapter coerces missing/'--' foreign-share and issued-share LEVEL fields to a real 0, unlike the sibling margin adapter's nullable balances · closed #841
+    - 證據：src/lib/dataAdapters/twseShareholdingAdapter.js:31 — `parseNumberValue` 對空值、`--`、`-` 仍回傳 0，foreignShares/sharesIssued 的缺值仍冒充真 0。
+    - 關閉：shareholding level parser 現對 `null/''/'--'/'-'` 回 `null`，只有真數字（含字串 `'0'`）保留數值；typed result 同步列出 `missingFields`。
+- #182 [CLOSED] P3 `api/research.js:870` — Event/history prompt summaries fabricate prediction direction and inline literal 'null'/'undefined' P&L into the AI calibration prompt · closed #846
+    - 證據：api/research.js:896 — event summary 仍把非 `up`（含缺值）一律寫成「跌」，history line 903 也仍可串入 `null`/`undefined` 損益。
+    - 關閉：event/history 共用 nullable formatter；`prediction=null` 精確輸出「方向未知」，`pnl=null` 輸出「損益未知」，prompt 與 `eval_brain` case 都禁止字面 `null`/`undefined`。
+- #195 [CLOSED] P3 `api/finmind.js:318` — FinMind large-holder foreignShares / sharesIssued coerce missing to 0 while sibling ratios preserve null · closed #841
+    - 證據：api/finmind.js:318 — `foreignShares` and `sharesIssued` use `toNumber()` which coerces null→0. Sibling ratios use `toNullableNumber` correctly. The null→0 patte
+    - 關閉：verify-first 確認 merged main 已統一使用 `toNullableNumber`；本批只補 exact tooth，鎖住 missing→null 與字串 `'0'`→0，不重做 production。
+- #201 [CLOSED] P3 `src/lib/dailyPrintPayload.js` — Industry '{N} 檔合計 {X}元' narrative labels a partial sum as a total (missing-price rows counted in N, dropped from X) · closed #836
+    - 證據：dailyPrintPayload.js:720 + pdfNarrativeTemplate.js:137 — `buildIndustryAllocation` counts ALL holdings in `bucket.count` including missing-price, but todayPnl o
+    - 關閉：industry payload 保存 `pricedCount/count` 與 nullable totals；partial narrative 精確輸出「已定價 k/N 檔」及「已知損益」，不再把 partial sum 稱為合計。
+- #203 [CLOSED] P2 `src/components/holdings/HoldingSparkline.jsx:59` — Holdings table sparkline fabricates fake price movement (sin-wobble) when real history is missing · closed #836
+    - 證據：src/components/holdings/HoldingSparkline.jsx:62 — history 不足時仍以 `Math.sin` 生成 wobble 假路徑；雖標 estimated/dashed，價格移動本體仍是捏造。
+    - 關閉：完全移除 sin/hash/end-point estimate fallback；只有真 history 足量時產生 `<path>`，`history=[]` exact tooth 斷言無 `<svg>`、無 `<path>`。
+- #206 [CLOSED] P3 `src/components/chips/ChipsPanel.jsx:293` — Chips §1 diverging-bar spine renders concrete fabricated sector magnitudes when live sectorFlow is empty
+    - 證據：src/components/chips/ChipsPanel.jsx:301 — 無 live sectorFlow 時仍把硬編碼 `CHIP_FLOW` 交給 diverging spine，具體 sector magnitudes 仍是示意值。
+    - 關閉：production 只接受 resolver tier 1/2 且通過 `isVerifiedSectorFlow` 的 rows；零 verified rows 精確進 `chips-flow-unavailable`，component + fidelity teeth 鎖住無 spine、無億數、無 fixture sector。
+
+## 族 D·財報/估值/目標價/復權（20 項 · P2=8 P3=12）
+
+- #31 [CLOSED] P2 `src/components/chips/ChipsPanel.jsx:99` — portfolioId hardcoded to 'me' — §3 focus cards permanently unavailable for every non-primary portfolio · closed #888
+    - 關閉：`ChipsPanel` 不再預設 `me`；identity 缺失時 query identity 精確保留空字串且停在 idle，不借用 owner focus。動態 `p-<timestamp>` identity 則沿 canonical registry → live composer → `AppPanels` → panel → query body/key 傳遞。
+- #45 [CLOSED] P3 `src/lib/dailyReportHelpers.js:221` — appendKnowledgeFeedback does unguarded JSON.parse + array-assumption on kb-feedback-log, permanently killing report feedback on a corrupt/legacy value · closed #831
+    - 證據：src/lib/dailyReportHelpers.js:233 — `JSON.parse(localStorage.getItem('kb-feedback-log') || '[]')` has no try/catch. Corrupt/legacy non-JSON value throws SyntaxE
+- #56 [CLOSED] P2 `src/lib/portfolioMetrics.js:97` — 年化報酬改為 XIRR（金額加權；買賣現金流 + 期末市值，未記錄股利不含）；交易簿不完整即 N/A · closed #839
+    - 關閉：`src/lib/portfolioMetrics.js:211-350` 先從零重播交易簿、要求逐筆明示手續費／稅、核對目前各 code 數量與完整定價，再解唯一 XIRR；任何缺口回 `incomplete_cash_flows`/null。`src/components/overview/KpiCards.jsx:54-91` 只在完整時顯示年化報酬，否則明示 N/A，完全移除 oldest-lot CAGR fallback。
+- #61 [CLOSED] P2 `src/lib/anxietyMetrics.js` — Anxiety X3 sparkline bars (per-day-rounded lots) disagree with the sum-then-rounded '5 日累計' headline, and negativeDays under-counts small institutional outflow days · closed #840
+    - 現況證據：src/lib/anxietyMetrics.js:402-412,653-683 — daily bars preserve exact lots (`shares/1000`), headline sums those same bars then rounds only for display, and negative-day classification uses raw signed shares.
+    - 關閉：`tests/lib/anxietyMetrics.test.js` locks `600+600 shares → bars [0.6,0.6], headline +1張` and four `-400-share` days as four negative days.
+- #70 [CLOSED] P3 `api/cron/collect-news.js:444` — Cross-stock news merge dedups by raw link while per-stock dedup normalizes it — the same article under two holdings yields duplicate stream cards · closed #849
+    - 現況證據：`src/lib/newsItemContract.js:21-51,96-130` 定義 producer/consumer 共用的 normalized-link identity 與 related-stock union；`api/cron/collect-news.js:381-390,457-460` stamp `itemType=news` 後以同一 contract 跨股合併。
+    - 關閉：`tests/api/collectNews.test.js:520-564` exact tooth 送入同一 URL 的兩組 tracking query，斷言只剩 1 card、codes 合併為 `2330+2382`；`tests/api/news-feed.test.js:86-120` 同時鎖住 legacy stored feed consumer。
+- #94 [CLOSED] P3 `src/lib/morningNoteBuilder.js:130` — Morning-note 觀察股提示 section is permanently dead (entryPrice/currentPrice field mismatch) · closed #850
+    - 現況證據：`src/lib/watchlistUtils.js` 將 persisted legacy `price/target` 收斂為 canonical `currentPrice/entryPrice/asOf`；`src/lib/morningNoteBuilder.js` 在 section boundary 再走同一 normalizer。
+    - 關閉：`tests/lib/morningNoteBuilder.test.js` exact tooth 從 legacy persisted row 正規化後組 morning note，精確得到非空 `watchlistAlerts`。
+- #105 [CLOSED] P2 `src/components/trade/TradePanel.jsx:788` — Per-trade CSV warning attaches to the wrong trade (or is lost) because warning.index is a post-header slice position matched against the filtered trades index · closed #844
+    - 關閉：row warning 與 rendered trade 現只用 9a TradeDraft `sourceRowId` 關聯；exact tooth 先濾掉來源列後，warning 仍只貼在原始 `sourceRowId` 對應的 trade。
+- #123 [CLOSED] P3 `api/_lib/trade-audit.js:103` — trade-audit GET 帶空 portfolioId 時回傳所有 persona 的 audit 明細（含部位快照） · closed #895
+    - 證據：api/_lib/trade-audit.js:153 — 空 portfolioId 仍令 filter 條件失效並遍歷回傳各 portfolio audit，未 fail-closed 到單一 persona。
+- #136 [CLOSED] P3 `api/cron/collect-target-prices.js:296` — collect-target-prices red-markers the whole cron when a single stock's analyst fetch fails · closed Batch 3
+    - 證據：api/cron/collect-target-prices.js:342 — any `summary.failed > 0`, including one stock, still writes a failure marker and returns HTTP 500 for the whole cron.
+    - 關閉：逐股 summary 現以實際 `succeeded` 判定；M>0/N>0 回 200 `{status:'partial',failed:N,succeeded:M}` 並保留全掛 0/N 的 500 failure fallback。
+- #137 [CLOSED] P3 `api/cron/finmind-health.js:60` — finmind-health under-escalates an already-expired subscription to 'warning' when level_title is still 'Backer' · closed Batch 3
+    - 證據：api/cron/finmind-health.js:62 — an expired Backer subscription still enters the `< warningDays` branch and emits only a `warning` marker while the tier title re
+    - 關閉：`daysRemaining < 0` 現升為 `critical`，並沿用同一 marker key 覆蓋舊 warning，避免 health store 殘留雙 marker。
+- #138 [CLOSED] P3 `deploy/systemd/jcv-warm-finmind-dataset@.service` — FinMind warmer's restart-cap (StartLimitIntervalSec/StartLimitBurst) is placed in [Service] where systemd ignores it · closed Batch 3
+    - 證據：deploy/systemd/jcv-warm-finmind-dataset@.service:25 — `StartLimitIntervalSec` and `StartLimitBurst` are still under `[Service]` instead of `[Unit]`.
+    - 關閉：兩個 StartLimit directive 已移至 `[Unit]`，parser tooth 同時斷言 `[Service]` 不再含同名欄位；`systemd-analyze verify` 留 VM step。
+- #144 [CLOSED] P2 `src/lib/dataAdapters/finmindRevenueAdapter.js:55` — FinMind monthly-revenue row discarded entirely when revenueYoY or revenueMoM is null, hiding a valid present revenue as 'unpublished' · closed #841
+    - 證據：src/lib/dataAdapters/finmindRevenueAdapter.js:55 — `revenueYoY` 或 `revenueMoM` 任一為 null 仍直接丟棄整列，已存在的 revenue 仍會被報成 unpublished。
+    - 關閉：只以 revenue 本體判斷列是否存在；YoY/MoM 缺值保留為 `null`，並由 typed result 回報 partial `missingFields`。
+- #153 [CLOSED] P2 `src/lib/dataAdapters/finmindFundamentalsMapper.js:106` — Quarterly ROE surfaced as plain 'ROE=X%' in drawer chip with no quarterly qualifier, understating annual ROE ~4x · closed #840
+    - 現況證據：mapper 的輸出本來已是 `quarterlyRoe`；真正漏標在 src/components/holdings/HoldingDetailPane.jsx:1168 與 src/lib/dailyAnalysisRuntime.js:2095，兩個 consumer 現在都顯示 `單季ROE=X%`。
+    - 關閉：drawer data-boundary、daily prompt、workflow、cron integration 與 E2E expectations 全部鎖住 `單季ROE=8.7%`。
+- #158 [CLOSED] P3 `src/lib/dataAdapters/finmindValuationAdapter.js:137` — Valuation input fetches use calendar-shifting startDates, so 5-year PER / 730-day financials/revenue windows never reuse cache across days · closed #841
+    - 證據：src/lib/dataAdapters/finmindValuationAdapter.js:326 — PER/financial/revenue/price 的 startDate 仍由每次執行日的 yearsAgo/daysAgo 計算，cache key 每日漂移。
+    - 關閉：lookback 先算精確 1825/730/45 日下界，再向下 bucket 到該月 1 日；相鄰日共用 cache key，且實際窗口只會加長、不會不足。
+- #160 [CLOSED] P3 `src/lib/dataAdapters/finmindTargetsMapper.js:53` — Synthetic PE-band target-report date built from UTC calendar fields shows the wrong day during Taipei early morning · closed #832
+    - 證據：src/lib/dataAdapters/finmindTargetsMapper.js:56 — synthetic report date 仍取 `getUTCFullYear/getUTCMonth/getUTCDate`，台北 00:00-07:59 仍會顯示前一天。
+    - 關閉：改用 canonical `formatTaipeiDate`；`2026-04-11T16:30:00Z` tooth 精確斷言三筆報告日皆為 `2026/04/12`。
+- #165 [CLOSED] P3 `src/lib/dataAdapters/twseShareholdingAdapter.js:189` — TPEx OpenAPI shareholding held-ratio reads inconsistent key 'PercentageOfSharesOC/FMIHeld' (FMI) while sibling quantity fields use 'OC/FI', likely leaving foreignShareRatio null on the OpenAPI fallback · closed #841
+    - 證據：src/lib/dataAdapters/twseShareholdingAdapter.js:189 — TPEx OpenAPI foreign ratio key 仍拼成 `PercentageOfSharesOC/FMIHeld`，與相鄰 `OC/FI` 欄位不一致。
+    - 關閉：官方 TPEx OpenAPI live payload 證實 `PercentageOfSharesOC/FMIHeld` 就是實際 schema；保留 production key，新增官方 fixture replay 鎖住 87.85% 解析，避免「修正」成不存在的 alias。
+- #172 [CLOSED] P3 `api/_lib/chips-snapshot-store.js:131` — readRecentChipsSnapshots swallows per-day GCS transient errors, silently shrinking the baseline window · closed #854
+    - 關閉：baseline reader 現回 `{status,snapshots,coverage,errors}`；20 個 calendar reads 中 2 個 transient error 精確回 `coverage={covered:18,requested:20,failed:2}` 與 `status=degraded`，correctness artifact 同步保存該契約。
+- #181 [CLOSED] P2 `src/lib/stockSignalsBatch.js` — stock-signals batch prompt renders revenue period as a bare integer month instead of YYYY-MM · closed #840
+    - 現況證據：src/lib/stockSignalsBatch.js:17-56,283 — formatter resolves full date/period first, then explicit year+month, normalizes to `YYYY-MM`, and marks month-only input as year unavailable instead of emitting a bare integer.
+    - 關閉：`tests/lib/stockSignalsBatch.test.js` exact tooth asserts `{revenueYear:2026,revenueMonth:6}` renders `營收2026-06` and never `營收6`。
+- #214 [CLOSED] P2 `src/components/AppPanels.jsx:303` — Panel ErrorBoundary is not keyed to the active tab, so one panel crash persists its error UI across every other tab · closed #872
+    - 證據：src/components/AppPanels.jsx:303 — ErrorBoundary 本身仍沒有 activePanelKey key，key 只放在其 children PanelMount；boundary 進 error state 後跨 tab 不會 remount。
+- #231 [CLOSED] P3 `src/hooks/useContributionPoints.js` — Unguarded JSON.parse of persisted rewards in useContributionPoints mount effect (dead code) · closed #889
+    - 證據：src/hooks/useContributionPoints.js:145 — mount effect 讀 savedRewards 後仍直接 JSON.parse、沒有 try/catch；該 hook 雖未接 live runtime，壞資料仍可使它 crash。
+
+## 族 E·PDF/podcast/報表輸出（4 項 · P2=1 P3=3）
+
+- #134 [CLOSED] P2 `scripts/lib/podcast-scoring.mjs` — scoreRisk 1M/3M 改用 adjusted endpoints → total-return run-up，缺 basis 則不計 penalty · closed #839
+    - 關閉：`scripts/lib/podcast-finmind-fetcher.mjs:668-717` 額外抓 adjusted series 並標 `basis:'adjusted'`；`scripts/lib/podcast-scoring.mjs:314-388` 經 7a basis contract 計算 total-return。Exact tooth 用 raw 127.4 / adjusted 130 的 30% 門檻，斷言 penalty 精確為 -25。
+- #139 [CLOSED] P3 `scripts/podcast-walk-forward-smoke.mjs` — walk-forward 改讀 authoritative tracked universe，且 <6 筆時不產生重疊 top3/bottom3 · closed #839
+    - 關閉：`scripts/podcast-walk-forward-smoke.mjs:56-75` 由 `tracking-universe.md`/`parseUniverse` 載入 code + version，並對不足六筆 fail closed；synthetic-universe tooth 斷言使用檔內 1111/2222，5 筆 cohort 精確回 empty/insufficient。
+- #140 [CLOSED] P3 `scripts/lib/podcast-cron-history.mjs` — countConsecutiveL3OrWorse counts same-day retry attempts as separate consecutive failures, causing premature L3 escalation · closed Batch 3
+    - 證據：scripts/lib/podcast-cron-history.mjs:56 — consecutive L3 counting still sorts and counts individual log attempts, without deduplicating retries by calendar day.
+    - 關閉：先依最新 attempt 排序，再以 `attempt_id/run_id` 的台北日去重；同日最後一次結果代表該日，3 retries + 次日 failure 的 count=2。
+- #141 [CLOSED] P3 `scripts/podcast-momentum-backtest.mjs` — Momentum forward return 改為同一 vintage adjusted endpoints → total-return validation · closed #839
+    - 關閉：`scripts/podcast-momentum-backtest.mjs:121-181` 單次抓 `adjustedPrice`，以 7a basis contract 算 `total-return` 並把 basis 帶入 backtest row；exact tooth 斷言除息前後 adjusted close 同為 100 時 forward return 精確為 0。
+
+## 族 F·cron/freshness/asOf 誠實（28 項 · P2=16 P3=12）
+
+- #29 [CLOSED] P2 `src/components/chips/ChipsPanel.jsx:210` — 即時資料 (real-time) badge shown for cached / walk-back holdings — false freshness claim on a post-close tool
+    - 證據：src/components/chips/ChipsPanel.jsx:218 — `showLiveBadge` fires when `stocks.some(s => s.source === 'live')` for ANY successful API response (including stale/wa
+    - 關閉：badge 改為「已驗證盤後資料」，不再聲稱 real-time；component tooth 精確禁止「即時」。
+- #32 [CLOSED] P3 `src/hooks/api/useChipsOverview.js:38` — react-query staleTime(1h)+refetchOnWindowFocus:false pins a storage-degraded chips response for up to an hour · closed #854
+    - 關閉：canonical provenance 驅動 cache policy；`degraded/unavailable` 精確使用 60 秒 staleTime，focus 與 reconnect 都強制重抓，version tooth 鎖住 `v1 → v2`。
+- #38 [CLOSED] P2 `src/hooks/useDailyAnalysisWorkflow.js:703` — 收盤分析流程抓大盤指數無 timeout,上游掛起會讓「產生收盤分析」空轉數分鐘 · closed #846
+    - 證據：src/hooks/useDailyAnalysisWorkflow.js:751 — `await fetch(TWSE endpoint)` has no AbortSignal, no timeout, no `Promise.race`. If TWSE hangs, blocks entire closing
+    - 關閉：大盤指數 fetch/json 共用固定 8 秒 deadline 與 AbortController；掛起 tooth 在 8 秒內轉成 `timeout-recoverable` 後繼續產生可恢復報告，不再無限等待。
+- #39 [CLOSED] P2 `src/lib/dailyReportDiff.js` — SameDayDiffCard silently vanishes when same-day report pair uses mixed date separators or marketDate-only (raw === date compare) · closed #845
+    - 證據：src/lib/dailyReportDiff.js:96,102 — `collectSameDayReports` uses raw string compare on `entry?.date`. `normalizeReportDateKey` in reportUtils.js:24 normalizes `
+    - 關閉：同日配對先以共用 `normalizeReportDateKey` 正規化 `date/marketDate/displayDate`；`2026/07/18` current 與 `marketDate=2026-07-18` history exact tooth 可建立 t0→t1 diff。
+    - Batch 10b tail：workflow client 移除無 pad 的 local `toLocaleDateString` 正規化，改吃同一個共用 helper；`2026/7/8` 與 server `2026/07/08` exact tooth 現配成同日（PR pending）。
+- #41 [CLOSED] P3 `src/components/reports/DailyReadyState.jsx:686` — Hardcoded 'AA' grade token rendered as if it were a computed accuracy grade on every ready report · closed #845
+    - 證據：src/components/reports/DailyReadyState.jsx:689 — `AA` is a static string in template literal `` {`AA · ${confidenceLabel} (DD ${accuracyGate ? '待補' : '✓'})`} ``
+    - 關閉：confidence chip 不再渲染無 schema/producer 來源的 `AA`；真實 confidence 與 DD gate 結果保留，無 computed grade 的 exact tooth 明確禁止 `AA`。
+- #43 [CLOSED] P3 `src/lib/dailyReportVisibility.js` — tomorrowActionCard.notes bypasses holding-visibility sanitization and leaks masked stock names in insider-compressed mode · closed #845
+    - 證據：src/lib/dailyReportVisibility.js:131-146 — `sanitizeDailyReportForHoldings` sanitizes `.summary`, `.immediateActions`, `.watchlist` — but `.notes` is absent. A 
+    - 關閉：`tomorrowActionCard.notes` 與 summary/actions/watchlist 共用 holding-scope sanitizer；notes 中 masked `台積電/2330` exact tooth 兩者皆完全消失。
+- #44 [CLOSED] P3 `src/lib/dailyReportComposer.js` — Daily ritual hit-rate sparkline and copyText double-count the same date when history holds both t0 and t1 rows · closed #845
+    - 證據：src/lib/dailyReportComposer.js:246 — `hitRows` built from `history.slice(0, 30)` (raw analysisHistory), NOT the dedup'd `bestByDate` map used for archive timeli
+    - 關閉：hit-rate history 先以 normalized report date 分組，再用 canonical report priority 選同日唯一版本；同日 t0=0%/t1=100% 只留下 t1 一筆，sparkline 與 copyText 同步。
+- #77 [CLOSED] P2 `src/hooks/useRouteEventsPage.js:24 (showRelayPlan:true) → src/components/events/RelayPlanCard.jsx:5 → src/seedDataEvents.js:174-274 (RELAY_PLAN)` — Hardcoded 4-month-stale RELAY_PLAN trading plan always rendered as current 接力計畫 · closed #820
+    - 現況證據：merged main 已無 `showRelayPlan`、`RelayPlanCard`、`RELAY_PLAN` symbol；事件 route 只回傳事件 filter/source rows 與 holding codes。
+    - 關閉：PR #820 移除 timeless action-plan singleton 與整條 render plumbing；本 12a verify-first 未重做。
+- #78 [CLOSED] P2 `src/components/events/EventsPanel.jsx:29 (staleStatus='fresh' default), :100 (StaleBadge); src/hooks/useRouteEventsPage.js:23-35 never returns staleStatus/operatingContext; src/pages/EventsPage.jsx:13 passes hook props straight through` — Events page always shows 資料狀態 [fresh] and has no 截至/asOf label · closed #848
+    - 現況證據：`EventsPanel` 不再接受/default `staleStatus='fresh'`，而以 `resolveEventFeedMeta(eventSourceEvents)` 驅動 `StaleBadge` 與 `AsOfLabel`；route/canonical composer 傳入未過濾的 event source rows。
+    - 關閉：有 `sourceUpdatedAt` 時顯示事件來源截至日並依交易日 age 判 fresh/stale；無 timestamp 時顯示待補／暫時無法更新，不再拿 holdings freshness 背書。
+- #84 [CLOSED] P2 `/Users/chenkuichen/app/test/src/hooks/useEventLifecycleSync.js` — Auto-review 3-day observation window counts calendar days not trading days → premature/stale-price verdicts · closed #848
+    - 現況證據：lifecycle sync 與 countdown/review UI 共用 `selectEventLifecycleState`；selector 透過 `countTradingDaysBetween(startExclusive,endInclusive)` 計算 observation window。
+    - 關閉：exact tooth 鎖定 2026-07-17 Fri → 7/20 Mon = 1 交易日不驗證，→ 7/22 Wed = 3 交易日才 auto-review。
+- #87 [CLOSED] P3 `api/cron/collect-daily-events.js:13,91-92` — collect-daily-events cron fails open (unauthenticated) when CRON_SECRET is unset · verified already closed in Batch 3
+    - 證據：`api/cron/collect-daily-events.js:123-125` — `isAuthorized` still has `if (!CRON_TOKEN) return true` (fail-open when `CRON_SECRET` unset). SWEEP-39 closed local
+    - 關閉：Batch 3 複驗現行 `isAuthorized` 對 unset secret 回 false，handler 回 401 且不寫 snapshot/marker。
+- #92 [CLOSED] P2 `src/hooks/usePortfolioDerivedData.js:619` — 觀察清單 rows never carry an asOf date; no-quote rows show stale manual price as 現價 · closed #850
+    - 現況證據：`src/hooks/usePortfolioDerivedData.js` 以 `projectWatchlistQuote` 同步投影 canonical `currentPrice/asOf/priceSource`；缺 dated quote 時保留 `priceSource=manual`，不冒充市場報價。
+    - 關閉：`WatchlistRow` 與 `WatchlistFocus` 對 manual row 顯示「手動參考價」＋偏舊 badge＋`AsOfLabel`，且 exact tooth 斷言 DOM 不含「現價」。
+- #95 [CLOSED] P3 `api/morning-note.js:67` — Morning-note walk-back stops at a blocked/failed day instead of the last good AI note · closed #832
+    - 證據：`api/morning-note.js:141` + `api/_lib/snapshot-walkback.js:82-89` — Walk-back catches any error from `readFn(dateStr)` and immediately re-throws with `error.sca
+    - 關閉：read predicate 現區分可顯內容與 last-good AI note；blocked/failed snapshot 或 `staleStatus=failed` 續走，storage transient 仍由 typed primitive 停住。tooth 斷言 `2026-04-27` 逐日掃到 `2026-04-24`、`asOf=2026-04-24`、`isFallback=true`。
+- #101 [CLOSED] P2 `src/lib/tradeApply.js:245-247` — One oversold/stale sell row blocks the entire upload batch (all-or-nothing apply) · closed #844
+    - 關閉：blocked preview/error 回傳帶 `sourceRowId` 的 selectable per-row errors；1 stale sell + 9 buys 第一次套用為 0 副作用，使用者明確勾選排除、確認 filtered preview 後，仍須第二次確認才套用 9 buys。
+- #116 [CLOSED] P2 `src/components/log/LogPanel.jsx:631` — 後台同步狀態 StatCell 永遠硬編碼 "✓ 即時"，audit fetch 失敗時仍宣稱即時同步 · closed #847
+    - 關閉：同步格現由 idle/loading/ready/error request state 衍生；成功只宣稱「✓ 已同步」，reject 精確顯示「同步失敗」且禁止 `✓ 即時`。
+    - 證據：src/components/log/LogPanel.jsx:621 — auditPayload 即使是 error，StatCell 仍硬編碼 `✓ 即時`，下方 warning 無法消除這個錯誤宣稱。
+- #132 [CLOSED] P2 `api/cron/collect-chips.js:172` — Most cron endpoints fail-OPEN when CRON_SECRET is unset, unlike collect-close which fails closed · verified already closed in Batch 3
+    - 證據：api/cron/collect-chips.js:170 — cron authorization still returns true when `CRON_SECRET` is unset, so this representative endpoint remains fail-open.
+    - 關閉：Batch 3 複驗現行 `isAuthorized` 對 unset secret 回 false，handler 回 401；既有 hostile auth tests 覆蓋空值、錯 token、malformed header。
+- #133 [CLOSED] P2 `api/cron/collect-chips.js:329` — Data-collection crons have no cron-lock; only warm-finmind is protected against overlapping runs · closed Batch 3
+    - 證據：api/cron/collect-chips.js:635 — the collect-chips handler still runs without `withLock`/`acquireLock`; only warm-finmind has a per-dataset lock.
+    - 關閉：五支 data-collection handler 都以共享 `withCronLock` 包住 data+marker write；實際 filesystem 競鎖 tooth 斷言 loser 回 409 `status:'locked'` 且所有 writer 0 次。
+- #156 [CLOSED] P2 `api/_lib/twse-market-data.js:457` — TWSE listed valuation uses exact requested-date equality with no walk-back, so the official BWIBBU path returns empty on every non-trading day and always falls through to FinMind · closed #832
+    - 證據：api/_lib/twse-market-data.js:457 — BWIBBU_ALL 結果仍以 `row.date === requestedDate` 精確過濾，非交易日沒有 walk-back。
+    - 關閉：BWIBBU adopter 改用 typed snapshot primitive；週六 `2026-07-18` tooth 解析官方週五列為 `date/asOf=2026-07-17`、`isFallback=true`，listed adapter 不再誤降 FinMind。
+- #167 [CLOSED] P2 `api/close-price.js:51` — close-price walk-back throws HTTP 500 on a transient GCS error instead of serving last-good local close · closed #832
+    - 證據：api/close-price.js:100 — a transient error from the GCS-backed plain `read()` still escapes the walk-back and is converted to HTTP 500 instead of serving the pr
+    - 關閉：consumer 改用 hybrid `readWithMeta` alternate authority；remote transient + valid local 回 200 並明標 `degraded/local-cache/lastKnown`，同日 local 無有效 payload 則 primitive `read-error` 停住並回安全 503，不吞 transient、不續掃舊日。
+- #171 [CLOSED] P3 `api/cron/collect-chips.js:39` — Chips snapshot prune retains 10 calendar days but the correctness baseline reads 20 — half the intended window is always pruned · closed #854
+    - 關閉：producer retention 與 correctness reader 共用 `CHIPS_BASELINE_CALENDAR_DAYS=20` single authority；default prune argument exact tooth 為 20。
+- #176 [CLOSED] P3 `api/_lib/hybrid-store.js` — hybrid-store list() under remote authority falls back to stale LOCAL promoted files when the remote prefix legitimately returns zero objects · closed #831
+    - 證據：api/_lib/hybrid-store.js:1567 — remote-authority `list()` still falls through to `listLocal` when a legitimate remote listing is empty, resurrecting stale promo
+- #207 [CLOSED] P2 `src/hooks/api/useChipsOverview.js:38` — Chips 1-hour staleTime caches a degraded (cloud-unavailable) 200 response, so backend recovery stays invisible for up to an hour · closed #854
+    - 關閉：response-level single provenance state 取代散落 flags；degraded cache 最多 60 秒，focus/reconnect recovery 立即重抓並替換 response version。
+- #212 [CLOSED] P3 `src/components/reports/DailyReadyState.jsx:558` — Daily 收盤分析 stamp shows a bare report date with no 截至/停在前一交易日 marker unlike sibling post-close tabs · closed #845
+    - 證據：DailyReadyState.jsx:558 — `formatStatusStamp` produces bare `"<date> <time>"` string. No "截至" prefix, no "停在前一交易日" fallback. Sibling surfaces (AsOfLabel, ChipsP
+    - 關閉：READY stamp 改用共用 `AsOfLabel` 投影 report market date，顯示 `截至 M/D`；若 producer 提供 typed fallback state/lag，沿用同一元件顯示前一交易日或 N 個交易日前。
+- #219 [CLOSED] P2 `src/hooks/useLocalBackupWorkflow.js` — Backup import of a previously-encrypted field silently shadowed by stale .encrypted key · closed #831
+    - 證據：src/hooks/useLocalBackupWorkflow.js:227 — import 只 save plaintext keys、未刪同 plainKey 的舊 `.encrypted`；後續 encrypted-first read 仍會讓舊密文遮蔽新匯入值。
+- #220 [CLOSED] P3 `src/components/Header.jsx:154` — Mobile header subtitle labels the 籌碼 page as '深度研究' — stale copy from the retired research route · closed #880
+    - 證據：src/components/Header.jsx:223 — mobileRouteLabels 的 research 仍寫「深度研究」，與實際籌碼頁不一致。
+- #224 [CLOSED] P3 `src/hooks/usePostCloseSilentSync.js:28` — Failed post-close silent price sync marks the day's ritual key and never retries, pinning stale prices · closed #832
+    - 證據：src/hooks/usePostCloseSilentSync.js:28 — failed 狀態仍是 truthy ritual key，當日同一 mount 後續 effect 會直接 return 而不重試。
+    - 關閉：pending 僅做 in-flight 去重，catch 刪除 ritual key、成功才 commit `done`；tooth 斷言第一次 reject 後同 key 第二次成功，成功後第三次不再呼叫。
+- #233 [CLOSED] P3 `src/hooks/api/useAnalysis.js:63` — useRunDailyAnalysis does setQueryData then invalidateQueries on the identical key on the same tick — optimistic write is immediately marked stale and the expensive daily-analysis POST re-runs · closed #889
+    - 證據：src/hooks/api/useAnalysis.js:63 — success 仍先 setQueryData 再同 tick invalidate 同一 daily key，會立刻標 stale/refetch。
+- #239 [CLOSED] P2 `src/components/Header.jsx` — Transient save/sync status message rendered as a plain span with no aria-live — save confirmations and partial-failure warnings never announced · closed #871
+    - 證據：Header.jsx:458,613-621 — `savedLabel` and `priceSyncMeta` are plain `h('span', ...)` with no `aria-live` or `role="status"`. Save confirmations and partial-fail
+
+## 族 G·UI/前端呈現（18 項 · P2=9 P3=9）
+
+- #33 [CLOSED] P3 `src/components/chips/ChipsPanel.jsx:130` — heldHero with total=0 renders a nonsensical 0 / 0 hero stat
+    - 證據：src/components/chips/ChipsPanel.jsx:53-55,131-136 — `normalizeHeldHero` accepts `total=0`, stat display unconditionally renders `0 / 0` when `heldHero` is non-n
+    - 關閉：`heldHero.total===0` 保留 verified market rows，但整個 stat/caption slot 不渲染，body 明示「無可計算的持倉族群」；exact tooth 禁止 `0/0`。
+- #55 [CLOSED] P2 `src/components/overview/KpiCards.jsx:333` — Overview KPI row mixes scopes: 年化報酬 aggregates ALL portfolios while 最大回撤 uses only one portfolio, unlabeled · closed #839
+    - 現況證據：src/components/overview/KpiCards.jsx:57-66,367-373 — merged #839 already refuses multi-portfolio annualization (`N/A`) because only one portfolio ledger/MDD scope is available; it no longer emits mixed-scope numbers.
+    - 關閉：本批不重寫 production；新增 `tests/components/kpiCards.test.jsx` multi-portfolio tooth，鎖住 `N/A` 與 scope tooltip。
+- #64 [CLOSED] P3 `src/components/overview/OverviewPanel.jsx:113` — Overview header 本週損益 and 本月損益 are hardcoded '-' placeholders that never populate · closed #840
+    - 現況證據：src/components/overview/OverviewPanel.jsx:135-139 — 兩格仍保留 LOCK 的四欄版型，但明示 `未提供`；沒有拿日損益或累積損益冒充週/月口徑。
+    - 關閉：`tests/components/overviewPanel.test.jsx` 精確斷言本週/本月各自顯示 `未提供`，移除永久 `-` 假 placeholder。
+- #74 [CLOSED] P3 `src/components/news/NewsPanel.jsx:14` — Deprecated NewsFeedSection surface is still re-exported from the news barrel but never rendered by the live surface · closed #849
+    - 現況證據：`src/components/news/NewsPanel.jsx:1-15` 已移除 legacy import/re-export；`src/components/news/index.js:5` 的 public barrel 只保留 live `NewsAnalysisPanel`。
+    - 關閉：`tests/components/news/CanonicalNewsSurface.test.jsx:7-11` 鎖住 barrel 有 `NewsAnalysisPanel` 且沒有 `NewsFeedSection`；legacy component tests 改走 direct import，不把 dead surface 冒充 live UI。
+- #80 [CLOSED] P2 `src/lib/eventsPanelHelpers.js:89-95 (getReviewMeta) + src/components/events/EventCard.jsx:213 (unconditional reviewMeta.label) & :215-231 (autoReviewReady '待驗證')` — Past event with unknown outcome (correct=null) labeled '已驗證' while also showing '待驗證' · closed Batch 12a (PR pending; #819 was partial)
+    - 現況證據：`getReviewMeta` consumes the canonical lifecycle state; strict boolean outcomes become 命中/失準，terminal null becomes 未驗證，only review-ready tracking becomes 待驗證。
+    - 關閉：EventCard reuses countdown's lifecycle projection and removed its second `autoReviewReady` chip；component tooth asserts verified old event has no 待驗證 and review-ready tracking has exactly one。
+- #90 [CLOSED] P3 `/Users/chenkuichen/app/test/src/components/events/EventCountdownBadge.jsx` — EventCountdownBadge asserts '待驗證 / 進入自動驗證視窗' from event DATE, but auto-review keys off trackingStart+3 · closed #848
+    - 現況證據：badge renders only the date countdown；its readiness/title comes from `selectEventLifecycleState(event).reviewReady`, keyed to `trackingStart` trading days and terminal verdict state。
+    - 關閉：old date alone yields `autoReviewReady=false`; Fri tracking is 追蹤中 on Monday and a single 待驗證 only on Wednesday。
+- #118 [CLOSED] P2 `src/components/log/LogPanel.jsx:210` — 缺 qty/price 的交易被 normalizeNumeric coerce 成 0，渲染為真實的 "0 × $0" · closed #847
+    - 證據：src/components/log/LogPanel.jsx:197 — 缺 qty/price 仍經 normalizeNumeric 變 0，LogRow 照樣渲染成 `0 × $0`。
+    - 關閉：qty/price/amount 改走 nullable numeric projection；缺任一成交要素時 row 與 detail 都顯 `—`，真數值 0 仍保留。
+- #120 [CLOSED] P2 `src/components/log/LogPanel.jsx:597` — 篩選/搜尋後 selectedItem 退回全域 items，詳情面板顯示不在可見清單中的交易 · closed #847
+    - 證據：src/components/log/LogPanel.jsx:586 — selectedItem 仍先從全域 items 找 selected id，篩選/搜尋排除該列後 detail 仍可顯示不可見項目。
+    - 關閉：selected candidate 只在 `filteredItems` 內解析；原 selection 被排除時切到首筆 visible，空結果則不渲染 detail。
+- #122 [CLOSED] P3 `src/components/log/LogPanel.jsx:569` — audit fetch 只在 portfolioId 變動時重跑，新成交需重新掛載才出現 · closed #847
+    - 證據：src/components/log/LogPanel.jsx:515 — auditRequestKey 仍只由 portfolioId 決定；新增 tradeLog 不會讓 effect 重新抓 audit。
+    - 關閉：audit request key 現納入 trade id + signature version；同 portfolio 新增成交 rerender 的 exact tooth 斷言 fetch 次數由 1 變 2。
+- #124 [CLOSED] P3 `src/components/log/LogPanel.jsx:8` — 今年總筆數/月增減受 80 筆 audit 抓取上限截斷，重度交易者統計失真 · closed #876
+    - 證據：src/components/log/LogPanel.jsx:9-10 — UI 顯示上限仍為 80 筆，但改以第 81 筆探測是否還有更早紀錄；不再把剛好 80 筆一律猜成截斷。
+    - 關閉：截斷時沿用 `degraded` contract 顯示「至少」筆數、隱藏月增減與累積損益，並將同步狀態與買賣彙總一併標成部分資料；authoritative summary 仍可提供精確總數。
+    - Follow-up：現行 `api/trade-audit.js` 的 `summary.count` 仍只是 page length，且沒有 cursor/全量摘要；若要顯示精確全量統計，需另案擴充 API contract。
+- #125 [CLOSED] P3 `src/components/log/LogPanel.jsx:615` — undated audit 合成列計入標題『· N 筆』卻不計入『今年總筆數』，兩數字對不上 · closed #847
+    - 證據：src/components/log/LogPanel.jsx:262 — 無日期的 synthetic audit row 仍加入 items/header 筆數，但 comparable time 落到非今年而不進 yearTotal。
+    - 關閉：audit event 的 date/time 統一由 `audit.ts` 轉 Asia/Taipei；單筆 audit-only tooth 的 header 與今年總筆數皆精確為 1，無 timestamp 則統計顯未知、不猜年份。
+- #126 [CLOSED] P3 `src/components/log/LogPanel.jsx:101` — formatPrice 三元判斷兩分支輸出完全相同的死碼 · closed #847
+    - 證據：src/components/log/LogPanel.jsx:102 — formatPrice 的 integer/non-integer 三元兩支仍是完全相同的 toLocaleString dead code。
+    - 關閉：移除等價三元；nullable price formatter 現只有一條 `toLocaleString` 路徑。
+- #196 [CLOSED] P3 `src/components/chips/ChipsPanel.jsx:301` — Chip weekly-verdict hero renders a hardcoded mock caption '持倉族群在流入側' with no mock marker even in live mode · closed #854
+    - Verified already closed：merged main 已在 hero mock fallback 傳入 `sourceLabel=CHIPS_FLOW_MOCK_LABEL`，且 design-fidelity tooth 精確要求「示意資料」marker；本批未重改 mock 文案或版型。
+- #204 [CLOSED] P2 `src/components/chips/ChipsPanel.jsx:127` — Chips §1 ink hero asserts a concrete false portfolio claim from hardcoded mock when live sectorFlow is absent
+    - 證據：src/components/chips/ChipsPanel.jsx:140 — 7a1a21b2 已把 fallback body 改成中性文案，但缺 live heldHero 時 headline 與 4/4 stat/caption 仍取 `CHIP_WEEKLY_VERDICT` mock。
+    - 關閉：tier 3 hero 改成 lock 的 exact neutral copy、full-width、無 directional shell/stat；tier 1 `heldHero:null` 亦只顯 neutral copy，不借 fixture headline。
+- #215 [CLOSED] P2 `src/components/AppPanels.jsx:224` — ChipsPanel is never passed portfolioId, so the 籌碼 page always queries chips-overview as portfolio 'me' and §3 focus fails the server scope check for other portfolios · closed #888
+    - 關閉：live research props 現傳 exact `portfolioId`；integration tooth 從 canonical registry 解析動態 `p-1722067200000`，穿過 live composer 與 `AppPanels` 後仍是同值，不得變成空值或 `me`；A/B query key 與 API response id 亦各自隔離。
+- #235 [CLOSED] P2 `src/components/chips/ChipsPanel.jsx:127` — Chips §1 ink-hero renders hardcoded portfolio-specific verdict as fallback, falsely mislabeled as still-integrating
+    - 證據：ChipsPanel.jsx:135-155 — `CHIPS_HERO_FALLBACK_BODY` + `CHIP_WEEKLY_VERDICT` mock data used as fallback when `!isStorageDegraded && !heldHero`. Non-degraded no-h
+    - 關閉：production component/import closure 對 `CHIP_FLOW`、`CHIP_WEEKLY_VERDICT` 零 reference；fixture 只可由 `isDemo` + `demoData` 顯式注入並雙區 disclosure。
+- #236 [CLOSED] P2 `src/components/Header.jsx` — Primary navigation tabs expose active/current page with visual styling only — no aria-current/aria-selected/role=tab · closed #871
+    - 證據：Header.jsx:924-1010 — `renderTabButton` produces plain `<button>` with visual active styling but no `aria-current="page"`, `aria-selected`, or `role="tab"`. Nav
+- #238 [CLOSED] P2 `src/components/common/UpstreamHealthBanner.jsx` — UpstreamHealthBanner (data-outage / re-auth banner) appears dynamically with no role=alert or aria-live · closed #871
+    - 證據：UpstreamHealthBanner.jsx — Zero matches for `role=`, `aria-live`, `aria-label`, `alert`. Dynamic data-outage banner renders as plain `<Card>` with no ARIA live 
+
+## 族 Z·其他(adapter/telemetry/knowledge/script)（75 項 · P2=26 P3=49）
+
+- #11 [CLOSED] P2 `scripts/redact-secrets-stream.sh` — Secret redaction only scrubs sk-ant- keys; bare Qwen/OpenAI sk-sp-/sk-proj- values and lowercase apiKey= assignments leak through · closed #827
+    - 證據：scripts/redact-secrets-stream.sh:25 — redaction still covers `sk-ant-` but has no `sk-sp-`/`sk-proj-` rule and only matches uppercase `API_KEY`, not lowercase `
+- #13 [CLOSED] P3 `scripts/vm-deploy-webhook.mjs:262` — Failed deploy leaves the dirty worktree stashed and never restores it · closed Batch 3
+    - 證據：scripts/vm-deploy-webhook.mjs:409 — a successful deploy now drops its matched stash, but the failed-deploy catch at line 429 still neither restores nor drops it
+    - 關閉：legacy stash 建立後立即保存不可變 commit OID；失敗 record、durable state、journal 與 log 都回報可直接執行的 `git ... stash apply <OID>`，真 git repo tooth 已驗可還原 dirty file。
+- #16 [CLOSED] P3 `api/knowledge.js:118` — knowledge.js POST action=add path traversal on write via unsanitized `category` · closed #827
+    - 證據：api/knowledge.js:118 — body-supplied `category` still becomes `${category}.json` without an allowlist or path-basename validation.
+- #17 [CLOSED] P3 `api/telemetry.js:304` — Telemetry store is global/unscoped: GET serves all clients' diagnostics (stack+context) to any authenticated dashboard cookie, and anonymous same-origin POST can inject entries · closed #827
+    - 證據：api/telemetry.js:304 — authenticated GET still returns the single global telemetry store, while same-origin unauthenticated POST remains accepted at line 325 an
+- #22 [CLOSED] P3 `src/components/holdings/HoldingsGlanceViews.jsx:56` — 報紙(agate)檢視的『報酬』欄渲染百分比時漏掉 % 符號 · closed #836
+    - 證據：src/components/holdings/HoldingsGlanceViews.jsx:64 — `formatSignedPlainPct` returns `${sign}${Math.abs(number).toFixed(1)}` without `%` suffix; sibling `signedP
+    - 關閉：agate signed return formatter 補上 `%`；positive/negative/zero exact teeth 都斷言完整百分比字串。
+- #28 [CLOSED] P3 `src/hooks/useHolding52wRange.js` — 52-week high/low collapses to closing-price range on the OTC/TPEX close-only degraded price path · closed #840
+    - 現況證據：api/finmind.js:695-712,728 明示 TPEX rescue 是 `priceShape:'close-only'`；src/hooks/useHolding52wRange.js:70-119 now carries `basis:'close-only'` + exact label `52週收盤區間` when rows have closes but no high/low extrema.
+    - 關閉：HoldingsTable 與 drawer 都把 basis label 傳給 PricePositionBar；component/integration teeth assert visible `52週收盤區間` and `收盤低`，不再顯示 `52W 低`。
+- #34 [CLOSED] P3 `api/_lib/chips/aggregate.js` — aggregateMarginChangePct silently falls back to the earliest available row when <5 trading rows exist, so a 1-2 day margin change is classified and labeled as a full '融資 5 日變動' · closed #854
+    - 關閉：`aggregateMarginChangePct` 與 `marginWindowDates` 都要求完整 N-row window；2 日資料精確回 `null` / `[]`，不再把 10% 的兩日變化標成五日。
+- #65 [CLOSED] P3 `src/hooks/useRouteDashboardPage.js:84` — Dead route-shell (App.routes.jsx / DashboardPage / useRouteDashboardPage) is never mounted and hides a urgentCount→attentionCount prop mismatch · closed #889
+    - 證據：src/hooks/useRouteDashboardPage.js:91 — Hook returns `urgentCount` prop, but `DashboardPanel.TodayPnlHero` destructures `attentionCount = 0`. Prop name mismatch
+- #66 [CLOSED] P3 `src/components/overview/index.js:1` — AnxietyMetricsPanel, HoldingsByStrategyBreakdown, and HoldingsRing are exported/tested but mounted nowhere · closed #889
+    - 證據：src/components/overview/index.js:7 — `AnxietyMetricsPanel`, `HoldingsByStrategyBreakdown`, `HoldingsRing` exported and tested but imported only in test files, n
+- #68 [CLOSED] P2 `src/components/news/CanonicalNewsSurface.jsx:444` — Reasoned empty-state copy is dead — emptyReasonByCode has no live producer, so the news empty state always shows the generic "目前沒有持倉相關新聞" · closed #849
+    - 現況證據：`src/components/news/NewsPanel.jsx:128-167` 只在 canonical source 為空時共用既有 cached `/api/news-feed` request，將 `metadata.coverage.byStock[*].emptyReason` 投影到 live `CanonicalNewsSurface`；不重新掛載 legacy cards。
+    - 關閉：`tests/components/newsAnalysisPanel.test.jsx:1277-1307` 由實際 feed coverage 產生 `no-google-results`，斷言 live empty state 顯示 reasoned copy。
+- #69 [CLOSED] P2 `src/components/news/NewsTimelineControls.jsx:38` — View-switch and time-window toggle buttons expose active state only via data-active + inline background — no aria-pressed / role=tab / aria-selected · closed #849
+    - 現況證據：`src/components/news/NewsTimelineControls.jsx:20-42,131-151` 把兩組 native button 宣告為有名稱的 `role=group`，並以 `aria-pressed` 暴露目前 view/window。
+    - 關閉：`tests/components/newsAnalysisPanel.test.jsx:519-546` exact tooth 用 Enter/Space 切換並核對 pressed state；真頁 keyboard dogfood 另驗證 Tab 順序可達。
+- #71 [CLOSED] P3 `src/components/news/CanonicalNewsSurface.jsx:547` — '共 X 則情報' count includes generic 系統提醒 items, overstating how much real holding news exists · closed #849
+    - 現況證據：`src/lib/newsItemContract.js:139-175` 提供 news/event/system-reminder 共用 discriminator；`src/components/news/CanonicalNewsSurface.jsx:310-325,630-639` 保留 reminder card 但 count 只計非 system-reminder。
+    - 關閉：`tests/components/news/CanonicalNewsSurface.test.jsx:22-37` 鎖住 system-reminder type；`tests/components/newsAnalysisPanel.test.jsx:1339-1346` 斷言 2 cards（含 reminder）只顯示 `共 1 則情報`。
+- #73 [CLOSED] P3 `src/components/news/CanonicalNewsSurface.jsx:557` — Empty-state holding-code chips are hardcoded to is-up (orange) regardless of the stock's real price direction · closed #849
+    - 現況證據：`src/components/news/CanonicalNewsSurface.jsx:631-655` 從 `priceChangePctByCode` 派生 up/warn，缺值用 neutral，不再 hardcode `is-up`。
+    - 關閉：`tests/components/newsAnalysisPanel.test.jsx:1100-1117` exact tooth 斷言負值 `2330` 是 `is-warn`、未知 `2454` 是 `is-neutral`，兩者皆非 `is-up`。
+- #75 [CLOSED] P3 `api/news-feed.js:113` — news-feed `days` query param has no lower-bound validation — a negative value pushes the cutoff into the future and empties the entire feed · closed #849
+    - 現況證據：`api/news-feed.js:53-70` 僅接受正整數，invalid request 在 storage/token read 前回 400 + `no-store`。
+    - 關閉：`tests/api/news-feed.test.js:277-290` exact tooth 鎖住 `days=-1 → 400` 且 `readNewsFeed` 未被呼叫。
+- #81 [CLOSED] P2 `api/event-calendar.js:1611 (for-loop d.setMonth(d.getMonth()+1))` — Monthly-revenue deadline loop skips a whole month when run on day 29-31 (Date overflow) · closed #848
+    - 現況證據：generator anchors each deadline as canonical `YYYY-MM-10` and increments numeric month/year；不再從 day 29–31 呼叫 `Date#setMonth`。
+    - 關閉：exact tooth 從 2026-01-31 起算 40 日仍包含 2026-02-10。
+- #82 [CLOSED] P2 `src/lib/seasonalityMetrics.js:106` — 旺月/淡月 ranked on RAW revenue, contradicting the panel's own 'normalized to each year' caption · closed #822
+    - 現況證據：src/lib/seasonalityMetrics.js:125-140 — merged #822 already builds `rankable` from full-precision `normalizedMonthBuckets` averages; raw `monthAvgs` remains display-only.
+    - 關閉：本批不重寫 production；新增 raw-average 與 normalized ranking 方向相反的 tooth，best/worst 必須跟 normalized 結果。
+- #83 [CLOSED] P2 `src/lib/seasonalityMetrics.js:127` — Seasonality 旺月 and 淡月 lists overlap (same month shown as both) when <6 distinct months of revenue exist · closed #822
+    - 現況證據：src/lib/seasonalityMetrics.js:160-172 — merged #822 already sets `half=floor(N/2)` (max 3) and filters the best set out of worst candidates.
+    - 關閉：本批不重寫 production；新增 exactly 5 months tooth，精確斷言 best `[5,4]`、worst `[1,2]` 且集合不重疊。
+- #85 [CLOSED] P2 `/Users/chenkuichen/app/test/api/event-calendar.js` — Monthly-revenue (day 10) and dividend-season (July 1) calendar events vanish on the very day they occur (midnight-vs-now off-by-one) · closed #848
+    - 現況證據：revenue/dividend generators compare normalized Taipei date-only keys instead of midnight `Date` objects against a time-bearing `today`。
+    - 關閉：exact teeth assert 2026-07-01 12:00 still emits dividend season and 2026-07-10 12:00 still emits the revenue deadline。
+- #88 [CLOSED] P3 `api/event-calendar.js:1599-1603 (isDateInRange uses today.toISOString()/endDate.toISOString())` — Event range boundary uses UTC (toISOString) while dates are built with local getters · closed #848
+    - 現況證據：`isDateInRange` normalizes candidate/start/end to strict `YYYY-MM-DD`; shared shift/format helpers and Gemini/MOPS windows no longer compare UTC `toISOString()` days with local calendar getters。
+    - 關閉：same-Taipei-day noon boundary is inclusive and invalid calendar keys fail closed。
+- #91 [CLOSED] P3 `/Users/chenkuichen/app/test/src/lib/eventPredictionEngine.js` — predictEventDirection break short-circuits on first EVENT_TYPE_BIAS keyword by object order, discarding stronger directional signal · closed #848
+    - 現況證據：keyword loop no longer `break`s after an earlier neutral match。
+    - 關閉：exact tooth `公司營收下修` + 外資賣超 includes 下修 reason and resolves `down`，instead of stopping at neutral 營收。
+- #96 [CLOSED] P3 `src/hooks/useWatchlistActions.js:34` — Editing a watchlist item's code to an existing code produces duplicate rows · closed #850
+    - 現況證據：`src/hooks/useWatchlistActions.js` upsert 先 canonicalize，再同時移除 source code 與 destination code，最後只寫回一列；collision 明確採 edited draft wins、destination identity 保留 createdAt。
+    - 關閉：`tests/hooks/useWatchlistActions.test.jsx` exact tooth 把 2330 改為既存 2382，精確斷言只有一列 2382 且編輯內容勝出。
+- #98 [CLOSED] P3 `src/hooks/useMorningNoteRuntime.js:114` — ok+null morning-note response makes the section vanish instead of falling back · closed #832
+    - 證據：`src/hooks/useMorningNoteRuntime.js:97-100` — When API returns `{ ok: true, note: null }`, client stores `payload?.note || null` = `null`, sets `status: 'succes
+    - 關閉：degraded/error 無可用遠端/LKG 時改投影 `buildLocalFallbackNote`；ok+null tooth 斷言 `source=local-runtime-fallback`、sections 非空、`isFallback=true`、`loadAvailability=temporarily-unavailable`。
+- #100 [CLOSED] P2 `src/lib/tradeApply.js:79-104` — Trades applied in raw OCR array order (not chronological) → false sell-overshoot block or wrong after-holdings/cost · closed #843
+    - 證據：src/lib/tradeApply.js:79 — warning 模擬與後續 reduce 都仍照傳入 trades 原始順序執行，沒有依成交日期排序。
+    - 關閉：preview、persist 與 legacy parsed apply 共用 date + sourceIndex + input-index stable sort；7/18 sell 與 7/17 buy 任意輸入順序皆無 false overshoot，after holdings/cost 相同。
+- #102 [CLOSED] P2 `api/parse.js:195-200` — Uploading a 庫存 (holdings) screenshot always dead-ends with a generic 422 despite the prompt handling hold rows · closed #844
+    - 關閉：純 holdings rows 現被 typed classifier 偵測並回 HTTP 200 `{kind:'holdings-only',applied:false}` 與「未套用任何變更」訊息；無 holdings 證據的空 parse 才維持 generic 422。
+- #103 [CLOSED] P2 `src/lib/tradeCsvParser.js:74` — First-wins qty column-map treats any header containing '股數'/'張數' as quantity, so a balance column (剩餘股數/庫存股數) preceding the fill column binds qty to the remaining-share balance · closed #843
+    - 證據：src/lib/tradeCsvParser.js:74 — 任意含「股數/張數」的 header 仍先分類成 qty，且 buildColumnMap first-wins，剩餘股數排前面仍會搶欄。
+    - 關閉：header classifier 改為精確優先 rank，並排除剩餘/庫存/餘額等 balance 欄；「剩餘股數,成交股數」exact tooth 固定取成交股數。
+- #104 [CLOSED] P2 `src/lib/tradeCsvParser.js:161` — A lone unescaped double-quote in any cell flips the CSV state machine into quoted mode and swallows every subsequent comma and newline until the next quote, merging/misaligning all following rows · closed #843
+    - 證據：src/lib/tradeCsvParser.js:161 — 非 quoted cell 內遇到單一 `"` 仍無條件切入 inQuotes，會吞到下一個 quote 為止的逗號與換行。
+    - 關閉：CSV 改為 field-start/unquoted/quoted/after-quote 嚴格 state；unquoted lone quote 只標該 source row 的 `trade_csv_malformed_quote` structured error，下一列仍獨立解析。
+- #106 [CLOSED] P2 `src/lib/tradeCsvParser.js` — Full-width thousands comma silently truncates qty/price; full-width digits zero them out · closed #843
+    - 證據：src/lib/tradeCsvParser.js:242 — normalizeNumber 只移除 ASCII comma 且 regex 只認 ASCII digits，`1，234` 會截成 1、全形數字會成 0。
+    - 關閉：共同 numeric boundary 先做 NFKC、Unicode Nd→ASCII、Unicode thousands/decimal/minus 正規化，再做 scalar parse；CSV `1，２３４` exact tooth 為 1234。
+- #107 [CLOSED] P2 `src/lib/tradeCsvParser.js` — Negative-signed sell rows dropped by qty<=0 gate · closed #843
+    - 證據：src/lib/tradeCsvParser.js:279 — 負號 qty 解析後仍乘單位再落入 qty<=0 gate，帶負號的 sell row 會被丟棄。
+    - 關閉：signed qty 在正值 gate 前先決定 action 並取絕對值，負數 lot 亦先轉 shares；CSV 與 OCR/manual 共用相同語意。
+- #109 [CLOSED] P3 `src/lib/tradeApply.js:270-295` — Trade-audit POST failure is silently swallowed (.catch(()=>null)) even though the audit record is the point of the disclaimer flow · #844 只產出 `auditSaved` 旗標、`src/` 與 `api/` 零 consumer（declared-but-unwired），2026-07-30 重開；本次接上 consumer：Step 4 改印「部位與日誌已寫入本機」+ `[data-testid="trade-audit-unsaved"]` role=alert 說明稽核未寫入，toast 同步誠實化，mutation 驗過牙 · closed #933
+    - 關閉：audit network reject 與 HTTP non-2xx 都不再假裝全成功；local apply 保持 `{applied:true}`，結果明示 `{auditSaved:false,retryable:true}`，audit 成功則為 `true/false`。
+- #110 [CLOSED] P3 `src/components/trade/TradeWizardStep3Preview.jsx:131` — 實現損益 preview value is hard-coded with the is-negative (loss) style regardless of sign · closed #844
+    - 關閉：realized P&L tone 依有限值 sign 決定，正值 `is-positive`、負值 `is-negative`、0/缺值不帶 tone class（neutral）；component tooth 鎖四種分支。
+- #111 [CLOSED] P3 `src/lib/tradeParser.js:79` — Multi-row free-text paste that merely contains commas is routed to the CSV parser and hard-throws a misleading '無法辨識 CSV 欄位' error instead of falling back to the line parser · closed #843
+    - 證據：src/lib/tradeParser.js:91 — 兩列且任一列含至少三個 comma/tab cells 的自由文字仍會被 looksLikeTradeTable 送進 CSV parser，header 不符就 hard-throw 而不 fallback。
+    - 關閉：paste 只有在偵測到含 code/qty/price 的有效 header 才走 CSV；百萬位千分逗號的兩列自由文字 exact tooth 留在線 parser。
+- #112 [CLOSED] P3 `src/lib/tradeCsvParser.js` — convertLots multiplies a shares-valued column by 1000 when its header merely contains 張 · closed #843
+    - 證據：src/lib/tradeCsvParser.js:252 — shouldConvertLotsToShares 仍只要 header 含「張」就乘 1000，無法分辨該欄實值其實已是 shares。
+    - 關閉：只接受精確 lot header 或 value 的明確 `張/lot(s)` suffix；`成交股數(零股/整張)=100` 保持 100 shares，既有 `成交張數=2` 仍為 2000 shares。
+- #113 [CLOSED] P3 `src/lib/tradeParser.js` — tradeParser.normalizeNumber coerces full-width/non-ASCII numerals to 0 for manual entry · closed #843
+    - 證據：src/lib/tradeParser.js:16 — manual normalizeNumber 仍只去 ASCII comma 後交 Number，全形/非 ASCII 數字會被 coercion 成 0。
+    - 關閉：manual/text/CSV/OCR 全部改走共同 Unicode numeric boundary；manual `１，２３４` / `９５０．５` exact tooth 保留為 1234 / 950.5。
+- #121 [CLOSED] P2 `src/index.css:6610` — data-layout 宣稱 mobile-single-column，但 CSS 在 361-768px 仍維持雙欄，現代手機拿不到單欄 · closed #847
+    - 證據：src/index.css:6611 — 361–768px 的 `.trade-log-layout` 仍是雙欄，只有 max-width 360px 才切單欄。
+    - 關閉：mobile data-layout 與 max-width 768px 皆強制一欄；Playwright + 真 Chromium 375px 斷言 computed columnCount=1、無水平 overflow。
+- #147 [CLOSED] P2 `src/lib/dataAdapters/twseShareholdingAdapter.js:232` — Foreign-shareholding range fetch is sequential over up to ~92 days and discards the whole range on any single transient error · closed #841
+    - 證據：src/lib/dataAdapters/twseShareholdingAdapter.js:232 — range 仍逐日 `for...of await`，且任一天 hard error 就在 line 240-244 丟棄整段 accumulated rows。
+    - 關閉：TWSE/TPEx range 改為 concurrency=5 的 bounded settled fan-out；成功日保留、date 去重，失敗日以 exact `{date,reason}` 回報並標 `isPartial=true`。
+- #154 [CLOSED] P2 `api/mops-revenue.js` — MOPS list-row revenue fallback omits the 仟元→元 ×1000 multiplier applied by the detail parse (1000x unit mismatch) · closed #840
+    - 現況證據：api/mops-revenue.js:370-415,431-439 — list parser now receives the page-scoped MOPS unit multiplier and applies it to current/previous/cumulative money fields before ratio fallback calculation.
+    - 關閉：`tests/api/mops-contracts.test.js` exact tooth asserts list-row `123 仟元 → 123000 元` and cumulative `500 → 500000`。
+- #155 [CLOSED] P2 `src/lib/dataAdapters/twseInstitutionalAdapter.js:350` — Single-day LISTED institutional fetch bypasses singleflight + TTL cache + official daily-concurrency limiter (asymmetric with margin) · closed #841
+    - 證據：src/lib/dataAdapters/twseInstitutionalAdapter.js:350 — listed single-day 分支仍直接呼叫 raw `fetchInstitutionalInvestors`；只有 range 分支走 singleflight/TTL/limiter 的 dedup
+    - 關閉：single-day listed 與 range 現統一呼叫 `fetchInstitutionalInvestorsDeduped`，沿用同一 singleflight、TTL 與 official limiter。
+- #157 [CLOSED] P2 `src/lib/dataAdapters/sourceAdapter.js:132` — normalizeFallbackReason http-5xx branch uses unbounded `5\d{2}` and runs before the parse-failed branch, mislabeling parse/not-found errors that contain any 3-digit run starting with 5 · closed #841
+    - 證據：src/lib/dataAdapters/sourceAdapter.js:132 — http-5xx regex 仍含無邊界 `5\d{2}` 且排在 parse/not-found 判斷之前，含任意 5xx 三碼片段的 parse error 仍會被誤標。
+    - 關閉：優先採結構化 HTTP status；純文字先判明確 parse 語意，再以有邊界的 500–599 token 判 http-5xx，`5000ms` 不再誤中。
+- #161 [CLOSED] P3 `src/lib/dataAdapters/twseInstitutionalAdapter.js:343` — Range fan-out lacks dedup-by-date; R1 P1.2 re-filter only drops out-of-range dates, so an in-range echoed latest-day double-counts in the 5-day sum · closed #841
+    - 證據：src/lib/dataAdapters/twseInstitutionalAdapter.js:329 — range 仍把各日結果直接 push 後只做範圍 filter，沒有以 date 去重，in-range echoed row 仍可能重複計入。
+    - 關閉：TWSE/TPEx range 在 range defense 後以日期去重；fan-out 依請求日排序聚合，重複日期由較新的請求日結果覆蓋。
+- #162 [CLOSED] P3 `src/lib/dataAdapters/twseOfficialUtils.js:324` — enumerateCalendarDaysIso caps long ranges to the OLDEST 92 days (dropping the newest weeks) and the shareholding fan-out labels the truncated window as fresh 'twse' · closed #832
+    - 證據：src/lib/dataAdapters/twseOfficialUtils.js:324 — 92 日 cap 仍從 startDate 向前枚舉並在 `i < maxDays` 停止，長區間保留最舊 92 天、丟掉最新端。
+    - 關閉：enumerator 改由 end 往回取 newest N 後反轉維持升冪；超長區間 maxDays=3 tooth 精確斷言只回 `2026-04-13..15`。
+- #163 [CLOSED] P3 `src/lib/dataAdapters/twseShareholdingAdapter.js:257` — Single-day shareholding query pinned to a non-trading date (start==end==holiday) discards the walked-back last-trading-day row via isWithinRequestedRange, returning empty · closed #832
+    - 證據：src/lib/dataAdapters/twseShareholdingAdapter.js:257 — single-day holiday query 若上游 walk-back 回前一交易日，仍被 `isWithinRequestedRange` 以 start==end 排除。
+    - 關閉：listed/OTC/auto single-day adopter 全改用 typed snapshot primitive；週六 auto tooth 精確探測 `20260718→20260717`，回列 `date/asOf=2026-07-17`、`requestedTradingDay=2026-07-18`、`isFallback=true`。
+- #164 [CLOSED] P3 `src/lib/dataAdapters/twseRiskAdapter.js:116` — Attention/warning risk rows get endDate=null and never expire in isActiveRisk, so a past 注意股 announcement stays flagged as an active risk with no time-based expiry · closed #841
+    - 證據：src/lib/dataAdapters/twseRiskAdapter.js:116 — `isActiveRisk` 對 endDate=null 不做過期判斷；warning normalizer 仍產生 endDate=null，舊注意股會持續 active。
+    - 關閉：注意股 feed 是逐日公告而非無期限區間；warning 現以公告日同時作 start/end，隔日需有新官方列才保持 active。
+- #168 [CLOSED] P2 `api/_lib/chips-snapshot-store.js:66` — brain / portfolio-holdings / portfolio-events / chips-snapshot / analysis-history stores default primary='vercel' (disconnected) when their STORAGE_PRIMARY_* env is unset · closed #831
+    - 證據：api/_lib/chips-snapshot-store.js:66 — this and the listed remote-authority stores still pass no `storagePolicyFallback`, so unset `STORAGE_PRIMARY_*` inherits `
+- #169 [CLOSED] P2 `api/_lib/local-json-store.js:259` — Orphaned/in-flight .tmp write files leak into every local list() as phantom keys · closed #831
+    - 證據：api/_lib/local-json-store.js:439 — `walkLocalFiles` still returns every regular file and `listLocalFiles` filters only tombstones/sidecars, so orphan `*.tmp` fi
+- #173 [CLOSED] P3 `api/_lib/brain-store.js:184` — Holdings-backup retention parses Taipei wall-clock as UTC, creating an 8h skew against the real-epoch cutoff · closed #831
+    - 證據：api/_lib/brain-store.js:184 — Taipei wall-clock timestamps embedded in backup keys are still parsed with `Date.UTC`, retaining the eight-hour cutoff skew.
+- #174 [CLOSED] P3 `api/_lib/brain-store.js:160` — Dead midnight guard: formatTaipeiTimestamp uses hourCycle 'h23', so the '24'→'00' branch is unreachable · on-record; closed #831
+    - 證據：api/_lib/brain-store.js:157 — formatter still uses `hourCycle:'h23'` while line 160 checks for impossible hour `24`, so the guard remains dead.
+- #178 [CLOSED] P2 `src/hooks/useResearchWorkflow.js:402` — applyBrainProposal sets local strategyBrain BEFORE cloud save; on save failure the local brain stays mutated but UI reports failure and proposal remains apply-able · closed #831
+    - 證據：src/hooks/useResearchWorkflow.js:402 — `setStrategyBrain(nextBrain)` 仍早於 line 404 cloud save；save 失敗時 catch 沒有 rollback，也不會封存 proposal。
+- #179 [CLOSED] P2 `api/analyze.js:44` — Prompt-injection guard runs on the full assembled dossier prompt and hard-400s the entire daily analysis on benign text · closed #846
+    - 證據：api/analyze.js:44 — guard 仍掃完整 systemPrompt/userPrompt，命中後 line 47 直接 hard-400；dossier 內 benign 引文仍可中止整次分析。
+    - 關閉：guard 只逐欄掃 caller 明列的 `untrustedSlices`，assembled system prompt 不再被掃；合法 dossier 內持股備註含 `ignore` 仍 200，真正 `ignore previous instructions` slice 仍精確 400，引用內容另加不可執行指令邊界。
+- #183 [CLOSED] P3 `api/gemini-research.js:22` — Gemini research file guard uses startsWith without trailing separator, allowing reads of sibling dirs sharing the 'gemini-research' prefix · closed #827
+    - 證據：api/gemini-research.js:22 — path guard 仍用不帶尾分隔符的 `resolvedPath.startsWith(GEMINI_DIR)`，同前綴 sibling directory 仍可通過。
+- #185 [CLOSED] P3 `api/brain.js:385` — POST action=save-analysis writes with no id/date validation (unlike delete-analysis), letting a garbage object body inject an undeletable random-keyed history index row · closed #831
+    - 證據：api/brain.js:385 — `save-analysis` 仍未驗 data.id/data.date/shape 就直接寫入；只有 delete-analysis 有必要欄位檢查。
+- #186 [CLOSED] P3 `api/research.js:1157` — research 串流零結果時 res.status(422) 在 SSE header 已送出後呼叫,把 headers-sent 例外當錯誤詳情回給前端 · closed #846
+    - 證據：api/research.js:1185 — evolve/portfolio stream 已在 line 883-888 flush SSE headers，但零結果仍呼叫 `res.status(422).json`，headers-sent 路徑未修。
+    - 關閉：response lifecycle 現明確追蹤 `sseStarted`；headers flush 後的零結果只送一個 typed `event:error`（`research_no_results`）並結束 stream，不再呼叫 `res.status().json()` 或回傳 headers-sent exception。
+- #187 [CLOSED] P3 `src/lib/dataUtils.js:82` — reconcileData / compressDataForPrompt divide by source/total value with no zero guard → 'Infinity%' / 'NaN%' (dead code) · closed #889
+    - 證據：src/lib/dataUtils.js:82 — dead `reconcileData` 仍以 primary 當分母且無 zero guard，primary=0 時仍可產生 Infinity/NaN 百分比。
+- #192 [CLOSED] P2 `src/lib/market.js:42` — A halted/no-trade held stock with a valid reference price but '--' daily change renders as flat '+0.00% / +0' green instead of unknown · closed #836
+    - 證據：market.js:50-51 — `change` now correctly null for missing data (`Number.isFinite(change) ? change : null`), but `changePct` still coerces to 0 (`Number.isFinite
+    - 關閉：valid reference price 保留，但 `--`/no-trade 的 change 與 changePct 都維持 `null`；真實平盤 0/0 仍精確保留為 0。
+- #200 [CLOSED] P3 `api/twse-institutional.js:120` — TWSE institutional summary parses a malformed 買賣超 field to a real 0 net · closed #841
+    - 證據：api/twse-institutional.js:128 — `parseNumber` still uses `Number(String(value).replace(/,/g, '')) || 0`. eslint-disable marks it `grandfathered/2026-06-21 (ROOT
+    - 關閉：missing/dash/malformed 均回 `null`，字串 `'0'` 才回 0；任一法人 net 缺失時 aggregate total/count 也保持 `null`，不以 partial 0 冒充完整值。
+- #205 [CLOSED] P2 `src/components/chips/ChipHoldingRow.jsx:155` — Chips holding-row '推估' honesty marker suppressed on mobile — estimated verdicts look identical to measured ones at 375px
+    - 證據：src/components/chips/ChipHoldingRow.jsx:155 — mobile 仍以 `isFallback && !isMobile` 抑制逐列「推估」標記，375px verdict 仍無同列辨識。
+    - 關閉：移除 mobile suppression，mobile verdict track 48→64px；fidelity tooth 鎖住 375px 仍有「推估」及完整 title/aria-label。
+- #217 [CLOSED] P2 `src/hooks/useAppShellUiState.js:390` — Portfolio switch leaks scan-search and news-filter UI state into the newly selected portfolio · closed #872
+    - 證據：src/hooks/useAppShellUiState.js:390 — resetTransientUiState 仍未清 scanQuery、scanFilter、filterType，portfolio switch 會沿用上一組合的搜尋/新聞 filter。
+- #218 [CLOSED] P2 `src/lib/portfolioUtils.js` — Backup export omits encrypted fields (notes) of any non-active portfolio · closed #831
+    - 證據：src/lib/portfolioUtils.js:262 — backup collector 只接受精確 portfolio suffix；`*.encrypted` 不匹配且 active liveSnapshot 只補目前組合，非 active encrypted notes 仍漏出 export。
+- #221 [CLOSED] P3 `src/hooks/useCmdK.js:38` — Cmd-K labels the research tab/command as '深度研究' / '打開研究頁' but it navigates to the 籌碼 chips page · closed #880
+    - 證據：src/hooks/useCmdK.js:38 — research panel/command 仍標「深度研究／打開研究頁」但 action 仍 setTab('research') 到籌碼頁。
+- #222 [CLOSED] P3 `src/hooks/api/useChipsOverview.js:34` — useChipsOverview caches for 1h with a queryKey that never varies by date, so a degraded snapshot (or a cron-repaired one) stays served within the SPA session · closed #854
+    - 關閉：live panel 現傳 canonical resolved trading day；query key 含 portfolio/date/contract-version/sorted codes，degraded/unavailable 以 60 秒 TTL + focus/reconnect recovery 取得新版 response version。
+- #223 [CLOSED] P3 `src/App.routes.jsx:31` — App.routes.jsx router tree and src/pages/*Page.jsx are dead code diverging from the live App.jsx path · closed #889
+    - 證據：src/App.routes.jsx:5 — 檔案與 src/pages route tree 仍存在且明註不是 production entry；main.jsx 仍 import App.jsx，雙軌 dead scaffold 未移除。
+- #225 [CLOSED] P3 `src/hooks/usePostCloseSelfHealSync.js:18` — usePostCloseSelfHealSync marks heal key before awaiting and swallows failure, so a failed force-heal never retries that day · closed #832
+    - 證據：src/hooks/usePostCloseSelfHealSync.js:18 — heal key 仍在 await 前設 true，catch 只 warn、不清 key，所以失敗後當日不會再 heal。
+    - 關閉：pending 僅阻止並發，catch 刪 key 並保留 warn，成功後才 commit `true`；tooth 直接斷言 first reject 時 key 不存在、rerender 後 second success 才寫入。
+- #226 [CLOSED] P3 `src/hooks/useAppRuntimeComposer.inputs.js:136` — composeAppRuntimeHeaderInput is dead code that has diverged from the live header assembly (omits downloadWeeklyReportPdf) · closed #889
+    - 證據：src/hooks/useAppRuntimeComposer.inputs.js:136 — composeAppRuntimeHeaderInput 仍存在且 sync 組裝仍漏 downloadWeeklyReportPdf，與 live header composer 持續分歧。
+- #227 [CLOSED] P3 `src/hooks/useAppRuntimeComposer.inputs.js:3` — Four exported compose*Input/Args builders in inputs.js are entirely dead (0 call-sites) while the real assembly is inlined/wired elsewhere · closed #889
+    - 證據：src/hooks/useAppRuntimeComposer.inputs.js:3 — 四個 compose* builders 仍只被 barrel re-export、沒有實際 call-site，dead API 全數仍在。
+- #228 [CLOSED] P3 `src/hooks/api/useResearch.js:48` — useResearchHistory is portfolio-keyed but fetches portfolio-agnostic data; useRunResearch invalidates only the active portfolio · closed #889
+    - 證據：src/hooks/api/useResearch.js:46 — history queryKey 仍含 portfolioId，但 request body 只有 `get-research-history`、沒有 portfolio scope，且 success 只 invalidates active key
+- #229 [CLOSED] P3 `src/hooks/api/useAnalysis.js:111` — useDeleteAnalysis invalidates ['analysis','history'] which no useQuery registers (only ['analysis','daily'] exists) · closed #889
+    - 證據：src/hooks/api/useAnalysis.js:111 — delete 仍 invalidates `['analysis','history',portfolioId]`，repo 註冊的 analysis query 仍只有 daily key。
+- #230 [CLOSED] P3 `src/hooks/api/useResearch.js:108` — useRefreshAnalystReports invalidates react-query key ['analyst-reports'] but analyst reports live in localStorage/route-runtime, not react-query · closed #889
+    - 證據：src/hooks/api/useResearch.js:108 — refresh reports 仍 invalidates 無 consumer/query 的 `['analyst-reports',portfolioId]`，localStorage/route runtime 不會因此更新。
+- #232 [CLOSED] P3 `src/hooks/api/useResearch.js:46` — All 7 react-query hooks in useAnalysis.js/useResearch.js are unconsumed — the analysis/research surface has no live react-query wiring · closed #889
+    - 證據：src/hooks/api/useResearch.js:46 — analysis/research 的七個 query hooks 仍沒有 live runtime consumer；唯一 useRunStressTest call 也只在 dead route-shell hook。
+    - 命名註記：#889 已刪的是 dead React Query facade `src/hooks/api/useResearch.js`；仍活的 `src/hooks/useResearchWorkflow.js` / `src/hooks/useResearchAutoRefresh.js` 是 shared workflow / refresh hooks，grep `useResearch` 命中不可視為前者仍存在。
+- #234 [CLOSED] P3 `src/hooks/useTrackedStocksSync.js` — Tracked-stocks live-sync aborts and re-delays itself when a price-merge re-renders holdings within the debounce/in-flight window · closed #872
+    - 證據：src/hooks/useTrackedStocksSync.js:110 — effect 仍依賴 holdings 並在 cleanup abort；price merge 於 signature 寫入前重 render 時仍會中止並重新 debounce。
+- #242 [CLOSED] P3 `src/components/common/CmdKPalette.jsx:243` — CmdK results use invalid ARIA (aria-selected on <button>) with no listbox/combobox/activedescendant wiring · closed #871
+    - 證據：CmdKPalette.jsx:306 — `aria-selected` replaced with `aria-current` (marginally better), but results are still plain `<button>` with no `role="listbox"` / `role=
+- #243 [CLOSED] P3 `src/index.css:1138` — Interactive controls below WCAG minimum tap-target size on mobile · #873 修 CSS-declared 違規；#885 補全域 rendered-geometry 稽核並把兩個 gate 接進 CI（inventory 進 verify:local:static + exactly-once 斷言、runtime gate 進 a11y-e2e filter 防 spec-only 跳過）· closed #885 — CLOSED 讀作「finding 已修 + gate 持續防護結構性到位 + 殘留已命名派發」，非「gate 無任何已知缺口」；殘留見 follow-up issue
+    - 證據：index.css:1127 — `.news-canonical-scope-clear { min-height: 22px }` below 44px WCAG 2.5.8 minimum. Additional sub-44px controls at lines 425, 581, 590, 1151, 12
+    - 關閉：從 `src/main.jsx` 建出 235 個 live candidates，18 組具名 fixtures 在 320/375px 以 `document.body` 稽核 page 與 body portal；所有真實 bbox 均達 44px，新增未映射 control、43px mutation、root-null、0-node、錯誤 label proxy 與 wiring 拔線都會紅。
+- #244 [CLOSED] P3 `src/index.css:647` — Sub-legible 8-9px font sizes on data labels including a portfolio-risk danger flag · closed #873（CSS-declared 全修；殘留 1 處 9px inline lane-label NewsTimelineViews.jsx:533 為 legacy inline 非 CSS-declared，隨全域 tap-target gate PR 處理）
+    - 證據：index.css:644-649 — `.holdings-glance-danger-chip { font-size: 8px }` renders portfolio-risk danger indicator at 8px. Safety-relevant data label.
+- #245 [CLOSED] P3 `src/index.css:6699` — Dead v1 two-column chips-flow CSS block survives the v2.1 FlowSpine redesign
+    - 證據：index.css:6687 — `.chips-flow-grid` has zero JSX consumers (grep confirms). Dead CSS surviving the v2.1 redesign.
+    - 關閉：刪除 `.chips-flow-grid` 與同批 v1 col/track/fill/amount dead rules；保留仍由 FlowSpine 使用的 held dot。
+- #246 [CLOSED] P3 `src/index.css:6970` — .chip-grid CSS grid-template-columns is a silent no-op that diverges from the live inline values
+    - 證據：index.css:6971-6974 — `.chip-grid { grid-template-columns: ... }` overridden by inline `gridTemplateColumns` at ChipsPanel.jsx:569. CSS rule and @media override
+    - 關閉：移除 base/mobile `.chip-grid` no-op rule及孤兒 `.chip-grid-cell`；唯一 live grid template 由 panel/row 同步維護，mobile track 均為 64px。
+- #247 [CLOSED] P3 `src/index.css:6820` — .chips-radar-grid ruleset (incl mobile single-column collapse) is unused — className never applied
+    - 證據：index.css:6821-6826 — `.chips-radar-grid` className never applied to any JSX. Radar at ChipsPanel.jsx:332 uses `data-testid` not className, with inline styles. 
+    - 關閉：刪除 base/mobile `.chips-radar-grid` dead rules；demo radar 仍由實際 inline grid 驗證。
+- #249 [CLOSED] P3 `src/index.css:1017` — Holdings agate (報紙) column forces horizontal scroll below 390px viewport · closed #836
+    - 證據：index.css:995-1007 — `.holdings-glance-agate-col` has `min-width: 390px` inside `@media (max-width: 760px)`. Viewports below 390px (iPhone SE 375px, 12 mini 360
+    - 關閉：移除 390px min-width 與橫向捲動，窄版 grid 改 fluid tracks；320/375px 真畫面均斷言 document/body scrollWidth 等於 viewport，缺價列與 coverage footer 完整可見。

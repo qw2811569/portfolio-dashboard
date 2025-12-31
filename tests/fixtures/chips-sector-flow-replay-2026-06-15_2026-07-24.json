@@ -1,0 +1,42 @@
+[
+  { "date": "2026-06-15", "rows": 8, "outcome": "rows" },
+  { "date": "2026-06-16", "rows": 8, "outcome": "rows" },
+  { "date": "2026-06-17", "rows": 8, "outcome": "rows" },
+  { "date": "2026-06-18", "rows": 8, "outcome": "rows" },
+  { "date": "2026-06-19", "rows": 8, "outcome": "rows" },
+  { "date": "2026-06-22", "rows": 8, "outcome": "rows" },
+  { "date": "2026-06-23", "rows": 8, "outcome": "rows" },
+  { "date": "2026-06-24", "rows": 8, "outcome": "rows" },
+  { "date": "2026-06-25", "rows": 8, "outcome": "rows" },
+  { "date": "2026-06-26", "rows": 8, "outcome": "rows" },
+  { "date": "2026-06-29", "rows": 8, "outcome": "rows" },
+  { "date": "2026-06-30", "rows": 8, "outcome": "rows" },
+  { "date": "2026-07-01", "rows": null, "outcome": "request_timeout" },
+  { "date": "2026-07-02", "rows": 8, "outcome": "rows" },
+  { "date": "2026-07-03", "rows": 8, "outcome": "rows" },
+  { "date": "2026-07-06", "rows": 8, "outcome": "rows" },
+  { "date": "2026-07-07", "rows": 8, "outcome": "rows" },
+  {
+    "date": "2026-07-08",
+    "rows": null,
+    "outcome": "no_contributing_dates",
+    "storage": { "source": "local-cache", "degraded": true }
+  },
+  {
+    "date": "2026-07-09",
+    "rows": null,
+    "outcome": "budget_exhausted",
+    "storage": { "source": "local-cache", "degraded": true }
+  },
+  { "date": "2026-07-10", "rows": null, "outcome": "no_contributing_dates" },
+  { "date": "2026-07-13", "rows": null, "outcome": "budget_exhausted" },
+  { "date": "2026-07-14", "rows": null, "outcome": "no_contributing_dates" },
+  { "date": "2026-07-15", "rows": 8, "outcome": "rows" },
+  { "date": "2026-07-16", "rows": null, "outcome": "budget_exhausted" },
+  { "date": "2026-07-17", "rows": null, "outcome": "request_timeout" },
+  { "date": "2026-07-20", "rows": 8, "outcome": "rows" },
+  { "date": "2026-07-21", "rows": null, "outcome": "budget_exhausted" },
+  { "date": "2026-07-22", "rows": null, "outcome": "no_snapshot", "snapshot": false },
+  { "date": "2026-07-23", "rows": 8, "outcome": "rows" },
+  { "date": "2026-07-24", "rows": 8, "outcome": "rows" }
+]

@@ -1,0 +1,1306 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<title>收盤分析 · 持倉看板</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<!--
+  Daily Report Print Page · v2 handoff §3.6 / §3.7 (mockup
+  daily-report-print.html ported via PR #25).
+
+  Font policy (Codex §3.6.E3 + earlier §3.6 R0 consult #2):
+   - Source Han Sans/Serif TC are self-hosted under public/fonts/ (woff2).
+     Aliased to "Noto Sans TC" / "Noto Serif TC".
+   - Cormorant Garamond italic + DM Mono regular are now also self-hosted
+     under public/fonts/ (Codex §3.6.E3 R0 acceptance: no Google Fonts
+     link in `daily-report-print.html`). Print no longer races a CDN
+     round-trip on first paint.
+   - IBM Plex Mono was previously imported only to back the unused `.num`
+     class in the print stack. Removed in §3.6.E3 along with the
+     dead style rule.
+
+  Cover preference key is namespaced `pf-shun-cover-v1` (was `shun_cover`
+  in mockup) to avoid colliding with any other product localStorage on
+  the same origin.
+-->
+
+<!--
+  Self-hosted CJK · alias Source Han to mockup font names.
+
+  One real static weight per @font-face descriptor (Codex Retro R1 #1
+  flagged that broad-range descriptors caused mockup font-weight: 600
+  / 900 selectors to silently fall onto wrong outlines). The available
+  files in public/fonts/ are SourceHanSansTC {Regular=400, Medium=500,
+  Bold=700, Heavy=900} and SourceHanSerifTC {Regular=400, SemiBold=600,
+  Bold=700}. Heavy is vendored from node-source-han-sans-tc
+  (Adobe Source Han Sans TC, SIL OFL 1.1) per v2 HANDOFF.md §3.6 so
+  PDF headline weights do not fall back or synthesize.
+-->
+<style>
+  @font-face {
+    font-family: 'Noto Sans TC';
+    src: url('/fonts/SourceHanSansTC-Regular.woff2') format('woff2');
+    font-weight: 400;
+    font-style: normal;
+    font-display: block;
+  }
+  @font-face {
+    font-family: 'Noto Sans TC';
+    src: url('/fonts/SourceHanSansTC-Medium.woff2') format('woff2');
+    font-weight: 500;
+    font-style: normal;
+    font-display: block;
+  }
+  @font-face {
+    font-family: 'Noto Sans TC';
+    src: url('/fonts/SourceHanSansTC-Bold.woff2') format('woff2');
+    font-weight: 700;
+    font-style: normal;
+    font-display: block;
+  }
+  @font-face {
+    font-family: 'Noto Sans TC';
+    src:
+      url('/fonts/SourceHanSansTC-Heavy.woff2') format('woff2'),
+      url('/fonts/SourceHanSansTC-Heavy.woff') format('woff');
+    font-weight: 900;
+    font-style: normal;
+    font-display: block;
+  }
+  @font-face {
+    font-family: 'Noto Serif TC';
+    src: url('/fonts/SourceHanSerifTC-Regular.woff2') format('woff2');
+    font-weight: 400;
+    font-style: normal;
+    font-display: block;
+  }
+  @font-face {
+    font-family: 'Noto Serif TC';
+    src: url('/fonts/SourceHanSerifTC-SemiBold.woff2') format('woff2');
+    font-weight: 600;
+    font-style: normal;
+    font-display: block;
+  }
+  @font-face {
+    font-family: 'Noto Serif TC';
+    src: url('/fonts/SourceHanSerifTC-Bold.woff2') format('woff2');
+    font-weight: 700;
+    font-style: normal;
+    font-display: block;
+  }
+  /* §3.6.E3 — Latin display fonts self-hosted (Codex R0 acceptance:
+     no Google Fonts link, no CDN round-trip on first paint). The print
+     page only uses Cormorant Garamond *italic* and DM Mono *regular*,
+     so we ship the latin subset for each weight that is actually
+     consumed. Roman / 500 / 600 weights, plus other unicode ranges,
+     can fall back to the next family in the stack — the print copy
+     does not depend on them. */
+  @font-face {
+    font-family: 'Cormorant Garamond';
+    src: url('/fonts/CormorantGaramond-Italic.woff2') format('woff2');
+    font-weight: 400;
+    font-style: italic;
+    font-display: block;
+  }
+  @font-face {
+    font-family: 'DM Mono';
+    src: url('/fonts/DMMono-Regular.woff2') format('woff2');
+    font-weight: 400;
+    font-style: normal;
+    font-display: block;
+  }
+</style>
+
+<style>
+  :root {
+    --ink: #0B120E;
+    --ink-soft: #2A312E;
+    --iron: #6B7672;
+    --bone: #F4F1EC;
+    --bone-soft: #FAFAF7;
+    --bone-deep: #E5E2DD;
+    --cta: #EC662D;
+    --cta-soft: #C8884A;
+    --pos: #2F7A45;
+    --neg: #B83A3A;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    background: #ddd;
+    font-family: 'Noto Sans TC', 'Helvetica Neue', sans-serif;
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+  }
+  /* §3.6.E3 — `.num` rule was the sole consumer of IBM Plex Mono in
+     the print stack but no DOM element ever used it (`.num-sub` and
+     `.section-num` are different classes). Rule removed along with the
+     IBM Plex Google Fonts import. */
+  .serif { font-family: 'Noto Serif TC', 'Source Serif 4', Georgia, serif; }
+  .pos { color: var(--pos); }
+  .neg { color: var(--neg); }
+  em { font-style: normal; color: var(--cta); }
+
+  /* ========== Toolbar (screen only) ========== */
+  .toolbar {
+    position: sticky; top: 0; z-index: 100;
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 14px 32px;
+    background: rgba(11,18,14,0.96); color: var(--bone-soft);
+    backdrop-filter: blur(12px);
+  }
+  .toolbar .meta { font-size: 12px; letter-spacing: 0.06em; opacity: 0.7; }
+  .toolbar .actions { display: flex; gap: 10px; align-items: center; }
+  .toolbar .cover-toggle {
+    display: inline-flex; gap: 0; border: 1px solid rgba(250,250,250,0.2); border-radius: 999px; overflow: hidden;
+    margin-right: 12px;
+  }
+  .toolbar .cover-toggle button {
+    padding: 8px 16px; font-size: 11px; letter-spacing: 0.06em;
+    border: 0; background: transparent; color: var(--bone-soft);
+    cursor: pointer; font-family: inherit;
+  }
+  .toolbar .cover-toggle button.active { background: var(--cta); color: white; }
+  .toolbar > .actions > button {
+    padding: 8px 18px; border-radius: 999px; font-size: 12px;
+    border: 1px solid rgba(250,250,250,0.2); background: transparent; color: var(--bone-soft);
+    cursor: pointer; font-family: inherit; letter-spacing: 0.05em;
+  }
+  .toolbar > .actions > button.primary {
+    background: var(--cta); border-color: var(--cta);
+  }
+
+  /* ========== Page base ========== */
+  .page {
+    width: 210mm; min-height: 297mm;
+    margin: 24px auto;
+    background: white;
+    position: relative;
+    box-shadow: 0 12px 40px rgba(0,0,0,0.10);
+    page-break-after: always;
+    overflow: hidden;
+  }
+  .page:last-of-type { page-break-after: auto; }
+  .page.is-content { padding: 22mm 22mm 22mm; }
+
+  /* page header / footer for content pages */
+  .ph {
+    display: flex; justify-content: space-between; align-items: baseline; gap: 8mm;
+    padding-bottom: 4mm; border-bottom: 1px solid var(--ink);
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.22em; text-transform: uppercase; color: var(--ink);
+  }
+  /* §3.6.E2 — anchor the left date + right page number so they never
+     shrink when the middle section label gets a long industry name.
+     The middle slot itself is flex-shrinkable with ellipsis fallback. */
+  .ph > span:first-child, .ph > span:last-child {
+    flex-shrink: 0;
+  }
+  .ph .mid {
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 12px; letter-spacing: 0.04em; text-transform: none; color: var(--ink);
+    flex: 1 1 auto; min-width: 0; text-align: center;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .pf {
+    position: absolute; bottom: 14mm; left: 22mm; right: 22mm;
+    display: flex; justify-content: space-between; align-items: baseline;
+    padding-top: 4mm; border-top: 1px solid var(--ink);
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.22em; text-transform: uppercase; color: var(--ink);
+  }
+  .pf .mid {
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 11px; letter-spacing: 0.04em; text-transform: none; color: var(--ink);
+  }
+
+  /* ========== Cover C — 黑色窄高條書脊 ========== */
+  .cover-c {
+    background: white;
+  }
+  .cover-c .top-rules {
+    position: absolute; top: 56px; left: 56px; right: 56px;
+  }
+  .cover-c .top-rules::before, .cover-c .top-rules::after {
+    content: ''; display: block; height: 1px; background: var(--ink);
+  }
+  .cover-c .top-rules::after { margin-top: 4px; }
+  .cover-c .masthead {
+    position: absolute; top: 76px; left: 56px; right: 56px;
+    display: flex; justify-content: space-between;
+    font-family: 'DM Mono', monospace; font-size: 9px; letter-spacing: 0.3em;
+    text-transform: uppercase; color: var(--ink);
+  }
+
+  /* spine */
+  .cover-c .spine {
+    position: absolute; top: 130px; left: 56px;
+    width: 56px; height: 580px; background: var(--ink); color: white;
+    display: flex; flex-direction: column; justify-content: space-between;
+    align-items: center; padding: 24px 0;
+  }
+  .cover-c .spine .top-vert {
+    writing-mode: vertical-rl; transform: rotate(180deg);
+    font-family: 'DM Mono', monospace; font-size: 10px;
+    letter-spacing: 0.3em; text-transform: uppercase; color: white;
+  }
+  .cover-c .spine .glyph {
+    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-weight: 900; font-size: 22px; color: var(--cta);
+    letter-spacing: -0.02em; line-height: 1;
+  }
+  .cover-c .spine .bot-vert {
+    writing-mode: vertical-rl;
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.3em; text-transform: uppercase;
+    color: rgba(255,255,255,0.6);
+  }
+
+  /* main title block */
+  .cover-c .main {
+    position: absolute; top: 150px; left: 140px; right: 56px;
+  }
+  .cover-c .kicker {
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 13px; letter-spacing: 0.04em; color: var(--cta);
+    margin-bottom: 28px; line-height: 1.5;
+  }
+  .cover-c .kicker .iron { color: var(--iron); }
+  .cover-c .date {
+    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-weight: 900; font-size: 96px; line-height: 0.92;
+    letter-spacing: -0.04em; color: var(--ink);
+  }
+  .cover-c .label {
+    margin-top: 18px; padding-top: 14px; border-top: 2px solid var(--ink);
+    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-weight: 900; font-size: 56px; line-height: 1;
+    letter-spacing: -0.03em; color: var(--cta);
+  }
+  .cover-c .tagline {
+    margin-top: 14px;
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 16px; color: var(--ink-soft); letter-spacing: 0.02em;
+  }
+
+  /* contents */
+  .cover-c .toc {
+    position: absolute; top: 540px; left: 140px; right: 56px;
+    padding-top: 14px; border-top: 1px solid var(--ink);
+  }
+  .cover-c .toc-label {
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.25em; text-transform: uppercase; color: var(--cta);
+    margin-bottom: 10px;
+  }
+  .cover-c .toc-item {
+    display: grid; grid-template-columns: 30px 1fr auto;
+    padding: 8px 0; border-bottom: 1px dotted var(--bone-deep);
+    font-family: 'Noto Serif TC', serif; font-size: 12px;
+    color: var(--ink); align-items: baseline;
+  }
+  .cover-c .toc-item:last-child { border-bottom: none; }
+  .cover-c .toc-item .sec {
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    color: var(--cta);
+  }
+  .cover-c .toc-item .pn {
+    font-family: 'DM Mono', monospace; font-size: 10px; color: var(--iron);
+  }
+
+  /* bottom rules */
+  .cover-c .bot-rules {
+    position: absolute; bottom: 56px; left: 56px; right: 56px;
+  }
+  .cover-c .bot-rules::before, .cover-c .bot-rules::after {
+    content: ''; display: block; height: 1px; background: var(--ink);
+  }
+  .cover-c .bot-rules::after { margin-top: 4px; }
+  .cover-c .colophon {
+    position: absolute; bottom: 32px; left: 56px; right: 56px;
+    display: flex; justify-content: space-between;
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.22em; text-transform: uppercase; color: var(--ink);
+  }
+
+  /* ========== Cover D — 超大 28 typographic poster ========== */
+  .cover-d {
+    background: white;
+  }
+  .cover-d .masthead {
+    position: absolute; top: 56px; left: 56px; right: 56px;
+    display: flex; justify-content: space-between;
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.3em; text-transform: uppercase; color: var(--ink);
+    padding-bottom: 12px; border-bottom: 1px solid var(--ink);
+  }
+  .cover-d .ym {
+    position: absolute; top: 130px; left: 56px;
+    font-family: 'DM Mono', monospace; font-size: 11px;
+    letter-spacing: 0.3em; text-transform: uppercase;
+    color: var(--ink); font-weight: 500;
+  }
+  .cover-d .day {
+    position: absolute; top: 110px; left: 30px;
+    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-weight: 900; font-size: 540px; line-height: 0.78;
+    letter-spacing: -0.06em; color: var(--ink);
+  }
+  .cover-d .label-vert {
+    position: absolute; top: 200px; right: 56px;
+    writing-mode: vertical-rl;
+    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-weight: 900; font-size: 64px;
+    letter-spacing: -0.02em; color: var(--cta); line-height: 1;
+  }
+  .cover-d .pull-strip {
+    position: absolute; top: 580px; left: 56px; right: 56px;
+    padding-top: 16px; border-top: 2px solid var(--ink);
+    display: flex; justify-content: space-between; align-items: baseline;
+  }
+  .cover-d .pull-strip .left {
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 16px; color: var(--cta); letter-spacing: 0.02em;
+    line-height: 1.4;
+  }
+  .cover-d .pull-strip .right {
+    text-align: right;
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 22px; color: var(--ink); letter-spacing: 0.01em;
+  }
+  .cover-d .toc {
+    position: absolute; bottom: 90px; left: 56px; width: 280px;
+  }
+  .cover-d .toc-label {
+    font-family: 'DM Mono', monospace; font-size: 8px;
+    letter-spacing: 0.25em; text-transform: uppercase; color: var(--cta);
+    margin-bottom: 8px;
+  }
+  .cover-d .toc-item {
+    display: grid; grid-template-columns: 26px 1fr auto;
+    padding: 4px 0;
+    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-size: 11px; font-weight: 600; color: var(--ink); align-items: baseline;
+  }
+  .cover-d .toc-item .sec {
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    color: var(--cta); font-weight: 400;
+  }
+  .cover-d .toc-item .pn {
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    color: var(--iron); font-weight: 400;
+  }
+  .cover-d .for-you {
+    position: absolute; bottom: 90px; right: 56px; text-align: right;
+  }
+  .cover-d .for-you .big {
+    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-weight: 900; font-size: 64px; line-height: 1;
+    letter-spacing: -0.04em; color: var(--ink);
+  }
+  .cover-d .for-you .num-sub {
+    margin-top: 8px;
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.25em; text-transform: uppercase; color: var(--iron);
+  }
+  .cover-d .colophon {
+    position: absolute; bottom: 36px; left: 56px; right: 56px;
+    padding-top: 8px; border-top: 1px solid var(--ink);
+    display: flex; justify-content: space-between;
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.22em; text-transform: uppercase; color: var(--ink);
+  }
+
+  /* ========== Content pages ========== */
+  .section-num {
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 14px; color: var(--cta); letter-spacing: 0.05em;
+  }
+  h2.section-title {
+    margin-top: 4px;
+    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-weight: 900; font-size: 44px; line-height: 1.05;
+    letter-spacing: -0.03em; color: var(--ink);
+    max-width: 145mm;
+    /* §3.6.E2 — long industry-derived titles (e.g. `AI 伺服器 / 高速傳輸 /
+       散熱模組`) must wrap rather than overflow the page bleed. */
+    word-break: break-word; overflow-wrap: anywhere;
+  }
+  h2.section-title em { color: var(--cta); }
+  .section-zh-en {
+    margin-top: 6px;
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 15px; color: var(--iron); letter-spacing: 0.02em;
+  }
+
+  .lede {
+    font-family: 'Noto Serif TC', serif; font-weight: 500;
+    font-size: 14px; line-height: 1.85; color: var(--ink-soft);
+    max-width: 158mm;
+  }
+  .lede em { color: var(--cta); font-weight: 700; }
+  .lede + .lede { margin-top: 10px; }
+
+  /* P2 hero KPIs */
+  .p2-hero {
+    margin-top: 14mm;
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8mm;
+    padding: 8mm 0; border-top: 2px solid var(--ink); border-bottom: 1px solid var(--ink);
+  }
+  /* Keep long KPI labels and values inside the three-column grid. */
+  .p2-hero .kpi { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .p2-hero .kpi .lbl {
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.22em; text-transform: uppercase; color: var(--iron);
+    /* §3.6.E2 R2 — defensive: even if the KPI label stays static,
+       a future localization pass could lengthen「總部位」 / 「主貢獻」.
+       Allow inline wrap so the column never expands beyond its share. */
+    overflow-wrap: anywhere;
+  }
+  .p2-hero .kpi .val {
+    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-weight: 900; font-size: 44px; line-height: 1;
+    letter-spacing: -0.03em; color: var(--ink);
+  }
+  .p2-hero .kpi .val.cta { color: var(--cta); }
+  .p2-hero .kpi .sub {
+    font-family: 'Noto Serif TC', serif; font-size: 12px;
+    color: var(--ink-soft); line-height: 1.5;
+    /* Keep long numeric runs inside the column. */
+    overflow-wrap: anywhere;
+  }
+  .p2-hpi { margin-top: 5mm; font-size: 10px; line-height: 1.45; color: var(--ink-soft); }
+  .p2-hpi .title { font-weight: 700; }
+  .p2-hpi .comparison { margin-top: 1mm; }
+  .p2-hpi .disclosures { margin-top: 1mm; font-size: 8px; color: var(--iron); }
+
+  .editor-note {
+    margin-top: 10mm; padding: 8mm 0;
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 22px; line-height: 1.5; color: var(--ink);
+    border-top: 1px solid var(--ink); border-bottom: 1px solid var(--ink);
+    text-align: center; padding-left: 12mm; padding-right: 12mm;
+  }
+  .editor-note .src {
+    margin-top: 6mm; text-align: center;
+    font-family: 'DM Mono', monospace; font-size: 8px;
+    letter-spacing: 0.22em; text-transform: uppercase; color: var(--iron);
+  }
+
+  /* ========== Stock cards (style 2 — 深色塊+橘數字) ========== */
+  .card-row {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 6mm;
+    margin: 8mm 0;
+  }
+  .card-row.three { grid-template-columns: repeat(3, 1fr); }
+  .stock-card {
+    background: var(--ink); color: white;
+    padding: 5mm; display: flex; flex-direction: column; gap: 3mm;
+    min-height: 36mm;
+  }
+  .stock-card .contri {
+    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-weight: 900; font-size: 32px; line-height: 1;
+    letter-spacing: -0.03em; color: var(--cta);
+  }
+  .stock-card .contri.neg { color: var(--neg); }
+  .stock-card .contri.muted { color: rgba(255,255,255,0.5); }
+  .stock-card .name {
+    margin-top: auto;
+    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-weight: 700; font-size: 14px; color: white;
+    letter-spacing: -0.01em;
+  }
+  .stock-card .name .code {
+    font-family: 'DM Mono', monospace; font-size: 11px;
+    color: rgba(255,255,255,0.6); margin-right: 6px; font-weight: 500;
+  }
+  .stock-card .meta {
+    font-family: 'DM Mono', monospace; font-size: 8px;
+    letter-spacing: 0.18em; text-transform: uppercase;
+    color: rgba(255,255,255,0.55);
+  }
+
+  .theme-section-card {
+    margin-top: 14mm;
+    display: flex;
+    flex-direction: column;
+  }
+  .theme-section-card.is-empty { min-height: 214mm; }
+  .theme-holdings { margin: 8mm 0 0; }
+  .stock-card-empty {
+    justify-content: center;
+    font-family: 'Noto Serif TC', serif;
+    font-size: 13px;
+    line-height: 1.8;
+    color: rgba(255,255,255,0.72);
+  }
+  .card-row.three .stock-card-empty { grid-column: 1 / -1; }
+
+  /* Narrative paragraph for theme pages */
+  .theme-narrative {
+    margin-top: 6mm;
+    font-family: 'Noto Serif TC', serif; font-weight: 500;
+    font-size: 13px; line-height: 1.85; color: var(--ink-soft);
+    max-width: 158mm;
+    white-space: pre-line;
+  }
+  .theme-narrative em { color: var(--cta); font-weight: 700; }
+  .theme-narrative + .theme-narrative { margin-top: 8px; }
+
+  .theme-pullquote,
+  .theme-pull {
+    margin-top: 8mm; padding: 5mm 6mm;
+    border-left: 3px solid var(--cta);
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 18px; line-height: 1.55; color: var(--ink);
+    background: var(--bone-soft);
+  }
+  .theme-totals-strip {
+    margin-top: 7mm;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    border-top: 1px solid var(--ink);
+    border-bottom: 1px solid var(--ink);
+  }
+  .theme-total-cell {
+    min-width: 0;
+    padding: 4mm 3mm;
+    border-right: 1px solid rgba(43, 40, 34, 0.18);
+  }
+  .theme-total-cell:last-child { border-right: 0; }
+  .theme-total-cell .lbl {
+    display: block;
+    font-family: 'DM Mono', monospace;
+    font-size: 8px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--iron);
+  }
+  .theme-total-cell .val {
+    display: block;
+    margin-top: 2mm;
+    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-size: 17px;
+    line-height: 1.2;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+  }
+
+  /* ========== P6 持有狀態速寫 ========== */
+  .stat-grid-2 {
+    margin-top: 10mm;
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10mm;
+  }
+  .stat-block {
+    border-top: 2px solid var(--ink); padding-top: 6mm;
+  }
+  .stat-block .lbl {
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.22em; text-transform: uppercase; color: var(--cta);
+    margin-bottom: 4mm;
+  }
+  .stat-block .val {
+    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-weight: 900; font-size: 48px; line-height: 1;
+    letter-spacing: -0.03em; color: var(--ink);
+  }
+  .stat-block .sub {
+    margin-top: 4mm;
+    font-family: 'Noto Serif TC', serif; font-size: 12px;
+    color: var(--ink-soft); line-height: 1.6;
+  }
+
+  .donut-row {
+    margin-top: 12mm; padding-top: 8mm; border-top: 1px solid var(--ink);
+    display: grid; grid-template-columns: 60mm 1fr; gap: 10mm; align-items: center;
+  }
+  .donut-row svg { width: 100%; height: auto; }
+  .donut-legend {
+    display: flex; flex-direction: column; gap: 3mm;
+  }
+  .donut-legend .item {
+    display: grid; grid-template-columns: 14px 1fr auto auto;
+    gap: 8px; align-items: baseline;
+    font-family: 'Noto Serif TC', serif; font-size: 12px;
+  }
+  .donut-legend .swatch { width: 12px; height: 12px; }
+  .donut-legend .pct {
+    font-family: 'DM Mono', monospace; font-size: 11px; color: var(--iron);
+  }
+  .donut-legend .n {
+    font-family: 'DM Mono', monospace; font-size: 10px; color: var(--iron);
+  }
+
+  /* ========== P7 群像成績單 ========== */
+  .industry-group { margin-top: 4mm; }
+  .industry-header {
+    display: flex; justify-content: space-between; align-items: baseline;
+    padding-bottom: 1.2mm; border-bottom: 1px solid var(--ink);
+    margin-bottom: 1mm; line-height: 1.1;
+  }
+  .industry-header .name {
+    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-weight: 900; font-size: 14px; letter-spacing: 0;
+  }
+  .industry-header .sum {
+    font-family: 'DM Mono', monospace; font-size: 10px;
+    letter-spacing: 0.06em; color: var(--iron);
+  }
+  .industry-header .sum strong { color: var(--ink); font-weight: 600; }
+  .industry-row {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) 48px 64px 70px 44px;
+    gap: 8px; padding: 1mm 0;
+    border-bottom: 1px dotted var(--bone-deep);
+    align-items: baseline;
+    font-size: 11px; line-height: 1.1;
+  }
+  .industry-row:last-child { border-bottom: none; }
+  .industry-row .code {
+    font-family: 'DM Mono', monospace; color: var(--iron);
+  }
+  .industry-row .name {
+    font-family: 'Noto Sans TC', sans-serif; font-weight: 600;
+    max-width: 12em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .industry-row .pct, .industry-row .contri, .industry-row .cum, .industry-row .days {
+    font-family: 'DM Mono', monospace; text-align: right;
+  }
+  .industry-row .pct.pos, .industry-row .contri.pos, .industry-row .cum.pos { color: var(--pos); }
+  .industry-row .pct.neg, .industry-row .contri.neg, .industry-row .cum.neg { color: var(--neg); }
+  .industry-row .days { color: var(--iron); }
+  .industry-row.is-collapsed { color: var(--iron); font-style: italic; }
+
+  /* ========== P8 closing ========== */
+  .p8-question {
+    margin-top: 12mm;
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 28px; line-height: 1.45; color: var(--ink);
+    max-width: 150mm;
+  }
+  .p8-question em { color: var(--cta); }
+  /* v3 PR-G: §5 split into editor reflection / tomorrow preview /
+     accountability log. New blocks share the print-stack typography
+     of `.lede` for body text and `.section-zh-en` for the english
+     kicker line. */
+  .p8-editor {
+    margin-top: 10mm;
+    font-family: 'Noto Serif TC', serif; font-size: 14px; line-height: 1.85;
+    color: var(--ink-soft); max-width: 158mm;
+  }
+  .p8-editor em { color: var(--cta); font-weight: 600; }
+  .p8-tomorrow-heading,
+  .p8-accountability-heading {
+    margin-top: 14mm;
+    display: flex; gap: 8mm; align-items: baseline;
+    border-top: 1px solid var(--ink); padding-top: 4mm;
+  }
+  .p8-tomorrow-heading > span:first-child,
+  .p8-accountability-heading > span:first-child {
+    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-weight: 900; font-size: 22px; letter-spacing: -0.01em; color: var(--ink);
+  }
+  .p8-tomorrow-heading .zh-en,
+  .p8-accountability-heading .zh-en {
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 13px; color: var(--iron); letter-spacing: 0.04em;
+  }
+  .p8-accountability {
+    margin-top: 6mm;
+    font-family: 'Noto Serif TC', serif; font-size: 13px; line-height: 1.8;
+    color: var(--ink-soft); max-width: 158mm;
+  }
+  .p8-checks {
+    margin-top: 6mm;
+  }
+  .p8-check {
+    display: grid; grid-template-columns: 24px 1fr auto;
+    gap: 12px; padding: 4mm 0;
+    border-bottom: 1px solid var(--bone-deep);
+    align-items: baseline;
+  }
+  .p8-check .n {
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    color: var(--cta); font-size: 14px;
+  }
+  .p8-check .t {
+    font-family: 'Noto Serif TC', serif; font-size: 14px; line-height: 1.6;
+  }
+  .p8-check .ticker {
+    font-family: 'DM Mono', monospace; font-size: 10px;
+    color: var(--iron); letter-spacing: 0.05em;
+  }
+  .p8-sig {
+    margin-top: 16mm; padding-top: 8mm; border-top: 1px solid var(--ink);
+    display: flex; justify-content: space-between; align-items: baseline;
+    font-family: 'DM Mono', monospace; font-size: 9px;
+    letter-spacing: 0.22em; text-transform: uppercase; color: var(--iron);
+  }
+  .p8-sig .quote {
+    font-family: 'Cormorant Garamond', serif; font-style: italic;
+    font-size: 14px; color: var(--ink); letter-spacing: 0.02em;
+    text-transform: none;
+  }
+
+  /* ========== Print ========== */
+  @page { size: A4; margin: 0; }
+  @media print {
+    html, body { background: white; }
+    .toolbar { display: none !important; }
+    .page {
+      margin: 0; box-shadow: none;
+      width: 210mm; min-height: 297mm;
+      page-break-after: always;
+    }
+    .page:last-of-type { page-break-after: auto; }
+    /* hide whichever cover is not active */
+    .cover-c.hidden, .cover-d.hidden { display: none !important; }
+  }
+  /* screen — both covers visible by default; toggle hides one */
+  .cover-c.hidden, .cover-d.hidden { display: none; }
+
+  /* §3.6.B C2 R2 #1 — compressed (insider-compressed) mode hides every
+     element marked `.compressed-hide`. Renderer toggles
+     `body.classList.add('print-compressed')` so this rule activates;
+     covers / P2 aggregate / P6 stat blocks stay visible. */
+	  body.print-compressed .compressed-hide { display: none !important; }
+	  body.print-quick::after {
+	    content: '快版';
+	    position: fixed;
+	    top: 14mm;
+	    right: 14mm;
+	    z-index: 90;
+	    padding: 4mm 5mm;
+	    border: 1px solid rgba(236, 102, 45, 0.42);
+	    border-radius: 3mm;
+	    color: var(--cta);
+	    background: rgba(255,255,255,0.78);
+	    font-family: 'Noto Sans TC', system-ui, sans-serif;
+	    font-size: 18px;
+	    font-weight: 700;
+	    letter-spacing: 0.12em;
+	  }
+	  .daily-print-blank {
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    box-sizing: border-box;
+    font-family: 'Noto Sans TC', system-ui, sans-serif;
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--ink-soft);
+    background: var(--bone);
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <div class="meta" data-print-bind="cover-toolbar-meta">收盤分析 · 2025.04.28（一）</div>
+  <div class="actions">
+    <div class="cover-toggle" role="tablist" aria-label="封面樣式">
+      <button id="btn-c" class="active" onclick="setCover('c')">C 版 · 書脊</button>
+      <button id="btn-d" onclick="setCover('d')">D 版 · 大字</button>
+    </div>
+    <button onclick="window.close()">關閉</button>
+    <button id="btn-print" class="primary" onclick="window.print()" disabled aria-busy="true">字型載入中…</button>
+  </div>
+</div>
+
+<!-- ===== P1 · COVER C — 黑色窄高條書脊 ===== -->
+<div class="page cover-c" id="cover-c">
+  <div class="top-rules"></div>
+  <div class="masthead">
+    <span>順 · Shun</span>
+    <span>Vol. I · No. XLVII</span>
+  </div>
+
+  <div class="spine">
+    <div class="top-vert" data-print-bind="cover-spine">MON · 28 IV MMXXV</div>
+    <div class="glyph">順</div>
+    <div class="bot-vert">No. 047</div>
+  </div>
+
+  <div class="main">
+    <div class="kicker">
+      An edition prepared for a single reader.<br/>
+      <span class="iron">—— for 你</span>
+    </div>
+    <div class="date" data-print-bind="cover-bigdate">2025.<br/>04.28</div>
+    <div class="label">收盤分析</div>
+    <div class="tagline">A Tailwind Day.</div>
+  </div>
+
+  <div class="toc">
+    <div class="toc-label">contents</div>
+    <div class="toc-item"><span class="sec">§1</span><span>今日場上 · The day in brief</span><span class="pn">02</span></div>
+    <div class="toc-item"><span class="sec">§2</span><span>主題策展 · Three currents</span><span class="pn">03</span></div>
+    <div class="toc-item"><span class="sec">§3</span><span>持有狀態 · The shape of holding</span><span class="pn">06</span></div>
+    <div class="toc-item"><span class="sec">§4</span><span>群像成績 · The roll call</span><span class="pn">07</span></div>
+    <div class="toc-item"><span class="sec">§5</span><span>編輯反思 · 明日預告 · 課責記錄</span><span class="pn">08</span></div>
+  </div>
+
+  <div class="bot-rules"></div>
+  <div class="colophon">
+    <span data-print-bind="cover-colophon">Mon · 28 Apr · MMXXV</span>
+    <span>Edition for 你</span>
+  </div>
+</div>
+
+<!-- ===== P1 · COVER D — 超大 28 typographic poster ===== -->
+<div class="page cover-d hidden" id="cover-d">
+  <div class="masthead">
+    <span>順 · Shun · Vol. I</span>
+    <span>No. 047</span>
+  </div>
+
+  <div class="ym" data-print-bind="cover-ym">2025 · IV · MON</div>
+  <div class="day" data-print-bind="cover-day">28</div>
+  <div class="label-vert">收盤分析</div>
+
+  <div class="pull-strip">
+    <div class="left">An edition prepared<br/>for a single reader.</div>
+    <div class="right">A Tailwind Day.</div>
+  </div>
+
+  <div class="toc">
+    <div class="toc-label">contents</div>
+    <div class="toc-item"><span class="sec">§1</span><span>今日場上</span><span class="pn">02</span></div>
+    <div class="toc-item"><span class="sec">§2</span><span>主題策展</span><span class="pn">03</span></div>
+    <div class="toc-item"><span class="sec">§3</span><span>持有狀態</span><span class="pn">06</span></div>
+    <div class="toc-item"><span class="sec">§4</span><span>群像成績</span><span class="pn">07</span></div>
+    <div class="toc-item"><span class="sec">§5</span><span>編輯反思 · 明日預告 · 課責記錄</span><span class="pn">08</span></div>
+  </div>
+
+  <div class="for-you">
+    <div class="big">For<br/>你</div>
+    <div class="num-sub">No. 047</div>
+  </div>
+
+  <div class="colophon">
+    <span data-print-bind="cover-colophon">Mon · 28 · IV · MMXXV</span>
+    <span>順 · Shun · 047</span>
+  </div>
+</div>
+
+<!-- ===== P2 · 今日場上 ===== -->
+<div class="page is-content">
+  <div class="ph">
+    <span data-print-bind="page-header-date">28 · IV · MMXXV</span>
+    <span class="mid">§ 1 · the day in brief</span>
+    <span>p. 02</span>
+  </div>
+
+  <div style="margin-top: 14mm;">
+    <div class="section-num">§ 1</div>
+    <h2 class="section-title">今天，<em>半導體</em>替你扛了大半。</h2>
+    <div class="section-zh-en">On the day's gain · A tailwind, mostly from one direction.</div>
+  </div>
+
+  <div class="p2-hero">
+    <div class="kpi">
+      <div class="lbl">今日 P&amp;L</div>
+      <div class="val cta" data-print-bind="kpi-today-pnl">+18,420</div>
+      <div class="sub" data-print-bind="kpi-today-pnl-sub">--</div>
+    </div>
+    <div class="kpi">
+      <div class="lbl">主貢獻</div>
+      <div class="val" data-print-bind="kpi-top-contrib-code">2330</div>
+      <div class="sub" data-print-bind="kpi-top-contrib-sub">台積電 +5,820 · 占今日 32%</div>
+    </div>
+    <div class="kpi">
+      <div class="lbl">總部位</div>
+      <div class="val" data-print-bind="kpi-total-val">3,012,840</div>
+      <div class="sub" data-print-bind="kpi-total-val-sub">20 檔 · 13 漲 5 跌 2 持平</div>
+    </div>
+  </div>
+
+  <div class="p2-hpi">
+    <div class="title" data-print-bind="hpi-title"></div>
+    <div class="comparison" data-print-bind="hpi-comparison"></div>
+    <div data-print-bind="hpi-date"></div>
+    <div class="disclosures">
+      <div data-print-bind="hpi-disclosure-0"></div>
+      <div data-print-bind="hpi-disclosure-1"></div>
+      <div data-print-bind="hpi-disclosure-2"></div>
+      <div data-print-bind="hpi-disclosure-3"></div>
+    </div>
+  </div>
+
+  <div style="margin-top: 12mm;">
+    <p class="lede">
+      今天的盤面，是一場 <em>半導體權值的回流</em>。外資買超 96 億，41% 集中在台積電一檔；聯電、世界先進跟漲。你的部位剛好踩在這條風帶上 — 三組主題裡，<em>「AI 與半導體」一組吃下今天 73% 的貢獻</em>，金融類股小漲、傳產則是各家分歧。
+    </p>
+    <p class="lede">
+      今天有戲的，只有 8 檔。其餘 12 檔大多在自己的節奏裡 — 我們把它們收進最後一頁的成績單。本期的編輯重點，是 <em>三條支流</em>：AI 怎麼了、半導體怎麼了、金融怎麼了。
+    </p>
+  </div>
+
+  <div class="editor-note">
+    "順之日，風自一處；來日逆風，亦自此處。"
+    <div class="src">—— editorial · § 1.1</div>
+  </div>
+
+  <div class="pf">
+    <span>順 · 047</span>
+    <span class="mid">a quiet daily</span>
+    <span>02</span>
+  </div>
+</div>
+
+<!-- ===== P3 · §2.1 AI 章節 ===== -->
+<div class="page is-content compressed-hide">
+  <div class="ph">
+    <span data-print-bind="page-header-date">28 · IV · MMXXV</span>
+    <span class="mid" data-print-bind="theme-0-page-header">§ 2.1 · theme</span>
+    <span>p. 03</span>
+  </div>
+
+  <div data-print-list="theme-section"></div>
+
+  <div class="pf">
+    <span>順 · 047</span>
+    <span class="mid">a quiet daily</span>
+    <span>03</span>
+  </div>
+</div>
+
+<!-- ===== P4 · §2.2 半導體下游 章節 ===== -->
+<div class="page is-content compressed-hide">
+  <div class="ph">
+    <span data-print-bind="page-header-date">28 · IV · MMXXV</span>
+    <span class="mid" data-print-bind="theme-1-page-header">§ 2.2 · theme</span>
+    <span>p. 04</span>
+  </div>
+
+  <div data-print-list="theme-section"></div>
+
+  <div class="pf">
+    <span>順 · 047</span>
+    <span class="mid">a quiet daily</span>
+    <span>04</span>
+  </div>
+</div>
+
+<!-- ===== P5 · §2.3 金融 章節 ===== -->
+<div class="page is-content compressed-hide">
+  <div class="ph">
+    <span data-print-bind="page-header-date">28 · IV · MMXXV</span>
+    <span class="mid" data-print-bind="theme-2-page-header">§ 2.3 · theme</span>
+    <span>p. 05</span>
+  </div>
+
+  <div data-print-list="theme-section"></div>
+
+  <div class="pf">
+    <span>順 · 047</span>
+    <span class="mid">a quiet daily</span>
+    <span>05</span>
+  </div>
+</div>
+
+<!-- ===== P6 · §3 持有狀態速寫 ===== -->
+<div class="page is-content">
+  <div class="ph">
+    <span data-print-bind="page-header-date">28 · IV · MMXXV</span>
+    <span class="mid">§ 3 · the shape of holding</span>
+    <span>p. 06</span>
+  </div>
+
+  <div style="margin-top: 14mm;">
+    <div class="section-num">§ 3</div>
+    <h2 class="section-title">你今天的<em>持有狀態</em>。</h2>
+    <div class="section-zh-en">The shape of holding · A snapshot of the room.</div>
+  </div>
+
+  <div class="stat-grid-2">
+    <div class="stat-block">
+      <div class="lbl">集中度 · top 1</div>
+      <div class="val" data-print-bind="stat-top-concentration">32%</div>
+      <div class="sub" data-print-bind="stat-top-concentration-sub">台積電一檔 · 較上週 +1.8pp。當組合的命運越來越繫於一檔，順風日很爽，逆風日很痛。</div>
+    </div>
+    <div class="stat-block">
+      <div class="lbl">持倉數量</div>
+      <div class="val" data-print-bind="stat-holdings-count">218</div>
+      <div class="sub" data-print-bind="stat-change-counts">13 漲 / 5 跌 / 2 持平</div>
+    </div>
+    <div class="stat-block">
+      <div class="lbl">今日報酬率</div>
+      <div class="val cta" style="color: var(--cta);" data-print-bind="stat-portfolio-return">+0.21%</div>
+      <div class="sub">本日 P&amp;L 占總部位的百分比。</div>
+    </div>
+    <div class="stat-block p6-cumulative compressed-hide">
+      <div class="lbl">5 日累積</div>
+      <div class="val">+1.24<span style="font-size:24px;">%</span></div>
+      <div class="sub">同期大盤 +0.88%。命中率 4 / 5 天，唯一一個逆風日是上週四（−0.18%）。</div>
+    </div>
+  </div>
+
+  <div class="donut-row p7-industry-legend compressed-hide">
+    <svg viewBox="0 0 120 120" aria-label="產業集中度">
+      <circle cx="60" cy="60" r="48" fill="none" stroke="#E5E2DD" stroke-width="22" />
+      <!-- AI 半導體 60% (216°) -->
+      <circle cx="60" cy="60" r="48" fill="none" stroke="#0B120E" stroke-width="22"
+              stroke-dasharray="180.96 301.59" transform="rotate(-90 60 60)" />
+      <!-- 散熱代工 22% (79°) start at 216° = -90+216 = 126° -->
+      <circle cx="60" cy="60" r="48" fill="none" stroke="#EC662D" stroke-width="22"
+              stroke-dasharray="66.36 301.59" stroke-dashoffset="-180.96" transform="rotate(-90 60 60)" />
+      <!-- 金融 12% -->
+      <circle cx="60" cy="60" r="48" fill="none" stroke="#6B7672" stroke-width="22"
+              stroke-dasharray="36.19 301.59" stroke-dashoffset="-247.32" transform="rotate(-90 60 60)" />
+      <!-- 其他 6% -->
+      <circle cx="60" cy="60" r="48" fill="none" stroke="#C8884A" stroke-width="22"
+              stroke-dasharray="18.10 301.59" stroke-dashoffset="-283.51" transform="rotate(-90 60 60)" />
+    </svg>
+    <div class="donut-legend">
+      <div class="item"><span class="swatch" style="background:#0B120E"></span><span>AI / 半導體</span><span class="pct">60%</span><span class="n">5 檔</span></div>
+      <div class="item"><span class="swatch" style="background:#EC662D"></span><span>散熱 / 代工</span><span class="pct">22%</span><span class="n">3 檔</span></div>
+      <div class="item"><span class="swatch" style="background:#6B7672"></span><span>金融</span><span class="pct">12%</span><span class="n">3 檔</span></div>
+      <div class="item"><span class="swatch" style="background:#C8884A"></span><span>其他</span><span class="pct">6%</span><span class="n">9 檔</span></div>
+    </div>
+  </div>
+
+  <div class="pf">
+    <span>順 · 047</span>
+    <span class="mid">a quiet daily</span>
+    <span>06</span>
+  </div>
+</div>
+
+<!-- ===== P7 · §4 群像成績單 ===== -->
+<div class="page is-content">
+  <div class="ph">
+    <span data-print-bind="page-header-date">28 · IV · MMXXV</span>
+    <span class="mid">§ 4 · the roll call</span>
+    <span>p. 07</span>
+  </div>
+
+  <div style="margin-top: 12mm;">
+    <div class="section-num">§ 4</div>
+    <h2 class="section-title roll-call-title compressed-hide" data-print-bind="roll-call-title">20 檔的<em>今日成績</em>。</h2>
+    <div class="section-zh-en">The roll call · grouped by industry, ordered by code.</div>
+  </div>
+
+  <!-- §3.6.B renderer fills this with whitelisted `rollCallRows`.
+       Keep empty so a script failure cannot leak mockup holdings. -->
+  <div data-print-list="roll-call-rows"></div>
+
+  <div class="pf">
+    <span>順 · 047</span>
+    <span class="mid">a quiet daily</span>
+    <span>07</span>
+  </div>
+</div>
+
+<!-- ===== P8 · §5 編輯反思 + 明日預告 + 課責記錄 + 封底 ===== -->
+<!-- v3 UI-UX-SPEC §4 user decision: P8 splits into three named blocks
+     instead of the prior single「明日之問」 surface. Editorial
+     reflection sets context, tomorrow preview lists what to watch,
+     accountability log records past hits/misses so the AI is held to
+     account. -->
+<div class="page is-content">
+  <div class="ph">
+    <span data-print-bind="page-header-date">28 · IV · MMXXV</span>
+    <span class="mid" data-print-bind="p8-page-header">§ 5 · editor's note for tomorrow</span>
+    <span>p. 08</span>
+  </div>
+
+  <div style="margin-top: 12mm;">
+    <div class="section-num">§ 5</div>
+    <h2 class="section-title">編輯反思 · <em>明日預告</em> · 課責記錄。</h2>
+    <div class="section-zh-en">Editor's note · Tomorrow preview · Accountability log.</div>
+  </div>
+
+  <!-- A · 編輯反思 (was the p8-question lead) -->
+  <div class="p8-editor compressed-hide" data-print-bind="p8-editor-reflection">
+    今天的盤後反思先放在這裡。完整生成版會由 AI 在「資料確認版」階段填入。
+  </div>
+
+  <!-- B · 明日預告 (re-purposes p8-checks-list shape) -->
+  <div class="p8-tomorrow-heading compressed-hide">
+    <span>明日預告</span>
+    <span class="zh-en">Tomorrow preview</span>
+  </div>
+  <div class="p8-checks compressed-hide" data-print-list="p8-checks-list">
+    <div class="p8-check">
+      <span class="n">i.</span>
+      <span class="t">奇鋐已連 4 日強勢，動能會否在 280 元附近遇阻？外資今天買超後是否續單。</span>
+      <span class="ticker">3017</span>
+    </div>
+    <div class="p8-check">
+      <span class="n">ii.</span>
+      <span class="t">緯創破 5 日線、量縮，與奇鋐的反差正在擴大。明天若再無買盤，是減碼訊號。</span>
+      <span class="ticker">3231</span>
+    </div>
+    <div class="p8-check">
+      <span class="n">iii.</span>
+      <span class="t">鴻海第 3 日小跌。AI 伺服器訂單能見度的法人下修，會在週五財報週前持續發酵。</span>
+      <span class="ticker">2317</span>
+    </div>
+    <div class="p8-check">
+      <span class="n">iv.</span>
+      <span class="t">5/15 央行會議前的金融類股動能。中信金今天是金融組唯一有點力氣的，能延續嗎。</span>
+      <span class="ticker">2891</span>
+    </div>
+  </div>
+
+  <!-- C · 課責記錄 (NEW · accountability log) -->
+  <div class="p8-accountability-heading compressed-hide">
+    <span>課責記錄</span>
+    <span class="zh-en">Accountability log</span>
+  </div>
+  <div class="p8-accountability compressed-hide" data-print-bind="p8-accountability-summary">
+    過去 5 個交易日的 AI 預測命中率將在「資料確認版」階段填入。
+  </div>
+
+  <div class="p8-sig">
+    <span>順 · Shun · 047</span>
+    <span class="quote">— a quiet daily, prepared for 你.</span>
+    <span>End · p. 08</span>
+  </div>
+
+  <div class="pf">
+    <span>順 · 047</span>
+    <span class="mid">closing</span>
+    <span>08</span>
+  </div>
+</div>
+
+<script>
+function setCover(which) {
+  const cover = which === 'd' || which === 'c' ? which : 'c';
+  const shouldPersist = which === 'd' || which === 'c';
+  const c = document.getElementById('cover-c');
+  const d = document.getElementById('cover-d');
+  const bc = document.getElementById('btn-c');
+  const bd = document.getElementById('btn-d');
+  if (cover === 'c') {
+    c.classList.remove('hidden');
+    d.classList.add('hidden');
+    bc.classList.add('active');
+    bd.classList.remove('active');
+  } else {
+    c.classList.add('hidden');
+    d.classList.remove('hidden');
+    bc.classList.remove('active');
+    bd.classList.add('active');
+  }
+  // Only UI-owned C/D values are durable; bad callers fall back to C for this paint.
+  if (!shouldPersist) return;
+  try {
+    localStorage.setItem('pf-shun-cover-v1', cover);
+  } catch (e) {
+    /* localStorage 禁用時靜默 fail — 預設 C 即可 */
+  }
+}
+
+function normalizeCoverChoice(value) {
+  const cover = String(value || '').trim().toLowerCase();
+  return cover === 'c' || cover === 'd' ? cover : '';
+}
+
+function readInitialCoverChoice() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const cover = normalizeCoverChoice(params.get('cover'));
+    if (cover) return cover;
+  } catch (e) {
+    /* ignore */
+  }
+  const injectedCover = normalizeCoverChoice(window.__DAILY_PRINT_COVER__);
+  if (injectedCover) return injectedCover;
+  try {
+    return normalizeCoverChoice(localStorage.getItem('pf-shun-cover-v1'));
+  } catch (e) {
+    return '';
+  }
+}
+
+// restore explicit URL / VM-render choice first, then namespaced product preference.
+const initialCoverChoice = readInitialCoverChoice();
+if (initialCoverChoice) setCover(initialCoverChoice);
+
+// v2 handoff §3.7 — load the normalized daily print payload from
+// localStorage on first paint. The DailyReportPanel button writes a
+// uuid-keyed entry under `pf-daily-print-payload-<id>` and opens
+// `/daily-report-print.html?payloadKey=<id>`. We hand the parsed object
+// to `window.__DAILY_PRINT_PAYLOAD__` (read by §3.6.B-C dynamic
+// renderers, not yet active). The key is removed read-once so the
+// payload never lingers; missing / corrupt / expired entries fall
+// through to the renderer blank state instead of the static mockup.
+(function loadDailyPrintPayload() {
+  try {
+    var params = new URLSearchParams(window.location.search);
+    var key = params.get('payloadKey');
+    if (!key) return;
+    var storeKey = 'pf-daily-print-payload-' + key;
+    var raw = localStorage.getItem(storeKey);
+    if (!raw) return;
+    var parsed = null;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (err) {
+      localStorage.removeItem(storeKey);
+      return;
+    }
+    var expiresAtMs = parsed && typeof parsed.expiresAtMs === 'number' ? parsed.expiresAtMs : 0;
+    if (!parsed || expiresAtMs <= Date.now()) {
+      localStorage.removeItem(storeKey);
+      return;
+    }
+    window.__DAILY_PRINT_PAYLOAD__ = parsed;
+    localStorage.removeItem(storeKey);
+  } catch (err) {
+    /* localStorage disabled / quota — renderer will show blank state */
+  }
+})();
+</script>
+
+<!-- §3.6.B renderer · vanilla JS, exposes `window.renderDailyPrint(payload)` -->
+<script src="/daily-print-render.js"></script>
+
+<script>
+// §3.6.B bootstrap · always invoke renderer. `window.__DAILY_PRINT_PAYLOAD__`
+// is populated by the loader IIFE above when `?payloadKey=` is set; otherwise
+// the renderer replaces the static mockup with the incomplete-analysis blank.
+if (typeof window.renderDailyPrint === 'function') {
+  try {
+    if (window.__DAILY_PRINT_PAYLOAD__) {
+      window.renderDailyPrint(window.__DAILY_PRINT_PAYLOAD__);
+    } else {
+      window.renderDailyPrint(null);
+    }
+  } catch (err) {
+    document.body.innerHTML = '<div class="daily-print-blank">今日分析未完成 · 請從持倉看板重新進入 PDF 輸出流程，等資料齊全後再輸出</div>';
+  }
+}
+
+// Gate print button on `document.fonts.ready` (Codex Retro R1 #2). Prevents
+// the user pressing 列印 / 存為 PDF before self-hosted Latin display fonts
+// (Cormorant Garamond italic / DM Mono regular · §3.6.E3) finish loading,
+// which would otherwise produce a saved PDF with system-font fallback
+// for pull-quotes and page numbers. Self-hosted CJK is also waited for
+// so the same guarantee covers any CJK round-trip.
+(function gatePrintOnFontsReady() {
+  const btn = document.getElementById('btn-print');
+  if (!btn) return;
+  const enable = () => {
+    btn.disabled = false;
+    btn.removeAttribute('aria-busy');
+    btn.textContent = '列印 / 存為 PDF';
+  };
+  if (document.fonts && typeof document.fonts.ready?.then === 'function') {
+    document.fonts.ready.then(enable);
+    // Hard fallback in case fonts.ready stalls (offline / network throttle).
+    setTimeout(enable, 8000);
+  } else {
+    // Older browsers · enable immediately, accept fallback fonts in print.
+    enable();
+  }
+})();
+</script>
+
+</body>
+</html>

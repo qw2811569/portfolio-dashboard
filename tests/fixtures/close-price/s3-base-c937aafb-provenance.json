@@ -1,0 +1,10 @@
+{
+  "baseRevision": "c937aafbabf9dbcb090e7cc88b564307d758c3b9",
+  "generationCommand": "node .tmp/qs/r4/generate-golden.mjs",
+  "expectedSHA256": "d1bf383bdb29ef9b012eb8fc876cedf511553a9dec279ce14e491ca63d12bb4f",
+  "inputSHA256": "e2c0b555c4d37f15c59a5339691d0ef50379a80b170febd0fa09b88398703dbb",
+  "baseBuilderSHA256": "621cbd5f4c3d531de7f528e81fb55df64b672c3168e3fd51ea2ada2d0cb017ac",
+  "basePythonSHA256": "7fd42764974f103531dae18d4a0d7d895410009829d7530e1a97b7841672e9eb",
+  "fakeSdkHelperSHA256": "500f83c7682547a40a81f23c3faad9057585143f0e4a6bef79e401f8102ecec4",
+  "claim": "Base Python fake SDK output through base buildClosePricePayload; no candidate builder used."
+}

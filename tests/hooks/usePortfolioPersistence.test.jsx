@@ -1,0 +1,1841 @@
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { webcrypto } from 'node:crypto'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CLOUD_SAVE_DEBOUNCE } from '../../src/constants.js'
+import {
+  createGatedCrypto,
+  deferred,
+  jsonResponse,
+  setCrypto,
+} from '../support/backupImportRaceTools.js'
+import { useLocalBackupWorkflow } from '../../src/hooks/useLocalBackupWorkflow.js'
+import {
+  HARNESS_PORTFOLIOS,
+  mountRaceHarness,
+  useBackupImportHarness,
+  useBackupImportRaceHarness,
+} from '../support/backupImportHarness.js'
+import { createReportStorage } from '../support/dailyReportStorage.mjs'
+import { usePortfolioPersistence } from '../../src/hooks/usePortfolioPersistence.js'
+import { createPortfolioReadingsOwner } from '../../src/hooks/usePortfolioReadingsRuntime.js'
+import * as localCrypto from '../../src/lib/localStorageCrypto.js'
+import {
+  getEncryptedPortfolioFieldKey,
+  readPortfolioFieldWithMigration,
+  writeEncryptedPortfolioField,
+} from '../../src/lib/localStorageCrypto.js'
+import {
+  createCleanHoldingsSyncMeta,
+  readHoldingsSyncMeta,
+  writeHoldingsSyncMeta,
+} from '../../src/lib/holdingsSync.js'
+import { __resetPortfolioRealtimeSyncForTests } from '../../src/lib/portfolioRealtimeSync.js'
+import {
+  collectPortfolioBackupStorage,
+  markSeedFallbackHoldings,
+  savePortfolioData,
+} from '../../src/lib/portfolioUtils.js'
+import {
+  BAD_DAILY_REPORT_2026_05_13,
+  GOOD_DAILY_REPORT_2026_05_12,
+} from '../fixtures/dailyReports.js'
+
+class FakeBroadcastChannel {
+  static instances = []
+
+  constructor(name) {
+    this.name = name
+    this.listeners = new Set()
+    FakeBroadcastChannel.instances.push(this)
+  }
+
+  addEventListener(_type, listener) {
+    this.listeners.add(listener)
+  }
+
+  removeEventListener(_type, listener) {
+    this.listeners.delete(listener)
+  }
+
+  postMessage(payload) {
+    for (const listener of this.listeners) {
+      listener({ data: payload })
+    }
+  }
+
+  close() {
+    this.listeners.clear()
+  }
+}
+
+function createStorageMock() {
+  const store = new Map()
+  return {
+    getItem: vi.fn((key) => (store.has(key) ? store.get(key) : null)),
+    setItem: vi.fn((key, value) => {
+      store.set(key, String(value))
+    }),
+    removeItem: vi.fn((key) => {
+      store.delete(key)
+    }),
+    clear: vi.fn(() => store.clear()),
+    key: vi.fn((index) => Array.from(store.keys())[index] || null),
+    get length() {
+      return store.size
+    },
+  }
+}
+
+function seedHoldingsSyncMeta(holdings, version = 'cloud-v1', portfolioId = 'me') {
+  writeHoldingsSyncMeta(portfolioId, createCleanHoldingsSyncMeta(version, holdings))
+}
+
+function mockVersionedCloudSave(version = 'cloud-v2') {
+  global.fetch = vi.fn(async (input) => {
+    if (String(input) === '/api/brain') {
+      return { ok: true, json: async () => ({ ok: true, version }) }
+    }
+    return { ok: true, json: async () => ({ ok: true }) }
+  })
+}
+
+const expectAbortableFetch = (url) => {
+  expect(global.fetch).toHaveBeenCalledWith(
+    url,
+    expect.objectContaining({
+      signal: expect.any(AbortSignal),
+    })
+  )
+}
+
+function createPersistenceProps(overrides = {}) {
+  return {
+    activePortfolioId: 'me',
+    canPersistPortfolioData: true,
+    canUseCloud: false,
+    tab: 'holdings',
+    holdings: null,
+    tradeLog: null,
+    targets: null,
+    fundamentals: null,
+    watchlist: null,
+    analystReports: null,
+    reportRefreshMeta: null,
+    holdingDossiers: [],
+    newsEvents: null,
+    analysisHistory: null,
+    dailyReport: null,
+    reversalConditions: null,
+    strategyBrain: null,
+    brainValidation: null,
+    researchHistory: null,
+    portfolioNotes: null,
+    marketPriceCache: { prices: {} },
+    marketPriceSync: null,
+    setHoldingDossiers: vi.fn(),
+    setAnalysisHistory: vi.fn(),
+    setAnalysisHistoryStatus: vi.fn(),
+    setDailyReport: vi.fn(),
+    setResearchHistory: vi.fn(),
+    setResearchHistoryStatus: vi.fn(),
+    setHoldings: vi.fn(),
+    setHoldingsSyncConflict: vi.fn(),
+    setSaved: vi.fn(),
+    cloudSyncStateRef: { current: { enabled: false, syncedAt: 0 } },
+    cloudSaveTimersRef: { current: {} },
+    normalizeHoldings: vi.fn((rows) => rows),
+    savePortfolioData: vi.fn(),
+    buildHoldingDossiers: vi.fn(() => []),
+    applyMarketQuotesToHoldings: vi.fn((rows) => rows),
+    normalizeHoldingDossiers: vi.fn((rows) => rows || []),
+    normalizeAnalysisHistoryEntries: vi.fn((rows) => rows),
+    normalizeDailyReportEntry: vi.fn((row) => row),
+    readSyncAt: vi.fn().mockReturnValue(0),
+    writeSyncAt: vi.fn(),
+    ...overrides,
+  }
+}
+
+describe('hooks/usePortfolioPersistence.js', () => {
+  beforeEach(() => {
+    FakeBroadcastChannel.instances = []
+    __resetPortfolioRealtimeSyncForTests()
+    Object.defineProperty(window, 'BroadcastChannel', {
+      value: FakeBroadcastChannel,
+      configurable: true,
+      writable: true,
+    })
+    Object.defineProperty(globalThis, 'BroadcastChannel', {
+      value: FakeBroadcastChannel,
+      configurable: true,
+      writable: true,
+    })
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: createStorageMock(),
+      configurable: true,
+      writable: true,
+    })
+    global.fetch = vi.fn()
+  })
+
+  afterEach(() => {
+    __resetPortfolioRealtimeSyncForTests()
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it('#1477 keeps new local-only tracked stocks out of the real persistence consumer while saving holdings locally', async () => {
+    vi.useFakeTimers()
+    localStorage.setItem(
+      'pf-portfolios-v1',
+      JSON.stringify([{ id: 'p-custom', name: '示範乙', trackedStocksLocalOnly: true }])
+    )
+    const props = createPersistenceProps({
+      activePortfolioId: 'p-custom',
+      holdings: [{ code: '2330', name: '台積電', type: '股票', qty: 1 }],
+    })
+    renderHook(() => usePortfolioPersistence(props))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10000)
+    })
+    expect(props.savePortfolioData).toHaveBeenCalledWith('p-custom', 'holdings-v2', props.holdings)
+    expect(global.fetch.mock.calls.filter(([url]) => url === '/api/tracked-stocks')).toHaveLength(0)
+    expect(localStorage.getItem('pf-p-custom-tracked-sync-v1')).toBeNull()
+  })
+
+  it('#1356 boot projection must not overwrite another tab newer report bytes', async () => {
+    const plainKey = 'pf-me-daily-report-v1'
+    const newer = { id: 'foreign-newer', date: '2026-10-09' }
+    const props = createPersistenceProps({
+      dailyReport: { id: 'loaded-old', date: '2026-10-08' },
+      savePortfolioData,
+    })
+    localStorage.setItem(plainKey, JSON.stringify(newer))
+    renderHook(() => usePortfolioPersistence(props))
+    expect(JSON.parse(localStorage.getItem(plainKey))).toEqual(newer)
+  })
+
+  it('persists holdings locally and debounces cloud save when user edits a holding', async () => {
+    vi.useFakeTimers()
+
+    const initialHoldings = [{ code: '2330', name: '台積電', type: '股票', qty: 1 }]
+    const editedHoldings = [{ code: '2330', name: '台積電', type: '股票', qty: 5 }]
+    const props = createPersistenceProps({
+      holdings: initialHoldings,
+      normalizeHoldings: vi.fn(() => [
+        { code: '2330', name: '台積電', type: '股票', qty: 1, normalized: true },
+      ]),
+      cloudSyncStateRef: { current: { enabled: true, syncedAt: 0 } },
+    })
+
+    seedHoldingsSyncMeta(initialHoldings)
+    localStorage.setItem.mockClear()
+    mockVersionedCloudSave()
+
+    const { rerender } = renderHook((p) => usePortfolioPersistence(p), { initialProps: props })
+
+    // holdings 已在 setHoldings 時 normalize，persistence effect 直接存原值
+    expect(props.savePortfolioData).toHaveBeenCalledWith('me', 'holdings-v2', initialHoldings)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20000)
+    })
+
+    // Item 4 (Codex R1 + Qwen R3): first hydration captures baseline · no
+    // redundant `save-holdings` POST fires on a read-only visit.
+    let brainCallsAfterMount = global.fetch.mock.calls.filter(([url]) => url === '/api/brain')
+    expect(brainCallsAfterMount).toHaveLength(0)
+
+    // tracked-stocks still syncs on mount because it tracks the universe, not
+    // a per-edit sync.
+    const trackedStocksCalls = global.fetch.mock.calls.filter(
+      ([url]) => url === '/api/tracked-stocks'
+    )
+    expect(trackedStocksCalls).toHaveLength(1)
+    expect(trackedStocksCalls[0][1]).toMatchObject({
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        portfolioId: 'me',
+        pid: 'me',
+        stocks: [{ code: '2330', name: '台積電', type: '股票' }],
+      }),
+    })
+
+    // Simulate a real user edit (qty change) by rerendering with mutated holdings
+    rerender({ ...props, holdings: editedHoldings })
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20000)
+    })
+
+    const brainCallsAfterEdit = global.fetch.mock.calls.filter(([url]) => url === '/api/brain')
+    expect(brainCallsAfterEdit).toHaveLength(1)
+    expect(brainCallsAfterEdit[0][1]).toEqual({
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'save-holdings',
+        data: editedHoldings,
+        expectedVersion: 'cloud-v1',
+      }),
+    })
+    expect(props.writeSyncAt).toHaveBeenCalledWith('pf-cloud-sync-at', expect.any(Number))
+    expect(props.cloudSyncStateRef.current.syncedAt).toBeTypeOf('number')
+    expect(readHoldingsSyncMeta('me')).toMatchObject({
+      baseVersion: 'cloud-v2',
+      dirty: false,
+      conflict: null,
+    })
+  })
+
+  describe('holdings cloud save gating (Item 4 · Codex R1 + Qwen R3 reconciled)', () => {
+    it('does not POST save-holdings when only market-derived fields change between renders', async () => {
+      vi.useFakeTimers()
+
+      const props = createPersistenceProps({
+        holdings: [{ code: '2330', name: '台積電', type: '股票', qty: 1, cost: 500, price: 600 }],
+        cloudSyncStateRef: { current: { enabled: true, syncedAt: 0 } },
+      })
+      global.fetch = vi.fn().mockResolvedValue({})
+
+      const { rerender } = renderHook((p) => usePortfolioPersistence(p), { initialProps: props })
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20000)
+      })
+
+      // Same user-editable fields · only market price diverged (market quote update).
+      rerender({
+        ...props,
+        holdings: [{ code: '2330', name: '台積電', type: '股票', qty: 1, cost: 500, price: 700 }],
+      })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20000)
+      })
+
+      const brainCalls = global.fetch.mock.calls.filter(([url]) => url === '/api/brain')
+      expect(brainCalls).toHaveLength(0)
+    })
+
+    it('captures baseline once per portfolio · switching portfolio does not fire save-holdings', async () => {
+      vi.useFakeTimers()
+
+      const meHoldings = [{ code: '2330', name: '台積電', type: '股票', qty: 1, cost: 500 }]
+      const otherHoldings = [{ code: '0050', name: '元大台灣50', type: 'ETF', qty: 10, cost: 130 }]
+
+      const initial = createPersistenceProps({
+        activePortfolioId: 'me',
+        holdings: meHoldings,
+        cloudSyncStateRef: { current: { enabled: true, syncedAt: 0 } },
+      })
+      seedHoldingsSyncMeta(meHoldings, 'me-v1', 'me')
+      seedHoldingsSyncMeta(otherHoldings, 'family-v1', 'family')
+      mockVersionedCloudSave('family-v2')
+
+      const { rerender } = renderHook((p) => usePortfolioPersistence(p), { initialProps: initial })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20000)
+      })
+      // baseline captured for 'me' · no save
+      expect(global.fetch.mock.calls.filter(([url]) => url === '/api/brain')).toHaveLength(0)
+
+      // Switch to another portfolio with different holdings
+      rerender({ ...initial, activePortfolioId: 'family', holdings: otherHoldings })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20000)
+      })
+      // baseline captured for 'family' · still no save
+      expect(global.fetch.mock.calls.filter(([url]) => url === '/api/brain')).toHaveLength(0)
+
+      // Now user edits family holdings — should fire save
+      rerender({
+        ...initial,
+        activePortfolioId: 'family',
+        holdings: [{ code: '0050', name: '元大台灣50', type: 'ETF', qty: 12, cost: 130 }],
+      })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20000)
+      })
+      const brainCalls = global.fetch.mock.calls.filter(([url]) => url === '/api/brain')
+      expect(brainCalls).toHaveLength(1)
+      expect(JSON.parse(brainCalls[0][1].body)).toMatchObject({
+        action: 'save-holdings',
+        data: expect.arrayContaining([expect.objectContaining({ code: '0050', qty: 12 })]),
+      })
+    })
+
+    it('fires save-holdings exactly once when user edits an editable field (alert)', async () => {
+      vi.useFakeTimers()
+
+      const props = createPersistenceProps({
+        holdings: [{ code: '2330', name: '台積電', type: '股票', qty: 1, alert: '' }],
+        cloudSyncStateRef: { current: { enabled: true, syncedAt: 0 } },
+      })
+      seedHoldingsSyncMeta(props.holdings)
+      mockVersionedCloudSave()
+
+      const { rerender } = renderHook((p) => usePortfolioPersistence(p), { initialProps: props })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20000)
+      })
+
+      rerender({
+        ...props,
+        holdings: [{ code: '2330', name: '台積電', type: '股票', qty: 1, alert: '突破 1000' }],
+      })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20000)
+      })
+
+      const brainCalls = global.fetch.mock.calls.filter(([url]) => url === '/api/brain')
+      expect(brainCalls).toHaveLength(1)
+    })
+
+    it('treats identity re-render with same data as no-op (no save fires)', async () => {
+      vi.useFakeTimers()
+
+      const holdings = [{ code: '2330', name: '台積電', type: '股票', qty: 1, cost: 500 }]
+      const props = createPersistenceProps({
+        holdings,
+        cloudSyncStateRef: { current: { enabled: true, syncedAt: 0 } },
+      })
+      global.fetch = vi.fn().mockResolvedValue({})
+
+      const { rerender } = renderHook((p) => usePortfolioPersistence(p), { initialProps: props })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20000)
+      })
+      // New reference, identical user-editable fields
+      rerender({
+        ...props,
+        holdings: [{ ...holdings[0] }],
+      })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20000)
+      })
+
+      const brainCalls = global.fetch.mock.calls.filter(([url]) => url === '/api/brain')
+      expect(brainCalls).toHaveLength(0)
+    })
+
+    it('fires save-holdings when user adds first holding to an empty portfolio (Qwen R5 fix)', async () => {
+      vi.useFakeTimers()
+
+      const props = createPersistenceProps({
+        holdings: [],
+        cloudSyncStateRef: { current: { enabled: true, syncedAt: 0 } },
+      })
+      seedHoldingsSyncMeta([])
+      mockVersionedCloudSave()
+
+      const { rerender } = renderHook((p) => usePortfolioPersistence(p), { initialProps: props })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20000)
+      })
+      // Empty baseline captured · no save yet
+      expect(global.fetch.mock.calls.filter(([url]) => url === '/api/brain')).toHaveLength(0)
+
+      // User adds first stock
+      rerender({
+        ...props,
+        holdings: [{ code: '2330', name: '台積電', type: '股票', qty: 1, cost: 500 }],
+      })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20000)
+      })
+
+      const brainCalls = global.fetch.mock.calls.filter(([url]) => url === '/api/brain')
+      expect(brainCalls).toHaveLength(1)
+      expect(JSON.parse(brainCalls[0][1].body)).toMatchObject({
+        action: 'save-holdings',
+        data: expect.arrayContaining([expect.objectContaining({ code: '2330' })]),
+      })
+    })
+
+    it('treats wave-2 cloud hydration with same user fields as no-op (Qwen R5 explicit coverage)', async () => {
+      vi.useFakeTimers()
+
+      // Wave 1: localStorage-hydrated holdings (no market price yet)
+      const wave1 = [{ code: '2330', name: '台積電', type: '股票', qty: 1, cost: 500 }]
+      // Wave 2: cloud hydration brings the same user fields but adds market data
+      const wave2 = [
+        { code: '2330', name: '台積電', type: '股票', qty: 1, cost: 500, price: 950, value: 950 },
+      ]
+
+      const props = createPersistenceProps({
+        holdings: wave1,
+        cloudSyncStateRef: { current: { enabled: true, syncedAt: 0 } },
+      })
+      global.fetch = vi.fn().mockResolvedValue({})
+
+      const { rerender } = renderHook((p) => usePortfolioPersistence(p), { initialProps: props })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20000)
+      })
+
+      rerender({ ...props, holdings: wave2 })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20000)
+      })
+
+      // Wave-2 brings only market-derived fields · user-editable hash unchanged
+      // · no redundant cloud POST.
+      expect(global.fetch.mock.calls.filter(([url]) => url === '/api/brain')).toHaveLength(0)
+    })
+  })
+
+  it.each([
+    ['queued', 'saved'],
+    ['queued', 'clean'],
+    ['in-flight', 'saved'],
+    ['in-flight', 'clean'],
+  ])(
+    '#1527 F6 %s save finishing as %s preserves B conflict and sync receipt',
+    async (timing, outcome) => {
+      vi.useFakeTimers()
+      const initialHoldings = [{ code: '2330', name: '台積電', qty: 1, cost: 900 }]
+      const editedHoldings = [{ code: '2330', name: '台積電', qty: 2, cost: 900 }]
+      const bHoldings = [{ code: '2454', name: '聯發科', qty: 3, cost: 900 }]
+      const bConflict = {
+        kind: 'concurrent',
+        cloudVersion: 'B-V2',
+        cloudFingerprint: 'B-CONFLICT',
+        detectedAt: 'fixture',
+      }
+      seedHoldingsSyncMeta(initialHoldings)
+      writeHoldingsSyncMeta('b-1', {
+        ...createCleanHoldingsSyncMeta('B-V1', bHoldings),
+        dirty: true,
+        conflict: bConflict,
+      })
+      const response = deferred()
+      global.fetch = vi.fn(async (input, init) => {
+        if (String(input) !== '/api/brain') return jsonResponse({ ok: true })
+        const body = JSON.parse(init.body)
+        if (body.action === 'save-holdings') return response.promise
+        if (body.action === 'load-holdings')
+          return jsonResponse({ holdings: editedHoldings, version: 'cloud-v2' })
+        throw new Error(`unexpected action: ${body.action}`)
+      })
+      const props = createPersistenceProps({
+        holdings: initialHoldings,
+        cloudSyncStateRef: { current: { enabled: true, syncedAt: 111 } },
+      })
+      const { rerender } = renderHook((p) => usePortfolioPersistence(p), { initialProps: props })
+      rerender({ ...props, holdings: editedHoldings })
+      if (timing === 'in-flight') {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(CLOUD_SAVE_DEBOUNCE)
+        })
+        expect(global.fetch.mock.calls.filter(([url]) => url === '/api/brain')).toHaveLength(1)
+      }
+      rerender({ ...props, activePortfolioId: 'b-1', holdings: bHoldings })
+      expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(bConflict)
+      props.setHoldingsSyncConflict.mockClear()
+      await act(async () => {
+        response.resolve(
+          outcome === 'saved'
+            ? jsonResponse({ ok: true, version: 'cloud-v2' })
+            : jsonResponse({ error: 'version-conflict' }, 409)
+        )
+        await vi.advanceTimersByTimeAsync(CLOUD_SAVE_DEBOUNCE)
+      })
+      const bodies = global.fetch.mock.calls
+        .filter(([url]) => url === '/api/brain')
+        .map(([, init]) => JSON.parse(init.body))
+      expect(bodies[0]).toEqual({
+        action: 'save-holdings',
+        data: editedHoldings,
+        expectedVersion: 'cloud-v1',
+      })
+      expect(bodies).toHaveLength(outcome === 'saved' ? 1 : 2)
+      expect(readHoldingsSyncMeta('me')).toMatchObject({
+        baseVersion: 'cloud-v2',
+        dirty: false,
+        conflict: null,
+      })
+      expect(readHoldingsSyncMeta('b-1')).toMatchObject({ conflict: bConflict })
+      expect(props.setHoldingsSyncConflict).not.toHaveBeenCalled()
+      expect(props.cloudSyncStateRef.current.syncedAt).toBe(111)
+      expect(props.writeSyncAt).not.toHaveBeenCalled()
+      expect(props.setSaved).not.toHaveBeenCalled()
+    }
+  )
+
+  it('409 refetch with different cloud rows records a persistent conflict without retrying', async () => {
+    vi.useFakeTimers()
+    const initialHoldings = [{ code: '2330', name: '台積電', qty: 1, cost: 900 }]
+    const editedHoldings = [{ code: '2330', name: '台積電', qty: 2, cost: 900 }]
+    const props = createPersistenceProps({
+      holdings: initialHoldings,
+      cloudSyncStateRef: { current: { enabled: true, syncedAt: 0 } },
+    })
+    seedHoldingsSyncMeta(initialHoldings)
+
+    global.fetch = vi.fn(async (input, init) => {
+      if (String(input) === '/api/tracked-stocks') {
+        return { ok: true, json: async () => ({ ok: true }) }
+      }
+      const body = JSON.parse(init.body)
+      if (body.action === 'save-holdings') {
+        return { ok: false, status: 409, json: async () => ({ error: 'version-conflict' }) }
+      }
+      if (body.action === 'load-holdings') {
+        return {
+          ok: true,
+          json: async () => ({
+            holdings: [{ code: '2330', name: '台積電', qty: 3, cost: 900 }],
+            version: 'cloud-v2',
+          }),
+        }
+      }
+      throw new Error(`unexpected action: ${body.action}`)
+    })
+
+    const { rerender } = renderHook((p) => usePortfolioPersistence(p), { initialProps: props })
+    rerender({ ...props, holdings: editedHoldings })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20000)
+    })
+
+    const brainBodies = global.fetch.mock.calls
+      .filter(([url]) => url === '/api/brain')
+      .map(([, init]) => JSON.parse(init.body))
+    expect(brainBodies).toEqual([
+      { action: 'save-holdings', data: editedHoldings, expectedVersion: 'cloud-v1' },
+      { action: 'load-holdings' },
+    ])
+    expect(readHoldingsSyncMeta('me')).toMatchObject({
+      baseVersion: 'cloud-v1',
+      dirty: true,
+      conflict: { kind: 'concurrent', cloudVersion: 'cloud-v2' },
+    })
+    expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: 'concurrent', cloudVersion: 'cloud-v2' })
+    )
+    expect(props.writeSyncAt).not.toHaveBeenCalled()
+  })
+
+  it('409 refetch with pending local content treats timeout-after-commit as clean', async () => {
+    vi.useFakeTimers()
+    const initialHoldings = [{ code: '2330', name: '台積電', qty: 1, cost: 900 }]
+    const editedHoldings = [{ code: '2330', name: '台積電', qty: 2, cost: 900 }]
+    const props = createPersistenceProps({
+      holdings: initialHoldings,
+      cloudSyncStateRef: { current: { enabled: true, syncedAt: 0 } },
+    })
+    seedHoldingsSyncMeta(initialHoldings)
+
+    global.fetch = vi.fn(async (input, init) => {
+      if (String(input) === '/api/tracked-stocks') {
+        return { ok: true, json: async () => ({ ok: true }) }
+      }
+      const body = JSON.parse(init.body)
+      if (body.action === 'save-holdings') {
+        return { ok: false, status: 409, json: async () => ({ error: 'version-conflict' }) }
+      }
+      if (body.action === 'load-holdings') {
+        return {
+          ok: true,
+          json: async () => ({ holdings: editedHoldings, version: 'cloud-v2' }),
+        }
+      }
+      throw new Error(`unexpected action: ${body.action}`)
+    })
+
+    const { rerender } = renderHook((p) => usePortfolioPersistence(p), { initialProps: props })
+    rerender({ ...props, holdings: editedHoldings })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20000)
+    })
+
+    expect(readHoldingsSyncMeta('me')).toMatchObject({
+      baseVersion: 'cloud-v2',
+      dirty: false,
+      conflict: null,
+    })
+    expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(null)
+    expect(props.writeSyncAt).toHaveBeenCalledWith('pf-cloud-sync-at', expect.any(Number))
+  })
+
+  it('explicit local overwrite refetches a fresh token before the confirmed CAS save', async () => {
+    const localHoldings = [{ code: '2330', name: '台積電', qty: 2, cost: 900 }]
+    writeHoldingsSyncMeta('me', {
+      ...createCleanHoldingsSyncMeta('cloud-v1', [
+        { code: '2330', name: '台積電', qty: 1, cost: 900 },
+      ]),
+      dirty: true,
+      conflict: {
+        kind: 'concurrent',
+        cloudVersion: 'cloud-v2',
+        cloudFingerprint: 'different-cloud',
+        detectedAt: '2026-07-19T05:00:00.000Z',
+      },
+    })
+    const props = createPersistenceProps({
+      holdings: localHoldings,
+      cloudSyncStateRef: { current: { enabled: true, syncedAt: 0 } },
+    })
+
+    global.fetch = vi.fn(async (input, init) => {
+      if (String(input) === '/api/tracked-stocks') {
+        return { ok: true, json: async () => ({ ok: true }) }
+      }
+      const body = JSON.parse(init.body)
+      if (body.action === 'load-holdings') {
+        return {
+          ok: true,
+          json: async () => ({
+            holdings: [{ code: '2330', name: '台積電', qty: 3, cost: 900 }],
+            version: 'cloud-v3',
+          }),
+        }
+      }
+      if (body.action === 'save-holdings') {
+        return { ok: true, json: async () => ({ ok: true, version: 'cloud-v4' }) }
+      }
+      throw new Error(`unexpected action: ${body.action}`)
+    })
+
+    const { result } = renderHook(() => usePortfolioPersistence(props))
+    await act(async () => {
+      await result.current.overwriteCloudWithLocal()
+    })
+
+    const brainBodies = global.fetch.mock.calls
+      .filter(([url]) => url === '/api/brain')
+      .map(([, init]) => JSON.parse(init.body))
+    expect(brainBodies).toEqual([
+      { action: 'load-holdings' },
+      {
+        action: 'save-holdings',
+        data: localHoldings,
+        expectedVersion: 'cloud-v3',
+        confirmOverwrite: true,
+      },
+    ])
+    expect(readHoldingsSyncMeta('me')).toMatchObject({
+      baseVersion: 'cloud-v4',
+      dirty: false,
+      conflict: null,
+    })
+    expect(result.current.saveManuallyMergedHoldings).toBe(result.current.overwriteCloudWithLocal)
+  })
+
+  it('5xx save response keeps the old base token dirty', async () => {
+    vi.useFakeTimers()
+    const initialHoldings = [{ code: '2330', name: '台積電', qty: 1 }]
+    const props = createPersistenceProps({
+      holdings: initialHoldings,
+      cloudSyncStateRef: { current: { enabled: true, syncedAt: 0 } },
+    })
+    seedHoldingsSyncMeta(initialHoldings)
+    global.fetch = vi.fn(async (input) =>
+      String(input) === '/api/brain'
+        ? { ok: false, status: 503, json: async () => ({ error: 'storage-unavailable' }) }
+        : { ok: true, json: async () => ({ ok: true }) }
+    )
+
+    const { rerender } = renderHook((p) => usePortfolioPersistence(p), { initialProps: props })
+    rerender({ ...props, holdings: [{ code: '2330', name: '台積電', qty: 2 }] })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20000)
+    })
+
+    expect(readHoldingsSyncMeta('me')).toMatchObject({
+      baseVersion: 'cloud-v1',
+      dirty: true,
+      conflict: null,
+    })
+    expect(props.writeSyncAt).not.toHaveBeenCalled()
+  })
+
+  it('does not persist seed fallback holdings to local storage or cloud', async () => {
+    vi.useFakeTimers()
+
+    const props = createPersistenceProps({
+      holdings: markSeedFallbackHoldings([{ code: '2308', name: '台達電', type: '股票', qty: 1 }]),
+      cloudSyncStateRef: { current: { enabled: true, syncedAt: 0 } },
+    })
+
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) })
+
+    renderHook(() => usePortfolioPersistence(props))
+
+    expect(props.savePortfolioData).not.toHaveBeenCalledWith('me', 'holdings-v2', expect.any(Array))
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20000)
+    })
+
+    const brainCalls = global.fetch.mock.calls.filter(([url]) => url === '/api/brain')
+    expect(brainCalls).toHaveLength(0)
+  })
+
+  it('pulls analysis history from cloud when TTL expires on daily tab', async () => {
+    const props = createPersistenceProps({
+      canPersistPortfolioData: false,
+      canUseCloud: true,
+      tab: 'daily',
+      analysisHistory: [{ id: 1, date: '2026-03-26' }],
+      setAnalysisHistory: vi.fn((updater) => {
+        if (typeof updater === 'function') updater([{ id: 1, date: '2026-03-26' }])
+      }),
+      normalizeAnalysisHistoryEntries: vi.fn(() => [
+        { id: 2, date: '2026-03-27', normalized: true },
+      ]),
+    })
+
+    global.fetch = vi.fn(async (input) => {
+      if (String(input) === '/api/brain?action=history') {
+        return { ok: true, json: async () => ({ history: [{ id: 2, date: '2026-03-27' }] }) }
+      }
+      throw new Error(`unexpected fetch: ${String(input)}`)
+    })
+
+    renderHook(() => usePortfolioPersistence(props))
+
+    await waitFor(() => {
+      expectAbortableFetch('/api/brain?action=history')
+    })
+
+    expect(props.setAnalysisHistory).toHaveBeenCalled()
+    expect(props.savePortfolioData).toHaveBeenCalledWith('me', 'analysis-history-v1', [
+      { id: 2, date: '2026-03-27', normalized: true },
+    ])
+    expect(props.writeSyncAt).toHaveBeenCalledWith('pf-analysis-cloud-sync-at', expect.any(Number))
+  })
+
+  it('repairs a failed daily report from usable cloud analysis history', async () => {
+    const props = createPersistenceProps({
+      canPersistPortfolioData: false,
+      canUseCloud: true,
+      tab: 'daily',
+      dailyReport: BAD_DAILY_REPORT_2026_05_13,
+      analysisHistory: [BAD_DAILY_REPORT_2026_05_13],
+      setAnalysisHistory: vi.fn((updater) => {
+        if (typeof updater === 'function') updater([BAD_DAILY_REPORT_2026_05_13])
+      }),
+      normalizeAnalysisHistoryEntries: vi.fn((rows) => rows),
+    })
+
+    global.fetch = vi.fn(async (input) => {
+      if (String(input) === '/api/brain?action=history') {
+        return {
+          ok: true,
+          json: async () => ({
+            history: [BAD_DAILY_REPORT_2026_05_13, GOOD_DAILY_REPORT_2026_05_12],
+          }),
+        }
+      }
+      throw new Error(`unexpected fetch: ${String(input)}`)
+    })
+
+    renderHook(() => usePortfolioPersistence(props))
+
+    await waitFor(() => {
+      expect(props.setDailyReport).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: GOOD_DAILY_REPORT_2026_05_12.id,
+          canonical: true,
+          usable: true,
+        })
+      )
+    })
+    expect(props.savePortfolioData).toHaveBeenCalledWith(
+      'me',
+      'daily-report-v1',
+      expect.objectContaining({ id: GOOD_DAILY_REPORT_2026_05_12.id })
+    )
+  })
+
+  it('pulls research history from cloud with dedupe and recency ordering', async () => {
+    const props = createPersistenceProps({
+      canPersistPortfolioData: false,
+      canUseCloud: true,
+      tab: 'research',
+      researchHistory: [
+        { timestamp: 3, title: 'keep-newest' },
+        { timestamp: 1, title: 'old-existing' },
+      ],
+    })
+
+    global.fetch = vi.fn(async (input) => {
+      if (String(input) === '/api/research') {
+        return {
+          ok: true,
+          json: async () => ({
+            reports: [
+              { timestamp: 2, title: 'cloud-middle' },
+              { timestamp: 1, title: 'duplicate-ignored' },
+            ],
+          }),
+        }
+      }
+      throw new Error(`unexpected fetch: ${String(input)}`)
+    })
+
+    renderHook(() => usePortfolioPersistence(props))
+
+    await waitFor(() => {
+      expectAbortableFetch('/api/research')
+    })
+
+    expect(props.setResearchHistory).toHaveBeenCalledWith([
+      { timestamp: 3, title: 'keep-newest' },
+      { timestamp: 2, title: 'cloud-middle' },
+      { timestamp: 1, title: 'old-existing' },
+    ])
+    expect(props.savePortfolioData).toHaveBeenCalledWith('me', 'research-history-v1', [
+      { timestamp: 3, title: 'keep-newest' },
+      { timestamp: 2, title: 'cloud-middle' },
+      { timestamp: 1, title: 'old-existing' },
+    ])
+    expect(props.writeSyncAt).toHaveBeenCalledWith('pf-research-cloud-sync-at', expect.any(Number))
+  })
+
+  it('keeps local persistence healthy when cloud save fails', async () => {
+    vi.useFakeTimers()
+
+    const props = createPersistenceProps({
+      holdings: [{ code: '2330', name: '台積電', type: '股票', qty: 1 }],
+      normalizeHoldings: vi.fn(() => [
+        { code: '2330', name: '台積電', type: '股票', qty: 1, normalized: true },
+      ]),
+      cloudSyncStateRef: { current: { enabled: true, syncedAt: 0 } },
+    })
+
+    seedHoldingsSyncMeta(props.holdings)
+    global.fetch = vi.fn().mockRejectedValue(new Error('cloud down'))
+
+    const { rerender } = renderHook((p) => usePortfolioPersistence(p), { initialProps: props })
+
+    expect(props.savePortfolioData).toHaveBeenCalledWith('me', 'holdings-v2', [
+      { code: '2330', name: '台積電', type: '股票', qty: 1 },
+    ])
+
+    // Trigger a real holdings mutation so the cloud-save path actually runs
+    // (post Item 4 gating, first mount no longer fires save-holdings).
+    rerender({
+      ...props,
+      holdings: [{ code: '2330', name: '台積電', type: '股票', qty: 2 }],
+    })
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20000)
+    })
+
+    expect(global.fetch.mock.calls.filter(([url]) => url === '/api/tracked-stocks')).toHaveLength(1)
+    expect(global.fetch.mock.calls.filter(([url]) => url === '/api/brain')).toHaveLength(1)
+    expect(props.writeSyncAt).not.toHaveBeenCalled()
+    expect(props.cloudSyncStateRef.current.syncedAt).toBe(0)
+    expect(readHoldingsSyncMeta('me')).toMatchObject({
+      baseVersion: 'cloud-v1',
+      dirty: true,
+      conflict: null,
+    })
+  })
+
+  it('skips re-saving watchlist when synced state already matches local storage', () => {
+    const watchlist = [
+      { code: '2454', name: '聯發科', price: 1250, target: 1500, status: '觀察中' },
+    ]
+    localStorage.setItem('pf-me-watchlist-v1', JSON.stringify(watchlist))
+
+    const props = createPersistenceProps({
+      watchlist,
+    })
+
+    renderHook(() => usePortfolioPersistence(props))
+
+    expect(props.savePortfolioData).not.toHaveBeenCalledWith('me', 'watchlist-v1', watchlist)
+  })
+
+  it('#1463 does not persist a confirmed history read even when its value matches React state', async () => {
+    vi.stubGlobal('crypto', webcrypto)
+    const plainKey = 'pf-me-analysis-history-v1'
+    const encryptedKey = getEncryptedPortfolioFieldKey(plainKey)
+    localStorage.setItem(plainKey, JSON.stringify([{ id: 'loaded-history' }]))
+    const owner = createPortfolioReadingsOwner()
+    await owner.load('me', { foreground: true })
+    const historyReading = owner.getPortfolio('me').fields.analysisHistory
+    expect(historyReading.projectionKind).toBe('confirmed')
+    const foreign = [{ id: 'foreign-after-read' }]
+    await writeEncryptedPortfolioField({
+      plainKey,
+      userIdentity: 'me',
+      value: foreign,
+      removePlaintext: true,
+    })
+    const cipher = localStorage.getItem(encryptedKey)
+    localStorage.setItem.mockClear()
+    localStorage.removeItem.mockClear()
+    renderHook(() =>
+      usePortfolioPersistence(
+        createPersistenceProps({
+          readingsOwner: owner,
+          analysisHistory: historyReading.selected.value,
+          savePortfolioData,
+        })
+      )
+    )
+    expect(localStorage.getItem(encryptedKey)).toBe(cipher)
+    expect(localStorage.setItem.mock.calls.filter(([key]) => key === plainKey)).toEqual([])
+    expect(localStorage.removeItem).not.toHaveBeenCalledWith(encryptedKey)
+  })
+
+  it('#1463 only persists history matching the current committed owner edit', async () => {
+    vi.stubGlobal('crypto', webcrypto)
+    const plainKey = 'pf-me-analysis-history-v1'
+    const encryptedKey = getEncryptedPortfolioFieldKey(plainKey)
+    const newer = [{ id: 'stored-foreign' }]
+    const edit = [{ id: 'committed-edit' }]
+    await writeEncryptedPortfolioField({
+      plainKey,
+      userIdentity: 'me',
+      value: newer,
+      removePlaintext: true,
+    })
+    const cipher = localStorage.getItem(encryptedKey)
+    const owner = createPortfolioReadingsOwner()
+    owner.edit('me', 'analysisHistory', edit)
+    const props = createPersistenceProps({
+      readingsOwner: owner,
+      analysisHistory: [{ id: 'older-react-state' }],
+      savePortfolioData,
+    })
+    localStorage.setItem.mockClear()
+    localStorage.removeItem.mockClear()
+    const { rerender } = renderHook((p) => usePortfolioPersistence(p), { initialProps: props })
+    expect(localStorage.getItem(encryptedKey)).toBe(cipher)
+    expect(localStorage.setItem.mock.calls.filter(([key]) => key === plainKey)).toEqual([])
+    expect(localStorage.removeItem).not.toHaveBeenCalledWith(encryptedKey)
+    rerender({ ...props, analysisHistory: edit })
+    expect(JSON.parse(localStorage.getItem(plainKey))).toEqual(edit)
+    expect(localStorage.getItem(encryptedKey)).toBeNull()
+  })
+
+  it('only persists notes matching the current committed owner edit, never an older React projection', async () => {
+    vi.stubGlobal('crypto', webcrypto)
+    const plainKey = 'pf-me-notes-v1'
+    const encryptedKey = getEncryptedPortfolioFieldKey(plainKey)
+    const newer = { customNotes: 'stored foreign value' }
+    const edit = { customNotes: 'current committed edit' }
+    await writeEncryptedPortfolioField({
+      plainKey,
+      userIdentity: 'me',
+      value: newer,
+      removePlaintext: true,
+    })
+    const cipher = localStorage.getItem(encryptedKey)
+    const owner = createPortfolioReadingsOwner()
+    owner.edit('me', 'portfolioNotes', edit)
+    const pending = []
+    const migrate = localCrypto.migratePortfolioField
+    vi.spyOn(localCrypto, 'migratePortfolioField').mockImplementation((options) => {
+      const promise = migrate(options)
+      pending.push(promise)
+      return promise
+    })
+    const props = createPersistenceProps({
+      readingsOwner: owner,
+      portfolioNotes: { customNotes: 'older React state' },
+      savePortfolioData,
+    })
+    const { rerender } = renderHook((p) => usePortfolioPersistence(p), { initialProps: props })
+    await act(async () => {
+      await Promise.all(pending)
+    })
+    expect(localStorage.getItem(encryptedKey)).toBe(cipher)
+    expect(
+      await localCrypto.readEncryptedPortfolioField({ plainKey, userIdentity: 'me' })
+    ).toMatchObject({ status: 'decrypted', value: newer })
+    rerender({ ...props, portfolioNotes: edit })
+    await act(async () => {
+      await Promise.all(pending)
+    })
+    expect(localStorage.getItem(plainKey)).toBeNull()
+    expect(localStorage.getItem(encryptedKey)).not.toBe(cipher)
+    expect(
+      await localCrypto.readEncryptedPortfolioField({ plainKey, userIdentity: 'me' })
+    ).toMatchObject({ status: 'decrypted', value: edit })
+  })
+
+  it('migrates persisted portfolio notes from plaintext to encrypted local storage', async () => {
+    Object.defineProperty(globalThis, 'crypto', {
+      value: webcrypto,
+      configurable: true,
+      writable: true,
+    })
+    Object.defineProperty(window, 'crypto', {
+      value: webcrypto,
+      configurable: true,
+      writable: true,
+    })
+    const storage = createStorageMock()
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: storage,
+      configurable: true,
+      writable: true,
+    })
+    Object.defineProperty(window, 'localStorage', {
+      value: storage,
+      configurable: true,
+      writable: true,
+    })
+    const notesKey = 'pf-me-notes-v1'
+    localStorage.setItem(notesKey, JSON.stringify({ riskProfile: '穩健', customNotes: '避開槓桿' }))
+
+    const props = createPersistenceProps({
+      portfolioNotes: { riskProfile: '穩健', customNotes: '避開槓桿' },
+    })
+
+    renderHook(() => usePortfolioPersistence(props))
+
+    await waitFor(() => {
+      expect(localStorage.getItem(notesKey) == null).toBe(true)
+      expect(localStorage.getItem(getEncryptedPortfolioFieldKey(notesKey))).toContain('"AES-GCM"')
+    })
+  })
+
+  it('cleans up pending cloud save timers on unmount', async () => {
+    vi.useFakeTimers()
+
+    const props = createPersistenceProps({
+      holdings: [{ code: '2330', name: '台積電', type: '股票', qty: 1 }],
+      normalizeHoldings: vi.fn(() => [
+        { code: '2330', name: '台積電', type: '股票', qty: 1, normalized: true },
+      ]),
+      cloudSyncStateRef: { current: { enabled: true, syncedAt: 0 } },
+    })
+
+    global.fetch = vi.fn().mockResolvedValue({})
+
+    const { unmount } = renderHook(() => usePortfolioPersistence(props))
+    unmount()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20000)
+    })
+
+    expect(global.fetch).not.toHaveBeenCalled()
+    expect(props.writeSyncAt).not.toHaveBeenCalled()
+  })
+
+  it('rebuilds holding dossiers only when derived payload changes', async () => {
+    const nextDossiers = [{ code: '2330', score: 80 }]
+    const stableProps = createPersistenceProps({
+      holdings: [{ code: '2330', qty: 1 }],
+      holdingDossiers: [{ code: '2330', score: 80 }],
+      buildHoldingDossiers: vi.fn(() => nextDossiers),
+      normalizeHoldingDossiers: vi.fn((rows) => rows || []),
+    })
+
+    renderHook(() => usePortfolioPersistence(stableProps))
+    expect(stableProps.setHoldingDossiers).not.toHaveBeenCalled()
+
+    const changedProps = createPersistenceProps({
+      holdings: [{ code: '2330', qty: 1 }],
+      holdingDossiers: [{ code: '2330', score: 60 }],
+      buildHoldingDossiers: vi.fn(() => nextDossiers),
+      normalizeHoldingDossiers: vi.fn((rows) => rows || []),
+    })
+
+    renderHook(() => usePortfolioPersistence(changedProps))
+    expect(changedProps.setHoldingDossiers).toHaveBeenCalledWith(nextDossiers)
+  })
+
+  it('treats malformed analysis history payloads as an empty successful sync', async () => {
+    const props = createPersistenceProps({
+      canPersistPortfolioData: false,
+      canUseCloud: true,
+      tab: 'daily',
+    })
+
+    global.fetch = vi.fn(async (input) => {
+      if (String(input) === '/api/brain?action=history') {
+        return { ok: true, json: async () => ({ history: 'oops-not-an-array' }) }
+      }
+      throw new Error(`unexpected fetch: ${String(input)}`)
+    })
+
+    renderHook(() => usePortfolioPersistence(props))
+
+    await waitFor(() => {
+      expectAbortableFetch('/api/brain?action=history')
+    })
+
+    expect(props.setAnalysisHistory).toHaveBeenCalledTimes(1)
+    expect(props.savePortfolioData).not.toHaveBeenCalledWith(
+      'me',
+      'analysis-history-v1',
+      expect.anything()
+    )
+    expect(props.writeSyncAt).toHaveBeenCalledWith('pf-analysis-cloud-sync-at', expect.any(Number))
+  })
+
+  it('keeps existing research history when the payload shape is malformed', async () => {
+    const props = createPersistenceProps({
+      canPersistPortfolioData: false,
+      canUseCloud: true,
+      tab: 'research',
+      researchHistory: [{ timestamp: 1, title: 'existing' }],
+    })
+
+    global.fetch = vi.fn(async (input) => {
+      if (String(input) === '/api/research') {
+        return { ok: true, json: async () => ({ reports: { bad: true } }) }
+      }
+      throw new Error(`unexpected fetch: ${String(input)}`)
+    })
+
+    renderHook(() => usePortfolioPersistence(props))
+
+    await waitFor(() => {
+      expectAbortableFetch('/api/research')
+    })
+
+    expect(props.setResearchHistory).toHaveBeenCalledWith([{ timestamp: 1, title: 'existing' }])
+    expect(props.savePortfolioData).toHaveBeenCalledWith('me', 'research-history-v1', [
+      { timestamp: 1, title: 'existing' },
+    ])
+    expect(props.writeSyncAt).toHaveBeenCalledWith('pf-research-cloud-sync-at', expect.any(Number))
+  })
+
+  it('applies realtime daily report and analysis history updates for the active portfolio', async () => {
+    const props = createPersistenceProps({
+      activePortfolioId: 'me',
+      normalizeAnalysisHistoryEntries: vi.fn((rows) =>
+        Array.isArray(rows) ? rows.map((row) => ({ ...row, normalized: true })) : []
+      ),
+      normalizeDailyReportEntry: vi.fn((row) => ({ ...row, normalizedDaily: true })),
+    })
+
+    renderHook(() => usePortfolioPersistence(props))
+
+    await waitFor(() => {
+      expect(FakeBroadcastChannel.instances).toHaveLength(1)
+    })
+
+    FakeBroadcastChannel.instances[0].postMessage({
+      type: 'portfolio-field',
+      portfolioId: 'me',
+      suffix: 'daily-report-v1',
+      value: { id: 'daily-1', date: '2026/04/26' },
+    })
+    FakeBroadcastChannel.instances[0].postMessage({
+      type: 'portfolio-field',
+      portfolioId: 'me',
+      suffix: 'analysis-history-v1',
+      value: [{ id: 'h-1', date: '2026/04/25' }],
+    })
+
+    await waitFor(() => {
+      expect(props.setDailyReport).toHaveBeenCalledWith({
+        id: 'daily-1',
+        date: '2026/04/26',
+        normalizedDaily: true,
+      })
+      expect(props.setAnalysisHistory).toHaveBeenCalledWith([
+        { id: 'h-1', date: '2026/04/25', normalized: true },
+      ])
+    })
+  })
+
+  it('imports new plaintext notes after removing a stale encrypted-first sidecar', async () => {
+    Object.defineProperty(globalThis, 'crypto', {
+      value: webcrypto,
+      configurable: true,
+      writable: true,
+    })
+    const notesKey = 'pf-me-notes-v1'
+    const encryptedKey = getEncryptedPortfolioFieldKey(notesKey)
+    const oldNotes = { riskProfile: '舊值', customNotes: '不要保留' }
+    const newNotes = { riskProfile: '穩健', customNotes: '匯入後的新筆記' }
+    await writeEncryptedPortfolioField({
+      plainKey: notesKey,
+      userIdentity: 'me',
+      value: oldNotes,
+    })
+    expect(localStorage.getItem(encryptedKey)).toContain('"AES-GCM"')
+
+    const requestConfirmation = vi.fn(async () => true)
+    // #1387: import commits only through the owner reader under the import pause.
+    const harnessOptions = {
+      portfolios: [{ id: 'me', name: '我', isOwner: true, createdAt: '2026-04-01' }],
+      requestConfirmation,
+    }
+    const { result } = renderHook(() => useBackupImportHarness(harnessOptions))
+    const file = new File(
+      [
+        JSON.stringify({
+          version: 1,
+          app: 'portfolio-dashboard',
+          storage: {
+            'pf-portfolios-v1': [{ id: 'me', name: '我', isOwner: true, createdAt: '2026-04-01' }],
+            'pf-active-portfolio-v1': 'me',
+            'pf-view-mode-v1': 'portfolio',
+            'pf-schema-version': 3,
+            [notesKey]: newNotes,
+          },
+        }),
+      ],
+      'backup-new-plaintext-notes.json',
+      { type: 'application/json' }
+    )
+
+    await act(async () => {
+      await result.current.backup.importLocalBackup({
+        target: { files: [file], value: 'picked' },
+      })
+    })
+
+    expect(requestConfirmation).toHaveBeenCalledTimes(2)
+    // #1387: the second review discloses the concrete sidecar it is about to replace.
+    expect(requestConfirmation.mock.calls[1][0]).toMatchObject({
+      confirmLabel: '覆蓋這些欄位並匯入',
+      cancelLabel: '取消，保留本機',
+      message: expect.stringContaining('・我：筆記'),
+    })
+    expect(requestConfirmation.mock.calls[1][0].message).not.toContain('在備份檔裡是空的')
+    expect(localStorage.getItem(encryptedKey)).toBeNull()
+    await expect(
+      readPortfolioFieldWithMigration({
+        plainKey: notesKey,
+        userIdentity: 'me',
+      })
+    ).resolves.toMatchObject({
+      status: 'plaintext',
+      value: newNotes,
+    })
+  })
+
+  it('round-trips encrypted-only notes through backup collection and import', async () => {
+    Object.defineProperty(globalThis, 'crypto', {
+      value: webcrypto,
+      configurable: true,
+      writable: true,
+    })
+    const notesKey = 'pf-me-notes-v1'
+    const encryptedKey = getEncryptedPortfolioFieldKey(notesKey)
+    const notes = { riskProfile: '積極', customNotes: '只存在加密 sidecar' }
+    localStorage.setItem(
+      'pf-portfolios-v1',
+      JSON.stringify([{ id: 'me', name: '我', isOwner: true, createdAt: '2026-04-01' }])
+    )
+    localStorage.setItem('pf-active-portfolio-v1', JSON.stringify('me'))
+    localStorage.setItem('pf-view-mode-v1', JSON.stringify('portfolio'))
+    localStorage.setItem('pf-schema-version', JSON.stringify(3))
+    await writeEncryptedPortfolioField({
+      plainKey: notesKey,
+      userIdentity: 'me',
+      value: notes,
+      removePlaintext: true,
+    })
+
+    const exportedStorage = collectPortfolioBackupStorage()
+    expect(exportedStorage).not.toHaveProperty(notesKey)
+    expect(exportedStorage[encryptedKey]).toMatchObject({
+      v: 1,
+      alg: 'AES-GCM',
+    })
+    const file = new File(
+      [
+        JSON.stringify({
+          version: 1,
+          app: 'portfolio-dashboard',
+          storage: exportedStorage,
+        }),
+      ],
+      'backup-encrypted-notes.json',
+      { type: 'application/json' }
+    )
+    localStorage.clear()
+
+    const requestConfirmation = vi.fn(async () => true)
+    const harnessOptions = {
+      portfolios: [{ id: 'me', name: '我', isOwner: true, createdAt: '2026-04-01' }],
+      requestConfirmation,
+    }
+    const { result } = renderHook(() => useBackupImportHarness(harnessOptions))
+
+    await act(async () => {
+      await result.current.backup.importLocalBackup({
+        target: { files: [file], value: 'picked' },
+      })
+    })
+
+    expect(requestConfirmation).toHaveBeenCalledTimes(2)
+    expect(localStorage.getItem(notesKey)).toBeNull()
+    await expect(
+      readPortfolioFieldWithMigration({
+        plainKey: notesKey,
+        userIdentity: 'me',
+      })
+    ).resolves.toMatchObject({
+      status: 'decrypted',
+      value: notes,
+    })
+  })
+
+  it('rejects backup imports that do not carry schemaVersion', async () => {
+    const requestConfirmation = vi.fn(async () => true)
+    const flashSaved = vi.fn()
+    const setPortfolios = vi.fn()
+    const applyPortfolioSnapshot = vi.fn()
+
+    const { result } = renderHook(() =>
+      useLocalBackupWorkflow({
+        portfolios: [{ id: 'me', name: '我', isOwner: true, createdAt: '2026-04-01' }],
+        requestConfirmation,
+        flashSaved,
+        setPortfolios,
+        applyPortfolioSnapshot,
+      })
+    )
+
+    const file = new File(
+      [
+        JSON.stringify({
+          version: 1,
+          app: 'portfolio-dashboard',
+          storage: {
+            'pf-portfolios-v1': [{ id: 'me', name: '我', isOwner: true, createdAt: '2026-04-01' }],
+          },
+        }),
+      ],
+      'backup-missing-schema.json',
+      { type: 'application/json' }
+    )
+
+    await act(async () => {
+      await result.current.importLocalBackup({
+        target: {
+          files: [file],
+          value: 'picked',
+        },
+      })
+    })
+
+    expect(requestConfirmation).toHaveBeenCalledTimes(1)
+    expect(setPortfolios).not.toHaveBeenCalled()
+    expect(applyPortfolioSnapshot).not.toHaveBeenCalled()
+    expect(flashSaved).toHaveBeenCalledWith(
+      expect.stringContaining('schemaVersion'),
+      expect.any(Number)
+    )
+  })
+
+  it('requires a second confirmation after backup schema validation before mutating state', async () => {
+    const requestConfirmation = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    const flashSaved = vi.fn()
+    const setPortfolios = vi.fn()
+    const applyPortfolioSnapshot = vi.fn()
+
+    const { result } = renderHook(() =>
+      useLocalBackupWorkflow({
+        portfolios: [{ id: 'me', name: '我', isOwner: true, createdAt: '2026-04-01' }],
+        requestConfirmation,
+        flashSaved,
+        setPortfolios,
+        applyPortfolioSnapshot,
+      })
+    )
+
+    const file = new File(
+      [
+        JSON.stringify({
+          version: 1,
+          app: 'portfolio-dashboard',
+          storage: {
+            'pf-portfolios-v1': [{ id: 'me', name: '我', isOwner: true, createdAt: '2026-04-01' }],
+            'pf-active-portfolio-v1': 'me',
+            'pf-view-mode-v1': 'portfolio',
+            'pf-schema-version': 3,
+            'pf-me-holdings-v2': [{ code: '2330', name: '台積電', qty: 1, cost: 950, price: 980 }],
+          },
+        }),
+      ],
+      'backup-valid.json',
+      { type: 'application/json' }
+    )
+
+    await act(async () => {
+      await result.current.importLocalBackup({
+        target: {
+          files: [file],
+          value: 'picked',
+        },
+      })
+    })
+
+    expect(requestConfirmation).toHaveBeenCalledTimes(2)
+    expect(requestConfirmation.mock.calls[1][0]).toMatchObject({
+      title: '再次確認匯入內容',
+      message: expect.stringContaining('schemaVersion'),
+      confirmLabel: '確認匯入',
+    })
+    expect(setPortfolios).not.toHaveBeenCalled()
+    expect(applyPortfolioSnapshot).not.toHaveBeenCalled()
+    expect(flashSaved).not.toHaveBeenCalledWith(
+      expect.stringContaining('已匯入'),
+      expect.any(Number)
+    )
+  })
+
+  it('rejects oversized backup files before schemaVersion validation runs', async () => {
+    const requestConfirmation = vi.fn(async () => true)
+    const flashSaved = vi.fn()
+    const setPortfolios = vi.fn()
+    const applyPortfolioSnapshot = vi.fn()
+
+    const { result } = renderHook(() =>
+      useLocalBackupWorkflow({
+        portfolios: [{ id: 'me', name: '我', isOwner: true, createdAt: '2026-04-01' }],
+        requestConfirmation,
+        flashSaved,
+        setPortfolios,
+        applyPortfolioSnapshot,
+      })
+    )
+
+    const oversizedBackup = new File(['x'.repeat(2 * 1024 * 1024 + 64)], 'oversized-backup.json', {
+      type: 'application/json',
+    })
+
+    await act(async () => {
+      await result.current.importLocalBackup({
+        target: {
+          files: [oversizedBackup],
+          value: 'picked',
+        },
+      })
+    })
+
+    expect(requestConfirmation).not.toHaveBeenCalled()
+    expect(setPortfolios).not.toHaveBeenCalled()
+    expect(applyPortfolioSnapshot).not.toHaveBeenCalled()
+    expect(flashSaved).toHaveBeenCalledWith(
+      expect.stringContaining('備份檔過大'),
+      expect.any(Number)
+    )
+  })
+
+  it('rejects corrupt backup JSON without mutating runtime state', async () => {
+    const requestConfirmation = vi.fn(async () => true)
+    const flashSaved = vi.fn()
+    const setPortfolios = vi.fn()
+    const applyPortfolioSnapshot = vi.fn()
+
+    const { result } = renderHook(() =>
+      useLocalBackupWorkflow({
+        portfolios: [{ id: 'me', name: '我', isOwner: true, createdAt: '2026-04-01' }],
+        requestConfirmation,
+        flashSaved,
+        setPortfolios,
+        applyPortfolioSnapshot,
+      })
+    )
+
+    const corruptBackup = new File(['{"storage": invalid-json'], 'corrupt-backup.json', {
+      type: 'application/json',
+    })
+
+    await act(async () => {
+      await result.current.importLocalBackup({
+        target: {
+          files: [corruptBackup],
+          value: 'picked',
+        },
+      })
+    })
+
+    expect(requestConfirmation).toHaveBeenCalledTimes(1)
+    expect(setPortfolios).not.toHaveBeenCalled()
+    expect(applyPortfolioSnapshot).not.toHaveBeenCalled()
+    expect(flashSaved).toHaveBeenCalledWith(
+      expect.stringContaining('JSON 格式不正確'),
+      expect.any(Number)
+    )
+  })
+  describe('#1387 backup-import pause consumers', () => {
+    const pausedProps = (pause, overrides = {}) =>
+      createPersistenceProps({
+        // A render scheduled before the pause still sees canPersistPortfolioData === true.
+        canPersistPortfolioData: true,
+        isBackupImportPaused: () => pause.paused,
+        holdings: [{ code: '2330', name: '台積電', type: '股票', qty: 3 }],
+        newsEvents: [{ id: 'old-screen-news' }],
+        analysisHistory: [{ id: 'old-screen-history' }],
+        targets: { 2330: { reports: [] } },
+        ...overrides,
+      })
+
+    it('#1387 pause (a): stale persistence write points write nothing while paused', async () => {
+      const pause = { paused: true }
+      const props = pausedProps(pause)
+      renderHook(() => usePortfolioPersistence(props))
+      await act(async () => {})
+      expect(props.savePortfolioData).not.toHaveBeenCalled()
+
+      const control = pausedProps({ paused: false })
+      renderHook(() => usePortfolioPersistence(control))
+      await act(async () => {})
+      expect(control.savePortfolioData).toHaveBeenCalledWith('me', 'news-events-v1', [
+        { id: 'old-screen-news' },
+      ])
+    })
+
+    it('#1387 pause (b): an already-scheduled cloud save re-checks the pause when it fires', async () => {
+      vi.useFakeTimers()
+      mockVersionedCloudSave()
+      for (const pausedBeforeFire of [true, false]) {
+        global.fetch.mockClear()
+        const pause = { paused: false }
+        const props = pausedProps(pause, {
+          cloudSyncStateRef: { current: { enabled: true, syncedAt: 0 } },
+          holdings: null,
+          targets: null,
+        })
+        const { unmount } = renderHook(() => usePortfolioPersistence(props))
+        expect(props.savePortfolioData).toHaveBeenCalledWith('me', 'news-events-v1', [
+          { id: 'old-screen-news' },
+        ])
+        pause.paused = pausedBeforeFire
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(20000)
+        })
+        const brainPosts = global.fetch.mock.calls.filter(([url]) => url === '/api/brain')
+        expect(brainPosts, String(pausedBeforeFire)).toHaveLength(pausedBeforeFire ? 0 : 1)
+        unmount()
+      }
+    })
+
+    it('#1387 pause (a): notes and daily-report migration write nothing while paused', async () => {
+      // Completion barrier: both migrations have finished encrypting before we look, so an
+      // absent cipher means the gated write was refused, not that it has not happened yet.
+      let encrypts = 0
+      const subtle = new Proxy(webcrypto.subtle, {
+        get(target, key) {
+          if (key === 'encrypt')
+            return async (...args) => {
+              const result = await target.encrypt(...args)
+              encrypts += 1
+              return result
+            }
+          const value = target[key]
+          return typeof value === 'function' ? value.bind(target) : value
+        },
+      })
+      Object.defineProperty(globalThis, 'crypto', {
+        value: { getRandomValues: (array) => webcrypto.getRandomValues(array), subtle },
+        configurable: true,
+        writable: true,
+      })
+      for (const paused of [true, false]) {
+        encrypts = 0
+        localStorage.clear()
+        localStorage.setItem('pf-me-notes-v1', JSON.stringify({ customNotes: 'PLAIN-NOTES' }))
+        localStorage.setItem(
+          'pf-me-daily-report-v1',
+          JSON.stringify({ id: 'd', date: '2026/10/09' })
+        )
+        const props = pausedProps(
+          { paused },
+          {
+            holdings: null,
+            newsEvents: null,
+            analysisHistory: null,
+            targets: null,
+            portfolioNotes: { customNotes: 'PLAIN-NOTES' },
+            savePortfolioData,
+          }
+        )
+        const { unmount } = renderHook(() => usePortfolioPersistence(props))
+        await waitFor(() => expect(encrypts).toBeGreaterThanOrEqual(2), { timeout: 10000 })
+        await act(async () => {})
+        for (const key of ['pf-me-notes-v1.encrypted', 'pf-me-daily-report-v1.encrypted'])
+          expect(localStorage.getItem(key) === null, `${key} paused=${paused}`).toBe(paused)
+        unmount()
+      }
+    })
+  })
+})
+
+// PD-33 R1: manual actions share the bootstrap/timer screen-ownership invariant.
+// Real owner + loadPortfolio + persistence + metadata; hold only network/crypto boundaries.
+describe('PD-33 manual conflict ownership', () => {
+  const localRows = [{ code: '2330', name: '台積電', qty: 2, cost: 900 }]
+  const cloudRows = [{ code: '2330', name: '台積電', qty: 3, cost: 900 }]
+  const bRows = [{ code: '2412', name: '中華電', qty: 3, cost: 120 }]
+  const conflict = (pid) => ({
+    kind: 'concurrent',
+    cloudVersion: `${pid}-existing`,
+    cloudFingerprint: `${pid}-fingerprint`,
+    detectedAt: '2026-11-17T00:00:00.000Z',
+  })
+  const aConflict = conflict('A')
+  const bConflict = conflict('B')
+  const put = (key, value) => localStorage.setItem(key, JSON.stringify(value))
+
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', createReportStorage())
+    setCrypto(webcrypto)
+    sessionStorage.clear()
+    put('pf-portfolios-v1', HARNESS_PORTFOLIOS)
+    put('pf-schema-version', 3)
+    put('pf-me-holdings-v2', localRows)
+    put('pf-b-1-holdings-v2', bRows)
+    for (const [pid, rows, value] of [
+      ['me', localRows, aConflict],
+      ['b-1', bRows, bConflict],
+    ])
+      writeHoldingsSyncMeta(pid, {
+        ...createCleanHoldingsSyncMeta(`${pid}-base`, rows),
+        dirty: true,
+        conflict: value,
+      })
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    setCrypto(webcrypto)
+  })
+
+  async function mount() {
+    const save = deferred()
+    const requests = []
+    let loads = 0
+    const flashSaved = vi.fn()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input, init = {}) => {
+        const body = init.body ? JSON.parse(init.body) : {}
+        requests.push(body)
+        if (body.action === 'load-holdings')
+          return jsonResponse({ holdings: cloudRows, version: ++loads === 1 ? 'A-fresh' : 'A-new' })
+        if (body.action === 'save-holdings') return save.promise
+        return jsonResponse({ ok: true, history: [], reports: [], brain: null })
+      })
+    )
+    const hook = await mountRaceHarness(renderHook, act, useBackupImportRaceHarness, { flashSaved })
+    expect(hook.result.current.holdingsSyncConflict).toEqual(aConflict)
+    return { ...hook, save, requests, flashSaved }
+  }
+
+  async function holdBRead() {
+    await writeEncryptedPortfolioField({
+      plainKey: 'pf-b-1-holdings-v2',
+      userIdentity: 'b-1',
+      value: bRows,
+    })
+    const crypto = createGatedCrypto()
+    const gate = crypto.hold('decrypt', 'pf-b-1-holdings-v2')
+    setCrypto(crypto.crypto)
+    return gate
+  }
+
+  it.each([
+    ['overwriteCloudWithLocal', 'saved', false],
+    ['overwriteCloudWithLocal', 'conflict', false],
+    ['overwriteCloudWithLocal', 'saved', true],
+    ['overwriteCloudWithLocal', 'conflict', true],
+    ['saveManuallyMergedHoldings', 'saved', false],
+    ['saveManuallyMergedHoldings', 'conflict', false],
+    ['saveManuallyMergedHoldings', 'saved', true],
+    ['saveManuallyMergedHoldings', 'conflict', true],
+  ])(
+    '%s %s preserves current conflict (pending render: %s)',
+    async (actionName, outcome, pendingRender) => {
+      const hook = await mount()
+      let action
+      await act(async () => {
+        action = hook.result.current.persistence[actionName]()
+        await vi.waitFor(() =>
+          expect(hook.requests.some((body) => body.action === 'save-holdings')).toBe(true)
+        )
+      })
+      const release = () =>
+        hook.save.resolve(
+          outcome === 'saved'
+            ? jsonResponse({ ok: true, version: 'A-saved' })
+            : jsonResponse({ error: 'version-conflict' }, 409)
+        )
+      if (pendingRender) {
+        const bRead = await holdBRead()
+        let switching
+        await act(async () => {
+          switching = hook.result.current.rt.loadPortfolio('b-1')
+          expect(hook.result.current.owner.getSnapshot().activePortfolioId).toBe('b-1')
+          expect(hook.result.current.activePortfolioId).toBe('me')
+          release()
+          await action
+          expect(hook.result.current.activePortfolioId).toBe('me')
+        })
+        try {
+          expect(hook.result.current.holdingsSyncConflict).toEqual(aConflict)
+        } finally {
+          await act(async () => {
+            bRead.release()
+            await switching
+          })
+        }
+      } else {
+        await act(async () => {
+          await hook.result.current.rt.loadPortfolio('b-1')
+        })
+        expect(hook.result.current.holdingsSyncConflict).toEqual(bConflict)
+        await act(async () => {
+          release()
+          await action
+        })
+      }
+      expect(hook.result.current.activePortfolioId).toBe('b-1')
+      expect(hook.result.current.holdingsSyncConflict).toEqual(bConflict)
+      expect(readHoldingsSyncMeta('me')).toMatchObject(
+        outcome === 'saved'
+          ? { baseVersion: 'A-saved', dirty: false, conflict: null }
+          : { dirty: true, conflict: { cloudVersion: 'A-new' } }
+      )
+      expect(readHoldingsSyncMeta('b-1').conflict).toEqual(bConflict)
+      expect(hook.flashSaved).not.toHaveBeenCalled()
+      expect(localStorage.getItem('pf-cloud-sync-at')).toBeNull()
+    }
+  )
+
+  it.each(['stay', 'return'])(
+    'manual success still clears A conflict when current: %s',
+    async (navigation) => {
+      const hook = await mount()
+      let action
+      await act(async () => {
+        action = hook.result.current.persistence.overwriteCloudWithLocal()
+        await vi.waitFor(() =>
+          expect(hook.requests.some((body) => body.action === 'save-holdings')).toBe(true)
+        )
+      })
+      if (navigation === 'return') {
+        await act(async () => {
+          await hook.result.current.rt.loadPortfolio('b-1')
+        })
+        await act(async () => {
+          await hook.result.current.rt.loadPortfolio('me')
+        })
+      }
+      await act(async () => {
+        hook.save.resolve(jsonResponse({ ok: true, version: 'A-saved' }))
+        await action
+      })
+      expect(hook.result.current.activePortfolioId).toBe('me')
+      expect(hook.result.current.holdingsSyncConflict).toBeNull()
+      expect(hook.flashSaved).toHaveBeenCalledWith('已用本機持倉更新雲端', expect.any(Number))
+      expect(readHoldingsSyncMeta('me')).toMatchObject({
+        baseVersion: 'A-saved',
+        dirty: false,
+        conflict: null,
+      })
+    }
+  )
+})

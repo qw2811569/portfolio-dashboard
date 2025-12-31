@@ -1,0 +1,6 @@
+{
+  "tests/main-auth-gate.test.jsx": "App startup stays blocked when auth bootstrap fails and mounts after a successful retry.",
+  "tests/lib/market.test.js": "Trading-day and quote-normalization contracts shared by market data consumers.",
+  "tests/lib/navigationTabs.test.js": "Portfolio navigation destinations and badge routing.",
+  "tests/stores/holdingsStore.test.js": "Holdings store behavior and persistence contracts."
+}

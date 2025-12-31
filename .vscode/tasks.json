@@ -1,0 +1,169 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "🤖 AI State: Status",
+      "type": "shell",
+      "command": "bash ${workspaceFolder}/scripts/ai-state.sh status",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "focus": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "🤖 AI State: Handover",
+      "type": "shell",
+      "command": "bash ${workspaceFolder}/scripts/ai-state.sh handover",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "focus": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "🤖 AI State: Next Step",
+      "type": "shell",
+      "command": "bash ${workspaceFolder}/scripts/ai-state.sh next-step",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "focus": false
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "🤖 AI State: Timeline",
+      "type": "shell",
+      "command": "bash ${workspaceFolder}/scripts/ai-state.sh timeline",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "focus": false
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Gemini CLI: Launch In Repo",
+      "type": "shell",
+      "command": "bash ${workspaceFolder}/scripts/launch-gemini.sh",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "focus": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Gemini CLI: Launch Taiwan Scout",
+      "type": "shell",
+      "command": "bash ${workspaceFolder}/scripts/launch-gemini-research-scout.sh",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "focus": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Gemini CLI: Usage Status",
+      "type": "shell",
+      "command": "bash ${workspaceFolder}/scripts/gemini-usage-status.sh",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "focus": false
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Gemini CLI: Healthcheck",
+      "type": "shell",
+      "command": "bash ${workspaceFolder}/scripts/gemini-healthcheck.sh",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "focus": false
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Qwen Code: Launch In Repo",
+      "type": "shell",
+      "command": "bash ${workspaceFolder}/scripts/launch-qwen.sh",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "focus": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Qwen Code: Healthcheck",
+      "type": "shell",
+      "command": "bash ${workspaceFolder}/scripts/qwen-healthcheck.sh",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "focus": false
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "LLM Stack: Validate Gemini/Qwen",
+      "type": "shell",
+      "command": "bash ${workspaceFolder}/scripts/validate-local-llm-stack.sh",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "focus": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "AnythingLLM: Open Desktop App",
+      "type": "shell",
+      "command": "open -a AnythingLLM",
+      "presentation": {
+        "reveal": "never",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    }
+  ]
+}

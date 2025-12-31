@@ -1,0 +1,27 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "types": ["node"],
+    "noUncheckedSideEffectImports": true
+  },
+  "include": [
+    "scripts/lib/chips-correctness-gate.mjs",
+    "scripts/lib/roster-group-policies.mjs",
+    "scripts/check-roster-policy-parity.mjs",
+    "scripts/lib/provider-identity-from-output.mjs",
+    "scripts/model-handoff-identity-probe.mjs",
+    "scripts/sandbox-gc.mjs",
+    "scripts/check-test-output-isolation.mjs",
+    "scripts/check-critical-checkjs.mjs",
+    "scripts/worktree-new.mjs",
+    "src/lib/analyzeRequest.js",
+    "src/lib/holdingMath.js",
+    "src/lib/safeErrorMessage.js",
+    "src/lib/watchlistReference.js",
+    "src/lib/weeklyPdfPrepare.js"
+  ],
+  "exclude": ["node_modules", "tests"]
+}

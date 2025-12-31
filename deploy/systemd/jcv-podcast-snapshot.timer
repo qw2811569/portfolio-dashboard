@@ -1,0 +1,20 @@
+[Unit]
+Description=Podcast cron snapshot timer (every trading day, Asia/Taipei)
+
+[Timer]
+Unit=jcv-podcast-snapshot.service
+# 16:00: 等 TWSE 三大法人日報發布(約 15:00–16:00),避免 13:35 抓到 T-1 籌碼。
+# 2026-06-07: Wed/Fri 13:35 → 16:00(對齊 spec §7.2 user 拍板「籌碼面四點再處理」)。
+# 2026-06-17: 加 Tue/Thu 16:00 → 涵蓋每個交易日。原 Mon/Wed/Fri 會跳過週二/四的
+#   收盤資料(user 在 6/16 週二看到「資料怎麼沒更新」,實為排程跳過非故障)。
+#   Mon 維持 16:40(沿用原設定);週末/假日無新資料時由 freshness gate 退回上一交易日。
+OnCalendar=Mon 16:40 Asia/Taipei
+OnCalendar=Tue 16:00 Asia/Taipei
+OnCalendar=Wed 16:00 Asia/Taipei
+OnCalendar=Thu 16:00 Asia/Taipei
+OnCalendar=Fri 16:00 Asia/Taipei
+Persistent=true
+AccuracySec=1m
+
+[Install]
+WantedBy=timers.target

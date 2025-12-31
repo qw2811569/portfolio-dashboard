@@ -1,0 +1,57 @@
+name: Nightly Full Verification
+
+on:
+  schedule:
+    - cron: '0 18 * * *' # 02:00 Taipei
+
+permissions:
+  contents: read
+
+jobs:
+  verify-full:
+    # GitHub only fires schedule on the default branch (main).
+    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON('["self-hosted","jcv-code-dev-ci"]') }}
+    timeout-minutes: 360
+    env:
+      TZ: Asia/Taipei
+      VITEST_MAX_WORKERS: ${{ vars.CI_HOSTED_AVAILABLE != 'true' && '2' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      # PD-12: schedule has no PR/push/source base. Pin both ratchets to the first parent of
+      # the exact scheduled SHA; any other event or a moved/shallow/unrelated head fails closed.
+      - name: Resolve immutable ratchet base
+        id: ratchet-base
+        run: node scripts/ci-nightly-ratchet-base.mjs
+      - run: npm ci
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run verify:local static checks
+        env:
+          RAW_NUMBER_RATCHET_BASE_REF: ${{ steps.ratchet-base.outputs.base }}
+          FINITE_FLOW_RATCHET_BASE_REF: ${{ steps.ratchet-base.outputs.base }}
+        run: npm run verify:local:static
+      - name: Run full Vitest suite
+        run: npm run verify:local:tests
+      - name: Start local dev server
+        id: dev-server-start
+        timeout-minutes: 2
+        run: node scripts/ci-dev-server.mjs start
+      - name: Run verify:local build checks
+        env:
+          PORTFOLIO_BASE_URL: ${{ steps.dev-server-start.outputs.url || 'http://dev-server-url.invalid' }}
+          APP_URL: ${{ steps.dev-server-start.outputs.url || 'http://dev-server-url.invalid' }}
+        run: npm run verify:local:build
+      - name: Stop local dev server
+        if: always()
+        timeout-minutes: 2
+        env:
+          START_OUTCOME: ${{ steps.dev-server-start.outcome }}
+        run: node scripts/ci-dev-server.mjs stop

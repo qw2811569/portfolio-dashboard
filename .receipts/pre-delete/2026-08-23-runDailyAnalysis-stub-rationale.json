@@ -1,0 +1,29 @@
+{
+  "executor": "claude",
+  "target": "docs/decisions/2026-06-04-runDailyAnalysis-stub-rationale.md",
+  "cross_model_review": {
+    "reviewer": "codex",
+    "verdict": "approve",
+    "round": "2026-08-23 round 1-2（.tmp/decision-doc-staleness/codex-round1.md §4.2、codex-round2.md §1）",
+    "how": "不是單向簽核：Codex 提名 conditional DELETE → Claude 以非執行模型身分否決（判 7/26 ADR :25 的選項未定案）→ Codex 反駁並附 Claude 沒查到的證據 → Claude 逐條實查後撤回否決。",
+    "claude_verification": [
+      "2026-08-02-deepening-candidates-chain.md §5 逐字記載 owner「該刪就刪該核准就核准」，並註明量體 41 檔／約 8,797 LOC／34 tests 已告知 —— 7/26 ADR :25 的 antecedent 成立",
+      "git show ccdfad57 --stat：src/App.routes.jsx、src/pages/PortfolioLayout.jsx 確實已刪",
+      "ls src/hooks/useRouteDailyPage.js → No such file；grep -rn warnBlockedRouteWrite src/ → 0 命中",
+      "docs/specs/2026-04-18-portfolio-dashboard-sa.md §9.3 承接 invariant：mutation 不得另建 route-local isolated owner；未來 router 不得復刻已退休的 page/hook family"
+    ],
+    "falsification_probe_offered_by_reviewer": "若 deepening §5 引用的 user acceptance 失真或 scope 較窄，撤回 DELETE 降回 ARCHIVE/KEEP。Claude 實查該節為逐字引用 + 量體揭露，非事後推斷。"
+  },
+  "discovery_smoke": {
+    "docs/decisions/2026-06-04-runDailyAnalysis-stub-rationale.md": "$ node scripts/check-decisions-indexed.mjs  →  [check-decisions-indexed] OK — all 111 decision files have a primary index entry (8 by-topic sub-indexes); 合計與各 topic 數量宣告一致.  ／ 該 gate 以 readdirSync 列舉 docs/decisions/，刪除後總數 112→111、by-topic/ui-fidelity 17→16 均已同步；另 grep -rnE '\\]\\((\\.\\./|\\./)?2026-06-04-runDailyAnalysis-stub-rationale\\.md' docs/ → 0 個殘留 markdown link"
+  },
+  "atomic_incoming_refs": [
+    "docs/decisions/2026-06-05-auto-generate-daily-analysis-cron.md",
+    "docs/decisions/2026-07-26-runtime-authority-dead-family.md",
+    "docs/decisions/2026-08-23-decision-doc-supersession-parity.md",
+    "docs/decisions/by-topic/governance.md",
+    "docs/decisions/by-topic/ui-fidelity.md",
+    "docs/decisions/index.md"
+  ],
+  "not_claimed": "本 receipt 不宣稱該檔的歷史無價值 —— git history 仍可 git show。刪除移除的是「grep 撞到它並以為它還有效」這個表面。"
+}

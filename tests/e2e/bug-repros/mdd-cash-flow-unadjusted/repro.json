@@ -1,0 +1,10 @@
+{
+  "id": "mdd-cash-flow-unadjusted",
+  "observedAt": "2026-08-21(Fri)",
+  "route": "/portfolio/me/overview",
+  "symptom": "2026-08-05(Wed) 100k/100k -> 2026-08-06(Thu) 50k/50k rendered maximum drawdown as -50.0%",
+  "viewports": [
+    { "name": "desktop", "width": 1440, "height": 900 },
+    { "name": "mobile", "width": 375, "height": 812 }
+  ]
+}

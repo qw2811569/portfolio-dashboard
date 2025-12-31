@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8" ?><rss version="2.0">
+<channel>
+<title>台股新聞（合成 fixture：兩則都不是 2330）</title>
+<link>https://example.test/feed</link>
+<description>每一則都會被 relevance filter 濾掉；itemCount 仍要是 2</description>
+<item><title>聯發科(2454)法說會釋出第四季展望</title><link>https://example.test/feed/2454</link><pubDate>Mon, 12 Oct 2026 02:00:00 GMT</pubDate><description>聯發科 2454 第四季展望</description></item>
+<item><title>鴻海(2317)九月營收創同期新高</title><link>https://example.test/feed/2317</link><pubDate>Mon, 12 Oct 2026 03:00:00 GMT</pubDate><description>鴻海 2317 九月營收</description></item>
+</channel>
+</rss>

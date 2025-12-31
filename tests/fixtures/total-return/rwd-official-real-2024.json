@@ -1,0 +1,44 @@
+{
+  "_meta": {
+    "_vintage": "2026-07-22",
+    "source": "TWSE RWD result endpoints — VERBATIM live rows (no synthetic filler)",
+    "retrieval": {
+      "at": "2026-07-22 (Asia/Taipei)",
+      "dividendRights": "https://www.twse.com.tw/rwd/zh/exRight/TWT49U?startDate=20240701&endDate=20250731&response=json",
+      "capitalReduction": "https://www.twse.com.tw/rwd/zh/reducation/TWTAUU?startDate=20240101&endDate=20250731&response=json",
+      "parValueChange": "https://www.twse.com.tw/rwd/zh/change/TWTB8U?startDate=20190101&endDate=20250731&response=json"
+    },
+    "note": "Every data[] row is an exact positional snapshot of the live response (filtered to the target codes only). Top-level strDate/endDate (TWT49U/TWTAUU) and params.startDate/endDate (TWTB8U) are the endpoint's own request-range echo. ETF-split has NO official JSON endpoint (0050 split absent from all result tables) — B2 coverage gap by design."
+  },
+  "dividendRights": {
+    "stat": "OK",
+    "strDate": "20240701",
+    "endDate": "20250731",
+    "fields": ["資料日期", "股票代號", "股票名稱", "除權息前收盤價", "除權息參考價", "權值+息值", "權/息", "漲停價格", "跌停價格", "開盤競價基準", "減除股利參考價", "詳細資料", "最近一次申報資料 季別/日期", "最近一次申報每股 (單位)淨值", "最近一次申報每股 (單位)盈餘"],
+    "data": [
+      ["113年07月01日", "1101", "台泥", "34.20", "33.20", "1.000000", "息", "36.50", "29.90", "33.20", "33.20", "1101,20240701", "115年第1季(https://mops.twse.com.tw/mops/web/t163sb01)", "31.39", "0.10"],
+      ["113年09月12日", "2330", "台積電", "901.00", "896.99", "4.000138", "息", "986.00", "808.00", "897.00", "896.99", "2330,20240912", "115年第1季(https://mops.twse.com.tw/mops/web/t163sb01)", "227.17", "22.08"],
+      ["113年12月12日", "2330", "台積電", "1,045.00", "1,041.00", "3.999637", "息", "1,145.00", "937.00", "1,040.00", "1,041.00", "2330,20241212", "115年第1季(https://mops.twse.com.tw/mops/web/t163sb01)", "227.17", "22.08"],
+      ["114年03月18日", "2330", "台積電", "970.00", "965.49", "4.500020", "息", "1,060.00", "869.00", "965.00", "965.49", "2330,20250318", "115年第1季(https://mops.twse.com.tw/mops/web/t163sb01)", "227.17", "22.08"],
+      ["114年06月12日", "2330", "台積電", "1,065.00", "1,060.49", "4.500020", "息", "1,165.00", "955.00", "1,060.00", "1,060.49", "2330,20250612", "115年第1季(https://mops.twse.com.tw/mops/web/t163sb01)", "227.17", "22.08"],
+      ["114年07月02日", "1101", "台泥", "26.15", "25.15", "1.000000", "息", "27.65", "22.65", "25.15", "25.15", "1101,20250702", "115年第1季(https://mops.twse.com.tw/mops/web/t163sb01)", "31.39", "0.10"]
+    ]
+  },
+  "capitalReduction": {
+    "stat": "OK",
+    "strDate": "20240101",
+    "endDate": "20250731",
+    "fields": ["恢復買賣日期", "股票代號", "名稱", "停止買賣前收盤價格", "恢復買賣參考價", "漲停價格", "跌停價格", "開盤競價基準", "除權參考價", "減資原因", "詳細資料"],
+    "data": [
+      ["113/07/29", "2363", "矽統", "58.60", "84.76", "93.20", "76.30", "84.80", "--", "退還股款", "2363  ,20240718"]
+    ]
+  },
+  "parValueChange": {
+    "stat": "OK",
+    "params": { "startDate": "20190101", "endDate": "20250731", "response": "json", "controller": "change", "action": "TWTB8U", "lang": "zh" },
+    "fields": ["恢復買賣日期", "股票代號", "名稱", "停止買賣前收盤價格", "恢復買賣參考價", "漲停價格", "跌停價格", "開盤競價基準", "詳細資料"],
+    "data": [
+      ["109/08/17", "8070", "長華", "190.00", "19.00", "20.90", "17.10", "19.00", "8070,20200806,20200817"]
+    ]
+  }
+}

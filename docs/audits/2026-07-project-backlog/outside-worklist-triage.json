@@ -1,0 +1,1999 @@
+{
+  "count": 249,
+  "dispositionSha256": "11b6730baea1af4aff54a270badc66fd71004ce2bd06c0456ae36db07b1c0826",
+  "sha256": "f76148406bcc0f7a3e2e9475ab19072ec0f4e7286735438cb02887cee117688d",
+  "entries": {
+    "1": {
+      "file": "api/_lib/auth-middleware.js:20",
+      "title": "Spoofable X-Forwarded-Host header bypasses all API auth in production",
+      "sev": "P0",
+      "verdict": "already-fixed",
+      "anchor": "api/_lib/auth-middleware.js:105-126",
+      "evidence": "The production-runtime check now runs before either Host or X-Forwarded-Host is consulted. In production, a spoofed localhost header cannot enter the local bypass; the caller must present an accepted internal token or signed claim."
+    },
+    "2": {
+      "file": "api/_lib/auth-middleware.js:66",
+      "title": "Production posture keys off APP_ENV only, never NODE_ENV — a missing env var fails the whole API open",
+      "sev": "P1",
+      "verdict": "already-fixed",
+      "anchor": "api/_lib/portfolio-policy.js:94-108; api/_lib/auth-middleware.js:105-125",
+      "evidence": "Production posture is shared with auth middleware and fails closed when any production signal is present. NODE_ENV=production is sufficient, and APP_ENV=development cannot downgrade it."
+    },
+    "3": {
+      "file": "api/_lib/portfolio-policy.js:194",
+      "title": "Unsigned JSON auth claims accepted when runtime isn't detected as production — admin-claim forgery",
+      "sev": "P1",
+      "verdict": "already-fixed",
+      "anchor": "api/_lib/portfolio-policy.js:94-108,196-200",
+      "evidence": "Production detection now fails closed on VERCEL or any of NODE_ENV/APP_ENV/VERCEL_ENV being production. An unsigned JSON claim reaches decodeJsonClaim only outside that runtime, so a production VM with only NODE_ENV=production cannot forge an admin claim."
+    },
+    "4": {
+      "file": "api/_lib/signed-url.js:80",
+      "title": "Host-header SSRF + signed blob-read URL leak via resolveSignedBlobOrigin (tracked-stocks & benchmark-zscore)",
+      "sev": "P1",
+      "verdict": "already-fixed",
+      "anchor": "api/_lib/signed-url.js:31-40,70-76",
+      "evidence": "The signed-blob origin is selected only from configured server origins or a hardcoded 127.0.0.1 host. The request contributes only the server-controlled socket port; Host and X-Forwarded-Host never select the destination, closing both SSRF and signed-URL exfiltration."
+    },
+    "5": {
+      "file": "api/_lib/portfolio-policy.js:125",
+      "title": "Signed-claim system has no issuer — signAuthClaim is dead code, real browsers get no claim",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "api/_lib/portfolio-policy.js:130-153; api/session/bootstrap.js:142-153",
+      "evidence": "The browser bootstrap endpoint is now a concrete issuer: it signs an issuer/audience/expiry-bound claim and sets it as the auth cookie. signAuthClaim is on the live session-bootstrap path, not dead code."
+    },
+    "6": {
+      "file": "scripts/vm-deploy-webhook.mjs:270",
+      "title": "Deploy re-imports new API handler code at git-pull time, before deps install and build",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "scripts/vm-deploy-webhook.mjs:698-716,754-797; scripts/vm-deploy-state-machine.mjs:371-418",
+      "evidence": "The legacy path installs and builds before atomic activation or any webhook self-reload, and the v2 controller prepares an isolated checkout then completes install, build, copy, and validation before swap/reload. There is no dynamic handler import at git-pull time."
+    },
+    "7": {
+      "file": "scripts/vm-deploy-webhook.mjs:148",
+      "title": "Deep-scan deploy gate fails open on stale / missing / errored report",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "8": {
+      "file": "api/brain.js:398",
+      "title": "save-events and save-brain skip the seed-fallback/empty-overwrite/pre-write-backup guards that save-holdings enforces, so a transient empty or seed payload permanently wipes the owner's cloud events.json / strategy-brain.json",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "9": {
+      "file": "api/_lib/signed-url.js:85",
+      "title": "Cron self-fetch leaks BRIDGE_INTERNAL_TOKEN to attacker-controlled Host via resolveInternalApiOrigin fallback (9 cron handlers)",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "api/_lib/signed-url.js:79-90",
+      "evidence": "Internal-token calls use only INTERNAL_API_ORIGIN, the server-side Vercel origin, or hardcoded loopback. APP_ORIGIN and request Host are deliberately excluded, so an attacker-controlled Host cannot receive BRIDGE_INTERNAL_TOKEN."
+    },
+    "10": {
+      "file": "api/brain.js:468",
+      "title": "/api/brain returns the primary account's global holdings/events/strategy-brain/analysis-history to any authenticated principal with no requirePortfolio owner check",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "11": {
+      "file": "scripts/redact-secrets-stream.sh",
+      "title": "Secret redaction only scrubs sk-ant- keys; bare Qwen/OpenAI sk-sp-/sk-proj- values and lowercase apiKey= assignments leak through",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "scripts/redact-secrets-stream.sh:21-35; scripts/redact-secrets-stream.test.sh:156-172,198-208",
+      "evidence": "Bare sk-sp-/sk-proj- values now have a provider-key rule, and the generic API-key assignment rule is case-insensitive across apiKey/API_KEY forms. The regression script directly covers bare OpenAI/Qwen keys plus camelCase and JSON apiKey assignments; all 38 redaction cases passed."
+    },
+    "12": {
+      "file": "api/silent-drop-mute.js:62",
+      "title": "silent-drop-mute 寫入靜音規則無 owner 檢查(withApiAuth-only)——任何登入者可改共享告警靜音",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "13": {
+      "file": "scripts/vm-deploy-webhook.mjs:262",
+      "title": "Failed deploy leaves the dirty worktree stashed and never restores it",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "14": {
+      "file": "api/_lib/auth-middleware.js:76",
+      "title": "VITEST env var grants blanket auth bypass if it leaks into the server process",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "15": {
+      "file": "api/_lib/auth-middleware.js:50",
+      "title": "Internal API bearer token compared with non-constant-time string equality",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "16": {
+      "file": "api/knowledge.js:118",
+      "title": "knowledge.js POST action=add path traversal on write via unsanitized `category`",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "17": {
+      "file": "api/telemetry.js:304",
+      "title": "Telemetry store is global/unscoped: GET serves all clients' diagnostics (stack+context) to any authenticated dashboard cookie, and anonymous same-origin POST can inject entries",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "18": {
+      "file": "api/brain.js:426",
+      "title": "brain.js write path has no requirePortfolio ownership check and trusts a body-supplied portfolioId for the holdings-backup key",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "19": {
+      "file": "api/debug-bridge-auth.js:13",
+      "title": "debug-bridge-auth allowAnonymous+crossOrigin 洩漏 bridge token/baseUrl 是否已設定",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "20": {
+      "file": "api/daily-snapshot-status.js:36",
+      "title": "daily-snapshot-status withApiAuth-only 把 cron 健康/新鮮度洩漏給任何登入者",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "21": {
+      "file": "src/lib/holdings.js:285 (shouldAdoptCloudHoldings, diff-only adopt at :302-305) consumed by src/hooks/usePortfolioBootstrap.js:233 and :325; local write immediate at src/hooks/usePortfolioPersistence.js:208, cloud POST debounced 20s at :233→:193 (CLOUD_SAVE_DEBOUNCE, src/constants.js:39) with swallowed error at :190-192",
+      "title": "Stale cloud holdings silently overwrite the owner's fresher local holdings edits on reload",
+      "sev": "P1",
+      "verdict": "already-fixed",
+      "anchor": "src/hooks/usePortfolioBootstrap.js:219-278; src/lib/holdingsSync.js:306-363",
+      "evidence": "Bootstrap now arbitrates against the live local rows plus a version/fingerprint sync record. Dirty local state is kept when the cloud token is unchanged and becomes an explicit conflict when both sides changed; neither branch adopts cloud."
+    },
+    "22": {
+      "file": "src/components/holdings/HoldingsGlanceViews.jsx:56",
+      "title": "報紙(agate)檢視的『報酬』欄渲染百分比時漏掉 % 符號",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "23": {
+      "file": "src/components/holdings/HoldingDetailPane.jsx:1829",
+      "title": "缺價持股詳情抽屜的損益區塊把『—』染成獲利色(is-positive/橘)",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "24": {
+      "file": "src/components/holdings/HoldingsPanel.jsx:240",
+      "title": "累積模式淨損益未知(—)時,標題仍宣稱『累積順風』",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "src/components/holdings/HoldingsPanel.jsx:237-239,399-428",
+      "evidence": "Sentiment wording is now gated by hasNetPnl. Unknown cumulative P&L produces neutral '累積損益，…暫不判斷。' rather than coercing null to zero and claiming 順風."
+    },
+    "25": {
+      "file": "src/components/holdings/HoldingsGlanceViews.jsx:279",
+      "title": "報紙檢視頁尾『合計市值/合計損益』口徑不一致:缺價列市值算 0、損益只加部分",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "26": {
+      "file": "src/components/holdings/HoldingDetailPane.jsx:2348",
+      "title": "Unvalidated URL scheme in related-event link href allows javascript: URL execution on click",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "src/lib/safeHref.js:20-40; src/components/holdings/HoldingDetailPane.jsx:1267-1286,2296-2302",
+      "evidence": "Related-event links are sanitized before render. Only http(s) or a safe single-slash root-relative path survives; javascript:, data:, control-character variants, and protocol-relative URLs become inert text."
+    },
+    "27": {
+      "file": "src/lib/holdingDetailDossier.js",
+      "title": "computeHistoricalPerBand 24-sample gate (documented 月資料) is defeated when the holding drawer feeds DAILY PER history",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "src/lib/valuationEngine.js:46-71,135-166; src/lib/holdingDetailDossier.js:245-248",
+      "evidence": "The valuation engine now collapses any daily PER history to one latest valid observation per calendar month before computing sampleSize. Feeding 24 daily rows can no longer satisfy the 24-month gate."
+    },
+    "28": {
+      "file": "src/hooks/useHolding52wRange.js",
+      "title": "52-week high/low collapses to closing-price range on the OTC/TPEX close-only degraded price path",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "29": {
+      "file": "src/components/chips/ChipsPanel.jsx:210",
+      "title": "即時資料 (real-time) badge shown for cached / walk-back holdings — false freshness claim on a post-close tool",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "30": {
+      "file": "src/components/chips/ChipsPanel.jsx:142",
+      "title": "CHIP_WEEKLY_VERDICT mock renders a fabricated portfolio-specific claim (你的四大持倉族群…金融、航運你都沒有部位) on any chips-overview error / missing sectorFlow",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "src/components/chips/ChipsPanel.jsx:16-24,186-207; tests/components/chips/ChipsPanel.import-boundary.test.js:42-59",
+      "evidence": "Production no longer imports the locked fixture graph. Mock flow and weekly verdict require explicit isDemo plus injected demoData; errors or unverifiable sector flow fall to tier3 honest-unavailable copy and an empty visible-flow list."
+    },
+    "31": {
+      "file": "src/components/chips/ChipsPanel.jsx:99",
+      "title": "portfolioId hardcoded to 'me' — §3 focus cards permanently unavailable for every non-primary portfolio",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "32": {
+      "file": "src/hooks/api/useChipsOverview.js:38",
+      "title": "react-query staleTime(1h)+refetchOnWindowFocus:false pins a storage-degraded chips response for up to an hour",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "33": {
+      "file": "src/components/chips/ChipsPanel.jsx:130",
+      "title": "heldHero with total=0 renders a nonsensical 0 / 0 hero stat",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "34": {
+      "file": "api/_lib/chips/aggregate.js",
+      "title": "aggregateMarginChangePct silently falls back to the earliest available row when <5 trading rows exist, so a 1-2 day margin change is classified and labeled as a full '融資 5 日變動'",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "35": {
+      "file": "src/lib/accuracyGateUi.js:350",
+      "title": "stale-data accuracy gate fires over a COMPLETE t1-confirmed full report whenever any holding's brain freshness is aging/missing",
+      "sev": "P1",
+      "verdict": "already-fixed",
+      "anchor": "src/lib/accuracyGateUi.js:348-355",
+      "evidence": "A t1-confirmed report whose stale scope is holdings is explicitly exempted from the report-level stale-data block. Holding brain freshness can still be represented locally without blanking a complete confirmed report."
+    },
+    "36": {
+      "file": "src/components/reports/DailyReadyState.jsx:686",
+      "title": "Dismissing a failed trust-reason accuracy gate flips READY-surface honesty badges back to a green ✓ (passed)",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "37": {
+      "file": "api/cron/generate-daily-analysis.js:2435",
+      "title": "Missing-price holdings counted as 0 P&L in the aggregate 今日盈虧 (producer + insider-compressed consumer)",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "38": {
+      "file": "src/hooks/useDailyAnalysisWorkflow.js:703",
+      "title": "收盤分析流程抓大盤指數無 timeout,上游掛起會讓「產生收盤分析」空轉數分鐘",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "39": {
+      "file": "src/lib/dailyReportDiff.js",
+      "title": "SameDayDiffCard silently vanishes when same-day report pair uses mixed date separators or marketDate-only (raw === date compare)",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "40": {
+      "file": "src/lib/dailyReportHelpers.js",
+      "title": "Compressed-mode daily aggregate 持倉今日變化 understates portfolio today-P&L by silently zeroing holdings whose todayPnl is null while still counting them in 追蹤 N 檔",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "41": {
+      "file": "src/components/reports/DailyReadyState.jsx:686",
+      "title": "Hardcoded 'AA' grade token rendered as if it were a computed accuracy grade on every ready report",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "42": {
+      "file": "src/lib/accuracyGateUi.js:96",
+      "title": "formatRetryAt uses hour12:false without the canonical 24:00→00:00 guard (midnight trap on CI/VM TZ)",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "src/lib/accuracyGateUi.js:90-95",
+      "evidence": "formatRetryAt no longer formats with raw Intl options. It uses the canonical Taipei formatter whose hour path normalizes 24 to 00."
+    },
+    "43": {
+      "file": "src/lib/dailyReportVisibility.js",
+      "title": "tomorrowActionCard.notes bypasses holding-visibility sanitization and leaks masked stock names in insider-compressed mode",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "44": {
+      "file": "src/lib/dailyReportComposer.js",
+      "title": "Daily ritual hit-rate sparkline and copyText double-count the same date when history holds both t0 and t1 rows",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "45": {
+      "file": "src/lib/dailyReportHelpers.js:221",
+      "title": "appendKnowledgeFeedback does unguarded JSON.parse + array-assumption on kb-feedback-log, permanently killing report feedback on a corrupt/legacy value",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "46": {
+      "file": "src/components/overview/DashboardPanel.jsx:563",
+      "title": "Hero daily-return % divides today's P&L by cost basis (not prior-close value) yet is labeled \"較昨日收盤\" — a correct day-over-day pct is computed upstream but ignored",
+      "sev": "P1",
+      "verdict": "already-fixed",
+      "anchor": "src/components/overview/DashboardPanel.jsx:608-609",
+      "evidence": "hero 的 較昨日收盤 % 改吃上游 canonical todayRetPct（prior-close 分母，且分母同樣被 usable-today-delta 閘門過濾），不再用 todayPnl/totalCost。prop 從 usePortfolioDerivedData → useAppRuntimeArgs → composer.panels 一路接到 TodayPnlHero。"
+    },
+    "47": {
+      "file": "api/portfolio-benchmark-zscore.js:86",
+      "title": "Benchmark z-score treats capital inflows/outflows as market return (money-weighted totalValue contaminates time-weighted return series)",
+      "sev": "P1",
+      "verdict": "already-fixed",
+      "anchor": "docs/decisions/2026-10-15-legacy-performance-endpoints-retired.md:65,67; tests/api/legacy-performance-endpoints-retired.test.js:84-187,189-258,260-312; tests/lib/x1ZScore.test.js:35-45",
+      "evidence": "#1214 退役（2026-10-15，docs/decisions/2026-10-15-legacy-performance-endpoints-retired.md §5）：api/portfolio-benchmark-zscore.js 已刪除，真 API server 對該 URI 回 router 404（W-HTTP）；「帳面市值序列不得變成報酬」由 x1ZScore export fence 與 W-RAW（HPI handler 不碰任何 legacy snapshot reader）守；事故形狀「同成本半倉 −50%」由 W-QTY 在 HPI record builder 上釘成 0.00000000。 原修法紀錄（歷史，不改）：PR #1097（docs/decisions/2026-09-08-performance-basis-class-closure.md）：totalCost 相等當金流偵測器只擋「成本有變」那一天；同成本提款（例：缺成本 leg 賣出，totalCost 不動、totalValue 100k→50k）會直接印成 −50% verdict——這個形狀有 executable witness（tests/api/portfolio-benchmark-zscore.test.js「incident witness: a same-cost withdrawal」）。修法：該啟發式與 buildReturnSeriesFromValueSnapshots 一併刪除（export-surface fence 釘住不得復活）；endpoint 對任何 ≥2 筆真實觀測的 schema-v1 history 一律 status:unavailable, reason:performance_basis_missing，不再從 totalValue 序列產生任何報酬或 z-score。numeric 恢復需 producer-owned certified total-return 日績效紀錄，另案。"
+    },
+    "48": {
+      "file": "api/portfolio-mdd.js",
+      "title": "portfolio-mdd IDOR: any authenticated user reads any portfolio's max-drawdown/peak/trough (no owner check)",
+      "sev": "P1",
+      "verdict": "already-fixed",
+      "anchor": "docs/decisions/2026-10-15-legacy-performance-endpoints-retired.md:65,68; tests/api/legacy-performance-endpoints-retired.test.js:84-187",
+      "evidence": "#1214 退役（2026-10-15，docs/decisions/2026-10-15-legacy-performance-endpoints-retired.md §5）：api/portfolio-mdd.js 已刪除，route 不存在，真 API server 回 router 404（W-HTTP）——可被越權讀取的入口消失；這不是「HPI auth 覆蓋舊 IDOR」，HPI 自己的 owner／storage-key 斷言另在 tests/api/metric-storage-policy.test.js。 原修法紀錄（歷史，不改）：The handler resolves a policy identity and authorizes it before calculateMDD performs storage I/O. Missing, foreign, and unknown claims terminate with the portfolio policy status instead of reading the named portfolio."
+    },
+    "49": {
+      "file": "api/portfolio-benchmark-zscore.js",
+      "title": "portfolio-benchmark-zscore IDOR: any authenticated user reads any portfolio's daily value/return series & volatility (no owner check)",
+      "sev": "P1",
+      "verdict": "already-fixed",
+      "anchor": "docs/decisions/2026-10-15-legacy-performance-endpoints-retired.md:65,69; tests/api/legacy-performance-endpoints-retired.test.js:84-187",
+      "evidence": "#1214 退役（2026-10-15，docs/decisions/2026-10-15-legacy-performance-endpoints-retired.md §5）：api/portfolio-benchmark-zscore.js 已刪除，route 不存在，真 API server 回 router 404（W-HTTP）——可被越權讀取的入口消失；這不是「HPI auth 覆蓋舊 IDOR」，HPI 自己的 owner／storage-key 斷言另在 tests/api/metric-storage-policy.test.js。 原修法紀錄（歷史，不改）：Ownership authorization（resolveMetricStoragePolicyId → requirePortfolioOrLocalDev，PortfolioAccessError → 403）在 readRawPortfolioSnapshots / readBenchmarkSnapshots 之前；unmapped id 回 portfolio_not_scoped 不碰 storage。#1097 後 endpoint 對任何 history 都不再輸出 value/return series（authorized exact key allowlist witness：tests/api/metric-storage-policy.test.js「an authorized v1 history returns no value series, return or verdict」；cross-owner 403 body 只有 code/error）。"
+    },
+    "50": {
+      "file": "src/lib/x1ZScore.js:47",
+      "title": "X1 benchmark z-score treats a missing-price degraded snapshot day (totalValue=0/undercounted) as a real -100% portfolio daily return, fabricating a false '對比大盤' anomaly/underperformance verdict or masking a real signal",
+      "sev": "P1",
+      "verdict": "already-fixed",
+      "anchor": "api/_lib/snapshotPricingQuality.js:25-30; tests/api/_lib/snapshotPricingQuality.test.js:54-92; docs/decisions/2026-10-15-legacy-performance-endpoints-retired.md:65,70; tests/api/legacy-performance-endpoints-retired.test.js:84-187,189-258",
+      "evidence": "#1214 退役（2026-10-15，docs/decisions/2026-10-15-legacy-performance-endpoints-retired.md §5）：isFullyPricedSnapshot 仍在（calculateMDD 用），五組 predicate 斷言原樣搬到 tests/api/_lib/snapshotPricingQuality.test.js；z-score 路徑已刪除（W-HTTP 404），HPI handler 不碰 legacy reader（W-RAW），HPI 缺價整列 price_evidence_incomplete。 原修法紀錄（歷史，不改）：PR #1097 之後 endpoint 沒有任何 production return-series path：任何 ≥2 筆真實觀測（filledFromDate == null）的 schema-v1 history 回 performance_basis_missing，<2 筆回 portfolio_history_missing；兩者都不可能再產生 −100% 觀測。isFullyPricedSnapshot 仍在用，但只用來算 diagnostics.fullyPricedRows（計數，不帶值）與「最新一筆觀測日不 fully priced」的 ops warn；forward-filled 複製列不算觀測。witness：tests/api/portfolioBenchmarkZscoreHonesty.test.js（partial-day／legacy flatline → performance_basis_missing + counts，無 −38.8）；tests/api/portfolio-benchmark-zscore.test.js「an invalid held snapshot is still refused」（payload 無 −100）。"
+    },
+    "51": {
+      "file": "src/lib/portfolioMetrics.js:98",
+      "title": "年化報酬 KPI card fabricates a negative annualized return when any holding lacks a live price",
+      "sev": "P1",
+      "verdict": "already-fixed",
+      "anchor": "src/lib/portfolioMetrics.js:215-259",
+      "evidence": "Any missing-price holding now makes the XIRR result explicitly incomplete with annualizedReturn=null before terminal value is formed. It cannot enter the calculation as zero and fabricate a loss."
+    },
+    "52": {
+      "file": "src/components/overview/DashboardPanel.jsx:1069",
+      "title": "Weekend/holiday cumulative-fallback P&L is labeled both \"累積 P&L\" and \"較昨日收盤\" — a since-inception return tagged as a one-day move",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "53": {
+      "file": "src/components/overview/DashboardPanel.jsx:1896",
+      "title": "Partial today P&L (daily report covers a subset of holdings) is displayed as the confident, complete 今日 P&L and force-suppresses the freshness warning",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "src/components/overview/DashboardPanel.jsx:2035-2050,653-723; src/lib/holdingsGlanceMetrics.js:323-378",
+      "evidence": "The report subset is adopted only when every expected holding is covered. Partial coverage sets the hero's has-price-data gate false and emits an explicit covered/expected warning, so the subset sum cannot masquerade as complete today P&L."
+    },
+    "54": {
+      "file": "src/lib/dashboardHeadlineEngine.js:149",
+      "title": "Headline subcopy attributes \"今天主要貢獻\" to the largest CUMULATIVE holding when no per-holding today data is present",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "src/lib/dashboardHeadlineEngine.js:134-153",
+      "evidence": "The ranking accepts only explicit same-day P&L aliases or a same-day percentage applied to value. With no daily field it returns null rather than falling back to cumulative pnl, so the copy cannot misattribute a cumulative winner as today's contributor."
+    },
+    "55": {
+      "file": "src/components/overview/KpiCards.jsx:333",
+      "title": "Overview KPI row mixes scopes: 年化報酬 aggregates ALL portfolios while 最大回撤 uses only one portfolio, unlabeled",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "56": {
+      "file": "src/lib/portfolioMetrics.js:97",
+      "title": "年化報酬 KPI annualizes the whole blended portfolio over the OLDEST lot's holding period",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "src/lib/portfolioMetrics.js:215-354",
+      "evidence": "The holdings-level KPI no longer applies one oldest-lot duration to a blended cost/value pair. It requires a complete dated trade ledger, reconciles quantities, adds terminal value, and calculates money-weighted XIRR; incomplete ledgers return null."
+    },
+    "57": {
+      "file": "src/lib/overviewCompare.js:117",
+      "title": "總覽對比條在國定假日盤中誤標「盤前」而非「今日休市」",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "58": {
+      "file": "api/portfolio-benchmark-zscore.js:86",
+      "title": "Benchmark z-score builds daily-return series from the same missing-price-zeroed totalValue → spurious volatility & corrupted z-score",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "docs/decisions/2026-10-15-legacy-performance-endpoints-retired.md:65,71; tests/api/legacy-performance-endpoints-retired.test.js:84-187,189-258,260-312; api/_lib/snapshotPricingQuality.js:25-30",
+      "evidence": "#1214 退役（2026-10-15，docs/decisions/2026-10-15-legacy-performance-endpoints-retired.md §5）：z-score 從 totalValue 建序列的路徑隨 api/portfolio-benchmark-zscore.js 刪除而不存在（W-HTTP 404）；class 由 W-RAW／W-QTY 與 x1ZScore export fence 守；predicate 仍在。 原修法紀錄（歷史，不改）：#1097 後 endpoint 不再從 portfolio snapshot 的 totalValue 建任何日報酬序列或 z-score（benchmark 的 certified return rows 仍由 buildBenchmarkReturnSeries 建立，但只取 count），所以 missing-price 歸零的 totalValue 無法再造成 spurious volatility：≥2 筆真實觀測一律 performance_basis_missing（<2 筆 portfolio_history_missing），isFullyPricedSnapshot 只用來算 diagnostics.fullyPricedRows 與最新觀測日缺價的 ops warn（counts，不帶值）。原 degraded-history 回應與 return-series path 都已不存在。witness：tests/api/portfolioBenchmarkZscoreHonesty.test.js（partial-day 回 performance_basis_missing + {observedRows:2, fullyPricedRows:1}，payload 無 −38.8）。"
+    },
+    "59": {
+      "file": "src/lib/anxietyMetrics.js:465",
+      "title": "Anxiety X3 large-holder delta subtracts percentages from DIFFERENT definitions across dates, fabricating a 大戶 buy/sell signal",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "60": {
+      "file": "src/lib/concentrationMetrics.js:72",
+      "title": "Concentration dashboard silently drops missing-price holdings, understating HHI / top-weight and suppressing risk warnings",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "61": {
+      "file": "src/lib/anxietyMetrics.js",
+      "title": "Anxiety X3 sparkline bars (per-day-rounded lots) disagree with the sum-then-rounded '5 日累計' headline, and negativeDays under-counts small institutional outflow days",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "62": {
+      "file": "src/hooks/usePortfolioManagement.js",
+      "title": "Portfolio switcher + active-portfolio header subtitle + overview per-portfolio 報酬/損益 fabricate a loss when a portfolio holds an unpriced stock",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "63": {
+      "file": "src/hooks/usePortfolioDerivedData.js",
+      "title": "全組合 overview aggregate 總損益/報酬% fabricates a whole-group loss when any holding across portfolios has an unresolvable price",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "64": {
+      "file": "src/components/overview/OverviewPanel.jsx:113",
+      "title": "Overview header 本週損益 and 本月損益 are hardcoded '-' placeholders that never populate",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "65": {
+      "file": "src/hooks/useRouteDashboardPage.js:84",
+      "title": "Dead route-shell (App.routes.jsx / DashboardPage / useRouteDashboardPage) is never mounted and hides a urgentCount→attentionCount prop mismatch",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "66": {
+      "file": "src/components/overview/index.js:1",
+      "title": "AnxietyMetricsPanel, HoldingsByStrategyBreakdown, and HoldingsRing are exported/tested but mounted nowhere",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "67": {
+      "file": "src/lib/portfolioMetrics.js",
+      "title": "portfolioMetrics.calculateMaxDrawdown treats value===0 as a valid equity point, fabricating up to a 100% drawdown from a single zero/missing snapshot",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "68": {
+      "file": "src/components/news/CanonicalNewsSurface.jsx:444",
+      "title": "Reasoned empty-state copy is dead — emptyReasonByCode has no live producer, so the news empty state always shows the generic \"目前沒有持倉相關新聞\"",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "69": {
+      "file": "src/components/news/NewsTimelineControls.jsx:38",
+      "title": "View-switch and time-window toggle buttons expose active state only via data-active + inline background — no aria-pressed / role=tab / aria-selected",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "70": {
+      "file": "api/cron/collect-news.js:444",
+      "title": "Cross-stock news merge dedups by raw link while per-stock dedup normalizes it — the same article under two holdings yields duplicate stream cards",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "71": {
+      "file": "src/components/news/CanonicalNewsSurface.jsx:547",
+      "title": "'共 X 則情報' count includes generic 系統提醒 items, overstating how much real holding news exists",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "72": {
+      "file": "src/components/news/NewsTimelineControls.jsx:177",
+      "title": "TimelineEventCard 'isPast' dimming is computed from the viewer's local device clock, not Asia/Taipei",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "src/components/news/NewsTimelineControls.jsx:191-215; src/lib/newsTimelineHelpers.js:141-153",
+      "evidence": "The same-day past/upcoming comparison now uses the canonical Asia/Taipei clock rather than browser-local getHours, matching the timeline's Taipei day offsets and event times."
+    },
+    "73": {
+      "file": "src/components/news/CanonicalNewsSurface.jsx:557",
+      "title": "Empty-state holding-code chips are hardcoded to is-up (orange) regardless of the stock's real price direction",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "74": {
+      "file": "src/components/news/NewsPanel.jsx:14",
+      "title": "Deprecated NewsFeedSection surface is still re-exported from the news barrel but never rendered by the live surface",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "75": {
+      "file": "api/news-feed.js:113",
+      "title": "news-feed `days` query param has no lower-bound validation — a negative value pushes the cutoff into the future and empties the entire feed",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "76": {
+      "file": "api/event-calendar.js:1719",
+      "title": "SSRF + internal bearer-token exfiltration via attacker-controlled Host header in event-calendar self-fetch",
+      "sev": "P0",
+      "verdict": "already-fixed",
+      "anchor": "api/_lib/signed-url.js:31-40,79-90; api/_lib/auth-middleware.js:43-50; api/event-calendar.js:1135-1148,1744-1751,1799-1807; api/event-calendar.js:217-220,394-402,819-825",
+      "evidence": "All three event-calendar fetches carrying buildInternalAuthHeaders (current lines 1147, 1750, 1806) build their origin with resolveInternalApiOrigin. That resolver reads only server-controlled INTERNAL_API_ORIGIN/VERCEL_URL or hardcoded 127.0.0.1 plus req.socket.localPort; it never reads Host, X-Forwarded-Host, or public APP_ORIGIN. The line-220 new URL path is separate: its only baseUrl call is t"
+    },
+    "77": {
+      "file": "src/hooks/useRouteEventsPage.js:24 (showRelayPlan:true) → src/components/events/RelayPlanCard.jsx:5 → src/seedDataEvents.js:174-274 (RELAY_PLAN)",
+      "title": "Hardcoded 4-month-stale RELAY_PLAN trading plan always rendered as current 接力計畫",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "src/components/AppPanels.jsx:103-107,260-265; src/components/events/index.js:5-9; src/components/events/EventsPanel.jsx:19-31",
+      "evidence": "The old RelayPlanCard, RELAY_PLAN export, showRelayPlan state, route hook, and route page were deleted. The live AppPanels registry now mounts only EventsPanel through the events barrel, whose current exports contain no relay-plan component. A current-tree search has zero RELAY_PLAN/RelayPlanCard/showRelayPlan references, so the stale plan has no render path."
+    },
+    "78": {
+      "file": "src/components/events/EventsPanel.jsx:29 (staleStatus='fresh' default), :100 (StaleBadge); src/hooks/useRouteEventsPage.js:23-35 never returns staleStatus/operatingContext; src/pages/EventsPage.jsx:13 passes hook props straight through",
+      "title": "Events page always shows 資料狀態 [fresh] and has no 截至/asOf label",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "src/components/events/EventsPanel.jsx:50-55,98-110; src/lib/eventsPanelHelpers.js:116-156; src/hooks/usePortfolioPanelsContextComposer.js:625-632",
+      "evidence": "The panel no longer accepts a default-fresh staleStatus. It derives freshness and as-of from event source timestamps, returns missing when no source date exists, and renders both StaleBadge and AsOfLabel. Component coverage confirms a stale source renders 偏舊 + 事件來源 截至 7/17, while a missing source renders 待補/暫時無法更新 instead of 最新."
+    },
+    "79": {
+      "file": "api/event-calendar.js:565-569",
+      "title": "Missing TWSE cash-dividend column coerced to fabricated '現金股利 0.00 元'",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "api/event-calendar.js:558-566",
+      "evidence": "#923: decide on the RAW string first — cashDividendRaw === '' ? null : Number(...), so an unannounced column can no longer take the announced branch. Two teeth: unannounced must print 現金股利待公告; a genuinely announced 0 must still print 0.00."
+    },
+    "80": {
+      "file": "src/lib/eventsPanelHelpers.js:89-95 (getReviewMeta) + src/components/events/EventCard.jsx:213 (unconditional reviewMeta.label) & :215-231 (autoReviewReady '待驗證')",
+      "title": "Past event with unknown outcome (correct=null) labeled '已驗證' while also showing '待驗證'",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "src/lib/eventCountdown.js:112-127; src/lib/eventsPanelHelpers.js:94-113; src/components/events/EventCard.jsx:198-214",
+      "evidence": "A terminal event with no boolean verdict now projects to the canonical unverified lifecycle and a single 未驗證 review badge. The old second autoReviewReady 待驗證 badge block was removed from EventCard, so the card cannot simultaneously claim 已驗證 and 待驗證."
+    },
+    "81": {
+      "file": "api/event-calendar.js:1611 (for-loop d.setMonth(d.getMonth()+1))",
+      "title": "Monthly-revenue deadline loop skips a whole month when run on day 29-31 (Date overflow)",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "api/event-calendar.js:1622-1663; tests/api/event-calendar.test.js:112-116",
+      "evidence": "Month iteration now uses integer year/month state anchored to day 1 rather than mutating a Date that retains day 29-31. January 31 with a 40-day window is covered by a regression test that requires the 2026-02-10 deadline."
+    },
+    "82": {
+      "file": "src/lib/seasonalityMetrics.js:106",
+      "title": "旺月/淡月 ranked on RAW revenue, contradicting the panel's own 'normalized to each year' caption",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "83": {
+      "file": "src/lib/seasonalityMetrics.js:127",
+      "title": "Seasonality 旺月 and 淡月 lists overlap (same month shown as both) when <6 distinct months of revenue exist",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "84": {
+      "file": "/Users/chenkuichen/app/test/src/hooks/useEventLifecycleSync.js",
+      "title": "Auto-review 3-day observation window counts calendar days not trading days → premature/stale-price verdicts",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "85": {
+      "file": "/Users/chenkuichen/app/test/api/event-calendar.js",
+      "title": "Monthly-revenue (day 10) and dividend-season (July 1) calendar events vanish on the very day they occur (midnight-vs-now off-by-one)",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "86": {
+      "file": "src/lib/eventWindows.js:61-63 (getEventDayDistance returns hardcoded 14) & :83-100 (groupEventCardsByWindow) vs src/lib/eventCountdown.js:52-58 (label '日期未定')",
+      "title": "Undated events (2026/Q2, 持續) forced into '兩週後' bucket while their badge reads '日期未定'",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "src/lib/eventWindows.js:84-110",
+      "evidence": "Grouping detects an unresolved date before calling the day-distance fallback and routes the card into an explicit 日期未定 bucket. The hardcoded 14 fallback therefore cannot misbucket 2026/Q2 or 持續 as two weeks away."
+    },
+    "87": {
+      "file": "api/cron/collect-daily-events.js:13,91-92",
+      "title": "collect-daily-events cron fails open (unauthenticated) when CRON_SECRET is unset",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "api/cron/collect-daily-events.js:14,127-141; tests/api/collectDailyEvents.test.js:113-129",
+      "evidence": "An absent/empty CRON_SECRET now makes authorization false before any collection or storage work. The handler returns 401, and the regression test verifies neither snapshot nor cron marker is written."
+    },
+    "88": {
+      "file": "api/event-calendar.js:1599-1603 (isDateInRange uses today.toISOString()/endDate.toISOString())",
+      "title": "Event range boundary uses UTC (toISOString) while dates are built with local getters",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "api/event-calendar.js:1588-1618; tests/api/event-calendar.test.js:91-116",
+      "evidence": "The range comparison is now entirely normalized Taipei date-only keys; no toISOString UTC day is mixed with local getters. Boundary coverage keeps 2026-07-01 through Taipei noon and also protects the monthly deadline boundary."
+    },
+    "89": {
+      "file": "src/lib/eventCountdown.js:20",
+      "title": "事件倒數 normalizeDate 以瀏覽器本機時區計算今天/N天後,非台北市場日",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "src/lib/eventCountdown.js:20-29,99-103",
+      "evidence": "Both input instants and 'today' are projected to an Asia/Taipei market-date key before calendar-day comparison. Browser local timezone no longer controls 今天/N天後."
+    },
+    "90": {
+      "file": "/Users/chenkuichen/app/test/src/components/events/EventCountdownBadge.jsx",
+      "title": "EventCountdownBadge asserts '待驗證 / 進入自動驗證視窗' from event DATE, but auto-review keys off trackingStart+3",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "91": {
+      "file": "/Users/chenkuichen/app/test/src/lib/eventPredictionEngine.js",
+      "title": "predictEventDirection break short-circuits on first EVENT_TYPE_BIAS keyword by object order, discarding stronger directional signal",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "92": {
+      "file": "src/hooks/usePortfolioDerivedData.js:619",
+      "title": "觀察清單 rows never carry an asOf date; no-quote rows show stale manual price as 現價",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "93": {
+      "file": "src/hooks/useMorningNoteRuntime.js:115",
+      "title": "On morning-note API error the client shows a today-dated note with no stale/fallback marker",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "src/hooks/useMorningNoteRuntime.js:100-130,240-268",
+      "evidence": "Remote errors now preserve a visible temporarily-unavailable marker on last-good content. If the hook must use a locally generated fallback, that note is explicitly stale and source-labeled; no today-dated unmarked authoritative fallback remains."
+    },
+    "94": {
+      "file": "src/lib/morningNoteBuilder.js:130",
+      "title": "Morning-note 觀察股提示 section is permanently dead (entryPrice/currentPrice field mismatch)",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "95": {
+      "file": "api/morning-note.js:67",
+      "title": "Morning-note walk-back stops at a blocked/failed day instead of the last good AI note",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "96": {
+      "file": "src/hooks/useWatchlistActions.js:34",
+      "title": "Editing a watchlist item's code to an existing code produces duplicate rows",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "97": {
+      "file": "api/cron/snapshot-portfolios.js:469",
+      "title": "snapshot-portfolios cron endpoint skips auth entirely when CRON_SECRET is unset",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "98": {
+      "file": "src/hooks/useMorningNoteRuntime.js:114",
+      "title": "ok+null morning-note response makes the section vanish instead of falling back",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "99": {
+      "file": "api/parse.js:152-187",
+      "title": "OCR fuzzy-match silently rewrites a validly-read stock code/name to a different real company, with no user-visible flag",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "api/parse.js:211-243; tests/api/parse.test.js:101-141",
+      "evidence": "The unsafe code-distance step (one digit away from a curated seed) is gone. A clean real ticker absent from STOCK_META now falls through unchanged unless its OCR name independently corroborates a known company. The regression case 2303/聯電 stays 2303/聯電 with matched:false instead of being snapped to 2308/台達電."
+    },
+    "100": {
+      "file": "src/lib/tradeApply.js:79-104",
+      "title": "Trades applied in raw OCR array order (not chronological) → false sell-overshoot block or wrong after-holdings/cost",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "src/lib/tradeApply.js:16-50; src/lib/tradeParseUtils.js:371-399; tests/lib/tradeApply.test.js:140-169",
+      "evidence": "Preview and persist both consume normalizeTrades, which date-normalizes then sorts chronologically with stable source order for ties before overshoot detection and holdings reduction. Reversing a later sell and earlier buy in the OCR array now yields the same unblocked holdings result."
+    },
+    "101": {
+      "file": "src/lib/tradeApply.js:245-247",
+      "title": "One oversold/stale sell row blocks the entire upload batch (all-or-nothing apply)",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "src/lib/tradeApply.js:92-97,139-153,293-296; src/components/trade/TradeWizard.jsx:354-380; src/components/trade/TradeWizardStep3Preview.jsx:217-263",
+      "evidence": "Persist intentionally remains atomic so it never silently applies a subset that a user might resubmit and duplicate. The former dead end is closed by structured, source-row-addressable selectable errors plus an explicit UI flow: the user checks the bad sell, confirms exclusion, reviews the recomputed batch, then separately applies the valid rows. One stale sell therefore no longer strands the othe"
+    },
+    "102": {
+      "file": "api/parse.js:195-200",
+      "title": "Uploading a 庫存 (holdings) screenshot always dead-ends with a generic 422 despite the prompt handling hold rows",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "api/parse.js:73-138,249-258; tests/api/parse.test.js:194-284",
+      "evidence": "Hold-only rows, including rows with holdings features but no explicit action, are detected before the generic empty-result 422. They now return a typed 200 non-applying outcome and an explicit message; tests cover both explicit hold/庫存 actions and implicit holdings-feature rows."
+    },
+    "103": {
+      "file": "src/lib/tradeCsvParser.js:74",
+      "title": "First-wins qty column-map treats any header containing '股數'/'張數' as quantity, so a balance column (剩餘股數/庫存股數) preceding the fill column binds qty to the remaining-share balance",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "104": {
+      "file": "src/lib/tradeCsvParser.js:161",
+      "title": "A lone unescaped double-quote in any cell flips the CSV state machine into quoted mode and swallows every subsequent comma and newline until the next quote, merging/misaligning all following rows",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "105": {
+      "file": "src/components/trade/TradePanel.jsx:788",
+      "title": "Per-trade CSV warning attaches to the wrong trade (or is lost) because warning.index is a post-header slice position matched against the filtered trades index",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "106": {
+      "file": "src/lib/tradeCsvParser.js",
+      "title": "Full-width thousands comma silently truncates qty/price; full-width digits zero them out",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "107": {
+      "file": "src/lib/tradeCsvParser.js",
+      "title": "Negative-signed sell rows dropped by qty<=0 gate",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "108": {
+      "file": "src/components/trade/TradeLastUploadCard.jsx:11-18",
+      "title": "最近一次上傳 timestamp can render '24:0x' at Taipei midnight (h24 formatter trap, no sanitizer)",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "src/components/trade/TradeLastUploadCard.jsx:3-12",
+      "evidence": "The upload timestamp uses the canonical Taipei formatter, including its 24→00 normalization, rather than a raw hour12:false formatter."
+    },
+    "109": {
+      "file": "src/lib/tradeApply.js:270-295",
+      "title": "Trade-audit POST failure is silently swallowed (.catch(()=>null)) even though the audit record is the point of the disclaimer flow",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": "worklist-full.md Z-#109 是本條的權威狀態（2026-07-30 由 #844 的假關閉重開）。sidecar 不再記第二份狀態，避免雙真相。"
+    },
+    "110": {
+      "file": "src/components/trade/TradeWizardStep3Preview.jsx:131",
+      "title": "實現損益 preview value is hard-coded with the is-negative (loss) style regardless of sign",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "111": {
+      "file": "src/lib/tradeParser.js:79",
+      "title": "Multi-row free-text paste that merely contains commas is routed to the CSV parser and hard-throws a misleading '無法辨識 CSV 欄位' error instead of falling back to the line parser",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "112": {
+      "file": "src/lib/tradeCsvParser.js",
+      "title": "convertLots multiplies a shares-valued column by 1000 when its header merely contains 張",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "113": {
+      "file": "src/lib/tradeParser.js",
+      "title": "tradeParser.normalizeNumber coerces full-width/non-ASCII numerals to 0 for manual entry",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "114": {
+      "file": "src/lib/tradeCsvParser.js",
+      "title": "CSV trade-import drops negatively-signed qty rows and reports a misleading 'missing fields' warning",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "115": {
+      "file": "api/trade-audit.js:31",
+      "title": "trade-audit POST lets any authed session inject forged audit entries into another owner's trade log (write-IDOR)",
+      "sev": "P1",
+      "verdict": "already-fixed",
+      "anchor": "api/trade-audit.js:43-66",
+      "evidence": "The write path authorizes the body portfolio before append and derives attribution from the verified claim. Caller-supplied userId is not used, closing both cross-portfolio append and impersonation."
+    },
+    "116": {
+      "file": "src/components/log/LogPanel.jsx:631",
+      "title": "後台同步狀態 StatCell 永遠硬編碼 \"✓ 即時\"，audit fetch 失敗時仍宣稱即時同步",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "117": {
+      "file": "src/components/log/LogPanel.jsx:173",
+      "title": "簽章去重靜默吃掉同日同價同量的真實重複交易",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "src/components/log/LogPanel.jsx:168-205,301-355",
+      "evidence": "Deduplication now tracks a queue per signature and consumes one local trade for each matching audit trade. Multiplicity is preserved: two genuine same-day/same-price/same-quantity trades yield two entries instead of one Set-style survivor."
+    },
+    "118": {
+      "file": "src/components/log/LogPanel.jsx:210",
+      "title": "缺 qty/price 的交易被 normalizeNumeric coerce 成 0，渲染為真實的 \"0 × $0\"",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "119": {
+      "file": "src/components/log/LogPanel.jsx:275",
+      "title": "無 appendedTradeLogEntries 的 audit 紀錄被合成為假的 BUY / \"Trade Audit\" / 0×$0 列",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "120": {
+      "file": "src/components/log/LogPanel.jsx:597",
+      "title": "篩選/搜尋後 selectedItem 退回全域 items，詳情面板顯示不在可見清單中的交易",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "121": {
+      "file": "src/index.css:6610",
+      "title": "data-layout 宣稱 mobile-single-column，但 CSS 在 361-768px 仍維持雙欄，現代手機拿不到單欄",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "122": {
+      "file": "src/components/log/LogPanel.jsx:569",
+      "title": "audit fetch 只在 portfolioId 變動時重跑，新成交需重新掛載才出現",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "123": {
+      "file": "api/_lib/trade-audit.js:103",
+      "title": "trade-audit GET 帶空 portfolioId 時回傳所有 persona 的 audit 明細（含部位快照）",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "124": {
+      "file": "src/components/log/LogPanel.jsx:8",
+      "title": "今年總筆數/月增減受 80 筆 audit 抓取上限截斷，重度交易者統計失真",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "125": {
+      "file": "src/components/log/LogPanel.jsx:615",
+      "title": "undated audit 合成列計入標題『· N 筆』卻不計入『今年總筆數』，兩數字對不上",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "126": {
+      "file": "src/components/log/LogPanel.jsx:101",
+      "title": "formatPrice 三元判斷兩分支輸出完全相同的死碼",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "127": {
+      "file": "api/_lib/portfolio-snapshots.js:426",
+      "title": "最大回撤(MDD) reads snapshot totalValue that the producer artificially zeroes on missing-quote days → fabricated drawdown",
+      "sev": "P1",
+      "verdict": "already-fixed",
+      "anchor": "api/_lib/portfolio-snapshots.js:440-464,478-480",
+      "evidence": "MDD searches only fully priced snapshots. If raw history exists but too few fully priced days remain, it returns mdd:null with pricing_incomplete, so a zero/undercounted missing-quote day cannot become the trough."
+    },
+    "128": {
+      "file": "scripts/lib/podcast-return-reconciliation.mjs",
+      "title": "十檔報酬對帳表 return_pct computed on RAW (unadjusted) FinMind close/open — understates total return by the dividend during 除權息 season",
+      "sev": "P1",
+      "verdict": "already-fixed",
+      "anchor": "scripts/lib/podcast-return-reconciliation.mjs:18-23,132-161,421-449,457-496",
+      "evidence": "The published Markdown headline is now adjusted-series total return, with basis, effective date, and cross-check provenance. The original return_pct column remains only as an explicitly legacy raw price-return field for CSV compatibility; it is not presented as total return."
+    },
+    "129": {
+      "file": "api/cron/compute-valuations.js:104",
+      "title": "compute-valuations writes a GREEN last-success marker even when every valuation computation failed",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "api/cron/compute-valuations.js:224-246",
+      "evidence": "A green produced:true outcome requires at least one written valuation. An all-failed run records produced:false; a no-work run does not advance the marker."
+    },
+    "130": {
+      "file": "api/cron/generate-daily-analysis.js:2918",
+      "title": "generate-daily-analysis marks cron SUCCESS when every portfolio analysis fails",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "api/cron/generate-daily-analysis.js:2954-3010,3083-3110",
+      "evidence": "A normal-return run with no usable report and at least one hard failure now writes produced:false and returns HTTP 500. Diagnostic-only AI failures and hard skip reasons cannot advance the success marker."
+    },
+    "131": {
+      "file": "api/cron/confirm-daily-report.js:650",
+      "title": "confirm-daily-report marks cron SUCCESS regardless of per-portfolio failures",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "api/cron/confirm-daily-report.js:750-789,826-843",
+      "evidence": "The marker is derived from actual result classes. Hard failures with zero progress produce a failure marker and HTTP 500; deadline-only zero-progress runs leave the marker unchanged. Success is no longer unconditional."
+    },
+    "132": {
+      "file": "api/cron/collect-chips.js:172",
+      "title": "Most cron endpoints fail-OPEN when CRON_SECRET is unset, unlike collect-close which fails closed",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "133": {
+      "file": "api/cron/collect-chips.js:329",
+      "title": "Data-collection crons have no cron-lock; only warm-finmind is protected against overlapping runs",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "134": {
+      "file": "scripts/lib/podcast-scoring.mjs",
+      "title": "scoreRisk 1M/3M run-up penalty computed on RAW price history — ex-dividend drops mask real momentum in the 吸籌/追高 re-rating",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "scripts/lib/podcast-scoring.mjs:314-388",
+      "evidence": "Run-up penalties now consume only provenance-certified adjusted price endpoints and label the result total-return. If adjusted provenance is absent, 1M/3M returns are withheld and no run-up penalty is fabricated from raw prices."
+    },
+    "135": {
+      "file": "api/cron/warm-finmind-dataset.js:331",
+      "title": "warm-finmind markers bypass the GCS last-success store, writing to Vercel blob and silently no-op'ing",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "api/cron/warm-finmind-dataset.js:23-30,399-426; src/lib/cronLastSuccess.js:1-5; api/_lib/last-success-store.js:47-51,202-235",
+      "evidence": "The warmer now calls the canonical cron marker facade, which delegates to the shared last-success store. Every warm-finmind scope is allowlisted as private, and the split private storage policy can select GCS through STORAGE_PRIMARY_OPS_LAST_SUCCESS_PRIVATE; the warmer no longer bypasses that policy by writing directly to a Vercel-only blob helper."
+    },
+    "136": {
+      "file": "api/cron/collect-target-prices.js:296",
+      "title": "collect-target-prices red-markers the whole cron when a single stock's analyst fetch fails",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "137": {
+      "file": "api/cron/finmind-health.js:60",
+      "title": "finmind-health under-escalates an already-expired subscription to 'warning' when level_title is still 'Backer'",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "138": {
+      "file": "deploy/systemd/jcv-warm-finmind-dataset@.service",
+      "title": "FinMind warmer's restart-cap (StartLimitIntervalSec/StartLimitBurst) is placed in [Service] where systemd ignores it",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "deploy/systemd/jcv-warm-finmind-dataset@.service:1-12; tests/deploy/cron-systemd-syntax.test.js:145-156",
+      "evidence": "Both rate-limit directives now live in the unit-level section systemd honors, before [Service]. The systemd parser regression asserts the two Unit values and explicitly asserts both Service values are undefined."
+    },
+    "139": {
+      "file": "scripts/podcast-walk-forward-smoke.mjs",
+      "title": "podcast-walk-forward-smoke scores a hardcoded 10-stock list that drifts from the tracked universe, and top3/bottom3 overlap when <6 stocks have data",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "scripts/podcast-walk-forward-smoke.mjs:22-75,124-140,188-201",
+      "evidence": "The CLI reads the canonical tracked-universe document at run time, and cohort selection refuses to form top/bottom threes unless at least six finite forward-return rows exist. The two groups cannot overlap."
+    },
+    "140": {
+      "file": "scripts/lib/podcast-cron-history.mjs",
+      "title": "countConsecutiveL3OrWorse counts same-day retry attempts as separate consecutive failures, causing premature L3 escalation",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "141": {
+      "file": "scripts/podcast-momentum-backtest.mjs",
+      "title": "Momentum-rerating backtest measures forward return on RAW close — validation that gated the HEAD feature understates dividend-payer returns",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "scripts/podcast-momentum-backtest.mjs:121-180,215-224",
+      "evidence": "The forward window now fetches adjustedPrice and compares adjusted endpoints from one response vintage on a total-return basis. An ex-dividend step no longer appears as negative performance."
+    },
+    "142": {
+      "file": "src/lib/dataAdapters/finmindTargetsMapper.js",
+      "title": "PER-band 目標價 multiplies a single standalone-quarter EPS by a TTM-based PER band → target ~1/4 of fair value",
+      "sev": "P1",
+      "verdict": "already-fixed",
+      "anchor": "src/lib/dataAdapters/finmindTargetsMapper.js:37-85; src/lib/dataAdapters/finmindValuationAdapter.js:109-141",
+      "evidence": "PER-band targets now multiply the historical PER band by the sum of four consecutive standalone quarterly EPS values. A lone quarter cannot produce a target."
+    },
+    "143": {
+      "file": "src/lib/finmindPeriodUtils.js:183",
+      "title": "Q3 (9-month YTD) financial statements never de-cumulated → EPS/income/TTM/PER-band ~3x overstated for ~4.5 months/year",
+      "sev": "P1",
+      "verdict": "already-fixed",
+      "anchor": "src/lib/finmindPeriodUtils.js:77-88,105-174,177-287",
+      "evidence": "The normalizer uses monthly-revenue totals to distinguish standalone from YTD statement rows. A verified Q3 YTD row is de-cumulated by the complete Q1-Q2 standalone chain; a missing link yields null plus provenance instead of an inflated quarter."
+    },
+    "144": {
+      "file": "src/lib/dataAdapters/finmindRevenueAdapter.js:55",
+      "title": "FinMind monthly-revenue row discarded entirely when revenueYoY or revenueMoM is null, hiding a valid present revenue as 'unpublished'",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "145": {
+      "file": "src/lib/dataAdapters/twseShareholdingAdapter.js:31",
+      "title": "Shareholding adapter coerces missing/'--' foreign-share and issued-share LEVEL fields to a real 0, unlike the sibling margin adapter's nullable balances",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "146": {
+      "file": "src/lib/dataAdapters/finmindValuationAdapter.js:83",
+      "title": "computeEpsTTM sums the 4 most-recent distinct quarters with no consecutiveness/recency check, yielding a mislabeled 'TTM' EPS on a data gap",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "src/lib/dataAdapters/finmindValuationAdapter.js:109-141; src/lib/dataAdapters/finmindTargetsMapper.js:60-94",
+      "evidence": "TTM 加總補上 recency bound（MAX_TTM_QUARTERS_BEHIND=4），四個 surface 全接 now：targets mapper / dossier drawer / dossierUtils / dailyAnalysisRuntime。"
+    },
+    "147": {
+      "file": "src/lib/dataAdapters/twseShareholdingAdapter.js:232",
+      "title": "Foreign-shareholding range fetch is sequential over up to ~92 days and discards the whole range on any single transient error",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "148": {
+      "file": "api/_lib/finmind-snapshot-fallback.js:105",
+      "title": "FinMind degraded snapshot-fallback returns the FIRST portfolio's private dossier/targets/portfolioId with no owner check, on an endpoint wrapped only in withApiAuth (not requirePortfolio)",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "149": {
+      "file": "api/_lib/benchmark-snapshots.js:20",
+      "title": "Benchmark (0050) uses raw unadjusted TaiwanStockPrice close, so 0050 ex-dividend days inject a fake benchmark drop into the z-score",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "api/_lib/benchmark-snapshots.js:20-25,86-109,134-223",
+      "evidence": "Benchmark snapshots are now built from adjusted-price endpoints and certified adjusted→total-return provenance. The consumer rejects unlabeled legacy raw snapshots, so an ex-dividend raw close drop cannot enter the z-score."
+    },
+    "150": {
+      "file": "api/twse.js:44",
+      "title": "即時報價代理 /api/twse 對上游 fetch 無 timeout,上游掛起會綁死請求",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "api/twse.js:14-16,53-62",
+      "evidence": "The upstream connection and body read are now bounded by a six-second AbortSignal deadline, and the surrounding handler catch returns its degraded response instead of holding the worker indefinitely."
+    },
+    "151": {
+      "file": "api/twse-announcement.js:66",
+      "title": "twse-announcement proxy fetch has no timeout — a hung TWSE/TPEX upstream blocks the API worker indefinitely",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "api/twse-announcement.js:13,71-80",
+      "evidence": "Every announcement upstream fetch now carries a 4.5-second timeout, so a stalled TWSE/TPEX connection cannot pin the API worker indefinitely."
+    },
+    "152": {
+      "file": "api/cmoney-notes.js:287",
+      "title": "cmoney-notes fetchHtml has no timeout and is looped per-article — a slow CMoney upstream hangs the analyst-reports request",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "api/cmoney-notes.js:286-311",
+      "evidence": "Each per-article HTML fetch is independently bounded at eight seconds. The enclosing catch maps abort/timeout to a controlled error, preventing one page from hanging the analyst-reports pipeline."
+    },
+    "153": {
+      "file": "src/lib/dataAdapters/finmindFundamentalsMapper.js:106",
+      "title": "Quarterly ROE surfaced as plain 'ROE=X%' in drawer chip with no quarterly qualifier, understating annual ROE ~4x",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "154": {
+      "file": "api/mops-revenue.js",
+      "title": "MOPS list-row revenue fallback omits the 仟元→元 ×1000 multiplier applied by the detail parse (1000x unit mismatch)",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "155": {
+      "file": "src/lib/dataAdapters/twseInstitutionalAdapter.js:350",
+      "title": "Single-day LISTED institutional fetch bypasses singleflight + TTL cache + official daily-concurrency limiter (asymmetric with margin)",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "156": {
+      "file": "api/_lib/twse-market-data.js:457",
+      "title": "TWSE listed valuation uses exact requested-date equality with no walk-back, so the official BWIBBU path returns empty on every non-trading day and always falls through to FinMind",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "157": {
+      "file": "src/lib/dataAdapters/sourceAdapter.js:132",
+      "title": "normalizeFallbackReason http-5xx branch uses unbounded `5\\d{2}` and runs before the parse-failed branch, mislabeling parse/not-found errors that contain any 3-digit run starting with 5",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "158": {
+      "file": "src/lib/dataAdapters/finmindValuationAdapter.js:137",
+      "title": "Valuation input fetches use calendar-shifting startDates, so 5-year PER / 730-day financials/revenue windows never reuse cache across days",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "159": {
+      "file": "api/twse-institutional.js:26",
+      "title": "三大法人代理 /api/twse-institutional 對上游 fetch 同樣缺 timeout",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "api/twse-institutional.js:6-10,29-64",
+      "evidence": "The T86 upstream call now carries a bounded AbortSignal below the client deadline, and timeout/abort errors return a stable failure response instead of pinning the serverless request."
+    },
+    "160": {
+      "file": "src/lib/dataAdapters/finmindTargetsMapper.js:53",
+      "title": "Synthetic PE-band target-report date built from UTC calendar fields shows the wrong day during Taipei early morning",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "161": {
+      "file": "src/lib/dataAdapters/twseInstitutionalAdapter.js:343",
+      "title": "Range fan-out lacks dedup-by-date; R1 P1.2 re-filter only drops out-of-range dates, so an in-range echoed latest-day double-counts in the 5-day sum",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "162": {
+      "file": "src/lib/dataAdapters/twseOfficialUtils.js:324",
+      "title": "enumerateCalendarDaysIso caps long ranges to the OLDEST 92 days (dropping the newest weeks) and the shareholding fan-out labels the truncated window as fresh 'twse'",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "163": {
+      "file": "src/lib/dataAdapters/twseShareholdingAdapter.js:257",
+      "title": "Single-day shareholding query pinned to a non-trading date (start==end==holiday) discards the walked-back last-trading-day row via isWithinRequestedRange, returning empty",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "164": {
+      "file": "src/lib/dataAdapters/twseRiskAdapter.js:116",
+      "title": "Attention/warning risk rows get endDate=null and never expire in isActiveRisk, so a past 注意股 announcement stays flagged as an active risk with no time-based expiry",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "165": {
+      "file": "src/lib/dataAdapters/twseShareholdingAdapter.js:189",
+      "title": "TPEx OpenAPI shareholding held-ratio reads inconsistent key 'PercentageOfSharesOC/FMIHeld' (FMI) while sibling quantity fields use 'OC/FI', likely leaving foreignShareRatio null on the OpenAPI fallback",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "166": {
+      "file": "src/lib/dataAdapters/multiSourceFallback.js:15",
+      "title": "multiSourceFallback normalizeFreshness silently coerces the 'live' and 'fallback' freshness states to 'fresh' (FRESHNESS_STATES omits them) — latent, no current source emits those states",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "src/lib/dataAdapters/multiSourceFallback.js:3-20",
+      "evidence": "Both live and fallback are members of the accepted state set, so normalizeFreshness preserves them rather than silently changing either to fresh."
+    },
+    "167": {
+      "file": "api/close-price.js:51",
+      "title": "close-price walk-back throws HTTP 500 on a transient GCS error instead of serving last-good local close",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "168": {
+      "file": "api/_lib/chips-snapshot-store.js:66",
+      "title": "brain / portfolio-holdings / portfolio-events / chips-snapshot / analysis-history stores default primary='vercel' (disconnected) when their STORAGE_PRIMARY_* env is unset",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "169": {
+      "file": "api/_lib/local-json-store.js:259",
+      "title": "Orphaned/in-flight .tmp write files leak into every local list() as phantom keys",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "170": {
+      "file": "api/_lib/gcs-storage.js",
+      "title": "gcsReadWithVersion pairs a CAS generation token with a body from a different generation (non-atomic metadata+media fetch) → silent lost-update despite generation-CAS",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "api/_lib/gcs-storage.js:156-166",
+      "evidence": "After metadata is read, the media download is explicitly pinned to that metadata generation. A concurrent write can no longer make the returned body and CAS token describe different object generations."
+    },
+    "171": {
+      "file": "api/cron/collect-chips.js:39",
+      "title": "Chips snapshot prune retains 10 calendar days but the correctness baseline reads 20 — half the intended window is always pruned",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "172": {
+      "file": "api/_lib/chips-snapshot-store.js:131",
+      "title": "readRecentChipsSnapshots swallows per-day GCS transient errors, silently shrinking the baseline window",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "173": {
+      "file": "api/_lib/brain-store.js:184",
+      "title": "Holdings-backup retention parses Taipei wall-clock as UTC, creating an 8h skew against the real-epoch cutoff",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "174": {
+      "file": "api/_lib/brain-store.js:160",
+      "title": "Dead midnight guard: formatTaipeiTimestamp uses hourCycle 'h23', so the '24'→'00' branch is unreachable",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "175": {
+      "file": "api/_lib/snapshot-walkback.js:16",
+      "title": "parseIsoDateUtc accepts digit-valid but out-of-range dates and silently rolls over to a wrong day",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "176": {
+      "file": "api/_lib/hybrid-store.js",
+      "title": "hybrid-store list() under remote authority falls back to stale LOCAL promoted files when the remote prefix legitimately returns zero objects",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "177": {
+      "file": "api/analyze.js:83",
+      "title": "Streaming AI error before first token cannot emit SSE error event; outer catch calls res.status(500).json after flushHeaders → ERR_HTTP_HEADERS_SENT",
+      "sev": "P1",
+      "verdict": "already-fixed",
+      "anchor": "api/analyze.js:92-173",
+      "evidence": "The initial callAiRawStream await is inside the post-flush SSE try/catch. A pre-first-token rejection emits event:error and ends the 200 stream; the outer catch also refuses to send JSON after headers."
+    },
+    "178": {
+      "file": "src/hooks/useResearchWorkflow.js:402",
+      "title": "applyBrainProposal sets local strategyBrain BEFORE cloud save; on save failure the local brain stays mutated but UI reports failure and proposal remains apply-able",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "179": {
+      "file": "api/analyze.js:44",
+      "title": "Prompt-injection guard runs on the full assembled dossier prompt and hard-400s the entire daily analysis on benign text",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "180": {
+      "file": "api/analyst-reports.js:907",
+      "title": "triggerVmRefresh VM fetch (initial POST and each poll) has no per-request timeout — one hung poll defeats the 45s deadline loop",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "api/analyst-reports.js:25-38,931-934,1008-1019",
+      "evidence": "The enqueue POST has its own 15-second deadline, every poll is capped at ten seconds or the smaller remaining total budget, and the loop has one total 190-second deadline. No individual hung request can defeat the outer deadline."
+    },
+    "181": {
+      "file": "src/lib/stockSignalsBatch.js",
+      "title": "stock-signals batch prompt renders revenue period as a bare integer month instead of YYYY-MM",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "182": {
+      "file": "api/research.js:870",
+      "title": "Event/history prompt summaries fabricate prediction direction and inline literal 'null'/'undefined' P&L into the AI calibration prompt",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "183": {
+      "file": "api/gemini-research.js:22",
+      "title": "Gemini research file guard uses startsWith without trailing separator, allowing reads of sibling dirs sharing the 'gemini-research' prefix",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "184": {
+      "file": "api/_lib/ai-provider.js:307",
+      "title": "callAiRawStream has no server-side timeout/abort while callAiRaw has a 120s AbortController",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "api/_lib/ai-provider.js:325-347,392-459",
+      "evidence": "Streaming now has an abort controller covering the initial request, an initial deadline, a resettable per-event idle deadline, external disconnect propagation, and cleanup abort. A stalled server-side stream cannot wait forever."
+    },
+    "185": {
+      "file": "api/brain.js:385",
+      "title": "POST action=save-analysis writes with no id/date validation (unlike delete-analysis), letting a garbage object body inject an undeletable random-keyed history index row",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "186": {
+      "file": "api/research.js:1157",
+      "title": "research 串流零結果時 res.status(422) 在 SSE header 已送出後呼叫,把 headers-sent 例外當錯誤詳情回給前端",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "187": {
+      "file": "src/lib/dataUtils.js:82",
+      "title": "reconcileData / compressDataForPrompt divide by source/total value with no zero guard → 'Infinity%' / 'NaN%' (dead code)",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "188": {
+      "file": "src/lib/stockSignalParse.js",
+      "title": "removeTrailingCommas rewrites JSON string values containing ',}' or ', ]' during repair",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "src/lib/stockSignalParse.js:144-178",
+      "evidence": "The repair pass tracks JSON string and escape state. It removes a comma before a closing bracket only when outside a string, so text values containing ',}' or ', ]' remain unchanged."
+    },
+    "189": {
+      "file": "src/lib/weeklyPdfBuilder.js",
+      "title": "Weekly PDF 'Top drags' prints a fabricated -cost×qty total-wipeout loss for missing-price holdings",
+      "sev": "P1",
+      "verdict": "already-fixed",
+      "anchor": "src/lib/weeklyPdfBuilder.js:47-68",
+      "evidence": "topByPnl removes missing-price-like holdings before its fallback price/cost/qty recomputation and sort. Therefore Top drags never feeds an unpriced holding into the price=0 fallback that would fabricate -cost×qty."
+    },
+    "190": {
+      "file": "src/lib/promptTemplateCatalog.js:34",
+      "title": "Weekly-report clipboard/markdown prints a fabricated 現價0 / 損益 -100% line for missing-price holdings",
+      "sev": "P1",
+      "verdict": "already-fixed",
+      "anchor": "src/lib/promptTemplateCatalog.js:34-53",
+      "evidence": "The missing-price boundary returns an explicit no-close line before either the unrealized-P&L or return getter is called. The clipboard/markdown path therefore cannot coerce the absent price into 0 and -100%."
+    },
+    "191": {
+      "file": "src/components/reports/DailyReportSections.jsx:120",
+      "title": "Holdings-changes row shows fabricated green '+0' today-P&L when todayPnl is null while the % column correctly shows '—'",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "src/components/reports/DailyReportSections.jsx:49-54,126-137",
+      "evidence": "Null todayPnl now stays null, renders an em dash, and uses the neutral secondary color. Only a real numeric zero produces +0 and its corresponding tone."
+    },
+    "192": {
+      "file": "src/lib/market.js:42",
+      "title": "A halted/no-trade held stock with a valid reference price but '--' daily change renders as flat '+0.00% / +0' green instead of unknown",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "193": {
+      "file": "api/report.js",
+      "title": "report.js 週報素材 renders missing-price holdings as a fabricated -100% total wipeout, corrupting portfolio totals",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "api/report.js:21-27,231-271",
+      "evidence": "The weekly-material endpoint now routes totals, rows, and rankings through the missing-price integrity layer. All-unpriced totals are withheld, missing rows show 無收盤價/—, and unknown P&L cannot enter winner/loser rankings."
+    },
+    "194": {
+      "file": "api/report.js:313",
+      "title": "GET /api/report exposes the primary account's full holdings + strategy brain + analysis history to any authenticated principal with no owner (requirePortfolio) check",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "195": {
+      "file": "api/finmind.js:318",
+      "title": "FinMind large-holder foreignShares / sharesIssued coerce missing to 0 while sibling ratios preserve null",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "196": {
+      "file": "src/components/chips/ChipsPanel.jsx:301",
+      "title": "Chip weekly-verdict hero renders a hardcoded mock caption '持倉族群在流入側' with no mock marker even in live mode",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "197": {
+      "file": "src/components/overview/DashboardPanel.jsx:1324",
+      "title": "Dashboard '你做對了什麼' recap prints fabricated '+0' for missing-price holdings in the holdings-fallback path",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "src/components/overview/DashboardPanel.jsx:1445-1472",
+      "evidence": "The holdings fallback now rejects missing-price rows before any recap metric is created, and it also drops non-finite P&L. Such a holding cannot render a fabricated +0 recap."
+    },
+    "198": {
+      "file": "src/components/overview/DashboardPanel.jsx:741",
+      "title": "持倉總值 KPI shows bare '0' (no '—') when total value is unavailable, unlike the sibling 今日損益 cell",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "src/components/overview/DashboardPanel.jsx:581-591,876-883",
+      "evidence": "When every holding is unpriced, the integrity-aware aggregate marks market value unknown and the KPI renders a muted em dash rather than zero."
+    },
+    "199": {
+      "file": "src/lib/dossierUtils.js:430",
+      "title": "Dossier AI prompt coerces null unrealized P&L to 0, feeding the model a false break-even",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "src/lib/dossierUtils.js:430-450,476-487",
+      "evidence": "For a held position with no resolvable price, the prompt takes a separate structural branch that emits no market value, unrealized P&L, or return number. Null P&L cannot be interpolated as 0/break-even."
+    },
+    "200": {
+      "file": "api/twse-institutional.js:120",
+      "title": "TWSE institutional summary parses a malformed 買賣超 field to a real 0 net",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "201": {
+      "file": "src/lib/dailyPrintPayload.js",
+      "title": "Industry '{N} 檔合計 {X}元' narrative labels a partial sum as a total (missing-price rows counted in N, dropped from X)",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "202": {
+      "file": "src/lib/holdingMath.js:68",
+      "title": "calculateHoldingReturnPct 在 costBasis<=0 回 0% 而非未知——零/缺成本持股顯示假 0% 報酬",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "src/lib/holdingMath.js:66-80",
+      "evidence": "A held position with zero/missing/non-positive cost now returns null (unknown) rather than 0%. Only an empty position keeps a legitimate 0 return."
+    },
+    "203": {
+      "file": "src/components/holdings/HoldingSparkline.jsx:59",
+      "title": "Holdings table sparkline fabricates fake price movement (sin-wobble) when real history is missing",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "204": {
+      "file": "src/components/chips/ChipsPanel.jsx:127",
+      "title": "Chips §1 ink hero asserts a concrete false portfolio claim from hardcoded mock when live sectorFlow is absent",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "205": {
+      "file": "src/components/chips/ChipHoldingRow.jsx:155",
+      "title": "Chips holding-row '推估' honesty marker suppressed on mobile — estimated verdicts look identical to measured ones at 375px",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "206": {
+      "file": "src/components/chips/ChipsPanel.jsx:293",
+      "title": "Chips §1 diverging-bar spine renders concrete fabricated sector magnitudes when live sectorFlow is empty",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "207": {
+      "file": "src/hooks/api/useChipsOverview.js:38",
+      "title": "Chips 1-hour staleTime caches a degraded (cloud-unavailable) 200 response, so backend recovery stays invisible for up to an hour",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "208": {
+      "file": "src/lib/datetime.js:217",
+      "title": "getTaipeiClock returns hour 24 / minutes 1440 at Asia/Taipei midnight (no 24→00 guard), defeating the canRunPostClosePriceSync before-close gate",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "src/lib/datetime.js:272-303",
+      "evidence": "Intl's possible hour 24 is normalized modulo 24 before minutes are calculated, yielding hour 0 and minutes 0–59 at Taipei midnight. The post-close gate no longer sees a fabricated 1440."
+    },
+    "209": {
+      "file": "src/components/news/NewsTimelineControls.jsx:177",
+      "title": "News timeline 'isPast' + 'now' marker mix Taipei-based dayOffset with browser-local wall-clock hour",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "src/components/news/NewsTimelineControls.jsx:191-215; src/lib/newsTimelineHelpers.js:141-153",
+      "evidence": "Both the day offset and same-day wall-clock comparison now share Asia/Taipei semantics. The marker no longer mixes a Taipei date with the viewer's local hour."
+    },
+    "210": {
+      "file": "src/components/overview/DashboardPanel.jsx:277",
+      "title": "'今日市場' today-window label + distance sort use browser-local midnight, not Asia/Taipei",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "src/components/overview/DashboardPanel.jsx:298-319,1634-1691; src/lib/datetime.js:200-217",
+      "evidence": "Window labels and sort distance now use the same Taipei-calendar, DST-immune day difference and a single now per build. Device-local midnight no longer controls either behavior."
+    },
+    "211": {
+      "file": "src/components/overview/DashboardPanel.jsx:1551",
+      "title": "formatSnapshotTimestamp on the '今日市場' updated-at stamp lacks the midnight 24:00 V8 guard",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "src/components/overview/DashboardPanel.jsx:1694-1704; src/lib/datetime.js:320-349",
+      "evidence": "The updated-at stamp delegates to the canonical Taipei formatter, whose clock component normalizes ICU/V8 h24 midnight from 24:xx to 00:xx."
+    },
+    "212": {
+      "file": "src/components/reports/DailyReadyState.jsx:558",
+      "title": "Daily 收盤分析 stamp shows a bare report date with no 截至/停在前一交易日 marker unlike sibling post-close tabs",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "213": {
+      "file": "src/lib/staleBadge.js:5",
+      "title": "Stale-badge exact-timestamp formatter uses hour12:false with no midnight guard (latent — reachable only via unwired 'restore' resource)",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "src/lib/staleBadge.js:45-50",
+      "evidence": "Even on the latent restore path, exact timestamps use the canonical Taipei formatter and inherit its 24→00 normalization."
+    },
+    "214": {
+      "file": "src/components/AppPanels.jsx:303",
+      "title": "Panel ErrorBoundary is not keyed to the active tab, so one panel crash persists its error UI across every other tab",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "215": {
+      "file": "src/components/AppPanels.jsx:224",
+      "title": "ChipsPanel is never passed portfolioId, so the 籌碼 page always queries chips-overview as portfolio 'me' and §3 focus fails the server scope check for other portfolios",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "216": {
+      "file": "src/lib/trackedStocksSync.js:112",
+      "title": "追蹤清單同步徽章時間戳未指定時區且 h24 午夜顯示 24:0x",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "src/lib/trackedStocksSync.js:110-115; src/lib/datetime.js:337-351",
+      "evidence": "The badge routes through the canonical Taipei formatter, which fixes the timezone and composes time from the normalized getTaipeiClock hour. It is viewer-TZ independent and renders midnight as 00:xx."
+    },
+    "217": {
+      "file": "src/hooks/useAppShellUiState.js:390",
+      "title": "Portfolio switch leaks scan-search and news-filter UI state into the newly selected portfolio",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "218": {
+      "file": "src/lib/portfolioUtils.js",
+      "title": "Backup export omits encrypted fields (notes) of any non-active portfolio",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "219": {
+      "file": "src/hooks/useLocalBackupWorkflow.js",
+      "title": "Backup import of a previously-encrypted field silently shadowed by stale .encrypted key",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "220": {
+      "file": "src/components/Header.jsx:154",
+      "title": "Mobile header subtitle labels the 籌碼 page as '深度研究' — stale copy from the retired research route",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "221": {
+      "file": "src/hooks/useCmdK.js:38",
+      "title": "Cmd-K labels the research tab/command as '深度研究' / '打開研究頁' but it navigates to the 籌碼 chips page",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "222": {
+      "file": "src/hooks/api/useChipsOverview.js:34",
+      "title": "useChipsOverview caches for 1h with a queryKey that never varies by date, so a degraded snapshot (or a cron-repaired one) stays served within the SPA session",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "223": {
+      "file": "src/App.routes.jsx:31",
+      "title": "App.routes.jsx router tree and src/pages/*Page.jsx are dead code diverging from the live App.jsx path",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "224": {
+      "file": "src/hooks/usePostCloseSilentSync.js:28",
+      "title": "Failed post-close silent price sync marks the day's ritual key and never retries, pinning stale prices",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "225": {
+      "file": "src/hooks/usePostCloseSelfHealSync.js:18",
+      "title": "usePostCloseSelfHealSync marks heal key before awaiting and swallows failure, so a failed force-heal never retries that day",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "226": {
+      "file": "src/hooks/useAppRuntimeComposer.inputs.js:136",
+      "title": "composeAppRuntimeHeaderInput is dead code that has diverged from the live header assembly (omits downloadWeeklyReportPdf)",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "227": {
+      "file": "src/hooks/useAppRuntimeComposer.inputs.js:3",
+      "title": "Four exported compose*Input/Args builders in inputs.js are entirely dead (0 call-sites) while the real assembly is inlined/wired elsewhere",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "228": {
+      "file": "src/hooks/api/useResearch.js:48",
+      "title": "useResearchHistory is portfolio-keyed but fetches portfolio-agnostic data; useRunResearch invalidates only the active portfolio",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "229": {
+      "file": "src/hooks/api/useAnalysis.js:111",
+      "title": "useDeleteAnalysis invalidates ['analysis','history'] which no useQuery registers (only ['analysis','daily'] exists)",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "230": {
+      "file": "src/hooks/api/useResearch.js:108",
+      "title": "useRefreshAnalystReports invalidates react-query key ['analyst-reports'] but analyst reports live in localStorage/route-runtime, not react-query",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "231": {
+      "file": "src/hooks/useContributionPoints.js",
+      "title": "Unguarded JSON.parse of persisted rewards in useContributionPoints mount effect (dead code)",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "232": {
+      "file": "src/hooks/api/useResearch.js:46",
+      "title": "All 7 react-query hooks in useAnalysis.js/useResearch.js are unconsumed — the analysis/research surface has no live react-query wiring",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "233": {
+      "file": "src/hooks/api/useAnalysis.js:63",
+      "title": "useRunDailyAnalysis does setQueryData then invalidateQueries on the identical key on the same tick — optimistic write is immediately marked stale and the expensive daily-analysis POST re-runs",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "234": {
+      "file": "src/hooks/useTrackedStocksSync.js",
+      "title": "Tracked-stocks live-sync aborts and re-delays itself when a price-merge re-renders holdings within the debounce/in-flight window",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "235": {
+      "file": "src/components/chips/ChipsPanel.jsx:127",
+      "title": "Chips §1 ink-hero renders hardcoded portfolio-specific verdict as fallback, falsely mislabeled as still-integrating",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "236": {
+      "file": "src/components/Header.jsx",
+      "title": "Primary navigation tabs expose active/current page with visual styling only — no aria-current/aria-selected/role=tab",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "237": {
+      "file": "src/components/news/InformationEventDrawer.jsx",
+      "title": "InformationEventDrawer role=dialog has no accessible name and no focus management (no trap, no focus-in, no focus restore)",
+      "sev": "P2",
+      "verdict": "already-fixed",
+      "anchor": "src/components/news/InformationEventDrawer.jsx:83-111,140-156; src/components/common/useModalFocusTrap.js:6-26; src/lib/overlayIsolation.js:154-175,256-282",
+      "evidence": "The visible title names the dialog via aria-labelledby, the panel receives focus on open, and the shared modal hook traps Tab and restores the launch element on cleanup. Escape is separately wired in the drawer at lines 83-94."
+    },
+    "238": {
+      "file": "src/components/common/UpstreamHealthBanner.jsx",
+      "title": "UpstreamHealthBanner (data-outage / re-auth banner) appears dynamically with no role=alert or aria-live",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "239": {
+      "file": "src/components/Header.jsx",
+      "title": "Transient save/sync status message rendered as a plain span with no aria-live — save confirmations and partial-failure warnings never announced",
+      "sev": "P2",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "240": {
+      "file": "src/components/common/Dialogs.jsx:19",
+      "title": "ConfirmDialog has no focus management, no focus trap, and no Esc-to-close on the portfolio-delete confirm path",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "src/components/common/Dialogs.jsx:18-28,48-66; src/components/common/useModalFocusTrap.js:6-26; src/lib/overlayIsolation.js:154-175,256-282",
+      "evidence": "DialogShell, which ConfirmDialog uses, moves focus inside on open, passes Escape to onClose, and uses the shared hook that traps Tab and restores focus to the launcher. The delete confirm path therefore has all three behaviors."
+    },
+    "241": {
+      "file": "src/components/common/CmdKPalette.jsx:124",
+      "title": "⌘K command palette (aria-modal) does not trap focus; background app stays keyboard-reachable",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "src/components/common/CmdKPalette.jsx:55-72,174-194; src/components/common/useModalFocusTrap.js:6-26; src/lib/overlayIsolation.js:154-175,256-282",
+      "evidence": "While open, a document-capture key handler cycles Tab and Shift+Tab between the palette's focusable boundaries and prevents escape when none exist. Closing restores focus to the re-rendered launcher."
+    },
+    "242": {
+      "file": "src/components/common/CmdKPalette.jsx:243",
+      "title": "CmdK results use invalid ARIA (aria-selected on <button>) with no listbox/combobox/activedescendant wiring",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "243": {
+      "file": "src/index.css:1138",
+      "title": "Interactive controls below WCAG minimum tap-target size on mobile",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "244": {
+      "file": "src/index.css:647",
+      "title": "Sub-legible 8-9px font sizes on data labels including a portfolio-risk danger flag",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "245": {
+      "file": "src/index.css:6699",
+      "title": "Dead v1 two-column chips-flow CSS block survives the v2.1 FlowSpine redesign",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "246": {
+      "file": "src/index.css:6970",
+      "title": ".chip-grid CSS grid-template-columns is a silent no-op that diverges from the live inline values",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "247": {
+      "file": "src/index.css:6820",
+      "title": ".chips-radar-grid ruleset (incl mobile single-column collapse) is unused — className never applied",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    },
+    "248": {
+      "file": "src/index.css:7181",
+      "title": ".chip-focus mobile single-column collapse is overridden by an inline grid template",
+      "sev": "P3",
+      "verdict": "already-fixed",
+      "anchor": "src/components/chips/ChipFocusCard.jsx:34-46; src/index.css:7027-7034,7263-7282",
+      "evidence": "The article no longer has an inline display/gridTemplateColumns/gap declaration, so the <=640px stylesheet rule wins and collapses the live card to one column. The original 7181 anchor now points to unrelated radar typography."
+    },
+    "249": {
+      "file": "src/index.css:1017",
+      "title": "Holdings agate (報紙) column forces horizontal scroll below 390px viewport",
+      "sev": "P3",
+      "verdict": "tracked-in-worklist",
+      "anchor": null,
+      "evidence": null
+    }
+  }
+}

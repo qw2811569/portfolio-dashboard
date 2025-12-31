@@ -1,0 +1,1639 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta id="themeColorMeta" name="theme-color" content="#F4EDE4" />
+    <title>Codex Dashboard v5g</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Anton&family=Barlow+Condensed:wght@600;700;800&family=IBM+Plex+Mono:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;700;900&family=Noto+Serif+TC:wght@500;700;900&family=Oswald:wght@500;600;700&family=Source+Sans+3:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./pending-section-v5.css" />
+    <script>
+      ;(() => {
+        const base = window.location.pathname.startsWith('/agent-bridge/') ? '/agent-bridge' : ''
+        window.AGENT_BRIDGE_BASE_URL = base
+        const dashboardTokenKey = 'dashboard_token'
+        const dashboardTokenAtKey = 'dashboard_token_at'
+        const dashboardExpiresKey = 'dashboard_token_expires_at'
+        const bridgeTokenKey = 'bridge_auth_token'
+        const params = new URLSearchParams(window.location.search)
+        const bridgeTokenFromUrl = String(
+          params.get('token') || params.get('bridge_token') || ''
+        ).trim()
+        if (bridgeTokenFromUrl) {
+          localStorage.setItem(bridgeTokenKey, bridgeTokenFromUrl.replace(/^Bearer\s+/i, ''))
+          params.delete('token')
+          params.delete('bridge_token')
+          const nextQuery = params.toString()
+          const cleanUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash || ''}`
+          window.history.replaceState({}, '', cleanUrl)
+        }
+        const dashboardToken = localStorage.getItem(dashboardTokenKey) || ''
+        const expiresAt = Number(localStorage.getItem(dashboardExpiresKey) || '0')
+        if (!dashboardToken || !expiresAt || Date.now() >= expiresAt) {
+          localStorage.removeItem(dashboardTokenKey)
+          localStorage.removeItem(dashboardTokenAtKey)
+          localStorage.removeItem(dashboardExpiresKey)
+        }
+      })()
+    </script>
+    <style>
+      :root {
+        --canvas: #e7e0d6;
+        --canvas-soft: #f4ede4;
+        --canvas-card: #d9d3d1;
+        --ink: #0b120e;
+        --ink-muted: #838585;
+        --line: #bcb3ad;
+        --accent: #ec662d;
+        --accent-hot: #fc6d2b;
+        --accent-ghost: rgba(236, 102, 45, 0.16);
+        --shadow-soft: 0 28px 60px rgba(72, 47, 31, 0.12);
+        --radius-card: 28px;
+        --radius-pill: 999px;
+        --display: 'Source Han Serif TC', 'Inter Display', 'Noto Serif TC', serif;
+        --display-condensed: 'Anton', 'Barlow Condensed', 'Oswald', sans-serif;
+        --body: 'Source Han Sans TC', 'Source Sans 3', 'Noto Sans TC', sans-serif;
+        --mono: 'IBM Plex Mono', monospace;
+        --size-poster: clamp(120px, 33vw, 164px);
+        --size-focus: clamp(72px, 24vw, 124px);
+        --size-week: clamp(48px, 16vw, 96px);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html {
+        -webkit-text-size-adjust: 100%;
+        background: var(--canvas);
+      }
+
+      body {
+        margin: 0;
+        background: var(--canvas);
+        color: var(--ink);
+        font-family: var(--body);
+        overflow: hidden;
+      }
+
+      a,
+      button,
+      textarea,
+      input,
+      select {
+        font: inherit;
+      }
+
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+
+      button {
+        border: 0;
+        background: none;
+        color: inherit;
+      }
+
+      .poster-body {
+        position: relative;
+        min-height: 100svh;
+      }
+
+      .poster-deck {
+        height: 100svh;
+        overflow-y: auto;
+        scroll-snap-type: y mandatory;
+        scrollbar-width: none;
+      }
+
+      .poster-deck::-webkit-scrollbar {
+        display: none;
+      }
+
+      .poster {
+        position: relative;
+        min-height: 100svh;
+        scroll-snap-align: start;
+        overflow: hidden;
+        isolation: isolate;
+      }
+
+      .poster::before,
+      .poster::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+
+      .poster--hero {
+        background: var(--canvas-soft);
+      }
+
+      .poster--hero::before {
+        background:
+          linear-gradient(180deg, rgba(255, 255, 255, 0.38), rgba(255, 255, 255, 0)),
+          repeating-linear-gradient(90deg, rgba(11, 18, 14, 0.04) 0 1px, transparent 1px 62px);
+      }
+
+      .poster--hero::after {
+        inset: auto -18% -10% auto;
+        width: 78%;
+        height: 44%;
+        border-radius: 50%;
+        background: radial-gradient(circle, rgba(236, 102, 45, 0.13) 0%, transparent 72%);
+        transform: rotate(-10deg);
+      }
+
+      .poster--focus {
+        background: var(--canvas-soft);
+      }
+
+      .poster--focus::before {
+        inset: -10% -20% auto 18%;
+        height: 62%;
+        background: radial-gradient(circle, rgba(11, 18, 14, 0.055) 0%, transparent 70%);
+      }
+
+      .poster--focus::after {
+        background:
+          linear-gradient(180deg, rgba(11, 18, 14, 0.04), transparent 18%),
+          repeating-linear-gradient(180deg, rgba(11, 18, 14, 0.03) 0 1px, transparent 1px 88px);
+        opacity: 0.72;
+      }
+
+      .poster--week {
+        background: var(--canvas);
+      }
+
+      .poster--tasks {
+        background: var(--canvas);
+      }
+
+      .poster--errors {
+        background: var(--canvas);
+      }
+
+      .poster--tasks::before {
+        background:
+          linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0)),
+          repeating-linear-gradient(90deg, rgba(11, 18, 14, 0.026) 0 1px, transparent 1px 58px);
+      }
+
+      .poster--tasks::after,
+      .poster--errors::after {
+        background: repeating-linear-gradient(180deg, rgba(11, 18, 14, 0.026) 0 1px, transparent 1px 74px);
+      }
+
+      .poster--errors::before {
+        background:
+          linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0)),
+          repeating-linear-gradient(90deg, rgba(141, 35, 29, 0.035) 0 1px, transparent 1px 58px);
+      }
+
+      .poster--week::before {
+        background:
+          linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0)),
+          radial-gradient(circle at 84% 12%, rgba(236, 102, 45, 0.13), transparent 24%);
+      }
+
+      .poster--week::after {
+        background: repeating-linear-gradient(180deg, rgba(11, 18, 14, 0.022) 0 1px, transparent 1px 78px);
+      }
+
+      .section-shell {
+        position: relative;
+        z-index: 1;
+        min-height: 100svh;
+        display: flex;
+        flex-direction: column;
+        gap: 28px;
+        padding: calc(env(safe-area-inset-top) + 24px) 24px calc(env(safe-area-inset-bottom) + 30px);
+      }
+
+      .section-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 18px;
+      }
+
+      .section-head > * {
+        min-width: 0;
+      }
+
+      .eyebrow,
+      .micro-copy,
+      .micro-note {
+        margin: 0;
+        text-transform: uppercase;
+      }
+
+      .eyebrow {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.18em;
+      }
+
+      .section-title-stack,
+      .hero-header-copy,
+      .stat-card-copy,
+      .focus-status-copy,
+      .footer-copy {
+        display: grid;
+        gap: 2px;
+      }
+
+      .section-title-stack--end {
+        justify-items: end;
+        text-align: right;
+      }
+
+      .hint-zh,
+      .section-title-stack .hint-zh,
+      .hero-meta .hint-zh,
+      .stat-card .hint-zh,
+      .focus-status-copy .hint-zh,
+      .focus-meter-copy .hint-zh,
+      .focus-grid .hint-zh,
+      .footer-copy .hint-zh {
+        font-family: var(--body);
+        font-size: 10px;
+        letter-spacing: 0.02em;
+        color: var(--ink-muted);
+        opacity: 0.7;
+        margin-top: 2px;
+        display: block;
+      }
+
+      .hint-zh:empty {
+        display: none;
+      }
+
+      .hint-zh--micro {
+        font-size: 8px;
+        letter-spacing: 0.08em;
+        opacity: 0.56;
+      }
+
+      .micro-copy,
+      .micro-note {
+        font-size: 11px;
+        font-family: var(--mono);
+        letter-spacing: 0.14em;
+        color: var(--ink-muted);
+      }
+
+      .micro-note {
+        line-height: 1.5;
+      }
+
+      .hero-stack,
+      .focus-stack,
+      .week-stack {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+      }
+
+      .hero-stack {
+        justify-content: center;
+        gap: 30px;
+      }
+
+      .hero-header {
+        display: grid;
+        gap: 10px;
+      }
+
+      .hero-meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 14px;
+        font-family: var(--mono);
+        font-size: 11px;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--ink-muted);
+      }
+
+      .hero-meta-block {
+        display: grid;
+        gap: 2px;
+      }
+
+      .hero-meta-label {
+        display: inline-flex;
+        align-items: center;
+      }
+
+      .hero-meta-block + .hero-meta-block .hero-meta-label::before {
+        content: '·';
+        margin-right: 14px;
+      }
+
+      .hero-number {
+        margin: 0;
+        font-family: var(--display);
+        font-size: var(--size-poster);
+        font-weight: 900;
+        line-height: 0.84;
+        letter-spacing: -0.08em;
+        color: var(--accent);
+      }
+
+      .hero-cards {
+        display: grid;
+        gap: 14px;
+      }
+
+      .stat-card {
+        display: grid;
+        gap: 9px;
+        padding: 18px 18px 20px;
+        border: 1px solid rgba(188, 179, 173, 0.72);
+        border-radius: var(--radius-card);
+        background: rgba(217, 211, 209, 0.84);
+        box-shadow: var(--shadow-soft);
+      }
+
+      .stat-card span {
+        font-family: var(--mono);
+        font-size: 11px;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: var(--ink-muted);
+      }
+
+      .stat-card strong {
+        display: block;
+        font-size: 28px;
+        font-weight: 800;
+        line-height: 1;
+        letter-spacing: -0.05em;
+        text-transform: uppercase;
+        color: var(--ink);
+      }
+
+      .next-milestone {
+        display: grid;
+        gap: 6px;
+        padding: 18px 18px 20px;
+        border: 1px solid rgba(188, 179, 173, 0.72);
+        border-radius: var(--radius-card);
+        background: rgba(244, 237, 228, 0.76);
+      }
+
+      .next-milestone strong {
+        font-family: var(--display-condensed);
+        font-size: clamp(34px, 10vw, 48px);
+        line-height: 0.9;
+        letter-spacing: -0.05em;
+        color: var(--ink);
+        text-transform: uppercase;
+      }
+
+      .ops-shell {
+        gap: 18px;
+      }
+
+      .ops-console {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        align-content: start;
+      }
+
+      .ops-card {
+        min-height: 168px;
+        display: grid;
+        grid-template-rows: auto 1fr auto;
+        gap: 7px;
+        padding: 10px;
+        border: 1px solid rgba(11, 18, 14, 0.14);
+        border-radius: 8px;
+        background: rgba(244, 237, 228, 0.82);
+        box-shadow: 0 14px 28px rgba(72, 47, 31, 0.08);
+      }
+
+      .ops-card[data-status='healthy'] {
+        border-color: rgba(16, 128, 85, 0.38);
+      }
+
+      .ops-card[data-status='degraded'] {
+        border-color: rgba(190, 116, 18, 0.5);
+        background: rgba(255, 246, 226, 0.9);
+      }
+
+      .ops-card[data-status='down'] {
+        border-color: rgba(179, 38, 30, 0.58);
+        background: rgba(255, 236, 232, 0.94);
+      }
+
+      .ops-card[data-status='not-configured'],
+      .ops-card[data-status='not-deployed'],
+      .ops-card[data-status='not-tracked'],
+      .ops-card[data-status='info'] {
+        border-color: rgba(97, 103, 98, 0.28);
+        background: rgba(239, 239, 235, 0.9);
+      }
+
+      .ops-card.is-loading {
+        color: rgba(11, 18, 14, 0.36);
+        background: rgba(188, 179, 173, 0.2);
+        border-color: rgba(188, 179, 173, 0.36);
+      }
+
+      .ops-card-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .ops-card-title {
+        margin: 0;
+        font-family: var(--mono);
+        font-size: 10px;
+        font-weight: 700;
+        line-height: 1.25;
+        letter-spacing: 0;
+        text-transform: uppercase;
+      }
+
+      .ops-icon {
+        flex: 0 0 auto;
+        font-size: 22px;
+        line-height: 1;
+      }
+
+      .ops-card-main {
+        display: grid;
+        gap: 4px;
+        min-width: 0;
+        font-size: 11px;
+        font-weight: 800;
+        line-height: 1.22;
+        overflow-wrap: anywhere;
+      }
+
+      .ops-line {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 6px;
+        min-width: 0;
+      }
+
+      .ops-line span {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .ops-line strong {
+        flex: 0 1 auto;
+        max-width: 46%;
+        min-width: 0;
+        overflow: hidden;
+        text-align: right;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-family: var(--mono);
+        font-size: 9px;
+        font-weight: 700;
+        letter-spacing: 0;
+        text-transform: uppercase;
+      }
+
+      .ops-mute-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .ops-mute-row span {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .ops-mute-row button {
+        min-width: 58px;
+        padding: 5px 7px;
+        border: 1px solid rgba(11, 18, 14, 0.2);
+        border-radius: 6px;
+        background: rgba(255, 255, 255, 0.64);
+        color: var(--ink);
+        font-family: var(--mono);
+        font-size: 9px;
+        font-weight: 800;
+        letter-spacing: 0;
+        cursor: pointer;
+      }
+
+      .ops-mute-row button:disabled {
+        opacity: 0.62;
+        cursor: wait;
+      }
+
+      .ops-meta {
+        margin: 0;
+        font-family: var(--mono);
+        font-size: 9px;
+        line-height: 1.35;
+        letter-spacing: 0;
+        text-transform: uppercase;
+        color: var(--ink-muted);
+      }
+
+      .ops-agent-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 6px;
+      }
+
+      .ops-agent {
+        min-width: 0;
+        display: grid;
+        gap: 2px;
+        padding: 6px;
+        border: 1px solid rgba(11, 18, 14, 0.12);
+        border-radius: 6px;
+        background: rgba(255, 255, 255, 0.28);
+      }
+
+      .ops-agent strong,
+      .ops-agent span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .ops-agent strong {
+        font-size: 10px;
+      }
+
+      .ops-agent span {
+        font-family: var(--mono);
+        font-size: 9px;
+        color: var(--ink-muted);
+      }
+
+      .hero-stack--secondary {
+        padding: 0 0 4px;
+      }
+
+      .claude-panel {
+        display: grid;
+        gap: 12px;
+        padding: 16px 18px;
+        border: 1px solid rgba(11, 18, 14, 0.82);
+        border-radius: var(--radius-card);
+        background: #0b120e;
+        color: var(--canvas-soft);
+        box-shadow: var(--shadow-soft);
+      }
+
+      .claude-panel[data-state='stale'] {
+        border-color: rgba(236, 102, 45, 0.74);
+      }
+
+      .claude-panel-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 14px;
+      }
+
+      .claude-panel-head strong {
+        font-family: var(--mono);
+        font-size: 11px;
+        letter-spacing: 0.14em;
+        line-height: 1.4;
+        text-align: right;
+        text-transform: uppercase;
+        color: var(--accent-hot);
+      }
+
+      .claude-message {
+        margin: 0;
+        min-height: 42px;
+        font-size: 15px;
+        font-weight: 700;
+        line-height: 1.42;
+        overflow-wrap: anywhere;
+      }
+
+      .claude-meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 14px;
+        font-family: var(--mono);
+        font-size: 10px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: rgba(244, 237, 228, 0.66);
+      }
+
+      .focus-stack {
+        justify-content: center;
+        gap: 22px;
+      }
+
+      .focus-status {
+        display: inline-flex;
+        padding: 8px 12px;
+        border-radius: var(--radius-pill);
+        background: rgba(11, 18, 14, 0.06);
+        font-family: var(--mono);
+        font-size: 11px;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--ink-muted);
+      }
+
+      .focus-headline {
+        margin: 0;
+        font-family: var(--display-condensed);
+        font-size: var(--size-focus);
+        font-weight: 800;
+        line-height: 0.84;
+        letter-spacing: -0.05em;
+        text-transform: uppercase;
+        color: var(--ink);
+      }
+
+      .focus-subhead {
+        margin: 0;
+        max-width: 20ch;
+        font-size: 17px;
+        line-height: 1.62;
+        color: var(--ink-muted);
+      }
+
+      .focus-detail {
+        margin: 0;
+        max-width: 30ch;
+        font-size: 14px;
+        line-height: 1.7;
+        color: var(--ink-muted);
+      }
+
+      .focus-panel {
+        margin-top: auto;
+        display: grid;
+        gap: 18px;
+        padding-top: 8px;
+      }
+
+      .focus-meter-copy {
+        display: flex;
+        justify-content: space-between;
+        gap: 14px;
+        font-family: var(--mono);
+        font-size: 11px;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--ink-muted);
+      }
+
+      .focus-meter-copy > div {
+        display: grid;
+        gap: 2px;
+      }
+
+      .focus-meter-copy strong {
+        color: var(--ink);
+      }
+
+      .focus-track {
+        height: 14px;
+        border-radius: var(--radius-pill);
+        background: rgba(11, 18, 14, 0.08);
+        overflow: hidden;
+      }
+
+      .focus-track span {
+        display: block;
+        width: 0;
+        height: 100%;
+        border-radius: inherit;
+        background: linear-gradient(90deg, var(--accent-hot), var(--accent));
+        transition: width 320ms ease;
+      }
+
+      .focus-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px 18px;
+      }
+
+      .focus-grid div {
+        display: grid;
+        gap: 6px;
+      }
+
+      .focus-grid span {
+        font-family: var(--mono);
+        font-size: 11px;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--ink-muted);
+      }
+
+      .focus-grid strong {
+        font-size: 14px;
+        font-weight: 700;
+        line-height: 1.35;
+        color: var(--ink);
+      }
+
+      .action-row {
+        display: grid;
+      }
+
+      .focus-button {
+        width: 100%;
+        padding: 16px 22px;
+        border-radius: var(--radius-pill);
+        background: var(--accent);
+        color: #fff;
+        font-family: var(--mono);
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        box-shadow: 0 18px 36px rgba(236, 102, 45, 0.24);
+        cursor: pointer;
+      }
+
+      .focus-button:disabled {
+        opacity: 0.76;
+        cursor: wait;
+      }
+
+      .session-link {
+        align-self: flex-start;
+        color: var(--ink-muted);
+      }
+
+      .week-stack {
+        justify-content: center;
+        gap: 24px;
+      }
+
+      .tasks-shell {
+        gap: 18px;
+      }
+
+      .bridge-token-form {
+        display: grid;
+        grid-template-columns: minmax(0, 150px) auto;
+        align-items: center;
+        justify-content: end;
+        gap: 6px;
+      }
+
+      .bridge-token-form input {
+        min-width: 0;
+        width: 100%;
+        padding: 8px 9px;
+        border: 1px solid rgba(11, 18, 14, 0.16);
+        border-radius: 8px;
+        background: rgba(244, 237, 228, 0.72);
+        color: var(--ink);
+        font-family: var(--mono);
+        font-size: 10px;
+      }
+
+      .bridge-token-form input:focus {
+        border-color: rgba(236, 102, 45, 0.48);
+        outline: none;
+      }
+
+      .bridge-token-form button {
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: var(--ink);
+        color: var(--canvas-soft);
+        font-family: var(--mono);
+        font-size: 9px;
+        font-weight: 800;
+        letter-spacing: 0;
+        text-transform: uppercase;
+        cursor: pointer;
+      }
+
+      .bridge-token-status {
+        grid-column: 1 / -1;
+        min-height: 13px;
+        margin: 0;
+        color: var(--ink-muted);
+        font-family: var(--mono);
+        font-size: 9px;
+        text-align: right;
+        text-transform: uppercase;
+      }
+
+      .activity-stack {
+        display: grid;
+        gap: 14px;
+        margin: auto 0;
+      }
+
+      .activity-panel {
+        display: grid;
+        gap: 10px;
+      }
+
+      .activity-panel-head {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        align-items: baseline;
+        font-family: var(--mono);
+        font-size: 10px;
+        letter-spacing: 0;
+        text-transform: uppercase;
+        color: var(--ink-muted);
+      }
+
+      .activity-list {
+        display: grid;
+        gap: 8px;
+      }
+
+      .activity-row {
+        width: 100%;
+        min-height: 58px;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(70px, auto);
+        align-items: center;
+        gap: 10px;
+        padding: 10px 12px;
+        border: 1px solid rgba(11, 18, 14, 0.12);
+        border-radius: 8px;
+        background: rgba(244, 237, 228, 0.82);
+        color: var(--ink);
+        text-align: left;
+        box-shadow: 0 10px 24px rgba(72, 47, 31, 0.07);
+        cursor: pointer;
+        transition:
+          border-color 160ms ease,
+          transform 160ms ease,
+          background 160ms ease;
+      }
+
+      .activity-row:hover,
+      .activity-row:focus-visible {
+        border-color: rgba(236, 102, 45, 0.48);
+        background: rgba(244, 237, 228, 0.96);
+        outline: none;
+        transform: translateY(-1px);
+      }
+
+      .activity-row-main,
+      .activity-row-side {
+        min-width: 0;
+        display: grid;
+        gap: 4px;
+      }
+
+      .activity-row-main strong,
+      .activity-row-main span,
+      .activity-row-side span {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .activity-row-main strong {
+        font-size: 13px;
+        font-weight: 800;
+        line-height: 1.18;
+      }
+
+      .activity-row-main span,
+      .activity-row-side span {
+        font-family: var(--mono);
+        font-size: 9px;
+        letter-spacing: 0;
+        text-transform: uppercase;
+        color: var(--ink-muted);
+      }
+
+      .activity-row-side {
+        justify-items: end;
+        text-align: right;
+      }
+
+      .activity-empty,
+      .activity-error {
+        margin: 0;
+        padding: 12px;
+        border: 1px dashed rgba(11, 18, 14, 0.18);
+        border-radius: 8px;
+        color: var(--ink-muted);
+        font-family: var(--mono);
+        font-size: 10px;
+        line-height: 1.45;
+        letter-spacing: 0;
+        text-transform: uppercase;
+      }
+
+      .activity-error {
+        border-color: rgba(179, 38, 30, 0.34);
+        background: rgba(255, 236, 232, 0.8);
+        color: #8d231d;
+      }
+
+      .activity-empty[hidden],
+      .activity-error[hidden],
+      .activity-drawer[hidden] {
+        display: none !important;
+      }
+
+      .activity-drawer {
+        position: fixed;
+        inset: 0;
+        z-index: 20;
+        display: grid;
+        justify-items: end;
+        background: rgba(11, 18, 14, 0.24);
+      }
+
+      .activity-drawer-panel {
+        width: min(100vw, 430px);
+        height: 100%;
+        display: grid;
+        grid-template-rows: auto 1fr;
+        gap: 16px;
+        padding: calc(env(safe-area-inset-top) + 18px) 18px calc(env(safe-area-inset-bottom) + 18px);
+        overflow: auto;
+        background: var(--canvas-soft);
+        color: var(--ink);
+        box-shadow: -18px 0 40px rgba(11, 18, 14, 0.16);
+      }
+
+      .activity-drawer-head {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: start;
+        gap: 14px;
+      }
+
+      .activity-drawer-title {
+        margin: 0;
+        font-family: var(--display-condensed);
+        font-size: clamp(34px, 12vw, 54px);
+        line-height: 0.9;
+        text-transform: uppercase;
+        overflow-wrap: anywhere;
+      }
+
+      .activity-drawer-meta,
+      .activity-detail-eyebrow,
+      .activity-detail-empty {
+        margin: 0;
+        font-family: var(--mono);
+        font-size: 10px;
+        letter-spacing: 0;
+        text-transform: uppercase;
+        color: var(--ink-muted);
+      }
+
+      .activity-drawer-close {
+        width: 36px;
+        height: 36px;
+        border-radius: 8px;
+        background: var(--ink);
+        color: var(--canvas-soft);
+        font-family: var(--mono);
+        font-size: 18px;
+        line-height: 1;
+        cursor: pointer;
+      }
+
+      .activity-detail-body {
+        display: grid;
+        gap: 16px;
+        align-content: start;
+      }
+
+      .activity-detail-section {
+        display: grid;
+        gap: 10px;
+      }
+
+      .activity-detail-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        margin: 0;
+      }
+
+      .activity-detail-grid div {
+        min-width: 0;
+        padding: 10px;
+        border: 1px solid rgba(11, 18, 14, 0.12);
+        border-radius: 8px;
+        background: rgba(217, 211, 209, 0.58);
+      }
+
+      .activity-detail-grid dt,
+      .activity-detail-grid dd {
+        margin: 0;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+
+      .activity-detail-grid dt {
+        color: var(--ink-muted);
+        font-family: var(--mono);
+        font-size: 9px;
+        letter-spacing: 0;
+        text-transform: uppercase;
+      }
+
+      .activity-detail-grid dd {
+        margin-top: 5px;
+        font-size: 13px;
+        font-weight: 800;
+        line-height: 1.25;
+      }
+
+      .activity-log-lines {
+        max-height: 260px;
+        margin: 0;
+        padding: 12px;
+        overflow: auto;
+        border-radius: 8px;
+        background: #0b120e;
+        color: var(--canvas-soft);
+        font-family: var(--mono);
+        font-size: 10px;
+        line-height: 1.45;
+        white-space: pre-wrap;
+      }
+
+      .recent-errors-stack {
+        display: grid;
+        gap: 14px;
+        margin: auto 0;
+      }
+
+      .recent-errors-list {
+        display: grid;
+        gap: 8px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      .recent-error-row,
+      .recent-errors-empty {
+        min-width: 0;
+        min-height: 54px;
+        display: grid;
+        gap: 6px;
+        padding: 10px 12px;
+        border: 1px solid rgba(11, 18, 14, 0.12);
+        border-radius: 8px;
+        background: rgba(244, 237, 228, 0.82);
+        box-shadow: 0 10px 24px rgba(72, 47, 31, 0.07);
+      }
+
+      .recent-error-meta {
+        min-width: 0;
+        color: #8d231d;
+        font-family: var(--mono);
+        font-size: 9px;
+        font-weight: 700;
+        line-height: 1.35;
+        letter-spacing: 0;
+        text-transform: uppercase;
+        overflow-wrap: anywhere;
+      }
+
+      .recent-error-message,
+      .recent-errors-empty {
+        min-width: 0;
+        color: var(--ink);
+        font-size: 13px;
+        font-weight: 800;
+        line-height: 1.28;
+        overflow-wrap: anywhere;
+      }
+
+      .recent-errors-empty {
+        align-content: center;
+        color: var(--ink-muted);
+        font-family: var(--mono);
+        font-size: 10px;
+        letter-spacing: 0;
+        text-transform: uppercase;
+      }
+
+      .week-list {
+        display: grid;
+        gap: 12px;
+      }
+
+      .week-row {
+        display: grid;
+        gap: 8px;
+        opacity: var(--row-opacity, 1);
+      }
+
+      .week-line {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: end;
+        gap: 14px;
+      }
+
+      .week-name {
+        font-family: var(--display-condensed);
+        font-size: var(--size-week);
+        line-height: 0.84;
+        letter-spacing: -0.05em;
+        text-transform: uppercase;
+        color: var(--ink);
+      }
+
+      .week-count {
+        padding-bottom: 8px;
+        font-family: var(--mono);
+        font-size: 12px;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: var(--ink-muted);
+      }
+
+      .week-track {
+        height: 10px;
+        border-radius: var(--radius-pill);
+        background: rgba(11, 18, 14, 0.08);
+        overflow: hidden;
+      }
+
+      .week-track span {
+        display: block;
+        width: var(--fill, 0%);
+        height: 100%;
+        border-radius: inherit;
+        background: linear-gradient(90deg, rgba(11, 18, 14, 0.9), rgba(11, 18, 14, 0.36));
+      }
+
+      .week-row.is-today .week-name,
+      .week-row.is-today .week-count {
+        color: var(--accent);
+      }
+
+      .week-row.is-today .week-track span {
+        background: linear-gradient(90deg, var(--accent-hot), var(--accent));
+      }
+
+      .week-row.is-quiet .week-track span {
+        background: rgba(131, 133, 133, 0.48);
+      }
+
+      .commit-footer {
+        margin-top: auto;
+        display: grid;
+        gap: 10px;
+      }
+
+      .latest-commit {
+        position: relative;
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        align-items: baseline;
+        gap: 10px 14px;
+        padding-bottom: 12px;
+      }
+
+      .latest-commit::after {
+        content: '';
+        position: absolute;
+        left: 0;
+        right: 18%;
+        bottom: 0;
+        height: 4px;
+        border-radius: var(--radius-pill);
+        background: var(--accent);
+      }
+
+      .latest-hash {
+        font-family: var(--display-condensed);
+        font-size: 42px;
+        line-height: 0.9;
+        letter-spacing: -0.04em;
+        text-transform: uppercase;
+        color: var(--ink);
+      }
+
+      .latest-message {
+        font-family: var(--display);
+        font-size: 23px;
+        font-weight: 700;
+        line-height: 1.08;
+        letter-spacing: -0.04em;
+        text-transform: uppercase;
+        overflow-wrap: anywhere;
+        color: var(--ink);
+      }
+
+      body:not(.is-ready) .section-shell > * {
+        opacity: 0;
+        transform: translateY(18px);
+      }
+
+      body.is-ready .section-shell > * {
+        opacity: 1;
+        transform: translateY(0);
+        transition:
+          opacity 720ms ease,
+          transform 720ms ease;
+      }
+
+      body.is-ready .section-shell > *:nth-child(2) {
+        transition-delay: 70ms;
+      }
+
+      body.is-ready .section-shell > *:nth-child(3) {
+        transition-delay: 120ms;
+      }
+
+      @media (min-width: 760px) {
+        .section-shell {
+          width: min(100vw, 440px);
+          margin: 0 auto;
+          padding-left: 28px;
+          padding-right: 28px;
+        }
+
+        .hero-cards {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+
+        .section-shell.tasks-shell {
+          width: min(100vw, 680px);
+        }
+
+        .activity-stack {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          align-items: start;
+        }
+
+        .stat-card strong {
+          font-size: 22px;
+        }
+      }
+
+      @media (min-width: 1100px) {
+        .section-shell.ops-shell {
+          width: min(100vw, 1080px);
+        }
+
+        .ops-console {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+      }
+    </style>
+  </head>
+  <body class="poster-body">
+    <main class="poster-deck" data-deck>
+      <section class="poster poster--hero" data-section data-theme="#F4EDE4" data-label="OPS">
+        <div class="section-shell ops-shell">
+          <header class="section-head">
+            <div class="section-title-stack">
+              <p class="eyebrow">Agent Bridge</p>
+              <span class="hint-zh hint-zh--micro">Ops Console</span>
+              <p class="micro-copy" data-sync-label>即時狀態</p>
+            </div>
+          </header>
+
+          <section class="ops-console" data-ops-console>
+            <article class="ops-card is-loading" data-ops-card="vmHealth">
+              <div class="ops-card-head">
+                <p class="ops-card-title">VM Health</p>
+                <span class="ops-icon">⚪</span>
+              </div>
+              <div class="ops-card-main">loading health</div>
+              <p class="ops-meta">updated --</p>
+            </article>
+            <article class="ops-card is-loading" data-ops-card="deploy">
+              <div class="ops-card-head">
+                <p class="ops-card-title">Webhook / Deploy</p>
+                <span class="ops-icon">⚪</span>
+              </div>
+              <div class="ops-card-main">loading deploy</div>
+              <p class="ops-meta">updated --</p>
+            </article>
+            <article class="ops-card is-loading" data-ops-card="analysis">
+              <div class="ops-card-head">
+                <p class="ops-card-title">Latest Analysis Runs</p>
+                <span class="ops-icon">⚪</span>
+              </div>
+              <div class="ops-card-main">loading runs</div>
+              <p class="ops-meta">updated --</p>
+            </article>
+            <article class="ops-card is-loading" data-ops-card="pending">
+              <div class="ops-card-head">
+                <p class="ops-card-title">Pending Decisions</p>
+                <span class="ops-icon">⚪</span>
+              </div>
+              <div class="ops-card-main">loading decisions</div>
+              <p class="ops-meta">updated --</p>
+            </article>
+            <article class="ops-card is-loading" data-ops-card="heartbeat">
+              <div class="ops-card-head">
+                <p class="ops-card-title">AI Heartbeat</p>
+                <span class="ops-icon">⚪</span>
+              </div>
+              <div class="ops-card-main">loading agents</div>
+              <p class="ops-meta">updated --</p>
+            </article>
+            <article class="ops-card is-loading" data-ops-card="sourceHealth">
+              <div class="ops-card-head">
+                <p class="ops-card-title">Source Health</p>
+                <span class="ops-icon">⚪</span>
+              </div>
+              <div class="ops-card-main">loading silent drops</div>
+              <p class="ops-meta">updated --</p>
+            </article>
+          </section>
+        </div>
+      </section>
+
+      <section class="poster poster--focus" data-section data-theme="#F4EDE4" data-label="FOCUS">
+        <div class="section-shell">
+          <header class="section-head">
+            <div class="section-title-stack">
+              <p class="eyebrow">Active Task</p>
+              <span class="hint-zh">現在正在做</span>
+            </div>
+          </header>
+
+          <div class="hero-stack hero-stack--secondary">
+            <div class="hero-header">
+              <div class="hero-header-copy">
+                <p class="eyebrow">Hero Progress</p>
+                <span class="hint-zh">上線前進度</span>
+              </div>
+              <div class="hero-meta">
+                <span class="hero-meta-block">
+                  <span data-ship-count>SHIP-BEFORE</span>
+                  <span class="hint-zh">預計上線前完成</span>
+                </span>
+                <span class="hero-meta-block">
+                  <span class="hero-meta-label" data-ship-eta>TIME LEFT</span>
+                  <span class="hint-zh" data-ship-eta-hint>剩 14 天</span>
+                </span>
+              </div>
+            </div>
+
+            <div class="next-milestone">
+              <p class="eyebrow">Next</p>
+              <span class="hint-zh">下一步</span>
+              <strong data-next-milestone>運作正常</strong>
+              <span class="hint-zh" data-next-milestone-eta>目前進度穩定</span>
+            </div>
+
+            <h1 class="hero-number" data-ship-pct>0%</h1>
+
+            <div class="hero-cards">
+              <article class="stat-card">
+                <div class="stat-card-copy">
+                  <span>Active</span>
+                  <span class="hint-zh">進行中</span>
+                </div>
+                <strong data-hero-focus>STANDBY</strong>
+              </article>
+              <article class="stat-card">
+                <div class="stat-card-copy">
+                  <span>Today</span>
+                  <span class="hint-zh">今天送出</span>
+                </div>
+                <strong data-hero-today>0 commits</strong>
+              </article>
+              <article class="stat-card">
+                <div class="stat-card-copy">
+                  <span>Push</span>
+                  <span class="hint-zh">待推送</span>
+                </div>
+                <strong data-hero-pending>0 pending</strong>
+              </article>
+            </div>
+          </div>
+
+          <div class="focus-stack">
+            <div class="focus-status-copy">
+              <div class="focus-status" data-focus-status>CODEX idle</div>
+              <span class="hint-zh" data-focus-status-hint>目前待命 · 等新任務</span>
+            </div>
+            <h2 class="focus-headline" data-focus-headline>STANDBY</h2>
+            <p class="focus-subhead" data-focus-subhead>等下一條路</p>
+            <p class="focus-detail" data-focus-detail>Codex 準備好接下一件事</p>
+
+            <div class="focus-panel">
+              <div class="focus-meter-copy">
+                <div>
+                  <span>Ship-before</span>
+                  <span class="hint-zh">上線前進度</span>
+                </div>
+                <strong data-focus-progress>0%</strong>
+              </div>
+              <div class="focus-track"><span data-focus-fill></span></div>
+
+              <div class="focus-grid">
+                <div>
+                  <span>Lanes</span>
+                  <span class="hint-zh">同時跑幾條</span>
+                  <strong data-focus-parallel>0 lanes</strong>
+                </div>
+                <div>
+                  <span>Updated</span>
+                  <span class="hint-zh">更新於</span>
+                  <strong data-focus-meta>waiting</strong>
+                </div>
+              </div>
+
+              <div class="action-row" data-action-row>
+                <button class="focus-button" data-action="continue" type="button">Wake To Route</button>
+              </div>
+
+              <a class="micro-note session-link" href="./wake.html" data-session-hint>叫 Codex 開新任務</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="poster poster--pending" data-section data-theme="#F4EDE4" data-label="PENDING">
+        <div class="section-shell">
+          <header class="section-head">
+            <div class="section-title-stack">
+              <p class="eyebrow">Pending Decision</p>
+              <span class="hint-zh">等你回答</span>
+            </div>
+            <div class="section-title-stack section-title-stack--end">
+              <p class="micro-copy" data-pending-count>0 題待回</p>
+              <span class="hint-zh">需要你決定</span>
+            </div>
+          </header>
+
+          <div class="pending-stack" data-pending-list></div>
+
+          <div class="pending-empty" data-pending-empty hidden>
+            <p class="eyebrow" data-pending-empty-label>No Questions</p>
+            <span class="hint-zh" data-pending-empty-kicker>目前沒題目</span>
+            <h2 class="pending-empty-headline" data-pending-empty-headline>Claude / Codex 自動跑中</h2>
+            <p class="pending-empty-copy" data-pending-empty-copy>
+              主畫面目前不用你按，系統會在下一個決策點再叫你。
+            </p>
+            <div class="pending-empty-actions">
+              <p class="pending-empty-next" data-pending-empty-hint>
+                下一次問你：L8 signoff 前 · 預計 3 天後
+              </p>
+              <button class="pending-retry" data-pending-retry type="button" hidden>Retry now</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="poster poster--tasks" data-section data-theme="#E7E0D6" data-label="TASKS">
+        <div class="section-shell tasks-shell">
+          <header class="section-head">
+            <div class="section-title-stack">
+              <p class="eyebrow">Tasks</p>
+              <span class="hint-zh">近期任務</span>
+              <p class="micro-copy" data-tasks-count>0 tasks · 0 dispatches</p>
+            </div>
+            <form class="bridge-token-form" data-bridge-token-form>
+              <input
+                autocomplete="off"
+                data-bridge-token-input
+                inputmode="text"
+                placeholder="BRIDGE_AUTH_TOKEN"
+                type="password"
+              />
+              <button type="submit">Set Token</button>
+              <p class="bridge-token-status" data-bridge-token-status>bridge token missing</p>
+            </form>
+          </header>
+
+          <p class="activity-error" data-tasks-error hidden></p>
+
+          <div class="activity-stack">
+            <section class="activity-panel" aria-label="Recent tasks">
+              <div class="activity-panel-head">
+                <span>Recent Tasks</span>
+                <span>20</span>
+              </div>
+              <div class="activity-list" data-tasks-list></div>
+            </section>
+
+            <section class="activity-panel" aria-label="Recent dispatches">
+              <div class="activity-panel-head">
+                <span>Last Dispatches</span>
+                <span>5</span>
+              </div>
+              <div class="activity-list" data-dispatch-list></div>
+            </section>
+          </div>
+
+          <p class="activity-empty" data-tasks-empty>No task activity yet.</p>
+        </div>
+      </section>
+
+      <section class="poster poster--errors" data-section data-theme="#E7E0D6" data-label="ERRORS">
+        <div class="section-shell tasks-shell">
+          <header class="section-head">
+            <div class="section-title-stack">
+              <p class="eyebrow">Recent Client Errors</p>
+              <span class="hint-zh">客戶端錯誤</span>
+              <p class="micro-copy" data-recent-errors-count>0 errors · 更新於 --:--</p>
+            </div>
+          </header>
+
+          <p class="activity-error" data-recent-errors-error hidden></p>
+
+          <div class="recent-errors-stack">
+            <section class="activity-panel" aria-label="Recent client errors">
+              <div class="activity-panel-head">
+                <span>Latest Client Errors</span>
+                <span>10</span>
+              </div>
+              <ul class="recent-errors-list" data-recent-errors-list>
+                <li class="recent-errors-empty">目前沒有客戶端錯誤</li>
+              </ul>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <section class="poster poster--week" data-section data-theme="#E7E0D6" data-label="WEEK">
+        <div class="section-shell">
+          <header class="section-head">
+            <div class="section-title-stack">
+              <p class="eyebrow">Week Rhythm</p>
+              <span class="hint-zh">本週節奏</span>
+              <p class="micro-copy">7-day commit rhythm</p>
+              <span class="hint-zh">過去 7 天</span>
+              <p class="micro-copy" data-week-summary>0 today · peak 0</p>
+            </div>
+            <div class="section-title-stack section-title-stack--end">
+              <p class="micro-copy" data-latest-meta>Latest commit</p>
+              <span class="hint-zh">最新送出</span>
+            </div>
+          </header>
+
+          <div class="week-stack">
+            <div class="week-list" data-week-list></div>
+
+            <footer class="commit-footer">
+              <div class="footer-copy">
+                <p class="eyebrow">Latest</p>
+                <span class="hint-zh">最新</span>
+              </div>
+              <div class="latest-commit">
+                <span class="latest-hash" data-latest-hash>----</span>
+                <span class="latest-message" data-latest-message>最近沒有送出</span>
+              </div>
+            </footer>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <div class="pending-toast" data-pending-toast hidden>已回 A</div>
+    <aside class="activity-drawer" data-task-detail-drawer aria-hidden="true" hidden>
+      <div class="activity-drawer-panel" role="dialog" aria-modal="true" aria-labelledby="taskDetailTitle">
+        <header class="activity-drawer-head">
+          <div>
+            <p class="activity-drawer-meta" data-task-detail-meta>Task</p>
+            <h2 class="activity-drawer-title" data-task-detail-title id="taskDetailTitle">Task</h2>
+          </div>
+          <button class="activity-drawer-close" data-task-detail-close type="button" aria-label="Close detail">
+            ×
+          </button>
+        </header>
+        <div class="activity-detail-body" data-task-detail-body></div>
+      </div>
+    </aside>
+
+    <script type="module" src="./dashboard-live-v5.js"></script>
+  </body>
+</html>

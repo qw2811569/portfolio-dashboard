@@ -1,0 +1,283 @@
+// @ts-check
+import { selectCompletePrices } from './priceEnvelope.js'
+import { aggregateHoldingMetrics } from './holdingDisplayMetrics.js'
+import { normalizeTradingDayKey, storageDateDaysAgo } from './datetime.js'
+import { resolveLastTradingDayKey, computeTradingDayLag } from './market.js'
+
+// The calendar chooses a target session, never the displayed price date.
+export function headlineTargetSession(clock, serverToday, postCloseMinutes) {
+  let day = [normalizeTradingDayKey(clock?.marketDate), normalizeTradingDayKey(serverToday)]
+    .filter(Boolean)
+    .sort()
+    .at(-1)
+  if (!day) return null
+  if (day === clock?.marketDate && clock.minutes < postCloseMinutes)
+    day = storageDateDaysAgo(1, new Date(`${day}T12:00:00+08:00`))
+  return resolveLastTradingDayKey(day)
+}
+
+function coverage(complete = false, reason = 'unconfirmed', excludedCount = 0) {
+  return { complete, reason, excludedCount }
+}
+
+function finish(result, targetSession) {
+  const hasNumber = Number.isFinite(result.money) || Number.isFinite(result.percent)
+  return {
+    ...result,
+    asOf: hasNumber ? result.priceAsOf : null,
+    targetSession,
+    fallbackLag:
+      hasNumber && targetSession ? computeTradingDayLag(result.priceAsOf, targetSession) : null,
+    fallback: hasNumber && targetSession ? result.priceAsOf < targetSession : null,
+    freshness:
+      hasNumber && targetSession
+        ? result.priceAsOf < targetSession
+          ? 'fallback'
+          : 'fresh'
+        : 'unknown',
+  }
+}
+
+export function buildPortfolioHeadlineEnvelope({
+  portfolioId,
+  portfolio,
+  priceEvidence,
+  priceRead,
+  targetSession,
+}) {
+  const field = portfolio?.fields?.holdings
+  const selected = field?.selected
+  const holdingsRead = field?.latestAttempt ?? null
+  // A live read owns its outcome; persisted attempts apply before the next read.
+  const priceOutcome =
+    priceRead?.status && priceRead.status !== 'idle' ? priceRead : priceEvidence?.latestAttempt
+  const result = {
+    scope: 'portfolio',
+    portfolioId,
+    holdingsRevision: portfolio?.revision ?? null,
+    holdingsVersion: selected?.dataVersion ?? null,
+    priceVersion: null,
+    priceAsOf: null,
+    money: null,
+    percent: null,
+    costBasis: null,
+    costedPnl: null,
+    moneyCoverage: coverage(),
+    percentCoverage: coverage(),
+    priceComplete: false,
+    state: 'unconfirmed',
+    holdingsRead,
+    priceRead: priceRead ?? null,
+    // Request outcome also covers tracked watchlist/event codes. Valuation
+    // coverage below independently checks only the current confirmed holdings.
+    updateFailure: ['failed', 'partial'].includes(priceOutcome?.status),
+    holdingsFailure: holdingsRead?.status === 'failed',
+  }
+  if (holdingsRead?.status === 'loading')
+    return finish({ ...result, state: 'loading' }, targetSession)
+  if (
+    selected?.status !== 'confirmed' ||
+    selected.portfolioId !== portfolioId ||
+    portfolio?.portfolioId !== portfolioId
+  )
+    return finish(
+      { ...result, state: result.holdingsFailure ? 'failed' : 'unconfirmed' },
+      targetSession
+    )
+  // This is R2's unfiltered, confirmed effective scope, not legacy H or a request's captured codes.
+  if (!Array.isArray(selected.value) || selected.value.some((row) => !Number.isFinite(row?.qty)))
+    return finish(
+      {
+        ...result,
+        state: 'unavailable',
+        moneyCoverage: coverage(false, 'invalid-quantity'),
+        percentCoverage: coverage(false, 'invalid-quantity'),
+      },
+      targetSession
+    )
+  const holdings = portfolio.effectiveHoldings
+  if (!Array.isArray(holdings)) return finish(result, targetSession)
+  if (holdings.length === 0)
+    return finish({ ...result, state: 'empty', priceComplete: true }, targetSession)
+  const codes = holdings.map((row) => String(row.code || '').trim())
+  const prices = codes.every(Boolean)
+    ? selectCompletePrices(priceEvidence, codes, { maxAsOf: targetSession })
+    : null
+  if (!prices || !targetSession || prices.asOf > targetSession)
+    return finish(
+      {
+        ...result,
+        state:
+          priceRead?.status === 'loading'
+            ? 'loading'
+            : priceRead?.status === 'failed' ||
+                priceEvidence?.latestAttempt?.status === 'failed' ||
+                result.holdingsFailure
+              ? 'failed'
+              : 'incomplete',
+      },
+      targetSession
+    )
+  // Rebuild only from current qty/cost and the selected evidence. Stored price,
+  // value, pnl and pct are deliberately absent from the valuation projection.
+  const aggregate = aggregateHoldingMetrics(
+    holdings.map((row) => ({
+      code: String(row.code || '').trim(),
+      qty: row.qty,
+      cost: row.cost,
+      price: prices.rows[String(row.code || '').trim()].price,
+    }))
+  )
+  const moneyComplete = aggregate.missingCostCount === 0 && Number.isFinite(aggregate.pnl)
+  const percentComplete =
+    Number.isFinite(aggregate.costBasis) && Number.isFinite(aggregate.costedPnl)
+  const percent = percentComplete && Number.isFinite(aggregate.retPct) ? aggregate.retPct : null
+  return finish(
+    {
+      ...result,
+      priceComplete: true,
+      priceVersion: { requestId: prices.requestId, generation: prices.generation },
+      priceAsOf: prices.asOf,
+      money: moneyComplete ? aggregate.pnl : null,
+      percent,
+      costBasis: percentComplete ? aggregate.costBasis : null,
+      costedPnl: percentComplete ? aggregate.costedPnl : null,
+      moneyCoverage: coverage(moneyComplete, moneyComplete ? null : 'missing-cost-or-nonfinite'),
+      percentCoverage: {
+        ...coverage(
+          percentComplete,
+          !percentComplete
+            ? 'nonfinite'
+            : aggregate.costBasis <= 0
+              ? 'no-return-basis'
+              : percent === null
+                ? 'nonfinite'
+                : null,
+          aggregate.zeroCostCount + aggregate.missingCostCount
+        ),
+        zeroCostCount: aggregate.zeroCostCount,
+        missingCostCount: aggregate.missingCostCount,
+        hasIncompleteReturnBasis: aggregate.hasIncompleteReturnBasis,
+      },
+      state: moneyComplete || percent !== null ? 'available' : 'unavailable',
+    },
+    targetSession
+  )
+}
+
+export function buildPortfolioHeadlineDisplay({
+  readings,
+  activePortfolioId,
+  portfolioIds = [],
+  overview = false,
+  targetSession,
+}) {
+  const component = (portfolioId) =>
+    buildPortfolioHeadlineEnvelope({
+      portfolioId,
+      portfolio: readings?.byPortfolio?.[portfolioId],
+      priceEvidence: readings?.priceEvidence,
+      priceRead: readings?.priceRead,
+      targetSession,
+    })
+  if (!overview) {
+    const readingsActivePortfolioId = readings?.activePortfolioId ?? activePortfolioId
+    const current = component(readingsActivePortfolioId)
+    if (readingsActivePortfolioId === activePortfolioId) return current
+    // The owner enters the destination before legacy display props commit. Do
+    // not publish either portfolio's numbers while those two scopes disagree.
+    return finish(
+      {
+        ...current,
+        displayPortfolioId: activePortfolioId,
+        readingsActivePortfolioId,
+        state: current.holdingsFailure ? 'failed' : 'loading',
+        money: null,
+        percent: null,
+        costBasis: null,
+        costedPnl: null,
+        priceComplete: false,
+        priceVersion: null,
+        priceAsOf: null,
+        moneyCoverage: coverage(false, 'scope-transition'),
+        percentCoverage: coverage(false, 'scope-transition'),
+      },
+      targetSession
+    )
+  }
+  const components = [...new Set(portfolioIds)].map(component)
+  const dated = components.filter((item) => item.state !== 'empty')
+  const complete = components.length > 0 && components.every((item) => item.priceComplete)
+  const sameDay = new Set(dated.map((item) => item.priceAsOf)).size === 1
+  const moneyComplete = complete && sameDay && dated.every((item) => item.moneyCoverage.complete)
+  const percentComplete =
+    complete && sameDay && dated.every((item) => item.percentCoverage.complete)
+  const money = moneyComplete ? dated.reduce((sum, item) => sum + item.money, 0) : null
+  const costBasis = percentComplete ? dated.reduce((sum, item) => sum + item.costBasis, 0) : null
+  const costedPnl = percentComplete ? dated.reduce((sum, item) => sum + item.costedPnl, 0) : null
+  const percent = costBasis > 0 ? (costedPnl / costBasis) * 100 : null
+  const finiteMoney = Number.isFinite(money) ? money : null
+  const finitePercent = Number.isFinite(percent) ? percent : null
+  return finish(
+    {
+      scope: 'overview',
+      portfolioId: null,
+      components,
+      priceComplete: complete && (sameDay || dated.length === 0),
+      priceAsOf: complete && sameDay ? dated[0].priceAsOf : null,
+      money: finiteMoney,
+      percent: finitePercent,
+      moneyCoverage: coverage(
+        moneyComplete && finiteMoney !== null,
+        !moneyComplete ? 'incomplete-component' : finiteMoney === null ? 'nonfinite' : null
+      ),
+      percentCoverage: {
+        ...coverage(
+          percentComplete && Number.isFinite(costBasis) && Number.isFinite(costedPnl),
+          !percentComplete
+            ? 'incomplete-component'
+            : !Number.isFinite(costBasis) || !Number.isFinite(costedPnl)
+              ? 'nonfinite'
+              : costBasis <= 0
+                ? 'no-return-basis'
+                : finitePercent === null
+                  ? 'nonfinite'
+                  : null,
+          components.reduce((sum, item) => sum + item.percentCoverage.excludedCount, 0)
+        ),
+        zeroCostCount: components.reduce(
+          (sum, item) => sum + (item.percentCoverage.zeroCostCount || 0),
+          0
+        ),
+        missingCostCount: components.reduce(
+          (sum, item) => sum + (item.percentCoverage.missingCostCount || 0),
+          0
+        ),
+        hasIncompleteReturnBasis: components.some(
+          (item) => item.percentCoverage.hasIncompleteReturnBasis
+        ),
+      },
+      updateFailure: components.some((item) => item.updateFailure),
+      holdingsFailure: components.some((item) => item.holdingsFailure),
+      priceRead: readings?.priceRead ?? null,
+      state: !components.length
+        ? 'unconfirmed'
+        : complete && !dated.length
+          ? 'empty'
+          : !complete
+            ? components.some((item) => item.state === 'loading')
+              ? 'loading'
+              : components.some((item) => item.state === 'failed')
+                ? 'failed'
+                : components.some((item) => item.state === 'unconfirmed')
+                  ? 'unconfirmed'
+                  : 'incomplete'
+            : !sameDay
+              ? 'different-dates'
+              : finiteMoney !== null || finitePercent !== null
+                ? 'available'
+                : 'unavailable',
+    },
+    targetSession
+  )
+}

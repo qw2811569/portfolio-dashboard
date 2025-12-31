@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "portfolioId": "me",
+  "status": "unavailable",
+  "reason": "head_missing",
+  "asOf": null,
+  "basis": "price-return",
+  "index": null,
+  "drawdown": {
+    "status": "unavailable",
+    "reason": null,
+    "drawdownPct": null,
+    "currentDrawdownPct": null,
+    "peakLevel": null,
+    "troughLevel": null,
+    "peakDate": null,
+    "troughDate": null
+  },
+  "vsBenchmark": {
+    "status": "unavailable",
+    "reason": null,
+    "benchmark": {
+      "code": "0050",
+      "label": "元大台灣50",
+      "basis": "price-return",
+      "source": "finmind:TaiwanStockPrice"
+    },
+    "zScore": null,
+    "interpretation": null,
+    "latestDate": null,
+    "previousDate": null,
+    "portfolioReturnPct": null,
+    "benchmarkReturnPct": null,
+    "diffPct": null,
+    "volatilityPct": null,
+    "sampleSize": null
+  },
+  "coverage": {
+    "observationDate": null,
+    "heldCount": null,
+    "eligibleCount": null,
+    "pricedCount": null,
+    "excludedCount": null,
+    "excludedWarrantCount": null,
+    "excluded": []
+  },
+  "disclosures": [
+    "price_return_only",
+    "excludes_dividends_cash_and_flows",
+    "excludes_warrants",
+    "previous_close_rebalance"
+  ]
+}

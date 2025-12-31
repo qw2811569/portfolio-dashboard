@@ -1,0 +1,24 @@
+[Unit]
+Description=JCV corporate-action preannouncement archive (PR-HPI-2b)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=chenkuichen
+WorkingDirectory=/home/chenkuichen/app/portfolio-dashboard
+Environment=WORKSPACE_ROOT=/home/chenkuichen/app/portfolio-dashboard
+EnvironmentFile=/home/chenkuichen/app/portfolio-dashboard/.env.local
+EnvironmentFile=-/etc/agent-bridge/secrets.env
+# 程式碼來自已部署的 release，狀態（.env.local、GCS 憑證）留在 runtime repo；
+# 見 docs/decisions/2026-08-22-timer-fleet-stranded-on-pre-v2-tree.md。
+# 每個交易日抓四張 current-only 預告表（TWSE TWTC9U/TWTB7U、TPEx pvChgAnn/decap）
+# 進 content-addressed archive；任一張沒歸檔 → exit 1，systemd 與 last-success marker 都看得到。
+# `--run-kind scheduled-slot`: the run identity is this explicit flag (a `systemctl start` by hand is a
+# retry of the same hourly slot); a direct `node …` without the flag is a manual run with its own id.
+ExecStart=/usr/bin/node /var/www/app/current/scripts/collect-corporate-action-preannouncements.mjs --run-kind scheduled-slot
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

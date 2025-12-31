@@ -1,0 +1,130 @@
+// @ts-check
+// N-1: collect-daily-events must NOT overwrite the last-good `daily-events/latest.json` artifact with an empty
+// snapshot on a total FinMind outage. The handler used to writeDailyEventsSnapshot() BEFORE computing the outcome,
+// so a zero-event outage day clobbered the prior artifact. (The freshness marker was already honest; the artifact
+// has no runtime reader today — the calendar UI is live via /api/event-calendar — so this is storage-honesty
+// hygiene protecting a future reader, not a live-UI fix. See PR #763 discussion.)
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const { queryFinMindDataset, writeDailyEventsSnapshotMock, markCronOutcomeMock } = vi.hoisted(() => ({
+  queryFinMindDataset: vi.fn(),
+  writeDailyEventsSnapshotMock: vi.fn().mockResolvedValue(undefined),
+  markCronOutcomeMock: vi.fn().mockResolvedValue(undefined),
+}))
+
+vi.mock('../../../api/_lib/finmind-governor.js', () => ({ queryFinMindDataset }))
+vi.mock('../../../api/_lib/daily-events-store.js', () => ({
+  writeDailyEventsSnapshot: writeDailyEventsSnapshotMock,
+}))
+vi.mock('../../../src/lib/cronLastSuccess.js', () => ({ markCronOutcome: markCronOutcomeMock }))
+// Force a QUIET window: no fixed events + no Gemini events, so the only event source is FinMind.
+vi.mock('../../../src/lib/calendarFixedEvents.js', () => ({ buildFixedCalendarEvents: () => [] }))
+vi.mock('../../../api/event-calendar.js', () => ({
+  loadGeminiCalendarEvents: async () => [],
+  dedupeCalendarEvents: (events) => events,
+}))
+
+const BLOB_ENV = 'PUB_BLOB_READ_WRITE_TOKEN'
+const TEST_CRON_SECRET = 'test-cron-secret'
+
+function makeReqRes() {
+  const req = {
+    method: 'GET',
+    headers: { authorization: `Bearer ${TEST_CRON_SECRET}` },
+    query: {},
+  }
+  const res = {
+    statusCode: 0,
+    body: null,
+    setHeader() {},
+    status(code) {
+      this.statusCode = code
+      return this
+    },
+    json(payload) {
+      this.body = payload
+      return this
+    },
+    end() {
+      return this
+    },
+  }
+  return { req, res }
+}
+
+async function importFreshHandler() {
+  vi.resetModules()
+  const mod = await import('../../../api/cron/collect-daily-events.js')
+  return mod.default
+}
+
+describe('collect-daily-events preserves last-good on a total FinMind outage (N-1)', () => {
+  let saved
+  beforeEach(() => {
+    vi.clearAllMocks()
+    saved = {
+      blob: process.env[BLOB_ENV],
+      cron: process.env.CRON_SECRET,
+      codes: process.env.EVENT_COLLECTION_CODES,
+    }
+    process.env[BLOB_ENV] = 'test-blob-token'
+    process.env.CRON_SECRET = TEST_CRON_SECRET
+    process.env.EVENT_COLLECTION_CODES = '2330' // stockCodes non-empty → FinMind is attempted
+  })
+  afterEach(() => {
+    for (const [k, key] of [
+      [saved.blob, BLOB_ENV],
+      [saved.cron, 'CRON_SECRET'],
+      [saved.codes, 'EVENT_COLLECTION_CODES'],
+    ]) {
+      if (k === undefined) delete process.env[key]
+      else process.env[key] = k
+    }
+  })
+
+  it('does NOT write the empty snapshot when zero events + every FinMind fetch failed (preserve last-good)', async () => {
+    queryFinMindDataset.mockRejectedValue(new Error('FinMind upstream 503')) // every code fails → total outage
+    const handler = await importFreshHandler()
+    const { req, res } = makeReqRes()
+    await handler(req, res)
+
+    // Total outage → the run did NOT produce data → the destructive empty write is SKIPPED (last-good survives).
+    expect(writeDailyEventsSnapshotMock).not.toHaveBeenCalled()
+    expect(res.statusCode).toBe(500)
+    expect(markCronOutcomeMock).toHaveBeenCalledWith(
+      'collect-daily-events',
+      expect.objectContaining({ produced: false, error: expect.any(Error) })
+    )
+  })
+
+  it('DOES write the snapshot when FinMind returns data (a real event day still persists)', async () => {
+    queryFinMindDataset.mockResolvedValue([
+      { title: '台積電法說會', date: '2026-05-20', link: 'https://example.com/a' },
+    ])
+    const handler = await importFreshHandler()
+    const { req, res } = makeReqRes()
+    await handler(req, res)
+
+    expect(writeDailyEventsSnapshotMock).toHaveBeenCalledTimes(1)
+    expect(res.statusCode).toBe(200)
+    expect(markCronOutcomeMock).toHaveBeenCalledWith(
+      'collect-daily-events',
+      expect.objectContaining({ produced: true })
+    )
+  })
+
+  it('DOES write when FinMind succeeds-but-empty (healthy quiet day is NOT an outage)', async () => {
+    // FinMind fetched fine, just returned no news → attempted>0, failed===0 → NOT a total outage → produced:true.
+    queryFinMindDataset.mockResolvedValue([])
+    const handler = await importFreshHandler()
+    const { req, res } = makeReqRes()
+    await handler(req, res)
+
+    expect(writeDailyEventsSnapshotMock).toHaveBeenCalledTimes(1) // an honestly-empty day still persists
+    expect(res.statusCode).toBe(200)
+    expect(markCronOutcomeMock).toHaveBeenCalledWith(
+      'collect-daily-events',
+      expect.objectContaining({ produced: true })
+    )
+  })
+})

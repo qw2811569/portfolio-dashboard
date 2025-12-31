@@ -1,0 +1,32 @@
+surface_id: '/daily-waiting'
+# Active workflow: production PR base vs exact head regression, not mockup parity.
+# The historical May canvas and its tracked PNGs are not the active reference.
+canonical_ref:
+  # capture_state schema (consumed by capture-canonical-baselines.mjs · injects
+  # to window.__designState before canvas mounts · per PR-1 hook):
+  #   tab          : "dashboard" | "holdings" | "daily" | "research" | "news" | "trade" | "log"
+  #   dailyState   : "waiting" | "partial" | "ready"  (only when tab === "daily")
+  #   device       : "desktop" | "mobile" | "both"  (canvas viewport switcher · NOT browser viewport)
+  #
+  #   drawer       : null OR full stock OBJECT
+  #     Required: { code, name, industry, kind, pnl, pct, shares, market, cost, price }
+  #     - code/name/industry/kind: non-empty string (kind ∈ {warrant, etf, stock-ish})
+  #     - pnl/pct/shares/market/cost/price: finite number (DrawerBody runs arithmetic)
+  #     NEVER a code string · drawer.jsx DrawerBody dereferences stock.market for arithmetic
+  #
+  #   eventDrawer  : null OR full event OBJECT (NOT stock-shaped · different contract)
+  #     Required: { id, lane, dayOffset, time, title, source, impact[, ticker] }
+  #     - id/lane/title/source/impact: non-empty string
+  #     - dayOffset/time: finite number (e.g. dayOffset: -1 = yesterday · time: 13.6 = 13:36)
+  #     - ticker: optional string (e.g. "2330")
+  #     See project/v2/data.js EVENTS for canonical examples
+  capture_state:
+    tab: 'daily'
+    dailyState: 'waiting'
+    device: 'desktop'
+viewports:
+  - { browser: 'chromium', label: 'desktop-1280x800', width: 1280, height: 800 }
+  - { browser: 'webkit', label: 'mobile-390x844', width: 390, height: 844, deviceScaleFactor: 3 }
+visual_gate:
+  threshold: 0
+  blocking: true

@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily 02:00 Asia/Taipei server health timer
+
+[Timer]
+Unit=jcv-server-health.service
+OnCalendar=*-*-* 02:00:00 Asia/Taipei
+Persistent=true
+AccuracySec=1m
+
+[Install]
+WantedBy=timers.target

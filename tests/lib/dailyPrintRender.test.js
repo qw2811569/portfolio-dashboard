@@ -1,0 +1,985 @@
+// @vitest-environment jsdom
+// @ts-check
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+
+/**
+ * The renderer is loaded as a side-effecting `<script>` inside
+ * `public/daily-print-render.js`. CommonJS export is wired at the
+ * bottom of the file so this test can `require()` it directly.
+ */
+let renderDailyPrint
+
+beforeEach(async () => {
+  // Reset module + DOM each test so renderer's `window.renderDailyPrint`
+  // attaches fresh and we don't carry mutations across cases.
+  document.body.innerHTML = ''
+  delete window.renderDailyPrint
+  // Re-import via cache-bust query param so the IIFE re-runs.
+  const mod = await import('../../public/daily-print-render.js?cache=' + Date.now())
+  renderDailyPrint =
+    (mod && mod.renderDailyPrint) || (mod && mod.default && mod.default.renderDailyPrint)
+  if (!renderDailyPrint) renderDailyPrint = window.renderDailyPrint
+})
+
+afterEach(() => {
+  document.body.innerHTML = ''
+  delete window.renderDailyPrint
+})
+
+function seedDomWithThemes() {
+  document.body.innerHTML = `
+    <span data-print-bind="cover-toolbar-meta">--</span>
+    <span data-print-bind="kpi-today-pnl">--</span>
+    <span data-print-bind="kpi-today-pnl-sub">--</span>
+    <span data-print-bind="hpi-title"></span><span data-print-bind="hpi-comparison"></span><span data-print-bind="hpi-date"></span><span data-print-bind="hpi-disclosure-0"></span><span data-print-bind="hpi-disclosure-1"></span><span data-print-bind="hpi-disclosure-2"></span><span data-print-bind="hpi-disclosure-3"></span>
+    <span data-print-bind="kpi-top-contrib-code">--</span>
+    <span data-print-bind="kpi-top-contrib-sub">--</span>
+    <span data-print-bind="kpi-total-val">--</span>
+    <span data-print-bind="kpi-total-val-sub">--</span>
+    <span data-print-bind="stat-top-concentration">--</span>
+    <span data-print-bind="stat-top-concentration-sub">--</span>
+    <span data-print-bind="stat-holdings-count">--</span>
+    <span data-print-bind="stat-portfolio-return">--</span>
+    <span data-print-bind="stat-change-counts">--</span>
+    <span data-print-bind="portfolio-name">--</span>
+    <span data-print-bind="analysis-stage-label">--</span>
+    <section class="page">
+      <span data-print-bind="theme-0-page-header" class="mid">§ 2.1 · the AI current</span>
+      <div data-print-list="theme-section"><div class="mockup-old">2330 mockup</div></div>
+    </section>
+    <section class="page">
+      <span data-print-bind="theme-1-page-header" class="mid">§ 2.2 · the downstream current</span>
+      <div data-print-list="theme-section"><div class="mockup-old">3017 mockup</div></div>
+    </section>
+    <section class="page">
+      <span data-print-bind="theme-2-page-header" class="mid">§ 2.3 · the banks current</span>
+      <div data-print-list="theme-section"><div class="mockup-old">2891 mockup</div></div>
+    </section>
+    <span class="roll-call-title" data-print-bind="roll-call-title">--</span>
+    <div data-print-list="roll-call-rows"></div>
+    <div class="p8-editor" data-print-bind="p8-editor-reflection">mockup editor reflection</div>
+    <div class="p8-checks" data-print-list="p8-checks-list">
+      <div class="p8-check"><span class="ticker">3017</span></div>
+    </div>
+    <div class="p8-accountability" data-print-bind="p8-accountability-summary">mockup accountability</div>
+  `
+}
+
+function seedDom() {
+  document.body.innerHTML = `
+    <span data-print-bind="cover-toolbar-meta">收盤分析 · 2025.04.28（一）</span>
+    <span data-print-bind="cover-spine">MON · 28 IV MMXXV</span>
+    <span data-print-bind="cover-bigdate">2025.04.28</span>
+    <span data-print-bind="cover-day">28</span>
+    <span data-print-bind="cover-ym">2025 · IV · MON</span>
+    <span data-print-bind="cover-colophon">Mon · 28 Apr · MMXXV</span>
+    <span data-print-bind="page-header-date">28 · IV · MMXXV</span>
+    <span data-print-bind="page-header-date">28 · IV · MMXXV</span>
+    <span data-print-bind="page-header-date">28 · IV · MMXXV</span>
+    <span data-print-bind="kpi-today-pnl">+0</span>
+    <span data-print-bind="kpi-today-pnl-sub">--</span>
+    <span data-print-bind="hpi-title"></span><span data-print-bind="hpi-comparison"></span><span data-print-bind="hpi-date"></span><span data-print-bind="hpi-disclosure-0"></span><span data-print-bind="hpi-disclosure-1"></span><span data-print-bind="hpi-disclosure-2"></span><span data-print-bind="hpi-disclosure-3"></span>
+    <span data-print-bind="kpi-top-contrib-code">--</span>
+    <span data-print-bind="kpi-top-contrib-sub">--</span>
+    <span data-print-bind="kpi-total-val">0</span>
+    <span data-print-bind="kpi-total-val-sub">0 檔</span>
+    <span data-print-bind="stat-top-concentration">0%</span>
+    <span data-print-bind="stat-top-concentration-sub">--</span>
+    <span data-print-bind="stat-holdings-count">0</span>
+    <span data-print-bind="stat-portfolio-return">--</span>
+    <span data-print-bind="stat-change-counts">--</span>
+    <span data-print-bind="portfolio-name">--</span>
+    <span data-print-bind="analysis-stage-label">--</span>
+    <span class="roll-call-title" data-print-bind="roll-call-title">--</span>
+    <div data-print-list="roll-call-rows"><div class="industry-row mockup-fallback">2330 fallback</div></div>
+    <div class="p6-cumulative">5 日累積 mockup</div>
+    <div class="p7-industry-legend">產業 legend mockup</div>
+  `
+}
+
+const SAMPLE_PAYLOAD = {
+  schemaVersion: 1,
+  expiresAtMs: Date.now() + 60 * 60_000,
+  reportDate: '2026/05/07',
+  reportTime: '15:00',
+  portfolioName: '小奎主要投資',
+  totalTodayPnl: 5170,
+  totalVal: 1234567,
+  holdingsCount: 5,
+  portfolioReturnPct: 0.4187,
+  analysisStageLabel: '資料確認版',
+  topContributors: [{ code: '2330', name: '台積電', todayPnl: 4200 }],
+  topHolding: {
+    code: '2330',
+    name: '台積電',
+    value: 950000,
+    weightPct: 76.95,
+    industry: '半導體',
+  },
+  industryAllocation: [
+    { industry: '半導體', value: 1190000, weightPct: 96.4, count: 2, todayPnl: 4110 },
+  ],
+  changeSummary: { positiveCount: 3, negativeCount: 1, flatCount: 1, alertCount: 2 },
+  changes: [
+    {
+      code: '2330',
+      name: '台積電',
+      changePct: 4.2,
+      todayPnl: 4200,
+      type: '股票',
+      industry: '半導體',
+    },
+    {
+      code: '2454',
+      name: '聯發科',
+      changePct: -3.5,
+      todayPnl: -90,
+      type: '股票',
+      industry: '半導體',
+    },
+  ],
+  viewMode: 'retail',
+}
+
+function makeThemeSection(id, title, overrides = {}) {
+  return {
+    id,
+    title,
+    groupContribution: overrides.groupContribution ?? 0,
+    groupReturnPct: overrides.groupReturnPct ?? 0,
+    narrative:
+      overrides.narrative ??
+      `今天 ${title} 群 ${(overrides.holdings || []).length} 檔 · 群淨貢獻 +0。\n群平均報酬 +0.00%。`,
+    holdings: overrides.holdings || [],
+    ...overrides,
+  }
+}
+
+const BLANK_FORBIDDEN_COPY = ['mockup', '2330 fallback', '台積電', '晟銘電', '華星光']
+
+function seedDomWithBlankLeakFixtures() {
+  seedDom()
+  const sample = document.createElement('div')
+  sample.textContent = '晟銘電 華星光 台積電 mockup 2330 fallback'
+  document.body.appendChild(sample)
+}
+
+function expectBlankStateWithoutSampleLeakage() {
+  const text = document.body.textContent || ''
+  expect(document.querySelector('.daily-print-blank')).not.toBeNull()
+  expect(text).toContain('今日分析未完成')
+  BLANK_FORBIDDEN_COPY.forEach((copy) => {
+    expect(text).not.toContain(copy)
+  })
+}
+
+describe('public/daily-print-render.js · §3.6.B renderer', () => {
+  it('renders blank state when payload is missing, wrong schemaVersion, or expired', () => {
+    seedDomWithBlankLeakFixtures()
+    renderDailyPrint(null)
+    expectBlankStateWithoutSampleLeakage()
+    expect(document.querySelector('.p6-cumulative')).toBeNull()
+
+    seedDomWithBlankLeakFixtures()
+    renderDailyPrint({ schemaVersion: 99 })
+    expectBlankStateWithoutSampleLeakage()
+    expect(document.querySelector('[data-print-list="roll-call-rows"]')).toBeNull()
+
+    seedDomWithBlankLeakFixtures()
+    renderDailyPrint({ ...SAMPLE_PAYLOAD, expiresAtMs: Date.now() - 1 })
+    expectBlankStateWithoutSampleLeakage()
+  })
+
+  it('binds every cover/header date surface from `reportDate` (Codex R0 #5)', () => {
+    seedDom()
+    renderDailyPrint(SAMPLE_PAYLOAD)
+
+    expect(document.querySelector('[data-print-bind="cover-toolbar-meta"]').textContent).toBe(
+      '收盤分析 · 2026.05.07（四）'
+    )
+    expect(document.querySelector('[data-print-bind="cover-bigdate"]').textContent).toBe(
+      '2026.\n05.07'
+    )
+    // R2 #3 — bigdate gets `white-space: pre-line` so the `\n` actually
+    // renders as a visual line break (matches mockup `<br/>`).
+    expect(document.querySelector('[data-print-bind="cover-bigdate"]').style.whiteSpace).toBe(
+      'pre-line'
+    )
+    expect(document.querySelector('[data-print-bind="cover-day"]').textContent).toBe('7')
+    expect(document.querySelector('[data-print-bind="cover-ym"]').textContent).toBe(
+      '2026 · V · THU'
+    )
+    // R2 #2 — `MMXXVI` not `MMXXV` for 2026.
+    expect(document.querySelector('[data-print-bind="cover-spine"]').textContent).toBe(
+      'THU · 7 V MMXXVI'
+    )
+    expect(document.querySelector('[data-print-bind="cover-colophon"]').textContent).toBe(
+      'Thu · 7 May · MMXXVI'
+    )
+
+    // querySelectorAll — every page-header-date span gets the same date
+    const headers = document.querySelectorAll('[data-print-bind="page-header-date"]')
+    expect(headers).toHaveLength(3)
+    headers.forEach((el) => {
+      expect(el.textContent).toBe('7 · V · MMXXVI')
+    })
+  })
+
+  it('renders P2 KPIs from totalTodayPnl / topContributors / totalVal', () => {
+    seedDom()
+    renderDailyPrint(SAMPLE_PAYLOAD)
+
+    expect(document.querySelector('[data-print-bind="kpi-today-pnl"]').textContent).toBe('+5,170')
+    expect(document.querySelector('[data-print-bind="kpi-today-pnl-sub"]').textContent).toBe(
+      '+0.42%'
+    )
+    expect(document.querySelector('[data-print-bind="kpi-top-contrib-code"]').textContent).toBe(
+      '2330'
+    )
+    expect(document.querySelector('[data-print-bind="kpi-top-contrib-sub"]').textContent).toContain(
+      '台積電'
+    )
+    expect(document.querySelector('[data-print-bind="kpi-total-val"]').textContent).toBe(
+      '1,234,567'
+    )
+    expect(document.querySelector('[data-print-bind="kpi-total-val-sub"]').textContent).toContain(
+      '5 檔'
+    )
+    expect(document.querySelector('[data-print-bind="kpi-total-val-sub"]').textContent).toContain(
+      '3 漲'
+    )
+  })
+
+  it('marks quick PDF payloads with body class and stage label', () => {
+    seedDom()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      isQuickPdf: true,
+      analysisStageLabel: '收盤快版',
+    })
+
+    expect(document.body.classList.contains('print-quick')).toBe(true)
+    expect(document.querySelector('[data-print-bind="analysis-stage-label"]').textContent).toBe(
+      '收盤快版 · 快版'
+    )
+  })
+
+  it.each(['admitted', 'unavailable', 'timeout', 'error', 'report_date_mismatch'])('renders HPI %s in its own comparison section and keeps KPI portfolio-only', (kind) => {
+    seedDom()
+    const hpi = kind === 'admitted' ? {
+      status: 'admitted', reason: null, latestDate: '2026-05-07',
+      portfolioReturnPct: 0.61, benchmarkReturnPct: 0.4, diffPct: 0.21, excludedWarrantCount: 1,
+      disclosures: ['price_return_only', 'excludes_dividends_cash_and_flows', 'excludes_warrants', 'previous_close_rebalance'],
+    } : { status: kind === 'report_date_mismatch' ? 'unavailable' : kind, reason: kind }
+    renderDailyPrint({ ...SAMPLE_PAYLOAD, holdingsPriceIndex: hpi })
+    const sub = document.querySelector('[data-print-bind="kpi-today-pnl-sub"]').textContent
+    const comparison = document.querySelector('[data-print-bind="hpi-comparison"]').textContent
+    expect(sub).toBe('+0.42%')
+    expect(sub).not.toContain('0050')
+    if (kind === 'admitted') {
+      expect(document.querySelector('[data-print-bind="hpi-title"]').textContent).toBe('持股價格 vs 0050（未含股息／現金）')
+      expect(comparison).toBe('持股 +0.61%｜0050 +0.40%｜差 +0.21pp')
+      expect(document.querySelector('[data-print-bind="hpi-date"]').textContent).toBe('截至 5/7')
+      expect(Array.from({ length: 4 }, (_, i) => document.querySelector(`[data-print-bind="hpi-disclosure-${i}"]`).textContent)).toEqual([
+        '只看持股價格', '不含股息、現金與入出金', '權證 1 檔不計入', '假設每日收盤後依當時持股換倉，不反映日內成交時點與成交價',
+      ])
+    } else {
+      expect(comparison).toBe(kind === 'report_date_mismatch'
+        ? '持股 vs 0050：這份日報的日期與可核對的價格比較日期不同，不列入。'
+        : '持股 vs 0050：列印當下尚無可核對的價格比較。')
+      expect(document.querySelector('[data-print-bind="hpi-disclosure-0"]').textContent).toBe('')
+      expect(comparison).not.toMatch(/跑贏|落後|同步於|pp/)
+    }
+  })
+
+  it('renders P6 stat blocks from topHolding / changeSummary / portfolioReturnPct', () => {
+    seedDom()
+    renderDailyPrint(SAMPLE_PAYLOAD)
+
+    expect(document.querySelector('[data-print-bind="stat-top-concentration"]').textContent).toBe(
+      '77%'
+    )
+    expect(
+      document.querySelector('[data-print-bind="stat-top-concentration-sub"]').textContent
+    ).toContain('台積電')
+    expect(document.querySelector('[data-print-bind="stat-holdings-count"]').textContent).toBe('5')
+    expect(document.querySelector('[data-print-bind="stat-portfolio-return"]').textContent).toBe(
+      '+0.42%'
+    )
+    expect(document.querySelector('[data-print-bind="stat-change-counts"]').textContent).toBe(
+      '3 漲 / 1 跌 / 1 持平'
+    )
+  })
+
+  it('renders P7 roll call rows from real changes — replaces mockup fallback', () => {
+    seedDom()
+    renderDailyPrint(SAMPLE_PAYLOAD)
+
+    const rollCall = document.querySelector('[data-print-list="roll-call-rows"]')
+    expect(rollCall).not.toBeNull()
+    expect(rollCall.querySelector('.mockup-fallback')).toBeNull()
+    const rows = rollCall.querySelectorAll('.industry-row')
+    expect(rows).toHaveLength(2)
+    expect(rows[0].querySelector('.code').textContent).toBe('2330')
+    expect(rows[0].querySelector('.name').textContent).toBe('台積電')
+    expect(rows[0].querySelector('.pct').textContent).toBe('+4.20%')
+    expect(rows[0].querySelector('.contri').textContent).toBe('+4,200')
+    expect(rows[0].querySelector('.cum').textContent).toBe('—')
+    expect(rows[0].querySelector('.days').textContent).toBe('—')
+    expect(rows[0].querySelector('.pct').classList.contains('pos')).toBe(true)
+    expect(rows[1].querySelector('.pct').classList.contains('neg')).toBe(true)
+
+    // Title rebinds to actual count
+    expect(document.querySelector('[data-print-bind="roll-call-title"]').textContent).toBe(
+      '2 檔的今日成績'
+    )
+  })
+
+  it('groups P7 rollCallRows by canonical 4-bucket order with count and today total', () => {
+    seedDom()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      rollCallRows: [
+        {
+          code: '2330',
+          name: '台積電',
+          industry: 'IC 設計',
+          industryGroup: 'ai_semi',
+          changePct: 1.1,
+          todayPnl: 100,
+          cumulativePnl: 1000,
+          daysHeld: null,
+        },
+        {
+          code: '3017',
+          name: '奇鋐科技長名稱測試',
+          industry: '散熱',
+          industryGroup: 'semi_downstream',
+          changePct: -2.2,
+          todayPnl: -200,
+          cumulativePnl: -3000,
+          daysHeld: 95,
+        },
+        {
+          code: '2881',
+          name: '富邦金',
+          industry: '金融',
+          industryGroup: 'finance',
+          changePct: null,
+          todayPnl: null,
+          cumulativePnl: 500,
+          daysHeld: null,
+        },
+        {
+          code: '2603',
+          name: '長榮',
+          industry: '航運',
+          industryGroup: 'other',
+          changePct: 0,
+          todayPnl: 0,
+          cumulativePnl: null,
+          daysHeld: null,
+        },
+      ],
+    })
+
+    const groups = Array.from(
+      document.querySelectorAll('[data-print-list="roll-call-rows"] .industry-group')
+    )
+    expect(
+      groups.map((group) => group.querySelector('h3.industry-header .name').textContent)
+    ).toEqual(['AI · 半導體', '半導體下游', '金融', '其他'])
+    expect(groups[0].querySelector('.industry-header .sum').textContent).toBe(
+      '1 檔 · 今日合計 +100'
+    )
+    expect(groups[1].querySelector('.industry-header .sum').textContent).toBe(
+      '1 檔 · 今日合計 -200'
+    )
+    const firstRow = groups[0].querySelector('.industry-row')
+    expect(firstRow.querySelector('.contri').classList.contains('pos')).toBe(true)
+    expect(firstRow.querySelector('.cum').classList.contains('pos')).toBe(true)
+    const downstreamRow = groups[1].querySelector('.industry-row')
+    expect(downstreamRow.querySelector('.contri').classList.contains('neg')).toBe(true)
+    expect(downstreamRow.querySelector('.cum').classList.contains('neg')).toBe(true)
+    expect(downstreamRow.querySelector('.days').textContent).toBe('95d')
+    const financeRow = groups[2].querySelector('.industry-row')
+    expect(financeRow.querySelector('.pct').textContent).toBe('—')
+    expect(financeRow.querySelector('.contri').textContent).toBe('—')
+    expect(financeRow.querySelector('.days').textContent).toBe('—')
+    expect(groups[3].querySelector('.industry-row .cum').textContent).toBe('—')
+  })
+
+  it('compressed mode keeps the cover + aggregate but blanks per-stock + roll call + hides .compressed-hide blocks (Codex C2 R1 #1)', () => {
+    seedDom()
+    // Add a P3-style mockup section that should be hidden in compressed mode
+    const p3 = document.createElement('section')
+    p3.className = 'page is-content compressed-hide'
+    p3.dataset.testid = 'mockup-p3'
+    p3.innerHTML = '<div class="stock-card">2330 台積電</div>'
+    document.body.appendChild(p3)
+    const p8q = document.createElement('div')
+    p8q.className = 'p8-question compressed-hide'
+    p8q.textContent = '台積電 mockup quote'
+    document.body.appendChild(p8q)
+
+    renderDailyPrint({ ...SAMPLE_PAYLOAD, viewMode: 'insider-compressed', changes: [] })
+
+    expect(document.body.classList.contains('print-compressed')).toBe(true)
+    expect(document.querySelector('[data-print-bind="kpi-today-pnl"]').textContent).toBe('+5,170')
+    expect(document.querySelector('[data-print-bind="kpi-top-contrib-code"]').textContent).toBe(
+      '--'
+    )
+    expect(document.querySelector('[data-print-bind="kpi-top-contrib-sub"]').textContent).toContain(
+      '合規壓縮'
+    )
+    const rollCall = document.querySelector('[data-print-list="roll-call-rows"]')
+    expect(rollCall.querySelector('.mockup-fallback')).toBeNull() // mockup fallback erased
+    expect(rollCall.textContent).toContain('今日無持倉異動')
+    expect(document.querySelector('.p6-cumulative').style.display).toBe('none')
+    expect(document.querySelector('.p7-industry-legend').style.display).toBe('none')
+    expect(document.querySelector('.roll-call-title').style.display).toBe('none')
+
+    // Body class engages the `.compressed-hide` CSS rule. jsdom does not
+    // run real CSS layout, so we assert the marker class instead of
+    // computed display:none — the rule itself is locked by the static
+    // `daily-report-print.html` test (`body.print-compressed
+    // .compressed-hide { display: none !important; }`).
+    expect(p3.classList.contains('compressed-hide')).toBe(true)
+    expect(p8q.classList.contains('compressed-hide')).toBe(true)
+  })
+
+  it('renders for retail does NOT add the `print-compressed` body class', () => {
+    seedDom()
+    renderDailyPrint(SAMPLE_PAYLOAD)
+    expect(document.body.classList.contains('print-compressed')).toBe(false)
+  })
+
+  it('keeps HPI comparison in compressed mode without adding benchmark to the KPI', () => {
+    seedDom()
+    renderDailyPrint({ ...SAMPLE_PAYLOAD, viewMode: 'insider-compressed', changes: [], holdingsPriceIndex: { status: 'timeout', reason: 'timeout' } })
+    expect(document.body.classList.contains('print-compressed')).toBe(true)
+    expect(document.querySelector('[data-print-bind="kpi-today-pnl-sub"]').textContent).toBe('+0.42%')
+    expect(document.querySelector('[data-print-bind="hpi-comparison"]').textContent).toContain('尚無可核對')
+  })
+
+  it('roman year is computed dynamically across decades (Codex C2 R1 #2)', () => {
+    seedDom()
+    renderDailyPrint({ ...SAMPLE_PAYLOAD, reportDate: '2025/01/01' })
+    expect(document.querySelector('[data-print-bind="cover-spine"]').textContent).toContain('MMXXV')
+    expect(document.querySelector('[data-print-bind="cover-spine"]').textContent).not.toContain(
+      'MMXXVI'
+    )
+    seedDom()
+    renderDailyPrint({ ...SAMPLE_PAYLOAD, reportDate: '2030/12/31' })
+    expect(document.querySelector('[data-print-bind="cover-spine"]').textContent).toContain('MMXXX')
+  })
+
+  it('§3.6.C P3-P5 themes render from payload.themeSections[0..2]', () => {
+    seedDomWithThemes()
+    const themedPayload = {
+      ...SAMPLE_PAYLOAD,
+      themeSections: [
+        makeThemeSection('ai_semi', 'AI · 半導體', {
+          groupContribution: 4110,
+          groupReturnPct: 4.04,
+          narrative:
+            '今天 AI · 半導體 群 2 檔 · 群淨貢獻 +4,110。\n領頭: 台積電 +4.20%; 拖累: 聯發科 -3.50%。',
+          holdings: [
+            {
+              code: '2454',
+              name: '聯發科',
+              changePct: -3.5,
+              todayPnl: -90,
+              cumulativePnl: -12000,
+            },
+            {
+              code: '2330',
+              name: '台積電',
+              changePct: 4.2,
+              todayPnl: 4200,
+              cumulativePnl: 9000,
+            },
+          ],
+        }),
+        makeThemeSection('semi_downstream', '半導體下游', {
+          groupContribution: -200,
+          groupReturnPct: -2.2,
+          narrative: '半導體下游今天由散熱股拖累。',
+          holdings: [
+            {
+              code: '3017',
+              name: '奇鋐',
+              changePct: -2.2,
+              todayPnl: -200,
+              cumulativePnl: -5000,
+            },
+          ],
+        }),
+        makeThemeSection('finance', '金融', {
+          groupContribution: 610,
+          groupReturnPct: 1.2,
+          narrative: '金融今天由富邦金撐住。',
+          holdings: [
+            {
+              code: '2881',
+              name: '富邦金',
+              changePct: 1.2,
+              todayPnl: 610,
+              cumulativePnl: 2500,
+            },
+          ],
+        }),
+      ],
+    }
+    renderDailyPrint(themedPayload)
+
+    expect(document.querySelector('[data-print-bind="theme-0-title"]').textContent).toBe(
+      'AI · 半導體'
+    )
+    expect(document.querySelector('[data-print-bind="theme-1-title"]').textContent).toBe(
+      '半導體下游'
+    )
+    expect(document.querySelector('[data-print-bind="theme-2-title"]').textContent).toBe('金融')
+
+    // Theme cards rebuild from section.holdings — mockup wiped. Ordering
+    // is by abs(cumulativePnl), so 2454 appears before larger todayPnl 2330.
+    const theme0Container = document.querySelector('[data-print-list="theme-0-cards"]')
+    expect(theme0Container.querySelector('.mockup-old')).toBeNull()
+    const theme0Cards = theme0Container.querySelectorAll('.stock-card')
+    expect(theme0Cards).toHaveLength(2)
+    expect(theme0Cards[0].querySelector('.code').textContent).toBe('2454')
+    expect(theme0Cards[0].querySelector('.contri').textContent).toBe('-90')
+    expect(theme0Cards[0].querySelector('.contri').classList.contains('neg')).toBe(true)
+    expect(theme0Cards[0].querySelector('.meta').textContent).toContain('累積 -12,000')
+    expect(theme0Cards[1].querySelector('.code').textContent).toBe('2330')
+    expect(theme0Cards[1].querySelector('.contri').textContent).toBe('+4,200')
+    expect(theme0Cards[0].querySelector('.meta').textContent).not.toContain('HELD')
+
+    // Narrative is payload text, and pull quote falls back to its first sentence.
+    const theme0Page = document.querySelector('[data-print-bind="theme-0-title"]').closest('.page')
+    const theme0Prose = theme0Page.textContent
+    expect(theme0Prose).toContain('今天 AI · 半導體 群 2 檔 · 群淨貢獻 +4,110')
+    expect(theme0Prose).toContain('領頭: 台積電 +4.20%; 拖累: 聯發科 -3.50%')
+    expect(theme0Prose).toContain('「今天 AI · 半導體 群 2 檔 · 群淨貢獻 +4,110。」')
+    expect(theme0Prose).toContain('群淨貢獻+4,110')
+    expect(theme0Prose).toContain('群平均報酬+4.04%')
+
+    expect(document.querySelector('[data-print-bind="theme-0-num"]').textContent).toBe('§ 2.1')
+    expect(document.querySelector('[data-print-bind="theme-1-num"]').textContent).toBe('§ 2.2')
+    expect(document.querySelector('[data-print-bind="theme-2-num"]').textContent).toBe('§ 2.3')
+    expect(document.querySelector('[data-print-bind="theme-0-page-header"]').textContent).toBe(
+      '§ 2.1 · AI · 半導體'
+    )
+    expect(document.querySelector('[data-print-bind="theme-1-page-header"]').textContent).toBe(
+      '§ 2.2 · 半導體下游'
+    )
+    expect(document.querySelector('[data-print-bind="theme-2-page-header"]').textContent).toBe(
+      '§ 2.3 · 金融'
+    )
+    expect(document.body.textContent).not.toMatch(/mockup AI|the AI current|法說會|摩根|央行/)
+    expect(document.body.textContent).not.toMatch(/NaN|undefined/)
+  })
+
+  it('§3.6.C P3-P5 theme card sort deprioritizes holdings with missing today data (regression PDF #411)', () => {
+    // 2026-06-09 dogfood report on jcv-dev: §2.2 半導體下游 highest-cumulative
+    // warrant (702157 華星光 +26,840 cum) had `todayPnl=null` because FinMind
+    // close-price had not arrived yet. The card sort used cumulative magnitude
+    // only, so 702157 took the top-3 lead slot and rendered "—" as the page's
+    // headline contribution number, hiding the real top contributors of the
+    // day. Fix sorts holdings with available today data first; missing-today
+    // rows still appear if the group has fewer than 3 with today data, but
+    // they don't claim the headline slot.
+    seedDomWithThemes()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      themeSections: [
+        makeThemeSection('semi_downstream', '半導體下游', {
+          groupContribution: -370,
+          groupReturnPct: -2.6,
+          narrative: '半導體下游今天由台達電與華通拖累。',
+          holdings: [
+            {
+              code: '702157',
+              name: '華星光元大58購',
+              changePct: null,
+              todayPnl: null,
+              cumulativePnl: 26840,
+            },
+            {
+              code: '2308',
+              name: '台達電',
+              changePct: -1.96,
+              todayPnl: -90,
+              cumulativePnl: 2255,
+            },
+            {
+              code: '2313',
+              name: '華通',
+              changePct: -2.7,
+              todayPnl: -280,
+              cumulativePnl: 3540,
+            },
+          ],
+        }),
+      ],
+    })
+
+    const cards = document.querySelectorAll('[data-print-list="theme-0-cards"] .stock-card')
+    expect(cards).toHaveLength(3)
+    // 2313 華通 has the largest abs(cumulativePnl) among holdings with today data
+    expect(cards[0].querySelector('.code').textContent).toBe('2313')
+    // 2308 台達電 next
+    expect(cards[1].querySelector('.code').textContent).toBe('2308')
+    // 702157 ranked last despite +26,840 cum because todayPnl is null
+    expect(cards[2].querySelector('.code').textContent).toBe('702157')
+    // The headline contri slot of the leading card is NOT a dash anymore
+    expect(cards[0].querySelector('.contri').textContent).toBe('-280')
+    expect(cards[0].querySelector('.contri').textContent).not.toBe('—')
+  })
+
+  it('§3.6.C P3-P5 themes — fewer than 3 themeSections keeps balanced empty pages', () => {
+    seedDomWithThemes()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      themeSections: [
+        makeThemeSection('ai_semi', 'AI · 半導體', {
+          groupContribution: 4110,
+          groupReturnPct: 4.2,
+          narrative: '今天 AI · 半導體 群 1 檔 · 群淨貢獻 +4,110。',
+          holdings: [
+            {
+              code: '2330',
+              name: '台積電',
+              changePct: 4.2,
+              todayPnl: 4200,
+              cumulativePnl: 9000,
+            },
+          ],
+        }),
+      ],
+    })
+
+    expect(document.querySelector('[data-print-bind="theme-0-title"]').textContent).toBe(
+      'AI · 半導體'
+    )
+    expect(document.querySelector('[data-print-bind="theme-1-title"]').textContent).toBe(
+      '今日無顯著主題'
+    )
+    expect(document.querySelector('[data-print-bind="theme-2-title"]').textContent).toBe(
+      '今日無顯著主題'
+    )
+    const theme1Container = document.querySelector('[data-print-list="theme-1-cards"]')
+    expect(theme1Container).not.toBeNull()
+    expect(theme1Container.textContent).toContain('今天沒有更多顯著主題')
+    const theme1Page = document.querySelector('[data-print-bind="theme-1-title"]').closest('.page')
+    expect(theme1Page.textContent).toContain('今天沒有足夠的產業資料可產生章節導語')
+    expect(theme1Page.textContent).toContain('「無可引用的主題摘要」')
+    expect(theme1Page.textContent).toContain('持股0 檔')
+
+    expect(document.querySelector('[data-print-bind="theme-1-num"]').textContent).toBe('§ 2.2')
+    expect(document.querySelector('[data-print-bind="theme-2-num"]').textContent).toBe('§ 2.3')
+    expect(document.querySelector('[data-print-bind="theme-1-page-header"]').textContent).toBe(
+      '§ 2.2 · 留白'
+    )
+    expect(document.querySelector('[data-print-bind="theme-2-page-header"]').textContent).toBe(
+      '§ 2.3 · 留白'
+    )
+    expect(
+      document.querySelector('[data-print-bind="theme-1-page-header"]').textContent
+    ).not.toContain('the downstream current')
+    expect(
+      document.querySelector('[data-print-bind="theme-2-page-header"]').textContent
+    ).not.toContain('the banks current')
+    expect(document.body.textContent).not.toMatch(/NaN|undefined/)
+  })
+
+  it('§3.6.C P8 — fact-only checks + v3 PR-G three-section editor / tomorrow / accountability', () => {
+    seedDomWithThemes()
+    renderDailyPrint(SAMPLE_PAYLOAD)
+
+    // PR-G renamed `p8-lead` → `p8-editor-reflection` and split the
+    // single「明日之問」 surface into three sections (編輯反思 / 明日
+    // 預告 / 課責記錄). The mockup's invented stress assumption ("1.5%
+    // 回吐") must no longer appear in any P8 surface.
+    const editor = document.querySelector('[data-print-bind="p8-editor-reflection"]')
+    expect(editor).not.toBeNull()
+    expect(editor.textContent).not.toContain('1.5%')
+    expect(editor.textContent).not.toContain('回吐')
+    // Falls back to a derived line about the top contributor when the
+    // payload has no aiInsight body.
+    expect(editor.textContent).toContain('台積電')
+    expect(editor.textContent).toContain('+4,200')
+
+    const checks = document.querySelectorAll('[data-print-list="p8-checks-list"] .p8-check')
+    expect(checks.length).toBeGreaterThan(0)
+    expect(checks[0].querySelector('.t').textContent).toContain('台積電')
+    expect(checks[0].querySelector('.t').textContent).toMatch(
+      /貢獻最大|拖累最大|波動超過|順風|逆風/
+    )
+    expect(checks[0].querySelector('.ticker').textContent).toBe('2330')
+
+    // Sprint 3 commit 6 — accountability now reads `payload.accountability`
+    // built from analysisHistory. Without history, surface「資料累積中」
+    // copy honestly rather than a fabricated number.
+    const accountability = document.querySelector('[data-print-bind="p8-accountability-summary"]')
+    expect(accountability).not.toBeNull()
+    expect(accountability.textContent).toContain('資料累積中')
+    expect(accountability.textContent).not.toMatch(/\d+%/)
+  })
+
+  it('§3.6.C P8 — accountability still writes when changes is empty (Codex PR-G R1 #1)', () => {
+    seedDomWithThemes()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      changes: [],
+    })
+
+    // Even with no changes (tomorrow-list early-return path), the
+    // accountability surface must still be written by the renderer —
+    // not left as the seeded mockup text.
+    const accountability = document.querySelector('[data-print-bind="p8-accountability-summary"]')
+    expect(accountability).not.toBeNull()
+    expect(accountability.textContent).toContain('資料累積中')
+    expect(accountability.textContent).not.toContain('mockup accountability')
+  })
+
+  it('§3.6.C P8 — accountability surfaces 7d/30d hit rate when digest plumbed', () => {
+    seedDomWithThemes()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      accountability: {
+        pastDays: [
+          { date: '2026-05-09', predicted: 3, actual: 2, correct: true },
+          { date: '2026-05-08', predicted: 1, actual: 1, correct: true },
+          { date: '2026-05-07', predicted: 2, actual: 0, correct: false },
+          { date: '2026-05-06', predicted: 0, actual: 0, correct: null },
+          { date: '2026-05-05', predicted: 0, actual: 0, correct: null },
+          { date: '2026-05-04', predicted: 0, actual: 0, correct: null },
+          { date: '2026-05-03', predicted: 0, actual: 0, correct: null },
+          { date: '2026-04-30', predicted: 1, actual: 1, correct: true },
+        ],
+        hitRate7d: 50,
+        hitRate30d: 60,
+        streakCorrect: 2,
+      },
+    })
+
+    const accountability = document.querySelector('[data-print-bind="p8-accountability-summary"]')
+    expect(accountability).not.toBeNull()
+    expect(accountability.textContent).toContain('7 日命中率 50%')
+    expect(accountability.textContent).toContain('30 日 60%')
+    expect(accountability.textContent).toContain('連續命中 2 日')
+    // The per-day count summarizes the recent 7-day window, not every
+    // older day carried for the 30-day digest.
+    expect(accountability.textContent).toContain('近 7 日 2/3 日達標')
+  })
+
+  it('§3.6.C P8 tag taxonomy is exactly the documented enum (Codex C R1 #6)', () => {
+    seedDomWithThemes()
+    // Two changes: rank 0 = top contributor (alert >3%), rank 1 = pos < 3%
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      changes: [
+        {
+          code: '2330',
+          name: '台積電',
+          changePct: 4.2,
+          todayPnl: 4200,
+          industry: '半導體',
+          weightPct: 76,
+          value: 950000,
+        },
+        {
+          code: '2603',
+          name: '長榮',
+          changePct: 1.5,
+          todayPnl: 450,
+          industry: '航運',
+          weightPct: 6.8,
+          value: 84500,
+        },
+      ],
+    })
+    const tags = Array.from(
+      document.querySelectorAll('[data-print-list="p8-checks-list"] .p8-check .t')
+    ).map((el) => el.textContent)
+    // rank 0 (台積電 +4.2%) → alert wins → 波動超過 3%
+    expect(tags[0]).toContain('波動超過 3%')
+    // rank 1 (長榮 +1.5% positive, < 3%) → 今日順風
+    expect(tags[1]).toContain('今日順風')
+  })
+
+  it('SWEEP-45: a change with todayPnl null (no today move) is excluded from P8, not tagged 貢獻最大', () => {
+    seedDomWithThemes()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      changes: [
+        {
+          code: '2330',
+          name: '台積電',
+          changePct: 1.2,
+          todayPnl: 4200,
+          industry: '半導體',
+          weightPct: 76,
+          value: 950000,
+        },
+        // no 昨收 baseline → today move UNKNOWN. Must NOT surface as a P8 contributor.
+        {
+          code: '2881',
+          name: '富邦金',
+          changePct: null,
+          todayPnl: null,
+          industry: '金融',
+          weightPct: 7,
+          value: 84500,
+        },
+      ],
+    })
+    const rows = Array.from(
+      document.querySelectorAll('[data-print-list="p8-checks-list"] .p8-check .t')
+    ).map((el) => el.textContent)
+    const joined = rows.join(' ')
+    expect(joined).toContain('台積電') // the real mover stays
+    expect(joined).not.toContain('富邦金') // the unknown-delta holding is excluded
+    expect(joined).not.toMatch(/富邦金.*(貢獻最大|今日順風)/)
+  })
+
+  it('§3.6.C P8 tag taxonomy — non-rank-0 negative pnl renders 今日逆風', () => {
+    seedDomWithThemes()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      changes: [
+        {
+          code: '2330',
+          name: '台積電',
+          changePct: 4.2,
+          todayPnl: 4200,
+          industry: '半導體',
+          weightPct: 76,
+          value: 950000,
+        },
+        {
+          code: '2454',
+          name: '聯發科',
+          changePct: -1.2,
+          todayPnl: -90,
+          industry: '半導體',
+          weightPct: 19,
+          value: 240000,
+        },
+      ],
+    })
+    const tags = Array.from(
+      document.querySelectorAll('[data-print-list="p8-checks-list"] .p8-check .t')
+    ).map((el) => el.textContent)
+    expect(tags[0]).toContain('波動超過 3%')
+    expect(tags[1]).toContain('今日逆風')
+  })
+
+  it('§3.6.C P8 tag taxonomy — rank 0 positive non-alert renders 貢獻最大 (Codex C R2 #4)', () => {
+    seedDomWithThemes()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      changes: [
+        {
+          code: '2330',
+          name: '台積電',
+          changePct: 2,
+          todayPnl: 2000,
+          industry: '半導體',
+          weightPct: 76,
+          value: 950000,
+        },
+      ],
+    })
+    const tags = Array.from(
+      document.querySelectorAll('[data-print-list="p8-checks-list"] .p8-check .t')
+    ).map((el) => el.textContent)
+    expect(tags[0]).toContain('貢獻最大')
+    expect(tags[0]).not.toContain('波動超過')
+    expect(tags[0]).not.toContain('拖累最大')
+  })
+
+  it('§3.6.C P8 tag taxonomy — rank 0 negative non-alert renders 拖累最大', () => {
+    seedDomWithThemes()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      changes: [
+        {
+          code: '2330',
+          name: '台積電',
+          changePct: -2,
+          todayPnl: -2000,
+          industry: '半導體',
+          weightPct: 76,
+          value: 950000,
+        },
+      ],
+    })
+    const tags = Array.from(
+      document.querySelectorAll('[data-print-list="p8-checks-list"] .p8-check .t')
+    ).map((el) => el.textContent)
+    expect(tags[0]).toContain('拖累最大')
+    expect(tags[0]).not.toContain('波動超過')
+  })
+
+  it('falls back to「今日淨額 0」copy when totalTodayPnl is exactly 0 (Codex C2 R1 #4)', () => {
+    seedDom()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalTodayPnl: 0,
+      portfolioReturnPct: 0,
+      topContributors: [{ code: '2330', name: '台積電', todayPnl: 4200 }],
+    })
+    const sub = document.querySelector('[data-print-bind="kpi-top-contrib-sub"]')
+    expect(sub.textContent).toContain('今日淨額 0')
+    // No fake denominator-1 percentage
+    expect(sub.textContent).not.toMatch(/占今日 \d+%/)
+  })
+
+  it('caps >20 rollCallRows within each bucket and renders a collapsed remainder row', () => {
+    seedDom()
+    const rollCallRows = Array.from({ length: 30 }, (_, index) => ({
+      code: String(9100 + index),
+      name: `測試持股 ${index}`,
+      industry: 'IC 設計',
+      industryGroup: 'ai_semi',
+      changePct: index % 2 === 0 ? 1 : -1,
+      todayPnl: index * 10,
+      cumulativePnl: index === 29 ? -9999 : index,
+      daysHeld: null,
+    }))
+    renderDailyPrint({ ...SAMPLE_PAYLOAD, rollCallRows, changes: [] })
+
+    const rollCall = document.querySelector('[data-print-list="roll-call-rows"]')
+    const rows = rollCall.querySelectorAll('.industry-row')
+    expect(rows).toHaveLength(5)
+    expect(rows[0].querySelector('.code').textContent).toBe('9129')
+    expect(rollCall.querySelector('.industry-row.is-collapsed').textContent).toContain('+ 26 檔')
+    expect(document.querySelector('[data-print-bind="roll-call-title"]').textContent).toBe(
+      '30 檔的今日成績'
+    )
+  })
+
+  it('clears mockup fallback when valid payload has no changes — small portfolios still render real rows', () => {
+    seedDom()
+    // Empty changes payload — no static mockup leakage
+    const empty = { ...SAMPLE_PAYLOAD, changes: [] }
+    renderDailyPrint(empty)
+    const rollCall = document.querySelector('[data-print-list="roll-call-rows"]')
+    expect(rollCall.querySelector('.mockup-fallback')).toBeNull()
+    expect(rollCall.textContent).toContain('今日無持倉異動')
+
+    // Now reset DOM and try with a 2-row portfolio — title should say「2 檔」
+    seedDom()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      rollCallRows: [],
+      changes: SAMPLE_PAYLOAD.changes.slice(0, 2),
+    })
+    expect(document.querySelector('[data-print-bind="roll-call-title"]').textContent).toBe(
+      '2 檔的今日成績'
+    )
+  })
+})

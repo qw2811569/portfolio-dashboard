@@ -1,0 +1,30 @@
+[Unit]
+Description=Sealed staging CI queue controller (disabled until native approval)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/opt/jcv-staging-ci-queue/current/controller.json
+
+[Service]
+Type=simple
+User=chenkuichen
+Group=chenkuichen
+UMask=0077
+# Installer must seal this launcher and pin both controller and policy digests.
+ExecStart=/usr/bin/python3 -I -B /opt/jcv-staging-ci-queue/current/staging-ci-queue-consumer.py --policy /etc/jcv-staging-ci-queue/policy.json --policy-sha256 DISABLED_UNTIL_REVIEWED_POLICY_SHA256
+StateDirectory=jcv-staging-ci-queue
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/jcv-staging-ci-queue
+# SDK writes its own known-hosts file before launching ssh; private namespace only.
+# Provision this private source directory before any future native start.
+BindPaths=/var/lib/jcv-staging-ci-queue/ssh:/home/chenkuichen/.ssh
+# gcloud/SSH mutable caches must stay inside the private service state.
+Environment=CLOUDSDK_CONFIG=/var/lib/jcv-staging-ci-queue/gcloud
+TimeoutStopSec=30
+
+# No Install section: this source candidate does not enable a service.

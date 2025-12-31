@@ -1,0 +1,838 @@
+import { captureClientDiagnostic } from '../lib/runtimeLogger.js'
+import { useCallback, useMemo, useRef, useState } from 'react'
+import {
+  MARKET_PRICE_CACHE_KEY,
+  MARKET_PRICE_SYNC_KEY,
+  PORTFOLIO_ALIAS_TO_SUFFIX,
+  PORTFOLIO_VIEW_MODE,
+  POST_CLOSE_SYNC_MINUTES,
+  STATUS_MESSAGE_TIMEOUT_MS,
+} from '../constants.js'
+import { API_ENDPOINTS } from '../lib/apiEndpoints.js'
+import { APP_DIALOG_MESSAGES, APP_TOAST_MESSAGES } from '../lib/appMessages.js'
+import {
+  getTaipeiClock,
+  isMarketDateForClock,
+  parseStoredDate,
+  todayStorageDate,
+  priceEvidenceRetryDecision,
+} from '../lib/datetime.js'
+import { getEventStockCodes } from '../lib/eventUtils.js'
+import { applyMarketQuotesToHoldings, resolveHoldingPrice } from '../lib/holdings.js'
+import {
+  buildOfficialCloseQuotes,
+  buildOfficialPriceRows,
+  fetchOfficialClosePrices,
+} from '../lib/officialCloseOverlay.js'
+import {
+  buildPostCloseSyncMeta,
+  canRunPostClosePriceSync,
+  createEmptyMarketPriceCache,
+  extractBestPrice,
+  extractYesterday,
+  getCachedQuotesForCodes,
+  normalizeMarketPriceCache,
+  normalizeMarketPriceSync,
+  isTradingDay,
+  resolveLastTradingDayKey,
+} from '../lib/market.js'
+import { mergeEventQuoteHistory, selectEventQuotePacket } from '../lib/eventQuoteHistory.js'
+import {
+  marketSyncBudgetDecision,
+  readMarketSyncBudget,
+  reserveMarketSyncAttempt,
+} from '../lib/marketSyncBudget.js'
+import {
+  buildTwseBatchQueries,
+  collectTrackedCodes as collectTrackedCodesFromPortfolios,
+} from '../lib/marketSyncRuntime.js'
+import { fetchMarketQuotesWithDegradedFallback } from '../lib/marketQuoteFallback.js'
+import { pfKey, readStorageValue, save } from '../lib/portfolioUtils.js'
+import { formatAsOfMonthDay } from '../lib/asOfPresentation.js'
+import { headlineTargetSession } from '../lib/portfolioHeadlineEnvelope.js'
+import {
+  buildPriceSyncPresentation,
+  selectPriceSyncOutcome,
+  priceSyncAttemptMessage,
+  priceSyncGateMessage,
+} from '../lib/priceSyncPresentation.js'
+import { C } from '../theme.js'
+import {
+  createPriceAttempt,
+  createPriceRequestIdentity,
+  priceCoverage,
+  reconcilePriceEnvelope,
+  selectCompletePrices,
+} from '../lib/priceEnvelope.js'
+import { readPriceEnvelope, writePriceEnvelope } from '../lib/priceEnvelopeStorage.js'
+
+const DEFAULT_PRICE_RETRY_POLICY = Object.freeze({ enabled: false })
+
+function eventQuoteHorizon(clock = getTaipeiClock(new Date())) {
+  let key = clock.marketDate
+  if (isTradingDay(key) && clock.minutes < POST_CLOSE_SYNC_MINUTES) {
+    const previous = new Date(`${key}T00:00:00Z`)
+    previous.setUTCDate(previous.getUTCDate() - 1)
+    key = previous.toISOString().slice(0, 10)
+  }
+  return resolveLastTradingDayKey(key)
+}
+
+function selectLifecyclePrices(evidence, history, codes) {
+  const horizon = eventQuoteHorizon()
+  const certified = selectCompletePrices(evidence, codes)
+  const eligible =
+    certified && certified.asOf <= horizon && isTradingDay(certified.asOf) ? certified : null
+  const observed = selectEventQuotePacket(history, codes, horizon, isTradingDay)
+  return observed && (!eligible || observed.asOf > eligible.asOf) ? observed : eligible
+}
+
+// A non-failed attempt that asked upstream for a code and got no usable row has
+// answered it for that price session; retrying the same session cannot price
+// it. A later session, or a code the attempt never asked about, is no longer
+// excused here; a cache without eventQuotes still takes the legacy date check
+// in hasSuccessfulCurrentPrices, so a kept old price can pass as complete.
+function unquotedForSession(sync, clock) {
+  const attemptedAt = Date.parse(sync?.syncedAt)
+  if (!sync?.unquotedCodes || !Number.isFinite(attemptedAt)) return new Set()
+  return eventQuoteHorizon(getTaipeiClock(new Date(attemptedAt))) === eventQuoteHorizon(clock)
+    ? new Set(sync.unquotedCodes)
+    : new Set()
+}
+
+function hasColdStartGap(cache, sync, codes, clock) {
+  const unquoted = unquotedForSession(sync, clock)
+  return codes.some((code) => !cache?.prices?.[code] && !unquoted.has(code))
+}
+
+function hasSuccessfulCurrentPrices(cache, sync, codes, clock) {
+  if (
+    sync?.status !== 'success' ||
+    !isMarketDateForClock(sync.marketDate, clock) ||
+    !isMarketDateForClock(cache?.marketDate, clock) ||
+    !codes.length
+  )
+    return false
+  const unquoted = unquotedForSession(sync, clock)
+  const quotable = codes.filter((code) => !unquoted.has(code))
+  if (!quotable.every((code) => cache?.prices?.[code]?.price > 0)) return false
+  // Legacy caches predate per-code history. Once observations exist, a global
+  // date must not mark a mixed-date package complete for today's tracked set.
+  return (
+    !quotable.length ||
+    !cache.eventQuotes ||
+    selectEventQuotePacket(cache.eventQuotes, quotable, clock.marketDate, isTradingDay)?.asOf ===
+      clock.marketDate
+  )
+}
+
+/** @param {Record<string, any>} options */
+export function useMarketData({
+  holdings = [],
+  watchlist = [],
+  newsEvents = [],
+  portfoliosRef = { current: [] },
+  activePortfolioIdRef = { current: '' },
+  viewModeRef = { current: PORTFOLIO_VIEW_MODE },
+  setHoldings = () => {},
+  notifySaved = () => {},
+  requestConfirmation = async () => true,
+  priceRetryPolicy = DEFAULT_PRICE_RETRY_POLICY,
+} = {}) {
+  const [marketPriceCache, setMarketPriceCache] = useState(() =>
+    normalizeMarketPriceCache(readStorageValue(MARKET_PRICE_CACHE_KEY))
+  )
+  const [marketPriceSync, setMarketPriceSync] = useState(() =>
+    normalizeMarketPriceSync(readStorageValue(MARKET_PRICE_SYNC_KEY))
+  )
+  const [lastUpdate, setLastUpdate] = useState(() => {
+    const cachedSync = normalizeMarketPriceSync(readStorageValue(MARKET_PRICE_SYNC_KEY))
+    const cachedPrice = normalizeMarketPriceCache(readStorageValue(MARKET_PRICE_CACHE_KEY))
+    return parseStoredDate(cachedSync?.syncedAt || cachedPrice?.syncedAt)
+  })
+  const [refreshing, setRefreshing] = useState(false)
+
+  const [priceEvidence, setPriceEvidence] = useState(() => readPriceEnvelope())
+  const [priceRead, setPriceRead] = useState({
+    status: 'idle',
+    requestId: null,
+    generation: null,
+    requestedCodes: [],
+  })
+  const priceEvidenceRef = useRef(priceEvidence)
+  const priceReadIdentityRef = useRef(null)
+  const settledPriceReadRef = useRef(null)
+  const priceRetryBlockedRef = useRef(false)
+  const priceTaskRejectedRef = useRef(false)
+
+  const priceSyncInFlightRef = useRef(null)
+  const priceSelfHealRef = useRef({})
+
+  const persistMarketPriceState = useCallback(async (cache, syncMeta) => {
+    const normalizedCache = normalizeMarketPriceCache(cache)
+    const normalizedSync = normalizeMarketPriceSync(syncMeta)
+    // Two localStorage keys cannot commit atomically. Cache-first is deliberate:
+    // the quote/date LKG lands before sync becomes the commit record. Readers
+    // prefer cache.marketDate and treat a newer cache + older official envelope
+    // as soft-unavailable instead of trusting a torn attempt.
+    await save(MARKET_PRICE_CACHE_KEY, normalizedCache)
+    await save(MARKET_PRICE_SYNC_KEY, normalizedSync)
+    setMarketPriceCache(normalizedCache)
+    setMarketPriceSync(normalizedSync)
+    const syncedAt = parseStoredDate(normalizedSync?.syncedAt || normalizedCache?.syncedAt)
+    if (syncedAt) setLastUpdate(syncedAt)
+  }, [])
+
+  const collectTrackedCodes = useCallback(
+    () =>
+      collectTrackedCodesFromPortfolios({
+        portfolios: portfoliosRef.current,
+        currentActivePortfolioId: activePortfolioIdRef.current,
+        currentViewMode: viewModeRef.current,
+        liveState: {
+          holdings,
+          watchlist,
+          newsEvents,
+        },
+        readStorageValue,
+        pfKey,
+        portfolioAliasToSuffix: PORTFOLIO_ALIAS_TO_SUFFIX,
+        getEventStockCodes,
+        portfolioViewMode: PORTFOLIO_VIEW_MODE,
+      }),
+    [holdings, newsEvents, watchlist, portfoliosRef, activePortfolioIdRef, viewModeRef]
+  )
+
+  // Bounds the serverToday-only ping to once per Taipei day + blocks concurrent pings
+  // (see refreshCachedServerTodaySignal). { day: <YYYY-MM-DD>, inFlight: boolean }.
+  const serverTodayPingRef = useRef({ day: null, inFlight: false })
+
+  const fetchServerTodaySignal = useCallback(async (codes, timeoutMs = 5000) => {
+    const [code] = buildTwseBatchQueries(codes).flat()
+    if (!code) return null
+    const exCh = [`tse_${code}.tw`, `otc_${code}.tw`].join('|')
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+
+    // eslint-disable-next-line codebase-rules/no-component-trycatch -- server-today ping must degrade silently and keep cached prices
+    try {
+      const response = await fetch(`${API_ENDPOINTS.TWSE}?ex_ch=${encodeURIComponent(exCh)}`, {
+        signal: controller.signal,
+      })
+      const data = await response.json()
+      if (!response.ok) return null
+      const serverToday = String(data?.serverToday || '').trim()
+      return serverToday || null
+    } catch {
+      return null
+    } finally {
+      clearTimeout(timer)
+    }
+  }, [])
+
+  const refreshCachedServerTodaySignal = useCallback(
+    async ({ trackedCodes = [], cachedPrice = null, cachedSync = null, timeoutMs = 5000 } = {}) => {
+      if (!Array.isArray(trackedCodes) || trackedCodes.length === 0) return cachedPrice
+      // Self-bound the serverToday-only ping to at most ONCE per Taipei calendar day across
+      // ALL callers + block concurrent pings. usePostCloseSilentSync is guarded, but the gated
+      // ping is also reachable unguarded via getMarketQuotesForCodes (useEventLifecycleSync /
+      // useStressTestWorkflow), so the guard must live here, not at the caller (Qwen/audit
+      // PR #487 B1/F3). serverToday changes once per calendar day, so day-granularity is enough.
+      const dedupDay = todayStorageDate()
+      if (serverTodayPingRef.current.inFlight) return cachedPrice
+      if (serverTodayPingRef.current.day === dedupDay) return cachedPrice
+      serverTodayPingRef.current = { day: dedupDay, inFlight: true }
+      try {
+        const serverToday = await fetchServerTodaySignal(trackedCodes, timeoutMs)
+        if (!serverToday) return cachedPrice
+
+        const nextSync = {
+          ...(cachedSync || {}),
+          serverToday,
+        }
+        const nextCache = cachedPrice || createEmptyMarketPriceCache()
+        await persistMarketPriceState(nextCache, nextSync)
+        // Return the ORIGINAL cache (possibly null), never the empty placeholder: the caller
+        // feeds this into applyMarketQuotesToHoldings, and an empty {prices:{}} would zero every
+        // holding's price. The empty cache is only persisted to carry serverToday forward; the
+        // cold-start fetch path is what actually seeds prices when the cache is empty (PR #487).
+        return cachedPrice
+      } finally {
+        serverTodayPingRef.current.inFlight = false
+      }
+    },
+    [fetchServerTodaySignal, persistMarketPriceState]
+  )
+
+  const fetchPostCloseQuotes = useCallback(async (codes, timeoutMs = 8000, options = {}) => {
+    const normalizedCodes = buildTwseBatchQueries(codes).flat()
+    if (normalizedCodes.length === 0) return { quotes: {}, failedCodes: [], marketDate: null }
+    const attemptClock = getTaipeiClock(new Date())
+    const identity = createPriceRequestIdentity()
+    priceTaskRejectedRef.current = false
+    priceReadIdentityRef.current = identity
+    setPriceRead({ ...identity, status: 'loading', requestedCodes: normalizedCodes })
+    const settle = (rows, errorCode = null) => {
+      const attempt = createPriceAttempt({
+        ...identity,
+        requestedCodes: normalizedCodes,
+        rows,
+        settledAt: new Date().toISOString(),
+        errorCode,
+      })
+      // Another tab may have committed while this fetch was in flight. Rebase
+      // whole packages on that validated record; never join rows/generations.
+      const previous = readPriceEnvelope() || priceEvidenceRef.current
+      const record = reconcilePriceEnvelope(previous, attempt, priceReadIdentityRef.current)
+      if (record === previous) return
+      const previousRetry = previous?.retry
+      // Premarket/weekend legacy reads must not spend the post-close budget.
+      // Bind the eligible attempt to its start session, even across midnight.
+      if (
+        isTradingDay(attemptClock.marketDate) &&
+        attemptClock.minutes >= POST_CLOSE_SYNC_MINUTES
+      ) {
+        const day = attemptClock.marketDate
+        record.retry = {
+          day,
+          attempts: (previousRetry?.day === day ? previousRetry.attempts : 0) + 1,
+          lastAttemptAt: attempt.settledAt,
+        }
+      } else if (previousRetry) {
+        record.retry = previousRetry
+      }
+      const stored = writePriceEnvelope(record)
+      priceRetryBlockedRef.current = !stored.ok
+      if (stored.ok) {
+        priceEvidenceRef.current = stored.record
+        setPriceEvidence(stored.record)
+      }
+      const outcome = {
+        ...attempt,
+        status: stored.ok ? attempt.status : 'failed',
+        errorCode: stored.errorCode || errorCode,
+      }
+      settledPriceReadRef.current = outcome
+      setPriceRead(outcome)
+      return outcome
+    }
+    // eslint-disable-next-line codebase-rules/no-component-trycatch -- ticket=QP reason=actual-price-read-must-settle-reject-and-abort
+    try {
+      const logFailures = options?.logFailures !== false
+      const {
+        quotes,
+        failedCodes,
+        marketDate: observedMarketDate,
+        serverToday: observedServerToday,
+        priceRows = {},
+      } = await fetchMarketQuotesWithDegradedFallback(normalizedCodes, {
+        timeoutMs,
+        logFailures,
+        includeEvidence: true,
+        signal: options.signal,
+        fetchImpl: fetch,
+        now: () => new Date(),
+        extractBestPrice,
+        extractYesterday,
+        onBatchError: ({ error, batchIndex }) => {
+          console.warn(`收盤價同步批次 ${batchIndex + 1} 失敗:`, error)
+        },
+        onFinMindFallbackError: ({ error, code }) => {
+          console.warn(`FinMind 降級價格 fallback (${code}) 失敗:`, error)
+        },
+      })
+
+      // 永豐 official close is the authoritative settlement price for the SAME trading
+      // day TWSE reported (same-day guard inside buildOfficialCloseQuotes). Tier 1
+      // overlays codes TWSE quoted (price level only, yesterday/change preserved);
+      // Tier 2 RESCUES codes TWSE missed (mis degraded/dropped) when Shioaji has
+      // close + previousClose, so a flaky TWSE response no longer leaves a held code
+      // with no quote. Non-throwing: endpoint down → quotes stand.
+      const official = await fetchOfficialClosePrices(timeoutMs, { signal: options.signal })
+      if (options.signal?.aborted) throw new DOMException('Price read aborted', 'AbortError')
+      const {
+        officialAsOf,
+        overrides: officialOverrides,
+        rescued: officialRescued,
+        failedCodes: reconciledFailedCodes,
+      } = buildOfficialCloseQuotes({
+        quotes,
+        official,
+        requestedCodes: new Set(normalizedCodes),
+        observedMarketDate,
+        failedCodes,
+      })
+
+      const officialRows = buildOfficialPriceRows(official, normalizedCodes)
+      // A full older official package is selectable without the MIS global date.
+      // Neither branch reuses rows from earlier attempts/generations.
+      const candidateRows = priceCoverage(officialRows, normalizedCodes).valuationComplete
+        ? officialRows
+        : { ...priceRows, ...officialRows }
+      const attempt = settle(candidateRows)
+      const eventRows = Object.fromEntries(
+        Object.entries(quotes).flatMap(([code, quote]) => {
+          const row =
+            priceRows[code]?.price === quote.price
+              ? priceRows[code]
+              : officialRows[code]?.price === quote.price
+                ? officialRows[code]
+                : null
+          return row && row.asOf <= eventQuoteHorizon(attemptClock) && isTradingDay(row.asOf)
+            ? [[code, row]]
+            : []
+        })
+      )
+      return {
+        quotes,
+        attempt,
+        eventRows,
+        // ROOT-B: the overlay reconciles failedCodes (rescued codes drop out), so a
+        // Tier-2 rescue no longer leaves a false "部分失敗" status.
+        failedCodes: reconciledFailedCodes,
+        marketDate: observedMarketDate,
+        serverToday: observedServerToday,
+        officialCloseAsOf: officialAsOf,
+        officialCloseOverrides: officialOverrides,
+        officialCloseRescued: officialRescued,
+        officialCloseResult: official,
+      }
+    } catch (error) {
+      settle({}, error?.name === 'AbortError' ? 'PRICE_READ_ABORTED' : 'PRICE_READ_REJECTED')
+      throw error
+    }
+  }, [])
+
+  const syncPostClosePrices = useCallback(
+    async ({ silent = false, force = false, evidenceRetry = false, signal } = {}) => {
+      // The shared task produces a result; each manual subscriber owns its
+      // notification even when it joins a silent task already in flight.
+      const deliver = async (task, joined = false) => {
+        // eslint-disable-next-line codebase-rules/no-component-trycatch -- ticket=1414 reason=manual-subscriber-owns-rejection-feedback
+        try {
+          const result = await task
+          // A serverToday ping or gated silent no-op is not a price attempt.
+          // A joining manual repair must run its own intent after that task.
+          if (!silent && joined && force && !result.attempted)
+            return syncPostClosePrices({ silent: false, force: true, signal })
+          if (!silent) notifySaved(result.message, result.duration)
+          return result.cache
+        } catch (error) {
+          if (!silent) notifySaved(APP_TOAST_MESSAGES.priceSyncFailedRetry)
+          throw error
+        }
+      }
+      if (priceSyncInFlightRef.current) return deliver(priceSyncInFlightRef.current, true)
+      let attemptedPriceRead = false
+      const task = (async () => {
+        const currentViewMode = viewModeRef.current
+        const cachedSync =
+          normalizeMarketPriceSync(readStorageValue(MARKET_PRICE_SYNC_KEY)) || marketPriceSync
+        const cachedPrice =
+          normalizeMarketPriceCache(readStorageValue(MARKET_PRICE_CACHE_KEY)) || marketPriceCache
+        const trackedCodes = collectTrackedCodes()
+        const durable = readPriceEnvelope() || priceEvidenceRef.current
+        const priorOutcome = selectPriceSyncOutcome(settledPriceReadRef.current, durable)
+        const retryState = durable?.retry
+        const retry =
+          evidenceRetry || priceRetryPolicy.enabled
+            ? {
+                ...priceRetryPolicy,
+                completeAsOf: selectCompletePrices(durable, trackedCodes)?.asOf,
+                attempts: retryState?.day === todayStorageDate() ? retryState.attempts : 0,
+                lastAttemptAt:
+                  retryState?.day === todayStorageDate() ? retryState.lastAttemptAt : null,
+              }
+            : {}
+        const gate = canRunPostClosePriceSync(new Date(), cachedSync, retry)
+        const hasCurrentPrices = hasSuccessfulCurrentPrices(
+          cachedPrice,
+          cachedSync,
+          trackedCodes,
+          getTaipeiClock()
+        )
+        const allowForcedRetry =
+          (force || (evidenceRetry && (priceRetryPolicy.enabled || !hasCurrentPrices))) &&
+          trackedCodes.length > 0
+        let attemptedColdStart = false
+
+        if (
+          silent &&
+          priceRetryPolicy.enabled &&
+          !gate.allowed &&
+          gate.reason.startsWith('evidence-')
+        )
+          return {
+            cache: cachedPrice,
+            reason: gate.reason,
+            message: priceSyncGateMessage(gate.reason, priorOutcome),
+          }
+
+        if (!gate.allowed && !allowForcedRetry) {
+          // Non-trading cold starts may fetch the previous complete session.
+          // Failed cold starts use the same expiring budget as every caller.
+          const isColdStart =
+            hasColdStartGap(cachedPrice, cachedSync, trackedCodes, gate.clock) &&
+            trackedCodes.length > 0 &&
+            (gate.reason === 'market-closed' || gate.reason === 'before-close')
+
+          if (!isColdStart) {
+            const refreshedCachedPrice = await refreshCachedServerTodaySignal({
+              trackedCodes,
+              cachedPrice,
+              cachedSync,
+              timeoutMs: silent ? 5000 : 3000,
+            })
+            const message = priceSyncGateMessage(gate.reason, priorOutcome)
+            if (refreshedCachedPrice?.prices && currentViewMode === PORTFOLIO_VIEW_MODE) {
+              setHoldings((prev) => applyMarketQuotesToHoldings(prev, refreshedCachedPrice.prices))
+            }
+            return { cache: refreshedCachedPrice, reason: gate.reason, message }
+          }
+          // Keep the legacy stamp for compatibility, not as a retry veto.
+          attemptedColdStart = true
+        }
+
+        if (trackedCodes.length === 0) {
+          return { cache: cachedPrice, message: APP_TOAST_MESSAGES.priceSyncNoTrackedCodes }
+        }
+
+        // force is a data repair intent, never permission for an automatic
+        // caller to bypass backoff. A user may explicitly retry; it still
+        // reserves an attempt and joins any existing task.
+        const decision = marketSyncBudgetDecision(readMarketSyncBudget())
+        if (silent && (!decision.allowed || priceRetryBlockedRef.current))
+          return {
+            cache: cachedPrice,
+            reason: decision.reason,
+            message: priceSyncGateMessage(decision.reason, priorOutcome),
+          }
+        const reservation = reserveMarketSyncAttempt()
+        if (!reservation.ok) {
+          priceRetryBlockedRef.current = true
+          if (silent)
+            return {
+              cache: cachedPrice,
+              reason: 'storage-failed',
+              message: priceSyncGateMessage('storage-failed', priorOutcome),
+            }
+          // Storage is a fail-closed boundary for automation. An explicit user
+          // retry can still read prices when persistence/quota is unavailable.
+        } else {
+          priceRetryBlockedRef.current = false
+        }
+        const syncedAt = new Date().toISOString()
+        attemptedPriceRead = true
+        const {
+          quotes,
+          attempt,
+          failedCodes,
+          marketDate: observedMarketDate,
+          serverToday: observedServerToday,
+          officialCloseResult,
+          eventRows,
+        } = await fetchPostCloseQuotes(trackedCodes, silent ? 15000 : 8000, {
+          logFailures: !silent,
+          signal,
+        })
+        // Preserve the legacy stamp without using it to permanently veto retries.
+        const coldStartDay = attemptedColdStart
+          ? todayStorageDate()
+          : (cachedSync?.coldStartDay ?? null)
+
+        // Shared meta builder owns date honesty; never fabricate an as-of for unaccepted data
+        // in the canonical market writer (audit PR #489).
+        const {
+          isFailure,
+          cache: nextCache,
+          sync: nextSync,
+        } = buildPostCloseSyncMeta({
+          quotes,
+          failedCodes,
+          observedMarketDate,
+          observedServerToday,
+          cachedPrice,
+          cachedSync,
+          syncedAt,
+          trackedCodes,
+          coldStartDay,
+          officialCloseResult,
+        })
+
+        const history = mergeEventQuoteHistory(cachedPrice?.eventQuotes, eventRows)
+        const eventCache = {
+          ...nextCache,
+          ...(Object.keys(history).length ? { eventQuotes: history } : {}),
+        }
+
+        if (isFailure) {
+          await persistMarketPriceState(eventCache, nextSync)
+          return {
+            cache: cachedPrice,
+            message: priceSyncAttemptMessage(attempt),
+            outcome: attempt,
+            attempted: true,
+          }
+        }
+
+        await persistMarketPriceState(eventCache, nextSync)
+        if (currentViewMode === PORTFOLIO_VIEW_MODE) {
+          setHoldings((prev) => applyMarketQuotesToHoldings(prev, nextCache.prices))
+        }
+
+        const message = priceSyncAttemptMessage(attempt)
+        return {
+          cache: nextCache,
+          message,
+          outcome: attempt,
+          duration: STATUS_MESSAGE_TIMEOUT_MS.LONG,
+          attempted: true,
+        }
+      })()
+        .catch((error) => {
+          // A failure before actual fetch has no durable attempt/budget. Do not
+          // turn that into an immediate 0ms automatic retry loop.
+          if (!attemptedPriceRead) priceTaskRejectedRef.current = true
+          throw error
+        })
+        .finally(() => {
+          priceSyncInFlightRef.current = null
+        })
+
+      priceSyncInFlightRef.current = task
+      return deliver(task)
+    },
+    [
+      collectTrackedCodes,
+      fetchPostCloseQuotes,
+      marketPriceCache,
+      marketPriceSync,
+      notifySaved,
+      persistMarketPriceState,
+      refreshCachedServerTodaySignal,
+      setHoldings,
+      viewModeRef,
+      priceRetryPolicy,
+    ]
+  )
+
+  const getPriceRetryDecision = useCallback(() => {
+    if (priceTaskRejectedRef.current)
+      return { allowed: false, reason: 'task-rejected-before-fetch' }
+    if (priceRetryBlockedRef.current) return { allowed: false, reason: 'storage-failed' }
+    const trackedCodes = collectTrackedCodes()
+    if (trackedCodes.length === 0) return { allowed: false, reason: 'no-codes' }
+    const clock = getTaipeiClock(new Date())
+    const durable = readPriceEnvelope() || priceEvidenceRef.current
+    const cachedPrice = normalizeMarketPriceCache(readStorageValue(MARKET_PRICE_CACHE_KEY))
+    const cachedSync = normalizeMarketPriceSync(readStorageValue(MARKET_PRICE_SYNC_KEY))
+    const coldStart = hasColdStartGap(cachedPrice, cachedSync, trackedCodes, clock)
+    if (!isTradingDay(clock.marketDate) || clock.minutes < POST_CLOSE_SYNC_MINUTES) {
+      if (!coldStart) return { allowed: false, reason: 'session-gate' }
+      return marketSyncBudgetDecision(readMarketSyncBudget())
+    }
+    if (selectCompletePrices(durable, trackedCodes)?.asOf === clock.marketDate)
+      return { allowed: false, reason: 'complete' }
+    // The shipped policy cannot produce QS-certified prices. A successful
+    // current-day observation covering every tracked code completes ordinary
+    // sync, while an explicitly enabled evidence policy can still revalidate.
+    if (
+      !priceRetryPolicy.enabled &&
+      hasSuccessfulCurrentPrices(cachedPrice, cachedSync, trackedCodes, clock)
+    )
+      return { allowed: false, reason: 'already-synced' }
+    const budget = marketSyncBudgetDecision(readMarketSyncBudget())
+    if (!priceRetryPolicy.enabled) return budget
+    const retry = durable?.retry
+    const evidenceDecision = priceEvidenceRetryDecision({
+      ...priceRetryPolicy,
+      targetDate: clock.marketDate,
+      completeAsOf: selectCompletePrices(durable, trackedCodes)?.asOf,
+      attempts: retry?.day === todayStorageDate() ? retry.attempts : 0,
+      lastAttemptAt: retry?.day === todayStorageDate() ? retry.lastAttemptAt : null,
+    })
+    if (!evidenceDecision.allowed && evidenceDecision.reason !== 'backoff') return evidenceDecision
+    if (!budget.allowed && budget.reason !== 'backoff') return budget
+    const delayMs = Math.max(budget.delayMs || 0, evidenceDecision.delayMs || 0)
+    return { allowed: delayMs === 0, reason: delayMs ? 'backoff' : 'retry-ready', delayMs }
+  }, [priceRetryPolicy, collectTrackedCodes])
+
+  const quoteStateRef = useRef(null)
+  quoteStateRef.current = { cache: marketPriceCache, sync: syncPostClosePrices }
+  const getMarketQuotesForCodes = useCallback(
+    async (codes, { ensureSynced = true, acceptedOnly = false } = {}) => {
+      const normalizedCodes = Array.from(
+        new Set((codes || []).map((code) => String(code || '').trim()).filter(Boolean))
+      )
+      if (normalizedCodes.length === 0) return {}
+      if (acceptedOnly) {
+        const cache =
+          normalizeMarketPriceCache(readStorageValue(MARKET_PRICE_CACHE_KEY)) ||
+          quoteStateRef.current.cache
+        const accepted = selectLifecyclePrices(
+          readPriceEnvelope() || priceEvidenceRef.current,
+          cache?.eventQuotes,
+          normalizedCodes
+        )
+        if (!accepted) return {}
+        return Object.fromEntries(
+          normalizedCodes.map((code) => [
+            code,
+            {
+              price: accepted.rows[code].price,
+              asOf: accepted.asOf,
+            },
+          ])
+        )
+      }
+      const cache = ensureSynced
+        ? await quoteStateRef.current.sync({ silent: true })
+        : normalizeMarketPriceCache(readStorageValue(MARKET_PRICE_CACHE_KEY)) ||
+          quoteStateRef.current.cache
+      return getCachedQuotesForCodes(cache, normalizedCodes)
+    },
+    []
+  )
+
+  const refreshPrices = useCallback(async () => {
+    if (refreshing) return
+    setRefreshing(true)
+    let manualSyncStarted = false
+
+    // eslint-disable-next-line codebase-rules/no-component-trycatch -- legacy/2026-05-03
+    try {
+      const clock = getTaipeiClock(new Date())
+      const hasMissingTrackedQuotes =
+        Array.isArray(holdings) &&
+        holdings.some((item) => {
+          const code = String(item?.code || '').trim()
+          return code && !(marketPriceCache?.prices?.[code]?.price > 0)
+        })
+      const isCompletedSession =
+        isTradingDay(clock.marketDate) && clock.minutes >= POST_CLOSE_SYNC_MINUTES
+      // Normalize compact (20260618) vs dashed (2026-06-18) — a raw === is always
+      // false and would make this never true / force-repair always fire.
+      const alreadySyncedToday = isMarketDateForClock(marketPriceSync?.marketDate, clock)
+
+      const confirmationOutcome = selectPriceSyncOutcome(
+        settledPriceReadRef.current,
+        priceEvidenceRef.current
+      )
+      const confirmationPackage = selectCompletePrices(
+        priceEvidenceRef.current,
+        confirmationOutcome?.requestedCodes ?? []
+      )
+      const confirmationDate = formatAsOfMonthDay(confirmationPackage?.asOf)
+      if (isCompletedSession && alreadySyncedToday && !hasMissingTrackedQuotes) {
+        const confirmed = await requestConfirmation(
+          APP_DIALOG_MESSAGES.priceSyncAlreadySynced(confirmationDate)
+        )
+        if (!confirmed) {
+          notifySaved(
+            confirmationDate
+              ? APP_TOAST_MESSAGES.priceSyncUseCache
+              : APP_TOAST_MESSAGES.priceSyncUseUnconfirmedCache,
+            STATUS_MESSAGE_TIMEOUT_MS.BRIEF
+          )
+          return
+        }
+      }
+
+      const shouldForceRepair =
+        Array.isArray(holdings) &&
+        (holdings.some(
+          (item) => item?.integrityIssue === 'missing-price' || resolveHoldingPrice(item) <= 0
+        ) ||
+          (isCompletedSession &&
+            (!isMarketDateForClock(marketPriceSync?.marketDate, clock) || hasMissingTrackedQuotes)))
+      const shouldForceManualRefresh = !isCompletedSession || alreadySyncedToday
+      manualSyncStarted = true
+      const cache = await syncPostClosePrices({
+        silent: false,
+        force: shouldForceRepair || shouldForceManualRefresh,
+      })
+
+      if (
+        cache?.prices &&
+        Object.keys(cache.prices).length > 0 &&
+        viewModeRef.current === PORTFOLIO_VIEW_MODE
+      ) {
+        setHoldings((prev) => applyMarketQuotesToHoldings(prev, cache.prices))
+      }
+    } catch (error) {
+      captureClientDiagnostic('market-price-sync-failed', new Error('market-price-sync-failed'), {
+        errorName: error?.name ?? 'unknown',
+      })
+      if (!manualSyncStarted) notifySaved(APP_TOAST_MESSAGES.priceSyncFailedRetry)
+    } finally {
+      setRefreshing(false)
+    }
+  }, [
+    holdings,
+    marketPriceCache,
+    marketPriceSync,
+    notifySaved,
+    refreshing,
+    requestConfirmation,
+    setHoldings,
+    syncPostClosePrices,
+    viewModeRef,
+  ])
+
+  const presentation = buildPriceSyncPresentation({
+    priceRead: priceRead.status === 'loading' ? settledPriceReadRef.current : priceRead,
+    evidence: priceEvidence,
+    cache: marketPriceCache,
+    targetSession: headlineTargetSession(
+      getTaipeiClock(),
+      marketPriceSync?.serverToday,
+      POST_CLOSE_SYNC_MINUTES
+    ),
+  })
+  const priceSyncStatusLabel = presentation.label
+  const priceSyncLoading = priceRead.status === 'loading'
+  const priceSyncStatusTone =
+    presentation.outcome?.status === 'failed'
+      ? C.down
+      : presentation.outcome
+        ? C.textSec
+        : C.textMute
+  const activePriceSyncAt = parseStoredDate(presentation.outcome?.settledAt)
+
+  const acceptedPriceVersion = useMemo(() => {
+    const codes = [
+      ...new Set([
+        ...Object.keys(marketPriceCache?.eventQuotes || {}),
+        ...[
+          priceEvidence?.latestAttempt,
+          priceEvidence?.lastComplete,
+          priceEvidence?.lastVerifiedCandidate,
+        ].flatMap((record) => Object.keys(record?.rows || {})),
+      ]),
+    ].sort()
+    return JSON.stringify(
+      codes.flatMap((code) => {
+        const selected = selectLifecyclePrices(priceEvidence, marketPriceCache?.eventQuotes, [code])
+        return selected ? [[code, selected.rows[code].price, selected.asOf]] : []
+      })
+    )
+  }, [priceEvidence, marketPriceCache])
+
+  return {
+    marketPriceCache,
+    marketPriceSync,
+    priceEvidence,
+    priceRead,
+    lastUpdate,
+    setLastUpdate,
+    refreshing,
+    priceSyncStatusLabel,
+    priceSyncLoading,
+    priceSyncStatusTone,
+    activePriceSyncAt,
+    refreshPrices,
+    syncPostClosePrices: Object.assign(syncPostClosePrices, { getPriceRetryDecision }),
+    getMarketQuotesForCodes: Object.assign(getMarketQuotesForCodes, { acceptedPriceVersion }),
+    priceSelfHealRef,
+  }
+}

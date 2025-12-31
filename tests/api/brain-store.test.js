@@ -1,0 +1,335 @@
+import { mkdtemp, stat } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import {
+  backupHoldingsBeforeWrite,
+  backupPersistentStateBeforeWrite,
+  buildHoldingsBackupKey,
+  isHoldingsRemoteAuthorityMisconfigured,
+  LEGACY_EVENTS_KEY,
+  LEGACY_HOLDINGS_KEY,
+  parseHoldingsBackupTime,
+  readBrain,
+  readBrainObject,
+  readPortfolioHoldingsWithVersion,
+  writeBrain,
+  writeBrainObject,
+  writePortfolioHoldingsIfVersion,
+} from '../../api/_lib/brain-store.js'
+import { validateHoldingsOverwrite } from '../../api/brain.js'
+import { createJsonStream } from './store-test-helpers.js'
+
+describe('api/_lib/brain-store.js', () => {
+  beforeEach(() => {
+    process.env.GCS_BUCKET_PRIVATE = 'jcv-dev-private'
+    process.env.STORAGE_PRIMARY_BRAIN = 'gcs'
+    process.env.STORAGE_SHADOW_READ_BRAIN = 'false'
+    process.env.STORAGE_SHADOW_WRITE_BRAIN = 'false'
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    delete process.env.GCS_BUCKET_PRIVATE
+    delete process.env.STORAGE_PRIMARY_BRAIN
+    delete process.env.STORAGE_SHADOW_READ_BRAIN
+    delete process.env.STORAGE_SHADOW_WRITE_BRAIN
+    delete process.env.STORAGE_PRIMARY_PORTFOLIO_EVENTS
+    delete process.env.STORAGE_SHADOW_READ_PORTFOLIO_EVENTS
+    delete process.env.STORAGE_SHADOW_WRITE_PORTFOLIO_EVENTS
+    delete process.env.STORAGE_PRIMARY_PORTFOLIO_HOLDINGS
+    delete process.env.STORAGE_SHADOW_READ_PORTFOLIO_HOLDINGS
+    delete process.env.STORAGE_SHADOW_WRITE_PORTFOLIO_HOLDINGS
+    delete process.env.HOLDINGS_BACKUP_RETENTION_DAYS
+  })
+
+  it('routes strategy-brain reads and writes through the brain env prefix', async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), 'brain-store-'))
+    const originalCwd = process.cwd()
+    process.chdir(tempDir)
+    vi.stubEnv('STORAGE_LOCAL_DATA_DIR', '')
+
+    try {
+      const gcsReadImpl = vi.fn().mockResolvedValue({
+        body: Buffer.from('{"version":4}'),
+      })
+      const gcsWriteImpl = vi.fn().mockResolvedValue({ generation: '1' })
+
+      const brain = await readBrain({ gcsReadImpl })
+      await writeBrain({ version: 5 }, { gcsWriteImpl })
+
+      expect(brain).toEqual({ version: 4 })
+      expect(gcsReadImpl).toHaveBeenCalledWith('jcv-dev-private', 'strategy-brain.json')
+      expect(gcsWriteImpl).toHaveBeenCalledWith(
+        'jcv-dev-private',
+        'strategy-brain.json',
+        expect.any(String),
+        expect.objectContaining({
+          public: false,
+        })
+      )
+    } finally {
+      process.chdir(originalCwd)
+    }
+  })
+
+  it('routes legacy events and holdings through separate portfolio env prefixes', async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), 'brain-portfolio-store-'))
+    const originalCwd = process.cwd()
+    process.chdir(tempDir)
+    vi.stubEnv('STORAGE_LOCAL_DATA_DIR', '')
+
+    try {
+      process.env.STORAGE_PRIMARY_BRAIN = 'vercel'
+      process.env.STORAGE_PRIMARY_PORTFOLIO_EVENTS = 'gcs'
+      process.env.STORAGE_PRIMARY_PORTFOLIO_HOLDINGS = 'gcs'
+      const brainPutImpl = vi.fn().mockResolvedValue({ ok: true })
+      const gcsWriteImpl = vi.fn().mockResolvedValue({ generation: '1' })
+
+      await writeBrain({ version: 6 }, { putImpl: brainPutImpl, token: 'blob-token' })
+      await writeBrainObject(LEGACY_EVENTS_KEY, [{ id: 'event-1' }], { gcsWriteImpl })
+      await writeBrainObject(LEGACY_HOLDINGS_KEY, [{ code: '2330' }], { gcsWriteImpl })
+
+      expect(brainPutImpl).toHaveBeenCalledWith(
+        'strategy-brain.json',
+        expect.any(String),
+        expect.objectContaining({ access: 'private' })
+      )
+      expect(gcsWriteImpl).toHaveBeenCalledWith(
+        'jcv-dev-private',
+        'events.json',
+        expect.any(String),
+        expect.objectContaining({ public: false })
+      )
+      expect(gcsWriteImpl).toHaveBeenCalledWith(
+        'jcv-dev-private',
+        'holdings.json',
+        expect.any(String),
+        expect.objectContaining({ public: false })
+      )
+    } finally {
+      process.chdir(originalCwd)
+    }
+  })
+
+  it('routes holdings versioned reads and CAS writes through the holdings store', async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), 'brain-holdings-cas-store-'))
+    const originalCwd = process.cwd()
+    process.chdir(tempDir)
+    vi.stubEnv('STORAGE_LOCAL_DATA_DIR', '')
+
+    try {
+      process.env.STORAGE_PRIMARY_PORTFOLIO_HOLDINGS = 'gcs'
+      process.env.STORAGE_SHADOW_READ_PORTFOLIO_HOLDINGS = 'false'
+      process.env.STORAGE_SHADOW_WRITE_PORTFOLIO_HOLDINGS = 'false'
+      const gcsReadWithVersionImpl = vi.fn().mockResolvedValue({
+        body: Buffer.from('[{"code":"2330","qty":1}]'),
+        generation: '7',
+      })
+      const gcsWriteIfGenerationImpl = vi.fn().mockResolvedValue({ generation: '8' })
+
+      const current = await readPortfolioHoldingsWithVersion({ gcsReadWithVersionImpl })
+      const result = await writePortfolioHoldingsIfVersion(
+        [{ code: '2330', qty: 2 }],
+        current.versionToken,
+        { gcsWriteIfGenerationImpl }
+      )
+
+      expect(current).toEqual({
+        payload: [{ code: '2330', qty: 1 }],
+        versionToken: '7',
+      })
+      expect(gcsReadWithVersionImpl).toHaveBeenCalledWith('jcv-dev-private', LEGACY_HOLDINGS_KEY)
+      expect(gcsWriteIfGenerationImpl).toHaveBeenCalledWith(
+        'jcv-dev-private',
+        LEGACY_HOLDINGS_KEY,
+        expect.any(String),
+        7,
+        expect.objectContaining({ public: false })
+      )
+      expect(result.versionToken).toBe('8')
+    } finally {
+      process.chdir(originalCwd)
+    }
+  })
+
+  it('detects holdings remote-authority misconfiguration from injected env', () => {
+    expect(
+      isHoldingsRemoteAuthorityMisconfigured({
+        env: { NODE_ENV: 'test' },
+      })
+    ).toBe(false)
+    expect(
+      isHoldingsRemoteAuthorityMisconfigured({
+        env: { NODE_ENV: 'test', STORAGE_PRIMARY_PORTFOLIO_HOLDINGS: 'vercel' },
+      })
+    ).toBe(true)
+    expect(
+      isHoldingsRemoteAuthorityMisconfigured({
+        env: { NODE_ENV: 'test', STORAGE_PRIMARY_PORTFOLIO_HOLDINGS: 'gcs' },
+      })
+    ).toBe(false)
+  })
+
+  it('does not promote holdings/events remote fallback reads into local cache', async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), 'brain-portfolio-no-promote-'))
+    const originalCwd = process.cwd()
+    process.chdir(tempDir)
+    vi.stubEnv('STORAGE_LOCAL_DATA_DIR', '')
+
+    try {
+      process.env.STORAGE_PRIMARY_PORTFOLIO_EVENTS = 'vercel'
+      process.env.STORAGE_SHADOW_READ_PORTFOLIO_EVENTS = 'false'
+      process.env.STORAGE_SHADOW_WRITE_PORTFOLIO_EVENTS = 'false'
+      process.env.STORAGE_PRIMARY_PORTFOLIO_HOLDINGS = 'vercel'
+      process.env.STORAGE_SHADOW_READ_PORTFOLIO_HOLDINGS = 'false'
+      process.env.STORAGE_SHADOW_WRITE_PORTFOLIO_HOLDINGS = 'false'
+      const getImpl = vi.fn(async (key) => ({
+        stream: createJsonStream(
+          key === LEGACY_EVENTS_KEY ? [{ id: 'event-remote' }] : [{ code: '2330', qty: 1 }]
+        ),
+      }))
+
+      await expect(
+        readBrainObject(LEGACY_EVENTS_KEY, { getImpl, token: 'blob-token' })
+      ).resolves.toEqual([{ id: 'event-remote' }])
+      await expect(
+        readBrainObject(LEGACY_HOLDINGS_KEY, { getImpl, token: 'blob-token' })
+      ).resolves.toEqual([{ code: '2330', qty: 1 }])
+
+      await expect(stat(path.join(tempDir, 'data', LEGACY_EVENTS_KEY))).rejects.toMatchObject({
+        code: 'ENOENT',
+      })
+      await expect(stat(path.join(tempDir, 'data', LEGACY_HOLDINGS_KEY))).rejects.toMatchObject({
+        code: 'ENOENT',
+      })
+    } finally {
+      process.chdir(originalCwd)
+    }
+  })
+
+  it('rejects empty, partial, and seed fallback holdings writes unless explicitly confirmed', () => {
+    const previousHoldings = [
+      { code: '2308', qty: 1 },
+      { code: '2330', qty: 1 },
+      { code: '2454', qty: 1 },
+      { code: '2317', qty: 1 },
+    ]
+
+    expect(() => validateHoldingsOverwrite([], { previousHoldings })).toThrow(/confirmOverwrite/)
+    expect(() =>
+      validateHoldingsOverwrite([{ code: '2308', qty: 1 }], { previousHoldings })
+    ).toThrow(/drops from 4 to 1/)
+
+    expect(() =>
+      validateHoldingsOverwrite([{ code: '2308', qty: 1, __seedFallback: true }], {
+        previousHoldings,
+        confirmOverwrite: true,
+      })
+    ).toThrow(/seed fallback/)
+
+    expect(
+      validateHoldingsOverwrite([], {
+        previousHoldings,
+        confirmOverwrite: true,
+      })
+    ).toMatchObject({
+      destructive: true,
+      incomingCount: 0,
+      previousCount: 4,
+    })
+  })
+
+  it('writes a dated holdings backup and purges expired backups through the holdings store adapter', async () => {
+    const now = new Date('2026-05-31T00:00:15+08:00')
+    const store = {
+      write: vi.fn().mockResolvedValue({ ok: true }),
+      list: vi
+        .fn()
+        .mockResolvedValue([
+          { key: 'holdings-backup/2026-01/2026-01-01-000000-me.json' },
+          { key: 'holdings-backup/2026-05/2026-05-30-000000-me.json' },
+        ]),
+      delete: vi.fn().mockResolvedValue({ ok: true }),
+    }
+
+    const result = await backupHoldingsBeforeWrite({
+      portfolioId: 'me',
+      previousHoldings: [{ code: '2308', qty: 1 }],
+      nextHoldings: [{ code: '2308', qty: 2 }],
+      now,
+      retentionDays: 90,
+      store,
+      logger: { warn: vi.fn() },
+    })
+
+    expect(result).toMatchObject({
+      ok: true,
+      key: buildHoldingsBackupKey({ portfolioId: 'me', now }),
+    })
+    expect(store.write).toHaveBeenCalledWith(
+      'holdings-backup/2026-05/2026-05-31-000015-me.json',
+      expect.objectContaining({
+        type: 'holdings-prewrite-backup',
+        previousHoldings: [{ code: '2308', qty: 1 }],
+        nextHoldingsCount: 1,
+      }),
+      expect.any(Object)
+    )
+    expect(store.list).toHaveBeenCalledWith('holdings-backup/', expect.any(Object))
+    expect(store.delete).toHaveBeenCalledWith(
+      'holdings-backup/2026-01/2026-01-01-000000-me.json',
+      expect.any(Object)
+    )
+    expect(store.delete).not.toHaveBeenCalledWith(
+      'holdings-backup/2026-05/2026-05-30-000000-me.json',
+      expect.any(Object)
+    )
+  })
+
+  it('round-trips Taipei backup timestamps to the originating UTC epoch', () => {
+    const now = new Date('2026-05-31T00:00:15+08:00')
+    const key = buildHoldingsBackupKey({ portfolioId: 'me', now })
+
+    expect(parseHoldingsBackupTime(key)).toBe(Math.floor(now.getTime() / 1000) * 1000)
+  })
+
+  it('backs up the exact prior persistent-state payload before overwrite', async () => {
+    const store = {
+      write: vi.fn().mockResolvedValue({
+        remoteErrors: [],
+        remoteResults: [{ backend: 'gcs' }],
+      }),
+      list: vi.fn().mockResolvedValue([]),
+      delete: vi.fn().mockResolvedValue({ ok: true }),
+    }
+    const previousPayload = [{ id: 'event-old', title: '舊事件' }]
+    const now = new Date('2026-05-31T00:00:15+08:00')
+
+    const result = await backupPersistentStateBeforeWrite({
+      sourceKey: LEGACY_EVENTS_KEY,
+      previousPayload,
+      now,
+      store,
+    })
+
+    expect(result.ok).toBe(true)
+    expect(store.write).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^persistent-state-backup\/events\/2026-05\/2026-05-31-000015-\d+-[a-zA-Z0-9_-]+\.json$/
+      ),
+      {
+        version: 1,
+        type: 'persistent-state-prewrite-backup',
+        sourceKey: LEGACY_EVENTS_KEY,
+        createdAt: now.toISOString(),
+        retentionDays: 90,
+        previousPayload,
+      },
+      expect.any(Object)
+    )
+    expect(result.payload).not.toHaveProperty('nextPayload')
+  })
+})

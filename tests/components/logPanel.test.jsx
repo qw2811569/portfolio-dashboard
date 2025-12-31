@@ -1,0 +1,1330 @@
+// @vitest-environment jsdom
+
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  LogPanel,
+  compareLogItems,
+  deriveLogCountStats,
+  mergeLogItems,
+  resolveCalendarDateTime,
+  resolveLogSourceChip,
+} from '../../src/components/log/LogPanel.jsx'
+
+const originalMatchMedia = window.matchMedia
+
+function mockMatchMedia(matches) {
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: vi.fn().mockImplementation((query) => ({
+      matches,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  })
+}
+
+function buildTradeLogEntry(overrides = {}) {
+  return {
+    id: 'l2',
+    action: 'SELL',
+    code: '3013',
+    name: '晟銘電',
+    qty: 10,
+    price: 99,
+    date: '2026/04/28',
+    time: '14:08',
+    source: 'parse',
+    memo: '法說毛利下修，先出 1/3',
+    amount: 990,
+    realized: -269,
+    ...overrides,
+  }
+}
+
+function buildCanonicalLogRows() {
+  return [
+    buildTradeLogEntry({
+      id: 'l1',
+      action: 'BUY',
+      code: '3017',
+      name: '奇鋐',
+      qty: 1,
+      price: 1905,
+      source: 'parse',
+      memo: '法人連 5 日買超，加碼一張',
+      amount: 1905,
+      realized: null,
+    }),
+    buildTradeLogEntry(),
+    buildTradeLogEntry({
+      id: 'l3',
+      action: 'BUY',
+      code: '8227',
+      name: '巨有科技',
+      qty: 5,
+      price: 128,
+      date: '2026/04/24',
+      time: '10:32',
+      source: 'manual',
+      memo: 'AI 題材回檔加碼',
+      amount: 640,
+      realized: null,
+    }),
+    buildTradeLogEntry({
+      id: 'l4',
+      action: 'BUY',
+      code: '702157',
+      name: '華星光元大58購',
+      qty: 4000,
+      price: 1.29,
+      date: '2026/04/22',
+      time: '13:45',
+      source: 'audit',
+      memo: '主力進場那天跟到',
+      amount: 5160,
+      realized: null,
+    }),
+    buildTradeLogEntry({
+      id: 'l5',
+      action: 'BUY',
+      code: '2308',
+      name: '台達電',
+      qty: 1,
+      price: 1287.5,
+      date: '2026/04/18',
+      time: '09:12',
+      source: 'parse',
+      memo: '電源股長線抱',
+      amount: 1287.5,
+      realized: null,
+    }),
+    buildTradeLogEntry({
+      id: 'l6',
+      action: 'SELL',
+      code: '6770',
+      name: '力積電',
+      qty: 5,
+      price: 71.7,
+      date: '2026/04/15',
+      time: '11:24',
+      source: 'manual',
+      memo: '部分減碼',
+      amount: 358.5,
+      realized: 18,
+    }),
+  ]
+}
+
+function buildAuditEntry(trade = buildTradeLogEntry(), overrides = {}) {
+  return {
+    ts: '2026-04-28T06:08:00.000Z',
+    portfolioId: 'me',
+    action: 'trade.confirm',
+    disclaimerAckedAt: '2026-04-28T06:00:00.000Z',
+    before: { holdings: [], tradeLogCount: 0 },
+    after: {
+      holdings: [{ code: trade.code, qty: trade.qty }],
+      tradeLogCount: 1,
+      appendedTradeLogEntries: [trade],
+      targetPriceUpdates: [],
+    },
+    sourceFile: 'trade-audit-2026-04.jsonl',
+    ...overrides,
+  }
+}
+
+describe('components/LogPanel', () => {
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+    window.history.replaceState(null, '', '/')
+    if (typeof originalMatchMedia === 'function') {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      })
+      return
+    }
+
+    delete window.matchMedia
+  })
+
+  it('shows skeleton loading while trade audit data is hydrating', () => {
+    vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(new Promise(() => {}))
+
+    render(<LogPanel tradeLog={null} portfolioId="me" />)
+
+    expect(screen.getByText('交易日誌整理中')).toBeInTheDocument()
+    expect(document.querySelector('[data-skeleton]')).toBeTruthy()
+  })
+
+  it('renders the v2 log hero, stats, active row, and selected detail', () => {
+    window.history.replaceState(null, '', '/portfolio/me/log?capture=canonical&selectedLogId=l2')
+
+    render(<LogPanel tradeLog={buildCanonicalLogRows()} portfolioId="me" />)
+
+    expect(screen.getByText('所有成交，一覽到底。')).toBeInTheDocument()
+    expect(screen.getByText('交易日誌 · TradeLog · 6 筆')).toBeInTheDocument()
+    expect(screen.getByText('今年總筆數')).toBeInTheDocument()
+    // Audit Phase 2C R4 (Codex R3 P1) — stat cells previously hardcoded
+    // `48` / `12`. Now derived from items via `deriveLogCountStats`.
+    // Canonical rows are all from 2026/04 (legacy fixture), so today's
+    // year-total may be 0 if `new Date()` is past 2026, or 6 if not.
+    // Don't assert specific number; do assert hardcoded fabrications
+    // are gone.
+    expect(screen.queryByText('48')).not.toBeInTheDocument()
+    expect(screen.queryByText('12')).not.toBeInTheDocument()
+    expect(screen.queryByText('比上月 +3')).not.toBeInTheDocument()
+    expect(screen.getByText('−$251')).toBeInTheDocument()
+    expect(screen.getByText('未請求')).toBeInTheDocument()
+
+    const list = screen.getByTestId('trade-log-list')
+    expect(within(list).getByText('奇鋐')).toBeInTheDocument()
+    expect(within(list).getByText('晟銘電')).toBeInTheDocument()
+
+    const selectedRow = within(list).getByText('晟銘電').closest('button')
+    expect(selectedRow).toHaveAttribute('aria-pressed', 'true')
+    // B-NEW-005 (full-sweep 2026-05-25): selected row also carries
+    // `aria-current="true"` so screen readers announce it as the
+    // currently displayed detail, not just a toggled button. Inactive
+    // rows must NOT have the attribute (or have it absent), so the
+    // current-row landmark stays unambiguous.
+    expect(selectedRow).toHaveAttribute('aria-current', 'true')
+    const inactiveRow = within(list).getByText('奇鋐').closest('button')
+    expect(inactiveRow?.hasAttribute('aria-current')).toBe(false)
+
+    const detail = screen.getByTestId('trade-log-detail')
+    expect(within(detail).getByText('單筆詳情')).toBeInTheDocument()
+    expect(within(detail).getByText('法說毛利下修，先出 1/3')).toBeInTheDocument()
+    expect(within(detail).getByText('$990')).toBeInTheDocument()
+    expect(within(detail).getByText('−$269')).toBeInTheDocument()
+    expect(within(detail).getByText('AI 解析')).toBeInTheDocument()
+  })
+
+  it('filters rows with the v2 action tabs and search input', () => {
+    render(<LogPanel tradeLog={buildCanonicalLogRows()} portfolioId="" />)
+
+    fireEvent.click(screen.getByTestId('trade-log-filter-buy'))
+    let list = screen.getByTestId('trade-log-list')
+    expect(within(list).getByText('奇鋐')).toBeInTheDocument()
+    expect(within(list).queryByText('晟銘電')).not.toBeInTheDocument()
+
+    fireEvent.change(screen.getByTestId('trade-log-search'), { target: { value: '8227' } })
+    list = screen.getByTestId('trade-log-list')
+    expect(within(list).getByText('巨有科技')).toBeInTheDocument()
+    expect(within(list).queryByText('奇鋐')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('trade-log-filter-sell'))
+    expect(screen.getByTestId('trade-log-filter-empty')).toBeInTheDocument()
+  })
+
+  it('renders fetched trade-audit entries and opens audit detail', async () => {
+    const auditTrade = buildTradeLogEntry({
+      id: 101,
+      action: '買進',
+      code: '2330',
+      name: '台積電',
+      qty: 2,
+      price: 958,
+      date: '2026/04/28',
+      time: '08:00',
+      source: 'manual',
+      qa: [{ q: '理由', a: '測試紀錄' }],
+    })
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        entries: [buildAuditEntry(auditTrade)],
+        summary: {
+          portfolioId: 'me',
+          count: 1,
+          lastUpdatedAt: '2026-04-28T06:08:00.000Z',
+        },
+      }),
+    })
+
+    render(<LogPanel tradeLog={[auditTrade]} portfolioId="me" />)
+
+    await waitFor(() => {
+      expect(screen.getByTestId('trade-log-list')).toBeInTheDocument()
+    })
+
+    const row = within(screen.getByTestId('trade-log-list')).getByText('台積電').closest('button')
+    expect(row).toHaveAttribute('data-source', 'trade-audit')
+    fireEvent.click(row)
+
+    const detail = screen.getByTestId('trade-log-detail')
+    expect(within(detail).getByText('Trade Audit')).toBeInTheDocument()
+    expect(within(detail).getByText('免責聲明確認')).toBeInTheDocument()
+    expect(within(detail).getByText('trade-audit-2026-04.jsonl')).toBeInTheDocument()
+    expect(screen.getByText('✓ 已同步')).toBeInTheDocument()
+    expect(screen.queryByText('✓ 即時')).not.toBeInTheDocument()
+  })
+
+  it('renders audit-only records as audit events instead of fabricated trades', async () => {
+    const currentYear = new Date().getFullYear()
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        entries: [
+          buildAuditEntry(undefined, {
+            ts: `${currentYear}-07-24T06:08:00.000Z`,
+            action: 'portfolio.reconcile',
+            after: {
+              holdings: [],
+              tradeLogCount: 0,
+              targetPriceUpdates: [],
+            },
+          }),
+        ],
+        summary: {
+          portfolioId: 'me',
+          count: 1,
+          lastUpdatedAt: `${currentYear}-07-24T06:08:00.000Z`,
+        },
+      }),
+    })
+
+    render(<LogPanel tradeLog={[]} portfolioId="me" />)
+
+    const row = await screen.findByTestId('trade-log-entry-button')
+    expect(row).toHaveTextContent('稽核事件')
+    expect(row).not.toHaveTextContent(/\bBUY\b/)
+    expect(row).not.toHaveTextContent('0 × $0')
+
+    const detail = screen.getByTestId('trade-log-detail')
+    expect(detail).toHaveTextContent('稽核事件')
+    expect(detail).not.toHaveTextContent('股數')
+    expect(screen.getByText('交易日誌 · TradeLog · 1 筆')).toBeInTheDocument()
+    expect(
+      within(screen.getByText('今年總筆數').closest('.trade-log-stat')).getByText('1')
+    ).toBeInTheDocument()
+  })
+
+  it('keeps a valid-looking appended SELL as an audit event when local corroboration is empty', async () => {
+    const appendedSell = buildTradeLogEntry({
+      id: 'audit-only-sell',
+      action: 'SELL',
+      code: '3013',
+      name: '晟銘電',
+      qty: 10,
+      price: 99,
+    })
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        entries: [buildAuditEntry(appendedSell)],
+        summary: {
+          portfolioId: 'me',
+          count: 1,
+          lastUpdatedAt: '2026-04-28T06:08:00.000Z',
+        },
+      }),
+    })
+
+    render(<LogPanel tradeLog={[]} portfolioId="me" />)
+
+    const row = await screen.findByTestId('trade-log-entry-button')
+    expect(row).toHaveAttribute('data-source', 'trade-audit')
+    expect(row).toHaveTextContent('稽核事件')
+    expect(row).not.toHaveTextContent('SELL')
+    expect(row).not.toHaveTextContent('3013')
+    expect(row).not.toHaveTextContent('晟銘電')
+    expect(row).not.toHaveTextContent('10 × $99')
+  })
+
+  it('does not render an attacker-authored BUY from appended audit data without a local trade', async () => {
+    const attackerAuthoredTrade = buildTradeLogEntry({
+      id: 'attacker-authored-row',
+      action: 'BUY',
+      code: 'FAKE',
+      name: '偽造買單',
+      qty: 999,
+      price: 1,
+    })
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        entries: [buildAuditEntry(attackerAuthoredTrade)],
+        summary: {
+          portfolioId: 'me',
+          count: 1,
+          lastUpdatedAt: '2026-04-28T06:08:00.000Z',
+        },
+      }),
+    })
+
+    render(<LogPanel tradeLog={[]} portfolioId="me" />)
+
+    const row = await screen.findByTestId('trade-log-entry-button')
+    expect(row).toHaveTextContent('稽核事件')
+    expect(row).not.toHaveTextContent(/\bBUY\b/u)
+    expect(row).not.toHaveTextContent('FAKE')
+    expect(row).not.toHaveTextContent('偽造買單')
+    expect(row).not.toHaveTextContent('999 × $1')
+  })
+
+  it('does not mix stale backend audit entries into the current local trade log', async () => {
+    const currentTrade = buildTradeLogEntry({
+      id: 'current-00637l',
+      action: 'BUY',
+      code: '00637L',
+      name: '元大滬深300正2',
+      qty: 1000,
+      price: 18.4,
+      date: '2026/04/28',
+      time: '09:30',
+      source: 'manual',
+    })
+    const staleAuditTrade = buildTradeLogEntry({
+      id: 'stale-2454',
+      action: 'BUY',
+      code: '2454',
+      name: '聯發科',
+      qty: 1,
+      price: 1290,
+      date: '2026/04/28',
+      time: '09:31',
+      source: 'manual',
+    })
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        entries: [buildAuditEntry(staleAuditTrade)],
+        summary: {
+          portfolioId: 'me',
+          count: 1,
+          lastUpdatedAt: '2026-04-28T06:08:00.000Z',
+        },
+      }),
+    })
+
+    render(<LogPanel tradeLog={[currentTrade]} portfolioId="me" />)
+
+    await waitFor(() => {
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1)
+    })
+    const list = screen.getByTestId('trade-log-list')
+    await waitFor(() => {
+      expect(within(list).getByText('元大滬深300正2')).toBeInTheDocument()
+    })
+
+    expect(within(list).getByText('00637L')).toBeInTheDocument()
+    expect(within(list).queryByText('2454')).not.toBeInTheDocument()
+    expect(within(list).queryByText('聯發科')).not.toBeInTheDocument()
+  })
+
+  it('resolves canonical log source chip tones with unknowns falling back to manual', () => {
+    expect(resolveLogSourceChip('audit')).toMatchObject({
+      key: 'audit',
+      label: 'AUDIT',
+      tone: 'iron',
+      cssColor: 'var(--iron)',
+    })
+    expect(resolveLogSourceChip('parse')).toMatchObject({
+      key: 'parse',
+      label: 'PARSE',
+      tone: 'cta',
+      cssColor: 'var(--cta)',
+    })
+    expect(resolveLogSourceChip('manual')).toMatchObject({
+      key: 'manual',
+      label: 'MANUAL',
+      tone: 'neutral',
+      cssColor: 'var(--ink-soft)',
+    })
+    expect(resolveLogSourceChip('legacy-local-source')).toMatchObject({
+      key: 'manual',
+      label: 'MANUAL',
+      tone: 'neutral',
+      cssColor: 'var(--ink-soft)',
+    })
+  })
+
+  it('keeps the mobile log branch addressable for visual QA', () => {
+    mockMatchMedia(true)
+
+    render(<LogPanel tradeLog={buildCanonicalLogRows()} portfolioId="" />)
+
+    expect(screen.getByTestId('trade-log-panel')).toHaveAttribute(
+      'data-layout',
+      'mobile-single-column'
+    )
+    expect(screen.getByTestId('trade-log-layout')).toBeVisible()
+  })
+
+  it('does not render raw audit error messages in the warning banner', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: false,
+      status: 401,
+      json: async () => ({
+        error: 'Missing or invalid auth claim',
+      }),
+    })
+
+    render(<LogPanel tradeLog={[buildTradeLogEntry()]} portfolioId="me" />)
+
+    await waitFor(() => {
+      expect(screen.getByText(/交易稽核暫時讀不到/)).toBeInTheDocument()
+    })
+    expect(document.body.textContent).toContain('需要重新登入')
+    expect(document.body.textContent).not.toMatch(/Missing|invalid|auth claim|Error:/i)
+    expect(screen.queryByText('✓ 即時')).not.toBeInTheDocument()
+    expect(screen.getByText('同步失敗')).toBeInTheDocument()
+  })
+
+  it('renders missing quantity and price as an em dash instead of a real zero trade', () => {
+    const missingTrade = buildTradeLogEntry({
+      id: 'missing-values',
+      code: '9999',
+      name: '缺值標的',
+      qty: undefined,
+      price: undefined,
+      amount: undefined,
+    })
+
+    render(<LogPanel tradeLog={[missingTrade]} portfolioId="" />)
+
+    const row = screen.getByTestId('trade-log-entry-button')
+    expect(row).toHaveTextContent('—')
+    expect(row).not.toHaveTextContent('0 × $0')
+    const detail = screen.getByTestId('trade-log-detail')
+    expect(within(detail).getAllByText('—').length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('keeps selected detail inside the visible filtered list', () => {
+    window.history.replaceState(null, '', '/portfolio/me/log?capture=canonical&selectedLogId=l2')
+    render(<LogPanel tradeLog={buildCanonicalLogRows()} portfolioId="me" />)
+
+    fireEvent.click(screen.getByTestId('trade-log-filter-buy'))
+
+    const detail = screen.getByTestId('trade-log-detail')
+    expect(within(detail).getByText('奇鋐')).toBeInTheDocument()
+    expect(within(detail).queryByText('晟銘電')).not.toBeInTheDocument()
+    expect(within(detail).queryByText('法說毛利下修，先出 1/3')).not.toBeInTheDocument()
+  })
+
+  it('re-fetches audit data when the local trade audit version changes', async () => {
+    const firstTrade = buildTradeLogEntry({ id: 'audit-v1', code: '2330', name: '台積電' })
+    const secondTrade = buildTradeLogEntry({ id: 'audit-v2', code: '2454', name: '聯發科' })
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        entries: [],
+        summary: { portfolioId: 'me', count: 0, lastUpdatedAt: '' },
+      }),
+    })
+
+    const { rerender } = render(<LogPanel tradeLog={[firstTrade]} portfolioId="me" />)
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1))
+
+    rerender(<LogPanel tradeLog={[firstTrade, secondTrade]} portfolioId="me" />)
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2))
+  })
+
+  it('uses authoritative server summary totals when the first page is capped at 80 rows', async () => {
+    const currentYear = new Date().getFullYear()
+    const entries = Array.from({ length: 80 }, (_, index) => {
+      const trade = buildTradeLogEntry({
+        id: `server-row-${index}`,
+        code: String(1000 + index),
+        name: `成交 ${index + 1}`,
+        date: `${currentYear}/07/24`,
+      })
+      return buildAuditEntry(trade, {
+        ts: `${currentYear}-07-24T06:08:00.000Z`,
+      })
+    })
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        entries,
+        summary: {
+          portfolioId: 'me',
+          count: 80,
+          totalCount: 200,
+          yearTotal: 200,
+          monthTotal: 25,
+          previousMonthTotal: 20,
+          lastUpdatedAt: `${currentYear}-07-24T06:08:00.000Z`,
+        },
+      }),
+    })
+
+    render(<LogPanel tradeLog={[]} portfolioId="me" />)
+
+    await waitFor(() => {
+      expect(screen.getAllByTestId('trade-log-entry-button')).toHaveLength(80)
+    })
+    const yearStat = screen.getByText('今年總筆數').closest('.trade-log-stat')
+    expect(within(yearStat).getByText('200')).toBeInTheDocument()
+    expect(yearStat).toHaveAttribute('data-quality', 'ok')
+    expect(screen.getByText('交易日誌 · TradeLog · 顯示前 80 筆 · 總 200 筆')).toBeInTheDocument()
+    expect(screen.getByTestId('trade-log-degraded')).toHaveAttribute('data-soft-state', 'degraded')
+    expect(screen.getByText('部分同步')).toBeInTheDocument()
+  })
+
+  it('renders the date-unknown-only coverage contract without implying missing rows', () => {
+    const now = new Date()
+    const currentYear = now.getFullYear()
+    const currentMonth = String(now.getMonth() + 1).padStart(2, '0')
+    const knownDateTrade = buildTradeLogEntry({
+      id: 'known-date-sell',
+      action: 'SELL',
+      date: `${currentYear}/${currentMonth}/15`,
+      realized: 25,
+    })
+    const unknownDateTrade = buildTradeLogEntry({
+      id: 'unknown-date-buy',
+      action: 'BUY',
+      date: `${currentMonth}/14`,
+      realized: null,
+    })
+
+    render(<LogPanel tradeLog={[knownDateTrade, unknownDateTrade]} portfolioId="" />)
+
+    expect(screen.getByText('成交都在，部分日期待確認。')).toHaveClass('trade-log-title')
+    expect(screen.queryByText('所有成交，一覽到底。')).not.toBeInTheDocument()
+    expect(screen.queryByText('先看近期成交，更早紀錄尚未列入。')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('trade-log-degraded')).not.toBeInTheDocument()
+    expect(screen.getByTestId('trade-log-date-warning')).toHaveTextContent(
+      '有 1 筆成交日期不明，暫未計入年度與月份統計。'
+    )
+
+    const yearStat = screen.getByText('今年總筆數').closest('.trade-log-stat')
+    expect(yearStat).toHaveAttribute('data-quality', 'degraded')
+    expect(within(yearStat).getByText('至少 1')).toBeInTheDocument()
+    expect(within(yearStat).getByText('另有 1 筆日期不明')).toBeInTheDocument()
+
+    const monthStat = screen.getByText('本月').closest('.trade-log-stat')
+    expect(monthStat).toHaveAttribute('data-quality', 'degraded')
+    expect(within(monthStat).getByText('至少 1')).toBeInTheDocument()
+    expect(within(monthStat).getByText('另有 1 筆日期不明')).toBeInTheDocument()
+    expect(monthStat).not.toHaveTextContent('比上月')
+    expect(screen.queryByText('只計目前載入紀錄')).not.toBeInTheDocument()
+
+    const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
+    expect(realizedStat).toHaveAttribute('data-quality', 'ok')
+    expect(within(realizedStat).getByText('+$25')).toBeInTheDocument()
+    expect(realizedStat).not.toHaveTextContent('資料不完整，暫不加總')
+    expect(screen.getByTestId('trade-log-filter-buy')).toHaveTextContent('買 1')
+    expect(screen.getByTestId('trade-log-filter-sell')).toHaveTextContent('賣 1')
+  })
+
+  // #877: a year-less MM/DD used to be anchored to a literal `2026/`. The
+  // replacement contract is fail-closed: no explicit year → no year (sorts
+  // last, stays 日期不明), even when the row's audit record carries a year.
+  it('sorts a year-less row without audit context after every dated row instead of anchoring it to a literal year (#877)', () => {
+    const datedTrade = buildTradeLogEntry({
+      id: 'dated-2025',
+      action: 'SELL',
+      date: '2025/12/30',
+      time: '10:00',
+    })
+    const yearlessTrade = buildTradeLogEntry({
+      id: 'yearless-0105',
+      action: 'BUY',
+      code: '2330',
+      name: '台積電',
+      date: '01/05',
+      time: '09:30',
+      realized: null,
+    })
+
+    render(<LogPanel tradeLog={[yearlessTrade, datedTrade]} portfolioId="" />)
+
+    const rows = screen.getAllByTestId('trade-log-entry-button')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toHaveTextContent('晟銘電')
+    expect(rows[1]).toHaveTextContent('台積電')
+    expect(within(rows[1]).getByText('01/05')).toBeInTheDocument()
+    expect(screen.getByText('成交都在，部分日期待確認。')).toHaveClass('trade-log-title')
+    expect(screen.getByTestId('trade-log-date-warning')).toHaveTextContent(
+      '有 1 筆成交日期不明，暫未計入年度與月份統計。'
+    )
+  })
+
+  it('keeps a year-less row unknown even when its audit record has a year — fail closed, no inference (#877)', async () => {
+    const currentYear = new Date().getFullYear()
+    const yearlessTrade = buildTradeLogEntry({
+      id: 'yearless-audited',
+      action: 'BUY',
+      code: '2330',
+      name: '台積電',
+      date: '07/23',
+      time: '09:30',
+      realized: null,
+    })
+    const datedTrade = buildTradeLogEntry({
+      id: 'dated-current-year',
+      action: 'SELL',
+      date: `${currentYear}/07/24`,
+      time: '10:00',
+    })
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        entries: [buildAuditEntry(yearlessTrade, { ts: `${currentYear}-07-24T06:08:00.000Z` })],
+        summary: {
+          portfolioId: 'me',
+          count: 1,
+          lastUpdatedAt: `${currentYear}-07-24T06:08:00.000Z`,
+        },
+      }),
+    })
+
+    render(<LogPanel tradeLog={[yearlessTrade, datedTrade]} portfolioId="me" />)
+
+    await waitFor(() => {
+      expect(screen.getAllByTestId('trade-log-entry-button')).toHaveLength(2)
+    })
+    const rows = screen.getAllByTestId('trade-log-entry-button')
+    expect(rows[0]).toHaveTextContent('晟銘電')
+    expect(rows[1]).toHaveTextContent('台積電')
+    expect(within(rows[1]).getByText('07/23')).toBeInTheDocument()
+    expect(screen.getByText('成交都在，部分日期待確認。')).toHaveClass('trade-log-title')
+    expect(screen.getByTestId('trade-log-date-warning')).toHaveTextContent(
+      '有 1 筆成交日期不明，暫未計入年度與月份統計。'
+    )
+    const yearStat = screen.getByText('今年總筆數').closest('.trade-log-stat')
+    expect(yearStat).toHaveAttribute('data-quality', 'degraded')
+    expect(within(yearStat).getByText('至少 1')).toBeInTheDocument()
+  })
+
+  it('keeps year-less rows in their source order across signature buckets (#877)', () => {
+    const a = (id, memo) =>
+      buildTradeLogEntry({
+        id,
+        action: 'BUY',
+        code: '2330',
+        name: '台積電',
+        qty: 1,
+        price: 100,
+        date: '01/05',
+        time: '09:30',
+        memo,
+        realized: null,
+      })
+    const b = (id, memo) =>
+      buildTradeLogEntry({
+        id,
+        action: 'SELL',
+        code: '2317',
+        name: '鴻海',
+        qty: 2,
+        price: 50,
+        date: '01/06',
+        time: '13:00',
+        memo,
+        realized: 0,
+      })
+
+    render(
+      <LogPanel
+        tradeLog={[a('a1', 'memo-A1'), b('b1', 'memo-B1'), b('b2', 'memo-B2'), a('a2', 'memo-A2')]}
+        portfolioId=""
+      />
+    )
+
+    const memos = screen
+      .getAllByTestId('trade-log-entry-button')
+      .map((row) => row.querySelector('.trade-log-row-memo')?.textContent)
+    expect(memos).toEqual(['memo-A1', 'memo-B1', 'memo-B2', 'memo-A2'])
+  })
+
+  it('treats an impossible calendar date as unknown everywhere — no rollover into the next month (#877 R4)', () => {
+    // 2026/02/30 used to Date.parse into March: sorted in March, counted in February.
+    const stats = deriveLogCountStats(
+      [
+        { dateFull: '2026/02/30', time: '10:00' },
+        { dateFull: '2026/02/29', time: '10:00' },
+        { dateFull: '2028/02/29', time: '10:00' },
+      ],
+      new Date('2028-03-05T04:00:00.000Z')
+    )
+    expect(stats.undatedCount).toBe(2)
+    expect(stats.yearTotal).toBe(1)
+    expect(stats.monthTotal).toBe(0)
+
+    const impossible = buildTradeLogEntry({
+      id: 'impossible',
+      action: 'BUY',
+      code: '2330',
+      name: '台積電',
+      date: '2026/02/30',
+      time: '10:00',
+      realized: null,
+    })
+    const dated = buildTradeLogEntry({
+      id: 'dated',
+      action: 'SELL',
+      date: '2025/12/30',
+      time: '10:00',
+    })
+    render(<LogPanel tradeLog={[impossible, dated]} portfolioId="" />)
+    const rows = screen.getAllByTestId('trade-log-entry-button')
+    expect(rows[0]).toHaveTextContent('晟銘電')
+    expect(rows[1]).toHaveTextContent('台積電')
+    expect(screen.getByTestId('trade-log-date-warning')).toHaveTextContent(
+      '有 1 筆成交日期不明，暫未計入年度與月份統計。'
+    )
+  })
+
+  it('keeps the audit stream order when a matched trade and an audit event share a timestamp (#877 R4)', async () => {
+    // buildTradeLogEntry() is 2026/04/28 14:08 Taipei == buildAuditEntry ts 2026-04-28T06:08Z.
+    const older = (id, name) =>
+      buildTradeLogEntry({
+        id,
+        action: 'BUY',
+        code: '2317',
+        name,
+        qty: 1,
+        price: 50,
+        date: '2026/04/20',
+        time: '09:30',
+      })
+    const matchedTrade = buildTradeLogEntry()
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        entries: [
+          buildAuditEntry(matchedTrade),
+          buildAuditEntry(undefined, {
+            action: 'portfolio.reconcile',
+            after: { holdings: [], tradeLogCount: 0, targetPriceUpdates: [] },
+          }),
+        ],
+        summary: { portfolioId: 'me', count: 2, lastUpdatedAt: '2026-04-28T06:08:00.000Z' },
+      }),
+    })
+
+    // the matched trade is tradeLog index 3 (after three older local rows);
+    // the audit event is audit index 1 — different domains, same instant
+    render(
+      <LogPanel
+        tradeLog={[older('a', '鴻海A'), older('b', '鴻海B'), older('c', '鴻海C'), matchedTrade]}
+        portfolioId="me"
+      />
+    )
+
+    await waitFor(() => {
+      expect(screen.getAllByTestId('trade-log-entry-button')).toHaveLength(5)
+    })
+    const rows = screen.getAllByTestId('trade-log-entry-button')
+    expect(rows[0]).toHaveTextContent('晟銘電')
+    expect(rows[1]).toHaveTextContent('稽核事件')
+  })
+
+  it('buckets 今年／本月 by the Taipei calendar, not the browser timezone (#877)', () => {
+    vi.stubEnv('TZ', 'America/Los_Angeles')
+    try {
+      // Taipei 2027-01-01 00:30 == 2026-12-31 16:30 UTC == 2026-12-31 08:30 in Los Angeles.
+      const stats = deriveLogCountStats(
+        [{ dateFull: '2027/01/01', time: '00:30' }],
+        new Date('2026-12-31T16:30:00.000Z')
+      )
+      expect(stats.yearTotal).toBe(1)
+      expect(stats.monthTotal).toBe(1)
+      expect(stats.undatedCount).toBe(0)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('renders the truncation-only coverage contract when the 81st audit row exists', async () => {
+    const currentYear = new Date().getFullYear()
+    const currentMonth = String(new Date().getMonth() + 1).padStart(2, '0')
+    const buyTrade = buildTradeLogEntry({
+      id: 'visible-buy',
+      action: 'BUY',
+      code: '2330',
+      name: '台積電',
+      date: `${currentYear}/${currentMonth}/24`,
+      realized: null,
+    })
+    const sellTrade = buildTradeLogEntry({
+      id: 'visible-sell',
+      action: 'SELL',
+      code: '3013',
+      name: '晟銘電',
+      date: `${currentYear}/${currentMonth}/24`,
+      realized: 25,
+    })
+    const entries = Array.from({ length: 81 }, (_, index) => {
+      const trade = index === 0 ? buyTrade : sellTrade
+      if (index < 2) {
+        return buildAuditEntry(trade, {
+          ts: `${currentYear}-${currentMonth}-24T06:08:00.000Z`,
+        })
+      }
+      return buildAuditEntry(undefined, {
+        ts: `${currentYear}-${currentMonth}-24T06:08:00.000Z`,
+        action: 'portfolio.reconcile',
+        after: {
+          holdings: [],
+          tradeLogCount: index + 1,
+          targetPriceUpdates: [],
+        },
+      })
+    })
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (requestUrl) => {
+      const requestedLimit = Number(new URL(String(requestUrl)).searchParams.get('limit'))
+      const page = entries.slice(0, requestedLimit)
+      return {
+        ok: true,
+        json: async () => ({
+          entries: page,
+          summary: {
+            portfolioId: 'me',
+            count: page.length,
+            lastUpdatedAt: `${currentYear}-${currentMonth}-24T06:08:00.000Z`,
+          },
+        }),
+      }
+    })
+
+    render(<LogPanel tradeLog={[buyTrade, sellTrade]} portfolioId="me" />)
+
+    await waitFor(() => {
+      expect(screen.getAllByTestId('trade-log-entry-button')).toHaveLength(80)
+    })
+    const requestedUrl = new URL(String(fetchSpy.mock.calls[0][0]))
+    expect(requestedUrl.searchParams.get('limit')).toBe('81')
+
+    const degradedNotice = screen.getByTestId('trade-log-degraded')
+    expect(degradedNotice).toHaveAttribute('data-soft-state', 'degraded')
+    expect(degradedNotice).toHaveTextContent(
+      '目前只載入最近 80 筆後台紀錄。更早紀錄尚未計入，標示「至少」的筆數不是完整統計，累積損益暫不加總。'
+    )
+    expect(screen.getByText('先看近期成交，更早紀錄尚未列入。')).toHaveClass('trade-log-title')
+    expect(screen.queryByText('所有成交，一覽到底。')).not.toBeInTheDocument()
+    expect(screen.queryByText('成交都在，部分日期待確認。')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('trade-log-date-warning')).not.toBeInTheDocument()
+    expect(screen.getByText('交易日誌 · TradeLog · 顯示 80 筆 · 尚有更早紀錄')).toBeInTheDocument()
+
+    const yearStat = screen.getByText('今年總筆數').closest('.trade-log-stat')
+    expect(yearStat).toHaveAttribute('data-quality', 'degraded')
+    expect(within(yearStat).getByText('至少 80')).toBeInTheDocument()
+    expect(within(yearStat).getByText('只計目前載入紀錄')).toBeInTheDocument()
+
+    const monthStat = screen.getByText('本月').closest('.trade-log-stat')
+    expect(monthStat).toHaveAttribute('data-quality', 'degraded')
+    expect(within(monthStat).getByText('至少 80')).toBeInTheDocument()
+    expect(within(monthStat).getByText('只計目前載入紀錄')).toBeInTheDocument()
+    expect(monthStat).not.toHaveTextContent('比上月')
+
+    const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
+    expect(realizedStat).toHaveAttribute('data-quality', 'degraded')
+    expect(within(realizedStat).getByText('—')).toBeInTheDocument()
+    expect(within(realizedStat).getByText('資料不完整，暫不加總')).toBeInTheDocument()
+    expect(realizedStat).not.toHaveTextContent('+$25')
+
+    const syncStat = screen.getByText('後台同步').closest('.trade-log-stat')
+    expect(syncStat).toHaveAttribute('data-quality', 'degraded')
+    expect(within(syncStat).getByText('部分同步')).toBeInTheDocument()
+    expect(within(syncStat).getByText('最近 80 筆')).toBeInTheDocument()
+
+    expect(screen.getByTestId('trade-log-filter-buy')).toHaveTextContent('買 至少 1')
+    expect(screen.getByTestId('trade-log-filter-buy')).toHaveAttribute(
+      'data-count-quality',
+      'degraded'
+    )
+    expect(screen.getByTestId('trade-log-filter-sell')).toHaveTextContent('賣 至少 1')
+    expect(screen.getByTestId('trade-log-filter-sell')).toHaveAttribute(
+      'data-count-quality',
+      'degraded'
+    )
+  })
+
+  it('renders separate truncation and date warnings when both coverage gaps exist', async () => {
+    const now = new Date()
+    const currentYear = now.getFullYear()
+    const currentMonth = String(now.getMonth() + 1).padStart(2, '0')
+    const entries = Array.from({ length: 81 }, (_, index) =>
+      buildAuditEntry(undefined, {
+        ts: `${currentYear}-${currentMonth}-15T06:08:00.000Z`,
+        action: 'portfolio.reconcile',
+        after: {
+          holdings: [],
+          tradeLogCount: index + 1,
+          targetPriceUpdates: [],
+        },
+      })
+    )
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        entries,
+        summary: {
+          portfolioId: 'me',
+          count: 81,
+          lastUpdatedAt: `${currentYear}-${currentMonth}-15T06:08:00.000Z`,
+        },
+      }),
+    })
+    const unknownDateTrade = buildTradeLogEntry({
+      id: 'truncated-unknown-date',
+      action: 'BUY',
+      date: `${currentMonth}/14`,
+      realized: null,
+    })
+
+    render(<LogPanel tradeLog={[unknownDateTrade]} portfolioId="me" />)
+
+    await waitFor(() => {
+      expect(screen.getAllByTestId('trade-log-entry-button')).toHaveLength(81)
+    })
+    expect(screen.getByText('先看近期成交，部分日期也待確認。')).toHaveClass('trade-log-title')
+    expect(screen.queryByText('所有成交，一覽到底。')).not.toBeInTheDocument()
+    expect(screen.queryByText('先看近期成交，更早紀錄尚未列入。')).not.toBeInTheDocument()
+
+    expect(screen.getByTestId('trade-log-degraded')).toHaveTextContent(
+      '目前只載入最近 80 筆後台紀錄。更早紀錄尚未計入，標示「至少」的筆數不是完整統計，累積損益暫不加總。'
+    )
+    expect(screen.getByTestId('trade-log-date-warning')).toHaveTextContent(
+      '有 1 筆成交日期不明，暫未計入年度與月份統計。'
+    )
+
+    const yearStat = screen.getByText('今年總筆數').closest('.trade-log-stat')
+    expect(yearStat).toHaveAttribute('data-quality', 'degraded')
+    expect(within(yearStat).getByText('至少 80')).toBeInTheDocument()
+    expect(within(yearStat).getByText('只計已載入、日期明確的紀錄')).toBeInTheDocument()
+
+    const monthStat = screen.getByText('本月').closest('.trade-log-stat')
+    expect(monthStat).toHaveAttribute('data-quality', 'degraded')
+    expect(within(monthStat).getByText('至少 80')).toBeInTheDocument()
+    expect(within(monthStat).getByText('只計已載入、日期明確的紀錄')).toBeInTheDocument()
+    expect(monthStat).not.toHaveTextContent('比上月')
+    expect(screen.queryByText('只計目前載入紀錄')).not.toBeInTheDocument()
+    expect(screen.queryByText('另有 1 筆日期不明')).not.toBeInTheDocument()
+
+    const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
+    expect(realizedStat).toHaveAttribute('data-quality', 'degraded')
+    expect(within(realizedStat).getByText('—')).toBeInTheDocument()
+    expect(within(realizedStat).getByText('資料不完整，暫不加總')).toBeInTheDocument()
+  })
+
+  it('keeps exactly 80 audit rows complete when the N+1 probe finds no 81st row', async () => {
+    const currentYear = new Date().getFullYear()
+    const entries = Array.from({ length: 80 }, (_, index) => {
+      const trade = buildTradeLogEntry({
+        id: `equal-total-row-${index}`,
+        code: String(3000 + index),
+        name: `等值摘要成交 ${index + 1}`,
+        date: `${currentYear}/07/24`,
+      })
+      return buildAuditEntry(trade, {
+        ts: `${currentYear}-07-24T06:08:00.000Z`,
+      })
+    })
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        entries,
+        summary: {
+          portfolioId: 'me',
+          count: 80,
+          totalCount: 80,
+          lastUpdatedAt: `${currentYear}-07-24T06:08:00.000Z`,
+        },
+      }),
+    })
+
+    render(<LogPanel tradeLog={[]} portfolioId="me" />)
+
+    await waitFor(() => {
+      expect(screen.getAllByTestId('trade-log-entry-button')).toHaveLength(80)
+    })
+    expect(screen.getByText('交易日誌 · TradeLog · 80 筆')).toBeInTheDocument()
+    expect(screen.queryByTestId('trade-log-degraded')).not.toBeInTheDocument()
+    expect(screen.getByText('✓ 已同步')).toBeInTheDocument()
+
+    const yearStat = screen.getByText('今年總筆數').closest('.trade-log-stat')
+    expect(yearStat).toHaveAttribute('data-quality', 'ok')
+    expect(within(yearStat).getByText('80')).toBeInTheDocument()
+    expect(yearStat).not.toHaveTextContent('至少')
+  })
+
+  // Audit Phase 2C R3 (Codex R2 P1) — pre-fix `resolveSyncSubLabel`
+  // returned hardcoded `audit 04/28 14:08` regardless of real audit
+  // state. Now derives from items array. Also fix `items.length || 6`
+  // fallback in the kicker.
+  it('does not render hardcoded audit 04/28 14:08 in sync sublabel (Phase 2C R3)', async () => {
+    render(<LogPanel tradeLog={buildCanonicalLogRows()} portfolioId="me" />)
+    await waitFor(() => {
+      expect(screen.queryByText('交易日誌整理中')).not.toBeInTheDocument()
+    })
+    const surface = screen.getByTestId('trade-log-panel')
+    // No trade-audit entries means no real audit sync → placeholder copy.
+    expect(surface.textContent || '').not.toContain('audit 04/28 14:08')
+  })
+
+  // Audit Phase 2C R5 (Codex R4 P2) — controlled-date proof that
+  // `deriveLogCountStats` computes counts correctly (negative test
+  // alone proves only that hardcoded `48`/`12` are gone, not that
+  // the derivation is right).
+  it('derives accurate year/month/delta counts from items (Phase 2C R5)', () => {
+    // Freeze "now" at 2026-05-22 by passing it explicitly.
+    const now = new Date('2026-05-22T10:00:00')
+    const items = [
+      { dateFull: '2026/05/20', date: '05/20', time: '10:00' },
+      { dateFull: '2026/05/15', date: '05/15', time: '10:00' },
+      { dateFull: '2026/05/10', date: '05/10', time: '10:00' },
+      { dateFull: '2026/04/28', date: '04/28', time: '10:00' },
+      { dateFull: '2026/04/15', date: '04/15', time: '10:00' },
+      { dateFull: '2025/12/10', date: '12/10', time: '10:00' },
+    ]
+    const stats = deriveLogCountStats(items, now)
+    // Year 2026 has 5 items (3 May + 2 April).
+    expect(stats.yearTotal).toBe(5)
+    // May 2026 has 3 items.
+    expect(stats.monthTotal).toBe(3)
+    // Prior month (April 2026) has 2 items → delta = 3 - 2 = +1.
+    expect(stats.monthDelta).toBe(1)
+  })
+
+  it('hides month delta when prior month has zero items (Phase 2C R5)', () => {
+    const now = new Date('2026-05-22T10:00:00')
+    const items = [{ dateFull: '2026/05/20', date: '05/20', time: '10:00' }]
+    const stats = deriveLogCountStats(items, now)
+    expect(stats.yearTotal).toBe(1)
+    expect(stats.monthTotal).toBe(1)
+    // Prior month has nothing → null (UI hides "比上月" copy).
+    expect(stats.monthDelta).toBeNull()
+  })
+
+  it('keeps yearless legacy rows out of exact 2027 totals', () => {
+    const stats = deriveLogCountStats(
+      [
+        { dateFull: '2027/01/20', date: '01/20', time: '10:00' },
+        { dateFull: '01/18', date: '01/18', time: '10:00' },
+      ],
+      new Date('2027-01-22T10:00:00')
+    )
+
+    expect(stats.yearTotal).toBe(1)
+    expect(stats.yearTotalStatus).toBe('degraded')
+    expect(stats.monthTotal).toBe(1)
+    expect(stats.monthTotalStatus).toBe('degraded')
+    expect(stats.undatedCount).toBe(1)
+    expect(stats.monthDelta).toBeNull()
+    expect(stats.monthDeltaStatus).toBe('degraded')
+  })
+
+  it('returns zero stats for empty items array', () => {
+    const stats = deriveLogCountStats([], new Date('2026-05-22'))
+    expect(stats.yearTotal).toBe(0)
+    expect(stats.monthTotal).toBe(0)
+    expect(stats.undatedCount).toBe(0)
+    expect(stats.monthDelta).toBeNull()
+    expect(stats.degraded).toBe(false)
+  })
+
+  it('rejects array-shaped summary counts instead of blessing them as authoritative', () => {
+    const stats = deriveLogCountStats(
+      [{ dateFull: '2026/05/20', date: '05/20', time: '10:00' }],
+      new Date('2026-05-22T10:00:00'),
+      {
+        yearTotal: [300],
+        monthTotal: [200],
+        previousMonthTotal: [100],
+      },
+      { degraded: true }
+    )
+
+    expect(stats.yearTotal).toBe(1)
+    expect(stats.yearTotalStatus).toBe('degraded')
+    expect(stats.monthTotal).toBe(1)
+    expect(stats.monthTotalStatus).toBe('degraded')
+    expect(stats.monthDelta).toBeNull()
+    expect(stats.monthDeltaStatus).toBe('degraded')
+  })
+
+  it('does not render fabricated count fallback "6 筆" in kicker (Phase 2C R3)', async () => {
+    // Render with exactly 2 trade-log entries (not 6). Pre-fix the
+    // kicker would have fallen through to `items.length || 6` and
+    // shown "6 筆"; now it reflects the real count.
+    const twoEntries = [
+      buildTradeLogEntry({ id: 'r3-1', code: '2330', name: '台積電', qty: 1 }),
+      buildTradeLogEntry({ id: 'r3-2', code: '2454', name: '聯發科', qty: 1 }),
+    ]
+    render(<LogPanel tradeLog={twoEntries} portfolioId="me" />)
+    await waitFor(() => {
+      expect(screen.queryByText('交易日誌整理中')).not.toBeInTheDocument()
+    })
+    const surface = screen.getByTestId('trade-log-panel')
+    expect(surface.textContent || '').not.toContain('TradeLog · 6 筆')
+    expect(surface.textContent || '').toContain('TradeLog · 2 筆')
+  })
+})
+
+describe('components/LogPanel sort key (#1106 Codex R6)', () => {
+  const permutations = (list) =>
+    list.length <= 1
+      ? [list]
+      : list.flatMap((item, i) =>
+          permutations([...list.slice(0, i), ...list.slice(i + 1)]).map((rest) => [item, ...rest])
+        )
+
+  it('orders a matched trade, an audit event and a local-only trade at the same instant as M/E/L, from every input order, and adding E does not swap M and L', () => {
+    // Old comparator picked the index domain per pair: M<E on the audit key,
+    // E<L on the merge key, L<M on the trade key — a cycle, so the sort result
+    // depended on input order and on whether the unrelated E was present.
+    const local = buildTradeLogEntry({ id: 'L', code: '2317', name: '鴻海', memo: 'local-only' })
+    const matched = buildTradeLogEntry({ id: 'M', memo: 'matched' })
+    const matchAudit = buildAuditEntry(matched)
+    const event = buildAuditEntry(undefined, {
+      action: 'portfolio.reconcile',
+      after: { holdings: [], tradeLogCount: 0, targetPriceUpdates: [] },
+    })
+    // L is tradeLog index 0, M is index 1; M is audit index 0, E is audit index 1
+    const items = mergeLogItems({ tradeLog: [local, matched], auditEntries: [matchAudit, event] })
+    expect(new Set(items.map((item) => item.comparableTime)).size).toBe(1)
+    expect(items.map((item) => item.id)).toEqual(['M', items[1].id, 'L'])
+    expect(items[1].kind).toBe('audit-event')
+
+    for (const order of permutations(items)) {
+      expect([...order].sort(compareLogItems).map((item) => item.id)).toEqual(
+        items.map((item) => item.id)
+      )
+    }
+    for (const [a, b] of [
+      [items[0], items[1]],
+      [items[1], items[2]],
+      [items[0], items[2]],
+    ]) {
+      expect(Math.sign(compareLogItems(a, b))).toBe(-1)
+      expect(Math.sign(compareLogItems(b, a))).toBe(1)
+    }
+
+    const withoutEvent = mergeLogItems({ tradeLog: [local, matched], auditEntries: [matchAudit] })
+    expect(withoutEvent.map((item) => item.id)).toEqual(['M', 'L'])
+  })
+
+  it('sorts on the Taipei wall clock laid on the UTC axis, so a Los Angeles browser keeps 02:30 before 03:15 across its DST gap and an audit ts lands on the same axis', () => {
+    vi.stubEnv('TZ', 'America/Los_Angeles')
+    try {
+      // 2026-03-08 02:00 → 03:00 is the Los Angeles spring-forward; the old
+      // local-Date key normalised 02:30 to 03:30 PDT, i.e. AFTER the 03:15 row.
+      const early = resolveCalendarDateTime({ dateFull: '2026/03/08', time: '02:30' })
+      const late = resolveCalendarDateTime({ dateFull: '2026/03/08', time: '03:15' })
+      expect(early.comparableTime).toBe(Date.UTC(2026, 2, 8, 2, 30))
+      expect(late.comparableTime).toBe(Date.UTC(2026, 2, 8, 3, 15))
+      expect(early.comparableTime).toBeLessThan(late.comparableTime)
+
+      const rows = mergeLogItems({
+        tradeLog: [
+          buildTradeLogEntry({ id: 'early', date: '2026/03/08', time: '02:30' }),
+          buildTradeLogEntry({ id: 'late', date: '2026/03/08', time: '03:15' }),
+        ],
+        auditEntries: [],
+      })
+      expect(rows.map((row) => row.id)).toEqual(['late', 'early'])
+
+      // audit ts 2026-03-07T18:30Z is Taipei 2026-03-08 02:30 — the same key as the trade row
+      const [auditEvent] = mergeLogItems({
+        tradeLog: [],
+        auditEntries: [
+          buildAuditEntry(undefined, {
+            ts: '2026-03-07T18:30:00.000Z',
+            action: 'portfolio.reconcile',
+            after: { holdings: [], tradeLogCount: 0, targetPriceUpdates: [] },
+          }),
+        ],
+      })
+      expect(auditEvent.dateFull).toBe('2026/03/08')
+      expect(auditEvent.time).toBe('02:30')
+      expect(auditEvent.comparableTime).toBe(early.comparableTime)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('accepts a civil day the host zone skipped — Pacific/Apia 2011/12/30 stays dated, sorted and bucketed (Codex R8)', () => {
+    vi.stubEnv('TZ', 'Pacific/Apia')
+    try {
+      // Samoa crossed the date line: 2011-12-30 never happened there. The host-local
+      // probe `new Date(2011, 11, 30)` normalises to the 31st — assert the host really
+      // does that, so this witness proves the probe is what is host-independent.
+      expect(new Date(2011, 11, 30).getDate()).not.toBe(30)
+
+      const resolved = resolveCalendarDateTime({ dateFull: '2011/12/30', time: '10:00' })
+      expect(resolved.calendar).toEqual({ year: 2011, monthIndex: 11, day: 30 })
+      expect(resolved.comparableTime).toBe(Date.UTC(2011, 11, 30, 10, 0))
+
+      // Taipei 2011-12-31 08:00 == 2011-12-31T00:00Z: same year and month as the row
+      const stats = deriveLogCountStats(
+        [{ dateFull: '2011/12/30', time: '10:00' }],
+        new Date('2011-12-31T00:00:00.000Z')
+      )
+      expect(stats.undatedCount).toBe(0)
+      expect(stats.yearTotal).toBe(1)
+      expect(stats.monthTotal).toBe(1)
+
+      const rows = mergeLogItems({
+        tradeLog: [
+          buildTradeLogEntry({ id: 'skipped-day', date: '2011/12/30', time: '10:00' }),
+          buildTradeLogEntry({ id: 'day-after', date: '2011/12/31', time: '09:00' }),
+          buildTradeLogEntry({ id: 'day-before', date: '2011/12/29', time: '23:00' }),
+        ],
+        auditEntries: [],
+      })
+      expect(rows.map((row) => row.id)).toEqual(['day-after', 'skipped-day', 'day-before'])
+      expect(rows.every((row) => row.comparableTime > 0)).toBe(true)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('keeps a four-digit year below 0100 dated on the UTC axis — no ECMAScript 1900 offset in the probe or the ordinal (Codex R10)', () => {
+    // `Date.UTC(99, …)` reads year 99 as 1999 and `Date.UTC(0, …)` as 1900; the parser accepts
+    // any four-digit literal, so both the validity probe and the sort key must use
+    // `setUTCFullYear`. A `Date.UTC` regression passes every other witness in this file.
+    const late = resolveCalendarDateTime({ dateFull: '0099/12/31', time: '23:59' })
+    expect(late.calendar).toEqual({ year: 99, monthIndex: 11, day: 31 })
+    expect(new Date(late.comparableTime).toISOString()).toBe('0099-12-31T23:59:00.000Z')
+    const first = resolveCalendarDateTime({ dateFull: '0000/01/01', time: '00:00' })
+    expect(first.calendar).toEqual({ year: 0, monthIndex: 0, day: 1 })
+    expect(new Date(first.comparableTime).toISOString()).toBe('0000-01-01T00:00:00.000Z')
+    // and the two do not collapse onto 1900 / 1999: the early one sorts before the late one
+    expect(first.comparableTime).toBeLessThan(late.comparableTime)
+    expect(new Date(first.comparableTime).getUTCFullYear()).toBe(0)
+    // impossible low-year dates are still refused (0100 is not a leap year)
+    expect(resolveCalendarDateTime({ dateFull: '0100/02/29', time: '10:00' }).calendar).toBeNull()
+  })
+
+  it('never rolls an invalid clock into the next day — 25:00 and 12:99 sort at 00:00 of their own date', () => {
+    // The Date constructor accepted hour 25 as next-day 01:00 and minute 99 as
+    // 13:39, so a row printed as 25:00 sorted above every valid row of its day.
+    for (const time of ['25:00', '12:99', '24:00', '7:60', 'noon']) {
+      const resolved = resolveCalendarDateTime({ dateFull: '2026/04/28', time })
+      expect(resolved.clock).toBeNull()
+      expect(resolved.comparableTime).toBe(Date.UTC(2026, 3, 28, 0, 0))
+    }
+    expect(resolveCalendarDateTime({ dateFull: '2026/04/28', time: '23:59' }).clock).toEqual({
+      hours: 23,
+      minutes: 59,
+    })
+
+    const rows = mergeLogItems({
+      tradeLog: [
+        buildTradeLogEntry({ id: 'bogus', date: '2026/04/28', time: '25:00' }),
+        buildTradeLogEntry({ id: 'last-valid', date: '2026/04/28', time: '23:59' }),
+        buildTradeLogEntry({ id: 'first-valid', date: '2026/04/28', time: '00:01' }),
+        buildTradeLogEntry({ id: 'day-before', date: '2026/04/27', time: '23:59' }),
+      ],
+      auditEntries: [],
+    })
+    expect(rows.map((row) => row.id)).toEqual(['last-valid', 'first-valid', 'bogus', 'day-before'])
+  })
+})

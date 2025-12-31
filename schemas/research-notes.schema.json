@@ -1,0 +1,72 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/qw2811569/test/schemas/research-notes.schema.json",
+  "title": "Podcast research-notes.md frontmatter + structure",
+  "description": "Data layer frontmatter validation. Body sections validated via sectioned markdown lint elsewhere.",
+  "type": "object",
+  "required": [
+    "spec_version",
+    "selection_framework_version",
+    "production_guideline_version",
+    "content_hash",
+    "universe_version",
+    "universe_schema_version",
+    "podcast_date",
+    "status",
+    "trustworthy_for_recording"
+  ],
+  "properties": {
+    "spec_version": {
+      "type": "string",
+      "pattern": "^v\\d+\\.\\d{6}\\.\\d{4}$",
+      "description": "Pin spec version, e.g. v1.260529.1640. Per plan §4.6."
+    },
+    "selection_framework_version": {
+      "type": "string",
+      "pattern": "^v\\d+\\.\\d+$"
+    },
+    "production_guideline_version": {
+      "type": "string"
+    },
+    "content_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "universe_version": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}\\.\\d{3}$"
+    },
+    "universe_schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "podcast_date": {
+      "type": "string",
+      "format": "date"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["READY_FOR_USER_POLISH", "REVISION", "BLOCK", "EMERGENCY_CARRYOVER"]
+    },
+    "run_level": {
+      "type": "string",
+      "enum": ["L0", "L1", "L2", "L3", "L4", "BLOCK"]
+    },
+    "trustworthy_for_recording": {
+      "type": "boolean"
+    },
+    "gate_blocked": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "decision_degraded": {
+      "type": ["boolean", "string"]
+    },
+    "data_quality_note": {
+      "type": "string"
+    },
+    "recording_session": {
+      "type": "string"
+    }
+  }
+}

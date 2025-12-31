@@ -1,0 +1,280 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('../../src/components/AppPanels.jsx', () => ({
+  default: ({ tab }) => <div>panel:{tab}</div>,
+}))
+
+vi.mock('../../src/components/Header.jsx', () => ({
+  default: ({ onOpenOnboarding, tab }) => (
+    <div>
+      header:{tab}
+      <button type="button" data-testid="onboarding-help" onClick={onOpenOnboarding}>
+        help
+      </button>
+    </div>
+  ),
+}))
+
+vi.mock('../../src/components/ErrorBoundary.jsx', () => ({
+  ErrorBoundary: ({ children }) => <>{children}</>,
+}))
+
+vi.mock('../../src/components/common/index.js', () => ({
+  ConfirmDialog: ({ open, title }) => (open ? <div>confirm:{title}</div> : null),
+}))
+
+vi.mock('../../src/components/common/CmdKPalette.jsx', () => ({
+  default: () => <div data-testid="cmd-k-palette">cmd-k</div>,
+}))
+
+vi.mock('../../src/components/onboarding/OnboardingTour.jsx', () => ({
+  default: () => <div data-testid="onboarding-tour">onboarding</div>,
+}))
+
+vi.mock('../../src/contexts/PortfolioPanelsContext.jsx', () => ({
+  PortfolioPanelsProvider: ({ children }) => <>{children}</>,
+}))
+
+import AppShellFrame from '../../src/components/AppShellFrame.jsx'
+
+function renderReadyAppShellFrame({ headerProps = {}, panelsProps = {}, ...props } = {}) {
+  return render(
+    <AppShellFrame
+      ready
+      loadingMessage="載入中..."
+      loadingState={null}
+      headerBoundaryCopy={{ title: 'header', description: 'desc' }}
+      headerProps={{ tab: 'holdings', ...headerProps }}
+      panelsData={{}}
+      panelsActions={{}}
+      panelsProps={{
+        viewMode: 'portfolio',
+        overviewViewMode: 'overview',
+        tab: 'holdings',
+        errorBoundaryCopy: {},
+        ...panelsProps,
+      }}
+      confirmDialogProps={{ open: false }}
+      {...props}
+    />
+  )
+}
+
+describe('components/AppShellFrame.jsx', () => {
+  afterEach(() => {
+    window.history.replaceState({}, '', '/')
+    delete document.documentElement.dataset.screenshotParityCapture
+  })
+
+  it('renders loading state after the splash-hold window when runtime is still not ready', async () => {
+    // PR #417: splash render is debounced 500 ms to avoid a visible
+    // "splash → real app" swap on fast cold boots. The splash content
+    // appears only after the hold window expires.
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      render(
+        <AppShellFrame
+          ready={false}
+          loadingMessage="載入中..."
+          loadingState={{
+            phase: 'load-snapshot',
+            title: '正在載入本機投組',
+            detail: '讀取持倉、事件與分析快照',
+            elapsedMs: 2200,
+          }}
+          headerBoundaryCopy={{ title: 'header', description: 'desc' }}
+          headerProps={{}}
+          panelsData={{}}
+          panelsActions={{}}
+          panelsProps={{ viewMode: 'portfolio', overviewViewMode: 'overview', tab: 'holdings' }}
+          confirmDialogProps={{ open: false }}
+        />
+      )
+
+      // Inside the 500 ms hold window the splash content stays hidden;
+      // an invisible placeholder shell holds the background.
+      expect(screen.queryByText('正在載入本機投組')).toBeNull()
+      expect(screen.getByTestId('app-shell-splash-hold')).toBeInTheDocument()
+
+      // Advance past the hold window.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500)
+      })
+
+      expect(screen.getByText('正在載入本機投組')).toBeInTheDocument()
+      expect(screen.getByText('讀取持倉、事件與分析快照')).toBeInTheDocument()
+      expect(screen.getByText('持倉看板')).toBeInTheDocument()
+      expect(screen.queryByTestId('app-shell-splash-hold')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('PR #417: splash never appears if ready flips within the debounce window', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const { rerender } = render(
+        <AppShellFrame
+          ready={false}
+          loadingMessage="載入中..."
+          loadingState={{ title: '正在載入本機投組', detail: '讀取...', elapsedMs: 0 }}
+          headerBoundaryCopy={{ title: 'header', description: 'desc' }}
+          headerProps={{}}
+          panelsData={{}}
+          panelsActions={{}}
+          panelsProps={{ viewMode: 'portfolio', overviewViewMode: 'overview', tab: 'holdings' }}
+          confirmDialogProps={{ open: false }}
+        />
+      )
+
+      // Still in the hold window — invisible placeholder, no splash text.
+      expect(screen.queryByText('正在載入本機投組')).toBeNull()
+      expect(screen.getByTestId('app-shell-splash-hold')).toBeInTheDocument()
+
+      // Advance 200 ms (still inside the 500 ms window).
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200)
+      })
+
+      // Bootstrap finishes before the hold window expires — splash never
+      // mounts and the user transitions straight to the real app.
+      rerender(
+        <AppShellFrame
+          ready
+          loadingMessage="載入中..."
+          loadingState={null}
+          headerBoundaryCopy={{ title: 'header', description: 'desc' }}
+          headerProps={{ tab: 'holdings' }}
+          panelsData={{}}
+          panelsActions={{}}
+          panelsProps={{
+            viewMode: 'portfolio',
+            overviewViewMode: 'overview',
+            tab: 'research',
+            errorBoundaryCopy: {},
+          }}
+          confirmDialogProps={{ open: false }}
+        />
+      )
+
+      expect(screen.queryByText('正在載入本機投組')).toBeNull()
+      expect(screen.queryByTestId('app-shell-splash-hold')).toBeNull()
+      expect(screen.getByText('header:holdings')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('renders header, panels and confirm dialog when ready', () => {
+    render(
+      <AppShellFrame
+        ready
+        loadingMessage="載入中..."
+        loadingState={null}
+        headerBoundaryCopy={{ title: 'header', description: 'desc' }}
+        headerProps={{ tab: 'holdings' }}
+        panelsData={{}}
+        panelsActions={{}}
+        panelsProps={{
+          viewMode: 'portfolio',
+          overviewViewMode: 'overview',
+          tab: 'research',
+          errorBoundaryCopy: {},
+        }}
+        confirmDialogProps={{ open: true, title: '確認' }}
+      />
+    )
+
+    expect(screen.getByText('header:holdings')).toBeInTheDocument()
+    expect(screen.getByText('panel:research')).toBeInTheDocument()
+    expect(screen.getByText('confirm:確認')).toBeInTheDocument()
+  })
+
+  it('keeps holdings conflict actions persistently available until an action resolves it', async () => {
+    const adoptCloudHoldings = vi.fn().mockResolvedValue({ status: 'adopted' })
+    const overwriteCloudWithLocal = vi.fn().mockResolvedValue({ status: 'saved' })
+    const saveManuallyMergedHoldings = vi.fn().mockResolvedValue({ status: 'saved' })
+
+    renderReadyAppShellFrame({
+      holdingsSync: {
+        conflict: { kind: 'concurrent', cloudVersion: 'cloud-v2' },
+        adoptCloudHoldings,
+        overwriteCloudWithLocal,
+        saveManuallyMergedHoldings,
+      },
+    })
+
+    expect(screen.getByTestId('holdings-sync-conflict')).toBeInTheDocument()
+    expect(screen.getByText('本機與雲端持倉同時有變更')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '採用雲端' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '以本機覆寫' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '手動合併後儲存' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '採用雲端' }))
+    await waitFor(() => expect(adoptCloudHoldings).toHaveBeenCalledTimes(1))
+    expect(screen.getByTestId('holdings-sync-conflict')).toBeInTheDocument()
+  })
+
+  it('suppresses global overlays in canonical capture mode', () => {
+    window.history.replaceState({}, '', '/portfolio/me/holdings?capture=canonical')
+
+    render(
+      <AppShellFrame
+        ready
+        loadingMessage="載入中..."
+        loadingState={null}
+        headerBoundaryCopy={{ title: 'header', description: 'desc' }}
+        headerProps={{ tab: 'holdings' }}
+        panelsData={{}}
+        panelsActions={{}}
+        panelsProps={{
+          viewMode: 'portfolio',
+          overviewViewMode: 'overview',
+          tab: 'holdings',
+          errorBoundaryCopy: {},
+        }}
+        confirmDialogProps={{ open: false }}
+      />
+    )
+
+    expect(screen.queryByTestId('cmd-k-palette')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('onboarding-tour')).not.toBeInTheDocument()
+    expect(document.documentElement.dataset.screenshotParityCapture).toBe('1')
+  })
+
+  it('mounts onboarding automatically on root portfolio routes without query strings', () => {
+    window.history.replaceState({}, '', '/portfolio/me')
+
+    renderReadyAppShellFrame()
+
+    expect(screen.getByTestId('onboarding-tour')).toBeInTheDocument()
+  })
+
+  it('does not mount onboarding automatically on concrete portfolio subpages', () => {
+    window.history.replaceState({}, '', '/portfolio/me/daily')
+
+    renderReadyAppShellFrame()
+
+    expect(screen.queryByTestId('onboarding-tour')).not.toBeInTheDocument()
+  })
+
+  it('does not mount onboarding automatically when root portfolio routes include query strings', () => {
+    window.history.replaceState({}, '', '/portfolio/me?expandedStock=6274')
+
+    renderReadyAppShellFrame()
+
+    expect(screen.queryByTestId('onboarding-tour')).not.toBeInTheDocument()
+  })
+
+  it('still mounts onboarding from the manual help trigger on deep links', () => {
+    window.history.replaceState({}, '', '/portfolio/me/daily?expandedStock=6274')
+
+    renderReadyAppShellFrame()
+    expect(screen.queryByTestId('onboarding-tour')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('onboarding-help'))
+
+    expect(screen.getByTestId('onboarding-tour')).toBeInTheDocument()
+  })
+})

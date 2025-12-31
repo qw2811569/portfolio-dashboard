@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  PD-20 範本：本機預覽 3002 的唯一主管。HA 安裝前把 __PLACEHOLDER__ 換成實際絕對路徑；
+  安裝、切換與回退見 docs/runbooks/local-preview-3002.md。範本本身不是正式設定，施工者不安裝。
+
+  與舊 job 的差別（同一 label，替換不新增，避免兩個主管搶 3002）：
+    * 沒有 StartInterval：不再每 60 秒醒來；launchd 直接拉起前景 server，程序活著就是服務活著。
+    * ProgramArguments 直接 exec 固定 node 與 local-preview-server.mjs，沒有 nohup／背景／pidfile／kill。
+    * KeepAlive true＋ThrottleInterval 30：任何退出（含拒啟 exit 78）都由 launchd 再起，啟動頻率受
+      30 秒節流限制（launchd.plist(5) 定義為限制啟動間隔，實際恢復時間待隔離 launchd 驗證）；
+      不換埠、不終止占用者；`launchctl bootout` 受控卸載後不再起。
+    * 不設 AbandonProcessGroup：卸載時整個程序群組一起收掉，不留孤兒。
+    * socket：local-preview-server.mjs 預設 `::`＋ipv6Only false（雙棧 wildcard）、埠 3002；
+      這裡刻意不傳 host 參數，避免被改成 loopback-only 或單一網卡。
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.portfolio.local-server</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__NODE_BIN__</string>
+    <string>__RUNTIME_ROOT__/scripts/local-preview-server.mjs</string>
+    <string>serve</string>
+    <string>--root</string>
+    <string>__DIST_ROOT__</string>
+    <string>--port</string>
+    <string>3002</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>__RUNTIME_ROOT__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/usr/bin:/bin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>__LOG_DIR__/local-preview-3002.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>__LOG_DIR__/local-preview-3002.err.log</string>
+</dict>
+</plist>

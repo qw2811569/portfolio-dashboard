@@ -1,0 +1,391 @@
+// @ts-check
+import { createElement as h } from 'react'
+import { C, alpha } from '../../theme.js'
+import { Card } from '../common'
+import { toNullableNumber, roundForSignedDisplay } from '../../lib/numericUtils.js'
+import { resolveHoldingGlanceMetric } from '../../lib/holdingsGlanceMetrics.js'
+import {
+  hasMissingHoldingCost,
+  isMissingPriceLike,
+  isUnpricedAggregate,
+  isZeroCostHolding,
+} from '../../lib/holdingDisplayMetrics.js'
+
+function isTodayMode(metricMode) {
+  return metricMode === 'today' || metricMode === 'daily'
+}
+
+/**
+ * Compute portfolio-level aggregate metrics WITHOUT exposing
+ * per-stock identity. B-019 (full-sweep 2026-05-25): used by
+ * `<HoldingsAggregateOnlyPanel>` to render the insider-mode
+ * replacement view for the holdings table.
+ *
+ * R2 (Codex R1 P2 #1+#2): use `toNullableNumber` so boolean inputs
+ * (`qty: true`) reject to null instead of coercing to 1, and so an
+ * explicit `value: 0` is preserved (not overwritten by `qty * price`
+ * fallback) — pre-R2 either path would silently fabricate aggregate
+ * value from corrupted/legitimate-zero inputs.
+ *
+ * @param {Array<{ qty?: number, cost?: number, price?: number, value?: number, pnl?: number }>} holdings
+ * @param {{ dailyReport?: Record<string, any> | null, metricMode?: string }} [options]
+ * @returns {{
+ *   holdingCount: number,
+ *   totalValue: number,
+ *   totalCost: number,
+ *   totalPnl: number | null,
+ *   totalReturnPct: number | null,
+ *   missingPriceCount: number,
+ *   missingCostCount: number,
+ *   dualMissingCount: number,
+ *   zeroCostCount: number,
+ *   pricedValue: number,
+ *   profitableCount: number,
+ *   losingCount: number,
+ * }}
+ */
+export function computeHoldingsAggregate(holdings, options = {}) {
+  const safeHoldings = Array.isArray(holdings) ? holdings.filter(Boolean) : []
+  const metricMode = options?.metricMode || 'cumulative'
+  const useTodayMetrics = isTodayMode(metricMode)
+  const dailyReport = options?.dailyReport || null
+  let totalValue = 0
+  let totalCost = 0
+  let totalPnl = 0
+  // SWEEP-44: cumulative-return numerator over the COSTED subset only (excludes zero-cost holdings
+  // whose return is undefined) so it matches its denominator (totalCost, which already excludes a
+  // zero-cost row's 0). Mirrors canonical aggregateHoldingMetrics.
+  let costedPnl = 0
+  let pricedValue = 0
+  let missingPriceCount = 0
+  let missingCostCount = 0
+  let dualMissingCount = 0
+  let zeroCostCount = 0
+  let weightedPctSum = 0
+  let weightedPctValue = 0
+  let hasAnyPnl = false
+  let profitableCount = 0
+  let losingCount = 0
+  for (const h0 of safeHoldings) {
+    const qty = toNullableNumber(h0?.qty) ?? 0
+    const rawCost = toNullableNumber(h0?.cost)
+    const cost = rawCost ?? 0
+    const price = toNullableNumber(h0?.price) ?? 0
+    const value = toNullableNumber(h0?.value)
+    const pnl = toNullableNumber(h0?.pnl)
+    // Explicit zero `value` is preserved; only null (missing) falls
+    // through to the `qty * price` derivation.
+    const resolvedValue = value != null ? value : qty * price
+    const resolvedCost = qty * cost
+    const metric = useTodayMetrics
+      ? resolveHoldingGlanceMetric(h0, dailyReport, 'today')
+      : resolveHoldingGlanceMetric(h0, dailyReport, 'cumulative')
+    const metricPnl = toNullableNumber(metric?.pnl)
+    const metricPct = toNullableNumber(metric?.pct)
+    // C1 / SWEEP-41: a missing-price holding's stored pnl is a fabricated -cost; exclude it from
+    // the aggregate P&L tally (honest metric is null). Use the canonical isMissingPriceLike (also
+    // catches structural qty>0/price<=0), consistent with aggregateHoldingMetrics/PDF/report.
+    const missing = isMissingPriceLike(h0)
+    // Daily P&L does not need cost. Cumulative P&L does, so only that mode excludes missing-cost.
+    const missingCost = !useTodayMetrics && hasMissingHoldingCost(h0)
+    // SWEEP-44: a priced holding with a non-positive cost basis (gifted/配股) has market value +
+    // $P&L but an UNDEFINED return — exclude it from the return basis (mirror of the missing-price
+    // exclusion), while keeping its value/$P&L in the honest dollar tallies.
+    const zeroCost = !missing && !missingCost && isZeroCostHolding(h0)
+    if (missing) {
+      missingPriceCount += 1
+      if (missingCost) {
+        missingCostCount += 1
+        dualMissingCount += 1
+      }
+    } else if (missingCost) {
+      pricedValue += resolvedValue
+      missingCostCount += 1
+    } else if (zeroCost) {
+      // SWEEP-44: exclude a zero-cost row from the return denominator entirely. cost 0 adds 0, but a
+      // NEGATIVE-cost corruption (which isZeroCostHolding also treats as zero-cost) has a negative
+      // resolvedCost that would shrink totalCost and re-inflate the return — so skip it here, not
+      // just rely on "0 adds nothing". Its value/$P&L are still counted in the dollar tallies below.
+      pricedValue += resolvedValue
+      zeroCostCount += 1
+    } else {
+      pricedValue += resolvedValue
+      // SWEEP-43: the cumulative return denominator must EXCLUDE a missing holding's cost — its
+      // P&L is already excluded (resolvedPnl null below), so adding its cost here diluted
+      // (totalPnl_priced / totalCost_all) into a self-contradictory 報酬率 sitting next to a
+      // 市值/損益 that cover only the priced subset. Mirrors canonical aggregateHoldingMetrics
+      // (costBasis skips missing). totalCost is denominator-only (not displayed) → pure fix.
+      totalCost += resolvedCost
+    }
+    const resolvedPnl =
+      missing || missingCost
+        ? null
+        : useTodayMetrics
+          ? metricPnl
+          : pnl != null
+            ? pnl
+            : resolvedValue - resolvedCost
+    totalValue += resolvedValue
+    if (resolvedPnl != null) {
+      totalPnl += resolvedPnl
+      hasAnyPnl = true
+      if (resolvedPnl > 0) profitableCount += 1
+      else if (resolvedPnl < 0) losingCount += 1
+      // exclude a zero-cost holding's P&L from the cumulative-return numerator (see costedPnl decl)
+      if (!zeroCost) costedPnl += resolvedPnl
+    }
+    if (useTodayMetrics && metricPct != null && resolvedValue > 0) {
+      weightedPctSum += metricPct * resolvedValue
+      weightedPctValue += resolvedValue
+    }
+  }
+  const totalReturnPct = useTodayMetrics
+    ? weightedPctValue > 0
+      ? weightedPctSum / weightedPctValue
+      : // SWEEP-45: when no row carries a today % (metricPct), the value-weighted today return is
+        // UNKNOWN → null. The old `totalPnl / totalValue` fallback was scope-mismatched (totalPnl only
+        // summed rows with a today P&L, totalValue summed ALL priced rows) → a diluted fake today %.
+        null
+    : // SWEEP-44: cumulative return over the costed subset (costedPnl), NOT totalPnl — a zero-cost
+      // holding's full P&L in the numerator over a denominator that excludes its 0 cost inflated the
+      // return (e.g. a costed +20% book with one gifted holding read +1020%). null when no costed cost.
+      totalCost > 0
+      ? (costedPnl / totalCost) * 100
+      : null
+  return {
+    holdingCount: safeHoldings.length,
+    totalValue,
+    totalCost,
+    totalPnl: hasAnyPnl || (!useTodayMetrics && missingCostCount === 0) ? totalPnl : null,
+    totalReturnPct,
+    missingPriceCount,
+    missingCostCount,
+    dualMissingCount,
+    zeroCostCount,
+    pricedValue,
+    profitableCount,
+    losingCount,
+  }
+}
+
+function formatCurrency(value) {
+  if (!Number.isFinite(value)) return '—'
+  const rounded = Math.round(value)
+  return `$${Math.abs(rounded).toLocaleString()}`
+}
+
+function formatSignedCurrency(value) {
+  if (!Number.isFinite(value)) return '—'
+  const rounded = Math.round(value)
+  if (rounded === 0) return '$0'
+  return `${rounded > 0 ? '+' : '−'}${formatCurrency(value)}`
+}
+
+function formatSignedPct(value) {
+  // Round before choosing the sign so a fractionally-negative pct that rounds to 0.0 renders the unsigned
+  // "0.0%", not a misleading "−0.0%" (SCAN-R4 signed-zero root cause). Exact-zero convention here is the
+  // unsigned "0.0%" (kept).
+  const rounded = roundForSignedDisplay(value, 1)
+  if (rounded == null) return '—'
+  if (rounded === 0) return '0.0%'
+  return `${rounded > 0 ? '+' : '−'}${Math.abs(rounded).toFixed(1)}%`
+}
+
+/**
+ * Insider-mode replacement for the holdings table rows.
+ *
+ * Renders aggregate-only metrics (total value / total P&L / return %
+ * / holding count / profitable-vs-losing tally) AND a soft compliance
+ * note explaining why per-stock rows are hidden. NO per-stock code /
+ * name / target / valuation is exposed by this component, by design.
+ *
+ * @param {{
+ *   holdings: Array<unknown>,
+ *   dailyReport?: Record<string, any> | null,
+ *   metricMode?: string,
+ *   portfolioLabel?: string,
+ * }} props
+ */
+export function HoldingsAggregateOnlyPanel({
+  holdings = [],
+  dailyReport = null,
+  metricMode = 'cumulative',
+  portfolioLabel = '',
+}) {
+  const useTodayMetrics = isTodayMode(metricMode)
+  const aggregate = computeHoldingsAggregate(
+    /** @type {Array<{ qty?: number, cost?: number, price?: number, value?: number, pnl?: number }>} */ (
+      holdings
+    ),
+    { dailyReport, metricMode }
+  )
+  const labelSuffix = portfolioLabel ? `${portfolioLabel} 組合` : '組合'
+  const noteCopy = `${labelSuffix}先保守看，我只列總體狀態，不把語氣往個股建議延伸。`
+  const modeLabel = useTodayMetrics ? '本日' : '累積'
+  const flatCount = Math.max(
+    0,
+    aggregate.holdingCount -
+      aggregate.profitableCount -
+      aggregate.losingCount -
+      aggregate.missingPriceCount -
+      aggregate.missingCostCount +
+      aggregate.dualMissingCount
+  )
+  return h(
+    'div',
+    {
+      'data-testid': 'holdings-aggregate-only-panel',
+      role: 'region',
+      'aria-label': '組合層級概覽',
+    },
+    h(
+      Card,
+      {
+        style: {
+          background: 'transparent',
+          padding: 24,
+          borderLeft: `3px solid ${alpha(C.amber, '40')}`,
+        },
+      },
+      h(
+        'div',
+        {
+          style: {
+            // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=B-019 reason=caps label inline (mirrors `lbl` token from theme)
+            fontSize: 12,
+            color: C.textSec,
+            // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=B-019 reason=caps label letter-spacing inline
+            letterSpacing: '0.06em',
+            // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=B-019 reason=caps label weight inline
+            fontWeight: 600,
+            marginBottom: 12,
+          },
+        },
+        `保守模式 · ${modeLabel}組合層級`
+      ),
+      h(
+        'div',
+        {
+          style: {
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+            gap: 16,
+            marginBottom: 16,
+          },
+        },
+        [
+          {
+            label: '部位數',
+            value: String(aggregate.holdingCount),
+            testId: 'aggregate-holding-count',
+          },
+          {
+            // SWEEP-41: all-unpriced portfolio — 市值／損益／報酬 are unknown, not 0. Show —.
+            label: '組合市值',
+            value: isUnpricedAggregate(aggregate) ? '—' : formatCurrency(aggregate.totalValue),
+            testId: 'aggregate-total-value',
+          },
+          {
+            label: useTodayMetrics ? '本日損益' : '累積損益',
+            value:
+              isUnpricedAggregate(aggregate) || aggregate.totalPnl == null
+                ? '—'
+                : formatSignedCurrency(aggregate.totalPnl),
+            testId: 'aggregate-total-pnl',
+            color:
+              isUnpricedAggregate(aggregate) || aggregate.totalPnl == null
+                ? C.textMute
+                : aggregate.totalPnl > 0
+                  ? C.up
+                  : aggregate.totalPnl < 0
+                    ? C.down
+                    : C.text,
+          },
+          {
+            label: '報酬率',
+            value: isUnpricedAggregate(aggregate) ? '—' : formatSignedPct(aggregate.totalReturnPct),
+            testId: 'aggregate-return-pct',
+            color:
+              isUnpricedAggregate(aggregate) || aggregate.totalReturnPct == null
+                ? C.textMute
+                : aggregate.totalReturnPct > 0
+                  ? C.up
+                  : aggregate.totalReturnPct < 0
+                    ? C.down
+                    : C.text,
+          },
+        ].map((cell) =>
+          h(
+            'div',
+            { key: cell.testId },
+            h(
+              'div',
+              {
+                style: {
+                  // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                  fontSize: 11,
+                  color: C.textMute,
+                  marginBottom: 4,
+                },
+              },
+              cell.label
+            ),
+            h(
+              'div',
+              {
+                'data-testid': cell.testId,
+                style: {
+                  // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                  fontSize: 20,
+                  // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                  fontWeight: 700,
+                  color: cell.color || C.text,
+                },
+              },
+              cell.value
+            )
+          )
+        )
+      ),
+      // Profitable / losing tally — aggregate counts only, no codes
+      // or names. Gated to render only when meaningful (≥1 position).
+      aggregate.holdingCount > 0 &&
+        h(
+          'div',
+          {
+            'data-testid': 'aggregate-tally',
+            style: {
+              // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=B-019 reason=insider tally body inline
+              fontSize: 12,
+              color: C.textSec,
+              marginBottom: 12,
+              // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=B-019 reason=insider tally lineHeight inline
+              lineHeight: 1.6,
+            },
+          },
+          isUnpricedAggregate(aggregate)
+            ? `${aggregate.holdingCount} 檔部位 · 全數無收盤價，賺虧分布無法計算${aggregate.missingCostCount > 0 ? ` · ${aggregate.missingCostCount} 檔也缺成本` : ''}`
+            : // SWEEP-45: 持平 = holdings that are neither up nor down AND priced. The old
+              // `holdingCount - profitable - losing` remainder counted incomplete holdings (excluded
+              // from profitable/losing because their P&L is unknown, not 0) as fabricated flat rows.
+              // Subtract each missing-data set, then add their intersection back once.
+              `${aggregate.holdingCount} 檔部位 · ${aggregate.profitableCount} 檔賺、${aggregate.losingCount} 檔虧、${flatCount} 檔持平${aggregate.missingPriceCount > 0 ? ` · ${aggregate.missingPriceCount} 檔無收盤價` : ''}${aggregate.missingCostCount > 0 ? ` · ${aggregate.missingCostCount} 檔缺成本` : ''}`
+        ),
+      h(
+        'div',
+        {
+          style: {
+            // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=B-019 reason=insider note body inline
+            fontSize: 12,
+            color: C.textSec,
+            // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=B-019 reason=insider note lineHeight inline
+            lineHeight: 1.7,
+          },
+        },
+        noteCopy
+      )
+    )
+  )
+}
+
+export default HoldingsAggregateOnlyPanel

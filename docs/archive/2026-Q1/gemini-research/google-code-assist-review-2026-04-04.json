@@ -1,0 +1,66 @@
+{
+  "facts": [
+    {
+      "category": "Supported IDEs",
+      "details": "Gemini Code Assist (formerly Duet AI) supports a wide range of environments: VS Code (via extension), JetBrains IDEs (IntelliJ IDEA, PyCharm, GoLand, WebStorm, CLion, DataGrip, PhpStorm, Rider, RubyMine), Android Studio, Google Cloud Shell Editor (pre-installed), and Google Cloud Workstations.",
+      "source": "https://cloud.google.com/products/gemini/code-assist"
+    },
+    {
+      "category": "Context Window Size",
+      "details": "Gemini 2.5 Flash and Pro models feature a 1M token context window. The upcoming Gemini 3 Pro (in preview) extends this to 2M tokens. This allows the assistant to process entire codebases, large documentation sets, or long execution logs in a single request.",
+      "source": "https://cloud.google.com/blog/products/ai-machine-learning/gemini-2-5-pro-code-assist"
+    },
+    {
+      "category": "Terminal Access & Agent Mode",
+      "details": "Gemini CLI is an open-source AI agent that provides terminal-based code understanding, file manipulation, and command execution. In IDEs, 'Agent Mode' (preview) allows the assistant to execute terminal commands, perform multi-step reasoning, and handle multi-file refactors autonomously using tools and MCP (Model Context Protocol) servers.",
+      "source": "https://github.com/google/gemini-cli"
+    },
+    {
+      "category": "Workspace Indexing",
+      "details": "Supports 'Local Codebase Awareness' which indexes the local project to provide context-aware suggestions. Enterprise users can also index private remote repositories. It respects .aiexclude and .gitignore files to manage indexing scope.",
+      "source": "https://cloud.google.com/gemini/docs/code-assist/configure-local-codebase-awareness"
+    },
+    {
+      "category": "Custom Instructions & Rules",
+      "details": "Supports 'Rules' (User or Workspace level) for defining coding styles and preferences. 'Custom Commands' (e.g., /add-comments) can be created in IDE settings. For project-wide instructions, Agent Mode and Gemini CLI support repo-root instruction files, similar to CLAUDE.md.",
+      "source": "https://cloud.google.com/gemini/docs/code-assist/chat-features-overview"
+    },
+    {
+      "category": "Comparison with Competitors - GitHub Copilot",
+      "details": "Gemini offers a significantly larger context window (1M vs ~128k) and deeper Google Cloud/Firebase integration compared to GitHub Copilot.",
+      "source": "https://digitalapplied.com/google-gemini-code-assist-agent-mode-guide/"
+    },
+    {
+      "category": "Comparison with Competitors - Cursor",
+      "details": "Cursor is a full IDE fork with superior multi-file 'Composer' editing, while Gemini relies on Agent Mode and long context.",
+      "source": "https://lowcode-agency.com/blog/gemini-code-assist-vs-cursor-ai/"
+    },
+    {
+      "category": "Comparison with Competitors - Claude Code CLI",
+      "details": "Both offer agentic CLI capabilities, but Gemini provides a larger context window (1M vs 200k) and higher free tier limits (180k completions/month) compared to Claude Code CLI.",
+      "source": "https://digitalapplied.com/google-gemini-code-assist-agent-mode-guide/"
+    }
+  ],
+  "citations": [
+    "https://cloud.google.com/products/gemini/code-assist",
+    "https://cloud.google.com/gemini/docs/code-assist/configure-local-codebase-awareness",
+    "https://cloud.google.com/gemini/docs/code-assist/chat-features-overview",
+    "https://cloud.google.com/gemini/docs/code-assist/use-agent-mode",
+    "https://github.com/google/gemini-cli",
+    "https://digitalapplied.com/google-gemini-code-assist-agent-mode-guide/",
+    "https://cloud.google.com/blog/products/ai-machine-learning/gemini-2-5-pro-code-assist",
+    "https://lowcode-agency.com/blog/gemini-code-assist-vs-cursor-ai/"
+  ],
+  "freshness": "2026-04-04",
+  "recommendations": [
+    "Adopt a repo-root instruction file to standardize instructions for both Gemini CLI and IDE Agent Mode.",
+    "Utilize Agent Mode (Insiders channel) for complex multi-file refactoring tasks that exceed standard chat capabilities.",
+    "Configure .aiexclude to prevent sensitive or irrelevant files from consuming the 1M token context window during indexing.",
+    "Integrate MCP servers to extend Gemini's capabilities with external tools (e.g., database querying, specialized API docs)."
+  ],
+  "unresolved_questions": [
+    "Exact release date for Gemini 3 Pro's 2M token window in the stable channel.",
+    "Whether Gemini Code Assist will eventually support CLAUDE.md natively for cross-tool compatibility without manual renaming.",
+    "Performance impact of 1M+ token context on response latency compared to RAG-based approaches like Cursor."
+  ]
+}

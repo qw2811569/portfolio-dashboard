@@ -1,0 +1,11 @@
+[Unit]
+Description=Chips correctness gate timer (Mon-Fri post collect-chips)
+
+[Timer]
+Unit=jcv-chips-correctness-gate.service
+OnCalendar=Mon..Fri *-*-* 14:30:00 UTC
+Persistent=false
+AccuracySec=1m
+
+[Install]
+WantedBy=timers.target

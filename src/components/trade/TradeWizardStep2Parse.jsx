@@ -1,0 +1,257 @@
+import { useIsMobile } from '../../hooks/useIsMobile.js'
+import { formatTradeBlockReasonHuman } from './tradeMessages.js'
+import { toNullableNumber } from '../../lib/numericUtils.js'
+
+const DASH = '—'
+const INVALID_TRADE_NUMERIC_WARNING = '股數/價格無效，將略過'
+
+function displayDate(value) {
+  // Audit Phase 2C R3 (Codex R2 P1) — pre-fix returned hardcoded
+  // `04/28` for missing dates, fabricating a specific date users
+  // never traded on. Now returns `—` so callers can render a
+  // sentinel that signals "no real date" instead of a fake one.
+  const raw = String(value || '').trim()
+  if (!raw) return DASH
+  const parts = raw.replace(/-/g, '/').split('/')
+  return parts.length >= 2
+    ? `${parts.at(-2)?.padStart(2, '0')}/${parts.at(-1)?.padStart(2, '0')}`
+    : raw
+}
+
+function toDateInputValue(value) {
+  const raw = String(value || '').trim()
+  const match = raw.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/)
+  if (!match) return ''
+  return `${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}`
+}
+
+function displayAction(value) {
+  const raw = String(value || '')
+  if (raw.includes('賣')) return 'SELL'
+  if (raw.includes('買')) return 'BUY'
+  return ''
+}
+
+function hasPositiveQtyAndPrice(trade) {
+  const qty = toNullableNumber(trade?.qty)
+  const price = toNullableNumber(trade?.price)
+  return qty != null && qty > 0 && price != null && price > 0
+}
+
+function readConfidenceValue(trade) {
+  const raw = trade?.confidence ?? trade?.conf
+  if (raw == null || raw === '') return null
+  const value = Number(raw)
+  return Number.isFinite(value) && value >= 0 ? value : null
+}
+
+// Audit Phase 2C R3 (Codex R2 P1) — derive the kicker date + confidence
+// from real parsed trades instead of hardcoded `04/28` / `96%`. When
+// trades are present and share a date, show that date; otherwise omit.
+// Confidence averages across trades that report it; otherwise hide.
+function buildParseKicker(trades) {
+  const trimmed = (Array.isArray(trades) ? trades : []).filter(Boolean)
+  if (trimmed.length === 0) return '解析結果'
+  const dates = trimmed
+    .map((trade) => displayDate(trade?.date))
+    .filter((date) => date && date !== DASH)
+  const uniqueDates = Array.from(new Set(dates))
+  const dateText = uniqueDates.length === 1 ? uniqueDates[0] : ''
+  const confidences = trimmed.map(readConfidenceValue).filter((value) => value != null)
+  const confidenceAvg =
+    confidences.length > 0
+      ? Math.round(confidences.reduce((sum, value) => sum + value, 0) / confidences.length)
+      : null
+  const parts = ['解析結果']
+  if (dateText) parts.push(dateText)
+  if (confidenceAvg != null) parts.push(`信心 ${confidenceAvg}%`)
+  return parts.join(' · ')
+}
+
+export default function TradeWizardStep2Parse({
+  trades = [],
+  onChangeTrade,
+  onNext,
+  onBack,
+  hasUnconfirmedActions = false,
+  notice = '',
+  // B-NEW-001 (full-sweep 2026-05-25): note state lifted to
+  // `TradeWizard.jsx` so it survives Back/Next + flows into
+  // `persistTradeApply` as `tradeNote`. Both props optional: if the
+  // host doesn't supply `onChangeTradeNote`, the textarea stays
+  // read-only and shows the legacy "持久化規劃中" placeholder.
+  tradeNote = '',
+  onChangeTradeNote = null,
+}) {
+  const isMobile = useIsMobile()
+  const hasApplicableTrades = trades.some(hasPositiveQtyAndPrice)
+  const invalidTradeBlockReason = !hasApplicableTrades
+    ? '沒有可套用的有效成交，請修正股數或價格。'
+    : ''
+  const unconfirmedActionCount = trades.filter((trade) => trade?.needsActionConfirmation).length
+  const nextBlockReason = hasUnconfirmedActions
+    ? formatTradeBlockReasonHuman(unconfirmedActionCount)
+    : invalidTradeBlockReason
+  const isNoteEnabled = typeof onChangeTradeNote === 'function'
+  const mobileTouchStyle = isMobile ? { minHeight: 44 } : undefined
+
+  return (
+    <div data-testid="trade-parse-results" className="trade-parse-step">
+      <div className="caps trade-parse-kicker">{buildParseKicker(trades)}</div>
+      {notice ? (
+        <div data-testid="trade-parse-notice" className="trade-action-warning">
+          {notice}
+        </div>
+      ) : null}
+      <div className="trade-parse-table" role="table" aria-label="解析後成交">
+        {trades.map((trade, index) => {
+          const action = displayAction(trade.action)
+          const hasInvalidNumeric = !hasPositiveQtyAndPrice(trade)
+          return (
+            <div
+              key={`${trade.code}-${index}`}
+              data-testid="trade-wizard-trade-row"
+              className="trade-parse-row"
+              role="row"
+            >
+              <div className="trade-parse-date" role="cell">
+                <input
+                  data-testid="trade-row-date-input"
+                  aria-label={`第 ${index + 1} 筆成交日期`}
+                  type="date"
+                  value={toDateInputValue(trade.date)}
+                  onChange={(event) =>
+                    onChangeTrade(index, {
+                      // The native date input yields 'YYYY-MM-DD'; store the
+                      // app's canonical 'YYYY/MM/DD' so edited dates match parsed
+                      // ones everywhere (Qwen Batch A #2). Empty → '' → fallback.
+                      date: event.target.value ? event.target.value.replace(/-/g, '/') : '',
+                    })
+                  }
+                />
+              </div>
+              <div
+                className={[
+                  'trade-parse-action',
+                  action === 'BUY' ? 'is-buy' : '',
+                  action === 'SELL' ? 'is-sell' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+                role="cell"
+              >
+                <select
+                  aria-label={`第 ${index + 1} 筆方向`}
+                  value={trade.action}
+                  style={mobileTouchStyle}
+                  onChange={(event) =>
+                    onChangeTrade(index, {
+                      action: event.target.value,
+                      confidence: 'medium',
+                      needsActionConfirmation: false,
+                    })
+                  }
+                >
+                  <option value="">選擇</option>
+                  <option value="買進">BUY</option>
+                  <option value="賣出">SELL</option>
+                </select>
+              </div>
+              <div className="trade-parse-name-cell" role="cell">
+                <div className="num trade-parse-code">{trade.code}</div>
+                <div className="trade-parse-name">{trade.name}</div>
+              </div>
+              <div className="num trade-parse-qty trade-parse-number" role="cell">
+                <label>
+                  <input
+                    data-testid="trade-row-qty-input"
+                    aria-label={`第 ${index + 1} 筆股數`}
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={trade.qty ?? ''}
+                    style={mobileTouchStyle}
+                    onChange={(event) => onChangeTrade(index, { qty: event.target.value })}
+                  />
+                  <span>股</span>
+                </label>
+              </div>
+              <div className="num trade-parse-price trade-parse-number" role="cell">
+                <label>
+                  <span>$</span>
+                  <input
+                    data-testid="trade-row-price-input"
+                    aria-label={`第 ${index + 1} 筆成交價`}
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={trade.price ?? ''}
+                    style={mobileTouchStyle}
+                    onChange={(event) => onChangeTrade(index, { price: event.target.value })}
+                  />
+                </label>
+              </div>
+              <div className="num trade-parse-confidence" role="cell">
+                {(() => {
+                  // Audit Phase 2C R3 (Codex R2 P1) — show DASH instead
+                  // of hardcoded `96` when no real confidence exists.
+                  const conf = readConfidenceValue(trade)
+                  return conf != null ? `${conf}%` : DASH
+                })()}
+              </div>
+              {trade.needsActionConfirmation ? (
+                <div data-testid="trade-action-warning" className="trade-action-warning">
+                  未指定動作，請確認這筆是買進或賣出。
+                </div>
+              ) : null}
+              {hasInvalidNumeric ? (
+                <div data-testid="trade-row-warning" className="trade-action-warning">
+                  {INVALID_TRADE_NUMERIC_WARNING}
+                </div>
+              ) : null}
+            </div>
+          )
+        })}
+      </div>
+
+      <div className="trade-note-panel">
+        <div className="caps">備註 · 可選</div>
+        {/* B-NEW-001 (full-sweep 2026-05-25): the textarea is now a
+         * real controlled input when `onChangeTradeNote` is supplied.
+         * The note flows into the trade log entry as a memo answer
+         * (`交易備註`) and into the audit payload. When the host omits
+         * the handler the legacy disabled affordance is preserved
+         * (used by isolated tests / canonical screenshot capture). */}
+        <textarea
+          data-testid="trade-note-textarea"
+          value={isNoteEnabled ? tradeNote : ''}
+          onChange={isNoteEnabled ? (event) => onChangeTradeNote(event.target.value) : undefined}
+          placeholder={
+            isNoteEnabled
+              ? '這次進場 / 出場理由 · 為下次復盤留線索'
+              : '這次進場 / 出場理由 · 為下次復盤留線索（備註持久化規劃中）'
+          }
+          aria-label="交易備註"
+          disabled={!isNoteEnabled}
+        />
+      </div>
+
+      <div className="trade-action-row trade-action-row-between">
+        <button type="button" className="btn ghost" onClick={onBack}>
+          ← 退回上傳
+        </button>
+        <button
+          data-testid="trade-wizard-to-preview"
+          type="button"
+          className="btn primary"
+          aria-label="跳過備忘，先看預覽"
+          onClick={onNext}
+          disabled={!trades.length || hasUnconfirmedActions || !hasApplicableTrades}
+          title={nextBlockReason}
+        >
+          看部位變動 →
+        </button>
+      </div>
+    </div>
+  )
+}

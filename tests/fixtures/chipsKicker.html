@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="/src/index.css" />
+  </head>
+  <body>
+    <div class="shell chips-panel-shell" id="kicker-fixture"></div>
+    <script type="module">
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { applyThemeVars } from '/src/theme.js'
+      applyThemeVars()
+      import { ChipInkHero } from '/src/components/chips/ChipInkHero.jsx'
+      createRoot(document.getElementById('kicker-fixture')).render(
+        React.createElement(ChipInkHero, {
+          headlineHighlight: '主流還沒換邊',
+          headlineRemainder: '錢還在你的場子裡。',
+          body: '你的 4 個持倉族群近 5 個交易日都在上市資金流入側。橘點代表你有持倉，先看它們是否集中在軸線右邊。',
+          statNumerator: 4,
+          statDenominator: 4,
+          statCaption: '持倉族群在流入側',
+          sourceLabel: '示意資料 · 市場級資金流串接中',
+          sourceTestId: 'kicker-fixture-source',
+          showDirectionalShell: true,
+          showStat: true,
+        })
+      )
+    </script>
+  </body>
+</html>

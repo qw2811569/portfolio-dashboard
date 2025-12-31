@@ -1,0 +1,30 @@
+{
+  "merged": {
+    "asOf": "2026-06-18T13:30:00+08:00",
+    "date": "2026-06-18",
+    "errors": [],
+    "prices": {
+      "1503": {
+        "close": 503,
+        "exchange": "TSE",
+        "previousClose": 1,
+        "ts": "2026-06-18T13:30:00+08:00"
+      },
+      "2308": {
+        "close": 308,
+        "exchange": "TSE",
+        "previousClose": 1,
+        "ts": "2026-06-18T13:30:00+08:00"
+      }
+    }
+  },
+  "universeCount": 2,
+  "source": "golden-fake-sdk",
+  "collectedAt": "2026-06-18T14:05:00.000Z",
+  "universeCoverage": {
+    "status": "complete",
+    "missingHoldingsPortfolios": [],
+    "conflictingHoldingsPortfolios": [],
+    "unresolvedIdentityCodes": []
+  }
+}

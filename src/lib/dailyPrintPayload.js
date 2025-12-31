@@ -1,0 +1,1385 @@
+// @ts-check
+import { sanitizeTargetFinancialEvidence } from './targetConsensus.js'
+import { isUsableDailyReport } from './dailyReportContract.js'
+import {
+  computeWeeklyHitRateDetails,
+  pickRecentTradingEntries,
+  scoreEntry,
+} from './dashboardWeeklyHitRate.js'
+import {
+  aggregateHoldingMetrics,
+  isMissingPriceLike,
+  isUnpricedAggregate,
+} from './holdingDisplayMetrics.js'
+import { getHoldingUnrealizedPnl } from './holdings.js'
+import { STOCK_META } from '../seedData.js'
+import { toNullableNumber } from './numericUtils.js'
+
+/**
+ * Daily print payload bridge · v2 handoff §3.7.
+ *
+ * The daily-report print page (`public/daily-report-print.html`, §3.6.A) is
+ * a static asset opened via `window.open(...)`. Per Codex §3.6 R0 consult
+ * `.tmp/v2-handoff-3-6/codex-discuss-R0.output.md:31-33`, the React panel
+ * must NOT serialize the full report into the URL — that leaks portfolio
+ * content into browser history / referrers / screenshots. Instead the
+ * caller writes a normalized payload into localStorage under a uuid-keyed
+ * entry, opens `/daily-report-print.html?payloadKey=<uuid>`, and the print
+ * page reads + removes the key on first parse.
+ *
+ * Schema is intentionally narrow: enough for §3.6.B (P1/P2/P6/P7 binding)
+ * and §3.6.C (P3-P5 deterministic theme curation) without exposing AI
+ * trust-boundary fields beyond what the daily report already persists.
+ *
+ * Per Codex §3.7 R0:
+ *   - uuid keys (not timestamp) — prevents same-second collisions across tabs
+ *   - TTL stored inside payload (createdAtMs / expiresAtMs · 15 min)
+ *   - prune collects keys first, then removes (no mutate-during-iteration)
+ *   - corrupt entries dropped during prune
+ *   - aiInsight capped at 20 000 chars to bound localStorage usage
+ */
+
+export const PRINT_PAYLOAD_KEY_PREFIX = 'pf-daily-print-payload-'
+export const PRINT_PAYLOAD_TTL_MS = 15 * 60_000
+export const PRINT_PAYLOAD_SCHEMA_VERSION = 1
+const AI_INSIGHT_MAX_CHARS = 20_000
+
+/**
+ * @typedef {'not-printable' | 'no-storage' | 'quota-exceeded' | 'write-failed' | 'archive-context-not-synced'} WritePayloadFailureReason
+ * @typedef {{ id: string, reason: null } | { id: null, reason: WritePayloadFailureReason }} WriteDailyPrintPayloadResult
+ * @typedef {'ai_semi' | 'semi_downstream' | 'finance' | 'other'} RollCallIndustryGroup
+ * @typedef {{
+ *   code: string,
+ *   name: string,
+ *   industry: string,
+ *   industryGroup: RollCallIndustryGroup,
+ *   changePct: number | null,
+ *   todayPnl: number | null,
+ *   cumulativePnl: number | null,
+ *   daysHeld: number | null,
+ * }} RollCallRow
+ * @typedef {{
+ *   id: RollCallIndustryGroup,
+ *   title: string,
+ *   holdings: RollCallRow[],
+ *   groupContribution: number,
+ *   groupReturnPct: number | null,
+ *   narrative: string | null,
+ * }} DailyPrintThemeSection
+ */
+
+/**
+ * @typedef {Object} DailyPrintPayloadInput
+ * @property {Record<string, any>} dailyReport
+ * @property {string} [portfolioName]
+ * @property {number | null} [totalVal]
+ * @property {Array<Record<string, any>>} [holdings]
+ * @property {Array<Record<string, any>>} [analysisHistory] — normalized
+ *   daily-report history; used to derive the P8 accountability digest
+ *   (past-7-day hit-rate + streak) so the print page can render the real
+ *   number instead of the placeholder copy.
+ * @property {Record<string, any>} [holdingsPriceIndex] — normalized once by the Daily panel
+ * @property {string} [viewMode] — when `'insider-compressed'` per-stock
+ *   fields collapse to aggregate-only, matching the daily UI's
+ *   compliance-compressed mode (Codex §3.7 commit 2 R1 #2).
+ * @property {boolean} [isQuickPdf] — legacy compatibility marker for
+ *   pre-full-only payloads; renderer still understands it, but new writes
+ *   must pass the full/t1 printable gate before normalization.
+ */
+
+/**
+ * @typedef {Object} DailyPrintPayload
+ * @property {number} schemaVersion
+ * @property {number} createdAtMs
+ * @property {number} expiresAtMs
+ * @property {string} sourceReportId
+ * @property {string} portfolioName
+ * @property {string} viewMode
+ * @property {string} reportDate
+ * @property {string} reportTime
+ * @property {number | null} totalTodayPnl
+ * @property {number | null} totalVal
+ * @property {number} holdingsCount
+ * @property {number | null} portfolioReturnPct  Today P&L as % of total value
+ * @property {string} analysisStage
+ * @property {string} analysisStageLabel
+ * @property {number} analysisVersion
+ * @property {boolean} isQuickPdf
+ * @property {Record<string, any> | null} finmindConfirmation
+ * @property {Array<{ code: string, name: string, price: number | null, changePct: number | null, todayPnl: number | null, type: string, industry: string, value: number | null, weightPct: number | null }>} changes
+ * @property {Array<RollCallRow>} rollCallRows
+ * @property {Array<DailyPrintThemeSection>} themeSections
+ * @property {Array<{ code: string, name: string, todayPnl: number }>} topContributors
+ * @property {{ code: string, name: string, value: number, weightPct: number, industry: string } | null} topHolding
+ * @property {Array<{ industry: string, value: number | null, weightPct: number | null, count: number, pricedCount: number, todayPnl: number | null, todayPnlCount: number }>} industryAllocation
+ * @property {{ positiveCount: number, negativeCount: number, flatCount: number, alertCount: number }} changeSummary
+ * @property {Array<Record<string, any>>} anomalies
+ * @property {Array<Record<string, any>>} eventCorrelations
+ * @property {Array<Record<string, any>>} eventAssessments
+ * @property {Array<Record<string, any>>} needsReview
+ * @property {Record<string, any> | null} tomorrowActionCard
+ * @property {string} aiInsight
+ * @property {Array<{ industry: string, codes: string[] }>} groupedHoldings
+ * @property {Record<string, any> | null} holdingsPriceIndex
+ * @property {string} portfolioId
+ * @property {DailyPrintAccountabilityDigest} accountability
+ * @property {{ provided: boolean, complied: boolean | null, citedDates: string[], citedTitles: string[] } | null} accuracyDebriefAudit
+ *   Sprint 5 Phase 2 C1 R4 — observable compliance audit for the
+ *   `<accuracy_debrief>` prompt gate. `null` when the source report
+ *   was rehydrated without the field (legacy / pre-feature). When the
+ *   payload is generated in `'insider-compressed'` view mode, the
+ *   citation arrays are emptied but the boolean tri-state is preserved
+ *   so the gate signal still works for aggregate consumers.
+ */
+
+/**
+ * @typedef {Object} DailyPrintAccountabilityDay
+ * @property {string} date
+ * @property {number} predicted  Number of scored predictions for the day.
+ * @property {number} actual  Number of those predictions that were correct.
+ * @property {boolean | null} correct  `true` when the day-level hit rate is >= 50%.
+ * @property {number | null} [ratePct]  Per-day rate (0-100) carried through
+ *   for legacy `hitRate` fallback rows so consumers can surface the actual
+ *   stored rate (e.g. 75%) instead of collapsing to 100%/0% via `correct`.
+ *   Null for assessment-tier rows (derive from predicted/actual instead).
+ */
+
+/**
+ * @typedef {Object} DailyPrintAccountabilityDigest
+ * @property {Array<DailyPrintAccountabilityDay>} pastDays
+ * @property {number | null} hitRate7d  0-100 when scored history exists; null means not enough data.
+ * @property {number | null} hitRate30d  0-100 when scored history exists; null means not enough data.
+ * @property {number} streakCorrect
+ */
+
+function isFiniteNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function safeArray(value) {
+  return Array.isArray(value) ? value : []
+}
+
+function stagePolicyAllowsReady(stage = '') {
+  return stage === 't1-confirmed'
+}
+
+/**
+ * Normalize 'YYYY-MM-DD' or 'YYYY/MM/DD' to slash form, trimming.
+ * @param {unknown} value
+ * @returns {string}
+ */
+function normalizeRenderDateKey(value) {
+  if (typeof value !== 'string') return ''
+  return value.trim().replace(/-/g, '/').slice(0, 10)
+}
+
+/**
+ * 2026-06-03 W2 (Codex pre-flight §Step 3): three calling shapes are
+ * supported. The original `(report)` form preserves prior callers.
+ * The new `(report, renderContext)` and `({ report, context })` forms
+ * also block writes when an archive (cross-date) report is paired with
+ * a current-only context — see Cluster C Stage 1 in
+ * `docs/decisions/2026-06-03-daily-surface-selector.md`.
+ *
+ * @param {any} reportOrBundle
+ * @param {any} [maybeContext]
+ * @returns {boolean}
+ */
+export function isPrintableDailyReport(reportOrBundle, maybeContext) {
+  let report = reportOrBundle
+  let context = maybeContext
+  if (
+    reportOrBundle &&
+    typeof reportOrBundle === 'object' &&
+    !Array.isArray(reportOrBundle) &&
+    'report' in reportOrBundle &&
+    maybeContext === undefined
+  ) {
+    report = reportOrBundle.report
+    context = reportOrBundle.context
+  }
+  // 2026-06-09 PR #414 — when the surface is exporting a past archive,
+  // accept SUMMARY tier and skip the t1-confirmed stage check. The
+  // analysisStage of a historical archive is frozen at whatever tier the
+  // late-night run reached (often t0-preliminary for archives where the AI
+  // step never finalized). Today's export still requires FULL + t1 so a
+  // live in-progress report never produces a half-finished PDF.
+  const isPastArchiveExport =
+    context != null && typeof context === 'object' && Boolean(context.isPastArchiveExport)
+  if (isPastArchiveExport) {
+    if (!isUsableDailyReport(report, 'summary')) return false
+  } else if (
+    !isUsableDailyReport(report, 'full') ||
+    !stagePolicyAllowsReady(report?.analysisStage)
+  ) {
+    return false
+  }
+  // Old (1-arg) shape behaves exactly as before.
+  if (context == null) return true
+  // Cross-date archive PDF block: when reportDateKey !== todayDateKey
+  // AND at least one of holdings/morning note tier is 'current', refuse
+  // the print payload write. Same-day t1 archive (reportDateKey ===
+  // todayDateKey) stays allowed. Historical snapshot tier on both sides
+  // unlocks W3+ cross-date export.
+  const reportDateKey =
+    normalizeRenderDateKey(context.reportDateKey) ||
+    normalizeRenderDateKey(report?.marketDate || report?.displayDate || report?.date)
+  const todayDateKey = normalizeRenderDateKey(context.todayDateKey)
+  if (!reportDateKey || !todayDateKey || reportDateKey === todayDateKey) return true
+  const holdingsTier =
+    typeof context.holdingsSnapshotTier === 'string' ? context.holdingsSnapshotTier : 'none'
+  const morningTier =
+    typeof context.morningNoteSnapshotTier === 'string' ? context.morningNoteSnapshotTier : 'none'
+  const eitherIsCurrent = holdingsTier === 'current' || morningTier === 'current'
+  return !eitherIsCurrent
+}
+
+/**
+ * Compute a holdings-derived total market value when the upstream
+ * canonical panel context did not provide one, so the print payload
+ * never reports `0`.
+ *
+ * Priority per holding: explicit `value` > `price * qty` > 0.
+ *
+ * @param {Array<Record<string, any>> | null | undefined} holdings
+ * @returns {number}
+ */
+export function sumHoldingsMarketValue(holdings) {
+  return safeArray(holdings).reduce((sum, holding) => {
+    const explicit = Number(holding?.value)
+    if (Number.isFinite(explicit) && explicit > 0) return sum + explicit
+    const price = Number(holding?.price)
+    const qty = Number(holding?.qty)
+    if (Number.isFinite(price) && Number.isFinite(qty) && price > 0 && qty > 0) {
+      return sum + price * qty
+    }
+    return sum
+  }, 0)
+}
+
+function pickTopContributors(changes, count = 3) {
+  return safeArray(changes)
+    .filter((c) => isFiniteNumber(c?.todayPnl))
+    .slice()
+    .sort((a, b) => Math.abs(b.todayPnl) - Math.abs(a.todayPnl))
+    .slice(0, count)
+    .map((c) => ({
+      code: String(c.code || ''),
+      name: String(c.name || ''),
+      todayPnl: Number(c.todayPnl),
+    }))
+}
+
+function holdingMarketValue(holding) {
+  if (isMissingPriceLike(holding)) return 0
+  const explicit = Number(holding?.value)
+  if (Number.isFinite(explicit) && explicit > 0) return explicit
+  const price = Number(holding?.price)
+  const qty = Number(holding?.qty)
+  if (Number.isFinite(price) && Number.isFinite(qty) && price > 0 && qty > 0) {
+    return price * qty
+  }
+  return 0
+}
+
+function holdingIndustry(holding) {
+  return String(holding?.industry || holding?.sector || '其他').trim() || '其他'
+}
+
+function firstNonEmptyString(values) {
+  for (const value of values) {
+    if (typeof value !== 'string' && typeof value !== 'number') continue
+    const text = String(value).trim()
+    if (text) return text
+  }
+  return ''
+}
+
+function stockMetaIndustry(code) {
+  const normalizedCode = String(code || '').trim()
+  if (!normalizedCode) return ''
+  const meta = STOCK_META?.[normalizedCode]
+  return firstNonEmptyString([meta?.industry, meta?.sector])
+}
+
+function rollCallIndustry(holding, change) {
+  return (
+    stockMetaIndustry(holding?.code) ||
+    firstNonEmptyString([
+      holding?.industry,
+      holding?.sector,
+      holding?.industryName,
+      holding?.category,
+      holding?.dossier?.industry,
+      holding?.dossier?.sector,
+      change?.industry,
+      change?.industryName,
+      change?.sector,
+    ]) ||
+    '其他'
+  )
+}
+
+/**
+ * @param {string} industry
+ * @returns {RollCallIndustryGroup}
+ */
+function rollCallIndustryGroup(industry) {
+  const text = String(industry || '').trim()
+  if (!text) return 'other'
+  if (/金融|銀行|金控|證券|保險|投信/.test(text)) return 'finance'
+  if (/半導體|IC|晶圓|記憶體|矽|封測|CoWoS|IP|ASIC|晶片/.test(text)) return 'ai_semi'
+  if (/散熱|代工|PCB|材料|載板|ABF|伺服器|伺服|ODM|EMS|光通訊|電感|被動元件/.test(text)) {
+    return 'semi_downstream'
+  }
+  return 'other'
+}
+
+function canDeriveHoldingPnl(holding) {
+  if (!holding || typeof holding !== 'object') return false
+  const qty = toNullableNumber(holding.qty)
+  const cost = toNullableNumber(holding.cost)
+  const price = toNullableNumber(holding.price)
+  const value = toNullableNumber(holding.value)
+  return qty != null && qty > 0 && cost != null && (price != null || (value != null && value > 0))
+}
+
+function holdingCumulativePnl(holding) {
+  const stored = toNullableNumber(holding?.pnl)
+  if (stored != null) return stored
+  if (!canDeriveHoldingPnl(holding)) return null
+  const derived = getHoldingUnrealizedPnl(holding)
+  return Number.isFinite(derived) ? Number(derived) : null
+}
+
+function buildChangeLookup(changes) {
+  /** @type {Map<string, Record<string, any>>} */
+  const byCode = new Map()
+  for (const change of safeArray(changes)) {
+    const code = String(change?.code || '').trim()
+    if (code && !byCode.has(code)) byCode.set(code, change)
+  }
+  return byCode
+}
+
+/**
+ * Build the P7 roll-call roster from holdings, not changes, so a holding
+ * without a today-change row still prints with placeholders.
+ *
+ * @param {Array<Record<string, any>> | null | undefined} holdings
+ * @param {Array<Record<string, any>> | null | undefined} changes
+ * @returns {Array<RollCallRow>}
+ */
+export function buildRollCallRows(holdings, changes) {
+  const changeByCode = buildChangeLookup(changes)
+  return safeArray(holdings)
+    .map((holding) => {
+      const code = String(holding?.code || '').trim()
+      if (!code) return null
+      const change = changeByCode.get(code) || null
+      const industry = rollCallIndustry(holding, change)
+      return {
+        code,
+        name: firstNonEmptyString([holding?.name, change?.name, code]),
+        industry,
+        industryGroup: rollCallIndustryGroup(industry),
+        changePct: toNullableNumber(change?.changePct),
+        todayPnl: toNullableNumber(change?.todayPnl),
+        cumulativePnl: holdingCumulativePnl(holding),
+        daysHeld: null,
+      }
+    })
+    .filter((row) => row !== null)
+}
+
+const THEME_SECTION_GROUPS = /** @type {const} */ ([
+  { id: 'ai_semi', title: 'AI · 半導體' },
+  { id: 'semi_downstream', title: '半導體下游' },
+  { id: 'finance', title: '金融' },
+  { id: 'other', title: '其他' },
+])
+
+/**
+ * @param {unknown} id
+ * @returns {id is RollCallIndustryGroup}
+ */
+function isRollCallIndustryGroup(id) {
+  return id === 'ai_semi' || id === 'semi_downstream' || id === 'finance' || id === 'other'
+}
+
+/**
+ * @param {Record<string, any>} row
+ * @returns {RollCallIndustryGroup}
+ */
+function normalizeThemeIndustryGroup(row) {
+  const explicit = String(row?.industryGroup || '').trim()
+  if (isRollCallIndustryGroup(explicit)) return explicit
+  return rollCallIndustryGroup(row?.industry)
+}
+
+/**
+ * @param {unknown} value
+ * @returns {string | null}
+ */
+function normalizeThemeNarrative(value) {
+  if (typeof value === 'string') {
+    const text = value.trim()
+    return text || null
+  }
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const rec = /** @type {Record<string, unknown>} */ (value)
+    if (typeof rec.narrative === 'string') {
+      const text = rec.narrative.trim()
+      return text || null
+    }
+  }
+  return null
+}
+
+function formatSignedMoneyForNarrative(value) {
+  const number = Number(value)
+  if (!Number.isFinite(number)) return '--'
+  const rounded = Math.round(number)
+  return `${rounded >= 0 ? '+' : ''}${rounded.toLocaleString('en-US')}`
+}
+
+export function formatSignedPctForNarrative(value) {
+  // SWEEP-20 (#34): guard null/blank BEFORE Number() — Number(null)===0 / Number('')===0 would render a
+  // FABRICATED "0.00%" for a missing changePct instead of the "--" placeholder (the missing-as-zero trap).
+  if (value == null || (typeof value === 'string' && value.trim() === '')) return '--'
+  const number = Number(value)
+  if (!Number.isFinite(number)) return '--'
+  // SWEEP-20 (#34): derive the sign from the ROUNDED value, not the raw one. Basing it on the raw value
+  // made a tiny magnitude that rounds to 0.00% render a misleading "-0.00%" (e.g. -0.001 → "-0.00%").
+  // A value that rounds to zero has no meaningful sign — emit "0.00%" (covers both -0 and +0).
+  const rounded = Number(number.toFixed(2))
+  if (rounded === 0) return '0.00%'
+  return `${rounded > 0 ? '+' : ''}${rounded.toFixed(2)}%`
+}
+
+/**
+ * @param {RollCallRow} row
+ * @returns {number}
+ */
+function themeRowTodayPnl(row) {
+  const pnl = toNullableNumber(row?.todayPnl)
+  return pnl == null ? 0 : pnl
+}
+
+/**
+ * @param {RollCallRow} row
+ * @returns {number}
+ */
+function themeRowChangePct(row) {
+  const pct = toNullableNumber(row?.changePct)
+  return pct == null ? 0 : pct
+}
+
+/**
+ * @param {RollCallRow[]} rows
+ * @param {'champion' | 'laggard'} mode
+ * @returns {RollCallRow | null}
+ */
+function pickThemeEdgeRow(rows, mode) {
+  const sorted = rows.slice().sort((a, b) => {
+    const pnlDiff = themeRowTodayPnl(a) - themeRowTodayPnl(b)
+    if (pnlDiff !== 0) return mode === 'champion' ? -pnlDiff : pnlDiff
+    const pctDiff = themeRowChangePct(a) - themeRowChangePct(b)
+    if (pctDiff !== 0) return mode === 'champion' ? -pctDiff : pctDiff
+    return String(a.code).localeCompare(String(b.code), 'zh-Hant')
+  })
+  return sorted[0] || null
+}
+
+/**
+ * Deterministic, fact-only fallback for P3-P5 theme chapters.
+ *
+ * @param {string} groupTitle
+ * @param {RollCallRow[]} holdings
+ * @param {number} groupContribution
+ * @param {number | null} groupReturnPct
+ * @returns {string}
+ */
+function composeThemeNarrative(groupTitle, holdings, groupContribution, groupReturnPct) {
+  const rows = safeArray(holdings)
+  if (rows.length === 0) {
+    return `今天 ${groupTitle} 群 0 檔 · 群淨貢獻 ${formatSignedMoneyForNarrative(0)}。`
+  }
+  const champion = pickThemeEdgeRow(rows, 'champion')
+  const laggard = pickThemeEdgeRow(rows, 'laggard')
+  const lines = [
+    `今天 ${groupTitle} 群 ${rows.length} 檔 · 群淨貢獻 ${formatSignedMoneyForNarrative(
+      groupContribution
+    )}。`,
+  ]
+  if (rows.length === 1 && champion) {
+    lines.push(
+      `單一持股: ${champion.name || champion.code} ${formatSignedPctForNarrative(
+        champion.changePct
+      )}。`
+    )
+  } else if (champion && laggard) {
+    lines.push(
+      `領頭: ${champion.name || champion.code} ${formatSignedPctForNarrative(
+        champion.changePct
+      )}; 拖累: ${laggard.name || laggard.code} ${formatSignedPctForNarrative(laggard.changePct)}。`
+    )
+  }
+  lines.push(`群平均報酬 ${formatSignedPctForNarrative(groupReturnPct)}。`)
+  return lines.join('\n')
+}
+
+/**
+ * @param {RollCallRow[]} rows
+ * @returns {number | null} weighted/equal-weight average changePct, or null when NO row has a
+ *   resolvable changePct (an all-missing group's average is unknown, not 0).
+ */
+export function computeThemeReturnPct(rows) {
+  let weightedSum = 0
+  let totalWeight = 0
+  let equalSum = 0
+  let equalCount = 0
+  for (const row of rows) {
+    const pct = toNullableNumber(row?.changePct)
+    if (pct == null) continue
+    equalSum += pct
+    equalCount += 1
+    const todayWeight = Math.abs(themeRowTodayPnl(row))
+    if (todayWeight > 0) {
+      weightedSum += pct * todayWeight
+      totalWeight += todayWeight
+    }
+  }
+  if (totalWeight > 0) return weightedSum / totalWeight
+  // SWEEP-20 (#34, R2): when NO row has a resolvable changePct (equalCount === 0), the group's average
+  // return is UNKNOWN, not 0 — returning 0 fabricated "群平均報酬 0.00%" for an all-missing theme.
+  // Return null so it renders "--" via formatSignedPctForNarrative (only stored + displayed, no math).
+  return equalCount > 0 ? equalSum / equalCount : null
+}
+
+/**
+ * @param {Array<Record<string, any>> | null | undefined} rollCallRows
+ * @param {Record<string, any> | null | undefined} dailyReport
+ * @returns {Array<DailyPrintThemeSection>}
+ */
+export function buildThemeSections(rollCallRows, dailyReport) {
+  /** @type {Map<RollCallIndustryGroup, RollCallRow[]>} */
+  const byGroup = new Map(THEME_SECTION_GROUPS.map((group) => [group.id, []]))
+  for (const rawRow of safeArray(rollCallRows)) {
+    if (!rawRow || typeof rawRow !== 'object') continue
+    const code = String(rawRow.code || '').trim()
+    if (!code) continue
+    const industryGroup = normalizeThemeIndustryGroup(rawRow)
+    const row = /** @type {RollCallRow} */ ({
+      code,
+      name: firstNonEmptyString([rawRow.name, code]),
+      industry: firstNonEmptyString([rawRow.industry, '其他']),
+      industryGroup,
+      changePct: toNullableNumber(rawRow.changePct),
+      todayPnl: toNullableNumber(rawRow.todayPnl),
+      cumulativePnl: toNullableNumber(rawRow.cumulativePnl),
+      daysHeld: toNullableNumber(rawRow.daysHeld),
+    })
+    byGroup.get(industryGroup)?.push(row)
+  }
+
+  const themeNarratives =
+    dailyReport?.themeNarratives && typeof dailyReport.themeNarratives === 'object'
+      ? dailyReport.themeNarratives
+      : {}
+
+  const sections = THEME_SECTION_GROUPS.map((group) => {
+    const holdings = byGroup.get(group.id) || []
+    if (holdings.length === 0) return null
+    const groupContribution = holdings.reduce((sum, row) => sum + themeRowTodayPnl(row), 0)
+    const groupReturnPct = computeThemeReturnPct(holdings)
+    const llmNarrative = normalizeThemeNarrative(themeNarratives?.[group.id])
+    return {
+      id: group.id,
+      title: group.title,
+      holdings,
+      groupContribution,
+      groupReturnPct,
+      narrative:
+        llmNarrative ||
+        composeThemeNarrative(group.title, holdings, groupContribution, groupReturnPct),
+    }
+  }).filter((section) => section !== null)
+
+  if (sections.length <= 3) return sections
+
+  const skipId =
+    sections.length === THEME_SECTION_GROUPS.length &&
+    sections.some((section) => section.id === 'other')
+      ? 'other'
+      : sections
+          .slice()
+          .sort(
+            (a, b) =>
+              Math.abs(a.groupContribution) - Math.abs(b.groupContribution) ||
+              THEME_SECTION_GROUPS.findIndex((group) => group.id === a.id) -
+                THEME_SECTION_GROUPS.findIndex((group) => group.id === b.id)
+          )[0]?.id
+  return sections.filter((section) => section.id !== skipId).slice(0, 3)
+}
+
+function groupByIndustry(holdings) {
+  /** @type {Map<string, string[]>} */
+  const map = new Map()
+  for (const h of safeArray(holdings)) {
+    const industry = holdingIndustry(h)
+    const code = String(h?.code || '').trim()
+    if (!code) continue
+    const bucket = map.get(industry) || []
+    bucket.push(code)
+    map.set(industry, bucket)
+  }
+  return Array.from(map.entries()).map(([industry, codes]) => ({ industry, codes }))
+}
+
+/**
+ * Top single-holding by market value. Returns `null` if no holding has
+ * a usable market value, so the print page can render `--`.
+ *
+ * @param {Array<Record<string, any>> | null | undefined} holdings
+ * @param {number} portfolioTotal
+ * @returns {{ code: string, name: string, value: number, weightPct: number, industry: string } | null}
+ */
+export function pickTopHolding(holdings, portfolioTotal) {
+  const safeTotal = Number.isFinite(portfolioTotal) && portfolioTotal > 0 ? portfolioTotal : 0
+  let best = null
+  let bestValue = 0
+  for (const h of safeArray(holdings)) {
+    const value = holdingMarketValue(h)
+    if (value > bestValue) {
+      best = h
+      bestValue = value
+    }
+  }
+  if (!best || bestValue <= 0) return null
+  return {
+    code: String(best?.code || ''),
+    name: String(best?.name || ''),
+    value: bestValue,
+    weightPct: safeTotal > 0 ? (bestValue / safeTotal) * 100 : 0,
+    industry: holdingIndustry(best),
+  }
+}
+
+/**
+ * Industry-level allocation breakdown. Each row carries weight %,
+ * holding count, and the aggregated today P&L for that industry. Used
+ * by P6 donut + legend and P7 group headers.
+ *
+ * @param {Array<Record<string, any>> | null | undefined} holdings
+ * @param {Array<Record<string, any>> | null | undefined} changes
+ * @param {number} portfolioTotal
+ * @returns {Array<{ industry: string, value: number | null, weightPct: number | null, count: number, pricedCount: number, todayPnl: number | null, todayPnlCount: number }>}
+ */
+export function buildIndustryAllocation(holdings, changes, portfolioTotal) {
+  const safeTotal = Number.isFinite(portfolioTotal) && portfolioTotal > 0 ? portfolioTotal : 0
+  /** @type {Map<string, { industry: string, value: number, count: number, pricedCount: number, todayPnl: number, todayPnlCount: number }>} */
+  const buckets = new Map()
+  const missingPriceCodes = new Set()
+  for (const h of safeArray(holdings)) {
+    const industry = holdingIndustry(h)
+    const missingPrice = isMissingPriceLike(h)
+    const code = String(h?.code || '').trim()
+    if (missingPrice && code) missingPriceCodes.add(code)
+    const bucket = buckets.get(industry) || {
+      industry,
+      value: 0,
+      count: 0,
+      pricedCount: 0,
+      todayPnl: 0,
+      todayPnlCount: 0,
+    }
+    bucket.count += 1
+    if (!missingPrice) {
+      bucket.value += holdingMarketValue(h)
+      bucket.pricedCount += 1
+    }
+    buckets.set(industry, bucket)
+  }
+  const codeIndustry = new Map()
+  for (const h of safeArray(holdings)) {
+    const code = String(h?.code || '').trim()
+    if (code) codeIndustry.set(code, holdingIndustry(h))
+  }
+  for (const c of safeArray(changes)) {
+    const code = String(c?.code || '').trim()
+    const industry = code && codeIndustry.has(code) ? codeIndustry.get(code) : '其他'
+    if (code && missingPriceCodes.has(code)) continue
+    if (c?.todayPnl == null) continue
+    const todayPnl = Number(c?.todayPnl)
+    if (!Number.isFinite(todayPnl)) continue
+    const bucket = buckets.get(industry) || {
+      industry,
+      value: 0,
+      count: 0,
+      pricedCount: 0,
+      todayPnl: 0,
+      todayPnlCount: 0,
+    }
+    bucket.todayPnl += todayPnl
+    bucket.todayPnlCount += 1
+    buckets.set(industry, bucket)
+  }
+  return Array.from(buckets.values())
+    .map((row) => {
+      const value = row.pricedCount > 0 || row.count === 0 ? row.value : null
+      return {
+        ...row,
+        value,
+        todayPnl: row.todayPnlCount > 0 ? row.todayPnl : null,
+        weightPct: safeTotal > 0 && value != null ? (value / safeTotal) * 100 : null,
+      }
+    })
+    .sort((a, b) => (b.value ?? 0) - (a.value ?? 0))
+}
+
+/**
+ * Bucket counts of `changes[]` by tone direction, mirroring the four
+ * filter chips on the daily UI. Used by P6 stat blocks.
+ *
+ * @param {Array<Record<string, any>> | null | undefined} changes
+ * @returns {{ positiveCount: number, negativeCount: number, flatCount: number, alertCount: number }}
+ */
+export function summarizeChangeCounts(changes) {
+  let positiveCount = 0
+  let negativeCount = 0
+  let flatCount = 0
+  let alertCount = 0
+  for (const c of safeArray(changes)) {
+    // SWEEP-45: an UNKNOWN daily delta (null/undefined/non-finite — e.g. a no-昨收-baseline quote whose
+    // change is null) is NOT 持平. `Number(null)` is a finite 0 that the old code counted as flat,
+    // inflating the print KPI's "N 持平" with missing-data holdings. Skip unknowns; only a real finite
+    // 0 is flat.
+    if (c?.changePct == null) continue
+    const pct = Number(c.changePct)
+    if (!Number.isFinite(pct)) continue
+    if (pct > 3 || pct < -3) alertCount += 1
+    if (pct > 0) positiveCount += 1
+    else if (pct < 0) negativeCount += 1
+    else flatCount += 1
+  }
+  return { positiveCount, negativeCount, flatCount, alertCount }
+}
+
+function enrichChangeRows(changes, holdings, portfolioTotal) {
+  const safeTotal = Number.isFinite(portfolioTotal) && portfolioTotal > 0 ? portfolioTotal : 0
+  /** @type {Map<string, { value: number, industry: string }>} */
+  const byCode = new Map()
+  for (const h of safeArray(holdings)) {
+    const code = String(h?.code || '').trim()
+    if (!code) continue
+    byCode.set(code, {
+      value: holdingMarketValue(h),
+      industry: holdingIndustry(h),
+    })
+  }
+  return safeArray(changes).map((c) => {
+    const code = String(c?.code || '')
+    const meta = byCode.get(code) || { value: 0, industry: '其他' }
+    return {
+      code,
+      name: String(c?.name || ''),
+      price: isFiniteNumber(c?.price) ? Number(c.price) : null,
+      changePct: isFiniteNumber(c?.changePct) ? Number(c.changePct) : null,
+      // SWEEP-45: a missing today P&L is UNKNOWN (null), not 0. The old `: 0` let a no-baseline row
+      // enter the PDF P8「明日預告」 ranking where pickP8Tag classifies `>= 0` as 貢獻最大/今日順風 —
+      // presenting a holding with no today move as a positive contributor. Preserve null; the P8
+      // renderer filters null out.
+      todayPnl: isFiniteNumber(c?.todayPnl) ? Number(c.todayPnl) : null,
+      type: c?.type ? String(c.type) : '股票',
+      industry: meta.industry,
+      value: meta.value,
+      weightPct: safeTotal > 0 && meta.value > 0 ? (meta.value / safeTotal) * 100 : 0,
+    }
+  })
+}
+
+function generatePayloadId() {
+  // Codex §3.7 R0 #2 — prefer crypto.randomUUID; fall back to a sufficient
+  // entropy concat so two tabs writing in the same millisecond never
+  // collide on the storage key.
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID()
+  }
+  const rand = Math.floor(Math.random() * 1e9).toString(36)
+  return `${Date.now().toString(36)}-${rand}`
+}
+
+/**
+ * Sprint 3 commit 6 — derive P8 accountability from analysisHistory
+ * so the print P8 surface stops claiming a placeholder hit-rate. Shape per
+ * the commit brief:
+ *
+ *   { pastDays: [{ date, predicted, actual, correct }], hitRate7d, hitRate30d,
+ *     streakCorrect }
+ *
+ *   - `predicted` is the total scored assessments (assessment-tier hits +
+ *     misses); `actual` is the hit count.
+ *   - `correct` is `true` when day rate ≥ 0.5, `false` when < 0.5, `null`
+ *     when the day has no scored assessments and no fallback hitRate.
+ *   - `pastDays` carries the latest 30 trading-day entries so P8 has
+ *     enough data for both 7d and 30d surfaces.
+ *   - `streakCorrect` counts consecutive `correct === true` days from
+ *     the most recent entry backward.
+ *
+ * Returns an all-zero/empty digest when `analysisHistory` is empty or
+ * missing so the renderer can render「資料累積中」 honestly instead of
+ * fabricating a number.
+ */
+export function buildAccountabilityDigest(analysisHistory) {
+  const empty = { pastDays: [], hitRate7d: null, hitRate30d: null, streakCorrect: 0 }
+  if (!Array.isArray(analysisHistory) || analysisHistory.length === 0) return empty
+  const recent30 = pickRecentTradingEntries(analysisHistory, 30)
+  const pastDays = recent30.map((entry) => {
+    const score = scoreEntry(entry)
+    const date = String(
+      entry?.date || entry?.marketDate || entry?.createdAt || entry?.timestamp || ''
+    )
+    if (!score) {
+      return { date, predicted: 0, actual: 0, correct: null, ratePct: null }
+    }
+    const hasFallback = score.fallbackRate != null
+    const predicted =
+      Number.isFinite(score.assessmentTotal) && score.assessmentTotal > 0
+        ? score.assessmentTotal
+        : hasFallback
+          ? 1
+          : 0
+    const dayRate =
+      Number.isFinite(score.assessmentTotal) && score.assessmentTotal > 0
+        ? // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
+          Number(score.assessmentHits || 0) / score.assessmentTotal
+        : score.fallbackRate != null
+          ? score.fallbackRate / 100
+          : null
+    const correct = dayRate == null ? null : dayRate >= 0.5
+    const actual = hasFallback
+      ? correct === true
+        ? 1
+        : 0
+      : Number.isFinite(score.assessmentHits)
+        ? score.assessmentHits
+        : 0
+    // Sprint 5 Phase 1 D1 R1 (Codex review P2 legacy %) — surface the
+    // per-day rate as a percent (0-100) when the entry came from a
+    // legacy `hitRate` fallback. Without this the chart row could only
+    // express the day as `100%` / `0%` from the binary `correct` flag,
+    // losing the actual 75% / 60% / etc nuance stored in the entry.
+    // Null for assessment-tier rows (callers should derive from
+    // predicted/actual in that case).
+    const ratePct = hasFallback ? score.fallbackRate : null
+    return { date, predicted, actual, correct, ratePct }
+  })
+  const details7 = computeWeeklyHitRateDetails(analysisHistory, { recentTradingDays: 7 })
+  const details30 = computeWeeklyHitRateDetails(analysisHistory, { recentTradingDays: 30 })
+  let streakCorrect = 0
+  for (const day of pastDays) {
+    if (day.correct === true) streakCorrect += 1
+    else break
+  }
+  return {
+    pastDays,
+    hitRate7d: details7.hitRate,
+    hitRate30d: details30.hitRate,
+    streakCorrect,
+  }
+}
+
+/**
+ * Normalize a runtime daily-report context into the print bridge schema.
+ * Pure / serializable; never throws.
+ *
+ * @param {DailyPrintPayloadInput} ctx
+ * @returns {DailyPrintPayload}
+ */
+export function normalizeDailyPrintPayload(ctx) {
+  const safeCtx = ctx || /** @type {DailyPrintPayloadInput} */ ({ dailyReport: {} })
+  const r = safeCtx.dailyReport || {}
+  const now = Date.now()
+  const aiInsightRaw = typeof r.aiInsight === 'string' ? r.aiInsight : ''
+  const viewMode = String(safeCtx.viewMode || 'retail')
+  // Codex §3.7 commit 2 R1 #2 + R2 #4 — `viewMode === 'insider-compressed'`
+  // is the daily UI's compliance-compressed mode. The print payload
+  // mirrors that policy strictly: every per-stock structured field
+  // (changes / rollCallRows / topContributors / anomalies / eventCorrelations /
+  // eventAssessments / needsReview / groupedHoldings) collapses to
+  // `[]`, and every AI-authored free-form field (`aiInsight`,
+  // `tomorrowActionCard`) collapses to empty / null because production
+  // narratives routinely name individual codes ("警示集中在 2330 +
+  // 2454"). Only the aggregate numeric / meta fields survive
+  // (totalVal / totalTodayPnl / holdingsCount / analysisStage /
+  // finmindConfirmation), enough for the print page to render the P1
+  // cover + P2 aggregate today-in-brief.
+  const isCompressed = viewMode === 'insider-compressed'
+  const holdingAggregate = aggregateHoldingMetrics(safeCtx.holdings)
+  const providedTotalVal = isFiniteNumber(safeCtx.totalVal) ? Number(safeCtx.totalVal) : null
+  const totalVal = isUnpricedAggregate(holdingAggregate)
+    ? null
+    : (providedTotalVal ?? holdingAggregate.pricedValue)
+  const allTodayPnlMissing =
+    r.pricedTodayPnlCount === 0 &&
+    isFiniteNumber(r.missingTodayPnlCount) &&
+    r.missingTodayPnlCount > 0
+  const totalTodayPnl =
+    !allTodayPnlMissing && isFiniteNumber(r.totalTodayPnl) ? Number(r.totalTodayPnl) : null
+  // Codex §3.6.B R0 #4 — derived metrics enrich the schema enough to
+  // populate P6 stat blocks + P7 group headers without falling back to
+  // mockup hardcoded numbers. A missing total or all-missing today P&L stays null so the
+  // renderer emits `--`; a genuine flat numeric 0 remains 0.
+  const portfolioReturnPct =
+    totalVal != null && totalVal > 0 && totalTodayPnl != null
+      ? (totalTodayPnl / totalVal) * 100
+      : null
+  const safeChanges = safeArray(r.changes).map((change) => ({
+    ...change,
+    financialEvidence: sanitizeTargetFinancialEvidence(change.financialEvidence, {
+      code: change.code,
+    }),
+  }))
+  const enrichedChanges = enrichChangeRows(safeChanges, safeCtx.holdings, totalVal)
+  const rollCallRows = buildRollCallRows(safeCtx.holdings, r.changes)
+  return {
+    schemaVersion: PRINT_PAYLOAD_SCHEMA_VERSION,
+    createdAtMs: now,
+    expiresAtMs: now + PRINT_PAYLOAD_TTL_MS,
+    sourceReportId: String(r.id || ''),
+    portfolioName: String(safeCtx.portfolioName || '') || '我的組合',
+    viewMode,
+    reportDate: String(r.date || ''),
+    reportTime: String(r.time || ''),
+    totalTodayPnl,
+    totalVal,
+    holdingsCount: safeArray(safeCtx.holdings).length,
+    portfolioReturnPct,
+    analysisStage: String(r.analysisStage || ''),
+    analysisStageLabel: String(r.analysisStageLabel || ''),
+    analysisVersion: isFiniteNumber(r.analysisVersion) ? Number(r.analysisVersion) : 0,
+    isQuickPdf: Boolean(safeCtx.isQuickPdf),
+    finmindConfirmation:
+      r.finmindConfirmation && typeof r.finmindConfirmation === 'object'
+        ? r.finmindConfirmation
+        : null,
+    changes: isCompressed ? [] : enrichedChanges,
+    rollCallRows: isCompressed ? [] : rollCallRows,
+    themeSections: isCompressed ? [] : buildThemeSections(rollCallRows, r),
+    topContributors: isCompressed ? [] : pickTopContributors(r.changes),
+    topHolding: isCompressed ? null : pickTopHolding(safeCtx.holdings, totalVal),
+    industryAllocation: isCompressed
+      ? []
+      : buildIndustryAllocation(safeCtx.holdings, r.changes, totalVal),
+    changeSummary: isCompressed
+      ? { positiveCount: 0, negativeCount: 0, flatCount: 0, alertCount: 0 }
+      : summarizeChangeCounts(r.changes),
+    anomalies: isCompressed ? [] : safeArray(r.anomalies),
+    eventCorrelations: isCompressed ? [] : safeArray(r.eventCorrelations),
+    eventAssessments: isCompressed ? [] : safeArray(r.eventAssessments),
+    needsReview: isCompressed ? [] : safeArray(r.needsReview),
+    tomorrowActionCard: isCompressed
+      ? null
+      : r.tomorrowActionCard && typeof r.tomorrowActionCard === 'object'
+        ? r.tomorrowActionCard
+        : null,
+    // Codex §3.7 commit 2 R2 #4 — `aiInsight` is AI-authored free-form
+    // text; in production reports it routinely names individual codes
+    // and stock names ("2330 法說延續主線"). Compressed-mode users
+    // promised aggregate-only must NOT receive this narrative, so the
+    // payload strips it entirely. Length cap stays for retail/owner.
+    aiInsight: isCompressed
+      ? ''
+      : aiInsightRaw.length > AI_INSIGHT_MAX_CHARS
+        ? aiInsightRaw.slice(0, AI_INSIGHT_MAX_CHARS)
+        : aiInsightRaw,
+    groupedHoldings: isCompressed ? [] : groupByIndustry(safeCtx.holdings),
+    portfolioId: String(safeCtx.renderContext?.portfolioId || safeCtx.portfolioId || ''),
+    holdingsPriceIndex:
+      safeCtx.holdingsPriceIndex || safeCtx.renderContext?.holdingsPriceIndex || null,
+    accountability: isCompressed
+      ? { pastDays: [], hitRate7d: null, hitRate30d: null, streakCorrect: 0 }
+      : buildAccountabilityDigest(safeCtx.analysisHistory),
+    // Sprint 5 Phase 2 C1 R4 (Codex + Qwen P3) — include the accuracy
+    // debrief audit so print / PDF consumers can render "AI cited X of Y
+    // past mistakes" the same way the UI does. Compressed mode (the
+    // aggregate-only sharing path) strips citation arrays since titles
+    // can name individual codes; keeps the boolean tri-state so the
+    // gate signal still works.
+    accuracyDebriefAudit: normalizeAccuracyDebriefAuditForPrint(
+      r.accuracyDebriefAudit,
+      isCompressed
+    ),
+  }
+}
+
+/**
+ * Sprint 5 Phase 2 C1 R4 — print-payload-local normalizer. Mirrors the
+ * `normalizeAccuracyDebriefAudit` invariant in `reportUtils.js` so the
+ * print payload schema does not depend on rehydration order, but adds
+ * compressed-mode stripping of citation arrays.
+ *
+ * @param {unknown} value
+ * @param {boolean} isCompressed
+ * @returns {{ provided: boolean, complied: boolean | null, citedDates: string[], citedTitles: string[] } | null}
+ */
+function normalizeAccuracyDebriefAuditForPrint(value, isCompressed) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const rec = /** @type {Record<string, unknown>} */ (value)
+  const provided = rec.provided === true
+  if (!provided) {
+    return { provided: false, complied: null, citedDates: [], citedTitles: [] }
+  }
+  const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
+  const citedDates = isCompressed
+    ? []
+    : Array.isArray(rec.citedDates)
+      ? rec.citedDates
+          .filter((d) => typeof d === 'string' || typeof d === 'number')
+          .map((d) => String(d).trim())
+          .filter((d) => ISO_DATE.test(d))
+      : []
+  const citedTitles = isCompressed
+    ? []
+    : Array.isArray(rec.citedTitles)
+      ? rec.citedTitles
+          .filter((t) => typeof t === 'string' || typeof t === 'number')
+          .map((t) => String(t).trim())
+          .filter(Boolean)
+      : []
+  const complied = rec.complied === true ? true : rec.complied === false ? false : null
+  return { provided: true, complied, citedDates, citedTitles }
+}
+
+/**
+ * Collect every print-payload key in the storage and drop the entries
+ * whose `expiresAtMs` is in the past or whose body fails to parse.
+ *
+ * @param {Storage} storage
+ */
+export function pruneExpiredPrintPayloads(storage) {
+  if (!storage) return
+  const cutoff = Date.now()
+  /** @type {string[]} */
+  const candidateKeys = []
+  for (let i = 0; i < storage.length; i += 1) {
+    const k = storage.key(i)
+    if (k && k.startsWith(PRINT_PAYLOAD_KEY_PREFIX)) candidateKeys.push(k)
+  }
+  for (const k of candidateKeys) {
+    let raw = ''
+    try {
+      raw = storage.getItem(k) || ''
+    } catch {
+      // storage access blew up · skip (next prune retries)
+      continue
+    }
+    if (!raw) {
+      try {
+        storage.removeItem(k)
+      } catch {
+        /* ignore · best-effort prune */
+      }
+      continue
+    }
+    let parsed = null
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      // corrupt entry · best-effort drop
+    }
+    const expiresAt = isFiniteNumber(parsed?.expiresAtMs) ? Number(parsed.expiresAtMs) : 0
+    if (!parsed || expiresAt <= cutoff) {
+      try {
+        storage.removeItem(k)
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+}
+
+/**
+ * Remove the oldest N print-payload entries (by expiresAtMs ascending,
+ * then by key) to make room when setItem hits QuotaExceededError.
+ * Returns the number of entries actually removed.
+ *
+ * @param {Storage} storage
+ * @param {number} [maxToRemove=5]
+ * @returns {number}
+ */
+export function pruneOldestPrintPayloads(storage, maxToRemove = 5) {
+  if (!storage) return 0
+  // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
+  const limit = Math.max(0, Math.floor(Number(maxToRemove) || 0))
+  if (limit <= 0) return 0
+  /** @type {Array<{ key: string, expiresAtMs: number }>} */
+  const candidates = []
+  for (let i = 0; i < storage.length; i += 1) {
+    const k = storage.key(i)
+    if (!k || !k.startsWith(PRINT_PAYLOAD_KEY_PREFIX)) continue
+    let raw = ''
+    try {
+      raw = storage.getItem(k) || ''
+    } catch {
+      continue
+    }
+    let parsed = null
+    if (raw) {
+      try {
+        parsed = JSON.parse(raw)
+      } catch {
+        // corrupt entries are safest to treat as oldest removable payloads
+      }
+    }
+    const expiresAtMs = isFiniteNumber(parsed?.expiresAtMs) ? Number(parsed.expiresAtMs) : 0
+    candidates.push({ key: k, expiresAtMs })
+  }
+  candidates.sort((a, b) => a.expiresAtMs - b.expiresAtMs || a.key.localeCompare(b.key))
+  let removed = 0
+  for (const candidate of candidates.slice(0, limit)) {
+    try {
+      storage.removeItem(candidate.key)
+      removed += 1
+    } catch {
+      /* ignore · best-effort prune */
+    }
+  }
+  return removed
+}
+
+/**
+ * 2026-06-10 user-reported dogfood bug: PDF export surfaced
+ * `quota-exceeded` message ("瀏覽器儲存空間已滿") even after the existing
+ * pruneOldestPrintPayloads(target, 5) recovery path. Two root causes per
+ * Qwen R0 consensus:
+ *   - Five payloads was a thin cap; one heavy report can be 800KB-1.2MB,
+ *     so 4 stale payloads only reclaim ~3-5MB and a single full storage
+ *     can still reject the write.
+ *   - Nothing was bounding the size BEFORE the write — an oversized
+ *     payload would loop into quota recovery forever.
+ *
+ * The new `prunePrintPayloadsExceptCurrent` drops EVERY existing
+ * print-payload entry in our own namespace (leaving the new payload
+ * itself out of consideration since the key isn't written yet). It does
+ * NOT touch any non-`pf-daily-print-payload-` key so other namespaces
+ * (holdings filter cache, user prefs, etc.) are safe.
+ *
+ * The 2.5 MB pre-write threshold rejects pathological payloads with a
+ * distinct `payload-too-large` reason so the UI can route the user to a
+ * shorter export instead of looping the quota recovery.
+ *
+ * @param {Storage} storage
+ * @returns {number} count of entries dropped
+ */
+export function prunePrintPayloadsExceptCurrent(storage) {
+  if (!storage) return 0
+  /** @type {string[]} */
+  const keys = []
+  for (let i = 0; i < storage.length; i += 1) {
+    const k = storage.key(i)
+    if (k && k.startsWith(PRINT_PAYLOAD_KEY_PREFIX)) keys.push(k)
+  }
+  let removed = 0
+  for (const k of keys) {
+    try {
+      storage.removeItem(k)
+      removed += 1
+    } catch {
+      /* ignore · best-effort */
+    }
+  }
+  return removed
+}
+
+// Qwen R1 A4 — localStorage stores strings as UTF-16 internally in every
+// production browser (Chrome / Firefox / Safari): one JS character ≈ 2
+// stored bytes. The previous threshold `serialized.length > 2.5 MB` only
+// blocked payloads above ~5 MB of actual storage, already past Chrome's
+// typical 5 MB origin-wide quota. Halve to 1.25 MB characters so the
+// guard rejects at ~2.5 MB of real storage — well below quota and leaves
+// room for other namespaces.
+const PAYLOAD_MAX_CHARS = 1.25 * 1024 * 1024
+
+/**
+ * @param {unknown} err
+ * @returns {boolean}
+ */
+function isQuotaExceededError(err) {
+  return (
+    err?.name === 'QuotaExceededError' ||
+    err?.code === 22 ||
+    err?.code === 1014 ||
+    err?.name === 'NS_ERROR_DOM_QUOTA_REACHED'
+  )
+}
+
+/**
+ * @param {WritePayloadFailureReason | null | undefined | string} reason
+ * @returns {string}
+ */
+export function resolvePdfExportErrorMessage(reason) {
+  if (reason === 'not-printable') {
+    return '今日報告未滿足列印條件（缺 AI 分析或資料未確認），無法輸出 PDF。'
+  }
+  if (reason === 'no-storage') {
+    return '瀏覽器禁用本機儲存（無痕模式或設定）。請改用一般視窗後再試。'
+  }
+  if (reason === 'quota-exceeded') {
+    return '瀏覽器儲存空間已滿，已嘗試清理舊資料但仍寫不進。請手動清除瀏覽器資料後重試。'
+  }
+  if (reason === 'payload-too-large') {
+    // Qwen R1 A5 — actionable copy. The previous message ended in
+    // "請聯絡開發" which gives the user no recovery step. Direct the
+    // user at the predictable workaround: the in-app preview report
+    // displays the same content without going through localStorage.
+    return '今日報告體積超過瀏覽器列印傳遞上限。請改用「預覽報告」直接在頁面內檢視，或先清理瀏覽器中舊的列印分頁再重試。'
+  }
+  if (reason === 'write-failed') {
+    return '瀏覽器儲存寫入失敗（可能權限被擋）。請重新整理或改用一般視窗後重試。'
+  }
+  if (reason === 'archive-context-not-synced') {
+    return '歷史持倉快照尚未同步，暫不輸出 PDF。請切回今日報告再試。'
+  }
+  return '瀏覽器儲存空間暫時不可用，無法傳今日資料給列印頁。請按一次後重試。'
+}
+
+/**
+ * Write a normalized print payload into localStorage. Returns the
+ * payload id (not the full storage key) so callers append it as the
+ * `payloadKey` query string param. Returns a failure reason when the
+ * report is not printable, storage is unavailable, or write fails —
+ * callers MUST surface a retryable status, never silently fall back to
+ * URL-less open (Codex §3.7 R0).
+ *
+ * @param {DailyPrintPayloadInput} ctx
+ * @param {Storage} [storage]
+ * @param {DailyPrintPayload} [normalizedPayload] — same object sent to VM PDF
+ * @returns {WriteDailyPrintPayloadResult}
+ */
+export function writeDailyPrintPayload(ctx, storage, normalizedPayload) {
+  // 2026-06-09 dogfood revert (paired with dailyReportSurfaceSelection.js):
+  // The cross-date archive-context defence-in-depth gate refused every past
+  // archive PDF the user opened when the dashboard was still on today's
+  // context. User explicitly flagged this — past 收盤分析 PDFs must
+  // always export. The PDF template serializes the report's own snapshot
+  // so the cross-date export is content-correct. The legacy
+  // `isPrintableDailyReport(dailyReport)` substance gate still rejects
+  // unfit reports.
+  if (
+    !isPrintableDailyReport(ctx?.dailyReport, {
+      isPastArchiveExport: Boolean(ctx?.isPastArchiveExport),
+    })
+  ) {
+    return { id: null, reason: 'not-printable' }
+  }
+
+  // Resolve storage: omitted storage falls through to the ambient
+  // `globalThis.localStorage`, but explicit null declares "no storage available".
+  // Tests rely on this distinction to exercise the no-storage branch.
+  const target =
+    storage === undefined
+      ? typeof globalThis.localStorage !== 'undefined'
+        ? globalThis.localStorage
+        : null
+      : storage
+  if (!target) return { id: null, reason: 'no-storage' }
+  const payload = normalizedPayload || normalizeDailyPrintPayload(ctx)
+  const id = generatePayloadId()
+  const key = `${PRINT_PAYLOAD_KEY_PREFIX}${id}`
+  const serialized = JSON.stringify(payload)
+  // Qwen R0 size guard — reject pathological payloads up front with a
+  // distinct reason so the UI can route to a shorter export instead of
+  // looping the quota recovery path.
+  if (serialized.length > PAYLOAD_MAX_CHARS) {
+    return { id: null, reason: 'payload-too-large' }
+  }
+  try {
+    pruneExpiredPrintPayloads(target)
+  } catch {
+    /* prune failure must not block primary write */
+  }
+  try {
+    target.setItem(key, serialized)
+    return { id, reason: null }
+  } catch (err) {
+    // Non-quota write error (e.g. SecurityError on locked-down storage) —
+    // do NOT claim we tried to clean up: that message is reserved for
+    // genuine QuotaExceededError. Reason 'write-failed' surfaces a neutral
+    // retry/refresh hint instead.
+    if (!isQuotaExceededError(err)) return { id: null, reason: 'write-failed' }
+    // Quota recovery (Qwen R0 — escalated from "5 oldest" to "drop every
+    // stale print-payload"): one heavy daily report can be 800KB-1.2MB,
+    // and 4 stale payloads reclaiming ~3-5MB is not enough headroom when
+    // localStorage has filled with other features' data. Sweeping our own
+    // namespace empty is safe because each payload is keyed to one PDF
+    // export attempt and the user is about to overwrite with a fresh one.
+    try {
+      prunePrintPayloadsExceptCurrent(target)
+    } catch {
+      /* best-effort quota recovery */
+    }
+    try {
+      target.setItem(key, serialized)
+      return { id, reason: null }
+    } catch {
+      return { id: null, reason: 'quota-exceeded' }
+    }
+  }
+}
+
+/**
+ * Print-page-side read: locate the payload by id, parse, remove the key
+ * (read-once), and hand the parsed object back. Wrong / missing / expired
+ * payloads return `null` so the print page can render its incomplete-analysis
+ * blank state. Pure helper — does not touch DOM.
+ *
+ * @param {string | null | undefined} payloadId
+ * @param {Storage} [storage]
+ * @returns {DailyPrintPayload | null}
+ */
+export function readDailyPrintPayloadFromStorage(payloadId, storage) {
+  const target =
+    storage === undefined
+      ? typeof globalThis.localStorage !== 'undefined'
+        ? globalThis.localStorage
+        : null
+      : storage
+  if (!target || !payloadId) return null
+  const key = `${PRINT_PAYLOAD_KEY_PREFIX}${payloadId}`
+  let raw = ''
+  try {
+    raw = target.getItem(key) || ''
+  } catch {
+    return null
+  }
+  if (!raw) return null
+  let parsed = null
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    try {
+      target.removeItem(key)
+    } catch {
+      /* ignore */
+    }
+    return null
+  }
+  const expiresAt = isFiniteNumber(parsed?.expiresAtMs) ? Number(parsed.expiresAtMs) : 0
+  if (!parsed || expiresAt <= Date.now()) {
+    try {
+      target.removeItem(key)
+    } catch {
+      /* ignore */
+    }
+    return null
+  }
+  try {
+    target.removeItem(key)
+  } catch {
+    /* read-once intent · ignore removal failure */
+  }
+  return parsed
+}

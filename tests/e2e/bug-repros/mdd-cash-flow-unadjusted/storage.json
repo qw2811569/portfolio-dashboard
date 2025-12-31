@@ -1,0 +1,31 @@
+{
+  "raw": {
+    "pf-onboarding-completed-v1": "2026-08-21T00:00:00.000Z"
+  },
+  "json": {
+    "pf-portfolios-v1": [{ "id": "me", "name": "我", "isOwner": true, "createdAt": "2026-04-18" }],
+    "pf-active-portfolio-v1": "me",
+    "pf-view-mode-v1": "overview",
+    "pf-schema-version": 3,
+    "pf-me-holdings-v2": [
+      {
+        "code": "2330",
+        "name": "台積電",
+        "qty": 100,
+        "cost": 1000,
+        "price": 1000,
+        "type": "股票"
+      }
+    ],
+    "pf-market-price-cache-v1": {
+      "marketDate": "2026-08-21",
+      "syncedAt": "2026-08-21T06:00:00.000Z",
+      "prices": { "2330": { "price": 1000, "changePct": 0 } }
+    },
+    "pf-market-price-sync-v1": {
+      "status": "success",
+      "marketDate": "2026-08-21",
+      "syncedAt": "2026-08-21T06:00:00.000Z"
+    }
+  }
+}

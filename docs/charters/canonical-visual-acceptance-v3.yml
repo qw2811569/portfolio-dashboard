@@ -1,0 +1,698 @@
+version: "v3"
+
+# 2026-08-25 實查更正。這份 charter 的三個問題，任何要動它的人先讀完再動：
+#
+#   1. canonical_render.source 指向 2026-05-05 那個 bundle，而**那不是最後一版**。
+#      2026-06-09 才是（它的 HANDOFF 開頭寫「所有最新狀態以 v2/ 為準」，六份 per-page
+#      DESIGN-LOCK 都住在裡面，最近一次設計改動 2026-07-26 也只動它）。
+#      兩版之間不是微調：holdings.jsx 324 → 1115 行（1047 行差異）、drawer.jsx +125、
+#      styles.css +86、app.jsx +48，且 06-09 另有 chips.jsx 與 DESIGN-SYSTEM.md。
+#      **照本 charter 現在的來源蓋出 gate，等於拿被重寫前的設計當標準。**
+#
+#   2. 實作停在 2/24。tests/visual/canonical-baselines/ 只有 daily-waiting 一個 surface
+#      被捕過（chromium + webkit 各一張）；矩陣的目標是 12 surface × 2 browser。
+#
+#   3. 完全沒接線。capture-screenshot-parity.mjs 與 capture-canonical-baselines.mjs
+#      **不在 package.json 的任何 script**、**不在任何 CI workflow**，
+#      tests/visual/ 底下**沒有任何 Playwright spec**。它們是手動腳本，不是 gate。
+#
+# 所以 `approver` 空著不是「等簽名」——**簽了也不會啟用任何東西**。
+# 要啟用得先決定「還要不要蓋」，若要蓋必須先從 06-09 的 canonical render 重捕參考圖。
+status: "spec-only--not-wired--references-superseded-bundle"
+approver: ""
+approval_date: ""
+approver_note: "簽名不會啟用任何東西：比對那一段尚未實作，見上方第 2、3 點。"
+
+scope_decision:
+  implementation_scope: "user-provided non-homepage screenshot folder"
+  implementation_order_source: "docs/audits/2026-05-09-screenshot-parity-fix-checklist.md"
+  approved_for_ordered_implementation: true
+  final_matrix_requires_user_sign_off: true
+  note: "T0 freezes inputs for implementation. This is not final shipped approval."
+
+tooling:
+  visual_diff: "@playwright/test toHaveScreenshot"
+  threshold_default: { maxDiffPixelRatio: 0.02 }
+  config_path: "playwright.config.mjs"
+  baseline_dir: "tests/visual/canonical-baselines"
+  diff_dir: "tests/visual/diffs"
+
+baseline_path_template: "tests/visual/canonical-baselines/{surface_id}--{browser}--{viewport_label}.png"
+
+canonical_render:
+  source: "docs/design-handoff/2026-05-05設計交接檔/project/v2/index.html"
+  screenshot_root: "docs/design-handoff/2026-05-05設計交接檔/screenshots"
+  capture_command: "node scripts/capture-canonical-baselines.mjs --row <row.yml>"
+  state_injection: "window.__designState"
+  activation_note: "Draft matrix only. Do not enable as a blocking visual gate until user sign-off changes status to approved-by-user."
+
+acceptance_rules:
+  screenshot_priority: "User-provided screenshot references are canonical for screenshot parity. If UI-UX-SPEC text disagrees with the screenshot, the screenshot wins unless the user explicitly overrides it."
+  compare_product_surface_only: "Do not implement design-canvas chrome, black phone frames, canvas zoom controls, stitched headers, or compare switchers as production UI."
+  ignore_stitched_footer_artifacts: "Tall screenshot references can include duplicated bottom/footer segments from stitched capture, especially daily-ready. Compare the main body and first normal footer; ignore repeated bottom footer artifacts unless a clean cropped reference is supplied."
+  excluded_from_this_round:
+    - surface_id: "/dashboard-overview"
+      reason: "User said the screenshot folder covers every page except homepage."
+  blocked_until_reference:
+    - surface_id: "/research-overview"
+      reason: "UI-UX-SPEC defines research, but the screenshot folder has no research image."
+  deferred_until_matrix_target:
+    - surface_id: "/news-event-drawer"
+      reason: "The screenshot folder includes news stream and timeline only; event drawer is not a current screenshot target."
+
+browser_matrix:
+  - browser: "chromium"
+    viewport_label: "desktop-1280x800"
+    width: 1280
+    height: 800
+  - browser: "webkit"
+    viewport_label: "mobile-390x844"
+    width: 390
+    height: 844
+    deviceScaleFactor: 3
+    isMobile: true
+    hasTouch: true
+
+surface_defaults:
+  visual_gate:
+    tool: "Playwright toHaveScreenshot"
+    threshold:
+      default: { maxDiffPixelRatio: 0.02 }
+      per_browser:
+        webkit-mobile: { maxDiffPixelRatio: 0.04 }
+    blocking: true
+    activation: "after final user sign-off"
+  ownership:
+    round_id: "v3-pr5-matrix-v01"
+    implementation_owner: "codex"
+    review_owner: "claude"
+    qa_owner: "codex-playwright"
+
+surfaces:
+  - surface_id: "/holdings-list"
+    reference_status: "active-screenshot"
+    canonical_ref:
+      screenshot_reference:
+        desktop: "docs/design-handoff/2026-05-05設計交接檔/screenshots/desktop/01-holdings.jpg"
+        mobile: "docs/design-handoff/2026-05-05設計交接檔/screenshots/mobile/01-holdings.jpg"
+      mockup_source: "docs/design-handoff/2026-05-05設計交接檔/project/v2/holdings.jsx"
+      mockup_anchor: "Holdings list + Row accordion"
+      capture_state:
+        tab: "holdings"
+        device: "both"
+        expandedHoldingCode: "702157"
+    production_url: "/portfolio/me/holdings?capture=canonical&expandedHoldingCode=702157"
+    data_fixture:
+      seed: "canonical portfolio seed from screenshot 01 and project/v2/data.js HOLDINGS"
+      default_expanded_code: "702157"
+      required_local_storage:
+        pf-me-onboarding-completed-v1: "2026-04-01T00:00:00"
+        pf-me-last-active-tab-v1: "holdings"
+      notes:
+        - "Screenshot wins over UI-UX-SPEC where the spec says 5 rows / 順風 / 逆風; this row uses 20 holdings and type/win/loss filters."
+    parity_bullets:
+      - "[L] Section title reads 「一行就是一檔。」 with the no-page-jump lead."
+      - "[L] Filter tabs are exactly 全部 20, 個股 16, 權證 3, ETF 1, 賺 11, 賠 8; only the active tab is orange."
+      - "[D] Sort control first state shows P&L 絕對值."
+      - "[D] Each row contains code, serif name, kind/industry badge, shares/cost/price, sparkline, P&L dollars, P&L percent, and chevron."
+      - "[M] Code 702157 is expanded by default and shows 成本 vs 現價, 市值佔比, AI observation, and the detail CTA."
+    visual_gate:
+      tool: "Playwright toHaveScreenshot"
+      threshold:
+        default: { maxDiffPixelRatio: 0.02 }
+        per_browser:
+          webkit-mobile: { maxDiffPixelRatio: 0.04 }
+      blocking: true
+      activation: "after final user sign-off"
+    ownership:
+      round_id: "v3-pr5-matrix-v01"
+      implementation_owner: "codex"
+      review_owner: "claude"
+      qa_owner: "codex-playwright"
+
+  - surface_id: "/holdings-drawer"
+    reference_status: "active-screenshot"
+    canonical_ref:
+      screenshot_reference:
+        desktop: "docs/design-handoff/2026-05-05設計交接檔/screenshots/desktop/02-holdings-drawer.jpg"
+        mobile: "docs/design-handoff/2026-05-05設計交接檔/screenshots/mobile/02-holdings-drawer.jpg"
+      mockup_source: "docs/design-handoff/2026-05-05設計交接檔/project/v2/drawer.jsx"
+      mockup_anchor: "Drawer + DrawerBody"
+      capture_state:
+        tab: "holdings"
+        device: "both"
+        drawer:
+          code: "702157"
+          name: "華星光元大58購"
+          kind: "warrant"
+          industry: "權證"
+          shares: 4000
+          cost: 1.29
+          price: 3.35
+          market: 13400
+          pnl: 8240
+          pct: 159.69
+    production_url: "/portfolio/me/holdings?capture=canonical&drawer=702157"
+    data_fixture:
+      seed: "canonical portfolio seed from screenshot 02 and project/v2/data.js HOLDINGS"
+      interaction: "open HoldingDetailPane for code 702157"
+      required_local_storage:
+        pf-me-onboarding-completed-v1: "2026-04-01T00:00:00"
+        pf-me-last-active-tab-v1: "holdings"
+      notes:
+        - "Drawer fixture must be a full stock-shaped object, not a code string."
+    parity_bullets:
+      - "[L] Desktop drawer is right-aligned over a backdrop; mobile drawer is a bottom sheet."
+      - "[L] Identity block shows code, large serif name, industry, and kind."
+      - "[D] P&L hero shows +$8,240 and +159.69%, followed by the Position 2x2 grid: shares, market, cost, price."
+      - "[D] Section order is identity, P&L, position, thesis, pillars, valuation, freshness, recent mentions, flow."
+      - "[M] Only one primary action appears: 展開完整詳情."
+    visual_gate:
+      tool: "Playwright toHaveScreenshot"
+      threshold:
+        default: { maxDiffPixelRatio: 0.02 }
+        per_browser:
+          webkit-mobile: { maxDiffPixelRatio: 0.04 }
+      blocking: true
+      activation: "after final user sign-off"
+    ownership:
+      round_id: "v3-pr5-matrix-v01"
+      implementation_owner: "codex"
+      review_owner: "claude"
+      qa_owner: "codex-playwright"
+
+  - surface_id: "/daily-waiting"
+    reference_status: "active-screenshot"
+    canonical_ref:
+      screenshot_reference:
+        desktop: "docs/design-handoff/2026-05-05設計交接檔/screenshots/desktop/03-daily-waiting.jpg"
+        mobile: "docs/design-handoff/2026-05-05設計交接檔/screenshots/mobile/03-daily-waiting.jpg"
+      mockup_source: "docs/design-handoff/2026-05-05設計交接檔/project/v2/panes.jsx"
+      mockup_anchor: "PaneDaily + DailyWaiting"
+      capture_state:
+        tab: "daily"
+        dailyState: "waiting"
+        device: "both"
+    production_url: "/portfolio/me/daily?capture=canonical&dailyDemoToggle=1&dailyDemoState=waiting"
+    data_fixture:
+      seed: "canonical portfolio seed from screenshot 03"
+      required_local_storage:
+        pf-me-onboarding-completed-v1: "2026-04-01T00:00:00"
+        pf-me-last-active-tab-v1: "daily"
+      notes:
+        - "Waiting state must be deterministic; no sticky legacy ready report may override the URL state."
+    parity_bullets:
+      - "[L] WAITING/PARTIAL/READY three-pill toggle is visible; WAITING is selected."
+      - "[L] Top ritual step grid has exactly two steps and no pressure-test revival."
+      - "[L] Black hero H1 ends in 「等明早 08:30。」"
+      - "[D] Right status panel shows the screenshot countdown, float, and 5-day hit-rate structure."
+      - "[M] Accountability rows, teaser cards, and bottom CTAs remain in the same order as the screenshot."
+    visual_gate:
+      tool: "Playwright toHaveScreenshot"
+      threshold:
+        default: { maxDiffPixelRatio: 0.02 }
+        per_browser:
+          webkit-mobile: { maxDiffPixelRatio: 0.04 }
+      blocking: true
+      activation: "after final user sign-off"
+    ownership:
+      round_id: "v3-pr5-matrix-v01"
+      implementation_owner: "codex"
+      review_owner: "claude"
+      qa_owner: "codex-playwright"
+
+  - surface_id: "/daily-partial"
+    reference_status: "active-screenshot"
+    canonical_ref:
+      screenshot_reference:
+        desktop: "docs/design-handoff/2026-05-05設計交接檔/screenshots/desktop/04-daily-partial.jpg"
+        mobile: "docs/design-handoff/2026-05-05設計交接檔/screenshots/mobile/04-daily-partial.jpg"
+      mockup_source: "docs/design-handoff/2026-05-05設計交接檔/project/v2/panes.jsx"
+      mockup_anchor: "PaneDaily + DailyPartial"
+      capture_state:
+        tab: "daily"
+        dailyState: "partial"
+        device: "both"
+    production_url: "/portfolio/me/daily?capture=canonical&dailyDemoToggle=1&dailyDemoState=partial"
+    data_fixture:
+      seed: "canonical portfolio seed from screenshot 04"
+      required_local_storage:
+        pf-me-onboarding-completed-v1: "2026-04-01T00:00:00"
+        pf-me-last-active-tab-v1: "daily"
+      notes:
+        - "Partial state means data collected but AI analysis is not complete."
+    parity_bullets:
+      - "[L] WAITING/PARTIAL/READY three-pill toggle is visible; PARTIAL is selected."
+      - "[L] Two-step top grid shows 日報已產出 done and AI 分析 todo."
+      - "[L] H1 is 「資料已收齊。」 and the black hero keeps the user-started 開始 AI 分析 action."
+      - "[D] Right summary panel includes market, holdings, news, and institutional collection rows."
+      - "[M] AI accountability rows and preview list match the screenshot without auto-running analysis."
+    visual_gate:
+      tool: "Playwright toHaveScreenshot"
+      threshold:
+        default: { maxDiffPixelRatio: 0.02 }
+        per_browser:
+          webkit-mobile: { maxDiffPixelRatio: 0.04 }
+      blocking: true
+      activation: "after final user sign-off"
+    ownership:
+      round_id: "v3-pr5-matrix-v01"
+      implementation_owner: "codex"
+      review_owner: "claude"
+      qa_owner: "codex-playwright"
+
+  - surface_id: "/daily-ready"
+    reference_status: "active-screenshot"
+    canonical_ref:
+      screenshot_reference:
+        desktop: "docs/design-handoff/2026-05-05設計交接檔/screenshots/desktop/05-daily-ready.jpg"
+        mobile: "docs/design-handoff/2026-05-05設計交接檔/screenshots/mobile/05-daily-ready.jpg"
+      mockup_source: "docs/design-handoff/2026-05-05設計交接檔/project/v2/panes.jsx"
+      mockup_anchor: "PaneDaily + DailyReady"
+      capture_state:
+        tab: "daily"
+        dailyState: "ready"
+        device: "both"
+    production_url: "/portfolio/me/daily?capture=canonical&dailyDemoToggle=1&dailyDemoState=ready"
+    data_fixture:
+      seed: "canonical portfolio seed from screenshot 05"
+      required_local_storage:
+        pf-me-onboarding-completed-v1: "2026-04-01T00:00:00"
+        pf-me-last-active-tab-v1: "daily"
+      notes:
+        - "Ready state must not fall back to legacy report layout."
+    parity_bullets:
+      - "[L] WAITING/PARTIAL/READY three-pill toggle is visible; READY is selected."
+      - "[L] H1 is 「盤後三步驟。」 and the opening steps show report done plus analysis state as in the screenshot."
+      - "[L] First row is a black market-highlight panel plus holdings performance bars."
+      - "[D] Big conclusion section and stock breakdown filters follow the first hero."
+      - "[M] Stock breakdown defaults to 今日異常 and uses the screenshot tone mapping, not red/green semantics."
+    visual_gate:
+      tool: "Playwright toHaveScreenshot"
+      threshold:
+        default: { maxDiffPixelRatio: 0.02 }
+        per_browser:
+          webkit-mobile: { maxDiffPixelRatio: 0.04 }
+      blocking: true
+      activation: "after final user sign-off"
+    ownership:
+      round_id: "v3-pr5-matrix-v01"
+      implementation_owner: "codex"
+      review_owner: "claude"
+      qa_owner: "codex-playwright"
+
+  - surface_id: "/news-stream"
+    reference_status: "active-screenshot"
+    canonical_ref:
+      screenshot_reference:
+        desktop: "docs/design-handoff/2026-05-05設計交接檔/screenshots/desktop/06-news-stream.jpg"
+        mobile: "docs/design-handoff/2026-05-05設計交接檔/screenshots/mobile/06-news-stream.jpg"
+      mockup_source: "docs/design-handoff/2026-05-05設計交接檔/project/v2/panes.jsx"
+      mockup_anchor: "PaneNews stream view"
+      capture_state:
+        tab: "news"
+        device: "both"
+        newsView: "stream"
+    production_url: "/portfolio/me/news?capture=canonical&newsView=stream"
+    data_fixture:
+      seed: "canonical portfolio seed from screenshot 06 and project/v2/data.js EVENTS"
+      default_view: "stream"
+      required_local_storage:
+        pf-me-onboarding-completed-v1: "2026-04-01T00:00:00"
+        pf-me-last-active-tab-v1: "news"
+      notes:
+        - "Canonical stream bypasses the current 情報入口 dashboard."
+    parity_bullets:
+      - "[L] Section title kicker is 情報脈絡 · 04 / 28 and H1 is 「只挑跟你持倉有關的。」"
+      - "[L] Segmented control shows 文字 active and 時間軸 inactive."
+      - "[D] Article list starts immediately below the controls; no side dashboard dominates the first screen."
+      - "[D] Articles include ticker chips, source time, serif headline, and compact body copy."
+      - "[M] Seeded headlines and order match the screenshot, starting with the 台積電/N2 story."
+    visual_gate:
+      tool: "Playwright toHaveScreenshot"
+      threshold:
+        default: { maxDiffPixelRatio: 0.02 }
+        per_browser:
+          webkit-mobile: { maxDiffPixelRatio: 0.04 }
+      blocking: true
+      activation: "after final user sign-off"
+    ownership:
+      round_id: "v3-pr5-matrix-v01"
+      implementation_owner: "codex"
+      review_owner: "claude"
+      qa_owner: "codex-playwright"
+
+  - surface_id: "/news-timeline"
+    reference_status: "active-screenshot"
+    canonical_ref:
+      screenshot_reference:
+        desktop: "docs/design-handoff/2026-05-05設計交接檔/screenshots/desktop/07-news-timeline.jpg"
+        mobile: "docs/design-handoff/2026-05-05設計交接檔/screenshots/mobile/07-news-timeline.jpg"
+      mockup_source: "docs/design-handoff/2026-05-05設計交接檔/project/v2/panes.jsx"
+      mockup_anchor: "PaneNews timeline view"
+      capture_state:
+        tab: "news"
+        device: "both"
+        newsView: "timeline"
+    production_url: "/portfolio/me/news?capture=canonical&newsView=timeline"
+    data_fixture:
+      seed: "canonical portfolio seed from screenshot 07 and project/v2/data.js EVENTS"
+      default_view: "timeline"
+      required_local_storage:
+        pf-me-onboarding-completed-v1: "2026-04-01T00:00:00"
+        pf-me-last-active-tab-v1: "news"
+      notes:
+        - "Timeline state must be directly reachable and must not rely on manual clicking."
+    parity_bullets:
+      - "[L] Segmented control shows 時間軸 active."
+      - "[L] Desktop renders the horizontal lane/date grid with NOW line, event cards, and lane labels."
+      - "[D] Mobile renders the vertical timeline list shown in the phone-frame reference."
+      - "[D] Event data matches canonical reference dates from 4/27 through 5/02."
+      - "[M] Event drawer opening is out of scope for this screenshot row."
+    visual_gate:
+      tool: "Playwright toHaveScreenshot"
+      threshold:
+        default: { maxDiffPixelRatio: 0.02 }
+        per_browser:
+          webkit-mobile: { maxDiffPixelRatio: 0.04 }
+      blocking: true
+      activation: "after final user sign-off"
+    ownership:
+      round_id: "v3-pr5-matrix-v01"
+      implementation_owner: "codex"
+      review_owner: "claude"
+      qa_owner: "codex-playwright"
+
+  - surface_id: "/trade-upload"
+    reference_status: "active-screenshot"
+    canonical_ref:
+      screenshot_reference:
+        desktop: "docs/design-handoff/2026-05-05設計交接檔/screenshots/desktop/08-trade-upload.jpg"
+        mobile: "docs/design-handoff/2026-05-05設計交接檔/screenshots/mobile/08-trade-upload.jpg"
+      mockup_source: "docs/design-handoff/2026-05-05設計交接檔/project/v2/trade-log.jsx"
+      mockup_anchor: "PaneTrade upload step"
+      capture_state:
+        tab: "trade"
+        device: "both"
+        tradeStep: "upload"
+    production_url: "/portfolio/me/trade?capture=canonical&tradeStep=upload"
+    data_fixture:
+      seed: "canonical trade seed from screenshot 08"
+      default_step: "upload"
+      required_local_storage:
+        pf-me-onboarding-completed-v1: "2026-04-01T00:00:00"
+        pf-me-last-active-tab-v1: "trade"
+      notes:
+        - "Canonical capture bypasses the entry disclaimer unless the target row is the disclaimer."
+    parity_bullets:
+      - "[L] Section title kicker is 上傳成交 · TradeCapture · 4 步驟 and H1 is 「把今天的成交放進來。」"
+      - "[L] Four-step indicator shows 1 · 上傳 active, then 2 · 解析, 3 · 預覽, 4 · 完成."
+      - "[D] Three upload cards appear for image, text, and manual entry."
+      - "[D] Demo panel shows detected trades, confidence, and parse timing from the screenshot."
+      - "[M] Primary CTA reads 進入解析確認."
+    visual_gate:
+      tool: "Playwright toHaveScreenshot"
+      threshold:
+        default: { maxDiffPixelRatio: 0.02 }
+        per_browser:
+          webkit-mobile: { maxDiffPixelRatio: 0.04 }
+      blocking: true
+      activation: "after final user sign-off"
+    ownership:
+      round_id: "v3-pr5-matrix-v01"
+      implementation_owner: "codex"
+      review_owner: "claude"
+      qa_owner: "codex-playwright"
+
+  - surface_id: "/trade-parse"
+    reference_status: "active-screenshot"
+    canonical_ref:
+      screenshot_reference:
+        desktop: "docs/design-handoff/2026-05-05設計交接檔/screenshots/desktop/09-trade-parse.jpg"
+        mobile: "docs/design-handoff/2026-05-05設計交接檔/screenshots/mobile/09-trade-parse.jpg"
+      mockup_source: "docs/design-handoff/2026-05-05設計交接檔/project/v2/trade-log.jsx"
+      mockup_anchor: "PaneTrade parse step"
+      capture_state:
+        tab: "trade"
+        device: "both"
+        tradeStep: "parse"
+    production_url: "/portfolio/me/trade?capture=canonical&tradeStep=parse"
+    data_fixture:
+      seed: "canonical trade seed from screenshot 09"
+      default_step: "parse"
+      required_local_storage:
+        pf-me-onboarding-completed-v1: "2026-04-01T00:00:00"
+        pf-me-last-active-tab-v1: "trade"
+      notes:
+        - "Parse state must be deterministic and reachable without manual wizard clicks."
+    parity_bullets:
+      - "[L] Four-step indicator shows 2 · 解析 active."
+      - "[L] Parser panel and extracted transaction rows match the screenshot seed."
+      - "[D] Confidence, detected source, and validation copy match the screenshot."
+      - "[D] Action row allows moving to preview without introducing the disclaimer modal."
+      - "[M] Mobile keeps parser and extracted rows in the screenshot order."
+    visual_gate:
+      tool: "Playwright toHaveScreenshot"
+      threshold:
+        default: { maxDiffPixelRatio: 0.02 }
+        per_browser:
+          webkit-mobile: { maxDiffPixelRatio: 0.04 }
+      blocking: true
+      activation: "after final user sign-off"
+    ownership:
+      round_id: "v3-pr5-matrix-v01"
+      implementation_owner: "codex"
+      review_owner: "claude"
+      qa_owner: "codex-playwright"
+
+  - surface_id: "/trade-preview"
+    reference_status: "active-screenshot"
+    canonical_ref:
+      screenshot_reference:
+        desktop: "docs/design-handoff/2026-05-05設計交接檔/screenshots/desktop/10-trade-preview.jpg"
+        mobile: "docs/design-handoff/2026-05-05設計交接檔/screenshots/mobile/10-trade-preview.jpg"
+      mockup_source: "docs/design-handoff/2026-05-05設計交接檔/project/v2/trade-log.jsx"
+      mockup_anchor: "PaneTrade preview step"
+      capture_state:
+        tab: "trade"
+        device: "both"
+        tradeStep: "preview"
+    production_url: "/portfolio/me/trade?capture=canonical&tradeStep=preview"
+    data_fixture:
+      seed: "canonical trade seed from screenshot 10"
+      default_step: "preview"
+      required_local_storage:
+        pf-me-onboarding-completed-v1: "2026-04-01T00:00:00"
+        pf-me-last-active-tab-v1: "trade"
+      notes:
+        - "Preview state must use the same parsed trade fixture as /trade-parse."
+    parity_bullets:
+      - "[L] Four-step indicator shows 3 · 預覽 active."
+      - "[L] Preview summary, transaction rows, and confirmation affordance match the screenshot."
+      - "[D] Any warnings or source chips use screenshot copy and the no-red/green token rule."
+      - "[D] Primary CTA advances to the done state."
+      - "[M] Mobile preserves the same order without a full-screen modal."
+    visual_gate:
+      tool: "Playwright toHaveScreenshot"
+      threshold:
+        default: { maxDiffPixelRatio: 0.02 }
+        per_browser:
+          webkit-mobile: { maxDiffPixelRatio: 0.04 }
+      blocking: true
+      activation: "after final user sign-off"
+    ownership:
+      round_id: "v3-pr5-matrix-v01"
+      implementation_owner: "codex"
+      review_owner: "claude"
+      qa_owner: "codex-playwright"
+
+  - surface_id: "/trade-done"
+    reference_status: "active-screenshot"
+    canonical_ref:
+      screenshot_reference:
+        desktop: "docs/design-handoff/2026-05-05設計交接檔/screenshots/desktop/11-trade-done.jpg"
+        mobile: "docs/design-handoff/2026-05-05設計交接檔/screenshots/mobile/11-trade-done.jpg"
+      mockup_source: "docs/design-handoff/2026-05-05設計交接檔/project/v2/trade-log.jsx"
+      mockup_anchor: "PaneTrade done step"
+      capture_state:
+        tab: "trade"
+        device: "both"
+        tradeStep: "done"
+    production_url: "/portfolio/me/trade?capture=canonical&tradeStep=done"
+    data_fixture:
+      seed: "canonical trade seed from screenshot 11"
+      default_step: "done"
+      required_local_storage:
+        pf-me-onboarding-completed-v1: "2026-04-01T00:00:00"
+        pf-me-last-active-tab-v1: "trade"
+      notes:
+        - "Done state must use the same parsed trade fixture as parse and preview."
+    parity_bullets:
+      - "[L] Four-step indicator shows 4 · 完成 active."
+      - "[L] Completion state, saved trade rows, and next-action copy match the screenshot."
+      - "[D] Success treatment uses project tokens, not generic green confirmation styling."
+      - "[D] Links to log or holdings remain in the screenshot order."
+      - "[M] Mobile completion layout matches the phone-frame reference."
+    visual_gate:
+      tool: "Playwright toHaveScreenshot"
+      threshold:
+        default: { maxDiffPixelRatio: 0.02 }
+        per_browser:
+          webkit-mobile: { maxDiffPixelRatio: 0.04 }
+      blocking: true
+      activation: "after final user sign-off"
+    ownership:
+      round_id: "v3-pr5-matrix-v01"
+      implementation_owner: "codex"
+      review_owner: "claude"
+      qa_owner: "codex-playwright"
+
+  - surface_id: "/trade-log"
+    reference_status: "active-screenshot"
+    canonical_ref:
+      screenshot_reference:
+        desktop: "docs/design-handoff/2026-05-05設計交接檔/screenshots/desktop/12-log.jpg"
+        mobile: "docs/design-handoff/2026-05-05設計交接檔/screenshots/mobile/12-log.jpg"
+      mockup_source: "docs/design-handoff/2026-05-05設計交接檔/project/v2/trade-log.jsx"
+      mockup_anchor: "PaneLog"
+      capture_state:
+        tab: "log"
+        device: "both"
+        selectedLogId: "l2"
+    production_url: "/portfolio/me/log?capture=canonical&selectedLogId=l2"
+    data_fixture:
+      seed: "canonical LOG_DATA from screenshot 12 and project/v2/trade-log.jsx"
+      default_selected_log_id: "l2"
+      required_local_storage:
+        pf-me-onboarding-completed-v1: "2026-04-01T00:00:00"
+        pf-me-last-active-tab-v1: "log"
+      notes:
+        - "Log list and sticky detail use deterministic LOG_DATA, not backend-empty state."
+    parity_bullets:
+      - "[L] Section title kicker is 交易日誌 · TradeLog · 6 筆 and H1 is 「所有成交，一覽到底。」"
+      - "[L] Stats row shows 今年總筆數 48, 本月 12, 累積實現損益, and 後台同步."
+      - "[D] Filter tabs show 全部, 買 4, 賣 2 with a pill-shaped search input."
+      - "[D] Two-column layout shows transaction rows on the left and sticky selected detail on the right."
+      - "[M] Default selected row is l2 SELL 3013 晟銘電 with active orange treatment and detail content."
+    visual_gate:
+      tool: "Playwright toHaveScreenshot"
+      threshold:
+        default: { maxDiffPixelRatio: 0.02 }
+        per_browser:
+          webkit-mobile: { maxDiffPixelRatio: 0.04 }
+      blocking: true
+      activation: "after final user sign-off"
+    ownership:
+      round_id: "v3-pr5-matrix-v01"
+      implementation_owner: "codex"
+      review_owner: "claude"
+      qa_owner: "codex-playwright"
+
+  - surface_id: "/dashboard-overview"
+    reference_status: "out-of-scope-user-excluded"
+    canonical_ref:
+      screenshot_reference:
+        desktop: null
+        mobile: null
+        missing_reason: "Homepage/dashboard was excluded by the user for this screenshot pass."
+      mockup_source: "docs/design-handoff/2026-05-05設計交接檔/project/v2/hero.jsx"
+      mockup_anchor: "Hero"
+      capture_state:
+        tab: "dashboard"
+        device: "both"
+    production_url: "/portfolio/me/dashboard"
+    data_fixture:
+      seed: "canonical portfolio seed"
+      notes:
+        - "Do not block screenshot parity on dashboard in this round."
+    parity_bullets:
+      - "[Blocked] No screenshot reference in the user-approved folder for this round."
+    visual_gate:
+      tool: "Playwright toHaveScreenshot"
+      threshold:
+        default: { maxDiffPixelRatio: 0.02 }
+        per_browser:
+          webkit-mobile: { maxDiffPixelRatio: 0.04 }
+      blocking: false
+      activation: "excluded from this screenshot parity round"
+    ownership:
+      round_id: "v3-pr5-matrix-v01"
+      implementation_owner: "none"
+      review_owner: "none"
+      qa_owner: "none"
+
+  - surface_id: "/research-overview"
+    reference_status: "blocked-missing-screenshot"
+    canonical_ref:
+      screenshot_reference:
+        desktop: null
+        mobile: null
+        missing_reason: "UI-UX-SPEC defines research, but the screenshot folder has no research image."
+      mockup_source: "docs/design-handoff/2026-05-05設計交接檔/project/v2/panes.jsx"
+      mockup_anchor: "PaneResearch"
+      capture_state:
+        tab: "research"
+        device: "both"
+    production_url: "/portfolio/me/research"
+    data_fixture:
+      seed: "canonical portfolio seed"
+      notes:
+        - "Research stays blocked until a screenshot is supplied or the user approves UI-UX-SPEC §3.5 as the canonical reference."
+    parity_bullets:
+      - "[Blocked] Reference must settle before implementation."
+      - "[Spec candidate] Kicker 全組合研究 · 每週五 ritual and H1 「本週 5 天，準了 78%。」"
+    visual_gate:
+      tool: "Playwright toHaveScreenshot"
+      threshold:
+        default: { maxDiffPixelRatio: 0.02 }
+        per_browser:
+          webkit-mobile: { maxDiffPixelRatio: 0.04 }
+      blocking: false
+      activation: "blocked until user-approved reference exists"
+    ownership:
+      round_id: "v3-pr5-matrix-v01"
+      implementation_owner: "blocked"
+      review_owner: "blocked"
+      qa_owner: "blocked"
+
+  - surface_id: "/news-event-drawer"
+    reference_status: "deferred-not-in-screenshot-folder"
+    canonical_ref:
+      screenshot_reference:
+        desktop: null
+        mobile: null
+        missing_reason: "The current screenshot set covers news stream and timeline, not event drawer."
+      mockup_source: "docs/design-handoff/2026-05-05設計交接檔/project/v2/drawer.jsx"
+      mockup_anchor: "EventDrawer + EventDrawerBody"
+      capture_state:
+        tab: "news"
+        device: "both"
+        eventDrawer:
+          id: "e03"
+          lane: "signal"
+          dayOffset: -1
+          time: 13.6
+          ticker: "702157"
+          title: "華星光購爆量 +312% 突破布林上軌"
+          source: "AI 偵測"
+          impact: "high"
+    production_url: "/portfolio/me/news?capture=canonical&newsView=timeline&eventDrawer=e03"
+    data_fixture:
+      seed: "canonical portfolio seed from project/v2/data.js EVENTS"
+      notes:
+        - "If this row is activated later, the event fixture must be event-shaped with id/lane/dayOffset/time/title/source/impact and optional ticker."
+    parity_bullets:
+      - "[Deferred] Add a dedicated screenshot reference before this becomes blocking."
+    visual_gate:
+      tool: "Playwright toHaveScreenshot"
+      threshold:
+        default: { maxDiffPixelRatio: 0.02 }
+        per_browser:
+          webkit-mobile: { maxDiffPixelRatio: 0.04 }
+      blocking: false
+      activation: "deferred until added as a screenshot target"
+    ownership:
+      round_id: "v3-pr5-matrix-v01"
+      implementation_owner: "none"
+      review_owner: "none"
+      qa_owner: "none"

@@ -1,0 +1,105 @@
+{
+  "standardSha256": "0fd8995f00937042dbe2b59390cbdcf6e27d3211a2b7fe1cd2eba902ded277c2",
+  "authorityCommit": "7b292d77c",
+  "sourceUrls": "Endpoint locators reconstructed for sealed responses; not a new fetch receipt.",
+  "files": [
+    {
+      "path": "bwibbu-3231/202509.json",
+      "sha256": "0e4575e10a61cbd805f7ad33b545acc38a979dd0b6d20a7ee9dac49a01c1a451",
+      "sourceUrl": "https://www.twse.com.tw/exchangeReport/BWIBBU?response=json&date=20250901&stockNo=3231",
+      "fetchedAt": null,
+      "fetchedAtReason": "Exact original request timestamp not preserved. STD describes 2026-10-13(Tue) 23:5x through 2026-10-14(Wed) 00:1x Asia/Taipei; file mtime is not fetch evidence."
+    },
+    {
+      "path": "bwibbu-3231/202510.json",
+      "sha256": "788655a46242c837d39034e40d872ad200a3e062b2e0d75da0765ccf77197c46",
+      "sourceUrl": "https://www.twse.com.tw/exchangeReport/BWIBBU?response=json&date=20251001&stockNo=3231",
+      "fetchedAt": null,
+      "fetchedAtReason": "Exact original request timestamp not preserved. STD describes 2026-10-13(Tue) 23:5x through 2026-10-14(Wed) 00:1x Asia/Taipei; file mtime is not fetch evidence."
+    },
+    {
+      "path": "bwibbu-3231/202511.json",
+      "sha256": "4e81b404452f96145981ba7fae4b678462e15e254fde5026e2904a061f4b204a",
+      "sourceUrl": "https://www.twse.com.tw/exchangeReport/BWIBBU?response=json&date=20251101&stockNo=3231",
+      "fetchedAt": null,
+      "fetchedAtReason": "Exact original request timestamp not preserved. STD describes 2026-10-13(Tue) 23:5x through 2026-10-14(Wed) 00:1x Asia/Taipei; file mtime is not fetch evidence."
+    },
+    {
+      "path": "bwibbu-3231/202512.json",
+      "sha256": "486777723598980366d0288c636c1a77f311869363b34adc9d647f3ed5cb1a9e",
+      "sourceUrl": "https://www.twse.com.tw/exchangeReport/BWIBBU?response=json&date=20251201&stockNo=3231",
+      "fetchedAt": null,
+      "fetchedAtReason": "Exact original request timestamp not preserved. STD describes 2026-10-13(Tue) 23:5x through 2026-10-14(Wed) 00:1x Asia/Taipei; file mtime is not fetch evidence."
+    },
+    {
+      "path": "bwibbu-3231/202601.json",
+      "sha256": "275d5f442f3f87edde04b957938171392fe3f9ed44c24b9e0261e04d1a52e1bb",
+      "sourceUrl": "https://www.twse.com.tw/exchangeReport/BWIBBU?response=json&date=20260101&stockNo=3231",
+      "fetchedAt": null,
+      "fetchedAtReason": "Exact original request timestamp not preserved. STD describes 2026-10-13(Tue) 23:5x through 2026-10-14(Wed) 00:1x Asia/Taipei; file mtime is not fetch evidence."
+    },
+    {
+      "path": "bwibbu-3231/202602.json",
+      "sha256": "02da5d4407cfa0b6a4fb59a4836b98e059d4419e8e33a5cb7f318061600a4b80",
+      "sourceUrl": "https://www.twse.com.tw/exchangeReport/BWIBBU?response=json&date=20260201&stockNo=3231",
+      "fetchedAt": null,
+      "fetchedAtReason": "Exact original request timestamp not preserved. STD describes 2026-10-13(Tue) 23:5x through 2026-10-14(Wed) 00:1x Asia/Taipei; file mtime is not fetch evidence."
+    },
+    {
+      "path": "bwibbu-3231/202603.json",
+      "sha256": "3c2bbb9fd0f032536b503ca22e33a1b8e398b7aca64628cae644cc369bf39f1f",
+      "sourceUrl": "https://www.twse.com.tw/exchangeReport/BWIBBU?response=json&date=20260301&stockNo=3231",
+      "fetchedAt": null,
+      "fetchedAtReason": "Exact original request timestamp not preserved. STD describes 2026-10-13(Tue) 23:5x through 2026-10-14(Wed) 00:1x Asia/Taipei; file mtime is not fetch evidence."
+    },
+    {
+      "path": "bwibbu-3231/202604.json",
+      "sha256": "bcfdbd95ec3bcbf455f5a2b2431e9c4e227be1faaa02dcd680036da584bf6212",
+      "sourceUrl": "https://www.twse.com.tw/exchangeReport/BWIBBU?response=json&date=20260401&stockNo=3231",
+      "fetchedAt": null,
+      "fetchedAtReason": "Exact original request timestamp not preserved. STD describes 2026-10-13(Tue) 23:5x through 2026-10-14(Wed) 00:1x Asia/Taipei; file mtime is not fetch evidence."
+    },
+    {
+      "path": "bwibbu-3231/202605.json",
+      "sha256": "5d2452042a7d3bf219bef035cb3a44f43a4343ac4c68e8665bf86f55910bfd5f",
+      "sourceUrl": "https://www.twse.com.tw/exchangeReport/BWIBBU?response=json&date=20260501&stockNo=3231",
+      "fetchedAt": null,
+      "fetchedAtReason": "Exact original request timestamp not preserved. STD describes 2026-10-13(Tue) 23:5x through 2026-10-14(Wed) 00:1x Asia/Taipei; file mtime is not fetch evidence."
+    },
+    {
+      "path": "bwibbu-3231/202606.json",
+      "sha256": "8d4a8ac3cf1d0f96903fb03561ef9d63c3a7b292cf2964221c3ac26bea8d5e6d",
+      "sourceUrl": "https://www.twse.com.tw/exchangeReport/BWIBBU?response=json&date=20260601&stockNo=3231",
+      "fetchedAt": null,
+      "fetchedAtReason": "Exact original request timestamp not preserved. STD describes 2026-10-13(Tue) 23:5x through 2026-10-14(Wed) 00:1x Asia/Taipei; file mtime is not fetch evidence."
+    },
+    {
+      "path": "bwibbu-3231/202607.json",
+      "sha256": "3a723a77ef8ca0f9164771fcb36032208bf85f862ef596177175d7025414d8f7",
+      "sourceUrl": "https://www.twse.com.tw/exchangeReport/BWIBBU?response=json&date=20260701&stockNo=3231",
+      "fetchedAt": null,
+      "fetchedAtReason": "Exact original request timestamp not preserved. STD describes 2026-10-13(Tue) 23:5x through 2026-10-14(Wed) 00:1x Asia/Taipei; file mtime is not fetch evidence."
+    },
+    {
+      "path": "bwibbu-3231/202608.json",
+      "sha256": "42fa3db4285c5dacb07c2b658e426e0d5295ed140ebf38116ef510329d53bd25",
+      "sourceUrl": "https://www.twse.com.tw/exchangeReport/BWIBBU?response=json&date=20260801&stockNo=3231",
+      "fetchedAt": null,
+      "fetchedAtReason": "Exact original request timestamp not preserved. STD describes 2026-10-13(Tue) 23:5x through 2026-10-14(Wed) 00:1x Asia/Taipei; file mtime is not fetch evidence."
+    },
+    {
+      "path": "bwibbu-3231/202609.json",
+      "sha256": "980c9985c2f439ae5757fbcac1a43dc867729f6b1ad6d1051ce718f12a6828d4",
+      "sourceUrl": "https://www.twse.com.tw/exchangeReport/BWIBBU?response=json&date=20260901&stockNo=3231",
+      "fetchedAt": null,
+      "fetchedAtReason": "Exact original request timestamp not preserved. STD describes 2026-10-13(Tue) 23:5x through 2026-10-14(Wed) 00:1x Asia/Taipei; file mtime is not fetch evidence."
+    },
+    {
+      "path": "bwibbu_d-20260916-all.json",
+      "sha256": "a4e8e85d2a32425872c722aa3dc1de951ba30e937dcee60c17b30773837cf9d1",
+      "sourceUrl": "https://www.twse.com.tw/exchangeReport/BWIBBU_d?response=json&date=20260916&selectType=ALL",
+      "fetchedAt": null,
+      "fetchedAtReason": "Exact original timestamp unknown; same sealed STD source."
+    }
+  ]
+}

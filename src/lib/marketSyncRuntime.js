@@ -1,0 +1,220 @@
+import { normalizeTradingDayKey } from './datetime.js'
+
+/**
+ * @typedef {{ [key: string]: unknown, code?: unknown }} UnknownRecord
+ *
+ * @typedef {(code: string, request?: unknown) => unknown} ReadStorageValue
+ *
+ * @typedef {(portfolioId: string, suffix: string) => string} PfKey
+ *
+ * @typedef {(event: unknown) => unknown[]} GetEventStockCodes
+ *
+ * @typedef {{ holdings: string, watchlist: string, newsEvents: string }} PortfolioAliasToSuffix
+ *
+ * @typedef {{ holdings?: string, watchlist?: string, newsEvents?: string }} PortfolioAliasToSuffixPatch
+ *
+ * @typedef {{ id?: unknown }} PortfolioItem
+ *
+ * @typedef {NonNullable<Array<PortfolioItem>>} PortfolioList
+ *
+ * @typedef {{ holdings?: unknown, watchlist?: unknown, newsEvents?: unknown }} LiveStateLike
+ *
+ * @typedef {Partial<PortfolioAliasToSuffix>} PartialPortfolioAliasToSuffix
+ *
+ * @typedef {{
+ *   portfolios?: PortfolioList,
+ *   currentActivePortfolioId?: string,
+ *   currentViewMode?: string,
+ *   liveState?: LiveStateLike,
+ *   readStorageValue?: ReadStorageValue,
+ *   pfKey?: PfKey,
+ *   portfolioAliasToSuffix?: PartialPortfolioAliasToSuffix,
+ *   getEventStockCodes?: GetEventStockCodes,
+ *   portfolioViewMode?: string,
+ * }} CollectTrackedCodesOptions
+ *
+ * @typedef {(item: unknown) => number | null} QuoteFieldExtractor
+ *
+ * @typedef {Partial<{ extractBestPrice?: QuoteFieldExtractor, extractYesterday?: QuoteFieldExtractor, includeEvidence?: boolean }>} QuoteExtractOptions
+ *
+ * @typedef {{ price: number, yesterday: number | null, change: number | null, changePct: number | null }} QuoteSnapshot
+ *
+ * @typedef {{ [key: string]: QuoteSnapshot }} QuoteMap
+ *
+ * @typedef {{ quotes: QuoteMap, marketDate: string | null, priceRows?: Record<string, any> }} QuoteExtractResult
+ *
+ * @typedef {{ msgArray?: unknown[] }} TwsePayload
+ */
+
+/**
+ * @param {unknown[] | ReadonlyArray<unknown>} [codes=[]]
+ * @returns {string[]}
+ */
+export function normalizeTrackedCodes(codes = []) {
+  return Array.from(
+    new Set(
+      (Array.isArray(codes) ? codes : []).map((code) => String(code || '').trim()).filter(Boolean)
+    )
+  )
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is UnknownRecord}
+ */
+function isUnknownRecord(value) {
+  return value !== null && typeof value === 'object'
+}
+
+/**
+ * @param {CollectTrackedCodesOptions} [options]
+ * @returns {string[]}
+ */
+export function collectTrackedCodes({
+  portfolios = [],
+  currentActivePortfolioId = '',
+  currentViewMode = '',
+  liveState = {},
+  readStorageValue = (_key) => null,
+  pfKey = (_pid, suffix) => suffix,
+  portfolioAliasToSuffix = {},
+  getEventStockCodes = () => [],
+  portfolioViewMode = 'portfolio',
+} = {}) {
+  const codeSet = new Set()
+  const safePortfolios = Array.isArray(portfolios) ? portfolios : []
+  const livePortfolioRows = isUnknownRecord(liveState)
+    ? {
+        holdings: Array.isArray(liveState.holdings) ? liveState.holdings : null,
+        watchlist: Array.isArray(liveState.watchlist) ? liveState.watchlist : null,
+        newsEvents: Array.isArray(liveState.newsEvents) ? liveState.newsEvents : null,
+      }
+    : { holdings: null, watchlist: null, newsEvents: null }
+  const safeAlias = {
+    holdings: portfolioAliasToSuffix?.holdings || '',
+    watchlist: portfolioAliasToSuffix?.watchlist || '',
+    newsEvents: portfolioAliasToSuffix?.newsEvents || '',
+  }
+  const addCode = (value) => {
+    const code = String(value || '').trim()
+    if (code) codeSet.add(code)
+  }
+  const addRows = (rows) => {
+    if (!Array.isArray(rows)) return
+    rows.forEach((item) => {
+      if (isUnknownRecord(item) && 'code' in item) {
+        addCode(/** @type {UnknownRecord} */ (item)?.code)
+      }
+    })
+  }
+  const addEvents = (rows) => {
+    if (!Array.isArray(rows)) return
+    rows.forEach((event) => {
+      getEventStockCodes(event).forEach((code) => addCode(code))
+    })
+  }
+
+  safePortfolios.forEach((portfolio) => {
+    const portfolioId = String(portfolio?.id || '').trim()
+    const useLiveState =
+      currentViewMode === portfolioViewMode && portfolioId === currentActivePortfolioId
+    const holdingRows = useLiveState
+      ? livePortfolioRows.holdings
+      : readStorageValue(pfKey(portfolioId, safeAlias.holdings))
+    const watchlistRows = useLiveState
+      ? livePortfolioRows.watchlist
+      : readStorageValue(pfKey(portfolioId, safeAlias.watchlist))
+    const eventRows = useLiveState
+      ? livePortfolioRows.newsEvents
+      : readStorageValue(pfKey(portfolioId, safeAlias.newsEvents))
+
+    addRows(holdingRows)
+    addRows(watchlistRows)
+    addEvents(eventRows)
+  })
+
+  return Array.from(codeSet)
+}
+
+/**
+ * @param {unknown[] | ReadonlyArray<unknown>} [codes=[]]
+ * @param {number} [batchSize=15]
+ * @returns {string[][]}
+ */
+export function buildTwseBatchQueries(codes = [], batchSize = 15) {
+  const normalizedCodes = normalizeTrackedCodes(codes)
+  const batches = []
+  for (let index = 0; index < normalizedCodes.length; index += batchSize) {
+    batches.push(normalizedCodes.slice(index, index + batchSize))
+  }
+  return batches
+}
+
+/**
+ * @param {TwsePayload} payload
+ * @param {QuoteExtractOptions} [options={}]
+ * @returns {QuoteExtractResult}
+ */
+export function extractQuotesFromTwsePayload(
+  payload,
+  { extractBestPrice = () => null, extractYesterday = () => null, includeEvidence = false } = {}
+) {
+  /** @type {QuoteMap} */
+  const quotes = {}
+  const observedMarketDates = new Set()
+  const priceRows = {}
+
+  ;(payload?.msgArray || []).forEach((item) => {
+    if (!isUnknownRecord(item)) return
+    const code = String(item?.c || '').trim()
+    const price = extractBestPrice(item)
+    const yesterday = extractYesterday(item)
+    if (!price || !code || quotes[code]) return
+    // Record the market date ONLY after a quote is accepted, so a price-less row (TWSE returns
+    // `z:'-'` etc. when a session has no trade) cannot contribute a date with no usable price.
+    // Otherwise marketDate could be non-null while quotes is empty → a fabricated as-of for data
+    // we never got (audit PR #489).
+    if (item?.d) observedMarketDates.add(String(item.d))
+    // TWSE mis returns the stock name in `n`. Capture it so a holding uploaded
+    // without a 名稱 column (name === code, e.g. 6239 力成) can be backfilled to
+    // its real name downstream — the app has no other code→name source.
+    const name = String(item?.n || '').trim()
+    const hasSessionTradePrice = [item?.z, item?.h, item?.o].some((raw) => {
+      const value = Number.parseFloat(String(raw ?? ''))
+      return Number.isFinite(value) && value > 0
+    })
+    const hasDailyDelta = yesterday != null && hasSessionTradePrice
+    if (includeEvidence) {
+      const field = ['z', 'h', 'o', 'y'].find((key) => {
+        const value = Number.parseFloat(String(item[key] ?? ''))
+        return Number.isFinite(value) && value > 0 && value === price
+      })
+      priceRows[code] = {
+        code,
+        price,
+        asOf: normalizeTradingDayKey(item.d),
+        source: 'twse-mis',
+        priceKind: field === 'z' ? 'intraday' : 'reference',
+        evidenceVersion: 'mis:1',
+      }
+    }
+    quotes[code] = {
+      price,
+      yesterday,
+      // SWEEP-45: a quote with a price but no 昨收 baseline has an UNKNOWN change — emit null, not a
+      // fabricated 0. market.js keeps a numeric 0 as-is (it can only null an already-null change), so
+      // a `: 0` here made a missing-baseline row indistinguishable from a genuine flat day and let it
+      // slip past the today-metric `change != null` gate as fake flat data. A y-only halt/no-trade
+      // row may still use yesterday as a reference price, but both daily delta fields stay unknown.
+      change: hasDailyDelta ? price - yesterday : null,
+      changePct: hasDailyDelta ? (price / yesterday - 1) * 100 : null,
+      ...(name ? { name } : {}),
+    }
+  })
+
+  return {
+    quotes,
+    marketDate: Array.from(observedMarketDates).sort().slice(-1)[0] || null,
+    ...(includeEvidence ? { priceRows } : {}),
+  }
+}

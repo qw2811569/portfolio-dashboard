@@ -1,0 +1,166 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/qw2811569/test/schemas/trade-decision.schema.json",
+  "title": "Trade Decision per-stock entry",
+  "description": "User-facing decision layer per stock. Consumed by trade-decision.md renderer + dashboard view 1.",
+  "type": "object",
+  "required": [
+    "code",
+    "name",
+    "primary_label",
+    "status",
+    "signal_score",
+    "decision_confidence",
+    "trade_action",
+    "triggers_matched",
+    "exit_signals_remaining",
+    "data_quality",
+    "chip_regime",
+    "source_citations"
+  ],
+  "properties": {
+    "code": { "type": "string", "pattern": "^[0-9]{4,5}$" },
+    "name": { "type": "string" },
+    "primary_label": { "type": "string" },
+    "status": {
+      "type": "string",
+      "enum": ["主攻", "Watch", "Radar", "C 級", "NEED_FILL"]
+    },
+    "signal_score": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100,
+      "description": "Composite 0-100 confidence per spec §5."
+    },
+    "decision_confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Affected by data freshness + Quality Gate."
+    },
+    "trade_action": {
+      "type": "object",
+      "required": ["primary", "rationale"],
+      "properties": {
+        "primary": {
+          "type": "string",
+          "enum": ["加碼", "維持", "減碼", "退出", "觀望"]
+        },
+        "secondary": {
+          "type": "string",
+          "enum": ["加碼", "維持", "減碼", "退出", "觀望"]
+        },
+        "rationale": { "type": "string" }
+      }
+    },
+    "triggers_matched": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["condition", "status"],
+        "properties": {
+          "condition": { "type": "string" },
+          "status": { "type": "string", "enum": ["PASS", "FAIL", "UNKNOWN"] },
+          "value": {}
+        }
+      }
+    },
+    "exit_signals_remaining": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["signal", "triggered"],
+        "properties": {
+          "signal": { "type": "string" },
+          "triggered": { "type": "boolean" },
+          "evidence": { "type": "string" }
+        }
+      }
+    },
+    "data_quality": {
+      "type": "object",
+      "required": ["snapshot_age_minutes", "val_confidence", "fields_filled_rate"],
+      "properties": {
+        "snapshot_age_minutes": { "type": ["number", "null"], "minimum": 0 },
+        "snapshot_as_of": {
+          "type": ["string", "null"],
+          "format": "date",
+          "description": "Latest price row date used for the close snapshot."
+        },
+        "snapshot_freshness_status": {
+          "type": ["string", "null"],
+          "enum": ["fresh", "stale", "missing", null],
+          "description": "Trading-day-aware freshness status for the latest price row."
+        },
+        "snapshot_freshness_reason": {
+          "type": ["string", "null"],
+          "description": "Machine-readable freshness reason from src/lib/freshness.js."
+        },
+        "snapshot_lag_trading_days": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "description": "Trading days elapsed from snapshot_as_of to the run's Taipei market date."
+        },
+        "val_confidence": { "type": "number", "minimum": 0, "maximum": 100 },
+        "fields_filled_rate": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "decision_degraded": {
+      "type": ["boolean", "string"],
+      "description": "false if the HARD freshness/quality gate passed, otherwise a reason string. Does NOT cover chip-regime action caps (see action_capped_by_chip)."
+    },
+    "action_capped_by_chip": {
+      "type": ["boolean", "string"],
+      "description": "false if the chip regime did not cap the action; otherwise the cap reason (e.g. 出貨→觀望 or 外資雙窗賣超→維持). Separate from the hard gate."
+    },
+    "chip_regime": {
+      "type": "object",
+      "description": "Structured flow×holding regime (source of truth for the chip narrative).",
+      "required": ["regime", "rationale"],
+      "properties": {
+        "regime": { "type": "string", "enum": ["吸籌", "出貨", "投機"] },
+        "rationale": { "type": "string" }
+      }
+    },
+    "chip_regime_meta": {
+      "type": "object",
+      "description": "Chip-regime context. Weekly 千張大戶 holding fields (optional; null when Sponsor-gated) PLUS the chip-relax-v1 flow-classification axes that let the regime drive from foreign/trust flow when large-holder data is unavailable.",
+      "properties": {
+        "latest_pct": { "type": ["number", "null"] },
+        "prev_pct": { "type": ["number", "null"] },
+        "latest_as_of": { "type": ["string", "null"] },
+        "prev_as_of": { "type": ["string", "null"] },
+        "delta": { "type": ["number", "null"] },
+        "status": { "type": "string" },
+        "confidence": {
+          "type": "string",
+          "enum": ["confirmed", "flow_only_unconfirmed", "none"],
+          "description": "confirmed = 千張大戶-confirmed direction; flow_only_unconfirmed = directional from foreign/trust flow only (信心較低, surfaced as ·未確認); none = insufficient/conflicting."
+        },
+        "flow_alignment": {
+          "type": "string",
+          "enum": ["sell_aligned", "buy_aligned", "mixed", "flat", "missing"]
+        },
+        "flow_strength": {
+          "type": "string",
+          "enum": ["material", "weak", "unknown"]
+        },
+        "large_holder_available": { "type": "boolean" },
+        "thresholds_version": { "type": "string" }
+      }
+    },
+    "source_citations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["source", "level"],
+        "properties": {
+          "source": { "type": "string" },
+          "quote": { "type": "string" },
+          "level": { "type": "string", "enum": ["A", "B", "C", "D"] }
+        }
+      }
+    }
+  }
+}

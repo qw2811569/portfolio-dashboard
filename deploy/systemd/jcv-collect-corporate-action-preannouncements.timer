@@ -1,0 +1,13 @@
+[Unit]
+Description=Corporate-action preannouncement archive timer (Mon-Fri 07:30 Asia/Taipei, before the open)
+
+[Timer]
+Unit=jcv-collect-corporate-action-preannouncements.service
+# the weekday filter must live in the SAME zone as the wall-clock time: `Mon..Fri 23:30 UTC` is
+# Tue–Sat 07:30 in Taipei (Codex R2 on PR-HPI-2b) — say it in Asia/Taipei like jcv-finmind-health
+OnCalendar=Mon..Fri *-*-* 07:30:00 Asia/Taipei
+Persistent=false
+AccuracySec=1m
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,127 @@
+{
+  "version": 1,
+  "scope": "Known-family regression only. Exact counted debt receipts; #1063/#1124/#1127 remain open.",
+  "exceptions": [
+    {
+      "file": "src/components/chips/ChipsPanel.jsx",
+      "sink": "ChipsPanel",
+      "text": "￼ 檔大戶資料補齊中（TDCC 週更）。",
+      "count": 1,
+      "kind": "state-only",
+      "owner": "Claude / P1 UI",
+      "issue": "#1127",
+      "why": "CHIPS LOCK 契約 5 逐字鎖定 TDCC 週更缺口 footnote，現況描述無完成保證。",
+      "authority": "docs/design-handoff/2026-06-09設計交接檔/project/v2/CHIPS-PAGE-DESIGN-LOCK.md"
+    },
+    {
+      "file": "src/components/holdings/HoldingDetailPane.jsx",
+      "sink": "EMPTY_MENTION_COPY",
+      "text": "近 7 日收盤分析還沒提到這檔。等資料補齊就會把這檔放進觀察。",
+      "count": 1,
+      "kind": "deferred",
+      "owner": "Claude / P1 UI",
+      "issue": "#1124",
+      "why": "HoldingDetailPane 無收盤提及時的 drawer literal；本輪 registry 範圍外，結構化 sink 尚未封閉。"
+    },
+    {
+      "file": "src/components/holdings/HoldingDetailPane.jsx",
+      "sink": "EMPTY_FLOW_COPY",
+      "text": "法人動向還在補，等齊了再給你看 5 日進出。",
+      "count": 1,
+      "kind": "deferred",
+      "owner": "Claude / P1 UI",
+      "issue": "#1124",
+      "why": "HoldingDetailPane 法人無資料時的 drawer literal；本輪 registry 範圍外。"
+    },
+    {
+      "file": "src/components/holdings/HoldingDrillPane.jsx",
+      "sink": "FreshnessCard",
+      "text": "\n            這檔的基本資料還在慢慢補，先把已知資訊擺在前面。\n          ",
+      "count": 1,
+      "kind": "retained-source",
+      "owner": "Claude / P1 UI",
+      "issue": "#1124",
+      "why": "HoldingDrillPane 保留 source 的基本資料 literal；是否自然可達另查 module graph，本輪不刪 UI。"
+    },
+    {
+      "file": "src/components/holdings/ValuationNumberLine.jsx",
+      "sink": "ValuationNumberLine",
+      "text": "\n        估值資料補齊中 — 歷史本益比 / 股價淨值比 / 殖利率樣本累積中\n      ",
+      "count": 1,
+      "kind": "state-only",
+      "owner": "Claude / P1 UI",
+      "issue": "#1124",
+      "why": "估值歷史样本缺口現況 label；未承諾何時有樣本，本輪不改 UI。"
+    },
+    {
+      "file": "src/hooks/usePortfolioDerivedData.js",
+      "sink": "classificationNote",
+      "text": "這檔還在補標籤：￼",
+      "count": 1,
+      "kind": "deferred",
+      "owner": "Claude / P1 UI",
+      "issue": "#1124",
+      "why": "持倉知識分類 note 經 composer 傳到持倉；不在三個 registry 內。"
+    },
+    {
+      "file": "src/hooks/usePortfolioPanelsContextComposer.js",
+      "sink": "operatingContext",
+      "text": "資料補齊中 · 研究結論會跟著更新",
+      "count": 1,
+      "kind": "deferred",
+      "owner": "Claude / P1 UI",
+      "issue": "#1124",
+      "why": "持倉 context composer 傳到 HoldingDetailPane；跨 consumer 的結構化 sink 留 #1124。"
+    },
+    {
+      "file": "src/lib/accuracyGateUi.js",
+      "sink": "readFundamentalFreshness",
+      "text": "還在補",
+      "count": 1,
+      "kind": "input-schema",
+      "owner": "P1 registry owner",
+      "issue": "#1063",
+      "why": "相容既有 freshness 輸入字串（missing）；不是輸出文案，刪改會改分類行為。本輪保留。"
+    },
+    {
+      "file": "src/lib/dashboardHeadlineEngine.js",
+      "sink": "buildSubcopy",
+      "text": "￼ 的方向沒有錯，但今天主要靠 ￼ 撐住。先不要講滿，明天看其他持股有沒有補上。",
+      "count": 1,
+      "kind": "user-observation",
+      "owner": "Claude / P1 UI",
+      "issue": "#1060",
+      "why": "dashboardHeadlineEngine 提醒明天觀察其他持股是否補漲，沒有承諾資料補件；首頁文案由 #1060 整合。"
+    },
+    {
+      "file": "src/lib/newsPanelHelpers.js",
+      "sink": "resolveNewsCoverageBadgeLabel",
+      "text": "資料補齊中",
+      "count": 4,
+      "kind": "state-only",
+      "owner": "Claude / P1 UI",
+      "issue": "#1124",
+      "why": "newsPanelHelpers 現況 badge（paused/degraded 等）；沒有承諾何時完成，本輪不改其他 producer。"
+    },
+    {
+      "file": "src/lib/staleBadge.js",
+      "sink": "resolveStaleBadgeResourceState",
+      "text": "還在補",
+      "count": 2,
+      "kind": "state-only",
+      "owner": "Claude / P1 UI",
+      "issue": "#1124",
+      "why": "staleBadge missing 狀態回傳到 StaleBadge；缺口現況非完成承諾，本輪不改其他 registry。"
+    },
+    {
+      "file": "src/lib/todayPriorityRanking.js",
+      "sink": "detectStaleData",
+      "text": "券商目標價還在補 · 等補齊再對照",
+      "count": 1,
+      "kind": "deferred",
+      "owner": "Claude / P1 UI",
+      "issue": "#1124",
+      "why": "todayPriorityRanking 資料缺項提醒經 TodayPriorityList render；本輪 registry 範圍外。"
+    }
+  ]
+}

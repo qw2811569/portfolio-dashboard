@@ -1,0 +1,18 @@
+[Unit]
+Description=JCV benchmark price return lane verifier
+OnFailure=jcv-unit-failure-alert@%p.service
+
+[Service]
+Type=oneshot
+User=chenkuichen
+WorkingDirectory=/home/chenkuichen/app/portfolio-dashboard
+Environment=WORKSPACE_ROOT=/home/chenkuichen/app/portfolio-dashboard
+EnvironmentFile=/home/chenkuichen/app/portfolio-dashboard/.env.local
+EnvironmentFile=-/etc/agent-bridge/secrets.env
+ExecStart=/usr/bin/node /var/www/app/current/scripts/verify-benchmark-price-return.mjs --scheduled
+TimeoutStartSec=900
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+[Unit]
+Description=Development task HTTPS egress socket
+
+[Socket]
+ListenStream=/run/jcv-ci-egress/proxy.sock
+SocketUser=root
+SocketGroup=jcv-ci-task
+SocketMode=0660
+DirectoryMode=0755
+RemoveOnStop=yes
+Backlog=128
+
+# Controller starts only this explicitly provisioned socket.

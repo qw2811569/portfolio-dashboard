@@ -1,0 +1,31 @@
+[Unit]
+Description=JCV FinMind day-cache warmer · dataset=%i
+After=network-online.target
+Wants=network-online.target
+# Cap total restarts to avoid hammering the API when something is broken.
+# StartLimitIntervalSec/StartLimitBurst belong in [Unit] — systemd-analyze
+# verify rejects them under [Service] (D-#138).
+StartLimitIntervalSec=3600
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+User=chenkuichen
+WorkingDirectory=/home/chenkuichen/app/portfolio-dashboard
+EnvironmentFile=/home/chenkuichen/app/portfolio-dashboard/.env.local
+# %i = the instance name (e.g. "price" / "institutional" / "margin" / "valuation" / "shareholding")
+# The warmer endpoint loads tracked stocks from the live blob; no `codes` param needed.
+# Auth via Authorization: Bearer header (matches existing jcv-collect-* services
+# and what withApiAuth -> hasValidInternalToken validates).
+ExecStart=/usr/bin/curl -fsSL --max-time 1800 \
+  -H "Authorization: Bearer ${CRON_SECRET}" \
+  "http://127.0.0.1:3000/api/cron/warm-finmind-dataset?dataset=%i"
+StandardOutput=journal
+StandardError=journal
+# Restart on transient failures (e.g. network blip); the per-dataset lock
+# prevents overlap during retry.
+Restart=on-failure
+RestartSec=60s
+
+[Install]
+WantedBy=multi-user.target

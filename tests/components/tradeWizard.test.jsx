@@ -1,0 +1,1368 @@
+// @vitest-environment jsdom
+
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import TradeWizard from '../../src/components/trade/TradeWizard.jsx'
+import TradeWizardStep2Parse from '../../src/components/trade/TradeWizardStep2Parse.jsx'
+import TradeWizardStep3Preview from '../../src/components/trade/TradeWizardStep3Preview.jsx'
+import TradeWizardStep4Apply from '../../src/components/trade/TradeWizardStep4Apply.jsx'
+import {
+  TRADE_BLOCK_REASON_HUMAN,
+  TRADE_BLOCK_REASON_UNCONFIRMED,
+} from '../../src/components/trade/tradeMessages.js'
+
+// These cases exercise an already-acknowledged wizard. A fixed calendar date
+// silently turns into an expired acknowledgement once the 90-day window passes.
+const ACKED_AT = new Date().toISOString()
+
+function createDeferredAuditResponse() {
+  let resolveAudit = () => {}
+  const promise = new Promise((resolve) => {
+    resolveAudit = () => resolve({ ok: true, json: () => Promise.resolve({}) })
+  })
+  return { promise, resolveAudit }
+}
+
+function LocationProbe() {
+  const location = useLocation()
+  return <div data-testid="location-path">{location.pathname}</div>
+}
+
+function mockMatchMedia(matches) {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    configurable: true,
+    value: () => ({
+      matches,
+      media: '',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      onchange: null,
+      dispatchEvent: () => false,
+    }),
+  })
+}
+
+describe('components/TradeWizard', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+    window.localStorage.getItem?.mockClear?.()
+    window.localStorage.setItem?.mockClear?.()
+    window.localStorage.removeItem?.mockClear?.()
+    window.localStorage.clear?.mockClear?.()
+    global.fetch = vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    delete window.__TRADE_WIZARD_SEED_ENV__
+    delete window.__designState
+    delete window.__screenshotParityState
+    delete window.matchMedia
+    window.history.pushState({}, '', '/')
+  })
+
+  it('runs manual upload to parse to preview to apply', async () => {
+    const setHoldings = vi.fn()
+    const setTradeLog = vi.fn()
+
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[{ code: '2330', name: '台積電', qty: 10, cost: 900, price: 950, value: 9500 }]}
+        tradeLog={[]}
+        setHoldings={setHoldings}
+        setTradeLog={setTradeLog}
+        toSlashDate={() => '2026-04-26'}
+        disclaimerAckedAt={ACKED_AT}
+      />
+    )
+
+    fireEvent.change(screen.getByTestId('manual-trade-code-input'), { target: { value: '2454' } })
+    fireEvent.change(screen.getByTestId('manual-trade-name-input'), { target: { value: '聯發科' } })
+    fireEvent.change(screen.getByTestId('manual-trade-date-input'), {
+      target: { value: '2026-06-13' },
+    })
+    fireEvent.change(screen.getByTestId('manual-trade-qty-input'), { target: { value: '2' } })
+    fireEvent.change(screen.getByTestId('manual-trade-price-input'), { target: { value: '1250' } })
+    fireEvent.click(screen.getByTestId('manual-trade-submit-btn'))
+
+    expect(screen.getByTestId('trade-parse-results')).toBeInTheDocument()
+    const parsedDateInput = screen.getByLabelText('第 1 筆成交日期')
+    expect(parsedDateInput).toHaveValue('2026-06-13')
+    fireEvent.change(parsedDateInput, { target: { value: '2026-06-14' } })
+    fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+
+    expect(screen.getByTestId('trade-preview-panel')).toBeInTheDocument()
+    expect(screen.getByText('聯發科')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('trade-wizard-applied')).toBeInTheDocument()
+    })
+    expect(setHoldings).toHaveBeenCalled()
+    expect(setTradeLog).toHaveBeenCalled()
+    expect(setTradeLog).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ code: '2454', date: '2026/06/14' })])
+    )
+    expect(window.localStorage.setItem).toHaveBeenCalledWith(
+      'pf-me-log-v2',
+      expect.stringContaining('2454')
+    )
+  })
+
+  it('blocks Step 3 apply when a sell order exceeds available holdings', () => {
+    const setHoldings = vi.fn()
+    const setTradeLog = vi.fn()
+
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[{ code: '2330', name: '台積電', qty: 100, cost: 900, price: 950, value: 95000 }]}
+        tradeLog={[]}
+        setHoldings={setHoldings}
+        setTradeLog={setTradeLog}
+        toSlashDate={() => '2026-06-13'}
+        disclaimerAckedAt={ACKED_AT}
+      />
+    )
+
+    fireEvent.change(screen.getByTestId('manual-trade-code-input'), { target: { value: '2330' } })
+    fireEvent.change(screen.getByTestId('manual-trade-name-input'), { target: { value: '台積電' } })
+    fireEvent.change(screen.getByTestId('manual-trade-action-select'), {
+      target: { value: '賣出' },
+    })
+    fireEvent.change(screen.getByTestId('manual-trade-qty-input'), { target: { value: '120' } })
+    fireEvent.change(screen.getByTestId('manual-trade-price-input'), { target: { value: '960' } })
+    fireEvent.click(screen.getByTestId('manual-trade-submit-btn'))
+    fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+
+    expect(screen.getByTestId('trade-preview-block-reason')).toHaveTextContent(
+      '2330 台積電 賣出 120 股，但目前持有 100 股。'
+    )
+    expect(screen.getByTestId('trade-confirm-btn')).toBeDisabled()
+    fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+    expect(setHoldings).not.toHaveBeenCalled()
+    expect(setTradeLog).not.toHaveBeenCalled()
+  })
+
+  it('requires explicit row selection and filtered-batch confirmation before applying valid rows', async () => {
+    const setHoldings = vi.fn()
+    const setTradeLog = vi.fn()
+    const buyLines = Array.from(
+      { length: 9 },
+      (_, index) => `買進 ${2400 + index} 100 股 @ ${50 + index}`
+    )
+
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[]}
+        tradeLog={[]}
+        setHoldings={setHoldings}
+        setTradeLog={setTradeLog}
+        toSlashDate={() => '2026-07-24'}
+        disclaimerAckedAt={ACKED_AT}
+      />
+    )
+
+    fireEvent.change(screen.getByTestId('trade-wizard-text-input'), {
+      target: {
+        value: ['賣出 2330 台積電 100 股 @ 960', ...buyLines].join('\n'),
+      },
+    })
+    fireEvent.click(screen.getByTestId('trade-wizard-parse-text-btn'))
+    expect(screen.getAllByTestId('trade-wizard-trade-row')).toHaveLength(10)
+
+    fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+
+    const staleSellCheckbox = screen.getByRole('checkbox', {
+      name: /排除.*2330.*台積電/,
+    })
+    expect(staleSellCheckbox).not.toBeChecked()
+    expect(screen.getByTestId('trade-confirm-filtered-btn')).toBeDisabled()
+    expect(setHoldings).not.toHaveBeenCalled()
+    expect(setTradeLog).not.toHaveBeenCalled()
+
+    fireEvent.click(staleSellCheckbox)
+    fireEvent.click(screen.getByTestId('trade-confirm-filtered-btn'))
+
+    // Filtering only changes the draft. It must not write any of the nine buys.
+    expect(setHoldings).not.toHaveBeenCalled()
+    expect(setTradeLog).not.toHaveBeenCalled()
+    expect(global.fetch).not.toHaveBeenCalled()
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('trade-apply-row-errors')).not.toBeInTheDocument()
+      expect(screen.getByTestId('trade-confirm-btn')).toBeEnabled()
+    })
+    expect(screen.getByText('新增筆數').parentElement).toHaveTextContent('9')
+
+    fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('trade-wizard-applied')).toBeInTheDocument()
+    })
+    expect(setHoldings).toHaveBeenCalledTimes(1)
+    expect(setTradeLog).toHaveBeenCalledTimes(1)
+    expect(setTradeLog.mock.calls[0][0]).toHaveLength(9)
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('warns on zero-qty rows and counts only trades that preview will apply', () => {
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[]}
+        tradeLog={[]}
+        setHoldings={vi.fn()}
+        setTradeLog={vi.fn()}
+        toSlashDate={() => '2026-06-13'}
+        disclaimerAckedAt={ACKED_AT}
+      />
+    )
+
+    fireEvent.change(screen.getByTestId('trade-wizard-text-input'), {
+      target: {
+        value: '買進 2330 台積電 100 股 @ 950\n買進 2454 聯發科 0 股 @ 1200',
+      },
+    })
+    fireEvent.click(screen.getByTestId('trade-wizard-parse-text-btn'))
+
+    expect(screen.getAllByTestId('trade-wizard-trade-row')).toHaveLength(2)
+    expect(screen.getByTestId('trade-row-warning')).toHaveTextContent('股數/價格無效，將略過')
+
+    fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+
+    const summaryCell = screen.getByText('新增筆數').parentElement
+    expect(summaryCell).toHaveTextContent('1')
+    expect(screen.getByText('台積電')).toBeInTheDocument()
+    expect(screen.queryByText('聯發科')).not.toBeInTheDocument()
+  })
+
+  it('lets Step 2 edit qty and price before preview and recomputes the diff', () => {
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[]}
+        tradeLog={[]}
+        setHoldings={vi.fn()}
+        setTradeLog={vi.fn()}
+        toSlashDate={() => '2026-06-13'}
+        disclaimerAckedAt={ACKED_AT}
+      />
+    )
+
+    fireEvent.change(screen.getByTestId('trade-wizard-text-input'), {
+      target: { value: '買進 2330 台積電 0 股 @ 950' },
+    })
+    fireEvent.click(screen.getByTestId('trade-wizard-parse-text-btn'))
+
+    expect(screen.getByTestId('trade-row-warning')).toHaveTextContent('股數/價格無效，將略過')
+    expect(screen.getByTestId('trade-wizard-to-preview')).toBeDisabled()
+
+    fireEvent.change(screen.getByLabelText('第 1 筆股數'), { target: { value: '200' } })
+    fireEvent.change(screen.getByLabelText('第 1 筆成交價'), { target: { value: '960' } })
+
+    expect(screen.queryByTestId('trade-row-warning')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+
+    expect(screen.getByTestId('trade-preview-panel')).toBeInTheDocument()
+    expect(screen.getByText('+200 股')).toBeInTheDocument()
+    expect(screen.getByText('後：200 股 / 市值 192,000')).toBeInTheDocument()
+    expect(screen.getByText('新增筆數').parentElement).toHaveTextContent('1')
+  })
+
+  // B-NEW-001 R2 (Codex R1 finding 1 · 2026-05-25): the Step 4
+  // `再上傳一筆` reset must clear `tradeNote` state. Pre-R2 the note
+  // survived across reset, silently attaching to the next trade
+  // batch — real data-contamination class.
+  it('B-NEW-001 R2: reset() clears tradeNote so the next batch does not inherit a stale note', async () => {
+    const setHoldings = vi.fn()
+    const setTradeLog = vi.fn()
+    let capturedAuditBodies = []
+    global.fetch = vi.fn((url, init) => {
+      capturedAuditBodies.push(init?.body ? JSON.parse(init.body) : null)
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) })
+    })
+
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[{ code: '2330', name: '台積電', qty: 10, cost: 900, price: 950, value: 9500 }]}
+        tradeLog={[]}
+        setHoldings={setHoldings}
+        setTradeLog={setTradeLog}
+        toSlashDate={() => '2026-04-26'}
+        disclaimerAckedAt={ACKED_AT}
+      />
+    )
+
+    // First trade with a note.
+    fireEvent.change(screen.getByTestId('manual-trade-code-input'), { target: { value: '2454' } })
+    fireEvent.change(screen.getByTestId('manual-trade-name-input'), { target: { value: '聯發科' } })
+    fireEvent.change(screen.getByTestId('manual-trade-qty-input'), { target: { value: '2' } })
+    fireEvent.change(screen.getByTestId('manual-trade-price-input'), { target: { value: '1250' } })
+    fireEvent.click(screen.getByTestId('manual-trade-submit-btn'))
+
+    const noteTextarea = screen.getByTestId('trade-note-textarea')
+    fireEvent.change(noteTextarea, { target: { value: 'A 號標的的關鍵理由' } })
+
+    fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+    fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('trade-wizard-applied')).toBeInTheDocument()
+    })
+
+    // Capture the first audit payload's memoAnswers as the baseline.
+    const firstAudit = capturedAuditBodies.at(-1)
+    expect(firstAudit?.after?.memoAnswers).toEqual(['A 號標的的關鍵理由'])
+
+    // Reset and submit a second trade WITHOUT typing a new note.
+    const resetBtn = document.querySelector('button.trade-done-reset')
+    expect(resetBtn).not.toBeNull()
+    fireEvent.click(/** @type {HTMLButtonElement} */ (resetBtn))
+
+    fireEvent.change(screen.getByTestId('manual-trade-code-input'), { target: { value: '2891' } })
+    fireEvent.change(screen.getByTestId('manual-trade-name-input'), { target: { value: '中信金' } })
+    fireEvent.change(screen.getByTestId('manual-trade-qty-input'), { target: { value: '10' } })
+    fireEvent.change(screen.getByTestId('manual-trade-price-input'), { target: { value: '40' } })
+    fireEvent.click(screen.getByTestId('manual-trade-submit-btn'))
+
+    // The textarea should now show an empty value (no stale carry-over).
+    expect(
+      /** @type {HTMLTextAreaElement} */ (screen.getByTestId('trade-note-textarea')).value
+    ).toBe('')
+
+    fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+    fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('trade-wizard-applied')).toBeInTheDocument()
+    })
+
+    // Second batch's memoAnswers MUST be empty — no carry-over from
+    // the first batch.
+    const secondAudit = capturedAuditBodies.at(-1)
+    expect(secondAudit?.after?.memoAnswers).toEqual([])
+    // Belt-and-braces: no entry in the second batch carries the
+    // first note text.
+    const secondEntries = secondAudit?.after?.appendedTradeLogEntries || []
+    for (const entry of secondEntries) {
+      const flat = JSON.stringify(entry.qa || [])
+      expect(flat).not.toContain('A 號標的的關鍵理由')
+    }
+  })
+
+  it('accepts TW leveraged ETF codes with an L suffix in manual trade entry', async () => {
+    const setHoldings = vi.fn()
+    const setTradeLog = vi.fn()
+
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[]}
+        tradeLog={[]}
+        setHoldings={setHoldings}
+        setTradeLog={setTradeLog}
+        toSlashDate={() => '2026-04-26'}
+      />
+    )
+
+    fireEvent.change(screen.getByTestId('manual-trade-code-input'), {
+      target: { value: '00637l' },
+    })
+    fireEvent.change(screen.getByTestId('manual-trade-name-input'), {
+      target: { value: '滬深300正2' },
+    })
+    fireEvent.change(screen.getByTestId('manual-trade-qty-input'), { target: { value: '141' } })
+    fireEvent.change(screen.getByTestId('manual-trade-price-input'), { target: { value: '18.99' } })
+
+    expect(screen.getByTestId('manual-trade-submit-btn')).toBeEnabled()
+
+    fireEvent.click(screen.getByTestId('manual-trade-submit-btn'))
+    expect(screen.getByTestId('trade-parse-results')).toHaveTextContent('00637L')
+  })
+
+  it('accepts 5-digit numeric ETF codes (00878 高股息) in manual trade entry', () => {
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[]}
+        tradeLog={[]}
+        setHoldings={vi.fn()}
+        setTradeLog={vi.fn()}
+        toSlashDate={() => '2026-04-26'}
+      />
+    )
+
+    fireEvent.change(screen.getByTestId('manual-trade-code-input'), {
+      target: { value: '00878' },
+    })
+    fireEvent.change(screen.getByTestId('manual-trade-name-input'), {
+      target: { value: '國泰永續高股息' },
+    })
+    fireEvent.change(screen.getByTestId('manual-trade-qty-input'), { target: { value: '1000' } })
+    fireEvent.change(screen.getByTestId('manual-trade-price-input'), { target: { value: '22.5' } })
+
+    expect(screen.queryByTestId('manual-trade-code-error')).toBeNull()
+    expect(screen.getByTestId('manual-trade-submit-btn')).toBeEnabled()
+    fireEvent.click(screen.getByTestId('manual-trade-submit-btn'))
+    expect(screen.getByTestId('trade-parse-results')).toHaveTextContent('00878')
+  })
+
+  it('accepts 4-digit + letter preferred-share codes (2891B 中信金特) in manual trade entry', () => {
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[]}
+        tradeLog={[]}
+        setHoldings={vi.fn()}
+        setTradeLog={vi.fn()}
+        toSlashDate={() => '2026-04-26'}
+      />
+    )
+
+    fireEvent.change(screen.getByTestId('manual-trade-code-input'), {
+      target: { value: '2891B' },
+    })
+    fireEvent.change(screen.getByTestId('manual-trade-qty-input'), { target: { value: '10' } })
+    fireEvent.change(screen.getByTestId('manual-trade-price-input'), { target: { value: '40' } })
+
+    expect(screen.getByTestId('manual-trade-submit-btn')).toBeEnabled()
+    fireEvent.click(screen.getByTestId('manual-trade-submit-btn'))
+    expect(screen.getByTestId('trade-parse-results')).toHaveTextContent('2891B')
+  })
+
+  it('keeps submit disabled and surfaces a format hint for an invalid manual code', () => {
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[]}
+        tradeLog={[]}
+        setHoldings={vi.fn()}
+        setTradeLog={vi.fn()}
+        toSlashDate={() => '2026-04-26'}
+      />
+    )
+
+    // Two digits is not a valid TW instrument code — the old silent-disabled
+    // button gave the user no clue why nothing happened.
+    fireEvent.change(screen.getByTestId('manual-trade-code-input'), { target: { value: '12' } })
+    fireEvent.change(screen.getByTestId('manual-trade-qty-input'), { target: { value: '100' } })
+    fireEvent.change(screen.getByTestId('manual-trade-price-input'), { target: { value: '50' } })
+
+    expect(screen.getByTestId('manual-trade-code-error')).toBeInTheDocument()
+    expect(screen.getByTestId('manual-trade-submit-btn')).toBeDisabled()
+  })
+
+  it('routes CSV uploads through the text parser instead of OCR', async () => {
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[]}
+        tradeLog={[]}
+        setHoldings={vi.fn()}
+        setTradeLog={vi.fn()}
+        toSlashDate={() => '2026-04-26'}
+      />
+    )
+
+    expect(screen.getByTestId('trade-wizard-file-input')).toHaveAttribute(
+      'accept',
+      expect.stringContaining('.csv')
+    )
+
+    const file = new File(
+      ['成交日期,買賣別,股票代號,股票名稱,成交股數,成交價\n115/06/13,買進,2330,台積電,1000,950'],
+      'broker.csv',
+      { type: 'text/csv' }
+    )
+    fireEvent.change(screen.getByTestId('trade-wizard-file-input'), {
+      target: { files: [file] },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '解析 CSV/文字' }))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('trade-parse-results')).toBeInTheDocument()
+    })
+    expect(screen.getByTestId('trade-parse-results')).toHaveTextContent('台積電')
+    expect(screen.getByLabelText('第 1 筆股數')).toHaveValue(1000)
+    expect(screen.getByText('股')).toBeInTheDocument()
+    expect(global.fetch).not.toHaveBeenCalled()
+  })
+
+  it('blocks Step 2 advance until every unspecified trade action is explicitly confirmed', async () => {
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[{ code: 'TSMC', name: 'TSMC', qty: 10, cost: 900, price: 950, value: 9500 }]}
+        tradeLog={[]}
+        setHoldings={vi.fn()}
+        setTradeLog={vi.fn()}
+        toSlashDate={() => '2026-04-26'}
+        disclaimerAckedAt={ACKED_AT}
+      />
+    )
+
+    fireEvent.change(screen.getByTestId('trade-wizard-text-input'), {
+      target: { value: 'TSMC 100 @ 950' },
+    })
+    fireEvent.click(screen.getByTestId('trade-wizard-parse-text-btn'))
+
+    const nextButton = screen.getByTestId('trade-wizard-to-preview')
+    expect(screen.getByTestId('trade-action-warning')).toHaveTextContent('未指定動作')
+    expect(nextButton).toBeDisabled()
+    expect(nextButton).toHaveAttribute('title', TRADE_BLOCK_REASON_HUMAN)
+
+    fireEvent.change(screen.getByLabelText('第 1 筆方向'), { target: { value: '買進' } })
+
+    expect(screen.queryByTestId('trade-action-warning')).not.toBeInTheDocument()
+    const confirmedNextButton = screen.getByTestId('trade-wizard-to-preview')
+    expect(confirmedNextButton).toBeEnabled()
+
+    fireEvent.click(confirmedNextButton)
+
+    expect(screen.getByTestId('trade-preview-panel')).toBeInTheDocument()
+    expect(screen.getByTestId('trade-confirm-btn')).toBeEnabled()
+
+    fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('trade-wizard-applied')).toBeInTheDocument()
+    })
+  })
+
+  it('uses a counted block reason for multiple unspecified trade actions', () => {
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[]}
+        tradeLog={[]}
+        setHoldings={vi.fn()}
+        setTradeLog={vi.fn()}
+        toSlashDate={() => '2026-06-13'}
+        disclaimerAckedAt={ACKED_AT}
+      />
+    )
+
+    fireEvent.change(screen.getByTestId('trade-wizard-text-input'), {
+      target: {
+        value: '2330 台積電 100 @ 950\n2454 聯發科 200 @ 1200',
+      },
+    })
+    fireEvent.click(screen.getByTestId('trade-wizard-parse-text-btn'))
+
+    const nextButton = screen.getByTestId('trade-wizard-to-preview')
+    expect(nextButton).toBeDisabled()
+    expect(nextButton).toHaveAttribute('title', '有 2 筆未指定買賣方向，請在解析表逐筆確認')
+  })
+
+  it('does not inject URL/design-state demo trades when the production seed gate is active', () => {
+    window.__TRADE_WIZARD_SEED_ENV__ = 'production'
+    window.__designState = { tradeStep: 'preview' }
+    window.history.pushState({}, '', '/trade?tradeStep=preview')
+
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[]}
+        tradeLog={[]}
+        setHoldings={vi.fn()}
+        setTradeLog={vi.fn()}
+        toSlashDate={() => '2026-06-13'}
+        disclaimerAckedAt={ACKED_AT}
+      />
+    )
+
+    expect(screen.getByTestId('trade-wizard-file-input')).toBeInTheDocument()
+    expect(screen.queryByTestId('trade-preview-panel')).not.toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('3017')
+    expect(document.body).not.toHaveTextContent('奇鋐')
+  })
+
+  it('keeps Step 2 mobile edit controls at a 44px touch target', () => {
+    mockMatchMedia(true)
+
+    render(
+      <TradeWizardStep2Parse
+        trades={[
+          {
+            action: '買進',
+            code: '2330',
+            name: '台積電',
+            qty: 100,
+            price: 950,
+            date: '2026/06/13',
+          },
+        ]}
+        onChangeTrade={vi.fn()}
+        onBack={vi.fn()}
+        onNext={vi.fn()}
+      />
+    )
+
+    expect(screen.getByLabelText('第 1 筆方向').style.minHeight).toBe('44px')
+    expect(screen.getByLabelText('第 1 筆股數').style.minHeight).toBe('44px')
+    expect(screen.getByLabelText('第 1 筆成交價').style.minHeight).toBe('44px')
+  })
+
+  it('distinguishes explicit confidence 0 from missing confidence', () => {
+    render(
+      <TradeWizardStep2Parse
+        trades={[
+          {
+            action: '買進',
+            code: '2330',
+            name: '台積電',
+            qty: 100,
+            price: 950,
+            date: '2026/06/13',
+            confidence: 0,
+          },
+          {
+            action: '買進',
+            code: '2454',
+            name: '聯發科',
+            qty: 200,
+            price: 1200,
+            date: '2026/06/13',
+            confidence: 80,
+          },
+        ]}
+        onChangeTrade={vi.fn()}
+        onBack={vi.fn()}
+        onNext={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText(/信心 40%/)).toBeInTheDocument()
+    expect(screen.getByText('0%')).toBeInTheDocument()
+    expect(screen.getByText('80%')).toBeInTheDocument()
+  })
+
+  it('surfaces a notice when OCR hold rows are skipped as non-trades', async () => {
+    class MockFileReader {
+      readAsDataURL() {
+        this.onload?.({ target: { result: 'data:image/png;base64,abc123' } })
+      }
+    }
+
+    vi.stubGlobal('FileReader', MockFileReader)
+    global.fetch = vi.fn(() =>
+      Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            tradeDate: '2026/06/13',
+            trades: [
+              { action: 'hold', code: '2454', name: '聯發科', qty: 500, price: 1200 },
+              { action: 'sell', code: '2330', name: '台積電', qty: 100, price: 950 },
+            ],
+          }),
+      })
+    )
+
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[{ code: '2330', name: '台積電', qty: 100, cost: 900, price: 950, value: 95000 }]}
+        tradeLog={[]}
+        setHoldings={vi.fn()}
+        setTradeLog={vi.fn()}
+        toSlashDate={() => '2026-06-13'}
+        disclaimerAckedAt={ACKED_AT}
+      />
+    )
+
+    const file = new File(['fake'], 'trade.png', { type: 'image/png' })
+    fireEvent.change(screen.getByTestId('trade-wizard-file-input'), {
+      target: { files: [file] },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '解析截圖' }))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('trade-parse-notice')).toHaveTextContent('1 筆庫存(非成交)已略過')
+    })
+    expect(screen.getAllByTestId('trade-wizard-trade-row')).toHaveLength(1)
+    expect(screen.getByText('台積電')).toBeInTheDocument()
+    expect(screen.queryByText('聯發科')).not.toBeInTheDocument()
+  })
+
+  // 2026-05-24 (Charter P2 R3.1 + R4 Codex finding #1): regression-lock the
+  // realized-P&L + total-value sentinel display. Pre-R3.1 the code did
+  // `Number(preview?.realizedPnl || 0)`, which silently coerced missing
+  // field to 0 and fabricated `$0 / 無實現損益` regardless of real trade.
+  // R3.1 switched to sentinel `—` / `計算規劃中` when the field is missing.
+  // This test locks the sentinel so any regression back to fabrication
+  // (e.g., someone "simplifies" to `|| 0`) is caught by CI.
+  it('renders sentinel — / 計算規劃中 when preview.realizedPnl is undefined (R3.1 regression lock)', () => {
+    render(
+      <TradeWizardStep3Preview
+        preview={{
+          trades: [{ code: 'TSMC', action: '買進' }],
+          changes: [
+            {
+              code: 'TSMC',
+              name: 'TSMC',
+              beforeQty: 0,
+              afterQty: 100,
+              beforeValue: 0,
+              afterValue: 95000,
+            },
+          ],
+          // Intentionally omit `realizedPnl` to exercise the sentinel branch.
+          // Also omit `after` to exercise the totalValue sentinel.
+        }}
+        onBack={vi.fn()}
+        onApply={vi.fn()}
+      />
+    )
+    expect(screen.getByText('計算規劃中')).toBeInTheDocument()
+    expect(screen.getByText('待計算')).toBeInTheDocument()
+    // Sentinel `—` rendered for both realized + total cells. Both should
+    // appear in the rendered output (we don't tie to specific cell because
+    // both cells share the same sentinel character).
+    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(2)
+    // CRITICAL: must NOT show the pre-R3.1 fabrication.
+    expect(screen.queryByText('無實現損益')).not.toBeInTheDocument()
+  })
+
+  it('renders real realized P&L when preview.realizedPnl is a finite non-zero number (R3.1 control)', () => {
+    render(
+      <TradeWizardStep3Preview
+        preview={{
+          trades: [{ code: 'TSMC', action: '賣出' }],
+          changes: [
+            {
+              code: 'TSMC',
+              name: 'TSMC',
+              beforeQty: 100,
+              afterQty: 0,
+              beforeValue: 95000,
+              afterValue: 0,
+            },
+          ],
+          realizedPnl: -2500,
+          after: [],
+        }}
+        onBack={vi.fn()}
+        onApply={vi.fn()}
+      />
+    )
+    expect(screen.getByText('−$2,500')).toBeInTheDocument()
+    expect(screen.getByText('套用後實現損益')).toBeInTheDocument()
+    expect(screen.queryByText('計算規劃中')).not.toBeInTheDocument()
+  })
+
+  it('flags a brand-new position (前 0 股) as 新標的, not an existing one', () => {
+    // Safety net for the widened manual-code regex: a mistyped code (02330)
+    // shows up here as a NEW position so the user catches it before applying.
+    render(
+      <TradeWizardStep3Preview
+        preview={{
+          trades: [
+            { code: '00878', action: '買進' },
+            { code: '2330', action: '買進' },
+          ],
+          changes: [
+            {
+              code: '00878',
+              name: '國泰永續高股息',
+              beforeQty: 0,
+              afterQty: 1000,
+              beforeValue: 0,
+              afterValue: 22000,
+            },
+            {
+              code: '2330',
+              name: '台積電',
+              beforeQty: 1000,
+              afterQty: 2000,
+              beforeValue: 950000,
+              afterValue: 1900000,
+            },
+          ],
+        }}
+        onBack={vi.fn()}
+        onApply={vi.fn()}
+      />
+    )
+    // Exactly one 新標的 badge — on the new 00878 card, not the existing 2330.
+    expect(screen.getAllByTestId('trade-diff-new')).toHaveLength(1)
+    const rows = screen.getAllByTestId('trade-wizard-diff-row')
+    expect(rows[0]).toHaveTextContent('00878')
+    expect(rows[0]).toHaveTextContent('新標的')
+    expect(rows[1]).toHaveTextContent('2330')
+    expect(rows[1]).not.toHaveTextContent('新標的')
+  })
+
+  it('keeps the disclaimer signature button on one line in Step 3', () => {
+    render(
+      <TradeWizardStep3Preview
+        preview={{
+          trades: [{ code: 'TSMC', action: '買進' }],
+          changes: [
+            {
+              code: 'TSMC',
+              name: 'TSMC',
+              beforeQty: 0,
+              afterQty: 100,
+              beforeValue: 0,
+              afterValue: 95000,
+            },
+          ],
+        }}
+        onBack={vi.fn()}
+        onApply={vi.fn()}
+        onRequestDisclaimer={vi.fn()}
+      />
+    )
+
+    const signatureButton = screen.getByTestId('trade-disclaimer-open-btn')
+    expect(signatureButton.style.whiteSpace).toBe('nowrap')
+    expect(signatureButton.style.overflow).toBe('hidden')
+    expect(signatureButton.style.textOverflow).toBe('ellipsis')
+  })
+
+  it('renders Step 4 timestamp from applyResult.appliedAt instead of render time', () => {
+    const appliedAt = new Date(2026, 5, 13, 14, 8).toISOString()
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2026, 5, 13, 15, 30))
+
+    render(
+      <TradeWizardStep4Apply
+        portfolioId="me"
+        result={{ entries: [{ code: '2330' }], appliedAt }}
+        onReset={vi.fn()}
+      />
+    )
+
+    const kicker = document.querySelector('.trade-done-kicker')
+    expect(kicker).toHaveTextContent('套用完成 · 06/13 14:08')
+    expect(kicker).not.toHaveTextContent('15:30')
+  })
+
+  // Z-#109. `persistTradeApply` has always returned `auditSaved`, but nothing in src/ or api/ read
+  // it — the flag was produced and never wired, so Step 4 told the user 「日誌與部位都同步好了」even
+  // when the compliance audit record never reached the server. The holdings DID apply; only the
+  // audit write failed, and that split outcome is precisely what the screen has to say out loud.
+  it('Z-#109: Step 4 says the audit record failed instead of claiming everything synced', () => {
+    render(
+      <TradeWizardStep4Apply
+        portfolioId="me"
+        result={{ entries: [{ code: '2330' }], applied: true, auditSaved: false, retryable: true }}
+        onReset={vi.fn()}
+      />
+    )
+
+    const applied = document.querySelector('[data-testid="trade-wizard-applied"]')
+    expect(applied).toHaveTextContent('1 筆已記入')
+    // The claim that everything is in sync is the part that was false.
+    expect(applied).not.toHaveTextContent('日誌與部位都同步好了')
+
+    const auditWarning = document.querySelector('[data-testid="trade-audit-unsaved"]')
+    expect(auditWarning).toBeTruthy()
+    expect(auditWarning).toHaveTextContent('稽核紀錄')
+  })
+
+  it('Z-#109: a saved audit keeps the plain success copy and shows no warning', () => {
+    render(
+      <TradeWizardStep4Apply
+        portfolioId="me"
+        result={{ entries: [{ code: '2330' }], applied: true, auditSaved: true }}
+        onReset={vi.fn()}
+      />
+    )
+
+    expect(document.querySelector('[data-testid="trade-wizard-applied"]')).toHaveTextContent(
+      '日誌與部位都同步好了'
+    )
+    expect(document.querySelector('[data-testid="trade-audit-unsaved"]')).toBeNull()
+  })
+
+  it('disables Step 3 confirm when a defensive block reason is present', () => {
+    const onApply = vi.fn()
+
+    render(
+      <TradeWizardStep3Preview
+        preview={{
+          trades: [{ code: 'TSMC', action: '買進' }],
+          changes: [
+            {
+              code: 'TSMC',
+              name: 'TSMC',
+              beforeQty: 0,
+              afterQty: 100,
+              beforeValue: 0,
+              afterValue: 95000,
+            },
+          ],
+        }}
+        onBack={vi.fn()}
+        onApply={onApply}
+        blockReason={TRADE_BLOCK_REASON_UNCONFIRMED}
+      />
+    )
+
+    expect(screen.getByTestId('trade-preview-block-reason')).toHaveTextContent(
+      TRADE_BLOCK_REASON_UNCONFIRMED
+    )
+    expect(screen.getByTestId('trade-confirm-btn')).toBeDisabled()
+
+    fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+    expect(onApply).not.toHaveBeenCalled()
+  })
+
+  it('disables confirm while applying after confirmed unspecified actions advance', async () => {
+    let resolveAudit
+    global.fetch = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveAudit = () => resolve({ ok: true, json: () => Promise.resolve({}) })
+        })
+    )
+
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[{ code: 'TSMC', name: 'TSMC', qty: 10, cost: 900, price: 950, value: 9500 }]}
+        tradeLog={[]}
+        setHoldings={vi.fn()}
+        setTradeLog={vi.fn()}
+        toSlashDate={() => '2026-04-26'}
+        disclaimerAckedAt={ACKED_AT}
+      />
+    )
+
+    fireEvent.change(screen.getByTestId('trade-wizard-text-input'), {
+      target: { value: 'TSMC 100 @ 950' },
+    })
+    fireEvent.click(screen.getByTestId('trade-wizard-parse-text-btn'))
+
+    expect(screen.getByTestId('trade-action-warning')).toHaveTextContent('未指定動作')
+    expect(screen.getByTestId('trade-wizard-to-preview')).toBeDisabled()
+
+    fireEvent.change(screen.getByLabelText('第 1 筆方向'), { target: { value: '買進' } })
+
+    fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+    fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+
+    expect(screen.getByTestId('trade-confirm-btn')).toBeDisabled()
+    expect(screen.getByTestId('trade-confirm-btn')).toHaveAttribute('data-applying', 'true')
+
+    resolveAudit()
+    await waitFor(() => {
+      expect(screen.getByTestId('trade-wizard-applied')).toBeInTheDocument()
+    })
+  })
+
+  it('guards synchronous double apply clicks so persistence and audit run once', async () => {
+    const setHoldings = vi.fn()
+    const setTradeLog = vi.fn()
+    const audit = createDeferredAuditResponse()
+    global.fetch = vi.fn(() => audit.promise)
+
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[{ code: '2330', name: '台積電', qty: 10, cost: 900, price: 950, value: 9500 }]}
+        tradeLog={[]}
+        setHoldings={setHoldings}
+        setTradeLog={setTradeLog}
+        toSlashDate={() => '2026-04-26'}
+        disclaimerAckedAt={ACKED_AT}
+      />
+    )
+
+    fireEvent.change(screen.getByTestId('manual-trade-code-input'), { target: { value: '2454' } })
+    fireEvent.change(screen.getByTestId('manual-trade-name-input'), { target: { value: '聯發科' } })
+    fireEvent.change(screen.getByTestId('manual-trade-qty-input'), { target: { value: '2' } })
+    fireEvent.change(screen.getByTestId('manual-trade-price-input'), { target: { value: '1250' } })
+    fireEvent.click(screen.getByTestId('manual-trade-submit-btn'))
+    fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+
+    const confirmButton = screen.getByTestId('trade-confirm-btn')
+    await act(async () => {
+      confirmButton.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+      confirmButton.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    })
+
+    expect(setHoldings).toHaveBeenCalledTimes(1)
+    expect(setTradeLog).toHaveBeenCalledTimes(1)
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+    expect(
+      window.localStorage.setItem.mock.calls.filter(([key]) => key === 'pf-me-holdings-v2')
+    ).toHaveLength(1)
+    expect(
+      window.localStorage.setItem.mock.calls.filter(([key]) => key === 'pf-me-log-v2')
+    ).toHaveLength(1)
+
+    audit.resolveAudit()
+    await waitFor(() => {
+      expect(screen.getByTestId('trade-wizard-applied')).toBeInTheDocument()
+    })
+  })
+
+  it('guards synchronous double disclaimer confirm clicks so apply runs once', async () => {
+    const setHoldings = vi.fn()
+    const setTradeLog = vi.fn()
+    const audit = createDeferredAuditResponse()
+    global.fetch = vi.fn(() => audit.promise)
+
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[{ code: '2330', name: '台積電', qty: 10, cost: 900, price: 950, value: 9500 }]}
+        tradeLog={[]}
+        setHoldings={setHoldings}
+        setTradeLog={setTradeLog}
+        toSlashDate={() => '2026-04-26'}
+      />
+    )
+
+    fireEvent.change(screen.getByTestId('manual-trade-code-input'), { target: { value: '2454' } })
+    fireEvent.change(screen.getByTestId('manual-trade-name-input'), { target: { value: '聯發科' } })
+    fireEvent.change(screen.getByTestId('manual-trade-qty-input'), { target: { value: '2' } })
+    fireEvent.change(screen.getByTestId('manual-trade-price-input'), { target: { value: '1250' } })
+    fireEvent.click(screen.getByTestId('manual-trade-submit-btn'))
+    fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+    fireEvent.click(screen.getByTestId('trade-disclaimer-open-btn'))
+    fireEvent.click(screen.getByTestId('trade-disclaimer-checkbox'))
+
+    const disclaimerConfirmButton = screen.getByTestId('trade-disclaimer-enter-btn')
+    await act(async () => {
+      disclaimerConfirmButton.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true })
+      )
+      disclaimerConfirmButton.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true })
+      )
+    })
+
+    expect(setHoldings).toHaveBeenCalledTimes(1)
+    expect(setTradeLog).toHaveBeenCalledTimes(1)
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+
+    audit.resolveAudit()
+    await waitFor(() => {
+      expect(screen.getByTestId('trade-wizard-applied')).toBeInTheDocument()
+    })
+  })
+
+  it('does not render raw auth errors when screenshot parsing fails', async () => {
+    class MockFileReader {
+      readAsDataURL() {
+        this.onload?.({ target: { result: 'data:image/png;base64,abc123' } })
+      }
+    }
+
+    vi.stubGlobal('FileReader', MockFileReader)
+    global.fetch = vi.fn(() =>
+      Promise.resolve({
+        ok: false,
+        status: 401,
+        json: () => Promise.resolve({ detail: 'Missing or invalid auth claim' }),
+      })
+    )
+
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[]}
+        tradeLog={[]}
+        setHoldings={vi.fn()}
+        setTradeLog={vi.fn()}
+        toSlashDate={() => '2026-04-26'}
+      />
+    )
+
+    const file = new File(['fake'], 'trade.png', { type: 'image/png' })
+    fireEvent.change(screen.getByTestId('trade-wizard-file-input'), {
+      target: { files: [file] },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '解析截圖' }))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('trade-wizard-error')).toBeInTheDocument()
+    })
+    expect(screen.getByTestId('trade-wizard-error')).toHaveTextContent('需要重新登入')
+    expect(document.body.textContent).not.toMatch(/Missing|invalid|auth claim|Error:/i)
+  })
+
+  it('does not render raw auth errors when trade apply fails', async () => {
+    const setHoldings = vi.fn(() => {
+      throw Object.assign(new Error('Missing or invalid auth claim'), { status: 401 })
+    })
+
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[]}
+        tradeLog={[]}
+        setHoldings={setHoldings}
+        setTradeLog={vi.fn()}
+        toSlashDate={() => '2026-04-26'}
+        disclaimerAckedAt={ACKED_AT}
+      />
+    )
+
+    fireEvent.change(screen.getByTestId('manual-trade-code-input'), { target: { value: '2454' } })
+    fireEvent.change(screen.getByTestId('manual-trade-name-input'), { target: { value: '聯發科' } })
+    fireEvent.change(screen.getByTestId('manual-trade-qty-input'), { target: { value: '2' } })
+    fireEvent.change(screen.getByTestId('manual-trade-price-input'), { target: { value: '1250' } })
+    fireEvent.click(screen.getByTestId('manual-trade-submit-btn'))
+    fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+    fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('trade-wizard-error')).toBeInTheDocument()
+    })
+    expect(screen.getByTestId('trade-wizard-error')).toHaveTextContent('需要重新登入')
+    expect(document.body.textContent).not.toMatch(/Missing|invalid|auth claim|Error:/i)
+  })
+
+  // Audit Phase 2C R3 (Codex R2 P1) — pre-fix the parse kicker and
+  // confidence cell hardcoded `04/28` / `信心 96%` / `2 筆` / `04/28 14:08`
+  // regardless of real trade dates. Now derived from real data.
+  it('does not render hardcoded 04/28 / 信心 96% in parse step (Phase 2C R3)', () => {
+    const setHoldings = vi.fn()
+    const setTradeLog = vi.fn()
+
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[]}
+        tradeLog={[]}
+        setHoldings={setHoldings}
+        setTradeLog={setTradeLog}
+        toSlashDate={() => '2026-05-22'}
+        disclaimerAckedAt={ACKED_AT}
+      />
+    )
+
+    fireEvent.change(screen.getByTestId('manual-trade-code-input'), { target: { value: '2454' } })
+    fireEvent.change(screen.getByTestId('manual-trade-name-input'), { target: { value: '聯發科' } })
+    fireEvent.change(screen.getByTestId('manual-trade-qty-input'), { target: { value: '2' } })
+    fireEvent.change(screen.getByTestId('manual-trade-price-input'), { target: { value: '1250' } })
+    fireEvent.click(screen.getByTestId('manual-trade-submit-btn'))
+
+    const parseResults = screen.getByTestId('trade-parse-results')
+    // The hardcoded `04/28` and `信心 96%` MUST NOT appear.
+    expect(parseResults.textContent || '').not.toContain('04/28')
+    expect(parseResults.textContent || '').not.toContain('信心 96%')
+    // The kicker should at least contain "解析結果" (generic prefix).
+    expect(parseResults).toHaveTextContent('解析結果')
+  })
+
+  // Audit Phase 2C R4 (Codex R3 P1) — demo CTA path read
+  // CANONICAL_TRADE_WIZARD_ROWS with hardcoded `tradeDate: '2026/04/28'`
+  // + `confidence: 99/96`. Click "進入解析確認" on a non-04/28 day
+  // and the seed rendered fake dates. Now seeds omit date/confidence
+  // and rely on `fallbackDate` from `toSlashDate`.
+  it('does not render hardcoded 04/28 / 信心 96% via demo CTA seed path (Phase 2C R4)', () => {
+    const setHoldings = vi.fn()
+    const setTradeLog = vi.fn()
+
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[]}
+        tradeLog={[]}
+        setHoldings={setHoldings}
+        setTradeLog={setTradeLog}
+        toSlashDate={() => '2026-05-22'}
+        disclaimerAckedAt={ACKED_AT}
+      />
+    )
+
+    // Click the demo CTA on the upload step.
+    const demoButton = screen.getByText('進入解析確認 →')
+    fireEvent.click(demoButton)
+
+    const parseResults = screen.getByTestId('trade-parse-results')
+    const text = parseResults.textContent || ''
+    expect(text).not.toContain('04/28')
+    expect(text).not.toContain('信心 96%')
+    expect(text).not.toContain('信心 99%')
+    // The seeds use the fallback date (2026/05/22 → 05/22).
+    expect(text).toContain('05/22')
+  })
+
+  // Audit Phase 2C R5 (Codex R4 P1) — stale localStorage from older
+  // fixture versions could contain `tradeDate: '2026/04/28'` +
+  // `confidence: 99/96`. `readCanonicalTradeRows` now sanitizes
+  // stored rows before normalization so demo CTA can never render
+  // fabricated dates/confidence from stale storage.
+  it('sanitizes stale storage demo seed so 04/28 / 96% cannot resurface (Phase 2C R5)', () => {
+    // Seed v1 storage with the retired hardcoded values.
+    window.localStorage.setItem(
+      'screenshot-parity-trade-rows-v1',
+      JSON.stringify([
+        {
+          id: 'trade-stale-3017',
+          code: '3017',
+          name: '奇鋐',
+          action: 'BUY',
+          qty: 1,
+          price: 1905,
+          tradeDate: '2026/04/28',
+          confidence: 99,
+        },
+        {
+          id: 'trade-stale-3013',
+          code: '3013',
+          name: '晟銘電',
+          action: 'SELL',
+          qty: 10,
+          price: 99,
+          tradeDate: '2026/04/28',
+          confidence: 96,
+        },
+      ])
+    )
+
+    const setHoldings = vi.fn()
+    const setTradeLog = vi.fn()
+
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[]}
+        tradeLog={[]}
+        setHoldings={setHoldings}
+        setTradeLog={setTradeLog}
+        toSlashDate={() => '2026-05-22'}
+        disclaimerAckedAt={ACKED_AT}
+      />
+    )
+
+    fireEvent.click(screen.getByText('進入解析確認 →'))
+    const parseResults = screen.getByTestId('trade-parse-results')
+    const text = parseResults.textContent || ''
+    // Stale storage values must be sanitized out.
+    expect(text).not.toContain('04/28')
+    expect(text).not.toContain('信心 96%')
+    expect(text).not.toContain('信心 99%')
+    // Demo CTA uses the fallback date instead.
+    expect(text).toContain('05/22')
+  })
+
+  it('does not render hardcoded 04/28 14:08 in apply step (Phase 2C R3)', async () => {
+    const setHoldings = vi.fn()
+    const setTradeLog = vi.fn()
+
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[]}
+        tradeLog={[]}
+        setHoldings={setHoldings}
+        setTradeLog={setTradeLog}
+        toSlashDate={() => '2026-05-22'}
+        disclaimerAckedAt={ACKED_AT}
+      />
+    )
+
+    fireEvent.change(screen.getByTestId('manual-trade-code-input'), { target: { value: '2454' } })
+    fireEvent.change(screen.getByTestId('manual-trade-name-input'), { target: { value: '聯發科' } })
+    fireEvent.change(screen.getByTestId('manual-trade-qty-input'), { target: { value: '2' } })
+    fireEvent.change(screen.getByTestId('manual-trade-price-input'), { target: { value: '1250' } })
+    fireEvent.click(screen.getByTestId('manual-trade-submit-btn'))
+
+    fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+    fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('trade-wizard-applied')).toBeInTheDocument()
+    })
+
+    const applied = screen.getByTestId('trade-wizard-applied').closest('.trade-done-step')
+    expect(applied).not.toBeNull()
+    const text = applied?.textContent || ''
+    expect(text).not.toContain('04/28 14:08')
+    // The applied row real count is 1 (one trade), not 2.
+    expect(text).toContain('1 筆已記入')
+    // Should NOT have "這 2 筆" since the real count is 1.
+    expect(text).not.toContain('這 2 筆')
+  })
+
+  it('blocks apply until the disclaimer modal is acknowledged', async () => {
+    const setHoldings = vi.fn()
+    const setTradeLog = vi.fn()
+    let capturedAuditBody = null
+    global.fetch = vi.fn((url, init) => {
+      capturedAuditBody = init?.body ? JSON.parse(init.body) : null
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) })
+    })
+
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[{ code: '2330', name: '台積電', qty: 10, cost: 900, price: 950, value: 9500 }]}
+        tradeLog={[]}
+        setHoldings={setHoldings}
+        setTradeLog={setTradeLog}
+        toSlashDate={() => '2026-04-26'}
+      />
+    )
+
+    fireEvent.change(screen.getByTestId('manual-trade-code-input'), { target: { value: '2454' } })
+    fireEvent.change(screen.getByTestId('manual-trade-name-input'), { target: { value: '聯發科' } })
+    fireEvent.change(screen.getByTestId('manual-trade-qty-input'), { target: { value: '2' } })
+    fireEvent.change(screen.getByTestId('manual-trade-price-input'), { target: { value: '1250' } })
+    fireEvent.click(screen.getByTestId('manual-trade-submit-btn'))
+    fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+
+    const applyButton = screen.getByTestId('trade-confirm-btn')
+    expect(applyButton).toBeDisabled()
+    expect(applyButton).toHaveAttribute('title', '套用前需先簽署使用聲明。')
+    fireEvent.click(applyButton)
+    expect(setHoldings).not.toHaveBeenCalled()
+    expect(setTradeLog).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByTestId('trade-disclaimer-open-btn'))
+    expect(screen.getByTestId('trade-disclaimer-modal')).toBeInTheDocument()
+    expect(screen.getByTestId('trade-disclaimer-enter-btn')).toBeDisabled()
+
+    fireEvent.click(screen.getByTestId('trade-disclaimer-checkbox'))
+    fireEvent.click(screen.getByTestId('trade-disclaimer-enter-btn'))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('trade-wizard-applied')).toBeInTheDocument()
+    })
+
+    expect(setHoldings).toHaveBeenCalled()
+    expect(setTradeLog).toHaveBeenCalled()
+    expect(capturedAuditBody?.disclaimerAckedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/)
+  })
+
+  it('navigates the Step 4 log CTA to the canonical portfolio log route', () => {
+    render(
+      <MemoryRouter initialEntries={['/portfolio/me/trade']}>
+        <Routes>
+          <Route
+            path="/portfolio/:portfolioId/trade"
+            element={
+              <TradeWizardStep4Apply
+                portfolioId="me"
+                result={{ entries: [{ id: 't1' }] }}
+                onReset={vi.fn()}
+              />
+            }
+          />
+          <Route path="/portfolio/:portfolioId/log" element={<LocationProbe />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    fireEvent.click(screen.getByTestId('trade-go-log-btn'))
+
+    expect(screen.getByTestId('location-path')).toHaveTextContent('/portfolio/me/log')
+  })
+})

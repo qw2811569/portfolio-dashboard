@@ -10,7 +10,7 @@ import { resolveBudgetLane } from './lib/ci-verify-local-steps.mjs'
 
 // PD-23 starts from merged PD-22; PD-31 pins hosted labels and PD-35 selects the
 // development pool and its default budgets. Trigger eligibility retains the baseline.
-export const BASELINE_REF = '7f4b102be7fa8df16d938bfb1d18e70179c9ea6d'
+export const BASELINE_REF = 'bac7ff8fe4fde8630914879f5863fbc9a6034413'
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const DIRECTORY = '.github/workflows'
 const NATIVE_JOBS = new Set([

@@ -90,7 +90,7 @@
     "production baseline/readback and old jobs drained before disabling old runner"
   ],
   "phase": "bootstrap-only",
-  "baseSha": "f8720105521728f1c9746070af202ace377da31a",
+  "baseSha": "fda6ceb78c66b898b8c0e4001c02c596b2bc4547",
   "baselineRoutes": {
     "backlog-sentinel.yml:backlog-tracker": "${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON('[\"self-hosted\",\"jcv-code-dev-ci\"]') }}",
     "charter-owner-ledger-lint.yml:lint": "ubuntu-24.04",

@@ -32,7 +32,6 @@ docs/audits/2026-04-25-r147-multi-llm-qa.md
 docs/coordination/2026-08-08-retro-91-files.md
 docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md
 docs/research/dashboard-redesign/rounds/discussion.md
-.tmp/vercel-full-decoupling/discussion.md
 
 # (B) 沒有標記、手工列的。gate 看不見它們，刪掉這一行不會紅——這一段要靠人記得。
 #     tracking-universe.md 的宣告是 section-scoped 的小節標題

@@ -1331,20 +1331,6 @@ try {
     join(scratch, 'tests/scripts/fixtures/global-path-lane'),
     { recursive: true }
   )
-  // The scratch Git directory has no objects. Seal the explicitly selected base
-  // from the real checkout before running its offline replay in the private copy.
-  const baseLane = spawnSync('git', ['show', 'c8575b21c:scripts/lib/global-path-lane.mjs'], {
-    cwd: root,
-    encoding: 'utf8',
-  })
-  if (baseLane.status !== 0 || baseLane.error)
-    throw Error(
-      `base c8575b21c lane source unavailable (${baseLane.error?.code ?? 'git exit ' + baseLane.status})`
-    )
-  writeFileSync(
-    join(scratch, 'tests/scripts/fixtures/global-path-lane/base-c8575b21c.mjs'),
-    baseLane.stdout
-  )
   cpSync(join(root, 'tests/support'), join(scratch, 'tests/support'), { recursive: true })
   for (const p of new Set([
     suite,

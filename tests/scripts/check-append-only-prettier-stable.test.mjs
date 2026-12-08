@@ -19,7 +19,6 @@ const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 /** 本 repo 目前放了宣告標記的檔案。改動這一串請連 .prettierignore 的 (A) 段一起改。 */
 const MARKED_FILES = [
-  '.tmp/vercel-full-decoupling/discussion.md',
   'docs/archive/2026-Q2/product-history/portfolio-dashboard-spec.md',
   'docs/audits/2026-04-25-r147-multi-llm-qa.md',
   'docs/coordination/2026-08-08-retro-91-files.md',
@@ -361,7 +360,7 @@ describe('本 repo 現況（回歸釘樁）', () => {
     expect(files).toContain('docs/coordination/research-placement-migration.md')
   }, REPO_SCAN_TIMEOUT_MS)
 
-  it('全 repo 零 finding，且帶標記的就是這 7 份', async () => {
+  it('全 repo 零 finding，且帶標記的就是這 6 份', async () => {
     const r = await runCheck({ root: REPO_ROOT })
     expect(r.violations).toEqual([])
     expect(r.declared.map((d) => d.file).sort()).toEqual(MARKED_FILES)

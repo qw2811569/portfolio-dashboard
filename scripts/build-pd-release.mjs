@@ -18,12 +18,21 @@
  * 執行期絕不跑 npx 或 npm run build。
  */
 
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
+import {
+  applyPrivateOverlay,
+  assertNoResidualPlaceholders,
+  loadPrivateOverlayConfig,
+  resolveOverlayPath,
+  sanitizeOverlayValues,
+  writeReceiptFile,
+} from './release/apply-private-overlay.mjs'
 
 export const DEFAULT_REL_OUT_ROOT = path.join('runtime', 'portfolio-dashboard', 'releases')
 
@@ -107,6 +116,7 @@ const REQUIRED_RELEASE_FILES = [
 const TEST_FILE_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/iu
 const SECRET_FILE_RE = /\.(?:pem|key)$/iu
 const FULL_SHA_RE = /^[0-9a-f]{40}$/u
+const FULL_HASH_RE = /^[0-9a-f]{64}$/u
 const JS_EXTS = new Set(['.js', '.mjs', '.cjs'])
 
 function toPosix(relPath) {
@@ -164,6 +174,9 @@ export function parseArgs(argv) {
    *   npmBin: string | null,
    *   runId: string | null,
    *   verify: string | null,
+   *   privateOverlay: string | null,
+   *   overlayReceipt: string | null,
+   *   noPrivateOverlay: boolean,
    *   skipBuild: boolean,
    *   skipInstall: boolean,
    *   allowDirty: boolean,
@@ -180,6 +193,9 @@ export function parseArgs(argv) {
     npmBin: null,
     runId: null,
     verify: null,
+    privateOverlay: null,
+    overlayReceipt: null,
+    noPrivateOverlay: false,
     skipBuild: false,
     skipInstall: false,
     allowDirty: false,
@@ -192,6 +208,10 @@ export function parseArgs(argv) {
     const flag = argv[i]
     if (flag === '--help' || flag === '-h') {
       opts.help = true
+      continue
+    }
+    if (flag === '--no-private-overlay') {
+      opts.noPrivateOverlay = true
       continue
     }
     if (flag === '--skip-build') {
@@ -227,7 +247,12 @@ export function parseArgs(argv) {
     else if (flag === '--npm-bin') opts.npmBin = next
     else if (flag === '--run-id') opts.runId = next
     else if (flag === '--verify') opts.verify = next
+    else if (flag === '--private-overlay') opts.privateOverlay = next
+    else if (flag === '--overlay-receipt') opts.overlayReceipt = next
     else throw new Error(`未知參數：${flag}`)
+  }
+  if (opts.privateOverlay !== null && opts.noPrivateOverlay) {
+    throw new Error('--private-overlay 與 --no-private-overlay 不得同時使用')
   }
   return opts
 }
@@ -731,7 +756,7 @@ export function generateSha256Sums(releaseDir) {
   return `${files.map((rel) => `${sha256File(path.join(root, rel))}  ${rel}`).join('\n')}\n`
 }
 
-function writeManifests(releaseDir, { sha, runId, builtAt }) {
+function writeManifests(releaseDir, { sha, runId, builtAt, overlayDigest = null, overlaySha256 = null }) {
   const root = path.resolve(releaseDir)
   const files = collectTrackedReleaseFiles(root).filter(
     (rel) => rel !== '.jcv-release-manifest.json' && rel !== 'dist/release-manifest.json'
@@ -749,6 +774,8 @@ function writeManifests(releaseDir, { sha, runId, builtAt }) {
     runId,
     targetSha: sha,
     builtAt,
+    ...(overlayDigest ? { overlayDigest } : {}),
+    ...(overlaySha256 ? { overlaySha256 } : {}),
     artifacts,
   }
   const artifactRootHash = crypto
@@ -760,6 +787,7 @@ function writeManifests(releaseDir, { sha, runId, builtAt }) {
     runId,
     targetSha: sha,
     builtAt,
+    ...(overlayDigest ? { overlayDigest } : {}),
     artifactRootHash,
   }
   atomicWriteFile(path.join(root, '.jcv-release-manifest.json'), `${JSON.stringify(canonicalManifest)}\n`, 0o600)
@@ -769,9 +797,9 @@ function writeManifests(releaseDir, { sha, runId, builtAt }) {
 /**
  * 驗證 release 目錄完整性、SHA256SUMS、manifest 與禁用檔案／斷裂匯入檢查。
  * @param {string} releaseDir
- * @param {{ requireNodeModules?: boolean }} [options]
+ * @param {{ requireNodeModules?: boolean, requireOverlayDigest?: boolean }} [options]
  */
-export function verifyRelease(releaseDir, { requireNodeModules = true } = {}) {
+export function verifyRelease(releaseDir, { requireNodeModules = true, requireOverlayDigest = false } = {}) {
   const root = path.resolve(releaseDir)
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
     throw new Error(`release 目錄不存在：${root}`)
@@ -827,6 +855,18 @@ export function verifyRelease(releaseDir, { requireNodeModules = true } = {}) {
   ) {
     throw new Error('dist/release-manifest.json 與 .jcv-release-manifest.json 不一致')
   }
+  if (canonical.overlayDigest !== undefined) {
+    if (!FULL_HASH_RE.test(String(canonical.overlayDigest))) {
+      throw new Error('.jcv-release-manifest.json 的 overlayDigest 無效')
+    }
+    if (publicManifest?.overlayDigest !== canonical.overlayDigest) {
+      throw new Error('dist/release-manifest.json 與 .jcv-release-manifest.json 的 overlayDigest 不一致')
+    }
+  } else if (requireOverlayDigest) {
+    throw new Error('.jcv-release-manifest.json 缺少 overlayDigest')
+  } else if (publicManifest?.overlayDigest !== undefined) {
+    throw new Error('dist/release-manifest.json 與 .jcv-release-manifest.json 的 overlayDigest 不一致')
+  }
 
   for (const item of canonical.artifacts) {
     const full = path.resolve(root, String(item.path || ''))
@@ -879,6 +919,7 @@ export function verifyRelease(releaseDir, { requireNodeModules = true } = {}) {
     releaseDir: root,
     targetSha: canonical.targetSha,
     verifiedCount: recordedSums.size,
+    ...(canonical.overlayDigest ? { overlayDigest: canonical.overlayDigest } : {}),
   }
 }
 
@@ -933,6 +974,7 @@ export function summarizeRelease(releaseDir) {
     targetSha: manifest.targetSha,
     runId: manifest.runId,
     builtAt: manifest.builtAt,
+    ...(manifest.overlayDigest ? { overlayDigest: manifest.overlayDigest } : {}),
     fileCount: tracked.length + 1,
     codeAndDistBytes: trackedBytes + sumsBytes,
     nodeModulesBytes,
@@ -999,6 +1041,50 @@ function copyReachableSrcModules(sourceRoot, stagingDir) {
   }
 }
 
+function prepareOverlayWorkCopy(sourceRoot, overlayConfig, { skipBuild }) {
+  const workCopyDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pd-release-overlay-')))
+  const rootFiles = ['index.html', 'package.json', 'package-lock.json', 'vite.config.js']
+  for (const rel of rootFiles) {
+    const srcFile = path.join(sourceRoot, rel)
+    if (fs.existsSync(srcFile) && fs.lstatSync(srcFile).isFile()) {
+      copyRegularFile(srcFile, path.join(workCopyDir, rel))
+    }
+  }
+
+  const copyDirs = [
+    { rel: 'src', allowedExts: null },
+    { rel: 'api', allowedExts: new Set(['.js', '.mjs', '.cjs', '.json']) },
+    { rel: 'public', allowedExts: null },
+    { rel: 'config', allowedExts: null },
+  ]
+  for (const dirSpec of copyDirs) {
+    const srcSub = path.join(sourceRoot, dirSpec.rel)
+    if (fs.existsSync(srcSub) && fs.lstatSync(srcSub).isDirectory()) {
+      copyFilteredTree(srcSub, path.join(workCopyDir, dirSpec.rel), {
+        allowedExts: dirSpec.allowedExts,
+      })
+    }
+  }
+
+  const extraFiles = [...RUNTIME_FILE_ALLOWLIST]
+  if (!skipBuild) {
+    extraFiles.push('scripts/lib/vite-module-manifest.mjs')
+  }
+  for (const renameEntry of overlayConfig.fileRenames) {
+    extraFiles.push(renameEntry.from)
+  }
+
+  for (const relFile of new Set(extraFiles)) {
+    const srcFile = path.join(sourceRoot, relFile)
+    const dstFile = path.join(workCopyDir, relFile)
+    if (!fs.existsSync(dstFile) && fs.existsSync(srcFile) && fs.lstatSync(srcFile).isFile()) {
+      copyRegularFile(srcFile, dstFile)
+    }
+  }
+
+  return workCopyDir
+}
+
 /**
  * 執行不可變 release 打包並驗證。
  * @param {{
@@ -1009,13 +1095,21 @@ function copyReachableSrcModules(sourceRoot, stagingDir) {
  *   nodeBin?: string | null,
  *   npmBin?: string | null,
  *   runId?: string | null,
+ *   privateOverlay?: string | null,
+ *   overlayReceipt?: string | null,
+ *   noPrivateOverlay?: boolean,
  *   skipBuild?: boolean,
  *   skipInstall?: boolean,
  *   allowDirty?: boolean,
+ *   env?: NodeJS.ProcessEnv,
+ *   getUid?: (() => number) | null,
  * }} [options]
  */
 export function buildRelease(options = {}) {
   const sourceRoot = path.resolve(options.sourceRoot || process.cwd())
+  if (options.privateOverlay !== undefined && options.privateOverlay !== null && options.noPrivateOverlay) {
+    throw new Error('--private-overlay 與 --no-private-overlay 不得同時使用')
+  }
   if (options.dist && !options.skipBuild) {
     throw new Error('--dist 必須搭配 --skip-build，避免 npm run build 產物與指定 dist 來源不一致')
   }
@@ -1030,43 +1124,159 @@ export function buildRelease(options = {}) {
     throw new Error(`不可變 release 目錄已存在，拒絕覆寫：${targetDir}`)
   }
 
+  const useOverlay = !options.noPrivateOverlay
+  const jsonOutput = Boolean(options.json)
+  let preloadedConfig = null
+  let overlayPath = null
+  let receiptPath = null
+  if (useOverlay) {
+    overlayPath = resolveOverlayPath({
+      overlayPath: options.privateOverlay ?? null,
+      env: options.env || process.env,
+    })
+    preloadedConfig = loadPrivateOverlayConfig(overlayPath, {
+      targetDir,
+      getUid: options.getUid ?? null,
+    })
+    receiptPath = path.resolve(
+      options.overlayReceipt || path.join(outRoot, 'overlay-receipts', `${sha}.json`)
+    )
+    if (isInside(targetDir, receiptPath)) {
+      throw new Error(`overlay receipt 必須位於 release 目錄之外：${receiptPath}`)
+    }
+  }
+
   const nodeBin = options.nodeBin || process.execPath
   const npmBin = resolveNpmCommand(nodeBin, options.npmBin || null)
   const execEnv = {
     ...process.env,
+    ...(options.env || {}),
     PATH: `${path.dirname(nodeBin)}${path.delimiter}${process.env.PATH || '/usr/bin:/bin'}`,
   }
 
-  if (!options.skipBuild) {
-    execFileSync(npmBin, ['run', 'build'], {
-      cwd: sourceRoot,
+  const runChild = (cmd, args, cwd) => {
+    if (!jsonOutput && !preloadedConfig) {
+      execFileSync(cmd, args, { cwd, env: execEnv, stdio: 'inherit' })
+      return
+    }
+    const res = spawnSync(cmd, args, {
+      cwd,
       env: execEnv,
-      stdio: 'inherit',
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
     })
-    execFileSync(nodeBin, [path.join(sourceRoot, 'scripts', 'check-no-test-fixtures-in-build.mjs'), '--root', sourceRoot, '--dist', 'dist'], {
-      cwd: sourceRoot,
-      env: execEnv,
-      stdio: 'inherit',
-    })
-  }
-
-  const distSource = options.dist ? path.resolve(options.dist) : path.join(sourceRoot, 'dist')
-  const indexHtml = path.join(distSource, 'index.html')
-  if (!fs.existsSync(indexHtml) || !fs.statSync(indexHtml).isFile()) {
-    throw new Error(`找不到前端 build 產物 index.html：${indexHtml}`)
+    const safeOut = preloadedConfig
+      ? sanitizeOverlayValues(res.stdout || '', preloadedConfig)
+      : res.stdout || ''
+    const safeErr = preloadedConfig
+      ? sanitizeOverlayValues(res.stderr || '', preloadedConfig)
+      : res.stderr || ''
+    if (safeOut) {
+      if (jsonOutput) process.stderr.write(safeOut)
+      else process.stdout.write(safeOut)
+    }
+    if (safeErr) {
+      process.stderr.write(safeErr)
+    }
+    if (res.error) {
+      const msg = preloadedConfig
+        ? sanitizeOverlayValues(res.error.message, preloadedConfig)
+        : res.error.message
+      throw new Error(`執行子程序失敗 (${path.basename(cmd)}): ${msg}`)
+    }
+    if (res.status !== 0) {
+      throw new Error(
+        `子程序 ${path.basename(cmd)} ${args.join(' ')} 失敗 (exit=${res.status ?? 'null'})`
+      )
+    }
   }
 
   fs.mkdirSync(outRoot, { recursive: true })
   const stagingDir = path.join(outRoot, `.${sha}.staging.${process.pid}.${crypto.randomUUID()}`)
   const builtAt = new Date().toISOString()
   const runId = options.runId || `pd-release-${builtAt.replace(/[:.]/gu, '-')}`
+  let workCopyDir = null
+  let overlayResult = null
+  let writtenReceiptPath = null
 
   try {
+    let effectiveSource = sourceRoot
+    if (useOverlay && preloadedConfig && overlayPath && receiptPath) {
+      if (isInside(stagingDir, receiptPath)) {
+        throw new Error(`overlay receipt 不得位於 staging 目錄內：${receiptPath}`)
+      }
+      workCopyDir = prepareOverlayWorkCopy(sourceRoot, preloadedConfig, {
+        skipBuild: Boolean(options.skipBuild),
+      })
+      overlayResult = applyPrivateOverlay({
+        targetDir: workCopyDir,
+        overlayPath,
+        receiptPath,
+        publicSha: sha,
+        writeReceipt: false,
+        env: options.env || process.env,
+        getUid: options.getUid ?? null,
+      })
+      effectiveSource = workCopyDir
+    }
+
+    if (!options.skipBuild) {
+      if (useOverlay && workCopyDir) {
+        const srcNodeModules = path.join(sourceRoot, 'node_modules')
+        if (!fs.existsSync(srcNodeModules)) {
+          throw new Error('來源目錄缺少 node_modules，請先執行 npm ci --ignore-scripts')
+        }
+        const workNodeModules = path.join(workCopyDir, 'node_modules')
+        fs.symlinkSync(srcNodeModules, workNodeModules)
+        try {
+          runChild(npmBin, ['run', 'build'], workCopyDir)
+          runChild(
+            nodeBin,
+            [
+              path.join(sourceRoot, 'scripts', 'check-no-test-fixtures-in-build.mjs'),
+              '--root',
+              sourceRoot,
+              '--dist',
+              path.join(workCopyDir, 'dist'),
+            ],
+            workCopyDir
+          )
+        } finally {
+          try {
+            fs.unlinkSync(workNodeModules)
+          } catch {
+            // ignore unlink error
+          }
+        }
+      } else {
+        runChild(npmBin, ['run', 'build'], sourceRoot)
+        runChild(
+          nodeBin,
+          [
+            path.join(sourceRoot, 'scripts', 'check-no-test-fixtures-in-build.mjs'),
+            '--root',
+            sourceRoot,
+            '--dist',
+            'dist',
+          ],
+          sourceRoot
+        )
+      }
+    }
+
+    const distSource = options.dist
+      ? path.resolve(options.dist)
+      : path.join(options.skipBuild ? sourceRoot : effectiveSource, 'dist')
+    const indexHtml = path.join(distSource, 'index.html')
+    if (!fs.existsSync(indexHtml) || !fs.statSync(indexHtml).isFile()) {
+      throw new Error(`找不到前端 build 產物 index.html：${indexHtml}`)
+    }
+
     fs.mkdirSync(stagingDir, { recursive: true })
     copyFilteredTree(distSource, path.join(stagingDir, 'dist'))
 
     for (const dirSpec of RUNTIME_DIR_ALLOWLIST) {
-      const srcSub = path.join(sourceRoot, dirSpec.rel)
+      const srcSub = path.join(effectiveSource, dirSpec.rel)
       if (fs.existsSync(srcSub)) {
         copyFilteredTree(srcSub, path.join(stagingDir, dirSpec.rel), {
           allowedExts: dirSpec.exts,
@@ -1075,45 +1285,83 @@ export function buildRelease(options = {}) {
     }
 
     for (const relFile of RUNTIME_FILE_ALLOWLIST) {
-      const srcFile = path.join(sourceRoot, relFile)
+      const effectiveRelFile = overlayResult ? (overlayResult.renameMap.get(relFile) ?? relFile) : relFile
+      const srcFile = path.join(effectiveSource, effectiveRelFile)
       if (!fs.existsSync(srcFile)) {
-        throw new Error(`找不到必要執行期檔案：${relFile}`)
+        throw new Error(`找不到必要執行期檔案：${effectiveRelFile}`)
       }
-      copyRegularFile(srcFile, path.join(stagingDir, relFile))
+      copyRegularFile(srcFile, path.join(stagingDir, effectiveRelFile))
     }
 
-    copyReachableSrcModules(sourceRoot, stagingDir)
+    copyReachableSrcModules(effectiveSource, stagingDir)
 
     if (!options.skipInstall) {
-      execFileSync(npmBin, ['ci', '--omit=dev', '--ignore-scripts'], {
-        cwd: stagingDir,
-        env: execEnv,
-        stdio: 'inherit',
-      })
+      runChild(npmBin, ['ci', '--omit=dev', '--ignore-scripts'], stagingDir)
     }
 
     assertNoForbiddenEntries(stagingDir)
     assertLocalImportsResolved(stagingDir)
+    if (overlayResult) {
+      assertNoResidualPlaceholders(stagingDir, overlayResult.config)
+    }
 
     const apiFiles = collectTrackedReleaseFiles(stagingDir).filter((rel) => rel.startsWith('api/'))
     if (apiFiles.length === 0) {
       throw new Error('release 的 api/ 目錄沒有任何檔案')
     }
 
-    writeManifests(stagingDir, { sha, runId, builtAt })
+    writeManifests(stagingDir, {
+      sha,
+      runId,
+      builtAt,
+      overlayDigest: overlayResult ? overlayResult.receipt.overlayDigest : null,
+      overlaySha256: overlayResult ? overlayResult.receipt.overlaySha256 : null,
+    })
     atomicWriteFile(path.join(stagingDir, 'SHA256SUMS'), generateSha256Sums(stagingDir), 0o644)
-    verifyRelease(stagingDir, { requireNodeModules: !options.skipInstall })
+    verifyRelease(stagingDir, {
+      requireNodeModules: !options.skipInstall,
+      requireOverlayDigest: Boolean(overlayResult),
+    })
 
     if (fs.existsSync(targetDir)) {
       throw new Error(`不可變 release 目錄在打包期間被佔用：${targetDir}`)
     }
+    if (overlayResult && receiptPath) {
+      fs.mkdirSync(path.dirname(receiptPath), { recursive: true })
+    }
     fs.renameSync(stagingDir, targetDir)
+    if (overlayResult && receiptPath) {
+      writtenReceiptPath = writeReceiptFile(
+        receiptPath,
+        overlayResult.receipt,
+        overlayResult.config,
+        targetDir
+      )
+    }
   } catch (error) {
     fs.rmSync(stagingDir, { recursive: true, force: true })
+    if (preloadedConfig) {
+      const safeMsg = sanitizeOverlayValues(
+        error instanceof Error ? error.message : String(error),
+        preloadedConfig
+      )
+      throw new Error(safeMsg)
+    }
     throw error
+  } finally {
+    if (workCopyDir) {
+      fs.rmSync(workCopyDir, { recursive: true, force: true })
+    }
   }
 
-  return summarizeRelease(targetDir)
+  const summary = summarizeRelease(targetDir)
+  if (writtenReceiptPath) {
+    return {
+      ...summary,
+      overlayReceiptPath: writtenReceiptPath,
+    }
+  }
+  return summary
 }
 
 function formatBytes(bytes) {
@@ -1125,6 +1373,12 @@ function formatBytes(bytes) {
 function printHumanSummary(summary) {
   console.log(`[build-pd-release] OK: ${summary.releaseDir}`)
   console.log(`  SHA: ${summary.targetSha}`)
+  if (summary.overlayDigest) {
+    console.log(`  Overlay digest: ${summary.overlayDigest}`)
+  }
+  if (summary.overlayReceiptPath) {
+    console.log(`  Overlay receipt: ${summary.overlayReceiptPath}`)
+  }
   console.log(`  Files (excluding node_modules): ${summary.fileCount}`)
   console.log(`  Code + dist size: ${formatBytes(summary.codeAndDistBytes)} (${summary.codeAndDistBytes} B)`)
   console.log(`  node_modules size: ${formatBytes(summary.nodeModulesBytes)} (${summary.nodeModulesBytes} B)`)
@@ -1151,13 +1405,16 @@ function printUsage() {
   --dist <dir>       指定預先 build 的 dist 目錄（預設 <source>/dist）
   --node-bin <path>  指定 Node 執行檔（預設目前 node）
   --npm-bin <path>   指定 npm 執行檔（預設與 node-bin 同目錄之 npm）
-  --run-id <id>      指定 manifest runId
-  --skip-build             跳過 npm run build 與 check:no-test-fixtures-in-build
-  --skip-install           跳過 npm ci --omit=dev --ignore-scripts
-  --allow-dirty            允許來源 git 工作樹未乾淨時打包（限測試）
-  --verify <dir>           驗證既有 release 目錄完整性與 SHA256SUMS
-  --allow-no-node-modules  驗證時不檢查 node_modules（限跳過安裝的測試產物）
-  --json                   以 JSON 格式輸出結果`)
+  --run-id <id>             指定 manifest runId
+  --private-overlay <file>  指定私有對照檔（預設 PD_PRIVATE_OVERLAY_PATH 或 ~/.config/jcv/portfolio-dashboard/private-overlay.json）
+  --overlay-receipt <file>  指定 overlay receipt 輸出路徑（預設 <out-root>/overlay-receipts/<sha>.json）
+  --no-private-overlay      略過私有覆蓋（僅限開發與 CI 測試）
+  --skip-build              跳過 npm run build 與 check:no-test-fixtures-in-build
+  --skip-install            跳過 npm ci --omit=dev --ignore-scripts
+  --allow-dirty             允許來源 git 工作樹未乾淨時打包（限測試）
+  --verify <dir>            驗證既有 release 目錄完整性與 SHA256SUMS
+  --allow-no-node-modules   驗證時不檢查 node_modules（限跳過安裝的測試產物）
+  --json                    以 JSON 格式輸出結果`)
 }
 
 function isDirectRun() {
@@ -1191,9 +1448,13 @@ if (isDirectRun()) {
       nodeBin: opts.nodeBin,
       npmBin: opts.npmBin,
       runId: opts.runId,
+      privateOverlay: opts.privateOverlay,
+      overlayReceipt: opts.overlayReceipt,
+      noPrivateOverlay: opts.noPrivateOverlay,
       skipBuild: opts.skipBuild,
       skipInstall: opts.skipInstall,
       allowDirty: opts.allowDirty,
+      json: opts.json,
     })
     if (opts.json) console.log(JSON.stringify(summary, null, 2))
     else printHumanSummary(summary)

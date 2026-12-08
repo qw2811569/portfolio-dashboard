@@ -1,7 +1,7 @@
 # PD 正式網站與 API 部署指南（mac-mini 單一正式版）
 
 最後更新：2026-12-08
-適用票號：PD-1（對應既有 3002 Runbook：[local-preview-3002.md](docs/runbooks/local-preview-3002.md)）
+適用票號：PD-1、PD-2（W2-4）（對應既有 3002 Runbook：[local-preview-3002.md](docs/runbooks/local-preview-3002.md)）
 
 ## 1. 概述與正式架構定位
 
@@ -85,6 +85,7 @@ node scripts/build-pd-release.mjs --verify "${RELEASE_ROOT}"
 ```
 
 確認釋出目錄特性：
+
 - 內含預先 build 的 `dist/`（含 `dist/release-manifest.json`）、`api/`、`src/`（僅 API 執行期所需子集）、`scripts/`、`config/`、`agent-bridge-standalone/`（僅 `process-topology.mjs` 與 `auth-tiers.mjs`）、`package.json`、`package-lock.json`、`node_modules/`（`npm ci --omit=dev --ignore-scripts`）、`.jcv-release-manifest.json`（權限 `0600`）、`SHA256SUMS`。
 - 不含 `.codex`、`.claude`、`.gstack`、`.git`、`tests`、`docs`、`.env*`、`oauth.json`、`data/`、`blob-backup/`。
 - 同一個 `<sha>` 若已存在，打包腳本會直接拒絕覆寫，保持不可變性。
@@ -233,6 +234,7 @@ curl -fsS -D - "http://127.0.0.1:${API_PORT}/healthz"
 ```
 
 預期：
+
 - HTTP `200 OK`，Header 含 `X-Build-SHA: <TARGET_SHA>`。
 - JSON body 含 `"ok": true`、`"gitCommit": "<TARGET_SHA>"`、`"releasePath": "/Volumes/JCV-Projects/runtime/portfolio-dashboard/releases/<TARGET_SHA>"`、`"routeCount"` > 0。
 - `ps -p "$(launchctl print "gui/${UID_NUM}/local.jcv.pd-api" | awk '/pid =/{print $3; exit}')" -o comm=` 顯示 `/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/node`。
@@ -304,3 +306,127 @@ ls -la "${WATCH_PLIST}" 2>&1 || true
 4. **API 健康與路由**：`http://127.0.0.1:${API_PORT}/healthz` 回傳 `ok: true`、`gitCommit == ${TARGET_SHA}`、`releasePath == ${RELEASE_ROOT}`、`routeCount > 0`。
 5. **失效排程已移除**：`launchctl list` 無 `com.jcv.intraday.watch-2344`，對應 plist 不存在。
 6. **重登持久驗證**：於 HA 窗口內登出並重新登入 mac-mini GUI session 後，重跑第 3、4、5 項確認只載入新 release 兩側服務。
+
+---
+
+## 10. W2-4（PD-2）：拔除 `@vercel/blob` 強相依、修正 `NODE_ENV=production` 誤判與告警接 Telegram
+
+> 適用對象：`mac-mini` 正式環境（`/Volumes/JCV-Projects/runtime/portfolio-dashboard/`），由 HA 於 PD-1 release 流程之上執行換版與驗證；本票（PD-2／W2-4）僅改程式碼與文件，不直接碰正式機、不新增任何 `launchd` 排程。
+
+### 10.1 變更摘要
+
+1. **`NODE_ENV=production` 明確進入 production 模式**：
+   - `api/_lib/runtime-env.js` 與 `api/_lib/local-env.js` 匯出 `isProductionRuntimeEnv()`；當 `VERCEL` 為真或 `NODE_ENV === 'production'`（即使同時存在 `APP_ENV=development`）或 `APP_ENV`／`VERCEL_ENV` 解析為 `'production'` 時，明確判定為 production，`loadLocalEnvIfPresent()` 不再讀取 `cwd/.env.local` 或 `.env`。
+   - `api/_lib/ai-provider.js` 改用 `isProductionRuntimeEnv()`；在 `NODE_ENV=production` 下優先走 `AI_API_KEY`／`ANTHROPIC_API_KEY`，不再誤用 `ANTHROPIC_VM_KEY_FALLBACK`。
+2. **拔除殘留 `@vercel/blob` 強相依與過期靜態研究檔**：
+   - `api/cron/collect-daily-events.js` 移除 `PUB_BLOB_READ_WRITE_TOKEN` 硬性 500 檢查與 `loadGeminiCalendarEvents()` 呼叫。
+   - `api/_lib/singleton-store.js` 於 `isProductionRuntimeEnv()` 成立且未明確設定 `STORAGE_PRIMARY_*`（fallback 為 `'vercel'`）時，顯式 fail-closed 拋出 `PrimaryStoreNotConfiguredError`（`code: 'STORAGE_PRIMARY_NOT_CONFIGURED'`），不再靜默退回 `'vercel'`。
+   - `api/cron/snapshot-portfolios.js` 拔除 `BLOB_READ_WRITE_TOKEN` 硬性 500 檢查；在 `isProductionRuntimeEnv()` 下要求明確設定 `STORAGE_PRIMARY_PORTFOLIO_HOLDINGS`（未設定時顯式 fail-closed 拋出 `PrimaryStoreNotConfiguredError`），`loadActivePortfolioIds` 與 `loadPortfolioHoldings` 依設定走正式 `gcs` 或 `local` store，並維持 fail-closed 損毀偵測（`REMOTE_CORRUPT`／`LOCAL_CORRUPT`）。
+   - `api/event-calendar.js` 與 `api/gemini-research.js` 下架過期靜態 `docs/gemini-research/`（2026-04-10）讀取（`/api/gemini-research` 保留路徑越界 403 檢查，合法路徑回 410 Retired 且零磁碟讀取）。
+3. **Telegram 告警通道＋主機現況更正**：
+   - `scripts/notify-alert.mjs` 新增 Telegram 通道（讀取 `TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID`，可選 `TELEGRAM_API_BASE`、`OPS_ALERT_DEDUPE_DIR`），不依賴個人 `GITHUB_TOKEN` PAT 即可送出告警與恢復通知（日誌遮罩 token，不硬寫預設 chat id）。
+   - `docs/NOW.md` 更正唯一正式主機為 `mac-mini`，舊 GCP VM（`jcv-dev`、`jcv-code-dev`、`34.80.207.76`）與 `bigstock` 皆已停機。
+
+### 10.2 前置檢查（Pre-flight）
+
+換版前請 HA 在 `mac-mini` 確認以下項目（**只核對鍵名與路徑存在，不印出任何 secret 值**）：
+
+1. **正式不可變 release 目錄與工具鏈**：
+   - 確認依第 4～6 節封裝之 `/Volumes/JCV-Projects/runtime/portfolio-dashboard/releases/<TARGET_SHA>` 與固定 Node 工具鏈路徑正常（PD-1 直接以不可變 `releases/<sha>` 啟動，不維護 `current` symlink）。
+2. **正式環境變數鍵名盤點**（以第 6 節 `local.jcv.pd-api` 實際載入的 `${DEPLOY_ENV_DIR}/.env.local` 為準，檔案權限須為 `0600`；若 ops CLI 告警腳本另由 `~/.config/jcv/portfolio-dashboard/portfolio-runtime.env` 讀取環境變數，亦同步核對 `TELEGRAM_BOT_TOKEN`／`TELEGRAM_CHAT_ID`）：
+   - 必備基礎鍵：`NODE_ENV=production`、`CRON_SECRET`、`BRIDGE_INTERNAL_TOKEN`、`PORTFOLIO_AUTH_SECRET`、`ANTHROPIC_API_KEY`（或 `AI_API_KEY`）。
+   - Telegram 告警鍵：`TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID`（可選 `OPS_ALERT_DEDUPE_DIR=/Volumes/JCV-Projects/runtime/portfolio-dashboard/state/alert-dedupe`）。
+   - **所有啟用中的 `STORAGE_PRIMARY_*` 鍵必須明確設值**（`gcs` 或 `local`）：
+     - 因 W2-4 起 `singleton-store` 在 `NODE_ENV=production` 下未設時會顯式 fail-closed（`STORAGE_PRIMARY_NOT_CONFIGURED`），上線前務必核對：
+       - `STORAGE_PRIMARY_DAILY_EVENTS`
+       - `STORAGE_PRIMARY_OPS_LAST_SUCCESS_PUBLIC`
+       - `STORAGE_PRIMARY_OPS_LAST_SUCCESS_PRIVATE`
+       - `STORAGE_PRIMARY_PORTFOLIO_HOLDINGS`
+       - `STORAGE_PRIMARY_PORTFOLIO_SNAPSHOTS`
+       - `STORAGE_PRIMARY_CLOSE_PRICE`
+       - 其餘任何使用到的 `STORAGE_PRIMARY_*`（若走 `local` 須同時有 `STORAGE_LOCAL_DATA_DIR`；若走 `gcs` 須有 `GCS_BUCKET_PRIVATE`／`GCS_BUCKET_PUBLIC`／`GCS_PROJECT`）。
+3. **非本人組合（如 `demoinsider`）切換離開 Vercel Blob 前強制資料核對**：
+   - **切換門檻**：在停用或移除 `BLOB_READ_WRITE_TOKEN`／`PUB_BLOB_READ_WRITE_TOKEN` 前，必須先確認以下兩份資料已完整落於正式 store（`GCS_BUCKET_PRIVATE` 或 `STORAGE_LOCAL_DATA_DIR`）：
+     - `portfolios/active.json`
+     - `portfolios/demoinsider/holdings/latest.json`（以及任何其他非本人組合的 `holdings/latest.json` 與歷史 `snapshots/`）
+   - 比對正式 store 與既有 Vercel Blob（或唯讀備份）的筆數、日期與 SHA256 一致，確認無遺漏或過期。
+
+### 10.3 備份（Backup）
+
+1. 記錄現行 release 路徑與 commit SHA（依第 4～6 節封存清單）。
+2. 對現行正式資料目錄（`STORAGE_LOCAL_DATA_DIR` 與 GCS `portfolios/` prefix）建立時間戳冷備份，特別保留 `portfolios/active.json` 與 `portfolios/demoinsider/holdings/latest.json` 的唯讀冷備份複本，直到連續完成自然驗收窗。
+3. 備份現有環境設定與 launchd plist（不印出 secret 內容）。
+
+### 10.4 換版步驟（Rollout）
+
+1. 先確認第 10.2 節的 `${DEPLOY_ENV_DIR}/.env.local`（`0600`）已具備全部 `STORAGE_PRIMARY_*` 鍵與 `TELEGRAM_BOT_TOKEN`／`TELEGRAM_CHAT_ID`（若 ops CLI 告警腳本另有獨立 env 檔亦同步補齊），並完成 `demoinsider` 正式 store 資料核對與第 10.3 節冷備份。
+2. 待本 PR 審核並由本人核准合併至 `main` 後，依第 4～6 節的 PD-1 不可變 release 流程打包並 `bootstrap` 啟動 `local.jcv.pd-api`（因環境變數已於步驟 1 就緒，啟動即帶齊設定，無切換空窗）。
+3. 確認新啟動之 `local.jcv.pd-api` 已依第 6.3 節健康檢查回傳目標 `TARGET_SHA` 與 `ok: true`；若後續僅調整 `${DEPLOY_ENV_DIR}/.env.local`，再執行 `launchctl kickstart -k gui/$(id -u)/local.jcv.pd-api`。
+
+### 10.5 健康驗證（Health Verification）
+
+1. **API 健康檢查**：
+   - `GET /healthz` 回傳 `200`，`gitCommit` 與目標 release 一致。
+   - `GET /api/gemini-research`（帶內部授權）回傳 `410` 且 `retired: true`。
+2. **去 Blob / 無 `GITHUB_TOKEN` 隔離驗證**（於 `NODE_ENV=production`、不帶 `BLOB_READ_WRITE_TOKEN`／`PUB_BLOB_READ_WRITE_TOKEN`／`GITHUB_TOKEN`）：
+   - 觸發 `POST /api/cron/collect-daily-events`：回傳 `200`，`geminiCount: 0`，正式 store 的 `daily-events/latest.json` 與 `last-success-collect-daily-events.json` 成功寫入。
+   - 觸發 `POST /api/cron/snapshot-portfolios`（涵蓋 `me` 與 `demoinsider`）：回傳 `200`，正式 store 出現當日 `me` 與 `demoinsider` 快照且 `last-success-snapshot-portfolios.json` 更新。
+   - 驗證未設定某個 `STORAGE_PRIMARY_*` 的 singleton store 在 `NODE_ENV=production` 會回報 `STORAGE_PRIMARY_NOT_CONFIGURED`（fail-closed），不會靜默打 Vercel。
+3. **Telegram 告警驗證**：
+   - 執行一次受控測試告警（不帶 `GITHUB_TOKEN`），確認 `scripts/notify-alert.mjs` 成功透過 `TELEGRAM_BOT_TOKEN`＋`TELEGRAM_CHAT_ID` 送達手機端（或在無外網測試環境對本機假 Telegram server 驗證回傳 `{ ok: true, channel: 'telegram' }`）。
+
+### 10.6 回退步驟（Rollback）
+
+若上線後出現異常（例如漏設某個 `STORAGE_PRIMARY_*`、非本人組合持倉缺漏、或 API 回傳 500）：
+
+1. 依第 8 節切回前一個不可變 `releases/<PREV_SHA>`（或還原第 6.1 節封存之 `local.jcv.pd-api` plist）。
+2. 若因資料尚未完全搬遷導致 `demoinsider` 讀不到最新持倉：先暫時還原冷備份至正式 store（或短期切回原環境設定與讀取模式並保留冷備份）。
+3. 重啟 `local.jcv.pd-api` 並重驗 `/healthz` 與受影響端點回復正常。
+
+### 10.7 自然驗收窗（Natural Soak Window）
+
+- **觀察期**：上線後連續 **3 個交易日**。
+- **驗收條件**：
+  1. `local.jcv.pd-api` 日誌無 `STORAGE_PRIMARY_NOT_CONFIGURED`、無未預期 `500`、無任何殘留讀取 `docs/gemini-research/` 或 Vercel Blob token 報錯。
+  2. `collect-daily-events`、`snapshot-portfolios`（含 `me` 與 `demoinsider`）與 AI 分析功能於 `NODE_ENV=production` 下皆正常使用正式 API key 與正式 store。
+  3. 至少確認一次實際或排程健康告警能於無 `GITHUB_TOKEN` 狀態下由 Telegram 通道送達。
+  4. 觀察期滿確認無誤後，才可正式評估撤除舊 Vercel Blob token 與 `package.json` 中的 `@vercel/blob` 相依。
+
+### 10.8 待本人決定：原 GCP VM 23 支每日排程復活清單
+
+> 舊 GCP VM（`jcv-dev`）已停機，目前 `mac-mini` 上 **尚未建立** 以下 23 支排程。本 PR 不新增任何 `launchd` plist；請本人逐項確認要在 `mac-mini` 復活或正式退役的項目後，再另開工單建立對應 `launchd` 設定（來源：`deploy/install-cron-systemd.sh` 與 `deploy/systemd/*.timer`）。
+
+#### 10.8.1 核心每日／每週排程（18 支）
+
+| #   | 原 unit 名稱                                    | 原排程時間（`OnCalendar`）                 | 用途說明                          | 建議去留（供拍板）                                               |
+| --- | ----------------------------------------------- | ------------------------------------------ | --------------------------------- | ---------------------------------------------------------------- |
+| 1   | `jcv-collect-close`                             | 週一至五 `14:00 UTC`（台北 `22:00`）       | 盤後收盤價蒐集（Shioaji 唯讀）    | **建議復活**（`snapshot-portfolios` 等下游依賴）                 |
+| 2   | `jcv-collect-chips`                             | 週一至五 `14:00 UTC`（台北 `22:00`）       | 三大法人／融資融券籌碼蒐集        | **建議復活**                                                     |
+| 3   | `jcv-chips-correctness-gate`                    | 週一至五 `14:30 UTC`（台北 `22:30`）       | 籌碼正確性驗證 gate               | **建議復活**（隨 `collect-chips`）                               |
+| 4   | `jcv-collect-target-prices`                     | 週一至五 `09:30 UTC`（台北 `17:30`）       | 目標價蒐集                        | **建議復活**                                                     |
+| 5   | `jcv-collect-news`                              | 週一至五 `10:00 UTC`（台北 `18:00`）       | 個股與市場新聞蒐集                | **建議復活**                                                     |
+| 6   | `jcv-collect-daily-events`                      | 週一至五 `08:00 UTC`（台北 `16:00`）       | 每日事件行事曆快照                | **建議復活**                                                     |
+| 7   | `jcv-compute-valuations`                        | 每日 `22:00 UTC`（台北 `06:00`）           | 每日估值計算（PER/PBR/殖利率）    | **建議復活**                                                     |
+| 8   | `jcv-confirm-daily-report`                      | 週一至五 `13:30 UTC`（台北 `21:30`）       | 收盤分析前置資料確認              | **建議復活**（`generate-daily-analysis` 前置）                   |
+| 9   | `jcv-generate-daily-analysis`                   | 週一至五 `14:30 Asia/Taipei`               | 每日盤後 AI 分析產出              | **建議復活**                                                     |
+| 10  | `jcv-daily-snapshot`                            | 每日 `03:00 Asia/Taipei`                   | 每日投組／策略狀態快照與清理      | **建議復活**                                                     |
+| 11  | `jcv-holdings-price-index`                      | 每日 `03:30 Asia/Taipei`                   | 持倉價格指數（HPI）計算           | **建議復活**                                                     |
+| 12  | `jcv-benchmark-lane-verify`                     | 每日 `04:30 Asia/Taipei`                   | 大盤報酬基準線驗證                | **建議復活**（HPI promote 前置）                                 |
+| 13  | `jcv-collect-corporate-action-preannouncements` | 週一至五 `07:30 Asia/Taipei`               | 除權息／減資等公司行動預告歸檔    | **建議復活**                                                     |
+| 14  | `jcv-morning-note`                              | 週一至五 `08:30 Asia/Taipei`               | 開盤前晨報產出                    | **建議復活**                                                     |
+| 15  | `jcv-finmind-health`                            | 每日 `06:00 Asia/Taipei`                   | FinMind API 配額與健康檢查        | **建議復活**                                                     |
+| 16  | `jcv-server-health`                             | 每日 `02:00 Asia/Taipei`                   | 每日系統健康報告（改接 Telegram） | **建議復活**（改以 `mac-mini` 為目標）                           |
+| 17  | `jcv-deep-scan`                                 | 週一 `02:30 Asia/Taipei`                   | 每週系統深度健康掃描              | **視需求復活**（或併入定期巡檢）                                 |
+| 18  | `jcv-podcast-snapshot`                          | 週一 `16:40`、週二至五 `16:00 Asia/Taipei` | Podcast 用投組快照                | **視 Podcast 整併決定**（需確認與 `jcv-podcast` 正式線是否重複） |
+
+#### 10.8.2 FinMind 日快取預熱排程（5 支）
+
+| #   | 原 unit 名稱                             | 原排程時間（`OnCalendar`）   | 用途說明                            | 建議去留（供拍板） |
+| --- | ---------------------------------------- | ---------------------------- | ----------------------------------- | ------------------ |
+| 19  | `jcv-warm-finmind-dataset@price`         | 週一至五 `15:30 Asia/Taipei` | 預熱 FinMind `price` 日快取         | **建議復活**       |
+| 20  | `jcv-warm-finmind-dataset@institutional` | 週一至五 `16:30 Asia/Taipei` | 預熱 FinMind `institutional` 日快取 | **建議復活**       |
+| 21  | `jcv-warm-finmind-dataset@shareholding`  | 週一至五 `16:30 Asia/Taipei` | 預熱 FinMind `shareholding` 日快取  | **建議復活**       |
+| 22  | `jcv-warm-finmind-dataset@valuation`     | 週一至五 `18:00 Asia/Taipei` | 預熱 FinMind `valuation` 日快取     | **建議復活**       |
+| 23  | `jcv-warm-finmind-dataset@margin`        | 週一至五 `21:00 Asia/Taipei` | 預熱 FinMind `margin` 日快取        | **建議復活**       |
+
+> 註：原 `deploy/install-cron-systemd.sh` 另有 1 支僅由 `OnFailure=` 觸發的樣板 `jcv-unit-failure-alert@.service`（非計時器）；若在 `mac-mini` 復活排程，建議於各排程 wrapper 失敗時統一呼叫已支援 Telegram 的 `scripts/notify-alert.mjs`（或 `scripts/notify-unit-failure.mjs`）。

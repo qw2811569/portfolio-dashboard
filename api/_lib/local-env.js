@@ -1,5 +1,8 @@
 import { existsSync, readFileSync } from 'fs'
 import { resolve } from 'path'
+import { isProductionRuntimeEnv } from './runtime-env.js'
+
+export { isProductionRuntimeEnv }
 
 let hasLoadedLocalEnv = false
 
@@ -17,14 +20,6 @@ function parseEnvLine(line) {
   return key ? { key, value } : null
 }
 
-function getAppEnv() {
-  return (
-    [process.env.APP_ENV, process.env.VERCEL_ENV, 'development']
-      .map((value) => String(value || '').trim())
-      .find(Boolean) || 'development'
-  )
-}
-
 export function loadLocalEnvIfPresent({
   cwd = process.cwd(),
   filename = ['.env.local', '.env'],
@@ -32,7 +27,7 @@ export function loadLocalEnvIfPresent({
   if (hasLoadedLocalEnv) return
   hasLoadedLocalEnv = true
 
-  if (process.env.VERCEL || getAppEnv() === 'production' || process.env.VITEST) return
+  if (isProductionRuntimeEnv(process.env) || process.env.VITEST) return
 
   const filenames = Array.isArray(filename) ? filename : [filename]
 

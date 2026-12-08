@@ -17,7 +17,11 @@ vi.mock('../../api/_lib/vercel-blob-store.js', () => ({
   blobPut,
 }))
 
-import { RemoteCorruptError, createSingletonStore } from '../../api/_lib/singleton-store.js'
+import {
+  RemoteCorruptError,
+  createSingletonStore,
+  parsePrimaryStore,
+} from '../../api/_lib/singleton-store.js'
 import { AppError, DataError } from '../../src/lib/errorTypes.js'
 import { createJsonStream } from './store-test-helpers.js'
 
@@ -50,6 +54,11 @@ async function createLocalDataDir() {
 }
 
 describe('api/_lib/singleton-store.js', () => {
+  const originalNodeEnv = process.env.NODE_ENV
+  const originalAppEnv = process.env.APP_ENV
+  const originalVercelEnv = process.env.VERCEL_ENV
+  const originalVercel = process.env.VERCEL
+
   beforeEach(() => {
     vi.clearAllMocks()
     process.env.GCS_BUCKET_PRIVATE = 'jcv-dev-private'
@@ -57,11 +66,20 @@ describe('api/_lib/singleton-store.js', () => {
   })
 
   afterEach(() => {
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV
+    else process.env.NODE_ENV = originalNodeEnv
+    if (originalAppEnv === undefined) delete process.env.APP_ENV
+    else process.env.APP_ENV = originalAppEnv
+    if (originalVercelEnv === undefined) delete process.env.VERCEL_ENV
+    else process.env.VERCEL_ENV = originalVercelEnv
+    if (originalVercel === undefined) delete process.env.VERCEL
+    else process.env.VERCEL = originalVercel
     delete process.env.GCS_BUCKET_PRIVATE
     delete process.env.STORAGE_PRIMARY_TEST_SINGLETON
     delete process.env.STORAGE_SHADOW_READ_TEST_SINGLETON
     delete process.env.STORAGE_SHADOW_WRITE_TEST_SINGLETON
     delete process.env.STORAGE_SHADOW_SAMPLE_SIZE
+    delete process.env.STORAGE_LOCAL_DATA_DIR
   })
 
   it('routes default Vercel operations through the blob store wrapper', async () => {
@@ -1263,5 +1281,43 @@ describe('api/_lib/singleton-store.js', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it('fails closed in NODE_ENV=production when STORAGE_PRIMARY_* is unset (no silent vercel fallback)', async () => {
+    process.env.NODE_ENV = 'production'
+    delete process.env.APP_ENV
+    delete process.env.VERCEL_ENV
+    delete process.env.VERCEL
+    delete process.env.STORAGE_PRIMARY_TEST_SINGLETON
+
+    const store = createStore()
+
+    await expect(store.read({ id: 'alpha' })).rejects.toMatchObject({
+      name: 'PrimaryStoreNotConfiguredError',
+      code: 'STORAGE_PRIMARY_NOT_CONFIGURED',
+    })
+    await expect(store.write({ id: 'alpha' }, { ok: true })).rejects.toMatchObject({
+      name: 'PrimaryStoreNotConfiguredError',
+      code: 'STORAGE_PRIMARY_NOT_CONFIGURED',
+    })
+    expect(blobGet).not.toHaveBeenCalled()
+    expect(blobPut).not.toHaveBeenCalled()
+  })
+
+  it('succeeds in NODE_ENV=production when STORAGE_PRIMARY_* is explicitly local without any blob token', async () => {
+    process.env.NODE_ENV = 'production'
+    process.env.STORAGE_PRIMARY_TEST_SINGLETON = 'local'
+    process.env.STORAGE_LOCAL_DATA_DIR = await createLocalDataDir()
+
+    const store = createStore()
+    await store.write({ id: 'prod-local' }, { ok: true })
+    await expect(store.read({ id: 'prod-local' })).resolves.toEqual({ ok: true })
+    expect(blobGet).not.toHaveBeenCalled()
+    expect(blobPut).not.toHaveBeenCalled()
+  })
+
+  it('keeps explicit non-vercel fallback (e.g. gcs) working in NODE_ENV=production when env is unset', () => {
+    process.env.NODE_ENV = 'production'
+    expect(parsePrimaryStore('', { envName: 'STORAGE_PRIMARY_BRAIN', fallback: 'gcs' })).toBe('gcs')
   })
 })

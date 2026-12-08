@@ -1,3 +1,8 @@
+import http from 'node:http'
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 
 import { resolveAlert } from '../../scripts/notify-alert.mjs'
@@ -133,5 +138,120 @@ describe('resolveAlert', () => {
       )
     ).toEqual({ ok: false, reason: 'missing_github_token' })
     expect(execFile).not.toHaveBeenCalled()
+  })
+
+  it('sends recovery notice via Telegram and clears dedupe marker when GITHUB_TOKEN is absent', async () => {
+    const sent = []
+    const server = http.createServer((req, res) => {
+      let body = ''
+      req.setEncoding('utf8')
+      req.on('data', (chunk) => {
+        body += chunk
+      })
+      req.on('end', () => {
+        sent.push(JSON.parse(body))
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ ok: true, result: { message_id: 91 } }))
+      })
+    })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const apiBase = `http://127.0.0.1:${server.address().port}`
+    const dedupeDir = await mkdtemp(path.join(os.tmpdir(), 'resolve-tg-dedupe-'))
+    const markerFile = path.join(
+      dedupeDir,
+      `${createHash('sha256').update(dedupeKey, 'utf8').digest('hex')}.json`
+    )
+    await writeFile(markerFile, JSON.stringify({ dedupeKey }), 'utf8')
+    const { execFile } = fakeGh()
+
+    try {
+      const result = await resolveAlert(
+        { dedupeKey, comment: 'Recovered' },
+        {
+          execFileImpl: execFile,
+          env: {
+            TELEGRAM_BOT_TOKEN: '123456:TEST_SYNTHETIC_BOT_SECRET',
+            TELEGRAM_CHAT_ID: '99887766',
+            TELEGRAM_API_BASE: apiBase,
+            OPS_ALERT_DEDUPE_DIR: dedupeDir,
+          },
+          logger: { warn: vi.fn() },
+        }
+      )
+      expect(result).toEqual({ ok: true, resolved: [], channel: 'telegram' })
+      expect(execFile).not.toHaveBeenCalled()
+      expect(sent).toHaveLength(1)
+      expect(sent[0].text).toContain(`[ops-alert] RESOLVED ${dedupeKey}`)
+      expect(sent[0].text).toContain('Recovered')
+      await expect(stat(markerFile)).rejects.toMatchObject({ code: 'ENOENT' })
+    } finally {
+      await rm(dedupeDir, { recursive: true, force: true })
+      await new Promise((resolve) => server.close(resolve))
+    }
+  })
+
+  it('preserves Telegram dedupe marker when recovery notice send fails', async () => {
+    const dedupeDir = await mkdtemp(path.join(os.tmpdir(), 'resolve-tg-fail-'))
+    const markerFile = path.join(
+      dedupeDir,
+      `${createHash('sha256').update(dedupeKey, 'utf8').digest('hex')}.json`
+    )
+    await writeFile(markerFile, JSON.stringify({ dedupeKey }), 'utf8')
+
+    try {
+      const result = await resolveAlert(
+        { dedupeKey, comment: 'Recovered' },
+        {
+          fetchImpl: vi.fn(async () => new Response('upstream error', { status: 500 })),
+          env: {
+            TELEGRAM_BOT_TOKEN: '123456:TEST_SYNTHETIC_BOT_SECRET',
+            TELEGRAM_CHAT_ID: '99887766',
+            OPS_ALERT_DEDUPE_DIR: dedupeDir,
+          },
+          logger: { warn: vi.fn() },
+        }
+      )
+      expect(result).toEqual({
+        ok: false,
+        resolved: [],
+        channel: 'telegram',
+        reason: 'telegram_send_failed',
+      })
+      const stillThere = await stat(markerFile)
+      expect(stillThere.isFile()).toBe(true)
+    } finally {
+      await rm(dedupeDir, { recursive: true, force: true })
+    }
+  })
+
+  it('truncates overlong recovery comments to 4000 chars and omits reason when gh is absent after Telegram ok', async () => {
+    const sent = []
+    const fetchImpl = vi.fn(async (_url, init) => {
+      sent.push(JSON.parse(init.body))
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 92 } }), { status: 200 })
+    })
+    const { execFile } = fakeGh({ fail: () => true })
+
+    const result = await resolveAlert(
+      { dedupeKey, comment: 'x'.repeat(5000) },
+      {
+        fetchImpl,
+        execFileImpl: execFile,
+        ghCandidates: ['/nonexistent/gh'],
+        env: {
+          GITHUB_TOKEN: 'gh-token',
+          GITHUB_REPOSITORY: 'qw2811569/portfolio-dashboard',
+          TELEGRAM_BOT_TOKEN: '123456:TEST_SYNTHETIC_BOT_SECRET',
+          TELEGRAM_CHAT_ID: '99887766',
+        },
+        logger: { warn: vi.fn() },
+      }
+    )
+
+    expect(sent).toHaveLength(1)
+    expect(sent[0].text.length).toBeLessThanOrEqual(4000)
+    expect(sent[0].text.endsWith('...[truncated]')).toBe(true)
+    expect(result).toEqual({ ok: true, resolved: [], channel: 'telegram' })
+    expect('reason' in result).toBe(false)
   })
 })

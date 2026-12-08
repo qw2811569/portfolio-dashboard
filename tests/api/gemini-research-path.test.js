@@ -88,11 +88,11 @@ describe('gemini-research API path containment', () => {
     vi.clearAllMocks()
   })
 
-  it('serves a legitimate file inside GEMINI_DIR', async () => {
+  it('returns 410 retired for an in-bounds file request with zero filesystem reads', async () => {
     const response = await getFile('news-2026-06-01.json')
-    expect(response.statusCode).toBe(200)
-    expect(response.body).toMatchObject({ freshness: '2026-06-01' })
-    expect(fsState.reads).toEqual([join(GEMINI_DIR, 'news-2026-06-01.json')])
+    expect(response.statusCode).toBe(410)
+    expect(response.body).toMatchObject({ retired: true })
+    expect(fsState.reads).toHaveLength(0)
   })
 
   it.each([
@@ -129,9 +129,18 @@ describe('gemini-research API path containment', () => {
     expect(fsState.reads).toHaveLength(0)
   })
 
-  it('returns 404 (not 403) for a non-existent file still inside GEMINI_DIR', async () => {
+  it('returns 410 retired (not 403) for a non-existent file still inside GEMINI_DIR', async () => {
     const response = await getFile('missing-2026-06-01.json')
-    expect(response.statusCode).toBe(404)
-    expect(response.body).toEqual({ error: 'File not found' })
+    expect(response.statusCode).toBe(410)
+    expect(response.body).toMatchObject({ retired: true })
+    expect(fsState.reads).toHaveLength(0)
+  })
+
+  it('returns 410 retired with empty files array when listing without ?file', async () => {
+    const response = createMockResponse()
+    await handler({ method: 'GET', query: {}, headers: {} }, response)
+    expect(response.statusCode).toBe(410)
+    expect(response.body).toMatchObject({ retired: true, files: [] })
+    expect(fsState.reads).toHaveLength(0)
   })
 })

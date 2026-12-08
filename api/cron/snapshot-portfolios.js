@@ -14,6 +14,17 @@ import { readLastSuccess, writeLastSuccess } from '../_lib/last-success-store.js
 import { recordSilentDrop } from '../_lib/silentDropLog.js'
 import { fetchSignedBlobJson, resolveInternalApiOrigin } from '../_lib/signed-url.js'
 import { blobList } from '../_lib/vercel-blob-store.js'
+import { gcsRead } from '../_lib/gcs-storage.js'
+import { resolveStorageLocalDataDir } from '../_lib/local-data-root.js'
+import { isProductionRuntimeEnv } from '../_lib/runtime-env.js'
+import { createPrimaryStoreNotConfiguredError } from '../_lib/singleton-store.js'
+import { bufferToUtf8 } from '../_lib/storage-divergence-log.js'
+import {
+  createFlatDataPathResolver,
+  createLocalCorruptError,
+  createNestedDataPathResolver,
+  readTextFileWithVersion,
+} from '../_lib/local-json-store.js'
 
 import { markCronOutcome } from '../../src/lib/cronLastSuccess.js'
 import { withCronLock } from '../_lib/cron-lock.js'
@@ -60,19 +71,152 @@ function dedupePortfolioIds(values = []) {
   )
 }
 
+const PRIMARY_READ_BACKENDS = new Set(['vercel', 'gcs', 'local'])
+
+export function resolvePortfolioReadBackend({
+  storagePrimary = process.env.STORAGE_PRIMARY_PORTFOLIO_HOLDINGS,
+  token = '',
+  listImpl = blobList,
+  gcsReadImpl = null,
+  localDataDir = '',
+} = {}) {
+  const configured = String(storagePrimary || '')
+    .trim()
+    .toLowerCase()
+  if (configured) {
+    if (PRIMARY_READ_BACKENDS.has(configured)) return configured
+    throw new Error(
+      `[snapshot-portfolios] STORAGE_PRIMARY_PORTFOLIO_HOLDINGS must be "vercel", "gcs", or "local"; received "${configured}"`
+    )
+  }
+  if (typeof gcsReadImpl === 'function') return 'gcs'
+  if (String(localDataDir || '').trim()) return 'local'
+  if (listImpl !== blobList) return 'vercel'
+  if (isProductionRuntimeEnv(process.env)) {
+    throw createPrimaryStoreNotConfiguredError(
+      'STORAGE_PRIMARY_PORTFOLIO_HOLDINGS',
+      'snapshot-portfolios'
+    )
+  }
+  if (String(process.env.GCS_BUCKET_PRIVATE || '').trim()) return 'gcs'
+  if (String(token || '').trim()) return 'vercel'
+  if (String(process.env.STORAGE_LOCAL_DATA_DIR || '').trim()) return 'local'
+  return 'vercel'
+}
+
+function assertFormalStoreConfigured(backend, { gcsReadImpl = null, localDataDir = '' } = {}) {
+  if (backend === 'gcs') {
+    const bucket = String(process.env.GCS_BUCKET_PRIVATE || '').trim()
+    if (!bucket && typeof gcsReadImpl !== 'function') {
+      throw new Error('GCS_BUCKET_PRIVATE is required for snapshot-portfolios GCS reads')
+    }
+    return { bucket }
+  }
+  if (backend === 'local') {
+    const dataDir = String(localDataDir || '').trim() || resolveStorageLocalDataDir()
+    if (!dataDir) {
+      throw new Error('STORAGE_LOCAL_DATA_DIR is required for snapshot-portfolios local reads')
+    }
+    return { dataDir }
+  }
+  return {}
+}
+
+async function readJsonFromFormalStore(
+  key,
+  { backend, gcsReadImpl = null, localDataDir = '' } = {}
+) {
+  if (backend === 'gcs') {
+    const { bucket } = assertFormalStoreConfigured('gcs', { gcsReadImpl })
+    const raw = await (gcsReadImpl || gcsRead)(bucket, key)
+    if (!raw) return { found: false, payload: null }
+    const text = bufferToUtf8(raw.body)
+    let parsed
+    try {
+      parsed = JSON.parse(text)
+    } catch (parseError) {
+      return {
+        found: true,
+        payload: null,
+        readError: createRemoteCorruptError('gcs', key, parseError, 'snapshot-portfolios'),
+      }
+    }
+    if (parsed === null) {
+      return {
+        found: true,
+        payload: null,
+        readError: createRemoteCorruptError(
+          'gcs',
+          key,
+          createStoredNullPayloadError(key, 'snapshot-portfolios'),
+          'snapshot-portfolios'
+        ),
+      }
+    }
+    return { found: true, payload: parsed }
+  }
+
+  if (backend === 'local') {
+    const { dataDir } = assertFormalStoreConfigured('local', { localDataDir })
+    const nestedPath = createNestedDataPathResolver(dataDir)(key)
+    let resolvedPath = nestedPath
+    let localResult = await readTextFileWithVersion(nestedPath, {
+      loggerPrefix: 'snapshot-portfolios',
+    })
+    if (!localResult) {
+      const flatPath = createFlatDataPathResolver(dataDir)(key)
+      localResult = await readTextFileWithVersion(flatPath, {
+        loggerPrefix: 'snapshot-portfolios',
+      })
+      resolvedPath = flatPath
+    }
+    if (!localResult) return { found: false, payload: null }
+    let parsed
+    try {
+      parsed = JSON.parse(localResult.rawBody)
+    } catch (parseError) {
+      return {
+        found: true,
+        payload: null,
+        readError: createLocalCorruptError(resolvedPath, parseError, 'snapshot-portfolios'),
+      }
+    }
+    if (parsed === null) {
+      return {
+        found: true,
+        payload: null,
+        readError: createLocalCorruptError(
+          resolvedPath,
+          createStoredNullPayloadError(key, 'snapshot-portfolios'),
+          'snapshot-portfolios'
+        ),
+      }
+    }
+    return { found: true, payload: parsed }
+  }
+
+  throw new Error(`[snapshot-portfolios] unsupported formal read backend: ${backend}`)
+}
+
 // Returns { found, payload }. `found` is true ONLY when a blob actually exists — the caller can then distinguish a
 // genuinely ABSENT blob (found:false, a safe no-op) from a PRESENT-but-corrupt one (found:true with a null/malformed
 // payload, which must fail rather than silently coerce to empty). Collapsing both to `null` (the old return) let a
 // wrong-shape or JSON-literal-null 2xx body masquerade as "no data" and leave a stale-green marker.
 async function readJsonFromFirstBlob(
   prefix,
-  { token, listImpl = blobList, fetchImpl = fetch, origin, strict = false } = {}
+  {
+    token,
+    listImpl = blobList,
+    fetchImpl = fetch,
+    origin,
+    strict = false,
+    label = 'active-portfolios registry',
+  } = {}
 ) {
   // strict (Codex R6 on #1125): "cannot read" is not "absent" — no token, or a list
   // response without a `blobs` array, must not fold into found:false
   if (!token) {
-    if (strict)
-      throw new Error(`active-portfolios registry unreadable: no blob token for ${prefix}`)
+    if (strict) throw new Error(`${label} unreadable: no blob token for ${prefix}`)
     return { found: false, payload: null }
   }
 
@@ -84,7 +228,7 @@ async function readJsonFromFirstBlob(
     `active-portfolio list ${prefix}`
   )
   if (strict && !Array.isArray(response?.blobs)) {
-    throw new Error(`active-portfolios registry unreadable: malformed list response for ${prefix}`)
+    throw new Error(`${label} unreadable: malformed list response for ${prefix}`)
   }
   const blob = Array.isArray(response?.blobs) ? response.blobs[0] : null
   if (!blob?.url && !blob?.pathname) return { found: false, payload: null }
@@ -115,6 +259,9 @@ export async function loadActivePortfolioIds({
   listImpl = blobList,
   fetchImpl = fetch,
   origin,
+  storagePrimary,
+  gcsReadImpl = null,
+  localDataDir = '',
   // strict (the close collector, HPI §2.2 v12): a registry it cannot READ throws — it
   // is not an empty registry — and an EXISTING registry whose id array is empty is a
   // genuine `[]`. Default (the snapshot job): owner fallback for both. An ABSENT
@@ -124,15 +271,32 @@ export async function loadActivePortfolioIds({
   const requested = dedupePortfolioIds(requestedPortfolioIds)
   if (requested.length > 0) return requested
 
+  const backend = resolvePortfolioReadBackend({
+    storagePrimary,
+    token,
+    listImpl,
+    gcsReadImpl,
+    localDataDir,
+  })
+  assertFormalStoreConfigured(backend, { gcsReadImpl, localDataDir })
+
   let registry
   try {
-    registry = await readJsonFromFirstBlob(ACTIVE_PORTFOLIOS_KEY, {
-      token,
-      listImpl,
-      fetchImpl,
-      origin,
-      strict,
-    })
+    if (backend === 'vercel') {
+      registry = await readJsonFromFirstBlob(ACTIVE_PORTFOLIOS_KEY, {
+        token,
+        listImpl,
+        fetchImpl,
+        origin,
+        strict,
+      })
+    } else {
+      registry = await readJsonFromFormalStore(ACTIVE_PORTFOLIOS_KEY, {
+        backend,
+        gcsReadImpl,
+        localDataDir,
+      })
+    }
   } catch (error) {
     if (strict) {
       const unreadable = new Error(
@@ -177,6 +341,9 @@ export async function loadPortfolioHoldings(
     token = getBlobToken(),
     listImpl = blobList,
     fetchImpl = fetch,
+    storagePrimary,
+    gcsReadImpl = null,
+    localDataDir = '',
   } = {}
 ) {
   if (portfolioId === OWNER_PORTFOLIO_ID) {
@@ -214,10 +381,25 @@ export async function loadPortfolioHoldings(
     return payload.holdings
   }
 
-  const { found, payload, readError } = await readJsonFromFirstBlob(
-    `portfolios/${portfolioId}/holdings/latest.json`,
-    { token, listImpl, fetchImpl, origin }
-  )
+  const holdingsKey = `portfolios/${portfolioId}/holdings/latest.json`
+  const backend = resolvePortfolioReadBackend({
+    storagePrimary,
+    token,
+    listImpl,
+    gcsReadImpl,
+    localDataDir,
+  })
+  const { found, payload, readError } =
+    backend === 'vercel'
+      ? await readJsonFromFirstBlob(holdingsKey, {
+          token,
+          listImpl,
+          fetchImpl,
+          origin,
+          strict: true,
+          label: `portfolio ${portfolioId} holdings`,
+        })
+      : await readJsonFromFormalStore(holdingsKey, { backend, gcsReadImpl, localDataDir })
 
   // A genuinely ABSENT holdings blob (found:false) is a legitimate no-op → []. But a blob that EXISTS with a wrong
   // shape (no holdings array — including a JSON-literal null body, which fetchSignedBlobJson returns verbatim) is
@@ -518,6 +700,9 @@ export async function snapshotPortfolios({
   token = getBlobToken(),
   listImpl = blobList,
   fetchImpl = fetch,
+  storagePrimary,
+  gcsReadImpl = null,
+  localDataDir = '',
   now = new Date(),
   timeZone = DEFAULT_TIMEZONE,
   loadPrices = (date, options) =>
@@ -534,7 +719,15 @@ export async function snapshotPortfolios({
   const requestedIds = portfolioIds === null ? null : dedupePortfolioIds(portfolioIds)
   const resolvedPortfolioIds =
     requestedIds === null
-      ? await loadActivePortfolioIds({ token, listImpl, fetchImpl, origin })
+      ? await loadActivePortfolioIds({
+          token,
+          listImpl,
+          fetchImpl,
+          origin,
+          storagePrimary,
+          gcsReadImpl,
+          localDataDir,
+        })
       : requestedIds
   const date = formatSnapshotDate(now, timeZone)
   const summary = {
@@ -562,6 +755,9 @@ export async function snapshotPortfolios({
         token,
         listImpl,
         fetchImpl,
+        storagePrimary,
+        gcsReadImpl,
+        localDataDir,
       })
 
       if (!Array.isArray(holdings) || holdings.length === 0) {
@@ -679,7 +875,6 @@ export default async function handler(req, res) {
   }
 
   const token = getBlobToken()
-  if (!token) return res.status(500).json({ error: 'blob token not configured' })
 
   // F-#133: wrap work + marker writes inside withCronLock so a stale in-flight run and a
   // fresh systemd firing cannot race on the same blob keys. The success/failure markers

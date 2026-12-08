@@ -29,6 +29,7 @@ import {
   stableJsonStringify,
 } from './storage-divergence-log.js'
 import { resolveStorageLocalDataDir } from './local-data-root.js'
+import { isProductionRuntimeEnv } from './runtime-env.js'
 
 export const DEFAULT_PRIMARY_STORE = 'vercel'
 export const PRIMARY_STORES = new Set(['vercel', 'gcs', 'local'])
@@ -39,12 +40,26 @@ function getPublicBlobToken() {
   return String(process.env.PUB_BLOB_READ_WRITE_TOKEN || '').trim()
 }
 
+export function createPrimaryStoreNotConfiguredError(envName, loggerPrefix = 'singleton-store') {
+  const error = new Error(
+    `[${loggerPrefix}] ${envName || 'STORAGE_PRIMARY'} must be explicitly configured (${PRIMARY_STORE_ERROR_MESSAGE}) in production; refusing silent fallback to "vercel"`
+  )
+  error.name = 'PrimaryStoreNotConfiguredError'
+  error.code = 'STORAGE_PRIMARY_NOT_CONFIGURED'
+  return error
+}
+
 export function parsePrimaryStore(
   value,
   { envName, fallback = DEFAULT_PRIMARY_STORE, loggerPrefix = 'singleton-store' } = {}
 ) {
   const candidate = String(value || '').trim()
-  if (!candidate) return fallback
+  if (!candidate) {
+    if (!fallback || (isProductionRuntimeEnv(process.env) && fallback === 'vercel')) {
+      throw createPrimaryStoreNotConfiguredError(envName, loggerPrefix)
+    }
+    return fallback
+  }
   if (PRIMARY_STORES.has(candidate)) return candidate
   throw new Error(
     `[${loggerPrefix}] ${envName} must be ${PRIMARY_STORE_ERROR_MESSAGE}; received "${candidate}"`

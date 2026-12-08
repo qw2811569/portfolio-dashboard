@@ -1,3 +1,7 @@
+import http from 'node:http'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { notifyAlert } from '../../scripts/notify-alert.mjs'
 
@@ -214,5 +218,157 @@ describe('scripts/notify-alert.mjs', () => {
     })
     expect(result).toMatchObject({ ok: true, action: 'created' })
     expect(calls.some((call) => call.args[0] === 'issue' && call.args[1] === 'comment')).toBe(false)
+  })
+
+  it('sends to Telegram without GITHUB_TOKEN using a local HTTP server and deduplicates via OPS_ALERT_DEDUPE_DIR', async () => {
+    const requests = []
+    const server = http.createServer((req, res) => {
+      let body = ''
+      req.setEncoding('utf8')
+      req.on('data', (chunk) => {
+        body += chunk
+      })
+      req.on('end', () => {
+        requests.push({ url: req.url, method: req.method, body: JSON.parse(body) })
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ ok: true, result: { message_id: 77 } }))
+      })
+    })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    const apiBase = `http://127.0.0.1:${address.port}`
+    const dedupeDir = await mkdtemp(path.join(os.tmpdir(), 'notify-tg-dedupe-'))
+    const { execFile } = createExecFileMock()
+    const logger = warnLogger()
+
+    try {
+      const env = {
+        NODE_ENV: 'production',
+        TELEGRAM_BOT_TOKEN: '123456:TEST_SYNTHETIC_BOT_SECRET',
+        TELEGRAM_CHAT_ID: '99887766',
+        TELEGRAM_API_BASE: apiBase,
+        OPS_ALERT_DEDUPE_DIR: dedupeDir,
+      }
+      const first = await notifyAlert(baseInput, {
+        execFile,
+        env,
+        now: new Date('2026-12-08T10:00:00.000Z'),
+        logger,
+      })
+      expect(first).toMatchObject({
+        ok: true,
+        action: 'sent',
+        channel: 'telegram',
+        messageId: 77,
+      })
+      expect(execFile).not.toHaveBeenCalled()
+      expect(requests).toHaveLength(1)
+      expect(requests[0]).toMatchObject({
+        method: 'POST',
+        url: '/bot123456:TEST_SYNTHETIC_BOT_SECRET/sendMessage',
+        body: {
+          chat_id: '99887766',
+        },
+      })
+      expect(requests[0].body.text).toContain('[ops-alert] P0 deep-scan')
+      expect(requests[0].body.text).toContain(baseInput.dedupeKey)
+
+      const second = await notifyAlert(baseInput, {
+        execFile,
+        env,
+        now: new Date('2026-12-08T10:05:00.000Z'),
+        logger,
+      })
+      expect(second).toMatchObject({
+        ok: true,
+        action: 'deduped',
+        channel: 'telegram',
+      })
+      expect(requests).toHaveLength(1)
+    } finally {
+      await rm(dedupeDir, { recursive: true, force: true })
+      await new Promise((resolve) => server.close(resolve))
+    }
+  })
+
+  it('still succeeds via Telegram in dual-channel mode when gh CLI is missing', async () => {
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, result: { message_id: 88 } }))
+    })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const apiBase = `http://127.0.0.1:${server.address().port}`
+    const { execFile } = createExecFileMock({ ghMissing: true })
+
+    try {
+      const result = await notifyAlert(baseInput, {
+        execFile,
+        env: {
+          GITHUB_TOKEN: 'gh-token',
+          GITHUB_REPOSITORY: 'qw2811569/portfolio-dashboard',
+          TELEGRAM_BOT_TOKEN: '123456:TEST_SYNTHETIC_BOT_SECRET',
+          TELEGRAM_CHAT_ID: '99887766',
+          TELEGRAM_API_BASE: apiBase,
+        },
+        logger: warnLogger(),
+      })
+      expect(result).toMatchObject({
+        ok: true,
+        action: 'sent',
+        channel: 'telegram',
+        messageId: 88,
+      })
+    } finally {
+      await new Promise((resolve) => server.close(resolve))
+    }
+  })
+
+  it('scrubs TELEGRAM_BOT_TOKEN (raw, URL-encoded, and /bot path segment) from warning logs when Telegram send fails', async () => {
+    const botToken = '123456:SECRET_SHOULD_NOT_LEAK'
+    const logger = warnLogger()
+    const fetchImpl = vi.fn(async () => {
+      throw new Error(
+        `request to https://api.telegram.org/bot${botToken}/sendMessage?t=${encodeURIComponent(botToken)} failed`
+      )
+    })
+
+    const result = await notifyAlert(baseInput, {
+      fetchImpl,
+      env: {
+        TELEGRAM_BOT_TOKEN: botToken,
+        TELEGRAM_CHAT_ID: '99887766',
+      },
+      logger,
+    })
+
+    expect(result).toMatchObject({ skipped: true, reason: 'telegram_send_failed' })
+    expect(logger.warn).toHaveBeenCalled()
+    const dumped = JSON.stringify(logger.warn.mock.calls)
+    expect(dumped).not.toContain(botToken)
+    expect(dumped).not.toContain(encodeURIComponent(botToken))
+    expect(dumped).toContain('/bot[REDACTED]')
+  })
+
+  it('treats HTTP 200 non-JSON or missing ok:true body as failed without writing a dedupe marker', async () => {
+    const dedupeDir = await mkdtemp(path.join(os.tmpdir(), 'notify-tg-malformed-200-'))
+    const responses = ['<html>bad gateway</html>', JSON.stringify({ result: { message_id: 1 } })]
+
+    try {
+      for (const body of responses) {
+        const result = await notifyAlert(baseInput, {
+          fetchImpl: vi.fn(async () => new Response(body, { status: 200 })),
+          env: {
+            TELEGRAM_BOT_TOKEN: '123456:TEST_SYNTHETIC_BOT_SECRET',
+            TELEGRAM_CHAT_ID: '99887766',
+            OPS_ALERT_DEDUPE_DIR: dedupeDir,
+          },
+          logger: warnLogger(),
+        })
+        expect(result).toMatchObject({ skipped: true, reason: 'telegram_send_failed' })
+        expect(await readdir(dedupeDir)).toEqual([])
+      }
+    } finally {
+      await rm(dedupeDir, { recursive: true, force: true })
+    }
   })
 })

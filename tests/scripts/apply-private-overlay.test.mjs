@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import {
   applyPrivateOverlay,
+  assertNoOverlayValuesLeaked,
   assertNonGitTarget,
   loadPrivateOverlayConfig,
   resolveOverlayPath,
@@ -399,5 +400,127 @@ describe('apply-private-overlay：正式 release 私有覆蓋', () => {
         homedir: '/tmp/home',
       })
     ).toBe('/tmp/home/.config/jcv/portfolio-dashboard/private-overlay.json')
+  })
+
+  it('未經 realpath 的別名路徑（如 /tmp vs /private/tmp）、指向目標內的 symlink 父目錄與既有目錄型 receipt 皆須在改檔前 fail closed', () => {
+    const target = createReleaseCopyFixture()
+    const cfgDir = makeTempDir('pd4-recpath-cfg-')
+    const overlayPath = writeFakeOverlayFile(cfgDir)
+    const beforeSeed = fs.readFileSync(path.join(target, 'src', 'seedData.js'), 'utf8')
+
+    // 1. symlink 父目錄指向 targetDir 內部
+    const linkRoot = makeTempDir('pd4-recpath-link-')
+    const linkParent = path.join(linkRoot, 'via-symlink')
+    fs.symlinkSync(target, linkParent)
+    expect(() =>
+      applyPrivateOverlay({
+        targetDir: target,
+        overlayPath,
+        receiptPath: path.join(linkParent, 'receipt.json'),
+      })
+    ).toThrow(/之外/u)
+
+    // 2. macOS /private/tmp vs /tmp 未正規化別名
+    if (target.startsWith('/private/')) {
+      const aliasTarget = target.replace(/^\/private/u, '')
+      if (fs.existsSync(aliasTarget)) {
+        expect(() =>
+          applyPrivateOverlay({
+            targetDir: target,
+            overlayPath,
+            receiptPath: path.join(aliasTarget, 'receipt.json'),
+          })
+        ).toThrow(/之外/u)
+      }
+    }
+
+    // 3. receipt 指向既有目錄
+    const existingDirReceipt = makeTempDir('pd4-recdir-')
+    expect(() =>
+      applyPrivateOverlay({
+        targetDir: target,
+        overlayPath,
+        receiptPath: existingDirReceipt,
+      })
+    ).toThrow(/一般檔案/u)
+
+    // 確認以上三例都在修改任何檔案前中止
+    expect(fs.readFileSync(path.join(target, 'src', 'seedData.js'), 'utf8')).toBe(beforeSeed)
+    expect(fs.existsSync(path.join(target, 'src', 'seedDataDemoinsider.js'))).toBe(true)
+  })
+
+  it('fileRenames.to 路徑格式無效時不洩漏目標檔名；from 錯字或非規範佔位字樣一律 fail closed', () => {
+    const cfgDir = makeTempDir('pd4-val-cfg-')
+
+    // 1. fileRenames[0].to 格式無效，錯誤訊息不得洩漏目標值
+    const badRenameCfg = makeFakeOverlayConfig({
+      fileRenames: [
+        { from: 'src/seedDataDemoinsider.js', to: '/src/seedDataFakeinsider.js' },
+      ],
+    })
+    const badRenamePath = path.join(cfgDir, 'bad-rename.json')
+    writeFile(badRenamePath, `${JSON.stringify(badRenameCfg)}\n`, 0o600)
+    let renameErr = ''
+    try {
+      loadPrivateOverlayConfig(badRenamePath)
+    } catch (err) {
+      renameErr = err.message
+    }
+    expect(renameErr).toMatch(/fileRenames\[0\]\.to/u)
+    assertNoFakeTargets(renameErr)
+
+    // 2. from 錯字（必須與規範佔位符完全一致）
+    const badZhCfg = makeFakeOverlayConfig()
+    badZhCfg.strings.zhName.from = '示範丙'
+    const badZhPath = path.join(cfgDir, 'bad-zh.json')
+    writeFile(badZhPath, `${JSON.stringify(badZhCfg)}\n`, 0o600)
+    expect(() => loadPrivateOverlayConfig(badZhPath)).toThrow(/必須為 示範乙/u)
+
+    const badEnCfg = makeFakeOverlayConfig()
+    badEnCfg.strings.enLower.from = 'demoinsder'
+    const badEnPath = path.join(cfgDir, 'bad-en.json')
+    writeFile(badEnPath, `${JSON.stringify(badEnCfg)}\n`, 0o600)
+    expect(() => loadPrivateOverlayConfig(badEnPath)).toThrow(/必須為 demoinsider/u)
+
+    const badCodeCfg = makeFakeOverlayConfig()
+    badCodeCfg.stockCode.from = '9999'
+    const badCodePath = path.join(cfgDir, 'bad-code.json')
+    writeFile(badCodePath, `${JSON.stringify(badCodeCfg)}\n`, 0o600)
+    expect(() => loadPrivateOverlayConfig(badCodePath)).toThrow(/必須為 9990/u)
+  })
+
+  it('assertNoOverlayValuesLeaked 對底線分隔 hex digest 與路徑數字不誤報，但對實際外洩仍攔截', () => {
+    const cfgDir = makeTempDir('pd4-leak-cfg-')
+    const overlayPath = writeFakeOverlayFile(cfgDir)
+    const config = loadPrivateOverlayConfig(overlayPath)
+
+    const hashWithSubstr = `${'a'.repeat(30)}1234${'b'.repeat(30)}`
+    expect(() =>
+      assertNoOverlayValuesLeaked(`sha_${hashWithSubstr}_ok`, config)
+    ).not.toThrow()
+    expect(() =>
+      assertNoOverlayValuesLeaked('code=1234', config)
+    ).toThrow(/私有對照代號/u)
+
+    // CLI 輸出路徑本身含 1234 目錄名時不應在改檔後誤報失敗
+    const targetParent = makeTempDir('pd4-run-1234-')
+    const target = createReleaseCopyFixture()
+    const targetWithDigits = path.join(targetParent, 'release')
+    fs.cpSync(target, targetWithDigits, { recursive: true })
+    const outDir = makeTempDir('pd4-leak-out-')
+    const cli = spawnSync(
+      process.execPath,
+      [
+        CLI_SCRIPT,
+        '--target',
+        targetWithDigits,
+        '--overlay',
+        overlayPath,
+        '--receipt',
+        path.join(outDir, 'r.json'),
+      ],
+      { encoding: 'utf8' }
+    )
+    expect(cli.status).toBe(0)
   })
 })

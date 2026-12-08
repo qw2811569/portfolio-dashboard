@@ -149,10 +149,11 @@ node scripts/build-pd-release.mjs \
   --npm-bin /Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/npm
 ```
 
-打包完成後立即做只讀驗證（確認 release 完整性、`SHA256SUMS`、無殘留佔位字樣，以及 receipt 與 manifest 一致；**注意 receipt、stdout、stderr 一律不會印出真實名稱或真實代號**）：
+打包完成後立即做只讀驗證（確認 release 完整性、`SHA256SUMS`、已套用私有覆蓋且無殘留佔位字樣，以及 receipt 與 manifest 一致；`--verify` 預設強制要求 `overlayDigest`，僅測試可用 `--allow-no-overlay` 略過；**注意 receipt、stdout、stderr 一律不會印出真實名稱或真實代號**）：
 
 ```bash
 node scripts/build-pd-release.mjs --verify "${RELEASE_ROOT}"
+# 預期輸出含：VERIFY OK ... overlay=<OVERLAY_DIGEST>
 (cd "${RELEASE_ROOT}" && shasum -a 256 -c SHA256SUMS >/dev/null && echo "SHA256SUMS OK")
 cat "${RELEASE_ROOT}/dist/release-manifest.json"
 cat "${RECEIPT_FILE}"

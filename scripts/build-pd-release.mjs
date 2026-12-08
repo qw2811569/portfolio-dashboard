@@ -27,7 +27,9 @@ import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import {
   applyPrivateOverlay,
+  assertNoOverlayValuesLeaked,
   assertNoResidualPlaceholders,
+  assertReceiptPathOutsideTarget,
   loadPrivateOverlayConfig,
   resolveOverlayPath,
   sanitizeOverlayValues,
@@ -181,6 +183,7 @@ export function parseArgs(argv) {
    *   skipInstall: boolean,
    *   allowDirty: boolean,
    *   allowNoNodeModules: boolean,
+   *   allowNoOverlay: boolean,
    *   json: boolean,
    *   help: boolean,
    * }} */
@@ -200,6 +203,7 @@ export function parseArgs(argv) {
     skipInstall: false,
     allowDirty: false,
     allowNoNodeModules: false,
+    allowNoOverlay: false,
     json: false,
     help: false,
   }
@@ -228,6 +232,10 @@ export function parseArgs(argv) {
     }
     if (flag === '--allow-no-node-modules') {
       opts.allowNoNodeModules = true
+      continue
+    }
+    if (flag === '--allow-no-overlay') {
+      opts.allowNoOverlay = true
       continue
     }
     if (flag === '--json') {
@@ -859,6 +867,9 @@ export function verifyRelease(releaseDir, { requireNodeModules = true, requireOv
     if (!FULL_HASH_RE.test(String(canonical.overlayDigest))) {
       throw new Error('.jcv-release-manifest.json 的 overlayDigest 無效')
     }
+    if (canonical.overlaySha256 !== undefined && !FULL_HASH_RE.test(String(canonical.overlaySha256))) {
+      throw new Error('.jcv-release-manifest.json 的 overlaySha256 無效')
+    }
     if (publicManifest?.overlayDigest !== canonical.overlayDigest) {
       throw new Error('dist/release-manifest.json 與 .jcv-release-manifest.json 的 overlayDigest 不一致')
     }
@@ -913,6 +924,9 @@ export function verifyRelease(releaseDir, { requireNodeModules = true, requireOv
   }
 
   assertLocalImportsResolved(root)
+  if (canonical.overlayDigest !== undefined) {
+    assertNoResidualPlaceholders(root)
+  }
 
   return {
     ok: true,
@@ -1101,6 +1115,7 @@ function prepareOverlayWorkCopy(sourceRoot, overlayConfig, { skipBuild }) {
  *   skipBuild?: boolean,
  *   skipInstall?: boolean,
  *   allowDirty?: boolean,
+ *   json?: boolean,
  *   env?: NodeJS.ProcessEnv,
  *   getUid?: (() => number) | null,
  * }} [options]
@@ -1138,12 +1153,10 @@ export function buildRelease(options = {}) {
       targetDir,
       getUid: options.getUid ?? null,
     })
-    receiptPath = path.resolve(
-      options.overlayReceipt || path.join(outRoot, 'overlay-receipts', `${sha}.json`)
+    receiptPath = assertReceiptPathOutsideTarget(
+      options.overlayReceipt || path.join(outRoot, 'overlay-receipts', `${sha}.json`),
+      targetDir
     )
-    if (isInside(targetDir, receiptPath)) {
-      throw new Error(`overlay receipt 必須位於 release 目錄之外：${receiptPath}`)
-    }
   }
 
   const nodeBin = options.nodeBin || process.execPath
@@ -1198,13 +1211,12 @@ export function buildRelease(options = {}) {
   let workCopyDir = null
   let overlayResult = null
   let writtenReceiptPath = null
+  let published = false
 
   try {
     let effectiveSource = sourceRoot
     if (useOverlay && preloadedConfig && overlayPath && receiptPath) {
-      if (isInside(stagingDir, receiptPath)) {
-        throw new Error(`overlay receipt 不得位於 staging 目錄內：${receiptPath}`)
-      }
+      assertReceiptPathOutsideTarget(receiptPath, stagingDir)
       workCopyDir = prepareOverlayWorkCopy(sourceRoot, preloadedConfig, {
         skipBuild: Boolean(options.skipBuild),
       })
@@ -1330,6 +1342,7 @@ export function buildRelease(options = {}) {
       fs.mkdirSync(path.dirname(receiptPath), { recursive: true })
     }
     fs.renameSync(stagingDir, targetDir)
+    published = true
     if (overlayResult && receiptPath) {
       writtenReceiptPath = writeReceiptFile(
         receiptPath,
@@ -1340,6 +1353,9 @@ export function buildRelease(options = {}) {
     }
   } catch (error) {
     fs.rmSync(stagingDir, { recursive: true, force: true })
+    if (published && fs.existsSync(targetDir)) {
+      fs.rmSync(targetDir, { recursive: true, force: true })
+    }
     if (preloadedConfig) {
       const safeMsg = sanitizeOverlayValues(
         error instanceof Error ? error.message : String(error),
@@ -1355,13 +1371,22 @@ export function buildRelease(options = {}) {
   }
 
   const summary = summarizeRelease(targetDir)
-  if (writtenReceiptPath) {
-    return {
-      ...summary,
-      overlayReceiptPath: writtenReceiptPath,
-    }
+  const finalSummary = writtenReceiptPath
+    ? {
+        ...summary,
+        overlayReceiptPath: writtenReceiptPath,
+      }
+    : summary
+  if (overlayResult) {
+    const ignorePaths = [finalSummary.releaseDir, finalSummary.overlayReceiptPath || '']
+    assertNoOverlayValuesLeaked(JSON.stringify(finalSummary, null, 2), overlayResult.config, {
+      ignorePaths,
+    })
+    assertNoOverlayValuesLeaked(formatHumanSummary(finalSummary), overlayResult.config, {
+      ignorePaths,
+    })
   }
-  return summary
+  return finalSummary
 }
 
 function formatBytes(bytes) {
@@ -1370,27 +1395,36 @@ function formatBytes(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`
 }
 
-function printHumanSummary(summary) {
-  console.log(`[build-pd-release] OK: ${summary.releaseDir}`)
-  console.log(`  SHA: ${summary.targetSha}`)
+function formatHumanSummary(summary) {
+  const lines = [
+    `[build-pd-release] OK: ${summary.releaseDir}`,
+    `  SHA: ${summary.targetSha}`,
+  ]
   if (summary.overlayDigest) {
-    console.log(`  Overlay digest: ${summary.overlayDigest}`)
+    lines.push(`  Overlay digest: ${summary.overlayDigest}`)
   }
   if (summary.overlayReceiptPath) {
-    console.log(`  Overlay receipt: ${summary.overlayReceiptPath}`)
+    lines.push(`  Overlay receipt: ${summary.overlayReceiptPath}`)
   }
-  console.log(`  Files (excluding node_modules): ${summary.fileCount}`)
-  console.log(`  Code + dist size: ${formatBytes(summary.codeAndDistBytes)} (${summary.codeAndDistBytes} B)`)
-  console.log(`  node_modules size: ${formatBytes(summary.nodeModulesBytes)} (${summary.nodeModulesBytes} B)`)
-  console.log(`  Total size: ${formatBytes(summary.totalBytes)} (${summary.totalBytes} B)`)
-  console.log('  Sections:')
+  lines.push(
+    `  Files (excluding node_modules): ${summary.fileCount}`,
+    `  Code + dist size: ${formatBytes(summary.codeAndDistBytes)} (${summary.codeAndDistBytes} B)`,
+    `  node_modules size: ${formatBytes(summary.nodeModulesBytes)} (${summary.nodeModulesBytes} B)`,
+    `  Total size: ${formatBytes(summary.totalBytes)} (${summary.totalBytes} B)`,
+    '  Sections:'
+  )
   for (const [name, info] of Object.entries(summary.sections).sort(([a], [b]) => compareCodepoints(a, b))) {
-    console.log(`    - ${name}: ${info.files} files, ${formatBytes(info.bytes)} (${info.bytes} B)`)
+    lines.push(`    - ${name}: ${info.files} files, ${formatBytes(info.bytes)} (${info.bytes} B)`)
   }
-  console.log('  dist/ artifacts:')
+  lines.push('  dist/ artifacts:')
   for (const item of summary.distFiles) {
-    console.log(`    - ${item.path}: ${formatBytes(item.bytes)} (${item.bytes} B)`)
+    lines.push(`    - ${item.path}: ${formatBytes(item.bytes)} (${item.bytes} B)`)
   }
+  return lines.join('\n')
+}
+
+function printHumanSummary(summary) {
+  console.log(formatHumanSummary(summary))
 }
 
 function printUsage() {
@@ -1412,7 +1446,8 @@ function printUsage() {
   --skip-build              跳過 npm run build 與 check:no-test-fixtures-in-build
   --skip-install            跳過 npm ci --omit=dev --ignore-scripts
   --allow-dirty             允許來源 git 工作樹未乾淨時打包（限測試）
-  --verify <dir>            驗證既有 release 目錄完整性與 SHA256SUMS
+  --verify <dir>            驗證既有 release 目錄完整性與 SHA256SUMS（預設要求已套用私有覆蓋）
+  --allow-no-overlay        驗證時允許未套用私有覆蓋（僅限 --no-private-overlay 測試產物）
   --allow-no-node-modules   驗證時不檢查 node_modules（限跳過安裝的測試產物）
   --json                    以 JSON 格式輸出結果`)
 }
@@ -1435,9 +1470,15 @@ if (isDirectRun()) {
       process.exit(0)
     }
     if (opts.verify) {
-      const result = verifyRelease(opts.verify, { requireNodeModules: !opts.allowNoNodeModules })
+      const result = verifyRelease(opts.verify, {
+        requireNodeModules: !opts.allowNoNodeModules,
+        requireOverlayDigest: !opts.allowNoOverlay,
+      })
       if (opts.json) console.log(JSON.stringify(result, null, 2))
-      else console.log(`[build-pd-release] VERIFY OK: ${result.releaseDir} (${result.verifiedCount} files, sha=${result.targetSha})`)
+      else
+        console.log(
+          `[build-pd-release] VERIFY OK: ${result.releaseDir} (${result.verifiedCount} files, sha=${result.targetSha}, overlay=${result.overlayDigest || 'none'})`
+        )
       process.exit(0)
     }
     const summary = buildRelease({

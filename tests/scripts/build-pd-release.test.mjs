@@ -744,4 +744,109 @@ describe('build-pd-release：PD-4 私有覆蓋整合（假對照值）', () => {
     expect(rawReceipt).not.toMatch(/fakeinsider/iu)
     expect(rawReceipt).not.toContain('1234')
   })
+
+  it('CLI --verify 預設強制要求已套用私有覆蓋且驗證 overlaySha256 格式與無殘留字樣，--allow-no-overlay 才放行未覆蓋產物', () => {
+    const sourceRoot = createSyntheticRepo()
+    writeFile(
+      path.join(sourceRoot, 'src', 'seedDataDemoinsider.js'),
+      "// 示範乙 / 9990\nexport const INIT_HOLDINGS_DEMOINSIDER = [{ code: '9990', name: '示範乙' }]\n"
+    )
+    writeFile(
+      path.join(sourceRoot, 'scripts', 'run-demoinsider-analysis.mjs'),
+      "console.log('示範乙', '9990', 'demoinsider')\n"
+    )
+    const outRootNoOverlay = makeTempDir('pd4-verify-noov-')
+    buildRelease({
+      sourceRoot,
+      outRoot: outRootNoOverlay,
+      sha: PD4_SAMPLE_SHA,
+      noPrivateOverlay: true,
+      skipBuild: true,
+      skipInstall: true,
+      allowDirty: true,
+    })
+    const noOverlayReleaseDir = path.join(outRootNoOverlay, PD4_SAMPLE_SHA)
+    const cliScript = path.join(REPO, 'scripts', 'build-pd-release.mjs')
+
+    // 未加 --allow-no-overlay 時 CLI --verify 必須失敗
+    const strictVerify = spawnSync(
+      process.execPath,
+      [cliScript, '--verify', noOverlayReleaseDir, '--allow-no-node-modules'],
+      { encoding: 'utf8' }
+    )
+    expect(strictVerify.status).not.toBe(0)
+    expect(strictVerify.stderr).toMatch(/缺少 overlayDigest/u)
+
+    // 加 --allow-no-overlay 才通過並印出 overlay=none
+    const allowNoOverlayVerify = spawnSync(
+      process.execPath,
+      [cliScript, '--verify', noOverlayReleaseDir, '--allow-no-node-modules', '--allow-no-overlay'],
+      { encoding: 'utf8' }
+    )
+    expect(allowNoOverlayVerify.status).toBe(0)
+    expect(allowNoOverlayVerify.stdout).toContain('overlay=none')
+
+    // 已覆蓋 release：--verify 預設通過並印出 overlay=<64-hex>；若竄改 overlaySha256 或含殘留佔位字樣則失敗
+    const outRootOv = makeTempDir('pd4-verify-ov-')
+    const cfgDir = makeTempDir('pd4-verify-cfg-')
+    const overlayPath = writeFakeOverlay(cfgDir, [
+      'src/seedDataDemoinsider.js',
+      'scripts/run-demoinsider-analysis.mjs',
+    ])
+    const receiptPath = path.join(makeTempDir('pd4-verify-rcpt-'), 'receipt.json')
+    const summary = buildRelease({
+      sourceRoot,
+      outRoot: outRootOv,
+      sha: PD4_SAMPLE_SHA,
+      privateOverlay: overlayPath,
+      overlayReceipt: receiptPath,
+      skipBuild: true,
+      skipInstall: true,
+      allowDirty: true,
+    })
+    const ovVerify = spawnSync(
+      process.execPath,
+      [cliScript, '--verify', summary.releaseDir, '--allow-no-node-modules'],
+      { encoding: 'utf8' }
+    )
+    expect(ovVerify.status).toBe(0)
+    expect(ovVerify.stdout).toContain(`overlay=${summary.overlayDigest}`)
+
+    // 無效 overlaySha256 必須被 verifyRelease 拒絕
+    const manifestPath = path.join(summary.releaseDir, '.jcv-release-manifest.json')
+    const origManifest = fs.readFileSync(manifestPath, 'utf8')
+    const badManifest = JSON.parse(origManifest)
+    badManifest.overlaySha256 = 'bad-sha'
+    fs.writeFileSync(manifestPath, `${JSON.stringify(badManifest)}\n`, 'utf8')
+    expect(() =>
+      verifyRelease(summary.releaseDir, { requireNodeModules: false, requireOverlayDigest: true })
+    ).toThrow(/overlaySha256 無效/u)
+  })
+
+  it('receipt 寫入位置無效（如既有目錄或 symlink）時不留下未附 receipt 的 release 目錄', () => {
+    const sourceRoot = createSyntheticRepo()
+    writeFile(
+      path.join(sourceRoot, 'scripts', 'run-demoinsider-analysis.mjs'),
+      "console.log('demoinsider')\n"
+    )
+    const outRoot = makeTempDir('pd4-rollback-out-')
+    const cfgDir = makeTempDir('pd4-rollback-cfg-')
+    const overlayPath = writeFakeOverlay(cfgDir, ['src/seedDataDemoinsider.js'])
+    const badReceiptDir = makeTempDir('pd4-rollback-dir-')
+
+    expect(() =>
+      buildRelease({
+        sourceRoot,
+        outRoot,
+        sha: PD4_SAMPLE_SHA,
+        privateOverlay: overlayPath,
+        overlayReceipt: badReceiptDir,
+        skipBuild: true,
+        skipInstall: true,
+        allowDirty: true,
+      })
+    ).toThrow(/一般檔案/u)
+
+    expect(fs.existsSync(path.join(outRoot, PD4_SAMPLE_SHA))).toBe(false)
+  })
 })

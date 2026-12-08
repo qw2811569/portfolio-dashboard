@@ -26,6 +26,14 @@ export const DEFAULT_OVERLAY_REL_PATH = path.join(
   'private-overlay.json'
 )
 
+export const CANONICAL_PLACEHOLDERS = Object.freeze({
+  zhName: '示範乙',
+  enLower: 'demoinsider',
+  enPascal: 'Demoinsider',
+  enUpper: 'DEMOINSIDER',
+  stockCode: '9990',
+})
+
 const FULL_SHA_RE = /^[0-9a-f]{40}$/u
 const BINARY_EXTS = new Set([
   '.png',
@@ -80,7 +88,7 @@ function isInside(root, target) {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
 }
 
-function resolveRealPathEvenIfMissing(targetPath) {
+export function resolveRealPathEvenIfMissing(targetPath) {
   const resolved = path.resolve(targetPath)
   const suffixParts = []
   let current = resolved
@@ -97,6 +105,36 @@ function resolveRealPathEvenIfMissing(targetPath) {
       current = parent
     }
   }
+}
+
+/**
+ * 確認 receipt 輸出路徑非 symlink、非目錄／非一般檔，且 realpath 位於 targetDir 之外。
+ * @param {string} receiptPath
+ * @param {string | null} [targetDir]
+ * @returns {string} resolvedReceipt
+ */
+export function assertReceiptPathOutsideTarget(receiptPath, targetDir = null) {
+  if (typeof receiptPath !== 'string' || receiptPath.trim() === '') {
+    throw new Error('缺少 --receipt 輸出路徑')
+  }
+  const resolvedReceipt = path.resolve(receiptPath)
+  const receiptLst = lstatExists(resolvedReceipt)
+  if (receiptLst) {
+    if (receiptLst.isSymbolicLink()) {
+      throw new Error(`receipt 輸出路徑不得為 symlink：${resolvedReceipt}`)
+    }
+    if (!receiptLst.isFile()) {
+      throw new Error(`receipt 輸出路徑必須為一般檔案（不能是目錄或其他類型）：${resolvedReceipt}`)
+    }
+  }
+  if (targetDir) {
+    const realTarget = resolveRealPathEvenIfMissing(targetDir)
+    const realReceipt = resolveRealPathEvenIfMissing(resolvedReceipt)
+    if (isInside(realTarget, realReceipt)) {
+      throw new Error(`receipt 必須位於 release 目錄之外：${resolvedReceipt}`)
+    }
+  }
+  return resolvedReceipt
 }
 
 function atomicWriteFile(filePath, content, mode = 0o644) {
@@ -129,16 +167,17 @@ function atomicWriteFile(filePath, content, mode = 0o644) {
   }
 }
 
-function normalizeRelPosixPath(raw, label) {
+function normalizeRelPosixPath(raw, label, { redactValue = false } = {}) {
+  const suffix = redactValue ? '' : `：${raw}`
   if (typeof raw !== 'string' || raw.trim() === '') {
     throw new Error(`私有對照檔 ${label} 必須為非空相對路徑字串`)
   }
   if (raw.includes('\0') || raw.includes('\\') || raw.startsWith('/') || raw.endsWith('/')) {
-    throw new Error(`私有對照檔 ${label} 路徑格式無效：${raw}`)
+    throw new Error(`私有對照檔 ${label} 路徑格式無效${suffix}`)
   }
   const parts = raw.split('/')
   if (parts.some((seg) => seg === '' || seg === '.' || seg === '..')) {
-    throw new Error(`私有對照檔 ${label} 路徑不得含空段、"." 或 ".."：${raw}`)
+    throw new Error(`私有對照檔 ${label} 路徑不得含空段、"." 或 ".."${suffix}`)
   }
   return parts.join('/')
 }
@@ -426,6 +465,12 @@ export function loadPrivateOverlayConfig(overlayPath, options = {}) {
     if (typeof entry.from !== 'string' || entry.from === '') {
       throw new Error(`私有對照檔 strings.${key}.from 必須為非空字串`)
     }
+    const expectedFrom = CANONICAL_PLACEHOLDERS[/** @type {'zhName' | 'enLower' | 'enPascal' | 'enUpper'} */ (key)]
+    if (entry.from !== expectedFrom) {
+      throw new Error(
+        `私有對照檔 strings.${key}.from 必須為 ${expectedFrom}（收到 ${entry.from}）`
+      )
+    }
     if (typeof entry.to !== 'string' || entry.to === '') {
       throw new Error(`私有對照檔 strings.${key}.to 必須為非空字串`)
     }
@@ -455,7 +500,7 @@ export function loadPrivateOverlayConfig(overlayPath, options = {}) {
       throw new Error(`私有對照檔 fileRenames[${idx}] 必須為 { from, to } 物件`)
     }
     const from = normalizeRelPosixPath(item.from, `fileRenames[${idx}].from`)
-    const to = normalizeRelPosixPath(item.to, `fileRenames[${idx}].to`)
+    const to = normalizeRelPosixPath(item.to, `fileRenames[${idx}].to`, { redactValue: true })
     if (from === to) {
       throw new Error(`私有對照檔 fileRenames[${idx}].to 不得等於 from (${from})`)
     }
@@ -478,6 +523,11 @@ export function loadPrivateOverlayConfig(overlayPath, options = {}) {
   }
   if (typeof parsed.stockCode.from !== 'string' || parsed.stockCode.from.trim() === '') {
     throw new Error('私有對照檔 stockCode.from 必須為非空字串')
+  }
+  if (parsed.stockCode.from !== CANONICAL_PLACEHOLDERS.stockCode) {
+    throw new Error(
+      `私有對照檔 stockCode.from 必須為 ${CANONICAL_PLACEHOLDERS.stockCode}（收到 ${parsed.stockCode.from}）`
+    )
   }
   if (typeof parsed.stockCode.to !== 'string' || parsed.stockCode.to.trim() === '') {
     throw new Error('私有對照檔 stockCode.to 必須為非空字串')
@@ -576,18 +626,24 @@ export function sanitizeOverlayValues(text, config) {
 
 /**
  * 確認序列化文字（receipt JSON / stdout）不含任何對照檔的真名、英文 id 或真代號。
- * 檢查 stockCode.to 時先遮罩 40/64 字元 hex digest 與 ISO 時間戳，避免隨機雜湊子字串造成誤報。
+ * 檢查 stockCode.to 時先遮罩 40/64 字元 hex digest、ISO 時間戳與呼叫端傳入的外部目錄路徑，避免誤報。
  * @param {string} text
  * @param {ReturnType<typeof loadPrivateOverlayConfig>} config
+ * @param {{ ignorePaths?: string[] }} [options]
  */
-export function assertNoOverlayValuesLeaked(text, config) {
+export function assertNoOverlayValuesLeaked(text, config, options = {}) {
   const source = String(text ?? '')
+  const ignorePaths = Array.isArray(options.ignorePaths) ? options.ignorePaths : []
   for (const val of config.sensitive.exact) {
     if (!val) continue
     if (val === config.stockCode.to) {
-      const withoutDigestsAndTimestamps = source
-        .replace(/\b[0-9a-f]{64}\b/gu, '<SHA256>')
-        .replace(/\b[0-9a-f]{40}\b/gu, '<SHA1>')
+      let stockCheckSource = source
+      for (const p of ignorePaths) {
+        if (p) stockCheckSource = stockCheckSource.split(p).join('<PATH>')
+      }
+      const withoutDigestsAndTimestamps = stockCheckSource
+        .replace(/(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])/gu, '<SHA256>')
+        .replace(/(?<![0-9a-fA-F])[0-9a-fA-F]{40}(?![0-9a-fA-F])/gu, '<SHA1>')
         .replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\b/gu, '<ISO_TS>')
       if (withoutDigestsAndTimestamps.includes(val)) {
         throw new Error('輸出內容或 receipt 意外包含私有對照代號，已中止輸出')
@@ -610,14 +666,14 @@ export function assertNoOverlayValuesLeaked(text, config) {
 /**
  * 掃描整棵目錄（不含 node_modules），驗證無殘留佔位字串或未還原檔名／目錄名。
  * @param {string} rootDir
- * @param {ReturnType<typeof loadPrivateOverlayConfig>} config
+ * @param {ReturnType<typeof loadPrivateOverlayConfig> | null} [config]
  */
-export function assertNoResidualPlaceholders(rootDir, config) {
+export function assertNoResidualPlaceholders(rootDir, config = null) {
   const realRoot = fs.realpathSync(path.resolve(rootDir))
   const { textFiles, allPaths } = collectReleaseTextAndAllFiles(realRoot)
 
-  const zhFrom = config.strings.zhName.from
-  const enLowerFrom = config.strings.enLower.from
+  const zhFrom = config?.strings?.zhName?.from || CANONICAL_PLACEHOLDERS.zhName
+  const enLowerFrom = config?.strings?.enLower?.from || CANONICAL_PLACEHOLDERS.enLower
   const enInsensitiveRe = new RegExp(escapeRegex(enLowerFrom), 'giu')
 
   /** @type {string[]} */
@@ -695,21 +751,7 @@ export function computeOverlayDigest({ overlaySha256, treeDigest }) {
  * @returns {string}
  */
 export function writeReceiptFile(receiptPath, receipt, config, targetDir = null) {
-  if (typeof receiptPath !== 'string' || receiptPath.trim() === '') {
-    throw new Error('缺少 --receipt 輸出路徑')
-  }
-  const resolvedReceipt = path.resolve(receiptPath)
-  const receiptLst = lstatExists(resolvedReceipt)
-  if (receiptLst && receiptLst.isSymbolicLink()) {
-    throw new Error(`receipt 輸出路徑不得為 symlink：${resolvedReceipt}`)
-  }
-  if (targetDir) {
-    const realTarget = fs.realpathSync(path.resolve(targetDir))
-    const receiptParent = path.dirname(resolvedReceipt)
-    if (isInside(realTarget, resolvedReceipt) || isInside(realTarget, receiptParent)) {
-      throw new Error(`receipt 必須寫在 release 目錄之外：${resolvedReceipt}`)
-    }
-  }
+  const resolvedReceipt = assertReceiptPathOutsideTarget(receiptPath, targetDir)
   const jsonText = `${JSON.stringify(receipt, null, 2)}\n`
   assertNoOverlayValuesLeaked(jsonText, config)
   atomicWriteFile(resolvedReceipt, jsonText, 0o600)
@@ -749,15 +791,8 @@ export function applyPrivateOverlay(options) {
   }
   const publicSha = options.publicSha ? String(options.publicSha).trim() : null
 
-  if (options.receiptPath) {
-    const resolvedReceipt = path.resolve(options.receiptPath)
-    if (isInside(realTarget, resolvedReceipt)) {
-      throw new Error(`receipt 必須位於 release 目錄之外：${resolvedReceipt}`)
-    }
-    const receiptLst = lstatExists(resolvedReceipt)
-    if (receiptLst && receiptLst.isSymbolicLink()) {
-      throw new Error(`receipt 輸出路徑不得為 symlink：${resolvedReceipt}`)
-    }
+  if (options.receiptPath !== undefined && options.receiptPath !== null) {
+    assertReceiptPathOutsideTarget(options.receiptPath, realTarget)
   }
 
   try {
@@ -1040,7 +1075,9 @@ if (isDirectRun()) {
         `  counts: zhName=${result.receipt.counts.zhName}, enLower=${result.receipt.counts.enLower}, enPascal=${result.receipt.counts.enPascal}, enUpper=${result.receipt.counts.enUpper}, stockCodeReplaced=${result.receipt.counts.stockCodeReplaced}, stockCodePreserved=${result.receipt.counts.stockCodePreserved}, fileRenames=${result.receipt.counts.fileRenames}, filesModified=${result.receipt.counts.filesModified}`,
         `  receipt: ${result.receiptPath}`,
       ].join('\n')
-      assertNoOverlayValuesLeaked(lines, result.config)
+      assertNoOverlayValuesLeaked(lines, result.config, {
+        ignorePaths: [result.targetDir, result.receiptPath || ''],
+      })
       console.log(lines)
     }
   } catch (error) {

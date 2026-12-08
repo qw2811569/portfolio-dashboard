@@ -7759,10 +7759,10 @@ it('protects CLI contract wiring against drift, skipped validation and a moving 
     }
   }
   copyPath(
-    '3da9aa4974275320ad9882ed7465f38755be3240',
+    'fda6ceb78c66b898b8c0e4001c02c596b2bc4547',
     'tests/fixtures/corporate-actions/twse/MANIFEST.md'
   )
-  copyPath('9876d2f8e1fc4f829f526785169d4949ab03bad6', specPath)
+  copyPath('fda6ceb78c66b898b8c0e4001c02c596b2bc4547', specPath)
   const blob = git(root, ['hash-object', '-w', '--stdin'], drift).toString().trim()
   const filename = specPath.split('/').at(-1)
   const specs = git(root, ['mktree'], Buffer.from(`100644 blob ${blob}\t${filename}\n`))
@@ -7818,7 +7818,7 @@ it('protects CLI contract wiring against drift, skipped validation and a moving 
   ).toThrow()
   writeFileSync(join(root, specPath), approved)
   const moved = text.replace(
-    '9876d2f8e1fc4f829f526785169d4949ab03bad6:docs/specs/2026-10-29-shared-tw-refdata-contract.md',
+    'fda6ceb78c66b898b8c0e4001c02c596b2bc4547:docs/specs/2026-10-29-shared-tw-refdata-contract.md',
     'HEAD:docs/specs/2026-10-29-shared-tw-refdata-contract.md'
   )
   expect(moved).not.toBe(text)

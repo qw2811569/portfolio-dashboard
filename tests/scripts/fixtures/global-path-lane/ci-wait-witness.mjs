@@ -7,9 +7,7 @@ import {
   rmSync,
   readFileSync,
   writeFileSync,
-  existsSync,
 } from 'node:fs'
-import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -17,7 +15,7 @@ import { LaneStore, laneHash, admitLane } from '../../../../scripts/lib/global-p
 
 const root = mkdtempSync(join(tmpdir(), 'ci-wait-witness-'))
 const repoRoot = new URL('../../../../', import.meta.url)
-const baseSourceHash = '89ab47022d59187961b40738c89a3b344c9bee6b31897480a050a5f0e2500574'
+const baseSourceHash = 'c369a70e4a681071784329a01bbe92ac963d88759d6e34ae0b9313f8f0fa0d50'
 const main = 'b'.repeat(40),
   hour = 60 * 60_000
 let time = Date.parse('2026-11-07T03:12:46+08:00')
@@ -78,22 +76,19 @@ function copyDependencies(lib) {
 }
 async function loadBase() {
   const flag = process.argv.indexOf('--base-lane')
-  const sealed = new URL('base-c8575b21c.mjs', import.meta.url)
+  const sealed = new URL('base-single-pending-v2.mjs', import.meta.url)
   let bytes
   if (flag >= 0) {
     assert.ok(process.argv[flag + 1], '--base-lane requires a source file')
     bytes = readFileSync(process.argv[flag + 1])
-  } else if (existsSync(sealed)) bytes = readFileSync(sealed)
-  else {
-    const read = spawnSync('git', ['show', 'c8575b21c:scripts/lib/global-path-lane.mjs'], {
-      cwd: repoRoot,
-      encoding: 'utf8',
-    })
-    assert.equal(read.error?.code, undefined, 'base source Git read must succeed')
-    assert.equal(read.status, 0, 'base c8575b21c source must be available')
-    bytes = Buffer.from(read.stdout)
+  } else {
+    bytes = readFileSync(sealed)
   }
-  assert.equal(laneHash(bytes), baseSourceHash, 'replay must use the exact c8575b21c lane source')
+  assert.equal(
+    laneHash(bytes),
+    baseSourceHash,
+    'replay must use the exact single-pending v2 baseline source'
+  )
   const lib = join(root, 'base-lib')
   copyDependencies(lib)
   writeFileSync(join(lib, 'lane.mjs'), bytes)
@@ -268,7 +263,7 @@ try {
     assert.equal(after.firstStatus, 'awaitingCi')
     results.push({
       scenario: 'base-vs-head-multiple-pending',
-      baseRevision: 'c8575b21c',
+      baseRevision: 'fda6ceb-single-pending-v2-fixture',
       baseSourceHash,
       before,
       after,

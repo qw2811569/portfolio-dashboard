@@ -30,7 +30,7 @@
     },
     {
       "file": "src/components/Header.jsx",
-      "sourceHash": "df844b6da24b4ef031aa9fcd288a2a93cec14f973bfd0548c59688e7cf0db1c3"
+      "sourceHash": "3d09bfff8d87bdf2c470cc8f49d9e69bcb0663b77267cb060b89b0e106944ae9"
     },
     {
       "file": "src/components/HoldingsSyncConflictBanner.jsx",
@@ -658,7 +658,7 @@
     },
     {
       "file": "src/hooks/useAppRuntimeComposer.boot.js",
-      "sourceHash": "17be71d0e389bdb7248aea8be21a912dbfcd52fdbab0577f0f37ade1b8def999"
+      "sourceHash": "967c3629295b4013aa3435b78f4a35e2fd6ab7b5c572ec0cafd8647b7eb69513"
     },
     {
       "file": "src/hooks/useAppRuntimeComposer.derived.js",
@@ -686,7 +686,7 @@
     },
     {
       "file": "src/hooks/useAppRuntimeCoreLifecycle.js",
-      "sourceHash": "09d342688eed55b99cb6e6ad7206f5910a507c481ae63743056a82a37c37887b"
+      "sourceHash": "85bcf4f072c5a7e7e84681e44ac56c580a60d010610677dd014d4ac671ccffa0"
     },
     {
       "file": "src/hooks/useAppRuntimeHeaderProps.js",
@@ -694,7 +694,7 @@
     },
     {
       "file": "src/hooks/useAppRuntimeHelperCatalog.js",
-      "sourceHash": "fe3f7eedb44c52b72659981a75de508fa358a17b04344c15e4b9037482937771"
+      "sourceHash": "c56ca50da7b08d522f0fce992d50ebfeb9eacb6b31f5753d82b66006944b3c04"
     },
     {
       "file": "src/hooks/useAppRuntimePortfolioDerivedData.js",
@@ -834,7 +834,7 @@
     },
     {
       "file": "src/hooks/usePortfolioBootstrap.js",
-      "sourceHash": "e64dc8d9c43723e31aa2189f0f15fddfaf27870ffe861893480548852125d50c"
+      "sourceHash": "97e1040dbca9e623c005e80d8fd13362cd6da343acb3d4a2c124e169d8902c89"
     },
     {
       "file": "src/hooks/usePortfolioDerivedData.js",
@@ -1562,7 +1562,7 @@
     },
     {
       "file": "src/lib/portfolioDisplay.js",
-      "sourceHash": "f018854314756de8e29b2c72c0bbf346e2bfe6151c1648fb4b5356bd707d2584"
+      "sourceHash": "65eb6dd79044388186360ff1d864a3ea84dd1e57f733489aa8d215729ac4dca9"
     },
     {
       "file": "src/lib/portfolioHeadlineEnvelope.js",
@@ -1582,7 +1582,7 @@
     },
     {
       "file": "src/lib/portfolioUtils.js",
-      "sourceHash": "98faabcb3e28ddf8963005494ec0d5556addac978306537860511d315be8e51d"
+      "sourceHash": "813c1a62a6d83aff91bd5a542295bc4f4a7272d4d014f77e01a374896213ebb5"
     },
     {
       "file": "src/lib/priceDeviation.js",
@@ -1718,7 +1718,7 @@
     },
     {
       "file": "src/lib/trackedStocksSync.js",
-      "sourceHash": "d05ef4d161cd0d464ab4402f92c2a3f0c77d0f696f000b6771d946cc99847b90"
+      "sourceHash": "829aba547e6b1b7d690c8cc38c81aa3672a0ddc71a874e6a938b08e0a6ad4b5b"
     },
     {
       "file": "src/lib/tradeAiResponse.js",
@@ -1762,7 +1762,7 @@
     },
     {
       "file": "src/lib/viewModeContract.js",
-      "sourceHash": "e0d5889e375649ad1f5f9685fe0fb70634645ce2e08657d646bd897a85f24e46"
+      "sourceHash": "3ded8d69787e8be353e9ab4be343731c0a2d86d34094e63ca204155ac091365b"
     },
     {
       "file": "src/lib/watchlistPanelHelpers.js",

@@ -306,7 +306,7 @@ it('native offline replay distinguishes historical v1 from base-to-HEAD pending 
   expect(JSON.parse(child.stdout).results).toContainEqual(
     expect.objectContaining({
       scenario: 'base-vs-head-multiple-pending',
-      baseRevision: 'c8575b21c',
+      baseRevision: 'fda6ceb-single-pending-v2-fixture',
       before: {
         secondReserveCode: 5,
         merged: false,

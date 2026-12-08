@@ -36,7 +36,7 @@ const baselineFiles = [
 if (
   // Hosted lane candidate is rebased to this immutable main; staging bootstrap
   // activation is still separately gated. Only the reviewed P1 routes change.
-  manifest.baseSha !== 'f8720105521728f1c9746070af202ace377da31a' ||
+  manifest.baseSha !== 'fda6ceb78c66b898b8c0e4001c02c596b2bc4547' ||
   JSON.stringify(Object.keys(manifest.baselineWorkflowDigests || {}).sort()) !==
     JSON.stringify(baselineFiles.sort())
 )

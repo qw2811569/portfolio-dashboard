@@ -467,9 +467,7 @@ export function loadPrivateOverlayConfig(overlayPath, options = {}) {
     }
     const expectedFrom = CANONICAL_PLACEHOLDERS[/** @type {'zhName' | 'enLower' | 'enPascal' | 'enUpper'} */ (key)]
     if (entry.from !== expectedFrom) {
-      throw new Error(
-        `私有對照檔 strings.${key}.from 必須為 ${expectedFrom}（收到 ${entry.from}）`
-      )
+      throw new Error(`私有對照檔 strings.${key}.from 必須為 ${expectedFrom}`)
     }
     if (typeof entry.to !== 'string' || entry.to === '') {
       throw new Error(`私有對照檔 strings.${key}.to 必須為非空字串`)
@@ -502,7 +500,7 @@ export function loadPrivateOverlayConfig(overlayPath, options = {}) {
     const from = normalizeRelPosixPath(item.from, `fileRenames[${idx}].from`)
     const to = normalizeRelPosixPath(item.to, `fileRenames[${idx}].to`, { redactValue: true })
     if (from === to) {
-      throw new Error(`私有對照檔 fileRenames[${idx}].to 不得等於 from (${from})`)
+      throw new Error(`私有對照檔 fileRenames[${idx}].to 不得等於 from`)
     }
     if (to.includes(zhNeedle) || to.toLowerCase().includes(enNeedleLower)) {
       throw new Error(`私有對照檔 fileRenames[${idx}].to 不得包含未還原佔位字串`)
@@ -526,7 +524,7 @@ export function loadPrivateOverlayConfig(overlayPath, options = {}) {
   }
   if (parsed.stockCode.from !== CANONICAL_PLACEHOLDERS.stockCode) {
     throw new Error(
-      `私有對照檔 stockCode.from 必須為 ${CANONICAL_PLACEHOLDERS.stockCode}（收到 ${parsed.stockCode.from}）`
+      `私有對照檔 stockCode.from 必須為 ${CANONICAL_PLACEHOLDERS.stockCode}`
     )
   }
   if (typeof parsed.stockCode.to !== 'string' || parsed.stockCode.to.trim() === '') {
@@ -626,20 +624,28 @@ export function sanitizeOverlayValues(text, config) {
 
 /**
  * 確認序列化文字（receipt JSON / stdout）不含任何對照檔的真名、英文 id 或真代號。
- * 檢查 stockCode.to 時先遮罩 40/64 字元 hex digest、ISO 時間戳與呼叫端傳入的外部目錄路徑，避免誤報。
+ * 檢查 stockCode.to 時先遮罩 40/64 字元 hex digest、ISO 時間戳、呼叫端傳入的外部目錄路徑及選擇性非機密數字模式，避免誤報。
  * @param {string} text
  * @param {ReturnType<typeof loadPrivateOverlayConfig>} config
- * @param {{ ignorePaths?: string[] }} [options]
+ * @param {{ ignorePaths?: string[], ignorePatterns?: RegExp[] }} [options]
  */
 export function assertNoOverlayValuesLeaked(text, config, options = {}) {
   const source = String(text ?? '')
   const ignorePaths = Array.isArray(options.ignorePaths) ? options.ignorePaths : []
+  const ignorePatterns = Array.isArray(options.ignorePatterns) ? options.ignorePatterns : []
   for (const val of config.sensitive.exact) {
     if (!val) continue
     if (val === config.stockCode.to) {
       let stockCheckSource = source
       for (const p of ignorePaths) {
         if (p) stockCheckSource = stockCheckSource.split(p).join('<PATH>')
+      }
+      for (const pattern of ignorePatterns) {
+        if (pattern instanceof RegExp) {
+          pattern.lastIndex = 0
+          stockCheckSource = stockCheckSource.replace(pattern, '<IGNORED>')
+          pattern.lastIndex = 0
+        }
       }
       const withoutDigestsAndTimestamps = stockCheckSource
         .replace(/(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])/gu, '<SHA256>')

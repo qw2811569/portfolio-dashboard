@@ -1335,6 +1335,34 @@ export function buildRelease(options = {}) {
       requireOverlayDigest: Boolean(overlayResult),
     })
 
+    const stagedSummary = summarizeRelease(stagingDir)
+    const finalSummary = {
+      ...stagedSummary,
+      releaseDir: targetDir,
+      ...(overlayResult && receiptPath ? { overlayReceiptPath: receiptPath } : {}),
+    }
+    if (overlayResult) {
+      const ignorePaths = [
+        finalSummary.releaseDir,
+        finalSummary.overlayReceiptPath || '',
+        finalSummary.runId || '',
+      ]
+      const ignorePatterns = [
+        /(?:"(?:bytes|fileCount|codeAndDistBytes|nodeModulesBytes|totalBytes|files)":\s*)\d+/gu,
+        /\b\d+(?:\.\d+)?\s*(?:B|KiB|MiB)\b/gu,
+        /\(\d+\s+B\)/gu,
+        /-[A-Za-z0-9_-]{8}(?=\.[^./\s"]+)/gu,
+      ]
+      assertNoOverlayValuesLeaked(JSON.stringify(finalSummary, null, 2), overlayResult.config, {
+        ignorePaths,
+        ignorePatterns,
+      })
+      assertNoOverlayValuesLeaked(formatHumanSummary(finalSummary), overlayResult.config, {
+        ignorePaths,
+        ignorePatterns,
+      })
+    }
+
     if (fs.existsSync(targetDir)) {
       throw new Error(`不可變 release 目錄在打包期間被佔用：${targetDir}`)
     }
@@ -1351,6 +1379,9 @@ export function buildRelease(options = {}) {
         targetDir
       )
     }
+    return writtenReceiptPath
+      ? { ...finalSummary, overlayReceiptPath: writtenReceiptPath }
+      : finalSummary
   } catch (error) {
     fs.rmSync(stagingDir, { recursive: true, force: true })
     if (published && fs.existsSync(targetDir)) {
@@ -1369,24 +1400,6 @@ export function buildRelease(options = {}) {
       fs.rmSync(workCopyDir, { recursive: true, force: true })
     }
   }
-
-  const summary = summarizeRelease(targetDir)
-  const finalSummary = writtenReceiptPath
-    ? {
-        ...summary,
-        overlayReceiptPath: writtenReceiptPath,
-      }
-    : summary
-  if (overlayResult) {
-    const ignorePaths = [finalSummary.releaseDir, finalSummary.overlayReceiptPath || '']
-    assertNoOverlayValuesLeaked(JSON.stringify(finalSummary, null, 2), overlayResult.config, {
-      ignorePaths,
-    })
-    assertNoOverlayValuesLeaked(formatHumanSummary(finalSummary), overlayResult.config, {
-      ignorePaths,
-    })
-  }
-  return finalSummary
 }
 
 function formatBytes(bytes) {

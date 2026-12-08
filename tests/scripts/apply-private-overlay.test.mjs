@@ -487,6 +487,30 @@ describe('apply-private-overlay：正式 release 私有覆蓋', () => {
     const badCodePath = path.join(cfgDir, 'bad-code.json')
     writeFile(badCodePath, `${JSON.stringify(badCodeCfg)}\n`, 0o600)
     expect(() => loadPrivateOverlayConfig(badCodePath)).toThrow(/必須為 9990/u)
+
+    // 3. 若操作者誤將 from 與 to 對調，錯誤訊息絕不得印出對調後的真實值
+    const swappedCfg = makeFakeOverlayConfig()
+    swappedCfg.strings.zhName.from = '測試甲'
+    swappedCfg.strings.enLower.from = 'fakeinsider'
+    swappedCfg.stockCode.from = '1234'
+    for (const [label, mutator] of [
+      ['zh', (c) => { c.strings.zhName.from = '測試甲' }],
+      ['en', (c) => { c.strings.enLower.from = 'fakeinsider' }],
+      ['code', (c) => { c.stockCode.from = '1234' }],
+    ]) {
+      const cfg = makeFakeOverlayConfig()
+      mutator(cfg)
+      const p = path.join(cfgDir, `swapped-${label}.json`)
+      writeFile(p, `${JSON.stringify(cfg)}\n`, 0o600)
+      let msg = ''
+      try {
+        loadPrivateOverlayConfig(p)
+      } catch (err) {
+        msg = err.message
+      }
+      expect(msg).toMatch(/必須為/u)
+      assertNoFakeTargets(msg)
+    }
   })
 
   it('assertNoOverlayValuesLeaked 對底線分隔 hex digest 與路徑數字不誤報，但對實際外洩仍攔截', () => {

@@ -2,6 +2,7 @@
 // PD-1：不可變正式 release 打包腳本與 launchd API 範本測試。
 
 import { spawn, spawnSync } from 'node:child_process'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
@@ -13,6 +14,7 @@ import {
   assertLocalImportsResolved,
   assertNoForbiddenEntries,
   buildRelease,
+  generateSha256Sums,
   stripJsComments,
   verifyRelease,
 } from '../../scripts/build-pd-release.mjs'
@@ -814,6 +816,8 @@ describe('build-pd-release：PD-4 私有覆蓋整合（假對照值）', () => {
 
     // 無效 overlaySha256 必須被 verifyRelease 拒絕
     const manifestPath = path.join(summary.releaseDir, '.jcv-release-manifest.json')
+    const publicManifestPath = path.join(summary.releaseDir, 'dist', 'release-manifest.json')
+    const sumsPath = path.join(summary.releaseDir, 'SHA256SUMS')
     const origManifest = fs.readFileSync(manifestPath, 'utf8')
     const badManifest = JSON.parse(origManifest)
     badManifest.overlaySha256 = 'bad-sha'
@@ -821,9 +825,93 @@ describe('build-pd-release：PD-4 私有覆蓋整合（假對照值）', () => {
     expect(() =>
       verifyRelease(summary.releaseDir, { requireNodeModules: false, requireOverlayDigest: true })
     ).toThrow(/overlaySha256 無效/u)
+
+    // 還原 manifest，將 dist/index.html 注入 示範乙 並重簽 SHA256SUMS/manifest，verifyRelease 仍須抓出殘留
+    fs.writeFileSync(manifestPath, origManifest, 'utf8')
+    const indexPath = path.join(summary.releaseDir, 'dist', 'index.html')
+    fs.writeFileSync(indexPath, '<!doctype html><title>示範乙</title>\n', 'utf8')
+    const updatedManifest = JSON.parse(origManifest)
+    const indexBytes = fs.readFileSync(indexPath)
+    const indexSha = crypto.createHash('sha256').update(indexBytes).digest('hex')
+    for (const item of updatedManifest.artifacts) {
+      if (item.path === 'dist/index.html') {
+        item.bytes = indexBytes.length
+        item.sha256 = indexSha
+      }
+    }
+    const updatedPublic = JSON.parse(fs.readFileSync(publicManifestPath, 'utf8'))
+    updatedPublic.artifactRootHash = crypto
+      .createHash('sha256')
+      .update(JSON.stringify(updatedManifest.artifacts))
+      .digest('hex')
+    fs.writeFileSync(manifestPath, `${JSON.stringify(updatedManifest)}\n`, 'utf8')
+    fs.writeFileSync(publicManifestPath, `${JSON.stringify(updatedPublic)}\n`, 'utf8')
+    fs.writeFileSync(sumsPath, generateSha256Sums(summary.releaseDir), 'utf8')
+    expect(() =>
+      verifyRelease(summary.releaseDir, { requireNodeModules: false, requireOverlayDigest: true })
+    ).toThrow(/殘留檢查失敗/u)
   })
 
-  it('receipt 寫入位置無效（如既有目錄或 symlink）時不留下未附 receipt 的 release 目錄', () => {
+  it('summary 含 1234 位元組數、Vite 8-char hash 或 runId 時不誤報外洩；但實際敏感檔名外洩於 publish 前即中止且不發布目錄', () => {
+    const sourceRoot = createSyntheticRepo()
+    writeFile(
+      path.join(sourceRoot, 'src', 'seedDataDemoinsider.js'),
+      "// 示範乙 / 9990\nexport const INIT_HOLDINGS_DEMOINSIDER = [{ code: '9990', name: '示範乙' }]\n"
+    )
+    writeFile(
+      path.join(sourceRoot, 'scripts', 'run-demoinsider-analysis.mjs'),
+      "console.log('示範乙', '9990', 'demoinsider')\n"
+    )
+    const cfgDir = makeTempDir('pd4-sumleak-cfg-')
+    const overlayPath = writeFakeOverlay(cfgDir, [
+      'src/seedDataDemoinsider.js',
+      'scripts/run-demoinsider-analysis.mjs',
+    ])
+
+    // 1. Vite chunk hash 與 1234 bytes 大小與含 1234 的 runId 不應誤報失敗
+    const goodDist = makeTempDir('pd4-sumleak-gooddist-')
+    writeFile(path.join(goodDist, 'index.html'), '<!doctype html><title>ok</title>\n')
+    writeFile(path.join(goodDist, 'assets', 'index-a1234bCd.js'), 'x'.repeat(1234))
+    const outRootOk = makeTempDir('pd4-sumleak-okout-')
+    const receiptOk = path.join(makeTempDir('pd4-sumleak-okrcpt-'), 'receipt.json')
+    const okSummary = buildRelease({
+      sourceRoot,
+      outRoot: outRootOk,
+      sha: PD4_SAMPLE_SHA,
+      dist: goodDist,
+      runId: 'pd-release-2026-12-09T12-34-00-000Z',
+      privateOverlay: overlayPath,
+      overlayReceipt: receiptOk,
+      skipBuild: true,
+      skipInstall: true,
+      allowDirty: true,
+    })
+    expect(okSummary.distFiles.some((f) => f.bytes === 1234)).toBe(true)
+
+    // 2. 若 dist/assets 檔名洩漏目標英文 id，須在 publish targetDir 與寫出 receipt 前中止
+    const leakDist = makeTempDir('pd4-sumleak-baddist-')
+    writeFile(path.join(leakDist, 'index.html'), '<!doctype html><title>ok</title>\n')
+    writeFile(path.join(leakDist, 'assets', 'seedDataFakeinsider-abc12345.js'), 'export default 1;\n')
+    const outRootBad = makeTempDir('pd4-sumleak-badout-')
+    const receiptBad = path.join(makeTempDir('pd4-sumleak-badrcpt-'), 'receipt.json')
+    expect(() =>
+      buildRelease({
+        sourceRoot,
+        outRoot: outRootBad,
+        sha: PD4_SAMPLE_SHA,
+        dist: leakDist,
+        privateOverlay: overlayPath,
+        overlayReceipt: receiptBad,
+        skipBuild: true,
+        skipInstall: true,
+        allowDirty: true,
+      })
+    ).toThrow(/意外包含私有對照/u)
+    expect(fs.existsSync(path.join(outRootBad, PD4_SAMPLE_SHA))).toBe(false)
+    expect(fs.existsSync(receiptBad)).toBe(false)
+  })
+
+  it('receipt 寫入位置無效（pre-build 目錄與 post-renameSync 唯讀父目錄）皆不留下未附 receipt 的 release 目錄', () => {
     const sourceRoot = createSyntheticRepo()
     writeFile(
       path.join(sourceRoot, 'scripts', 'run-demoinsider-analysis.mjs'),
@@ -848,5 +936,33 @@ describe('build-pd-release：PD-4 私有覆蓋整合（假對照值）', () => {
     ).toThrow(/一般檔案/u)
 
     expect(fs.existsSync(path.join(outRoot, PD4_SAMPLE_SHA))).toBe(false)
+
+    // 實際觸發 renameSync 之後 writeReceiptFile 失敗的回滾路徑（非 root 帳號下 0o555 父目錄）
+    if (typeof process.getuid === 'function' && process.getuid() !== 0) {
+      const readOnlyDir = makeTempDir('pd4-rollback-ro-')
+      cleanups.push(() => {
+        try {
+          fs.chmodSync(readOnlyDir, 0o755)
+        } catch {
+          // ignore cleanup chmod
+        }
+      })
+      fs.chmodSync(readOnlyDir, 0o555)
+      const unwriteableReceipt = path.join(readOnlyDir, 'receipt.json')
+      expect(() =>
+        buildRelease({
+          sourceRoot,
+          outRoot,
+          sha: PD4_SAMPLE_SHA,
+          privateOverlay: overlayPath,
+          overlayReceipt: unwriteableReceipt,
+          skipBuild: true,
+          skipInstall: true,
+          allowDirty: true,
+        })
+      ).toThrow(/EACCES|permission/iu)
+      expect(fs.existsSync(path.join(outRoot, PD4_SAMPLE_SHA))).toBe(false)
+      expect(fs.existsSync(unwriteableReceipt)).toBe(false)
+    }
   })
 })

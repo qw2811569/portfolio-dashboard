@@ -55,6 +55,8 @@ import {
 } from './lib/raw-number-state.mjs'
 import { atomicWrite, requireLinux } from './lib/raw-number-atomic.mjs'
 import { verifyWitnessReceipt, runConsumerWitness } from './lib/raw-number-witness.mjs'
+const PUBLIC_SNAPSHOT_REBASELINE_BASE = '0023e6296f58f837ae7bd7b1ddd83f00eac9e5fe'
+const ARCHIVED_PRIVATE_B0 = '1b214cd52a1bb317367b9d99073960cf8a130420'
 export function parseRatchetCli(argv = process.argv.slice(2), env = process.env) {
   let mode = 'check',
     baseRef = env.RAW_NUMBER_RATCHET_BASE_REF || null,
@@ -116,6 +118,10 @@ export function evaluate(root, cli, env = process.env) {
     violations = report.violations
   const baseStored = baseRead.readJson(BASELINE, true),
     existing = headRead.readJson(BASELINE, true)
+  const rawBaseCensus = baseRead.readJson(CENSUS, true)
+  const isPublicSnapshotRebaseline =
+    baseCommit === PUBLIC_SNAPSHOT_REBASELINE_BASE &&
+    rawBaseCensus?.B0 === ARCHIVED_PRIVATE_B0
   const degraded = new Map()
   if (baseStored?.version === 2) {
     validateBaseline(baseStored)
@@ -140,12 +146,14 @@ export function evaluate(root, cli, env = process.env) {
   if (baseStored?.version === 1) {
     report.migration = migration(baseStored, baseU)
     allowed = new Map(baseInventory.entries.map((e) => [e.debtKey, e.count]))
-  } else if (baseStored?.version === 2) {
+  } else if (baseStored?.version === 2 && !isPublicSnapshotRebaseline) {
     allowed = allowance(baseStored, baseInventory)
     if (json(baseStored) !== json(baseInventory))
       violations.push({ code: 'BASE_DRIFT', severity: 'warning' })
-  } else if (!baseStored) {
-    const history = git(root, ['log', '--format=%H', baseCommit, '--', BASELINE]).trim()
+  } else if (!baseStored || isPublicSnapshotRebaseline) {
+    const history = isPublicSnapshotRebaseline
+      ? ''
+      : git(root, ['log', '--format=%H', baseCommit, '--', BASELINE]).trim()
     if (history) fail('BASELINE_REMOVED', 'source bootstrap allowed only before first introduction')
     allowed = new Map(baseInventory.entries.map((e) => [e.debtKey, e.count]))
   } else fail('POLICY_MISMATCH', 'base schema')
@@ -157,12 +165,14 @@ export function evaluate(root, cli, env = process.env) {
     violations.push({ code: 'STALE_BASELINE', path: BASELINE })
   if (cli.mode === 'bootstrap') {
     if (
-      baseRead.read(CENSUS, true) !== null ||
-      git(root, ['log', '--format=%H', baseCommit, '--', CENSUS]).trim()
+      !isPublicSnapshotRebaseline &&
+      (baseRead.read(CENSUS, true) !== null ||
+        git(root, ['log', '--format=%H', baseCommit, '--', CENSUS]).trim())
     )
       fail('APPEND_ONLY_VIOLATION', 'bootstrap only before census introduction in base history')
     const prior = headRead.readJson(DISPOSITIONS, true)
     if (
+      !isPublicSnapshotRebaseline &&
       prior &&
       (prior.events.length ||
         prior.helperEntries.length ||
@@ -196,13 +206,13 @@ export function evaluate(root, cli, env = process.env) {
     originRead = reader(root, B0),
     originU = universe(originRead, extra, new Map(), scanCache)
   validateCensus(census, createCensus(B0, universe(originRead, [], new Map(), scanCache)))
-  const oldCensus = baseRead.readJson(CENSUS, true)
+  const oldCensus = isPublicSnapshotRebaseline ? null : rawBaseCensus
   if (oldCensus && json(oldCensus) !== json(census))
     fail('APPEND_ONLY_VIOLATION', 'census cannot be reset')
   if (!oldCensus && B0 !== baseCommit)
     fail('CENSUS_ORIGIN_MISMATCH', 'foundation B0 must equal immutable base')
   const dispositions = headRead.readJson(DISPOSITIONS),
-    baseDispositions = baseRead.readJson(DISPOSITIONS, true)
+    baseDispositions = isPublicSnapshotRebaseline ? null : baseRead.readJson(DISPOSITIONS, true)
   const active = validateDispositions(dispositions, census, baseDispositions)
   const oldActive = baseDispositions ? activeEvents(baseDispositions) : new Map()
   // Author lists may add bindings; independently derived requirements and the

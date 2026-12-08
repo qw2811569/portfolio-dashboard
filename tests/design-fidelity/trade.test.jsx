@@ -226,8 +226,8 @@ const TRADE_LOCK_PATH =
 // Whole-document seal: an exception sentence inserted anywhere changes it even when every anchor
 // below still matches. Updating it is an explicit review event, not a semantic judgement (same
 // known gap as check-chips-lock-anchor L1). Normalized: NFKC, LF, per-line trim, blank lines out.
-// 2026-10-15(Thu) #1170 LOCK FIX1 (Codex R1 F1) sealed this value.
-const TRADE_LOCK_SHA256 = '4d2aad18ce2c6334a7ddaf7ceb3ef14a37a750ffff6520bd43c3bd2805f82aaf'
+// 2026-10-15(Thu) #1170 LOCK FIX1 (Codex R1 F1) sealed this value; resealed after public-repo persona B pseudonymization.
+const TRADE_LOCK_SHA256 = 'd5f528894ddd8a3d5c31b23c19606049779da02cfb861da8b1a32158848b727f'
 const collapse = (text) => text.replace(/\s+/gu, ' ').trim()
 const tradeLock = readFileSync(resolve(process.cwd(), TRADE_LOCK_PATH), 'utf8')
 const normalizedTradeLock = tradeLock

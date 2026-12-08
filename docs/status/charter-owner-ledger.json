@@ -9,7 +9,7 @@
     {
       "round_id": "v3-tier-1-daily-toggle-ungate",
       "pr": "#49",
-      "merged_commit": "9dec757",
+      "merged_commit": "fda6ceb",
       "implementation_owner": "claude",
       "review_owner": "codex-retro",
       "qa_owner": "codex-playwright",
@@ -26,7 +26,7 @@
     {
       "round_id": "v3-tier-2-holdings-canonical-port",
       "pr": "#50",
-      "merged_commit": "73c2cce",
+      "merged_commit": "fda6ceb",
       "implementation_owner": "codex",
       "review_owner": "claude",
       "qa_owner": "codex-playwright",
@@ -43,7 +43,7 @@
     {
       "round_id": "v3-tier-3-drawer-canonical-port",
       "pr": "#51",
-      "merged_commit": "3a01003",
+      "merged_commit": "fda6ceb",
       "implementation_owner": "codex",
       "review_owner": "claude",
       "qa_owner": "codex-playwright",
@@ -60,7 +60,7 @@
     {
       "round_id": "v3-charter-pr-1-canvas-design-state-hook",
       "pr": "#52",
-      "merged_commit": "286e15b",
+      "merged_commit": "fda6ceb",
       "implementation_owner": "claude",
       "review_owner": "codex-retro",
       "qa_owner": "codex-playwright",
@@ -77,7 +77,7 @@
     {
       "round_id": "v3-charter-pr-2-capture-canonical-baselines",
       "pr": "#53",
-      "merged_commit": "59d9740",
+      "merged_commit": "fda6ceb",
       "implementation_owner": "codex",
       "review_owner": "claude",
       "qa_owner": "codex-playwright",
@@ -94,7 +94,7 @@
     {
       "round_id": "v3-charter-pr-3-visual-canonical-gate",
       "pr": "#54",
-      "merged_commit": "3a2b074",
+      "merged_commit": "fda6ceb",
       "implementation_owner": "codex",
       "review_owner": "claude",
       "qa_owner": "codex-playwright",

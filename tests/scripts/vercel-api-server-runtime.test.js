@@ -43,6 +43,41 @@ describe('vercel API server runtime guards', () => {
     ).toEqual({ gitCommit: SHA_A, releasePath: '/releases/a' })
   })
 
+  it('returns overlayDigest when present in release manifest and validates APP_OVERLAY_DIGEST', () => {
+    const digest = 'c'.repeat(64)
+    expect(
+      resolveRuntimeReleaseIdentity({
+        cwd: '/current',
+        env: { APP_BUILD_SHA: SHA_A, APP_OVERLAY_DIGEST: digest },
+        fs: manifestFs({ manifest: { targetSha: SHA_A, overlayDigest: digest } }),
+      })
+    ).toEqual({ gitCommit: SHA_A, releasePath: '/releases/a', overlayDigest: digest })
+
+    expect(() =>
+      resolveRuntimeReleaseIdentity({
+        cwd: '/current',
+        env: { APP_BUILD_SHA: SHA_A },
+        fs: manifestFs({ manifest: { targetSha: SHA_A, overlayDigest: 'not-a-sha256' } }),
+      })
+    ).toThrow(/overlayDigest invalid/u)
+
+    expect(() =>
+      resolveRuntimeReleaseIdentity({
+        cwd: '/current',
+        env: { APP_BUILD_SHA: SHA_A, APP_OVERLAY_DIGEST: 'd'.repeat(64) },
+        fs: manifestFs({ manifest: { targetSha: SHA_A, overlayDigest: digest } }),
+      })
+    ).toThrow(/overlayDigest mismatch/u)
+
+    expect(() =>
+      resolveRuntimeReleaseIdentity({
+        cwd: '/current',
+        env: { APP_BUILD_SHA: SHA_A, APP_OVERLAY_DIGEST: digest },
+        fs: manifestFs({ manifest: { targetSha: SHA_A } }),
+      })
+    ).toThrow(/overlayDigest mismatch/u)
+  })
+
   it('preserves legacy env/git fallback when no release manifest exists', () => {
     const execFileSyncImpl = vi.fn()
     expect(
@@ -136,14 +171,26 @@ describe('vercel API server runtime guards', () => {
     ).toBe('unknown')
   })
 
-  it('adds X-Build-SHA through middleware', () => {
+  it('adds X-Build-SHA and optional X-Overlay-Digest through middleware', () => {
     const setHeader = vi.fn()
     const next = vi.fn()
 
     createBuildShaHeaderMiddleware('sha-test')({}, { setHeader }, next)
 
     expect(setHeader).toHaveBeenCalledWith('X-Build-SHA', 'sha-test')
+    expect(setHeader).toHaveBeenCalledTimes(1)
     expect(next).toHaveBeenCalled()
+
+    const setHeaderWithOverlay = vi.fn()
+    const nextOverlay = vi.fn()
+    createBuildShaHeaderMiddleware('sha-test', { overlayDigest: 'e'.repeat(64) })(
+      {},
+      { setHeader: setHeaderWithOverlay },
+      nextOverlay
+    )
+    expect(setHeaderWithOverlay).toHaveBeenCalledWith('X-Build-SHA', 'sha-test')
+    expect(setHeaderWithOverlay).toHaveBeenCalledWith('X-Overlay-Digest', 'e'.repeat(64))
+    expect(nextOverlay).toHaveBeenCalled()
   })
 
   it('opts into .env.local loading under PM2-shaped argv', () => {

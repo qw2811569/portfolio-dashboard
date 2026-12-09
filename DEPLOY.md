@@ -1,7 +1,7 @@
 # PD 正式網站與 API 部署指南（mac-mini 單一正式版）
 
-最後更新：2026-12-08
-適用票號：PD-1、PD-2（W2-4）（對應既有 3002 Runbook：[local-preview-3002.md](docs/runbooks/local-preview-3002.md)）
+最後更新：2026-12-09
+適用票號：PD-1、PD-2（W2-4）、PD-4（對應既有 3002 Runbook：[local-preview-3002.md](docs/runbooks/local-preview-3002.md)）
 
 ## 1. 概述與正式架構定位
 
@@ -61,32 +61,108 @@ fi
 
 ## 4. 打包與驗證不可變 Release（HA 於 mac-mini 執行）
 
-在 `mac-mini` 上準備乾淨的 source checkout（位於目標 release commit SHA `<TARGET_SHA>`），先以固定 Node／npm 安裝建置相依（`npm ci --ignore-scripts`），再執行打包腳本：
+正式 release 打包**預設必須**在隔離的暫存非 git 複本上套用私有覆蓋層（還原 persona B 的真實公司名、英文 id、檔名與白名單代號），再於該複本執行 `npm run build` 與打包驗證，確保公開庫永遠維持假名，而正式 release 具備真名與正確 storage key。
+
+### 4.1 建立私有覆蓋對照檔（mac-mini，HA 執行）
+
+1. **預設路徑與位置要求**：
+   - 預設讀取 `~/.config/jcv/portfolio-dashboard/private-overlay.json`（亦可透過 `PD_PRIVATE_OVERLAY_PATH` 環境變數或 `--private-overlay <file>` 指定）。
+   - 對照檔**必須**放在 git 版本庫與 release 目錄之外，**不得為 symlink**，檔案擁有者**必須**是執行打包的系統帳號，權限**必須**為 `0600`（`chmod 600`）。權限、擁有者或路徑不符時工具會直接中止（fail closed）。
+
+2. **對照檔 JSON 格式（`schemaVersion: 1`，下例皆為佔位符，由 HA 於 mac-mini 填入真實對照值）**：
+
+```json
+{
+  "schemaVersion": 1,
+  "strings": {
+    "zhName": { "from": "示範乙", "to": "<REAL_ZH_NAME>" },
+    "enLower": { "from": "demoinsider", "to": "<real_lower>" },
+    "enPascal": { "from": "Demoinsider", "to": "<Real_Pascal>" },
+    "enUpper": { "from": "DEMOINSIDER", "to": "<REAL_UPPER>" }
+  },
+  "fileRenames": [
+    {
+      "from": "src/seedDataDemoinsider.js",
+      "to": "src/seedData<Real_Pascal>.js"
+    },
+    {
+      "from": "scripts/run-demoinsider-analysis.mjs",
+      "to": "scripts/run-<real_lower>-analysis.mjs"
+    }
+  ],
+  "stockCode": {
+    "from": "9990",
+    "to": "<REAL_4DIGIT_CODE>",
+    "replaceFiles": [
+      "src/seedDataDemoinsider.js",
+      "src/seedData.js",
+      "src/components/Header.jsx",
+      "src/lib/viewModeContract.js",
+      "src/data/companyProfiles.json",
+      "src/data/themeClassification.json",
+      "api/_lib/portfolio-policy.js",
+      "api/_lib/trade-audit.js",
+      "api/_lib/morning-note.js",
+      "scripts/run-demoinsider-analysis.mjs",
+      "agent-bridge-standalone/workers/morning-note-worker.mjs",
+      "agent-bridge-standalone/workers/tw-events-worker.mjs"
+    ],
+    "preserveFiles": [
+      "tests/api/valuation.test.js",
+      "tests/lib/stockClassifier.test.js"
+    ]
+  }
+}
+```
+
+3. **建立與鎖定權限**：
+
+```bash
+install -d -m 700 "$HOME/.config/jcv/portfolio-dashboard"
+# 由 HA 在該路徑寫入上述 JSON（填入真實對照值，絕不寫入任何 git repo）
+chmod 600 "$HOME/.config/jcv/portfolio-dashboard/private-overlay.json"
+```
+
+4. **`9990` 白名單異常處理（fail closed）**：
+   - 覆蓋工具會在修改任何檔案前先全樹掃描字界 `9990`；若公開庫日後新增任何未列入 `replaceFiles` 或 `preserveFiles` 的檔案含有 `9990`（例如新測試數字），工具會直接中止並列出該檔名。
+   - HA 應依該檔實際用途判斷：若屬於 persona B 組合／代號對照則補入 `replaceFiles`；若屬無關測試數字或原始即為 `9990` 之項目則補入 `preserveFiles`，再重跑打包。
+
+### 4.2 打包、套用覆蓋與驗證不可變 Release
+
+在 `mac-mini` 上準備乾淨的 source checkout（位於目標公開 commit SHA `<TARGET_SHA>`），先以固定 Node／npm 安裝建置相依（`npm ci --ignore-scripts`），再執行打包腳本（`--private-overlay` 預設讀取 `~/.config/jcv/portfolio-dashboard/private-overlay.json`，`--no-private-overlay` 僅限開發與 CI 測試）：
 
 ```bash
 export PATH="/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin:$PATH"
 TARGET_SHA="$(git rev-parse HEAD)"
 RELEASE_ROOT="/Volumes/JCV-Projects/runtime/portfolio-dashboard/releases/${TARGET_SHA}"
+OVERLAY_FILE="$HOME/.config/jcv/portfolio-dashboard/private-overlay.json"
+RECEIPT_FILE="/Volumes/JCV-Projects/runtime/portfolio-dashboard/receipts/overlay-${TARGET_SHA}.json"
 
 npm ci --ignore-scripts
 node scripts/build-pd-release.mjs \
   --source "$(pwd)" \
   --out-root /Volumes/JCV-Projects/runtime/portfolio-dashboard/releases \
   --sha "${TARGET_SHA}" \
+  --private-overlay "${OVERLAY_FILE}" \
+  --overlay-receipt "${RECEIPT_FILE}" \
   --node-bin /Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/node \
   --npm-bin /Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/npm
 ```
 
-打包完成後立即做雙重只讀驗證：
+打包完成後立即做只讀驗證（確認 release 完整性、`SHA256SUMS`、已套用私有覆蓋且無殘留佔位字樣，以及 receipt 與 manifest 一致；`--verify` 預設強制要求 `overlayDigest`，僅測試可用 `--allow-no-overlay` 略過；**注意 receipt、stdout、stderr 一律不會印出真實名稱或真實代號**）：
 
 ```bash
 node scripts/build-pd-release.mjs --verify "${RELEASE_ROOT}"
+# 預期輸出含：VERIFY OK ... overlay=<OVERLAY_DIGEST>
 (cd "${RELEASE_ROOT}" && shasum -a 256 -c SHA256SUMS >/dev/null && echo "SHA256SUMS OK")
+cat "${RELEASE_ROOT}/dist/release-manifest.json"
+cat "${RECEIPT_FILE}"
 ```
 
-確認釋出目錄特性：
-
-- 內含預先 build 的 `dist/`（含 `dist/release-manifest.json`）、`api/`、`src/`（僅 API 執行期所需子集）、`scripts/`、`config/`、`agent-bridge-standalone/`（僅 `process-topology.mjs` 與 `auth-tiers.mjs`）、`package.json`、`package-lock.json`、`node_modules/`（`npm ci --omit=dev --ignore-scripts`）、`.jcv-release-manifest.json`（權限 `0600`）、`SHA256SUMS`。
+確認釋出目錄與覆蓋成果特性：
+- 內含預先於覆蓋複本上 build 好的 `dist/`（含 `dist/release-manifest.json`，其中 `targetSha` 維持公開 `<TARGET_SHA>` 並附帶 `overlayDigest`）、`api/`、`src/`（僅 API 執行期所需子集）、`scripts/`、`config/`、`agent-bridge-standalone/`（僅 `process-topology.mjs` 與 `auth-tiers.mjs`）、`package.json`、`package-lock.json`、`node_modules/`（`npm ci --omit=dev --ignore-scripts`）、`.jcv-release-manifest.json`（權限 `0600`）、`SHA256SUMS`。
+- release 目錄內不得殘留「示範乙」或任何大小寫之 `demoinsider`（含檔名與 build 產物）。
+- receipt（`0600`）存放在 release 目錄之外，僅記錄 `publicSha`、`overlaySha256`、`treeDigest`、`overlayDigest`、替換次數、修改與保留檔案路徑及雜湊；來源開發 clone 保持完全乾淨未被改動。
 - 不含 `.codex`、`.claude`、`.gstack`、`.git`、`tests`、`docs`、`.env*`、`oauth.json`、`data/`、`blob-backup/`。
 - 同一個 `<sha>` 若已存在，打包腳本會直接拒絕覆寫，保持不可變性。
 
@@ -234,9 +310,8 @@ curl -fsS -D - "http://127.0.0.1:${API_PORT}/healthz"
 ```
 
 預期：
-
-- HTTP `200 OK`，Header 含 `X-Build-SHA: <TARGET_SHA>`。
-- JSON body 含 `"ok": true`、`"gitCommit": "<TARGET_SHA>"`、`"releasePath": "/Volumes/JCV-Projects/runtime/portfolio-dashboard/releases/<TARGET_SHA>"`、`"routeCount"` > 0。
+- HTTP `200 OK`，Header 含 `X-Build-SHA: <TARGET_SHA>`（維持公開 main SHA，供漂移監控比對）與 `X-Overlay-Digest: <OVERLAY_DIGEST>`（與 `dist/release-manifest.json` 及 receipt 內的 `overlayDigest` 一致）。
+- JSON body 含 `"ok": true`、`"gitCommit": "<TARGET_SHA>"`、`"overlayDigest": "<OVERLAY_DIGEST>"`、`"releasePath": "/Volumes/JCV-Projects/runtime/portfolio-dashboard/releases/<TARGET_SHA>"`、`"routeCount"` > 0。
 - `ps -p "$(launchctl print "gui/${UID_NUM}/local.jcv.pd-api" | awk '/pid =/{print $3; exit}')" -o comm=` 顯示 `/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/node`。
 
 ---
@@ -267,7 +342,7 @@ ls -la "${WATCH_PLIST}" 2>&1 || true
 
 ## 8. 回退步驟
 
-**原則：舊 release 目錄（如 `e8b734d5.../api-release`）於回退觀察期結束前保留不刪。**
+**原則：舊 release 目錄（如 `e8b734d5.../api-release` 或先前已覆蓋驗證過之 `<PREV_SHA>`）於回退觀察期結束前保留不刪。不可變 release 一旦打包完成便已包含完整覆蓋產物，切回舊 release 不需重新套用對照檔；若在打包或驗收階段發現對照檔內容有誤，應修正 `private-overlay.json` 後另建乾淨 release 目錄，禁止原地修改已上線的 release 目錄。**
 
 ### 8.1 `com.portfolio.local-server` 回退（依 PD-20 規則）
 
@@ -303,9 +378,10 @@ ls -la "${WATCH_PLIST}" 2>&1 || true
 1. **脫離開發複本與 `~/.nvm`**：`plutil -p` 檢視 `~/Library/LaunchAgents/com.portfolio.local-server.plist` 與 `local.jcv.pd-api.plist`，確認零筆指向 `~/.nvm`、`96b7ddec-copy`、`~/app/test` 或 `npx`。
 2. **不可變與雜湊完整性**：於 `${RELEASE_ROOT}` 內執行 `shasum -a 256 -c SHA256SUMS`，並從來源 repo checkout 執行 `${NODE_BIN} scripts/build-pd-release.mjs --verify "${RELEASE_ROOT}"`，兩者皆須 exit 0。
 3. **埠 3002 與瀏覽器來源**：本機 `http://127.0.0.1:3002`、`http://[::1]:3002` 與 MacBook Tailscale `:3002`（見 [SERVER_ACCESS_GUIDE.md](docs/SERVER_ACCESS_GUIDE.md)）之 HTML 與主要 asset SHA-256 一致，且 `netstat` 僅見單筆 `tcp46 *.3002 LISTEN`。
-4. **API 健康與路由**：`http://127.0.0.1:${API_PORT}/healthz` 回傳 `ok: true`、`gitCommit == ${TARGET_SHA}`、`releasePath == ${RELEASE_ROOT}`、`routeCount > 0`。
-5. **失效排程已移除**：`launchctl list` 無 `com.jcv.intraday.watch-2344`，對應 plist 不存在。
-6. **重登持久驗證**：於 HA 窗口內登出並重新登入 mac-mini GUI session 後，重跑第 3、4、5 項確認只載入新 release 兩側服務。
+4. **API 健康、版本識別與路由**：`http://127.0.0.1:${API_PORT}/healthz` 回傳 `ok: true`、`gitCommit == ${TARGET_SHA}`、`overlayDigest == ${OVERLAY_DIGEST}`、`releasePath == ${RELEASE_ROOT}`、`routeCount > 0`，HTTP Header 含 `X-Build-SHA: ${TARGET_SHA}` 與 `X-Overlay-Digest: ${OVERLAY_DIGEST}`，且 `http://127.0.0.1:3002/release-manifest.json` 之 `targetSha` 與 `overlayDigest` 與其一致。
+5. **覆蓋完整與無洩漏**：receipt 檔案權限為 `0600` 且位於 release 目錄外，`verification.residualZhNameCount == 0`、`verification.residualEnInsensitiveCount == 0`、`verification.unlistedStockCodeFileCount == 0`，且 receipt 內容不含任何真實名稱或真實代號。
+6. **失效排程已移除**：`launchctl list` 無 `com.jcv.intraday.watch-2344`，對應 plist 不存在。
+7. **重登持久驗證**：於 HA 窗口內登出並重新登入 mac-mini GUI session 後，重跑第 3、4、6 項確認只載入新 release 兩側服務。
 
 ---
 

@@ -125,7 +125,11 @@ function createNotFoundPayload(routePath) {
 const app = express()
 app.disable('x-powered-by')
 app.set('etag', false)
-app.use(createBuildShaHeaderMiddleware(RUNTIME_RELEASE.gitCommit))
+app.use(
+  createBuildShaHeaderMiddleware(RUNTIME_RELEASE.gitCommit, {
+    overlayDigest: RUNTIME_RELEASE.overlayDigest,
+  })
+)
 app.use(express.json({ limit: BODY_LIMIT }))
 app.use(express.urlencoded({ extended: true, limit: BODY_LIMIT }))
 app.use(express.text({ type: ['text/*', 'application/graphql'], limit: BODY_LIMIT }))
@@ -141,6 +145,7 @@ app.get('/healthz', async (_req, res) => {
     releasePath: RUNTIME_RELEASE.releasePath,
     expectedRepoDir: EXPECTED_REPO_DIR || null,
     gitCommit: RUNTIME_RELEASE.gitCommit,
+    overlayDigest: RUNTIME_RELEASE.overlayDigest ?? null,
     routeCount: ROUTE_CACHE.size,
     pid: process.pid,
     startedAt: PROCESS_STARTED_AT,

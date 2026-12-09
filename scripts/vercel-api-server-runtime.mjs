@@ -129,16 +129,46 @@ export function resolveRuntimeReleaseIdentity({
       )
     }
   }
+
+  const envOverlayDigest = String(env.APP_OVERLAY_DIGEST || '').trim()
+  const rawOverlayDigest = manifest?.overlayDigest
+  if (rawOverlayDigest !== undefined) {
+    const overlayDigest = String(rawOverlayDigest).trim()
+    if (!/^[0-9a-f]{64}$/u.test(overlayDigest)) {
+      throw new Error('runtime release manifest overlayDigest invalid')
+    }
+    if (envOverlayDigest && envOverlayDigest !== overlayDigest) {
+      throw new Error(
+        `runtime release overlayDigest mismatch: APP_OVERLAY_DIGEST=${envOverlayDigest} manifest=${overlayDigest}`
+      )
+    }
+    return {
+      gitCommit: targetSha,
+      releasePath: fs.realpathSync(cwd),
+      overlayDigest,
+    }
+  }
+
+  if (envOverlayDigest) {
+    throw new Error(
+      `runtime release overlayDigest mismatch: APP_OVERLAY_DIGEST=${envOverlayDigest} manifest=absent`
+    )
+  }
+
   return {
     gitCommit: targetSha,
     releasePath: fs.realpathSync(cwd),
   }
 }
 
-export function createBuildShaHeaderMiddleware(buildSha) {
+export function createBuildShaHeaderMiddleware(buildSha, { overlayDigest = null } = {}) {
   const safeBuildSha = String(buildSha || '').trim() || 'unknown'
+  const safeOverlayDigest = typeof overlayDigest === 'string' ? overlayDigest.trim() : ''
   return function buildShaHeaderMiddleware(_req, res, next) {
     res.setHeader('X-Build-SHA', safeBuildSha)
+    if (safeOverlayDigest) {
+      res.setHeader('X-Overlay-Digest', safeOverlayDigest)
+    }
     next()
   }
 }

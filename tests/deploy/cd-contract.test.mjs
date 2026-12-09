@@ -10,6 +10,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
+import YAML from 'yaml'
 
 import { parseArgs } from '../../scripts/build-pd-release.mjs'
 
@@ -33,15 +34,25 @@ const render = (/** @type {string[]} */ argv) =>
 // registry keeps PD disabled until then.
 const PENDING_SCRIPTS = new Set(['deploy/cd/pd-cd.mjs'])
 
-/** Workflows that run on push to main, mapped to their job ids and names. */
+/**
+ * Check names of jobs in workflows that run on push to main. Job `if:`
+ * conditions are not evaluated; the required checks were also confirmed on a
+ * real main commit (deploy/cd/README.md §1).
+ */
 function mainPushJobNames() {
   const dir = path.join(repoRoot, '.github/workflows')
   const names = new Set()
   for (const file of fs.readdirSync(dir)) {
-    const text = fs.readFileSync(path.join(dir, file), 'utf8')
-    if (!/^ {2}push:\n {4}branches: \[main\]/m.test(text)) continue
-    for (const [, id] of text.matchAll(/^ {2}([a-z0-9-]+):\n/gm)) names.add(id)
-    for (const [, name] of text.matchAll(/^ {4}name: ([a-z0-9-]+)$/gm)) names.add(name)
+    const workflow = YAML.parse(fs.readFileSync(path.join(dir, file), 'utf8'))
+    const branches = workflow?.on?.push?.branches
+    if (!(Array.isArray(branches) ? branches : [branches]).includes('main')) continue
+    for (const [id, job] of Object.entries(workflow.jobs ?? {})) {
+      const name = typeof job?.name === 'string' ? job.name : id
+      // An expression name such as `${{ (<push condition>) && 'verify-local' || '…-deferred' }}`
+      // resolves to the literal after the first `) &&` on a push event.
+      const pushName = name.includes('${{') ? name.match(/\)\s*&&\s*'([^']+)'/)?.[1] : name
+      if (pushName) names.add(pushName)
+    }
   }
   return names
 }
@@ -98,8 +109,9 @@ describe('deploy/cd.json', () => {
     for (const script of PENDING_SCRIPTS) expect(component.path_filters).toContain(script)
     for (const gate of [
       'deploy/cd.json',
-      'deploy/cd/**',
+      'deploy/cd/pd-cd.mjs',
       'config/launchd/**',
+      'scripts/build-pd-release.mjs',
       'scripts/release/**',
     ]) {
       expect(contract.manual_gate_paths).toContain(gate)

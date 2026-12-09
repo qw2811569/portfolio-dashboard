@@ -17,7 +17,7 @@
 | rollback        | `current` 切回前一版並重啟兩個服務                                                                                                                                          |
 
 - `path_filters` 只列會進正式 release 的路徑，包含 `deploy/cd/pd-cd.mjs`（它會打包進 release）；只改 `docs/`、`tests/`、`deploy/cd/README.md` 等不會觸發換版（cd-puller 回 `NO_MATCHING_COMPONENTS`）。
-- `manual_gate_paths`：`deploy/cd.json`、`deploy/cd/**`、`config/launchd/**`、`scripts/build-pd-release.mjs`、`scripts/release/**`（私有覆蓋層）。這些有改動時 CD 不自動換版，要人工 `approve-gate`。
+- `manual_gate_paths`：`deploy/cd.json`、`deploy/cd/pd-cd.mjs`、`config/launchd/**`、`scripts/build-pd-release.mjs`、`scripts/release/**`（私有覆蓋層）。這些有改動時 CD 不自動換版，要人工 `approve-gate`。cd-puller 先判人工閘門、再判 `path_filters`，所以閘門只列會影響換版行為的檔，不放整個 `deploy/cd/`（不然改這份 README 也會卡住換版）。
 - `required_checks`：`verify-local`（CI）與 `backlog-tracker`（main push）。這兩個是 main 合併 commit 上實際出現的 check 名稱（以 `cb2d3127` 核對）。
 - `keep_releases: 3`：一個 release 約 139 MB（見第 3 節），保留 3 個約 0.42 GB。
 
@@ -67,11 +67,12 @@ cd-puller 除了契約裡的禁止窗，還內建全域禁止窗：平日 15:00�
 3. **兩支 plist 改指 `current`，而且 API 要先能從 symlink 啟動**：現在 `com.portfolio.local-server` 與 `local.jcv.pd-api` 直接指 `releases/<sha>`。要改成 `current/...`，換版才只需切 symlink 加重啟。但照現在的程式，光改 plist 會讓 API 起不來：
    - `scripts/vercel-api-server-runtime.mjs` 的 `evaluateExpectedRepoDir` 用 `path.resolve` 比對 `process.cwd()` 與 `EXPECTED_REPO_DIR`。`WorkingDirectory` 是 symlink 時，macOS 的 `process.cwd()` 回的是解析後的 `releases/<sha>`，跟 `EXPECTED_REPO_DIR=…/current` 不相等，服務會以 exit 78 拒絕啟動。CD-5b 要改成兩邊都先 `realpath` 再比。
    - `config/launchd/local.jcv.pd-api.plist.template` 把 `APP_BUILD_SHA` 寫死在 plist 裡；換版後 `resolveRuntimeReleaseIdentity` 會發現它跟新 release 的 `.jcv-release-manifest.json` 不符而拋錯。改指 `current` 的 plist 要拿掉 `APP_BUILD_SHA`（版本改由 release 內的 manifest 決定），遷移操作卡要明寫這一步。
+   - 同一支檔的 `shouldLoadLocalDotEnv` 也要改：plist 沒設 `LOAD_LOCAL_DOTENV=1`，它就靠「`import.meta.url` 等於 `pathToFileURL(path.resolve(process.argv[1]))`」判斷自己是不是主程式。從 `current/...` 啟動時，Node 會把主程式的 `import.meta.url` 解析成 `releases/<sha>/...`，`process.argv[1]` 卻還是 `current/...`（本機實測確認），兩邊不相等，`.env.local` 會被靜默略過，而 `/healthz` 照樣回 `ok:true`。CD-5b 要改成比對 realpath（或重用 `scripts/lib/is-main-module.mjs`），加一個從 symlink 啟動時 `.env.local` 確實載入的測試；遷移操作卡另外評估是否在 plist 明設 `LOAD_LOCAL_DOTENV=1`。
    - plist 變更由 HA 照遷移操作卡做，不在 PR 內執行。
 4. **第一次換版的基準要用新公開庫的 SHA**：正式機目前跑 `releases/d704b021…`，那是舊私有庫的 SHA，不能當 cd-puller 的基準：
    - cd-puller 算變更檔時會跑 `git merge-base --is-ancestor <基準> <新 SHA>`；基準不在新公開庫歷史裡，git 回 128，cd-puller 直接丟 `GIT_DIFF_FAILED`，`approve-gate` 也繞不過。
    - `releases/d704b021…` 裡沒有 `deploy/cd/pd-cd.mjs`，契約的 rollback 從前一版 release 執行它，必定因缺檔失敗。
-   - 做法：啟用 CD 前，由 HA 照 `DEPLOY.md` 用一個已含 `pd-cd.mjs` 的新公開庫 commit 手動打包並切換一版（plist 已改指 `current`），確認健康後，把這個公開庫 SHA 寫進 cd-puller 的 state 當基準。之後 CD 的第一次換版才有可退回、而且帶 `pd-cd.mjs` 的前一版。
+   - 做法：啟用 CD 前，由 HA 照 `DEPLOY.md` 用一個已含 `pd-cd.mjs` 的新公開庫 commit 手動打包並切換一版（plist 已改指 `current`），確認健康後，把這個公開庫 SHA 寫進 cd-puller 的 `state.json` 當基準，兩處都要寫：`repos["qw2811569/portfolio-dashboard"].last_completed_sha`，以及 `components["pd-web"]`（含 `repo` 與 `current_sha`）。只寫前者的話，第一次自動換版的 `{prev_sha}`、`{prev_release_dir}` 會是空的，preflight 會失敗、也沒有前一版可退。之後 CD 的第一次換版才有可退回、而且帶 `pd-cd.mjs` 的前一版。
 5. **私有覆蓋對照檔**：`~/.config/jcv/portfolio-dashboard/private-overlay.json`（`0600`）由 HA 放好。`prepare_release` 不帶 `--private-overlay`，所以用 `build-pd-release.mjs` 的預設路徑；檔案不在就 fail closed，不會產出未套覆蓋的 release。
 6. 新公開庫 main CI 已綠（PD-3 已合，`cb2d3127` 的 `verify-local` 與 `backlog-tracker` 都是 success）。
 

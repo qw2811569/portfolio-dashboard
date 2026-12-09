@@ -14,7 +14,7 @@
   ],
   "manual_gate_paths": [
     "deploy/cd.json",
-    "deploy/cd/**",
+    "deploy/cd/pd-cd.mjs",
     "config/launchd/**",
     "scripts/build-pd-release.mjs",
     "scripts/release/**"

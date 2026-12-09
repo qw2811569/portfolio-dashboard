@@ -56,6 +56,74 @@ describe('api/morning-note', () => {
     delete process.env.BRIDGE_INTERNAL_TOKEN
   })
 
+  it.each([false, true])(
+    'uses the corrected expected close on 2026-10-26 (dual closure: %s)',
+    async (both) => {
+      vi.resetModules()
+      vi.doMock('../../src/lib/twse-holidays.js', async (importOriginal) => {
+        const actual = await importOriginal()
+        const { holidays: TAIWAN_MARKET_HOLIDAYS, ...api } = actual.buildMarketCalendar({
+          records: actual.MARKET_CALENDAR_RECORDS,
+          closures: (both ? ['TWSE', 'TPEx'] : ['TWSE']).map((market) => ({
+            date: '2026-10-23',
+            market,
+            refs: ['fixture'],
+          })),
+        })
+        return { ...actual, ...api, TAIWAN_MARKET_HOLIDAYS }
+      })
+      try {
+        get.mockImplementation(async (key) =>
+          key === 'snapshot/morning-note/2026-10-22.json'
+            ? {
+                stream: toBlobStream({
+                  marketDate: '2026-10-22',
+                  status: 'fresh',
+                  portfolios: {
+                    me: {
+                      date: '2026/10/22',
+                      headline: 'Fixture note',
+                      staleStatus: 'fresh',
+                      sections: {},
+                    },
+                  },
+                }),
+              }
+            : null
+        )
+        const { default: handler } = await import('../../api/morning-note.js')
+        const res = createMockResponse()
+        await handler(
+          {
+            method: 'GET',
+            query: { portfolioId: 'me', date: '2026-10-26' },
+            headers: { host: 'localhost:3002' },
+          },
+          res
+        )
+        expect(res.statusCode).toBe(200)
+        expect(res.payload).toMatchObject({
+          requestedTradingDay: '2026-10-26',
+          resolvedTradingDay: '2026-10-22',
+          snapshotStatus: 'fresh',
+          isFallback: !both,
+          note: { resolvedTradingDay: '2026-10-22', isFallback: !both },
+        })
+        expect(get.mock.calls.map(([key]) => key)).toEqual([
+          'snapshot/morning-note/2026-10-26.json',
+          'snapshot/morning-note/2026-10-25.json',
+          'snapshot/morning-note/2026-10-24.json',
+          'snapshot/morning-note/2026-10-23.json',
+          'snapshot/morning-note/2026-10-22.json',
+        ])
+      } finally {
+        get.mockReset()
+        vi.doUnmock('../../src/lib/twse-holidays.js')
+        vi.resetModules()
+      }
+    }
+  )
+
   it('refuses a cron-only credential without a signed claim', async () => {
     // The handler-private predicate this replaces read only VERCEL/VERCEL_ENV, so the
     // VM (NODE_ENV=production, Vercel disconnected) looked like local dev: a cron-only

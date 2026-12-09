@@ -2,3 +2,4 @@ tests/fixtures/mops/*.html -whitespace
 
 # Official source bytes: retain CRLF/trailing spaces and never normalize line endings.
 config/market-calendar/raw/*.body -text -whitespace
+config/market-calendar/emergency/*.body -text -whitespace

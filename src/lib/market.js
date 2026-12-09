@@ -1,7 +1,7 @@
 import { MARKET_PRICE_CACHE_KEY } from '../constants.js'
 import { normalizeTradingDayKey, canRunPostClosePriceSync as sessionSyncGate } from './datetime.js'
 import { toNullableNumber } from './numericUtils.js'
-import { isMarketHoliday } from './twse-holidays.js'
+import { classifyMarketDateFor, isMarketHoliday } from './twse-holidays.js'
 import { normalizeEventQuoteHistory } from './eventQuoteHistory.js'
 
 export { normalizeTradingDayKey } from './datetime.js'
@@ -92,6 +92,11 @@ export function isTradingDay(dateKey) {
   const [year, month, day] = key.split('-').map(Number)
   const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay()
   return weekday !== 0 && weekday !== 6 && !isMarketHoliday(key)
+}
+
+export function isTradingDayInMarket(dateKey, market) {
+  const key = normalizeTradingDayKey(dateKey)
+  return Boolean(key && isTradingDay(key) && classifyMarketDateFor(key, market).status !== 'closed')
 }
 
 /**

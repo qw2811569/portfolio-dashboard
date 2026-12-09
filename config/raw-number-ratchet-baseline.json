@@ -1186,7 +1186,7 @@
     },
     {
       "file": "src/lib/dashboardWeeklyHitRate.js",
-      "sourceHash": "e26f0e210b5b17a3d1d3dd68252ed5b9f8ee30dd095f2613fb0e321d03c1692f"
+      "sourceHash": "b59f4a14bf6ab241d4b7f0cbadb5bd6384aee92f55534690e23f85de84853fd6"
     },
     {
       "file": "src/lib/dataAdapters/coverageAdapter.js",
@@ -1470,7 +1470,7 @@
     },
     {
       "file": "src/lib/market.js",
-      "sourceHash": "9a286e3eed066c54a6161646ad2118b4952c84086555781ec8506547818c66ac"
+      "sourceHash": "cddedd9ae523b3c0b76f744ed2c21ac19c6cbe3979cbcc2c63acd8ab1a185acf"
     },
     {
       "file": "src/lib/marketQuoteFallback.js",
@@ -1746,7 +1746,7 @@
     },
     {
       "file": "src/lib/twse-holidays.js",
-      "sourceHash": "abae9da870d23f1d12cb048042b9d729d7a0f40357f6c768d6411cbf4cf600c7"
+      "sourceHash": "d4d138e7e989c035df1e3a96b26c6dc6f4ba236b3f06683266e7abf99160b558"
     },
     {
       "file": "src/lib/utils.js",

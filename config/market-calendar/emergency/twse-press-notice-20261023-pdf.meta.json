@@ -1,0 +1,23 @@
+{
+  "market": "TWSE",
+  "class": "twse-press-notice",
+  "url": "https://www.twse.com.tw/staticFiles/news/news/tsecnews/8a8216d6a0fa351b01a1638507940202.pdf",
+  "method": "GET",
+  "requestBody": null,
+  "status": 200,
+  "headers": [
+    ["server", "HiNetCDN"],
+    ["date", "Thu, 26 Nov 2026 19:11:36 GMT"],
+    ["content-type", "application/pdf"],
+    ["content-length", "113085"],
+    ["last-modified", "Thu, 22 Oct 2026 12:10:25 GMT"],
+    ["etag", "\"6ad9fd31-1b9bd\""]
+  ],
+  "startedAt": "2026-11-26T19:11:36.486Z",
+  "acquiredAt": "2026-11-26T19:11:36.733Z",
+  "sha256": "07cdb8663b36ad6a89f4568fd653f6bdb8c2699af60781187c1d8e77279cbd5f",
+  "bytes": 113085,
+  "acceptance": {
+    "kind": "receipt"
+  }
+}

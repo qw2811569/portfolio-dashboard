@@ -5,13 +5,25 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { BEGIN, END, renderEvidenceRegion, validDate } from './lib/market-calendar-source.mjs'
-import { HOLIDAY_CALENDAR_COVERED_THROUGH } from '../src/lib/twse-holidays.js'
+import {
+  EMERGENCY_MARKET_CLOSURES,
+  MARKET_CALENDAR_RECORDS,
+  HOLIDAY_CALENDAR_COVERED_THROUGH,
+} from '../src/lib/twse-holidays.js'
+import { checkEmergencyEvidence, checkPrivateDateLists } from './lib/emergency-market-calendar.mjs'
 
 export const TESTS = [
   'tests/lib/historical-market-calendar.test.js',
+  'tests/lib/emergency-market-calendar.test.js',
   'tests/lib/historical-trading-days.test.js',
   'tests/lib/twse-holidays.test.js',
   'tests/lib/market.test.js',
+  'tests/lib/dashboardWeeklyHitRate.test.js',
+  'tests/api/morning-note.test.js',
+  'tests/api/cron/collect-chips-trading-window.test.js',
+  'tests/api/cron/generate-daily-analysis.test.js',
+  'tests/api/_lib/hpi-runner/runner.test.js',
+  'tests/scripts/emergency-calendar-hpi-history.test.js',
   'tests/scripts/verify-chain-wiring.test.js',
 ]
 
@@ -31,6 +43,11 @@ export async function checkCalendarEvidence(root = process.cwd()) {
     throw new Error(
       'calendar runtime differs from offline raw replay; run npm run calendar:generate'
     )
+  await checkEmergencyEvidence({
+    root,
+    records: MARKET_CALENDAR_RECORDS,
+    closures: EMERGENCY_MARKET_CLOSURES,
+  })
 }
 
 /** Inclusive30-day warning gate, in Asia/Taipei. Next year must be fully sourced. */
@@ -61,6 +78,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     // Deliberately no CLI/env time override in the production gate.
     await checkCalendarEvidence()
+    checkPrivateDateLists(process.cwd())
     checkCalendarRollover(taipeiDay())
     const result = spawnSync(
       process.execPath,

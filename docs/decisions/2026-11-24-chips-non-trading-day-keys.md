@@ -10,7 +10,7 @@
 
 **1. 非交易日 key 沒有合法用途。** `chips-snapshot/<日期>.json` 的 key 就是擁有資料的交易日：列由 DC 以 key 判定、焦點與 sectorFlow 由同一 key 宣稱 as-of。休市日沒有當日成交，內容只會是前一交易日資料掛上錯的日期；年表內的「只交割」日（settlement-only，例：2026-02-12(Thu)、2026-02-13(Fri)）市場同樣無交易，也不成立。既有檔不刪、不改 key、不回寫——清 2026-10-09 需要另一次正式機授權，本檔不構成刪除依據。
 
-**2. producer 只擋「年表已證非交易」的日子。** 判準 `classifyMarketDate(day).status ∈ {closed, settlement-only}`（`api/_lib/chips/market-closed-day.js`）。年表外 `unknown`（含週末）照常寫並沿用 `calendarUnknownDates` 揭露；若改用 `!isTradingDay` 或把 unknown 當休市，2027 年表沒補之前整年可能停寫。年表未列的平日只是 `scheduled-open`，臨時休市不在本檔（#1598）。閘放在讀追蹤股之前、與 writer 用同一個 key，core、focus、sectorFlow、prune 一起不跑。
+**2. producer 只擋「日曆已證非交易」的日子。** 判準 `classifyMarketDate(day).status ∈ {closed, settlement-only}`（`api/_lib/chips/market-closed-day.js`）。未覆蓋年度的 `unknown`（含週末）照常寫；若改用 `!isTradingDay`，會額外略過年表外週末；若把 `unknown` 當休市，才會讓未覆蓋年度的平日停寫。`calendarUnknownDates` 只揭露類股資金流五日窗選入的日期，不保證揭露所有寫入日。年表內未列平日預設為 `scheduled-open`；臨時休市依 [#1598 疊加層決策](./2026-11-24-emergency-market-closure-overlay.md)。閘放在讀追蹤股之前、與 writer 用同一個 key，core、focus、sectorFlow、prune 一起不跑。
 
 **3. 休市略過是正常結果，不是成功產出，也不能洗掉前面的失敗。** 回 HTTP 200、`status:'skipped'`、`reason:'market_closed_day'`。marker 分兩種：最後一次嘗試成功、而且之後到現在沒有任何交易日（`countTradingDaysBetween` 為 0）才往前推，長假就不會被 server-health 當成逾期；前一個 marker 是 failed、漏掉了交易日、或不存在，就原封不動，讓真正的缺口繼續亮著，直到下一個交易日真的寫成。用交易日而不是平日數來判：週六手動補跑時，「一個平日」正好就是漏跑的週五。
 

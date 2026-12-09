@@ -6,8 +6,8 @@ import {
   sectorFlowAttemptFields,
 } from '../_lib/chips/sector-flow-attempt.js'
 import { failedChipSource } from '../../src/lib/chipsSourceResult.js'
-import { countTradingDaysBetween, isTradingDay } from '../../src/lib/market.js'
-import { classifyMarketDate } from '../../src/lib/twse-holidays.js'
+import { countTradingDaysBetween, isTradingDayInMarket } from '../../src/lib/market.js'
+import { classifyMarketDateFor } from '../../src/lib/twse-holidays.js'
 
 import {
   buildHoldingChipRecord,
@@ -164,7 +164,7 @@ export function computeTrailingTradingDates(endIso, count = 5) {
   const dates = []
   while (dates.length < remaining) {
     const date = cursor.toISOString().slice(0, 10)
-    if (isTradingDay(date)) dates.push(date)
+    if (isTradingDayInMarket(date, 'TWSE')) dates.push(date)
     cursor.setUTCDate(cursor.getUTCDate() - 1)
   }
   return dates.reverse()
@@ -646,7 +646,7 @@ export async function handleCollectChips(req, res, options = {}) {
           try {
             const targetDates = computeTrailingTradingDates(summary.date, 5)
             const calendarUnknownDates = targetDates.filter(
-              (date) => classifyMarketDate(date).status === 'unknown'
+              (date) => classifyMarketDateFor(date, 'TWSE').status === 'unknown'
             )
             summary.calendarUnknownDates = calendarUnknownDates
             const buildSectorFlowImpl = options.buildSectorFlow || buildSectorFlow

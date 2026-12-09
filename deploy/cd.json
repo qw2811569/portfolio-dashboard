@@ -30,6 +30,7 @@
         "scripts/**",
         "config/**",
         "agent-bridge-standalone/**",
+        "deploy/cd/pd-cd.mjs",
         "index.html",
         "index.js",
         "vite.config.js",

@@ -16,7 +16,7 @@
 | healthcheck     | `/healthz` 的 `gitCommit` 等於本次 SHA、`releasePath` 解析後等於新 release；3002 回的 `index.html` 與一個主要 asset 雜湊等於新 release 的 `dist/`                           |
 | rollback        | `current` 切回前一版並重啟兩個服務                                                                                                                                          |
 
-- `path_filters` 只列會進正式 release 的路徑；只改 `docs/`、`tests/` 等不會觸發換版（cd-puller 回 `NO_MATCHING_COMPONENTS`）。
+- `path_filters` 只列會進正式 release 的路徑，包含 `deploy/cd/pd-cd.mjs`（它會打包進 release）；只改 `docs/`、`tests/`、`deploy/cd/README.md` 等不會觸發換版（cd-puller 回 `NO_MATCHING_COMPONENTS`）。
 - `manual_gate_paths`：`deploy/cd.json`、`deploy/cd/**`、`config/launchd/**`、`scripts/build-pd-release.mjs`、`scripts/release/**`（私有覆蓋層）。這些有改動時 CD 不自動換版，要人工 `approve-gate`。
 - `required_checks`：`verify-local`（CI）與 `backlog-tracker`（main push）。這兩個是 main 合併 commit 上實際出現的 check 名稱（以 `cb2d3127` 核對）。
 - `keep_releases: 3`：一個 release 約 139 MB（見第 3 節），保留 3 個約 0.42 GB。
@@ -37,14 +37,14 @@ PD 的換版要在 prepare 階段打包前端，不適合繼續掛在 `com.jiuca
 
 ### 為什麼是 480 秒
 
-cd-puller 除了契約裡的禁止窗，還內建全域禁止窗：平日 15:00–23:00、每天 00:00–00:15、每小時 :02–:08 與 :32–:38。它只在「離下一個禁止窗還有超過 budget 秒」時才開始換版。每小時兩個窗之間只有 24 分鐘空檔：
+cd-puller 除了契約裡的禁止窗，還內建全域禁止窗：平日 15:00–23:00、週三與週五 13:00–22:00（Podcast 放料）、每天 00:00–00:15、每小時 :02–:08 與 :32–:38。它只在「離下一個禁止窗還有超過 budget 秒」時才開始換版。每小時兩個窗之間只有 24 分鐘空檔：
 
 - budget 480 秒時，一輪可以開工的時段是每小時 :08–:24 與 :38–:54（各 16 分鐘）。這比 15 分鐘的排程間隔長，所以不管 launchd 的起算點落在哪，每半小時至少有一輪能開工。
 - budget 若設 600 秒，可開工時段縮成 14 分鐘，短於 15 分鐘間隔；起算點剛好落在邊界時，可能每一輪都落在不能開工的時段，永遠換不了版。
 
 ### PD 可換版的時段
 
-全域窗加上 PD 自己的盤中窗（平日 08:15–13:45，看盤時不重啟服務），PD 實際可開工換版的時段是：平日 00:15–08:15、13:45–15:00、23:00–24:00，週末全天，都再扣掉每小時的禁止窗，並且離下一個禁止窗要超過 480 秒。用 cd-puller 的 `evaluate_blackout` 逐分鐘算 2026-12-10（四），可開工時段為 00:15–00:24、00:38–00:54，之後每小時 :08–:24、:38–:54 直到 07:54；13:45–13:54、14:08–14:24、14:38–14:52；23:08–23:24、23:38–23:52。週六把 launchd 起算點從 0 到 900 秒每 10 秒試一次，兩次能開工的排程之間最長隔 30 分鐘。
+全域窗加上 PD 自己的盤中窗（平日 08:15–13:45，看盤時不重啟服務），PD 實際可開工換版的時段是：週一、二、四 00:15–08:15、13:45–15:00、23:00–24:00；週三、五 00:15–08:15、23:00–24:00（13:45–15:00 被 Podcast 放料窗蓋掉）；週末全天。以上都再扣掉每小時的禁止窗，並且離下一個禁止窗要超過 480 秒。用 cd-puller 的 `evaluate_blackout` 逐分鐘算：週一、四（2026-12-14、12-10）早上到 07:54 為止每小時 :08–:24、:38–:54 可開工，下午 13:45–13:54、14:08–14:24、14:38–14:52，晚上 23:08–23:24、23:38–23:52；週三、五（12-09、12-11）下午沒有可開工時段，早上與晚上同上。週六把 launchd 起算點從 0 到 900 秒每 10 秒試一次，兩次能開工的排程之間最長隔 30 分鐘。
 
 ## 3. 資源用量（實測）
 
@@ -64,8 +64,14 @@ cd-puller 除了契約裡的禁止窗，還內建全域禁止窗：平日 15:00�
 
 1. **`SHA256SUMS` 要涵蓋 `node_modules`**：`build-pd-release.mjs` 產生的 `SHA256SUMS` 刻意不列 `node_modules`，可是 cd-puller 在 activate 前會要求 release 內每個檔都列在 `SHA256SUMS`，不然判 `VERIFY_FAILED`。實測（用 cd-puller 的 `ensure_release_manifest_and_sums` 跑 `cb2d3127` 的 release）回 `unexpected release file(s): node_modules/.package-lock.json, …`。要改 `build-pd-release.mjs`，讓 `SHA256SUMS` 也涵蓋 `node_modules`，`--verify` 同步。
 2. **`deploy/cd/pd-cd.mjs`**：實作第 1 節的 preflight、activate、healthcheck（rollback 用 activate 指回前一版），附離線測試；並讓 `build-pd-release.mjs` 把 `deploy/cd/pd-cd.mjs` 打包進 release（activate、rollback 從 release 目錄內執行它）。
-3. **兩支 plist 改指 `current`**：現在 `com.portfolio.local-server` 與 `local.jcv.pd-api` 直接指 `releases/<sha>`。要改成 `current/...`，換版才只需切 symlink 加重啟。這是正式機 plist 變更，寫遷移操作卡給 HA，不在 PR 內執行。
-4. **第一次換版的基準**：正式機目前跑 `releases/d704b021…`，那是舊私有庫的 SHA，不在新公開庫的歷史裡。遷移時要在 cd-puller state 寫入這個基準，第一次換版失敗才退得回去。
+3. **兩支 plist 改指 `current`，而且 API 要先能從 symlink 啟動**：現在 `com.portfolio.local-server` 與 `local.jcv.pd-api` 直接指 `releases/<sha>`。要改成 `current/...`，換版才只需切 symlink 加重啟。但照現在的程式，光改 plist 會讓 API 起不來：
+   - `scripts/vercel-api-server-runtime.mjs` 的 `evaluateExpectedRepoDir` 用 `path.resolve` 比對 `process.cwd()` 與 `EXPECTED_REPO_DIR`。`WorkingDirectory` 是 symlink 時，macOS 的 `process.cwd()` 回的是解析後的 `releases/<sha>`，跟 `EXPECTED_REPO_DIR=…/current` 不相等，服務會以 exit 78 拒絕啟動。CD-5b 要改成兩邊都先 `realpath` 再比。
+   - `config/launchd/local.jcv.pd-api.plist.template` 把 `APP_BUILD_SHA` 寫死在 plist 裡；換版後 `resolveRuntimeReleaseIdentity` 會發現它跟新 release 的 `.jcv-release-manifest.json` 不符而拋錯。改指 `current` 的 plist 要拿掉 `APP_BUILD_SHA`（版本改由 release 內的 manifest 決定），遷移操作卡要明寫這一步。
+   - plist 變更由 HA 照遷移操作卡做，不在 PR 內執行。
+4. **第一次換版的基準要用新公開庫的 SHA**：正式機目前跑 `releases/d704b021…`，那是舊私有庫的 SHA，不能當 cd-puller 的基準：
+   - cd-puller 算變更檔時會跑 `git merge-base --is-ancestor <基準> <新 SHA>`；基準不在新公開庫歷史裡，git 回 128，cd-puller 直接丟 `GIT_DIFF_FAILED`，`approve-gate` 也繞不過。
+   - `releases/d704b021…` 裡沒有 `deploy/cd/pd-cd.mjs`，契約的 rollback 從前一版 release 執行它，必定因缺檔失敗。
+   - 做法：啟用 CD 前，由 HA 照 `DEPLOY.md` 用一個已含 `pd-cd.mjs` 的新公開庫 commit 手動打包並切換一版（plist 已改指 `current`），確認健康後，把這個公開庫 SHA 寫進 cd-puller 的 state 當基準。之後 CD 的第一次換版才有可退回、而且帶 `pd-cd.mjs` 的前一版。
 5. **私有覆蓋對照檔**：`~/.config/jcv/portfolio-dashboard/private-overlay.json`（`0600`）由 HA 放好。`prepare_release` 不帶 `--private-overlay`，所以用 `build-pd-release.mjs` 的預設路徑；檔案不在就 fail closed，不會產出未套覆蓋的 release。
 6. 新公開庫 main CI 已綠（PD-3 已合，`cb2d3127` 的 `verify-local` 與 `backlog-tracker` 都是 success）。
 

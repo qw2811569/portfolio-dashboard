@@ -1,0 +1,75 @@
+# PD 接 mac-mini 拉取式 CD（CD-5）：契約與排程方案
+
+狀態：**只有契約與方案，尚未啟用**。`deploy/cd.json` 合併後，registry 裡 PD 仍是 `enabled: false`；在第 4 節的前置條件全部完成、而且本人核准第 2 節的新排程之前，CD 不會動 PD 正式機。
+
+通用部署器（cd-puller）的程式與操作卡在 jcv-ops：`macmini/cd-puller/`（`cd_puller.py`、`validate_contract.py`、`DEPLOY.md`）。本文件只寫 PD 這一側。
+
+## 1. 換版流程（`deploy/cd.json` 的 `pd-web` 元件）
+
+前端（3002）和 API 共用同一個不可變 release 目錄，所以只有一個元件 `pd-web`：
+
+| 階段            | 做什麼                                                                                                                                                                      |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| preflight       | 正式根現況必須等於 CD 上一次完成的 SHA（`current` 指向 `releases/<prev_sha>`），不符就拒絕換版、不蓋掉人工改動                                                              |
+| prepare_release | 在 cd-puller 匯出的乾淨原始碼上 `npm ci --ignore-scripts`，再跑既有的 `scripts/build-pd-release.mjs`（套私有覆蓋層、`npm run build`、`npm ci --omit=dev`），最後 `--verify` |
+| activate        | 原子切換 `current` symlink 到新 release，再 `launchctl kickstart -k` 重啟 `local.jcv.pd-api` 與 `com.portfolio.local-server`                                                |
+| healthcheck     | `/healthz` 的 `gitCommit` 等於本次 SHA、`releasePath` 解析後等於新 release；3002 回的 `index.html` 與一個主要 asset 雜湊等於新 release 的 `dist/`                           |
+| rollback        | `current` 切回前一版並重啟兩個服務                                                                                                                                          |
+
+- `path_filters` 只列會進正式 release 的路徑；只改 `docs/`、`tests/` 等不會觸發換版（cd-puller 回 `NO_MATCHING_COMPONENTS`）。
+- `manual_gate_paths`：`deploy/cd.json`、`deploy/cd/**`、`config/launchd/**`、`scripts/build-pd-release.mjs`、`scripts/release/**`（私有覆蓋層）。這些有改動時 CD 不自動換版，要人工 `approve-gate`。
+- `required_checks`：`verify-local`（CI）與 `backlog-tracker`（main push）。這兩個是 main 合併 commit 上實際出現的 check 名稱（以 `cb2d3127` 核對）。
+- `keep_releases: 3`：一個 release 約 139 MB（見第 3 節），保留 3 個約 0.42 GB。
+
+## 2. 新排程：獨立 LaunchAgent `local.jcv.cd-puller`（需本人核准）
+
+PD 的換版要在 prepare 階段打包前端，不適合繼續掛在 `com.jiucai.mac-disk-watch` 的試點 wrapper 上：試點每輪只給 240 秒，而且會拉長 `prod_watch` 的巡檢間隔。所以改用 jcv-ops `DEPLOY.md` 第六節的方案 B，獨立一支 LaunchAgent。
+
+| 項目           | 方案                                                                                                                                                                                                                                               |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 新增 plist     | `~/Library/LaunchAgents/local.jcv.cd-puller.plist`（以 jcv-ops `macmini/cd-puller/local.jcv.cd-puller.plist.draft` 為底），全機共用一支，五個 repo 都由它換版                                                                                      |
+| 多久跑一次     | `StartInterval` 900 秒（每 15 分鐘），`RunAtLoad` false                                                                                                                                                                                            |
+| 每輪時間上限   | `--budget-sec 480`（草稿原為 240，PD 需要打包所以拉高；PD 元件 `budget_sec` 也是 480）                                                                                                                                                             |
+| 優先權         | `Nice` 5、`LowPriorityIO` true                                                                                                                                                                                                                     |
+| 相對草稿的增補 | `EnvironmentVariables` 加 `npm_config_cache=/Volumes/JCV-Projects/runtime/_cd/npm-cache`（npm 快取放 SSD，不放內碟 `~/.npm`）；`PATH` 前面加 `/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin`（`npm` 的 shebang 要找得到固定版 node） |
+| 退場           | `com.jiucai.mac-disk-watch` 退回只跑 `prod_watch.py`（jcv-ops `DEPLOY.md` 第七節的回退步驟），試點 wrapper 停用；並把 `local.jcv.cd-puller` 加進 `prod-watch` 的監看清單                                                                           |
+| 切換時機       | 現行試點 `--dry-run` 觀察窗（至 12/11 09:10）結束、通過 48 小時標準之後                                                                                                                                                                            |
+
+### 為什麼是 480 秒
+
+cd-puller 除了契約裡的禁止窗，還內建全域禁止窗：平日 15:00–23:00、每天 00:00–00:15、每小時 :02–:08 與 :32–:38。它只在「離下一個禁止窗還有超過 budget 秒」時才開始換版。每小時兩個窗之間只有 24 分鐘空檔：
+
+- budget 480 秒時，一輪可以開工的時段是每小時 :08–:24 與 :38–:54（各 16 分鐘）。這比 15 分鐘的排程間隔長，所以不管 launchd 的起算點落在哪，每半小時至少有一輪能開工。
+- budget 若設 600 秒，可開工時段縮成 14 分鐘，短於 15 分鐘間隔；起算點剛好落在邊界時，可能每一輪都落在不能開工的時段，永遠換不了版。
+
+### PD 可換版的時段
+
+全域窗加上 PD 自己的盤中窗（平日 08:15–13:45，看盤時不重啟服務），PD 實際可換版時段是：平日 00:15–08:15 與 13:45–15:00、週末全天，都再扣掉每小時的 :02–:08、:32–:38。合併到 main 之後最慢下一個可換版時段就會換上。
+
+## 3. 資源用量（實測）
+
+2026-12-09 在 mac-mini（10 核、16 GB）上，用 `cb2d3127` 的乾淨匯出原始碼（`git archive`，跟 cd-puller 一樣不含 `.git`）實跑，npm 快取已熱：
+
+| 步驟                                                           | 實際耗時 | CPU 時間 | 記憶體高峰 |
+| -------------------------------------------------------------- | -------- | -------- | ---------- |
+| `npm ci --ignore-scripts`                                      | 10.8 秒  | 5.3 秒   | 約 0.85 GB |
+| `build-pd-release.mjs`（含 vite build 與 `npm ci --omit=dev`） | 9.0 秒   | 10.5 秒  | 約 1.2 GB  |
+
+- 磁碟：新 release 139 MB（長期保留，最多 3 個）；暫存的原始碼加 `node_modules` 實測 535 MB（打包時另有工作副本，峰值會再高一些），換版結束後清掉。cd-puller 在 SSD 可用空間低於 10 GiB 時拒跑。
+- 網路：每輪先 `git ls-remote`；有新 commit 才抓 GitHub check-runs 與 git mirror。換版時兩次 `npm ci` 會連 npm registry（快取命中時大多不重新下載）。
+- 沒有新 commit 的輪次只跑 `ls-remote`，數秒內結束。
+- **沒量到的**：npm 快取全冷時的 `npm ci`。480 秒約是熱快取總耗時（約 25 秒）的二十倍，但第一次換版建議先人工預熱快取（跑一次 `npm ci`，指定同一個快取目錄）。
+
+## 4. 啟用前的前置條件（CD-5b，另開票）
+
+1. **`SHA256SUMS` 要涵蓋 `node_modules`**：`build-pd-release.mjs` 產生的 `SHA256SUMS` 刻意不列 `node_modules`，可是 cd-puller 在 activate 前會要求 release 內每個檔都列在 `SHA256SUMS`，不然判 `VERIFY_FAILED`。實測（用 cd-puller 的 `ensure_release_manifest_and_sums` 跑 `cb2d3127` 的 release）回 `unexpected release file(s): node_modules/.package-lock.json, …`。要改 `build-pd-release.mjs`，讓 `SHA256SUMS` 也涵蓋 `node_modules`，`--verify` 同步。
+2. **`deploy/cd/pd-cd.mjs`**：實作第 1 節的 preflight、activate、healthcheck（rollback 用 activate 指回前一版），附離線測試；並讓 `build-pd-release.mjs` 把 `deploy/cd/pd-cd.mjs` 打包進 release（activate、rollback 從 release 目錄內執行它）。
+3. **兩支 plist 改指 `current`**：現在 `com.portfolio.local-server` 與 `local.jcv.pd-api` 直接指 `releases/<sha>`。要改成 `current/...`，換版才只需切 symlink 加重啟。這是正式機 plist 變更，寫遷移操作卡給 HA，不在 PR 內執行。
+4. **第一次換版的基準**：正式機目前跑 `releases/d704b021…`，那是舊私有庫的 SHA，不在新公開庫的歷史裡。遷移時要在 cd-puller state 寫入這個基準，第一次換版失敗才退得回去。
+5. **私有覆蓋對照檔**：`~/.config/jcv/portfolio-dashboard/private-overlay.json`（`0600`）由 HA 放好。`prepare_release` 不帶 `--private-overlay`，所以用 `build-pd-release.mjs` 的預設路徑；檔案不在就 fail closed，不會產出未套覆蓋的 release。
+6. 新公開庫 main CI 已綠（PD-3 已合，`cb2d3127` 的 `verify-local` 與 `backlog-tracker` 都是 success）。
+
+## 5. 不在本 PR 範圍
+
+- 不安裝、不載入任何 plist；不改正式機；不開 registry。
+- 不改 `build-pd-release.mjs`、不新增 `pd-cd.mjs`（第 4 節第 1、2 項）。

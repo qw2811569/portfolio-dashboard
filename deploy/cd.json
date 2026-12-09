@@ -1,0 +1,128 @@
+{
+  "schema": "jcv.cd-contract/v1",
+  "repo": "qw2811569/portfolio-dashboard",
+  "release_branch": "main",
+  "required_checks": ["verify-local", "backlog-tracker"],
+  "blackout_windows": [
+    {
+      "kind": "weekly",
+      "weekdays": ["mon", "tue", "wed", "thu", "fri"],
+      "start": "08:15",
+      "end": "13:45",
+      "reason": "盤中與晨報時段：com.portfolio.local-server（3002）與 local.jcv.pd-api 正在被看盤使用，換版會重啟兩個服務"
+    }
+  ],
+  "manual_gate_paths": [
+    "deploy/cd.json",
+    "deploy/cd/**",
+    "config/launchd/**",
+    "scripts/build-pd-release.mjs",
+    "scripts/release/**"
+  ],
+  "components": [
+    {
+      "id": "pd-web",
+      "runtime_root": "/Volumes/JCV-Projects/runtime/portfolio-dashboard",
+      "path_filters": [
+        "api/**",
+        "src/**",
+        "public/**",
+        "scripts/**",
+        "config/**",
+        "agent-bridge-standalone/**",
+        "index.html",
+        "index.js",
+        "vite.config.js",
+        "package.json",
+        "package-lock.json"
+      ],
+      "budget_sec": 480,
+      "keep_releases": 3,
+      "maintenance_marker": true,
+      "preflight": [
+        [
+          "/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/node",
+          "{source_dir}/deploy/cd/pd-cd.mjs",
+          "preflight",
+          "--runtime-root",
+          "{runtime_root}",
+          "--current-link",
+          "{current_link}",
+          "--prev-sha",
+          "{prev_sha}"
+        ]
+      ],
+      "prepare_release": [
+        [
+          "/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/npm",
+          "ci",
+          "--ignore-scripts",
+          "--no-audit",
+          "--no-fund"
+        ],
+        [
+          "/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/node",
+          "{source_dir}/scripts/build-pd-release.mjs",
+          "--source",
+          "{source_dir}",
+          "--out-root",
+          "{runtime_root}/releases",
+          "--sha",
+          "{sha}",
+          "--overlay-receipt",
+          "{runtime_root}/receipts/overlay-{sha}.json",
+          "--node-bin",
+          "/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/node",
+          "--npm-bin",
+          "/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/npm"
+        ],
+        [
+          "/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/node",
+          "{source_dir}/scripts/build-pd-release.mjs",
+          "--verify",
+          "{release_dir}"
+        ]
+      ],
+      "activate": [
+        [
+          "/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/node",
+          "{release_dir}/deploy/cd/pd-cd.mjs",
+          "activate",
+          "--target",
+          "{release_dir}",
+          "--link",
+          "{current_link}"
+        ]
+      ],
+      "healthcheck": [
+        [
+          "/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/node",
+          "{current_link}/deploy/cd/pd-cd.mjs",
+          "healthcheck",
+          "--release",
+          "{release_dir}",
+          "--sha",
+          "{sha}",
+          "--link",
+          "{current_link}"
+        ]
+      ],
+      "rollback": [
+        [
+          "/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/node",
+          "{prev_release_dir}/deploy/cd/pd-cd.mjs",
+          "activate",
+          "--target",
+          "{prev_release_dir}",
+          "--link",
+          "{current_link}"
+        ]
+      ],
+      "natural_acceptance": [
+        "http://127.0.0.1:3002/release-manifest.json 的 targetSha 等於本次 SHA，且 MacBook 經 Tailscale 取 :3002 的 index.html 雜湊與 release dist 一致",
+        "local.jcv.pd-api 的 /healthz 回 ok:true、gitCommit 等於本次 SHA、releasePath 解析後等於本次 release 目錄",
+        "換版後下一個交易日開盤前，兩個服務 launchctl last exit code = 0 且 PID 自換版後未再變動"
+      ]
+    }
+  ]
+}

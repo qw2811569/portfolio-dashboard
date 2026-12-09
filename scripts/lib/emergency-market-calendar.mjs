@@ -269,13 +269,18 @@ function checkTpex(date, evidence) {
     'EMERGENCY_TPEX_DETAIL',
     date
   )
-  // Only the archived keys may be present, and filePath must be empty: an extra
-  // key or an attached file may carry a correction that the prose cannot see.
+  const [, month, day] = dec(date)
+  // Only the archived keys may be present, filePath must be empty, and the title
+  // must be the archived closure title for this month/day: an extra key, an
+  // attached file or a title carrying a correction may say something the prose
+  // check cannot see.
+  const title = `因颱風過境,台北市政府宣布${month}月${day}日全日停止上班,櫃檯買賣有價證券市場及衍生性金融商品市場休市一日`
   requireEvidence(
     Object.keys(json).sort().join() === 'data,stat' &&
       Object.keys(data).sort().join() === 'content,date,filePath,title' &&
       data.filePath === '' &&
       typeof data.title === 'string' &&
+      compact(data.title) === title &&
       typeof data.content === 'string' &&
       data.content.trim(),
     'EMERGENCY_BODY',
@@ -283,9 +288,8 @@ function checkTpex(date, evidence) {
   )
   const fragment = JSDOM.fragment(data.content)
   for (const node of fragment.querySelectorAll('script, style, template, [hidden]')) node.remove()
-  const [, month, day] = dec(date)
   const weekday = WEEKDAYS[new Date(`${date}T00:00:00Z`).getUTCDay()]
-  // Read the notice prose, not its title or filePath. The nearby ROC publication
+  // The title is pinned above; the prose below is the affirmative evidence. The nearby ROC publication
   // date above supplies the year for the month/day stated in the prose.
   // Recognize this affirmative notice format only. Do not accept arbitrary
   // words between the instruments and the predicate (negation/conditions).

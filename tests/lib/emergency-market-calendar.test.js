@@ -773,6 +773,22 @@ it.each([
     { tpexJson: (json) => (json.data.filePath = '/storage/correction.pdf') },
     TPEX_BODY,
   ],
+  // agy review (de2fa2da) minor: the TPEx title is pinned to the archived format.
+  [
+    'TPEx title carries a correction',
+    { tpexJson: (json) => (json.data.title += `（${CORRECTION}）`) },
+    TPEX_BODY,
+  ],
+  [
+    'TPEx title names another day',
+    { tpexJson: (json) => (json.data.title = json.data.title.replace('10月23日', '10月24日')) },
+    TPEX_BODY,
+  ],
+  [
+    'TPEx title says trading resumes',
+    { tpexJson: (json) => (json.data.title = json.data.title.replace('休市一日', '照常交易')) },
+    TPEX_BODY,
+  ],
   ['TPEx doubled hyphen', tpexName('「康芮（KONG--REY）」'), TPEX_BODY],
   ['TPEx leading hyphen', tpexName('「康芮（-KONGREY）」'), TPEX_BODY],
   ['TPEx trailing hyphen', tpexName('「康芮（KONG-）」'), TPEX_BODY],

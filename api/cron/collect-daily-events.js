@@ -1,4 +1,4 @@
-import { loadGeminiCalendarEvents, dedupeCalendarEvents } from '../event-calendar.js'
+import { dedupeCalendarEvents } from '../event-calendar.js'
 import { queryFinMindDataset } from '../_lib/finmind-governor.js'
 import { writeDailyEventsSnapshot } from '../_lib/daily-events-store.js'
 import { readLastSuccess, writeLastSuccess } from '../_lib/last-success-store.js'
@@ -16,12 +16,18 @@ import {
   isFinMindMaintenanceError,
 } from '../_lib/finmind-maintenance.js'
 
-const CRON_TOKEN = process.env.CRON_SECRET
-const BLOB_TOKEN = process.env.PUB_BLOB_READ_WRITE_TOKEN
 const LOOKAHEAD_DAYS = 30
 // F-#133: per-VM cross-process lock for the daily-events collection.
 const CRON_LOCK_NAME = 'collect-daily-events'
 const CRON_LOCK_TTL_MS = 10 * 60 * 1000
+
+function getCronSecret() {
+  return String(process.env.CRON_SECRET || '').trim()
+}
+
+function getPublicBlobToken() {
+  return String(process.env.PUB_BLOB_READ_WRITE_TOKEN || '').trim()
+}
 
 function parseStockCodes() {
   return String(process.env.EVENT_COLLECTION_CODES || '')
@@ -115,11 +121,10 @@ export async function fetchFinMindNewsEvents(
 
 /**
  * Freshness-marker decision (pure, testable). The "fixed events are always produced" premise is FALSE —
- * generateFixedEvents can be empty on a quiet 30-day window and FinMind/Gemini swallow their own errors to [].
+ * generateFixedEvents can be empty on a quiet 30-day window and FinMind swallows its own errors to [].
  * So an all-empty snapshot is only healthy if the sources actually FETCHED; a total FinMind outage (every
  * attempted code threw) that also produced zero events is an outage the marker must show, not stale-green.
- * (A hard Gemini throw already reaches the handler's outer catch → failure marker; a swallowed Gemini error
- * is indistinguishable from healthy-empty and reads as healthy-empty.)
+ * (Static docs/gemini-research/ reads are retired; geminiCount remains 0 for payload compatibility.)
  *
  * @param {{ eventCount?: number, finmindAttempted?: number, finmindFailed?: number }} input
  * @returns {{ produced: boolean, error: Error | null }}
@@ -140,8 +145,9 @@ export function resolveDailyEventsCronOutcome({
 }
 
 function isAuthorized(req) {
-  if (!CRON_TOKEN) return false
-  return req.headers.authorization === `Bearer ${CRON_TOKEN}`
+  const cronToken = getCronSecret()
+  if (!cronToken) return false
+  return req.headers.authorization === `Bearer ${cronToken}`
 }
 
 export default async function handler(req, res) {
@@ -153,7 +159,7 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Method not allowed' })
   if (!isAuthorized(req)) return res.status(401).json({ error: 'Unauthorized' })
 
-  if (!BLOB_TOKEN) return res.status(500).json({ error: 'blob token not configured' })
+  const blobToken = getPublicBlobToken()
 
   // F-#133: wrap work + marker writes inside withCronLock. Marker writes stay inside the
   // lock so they serialize with the data they describe.
@@ -165,7 +171,7 @@ export default async function handler(req, res) {
         const fixedEvents = generateFixedEvents(today, LOOKAHEAD_DAYS)
         const finmindStats = { attempted: 0, failed: 0 }
         const finmindEvents = await fetchFinMindNewsEvents(stockCodes, { stats: finmindStats })
-        const geminiEvents = await loadGeminiCalendarEvents(today, LOOKAHEAD_DAYS, stockCodes)
+        const geminiEvents = []
 
         const events = dedupeCalendarEvents([
           ...fixedEvents,
@@ -195,7 +201,7 @@ export default async function handler(req, res) {
         // generates live via /api/event-calendar. So this is storage-honesty hygiene (don't clobber a last-good
         // artifact on an outage) that also protects any future reader/walk-back; it is not (today) a live UI fix. (N-1)
         // PD-8: when FinMind was refused by the maintenance window this run is incomplete, not failed: keep the
-        // last-good artifact and the freshness marker untouched, and return the fixed / Gemini results.
+        // last-good artifact and the freshness marker untouched, and return the fixed-calendar results.
         if (finmindStats.maintenance > 0) {
           return {
             status: 200,
@@ -218,12 +224,12 @@ export default async function handler(req, res) {
           finmindFailed: finmindStats.failed,
         })
         if (outcome.produced) {
-          await writeDailyEventsSnapshot(snapshot, { token: BLOB_TOKEN })
+          await writeDailyEventsSnapshot(snapshot, blobToken ? { token: blobToken } : {})
         }
         await markCronOutcome('collect-daily-events', {
           produced: outcome.produced,
           error: outcome.error,
-          token: BLOB_TOKEN,
+          ...(blobToken ? { token: blobToken } : {}),
           readLastSuccessImpl: readLastSuccess,
           writeLastSuccessImpl: writeLastSuccess,
           logger: console,
@@ -242,7 +248,7 @@ export default async function handler(req, res) {
         await markCronOutcome('collect-daily-events', {
           produced: false,
           error,
-          token: BLOB_TOKEN,
+          ...(blobToken ? { token: blobToken } : {}),
           readLastSuccessImpl: readLastSuccess,
           writeLastSuccessImpl: writeLastSuccess,
           logger: console,

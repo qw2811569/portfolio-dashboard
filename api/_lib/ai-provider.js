@@ -9,6 +9,7 @@
 // - AI_THINKING_BUDGET_TOKENS
 
 import { loadLocalEnvIfPresent } from './local-env.js'
+import { isProductionRuntimeEnv } from './runtime-env.js'
 
 const DEFAULT_ENDPOINT = 'https://api.anthropic.com/v1/messages'
 export const DEFAULT_MODEL = 'claude-opus-4-8'
@@ -31,16 +32,8 @@ function parseBoolean(value) {
   )
 }
 
-function getAppEnv() {
-  return (
-    [process.env.APP_ENV, process.env.VERCEL_ENV, 'development']
-      .map((value) => String(value || '').trim())
-      .find(Boolean) || 'development'
-  )
-}
-
 function isLocalRuntime() {
-  return !process.env.VERCEL && getAppEnv() !== 'production'
+  return !isProductionRuntimeEnv(process.env)
 }
 
 export function getAiConfig() {

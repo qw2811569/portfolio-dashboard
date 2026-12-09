@@ -1,7 +1,7 @@
 # NOW
 
-Last updated: 2026-09-28（PR-HPI-3g 轉錄 systemd timer source expected 數為 23；「Last Sprint」與「Active Sprints」兩節仍是 2026-05-14 的原文，未重寫）
-Last commit topic: Ops chapter A-D · 9 systemd timers · webhook auto-stash + blocksDeploy gate · snapshot fallback hardening
+Last updated: 2026-12-08（W2-4：更正唯一正式主機為 mac-mini、GCP VM 已停機；拔除 `@vercel/blob` 強相依、修正 `NODE_ENV=production` 判斷、下架過期 `docs/gemini-research/` 讀取、`notify-alert.mjs` 補 Telegram 通道）
+Last commit topic: W2-4 · formal store decoupling, NODE_ENV=production runtime guard, Telegram alert channel, mac-mini topology truth
 
 Purpose: one-page current truth for handoff. Keep this under 200 lines; link out instead of copying long histories.
 
@@ -20,25 +20,25 @@ Purpose: one-page current truth for handoff. Keep this under 200 lines; link out
 ## Active Sprints
 
 - Dashboard redesign: Round 1-20 multi-LLM 研究 done · spec 草案 in `docs/specs/2026-04-28-dashboard-redesign-spec.md` · decision 草案 in `docs/decisions/2026-04-28-dashboard-redesign.md`
-- Runtime sovereignty burn-in: Vercel hosting disconnected 2026-04-28 · VM + nginx + GCS + systemd 為現行 operating model · 「1-2 週 burn-in 後砍 `@vercel/blob` dep」寫於 2026-04 末，**至今未執行**（2026-08-23 實查：`package.json:98` 仍有 `"@vercel/blob": "^2.3.1"`）。而且 `api/_lib/vercel-blob-store.js:8` 把移除條件寫成「K（bigstock GCS migration）complete + 0 vercel primary」——bigstock 是**被棄用**不是被 migrate，那個前置條件依原文永遠不會成立，需要重寫條件而不是等它發生。
+- Runtime sovereignty & mac-mini formalization (2026-12-08):
+  - Vercel hosting disconnected 2026-04-28；舊 GCP VM（`jcv-dev`、`jcv-code-dev`、`34.80.207.76`）與 `bigstock` 皆已停機退役。**現行唯一正式主機為 `mac-mini`**。
+  - W2-4 完成程式端去 Vercel Blob 強相依：`collect-daily-events` 與 `snapshot-portfolios` 移除 `BLOB_READ_WRITE_TOKEN` 硬檢查並切往正式 store（`gcs`／`local`）；`api/_lib/singleton-store.js` 於 `NODE_ENV=production` 未設 `STORAGE_PRIMARY_*` 時顯式 fail-closed（`STORAGE_PRIMARY_NOT_CONFIGURED`），不再靜默退回 `'vercel'`；`api/_lib/local-env.js` 與 `api/_lib/ai-provider.js` 修正 `NODE_ENV=production` 判斷（不讀 `cwd/.env.local`、不吃 `ANTHROPIC_VM_KEY_FALLBACK`）；下架過期靜態 `docs/gemini-research/`（2026-04-10）讀取（`/api/gemini-research` 回 410）；`scripts/notify-alert.mjs` 補齊獨立於 `GITHUB_TOKEN` 的 Telegram 告警通道（`TELEGRAM_BOT_TOKEN`／`TELEGRAM_CHAT_ID`）。
+  - `package.json` 仍暫留 `"@vercel/blob"` 供舊備援路徑與測試契約參考，待 mac-mini 正式 store 完成非本人組合切換驗證與冷備份後再行移除。
 
-## Active VM / Runtime
+## Active Host / Runtime
 
 - Architecture truth: `agent-bridge-standalone/project-status.json`
 - Human/AI operating rules: `CLAUDE.md`
 - Runtime execution ledger: `coordination/llm-bus/runtime-execution-plan.md`
 - Runtime stabilization brief: `coordination/llm-bus/runtime-stabilization-brief.md`
-- Current model: each dev VM must be verified as a sovereign full stack with nginx, Agent Bridge, Express API, deploy webhook, 23 systemd timer units source-expected (18 core + 5 FinMind warmers after PR-HPI-3g; source inventory 23 timers／20 services／43 files). This PR did not run the installer, so 23 is not a live claim; live count requires a fresh jcv-dev `systemctl list-timers` receipt. Source of truth is `deploy/install-cron-systemd.sh`. Frontend `dist/` sync alone is not a deployment pass.
-- Full-stack verify runbook: `docs/runbooks/vm-full-stack-sync.md`
-- Systemd timers per VM: 23 units source-expected（18 core + 5 warmers；live 以 installer 後的 jcv-dev receipt 為準）— inventory 不在本檔複製，source of truth `deploy/install-cron-systemd.sh`，轉錄 `docs/runbooks/vm-full-stack-sync.md` §timers
-- Server health report `.tmp/server-health/latest.md` daily 02:00 Asia/Taipei · Deep scan weekly report `.tmp/deep-scan/latest.{json,md}` Mon 02:30 Asia/Taipei
-- VM webhook: auto-stash dirty worktree before pull / blocksDeploy gate (P0 → block deploy · `[skip deep-scan]` commit marker bypass) / stash drop after successful deploy.
+- **唯一正式主機：`mac-mini`**
+  - **正式運行根目錄**：`/Volumes/JCV-Projects/runtime/portfolio-dashboard/`（由 HA 依 `DEPLOY.md` 執行發版、環境設定與 launchd 服務重啟）
+  - **舊 GCP VM 狀態**：`jcv-dev`（`34.80.207.76`）、`jcv-code-dev` 與已棄用之 `bigstock` 皆已停機，不再作為正式或備援主機。
+  - **每日排程狀態（待本人決定）**：原 GCP VM 上由 `deploy/install-cron-systemd.sh` 管理的 23 支 systemd timer（18 支核心排程 + 5 支 FinMind warmer）目前尚未在 mac-mini 啟用；可復活清單與建議去留列於 `DEPLOY.md`，待本人決定後再另行建立 mac-mini 排程。
+- Full-stack verify runbook (historical VM reference): `docs/runbooks/vm-full-stack-sync.md`
+- 原排程時間參考（目前皆待 `mac-mini` timer 復活後才恢復定時執行）：`jcv-server-health` daily 02:00 Asia/Taipei（`.tmp/server-health/latest.md`）、`jcv-deep-scan` Mon 02:30 Asia/Taipei（`.tmp/deep-scan/latest.{json,md}`）
 - `/api/__diag/storage` is token-gated by `STORAGE_DIAG_TOKEN` and must not expose bucket/project/token values or absolute runtime paths.
-- VM matrix:
-  - `jcv-dev` · `http://34.80.207.76/` · **source clone** `/home/chenkuichen/app/portfolio-dashboard` · **runtime release** `/var/www/app/current`（PM2 三個 app 的 cwd）· **static root** `/var/www/app/current/dist` · GCS primary。（🜕 2026-08-25 更正：原文把 static root 寫成 source tree 的 `dist`，那是 b3b Phase B live cutover（2026-07-21）之前的 topology。source 與 runtime 從那之後是兩個路徑。）
-  - ~~`bigstock` · `https://35.236.155.62.sslip.io/`~~ — **已棄用**：2026-05-21 起擱置（在線不同步不寫），2026-07-26 用戶再確認棄用。其「temporary Vercel Blob primary / due 2026-05-15」例外連帶作廢，不要再照它排補 GCS IAM 的工。現行唯一 primary VM 是 `jcv-dev`。
-- Vercel: disconnected from active hosting; legacy Blob remains shadow/cold backup。上面那條 bigstock 例外已隨機器棄用而失效，不再是有效的例外。
-- nginx invariant: no per-client `limit_req` inside `/api/`; keep rate limits on webhook/internal. Root/Holdings cold-load API burst is product debt, not solved by nginx config.
+- Vercel: disconnected from active hosting; legacy Blob token 不再為 `collect-daily-events` 與 `snapshot-portfolios` 的必要前提（切換 `demoinsider` 等非本人組合前須先依 `DEPLOY.md` 驗證正式 store 完整落檔並保留冷備份）。
 
 ## Recent Decisions
 

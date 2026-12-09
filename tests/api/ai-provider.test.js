@@ -579,4 +579,38 @@ describe('api/_lib/ai-provider.js', () => {
     expect(config.apiKey).toBe('production-key')
     expect(config.apiKeyEnv).toBe('ANTHROPIC_API_KEY')
   })
+
+  it('treats NODE_ENV=production as production and ignores ANTHROPIC_VM_KEY_FALLBACK', async () => {
+    const { getAiConfig } = await loadProviderWithEnv({
+      AI_API_KEY: '',
+      ANTHROPIC_API_KEY: 'production-key',
+      ANTHROPIC_VM_KEY_FALLBACK: 'vm-fallback-key',
+      VERCEL: '',
+      NODE_ENV: 'production',
+      APP_ENV: '',
+      VERCEL_ENV: '',
+    })
+
+    const config = getAiConfig()
+
+    expect(config.apiKey).toBe('production-key')
+    expect(config.apiKeyEnv).toBe('ANTHROPIC_API_KEY')
+  })
+
+  it('keeps NODE_ENV=production fail-closed even when APP_ENV=development', async () => {
+    const { getAiConfig } = await loadProviderWithEnv({
+      AI_API_KEY: '',
+      ANTHROPIC_API_KEY: 'production-key',
+      ANTHROPIC_VM_KEY_FALLBACK: 'vm-fallback-key',
+      VERCEL: '',
+      NODE_ENV: 'production',
+      APP_ENV: 'development',
+      VERCEL_ENV: '',
+    })
+
+    const config = getAiConfig()
+
+    expect(config.apiKey).toBe('production-key')
+    expect(config.apiKeyEnv).toBe('ANTHROPIC_API_KEY')
+  })
 })

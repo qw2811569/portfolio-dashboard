@@ -24,7 +24,6 @@ import {
 // 4. 固定行事曆（FOMC、央行、財報季）
 
 const FIXED_EVENT_LOOKAHEAD_DAYS = 45
-const GEMINI_EVENT_LOOKAHEAD_DAYS = 60
 const ANNOUNCEMENT_LOOKBACK_DAYS = 7
 const FSC_PRESS_RSS_URL = 'https://www.fsc.gov.tw/RSS/Messages?language=chinese&serno=201202290009'
 const CBC_PRESS_LIST_URL = 'https://www.cbc.gov.tw/tw/lp-302-1.html'
@@ -1352,7 +1351,6 @@ async function buildDetailCalendarPayload(req, { code, rangeDays, signal }) {
   const generatedAt = new Date().toISOString()
   const stockCodes = [code]
   const fixedLookaheadDays = Math.max(rangeDays, FIXED_EVENT_LOOKAHEAD_DAYS)
-  const geminiLookaheadDays = Math.max(rangeDays, GEMINI_EVENT_LOOKAHEAD_DAYS)
   const events = []
   const maintenance = createFinMindMaintenanceTracker()
 
@@ -1401,17 +1399,6 @@ async function buildDetailCalendarPayload(req, { code, rangeDays, signal }) {
     ...mopsDerivedEvents
   )
 
-  let geminiEvents = []
-  try {
-    throwIfDetailAborted(signal)
-    geminiEvents = await loadGeminiCalendarEvents(today, geminiLookaheadDays, stockCodes)
-    throwIfDetailAborted(signal)
-    events.push(...geminiEvents)
-  } catch (error) {
-    if (isAbortError(error)) throw error
-    console.warn('Gemini 事件載入失敗（不影響其他事件）:', error.message)
-  }
-
   const dedupedEvents = addGeneratedMetadata(events, generatedAt)
   const finmindNewsEventCount = finmindDerivedEvents.length
 
@@ -1449,7 +1436,6 @@ async function buildDetailCalendarPayload(req, { code, rangeDays, signal }) {
       'dividend-season',
       finmindDerivedEvents.length > 0 ? 'finmind-news' : null,
       mopsDerivedEvents.length > 0 ? 'mops' : null,
-      geminiEvents.length > 0 ? 'gemini-research' : null,
     ].filter(Boolean),
     generatedAt,
   }
@@ -1549,7 +1535,6 @@ async function handler(req, res) {
     return runDetailCalendarRequest(req, res, { code: stockCodes[0] || '', rangeDays })
   }
   const fixedLookaheadDays = Math.max(rangeDays, FIXED_EVENT_LOOKAHEAD_DAYS)
-  const geminiLookaheadDays = Math.max(rangeDays, GEMINI_EVENT_LOOKAHEAD_DAYS)
 
   try {
     const today = new Date()
@@ -1629,15 +1614,6 @@ async function handler(req, res) {
 
     // ── 5. MOPS 事件衍生 / FinMind news-derived events ──
 
-    // ── 6. Gemini 蒐集的已確認事件（即時 API fallback） ──
-    let geminiEvents = []
-    try {
-      geminiEvents = await loadGeminiCalendarEvents(today, geminiLookaheadDays, stockCodes)
-    } catch (geminiError) {
-      console.warn('Gemini 事件載入失敗（不影響其他事件）:', geminiError.message)
-    }
-    events.push(...geminiEvents)
-
     // 去重後按日期排序
     const dedupedEvents = dedupeCalendarEvents(events).map((event) => ({
       ...event,
@@ -1678,7 +1654,6 @@ async function handler(req, res) {
         mopsDerivedEvents.status === 'fulfilled' && mopsDerivedEvents.value?.length > 0
           ? 'mops'
           : null,
-        geminiEvents.length > 0 ? 'gemini-research' : null,
       ].filter(Boolean),
       ...maintenance.payload(),
       generatedAt,
@@ -2000,26 +1975,9 @@ export function mapGeminiFactsToEvents(facts = [], today, rangeDays, stockCodes 
   return events
 }
 
-export async function loadGeminiCalendarEvents(today, rangeDays, stockCodes = []) {
-  try {
-    const fs = await import('fs')
-    const path = await import('path')
-    const geminiDir = path.join(process.cwd(), 'docs/gemini-research')
-    const files = fs.readdirSync(geminiDir)
-    const eventFile = files
-      .filter((file) => file.startsWith('event-calendar-') && file.endsWith('.json'))
-      .sort()
-      .pop()
-
-    if (!eventFile) return []
-
-    const filePath = path.join(geminiDir, eventFile)
-    const data = JSON.parse(fs.readFileSync(filePath, 'utf-8'))
-    return mapGeminiFactsToEvents(data?.facts || [], today, rangeDays, stockCodes)
-  } catch (error) {
-    console.warn('Gemini event file load error:', error.message)
-    return []
-  }
+export async function loadGeminiCalendarEvents() {
+  // Static docs/gemini-research/ snapshots (frozen 2026-04-10) were retired in W2-4.
+  return []
 }
 
 export default withApiAuth(handler)

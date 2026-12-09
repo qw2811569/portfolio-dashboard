@@ -2,12 +2,17 @@
 
 import { execFile as nodeExecFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
+import path from 'node:path'
 
 import { isMarketHoliday } from '../src/lib/twse-holidays.js'
 import { githubChildEnv, resolveGithubToken } from './lib/github-token.mjs'
 
 const GH_CANDIDATES = Object.freeze(['gh', '/opt/homebrew/bin/gh', '/usr/bin/gh'])
 const VALID_SEVERITIES = new Set(['P0', 'P1', 'P2'])
+const DEFAULT_TELEGRAM_API_BASE = 'https://api.telegram.org'
+const TELEGRAM_TIMEOUT_MS = 10_000
+const TELEGRAM_MAX_TEXT_LENGTH = 4000
 
 function execFileText(execFileImpl, command, args, options = {}) {
   return new Promise((resolve, reject) => {
@@ -397,16 +402,203 @@ async function findDedupeIssue({ gh, repository, marker, execFileImpl, env, cwd,
   }
 }
 
-/** Resolve every open issue carrying this alert's exact body marker. */
+function scrubTelegramToken(text, botToken) {
+  let value = String(text || '').replace(/\/bot[^/\s]+/gu, '/bot[REDACTED]')
+  if (!botToken) return value
+  value = value.split(botToken).join('[REDACTED]')
+  const encoded = encodeURIComponent(botToken)
+  if (encoded && encoded !== botToken) {
+    value = value.split(encoded).join('[REDACTED]')
+  }
+  return value
+}
+
+export function resolveTelegramConfig(env = {}) {
+  const botToken = cleanOneLine(env.TELEGRAM_BOT_TOKEN)
+  const chatId = cleanOneLine(env.TELEGRAM_CHAT_ID)
+  const rawBase = cleanOneLine(env.TELEGRAM_API_BASE) || DEFAULT_TELEGRAM_API_BASE
+  const apiBase = rawBase.replace(/\/+$/u, '')
+  const configured = Boolean(botToken && chatId)
+  const partial = Boolean(botToken) !== Boolean(chatId)
+  return { configured, partial, botToken, chatId, apiBase }
+}
+
+function dedupeMarkerPath(dedupeDir, dedupeKey) {
+  const digest = createHash('sha256')
+    .update(String(dedupeKey || ''), 'utf8')
+    .digest('hex')
+  return path.join(dedupeDir, `${digest}.json`)
+}
+
+function truncateTelegramText(text) {
+  const value = String(text || '')
+  if (value.length <= TELEGRAM_MAX_TEXT_LENGTH) return value
+  return `${value.slice(0, TELEGRAM_MAX_TEXT_LENGTH - 15)}\n...[truncated]`
+}
+
+function renderTelegramText(input, { now }) {
+  const header = formatTitle(input)
+  const body = String(input.body || '').trim()
+  const lines = [
+    header,
+    `Severity: ${input.severity}`,
+    `Timestamp: ${now.toISOString()}`,
+    `Dedupe: ${input.dedupeKey}`,
+  ]
+  if (body) lines.push('', body)
+  return truncateTelegramText(lines.join('\n'))
+}
+
+async function sendTelegramMessage({
+  telegram,
+  text,
+  fetchImpl = fetch,
+  logger = console,
+  timeoutMs = TELEGRAM_TIMEOUT_MS,
+}) {
+  const url = `${telegram.apiBase}/bot${telegram.botToken}/sendMessage`
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const response = await fetchImpl(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: telegram.chatId,
+        text,
+        disable_web_page_preview: true,
+      }),
+      signal: controller.signal,
+    })
+    const rawText = typeof response?.text === 'function' ? await response.text() : ''
+    let payload = null
+    if (rawText) {
+      try {
+        payload = JSON.parse(rawText)
+      } catch {
+        payload = null
+      }
+    }
+    if (!response?.ok || payload?.ok !== true) {
+      const detail = payload?.description || rawText || `HTTP ${response?.status || 'unknown'}`
+      throw new Error(detail)
+    }
+    return {
+      ok: true,
+      channel: 'telegram',
+      action: 'sent',
+      messageId: payload?.result?.message_id ?? null,
+    }
+  } catch (error) {
+    const safeMsg = scrubTelegramToken(error?.message || String(error), telegram.botToken)
+    logger.warn?.(`[ops-alert] telegram send failed: ${safeMsg}`)
+    return { ok: false, channel: 'telegram', reason: 'telegram_send_failed' }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function sendTelegramAlert({
+  telegram,
+  text,
+  dedupeKey,
+  dedupeDir = '',
+  fetchImpl = fetch,
+  logger = console,
+  now = new Date(),
+}) {
+  const cleanDedupeDir = cleanOneLine(dedupeDir)
+  const markerPath = cleanDedupeDir ? dedupeMarkerPath(cleanDedupeDir, dedupeKey) : ''
+  if (markerPath) {
+    try {
+      await readFile(markerPath, 'utf8')
+      return {
+        ok: true,
+        channel: 'telegram',
+        action: 'deduped',
+        deduped: true,
+        dedupeKey,
+      }
+    } catch (error) {
+      if (error?.code && error.code !== 'ENOENT') {
+        logger.warn?.(`[ops-alert] telegram dedupe read failed (${error.code}); sending anyway`)
+      }
+    }
+  }
+
+  const sendResult = await sendTelegramMessage({ telegram, text, fetchImpl, logger })
+  if (sendResult.ok && markerPath) {
+    try {
+      await mkdir(cleanDedupeDir, { recursive: true })
+      await writeFile(
+        markerPath,
+        JSON.stringify({ dedupeKey, sentAt: now.toISOString(), messageId: sendResult.messageId }),
+        'utf8'
+      )
+    } catch (error) {
+      logger.warn?.(`[ops-alert] telegram dedupe write failed: ${error?.message || error}`)
+    }
+  }
+  return sendResult
+}
+
+async function clearTelegramDedupeMarker(dedupeDir, dedupeKey) {
+  const cleanDedupeDir = cleanOneLine(dedupeDir)
+  if (!cleanDedupeDir || !dedupeKey) return
+  try {
+    await unlink(dedupeMarkerPath(cleanDedupeDir, dedupeKey))
+  } catch {
+    // Ignore missing marker or cleanup errors on best-effort clear.
+  }
+}
+
+/** Resolve every open issue carrying this alert's exact body marker and/or notify Telegram recovery. */
 export async function resolveAlert({ dedupeKey, comment } = {}, deps = {}) {
   const key = resolveAlertDedupeKeys({ dedupeKey }).dedupeKey
   if (!key) return { ok: false, reason: 'missing_dedupe_key' }
 
   const envSource = deps.env || process.env
   const logger = deps.logger || console
-  if (!resolveGithubToken(envSource).gate) {
+  const telegram = resolveTelegramConfig(envSource)
+  const githubToken = resolveGithubToken(envSource).gate
+  const dedupeDir = deps.dedupeDir || cleanOneLine(envSource.OPS_ALERT_DEDUPE_DIR)
+  const fetchImpl = deps.fetchImpl || deps.fetch || fetch
+
+  if (telegram.partial) {
+    logger.warn?.(
+      '[ops-alert] TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must both be set; telegram channel skipped'
+    )
+  }
+
+  if (!telegram.configured && !githubToken) {
     logger.warn?.('[ops-alert] GITHUB_TOKEN is not set; resolve failed')
     return { ok: false, reason: 'missing_github_token' }
+  }
+
+  let telegramResult = null
+  if (telegram.configured) {
+    const commentText = cleanOneLine(comment)
+    const recoveryText = truncateTelegramText(
+      commentText ? `[ops-alert] RESOLVED ${key}\n${commentText}` : `[ops-alert] RESOLVED ${key}`
+    )
+    telegramResult = await sendTelegramMessage({
+      telegram,
+      text: recoveryText,
+      fetchImpl,
+      logger,
+    })
+    if (telegramResult.ok) {
+      await clearTelegramDedupeMarker(dedupeDir, key)
+    }
+  }
+
+  if (!githubToken) {
+    return {
+      ok: Boolean(telegramResult?.ok),
+      resolved: [],
+      channel: 'telegram',
+      ...(telegramResult?.ok ? {} : { reason: telegramResult?.reason || 'telegram_send_failed' }),
+    }
   }
 
   const cwd = deps.cwd || process.cwd()
@@ -427,11 +619,29 @@ export async function resolveAlert({ dedupeKey, comment } = {}, deps = {}) {
       ghCandidates: deps.ghCandidates || GH_CANDIDATES,
       logger,
     }))
-  if (!gh) return { ok: false, reason: 'missing_gh_cli' }
+  if (!gh) {
+    return telegramResult
+      ? {
+          ok: Boolean(telegramResult.ok),
+          resolved: [],
+          channel: telegramResult.ok ? 'telegram' : 'none',
+          ...(telegramResult.ok ? {} : { reason: 'missing_gh_cli' }),
+        }
+      : { ok: false, reason: 'missing_gh_cli' }
+  }
 
   const repository =
     deps.repository || (await resolveRepository({ env, cwd, execFileImpl, logger }))
-  if (!repository) return { ok: false, reason: 'missing_repository' }
+  if (!repository) {
+    return telegramResult
+      ? {
+          ok: Boolean(telegramResult.ok),
+          resolved: [],
+          channel: telegramResult.ok ? 'telegram' : 'none',
+          ...(telegramResult.ok ? {} : { reason: 'missing_repository' }),
+        }
+      : { ok: false, reason: 'missing_repository' }
+  }
 
   let matches
   try {
@@ -476,40 +686,12 @@ export async function resolveAlert({ dedupeKey, comment } = {}, deps = {}) {
       return { ok: false, reason: 'issue_close_failed' }
     }
   }
-  return { ok: true, resolved }
+  return telegramResult
+    ? { ok: true, resolved, channel: telegramResult.ok ? 'telegram+github' : 'github' }
+    : { ok: true, resolved }
 }
 
-/**
- * Send an ops alert through GitHub Issues.
- *
- * Same open issue dedupe key -> comment the existing issue instead of creating
- * another one. Alert sources choose monthly/day/commit granularity in the key.
- */
-export async function notifyAlert(input, deps = {}) {
-  const severity = cleanOneLine(input?.severity)
-  if (!VALID_SEVERITIES.has(severity)) {
-    throw new Error(`invalid ops alert severity: ${severity || '<empty>'}`)
-  }
-
-  const title = cleanOneLine(input?.title)
-  if (!title) throw new Error('ops alert title is required')
-
-  const now = deps.now || new Date()
-  const { dedupeKey, fallbackDedupeKey, failureFingerprint } = resolveAlertDedupeKeys(input, {
-    now,
-  })
-  if (!dedupeKey) throw new Error('ops alert dedupeKey is required')
-
-  const envSource = deps.env || process.env
-  // 與健康報告的 github-token lane 共用同一份解析，避免兩邊對「哪個變數算數」的認知漂移
-  // （2026-08-23 就漂過一次：lane 收 GITHUB_TOKEN || GH_TOKEN，這裡只讀 GITHUB_TOKEN）。
-  const githubToken = resolveGithubToken(envSource).gate
-  const logger = deps.logger || console
-  if (!githubToken) {
-    logger.warn?.('[ops-alert] GITHUB_TOKEN is not set; notify skipped')
-    return { skipped: true, reason: 'missing_github_token' }
-  }
-
+async function sendGithubIssueAlert(normalizedInput, { envSource, now, deps, logger }) {
   const cwd = deps.cwd || process.cwd()
   const execFileImpl = deps.execFile || nodeExecFile
   const env = {
@@ -538,18 +720,8 @@ export async function notifyAlert(input, deps = {}) {
     logger.warn?.('[ops-alert] repository could not be resolved; gh will infer it from cwd')
   }
 
-  const labels = uniqueLabels(['ops-alert', severity, ...(input.labels || [])])
-  const normalizedInput = {
-    ...input,
-    title,
-    severity,
-    dedupeKey,
-    fallbackDedupeKey,
-    failureFingerprint,
-    labels,
-  }
   const issueTitle = formatTitle(normalizedInput)
-  const marker = dedupeMarker(dedupeKey)
+  const marker = dedupeMarker(normalizedInput.dedupeKey)
   let existing = await findDedupeIssue({
     gh,
     repository,
@@ -559,11 +731,15 @@ export async function notifyAlert(input, deps = {}) {
     cwd,
     logger,
   })
-  if (!existing && fallbackDedupeKey && fallbackDedupeKey !== dedupeKey) {
+  if (
+    !existing &&
+    normalizedInput.fallbackDedupeKey &&
+    normalizedInput.fallbackDedupeKey !== normalizedInput.dedupeKey
+  ) {
     existing = await findDedupeIssue({
       gh,
       repository,
-      marker: dedupeMarker(fallbackDedupeKey),
+      marker: dedupeMarker(normalizedInput.fallbackDedupeKey),
       execFileImpl,
       env,
       cwd,
@@ -608,7 +784,7 @@ export async function notifyAlert(input, deps = {}) {
     issueTitle,
     '--body',
     issueBody,
-    ...labelArgs(labels),
+    ...labelArgs(normalizedInput.labels),
     ...repoArgs(repository),
   ]
 
@@ -624,5 +800,116 @@ export async function notifyAlert(input, deps = {}) {
   } catch (error) {
     logger.warn?.(`[ops-alert] gh issue create failed; notify skipped: ${error.message}`)
     return { skipped: true, reason: 'issue_create_failed' }
+  }
+}
+
+/**
+ * Send an ops alert through Telegram (when configured) and/or GitHub Issues.
+ *
+ * Telegram uses TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID (and optional TELEGRAM_API_BASE / OPS_ALERT_DEDUPE_DIR).
+ * GitHub Issues uses GITHUB_TOKEN + gh CLI with exact body-marker deduplication.
+ */
+export async function notifyAlert(input, deps = {}) {
+  const severity = cleanOneLine(input?.severity)
+  if (!VALID_SEVERITIES.has(severity)) {
+    throw new Error(`invalid ops alert severity: ${severity || '<empty>'}`)
+  }
+
+  const title = cleanOneLine(input?.title)
+  if (!title) throw new Error('ops alert title is required')
+
+  const now = deps.now || new Date()
+  const { dedupeKey, fallbackDedupeKey, failureFingerprint } = resolveAlertDedupeKeys(input, {
+    now,
+  })
+  if (!dedupeKey) throw new Error('ops alert dedupeKey is required')
+
+  const envSource = deps.env || process.env
+  const logger = deps.logger || console
+  const telegram = resolveTelegramConfig(envSource)
+  // 與健康報告的 github-token lane 共用同一份解析，避免兩邊對「哪個變數算數」的認知漂移
+  // （2026-08-23 就漂過一次：lane 收 GITHUB_TOKEN || GH_TOKEN，這裡只讀 GITHUB_TOKEN）。
+  const githubToken = resolveGithubToken(envSource).gate
+
+  if (telegram.partial) {
+    logger.warn?.(
+      '[ops-alert] TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must both be set; telegram channel skipped'
+    )
+  }
+
+  if (!telegram.configured && !githubToken) {
+    logger.warn?.('[ops-alert] GITHUB_TOKEN is not set; notify skipped')
+    return { skipped: true, reason: 'missing_github_token' }
+  }
+
+  const labels = uniqueLabels(['ops-alert', severity, ...(input.labels || [])])
+  const normalizedInput = {
+    ...input,
+    title,
+    severity,
+    dedupeKey,
+    fallbackDedupeKey,
+    failureFingerprint,
+    labels,
+  }
+
+  let telegramResult = null
+  if (telegram.configured) {
+    telegramResult = await sendTelegramAlert({
+      telegram,
+      text: renderTelegramText(normalizedInput, { now }),
+      dedupeKey,
+      dedupeDir: deps.dedupeDir || cleanOneLine(envSource.OPS_ALERT_DEDUPE_DIR),
+      fetchImpl: deps.fetchImpl || deps.fetch || fetch,
+      logger,
+      now,
+    })
+  }
+
+  if (!githubToken) {
+    if (telegramResult.ok) {
+      return {
+        ok: true,
+        action: telegramResult.deduped ? 'deduped' : 'sent',
+        channel: 'telegram',
+        messageId: telegramResult.messageId ?? null,
+        channels: {
+          telegram: telegramResult,
+          github: { skipped: true, reason: 'missing_github_token' },
+        },
+      }
+    }
+    return {
+      skipped: true,
+      reason: telegramResult.reason || 'telegram_send_failed',
+      channels: {
+        telegram: telegramResult,
+        github: { skipped: true, reason: 'missing_github_token' },
+      },
+    }
+  }
+
+  const githubResult = await sendGithubIssueAlert(normalizedInput, { envSource, now, deps, logger })
+  if (!telegramResult) return githubResult
+
+  if (githubResult.ok) {
+    return {
+      ...githubResult,
+      channel: telegramResult.ok ? 'telegram+github' : 'github',
+      channels: { telegram: telegramResult, github: githubResult },
+    }
+  }
+  if (telegramResult.ok) {
+    return {
+      ok: true,
+      action: telegramResult.deduped ? 'deduped' : 'sent',
+      channel: 'telegram',
+      messageId: telegramResult.messageId ?? null,
+      channels: { telegram: telegramResult, github: githubResult },
+    }
+  }
+  return {
+    ...githubResult,
+    channels: { telegram: telegramResult, github: githubResult },
   }
 }

@@ -6,11 +6,13 @@
 // hygiene protecting a future reader, not a live-UI fix. See PR #763 discussion.)
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { queryFinMindDataset, writeDailyEventsSnapshotMock, markCronOutcomeMock } = vi.hoisted(() => ({
-  queryFinMindDataset: vi.fn(),
-  writeDailyEventsSnapshotMock: vi.fn().mockResolvedValue(undefined),
-  markCronOutcomeMock: vi.fn().mockResolvedValue(undefined),
-}))
+const { queryFinMindDataset, writeDailyEventsSnapshotMock, markCronOutcomeMock } = vi.hoisted(
+  () => ({
+    queryFinMindDataset: vi.fn(),
+    writeDailyEventsSnapshotMock: vi.fn().mockResolvedValue(undefined),
+    markCronOutcomeMock: vi.fn().mockResolvedValue(undefined),
+  })
+)
 
 vi.mock('../../../api/_lib/finmind-governor.js', () => ({ queryFinMindDataset }))
 vi.mock('../../../api/_lib/daily-events-store.js', () => ({
@@ -122,6 +124,24 @@ describe('collect-daily-events preserves last-good on a total FinMind outage (N-
 
     expect(writeDailyEventsSnapshotMock).toHaveBeenCalledTimes(1) // an honestly-empty day still persists
     expect(res.statusCode).toBe(200)
+    expect(markCronOutcomeMock).toHaveBeenCalledWith(
+      'collect-daily-events',
+      expect.objectContaining({ produced: true })
+    )
+  })
+
+  it('succeeds without PUB_BLOB_READ_WRITE_TOKEN or BLOB_READ_WRITE_TOKEN', async () => {
+    delete process.env.PUB_BLOB_READ_WRITE_TOKEN
+    delete process.env.BLOB_READ_WRITE_TOKEN
+    queryFinMindDataset.mockResolvedValue([
+      { title: '台積電法說會', date: '2026-05-20', link: 'https://example.com/a' },
+    ])
+    const handler = await importFreshHandler()
+    const { req, res } = makeReqRes()
+    await handler(req, res)
+
+    expect(res.statusCode).toBe(200)
+    expect(writeDailyEventsSnapshotMock).toHaveBeenCalledTimes(1)
     expect(markCronOutcomeMock).toHaveBeenCalledWith(
       'collect-daily-events',
       expect.objectContaining({ produced: true })

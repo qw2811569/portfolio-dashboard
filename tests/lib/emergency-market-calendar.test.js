@@ -486,7 +486,13 @@ const TPEX_TYPHOON = '「薔琵（CHAMPI）」'
 // Rewrites archived evidence in a temp root and recomputes bytes/SHA256, so
 // title, publication date, link and hashes stay consistent and any rejection
 // must come from the notice content itself.
-async function checkMutated({ pdfPages, detail, tpex, closures = EMERGENCY_MARKET_CLOSURES }) {
+async function checkMutated({
+  pdfPages,
+  detail,
+  tpex,
+  tpexJson,
+  closures = EMERGENCY_MARKET_CLOSURES,
+}) {
   const root = mkdtempSync(join(tmpdir(), 'pd-emergency-body-'))
   const rewrite = (name, change) => {
     const file = join(root, config, `${name.slice(0, 4)}-press-notice-20261023-${name.slice(5)}`)
@@ -511,6 +517,7 @@ async function checkMutated({ pdfPages, detail, tpex, closures = EMERGENCY_MARKE
         'tpex-detail',
         editJson((json) => (json.data.content = tpex(json.data.content)))
       )
+    if (tpexJson) rewrite('tpex-detail', editJson(tpexJson))
     return await checkEmergencyEvidence({ root, records, closures })
   } finally {
     rmSync(root, { recursive: true, force: true })
@@ -737,6 +744,34 @@ it.each([
     'TWSE detail html hides a correction in a comment-free span',
     { detail: detailField('html', `<p>${TWSE_NOTICE}</p><span>${CORRECTION}</span>`) },
     DETAIL_PROSE,
+  ],
+  // agy review (87943ce9) major: every field of the TWSE detail is pinned.
+  [
+    'TWSE head text carries a correction',
+    { detail: (json) => (json['head text'] = CORRECTION) },
+    DETAIL_PROSE,
+  ],
+  [
+    'TWSE notice table has an extra notes key',
+    { detail: (json) => (json.tables[0].notes = CORRECTION) },
+    DETAIL_PROSE,
+  ],
+  [
+    'TWSE lang field carries a correction',
+    { detail: detailField('lang', CORRECTION) },
+    DETAIL_PROSE,
+  ],
+  // agy review (87943ce9) minor: TPEx keys and filePath are pinned.
+  [
+    'TPEx detail has an extra top-level key',
+    { tpexJson: (json) => (json.correction = CORRECTION) },
+    TPEX_BODY,
+  ],
+  ['TPEx data has an extra key', { tpexJson: (json) => (json.data.notes = CORRECTION) }, TPEX_BODY],
+  [
+    'TPEx notice attaches a file',
+    { tpexJson: (json) => (json.data.filePath = '/storage/correction.pdf') },
+    TPEX_BODY,
   ],
   ['TPEx doubled hyphen', tpexName('「康芮（KONG--REY）」'), TPEX_BODY],
   ['TPEx leading hyphen', tpexName('「康芮（-KONGREY）」'), TPEX_BODY],

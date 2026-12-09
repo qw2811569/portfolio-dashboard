@@ -161,12 +161,17 @@ async function checkTwse(date, evidence) {
     'EMERGENCY_TWSE_DETAIL',
     date
   )
-  // Every part of the detail other than tables[0] must be the archived empty
-  // image/tag tables; anything else (an extra key, an extra table, a filled
-  // trailing table) may be a correction that the PDF cannot override.
+  // Every part of the detail must match the archived format: tables[0] has
+  // only title/fields/data, `lang` is a hex id, `head text` is "N", and the
+  // other tables are the archived empty image/tag tables. Anything else (an
+  // extra key, an extra table, a filled trailing table, free text in head text
+  // or lang) may be a correction that the PDF cannot override.
   const auxOK =
     Object.keys(json).sort().join() === TWSE_DETAIL_KEYS.join() &&
-    typeof json['head text'] === 'string' &&
+    json['head text'] === 'N' &&
+    Object.keys(table).sort().join() === 'data,fields,title' &&
+    typeof field('lang') === 'string' &&
+    /^[a-f0-9]*$/i.test(field('lang')) &&
     json.tables
       .slice(1)
       .every(
@@ -264,8 +269,15 @@ function checkTpex(date, evidence) {
     'EMERGENCY_TPEX_DETAIL',
     date
   )
+  // Only the archived keys may be present, and filePath must be empty: an extra
+  // key or an attached file may carry a correction that the prose cannot see.
   requireEvidence(
-    typeof data.content === 'string' && data.content.trim(),
+    Object.keys(json).sort().join() === 'data,stat' &&
+      Object.keys(data).sort().join() === 'content,date,filePath,title' &&
+      data.filePath === '' &&
+      typeof data.title === 'string' &&
+      typeof data.content === 'string' &&
+      data.content.trim(),
     'EMERGENCY_BODY',
     `TPEx ${date}`
   )

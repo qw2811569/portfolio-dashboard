@@ -1,0 +1,20 @@
+{
+  "market": "TPEx",
+  "class": "tpex-press-notice",
+  "url": "https://www.tpex.org.tw/www/zh-tw/news/detail",
+  "method": "POST",
+  "requestBody": "id=23117",
+  "status": 200,
+  "headers": [
+    ["date", "Thu, 26 Nov 2026 19:11:28 GMT"],
+    ["content-type", "application/json;charset=UTF-8"],
+    ["server", "cloudflare"]
+  ],
+  "startedAt": "2026-11-26T19:11:27.887Z",
+  "acquiredAt": "2026-11-26T19:11:28.073Z",
+  "sha256": "5f4f06dbe27a1bf5c4cf8731dda35ad29e15a1338e8cf3e23cef15f53d0bc220",
+  "bytes": 703,
+  "acceptance": {
+    "kind": "receipt"
+  }
+}

@@ -9,6 +9,17 @@ import { buildSectorFlow } from '../../../api/_lib/chips/sector-flow-builder.js'
 import { readChipsSnapshot } from '../../../api/_lib/chips-snapshot-store.js'
 import { classifyMarketDate } from '../../../src/lib/twse-holidays.js'
 
+// Use a single-market closure, not the production dual-market rows. Otherwise
+// accidentally switching the sector window back to the generic API passes.
+vi.mock('../../../src/lib/twse-holidays.js', async (importOriginal) => {
+  const actual = await importOriginal()
+  const { holidays: TAIWAN_MARKET_HOLIDAYS, ...api } = actual.buildMarketCalendar({
+    records: actual.MARKET_CALENDAR_RECORDS,
+    closures: [{ date: '2026-10-23', market: 'TWSE', refs: ['fixture'] }],
+  })
+  return { ...actual, ...api, TAIWAN_MARKET_HOLIDAYS }
+})
+
 // Frozen pre-calendar-expansion fixture, independent of runtime calendar and
 // producer code. Do not derive expected dates from isTradingDay or the output.
 const fixture = JSON.parse(
@@ -112,6 +123,16 @@ async function run(
 }
 
 describe('#1338 producer trading window', () => {
+  it('the TWSE-only five-day window skips a single-market closure without disclosing it as selected', async () => {
+    const expected = ['2026-10-20', '2026-10-21', '2026-10-22', '2026-10-27', '2026-10-28']
+    expect(classifyMarketDate('2026-10-23').status).toBe('unknown')
+    const { body, disk, fetchCloses, fetchT86 } = await run('2026-10-28')
+    expect(fetchCloses.mock.calls.map(([key]) => key)).toEqual(expected)
+    expect(fetchT86.mock.calls.map(([key]) => key)).toEqual(expected)
+    expect(disk.sectorFlow.window.dates).toEqual(expected)
+    expect(body.calendarUnknownDates).toEqual([])
+    expect(disk.sectorFlow.provenance.calendarUnknownDates).toEqual([])
+  })
   it.each([
     ['2026-09-29(Tue)', ['2026-09-21', '2026-09-22', '2026-09-23', '2026-09-24', '2026-09-29']],
     ['2026-02-23(Mon)', ['2026-02-06', '2026-02-09', '2026-02-10', '2026-02-11', '2026-02-23']],

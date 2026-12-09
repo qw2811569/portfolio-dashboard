@@ -3,8 +3,12 @@ import { parseFlexibleDate } from './datetime.js'
 import { resolveAccountabilityHit } from './accountabilityRow.js'
 import { toNullableNumber } from './numericUtils.js'
 import { resolveLastTradingDayKey } from './market.js'
+import { isMarketHoliday, MARKET_CALENDAR_RECORDS } from './twse-holidays.js'
 
 const DEFAULT_RECENT_TRADING_DAYS = 5
+const annualNonTradingDays = new Set(
+  MARKET_CALENDAR_RECORDS.filter((row) => row.status !== 'open').map((row) => row.date)
+)
 
 function clampPercent(value) {
   return Math.min(100, Math.max(0, value))
@@ -76,7 +80,8 @@ function getEntrySortMeta(entry, index) {
 }
 
 function selectRecentRecordRows(analysisHistory, limit) {
-  // Whole-input invalid rows only; duplicates and rows outside the window are not exclusions.
+  // Whole-input invalid rows only; valid holiday rows, duplicates and rows
+  // outside the window are not malformed input.
   const exclusionReasons = { missingDate: 0, invalidDate: 0, invalidEntry: 0 }
   if (!Array.isArray(analysisHistory)) return { rows: [], exclusionReasons }
   const datedRows = []
@@ -94,6 +99,9 @@ function selectRecentRecordRows(analysisHistory, limit) {
       else exclusionReasons.missingDate += 1
       continue
     }
+    // Keep PR-H's legacy weekend/scheduled-holiday record days. Only newly
+    // proven dual-market emergency closures invalidate an existing record day.
+    if (isMarketHoliday(row.dayKey) && !annualNonTradingDays.has(row.dayKey)) continue
     datedRows.push(row)
   }
   if (limit <= 0) return { rows: [], exclusionReasons }

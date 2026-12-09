@@ -332,7 +332,21 @@ export const MARKET_CALENDAR_COVERAGE = Object.freeze({
   unscheduledClosuresComplete: false,
 })
 
-const recordsByDate = new Map(MARKET_CALENDAR_RECORDS.map((record) => [record.date, record]))
+export const EMERGENCY_MARKET_CLOSURES = [
+  {
+    date: '2026-10-23',
+    market: 'TWSE',
+    refs: [
+      'emergency/twse-press-notice-20261023-detail.body#tables.0',
+      'emergency/twse-press-notice-20261023-pdf.body#page=1',
+    ],
+  },
+  {
+    date: '2026-10-23',
+    market: 'TPEx',
+    refs: ['emergency/tpex-press-notice-20261023-detail.body#data.content'],
+  },
+]
 
 /** @param {unknown} key @returns {key is string} */
 function isCalendarDateKey(key) {
@@ -351,35 +365,66 @@ export function hasCalendarCoverage(dateKey) {
   )
 }
 
-/** Explicit schedule classifications; settlement-only is neither closed nor open.
- * Outside coverage (including weekends) is unknown. Unlisted weekdays are only scheduled-open.
- * @param {unknown} dateKey
- */
-export function classifyMarketDate(dateKey) {
-  if (!hasCalendarCoverage(dateKey)) return { status: 'unknown', refs: [] }
-  const key = /** @type {string} */ (dateKey)
-  const record = recordsByDate.get(key)
-  if (record)
+const MARKETS = ['TWSE', 'TPEx']
+const isWeekend = (key) => [0, 6].includes(new Date(`${key}T00:00:00Z`).getUTCDay())
+
+/** Build the runtime calendar from annual records and independently verified closure rows. */
+export function buildMarketCalendar({ records, closures }) {
+  const recordsByDate = new Map(records.map((record) => [record.date, record]))
+  const closuresByDate = new Map()
+  for (const { date, market, refs } of closures) {
+    if (!closuresByDate.has(date)) closuresByDate.set(date, new Map())
+    closuresByDate.get(date).set(market, [...refs])
+  }
+  const bothClosed = (markets) => MARKETS.every((market) => markets.has(market))
+  // Compatibility: settlement-only is non-trading too; weekends stay out of the Set.
+  const holidays = new Set(
+    records.filter((r) => r.status !== 'open' && !isWeekend(r.date)).map((r) => r.date)
+  )
+  for (const date of [...closuresByDate.keys()].sort()) {
+    if (bothClosed(closuresByDate.get(date))) holidays.add(date)
+  }
+
+  function annualStatus(dateKey) {
+    if (!hasCalendarCoverage(dateKey)) return { status: 'unknown', refs: [] }
+    const record = recordsByDate.get(dateKey)
+    if (record)
+      return {
+        status: record.status === 'open' ? 'scheduled-open' : record.status,
+        refs: [...record.refs],
+      }
+    return { status: isWeekend(dateKey) ? 'closed' : 'scheduled-open', refs: [] }
+  }
+
+  // Unknown also covers a date with only one market's closure notice.
+  function classifyMarketDate(dateKey) {
+    const markets = closuresByDate.get(dateKey)
+    if (!markets) return annualStatus(dateKey)
     return {
-      status: record.status === 'open' ? 'scheduled-open' : record.status,
-      refs: [...record.refs],
+      status: bothClosed(markets) ? 'closed' : 'unknown',
+      refs: MARKETS.flatMap((market) => markets.get(market) ?? []),
     }
-  const weekday = new Date(`${key}T00:00:00Z`).getUTCDay()
-  return { status: weekday === 0 || weekday === 6 ? 'closed' : 'scheduled-open', refs: [] }
+  }
+
+  function classifyMarketDateFor(dateKey, market) {
+    if (!MARKETS.includes(market)) throw new TypeError(`Unknown market: ${String(market)}`)
+    const markets = closuresByDate.get(dateKey)
+    if (!markets) return annualStatus(dateKey)
+    return markets.has(market)
+      ? { status: 'closed', refs: [...markets.get(market)] }
+      : { status: 'unknown', refs: [] }
+  }
+
+  const isMarketHoliday = (dateKey) => holidays.has(String(dateKey || '').trim())
+  return { holidays, isMarketHoliday, classifyMarketDate, classifyMarketDateFor }
 }
 
-// Compatibility API: includes settlement-only non-trading dates, as the2026 set always did.
-// Do not infer dataset absence from !isTradingDay alone; check coverage/classification/today.
-export const TAIWAN_MARKET_HOLIDAYS = new Set(
-  MARKET_CALENDAR_RECORDS.filter(
-    (record) =>
-      record.status !== 'open' && ![0, 6].includes(new Date(`${record.date}T00:00:00Z`).getUTCDay())
-  ).map((record) => record.date)
-)
-
-export function isMarketHoliday(dateKey) {
-  return TAIWAN_MARKET_HOLIDAYS.has(String(dateKey || '').trim())
-}
+export const {
+  holidays: TAIWAN_MARKET_HOLIDAYS,
+  isMarketHoliday,
+  classifyMarketDate,
+  classifyMarketDateFor,
+} = buildMarketCalendar({ records: MARKET_CALENDAR_RECORDS, closures: EMERGENCY_MARKET_CLOSURES })
 
 const DAY_MS = 24 * 60 * 60 * 1000
 

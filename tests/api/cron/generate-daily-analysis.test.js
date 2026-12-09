@@ -1085,32 +1085,85 @@ describe('api/cron/generate-daily-analysis', () => {
     expect(loadActivePortfolioIdsFn).not.toHaveBeenCalled()
   })
 
-  it('skips with market_holiday on TWSE exchange holiday', async () => {
-    const { generateDailyAnalyses } = await import('../../../api/cron/generate-daily-analysis.js')
-    const loadActivePortfolioIdsFn = vi.fn()
-    const readLastSuccessImpl = vi.fn()
-    const writeLastSuccessImpl = vi.fn()
+  it.each(['2026-06-19', '2026-10-23', '2027-01-01'])(
+    'skips with market_holiday on shared calendar holiday %s',
+    async (date) => {
+      const { generateDailyAnalyses } = await import('../../../api/cron/generate-daily-analysis.js')
+      const loadActivePortfolioIdsFn = vi.fn()
+      const readLastSuccessImpl = vi.fn()
+      const writeLastSuccessImpl = vi.fn()
 
+      const summary = await generateDailyAnalyses({
+        now: new Date(`${date}T06:30:00.000Z`),
+        token: 'blob-token',
+        isTradingDay: () => true,
+        loadActivePortfolioIdsFn,
+        readLastSuccessImpl,
+        writeLastSuccessImpl,
+        logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      })
+
+      expect(summary).toMatchObject({
+        processed: 0,
+        skipped: 1,
+        failed: 0,
+        reasons: { market_holiday: 1 },
+        results: [{ status: 'skipped', reason: 'market_holiday', marketDate: date }],
+      })
+      expect(loadActivePortfolioIdsFn).not.toHaveBeenCalled()
+      expect(readLastSuccessImpl).not.toHaveBeenCalled()
+      expect(writeLastSuccessImpl).not.toHaveBeenCalled()
+    }
+  )
+
+  it('preserves the old weekday holiday list except the emergency closure', async () => {
+    const { isMarketHoliday } = await import('../../../src/lib/twse-holidays.js')
+    // Literal from the removed cron-local table (weekends tested separately).
+    const legacy = new Set([
+      '2026-01-01',
+      '2026-02-12',
+      '2026-02-13',
+      '2026-02-16',
+      '2026-02-17',
+      '2026-02-18',
+      '2026-02-19',
+      '2026-02-20',
+      '2026-02-27',
+      '2026-04-03',
+      '2026-04-06',
+      '2026-05-01',
+      '2026-06-19',
+      '2026-09-25',
+      '2026-09-28',
+      '2026-10-09',
+      '2026-10-26',
+      '2026-12-25',
+    ])
+    for (
+      const d = new Date('2026-01-01T00:00:00Z');
+      d.getUTCFullYear() === 2026;
+      d.setUTCDate(d.getUTCDate() + 1)
+    ) {
+      if ([0, 6].includes(d.getUTCDay())) continue
+      const date = d.toISOString().slice(0, 10)
+      expect(isMarketHoliday(date), date).toBe(date === '2026-10-23' || legacy.has(date))
+    }
+  })
+
+  it('does not report market_holiday for a former weekend entry even when the trading guard is injected', async () => {
+    const { generateDailyAnalyses } = await import('../../../api/cron/generate-daily-analysis.js')
+    const readLastSuccessImpl = vi.fn(async () => null)
     const summary = await generateDailyAnalyses({
-      now: new Date('2026-06-19T06:30:00.000Z'),
-      token: 'blob-token',
+      now: new Date('2026-10-10T06:30:00Z'),
       isTradingDay: () => true,
-      loadActivePortfolioIdsFn,
+      portfolioIds: [],
+      loadActivePortfolioIdsFn: async () => [],
       readLastSuccessImpl,
-      writeLastSuccessImpl,
+      writeLastSuccessImpl: vi.fn(),
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     })
-
-    expect(summary).toMatchObject({
-      processed: 0,
-      skipped: 1,
-      failed: 0,
-      reasons: { market_holiday: 1 },
-      results: [{ status: 'skipped', reason: 'market_holiday', marketDate: '2026-06-19' }],
-    })
-    expect(loadActivePortfolioIdsFn).not.toHaveBeenCalled()
-    expect(readLastSuccessImpl).not.toHaveBeenCalled()
-    expect(writeLastSuccessImpl).not.toHaveBeenCalled()
+    expect(readLastSuccessImpl).toHaveBeenCalled()
+    expect(summary.reasons).not.toHaveProperty('market_holiday')
   })
 
   it('skips with concurrent_run_detected when another attempt active', async () => {

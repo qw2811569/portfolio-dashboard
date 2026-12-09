@@ -1,0 +1,20 @@
+{
+  "market": "TWSE",
+  "class": "twse-press-notice",
+  "url": "https://www.twse.com.tw/rwd/zh/news/newsDetail?id=8a8216d6a0fa351b01a1638507a10203&response=json",
+  "method": "GET",
+  "requestBody": null,
+  "status": 200,
+  "headers": [
+    ["server", "HiNetCDN"],
+    ["date", "Thu, 26 Nov 2026 19:11:36 GMT"],
+    ["content-type", "application/json;charset=UTF-8"]
+  ],
+  "startedAt": "2026-11-26T19:11:36.201Z",
+  "acquiredAt": "2026-11-26T19:11:36.427Z",
+  "sha256": "0ee4c564cac1659a6255e287e20d58bbaa780436bbd7af7e97615b8ca0668fb9",
+  "bytes": 391,
+  "acceptance": {
+    "kind": "receipt"
+  }
+}

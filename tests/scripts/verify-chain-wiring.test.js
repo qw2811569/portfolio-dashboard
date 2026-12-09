@@ -1256,9 +1256,16 @@ it('historical market calendar gate runs once with raw/consumer/rollover witness
   )
   for (const file of [
     'tests/lib/historical-market-calendar.test.js',
+    'tests/lib/emergency-market-calendar.test.js',
     'tests/lib/historical-trading-days.test.js',
     'tests/lib/twse-holidays.test.js',
     'tests/lib/market.test.js',
+    'tests/lib/dashboardWeeklyHitRate.test.js',
+    'tests/api/morning-note.test.js',
+    'tests/api/cron/collect-chips-trading-window.test.js',
+    'tests/api/cron/generate-daily-analysis.test.js',
+    'tests/api/_lib/hpi-runner/runner.test.js',
+    'tests/scripts/emergency-calendar-hpi-history.test.js',
     'tests/scripts/verify-chain-wiring.test.js',
   ])
     expect(runner).toContain(`'${file}'`)

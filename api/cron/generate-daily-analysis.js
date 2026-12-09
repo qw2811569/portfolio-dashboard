@@ -109,6 +109,7 @@ import {
   extractYesterday,
   getCachedQuotesForCodes,
 } from '../../src/lib/market.js'
+import { isMarketHoliday } from '../../src/lib/twse-holidays.js'
 import {
   buildTwseBatchQueries,
   extractQuotesFromTwsePayload,
@@ -150,34 +151,6 @@ const SNAPSHOT_MAX_AGE_MS = 24 * 60 * 60 * 1000
 const DAILY_FINMIND_HYDRATION_TIMEOUT_MS = 10_000
 const DAILY_FINMIND_HYDRATION_CONCURRENCY = 5
 const HYDRATION_TIMEOUT_CODE = 'HYDRATION_TIMEOUT'
-// TWSE 115 market open/close schedule, audited 2026-06-05. Update annually.
-const TW_EXCHANGE_HOLIDAYS_2026 = Object.freeze([
-  '2026-01-01',
-  '2026-02-12',
-  '2026-02-13',
-  '2026-02-15',
-  '2026-02-16',
-  '2026-02-17',
-  '2026-02-18',
-  '2026-02-19',
-  '2026-02-20',
-  '2026-02-27',
-  '2026-02-28',
-  '2026-04-03',
-  '2026-04-04',
-  '2026-04-05',
-  '2026-04-06',
-  '2026-05-01',
-  '2026-06-19',
-  '2026-09-25',
-  '2026-09-28',
-  '2026-10-09',
-  '2026-10-10',
-  '2026-10-25',
-  '2026-10-26',
-  '2026-12-25',
-])
-const TW_EXCHANGE_HOLIDAY_SET = new Set(TW_EXCHANGE_HOLIDAYS_2026)
 const SNAPSHOT_PORTFOLIO_STATE_FILE_TO_SUFFIX = Object.freeze(
   Object.fromEntries(PORTFOLIO_STATE_FIELD_SPECS.map((spec) => [spec.fileName, spec.suffix]))
 )
@@ -1859,10 +1832,6 @@ function isTradingGenerationDay(now = new Date(), { isTradingDay } = {}) {
   return isDatasetApplicableNow('price', { now })
 }
 
-function isTwExchangeHoliday(now = new Date()) {
-  return TW_EXCHANGE_HOLIDAY_SET.has(formatTaipeiDate(now))
-}
-
 function parseTimestampMs(value) {
   const parsed = Date.parse(String(value || ''))
   return Number.isFinite(parsed) ? parsed : 0
@@ -2953,7 +2922,7 @@ export async function generateDailyAnalyses({
       { marketDate }
     )
   }
-  if (isTwExchangeHoliday(now)) {
+  if (isMarketHoliday(marketDate)) {
     return recordWholeRunSkip(summary, 'market_holiday', { marketDate })
   }
 

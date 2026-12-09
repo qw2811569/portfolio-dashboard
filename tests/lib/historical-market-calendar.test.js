@@ -1,5 +1,5 @@
 // @ts-check
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { readFileSync, mkdtempSync, cpSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -31,24 +31,35 @@ import {
 const raw = (source, year) =>
   readFileSync(`config/market-calendar/raw/${source}-${year}.body`, 'utf8')
 const fixture = JSON.parse(readFileSync('config/market-calendar/2026-compatibility.json', 'utf8'))
-const oldSet = new Set(fixture.nonTradingWeekdays)
+const E = ['2026-10-23']
 const shift = (day, n) => {
   const d = new Date(`${day}T00:00:00Z`)
   d.setUTCDate(d.getUTCDate() + n)
   return d.toISOString().slice(0, 10)
 }
-const oldTrading = (day) =>
-  ![0, 6].includes(new Date(`${day}T00:00:00Z`).getUTCDay()) && !oldSet.has(day)
-const oldResolve = (day) => {
-  for (let n = 0; n < 16; n += 1) {
-    if (oldTrading(shift(day, -n))) return shift(day, -n)
+function check2026Parity(calendar, market, dates) {
+  const expected = new Set(dates)
+  const trades = (day) =>
+    ![0, 6].includes(new Date(`${day}T00:00:00Z`).getUTCDay()) && !expected.has(day)
+  let dayCount = 0
+  for (let day = '2026-01-01'; day <= '2026-12-31'; day = shift(day, 1)) {
+    const trading = trades(day)
+    if (day !== '2026-01-01' && trading) dayCount += 1
+    let previous = day
+    while (!trades(previous)) previous = shift(previous, -1)
+    expect(market.isTradingDay(day), day).toBe(trading)
+    expect(market.resolveLastTradingDayKey(day), day).toBe(previous)
+    expect(calendar.isMarketHoliday(day), day).toBe(expected.has(day))
+    // Daily parity + cumulative counts prove every interval by subtraction.
+    for (const [start, count] of [
+      ['2026-01-01', dayCount],
+      [shift(day, -1), Number(trading)],
+    ]) {
+      expect(market.countTradingDaysBetween(start, day), `${start}/${day}`).toBe(count)
+      expect(market.isMarketDateFallback(start, day)).toBe(start < day && trading)
+      expect(market.computeTradingDayLag(start, day)).toBe(trading ? count : 0)
+    }
   }
-  return day
-}
-const oldCount = (start, end) => {
-  let count = 0
-  for (let day = shift(start, 1); day <= end; day = shift(day, 1)) if (oldTrading(day)) count += 1
-  return count
 }
 
 describe('#1327 official historical calendar', () => {
@@ -115,23 +126,44 @@ describe('#1327 official historical calendar', () => {
     expect(MARKET_CALENDAR_RECORDS.length).toBe(173)
     await checkCalendarEvidence()
   })
-  it('2026 legacy consumers match exact pre-fix oracle on every day (including Jan1 walkback)', () => {
-    for (let day = '2026-01-01'; day <= '2026-12-31'; day = shift(day, 1)) {
-      expect(isTradingDay(day), day).toBe(oldTrading(day))
-      expect(resolveLastTradingDayKey(day), day).toBe(oldResolve(day))
-      expect(isMarketHoliday(day)).toBe(oldSet.has(day))
-      // Daily parity + cumulative counts prove every interval by subtraction.
-      for (const start of ['2026-01-01', shift(day, -1)]) {
-        const count = oldCount(start, day)
-        expect(countTradingDaysBetween(start, day), `${start}/${day}`).toBe(count)
-        expect(isMarketDateFallback(start, day)).toBe(start < day && oldTrading(day))
-        expect(computeTradingDayLag(start, day)).toBe(oldTrading(day) ? count : 0)
-      }
-    }
+  it('2026 runtime equals the pre-fix oracle plus only the literal emergency dates', () => {
+    check2026Parity(
+      { isMarketHoliday },
+      {
+        isTradingDay,
+        resolveLastTradingDayKey,
+        computeTradingDayLag,
+        countTradingDaysBetween,
+        isMarketDateFallback,
+      },
+      [...fixture.nonTradingWeekdays, ...E]
+    )
     expect(isTradingDay('2028-01-03')).toBe(true) // compatibility only; coverage API says unknown
   }, 15000)
+  it('removing the overlay restores the exact pre-fix oracle on every 2026 date', async () => {
+    vi.resetModules()
+    vi.doMock('../../src/lib/twse-holidays.js', async (importOriginal) => {
+      const actual = await importOriginal()
+      const { holidays: TAIWAN_MARKET_HOLIDAYS, ...api } = actual.buildMarketCalendar({
+        records: actual.MARKET_CALENDAR_RECORDS,
+        closures: [],
+      })
+      return { ...actual, ...api, TAIWAN_MARKET_HOLIDAYS }
+    })
+    try {
+      check2026Parity(
+        await import('../../src/lib/twse-holidays.js'),
+        await import('../../src/lib/market.js'),
+        fixture.nonTradingWeekdays
+      )
+    } finally {
+      vi.doUnmock('../../src/lib/twse-holidays.js')
+      vi.resetModules()
+    }
+  }, 15000)
   it('2026 holiday membership preserves legacy input coercion and iteration order', () => {
-    for (const day of ['2026-02-16', '2026-06-17', '2026-02-15']) {
+    const expected = [...fixture.nonTradingWeekdays, ...E]
+    for (const day of ['2026-02-16', '2026-06-17', '2026-02-15', ...E]) {
       for (const value of [
         day,
         day.replaceAll('-', '/'),
@@ -142,11 +174,9 @@ describe('#1327 official historical calendar', () => {
         null,
         true,
       ])
-        expect(isMarketHoliday(value)).toBe(oldSet.has(String(value || '').trim()))
+        expect(isMarketHoliday(value)).toBe(expected.includes(String(value || '').trim()))
     }
-    expect([...TAIWAN_MARKET_HOLIDAYS].filter((key) => key.startsWith('2026-'))).toEqual(
-      fixture.nonTradingWeekdays
-    )
+    expect([...TAIWAN_MARKET_HOLIDAYS].filter((key) => key.startsWith('2026-'))).toEqual(expected)
   })
   it('2027 matches a hand transcription of both official tables on every day', () => {
     // Read by hand from the archived twse-2027.body and tpex-html-2027.body, not from the parser.

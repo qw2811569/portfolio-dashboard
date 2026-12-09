@@ -9,6 +9,9 @@ import { CALC_VERSION, POLICY_HASH } from '../../../../api/_lib/holdings-price-i
 import * as store from '../../../../api/_lib/holdings-price-index-store.js'
 import { hashRecord } from '../../../../api/_lib/jcs.js'
 import { notifyAlert as deliverAlert } from '../../../../scripts/notify-alert.mjs'
+import { buildPayloadFromHead } from '../../../../api/_lib/holdings-price-index-reader.js'
+import { buildMarketCalendar, MARKET_CALENDAR_RECORDS } from '../../../../src/lib/twse-holidays.js'
+import { isTradingDay } from '../../../../src/lib/market.js'
 import {
   ECONOMIC_DATES,
   chain,
@@ -657,6 +660,109 @@ describe('hpi-runner/runner · bootstrap and catch-up (W5 / B17)', () => {
 
 describe('hpi-runner/runner · revision (W6), resume, upgrade (W7) and the repair edge', () => {
   useIsolatedStore()
+
+  it('the canonical reader fails closed if a stored candidate links to an excluded closure date', async () => {
+    const gcs = createFakeGcs()
+    const head = await bootstrap(gcs, goldenSources(), 3)
+    const omitted = ECONOMIC_DATES[2]
+    const next = ECONOMIC_DATES[3]
+    const key = (plan, date) => store.observationKey(MODE, PID, plan, date)
+    expect(gcs.read(key(head.planHash, omitted)).kind).toBe('candidate')
+    const { isMarketHoliday } = buildMarketCalendar({
+      records: MARKET_CALENDAR_RECORDS,
+      closures: ['TWSE', 'TPEx'].map((market) => ({ date: omitted, market, refs: ['fixture'] })),
+    })
+    const read = (calendar) =>
+      buildPayloadFromHead({
+        portfolioId: PID,
+        head,
+        calendar,
+        readObservation: async (plan, date) => ({ payload: gcs.read(key(plan, date)) }),
+        readBenchmark: async () => null,
+        readVerdict: async () => null,
+        now: new Date(T0),
+        responseNow: new Date(T0),
+        logger: console,
+      })
+    await expect(read(isTradingDay)).resolves.toMatchObject({
+      status: 'ready',
+      index: { previousDate: omitted },
+    })
+    await expect(read((date) => isTradingDay(date) && !isMarketHoliday(date))).rejects.toThrow(
+      `series observation ${next} does not link to ${ECONOMIC_DATES[1]}`
+    )
+  })
+
+  it.each([
+    ['within window', 4, 30],
+    ['head on closure', 2, 30],
+    ['outside window', 9, 5],
+  ])('emergency closure revision: %s', async (name, end, revisionScanDays) => {
+    const gcs = createFakeGcs()
+    const sources = goldenSources()
+    const omitted = ECONOMIC_DATES[2]
+    const previous = ECONOMIC_DATES[1]
+    const next = ECONOMIC_DATES[3]
+    sources.close.delete(omitted)
+    const old = await bootstrap(gcs, sources, end)
+    const oldRecord = gcs.read(store.observationKey(MODE, PID, old.planHash, omitted))
+    expect(oldRecord).toMatchObject({
+      kind: 'rejected',
+      payload: { reason: 'price_snapshot_missing' },
+    })
+    const { isMarketHoliday } = buildMarketCalendar({
+      records: MARKET_CALENDAR_RECORDS,
+      closures: ['TWSE', 'TPEx'].map((market) => ({ date: omitted, market, refs: ['fixture'] })),
+    })
+    const calendar = (date) => isTradingDay(date) && !isMarketHoliday(date)
+    const read = () =>
+      buildPayloadFromHead({
+        portfolioId: PID,
+        head: gcs.read(keyHead),
+        calendar,
+        readObservation: async (plan, date) => ({
+          payload: gcs.read(store.observationKey(MODE, PID, plan, date)),
+        }),
+        readBenchmark: async () => null,
+        readVerdict: async () => null,
+        now: new Date(T0),
+        responseNow: new Date(T0),
+        logger: console,
+      })
+    if (name === 'head on closure') {
+      await expect(read()).resolves.toMatchObject({
+        status: 'unavailable',
+        reason: 'price_snapshot_missing',
+      })
+    }
+    const targetDate = ECONOMIC_DATES[Math.max(end, 3)]
+    const run = (startedAt) =>
+      harness({ gcs, sources, targetDate, startedAt, calendar, revisionScanDays }).run()
+    await run(T0)
+    if (name === 'head on closure') {
+      expect(gcs.read(keyHead)).toMatchObject({
+        planHash: old.planHash,
+        latestObservationDate: next,
+      })
+      await run('2026-09-12T00:00:00.000Z')
+    }
+    const head = gcs.read(keyHead)
+    if (name === 'outside window') {
+      expect(head.planHash).toBe(old.planHash)
+      expect(gcs.read(store.observationKey(MODE, PID, head.planHash, omitted))).toEqual(oldRecord)
+      expect(head.seriesStartDate).toBe(next)
+    } else {
+      expect(head.planHash).not.toBe(old.planHash)
+      expect(head.seriesStartDate).toBe(ECONOMIC_DATES[0])
+      expect(gcs.read(store.observationKey(MODE, PID, head.planHash, omitted))).toBeNull()
+      expect(gcs.read(store.observationKey(MODE, PID, head.planHash, next))).toMatchObject({
+        kind: 'candidate',
+        payload: { linked: true, previousDate: previous },
+      })
+    }
+    await expect(read()).resolves.toMatchObject({ status: 'ready' })
+    expect(gcs.read(store.headKey('canonical', PID))).toBeNull()
+  })
 
   it("revision scan detects changed evidence inside the window, marks the head stale, rebuilds G', switches the head first and retires G after", async () => {
     const gcs = createFakeGcs()

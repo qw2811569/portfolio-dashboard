@@ -538,4 +538,33 @@ process.exit(0)
     ).rejects.toThrow(/current realpath/)
     expect(sha256(Buffer.from(relB.indexContent))).toHaveLength(64)
   })
+
+  it('healthcheck fails immediately when dist/release-manifest.json is missing', async () => {
+    const rt = makeTempDir('pd-cd-missing-pm-')
+    const rel = createReleaseFixture(rt, SHA_B)
+    const link = path.join(rt, 'current')
+    fs.symlinkSync(rel.releaseDir, link)
+    fs.unlinkSync(path.join(rel.releaseDir, 'dist', 'release-manifest.json'))
+
+    const apiUrl = await startLocalServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'X-Build-SHA': SHA_B })
+      res.end(JSON.stringify({ ok: true, gitCommit: SHA_B, releasePath: rel.releaseDir }))
+    })
+    const webUrl = await startLocalServer((req, res) => {
+      const body = req.url === '/' ? rel.indexContent : rel.assetContent
+      res.writeHead(200).end(body)
+    })
+
+    await expect(
+      runHealthcheck({
+        release: rel.releaseDir,
+        sha: SHA_B,
+        link,
+        apiUrl,
+        webUrl,
+        timeoutMs: 250,
+        intervalMs: 50,
+      })
+    ).rejects.toThrow(/缺少 dist\/release-manifest\.json/u)
+  })
 })

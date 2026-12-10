@@ -265,7 +265,10 @@ async function createFakeLaunchdSupervisor({ currentLink, configDir, apiPort, we
       res.end(JSON.stringify({ ok: true, restarted: true }))
     } catch (error) {
       res.writeHead(500).end(
-        JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })
+        JSON.stringify({
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        })
       )
     }
   })
@@ -345,7 +348,9 @@ async function verifyRolledBackExternally({
     throw new Error(`/healthz gitCommit mismatch: ${health.gitCommit} !== ${expectedSha}`)
   }
   if (fs.realpathSync(health.releasePath) !== expectedReleaseDir) {
-    throw new Error(`/healthz releasePath mismatch: ${health.releasePath} !== ${expectedReleaseDir}`)
+    throw new Error(
+      `/healthz releasePath mismatch: ${health.releasePath} !== ${expectedReleaseDir}`
+    )
   }
 
   const indexRes = await fetch(`${webUrl}/`, { cache: 'no-store' })
@@ -413,7 +418,15 @@ describe('PD-26 離線自動還原演練（真實 API + Web 子程序）', () =>
     // 1. preflight 確認起始在 V1，外部 /healthz 亦在 V1
     const pre = await runNodeCli(
       path.join(v2, 'deploy', 'cd', 'pd-cd.mjs'),
-      ['preflight', '--runtime-root', runtimeRoot, '--current-link', currentLink, '--prev-sha', SHA_V1],
+      [
+        'preflight',
+        '--runtime-root',
+        runtimeRoot,
+        '--current-link',
+        currentLink,
+        '--prev-sha',
+        SHA_V1,
+      ],
       cliEnv
     )
     expect(pre.status).toBe(0)
@@ -505,7 +518,7 @@ describe('PD-26 離線自動還原演練（真實 API + Web 子程序）', () =>
       `${LAUNCHD_DOMAIN}/${API_LABEL}`,
       `${LAUNCHD_DOMAIN}/${WEB_LABEL}`,
     ])
-  })
+  }, 60_000)
 
   it('反證：rollback 沒重啟服務時，healthcheck 與外部驗證必須變紅', async () => {
     const runtimeRoot = makeTempDir('pd-drill-norestart-')
@@ -548,7 +561,9 @@ describe('PD-26 離線自動還原演練（真實 API + Web 子程序）', () =>
       cliEnv
     )
     expect(actV2.status).toBe(0)
-    const v2Check = await (await fetch(`${cliEnv.PD_CD_API_URL}/healthz`, { cache: 'no-store' })).json()
+    const v2Check = await (
+      await fetch(`${cliEnv.PD_CD_API_URL}/healthz`, { cache: 'no-store' })
+    ).json()
     expect(v2Check.gitCommit).toBe(SHA_V2)
 
     // 反證故障注入：rollback 切換 symlink 回 V1，但假 supervisor 不重啟服務
@@ -591,5 +606,5 @@ describe('PD-26 離線自動還原演練（真實 API + Web 子程序）', () =>
         expectedAssetRel: 'assets/app-v1.js',
       })
     ).rejects.toThrow(/gitCommit mismatch/u)
-  })
+  }, 60_000)
 })

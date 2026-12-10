@@ -712,30 +712,32 @@ export async function runHealthcheck({
   const expectedAssetSha256 = sha256Buffer(fs.readFileSync(path.join(distDir, primaryAsset)))
 
   const publicManifestPath = path.join(distDir, 'release-manifest.json')
-  let expectedPublicManifestSha256 = null
-  if (fs.existsSync(publicManifestPath)) {
-    const pmStat = fs.lstatSync(publicManifestPath)
-    if (pmStat.isSymbolicLink() || !pmStat.isFile()) {
-      throw new Error(
-        `healthcheck 失敗：dist/release-manifest.json 不是一般檔案：${publicManifestPath}`
-      )
-    }
-    const pmBytes = fs.readFileSync(publicManifestPath)
-    let pmJson
-    try {
-      pmJson = JSON.parse(pmBytes.toString('utf8'))
-    } catch (error) {
-      throw new Error(
-        `healthcheck 失敗：無法解析 dist/release-manifest.json：${error instanceof Error ? error.message : String(error)}`
-      )
-    }
-    if (pmJson?.targetSha !== normalizedSha) {
-      throw new Error(
-        `healthcheck 失敗：dist/release-manifest.json targetSha (${pmJson?.targetSha || 'missing'}) 與 --sha (${normalizedSha}) 不符`
-      )
-    }
-    expectedPublicManifestSha256 = sha256Buffer(pmBytes)
+  let pmStat
+  try {
+    pmStat = fs.lstatSync(publicManifestPath)
+  } catch {
+    throw new Error(`healthcheck 失敗：缺少 dist/release-manifest.json：${publicManifestPath}`)
   }
+  if (pmStat.isSymbolicLink() || !pmStat.isFile()) {
+    throw new Error(
+      `healthcheck 失敗：dist/release-manifest.json 不是一般檔案：${publicManifestPath}`
+    )
+  }
+  const pmBytes = fs.readFileSync(publicManifestPath)
+  let pmJson
+  try {
+    pmJson = JSON.parse(pmBytes.toString('utf8'))
+  } catch (error) {
+    throw new Error(
+      `healthcheck 失敗：無法解析 dist/release-manifest.json：${error instanceof Error ? error.message : String(error)}`
+    )
+  }
+  if (pmJson?.targetSha !== normalizedSha) {
+    throw new Error(
+      `healthcheck 失敗：dist/release-manifest.json targetSha (${pmJson?.targetSha || 'missing'}) 與 --sha (${normalizedSha}) 不符`
+    )
+  }
+  const expectedPublicManifestSha256 = sha256Buffer(pmBytes)
 
   const deadline = Date.now() + effectiveTimeoutMs
   let attempts = 0
@@ -829,38 +831,36 @@ export async function runHealthcheck({
       )
     }
 
-    if (expectedPublicManifestSha256 !== null) {
-      try {
-        const pmRes = await fetchHttpBuffer(
-          fetchImpl,
-          `${effectiveWebUrl}/release-manifest.json`,
-          perReqTimeout
-        )
-        if (pmRes.status !== 200) {
-          errors.push(`Web /release-manifest.json status=${pmRes.status}`)
-        } else {
-          const actualSha = sha256Buffer(pmRes.body)
-          if (actualSha !== expectedPublicManifestSha256) {
+    try {
+      const pmRes = await fetchHttpBuffer(
+        fetchImpl,
+        `${effectiveWebUrl}/release-manifest.json`,
+        perReqTimeout
+      )
+      if (pmRes.status !== 200) {
+        errors.push(`Web /release-manifest.json status=${pmRes.status}`)
+      } else {
+        const actualSha = sha256Buffer(pmRes.body)
+        if (actualSha !== expectedPublicManifestSha256) {
+          errors.push(
+            `Web /release-manifest.json sha256 (${actualSha}) != ${expectedPublicManifestSha256}`
+          )
+        }
+        try {
+          const pmBody = JSON.parse(pmRes.body.toString('utf8'))
+          if (pmBody?.targetSha !== normalizedSha) {
             errors.push(
-              `Web /release-manifest.json sha256 (${actualSha}) != ${expectedPublicManifestSha256}`
+              `Web /release-manifest.json targetSha (${pmBody?.targetSha || 'missing'}) != ${normalizedSha}`
             )
           }
-          try {
-            const pmBody = JSON.parse(pmRes.body.toString('utf8'))
-            if (pmBody?.targetSha !== normalizedSha) {
-              errors.push(
-                `Web /release-manifest.json targetSha (${pmBody?.targetSha || 'missing'}) != ${normalizedSha}`
-              )
-            }
-          } catch {
-            errors.push('Web /release-manifest.json 回傳非 JSON')
-          }
+        } catch {
+          errors.push('Web /release-manifest.json 回傳非 JSON')
         }
-      } catch (error) {
-        errors.push(
-          `Web /release-manifest.json 連線失敗：${error instanceof Error ? error.message : String(error)}`
-        )
       }
+    } catch (error) {
+      errors.push(
+        `Web /release-manifest.json 連線失敗：${error instanceof Error ? error.message : String(error)}`
+      )
     }
 
     const currentAfter = readLinkCanonical(resolvedLink)

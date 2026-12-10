@@ -122,7 +122,7 @@
       "natural_acceptance": [
         "http://127.0.0.1:3002/release-manifest.json 的 targetSha 等於本次 SHA，且 MacBook 經 Tailscale 取 :3002 的 index.html 雜湊與 release dist 一致",
         "local.jcv.pd-api 的 /healthz 回 ok:true、gitCommit 等於本次 SHA、releasePath 解析後等於本次 release 目錄",
-        "換版後下一個交易日開盤前，兩個服務 launchctl last exit code = 0 且 PID 自換版後未再變動"
+        "換版後下一個交易日開盤前，兩個服務 launchctl state = running 且 PID 自換版後未再變動"
       ]
     }
   ]

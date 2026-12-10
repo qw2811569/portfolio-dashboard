@@ -1,6 +1,7 @@
 // @vitest-environment node
 // @ts-check
 
+import { spawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -43,7 +44,11 @@ function sha256(content) {
   return crypto.createHash('sha256').update(content).digest('hex')
 }
 
-function createReleaseFixture(runtimeRoot, sha, { withPdCd = true, withManifest = true, assetName = 'assets/index-abc123.js' } = {}) {
+function createReleaseFixture(
+  runtimeRoot,
+  sha,
+  { withPdCd = true, withManifest = true, assetName = 'assets/index-abc123.js' } = {}
+) {
   const releaseDir = path.join(runtimeRoot, 'releases', sha)
   fs.mkdirSync(releaseDir, { recursive: true })
   if (withManifest) {
@@ -179,7 +184,8 @@ describe('deploy/cd/pd-cd.mjs', () => {
     writeFile(path.join(dist, 'assets', 'index-222.js'), 'i\n')
     writeFile(path.join(dist, 'assets', 'style-333.css'), 'c\n')
 
-    const html = '<link rel="stylesheet" href="/assets/style-333.css"><script type="module" src="/assets/index-222.js?v=1"></script>'
+    const html =
+      '<link rel="stylesheet" href="/assets/style-333.css"><script type="module" src="/assets/index-222.js?v=1"></script>'
     expect(selectPrimaryAsset(dist, html)).toBe('assets/index-222.js')
     expect(selectPrimaryAsset(dist, html, '/assets/style-333.css')).toBe('assets/style-333.css')
     expect(selectPrimaryAsset(dist, '<html>no tags</html>')).toBe('assets/index-222.js')
@@ -193,9 +199,7 @@ describe('deploy/cd/pd-cd.mjs', () => {
     const link = path.join(rt, 'current')
     fs.symlinkSync(relA.releaseDir, link)
 
-    expect(
-      runPreflight({ runtimeRoot: rt, currentLink: link, prevSha: SHA_A })
-    ).toMatchObject({
+    expect(runPreflight({ runtimeRoot: rt, currentLink: link, prevSha: SHA_A })).toMatchObject({
       ok: true,
       phase: 'preflight',
       prevSha: SHA_A,
@@ -232,7 +236,7 @@ describe('deploy/cd/pd-cd.mjs', () => {
     const link = path.join(rt, 'current')
     fs.symlinkSync(relA.releaseDir, link)
 
-    /** @type {Array<{ bin: string, args: string[] }>} */
+    /** @type {Array<{ bin: string, args: string[], timeout?: number }>} */
     const calls = []
     const res = runActivate({
       target: relB.releaseDir,
@@ -240,8 +244,8 @@ describe('deploy/cd/pd-cd.mjs', () => {
       launchctlBin: '/fake/launchctl',
       launchdDomain: 'gui/501',
       spawnSyncImpl: /** @type {any} */ (
-        (bin, args) => {
-          calls.push({ bin, args })
+        (bin, args, opts) => {
+          calls.push({ bin, args, timeout: opts?.timeout })
           return { status: 0, stdout: '', stderr: '' }
         }
       ),
@@ -255,11 +259,20 @@ describe('deploy/cd/pd-cd.mjs', () => {
     })
     expect(fs.realpathSync(link)).toBe(relB.releaseDir)
     expect(calls).toEqual([
-      { bin: '/fake/launchctl', args: ['kickstart', '-k', 'gui/501/local.jcv.pd-api'] },
-      { bin: '/fake/launchctl', args: ['kickstart', '-k', 'gui/501/com.portfolio.local-server'] },
+      {
+        bin: '/fake/launchctl',
+        args: ['kickstart', '-k', 'gui/501/local.jcv.pd-api'],
+        timeout: 20_000,
+      },
+      {
+        bin: '/fake/launchctl',
+        args: ['kickstart', '-k', 'gui/501/com.portfolio.local-server'],
+        timeout: 20_000,
+      },
     ])
 
-    // Fail fast if API kickstart fails: must not invoke web kickstart
+    // API kickstart fails: must STILL kickstart web, then throw with failure details
+    /** @type {string[]} */
     const failCalls = []
     expect(() =>
       runActivate({
@@ -268,14 +281,74 @@ describe('deploy/cd/pd-cd.mjs', () => {
         launchctlBin: '/fake/launchctl',
         launchdDomain: 'gui/501',
         spawnSyncImpl: /** @type {any} */ (
-          (bin, args) => {
+          (_bin, args) => {
             failCalls.push(args[2])
-            return { status: 3, stdout: '', stderr: 'service not loaded' }
+            if (args[2] === 'gui/501/local.jcv.pd-api') {
+              return { status: 3, stdout: '', stderr: 'service not loaded' }
+            }
+            return { status: 0, stdout: '', stderr: '' }
           }
         ),
       })
-    ).toThrow(/結束碼=3.*service not loaded/)
-    expect(failCalls).toEqual(['gui/501/local.jcv.pd-api'])
+    ).toThrow(/已嘗試重啟全部服務.*local\.jcv\.pd-api.*結束碼=3.*service not loaded/)
+    expect(failCalls).toEqual(['gui/501/local.jcv.pd-api', 'gui/501/com.portfolio.local-server'])
+
+    // Both API and web fail: aggregated error includes both services
+    expect(() =>
+      runActivate({
+        target: relA.releaseDir,
+        link,
+        launchctlBin: '/fake/launchctl',
+        launchdDomain: 'gui/501',
+        spawnSyncImpl: /** @type {any} */ (
+          (_bin, args) => {
+            if (args[2] === 'gui/501/local.jcv.pd-api') {
+              return { error: new Error('spawn ENOENT'), status: null, stdout: '', stderr: '' }
+            }
+            return { status: 5, stdout: '', stderr: 'web restart failed' }
+          }
+        ),
+      })
+    ).toThrow(/local\.jcv\.pd-api.*spawn ENOENT.*com\.portfolio\.local-server.*結束碼=5/u)
+
+    // CLI integration check: API kickstart failure returns non-zero while stub records web kickstart
+    const stubBin = path.join(rt, 'stub-launchctl')
+    const stubLog = path.join(rt, 'stub-launchctl.log')
+    writeFile(
+      stubBin,
+      `#!/usr/bin/env node
+import fs from 'node:fs'
+fs.appendFileSync(${JSON.stringify(stubLog)}, process.argv.slice(2).join(' ') + '\\n')
+if (process.argv.includes('gui/501/local.jcv.pd-api')) {
+  process.stderr.write('api kickstart failed\\n')
+  process.exit(3)
+}
+process.exit(0)
+`
+    )
+    fs.chmodSync(stubBin, 0o755)
+    const cliRes = spawnSync(
+      process.execPath,
+      [
+        path.resolve('deploy/cd/pd-cd.mjs'),
+        'activate',
+        '--target',
+        relB.releaseDir,
+        '--link',
+        link,
+        '--launchctl-bin',
+        stubBin,
+        '--launchd-domain',
+        'gui/501',
+      ],
+      { encoding: 'utf8' }
+    )
+    expect(cliRes.status).not.toBe(0)
+    expect(cliRes.stderr).toContain('api kickstart failed')
+    expect(fs.readFileSync(stubLog, 'utf8').trim().split('\n')).toEqual([
+      'kickstart -k gui/501/local.jcv.pd-api',
+      'kickstart -k gui/501/com.portfolio.local-server',
+    ])
   })
 
   it('runHealthcheck retries transient errors and catches every mismatch', async () => {

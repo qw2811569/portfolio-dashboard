@@ -268,7 +268,9 @@ export function atomicSwitchSymlink(targetPath, linkPath) {
 }
 
 function assertRegularFileInRelease(realDist, rawRelPath) {
-  const noQuery = String(rawRelPath || '').split(/[?#]/u)[0].trim()
+  const noQuery = String(rawRelPath || '')
+    .split(/[?#]/u)[0]
+    .trim()
   if (!noQuery || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/iu.test(noQuery)) {
     return null
   }
@@ -300,7 +302,11 @@ function assertRegularFileInRelease(realDist, rawRelPath) {
  */
 export function selectPrimaryAsset(distDir, indexHtmlText, explicitAsset = null) {
   const realDist = fs.realpathSync(path.resolve(distDir))
-  if (explicitAsset !== null && explicitAsset !== undefined && String(explicitAsset).trim() !== '') {
+  if (
+    explicitAsset !== null &&
+    explicitAsset !== undefined &&
+    String(explicitAsset).trim() !== ''
+  ) {
     const validated = assertRegularFileInRelease(realDist, explicitAsset)
     if (!validated) {
       throw new Error(`指定的 --asset 不存在或不合法：${explicitAsset}`)
@@ -458,7 +464,9 @@ export function runPreflight({ runtimeRoot, currentLink, prevSha }) {
   try {
     scriptStat = fs.lstatSync(rollbackScript)
   } catch {
-    throw new Error(`preflight 失敗：現行 release 缺少 deploy/cd/pd-cd.mjs（無法安全 rollback）：${realCurrent}`)
+    throw new Error(
+      `preflight 失敗：現行 release 缺少 deploy/cd/pd-cd.mjs（無法安全 rollback）：${realCurrent}`
+    )
   }
   if (scriptStat.isSymbolicLink() || !scriptStat.isFile()) {
     throw new Error(`preflight 失敗：deploy/cd/pd-cd.mjs 不是一般檔案：${rollbackScript}`)
@@ -505,8 +513,7 @@ export function runActivate({
 
   const effectiveLaunchctl =
     launchctlBin || process.env.PD_CD_LAUNCHCTL_BIN || DEFAULT_LAUNCHCTL_BIN
-  const defaultDomain =
-    typeof process.getuid === 'function' ? `gui/${process.getuid()}` : ''
+  const defaultDomain = typeof process.getuid === 'function' ? `gui/${process.getuid()}` : ''
   const effectiveDomain = launchdDomain || process.env.PD_CD_LAUNCHD_DOMAIN || defaultDomain
   if (!effectiveDomain) {
     throw new Error('activate 無法取得 launchd domain（需 --launchd-domain 或 process.getuid）')
@@ -547,25 +554,33 @@ export function runActivate({
 
   /** @type {string[]} */
   const restarted = []
+  /** @type {string[]} */
+  const failures = []
   for (const label of [effectiveApiLabel, effectiveWebLabel]) {
     const serviceTarget = `${effectiveDomain}/${label}`
     const res = spawnSyncImpl(effectiveLaunchctl, ['kickstart', '-k', serviceTarget], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 30_000,
+      timeout: 20_000,
     })
     if (res.error) {
-      throw new Error(
-        `activate 失敗：launchctl kickstart -k ${serviceTarget} 執行錯誤：${res.error.message}`
-      )
+      failures.push(`launchctl kickstart -k ${serviceTarget} 執行錯誤：${res.error.message}`)
+      continue
     }
     if (res.status !== 0) {
-      const errTail = String(res.stderr || res.stdout || '').trim().slice(-400)
-      throw new Error(
-        `activate 失敗：launchctl kickstart -k ${serviceTarget} 結束碼=${res.status ?? 'null'}（signal=${res.signal ?? 'none'}）${errTail ? `：${errTail}` : ''}`
+      const errTail = String(res.stderr || res.stdout || '')
+        .trim()
+        .slice(-400)
+      failures.push(
+        `launchctl kickstart -k ${serviceTarget} 結束碼=${res.status ?? 'null'}（signal=${res.signal ?? 'none'}）${errTail ? `：${errTail}` : ''}`
       )
+      continue
     }
     restarted.push(serviceTarget)
+  }
+
+  if (failures.length > 0) {
+    throw new Error(`activate 失敗（已嘗試重啟全部服務）：${failures.join('；')}`)
   }
 
   return {
@@ -648,9 +663,13 @@ export async function runHealthcheck({
   const effectiveIntervalMs =
     intervalMs ??
     (process.env.PD_CD_HEALTHCHECK_INTERVAL_MS
-      ? parsePositiveInt(process.env.PD_CD_HEALTHCHECK_INTERVAL_MS, 'PD_CD_HEALTHCHECK_INTERVAL_MS', {
-          allowZero: true,
-        })
+      ? parsePositiveInt(
+          process.env.PD_CD_HEALTHCHECK_INTERVAL_MS,
+          'PD_CD_HEALTHCHECK_INTERVAL_MS',
+          {
+            allowZero: true,
+          }
+        )
       : DEFAULT_HEALTHCHECK_INTERVAL_MS)
 
   const resolvedRelease = path.resolve(release)
@@ -697,7 +716,9 @@ export async function runHealthcheck({
   if (fs.existsSync(publicManifestPath)) {
     const pmStat = fs.lstatSync(publicManifestPath)
     if (pmStat.isSymbolicLink() || !pmStat.isFile()) {
-      throw new Error(`healthcheck 失敗：dist/release-manifest.json 不是一般檔案：${publicManifestPath}`)
+      throw new Error(
+        `healthcheck 失敗：dist/release-manifest.json 不是一般檔案：${publicManifestPath}`
+      )
     }
     const pmBytes = fs.readFileSync(publicManifestPath)
     let pmJson
@@ -734,11 +755,7 @@ export async function runHealthcheck({
     const perReqTimeout = Math.max(500, Math.min(3000, deadline - Date.now()))
 
     try {
-      const apiRes = await fetchHttpBuffer(
-        fetchImpl,
-        `${effectiveApiUrl}/healthz`,
-        perReqTimeout
-      )
+      const apiRes = await fetchHttpBuffer(fetchImpl, `${effectiveApiUrl}/healthz`, perReqTimeout)
       if (apiRes.status !== 200) {
         errors.push(`API /healthz status=${apiRes.status}`)
       } else {
@@ -757,7 +774,9 @@ export async function runHealthcheck({
             errors.push(`API /healthz ok=${String(body.ok)}`)
           }
           if (body.gitCommit !== normalizedSha) {
-            errors.push(`API /healthz gitCommit (${body.gitCommit || 'missing'}) != ${normalizedSha}`)
+            errors.push(
+              `API /healthz gitCommit (${body.gitCommit || 'missing'}) != ${normalizedSha}`
+            )
           }
           const actualReleasePath =
             typeof body.releasePath === 'string' && body.releasePath.trim()
@@ -771,7 +790,9 @@ export async function runHealthcheck({
         }
       }
     } catch (error) {
-      errors.push(`API /healthz 連線失敗：${error instanceof Error ? error.message : String(error)}`)
+      errors.push(
+        `API /healthz 連線失敗：${error instanceof Error ? error.message : String(error)}`
+      )
     }
 
     try {

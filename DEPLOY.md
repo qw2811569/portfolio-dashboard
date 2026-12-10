@@ -1,6 +1,6 @@
 # PD 正式網站與 API 部署指南（mac-mini 單一正式版）
 
-最後更新：2026-12-09
+最後更新：2026-12-11
 適用票號：PD-1、PD-2（W2-4）、PD-4（對應既有 3002 Runbook：[local-preview-3002.md](docs/runbooks/local-preview-3002.md)）
 
 ## 1. 概述與正式架構定位
@@ -107,10 +107,7 @@ fi
       "agent-bridge-standalone/workers/morning-note-worker.mjs",
       "agent-bridge-standalone/workers/tw-events-worker.mjs"
     ],
-    "preserveFiles": [
-      "tests/api/valuation.test.js",
-      "tests/lib/stockClassifier.test.js"
-    ]
+    "preserveFiles": ["tests/api/valuation.test.js", "tests/lib/stockClassifier.test.js"]
   }
 }
 ```
@@ -160,6 +157,7 @@ cat "${RECEIPT_FILE}"
 ```
 
 確認釋出目錄與覆蓋成果特性：
+
 - 內含預先於覆蓋複本上 build 好的 `dist/`（含 `dist/release-manifest.json`，其中 `targetSha` 維持公開 `<TARGET_SHA>` 並附帶 `overlayDigest`）、`api/`、`src/`（僅 API 執行期所需子集）、`scripts/`、`config/`、`agent-bridge-standalone/`（僅 `process-topology.mjs` 與 `auth-tiers.mjs`）、`package.json`、`package-lock.json`、`node_modules/`（`npm ci --omit=dev --ignore-scripts`）、`.jcv-release-manifest.json`（權限 `0600`）、`SHA256SUMS`。
 - release 目錄內不得殘留「示範乙」或任何大小寫之 `demoinsider`（含檔名與 build 產物）。
 - receipt（`0600`）存放在 release 目錄之外，僅記錄 `publicSha`、`overlaySha256`、`treeDigest`、`overlayDigest`、替換次數、修改與保留檔案路徑及雜湊；來源開發 clone 保持完全乾淨未被改動。
@@ -310,6 +308,7 @@ curl -fsS -D - "http://127.0.0.1:${API_PORT}/healthz"
 ```
 
 預期：
+
 - HTTP `200 OK`，Header 含 `X-Build-SHA: <TARGET_SHA>`（維持公開 main SHA，供漂移監控比對）與 `X-Overlay-Digest: <OVERLAY_DIGEST>`（與 `dist/release-manifest.json` 及 receipt 內的 `overlayDigest` 一致）。
 - JSON body 含 `"ok": true`、`"gitCommit": "<TARGET_SHA>"`、`"overlayDigest": "<OVERLAY_DIGEST>"`、`"releasePath": "/Volumes/JCV-Projects/runtime/portfolio-dashboard/releases/<TARGET_SHA>"`、`"routeCount"` > 0。
 - `ps -p "$(launchctl print "gui/${UID_NUM}/local.jcv.pd-api" | awk '/pid =/{print $3; exit}')" -o comm=` 顯示 `/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/node`。
@@ -408,7 +407,7 @@ ls -la "${WATCH_PLIST}" 2>&1 || true
 換版前請 HA 在 `mac-mini` 確認以下項目（**只核對鍵名與路徑存在，不印出任何 secret 值**）：
 
 1. **正式不可變 release 目錄與工具鏈**：
-   - 確認依第 4～6 節封裝之 `/Volumes/JCV-Projects/runtime/portfolio-dashboard/releases/<TARGET_SHA>` 與固定 Node 工具鏈路徑正常（PD-1 直接以不可變 `releases/<sha>` 啟動，不維護 `current` symlink）。
+   - 確認依第 4～6 節封裝之 `/Volumes/JCV-Projects/runtime/portfolio-dashboard/releases/<TARGET_SHA>` 與固定 Node 工具鏈路徑正常（PD-1 直接以不可變 `releases/<sha>` 啟動，不維護 `current` symlink；照 [deploy/cd/MIGRATION.md](deploy/cd/MIGRATION.md) 遷移接上拉取式 CD 後改用 `current` symlink）。
 2. **正式環境變數鍵名盤點**（以第 6 節 `local.jcv.pd-api` 實際載入的 `${DEPLOY_ENV_DIR}/.env.local` 為準，檔案權限須為 `0600`；若 ops CLI 告警腳本另由 `~/.config/jcv/portfolio-dashboard/portfolio-runtime.env` 讀取環境變數，亦同步核對 `TELEGRAM_BOT_TOKEN`／`TELEGRAM_CHAT_ID`）：
    - 必備基礎鍵：`NODE_ENV=production`、`CRON_SECRET`、`BRIDGE_INTERNAL_TOKEN`、`PORTFOLIO_AUTH_SECRET`、`ANTHROPIC_API_KEY`（或 `AI_API_KEY`）。
    - Telegram 告警鍵：`TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID`（可選 `OPS_ALERT_DEDUPE_DIR=/Volumes/JCV-Projects/runtime/portfolio-dashboard/state/alert-dedupe`）。

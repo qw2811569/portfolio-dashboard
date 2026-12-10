@@ -18,7 +18,7 @@
 
 ---
 
-## 1. 封存現行兩支 plist 與現狀紀錄（唯讀）
+## 1. 封存現行兩支 plist、舊版 release 與現狀紀錄
 
 在 mac-mini 一般帳號終端機先封存現況（禁止輸出 `.env*` 或 token 內容）：
 
@@ -35,9 +35,16 @@ launchctl print "gui/$UID_NUM/com.portfolio.local-server" | grep -E 'state =|pid
 
 curl -fsS http://127.0.0.1:3000/healthz > "$BACKUP_DIR/healthz.before.json"
 stat -f '%Su %Sp %N' "$HOME/.config/jcv/portfolio-dashboard/private-overlay.json"
+
+# 完整備份遷移前的舊 release 目錄（例如 releases/d704b021…）到 archive/（不可放在 releases/ 底下）：
+# cd-puller 每次換版會自動清理 releases/ 內多餘的 40 碼舊版（僅保留 3 版），放在 archive/ 才能確保 §7 退回永遠有舊版可還原。
+OLD_REL=$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["releasePath"])' "$BACKUP_DIR/healthz.before.json")
+test -d "$OLD_REL"
+mkdir -p /Volumes/JCV-Projects/runtime/portfolio-dashboard/archive
+cp -a "$OLD_REL" "/Volumes/JCV-Projects/runtime/portfolio-dashboard/archive/$(basename "$OLD_REL")"
 ```
 
-確認 `private-overlay.json` 權限為 `0600`，且兩支舊 plist 均已備份至 `$BACKUP_DIR`。
+確認 `private-overlay.json` 權限為 `0600`，兩支舊 plist 均已備份至 `$BACKUP_DIR`，且遷移前舊 release 已完整封存至 `/Volumes/JCV-Projects/runtime/portfolio-dashboard/archive/`。
 
 ---
 
@@ -113,6 +120,7 @@ rm -rf "$SRC_V1"
 ## 4. 兩支 plist 改指 `current`
 
 > **為何必須同時調整環境變數**：
+>
 > - **拿掉 `APP_BUILD_SHA`**：`local.jcv.pd-api` 舊 plist 寫死了 `APP_BUILD_SHA=<舊 SHA>`；若不移除，換版後 `resolveRuntimeReleaseIdentity` 會比對出 `APP_BUILD_SHA != .jcv-release-manifest.json.targetSha` 而拒啟（mismatch 拋錯）。改指 `current` 後，版本完全由每個不可變 release 內的 `.jcv-release-manifest.json` 決定。
 > - **評估 `LOAD_LOCAL_DOTENV=1`**：CD-5b 已把 `scripts/vercel-api-server-runtime.mjs` 的 `evaluateExpectedRepoDir` 與 `shouldLoadLocalDotEnv` 改為先做 `realpathSync` 再比對，實測從 `current/...` symlink 啟動時即使不設 `LOAD_LOCAL_DOTENV=1` 也能正確載入 `.env.local`。但建議在正式 plist **仍保留／明確加上 `LOAD_LOCAL_DOTENV=1`** 作為防禦深度，避免未來若改經啟動 wrapper 或不同 `argv[1]` 形式執行時再次靜默略過 `.env.local`。
 
@@ -183,8 +191,23 @@ plutil -lint "$WEB_PLIST"
 UID_NUM=$(id -u)
 launchctl bootout "gui/$UID_NUM/local.jcv.pd-api"
 launchctl bootout "gui/$UID_NUM/com.portfolio.local-server"
-lsof -nP -iTCP:3000 -sTCP:LISTEN || true
-lsof -nP -iTCP:3002 -sTCP:LISTEN || true
+
+# 等待兩個 job 完全卸載且 3000 / 3002 無殘留 listener（上限 30 秒，逾時即停下走 §7）
+BOOTOUT_OK=0
+for _ in $(seq 1 30); do
+  if ! launchctl print "gui/$UID_NUM/local.jcv.pd-api" >/dev/null 2>&1 \
+    && ! launchctl print "gui/$UID_NUM/com.portfolio.local-server" >/dev/null 2>&1 \
+    && ! lsof -nP -iTCP:3000 -sTCP:LISTEN >/dev/null 2>&1 \
+    && ! lsof -nP -iTCP:3002 -sTCP:LISTEN >/dev/null 2>&1; then
+    BOOTOUT_OK=1
+    break
+  fi
+  sleep 1
+done
+if [ "$BOOTOUT_OK" -ne 1 ]; then
+  echo "bootout 等待逾時（30 秒內未卸完或埠未釋放），停止切換並依 §7 退回" >&2
+  exit 1
+fi
 
 launchctl bootstrap "gui/$UID_NUM" "$API_PLIST"
 launchctl bootstrap "gui/$UID_NUM" "$WEB_PLIST"
@@ -201,10 +224,13 @@ launchctl bootstrap "gui/$UID_NUM" "$WEB_PLIST"
 
 ## 5. `state.json` 雙寫基準
 
-必須**同時**寫入 `repos["qw2811569/portfolio-dashboard"].last_completed_sha` 與 `components["pd-web"]`（含 `repo` 與 `current_sha`）。若只寫前者，第一次自動換版時 `{prev_sha}` 與 `{prev_release_dir}` 會是空的，導致 `preflight` 拒絕且沒有可退回的前一版。使用原子寫回保留其他 repo 狀態：
+必須**同時**寫入 `repos["qw2811569/portfolio-dashboard"].last_completed_sha` 與 `components["pd-web"]`（含 `repo` 與 `current_sha`）。若只寫前者，第一次自動換版時 `{prev_sha}` 與 `{prev_release_dir}` 會是空的，導致 `preflight` 拒絕且沒有可退回的前一版。
+
+因 `state.json` 為五庫共用且 `local.jcv.cd-puller` 排程可能同時讀寫，腳本在**讀檔前**必須先對 `/Volumes/JCV-Projects/runtime/_cd/cd.lock` 取得與 `cd_puller.py` `GlobalCdLock` 相同的獨佔非阻塞鎖（`fcntl.flock(LOCK_EX | LOCK_NB)`、`O_NOFOLLOW`、`0600`），拿不到鎖就立即非零退出、什麼都不改，原子寫回後才放鎖：
 
 ```sh
 /usr/bin/python3 -I - "<SHA_V1>" <<'PY'
+import fcntl
 import json
 import os
 import secrets
@@ -212,37 +238,55 @@ import sys
 from pathlib import Path
 
 sha = sys.argv[1]
-state_path = Path("/Volumes/JCV-Projects/runtime/_cd/state.json")
-state_path.parent.mkdir(parents=True, exist_ok=True)
-if state_path.exists():
-    doc = json.loads(state_path.read_text(encoding="utf-8"))
-else:
-    doc = {"schema": "jcv.cd-state/v1", "repos": {}, "components": {}}
+lock_path = Path("/Volumes/JCV-Projects/runtime/_cd/cd.lock")
+if lock_path.is_symlink():
+    raise SystemExit(f"拒絕符號連結鎖檔：{lock_path}")
+lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+os.chmod(lock_path, 0o600)
+try:
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit(f"cd.lock 正在被 cd-puller 使用中，中止寫入 state.json：{lock_path}")
 
-doc.setdefault("repos", {})
-doc.setdefault("components", {})
+    state_path = Path("/Volumes/JCV-Projects/runtime/_cd/state.json")
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    if state_path.exists():
+        doc = json.loads(state_path.read_text(encoding="utf-8"))
+    else:
+        doc = {"schema": "jcv.cd-state/v1", "repos": {}, "components": {}}
 
-repo_key = "qw2811569/portfolio-dashboard"
-repo_state = doc["repos"].setdefault(repo_key, {})
-repo_state["last_completed_sha"] = sha
-repo_state.setdefault("ci_cache", {})
-repo_state.setdefault("blocked_shas", {})
-repo_state.setdefault("manual_gate_shas", {})
+    doc.setdefault("repos", {})
+    doc.setdefault("components", {})
 
-comp_state = doc["components"].setdefault("pd-web", {})
-comp_state["repo"] = repo_key
-comp_state["current_sha"] = sha
-comp_state.setdefault("prev_sha", None)
-comp_state["consecutive_failures"] = 0
-comp_state["paused"] = False
-comp_state["pause_reason"] = None
-comp_state["paused_at_utc"] = None
-comp_state.setdefault("last_receipt", None)
+    repo_key = "qw2811569/portfolio-dashboard"
+    repo_state = doc["repos"].setdefault(repo_key, {})
+    repo_state["last_completed_sha"] = sha
+    repo_state.setdefault("ci_cache", {})
+    repo_state.setdefault("blocked_shas", {})
+    repo_state.setdefault("manual_gate_shas", {})
 
-tmp = state_path.parent / f".state.json.{os.getpid()}.{secrets.token_hex(4)}.tmp"
-tmp.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-os.chmod(tmp, 0o600)
-os.replace(tmp, state_path)
+    comp_state = doc["components"].setdefault("pd-web", {})
+    comp_state["repo"] = repo_key
+    comp_state["current_sha"] = sha
+    comp_state.setdefault("prev_sha", None)
+    comp_state["consecutive_failures"] = 0
+    comp_state["paused"] = False
+    comp_state["pause_reason"] = None
+    comp_state["paused_at_utc"] = None
+    comp_state.setdefault("last_receipt", None)
+
+    tmp = state_path.parent / f".state.json.{os.getpid()}.{secrets.token_hex(4)}.tmp"
+    tmp.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, state_path)
+finally:
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+    except OSError:
+        pass
+    os.close(lock_fd)
 PY
 
 # 立即驗證 preflight 通過
@@ -258,7 +302,7 @@ PY
 
 ## 6. 正式機自動還原演練（開通條件，由 HA 執行）
 
-在將 `registry.json` 的 `qw2811569/portfolio-dashboard` 設為 `"enabled": true` 之前，必須於盤外時段完成正式機實機還原演練並保留收據：
+**演練期間前置硬規**：整個手動演練期間，`/Volumes/JCV-Projects/runtime/_cd/registry.json` 中 `qw2811569/portfolio-dashboard` **必須維持 `"enabled": false`**，避免演練切換到 `V2` 時被 `local.jcv.cd-puller` 排程搶跑介入。全部收據封存後才開啟。
 
 1. 準備兩個已合併且 CI 全綠、皆套用私有覆蓋並通過 `--verify` 的公開 SHA release：`V1`（`<SHA_V1>`，目前線上版）與 `V2`（`<SHA_V2>`，僅做演練目標）。
 2. **切換至 V2**：
@@ -282,36 +326,83 @@ PY
    - `readlink -f "$RT/current"` 等於 `$RT/releases/<SHA_V1>`
    - `curl -fsS http://127.0.0.1:3000/healthz` 回 `ok: true`、`gitCommit == <SHA_V1>`、`releasePath == $RT/releases/<SHA_V1>`
    - `curl -fsS http://127.0.0.1:3002/release-manifest.json` 回 `targetSha == <SHA_V1>`
-   - `launchctl print "gui/$(id -u)/local.jcv.pd-api"` 與 `com.portfolio.local-server` 均顯示新 PID 且 `last exit code = 0`
+   - `launchctl print "gui/$(id -u)/local.jcv.pd-api"` 與 `com.portfolio.local-server` 皆顯示**PID 與換版前不同且 `state = running`**，等待 **60 秒**後再各查一次確認 **PID 未再變動且仍為 `state = running`**（註：`vercel-api-server.mjs` 未攔截 `SIGTERM`，`kickstart -k` 後 launchd 會記為被訊號終止，不會是 `last exit code = 0`）
 6. 將上述命令輸出與時間戳封存為正式機還原演練收據後，才把 `/Volumes/JCV-Projects/runtime/_cd/registry.json` 中 `qw2811569/portfolio-dashboard` 的 `enabled` 改為 `true`，並先跑一次 `--dry-run` 確認輸出為 `NO_CHANGE`（`api_calls: 0`）。
 
 ---
 
 ## 7. 緊急退回步驟
 
-若遷移後服務異常需退回遷移前（直接指向舊 release、不經 `current`）：
+若遷移後服務異常需退回遷移前（直接指向舊 release、不經 `current`）。若舊 release（例如 `d704b021…`）已被 `cd-puller` 的保留策略從 `releases/` 刪除，須先從步驟 1 封存的 `archive/` 搬回：
 
 ```sh
 UID_NUM=$(id -u)
 BACKUP_DIR="<步驟 1 建立的備份目錄>"
-# 1. 先關閉 PD 自動換版
+OLD_SHA="<步驟 1 封存的舊版目錄名，例如 d704b021...>"
+RT="/Volumes/JCV-Projects/runtime/portfolio-dashboard"
+
+# 1. 先持 cd.lock 關閉 PD 自動換版（拿不到鎖即非零退出、不改檔）
 /usr/bin/python3 -I - <<'PY'
-import json, os, secrets
+import fcntl
+import json
+import os
+import secrets
 from pathlib import Path
-reg = Path("/Volumes/JCV-Projects/runtime/_cd/registry.json")
-doc = json.loads(reg.read_text(encoding="utf-8"))
-for r in doc.get("repos", []):
-    if r.get("repo") == "qw2811569/portfolio-dashboard":
-        r["enabled"] = False
-tmp = reg.parent / f".registry.json.{os.getpid()}.{secrets.token_hex(4)}.tmp"
-tmp.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-os.chmod(tmp, 0o644)
-os.replace(tmp, reg)
+
+lock_path = Path("/Volumes/JCV-Projects/runtime/_cd/cd.lock")
+if lock_path.is_symlink():
+    raise SystemExit(f"拒絕符號連結鎖檔：{lock_path}")
+lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+os.chmod(lock_path, 0o600)
+try:
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit(f"cd.lock 正在被 cd-puller 使用中，中止修改 registry.json：{lock_path}")
+
+    reg = Path("/Volumes/JCV-Projects/runtime/_cd/registry.json")
+    doc = json.loads(reg.read_text(encoding="utf-8"))
+    for r in doc.get("repos", []):
+        if r.get("repo") == "qw2811569/portfolio-dashboard":
+            r["enabled"] = False
+    tmp = reg.parent / f".registry.json.{os.getpid()}.{secrets.token_hex(4)}.tmp"
+    tmp.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, reg)
+finally:
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+    except OSError:
+        pass
+    os.close(lock_fd)
 PY
 
-# 2. 卸載新版 plist 並還原步驟 1 備份
+# 2. 若舊 release 已從 releases/ 被清除，先從 archive/ 搬回原位
+if [ ! -d "$RT/releases/$OLD_SHA" ]; then
+  test -d "$RT/archive/$OLD_SHA"
+  cp -a "$RT/archive/$OLD_SHA" "$RT/releases/$OLD_SHA"
+fi
+
+# 3. 卸載新版 plist，等兩服務完全退出且埠釋放（上限 30 秒）再還原步驟 1 備份
 launchctl bootout "gui/$UID_NUM/local.jcv.pd-api" || true
 launchctl bootout "gui/$UID_NUM/com.portfolio.local-server" || true
+
+ROLLBACK_WAIT_OK=0
+for _ in $(seq 1 30); do
+  if ! launchctl print "gui/$UID_NUM/local.jcv.pd-api" >/dev/null 2>&1 \
+    && ! launchctl print "gui/$UID_NUM/com.portfolio.local-server" >/dev/null 2>&1 \
+    && ! lsof -nP -iTCP:3000 -sTCP:LISTEN >/dev/null 2>&1 \
+    && ! lsof -nP -iTCP:3002 -sTCP:LISTEN >/dev/null 2>&1; then
+    ROLLBACK_WAIT_OK=1
+    break
+  fi
+  sleep 1
+done
+if [ "$ROLLBACK_WAIT_OK" -ne 1 ]; then
+  echo "退回 bootout 等待逾時（30 秒內未卸完或埠未釋放），請人工排查 listener 後再 bootstrap" >&2
+  exit 1
+fi
 
 cp -p "$BACKUP_DIR/local.jcv.pd-api.plist.before" "$HOME/Library/LaunchAgents/local.jcv.pd-api.plist"
 cp -p "$BACKUP_DIR/com.portfolio.local-server.plist.before" "$HOME/Library/LaunchAgents/com.portfolio.local-server.plist"
@@ -321,7 +412,7 @@ plutil -lint "$HOME/Library/LaunchAgents/com.portfolio.local-server.plist"
 launchctl bootstrap "gui/$UID_NUM" "$HOME/Library/LaunchAgents/local.jcv.pd-api.plist"
 launchctl bootstrap "gui/$UID_NUM" "$HOME/Library/LaunchAgents/com.portfolio.local-server.plist"
 
-# 3. 確認兩服務恢復舊版且埠歸屬單一
+# 4. 確認兩服務恢復舊版且埠歸屬單一
 lsof -nP -iTCP:3000 -sTCP:LISTEN
 lsof -nP -iTCP:3002 -sTCP:LISTEN
 curl -fsS http://127.0.0.1:3000/healthz

@@ -35,23 +35,28 @@
 | `PD_MIG_WEB_PORT`          | `3002`                                              | `18302`（自選空埠，不得為 `3000`、`3002` 或同 `API_PORT`） |
 | `PD_MIG_LAUNCHCTL_BIN`     | `/bin/launchctl`                                    | `$REHEARSAL_ROOT/bin/fake-launchctl`                       |
 
-#### 7 個選用覆寫變數（若設任一項，亦須同時設滿上述 8 個核心隔離變數）
+#### 9 個選用覆寫變數（若設任一項，亦須同時設滿上述 8 個核心隔離變數）
 
-| 變數名稱                | 正式預設值                                                    | 隔離排練預設／建議                                                           |
-| ----------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `PD_MIG_BACKUP_BASE`    | `$HOME/Library/Logs/pd-cd-migration-backups`                  | 排練模式自動落入 `$PD_MIG_RT/migration-backups`（不寫 `$HOME/Library/Logs`） |
-| `PD_MIG_OVERLAY_FILE`   | `$HOME/.config/jcv/portfolio-dashboard/private-overlay.json`  | 排練模式自動落入 `$PD_MIG_RT/private-overlay.json`                           |
-| `PD_MIG_MIRROR_URL`     | `https://github.com/qw2811569/portfolio-dashboard.git`        | 可改為本機 bare repo 路徑（例如 `$REHEARSAL_ROOT/origin.git`）               |
-| `PD_MIG_LAUNCHD_DOMAIN` | `gui/$(id -u)`                                                | `gui/$(id -u)`（或替身 `launchctl` 自訂 domain）                             |
-| `PD_MIG_WEB_HOST`       | 空字串（維持正式 `::` 雙棧契約，不傳 `--host`）               | 排練可設 `127.0.0.1`（避免綁 wildcard 搶正式機介面）                         |
-| `PD_MIG_TOOLCHAIN_BIN`  | `/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin` | 本機 `$(dirname "$(command -v node)")`                                       |
-| `PD_MIG_CD_PULLER_DIR`  | `/Volumes/JCV-Projects/runtime/jcv-ops/cd-puller/current`     | 預設即指向已安裝的只讀 `cd-puller`；離線測試亦可覆寫                         |
+| 變數名稱                        | 正式預設值                                                    | 隔離排練預設／建議                                                                        |
+| ------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `PD_MIG_BACKUP_BASE`            | `$HOME/Library/Logs/pd-cd-migration-backups`                  | 排練模式自動落入 `$PD_MIG_RT/migration-backups`（不寫 `$HOME/Library/Logs`）              |
+| `PD_MIG_OVERLAY_FILE`           | `$HOME/.config/jcv/portfolio-dashboard/private-overlay.json`  | 排練模式自動落入 `$PD_MIG_RT/private-overlay.json`                                        |
+| `PD_MIG_MIRROR_URL`             | `https://github.com/qw2811569/portfolio-dashboard.git`        | 可改為本機 bare repo 路徑（例如 `$REHEARSAL_ROOT/origin.git`）                            |
+| `PD_MIG_LAUNCHD_DOMAIN`         | `gui/$(id -u)`                                                | `gui/$(id -u)`（或替身 `launchctl` 自訂 domain）                                          |
+| `PD_MIG_WEB_HOST`               | 空字串（維持正式 `::` 雙棧契約，不傳 `--host`）               | 排練可設 `127.0.0.1`（避免綁 wildcard 搶正式機介面）                                      |
+| `PD_MIG_TOOLCHAIN_BIN`          | `/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin` | 本機 `$(dirname "$(command -v node)")`                                                    |
+| `PD_MIG_CD_PULLER_DIR`          | `/Volumes/JCV-Projects/runtime/jcv-ops/cd-puller/current`     | 預設即指向已安裝的只讀 `cd-puller`；離線測試亦可覆寫                                      |
+| `PD_MIG_DEPLOY_ENV_DIR`         | 沿用原 API plist 的 `DEPLOY_ENV_DIR`                          | 排練可覆寫；§4.1 強制排練下 `DEPLOY_ENV_DIR` 必須位於 `$PD_MIG_RT` 內（否則中止）         |
+| `PD_MIG_STORAGE_LOCAL_DATA_DIR` | 沿用原 API plist 的 `STORAGE_LOCAL_DATA_DIR`                  | 排練可覆寫；§4.1 強制排練下 `STORAGE_LOCAL_DATA_DIR` 必須位於 `$PD_MIG_RT` 內（否則中止） |
 
 > **各步驟輸入變數**：`SHA_V1`、`SHA_V2`、`BACKUP_DIR`、`OLD_SHA` 可在執行前先 `export`，或直接把該段開頭預設 `<...>` 換成實際值；若仍為 `<...>` 佔位符，腳本會立即中止。
 
 ### 0.2 同機排練（動正式機前必跑）
 
-經 HA 轉本人同意動正式機前，必須先在隔離暫存目錄（例如 `.tmp/cd-5c/rehearsal/`）、非 `3000`/`3002` 空埠與替身 `launchctl`（實作 `print`、`bootout`、`bootstrap`、`kickstart -k`，不得呼叫 `/bin/launchctl`）跑完 **§§1 → 7 全流程（含 §7 退回與從 `archive/` 還原）**：
+經 HA 轉本人同意動正式機前，必須先在隔離暫存目錄（例如 `.tmp/cd-5c/rehearsal/`）、非 `3000`/`3002` 空埠與替身 `launchctl`（實作 `print`、`bootout`、`bootstrap`、`kickstart -k`，不得呼叫 `/bin/launchctl`）跑完 **§§1 → 7 全流程（含 §7 退回與從 `archive/` 還原）**。開始第 1 節前須先在隔離根目錄備妥下列前置項目（勿複製正式 `.env.local` 或資料檔）：
+
+- `$PD_MIG_LAUNCH_AGENTS_DIR` 內的兩支初始排練 plist（其中 API plist 的 `DEPLOY_ENV_DIR` 與 `STORAGE_LOCAL_DATA_DIR` 必須指到 `$PD_MIG_RT` 內部的隔離資料夾，例如 `$PD_MIG_RT/rehearsal-env` 與 `$PD_MIG_RT/rehearsal-data`），並由替身 `launchctl` 拉起模擬「遷移前舊版服務」。
+- `$PD_MIG_CD_ROOT/registry.json`（`enabled: false`、`allowed_runtime_roots` 指到 `$PD_MIG_RT`）、`0600` 測試用 `$PD_MIG_RT/private-overlay.json`（不含任何真實名稱或憑證），以及替身 `$PD_MIG_LAUNCHCTL_BIN`。
 
 ```sh
 # 排練環境範例（先在隔離根目錄匯出全部 8 個核心變數與選用覆寫）
@@ -91,7 +96,7 @@ export PD_MIG_WEB_HOST="127.0.0.1"
     fi
   done
   _PD_MIG_AUX_SET=0
-  for _v in PD_MIG_BACKUP_BASE PD_MIG_OVERLAY_FILE PD_MIG_MIRROR_URL PD_MIG_LAUNCHD_DOMAIN PD_MIG_WEB_HOST PD_MIG_TOOLCHAIN_BIN PD_MIG_CD_PULLER_DIR; do
+  for _v in PD_MIG_BACKUP_BASE PD_MIG_OVERLAY_FILE PD_MIG_MIRROR_URL PD_MIG_LAUNCHD_DOMAIN PD_MIG_WEB_HOST PD_MIG_TOOLCHAIN_BIN PD_MIG_CD_PULLER_DIR PD_MIG_DEPLOY_ENV_DIR PD_MIG_STORAGE_LOCAL_DATA_DIR; do
     eval "_val=\"\${$_v:-}\""
     if [ -n "$_val" ]; then
       _PD_MIG_AUX_SET=$((_PD_MIG_AUX_SET + 1))
@@ -118,29 +123,55 @@ export PD_MIG_WEB_HOST="127.0.0.1"
   TOOLCHAIN_BIN="${PD_MIG_TOOLCHAIN_BIN:-/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin}"
   CD_PULLER_DIR="${PD_MIG_CD_PULLER_DIR:-/Volumes/JCV-Projects/runtime/jcv-ops/cd-puller/current}"
   if [ "$_PD_MIG_MODE" = "rehearsal" ]; then
-    case "$RT" in
-      /Volumes/JCV-Projects/runtime/portfolio-dashboard|/Volumes/JCV-Projects/runtime/portfolio-dashboard/*)
-        echo "中止：排練模式 PD_MIG_RT 不得指向正式目錄：$RT" >&2; exit 1 ;;
-    esac
-    case "$CD_ROOT" in
-      /Volumes/JCV-Projects/runtime/_cd|/Volumes/JCV-Projects/runtime/_cd/*)
-        echo "中止：排練模式 PD_MIG_CD_ROOT 不得指向正式目錄：$CD_ROOT" >&2; exit 1 ;;
-    esac
-    case "$LAUNCH_AGENTS_DIR" in
-      "$HOME/Library/LaunchAgents"|"$HOME/Library/LaunchAgents"/*)
-        echo "中止：排練模式 PD_MIG_LAUNCH_AGENTS_DIR 不得指向正式 LaunchAgents：$LAUNCH_AGENTS_DIR" >&2; exit 1 ;;
-    esac
-    if [ "$API_LABEL" = "local.jcv.pd-api" ] \
-      || [ "$WEB_LABEL" = "com.portfolio.local-server" ] \
-      || [ "$API_PORT" = "3000" ] || [ "$API_PORT" = "3002" ] \
-      || [ "$WEB_PORT" = "3000" ] || [ "$WEB_PORT" = "3002" ] \
-      || [ "$API_PORT" = "$WEB_PORT" ] \
-      || [ "$LAUNCHCTL_BIN" = "/bin/launchctl" ] || [ "$LAUNCHCTL_BIN" = "launchctl" ]; then
-      echo "中止：排練模式下仍有變數指回正式 label、3000/3002 或系統 launchctl" >&2
-      exit 1
-    fi
     BACKUP_BASE="${PD_MIG_BACKUP_BASE:-$RT/migration-backups}"
     OVERLAY_FILE="${PD_MIG_OVERLAY_FILE:-$RT/private-overlay.json}"
+    /usr/bin/python3 -IB - "$RT" "$CD_ROOT" "$LAUNCH_AGENTS_DIR" "$API_LABEL" "$WEB_LABEL" "$API_PORT" "$WEB_PORT" "$LAUNCHCTL_BIN" "$BACKUP_BASE" "$OVERLAY_FILE" "$HOME" <<'PY'
+import os
+import shutil
+import sys
+from pathlib import Path
+
+rt, cd_root, la_dir, api_lbl, web_lbl, api_port, web_port, lctl, backup_base, overlay_file, home_dir = sys.argv[1:12]
+
+def rp(p: str) -> Path:
+    return Path(os.path.realpath(os.path.expanduser(p)))
+
+def inside(p: str, forbidden: str) -> bool:
+    try:
+        rp(p).relative_to(rp(forbidden))
+        return True
+    except ValueError:
+        return False
+
+for name, val, forbidden in [
+    ("PD_MIG_RT", rt, "/Volumes/JCV-Projects/runtime/portfolio-dashboard"),
+    ("PD_MIG_CD_ROOT", cd_root, "/Volumes/JCV-Projects/runtime/_cd"),
+    ("PD_MIG_LAUNCH_AGENTS_DIR", la_dir, os.path.join(home_dir, "Library", "LaunchAgents")),
+    ("PD_MIG_BACKUP_BASE", backup_base, os.path.join(home_dir, "Library", "Logs", "pd-cd-migration-backups")),
+    ("PD_MIG_OVERLAY_FILE", overlay_file, os.path.join(home_dir, ".config", "jcv", "portfolio-dashboard")),
+]:
+    if inside(val, forbidden):
+        raise SystemExit(f"中止：排練模式 {name} 不得指向正式路徑：{val}")
+
+for opt_name in ("PD_MIG_DEPLOY_ENV_DIR", "PD_MIG_STORAGE_LOCAL_DATA_DIR"):
+    opt_val = os.environ.get(opt_name, "").strip()
+    if opt_val and not inside(opt_val, rt):
+        raise SystemExit(f"中止：排練模式 {opt_name} 必須位於隔離根目錄 PD_MIG_RT 內：{opt_val}")
+
+prod_labels = {"local.jcv.pd-api", "com.portfolio.local-server"}
+if api_lbl in prod_labels or web_lbl in prod_labels or api_lbl == web_lbl:
+    raise SystemExit(f"中止：排練模式下仍有 label 指回正式值或彼此相同：{api_lbl!r}, {web_lbl!r}")
+
+for pname, pval in (("PD_MIG_API_PORT", api_port), ("PD_MIG_WEB_PORT", web_port)):
+    if not pval.isdigit() or not (1 <= int(pval) <= 65535) or pval in ("3000", "3002"):
+        raise SystemExit(f"中止：排練模式下仍有變數指回正式埠 3000/3002 或無效埠：{pname}={pval!r}")
+if api_port == web_port:
+    raise SystemExit(f"中止：排練模式 API 與 WEB 埠不得相同：{api_port}")
+
+resolved_lctl = os.path.realpath(shutil.which(lctl) or os.path.expanduser(lctl))
+if resolved_lctl == os.path.realpath("/bin/launchctl") or lctl == "launchctl":
+    raise SystemExit(f"中止：排練模式下仍有變數指回系統 launchctl：{lctl}")
+PY
   else
     BACKUP_BASE="${PD_MIG_BACKUP_BASE:-$HOME/Library/Logs/pd-cd-migration-backups}"
     OVERLAY_FILE="${PD_MIG_OVERLAY_FILE:-$HOME/.config/jcv/portfolio-dashboard/private-overlay.json}"
@@ -215,7 +246,7 @@ export PD_MIG_WEB_HOST="127.0.0.1"
     fi
   done
   _PD_MIG_AUX_SET=0
-  for _v in PD_MIG_BACKUP_BASE PD_MIG_OVERLAY_FILE PD_MIG_MIRROR_URL PD_MIG_LAUNCHD_DOMAIN PD_MIG_WEB_HOST PD_MIG_TOOLCHAIN_BIN PD_MIG_CD_PULLER_DIR; do
+  for _v in PD_MIG_BACKUP_BASE PD_MIG_OVERLAY_FILE PD_MIG_MIRROR_URL PD_MIG_LAUNCHD_DOMAIN PD_MIG_WEB_HOST PD_MIG_TOOLCHAIN_BIN PD_MIG_CD_PULLER_DIR PD_MIG_DEPLOY_ENV_DIR PD_MIG_STORAGE_LOCAL_DATA_DIR; do
     eval "_val=\"\${$_v:-}\""
     if [ -n "$_val" ]; then
       _PD_MIG_AUX_SET=$((_PD_MIG_AUX_SET + 1))
@@ -243,29 +274,55 @@ export PD_MIG_WEB_HOST="127.0.0.1"
   CD_PULLER_DIR="${PD_MIG_CD_PULLER_DIR:-/Volumes/JCV-Projects/runtime/jcv-ops/cd-puller/current}"
   MIRROR_URL="${PD_MIG_MIRROR_URL:-https://github.com/qw2811569/portfolio-dashboard.git}"
   if [ "$_PD_MIG_MODE" = "rehearsal" ]; then
-    case "$RT" in
-      /Volumes/JCV-Projects/runtime/portfolio-dashboard|/Volumes/JCV-Projects/runtime/portfolio-dashboard/*)
-        echo "中止：排練模式 PD_MIG_RT 不得指向正式目錄：$RT" >&2; exit 1 ;;
-    esac
-    case "$CD_ROOT" in
-      /Volumes/JCV-Projects/runtime/_cd|/Volumes/JCV-Projects/runtime/_cd/*)
-        echo "中止：排練模式 PD_MIG_CD_ROOT 不得指向正式目錄：$CD_ROOT" >&2; exit 1 ;;
-    esac
-    case "$LAUNCH_AGENTS_DIR" in
-      "$HOME/Library/LaunchAgents"|"$HOME/Library/LaunchAgents"/*)
-        echo "中止：排練模式 PD_MIG_LAUNCH_AGENTS_DIR 不得指向正式 LaunchAgents：$LAUNCH_AGENTS_DIR" >&2; exit 1 ;;
-    esac
-    if [ "$API_LABEL" = "local.jcv.pd-api" ] \
-      || [ "$WEB_LABEL" = "com.portfolio.local-server" ] \
-      || [ "$API_PORT" = "3000" ] || [ "$API_PORT" = "3002" ] \
-      || [ "$WEB_PORT" = "3000" ] || [ "$WEB_PORT" = "3002" ] \
-      || [ "$API_PORT" = "$WEB_PORT" ] \
-      || [ "$LAUNCHCTL_BIN" = "/bin/launchctl" ] || [ "$LAUNCHCTL_BIN" = "launchctl" ]; then
-      echo "中止：排練模式下仍有變數指回正式 label、3000/3002 或系統 launchctl" >&2
-      exit 1
-    fi
     BACKUP_BASE="${PD_MIG_BACKUP_BASE:-$RT/migration-backups}"
     OVERLAY_FILE="${PD_MIG_OVERLAY_FILE:-$RT/private-overlay.json}"
+    /usr/bin/python3 -IB - "$RT" "$CD_ROOT" "$LAUNCH_AGENTS_DIR" "$API_LABEL" "$WEB_LABEL" "$API_PORT" "$WEB_PORT" "$LAUNCHCTL_BIN" "$BACKUP_BASE" "$OVERLAY_FILE" "$HOME" <<'PY'
+import os
+import shutil
+import sys
+from pathlib import Path
+
+rt, cd_root, la_dir, api_lbl, web_lbl, api_port, web_port, lctl, backup_base, overlay_file, home_dir = sys.argv[1:12]
+
+def rp(p: str) -> Path:
+    return Path(os.path.realpath(os.path.expanduser(p)))
+
+def inside(p: str, forbidden: str) -> bool:
+    try:
+        rp(p).relative_to(rp(forbidden))
+        return True
+    except ValueError:
+        return False
+
+for name, val, forbidden in [
+    ("PD_MIG_RT", rt, "/Volumes/JCV-Projects/runtime/portfolio-dashboard"),
+    ("PD_MIG_CD_ROOT", cd_root, "/Volumes/JCV-Projects/runtime/_cd"),
+    ("PD_MIG_LAUNCH_AGENTS_DIR", la_dir, os.path.join(home_dir, "Library", "LaunchAgents")),
+    ("PD_MIG_BACKUP_BASE", backup_base, os.path.join(home_dir, "Library", "Logs", "pd-cd-migration-backups")),
+    ("PD_MIG_OVERLAY_FILE", overlay_file, os.path.join(home_dir, ".config", "jcv", "portfolio-dashboard")),
+]:
+    if inside(val, forbidden):
+        raise SystemExit(f"中止：排練模式 {name} 不得指向正式路徑：{val}")
+
+for opt_name in ("PD_MIG_DEPLOY_ENV_DIR", "PD_MIG_STORAGE_LOCAL_DATA_DIR"):
+    opt_val = os.environ.get(opt_name, "").strip()
+    if opt_val and not inside(opt_val, rt):
+        raise SystemExit(f"中止：排練模式 {opt_name} 必須位於隔離根目錄 PD_MIG_RT 內：{opt_val}")
+
+prod_labels = {"local.jcv.pd-api", "com.portfolio.local-server"}
+if api_lbl in prod_labels or web_lbl in prod_labels or api_lbl == web_lbl:
+    raise SystemExit(f"中止：排練模式下仍有 label 指回正式值或彼此相同：{api_lbl!r}, {web_lbl!r}")
+
+for pname, pval in (("PD_MIG_API_PORT", api_port), ("PD_MIG_WEB_PORT", web_port)):
+    if not pval.isdigit() or not (1 <= int(pval) <= 65535) or pval in ("3000", "3002"):
+        raise SystemExit(f"中止：排練模式下仍有變數指回正式埠 3000/3002 或無效埠：{pname}={pval!r}")
+if api_port == web_port:
+    raise SystemExit(f"中止：排練模式 API 與 WEB 埠不得相同：{api_port}")
+
+resolved_lctl = os.path.realpath(shutil.which(lctl) or os.path.expanduser(lctl))
+if resolved_lctl == os.path.realpath("/bin/launchctl") or lctl == "launchctl":
+    raise SystemExit(f"中止：排練模式下仍有變數指回系統 launchctl：{lctl}")
+PY
   else
     BACKUP_BASE="${PD_MIG_BACKUP_BASE:-$HOME/Library/Logs/pd-cd-migration-backups}"
     OVERLAY_FILE="${PD_MIG_OVERLAY_FILE:-$HOME/.config/jcv/portfolio-dashboard/private-overlay.json}"
@@ -327,7 +384,7 @@ PY
     fi
   done
   _PD_MIG_AUX_SET=0
-  for _v in PD_MIG_BACKUP_BASE PD_MIG_OVERLAY_FILE PD_MIG_MIRROR_URL PD_MIG_LAUNCHD_DOMAIN PD_MIG_WEB_HOST PD_MIG_TOOLCHAIN_BIN PD_MIG_CD_PULLER_DIR; do
+  for _v in PD_MIG_BACKUP_BASE PD_MIG_OVERLAY_FILE PD_MIG_MIRROR_URL PD_MIG_LAUNCHD_DOMAIN PD_MIG_WEB_HOST PD_MIG_TOOLCHAIN_BIN PD_MIG_CD_PULLER_DIR PD_MIG_DEPLOY_ENV_DIR PD_MIG_STORAGE_LOCAL_DATA_DIR; do
     eval "_val=\"\${$_v:-}\""
     if [ -n "$_val" ]; then
       _PD_MIG_AUX_SET=$((_PD_MIG_AUX_SET + 1))
@@ -354,29 +411,55 @@ PY
   TOOLCHAIN_BIN="${PD_MIG_TOOLCHAIN_BIN:-/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin}"
   CD_PULLER_DIR="${PD_MIG_CD_PULLER_DIR:-/Volumes/JCV-Projects/runtime/jcv-ops/cd-puller/current}"
   if [ "$_PD_MIG_MODE" = "rehearsal" ]; then
-    case "$RT" in
-      /Volumes/JCV-Projects/runtime/portfolio-dashboard|/Volumes/JCV-Projects/runtime/portfolio-dashboard/*)
-        echo "中止：排練模式 PD_MIG_RT 不得指向正式目錄：$RT" >&2; exit 1 ;;
-    esac
-    case "$CD_ROOT" in
-      /Volumes/JCV-Projects/runtime/_cd|/Volumes/JCV-Projects/runtime/_cd/*)
-        echo "中止：排練模式 PD_MIG_CD_ROOT 不得指向正式目錄：$CD_ROOT" >&2; exit 1 ;;
-    esac
-    case "$LAUNCH_AGENTS_DIR" in
-      "$HOME/Library/LaunchAgents"|"$HOME/Library/LaunchAgents"/*)
-        echo "中止：排練模式 PD_MIG_LAUNCH_AGENTS_DIR 不得指向正式 LaunchAgents：$LAUNCH_AGENTS_DIR" >&2; exit 1 ;;
-    esac
-    if [ "$API_LABEL" = "local.jcv.pd-api" ] \
-      || [ "$WEB_LABEL" = "com.portfolio.local-server" ] \
-      || [ "$API_PORT" = "3000" ] || [ "$API_PORT" = "3002" ] \
-      || [ "$WEB_PORT" = "3000" ] || [ "$WEB_PORT" = "3002" ] \
-      || [ "$API_PORT" = "$WEB_PORT" ] \
-      || [ "$LAUNCHCTL_BIN" = "/bin/launchctl" ] || [ "$LAUNCHCTL_BIN" = "launchctl" ]; then
-      echo "中止：排練模式下仍有變數指回正式 label、3000/3002 或系統 launchctl" >&2
-      exit 1
-    fi
     BACKUP_BASE="${PD_MIG_BACKUP_BASE:-$RT/migration-backups}"
     OVERLAY_FILE="${PD_MIG_OVERLAY_FILE:-$RT/private-overlay.json}"
+    /usr/bin/python3 -IB - "$RT" "$CD_ROOT" "$LAUNCH_AGENTS_DIR" "$API_LABEL" "$WEB_LABEL" "$API_PORT" "$WEB_PORT" "$LAUNCHCTL_BIN" "$BACKUP_BASE" "$OVERLAY_FILE" "$HOME" <<'PY'
+import os
+import shutil
+import sys
+from pathlib import Path
+
+rt, cd_root, la_dir, api_lbl, web_lbl, api_port, web_port, lctl, backup_base, overlay_file, home_dir = sys.argv[1:12]
+
+def rp(p: str) -> Path:
+    return Path(os.path.realpath(os.path.expanduser(p)))
+
+def inside(p: str, forbidden: str) -> bool:
+    try:
+        rp(p).relative_to(rp(forbidden))
+        return True
+    except ValueError:
+        return False
+
+for name, val, forbidden in [
+    ("PD_MIG_RT", rt, "/Volumes/JCV-Projects/runtime/portfolio-dashboard"),
+    ("PD_MIG_CD_ROOT", cd_root, "/Volumes/JCV-Projects/runtime/_cd"),
+    ("PD_MIG_LAUNCH_AGENTS_DIR", la_dir, os.path.join(home_dir, "Library", "LaunchAgents")),
+    ("PD_MIG_BACKUP_BASE", backup_base, os.path.join(home_dir, "Library", "Logs", "pd-cd-migration-backups")),
+    ("PD_MIG_OVERLAY_FILE", overlay_file, os.path.join(home_dir, ".config", "jcv", "portfolio-dashboard")),
+]:
+    if inside(val, forbidden):
+        raise SystemExit(f"中止：排練模式 {name} 不得指向正式路徑：{val}")
+
+for opt_name in ("PD_MIG_DEPLOY_ENV_DIR", "PD_MIG_STORAGE_LOCAL_DATA_DIR"):
+    opt_val = os.environ.get(opt_name, "").strip()
+    if opt_val and not inside(opt_val, rt):
+        raise SystemExit(f"中止：排練模式 {opt_name} 必須位於隔離根目錄 PD_MIG_RT 內：{opt_val}")
+
+prod_labels = {"local.jcv.pd-api", "com.portfolio.local-server"}
+if api_lbl in prod_labels or web_lbl in prod_labels or api_lbl == web_lbl:
+    raise SystemExit(f"中止：排練模式下仍有 label 指回正式值或彼此相同：{api_lbl!r}, {web_lbl!r}")
+
+for pname, pval in (("PD_MIG_API_PORT", api_port), ("PD_MIG_WEB_PORT", web_port)):
+    if not pval.isdigit() or not (1 <= int(pval) <= 65535) or pval in ("3000", "3002"):
+        raise SystemExit(f"中止：排練模式下仍有變數指回正式埠 3000/3002 或無效埠：{pname}={pval!r}")
+if api_port == web_port:
+    raise SystemExit(f"中止：排練模式 API 與 WEB 埠不得相同：{api_port}")
+
+resolved_lctl = os.path.realpath(shutil.which(lctl) or os.path.expanduser(lctl))
+if resolved_lctl == os.path.realpath("/bin/launchctl") or lctl == "launchctl":
+    raise SystemExit(f"中止：排練模式下仍有變數指回系統 launchctl：{lctl}")
+PY
   else
     BACKUP_BASE="${PD_MIG_BACKUP_BASE:-$HOME/Library/Logs/pd-cd-migration-backups}"
     OVERLAY_FILE="${PD_MIG_OVERLAY_FILE:-$HOME/.config/jcv/portfolio-dashboard/private-overlay.json}"
@@ -421,7 +504,7 @@ PY
     fi
   done
   _PD_MIG_AUX_SET=0
-  for _v in PD_MIG_BACKUP_BASE PD_MIG_OVERLAY_FILE PD_MIG_MIRROR_URL PD_MIG_LAUNCHD_DOMAIN PD_MIG_WEB_HOST PD_MIG_TOOLCHAIN_BIN PD_MIG_CD_PULLER_DIR; do
+  for _v in PD_MIG_BACKUP_BASE PD_MIG_OVERLAY_FILE PD_MIG_MIRROR_URL PD_MIG_LAUNCHD_DOMAIN PD_MIG_WEB_HOST PD_MIG_TOOLCHAIN_BIN PD_MIG_CD_PULLER_DIR PD_MIG_DEPLOY_ENV_DIR PD_MIG_STORAGE_LOCAL_DATA_DIR; do
     eval "_val=\"\${$_v:-}\""
     if [ -n "$_val" ]; then
       _PD_MIG_AUX_SET=$((_PD_MIG_AUX_SET + 1))
@@ -448,29 +531,55 @@ PY
   TOOLCHAIN_BIN="${PD_MIG_TOOLCHAIN_BIN:-/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin}"
   CD_PULLER_DIR="${PD_MIG_CD_PULLER_DIR:-/Volumes/JCV-Projects/runtime/jcv-ops/cd-puller/current}"
   if [ "$_PD_MIG_MODE" = "rehearsal" ]; then
-    case "$RT" in
-      /Volumes/JCV-Projects/runtime/portfolio-dashboard|/Volumes/JCV-Projects/runtime/portfolio-dashboard/*)
-        echo "中止：排練模式 PD_MIG_RT 不得指向正式目錄：$RT" >&2; exit 1 ;;
-    esac
-    case "$CD_ROOT" in
-      /Volumes/JCV-Projects/runtime/_cd|/Volumes/JCV-Projects/runtime/_cd/*)
-        echo "中止：排練模式 PD_MIG_CD_ROOT 不得指向正式目錄：$CD_ROOT" >&2; exit 1 ;;
-    esac
-    case "$LAUNCH_AGENTS_DIR" in
-      "$HOME/Library/LaunchAgents"|"$HOME/Library/LaunchAgents"/*)
-        echo "中止：排練模式 PD_MIG_LAUNCH_AGENTS_DIR 不得指向正式 LaunchAgents：$LAUNCH_AGENTS_DIR" >&2; exit 1 ;;
-    esac
-    if [ "$API_LABEL" = "local.jcv.pd-api" ] \
-      || [ "$WEB_LABEL" = "com.portfolio.local-server" ] \
-      || [ "$API_PORT" = "3000" ] || [ "$API_PORT" = "3002" ] \
-      || [ "$WEB_PORT" = "3000" ] || [ "$WEB_PORT" = "3002" ] \
-      || [ "$API_PORT" = "$WEB_PORT" ] \
-      || [ "$LAUNCHCTL_BIN" = "/bin/launchctl" ] || [ "$LAUNCHCTL_BIN" = "launchctl" ]; then
-      echo "中止：排練模式下仍有變數指回正式 label、3000/3002 或系統 launchctl" >&2
-      exit 1
-    fi
     BACKUP_BASE="${PD_MIG_BACKUP_BASE:-$RT/migration-backups}"
     OVERLAY_FILE="${PD_MIG_OVERLAY_FILE:-$RT/private-overlay.json}"
+    /usr/bin/python3 -IB - "$RT" "$CD_ROOT" "$LAUNCH_AGENTS_DIR" "$API_LABEL" "$WEB_LABEL" "$API_PORT" "$WEB_PORT" "$LAUNCHCTL_BIN" "$BACKUP_BASE" "$OVERLAY_FILE" "$HOME" <<'PY'
+import os
+import shutil
+import sys
+from pathlib import Path
+
+rt, cd_root, la_dir, api_lbl, web_lbl, api_port, web_port, lctl, backup_base, overlay_file, home_dir = sys.argv[1:12]
+
+def rp(p: str) -> Path:
+    return Path(os.path.realpath(os.path.expanduser(p)))
+
+def inside(p: str, forbidden: str) -> bool:
+    try:
+        rp(p).relative_to(rp(forbidden))
+        return True
+    except ValueError:
+        return False
+
+for name, val, forbidden in [
+    ("PD_MIG_RT", rt, "/Volumes/JCV-Projects/runtime/portfolio-dashboard"),
+    ("PD_MIG_CD_ROOT", cd_root, "/Volumes/JCV-Projects/runtime/_cd"),
+    ("PD_MIG_LAUNCH_AGENTS_DIR", la_dir, os.path.join(home_dir, "Library", "LaunchAgents")),
+    ("PD_MIG_BACKUP_BASE", backup_base, os.path.join(home_dir, "Library", "Logs", "pd-cd-migration-backups")),
+    ("PD_MIG_OVERLAY_FILE", overlay_file, os.path.join(home_dir, ".config", "jcv", "portfolio-dashboard")),
+]:
+    if inside(val, forbidden):
+        raise SystemExit(f"中止：排練模式 {name} 不得指向正式路徑：{val}")
+
+for opt_name in ("PD_MIG_DEPLOY_ENV_DIR", "PD_MIG_STORAGE_LOCAL_DATA_DIR"):
+    opt_val = os.environ.get(opt_name, "").strip()
+    if opt_val and not inside(opt_val, rt):
+        raise SystemExit(f"中止：排練模式 {opt_name} 必須位於隔離根目錄 PD_MIG_RT 內：{opt_val}")
+
+prod_labels = {"local.jcv.pd-api", "com.portfolio.local-server"}
+if api_lbl in prod_labels or web_lbl in prod_labels or api_lbl == web_lbl:
+    raise SystemExit(f"中止：排練模式下仍有 label 指回正式值或彼此相同：{api_lbl!r}, {web_lbl!r}")
+
+for pname, pval in (("PD_MIG_API_PORT", api_port), ("PD_MIG_WEB_PORT", web_port)):
+    if not pval.isdigit() or not (1 <= int(pval) <= 65535) or pval in ("3000", "3002"):
+        raise SystemExit(f"中止：排練模式下仍有變數指回正式埠 3000/3002 或無效埠：{pname}={pval!r}")
+if api_port == web_port:
+    raise SystemExit(f"中止：排練模式 API 與 WEB 埠不得相同：{api_port}")
+
+resolved_lctl = os.path.realpath(shutil.which(lctl) or os.path.expanduser(lctl))
+if resolved_lctl == os.path.realpath("/bin/launchctl") or lctl == "launchctl":
+    raise SystemExit(f"中止：排練模式下仍有變數指回系統 launchctl：{lctl}")
+PY
   else
     BACKUP_BASE="${PD_MIG_BACKUP_BASE:-$HOME/Library/Logs/pd-cd-migration-backups}"
     OVERLAY_FILE="${PD_MIG_OVERLAY_FILE:-$HOME/.config/jcv/portfolio-dashboard/private-overlay.json}"
@@ -549,7 +658,7 @@ PY
     fi
   done
   _PD_MIG_AUX_SET=0
-  for _v in PD_MIG_BACKUP_BASE PD_MIG_OVERLAY_FILE PD_MIG_MIRROR_URL PD_MIG_LAUNCHD_DOMAIN PD_MIG_WEB_HOST PD_MIG_TOOLCHAIN_BIN PD_MIG_CD_PULLER_DIR; do
+  for _v in PD_MIG_BACKUP_BASE PD_MIG_OVERLAY_FILE PD_MIG_MIRROR_URL PD_MIG_LAUNCHD_DOMAIN PD_MIG_WEB_HOST PD_MIG_TOOLCHAIN_BIN PD_MIG_CD_PULLER_DIR PD_MIG_DEPLOY_ENV_DIR PD_MIG_STORAGE_LOCAL_DATA_DIR; do
     eval "_val=\"\${$_v:-}\""
     if [ -n "$_val" ]; then
       _PD_MIG_AUX_SET=$((_PD_MIG_AUX_SET + 1))
@@ -576,29 +685,55 @@ PY
   TOOLCHAIN_BIN="${PD_MIG_TOOLCHAIN_BIN:-/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin}"
   CD_PULLER_DIR="${PD_MIG_CD_PULLER_DIR:-/Volumes/JCV-Projects/runtime/jcv-ops/cd-puller/current}"
   if [ "$_PD_MIG_MODE" = "rehearsal" ]; then
-    case "$RT" in
-      /Volumes/JCV-Projects/runtime/portfolio-dashboard|/Volumes/JCV-Projects/runtime/portfolio-dashboard/*)
-        echo "中止：排練模式 PD_MIG_RT 不得指向正式目錄：$RT" >&2; exit 1 ;;
-    esac
-    case "$CD_ROOT" in
-      /Volumes/JCV-Projects/runtime/_cd|/Volumes/JCV-Projects/runtime/_cd/*)
-        echo "中止：排練模式 PD_MIG_CD_ROOT 不得指向正式目錄：$CD_ROOT" >&2; exit 1 ;;
-    esac
-    case "$LAUNCH_AGENTS_DIR" in
-      "$HOME/Library/LaunchAgents"|"$HOME/Library/LaunchAgents"/*)
-        echo "中止：排練模式 PD_MIG_LAUNCH_AGENTS_DIR 不得指向正式 LaunchAgents：$LAUNCH_AGENTS_DIR" >&2; exit 1 ;;
-    esac
-    if [ "$API_LABEL" = "local.jcv.pd-api" ] \
-      || [ "$WEB_LABEL" = "com.portfolio.local-server" ] \
-      || [ "$API_PORT" = "3000" ] || [ "$API_PORT" = "3002" ] \
-      || [ "$WEB_PORT" = "3000" ] || [ "$WEB_PORT" = "3002" ] \
-      || [ "$API_PORT" = "$WEB_PORT" ] \
-      || [ "$LAUNCHCTL_BIN" = "/bin/launchctl" ] || [ "$LAUNCHCTL_BIN" = "launchctl" ]; then
-      echo "中止：排練模式下仍有變數指回正式 label、3000/3002 或系統 launchctl" >&2
-      exit 1
-    fi
     BACKUP_BASE="${PD_MIG_BACKUP_BASE:-$RT/migration-backups}"
     OVERLAY_FILE="${PD_MIG_OVERLAY_FILE:-$RT/private-overlay.json}"
+    /usr/bin/python3 -IB - "$RT" "$CD_ROOT" "$LAUNCH_AGENTS_DIR" "$API_LABEL" "$WEB_LABEL" "$API_PORT" "$WEB_PORT" "$LAUNCHCTL_BIN" "$BACKUP_BASE" "$OVERLAY_FILE" "$HOME" <<'PY'
+import os
+import shutil
+import sys
+from pathlib import Path
+
+rt, cd_root, la_dir, api_lbl, web_lbl, api_port, web_port, lctl, backup_base, overlay_file, home_dir = sys.argv[1:12]
+
+def rp(p: str) -> Path:
+    return Path(os.path.realpath(os.path.expanduser(p)))
+
+def inside(p: str, forbidden: str) -> bool:
+    try:
+        rp(p).relative_to(rp(forbidden))
+        return True
+    except ValueError:
+        return False
+
+for name, val, forbidden in [
+    ("PD_MIG_RT", rt, "/Volumes/JCV-Projects/runtime/portfolio-dashboard"),
+    ("PD_MIG_CD_ROOT", cd_root, "/Volumes/JCV-Projects/runtime/_cd"),
+    ("PD_MIG_LAUNCH_AGENTS_DIR", la_dir, os.path.join(home_dir, "Library", "LaunchAgents")),
+    ("PD_MIG_BACKUP_BASE", backup_base, os.path.join(home_dir, "Library", "Logs", "pd-cd-migration-backups")),
+    ("PD_MIG_OVERLAY_FILE", overlay_file, os.path.join(home_dir, ".config", "jcv", "portfolio-dashboard")),
+]:
+    if inside(val, forbidden):
+        raise SystemExit(f"中止：排練模式 {name} 不得指向正式路徑：{val}")
+
+for opt_name in ("PD_MIG_DEPLOY_ENV_DIR", "PD_MIG_STORAGE_LOCAL_DATA_DIR"):
+    opt_val = os.environ.get(opt_name, "").strip()
+    if opt_val and not inside(opt_val, rt):
+        raise SystemExit(f"中止：排練模式 {opt_name} 必須位於隔離根目錄 PD_MIG_RT 內：{opt_val}")
+
+prod_labels = {"local.jcv.pd-api", "com.portfolio.local-server"}
+if api_lbl in prod_labels or web_lbl in prod_labels or api_lbl == web_lbl:
+    raise SystemExit(f"中止：排練模式下仍有 label 指回正式值或彼此相同：{api_lbl!r}, {web_lbl!r}")
+
+for pname, pval in (("PD_MIG_API_PORT", api_port), ("PD_MIG_WEB_PORT", web_port)):
+    if not pval.isdigit() or not (1 <= int(pval) <= 65535) or pval in ("3000", "3002"):
+        raise SystemExit(f"中止：排練模式下仍有變數指回正式埠 3000/3002 或無效埠：{pname}={pval!r}")
+if api_port == web_port:
+    raise SystemExit(f"中止：排練模式 API 與 WEB 埠不得相同：{api_port}")
+
+resolved_lctl = os.path.realpath(shutil.which(lctl) or os.path.expanduser(lctl))
+if resolved_lctl == os.path.realpath("/bin/launchctl") or lctl == "launchctl":
+    raise SystemExit(f"中止：排練模式下仍有變數指回系統 launchctl：{lctl}")
+PY
   else
     BACKUP_BASE="${PD_MIG_BACKUP_BASE:-$HOME/Library/Logs/pd-cd-migration-backups}"
     OVERLAY_FILE="${PD_MIG_OVERLAY_FILE:-$HOME/.config/jcv/portfolio-dashboard/private-overlay.json}"
@@ -610,8 +745,11 @@ PY
   API_PLIST="$LAUNCH_AGENTS_DIR/$API_LABEL.plist"
   WEB_PLIST="$LAUNCH_AGENTS_DIR/$WEB_LABEL.plist"
   WEB_HOST="${PD_MIG_WEB_HOST:-}"
+  OVERRIDE_DEPLOY_ENV_DIR="${PD_MIG_DEPLOY_ENV_DIR:-}"
+  OVERRIDE_STORAGE_LOCAL_DATA_DIR="${PD_MIG_STORAGE_LOCAL_DATA_DIR:-}"
 
-  /usr/bin/python3 -IB - "$API_PLIST" "$WEB_PLIST" "$CUR_LINK" "$NODE_BIN" "$WEB_PORT" "$WEB_HOST" <<'PY'
+  /usr/bin/python3 -IB - "$API_PLIST" "$WEB_PLIST" "$CUR_LINK" "$NODE_BIN" "$API_PORT" "$WEB_PORT" "$WEB_HOST" "$_PD_MIG_MODE" "$RT" "$OVERRIDE_DEPLOY_ENV_DIR" "$OVERRIDE_STORAGE_LOCAL_DATA_DIR" <<'PY'
+import os
 import plistlib
 import sys
 from pathlib import Path
@@ -620,8 +758,13 @@ api_plist = Path(sys.argv[1])
 web_plist = Path(sys.argv[2])
 cur_link = sys.argv[3]
 node_bin = sys.argv[4]
-web_port = sys.argv[5]
-web_host = sys.argv[6]
+api_port = sys.argv[5]
+web_port = sys.argv[6]
+web_host = sys.argv[7]
+mig_mode = sys.argv[8]
+rt_root = sys.argv[9]
+override_deploy_env_dir = sys.argv[10].strip()
+override_storage_dir = sys.argv[11].strip()
 
 with api_plist.open("rb") as f:
     api_doc = plistlib.load(f)
@@ -634,6 +777,22 @@ api_env = dict(api_doc.get("EnvironmentVariables") or {})
 # 一併移除固定版本／覆蓋層三鍵，避免換版後 resolveRuntimeReleaseIdentity 因與新 manifest 不符而拒啟
 for key in ("APP_BUILD_SHA", "GIT_SHA", "APP_OVERLAY_DIGEST"):
     api_env.pop(key, None)
+api_env["PORT"] = api_port
+if override_deploy_env_dir:
+    api_env["DEPLOY_ENV_DIR"] = override_deploy_env_dir
+if override_storage_dir:
+    api_env["STORAGE_LOCAL_DATA_DIR"] = override_storage_dir
+if mig_mode == "rehearsal":
+    rt_real = Path(os.path.realpath(rt_root))
+    for env_key in ("DEPLOY_ENV_DIR", "STORAGE_LOCAL_DATA_DIR"):
+        raw_val = str(api_env.get(env_key) or "").strip()
+        if not raw_val:
+            raise SystemExit(f"排練模式中止：API plist 缺少 {env_key}（不可沿用預設或空白路徑）")
+        val_real = Path(os.path.realpath(os.path.expanduser(raw_val)))
+        try:
+            val_real.relative_to(rt_real)
+        except ValueError:
+            raise SystemExit(f"排練模式中止：{env_key}={raw_val!r} 不在隔離根目錄 {rt_root!r} 內")
 api_env["EXPECTED_REPO_DIR"] = cur_link
 api_env["LOAD_LOCAL_DOTENV"] = "1"
 api_doc["EnvironmentVariables"] = api_env
@@ -688,7 +847,7 @@ PY
     fi
   done
   _PD_MIG_AUX_SET=0
-  for _v in PD_MIG_BACKUP_BASE PD_MIG_OVERLAY_FILE PD_MIG_MIRROR_URL PD_MIG_LAUNCHD_DOMAIN PD_MIG_WEB_HOST PD_MIG_TOOLCHAIN_BIN PD_MIG_CD_PULLER_DIR; do
+  for _v in PD_MIG_BACKUP_BASE PD_MIG_OVERLAY_FILE PD_MIG_MIRROR_URL PD_MIG_LAUNCHD_DOMAIN PD_MIG_WEB_HOST PD_MIG_TOOLCHAIN_BIN PD_MIG_CD_PULLER_DIR PD_MIG_DEPLOY_ENV_DIR PD_MIG_STORAGE_LOCAL_DATA_DIR; do
     eval "_val=\"\${$_v:-}\""
     if [ -n "$_val" ]; then
       _PD_MIG_AUX_SET=$((_PD_MIG_AUX_SET + 1))
@@ -715,29 +874,55 @@ PY
   TOOLCHAIN_BIN="${PD_MIG_TOOLCHAIN_BIN:-/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin}"
   CD_PULLER_DIR="${PD_MIG_CD_PULLER_DIR:-/Volumes/JCV-Projects/runtime/jcv-ops/cd-puller/current}"
   if [ "$_PD_MIG_MODE" = "rehearsal" ]; then
-    case "$RT" in
-      /Volumes/JCV-Projects/runtime/portfolio-dashboard|/Volumes/JCV-Projects/runtime/portfolio-dashboard/*)
-        echo "中止：排練模式 PD_MIG_RT 不得指向正式目錄：$RT" >&2; exit 1 ;;
-    esac
-    case "$CD_ROOT" in
-      /Volumes/JCV-Projects/runtime/_cd|/Volumes/JCV-Projects/runtime/_cd/*)
-        echo "中止：排練模式 PD_MIG_CD_ROOT 不得指向正式目錄：$CD_ROOT" >&2; exit 1 ;;
-    esac
-    case "$LAUNCH_AGENTS_DIR" in
-      "$HOME/Library/LaunchAgents"|"$HOME/Library/LaunchAgents"/*)
-        echo "中止：排練模式 PD_MIG_LAUNCH_AGENTS_DIR 不得指向正式 LaunchAgents：$LAUNCH_AGENTS_DIR" >&2; exit 1 ;;
-    esac
-    if [ "$API_LABEL" = "local.jcv.pd-api" ] \
-      || [ "$WEB_LABEL" = "com.portfolio.local-server" ] \
-      || [ "$API_PORT" = "3000" ] || [ "$API_PORT" = "3002" ] \
-      || [ "$WEB_PORT" = "3000" ] || [ "$WEB_PORT" = "3002" ] \
-      || [ "$API_PORT" = "$WEB_PORT" ] \
-      || [ "$LAUNCHCTL_BIN" = "/bin/launchctl" ] || [ "$LAUNCHCTL_BIN" = "launchctl" ]; then
-      echo "中止：排練模式下仍有變數指回正式 label、3000/3002 或系統 launchctl" >&2
-      exit 1
-    fi
     BACKUP_BASE="${PD_MIG_BACKUP_BASE:-$RT/migration-backups}"
     OVERLAY_FILE="${PD_MIG_OVERLAY_FILE:-$RT/private-overlay.json}"
+    /usr/bin/python3 -IB - "$RT" "$CD_ROOT" "$LAUNCH_AGENTS_DIR" "$API_LABEL" "$WEB_LABEL" "$API_PORT" "$WEB_PORT" "$LAUNCHCTL_BIN" "$BACKUP_BASE" "$OVERLAY_FILE" "$HOME" <<'PY'
+import os
+import shutil
+import sys
+from pathlib import Path
+
+rt, cd_root, la_dir, api_lbl, web_lbl, api_port, web_port, lctl, backup_base, overlay_file, home_dir = sys.argv[1:12]
+
+def rp(p: str) -> Path:
+    return Path(os.path.realpath(os.path.expanduser(p)))
+
+def inside(p: str, forbidden: str) -> bool:
+    try:
+        rp(p).relative_to(rp(forbidden))
+        return True
+    except ValueError:
+        return False
+
+for name, val, forbidden in [
+    ("PD_MIG_RT", rt, "/Volumes/JCV-Projects/runtime/portfolio-dashboard"),
+    ("PD_MIG_CD_ROOT", cd_root, "/Volumes/JCV-Projects/runtime/_cd"),
+    ("PD_MIG_LAUNCH_AGENTS_DIR", la_dir, os.path.join(home_dir, "Library", "LaunchAgents")),
+    ("PD_MIG_BACKUP_BASE", backup_base, os.path.join(home_dir, "Library", "Logs", "pd-cd-migration-backups")),
+    ("PD_MIG_OVERLAY_FILE", overlay_file, os.path.join(home_dir, ".config", "jcv", "portfolio-dashboard")),
+]:
+    if inside(val, forbidden):
+        raise SystemExit(f"中止：排練模式 {name} 不得指向正式路徑：{val}")
+
+for opt_name in ("PD_MIG_DEPLOY_ENV_DIR", "PD_MIG_STORAGE_LOCAL_DATA_DIR"):
+    opt_val = os.environ.get(opt_name, "").strip()
+    if opt_val and not inside(opt_val, rt):
+        raise SystemExit(f"中止：排練模式 {opt_name} 必須位於隔離根目錄 PD_MIG_RT 內：{opt_val}")
+
+prod_labels = {"local.jcv.pd-api", "com.portfolio.local-server"}
+if api_lbl in prod_labels or web_lbl in prod_labels or api_lbl == web_lbl:
+    raise SystemExit(f"中止：排練模式下仍有 label 指回正式值或彼此相同：{api_lbl!r}, {web_lbl!r}")
+
+for pname, pval in (("PD_MIG_API_PORT", api_port), ("PD_MIG_WEB_PORT", web_port)):
+    if not pval.isdigit() or not (1 <= int(pval) <= 65535) or pval in ("3000", "3002"):
+        raise SystemExit(f"中止：排練模式下仍有變數指回正式埠 3000/3002 或無效埠：{pname}={pval!r}")
+if api_port == web_port:
+    raise SystemExit(f"中止：排練模式 API 與 WEB 埠不得相同：{api_port}")
+
+resolved_lctl = os.path.realpath(shutil.which(lctl) or os.path.expanduser(lctl))
+if resolved_lctl == os.path.realpath("/bin/launchctl") or lctl == "launchctl":
+    raise SystemExit(f"中止：排練模式下仍有變數指回系統 launchctl：{lctl}")
+PY
   else
     BACKUP_BASE="${PD_MIG_BACKUP_BASE:-$HOME/Library/Logs/pd-cd-migration-backups}"
     OVERLAY_FILE="${PD_MIG_OVERLAY_FILE:-$HOME/.config/jcv/portfolio-dashboard/private-overlay.json}"
@@ -804,7 +989,7 @@ PY
     fi
   done
   _PD_MIG_AUX_SET=0
-  for _v in PD_MIG_BACKUP_BASE PD_MIG_OVERLAY_FILE PD_MIG_MIRROR_URL PD_MIG_LAUNCHD_DOMAIN PD_MIG_WEB_HOST PD_MIG_TOOLCHAIN_BIN PD_MIG_CD_PULLER_DIR; do
+  for _v in PD_MIG_BACKUP_BASE PD_MIG_OVERLAY_FILE PD_MIG_MIRROR_URL PD_MIG_LAUNCHD_DOMAIN PD_MIG_WEB_HOST PD_MIG_TOOLCHAIN_BIN PD_MIG_CD_PULLER_DIR PD_MIG_DEPLOY_ENV_DIR PD_MIG_STORAGE_LOCAL_DATA_DIR; do
     eval "_val=\"\${$_v:-}\""
     if [ -n "$_val" ]; then
       _PD_MIG_AUX_SET=$((_PD_MIG_AUX_SET + 1))
@@ -831,29 +1016,55 @@ PY
   TOOLCHAIN_BIN="${PD_MIG_TOOLCHAIN_BIN:-/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin}"
   CD_PULLER_DIR="${PD_MIG_CD_PULLER_DIR:-/Volumes/JCV-Projects/runtime/jcv-ops/cd-puller/current}"
   if [ "$_PD_MIG_MODE" = "rehearsal" ]; then
-    case "$RT" in
-      /Volumes/JCV-Projects/runtime/portfolio-dashboard|/Volumes/JCV-Projects/runtime/portfolio-dashboard/*)
-        echo "中止：排練模式 PD_MIG_RT 不得指向正式目錄：$RT" >&2; exit 1 ;;
-    esac
-    case "$CD_ROOT" in
-      /Volumes/JCV-Projects/runtime/_cd|/Volumes/JCV-Projects/runtime/_cd/*)
-        echo "中止：排練模式 PD_MIG_CD_ROOT 不得指向正式目錄：$CD_ROOT" >&2; exit 1 ;;
-    esac
-    case "$LAUNCH_AGENTS_DIR" in
-      "$HOME/Library/LaunchAgents"|"$HOME/Library/LaunchAgents"/*)
-        echo "中止：排練模式 PD_MIG_LAUNCH_AGENTS_DIR 不得指向正式 LaunchAgents：$LAUNCH_AGENTS_DIR" >&2; exit 1 ;;
-    esac
-    if [ "$API_LABEL" = "local.jcv.pd-api" ] \
-      || [ "$WEB_LABEL" = "com.portfolio.local-server" ] \
-      || [ "$API_PORT" = "3000" ] || [ "$API_PORT" = "3002" ] \
-      || [ "$WEB_PORT" = "3000" ] || [ "$WEB_PORT" = "3002" ] \
-      || [ "$API_PORT" = "$WEB_PORT" ] \
-      || [ "$LAUNCHCTL_BIN" = "/bin/launchctl" ] || [ "$LAUNCHCTL_BIN" = "launchctl" ]; then
-      echo "中止：排練模式下仍有變數指回正式 label、3000/3002 或系統 launchctl" >&2
-      exit 1
-    fi
     BACKUP_BASE="${PD_MIG_BACKUP_BASE:-$RT/migration-backups}"
     OVERLAY_FILE="${PD_MIG_OVERLAY_FILE:-$RT/private-overlay.json}"
+    /usr/bin/python3 -IB - "$RT" "$CD_ROOT" "$LAUNCH_AGENTS_DIR" "$API_LABEL" "$WEB_LABEL" "$API_PORT" "$WEB_PORT" "$LAUNCHCTL_BIN" "$BACKUP_BASE" "$OVERLAY_FILE" "$HOME" <<'PY'
+import os
+import shutil
+import sys
+from pathlib import Path
+
+rt, cd_root, la_dir, api_lbl, web_lbl, api_port, web_port, lctl, backup_base, overlay_file, home_dir = sys.argv[1:12]
+
+def rp(p: str) -> Path:
+    return Path(os.path.realpath(os.path.expanduser(p)))
+
+def inside(p: str, forbidden: str) -> bool:
+    try:
+        rp(p).relative_to(rp(forbidden))
+        return True
+    except ValueError:
+        return False
+
+for name, val, forbidden in [
+    ("PD_MIG_RT", rt, "/Volumes/JCV-Projects/runtime/portfolio-dashboard"),
+    ("PD_MIG_CD_ROOT", cd_root, "/Volumes/JCV-Projects/runtime/_cd"),
+    ("PD_MIG_LAUNCH_AGENTS_DIR", la_dir, os.path.join(home_dir, "Library", "LaunchAgents")),
+    ("PD_MIG_BACKUP_BASE", backup_base, os.path.join(home_dir, "Library", "Logs", "pd-cd-migration-backups")),
+    ("PD_MIG_OVERLAY_FILE", overlay_file, os.path.join(home_dir, ".config", "jcv", "portfolio-dashboard")),
+]:
+    if inside(val, forbidden):
+        raise SystemExit(f"中止：排練模式 {name} 不得指向正式路徑：{val}")
+
+for opt_name in ("PD_MIG_DEPLOY_ENV_DIR", "PD_MIG_STORAGE_LOCAL_DATA_DIR"):
+    opt_val = os.environ.get(opt_name, "").strip()
+    if opt_val and not inside(opt_val, rt):
+        raise SystemExit(f"中止：排練模式 {opt_name} 必須位於隔離根目錄 PD_MIG_RT 內：{opt_val}")
+
+prod_labels = {"local.jcv.pd-api", "com.portfolio.local-server"}
+if api_lbl in prod_labels or web_lbl in prod_labels or api_lbl == web_lbl:
+    raise SystemExit(f"中止：排練模式下仍有 label 指回正式值或彼此相同：{api_lbl!r}, {web_lbl!r}")
+
+for pname, pval in (("PD_MIG_API_PORT", api_port), ("PD_MIG_WEB_PORT", web_port)):
+    if not pval.isdigit() or not (1 <= int(pval) <= 65535) or pval in ("3000", "3002"):
+        raise SystemExit(f"中止：排練模式下仍有變數指回正式埠 3000/3002 或無效埠：{pname}={pval!r}")
+if api_port == web_port:
+    raise SystemExit(f"中止：排練模式 API 與 WEB 埠不得相同：{api_port}")
+
+resolved_lctl = os.path.realpath(shutil.which(lctl) or os.path.expanduser(lctl))
+if resolved_lctl == os.path.realpath("/bin/launchctl") or lctl == "launchctl":
+    raise SystemExit(f"中止：排練模式下仍有變數指回系統 launchctl：{lctl}")
+PY
   else
     BACKUP_BASE="${PD_MIG_BACKUP_BASE:-$HOME/Library/Logs/pd-cd-migration-backups}"
     OVERLAY_FILE="${PD_MIG_OVERLAY_FILE:-$HOME/.config/jcv/portfolio-dashboard/private-overlay.json}"
@@ -972,7 +1183,7 @@ PY
     fi
   done
   _PD_MIG_AUX_SET=0
-  for _v in PD_MIG_BACKUP_BASE PD_MIG_OVERLAY_FILE PD_MIG_MIRROR_URL PD_MIG_LAUNCHD_DOMAIN PD_MIG_WEB_HOST PD_MIG_TOOLCHAIN_BIN PD_MIG_CD_PULLER_DIR; do
+  for _v in PD_MIG_BACKUP_BASE PD_MIG_OVERLAY_FILE PD_MIG_MIRROR_URL PD_MIG_LAUNCHD_DOMAIN PD_MIG_WEB_HOST PD_MIG_TOOLCHAIN_BIN PD_MIG_CD_PULLER_DIR PD_MIG_DEPLOY_ENV_DIR PD_MIG_STORAGE_LOCAL_DATA_DIR; do
     eval "_val=\"\${$_v:-}\""
     if [ -n "$_val" ]; then
       _PD_MIG_AUX_SET=$((_PD_MIG_AUX_SET + 1))
@@ -999,29 +1210,55 @@ PY
   TOOLCHAIN_BIN="${PD_MIG_TOOLCHAIN_BIN:-/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin}"
   CD_PULLER_DIR="${PD_MIG_CD_PULLER_DIR:-/Volumes/JCV-Projects/runtime/jcv-ops/cd-puller/current}"
   if [ "$_PD_MIG_MODE" = "rehearsal" ]; then
-    case "$RT" in
-      /Volumes/JCV-Projects/runtime/portfolio-dashboard|/Volumes/JCV-Projects/runtime/portfolio-dashboard/*)
-        echo "中止：排練模式 PD_MIG_RT 不得指向正式目錄：$RT" >&2; exit 1 ;;
-    esac
-    case "$CD_ROOT" in
-      /Volumes/JCV-Projects/runtime/_cd|/Volumes/JCV-Projects/runtime/_cd/*)
-        echo "中止：排練模式 PD_MIG_CD_ROOT 不得指向正式目錄：$CD_ROOT" >&2; exit 1 ;;
-    esac
-    case "$LAUNCH_AGENTS_DIR" in
-      "$HOME/Library/LaunchAgents"|"$HOME/Library/LaunchAgents"/*)
-        echo "中止：排練模式 PD_MIG_LAUNCH_AGENTS_DIR 不得指向正式 LaunchAgents：$LAUNCH_AGENTS_DIR" >&2; exit 1 ;;
-    esac
-    if [ "$API_LABEL" = "local.jcv.pd-api" ] \
-      || [ "$WEB_LABEL" = "com.portfolio.local-server" ] \
-      || [ "$API_PORT" = "3000" ] || [ "$API_PORT" = "3002" ] \
-      || [ "$WEB_PORT" = "3000" ] || [ "$WEB_PORT" = "3002" ] \
-      || [ "$API_PORT" = "$WEB_PORT" ] \
-      || [ "$LAUNCHCTL_BIN" = "/bin/launchctl" ] || [ "$LAUNCHCTL_BIN" = "launchctl" ]; then
-      echo "中止：排練模式下仍有變數指回正式 label、3000/3002 或系統 launchctl" >&2
-      exit 1
-    fi
     BACKUP_BASE="${PD_MIG_BACKUP_BASE:-$RT/migration-backups}"
     OVERLAY_FILE="${PD_MIG_OVERLAY_FILE:-$RT/private-overlay.json}"
+    /usr/bin/python3 -IB - "$RT" "$CD_ROOT" "$LAUNCH_AGENTS_DIR" "$API_LABEL" "$WEB_LABEL" "$API_PORT" "$WEB_PORT" "$LAUNCHCTL_BIN" "$BACKUP_BASE" "$OVERLAY_FILE" "$HOME" <<'PY'
+import os
+import shutil
+import sys
+from pathlib import Path
+
+rt, cd_root, la_dir, api_lbl, web_lbl, api_port, web_port, lctl, backup_base, overlay_file, home_dir = sys.argv[1:12]
+
+def rp(p: str) -> Path:
+    return Path(os.path.realpath(os.path.expanduser(p)))
+
+def inside(p: str, forbidden: str) -> bool:
+    try:
+        rp(p).relative_to(rp(forbidden))
+        return True
+    except ValueError:
+        return False
+
+for name, val, forbidden in [
+    ("PD_MIG_RT", rt, "/Volumes/JCV-Projects/runtime/portfolio-dashboard"),
+    ("PD_MIG_CD_ROOT", cd_root, "/Volumes/JCV-Projects/runtime/_cd"),
+    ("PD_MIG_LAUNCH_AGENTS_DIR", la_dir, os.path.join(home_dir, "Library", "LaunchAgents")),
+    ("PD_MIG_BACKUP_BASE", backup_base, os.path.join(home_dir, "Library", "Logs", "pd-cd-migration-backups")),
+    ("PD_MIG_OVERLAY_FILE", overlay_file, os.path.join(home_dir, ".config", "jcv", "portfolio-dashboard")),
+]:
+    if inside(val, forbidden):
+        raise SystemExit(f"中止：排練模式 {name} 不得指向正式路徑：{val}")
+
+for opt_name in ("PD_MIG_DEPLOY_ENV_DIR", "PD_MIG_STORAGE_LOCAL_DATA_DIR"):
+    opt_val = os.environ.get(opt_name, "").strip()
+    if opt_val and not inside(opt_val, rt):
+        raise SystemExit(f"中止：排練模式 {opt_name} 必須位於隔離根目錄 PD_MIG_RT 內：{opt_val}")
+
+prod_labels = {"local.jcv.pd-api", "com.portfolio.local-server"}
+if api_lbl in prod_labels or web_lbl in prod_labels or api_lbl == web_lbl:
+    raise SystemExit(f"中止：排練模式下仍有 label 指回正式值或彼此相同：{api_lbl!r}, {web_lbl!r}")
+
+for pname, pval in (("PD_MIG_API_PORT", api_port), ("PD_MIG_WEB_PORT", web_port)):
+    if not pval.isdigit() or not (1 <= int(pval) <= 65535) or pval in ("3000", "3002"):
+        raise SystemExit(f"中止：排練模式下仍有變數指回正式埠 3000/3002 或無效埠：{pname}={pval!r}")
+if api_port == web_port:
+    raise SystemExit(f"中止：排練模式 API 與 WEB 埠不得相同：{api_port}")
+
+resolved_lctl = os.path.realpath(shutil.which(lctl) or os.path.expanduser(lctl))
+if resolved_lctl == os.path.realpath("/bin/launchctl") or lctl == "launchctl":
+    raise SystemExit(f"中止：排練模式下仍有變數指回系統 launchctl：{lctl}")
+PY
   else
     BACKUP_BASE="${PD_MIG_BACKUP_BASE:-$HOME/Library/Logs/pd-cd-migration-backups}"
     OVERLAY_FILE="${PD_MIG_OVERLAY_FILE:-$HOME/.config/jcv/portfolio-dashboard/private-overlay.json}"
@@ -1096,7 +1333,7 @@ PY
     fi
   done
   _PD_MIG_AUX_SET=0
-  for _v in PD_MIG_BACKUP_BASE PD_MIG_OVERLAY_FILE PD_MIG_MIRROR_URL PD_MIG_LAUNCHD_DOMAIN PD_MIG_WEB_HOST PD_MIG_TOOLCHAIN_BIN PD_MIG_CD_PULLER_DIR; do
+  for _v in PD_MIG_BACKUP_BASE PD_MIG_OVERLAY_FILE PD_MIG_MIRROR_URL PD_MIG_LAUNCHD_DOMAIN PD_MIG_WEB_HOST PD_MIG_TOOLCHAIN_BIN PD_MIG_CD_PULLER_DIR PD_MIG_DEPLOY_ENV_DIR PD_MIG_STORAGE_LOCAL_DATA_DIR; do
     eval "_val=\"\${$_v:-}\""
     if [ -n "$_val" ]; then
       _PD_MIG_AUX_SET=$((_PD_MIG_AUX_SET + 1))
@@ -1123,29 +1360,55 @@ PY
   TOOLCHAIN_BIN="${PD_MIG_TOOLCHAIN_BIN:-/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin}"
   CD_PULLER_DIR="${PD_MIG_CD_PULLER_DIR:-/Volumes/JCV-Projects/runtime/jcv-ops/cd-puller/current}"
   if [ "$_PD_MIG_MODE" = "rehearsal" ]; then
-    case "$RT" in
-      /Volumes/JCV-Projects/runtime/portfolio-dashboard|/Volumes/JCV-Projects/runtime/portfolio-dashboard/*)
-        echo "中止：排練模式 PD_MIG_RT 不得指向正式目錄：$RT" >&2; exit 1 ;;
-    esac
-    case "$CD_ROOT" in
-      /Volumes/JCV-Projects/runtime/_cd|/Volumes/JCV-Projects/runtime/_cd/*)
-        echo "中止：排練模式 PD_MIG_CD_ROOT 不得指向正式目錄：$CD_ROOT" >&2; exit 1 ;;
-    esac
-    case "$LAUNCH_AGENTS_DIR" in
-      "$HOME/Library/LaunchAgents"|"$HOME/Library/LaunchAgents"/*)
-        echo "中止：排練模式 PD_MIG_LAUNCH_AGENTS_DIR 不得指向正式 LaunchAgents：$LAUNCH_AGENTS_DIR" >&2; exit 1 ;;
-    esac
-    if [ "$API_LABEL" = "local.jcv.pd-api" ] \
-      || [ "$WEB_LABEL" = "com.portfolio.local-server" ] \
-      || [ "$API_PORT" = "3000" ] || [ "$API_PORT" = "3002" ] \
-      || [ "$WEB_PORT" = "3000" ] || [ "$WEB_PORT" = "3002" ] \
-      || [ "$API_PORT" = "$WEB_PORT" ] \
-      || [ "$LAUNCHCTL_BIN" = "/bin/launchctl" ] || [ "$LAUNCHCTL_BIN" = "launchctl" ]; then
-      echo "中止：排練模式下仍有變數指回正式 label、3000/3002 或系統 launchctl" >&2
-      exit 1
-    fi
     BACKUP_BASE="${PD_MIG_BACKUP_BASE:-$RT/migration-backups}"
     OVERLAY_FILE="${PD_MIG_OVERLAY_FILE:-$RT/private-overlay.json}"
+    /usr/bin/python3 -IB - "$RT" "$CD_ROOT" "$LAUNCH_AGENTS_DIR" "$API_LABEL" "$WEB_LABEL" "$API_PORT" "$WEB_PORT" "$LAUNCHCTL_BIN" "$BACKUP_BASE" "$OVERLAY_FILE" "$HOME" <<'PY'
+import os
+import shutil
+import sys
+from pathlib import Path
+
+rt, cd_root, la_dir, api_lbl, web_lbl, api_port, web_port, lctl, backup_base, overlay_file, home_dir = sys.argv[1:12]
+
+def rp(p: str) -> Path:
+    return Path(os.path.realpath(os.path.expanduser(p)))
+
+def inside(p: str, forbidden: str) -> bool:
+    try:
+        rp(p).relative_to(rp(forbidden))
+        return True
+    except ValueError:
+        return False
+
+for name, val, forbidden in [
+    ("PD_MIG_RT", rt, "/Volumes/JCV-Projects/runtime/portfolio-dashboard"),
+    ("PD_MIG_CD_ROOT", cd_root, "/Volumes/JCV-Projects/runtime/_cd"),
+    ("PD_MIG_LAUNCH_AGENTS_DIR", la_dir, os.path.join(home_dir, "Library", "LaunchAgents")),
+    ("PD_MIG_BACKUP_BASE", backup_base, os.path.join(home_dir, "Library", "Logs", "pd-cd-migration-backups")),
+    ("PD_MIG_OVERLAY_FILE", overlay_file, os.path.join(home_dir, ".config", "jcv", "portfolio-dashboard")),
+]:
+    if inside(val, forbidden):
+        raise SystemExit(f"中止：排練模式 {name} 不得指向正式路徑：{val}")
+
+for opt_name in ("PD_MIG_DEPLOY_ENV_DIR", "PD_MIG_STORAGE_LOCAL_DATA_DIR"):
+    opt_val = os.environ.get(opt_name, "").strip()
+    if opt_val and not inside(opt_val, rt):
+        raise SystemExit(f"中止：排練模式 {opt_name} 必須位於隔離根目錄 PD_MIG_RT 內：{opt_val}")
+
+prod_labels = {"local.jcv.pd-api", "com.portfolio.local-server"}
+if api_lbl in prod_labels or web_lbl in prod_labels or api_lbl == web_lbl:
+    raise SystemExit(f"中止：排練模式下仍有 label 指回正式值或彼此相同：{api_lbl!r}, {web_lbl!r}")
+
+for pname, pval in (("PD_MIG_API_PORT", api_port), ("PD_MIG_WEB_PORT", web_port)):
+    if not pval.isdigit() or not (1 <= int(pval) <= 65535) or pval in ("3000", "3002"):
+        raise SystemExit(f"中止：排練模式下仍有變數指回正式埠 3000/3002 或無效埠：{pname}={pval!r}")
+if api_port == web_port:
+    raise SystemExit(f"中止：排練模式 API 與 WEB 埠不得相同：{api_port}")
+
+resolved_lctl = os.path.realpath(shutil.which(lctl) or os.path.expanduser(lctl))
+if resolved_lctl == os.path.realpath("/bin/launchctl") or lctl == "launchctl":
+    raise SystemExit(f"中止：排練模式下仍有變數指回系統 launchctl：{lctl}")
+PY
   else
     BACKUP_BASE="${PD_MIG_BACKUP_BASE:-$HOME/Library/Logs/pd-cd-migration-backups}"
     OVERLAY_FILE="${PD_MIG_OVERLAY_FILE:-$HOME/.config/jcv/portfolio-dashboard/private-overlay.json}"
@@ -1193,7 +1456,7 @@ PY
     fi
   done
   _PD_MIG_AUX_SET=0
-  for _v in PD_MIG_BACKUP_BASE PD_MIG_OVERLAY_FILE PD_MIG_MIRROR_URL PD_MIG_LAUNCHD_DOMAIN PD_MIG_WEB_HOST PD_MIG_TOOLCHAIN_BIN PD_MIG_CD_PULLER_DIR; do
+  for _v in PD_MIG_BACKUP_BASE PD_MIG_OVERLAY_FILE PD_MIG_MIRROR_URL PD_MIG_LAUNCHD_DOMAIN PD_MIG_WEB_HOST PD_MIG_TOOLCHAIN_BIN PD_MIG_CD_PULLER_DIR PD_MIG_DEPLOY_ENV_DIR PD_MIG_STORAGE_LOCAL_DATA_DIR; do
     eval "_val=\"\${$_v:-}\""
     if [ -n "$_val" ]; then
       _PD_MIG_AUX_SET=$((_PD_MIG_AUX_SET + 1))
@@ -1220,29 +1483,55 @@ PY
   TOOLCHAIN_BIN="${PD_MIG_TOOLCHAIN_BIN:-/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin}"
   CD_PULLER_DIR="${PD_MIG_CD_PULLER_DIR:-/Volumes/JCV-Projects/runtime/jcv-ops/cd-puller/current}"
   if [ "$_PD_MIG_MODE" = "rehearsal" ]; then
-    case "$RT" in
-      /Volumes/JCV-Projects/runtime/portfolio-dashboard|/Volumes/JCV-Projects/runtime/portfolio-dashboard/*)
-        echo "中止：排練模式 PD_MIG_RT 不得指向正式目錄：$RT" >&2; exit 1 ;;
-    esac
-    case "$CD_ROOT" in
-      /Volumes/JCV-Projects/runtime/_cd|/Volumes/JCV-Projects/runtime/_cd/*)
-        echo "中止：排練模式 PD_MIG_CD_ROOT 不得指向正式目錄：$CD_ROOT" >&2; exit 1 ;;
-    esac
-    case "$LAUNCH_AGENTS_DIR" in
-      "$HOME/Library/LaunchAgents"|"$HOME/Library/LaunchAgents"/*)
-        echo "中止：排練模式 PD_MIG_LAUNCH_AGENTS_DIR 不得指向正式 LaunchAgents：$LAUNCH_AGENTS_DIR" >&2; exit 1 ;;
-    esac
-    if [ "$API_LABEL" = "local.jcv.pd-api" ] \
-      || [ "$WEB_LABEL" = "com.portfolio.local-server" ] \
-      || [ "$API_PORT" = "3000" ] || [ "$API_PORT" = "3002" ] \
-      || [ "$WEB_PORT" = "3000" ] || [ "$WEB_PORT" = "3002" ] \
-      || [ "$API_PORT" = "$WEB_PORT" ] \
-      || [ "$LAUNCHCTL_BIN" = "/bin/launchctl" ] || [ "$LAUNCHCTL_BIN" = "launchctl" ]; then
-      echo "中止：排練模式下仍有變數指回正式 label、3000/3002 或系統 launchctl" >&2
-      exit 1
-    fi
     BACKUP_BASE="${PD_MIG_BACKUP_BASE:-$RT/migration-backups}"
     OVERLAY_FILE="${PD_MIG_OVERLAY_FILE:-$RT/private-overlay.json}"
+    /usr/bin/python3 -IB - "$RT" "$CD_ROOT" "$LAUNCH_AGENTS_DIR" "$API_LABEL" "$WEB_LABEL" "$API_PORT" "$WEB_PORT" "$LAUNCHCTL_BIN" "$BACKUP_BASE" "$OVERLAY_FILE" "$HOME" <<'PY'
+import os
+import shutil
+import sys
+from pathlib import Path
+
+rt, cd_root, la_dir, api_lbl, web_lbl, api_port, web_port, lctl, backup_base, overlay_file, home_dir = sys.argv[1:12]
+
+def rp(p: str) -> Path:
+    return Path(os.path.realpath(os.path.expanduser(p)))
+
+def inside(p: str, forbidden: str) -> bool:
+    try:
+        rp(p).relative_to(rp(forbidden))
+        return True
+    except ValueError:
+        return False
+
+for name, val, forbidden in [
+    ("PD_MIG_RT", rt, "/Volumes/JCV-Projects/runtime/portfolio-dashboard"),
+    ("PD_MIG_CD_ROOT", cd_root, "/Volumes/JCV-Projects/runtime/_cd"),
+    ("PD_MIG_LAUNCH_AGENTS_DIR", la_dir, os.path.join(home_dir, "Library", "LaunchAgents")),
+    ("PD_MIG_BACKUP_BASE", backup_base, os.path.join(home_dir, "Library", "Logs", "pd-cd-migration-backups")),
+    ("PD_MIG_OVERLAY_FILE", overlay_file, os.path.join(home_dir, ".config", "jcv", "portfolio-dashboard")),
+]:
+    if inside(val, forbidden):
+        raise SystemExit(f"中止：排練模式 {name} 不得指向正式路徑：{val}")
+
+for opt_name in ("PD_MIG_DEPLOY_ENV_DIR", "PD_MIG_STORAGE_LOCAL_DATA_DIR"):
+    opt_val = os.environ.get(opt_name, "").strip()
+    if opt_val and not inside(opt_val, rt):
+        raise SystemExit(f"中止：排練模式 {opt_name} 必須位於隔離根目錄 PD_MIG_RT 內：{opt_val}")
+
+prod_labels = {"local.jcv.pd-api", "com.portfolio.local-server"}
+if api_lbl in prod_labels or web_lbl in prod_labels or api_lbl == web_lbl:
+    raise SystemExit(f"中止：排練模式下仍有 label 指回正式值或彼此相同：{api_lbl!r}, {web_lbl!r}")
+
+for pname, pval in (("PD_MIG_API_PORT", api_port), ("PD_MIG_WEB_PORT", web_port)):
+    if not pval.isdigit() or not (1 <= int(pval) <= 65535) or pval in ("3000", "3002"):
+        raise SystemExit(f"中止：排練模式下仍有變數指回正式埠 3000/3002 或無效埠：{pname}={pval!r}")
+if api_port == web_port:
+    raise SystemExit(f"中止：排練模式 API 與 WEB 埠不得相同：{api_port}")
+
+resolved_lctl = os.path.realpath(shutil.which(lctl) or os.path.expanduser(lctl))
+if resolved_lctl == os.path.realpath("/bin/launchctl") or lctl == "launchctl":
+    raise SystemExit(f"中止：排練模式下仍有變數指回系統 launchctl：{lctl}")
+PY
   else
     BACKUP_BASE="${PD_MIG_BACKUP_BASE:-$HOME/Library/Logs/pd-cd-migration-backups}"
     OVERLAY_FILE="${PD_MIG_OVERLAY_FILE:-$HOME/.config/jcv/portfolio-dashboard/private-overlay.json}"
@@ -1282,7 +1571,7 @@ PY
     fi
   done
   _PD_MIG_AUX_SET=0
-  for _v in PD_MIG_BACKUP_BASE PD_MIG_OVERLAY_FILE PD_MIG_MIRROR_URL PD_MIG_LAUNCHD_DOMAIN PD_MIG_WEB_HOST PD_MIG_TOOLCHAIN_BIN PD_MIG_CD_PULLER_DIR; do
+  for _v in PD_MIG_BACKUP_BASE PD_MIG_OVERLAY_FILE PD_MIG_MIRROR_URL PD_MIG_LAUNCHD_DOMAIN PD_MIG_WEB_HOST PD_MIG_TOOLCHAIN_BIN PD_MIG_CD_PULLER_DIR PD_MIG_DEPLOY_ENV_DIR PD_MIG_STORAGE_LOCAL_DATA_DIR; do
     eval "_val=\"\${$_v:-}\""
     if [ -n "$_val" ]; then
       _PD_MIG_AUX_SET=$((_PD_MIG_AUX_SET + 1))
@@ -1309,29 +1598,55 @@ PY
   TOOLCHAIN_BIN="${PD_MIG_TOOLCHAIN_BIN:-/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin}"
   CD_PULLER_DIR="${PD_MIG_CD_PULLER_DIR:-/Volumes/JCV-Projects/runtime/jcv-ops/cd-puller/current}"
   if [ "$_PD_MIG_MODE" = "rehearsal" ]; then
-    case "$RT" in
-      /Volumes/JCV-Projects/runtime/portfolio-dashboard|/Volumes/JCV-Projects/runtime/portfolio-dashboard/*)
-        echo "中止：排練模式 PD_MIG_RT 不得指向正式目錄：$RT" >&2; exit 1 ;;
-    esac
-    case "$CD_ROOT" in
-      /Volumes/JCV-Projects/runtime/_cd|/Volumes/JCV-Projects/runtime/_cd/*)
-        echo "中止：排練模式 PD_MIG_CD_ROOT 不得指向正式目錄：$CD_ROOT" >&2; exit 1 ;;
-    esac
-    case "$LAUNCH_AGENTS_DIR" in
-      "$HOME/Library/LaunchAgents"|"$HOME/Library/LaunchAgents"/*)
-        echo "中止：排練模式 PD_MIG_LAUNCH_AGENTS_DIR 不得指向正式 LaunchAgents：$LAUNCH_AGENTS_DIR" >&2; exit 1 ;;
-    esac
-    if [ "$API_LABEL" = "local.jcv.pd-api" ] \
-      || [ "$WEB_LABEL" = "com.portfolio.local-server" ] \
-      || [ "$API_PORT" = "3000" ] || [ "$API_PORT" = "3002" ] \
-      || [ "$WEB_PORT" = "3000" ] || [ "$WEB_PORT" = "3002" ] \
-      || [ "$API_PORT" = "$WEB_PORT" ] \
-      || [ "$LAUNCHCTL_BIN" = "/bin/launchctl" ] || [ "$LAUNCHCTL_BIN" = "launchctl" ]; then
-      echo "中止：排練模式下仍有變數指回正式 label、3000/3002 或系統 launchctl" >&2
-      exit 1
-    fi
     BACKUP_BASE="${PD_MIG_BACKUP_BASE:-$RT/migration-backups}"
     OVERLAY_FILE="${PD_MIG_OVERLAY_FILE:-$RT/private-overlay.json}"
+    /usr/bin/python3 -IB - "$RT" "$CD_ROOT" "$LAUNCH_AGENTS_DIR" "$API_LABEL" "$WEB_LABEL" "$API_PORT" "$WEB_PORT" "$LAUNCHCTL_BIN" "$BACKUP_BASE" "$OVERLAY_FILE" "$HOME" <<'PY'
+import os
+import shutil
+import sys
+from pathlib import Path
+
+rt, cd_root, la_dir, api_lbl, web_lbl, api_port, web_port, lctl, backup_base, overlay_file, home_dir = sys.argv[1:12]
+
+def rp(p: str) -> Path:
+    return Path(os.path.realpath(os.path.expanduser(p)))
+
+def inside(p: str, forbidden: str) -> bool:
+    try:
+        rp(p).relative_to(rp(forbidden))
+        return True
+    except ValueError:
+        return False
+
+for name, val, forbidden in [
+    ("PD_MIG_RT", rt, "/Volumes/JCV-Projects/runtime/portfolio-dashboard"),
+    ("PD_MIG_CD_ROOT", cd_root, "/Volumes/JCV-Projects/runtime/_cd"),
+    ("PD_MIG_LAUNCH_AGENTS_DIR", la_dir, os.path.join(home_dir, "Library", "LaunchAgents")),
+    ("PD_MIG_BACKUP_BASE", backup_base, os.path.join(home_dir, "Library", "Logs", "pd-cd-migration-backups")),
+    ("PD_MIG_OVERLAY_FILE", overlay_file, os.path.join(home_dir, ".config", "jcv", "portfolio-dashboard")),
+]:
+    if inside(val, forbidden):
+        raise SystemExit(f"中止：排練模式 {name} 不得指向正式路徑：{val}")
+
+for opt_name in ("PD_MIG_DEPLOY_ENV_DIR", "PD_MIG_STORAGE_LOCAL_DATA_DIR"):
+    opt_val = os.environ.get(opt_name, "").strip()
+    if opt_val and not inside(opt_val, rt):
+        raise SystemExit(f"中止：排練模式 {opt_name} 必須位於隔離根目錄 PD_MIG_RT 內：{opt_val}")
+
+prod_labels = {"local.jcv.pd-api", "com.portfolio.local-server"}
+if api_lbl in prod_labels or web_lbl in prod_labels or api_lbl == web_lbl:
+    raise SystemExit(f"中止：排練模式下仍有 label 指回正式值或彼此相同：{api_lbl!r}, {web_lbl!r}")
+
+for pname, pval in (("PD_MIG_API_PORT", api_port), ("PD_MIG_WEB_PORT", web_port)):
+    if not pval.isdigit() or not (1 <= int(pval) <= 65535) or pval in ("3000", "3002"):
+        raise SystemExit(f"中止：排練模式下仍有變數指回正式埠 3000/3002 或無效埠：{pname}={pval!r}")
+if api_port == web_port:
+    raise SystemExit(f"中止：排練模式 API 與 WEB 埠不得相同：{api_port}")
+
+resolved_lctl = os.path.realpath(shutil.which(lctl) or os.path.expanduser(lctl))
+if resolved_lctl == os.path.realpath("/bin/launchctl") or lctl == "launchctl":
+    raise SystemExit(f"中止：排練模式下仍有變數指回系統 launchctl：{lctl}")
+PY
   else
     BACKUP_BASE="${PD_MIG_BACKUP_BASE:-$HOME/Library/Logs/pd-cd-migration-backups}"
     OVERLAY_FILE="${PD_MIG_OVERLAY_FILE:-$HOME/.config/jcv/portfolio-dashboard/private-overlay.json}"
@@ -1386,7 +1701,7 @@ PY
     fi
   done
   _PD_MIG_AUX_SET=0
-  for _v in PD_MIG_BACKUP_BASE PD_MIG_OVERLAY_FILE PD_MIG_MIRROR_URL PD_MIG_LAUNCHD_DOMAIN PD_MIG_WEB_HOST PD_MIG_TOOLCHAIN_BIN PD_MIG_CD_PULLER_DIR; do
+  for _v in PD_MIG_BACKUP_BASE PD_MIG_OVERLAY_FILE PD_MIG_MIRROR_URL PD_MIG_LAUNCHD_DOMAIN PD_MIG_WEB_HOST PD_MIG_TOOLCHAIN_BIN PD_MIG_CD_PULLER_DIR PD_MIG_DEPLOY_ENV_DIR PD_MIG_STORAGE_LOCAL_DATA_DIR; do
     eval "_val=\"\${$_v:-}\""
     if [ -n "$_val" ]; then
       _PD_MIG_AUX_SET=$((_PD_MIG_AUX_SET + 1))
@@ -1413,29 +1728,55 @@ PY
   TOOLCHAIN_BIN="${PD_MIG_TOOLCHAIN_BIN:-/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin}"
   CD_PULLER_DIR="${PD_MIG_CD_PULLER_DIR:-/Volumes/JCV-Projects/runtime/jcv-ops/cd-puller/current}"
   if [ "$_PD_MIG_MODE" = "rehearsal" ]; then
-    case "$RT" in
-      /Volumes/JCV-Projects/runtime/portfolio-dashboard|/Volumes/JCV-Projects/runtime/portfolio-dashboard/*)
-        echo "中止：排練模式 PD_MIG_RT 不得指向正式目錄：$RT" >&2; exit 1 ;;
-    esac
-    case "$CD_ROOT" in
-      /Volumes/JCV-Projects/runtime/_cd|/Volumes/JCV-Projects/runtime/_cd/*)
-        echo "中止：排練模式 PD_MIG_CD_ROOT 不得指向正式目錄：$CD_ROOT" >&2; exit 1 ;;
-    esac
-    case "$LAUNCH_AGENTS_DIR" in
-      "$HOME/Library/LaunchAgents"|"$HOME/Library/LaunchAgents"/*)
-        echo "中止：排練模式 PD_MIG_LAUNCH_AGENTS_DIR 不得指向正式 LaunchAgents：$LAUNCH_AGENTS_DIR" >&2; exit 1 ;;
-    esac
-    if [ "$API_LABEL" = "local.jcv.pd-api" ] \
-      || [ "$WEB_LABEL" = "com.portfolio.local-server" ] \
-      || [ "$API_PORT" = "3000" ] || [ "$API_PORT" = "3002" ] \
-      || [ "$WEB_PORT" = "3000" ] || [ "$WEB_PORT" = "3002" ] \
-      || [ "$API_PORT" = "$WEB_PORT" ] \
-      || [ "$LAUNCHCTL_BIN" = "/bin/launchctl" ] || [ "$LAUNCHCTL_BIN" = "launchctl" ]; then
-      echo "中止：排練模式下仍有變數指回正式 label、3000/3002 或系統 launchctl" >&2
-      exit 1
-    fi
     BACKUP_BASE="${PD_MIG_BACKUP_BASE:-$RT/migration-backups}"
     OVERLAY_FILE="${PD_MIG_OVERLAY_FILE:-$RT/private-overlay.json}"
+    /usr/bin/python3 -IB - "$RT" "$CD_ROOT" "$LAUNCH_AGENTS_DIR" "$API_LABEL" "$WEB_LABEL" "$API_PORT" "$WEB_PORT" "$LAUNCHCTL_BIN" "$BACKUP_BASE" "$OVERLAY_FILE" "$HOME" <<'PY'
+import os
+import shutil
+import sys
+from pathlib import Path
+
+rt, cd_root, la_dir, api_lbl, web_lbl, api_port, web_port, lctl, backup_base, overlay_file, home_dir = sys.argv[1:12]
+
+def rp(p: str) -> Path:
+    return Path(os.path.realpath(os.path.expanduser(p)))
+
+def inside(p: str, forbidden: str) -> bool:
+    try:
+        rp(p).relative_to(rp(forbidden))
+        return True
+    except ValueError:
+        return False
+
+for name, val, forbidden in [
+    ("PD_MIG_RT", rt, "/Volumes/JCV-Projects/runtime/portfolio-dashboard"),
+    ("PD_MIG_CD_ROOT", cd_root, "/Volumes/JCV-Projects/runtime/_cd"),
+    ("PD_MIG_LAUNCH_AGENTS_DIR", la_dir, os.path.join(home_dir, "Library", "LaunchAgents")),
+    ("PD_MIG_BACKUP_BASE", backup_base, os.path.join(home_dir, "Library", "Logs", "pd-cd-migration-backups")),
+    ("PD_MIG_OVERLAY_FILE", overlay_file, os.path.join(home_dir, ".config", "jcv", "portfolio-dashboard")),
+]:
+    if inside(val, forbidden):
+        raise SystemExit(f"中止：排練模式 {name} 不得指向正式路徑：{val}")
+
+for opt_name in ("PD_MIG_DEPLOY_ENV_DIR", "PD_MIG_STORAGE_LOCAL_DATA_DIR"):
+    opt_val = os.environ.get(opt_name, "").strip()
+    if opt_val and not inside(opt_val, rt):
+        raise SystemExit(f"中止：排練模式 {opt_name} 必須位於隔離根目錄 PD_MIG_RT 內：{opt_val}")
+
+prod_labels = {"local.jcv.pd-api", "com.portfolio.local-server"}
+if api_lbl in prod_labels or web_lbl in prod_labels or api_lbl == web_lbl:
+    raise SystemExit(f"中止：排練模式下仍有 label 指回正式值或彼此相同：{api_lbl!r}, {web_lbl!r}")
+
+for pname, pval in (("PD_MIG_API_PORT", api_port), ("PD_MIG_WEB_PORT", web_port)):
+    if not pval.isdigit() or not (1 <= int(pval) <= 65535) or pval in ("3000", "3002"):
+        raise SystemExit(f"中止：排練模式下仍有變數指回正式埠 3000/3002 或無效埠：{pname}={pval!r}")
+if api_port == web_port:
+    raise SystemExit(f"中止：排練模式 API 與 WEB 埠不得相同：{api_port}")
+
+resolved_lctl = os.path.realpath(shutil.which(lctl) or os.path.expanduser(lctl))
+if resolved_lctl == os.path.realpath("/bin/launchctl") or lctl == "launchctl":
+    raise SystemExit(f"中止：排練模式下仍有變數指回系統 launchctl：{lctl}")
+PY
   else
     BACKUP_BASE="${PD_MIG_BACKUP_BASE:-$HOME/Library/Logs/pd-cd-migration-backups}"
     OVERLAY_FILE="${PD_MIG_OVERLAY_FILE:-$HOME/.config/jcv/portfolio-dashboard/private-overlay.json}"
@@ -1516,7 +1857,7 @@ PY
     fi
   done
   _PD_MIG_AUX_SET=0
-  for _v in PD_MIG_BACKUP_BASE PD_MIG_OVERLAY_FILE PD_MIG_MIRROR_URL PD_MIG_LAUNCHD_DOMAIN PD_MIG_WEB_HOST PD_MIG_TOOLCHAIN_BIN PD_MIG_CD_PULLER_DIR; do
+  for _v in PD_MIG_BACKUP_BASE PD_MIG_OVERLAY_FILE PD_MIG_MIRROR_URL PD_MIG_LAUNCHD_DOMAIN PD_MIG_WEB_HOST PD_MIG_TOOLCHAIN_BIN PD_MIG_CD_PULLER_DIR PD_MIG_DEPLOY_ENV_DIR PD_MIG_STORAGE_LOCAL_DATA_DIR; do
     eval "_val=\"\${$_v:-}\""
     if [ -n "$_val" ]; then
       _PD_MIG_AUX_SET=$((_PD_MIG_AUX_SET + 1))
@@ -1543,29 +1884,55 @@ PY
   TOOLCHAIN_BIN="${PD_MIG_TOOLCHAIN_BIN:-/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin}"
   CD_PULLER_DIR="${PD_MIG_CD_PULLER_DIR:-/Volumes/JCV-Projects/runtime/jcv-ops/cd-puller/current}"
   if [ "$_PD_MIG_MODE" = "rehearsal" ]; then
-    case "$RT" in
-      /Volumes/JCV-Projects/runtime/portfolio-dashboard|/Volumes/JCV-Projects/runtime/portfolio-dashboard/*)
-        echo "中止：排練模式 PD_MIG_RT 不得指向正式目錄：$RT" >&2; exit 1 ;;
-    esac
-    case "$CD_ROOT" in
-      /Volumes/JCV-Projects/runtime/_cd|/Volumes/JCV-Projects/runtime/_cd/*)
-        echo "中止：排練模式 PD_MIG_CD_ROOT 不得指向正式目錄：$CD_ROOT" >&2; exit 1 ;;
-    esac
-    case "$LAUNCH_AGENTS_DIR" in
-      "$HOME/Library/LaunchAgents"|"$HOME/Library/LaunchAgents"/*)
-        echo "中止：排練模式 PD_MIG_LAUNCH_AGENTS_DIR 不得指向正式 LaunchAgents：$LAUNCH_AGENTS_DIR" >&2; exit 1 ;;
-    esac
-    if [ "$API_LABEL" = "local.jcv.pd-api" ] \
-      || [ "$WEB_LABEL" = "com.portfolio.local-server" ] \
-      || [ "$API_PORT" = "3000" ] || [ "$API_PORT" = "3002" ] \
-      || [ "$WEB_PORT" = "3000" ] || [ "$WEB_PORT" = "3002" ] \
-      || [ "$API_PORT" = "$WEB_PORT" ] \
-      || [ "$LAUNCHCTL_BIN" = "/bin/launchctl" ] || [ "$LAUNCHCTL_BIN" = "launchctl" ]; then
-      echo "中止：排練模式下仍有變數指回正式 label、3000/3002 或系統 launchctl" >&2
-      exit 1
-    fi
     BACKUP_BASE="${PD_MIG_BACKUP_BASE:-$RT/migration-backups}"
     OVERLAY_FILE="${PD_MIG_OVERLAY_FILE:-$RT/private-overlay.json}"
+    /usr/bin/python3 -IB - "$RT" "$CD_ROOT" "$LAUNCH_AGENTS_DIR" "$API_LABEL" "$WEB_LABEL" "$API_PORT" "$WEB_PORT" "$LAUNCHCTL_BIN" "$BACKUP_BASE" "$OVERLAY_FILE" "$HOME" <<'PY'
+import os
+import shutil
+import sys
+from pathlib import Path
+
+rt, cd_root, la_dir, api_lbl, web_lbl, api_port, web_port, lctl, backup_base, overlay_file, home_dir = sys.argv[1:12]
+
+def rp(p: str) -> Path:
+    return Path(os.path.realpath(os.path.expanduser(p)))
+
+def inside(p: str, forbidden: str) -> bool:
+    try:
+        rp(p).relative_to(rp(forbidden))
+        return True
+    except ValueError:
+        return False
+
+for name, val, forbidden in [
+    ("PD_MIG_RT", rt, "/Volumes/JCV-Projects/runtime/portfolio-dashboard"),
+    ("PD_MIG_CD_ROOT", cd_root, "/Volumes/JCV-Projects/runtime/_cd"),
+    ("PD_MIG_LAUNCH_AGENTS_DIR", la_dir, os.path.join(home_dir, "Library", "LaunchAgents")),
+    ("PD_MIG_BACKUP_BASE", backup_base, os.path.join(home_dir, "Library", "Logs", "pd-cd-migration-backups")),
+    ("PD_MIG_OVERLAY_FILE", overlay_file, os.path.join(home_dir, ".config", "jcv", "portfolio-dashboard")),
+]:
+    if inside(val, forbidden):
+        raise SystemExit(f"中止：排練模式 {name} 不得指向正式路徑：{val}")
+
+for opt_name in ("PD_MIG_DEPLOY_ENV_DIR", "PD_MIG_STORAGE_LOCAL_DATA_DIR"):
+    opt_val = os.environ.get(opt_name, "").strip()
+    if opt_val and not inside(opt_val, rt):
+        raise SystemExit(f"中止：排練模式 {opt_name} 必須位於隔離根目錄 PD_MIG_RT 內：{opt_val}")
+
+prod_labels = {"local.jcv.pd-api", "com.portfolio.local-server"}
+if api_lbl in prod_labels or web_lbl in prod_labels or api_lbl == web_lbl:
+    raise SystemExit(f"中止：排練模式下仍有 label 指回正式值或彼此相同：{api_lbl!r}, {web_lbl!r}")
+
+for pname, pval in (("PD_MIG_API_PORT", api_port), ("PD_MIG_WEB_PORT", web_port)):
+    if not pval.isdigit() or not (1 <= int(pval) <= 65535) or pval in ("3000", "3002"):
+        raise SystemExit(f"中止：排練模式下仍有變數指回正式埠 3000/3002 或無效埠：{pname}={pval!r}")
+if api_port == web_port:
+    raise SystemExit(f"中止：排練模式 API 與 WEB 埠不得相同：{api_port}")
+
+resolved_lctl = os.path.realpath(shutil.which(lctl) or os.path.expanduser(lctl))
+if resolved_lctl == os.path.realpath("/bin/launchctl") or lctl == "launchctl":
+    raise SystemExit(f"中止：排練模式下仍有變數指回系統 launchctl：{lctl}")
+PY
   else
     BACKUP_BASE="${PD_MIG_BACKUP_BASE:-$HOME/Library/Logs/pd-cd-migration-backups}"
     OVERLAY_FILE="${PD_MIG_OVERLAY_FILE:-$HOME/.config/jcv/portfolio-dashboard/private-overlay.json}"

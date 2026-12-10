@@ -345,6 +345,8 @@ ls -la "${WATCH_PLIST}" 2>&1 || true
 
 ## 8. 回退步驟
 
+> **⚠️ 已接上拉取式 CD 者勿用本節**：若本機已照 [deploy/cd/MIGRATION.md](deploy/cd/MIGRATION.md) 遷移至 `current` symlink，請依 [deploy/cd/MIGRATION.md](deploy/cd/MIGRATION.md) 第 7 節退回（先持鎖關閉 `registry.json` 再還原舊 plist）；直接套用本節第 8.1／8.2 節會把 plist 裝回固定 `releases/<sha>` 且未停用 `cd-puller`。
+
 **原則：舊 release 目錄（如 `e8b734d5.../api-release` 或先前已覆蓋驗證過之 `<PREV_SHA>`）於回退觀察期結束前保留不刪。不可變 release 一旦打包完成便已包含完整覆蓋產物，切回舊 release 不需重新套用對照檔；若在打包或驗收階段發現對照檔內容有誤，應修正 `private-overlay.json` 後另建乾淨 release 目錄，禁止原地修改已上線的 release 目錄。**
 
 ### 8.1 `com.portfolio.local-server` 回退（依 PD-20 規則）

@@ -11,6 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
+import { buildFixedCalendarEvents } from '../../src/lib/calendarFixedEvents.js'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const preload = path.join(repoRoot, 'tests/fixtures/pd8/live-api-preload.mjs')
@@ -366,7 +367,11 @@ describe('R2 blocker 2: manual /api/cron/collect-daily-events over the real API 
   const AUTH = { authorization: 'Bearer pd8-cron-fixture' }
   it('2026-12-06(Sun) 00:00 Asia/Taipei: zero FinMind news transport, fixed events returned, nothing persisted, no marker', async () => {
     const s = await startServer({ clock: T.SUN_000000 })
+    // 固定事件用真實日期算未來 30 天（PD8 只換了維護時鐘），有些月份 30 天內沒有 FOMC 或財報截止日，
+    // 數量本來就會是 0。改成跟同一天、同一支產生器比，請求前後各算一次以容忍跨日。
+    const fixedBefore = buildFixedCalendarEvents(new Date(), 30).length
     const { status, body } = await s.get('/api/cron/collect-daily-events', AUTH)
+    const fixedAfter = buildFixedCalendarEvents(new Date(), 30).length
     expect(s.finmindCalls()).toBe(0)
     expect(status).toBe(200)
     expect(body).toMatchObject({
@@ -375,7 +380,7 @@ describe('R2 blocker 2: manual /api/cron/collect-daily-events over the real API 
       finmindCount: 0,
       finmindMaintenance: { reason: 'finmind-maintenance', resumeAt: RESUME_AT },
     })
-    expect(body.fixedCount).toBeGreaterThan(0)
+    expect([fixedBefore, fixedAfter]).toContain(body.fixedCount)
     // no store write and no freshness marker left the process (no non-GET to any storage host)
     expect(s.transport().filter((row) => row.kind === 'other' && row.method !== 'GET')).toEqual([])
   }, 60_000)

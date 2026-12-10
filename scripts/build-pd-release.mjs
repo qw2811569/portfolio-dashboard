@@ -8,11 +8,12 @@
  *   - api/                        全部 API handler 與 _lib/（排除 *.test.* / *.spec.*）
  *   - src/                        API 執行期相依的 src/lib/、src/data/ 與指定模組
  *   - scripts/                    vercel-api-server、local-preview-server、ensure-server、shioaji 等
+ *   - deploy/cd/pd-cd.mjs         CD preflight / activate / healthcheck / rollback 控制腳本
  *   - agent-bridge-standalone/    API 執行期僅用到的 process-topology 與 auth-tiers
  *   - config/                     broker-redaction-env.json 與 launchd 範本
  *   - package.json, package-lock.json, node_modules/ (npm ci --omit=dev --ignore-scripts)
  *   - .jcv-release-manifest.json  API runtime 身分與檔案清單（0600）
- *   - SHA256SUMS                  非 node_modules 全部檔案的 SHA-256 總表（0644）
+ *   - SHA256SUMS                  release 內全部一般檔案（含 node_modules、排除 symlink）的 SHA-256 總表（0644）
  *
  * 絕不納入：.codex、.claude、.gstack、.git、tests、docs、.env*、oauth.json、*.pem/*.key。
  * 執行期絕不跑 npx 或 npm run build。
@@ -99,6 +100,7 @@ const RUNTIME_FILE_ALLOWLIST = [
   'scripts/lib/podcast-official-events.mjs',
   'scripts/lib/total-return-calc.mjs',
   'scripts/shioaji/collect_close.py',
+  'deploy/cd/pd-cd.mjs',
   'config/broker-redaction-env.json',
   'config/launchd/com.portfolio.local-server.plist.template',
   'config/launchd/local.jcv.pd-api.plist.template',
@@ -108,6 +110,7 @@ const REQUIRED_RELEASE_FILES = [
   'dist/index.html',
   'package.json',
   'package-lock.json',
+  'deploy/cd/pd-cd.mjs',
   'scripts/local-preview-server.mjs',
   'scripts/vercel-api-server.mjs',
   'scripts/vercel-api-server-runtime.mjs',
@@ -684,7 +687,7 @@ function resolveLocalTarget(root, fromFile, specifier) {
  */
 export function assertLocalImportsResolved(releaseDir) {
   const root = path.resolve(releaseDir)
-  const scanRoots = ['api', 'scripts', 'src', 'agent-bridge-standalone']
+  const scanRoots = ['api', 'scripts', 'src', 'agent-bridge-standalone', 'deploy']
   /** @type {string[]} */
   const missing = []
 
@@ -752,12 +755,49 @@ export function collectTrackedReleaseFiles(releaseDir) {
 }
 
 /**
+ * 收集應納入 SHA256SUMS 的所有一般檔案（含 node_modules 內一般檔案，排除 symlink 與 SHA256SUMS 本身）。
+ * node_modules 內的 symlink（例如 node_modules/.bin/*）予以略過；node_modules 外任何 symlink 一律拒絕。
+ * @param {string} releaseDir
+ * @returns {string[]}
+ */
+export function collectSha256SumFiles(releaseDir) {
+  const root = path.resolve(releaseDir)
+  /** @type {string[]} */
+  const files = []
+
+  const visit = (dir) => {
+    const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => compareCodepoints(a.name, b.name))
+    for (const entry of entries) {
+      const abs = path.join(dir, entry.name)
+      const rel = toPosix(path.relative(root, abs))
+      if (rel === 'SHA256SUMS') continue
+      if (entry.name === '.git') {
+        throw new Error(`不允許 .git：${rel}`)
+      }
+      const inNodeModules = rel.startsWith('node_modules/')
+      if (entry.isSymbolicLink()) {
+        if (inNodeModules) continue
+        throw new Error(`不允許 symlink：${rel}`)
+      }
+      if (entry.isDirectory()) {
+        visit(abs)
+      } else if (entry.isFile()) {
+        files.push(rel)
+      }
+    }
+  }
+
+  visit(root)
+  return files.sort(compareCodepoints)
+}
+
+/**
  * @param {string} releaseDir
  * @returns {string}
  */
 export function generateSha256Sums(releaseDir) {
   const root = path.resolve(releaseDir)
-  const files = collectTrackedReleaseFiles(root)
+  const files = collectSha256SumFiles(root)
   if (files.length === 0) {
     throw new Error(`無法產生 SHA256SUMS：${root} 沒有任何檔案`)
   }
@@ -812,6 +852,7 @@ export function verifyRelease(releaseDir, { requireNodeModules = true, requireOv
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
     throw new Error(`release 目錄不存在：${root}`)
   }
+  const realRoot = fs.realpathSync(root)
   assertNoForbiddenEntries(root)
 
   if (requireNodeModules) {
@@ -823,7 +864,6 @@ export function verifyRelease(releaseDir, { requireNodeModules = true, requireOv
     if (!fs.existsSync(expressPkg) || !fs.statSync(expressPkg).isFile()) {
       throw new Error('release 的 node_modules 缺少必要相依 node_modules/express/package.json')
     }
-    const realRoot = fs.realpathSync(root)
     const realExpress = fs.realpathSync(expressPkg)
     if (!isInside(realRoot, realExpress)) {
       throw new Error('release 的 node_modules 指向 release 目錄之外')
@@ -905,9 +945,35 @@ export function verifyRelease(releaseDir, { requireNodeModules = true, requireOv
     if (recordedSums.has(relPath)) {
       throw new Error(`SHA256SUMS 重複紀錄：${relPath}`)
     }
+    if (
+      relPath === 'SHA256SUMS' ||
+      relPath.includes('\0') ||
+      relPath.includes('\\') ||
+      relPath.startsWith('/') ||
+      relPath.split('/').includes('..')
+    ) {
+      throw new Error(`SHA256SUMS 路徑不安全：${relPath}`)
+    }
     const full = path.resolve(root, relPath)
-    if (!isInside(root, full) || !fs.existsSync(full) || !fs.statSync(full).isFile()) {
+    if (!isInside(root, full)) {
+      throw new Error(`SHA256SUMS 路徑越界：${relPath}`)
+    }
+    let lst
+    try {
+      lst = fs.lstatSync(full)
+    } catch {
       throw new Error(`SHA256SUMS 目標不存在：${relPath}`)
+    }
+    if (lst.isSymbolicLink()) {
+      throw new Error(`SHA256SUMS 不允許 symlink：${relPath}`)
+    }
+    if (!lst.isFile()) {
+      throw new Error(`SHA256SUMS 目標不存在：${relPath}`)
+    }
+    const realFull = fs.realpathSync(full)
+    const expectedReal = path.join(realRoot, ...relPath.split('/'))
+    if (!isInside(realRoot, realFull) || realFull !== expectedReal) {
+      throw new Error(`SHA256SUMS 路徑越界或經由 symlink 跳出：${relPath}`)
     }
     const actualDigest = sha256File(full)
     if (actualDigest !== expectedDigest) {
@@ -916,7 +982,7 @@ export function verifyRelease(releaseDir, { requireNodeModules = true, requireOv
     recordedSums.set(relPath, expectedDigest)
   }
 
-  const actualFiles = collectTrackedReleaseFiles(root)
+  const actualFiles = collectSha256SumFiles(root)
   for (const rel of actualFiles) {
     if (!recordedSums.has(rel)) {
       throw new Error(`release 含有未納入 SHA256SUMS 的檔案：${rel}`)

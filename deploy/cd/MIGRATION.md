@@ -1,0 +1,313 @@
+# PD 拉取式 CD 上線遷移操作卡（CD-5b）
+
+最後更新：2026-12-11
+狀態：待 HA 於盤外時段執行（本文件隨 CD-5b PR 進版控，PR 本身**不執行**任何正式機操作、不安裝 plist、不修改 `registry.json`）。
+關聯方案：[README.md](README.md)｜3002 預覽契約：[local-preview-3002.md](../../docs/runbooks/local-preview-3002.md)
+
+---
+
+## 0. 前置條件與操作邊界
+
+- **先決條件**：
+  1. 本票（CD-5b）已合併至 `qw2811569/portfolio-dashboard` 的 `main`，且目標公開 SHA 的 CI（`verify-local`、`backlog-tracker`）全綠。
+  2. `local.jcv.cd-puller.plist` 已就緒或正在獨立導入（不由本操作卡修改）。
+  3. `/Volumes/JCV-Projects/runtime/_cd/registry.json` 內 `qw2811569/portfolio-dashboard` 目前維持 `"enabled": false`。
+  4. 私有覆蓋檔 `~/.config/jcv/portfolio-dashboard/private-overlay.json` 已由 HA 放妥且權限為 `0600`（**禁止印出其內容或憑證**）。
+- **操作時段**：避開 PD 盤中窗（平日 08:15–13:45）及 Podcast 放料窗，於盤外時段操作。
+- **工具鏈**：固定使用 `/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/{node,npm}`，不依賴 `~/.nvm`。
+
+---
+
+## 1. 封存現行兩支 plist 與現狀紀錄（唯讀）
+
+在 mac-mini 一般帳號終端機先封存現況（禁止輸出 `.env*` 或 token 內容）：
+
+```sh
+UID_NUM=$(id -u)
+BACKUP_DIR="$HOME/Library/Logs/pd-cd-migration-backups/$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$BACKUP_DIR"
+
+cp -p "$HOME/Library/LaunchAgents/local.jcv.pd-api.plist" "$BACKUP_DIR/local.jcv.pd-api.plist.before"
+cp -p "$HOME/Library/LaunchAgents/com.portfolio.local-server.plist" "$BACKUP_DIR/com.portfolio.local-server.plist.before"
+
+launchctl print "gui/$UID_NUM/local.jcv.pd-api" | grep -E 'state =|pid =|last exit code =|program =' > "$BACKUP_DIR/pd-api.print.txt"
+launchctl print "gui/$UID_NUM/com.portfolio.local-server" | grep -E 'state =|pid =|last exit code =|program =' > "$BACKUP_DIR/local-server.print.txt"
+
+curl -fsS http://127.0.0.1:3000/healthz > "$BACKUP_DIR/healthz.before.json"
+stat -f '%Su %Sp %N' "$HOME/.config/jcv/portfolio-dashboard/private-overlay.json"
+```
+
+確認 `private-overlay.json` 權限為 `0600`，且兩支舊 plist 均已備份至 `$BACKUP_DIR`。
+
+---
+
+## 2. npm 快取預熱（SSD 共用快取）
+
+為避免第一次自動換版在冷快取下觸及 480 秒預算，先對目標公開 SHA 預熱 `/Volumes/JCV-Projects/runtime/_cd/npm-cache`：
+
+```sh
+export PATH="/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin:$PATH"
+export npm_config_cache="/Volumes/JCV-Projects/runtime/_cd/npm-cache"
+mkdir -p "$npm_config_cache"
+
+SRC_MIRROR="/Volumes/JCV-Projects/runtime/_cd/mirrors/qw2811569__portfolio-dashboard.git"
+# 若尚未建立 mirror，可用暫存 clone / git archive 取得已合併 CD-5b 的公開 SHA（下以 <SHA_V1> 代稱）
+WARM_DIR=$(mktemp -d /Volumes/JCV-Projects/runtime/_cd/staging/warm-XXXXXX)
+git -C "$SRC_MIRROR" archive "<SHA_V1>" | tar -x -C "$WARM_DIR"
+(cd "$WARM_DIR" && npm ci --ignore-scripts --no-audit --no-fund)
+(cd "$WARM_DIR" && rm -rf node_modules && npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
+rm -rf "$WARM_DIR"
+```
+
+---
+
+## 3. 用含 `pd-cd.mjs` 的公開 SHA 手動打包首版 release
+
+正式機現行若跑舊私有庫 SHA（例如無 `deploy/cd/pd-cd.mjs`），不可當成 `cd-puller` 的基準。必須以已合併 CD-5b（含 `deploy/cd/pd-cd.mjs`）的公開庫 SHA `<SHA_V1>` 手動打包與驗證：
+
+```sh
+export PATH="/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin:$PATH"
+export npm_config_cache="/Volumes/JCV-Projects/runtime/_cd/npm-cache"
+
+NODE_BIN="/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/node"
+NPM_BIN="/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/npm"
+RUNTIME_ROOT="/Volumes/JCV-Projects/runtime/portfolio-dashboard"
+CUR_LINK="$RUNTIME_ROOT/current"
+REL_V1="$RUNTIME_ROOT/releases/<SHA_V1>"
+
+SRC_V1=$(mktemp -d /Volumes/JCV-Projects/runtime/_cd/staging/init-v1-XXXXXX)
+git -C "$SRC_MIRROR" archive "<SHA_V1>" | tar -x -C "$SRC_V1"
+(cd "$SRC_V1" && "$NPM_BIN" ci --ignore-scripts --no-audit --no-fund)
+
+# 不傳 --no-private-overlay，預設套用 ~/.config/jcv/portfolio-dashboard/private-overlay.json
+"$NODE_BIN" "$SRC_V1/scripts/build-pd-release.mjs" \
+  --source "$SRC_V1" \
+  --out-root "$RUNTIME_ROOT/releases" \
+  --sha "<SHA_V1>" \
+  --overlay-receipt "$RUNTIME_ROOT/receipts/overlay-<SHA_V1>.json" \
+  --node-bin "$NODE_BIN" \
+  --npm-bin "$NPM_BIN"
+
+"$NODE_BIN" "$SRC_V1/scripts/build-pd-release.mjs" --verify "$REL_V1"
+/usr/bin/python3 -I - "$REL_V1" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, "/Volumes/JCV-Projects/runtime/jcv-ops/cd-puller/current")
+import cd_puller
+ok, detail = cd_puller.verify_sha256sums(Path(sys.argv[1]))
+print({"ok": ok, "detail": detail})
+if not ok:
+    raise SystemExit(1)
+PY
+
+# 原子建立 current symlink 指向首版公開 release（尚未重啟 plist 前服務仍跑舊目錄）
+/usr/bin/python3 -I /Volumes/JCV-Projects/runtime/jcv-ops/cd-puller/current/cd_puller.py \
+  atomic-link --target "$REL_V1" --link "$CUR_LINK"
+readlink -f "$CUR_LINK"
+rm -rf "$SRC_V1"
+```
+
+---
+
+## 4. 兩支 plist 改指 `current`
+
+> **為何必須同時調整環境變數**：
+> - **拿掉 `APP_BUILD_SHA`**：`local.jcv.pd-api` 舊 plist 寫死了 `APP_BUILD_SHA=<舊 SHA>`；若不移除，換版後 `resolveRuntimeReleaseIdentity` 會比對出 `APP_BUILD_SHA != .jcv-release-manifest.json.targetSha` 而拒啟（mismatch 拋錯）。改指 `current` 後，版本完全由每個不可變 release 內的 `.jcv-release-manifest.json` 決定。
+> - **評估 `LOAD_LOCAL_DOTENV=1`**：CD-5b 已把 `scripts/vercel-api-server-runtime.mjs` 的 `evaluateExpectedRepoDir` 與 `shouldLoadLocalDotEnv` 改為先做 `realpathSync` 再比對，實測從 `current/...` symlink 啟動時即使不設 `LOAD_LOCAL_DOTENV=1` 也能正確載入 `.env.local`。但建議在正式 plist **仍保留／明確加上 `LOAD_LOCAL_DOTENV=1`** 作為防禦深度，避免未來若改經啟動 wrapper 或不同 `argv[1]` 形式執行時再次靜默略過 `.env.local`。
+
+### 4.1 更新 `local.jcv.pd-api.plist` 與 `com.portfolio.local-server.plist`
+
+```sh
+CUR_LINK="/Volumes/JCV-Projects/runtime/portfolio-dashboard/current"
+API_PLIST="$HOME/Library/LaunchAgents/local.jcv.pd-api.plist"
+WEB_PLIST="$HOME/Library/LaunchAgents/com.portfolio.local-server.plist"
+
+/usr/bin/python3 -I - "$API_PLIST" "$WEB_PLIST" "$CUR_LINK" <<'PY'
+import plistlib
+import sys
+from pathlib import Path
+
+api_plist = Path(sys.argv[1])
+web_plist = Path(sys.argv[2])
+cur_link = sys.argv[3]
+
+with api_plist.open("rb") as f:
+    api_doc = plistlib.load(f)
+api_doc["ProgramArguments"][1] = f"{cur_link}/scripts/vercel-api-server.mjs"
+api_doc["WorkingDirectory"] = cur_link
+api_env = dict(api_doc.get("EnvironmentVariables") or {})
+api_env.pop("APP_BUILD_SHA", None)
+api_env["EXPECTED_REPO_DIR"] = cur_link
+api_env["LOAD_LOCAL_DOTENV"] = "1"
+api_doc["EnvironmentVariables"] = api_env
+with api_plist.open("wb") as f:
+    plistlib.dump(api_doc, f, sort_keys=True)
+
+with web_plist.open("rb") as f:
+    web_doc = plistlib.load(f)
+# 保留 :: 雙棧契約：不加 --host、不加 StartInterval、不加 AbandonProcessGroup
+web_doc["ProgramArguments"] = [
+    web_doc["ProgramArguments"][0],
+    f"{cur_link}/scripts/local-preview-server.mjs",
+    "serve",
+    "--root",
+    f"{cur_link}/dist",
+    "--port",
+    "3002",
+]
+web_doc["WorkingDirectory"] = cur_link
+with web_plist.open("wb") as f:
+    plistlib.dump(web_doc, f, sort_keys=True)
+PY
+
+plutil -lint "$API_PLIST"
+plutil -lint "$WEB_PLIST"
+```
+
+### 4.2 重新載入並執行首版 healthcheck
+
+> **時間參數註記**：兩支 plist 的 `ThrottleInterval` 皆為 `30` 秒；`pd-cd.mjs healthcheck` 預設逾時為 `40000` ms（高於 30 秒節流，且低於 `cd_puller.py` 的 60 秒單階段上限），可容納短暫重啟節流。
+
+```sh
+UID_NUM=$(id -u)
+launchctl bootout "gui/$UID_NUM/local.jcv.pd-api"
+launchctl bootout "gui/$UID_NUM/com.portfolio.local-server"
+lsof -nP -iTCP:3000 -sTCP:LISTEN || true
+lsof -nP -iTCP:3002 -sTCP:LISTEN || true
+
+launchctl bootstrap "gui/$UID_NUM" "$API_PLIST"
+launchctl bootstrap "gui/$UID_NUM" "$WEB_PLIST"
+
+/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/node \
+  /Volumes/JCV-Projects/runtime/portfolio-dashboard/current/deploy/cd/pd-cd.mjs \
+  healthcheck \
+  --release "/Volumes/JCV-Projects/runtime/portfolio-dashboard/releases/<SHA_V1>" \
+  --sha "<SHA_V1>" \
+  --link "/Volumes/JCV-Projects/runtime/portfolio-dashboard/current"
+```
+
+---
+
+## 5. `state.json` 雙寫基準
+
+必須**同時**寫入 `repos["qw2811569/portfolio-dashboard"].last_completed_sha` 與 `components["pd-web"]`（含 `repo` 與 `current_sha`）。若只寫前者，第一次自動換版時 `{prev_sha}` 與 `{prev_release_dir}` 會是空的，導致 `preflight` 拒絕且沒有可退回的前一版。使用原子寫回保留其他 repo 狀態：
+
+```sh
+/usr/bin/python3 -I - "<SHA_V1>" <<'PY'
+import json
+import os
+import secrets
+import sys
+from pathlib import Path
+
+sha = sys.argv[1]
+state_path = Path("/Volumes/JCV-Projects/runtime/_cd/state.json")
+state_path.parent.mkdir(parents=True, exist_ok=True)
+if state_path.exists():
+    doc = json.loads(state_path.read_text(encoding="utf-8"))
+else:
+    doc = {"schema": "jcv.cd-state/v1", "repos": {}, "components": {}}
+
+doc.setdefault("repos", {})
+doc.setdefault("components", {})
+
+repo_key = "qw2811569/portfolio-dashboard"
+repo_state = doc["repos"].setdefault(repo_key, {})
+repo_state["last_completed_sha"] = sha
+repo_state.setdefault("ci_cache", {})
+repo_state.setdefault("blocked_shas", {})
+repo_state.setdefault("manual_gate_shas", {})
+
+comp_state = doc["components"].setdefault("pd-web", {})
+comp_state["repo"] = repo_key
+comp_state["current_sha"] = sha
+comp_state.setdefault("prev_sha", None)
+comp_state["consecutive_failures"] = 0
+comp_state["paused"] = False
+comp_state["pause_reason"] = None
+comp_state["paused_at_utc"] = None
+comp_state.setdefault("last_receipt", None)
+
+tmp = state_path.parent / f".state.json.{os.getpid()}.{secrets.token_hex(4)}.tmp"
+tmp.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+os.chmod(tmp, 0o600)
+os.replace(tmp, state_path)
+PY
+
+# 立即驗證 preflight 通過
+/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/node \
+  /Volumes/JCV-Projects/runtime/portfolio-dashboard/current/deploy/cd/pd-cd.mjs \
+  preflight \
+  --runtime-root /Volumes/JCV-Projects/runtime/portfolio-dashboard \
+  --current-link /Volumes/JCV-Projects/runtime/portfolio-dashboard/current \
+  --prev-sha "<SHA_V1>"
+```
+
+---
+
+## 6. 正式機自動還原演練（開通條件，由 HA 執行）
+
+在將 `registry.json` 的 `qw2811569/portfolio-dashboard` 設為 `"enabled": true` 之前，必須於盤外時段完成正式機實機還原演練並保留收據：
+
+1. 準備兩個已合併且 CI 全綠、皆套用私有覆蓋並通過 `--verify` 的公開 SHA release：`V1`（`<SHA_V1>`，目前線上版）與 `V2`（`<SHA_V2>`，僅做演練目標）。
+2. **切換至 V2**：
+   ```sh
+   NODE_BIN="/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/node"
+   RT="/Volumes/JCV-Projects/runtime/portfolio-dashboard"
+   "$NODE_BIN" "$RT/releases/<SHA_V2>/deploy/cd/pd-cd.mjs" activate --target "$RT/releases/<SHA_V2>" --link "$RT/current"
+   "$NODE_BIN" "$RT/current/deploy/cd/pd-cd.mjs" healthcheck --release "$RT/releases/<SHA_V2>" --sha "<SHA_V2>" --link "$RT/current"
+   ```
+3. **模擬失敗並驗證 healthcheck 抓得出錯**：以不符的期望 SHA（例如傳 `--sha <SHA_V1>` 對比線上 V2）執行 `healthcheck --timeout-ms 2000`，確認回傳**非零結束碼**（證明錯誤不會被放行）。
+4. **執行 rollback 回 V1**：
+   ```sh
+   "$NODE_BIN" "$RT/releases/<SHA_V1>/deploy/cd/pd-cd.mjs" activate --target "$RT/releases/<SHA_V1>" --link "$RT/current"
+   "$NODE_BIN" "$RT/current/deploy/cd/pd-cd.mjs" healthcheck --release "$RT/releases/<SHA_V1>" --sha "<SHA_V1>" --link "$RT/current"
+   ```
+5. **獨立外部驗收（須全部符合）**：
+   - `readlink -f "$RT/current"` 等於 `$RT/releases/<SHA_V1>`
+   - `curl -fsS http://127.0.0.1:3000/healthz` 回 `ok: true`、`gitCommit == <SHA_V1>`、`releasePath == $RT/releases/<SHA_V1>`
+   - `curl -fsS http://127.0.0.1:3002/release-manifest.json` 回 `targetSha == <SHA_V1>`
+   - `launchctl print "gui/$(id -u)/local.jcv.pd-api"` 與 `com.portfolio.local-server` 均顯示新 PID 且 `last exit code = 0`
+6. 將上述命令輸出與時間戳封存為正式機還原演練收據後，才把 `/Volumes/JCV-Projects/runtime/_cd/registry.json` 中 `qw2811569/portfolio-dashboard` 的 `enabled` 改為 `true`，並先跑一次 `--dry-run` 確認輸出為 `NO_CHANGE`（`api_calls: 0`）。
+
+---
+
+## 7. 緊急退回步驟
+
+若遷移後服務異常需退回遷移前（直接指向舊 release、不經 `current`）：
+
+```sh
+UID_NUM=$(id -u)
+# 1. 先關閉 PD 自動換版
+/usr/bin/python3 -I - <<'PY'
+import json, os, secrets
+from pathlib import Path
+reg = Path("/Volumes/JCV-Projects/runtime/_cd/registry.json")
+doc = json.loads(reg.read_text(encoding="utf-8"))
+for r in doc.get("repos", []):
+    if r.get("repo") == "qw2811569/portfolio-dashboard":
+        r["enabled"] = False
+tmp = reg.parent / f".registry.json.{os.getpid()}.{secrets.token_hex(4)}.tmp"
+tmp.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+os.chmod(tmp, 0o644)
+os.replace(tmp, reg)
+PY
+
+# 2. 卸載新版 plist 並還原步驟 1 備份
+launchctl bootout "gui/$UID_NUM/local.jcv.pd-api" || true
+launchctl bootout "gui/$UID_NUM/com.portfolio.local-server" || true
+
+cp -p "$BACKUP_DIR/local.jcv.pd-api.plist.before" "$HOME/Library/LaunchAgents/local.jcv.pd-api.plist"
+cp -p "$BACKUP_DIR/com.portfolio.local-server.plist.before" "$HOME/Library/LaunchAgents/com.portfolio.local-server.plist"
+plutil -lint "$HOME/Library/LaunchAgents/local.jcv.pd-api.plist"
+plutil -lint "$HOME/Library/LaunchAgents/com.portfolio.local-server.plist"
+
+launchctl bootstrap "gui/$UID_NUM" "$HOME/Library/LaunchAgents/local.jcv.pd-api.plist"
+launchctl bootstrap "gui/$UID_NUM" "$HOME/Library/LaunchAgents/com.portfolio.local-server.plist"
+
+# 3. 確認兩服務恢復舊版且埠歸屬單一
+lsof -nP -iTCP:3000 -sTCP:LISTEN
+lsof -nP -iTCP:3002 -sTCP:LISTEN
+curl -fsS http://127.0.0.1:3000/healthz
+curl -fsSI http://127.0.0.1:3002/
+```

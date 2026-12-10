@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import nodeFs, { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 export const CONFIG_EXIT_CODE = 78
 
@@ -9,10 +9,20 @@ export function normalizeFsPath(value) {
   return path.resolve(String(value || '').trim())
 }
 
+function resolveCanonicalPath(value, fsImpl = nodeFs) {
+  const resolved = normalizeFsPath(value)
+  try {
+    return fsImpl.realpathSync(resolved)
+  } catch {
+    return resolved
+  }
+}
+
 export function evaluateExpectedRepoDir({
   cwd = process.cwd(),
   expectedRepoDir = '',
   exitCode = CONFIG_EXIT_CODE,
+  fs = nodeFs,
 } = {}) {
   const expectedRaw = String(expectedRepoDir || '').trim()
   if (!expectedRaw) {
@@ -24,8 +34,8 @@ export function evaluateExpectedRepoDir({
     }
   }
 
-  const actual = normalizeFsPath(cwd)
-  const expected = normalizeFsPath(expectedRaw)
+  const actual = resolveCanonicalPath(cwd, fs)
+  const expected = resolveCanonicalPath(expectedRaw, fs)
   return {
     ok: actual === expected,
     actual,
@@ -45,9 +55,22 @@ export function shouldLoadLocalDotEnv({
   env = process.env,
   importMetaUrl = '',
   argv1 = process.argv[1],
+  fs = nodeFs,
 } = {}) {
   if (String(env.LOAD_LOCAL_DOTENV || '').trim() === '1') return true
-  return Boolean(argv1) && importMetaUrl === pathToFileURL(path.resolve(argv1)).href
+  if (!argv1 || !importMetaUrl) return false
+  if (importMetaUrl === pathToFileURL(path.resolve(argv1)).href) return true
+  try {
+    const realArgv1 = fs.realpathSync(path.resolve(argv1))
+    if (importMetaUrl === pathToFileURL(realArgv1).href) return true
+    if (importMetaUrl.startsWith('file://')) {
+      const realMeta = fs.realpathSync(fileURLToPath(importMetaUrl))
+      return realMeta === realArgv1
+    }
+  } catch {
+    // Entry path unresolvable — fail closed.
+  }
+  return false
 }
 
 export function loadDotEnvLocal({

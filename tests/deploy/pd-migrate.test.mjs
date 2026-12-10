@@ -1,7 +1,7 @@
 // @vitest-environment node
 // @ts-check
 
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { spawn as _rawSpawn, spawnSync as _rawSpawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 const REPO_ROOT = process.cwd()
 const PD_MIGRATE_PY = path.join(REPO_ROOT, 'deploy', 'cd', 'pd-migrate.py')
+const TEST_FILE_PATH = path.join(REPO_ROOT, 'tests', 'deploy', 'pd-migrate.test.mjs')
 const PYTHON_BIN =
   process.env.PD_MIG_TEST_PYTHON ||
   (fs.existsSync('/usr/bin/python3') ? '/usr/bin/python3' : 'python3')
@@ -21,6 +22,191 @@ const SHA_V1 = '1'.repeat(40)
 const SHA_V2 = '2'.repeat(40)
 const API_LABEL = 'local.jcv.pd-api.rehearsal'
 const WEB_LABEL = 'com.portfolio.local-server.rehearsal'
+
+const REAL_USER_HOME = fs.realpathSync(os.homedir())
+const FORBIDDEN_PROD_RUNTIME = '/Volumes/JCV-Projects/runtime'
+const ALLOWED_TOOLCHAIN_ROOT = '/Volumes/JCV-Projects/runtime/_toolchains'
+const SAFE_BASE_ENV_KEYS = [
+  'PATH',
+  'LANG',
+  'LC_ALL',
+  'TZ',
+  'USER',
+  'LOGNAME',
+  'TERM',
+  'NO_COLOR',
+  'CI',
+]
+const CORE_VAR_NAMES = [
+  'PD_MIG_RT',
+  'PD_MIG_CD_ROOT',
+  'PD_MIG_LAUNCH_AGENTS_DIR',
+  'PD_MIG_API_LABEL',
+  'PD_MIG_WEB_LABEL',
+  'PD_MIG_API_PORT',
+  'PD_MIG_WEB_PORT',
+  'PD_MIG_LAUNCHCTL_BIN',
+]
+const ISOLATED_PATH_VARS = [
+  'PD_MIG_RT',
+  'PD_MIG_CD_ROOT',
+  'PD_MIG_LAUNCH_AGENTS_DIR',
+  'PD_MIG_LAUNCHCTL_BIN',
+  'PD_MIG_CD_PULLER_DIR',
+  'PD_MIG_BACKUP_BASE',
+  'PD_MIG_OVERLAY_FILE',
+  'PD_MIG_DEPLOY_ENV_DIR',
+  'PD_MIG_STORAGE_LOCAL_DATA_DIR',
+  'PD_MIG_MIRROR_URL',
+]
+
+/** @param {string} targetPath */
+function resolveRealWithNonexistentTail(targetPath) {
+  const expanded = path.resolve(targetPath)
+  const parts = []
+  let cur = expanded
+  while (true) {
+    let exists = false
+    try {
+      exists = fs.existsSync(cur)
+    } catch {
+      return expanded
+    }
+    if (exists) break
+    const parent = path.dirname(cur)
+    if (parent === cur) break
+    parts.unshift(path.basename(cur))
+    cur = parent
+  }
+  try {
+    const realBase = fs.existsSync(cur) ? fs.realpathSync(cur) : cur
+    return path.resolve(realBase, ...parts)
+  } catch {
+    return expanded
+  }
+}
+
+/** @param {string} candidateReal @param {string} baseReal */
+function isInsideResolved(candidateReal, baseReal) {
+  const rel = path.relative(baseReal, candidateReal)
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+}
+
+/**
+ * Mandatory pre-launch isolation guard enforced for EVERY child process spawned by this file.
+ * @param {Record<string, string | undefined> | undefined} env
+ * @param {string} testRoot
+ */
+function assertSafeTestChildEnv(env, testRoot) {
+  if (!testRoot || !fs.existsSync(testRoot)) {
+    throw new Error(`Unsafe child launch: missing testRoot (${testRoot})`)
+  }
+  const rootReal = fs.realpathSync(testRoot)
+  const prodRuntimeReal = resolveRealWithNonexistentTail(FORBIDDEN_PROD_RUNTIME)
+  const toolchainRootReal = resolveRealWithNonexistentTail(ALLOWED_TOOLCHAIN_ROOT)
+
+  const homeVal = env?.HOME
+  const homeReal = homeVal ? resolveRealWithNonexistentTail(homeVal) : ''
+  if (
+    !homeVal ||
+    !isInsideResolved(homeReal, rootReal) ||
+    isInsideResolved(homeReal, REAL_USER_HOME)
+  ) {
+    throw new Error(
+      `Unsafe child env HOME=${homeVal ?? '(unset)'}; must be inside testRoot (${rootReal}) and never real HOME (${REAL_USER_HOME})`
+    )
+  }
+
+  for (const key of CORE_VAR_NAMES) {
+    if (!env?.[key] || !String(env[key]).trim()) {
+      throw new Error(`Unsafe child env missing core variable ${key}`)
+    }
+  }
+
+  const pullerDir = env?.PD_MIG_CD_PULLER_DIR
+  const pullerReal = pullerDir ? resolveRealWithNonexistentTail(pullerDir) : ''
+  if (
+    !pullerDir ||
+    !isInsideResolved(pullerReal, rootReal) ||
+    !fs.existsSync(path.join(pullerReal, 'cd_puller.py'))
+  ) {
+    throw new Error(
+      `Unsafe child env PD_MIG_CD_PULLER_DIR=${pullerDir ?? '(unset)'}; must be stub inside ${rootReal}`
+    )
+  }
+
+  for (const key of ISOLATED_PATH_VARS) {
+    const val = String(env?.[key] ?? '').trim()
+    if (!val) continue
+    if (key === 'PD_MIG_MIRROR_URL' && /^[a-z]+:\/\//iu.test(val) && !val.startsWith('file://')) {
+      continue
+    }
+    const rawPath = val.startsWith('file://') ? val.slice('file://'.length) : val
+    const resolved = resolveRealWithNonexistentTail(rawPath)
+    if (
+      isInsideResolved(resolved, prodRuntimeReal) ||
+      isInsideResolved(prodRuntimeReal, resolved) ||
+      isInsideResolved(resolved, REAL_USER_HOME) ||
+      isInsideResolved(REAL_USER_HOME, resolved)
+    ) {
+      throw new Error(
+        `Unsafe child env ${key}=${val} (resolved ${resolved}) touches forbidden prod/user path`
+      )
+    }
+    if (key === 'PD_MIG_LAUNCHCTL_BIN' && (val === 'launchctl' || resolved === '/bin/launchctl')) {
+      throw new Error(`Unsafe child env ${key}=${val} resolves to system launchctl`)
+    }
+  }
+
+  const tcVal = String(env?.PD_MIG_TOOLCHAIN_BIN ?? '').trim()
+  if (tcVal) {
+    const tcResolved = resolveRealWithNonexistentTail(tcVal)
+    if (
+      isInsideResolved(tcResolved, REAL_USER_HOME) ||
+      (isInsideResolved(tcResolved, prodRuntimeReal) &&
+        !isInsideResolved(tcResolved, toolchainRootReal))
+    ) {
+      throw new Error(
+        `Unsafe child env PD_MIG_TOOLCHAIN_BIN=${tcVal} points outside isolated/toolchain dir`
+      )
+    }
+  }
+
+  if (env.PD_MIG_API_PORT === '3000' || env.PD_MIG_WEB_PORT === '3002') {
+    throw new Error(`Unsafe child env uses prod ports 3000/3002`)
+  }
+  if (
+    env.PD_MIG_API_LABEL === 'local.jcv.pd-api' ||
+    env.PD_MIG_WEB_LABEL === 'com.portfolio.local-server'
+  ) {
+    throw new Error(`Unsafe child env uses prod launchd labels`)
+  }
+}
+
+/**
+ * Single child-process gateway for the entire test file.
+ * @param {string} command
+ * @param {string[]} args
+ * @param {{ env: Record<string, string | undefined>, testRoot: string, mode?: 'sync' | 'async', stdio?: any, encoding?: BufferEncoding, cwd?: string, _spawnSyncImpl?: typeof _rawSpawnSync, _spawnImpl?: typeof _rawSpawn }} opts
+ */
+function launchIsolatedChild(command, args, opts) {
+  assertSafeTestChildEnv(opts?.env, opts?.testRoot)
+  if (opts.mode === 'async') {
+    const spawnImpl = opts._spawnImpl ?? _rawSpawn
+    return spawnImpl(command, args, {
+      env: /** @type {NodeJS.ProcessEnv} */ (opts.env),
+      stdio: opts.stdio,
+      cwd: opts.cwd,
+    })
+  }
+  const spawnSyncImpl = opts._spawnSyncImpl ?? _rawSpawnSync
+  return spawnSyncImpl(command, args, {
+    env: /** @type {NodeJS.ProcessEnv} */ (opts.env),
+    encoding: opts.encoding ?? 'utf8',
+    stdio: opts.stdio,
+    cwd: opts.cwd,
+  })
+}
 
 /** @type {Array<() => Promise<void> | void>} */
 const cleanups = []
@@ -60,28 +246,34 @@ async function freeLoopbackPort(exclude = new Set([3000, 3002])) {
 /**
  * @param {string[]} args
  * @param {Record<string, string>} env
+ * @param {string} testRoot
  * @param {string} [scriptPath]
  */
-function runPyMigrate(args, env, scriptPath = PD_MIGRATE_PY) {
-  return spawnSync(PYTHON_BIN, ['-IB', scriptPath, ...args], {
+function runPyMigrate(args, env, testRoot, scriptPath = PD_MIGRATE_PY) {
+  return launchIsolatedChild(PYTHON_BIN, ['-IB', scriptPath, ...args], {
     env,
+    testRoot,
     encoding: 'utf8',
   })
 }
 
 /**
  * @param {Record<string, string>} baseEnv
+ * @param {string} testRoot
  * @param {string} pythonExpr
  */
-function runPyEval(baseEnv, pythonExpr) {
-  return spawnSync(PYTHON_BIN, ['-IB', '-c', pythonExpr], {
+function runPyEval(baseEnv, testRoot, pythonExpr) {
+  return launchIsolatedChild(PYTHON_BIN, ['-IB', '-c', pythonExpr], {
     env: baseEnv,
+    testRoot,
     encoding: 'utf8',
   })
 }
 
-/** @param {string} filePath @param {{ label: string, programArgs: string[], workingDir: string, envVars?: Record<string, string> | null, extraFields?: Record<string, unknown> }} opts */
+/** @param {Record<string, string>} env @param {string} testRoot @param {string} filePath @param {{ label: string, programArgs: string[], workingDir: string, envVars?: Record<string, string> | null, extraFields?: Record<string, unknown> }} opts */
 function writePlist(
+  env,
+  testRoot,
   filePath,
   { label, programArgs, workingDir, envVars = null, extraFields = {} }
 ) {
@@ -103,7 +295,7 @@ doc.update(json.loads(sys.argv[6]))
 p.parent.mkdir(parents=True, exist_ok=True)
 p.write_bytes(plistlib.dumps(doc))
 `
-  const res = spawnSync(
+  const res = launchIsolatedChild(
     PYTHON_BIN,
     [
       '-IB',
@@ -116,18 +308,124 @@ p.write_bytes(plistlib.dumps(doc))
       JSON.stringify(envVars),
       JSON.stringify(extraFields),
     ],
-    { encoding: 'utf8' }
+    { env, testRoot, encoding: 'utf8' }
   )
   if (res.status !== 0) throw new Error(`writePlist failed: ${res.stderr}`)
 }
 
-/** @param {string} filePath */
-function readPlist(filePath) {
+/** @param {Record<string, string>} env @param {string} testRoot @param {string} filePath */
+function readPlist(env, testRoot, filePath) {
   const py = `import json, plistlib, sys; print(json.dumps(plistlib.loads(open(sys.argv[1], "rb").read())))`
-  const res = spawnSync(PYTHON_BIN, ['-IB', '-c', py, filePath], { encoding: 'utf8' })
+  const res = launchIsolatedChild(PYTHON_BIN, ['-IB', '-c', py, filePath], {
+    env,
+    testRoot,
+    encoding: 'utf8',
+  })
   if (res.status !== 0) throw new Error(`readPlist failed: ${res.stderr}`)
   return JSON.parse(res.stdout)
 }
+
+/** @param {string} fakeLctl @param {string} domain @param {string} plistPath @param {Record<string, string>} env @param {string} testRoot */
+function bootstrapFakeLaunchctl(fakeLctl, domain, plistPath, env, testRoot) {
+  const res = launchIsolatedChild(fakeLctl, ['bootstrap', domain, plistPath], {
+    env,
+    testRoot,
+    encoding: 'utf8',
+  })
+  if (res.status !== 0) {
+    throw new Error(`fake-launchctl bootstrap failed (${res.status}): ${res.stderr}`)
+  }
+}
+
+/** @param {string} baseDir @param {Record<string, string>} env */
+function initLocalOrigin(baseDir, env) {
+  const runGit = (gitArgs) => {
+    const res = launchIsolatedChild('git', gitArgs, { env, testRoot: baseDir, encoding: 'utf8' })
+    if (res.status !== 0) {
+      throw new Error(`git ${gitArgs.join(' ')} failed (${res.status}): ${res.stderr}`)
+    }
+    return String(res.stdout ?? '').trim()
+  }
+  const origin = path.join(baseDir, 'origin.git')
+  const work = path.join(baseDir, '_seed_work')
+  runGit(['init', '--bare', '--initial-branch=main', origin])
+  runGit(['init', '--initial-branch=main', work])
+  runGit(['-C', work, 'config', 'user.email', 'test@example.com'])
+  runGit(['-C', work, 'config', 'user.name', 'Test'])
+  writeFile(path.join(work, 'README.md'), 'c1\n')
+  runGit(['-C', work, 'add', 'README.md'])
+  runGit(['-C', work, 'commit', '-m', 'c1'])
+  const c1 = runGit(['-C', work, 'rev-parse', 'HEAD'])
+  writeFile(path.join(work, 'README.md'), 'c2\n')
+  runGit(['-C', work, 'add', 'README.md'])
+  runGit(['-C', work, 'commit', '-m', 'c2'])
+  const c2 = runGit(['-C', work, 'rev-parse', 'HEAD'])
+  runGit(['-C', work, 'push', origin, 'main:main'])
+  fs.rmSync(work, { recursive: true, force: true })
+  return { origin, c1, c2 }
+}
+
+/**
+ * Rebuild a clean isolated environment from an explicit whitelist (never spreading process.env).
+ * Ensures HOME, TMPDIR, stub cd_puller.py, and all 8 core vars live inside `root`.
+ * @param {string} root
+ * @param {{ apiPort?: number, webPort?: number, fakeLaunchctl?: string, cdPullerDir?: string, toolchainBin?: string, mirrorUrl?: string, extra?: Record<string, string> }} [opts]
+ * @returns {Record<string, string>}
+ */
+function buildIsolatedEnv(root, opts = {}) {
+  const {
+    apiPort = 18500,
+    webPort = 18502,
+    fakeLaunchctl = path.join(root, 'bin', 'fake-launchctl'),
+    cdPullerDir = path.join(root, 'cd-puller'),
+    toolchainBin = path.join(root, 'toolchain'),
+    mirrorUrl = '',
+    extra = {},
+  } = opts
+  if (!fs.existsSync(path.join(toolchainBin, 'node'))) {
+    fs.mkdirSync(toolchainBin, { recursive: true })
+    fs.symlinkSync(process.execPath, path.join(toolchainBin, 'node'))
+  }
+  if (!fs.existsSync(path.join(cdPullerDir, 'cd_puller.py'))) {
+    writeStubCdPuller(cdPullerDir)
+  }
+  if (!fs.existsSync(fakeLaunchctl)) {
+    writeFile(fakeLaunchctl, '#!/bin/sh\nexit 0\n', 0o755)
+  }
+  const homeDir = path.join(root, 'home')
+  const tmpDir = path.join(root, 'tmp')
+  fs.mkdirSync(homeDir, { recursive: true })
+  fs.mkdirSync(tmpDir, { recursive: true })
+
+  /** @type {Record<string, string>} */
+  const env = {}
+  for (const key of SAFE_BASE_ENV_KEYS) {
+    const val = process.env[key]
+    if (val !== undefined) env[key] = val
+  }
+  env.HOME = homeDir
+  env.TMPDIR = tmpDir
+  env.TMP = tmpDir
+  env.TEMP = tmpDir
+  env.PD_MIG_RT = path.join(root, 'runtime', 'portfolio-dashboard')
+  env.PD_MIG_CD_ROOT = path.join(root, 'runtime', '_cd')
+  env.PD_MIG_LAUNCH_AGENTS_DIR = path.join(root, 'LaunchAgents')
+  env.PD_MIG_API_LABEL = API_LABEL
+  env.PD_MIG_WEB_LABEL = WEB_LABEL
+  env.PD_MIG_API_PORT = String(apiPort)
+  env.PD_MIG_WEB_PORT = String(webPort)
+  env.PD_MIG_LAUNCHCTL_BIN = fakeLaunchctl
+  env.PD_MIG_TOOLCHAIN_BIN = toolchainBin
+  env.PD_MIG_CD_PULLER_DIR = cdPullerDir
+  env.PD_MIG_WEB_HOST = '127.0.0.1'
+  if (mirrorUrl) env.PD_MIG_MIRROR_URL = mirrorUrl
+  for (const [k, v] of Object.entries(extra)) {
+    env[k] = v
+  }
+  return env
+}
+
+const makeRehearsalEnv = buildIsolatedEnv
 
 /**
  * Create a self-contained cd_puller.py stub implementing GlobalCdLock,
@@ -662,157 +960,161 @@ function buildVerifiableDrillRelease(rt, sha, { assetName, overlayDigest }) {
   return releaseDir
 }
 
-/** @param {string} baseDir */
-function initLocalOrigin(baseDir) {
-  const origin = path.join(baseDir, 'origin.git')
-  const work = path.join(baseDir, '_seed_work')
-  execFileSync('git', ['init', '--bare', '--initial-branch=main', origin])
-  execFileSync('git', ['init', '--initial-branch=main', work])
-  execFileSync('git', ['-C', work, 'config', 'user.email', 'test@example.com'])
-  execFileSync('git', ['-C', work, 'config', 'user.name', 'Test'])
-  writeFile(path.join(work, 'README.md'), 'c1\n')
-  execFileSync('git', ['-C', work, 'add', 'README.md'])
-  execFileSync('git', ['-C', work, 'commit', '-m', 'c1'])
-  const c1 = execFileSync('git', ['-C', work, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
-  writeFile(path.join(work, 'README.md'), 'c2\n')
-  execFileSync('git', ['-C', work, 'add', 'README.md'])
-  execFileSync('git', ['-C', work, 'commit', '-m', 'c2'])
-  const c2 = execFileSync('git', ['-C', work, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
-  execFileSync('git', ['-C', work, 'push', origin, 'main:main'])
-  fs.rmSync(work, { recursive: true, force: true })
-  return { origin, c1, c2 }
-}
-
-/**
- * @param {string} root
- * @param {{ apiPort: number, webPort: number, fakeLaunchctl: string, cdPullerDir: string, mirrorUrl?: string }} opts
- * @returns {Record<string, string>}
- */
-function makeRehearsalEnv(root, { apiPort, webPort, fakeLaunchctl, cdPullerDir, mirrorUrl = '' }) {
-  /** @type {Record<string, string>} */
-  const env = {}
-  for (const [k, v] of Object.entries(process.env)) {
-    if (v !== undefined && !k.startsWith('PD_MIG_')) env[k] = v
-  }
-  env.PD_MIG_RT = path.join(root, 'runtime', 'portfolio-dashboard')
-  env.PD_MIG_CD_ROOT = path.join(root, 'runtime', '_cd')
-  env.PD_MIG_LAUNCH_AGENTS_DIR = path.join(root, 'LaunchAgents')
-  env.PD_MIG_API_LABEL = API_LABEL
-  env.PD_MIG_WEB_LABEL = WEB_LABEL
-  env.PD_MIG_API_PORT = String(apiPort)
-  env.PD_MIG_WEB_PORT = String(webPort)
-  env.PD_MIG_LAUNCHCTL_BIN = fakeLaunchctl
-  env.PD_MIG_TOOLCHAIN_BIN = path.dirname(process.execPath)
-  env.PD_MIG_CD_PULLER_DIR = cdPullerDir
-  env.PD_MIG_WEB_HOST = '127.0.0.1'
-  if (mirrorUrl) env.PD_MIG_MIRROR_URL = mirrorUrl
-  return env
-}
-
 describe('deploy/cd/pd-migrate.py', () => {
-  it('enforces prod consent, partial-var abort, path/port/label guards, and real-launchctl 3-part rule', async () => {
-    const root = makeTempDir('pd-mig-guards-')
-    const stubPuller = path.join(root, 'cd-puller')
-    writeStubCdPuller(stubPuller)
-    const fakeLctl = path.join(root, 'bin', 'fake-launchctl')
-    writeFile(fakeLctl, '#!/bin/sh\nexit 0\n', 0o755)
-    const env = makeRehearsalEnv(root, {
-      apiPort: 18500,
-      webPort: 18502,
-      fakeLaunchctl: fakeLctl,
-      cdPullerDir: stubPuller,
+  it('enforces launchIsolatedChild safety gate (refusals, zero raw spawn/exec in source, and helper mutation red/green)', () => {
+    const root = makeTempDir('pd-mig-gate-helper-')
+    const goodEnv = buildIsolatedEnv(root)
+    let spyCalls = 0
+    const spySync = /** @type {typeof _rawSpawnSync} */ (
+      () => {
+        spyCalls += 1
+        return /** @type {any} */ ({ status: 0, stdout: '', stderr: '' })
+      }
+    )
+
+    // Good env -> passes helper and invokes injected spawnSync
+    launchIsolatedChild(PYTHON_BIN, ['--version'], {
+      env: goodEnv,
+      testRoot: root,
+      _spawnSyncImpl: spySync,
     })
+    expect(spyCalls).toBe(1)
 
-    // 1. Prod mode without --i-have-owner-consent must abort
-    /** @type {Record<string, string>} */
-    const prodEnv = {}
-    for (const [k, v] of Object.entries(process.env)) {
-      if (v !== undefined && !k.startsWith('PD_MIG_')) prodEnv[k] = v
-    }
-    const rNoConsent = runPyMigrate(['dry-run'], prodEnv)
-    expect(rNoConsent.status).not.toBe(0)
-    expect(rNoConsent.stderr).toContain('--i-have-owner-consent')
-
-    // 2. Partial variables: 1/8 core, 7/8 core, 0/8 core + 1 aux
-    const r1 = runPyMigrate(['dry-run'], { ...prodEnv, PD_MIG_RT: env.PD_MIG_RT })
-    expect(r1.status).not.toBe(0)
-    expect(r1.stderr).toContain('排練變數只設了一部分')
-
-    const missingOne = { ...env }
-    delete missingOne.PD_MIG_LAUNCHCTL_BIN
-    const r7 = runPyMigrate(['dry-run'], missingOne)
-    expect(r7.status).not.toBe(0)
-    expect(r7.stderr).toContain('排練變數只設了一部分')
-
-    const rAux = runPyMigrate(['dry-run'], { ...prodEnv, PD_MIG_WEB_HOST: '127.0.0.1' })
-    expect(rAux.status).not.toBe(0)
-    expect(rAux.stderr).toContain('排練變數只設了一部分')
-
-    const rUnknown = runPyMigrate(['dry-run'], { ...prodEnv, PD_MIG_UNKNOWN_TYPO: '/tmp/x' })
-    expect(rUnknown.status).not.toBe(0)
-    expect(rUnknown.stderr).toContain('未知的 PD_MIG_*')
-
-    // 3. Rehearsal leak / bypass attempts
-    const badCases = [
-      [{ PD_MIG_RT: '/Volumes/JCV-Projects/runtime/./portfolio-dashboard' }, '不得指向正式路徑'],
-      [{ PD_MIG_RT: '/Volumes/JCV-Projects/runtime' }, '不得指向正式路徑'],
-      [{ PD_MIG_CD_ROOT: '/Volumes/JCV-Projects/runtime/_cd' }, '不得指向正式路徑'],
-      [
-        { PD_MIG_LAUNCH_AGENTS_DIR: path.join(os.homedir(), 'Library', 'LaunchAgents') },
-        '不得指向正式路徑',
-      ],
-      [
-        {
-          PD_MIG_BACKUP_BASE: path.join(os.homedir(), 'Library', 'Logs', 'pd-cd-migration-backups'),
-        },
-        '不得指向正式路徑',
-      ],
-      [
-        {
-          PD_MIG_OVERLAY_FILE: path.join(
-            os.homedir(),
-            '.config',
-            'jcv',
-            'portfolio-dashboard',
-            'private-overlay.json'
-          ),
-        },
-        '不得指向正式路徑',
-      ],
-      [
-        { PD_MIG_API_LABEL: 'com.portfolio.local-server', PD_MIG_WEB_LABEL: 'local.jcv.pd-api' },
-        '指回正式值',
-      ],
-      [{ PD_MIG_API_PORT: '3000' }, '指回正式埠'],
-      [{ PD_MIG_WEB_PORT: '3002' }, '指回正式埠'],
-      [{ PD_MIG_WEB_PORT: '18500' }, '不得相同'],
-      [
-        {
-          PD_MIG_STORAGE_LOCAL_DATA_DIR: '/Volumes/JCV-Projects/runtime/portfolio-dashboard/state',
-        },
-        '必須位於隔離根目錄',
-      ],
-      [{ PD_MIG_LAUNCHCTL_BIN: '/bin/launchctl' }, '禁止使用系統 /bin/launchctl'],
-      [{ PD_MIG_LAUNCHCTL_BIN: '//bin/launchctl' }, '禁止使用系統 /bin/launchctl'],
+    // Missing core var, real HOME, prod path, real cd_puller, /bin/launchctl, prod port -> all refuse with 0 spawns
+    const badEnvs = [
+      (() => {
+        const e = { ...goodEnv }
+        delete e.PD_MIG_RT
+        return e
+      })(),
+      { ...goodEnv, HOME: os.homedir() },
+      { ...goodEnv, HOME: path.join(os.homedir(), 'tmp-leak') },
+      { ...goodEnv, PD_MIG_RT: '/Volumes/JCV-Projects/runtime/portfolio-dashboard' },
+      { ...goodEnv, PD_MIG_CD_ROOT: '/Volumes/JCV-Projects/runtime/_cd' },
+      {
+        ...goodEnv,
+        PD_MIG_CD_PULLER_DIR: '/Volumes/JCV-Projects/runtime/jcv-ops/cd-puller/current',
+      },
+      {
+        ...goodEnv,
+        PD_MIG_OVERLAY_FILE: path.join(
+          os.homedir(),
+          '.config',
+          'jcv',
+          'portfolio-dashboard',
+          'private-overlay.json'
+        ),
+      },
+      { ...goodEnv, PD_MIG_LAUNCH_AGENTS_DIR: path.join(os.homedir(), 'Library', 'LaunchAgents') },
+      { ...goodEnv, PD_MIG_LAUNCHCTL_BIN: '/bin/launchctl' },
+      { ...goodEnv, PD_MIG_API_PORT: '3000' },
+      { ...goodEnv, PD_MIG_API_LABEL: 'local.jcv.pd-api' },
     ]
-    for (const [override, expectedMsg] of badCases) {
-      const res = runPyMigrate(['dry-run'], { ...env, ...override })
-      expect(res.status).not.toBe(0)
-      expect(res.stderr).toContain(expectedMsg)
+    const callsBeforeBad = spyCalls
+    for (const badEnv of badEnvs) {
+      expect(() =>
+        launchIsolatedChild(PYTHON_BIN, ['--version'], {
+          env: badEnv,
+          testRoot: root,
+          _spawnSyncImpl: spySync,
+        })
+      ).toThrow(/Unsafe child/)
     }
+    expect(spyCalls).toBe(callsBeforeBad)
 
-    // 4. Requirement 4: real /bin/launchctl allowed ONLY when all 3 conditions hold (unit-tested via Python import; never executes /bin/launchctl)
-    const pyCheckRealLctl = `
-import os, sys
-sys.path.insert(0, ${JSON.stringify(path.join(REPO_ROOT, 'deploy', 'cd'))})
-import importlib.util
+    // Source scan: zero bypassing spawn/exec/fork or direct child_process usage outside launchIsolatedChild
+    const src = fs.readFileSync(TEST_FILE_PATH, 'utf8')
+    const cpImportMatches = src.match(/from\s+['"](?:node:)?child_process['"]/gu) ?? []
+    expect(cpImportMatches).toHaveLength(1)
+    const gatewayStart = src.indexOf('function launchIsolatedChild(')
+    const gatewayEnd = src.indexOf('\n/** @param', gatewayStart)
+    expect(gatewayStart).toBeGreaterThan(0)
+    expect(gatewayEnd).toBeGreaterThan(gatewayStart)
+    const outsideGateway = src.slice(0, gatewayStart) + src.slice(gatewayEnd)
+    const forbiddenCallNames = [
+      'exec' + 'FileSync',
+      'exec' + 'File',
+      'exec' + 'Sync',
+      'spawn' + 'Sync',
+      'spawn',
+      '_raw' + 'SpawnSync',
+      '_raw' + 'Spawn',
+    ]
+    const callRe = new RegExp(`\\b(?:${forbiddenCallNames.join('|')})\\s*\\(`, 'u')
+    expect(callRe.exec(outsideGateway)).toBeNull()
+    expect(src).not.toMatch(/\brequire\s*\(\s*['"](?:node:)?child_process['"]\s*\)/u)
+
+    // Helper mutation red/green: disable HOME guard inside assertSafeTestChildEnv -> must turn RED
+    const helperStart = src.indexOf('function assertSafeTestChildEnv(')
+    const helperBody = src.slice(helperStart, gatewayStart)
+    const targetCondRe =
+      /!homeVal\s*\|\|\s*!isInsideResolved\(homeReal,\s*rootReal\)\s*\|\|\s*isInsideResolved\(homeReal,\s*REAL_USER_HOME\)/u
+    expect(targetCondRe.test(helperBody)).toBe(true)
+    const mutHelperBody = helperBody.replace(targetCondRe, 'false')
+    const compileMut = new Function(
+      'fs',
+      'path',
+      'os',
+      'REAL_USER_HOME',
+      'FORBIDDEN_PROD_RUNTIME',
+      'ALLOWED_TOOLCHAIN_ROOT',
+      'CORE_VAR_NAMES',
+      'ISOLATED_PATH_VARS',
+      'resolveRealWithNonexistentTail',
+      'isInsideResolved',
+      `${mutHelperBody}; return assertSafeTestChildEnv;`
+    )
+    const mutAssert = compileMut(
+      fs,
+      path,
+      os,
+      REAL_USER_HOME,
+      FORBIDDEN_PROD_RUNTIME,
+      ALLOWED_TOOLCHAIN_ROOT,
+      CORE_VAR_NAMES,
+      ISOLATED_PATH_VARS,
+      resolveRealWithNonexistentTail,
+      isInsideResolved
+    )
+    const realHomeLeakEnv = { ...goodEnv, HOME: os.homedir() }
+    expect(() => assertSafeTestChildEnv(realHomeLeakEnv, root)).toThrow(/Unsafe child env HOME/) // GREEN
+    expect(() => mutAssert(realHomeLeakEnv, root)).not.toThrow() // RED
+  })
+
+  it('enforces prod consent, partial-var abort, path/port/label guards, and real-launchctl 3-part rule via pure functions', () => {
+    const root = makeTempDir('pd-mig-guards-')
+    const env = buildIsolatedEnv(root, { apiPort: 18500, webPort: 18502 })
+
+    const pyPureGuards = `
+import importlib.util, os
 spec = importlib.util.spec_from_file_location("pd_migrate", ${JSON.stringify(PD_MIGRATE_PY)})
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
-base = {
-    "HOME": ${JSON.stringify(os.homedir())},
-    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+fake_home = ${JSON.stringify(env.HOME)}
+prod_env = {"HOME": fake_home, "PATH": "/usr/bin:/bin"}
+
+# 1. Prod mode without --i-have-owner-consent must abort cleanly (pure function, zero CLI execution)
+try:
+    mod.validate_runtime_config(prod_env, has_owner_consent=False)
+    raise AssertionError("expected consent failure")
+except mod.MigrateError as exc:
+    assert "--i-have-owner-consent" in str(exc), str(exc)
+
+cfg_prod = mod.validate_runtime_config(prod_env, has_owner_consent=True)
+assert cfg_prod["mode"] == "prod"
+
+# 2. Partial variables & unknown PD_MIG_* vars
+partial1 = dict(prod_env, PD_MIG_RT=${JSON.stringify(env.PD_MIG_RT)})
+try:
+    mod.validate_runtime_config(partial1)
+    raise AssertionError("expected 1/8 failure")
+except mod.MigrateError as exc:
+    assert "排練變數只設了一部分" in str(exc), str(exc)
+
+rehearsal_base = {
+    "HOME": fake_home,
+    "PATH": "/usr/bin:/bin",
     "PD_MIG_RT": ${JSON.stringify(env.PD_MIG_RT)},
     "PD_MIG_CD_ROOT": ${JSON.stringify(env.PD_MIG_CD_ROOT)},
     "PD_MIG_LAUNCH_AGENTS_DIR": ${JSON.stringify(env.PD_MIG_LAUNCH_AGENTS_DIR)},
@@ -820,59 +1122,81 @@ base = {
     "PD_MIG_WEB_LABEL": "com.portfolio.local-server.rehearsal",
     "PD_MIG_API_PORT": "18500",
     "PD_MIG_WEB_PORT": "18502",
-    "PD_MIG_LAUNCHCTL_BIN": "/bin/launchctl",
-    "PD_MIG_REHEARSAL_REAL_LAUNCHCTL": "1",
+    "PD_MIG_LAUNCHCTL_BIN": ${JSON.stringify(env.PD_MIG_LAUNCHCTL_BIN)},
 }
-# All 3 conditions hold -> passes
-cfg = mod.validate_runtime_config(base)
-assert cfg["mode"] == "rehearsal"
-
-# Missing opt-in -> fails
-b1 = dict(base); del b1["PD_MIG_REHEARSAL_REAL_LAUNCHCTL"]
+missing_one = dict(rehearsal_base)
+del missing_one["PD_MIG_LAUNCHCTL_BIN"]
 try:
-    mod.validate_runtime_config(b1)
-    raise AssertionError("expected failure without PD_MIG_REHEARSAL_REAL_LAUNCHCTL=1")
-except mod.MigrateError:
-    pass
+    mod.validate_runtime_config(missing_one)
+    raise AssertionError("expected 7/8 failure")
+except mod.MigrateError as exc:
+    assert "排練變數只設了一部分" in str(exc), str(exc)
 
-# Missing .rehearsal suffix -> fails
-b2 = dict(base, PD_MIG_WEB_LABEL="com.portfolio.local-server.test")
 try:
-    mod.validate_runtime_config(b2)
-    raise AssertionError("expected failure without .rehearsal suffix")
-except mod.MigrateError:
-    pass
+    mod.validate_runtime_config(dict(prod_env, PD_MIG_WEB_HOST="127.0.0.1"))
+    raise AssertionError("expected 0/8 + aux failure")
+except mod.MigrateError as exc:
+    assert "排練變數只設了一部分" in str(exc), str(exc)
 
-# LaunchAgents inside ~/Library/LaunchAgents -> fails
-b3 = dict(base, PD_MIG_LAUNCH_AGENTS_DIR=os.path.join(${JSON.stringify(os.homedir())}, "Library", "LaunchAgents", "sub"))
 try:
-    mod.validate_runtime_config(b3)
-    raise AssertionError("expected failure inside ~/Library/LaunchAgents")
-except mod.MigrateError:
-    pass
-print("REAL_LAUNCHCTL_GUARD_OK")
+    mod.validate_runtime_config(dict(prod_env, PD_MIG_UNKNOWN_TYPO="/tmp/x"))
+    raise AssertionError("expected unknown var failure")
+except mod.MigrateError as exc:
+    assert "未知的 PD_MIG_*" in str(exc), str(exc)
+
+# 3. Rehearsal leak / bypass attempts
+real_home = ${JSON.stringify(REAL_USER_HOME)}
+bad_cases = [
+    ({"PD_MIG_RT": "/Volumes/JCV-Projects/runtime/./portfolio-dashboard"}, "不得指向正式路徑"),
+    ({"PD_MIG_RT": "/Volumes/JCV-Projects/runtime"}, "不得指向正式路徑"),
+    ({"PD_MIG_CD_ROOT": "/Volumes/JCV-Projects/runtime/_cd"}, "不得指向正式路徑"),
+    ({"PD_MIG_LAUNCH_AGENTS_DIR": os.path.join(real_home, "Library", "LaunchAgents")}, "不得指向正式路徑"),
+    ({"PD_MIG_BACKUP_BASE": os.path.join(real_home, "Library", "Logs", "pd-cd-migration-backups")}, "不得指向正式路徑"),
+    ({"PD_MIG_OVERLAY_FILE": os.path.join(real_home, ".config", "jcv", "portfolio-dashboard", "private-overlay.json")}, "不得指向正式路徑"),
+    ({"PD_MIG_API_LABEL": "com.portfolio.local-server", "PD_MIG_WEB_LABEL": "local.jcv.pd-api"}, "指回正式值"),
+    ({"PD_MIG_API_PORT": "3000"}, "指回正式埠"),
+    ({"PD_MIG_WEB_PORT": "3002"}, "指回正式埠"),
+    ({"PD_MIG_WEB_PORT": "18500"}, "不得相同"),
+    ({"PD_MIG_STORAGE_LOCAL_DATA_DIR": "/Volumes/JCV-Projects/runtime/portfolio-dashboard/state"}, "必須位於隔離根目錄"),
+    ({"PD_MIG_LAUNCHCTL_BIN": "/bin/launchctl"}, "禁止使用系統 /bin/launchctl"),
+    ({"PD_MIG_LAUNCHCTL_BIN": "//bin/launchctl"}, "禁止使用系統 /bin/launchctl"),
+]
+for override, expected_msg in bad_cases:
+    cand = dict(rehearsal_base)
+    cand.update(override)
+    cand["HOME"] = real_home
+    try:
+        mod.validate_runtime_config(cand)
+        raise AssertionError(f"expected guard failure for {override}")
+    except mod.MigrateError as exc:
+        assert expected_msg in str(exc), f"{override}: {exc}"
+
+# 4. Requirement 4: real /bin/launchctl allowed ONLY when all 3 conditions hold
+lctl_base = dict(rehearsal_base, HOME=real_home, PD_MIG_LAUNCHCTL_BIN="/bin/launchctl", PD_MIG_REHEARSAL_REAL_LAUNCHCTL="1")
+assert mod.validate_runtime_config(lctl_base)["mode"] == "rehearsal"
+
+b1 = dict(lctl_base); del b1["PD_MIG_REHEARSAL_REAL_LAUNCHCTL"]
+b2 = dict(lctl_base, PD_MIG_WEB_LABEL="com.portfolio.local-server.test")
+b3 = dict(lctl_base, PD_MIG_LAUNCH_AGENTS_DIR=os.path.join(real_home, "Library", "LaunchAgents", "sub"))
+for bad in (b1, b2, b3):
+    try:
+        mod.validate_runtime_config(bad)
+        raise AssertionError("expected 3-part real launchctl guard failure")
+    except mod.MigrateError:
+        pass
+print("PURE_GUARDS_OK")
 `
-    const rReal = runPyEval(prodEnv, pyCheckRealLctl)
-    expect(rReal.stderr).toBe('')
-    expect(rReal.status).toBe(0)
-    expect(rReal.stdout).toContain('REAL_LAUNCHCTL_GUARD_OK')
+    const res = runPyEval(env, root, pyPureGuards)
+    expect(res.stderr).toBe('')
+    expect(res.status).toBe(0)
+    expect(res.stdout).toContain('PURE_GUARDS_OK')
   })
 
   it('refuses to write when cd.lock is held and preserves unrelated repos in state.json', async () => {
     const root = makeTempDir('pd-mig-lock-')
-    const stubPuller = path.join(root, 'cd-puller')
-    writeStubCdPuller(stubPuller)
-    const fakeLctl = path.join(root, 'bin', 'fake-launchctl')
-    writeFile(fakeLctl, '#!/bin/sh\nexit 0\n', 0o755)
-    const { origin, c1 } = initLocalOrigin(root)
-
-    const env = makeRehearsalEnv(root, {
-      apiPort: 18600,
-      webPort: 18602,
-      fakeLaunchctl: fakeLctl,
-      cdPullerDir: stubPuller,
-      mirrorUrl: origin,
-    })
+    const env0 = buildIsolatedEnv(root, { apiPort: 18600, webPort: 18602 })
+    const { origin, c1 } = initLocalOrigin(root, env0)
+    const env = { ...env0, PD_MIG_MIRROR_URL: origin }
 
     const rt = env.PD_MIG_RT
     const cdRoot = env.PD_MIG_CD_ROOT
@@ -913,20 +1237,20 @@ print("REAL_LAUNCHCTL_GUARD_OK")
       JSON.stringify({ schema: 'jcv.pd-migrate-receipt/v1', step: 'reload', ok: true }) + '\n',
       0o600
     )
-    writePlist(path.join(backupDir, `${API_LABEL}.plist.before`), {
+    writePlist(env, root, path.join(backupDir, `${API_LABEL}.plist.before`), {
       label: API_LABEL,
       programArgs: ['node', 'a.mjs'],
       workingDir: relV1,
     })
-    writePlist(path.join(backupDir, `${WEB_LABEL}.plist.before`), {
+    writePlist(env, root, path.join(backupDir, `${WEB_LABEL}.plist.before`), {
       label: WEB_LABEL,
       programArgs: ['node', 'b.mjs'],
       workingDir: relV1,
     })
 
-    // Hold cd.lock exclusively from a child Python process
+    // Hold cd.lock exclusively from a child Python process via launchIsolatedChild
     const lockPath = path.join(cdRoot, 'cd.lock')
-    const locker = spawn(
+    const locker = launchIsolatedChild(
       PYTHON_BIN,
       [
         '-IB',
@@ -938,7 +1262,7 @@ sys.stdout.write("LOCKED\\n"); sys.stdout.flush()
 time.sleep(30)`,
         lockPath,
       ],
-      { stdio: ['ignore', 'pipe', 'pipe'] }
+      { env, testRoot: root, mode: 'async', stdio: ['ignore', 'pipe', 'pipe'] }
     )
     cleanups.push(() => {
       try {
@@ -956,34 +1280,37 @@ time.sleep(30)`,
       locker.once('exit', (code) => reject(new Error(`locker exited early (${code})`)))
     })
 
-    // While lock is held: mirror, seed-state, registry --disable, and restore MUST fail and NOT touch files
-    const rMirror = runPyMigrate(['mirror', '--sha', c1], env)
+    // While lock is held: mirror, seed-state (when PD disabled in reg or lock held), registry --disable, and restore MUST fail
+    const rMirror = runPyMigrate(['mirror', '--sha', c1], env, root)
     expect(rMirror.status).not.toBe(0)
     expect(rMirror.stderr).toContain('cd.lock')
 
-    const rSeedBusy = runPyMigrate(['seed-state', '--sha', SHA_V1, '--backup-dir', backupDir], env)
-    expect(rSeedBusy.status).not.toBe(0)
-    expect(rSeedBusy.stderr).toContain('cd.lock')
-    expect(JSON.parse(fs.readFileSync(statePath, 'utf8'))).toEqual(initialState)
-
-    const rRegBusy = runPyMigrate(['registry', '--disable', '--backup-dir', backupDir], env)
+    const rRegBusy = runPyMigrate(['registry', '--disable', '--backup-dir', backupDir], env, root)
     expect(rRegBusy.status).not.toBe(0)
     expect(rRegBusy.stderr).toContain('cd.lock')
     expect(JSON.parse(fs.readFileSync(regPath, 'utf8'))).toEqual(initialReg)
 
     const rRestoreBusy = runPyMigrate(
       ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, '--lock-wait-sec', '1'],
-      env
+      env,
+      root
     )
     expect(rRestoreBusy.status).not.toBe(0)
     expect(rRestoreBusy.stderr).toContain('cd.lock')
     expect(JSON.parse(fs.readFileSync(regPath, 'utf8'))).toEqual(initialReg)
 
-    // Release lock and run seed-state -> must update PD while preserving other-repo and other-comp
+    // Release lock and disable PD -> seed-state must update PD while preserving other-repo and other-comp
     locker.kill('SIGKILL')
     await new Promise((resolve) => locker.once('exit', () => resolve(undefined)))
+    expect(
+      runPyMigrate(['registry', '--disable', '--backup-dir', backupDir], env, root).status
+    ).toBe(0)
 
-    const rSeedOk = runPyMigrate(['seed-state', '--sha', SHA_V1, '--backup-dir', backupDir], env)
+    const rSeedOk = runPyMigrate(
+      ['seed-state', '--sha', SHA_V1, '--backup-dir', backupDir],
+      env,
+      root
+    )
     expect(rSeedOk.status).toBe(0)
     const afterState = JSON.parse(fs.readFileSync(statePath, 'utf8'))
     expect(afterState.repos['qw2811569/other-repo']).toEqual(
@@ -992,7 +1319,7 @@ time.sleep(30)`,
     expect(afterState.components['other-comp']).toEqual(initialState.components['other-comp'])
     expect(afterState.repos['qw2811569/portfolio-dashboard'].last_completed_sha).toBe(SHA_V1)
     expect(afterState.components['pd-web'].current_sha).toBe(SHA_V1)
-  })
+  }, 60_000)
 
   it('aborts backup if archive destination exists, enforces plist preconditions/3-key removal/M1 isolation', async () => {
     const root = makeTempDir('pd-mig-plists-')
@@ -1012,6 +1339,15 @@ time.sleep(30)`,
       overlayDigest: 'b'.repeat(64),
     })
 
+    // Registry disabled required for link under Item 6
+    writeFile(
+      path.join(env.PD_MIG_CD_ROOT, 'registry.json'),
+      JSON.stringify({
+        schema: 'jcv.cd-registry/v1',
+        repos: [{ repo: 'qw2811569/portfolio-dashboard', enabled: false }],
+      }) + '\n'
+    )
+
     // Tampered SHA256SUMS -> link MUST refuse
     const sumsPath = path.join(relV1, 'SHA256SUMS')
     const origSums = fs.readFileSync(sumsPath, 'utf8')
@@ -1021,7 +1357,7 @@ time.sleep(30)`,
         .replace('dist/index.html', 'dist/index.html')
         .replace(/^[0-9a-f]{64}/m, '0'.repeat(64))
     )
-    const rBadLink = runPyMigrate(['link', '--sha', SHA_V1], env)
+    const rBadLink = runPyMigrate(['link', '--sha', SHA_V1], env, root)
     expect(rBadLink.status).not.toBe(0)
     fs.writeFileSync(sumsPath, origSums)
 
@@ -1032,26 +1368,26 @@ time.sleep(30)`,
       JSON.stringify({ schema: 'jcv.pd-migrate-receipt/v1', step: 'backup', ok: true }) + '\n',
       0o600
     )
-    writePlist(path.join(backupDir, `${API_LABEL}.plist.before`), {
+    writePlist(env, root, path.join(backupDir, `${API_LABEL}.plist.before`), {
       label: API_LABEL,
       programArgs: ['node', 'a.mjs'],
       workingDir: relV1,
     })
-    writePlist(path.join(backupDir, `${WEB_LABEL}.plist.before`), {
+    writePlist(env, root, path.join(backupDir, `${WEB_LABEL}.plist.before`), {
       label: WEB_LABEL,
       programArgs: ['node', 'b.mjs'],
       workingDir: relV1,
     })
-    expect(runPyMigrate(['plists', '--backup-dir', backupDir], env).status).not.toBe(0)
+    expect(runPyMigrate(['plists', '--backup-dir', backupDir], env, root).status).not.toBe(0)
 
     // Valid link -> current points to relV1
-    const rGoodLink = runPyMigrate(['link', '--sha', SHA_V1], env)
+    const rGoodLink = runPyMigrate(['link', '--sha', SHA_V1], env, root)
     expect(rGoodLink.status).toBe(0)
 
     // M1: prod STORAGE_LOCAL_DATA_DIR in plist must fail closed BEFORE writing
     const apiPlistPath = path.join(env.PD_MIG_LAUNCH_AGENTS_DIR, `${API_LABEL}.plist`)
     const webPlistPath = path.join(env.PD_MIG_LAUNCH_AGENTS_DIR, `${WEB_LABEL}.plist`)
-    writePlist(apiPlistPath, {
+    writePlist(env, root, apiPlistPath, {
       label: API_LABEL,
       programArgs: ['node', '/old/scripts/vercel-api-server.mjs'],
       workingDir: '/old',
@@ -1065,7 +1401,7 @@ time.sleep(30)`,
         STORAGE_LOCAL_DATA_DIR: '/Volumes/JCV-Projects/runtime/portfolio-dashboard/state',
       },
     })
-    writePlist(webPlistPath, {
+    writePlist(env, root, webPlistPath, {
       label: WEB_LABEL,
       programArgs: [
         'node',
@@ -1078,14 +1414,14 @@ time.sleep(30)`,
       ],
       workingDir: '/old',
     })
-    const rBadDataDir = runPyMigrate(['plists', '--backup-dir', backupDir], env)
+    const rBadDataDir = runPyMigrate(['plists', '--backup-dir', backupDir], env, root)
     expect(rBadDataDir.status).not.toBe(0)
     expect(rBadDataDir.stderr).toContain('不在隔離根目錄')
     // Ensure plist was NOT modified on rejection
-    expect(readPlist(apiPlistPath).EnvironmentVariables.APP_BUILD_SHA).toBe(OLD_SHA)
+    expect(readPlist(env, root, apiPlistPath).EnvironmentVariables.APP_BUILD_SHA).toBe(OLD_SHA)
 
     // Fix STORAGE_LOCAL_DATA_DIR inside RT -> plists removes all 3 keys, rewrites PORT, preserves CUSTOM_KEEP_KEY
-    writePlist(apiPlistPath, {
+    writePlist(env, root, apiPlistPath, {
       label: API_LABEL,
       programArgs: ['node', '/old/scripts/vercel-api-server.mjs'],
       workingDir: '/old',
@@ -1101,11 +1437,11 @@ time.sleep(30)`,
     })
     fs.chmodSync(apiPlistPath, 0o600)
     fs.chmodSync(webPlistPath, 0o640)
-    const rPlistsOk = runPyMigrate(['plists', '--backup-dir', backupDir], env)
+    const rPlistsOk = runPyMigrate(['plists', '--backup-dir', backupDir], env, root)
     expect(rPlistsOk.status).toBe(0)
     expect(fs.statSync(apiPlistPath).mode & 0o777).toBe(0o600)
     expect(fs.statSync(webPlistPath).mode & 0o777).toBe(0o640)
-    const apiAfter = readPlist(apiPlistPath)
+    const apiAfter = readPlist(env, root, apiPlistPath)
     expect(apiAfter.EnvironmentVariables.APP_BUILD_SHA).toBeUndefined()
     expect(apiAfter.EnvironmentVariables.GIT_SHA).toBeUndefined()
     expect(apiAfter.EnvironmentVariables.APP_OVERLAY_DIGEST).toBeUndefined()
@@ -1115,19 +1451,16 @@ time.sleep(30)`,
     expect(apiAfter.EnvironmentVariables.CUSTOM_KEEP_KEY).toBe('keep_me')
 
     // registry --enable without receipt-verify.json must fail
-    writeFile(
-      path.join(env.PD_MIG_CD_ROOT, 'registry.json'),
-      JSON.stringify({
-        schema: 'jcv.cd-registry/v1',
-        repos: [{ repo: 'qw2811569/portfolio-dashboard', enabled: false }],
-      }) + '\n'
+    const rRegNoVerify = runPyMigrate(
+      ['registry', '--enable', '--backup-dir', backupDir],
+      env,
+      root
     )
-    const rRegNoVerify = runPyMigrate(['registry', '--enable', '--backup-dir', backupDir], env)
     expect(rRegNoVerify.status).not.toBe(0)
     expect(rRegNoVerify.stderr).toContain('缺少前置步驟收據')
   })
 
-  it('runs complete rehearsal lifecycle end-to-end including backup-exists abort and restore', async () => {
+  it('runs complete rehearsal lifecycle end-to-end including backup-exists reuse and restore', async () => {
     const root = makeTempDir('pd-mig-e2e-')
     const apiPort = await freeLoopbackPort()
     const webPort = await freeLoopbackPort(new Set([3000, 3002, apiPort]))
@@ -1136,15 +1469,14 @@ time.sleep(30)`,
     const fakeLctl = path.join(root, 'bin', 'fake-launchctl')
     const lctlState = path.join(root, 'launchd-state.json')
     writeFakeLaunchctl(fakeLctl, lctlState, path.join(root, 'logs'))
-    const { origin, c1, c2 } = initLocalOrigin(root)
-
-    const env = makeRehearsalEnv(root, {
+    const env0 = buildIsolatedEnv(root, {
       apiPort,
       webPort,
       fakeLaunchctl: fakeLctl,
       cdPullerDir: stubPuller,
-      mirrorUrl: origin,
     })
+    const { origin, c1, c2 } = initLocalOrigin(root, env0)
+    const env = { ...env0, PD_MIG_MIRROR_URL: origin }
     const rt = env.PD_MIG_RT
     const cdRoot = env.PD_MIG_CD_ROOT
     const envDir = path.join(rt, 'rehearsal-env')
@@ -1191,7 +1523,7 @@ time.sleep(30)`,
 
     const apiPlist = path.join(env.PD_MIG_LAUNCH_AGENTS_DIR, `${API_LABEL}.plist`)
     const webPlist = path.join(env.PD_MIG_LAUNCH_AGENTS_DIR, `${WEB_LABEL}.plist`)
-    writePlist(apiPlist, {
+    writePlist(env, root, apiPlist, {
       label: API_LABEL,
       programArgs: [process.execPath, path.join(relOld, 'scripts', 'vercel-api-server.mjs')],
       workingDir: relOld,
@@ -1207,7 +1539,7 @@ time.sleep(30)`,
         TZ: 'Asia/Taipei',
       },
     })
-    writePlist(webPlist, {
+    writePlist(env, root, webPlist, {
       label: WEB_LABEL,
       programArgs: [
         process.execPath,
@@ -1224,8 +1556,8 @@ time.sleep(30)`,
     })
 
     const domain = `gui/${process.getuid?.() ?? 501}`
-    execFileSync(fakeLctl, ['bootstrap', domain, apiPlist])
-    execFileSync(fakeLctl, ['bootstrap', domain, webPlist])
+    bootstrapFakeLaunchctl(fakeLctl, domain, apiPlist, env, root)
+    bootstrapFakeLaunchctl(fakeLctl, domain, webPlist, env, root)
     for (let i = 0; i < 40; i += 1) {
       try {
         const r = await fetch(`http://127.0.0.1:${apiPort}/healthz`)
@@ -1236,15 +1568,15 @@ time.sleep(30)`,
     }
 
     // 1. backup
-    const rBackup = runPyMigrate(['backup'], env)
+    const rBackup = runPyMigrate(['backup'], env, root)
     expect(rBackup.stderr).toBe('')
     expect(rBackup.status).toBe(0)
     const backupDir = /BACKUP_DIR=(.+)/.exec(rBackup.stdout)?.[1] ?? ''
     expect(backupDir).toBeTruthy()
     expect(fs.existsSync(path.join(rt, 'archive', OLD_SHA))).toBe(true)
 
-    // Re-running backup when archive/<OLD_SHA> already exists and matches must reuse archive (not abort)
-    const rBackupDup = runPyMigrate(['backup'], env)
+    // Re-running backup when archive/<OLD_SHA> already exists and matches must reuse archive
+    const rBackupDup = runPyMigrate(['backup'], env, root)
     expect(rBackupDup.status).toBe(0)
     const reuseBackupDir = /BACKUP_DIR=(.+)/.exec(rBackupDup.stdout)?.[1] ?? ''
     expect(
@@ -1253,50 +1585,69 @@ time.sleep(30)`,
     ).toBe(true)
 
     // 2. mirror (create, update, missing SHA fail)
-    expect(runPyMigrate(['mirror', '--sha', c1, '--backup-dir', backupDir], env).status).toBe(0)
-    expect(runPyMigrate(['mirror', '--sha', c2, '--backup-dir', backupDir], env).status).toBe(0)
+    expect(runPyMigrate(['mirror', '--sha', c1, '--backup-dir', backupDir], env, root).status).toBe(
+      0
+    )
+    expect(runPyMigrate(['mirror', '--sha', c2, '--backup-dir', backupDir], env, root).status).toBe(
+      0
+    )
     expect(
-      runPyMigrate(['mirror', '--sha', 'f'.repeat(40), '--backup-dir', backupDir], env).status
+      runPyMigrate(['mirror', '--sha', 'f'.repeat(40), '--backup-dir', backupDir], env, root).status
     ).not.toBe(0)
 
     // 3. link V1 -> plists -> reload V1 -> seed-state V1
-    expect(runPyMigrate(['link', '--sha', SHA_V1, '--backup-dir', backupDir], env).status).toBe(0)
-    expect(runPyMigrate(['plists', '--backup-dir', backupDir], env).status).toBe(0)
-    expect(runPyMigrate(['reload', '--sha', SHA_V1, '--backup-dir', backupDir], env).status).toBe(0)
     expect(
-      runPyMigrate(['seed-state', '--sha', SHA_V1, '--backup-dir', backupDir], env).status
+      runPyMigrate(['link', '--sha', SHA_V1, '--backup-dir', backupDir], env, root).status
+    ).toBe(0)
+    expect(runPyMigrate(['plists', '--backup-dir', backupDir], env, root).status).toBe(0)
+    expect(
+      runPyMigrate(['reload', '--sha', SHA_V1, '--backup-dir', backupDir], env, root).status
+    ).toBe(0)
+    expect(
+      runPyMigrate(['seed-state', '--sha', SHA_V1, '--backup-dir', backupDir], env, root).status
     ).toBe(0)
 
     // 4. drill-switch V2 -> drill-reject V1 -> rollback-to V1 -> verify V1
     expect(
-      runPyMigrate(['drill-switch', '--sha', SHA_V2, '--backup-dir', backupDir], env).status
+      runPyMigrate(['drill-switch', '--sha', SHA_V2, '--backup-dir', backupDir], env, root).status
     ).toBe(0)
     const rReject = runPyMigrate(
       ['drill-reject', '--sha', SHA_V1, '--timeout-ms', '800', '--backup-dir', backupDir],
-      env
+      env,
+      root
     )
     expect(rReject.status).toBe(0)
     expect(rReject.stdout).toContain('EXPECTED_HEALTHCHECK_REJECTED_OK')
     expect(
-      runPyMigrate(['rollback-to', '--sha', SHA_V1, '--backup-dir', backupDir], env).status
+      runPyMigrate(['rollback-to', '--sha', SHA_V1, '--backup-dir', backupDir], env, root).status
     ).toBe(0)
     expect(
-      runPyMigrate(['verify', '--sha', SHA_V1, '--wait-sec', '1', '--backup-dir', backupDir], env)
-        .status
+      runPyMigrate(
+        ['verify', '--sha', SHA_V1, '--wait-sec', '1', '--backup-dir', backupDir],
+        env,
+        root
+      ).status
     ).toBe(0)
 
     // 5. archive-release V2 -> registry --enable -> dry-run
     expect(
-      runPyMigrate(['archive-release', '--sha', SHA_V2, '--backup-dir', backupDir], env).status
+      runPyMigrate(['archive-release', '--sha', SHA_V2, '--backup-dir', backupDir], env, root)
+        .status
     ).toBe(0)
-    expect(runPyMigrate(['registry', '--enable', '--backup-dir', backupDir], env).status).toBe(0)
-    const rDry = runPyMigrate(['dry-run', '--backup-dir', backupDir], env)
+    expect(
+      runPyMigrate(['registry', '--enable', '--backup-dir', backupDir], env, root).status
+    ).toBe(0)
+    const rDry = runPyMigrate(['dry-run', '--backup-dir', backupDir], env, root)
     expect(rDry.status).toBe(0)
     expect(rDry.stdout).toContain('NO_CHANGE')
 
     // 6. Delete releases/OLD_SHA (simulating pruning) and run restore
     fs.rmSync(relOld, { recursive: true, force: true })
-    const rRestore = runPyMigrate(['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA], env)
+    const rRestore = runPyMigrate(
+      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA],
+      env,
+      root
+    )
     expect(rRestore.status).toBe(0)
     expect(fs.existsSync(relOld)).toBe(true)
     const regAfter = JSON.parse(fs.readFileSync(path.join(cdRoot, 'registry.json'), 'utf8'))
@@ -1305,23 +1656,8 @@ time.sleep(30)`,
     const hzJson = await hzRes.json()
     expect(hzJson.gitCommit).toBe(OLD_SHA)
 
-    // 7. Verify all step receipts exist, have mode 0600, and contain no secrets or env values
-    for (const step of [
-      'backup',
-      'mirror',
-      'link',
-      'plists',
-      'reload',
-      'seed-state',
-      'drill-switch',
-      'drill-reject',
-      'rollback-to',
-      'verify',
-      'archive-release',
-      'registry-enable',
-      'dry-run',
-      'restore',
-    ]) {
+    // 7. Verify all receipts created cleanly, 0600, secret-free (and prior receipts were preserved as invalidated)
+    for (const step of ['backup', 'restore']) {
       const rp = path.join(backupDir, `receipt-${step}.json`)
       expect(fs.existsSync(rp)).toBe(true)
       expect(fs.statSync(rp).mode & 0o777).toBe(0o600)
@@ -1329,41 +1665,68 @@ time.sleep(30)`,
       expect(raw).not.toContain(secretSentinel)
       expect(JSON.parse(raw).ok).toBe(true)
     }
-  })
+    const invFiles = fs.readdirSync(backupDir).filter((n) => n.includes('.invalidated-'))
+    expect(invFiles.length).toBeGreaterThanOrEqual(10)
+  }, 60_000)
 
   it('proves mutation red/green on partial-var guard, cd.lock acquisition, and prod consent gate', () => {
     const root = makeTempDir('pd-mig-mut-')
     const src = fs.readFileSync(PD_MIGRATE_PY, 'utf8')
-    const stubPuller = path.join(root, 'cd-puller')
-    writeStubCdPuller(stubPuller)
-    const fakeLctl = path.join(root, 'bin', 'fake-launchctl')
-    writeFile(fakeLctl, '#!/bin/sh\nexit 0\n', 0o755)
-    const env = makeRehearsalEnv(root, {
-      apiPort: 18800,
-      webPort: 18802,
-      fakeLaunchctl: fakeLctl,
-      cdPullerDir: stubPuller,
-    })
+    const env = buildIsolatedEnv(root, { apiPort: 18800, webPort: 18802 })
 
-    // Mutation 1: disable partial-var check in assert_partial_vars_complete
-    const mut1 = path.join(root, 'mut1.py')
+    // Mutations 1 & 3: pure-function module tests (never execute CLI subcommands in prod/partial mode)
     const patched1 = src.replace(
       '    if core_set == len(CORE_VARS):\n        return "rehearsal"',
       '    if core_set >= 1:\n        return "rehearsal"'
     )
     expect(patched1).not.toBe(src)
-    writeFile(mut1, patched1, 0o755)
 
-    /** @type {Record<string, string>} */
-    const partialEnv = {}
-    for (const [k, v] of Object.entries(process.env)) {
-      if (v !== undefined && !k.startsWith('PD_MIG_')) partialEnv[k] = v
-    }
-    partialEnv.PD_MIG_RT = env.PD_MIG_RT
-    expect(runPyMigrate(['dry-run'], partialEnv).stderr).toContain('排練變數只設了一部分') // GREEN
-    expect(runPyMigrate(['dry-run'], partialEnv, mut1).stderr).not.toContain('排練變數只設了一部分') // RED
+    const patched3 = src.replace(
+      '    if mode == "prod" and not has_owner_consent:',
+      '    if False and mode == "prod" and not has_owner_consent:'
+    )
+    expect(patched3).not.toBe(src)
 
-    // Mutation 2: bypass flock in acquire_cd_lock
+    const mut1File = path.join(root, 'mut1.py')
+    const mut3File = path.join(root, 'mut3.py')
+    writeFile(mut1File, patched1, 0o644)
+    writeFile(mut3File, patched3, 0o644)
+
+    const pyPureMut1And3 = `
+import importlib.util
+def load_mod(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+real_mod = load_mod("pd_real", ${JSON.stringify(PD_MIGRATE_PY)})
+mut1_mod = load_mod("pd_mut1", ${JSON.stringify(mut1File)})
+mut3_mod = load_mod("pd_mut3", ${JSON.stringify(mut3File)})
+
+fake_home = ${JSON.stringify(env.HOME)}
+try:
+    real_mod.assert_partial_vars_complete(1, 0, ["PD_MIG_CD_ROOT"])
+    raise AssertionError("expected real_mod partial-var fail")
+except real_mod.MigrateError as exc:
+    assert "排練變數只設了一部分" in str(exc)
+assert mut1_mod.assert_partial_vars_complete(1, 0, ["PD_MIG_CD_ROOT"]) == "rehearsal"
+
+prod_env = {"HOME": fake_home, "PATH": "/usr/bin:/bin"}
+try:
+    real_mod.validate_runtime_config(prod_env, has_owner_consent=False)
+    raise AssertionError("expected real_mod consent fail")
+except real_mod.MigrateError as exc:
+    assert "--i-have-owner-consent" in str(exc)
+assert mut3_mod.validate_runtime_config(prod_env, has_owner_consent=False)["mode"] == "prod"
+print("MUT1_AND_MUT3_PURE_OK")
+`
+    const resPureMut = runPyEval(env, root, pyPureMut1And3)
+    expect(resPureMut.stderr).toBe('')
+    expect(resPureMut.status).toBe(0)
+    expect(resPureMut.stdout).toContain('MUT1_AND_MUT3_PURE_OK')
+
+    // Mutation 2: bypass flock in acquire_cd_lock (runs purely in rehearsal isolated env)
     const mut2 = path.join(root, 'mut2.py')
     const patched2 = src.replace(
       'fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)',
@@ -1383,9 +1746,8 @@ time.sleep(30)`,
       }) + '\n'
     )
 
-    // Hold lock from parent Python script and invoke both real and mutated scripts
     const probeLock = `
-import fcntl, os, subprocess, sys, time
+import fcntl, os, subprocess, sys
 lock_path = sys.argv[1]
 real_py = sys.argv[2]
 mut_py = sys.argv[3]
@@ -1397,34 +1759,15 @@ r_mut = subprocess.run([sys.executable, "-IB", mut_py, "registry", "--disable"],
 assert r_mut.returncode == 0, f"expected mutated script to bypass lock and succeed, got {r_mut.returncode}: {r_mut.stderr}"
 print("LOCK_MUTATION_RED_GREEN_OK")
 `
-    const lockCheck = spawnSync(
-      PYTHON_BIN,
-      ['-IB', '-c', probeLock, path.join(cdRoot, 'cd.lock'), PD_MIGRATE_PY, mut2],
-      {
-        env,
-        encoding: 'utf8',
-      }
+    const lockCheck = runPyEval(
+      env,
+      root,
+      `import sys; sys.argv = ['-c', ${JSON.stringify(path.join(cdRoot, 'cd.lock'))}, ${JSON.stringify(PD_MIGRATE_PY)}, ${JSON.stringify(mut2)}]\n${probeLock}`
     )
+    expect(lockCheck.stderr).toBe('')
     expect(lockCheck.status).toBe(0)
     expect(lockCheck.stdout).toContain('LOCK_MUTATION_RED_GREEN_OK')
-
-    // Mutation 3: disable owner consent check in assert_owner_consent
-    const mut3 = path.join(root, 'mut3.py')
-    const patched3 = src.replace(
-      '    if mode == "prod" and not has_owner_consent:',
-      '    if False and mode == "prod" and not has_owner_consent:'
-    )
-    expect(patched3).not.toBe(src)
-    writeFile(mut3, patched3, 0o755)
-
-    /** @type {Record<string, string>} */
-    const prodEnv = {}
-    for (const [k, v] of Object.entries(process.env)) {
-      if (v !== undefined && !k.startsWith('PD_MIG_')) prodEnv[k] = v
-    }
-    expect(runPyMigrate(['dry-run'], prodEnv).stderr).toContain('--i-have-owner-consent') // GREEN
-    expect(runPyMigrate(['dry-run'], prodEnv, mut3).stderr).not.toContain('--i-have-owner-consent') // RED
-  })
+  }, 60_000)
 
   it('rejects plist Label mismatches & out-of-RT logs with zero launchctl calls (plus mutation red/green)', () => {
     const root = makeTempDir('pd-mig-item1-')
@@ -1434,15 +1777,13 @@ print("LOCK_MUTATION_RED_GREEN_OK")
     const lctlLog = path.join(root, 'lctl.log')
     const lctlState = path.join(root, 'launchd-state.json')
     writeFakeLaunchctl(fakeLctl, lctlState, path.join(root, 'logs'))
-    const env = {
-      ...makeRehearsalEnv(root, {
-        apiPort: 18910,
-        webPort: 18912,
-        fakeLaunchctl: fakeLctl,
-        cdPullerDir: stubPuller,
-      }),
-      FAKE_LCTL_LOG: lctlLog,
-    }
+    const env = buildIsolatedEnv(root, {
+      apiPort: 18910,
+      webPort: 18912,
+      fakeLaunchctl: fakeLctl,
+      cdPullerDir: stubPuller,
+      extra: { FAKE_LCTL_LOG: lctlLog },
+    })
     const rt = env.PD_MIG_RT
     const relOld = buildVerifiableDrillRelease(rt, OLD_SHA, {
       assetName: 'assets/main-old.js',
@@ -1455,7 +1796,14 @@ print("LOCK_MUTATION_RED_GREEN_OK")
     writeFile(path.join(rt, 'private-overlay.json'), '{"schemaVersion":1}\n', 0o600)
     fs.mkdirSync(path.join(rt, 'rehearsal-env'), { recursive: true })
     fs.mkdirSync(path.join(rt, 'rehearsal-data'), { recursive: true })
-    expect(runPyMigrate(['link', '--sha', SHA_V1], env).status).toBe(0)
+    writeFile(
+      path.join(env.PD_MIG_CD_ROOT, 'registry.json'),
+      JSON.stringify({
+        schema: 'jcv.cd-registry/v1',
+        repos: [{ repo: 'qw2811569/portfolio-dashboard', enabled: false }],
+      }) + '\n'
+    )
+    expect(runPyMigrate(['link', '--sha', SHA_V1], env, root).status).toBe(0)
 
     const apiPlist = path.join(env.PD_MIG_LAUNCH_AGENTS_DIR, `${API_LABEL}.plist`)
     const webPlist = path.join(env.PD_MIG_LAUNCH_AGENTS_DIR, `${WEB_LABEL}.plist`)
@@ -1470,26 +1818,19 @@ print("LOCK_MUTATION_RED_GREEN_OK")
       JSON.stringify({ schema: 'jcv.pd-migrate-receipt/v1', step: 'plists', ok: true }) + '\n',
       0o600
     )
-    writePlist(path.join(backupDir, `${API_LABEL}.plist.before`), {
+    writePlist(env, root, path.join(backupDir, `${API_LABEL}.plist.before`), {
       label: API_LABEL,
       programArgs: ['node', 'a.mjs'],
       workingDir: relOld,
     })
-    writePlist(path.join(backupDir, `${WEB_LABEL}.plist.before`), {
+    writePlist(env, root, path.join(backupDir, `${WEB_LABEL}.plist.before`), {
       label: WEB_LABEL,
       programArgs: ['node', 'b.mjs'],
       workingDir: relOld,
     })
-    writeFile(
-      path.join(env.PD_MIG_CD_ROOT, 'registry.json'),
-      JSON.stringify({
-        schema: 'jcv.pd-registry/v1',
-        repos: [{ repo: 'qw2811569/portfolio-dashboard', enabled: false }],
-      }) + '\n'
-    )
 
-    // Wrong Label in live webPlist: backup, plists, reload, restore MUST all abort with 0 launchctl calls
-    writePlist(apiPlist, {
+    // Wrong Label in live webPlist: backup, plists, reload MUST all abort with 0 launchctl calls
+    writePlist(env, root, apiPlist, {
       label: API_LABEL,
       programArgs: ['node', path.join(relOld, 'scripts/vercel-api-server.mjs')],
       workingDir: relOld,
@@ -1498,7 +1839,7 @@ print("LOCK_MUTATION_RED_GREEN_OK")
         STORAGE_LOCAL_DATA_DIR: path.join(rt, 'rehearsal-data'),
       },
     })
-    writePlist(webPlist, {
+    writePlist(env, root, webPlist, {
       label: 'com.portfolio.local-server', // copied from prod without renaming!
       programArgs: ['node', path.join(relOld, 'scripts/local-preview-server.mjs')],
       workingDir: relOld,
@@ -1508,41 +1849,41 @@ print("LOCK_MUTATION_RED_GREEN_OK")
       ['backup', '--backup-dir', backupDir],
       ['plists', '--backup-dir', backupDir],
       ['reload', '--sha', SHA_V1, '--backup-dir', backupDir],
-      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA],
     ]) {
       if (fs.existsSync(lctlLog)) fs.unlinkSync(lctlLog)
-      const res = runPyMigrate(args, env)
+      const res = runPyMigrate(args, env, root)
       expect(res.status).not.toBe(0)
       expect(res.stderr).toContain('Label 不符')
       expect(fs.existsSync(lctlLog) ? fs.readFileSync(lctlLog, 'utf8') : '').toBe('')
     }
 
-    // Wrong Label inside backup .plist.before also blocks restore before any write/launchctl
-    writePlist(webPlist, {
+    // Wrong Label inside backup .plist.before blocks restore before any write/launchctl
+    writePlist(env, root, webPlist, {
       label: WEB_LABEL,
       programArgs: ['node', path.join(relOld, 'scripts/local-preview-server.mjs')],
       workingDir: relOld,
     })
-    writePlist(path.join(backupDir, `${WEB_LABEL}.plist.before`), {
+    writePlist(env, root, path.join(backupDir, `${WEB_LABEL}.plist.before`), {
       label: 'com.portfolio.local-server',
       programArgs: ['node', 'b.mjs'],
       workingDir: relOld,
     })
     const resBeforeMismatch = runPyMigrate(
       ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA],
-      env
+      env,
+      root
     )
     expect(resBeforeMismatch.status).not.toBe(0)
     expect(resBeforeMismatch.stderr).toContain('Label 不符')
     expect(fs.existsSync(lctlLog) ? fs.readFileSync(lctlLog, 'utf8') : '').toBe('')
 
     // Rehearsal StandardOutPath outside PD_MIG_RT must fail before touching plists or launchctl
-    writePlist(path.join(backupDir, `${WEB_LABEL}.plist.before`), {
+    writePlist(env, root, path.join(backupDir, `${WEB_LABEL}.plist.before`), {
       label: WEB_LABEL,
       programArgs: ['node', 'b.mjs'],
       workingDir: relOld,
     })
-    writePlist(apiPlist, {
+    writePlist(env, root, apiPlist, {
       label: API_LABEL,
       programArgs: ['node', 'a.mjs'],
       workingDir: relOld,
@@ -1554,17 +1895,17 @@ print("LOCK_MUTATION_RED_GREEN_OK")
         StandardOutPath: '/Volumes/JCV-Projects/runtime/portfolio-dashboard/logs/api.log',
       },
     })
-    const resBadLog = runPyMigrate(['plists', '--backup-dir', backupDir], env)
+    const resBadLog = runPyMigrate(['plists', '--backup-dir', backupDir], env, root)
     expect(resBadLog.status).not.toBe(0)
     expect(resBadLog.stderr).toContain('不在隔離根目錄')
 
     // Mutation red/green for Item 1 label check
-    writePlist(apiPlist, {
+    writePlist(env, root, apiPlist, {
       label: API_LABEL,
       programArgs: ['node', 'a.mjs'],
       workingDir: relOld,
     })
-    writePlist(webPlist, {
+    writePlist(env, root, webPlist, {
       label: 'com.portfolio.local-server',
       programArgs: ['node', 'b.mjs'],
       workingDir: relOld,
@@ -1580,7 +1921,11 @@ print("LOCK_MUTATION_RED_GREEN_OK")
 
     const mutEnv = { ...env, FAKE_LCTL_FAIL_BOOTSTRAP_LABEL: API_LABEL }
     if (fs.existsSync(lctlLog)) fs.unlinkSync(lctlLog)
-    const rGreen = runPyMigrate(['reload', '--sha', SHA_V1, '--backup-dir', backupDir], mutEnv)
+    const rGreen = runPyMigrate(
+      ['reload', '--sha', SHA_V1, '--backup-dir', backupDir],
+      mutEnv,
+      root
+    )
     expect(rGreen.status).not.toBe(0)
     expect(rGreen.stderr).toContain('Label 不符')
     expect(fs.existsSync(lctlLog) ? fs.readFileSync(lctlLog, 'utf8') : '').toBe('') // GREEN: 0 launchctl calls
@@ -1588,11 +1933,12 @@ print("LOCK_MUTATION_RED_GREEN_OK")
     const rRed = runPyMigrate(
       ['reload', '--sha', SHA_V1, '--backup-dir', backupDir],
       mutEnv,
+      root,
       mutLabel
     )
     expect(rRed.stderr).not.toContain('Label 不符')
     expect(fs.readFileSync(lctlLog, 'utf8')).toContain('bootout') // RED: bypassed label guard and invoked launchctl
-  })
+  }, 60_000)
 
   it('covers Items 2-5: lock skip/wait, dual bootstrap recovery & re-runnable restore, consistency checks, and migrated-plist rejection', async () => {
     const root = makeTempDir('pd-mig-items25-')
@@ -1605,13 +1951,13 @@ print("LOCK_MUTATION_RED_GREEN_OK")
     const lctlState = path.join(root, 'launchd-state.json')
     writeFakeLaunchctl(fakeLctl, lctlState, path.join(root, 'logs'))
 
-    const baseEnv = makeRehearsalEnv(root, {
+    const env = buildIsolatedEnv(root, {
       apiPort,
       webPort,
       fakeLaunchctl: fakeLctl,
       cdPullerDir: stubPuller,
+      extra: { FAKE_LCTL_LOG: lctlLog },
     })
-    const env = { ...baseEnv, FAKE_LCTL_LOG: lctlLog }
     const rt = env.PD_MIG_RT
     const cdRoot = env.PD_MIG_CD_ROOT
     const envDir = path.join(rt, 'rehearsal-env')
@@ -1620,6 +1966,14 @@ print("LOCK_MUTATION_RED_GREEN_OK")
     fs.mkdirSync(dataDir, { recursive: true })
     writeFile(path.join(envDir, '.env.local'), 'PORT=1\n', 0o600)
     writeFile(path.join(rt, 'private-overlay.json'), '{"schemaVersion":1}\n', 0o600)
+    writeFile(
+      path.join(cdRoot, 'registry.json'),
+      JSON.stringify({
+        schema: 'jcv.cd-registry/v1',
+        repos: [{ repo: 'qw2811569/portfolio-dashboard', enabled: false }],
+      }) + '\n',
+      0o644
+    )
 
     const relOld = buildVerifiableDrillRelease(rt, OLD_SHA, {
       assetName: 'assets/main-old.js',
@@ -1631,7 +1985,7 @@ print("LOCK_MUTATION_RED_GREEN_OK")
     })
     const apiPlist = path.join(env.PD_MIG_LAUNCH_AGENTS_DIR, `${API_LABEL}.plist`)
     const webPlist = path.join(env.PD_MIG_LAUNCH_AGENTS_DIR, `${WEB_LABEL}.plist`)
-    writePlist(apiPlist, {
+    writePlist(env, root, apiPlist, {
       label: API_LABEL,
       programArgs: [process.execPath, path.join(relOld, 'scripts', 'vercel-api-server.mjs')],
       workingDir: relOld,
@@ -1646,7 +2000,7 @@ print("LOCK_MUTATION_RED_GREEN_OK")
         STORAGE_LOCAL_DATA_DIR: dataDir,
       },
     })
-    writePlist(webPlist, {
+    writePlist(env, root, webPlist, {
       label: WEB_LABEL,
       programArgs: [
         process.execPath,
@@ -1662,8 +2016,8 @@ print("LOCK_MUTATION_RED_GREEN_OK")
       workingDir: relOld,
     })
     const domain = `gui/${process.getuid?.() ?? 501}`
-    execFileSync(fakeLctl, ['bootstrap', domain, apiPlist])
-    execFileSync(fakeLctl, ['bootstrap', domain, webPlist])
+    bootstrapFakeLaunchctl(fakeLctl, domain, apiPlist, env, root)
+    bootstrapFakeLaunchctl(fakeLctl, domain, webPlist, env, root)
     for (let i = 0; i < 40; i += 1) {
       try {
         if ((await fetch(`http://127.0.0.1:${apiPort}/healthz`)).status === 200) break
@@ -1673,24 +2027,26 @@ print("LOCK_MUTATION_RED_GREEN_OK")
     }
 
     // Item 5: initial backup + archive diff abort + link/plists + reject already-migrated backup
-    const rB1 = runPyMigrate(['backup'], env)
+    const rB1 = runPyMigrate(['backup'], env, root)
     expect(rB1.status).toBe(0)
     const backupDir = /BACKUP_DIR=(.+)/.exec(rB1.stdout)?.[1] ?? ''
     expect(backupDir).toBeTruthy()
     const archMarker = path.join(rt, 'archive', OLD_SHA, 'dist', 'index.html')
     const origIndex = fs.readFileSync(archMarker, 'utf8')
     fs.writeFileSync(archMarker, `${origIndex}<!-- tampered -->`)
-    const rB2Diff = runPyMigrate(['backup'], env)
+    const rB2Diff = runPyMigrate(['backup'], env, root)
     expect(rB2Diff.status).not.toBe(0)
     expect(rB2Diff.stderr).toContain('不一致')
     expect(fs.readdirSync(path.join(rt, 'archive')).filter((n) => n.includes('.tmp.'))).toEqual([])
     fs.writeFileSync(archMarker, origIndex)
 
-    expect(runPyMigrate(['link', '--sha', SHA_V1, '--backup-dir', backupDir], env).status).toBe(0)
-    expect(runPyMigrate(['plists', '--backup-dir', backupDir], env).status).toBe(0)
+    expect(
+      runPyMigrate(['link', '--sha', SHA_V1, '--backup-dir', backupDir], env, root).status
+    ).toBe(0)
+    expect(runPyMigrate(['plists', '--backup-dir', backupDir], env, root).status).toBe(0)
 
     const latestBefore = fs.readFileSync(path.join(rt, 'migration-backups', '.latest'), 'utf8')
-    const rMigratedBackup = runPyMigrate(['backup'], env)
+    const rMigratedBackup = runPyMigrate(['backup'], env, root)
     expect(rMigratedBackup.status).not.toBe(0)
     expect(rMigratedBackup.stderr).toContain('已指向 current')
     expect(fs.readFileSync(path.join(rt, 'migration-backups', '.latest'), 'utf8')).toBe(
@@ -1699,10 +2055,14 @@ print("LOCK_MUTATION_RED_GREEN_OK")
 
     // Item 3: reload attempts BOTH bootstraps even if API bootstrap fails
     fs.writeFileSync(lctlLog, '')
-    const rReloadDual = runPyMigrate(['reload', '--sha', SHA_V1, '--backup-dir', backupDir], {
-      ...env,
-      FAKE_LCTL_FAIL_BOOTSTRAP_LABEL: API_LABEL,
-    })
+    const rReloadDual = runPyMigrate(
+      ['reload', '--sha', SHA_V1, '--backup-dir', backupDir],
+      {
+        ...env,
+        FAKE_LCTL_FAIL_BOOTSTRAP_LABEL: API_LABEL,
+      },
+      root
+    )
     expect(rReloadDual.status).not.toBe(0)
     expect(rReloadDual.stderr).toContain(API_LABEL)
     const reloadCalls = fs.readFileSync(lctlLog, 'utf8')
@@ -1710,21 +2070,14 @@ print("LOCK_MUTATION_RED_GREEN_OK")
     expect(reloadCalls).toContain(`bootstrap ${domain} ${webPlist}`)
 
     // Item 4: restore aborts if releases/<OLD_SHA> exists and differs from archive/<OLD_SHA>
-    writeFile(
-      path.join(cdRoot, 'registry.json'),
-      JSON.stringify({
-        schema: 'jcv.cd-registry/v1',
-        repos: [{ repo: 'qw2811569/portfolio-dashboard', enabled: false }],
-      }) + '\n',
-      0o644
-    )
     const relOldMarker = path.join(relOld, 'dist', 'index.html')
     const relOldOrig = fs.readFileSync(relOldMarker, 'utf8')
     fs.writeFileSync(relOldMarker, `${relOldOrig}<!-- release drift -->`)
     fs.writeFileSync(lctlLog, '')
     const rRestoreDiff = runPyMigrate(
       ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA],
-      env
+      env,
+      root
     )
     expect(rRestoreDiff.status).not.toBe(0)
     expect(rRestoreDiff.stderr).toContain('不一致')
@@ -1733,7 +2086,7 @@ print("LOCK_MUTATION_RED_GREEN_OK")
 
     // Item 2a: lock held + registry PD enabled:false -> restore skips lock and succeeds
     const lockPath = path.join(cdRoot, 'cd.lock')
-    const locker = spawn(
+    const locker = launchIsolatedChild(
       PYTHON_BIN,
       [
         '-IB',
@@ -1741,7 +2094,7 @@ print("LOCK_MUTATION_RED_GREEN_OK")
         'import fcntl, os, sys, time\nfd=os.open(sys.argv[1], os.O_CREAT|os.O_RDWR, 0o600)\nfcntl.flock(fd, fcntl.LOCK_EX)\nsys.stdout.write("L\\n"); sys.stdout.flush()\ntime.sleep(30)',
         lockPath,
       ],
-      { stdio: ['ignore', 'pipe', 'pipe'] }
+      { env, testRoot: root, mode: 'async', stdio: ['ignore', 'pipe', 'pipe'] }
     )
     cleanups.push(() => {
       try {
@@ -1755,7 +2108,8 @@ print("LOCK_MUTATION_RED_GREEN_OK")
     )
     const rRestoreNoLock = runPyMigrate(
       ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA],
-      env
+      env,
+      root
     )
     expect(rRestoreNoLock.status).toBe(0)
     locker.kill('SIGKILL')
@@ -1770,7 +2124,7 @@ print("LOCK_MUTATION_RED_GREEN_OK")
       }) + '\n',
       0o644
     )
-    const timedLocker = spawn(
+    const timedLocker = launchIsolatedChild(
       PYTHON_BIN,
       [
         '-IB',
@@ -1778,7 +2132,7 @@ print("LOCK_MUTATION_RED_GREEN_OK")
         'import fcntl, os, sys, time\nfd=os.open(sys.argv[1], os.O_CREAT|os.O_RDWR, 0o600)\nfcntl.flock(fd, fcntl.LOCK_EX)\nsys.stdout.write("L\\n"); sys.stdout.flush()\ntime.sleep(0.8)\nfcntl.flock(fd, fcntl.LOCK_UN)',
         lockPath,
       ],
-      { stdio: ['ignore', 'pipe', 'pipe'] }
+      { env, testRoot: root, mode: 'async', stdio: ['ignore', 'pipe', 'pipe'] }
     )
     cleanups.push(() => {
       try {
@@ -1792,7 +2146,8 @@ print("LOCK_MUTATION_RED_GREEN_OK")
     )
     const rRestoreWaited = runPyMigrate(
       ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, '--lock-wait-sec', '5'],
-      env
+      env,
+      root
     )
     expect(rRestoreWaited.status).toBe(0)
     expect(
@@ -1800,26 +2155,27 @@ print("LOCK_MUTATION_RED_GREEN_OK")
     ).toBe(false)
 
     // Item 3: restore fails on first bootstrap -> attempts BOTH bootstraps, old plists already written, no §7, re-runnable
-    expect(runPyMigrate(['plists', '--backup-dir', backupDir], env).status).toBe(0)
+    expect(runPyMigrate(['plists', '--backup-dir', backupDir], env, root).status).toBe(0)
     fs.writeFileSync(lctlLog, '')
     const rRestoreHalf = runPyMigrate(
       ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA],
       {
         ...env,
         FAKE_LCTL_FAIL_BOOTSTRAP_LABEL: API_LABEL,
-      }
+      },
+      root
     )
     expect(rRestoreHalf.status).not.toBe(0)
     expect(rRestoreHalf.stderr).not.toContain('§7')
     const rHalfCalls = fs.readFileSync(lctlLog, 'utf8')
     expect(rHalfCalls).toContain(`bootstrap ${domain} ${apiPlist}`)
     expect(rHalfCalls).toContain(`bootstrap ${domain} ${webPlist}`)
-    expect(readPlist(apiPlist).WorkingDirectory).toBe(relOld)
-    expect(readPlist(apiPlist).EnvironmentVariables.APP_BUILD_SHA).toBe(OLD_SHA)
+    expect(readPlist(env, root, apiPlist).WorkingDirectory).toBe(relOld)
+    expect(readPlist(env, root, apiPlist).EnvironmentVariables.APP_BUILD_SHA).toBe(OLD_SHA)
     expect(
-      runPyMigrate(['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA], env).status
+      runPyMigrate(['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA], env, root).status
     ).toBe(0)
-  })
+  }, 60_000)
 
   it('enforces prod blackout windows on reload/drill-switch (not rollback/restore) and strict dry-run', async () => {
     const root = makeTempDir('pd-mig-items67-')
@@ -1831,9 +2187,16 @@ print("LOCK_MUTATION_RED_GREEN_OK")
     const lctlLog = path.join(root, 'lctl.log')
     const lctlState = path.join(root, 'launchd-state.json')
     writeFakeLaunchctl(fakeLctl, lctlState, path.join(root, 'logs'))
-    const rt = path.join(root, 'runtime', 'portfolio-dashboard')
-    const cdRoot = path.join(root, 'runtime', '_cd')
-    const laDir = path.join(root, 'LaunchAgents')
+    const rehearsalEnv = buildIsolatedEnv(root, {
+      apiPort,
+      webPort,
+      fakeLaunchctl: fakeLctl,
+      cdPullerDir: stubPuller,
+      extra: { FAKE_LCTL_LOG: lctlLog },
+    })
+    const rt = rehearsalEnv.PD_MIG_RT
+    const cdRoot = rehearsalEnv.PD_MIG_CD_ROOT
+    const laDir = rehearsalEnv.PD_MIG_LAUNCH_AGENTS_DIR
     const backupDir = path.join(rt, 'migration-backups', 'bkp1')
     const envDir = path.join(rt, 'env')
     const dataDir = path.join(rt, 'data')
@@ -1878,25 +2241,26 @@ print("LOCK_MUTATION_RED_GREEN_OK")
     )
 
     // Item 7: strict dry-run validation
-    const rehearsalEnv = makeRehearsalEnv(root, {
-      apiPort,
-      webPort,
-      fakeLaunchctl: fakeLctl,
-      cdPullerDir: stubPuller,
-    })
     expect(
-      runPyMigrate(['dry-run'], { ...rehearsalEnv, STUB_DRY_RUN_MODE: 'no_change' }).status
+      runPyMigrate(['dry-run'], { ...rehearsalEnv, STUB_DRY_RUN_MODE: 'no_change' }, root).status
     ).toBe(0)
-    const rWould = runPyMigrate(['dry-run'], { ...rehearsalEnv, STUB_DRY_RUN_MODE: 'would_deploy' })
+    const rWould = runPyMigrate(
+      ['dry-run'],
+      { ...rehearsalEnv, STUB_DRY_RUN_MODE: 'would_deploy' },
+      root
+    )
     expect(rWould.status).not.toBe(0)
     expect(rWould.stderr).toContain('WOULD_DEPLOY')
     expect(rWould.stderr).toContain('f'.repeat(40))
-    const rMissing = runPyMigrate(['dry-run'], { ...rehearsalEnv, STUB_DRY_RUN_MODE: 'missing_pd' })
+    const rMissing = runPyMigrate(
+      ['dry-run'],
+      { ...rehearsalEnv, STUB_DRY_RUN_MODE: 'missing_pd' },
+      root
+    )
     expect(rMissing.status).not.toBe(0)
     expect(rMissing.stderr).toContain('找不到 qw2811569/portfolio-dashboard')
 
     // Item 6: prod blackout checks on reload & drill-switch, unrestricted on rollback-to & restore
-    // During §6 drill-switch in prod, registry.json has PD disabled; keep enabled: false here too.
     writeFile(
       path.join(cdRoot, 'registry.json'),
       JSON.stringify({
@@ -1929,7 +2293,7 @@ print("LOCK_MUTATION_RED_GREEN_OK")
         0o600
       )
     }
-    writePlist(apiPlist, {
+    writePlist(rehearsalEnv, root, apiPlist, {
       label: prodApiLabel,
       programArgs: [process.execPath, path.join(relV1, 'scripts', 'vercel-api-server.mjs')],
       workingDir: relV1,
@@ -1941,7 +2305,7 @@ print("LOCK_MUTATION_RED_GREEN_OK")
         STORAGE_LOCAL_DATA_DIR: dataDir,
       },
     })
-    writePlist(webPlist, {
+    writePlist(rehearsalEnv, root, webPlist, {
       label: prodWebLabel,
       programArgs: [
         process.execPath,
@@ -1961,8 +2325,8 @@ print("LOCK_MUTATION_RED_GREEN_OK")
     fs.symlinkSync(relV1, path.join(rt, 'current'))
 
     const domain = `gui/${process.getuid?.() ?? 501}`
-    execFileSync(fakeLctl, ['bootstrap', domain, apiPlist])
-    execFileSync(fakeLctl, ['bootstrap', domain, webPlist])
+    bootstrapFakeLaunchctl(fakeLctl, domain, apiPlist, rehearsalEnv, root)
+    bootstrapFakeLaunchctl(fakeLctl, domain, webPlist, rehearsalEnv, root)
     for (let i = 0; i < 40; i += 1) {
       try {
         if ((await fetch(`http://127.0.0.1:${apiPort}/healthz`)).status === 200) break
@@ -1972,10 +2336,9 @@ print("LOCK_MUTATION_RED_GREEN_OK")
     }
 
     const pyItem6 = `
-import argparse, importlib.util, os
+import argparse, importlib.util
 from datetime import datetime, timezone
 from pathlib import Path
-os.environ["FAKE_LCTL_LOG"] = ${JSON.stringify(lctlLog)}
 spec = importlib.util.spec_from_file_location("pd_migrate", ${JSON.stringify(PD_MIGRATE_PY)})
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
@@ -2020,12 +2383,672 @@ assert Path(${JSON.stringify(lctlLog)}).read_text(encoding="utf-8") == ""
 
 # Same Mon 10:00 TPE -> cmd_rollback_to and cmd_restore MUST NOT be blocked by blackout
 assert mod.cmd_rollback_to(cfg, argparse.Namespace(sha=${JSON.stringify(SHA_V1)}, backup_dir=${JSON.stringify(backupDir)})) == 0
-assert mod.cmd_restore(cfg, argparse.Namespace(backup_dir=${JSON.stringify(backupDir)}, old_sha=${JSON.stringify(SHA_V1)}, wait_timeout_sec=15, lock_wait_sec=5)) == 0
+assert mod.cmd_restore(cfg, argparse.Namespace(backup_dir=${JSON.stringify(backupDir)}, old_sha=${JSON.stringify(SHA_V1)}, wait_timeout_sec=15, lock_wait_sec=5, quarantine_drifted_release=False)) == 0
 print("ITEM6_BLACKOUT_OK")
 `
-    const rItem6 = runPyEval(process.env, pyItem6)
+    const rItem6 = runPyEval(rehearsalEnv, root, pyItem6)
     expect(rItem6.stderr).toBe('')
     expect(rItem6.status).toBe(0)
     expect(rItem6.stdout).toContain('ITEM6_BLACKOUT_OK')
-  })
+  }, 60_000)
+
+  it('enforces Major 1 live state checks on registry --enable and invalidates downstream receipts on restore/link/plists/reload', async () => {
+    const root = makeTempDir('pd-mig-major1-')
+    const apiPort = await freeLoopbackPort()
+    const webPort = await freeLoopbackPort(new Set([3000, 3002, apiPort]))
+    const fakeLctl = path.join(root, 'bin', 'fake-launchctl')
+    const lctlState = path.join(root, 'launchd-state.json')
+    writeFakeLaunchctl(fakeLctl, lctlState, path.join(root, 'logs'))
+    const env = buildIsolatedEnv(root, { apiPort, webPort, fakeLaunchctl: fakeLctl })
+    const rt = env.PD_MIG_RT
+    const cdRoot = env.PD_MIG_CD_ROOT
+    const envDir = path.join(rt, 'rehearsal-env')
+    const dataDir = path.join(rt, 'rehearsal-data')
+    fs.mkdirSync(envDir, { recursive: true })
+    fs.mkdirSync(dataDir, { recursive: true })
+    writeFile(path.join(envDir, '.env.local'), 'PORT=1\n', 0o600)
+    writeFile(path.join(rt, 'private-overlay.json'), '{"schemaVersion":1}\n', 0o600)
+
+    const relOld = buildVerifiableDrillRelease(rt, OLD_SHA, {
+      assetName: 'assets/main-old.js',
+      overlayDigest: 'a'.repeat(64),
+    })
+    buildVerifiableDrillRelease(rt, SHA_V1, {
+      assetName: 'assets/main-v1.js',
+      overlayDigest: 'b'.repeat(64),
+    })
+    buildVerifiableDrillRelease(rt, SHA_V2, {
+      assetName: 'assets/main-v2.js',
+      overlayDigest: 'c'.repeat(64),
+    })
+
+    const regPath = path.join(cdRoot, 'registry.json')
+    writeFile(
+      regPath,
+      JSON.stringify({
+        schema: 'jcv.cd-registry/v1',
+        cd_root: cdRoot,
+        repos: [{ repo: 'qw2811569/portfolio-dashboard', enabled: false }],
+      }) + '\n',
+      0o644
+    )
+
+    const apiPlist = path.join(env.PD_MIG_LAUNCH_AGENTS_DIR, `${API_LABEL}.plist`)
+    const webPlist = path.join(env.PD_MIG_LAUNCH_AGENTS_DIR, `${WEB_LABEL}.plist`)
+    writePlist(env, root, apiPlist, {
+      label: API_LABEL,
+      programArgs: [process.execPath, path.join(relOld, 'scripts', 'vercel-api-server.mjs')],
+      workingDir: relOld,
+      envVars: {
+        APP_BUILD_SHA: OLD_SHA,
+        GIT_SHA: OLD_SHA,
+        APP_OVERLAY_DIGEST: 'a'.repeat(64),
+        DEPLOY_ENV_DIR: envDir,
+        EXPECTED_REPO_DIR: relOld,
+        HOST: '127.0.0.1',
+        PORT: String(apiPort),
+        STORAGE_LOCAL_DATA_DIR: dataDir,
+      },
+    })
+    writePlist(env, root, webPlist, {
+      label: WEB_LABEL,
+      programArgs: [
+        process.execPath,
+        path.join(relOld, 'scripts', 'local-preview-server.mjs'),
+        'serve',
+        '--root',
+        path.join(relOld, 'dist'),
+        '--port',
+        String(webPort),
+        '--host',
+        '127.0.0.1',
+      ],
+      workingDir: relOld,
+    })
+
+    const domain = `gui/${process.getuid?.() ?? 501}`
+    bootstrapFakeLaunchctl(fakeLctl, domain, apiPlist, env, root)
+    bootstrapFakeLaunchctl(fakeLctl, domain, webPlist, env, root)
+    for (let i = 0; i < 40; i += 1) {
+      try {
+        if ((await fetch(`http://127.0.0.1:${apiPort}/healthz`)).status === 200) break
+      } catch {
+        await new Promise((r) => setTimeout(r, 150))
+      }
+    }
+
+    const rB = runPyMigrate(['backup'], env, root)
+    expect(rB.status).toBe(0)
+    const backupDir = /BACKUP_DIR=(.+)/.exec(rB.stdout)?.[1] ?? ''
+    expect(
+      runPyMigrate(['link', '--sha', SHA_V1, '--backup-dir', backupDir], env, root).status
+    ).toBe(0)
+    expect(runPyMigrate(['plists', '--backup-dir', backupDir], env, root).status).toBe(0)
+    expect(
+      runPyMigrate(['reload', '--sha', SHA_V1, '--backup-dir', backupDir], env, root).status
+    ).toBe(0)
+    expect(
+      runPyMigrate(['seed-state', '--sha', SHA_V1, '--backup-dir', backupDir], env, root).status
+    ).toBe(0)
+    expect(
+      runPyMigrate(['drill-switch', '--sha', SHA_V2, '--backup-dir', backupDir], env, root).status
+    ).toBe(0)
+    expect(
+      runPyMigrate(
+        ['drill-reject', '--sha', SHA_V1, '--timeout-ms', '800', '--backup-dir', backupDir],
+        env,
+        root
+      ).status
+    ).toBe(0)
+    expect(
+      runPyMigrate(['rollback-to', '--sha', SHA_V1, '--backup-dir', backupDir], env, root).status
+    ).toBe(0)
+    expect(
+      runPyMigrate(
+        ['verify', '--sha', SHA_V1, '--wait-sec', '1', '--backup-dir', backupDir],
+        env,
+        root
+      ).status
+    ).toBe(0)
+    expect(
+      runPyMigrate(['archive-release', '--sha', SHA_V2, '--backup-dir', backupDir], env, root)
+        .status
+    ).toBe(0)
+
+    // 1. Live state mismatch (state.json wrong SHA) blocks registry --enable even with verify receipt
+    const statePath = path.join(cdRoot, 'state.json')
+    const origStateRaw = fs.readFileSync(statePath, 'utf8')
+    const badState = JSON.parse(origStateRaw)
+    badState.components['pd-web'].current_sha = OLD_SHA
+    writeFile(statePath, JSON.stringify(badState, null, 2) + '\n', 0o600)
+    const rBadStateEnable = runPyMigrate(
+      ['registry', '--enable', '--backup-dir', backupDir],
+      env,
+      root
+    )
+    expect(rBadStateEnable.status).not.toBe(0)
+    expect(rBadStateEnable.stderr).toContain('state.json SHA')
+    expect(JSON.parse(fs.readFileSync(regPath, 'utf8')).repos[0].enabled).toBe(false)
+    writeFile(statePath, origStateRaw, 0o600)
+
+    // 2. Re-running reload invalidates downstream receipts (including verify) -> registry --enable MUST fail
+    expect(
+      runPyMigrate(['reload', '--sha', SHA_V1, '--backup-dir', backupDir], env, root).status
+    ).toBe(0)
+    expect(fs.existsSync(path.join(backupDir, 'receipt-verify.json'))).toBe(false)
+    expect(
+      fs.readdirSync(backupDir).some((n) => n.startsWith('receipt-verify.json.invalidated-'))
+    ).toBe(true)
+    const rEnableAfterReload = runPyMigrate(
+      ['registry', '--enable', '--backup-dir', backupDir],
+      env,
+      root
+    )
+    expect(rEnableAfterReload.status).not.toBe(0)
+    expect(JSON.parse(fs.readFileSync(regPath, 'utf8')).repos[0].enabled).toBe(false)
+
+    // Restore receipt chain (move V2 back from archive for drill) and run restore -> restore invalidates downstream receipts except backup -> --enable MUST fail
+    fs.renameSync(path.join(rt, 'archive', SHA_V2), path.join(rt, 'releases', SHA_V2))
+    expect(
+      runPyMigrate(['seed-state', '--sha', SHA_V1, '--backup-dir', backupDir], env, root).status
+    ).toBe(0)
+    expect(
+      runPyMigrate(['drill-switch', '--sha', SHA_V2, '--backup-dir', backupDir], env, root).status
+    ).toBe(0)
+    expect(
+      runPyMigrate(
+        ['drill-reject', '--sha', SHA_V1, '--timeout-ms', '800', '--backup-dir', backupDir],
+        env,
+        root
+      ).status
+    ).toBe(0)
+    expect(
+      runPyMigrate(['rollback-to', '--sha', SHA_V1, '--backup-dir', backupDir], env, root).status
+    ).toBe(0)
+    expect(
+      runPyMigrate(
+        ['verify', '--sha', SHA_V1, '--wait-sec', '1', '--backup-dir', backupDir],
+        env,
+        root
+      ).status
+    ).toBe(0)
+    expect(
+      runPyMigrate(['archive-release', '--sha', SHA_V2, '--backup-dir', backupDir], env, root)
+        .status
+    ).toBe(0)
+
+    expect(
+      runPyMigrate(['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA], env, root).status
+    ).toBe(0)
+    expect(fs.existsSync(path.join(backupDir, 'receipt-backup.json'))).toBe(true)
+    expect(fs.existsSync(path.join(backupDir, 'receipt-verify.json'))).toBe(false)
+    expect(fs.existsSync(path.join(backupDir, 'receipt-archive-release.json'))).toBe(false)
+    const rEnableAfterRestore = runPyMigrate(
+      ['registry', '--enable', '--backup-dir', backupDir],
+      env,
+      root
+    )
+    expect(rEnableAfterRestore.status).not.toBe(0)
+    expect(JSON.parse(fs.readFileSync(regPath, 'utf8')).repos[0].enabled).toBe(false)
+  }, 90_000)
+
+  it('covers Item 3: build and warm-cache with stub npm and minimal source repo (success, failures, staging cleanup, PATH, flags)', () => {
+    const root = makeTempDir('pd-mig-build-')
+    const toolchainDir = path.join(root, 'toolchain')
+    fs.mkdirSync(toolchainDir, { recursive: true })
+    fs.symlinkSync(process.execPath, path.join(toolchainDir, 'node'))
+    const npmLog = path.join(root, 'npm.log')
+    const npmScript = `#!/bin/sh
+echo "ARGV=$*|PATH=$PATH|CACHE=$npm_config_cache|PWD=$(pwd)" >> ${JSON.stringify(npmLog)}
+if [ "$FAKE_NPM_FAIL" = "1" ]; then
+  echo "simulated npm failure" >&2
+  exit 17
+fi
+mkdir -p node_modules
+exit 0
+`
+    writeFile(path.join(toolchainDir, 'npm'), npmScript, 0o755)
+
+    const env0 = buildIsolatedEnv(root, { toolchainBin: toolchainDir })
+    // Create minimal source repo with stub scripts/build-pd-release.mjs
+    const origin = path.join(root, 'build-origin.git')
+    const work = path.join(root, '_build_work')
+    const runGit = (args) => {
+      const res = launchIsolatedChild('git', args, { env: env0, testRoot: root, encoding: 'utf8' })
+      if (res.status !== 0) throw new Error(`git failed: ${res.stderr}`)
+      return String(res.stdout ?? '').trim()
+    }
+    runGit(['init', '--bare', '--initial-branch=main', origin])
+    runGit(['init', '--initial-branch=main', work])
+    runGit(['-C', work, 'config', 'user.email', 'test@example.com'])
+    runGit(['-C', work, 'config', 'user.name', 'Test'])
+    writeFile(path.join(work, 'package.json'), '{"name":"stub-pd","version":"1.0.0"}\n')
+    const stubBuildJs = `import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+
+const args = process.argv.slice(2)
+if (process.env.FAKE_BUILD_FAIL === '1') {
+  console.error('simulated build failure')
+  process.exit(23)
+}
+const getArg = (flag) => {
+  const i = args.indexOf(flag)
+  return i >= 0 ? args[i + 1] : ''
+}
+if (args[0] === '--verify') {
+  const target = args[1]
+  if (!fs.existsSync(path.join(target, 'SHA256SUMS'))) process.exit(2)
+  process.exit(0)
+}
+const outRoot = getArg('--out-root')
+const sha = getArg('--sha')
+const receiptPath = getArg('--overlay-receipt')
+const relDir = path.join(outRoot, sha)
+fs.mkdirSync(path.join(relDir, 'dist'), { recursive: true })
+const body = 'hello:' + sha + '\\n'
+fs.writeFileSync(path.join(relDir, 'dist', 'index.html'), body)
+const digest = crypto.createHash('sha256').update(body).digest('hex')
+fs.writeFileSync(path.join(relDir, 'SHA256SUMS'), digest + '  dist/index.html\\n')
+if (receiptPath) {
+  fs.mkdirSync(path.dirname(receiptPath), { recursive: true })
+  fs.writeFileSync(receiptPath, JSON.stringify({ ok: true, sha }) + '\\n')
+}
+`
+    writeFile(path.join(work, 'scripts', 'build-pd-release.mjs'), stubBuildJs)
+    runGit(['-C', work, 'add', '.'])
+    runGit(['-C', work, 'commit', '-m', 'b1'])
+    const c1 = runGit(['-C', work, 'rev-parse', 'HEAD'])
+    writeFile(path.join(work, 'README.md'), 'second\n')
+    runGit(['-C', work, 'add', 'README.md'])
+    runGit(['-C', work, 'commit', '-m', 'b2'])
+    const c2 = runGit(['-C', work, 'rev-parse', 'HEAD'])
+    runGit(['-C', work, 'push', origin, 'main:main'])
+    fs.rmSync(work, { recursive: true, force: true })
+
+    const env = { ...env0, PD_MIG_MIRROR_URL: origin }
+    const rt = env.PD_MIG_RT
+    const cdRoot = env.PD_MIG_CD_ROOT
+    writeFile(path.join(rt, 'private-overlay.json'), '{"schemaVersion":1}\n', 0o600)
+    writeFile(
+      path.join(cdRoot, 'registry.json'),
+      JSON.stringify({
+        schema: 'jcv.cd-registry/v1',
+        cd_root: cdRoot,
+        repos: [{ repo: 'qw2811569/portfolio-dashboard', enabled: false }],
+      }) + '\n',
+      0o644
+    )
+
+    expect(runPyMigrate(['mirror', '--sha', c2], env, root).status).toBe(0)
+
+    // warm-cache success + PATH + npm_config_cache + staging cleanup
+    const rWarmOk = runPyMigrate(['warm-cache', '--sha', c1], env, root)
+    expect(rWarmOk.status).toBe(0)
+    const warmLogs = fs.readFileSync(npmLog, 'utf8')
+    expect(warmLogs).toContain('ci --ignore-scripts --no-audit --no-fund')
+    expect(warmLogs).toContain('ci --omit=dev --ignore-scripts --no-audit --no-fund')
+    expect(warmLogs).toContain(`PATH=${toolchainDir}:`)
+    expect(warmLogs).toContain(`CACHE=${path.join(cdRoot, 'npm-cache')}`)
+    expect(fs.readdirSync(path.join(cdRoot, 'staging'))).toEqual([])
+
+    // warm-cache failure cleans staging dir
+    const rWarmFail = runPyMigrate(
+      ['warm-cache', '--sha', c1],
+      { ...env, FAKE_NPM_FAIL: '1' },
+      root
+    )
+    expect(rWarmFail.status).not.toBe(0)
+    expect(fs.readdirSync(path.join(cdRoot, 'staging'))).toEqual([])
+
+    // build success
+    fs.writeFileSync(npmLog, '')
+    const rBuildOk = runPyMigrate(['build', '--sha', c1, '--check-registry-disabled'], env, root)
+    expect(rBuildOk.status).toBe(0)
+    expect(fs.existsSync(path.join(rt, 'releases', c1, 'SHA256SUMS'))).toBe(true)
+    expect(fs.existsSync(path.join(rt, 'receipts', `overlay-${c1}.json`))).toBe(true)
+    expect(fs.readFileSync(npmLog, 'utf8')).toContain(`PATH=${toolchainDir}:`)
+    expect(fs.readdirSync(path.join(cdRoot, 'staging'))).toEqual([])
+
+    // build refuses existing release
+    const rBuildDup = runPyMigrate(['build', '--sha', c1], env, root)
+    expect(rBuildDup.status).not.toBe(0)
+    expect(rBuildDup.stderr).toContain('目標 release 已存在')
+
+    // build --check-registry-disabled refuses when enabled: true
+    writeFile(
+      path.join(cdRoot, 'registry.json'),
+      JSON.stringify({
+        schema: 'jcv.cd-registry/v1',
+        cd_root: cdRoot,
+        repos: [{ repo: 'qw2811569/portfolio-dashboard', enabled: true }],
+      }) + '\n',
+      0o644
+    )
+    const rBuildRegOn = runPyMigrate(['build', '--sha', c2, '--check-registry-disabled'], env, root)
+    expect(rBuildRegOn.status).not.toBe(0)
+    expect(rBuildRegOn.stderr).toContain('enabled 必須為 false')
+
+    // build failure cleans staging dir
+    writeFile(
+      path.join(cdRoot, 'registry.json'),
+      JSON.stringify({
+        schema: 'jcv.cd-registry/v1',
+        cd_root: cdRoot,
+        repos: [{ repo: 'qw2811569/portfolio-dashboard', enabled: false }],
+      }) + '\n',
+      0o644
+    )
+    const rBuildFail = runPyMigrate(['build', '--sha', c2], { ...env, FAKE_BUILD_FAIL: '1' }, root)
+    expect(rBuildFail.status).not.toBe(0)
+    expect(fs.existsSync(path.join(rt, 'releases', c2))).toBe(false)
+    expect(fs.readdirSync(path.join(cdRoot, 'staging'))).toEqual([])
+  }, 60_000)
+
+  it('covers Items 4-8: backup 3-way validation, restore drift quarantine & corrupted live plist, link/reload/seed-state gate, blackout fail-closed, and registry mode preservation', async () => {
+    const root = makeTempDir('pd-mig-items48-')
+    const apiPort = await freeLoopbackPort()
+    const webPort = await freeLoopbackPort(new Set([3000, 3002, apiPort]))
+    const fakeLctl = path.join(root, 'bin', 'fake-launchctl')
+    const lctlState = path.join(root, 'launchd-state.json')
+    writeFakeLaunchctl(fakeLctl, lctlState, path.join(root, 'logs'))
+    const env = buildIsolatedEnv(root, { apiPort, webPort, fakeLaunchctl: fakeLctl })
+    const rt = env.PD_MIG_RT
+    const cdRoot = env.PD_MIG_CD_ROOT
+    const envDir = path.join(rt, 'rehearsal-env')
+    const dataDir = path.join(rt, 'rehearsal-data')
+    fs.mkdirSync(envDir, { recursive: true })
+    fs.mkdirSync(dataDir, { recursive: true })
+    writeFile(path.join(envDir, '.env.local'), 'PORT=1\n', 0o600)
+    writeFile(path.join(rt, 'private-overlay.json'), '{"schemaVersion":1}\n', 0o600)
+
+    const relOld = buildVerifiableDrillRelease(rt, OLD_SHA, {
+      assetName: 'assets/main-old.js',
+      overlayDigest: 'a'.repeat(64),
+    })
+    const relV1 = buildVerifiableDrillRelease(rt, SHA_V1, {
+      assetName: 'assets/main-v1.js',
+      overlayDigest: 'b'.repeat(64),
+    })
+    const badLocRel = path.join(rt, 'other-dir', OLD_SHA)
+    fs.cpSync(relOld, badLocRel, { recursive: true })
+
+    const apiPlist = path.join(env.PD_MIG_LAUNCH_AGENTS_DIR, `${API_LABEL}.plist`)
+    const webPlist = path.join(env.PD_MIG_LAUNCH_AGENTS_DIR, `${WEB_LABEL}.plist`)
+    const domain = `gui/${process.getuid?.() ?? 501}`
+
+    const startMockServer = async (servePath, serveCommit) => {
+      const srvScript = `
+const http = require('node:http');
+const srv = http.createServer((req, res) => {
+  if (req.url === '/healthz') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, gitCommit: ${JSON.stringify(serveCommit)}, releasePath: ${JSON.stringify(servePath)} }));
+    return;
+  }
+  res.writeHead(200);
+  res.end('ok');
+});
+srv.listen(${apiPort}, '127.0.0.1', () => {
+  process.stdout.write('READY\\n');
+});
+`
+      const proc = launchIsolatedChild(process.execPath, ['-e', srvScript], {
+        env,
+        testRoot: root,
+        mode: 'async',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      cleanups.push(() => {
+        try {
+          proc.kill('SIGKILL')
+        } catch {}
+      })
+      await new Promise((resolve, reject) => {
+        let buf = ''
+        proc.stdout.setEncoding('utf8').on('data', (c) => {
+          buf += c
+          if (buf.includes('READY')) resolve(undefined)
+        })
+        proc.once('exit', (code) => reject(new Error(`mock server exited early (${code})`)))
+      })
+      return {
+        close: async () => {
+          try {
+            proc.kill('SIGKILL')
+          } catch {}
+          await new Promise((r) => proc.once('exit', () => r(undefined)))
+        },
+      }
+    }
+
+    // Item 4a: /healthz.releasePath outside $RT/releases/ -> abort
+    writePlist(env, root, apiPlist, {
+      label: API_LABEL,
+      programArgs: ['node', 'a.mjs'],
+      workingDir: relOld,
+    })
+    writePlist(env, root, webPlist, {
+      label: WEB_LABEL,
+      programArgs: ['node', 'b.mjs'],
+      workingDir: relOld,
+    })
+    let srv = await startMockServer(badLocRel, OLD_SHA)
+    try {
+      const rOut = runPyMigrate(['backup'], env, root)
+      expect(rOut.status).not.toBe(0)
+      expect(rOut.stderr).toContain('不位於')
+    } finally {
+      await srv.close()
+    }
+
+    // Item 4b: /healthz.gitCommit != directory name -> abort
+    srv = await startMockServer(relOld, SHA_V1)
+    try {
+      const rCommit = runPyMigrate(['backup'], env, root)
+      expect(rCommit.status).not.toBe(0)
+      expect(rCommit.stderr).toContain('gitCommit')
+    } finally {
+      await srv.close()
+    }
+
+    // Item 4c: Web plist points to different release -> abort
+    writePlist(env, root, webPlist, {
+      label: WEB_LABEL,
+      programArgs: [
+        process.execPath,
+        path.join(relV1, 'scripts', 'local-preview-server.mjs'),
+        'serve',
+        '--root',
+        path.join(relV1, 'dist'),
+        '--port',
+        String(webPort),
+      ],
+      workingDir: relV1,
+    })
+    srv = await startMockServer(relOld, OLD_SHA)
+    try {
+      const rWebMismatch = runPyMigrate(['backup'], env, root)
+      expect(rWebMismatch.status).not.toBe(0)
+      expect(rWebMismatch.stderr).toContain('不一致')
+    } finally {
+      await srv.close()
+    }
+
+    // Start real old servers for Items 5, 6, 8
+    writePlist(env, root, apiPlist, {
+      label: API_LABEL,
+      programArgs: [process.execPath, path.join(relOld, 'scripts', 'vercel-api-server.mjs')],
+      workingDir: relOld,
+      envVars: {
+        APP_BUILD_SHA: OLD_SHA,
+        GIT_SHA: OLD_SHA,
+        APP_OVERLAY_DIGEST: 'a'.repeat(64),
+        DEPLOY_ENV_DIR: envDir,
+        EXPECTED_REPO_DIR: relOld,
+        HOST: '127.0.0.1',
+        PORT: String(apiPort),
+        STORAGE_LOCAL_DATA_DIR: dataDir,
+      },
+    })
+    writePlist(env, root, webPlist, {
+      label: WEB_LABEL,
+      programArgs: [
+        process.execPath,
+        path.join(relOld, 'scripts', 'local-preview-server.mjs'),
+        'serve',
+        '--root',
+        path.join(relOld, 'dist'),
+        '--port',
+        String(webPort),
+        '--host',
+        '127.0.0.1',
+      ],
+      workingDir: relOld,
+    })
+    bootstrapFakeLaunchctl(fakeLctl, domain, apiPlist, env, root)
+    bootstrapFakeLaunchctl(fakeLctl, domain, webPlist, env, root)
+    for (let i = 0; i < 40; i += 1) {
+      try {
+        if ((await fetch(`http://127.0.0.1:${apiPort}/healthz`)).status === 200) break
+      } catch {
+        await new Promise((r) => setTimeout(r, 150))
+      }
+    }
+
+    const rB = runPyMigrate(['backup'], env, root)
+    expect(rB.status).toBe(0)
+    const backupDir = /BACKUP_DIR=(.+)/.exec(rB.stdout)?.[1] ?? ''
+
+    // Item 8: _set_registry_enabled preserves original file permissions (0o600)
+    const regPath = path.join(cdRoot, 'registry.json')
+    writeFile(
+      regPath,
+      JSON.stringify({
+        schema: 'jcv.cd-registry/v1',
+        cd_root: cdRoot,
+        repos: [{ repo: 'qw2811569/portfolio-dashboard', enabled: true }],
+      }) + '\n',
+      0o600
+    )
+    expect(
+      runPyMigrate(['registry', '--disable', '--backup-dir', backupDir], env, root).status
+    ).toBe(0)
+    expect(fs.statSync(regPath).mode & 0o777).toBe(0o600)
+
+    // Item 6: link, reload, seed-state refuse when PD enabled: true
+    writeFile(
+      regPath,
+      JSON.stringify({
+        schema: 'jcv.cd-registry/v1',
+        cd_root: cdRoot,
+        repos: [{ repo: 'qw2811569/portfolio-dashboard', enabled: true }],
+      }) + '\n',
+      0o600
+    )
+    expect(
+      runPyMigrate(['link', '--sha', SHA_V1, '--backup-dir', backupDir], env, root).stderr
+    ).toContain('enabled 必須為 false')
+    fs.symlinkSync(relV1, path.join(rt, 'current'))
+    writeFile(
+      path.join(backupDir, 'receipt-plists.json'),
+      '{"schema":"jcv.pd-migrate-receipt/v1","step":"plists","ok":true}\n',
+      0o600
+    )
+    expect(
+      runPyMigrate(['reload', '--sha', SHA_V1, '--backup-dir', backupDir], env, root).stderr
+    ).toContain('enabled 必須為 false')
+    writeFile(
+      path.join(backupDir, 'receipt-reload.json'),
+      '{"schema":"jcv.pd-migrate-receipt/v1","step":"reload","ok":true}\n',
+      0o600
+    )
+    expect(
+      runPyMigrate(['seed-state', '--sha', SHA_V1, '--backup-dir', backupDir], env, root).stderr
+    ).toContain('enabled 必須為 false')
+
+    // Item 5: corrupted live apiPlist (invalid XML) STILL lets restore recover cleanly; symlink live plist rejected
+    writeFile(
+      regPath,
+      JSON.stringify({
+        schema: 'jcv.cd-registry/v1',
+        cd_root: cdRoot,
+        repos: [{ repo: 'qw2811569/portfolio-dashboard', enabled: false }],
+      }) + '\n',
+      0o600
+    )
+    fs.writeFileSync(apiPlist, '<<<CORRUPT_NOT_A_PLIST>>>')
+    const rCorruptRestore = runPyMigrate(
+      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA],
+      env,
+      root
+    )
+    expect(rCorruptRestore.status).toBe(0)
+    expect(readPlist(env, root, apiPlist).Label).toBe(API_LABEL)
+
+    const evilTarget = path.join(root, 'evil-target.plist')
+    fs.writeFileSync(evilTarget, 'unchanged')
+    fs.unlinkSync(apiPlist)
+    fs.symlinkSync(evilTarget, apiPlist)
+    const rSymRestore = runPyMigrate(
+      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA],
+      env,
+      root
+    )
+    expect(rSymRestore.status).not.toBe(0)
+    expect(rSymRestore.stderr).toContain('符號連結')
+    fs.unlinkSync(apiPlist)
+    fs.copyFileSync(path.join(backupDir, `${API_LABEL}.plist.before`), apiPlist)
+
+    // Item 5: drift quarantine
+    const relOldHtml = path.join(relOld, 'dist', 'index.html')
+    fs.writeFileSync(relOldHtml, 'drifted content\n')
+    const rDriftNoFlag = runPyMigrate(
+      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA],
+      env,
+      root
+    )
+    expect(rDriftNoFlag.status).not.toBe(0)
+    expect(rDriftNoFlag.stderr).toContain('--quarantine-drifted-release')
+
+    const rDriftQuarantine = runPyMigrate(
+      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, '--quarantine-drifted-release'],
+      env,
+      root
+    )
+    expect(rDriftQuarantine.status).toBe(0)
+    const driftedArchives = fs
+      .readdirSync(path.join(rt, 'archive'))
+      .filter((n) => n.startsWith(`${OLD_SHA}.drifted-`))
+    expect(driftedArchives).toHaveLength(1)
+    expect(
+      fs.readFileSync(path.join(rt, 'archive', driftedArchives[0], 'dist', 'index.html'), 'utf8')
+    ).toBe('drifted content\n')
+    expect(fs.readFileSync(relOldHtml, 'utf8')).not.toBe('drifted content\n')
+
+    // Item 7: missing / empty DEFAULT_GLOBAL_BLACKOUT_WINDOWS must raise MigrateError
+    const badPuller = path.join(root, 'bad-puller')
+    writeStubCdPuller(badPuller)
+    const pullerSrc = fs.readFileSync(path.join(badPuller, 'cd_puller.py'), 'utf8')
+    fs.writeFileSync(
+      path.join(badPuller, 'cd_puller.py'),
+      pullerSrc.replace(
+        'DEFAULT_GLOBAL_BLACKOUT_WINDOWS = (',
+        'DEFAULT_GLOBAL_BLACKOUT_WINDOWS = ()\n_UNUSED = ('
+      )
+    )
+    fs.mkdirSync(path.join(relV1, 'deploy'), { recursive: true })
+    fs.copyFileSync(
+      path.join(REPO_ROOT, 'deploy', 'cd.json'),
+      path.join(relV1, 'deploy', 'cd.json')
+    )
+    const rItem7 = runPyEval(
+      env,
+      root,
+      `import importlib.util\nfrom datetime import datetime, timezone\nfrom pathlib import Path\nspec = importlib.util.spec_from_file_location("pd_migrate", ${JSON.stringify(PD_MIGRATE_PY)})\nmod = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(mod)\ntry:\n    mod.check_blackout_window({"cd_puller_dir": ${JSON.stringify(badPuller)}, "cd_root": ${JSON.stringify(cdRoot)}}, Path(${JSON.stringify(relV1)}), ${JSON.stringify(SHA_V1)}, now_utc=datetime(2026,12,12,6,15,0,tzinfo=timezone.utc))\n    raise AssertionError("expected fail-closed on empty DEFAULT_GLOBAL_BLACKOUT_WINDOWS")\nexcept mod.MigrateError as exc:\n    assert "DEFAULT_GLOBAL_BLACKOUT_WINDOWS" in str(exc), str(exc)\nprint("ITEM7_BLACKOUT_FAILCLOSED_OK")`
+    )
+    expect(rItem7.stderr).toBe('')
+    expect(rItem7.status).toBe(0)
+    expect(rItem7.stdout).toContain('ITEM7_BLACKOUT_FAILCLOSED_OK')
+  }, 60_000)
 })

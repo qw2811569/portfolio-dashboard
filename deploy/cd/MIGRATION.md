@@ -50,7 +50,7 @@
 
 ## 1. 封存現行 plist、舊版 release 與現狀紀錄
 
-- **前置條件**：現行兩支 plist 存在且 `Label` 符合（未指向 `current`）、overlay 檔為 `0600`、`http://127.0.0.1:$API_PORT/healthz` 回 200；若 `$RT/archive/<OLD_SHA>` 已存在且內容一致則沿用（`archive_reused: true`），不一致立即中止不覆寫。
+- **前置條件**：現行兩支 plist 存在且 `Label` 符合（未指向 `current`）、overlay 檔為 `0600`、`http://127.0.0.1:$API_PORT/healthz` 回 200 且系統三方一致（舊 release 位於 `$RT/releases/` 下、目錄名等於 `gitCommit`、Web plist 指向同一 release）；若 `$RT/archive/<OLD_SHA>` 已存在且內容一致則沿用（`archive_reused: true`），不一致立即中止不覆寫。
 - **指令**：`/usr/bin/python3 -IB deploy/cd/pd-migrate.py backup --i-have-owner-consent`
 - **預期結果**：印出 `BACKUP_DIR=...` 與 `OLD_SHA=...`，並寫入 `receipt-backup.json`；失敗立即停在本步，無任何新 release 被建立。
 
@@ -98,12 +98,12 @@
   6. `/usr/bin/python3 -IB deploy/cd/pd-migrate.py archive-release --sha <SHA_V2> --i-have-owner-consent`
   7. **（t8 執行；須見 HA-inbox「PD 可開」）** `/usr/bin/python3 -IB deploy/cd/pd-migrate.py registry --enable --i-have-owner-consent`
   8. **（t8 執行；須見 HA-inbox「PD 可開」）** `/usr/bin/python3 -IB deploy/cd/pd-migrate.py dry-run --i-have-owner-consent`
-- **預期結果**：`drill-reject` 印出 `EXPECTED_HEALTHCHECK_REJECTED_OK`；`verify` 確認 `/healthz`、`/release-manifest.json` 與兩服務 PID 變更且等待 60 秒後仍 `running` 未再變動；`registry --enable` 強制確認 `verify` 收據存在且 `V2` 已移至 `archive/`；`dry-run` 須確認報告含 PD 且狀態為 `"NO_CHANGE"`（遇 `WOULD_DEPLOY` 或缺 PD 皆中止）。**第 1～5 步任一步失敗皆停下並依 §7 退回；第 6～8 步失敗則 `registry --disable` 後排查。**
+- **預期結果**：`drill-reject` 印出 `EXPECTED_HEALTHCHECK_REJECTED_OK`；`verify` 確認 `/healthz`、`/release-manifest.json` 與兩服務 PID 變更且等待 60 秒後仍 `running` 未再變動；`registry --enable` 強制確認 `verify` 收據存在、`V2` 已移至 `archive/`，且線上 `current`、兩支 plist、`/healthz` 與 `state.json` 皆指向該 `verify` SHA；`dry-run` 須確認報告含 PD 且狀態為 `"NO_CHANGE"`（遇 `WOULD_DEPLOY` 或缺 PD 皆中止）。**第 1～5 步任一步失敗皆停下並依 §7 退回；第 6～8 步失敗則 `registry --disable` 後排查。**
 
 ---
 
 ## 7. 緊急退回步驟
 
-- **前置條件**：不受禁止窗限制；若 `registry.json` 中 PD 已是 `false` 則免拿 `cd.lock`，否則最多等 `--lock-wait-sec`（預設 `120`）；若 `releases/<OLD_SHA>` 與 `archive/<OLD_SHA>` 同在先核對樹一致，接著原子寫回兩份 `.plist.before`，再執行 `bootout` 並嘗試啟動兩支服務至 `/healthz` 回傳 `OLD_SHA`（可安全重跑）。
-- **指令**：`/usr/bin/python3 -IB deploy/cd/pd-migrate.py restore --backup-dir <BACKUP_DIR> --old-sha <OLD_SHA> --i-have-owner-consent`
+- **前置條件**：不受禁止窗限制；若 `registry.json` 中 PD 已是 `false` 則免拿 `cd.lock`，否則最多等 `--lock-wait-sec`（預設 `120`）；作廢同目錄下游收據（保留 `receipt-backup.json`）；若 `releases/<OLD_SHA>` 與 `archive/<OLD_SHA>` 同在先核對樹一致（若遇差異先比對，必要時可加 `--quarantine-drifted-release` 改名保留至 `archive/` 後還原），接著原子寫回兩份 `.plist.before`，再執行 `bootout` 並嘗試啟動兩支服務至 `/healthz` 回傳 `OLD_SHA`（可安全重跑）。
+- **指令**：`/usr/bin/python3 -IB deploy/cd/pd-migrate.py restore --backup-dir <BACKUP_DIR> --old-sha <OLD_SHA> --i-have-owner-consent`（若有差異且確認保留後還原才另加 `--quarantine-drifted-release`）
 - **預期結果**：印出 `{"ok": true, "step": "restore", ...}`，兩支服務恢復為遷移前舊版 release 與 plist。

@@ -359,6 +359,40 @@ def load_receipt(backup_dir: Path, step: str) -> Dict[str, Any]:
     return doc
 
 
+def invalidate_receipts(
+    backup_dir: Path,
+    *,
+    steps: Optional[Tuple[str, ...]] = None,
+    keep_only_backup: bool = False,
+) -> List[str]:
+    if not backup_dir.is_dir():
+        return []
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    suffix = f"invalidated-{stamp}-{secrets.token_hex(3)}"
+    renamed: List[str] = []
+    targets: List[Path] = []
+    if keep_only_backup:
+        for entry in sorted(backup_dir.iterdir()):
+            if (
+                entry.name.startswith("receipt-")
+                and entry.name.endswith(".json")
+                and entry.name != "receipt-backup.json"
+                and entry.is_file()
+                and not entry.is_symlink()
+            ):
+                targets.append(entry)
+    elif steps:
+        for step in steps:
+            p = backup_dir / f"receipt-{step}.json"
+            if p.is_file() and not p.is_symlink():
+                targets.append(p)
+    for src in targets:
+        dest = backup_dir / f"{src.name}.{suffix}"
+        os.rename(str(src), str(dest))
+        renamed.append(dest.name)
+    return renamed
+
+
 def resolve_backup_dir(cfg: Dict[str, Any], explicit_backup_dir: Optional[str], *, required: bool = True) -> Optional[Path]:
     if explicit_backup_dir:
         return Path(explicit_backup_dir)
@@ -661,6 +695,56 @@ def _plist_points_to_current(doc: Dict[str, Any], rt: Path) -> bool:
     return False
 
 
+def _plist_migrated_to_current(doc: Dict[str, Any], rt: Path, *, is_api: bool) -> bool:
+    cur_norm = os.path.normpath(str(rt / "current"))
+    wd = str(doc.get("WorkingDirectory") or "").strip()
+    if not wd or os.path.normpath(wd) != cur_norm:
+        return False
+    args = [str(a or "").strip() for a in (doc.get("ProgramArguments") or [])]
+    if not any(os.path.normpath(a).startswith(cur_norm + os.sep) for a in args if a):
+        return False
+    if is_api:
+        env_vars = doc.get("EnvironmentVariables")
+        if not isinstance(env_vars, dict):
+            return False
+        exp_dir = str(env_vars.get("EXPECTED_REPO_DIR") or "").strip()
+        return bool(exp_dir) and os.path.normpath(exp_dir) == cur_norm
+    root_idx = args.index("--root") if "--root" in args else -1
+    if root_idx < 0 or root_idx + 1 >= len(args):
+        return False
+    return os.path.normpath(args[root_idx + 1]) == os.path.normpath(os.path.join(cur_norm, "dist"))
+
+
+def _validate_web_plist_points_to_release(web_doc: Dict[str, Any], old_rel: Path) -> None:
+    expected_rel = realpath_str(str(old_rel))
+    expected_dist = realpath_str(str(old_rel / "dist"))
+    matched = False
+    wd = str(web_doc.get("WorkingDirectory") or "").strip()
+    if wd:
+        if realpath_str(wd) != expected_rel:
+            raise MigrateError(
+                f"中止：Web plist 的 WorkingDirectory ({wd}) 與 /healthz releasePath ({old_rel}) 不一致"
+            )
+        matched = True
+    args = [str(a or "").strip() for a in (web_doc.get("ProgramArguments") or [])]
+    for idx, arg in enumerate(args):
+        if arg == "--root" and idx + 1 < len(args):
+            root_val = args[idx + 1]
+            if realpath_str(root_val) != expected_dist:
+                raise MigrateError(
+                    f"中止：Web plist 的 --root ({root_val}) 與 /healthz releasePath/dist ({expected_dist}) 不一致"
+                )
+            matched = True
+        elif arg.endswith("local-preview-server.mjs"):
+            if not is_path_inside(arg, expected_rel):
+                raise MigrateError(
+                    f"中止：Web plist 啟動腳本 ({arg}) 不在 /healthz releasePath ({old_rel}) 內"
+                )
+            matched = True
+    if not matched:
+        raise MigrateError(f"中止：無法確認 Web plist 是否指向舊 release ({old_rel})")
+
+
 def _load_cd_contract(cfg: Dict[str, Any], rel_dir: Path, sha: str) -> Dict[str, Any]:
     candidates = [
         rel_dir / "deploy" / "cd.json",
@@ -704,7 +788,10 @@ def check_blackout_window(
         (c for c in contract.get("components", []) if isinstance(c, dict) and c.get("id") == COMPONENT_ID),
         None,
     )
-    windows: List[Dict[str, Any]] = list(getattr(cd_puller, "DEFAULT_GLOBAL_BLACKOUT_WINDOWS", ()))
+    raw_global = getattr(cd_puller, "DEFAULT_GLOBAL_BLACKOUT_WINDOWS", None)
+    if not isinstance(raw_global, (list, tuple)) or len(raw_global) == 0:
+        raise MigrateError("中止：cd_puller 缺少或為空的 DEFAULT_GLOBAL_BLACKOUT_WINDOWS，拒絕略過全域禁止窗檢查")
+    windows: List[Dict[str, Any]] = list(raw_global)
     windows.extend(contract.get("blackout_windows", []))
     if comp is not None:
         windows.extend(comp.get("blackout_windows", []))
@@ -745,7 +832,19 @@ def cmd_backup(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     old_rel = Path(str(healthz["releasePath"]))
     if not old_rel.is_dir() or old_rel.is_symlink():
         raise MigrateError(f"healthz.releasePath 不是真實目錄：{old_rel}")
+    expected_releases_dir = Path(realpath_str(str(rt / "releases")))
+    actual_old_rel = Path(realpath_str(str(old_rel)))
+    if actual_old_rel.parent != expected_releases_dir:
+        raise MigrateError(
+            f"中止：healthz.releasePath ({old_rel}) 不位於 {rt / 'releases'} 下"
+        )
     old_sha = old_rel.name
+    hz_commit = str(healthz.get("gitCommit") or "").strip()
+    if hz_commit != old_sha:
+        raise MigrateError(
+            f"中止：healthz.gitCommit ({hz_commit!r}) 與 release 目錄名稱 ({old_sha!r}) 不符"
+        )
+    _validate_web_plist_points_to_release(web_doc, old_rel)
     archive_dest = rt / "archive" / old_sha
     archive_reused = False
     if archive_dest.is_symlink() or (archive_dest.exists() and not archive_dest.is_dir()):
@@ -931,6 +1030,7 @@ def cmd_build(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
 def cmd_link(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     sha = validate_sha40(args.sha)
     rt = Path(cfg["rt"])
+    check_registry_pd_disabled(Path(cfg["cd_root"]))
     rel_dir = rt / "releases" / sha
     if not rel_dir.is_dir() or rel_dir.is_symlink():
         raise MigrateError(f"目標 release 目錄不存在：{rel_dir}")
@@ -944,12 +1044,29 @@ def cmd_link(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     if not ok:
         raise MigrateError(f"verify_sha256sums 失敗：{detail}")
 
+    backup_dir = resolve_backup_dir(cfg, args.backup_dir, required=False)
+    if backup_dir is not None and backup_dir.is_dir():
+        invalidate_receipts(
+            backup_dir,
+            steps=(
+                "plists",
+                "reload",
+                "seed-state",
+                "drill-switch",
+                "drill-reject",
+                "rollback-to",
+                "verify",
+                "archive-release",
+                "registry-enable",
+                "dry-run",
+            ),
+        )
+
     cur_link = rt / "current"
     cd_puller.atomic_symlink(rel_dir, cur_link)
     if realpath_str(str(cur_link)) != realpath_str(str(rel_dir)):
         raise MigrateError(f"atomic_symlink 驗證失敗：{cur_link} -> {rel_dir}")
 
-    backup_dir = resolve_backup_dir(cfg, args.backup_dir, required=False)
     if backup_dir is not None and backup_dir.is_dir():
         write_receipt(
             backup_dir,
@@ -1031,6 +1148,21 @@ def cmd_plists(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     web_doc["ThrottleInterval"] = 30
     web_bytes = plistlib.dumps(web_doc, sort_keys=True)
 
+    invalidate_receipts(
+        backup_dir,
+        steps=(
+            "reload",
+            "seed-state",
+            "drill-switch",
+            "drill-reject",
+            "rollback-to",
+            "verify",
+            "archive-release",
+            "registry-enable",
+            "dry-run",
+        ),
+    )
+
     atomic_write_bytes(api_plist, api_bytes, mode=api_mode)
     atomic_write_bytes(web_plist, web_bytes, mode=web_mode)
 
@@ -1099,6 +1231,7 @@ def _bootstrap_both(cfg: Dict[str, Any], api_plist: Path, web_plist: Path) -> No
 def cmd_reload(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     sha = validate_sha40(args.sha)
     rt = Path(cfg["rt"])
+    check_registry_pd_disabled(Path(cfg["cd_root"]))
     cur_link, rel_dir = require_current_points_to(rt, sha)
     backup_dir = resolve_backup_dir(cfg, args.backup_dir, required=True)
     assert backup_dir is not None
@@ -1112,6 +1245,20 @@ def cmd_reload(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     lint_plist(web_plist, cfg["web_label"], rehearsal_rt=rehearsal_rt)
     if cfg["mode"] == "prod":
         check_blackout_window(cfg, rel_dir, sha)
+
+    invalidate_receipts(
+        backup_dir,
+        steps=(
+            "seed-state",
+            "drill-switch",
+            "drill-reject",
+            "rollback-to",
+            "verify",
+            "archive-release",
+            "registry-enable",
+            "dry-run",
+        ),
+    )
 
     _bootout_and_wait(cfg, args.wait_timeout_sec, timeout_hint="請檢查服務狀態與埠佔用後依 §7 退回")
     _bootstrap_both(cfg, api_plist, web_plist)
@@ -1143,6 +1290,7 @@ def cmd_seed_state(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     sha = validate_sha40(args.sha)
     rt = Path(cfg["rt"])
     cd_root = Path(cfg["cd_root"])
+    check_registry_pd_disabled(cd_root)
     cur_link, _ = require_current_points_to(rt, sha)
     backup_dir = resolve_backup_dir(cfg, args.backup_dir, required=True)
     assert backup_dir is not None
@@ -1465,6 +1613,7 @@ def _set_registry_enabled(cd_root: Path, enabled: bool) -> None:
     with acquire_cd_lock(cd_root / "cd.lock"):
         if not reg_path.is_file() or reg_path.is_symlink():
             raise MigrateError(f"registry.json 不存在或為符號連結：{reg_path}")
+        cur_mode = stat.S_IMODE(reg_path.stat().st_mode)
         doc = json.loads(reg_path.read_text(encoding="utf-8"))
         found = False
         for repo_entry in doc.get("repos", []):
@@ -1473,7 +1622,7 @@ def _set_registry_enabled(cd_root: Path, enabled: bool) -> None:
                 found = True
         if not found:
             raise MigrateError(f"registry.json 找不到 {REPO_KEY}")
-        atomic_write_json(reg_path, doc, mode=0o644)
+        atomic_write_json(reg_path, doc, mode=cur_mode or 0o644)
 
 
 def _ensure_registry_pd_disabled_for_restore(cd_root: Path, *, lock_wait_sec: int) -> bool:
@@ -1515,13 +1664,52 @@ def cmd_registry(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
 
     if enable:
         assert backup_dir is not None
-        load_receipt(backup_dir, "verify")
+        verify_receipt = load_receipt(backup_dir, "verify")
+        verified_sha = validate_sha40(str(verify_receipt.get("sha") or ""), "receipt-verify.sha")
         arch_receipt = load_receipt(backup_dir, "archive-release")
         archived_sha = str(arch_receipt.get("archived_sha") or "")
         if not archived_sha or (rt / "releases" / archived_sha).exists():
             raise MigrateError(f"啟用 registry 前演練版本必須已移出 releases/：{archived_sha}")
         if not (rt / "archive" / archived_sha).is_dir():
             raise MigrateError(f"演練版本尚未封存至 archive/：{archived_sha}")
+        if archived_sha == verified_sha:
+            raise MigrateError(f"演練封存版本與 verify 目標版本不可相同：{verified_sha}")
+
+        _, rel_verified = require_current_points_to(rt, verified_sha)
+
+        la_dir = Path(cfg["launch_agents_dir"])
+        api_plist = la_dir / f"{cfg['api_label']}.plist"
+        web_plist = la_dir / f"{cfg['web_label']}.plist"
+        rehearsal_rt = rehearsal_rt_for(cfg)
+        api_doc = lint_plist(api_plist, cfg["api_label"], rehearsal_rt=rehearsal_rt)
+        web_doc = lint_plist(web_plist, cfg["web_label"], rehearsal_rt=rehearsal_rt)
+        if not _plist_migrated_to_current(api_doc, rt, is_api=True):
+            raise MigrateError(f"啟用 registry 拒絕：API plist 尚未指向 current ({rt / 'current'})")
+        if not _plist_migrated_to_current(web_doc, rt, is_api=False):
+            raise MigrateError(f"啟用 registry 拒絕：Web plist 尚未指向 current ({rt / 'current'})")
+
+        st_api, healthz = http_get_json(f"http://127.0.0.1:{cfg['api_port']}/healthz")
+        if (
+            st_api != 200
+            or not isinstance(healthz, dict)
+            or healthz.get("ok") is not True
+            or healthz.get("gitCommit") != verified_sha
+            or realpath_str(str(healthz.get("releasePath") or "")) != realpath_str(str(rel_verified))
+        ):
+            raise MigrateError(
+                f"啟用 registry 拒絕：線上 /healthz 與 verify SHA ({verified_sha}) 不符：{healthz!r}"
+            )
+
+        state_path = cd_root / "state.json"
+        if not state_path.is_file() or state_path.is_symlink():
+            raise MigrateError(f"啟用 registry 拒絕：找不到 state.json：{state_path}")
+        state_doc = json.loads(state_path.read_text(encoding="utf-8"))
+        got_repo_sha = state_doc.get("repos", {}).get(REPO_KEY, {}).get("last_completed_sha")
+        got_comp_sha = state_doc.get("components", {}).get(COMPONENT_ID, {}).get("current_sha")
+        if got_repo_sha != verified_sha or got_comp_sha != verified_sha:
+            raise MigrateError(
+                f"啟用 registry 拒絕：state.json SHA ({got_repo_sha!r}, {got_comp_sha!r}) 與 verify ({verified_sha}) 不符"
+            )
 
     _set_registry_enabled(cd_root, enable)
     step_name = "registry-enable" if enable else "registry-disable"
@@ -1592,10 +1780,10 @@ def cmd_restore(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     la_dir = Path(cfg["launch_agents_dir"])
     api_plist = la_dir / f"{cfg['api_label']}.plist"
     web_plist = la_dir / f"{cfg['web_label']}.plist"
-    if api_plist.exists() or api_plist.is_symlink():
-        lint_plist(api_plist, cfg["api_label"], rehearsal_rt=rehearsal_rt)
-    if web_plist.exists() or web_plist.is_symlink():
-        lint_plist(web_plist, cfg["web_label"], rehearsal_rt=rehearsal_rt)
+    # On live disk plists may be corrupted; only refuse symlinks/non-regular files so restore never gets blocked by broken plist contents.
+    for live_p in (api_plist, web_plist):
+        if live_p.is_symlink() or (live_p.exists() and not live_p.is_file()):
+            raise MigrateError(f"拒絕覆寫非一般檔案或符號連結 plist：{live_p}")
 
     rt = Path(cfg["rt"])
     cd_root = Path(cfg["cd_root"])
@@ -1603,15 +1791,31 @@ def cmd_restore(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
 
     restore_dest = rt / "releases" / old_sha
     archive_src = rt / "archive" / old_sha
+    quarantined_release: Optional[str] = None
     if restore_dest.is_symlink() or (restore_dest.exists() and not restore_dest.is_dir()):
         raise MigrateError(f"releases 目標非一般目錄，中止（不覆寫）：{restore_dest}")
     if restore_dest.is_dir():
         if archive_src.is_symlink():
             raise MigrateError(f"archive 來源為符號連結，中止：{archive_src}")
         if archive_src.is_dir():
-            verify_trees_equal(archive_src, restore_dest)
+            try:
+                verify_trees_equal(archive_src, restore_dest)
+            except MigrateError as exc:
+                if not args.quarantine_drifted_release:
+                    raise MigrateError(
+                        f"releases/{old_sha} 與 archive/{old_sha} 內容不一致（{exc}）。請先執行 `diff -rq {archive_src} {restore_dest}` 確認差異，或加上 `--quarantine-drifted-release` 重新執行 restore，將漂移目錄移往 archive/ 保留後還原"
+                    ) from None
+                quarantine_name = f"{old_sha}.drifted-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
+                quarantine_dest = rt / "archive" / quarantine_name
+                if quarantine_dest.exists() or quarantine_dest.is_symlink():
+                    raise MigrateError(f"隔離保留目錄已存在：{quarantine_dest}") from None
+                os.rename(str(restore_dest), str(quarantine_dest))
+                quarantined_release = str(quarantine_dest)
+                safe_copy_dir_atomic(archive_src, restore_dest, f".{old_sha}.restore.")
     else:
         safe_copy_dir_atomic(archive_src, restore_dest, f".{old_sha}.restore.")
+
+    invalidate_receipts(backup_dir, keep_only_backup=True)
 
     api_mode = stat.S_IMODE(api_plist.stat().st_mode) if api_plist.is_file() else stat.S_IMODE(api_before.stat().st_mode)
     web_mode = stat.S_IMODE(web_plist.stat().st_mode) if web_plist.is_file() else stat.S_IMODE(web_before.stat().st_mode)
@@ -1647,11 +1851,15 @@ def cmd_restore(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
             )
         time.sleep(0.5)
 
-    write_receipt(
-        backup_dir,
-        "restore",
-        {"ok": True, "mode": cfg["mode"], "old_sha": old_sha, "restored_release": str(restore_dest)},
-    )
+    restore_payload: Dict[str, Any] = {
+        "ok": True,
+        "mode": cfg["mode"],
+        "old_sha": old_sha,
+        "restored_release": str(restore_dest),
+    }
+    if quarantined_release:
+        restore_payload["quarantined_release"] = quarantined_release
+    write_receipt(backup_dir, "restore", restore_payload)
     print(json.dumps({"ok": True, "step": "restore", "old_sha": old_sha, "healthz": healthz}, ensure_ascii=False))
     return 0
 
@@ -1724,6 +1932,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_res.add_argument("--old-sha", required=True)
     p_res.add_argument("--wait-timeout-sec", type=int, default=30)
     p_res.add_argument("--lock-wait-sec", type=int, default=120)
+    p_res.add_argument("--quarantine-drifted-release", action="store_true", default=False)
 
     return parser
 

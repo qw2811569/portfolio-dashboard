@@ -50,6 +50,14 @@ function canonicalizePath(targetPath) {
   }
 }
 
+function readLinkCanonical(linkPath) {
+  try {
+    return fs.lstatSync(linkPath).isSymbolicLink() ? fs.realpathSync(linkPath) : null
+  } catch {
+    return null
+  }
+}
+
 function parsePositiveInt(raw, flagName, { allowZero = false } = {}) {
   const num = Number(raw)
   if (!Number.isInteger(num) || (allowZero ? num < 0 : num <= 0)) {
@@ -718,9 +726,7 @@ export async function runHealthcheck({
     /** @type {string[]} */
     const errors = []
 
-    const currentBefore = fs.lstatSync(resolvedLink).isSymbolicLink()
-      ? canonicalizePath(resolvedLink)
-      : null
+    const currentBefore = readLinkCanonical(resolvedLink)
     if (currentBefore !== realRelease) {
       errors.push(`current realpath (${currentBefore}) != expected (${realRelease})`)
     }
@@ -836,9 +842,7 @@ export async function runHealthcheck({
       }
     }
 
-    const currentAfter = fs.lstatSync(resolvedLink).isSymbolicLink()
-      ? canonicalizePath(resolvedLink)
-      : null
+    const currentAfter = readLinkCanonical(resolvedLink)
     if (currentAfter !== realRelease) {
       errors.push(`current realpath after probes (${currentAfter}) != expected (${realRelease})`)
     }

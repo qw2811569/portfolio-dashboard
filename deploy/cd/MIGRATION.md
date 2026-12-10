@@ -71,6 +71,7 @@ export npm_config_cache="/Volumes/JCV-Projects/runtime/_cd/npm-cache"
 
 NODE_BIN="/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/node"
 NPM_BIN="/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/npm"
+SRC_MIRROR="/Volumes/JCV-Projects/runtime/_cd/mirrors/qw2811569__portfolio-dashboard.git"
 RUNTIME_ROOT="/Volumes/JCV-Projects/runtime/portfolio-dashboard"
 CUR_LINK="$RUNTIME_ROOT/current"
 REL_V1="$RUNTIME_ROOT/releases/<SHA_V1>"
@@ -118,11 +119,12 @@ rm -rf "$SRC_V1"
 ### 4.1 更新 `local.jcv.pd-api.plist` 與 `com.portfolio.local-server.plist`
 
 ```sh
+NODE_BIN="/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/node"
 CUR_LINK="/Volumes/JCV-Projects/runtime/portfolio-dashboard/current"
 API_PLIST="$HOME/Library/LaunchAgents/local.jcv.pd-api.plist"
 WEB_PLIST="$HOME/Library/LaunchAgents/com.portfolio.local-server.plist"
 
-/usr/bin/python3 -I - "$API_PLIST" "$WEB_PLIST" "$CUR_LINK" <<'PY'
+/usr/bin/python3 -I - "$API_PLIST" "$WEB_PLIST" "$CUR_LINK" "$NODE_BIN" <<'PY'
 import plistlib
 import sys
 from pathlib import Path
@@ -130,10 +132,14 @@ from pathlib import Path
 api_plist = Path(sys.argv[1])
 web_plist = Path(sys.argv[2])
 cur_link = sys.argv[3]
+node_bin = sys.argv[4]
 
 with api_plist.open("rb") as f:
     api_doc = plistlib.load(f)
-api_doc["ProgramArguments"][1] = f"{cur_link}/scripts/vercel-api-server.mjs"
+api_doc["ProgramArguments"] = [
+    node_bin,
+    f"{cur_link}/scripts/vercel-api-server.mjs",
+]
 api_doc["WorkingDirectory"] = cur_link
 api_env = dict(api_doc.get("EnvironmentVariables") or {})
 api_env.pop("APP_BUILD_SHA", None)
@@ -147,7 +153,7 @@ with web_plist.open("rb") as f:
     web_doc = plistlib.load(f)
 # 保留 :: 雙棧契約：不加 --host、不加 StartInterval、不加 AbandonProcessGroup
 web_doc["ProgramArguments"] = [
-    web_doc["ProgramArguments"][0],
+    node_bin,
     f"{cur_link}/scripts/local-preview-server.mjs",
     "serve",
     "--root",
@@ -156,6 +162,11 @@ web_doc["ProgramArguments"] = [
     "3002",
 ]
 web_doc["WorkingDirectory"] = cur_link
+web_doc.pop("StartInterval", None)
+web_doc.pop("AbandonProcessGroup", None)
+web_doc["RunAtLoad"] = True
+web_doc["KeepAlive"] = True
+web_doc["ThrottleInterval"] = 30
 with web_plist.open("wb") as f:
     plistlib.dump(web_doc, f, sort_keys=True)
 PY
@@ -257,7 +268,11 @@ PY
    "$NODE_BIN" "$RT/releases/<SHA_V2>/deploy/cd/pd-cd.mjs" activate --target "$RT/releases/<SHA_V2>" --link "$RT/current"
    "$NODE_BIN" "$RT/current/deploy/cd/pd-cd.mjs" healthcheck --release "$RT/releases/<SHA_V2>" --sha "<SHA_V2>" --link "$RT/current"
    ```
-3. **模擬失敗並驗證 healthcheck 抓得出錯**：以不符的期望 SHA（例如傳 `--sha <SHA_V1>` 對比線上 V2）執行 `healthcheck --timeout-ms 2000`，確認回傳**非零結束碼**（證明錯誤不會被放行）。
+3. **模擬失敗並驗證 healthcheck 抓得出錯**：以不符的期望 SHA（例如對比線上 V2 卻指定 `<SHA_V1>`）執行 `healthcheck --timeout-ms 2000`，確認回傳**非零結束碼**（證明錯誤不會被放行）：
+   ```sh
+   "$NODE_BIN" "$RT/current/deploy/cd/pd-cd.mjs" healthcheck \
+     --release "$RT/releases/<SHA_V1>" --sha "<SHA_V1>" --link "$RT/current" --timeout-ms 2000
+   ```
 4. **執行 rollback 回 V1**：
    ```sh
    "$NODE_BIN" "$RT/releases/<SHA_V1>/deploy/cd/pd-cd.mjs" activate --target "$RT/releases/<SHA_V1>" --link "$RT/current"
@@ -278,6 +293,7 @@ PY
 
 ```sh
 UID_NUM=$(id -u)
+BACKUP_DIR="<步驟 1 建立的備份目錄>"
 # 1. 先關閉 PD 自動換版
 /usr/bin/python3 -I - <<'PY'
 import json, os, secrets

@@ -168,6 +168,8 @@ cat "${RECEIPT_FILE}"
 
 ## 5. 換版步驟 A：`com.portfolio.local-server`（埠 3002 靜態前端）
 
+> **⚠️ 已接上拉取式 CD 者勿用本節**：若本機已照 [deploy/cd/MIGRATION.md](deploy/cd/MIGRATION.md) 完成遷移（plist 已改指 `current` symlink），**不得**再照第 5、6 節重裝 plist——這兩節的範本會把 plist 指回固定的 `releases/<sha>`，導致 `cd-puller` 切換 `current` 後服務不跟進、自動換版直接失效。已遷移環境請改看 [deploy/cd/MIGRATION.md](deploy/cd/MIGRATION.md)。
+
 本節依循 [local-preview-3002.md](docs/runbooks/local-preview-3002.md) 與範本 `config/launchd/com.portfolio.local-server.plist.template` 執行。**服務期間不可原地替換 `dist/`**。
 
 ### 5.1 前置封存與環境檢查
@@ -251,6 +253,8 @@ launchctl print "gui/${UID_NUM}/com.portfolio.local-server" | head -n 30
 ---
 
 ## 6. 換版步驟 B：`local.jcv.pd-api`（正式 API）
+
+> **⚠️ 已接上拉取式 CD 者勿用本節**：若本機已照 [deploy/cd/MIGRATION.md](deploy/cd/MIGRATION.md) 完成遷移（plist 已改指 `current` symlink），**不得**再照第 5、6 節重裝 plist——這兩節的範本會把 plist 指回固定的 `releases/<sha>`（且重新寫入固定版本環境變數），導致自動換版失效甚至拒啟。已遷移環境請改看 [deploy/cd/MIGRATION.md](deploy/cd/MIGRATION.md)。
 
 ### 6.1 前置封存與唯讀核對舊 plist 路徑（不讀 `.env.local` 值）
 

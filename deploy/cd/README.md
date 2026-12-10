@@ -60,15 +60,15 @@ cd-puller 除了契約裡的禁止窗，還內建全域禁止窗：平日 15:00�
 - 沒有新 commit 的輪次只跑 `ls-remote`，數秒內結束。
 - **沒量到的**：npm 快取全冷時的 `npm ci`。480 秒約是熱快取總耗時（約 25 秒）的二十倍，但第一次換版建議先人工預熱快取（跑一次 `npm ci`，指定同一個快取目錄）。
 
-## 4. 啟用前的前置條件（CD-5b，另開票）
+## 4. 啟用前的前置條件（CD-5b）
 
-1. **`SHA256SUMS` 要涵蓋 `node_modules`**：`build-pd-release.mjs` 產生的 `SHA256SUMS` 刻意不列 `node_modules`，可是 cd-puller 在 activate 前會要求 release 內每個檔都列在 `SHA256SUMS`，不然判 `VERIFY_FAILED`。實測（用 cd-puller 的 `ensure_release_manifest_and_sums` 跑 `cb2d3127` 的 release）回 `unexpected release file(s): node_modules/.package-lock.json, …`。要改 `build-pd-release.mjs`，讓 `SHA256SUMS` 也涵蓋 `node_modules`，`--verify` 同步。
-2. **`deploy/cd/pd-cd.mjs`**：實作第 1 節的 preflight、activate、healthcheck（rollback 用 activate 指回前一版），附離線測試；並讓 `build-pd-release.mjs` 把 `deploy/cd/pd-cd.mjs` 打包進 release（activate、rollback 從 release 目錄內執行它）。
-3. **兩支 plist 改指 `current`，而且 API 要先能從 symlink 啟動**：現在 `com.portfolio.local-server` 與 `local.jcv.pd-api` 直接指 `releases/<sha>`。要改成 `current/...`，換版才只需切 symlink 加重啟。但照現在的程式，光改 plist 會讓 API 起不來：
-   - `scripts/vercel-api-server-runtime.mjs` 的 `evaluateExpectedRepoDir` 用 `path.resolve` 比對 `process.cwd()` 與 `EXPECTED_REPO_DIR`。`WorkingDirectory` 是 symlink 時，macOS 的 `process.cwd()` 回的是解析後的 `releases/<sha>`，跟 `EXPECTED_REPO_DIR=…/current` 不相等，服務會以 exit 78 拒絕啟動。CD-5b 要改成兩邊都先 `realpath` 再比。
-   - `config/launchd/local.jcv.pd-api.plist.template` 把 `APP_BUILD_SHA` 寫死在 plist 裡；換版後 `resolveRuntimeReleaseIdentity` 會發現它跟新 release 的 `.jcv-release-manifest.json` 不符而拋錯。改指 `current` 的 plist 要拿掉 `APP_BUILD_SHA`（版本改由 release 內的 manifest 決定），遷移操作卡要明寫這一步。
-   - 同一支檔的 `shouldLoadLocalDotEnv` 也要改：plist 沒設 `LOAD_LOCAL_DOTENV=1`，它就靠「`import.meta.url` 等於 `pathToFileURL(path.resolve(process.argv[1]))`」判斷自己是不是主程式。從 `current/...` 啟動時，Node 會把主程式的 `import.meta.url` 解析成 `releases/<sha>/...`，`process.argv[1]` 卻還是 `current/...`（本機實測確認），兩邊不相等，`.env.local` 會被靜默略過，而 `/healthz` 照樣回 `ok:true`。CD-5b 要改成比對 realpath（或重用 `scripts/lib/is-main-module.mjs`），加一個從 symlink 啟動時 `.env.local` 確實載入的測試；遷移操作卡另外評估是否在 plist 明設 `LOAD_LOCAL_DOTENV=1`。
-   - plist 變更由 HA 照遷移操作卡做，不在 PR 內執行。
+> 程式與操作卡已由 CD-5b 完成並合入本庫；正式機切換、安裝 plist 與開啟 registry 仍待 HA 依 [MIGRATION.md](MIGRATION.md) 執行。
+
+1. **（CD-5b 已完成）`SHA256SUMS` 涵蓋 `node_modules`（排除 symlink）**：`build-pd-release.mjs` 的 `SHA256SUMS` 已納入 `node_modules` 一般檔案（略過 symlink 如 `node_modules/.bin/*`），`--verify` 同步檢查，並經 `cd_puller.py` 的 `ensure_release_manifest_and_sums` 驗證通過。
+2. **（CD-5b 已完成）`deploy/cd/pd-cd.mjs`**：已實作第 1 節的 `preflight`、`activate`（原子切換 `current`＋重啟兩服務）、`healthcheck`（rollback 呼叫 `activate` 指回前一版），附離線單元與真實程序還原演練測試，並由 `build-pd-release.mjs` 打包進 release。
+3. **（CD-5b 程式已完成；正式機切換待 HA 依 [MIGRATION.md](MIGRATION.md) 執行）兩支 plist 改指 `current`，且 API 已可從 symlink 啟動**：
+   - `scripts/vercel-api-server-runtime.mjs` 的 `evaluateExpectedRepoDir` 與 `shouldLoadLocalDotEnv` 已改為先解析 `realpath` 再比對，並附從 symlink 啟動載入 `.env.local` 的測試。
+   - 兩支 plist 改指 `current`、拿掉 `APP_BUILD_SHA` 與評估保留 `LOAD_LOCAL_DOTENV=1` 的實際切換步驟已寫入 [MIGRATION.md](MIGRATION.md)，由 HA 於盤外時段執行，不在 PR 內動正式機。
 4. **第一次換版的基準要用新公開庫的 SHA**：正式機目前跑 `releases/d704b021…`，那是舊私有庫的 SHA，不能當 cd-puller 的基準：
    - cd-puller 算變更檔時會跑 `git merge-base --is-ancestor <基準> <新 SHA>`；基準不在新公開庫歷史裡，git 回 128，cd-puller 直接丟 `GIT_DIFF_FAILED`，`approve-gate` 也繞不過。
    - `releases/d704b021…` 裡沒有 `deploy/cd/pd-cd.mjs`，契約的 rollback 從前一版 release 執行它，必定因缺檔失敗。
@@ -76,7 +76,7 @@ cd-puller 除了契約裡的禁止窗，還內建全域禁止窗：平日 15:00�
 5. **私有覆蓋對照檔**：`~/.config/jcv/portfolio-dashboard/private-overlay.json`（`0600`）由 HA 放好。`prepare_release` 不帶 `--private-overlay`，所以用 `build-pd-release.mjs` 的預設路徑；檔案不在就 fail closed，不會產出未套覆蓋的 release。
 6. 新公開庫 main CI 已綠（PD-3 已合，`cb2d3127` 的 `verify-local` 與 `backlog-tracker` 都是 success）。
 
-## 5. 不在本 PR 範圍
+## 5. 不在 PR 範圍（正式機執行項）
 
 - 不安裝、不載入任何 plist；不改正式機；不開 registry。
-- 不改 `build-pd-release.mjs`、不新增 `pd-cd.mjs`（第 4 節第 1、2 項）。
+- `build-pd-release.mjs`、`deploy/cd/pd-cd.mjs`、`vercel-api-server-runtime.mjs` 與遷移操作卡 [MIGRATION.md](MIGRATION.md) 已於 CD-5b 完成並進版控；正式機切換與啟用由 HA 照 [MIGRATION.md](MIGRATION.md) 辦理。

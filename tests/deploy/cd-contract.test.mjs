@@ -13,6 +13,7 @@ import { describe, expect, it } from 'vitest'
 import YAML from 'yaml'
 
 import { parseArgs } from '../../scripts/build-pd-release.mjs'
+import { parseArgs as parsePdCdArgs } from '../../deploy/cd/pd-cd.mjs'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const contract = JSON.parse(fs.readFileSync(path.join(repoRoot, 'deploy/cd.json'), 'utf8'))
@@ -30,9 +31,8 @@ const PLACEHOLDERS = {
 }
 const render = (/** @type {string[]} */ argv) =>
   argv.map((arg) => arg.replace(/\{(\w+)\}/g, (_, key) => PLACEHOLDERS[key] ?? `{${key}}`))
-// deploy/cd/pd-cd.mjs is added by CD-5b (deploy/cd/README.md §4); the
-// registry keeps PD disabled until then.
-const PENDING_SCRIPTS = new Set(['deploy/cd/pd-cd.mjs'])
+// deploy/cd/pd-cd.mjs is packaged into every release and checked directly on disk.
+const DEPLOYED_CD_SCRIPT = 'deploy/cd/pd-cd.mjs'
 
 /**
  * Check names of jobs in workflows that run on push to main. Job `if:`
@@ -43,6 +43,7 @@ function mainPushJobNames() {
   const dir = path.join(repoRoot, '.github/workflows')
   const names = new Set()
   for (const file of fs.readdirSync(dir)) {
+    if (!/\.ya?ml$/i.test(file)) continue
     const workflow = YAML.parse(fs.readFileSync(path.join(dir, file), 'utf8'))
     const branches = workflow?.on?.push?.branches
     if (!(Array.isArray(branches) ? branches : [branches]).includes('main')) continue
@@ -67,6 +68,8 @@ describe('deploy/cd.json', () => {
   })
 
   it('requires only checks that a push to main actually produces', () => {
+    expect(Array.isArray(contract.required_checks)).toBe(true)
+    expect(contract.required_checks.length).toBeGreaterThan(0)
     const jobs = mainPushJobNames()
     for (const check of contract.required_checks) expect(jobs).toContain(check)
   })
@@ -99,14 +102,49 @@ describe('deploy/cd.json', () => {
           ''
         )
         expect(script).not.toBe(argv[1])
-        if (!PENDING_SCRIPTS.has(script))
-          expect(fs.existsSync(path.join(repoRoot, script))).toBe(true)
+        expect(fs.existsSync(path.join(repoRoot, script))).toBe(true)
+      }
+    }
+  })
+
+  it('invokes deploy/cd/pd-cd.mjs with valid subcommands and flags across phases', () => {
+    for (const [phase, expectedCommand] of [
+      ['preflight', 'preflight'],
+      ['activate', 'activate'],
+      ['healthcheck', 'healthcheck'],
+      ['rollback', 'activate'],
+    ]) {
+      const calls = component[phase]
+        .map(render)
+        .filter((argv) => argv[1].endsWith('/deploy/cd/pd-cd.mjs'))
+      expect(calls.length).toBe(1)
+      const parsed = parsePdCdArgs(calls[0].slice(2))
+      expect(parsed.command).toBe(expectedCommand)
+      if (expectedCommand === 'preflight') {
+        expect(parsed).toMatchObject({
+          runtimeRoot: PLACEHOLDERS.runtime_root,
+          currentLink: PLACEHOLDERS.current_link,
+          prevSha: PLACEHOLDERS.prev_sha,
+        })
+      } else if (expectedCommand === 'activate') {
+        const expectedTarget =
+          phase === 'rollback' ? PLACEHOLDERS.prev_release_dir : PLACEHOLDERS.release_dir
+        expect(parsed).toMatchObject({
+          target: expectedTarget,
+          link: PLACEHOLDERS.current_link,
+        })
+      } else if (expectedCommand === 'healthcheck') {
+        expect(parsed).toMatchObject({
+          release: PLACEHOLDERS.release_dir,
+          sha: SHA,
+          link: PLACEHOLDERS.current_link,
+        })
       }
     }
   })
 
   it('deploys the scripts it runs and gates the contract and release tooling', () => {
-    for (const script of PENDING_SCRIPTS) expect(component.path_filters).toContain(script)
+    expect(component.path_filters).toContain(DEPLOYED_CD_SCRIPT)
     for (const gate of [
       'deploy/cd.json',
       'deploy/cd/pd-cd.mjs',

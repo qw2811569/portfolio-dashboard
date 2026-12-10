@@ -76,6 +76,7 @@ function createSyntheticRepo() {
     'scripts/lib/podcast-official-events.mjs',
     'scripts/lib/total-return-calc.mjs',
     'scripts/shioaji/collect_close.py',
+    'deploy/cd/pd-cd.mjs',
     'config/broker-redaction-env.json',
     'config/launchd/com.portfolio.local-server.plist.template',
     'config/launchd/local.jcv.pd-api.plist.template',
@@ -182,8 +183,12 @@ describe('build-pd-release：不可變 release 打包與驗證', () => {
     const releaseDir = path.join(outRoot, SAMPLE_SHA)
     expect(() => verifyRelease(releaseDir)).toThrow(/node_modules/)
 
-    // 補齊 node_modules/express/package.json 即可通過預設驗證
+    // 補齊 node_modules/express/package.json 但尚未更新 SHA256SUMS 時，必須因未納入而失敗
     writeFile(path.join(releaseDir, 'node_modules', 'express', 'package.json'), '{"name":"express"}\n')
+    expect(() => verifyRelease(releaseDir)).toThrow(/未納入/)
+
+    // 重新產生含 node_modules 的 SHA256SUMS 後通過驗證
+    fs.writeFileSync(path.join(releaseDir, 'SHA256SUMS'), generateSha256Sums(releaseDir), 'utf8')
     expect(verifyRelease(releaseDir).ok).toBe(true)
 
     // 若 node_modules 本身是指向外部的 symlink，必須失敗
@@ -193,6 +198,86 @@ describe('build-pd-release：不可變 release 打包與驗證', () => {
     fs.symlinkSync(outsideNm, path.join(releaseDir, 'node_modules'))
     expect(() => assertNoForbiddenEntries(releaseDir)).toThrow(/symlink.*node_modules/)
     expect(() => verifyRelease(releaseDir)).toThrow(/symlink.*node_modules/)
+  })
+
+  it('SHA256SUMS 涵蓋 node_modules 一般檔案並排除 node_modules 內 symlink，且拒絕竄改或手動塞入 symlink', () => {
+    const sourceRoot = createSyntheticRepo()
+    const outRoot = makeTempDir('pd1-nm-sums-')
+
+    buildRelease({
+      sourceRoot,
+      outRoot,
+      sha: SAMPLE_SHA,
+      noPrivateOverlay: true,
+      skipBuild: true,
+      skipInstall: true,
+      allowDirty: true,
+    })
+    const releaseDir = path.join(outRoot, SAMPLE_SHA)
+
+    // 建立一般檔、隱藏檔與 node_modules 內的 symlink（檔案 symlink 與目錄 symlink）
+    writeFile(path.join(releaseDir, 'node_modules', '.package-lock.json'), '{"lockfileVersion":3}\n')
+    writeFile(path.join(releaseDir, 'node_modules', 'express', 'package.json'), '{"name":"express"}\n')
+    writeFile(path.join(releaseDir, 'node_modules', 'express', 'bin.js'), 'console.log("ok")\n')
+    fs.mkdirSync(path.join(releaseDir, 'node_modules', '.bin'), { recursive: true })
+    fs.symlinkSync('../express/bin.js', path.join(releaseDir, 'node_modules', '.bin', 'demo-cli'))
+    fs.symlinkSync('express', path.join(releaseDir, 'node_modules', 'express-alias'))
+
+    fs.writeFileSync(path.join(releaseDir, 'SHA256SUMS'), generateSha256Sums(releaseDir), 'utf8')
+    const sumsText = fs.readFileSync(path.join(releaseDir, 'SHA256SUMS'), 'utf8')
+    expect(sumsText).toContain('  node_modules/.package-lock.json\n')
+    expect(sumsText).toContain('  node_modules/express/package.json\n')
+    expect(sumsText).not.toContain('node_modules/.bin/demo-cli')
+    expect(sumsText).not.toContain('express-alias')
+
+    expect(verifyRelease(releaseDir).ok).toBe(true)
+    const shasum = spawnSync('shasum', ['-a', '256', '-c', 'SHA256SUMS'], {
+      cwd: releaseDir,
+      encoding: 'utf8',
+    })
+    expect(shasum.status).toBe(0)
+
+    // 竄改 node_modules 內檔案必須讓 verifyRelease 失敗
+    fs.appendFileSync(path.join(releaseDir, 'node_modules', 'express', 'bin.js'), '// tampered\n')
+    expect(() => verifyRelease(releaseDir)).toThrow(/SHA256SUMS 驗證失敗.*node_modules\/express\/bin\.js/)
+    writeFile(path.join(releaseDir, 'node_modules', 'express', 'bin.js'), 'console.log("ok")\n')
+
+    // node_modules 內出現未納入 SHA256SUMS 的一般檔必須失敗
+    writeFile(path.join(releaseDir, 'node_modules', 'express', 'rogue.js'), 'export default 1\n')
+    expect(() => verifyRelease(releaseDir)).toThrow(/未納入.*node_modules\/express\/rogue\.js/)
+    fs.unlinkSync(path.join(releaseDir, 'node_modules', 'express', 'rogue.js'))
+
+    // 若 SHA256SUMS 手動加入 symlink 項目必須被拒絕
+    const binReal = path.join(releaseDir, 'node_modules', 'express', 'bin.js')
+    const binHash = crypto.createHash('sha256').update(fs.readFileSync(binReal)).digest('hex')
+    fs.appendFileSync(
+      path.join(releaseDir, 'SHA256SUMS'),
+      `${binHash}  node_modules/.bin/demo-cli\n`
+    )
+    expect(() => verifyRelease(releaseDir)).toThrow(/symlink.*node_modules\/\.bin\/demo-cli/)
+  })
+
+  it('deploy/cd/pd-cd.mjs 會打包進 release，缺少時 verifyRelease 失敗', () => {
+    const sourceRoot = createSyntheticRepo()
+    const outRoot = makeTempDir('pd1-pdcd-')
+
+    buildRelease({
+      sourceRoot,
+      outRoot,
+      sha: SAMPLE_SHA,
+      noPrivateOverlay: true,
+      skipBuild: true,
+      skipInstall: true,
+      allowDirty: true,
+    })
+    const releaseDir = path.join(outRoot, SAMPLE_SHA)
+    const packagedPdCd = path.join(releaseDir, 'deploy', 'cd', 'pd-cd.mjs')
+    expect(fs.existsSync(packagedPdCd)).toBe(true)
+
+    fs.unlinkSync(packagedPdCd)
+    expect(() => verifyRelease(releaseDir, { requireNodeModules: false })).toThrow(
+      /缺少必要檔案：deploy\/cd\/pd-cd\.mjs/
+    )
   })
 
   it('--dist 必須搭配 --skip-build，否則立即拒絕以免建置與指定 dist 不一致', () => {

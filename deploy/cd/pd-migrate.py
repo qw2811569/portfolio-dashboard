@@ -88,8 +88,16 @@ class MigrateError(RuntimeError):
     """Expected operational or guard failure with clear diagnostic message."""
 
 
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 def utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return utc_now().isoformat(timespec="seconds")
+
+
+def rehearsal_rt_for(cfg: Dict[str, Any]) -> Optional[str]:
+    return str(cfg["rt"]) if cfg.get("mode") == "rehearsal" else None
 
 
 def realpath_str(raw: str) -> str:
@@ -262,17 +270,22 @@ def validate_sha40(raw: str, flag_name: str = "--sha") -> str:
 
 
 @contextmanager
-def acquire_cd_lock(lock_path: Path) -> Iterator[None]:
+def acquire_cd_lock(lock_path: Path, *, wait_sec: float = 0.0) -> Iterator[None]:
     if lock_path.is_symlink():
         raise MigrateError(f"拒絕符號連結鎖檔：{lock_path}")
     lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
     os.chmod(str(lock_path), 0o600)
     try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise MigrateError(f"cd.lock 正在被 cd-puller 使用中，中止寫入：{lock_path}") from None
+        deadline = time.monotonic() + max(0.0, float(wait_sec))
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if wait_sec <= 0 or time.monotonic() >= deadline:
+                    raise MigrateError(f"cd.lock 正在被 cd-puller 使用中，中止寫入：{lock_path}") from None
+                time.sleep(0.2)
         try:
             yield
         finally:
@@ -446,7 +459,12 @@ def check_overlay_file_permissions(overlay_path: Path) -> str:
     return f"0{mode:03o}"
 
 
-def lint_plist(plist_path: Path) -> None:
+def lint_plist(
+    plist_path: Path,
+    expected_label: Optional[str] = None,
+    *,
+    rehearsal_rt: Optional[str] = None,
+) -> Dict[str, Any]:
     if not plist_path.is_file() or plist_path.is_symlink():
         raise MigrateError(f"plist 不存在或為符號連結：{plist_path}")
     try:
@@ -455,11 +473,25 @@ def lint_plist(plist_path: Path) -> None:
         raise MigrateError(f"plistlib 解析失敗 {plist_path}：{exc}") from None
     if not isinstance(doc, dict) or not doc.get("Label"):
         raise MigrateError(f"plist 缺少 Label：{plist_path}")
+    actual_label = str(doc.get("Label") or "")
+    if expected_label is not None and actual_label != expected_label:
+        raise MigrateError(
+            f"plist Label 不符（中止，避免誤動其他服務）：{plist_path} 內為 {actual_label!r}，預期 {expected_label!r}"
+        )
+    if rehearsal_rt is not None:
+        for log_key in ("StandardOutPath", "StandardErrorPath"):
+            raw_log = doc.get(log_key)
+            if isinstance(raw_log, str) and raw_log.strip():
+                if not is_path_inside(raw_log.strip(), rehearsal_rt):
+                    raise MigrateError(
+                        f"排練模式中止：{plist_path} 的 {log_key}={raw_log!r} 不在隔離根目錄 {rehearsal_rt!r} 內"
+                    )
     plutil_bin = shutil.which("plutil")
     if plutil_bin:
         proc = subprocess.run([plutil_bin, "-lint", str(plist_path)], capture_output=True, text=True)
         if proc.returncode != 0:
             raise MigrateError(f"plutil -lint 失敗 {plist_path}：{proc.stderr.strip() or proc.stdout.strip()}")
+    return doc
 
 
 def is_port_listening(port: int) -> bool:
@@ -610,6 +642,81 @@ def _export_archive(mirror_dir: Path, sha: str, dest_dir: Path) -> None:
         )
 
 
+def _plist_points_to_current(doc: Dict[str, Any], rt: Path) -> bool:
+    cur_norm = os.path.normpath(str(rt / "current"))
+    wd = str(doc.get("WorkingDirectory") or "").strip()
+    if wd and os.path.normpath(wd) == cur_norm:
+        return True
+    env_vars = doc.get("EnvironmentVariables")
+    if isinstance(env_vars, dict):
+        expected_dir = str(env_vars.get("EXPECTED_REPO_DIR") or "").strip()
+        if expected_dir and os.path.normpath(expected_dir) == cur_norm:
+            return True
+    for arg in doc.get("ProgramArguments") or []:
+        arg_str = str(arg or "").strip()
+        if arg_str:
+            norm_arg = os.path.normpath(arg_str)
+            if norm_arg == cur_norm or norm_arg.startswith(cur_norm + os.sep):
+                return True
+    return False
+
+
+def _load_cd_contract(cfg: Dict[str, Any], rel_dir: Path, sha: str) -> Dict[str, Any]:
+    candidates = [
+        rel_dir / "deploy" / "cd.json",
+        Path(__file__).resolve().parent.parent / "cd.json",
+    ]
+    for cand in candidates:
+        if cand.is_file() and not cand.is_symlink():
+            try:
+                doc = json.loads(cand.read_text(encoding="utf-8"))
+                if isinstance(doc, dict):
+                    return doc
+            except (OSError, ValueError) as exc:
+                raise MigrateError(f"讀取 {cand} 失敗：{exc}") from None
+    mirror_dir = Path(cfg["cd_root"]) / "mirrors" / "qw2811569__portfolio-dashboard.git"
+    if mirror_dir.is_dir():
+        proc = subprocess.run(
+            ["git", "-C", str(mirror_dir), "show", f"{sha}:deploy/cd.json"],
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            try:
+                doc = json.loads(proc.stdout)
+                if isinstance(doc, dict):
+                    return doc
+            except ValueError as exc:
+                raise MigrateError(f"解析 mirror 內 {sha}:deploy/cd.json 失敗：{exc}") from None
+    raise MigrateError(f"找不到可用的 deploy/cd.json 進行禁止窗檢查（release={rel_dir}）")
+
+
+def check_blackout_window(
+    cfg: Dict[str, Any],
+    rel_dir: Path,
+    sha: str,
+    *,
+    now_utc: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    cd_puller = load_cd_puller(Path(cfg["cd_puller_dir"]))
+    contract = _load_cd_contract(cfg, rel_dir, sha)
+    comp = next(
+        (c for c in contract.get("components", []) if isinstance(c, dict) and c.get("id") == COMPONENT_ID),
+        None,
+    )
+    windows: List[Dict[str, Any]] = list(getattr(cd_puller, "DEFAULT_GLOBAL_BLACKOUT_WINDOWS", ()))
+    windows.extend(contract.get("blackout_windows", []))
+    if comp is not None:
+        windows.extend(comp.get("blackout_windows", []))
+    budget_sec = int((comp or {}).get("budget_sec", 480))
+    bw = cd_puller.evaluate_blackout(now_utc or utc_now(), windows, budget_sec)
+    if not bw.get("allowed"):
+        raise MigrateError(
+            f"中止：目前位於禁止窗內或剩餘時間不足（budget={budget_sec}s）：{bw.get('window_reason')}"
+        )
+    return bw
+
+
 # ---------------------------------------------------------------------------
 # Subcommand handlers
 # ---------------------------------------------------------------------------
@@ -622,7 +729,32 @@ def cmd_backup(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     if not api_plist.is_file() or not web_plist.is_file():
         raise MigrateError(f"找不到現行 plist：{api_plist} 或 {web_plist}")
 
+    rehearsal_rt = rehearsal_rt_for(cfg)
+    api_doc = lint_plist(api_plist, cfg["api_label"], rehearsal_rt=rehearsal_rt)
+    web_doc = lint_plist(web_plist, cfg["web_label"], rehearsal_rt=rehearsal_rt)
+    if _plist_points_to_current(api_doc, rt) or _plist_points_to_current(web_doc, rt):
+        raise MigrateError(
+            "中止：現行 plist 已指向 current（已遷移過），拒絕把遷移後狀態當作舊版備份並覆寫 .latest；如需退回請先執行 restore"
+        )
+
     overlay_mode = check_overlay_file_permissions(Path(cfg["overlay_file"]))
+
+    status, healthz = http_get_json(f"http://127.0.0.1:{cfg['api_port']}/healthz")
+    if status != 200 or not isinstance(healthz, dict) or not healthz.get("releasePath"):
+        raise MigrateError(f"/healthz 回傳異常：{status} {healthz!r}")
+    old_rel = Path(str(healthz["releasePath"]))
+    if not old_rel.is_dir() or old_rel.is_symlink():
+        raise MigrateError(f"healthz.releasePath 不是真實目錄：{old_rel}")
+    old_sha = old_rel.name
+    archive_dest = rt / "archive" / old_sha
+    archive_reused = False
+    if archive_dest.is_symlink() or (archive_dest.exists() and not archive_dest.is_dir()):
+        raise MigrateError(f"archive 目的地非一般目錄，中止（不覆寫）：{archive_dest}")
+    if archive_dest.is_dir():
+        verify_trees_equal(old_rel, archive_dest)
+        archive_reused = True
+    else:
+        safe_copy_dir_atomic(old_rel, archive_dest, f".{old_sha}.tmp.")
 
     backup_base = Path(cfg["backup_base"])
     if args.backup_dir:
@@ -640,18 +772,7 @@ def cmd_backup(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     web_print = run_cmd([cfg["launchctl_bin"], "print", f"{cfg['launchd_domain']}/{cfg['web_label']}"])
     (backup_dir / f"{cfg['api_label']}.print.txt").write_text(filter_launchctl_print(api_print.stdout), encoding="utf-8")
     (backup_dir / f"{cfg['web_label']}.print.txt").write_text(filter_launchctl_print(web_print.stdout), encoding="utf-8")
-
-    status, healthz = http_get_json(f"http://127.0.0.1:{cfg['api_port']}/healthz")
-    if status != 200 or not isinstance(healthz, dict) or not healthz.get("releasePath"):
-        raise MigrateError(f"/healthz 回傳異常：{status} {healthz!r}")
     (backup_dir / "healthz.before.json").write_text(json.dumps(healthz, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-
-    old_rel = Path(str(healthz["releasePath"]))
-    if not old_rel.is_dir() or old_rel.is_symlink():
-        raise MigrateError(f"healthz.releasePath 不是真實目錄：{old_rel}")
-    old_sha = old_rel.name
-    archive_dest = rt / "archive" / old_sha
-    safe_copy_dir_atomic(old_rel, archive_dest, f".{old_sha}.tmp.")
 
     backup_base.mkdir(parents=True, exist_ok=True)
     (backup_base / ".latest").write_text(str(backup_dir) + "\n", encoding="utf-8")
@@ -665,6 +786,7 @@ def cmd_backup(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
             "old_sha": old_sha,
             "old_release_path": str(old_rel),
             "archive_path": str(archive_dest),
+            "archive_reused": archive_reused,
             "overlay_mode": overlay_mode,
         },
     )
@@ -853,15 +975,14 @@ def cmd_plists(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     la_dir = Path(cfg["launch_agents_dir"])
     api_plist = la_dir / f"{cfg['api_label']}.plist"
     web_plist = la_dir / f"{cfg['web_label']}.plist"
-    if not api_plist.is_file() or api_plist.is_symlink():
-        raise MigrateError(f"API plist 不存在或為符號連結：{api_plist}")
-    if not web_plist.is_file() or web_plist.is_symlink():
-        raise MigrateError(f"Web plist 不存在或為符號連結：{web_plist}")
+    rehearsal_rt = rehearsal_rt_for(cfg)
+    api_doc = lint_plist(api_plist, cfg["api_label"], rehearsal_rt=rehearsal_rt)
+    web_doc = lint_plist(web_plist, cfg["web_label"], rehearsal_rt=rehearsal_rt)
+    api_mode = stat.S_IMODE(api_plist.stat().st_mode)
+    web_mode = stat.S_IMODE(web_plist.stat().st_mode)
     node_bin = str(Path(cfg["toolchain_bin"]) / "node")
     cur_str = str(cur_link)
 
-    with api_plist.open("rb") as f:
-        api_doc = plistlib.load(f)
     api_doc["ProgramArguments"] = [node_bin, f"{cur_str}/scripts/vercel-api-server.mjs"]
     api_doc["WorkingDirectory"] = cur_str
     api_env = dict(api_doc.get("EnvironmentVariables") or {})
@@ -890,8 +1011,6 @@ def cmd_plists(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     api_doc["EnvironmentVariables"] = api_env
     api_bytes = plistlib.dumps(api_doc, sort_keys=True)
 
-    with web_plist.open("rb") as f:
-        web_doc = plistlib.load(f)
     web_args = [
         node_bin,
         f"{cur_str}/scripts/local-preview-server.mjs",
@@ -912,11 +1031,11 @@ def cmd_plists(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     web_doc["ThrottleInterval"] = 30
     web_bytes = plistlib.dumps(web_doc, sort_keys=True)
 
-    atomic_write_bytes(api_plist, api_bytes, mode=0o644)
-    atomic_write_bytes(web_plist, web_bytes, mode=0o644)
+    atomic_write_bytes(api_plist, api_bytes, mode=api_mode)
+    atomic_write_bytes(web_plist, web_bytes, mode=web_mode)
 
-    lint_plist(api_plist)
-    lint_plist(web_plist)
+    lint_plist(api_plist, cfg["api_label"], rehearsal_rt=rehearsal_rt)
+    lint_plist(web_plist, cfg["web_label"], rehearsal_rt=rehearsal_rt)
     write_receipt(
         backup_dir,
         "plists",
@@ -934,7 +1053,12 @@ def cmd_plists(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     return 0
 
 
-def _bootout_and_wait(cfg: Dict[str, Any], wait_timeout_sec: int) -> None:
+def _bootout_and_wait(
+    cfg: Dict[str, Any],
+    wait_timeout_sec: int,
+    *,
+    timeout_hint: str = "請檢查服務狀態後依 §7 退回",
+) -> None:
     lctl = cfg["launchctl_bin"]
     domain = cfg["launchd_domain"]
     api_target = f"{domain}/{cfg['api_label']}"
@@ -951,8 +1075,25 @@ def _bootout_and_wait(cfg: Dict[str, Any], wait_timeout_sec: int) -> None:
         if not api_up and not web_up and not is_port_listening(api_port) and not is_port_listening(web_port):
             return
         if time.monotonic() >= deadline:
-            raise MigrateError(f"bootout 等待逾時（{wait_timeout_sec} 秒內未卸完或埠未釋放），請檢查後依 §7 退回")
+            raise MigrateError(f"bootout 等待逾時（{wait_timeout_sec} 秒內未卸完或埠未釋放）；{timeout_hint}")
         time.sleep(0.5)
+
+
+def _bootstrap_both(cfg: Dict[str, Any], api_plist: Path, web_plist: Path) -> None:
+    errors: List[str] = []
+    for role, label, plist_path in (
+        ("API", cfg["api_label"], api_plist),
+        ("Web", cfg["web_label"], web_plist),
+    ):
+        proc = run_cmd(
+            [cfg["launchctl_bin"], "bootstrap", cfg["launchd_domain"], str(plist_path)],
+            check=False,
+        )
+        if proc.returncode != 0:
+            tail = (proc.stderr or proc.stdout or "").strip()[-400:]
+            errors.append(f"{role} ({label}) bootstrap 失敗 (rc={proc.returncode})：{tail}")
+    if errors:
+        raise MigrateError("；".join(errors))
 
 
 def cmd_reload(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
@@ -966,12 +1107,14 @@ def cmd_reload(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     la_dir = Path(cfg["launch_agents_dir"])
     api_plist = la_dir / f"{cfg['api_label']}.plist"
     web_plist = la_dir / f"{cfg['web_label']}.plist"
-    lint_plist(api_plist)
-    lint_plist(web_plist)
+    rehearsal_rt = rehearsal_rt_for(cfg)
+    lint_plist(api_plist, cfg["api_label"], rehearsal_rt=rehearsal_rt)
+    lint_plist(web_plist, cfg["web_label"], rehearsal_rt=rehearsal_rt)
+    if cfg["mode"] == "prod":
+        check_blackout_window(cfg, rel_dir, sha)
 
-    _bootout_and_wait(cfg, args.wait_timeout_sec)
-    run_cmd([cfg["launchctl_bin"], "bootstrap", cfg["launchd_domain"], str(api_plist)])
-    run_cmd([cfg["launchctl_bin"], "bootstrap", cfg["launchd_domain"], str(web_plist)])
+    _bootout_and_wait(cfg, args.wait_timeout_sec, timeout_hint="請檢查服務狀態與埠佔用後依 §7 退回")
+    _bootstrap_both(cfg, api_plist, web_plist)
 
     node_bin = str(Path(cfg["toolchain_bin"]) / "node")
     hc_proc = run_cmd(
@@ -1083,6 +1226,8 @@ def cmd_drill_switch(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     rel_v2 = rt / "releases" / sha
     if not rel_v2.is_dir() or rel_v2.is_symlink():
         raise MigrateError(f"演練目標 release 不存在：{rel_v2}")
+    if cfg["mode"] == "prod":
+        check_blackout_window(cfg, rel_v2, sha)
 
     pre_api_pid, pre_web_pid = _launchctl_pids(cfg)
     node_bin = str(Path(cfg["toolchain_bin"]) / "node")
@@ -1331,6 +1476,37 @@ def _set_registry_enabled(cd_root: Path, enabled: bool) -> None:
         atomic_write_json(reg_path, doc, mode=0o644)
 
 
+def _ensure_registry_pd_disabled_for_restore(cd_root: Path, *, lock_wait_sec: int) -> bool:
+    reg_path = cd_root / "registry.json"
+    if not reg_path.is_file() or reg_path.is_symlink():
+        raise MigrateError(f"registry.json 不存在或為符號連結：{reg_path}")
+    doc = json.loads(reg_path.read_text(encoding="utf-8"))
+    entries = [e for e in doc.get("repos", []) if isinstance(e, dict) and e.get("repo") == REPO_KEY]
+    if not entries:
+        raise MigrateError(f"registry.json 找不到 {REPO_KEY}")
+    if not any(bool(e.get("enabled")) for e in entries):
+        return False
+
+    with acquire_cd_lock(cd_root / "cd.lock", wait_sec=float(lock_wait_sec)):
+        if not reg_path.is_file() or reg_path.is_symlink():
+            raise MigrateError(f"registry.json 不存在或為符號連結：{reg_path}")
+        cur_mode = stat.S_IMODE(reg_path.stat().st_mode)
+        locked_doc = json.loads(reg_path.read_text(encoding="utf-8"))
+        changed = False
+        found = False
+        for repo_entry in locked_doc.get("repos", []):
+            if repo_entry.get("repo") == REPO_KEY:
+                found = True
+                if repo_entry.get("enabled"):
+                    repo_entry["enabled"] = False
+                    changed = True
+        if not found:
+            raise MigrateError(f"registry.json 找不到 {REPO_KEY}")
+        if changed:
+            atomic_write_json(reg_path, locked_doc, mode=cur_mode or 0o644)
+        return changed
+
+
 def cmd_registry(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     rt = Path(cfg["rt"])
     cd_root = Path(cfg["cd_root"])
@@ -1372,6 +1548,25 @@ def cmd_dry_run(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     if parsed.get("ok") is not True:
         raise MigrateError(f"cd_puller --dry-run 失敗：{parsed}")
 
+    repos = parsed.get("repos")
+    if not isinstance(repos, list):
+        raise MigrateError(f"cd_puller --dry-run 輸出缺少 repos 清單：{parsed}")
+    pd_entry = next((r for r in repos if isinstance(r, dict) and r.get("repo") == REPO_KEY), None)
+    if pd_entry is None:
+        raise MigrateError(
+            f"dry-run 報告中找不到 {REPO_KEY}（可能 registry.json 仍停用或未納入檢查）：{parsed}"
+        )
+    status = pd_entry.get("status")
+    target_sha = pd_entry.get("sha")
+    if status == "WOULD_DEPLOY":
+        raise MigrateError(
+            f"dry-run 結果為 WOULD_DEPLOY（目標 SHA={target_sha}），表示線上版本與基準尚未對齊，中止：{pd_entry}"
+        )
+    if status != "NO_CHANGE":
+        raise MigrateError(
+            f"dry-run 狀態非 NO_CHANGE：{REPO_KEY} status={status!r} sha={target_sha!r} detail={pd_entry.get('detail')!r}"
+        )
+
     backup_dir = resolve_backup_dir(cfg, args.backup_dir, required=False)
     if backup_dir is not None and backup_dir.is_dir():
         write_receipt(backup_dir, "dry-run", {"ok": True, "mode": cfg["mode"], "dry_run_result": parsed})
@@ -1390,29 +1585,47 @@ def cmd_restore(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     if not api_before.is_file() or not web_before.is_file():
         raise MigrateError(f"備份目錄缺少還原用 plist：{api_before} 或 {web_before}")
 
-    rt = Path(cfg["rt"])
-    cd_root = Path(cfg["cd_root"])
-    _set_registry_enabled(cd_root, False)
-
-    restore_dest = rt / "releases" / old_sha
-    if restore_dest.is_symlink() or (restore_dest.exists() and not restore_dest.is_dir()):
-        raise MigrateError(f"releases 目標非一般目錄，中止（不覆寫）：{restore_dest}")
-    if not restore_dest.is_dir():
-        archive_src = rt / "archive" / old_sha
-        safe_copy_dir_atomic(archive_src, restore_dest, f".{old_sha}.restore.")
-
-    _bootout_and_wait(cfg, args.wait_timeout_sec)
+    rehearsal_rt = rehearsal_rt_for(cfg)
+    lint_plist(api_before, cfg["api_label"], rehearsal_rt=rehearsal_rt)
+    lint_plist(web_before, cfg["web_label"], rehearsal_rt=rehearsal_rt)
 
     la_dir = Path(cfg["launch_agents_dir"])
     api_plist = la_dir / f"{cfg['api_label']}.plist"
     web_plist = la_dir / f"{cfg['web_label']}.plist"
-    shutil.copy2(str(api_before), str(api_plist))
-    shutil.copy2(str(web_before), str(web_plist))
-    lint_plist(api_plist)
-    lint_plist(web_plist)
+    if api_plist.exists() or api_plist.is_symlink():
+        lint_plist(api_plist, cfg["api_label"], rehearsal_rt=rehearsal_rt)
+    if web_plist.exists() or web_plist.is_symlink():
+        lint_plist(web_plist, cfg["web_label"], rehearsal_rt=rehearsal_rt)
 
-    run_cmd([cfg["launchctl_bin"], "bootstrap", cfg["launchd_domain"], str(api_plist)])
-    run_cmd([cfg["launchctl_bin"], "bootstrap", cfg["launchd_domain"], str(web_plist)])
+    rt = Path(cfg["rt"])
+    cd_root = Path(cfg["cd_root"])
+    _ensure_registry_pd_disabled_for_restore(cd_root, lock_wait_sec=args.lock_wait_sec)
+
+    restore_dest = rt / "releases" / old_sha
+    archive_src = rt / "archive" / old_sha
+    if restore_dest.is_symlink() or (restore_dest.exists() and not restore_dest.is_dir()):
+        raise MigrateError(f"releases 目標非一般目錄，中止（不覆寫）：{restore_dest}")
+    if restore_dest.is_dir():
+        if archive_src.is_symlink():
+            raise MigrateError(f"archive 來源為符號連結，中止：{archive_src}")
+        if archive_src.is_dir():
+            verify_trees_equal(archive_src, restore_dest)
+    else:
+        safe_copy_dir_atomic(archive_src, restore_dest, f".{old_sha}.restore.")
+
+    api_mode = stat.S_IMODE(api_plist.stat().st_mode) if api_plist.is_file() else stat.S_IMODE(api_before.stat().st_mode)
+    web_mode = stat.S_IMODE(web_plist.stat().st_mode) if web_plist.is_file() else stat.S_IMODE(web_before.stat().st_mode)
+    atomic_write_bytes(api_plist, api_before.read_bytes(), mode=api_mode)
+    atomic_write_bytes(web_plist, web_before.read_bytes(), mode=web_mode)
+    lint_plist(api_plist, cfg["api_label"], rehearsal_rt=rehearsal_rt)
+    lint_plist(web_plist, cfg["web_label"], rehearsal_rt=rehearsal_rt)
+
+    _bootout_and_wait(
+        cfg,
+        args.wait_timeout_sec,
+        timeout_hint="舊版 plist 已寫回磁碟且可安全重跑 restore；請檢查 launchctl print、API/Web log 與埠佔用後重試",
+    )
+    _bootstrap_both(cfg, api_plist, web_plist)
 
     api_port = int(cfg["api_port"])
     web_port = int(cfg["web_port"])
@@ -1429,7 +1642,9 @@ def cmd_restore(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
             except Exception:
                 pass
         if time.monotonic() >= deadline:
-            raise MigrateError(f"退回後服務啟動逾時（{args.wait_timeout_sec} 秒內未就緒）")
+            raise MigrateError(
+                f"退回後服務啟動逾時（{args.wait_timeout_sec} 秒內未就緒）；舊版 plist 與 release 已留在磁碟，可安全重跑 restore。請檢查 launchctl print {cfg['launchd_domain']}/{cfg['api_label']} 與 {cfg['web_label']}、兩支服務 stdout/stderr log 及埠 {api_port}/{web_port} 佔用狀態"
+            )
         time.sleep(0.5)
 
     write_receipt(
@@ -1508,6 +1723,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_res = sub.add_parser("restore", parents=[common], help="§7 緊急退回舊版 release 與 plist")
     p_res.add_argument("--old-sha", required=True)
     p_res.add_argument("--wait-timeout-sec", type=int, default=30)
+    p_res.add_argument("--lock-wait-sec", type=int, default=120)
 
     return parser
 

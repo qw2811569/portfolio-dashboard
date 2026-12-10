@@ -50,7 +50,7 @@
 
 ## 1. 封存現行 plist、舊版 release 與現狀紀錄
 
-- **前置條件**：現行兩支 plist 存在、overlay 檔為 `0600`、`http://127.0.0.1:$API_PORT/healthz` 回 200 且 `$RT/archive/<OLD_SHA>` 尚不存在（若已存在立即中止不覆寫；複製採先寫暫名再逐檔核對後 `mv`）。
+- **前置條件**：現行兩支 plist 存在且 `Label` 符合（未指向 `current`）、overlay 檔為 `0600`、`http://127.0.0.1:$API_PORT/healthz` 回 200；若 `$RT/archive/<OLD_SHA>` 已存在且內容一致則沿用（`archive_reused: true`），不一致立即中止不覆寫。
 - **指令**：`/usr/bin/python3 -IB deploy/cd/pd-migrate.py backup --i-have-owner-consent`
 - **預期結果**：印出 `BACKUP_DIR=...` 與 `OLD_SHA=...`，並寫入 `receipt-backup.json`；失敗立即停在本步，無任何新 release 被建立。
 
@@ -74,7 +74,7 @@
 
 > **為何一併移除三個鍵**：`resolveRuntimeReleaseIdentity` 會比對 `APP_BUILD_SHA`／`GIT_SHA` 與 `.jcv-release-manifest.json.targetSha`，以及 `APP_OVERLAY_DIGEST` 與 `overlayDigest`；殘留任一舊值都會導致換版後 mismatch 拒啟。腳本亦保留／補上 `LOAD_LOCAL_DOTENV=1`，並寫入 `PORT`。
 
-- **前置條件**：`plists` 需有 `current` symlink 與 §1 的 `receipt-backup.json`／`.plist.before`（排練另強制 `DEPLOY_ENV_DIR`／`STORAGE_LOCAL_DATA_DIR` 在 `$PD_MIG_RT` 內）；`reload` 需有 `receipt-plists.json` 且 `current` 指向 `<SHA_V1>`。
+- **前置條件**：`plists` 需有 `current` symlink 與 §1 的 `receipt-backup.json`／`.plist.before`（保留原 plist 檔案權限，排練另強制 `DEPLOY_ENV_DIR`／`STORAGE_LOCAL_DATA_DIR` 與 log 路徑在 `$PD_MIG_RT` 內）；`reload` 需有 `receipt-plists.json`、`current` 指向 `<SHA_V1>`、兩支 plist `Label` 符合，且正式模式會檢查 `cd_puller.evaluate_blackout` 禁止窗。
 - **指令**：
   1. `/usr/bin/python3 -IB deploy/cd/pd-migrate.py plists --i-have-owner-consent`
   2. `/usr/bin/python3 -IB deploy/cd/pd-migrate.py reload --sha <SHA_V1> --i-have-owner-consent`
@@ -88,7 +88,7 @@
 
 ## 6. 正式機自動還原演練與開通 `registry.json`
 
-- **前置條件**：演練期間 `registry.json` 維持 `"enabled": false`；`<SHA_V2>` 選已含 `pd-cd.mjs` 且 CI 綠燈的較早 `main` commit（若不在 mirror 先以 `mirror --sha <SHA_V2>` 補抓）。每一步都會檢查前一步收據。
+- **前置條件**：演練期間 `registry.json` 維持 `"enabled": false`；`<SHA_V2>` 選已含 `pd-cd.mjs` 且 CI 綠燈的較早 `main` commit（若不在 mirror 先以 `mirror --sha <SHA_V2>` 補抓）；正式模式 `drill-switch` 前會檢查禁止窗。每一步都會檢查前一步收據。**第 7～8 步由 t8 執行，前提是 asst-pd 已在 HA-inbox 寫「PD 可開」。**
 - **指令**：
   1. `/usr/bin/python3 -IB deploy/cd/pd-migrate.py build --sha <SHA_V2> --check-registry-disabled --i-have-owner-consent`
   2. `/usr/bin/python3 -IB deploy/cd/pd-migrate.py drill-switch --sha <SHA_V2> --i-have-owner-consent`
@@ -96,14 +96,14 @@
   4. `/usr/bin/python3 -IB deploy/cd/pd-migrate.py rollback-to --sha <SHA_V1> --i-have-owner-consent`
   5. `/usr/bin/python3 -IB deploy/cd/pd-migrate.py verify --sha <SHA_V1> --i-have-owner-consent`
   6. `/usr/bin/python3 -IB deploy/cd/pd-migrate.py archive-release --sha <SHA_V2> --i-have-owner-consent`
-  7. `/usr/bin/python3 -IB deploy/cd/pd-migrate.py registry --enable --i-have-owner-consent`
-  8. `/usr/bin/python3 -IB deploy/cd/pd-migrate.py dry-run --i-have-owner-consent`
-- **預期結果**：`drill-reject` 印出 `EXPECTED_HEALTHCHECK_REJECTED_OK`；`verify` 確認 `/healthz`、`/release-manifest.json` 與兩服務 PID 變更且等待 60 秒後仍 `running` 未再變動；`registry --enable` 強制確認 `verify` 收據存在且 `V2` 已移至 `archive/`；`dry-run` 回 `"status": "NO_CHANGE"`、`"api_calls": 0`。**第 1～5 步任一步失敗皆停下並依 §7 退回；第 6～8 步失敗則 `registry --disable` 後排查。**
+  7. **（t8 執行；須見 HA-inbox「PD 可開」）** `/usr/bin/python3 -IB deploy/cd/pd-migrate.py registry --enable --i-have-owner-consent`
+  8. **（t8 執行；須見 HA-inbox「PD 可開」）** `/usr/bin/python3 -IB deploy/cd/pd-migrate.py dry-run --i-have-owner-consent`
+- **預期結果**：`drill-reject` 印出 `EXPECTED_HEALTHCHECK_REJECTED_OK`；`verify` 確認 `/healthz`、`/release-manifest.json` 與兩服務 PID 變更且等待 60 秒後仍 `running` 未再變動；`registry --enable` 強制確認 `verify` 收據存在且 `V2` 已移至 `archive/`；`dry-run` 須確認報告含 PD 且狀態為 `"NO_CHANGE"`（遇 `WOULD_DEPLOY` 或缺 PD 皆中止）。**第 1～5 步任一步失敗皆停下並依 §7 退回；第 6～8 步失敗則 `registry --disable` 後排查。**
 
 ---
 
 ## 7. 緊急退回步驟
 
-- **前置條件**：持 `cd.lock` 關閉 `registry.json`（若 `releases/<OLD_SHA>` 已被清理，從 `archive/<OLD_SHA>` 經暫名複製與樹狀核對搬回），卸載新版 plist、還原步驟 1 備份的 `.plist.before` 並驗證啟動至 `/healthz` 回傳 `OLD_SHA`。
+- **前置條件**：不受禁止窗限制；若 `registry.json` 中 PD 已是 `false` 則免拿 `cd.lock`，否則最多等 `--lock-wait-sec`（預設 `120`）；若 `releases/<OLD_SHA>` 與 `archive/<OLD_SHA>` 同在先核對樹一致，接著原子寫回兩份 `.plist.before`，再執行 `bootout` 並嘗試啟動兩支服務至 `/healthz` 回傳 `OLD_SHA`（可安全重跑）。
 - **指令**：`/usr/bin/python3 -IB deploy/cd/pd-migrate.py restore --backup-dir <BACKUP_DIR> --old-sha <OLD_SHA> --i-have-owner-consent`
 - **預期結果**：印出 `{"ok": true, "step": "restore", ...}`，兩支服務恢復為遷移前舊版 release 與 plist。

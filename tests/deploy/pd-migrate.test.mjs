@@ -3606,6 +3606,164 @@ print("CD5D_PURE_GUARDS_OK")
     expect(res.stdout).toContain('CD5D_PURE_GUARDS_OK')
   }, 60_000)
 
+  it('covers CD-5e guards & mutations: missing PD registry entry and case-insensitive path guard', () => {
+    const root = makeTempDir('pd-mig-cd5e-pure-')
+    const env = buildIsolatedEnv(root, { apiPort: 18514, webPort: 18516 })
+    const src = fs.readFileSync(PD_MIGRATE_PY, 'utf8')
+
+    // Mutation E (CD-5e Item 3): revert check_registry_pd_disabled back to silent pass when PD is missing
+    const oldCheckRegTarget = `def check_registry_pd_disabled(cd_root: Path) -> None:
+    reg_path = cd_root / "registry.json"
+    reg = _load_registry_json(reg_path, for_restore=False)
+    entries = [
+        entry
+        for entry in reg.get("repos", [])
+        if isinstance(entry, dict) and entry.get("repo") == REPO_KEY
+    ]
+    if not entries:
+        raise MigrateError(f"registry.json 找不到 {REPO_KEY}：{reg_path}")
+    if any(bool(entry.get("enabled")) for entry in entries):
+        raise MigrateError(f"演練期間 registry.json 中 {REPO_KEY} 的 enabled 必須為 false")`
+    const patchedCheckReg = src.replace(
+      oldCheckRegTarget,
+      `def check_registry_pd_disabled(cd_root: Path) -> None:
+    reg_path = cd_root / "registry.json"
+    reg = _load_registry_json(reg_path, for_restore=False)
+    for entry in reg.get("repos", []):
+        if isinstance(entry, dict) and entry.get("repo") == REPO_KEY and entry.get("enabled"):
+            raise MigrateError("演練期間 registry.json 中 qw2811569/portfolio-dashboard 的 enabled 必須為 false")`
+    )
+    expect(patchedCheckReg).not.toBe(src)
+    const mutRegFile = path.join(root, 'mut_reg.py')
+    writeFile(mutRegFile, patchedCheckReg, 0o644)
+
+    // Mutation F (CD-5e Item 4): revert is_path_inside to plain relative_to (no samefile / casefold)
+    const isPathStart = src.indexOf('def is_path_inside(candidate: str, parent: str) -> bool:')
+    const isPathEnd = src.indexOf('\n\ndef assert_partial_vars_complete', isPathStart)
+    expect(isPathStart).toBeGreaterThan(-1)
+    expect(isPathEnd).toBeGreaterThan(isPathStart)
+    const patchedCase =
+      src.slice(0, isPathStart) +
+      `def is_path_inside(candidate: str, parent: str) -> bool:
+    cand = Path(realpath_str(candidate))
+    base = Path(realpath_str(parent))
+    try:
+        cand.relative_to(base)
+        return True
+    except ValueError:
+        return False` +
+      src.slice(isPathEnd)
+    expect(patchedCase).not.toBe(src)
+    const mutCaseFile = path.join(root, 'mut_case.py')
+    writeFile(mutCaseFile, patchedCase, 0o644)
+
+    const pyPureCd5e = `
+import importlib.util, json, os
+from pathlib import Path
+
+def load_mod(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+mod = load_mod("pd_real", ${JSON.stringify(PD_MIGRATE_PY)})
+mut_reg = load_mod("pd_mut_reg", ${JSON.stringify(mutRegFile)})
+mut_case = load_mod("pd_mut_case", ${JSON.stringify(mutCaseFile)})
+
+# Item 3: check_registry_pd_disabled rejects missing PD entry
+cd_root_dir = Path(${JSON.stringify(root)}) / "cd_root_missing_pd"
+cd_root_dir.mkdir(parents=True, exist_ok=True)
+reg_file = cd_root_dir / "registry.json"
+
+for repos in ([], [{"repo": "qw2811569/other-repo", "enabled": False}]):
+    reg_file.write_text(json.dumps({"schema": "jcv.cd-registry/v1", "repos": repos}), encoding="utf-8")
+    try:
+        mod.check_registry_pd_disabled(cd_root_dir)
+        raise AssertionError(f"expected MigrateError for missing PD in {repos}")
+    except mod.MigrateError as exc:
+        assert "找不到 qw2811569/portfolio-dashboard" in str(exc), str(exc)
+
+# Mutation red/green for Item 3
+assert mut_reg.check_registry_pd_disabled(cd_root_dir) is None
+
+reg_file.write_text(json.dumps({"schema": "jcv.cd-registry/v1", "repos": [{"repo": "qw2811569/portfolio-dashboard", "enabled": False}]}), encoding="utf-8")
+mod.check_registry_pd_disabled(cd_root_dir)
+
+reg_file.write_text(json.dumps({"schema": "jcv.cd-registry/v1", "repos": [{"repo": "qw2811569/portfolio-dashboard", "enabled": True}]}), encoding="utf-8")
+try:
+    mod.check_registry_pd_disabled(cd_root_dir)
+    raise AssertionError("expected MigrateError when PD enabled is True")
+except mod.MigrateError as exc:
+    assert "enabled 必須為 false" in str(exc), str(exc)
+
+# Item 4: is_path_inside with injectable fake roots (works on both macOS APFS and case-sensitive Linux)
+fake_env_home = os.path.join(${JSON.stringify(root)}, "case-env-home")
+fake_acct_home = os.path.join(${JSON.stringify(root)}, "case-acct-home")
+os.makedirs(fake_env_home, exist_ok=True)
+fake_la_real = os.path.join(fake_acct_home, "Library", "LaunchAgents")
+os.makedirs(fake_la_real, exist_ok=True)
+# Note: Library/Logs/pd-cd-migration-backups and .config/jcv intentionally do NOT exist yet
+
+la_case_exact = os.path.join(fake_acct_home, "library", "launchagents")
+la_case_nested = os.path.join(fake_acct_home, "library", "launchagents", "NewSub", "nested")
+la_case_enclosing = os.path.join(fake_acct_home, "library")
+bkp_prod_root = os.path.join(fake_acct_home, "Library", "Logs", "pd-cd-migration-backups")
+bkp_case_nested = os.path.join(fake_acct_home, "library", "logs", "PD-CD-MIGRATION-BACKUPS", "run1")
+
+assert mod.is_path_inside(la_case_exact, fake_la_real) is True
+assert mod.is_path_inside(la_case_nested, fake_la_real) is True
+assert mod.is_path_inside(fake_la_real, la_case_enclosing) is True
+assert mod.is_path_inside(bkp_case_nested, bkp_prod_root) is True
+
+# Negative siblings must NOT match
+assert mod.is_path_inside(os.path.join(fake_acct_home, "Library", "LaunchAgents-rehearsal"), fake_la_real) is False
+assert mod.is_path_inside(os.path.join(fake_acct_home, "Library", "Other"), fake_la_real) is False
+assert mod.is_path_inside(os.path.join(fake_acct_home, "library", "logs", "pd-cd-migration-backups-other", "run1"), bkp_prod_root) is False
+
+rehearsal_base = {
+    "HOME": fake_env_home,
+    "PATH": "/usr/bin:/bin",
+    "PD_MIG_RT": ${JSON.stringify(env.PD_MIG_RT)},
+    "PD_MIG_CD_ROOT": ${JSON.stringify(env.PD_MIG_CD_ROOT)},
+    "PD_MIG_LAUNCH_AGENTS_DIR": ${JSON.stringify(env.PD_MIG_LAUNCH_AGENTS_DIR)},
+    "PD_MIG_API_LABEL": "local.jcv.pd-api.rehearsal",
+    "PD_MIG_WEB_LABEL": "com.portfolio.local-server.rehearsal",
+    "PD_MIG_API_PORT": "18514",
+    "PD_MIG_WEB_PORT": "18516",
+    "PD_MIG_LAUNCHCTL_BIN": ${JSON.stringify(env.PD_MIG_LAUNCHCTL_BIN)},
+}
+
+for bad_ov in (
+    {"PD_MIG_LAUNCH_AGENTS_DIR": la_case_nested},
+    {"PD_MIG_LAUNCH_AGENTS_DIR": la_case_enclosing},
+    {"PD_MIG_BACKUP_BASE": bkp_case_nested},
+    {"PD_MIG_OVERLAY_FILE": os.path.join(fake_acct_home, ".CONFIG", "JCV", "secret.json")},
+):
+    cand = dict(rehearsal_base, **bad_ov)
+    try:
+        mod.validate_runtime_config(cand, account_home_dir=fake_acct_home)
+        raise AssertionError(f"expected casefold/samefile rejection for {bad_ov}")
+    except mod.MigrateError:
+        pass
+
+sibling_ok = dict(rehearsal_base, PD_MIG_LAUNCH_AGENTS_DIR=os.path.join(fake_acct_home, "Library", "LaunchAgents-rehearsal"))
+assert mod.validate_runtime_config(sibling_ok, account_home_dir=fake_acct_home)["mode"] == "rehearsal"
+
+# Mutation red/green for Item 4
+assert mut_case.is_path_inside(la_case_nested, fake_la_real) is False
+assert mut_case.is_path_inside(bkp_case_nested, bkp_prod_root) is False
+assert mut_case.validate_runtime_config(dict(rehearsal_base, PD_MIG_LAUNCH_AGENTS_DIR=la_case_nested), account_home_dir=fake_acct_home)["mode"] == "rehearsal"
+assert mut_case.validate_runtime_config(dict(rehearsal_base, PD_MIG_BACKUP_BASE=bkp_case_nested), account_home_dir=fake_acct_home)["mode"] == "rehearsal"
+
+print("CD5E_PURE_GUARDS_OK")
+`
+    const res = runPyEval(env, root, pyPureCd5e)
+    expect(res.stderr).toBe('')
+    expect(res.status).toBe(0)
+    expect(res.stdout).toContain('CD5E_PURE_GUARDS_OK')
+  }, 60_000)
+
   it('covers CD-5d Items 1, 2, 6, 9, 11: restore SHA/plist prechecks, backup-dir/mode isolation, split timeouts, plists registry check, and corrupted registry --skip-registry-update', async () => {
     const root = makeTempDir('pd-mig-cd5d-126911-')
     const apiPort = await freeLoopbackPort()
@@ -3835,7 +3993,18 @@ print("CD5D_PURE_GUARDS_OK")
         .skip_registry_update
     ).toBe(true)
 
-    // PR #10 R1 Fix 3: --skip-registry-update MUST still parse readable registry.json (disabling PD when enabled:true, and aborting if PD entry is missing)
+    // PR #10 R1 Fix 3 + CD-5e Item 3: missing PD entry must abort link, plists, AND restore --skip-registry-update without mutating disk
+    writeFile(
+      regPath,
+      JSON.stringify({
+        schema: 'jcv.cd-registry/v1',
+        cd_root: cdRoot,
+        repos: [{ repo: 'qw2811569/portfolio-dashboard', enabled: false }],
+      }) + '\n',
+      0o644
+    )
+    expect(runPyMigrate(['plists', '--backup-dir', backupDir], env, root).status).toBe(0)
+
     writeFile(
       regPath,
       JSON.stringify({
@@ -3845,8 +4014,25 @@ print("CD5D_PURE_GUARDS_OK")
       }) + '\n',
       0o644
     )
-    expect(runPyMigrate(['plists', '--backup-dir', backupDir], env, root).status).toBe(0)
+    const currentTargetBeforeMissingPd = fs.readlinkSync(path.join(rt, 'current'))
     const apiSnapForReg = fs.readFileSync(apiPlist)
+    const webSnapForReg = fs.readFileSync(webPlist)
+
+    const rLinkMissingPd = runPyMigrate(
+      ['link', '--sha', SHA_V1, '--backup-dir', backupDir],
+      env,
+      root
+    )
+    expect(rLinkMissingPd.status).not.toBe(0)
+    expect(rLinkMissingPd.stderr).toContain('找不到 qw2811569/portfolio-dashboard')
+    expect(fs.readlinkSync(path.join(rt, 'current'))).toBe(currentTargetBeforeMissingPd)
+
+    const rPlistsMissingPd = runPyMigrate(['plists', '--backup-dir', backupDir], env, root)
+    expect(rPlistsMissingPd.status).not.toBe(0)
+    expect(rPlistsMissingPd.stderr).toContain('找不到 qw2811569/portfolio-dashboard')
+    expect(fs.readFileSync(apiPlist)).toEqual(apiSnapForReg)
+    expect(fs.readFileSync(webPlist)).toEqual(webSnapForReg)
+
     fs.writeFileSync(lctlLog, '')
     const rSkipMissingPd = runPyMigrate(
       ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, '--skip-registry-update'],

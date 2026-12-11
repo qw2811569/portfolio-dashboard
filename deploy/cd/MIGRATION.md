@@ -1,4 +1,4 @@
-# PD 拉取式 CD 上線遷移操作卡（CD-5d）
+# PD 拉取式 CD 上線遷移操作卡（CD-5e）
 
 最後更新：2026-12-11
 狀態：待由 asst-pd 執行、t8 協助，須先有本人同意（先於 mac-mini 隔離環境完成同機排練，備妥收據經 HA 轉本人同意後，再於盤外時段動正式機；本文件 PR 本身**不執行**任何正式機操作、不安裝 plist、不修改 `registry.json`）。
@@ -10,7 +10,7 @@
 
 - **執行者**：由 asst-pd 執行、t8 協助，須先有本人同意（先於 mac-mini 隔離環境完成 §0.2 同機排練，備妥收據經 HA 轉本人同意後再動正式機）。
 - **先決條件**：
-  1. 本票（CD-5d）已合併至 `qw2811569/portfolio-dashboard` 的 `main`，且目標公開 SHA 的 CI（`verify-local`、`backlog-tracker`）全綠。
+  1. 本票（CD-5e）已合併至 `qw2811569/portfolio-dashboard` 的 `main`，且目標公開 SHA 的 CI（`verify-local`、`backlog-tracker`）全綠。
   2. `local.jcv.cd-puller.plist` 已就緒或正在獨立導入（不由本操作卡修改）；`/Volumes/JCV-Projects/runtime/_cd/registry.json` 內 PD 維持 `"enabled": false`。
   3. 私有覆蓋檔 `~/.config/jcv/portfolio-dashboard/private-overlay.json` 已由 HA 放妥且權限為 `0600`（**禁止印出其內容或憑證**）。
 - **操作時段**：避開 PD 盤中窗（平日 08:15–13:45）及 Podcast 放料窗，於盤外時段操作。
@@ -22,29 +22,31 @@
 
 ### 0.1 環境變數表
 
-| 變數名稱                                                  | 層級     | 正式預設值                                                    | 隔離排練說明                                              |
-| --------------------------------------------------------- | -------- | ------------------------------------------------------------- | --------------------------------------------------------- |
-| `PD_MIG_RT`                                               | 核心 1/8 | `/Volumes/JCV-Projects/runtime/portfolio-dashboard`           | 隔離 runtime 根目錄                                       |
-| `PD_MIG_CD_ROOT`                                          | 核心 2/8 | `/Volumes/JCV-Projects/runtime/_cd`                           | 隔離 `_cd` 根目錄                                         |
-| `PD_MIG_LAUNCH_AGENTS_DIR`                                | 核心 3/8 | `$HOME/Library/LaunchAgents`                                  | 隔離 plist 目錄                                           |
-| `PD_MIG_API_LABEL`                                        | 核心 4/8 | `local.jcv.pd-api`                                            | 排練用 label（如 `local.jcv.pd-api.rehearsal`）           |
-| `PD_MIG_WEB_LABEL`                                        | 核心 5/8 | `com.portfolio.local-server`                                  | 排練用 label（如 `com.portfolio.local-server.rehearsal`） |
-| `PD_MIG_API_PORT`                                         | 核心 6/8 | `3000`                                                        | 自選空埠（不得為 `3000`/`3002`）                          |
-| `PD_MIG_WEB_PORT`                                         | 核心 7/8 | `3002`                                                        | 自選空埠（不得為 `3000`/`3002`/同 `API_PORT`）            |
-| `PD_MIG_LAUNCHCTL_BIN`                                    | 核心 8/8 | `/bin/launchctl`                                              | 替身 `launchctl`（真 launchctl 須符合 3 條件）            |
-| `PD_MIG_BACKUP_BASE`                                      | 選用     | `$HOME/Library/Logs/pd-cd-migration-backups`                  | 排練預設落入 `$PD_MIG_RT/migration-backups`               |
-| `PD_MIG_OVERLAY_FILE`                                     | 選用     | `$HOME/.config/jcv/portfolio-dashboard/private-overlay.json`  | 排練預設落入 `$PD_MIG_RT/private-overlay.json`            |
-| `PD_MIG_MIRROR_URL`                                       | 選用     | `https://github.com/qw2811569/portfolio-dashboard.git`        | 離線可改指本機 bare repo                                  |
-| `PD_MIG_LAUNCHD_DOMAIN`                                   | 選用     | `gui/$(id -u)`                                                | launchd domain                                            |
-| `PD_MIG_WEB_HOST`                                         | 選用     | 空字串（正式保留 `::` 雙棧，不加 `--host`）                   | 排練可設 `127.0.0.1`                                      |
-| `PD_MIG_TOOLCHAIN_BIN`                                    | 選用     | `/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin` | Node/npm 工具鏈目錄                                       |
-| `PD_MIG_CD_PULLER_DIR`                                    | 選用     | `/Volumes/JCV-Projects/runtime/jcv-ops/cd-puller/current`     | 只讀 `cd-puller` 目錄                                     |
-| `PD_MIG_DEPLOY_ENV_DIR` / `PD_MIG_STORAGE_LOCAL_DATA_DIR` | 選用     | 沿用原 API plist                                              | 排練下 `plists` 強制兩者皆必須在 `$PD_MIG_RT` 內          |
+| 變數名稱                                                  | 層級     | 正式預設值                                                    | 隔離排練說明                                                      |
+| --------------------------------------------------------- | -------- | ------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `PD_MIG_RT`                                               | 核心 1/8 | `/Volumes/JCV-Projects/runtime/portfolio-dashboard`           | 隔離 runtime 根目錄                                               |
+| `PD_MIG_CD_ROOT`                                          | 核心 2/8 | `/Volumes/JCV-Projects/runtime/_cd`                           | 隔離 `_cd` 根目錄                                                 |
+| `PD_MIG_LAUNCH_AGENTS_DIR`                                | 核心 3/8 | `$HOME/Library/LaunchAgents`                                  | 隔離 plist 目錄（用真 launchctl 時須在內碟，不可放 noowners SSD） |
+| `PD_MIG_API_LABEL`                                        | 核心 4/8 | `local.jcv.pd-api`                                            | 排練用 label（如 `local.jcv.pd-api.rehearsal`）                   |
+| `PD_MIG_WEB_LABEL`                                        | 核心 5/8 | `com.portfolio.local-server`                                  | 排練用 label（如 `com.portfolio.local-server.rehearsal`）         |
+| `PD_MIG_API_PORT`                                         | 核心 6/8 | `3000`                                                        | 自選空埠（不得為 `3000`/`3002`）                                  |
+| `PD_MIG_WEB_PORT`                                         | 核心 7/8 | `3002`                                                        | 自選空埠（不得為 `3000`/`3002`/同 `API_PORT`）                    |
+| `PD_MIG_LAUNCHCTL_BIN`                                    | 核心 8/8 | `/bin/launchctl`                                              | 替身 `launchctl`（真 launchctl 須符合 3 條件）                    |
+| `PD_MIG_BACKUP_BASE`                                      | 選用     | `$HOME/Library/Logs/pd-cd-migration-backups`                  | 排練預設落入 `$PD_MIG_RT/migration-backups`                       |
+| `PD_MIG_OVERLAY_FILE`                                     | 選用     | `$HOME/.config/jcv/portfolio-dashboard/private-overlay.json`  | 排練預設落入 `$PD_MIG_RT/private-overlay.json`                    |
+| `PD_MIG_MIRROR_URL`                                       | 選用     | `https://github.com/qw2811569/portfolio-dashboard.git`        | 離線可改指本機 bare repo                                          |
+| `PD_MIG_LAUNCHD_DOMAIN`                                   | 選用     | `gui/$(id -u)`                                                | launchd domain                                                    |
+| `PD_MIG_WEB_HOST`                                         | 選用     | 空字串（正式保留 `::` 雙棧，不加 `--host`）                   | 排練須設 `127.0.0.1`（測試站不得綁萬用位址）                      |
+| `PD_MIG_TOOLCHAIN_BIN`                                    | 選用     | `/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin` | Node/npm 工具鏈目錄                                               |
+| `PD_MIG_CD_PULLER_DIR`                                    | 選用     | `/Volumes/JCV-Projects/runtime/jcv-ops/cd-puller/current`     | 只讀 `cd-puller` 目錄                                             |
+| `PD_MIG_DEPLOY_ENV_DIR` / `PD_MIG_STORAGE_LOCAL_DATA_DIR` | 選用     | 沿用原 API plist                                              | 排練下 `plists` 強制兩者皆必須在 `$PD_MIG_RT` 內                  |
 
 ### 0.2 同機排練（動正式機前必跑）
 
-1. 在隔離根目錄（例如 `.tmp/cd-5d/rehearsal/`）備妥：兩支初始 plist（`DEPLOY_ENV_DIR` 與 `STORAGE_LOCAL_DATA_DIR` 必須在 `$PD_MIG_RT` 內）並拉起舊版服務、`$PD_MIG_CD_ROOT/registry.json`（`enabled: false`）、測試用 `0600` `$PD_MIG_RT/private-overlay.json` 與替身 `$PD_MIG_LAUNCHCTL_BIN`（或由 `asst-pd` 符合 3 條件以真 `launchctl` 跑）。
-2. 匯出全部 8 個核心變數後，依序跑完 **§1 → §7（含退回）**（排練免加 `--i-have-owner-consent`）。
+1. 在**任何 git 版本庫之外**的 SSD 暫存資料夾（例如 `/Volumes/JCV-Projects/tmp/pd-cd-rehearsal/`；`build-pd-release.mjs` 會拒絕落在 git 版本庫內的路徑，故不可使用 `.tmp/`）備妥：兩支初始 plist（`DEPLOY_ENV_DIR` 與 `STORAGE_LOCAL_DATA_DIR` 必須在 `$PD_MIG_RT` 內）、`$PD_MIG_CD_ROOT/registry.json`（`enabled: false`）、測試用 `0600` `$PD_MIG_RT/private-overlay.json` 與替身 `$PD_MIG_LAUNCHCTL_BIN`（或由 `asst-pd` 符合 3 條件以真 `launchctl` 跑）。
+   - 若使用真 `/bin/launchctl`，`PD_MIG_LAUNCH_AGENTS_DIR` **必須位在內碟**（例如 `/tmp/pd-cd-rehearsal-launchagents`，且不在 `~/Library/LaunchAgents` 內）：外接 SSD 掛載為 `noowners`，launchd 會以 `bad ownership/permissions` 拒絕載入。
+   - 排練的 Web **必須設 `PD_MIG_WEB_HOST=127.0.0.1`**（測試站不得綁萬用位址）。
+2. 拉起舊版排練服務並匯出全部 8 個核心變數（加上 `PD_MIG_WEB_HOST=127.0.0.1`）後，依序跑完 **§1 → §7（含退回）**（排練免加 `--i-have-owner-consent`）。
 3. 確認收據與退回無誤並停掉排練程序；動正式機前務必清空所有 `PD_MIG_*`（`env | grep '^PD_MIG_'` 為空），再於正式指令加上 `--i-have-owner-consent`。
 
 ---

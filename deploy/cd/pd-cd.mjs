@@ -24,6 +24,10 @@ export const DEFAULT_WEB_LABEL = 'com.portfolio.local-server'
 export const DEFAULT_API_URL = 'http://127.0.0.1:3000'
 export const DEFAULT_WEB_URL = 'http://127.0.0.1:3002'
 export const DEFAULT_LAUNCHCTL_BIN = '/bin/launchctl'
+// launchctl kickstart -k 逾時（毫秒）：必須大於 plist 的 ThrottleInterval（30 秒），
+// 否則前次啟動未滿 30 秒時（例如 drill-switch 後很快 rollback-to，或新版早退觸發自動還原），
+// launchd 會節流等待至滿 30 秒才返回，逾時過短會誤判 activate 失敗。
+export const DEFAULT_KICKSTART_TIMEOUT_MS = 60_000
 export const DEFAULT_HEALTHCHECK_TIMEOUT_MS = 40_000
 export const DEFAULT_HEALTHCHECK_INTERVAL_MS = 500
 export const FULL_SHA_RE = /^[0-9a-f]{40}$/u
@@ -116,6 +120,7 @@ export function parseArgs(argv) {
      *   launchdDomain: string | null,
      *   apiLabel: string | null,
      *   webLabel: string | null,
+     *   kickstartTimeoutMs: number | null,
      *   help: boolean,
      * }} */
     const opts = {
@@ -126,6 +131,7 @@ export function parseArgs(argv) {
       launchdDomain: null,
       apiLabel: null,
       webLabel: null,
+      kickstartTimeoutMs: null,
       help: false,
     }
     for (let i = 0; i < rest.length; i += 1) {
@@ -145,7 +151,9 @@ export function parseArgs(argv) {
       else if (flag === '--launchd-domain') opts.launchdDomain = next
       else if (flag === '--api-label') opts.apiLabel = next
       else if (flag === '--web-label') opts.webLabel = next
-      else throw new Error(`activate 未知參數：${flag}`)
+      else if (flag === '--kickstart-timeout-ms') {
+        opts.kickstartTimeoutMs = parsePositiveInt(next, '--kickstart-timeout-ms')
+      } else throw new Error(`activate 未知參數：${flag}`)
     }
     return opts
   }
@@ -492,6 +500,7 @@ export function runPreflight({ runtimeRoot, currentLink, prevSha }) {
  *   launchdDomain?: string | null,
  *   apiLabel?: string | null,
  *   webLabel?: string | null,
+ *   kickstartTimeoutMs?: number | null,
  *   spawnSyncImpl?: typeof spawnSync,
  * }} options
  */
@@ -502,6 +511,7 @@ export function runActivate({
   launchdDomain = null,
   apiLabel = null,
   webLabel = null,
+  kickstartTimeoutMs = null,
   spawnSyncImpl = spawnSync,
 }) {
   if (!target || !String(target).trim()) {
@@ -520,6 +530,12 @@ export function runActivate({
   }
   const effectiveApiLabel = apiLabel || process.env.PD_CD_API_LABEL || DEFAULT_API_LABEL
   const effectiveWebLabel = webLabel || process.env.PD_CD_WEB_LABEL || DEFAULT_WEB_LABEL
+  const effectiveKickstartTimeoutMs =
+    kickstartTimeoutMs !== null && kickstartTimeoutMs !== undefined
+      ? parsePositiveInt(kickstartTimeoutMs, 'kickstartTimeoutMs')
+      : process.env.PD_CD_KICKSTART_TIMEOUT_MS
+        ? parsePositiveInt(process.env.PD_CD_KICKSTART_TIMEOUT_MS, 'PD_CD_KICKSTART_TIMEOUT_MS')
+        : DEFAULT_KICKSTART_TIMEOUT_MS
 
   const resolvedTarget = path.resolve(target)
   let targetStat
@@ -561,10 +577,21 @@ export function runActivate({
     const res = spawnSyncImpl(effectiveLaunchctl, ['kickstart', '-k', serviceTarget], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 20_000,
+      timeout: effectiveKickstartTimeoutMs,
     })
     if (res.error) {
-      failures.push(`launchctl kickstart -k ${serviceTarget} 執行錯誤：${res.error.message}`)
+      const isTimeout =
+        typeof res.error === 'object' && 'code' in res.error && res.error.code === 'ETIMEDOUT'
+      if (isTimeout) {
+        const waitedSec = (effectiveKickstartTimeoutMs / 1000).toFixed(
+          effectiveKickstartTimeoutMs % 1000 === 0 ? 0 : 1
+        )
+        failures.push(
+          `launchctl kickstart -k ${serviceTarget} 等待逾時（已等 ${effectiveKickstartTimeoutMs}ms / ${waitedSec}s；launchd 可能因 ThrottleInterval 節流稍後自行拉起服務，請先查 /healthz 與 launchctl print 確認實際狀態再決定後續動作）：${res.error.message}`
+        )
+      } else {
+        failures.push(`launchctl kickstart -k ${serviceTarget} 執行錯誤：${res.error.message}`)
+      }
       continue
     }
     if (res.status !== 0) {
@@ -896,7 +923,7 @@ export async function runHealthcheck({
 function printUsage() {
   console.log(`用法：
   node deploy/cd/pd-cd.mjs preflight --runtime-root <dir> --current-link <path> --prev-sha <40-hex>
-  node deploy/cd/pd-cd.mjs activate --target <releaseDir> --link <currentLink> [--launchctl-bin <path>] [--launchd-domain <domain>] [--api-label <label>] [--web-label <label>]
+  node deploy/cd/pd-cd.mjs activate --target <releaseDir> --link <currentLink> [--launchctl-bin <path>] [--launchd-domain <domain>] [--api-label <label>] [--web-label <label>] [--kickstart-timeout-ms <ms>]
   node deploy/cd/pd-cd.mjs healthcheck --release <releaseDir> --sha <40-hex> --link <currentLink> [--api-url <url>] [--web-url <url>] [--timeout-ms <ms>] [--interval-ms <ms>] [--asset <relPath>]`)
 }
 
@@ -933,6 +960,7 @@ async function main(argv) {
       launchdDomain: opts.launchdDomain,
       apiLabel: opts.apiLabel,
       webLabel: opts.webLabel,
+      kickstartTimeoutMs: opts.kickstartTimeoutMs,
     })
     console.log(JSON.stringify(result))
     return 0

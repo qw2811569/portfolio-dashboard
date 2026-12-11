@@ -1,4 +1,4 @@
-# PD 拉取式 CD 上線遷移操作卡（CD-5c）
+# PD 拉取式 CD 上線遷移操作卡（CD-5d）
 
 最後更新：2026-12-11
 狀態：待由 asst-pd 執行、t8 協助，須先有本人同意（先於 mac-mini 隔離環境完成同機排練，備妥收據經 HA 轉本人同意後，再於盤外時段動正式機；本文件 PR 本身**不執行**任何正式機操作、不安裝 plist、不修改 `registry.json`）。
@@ -16,8 +16,9 @@
 - **操作時段**：避開 PD 盤中窗（平日 08:15–13:45）及 Podcast 放料窗，於盤外時段操作。
 - **統一守門（由 `pd-migrate.py` 集中執行）**：
   - `PD_MIG_*` 全不設＝**正式模式**，必須明確加傳 `--i-have-owner-consent` 才會執行；8 核心變數全設＝**排練模式**（免 `--i-have-owner-consent`）；只設一部分立即中止。
-  - 排練模式下任何路徑／label／埠（含 `3000`/`3002`、`/./`、`//`）不得指回正式環境；預設使用替身 `launchctl`，僅當**同時**設 `PD_MIG_REHEARSAL_REAL_LAUNCHCTL=1`、兩支 label 皆以 `.rehearsal` 結尾且 `PD_MIG_LAUNCH_AGENTS_DIR` 不在 `~/Library/LaunchAgents` 時，才允許以真的 `/bin/launchctl` 排練。
-  - 每個子命令開頭皆印 `[pd-migrate] mode=... RT=... API_PORT=... WEB_PORT=...`，先驗證前置條件（含收據與磁碟狀態）再動作，並寫入 `0600` 收據 JSON（不含任何環境變數值或憑證）至備份目錄。
+  - 排練模式下**所有**可寫／狀態路徑（含 `--backup-dir` 與 `.latest` 解出的路徑）都會比對全部正式根（正式 RT、`_cd`、`jcv-ops`、`~/Library/LaunchAgents`、`~/Library/Logs/pd-cd-migration-backups`、`~/.config/jcv`），且 `--backup-dir` 必須位於 `$PD_MIG_RT` 或排練備份根目錄內；唯二只讀例外為 `PD_MIG_TOOLCHAIN_BIN` 與 `PD_MIG_CD_PULLER_DIR`。埠號先轉 ASCII 整數再比對並寫回正規化值（`03000`、`003002` 等價為正式埠即拒）；正式模式亦禁止 `--backup-dir`／`.latest` 指到排練目錄。
+  - 預設使用替身 `launchctl`，僅當**同時**設 `PD_MIG_REHEARSAL_REAL_LAUNCHCTL=1`、兩支 label 皆以 `.rehearsal` 結尾且 `PD_MIG_LAUNCH_AGENTS_DIR` 不在 `~/Library/LaunchAgents` 時，才允許以真的 `/bin/launchctl` 排練。
+  - 每個子命令開頭皆印 `[pd-migrate] mode=... RT=... API_PORT=... WEB_PORT=...`，先驗證前置條件（含收據 `mode` 吻合目前模式與磁碟狀態）再動作，並寫入 `0600` 收據 JSON（不含任何環境變數值或憑證）至備份目錄。
 
 ### 0.1 環境變數表
 
@@ -68,13 +69,13 @@
 - **指令**：
   1. `/usr/bin/python3 -IB deploy/cd/pd-migrate.py build --sha <SHA_V1> --i-have-owner-consent`
   2. `/usr/bin/python3 -IB deploy/cd/pd-migrate.py link --sha <SHA_V1> --i-have-owner-consent`
-- **預期結果**：`build` 完成打包與驗證；`link` 印出 `$RT/releases/<SHA_V1>` 並寫入 `receipt-link.json`。失敗時服務仍跑舊目錄，直接排查即可。
+- **預期結果**：`build` 完成打包與驗證；若 `--verify` 或 `verify_sha256sums` 失敗，會將本次產物改名移至 `$RT/archive/<sha>.failed-<時間>` 並印出位置，排除原因後可直接重跑 `build`。`link` 印出 `$RT/releases/<SHA_V1>` 並寫入 `receipt-link.json`。失敗時服務仍跑舊目錄，直接排查即可。
 
 ## 4. 兩支 plist 改指 `current` 並重載
 
 > **為何一併移除三個鍵**：`resolveRuntimeReleaseIdentity` 會比對 `APP_BUILD_SHA`／`GIT_SHA` 與 `.jcv-release-manifest.json.targetSha`，以及 `APP_OVERLAY_DIGEST` 與 `overlayDigest`；殘留任一舊值都會導致換版後 mismatch 拒啟。腳本亦保留／補上 `LOAD_LOCAL_DOTENV=1`，並寫入 `PORT`。
 
-- **前置條件**：`plists` 需有 `current` symlink 與 §1 的 `receipt-backup.json`／`.plist.before`（保留原 plist 檔案權限，排練另強制 `DEPLOY_ENV_DIR`／`STORAGE_LOCAL_DATA_DIR` 與 log 路徑在 `$PD_MIG_RT` 內）；`reload` 需有 `receipt-plists.json`、`current` 指向 `<SHA_V1>`、兩支 plist `Label` 符合，且正式模式會檢查 `cd_puller.evaluate_blackout` 禁止窗。
+- **前置條件**：`plists` 需有 `registry.json` 中 PD 為停用（`enabled: false`）、`current` symlink 與 §1 的 `receipt-backup.json`／`.plist.before`（保留原 plist 檔案權限，排練另強制 `DEPLOY_ENV_DIR`／`STORAGE_LOCAL_DATA_DIR` 與 log 路徑在 `$PD_MIG_RT` 內）；`reload` 需有 `receipt-plists.json`、`current` 指向 `<SHA_V1>`、兩支 plist `Label` 符合，且正式模式會檢查 `cd_puller.evaluate_blackout` 禁止窗。重跑 `reload` 動作前會作廢自身與所有下游收據。
 - **指令**：
   1. `/usr/bin/python3 -IB deploy/cd/pd-migrate.py plists --i-have-owner-consent`
   2. `/usr/bin/python3 -IB deploy/cd/pd-migrate.py reload --sha <SHA_V1> --i-have-owner-consent`
@@ -88,7 +89,7 @@
 
 ## 6. 正式機自動還原演練與開通 `registry.json`
 
-- **前置條件**：演練期間 `registry.json` 維持 `"enabled": false`；`<SHA_V2>` 選已含 `pd-cd.mjs` 且 CI 綠燈的較早 `main` commit（若不在 mirror 先以 `mirror --sha <SHA_V2>` 補抓）；正式模式 `drill-switch` 前會檢查禁止窗。每一步都會檢查前一步收據。**第 7～8 步由 t8 執行，前提是 asst-pd 已在 HA-inbox 寫「PD 可開」。**
+- **前置條件**：演練期間 `registry.json` 維持 `"enabled": false`；`<SHA_V2>` 選已含 `pd-cd.mjs` 且 CI 綠燈的較早 `main` commit（若不在 mirror 先以 `mirror --sha <SHA_V2>` 補抓）；正式模式 `drill-switch` 前會檢查禁止窗。每一步皆檢查前一步同模式收據，且 `drill-switch`、`drill-reject`、`rollback-to`、`verify`、`archive-release` 動作前會作廢自身與所有下游收據（重跑失敗時舊 `ok` 收據不會放行下一步）。**第 7～8 步由 t8 執行，前提是 asst-pd 已在 HA-inbox 寫「PD 可開」。**
 - **指令**：
   1. `/usr/bin/python3 -IB deploy/cd/pd-migrate.py build --sha <SHA_V2> --check-registry-disabled --i-have-owner-consent`
   2. `/usr/bin/python3 -IB deploy/cd/pd-migrate.py drill-switch --sha <SHA_V2> --i-have-owner-consent`
@@ -98,12 +99,13 @@
   6. `/usr/bin/python3 -IB deploy/cd/pd-migrate.py archive-release --sha <SHA_V2> --i-have-owner-consent`
   7. **（t8 執行；須見 HA-inbox「PD 可開」）** `/usr/bin/python3 -IB deploy/cd/pd-migrate.py registry --enable --i-have-owner-consent`
   8. **（t8 執行；須見 HA-inbox「PD 可開」）** `/usr/bin/python3 -IB deploy/cd/pd-migrate.py dry-run --i-have-owner-consent`
-- **預期結果**：`drill-reject` 印出 `EXPECTED_HEALTHCHECK_REJECTED_OK`；`verify` 確認 `/healthz`、`/release-manifest.json` 與兩服務 PID 變更且等待 60 秒後仍 `running` 未再變動；`registry --enable` 強制確認 `verify` 收據存在、`V2` 已移至 `archive/`，且線上 `current`、兩支 plist、`/healthz` 與 `state.json` 皆指向該 `verify` SHA；`dry-run` 須確認報告含 PD 且狀態為 `"NO_CHANGE"`（遇 `WOULD_DEPLOY` 或缺 PD 皆中止）。**第 1～5 步任一步失敗皆停下並依 §7 退回；第 6～8 步失敗則 `registry --disable` 後排查。**
+- **預期結果**：`drill-reject` 會先確認線上現行版通過 `healthcheck`，再驗證目標不符失敗的原因確為 SHA／release 不符（缺檔、參數錯或服務未起皆拒收）並印出 `EXPECTED_HEALTHCHECK_REJECTED_OK`；`verify` 確認 `/healthz`、`/release-manifest.json` 與兩服務 PID 變更且等待 60 秒後仍 `running` 未再變動；`archive-release` 會先確認 `verify` 與 `drill-switch` 收據（且 `--sha` 等於 `drill-switch` 版本）與 `registry.json` 停用，若 `archive/<V2>` 已存在且內容一致則沿用並將 `releases/<V2>` 移至 `archive/<V2>.rearchived-<時間>`（內容不一致立即中止）；`registry --enable` 強制確認 `verify` 收據存在、`V2` 已移至 `archive/`，且線上 `current`、兩支 plist、`/healthz` 與 `state.json` 皆指向該 `verify` SHA；`dry-run` 須確認報告含 PD 且狀態為 `"NO_CHANGE"`（遇 `WOULD_DEPLOY` 或缺 PD 皆中止）。**第 1～5 步任一步失敗皆停下並依 §7 退回；第 6～8 步失敗則 `registry --disable` 後排查。**
+- **封存後若重跑 `reload` 或 `restore` 如何重新演練**：重跑 `reload`／`restore` 會自動作廢下游演練收據；排除原因後自該步驟依序重跑（`reload` → `seed-state` → 若無 `releases/<SHA_V2>` 則重跑 `build --sha <SHA_V2> --check-registry-disabled` 或先由 `archive/<SHA_V2>` 備妥 → `drill-switch` → `drill-reject` → `rollback-to` → `verify` → `archive-release`）。若內容與既有 `archive/<SHA_V2>` 一致，`archive-release` 會沿用既有封存並將重複目錄移至帶時間戳名稱，不需手動搬回目錄。
 
 ---
 
 ## 7. 緊急退回步驟
 
-- **前置條件**：不受禁止窗限制；若 `registry.json` 中 PD 已是 `false` 則免拿 `cd.lock`，否則最多等 `--lock-wait-sec`（預設 `120`）；作廢同目錄下游收據（保留 `receipt-backup.json`）；若 `releases/<OLD_SHA>` 與 `archive/<OLD_SHA>` 同在先核對樹一致（若遇差異先比對，必要時可加 `--quarantine-drifted-release` 改名保留至 `archive/` 後還原），接著原子寫回兩份 `.plist.before`，再執行 `bootout` 並嘗試啟動兩支服務至 `/healthz` 回傳 `OLD_SHA`（可安全重跑）。
-- **指令**：`/usr/bin/python3 -IB deploy/cd/pd-migrate.py restore --backup-dir <BACKUP_DIR> --old-sha <OLD_SHA> --i-have-owner-consent`（若有差異且確認保留後還原才另加 `--quarantine-drifted-release`）
+- **前置條件**：不受禁止窗限制；任何寫入與 `launchctl` 動作前會先核對 `--old-sha` 等於 `receipt-backup.json` 的 `old_sha` 且兩份 `.plist.before` 皆指向該版。若 `registry.json` 中 PD 已是 `false` 則免拿 `cd.lock`，否則最多等 `--lock-wait-sec`（預設 `120`）；若 `registry.json` 損壞會轉為可讀錯誤並中止，只有在本人或操作者確認 `cd-puller` 已停用後，才可加 `--skip-registry-update` 略過該檢查並記錄於 `receipt-restore.json`。接著保留 `receipt-backup.json` 並作廢下游收據；若 `releases/<OLD_SHA>` 與 `archive/<OLD_SHA>` 同在先核對樹一致（遇差異可加 `--quarantine-drifted-release` 移往 `archive/` 後還原），寫回 `.plist.before` 後以 `--bootout-timeout-sec`（預設 `30`）等卸載，並以 `--ready-timeout-sec`（預設 `90`，容納 `ThrottleInterval=30` 重啟）等 `/healthz` 回傳 `OLD_SHA`（可安全重跑）。
+- **指令**：`/usr/bin/python3 -IB deploy/cd/pd-migrate.py restore --backup-dir <BACKUP_DIR> --old-sha <OLD_SHA> --i-have-owner-consent`（選用旗標：`--quarantine-drifted-release`、`--skip-registry-update`、`--bootout-timeout-sec`、`--ready-timeout-sec`）
 - **預期結果**：印出 `{"ok": true, "step": "restore", ...}`，兩支服務恢復為遷移前舊版 release 與 plist。

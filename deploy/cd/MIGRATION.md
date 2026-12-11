@@ -10,7 +10,7 @@
 
 - **執行者**：由 asst-pd 執行、t8 協助，須先有本人同意（先於 mac-mini 隔離環境完成 §0.2 同機排練，備妥收據經 HA 轉本人同意後再動正式機）。
 - **先決條件**：
-  1. 本票（CD-5c）已合併至 `qw2811569/portfolio-dashboard` 的 `main`，且目標公開 SHA 的 CI（`verify-local`、`backlog-tracker`）全綠。
+  1. 本票（CD-5d）已合併至 `qw2811569/portfolio-dashboard` 的 `main`，且目標公開 SHA 的 CI（`verify-local`、`backlog-tracker`）全綠。
   2. `local.jcv.cd-puller.plist` 已就緒或正在獨立導入（不由本操作卡修改）；`/Volumes/JCV-Projects/runtime/_cd/registry.json` 內 PD 維持 `"enabled": false`。
   3. 私有覆蓋檔 `~/.config/jcv/portfolio-dashboard/private-overlay.json` 已由 HA 放妥且權限為 `0600`（**禁止印出其內容或憑證**）。
 - **操作時段**：避開 PD 盤中窗（平日 08:15–13:45）及 Podcast 放料窗，於盤外時段操作。
@@ -43,7 +43,7 @@
 
 ### 0.2 同機排練（動正式機前必跑）
 
-1. 在隔離根目錄（例如 `.tmp/cd-5c/rehearsal/`）備妥：兩支初始 plist（`DEPLOY_ENV_DIR` 與 `STORAGE_LOCAL_DATA_DIR` 必須在 `$PD_MIG_RT` 內）並拉起舊版服務、`$PD_MIG_CD_ROOT/registry.json`（`enabled: false`）、測試用 `0600` `$PD_MIG_RT/private-overlay.json` 與替身 `$PD_MIG_LAUNCHCTL_BIN`（或由 `asst-pd` 符合 3 條件以真 `launchctl` 跑）。
+1. 在隔離根目錄（例如 `.tmp/cd-5d/rehearsal/`）備妥：兩支初始 plist（`DEPLOY_ENV_DIR` 與 `STORAGE_LOCAL_DATA_DIR` 必須在 `$PD_MIG_RT` 內）並拉起舊版服務、`$PD_MIG_CD_ROOT/registry.json`（`enabled: false`）、測試用 `0600` `$PD_MIG_RT/private-overlay.json` 與替身 `$PD_MIG_LAUNCHCTL_BIN`（或由 `asst-pd` 符合 3 條件以真 `launchctl` 跑）。
 2. 匯出全部 8 個核心變數後，依序跑完 **§1 → §7（含退回）**（排練免加 `--i-have-owner-consent`）。
 3. 確認收據與退回無誤並停掉排練程序；動正式機前務必清空所有 `PD_MIG_*`（`env | grep '^PD_MIG_'` 為空），再於正式指令加上 `--i-have-owner-consent`。
 
@@ -100,12 +100,14 @@
   7. **（t8 執行；須見 HA-inbox「PD 可開」）** `/usr/bin/python3 -IB deploy/cd/pd-migrate.py registry --enable --i-have-owner-consent`
   8. **（t8 執行；須見 HA-inbox「PD 可開」）** `/usr/bin/python3 -IB deploy/cd/pd-migrate.py dry-run --i-have-owner-consent`
 - **預期結果**：`drill-reject` 會先確認線上現行版通過 `healthcheck`，再驗證目標不符失敗的原因確為 SHA／release 不符（缺檔、參數錯或服務未起皆拒收）並印出 `EXPECTED_HEALTHCHECK_REJECTED_OK`；`verify` 確認 `/healthz`、`/release-manifest.json` 與兩服務 PID 變更且等待 60 秒後仍 `running` 未再變動；`archive-release` 會先確認 `verify` 與 `drill-switch` 收據（且 `--sha` 等於 `drill-switch` 版本）與 `registry.json` 停用，若 `archive/<V2>` 已存在且內容完全一致（`archive_identical: true`）或符合同 SHA 重建等價（兩側皆通過 `verify_sha256sums`、兩份 `.jcv-release-manifest.json` 的 `targetSha` 皆等於 `--sha`、差異僅限 `.jcv-release-manifest.json`／`dist/release-manifest.json` 的 `builtAt`／`runId` 與 `SHA256SUMS` 對應兩行，記為 `archive_identical: false`），則保留既有 `archive/<V2>` 並將 `releases/<V2>` 移至 `archive/<V2>.rearchived-<時間>`，任何其他差異皆立即中止；`registry --enable` 強制確認 `verify` 收據存在、`V2` 已移至 `archive/`，且線上 `current`、兩支 plist、`/healthz` 與 `state.json` 皆指向該 `verify` SHA；`dry-run` 須確認報告含 PD 且狀態為 `"NO_CHANGE"`（遇 `WOULD_DEPLOY` 或缺 PD 皆中止）。**第 1～5 步任一步失敗皆停下並依 §7 退回；第 6～8 步失敗則 `registry --disable` 後排查。**
-- **封存後若重跑 `reload` 或 `restore` 如何重新演練**：重跑 `reload`／`restore` 會自動作廢下游演練收據；排除原因後自該步驟依序重跑（`reload` → `seed-state` → 若無 `releases/<SHA_V2>` 則重跑 `build --sha <SHA_V2> --check-registry-disabled` 或先由 `archive/<SHA_V2>` 備妥 → `drill-switch` → `drill-reject` → `rollback-to` → `verify` → `archive-release`）。若內容完全一致或僅差同一 SHA 重建的 `builtAt`／`runId` 及其 manifest 雜湊行，`archive-release` 會保留既有封存並將新目錄移至帶時間戳名稱，不需手動搬回目錄。
+- **封存後若重跑 `reload` 或執行過 `restore` 如何重新演練**：
+  - **重跑 `reload` 後**：下游收據已自動作廢；完成 `reload` 後接 `seed-state` →（若無 `releases/<SHA_V2>` 則重跑 `build --sha <SHA_V2> --check-registry-disabled` 或由 `archive/<SHA_V2>` 備妥）→ `drill-switch` → `drill-reject` → `rollback-to` → `verify` → `archive-release`。
+  - **執行過 `restore` 後**：須從 §1 `backup` → §3 `link` → §4 `plists`、`reload` → §5 `seed-state` → §6 演練重新開始。若新產出的 `<SHA_V2>` 與既有 `archive/<SHA_V2>` 內容完全一致或僅差同一 SHA 重建的 `builtAt`／`runId` 及其 manifest 雜湊行，`archive-release` 會保留既有封存並將新目錄移至帶時間戳名稱，不需手動搬回目錄。
 
 ---
 
 ## 7. 緊急退回步驟
 
-- **前置條件**：不受禁止窗限制；任何寫入與 `launchctl` 動作前會先核對 `--old-sha` 等於 `receipt-backup.json` 的 `old_sha` 且兩份 `.plist.before` 皆指向該版。若 `registry.json` 中 PD 已是 `false` 則免拿 `cd.lock`，否則最多等 `--lock-wait-sec`（預設 `120`）；若 `registry.json` 可解析則即使加上 `--skip-registry-update` 仍會照常停用 PD（找不到 PD 項目照舊中止），只有檔案真正無法解析或格式損壞且在本人或操作者確認 `cd-puller` 已停用後加 `--skip-registry-update` 時才略過，並於 `receipt-restore.json` 記錄實際是否略過。接著保留 `receipt-backup.json` 並作廢下游收據；若 `releases/<OLD_SHA>` 與 `archive/<OLD_SHA>` 同在先核對樹一致（遇差異可加 `--quarantine-drifted-release` 移往 `archive/` 後還原），寫回 `.plist.before` 後以 `--bootout-timeout-sec`（預設 `30`）等卸載，並以 `--ready-timeout-sec`（預設 `90`，容納 `ThrottleInterval=30` 重啟）等 `/healthz` 回傳 `OLD_SHA`（可安全重跑）。
+- **前置條件**：不受禁止窗限制；任何寫入與 `launchctl` 動作前會先核對 `--old-sha` 等於 `receipt-backup.json` 的 `old_sha` 且兩份 `.plist.before` 皆指向該版。若 `registry.json` 中 PD 已是 `false` 則免拿 `cd.lock`，否則最多等 `--lock-wait-sec`（預設 `120`）；若 `registry.json` 可解析則即使加上 `--skip-registry-update` 仍會照常停用 PD（找不到 PD 項目照舊中止），只有檔案不存在、無法解析或格式損壞（符號連結一律拒絕）且在本人或操作者確認 `cd-puller` 已停用後加 `--skip-registry-update` 時才略過，並於 `receipt-restore.json` 記錄實際是否略過。接著保留 `receipt-backup.json` 並作廢下游收據；若 `releases/<OLD_SHA>` 與 `archive/<OLD_SHA>` 同在先核對樹一致（遇差異可加 `--quarantine-drifted-release` 移往 `archive/` 後還原），寫回 `.plist.before` 後以 `--bootout-timeout-sec`（預設 `30`）等卸載，並以 `--ready-timeout-sec`（預設 `90`，容納 `ThrottleInterval=30` 重啟）等 `/healthz` 回傳 `OLD_SHA`（可安全重跑）。
 - **指令**：`/usr/bin/python3 -IB deploy/cd/pd-migrate.py restore --backup-dir <BACKUP_DIR> --old-sha <OLD_SHA> --i-have-owner-consent`（選用旗標：`--quarantine-drifted-release`、`--skip-registry-update`、`--bootout-timeout-sec`、`--ready-timeout-sec`）
 - **預期結果**：印出 `{"ok": true, "step": "restore", ...}`，兩支服務恢復為遷移前舊版 release 與 plist。

@@ -213,11 +213,13 @@ function assertSafeTestChildEnv(env, testRoot) {
   }
 }
 
+const DEFAULT_CHILD_TIMEOUT_MS = 30_000
+
 /**
  * Single child-process gateway for the entire test file.
  * @param {string} command
  * @param {string[]} args
- * @param {{ env: Record<string, string | undefined>, testRoot: string, mode?: 'sync' | 'async', stdio?: any, encoding?: BufferEncoding, cwd?: string, _spawnSyncImpl?: typeof _rawSpawnSync, _spawnImpl?: typeof _rawSpawn }} opts
+ * @param {{ env: Record<string, string | undefined>, testRoot: string, mode?: 'sync' | 'async', timeout?: number, stdio?: any, encoding?: BufferEncoding, cwd?: string, _spawnSyncImpl?: typeof _rawSpawnSync, _spawnImpl?: typeof _rawSpawn }} opts
  */
 function launchIsolatedChild(command, args, opts) {
   assertSafeTestChildEnv(opts?.env, opts?.testRoot)
@@ -229,13 +231,22 @@ function launchIsolatedChild(command, args, opts) {
       cwd: opts.cwd,
     })
   }
+  const timeoutMs = opts.timeout ?? DEFAULT_CHILD_TIMEOUT_MS
   const spawnSyncImpl = opts._spawnSyncImpl ?? _rawSpawnSync
-  return spawnSyncImpl(command, args, {
+  const result = spawnSyncImpl(command, args, {
     env: /** @type {NodeJS.ProcessEnv} */ (opts.env),
     encoding: opts.encoding ?? 'utf8',
     stdio: opts.stdio,
     cwd: opts.cwd,
+    timeout: timeoutMs,
+    killSignal: 'SIGKILL',
   })
+  if (result?.error && /** @type {NodeJS.ErrnoException} */ (result.error).code === 'ETIMEDOUT') {
+    throw new Error(
+      `launchIsolatedChild timed out after ${timeoutMs}ms (killed with SIGKILL): ${command} ${args.join(' ')}`
+    )
+  }
+  return result
 }
 
 /** @type {Array<() => Promise<void> | void>} */
@@ -994,24 +1005,59 @@ function buildVerifiableDrillRelease(rt, sha, { assetName, overlayDigest }) {
 }
 
 describe('deploy/cd/pd-migrate.py', () => {
-  it('enforces launchIsolatedChild safety gate (refusals, zero raw spawn/exec in source, and helper mutation red/green)', () => {
+  it('enforces launchIsolatedChild safety gate (refusals, timeout/SIGKILL, zero raw spawn/exec in source, and helper mutation red/green)', () => {
     const root = makeTempDir('pd-mig-gate-helper-')
     const goodEnv = buildIsolatedEnv(root)
     let spyCalls = 0
+    /** @type {any} */
+    let lastSpyOpts = null
     const spySync = /** @type {typeof _rawSpawnSync} */ (
-      () => {
+      (_cmd, _args, spawnOpts) => {
         spyCalls += 1
+        lastSpyOpts = spawnOpts
         return /** @type {any} */ ({ status: 0, stdout: '', stderr: '' })
       }
     )
 
-    // Good env -> passes helper and invokes injected spawnSync
+    // Good env -> passes helper and invokes injected spawnSync with bounded timeout and SIGKILL
     launchIsolatedChild(PYTHON_BIN, ['--version'], {
       env: goodEnv,
       testRoot: root,
       _spawnSyncImpl: spySync,
     })
     expect(spyCalls).toBe(1)
+    expect(lastSpyOpts?.timeout).toBe(DEFAULT_CHILD_TIMEOUT_MS)
+    expect(lastSpyOpts?.timeout).toBeLessThan(60_000)
+    expect(lastSpyOpts?.killSignal).toBe('SIGKILL')
+
+    // PR #10 R2 Fix 5: ETIMEDOUT must throw (never treated as an expected non-zero exit)
+    const timeoutSpy = /** @type {typeof _rawSpawnSync} */ (
+      () =>
+        /** @type {any} */ ({
+          status: null,
+          signal: 'SIGKILL',
+          stdout: '',
+          stderr: '',
+          error: Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' }),
+        })
+    )
+    expect(() =>
+      launchIsolatedChild(PYTHON_BIN, ['--version'], {
+        env: goodEnv,
+        testRoot: root,
+        timeout: 1234,
+        _spawnSyncImpl: timeoutSpy,
+      })
+    ).toThrow(/timed out after 1234ms/)
+
+    // Real isolated child hitting short timeout is killed with SIGKILL and throws
+    expect(() =>
+      launchIsolatedChild(PYTHON_BIN, ['-IB', '-c', 'import time; time.sleep(10)'], {
+        env: goodEnv,
+        testRoot: root,
+        timeout: 250,
+      })
+    ).toThrow(/timed out after 250ms/)
 
     // Missing core var, real HOME, prod path, real cd_puller, system/outside paths, symlinks escaping testRoot, remote URL, prod port/label -> all refuse with 0 spawns
     const outsideRoot = makeTempDir('pd-mig-outside-')
@@ -1187,7 +1233,7 @@ describe('deploy/cd/pd-migrate.py', () => {
     const realHomeLeakEnv = { ...goodEnv, HOME: os.homedir() }
     expect(() => assertSafeTestChildEnv(realHomeLeakEnv, root)).toThrow(/Unsafe child env HOME/) // GREEN
     expect(() => mutAssert(realHomeLeakEnv, root)).not.toThrow() // RED
-  })
+  }, 60_000)
 
   it('enforces prod consent, partial-var abort, path/port/label guards, and real-launchctl 3-part rule via pure functions', () => {
     const root = makeTempDir('pd-mig-guards-')
@@ -3327,6 +3373,15 @@ srv.listen(${apiPort}, '127.0.0.1', () => {
     const mutRestoreShaFile = path.join(root, 'mut_restore_sha.py')
     writeFile(mutRestoreShaFile, patchedRestoreSha, 0o644)
 
+    // Mutation D (PR #10 R2 Fix 1): drop pw_dir (acct) from _effective_home_dirs
+    const patchedPwDir = src.replace(
+      '    for raw in (home_dir, acct):',
+      '    for raw in (home_dir,):'
+    )
+    expect(patchedPwDir).not.toBe(src)
+    const mutPwDirFile = path.join(root, 'mut_pwdir.py')
+    writeFile(mutPwDirFile, patchedPwDir, 0o644)
+
     const pyPureCd5d = `
 import importlib.util, json, os
 from pathlib import Path
@@ -3341,6 +3396,7 @@ mod = load_mod("pd_real", ${JSON.stringify(PD_MIGRATE_PY)})
 mut_port = load_mod("pd_mut_port", ${JSON.stringify(mutPortFile)})
 mut_root = load_mod("pd_mut_root", ${JSON.stringify(mutRootFile)})
 mut_sha = load_mod("pd_mut_sha", ${JSON.stringify(mutRestoreShaFile)})
+mut_pwdir = load_mod("pd_mut_pwdir", ${JSON.stringify(mutPwDirFile)})
 
 real_home = ${JSON.stringify(REAL_USER_HOME)}
 rehearsal_base = {
@@ -3488,6 +3544,59 @@ parsed_res = mod.build_parser().parse_args(["restore", "--old-sha", ${JSON.strin
 assert parsed_res.bootout_timeout_sec == 30
 assert parsed_res.ready_timeout_sec == 90
 assert parsed_res.skip_registry_update is False
+
+# PR #10 R2 Fix 1: both HOME and injectable account pw_dir checked in pure guards + mutation red/green
+fake_env_home = os.path.join(${JSON.stringify(root)}, "fake-env-home")
+fake_acct_home = os.path.join(${JSON.stringify(root)}, "fake-acct-home")
+os.makedirs(fake_env_home, exist_ok=True)
+os.makedirs(fake_acct_home, exist_ok=True)
+acct_rehearsal_base = dict(rehearsal_base, HOME=fake_env_home)
+
+for acct_bad in (
+    {"PD_MIG_LAUNCH_AGENTS_DIR": os.path.join(fake_acct_home, "Library", "LaunchAgents")},
+    {"PD_MIG_BACKUP_BASE": os.path.join(fake_acct_home, "Library", "Logs", "pd-cd-migration-backups")},
+    {"PD_MIG_OVERLAY_FILE": os.path.join(fake_acct_home, ".config", "jcv", "other", "secret.json")},
+    {
+        "PD_MIG_LAUNCHCTL_BIN": "/bin/launchctl",
+        "PD_MIG_REHEARSAL_REAL_LAUNCHCTL": "1",
+        "PD_MIG_LAUNCH_AGENTS_DIR": os.path.join(fake_acct_home, "Library", "LaunchAgents", "sub"),
+    },
+):
+    cand = dict(acct_rehearsal_base, **acct_bad)
+    try:
+        mod.validate_runtime_config(cand, account_home_dir=fake_acct_home)
+        raise AssertionError(f"expected pw_dir rejection for {acct_bad}")
+    except mod.MigrateError:
+        pass
+
+acct_cfg = mod.validate_runtime_config(acct_rehearsal_base, account_home_dir=fake_acct_home)
+try:
+    mod.validate_backup_dir(acct_cfg, Path(fake_acct_home) / "Library" / "Logs" / "pd-cd-migration-backups" / "b1", source="--backup-dir")
+    raise AssertionError("expected validate_backup_dir rejection for pw_dir backup root")
+except mod.MigrateError:
+    pass
+
+# Mutation red/green: dropping pw_dir lets acct_home leak pass
+acct_overlay_leak = dict(acct_rehearsal_base, PD_MIG_OVERLAY_FILE=os.path.join(fake_acct_home, ".config", "jcv", "secret.json"))
+try:
+    mod.validate_runtime_config(acct_overlay_leak, account_home_dir=fake_acct_home)
+    raise AssertionError("expected real_mod to reject acct_home overlay")
+except mod.MigrateError:
+    pass
+assert mut_pwdir.validate_runtime_config(acct_overlay_leak, account_home_dir=fake_acct_home)["mode"] == "rehearsal"
+
+acct_la_leak = dict(
+    acct_rehearsal_base,
+    PD_MIG_LAUNCHCTL_BIN="/bin/launchctl",
+    PD_MIG_REHEARSAL_REAL_LAUNCHCTL="1",
+    PD_MIG_LAUNCH_AGENTS_DIR=os.path.join(fake_acct_home, "Library", "LaunchAgents", "sub"),
+)
+try:
+    mod.validate_runtime_config(acct_la_leak, account_home_dir=fake_acct_home)
+    raise AssertionError("expected real_mod to reject acct_home LaunchAgents")
+except mod.MigrateError:
+    pass
+assert mut_pwdir.validate_runtime_config(acct_la_leak, account_home_dir=fake_acct_home)["mode"] == "rehearsal"
 
 print("CD5D_PURE_GUARDS_OK")
 `
@@ -3769,6 +3878,63 @@ print("CD5D_PURE_GUARDS_OK")
       JSON.parse(fs.readFileSync(path.join(backupDir, 'receipt-restore.json'), 'utf8'))
         .skip_registry_update
     ).toBe(false)
+
+    // PR #10 R2 Fix 2: missing registry.json (restore without flag aborts, restore --skip-registry-update skips & records true, symlink always refused, other subcommands abort)
+    fs.unlinkSync(regPath)
+    expect(runPyMigrate(['plists', '--backup-dir', backupDir], env, root).status).not.toBe(0)
+    const rLinkMissingReg = runPyMigrate(
+      ['link', '--sha', SHA_V1, '--backup-dir', backupDir],
+      env,
+      root
+    )
+    expect(rLinkMissingReg.status).not.toBe(0)
+    expect(rLinkMissingReg.stderr).toContain('找不到 registry.json')
+
+    const apiSnapMissingReg = fs.readFileSync(apiPlist)
+    fs.writeFileSync(lctlLog, '')
+    const rRestoreMissingNoFlag = runPyMigrate(
+      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA],
+      env,
+      root
+    )
+    expect(rRestoreMissingNoFlag.status).not.toBe(0)
+    expect(rRestoreMissingNoFlag.stderr).toContain('--skip-registry-update')
+    expect(fs.readFileSync(lctlLog, 'utf8')).toBe('')
+    expect(fs.readFileSync(apiPlist)).toEqual(apiSnapMissingReg)
+
+    const rRestoreMissingWithFlag = runPyMigrate(
+      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, '--skip-registry-update'],
+      env,
+      root
+    )
+    expect(rRestoreMissingWithFlag.status).toBe(0)
+    expect(
+      JSON.parse(fs.readFileSync(path.join(backupDir, 'receipt-restore.json'), 'utf8'))
+        .skip_registry_update
+    ).toBe(true)
+
+    const symlinkRegTarget = path.join(root, 'symlink-reg-target.json')
+    writeFile(
+      symlinkRegTarget,
+      JSON.stringify({
+        schema: 'jcv.cd-registry/v1',
+        cd_root: cdRoot,
+        repos: [{ repo: 'qw2811569/portfolio-dashboard', enabled: false }],
+      }) + '\n',
+      0o644
+    )
+    fs.symlinkSync(symlinkRegTarget, regPath)
+    expect(runPyMigrate(['plists', '--backup-dir', backupDir], env, root).status).not.toBe(0)
+    fs.writeFileSync(lctlLog, '')
+    const rRestoreSymlinkReg = runPyMigrate(
+      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, '--skip-registry-update'],
+      env,
+      root
+    )
+    expect(rRestoreSymlinkReg.status).not.toBe(0)
+    expect(rRestoreSymlinkReg.stderr).toContain('符號連結')
+    expect(fs.readFileSync(lctlLog, 'utf8')).toBe('')
+    fs.unlinkSync(regPath)
 
     // Normal restore records skip_registry_update: false
     writeFile(

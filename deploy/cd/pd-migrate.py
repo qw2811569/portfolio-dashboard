@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PD 拉取式 CD 上線遷移工具（CD-5c）。
+"""PD 拉取式 CD 上線遷移工具（CD-5d）。
 
 僅使用 Python 3.9+ 標準庫，設計為以 `/usr/bin/python3 -IB` 執行。
 將原本分散於 MIGRATION.md 的守門、鎖定、備份、plist 更新、演練、驗證與退回邏輯
@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import pwd
 import re
 import secrets
 import shutil
@@ -166,21 +167,51 @@ def receipt_steps_from(step: str, *, include_self: bool = True) -> Tuple[str, ..
     return RECEIPT_PIPELINE_ORDER[idx if include_self else idx + 1 :]
 
 
-def prod_forbidden_roots(home_dir: str) -> Tuple[str, ...]:
-    """All formal machine roots that rehearsal paths must never touch or enclose."""
-    return (
+def get_account_home_dir() -> str:
+    """Return the OS account home directory via pwd (independent of HOME env var)."""
+    try:
+        return pwd.getpwuid(os.getuid()).pw_dir
+    except (KeyError, AttributeError, OSError):
+        return os.path.expanduser("~")
+
+
+def _effective_home_dirs(home_dir: str, account_home_dir: Optional[str] = None) -> Tuple[str, ...]:
+    acct = get_account_home_dir() if account_home_dir is None else account_home_dir
+    homes: List[str] = []
+    for raw in (home_dir, acct):
+        val = str(raw or "").strip()
+        if val and val not in homes:
+            homes.append(val)
+    return tuple(homes)
+
+
+def prod_forbidden_roots(home_dir: str, *, account_home_dir: Optional[str] = None) -> Tuple[str, ...]:
+    """All formal machine roots (for both HOME and pwd account home) that rehearsal paths must never touch or enclose."""
+    roots: List[str] = [
         DEFAULT_PROD_RT,
         DEFAULT_PROD_CD_ROOT,
         DEFAULT_PROD_JCV_OPS_ROOT,
-        os.path.join(home_dir, "Library", "LaunchAgents"),
-        os.path.join(home_dir, "Library", "Logs", "pd-cd-migration-backups"),
-        os.path.join(home_dir, ".config", "jcv"),
-    )
+    ]
+    for h in _effective_home_dirs(home_dir, account_home_dir):
+        roots.extend(
+            [
+                os.path.join(h, "Library", "LaunchAgents"),
+                os.path.join(h, "Library", "Logs", "pd-cd-migration-backups"),
+                os.path.join(h, ".config", "jcv"),
+            ]
+        )
+    return tuple(roots)
 
 
-def assert_rehearsal_path_not_prod(label: str, candidate: str, home_dir: str) -> None:
+def assert_rehearsal_path_not_prod(
+    label: str,
+    candidate: str,
+    home_dir: str,
+    *,
+    account_home_dir: Optional[str] = None,
+) -> None:
     """Reject a rehearsal path if it lies inside or encloses any formal machine root."""
-    for prod_root in prod_forbidden_roots(home_dir):
+    for prod_root in prod_forbidden_roots(home_dir, account_home_dir=account_home_dir):
         if is_path_inside(candidate, prod_root) or is_path_inside(prod_root, candidate):
             raise MigrateError(
                 f"中止：排練模式 {label} 不得指向正式路徑（{prod_root}）：{candidate}"
@@ -205,8 +236,14 @@ def parse_and_normalize_rehearsal_ports(api_port_raw: str, web_port_raw: str) ->
     return str(normalized[0]), str(normalized[1])
 
 
-def validate_rehearsal_isolation(cfg: Dict[str, Any], env: Dict[str, str]) -> None:
+def validate_rehearsal_isolation(
+    cfg: Dict[str, Any],
+    env: Dict[str, str],
+    *,
+    account_home_dir: Optional[str] = None,
+) -> None:
     home_dir = str(cfg.get("home_dir") or env.get("HOME") or os.path.expanduser("~"))
+    acct_home = cfg.get("account_home_dir") if account_home_dir is None else account_home_dir
     # Two read-only exceptions only: PD_MIG_TOOLCHAIN_BIN and PD_MIG_CD_PULLER_DIR.
     # Every writable/state rehearsal path must avoid ALL formal machine roots.
     checked_paths = (
@@ -218,19 +255,19 @@ def validate_rehearsal_isolation(cfg: Dict[str, Any], env: Dict[str, str]) -> No
         ("PD_MIG_LAUNCHCTL_BIN", cfg["launchctl_bin"]),
     )
     for var_name, val in checked_paths:
-        assert_rehearsal_path_not_prod(var_name, val, home_dir)
+        assert_rehearsal_path_not_prod(var_name, val, home_dir, account_home_dir=acct_home)
 
     mirror_val = str(cfg.get("mirror_url") or "").strip()
     if mirror_val and not re.match(r"^(?:https?|ssh)://", mirror_val, re.IGNORECASE) and not mirror_val.startswith("git@"):
         raw_mirror_path = mirror_val[len("file://") :] if mirror_val.startswith("file://") else mirror_val
-        assert_rehearsal_path_not_prod("PD_MIG_MIRROR_URL", raw_mirror_path, home_dir)
+        assert_rehearsal_path_not_prod("PD_MIG_MIRROR_URL", raw_mirror_path, home_dir, account_home_dir=acct_home)
 
     for opt_name in ("PD_MIG_DEPLOY_ENV_DIR", "PD_MIG_STORAGE_LOCAL_DATA_DIR"):
         opt_val = env.get(opt_name, "").strip()
         if opt_val:
             if not is_path_inside(opt_val, cfg["rt"]):
                 raise MigrateError(f"中止：排練模式 {opt_name} 必須位於隔離根目錄 PD_MIG_RT 內：{opt_val}")
-            assert_rehearsal_path_not_prod(opt_name, opt_val, home_dir)
+            assert_rehearsal_path_not_prod(opt_name, opt_val, home_dir, account_home_dir=acct_home)
 
     prod_labels = {DEFAULT_PROD_API_LABEL, DEFAULT_PROD_WEB_LABEL}
     api_label = cfg["api_label"]
@@ -248,7 +285,10 @@ def validate_rehearsal_isolation(cfg: Dict[str, Any], env: Dict[str, str]) -> No
     if resolved_lctl == realpath_str(DEFAULT_PROD_LAUNCHCTL) or lctl == "launchctl":
         real_opt_in = env.get("PD_MIG_REHEARSAL_REAL_LAUNCHCTL", "").strip() == "1"
         labels_rehearsal = api_label.endswith(".rehearsal") and web_label.endswith(".rehearsal")
-        la_outside_home = not is_path_inside(cfg["launch_agents_dir"], os.path.join(home_dir, "Library", "LaunchAgents"))
+        la_outside_home = all(
+            not is_path_inside(cfg["launch_agents_dir"], os.path.join(h, "Library", "LaunchAgents"))
+            for h in _effective_home_dirs(home_dir, acct_home)
+        )
         if not (real_opt_in and labels_rehearsal and la_outside_home):
             raise MigrateError(
                 "中止：排練模式禁止使用系統 /bin/launchctl（若要以真 launchctl 做隔離排練，必須同時符合：PD_MIG_REHEARSAL_REAL_LAUNCHCTL=1、兩支 label 皆以 .rehearsal 結尾、且 PD_MIG_LAUNCH_AGENTS_DIR 不在 ~/Library/LaunchAgents）"
@@ -259,6 +299,7 @@ def validate_runtime_config(
     env: Optional[Dict[str, str]] = None,
     *,
     has_owner_consent: bool = False,
+    account_home_dir: Optional[str] = None,
 ) -> Dict[str, Any]:
     raw_env = dict(os.environ if env is None else env)
     unknown_vars = sorted(
@@ -281,6 +322,7 @@ def validate_runtime_config(
     assert_owner_consent(mode, has_owner_consent)
 
     home_dir = raw_env.get("HOME") or os.path.expanduser("~")
+    acct_home = get_account_home_dir() if account_home_dir is None else account_home_dir
     rt = raw_env.get("PD_MIG_RT", "").strip() or DEFAULT_PROD_RT
     cd_root = raw_env.get("PD_MIG_CD_ROOT", "").strip() or DEFAULT_PROD_CD_ROOT
     la_dir = raw_env.get("PD_MIG_LAUNCH_AGENTS_DIR", "").strip() or os.path.join(home_dir, "Library", "LaunchAgents")
@@ -311,6 +353,7 @@ def validate_runtime_config(
     cfg: Dict[str, Any] = {
         "mode": mode,
         "home_dir": home_dir,
+        "account_home_dir": acct_home,
         "rt": rt,
         "cd_root": cd_root,
         "launch_agents_dir": la_dir,
@@ -330,7 +373,7 @@ def validate_runtime_config(
         "override_storage_dir": override_storage_dir,
     }
     if mode == "rehearsal":
-        validate_rehearsal_isolation(cfg, raw_env)
+        validate_rehearsal_isolation(cfg, raw_env, account_home_dir=acct_home)
     return cfg
 
 
@@ -487,7 +530,12 @@ def validate_backup_dir(cfg: Dict[str, Any], backup_dir: Path, *, source: str = 
     home_dir = str(cfg.get("home_dir") or os.path.expanduser("~"))
     mode = cfg.get("mode")
     if mode == "rehearsal":
-        assert_rehearsal_path_not_prod(source, cand_str, home_dir)
+        assert_rehearsal_path_not_prod(
+            source,
+            cand_str,
+            home_dir,
+            account_home_dir=cfg.get("account_home_dir"),
+        )
         in_rt = is_path_inside(cand_str, cfg["rt"])
         in_backup_base = is_path_inside(cand_str, cfg["backup_base"])
         if not (in_rt or in_backup_base):
@@ -740,8 +788,16 @@ def filter_launchctl_print(stdout: str) -> str:
 
 
 def _load_registry_json(reg_path: Path, *, for_restore: bool = False) -> Dict[str, Any]:
-    if not reg_path.is_file() or reg_path.is_symlink():
-        raise MigrateError(f"找不到 registry.json 或為符號連結：{reg_path}")
+    if reg_path.is_symlink():
+        raise MigrateError(f"拒絕讀取符號連結 registry.json：{reg_path}")
+    if not reg_path.exists():
+        if for_restore:
+            raise _CorruptRegistryError(
+                f"找不到 registry.json（{reg_path}）。請先補回或修復 registry.json（確認 {REPO_KEY} 的 enabled 為 false），或在確認 cd-puller 已停用後改加 --skip-registry-update 重新執行 restore"
+            )
+        raise MigrateError(f"找不到 registry.json：{reg_path}")
+    if not reg_path.is_file():
+        raise MigrateError(f"registry.json 非一般檔案：{reg_path}")
     try:
         doc = json.loads(reg_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -2322,7 +2378,7 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--i-have-owner-consent", dest="consent_sub", action="store_true", default=False)
     common.add_argument("--backup-dir", dest="backup_dir_sub", default=None)
 
-    parser = argparse.ArgumentParser(description="PD 拉取式 CD 遷移工具（CD-5c）")
+    parser = argparse.ArgumentParser(description="PD 拉取式 CD 遷移工具（CD-5d）")
     parser.add_argument("--i-have-owner-consent", dest="consent_top", action="store_true", default=False)
     parser.add_argument("--backup-dir", dest="backup_dir_top", default=None)
     sub = parser.add_subparsers(dest="command", required=True)

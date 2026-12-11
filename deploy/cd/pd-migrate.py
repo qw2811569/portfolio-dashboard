@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PD 拉取式 CD 上線遷移工具（CD-5c）。
+"""PD 拉取式 CD 上線遷移工具（CD-5d）。
 
 僅使用 Python 3.9+ 標準庫，設計為以 `/usr/bin/python3 -IB` 執行。
 將原本分散於 MIGRATION.md 的守門、鎖定、備份、plist 更新、演練、驗證與退回邏輯
@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import pwd
 import re
 import secrets
 import shutil
@@ -35,15 +36,36 @@ DEFAULT_BRANCH = "main"
 DEFAULT_MIRROR_URL = "https://github.com/qw2811569/portfolio-dashboard.git"
 DEFAULT_PROD_RT = "/Volumes/JCV-Projects/runtime/portfolio-dashboard"
 DEFAULT_PROD_CD_ROOT = "/Volumes/JCV-Projects/runtime/_cd"
+DEFAULT_PROD_JCV_OPS_ROOT = "/Volumes/JCV-Projects/runtime/jcv-ops"
 DEFAULT_PROD_API_LABEL = "local.jcv.pd-api"
 DEFAULT_PROD_WEB_LABEL = "com.portfolio.local-server"
 DEFAULT_PROD_API_PORT = "3000"
 DEFAULT_PROD_WEB_PORT = "3002"
+PROD_FORBIDDEN_PORTS = frozenset({int(DEFAULT_PROD_API_PORT), int(DEFAULT_PROD_WEB_PORT)})
 DEFAULT_PROD_LAUNCHCTL = "/bin/launchctl"
 DEFAULT_PROD_TOOLCHAIN_BIN = "/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin"
 DEFAULT_PROD_CD_PULLER_DIR = "/Volumes/JCV-Projects/runtime/jcv-ops/cd-puller/current"
 SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 RECEIPT_SCHEMA = "jcv.pd-migrate-receipt/v1"
+MANIFEST_REL_PATHS = (".jcv-release-manifest.json", "dist/release-manifest.json")
+REBUILD_METADATA_FILES = frozenset(
+    {".jcv-release-manifest.json", "dist/release-manifest.json", "SHA256SUMS"}
+)
+MANIFEST_VOLATILE_KEYS = frozenset({"builtAt", "runId"})
+
+RECEIPT_PIPELINE_ORDER: Tuple[str, ...] = (
+    "link",
+    "plists",
+    "reload",
+    "seed-state",
+    "drill-switch",
+    "drill-reject",
+    "rollback-to",
+    "verify",
+    "archive-release",
+    "registry-enable",
+    "dry-run",
+)
 
 CORE_VARS = (
     "PD_MIG_RT",
@@ -86,6 +108,10 @@ FORBIDDEN_RECEIPT_KEYS = frozenset(
 
 class MigrateError(RuntimeError):
     """Expected operational or guard failure with clear diagnostic message."""
+
+
+class _CorruptRegistryError(MigrateError):
+    """Raised when registry.json exists as a regular file but cannot be parsed or is malformed."""
 
 
 def utc_now() -> datetime:
@@ -132,23 +158,116 @@ def assert_owner_consent(mode: str, has_owner_consent: bool) -> None:
         )
 
 
-def validate_rehearsal_isolation(cfg: Dict[str, Any], env: Dict[str, str]) -> None:
-    home_dir = env.get("HOME") or os.path.expanduser("~")
-    forbidden_paths = (
-        ("PD_MIG_RT", cfg["rt"], DEFAULT_PROD_RT),
-        ("PD_MIG_CD_ROOT", cfg["cd_root"], DEFAULT_PROD_CD_ROOT),
-        ("PD_MIG_LAUNCH_AGENTS_DIR", cfg["launch_agents_dir"], os.path.join(home_dir, "Library", "LaunchAgents")),
-        ("PD_MIG_BACKUP_BASE", cfg["backup_base"], os.path.join(home_dir, "Library", "Logs", "pd-cd-migration-backups")),
-        ("PD_MIG_OVERLAY_FILE", cfg["overlay_file"], os.path.join(home_dir, ".config", "jcv", "portfolio-dashboard")),
+def receipt_steps_from(step: str, *, include_self: bool = True) -> Tuple[str, ...]:
+    """Return pipeline steps from `step` onward using the single RECEIPT_PIPELINE_ORDER."""
+    try:
+        idx = RECEIPT_PIPELINE_ORDER.index(step)
+    except ValueError:
+        raise MigrateError(f"未知的收據管線步驟：{step!r}") from None
+    return RECEIPT_PIPELINE_ORDER[idx if include_self else idx + 1 :]
+
+
+def get_account_home_dir() -> str:
+    """Return the OS account home directory via pwd (independent of HOME env var)."""
+    try:
+        return pwd.getpwuid(os.getuid()).pw_dir
+    except (KeyError, AttributeError, OSError):
+        return os.path.expanduser("~")
+
+
+def _effective_home_dirs(home_dir: str, account_home_dir: Optional[str] = None) -> Tuple[str, ...]:
+    acct = get_account_home_dir() if account_home_dir is None else account_home_dir
+    homes: List[str] = []
+    for raw in (home_dir, acct):
+        val = str(raw or "").strip()
+        if val and val not in homes:
+            homes.append(val)
+    return tuple(homes)
+
+
+def prod_forbidden_roots(home_dir: str, *, account_home_dir: Optional[str] = None) -> Tuple[str, ...]:
+    """All formal machine roots (for both HOME and pwd account home) that rehearsal paths must never touch or enclose."""
+    roots: List[str] = [
+        DEFAULT_PROD_RT,
+        DEFAULT_PROD_CD_ROOT,
+        DEFAULT_PROD_JCV_OPS_ROOT,
+    ]
+    for h in _effective_home_dirs(home_dir, account_home_dir):
+        roots.extend(
+            [
+                os.path.join(h, "Library", "LaunchAgents"),
+                os.path.join(h, "Library", "Logs", "pd-cd-migration-backups"),
+                os.path.join(h, ".config", "jcv"),
+            ]
+        )
+    return tuple(roots)
+
+
+def assert_rehearsal_path_not_prod(
+    label: str,
+    candidate: str,
+    home_dir: str,
+    *,
+    account_home_dir: Optional[str] = None,
+) -> None:
+    """Reject a rehearsal path if it lies inside or encloses any formal machine root."""
+    for prod_root in prod_forbidden_roots(home_dir, account_home_dir=account_home_dir):
+        if is_path_inside(candidate, prod_root) or is_path_inside(prod_root, candidate):
+            raise MigrateError(
+                f"中止：排練模式 {label} 不得指向正式路徑（{prod_root}）：{candidate}"
+            )
+
+
+def parse_and_normalize_rehearsal_ports(api_port_raw: str, web_port_raw: str) -> Tuple[str, str]:
+    """Parse rehearsal API/WEB ports as ASCII integers, block prod ports 3000/3002 and collisions."""
+    normalized: List[int] = []
+    for port_name, raw_val in (("PD_MIG_API_PORT", api_port_raw), ("PD_MIG_WEB_PORT", web_port_raw)):
+        raw_s = str(raw_val or "").strip()
+        if not (raw_s.isascii() and raw_s.isdigit()):
+            raise MigrateError(f"中止：排練模式埠號無效：{port_name}={raw_val!r}")
+        port_num = int(raw_s, 10)
+        if not (1 <= port_num <= 65535) or port_num in PROD_FORBIDDEN_PORTS:
+            raise MigrateError(
+                f"中止：排練模式下仍有變數指回正式埠 3000/3002 或無效埠：{port_name}={raw_val!r}"
+            )
+        normalized.append(port_num)
+    if normalized[0] == normalized[1]:
+        raise MigrateError(f"中止：排練模式 API 與 WEB 埠不得相同：{normalized[0]}")
+    return str(normalized[0]), str(normalized[1])
+
+
+def validate_rehearsal_isolation(
+    cfg: Dict[str, Any],
+    env: Dict[str, str],
+    *,
+    account_home_dir: Optional[str] = None,
+) -> None:
+    home_dir = str(cfg.get("home_dir") or env.get("HOME") or os.path.expanduser("~"))
+    acct_home = cfg.get("account_home_dir") if account_home_dir is None else account_home_dir
+    # Two read-only exceptions only: PD_MIG_TOOLCHAIN_BIN and PD_MIG_CD_PULLER_DIR.
+    # Every writable/state rehearsal path must avoid ALL formal machine roots.
+    checked_paths = (
+        ("PD_MIG_RT", cfg["rt"]),
+        ("PD_MIG_CD_ROOT", cfg["cd_root"]),
+        ("PD_MIG_LAUNCH_AGENTS_DIR", cfg["launch_agents_dir"]),
+        ("PD_MIG_BACKUP_BASE", cfg["backup_base"]),
+        ("PD_MIG_OVERLAY_FILE", cfg["overlay_file"]),
+        ("PD_MIG_LAUNCHCTL_BIN", cfg["launchctl_bin"]),
     )
-    for var_name, val, prod_root in forbidden_paths:
-        if is_path_inside(val, prod_root) or is_path_inside(prod_root, val):
-            raise MigrateError(f"中止：排練模式 {var_name} 不得指向正式路徑：{val}")
+    for var_name, val in checked_paths:
+        assert_rehearsal_path_not_prod(var_name, val, home_dir, account_home_dir=acct_home)
+
+    mirror_val = str(cfg.get("mirror_url") or "").strip()
+    if mirror_val and not re.match(r"^(?:https?|ssh)://", mirror_val, re.IGNORECASE) and not mirror_val.startswith("git@"):
+        raw_mirror_path = mirror_val[len("file://") :] if mirror_val.startswith("file://") else mirror_val
+        assert_rehearsal_path_not_prod("PD_MIG_MIRROR_URL", raw_mirror_path, home_dir, account_home_dir=acct_home)
 
     for opt_name in ("PD_MIG_DEPLOY_ENV_DIR", "PD_MIG_STORAGE_LOCAL_DATA_DIR"):
         opt_val = env.get(opt_name, "").strip()
-        if opt_val and not is_path_inside(opt_val, cfg["rt"]):
-            raise MigrateError(f"中止：排練模式 {opt_name} 必須位於隔離根目錄 PD_MIG_RT 內：{opt_val}")
+        if opt_val:
+            if not is_path_inside(opt_val, cfg["rt"]):
+                raise MigrateError(f"中止：排練模式 {opt_name} 必須位於隔離根目錄 PD_MIG_RT 內：{opt_val}")
+            assert_rehearsal_path_not_prod(opt_name, opt_val, home_dir, account_home_dir=acct_home)
 
     prod_labels = {DEFAULT_PROD_API_LABEL, DEFAULT_PROD_WEB_LABEL}
     api_label = cfg["api_label"]
@@ -156,11 +275,9 @@ def validate_rehearsal_isolation(cfg: Dict[str, Any], env: Dict[str, str]) -> No
     if api_label in prod_labels or web_label in prod_labels or api_label == web_label:
         raise MigrateError(f"中止：排練模式下仍有 label 指回正式值或彼此相同：{api_label!r}, {web_label!r}")
 
-    for port_name, port_raw in (("PD_MIG_API_PORT", cfg["api_port"]), ("PD_MIG_WEB_PORT", cfg["web_port"])):
-        if not port_raw.isdigit() or not (1 <= int(port_raw) <= 65535) or port_raw in (DEFAULT_PROD_API_PORT, DEFAULT_PROD_WEB_PORT):
-            raise MigrateError(f"中止：排練模式下仍有變數指回正式埠 3000/3002 或無效埠：{port_name}={port_raw!r}")
-    if cfg["api_port"] == cfg["web_port"]:
-        raise MigrateError(f"中止：排練模式 API 與 WEB 埠不得相同：{cfg['api_port']}")
+    norm_api_port, norm_web_port = parse_and_normalize_rehearsal_ports(cfg["api_port"], cfg["web_port"])
+    cfg["api_port"] = norm_api_port
+    cfg["web_port"] = norm_web_port
 
     lctl = cfg["launchctl_bin"]
     which_lctl = shutil.which(lctl, path=env.get("PATH"))
@@ -168,7 +285,10 @@ def validate_rehearsal_isolation(cfg: Dict[str, Any], env: Dict[str, str]) -> No
     if resolved_lctl == realpath_str(DEFAULT_PROD_LAUNCHCTL) or lctl == "launchctl":
         real_opt_in = env.get("PD_MIG_REHEARSAL_REAL_LAUNCHCTL", "").strip() == "1"
         labels_rehearsal = api_label.endswith(".rehearsal") and web_label.endswith(".rehearsal")
-        la_outside_home = not is_path_inside(cfg["launch_agents_dir"], os.path.join(home_dir, "Library", "LaunchAgents"))
+        la_outside_home = all(
+            not is_path_inside(cfg["launch_agents_dir"], os.path.join(h, "Library", "LaunchAgents"))
+            for h in _effective_home_dirs(home_dir, acct_home)
+        )
         if not (real_opt_in and labels_rehearsal and la_outside_home):
             raise MigrateError(
                 "中止：排練模式禁止使用系統 /bin/launchctl（若要以真 launchctl 做隔離排練，必須同時符合：PD_MIG_REHEARSAL_REAL_LAUNCHCTL=1、兩支 label 皆以 .rehearsal 結尾、且 PD_MIG_LAUNCH_AGENTS_DIR 不在 ~/Library/LaunchAgents）"
@@ -179,6 +299,7 @@ def validate_runtime_config(
     env: Optional[Dict[str, str]] = None,
     *,
     has_owner_consent: bool = False,
+    account_home_dir: Optional[str] = None,
 ) -> Dict[str, Any]:
     raw_env = dict(os.environ if env is None else env)
     unknown_vars = sorted(
@@ -201,6 +322,7 @@ def validate_runtime_config(
     assert_owner_consent(mode, has_owner_consent)
 
     home_dir = raw_env.get("HOME") or os.path.expanduser("~")
+    acct_home = get_account_home_dir() if account_home_dir is None else account_home_dir
     rt = raw_env.get("PD_MIG_RT", "").strip() or DEFAULT_PROD_RT
     cd_root = raw_env.get("PD_MIG_CD_ROOT", "").strip() or DEFAULT_PROD_CD_ROOT
     la_dir = raw_env.get("PD_MIG_LAUNCH_AGENTS_DIR", "").strip() or os.path.join(home_dir, "Library", "LaunchAgents")
@@ -230,6 +352,8 @@ def validate_runtime_config(
 
     cfg: Dict[str, Any] = {
         "mode": mode,
+        "home_dir": home_dir,
+        "account_home_dir": acct_home,
         "rt": rt,
         "cd_root": cd_root,
         "launch_agents_dir": la_dir,
@@ -249,7 +373,7 @@ def validate_runtime_config(
         "override_storage_dir": override_storage_dir,
     }
     if mode == "rehearsal":
-        validate_rehearsal_isolation(cfg, raw_env)
+        validate_rehearsal_isolation(cfg, raw_env, account_home_dir=acct_home)
     return cfg
 
 
@@ -346,7 +470,7 @@ def write_receipt(backup_dir: Path, step: str, payload: Dict[str, Any]) -> Path:
     return receipt_path
 
 
-def load_receipt(backup_dir: Path, step: str) -> Dict[str, Any]:
+def load_receipt(backup_dir: Path, step: str, expected_mode: str) -> Dict[str, Any]:
     path = backup_dir / f"receipt-{step}.json"
     if not path.is_file() or path.is_symlink():
         raise MigrateError(f"缺少前置步驟收據（請先完成 {step}）：{path}")
@@ -356,6 +480,11 @@ def load_receipt(backup_dir: Path, step: str) -> Dict[str, Any]:
         raise MigrateError(f"無法讀取前置收據 {path}：{exc}") from None
     if not isinstance(doc, dict) or doc.get("ok") is not True or doc.get("step") != step:
         raise MigrateError(f"前置收據狀態未通過（step={step}）：{path}")
+    actual_mode = doc.get("mode")
+    if actual_mode != expected_mode:
+        raise MigrateError(
+            f"前置收據模式不符（step={step}，收據 mode={actual_mode!r}，目前模式={expected_mode!r}）：{path}"
+        )
     return doc
 
 
@@ -393,14 +522,62 @@ def invalidate_receipts(
     return renamed
 
 
+def validate_backup_dir(cfg: Dict[str, Any], backup_dir: Path, *, source: str = "--backup-dir") -> Path:
+    """Validate that backup_dir stays within its mode's isolation boundary and has no cross-mode receipts."""
+    cand_str = str(backup_dir)
+    if not cand_str.strip():
+        raise MigrateError(f"無效的 {source}：不可為空")
+    home_dir = str(cfg.get("home_dir") or os.path.expanduser("~"))
+    mode = cfg.get("mode")
+    if mode == "rehearsal":
+        assert_rehearsal_path_not_prod(
+            source,
+            cand_str,
+            home_dir,
+            account_home_dir=cfg.get("account_home_dir"),
+        )
+        in_rt = is_path_inside(cand_str, cfg["rt"])
+        in_backup_base = is_path_inside(cand_str, cfg["backup_base"])
+        if not (in_rt or in_backup_base):
+            raise MigrateError(
+                f"中止：排練模式 {source} 必須位於 PD_MIG_RT ({cfg['rt']}) 或排練備份根目錄 ({cfg['backup_base']}) 內：{cand_str}"
+            )
+    else:
+        backup_base = str(cfg.get("backup_base") or "").strip()
+        if backup_base and not is_path_inside(cand_str, backup_base):
+            raise MigrateError(
+                f"中止：正式模式 {source} 必須位於正式備份根目錄 ({backup_base}) 內，不得指到排練或其他目錄：{cand_str}"
+            )
+        resolved_parts = [p.lower() for p in Path(realpath_str(cand_str)).parts]
+        if any(part == ".tmp" or "rehearsal" in part for part in resolved_parts):
+            raise MigrateError(f"中止：正式模式 {source} 不得指到排練目錄：{cand_str}")
+        if backup_dir.is_dir() and not backup_dir.is_symlink():
+            for entry in sorted(backup_dir.iterdir()):
+                if (
+                    entry.name.startswith("receipt-")
+                    and entry.name.endswith(".json")
+                    and entry.is_file()
+                    and not entry.is_symlink()
+                ):
+                    try:
+                        doc = json.loads(entry.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        continue
+                    if isinstance(doc, dict) and doc.get("mode") is not None and doc.get("mode") != "prod":
+                        raise MigrateError(
+                            f"中止：正式模式 {source} 目錄內含非正式模式收據（{entry.name} mode={doc.get('mode')!r}）：{cand_str}"
+                        )
+    return backup_dir
+
+
 def resolve_backup_dir(cfg: Dict[str, Any], explicit_backup_dir: Optional[str], *, required: bool = True) -> Optional[Path]:
     if explicit_backup_dir:
-        return Path(explicit_backup_dir)
+        return validate_backup_dir(cfg, Path(explicit_backup_dir), source="--backup-dir")
     latest_marker = Path(cfg["backup_base"]) / ".latest"
     if latest_marker.is_file() and not latest_marker.is_symlink():
         val = latest_marker.read_text(encoding="utf-8").strip()
         if val:
-            return Path(val)
+            return validate_backup_dir(cfg, Path(val), source=".latest")
     if required:
         raise MigrateError(f"找不到備份目錄（請先執行 backup 或傳入 --backup-dir）：{latest_marker}")
     return None
@@ -610,13 +787,39 @@ def filter_launchctl_print(stdout: str) -> str:
     return "\n".join(kept) + ("\n" if kept else "")
 
 
+def _load_registry_json(reg_path: Path, *, for_restore: bool = False) -> Dict[str, Any]:
+    if reg_path.is_symlink():
+        raise MigrateError(f"拒絕讀取符號連結 registry.json：{reg_path}")
+    if not reg_path.exists():
+        if for_restore:
+            raise _CorruptRegistryError(
+                f"找不到 registry.json（{reg_path}）。請先補回或修復 registry.json（確認 {REPO_KEY} 的 enabled 為 false），或在確認 cd-puller 已停用後改加 --skip-registry-update 重新執行 restore"
+            )
+        raise MigrateError(f"找不到 registry.json：{reg_path}")
+    if not reg_path.is_file():
+        raise MigrateError(f"registry.json 非一般檔案：{reg_path}")
+    try:
+        doc = json.loads(reg_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        if for_restore:
+            raise _CorruptRegistryError(
+                f"registry.json 損壞或無法解析（{reg_path}）：{exc}。請先修復 registry.json（確認 {REPO_KEY} 的 enabled 為 false），或在確認 cd-puller 已停用後改加 --skip-registry-update 重新執行 restore"
+            ) from None
+        raise _CorruptRegistryError(f"registry.json 損壞或無法解析（{reg_path}）：{exc}") from None
+    if not isinstance(doc, dict) or not isinstance(doc.get("repos"), list):
+        if for_restore:
+            raise _CorruptRegistryError(
+                f"registry.json 格式損壞（{reg_path} 缺少 repos 清單）。請先修復 registry.json（確認 {REPO_KEY} 的 enabled 為 false），或在確認 cd-puller 已停用後改加 --skip-registry-update 重新執行 restore"
+            )
+        raise _CorruptRegistryError(f"registry.json 格式損壞（{reg_path} 缺少 repos 清單）")
+    return doc
+
+
 def check_registry_pd_disabled(cd_root: Path) -> None:
     reg_path = cd_root / "registry.json"
-    if not reg_path.is_file() or reg_path.is_symlink():
-        raise MigrateError(f"找不到 registry.json：{reg_path}")
-    reg = json.loads(reg_path.read_text(encoding="utf-8"))
+    reg = _load_registry_json(reg_path, for_restore=False)
     for entry in reg.get("repos", []):
-        if entry.get("repo") == REPO_KEY and entry.get("enabled"):
+        if isinstance(entry, dict) and entry.get("repo") == REPO_KEY and entry.get("enabled"):
             raise MigrateError("演練期間 registry.json 中 qw2811569/portfolio-dashboard 的 enabled 必須為 false")
 
 
@@ -713,6 +916,208 @@ def _plist_migrated_to_current(doc: Dict[str, Any], rt: Path, *, is_api: bool) -
     if root_idx < 0 or root_idx + 1 >= len(args):
         return False
     return os.path.normpath(args[root_idx + 1]) == os.path.normpath(os.path.join(cur_norm, "dist"))
+
+
+def _validate_api_plist_points_to_release(
+    api_doc: Dict[str, Any],
+    old_rel: Path,
+    *,
+    label: str = "API plist",
+) -> None:
+    expected_rel = realpath_str(str(old_rel))
+    matched = False
+    wd = str(api_doc.get("WorkingDirectory") or "").strip()
+    if wd:
+        if realpath_str(wd) != expected_rel:
+            raise MigrateError(
+                f"中止：{label} 的 WorkingDirectory ({wd}) 與目標 release ({old_rel}) 不一致"
+            )
+        matched = True
+    env_vars = api_doc.get("EnvironmentVariables")
+    if isinstance(env_vars, dict):
+        exp_dir = str(env_vars.get("EXPECTED_REPO_DIR") or "").strip()
+        if exp_dir:
+            if realpath_str(exp_dir) != expected_rel:
+                raise MigrateError(
+                    f"中止：{label} 的 EXPECTED_REPO_DIR ({exp_dir}) 與目標 release ({old_rel}) 不一致"
+                )
+            matched = True
+    args = [str(a or "").strip() for a in (api_doc.get("ProgramArguments") or [])]
+    for arg in args:
+        if arg.endswith("vercel-api-server.mjs"):
+            if not is_path_inside(arg, expected_rel):
+                raise MigrateError(
+                    f"中止：{label} 啟動腳本 ({arg}) 不在目標 release ({old_rel}) 內"
+                )
+            matched = True
+    if not matched:
+        raise MigrateError(f"中止：無法確認 {label} 是否指向舊 release ({old_rel})")
+
+
+def validate_restore_old_sha(
+    old_sha: str,
+    backup_receipt: Dict[str, Any],
+    api_before_doc: Dict[str, Any],
+    web_before_doc: Dict[str, Any],
+    rt: Path,
+) -> Path:
+    """Verify --old-sha matches receipt-backup.json old_sha and both .plist.before files."""
+    receipt_old_sha = str(backup_receipt.get("old_sha") or "").strip()
+    if not receipt_old_sha:
+        raise MigrateError("中止：receipt-backup.json 缺少 old_sha，拒絕繼續退回")
+    if old_sha != receipt_old_sha:
+        raise MigrateError(
+            f"中止：--old-sha ({old_sha}) 與 receipt-backup.json 的 old_sha ({receipt_old_sha}) 不符，拒絕寫入或重啟"
+        )
+    if _plist_points_to_current(api_before_doc, rt) or _plist_points_to_current(web_before_doc, rt):
+        raise MigrateError("中止：備份的 .plist.before 指向 current 而非固定舊 release")
+    expected_rel = rt / "releases" / old_sha
+    _validate_api_plist_points_to_release(api_before_doc, expected_rel, label="API .plist.before")
+    _validate_web_plist_points_to_release(web_before_doc, expected_rel)
+    return expected_rel
+
+
+def _parse_sha256sums_file(sums_path: Path) -> Dict[str, str]:
+    if not sums_path.is_file() or sums_path.is_symlink():
+        raise MigrateError(f"缺少 SHA256SUMS 或為符號連結：{sums_path}")
+    result: Dict[str, str] = {}
+    for line in sums_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        if "  " not in line:
+            raise MigrateError(f"SHA256SUMS 格式錯誤（{sums_path}）：{line[:120]}")
+        digest, rel = line.split("  ", 1)
+        if rel in result:
+            raise MigrateError(f"SHA256SUMS 含重複項目（{sums_path}）：{rel}")
+        result[rel] = digest
+    return result
+
+
+def _verify_rearchive_compatible(
+    rel_dir: Path,
+    archive_dest: Path,
+    sha: str,
+    cd_puller: Any,
+) -> bool:
+    """Return True if trees are byte-identical, False if only rebuild metadata (builtAt/runId + manifest lines) differs, else raise MigrateError."""
+    src_map = _snapshot_tree(rel_dir)
+    dst_map = _snapshot_tree(archive_dest)
+    if src_map == dst_map:
+        return True
+
+    src_keys = set(src_map.keys())
+    dst_keys = set(dst_map.keys())
+    only_src = sorted(src_keys - dst_keys)
+    only_dst = sorted(dst_keys - src_keys)
+    diff_keys = [k for k in sorted(src_keys & dst_keys) if src_map[k] != dst_map[k]]
+    unexpected_diff = [k for k in diff_keys if k not in REBUILD_METADATA_FILES]
+    if only_src or only_dst or unexpected_diff:
+        raise MigrateError(
+            f"目錄核對不一致（僅允許重建時間欄位差異）：only_src={only_src[:5]}, only_dst={only_dst[:5]}, changed={(unexpected_diff or diff_keys)[:5]}"
+        )
+
+    for rel_meta in REBUILD_METADATA_FILES:
+        if src_map.get(rel_meta, (None,))[0] != "file" or dst_map.get(rel_meta, (None,))[0] != "file":
+            raise MigrateError(f"archive 核對失敗：兩側皆必須含一般檔案 {rel_meta}")
+
+    for label, target_dir in (("releases", rel_dir), ("archive", archive_dest)):
+        ok, detail = cd_puller.verify_sha256sums(target_dir)
+        if not ok:
+            raise MigrateError(f"{label} 的 SHA256SUMS 驗證失敗（{target_dir}）：{detail}")
+
+    for rel_m in MANIFEST_REL_PATHS:
+        rel_path = rel_dir / rel_m
+        arch_path = archive_dest / rel_m
+        try:
+            rel_doc = json.loads(rel_path.read_text(encoding="utf-8"))
+            arch_doc = json.loads(arch_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise MigrateError(f"無法解析 {rel_m}：{exc}") from None
+        if not isinstance(rel_doc, dict) or not isinstance(arch_doc, dict):
+            raise MigrateError(f"{rel_m} 格式錯誤（必須為 JSON 物件）")
+        if rel_doc.get("targetSha") != sha or arch_doc.get("targetSha") != sha:
+            raise MigrateError(
+                f"{rel_m} 的 targetSha 與 --sha ({sha}) 不符：releases={rel_doc.get('targetSha')!r}, archive={arch_doc.get('targetSha')!r}"
+            )
+        rel_stripped = {k: v for k, v in rel_doc.items() if k not in MANIFEST_VOLATILE_KEYS}
+        arch_stripped = {k: v for k, v in arch_doc.items() if k not in MANIFEST_VOLATILE_KEYS}
+        if rel_stripped != arch_stripped:
+            raise MigrateError(
+                f"{rel_m} 除 builtAt／runId 外內容不一致，拒絕沿用既有 archive"
+            )
+
+    rel_sums = _parse_sha256sums_file(rel_dir / "SHA256SUMS")
+    arch_sums = _parse_sha256sums_file(archive_dest / "SHA256SUMS")
+    if set(rel_sums.keys()) != set(arch_sums.keys()):
+        raise MigrateError("兩側 SHA256SUMS 檔案清單不一致，拒絕沿用既有 archive")
+    changed_sum_entries = {p for p in rel_sums if rel_sums[p] != arch_sums[p]}
+    if not changed_sum_entries.issubset(set(MANIFEST_REL_PATHS)):
+        raise MigrateError(
+            f"SHA256SUMS 差異超出 manifest 範圍：{sorted(changed_sum_entries)[:5]}"
+        )
+    return False
+
+
+def _quarantine_failed_build(rt: Path, rel_dir: Path, sha: str) -> Optional[Path]:
+    if not rel_dir.exists() and not rel_dir.is_symlink():
+        return None
+    (rt / "archive").mkdir(parents=True, exist_ok=True)
+    stamp = utc_now().strftime("%Y%m%d-%H%M%S")
+    dest = rt / "archive" / f"{sha}.failed-{stamp}-{secrets.token_hex(3)}"
+    os.rename(str(rel_dir), str(dest))
+    return dest
+
+
+def _verify_healthcheck_mismatch_rejection(
+    stderr_text: str,
+    stdout_text: str,
+    expected_sha: str,
+    expected_release: Path,
+) -> str:
+    """Ensure drill-reject failed specifically due to SHA/release mismatch, not missing files or server down."""
+    lines = [ln.strip() for ln in (stderr_text or "").splitlines() if ln.strip()]
+    if not lines:
+        lines = [ln.strip() for ln in (stdout_text or "").splitlines() if ln.strip()]
+    if not lines:
+        raise MigrateError("drill-reject 失敗：healthcheck 未輸出任何錯誤 JSON，無法確認是否為 SHA／release 不符拒收")
+    try:
+        parsed = json.loads(lines[-1])
+    except ValueError as exc:
+        raise MigrateError(
+            f"drill-reject 失敗：healthcheck 錯誤輸出非預期 JSON（可能為缺少腳本或執行異常）：{exc}；raw={lines[-1][:200]}"
+        ) from None
+    if not isinstance(parsed, dict) or parsed.get("ok") is not False or not isinstance(parsed.get("error"), str) or not parsed["error"].strip():
+        raise MigrateError(f"drill-reject 失敗：healthcheck 錯誤格式異常：{parsed!r}")
+
+    err_msg = parsed["error"]
+    if "healthcheck 逾時失敗" not in err_msg:
+        raise MigrateError(
+            f"drill-reject 失敗：並非預期的 healthcheck 不符逾時拒收（可能為參數錯誤、缺檔或無效 SHA）：{err_msg}"
+        )
+    disallowed_causes = (
+        "連線失敗",
+        "回傳非 JSON",
+        "API /healthz status=",
+        "Web / status=",
+        "未知參數",
+        "缺少參數值",
+        "不存在",
+        "缺少 dist/",
+    )
+    for bad in disallowed_causes:
+        if bad in err_msg:
+            raise MigrateError(
+                f"drill-reject 失敗：錯誤含非預期原因 ({bad})，不得視為正確拒收：{err_msg}"
+            )
+    has_sha_mismatch = expected_sha in err_msg and any(
+        k in err_msg for k in ("X-Build-SHA", "gitCommit", "targetSha")
+    )
+    has_release_mismatch = any(k in err_msg for k in ("current realpath", "releasePath"))
+    if not (has_sha_mismatch and has_release_mismatch):
+        raise MigrateError(
+            f"drill-reject 失敗：錯誤訊息未同時證明 SHA 與 release 不符（expected_sha={expected_sha}, expected_release={expected_release}）：{err_msg}"
+        )
+    return err_msg
 
 
 def _validate_web_plist_points_to_release(web_doc: Dict[str, Any], old_rel: Path) -> None:
@@ -844,7 +1249,16 @@ def cmd_backup(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
         raise MigrateError(
             f"中止：healthz.gitCommit ({hz_commit!r}) 與 release 目錄名稱 ({old_sha!r}) 不符"
         )
+    _validate_api_plist_points_to_release(api_doc, old_rel)
     _validate_web_plist_points_to_release(web_doc, old_rel)
+
+    backup_base = Path(cfg["backup_base"])
+    if args.backup_dir:
+        backup_dir = validate_backup_dir(cfg, Path(args.backup_dir), source="--backup-dir")
+    else:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        backup_dir = validate_backup_dir(cfg, backup_base / stamp, source="backup_base")
+
     archive_dest = rt / "archive" / old_sha
     archive_reused = False
     if archive_dest.is_symlink() or (archive_dest.exists() and not archive_dest.is_dir()):
@@ -855,12 +1269,6 @@ def cmd_backup(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     else:
         safe_copy_dir_atomic(old_rel, archive_dest, f".{old_sha}.tmp.")
 
-    backup_base = Path(cfg["backup_base"])
-    if args.backup_dir:
-        backup_dir = Path(args.backup_dir)
-    else:
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        backup_dir = backup_base / stamp
     backup_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(str(backup_dir), 0o700)
 
@@ -983,6 +1391,7 @@ def cmd_build(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
 
     (rt / "releases").mkdir(parents=True, exist_ok=True)
     (rt / "receipts").mkdir(parents=True, exist_ok=True)
+    backup_dir = resolve_backup_dir(cfg, args.backup_dir, required=False)
     staging_parent = cd_root / "staging"
     staging_parent.mkdir(parents=True, exist_ok=True)
     src_dir = Path(tempfile.mkdtemp(prefix=f"build-{sha[:8]}-", dir=str(staging_parent)))
@@ -1010,15 +1419,27 @@ def cmd_build(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
             ],
             env=env,
         )
-        run_cmd([node_bin, str(src_dir / "scripts" / "build-pd-release.mjs"), "--verify", str(rel_dir)], env=env)
+        try:
+            run_cmd([node_bin, str(src_dir / "scripts" / "build-pd-release.mjs"), "--verify", str(rel_dir)], env=env)
+        except MigrateError as exc:
+            quarantined = _quarantine_failed_build(rt, rel_dir, sha)
+            if quarantined is not None:
+                raise MigrateError(
+                    f"build --verify 失敗：{exc}；已將本次產物移至 {quarantined}，排除後可直接重跑 build"
+                ) from None
+            raise
     finally:
         shutil.rmtree(str(src_dir), ignore_errors=True)
 
     ok, detail = cd_puller.verify_sha256sums(rel_dir)
     if not ok:
+        quarantined = _quarantine_failed_build(rt, rel_dir, sha)
+        if quarantined is not None:
+            raise MigrateError(
+                f"verify_sha256sums 失敗：{detail}；已將本次產物移至 {quarantined}，排除後可直接重跑 build"
+            )
         raise MigrateError(f"verify_sha256sums 失敗：{detail}")
 
-    backup_dir = resolve_backup_dir(cfg, args.backup_dir, required=False)
     if backup_dir is not None and backup_dir.is_dir():
         payload = {"ok": True, "mode": cfg["mode"], "sha": sha, "release_dir": str(rel_dir), "sha256sums": detail}
         write_receipt(backup_dir, f"build-{sha[:12]}", payload)
@@ -1046,21 +1467,7 @@ def cmd_link(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
 
     backup_dir = resolve_backup_dir(cfg, args.backup_dir, required=False)
     if backup_dir is not None and backup_dir.is_dir():
-        invalidate_receipts(
-            backup_dir,
-            steps=(
-                "plists",
-                "reload",
-                "seed-state",
-                "drill-switch",
-                "drill-reject",
-                "rollback-to",
-                "verify",
-                "archive-release",
-                "registry-enable",
-                "dry-run",
-            ),
-        )
+        invalidate_receipts(backup_dir, steps=receipt_steps_from("link"))
 
     cur_link = rt / "current"
     cd_puller.atomic_symlink(rel_dir, cur_link)
@@ -1079,13 +1486,14 @@ def cmd_link(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
 
 def cmd_plists(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     rt = Path(cfg["rt"])
+    check_registry_pd_disabled(Path(cfg["cd_root"]))
     cur_link = rt / "current"
     if not cur_link.is_symlink() or not cur_link.is_dir():
         raise MigrateError(f"前置條件失敗：current symlink 不存在或指向無效目錄：{cur_link}")
 
     backup_dir = resolve_backup_dir(cfg, args.backup_dir, required=True)
     assert backup_dir is not None
-    load_receipt(backup_dir, "backup")
+    load_receipt(backup_dir, "backup", cfg["mode"])
     if not (backup_dir / f"{cfg['api_label']}.plist.before").is_file() or not (backup_dir / f"{cfg['web_label']}.plist.before").is_file():
         raise MigrateError(f"備份目錄缺少 .plist.before 檔案：{backup_dir}")
 
@@ -1148,20 +1556,7 @@ def cmd_plists(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     web_doc["ThrottleInterval"] = 30
     web_bytes = plistlib.dumps(web_doc, sort_keys=True)
 
-    invalidate_receipts(
-        backup_dir,
-        steps=(
-            "reload",
-            "seed-state",
-            "drill-switch",
-            "drill-reject",
-            "rollback-to",
-            "verify",
-            "archive-release",
-            "registry-enable",
-            "dry-run",
-        ),
-    )
+    invalidate_receipts(backup_dir, steps=receipt_steps_from("plists"))
 
     atomic_write_bytes(api_plist, api_bytes, mode=api_mode)
     atomic_write_bytes(web_plist, web_bytes, mode=web_mode)
@@ -1235,7 +1630,7 @@ def cmd_reload(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     cur_link, rel_dir = require_current_points_to(rt, sha)
     backup_dir = resolve_backup_dir(cfg, args.backup_dir, required=True)
     assert backup_dir is not None
-    load_receipt(backup_dir, "plists")
+    load_receipt(backup_dir, "plists", cfg["mode"])
 
     la_dir = Path(cfg["launch_agents_dir"])
     api_plist = la_dir / f"{cfg['api_label']}.plist"
@@ -1246,19 +1641,7 @@ def cmd_reload(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     if cfg["mode"] == "prod":
         check_blackout_window(cfg, rel_dir, sha)
 
-    invalidate_receipts(
-        backup_dir,
-        steps=(
-            "seed-state",
-            "drill-switch",
-            "drill-reject",
-            "rollback-to",
-            "verify",
-            "archive-release",
-            "registry-enable",
-            "dry-run",
-        ),
-    )
+    invalidate_receipts(backup_dir, steps=receipt_steps_from("reload"))
 
     _bootout_and_wait(cfg, args.wait_timeout_sec, timeout_hint="請檢查服務狀態與埠佔用後依 §7 退回")
     _bootstrap_both(cfg, api_plist, web_plist)
@@ -1294,7 +1677,7 @@ def cmd_seed_state(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     cur_link, _ = require_current_points_to(rt, sha)
     backup_dir = resolve_backup_dir(cfg, args.backup_dir, required=True)
     assert backup_dir is not None
-    load_receipt(backup_dir, "reload")
+    load_receipt(backup_dir, "reload", cfg["mode"])
 
     state_path = cd_root / "state.json"
     with acquire_cd_lock(cd_root / "cd.lock"):
@@ -1323,6 +1706,7 @@ def cmd_seed_state(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
         comp_state["paused_at_utc"] = None
         comp_state.setdefault("last_receipt", None)
 
+        invalidate_receipts(backup_dir, steps=receipt_steps_from("seed-state"))
         atomic_write_json(state_path, doc, mode=0o600)
 
     saved = json.loads(state_path.read_text(encoding="utf-8"))
@@ -1369,13 +1753,15 @@ def cmd_drill_switch(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     check_registry_pd_disabled(cd_root)
     backup_dir = resolve_backup_dir(cfg, args.backup_dir, required=True)
     assert backup_dir is not None
-    load_receipt(backup_dir, "seed-state")
+    load_receipt(backup_dir, "seed-state", cfg["mode"])
 
     rel_v2 = rt / "releases" / sha
     if not rel_v2.is_dir() or rel_v2.is_symlink():
         raise MigrateError(f"演練目標 release 不存在：{rel_v2}")
     if cfg["mode"] == "prod":
         check_blackout_window(cfg, rel_v2, sha)
+
+    invalidate_receipts(backup_dir, steps=receipt_steps_from("drill-switch"))
 
     pre_api_pid, pre_web_pid = _launchctl_pids(cfg)
     node_bin = str(Path(cfg["toolchain_bin"]) / "node")
@@ -1438,22 +1824,64 @@ def cmd_drill_switch(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
 def cmd_drill_reject(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     sha = validate_sha40(args.sha)
     rt = Path(cfg["rt"])
-    cur_link = rt / "current"
+    backup_dir = resolve_backup_dir(cfg, args.backup_dir, required=True)
+    assert backup_dir is not None
+    switch_receipt = load_receipt(backup_dir, "drill-switch", cfg["mode"])
+    live_sha = validate_sha40(str(switch_receipt.get("sha") or ""), "receipt-drill-switch.sha")
+    cur_link, rel_live = require_current_points_to(rt, live_sha)
+
     rel_expected = rt / "releases" / sha
-    if not rel_expected.is_dir():
-        raise MigrateError(f"期望 release 不存在：{rel_expected}")
+    if not rel_expected.is_dir() or rel_expected.is_symlink():
+        raise MigrateError(f"期望 release 不存在或為符號連結：{rel_expected}")
     if realpath_str(str(cur_link)) == realpath_str(str(rel_expected)):
         raise MigrateError(f"drill-reject 需要 current 指向不同版本，目前卻已指向 {sha}")
 
-    backup_dir = resolve_backup_dir(cfg, args.backup_dir, required=True)
-    assert backup_dir is not None
-    load_receipt(backup_dir, "drill-switch")
+    pd_cd_script = cur_link / "deploy" / "cd" / "pd-cd.mjs"
+    if not pd_cd_script.is_file() or pd_cd_script.is_symlink():
+        raise MigrateError(f"找不到現行版本的 pd-cd.mjs：{pd_cd_script}")
+
+    invalidate_receipts(backup_dir, steps=receipt_steps_from("drill-reject"))
 
     node_bin = str(Path(cfg["toolchain_bin"]) / "node")
+    live_proc = run_cmd(
+        [
+            node_bin,
+            str(pd_cd_script),
+            "healthcheck",
+            "--release",
+            str(rel_live),
+            "--sha",
+            live_sha,
+            "--link",
+            str(cur_link),
+            "--api-url",
+            f"http://127.0.0.1:{cfg['api_port']}",
+            "--web-url",
+            f"http://127.0.0.1:{cfg['web_port']}",
+            "--timeout-ms",
+            str(max(args.timeout_ms, 5000)),
+        ],
+        check=False,
+    )
+    live_ok = False
+    if live_proc.returncode == 0:
+        out_lines = [ln.strip() for ln in (live_proc.stdout or "").splitlines() if ln.strip()]
+        if out_lines:
+            try:
+                live_parsed = json.loads(out_lines[-1])
+                live_ok = isinstance(live_parsed, dict) and live_parsed.get("ok") is True and live_parsed.get("sha") == live_sha
+            except ValueError:
+                live_ok = False
+    if not live_ok:
+        detail = (live_proc.stderr or live_proc.stdout or "").strip()[-400:]
+        raise MigrateError(
+            f"drill-reject 前置確認失敗：線上現行版本 ({live_sha}) 自己的 healthcheck 未通過，無法認定後續失敗是版本不符拒收：{detail}"
+        )
+
     proc = run_cmd(
         [
             node_bin,
-            str(cur_link / "deploy" / "cd" / "pd-cd.mjs"),
+            str(pd_cd_script),
             "healthcheck",
             "--release",
             str(rel_expected),
@@ -1473,7 +1901,12 @@ def cmd_drill_reject(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     if proc.returncode == 0:
         raise MigrateError("預期 healthcheck 應失敗卻通過")
 
-    write_receipt(backup_dir, "drill-reject", {"ok": True, "mode": cfg["mode"], "rejected_sha": sha})
+    reason = _verify_healthcheck_mismatch_rejection(proc.stderr, proc.stdout, sha, rel_expected)
+    write_receipt(
+        backup_dir,
+        "drill-reject",
+        {"ok": True, "mode": cfg["mode"], "rejected_sha": sha, "live_sha": live_sha, "rejection_reason": reason},
+    )
     print("EXPECTED_HEALTHCHECK_REJECTED_OK")
     return 0
 
@@ -1487,7 +1920,9 @@ def cmd_rollback_to(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
 
     backup_dir = resolve_backup_dir(cfg, args.backup_dir, required=True)
     assert backup_dir is not None
-    load_receipt(backup_dir, "drill-reject")
+    load_receipt(backup_dir, "drill-reject", cfg["mode"])
+
+    invalidate_receipts(backup_dir, steps=receipt_steps_from("rollback-to"))
 
     node_bin = str(Path(cfg["toolchain_bin"]) / "node")
     cur_link = rt / "current"
@@ -1539,8 +1974,10 @@ def cmd_verify(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     _, rel_dir = require_current_points_to(rt, sha)
     backup_dir = resolve_backup_dir(cfg, args.backup_dir, required=True)
     assert backup_dir is not None
-    load_receipt(backup_dir, "rollback-to")
-    switch_receipt = load_receipt(backup_dir, "drill-switch")
+    load_receipt(backup_dir, "rollback-to", cfg["mode"])
+    switch_receipt = load_receipt(backup_dir, "drill-switch", cfg["mode"])
+
+    invalidate_receipts(backup_dir, steps=receipt_steps_from("verify"))
 
     status_api, healthz = http_get_json(f"http://127.0.0.1:{cfg['api_port']}/healthz")
     if (
@@ -1585,39 +2022,84 @@ def cmd_verify(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
 def cmd_archive_release(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     sha = validate_sha40(args.sha)
     rt = Path(cfg["rt"])
+    check_registry_pd_disabled(Path(cfg["cd_root"]))
+    backup_dir = resolve_backup_dir(cfg, args.backup_dir, required=True)
+    assert backup_dir is not None
+    verify_receipt = load_receipt(backup_dir, "verify", cfg["mode"])
+    verified_sha = validate_sha40(str(verify_receipt.get("sha") or ""), "receipt-verify.sha")
+    switch_receipt = load_receipt(backup_dir, "drill-switch", cfg["mode"])
+    drill_sha = validate_sha40(str(switch_receipt.get("sha") or ""), "receipt-drill-switch.sha")
+    if sha != drill_sha:
+        raise MigrateError(
+            f"中止：archive-release 版本 ({sha}) 與 drill-switch 收據版本 ({drill_sha}) 不符"
+        )
+    if sha == verified_sha:
+        raise MigrateError(f"中止：拒絕封存 verify 通過的目標版本：{sha}")
+
     rel_dir = rt / "releases" / sha
     cur_link = rt / "current"
     if cur_link.is_symlink() and realpath_str(str(cur_link)) == realpath_str(str(rel_dir)):
         raise MigrateError(f"拒絕封存目前使用中的 release：{sha}")
     if not rel_dir.is_dir() or rel_dir.is_symlink():
         raise MigrateError(f"要移走的 release 不存在：{rel_dir}")
-    archive_dest = rt / "archive" / sha
-    if archive_dest.exists() or archive_dest.is_symlink():
-        raise MigrateError(f"archive 目的地已存在，中止（不覆寫）：{archive_dest}")
-    (rt / "archive").mkdir(parents=True, exist_ok=True)
-    shutil.move(str(rel_dir), str(archive_dest))
 
-    backup_dir = resolve_backup_dir(cfg, args.backup_dir, required=False)
-    if backup_dir is not None and backup_dir.is_dir():
-        write_receipt(
-            backup_dir,
-            "archive-release",
-            {"ok": True, "mode": cfg["mode"], "archived_sha": sha, "archive_path": str(archive_dest)},
+    archive_dest = rt / "archive" / sha
+    archive_reused = False
+    archive_identical = True
+    moved_to = archive_dest
+    if archive_dest.is_symlink() or (archive_dest.exists() and not archive_dest.is_dir()):
+        raise MigrateError(f"archive 目的地非一般目錄，中止（不覆寫）：{archive_dest}")
+    if archive_dest.is_dir():
+        cd_puller = load_cd_puller(Path(cfg["cd_puller_dir"]))
+        archive_identical = _verify_rearchive_compatible(rel_dir, archive_dest, sha, cd_puller)
+        archive_reused = True
+        stamp = utc_now().strftime("%Y%m%d-%H%M%S")
+        moved_to = rt / "archive" / f"{sha}.rearchived-{stamp}-{secrets.token_hex(3)}"
+        if moved_to.exists() or moved_to.is_symlink():
+            raise MigrateError(f"rearchive 目的地已存在，中止（不覆寫）：{moved_to}")
+
+    invalidate_receipts(backup_dir, steps=receipt_steps_from("archive-release"))
+    (rt / "archive").mkdir(parents=True, exist_ok=True)
+    shutil.move(str(rel_dir), str(moved_to))
+
+    write_receipt(
+        backup_dir,
+        "archive-release",
+        {
+            "ok": True,
+            "mode": cfg["mode"],
+            "archived_sha": sha,
+            "archive_path": str(archive_dest),
+            "moved_to": str(moved_to),
+            "archive_reused": archive_reused,
+            "archive_identical": archive_identical,
+        },
+    )
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "step": "archive-release",
+                "sha": sha,
+                "archive_path": str(archive_dest),
+                "moved_to": str(moved_to),
+                "archive_reused": archive_reused,
+                "archive_identical": archive_identical,
+            },
+            ensure_ascii=False,
         )
-    print(json.dumps({"ok": True, "step": "archive-release", "sha": sha, "archive_path": str(archive_dest)}, ensure_ascii=False))
+    )
     return 0
 
 
 def _set_registry_enabled(cd_root: Path, enabled: bool) -> None:
     reg_path = cd_root / "registry.json"
     with acquire_cd_lock(cd_root / "cd.lock"):
-        if not reg_path.is_file() or reg_path.is_symlink():
-            raise MigrateError(f"registry.json 不存在或為符號連結：{reg_path}")
+        doc = _load_registry_json(reg_path, for_restore=False)
         cur_mode = stat.S_IMODE(reg_path.stat().st_mode)
-        doc = json.loads(reg_path.read_text(encoding="utf-8"))
         found = False
         for repo_entry in doc.get("repos", []):
-            if repo_entry.get("repo") == REPO_KEY:
+            if isinstance(repo_entry, dict) and repo_entry.get("repo") == REPO_KEY:
                 repo_entry["enabled"] = enabled
                 found = True
         if not found:
@@ -1625,26 +2107,37 @@ def _set_registry_enabled(cd_root: Path, enabled: bool) -> None:
         atomic_write_json(reg_path, doc, mode=cur_mode or 0o644)
 
 
-def _ensure_registry_pd_disabled_for_restore(cd_root: Path, *, lock_wait_sec: int) -> bool:
+def _ensure_registry_pd_disabled_for_restore(
+    cd_root: Path,
+    *,
+    lock_wait_sec: int,
+    skip_on_corrupt: bool = False,
+) -> Tuple[bool, bool]:
     reg_path = cd_root / "registry.json"
-    if not reg_path.is_file() or reg_path.is_symlink():
-        raise MigrateError(f"registry.json 不存在或為符號連結：{reg_path}")
-    doc = json.loads(reg_path.read_text(encoding="utf-8"))
+    try:
+        doc = _load_registry_json(reg_path, for_restore=True)
+    except _CorruptRegistryError:
+        if skip_on_corrupt:
+            return False, True
+        raise
     entries = [e for e in doc.get("repos", []) if isinstance(e, dict) and e.get("repo") == REPO_KEY]
     if not entries:
         raise MigrateError(f"registry.json 找不到 {REPO_KEY}")
     if not any(bool(e.get("enabled")) for e in entries):
-        return False
+        return False, False
 
     with acquire_cd_lock(cd_root / "cd.lock", wait_sec=float(lock_wait_sec)):
-        if not reg_path.is_file() or reg_path.is_symlink():
-            raise MigrateError(f"registry.json 不存在或為符號連結：{reg_path}")
+        try:
+            locked_doc = _load_registry_json(reg_path, for_restore=True)
+        except _CorruptRegistryError:
+            if skip_on_corrupt:
+                return False, True
+            raise
         cur_mode = stat.S_IMODE(reg_path.stat().st_mode)
-        locked_doc = json.loads(reg_path.read_text(encoding="utf-8"))
         changed = False
         found = False
         for repo_entry in locked_doc.get("repos", []):
-            if repo_entry.get("repo") == REPO_KEY:
+            if isinstance(repo_entry, dict) and repo_entry.get("repo") == REPO_KEY:
                 found = True
                 if repo_entry.get("enabled"):
                     repo_entry["enabled"] = False
@@ -1653,7 +2146,7 @@ def _ensure_registry_pd_disabled_for_restore(cd_root: Path, *, lock_wait_sec: in
             raise MigrateError(f"registry.json 找不到 {REPO_KEY}")
         if changed:
             atomic_write_json(reg_path, locked_doc, mode=cur_mode or 0o644)
-        return changed
+        return changed, False
 
 
 def cmd_registry(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
@@ -1664,9 +2157,9 @@ def cmd_registry(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
 
     if enable:
         assert backup_dir is not None
-        verify_receipt = load_receipt(backup_dir, "verify")
+        verify_receipt = load_receipt(backup_dir, "verify", cfg["mode"])
         verified_sha = validate_sha40(str(verify_receipt.get("sha") or ""), "receipt-verify.sha")
-        arch_receipt = load_receipt(backup_dir, "archive-release")
+        arch_receipt = load_receipt(backup_dir, "archive-release", cfg["mode"])
         archived_sha = str(arch_receipt.get("archived_sha") or "")
         if not archived_sha or (rt / "releases" / archived_sha).exists():
             raise MigrateError(f"啟用 registry 前演練版本必須已移出 releases/：{archived_sha}")
@@ -1763,10 +2256,12 @@ def cmd_dry_run(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
 
 
 def cmd_restore(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
-    backup_dir = Path(args.backup_dir)
+    backup_dir = validate_backup_dir(cfg, Path(args.backup_dir), source="--backup-dir")
     old_sha = str(args.old_sha or "").strip()
     if not old_sha or "/" in old_sha or ".." in old_sha or old_sha.startswith("<"):
         raise MigrateError(f"無效的 --old-sha：{args.old_sha!r}")
+
+    backup_receipt = load_receipt(backup_dir, "backup", cfg["mode"])
 
     api_before = backup_dir / f"{cfg['api_label']}.plist.before"
     web_before = backup_dir / f"{cfg['web_label']}.plist.before"
@@ -1774,8 +2269,11 @@ def cmd_restore(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
         raise MigrateError(f"備份目錄缺少還原用 plist：{api_before} 或 {web_before}")
 
     rehearsal_rt = rehearsal_rt_for(cfg)
-    lint_plist(api_before, cfg["api_label"], rehearsal_rt=rehearsal_rt)
-    lint_plist(web_before, cfg["web_label"], rehearsal_rt=rehearsal_rt)
+    api_before_doc = lint_plist(api_before, cfg["api_label"], rehearsal_rt=rehearsal_rt)
+    web_before_doc = lint_plist(web_before, cfg["web_label"], rehearsal_rt=rehearsal_rt)
+
+    rt = Path(cfg["rt"])
+    validate_restore_old_sha(old_sha, backup_receipt, api_before_doc, web_before_doc, rt)
 
     la_dir = Path(cfg["launch_agents_dir"])
     api_plist = la_dir / f"{cfg['api_label']}.plist"
@@ -1785,9 +2283,13 @@ def cmd_restore(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
         if live_p.is_symlink() or (live_p.exists() and not live_p.is_file()):
             raise MigrateError(f"拒絕覆寫非一般檔案或符號連結 plist：{live_p}")
 
-    rt = Path(cfg["rt"])
     cd_root = Path(cfg["cd_root"])
-    _ensure_registry_pd_disabled_for_restore(cd_root, lock_wait_sec=args.lock_wait_sec)
+    skip_registry_update_flag = bool(getattr(args, "skip_registry_update", False))
+    _, skipped_registry_update = _ensure_registry_pd_disabled_for_restore(
+        cd_root,
+        lock_wait_sec=args.lock_wait_sec,
+        skip_on_corrupt=skip_registry_update_flag,
+    )
 
     restore_dest = rt / "releases" / old_sha
     archive_src = rt / "archive" / old_sha
@@ -1824,16 +2326,18 @@ def cmd_restore(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     lint_plist(api_plist, cfg["api_label"], rehearsal_rt=rehearsal_rt)
     lint_plist(web_plist, cfg["web_label"], rehearsal_rt=rehearsal_rt)
 
+    bootout_timeout_sec = int(getattr(args, "bootout_timeout_sec", 30))
+    ready_timeout_sec = int(getattr(args, "ready_timeout_sec", 90))
     _bootout_and_wait(
         cfg,
-        args.wait_timeout_sec,
+        bootout_timeout_sec,
         timeout_hint="舊版 plist 已寫回磁碟且可安全重跑 restore；請檢查 launchctl print、API/Web log 與埠佔用後重試",
     )
     _bootstrap_both(cfg, api_plist, web_plist)
 
     api_port = int(cfg["api_port"])
     web_port = int(cfg["web_port"])
-    deadline = time.monotonic() + max(1, args.wait_timeout_sec)
+    deadline = time.monotonic() + max(1, ready_timeout_sec)
     healthz: Any = None
     while True:
         if is_port_listening(api_port) and is_port_listening(web_port):
@@ -1847,7 +2351,7 @@ def cmd_restore(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
                 pass
         if time.monotonic() >= deadline:
             raise MigrateError(
-                f"退回後服務啟動逾時（{args.wait_timeout_sec} 秒內未就緒）；舊版 plist 與 release 已留在磁碟，可安全重跑 restore。請檢查 launchctl print {cfg['launchd_domain']}/{cfg['api_label']} 與 {cfg['web_label']}、兩支服務 stdout/stderr log 及埠 {api_port}/{web_port} 佔用狀態"
+                f"退回後服務啟動逾時（{ready_timeout_sec} 秒內未就緒）；舊版 plist 與 release 已留在磁碟，可安全重跑 restore。請檢查 launchctl print {cfg['launchd_domain']}/{cfg['api_label']} 與 {cfg['web_label']}、兩支服務 stdout/stderr log 及埠 {api_port}/{web_port} 佔用狀態"
             )
         time.sleep(0.5)
 
@@ -1856,6 +2360,7 @@ def cmd_restore(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
         "mode": cfg["mode"],
         "old_sha": old_sha,
         "restored_release": str(restore_dest),
+        "skip_registry_update": skipped_registry_update,
     }
     if quarantined_release:
         restore_payload["quarantined_release"] = quarantined_release
@@ -1873,7 +2378,7 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--i-have-owner-consent", dest="consent_sub", action="store_true", default=False)
     common.add_argument("--backup-dir", dest="backup_dir_sub", default=None)
 
-    parser = argparse.ArgumentParser(description="PD 拉取式 CD 遷移工具（CD-5c）")
+    parser = argparse.ArgumentParser(description="PD 拉取式 CD 遷移工具（CD-5d）")
     parser.add_argument("--i-have-owner-consent", dest="consent_top", action="store_true", default=False)
     parser.add_argument("--backup-dir", dest="backup_dir_top", default=None)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1930,9 +2435,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_res = sub.add_parser("restore", parents=[common], help="§7 緊急退回舊版 release 與 plist")
     p_res.add_argument("--old-sha", required=True)
-    p_res.add_argument("--wait-timeout-sec", type=int, default=30)
+    p_res.add_argument("--bootout-timeout-sec", "--wait-timeout-sec", dest="bootout_timeout_sec", type=int, default=30)
+    p_res.add_argument("--ready-timeout-sec", type=int, default=90)
     p_res.add_argument("--lock-wait-sec", type=int, default=120)
     p_res.add_argument("--quarantine-drifted-release", action="store_true", default=False)
+    p_res.add_argument("--skip-registry-update", action="store_true", default=False)
 
     return parser
 
@@ -1967,6 +2474,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     try:
         cfg = validate_runtime_config(has_owner_consent=has_consent)
+        if args.backup_dir:
+            validate_backup_dir(cfg, Path(args.backup_dir), source="--backup-dir")
         print_banner(cfg)
         handler = HANDLERS[args.command]
         return handler(cfg, args)

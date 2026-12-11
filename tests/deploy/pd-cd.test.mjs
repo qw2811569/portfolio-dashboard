@@ -11,6 +11,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  DEFAULT_KICKSTART_TIMEOUT_MS,
   atomicSwitchSymlink,
   parseArgs,
   runActivate,
@@ -123,6 +124,8 @@ describe('deploy/cd/pd-cd.mjs', () => {
         '/bin/echo',
         '--launchd-domain',
         'gui/501',
+        '--kickstart-timeout-ms',
+        '5000',
       ])
     ).toMatchObject({
       command: 'activate',
@@ -130,6 +133,7 @@ describe('deploy/cd/pd-cd.mjs', () => {
       link: '/rt/current',
       launchctlBin: '/bin/echo',
       launchdDomain: 'gui/501',
+      kickstartTimeoutMs: 5000,
     })
 
     expect(
@@ -158,6 +162,7 @@ describe('deploy/cd/pd-cd.mjs', () => {
     expect(() => parseArgs(['unknown'])).toThrow(/未知子命令/)
     expect(() => parseArgs(['preflight', '--prev-sha'])).toThrow(/缺少參數值/)
     expect(() => parseArgs(['healthcheck', '--timeout-ms', '0'])).toThrow(/正整數/)
+    expect(() => parseArgs(['activate', '--kickstart-timeout-ms', '0'])).toThrow(/正整數/)
   })
 
   it('atomicSwitchSymlink switches atomically and refuses to clobber a real directory', () => {
@@ -262,12 +267,12 @@ describe('deploy/cd/pd-cd.mjs', () => {
       {
         bin: '/fake/launchctl',
         args: ['kickstart', '-k', 'gui/501/local.jcv.pd-api'],
-        timeout: 20_000,
+        timeout: DEFAULT_KICKSTART_TIMEOUT_MS,
       },
       {
         bin: '/fake/launchctl',
         args: ['kickstart', '-k', 'gui/501/com.portfolio.local-server'],
-        timeout: 20_000,
+        timeout: DEFAULT_KICKSTART_TIMEOUT_MS,
       },
     ])
 
@@ -346,6 +351,110 @@ process.exit(0)
     expect(cliRes.status).not.toBe(0)
     expect(cliRes.stderr).toContain('api kickstart failed')
     expect(fs.readFileSync(stubLog, 'utf8').trim().split('\n')).toEqual([
+      'kickstart -k gui/501/local.jcv.pd-api',
+      'kickstart -k gui/501/com.portfolio.local-server',
+    ])
+  })
+
+  it('DEFAULT_KICKSTART_TIMEOUT_MS exceeds ThrottleInterval in launchd templates and pd-migrate.py', () => {
+    const launchdDir = path.resolve('config/launchd')
+    const templates = fs
+      .readdirSync(launchdDir)
+      .filter((name) => name.endsWith('.plist.template'))
+      .sort()
+    expect(templates.length).toBeGreaterThanOrEqual(2)
+
+    /** @type {Array<{ source: string, throttleSec: number }>} */
+    const extracted = []
+    for (const file of templates) {
+      const content = fs.readFileSync(path.join(launchdDir, file), 'utf8')
+      const match = content.match(/<key>ThrottleInterval<\/key>\s*<integer>(\d+)<\/integer>/u)
+      expect(match, `${file} must declare ThrottleInterval`).not.toBeNull()
+      extracted.push({ source: `config/launchd/${file}`, throttleSec: Number(match?.[1]) })
+    }
+
+    const migrateSrc = fs.readFileSync(path.resolve('deploy/cd/pd-migrate.py'), 'utf8')
+    const migrateMatches = [...migrateSrc.matchAll(/["']ThrottleInterval["']\]\s*=\s*(\d+)/gu)]
+    expect(migrateMatches.length).toBeGreaterThanOrEqual(1)
+    for (const match of migrateMatches) {
+      extracted.push({ source: 'deploy/cd/pd-migrate.py', throttleSec: Number(match[1]) })
+    }
+
+    expect(DEFAULT_KICKSTART_TIMEOUT_MS).toBe(60_000)
+    for (const entry of extracted) {
+      expect(entry.throttleSec).toBeGreaterThan(0)
+      expect(
+        DEFAULT_KICKSTART_TIMEOUT_MS,
+        `DEFAULT_KICKSTART_TIMEOUT_MS must exceed ${entry.source} ThrottleInterval (${entry.throttleSec}s)`
+      ).toBeGreaterThan(entry.throttleSec * 1000)
+    }
+  })
+
+  it('runActivate reports waited timeout, self-recovery hint, and /healthz check on ETIMEDOUT while still attempting Web', () => {
+    const rt = makeTempDir('pd-cd-timeout-')
+    const relA = createReleaseFixture(rt, SHA_A)
+    const relB = createReleaseFixture(rt, SHA_B)
+    const link = path.join(rt, 'current')
+    fs.symlinkSync(relA.releaseDir, link)
+
+    /** @type {string[]} */
+    const attempted = []
+    expect(() =>
+      runActivate({
+        target: relB.releaseDir,
+        link,
+        launchctlBin: '/fake/launchctl',
+        launchdDomain: 'gui/501',
+        spawnSyncImpl: /** @type {any} */ (
+          (_bin, args) => {
+            attempted.push(args[2])
+            if (args[2] === 'gui/501/local.jcv.pd-api') {
+              const err = Object.assign(new Error('spawnSync /fake/launchctl ETIMEDOUT'), {
+                code: 'ETIMEDOUT',
+              })
+              return { error: err, status: null, signal: 'SIGTERM', stdout: '', stderr: '' }
+            }
+            return { status: 0, stdout: '', stderr: '' }
+          }
+        ),
+      })
+    ).toThrow(/等待逾時.*60000ms \/ 60s.*稍後自行.*\/healthz/u)
+    expect(attempted).toEqual(['gui/501/local.jcv.pd-api', 'gui/501/com.portfolio.local-server'])
+
+    const slowStub = path.join(rt, 'slow-launchctl')
+    const slowLog = path.join(rt, 'slow-launchctl.log')
+    const quotedSlowLog = `'${slowLog.replace(/'/g, "'\\''")}'`
+    writeFile(
+      slowStub,
+      `#!/bin/sh
+printf '%s\\n' "$*" >> ${quotedSlowLog}
+sleep 2
+`
+    )
+    fs.chmodSync(slowStub, 0o755)
+    const cliRes = spawnSync(
+      process.execPath,
+      [
+        path.resolve('deploy/cd/pd-cd.mjs'),
+        'activate',
+        '--target',
+        relA.releaseDir,
+        '--link',
+        link,
+        '--launchctl-bin',
+        slowStub,
+        '--launchd-domain',
+        'gui/501',
+        '--kickstart-timeout-ms',
+        '400',
+      ],
+      { encoding: 'utf8' }
+    )
+    expect(cliRes.status).not.toBe(0)
+    expect(cliRes.stderr).toContain('400ms')
+    expect(cliRes.stderr).toContain('稍後')
+    expect(cliRes.stderr).toContain('/healthz')
+    expect(fs.readFileSync(slowLog, 'utf8').trim().split('\n')).toEqual([
       'kickstart -k gui/501/local.jcv.pd-api',
       'kickstart -k gui/501/com.portfolio.local-server',
     ])

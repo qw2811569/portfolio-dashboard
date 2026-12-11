@@ -8,8 +8,11 @@ import http from 'node:http'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { afterEach, describe, expect, it } from 'vitest'
+
+import { DEFAULT_KICKSTART_TIMEOUT_MS } from '../../deploy/cd/pd-cd.mjs'
 
 const REPO_ROOT = process.cwd()
 const SHA_V1 = '1'.repeat(40)
@@ -302,10 +305,18 @@ function writeFakeLaunchctlBin(dir) {
   writeFile(
     binPath,
     `#!/usr/bin/env node
+import fs from 'node:fs';
 const [cmd, flag, target] = process.argv.slice(2);
 if (cmd !== 'kickstart' || flag !== '-k' || !target) {
   console.error('unexpected launchctl args:', process.argv.slice(2));
   process.exit(2);
+}
+if (process.env.PD_DRILL_LAUNCHCTL_LOG) {
+  fs.appendFileSync(process.env.PD_DRILL_LAUNCHCTL_LOG, [cmd, flag, target].join(' ') + '\\n');
+}
+const delayMs = Number(process.env.PD_DRILL_KICKSTART_DELAY_MS || '0');
+if (Number.isFinite(delayMs) && delayMs > 0) {
+  await new Promise((resolve) => setTimeout(resolve, delayMs));
 }
 const controlUrl = process.env.PD_DRILL_CONTROL_URL;
 const res = await fetch(controlUrl + '/kickstart', {
@@ -606,5 +617,159 @@ describe('PD-26 離線自動還原演練（真實 API + Web 子程序）', () =>
         expectedAssetRel: 'assets/app-v1.js',
       })
     ).rejects.toThrow(/gitCommit mismatch/u)
+  }, 60_000)
+
+  it('ThrottleInterval 節流延遲超過 20 秒時 rollback 仍成功，且 mutation 改回 20 秒必紅', async () => {
+    const SCALE_DIVISOR = 20
+    const scaledDelayMs = Math.round(30_000 / SCALE_DIVISOR) // 1500ms, representing 30s (>20s)
+    const scaledNewTimeoutMs = Math.round(DEFAULT_KICKSTART_TIMEOUT_MS / SCALE_DIVISOR) // 3000ms
+
+    const runtimeRoot = makeTempDir('pd-drill-throttle-')
+    const configDir = path.join(runtimeRoot, 'config')
+    writeFile(path.join(configDir, '.env.local'), 'PD_DRILL_TOKEN=drill-throttle\n')
+
+    const v1 = buildDrillRelease(runtimeRoot, SHA_V1, { assetName: 'assets/app-v1.js' })
+    const v2 = buildDrillRelease(runtimeRoot, SHA_V2, {
+      assetName: 'assets/app-v2.js',
+      brokenWeb: true,
+    })
+
+    const currentLink = path.join(runtimeRoot, 'current')
+    fs.symlinkSync(v1, currentLink)
+
+    const apiPort = await freeLoopbackPort()
+    const webPort = await freeLoopbackPort()
+    const supervisor = await createFakeLaunchdSupervisor({
+      currentLink,
+      configDir,
+      apiPort,
+      webPort,
+    })
+    await supervisor.bootInitial()
+
+    const fakeLaunchctl = writeFakeLaunchctlBin(runtimeRoot)
+    const cliEnv = {
+      ...process.env,
+      PD_CD_LAUNCHCTL_BIN: fakeLaunchctl,
+      PD_CD_LAUNCHD_DOMAIN: LAUNCHD_DOMAIN,
+      PD_CD_API_URL: `http://127.0.0.1:${apiPort}`,
+      PD_CD_WEB_URL: `http://127.0.0.1:${webPort}`,
+      PD_DRILL_CONTROL_URL: supervisor.controlUrl,
+    }
+
+    const actV2 = await runNodeCli(
+      path.join(v2, 'deploy', 'cd', 'pd-cd.mjs'),
+      ['activate', '--target', v2, '--link', currentLink],
+      cliEnv
+    )
+    expect(actV2.status).toBe(0)
+
+    const hcV2 = await runNodeCli(
+      path.join(currentLink, 'deploy', 'cd', 'pd-cd.mjs'),
+      [
+        'healthcheck',
+        '--release',
+        v2,
+        '--sha',
+        SHA_V2,
+        '--link',
+        currentLink,
+        '--timeout-ms',
+        '1500',
+        '--interval-ms',
+        '150',
+      ],
+      cliEnv
+    )
+    expect(hcV2.status).not.toBe(0)
+
+    // Rollback V1 with scaled ThrottleInterval delay (>20s equivalent) and scaled new timeout (60s equivalent)
+    const rbV1 = await runNodeCli(
+      path.join(v1, 'deploy', 'cd', 'pd-cd.mjs'),
+      [
+        'activate',
+        '--target',
+        v1,
+        '--link',
+        currentLink,
+        '--kickstart-timeout-ms',
+        String(scaledNewTimeoutMs),
+      ],
+      {
+        ...cliEnv,
+        PD_DRILL_KICKSTART_DELAY_MS: String(scaledDelayMs),
+      }
+    )
+    expect(rbV1.status).toBe(0)
+
+    const hcV1 = await runNodeCli(
+      path.join(currentLink, 'deploy', 'cd', 'pd-cd.mjs'),
+      [
+        'healthcheck',
+        '--release',
+        v1,
+        '--sha',
+        SHA_V1,
+        '--link',
+        currentLink,
+        '--timeout-ms',
+        '10000',
+        '--interval-ms',
+        '150',
+      ],
+      cliEnv
+    )
+    expect(hcV1.status).toBe(0)
+
+    await verifyRolledBackExternally({
+      currentLink,
+      expectedReleaseDir: v1,
+      expectedSha: SHA_V1,
+      apiUrl: cliEnv.PD_CD_API_URL,
+      webUrl: cliEnv.PD_CD_WEB_URL,
+      expectedAssetRel: 'assets/app-v1.js',
+    })
+
+    // Mutation: revert DEFAULT_KICKSTART_TIMEOUT_MS back to 20_000 -> scaled timeout must fail
+    const pdCdSrc = fs.readFileSync(path.join(REPO_ROOT, 'deploy', 'cd', 'pd-cd.mjs'), 'utf8')
+    const mutatedSrc = pdCdSrc.replace(
+      'export const DEFAULT_KICKSTART_TIMEOUT_MS = 60_000',
+      'export const DEFAULT_KICKSTART_TIMEOUT_MS = 20_000'
+    )
+    expect(mutatedSrc).not.toBe(pdCdSrc)
+    const mutatedPdCd = path.join(runtimeRoot, 'pd-cd-mutated.mjs')
+    writeFile(mutatedPdCd, mutatedSrc, 0o755)
+    const { DEFAULT_KICKSTART_TIMEOUT_MS: mutatedTimeoutMs } = await import(
+      pathToFileURL(mutatedPdCd).href
+    )
+    const scaledMutatedTimeoutMs = Math.round(mutatedTimeoutMs / SCALE_DIVISOR) // 1000ms
+    const mutLog = path.join(runtimeRoot, 'mut-launchctl.log')
+
+    const mutRb = await runNodeCli(
+      mutatedPdCd,
+      [
+        'activate',
+        '--target',
+        v1,
+        '--link',
+        currentLink,
+        '--kickstart-timeout-ms',
+        String(scaledMutatedTimeoutMs),
+      ],
+      {
+        ...cliEnv,
+        PD_DRILL_KICKSTART_DELAY_MS: String(scaledDelayMs),
+        PD_DRILL_LAUNCHCTL_LOG: mutLog,
+      }
+    )
+    expect(mutRb.status).not.toBe(0)
+    expect(mutRb.stderr).toContain('等待逾時')
+    expect(mutRb.stderr).toContain(`${scaledMutatedTimeoutMs}ms`)
+    expect(mutRb.stderr).toContain('稍後')
+    expect(mutRb.stderr).toContain('/healthz')
+    expect(fs.readFileSync(mutLog, 'utf8').trim().split('\n')).toEqual([
+      `kickstart -k ${LAUNCHD_DOMAIN}/${API_LABEL}`,
+      `kickstart -k ${LAUNCHD_DOMAIN}/${WEB_LABEL}`,
+    ])
   }, 60_000)
 })

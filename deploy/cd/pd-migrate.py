@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PD 拉取式 CD 上線遷移工具（CD-5d）。
+"""PD 拉取式 CD 上線遷移工具（CD-5e）。
 
 僅使用 Python 3.9+ 標準庫，設計為以 `/usr/bin/python3 -IB` 執行。
 將原本分散於 MIGRATION.md 的守門、鎖定、備份、plist 更新、演練、驗證與退回邏輯
@@ -130,6 +130,27 @@ def realpath_str(raw: str) -> str:
     return os.path.realpath(os.path.expanduser(raw))
 
 
+def _split_existing_prefix(path_obj: Path) -> Tuple[Path, Tuple[str, ...]]:
+    cur = path_obj
+    tail: List[str] = []
+    while True:
+        try:
+            if cur.exists():
+                return cur, tuple(reversed(tail))
+        except OSError:
+            pass
+        if cur.parent == cur:
+            return cur, tuple(reversed(tail))
+        tail.append(cur.name)
+        cur = cur.parent
+
+
+def _tail_has_casefold_prefix(cand_parts: Tuple[str, ...], base_parts: Tuple[str, ...]) -> bool:
+    if len(cand_parts) < len(base_parts):
+        return False
+    return all(c.casefold() == b.casefold() for c, b in zip(cand_parts, base_parts))
+
+
 def is_path_inside(candidate: str, parent: str) -> bool:
     cand = Path(realpath_str(candidate))
     base = Path(realpath_str(parent))
@@ -137,7 +158,34 @@ def is_path_inside(candidate: str, parent: str) -> bool:
         cand.relative_to(base)
         return True
     except ValueError:
-        return False
+        pass
+
+    cand_exist, cand_tail = _split_existing_prefix(cand)
+    base_exist, base_tail = _split_existing_prefix(base)
+
+    for anc in (cand_exist, *cand_exist.parents):
+        try:
+            if os.path.samefile(anc, base_exist):
+                if not base_tail:
+                    return True
+                cand_rem = cand.parts[len(anc.parts) :]
+                if _tail_has_casefold_prefix(cand_rem, base_tail):
+                    return True
+                break
+        except OSError:
+            continue
+
+    for b_anc in base_exist.parents:
+        try:
+            if os.path.samefile(cand_exist, b_anc):
+                base_rem = base.parts[len(b_anc.parts) :]
+                if _tail_has_casefold_prefix(cand_tail, base_rem):
+                    return True
+                break
+        except OSError:
+            continue
+
+    return False
 
 
 def assert_partial_vars_complete(core_set: int, aux_set: int, missing: List[str]) -> str:
@@ -818,9 +866,15 @@ def _load_registry_json(reg_path: Path, *, for_restore: bool = False) -> Dict[st
 def check_registry_pd_disabled(cd_root: Path) -> None:
     reg_path = cd_root / "registry.json"
     reg = _load_registry_json(reg_path, for_restore=False)
-    for entry in reg.get("repos", []):
-        if isinstance(entry, dict) and entry.get("repo") == REPO_KEY and entry.get("enabled"):
-            raise MigrateError("演練期間 registry.json 中 qw2811569/portfolio-dashboard 的 enabled 必須為 false")
+    entries = [
+        entry
+        for entry in reg.get("repos", [])
+        if isinstance(entry, dict) and entry.get("repo") == REPO_KEY
+    ]
+    if not entries:
+        raise MigrateError(f"registry.json 找不到 {REPO_KEY}：{reg_path}")
+    if any(bool(entry.get("enabled")) for entry in entries):
+        raise MigrateError(f"演練期間 registry.json 中 {REPO_KEY} 的 enabled 必須為 false")
 
 
 def require_current_points_to(rt: Path, sha: str) -> Tuple[Path, Path]:
@@ -2378,7 +2432,7 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--i-have-owner-consent", dest="consent_sub", action="store_true", default=False)
     common.add_argument("--backup-dir", dest="backup_dir_sub", default=None)
 
-    parser = argparse.ArgumentParser(description="PD 拉取式 CD 遷移工具（CD-5d）")
+    parser = argparse.ArgumentParser(description="PD 拉取式 CD 遷移工具（CD-5e）")
     parser.add_argument("--i-have-owner-consent", dest="consent_top", action="store_true", default=False)
     parser.add_argument("--backup-dir", dest="backup_dir_top", default=None)
     sub = parser.add_subparsers(dest="command", required=True)

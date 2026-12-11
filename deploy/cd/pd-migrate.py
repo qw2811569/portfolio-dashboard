@@ -46,6 +46,11 @@ DEFAULT_PROD_TOOLCHAIN_BIN = "/Volumes/JCV-Projects/runtime/_toolchains/node-v24
 DEFAULT_PROD_CD_PULLER_DIR = "/Volumes/JCV-Projects/runtime/jcv-ops/cd-puller/current"
 SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 RECEIPT_SCHEMA = "jcv.pd-migrate-receipt/v1"
+MANIFEST_REL_PATHS = (".jcv-release-manifest.json", "dist/release-manifest.json")
+REBUILD_METADATA_FILES = frozenset(
+    {".jcv-release-manifest.json", "dist/release-manifest.json", "SHA256SUMS"}
+)
+MANIFEST_VOLATILE_KEYS = frozenset({"builtAt", "runId"})
 
 RECEIPT_PIPELINE_ORDER: Tuple[str, ...] = (
     "link",
@@ -102,6 +107,10 @@ FORBIDDEN_RECEIPT_KEYS = frozenset(
 
 class MigrateError(RuntimeError):
     """Expected operational or guard failure with clear diagnostic message."""
+
+
+class _CorruptRegistryError(MigrateError):
+    """Raised when registry.json exists as a regular file but cannot be parsed or is malformed."""
 
 
 def utc_now() -> datetime:
@@ -737,16 +746,16 @@ def _load_registry_json(reg_path: Path, *, for_restore: bool = False) -> Dict[st
         doc = json.loads(reg_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         if for_restore:
-            raise MigrateError(
+            raise _CorruptRegistryError(
                 f"registry.json 損壞或無法解析（{reg_path}）：{exc}。請先修復 registry.json（確認 {REPO_KEY} 的 enabled 為 false），或在確認 cd-puller 已停用後改加 --skip-registry-update 重新執行 restore"
             ) from None
-        raise MigrateError(f"registry.json 損壞或無法解析（{reg_path}）：{exc}") from None
+        raise _CorruptRegistryError(f"registry.json 損壞或無法解析（{reg_path}）：{exc}") from None
     if not isinstance(doc, dict) or not isinstance(doc.get("repos"), list):
         if for_restore:
-            raise MigrateError(
+            raise _CorruptRegistryError(
                 f"registry.json 格式損壞（{reg_path} 缺少 repos 清單）。請先修復 registry.json（確認 {REPO_KEY} 的 enabled 為 false），或在確認 cd-puller 已停用後改加 --skip-registry-update 重新執行 restore"
             )
-        raise MigrateError(f"registry.json 格式損壞（{reg_path} 缺少 repos 清單）")
+        raise _CorruptRegistryError(f"registry.json 格式損壞（{reg_path} 缺少 repos 清單）")
     return doc
 
 
@@ -853,14 +862,19 @@ def _plist_migrated_to_current(doc: Dict[str, Any], rt: Path, *, is_api: bool) -
     return os.path.normpath(args[root_idx + 1]) == os.path.normpath(os.path.join(cur_norm, "dist"))
 
 
-def _validate_api_plist_points_to_release(api_doc: Dict[str, Any], old_rel: Path) -> None:
+def _validate_api_plist_points_to_release(
+    api_doc: Dict[str, Any],
+    old_rel: Path,
+    *,
+    label: str = "API plist",
+) -> None:
     expected_rel = realpath_str(str(old_rel))
     matched = False
     wd = str(api_doc.get("WorkingDirectory") or "").strip()
     if wd:
         if realpath_str(wd) != expected_rel:
             raise MigrateError(
-                f"中止：API .plist.before 的 WorkingDirectory ({wd}) 與 --old-sha release ({old_rel}) 不一致"
+                f"中止：{label} 的 WorkingDirectory ({wd}) 與目標 release ({old_rel}) 不一致"
             )
         matched = True
     env_vars = api_doc.get("EnvironmentVariables")
@@ -869,7 +883,7 @@ def _validate_api_plist_points_to_release(api_doc: Dict[str, Any], old_rel: Path
         if exp_dir:
             if realpath_str(exp_dir) != expected_rel:
                 raise MigrateError(
-                    f"中止：API .plist.before 的 EXPECTED_REPO_DIR ({exp_dir}) 與 --old-sha release ({old_rel}) 不一致"
+                    f"中止：{label} 的 EXPECTED_REPO_DIR ({exp_dir}) 與目標 release ({old_rel}) 不一致"
                 )
             matched = True
     args = [str(a or "").strip() for a in (api_doc.get("ProgramArguments") or [])]
@@ -877,11 +891,11 @@ def _validate_api_plist_points_to_release(api_doc: Dict[str, Any], old_rel: Path
         if arg.endswith("vercel-api-server.mjs"):
             if not is_path_inside(arg, expected_rel):
                 raise MigrateError(
-                    f"中止：API .plist.before 啟動腳本 ({arg}) 不在 --old-sha release ({old_rel}) 內"
+                    f"中止：{label} 啟動腳本 ({arg}) 不在目標 release ({old_rel}) 內"
                 )
             matched = True
     if not matched:
-        raise MigrateError(f"中止：無法確認 API .plist.before 是否指向舊 release ({old_rel})")
+        raise MigrateError(f"中止：無法確認 {label} 是否指向舊 release ({old_rel})")
 
 
 def validate_restore_old_sha(
@@ -902,9 +916,90 @@ def validate_restore_old_sha(
     if _plist_points_to_current(api_before_doc, rt) or _plist_points_to_current(web_before_doc, rt):
         raise MigrateError("中止：備份的 .plist.before 指向 current 而非固定舊 release")
     expected_rel = rt / "releases" / old_sha
-    _validate_api_plist_points_to_release(api_before_doc, expected_rel)
+    _validate_api_plist_points_to_release(api_before_doc, expected_rel, label="API .plist.before")
     _validate_web_plist_points_to_release(web_before_doc, expected_rel)
     return expected_rel
+
+
+def _parse_sha256sums_file(sums_path: Path) -> Dict[str, str]:
+    if not sums_path.is_file() or sums_path.is_symlink():
+        raise MigrateError(f"缺少 SHA256SUMS 或為符號連結：{sums_path}")
+    result: Dict[str, str] = {}
+    for line in sums_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        if "  " not in line:
+            raise MigrateError(f"SHA256SUMS 格式錯誤（{sums_path}）：{line[:120]}")
+        digest, rel = line.split("  ", 1)
+        if rel in result:
+            raise MigrateError(f"SHA256SUMS 含重複項目（{sums_path}）：{rel}")
+        result[rel] = digest
+    return result
+
+
+def _verify_rearchive_compatible(
+    rel_dir: Path,
+    archive_dest: Path,
+    sha: str,
+    cd_puller: Any,
+) -> bool:
+    """Return True if trees are byte-identical, False if only rebuild metadata (builtAt/runId + manifest lines) differs, else raise MigrateError."""
+    src_map = _snapshot_tree(rel_dir)
+    dst_map = _snapshot_tree(archive_dest)
+    if src_map == dst_map:
+        return True
+
+    src_keys = set(src_map.keys())
+    dst_keys = set(dst_map.keys())
+    only_src = sorted(src_keys - dst_keys)
+    only_dst = sorted(dst_keys - src_keys)
+    diff_keys = [k for k in sorted(src_keys & dst_keys) if src_map[k] != dst_map[k]]
+    unexpected_diff = [k for k in diff_keys if k not in REBUILD_METADATA_FILES]
+    if only_src or only_dst or unexpected_diff:
+        raise MigrateError(
+            f"目錄核對不一致（僅允許重建時間欄位差異）：only_src={only_src[:5]}, only_dst={only_dst[:5]}, changed={(unexpected_diff or diff_keys)[:5]}"
+        )
+
+    for rel_meta in REBUILD_METADATA_FILES:
+        if src_map.get(rel_meta, (None,))[0] != "file" or dst_map.get(rel_meta, (None,))[0] != "file":
+            raise MigrateError(f"archive 核對失敗：兩側皆必須含一般檔案 {rel_meta}")
+
+    for label, target_dir in (("releases", rel_dir), ("archive", archive_dest)):
+        ok, detail = cd_puller.verify_sha256sums(target_dir)
+        if not ok:
+            raise MigrateError(f"{label} 的 SHA256SUMS 驗證失敗（{target_dir}）：{detail}")
+
+    for rel_m in MANIFEST_REL_PATHS:
+        rel_path = rel_dir / rel_m
+        arch_path = archive_dest / rel_m
+        try:
+            rel_doc = json.loads(rel_path.read_text(encoding="utf-8"))
+            arch_doc = json.loads(arch_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise MigrateError(f"無法解析 {rel_m}：{exc}") from None
+        if not isinstance(rel_doc, dict) or not isinstance(arch_doc, dict):
+            raise MigrateError(f"{rel_m} 格式錯誤（必須為 JSON 物件）")
+        if rel_doc.get("targetSha") != sha or arch_doc.get("targetSha") != sha:
+            raise MigrateError(
+                f"{rel_m} 的 targetSha 與 --sha ({sha}) 不符：releases={rel_doc.get('targetSha')!r}, archive={arch_doc.get('targetSha')!r}"
+            )
+        rel_stripped = {k: v for k, v in rel_doc.items() if k not in MANIFEST_VOLATILE_KEYS}
+        arch_stripped = {k: v for k, v in arch_doc.items() if k not in MANIFEST_VOLATILE_KEYS}
+        if rel_stripped != arch_stripped:
+            raise MigrateError(
+                f"{rel_m} 除 builtAt／runId 外內容不一致，拒絕沿用既有 archive"
+            )
+
+    rel_sums = _parse_sha256sums_file(rel_dir / "SHA256SUMS")
+    arch_sums = _parse_sha256sums_file(archive_dest / "SHA256SUMS")
+    if set(rel_sums.keys()) != set(arch_sums.keys()):
+        raise MigrateError("兩側 SHA256SUMS 檔案清單不一致，拒絕沿用既有 archive")
+    changed_sum_entries = {p for p in rel_sums if rel_sums[p] != arch_sums[p]}
+    if not changed_sum_entries.issubset(set(MANIFEST_REL_PATHS)):
+        raise MigrateError(
+            f"SHA256SUMS 差異超出 manifest 範圍：{sorted(changed_sum_entries)[:5]}"
+        )
+    return False
 
 
 def _quarantine_failed_build(rt: Path, rel_dir: Path, sha: str) -> Optional[Path]:
@@ -1098,6 +1193,7 @@ def cmd_backup(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
         raise MigrateError(
             f"中止：healthz.gitCommit ({hz_commit!r}) 與 release 目錄名稱 ({old_sha!r}) 不符"
         )
+    _validate_api_plist_points_to_release(api_doc, old_rel)
     _validate_web_plist_points_to_release(web_doc, old_rel)
 
     backup_base = Path(cfg["backup_base"])
@@ -1893,11 +1989,13 @@ def cmd_archive_release(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
 
     archive_dest = rt / "archive" / sha
     archive_reused = False
+    archive_identical = True
     moved_to = archive_dest
     if archive_dest.is_symlink() or (archive_dest.exists() and not archive_dest.is_dir()):
         raise MigrateError(f"archive 目的地非一般目錄，中止（不覆寫）：{archive_dest}")
     if archive_dest.is_dir():
-        verify_trees_equal(rel_dir, archive_dest)
+        cd_puller = load_cd_puller(Path(cfg["cd_puller_dir"]))
+        archive_identical = _verify_rearchive_compatible(rel_dir, archive_dest, sha, cd_puller)
         archive_reused = True
         stamp = utc_now().strftime("%Y%m%d-%H%M%S")
         moved_to = rt / "archive" / f"{sha}.rearchived-{stamp}-{secrets.token_hex(3)}"
@@ -1918,6 +2016,7 @@ def cmd_archive_release(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
             "archive_path": str(archive_dest),
             "moved_to": str(moved_to),
             "archive_reused": archive_reused,
+            "archive_identical": archive_identical,
         },
     )
     print(
@@ -1929,6 +2028,7 @@ def cmd_archive_release(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
                 "archive_path": str(archive_dest),
                 "moved_to": str(moved_to),
                 "archive_reused": archive_reused,
+                "archive_identical": archive_identical,
             },
             ensure_ascii=False,
         )
@@ -1951,17 +2051,32 @@ def _set_registry_enabled(cd_root: Path, enabled: bool) -> None:
         atomic_write_json(reg_path, doc, mode=cur_mode or 0o644)
 
 
-def _ensure_registry_pd_disabled_for_restore(cd_root: Path, *, lock_wait_sec: int) -> bool:
+def _ensure_registry_pd_disabled_for_restore(
+    cd_root: Path,
+    *,
+    lock_wait_sec: int,
+    skip_on_corrupt: bool = False,
+) -> Tuple[bool, bool]:
     reg_path = cd_root / "registry.json"
-    doc = _load_registry_json(reg_path, for_restore=True)
+    try:
+        doc = _load_registry_json(reg_path, for_restore=True)
+    except _CorruptRegistryError:
+        if skip_on_corrupt:
+            return False, True
+        raise
     entries = [e for e in doc.get("repos", []) if isinstance(e, dict) and e.get("repo") == REPO_KEY]
     if not entries:
         raise MigrateError(f"registry.json 找不到 {REPO_KEY}")
     if not any(bool(e.get("enabled")) for e in entries):
-        return False
+        return False, False
 
     with acquire_cd_lock(cd_root / "cd.lock", wait_sec=float(lock_wait_sec)):
-        locked_doc = _load_registry_json(reg_path, for_restore=True)
+        try:
+            locked_doc = _load_registry_json(reg_path, for_restore=True)
+        except _CorruptRegistryError:
+            if skip_on_corrupt:
+                return False, True
+            raise
         cur_mode = stat.S_IMODE(reg_path.stat().st_mode)
         changed = False
         found = False
@@ -1975,7 +2090,7 @@ def _ensure_registry_pd_disabled_for_restore(cd_root: Path, *, lock_wait_sec: in
             raise MigrateError(f"registry.json 找不到 {REPO_KEY}")
         if changed:
             atomic_write_json(reg_path, locked_doc, mode=cur_mode or 0o644)
-        return changed
+        return changed, False
 
 
 def cmd_registry(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
@@ -2113,9 +2228,12 @@ def cmd_restore(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
             raise MigrateError(f"拒絕覆寫非一般檔案或符號連結 plist：{live_p}")
 
     cd_root = Path(cfg["cd_root"])
-    skip_registry_update = bool(getattr(args, "skip_registry_update", False))
-    if not skip_registry_update:
-        _ensure_registry_pd_disabled_for_restore(cd_root, lock_wait_sec=args.lock_wait_sec)
+    skip_registry_update_flag = bool(getattr(args, "skip_registry_update", False))
+    _, skipped_registry_update = _ensure_registry_pd_disabled_for_restore(
+        cd_root,
+        lock_wait_sec=args.lock_wait_sec,
+        skip_on_corrupt=skip_registry_update_flag,
+    )
 
     restore_dest = rt / "releases" / old_sha
     archive_src = rt / "archive" / old_sha
@@ -2186,7 +2304,7 @@ def cmd_restore(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
         "mode": cfg["mode"],
         "old_sha": old_sha,
         "restored_release": str(restore_dest),
-        "skip_registry_update": skip_registry_update,
+        "skip_registry_update": skipped_registry_update,
     }
     if quarantined_release:
         restore_payload["quarantined_release"] = quarantined_release

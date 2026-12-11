@@ -3083,6 +3083,41 @@ srv.listen(${apiPort}, '127.0.0.1', () => {
       await srv.close()
     }
 
+    // PR #10 R1 Fix 2: API plist points to different release -> abort with zero writes
+    writePlist(env, root, webPlist, {
+      label: WEB_LABEL,
+      programArgs: [
+        process.execPath,
+        path.join(relOld, 'scripts', 'local-preview-server.mjs'),
+        'serve',
+        '--root',
+        path.join(relOld, 'dist'),
+        '--port',
+        String(webPort),
+      ],
+      workingDir: relOld,
+    })
+    writePlist(env, root, apiPlist, {
+      label: API_LABEL,
+      programArgs: [process.execPath, path.join(relV1, 'scripts', 'vercel-api-server.mjs')],
+      workingDir: relV1,
+      envVars: {
+        DEPLOY_ENV_DIR: envDir,
+        EXPECTED_REPO_DIR: relV1,
+        STORAGE_LOCAL_DATA_DIR: dataDir,
+      },
+    })
+    srv = await startMockServer(relOld, OLD_SHA)
+    try {
+      const rApiMismatch = runPyMigrate(['backup'], env, root)
+      expect(rApiMismatch.status).not.toBe(0)
+      expect(rApiMismatch.stderr).toContain('不一致')
+      expect(fs.existsSync(path.join(rt, 'archive', OLD_SHA))).toBe(false)
+      expect(fs.existsSync(path.join(rt, 'migration-backups'))).toBe(false)
+    } finally {
+      await srv.close()
+    }
+
     // Start real old servers for Items 5, 6, 8
     writePlist(env, root, apiPlist, {
       label: API_LABEL,
@@ -3691,6 +3726,50 @@ print("CD5D_PURE_GUARDS_OK")
         .skip_registry_update
     ).toBe(true)
 
+    // PR #10 R1 Fix 3: --skip-registry-update MUST still parse readable registry.json (disabling PD when enabled:true, and aborting if PD entry is missing)
+    writeFile(
+      regPath,
+      JSON.stringify({
+        schema: 'jcv.cd-registry/v1',
+        cd_root: cdRoot,
+        repos: [{ repo: 'qw2811569/other-repo', enabled: true }],
+      }) + '\n',
+      0o644
+    )
+    expect(runPyMigrate(['plists', '--backup-dir', backupDir], env, root).status).toBe(0)
+    const apiSnapForReg = fs.readFileSync(apiPlist)
+    fs.writeFileSync(lctlLog, '')
+    const rSkipMissingPd = runPyMigrate(
+      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, '--skip-registry-update'],
+      env,
+      root
+    )
+    expect(rSkipMissingPd.status).not.toBe(0)
+    expect(rSkipMissingPd.stderr).toContain('找不到 qw2811569/portfolio-dashboard')
+    expect(fs.readFileSync(lctlLog, 'utf8')).toBe('')
+    expect(fs.readFileSync(apiPlist)).toEqual(apiSnapForReg)
+
+    writeFile(
+      regPath,
+      JSON.stringify({
+        schema: 'jcv.cd-registry/v1',
+        cd_root: cdRoot,
+        repos: [{ repo: 'qw2811569/portfolio-dashboard', enabled: true }],
+      }) + '\n',
+      0o644
+    )
+    const rSkipReadableEnabled = runPyMigrate(
+      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, '--skip-registry-update'],
+      env,
+      root
+    )
+    expect(rSkipReadableEnabled.status).toBe(0)
+    expect(JSON.parse(fs.readFileSync(regPath, 'utf8')).repos[0].enabled).toBe(false)
+    expect(
+      JSON.parse(fs.readFileSync(path.join(backupDir, 'receipt-restore.json'), 'utf8'))
+        .skip_registry_update
+    ).toBe(false)
+
     // Normal restore records skip_registry_update: false
     writeFile(
       regPath,
@@ -3965,22 +4044,149 @@ print("CD5D_PURE_GUARDS_OK")
     expect(rArchWrongSha.status).not.toBe(0)
     expect(rArchWrongSha.stderr).toContain('drill-switch')
 
-    // Item 4d: archive/<V2> exists with different content -> abort without moving releases/<V2>
+    const rebuildReleaseMeta = (
+      dir,
+      { targetSha, runId, builtAt, corruptSum = false, extraWrite = null }
+    ) => {
+      if (extraWrite) extraWrite(dir)
+      const canonicalPath = path.join(dir, '.jcv-release-manifest.json')
+      const publicPath = path.join(dir, 'dist', 'release-manifest.json')
+      const canDoc = {
+        ...JSON.parse(fs.readFileSync(canonicalPath, 'utf8')),
+        targetSha,
+        runId,
+        builtAt,
+      }
+      const pubDoc = {
+        ...JSON.parse(fs.readFileSync(publicPath, 'utf8')),
+        targetSha,
+        runId,
+        builtAt,
+      }
+      writeFile(canonicalPath, JSON.stringify(canDoc) + '\n', 0o600)
+      writeFile(publicPath, JSON.stringify(pubDoc) + '\n', 0o644)
+      const lines = []
+      const walk = (cur) => {
+        for (const entry of fs
+          .readdirSync(cur, { withFileTypes: true })
+          .sort((a, b) => a.name.localeCompare(b.name))) {
+          const full = path.join(cur, entry.name)
+          if (entry.isSymbolicLink()) continue
+          if (entry.isDirectory()) walk(full)
+          else if (entry.isFile()) {
+            const rel = path.relative(dir, full).split(path.sep).join('/')
+            if (rel === 'SHA256SUMS') continue
+            let digest = crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex')
+            if (corruptSum && rel === 'dist/index.html') digest = '0'.repeat(64)
+            lines.push(`${digest}  ${rel}`)
+          }
+        }
+      }
+      walk(dir)
+      writeFile(path.join(dir, 'SHA256SUMS'), lines.join('\n') + '\n', 0o644)
+    }
+
+    // Item 4d / R1 Fix 1 rejections: code diff, targetSha mismatch, bad SHA256SUMS -> must abort WITHOUT moving or invalidating receipts
     const archiveV2 = path.join(rt, 'archive', SHA_V2)
+    const verifyReceiptPath = path.join(backupDir, 'receipt-verify.json')
+    const verifyBeforeArch = fs.readFileSync(verifyReceiptPath, 'utf8')
+    const invCountBeforeArch = fs
+      .readdirSync(backupDir)
+      .filter((n) => n.startsWith('receipt-verify.json.invalidated-')).length
+
+    // (1) Code file diff (even with regenerated SHA256SUMS)
     fs.cpSync(relV2, archiveV2, { recursive: true })
-    fs.writeFileSync(path.join(archiveV2, 'dist', 'index.html'), 'tampered\n')
-    const rArchMismatch = runPyMigrate(
+    rebuildReleaseMeta(archiveV2, {
+      targetSha: SHA_V2,
+      runId: 'drill-code-diff',
+      builtAt: '2026-12-11T01:00:00.000Z',
+      extraWrite: (d) =>
+        fs.writeFileSync(path.join(d, 'api', 'ping.js'), 'export default () => {}\n'),
+    })
+    const rArchCodeDiff = runPyMigrate(
       ['archive-release', '--sha', SHA_V2, '--backup-dir', backupDir],
       env,
       root
     )
-    expect(rArchMismatch.status).not.toBe(0)
-    expect(rArchMismatch.stderr).toContain('不一致')
+    expect(rArchCodeDiff.status).not.toBe(0)
+    expect(rArchCodeDiff.stderr).toContain('不一致')
     expect(fs.existsSync(relV2)).toBe(true)
+    expect(fs.readFileSync(verifyReceiptPath, 'utf8')).toBe(verifyBeforeArch)
+    expect(
+      fs.readdirSync(backupDir).filter((n) => n.startsWith('receipt-verify.json.invalidated-'))
+        .length
+    ).toBe(invCountBeforeArch)
 
-    // Item 4e: archive/<V2> exists with identical content -> reuses archive/<V2>, moves releases/<V2> to timestamped name, registry --enable passes
+    // (2) targetSha mismatch in manifest (even with valid SHA256SUMS)
     fs.rmSync(archiveV2, { recursive: true, force: true })
     fs.cpSync(relV2, archiveV2, { recursive: true })
+    rebuildReleaseMeta(archiveV2, {
+      targetSha: SHA_V1,
+      runId: 'drill-bad-target-sha',
+      builtAt: '2026-12-11T01:10:00.000Z',
+    })
+    const rArchBadSha = runPyMigrate(
+      ['archive-release', '--sha', SHA_V2, '--backup-dir', backupDir],
+      env,
+      root
+    )
+    expect(rArchBadSha.status).not.toBe(0)
+    expect(rArchBadSha.stderr).toContain('targetSha')
+    expect(fs.existsSync(relV2)).toBe(true)
+    expect(fs.readFileSync(verifyReceiptPath, 'utf8')).toBe(verifyBeforeArch)
+
+    // (3) SHA256SUMS verification failure
+    fs.rmSync(archiveV2, { recursive: true, force: true })
+    fs.cpSync(relV2, archiveV2, { recursive: true })
+    rebuildReleaseMeta(archiveV2, {
+      targetSha: SHA_V2,
+      runId: 'drill-bad-sums',
+      builtAt: '2026-12-11T01:20:00.000Z',
+      corruptSum: true,
+    })
+    const rArchBadSums = runPyMigrate(
+      ['archive-release', '--sha', SHA_V2, '--backup-dir', backupDir],
+      env,
+      root
+    )
+    expect(rArchBadSums.status).not.toBe(0)
+    expect(rArchBadSums.stderr).toContain('SHA256SUMS')
+    expect(fs.existsSync(relV2)).toBe(true)
+    expect(fs.readFileSync(verifyReceiptPath, 'utf8')).toBe(verifyBeforeArch)
+
+    // R1 Fix 1: rebuilt same SHA differing ONLY in builtAt/runId + manifest lines in SHA256SUMS -> succeeds with archive_identical: false
+    fs.rmSync(archiveV2, { recursive: true, force: true })
+    fs.cpSync(relV2, archiveV2, { recursive: true })
+    rebuildReleaseMeta(archiveV2, {
+      targetSha: SHA_V2,
+      runId: 'drill-rebuilt-2',
+      builtAt: '2026-12-11T02:00:00.000Z',
+    })
+    const archCanBefore = fs.readFileSync(
+      path.join(archiveV2, '.jcv-release-manifest.json'),
+      'utf8'
+    )
+    const rArchRebuilt = runPyMigrate(
+      ['archive-release', '--sha', SHA_V2, '--backup-dir', backupDir],
+      env,
+      root
+    )
+    expect(rArchRebuilt.status).toBe(0)
+    expect(fs.existsSync(relV2)).toBe(false)
+    expect(fs.readFileSync(path.join(archiveV2, '.jcv-release-manifest.json'), 'utf8')).toBe(
+      archCanBefore
+    )
+    expect(
+      fs.readdirSync(path.join(rt, 'archive')).some((n) => n.startsWith(`${SHA_V2}.rearchived-`))
+    ).toBe(true)
+    const archRebuiltReceipt = JSON.parse(
+      fs.readFileSync(path.join(backupDir, 'receipt-archive-release.json'), 'utf8')
+    )
+    expect(archRebuiltReceipt.archive_reused).toBe(true)
+    expect(archRebuiltReceipt.archive_identical).toBe(false)
+
+    // Item 4e: archive/<V2> exists with identical content -> reuses archive/<V2>, archive_identical: true, registry --enable passes
+    fs.cpSync(archiveV2, relV2, { recursive: true })
     const rArchReuse = runPyMigrate(
       ['archive-release', '--sha', SHA_V2, '--backup-dir', backupDir],
       env,
@@ -3989,13 +4195,11 @@ print("CD5D_PURE_GUARDS_OK")
     expect(rArchReuse.status).toBe(0)
     expect(fs.existsSync(relV2)).toBe(false)
     expect(fs.existsSync(archiveV2)).toBe(true)
-    expect(
-      fs.readdirSync(path.join(rt, 'archive')).some((n) => n.startsWith(`${SHA_V2}.rearchived-`))
-    ).toBe(true)
-    expect(
-      JSON.parse(fs.readFileSync(path.join(backupDir, 'receipt-archive-release.json'), 'utf8'))
-        .archive_reused
-    ).toBe(true)
+    const archIdenticalReceipt = JSON.parse(
+      fs.readFileSync(path.join(backupDir, 'receipt-archive-release.json'), 'utf8')
+    )
+    expect(archIdenticalReceipt.archive_reused).toBe(true)
+    expect(archIdenticalReceipt.archive_identical).toBe(true)
     expect(
       runPyMigrate(['registry', '--enable', '--backup-dir', backupDir], env, root).status
     ).toBe(0)

@@ -886,6 +886,14 @@ export const RUNNER_MANIFEST = new Map([
     },
   ],
   [
+    'scripts/check-storage-env-names.mjs',
+    {
+      kind: 'test',
+      runner: 'tests/scripts/check-storage-env-names.test.mjs',
+      why: '換版前檢查工具（手動對 --env-dir 執行，只檢查 .env.local 缺少的 primary store 設定名稱）；由 tests/scripts/check-storage-env-names.test.mjs 透過 vitest 驗證其輸出、值保護與覆蓋率。',
+    },
+  ],
+  [
     'scripts/check-user-facing-locale.mjs',
     { kind: 'npm', runner: 'check:locale', why: 'package.json 的 `check:locale`' },
   ],

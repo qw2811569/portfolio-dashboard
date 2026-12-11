@@ -23,7 +23,13 @@ const SHA_V2 = '2'.repeat(40)
 const API_LABEL = 'local.jcv.pd-api.rehearsal'
 const WEB_LABEL = 'com.portfolio.local-server.rehearsal'
 
-const REAL_USER_HOME = fs.realpathSync(os.homedir())
+const REAL_USER_HOME = (() => {
+  try {
+    return fs.realpathSync(os.homedir())
+  } catch {
+    return path.resolve(os.homedir())
+  }
+})()
 const FORBIDDEN_PROD_RUNTIME = '/Volumes/JCV-Projects/runtime'
 const ALLOWED_TOOLCHAIN_ROOT = '/Volumes/JCV-Projects/runtime/_toolchains'
 const SAFE_BASE_ENV_KEYS = [
@@ -135,14 +141,28 @@ function assertSafeTestChildEnv(env, testRoot) {
     )
   }
 
+  const sysLaunchctlReal = resolveRealWithNonexistentTail('/bin/launchctl')
   for (const key of ISOLATED_PATH_VARS) {
     const val = String(env?.[key] ?? '').trim()
     if (!val) continue
-    if (key === 'PD_MIG_MIRROR_URL' && /^[a-z]+:\/\//iu.test(val) && !val.startsWith('file://')) {
-      continue
+    if (
+      key === 'PD_MIG_MIRROR_URL' &&
+      ((/^[a-z][a-z0-9+.-]*:\/\//iu.test(val) && !val.startsWith('file://')) || /^git@/iu.test(val))
+    ) {
+      throw new Error(
+        `Unsafe child env ${key}=${val} uses remote URL; only local paths inside testRoot (${rootReal}) are allowed`
+      )
+    }
+    if (key === 'PD_MIG_LAUNCHCTL_BIN' && val === 'launchctl') {
+      throw new Error(`Unsafe child env ${key}=${val} resolves to system launchctl`)
     }
     const rawPath = val.startsWith('file://') ? val.slice('file://'.length) : val
     const resolved = resolveRealWithNonexistentTail(rawPath)
+    if (!isInsideResolved(resolved, rootReal)) {
+      throw new Error(
+        `Unsafe child env ${key}=${val} (resolved ${resolved}) must be inside testRoot (${rootReal})`
+      )
+    }
     if (
       isInsideResolved(resolved, prodRuntimeReal) ||
       isInsideResolved(prodRuntimeReal, resolved) ||
@@ -153,7 +173,10 @@ function assertSafeTestChildEnv(env, testRoot) {
         `Unsafe child env ${key}=${val} (resolved ${resolved}) touches forbidden prod/user path`
       )
     }
-    if (key === 'PD_MIG_LAUNCHCTL_BIN' && (val === 'launchctl' || resolved === '/bin/launchctl')) {
+    if (
+      key === 'PD_MIG_LAUNCHCTL_BIN' &&
+      (resolved === '/bin/launchctl' || resolved === sysLaunchctlReal)
+    ) {
       throw new Error(`Unsafe child env ${key}=${val} resolves to system launchctl`)
     }
   }
@@ -162,6 +185,8 @@ function assertSafeTestChildEnv(env, testRoot) {
   if (tcVal) {
     const tcResolved = resolveRealWithNonexistentTail(tcVal)
     if (
+      (!isInsideResolved(tcResolved, rootReal) &&
+        !isInsideResolved(tcResolved, toolchainRootReal)) ||
       isInsideResolved(tcResolved, REAL_USER_HOME) ||
       (isInsideResolved(tcResolved, prodRuntimeReal) &&
         !isInsideResolved(tcResolved, toolchainRootReal))
@@ -172,14 +197,17 @@ function assertSafeTestChildEnv(env, testRoot) {
     }
   }
 
-  if (env.PD_MIG_API_PORT === '3000' || env.PD_MIG_WEB_PORT === '3002') {
-    throw new Error(`Unsafe child env uses prod ports 3000/3002`)
+  if (env.PD_MIG_API_PORT === '3000') {
+    throw new Error(`Unsafe child env PD_MIG_API_PORT=3000 uses prod port`)
   }
-  if (
-    env.PD_MIG_API_LABEL === 'local.jcv.pd-api' ||
-    env.PD_MIG_WEB_LABEL === 'com.portfolio.local-server'
-  ) {
-    throw new Error(`Unsafe child env uses prod launchd labels`)
+  if (env.PD_MIG_WEB_PORT === '3002') {
+    throw new Error(`Unsafe child env PD_MIG_WEB_PORT=3002 uses prod port`)
+  }
+  if (env.PD_MIG_API_LABEL === 'local.jcv.pd-api') {
+    throw new Error(`Unsafe child env PD_MIG_API_LABEL=${env.PD_MIG_API_LABEL} uses prod label`)
+  }
+  if (env.PD_MIG_WEB_LABEL === 'com.portfolio.local-server') {
+    throw new Error(`Unsafe child env PD_MIG_WEB_LABEL=${env.PD_MIG_WEB_LABEL} uses prod label`)
   }
 }
 
@@ -980,45 +1008,120 @@ describe('deploy/cd/pd-migrate.py', () => {
     })
     expect(spyCalls).toBe(1)
 
-    // Missing core var, real HOME, prod path, real cd_puller, /bin/launchctl, prod port -> all refuse with 0 spawns
+    // Missing core var, real HOME, prod path, real cd_puller, system/outside paths, symlinks escaping testRoot, remote URL, prod port/label -> all refuse with 0 spawns
+    const outsideRoot = makeTempDir('pd-mig-outside-')
+    const outsideFakeLaunchctl = path.join(outsideRoot, 'real-launchctl')
+    fs.writeFileSync(outsideFakeLaunchctl, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    const outsideSymlinkLaunchctl = path.join(outsideRoot, 'link-launchctl')
+    fs.symlinkSync(outsideFakeLaunchctl, outsideSymlinkLaunchctl)
+    const insideEscapeLaunchctl = path.join(root, 'escape-launchctl')
+    fs.symlinkSync(outsideFakeLaunchctl, insideEscapeLaunchctl)
+    const insideEscapeRt = path.join(root, 'escape-rt')
+    fs.symlinkSync(outsideRoot, insideEscapeRt)
+
+    /** @type {Array<[string, Record<string, string>, RegExp]>} */
     const badEnvs = [
-      (() => {
-        const e = { ...goodEnv }
-        delete e.PD_MIG_RT
-        return e
-      })(),
-      { ...goodEnv, HOME: os.homedir() },
-      { ...goodEnv, HOME: path.join(os.homedir(), 'tmp-leak') },
-      { ...goodEnv, PD_MIG_RT: '/Volumes/JCV-Projects/runtime/portfolio-dashboard' },
-      { ...goodEnv, PD_MIG_CD_ROOT: '/Volumes/JCV-Projects/runtime/_cd' },
-      {
-        ...goodEnv,
-        PD_MIG_CD_PULLER_DIR: '/Volumes/JCV-Projects/runtime/jcv-ops/cd-puller/current',
-      },
-      {
-        ...goodEnv,
-        PD_MIG_OVERLAY_FILE: path.join(
-          os.homedir(),
-          '.config',
-          'jcv',
-          'portfolio-dashboard',
-          'private-overlay.json'
-        ),
-      },
-      { ...goodEnv, PD_MIG_LAUNCH_AGENTS_DIR: path.join(os.homedir(), 'Library', 'LaunchAgents') },
-      { ...goodEnv, PD_MIG_LAUNCHCTL_BIN: '/bin/launchctl' },
-      { ...goodEnv, PD_MIG_API_PORT: '3000' },
-      { ...goodEnv, PD_MIG_API_LABEL: 'local.jcv.pd-api' },
+      [
+        'missing PD_MIG_RT',
+        (() => {
+          const e = { ...goodEnv }
+          delete e.PD_MIG_RT
+          return e
+        })(),
+        /PD_MIG_RT/,
+      ],
+      ['real HOME', { ...goodEnv, HOME: os.homedir() }, /HOME=/],
+      [
+        'subdir under real HOME',
+        { ...goodEnv, HOME: path.join(os.homedir(), 'tmp-leak') },
+        /HOME=/,
+      ],
+      [
+        'prod PD_MIG_RT',
+        { ...goodEnv, PD_MIG_RT: '/Volumes/JCV-Projects/runtime/portfolio-dashboard' },
+        /PD_MIG_RT/,
+      ],
+      [
+        'prod PD_MIG_CD_ROOT',
+        { ...goodEnv, PD_MIG_CD_ROOT: '/Volumes/JCV-Projects/runtime/_cd' },
+        /PD_MIG_CD_ROOT/,
+      ],
+      [
+        'prod PD_MIG_CD_PULLER_DIR',
+        {
+          ...goodEnv,
+          PD_MIG_CD_PULLER_DIR: '/Volumes/JCV-Projects/runtime/jcv-ops/cd-puller/current',
+        },
+        /PD_MIG_CD_PULLER_DIR/,
+      ],
+      [
+        'real user overlay file',
+        {
+          ...goodEnv,
+          PD_MIG_OVERLAY_FILE: path.join(
+            os.homedir(),
+            '.config',
+            'jcv',
+            'portfolio-dashboard',
+            'private-overlay.json'
+          ),
+        },
+        /PD_MIG_OVERLAY_FILE/,
+      ],
+      [
+        'real LaunchAgents dir',
+        {
+          ...goodEnv,
+          PD_MIG_LAUNCH_AGENTS_DIR: path.join(os.homedir(), 'Library', 'LaunchAgents'),
+        },
+        /PD_MIG_LAUNCH_AGENTS_DIR/,
+      ],
+      [
+        'system /bin/launchctl',
+        { ...goodEnv, PD_MIG_LAUNCHCTL_BIN: '/bin/launchctl' },
+        /PD_MIG_LAUNCHCTL_BIN/,
+      ],
+      [
+        'symlink outside testRoot pointing to fake launchctl',
+        { ...goodEnv, PD_MIG_LAUNCHCTL_BIN: outsideSymlinkLaunchctl },
+        /PD_MIG_LAUNCHCTL_BIN/,
+      ],
+      [
+        'symlink inside testRoot escaping to outside launchctl',
+        { ...goodEnv, PD_MIG_LAUNCHCTL_BIN: insideEscapeLaunchctl },
+        /PD_MIG_LAUNCHCTL_BIN/,
+      ],
+      [
+        'symlink inside testRoot escaping to outside RT',
+        { ...goodEnv, PD_MIG_RT: insideEscapeRt },
+        /PD_MIG_RT/,
+      ],
+      [
+        'remote PD_MIG_MIRROR_URL',
+        { ...goodEnv, PD_MIG_MIRROR_URL: 'https://github.com/qw2811569/portfolio-dashboard.git' },
+        /PD_MIG_MIRROR_URL/,
+      ],
+      ['prod API port 3000', { ...goodEnv, PD_MIG_API_PORT: '3000' }, /PD_MIG_API_PORT/],
+      ['prod API label', { ...goodEnv, PD_MIG_API_LABEL: 'local.jcv.pd-api' }, /PD_MIG_API_LABEL/],
     ]
     const callsBeforeBad = spyCalls
-    for (const badEnv of badEnvs) {
-      expect(() =>
+    for (const [caseName, badEnv, expectedVarRe] of badEnvs) {
+      let caught = null
+      try {
         launchIsolatedChild(PYTHON_BIN, ['--version'], {
           env: badEnv,
           testRoot: root,
           _spawnSyncImpl: spySync,
         })
-      ).toThrow(/Unsafe child/)
+      } catch (err) {
+        caught = err
+      }
+      expect(caught, `badEnvs case "${caseName}" should throw`).toBeInstanceOf(Error)
+      expect(caught.message, `badEnvs case "${caseName}"`).toMatch(/Unsafe child/)
+      expect(
+        caught.message,
+        `badEnvs case "${caseName}" should mention offending variable`
+      ).toMatch(expectedVarRe)
     }
     expect(spyCalls).toBe(callsBeforeBad)
 

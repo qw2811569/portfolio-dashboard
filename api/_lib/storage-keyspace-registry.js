@@ -1354,4 +1354,11 @@ export const REVIEWED_DYNAMIC_ENV_SITES = Object.freeze([
     count: 1,
     covers: ['SNAPSHOT_BRAIN', 'SNAPSHOT_PORTFOLIO_STATE', 'SNAPSHOT_RESEARCH'],
   },
+  {
+    // derives STORAGE_PRIMARY_<envPrefix> from STORAGE_KEYSPACES
+    file: 'scripts/check-storage-env-names.mjs',
+    function: 'toPrimaryEnvName',
+    count: 1,
+    covers: STORAGE_KEYSPACES.map((row) => row.envPrefix),
+  },
 ])

@@ -62,21 +62,21 @@ cd-puller 除了契約裡的禁止窗，還內建全域禁止窗：平日 15:00�
 
 ## 4. 啟用前的前置條件（CD-5b）
 
-> 程式與操作卡已由 CD-5b 完成並合入本庫；正式機切換、安裝 plist 與開啟 registry 仍待 HA 依 [MIGRATION.md](MIGRATION.md) 執行。
+> 程式與操作卡已合入本庫；正式機切換、安裝 plist 與開啟 registry 須待完成同機排練並由 HA 轉本人同意後，依 [MIGRATION.md](MIGRATION.md) 由 asst-pd 執行、t8 協助。
 
 1. **（CD-5b 已完成）`SHA256SUMS` 涵蓋 `node_modules`（排除 symlink）**：`build-pd-release.mjs` 的 `SHA256SUMS` 已納入 `node_modules` 一般檔案（略過 symlink 如 `node_modules/.bin/*`），`--verify` 同步檢查，並經 `cd_puller.py` 的 `ensure_release_manifest_and_sums` 驗證通過。
 2. **（CD-5b 已完成）`deploy/cd/pd-cd.mjs`**：已實作第 1 節的 `preflight`、`activate`（原子切換 `current`＋重啟兩服務）、`healthcheck`（rollback 呼叫 `activate` 指回前一版），附離線單元與真實程序還原演練測試，並由 `build-pd-release.mjs` 打包進 release。
-3. **（CD-5b 程式已完成；正式機切換待 HA 依 [MIGRATION.md](MIGRATION.md) 執行）兩支 plist 改指 `current`，且 API 已可從 symlink 啟動**：
+3. **（CD-5b 程式已完成；正式機切換由 asst-pd 執行、t8 協助，須先有本人同意並依 [MIGRATION.md](MIGRATION.md) 辦理）兩支 plist 改指 `current`，且 API 已可從 symlink 啟動**：
    - `scripts/vercel-api-server-runtime.mjs` 的 `evaluateExpectedRepoDir` 與 `shouldLoadLocalDotEnv` 已改為先解析 `realpath` 再比對，並附從 symlink 啟動載入 `.env.local` 的測試。
-   - 兩支 plist 改指 `current`、拿掉 `APP_BUILD_SHA` 與評估保留 `LOAD_LOCAL_DOTENV=1` 的實際切換步驟已寫入 [MIGRATION.md](MIGRATION.md)，由 HA 於盤外時段執行，不在 PR 內動正式機。
+   - 兩支 plist 改指 `current`、拿掉 `APP_BUILD_SHA`／`GIT_SHA`／`APP_OVERLAY_DIGEST` 與評估保留 `LOAD_LOCAL_DOTENV=1` 的實際切換步驟已寫入 [MIGRATION.md](MIGRATION.md)，由 asst-pd 執行、t8 協助，須先有本人同意，不在 PR 內動正式機。
 4. **第一次換版的基準要用新公開庫的 SHA**：正式機目前跑 `releases/d704b021…`，那是舊私有庫的 SHA，不能當 cd-puller 的基準：
    - cd-puller 算變更檔時會跑 `git merge-base --is-ancestor <基準> <新 SHA>`；基準不在新公開庫歷史裡，git 回 128，cd-puller 直接丟 `GIT_DIFF_FAILED`，`approve-gate` 也繞不過。
    - `releases/d704b021…` 裡沒有 `deploy/cd/pd-cd.mjs`，契約的 rollback 從前一版 release 執行它，必定因缺檔失敗。
-   - 做法：啟用 CD 前，由 HA 照 `DEPLOY.md` 用一個已含 `pd-cd.mjs` 的新公開庫 commit 手動打包並切換一版（plist 已改指 `current`），確認健康後，把這個公開庫 SHA 寫進 cd-puller 的 `state.json` 當基準，兩處都要寫：`repos["qw2811569/portfolio-dashboard"].last_completed_sha`，以及 `components["pd-web"]`（含 `repo` 與 `current_sha`）。只寫前者的話，第一次自動換版的 `{prev_sha}`、`{prev_release_dir}` 會是空的，preflight 會失敗、也沒有前一版可退。之後 CD 的第一次換版才有可退回、而且帶 `pd-cd.mjs` 的前一版。
+   - 做法：啟用 CD 前，由 asst-pd 執行、t8 協助（須先有本人同意）依 [MIGRATION.md](MIGRATION.md) 用一個已含 `pd-cd.mjs` 的新公開庫 commit 手動打包並切換一版（plist 已改指 `current`），確認健康後，把這個公開庫 SHA 寫進 cd-puller 的 `state.json` 當基準，兩處都要寫：`repos["qw2811569/portfolio-dashboard"].last_completed_sha`，以及 `components["pd-web"]`（含 `repo` 與 `current_sha`）。只寫前者的話，第一次自動換版的 `{prev_sha}`、`{prev_release_dir}` 會是空的，preflight 會失敗、也沒有前一版可退。之後 CD 的第一次換版才有可退回、而且帶 `pd-cd.mjs` 的前一版。
 5. **私有覆蓋對照檔**：`~/.config/jcv/portfolio-dashboard/private-overlay.json`（`0600`）由 HA 放好。`prepare_release` 不帶 `--private-overlay`，所以用 `build-pd-release.mjs` 的預設路徑；檔案不在就 fail closed，不會產出未套覆蓋的 release。
 6. 新公開庫 main CI 已綠（PD-3 已合，`cb2d3127` 的 `verify-local` 與 `backlog-tracker` 都是 success）。
 
 ## 5. 不在 PR 範圍（正式機執行項）
 
 - 不安裝、不載入任何 plist；不改正式機；不開 registry。
-- `build-pd-release.mjs`、`deploy/cd/pd-cd.mjs`、`vercel-api-server-runtime.mjs` 與遷移操作卡 [MIGRATION.md](MIGRATION.md) 已於 CD-5b 完成並進版控；正式機切換與啟用由 HA 照 [MIGRATION.md](MIGRATION.md) 辦理。
+- `build-pd-release.mjs`、`deploy/cd/pd-cd.mjs`、`deploy/cd/pd-migrate.py`、`vercel-api-server-runtime.mjs` 與遷移操作卡 [MIGRATION.md](MIGRATION.md) 已進版控；正式機切換與啟用由 asst-pd 執行、t8 協助，須先有本人同意並照 [MIGRATION.md](MIGRATION.md) 辦理。

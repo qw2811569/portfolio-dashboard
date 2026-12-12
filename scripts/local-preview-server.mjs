@@ -26,16 +26,18 @@
 // tailnet（100.64.0.0/10、fd7a:115c:a1e0::/48）；其餘（區網、其他）一律 403、不驗帳密、不轉接。
 // 在請求層判斷而不是改 bind，所以 PD-20 的 `::` 雙棧 socket 契約與自我探測都不變。
 //
-// API 轉接（PD-31，選用）：同時給 `--htpasswd` 與 `--proxy-secret-file` 才開。行為對齊 LAN 上的 Apache：
+// API 轉接（PD-31，選用）：同時給 htpasswd 與代理密鑰檔才開（環境變數 PD_PREVIEW_HTPASSWD_FILE、
+// PD_PREVIEW_PROXY_SECRET_FILE、PD_PREVIEW_API_UPSTREAM，或同名命令列參數；launchd 範本用環境變數，
+// 回退到舊 release 時舊 server 會忽略它們、退回純靜態而不是拒啟）。行為對齊 LAN 上的 Apache：
 //   * `/api/*` 與 `/healthz` 一律先驗 Basic 帳密（htpasswd，支援 `$apr1$`、`{SHA}`），錯或沒帶 → 401、不轉接。
 //   * tailnet 來源連靜態頁也要帳密（瀏覽器一開頁就跳登入框，之後同源請求自動帶上）；loopback 的靜態頁
 //     維持免帳密，讓本機 `verify`／CD healthcheck 照舊。
 //   * 轉接前刪掉用戶端送來的 `x-jcv-authenticated-user`、`x-jcv-proxy-secret`（含底線變體）、
-//     `authorization`、`x-forwarded-*` 與 hop-by-hop header，再由這裡寫入代理使用者與密鑰。
-//   * 回應的 Set-Cookie 拿掉 `Secure`：3002 是 http，瀏覽器會丟掉 http 來源設的 Secure cookie，登入就會失效；
-//     tailnet 傳輸已由 WireGuard 加密。
-//   * 上游只接受 loopback http（預設 http://127.0.0.1:3000）。帳密檔與密鑰檔只在啟動時讀一次，內容永不印出；
-//     改密碼或換密鑰要重啟。
+//     `authorization`、`x-forwarded-*` 與 hop-by-hop header，再由這裡寫入代理使用者與密鑰；本文邊界由這裡重建。
+//   * 登入 claim（`pf_auth_claim`）的 Set-Cookie 拿掉 `Secure`：3002 是 http，瀏覽器會丟掉 http 來源設的
+//     Secure cookie，登入就會失效；tailnet 傳輸已由 WireGuard 加密。其他 cookie 原樣轉回。
+//   * 上游只接受 loopback http（預設 http://127.0.0.1:3000），走專屬直連 agent（不吃環境 proxy）。
+//     帳密檔與密鑰檔必須是絕對路徑，只在啟動時讀一次，內容永不印出；改密碼或換密鑰要重啟。
 //
 // 用法：
 //   node scripts/local-preview-server.mjs serve --root <dist> [--port 3002] [--host ::] \
@@ -301,6 +303,8 @@ export function parseProxySecret(text) {
 
 /** 讀私密設定檔：必須是一般檔、群組與其他人不可寫；內容只回給呼叫端，不記錄。 */
 function readPrivateFile(file, label) {
+  // 必須是絕對路徑：launchd 的 WorkingDirectory 換版時會變，相對路徑會悄悄指到別處。
+  if (!path.isAbsolute(file)) throw new ConfigError(`${label} 必須是絕對路徑：${file}`)
   let real
   let stat
   try {
@@ -324,7 +328,7 @@ export function parseUpstream(raw) {
   try {
     url = new URL(raw)
   } catch {
-    throw new ConfigError(`--api-upstream 不是合法網址：${raw}`)
+    throw new ConfigError('API 上游不是合法網址（原值不印出，可能含帳密）')
   }
   const host = url.hostname.replace(/^\[|\]$/g, '')
   if (
@@ -338,22 +342,36 @@ export function parseUpstream(raw) {
     (url.pathname !== '/' && url.pathname !== '')
   )
     throw new ConfigError(
-      `--api-upstream 只接受 http://127.0.0.1:<port> 或 http://[::1]:<port>，收到 ${raw}`
+      'API 上游只接受 http://127.0.0.1:<port> 或 http://[::1]:<port>（原值不印出，可能含帳密）'
     )
   return { host, port: Number(url.port), origin: url.origin }
 }
 
-/** 兩個檔案都給才開轉接；只給一個是設定錯。沒給回 null（行為與 PD-20 相同：沒有 API）。 */
-export function resolveAuthConfig(opts) {
-  const any = opts.htpasswd || opts.proxySecretFile || opts.apiUpstream
-  if (!any) return null
-  if (!opts.htpasswd || !opts.proxySecretFile)
-    throw new ConfigError('API 轉接需要同時給 --htpasswd 與 --proxy-secret-file')
-  const htpasswd = readPrivateFile(opts.htpasswd, 'htpasswd')
-  const secretFile = readPrivateFile(opts.proxySecretFile, '代理密鑰檔')
+// launchd 範本用環境變數傳設定，不用命令列參數：CD 回退到 PD-31 以前的 release 時，舊 server 會把
+// 不認得的參數當錯誤拒啟（3002 整個掛掉），但會忽略不認得的環境變數（退回純靜態，服務仍在）。
+export const ENV_HTPASSWD = 'PD_PREVIEW_HTPASSWD_FILE'
+export const ENV_PROXY_SECRET = 'PD_PREVIEW_PROXY_SECRET_FILE'
+export const ENV_API_UPSTREAM = 'PD_PREVIEW_API_UPSTREAM'
+
+/**
+ * 兩個檔案都給才開轉接；只給一個是設定錯。沒給回 null（行為與 PD-20 相同：沒有 API）。
+ * 來源：命令列參數優先，其次環境變數（空字串視為沒給）。
+ */
+export function resolveAuthConfig(opts, env = process.env) {
+  const pick = (flag, name) => flag || String(env?.[name] ?? '').trim() || undefined
+  const htpasswdPath = pick(opts.htpasswd, ENV_HTPASSWD)
+  const secretPath = pick(opts.proxySecretFile, ENV_PROXY_SECRET)
+  const upstreamRaw = pick(opts.apiUpstream, ENV_API_UPSTREAM)
+  if (!htpasswdPath && !secretPath && !upstreamRaw) return null
+  if (!htpasswdPath || !secretPath)
+    throw new ConfigError(
+      `API 轉接需要同時給 htpasswd 與代理密鑰檔（--htpasswd／${ENV_HTPASSWD}、--proxy-secret-file／${ENV_PROXY_SECRET}）`
+    )
+  const htpasswd = readPrivateFile(htpasswdPath, 'htpasswd')
+  const secretFile = readPrivateFile(secretPath, '代理密鑰檔')
   const users = parseHtpasswd(htpasswd.text)
   const proxySecret = parseProxySecret(secretFile.text)
-  const upstream = parseUpstream(opts.apiUpstream ?? DEFAULT_API_UPSTREAM)
+  const upstream = parseUpstream(upstreamRaw ?? DEFAULT_API_UPSTREAM)
   return { users, proxySecret, upstream, htpasswdFile: htpasswd.real, secretFile: secretFile.real }
 }
 
@@ -393,6 +411,14 @@ export function stripSecureAttribute(cookie) {
   return [parts[0], ...parts.slice(1).filter((p) => p.trim().toLowerCase() !== 'secure')].join(';')
 }
 
+// 只有登入 claim cookie 需要在 http 上活下來；其他 cookie 原樣轉回（帶 Secure 的會被瀏覽器丟掉，不擴大暴露）。
+const HTTP_ALLOWED_COOKIES = new Set(['pf_auth_claim'])
+
+export function rewriteSetCookie(cookie) {
+  const name = String(cookie).split(';')[0].split('=')[0].trim()
+  return HTTP_ALLOWED_COOKIES.has(name) ? stripSecureAttribute(cookie) : cookie
+}
+
 const HOP_BY_HOP = new Set([
   'connection',
   'keep-alive',
@@ -422,36 +448,44 @@ function connectionTokens(headers) {
     .filter(Boolean)
 }
 
-/** 轉給上游的 request header：先刪用戶端自帶的敏感／hop-by-hop header，再由這裡寫入。 */
+/**
+ * 轉給上游的 request header：先刪用戶端自帶的敏感／hop-by-hop header，再由這裡寫入。
+ * 本文邊界由這裡重建，不讓用戶端左右：Node 已把收到的本文解碼成位元組流，原本是 chunked 就明確以
+ * chunked 轉出，否則沿用 Content-Length（`Connection` 列出 content-length 也不刪）；兩者皆無＝沒有本文。
+ * 不然像 DELETE 這類 Node 預設不用 chunked 的 method，本文會無邊界地接在 header 後，被上游當成下一筆請求。
+ */
 export function buildUpstreamHeaders(reqHeaders, { user, proxySecret, upstream, remoteAddress }) {
   const listed = connectionTokens(reqHeaders)
   const out = {}
   for (const [name, value] of Object.entries(reqHeaders)) {
     const key = name.toLowerCase()
     const canonical = key.replace(/_/g, '-')
+    if (canonical === 'content-length') continue
     if (HOP_BY_HOP.has(canonical) || listed.includes(key) || listed.includes(canonical)) continue
     if (STRIPPED_REQUEST.has(canonical) || canonical.startsWith('x-forwarded-')) continue
     out[key] = value
   }
+  if (reqHeaders['transfer-encoding'] !== undefined) out['transfer-encoding'] = 'chunked'
+  else if (reqHeaders['content-length'] !== undefined)
+    out['content-length'] = reqHeaders['content-length']
   out.host = upstream.host.includes(':')
     ? `[${upstream.host}]:${upstream.port}`
     : `${upstream.host}:${upstream.port}`
   out['x-forwarded-for'] = normalizeAddr(remoteAddress)
-  if (reqHeaders.host) out['x-forwarded-host'] = String(reqHeaders.host)
   out['x-forwarded-proto'] = 'http'
   out[PROXY_USER_HEADER] = user
   out[PROXY_SECRET_HEADER] = proxySecret
   return out
 }
 
-/** 上游回應 header：刪 hop-by-hop，Set-Cookie 去掉 Secure。 */
+/** 上游回應 header：刪 hop-by-hop，登入 claim 的 Set-Cookie 去掉 Secure。 */
 export function buildDownstreamHeaders(upHeaders) {
   const listed = connectionTokens(upHeaders)
   const out = {}
   for (const [name, value] of Object.entries(upHeaders)) {
     const key = name.toLowerCase()
     if (HOP_BY_HOP.has(key) || listed.includes(key)) continue
-    out[key] = key === 'set-cookie' ? [].concat(value).map(stripSecureAttribute) : value
+    out[key] = key === 'set-cookie' ? [].concat(value).map(rewriteSetCookie) : value
   }
   return out
 }
@@ -464,6 +498,10 @@ function sendPlain(res, status, text, extra = {}, method = 'GET') {
   })
   res.end(method === 'HEAD' ? undefined : `${text}\n`)
 }
+
+// 專屬直連 agent：不吃 NODE_USE_ENV_PROXY／HTTP_PROXY（全域 agent 會），不重用連線，
+// 確保帶著代理密鑰的請求只會直接送到 loopback 上游。
+const UPSTREAM_AGENT = new http.Agent({ keepAlive: false })
 
 function proxyToApi(auth, req, res, user) {
   const { upstream } = auth
@@ -478,6 +516,7 @@ function proxyToApi(auth, req, res, user) {
       host: upstream.host,
       port: upstream.port,
       family: upstream.host.includes(':') ? 6 : 4,
+      agent: UPSTREAM_AGENT,
       method: req.method,
       path: req.url,
       headers,
@@ -640,6 +679,11 @@ export function createPreviewServer(config) {
           return
         }
         if (toApi) {
+          // 轉給上游的是原始 target，必須與判斷路由用的同一份：只收 origin-form、不含 fragment
+          if (!req.url.startsWith('/') || req.url.includes('#')) {
+            sendPlain(res, 400, 'Bad Request', {}, req.method)
+            return
+          }
           proxyToApi(auth, req, res, user)
           return
         }

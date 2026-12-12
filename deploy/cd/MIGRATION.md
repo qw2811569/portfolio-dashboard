@@ -81,7 +81,7 @@
 - **指令**：
   1. `/usr/bin/python3 -IB deploy/cd/pd-migrate.py plists --i-have-owner-consent`
   2. `/usr/bin/python3 -IB deploy/cd/pd-migrate.py reload --sha <SHA_V1> --i-have-owner-consent`
-- **PD-31 轉接參數**：舊 3002 plist 若已有 `--htpasswd`／`--proxy-secret-file`（同埠 `/api` 轉接），`plists` 重寫 `ProgramArguments` 時保留這兩個路徑（不讀內容），`--api-upstream` 改為 `http://127.0.0.1:<PD_MIG_API_PORT>`；只設其一、缺值或重複即中止；排練模式下兩個路徑都必須在 `$PD_MIG_RT` 內。
+- **PD-31 轉接設定**：3002 的 `/api` 轉接設定放在 Web plist 的 `EnvironmentVariables`（`PD_PREVIEW_HTPASSWD_FILE`、`PD_PREVIEW_PROXY_SECRET_FILE`、`PD_PREVIEW_API_UPSTREAM`）；`plists` 原樣保留兩個檔案路徑（不讀內容），`PD_PREVIEW_API_UPSTREAM` 改為 `http://127.0.0.1:<PD_MIG_API_PORT>`。若轉接設定寫在 `ProgramArguments`、只設一部分、空值或相對路徑即中止；排練模式下兩個路徑都必須在 `$PD_MIG_RT` 內。設定走環境變數的原因：回退到 PD-31 以前的 release 時，舊 server 會忽略環境變數、退回純靜態，而不是因未知參數拒啟。
 - **預期結果**：`plists` 通過 plist 驗證；`reload` 完成 `bootout` 等待、重新 `bootstrap` 並通過 `pd-cd.mjs healthcheck`（印出 `"ok":true`）。**若 `reload` 失敗，立即依 §7 執行 `restore` 退回。**
 
 ## 5. `state.json` 雙寫基準

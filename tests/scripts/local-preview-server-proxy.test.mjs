@@ -12,10 +12,15 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 
+import { spawn } from 'node:child_process'
+
 import { afterEach, describe, expect, it } from 'vitest'
 
 import {
   ConfigError,
+  ENV_API_UPSTREAM,
+  ENV_HTPASSWD,
+  ENV_PROXY_SECRET,
   apr1Crypt,
   authenticateBasic,
   buildDownstreamHeaders,
@@ -408,8 +413,8 @@ describe('header 處理（純函式）', () => {
       host: '127.0.0.1:3999',
       'content-type': 'application/json',
       cookie: 'pf_auth_claim=abc',
+      'transfer-encoding': 'chunked',
       'x-forwarded-for': '100.70.1.2',
-      'x-forwarded-host': 'mac-mini.example.ts.net:3002',
       'x-forwarded-proto': 'http',
       'x-jcv-authenticated-user': USER,
       'x-jcv-proxy-secret': SECRET,
@@ -420,12 +425,16 @@ describe('header 處理（純函式）', () => {
     expect(stripSecureAttribute('a=b; HttpOnly; Secure; Path=/')).toBe('a=b; HttpOnly; Path=/')
     expect(stripSecureAttribute('a=Secure; secure')).toBe('a=Secure')
     const out = buildDownstreamHeaders({
-      'set-cookie': ['a=1; Secure', 'b=2'],
+      'set-cookie': ['pf_auth_claim=1; Secure', 'b=2; Secure'],
       connection: 'close',
       'transfer-encoding': 'chunked',
       'content-type': 'application/json',
     })
-    expect(out).toEqual({ 'set-cookie': ['a=1', 'b=2'], 'content-type': 'application/json' })
+    // 只有登入 claim 去掉 Secure；其他 cookie 原樣（不擴大 http 上的暴露）
+    expect(out).toEqual({
+      'set-cookie': ['pf_auth_claim=1', 'b=2; Secure'],
+      'content-type': 'application/json',
+    })
   })
 
   it('isProxyPath 對齊 Apache Location', () => {
@@ -483,7 +492,7 @@ describe('整合：loopback 測試站＋假 API stub（不碰 3000／3002）', (
     // 3002 是 http：Secure 會讓瀏覽器丟掉 cookie，所以轉回時拿掉
     expect(r.headers['set-cookie']).toEqual([
       'pf_auth_claim=abc; HttpOnly; SameSite=Lax; Path=/; Max-Age=28800',
-      'other=1; Path=/',
+      'other=1; Secure; Path=/',
     ])
     expect(api.seen).toHaveLength(1)
     const got = api.seen[0]
@@ -581,5 +590,191 @@ describe('整合：loopback 測試站＋假 API stub（不碰 3000／3002）', (
     const r = await fetch(`${base}/api/x`, { headers: { Authorization: basic(USER, PASSWORD) } })
     expect(r.status).toBe(200)
     expect(api.seen[0].headers['x-jcv-proxy-secret']).toBe(SECRET)
+  })
+})
+
+/** 原始 socket 送一段位元組，收完回應（連線由對方關閉或逾時）。用來精準控制本文邊界。 */
+function rawSocket(port, payload, waitMs = 800) {
+  return new Promise((resolve, reject) => {
+    const sock = net.connect({ host: '127.0.0.1', port })
+    let buf = ''
+    sock.setEncoding('latin1')
+    sock.on('data', (d) => (buf += d))
+    sock.once('error', reject)
+    sock.once('connect', () => sock.write(payload))
+    const done = () => {
+      sock.destroy()
+      resolve(buf)
+    }
+    sock.once('end', done)
+    setTimeout(done, waitMs)
+  })
+}
+
+describe('本文邊界：轉接層自己重建，夾帶的第二筆請求到不了後端', () => {
+  const auth = `Authorization: ${basic(USER, PASSWORD)}\r\n`
+  const smuggled = 'GET /api/smuggled HTTP/1.1\r\nHost: x\r\n\r\n'
+
+  it.each([
+    [
+      'DELETE＋chunked',
+      `DELETE /api/item HTTP/1.1\r\nHost: t\r\n${auth}Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n${smuggled.length.toString(16)}\r\n${smuggled}\r\n0\r\n\r\n`,
+      'DELETE',
+    ],
+    [
+      'GET＋Content-Length',
+      `GET /api/item HTTP/1.1\r\nHost: t\r\n${auth}Content-Length: ${smuggled.length}\r\nConnection: close\r\n\r\n${smuggled}`,
+      'GET',
+    ],
+    [
+      'POST＋Connection 列出 content-length',
+      `POST /api/item HTTP/1.1\r\nHost: t\r\n${auth}Content-Length: ${smuggled.length}\r\nConnection: close, content-length\r\n\r\n${smuggled}`,
+      'POST',
+    ],
+    [
+      'DELETE＋chunked＋Connection 列出 transfer-encoding',
+      `DELETE /api/item HTTP/1.1\r\nHost: t\r\n${auth}Transfer-Encoding: chunked\r\nConnection: close, transfer-encoding\r\n\r\n${smuggled.length.toString(16)}\r\n${smuggled}\r\n0\r\n\r\n`,
+      'DELETE',
+    ],
+  ])('%s：後端只收到一筆、本文完整', async (_label, payload, method) => {
+    const api = await fakeApi()
+    const { port } = await startPreview({ apiPort: api.port })
+    const out = await rawSocket(port, payload)
+    expect(out).toMatch(/^HTTP\/1\.1 200/)
+    await new Promise((r) => setTimeout(r, 200))
+    expect(api.seen.map((x) => `${x.method} ${x.url}`)).toEqual([`${method} /api/item`])
+    expect(api.seen[0].body).toBe(smuggled)
+  })
+
+  it('proxy 路徑的 target 含 # → 400，不轉接', async () => {
+    const api = await fakeApi()
+    const { port } = await startPreview({ apiPort: api.port })
+    const out = await rawSocket(
+      port,
+      `GET /api/x#frag HTTP/1.1\r\nHost: t\r\n${auth}Connection: close\r\n\r\n`
+    )
+    expect(out).toMatch(/^HTTP\/1\.1 400/)
+    expect(api.seen).toHaveLength(0)
+  })
+})
+
+describe('環境 HTTP proxy 不會改變上游連線（密鑰不外流）', () => {
+  it('NODE_USE_ENV_PROXY＋HTTP_PROXY 下，請求仍直接到 loopback API；對照：全域 agent 確實會走 proxy', async () => {
+    const api = await fakeApi()
+    const proxyHits = []
+    const proxy = http.createServer((req, res) => {
+      proxyHits.push(`${req.method} ${req.url} ${req.headers['x-jcv-proxy-secret'] ?? ''}`)
+      res.writeHead(502)
+      res.end()
+    })
+    const proxyPort = await freePort()
+    await new Promise((r) => proxy.listen({ host: '127.0.0.1', port: proxyPort }, r))
+    closeLater(proxy)
+    const envProxy = {
+      ...process.env,
+      NODE_USE_ENV_PROXY: '1',
+      HTTP_PROXY: `http://127.0.0.1:${proxyPort}`,
+      http_proxy: `http://127.0.0.1:${proxyPort}`,
+      NO_PROXY: '',
+      no_proxy: '',
+    }
+    const runChild = (args, waitFor) =>
+      new Promise((resolve) => {
+        const child = spawn(process.execPath, args, {
+          env: envProxy,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+        let out = ''
+        const onData = (d) => {
+          out += d
+          if (waitFor && out.includes(waitFor)) resolve({ child, out })
+        }
+        child.stdout.on('data', onData)
+        child.stderr.on('data', onData)
+        child.once('exit', () => resolve({ child, out }))
+        cleanups.push(() => {
+          if (child.exitCode === null) child.kill('SIGTERM')
+        })
+      })
+    // 對照：同一組環境下，全域 agent 的 http.get 會被送去 proxy（證明環境確實生效）
+    await runChild([
+      '-e',
+      `require('http').get('http://127.0.0.1:${api.port}/api/control', (r) => { r.resume(); r.on('end', () => process.exit(0)) }).on('error', () => process.exit(0))`,
+    ])
+    expect(proxyHits.some((h) => h.includes('/api/control'))).toBe(true)
+    expect(api.seen.map((x) => x.url)).not.toContain('/api/control')
+
+    const files = makeAuthFiles()
+    const root = makeDist()
+    const webPort = await freePort()
+    const server = path.join(process.cwd(), 'scripts/local-preview-server.mjs')
+    const { out } = await runChild(
+      [
+        server,
+        'serve',
+        '--root',
+        root,
+        '--port',
+        String(webPort),
+        '--host',
+        '127.0.0.1',
+        '--htpasswd',
+        files.htFile,
+        '--proxy-secret-file',
+        files.secretFile,
+        '--api-upstream',
+        `http://127.0.0.1:${api.port}`,
+      ],
+      '"event":"listening"'
+    )
+    expect(out).toContain('"event":"listening"')
+    const r = await fetch(`http://127.0.0.1:${webPort}/api/real`, {
+      headers: { Authorization: basic(USER, PASSWORD) },
+    })
+    expect(r.status).toBe(200)
+    expect(api.seen.map((x) => x.url)).toContain('/api/real')
+    expect(proxyHits.filter((h) => h.includes('/api/real'))).toEqual([])
+    expect(proxyHits.join('\n')).not.toContain(SECRET)
+  }, 20_000)
+})
+
+describe('設定來源與錯誤訊息', () => {
+  it('環境變數可開轉接；命令列參數優先；空字串視為沒給', () => {
+    const a = makeAuthFiles()
+    const b = makeAuthFiles({ secret: 'other-secret-value\n' })
+    const env = {
+      [ENV_HTPASSWD]: a.htFile,
+      [ENV_PROXY_SECRET]: a.secretFile,
+      [ENV_API_UPSTREAM]: 'http://127.0.0.1:3999',
+    }
+    const fromEnv = resolveAuthConfig({}, env)
+    expect(fromEnv.proxySecret).toBe(SECRET)
+    expect(fromEnv.upstream.port).toBe(3999)
+    expect(resolveAuthConfig({ proxySecretFile: b.secretFile }, env).proxySecret).toBe(
+      'other-secret-value'
+    )
+    expect(resolveAuthConfig({}, { [ENV_HTPASSWD]: '', [ENV_PROXY_SECRET]: ' ' })).toBeNull()
+    expect(() => resolveAuthConfig({}, { [ENV_HTPASSWD]: a.htFile })).toThrow(ConfigError)
+  })
+
+  it('相對路徑 → ConfigError（launchd 換版會改 WorkingDirectory）', () => {
+    const { dir, secretFile } = makeAuthFiles()
+    const rel = path.relative(process.cwd(), path.join(dir, 'htpasswd'))
+    expect(() => resolveAuthConfig({ htpasswd: rel, proxySecretFile: secretFile }, {})).toThrow(
+      /絕對路徑/
+    )
+  })
+
+  it('上游網址錯誤訊息不印原值（可能含帳密）', () => {
+    for (const raw of ['http://user:pd31-url-pass@127.0.0.1:3000', 'http://pd31-url-pass@[bad']) {
+      let err
+      try {
+        parseUpstream(raw)
+      } catch (e) {
+        err = e
+      }
+      expect(err).toBeInstanceOf(ConfigError)
+      expect(err.message).not.toContain('pd31-url-pass')
+    }
   })
 })

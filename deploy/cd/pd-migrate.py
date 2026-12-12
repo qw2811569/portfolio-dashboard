@@ -1538,35 +1538,38 @@ def cmd_link(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     return 0
 
 
-WEB_PROXY_FILE_FLAGS = ("--htpasswd", "--proxy-secret-file")
+WEB_PROXY_FILE_ENV = ("PD_PREVIEW_HTPASSWD_FILE", "PD_PREVIEW_PROXY_SECRET_FILE")
+WEB_PROXY_UPSTREAM_ENV = "PD_PREVIEW_API_UPSTREAM"
+WEB_PROXY_ARGV_FLAGS = ("--htpasswd", "--proxy-secret-file", "--api-upstream")
 
 
-def carry_web_proxy_args(old_args: Any, api_port: str) -> List[str]:
-    """PD-31：舊 Web plist 已開 3002 的 /api 轉接時，重寫 ProgramArguments 要保留帳密檔與密鑰檔路徑，
-    上游一律改指本次設定的 API 埠。只搬路徑、不讀檔案內容；只設一個、缺值或重複 → 中止，不留半套設定。"""
+def normalize_web_proxy_env(web_env: Dict[str, Any], old_args: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """PD-31：3002 的 /api 轉接設定放在 Web plist 的 EnvironmentVariables（範本即如此），`plists` 原樣保留，
+    只把上游改指本次設定的 API 埠。只看路徑、不讀檔案內容。
+    - 設定放在 ProgramArguments（--htpasswd 等）→ 中止：重寫參數會悄悄丟掉它們，且回退到舊 release 會拒啟。
+    - 只設一個檔、空值或相對路徑 → 中止，不留半套設定。
+    - 排練模式下兩個檔都必須在 $PD_MIG_RT 內。"""
     args = [str(a or "").strip() for a in (old_args or [])]
-    found: Dict[str, str] = {}
-    for idx, arg in enumerate(args):
-        if arg not in WEB_PROXY_FILE_FLAGS:
-            continue
-        value = args[idx + 1] if idx + 1 < len(args) else ""
-        if not value or value.startswith("--"):
-            raise MigrateError(f"中止：Web plist 的 {arg} 缺值")
-        if arg in found:
-            raise MigrateError(f"中止：Web plist 的 {arg} 重複")
-        found[arg] = value
-    if not found:
-        return []
-    if len(found) != len(WEB_PROXY_FILE_FLAGS):
-        raise MigrateError("中止：Web plist 只設了 --htpasswd／--proxy-secret-file 其中一個，API 轉接設定不完整")
-    return [
-        "--htpasswd",
-        found["--htpasswd"],
-        "--proxy-secret-file",
-        found["--proxy-secret-file"],
-        "--api-upstream",
-        f"http://127.0.0.1:{api_port}",
-    ]
+    flagged = [a for a in args if a in WEB_PROXY_ARGV_FLAGS]
+    if flagged:
+        raise MigrateError(
+            f"中止：Web plist 以命令列參數設定 3002 API 轉接（{', '.join(flagged)}）；請改用 EnvironmentVariables（見 PD-31 範本）"
+        )
+    env = dict(web_env or {})
+    present = [k for k in WEB_PROXY_FILE_ENV if k in env]
+    if not present and WEB_PROXY_UPSTREAM_ENV not in env:
+        return env
+    if len(present) != len(WEB_PROXY_FILE_ENV):
+        raise MigrateError("中止：Web plist 只設了 3002 API 轉接的部分環境變數，設定不完整")
+    for key in WEB_PROXY_FILE_ENV:
+        val = str(env.get(key) or "").strip()
+        if not val or not os.path.isabs(val):
+            raise MigrateError(f"中止：Web plist 的 {key} 須為非空的絕對路徑")
+        if cfg["mode"] == "rehearsal" and not is_path_inside(val, cfg["rt"]):
+            raise MigrateError(f"排練模式中止：Web plist 的 {key}={val!r} 不在隔離根目錄 {cfg['rt']!r} 內")
+        env[key] = val
+    env[WEB_PROXY_UPSTREAM_ENV] = f"http://127.0.0.1:{cfg['api_port']}"
+    return env
 
 
 def cmd_plists(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
@@ -1621,13 +1624,9 @@ def cmd_plists(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     api_doc["EnvironmentVariables"] = api_env
     api_bytes = plistlib.dumps(api_doc, sort_keys=True)
 
-    proxy_args = carry_web_proxy_args(web_doc.get("ProgramArguments"), cfg["api_port"])
-    if proxy_args and cfg["mode"] == "rehearsal":
-        for flag_idx in (1, 3):
-            if not is_path_inside(proxy_args[flag_idx], cfg["rt"]):
-                raise MigrateError(
-                    f"排練模式中止：Web plist 的 {proxy_args[flag_idx - 1]}={proxy_args[flag_idx]!r} 不在隔離根目錄 {cfg['rt']!r} 內"
-                )
+    web_env = normalize_web_proxy_env(web_doc.get("EnvironmentVariables"), web_doc.get("ProgramArguments"), cfg)
+    if web_env:
+        web_doc["EnvironmentVariables"] = web_env
     web_args = [
         node_bin,
         f"{cur_str}/scripts/local-preview-server.mjs",
@@ -1639,7 +1638,6 @@ def cmd_plists(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     ]
     if cfg["web_host"]:
         web_args.extend(["--host", cfg["web_host"]])
-    web_args.extend(proxy_args)
     web_doc["ProgramArguments"] = web_args
     web_doc["WorkingDirectory"] = cur_str
     web_doc.pop("StartInterval", None)

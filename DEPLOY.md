@@ -260,7 +260,7 @@ launchctl print "gui/${UID_NUM}/com.portfolio.local-server" | head -n 30
    ```
 4. **遠端 MacBook 經 Tailscale 驗證（僅比位元組雜湊，不開應用業務流程）**：
    PD-31 起 tailnet 來源要帳密。於 MacBook 先確認 `curl -sS -o /dev/null -w '%{http_code}\n' http://mac-mini.taila0e378.ts.net:3002/` 回 `401`，再執行 `curl -fsS -u <帳號> http://mac-mini.taila0e378.ts.net:3002/ | shasum -a 256`（curl 互動詢問密碼，密碼不進指令列）與 `${ASSET_PATH}` 雜湊比對，須與 `${RELEASE_ROOT}/dist/index.html` 一致；連續三個 60 秒槽無重啟、PID 不變。從區網位址（例如 `http://192.168.1.160:3002/`）連應回 `403`。
-5. **登入與 API 轉接（PD-31）**：MacBook 瀏覽器開 `http://mac-mini.taila0e378.ts.net:3002/`，跳出登入框、輸入帳密後畫面不再停在「登入驗證暫時失敗」，持倉、事件、新聞可見。
+5. **登入與 API 轉接（PD-31）**：本機先確認 `curl -sS -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:3002/api/session/bootstrap` 回 `401`（回 `405` 代表轉接沒開，CD healthcheck 抓不到這種情況）。再由 MacBook 瀏覽器開 `http://mac-mini.taila0e378.ts.net:3002/`，跳出登入框、輸入帳密後畫面不再停在「登入驗證暫時失敗」，持倉、事件、新聞可見。
 
 ---
 

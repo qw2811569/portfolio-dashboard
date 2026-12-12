@@ -4681,7 +4681,7 @@ print("CD5E_PURE_GUARDS_OK")
     ).not.toBe(0)
   }, 90_000)
 
-  it('PD-31：plists 重寫 3002 ProgramArguments 時保留轉接帳密／密鑰路徑，上游改指本次 API 埠', () => {
+  it('PD-31：plists 保留 3002 轉接環境變數、上游改指本次 API 埠；argv 設定、半套、相對路徑、排練越界都中止', () => {
     const root = makeTempDir('pd-mig-pd31-')
     const env = buildIsolatedEnv(root, { apiPort: 18610, webPort: 18612 })
     const r = runPyEval(
@@ -4691,21 +4691,30 @@ print("CD5E_PURE_GUARDS_OK")
 spec = importlib.util.spec_from_file_location("pd_migrate", ${JSON.stringify(PD_MIGRATE_PY)})
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
-base = ["node", "/old/scripts/local-preview-server.mjs", "serve", "--root", "/old/dist", "--port", "3002"]
-assert mod.carry_web_proxy_args(base, "3000") == []
-assert mod.carry_web_proxy_args(None, "3000") == []
-full = base + ["--htpasswd", "/cfg/htpasswd", "--proxy-secret-file", "/cfg/proxy-secret.conf", "--api-upstream", "http://127.0.0.1:3000"]
-assert mod.carry_web_proxy_args(full, "18610") == ["--htpasswd", "/cfg/htpasswd", "--proxy-secret-file", "/cfg/proxy-secret.conf", "--api-upstream", "http://127.0.0.1:18610"]
-for bad in (
-    base + ["--htpasswd", "/cfg/htpasswd"],
-    base + ["--proxy-secret-file", "/cfg/s"],
-    base + ["--htpasswd", "--proxy-secret-file", "/cfg/s"],
-    base + ["--htpasswd", "/a", "--proxy-secret-file", "/b", "--htpasswd", "/c"],
-    base + ["--proxy-secret-file", "/b", "--htpasswd"],
-):
+prod = {"mode": "prod", "rt": "/rt", "api_port": "3000"}
+reh = {"mode": "rehearsal", "rt": "/reh", "api_port": "18610"}
+args = ["node", "/old/scripts/local-preview-server.mjs", "serve", "--root", "/old/dist", "--port", "3002"]
+base_env = {"PATH": "/usr/bin:/bin"}
+assert mod.normalize_web_proxy_env(base_env, args, prod) == base_env
+assert mod.normalize_web_proxy_env(None, args, prod) == {}
+full = dict(base_env, PD_PREVIEW_HTPASSWD_FILE="/cfg/htpasswd", PD_PREVIEW_PROXY_SECRET_FILE="/cfg/proxy-secret.conf", PD_PREVIEW_API_UPSTREAM="http://127.0.0.1:3000")
+assert mod.normalize_web_proxy_env(full, args, dict(prod, api_port="3100"))["PD_PREVIEW_API_UPSTREAM"] == "http://127.0.0.1:3100"
+reh_full = dict(full, PD_PREVIEW_HTPASSWD_FILE="/reh/a/htpasswd", PD_PREVIEW_PROXY_SECRET_FILE="/reh/a/s")
+out = mod.normalize_web_proxy_env(reh_full, args, reh)
+assert out["PD_PREVIEW_API_UPSTREAM"] == "http://127.0.0.1:18610" and out["PD_PREVIEW_HTPASSWD_FILE"] == "/reh/a/htpasswd"
+bad_cases = (
+    (full, args + ["--htpasswd", "/cfg/htpasswd"], prod),
+    (base_env, args + ["--api-upstream", "http://127.0.0.1:3000"], prod),
+    (dict(base_env, PD_PREVIEW_HTPASSWD_FILE="/cfg/htpasswd"), args, prod),
+    (dict(base_env, PD_PREVIEW_API_UPSTREAM="http://127.0.0.1:3000"), args, prod),
+    (dict(full, PD_PREVIEW_HTPASSWD_FILE="cfg/htpasswd"), args, prod),
+    (dict(full, PD_PREVIEW_PROXY_SECRET_FILE=" "), args, prod),
+    (full, args, reh),
+)
+for env_in, argv, cfg in bad_cases:
     try:
-        mod.carry_web_proxy_args(bad, "3000")
-        raise AssertionError(f"expected rejection for {bad}")
+        mod.normalize_web_proxy_env(env_in, argv, cfg)
+        raise AssertionError(f"expected rejection for {env_in} {argv} {cfg['mode']}")
     except mod.MigrateError:
         pass
 print("PD31_CARRY_OK")`

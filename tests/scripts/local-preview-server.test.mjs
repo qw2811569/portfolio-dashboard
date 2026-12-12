@@ -675,15 +675,27 @@ describe('launchd 範本：唯一前景主管', () => {
   const plist = () => fs.readFileSync(PLIST, 'utf8')
   const body = () => plist().replace(/<!--[\s\S]*?-->/g, '')
 
-  it('同 label、直接 exec 固定 node＋server、3002、不傳 --host；PD-31 轉接參數指向 loopback API', () => {
+  it('同 label、直接 exec 固定 node＋server、3002、不傳 --host', () => {
     const b = body()
     expect(b).toMatch(/<key>Label<\/key>\s*<string>com\.portfolio\.local-server<\/string>/)
     expect(b).toMatch(
-      /<string>__NODE_BIN__<\/string>\s*<string>__RUNTIME_ROOT__\/scripts\/local-preview-server\.mjs<\/string>\s*<string>serve<\/string>\s*<string>--root<\/string>\s*<string>__DIST_ROOT__<\/string>\s*<string>--port<\/string>\s*<string>3002<\/string>\s*<string>--htpasswd<\/string>\s*<string>__HTPASSWD_FILE__<\/string>\s*<string>--proxy-secret-file<\/string>\s*<string>__PROXY_SECRET_FILE__<\/string>\s*<string>--api-upstream<\/string>\s*<string>http:\/\/127\.0\.0\.1:__API_PORT__<\/string>\s*<\/array>/
+      /<string>__NODE_BIN__<\/string>\s*<string>__RUNTIME_ROOT__\/scripts\/local-preview-server\.mjs<\/string>\s*<string>serve<\/string>\s*<string>--root<\/string>\s*<string>__DIST_ROOT__<\/string>\s*<string>--port<\/string>\s*<string>3002<\/string>\s*<\/array>/
     )
     // 上游網址是唯一允許出現的 loopback；bind 仍不得被改成 loopback／IPv4-only
     const withoutUpstream = b.replace('http://127.0.0.1:__API_PORT__', '')
     expect(withoutUpstream).not.toMatch(/--host|0\.0\.0\.0|127\.0\.0\.1|::1/)
+  })
+
+  it('PD-31 轉接設定走環境變數（回退到舊 release 時不會因未知參數拒啟）', () => {
+    const b = body()
+    expect(b).not.toMatch(/--htpasswd|--proxy-secret-file|--api-upstream/)
+    expect(b).toMatch(/<key>PD_PREVIEW_HTPASSWD_FILE<\/key>\s*<string>__HTPASSWD_FILE__<\/string>/)
+    expect(b).toMatch(
+      /<key>PD_PREVIEW_PROXY_SECRET_FILE<\/key>\s*<string>__PROXY_SECRET_FILE__<\/string>/
+    )
+    expect(b).toMatch(
+      /<key>PD_PREVIEW_API_UPSTREAM<\/key>\s*<string>http:\/\/127\.0\.0\.1:__API_PORT__<\/string>/
+    )
   })
 
   it('KeepAlive＋明確節流；沒有 StartInterval／AbandonProcessGroup／shell／npx', () => {

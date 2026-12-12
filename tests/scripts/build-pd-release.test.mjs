@@ -68,6 +68,7 @@ function createSyntheticRepo() {
     'scripts/vercel-api-server-runtime.mjs',
     'scripts/vercel-api-server-topology.mjs',
     'scripts/local-preview-server.mjs',
+    'scripts/set-login-password.py',
     'scripts/ensure-server.sh',
     'scripts/notify-alert.mjs',
     'scripts/lib/github-token.mjs',
@@ -257,28 +258,31 @@ describe('build-pd-release：不可變 release 打包與驗證', () => {
     expect(() => verifyRelease(releaseDir)).toThrow(/symlink.*node_modules\/\.bin\/demo-cli/)
   })
 
-  it('deploy/cd/pd-cd.mjs 會打包進 release，缺少時 verifyRelease 失敗', () => {
-    const sourceRoot = createSyntheticRepo()
-    const outRoot = makeTempDir('pd1-pdcd-')
+  it.each(['deploy/cd/pd-cd.mjs', 'scripts/set-login-password.py'])(
+    '%s 會打包進 release，缺少時 verifyRelease 失敗',
+    (file) => {
+      const sourceRoot = createSyntheticRepo()
+      const outRoot = makeTempDir('pd1-pdcd-')
 
-    buildRelease({
-      sourceRoot,
-      outRoot,
-      sha: SAMPLE_SHA,
-      noPrivateOverlay: true,
-      skipBuild: true,
-      skipInstall: true,
-      allowDirty: true,
-    })
-    const releaseDir = path.join(outRoot, SAMPLE_SHA)
-    const packagedPdCd = path.join(releaseDir, 'deploy', 'cd', 'pd-cd.mjs')
-    expect(fs.existsSync(packagedPdCd)).toBe(true)
+      buildRelease({
+        sourceRoot,
+        outRoot,
+        sha: SAMPLE_SHA,
+        noPrivateOverlay: true,
+        skipBuild: true,
+        skipInstall: true,
+        allowDirty: true,
+      })
+      const releaseDir = path.join(outRoot, SAMPLE_SHA)
+      const packagedFile = path.join(releaseDir, file)
+      expect(fs.existsSync(packagedFile)).toBe(true)
 
-    fs.unlinkSync(packagedPdCd)
-    expect(() => verifyRelease(releaseDir, { requireNodeModules: false })).toThrow(
-      /缺少必要檔案：deploy\/cd\/pd-cd\.mjs/
-    )
-  })
+      fs.unlinkSync(packagedFile)
+      expect(() => verifyRelease(releaseDir, { requireNodeModules: false })).toThrow(
+        `release 缺少必要檔案：${file}`
+      )
+    }
+  )
 
   it('--dist 必須搭配 --skip-build，否則立即拒絕以免建置與指定 dist 不一致', () => {
     const sourceRoot = createSyntheticRepo()

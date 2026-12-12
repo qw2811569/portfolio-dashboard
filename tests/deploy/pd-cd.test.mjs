@@ -16,6 +16,7 @@ import {
   parseArgs,
   runActivate,
   runHealthcheck,
+  releaseSupportsWebProxy,
   runPreflight,
   selectPrimaryAsset,
 } from '../../deploy/cd/pd-cd.mjs'
@@ -458,6 +459,89 @@ sleep 2
       'kickstart -k gui/501/local.jcv.pd-api',
       'kickstart -k gui/501/com.portfolio.local-server',
     ])
+  })
+
+  it('PD-31 第 5 輪：有 3002 轉接功能的 release，匿名 bootstrap 必須回 401（405＝轉接沒開，不算健康）', async () => {
+    const rt = makeTempDir('pd-cd-hc-proxy-')
+    const rel = createReleaseFixture(rt, SHA_B)
+    // 有轉接功能的版本：server 原始碼帶設定用的環境變數名
+    writeFile(
+      path.join(rel.releaseDir, 'scripts', 'local-preview-server.mjs'),
+      '// web with PD_PREVIEW_HTPASSWD_FILE support\n'
+    )
+    expect(releaseSupportsWebProxy(rel.releaseDir)).toBe(true)
+    const link = path.join(rt, 'current')
+    fs.symlinkSync(rel.releaseDir, link)
+    const apiUrl = await startLocalServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'X-Build-SHA': SHA_B })
+      res.end(JSON.stringify({ ok: true, gitCommit: SHA_B, releasePath: rel.releaseDir }))
+    })
+    let bootstrapStatus = 405
+    const seen = []
+    const webUrl = await startLocalServer((req, res) => {
+      seen.push(`${req.method} ${req.url} auth=${req.headers.authorization ? 'yes' : 'no'}`)
+      if (req.url === '/') return res.writeHead(200).end(rel.indexContent)
+      if (req.url === `/${rel.assetName}`) return res.writeHead(200).end(rel.assetContent)
+      if (req.url === '/release-manifest.json')
+        return res.writeHead(200).end(rel.publicManifestContent)
+      if (req.url === '/api/session/bootstrap' && req.method === 'POST')
+        return res.writeHead(bootstrapStatus).end()
+      res.writeHead(404).end()
+    })
+    const run = () =>
+      runHealthcheck({
+        release: rel.releaseDir,
+        sha: SHA_B,
+        link,
+        apiUrl,
+        webUrl,
+        timeoutMs: 600,
+        intervalMs: 50,
+      })
+    await expect(run()).rejects.toThrow(/bootstrap status=405（應為 401；405＝3002 沒開 \/api 轉接/)
+    bootstrapStatus = 200 // 匿名就放行＝沒驗帳密，也不算健康
+    await expect(run()).rejects.toThrow(/bootstrap status=200/)
+    bootstrapStatus = 401
+    const ok = await run()
+    expect(ok.ok).toBe(true)
+    expect(ok.webProxyChecked).toBe(true)
+    // 探測不帶帳密
+    expect(seen.filter((l) => l.includes('/api/session/bootstrap'))).toEqual(
+      expect.arrayContaining(['POST /api/session/bootstrap auth=no'])
+    )
+    expect(seen.some((l) => l.endsWith('auth=yes'))).toBe(false)
+  })
+
+  it('PD-31 第 5 輪：沒有轉接功能的 release（含回退到 PD-31 以前）不打 bootstrap', async () => {
+    const rt = makeTempDir('pd-cd-hc-noproxy-')
+    const rel = createReleaseFixture(rt, SHA_B)
+    expect(releaseSupportsWebProxy(rel.releaseDir)).toBe(false)
+    const link = path.join(rt, 'current')
+    fs.symlinkSync(rel.releaseDir, link)
+    const apiUrl = await startLocalServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'X-Build-SHA': SHA_B })
+      res.end(JSON.stringify({ ok: true, gitCommit: SHA_B, releasePath: rel.releaseDir }))
+    })
+    const seen = []
+    const webUrl = await startLocalServer((req, res) => {
+      seen.push(req.url)
+      if (req.url === '/') return res.writeHead(200).end(rel.indexContent)
+      if (req.url === `/${rel.assetName}`) return res.writeHead(200).end(rel.assetContent)
+      if (req.url === '/release-manifest.json')
+        return res.writeHead(200).end(rel.publicManifestContent)
+      res.writeHead(405).end()
+    })
+    const ok = await runHealthcheck({
+      release: rel.releaseDir,
+      sha: SHA_B,
+      link,
+      apiUrl,
+      webUrl,
+      timeoutMs: 600,
+      intervalMs: 50,
+    })
+    expect(ok.webProxyChecked).toBe(false)
+    expect(seen).not.toContain('/api/session/bootstrap')
   })
 
   it('runHealthcheck retries transient errors and catches every mismatch', async () => {

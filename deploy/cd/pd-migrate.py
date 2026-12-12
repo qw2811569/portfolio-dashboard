@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
@@ -383,7 +384,10 @@ def validate_runtime_config(
     toolchain_bin = raw_env.get("PD_MIG_TOOLCHAIN_BIN", "").strip() or DEFAULT_PROD_TOOLCHAIN_BIN
     cd_puller_dir = raw_env.get("PD_MIG_CD_PULLER_DIR", "").strip() or DEFAULT_PROD_CD_PULLER_DIR
     mirror_url = raw_env.get("PD_MIG_MIRROR_URL", "").strip() or DEFAULT_MIRROR_URL
-    web_host = raw_env.get("PD_MIG_WEB_HOST", "").strip()
+    # PD-31 第 5 輪：3002 一律只聽本機（正式與排練都是）；CD 回退到沒有帳密能力的舊版時也不會對網路匿名開放
+    web_host = raw_env.get("PD_MIG_WEB_HOST", "").strip() or WEB_LOOPBACK_HOSTS[0]
+    if web_host not in WEB_LOOPBACK_HOSTS:
+        raise MigrateError(f"中止：PD_MIG_WEB_HOST 只接受 {' 或 '.join(WEB_LOOPBACK_HOSTS)}（3002 只聽本機），收到 {web_host!r}")
     override_deploy_env_dir = raw_env.get("PD_MIG_DEPLOY_ENV_DIR", "").strip()
     override_storage_dir = raw_env.get("PD_MIG_STORAGE_LOCAL_DATA_DIR", "").strip()
 
@@ -790,6 +794,46 @@ def http_get_status(url: str, timeout: float = 5.0) -> int:
         raise MigrateError(f"HTTP {exc.code} 失敗：{url}") from None
     except urllib.error.URLError as exc:
         raise MigrateError(f"HTTP 連線失敗 {url}：{exc.reason}") from None
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """探測只認原始回應：3xx 不跟隨，直接以 3xx 狀態回給呼叫端（別處的 401／200 不能算成 3002 通過）。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
+        return None
+
+
+def _direct_opener() -> urllib.request.OpenerDirector:
+    """不經環境 HTTP proxy、不跟隨重新導向的 opener（探測專用）。"""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+
+def http_request_direct(
+    url: str,
+    *,
+    method: str = "GET",
+    headers: Optional[Dict[str, str]] = None,
+    data: Optional[bytes] = None,
+    timeout: float = 5.0,
+) -> Tuple[int, bytes]:
+    """回 (HTTP 狀態碼, 本文)，含 3xx／4xx／5xx；不經環境 proxy、不跟隨重新導向。連線失敗丟 MigrateError。"""
+    req = urllib.request.Request(url, data=data, method=method, headers=dict(headers or {}))
+    try:
+        with _direct_opener().open(req, timeout=timeout) as resp:
+            return resp.status, resp.read(65536)
+    except urllib.error.HTTPError as exc:
+        try:
+            body = exc.read(65536) if exc.fp is not None else b""
+        except Exception:
+            body = b""
+        return exc.code, body
+    except (urllib.error.URLError, OSError) as exc:
+        raise MigrateError(f"HTTP 連線失敗 {url}：{getattr(exc, 'reason', exc)}") from None
+
+
+def http_post_status_direct(url: str, timeout: float = 5.0) -> int:
+    """空本文 POST，回 HTTP 狀態碼（含 3xx／4xx／5xx）；不經環境 HTTP proxy、不跟隨重新導向。"""
+    return http_request_direct(url, method="POST", data=b"", timeout=timeout)[0]
 
 
 def run_cmd(argv: List[str], *, cwd: Optional[Path] = None, env: Optional[Dict[str, str]] = None, check: bool = True) -> subprocess.CompletedProcess:
@@ -1538,6 +1582,341 @@ def cmd_link(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     return 0
 
 
+WEB_PROXY_FILE_ENV = ("PD_PREVIEW_HTPASSWD_FILE", "PD_PREVIEW_PROXY_SECRET_FILE")
+WEB_PROXY_UPSTREAM_ENV = "PD_PREVIEW_API_UPSTREAM"
+WEB_PROXY_ARGV_FLAGS = ("--htpasswd", "--proxy-secret-file", "--api-upstream")
+
+
+def normalize_web_proxy_env(web_env: Dict[str, Any], old_args: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """PD-31：3002 的 /api 轉接設定放在 Web plist 的 EnvironmentVariables（範本即如此），`plists` 原樣保留，
+    只把上游改指本次設定的 API 埠。只看路徑、不讀檔案內容。
+    - 設定放在 ProgramArguments（--htpasswd 等）→ 中止：重寫參數會悄悄丟掉它們，且回退到舊 release 會拒啟。
+    - 只設一個檔、空值或相對路徑 → 中止，不留半套設定。
+    - 排練模式下兩個檔都必須在 $PD_MIG_RT 內。"""
+    args = [str(a or "").strip() for a in (old_args or [])]
+    flagged = [a for a in args if a in WEB_PROXY_ARGV_FLAGS]
+    if flagged:
+        raise MigrateError(
+            f"中止：Web plist 以命令列參數設定 3002 API 轉接（{', '.join(flagged)}）；請改用 EnvironmentVariables（見 PD-31 範本）"
+        )
+    env = dict(web_env or {})
+    present = [k for k in WEB_PROXY_FILE_ENV if k in env]
+    if not present and WEB_PROXY_UPSTREAM_ENV not in env:
+        return env
+    if len(present) != len(WEB_PROXY_FILE_ENV):
+        raise MigrateError("中止：Web plist 只設了 3002 API 轉接的部分環境變數，設定不完整")
+    for key in WEB_PROXY_FILE_ENV:
+        # 用原始值：server 就是拿這個字串開檔（不去頭尾空白）
+        val = env.get(key)
+        if not isinstance(val, str) or not val or not os.path.isabs(val):
+            raise MigrateError(f"中止：Web plist 的 {key} 須為非空的絕對路徑")
+        if cfg["mode"] == "rehearsal" and not real_file_inside(val, cfg["rt"]):
+            raise MigrateError(f"排練模式中止：Web plist 的 {key}={val!r} 實際檔案不在隔離根目錄 {cfg['rt']!r} 內（或不存在）")
+    env[WEB_PROXY_UPSTREAM_ENV] = f"http://127.0.0.1:{cfg['api_port']}"
+    return env
+
+
+def real_file_inside(raw: str, root: str) -> bool:
+    """raw 解析符號連結後是一般檔，且實際位置在 root（同樣解析後）之內。不展開 ~、不去空白：與 server 開檔一致。"""
+    real = os.path.realpath(raw)
+    base = os.path.realpath(root)
+    return os.path.isfile(real) and (real == base or real.startswith(base.rstrip(os.sep) + os.sep))
+
+
+WEB_LOOPBACK_HOSTS: Tuple[str, ...] = ("127.0.0.1", "::1")
+
+WEB_PROXY_FLAG_FOR_ENV = {
+    "PD_PREVIEW_HTPASSWD_FILE": "--htpasswd",
+    "PD_PREVIEW_PROXY_SECRET_FILE": "--proxy-secret-file",
+    "PD_PREVIEW_API_UPSTREAM": "--api-upstream",
+}
+
+
+def web_proxy_settings(web_doc: Dict[str, Any]) -> Tuple[Dict[str, str], List[str]]:
+    """抽出 Web plist 生效的 3002 轉接設定，全部保留原始字串（不去空白）：
+    (環境變數中非空的 PD_PREVIEW_*, ProgramArguments 裡的轉接旗標與值，依原順序成對)。"""
+    env_in = web_doc.get("EnvironmentVariables") or {}
+    env: Dict[str, str] = {}
+    for key in WEB_PROXY_FLAG_FOR_ENV:
+        val = env_in.get(key)
+        if isinstance(val, str) and val != "":
+            env[key] = val
+    args = [a if isinstance(a, str) else str(a) for a in (web_doc.get("ProgramArguments") or [])]
+    flags: List[str] = []
+    for idx, arg in enumerate(args):
+        if arg in WEB_PROXY_ARGV_FLAGS:
+            flags.extend([arg, args[idx + 1] if idx + 1 < len(args) else ""])
+    return env, flags
+
+
+def validate_rehearsal_web_proxy(web_doc: Dict[str, Any], cfg: Dict[str, Any], source: str) -> None:
+    """PD-31：排練模式下，實際要載入的 3002 plist 若開了 /api 轉接（環境變數或命令列參數），帳密檔與密鑰檔
+    必須是實際位於 $PD_MIG_RT 內的一般檔（以原始字串解析符號連結），上游必須原樣明寫為本次排練 API 埠；
+    指到正式的就中止。只看路徑、不讀檔案內容。正式模式不檢查（正式本來就該指正式）。"""
+    if cfg["mode"] != "rehearsal":
+        return
+    env, flags = web_proxy_settings(web_doc)
+    paths: List[Tuple[str, str]] = [(k, env[k]) for k in WEB_PROXY_FILE_ENV if k in env]
+    upstreams: List[Tuple[str, str]] = []
+    if WEB_PROXY_UPSTREAM_ENV in env:
+        upstreams.append((WEB_PROXY_UPSTREAM_ENV, env[WEB_PROXY_UPSTREAM_ENV]))
+    for idx in range(0, len(flags), 2):
+        name, value = flags[idx], flags[idx + 1]
+        if name in ("--htpasswd", "--proxy-secret-file"):
+            paths.append((name, value))
+        elif name == "--api-upstream":
+            upstreams.append((name, value))
+    if not paths and not upstreams:
+        return
+    for name, val in paths:
+        if not val or not os.path.isabs(val) or not real_file_inside(val, cfg["rt"]):
+            raise MigrateError(
+                f"排練模式中止（{source}）：Web plist 的 {name}={val!r} 不是實際位於隔離根目錄 {cfg['rt']!r} 內的一般檔"
+            )
+    if paths and not upstreams:
+        raise MigrateError(f"排練模式中止（{source}）：Web plist 開了 3002 API 轉接卻沒明寫上游（server 預設會連正式 3000）")
+    port = cfg["api_port"]
+    allowed = {f"http://127.0.0.1:{port}", f"http://127.0.0.1:{port}/", f"http://[::1]:{port}", f"http://[::1]:{port}/"}
+    for name, val in upstreams:
+        if val not in allowed:
+            raise MigrateError(f"排練模式中止（{source}）：Web plist 的 {name} 不是本次排練 API 埠 {port}（原值不印出）")
+
+
+WEB_PROXY_FEATURE_MARKER = b"PD_PREVIEW_HTPASSWD_FILE"
+
+
+def web_plist_host(web_doc: Dict[str, Any]) -> Optional[str]:
+    """Web plist ProgramArguments 裡最後一個 `--host` 的值（server 取最後一個）；沒有就 None（server 預設 `::` 萬用）。"""
+    args = [a if isinstance(a, str) else str(a) for a in (web_doc.get("ProgramArguments") or [])]
+    host: Optional[str] = None
+    for idx, arg in enumerate(args):
+        if arg == "--host":
+            host = args[idx + 1] if idx + 1 < len(args) else ""
+    return host
+
+
+def require_web_loopback_plist(web_doc: Dict[str, Any], source: str) -> None:
+    """PD-31 第 5 輪：要載入的 3002 plist 必須明寫只聽本機（--host 127.0.0.1 或 ::1）。"""
+    host = web_plist_host(web_doc)
+    if host not in WEB_LOOPBACK_HOSTS:
+        raise MigrateError(
+            f"中止（{source}）：Web plist 沒有限定 3002 只聽本機（--host 須為 {' 或 '.join(WEB_LOOPBACK_HOSTS)}，"
+            f"實為 {host if host is not None else '未設＝萬用位址'}）；未停舊服務"
+        )
+
+
+def force_web_loopback_host(web_doc: Dict[str, Any]) -> bool:
+    """restore 用：還原的 Web plist 若沒限定只聽本機，就改成 `--host 127.0.0.1`（只改這一項，回傳是否改過）。
+    只認得 `local-preview-server.mjs serve` 形式（它一定接受 --host 127.0.0.1）；認不得就中止、不猜。"""
+    args = [a if isinstance(a, str) else str(a) for a in (web_doc.get("ProgramArguments") or [])]
+    if web_plist_host(web_doc) in WEB_LOOPBACK_HOSTS:
+        return False
+    if not any(a.endswith("/scripts/local-preview-server.mjs") for a in args) or "serve" not in args:
+        raise MigrateError(
+            "中止：備份的 Web plist 沒有限定 3002 只聽本機，且不是 local-preview-server.mjs serve 形式，無法安全補上 --host；"
+            "未動任何服務，請人工處理備份 plist"
+        )
+    out: List[str] = []
+    skip = False
+    for idx, arg in enumerate(args):
+        if skip:
+            skip = False
+            continue
+        if arg == "--host":
+            skip = True
+            continue
+        out.append(arg)
+    out.extend(["--host", WEB_LOOPBACK_HOSTS[0]])
+    web_doc["ProgramArguments"] = out
+    return True
+
+
+_LOCAL_ADDR_JS = (
+    "const os=require('os');const o=[];"
+    "for(const l of Object.values(os.networkInterfaces()))for(const i of l||[]){"
+    "if(i.internal)continue;const v6=i.family==='IPv6'||i.family===6;"
+    "if(v6&&/^fe[89ab]/i.test(i.address))continue;if(!v6&&i.address.startsWith('169.254.'))continue;"
+    "if(!o.includes(i.address))o.push(i.address)}console.log(JSON.stringify(o))"
+)
+
+
+def verify_web_loopback_only(cfg: Dict[str, Any], step: str) -> int:
+    """PD-31 第 5 輪：從本機每個非 loopback 位址（含 tailnet、區網）連 3002 埠都必須連不上，才算「遠端無法取檔」。
+    回傳檢查的位址數；位址本身不印（含 tailnet／區網 IP）。"""
+    node_bin = str(Path(cfg["toolchain_bin"]) / "node")
+    try:
+        proc = subprocess.run(
+            [node_bin, "-e", _LOCAL_ADDR_JS], capture_output=True, text=True, timeout=30, env={"PATH": "/usr/bin:/bin"}
+        )
+        addrs = json.loads(proc.stdout.strip() or "null") if proc.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        addrs = None
+    if not isinstance(addrs, list) or not all(isinstance(a, str) for a in addrs):
+        raise MigrateError(f"{step} 驗收失敗：列不出本機網卡位址，無法確認 3002 只聽本機；不寫收據")
+    port = int(cfg["web_port"])
+    reachable = 0
+    for addr in addrs:
+        try:
+            with socket.create_connection((addr, port), timeout=1.0):
+                reachable += 1
+        except OSError:
+            pass
+    if reachable:
+        raise MigrateError(
+            f"{step} 驗收失敗：3002（埠 {port}）在 {reachable} 個非本機位址上連得到（應只聽本機）；不寫收據，請立刻 bootout Web 服務並排查 plist 的 --host"
+        )
+    return len(addrs)
+
+
+def release_supports_web_proxy(rel_dir: Path) -> bool:
+    """目標 release 的 3002 server 是否有 PD-31 /api 轉接（以設定名稱字串判斷；回退到舊版時為 False）。"""
+    server = rel_dir / "scripts" / "local-preview-server.mjs"
+    try:
+        return WEB_PROXY_FEATURE_MARKER in server.read_bytes()
+    except OSError:
+        return False
+
+
+def wait_web_bootstrap_unauthorized(web_port: str, timeout_sec: float, *, step: str = "reload") -> int:
+    """PD-31：3002 的匿名 POST /api/session/bootstrap 必須回 401（轉接已開、先驗帳密）。405＝轉接沒開。"""
+    url = f"http://127.0.0.1:{web_port}/api/session/bootstrap"
+    deadline = time.monotonic() + max(1.0, timeout_sec)
+    last: Any = None
+    while True:
+        try:
+            last = http_post_status_direct(url, timeout=2.0)
+            if last == 401:
+                return last
+        except MigrateError as exc:
+            last = str(exc)
+        if time.monotonic() >= deadline:
+            hint = "（405＝3002 沒開 /api 轉接：Web plist 缺 PD_PREVIEW_* 設定）" if last == 405 else ""
+            raise MigrateError(f"3002 驗收失敗：匿名 POST /api/session/bootstrap 應回 401，實得 {last}{hint}；不寫 {step} 收據")
+        time.sleep(0.5)
+
+
+def check_web_proxy_before_stop(
+    cfg: Dict[str, Any], rel_dir: Path, web_doc: Dict[str, Any], probe_file: str, *, step: str = "reload"
+) -> Dict[str, Any]:
+    """PD-31：停舊服務前，用目標 release 的 3002 server 與 Web plist 的生效設定跑 `check-auth --probe-auth-file`。
+    設定缺漏、檔案讀不到、雜湊格式不支援、驗收帳密不符 htpasswd、上游不是本次 API 埠 → 中止（舊服務照跑）。
+    輸出只含帳號數、雜湊種類、上游與 probe 是否相符。"""
+    env, flags = web_proxy_settings(web_doc)
+    if not env and not flags:
+        raise MigrateError(
+            "目標 release 的 3002 有 /api 轉接功能，但 Web plist 沒有轉接設定（PD_PREVIEW_*）：啟動後 tailnet 會一律 403、"
+            "bootstrap 回 405。中止，未停舊服務"
+        )
+    server = rel_dir / "scripts" / "local-preview-server.mjs"
+    node_bin = str(Path(cfg["toolchain_bin"]) / "node")
+    child_env = {"PATH": "/usr/bin:/bin", **env}
+    try:
+        proc = subprocess.run(
+            [node_bin, str(server), "check-auth", *flags, "--probe-auth-file", probe_file],
+            cwd=str(rel_dir),
+            env=child_env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise MigrateError(f"3002 check-auth 無法執行（{type(exc).__name__}）；中止，未停舊服務") from None
+    doc: Any = None
+    try:
+        doc = json.loads((proc.stdout or "").strip() or "null")
+    except ValueError:
+        doc = None
+    if (
+        proc.returncode != 0
+        or not isinstance(doc, dict)
+        or doc.get("ok") is not True
+        or not doc.get("users")
+        or doc.get("probe") != "match"
+    ):
+        tail = (proc.stderr or "").strip()[-400:]
+        raise MigrateError(f"3002 check-auth 失敗（exit {proc.returncode}）：{tail}；中止（{step}），未停舊服務")
+    port = cfg["api_port"]
+    expected = {f"http://127.0.0.1:{port}", f"http://[::1]:{port}"}
+    if doc.get("upstream") not in expected:
+        raise MigrateError(
+            f"3002 轉接上游 {doc.get('upstream')!r} 不是本次 API 埠 {port}（應為 http://127.0.0.1:{port}）；中止（{step}），未停舊服務"
+        )
+    return {"upstream": doc.get("upstream"), "users": doc.get("users"), "schemes": doc.get("schemes")}
+
+
+def load_web_probe_credentials(raw: Optional[str], cfg: Dict[str, Any], *, step: str = "reload") -> Tuple[str, str]:
+    """PD-31：reload 驗收用的 3002 帳密檔（單行 `帳號:密碼`，僅擁有者可讀寫，絕對路徑）。
+    只在記憶體使用、不印、不寫收據。排練模式下實際檔案必須在 $PD_MIG_RT 內。"""
+    if not raw:
+        raise MigrateError(
+            f"目標 release 的 3002 有 /api 轉接功能：{step} 需要 --web-probe-auth-file（單行 帳號:密碼、0600）做帶身分驗收；中止，未停舊服務"
+        )
+    if not os.path.isabs(raw):
+        raise MigrateError("--web-probe-auth-file 須為絕對路徑")
+    if cfg["mode"] == "rehearsal" and not real_file_inside(raw, cfg["rt"]):
+        raise MigrateError(f"排練模式中止：--web-probe-auth-file 實際檔案不在隔離根目錄 {cfg['rt']!r} 內（或不存在）")
+    try:
+        st = os.stat(raw)
+    except OSError:
+        raise MigrateError("--web-probe-auth-file 不存在或讀不到") from None
+    if not stat.S_ISREG(st.st_mode):
+        raise MigrateError("--web-probe-auth-file 不是一般檔")
+    if st.st_mode & 0o077:
+        raise MigrateError("--web-probe-auth-file 須僅擁有者可讀寫（0600）")
+    try:
+        text = Path(raw).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        raise MigrateError("--web-probe-auth-file 讀不到") from None
+    lines = [ln for ln in text.splitlines() if ln != ""]
+    if len(lines) != 1 or ":" not in lines[0]:
+        raise MigrateError("--web-probe-auth-file 格式須為單行 帳號:密碼（內容不印出）")
+    user, password = lines[0].split(":", 1)
+    if not user or not password:
+        raise MigrateError("--web-probe-auth-file 帳號或密碼為空（內容不印出）")
+    return user, password
+
+
+def probe_web_proxy_identity(
+    web_port: str, sha: str, creds: Tuple[str, str], timeout_sec: float, *, step: str = "reload"
+) -> None:
+    """PD-31：經 3002、帶 Basic 身分、不改資料的探測（不跟隨重新導向、不經環境 proxy）：
+    - GET /healthz：3002 驗過帳密後轉給上游，回 200 且 gitCommit＝目標 sha（上游接對、版本對）。
+    - POST /api/session/bootstrap：上游核對代理密鑰與帳號，回 200 {"ok":true}（密鑰對）；cookie 丟棄、不寫資料。"""
+    token = base64.b64encode(f"{creds[0]}:{creds[1]}".encode("utf-8")).decode("ascii")
+    headers = {"Authorization": f"Basic {token}"}
+    base = f"http://127.0.0.1:{web_port}"
+    deadline = time.monotonic() + max(1.0, timeout_sec)
+    last = ""
+    while True:
+        try:
+            st_hz, body_hz = http_request_direct(f"{base}/healthz", headers=headers, timeout=3.0)
+            hz: Any = None
+            try:
+                hz = json.loads(body_hz.decode("utf-8") or "null")
+            except (UnicodeDecodeError, ValueError):
+                hz = None
+            commit = hz.get("gitCommit") if isinstance(hz, dict) else None
+            if st_hz != 200 or commit != sha:
+                last = f"GET /healthz 經 3002 應回 200 且 gitCommit={sha}，實得 {st_hz}、gitCommit={commit!r}"
+            else:
+                st_bs, body_bs = http_request_direct(
+                    f"{base}/api/session/bootstrap", method="POST", headers=headers, data=b"", timeout=3.0
+                )
+                ok = False
+                try:
+                    ok = json.loads(body_bs.decode("utf-8") or "null") == {"ok": True}
+                except (UnicodeDecodeError, ValueError):
+                    ok = False
+                if st_bs == 200 and ok:
+                    return
+                last = f"帶身分 POST /api/session/bootstrap 應回 200 {{\"ok\":true}}，實得 {st_bs}（401＝代理密鑰或帳號對不上 API 設定）"
+        except MigrateError as exc:
+            last = str(exc)
+        if time.monotonic() >= deadline:
+            raise MigrateError(f"3002 帶身分驗收失敗：{last}；不寫 {step} 收據")
+        time.sleep(0.5)
+
+
 def cmd_plists(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     rt = Path(cfg["rt"])
     check_registry_pd_disabled(Path(cfg["cd_root"]))
@@ -1590,6 +1969,24 @@ def cmd_plists(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     api_doc["EnvironmentVariables"] = api_env
     api_bytes = plistlib.dumps(api_doc, sort_keys=True)
 
+    web_env_in = dict(web_doc.get("EnvironmentVariables") or {})
+    # PD-31 第 5 輪：補上（或更換）3002 轉接設定的更新流程；只寫路徑、不讀內容，ProgramArguments 照舊指向 current
+    new_ht = getattr(args, "web_htpasswd_file", None)
+    new_secret = getattr(args, "web_proxy_secret_file", None)
+    if bool(new_ht) != bool(new_secret):
+        raise MigrateError("中止：--web-htpasswd-file 與 --web-proxy-secret-file 須一起給")
+    if new_ht:
+        web_env_in["PD_PREVIEW_HTPASSWD_FILE"] = new_ht
+        web_env_in["PD_PREVIEW_PROXY_SECRET_FILE"] = new_secret
+    web_env = normalize_web_proxy_env(web_env_in, web_doc.get("ProgramArguments"), cfg)
+    if web_env:
+        web_doc["EnvironmentVariables"] = web_env
+    target_dir = Path(realpath_str(str(cur_link)))
+    if release_supports_web_proxy(target_dir) and not any(k in web_env for k in WEB_PROXY_FILE_ENV):
+        raise MigrateError(
+            "中止：current 指向的 release 有 3002 /api 轉接功能，但 Web plist 沒有轉接設定；照這樣換上去 tailnet 會 403、"
+            "bootstrap 會 405。請加 --web-htpasswd-file 與 --web-proxy-secret-file（絕對路徑，不讀內容）後重跑 plists"
+        )
     web_args = [
         node_bin,
         f"{cur_str}/scripts/local-preview-server.mjs",
@@ -1599,8 +1996,8 @@ def cmd_plists(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
         "--port",
         cfg["web_port"],
     ]
-    if cfg["web_host"]:
-        web_args.extend(["--host", cfg["web_host"]])
+    # 一律只聽本機（cfg 只會是 127.0.0.1 或 ::1）
+    web_args.extend(["--host", cfg["web_host"]])
     web_doc["ProgramArguments"] = web_args
     web_doc["WorkingDirectory"] = cur_str
     web_doc.pop("StartInterval", None)
@@ -1628,6 +2025,8 @@ def cmd_plists(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
             "removed_env_keys": removed_keys,
             "set_env_keys": ["PORT", "EXPECTED_REPO_DIR", "LOAD_LOCAL_DOTENV"],
             "web_port": cfg["web_port"],
+            "web_host": cfg["web_host"],
+            "web_proxy_configured": any(k in web_env for k in WEB_PROXY_FILE_ENV),
         },
     )
     print(json.dumps({"ok": True, "step": "plists", "removed_env_keys": removed_keys}, ensure_ascii=False))
@@ -1691,11 +2090,22 @@ def cmd_reload(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     web_plist = la_dir / f"{cfg['web_label']}.plist"
     rehearsal_rt = rehearsal_rt_for(cfg)
     lint_plist(api_plist, cfg["api_label"], rehearsal_rt=rehearsal_rt)
-    lint_plist(web_plist, cfg["web_label"], rehearsal_rt=rehearsal_rt)
+    web_doc = lint_plist(web_plist, cfg["web_label"], rehearsal_rt=rehearsal_rt)
     if cfg["mode"] == "prod":
         check_blackout_window(cfg, rel_dir, sha)
-
+    # PD-31 的各項檢查之前先作廢自身與下游收據：這次 reload 只要在檢查或啟動中失敗，就不能留下舊的成功收據
+    # 讓 seed-state 往下走（plist 結構錯與禁止窗屬於「沒開始」，維持原本不動收據）
     invalidate_receipts(backup_dir, steps=receipt_steps_from("reload"))
+    validate_rehearsal_web_proxy(web_doc, cfg, "reload")
+    require_web_loopback_plist(web_doc, "reload")
+    needs_web_proxy = release_supports_web_proxy(rel_dir)
+    probe_creds: Optional[Tuple[str, str]] = None
+    if needs_web_proxy:
+        # 停舊前：驗收帳密檔先備妥，並用目標版本與生效設定跑 check-auth（含驗收帳密對 htpasswd、上游＝本次 API 埠）；
+        # 任一失敗就中止、舊服務照跑
+        probe_file = getattr(args, "web_probe_auth_file", None)
+        probe_creds = load_web_probe_credentials(probe_file, cfg)
+        check_web_proxy_before_stop(cfg, rel_dir, web_doc, probe_file)
 
     _bootout_and_wait(cfg, args.wait_timeout_sec, timeout_hint="請檢查服務狀態與埠佔用後依 §7 退回")
     _bootstrap_both(cfg, api_plist, web_plist)
@@ -1718,7 +2128,25 @@ def cmd_reload(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
             f"http://127.0.0.1:{cfg['web_port']}",
         ]
     )
-    write_receipt(backup_dir, "reload", {"ok": True, "mode": cfg["mode"], "sha": sha})
+    # PD-31：目標 release 有 /api 轉接時，3002 必須真的開了轉接（匿名 bootstrap 回 401，不是 405）才算成功；
+    # 回退到沒有轉接功能的舊版只做上面的靜態檢查。
+    # 再經 3002 帶身分探測：上游版本對、代理密鑰對，才寫成功收據。
+    if needs_web_proxy:
+        wait_web_bootstrap_unauthorized(cfg["web_port"], 15.0)
+        assert probe_creds is not None
+        probe_web_proxy_identity(cfg["web_port"], sha, probe_creds, 15.0)
+    addrs_checked = verify_web_loopback_only(cfg, "reload")
+    write_receipt(
+        backup_dir,
+        "reload",
+        {
+            "ok": True,
+            "mode": cfg["mode"],
+            "sha": sha,
+            "web_proxy_checked": needs_web_proxy,
+            "web_loopback_only_checked_addrs": addrs_checked,
+        },
+    )
     print(hc_proc.stdout.strip())
     return 0
 
@@ -2325,9 +2753,15 @@ def cmd_restore(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     rehearsal_rt = rehearsal_rt_for(cfg)
     api_before_doc = lint_plist(api_before, cfg["api_label"], rehearsal_rt=rehearsal_rt)
     web_before_doc = lint_plist(web_before, cfg["web_label"], rehearsal_rt=rehearsal_rt)
+    validate_rehearsal_web_proxy(web_before_doc, cfg, "restore")
 
     rt = Path(cfg["rt"])
     validate_restore_old_sha(old_sha, backup_receipt, api_before_doc, web_before_doc, rt)
+    # PD-31 第 5 輪：退回的 3002 一律只聽本機（舊版 server 可能沒有帳密能力）；在動任何東西之前決定好
+    web_host_forced = force_web_loopback_host(web_before_doc)
+    web_restore_bytes = (
+        plistlib.dumps(web_before_doc, sort_keys=True) if web_host_forced else web_before.read_bytes()
+    )
 
     la_dir = Path(cfg["launch_agents_dir"])
     api_plist = la_dir / f"{cfg['api_label']}.plist"
@@ -2373,12 +2807,22 @@ def cmd_restore(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
 
     invalidate_receipts(backup_dir, keep_only_backup=True)
 
+    # 依還原版本能力：有 3002 轉接功能且備份 plist 有轉接設定 → 停舊前先核對驗收帳密、帳密檔、上游埠
+    restore_proxy_capable = release_supports_web_proxy(restore_dest)
+    web_env_before, web_flags_before = web_proxy_settings(web_before_doc)
+    restore_proxy_configured = bool(web_env_before or web_flags_before)
+    restore_probe_creds: Optional[Tuple[str, str]] = None
+    if restore_proxy_capable and restore_proxy_configured:
+        probe_file = getattr(args, "web_probe_auth_file", None)
+        restore_probe_creds = load_web_probe_credentials(probe_file, cfg, step="restore")
+        check_web_proxy_before_stop(cfg, restore_dest, web_before_doc, probe_file, step="restore")
+
     api_mode = stat.S_IMODE(api_plist.stat().st_mode) if api_plist.is_file() else stat.S_IMODE(api_before.stat().st_mode)
     web_mode = stat.S_IMODE(web_plist.stat().st_mode) if web_plist.is_file() else stat.S_IMODE(web_before.stat().st_mode)
     atomic_write_bytes(api_plist, api_before.read_bytes(), mode=api_mode)
-    atomic_write_bytes(web_plist, web_before.read_bytes(), mode=web_mode)
+    atomic_write_bytes(web_plist, web_restore_bytes, mode=web_mode)
     lint_plist(api_plist, cfg["api_label"], rehearsal_rt=rehearsal_rt)
-    lint_plist(web_plist, cfg["web_label"], rehearsal_rt=rehearsal_rt)
+    require_web_loopback_plist(lint_plist(web_plist, cfg["web_label"], rehearsal_rt=rehearsal_rt), "restore")
 
     bootout_timeout_sec = int(getattr(args, "bootout_timeout_sec", 30))
     ready_timeout_sec = int(getattr(args, "ready_timeout_sec", 90))
@@ -2409,12 +2853,23 @@ def cmd_restore(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
             )
         time.sleep(0.5)
 
+    # 依還原版本能力驗收 3002：有轉接設定 → 匿名 401＋經 3002 帶身分（版本＝old_sha、密鑰對）；
+    # 沒有轉接設定（含 PD-31 以前的版本）→ 只聽本機的純靜態，下面的「非本機連不上」就是它的驗收
+    if restore_probe_creds is not None:
+        wait_web_bootstrap_unauthorized(cfg["web_port"], 15.0, step="restore")
+        probe_web_proxy_identity(cfg["web_port"], old_sha, restore_probe_creds, 15.0, step="restore")
+    addrs_checked = verify_web_loopback_only(cfg, "restore")
+
     restore_payload: Dict[str, Any] = {
         "ok": True,
         "mode": cfg["mode"],
         "old_sha": old_sha,
         "restored_release": str(restore_dest),
         "skip_registry_update": skipped_registry_update,
+        "web_host_forced_loopback": web_host_forced,
+        "web_proxy_checked": restore_probe_creds is not None,
+        "web_proxy_configured": restore_proxy_configured,
+        "web_loopback_only_checked_addrs": addrs_checked,
     }
     if quarantined_release:
         restore_payload["quarantined_release"] = quarantined_release
@@ -2454,11 +2909,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_link.add_argument("--sha", required=True)
     p_link.add_argument("--verify-script", default=None)
 
-    sub.add_parser("plists", parents=[common], help="§4.1 改寫兩支 plist 指到 current 並移除三鍵")
+    p_plists = sub.add_parser("plists", parents=[common], help="§4.1 改寫兩支 plist 指到 current 並移除三鍵")
+    p_plists.add_argument(
+        "--web-htpasswd-file",
+        default=None,
+        help="PD-31：補上／更換 3002 轉接用 htpasswd 的絕對路徑（寫進 Web plist 環境變數；不讀內容）；須與 --web-proxy-secret-file 一起給",
+    )
+    p_plists.add_argument(
+        "--web-proxy-secret-file",
+        default=None,
+        help="PD-31：補上／更換 3002 轉接用代理密鑰檔的絕對路徑（寫進 Web plist 環境變數；不讀內容）",
+    )
 
     p_reload = sub.add_parser("reload", parents=[common], help="§4.2 bootout/bootstrap 並執行 healthcheck")
     p_reload.add_argument("--sha", required=True)
     p_reload.add_argument("--wait-timeout-sec", type=int, default=30)
+    p_reload.add_argument(
+        "--web-probe-auth-file",
+        default=None,
+        help="PD-31：目標 release 有 3002 轉接時必填；單行 帳號:密碼、0600 的絕對路徑，供停舊前檢查與帶身分驗收（內容不印出）",
+    )
 
     p_seed = sub.add_parser("seed-state", parents=[common], help="§5 持鎖雙寫 state.json 並跑 preflight")
     p_seed.add_argument("--sha", required=True)
@@ -2494,6 +2964,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_res.add_argument("--lock-wait-sec", type=int, default=120)
     p_res.add_argument("--quarantine-drifted-release", action="store_true", default=False)
     p_res.add_argument("--skip-registry-update", action="store_true", default=False)
+    p_res.add_argument(
+        "--web-probe-auth-file",
+        default=None,
+        help="PD-31：還原的 release 有 3002 轉接且備份 plist 有轉接設定時必填；同 reload（單行 帳號:密碼、0600 的絕對路徑）",
+    )
 
     return parser
 

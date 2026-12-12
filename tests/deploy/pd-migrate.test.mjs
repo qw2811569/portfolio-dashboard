@@ -311,6 +311,39 @@ function runPyEval(baseEnv, testRoot, pythonExpr) {
   })
 }
 
+/**
+ * PD-31：本版 3002 server 有 /api 轉接，`reload` 要求匿名 POST /api/session/bootstrap 回 401，所以排練 Web plist
+ * 要開轉接：隔離根內的假帳密檔與假密鑰檔，上游指本次排練 API 埠（`restore`／`reload` 會驗這三項）。
+ * @param {Record<string, string>} env
+ */
+function webProxyEnv(env) {
+  const dir = path.join(env.PD_MIG_RT, 'web-proxy-fixture')
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const htpasswd = path.join(dir, 'htpasswd')
+  const secret = path.join(dir, 'proxy-secret.conf')
+  fs.writeFileSync(htpasswd, 'demo:{SHA}gK/dqeqJbqYjghGCV9SIeHlNZsQ=\n', { mode: 0o600 })
+  fs.writeFileSync(secret, 'pd31-fake-rehearsal-secret\n', { mode: 0o600 })
+  fs.writeFileSync(path.join(dir, 'probe-auth'), 'demo:pd31-fake-pass\n', { mode: 0o600 })
+  return {
+    PD_PREVIEW_HTPASSWD_FILE: htpasswd,
+    PD_PREVIEW_PROXY_SECRET_FILE: secret,
+    PD_PREVIEW_API_UPSTREAM: `http://127.0.0.1:${env.PD_MIG_API_PORT}`,
+  }
+}
+
+/** PD-31：reload 帶身分驗收用的假帳密檔（隔離根內、0600）。 @param {Record<string, string>} env */
+function webProbeArgs(env) {
+  webProxyEnv(env)
+  return ['--web-probe-auth-file', path.join(env.PD_MIG_RT, 'web-proxy-fixture', 'probe-auth')]
+}
+
+/** PD-31：排練 API 對應的假設定，讓經 3002 的帶身分 bootstrap 能回 200。 */
+const API_PROXY_FIXTURE_ENV = {
+  JCV_PROXY_SECRET: 'pd31-fake-rehearsal-secret',
+  JCV_ALLOWED_USERS: 'demo:pd31-rehearsal-owner',
+  PORTFOLIO_AUTH_SECRET: 'pd31-fake-rehearsal-signing-key',
+}
+
 /** @param {Record<string, string>} env @param {string} testRoot @param {string} filePath @param {{ label: string, programArgs: string[], workingDir: string, envVars?: Record<string, string> | null, extraFields?: Record<string, unknown> }} opts */
 function writePlist(
   env,
@@ -916,6 +949,10 @@ function buildVerifiableDrillRelease(rt, sha, { assetName, overlayDigest }) {
     'scripts/vercel-api-server-runtime.mjs',
     'scripts/vercel-api-server-topology.mjs',
     'scripts/local-preview-server.mjs',
+    // PD-31：reload 經 3002 帶身分探測真的 bootstrap（核對代理密鑰與帳號）；portfolio-policy 見下方替身
+    'api/session/bootstrap.js',
+    'api/_lib/local-env.js',
+    'api/_lib/runtime-env.js',
     'agent-bridge-standalone/server/process-topology.mjs',
     'deploy/cd/pd-cd.mjs',
     'config/broker-redaction-env.json',
@@ -929,6 +966,15 @@ function buildVerifiableDrillRelease(rt, sha, { assetName, overlayDigest }) {
   fs.chmodSync(path.join(releaseDir, 'deploy', 'cd', 'pd-cd.mjs'), 0o755)
   writeMinimalExpressShim(releaseDir)
 
+  // 真的 portfolio-policy.js 含私有覆蓋佔位字串，未覆蓋的 release 過不了 --verify；bootstrap 只用到 signAuthClaim
+  writeFile(
+    path.join(releaseDir, 'api', '_lib', 'portfolio-policy.js'),
+    "import { createHmac } from 'node:crypto'\n" +
+      'export function signAuthClaim(payload, { secret, ttlSeconds }) {\n' +
+      "  const body = Buffer.from(JSON.stringify({ ...payload, exp: Math.floor(Date.now() / 1000) + ttlSeconds })).toString('base64url')\n" +
+      "  return `${body}.${createHmac('sha256', secret).update(body).digest('base64url')}`\n" +
+      '}\n'
+  )
   writeFile(
     path.join(releaseDir, 'api', 'ping.js'),
     'export default function handler(_req, res) {\n  res.json({ ok: true })\n}\n'
@@ -1418,7 +1464,7 @@ print("PURE_GUARDS_OK")
     })
     writePlist(env, root, path.join(backupDir, `${WEB_LABEL}.plist.before`), {
       label: WEB_LABEL,
-      programArgs: ['node', 'b.mjs'],
+      programArgs: ['node', 'b.mjs', '--host', '127.0.0.1'],
       workingDir: relOld,
     })
 
@@ -1465,7 +1511,16 @@ time.sleep(30)`,
     expect(JSON.parse(fs.readFileSync(regPath, 'utf8'))).toEqual(initialReg)
 
     const rRestoreBusy = runPyMigrate(
-      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, '--lock-wait-sec', '1'],
+      [
+        'restore',
+        '--backup-dir',
+        backupDir,
+        '--old-sha',
+        OLD_SHA,
+        '--lock-wait-sec',
+        '1',
+        ...webProbeArgs(env),
+      ],
       env,
       root
     )
@@ -1617,8 +1672,71 @@ time.sleep(30)`,
     })
     fs.chmodSync(apiPlistPath, 0o600)
     fs.chmodSync(webPlistPath, 0o640)
-    const rPlistsOk = runPyMigrate(['plists', '--backup-dir', backupDir], env, root)
-    expect(rPlistsOk.status).toBe(0)
+    // PD-31 第 5 輪：current 的 release 有 3002 轉接功能，舊 Web plist 沒有轉接設定 → plists 中止、不寫檔
+    const webBeforeNoProxy = fs.readFileSync(webPlistPath)
+    const rPlistsNoProxy = runPyMigrate(['plists', '--backup-dir', backupDir], env, root)
+    expect(rPlistsNoProxy.status).not.toBe(0)
+    expect(rPlistsNoProxy.stderr).toContain('Web plist 沒有轉接設定')
+    expect(fs.readFileSync(webPlistPath).equals(webBeforeNoProxy)).toBe(true)
+    // 只給一個檔 → 中止
+    const proxyFiles = webProxyEnv(env)
+    const rPlistsHalf = runPyMigrate(
+      [
+        'plists',
+        '--backup-dir',
+        backupDir,
+        '--web-htpasswd-file',
+        proxyFiles.PD_PREVIEW_HTPASSWD_FILE,
+      ],
+      env,
+      root
+    )
+    expect(rPlistsHalf.status).not.toBe(0)
+    expect(rPlistsHalf.stderr).toContain('須一起給')
+    // 補上轉接設定的更新流程：寫進 Web plist 環境變數，ProgramArguments 照舊指向 current、只聽本機
+    const rPlistsOk = runPyMigrate(
+      [
+        'plists',
+        '--backup-dir',
+        backupDir,
+        '--web-htpasswd-file',
+        proxyFiles.PD_PREVIEW_HTPASSWD_FILE,
+        '--web-proxy-secret-file',
+        proxyFiles.PD_PREVIEW_PROXY_SECRET_FILE,
+      ],
+      env,
+      root
+    )
+    expect(rPlistsOk.status, rPlistsOk.stderr).toBe(0)
+    const webAfter = readPlist(env, root, webPlistPath)
+    expect(webAfter.EnvironmentVariables).toMatchObject(proxyFiles)
+    expect(webAfter.ProgramArguments.slice(1)).toEqual([
+      path.join(rt, 'current', 'scripts', 'local-preview-server.mjs'),
+      'serve',
+      '--root',
+      path.join(rt, 'current', 'dist'),
+      '--port',
+      env.PD_MIG_WEB_PORT,
+      '--host',
+      '127.0.0.1',
+    ])
+    // 已指向 current 的 plist 可重跑同一流程（保留 current、設定不變）
+    expect(
+      runPyMigrate(
+        [
+          'plists',
+          '--backup-dir',
+          backupDir,
+          '--web-htpasswd-file',
+          proxyFiles.PD_PREVIEW_HTPASSWD_FILE,
+          '--web-proxy-secret-file',
+          proxyFiles.PD_PREVIEW_PROXY_SECRET_FILE,
+        ],
+        env,
+        root
+      ).status
+    ).toBe(0)
+    expect(readPlist(env, root, webPlistPath)).toEqual(webAfter)
     expect(fs.statSync(apiPlistPath).mode & 0o777).toBe(0o600)
     expect(fs.statSync(webPlistPath).mode & 0o777).toBe(0o640)
     const apiAfter = readPlist(env, root, apiPlistPath)
@@ -1716,11 +1834,13 @@ time.sleep(30)`,
         HOST: '127.0.0.1',
         PORT: String(apiPort),
         STORAGE_LOCAL_DATA_DIR: dataDir,
+        ...API_PROXY_FIXTURE_ENV,
         TZ: 'Asia/Taipei',
       },
     })
     writePlist(env, root, webPlist, {
       label: WEB_LABEL,
+      envVars: webProxyEnv(env),
       programArgs: [
         process.execPath,
         path.join(relOld, 'scripts', 'local-preview-server.mjs'),
@@ -1781,7 +1901,11 @@ time.sleep(30)`,
     ).toBe(0)
     expect(runPyMigrate(['plists', '--backup-dir', backupDir], env, root).status).toBe(0)
     expect(
-      runPyMigrate(['reload', '--sha', SHA_V1, '--backup-dir', backupDir], env, root).status
+      runPyMigrate(
+        ['reload', '--sha', SHA_V1, '--backup-dir', backupDir, ...webProbeArgs(env)],
+        env,
+        root
+      ).status
     ).toBe(0)
     expect(
       runPyMigrate(['seed-state', '--sha', SHA_V1, '--backup-dir', backupDir], env, root).status
@@ -1824,7 +1948,7 @@ time.sleep(30)`,
     // 6. Delete releases/OLD_SHA (simulating pruning) and run restore
     fs.rmSync(relOld, { recursive: true, force: true })
     const rRestore = runPyMigrate(
-      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA],
+      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, ...webProbeArgs(env)],
       env,
       root
     )
@@ -2016,6 +2140,7 @@ print("LOCK_MUTATION_RED_GREEN_OK")
     })
     writePlist(env, root, path.join(backupDir, `${WEB_LABEL}.plist.before`), {
       label: WEB_LABEL,
+      envVars: webProxyEnv(env),
       programArgs: ['node', 'b.mjs'],
       workingDir: relOld,
     })
@@ -2039,7 +2164,7 @@ print("LOCK_MUTATION_RED_GREEN_OK")
     for (const args of [
       ['backup', '--backup-dir', backupDir],
       ['plists', '--backup-dir', backupDir],
-      ['reload', '--sha', SHA_V1, '--backup-dir', backupDir],
+      ['reload', '--sha', SHA_V1, '--backup-dir', backupDir, ...webProbeArgs(env)],
     ]) {
       if (fs.existsSync(lctlLog)) fs.unlinkSync(lctlLog)
       const res = runPyMigrate(args, env, root)
@@ -2051,6 +2176,7 @@ print("LOCK_MUTATION_RED_GREEN_OK")
     // Wrong Label inside backup .plist.before blocks restore before any write/launchctl
     writePlist(env, root, webPlist, {
       label: WEB_LABEL,
+      envVars: webProxyEnv(env),
       programArgs: ['node', path.join(relOld, 'scripts/local-preview-server.mjs')],
       workingDir: relOld,
     })
@@ -2060,7 +2186,7 @@ print("LOCK_MUTATION_RED_GREEN_OK")
       workingDir: relOld,
     })
     const resBeforeMismatch = runPyMigrate(
-      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA],
+      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, ...webProbeArgs(env)],
       env,
       root
     )
@@ -2071,6 +2197,7 @@ print("LOCK_MUTATION_RED_GREEN_OK")
     // Rehearsal StandardOutPath outside PD_MIG_RT must fail before touching plists or launchctl
     writePlist(env, root, path.join(backupDir, `${WEB_LABEL}.plist.before`), {
       label: WEB_LABEL,
+      envVars: webProxyEnv(env),
       programArgs: ['node', 'b.mjs'],
       workingDir: relOld,
     })
@@ -2098,7 +2225,8 @@ print("LOCK_MUTATION_RED_GREEN_OK")
     })
     writePlist(env, root, webPlist, {
       label: 'com.portfolio.local-server',
-      programArgs: ['node', 'b.mjs'],
+      envVars: webProxyEnv(env),
+      programArgs: ['node', 'b.mjs', '--host', '127.0.0.1'],
       workingDir: relOld,
     })
     const src = fs.readFileSync(PD_MIGRATE_PY, 'utf8')
@@ -2113,7 +2241,7 @@ print("LOCK_MUTATION_RED_GREEN_OK")
     const mutEnv = { ...env, FAKE_LCTL_FAIL_BOOTSTRAP_LABEL: API_LABEL }
     if (fs.existsSync(lctlLog)) fs.unlinkSync(lctlLog)
     const rGreen = runPyMigrate(
-      ['reload', '--sha', SHA_V1, '--backup-dir', backupDir],
+      ['reload', '--sha', SHA_V1, '--backup-dir', backupDir, ...webProbeArgs(env)],
       mutEnv,
       root
     )
@@ -2122,7 +2250,7 @@ print("LOCK_MUTATION_RED_GREEN_OK")
     expect(fs.existsSync(lctlLog) ? fs.readFileSync(lctlLog, 'utf8') : '').toBe('') // GREEN: 0 launchctl calls
 
     const rRed = runPyMigrate(
-      ['reload', '--sha', SHA_V1, '--backup-dir', backupDir],
+      ['reload', '--sha', SHA_V1, '--backup-dir', backupDir, ...webProbeArgs(env)],
       mutEnv,
       root,
       mutLabel
@@ -2189,10 +2317,12 @@ print("LOCK_MUTATION_RED_GREEN_OK")
         HOST: '127.0.0.1',
         PORT: String(apiPort),
         STORAGE_LOCAL_DATA_DIR: dataDir,
+        ...API_PROXY_FIXTURE_ENV,
       },
     })
     writePlist(env, root, webPlist, {
       label: WEB_LABEL,
+      envVars: webProxyEnv(env),
       programArgs: [
         process.execPath,
         path.join(relOld, 'scripts', 'local-preview-server.mjs'),
@@ -2247,7 +2377,7 @@ print("LOCK_MUTATION_RED_GREEN_OK")
     // Item 3: reload attempts BOTH bootstraps even if API bootstrap fails
     fs.writeFileSync(lctlLog, '')
     const rReloadDual = runPyMigrate(
-      ['reload', '--sha', SHA_V1, '--backup-dir', backupDir],
+      ['reload', '--sha', SHA_V1, '--backup-dir', backupDir, ...webProbeArgs(env)],
       {
         ...env,
         FAKE_LCTL_FAIL_BOOTSTRAP_LABEL: API_LABEL,
@@ -2266,7 +2396,7 @@ print("LOCK_MUTATION_RED_GREEN_OK")
     fs.writeFileSync(relOldMarker, `${relOldOrig}<!-- release drift -->`)
     fs.writeFileSync(lctlLog, '')
     const rRestoreDiff = runPyMigrate(
-      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA],
+      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, ...webProbeArgs(env)],
       env,
       root
     )
@@ -2298,7 +2428,7 @@ print("LOCK_MUTATION_RED_GREEN_OK")
       })
     )
     const rRestoreNoLock = runPyMigrate(
-      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA],
+      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, ...webProbeArgs(env)],
       env,
       root
     )
@@ -2336,7 +2466,16 @@ print("LOCK_MUTATION_RED_GREEN_OK")
       })
     )
     const rRestoreWaited = runPyMigrate(
-      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, '--lock-wait-sec', '5'],
+      [
+        'restore',
+        '--backup-dir',
+        backupDir,
+        '--old-sha',
+        OLD_SHA,
+        '--lock-wait-sec',
+        '5',
+        ...webProbeArgs(env),
+      ],
       env,
       root
     )
@@ -2349,7 +2488,7 @@ print("LOCK_MUTATION_RED_GREEN_OK")
     expect(runPyMigrate(['plists', '--backup-dir', backupDir], env, root).status).toBe(0)
     fs.writeFileSync(lctlLog, '')
     const rRestoreHalf = runPyMigrate(
-      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA],
+      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, ...webProbeArgs(env)],
       {
         ...env,
         FAKE_LCTL_FAIL_BOOTSTRAP_LABEL: API_LABEL,
@@ -2364,7 +2503,11 @@ print("LOCK_MUTATION_RED_GREEN_OK")
     expect(readPlist(env, root, apiPlist).WorkingDirectory).toBe(relOld)
     expect(readPlist(env, root, apiPlist).EnvironmentVariables.APP_BUILD_SHA).toBe(OLD_SHA)
     expect(
-      runPyMigrate(['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA], env, root).status
+      runPyMigrate(
+        ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, ...webProbeArgs(env)],
+        env,
+        root
+      ).status
     ).toBe(0)
   }, 60_000)
 
@@ -2518,10 +2661,12 @@ print("LOCK_MUTATION_RED_GREEN_OK")
         HOST: '127.0.0.1',
         PORT: String(apiPort),
         STORAGE_LOCAL_DATA_DIR: dataDir,
+        ...API_PROXY_FIXTURE_ENV,
       },
     })
     writePlist(rehearsalEnv, root, webPlist, {
       label: prodWebLabel,
+      envVars: webProxyEnv({ PD_MIG_RT: rt, PD_MIG_API_PORT: String(apiPort) }),
       programArgs: [
         process.execPath,
         path.join(relV1, 'scripts', 'local-preview-server.mjs'),
@@ -2600,7 +2745,7 @@ assert Path(${JSON.stringify(lctlLog)}).read_text(encoding="utf-8") == ""
 
 # Same Mon 10:00 TPE -> cmd_rollback_to and cmd_restore MUST NOT be blocked by blackout
 assert mod.cmd_rollback_to(cfg, argparse.Namespace(sha=${JSON.stringify(SHA_V1)}, backup_dir=${JSON.stringify(backupDir)})) == 0
-assert mod.cmd_restore(cfg, argparse.Namespace(backup_dir=${JSON.stringify(backupDir)}, old_sha=${JSON.stringify(SHA_V1)}, bootout_timeout_sec=15, ready_timeout_sec=15, lock_wait_sec=5, quarantine_drifted_release=False, skip_registry_update=False)) == 0
+assert mod.cmd_restore(cfg, argparse.Namespace(backup_dir=${JSON.stringify(backupDir)}, old_sha=${JSON.stringify(SHA_V1)}, bootout_timeout_sec=15, ready_timeout_sec=15, lock_wait_sec=5, quarantine_drifted_release=False, skip_registry_update=False, web_probe_auth_file=${JSON.stringify(path.join(rt, 'web-proxy-fixture', 'probe-auth'))})) == 0
 print("ITEM6_BLACKOUT_OK")
 `
     const rItem6 = runPyEval(rehearsalEnv, root, pyItem6)
@@ -2665,10 +2810,12 @@ print("ITEM6_BLACKOUT_OK")
         HOST: '127.0.0.1',
         PORT: String(apiPort),
         STORAGE_LOCAL_DATA_DIR: dataDir,
+        ...API_PROXY_FIXTURE_ENV,
       },
     })
     writePlist(env, root, webPlist, {
       label: WEB_LABEL,
+      envVars: webProxyEnv(env),
       programArgs: [
         process.execPath,
         path.join(relOld, 'scripts', 'local-preview-server.mjs'),
@@ -2702,7 +2849,11 @@ print("ITEM6_BLACKOUT_OK")
     ).toBe(0)
     expect(runPyMigrate(['plists', '--backup-dir', backupDir], env, root).status).toBe(0)
     expect(
-      runPyMigrate(['reload', '--sha', SHA_V1, '--backup-dir', backupDir], env, root).status
+      runPyMigrate(
+        ['reload', '--sha', SHA_V1, '--backup-dir', backupDir, ...webProbeArgs(env)],
+        env,
+        root
+      ).status
     ).toBe(0)
     expect(
       runPyMigrate(['seed-state', '--sha', SHA_V1, '--backup-dir', backupDir], env, root).status
@@ -2750,7 +2901,11 @@ print("ITEM6_BLACKOUT_OK")
 
     // 2. Re-running reload invalidates downstream receipts (including verify) -> registry --enable MUST fail
     expect(
-      runPyMigrate(['reload', '--sha', SHA_V1, '--backup-dir', backupDir], env, root).status
+      runPyMigrate(
+        ['reload', '--sha', SHA_V1, '--backup-dir', backupDir, ...webProbeArgs(env)],
+        env,
+        root
+      ).status
     ).toBe(0)
     expect(fs.existsSync(path.join(backupDir, 'receipt-verify.json'))).toBe(false)
     expect(
@@ -2795,7 +2950,11 @@ print("ITEM6_BLACKOUT_OK")
     ).toBe(0)
 
     expect(
-      runPyMigrate(['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA], env, root).status
+      runPyMigrate(
+        ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, ...webProbeArgs(env)],
+        env,
+        root
+      ).status
     ).toBe(0)
     expect(fs.existsSync(path.join(backupDir, 'receipt-backup.json'))).toBe(true)
     expect(fs.existsSync(path.join(backupDir, 'receipt-verify.json'))).toBe(false)
@@ -3268,7 +3427,7 @@ srv.listen(${apiPort}, '127.0.0.1', () => {
     )
     fs.writeFileSync(apiPlist, '<<<CORRUPT_NOT_A_PLIST>>>')
     const rCorruptRestore = runPyMigrate(
-      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA],
+      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, ...webProbeArgs(env)],
       env,
       root
     )
@@ -3280,7 +3439,7 @@ srv.listen(${apiPort}, '127.0.0.1', () => {
     fs.unlinkSync(apiPlist)
     fs.symlinkSync(evilTarget, apiPlist)
     const rSymRestore = runPyMigrate(
-      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA],
+      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, ...webProbeArgs(env)],
       env,
       root
     )
@@ -3293,7 +3452,7 @@ srv.listen(${apiPort}, '127.0.0.1', () => {
     const relOldHtml = path.join(relOld, 'dist', 'index.html')
     fs.writeFileSync(relOldHtml, 'drifted content\n')
     const rDriftNoFlag = runPyMigrate(
-      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA],
+      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, ...webProbeArgs(env)],
       env,
       root
     )
@@ -3301,7 +3460,15 @@ srv.listen(${apiPort}, '127.0.0.1', () => {
     expect(rDriftNoFlag.stderr).toContain('--quarantine-drifted-release')
 
     const rDriftQuarantine = runPyMigrate(
-      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, '--quarantine-drifted-release'],
+      [
+        'restore',
+        '--backup-dir',
+        backupDir,
+        '--old-sha',
+        OLD_SHA,
+        '--quarantine-drifted-release',
+        ...webProbeArgs(env),
+      ],
       env,
       root
     )
@@ -3821,10 +3988,12 @@ print("CD5E_PURE_GUARDS_OK")
         HOST: '127.0.0.1',
         PORT: String(apiPort),
         STORAGE_LOCAL_DATA_DIR: dataDir,
+        ...API_PROXY_FIXTURE_ENV,
       },
     })
     writePlist(env, root, webPlist, {
       label: WEB_LABEL,
+      envVars: webProxyEnv(env),
       programArgs: [
         process.execPath,
         path.join(relOld, 'scripts', 'local-preview-server.mjs'),
@@ -3893,7 +4062,7 @@ print("CD5E_PURE_GUARDS_OK")
     }
     fs.writeFileSync(lctlLog, '')
     const rWrongSha = runPyMigrate(
-      ['restore', '--backup-dir', backupDir, '--old-sha', SHA_V1],
+      ['restore', '--backup-dir', backupDir, '--old-sha', SHA_V1, ...webProbeArgs(env)],
       env,
       root
     )
@@ -3921,7 +4090,7 @@ print("CD5E_PURE_GUARDS_OK")
     })
     fs.writeFileSync(lctlLog, '')
     const rWrongWebBefore = runPyMigrate(
-      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA],
+      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, ...webProbeArgs(env)],
       env,
       root
     )
@@ -3936,7 +4105,7 @@ print("CD5E_PURE_GUARDS_OK")
     fs.mkdirSync(outsideBkp, { recursive: true })
     fs.writeFileSync(lctlLog, '')
     const rOutsideBkp = runPyMigrate(
-      ['restore', '--backup-dir', outsideBkp, '--old-sha', OLD_SHA],
+      ['restore', '--backup-dir', outsideBkp, '--old-sha', OLD_SHA, ...webProbeArgs(env)],
       env,
       root
     )
@@ -3959,7 +4128,7 @@ print("CD5E_PURE_GUARDS_OK")
     fs.writeFileSync(bkpReceiptPath, JSON.stringify(prodModeDoc) + '\n')
     fs.writeFileSync(lctlLog, '')
     const rWrongModeRestore = runPyMigrate(
-      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA],
+      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, ...webProbeArgs(env)],
       env,
       root
     )
@@ -3972,7 +4141,7 @@ print("CD5E_PURE_GUARDS_OK")
     fs.writeFileSync(regPath, '{corrupted_json')
     fs.writeFileSync(lctlLog, '')
     const rCorruptReg = runPyMigrate(
-      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA],
+      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, ...webProbeArgs(env)],
       env,
       root
     )
@@ -3983,7 +4152,15 @@ print("CD5E_PURE_GUARDS_OK")
     expect(fs.readFileSync(apiPlist)).toEqual(snapBefore.api)
 
     const rSkipReg = runPyMigrate(
-      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, '--skip-registry-update'],
+      [
+        'restore',
+        '--backup-dir',
+        backupDir,
+        '--old-sha',
+        OLD_SHA,
+        '--skip-registry-update',
+        ...webProbeArgs(env),
+      ],
       env,
       root
     )
@@ -4035,7 +4212,15 @@ print("CD5E_PURE_GUARDS_OK")
 
     fs.writeFileSync(lctlLog, '')
     const rSkipMissingPd = runPyMigrate(
-      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, '--skip-registry-update'],
+      [
+        'restore',
+        '--backup-dir',
+        backupDir,
+        '--old-sha',
+        OLD_SHA,
+        '--skip-registry-update',
+        ...webProbeArgs(env),
+      ],
       env,
       root
     )
@@ -4054,7 +4239,15 @@ print("CD5E_PURE_GUARDS_OK")
       0o644
     )
     const rSkipReadableEnabled = runPyMigrate(
-      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, '--skip-registry-update'],
+      [
+        'restore',
+        '--backup-dir',
+        backupDir,
+        '--old-sha',
+        OLD_SHA,
+        '--skip-registry-update',
+        ...webProbeArgs(env),
+      ],
       env,
       root
     )
@@ -4079,7 +4272,7 @@ print("CD5E_PURE_GUARDS_OK")
     const apiSnapMissingReg = fs.readFileSync(apiPlist)
     fs.writeFileSync(lctlLog, '')
     const rRestoreMissingNoFlag = runPyMigrate(
-      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA],
+      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, ...webProbeArgs(env)],
       env,
       root
     )
@@ -4089,7 +4282,15 @@ print("CD5E_PURE_GUARDS_OK")
     expect(fs.readFileSync(apiPlist)).toEqual(apiSnapMissingReg)
 
     const rRestoreMissingWithFlag = runPyMigrate(
-      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, '--skip-registry-update'],
+      [
+        'restore',
+        '--backup-dir',
+        backupDir,
+        '--old-sha',
+        OLD_SHA,
+        '--skip-registry-update',
+        ...webProbeArgs(env),
+      ],
       env,
       root
     )
@@ -4113,7 +4314,15 @@ print("CD5E_PURE_GUARDS_OK")
     expect(runPyMigrate(['plists', '--backup-dir', backupDir], env, root).status).not.toBe(0)
     fs.writeFileSync(lctlLog, '')
     const rRestoreSymlinkReg = runPyMigrate(
-      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, '--skip-registry-update'],
+      [
+        'restore',
+        '--backup-dir',
+        backupDir,
+        '--old-sha',
+        OLD_SHA,
+        '--skip-registry-update',
+        ...webProbeArgs(env),
+      ],
       env,
       root
     )
@@ -4134,7 +4343,7 @@ print("CD5E_PURE_GUARDS_OK")
     )
     expect(runPyMigrate(['plists', '--backup-dir', backupDir], env, root).status).toBe(0)
     const rNormalRestore = runPyMigrate(
-      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA],
+      ['restore', '--backup-dir', backupDir, '--old-sha', OLD_SHA, ...webProbeArgs(env)],
       env,
       root
     )
@@ -4154,7 +4363,15 @@ print("CD5E_PURE_GUARDS_OK")
     })
     writePlist(env, root, webBeforePath, {
       label: WEB_LABEL,
-      programArgs: [process.execPath, '-e', 'setTimeout(() => {}, 15000)'],
+      // 退回的 3002 必須限定只聽本機（PD-31 第 5 輪）；`--` 之後的參數 node 不解析
+      programArgs: [
+        process.execPath,
+        '-e',
+        'setTimeout(() => {}, 15000)',
+        '--',
+        '--host',
+        '127.0.0.1',
+      ],
       workingDir: relOld,
     })
     const t0 = Date.now()
@@ -4240,10 +4457,12 @@ print("CD5E_PURE_GUARDS_OK")
         HOST: '127.0.0.1',
         PORT: String(apiPort),
         STORAGE_LOCAL_DATA_DIR: dataDir,
+        ...API_PROXY_FIXTURE_ENV,
       },
     })
     writePlist(env, root, webPlist, {
       label: WEB_LABEL,
+      envVars: webProxyEnv(env),
       programArgs: [
         process.execPath,
         path.join(relOld, 'scripts', 'local-preview-server.mjs'),
@@ -4277,7 +4496,11 @@ print("CD5E_PURE_GUARDS_OK")
     ).toBe(0)
     expect(runPyMigrate(['plists', '--backup-dir', backupDir], env, root).status).toBe(0)
     expect(
-      runPyMigrate(['reload', '--sha', SHA_V1, '--backup-dir', backupDir], env, root).status
+      runPyMigrate(
+        ['reload', '--sha', SHA_V1, '--backup-dir', backupDir, ...webProbeArgs(env)],
+        env,
+        root
+      ).status
     ).toBe(0)
     expect(
       runPyMigrate(['seed-state', '--sha', SHA_V1, '--backup-dir', backupDir], env, root).status
@@ -4669,7 +4892,7 @@ print("CD5E_PURE_GUARDS_OK")
     seedReceipt('seed-state', { sha: SHA_V1 })
     expect(
       runPyMigrate(
-        ['reload', '--sha', SHA_V1, '--backup-dir', backupDir],
+        ['reload', '--sha', SHA_V1, '--backup-dir', backupDir, ...webProbeArgs(env)],
         { ...env, FAKE_LCTL_FAIL_BOOTSTRAP_LABEL: API_LABEL },
         root
       ).status
@@ -4680,4 +4903,504 @@ print("CD5E_PURE_GUARDS_OK")
       runPyMigrate(['seed-state', '--sha', SHA_V1, '--backup-dir', backupDir], env, root).status
     ).not.toBe(0)
   }, 90_000)
+
+  it('PD-31 第 3 輪：排練 restore／reload 遇到指向正式憑證或正式 API 的 3002 plist，在寫檔與 bootout 前中止', () => {
+    const root = makeTempDir('pd-mig-pd31-cmd-')
+    const env = buildIsolatedEnv(root, { apiPort: 18620, webPort: 18622 })
+    const r = runPyEval(
+      env,
+      root,
+      `import argparse, importlib.util, json, os, plistlib
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("pd_migrate", ${JSON.stringify(PD_MIGRATE_PY)})
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+cfg = mod.validate_runtime_config()
+assert cfg["mode"] == "rehearsal", cfg["mode"]
+rt = Path(cfg["rt"])
+sha = ${JSON.stringify(SHA_V1)}
+(rt / "releases" / sha / "scripts").mkdir(parents=True, exist_ok=True)
+if not (rt / "current").is_symlink():
+    os.symlink(str(rt / "releases" / sha), str(rt / "current"))
+cd_root = Path(cfg["cd_root"]); cd_root.mkdir(parents=True, exist_ok=True)
+(cd_root / "registry.json").write_text(json.dumps({"repos": [{"repo": mod.REPO_KEY, "enabled": False}]}))
+bkp = rt / "migration-backups" / "pd31"; bkp.mkdir(parents=True, exist_ok=True)
+for step in ("backup", "plists"):
+    (bkp / f"receipt-{step}.json").write_text(json.dumps({"ok": True, "step": step, "mode": "rehearsal", "old_sha": ${JSON.stringify(OLD_SHA)}}))
+la = Path(cfg["launch_agents_dir"]); la.mkdir(parents=True, exist_ok=True)
+def doc(label, script, env_vars=None, host="127.0.0.1"):
+    d = {"Label": label, "ProgramArguments": ["/usr/bin/true", str(rt / "releases" / ${JSON.stringify(OLD_SHA)} / "scripts" / script)], "WorkingDirectory": str(rt / "releases" / ${JSON.stringify(OLD_SHA)})}
+    if script == "local-preview-server.mjs":
+        d["ProgramArguments"] += ["serve"] + (["--host", host] if host else [])
+    if env_vars is not None:
+        d["EnvironmentVariables"] = env_vars
+    return d
+# 隔離根內的假憑證檔先備妥，讓「路徑在根內、只有上游指正式 3000」那一組真的只因上游被擋
+(rt / "f").mkdir(parents=True, exist_ok=True)
+for _name in ("h", "s"):
+    (rt / "f" / _name).write_text("x\\n"); os.chmod(rt / "f" / _name, 0o600)
+prod_like = {"PD_PREVIEW_HTPASSWD_FILE": "/Users/someone/.config/jcv/portfolio-dashboard/apache/htpasswd", "PD_PREVIEW_PROXY_SECRET_FILE": "/Users/someone/.config/jcv/portfolio-dashboard/apache/proxy-secret.conf", "PD_PREVIEW_API_UPSTREAM": "http://127.0.0.1:3000"}
+inside = {"PD_PREVIEW_HTPASSWD_FILE": str(rt / "f" / "h"), "PD_PREVIEW_PROXY_SECRET_FILE": str(rt / "f" / "s"), "PD_PREVIEW_API_UPSTREAM": "http://127.0.0.1:3000"}
+api_doc = doc(cfg["api_label"], "vercel-api-server.mjs", {"EXPECTED_REPO_DIR": str(rt / "releases" / ${JSON.stringify(OLD_SHA)})})
+booted = []
+mod._bootout_and_wait = lambda *a, **k: booted.append("bootout")
+mod._bootstrap_both = lambda *a, **k: booted.append("bootstrap")
+
+# restore：.plist.before 指向正式憑證 → 中止，生效路徑沒被寫
+for web_env in (prod_like, inside):
+    (bkp / f"{cfg['api_label']}.plist.before").write_bytes(plistlib.dumps(api_doc))
+    (bkp / f"{cfg['web_label']}.plist.before").write_bytes(plistlib.dumps(doc(cfg["web_label"], "local-preview-server.mjs", web_env)))
+    ns = argparse.Namespace(backup_dir=str(bkp), old_sha=${JSON.stringify(OLD_SHA)}, lock_wait_sec=1, skip_registry_update=False, quarantine_drifted_release=False, bootout_timeout_sec=1, ready_timeout_sec=1)
+    try:
+        mod.cmd_restore(cfg, ns)
+        raise AssertionError("expected restore rejection")
+    except mod.MigrateError as exc:
+        assert "排練模式中止（restore）" in str(exc), str(exc)
+    assert not (la / f"{cfg['web_label']}.plist").exists()
+
+# reload：生效 Web plist 指向正式憑證／正式上游 → 中止，未 bootout、未寫收據
+(la / f"{cfg['api_label']}.plist").write_bytes(plistlib.dumps(api_doc))
+for web_env in (prod_like, inside):
+    (la / f"{cfg['web_label']}.plist").write_bytes(plistlib.dumps(doc(cfg["web_label"], "local-preview-server.mjs", web_env)))
+    ns = argparse.Namespace(sha=sha, backup_dir=str(bkp), wait_timeout_sec=1)
+    try:
+        mod.cmd_reload(cfg, ns)
+        raise AssertionError("expected reload rejection")
+    except mod.MigrateError as exc:
+        assert "排練模式中止（reload）" in str(exc), str(exc)
+assert booted == [], booted
+assert not (bkp / "receipt-reload.json").exists()
+
+# reload：目標 release 有轉接功能時，停舊前先跑 check-auth＋備妥帶身分帳密檔；停舊後匿名 401＋帶身分探測都過才寫收據
+import shutil
+class P:
+    stdout = '{"ok":true}'
+mod.run_cmd = lambda *a, **k: P()
+mod.check_blackout_window = lambda *a, **k: None
+fdir = rt / "f"; fdir.mkdir(parents=True, exist_ok=True)
+(fdir / "h").write_text("demo:{SHA}gK/dqeqJbqYjghGCV9SIeHlNZsQ=\\n"); os.chmod(fdir / "h", 0o600)
+(fdir / "s").write_text("pd31-fake-rehearsal-secret\\n"); os.chmod(fdir / "s", 0o600)
+(fdir / "probe").write_text("demo:pd31-fake-pass\\n"); os.chmod(fdir / "probe", 0o600)
+good = {"PD_PREVIEW_HTPASSWD_FILE": str(fdir / "h"), "PD_PREVIEW_PROXY_SECRET_FILE": str(fdir / "s"), "PD_PREVIEW_API_UPSTREAM": f"http://127.0.0.1:{cfg['api_port']}"}
+(la / f"{cfg['web_label']}.plist").write_bytes(plistlib.dumps(doc(cfg["web_label"], "local-preview-server.mjs", good)))
+server = rt / "releases" / sha / "scripts" / "local-preview-server.mjs"
+shutil.copyfile(${JSON.stringify(path.join(REPO_ROOT, 'scripts', 'local-preview-server.mjs'))}, server)
+calls = []
+def ns(probe=str(fdir / "probe")):
+    return argparse.Namespace(sha=sha, backup_dir=str(bkp), wait_timeout_sec=1, web_probe_auth_file=probe)
+def expect_abort(namespace, needle):
+    booted.clear()
+    try:
+        mod.cmd_reload(cfg, namespace)
+        raise AssertionError(f"expected reload abort: {needle}")
+    except mod.MigrateError as exc:
+        assert needle in str(exc), str(exc)
+    assert booted == [], booted
+    assert not (bkp / "receipt-reload.json").exists()
+
+# (3) 停舊前：缺帶身分帳密檔、帳密檔權限太寬、check-auth 失敗（htpasswd 群組可寫、雜湊格式不支援）、plist 沒轉接設定 → 中止、未 bootout
+expect_abort(ns(None), "--web-probe-auth-file")
+os.chmod(fdir / "probe", 0o644); expect_abort(ns(), "0600"); os.chmod(fdir / "probe", 0o600)
+os.chmod(fdir / "h", 0o666); expect_abort(ns(), "3002 check-auth 失敗"); os.chmod(fdir / "h", 0o600)
+(fdir / "h").write_text("demo:$2y$05$abcdefghijklmnopqrstuvABCDEFGHIJKLMNOPQRSTUVWXYZ01234\\n")
+expect_abort(ns(), "3002 check-auth 失敗")
+(fdir / "h").write_text("demo:{SHA}gK/dqeqJbqYjghGCV9SIeHlNZsQ=\\n")
+(la / f"{cfg['web_label']}.plist").write_bytes(plistlib.dumps(doc(cfg["web_label"], "local-preview-server.mjs", {})))
+expect_abort(ns(), "Web plist 沒有轉接設定")
+# 第 5 輪：Web plist 沒限定只聽本機（沒 --host＝萬用位址，或 --host ::）→ 停舊前中止
+for bad_host in (None, "::"):
+    (la / f"{cfg['web_label']}.plist").write_bytes(plistlib.dumps(doc(cfg["web_label"], "local-preview-server.mjs", good, host=bad_host)))
+    expect_abort(ns(), "沒有限定 3002 只聽本機")
+(la / f"{cfg['web_label']}.plist").write_bytes(plistlib.dumps(doc(cfg["web_label"], "local-preview-server.mjs", good)))
+# 第 5 輪：驗收帳密不符 htpasswd（密碼錯）→ 停舊前中止，錯誤訊息不含帳密
+(fdir / "probe").write_text("demo:wrong-pass\\n"); os.chmod(fdir / "probe", 0o600)
+try:
+    mod.cmd_reload(cfg, ns())
+    raise AssertionError("expected probe mismatch abort")
+except mod.MigrateError as exc:
+    assert "不符 htpasswd" in str(exc) and "wrong-pass" not in str(exc), str(exc)
+assert booted == [], booted
+(fdir / "probe").write_text("demo:pd31-fake-pass\\n"); os.chmod(fdir / "probe", 0o600)
+# 第 6 輪：check-auth exit 0 且其他欄位合格，但缺 probe，仍須在 bootout 前中止。
+from unittest.mock import patch
+check_auth_stub = {"ok": True, "users": 1, "schemes": ["SHA"], "upstream": good["PD_PREVIEW_API_UPSTREAM"]}
+server.write_text("// PD_PREVIEW_HTPASSWD_FILE\\nconsole.log(JSON.stringify(" + json.dumps(check_auth_stub) + "))\\n")
+try:
+    with patch.object(mod, "_bootout_and_wait", side_effect=AssertionError("check-auth without probe reached bootout")):
+        expect_abort(ns(), "3002 check-auth 失敗（exit 0）")
+finally:
+    shutil.copyfile(${JSON.stringify(path.join(REPO_ROOT, 'scripts', 'local-preview-server.mjs'))}, server)
+# 第 5 輪：上游不是本次 API 埠（正式模式也要擋；排練守門先關掉，只驗新檢查）
+_orig_reh = mod.validate_rehearsal_web_proxy
+mod.validate_rehearsal_web_proxy = lambda *a, **k: None
+wrong_up = dict(good, PD_PREVIEW_API_UPSTREAM=f"http://127.0.0.1:{int(cfg['api_port']) + 1}")
+(la / f"{cfg['web_label']}.plist").write_bytes(plistlib.dumps(doc(cfg["web_label"], "local-preview-server.mjs", wrong_up)))
+expect_abort(ns(), "不是本次 API 埠")
+mod.validate_rehearsal_web_proxy = _orig_reh
+(la / f"{cfg['web_label']}.plist").write_bytes(plistlib.dumps(doc(cfg["web_label"], "local-preview-server.mjs", good)))
+# 第 5 輪：已有成功收據時重跑 reload 在新檢查失敗 → 舊收據（含下游）作廢，seed-state 不能往下走
+for step in ("reload", "seed-state"):
+    (bkp / f"receipt-{step}.json").write_text(json.dumps({"schema": "jcv.pd-migrate-receipt/v1", "ok": True, "step": step, "mode": "rehearsal", "sha": sha}))
+expect_abort(ns(None), "--web-probe-auth-file")
+assert not (bkp / "receipt-seed-state.json").exists()
+try:
+    mod.cmd_seed_state(cfg, argparse.Namespace(sha=sha, backup_dir=str(bkp), lock_wait_sec=1))
+    raise AssertionError("expected seed-state to refuse")
+except mod.MigrateError as exc:
+    assert "缺少前置步驟收據" in str(exc) and "reload" in str(exc), str(exc)
+
+# (4) 停舊後：匿名 401 過了，但帶身分探測失敗（密鑰錯／上游版本錯）→ 不寫收據
+mod.wait_web_bootstrap_unauthorized = lambda port, timeout: calls.append(("anon", port)) or 401
+def probe_fail(port, s, creds, timeout):
+    calls.append(("probe", port, s, creds[0]))
+    raise mod.MigrateError("3002 帶身分驗收失敗：帶身分 POST /api/session/bootstrap 應回 200，實得 401")
+mod.probe_web_proxy_identity = probe_fail
+try:
+    mod.cmd_reload(cfg, ns())
+    raise AssertionError("expected reload to fail on identity probe")
+except mod.MigrateError as exc:
+    assert "帶身分驗收失敗" in str(exc), str(exc)
+assert calls == [("anon", cfg["web_port"]), ("probe", cfg["web_port"], sha, "demo")], calls
+assert not (bkp / "receipt-reload.json").exists()
+calls.clear()
+mod.probe_web_proxy_identity = lambda port, s, creds, timeout: calls.append(("probe", port)) or None
+mod.cmd_reload(cfg, ns())
+assert calls == [("anon", cfg["web_port"]), ("probe", cfg["web_port"])], calls
+receipt = (bkp / "receipt-reload.json").read_text()
+assert json.loads(receipt)["web_proxy_checked"] is True
+assert isinstance(json.loads(receipt)["web_loopback_only_checked_addrs"], int)
+assert "pd31-fake-pass" not in receipt
+# 回退到沒有轉接功能的舊版：不需帳密檔、不跑 check-auth 與探測
+server.write_text("// PD-20 static only")
+calls.clear()
+mod.cmd_reload(cfg, ns(None))
+assert calls == [], calls
+assert json.loads((bkp / "receipt-reload.json").read_text())["web_proxy_checked"] is False
+print("PD31_CMD_GUARDS_OK")`
+    )
+    expect(r.stderr).toBe('')
+    expect(r.status).toBe(0)
+    expect(r.stdout).toContain('PD31_CMD_GUARDS_OK')
+  })
+
+  it('PD-31 第 5 輪：restore 依還原版本能力驗收 3002、退回一律只聽本機；非本機位址連得到就不寫收據', () => {
+    const root = makeTempDir('pd-mig-pd31r5-')
+    const env = buildIsolatedEnv(root, { apiPort: 18630, webPort: 18632 })
+    const r = runPyEval(
+      env,
+      root,
+      `import argparse, importlib.util, json, os, plistlib, shutil, subprocess
+from pathlib import Path
+from unittest.mock import MagicMock, call, patch
+spec = importlib.util.spec_from_file_location("pd_migrate", ${JSON.stringify(PD_MIGRATE_PY)})
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+cfg = mod.validate_runtime_config()
+assert cfg["mode"] == "rehearsal" and cfg["web_host"] == "127.0.0.1", cfg
+rt = Path(cfg["rt"])
+old = ${JSON.stringify(OLD_SHA)}
+rel = rt / "releases" / old
+(rel / "scripts").mkdir(parents=True, exist_ok=True); (rel / "dist").mkdir(parents=True, exist_ok=True)
+server = rel / "scripts" / "local-preview-server.mjs"
+shutil.copyfile(${JSON.stringify(path.join(REPO_ROOT, 'scripts', 'local-preview-server.mjs'))}, server)
+cd_root = Path(cfg["cd_root"]); cd_root.mkdir(parents=True, exist_ok=True)
+(cd_root / "registry.json").write_text(json.dumps({"repos": [{"repo": mod.REPO_KEY, "enabled": False}]}))
+bkp = rt / "migration-backups" / "pd31r5"; bkp.mkdir(parents=True, exist_ok=True)
+(bkp / "receipt-backup.json").write_text(json.dumps({"schema": "jcv.pd-migrate-receipt/v1", "ok": True, "step": "backup", "mode": "rehearsal", "old_sha": old}))
+la = Path(cfg["launch_agents_dir"]); la.mkdir(parents=True, exist_ok=True)
+fdir = rt / "f"; fdir.mkdir(parents=True, exist_ok=True)
+for name, text in (("h", "demo:{SHA}gK/dqeqJbqYjghGCV9SIeHlNZsQ=\\n"), ("s", "pd31-fake-rehearsal-secret\\n"), ("probe", "demo:pd31-fake-pass\\n")):
+    (fdir / name).write_text(text); os.chmod(fdir / name, 0o600)
+good = {"PD_PREVIEW_HTPASSWD_FILE": str(fdir / "h"), "PD_PREVIEW_PROXY_SECRET_FILE": str(fdir / "s"), "PD_PREVIEW_API_UPSTREAM": f"http://127.0.0.1:{cfg['api_port']}"}
+api_doc = {"Label": cfg["api_label"], "ProgramArguments": ["/usr/bin/true", str(rel / "scripts" / "vercel-api-server.mjs")], "WorkingDirectory": str(rel), "EnvironmentVariables": {"EXPECTED_REPO_DIR": str(rel)}}
+def web_doc(env_vars, args_tail):
+    d = {"Label": cfg["web_label"], "ProgramArguments": ["/usr/bin/true", str(server)] + args_tail, "WorkingDirectory": str(rel)}
+    if env_vars is not None:
+        d["EnvironmentVariables"] = env_vars
+    return d
+calls = []
+mod._bootout_and_wait = lambda *a, **k: calls.append("bootout")
+mod._bootstrap_both = lambda *a, **k: calls.append("bootstrap")
+mod.is_port_listening = lambda port: True
+mod.http_get_json = lambda url, timeout=5.0: (200, {"gitCommit": old})
+mod.http_get_status = lambda url, timeout=5.0: 200
+mod.wait_web_bootstrap_unauthorized = lambda port, timeout, step="reload": calls.append(("anon", step)) or 401
+mod.probe_web_proxy_identity = lambda port, s, creds, timeout, step="reload": calls.append(("probe", s, step, creds[0]))
+real_verify = mod.verify_web_loopback_only
+mod.verify_web_loopback_only = lambda c, step: calls.append(("loopback-only", step)) or 0
+def ns(probe=str(fdir / "probe")):
+    return argparse.Namespace(backup_dir=str(bkp), old_sha=old, lock_wait_sec=1, skip_registry_update=False, quarantine_drifted_release=False, bootout_timeout_sec=1, ready_timeout_sec=1, web_probe_auth_file=probe)
+def put_before(wdoc):
+    (bkp / f"{cfg['api_label']}.plist.before").write_bytes(plistlib.dumps(api_doc))
+    (bkp / f"{cfg['web_label']}.plist.before").write_bytes(plistlib.dumps(wdoc))
+    for p in la.glob("*.plist"):
+        p.unlink()
+    for p in bkp.glob("receipt-restore*"):
+        p.unlink()
+    calls.clear()
+def expect_abort(needle, namespace=None):
+    try:
+        mod.cmd_restore(cfg, namespace or ns())
+        raise AssertionError(f"expected restore abort: {needle}")
+    except mod.MigrateError as exc:
+        assert needle in str(exc), str(exc)
+    assert "bootout" not in calls, calls
+    assert not (la / f"{cfg['web_label']}.plist").exists()
+    assert not (bkp / "receipt-restore.json").exists()
+
+# (1) 還原版本有轉接功能、備份 plist 有轉接設定：缺驗收帳密檔／帳密不符 htpasswd → 停舊前中止、不寫 plist
+put_before(web_doc(good, ["serve", "--root", str(rel / "dist"), "--host", "127.0.0.1"]))
+expect_abort("restore 需要 --web-probe-auth-file", ns(None))
+(fdir / "probe").write_text("demo:nope\\n"); os.chmod(fdir / "probe", 0o600)
+expect_abort("不符 htpasswd")
+(fdir / "probe").write_text("demo:pd31-fake-pass\\n"); os.chmod(fdir / "probe", 0o600)
+# 通過：經 3002 匿名 401＋帶身分探測（版本＝old_sha），且驗「非本機連不上」後才寫收據；plist 原樣還原
+assert mod.cmd_restore(cfg, ns()) == 0
+assert calls[-3:] == [("anon", "restore"), ("probe", old, "restore", "demo"), ("loopback-only", "restore")], calls
+rec = json.loads((bkp / "receipt-restore.json").read_text())
+assert rec["web_proxy_checked"] is True and rec["web_host_forced_loopback"] is False, rec
+assert "pd31-fake-pass" not in (bkp / "receipt-restore.json").read_text()
+assert (la / f"{cfg['web_label']}.plist").read_bytes() == (bkp / f"{cfg['web_label']}.plist.before").read_bytes()
+
+# (2) 帶身分探測失敗 → 不寫收據
+put_before(web_doc(good, ["serve", "--root", str(rel / "dist"), "--host", "127.0.0.1"]))
+def probe_fail(port, s, creds, timeout, step="reload"):
+    raise mod.MigrateError(f"3002 帶身分驗收失敗：x；不寫 {step} 收據")
+mod.probe_web_proxy_identity = probe_fail
+try:
+    mod.cmd_restore(cfg, ns()); raise AssertionError("expected identity failure")
+except mod.MigrateError as exc:
+    assert "不寫 restore 收據" in str(exc), str(exc)
+assert not (bkp / "receipt-restore.json").exists()
+mod.probe_web_proxy_identity = lambda port, s, creds, timeout, step="reload": calls.append(("probe", s, step, creds[0]))
+
+# (3) 退回 PD-31 以前的版本（沒有帳密能力）＋備份 plist 是萬用位址 → 還原時改成 --host 127.0.0.1，其他不動；不需驗收帳密檔
+server.write_text("// PD-20 static only (no proxy)\\n")
+put_before(web_doc(None, ["serve", "--root", str(rel / "dist"), "--port", cfg["web_port"]]))
+assert mod.cmd_restore(cfg, ns(None)) == 0
+restored = plistlib.loads((la / f"{cfg['web_label']}.plist").read_bytes())
+assert restored["ProgramArguments"] == ["/usr/bin/true", str(server), "serve", "--root", str(rel / "dist"), "--port", cfg["web_port"], "--host", "127.0.0.1"], restored
+assert ("anon", "restore") not in calls and calls[-1] == ("loopback-only", "restore"), calls
+rec = json.loads((bkp / "receipt-restore.json").read_text())
+assert rec["web_host_forced_loopback"] is True and rec["web_proxy_checked"] is False, rec
+# 備份 plist 寫的是 --host :: → 一樣改成 127.0.0.1（取代，不重複）
+put_before(web_doc(None, ["serve", "--host", "::", "--root", str(rel / "dist")]))
+assert mod.cmd_restore(cfg, ns(None)) == 0
+args = plistlib.loads((la / f"{cfg['web_label']}.plist").read_bytes())["ProgramArguments"]
+assert args.count("--host") == 1 and args[-2:] == ["--host", "127.0.0.1"], args
+# 認不得的啟動形式（不是 local-preview-server.mjs serve）且沒限定本機 → 不猜、停舊前中止
+put_before(web_doc(None, ["--root", str(rel / "dist")]))
+expect_abort("無法安全補上 --host", ns(None))
+
+# (4) 用保留測試位址與 TCP 替身驗證真實守門函式，不在共享宿主開 listener。
+addrs = ["192.0.2.10", "2001:db8::10"]
+port = int(cfg["web_port"])
+probes = [call((addr, port), timeout=1.0) for addr in addrs]
+enumerated = subprocess.CompletedProcess([], 0, stdout=json.dumps(addrs))
+with patch.object(mod.subprocess, "run", return_value=enumerated):
+    with patch.object(mod.socket, "create_connection", side_effect=[ConnectionRefusedError(), MagicMock()]) as connect:
+        try:
+            real_verify(cfg, "restore")
+            raise AssertionError("expected reachable-off-loopback failure")
+        except mod.MigrateError as exc:
+            assert "在 1 個非本機位址上連得到" in str(exc), str(exc)
+            assert not any(a in str(exc) for a in addrs), "位址不得印出"
+        assert connect.call_args_list == probes
+    with patch.object(mod.socket, "create_connection", side_effect=ConnectionRefusedError) as connect:
+        assert real_verify(cfg, "restore") == len(addrs)
+        assert connect.call_args_list == probes
+print("PD31_R5_RESTORE_OK")`
+    )
+    expect(r.stderr).toBe('')
+    expect(r.status).toBe(0)
+    expect(r.stdout).toContain('PD31_R5_RESTORE_OK')
+  })
+
+  it('PD-31：plists 保留 3002 轉接環境變數、上游改指本次 API 埠；argv 設定、半套、相對路徑、排練越界都中止', () => {
+    const root = makeTempDir('pd-mig-pd31-')
+    const env = buildIsolatedEnv(root, { apiPort: 18610, webPort: 18612 })
+    const r = runPyEval(
+      env,
+      root,
+      `import importlib.util
+spec = importlib.util.spec_from_file_location("pd_migrate", ${JSON.stringify(PD_MIGRATE_PY)})
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+import os, tempfile
+R = tempfile.mkdtemp(prefix="pd31-reh-")
+os.makedirs(os.path.join(R, "a"))
+for _f in ("a/htpasswd", "a/s", "h", "s"):
+    with open(os.path.join(R, _f), "w") as _fh:
+        _fh.write("x\\n")
+OUT = tempfile.mkdtemp(prefix="pd31-outside-")
+with open(os.path.join(OUT, "htpasswd"), "w") as _fh:
+    _fh.write("x\\n")
+os.symlink(os.path.join(OUT, "htpasswd"), os.path.join(R, "a", "link-out"))
+prod = {"mode": "prod", "rt": "/rt", "api_port": "3000"}
+reh = {"mode": "rehearsal", "rt": R, "api_port": "18610"}
+args = ["node", "/old/scripts/local-preview-server.mjs", "serve", "--root", "/old/dist", "--port", "3002"]
+base_env = {"PATH": "/usr/bin:/bin"}
+assert mod.normalize_web_proxy_env(base_env, args, prod) == base_env
+assert mod.normalize_web_proxy_env(None, args, prod) == {}
+full = dict(base_env, PD_PREVIEW_HTPASSWD_FILE="/cfg/htpasswd", PD_PREVIEW_PROXY_SECRET_FILE="/cfg/proxy-secret.conf", PD_PREVIEW_API_UPSTREAM="http://127.0.0.1:3000")
+assert mod.normalize_web_proxy_env(full, args, dict(prod, api_port="3100"))["PD_PREVIEW_API_UPSTREAM"] == "http://127.0.0.1:3100"
+reh_full = dict(full, PD_PREVIEW_HTPASSWD_FILE=R + "/a/htpasswd", PD_PREVIEW_PROXY_SECRET_FILE=R + "/a/s")
+out = mod.normalize_web_proxy_env(reh_full, args, reh)
+assert out["PD_PREVIEW_API_UPSTREAM"] == "http://127.0.0.1:18610" and out["PD_PREVIEW_HTPASSWD_FILE"] == R + "/a/htpasswd"
+bad_cases = (
+    (full, args + ["--htpasswd", "/cfg/htpasswd"], prod),
+    (base_env, args + ["--api-upstream", "http://127.0.0.1:3000"], prod),
+    (dict(base_env, PD_PREVIEW_HTPASSWD_FILE="/cfg/htpasswd"), args, prod),
+    (dict(base_env, PD_PREVIEW_API_UPSTREAM="http://127.0.0.1:3000"), args, prod),
+    (dict(full, PD_PREVIEW_HTPASSWD_FILE="cfg/htpasswd"), args, prod),
+    (dict(full, PD_PREVIEW_PROXY_SECRET_FILE=" "), args, prod),
+    (full, args, reh),
+    # 第 4 輪 (2)：原值解析；尾端空白、符號連結指到根外、不存在都擋
+    (dict(reh_full, PD_PREVIEW_HTPASSWD_FILE=R + "/a/htpasswd "), args, reh),
+    (dict(reh_full, PD_PREVIEW_HTPASSWD_FILE=R + "/a/link-out"), args, reh),
+    (dict(reh_full, PD_PREVIEW_HTPASSWD_FILE=R + "/a/missing"), args, reh),
+)
+for env_in, argv, cfg in bad_cases:
+    try:
+        mod.normalize_web_proxy_env(env_in, argv, cfg)
+        raise AssertionError(f"expected rejection for {env_in} {argv} {cfg['mode']}")
+    except mod.MigrateError:
+        pass
+# 第 3 輪 (1)：排練 restore／reload 前驗實際載入的 3002 plist
+reh_doc = {"ProgramArguments": args, "EnvironmentVariables": reh_full}
+reh_doc_ok = {"ProgramArguments": args, "EnvironmentVariables": out}
+mod.validate_rehearsal_web_proxy(reh_doc_ok, reh, "restore")
+mod.validate_rehearsal_web_proxy({"ProgramArguments": args, "EnvironmentVariables": base_env}, reh, "restore")
+mod.validate_rehearsal_web_proxy({"ProgramArguments": args, "EnvironmentVariables": full}, prod, "restore")
+reh_bad_docs = (
+    {"ProgramArguments": args, "EnvironmentVariables": full},
+    reh_doc,
+    {"ProgramArguments": args, "EnvironmentVariables": dict(out, PD_PREVIEW_API_UPSTREAM="http://127.0.0.1:3000")},
+    {"ProgramArguments": args, "EnvironmentVariables": {k: v for k, v in out.items() if k != "PD_PREVIEW_API_UPSTREAM"}},
+    {"ProgramArguments": args, "EnvironmentVariables": dict(out, PD_PREVIEW_HTPASSWD_FILE="/cfg/htpasswd")},
+    {"ProgramArguments": args, "EnvironmentVariables": dict(out, PD_PREVIEW_PROXY_SECRET_FILE="reh/a/s")},
+    {"ProgramArguments": args + ["--htpasswd", "/cfg/htpasswd", "--proxy-secret-file", R + "/s", "--api-upstream", "http://127.0.0.1:18610"]},
+    {"ProgramArguments": args + ["--htpasswd", R + "/h", "--proxy-secret-file", R + "/s"]},
+    # 第 4 輪 (2)：argv 原值（不去空白）：尾端空白的路徑在根內不存在、node 會照原值開檔
+    {"ProgramArguments": args + ["--htpasswd", R + "/h ", "--proxy-secret-file", R + "/s", "--api-upstream", "http://127.0.0.1:18610"]},
+    {"ProgramArguments": args + ["--htpasswd", R + "/a/link-out", "--proxy-secret-file", R + "/s", "--api-upstream", "http://127.0.0.1:18610"]},
+    {"ProgramArguments": args + ["--htpasswd", R + "/h", "--proxy-secret-file", R + "/../" + os.path.basename(OUT) + "/htpasswd", "--api-upstream", "http://127.0.0.1:18610"]},
+    {"ProgramArguments": args + ["--htpasswd", R + "/h", "--proxy-secret-file", R + "/s", "--api-upstream", "http://127.0.0.1:18610 "]},
+    {"ProgramArguments": args, "EnvironmentVariables": dict(out, PD_PREVIEW_API_UPSTREAM=" http://127.0.0.1:18610")},
+    {"ProgramArguments": args, "EnvironmentVariables": dict(out, PD_PREVIEW_PROXY_SECRET_FILE=R + "/a/s\\n")},
+)
+# argv 原值、全部在根內且上游明寫排練埠 → 放行
+mod.validate_rehearsal_web_proxy({"ProgramArguments": args + ["--htpasswd", R + "/h", "--proxy-secret-file", R + "/s", "--api-upstream", "http://127.0.0.1:18610/"]}, reh, "reload")
+for doc in reh_bad_docs:
+    try:
+        mod.validate_rehearsal_web_proxy(doc, reh, "reload")
+        raise AssertionError(f"expected rehearsal rejection for {doc}")
+    except mod.MigrateError as exc:
+        assert "排練模式中止（reload）" in str(exc), str(exc)
+
+# 第 3 輪 (3)：功能偵測與 401 驗收
+import tempfile, threading, http.server
+from pathlib import Path
+with tempfile.TemporaryDirectory() as td:
+    new_rel = Path(td) / "new"; (new_rel / "scripts").mkdir(parents=True)
+    (new_rel / "scripts" / "local-preview-server.mjs").write_text("const ENV = 'PD_PREVIEW_HTPASSWD_FILE'")
+    old_rel = Path(td) / "old"; (old_rel / "scripts").mkdir(parents=True)
+    (old_rel / "scripts" / "local-preview-server.mjs").write_text("// PD-20 static only")
+    assert mod.release_supports_web_proxy(new_rel) is True
+    assert mod.release_supports_web_proxy(old_rel) is False
+    assert mod.release_supports_web_proxy(Path(td) / "missing") is False
+
+codes = {"value": 405}
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.send_response(codes["value"]); self.send_header("Content-Length", "0"); self.end_headers()
+    def log_message(self, *a):
+        pass
+srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+port = str(srv.server_address[1])
+try:
+    mod.wait_web_bootstrap_unauthorized(port, 1.0)
+    raise AssertionError("expected 405 rejection")
+except mod.MigrateError as exc:
+    assert "實得 405" in str(exc) and "沒開 /api 轉接" in str(exc), str(exc)
+codes["value"] = 401
+assert mod.wait_web_bootstrap_unauthorized(port, 1.0) == 401
+srv.shutdown()
+
+# 第 4 輪 (4)＋minor：探測不跟隨重新導向（別處的 401／200 不能算數）；帶身分探測核對上游版本與密鑰
+import base64 as _b64
+import json
+SHA = "1" * 40
+state = {"redirect": True, "commit": SHA, "boot": 200, "seen": []}
+class Elsewhere(http.server.BaseHTTPRequestHandler):
+    def _send(self, code, body=b""):
+        self.send_response(code); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def do_POST(self):
+        self._send(401)
+    def do_GET(self):
+        self._send(200, json.dumps({"gitCommit": SHA}).encode())
+    def log_message(self, *a):
+        pass
+other = http.server.HTTPServer(("127.0.0.1", 0), Elsewhere)
+threading.Thread(target=other.serve_forever, daemon=True).start()
+class Web(http.server.BaseHTTPRequestHandler):
+    def _send(self, code, body=b"", extra=None):
+        self.send_response(code)
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def _auth_ok(self):
+        return self.headers.get("Authorization") == "Basic " + _b64.b64encode(b"demo:pd31-fake-pass").decode()
+    def do_POST(self):
+        state["seen"].append(("POST", self.path, self._auth_ok()))
+        if state["redirect"]:
+            return self._send(307, extra={"Location": f"http://127.0.0.1:{other.server_address[1]}{self.path}"})
+        if not self._auth_ok():
+            return self._send(401)
+        self._send(state["boot"], json.dumps({"ok": True}).encode() if state["boot"] == 200 else b'{"error":"Unauthorized"}')
+    def do_GET(self):
+        state["seen"].append(("GET", self.path, self._auth_ok()))
+        if state["redirect"]:
+            return self._send(302, extra={"Location": f"http://127.0.0.1:{other.server_address[1]}{self.path}"})
+        if not self._auth_ok():
+            return self._send(401)
+        self._send(200, json.dumps({"gitCommit": state["commit"]}).encode())
+    def log_message(self, *a):
+        pass
+web = http.server.HTTPServer(("127.0.0.1", 0), Web)
+threading.Thread(target=web.serve_forever, daemon=True).start()
+wport = str(web.server_address[1])
+creds = ("demo", "pd31-fake-pass")
+# 3002 回 307 轉去會回 401 的別處：匿名驗收不能算過
+try:
+    mod.wait_web_bootstrap_unauthorized(wport, 1.0)
+    raise AssertionError("redirected 401 must not count")
+except mod.MigrateError as exc:
+    assert "實得 307" in str(exc), str(exc)
+def probe_expect_fail(needle):
+    try:
+        mod.probe_web_proxy_identity(wport, SHA, creds, 1.0)
+        raise AssertionError("expected identity probe failure: " + needle)
+    except mod.MigrateError as exc:
+        assert needle in str(exc), str(exc)
+        assert "pd31-fake-pass" not in str(exc)
+probe_expect_fail("實得 302")
+state["redirect"] = False
+state["commit"] = "2" * 40
+probe_expect_fail("gitCommit")
+state["commit"] = SHA
+state["boot"] = 401
+probe_expect_fail("實得 401")
+state["boot"] = 200
+state["seen"].clear()
+mod.probe_web_proxy_identity(wport, SHA, creds, 1.0)
+assert state["seen"] == [("GET", "/healthz", True), ("POST", "/api/session/bootstrap", True)], state["seen"]
+web.shutdown(); other.shutdown()
+print("PD31_CARRY_OK")`
+    )
+    expect(r.stderr).toBe('')
+    expect(r.status).toBe(0)
+    expect(r.stdout).toContain('PD31_CARRY_OK')
+  })
 })

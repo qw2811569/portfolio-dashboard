@@ -330,7 +330,9 @@ describe('前景 server（共享宿主只開 loopback、非 3002）', () => {
     const raw = (target) =>
       new Promise((resolve, reject) => {
         const sock = net.connect({ host: '127.0.0.1', port }, () =>
-          sock.write(`GET ${target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`)
+          sock.write(
+            `GET ${target} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`
+          )
         )
         let data = ''
         sock.on('data', (d) => (data += d))
@@ -675,13 +677,29 @@ describe('launchd 範本：唯一前景主管', () => {
   const plist = () => fs.readFileSync(PLIST, 'utf8')
   const body = () => plist().replace(/<!--[\s\S]*?-->/g, '')
 
-  it('同 label、直接 exec 固定 node＋server、3002、不傳 --host', () => {
+  it('同 label、直接 exec 固定 node＋server、3002、只聽本機 127.0.0.1（PD-31 第 5 輪：維持 HA 止血、CD 回退也安全）', () => {
     const b = body()
     expect(b).toMatch(/<key>Label<\/key>\s*<string>com\.portfolio\.local-server<\/string>/)
     expect(b).toMatch(
-      /<string>__NODE_BIN__<\/string>\s*<string>__RUNTIME_ROOT__\/scripts\/local-preview-server\.mjs<\/string>\s*<string>serve<\/string>\s*<string>--root<\/string>\s*<string>__DIST_ROOT__<\/string>\s*<string>--port<\/string>\s*<string>3002<\/string>\s*<\/array>/
+      /<string>__NODE_BIN__<\/string>\s*<string>__RUNTIME_ROOT__\/scripts\/local-preview-server\.mjs<\/string>\s*<string>serve<\/string>\s*<string>--root<\/string>\s*<string>__DIST_ROOT__<\/string>\s*<string>--port<\/string>\s*<string>3002<\/string>\s*<string>--host<\/string>\s*<string>127\.0\.0\.1<\/string>\s*<\/array>/
     )
-    expect(b).not.toMatch(/--host|0\.0\.0\.0|127\.0\.0\.1|::1/)
+    // 除了 --host 127.0.0.1 與上游網址，不得出現其他 bind 位址（wildcard、IPv4-any、其他網卡）
+    const rest = b
+      .replace('http://127.0.0.1:__API_PORT__', '')
+      .replace(/<string>--host<\/string>\s*<string>127\.0\.0\.1<\/string>/, '')
+    expect(rest).not.toMatch(/--host|0\.0\.0\.0|127\.0\.0\.1|::1|<string>::<\/string>/)
+  })
+
+  it('PD-31 轉接設定走環境變數（回退到舊 release 時不會因未知參數拒啟）', () => {
+    const b = body()
+    expect(b).not.toMatch(/--htpasswd|--proxy-secret-file|--api-upstream/)
+    expect(b).toMatch(/<key>PD_PREVIEW_HTPASSWD_FILE<\/key>\s*<string>__HTPASSWD_FILE__<\/string>/)
+    expect(b).toMatch(
+      /<key>PD_PREVIEW_PROXY_SECRET_FILE<\/key>\s*<string>__PROXY_SECRET_FILE__<\/string>/
+    )
+    expect(b).toMatch(
+      /<key>PD_PREVIEW_API_UPSTREAM<\/key>\s*<string>http:\/\/127\.0\.0\.1:__API_PORT__<\/string>/
+    )
   })
 
   it('KeepAlive＋明確節流；沒有 StartInterval／AbandonProcessGroup／shell／npx', () => {
@@ -873,8 +891,20 @@ describe.runIf(ISOLATED && ISOLATION_PROBLEMS.length === 0)(
       `http://${ISO_V4}:${port}`,
       `http://[${ISO_V6}]:${port}`,
     ]
+    // PD-31 起 socket 歸屬與 HTTP 來源限制分開驗：隔離介面由本實例接到（selfProbe 以來源埠比對證明），
+    // 但從隔離介面位址（10.x／fd20:，非 loopback、非 tailnet）發出的 HTTP 請求會被本實例回 403。
+    async function expectLoopbackServedIfaceForbidden(root, port) {
+      const report = await verifyUrls({ root, urls: urls(port).slice(0, 2), assets: [ASSET] })
+      expect(report.results.filter((r) => !r.ok)).toEqual([])
+      expect(report.results).toHaveLength(4)
+      for (const base of urls(port).slice(2)) {
+        const res = await fetch(`${base}/`)
+        expect(res.status).toBe(403)
+        expect(await res.text()).toBe('Forbidden\n')
+      }
+    }
 
-    it('預設 `::`：kernel 單一 wildcard socket；IPv4／IPv6 × loopback／隔離介面都回同一實例的固定內容', async () => {
+    it('預設 `::`：kernel 單一 wildcard socket；IPv4／IPv6 × loopback／隔離介面都由同一實例接（loopback 回固定內容、隔離介面來源 403）', async () => {
       const root = makeDist()
       const port = await freePort()
       const srv = startServer(['serve', '--root', root, '--port', String(port)])
@@ -894,9 +924,7 @@ describe.runIf(ISOLATED && ISOLATION_PROBLEMS.length === 0)(
       expect(lines[0]).toMatch(new RegExp(`\\[::\\]:${port}\\b|\\*:${port}\\b`))
       expect(lines[0]).toContain(`pid=${srv.child.pid},`)
       expect(fs.readFileSync('/proc/sys/net/ipv6/bindv6only', 'utf8').trim()).toBe('0')
-      const report = await verifyUrls({ root, urls: urls(port), assets: [ASSET] })
-      expect(report.results.filter((r) => !r.ok)).toEqual([])
-      expect(report.results).toHaveLength(8)
+      await expectLoopbackServedIfaceForbidden(root, port)
     })
 
     // 每路預期（127.0.0.1, ::1, 隔離 v4, 隔離 v6）：fixture 回正確 HTML，所以該通的路要通、其他路要擋。
@@ -964,8 +992,7 @@ describe.runIf(ISOLATED && ISOLATION_PROBLEMS.length === 0)(
         expect.arrayContaining(['127.0.0.1', '::1', ISO_V4, ISO_V6])
       )
       expect(config.probeUnreachable.join(' ')).toContain('10.220.0.9')
-      const report = await verifyUrls({ root, urls: urls(port), assets: [ASSET] })
-      expect(report.ok).toBe(true)
+      await expectLoopbackServedIfaceForbidden(root, port)
     })
 
     it('bind 前一度連不上、bind 後確認歸屬本實例的位址：不列入 probeUnreachable，只記 preBindUnknown', async () => {

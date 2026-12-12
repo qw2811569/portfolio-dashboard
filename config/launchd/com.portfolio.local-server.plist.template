@@ -11,8 +11,21 @@
       30 秒節流限制（launchd.plist(5) 定義為限制啟動間隔，實際恢復時間待隔離 launchd 驗證）；
       不換埠、不終止占用者；`launchctl bootout` 受控卸載後不再起。
     * 不設 AbandonProcessGroup：卸載時整個程序群組一起收掉，不留孤兒。
-    * socket：local-preview-server.mjs 預設 `::`＋ipv6Only false（雙棧 wildcard）、埠 3002；
-      這裡刻意不傳 host 參數，避免被改成 loopback-only 或單一網卡。
+    * socket（PD-31 第 5 輪改）：固定 `host 127.0.0.1`、埠 3002，只聽本機。原因：HA 2026-12-12 16:18 已把
+      正式 3002 改成只聽 127.0.0.1（止血）；CD 回退到 PD-31 以前、沒有帳密能力的 release 時，同一份 plist
+      讓舊 server 也只聽本機（舊 server 接受 127.0.0.1），不會把前端資產匿名開給網路。要對 tailnet 開放
+      須另經 HA 與本人同意（建議用 Tailscale Serve 轉到 127.0.0.1:3002），不是改這個參數。
+
+  PD-31（HA 2026-12-12 裁 A2）：同埠把 /api/* 與 /healthz 轉給 API，先驗 Basic 帳密。
+    * 來源限制寫在程式裡，不靠參數：只收 loopback 與 tailnet（100.64.0.0/10、fd7a:115c:a1e0::/48），其餘 403；
+      loopback 免帳密還要 Host 是 127.0.0.1／[::1]／localhost（擋 DNS rebinding），其他 Host 要帳密。
+    * 設定走 EnvironmentVariables、不走 ProgramArguments：CD 回退到 PD-31 以前的 release 時，舊 server
+      會拒絕不認得的參數（3002 整個起不來），但會忽略不認得的環境變數（退回純靜態，服務仍在）。
+    * __HTPASSWD_FILE__      沿用 LAN Apache 的 htpasswd 絕對路徑（例如 /Users/<帳號>/.config/jcv/portfolio-dashboard/apache/htpasswd）
+    * __PROXY_SECRET_FILE__  沿用 LAN Apache 的 proxy-secret.conf 絕對路徑（同目錄；Apache RequestHeader 格式或單行密鑰都可）
+    * __API_PORT__           API 埠（正式為 3000；與 local.jcv.pd-api 範本同一個值）
+    兩個檔都必須是絕對路徑、一般檔、群組與其他人不可寫；啟動時讀一次，內容不進日誌。安裝前先跑 check-auth 子命令
+    （見 docs/runbooks/local-preview-3002.md），它只印帳號數與雜湊種類。三個 PD_PREVIEW_ 變數整段拿掉＝沒有 API 且只供 loopback（tailnet 一律 403）。
 -->
 <plist version="1.0">
 <dict>
@@ -27,6 +40,8 @@
     <string>__DIST_ROOT__</string>
     <string>--port</string>
     <string>3002</string>
+    <string>--host</string>
+    <string>127.0.0.1</string>
   </array>
   <key>WorkingDirectory</key>
   <string>__RUNTIME_ROOT__</string>
@@ -34,6 +49,12 @@
   <dict>
     <key>PATH</key>
     <string>/usr/bin:/bin</string>
+    <key>PD_PREVIEW_HTPASSWD_FILE</key>
+    <string>__HTPASSWD_FILE__</string>
+    <key>PD_PREVIEW_PROXY_SECRET_FILE</key>
+    <string>__PROXY_SECRET_FILE__</string>
+    <key>PD_PREVIEW_API_UPSTREAM</key>
+    <string>http://127.0.0.1:__API_PORT__</string>
   </dict>
   <key>RunAtLoad</key>
   <true/>

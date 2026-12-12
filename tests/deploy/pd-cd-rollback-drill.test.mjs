@@ -148,6 +148,12 @@ function buildDrillRelease(runtimeRoot, sha, { assetName, brokenWeb = false } = 
  * 重啟真正的 vercel-api-server.mjs 與 local-preview-server.mjs（或測試反證模式 noRestart）。
  */
 async function createFakeLaunchdSupervisor({ currentLink, configDir, apiPort, webPort }) {
+  // PD-31：比照 launchd 範本，3002 帶轉接設定（假帳密檔與假密鑰，只在暫存目錄），
+  // 新版 healthcheck 會要求有轉接功能的 release 匿名 bootstrap 回 401。
+  const htpasswdFile = path.join(configDir, 'pd31-fake-htpasswd')
+  const proxySecretFile = path.join(configDir, 'pd31-fake-proxy-secret.conf')
+  fs.writeFileSync(htpasswdFile, 'demo:{SHA}gK/dqeqJbqYjghGCV9SIeHlNZsQ=\n', { mode: 0o600 })
+  fs.writeFileSync(proxySecretFile, 'pd31-fake-drill-secret\n', { mode: 0o600 })
   /** @type {import('node:child_process').ChildProcess | null} */
   let apiProc = null
   /** @type {import('node:child_process').ChildProcess | null} */
@@ -213,6 +219,9 @@ async function createFakeLaunchdSupervisor({ currentLink, configDir, apiPort, we
         stdio: ['ignore', 'pipe', 'pipe'],
         env: {
           PATH: process.env.PATH || '/usr/bin:/bin',
+          PD_PREVIEW_HTPASSWD_FILE: htpasswdFile,
+          PD_PREVIEW_PROXY_SECRET_FILE: proxySecretFile,
+          PD_PREVIEW_API_UPSTREAM: `http://127.0.0.1:${apiPort}`,
         },
       }
     )

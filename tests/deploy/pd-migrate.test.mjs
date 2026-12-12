@@ -5089,6 +5089,92 @@ print("PD31_CMD_GUARDS_OK")`
     expect(r.stdout).toContain('PD31_CMD_GUARDS_OK')
   })
 
+  it('PD-33: reload checks the podcast login file from the effective Web plist', () => {
+    const root = makeTempDir('pd-mig-pd33-')
+    const env = buildIsolatedEnv(root)
+    const webEnv = webProxyEnv(env)
+    const fixtureDir = path.dirname(webEnv.PD_PREVIEW_HTPASSWD_FILE)
+    const loginFile = path.join(fixtureDir, 'podcast-login.json ')
+    const podcastProbe = path.join(fixtureDir, 'podcast-probe')
+    const password = 'pd33-fixture-password'
+    const salt = Buffer.alloc(16, 1)
+    const iterations = 210000
+    writeFile(
+      loginFile,
+      JSON.stringify({
+        user: 'podcast',
+        alg: 'pbkdf2-sha256',
+        iterations,
+        salt: salt.toString('base64'),
+        hash: crypto.pbkdf2Sync(password, salt, iterations, 32, 'sha256').toString('base64'),
+      }),
+      0o600
+    )
+    writeFile(podcastProbe, `podcast:${password}\n`, 0o600)
+
+    const r = runPyEval(
+      env,
+      root,
+      `import argparse, importlib.util, json, plistlib, shutil
+from pathlib import Path
+from types import SimpleNamespace
+
+spec = importlib.util.spec_from_file_location("pd_migrate", ${JSON.stringify(PD_MIGRATE_PY)})
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+cfg = mod.validate_runtime_config()
+assert cfg["mode"] == "rehearsal"
+sha = ${JSON.stringify(SHA_V1)}
+rt = Path(cfg["rt"])
+release = rt / "releases" / sha
+(release / "scripts").mkdir(parents=True)
+(rt / "current").symlink_to(release)
+shutil.copyfile(${JSON.stringify(path.join(REPO_ROOT, 'scripts', 'local-preview-server.mjs'))}, release / "scripts" / "local-preview-server.mjs")
+cd_root = Path(cfg["cd_root"])
+cd_root.mkdir(exist_ok=True)
+(cd_root / "registry.json").write_text(json.dumps({"repos": [{"repo": mod.REPO_KEY, "enabled": False}]}))
+backup = rt / "migration-backups" / "pd33"
+backup.mkdir(parents=True)
+mod.write_receipt(backup, "plists", {"ok": True, "mode": "rehearsal"})
+agents = Path(cfg["launch_agents_dir"])
+agents.mkdir(exist_ok=True)
+(agents / f"{cfg['api_label']}.plist").write_bytes(plistlib.dumps({"Label": cfg["api_label"]}))
+web_plist = agents / f"{cfg['web_label']}.plist"
+web_env = json.loads(${JSON.stringify(JSON.stringify(webEnv))})
+
+# check-auth uses the real server CLI. Stub the service and network operations after it.
+calls = []
+mod._bootout_and_wait = lambda *args, **kwargs: calls.append("bootout")
+mod._bootstrap_both = lambda *args: calls.append("bootstrap")
+mod.run_cmd = lambda *args: SimpleNamespace(stdout='{"ok":true}')
+mod.wait_web_bootstrap_unauthorized = lambda *args: 401
+mod.probe_web_proxy_identity = lambda *args: None
+mod.verify_web_loopback_only = lambda *args: 0
+
+for login_file, probe in (
+    (None, ${JSON.stringify(path.join(fixtureDir, 'probe-auth'))}),
+    ("", ${JSON.stringify(path.join(fixtureDir, 'probe-auth'))}),
+    (${JSON.stringify(loginFile)}, ${JSON.stringify(podcastProbe)}),
+):
+    plist_env = dict(web_env)
+    if login_file is not None:
+        plist_env["PD_PREVIEW_LOGIN_FILE"] = login_file
+    web_plist.write_bytes(plistlib.dumps({
+        "Label": cfg["web_label"],
+        "ProgramArguments": [str(release / "scripts" / "local-preview-server.mjs"), "serve", "--host", "127.0.0.1"],
+        "EnvironmentVariables": plist_env,
+    }))
+    args = argparse.Namespace(sha=sha, backup_dir=str(backup), wait_timeout_sec=1, web_probe_auth_file=probe)
+    calls.clear()
+    assert mod.cmd_reload(cfg, args) == 0  # The real gate requires probe: "match" before bootout.
+    assert calls == ["bootout", "bootstrap"], calls
+    assert mod.load_receipt(backup, "reload", "rehearsal")["web_proxy_checked"] is True
+`
+    )
+    expect(r.stderr).toBe('')
+    expect(r.status).toBe(0)
+  })
+
   it('PD-31 第 5 輪：restore 依還原版本能力驗收 3002、退回一律只聽本機；非本機位址連得到就不寫收據', () => {
     const root = makeTempDir('pd-mig-pd31r5-')
     const env = buildIsolatedEnv(root, { apiPort: 18630, webPort: 18632 })

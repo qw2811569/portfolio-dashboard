@@ -311,6 +311,25 @@ function runPyEval(baseEnv, testRoot, pythonExpr) {
   })
 }
 
+/**
+ * PD-31：本版 3002 server 有 /api 轉接，`reload` 要求匿名 POST /api/session/bootstrap 回 401，所以排練 Web plist
+ * 要開轉接：隔離根內的假帳密檔與假密鑰檔，上游指本次排練 API 埠（`restore`／`reload` 會驗這三項）。
+ * @param {Record<string, string>} env
+ */
+function webProxyEnv(env) {
+  const dir = path.join(env.PD_MIG_RT, 'web-proxy-fixture')
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const htpasswd = path.join(dir, 'htpasswd')
+  const secret = path.join(dir, 'proxy-secret.conf')
+  fs.writeFileSync(htpasswd, 'demo:{SHA}gK/dqeqJbqYjghGCV9SIeHlNZsQ=\n', { mode: 0o600 })
+  fs.writeFileSync(secret, 'pd31-fake-rehearsal-secret\n', { mode: 0o600 })
+  return {
+    PD_PREVIEW_HTPASSWD_FILE: htpasswd,
+    PD_PREVIEW_PROXY_SECRET_FILE: secret,
+    PD_PREVIEW_API_UPSTREAM: `http://127.0.0.1:${env.PD_MIG_API_PORT}`,
+  }
+}
+
 /** @param {Record<string, string>} env @param {string} testRoot @param {string} filePath @param {{ label: string, programArgs: string[], workingDir: string, envVars?: Record<string, string> | null, extraFields?: Record<string, unknown> }} opts */
 function writePlist(
   env,
@@ -1721,6 +1740,7 @@ time.sleep(30)`,
     })
     writePlist(env, root, webPlist, {
       label: WEB_LABEL,
+      envVars: webProxyEnv(env),
       programArgs: [
         process.execPath,
         path.join(relOld, 'scripts', 'local-preview-server.mjs'),
@@ -2669,6 +2689,7 @@ print("ITEM6_BLACKOUT_OK")
     })
     writePlist(env, root, webPlist, {
       label: WEB_LABEL,
+      envVars: webProxyEnv(env),
       programArgs: [
         process.execPath,
         path.join(relOld, 'scripts', 'local-preview-server.mjs'),
@@ -4244,6 +4265,7 @@ print("CD5E_PURE_GUARDS_OK")
     })
     writePlist(env, root, webPlist, {
       label: WEB_LABEL,
+      envVars: webProxyEnv(env),
       programArgs: [
         process.execPath,
         path.join(relOld, 'scripts', 'local-preview-server.mjs'),
@@ -4681,6 +4703,103 @@ print("CD5E_PURE_GUARDS_OK")
     ).not.toBe(0)
   }, 90_000)
 
+  it('PD-31 第 3 輪：排練 restore／reload 遇到指向正式憑證或正式 API 的 3002 plist，在寫檔與 bootout 前中止', () => {
+    const root = makeTempDir('pd-mig-pd31-cmd-')
+    const env = buildIsolatedEnv(root, { apiPort: 18620, webPort: 18622 })
+    const r = runPyEval(
+      env,
+      root,
+      `import argparse, importlib.util, json, os, plistlib
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("pd_migrate", ${JSON.stringify(PD_MIGRATE_PY)})
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+cfg = mod.validate_runtime_config()
+assert cfg["mode"] == "rehearsal", cfg["mode"]
+rt = Path(cfg["rt"])
+sha = ${JSON.stringify(SHA_V1)}
+(rt / "releases" / sha / "scripts").mkdir(parents=True, exist_ok=True)
+if not (rt / "current").is_symlink():
+    os.symlink(str(rt / "releases" / sha), str(rt / "current"))
+cd_root = Path(cfg["cd_root"]); cd_root.mkdir(parents=True, exist_ok=True)
+(cd_root / "registry.json").write_text(json.dumps({"repos": [{"repo": mod.REPO_KEY, "enabled": False}]}))
+bkp = rt / "migration-backups" / "pd31"; bkp.mkdir(parents=True, exist_ok=True)
+for step in ("backup", "plists"):
+    (bkp / f"receipt-{step}.json").write_text(json.dumps({"ok": True, "step": step, "mode": "rehearsal", "old_sha": ${JSON.stringify(OLD_SHA)}}))
+la = Path(cfg["launch_agents_dir"]); la.mkdir(parents=True, exist_ok=True)
+def doc(label, script, env_vars=None):
+    d = {"Label": label, "ProgramArguments": ["/usr/bin/true", str(rt / "releases" / ${JSON.stringify(OLD_SHA)} / "scripts" / script)], "WorkingDirectory": str(rt / "releases" / ${JSON.stringify(OLD_SHA)})}
+    if env_vars is not None:
+        d["EnvironmentVariables"] = env_vars
+    return d
+prod_like = {"PD_PREVIEW_HTPASSWD_FILE": "/Users/someone/.config/jcv/portfolio-dashboard/apache/htpasswd", "PD_PREVIEW_PROXY_SECRET_FILE": "/Users/someone/.config/jcv/portfolio-dashboard/apache/proxy-secret.conf", "PD_PREVIEW_API_UPSTREAM": "http://127.0.0.1:3000"}
+inside = {"PD_PREVIEW_HTPASSWD_FILE": str(rt / "f" / "h"), "PD_PREVIEW_PROXY_SECRET_FILE": str(rt / "f" / "s"), "PD_PREVIEW_API_UPSTREAM": "http://127.0.0.1:3000"}
+api_doc = doc(cfg["api_label"], "vercel-api-server.mjs", {"EXPECTED_REPO_DIR": str(rt / "releases" / ${JSON.stringify(OLD_SHA)})})
+booted = []
+mod._bootout_and_wait = lambda *a, **k: booted.append("bootout")
+mod._bootstrap_both = lambda *a, **k: booted.append("bootstrap")
+
+# restore：.plist.before 指向正式憑證 → 中止，生效路徑沒被寫
+for web_env in (prod_like, inside):
+    (bkp / f"{cfg['api_label']}.plist.before").write_bytes(plistlib.dumps(api_doc))
+    (bkp / f"{cfg['web_label']}.plist.before").write_bytes(plistlib.dumps(doc(cfg["web_label"], "local-preview-server.mjs", web_env)))
+    ns = argparse.Namespace(backup_dir=str(bkp), old_sha=${JSON.stringify(OLD_SHA)}, lock_wait_sec=1, skip_registry_update=False, quarantine_drifted_release=False, bootout_timeout_sec=1, ready_timeout_sec=1)
+    try:
+        mod.cmd_restore(cfg, ns)
+        raise AssertionError("expected restore rejection")
+    except mod.MigrateError as exc:
+        assert "排練模式中止（restore）" in str(exc), str(exc)
+    assert not (la / f"{cfg['web_label']}.plist").exists()
+
+# reload：生效 Web plist 指向正式憑證／正式上游 → 中止，未 bootout、未寫收據
+(la / f"{cfg['api_label']}.plist").write_bytes(plistlib.dumps(api_doc))
+for web_env in (prod_like, inside):
+    (la / f"{cfg['web_label']}.plist").write_bytes(plistlib.dumps(doc(cfg["web_label"], "local-preview-server.mjs", web_env)))
+    ns = argparse.Namespace(sha=sha, backup_dir=str(bkp), wait_timeout_sec=1)
+    try:
+        mod.cmd_reload(cfg, ns)
+        raise AssertionError("expected reload rejection")
+    except mod.MigrateError as exc:
+        assert "排練模式中止（reload）" in str(exc), str(exc)
+assert booted == [], booted
+assert not (bkp / "receipt-reload.json").exists()
+
+# reload 收據：目標 release 有轉接功能才要求 3002 匿名 bootstrap 回 401；舊版只做靜態檢查
+class P:
+    stdout = '{"ok":true}'
+mod.run_cmd = lambda *a, **k: P()
+mod.check_blackout_window = lambda *a, **k: None
+good = {"PD_PREVIEW_HTPASSWD_FILE": str(rt / "f" / "h"), "PD_PREVIEW_PROXY_SECRET_FILE": str(rt / "f" / "s"), "PD_PREVIEW_API_UPSTREAM": f"http://127.0.0.1:{cfg['api_port']}"}
+(la / f"{cfg['web_label']}.plist").write_bytes(plistlib.dumps(doc(cfg["web_label"], "local-preview-server.mjs", good)))
+server = rt / "releases" / sha / "scripts" / "local-preview-server.mjs"
+calls = []
+def gate_405(port, timeout):
+    calls.append(port)
+    raise mod.MigrateError("3002 驗收失敗：匿名 POST /api/session/bootstrap 應回 401，實得 405")
+mod.wait_web_bootstrap_unauthorized = gate_405
+server.write_text("const ENV = 'PD_PREVIEW_HTPASSWD_FILE'")
+try:
+    mod.cmd_reload(cfg, argparse.Namespace(sha=sha, backup_dir=str(bkp), wait_timeout_sec=1))
+    raise AssertionError("expected reload to fail on 405")
+except mod.MigrateError as exc:
+    assert "實得 405" in str(exc), str(exc)
+assert calls == [cfg["web_port"]], calls
+assert not (bkp / "receipt-reload.json").exists()
+mod.wait_web_bootstrap_unauthorized = lambda port, timeout: calls.append(("ok", port)) or 401
+mod.cmd_reload(cfg, argparse.Namespace(sha=sha, backup_dir=str(bkp), wait_timeout_sec=1))
+assert json.loads((bkp / "receipt-reload.json").read_text())["web_proxy_checked"] is True
+server.write_text("// PD-20 static only")
+calls.clear()
+mod.cmd_reload(cfg, argparse.Namespace(sha=sha, backup_dir=str(bkp), wait_timeout_sec=1))
+assert calls == [], calls
+assert json.loads((bkp / "receipt-reload.json").read_text())["web_proxy_checked"] is False
+print("PD31_CMD_GUARDS_OK")`
+    )
+    expect(r.stderr).toBe('')
+    expect(r.status).toBe(0)
+    expect(r.stdout).toContain('PD31_CMD_GUARDS_OK')
+  })
+
   it('PD-31：plists 保留 3002 轉接環境變數、上游改指本次 API 埠；argv 設定、半套、相對路徑、排練越界都中止', () => {
     const root = makeTempDir('pd-mig-pd31-')
     const env = buildIsolatedEnv(root, { apiPort: 18610, webPort: 18612 })
@@ -4717,6 +4836,58 @@ for env_in, argv, cfg in bad_cases:
         raise AssertionError(f"expected rejection for {env_in} {argv} {cfg['mode']}")
     except mod.MigrateError:
         pass
+# 第 3 輪 (1)：排練 restore／reload 前驗實際載入的 3002 plist
+reh_doc = {"ProgramArguments": args, "EnvironmentVariables": reh_full}
+reh_doc_ok = {"ProgramArguments": args, "EnvironmentVariables": out}
+mod.validate_rehearsal_web_proxy(reh_doc_ok, reh, "restore")
+mod.validate_rehearsal_web_proxy({"ProgramArguments": args, "EnvironmentVariables": base_env}, reh, "restore")
+mod.validate_rehearsal_web_proxy({"ProgramArguments": args, "EnvironmentVariables": full}, prod, "restore")
+reh_bad_docs = (
+    {"ProgramArguments": args, "EnvironmentVariables": full},
+    reh_doc,
+    {"ProgramArguments": args, "EnvironmentVariables": dict(out, PD_PREVIEW_API_UPSTREAM="http://127.0.0.1:3000")},
+    {"ProgramArguments": args, "EnvironmentVariables": {k: v for k, v in out.items() if k != "PD_PREVIEW_API_UPSTREAM"}},
+    {"ProgramArguments": args, "EnvironmentVariables": dict(out, PD_PREVIEW_HTPASSWD_FILE="/cfg/htpasswd")},
+    {"ProgramArguments": args, "EnvironmentVariables": dict(out, PD_PREVIEW_PROXY_SECRET_FILE="reh/a/s")},
+    {"ProgramArguments": args + ["--htpasswd", "/cfg/htpasswd", "--proxy-secret-file", "/reh/s", "--api-upstream", "http://127.0.0.1:18610"]},
+    {"ProgramArguments": args + ["--htpasswd", "/reh/h", "--proxy-secret-file", "/reh/s"]},
+)
+for doc in reh_bad_docs:
+    try:
+        mod.validate_rehearsal_web_proxy(doc, reh, "reload")
+        raise AssertionError(f"expected rehearsal rejection for {doc}")
+    except mod.MigrateError as exc:
+        assert "排練模式中止（reload）" in str(exc), str(exc)
+
+# 第 3 輪 (3)：功能偵測與 401 驗收
+import tempfile, threading, http.server
+from pathlib import Path
+with tempfile.TemporaryDirectory() as td:
+    new_rel = Path(td) / "new"; (new_rel / "scripts").mkdir(parents=True)
+    (new_rel / "scripts" / "local-preview-server.mjs").write_text("const ENV = 'PD_PREVIEW_HTPASSWD_FILE'")
+    old_rel = Path(td) / "old"; (old_rel / "scripts").mkdir(parents=True)
+    (old_rel / "scripts" / "local-preview-server.mjs").write_text("// PD-20 static only")
+    assert mod.release_supports_web_proxy(new_rel) is True
+    assert mod.release_supports_web_proxy(old_rel) is False
+    assert mod.release_supports_web_proxy(Path(td) / "missing") is False
+
+codes = {"value": 405}
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.send_response(codes["value"]); self.send_header("Content-Length", "0"); self.end_headers()
+    def log_message(self, *a):
+        pass
+srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+port = str(srv.server_address[1])
+try:
+    mod.wait_web_bootstrap_unauthorized(port, 1.0)
+    raise AssertionError("expected 405 rejection")
+except mod.MigrateError as exc:
+    assert "實得 405" in str(exc) and "沒開 /api 轉接" in str(exc), str(exc)
+codes["value"] = 401
+assert mod.wait_web_bootstrap_unauthorized(port, 1.0) == 401
+srv.shutdown()
 print("PD31_CARRY_OK")`
     )
     expect(r.stderr).toBe('')

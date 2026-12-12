@@ -792,6 +792,19 @@ def http_get_status(url: str, timeout: float = 5.0) -> int:
         raise MigrateError(f"HTTP 連線失敗 {url}：{exc.reason}") from None
 
 
+def http_post_status_direct(url: str, timeout: float = 5.0) -> int:
+    """空本文 POST，回 HTTP 狀態碼（含 4xx／5xx）；不經環境 HTTP proxy。連線失敗丟 MigrateError。"""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(url, data=b"", method="POST")
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            return resp.status
+    except urllib.error.HTTPError as exc:
+        return exc.code
+    except (urllib.error.URLError, OSError) as exc:
+        raise MigrateError(f"HTTP 連線失敗 {url}：{getattr(exc, 'reason', exc)}") from None
+
+
 def run_cmd(argv: List[str], *, cwd: Optional[Path] = None, env: Optional[Dict[str, str]] = None, check: bool = True) -> subprocess.CompletedProcess:
     proc = subprocess.run(
         argv,
@@ -1572,6 +1585,67 @@ def normalize_web_proxy_env(web_env: Dict[str, Any], old_args: Any, cfg: Dict[st
     return env
 
 
+def validate_rehearsal_web_proxy(web_doc: Dict[str, Any], cfg: Dict[str, Any], source: str) -> None:
+    """PD-31：排練模式下，實際要載入的 3002 plist 若開了 /api 轉接（環境變數或命令列參數），帳密檔與密鑰檔
+    必須是 $PD_MIG_RT 內的絕對路徑，上游必須明寫為本次排練 API 埠；指到正式的就中止。只看路徑、不讀檔案內容。
+    正式模式不檢查（正式本來就該指正式）。"""
+    if cfg["mode"] != "rehearsal":
+        return
+    env = dict(web_doc.get("EnvironmentVariables") or {})
+    args = [str(a or "").strip() for a in (web_doc.get("ProgramArguments") or [])]
+    paths: List[Tuple[str, str]] = [(k, str(env.get(k) or "").strip()) for k in WEB_PROXY_FILE_ENV if k in env]
+    upstreams: List[Tuple[str, str]] = []
+    if WEB_PROXY_UPSTREAM_ENV in env:
+        upstreams.append((WEB_PROXY_UPSTREAM_ENV, str(env.get(WEB_PROXY_UPSTREAM_ENV) or "").strip()))
+    for idx, arg in enumerate(args):
+        value = args[idx + 1] if idx + 1 < len(args) else ""
+        if arg in ("--htpasswd", "--proxy-secret-file"):
+            paths.append((arg, value))
+        elif arg == "--api-upstream":
+            upstreams.append((arg, value))
+    if not paths and not upstreams:
+        return
+    for name, val in paths:
+        if not val or not os.path.isabs(val) or not is_path_inside(val, cfg["rt"]):
+            raise MigrateError(f"排練模式中止（{source}）：Web plist 的 {name}={val!r} 不是隔離根目錄 {cfg['rt']!r} 內的絕對路徑")
+    if paths and not upstreams:
+        raise MigrateError(f"排練模式中止（{source}）：Web plist 開了 3002 API 轉接卻沒明寫上游（server 預設會連正式 3000）")
+    allowed = {f"http://127.0.0.1:{cfg['api_port']}", f"http://[::1]:{cfg['api_port']}"}
+    for name, val in upstreams:
+        if val.rstrip("/") not in allowed:
+            raise MigrateError(f"排練模式中止（{source}）：Web plist 的 {name} 不是本次排練 API 埠 {cfg['api_port']}（原值不印出）")
+
+
+WEB_PROXY_FEATURE_MARKER = b"PD_PREVIEW_HTPASSWD_FILE"
+
+
+def release_supports_web_proxy(rel_dir: Path) -> bool:
+    """目標 release 的 3002 server 是否有 PD-31 /api 轉接（以設定名稱字串判斷；回退到舊版時為 False）。"""
+    server = rel_dir / "scripts" / "local-preview-server.mjs"
+    try:
+        return WEB_PROXY_FEATURE_MARKER in server.read_bytes()
+    except OSError:
+        return False
+
+
+def wait_web_bootstrap_unauthorized(web_port: str, timeout_sec: float) -> int:
+    """PD-31：3002 的匿名 POST /api/session/bootstrap 必須回 401（轉接已開、先驗帳密）。405＝轉接沒開。"""
+    url = f"http://127.0.0.1:{web_port}/api/session/bootstrap"
+    deadline = time.monotonic() + max(1.0, timeout_sec)
+    last: Any = None
+    while True:
+        try:
+            last = http_post_status_direct(url, timeout=2.0)
+            if last == 401:
+                return last
+        except MigrateError as exc:
+            last = str(exc)
+        if time.monotonic() >= deadline:
+            hint = "（405＝3002 沒開 /api 轉接：Web plist 缺 PD_PREVIEW_* 設定）" if last == 405 else ""
+            raise MigrateError(f"3002 驗收失敗：匿名 POST /api/session/bootstrap 應回 401，實得 {last}{hint}；不寫 reload 收據")
+        time.sleep(0.5)
+
+
 def cmd_plists(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     rt = Path(cfg["rt"])
     check_registry_pd_disabled(Path(cfg["cd_root"]))
@@ -1728,9 +1802,11 @@ def cmd_reload(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     web_plist = la_dir / f"{cfg['web_label']}.plist"
     rehearsal_rt = rehearsal_rt_for(cfg)
     lint_plist(api_plist, cfg["api_label"], rehearsal_rt=rehearsal_rt)
-    lint_plist(web_plist, cfg["web_label"], rehearsal_rt=rehearsal_rt)
+    web_doc = lint_plist(web_plist, cfg["web_label"], rehearsal_rt=rehearsal_rt)
+    validate_rehearsal_web_proxy(web_doc, cfg, "reload")
     if cfg["mode"] == "prod":
         check_blackout_window(cfg, rel_dir, sha)
+    needs_web_proxy = release_supports_web_proxy(rel_dir)
 
     invalidate_receipts(backup_dir, steps=receipt_steps_from("reload"))
 
@@ -1755,7 +1831,11 @@ def cmd_reload(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
             f"http://127.0.0.1:{cfg['web_port']}",
         ]
     )
-    write_receipt(backup_dir, "reload", {"ok": True, "mode": cfg["mode"], "sha": sha})
+    # PD-31：目標 release 有 /api 轉接時，3002 必須真的開了轉接（匿名 bootstrap 回 401，不是 405）才算成功；
+    # 回退到沒有轉接功能的舊版只做上面的靜態檢查。
+    if needs_web_proxy:
+        wait_web_bootstrap_unauthorized(cfg["web_port"], 15.0)
+    write_receipt(backup_dir, "reload", {"ok": True, "mode": cfg["mode"], "sha": sha, "web_proxy_checked": needs_web_proxy})
     print(hc_proc.stdout.strip())
     return 0
 
@@ -2362,6 +2442,7 @@ def cmd_restore(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     rehearsal_rt = rehearsal_rt_for(cfg)
     api_before_doc = lint_plist(api_before, cfg["api_label"], rehearsal_rt=rehearsal_rt)
     web_before_doc = lint_plist(web_before, cfg["web_label"], rehearsal_rt=rehearsal_rt)
+    validate_rehearsal_web_proxy(web_before_doc, cfg, "restore")
 
     rt = Path(cfg["rt"])
     validate_restore_old_sha(old_sha, backup_receipt, api_before_doc, web_before_doc, rt)

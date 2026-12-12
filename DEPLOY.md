@@ -201,30 +201,43 @@ JCV_APACHE_DIR="$HOME/.config/jcv/portfolio-dashboard/apache"
 HTPASSWD_FILE="${JCV_APACHE_DIR}/htpasswd"
 PROXY_SECRET_FILE="${JCV_APACHE_DIR}/proxy-secret.conf"
 API_PORT="${API_PORT:-3000}"
-"${NODE_BIN}" "${RELEASE_ROOT}/scripts/local-preview-server.mjs" check-auth \
-  --htpasswd "${HTPASSWD_FILE}" --proxy-secret-file "${PROXY_SECRET_FILE}" \
-  --api-upstream "http://127.0.0.1:${API_PORT}"   # 須 exit 0；只印帳號數與雜湊種類
 STAGED_LOCAL_PLIST="${ARCHIVE_DIR}/com.portfolio.local-server.plist.new"
-sed \
-  -e "s|__NODE_BIN__|${NODE_BIN}|g" \
-  -e "s|__RUNTIME_ROOT__|${RELEASE_ROOT}|g" \
-  -e "s|__DIST_ROOT__|${RELEASE_ROOT}/dist|g" \
-  -e "s|__LOG_DIR__|${LOG_DIR}|g" \
-  -e "s|__HTPASSWD_FILE__|${HTPASSWD_FILE}|g" \
-  -e "s|__PROXY_SECRET_FILE__|${PROXY_SECRET_FILE}|g" \
-  -e "s|__API_PORT__|${API_PORT}|g" \
-  "${RELEASE_ROOT}/config/launchd/com.portfolio.local-server.plist.template" > "${STAGED_LOCAL_PLIST}"
+unset CHECK_AUTH_OK
+rm -f "${STAGED_LOCAL_PLIST}"
+# check-auth 須 exit 0（只印帳號數、雜湊種類、上游；不印帳號名、雜湊、密鑰或檔案路徑）。
+# 失敗就停在這裡：不產 plist、不往下做 5.3（舊服務照跑）。先修檔案權限／路徑，再從 5.2 開頭重來。
+if "${NODE_BIN}" "${RELEASE_ROOT}/scripts/local-preview-server.mjs" check-auth \
+  --htpasswd "${HTPASSWD_FILE}" --proxy-secret-file "${PROXY_SECRET_FILE}" \
+  --api-upstream "http://127.0.0.1:${API_PORT}"; then
+  CHECK_AUTH_OK=1
+  sed \
+    -e "s|__NODE_BIN__|${NODE_BIN}|g" \
+    -e "s|__RUNTIME_ROOT__|${RELEASE_ROOT}|g" \
+    -e "s|__DIST_ROOT__|${RELEASE_ROOT}/dist|g" \
+    -e "s|__LOG_DIR__|${LOG_DIR}|g" \
+    -e "s|__HTPASSWD_FILE__|${HTPASSWD_FILE}|g" \
+    -e "s|__PROXY_SECRET_FILE__|${PROXY_SECRET_FILE}|g" \
+    -e "s|__API_PORT__|${API_PORT}|g" \
+    "${RELEASE_ROOT}/config/launchd/com.portfolio.local-server.plist.template" > "${STAGED_LOCAL_PLIST}"
+else
+  echo "check-auth 失敗：中止換版，不產 plist、不停舊服務" >&2
+fi
 
-plutil -lint "${STAGED_LOCAL_PLIST}"
+[ "${CHECK_AUTH_OK:-}" = 1 ] && plutil -lint "${STAGED_LOCAL_PLIST}"
 ! plutil -p "${STAGED_LOCAL_PLIST}" | grep -E '__[A-Z0-9_]+__'
 ```
 
 ### 5.3 停舊、確認 3002 清空、起新
 
 ```bash
-# 停舊並移出舊 plist
-launchctl bootout "gui/${UID_NUM}/com.portfolio.local-server" || true
-rm -f "${ACTIVE_LOCAL_PLIST}"
+# 5.2 沒過（check-auth 失敗、plist 沒產出）就整段不做：下面這個 if 不成立時不碰舊服務
+if [ "${CHECK_AUTH_OK:-}" = 1 ] && [ -s "${STAGED_LOCAL_PLIST}" ]; then
+  # 停舊並移出舊 plist
+  launchctl bootout "gui/${UID_NUM}/com.portfolio.local-server" || true
+  rm -f "${ACTIVE_LOCAL_PLIST}"
+else
+  echo "5.2 未通過：不停舊服務，停止換版" >&2
+fi
 
 # 確認 3002 無任何 LISTEN（lsof 應回 exit 1 且無輸出；netstat 篩選後應為空）
 lsof -nP -iTCP:3002 -sTCP:LISTEN; echo "lsof_exit=$?"
@@ -234,9 +247,11 @@ awk '$6=="LISTEN" && $4 ~ /[.]3002$/' "$ns"
 rm -f "$ns"
 # 若上方仍有任何 listener，立即停止，不得啟動新版。
 
-# 放入新 plist 並啟動
-cp "${STAGED_LOCAL_PLIST}" "${ACTIVE_LOCAL_PLIST}"
-launchctl bootstrap "gui/${UID_NUM}" "${ACTIVE_LOCAL_PLIST}"
+# 放入新 plist 並啟動（同樣只在 5.2 通過時）
+if [ "${CHECK_AUTH_OK:-}" = 1 ] && [ -s "${STAGED_LOCAL_PLIST}" ]; then
+  cp "${STAGED_LOCAL_PLIST}" "${ACTIVE_LOCAL_PLIST}"
+  launchctl bootstrap "gui/${UID_NUM}" "${ACTIVE_LOCAL_PLIST}"
+fi
 launchctl print "gui/${UID_NUM}/com.portfolio.local-server" | head -n 30
 ```
 
@@ -259,8 +274,8 @@ launchctl print "gui/${UID_NUM}/com.portfolio.local-server" | head -n 30
      --asset "${ASSET_PATH}"
    ```
 4. **遠端 MacBook 經 Tailscale 驗證（僅比位元組雜湊，不開應用業務流程）**：
-   PD-31 起 tailnet 來源要帳密。於 MacBook 先確認 `curl -sS -o /dev/null -w '%{http_code}\n' http://mac-mini.taila0e378.ts.net:3002/` 回 `401`，再執行 `curl -fsS -u <帳號> http://mac-mini.taila0e378.ts.net:3002/ | shasum -a 256`（curl 互動詢問密碼，密碼不進指令列）與 `${ASSET_PATH}` 雜湊比對，須與 `${RELEASE_ROOT}/dist/index.html` 一致；連續三個 60 秒槽無重啟、PID 不變。從區網位址（例如 `http://192.168.1.160:3002/`）連應回 `403`。
-5. **登入與 API 轉接（PD-31）**：本機先確認 `curl -sS -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:3002/api/session/bootstrap` 回 `401`（回 `405` 代表轉接沒開，CD healthcheck 抓不到這種情況）。再由 MacBook 瀏覽器開 `http://mac-mini.taila0e378.ts.net:3002/`，跳出登入框、輸入帳密後畫面不再停在「登入驗證暫時失敗」，持倉、事件、新聞可見。
+   PD-31 起 tailnet 來源要帳密（`<TAILNET_HOST>` 填 mac-mini 的 Tailscale MagicDNS 名稱、`<LAN_IP>` 填它的區網位址，執行時當場查，不寫進文件）。於 MacBook 先確認 `curl -sS -o /dev/null -w '%{http_code}\n' http://<TAILNET_HOST>:3002/` 回 `401`，再執行 `curl -fsS -u <帳號> http://<TAILNET_HOST>:3002/ | shasum -a 256`（curl 互動詢問密碼，密碼不進指令列）與 `${ASSET_PATH}` 雜湊比對，須與 `${RELEASE_ROOT}/dist/index.html` 一致；連續三個 60 秒槽無重啟、PID 不變。從區網位址（`http://<LAN_IP>:3002/`）連應回 `403`。
+5. **登入與 API 轉接（PD-31）**：本機先確認 `curl -sS -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:3002/api/session/bootstrap` 回 `401`（回 `405` 代表轉接沒開，CD healthcheck 抓不到這種情況）。再由 MacBook 瀏覽器開 `http://<TAILNET_HOST>:3002/`，跳出登入框、輸入帳密後畫面不再停在「登入驗證暫時失敗」，持倉、事件、新聞可見。
 
 ---
 

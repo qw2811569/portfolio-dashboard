@@ -296,6 +296,10 @@ describe('parseUpstream：只接受 loopback http', () => {
   it('合法', () => {
     expect(parseUpstream('http://127.0.0.1:3000')).toMatchObject({ host: '127.0.0.1', port: 3000 })
     expect(parseUpstream('http://[::1]:3000/')).toMatchObject({ host: '::1', port: 3000 })
+    // 明寫的 80 要接受（URL 解析會把它正規化掉）；上下界
+    expect(parseUpstream('http://127.0.0.1:80')).toMatchObject({ port: 80 })
+    expect(parseUpstream('http://127.0.0.1:1').port).toBe(1)
+    expect(parseUpstream('http://127.0.0.1:65535').port).toBe(65535)
   })
   it.each([
     'https://127.0.0.1:3000',
@@ -305,6 +309,16 @@ describe('parseUpstream：只接受 loopback http', () => {
     'http://127.0.0.1:3000/api',
     'http://u:p@127.0.0.1:3000',
     'nope',
+    'http://127.0.0.1:0', // Node 會把 0 當成連 80
+    'http://127.0.0.1:00',
+    'http://127.0.0.1:080',
+    'http://127.0.0.1:65536',
+    'http://127.0.0.1:99999',
+    'http://127.0.0.1:',
+    'http://127.0.0.1:3000?x=1',
+    'http://127.0.0.1:3000#x',
+    'HTTP://127.0.0.1:3000',
+    ' http://127.0.0.1:3000',
   ])('拒絕 %s', (raw) => {
     expect(() => parseUpstream(raw)).toThrow(ConfigError)
   })
@@ -777,4 +791,97 @@ describe('設定來源與錯誤訊息', () => {
       expect(err.message).not.toContain('pd31-url-pass')
     }
   })
+})
+
+describe('PD-31 第 3 輪：複合 Transfer-Encoding、日誌不印路徑', () => {
+  const auth = `Authorization: ${basic(USER, PASSWORD)}\r\n`
+  it.each(['gzip, chunked', 'chunked, chunked', 'identity'])(
+    'Transfer-Encoding: %s → 400，不轉接',
+    async (te) => {
+      const api = await fakeApi()
+      const { port } = await startPreview({ apiPort: api.port })
+      const out = await rawSocket(
+        port,
+        `POST /api/item HTTP/1.1\r\nHost: t\r\n${auth}Transfer-Encoding: ${te}\r\nConnection: close\r\n\r\n5\r\nhello\r\n0\r\n\r\n`
+      )
+      expect(out).toMatch(/^HTTP\/1\.1 400/)
+      await new Promise((r) => setTimeout(r, 150))
+      expect(api.seen).toHaveLength(0)
+    }
+  )
+
+  it('單純 chunked 仍轉接（大小寫不拘）', async () => {
+    const api = await fakeApi()
+    const { port } = await startPreview({ apiPort: api.port })
+    const out = await rawSocket(
+      port,
+      `POST /api/item HTTP/1.1\r\nHost: t\r\n${auth}Transfer-Encoding: Chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n0\r\n\r\n`
+    )
+    expect(out).toMatch(/^HTTP\/1\.1 200/)
+    await new Promise((r) => setTimeout(r, 150))
+    expect(api.seen.map((x) => x.body)).toEqual(['hello'])
+  })
+
+  it('check-auth 輸出、listening 日誌、拒啟訊息都不含憑證檔路徑', async () => {
+    const files = makeAuthFiles()
+    const server = path.join(process.cwd(), 'scripts/local-preview-server.mjs')
+    const run = (args, env = {}) =>
+      new Promise((resolve) => {
+        const child = spawn(process.execPath, [server, ...args], {
+          env: { ...process.env, ...env },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+        let out = ''
+        child.stdout.on('data', (d) => (out += d))
+        child.stderr.on('data', (d) => (out += d))
+        const timer = setTimeout(() => child.kill('SIGTERM'), 4000)
+        child.stderr.on('data', () => {
+          if (out.includes('"event":"listening"')) child.kill('SIGTERM')
+        })
+        child.once('exit', (code) => {
+          clearTimeout(timer)
+          resolve({ code, out })
+        })
+      })
+    const check = await run([
+      'check-auth',
+      '--htpasswd',
+      files.htFile,
+      '--proxy-secret-file',
+      files.secretFile,
+      '--api-upstream',
+      'http://127.0.0.1:3999',
+    ])
+    expect(check.code).toBe(0)
+    expect(JSON.parse(check.out)).toEqual({
+      ok: true,
+      upstream: 'http://127.0.0.1:3999',
+      users: 1,
+      schemes: ['apr1'],
+    })
+    const port = await freePort()
+    const serve = await run(
+      ['serve', '--root', makeDist(), '--port', String(port), '--host', '127.0.0.1'],
+      {
+        [ENV_HTPASSWD]: files.htFile,
+        [ENV_PROXY_SECRET]: files.secretFile,
+        [ENV_API_UPSTREAM]: 'http://127.0.0.1:3999',
+      }
+    )
+    expect(serve.out).toContain('"event":"listening"')
+    fs.chmodSync(files.htFile, 0o666)
+    const refused = await run([
+      'check-auth',
+      '--htpasswd',
+      files.htFile,
+      '--proxy-secret-file',
+      files.secretFile,
+    ])
+    expect(refused.code).toBe(78)
+    expect(refused.out).toContain('htpasswd 群組或其他人可寫')
+    for (const out of [check.out, serve.out, refused.out]) {
+      expect(out).not.toContain(files.dir)
+      expect(out).not.toContain(SECRET)
+    }
+  }, 20_000)
 })

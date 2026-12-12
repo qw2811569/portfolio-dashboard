@@ -303,48 +303,41 @@ export function parseProxySecret(text) {
 
 /** 讀私密設定檔：必須是一般檔、群組與其他人不可寫；內容只回給呼叫端，不記錄。 */
 function readPrivateFile(file, label) {
+  // 錯誤訊息只帶 label，不帶路徑：路徑含本機帳號，而 refused 訊息會進啟動日誌。
   // 必須是絕對路徑：launchd 的 WorkingDirectory 換版時會變，相對路徑會悄悄指到別處。
-  if (!path.isAbsolute(file)) throw new ConfigError(`${label} 必須是絕對路徑：${file}`)
+  if (!path.isAbsolute(file)) throw new ConfigError(`${label} 必須是絕對路徑`)
   let real
   let stat
   try {
-    real = fs.realpathSync(path.resolve(file))
+    real = fs.realpathSync(file)
     stat = fs.statSync(real)
   } catch {
-    throw new ConfigError(`${label} 不存在或讀不到：${file}`)
+    throw new ConfigError(`${label} 不存在或讀不到`)
   }
-  if (!stat.isFile()) throw new ConfigError(`${label} 不是一般檔：${file}`)
-  if (stat.mode & 0o022) throw new ConfigError(`${label} 群組或其他人可寫，拒用：${file}`)
+  if (!stat.isFile()) throw new ConfigError(`${label} 不是一般檔`)
+  if (stat.mode & 0o022) throw new ConfigError(`${label} 群組或其他人可寫，拒用`)
   try {
-    return { real, text: fs.readFileSync(real, 'utf8') }
+    return fs.readFileSync(real, 'utf8')
   } catch {
-    throw new ConfigError(`${label} 讀不到：${file}`)
+    throw new ConfigError(`${label} 讀不到`)
   }
 }
 
-/** 上游只收 loopback http，帶明確埠、無路徑／帳密／查詢字串。 */
+/**
+ * 上游只收 loopback http，帶明確埠、無路徑／帳密／查詢字串。直接驗原始字串而不是交給 URL 解析：
+ * `new URL()` 會把 `:80` 正規化掉（明寫的 80 反而被拒），而 `:0` 會被 Node 當成連 80。
+ */
+const UPSTREAM_RE = /^http:\/\/(127\.0\.0\.1|\[::1\]):([0-9]{1,5})\/?$/
+
 export function parseUpstream(raw) {
-  let url
-  try {
-    url = new URL(raw)
-  } catch {
-    throw new ConfigError('API 上游不是合法網址（原值不印出，可能含帳密）')
-  }
-  const host = url.hostname.replace(/^\[|\]$/g, '')
-  if (
-    url.protocol !== 'http:' ||
-    !['127.0.0.1', '::1'].includes(host) ||
-    !url.port ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash ||
-    (url.pathname !== '/' && url.pathname !== '')
-  )
+  const m = UPSTREAM_RE.exec(String(raw ?? ''))
+  const port = m ? Number(m[2]) : NaN
+  if (!m || !/^[1-9]/.test(m[2]) || port < 1 || port > 65535)
     throw new ConfigError(
-      'API 上游只接受 http://127.0.0.1:<port> 或 http://[::1]:<port>（原值不印出，可能含帳密）'
+      'API 上游只接受 http://127.0.0.1:<1-65535> 或 http://[::1]:<1-65535>（原值不印出，可能含帳密）'
     )
-  return { host, port: Number(url.port), origin: url.origin }
+  const host = m[1] === '[::1]' ? '::1' : m[1]
+  return { host, port, origin: `http://${m[1]}:${port}` }
 }
 
 // launchd 範本用環境變數傳設定，不用命令列參數：CD 回退到 PD-31 以前的 release 時，舊 server 會把
@@ -369,13 +362,13 @@ export function resolveAuthConfig(opts, env = process.env) {
     )
   const htpasswd = readPrivateFile(htpasswdPath, 'htpasswd')
   const secretFile = readPrivateFile(secretPath, '代理密鑰檔')
-  const users = parseHtpasswd(htpasswd.text)
-  const proxySecret = parseProxySecret(secretFile.text)
+  const users = parseHtpasswd(htpasswd)
+  const proxySecret = parseProxySecret(secretFile)
   const upstream = parseUpstream(upstreamRaw ?? DEFAULT_API_UPSTREAM)
-  return { users, proxySecret, upstream, htpasswdFile: htpasswd.real, secretFile: secretFile.real }
+  return { users, proxySecret, upstream }
 }
 
-/** 給日誌與 check-auth：只有帳號數、雜湊種類、上游，沒有帳號名、雜湊或密鑰。 */
+/** 給日誌與 check-auth：只有帳號數、雜湊種類、上游；不含帳號名、雜湊、密鑰，也不含檔案路徑（路徑帶本機帳號）。 */
 export function describeAuth(auth) {
   if (!auth) return null
   const schemes = [...new Set([...auth.users.values()].map(hashScheme))].sort()
@@ -383,8 +376,6 @@ export function describeAuth(auth) {
     upstream: auth.upstream.origin,
     users: auth.users.size,
     schemes,
-    htpasswd: auth.htpasswdFile,
-    proxySecretFile: auth.secretFile,
   }
 }
 
@@ -680,6 +671,12 @@ export function createPreviewServer(config) {
         }
         if (toApi) {
           // 轉給上游的是原始 target，必須與判斷路由用的同一份：只收 origin-form、不含 fragment
+          // 本文編碼只接受單純 chunked：複合編碼（如 `gzip, chunked`）轉出時只能標成 chunked，上游會誤讀本文
+          const te = req.headers['transfer-encoding']
+          if (te !== undefined && String(te).trim().toLowerCase() !== 'chunked') {
+            sendPlain(res, 400, 'Bad Request', { Connection: 'close' }, req.method)
+            return
+          }
           if (!req.url.startsWith('/') || req.url.includes('#')) {
             sendPlain(res, 400, 'Bad Request', {}, req.method)
             return

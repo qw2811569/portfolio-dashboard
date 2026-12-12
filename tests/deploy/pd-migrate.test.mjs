@@ -949,6 +949,7 @@ function buildVerifiableDrillRelease(rt, sha, { assetName, overlayDigest }) {
     'scripts/vercel-api-server-runtime.mjs',
     'scripts/vercel-api-server-topology.mjs',
     'scripts/local-preview-server.mjs',
+    'scripts/set-login-password.py',
     // PD-31：reload 經 3002 帶身分探測真的 bootstrap（核對代理密鑰與帳號）；portfolio-policy 見下方替身
     'api/session/bootstrap.js',
     'api/_lib/local-env.js',

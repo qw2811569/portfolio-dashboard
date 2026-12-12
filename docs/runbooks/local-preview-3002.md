@@ -69,7 +69,7 @@ node <root>/scripts/local-preview-server.mjs check-auth --htpasswd <htpasswd> --
 
 ## PD-32：`podcast` 帳號與登入限流
 
-- HA 安裝卡在 Web launchd job 的 `EnvironmentVariables` 加選填的 `PD_PREVIEW_LOGIN_FILE`。它必須指向設密碼程式寫入的同一個檔案，亦即服務帳號家目錄下 `~/.config/jcv/portfolio-dashboard/login-podcast.json`。填展開 `~` 後的**完整絕對路徑**。`plists` 換版會保留這個值。排練時使用隔離的測試 HOME 與對應路徑。
+- HA 安裝卡在 Web launchd job 的 `EnvironmentVariables` 加選填的 `PD_PREVIEW_LOGIN_FILE`。它必須指向設密碼程式寫入的同一個檔案，亦即服務帳號家目錄下 `~/.config/jcv/portfolio-dashboard/login-podcast.json`。填展開 `~` 後的**完整絕對路徑**。相對路徑會讓服務拒絕啟動，尚未建立的絕對路徑仍可啟動。`plists` 換版會保留這個值。排練時使用隔離的測試 HOME 與對應路徑。
 - 設了變數後，`podcast` 從這個檔驗證。檔案不存在、格式不符、無法讀取或權限超出 `0600`，該帳號回 `401`，日誌只記原因。其他帳號繼續用 htpasswd。省略變數就沿用 htpasswd 驗所有帳號。
 - API 的 `JCV_ALLOWED_USERS` 由 HA 安裝卡加入 `podcast:<owner>`，`<owner>` 填正式 API 的既有擁有人識別。驗證成功時，3002 會把 `podcast` 作為代理使用者交給 API。
 - 設定兩站的共用密碼時，走安裝卡提供的單次輸入入口。release 已包含這支工具，可用 `/usr/bin/python3 -I -B` 直接執行 `current/scripts/set-login-password.py`。若只維護持倉看板，使用服務帳號，在 `current` 目錄執行下列 `bash` 指令。按 Enter 送出一行，密碼只走 stdin，請勿放在命令列參數、環境變數或命令歷史。
@@ -92,11 +92,13 @@ node <root>/scripts/local-preview-server.mjs check-auth --htpasswd <htpasswd> --
 {"user":"podcast","alg":"pbkdf2-sha256","iterations":210000,"salt":"<base64>","hash":"<base64>"}
 ```
 
-只換密碼時服務可繼續運作。每次驗證 `podcast` 都重新開檔核對權限及檔案身分，只有成功的 Authorization 摘要最多快取 5 分鐘、64 筆。原子換檔即使保留舊的 mtime，也會使舊快取失效。
+只換密碼時服務可繼續運作。每次驗證 `podcast` 都重新開檔核對權限及檔案身分。成功的 Authorization 摘要最多快取 5 分鐘、64 筆，已計次的失敗摘要在同一桶且檔案版本相同時直接回 `401`。原子換檔即使保留舊的 mtime，也會讓兩種驗證結果失效。失敗計次仍按原 15 分鐘視窗到期。
+
+`listening` 的 `podcastLoginEnabled` 只回報是否配置此登入方式，開啟時為 `true`，包含密碼檔待建立的情況。手動用 `check-auth --probe-auth-file` 驗 `podcast` 時，帶入與 Web job 相同的 `PD_PREVIEW_LOGIN_FILE`。既有換版流程的 probe 沿用 htpasswd 備援帳號。
 
 所有需要 Basic 帳密的路徑共用限流。依實際 TCP 來源 IP 及是否符合本機 Host 條件分開計數。本機條件沿用 loopback 來源搭配 `127.0.0.1`、`[::1]` 或 `localhost` 的 Host，IPv4 和對應的 IPv4-mapped IPv6 視為同一來源。現行 3002 只聽 `127.0.0.1`，所有經 Tailscale Serve 進來的請求共用一個計數，等同共用全域額度。本機 Host 的請求有獨立額度。`X-Forwarded-For`、`Tailscale-User-*` 等標頭不參與分桶。
 
-同一桶在過去 15 分鐘內只計一次相同 Authorization 的 SHA-256 摘要。第 5 組不同的 Authorization 驗證失敗後封鎖 15 分鐘，後續請求回 `429` 和 `Retry-After`，封鎖期間跳過驗證。未帶 Authorization 的 `401` 不計次，驗證成功清除該桶計數。計數只存記憶體，最多 4096 桶，滿時移除最久沒有新增失敗的桶，重啟會清空。
+同一桶在過去 15 分鐘內只計一次相同 Authorization 的 SHA-256 摘要。第 5 組不同的 Authorization 驗證失敗後封鎖 15 分鐘，後續請求回 `429` 和 `Retry-After`，封鎖期間跳過驗證。未帶 Authorization 的 `401` 不計次。成功登入後，先前的失敗仍保留到原視窗屆滿。計數只存記憶體，最多 4096 桶，滿時移除最久沒有新增失敗的桶，重啟會清空。
 
 ## server 行為
 
@@ -202,6 +204,8 @@ ECONNREFUSED → 拒啟；額外介面位址暫時連不上（例如 IPv6 仍在
 | server `scripts/local-preview-server.mjs`（啟動探測）                                    | 程式逐位址連線探測 127.0.0.1、::1 與各介面非 link-local 位址：已有人接或被別的實例接走即拒啟（Linux 隔離收據含「只綁隔離介面 IPv4 的 occupier → 78」負件）。**不涵蓋**：略過的 link-local、當下連不上而只記 `probeUnreachable` 的額外位址；沒有獨立的 listener 表核對；macOS 上同 UID 單一位址 listener 與 `::` 並存的情境未實機驗證   | HA 決定不在 server 加 listener 表或子程序；由安裝第 3 步（起新前 lsof／netstat LISTEN 為空）與第 4 步（剛好一筆且為新 PID、遠端驗收）把關，不符即中止 |
 | server `scripts/local-preview-server.mjs`（PD-31 來源限制）                              | 只看 TCP 來源位址。100.64.0.0/10 是電信級 NAT 段；區網裝置偽造 100.x 來源時，回程封包依路由走 Tailscale 介面，TCP 握手完成不了，但這是依賴 macOS 路由表與 Tailscale 行為的推論，未實機驗證                                                                                                                                             | 帳密仍是第二道門；HA 安裝後從區網位址實測應回 403                                                                                                     |
 | server `scripts/local-preview-server.mjs`（PD-31 帳密與 session）                        | Basic 帳密在 http 上傳，靠 tailnet 的 WireGuard 加密；`pf_auth_claim` 去掉 Secure 後，同一主機名其他埠的 http 服務也收得到它。持倉授權看的是 cookie 內的簽名 claim，不是當下的 Basic 帳號：同一瀏覽器換 Basic 帳號時，舊 claim 在下一次 bootstrap（每次載入頁面都會跑）之前仍有效——與 LAN Apache 相同，要綁定得改 `api/`，不在本票範圍 | 只有 tailnet 成員連得到；HttpOnly、SameSite=Lax 保留                                                                                                  |
+| PD-32 Tailscale Serve 登入限流                                                           | 經 Serve 進來的 TCP 來源都是 `127.0.0.1`，共用一個計數。任一 tailnet 裝置在 15 分鐘內送出 5 組不同的錯誤帳密，會讓本人和 `podcast` 的遠端登入一起被鎖 15 分鐘。                                                                                                                                                                        | 助理 t12 裁定接受，已回報 HA。遠端入口限 tailnet 成員，目前單一使用者。                                                                               |
+| PD-32 本機 Host 登入限流                                                                 | loopback 來源搭配本機 Host（`127.0.0.1`／`localhost`，雙棧時也包含 `[::1]`）有獨立的計數。                                                                                                                                                                                                                                             | 本機登入與 CD 健康檢查不受 Serve 額度用盡影響。                                                                                                       |
 | server `scripts/local-preview-server.mjs`（`readServedFile`）                            | 父目錄在開檔與重新 realpath 之間被換走再換回（連續兩次競態），可能讀到被換入的內容                                                                                                                                                                                                                                                     | 前提「服務期間 dist 不可原地替換」，HA 換版時照做                                                                                                     |
 
 ## 已驗與未驗

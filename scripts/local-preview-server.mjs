@@ -49,7 +49,7 @@
 //        [--url http://[::1]:3002 ...] [--asset assets/index-xxxx.js]
 //   node scripts/local-preview-server.mjs check-auth --htpasswd <file> --proxy-secret-file <file> \
 //        [--api-upstream http://127.0.0.1:3000] [--probe-auth-file <file>]   # 只印帳號數與雜湊種類，不印內容
-//   （--probe-auth-file：單行 帳號:密碼，核對它能通過 htpasswd；只回 probe: "match"，不符則 exit 78）
+//   （--probe-auth-file：單行 帳號:密碼，沿用服務登入驗證；只回 probe: "match"，不符則 exit 78）
 // `--host`：預設 `::`（PD-20 雙棧）；launchd 範本自 PD-31 第 5 輪固定 `127.0.0.1`（只聽本機，回退到舊版也安全）。
 
 import crypto from 'node:crypto'
@@ -362,6 +362,9 @@ export function resolveAuthConfig(opts, env = process.env) {
   const htpasswdPath = pick(opts.htpasswd, ENV_HTPASSWD)
   const secretPath = pick(opts.proxySecretFile, ENV_PROXY_SECRET)
   const upstreamRaw = pick(opts.apiUpstream, ENV_API_UPSTREAM)
+  const loginFile = pick(undefined, ENV_LOGIN_FILE)
+  if (loginFile && !path.isAbsolute(loginFile))
+    throw new ConfigError(`${ENV_LOGIN_FILE} 必須是絕對路徑`)
   if (!htpasswdPath && !secretPath && !upstreamRaw) return null
   if (!htpasswdPath || !secretPath)
     throw new ConfigError(
@@ -372,21 +375,23 @@ export function resolveAuthConfig(opts, env = process.env) {
   const users = parseHtpasswd(htpasswd)
   const proxySecret = parseProxySecret(secretFile)
   const upstream = parseUpstream(upstreamRaw ?? DEFAULT_API_UPSTREAM)
-  return { users, proxySecret, upstream, loginFile: pick(undefined, ENV_LOGIN_FILE) }
+  return { users, proxySecret, upstream, loginFile }
 }
 
 /**
- * check-auth --probe-auth-file：單行 `帳號:密碼` 是否能通過 htpasswd。不符或格式錯 → ConfigError（不帶帳號、密碼、路徑）。
+ * check-auth --probe-auth-file：單行 `帳號:密碼` 是否能通過服務的登入設定。不符或格式錯 → ConfigError（不帶帳號、密碼、路徑）。
  * 供換版工具在停舊服務前確認驗收帳密是對的。
  */
-export function checkProbeCredentials(file, users) {
+export function checkProbeCredentials(file, users, loginFile) {
   const text = readPrivateFile(file, 'probe 帳密檔')
   const lines = text.split(/\r?\n/).filter((l) => l !== '')
   if (lines.length !== 1 || lines[0].indexOf(':') <= 0)
     throw new ConfigError('probe 帳密檔格式須為單行 帳號:密碼（內容不印出）')
   const header = `Basic ${Buffer.from(lines[0], 'utf8').toString('base64')}`
-  if (!authenticateBasic(header, users))
-    throw new ConfigError('probe 帳密檔的帳密不符 htpasswd（內容不印出）')
+  if (!authenticateBasic(header, users, createPodcastVerifier(loginFile))) {
+    const target = loginFile && lines[0].startsWith('podcast:') ? 'podcast 登入檔' : 'htpasswd'
+    throw new ConfigError(`probe 帳密檔的帳密不符 ${target}（內容不印出）`)
+  }
   return 'match'
 }
 
@@ -405,7 +410,7 @@ export function describeAuth(auth) {
 const DUMMY_APR1 = '$apr1$pd31dumy$7Wm7QZ0oYQdIYk3u9X3Vx/'
 
 /** Authorization header → 通過的帳號名；任何不符回 null。 */
-export function authenticateBasic(header, users, verifyPodcast) {
+export function authenticateBasic(header, users, verifyPodcast, attempt) {
   const m = /^Basic\s+([A-Za-z0-9+/]+={0,2})\s*$/i.exec(String(header || ''))
   if (!m || m[1].length > 4096) return null
   const decoded = Buffer.from(m[1], 'base64')
@@ -413,7 +418,8 @@ export function authenticateBasic(header, users, verifyPodcast) {
   if (sep <= 0) return null
   const user = decoded.subarray(0, sep).toString('latin1')
   const password = decoded.subarray(sep + 1)
-  if (user === 'podcast' && verifyPodcast) return verifyPodcast(header, password) ? user : null
+  if (user === 'podcast' && verifyPodcast)
+    return verifyPodcast(header, password, attempt) ? user : null
   const hash = users.get(user)
   const ok = verifyHtpasswdHash(hash ?? DUMMY_APR1, password)
   return hash && ok ? user : null
@@ -456,13 +462,13 @@ function readPodcastRecord(fd) {
   return { salt, hash }
 }
 
-function createPodcastVerifier(file, now) {
+function createPodcastVerifier(file, now = () => performance.now()) {
+  if (!file) return undefined
   const accepted = new Map()
   let version
   let lastReason
-  return (header, password) => {
+  return (header, password, attempt) => {
     try {
-      if (!path.isAbsolute(file)) throw new ConfigError('須為絕對路徑')
       // 先開再驗同一個 fd。O_NONBLOCK 避免誤設成 FIFO 時卡住整個 server。
       const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK)
       let key
@@ -477,6 +483,7 @@ function createPodcastVerifier(file, now) {
           accepted.clear()
           version = current
         }
+        if (attempt?.rejectedVersion === current) return false
         key = sha256Bytes(header)
         if (accepted.get(key) > now()) return true
         record = readPodcastRecord(fd)
@@ -485,7 +492,10 @@ function createPodcastVerifier(file, now) {
       }
       const computed = crypto.pbkdf2Sync(password, record.salt, PODCAST_ITERATIONS, 32, 'sha256')
       lastReason = undefined
-      if (!crypto.timingSafeEqual(computed, record.hash)) return false
+      if (!crypto.timingSafeEqual(computed, record.hash)) {
+        if (attempt) attempt.rejectedVersion = version
+        return false
+      }
       if (accepted.size >= LOGIN_CACHE_LIMIT) accepted.delete(accepted.keys().next().value)
       accepted.set(key, now() + LOGIN_CACHE_TTL_MS)
       return true
@@ -505,7 +515,7 @@ function createPodcastVerifier(file, now) {
 }
 
 function createBasicLogin(auth, now) {
-  const verifyPodcast = auth.loginFile ? createPodcastVerifier(auth.loginFile, now) : undefined
+  const verifyPodcast = createPodcastVerifier(auth.loginFile, now)
   const failures = new Map()
   return (header, remoteAddress, trustedLocal) => {
     const sourceKey = `${normalizeAddr(remoteAddress)}:${trustedLocal}`
@@ -515,20 +525,18 @@ function createBasicLogin(auth, now) {
     if (blockedUntil > time) return { retryAfter: Math.ceil((blockedUntil - time) / 1000) }
 
     if (header === undefined) return {}
-    const user = authenticateBasic(header, auth.users, verifyPodcast)
-    if (user) {
-      failures.delete(sourceKey)
-      return { user }
-    }
-
-    // 先驗證再去重。同一組帳密可能在密碼檔換掉後變成有效，不能快取失敗回應。
     const attempts = previous?.attempts ?? new Map()
-    for (const [digest, failedAt] of attempts) {
-      if (failedAt <= time - FAILURE_WINDOW_MS) attempts.delete(digest)
+    for (const [digest, attempt] of attempts) {
+      if (attempt.firstFailedAt <= time - FAILURE_WINDOW_MS) attempts.delete(digest)
     }
     const digest = sha256Bytes(header)
-    if (attempts.has(digest)) return {}
-    attempts.set(digest, time)
+    const recorded = attempts.get(digest)
+    const attempt = recorded ?? { firstFailedAt: time }
+    // 留下原本的計次時間。換檔後只重驗摘要，成功也不清除整桶的失敗。
+    const user = authenticateBasic(header, auth.users, verifyPodcast, attempt)
+    if (user) return { user }
+    if (recorded) return {}
+    attempts.set(digest, attempt)
     failures.delete(sourceKey)
     if (failures.size >= FAILURE_BUCKET_LIMIT) failures.delete(failures.keys().next().value)
     failures.set(sourceKey, {
@@ -1184,7 +1192,8 @@ async function main(argv) {
       const auth = resolveAuthConfig(opts)
       if (!auth) throw new ConfigError('check-auth 需要 --htpasswd 與 --proxy-secret-file')
       const report = { ok: true, ...describeAuth(auth) }
-      if (opts.probeAuthFile) report.probe = checkProbeCredentials(opts.probeAuthFile, auth.users)
+      if (opts.probeAuthFile)
+        report.probe = checkProbeCredentials(opts.probeAuthFile, auth.users, auth.loginFile)
       process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
       return 0
     } catch (err) {
@@ -1218,6 +1227,7 @@ async function main(argv) {
     probeUnreachable: config.probeUnreachable,
     preBindUnknown: config.preBindUnknown,
     sourcePolicy: config.auth ? 'loopback+tailnet' : 'loopback-only',
+    podcastLoginEnabled: Boolean(config.auth?.loginFile),
     apiProxy: describeAuth(config.auth),
   })
   return await new Promise((resolve) => {

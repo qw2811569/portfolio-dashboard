@@ -10,9 +10,14 @@ import { fileURLToPath } from 'node:url'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { createPreviewServer, resolveAuthConfig } from '../../scripts/local-preview-server.mjs'
+import {
+  ConfigError,
+  createPreviewServer,
+  resolveAuthConfig,
+} from '../../scripts/local-preview-server.mjs'
 
 const SCRIPT = fileURLToPath(new URL('../../scripts/set-login-password.py', import.meta.url))
+const PREVIEW = fileURLToPath(new URL('../../scripts/local-preview-server.mjs', import.meta.url))
 const SECOND = 1000
 const MINUTE = 60 * SECOND
 const EXPECTED_MODE = 0o600
@@ -69,23 +74,26 @@ function mode(file) {
   return fs.statSync(file).mode & 0o777
 }
 
+function makeAuthEnv(file, legacyPassword) {
+  const htpasswd = path.join(home, 'htpasswd')
+  const secret = path.join(home, 'proxy-secret')
+  const hash = crypto.createHash('sha1').update(legacyPassword).digest('base64')
+  fs.writeFileSync(htpasswd, `backup:{SHA}${hash}\npodcast:{SHA}${hash}\n`, { mode: 0o600 })
+  fs.writeFileSync(secret, crypto.randomBytes(16).toString('hex'), { mode: 0o600 })
+  return {
+    PD_PREVIEW_LOGIN_FILE: file,
+    PD_PREVIEW_HTPASSWD_FILE: htpasswd,
+    PD_PREVIEW_PROXY_SECRET_FILE: secret,
+  }
+}
+
 function createPreview({
   file = loginFile,
   now,
   legacyPassword = randomPassword(),
   withAuth = true,
 } = {}) {
-  const htpasswd = path.join(home, 'htpasswd')
-  const secret = path.join(home, 'proxy-secret')
-  const hash = crypto.createHash('sha1').update(legacyPassword).digest('base64')
-  fs.writeFileSync(htpasswd, `backup:{SHA}${hash}\npodcast:{SHA}${hash}\n`, { mode: 0o600 })
-  fs.writeFileSync(secret, crypto.randomBytes(16).toString('hex'), { mode: 0o600 })
-  const env = { PD_PREVIEW_LOGIN_FILE: file }
-  if (withAuth)
-    Object.assign(env, {
-      PD_PREVIEW_HTPASSWD_FILE: htpasswd,
-      PD_PREVIEW_PROXY_SECRET_FILE: secret,
-    })
+  const env = withAuth ? makeAuthEnv(file, legacyPassword) : { PD_PREVIEW_LOGIN_FILE: file }
   const auth = resolveAuthConfig({}, env)
   return createPreviewServer({ root: dist, port: 3002, auth, now })
 }
@@ -371,13 +379,44 @@ describe('PD-32 preview login', () => {
     expect(derive.mock.calls.length).toBe(0)
   })
 
-  it('rejects a relative login path per request without aborting the server', async () => {
+  it('rejects a relative login path during configuration without requiring the file to exist', () => {
+    const env = makeAuthEnv(path.relative(process.cwd(), loginFile), randomPassword())
+    expect(() => resolveAuthConfig({}, env)).toThrow(ConfigError)
+    expect(() => resolveAuthConfig({}, env)).toThrow('PD_PREVIEW_LOGIN_FILE 必須是絕對路徑')
+    env.PD_PREVIEW_LOGIN_FILE = loginFile
+    expect(fs.existsSync(loginFile)).toBe(false)
+    expect(resolveAuthConfig({}, env).loginFile).toBe(loginFile)
+  })
+
+  it('check-auth probes podcast with the login file and other accounts with htpasswd', () => {
     const password = randomPassword()
+    const backupPassword = randomPassword()
+    const env = makeAuthEnv(loginFile, backupPassword)
+    const probeFile = path.join(home, 'probe')
+    const probe = (user, input, extraEnv = {}) => {
+      fs.writeFileSync(probeFile, `${user}:${input}\n`, { mode: EXPECTED_MODE })
+      const result = spawnSync(
+        process.execPath,
+        [PREVIEW, 'check-auth', '--probe-auth-file', probeFile],
+        {
+          encoding: 'utf8',
+          env: { ...env, ...extraEnv },
+        }
+      )
+      assertPrivate(result, password)
+      assertPrivate(result, backupPassword)
+      expect(`${result.stdout}${result.stderr}`.includes(home)).toBe(false)
+      return result
+    }
+
+    expect(probe('podcast', backupPassword).status).toBe(78)
     setPassword(password)
-    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
-    const preview = createPreview({ file: path.relative(process.cwd(), loginFile) })
-    expect((await request(preview, { authorization: basic(password) })).status).toBe(401)
-    expect(JSON.parse(stderr.mock.calls[0]?.[0] ?? '{}').reason).toBe('須為絕對路徑')
+    const ok = probe('podcast', password)
+    expect(ok.status).toBe(0)
+    expect(JSON.parse(ok.stdout).probe).toBe('match')
+    expect(probe('podcast', backupPassword).status).toBe(78)
+    expect(probe('backup', backupPassword).status).toBe(0)
+    expect(probe('podcast', backupPassword, { PD_PREVIEW_LOGIN_FILE: '' }).status).toBe(0)
   })
 
   it('caches successful headers for at most five minutes and rechecks after same-mtime rotation', async () => {
@@ -406,7 +445,7 @@ describe('PD-32 preview login', () => {
     fs.utimesSync(loginFile, mtime, mtime)
     expect(await authenticate(oldPassword)).toBe(401)
     expect(await authenticate(oldPassword)).toBe(401)
-    expect(derive.mock.calls.length).toBe(4)
+    expect(derive.mock.calls.length).toBe(3)
     expect(await authenticate(newPassword)).toBe(200)
   })
 
@@ -463,7 +502,6 @@ describe('PD-32 source login limits', () => {
     const authorization = basic(oldPassword)
     const newAuthorization = basic(newPassword)
     expect((await request(preview, { authorization, url })).status).toBe(200)
-    expect((await request(preview, { authorization: newAuthorization, url })).status).toBe(401)
     setPassword(newPassword)
     expect((await request(preview, { authorization: newAuthorization, url })).status).toBe(200)
 
@@ -477,6 +515,32 @@ describe('PD-32 source login limits', () => {
     }
     expect((await request(preview, { authorization: newAuthorization, url })).status).toBe(429)
     expect(upstream.mock.calls.length).toBe(2)
+  })
+
+  it('skips PBKDF2 only for a recorded failed digest in the same bucket and file version', async () => {
+    let time = 0
+    const password = randomPassword()
+    const preservedMtime = new Date('2020-01-01T00:00:00Z')
+    setPassword(randomPassword())
+    fs.utimesSync(loginFile, preservedMtime, preservedMtime)
+    const preview = createPreview({ now: () => time })
+    const derive = vi.spyOn(crypto, 'pbkdf2Sync')
+    const authorization = basic(password)
+
+    expect((await request(preview, { authorization })).status).toBe(401)
+    expect((await request(preview, { authorization })).status).toBe(401)
+    expect(derive.mock.calls.length).toBe(1)
+    expect((await request(preview, { authorization, remoteAddress: '127.0.0.2' })).status).toBe(401)
+    expect(derive.mock.calls.length).toBe(2)
+
+    time = 15 * MINUTE
+    expect((await request(preview, { authorization })).status).toBe(401)
+    expect(derive.mock.calls.length).toBe(3)
+
+    setPassword(password)
+    fs.utimesSync(loginFile, preservedMtime, preservedMtime)
+    expect((await request(preview, { authorization })).status).toBe(200)
+    expect(derive.mock.calls.length).toBe(4)
   })
 
   it('locks on the sixth request, never verifies while blocked, and shares the counter across IP forms and accounts', async () => {
@@ -535,7 +599,7 @@ describe('PD-32 source login limits', () => {
     expect((await request(preview, { authorization: basic(password) })).status).toBe(200)
   })
 
-  it('limits both logins even without the optional file and clears failures on success', async () => {
+  it('retains four failures across a successful login and blocks after the next distinct failure', async () => {
     const legacyPassword = randomPassword()
     const preview = createPreview({ legacyPassword, file: '' })
     for (let index = 0; index < 4; index += 1) {
@@ -545,14 +609,25 @@ describe('PD-32 source login limits', () => {
     expect(
       (await request(preview, { authorization: basic(legacyPassword, 'backup') })).status
     ).toBe(200)
-    for (let index = 0; index < 5; index += 1) {
-      const authorization = basic(randomPassword(), 'backup')
-      expect((await request(preview, { authorization })).status).toBe(401)
-    }
     expect(
       (await request(preview, { authorization: basic(randomPassword(), 'backup') })).status
-    ).toBe(429)
+    ).toBe(401)
+    const limited = await request(preview, { authorization: basic(legacyPassword, 'backup') })
+    expect(limited.status).toBe(429)
+    expect(limited.headers['retry-after']).toBe('900')
     expect((await request(preview, { host: 'localhost' })).status).toBe(200)
+  })
+
+  it('does not count successful authenticated browsing as failures', async () => {
+    const password = randomPassword()
+    setPassword(password)
+    const preview = createPreview()
+    const upstream = stubUpstream()
+    for (let index = 0; index < 10; index += 1) {
+      const authorization = basic(password).replace(' ', ' '.repeat(index + 1))
+      expect((await request(preview, { authorization, url: '/api/test' })).status).toBe(200)
+    }
+    expect(upstream.mock.calls.length).toBe(10)
   })
 
   it('counts only failures in a rolling 15-minute interval', async () => {

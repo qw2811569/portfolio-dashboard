@@ -4680,4 +4680,38 @@ print("CD5E_PURE_GUARDS_OK")
       runPyMigrate(['seed-state', '--sha', SHA_V1, '--backup-dir', backupDir], env, root).status
     ).not.toBe(0)
   }, 90_000)
+
+  it('PD-31：plists 重寫 3002 ProgramArguments 時保留轉接帳密／密鑰路徑，上游改指本次 API 埠', () => {
+    const root = makeTempDir('pd-mig-pd31-')
+    const env = buildIsolatedEnv(root, { apiPort: 18610, webPort: 18612 })
+    const r = runPyEval(
+      env,
+      root,
+      `import importlib.util
+spec = importlib.util.spec_from_file_location("pd_migrate", ${JSON.stringify(PD_MIGRATE_PY)})
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+base = ["node", "/old/scripts/local-preview-server.mjs", "serve", "--root", "/old/dist", "--port", "3002"]
+assert mod.carry_web_proxy_args(base, "3000") == []
+assert mod.carry_web_proxy_args(None, "3000") == []
+full = base + ["--htpasswd", "/cfg/htpasswd", "--proxy-secret-file", "/cfg/proxy-secret.conf", "--api-upstream", "http://127.0.0.1:3000"]
+assert mod.carry_web_proxy_args(full, "18610") == ["--htpasswd", "/cfg/htpasswd", "--proxy-secret-file", "/cfg/proxy-secret.conf", "--api-upstream", "http://127.0.0.1:18610"]
+for bad in (
+    base + ["--htpasswd", "/cfg/htpasswd"],
+    base + ["--proxy-secret-file", "/cfg/s"],
+    base + ["--htpasswd", "--proxy-secret-file", "/cfg/s"],
+    base + ["--htpasswd", "/a", "--proxy-secret-file", "/b", "--htpasswd", "/c"],
+    base + ["--proxy-secret-file", "/b", "--htpasswd"],
+):
+    try:
+        mod.carry_web_proxy_args(bad, "3000")
+        raise AssertionError(f"expected rejection for {bad}")
+    except mod.MigrateError:
+        pass
+print("PD31_CARRY_OK")`
+    )
+    expect(r.stderr).toBe('')
+    expect(r.status).toBe(0)
+    expect(r.stdout).toContain('PD31_CARRY_OK')
+  })
 })

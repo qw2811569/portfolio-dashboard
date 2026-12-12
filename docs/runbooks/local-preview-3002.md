@@ -1,8 +1,8 @@
 # 本機預覽 3002：前景 server 與唯一 launchd 主管（PD-20）
 
 **Status**: candidate（未安裝；正式啟用另由 HA 排窗口）
-最後更新：2026-12-07
-**Scope**: Mac mini 上 `com.portfolio.local-server` 供應的靜態 `dist` 預覽（TCP 3002）
+最後更新：2026-12-12（PD-31：同埠轉接 `/api`、只收 loopback 與 tailnet 來源）
+**Scope**: Mac mini 上 `com.portfolio.local-server` 供應的靜態 `dist` 預覽（TCP 3002）與同埠 API 轉接
 
 ## 這份在解決什麼
 
@@ -31,10 +31,37 @@
 - **瀏覽器 origin**（見 `docs/SERVER_ACCESS_GUIDE.md`）：Mac mini 用 `http://127.0.0.1:3002`；
   遠端 MacBook 經 Tailscale 用原 MagicDNS 名或原 tailnet IPv4 的 `:3002`。不換成 `localhost`、新名或
   5173。兩端瀏覽器狀態各自獨立，不讀、不搬、不合併 localStorage。`::`／`0.0.0.0` 是 bind，不是 URL。
-- **wildcard 不是公開授權**：不新增 LAN／WAN 使用者，不加轉發、Funnel、DNS、路由、ACL、防火牆例外
-  或反向代理。常駐會延長原本可被連入的時段——安裝前 HA 須確認現有網路限制符合受眾，確認不了就不裝。
-- **只供靜態檔**：GET/HEAD；無目錄清單；`.` 開頭的路徑段（點檔、`..`）、反斜線、NUL 一律 404；
-  檔案 realpath 必須在 dist 內，根外 symlink 404；沒有 API。
+- **wildcard 不是公開授權**：不新增 LAN／WAN 使用者，不加轉發、Funnel、DNS、路由、ACL 或防火牆例外。
+  PD-31 起程式在請求層只收 loopback 與 tailnet 來源（見下節），區網來源一律 403。
+- **靜態檔**：GET/HEAD；無目錄清單；`.` 開頭的路徑段（點檔、`..`）、反斜線、NUL 一律 404；
+  檔案 realpath 必須在 dist 內，根外 symlink 404。`/api/*`、`/healthz` 只在開了轉接時存在（見下節）。
+
+## PD-31：同埠 API 轉接與來源限制（HA 2026-12-12 裁 A2）
+
+為什麼：頁面一開就打 `POST /api/session/bootstrap`，舊 3002 只供靜態檔，回 405，畫面停在「登入驗證暫時失敗」。
+API（`127.0.0.1:3000`）預期前面有一層代理先驗帳密，再用 `X-JCV-Authenticated-User`、`X-JCV-Proxy-Secret` 告訴它是誰。
+LAN 上的 Apache（`~/.config/jcv/portfolio-dashboard/apache/httpd.conf`）就是這層；PD-31 讓 3002 自己做同一件事。
+
+| 項目               | 行為                                                                                                                                                                                               |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 來源限制（永遠開） | TCP 來源只收 loopback（127/8、::1）與 tailnet（100.64.0.0/10、fd7a:115c:a1e0::/48）；其餘 403，不驗帳密、不轉接。判斷在請求層，bind 仍是 `::` 雙棧                                                 |
+| 開轉接的條件       | 同時給 `--htpasswd <file>` 與 `--proxy-secret-file <file>`；只給一個 → 拒啟 78。都不給 → 跟 PD-20 一樣沒有 API                                                                                     |
+| 要帳密的請求       | `/api/*` 與 `/healthz`：一律。靜態頁：tailnet 來源要（瀏覽器一開頁就跳登入框，之後同源請求自動帶上）；loopback 不要（本機 `verify`、CD healthcheck 照舊）                                          |
+| 帳密錯或沒帶       | 401 + `WWW-Authenticate: Basic realm="jcv dashboard"`，**不轉接**                                                                                                                                  |
+| 轉接前             | 刪掉用戶端自帶的 `x-jcv-authenticated-user`、`x-jcv-proxy-secret`（大小寫與底線變體都算）、`authorization`、`x-forwarded-*`、`forwarded`、`x-real-ip` 與 hop-by-hop header，再寫入通過的帳號與密鑰 |
+| 回應               | Set-Cookie 拿掉 `Secure`（正式環境 `JCV_COOKIE_SECURE=1`，http 來源設的 Secure cookie 瀏覽器會丟掉，登入就失效；tailnet 傳輸由 WireGuard 加密）                                                    |
+| 上游               | `--api-upstream`，只收 `http://127.0.0.1:<port>` 或 `http://[::1]:<port>`，預設 `http://127.0.0.1:3000`；指回自己拒啟                                                                              |
+| 帳密檔             | htpasswd，支援 `$apr1$`（Apache 預設）與 `{SHA}`；bcrypt、明文等拒啟（改用 `htpasswd -m` 重建）                                                                                                    |
+| 密鑰檔             | 沿用 Apache 的 `RequestHeader set X-JCV-Proxy-Secret "…"`（恰好一行），或單行純密鑰                                                                                                                |
+| 檔案要求           | 一般檔、群組與其他人不可寫；啟動時讀一次，內容不進日誌；改密碼或換密鑰要重啟 job                                                                                                                   |
+
+安裝前檢查（只印帳號數、雜湊種類與上游，不印帳號名、雜湊或密鑰）：
+
+```
+node <root>/scripts/local-preview-server.mjs check-auth --htpasswd <htpasswd> --proxy-secret-file <proxy-secret.conf> --api-upstream http://127.0.0.1:3000
+```
+
+`listening` 日誌多兩欄：`sourcePolicy: "loopback+tailnet"`、`apiProxy`（同上內容；沒開轉接時為 `null`）。
 
 ## server 行為
 
@@ -103,7 +130,8 @@ ECONNREFUSED → 拒啟；額外介面位址暫時連不上（例如 IPv6 仍在
    （`print` 不等於持久狀態）；現行 dist 的 `index.html` 與具名 asset 雜湊；`/tmp/local-server.pid` 的內容；
    預定使用的 node：`<__NODE_BIN__> --version`。把舊 plist 複製到 LaunchAgents 以外的封存位置。
 2. **產生新 plist**：替換 `__NODE_BIN__`、`__RUNTIME_ROOT__`、`__DIST_ROOT__`、`__LOG_DIR__`（私有目錄，不用共用
-   `/tmp`）；`plutil -lint` 通過；不得加 `StartInterval`、`--host`、`AbandonProcessGroup`。`__NODE_BIN__` 的
+   `/tmp`），以及 PD-31 的 `__HTPASSWD_FILE__`、`__PROXY_SECRET_FILE__`、`__API_PORT__`（見上節；先跑 `check-auth` exit 0）；
+   `plutil -lint` 通過；不得加 `StartInterval`、`--host`、`AbandonProcessGroup`。`__NODE_BIN__` 的
    `--version` 須是 HA 核定的版本（本 PR 測試用 v24.13.1）。先放在 LaunchAgents 以外的暫存位置。
 3. **停舊**（前提中的安全回退入口與隔離演練收據已就緒，第 1 步封存已完成，才可進行）：`bootout` 舊 job（舊 serve 先停），
    **把生效路徑的舊 plist 移出 LaunchAgents**（已封存），確認生效路徑不存在，然後：
@@ -118,8 +146,10 @@ ECONNREFUSED → 拒啟；額外介面位址暫時連不上（例如 IPv6 仍在
      `preBindUnknown`（bind 前一度連不上、之後已確認歸屬）只作診斷，不構成中止。
    - lsof 判準剛好一筆且 PID＝新 PID；netstat 判準篩選後剛好一列，且為 `tcp46 … *.3002 … LISTEN`。
    - `node <root>/scripts/local-preview-server.mjs verify --root <dist> --url http://127.0.0.1:3002 --url 'http://[::1]:3002' --asset <具名 asset>` exit 0。
-   - 從遠端 MacBook 對原 Tailscale 名／原 tailnet IPv4 的 `:3002` 只取 HTTP 位元組（例如 `curl -fsS` 存檔後算 SHA-256，
-     或以同一支 `verify --url`），比對 HTML 與具名 asset 雜湊。不在瀏覽器開啟、不執行應用 JS、不讀或改 localStorage、不登入、不觸發業務。
+   - 從遠端 MacBook 對原 Tailscale 名／原 tailnet IPv4 的 `:3002` 只取 HTTP 位元組，比對 HTML 與具名 asset 雜湊。
+     開了 PD-31 轉接時 tailnet 來源要帳密：先確認不帶帳密回 401（`curl -sS -o /dev/null -w '%{http_code}\n' <url>/`），
+     再用 `curl -fsS -u <帳號> <url>/`（curl 互動詢問密碼，密碼不進指令列或歷史）存檔算 SHA-256。
+     從區網位址（非 tailnet）連 `:3002` 應回 403。不在瀏覽器開啟、不執行應用 JS、不讀或改 localStorage、不觸發業務。
    - 至少三個完整 60 秒槽每秒取樣：同一 pid＋啟動時間、無 `stopping`／重啟、HTML 與 asset 均 200 且雜湊吻合。
 5. **中止／回退（預設：停在卸載）**：`bootout` 新 job，**把新 plist 移出生效路徑**（確認生效路徑不存在，下次登入不會自動載入任一側）
    → 確認新 job 已卸載、它的 PID 已不在、lsof 判準不再列出該 PID → **停在服務卸載狀態**，預覽暫停。若此時 3002 仍有其他
@@ -138,16 +168,20 @@ ECONNREFUSED → 拒啟；額外介面位址暫時連不上（例如 IPv6 仍在
 | 已提交的測試 `tests/scripts/local-preview-server.test.mjs`（隔離門 `isolationProblems`） | 只核對本端：唯一非 lo 介面是 veth、對端在指名 netns、無預設路由。對端 netns 若另接可轉送的 LAN，或本端多一張沒有位址的介面，仍可能被判為隔離並開 wildcard 測試站                                                                                                                                                                     | 隔離段只在 harness 帶入本次 netns 變數時啟用；只在丟棄式隔離 VM 內跑。共享宿主不設這些變數，該段不執行                                                |
 | 未提交的 evidence harness（`evidence/` 下，不進 repo）                                   | 清理邊角：netns 撞名時的清理對象、預設環境變數可略過私有 `/tmp`、可能對已回收 PID 重送訊號                                                                                                                                                                                                                                           | 只在丟棄式 Lima VM `lima-pd20` 內執行；收據未顯示誤殺                                                                                                 |
 | server `scripts/local-preview-server.mjs`（啟動探測）                                    | 程式逐位址連線探測 127.0.0.1、::1 與各介面非 link-local 位址：已有人接或被別的實例接走即拒啟（Linux 隔離收據含「只綁隔離介面 IPv4 的 occupier → 78」負件）。**不涵蓋**：略過的 link-local、當下連不上而只記 `probeUnreachable` 的額外位址；沒有獨立的 listener 表核對；macOS 上同 UID 單一位址 listener 與 `::` 並存的情境未實機驗證 | HA 決定不在 server 加 listener 表或子程序；由安裝第 3 步（起新前 lsof／netstat LISTEN 為空）與第 4 步（剛好一筆且為新 PID、遠端驗收）把關，不符即中止 |
+| server `scripts/local-preview-server.mjs`（PD-31 來源限制）                              | 只看 TCP 來源位址。100.64.0.0/10 是電信級 NAT 段；區網裝置偽造 100.x 來源時，回程封包依路由走 Tailscale 介面，TCP 握手完成不了，但這是依賴 macOS 路由表與 Tailscale 行為的推論，未實機驗證                                                                                                                                           | 帳密仍是第二道門；HA 安裝後從區網位址實測應回 403                                                                                                     |
+| server `scripts/local-preview-server.mjs`（PD-31 帳密）                                  | 沒有失敗次數限制（與 LAN Apache 相同）；Basic 帳密在 http 上傳，靠 tailnet 的 WireGuard 加密；Set-Cookie 去掉 Secure 後，同一主機名其他埠的 http 服務也收得到這個 cookie                                                                                                                                                             | 只有 tailnet 成員連得到；HttpOnly、SameSite=Lax 保留                                                                                                  |
 | server `scripts/local-preview-server.mjs`（`readServedFile`）                            | 父目錄在開檔與重新 realpath 之間被換走再換回（連續兩次競態），可能讀到被換入的內容                                                                                                                                                                                                                                                   | 前提「服務期間 dist 不可原地替換」，HA 換版時照做                                                                                                     |
 
 ## 已驗與未驗
 
-| 層                                                                                                                                                                                   | 狀態                                                                                         | 證據                                                                  |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| 靜態路徑規則、拒啟、埠占用不換埠、假 200／錯檔、selfProbe 防冒充、ensure-server 不讀 pidfile／不 kill（含加回舊邏輯的突變對照）、範本內容                                            | 已驗（共享宿主只開 loopback 非 3002，本機與隔離 VM 實跑）；同 head 的 GitHub 完整 CI 另見 PR | `tests/scripts/local-preview-server.test.mjs`                         |
-| `::` 雙棧單一 socket（`v6only:0`）、IPv4／IPv6 × loopback／非 loopback 隔離介面、同一實例跨三個完整 60 秒槽、SIGTERM 無孤兒、loopback-only／IPv4-only／IPv6-only／既有 listener 負件 | 已驗（Linux VM 內兩個無預設路由的 netns）                                                    | 同檔 `PD20_ISOLATED_NET=1` 段（隔離前置不過就整段不 bind）與 PR Proof |
-| macOS launchd 實際行為（KeepAlive 節流、bootout 不再起、程序群組收尾）、macOS `tcp46` 實況、前提中的安全回退入口與其隔離演練                                                         | **未驗**，等 HA 窗口                                                                         | —                                                                     |
-| 遠端 MacBook 經 Tailscale 端到端、現行 LAN／Internet 可達性                                                                                                                          | **未驗**，等 HA                                                                              | —                                                                     |
+| 層                                                                                                                                                                                           | 狀態                                                                                                  | 證據                                                                  |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| 靜態路徑規則、拒啟、埠占用不換埠、假 200／錯檔、selfProbe 防冒充、ensure-server 不讀 pidfile／不 kill（含加回舊邏輯的突變對照）、範本內容                                                    | 已驗（共享宿主只開 loopback 非 3002，本機與隔離 VM 實跑）；同 head 的 GitHub 完整 CI 另見 PR          | `tests/scripts/local-preview-server.test.mjs`                         |
+| `::` 雙棧單一 socket（`v6only:0`）、IPv4／IPv6 × loopback／非 loopback 隔離介面、同一實例跨三個完整 60 秒槽、SIGTERM 無孤兒、loopback-only／IPv4-only／IPv6-only／既有 listener 負件         | 已驗（Linux VM 內兩個無預設路由的 netns）                                                             | 同檔 `PD20_ISOLATED_NET=1` 段（隔離前置不過就整段不 bind）與 PR Proof |
+| macOS launchd 實際行為（KeepAlive 節流、bootout 不再起、程序群組收尾）、macOS `tcp46` 實況、前提中的安全回退入口與其隔離演練                                                                 | **未驗**，等 HA 窗口                                                                                  | —                                                                     |
+| 遠端 MacBook 經 Tailscale 端到端、現行 LAN／Internet 可達性                                                                                                                                  | **未驗**，等 HA                                                                                       | —                                                                     |
+| PD-31 轉接：沒帶／錯帳密 401 且不轉接、偽造代理 header 被覆蓋、帳密對才轉接、非 tailnet 來源 403、loopback 靜態頁與 verify 不變、Secure 拿掉、上游掛掉 502；apr1 與 openssl／htpasswd 同結果 | 已驗（loopback 隨機埠＋假 API stub，sandbox-exec 擋 3000／3002 與正式設定目錄；四個突變對照都會變紅） | `tests/scripts/local-preview-server-proxy.test.mjs`、PR Proof         |
+| PD-31 正式 htpasswd 雜湊種類與 proxy-secret.conf 格式能被解析、真實 tailnet 來源分類、瀏覽器跳登入框後持倉頁可用                                                                             | **未驗**（施工者不讀正式憑證）；HA 安裝前跑 `check-auth`，安裝後用 MacBook 瀏覽器實測                 | —                                                                     |
 
 `curl 127.0.0.1:3002` 成功只證明 IPv4 loopback 有人回 200；`lsof` 印 `IPv6` 只證明 socket 家族是 IPv6，
 兩者都不證明 IPv4 也被同一 socket 收、不證明非 loopback 介面可達，更不證明 MacBook 可用。

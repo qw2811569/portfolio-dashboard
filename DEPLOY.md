@@ -196,12 +196,23 @@ fi
 
 ```bash
 : "${NODE_BIN:?}" "${RELEASE_ROOT:?}" "${LOG_DIR:?}"
+# PD-31：沿用 LAN Apache 的帳密檔與密鑰檔（只填路徑，不讀、不印內容）
+JCV_APACHE_DIR="$HOME/.config/jcv/portfolio-dashboard/apache"
+HTPASSWD_FILE="${JCV_APACHE_DIR}/htpasswd"
+PROXY_SECRET_FILE="${JCV_APACHE_DIR}/proxy-secret.conf"
+API_PORT="${API_PORT:-3000}"
+"${NODE_BIN}" "${RELEASE_ROOT}/scripts/local-preview-server.mjs" check-auth \
+  --htpasswd "${HTPASSWD_FILE}" --proxy-secret-file "${PROXY_SECRET_FILE}" \
+  --api-upstream "http://127.0.0.1:${API_PORT}"   # 須 exit 0；只印帳號數與雜湊種類
 STAGED_LOCAL_PLIST="${ARCHIVE_DIR}/com.portfolio.local-server.plist.new"
 sed \
   -e "s|__NODE_BIN__|${NODE_BIN}|g" \
   -e "s|__RUNTIME_ROOT__|${RELEASE_ROOT}|g" \
   -e "s|__DIST_ROOT__|${RELEASE_ROOT}/dist|g" \
   -e "s|__LOG_DIR__|${LOG_DIR}|g" \
+  -e "s|__HTPASSWD_FILE__|${HTPASSWD_FILE}|g" \
+  -e "s|__PROXY_SECRET_FILE__|${PROXY_SECRET_FILE}|g" \
+  -e "s|__API_PORT__|${API_PORT}|g" \
   "${RELEASE_ROOT}/config/launchd/com.portfolio.local-server.plist.template" > "${STAGED_LOCAL_PLIST}"
 
 plutil -lint "${STAGED_LOCAL_PLIST}"
@@ -231,7 +242,7 @@ launchctl print "gui/${UID_NUM}/com.portfolio.local-server" | head -n 30
 
 ### 5.4 3002 埠健康檢查
 
-1. **啟動日誌檢查**：確認 `${LOG_DIR}/local-preview-3002.err.log` 最新一行含 `"event":"listening"`，且 `host: "::"`、`family: "IPv6"`、`ipv6Only: false`、`root` 指向 `${RELEASE_ROOT}/dist`、`node` 為 `v24.13.1`、`selfProbe` 涵蓋 `127.0.0.1`、`::1` 與原 tailnet IPv4（且原 tailnet IPv4 不在 `probeUnreachable`）。
+1. **啟動日誌檢查**：確認 `${LOG_DIR}/local-preview-3002.err.log` 最新一行含 `"event":"listening"`，且 `host: "::"`、`family: "IPv6"`、`ipv6Only: false`、`root` 指向 `${RELEASE_ROOT}/dist`、`node` 為 `v24.13.1`、`selfProbe` 涵蓋 `127.0.0.1`、`::1` 與原 tailnet IPv4（且原 tailnet IPv4 不在 `probeUnreachable`）、`sourcePolicy: "loopback+tailnet"`、`apiProxy.upstream` 為 `http://127.0.0.1:${API_PORT}`。
 2. **單一監聽 socket 檢查**：
    ```bash
    lsof -nP -iTCP:3002 -sTCP:LISTEN
@@ -248,7 +259,8 @@ launchctl print "gui/${UID_NUM}/com.portfolio.local-server" | head -n 30
      --asset "${ASSET_PATH}"
    ```
 4. **遠端 MacBook 經 Tailscale 驗證（僅比位元組雜湊，不開應用業務流程）**：
-   於 MacBook 執行 `curl -fsS http://mac-mini.taila0e378.ts.net:3002/ | shasum -a 256` 與 `${ASSET_PATH}` 雜湊比對，須與 `${RELEASE_ROOT}/dist/index.html` 一致；連續三個 60 秒槽無重啟、PID 不變。
+   PD-31 起 tailnet 來源要帳密。於 MacBook 先確認 `curl -sS -o /dev/null -w '%{http_code}\n' http://mac-mini.taila0e378.ts.net:3002/` 回 `401`，再執行 `curl -fsS -u <帳號> http://mac-mini.taila0e378.ts.net:3002/ | shasum -a 256`（curl 互動詢問密碼，密碼不進指令列）與 `${ASSET_PATH}` 雜湊比對，須與 `${RELEASE_ROOT}/dist/index.html` 一致；連續三個 60 秒槽無重啟、PID 不變。從區網位址（例如 `http://192.168.1.160:3002/`）連應回 `403`。
+5. **登入與 API 轉接（PD-31）**：MacBook 瀏覽器開 `http://mac-mini.taila0e378.ts.net:3002/`，跳出登入框、輸入帳密後畫面不再停在「登入驗證暫時失敗」，持倉、事件、新聞可見。
 
 ---
 
@@ -382,7 +394,7 @@ ls -la "${WATCH_PLIST}" 2>&1 || true
 
 1. **脫離開發複本與 `~/.nvm`**：`plutil -p` 檢視 `~/Library/LaunchAgents/com.portfolio.local-server.plist` 與 `local.jcv.pd-api.plist`，確認零筆指向 `~/.nvm`、`96b7ddec-copy`、`~/app/test` 或 `npx`。
 2. **不可變與雜湊完整性**：於 `${RELEASE_ROOT}` 內執行 `shasum -a 256 -c SHA256SUMS`，並從來源 repo checkout 執行 `${NODE_BIN} scripts/build-pd-release.mjs --verify "${RELEASE_ROOT}"`，兩者皆須 exit 0。
-3. **埠 3002 與瀏覽器來源**：本機 `http://127.0.0.1:3002`、`http://[::1]:3002` 與 MacBook Tailscale `:3002`（見 [SERVER_ACCESS_GUIDE.md](docs/SERVER_ACCESS_GUIDE.md)）之 HTML 與主要 asset SHA-256 一致，且 `netstat` 僅見單筆 `tcp46 *.3002 LISTEN`。
+3. **埠 3002 與瀏覽器來源**：本機 `http://127.0.0.1:3002`、`http://[::1]:3002` 與 MacBook Tailscale `:3002`（見 [SERVER_ACCESS_GUIDE.md](docs/SERVER_ACCESS_GUIDE.md)；PD-31 起要帳密，見 5.4）之 HTML 與主要 asset SHA-256 一致，且 `netstat` 僅見單筆 `tcp46 *.3002 LISTEN`。
 4. **API 健康、版本識別與路由**：`http://127.0.0.1:${API_PORT}/healthz` 回傳 `ok: true`、`gitCommit == ${TARGET_SHA}`、`overlayDigest == ${OVERLAY_DIGEST}`、`releasePath == ${RELEASE_ROOT}`、`routeCount > 0`，HTTP Header 含 `X-Build-SHA: ${TARGET_SHA}` 與 `X-Overlay-Digest: ${OVERLAY_DIGEST}`，且 `http://127.0.0.1:3002/release-manifest.json` 之 `targetSha` 與 `overlayDigest` 與其一致。
 5. **覆蓋完整與無洩漏**：receipt 檔案權限為 `0600` 且位於 release 目錄外，`verification.residualZhNameCount == 0`、`verification.residualEnInsensitiveCount == 0`、`verification.unlistedStockCodeFileCount == 0`，且 receipt 內容不含任何真實名稱或真實代號。
 6. **失效排程已移除**：`launchctl list` 無 `com.jcv.intraday.watch-2344`，對應 plist 不存在。

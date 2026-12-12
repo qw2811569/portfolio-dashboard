@@ -1538,6 +1538,37 @@ def cmd_link(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     return 0
 
 
+WEB_PROXY_FILE_FLAGS = ("--htpasswd", "--proxy-secret-file")
+
+
+def carry_web_proxy_args(old_args: Any, api_port: str) -> List[str]:
+    """PD-31：舊 Web plist 已開 3002 的 /api 轉接時，重寫 ProgramArguments 要保留帳密檔與密鑰檔路徑，
+    上游一律改指本次設定的 API 埠。只搬路徑、不讀檔案內容；只設一個、缺值或重複 → 中止，不留半套設定。"""
+    args = [str(a or "").strip() for a in (old_args or [])]
+    found: Dict[str, str] = {}
+    for idx, arg in enumerate(args):
+        if arg not in WEB_PROXY_FILE_FLAGS:
+            continue
+        value = args[idx + 1] if idx + 1 < len(args) else ""
+        if not value or value.startswith("--"):
+            raise MigrateError(f"中止：Web plist 的 {arg} 缺值")
+        if arg in found:
+            raise MigrateError(f"中止：Web plist 的 {arg} 重複")
+        found[arg] = value
+    if not found:
+        return []
+    if len(found) != len(WEB_PROXY_FILE_FLAGS):
+        raise MigrateError("中止：Web plist 只設了 --htpasswd／--proxy-secret-file 其中一個，API 轉接設定不完整")
+    return [
+        "--htpasswd",
+        found["--htpasswd"],
+        "--proxy-secret-file",
+        found["--proxy-secret-file"],
+        "--api-upstream",
+        f"http://127.0.0.1:{api_port}",
+    ]
+
+
 def cmd_plists(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     rt = Path(cfg["rt"])
     check_registry_pd_disabled(Path(cfg["cd_root"]))
@@ -1590,6 +1621,13 @@ def cmd_plists(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     api_doc["EnvironmentVariables"] = api_env
     api_bytes = plistlib.dumps(api_doc, sort_keys=True)
 
+    proxy_args = carry_web_proxy_args(web_doc.get("ProgramArguments"), cfg["api_port"])
+    if proxy_args and cfg["mode"] == "rehearsal":
+        for flag_idx in (1, 3):
+            if not is_path_inside(proxy_args[flag_idx], cfg["rt"]):
+                raise MigrateError(
+                    f"排練模式中止：Web plist 的 {proxy_args[flag_idx - 1]}={proxy_args[flag_idx]!r} 不在隔離根目錄 {cfg['rt']!r} 內"
+                )
     web_args = [
         node_bin,
         f"{cur_str}/scripts/local-preview-server.mjs",
@@ -1601,6 +1639,7 @@ def cmd_plists(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     ]
     if cfg["web_host"]:
         web_args.extend(["--host", cfg["web_host"]])
+    web_args.extend(proxy_args)
     web_doc["ProgramArguments"] = web_args
     web_doc["WorkingDirectory"] = cur_str
     web_doc.pop("StartInterval", None)

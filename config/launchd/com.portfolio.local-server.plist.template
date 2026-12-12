@@ -13,6 +13,14 @@
     * 不設 AbandonProcessGroup：卸載時整個程序群組一起收掉，不留孤兒。
     * socket：local-preview-server.mjs 預設 `::`＋ipv6Only false（雙棧 wildcard）、埠 3002；
       這裡刻意不傳 host 參數，避免被改成 loopback-only 或單一網卡。
+
+  PD-31（HA 2026-12-12 裁 A2）：同埠把 /api/* 與 /healthz 轉給 API，先驗 Basic 帳密。
+    * 來源限制寫在程式裡，不靠參數：只收 loopback 與 tailnet（100.64.0.0/10、fd7a:115c:a1e0::/48），其餘 403。
+    * __HTPASSWD_FILE__      沿用 LAN Apache 的 htpasswd（例如 ~/.config/jcv/portfolio-dashboard/apache/htpasswd 的絕對路徑）
+    * __PROXY_SECRET_FILE__  沿用 LAN Apache 的 proxy-secret.conf（同目錄；Apache RequestHeader 格式或單行密鑰都可）
+    * __API_PORT__           API 埠（正式為 3000；與 local.jcv.pd-api 範本同一個值）
+    兩個檔都必須是一般檔、群組與其他人不可寫；啟動時讀一次，內容不進日誌。安裝前先跑 check-auth 子命令
+    （見 docs/runbooks/local-preview-3002.md），它只印帳號數與雜湊種類。三組參數整段拿掉＝回到 PD-20 純靜態。
 -->
 <plist version="1.0">
 <dict>
@@ -27,6 +35,12 @@
     <string>__DIST_ROOT__</string>
     <string>--port</string>
     <string>3002</string>
+    <string>--htpasswd</string>
+    <string>__HTPASSWD_FILE__</string>
+    <string>--proxy-secret-file</string>
+    <string>__PROXY_SECRET_FILE__</string>
+    <string>--api-upstream</string>
+    <string>http://127.0.0.1:__API_PORT__</string>
   </array>
   <key>WorkingDirectory</key>
   <string>__RUNTIME_ROOT__</string>

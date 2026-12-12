@@ -81,6 +81,7 @@
 - **指令**：
   1. `/usr/bin/python3 -IB deploy/cd/pd-migrate.py plists --i-have-owner-consent`
   2. `/usr/bin/python3 -IB deploy/cd/pd-migrate.py reload --sha <SHA_V1> --i-have-owner-consent`
+- **PD-31 轉接參數**：舊 3002 plist 若已有 `--htpasswd`／`--proxy-secret-file`（同埠 `/api` 轉接），`plists` 重寫 `ProgramArguments` 時保留這兩個路徑（不讀內容），`--api-upstream` 改為 `http://127.0.0.1:<PD_MIG_API_PORT>`；只設其一、缺值或重複即中止；排練模式下兩個路徑都必須在 `$PD_MIG_RT` 內。
 - **預期結果**：`plists` 通過 plist 驗證；`reload` 完成 `bootout` 等待、重新 `bootstrap` 並通過 `pd-cd.mjs healthcheck`（印出 `"ok":true`）。**若 `reload` 失敗，立即依 §7 執行 `restore` 退回。**
 
 ## 5. `state.json` 雙寫基準

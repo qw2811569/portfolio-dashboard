@@ -1622,6 +1622,8 @@ time.sleep(30)`,
     // M1: prod STORAGE_LOCAL_DATA_DIR in plist must fail closed BEFORE writing
     const apiPlistPath = path.join(env.PD_MIG_LAUNCH_AGENTS_DIR, `${API_LABEL}.plist`)
     const webPlistPath = path.join(env.PD_MIG_LAUNCH_AGENTS_DIR, `${WEB_LABEL}.plist`)
+    // PD-32: the path is configured before the owner sets the password.
+    const loginFile = path.join(rt, 'rehearsal-env', 'login-podcast.json')
     writePlist(env, root, apiPlistPath, {
       label: API_LABEL,
       programArgs: ['node', '/old/scripts/vercel-api-server.mjs'],
@@ -1648,6 +1650,7 @@ time.sleep(30)`,
         '3002',
       ],
       workingDir: '/old',
+      envVars: { PD_PREVIEW_LOGIN_FILE: loginFile },
     })
     const rBadDataDir = runPyMigrate(['plists', '--backup-dir', backupDir], env, root)
     expect(rBadDataDir.status).not.toBe(0)
@@ -1710,6 +1713,8 @@ time.sleep(30)`,
     expect(rPlistsOk.status, rPlistsOk.stderr).toBe(0)
     const webAfter = readPlist(env, root, webPlistPath)
     expect(webAfter.EnvironmentVariables).toMatchObject(proxyFiles)
+    expect(webAfter.EnvironmentVariables.PD_PREVIEW_LOGIN_FILE).toBe(loginFile)
+    expect(fs.existsSync(loginFile)).toBe(false)
     expect(webAfter.ProgramArguments.slice(1)).toEqual([
       path.join(rt, 'current', 'scripts', 'local-preview-server.mjs'),
       'serve',

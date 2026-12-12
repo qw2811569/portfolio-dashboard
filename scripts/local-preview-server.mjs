@@ -39,7 +39,8 @@
 //   * 登入 claim（`pf_auth_claim`）的 Set-Cookie 拿掉 `Secure`：3002 是 http，瀏覽器會丟掉 http 來源設的
 //     Secure cookie，登入就會失效；tailnet 傳輸已由 WireGuard 加密。其他 cookie 原樣轉回。
 //   * 上游只接受 loopback http（預設 http://127.0.0.1:3000），走專屬直連 agent（不吃環境 proxy）。
-//     帳密檔與密鑰檔必須是絕對路徑，只在啟動時讀一次，內容永不印出；改密碼或換密鑰要重啟。
+//     htpasswd 與代理密鑰檔只在啟動時讀一次。選填 PD_PREVIEW_LOGIN_FILE（絕對路徑）替 podcast 驗證，
+//     每次登入都核對檔案狀態，換密碼免重啟。任何受保護的請求都受來源 IP 的登入失敗次數限制。
 //
 // 用法：
 //   node scripts/local-preview-server.mjs serve --root <dist> [--port 3002] [--host ::] \
@@ -349,6 +350,7 @@ export function parseUpstream(raw) {
 export const ENV_HTPASSWD = 'PD_PREVIEW_HTPASSWD_FILE'
 export const ENV_PROXY_SECRET = 'PD_PREVIEW_PROXY_SECRET_FILE'
 export const ENV_API_UPSTREAM = 'PD_PREVIEW_API_UPSTREAM'
+export const ENV_LOGIN_FILE = 'PD_PREVIEW_LOGIN_FILE'
 
 /**
  * 兩個檔案都給才開轉接；只給一個是設定錯。沒給回 null（行為與 PD-20 相同：沒有 API）。
@@ -370,7 +372,7 @@ export function resolveAuthConfig(opts, env = process.env) {
   const users = parseHtpasswd(htpasswd)
   const proxySecret = parseProxySecret(secretFile)
   const upstream = parseUpstream(upstreamRaw ?? DEFAULT_API_UPSTREAM)
-  return { users, proxySecret, upstream }
+  return { users, proxySecret, upstream, loginFile: pick(undefined, ENV_LOGIN_FILE) }
 }
 
 /**
@@ -403,7 +405,7 @@ export function describeAuth(auth) {
 const DUMMY_APR1 = '$apr1$pd31dumy$7Wm7QZ0oYQdIYk3u9X3Vx/'
 
 /** Authorization header → 通過的帳號名；任何不符回 null。 */
-export function authenticateBasic(header, users) {
+export function authenticateBasic(header, users, verifyPodcast) {
   const m = /^Basic\s+([A-Za-z0-9+/]+={0,2})\s*$/i.exec(String(header || ''))
   if (!m || m[1].length > 4096) return null
   const decoded = Buffer.from(m[1], 'base64')
@@ -411,9 +413,127 @@ export function authenticateBasic(header, users) {
   if (sep <= 0) return null
   const user = decoded.subarray(0, sep).toString('latin1')
   const password = decoded.subarray(sep + 1)
+  if (user === 'podcast' && verifyPodcast) return verifyPodcast(header, password) ? user : null
   const hash = users.get(user)
   const ok = verifyHtpasswdHash(hash ?? DUMMY_APR1, password)
   return hash && ok ? user : null
+}
+
+const PODCAST_ITERATIONS = 210_000
+const PODCAST_RECORD_MAX_BYTES = 1024
+const LOGIN_CACHE_TTL_MS = 5 * 60 * 1000
+const LOGIN_CACHE_LIMIT = 64
+const FAILURE_WINDOW_MS = 15 * 60 * 1000
+const FAILURE_LIMIT = 5
+const FAILURE_IP_LIMIT = 4096
+
+function decodeLoginField(value, bytes) {
+  if (typeof value !== 'string') return null
+  const decoded = Buffer.from(value, 'base64')
+  return decoded.length === bytes && decoded.toString('base64') === value ? decoded : null
+}
+
+function readPodcastRecord(fd) {
+  const buffer = Buffer.alloc(PODCAST_RECORD_MAX_BYTES + 1)
+  const length = fs.readSync(fd, buffer, 0, buffer.length, 0)
+  if (length > PODCAST_RECORD_MAX_BYTES) throw new ConfigError('檔案太大')
+  let record
+  try {
+    record = JSON.parse(buffer.toString('utf8', 0, length))
+  } catch {
+    throw new ConfigError('JSON 格式不符')
+  }
+  const salt = decodeLoginField(record?.salt, 16)
+  const hash = decodeLoginField(record?.hash, 32)
+  if (
+    record?.user !== 'podcast' ||
+    record.alg !== 'pbkdf2-sha256' ||
+    record.iterations !== PODCAST_ITERATIONS ||
+    !salt ||
+    !hash
+  )
+    throw new ConfigError('帳號或雜湊格式不符')
+  return { salt, hash }
+}
+
+function createPodcastVerifier(file, now) {
+  const accepted = new Map()
+  let version
+  let lastReason
+  return (header, password) => {
+    try {
+      if (!path.isAbsolute(file)) throw new ConfigError('須為絕對路徑')
+      // 先開再驗同一個 fd。O_NONBLOCK 避免誤設成 FIFO 時卡住整個 server。
+      const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK)
+      let key
+      let record
+      try {
+        const stat = fs.fstatSync(fd, { bigint: true })
+        if (!stat.isFile()) throw new ConfigError('不是一般檔')
+        if ((stat.mode & 0o7777n & ~0o600n) !== 0n) throw new ConfigError('權限超出 0600')
+        // inode／ctime 可辨識保留 mtime 的原子換檔或覆寫。
+        const current = `${stat.dev}:${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}`
+        if (current !== version) {
+          accepted.clear()
+          version = current
+        }
+        key = sha256Bytes(header)
+        if (accepted.get(key) > now()) return true
+        record = readPodcastRecord(fd)
+      } finally {
+        fs.closeSync(fd)
+      }
+      const computed = crypto.pbkdf2Sync(password, record.salt, PODCAST_ITERATIONS, 32, 'sha256')
+      lastReason = undefined
+      if (!crypto.timingSafeEqual(computed, record.hash)) return false
+      if (accepted.size >= LOGIN_CACHE_LIMIT) accepted.delete(accepted.keys().next().value)
+      accepted.set(key, now() + LOGIN_CACHE_TTL_MS)
+      return true
+    } catch (error) {
+      accepted.clear()
+      const reason =
+        error instanceof ConfigError
+          ? error.message
+          : error.code === 'ENOENT'
+            ? '檔案不存在'
+            : '讀取或驗證失敗'
+      if (reason !== lastReason) log('podcast-login-unavailable', { reason })
+      lastReason = reason
+      return false
+    }
+  }
+}
+
+function createBasicLogin(auth, now) {
+  const verifyPodcast = auth.loginFile ? createPodcastVerifier(auth.loginFile, now) : undefined
+  const failures = new Map()
+  return (header, remoteAddress) => {
+    const ip = normalizeAddr(remoteAddress)
+    const time = now()
+    const previous = failures.get(ip)
+    const blockedUntil = previous?.blockedUntil ?? 0
+    if (blockedUntil > time) return { retryAfter: Math.ceil((blockedUntil - time) / 1000) }
+
+    if (header === undefined) return {}
+    const user = authenticateBasic(header, auth.users, verifyPodcast)
+    if (user) {
+      failures.delete(ip)
+      return { user }
+    }
+
+    // 解除封鎖後重新計數；其他來源只計算過去 15 分鐘內的失敗。
+    const attempts = blockedUntil
+      ? []
+      : (previous?.attempts ?? []).filter((at) => at > time - FAILURE_WINDOW_MS)
+    attempts.push(time)
+    failures.delete(ip)
+    if (failures.size >= FAILURE_IP_LIMIT) failures.delete(failures.keys().next().value)
+    failures.set(ip, {
+      attempts,
+      blockedUntil: attempts.length >= FAILURE_LIMIT ? time + FAILURE_WINDOW_MS : 0,
+    })
+    return {}
+  }
 }
 
 /** Set-Cookie 去掉 `Secure` 屬性（只動屬性段，不動名稱與值）。 */
@@ -682,6 +802,7 @@ export function createPreviewServer(config) {
   // config.classifySource 只供測試模擬 tailnet／區網來源（loopback 測試站做不出 100.x 來源）；正式一律用預設。
   const classify = config.classifySource ?? classifySource
   const { auth } = config
+  const login = auth && createBasicLogin(auth, config.now ?? (() => performance.now()))
   const server = http.createServer((req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff')
     const source = classify(req.socket.remoteAddress)
@@ -708,7 +829,17 @@ export function createPreviewServer(config) {
     if (auth) {
       const toApi = isProxyPath(rawPath)
       if (toApi || !trustedLocal) {
-        const user = authenticateBasic(req.headers.authorization, auth.users)
+        const { user, retryAfter } = login(req.headers.authorization, req.socket.remoteAddress)
+        if (retryAfter) {
+          sendPlain(
+            res,
+            429,
+            'Too Many Requests',
+            { 'Retry-After': String(retryAfter) },
+            req.method
+          )
+          return
+        }
         if (!user) {
           sendPlain(
             res,
@@ -866,9 +997,16 @@ export async function selfProbe(server, port, hosts, timeoutMs = 3000) {
 }
 
 function normalizeAddr(addr) {
-  return String(addr || '')
-    .replace(/^::ffff:/, '')
-    .replace(/%.*$/, '')
+  const address = String(addr || '').replace(/%.*$/, '')
+  const mapped = /^(?:::|(?:0{1,4}:){5})ffff:(.+)$/i.exec(address)
+  if (!mapped) return address
+  const ipv4 = mapped[1]
+  if (net.isIPv4(ipv4)) return ipv4
+  const hex = /^([a-f\d]{1,4}):([a-f\d]{1,4})$/i.exec(ipv4)
+  if (!hex) return address
+  const high = Number.parseInt(hex[1], 16)
+  const low = Number.parseInt(hex[2], 16)
+  return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`
 }
 
 /**

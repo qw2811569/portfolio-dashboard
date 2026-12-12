@@ -19,13 +19,31 @@
 //     listener（macOS／BSD 上它可與 wildcard 並存並搶走該位址的連線）、系統層 v6only 讓 IPv4 進不來等情況。
 //   * 埠被占、dist 缺失、設定不合法 → 印明確診斷、exit 78，不換埠、不終止占用者。
 //
-// 只供靜態檔：GET/HEAD；無目錄清單；拒絕點檔／父路徑；檔案 realpath 必須在 dist 內（根外
-// symlink 一律 404）；沒有 API。
+// 靜態檔：GET/HEAD；無目錄清單；拒絕點檔／父路徑；檔案 realpath 必須在 dist 內（根外
+// symlink 一律 404）。
+//
+// 來源限制（PD-31，HA 2026-12-12 裁 A2）：每個請求先看 TCP 來源位址，只收 loopback（127/8、::1）與
+// tailnet（100.64.0.0/10、fd7a:115c:a1e0::/48）；其餘（區網、其他）一律 403、不驗帳密、不轉接。
+// 在請求層判斷而不是改 bind，所以 PD-20 的 `::` 雙棧 socket 契約與自我探測都不變。
+//
+// API 轉接（PD-31，選用）：同時給 `--htpasswd` 與 `--proxy-secret-file` 才開。行為對齊 LAN 上的 Apache：
+//   * `/api/*` 與 `/healthz` 一律先驗 Basic 帳密（htpasswd，支援 `$apr1$`、`{SHA}`），錯或沒帶 → 401、不轉接。
+//   * tailnet 來源連靜態頁也要帳密（瀏覽器一開頁就跳登入框，之後同源請求自動帶上）；loopback 的靜態頁
+//     維持免帳密，讓本機 `verify`／CD healthcheck 照舊。
+//   * 轉接前刪掉用戶端送來的 `x-jcv-authenticated-user`、`x-jcv-proxy-secret`（含底線變體）、
+//     `authorization`、`x-forwarded-*` 與 hop-by-hop header，再由這裡寫入代理使用者與密鑰。
+//   * 回應的 Set-Cookie 拿掉 `Secure`：3002 是 http，瀏覽器會丟掉 http 來源設的 Secure cookie，登入就會失效；
+//     tailnet 傳輸已由 WireGuard 加密。
+//   * 上游只接受 loopback http（預設 http://127.0.0.1:3000）。帳密檔與密鑰檔只在啟動時讀一次，內容永不印出；
+//     改密碼或換密鑰要重啟。
 //
 // 用法：
-//   node scripts/local-preview-server.mjs serve --root <dist> [--port 3002] [--host ::]
+//   node scripts/local-preview-server.mjs serve --root <dist> [--port 3002] [--host ::] \
+//        [--htpasswd <file> --proxy-secret-file <file> [--api-upstream http://127.0.0.1:3000]]
 //   node scripts/local-preview-server.mjs verify --root <dist> --url http://127.0.0.1:3002 \
 //        [--url http://[::1]:3002 ...] [--asset assets/index-xxxx.js]
+//   node scripts/local-preview-server.mjs check-auth --htpasswd <file> --proxy-secret-file <file> \
+//        [--api-upstream http://127.0.0.1:3000]   # 只印帳號數與雜湊種類，不印內容
 // `--host 127.0.0.1|::1` 只供共享宿主上的測試（不得用 wildcard 開測試站）；正式範本固定 `::`。
 
 import crypto from 'node:crypto'
@@ -87,6 +105,9 @@ export function parseArgs(argv) {
     else if (key === '--host') opts.host = value
     else if (key === '--url') opts.urls.push(value)
     else if (key === '--asset') opts.assets.push(value)
+    else if (key === '--htpasswd') opts.htpasswd = value
+    else if (key === '--proxy-secret-file') opts.proxySecretFile = value
+    else if (key === '--api-upstream') opts.apiUpstream = value
     else throw new ConfigError(`未知參數 ${key}`)
   }
   return opts
@@ -112,7 +133,377 @@ export function resolveServeConfig(opts) {
   // 與 HTTP `/`、verify 共用同一條規則：拿不到 `/` 就拒啟，不另寫一套 index 檢查。
   const index = readServedFile(root, '/')
   if (!index) throw new ConfigError(`dist 缺可供應的 index.html（須為根內一般檔、非點檔）：${root}`)
-  return { root, port, host, indexSha256: sha256Bytes(index.body) }
+  const auth = resolveAuthConfig(opts)
+  if (
+    auth &&
+    auth.upstream.port === port &&
+    (host === WILDCARD_HOST || host === auth.upstream.host)
+  )
+    throw new ConfigError(`--api-upstream 指回自己（埠 ${port}）會無限轉接`)
+  return { root, port, host, indexSha256: sha256Bytes(index.body), auth }
+}
+
+// ---------------------------------------------------------------------------------------------
+// PD-31：來源限制、Basic 帳密、API 轉接
+// ---------------------------------------------------------------------------------------------
+
+export const DEFAULT_API_UPSTREAM = 'http://127.0.0.1:3000'
+export const AUTH_REALM = 'jcv dashboard'
+const PROXY_USER_HEADER = 'x-jcv-authenticated-user'
+const PROXY_SECRET_HEADER = 'x-jcv-proxy-secret'
+const UPSTREAM_TIMEOUT_MS = 5 * 60 * 1000
+
+const LOOPBACK_NETS = new net.BlockList()
+LOOPBACK_NETS.addSubnet('127.0.0.0', 8, 'ipv4')
+LOOPBACK_NETS.addAddress('::1', 'ipv6')
+// Tailscale：IPv4 用 CGNAT 段 100.64.0.0/10，IPv6 用 fd7a:115c:a1e0::/48。
+const TAILNET_NETS = new net.BlockList()
+TAILNET_NETS.addSubnet('100.64.0.0', 10, 'ipv4')
+TAILNET_NETS.addSubnet('fd7a:115c:a1e0::', 48, 'ipv6')
+
+/** TCP 來源位址 → 'loopback' | 'tailnet' | 'denied'。IPv4-mapped IPv6 先還原成 IPv4。 */
+export function classifySource(remoteAddress) {
+  const addr = normalizeAddr(remoteAddress)
+  const family = net.isIPv4(addr) ? 'ipv4' : net.isIPv6(addr) ? 'ipv6' : null
+  if (!family) return 'denied'
+  if (LOOPBACK_NETS.check(addr, family)) return 'loopback'
+  if (TAILNET_NETS.check(addr, family)) return 'tailnet'
+  return 'denied'
+}
+
+/** `/api/` 開頭或剛好 `/healthz`（對齊 Apache 的 `<Location "/api/">`、`<Location "/healthz">`）。 */
+export function isProxyPath(rawPath) {
+  return rawPath.startsWith('/api/') || rawPath === '/healthz'
+}
+
+const ITOA64 = './0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+
+function md5(...parts) {
+  const h = crypto.createHash('md5')
+  for (const p of parts) h.update(p)
+  return h.digest()
+}
+
+/** Apache `$apr1$`（md5crypt，magic 換成 `$apr1$`）。password 為位元組；salt 至多 8 字元。 */
+export function apr1Crypt(password, salt) {
+  const pw = Buffer.isBuffer(password) ? password : Buffer.from(String(password), 'utf8')
+  const s = Buffer.from(String(salt).slice(0, 8), 'latin1')
+  const magic = Buffer.from('$apr1$', 'latin1')
+  const ctx = crypto.createHash('md5')
+  ctx.update(pw)
+  ctx.update(magic)
+  ctx.update(s)
+  let fin = md5(pw, s, pw)
+  for (let pl = pw.length; pl > 0; pl -= 16) ctx.update(fin.subarray(0, Math.min(pl, 16)))
+  for (let i = pw.length; i; i >>= 1) ctx.update(i & 1 ? Buffer.from([0]) : pw.subarray(0, 1))
+  fin = ctx.digest()
+  for (let i = 0; i < 1000; i += 1) {
+    const parts = []
+    parts.push(i & 1 ? pw : fin)
+    if (i % 3) parts.push(s)
+    if (i % 7) parts.push(pw)
+    parts.push(i & 1 ? fin : pw)
+    fin = md5(...parts)
+  }
+  let out = ''
+  const to64 = (v, n) => {
+    for (let k = 0; k < n; k += 1) {
+      out += ITOA64[v & 0x3f]
+      v >>= 6
+    }
+  }
+  to64((fin[0] << 16) | (fin[6] << 8) | fin[12], 4)
+  to64((fin[1] << 16) | (fin[7] << 8) | fin[13], 4)
+  to64((fin[2] << 16) | (fin[8] << 8) | fin[14], 4)
+  to64((fin[3] << 16) | (fin[9] << 8) | fin[15], 4)
+  to64((fin[4] << 16) | (fin[10] << 8) | fin[5], 4)
+  to64(fin[11], 2)
+  return `$apr1$${s.toString('latin1')}$${out}`
+}
+
+const APR1_RE = /^\$apr1\$([^$]{1,8})\$[./0-9A-Za-z]{22}$/
+const SHA_RE = /^\{SHA\}[A-Za-z0-9+/]{27}=$/
+const PRINTABLE_RE = /^[\x21-\x7e]+$/
+
+function hashScheme(hash) {
+  if (APR1_RE.test(hash)) return 'apr1'
+  if (SHA_RE.test(hash)) return 'sha1'
+  return null
+}
+
+function safeEqual(a, b) {
+  const x = Buffer.from(a, 'latin1')
+  const y = Buffer.from(b, 'latin1')
+  return x.length === y.length && crypto.timingSafeEqual(x, y)
+}
+
+/** 驗一組密碼（位元組）是否符合 htpasswd 雜湊；不支援的格式一律 false。 */
+export function verifyHtpasswdHash(hash, password) {
+  const scheme = hashScheme(hash)
+  if (scheme === 'apr1') return safeEqual(apr1Crypt(password, APR1_RE.exec(hash)[1]), hash)
+  if (scheme === 'sha1')
+    return safeEqual(`{SHA}${crypto.createHash('sha1').update(password).digest('base64')}`, hash)
+  return false
+}
+
+/**
+ * htpasswd 文字 → Map(user → hash)。錯誤訊息只帶行號與原因，不帶帳號或雜湊內容。
+ * 只收 `$apr1$`（Apache 預設）與 `{SHA}`；bcrypt、crypt、明文都拒啟，不默默當成驗不過。
+ */
+export function parseHtpasswd(text) {
+  const users = new Map()
+  String(text)
+    .split(/\r?\n/)
+    .forEach((line, idx) => {
+      const t = line.trim()
+      if (!t || t.startsWith('#')) return
+      const colon = t.indexOf(':')
+      if (colon <= 0) throw new ConfigError(`htpasswd 第 ${idx + 1} 行格式錯（須為 user:hash）`)
+      const user = t.slice(0, colon)
+      const hash = t.slice(colon + 1).split(':')[0]
+      if (!PRINTABLE_RE.test(user))
+        throw new ConfigError(`htpasswd 第 ${idx + 1} 行帳號含空白或不可見字元`)
+      if (users.has(user)) throw new ConfigError(`htpasswd 第 ${idx + 1} 行帳號重複`)
+      if (!hashScheme(hash))
+        throw new ConfigError(
+          `htpasswd 第 ${idx + 1} 行雜湊格式不支援（只支援 $apr1$ 與 {SHA}；bcrypt 等請改用 htpasswd -m 重建）`
+        )
+      users.set(user, hash)
+    })
+  if (users.size === 0) throw new ConfigError('htpasswd 沒有任何帳號')
+  return users
+}
+
+/**
+ * 代理密鑰檔 → 密鑰字串。接受兩種格式：
+ *   1. 沿用 Apache 的 `RequestHeader set X-JCV-Proxy-Secret "…"`（恰好一行；同檔其他 Apache 指令略過）
+ *   2. 單行、無空白的純密鑰
+ * 錯誤訊息不帶檔案內容。
+ */
+export function parseProxySecret(text) {
+  const lines = String(text)
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('#'))
+  const re = /^RequestHeader\s+set\s+X-JCV-Proxy-Secret\s+(?:"([^"]*)"|(\S+))(?:\s+early)?$/i
+  const apache = lines.map((l) => re.exec(l)).filter(Boolean)
+  let value
+  if (apache.length === 1) value = apache[0][1] ?? apache[0][2]
+  else if (apache.length === 0 && lines.length === 1 && !/\s/.test(lines[0])) value = lines[0]
+  else
+    throw new ConfigError(
+      '代理密鑰檔格式無法辨識（須為單行密鑰，或恰好一行 Apache `RequestHeader set X-JCV-Proxy-Secret "…"`）'
+    )
+  value = value.trim()
+  if (!value || !PRINTABLE_RE.test(value)) throw new ConfigError('代理密鑰為空或含空白／不可見字元')
+  return value
+}
+
+/** 讀私密設定檔：必須是一般檔、群組與其他人不可寫；內容只回給呼叫端，不記錄。 */
+function readPrivateFile(file, label) {
+  let real
+  let stat
+  try {
+    real = fs.realpathSync(path.resolve(file))
+    stat = fs.statSync(real)
+  } catch {
+    throw new ConfigError(`${label} 不存在或讀不到：${file}`)
+  }
+  if (!stat.isFile()) throw new ConfigError(`${label} 不是一般檔：${file}`)
+  if (stat.mode & 0o022) throw new ConfigError(`${label} 群組或其他人可寫，拒用：${file}`)
+  try {
+    return { real, text: fs.readFileSync(real, 'utf8') }
+  } catch {
+    throw new ConfigError(`${label} 讀不到：${file}`)
+  }
+}
+
+/** 上游只收 loopback http，帶明確埠、無路徑／帳密／查詢字串。 */
+export function parseUpstream(raw) {
+  let url
+  try {
+    url = new URL(raw)
+  } catch {
+    throw new ConfigError(`--api-upstream 不是合法網址：${raw}`)
+  }
+  const host = url.hostname.replace(/^\[|\]$/g, '')
+  if (
+    url.protocol !== 'http:' ||
+    !['127.0.0.1', '::1'].includes(host) ||
+    !url.port ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    (url.pathname !== '/' && url.pathname !== '')
+  )
+    throw new ConfigError(
+      `--api-upstream 只接受 http://127.0.0.1:<port> 或 http://[::1]:<port>，收到 ${raw}`
+    )
+  return { host, port: Number(url.port), origin: url.origin }
+}
+
+/** 兩個檔案都給才開轉接；只給一個是設定錯。沒給回 null（行為與 PD-20 相同：沒有 API）。 */
+export function resolveAuthConfig(opts) {
+  const any = opts.htpasswd || opts.proxySecretFile || opts.apiUpstream
+  if (!any) return null
+  if (!opts.htpasswd || !opts.proxySecretFile)
+    throw new ConfigError('API 轉接需要同時給 --htpasswd 與 --proxy-secret-file')
+  const htpasswd = readPrivateFile(opts.htpasswd, 'htpasswd')
+  const secretFile = readPrivateFile(opts.proxySecretFile, '代理密鑰檔')
+  const users = parseHtpasswd(htpasswd.text)
+  const proxySecret = parseProxySecret(secretFile.text)
+  const upstream = parseUpstream(opts.apiUpstream ?? DEFAULT_API_UPSTREAM)
+  return { users, proxySecret, upstream, htpasswdFile: htpasswd.real, secretFile: secretFile.real }
+}
+
+/** 給日誌與 check-auth：只有帳號數、雜湊種類、上游，沒有帳號名、雜湊或密鑰。 */
+export function describeAuth(auth) {
+  if (!auth) return null
+  const schemes = [...new Set([...auth.users.values()].map(hashScheme))].sort()
+  return {
+    upstream: auth.upstream.origin,
+    users: auth.users.size,
+    schemes,
+    htpasswd: auth.htpasswdFile,
+    proxySecretFile: auth.secretFile,
+  }
+}
+
+// 帳號不存在時也跑一次同成本的雜湊，避免從回應時間猜帳號是否存在。
+const DUMMY_APR1 = '$apr1$pd31dumy$7Wm7QZ0oYQdIYk3u9X3Vx/'
+
+/** Authorization header → 通過的帳號名；任何不符回 null。 */
+export function authenticateBasic(header, users) {
+  const m = /^Basic\s+([A-Za-z0-9+/]+={0,2})\s*$/i.exec(String(header || ''))
+  if (!m || m[1].length > 4096) return null
+  const decoded = Buffer.from(m[1], 'base64')
+  const sep = decoded.indexOf(0x3a)
+  if (sep <= 0) return null
+  const user = decoded.subarray(0, sep).toString('latin1')
+  const password = decoded.subarray(sep + 1)
+  const hash = users.get(user)
+  const ok = verifyHtpasswdHash(hash ?? DUMMY_APR1, password)
+  return hash && ok ? user : null
+}
+
+/** Set-Cookie 去掉 `Secure` 屬性（只動屬性段，不動名稱與值）。 */
+export function stripSecureAttribute(cookie) {
+  const parts = String(cookie).split(';')
+  return [parts[0], ...parts.slice(1).filter((p) => p.trim().toLowerCase() !== 'secure')].join(';')
+}
+
+const HOP_BY_HOP = new Set([
+  'connection',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'proxy-connection',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+])
+// 用戶端不得自帶：身分／密鑰（含底線變體，比對前把 `_` 換成 `-`）、帳密、轉接來源資訊。
+const STRIPPED_REQUEST = new Set([
+  PROXY_USER_HEADER,
+  PROXY_SECRET_HEADER,
+  'authorization',
+  'forwarded',
+  'x-real-ip',
+  'host',
+])
+
+function connectionTokens(headers) {
+  return String(headers.connection || '')
+    .toLowerCase()
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
+/** 轉給上游的 request header：先刪用戶端自帶的敏感／hop-by-hop header，再由這裡寫入。 */
+export function buildUpstreamHeaders(reqHeaders, { user, proxySecret, upstream, remoteAddress }) {
+  const listed = connectionTokens(reqHeaders)
+  const out = {}
+  for (const [name, value] of Object.entries(reqHeaders)) {
+    const key = name.toLowerCase()
+    const canonical = key.replace(/_/g, '-')
+    if (HOP_BY_HOP.has(canonical) || listed.includes(key) || listed.includes(canonical)) continue
+    if (STRIPPED_REQUEST.has(canonical) || canonical.startsWith('x-forwarded-')) continue
+    out[key] = value
+  }
+  out.host = upstream.host.includes(':')
+    ? `[${upstream.host}]:${upstream.port}`
+    : `${upstream.host}:${upstream.port}`
+  out['x-forwarded-for'] = normalizeAddr(remoteAddress)
+  if (reqHeaders.host) out['x-forwarded-host'] = String(reqHeaders.host)
+  out['x-forwarded-proto'] = 'http'
+  out[PROXY_USER_HEADER] = user
+  out[PROXY_SECRET_HEADER] = proxySecret
+  return out
+}
+
+/** 上游回應 header：刪 hop-by-hop，Set-Cookie 去掉 Secure。 */
+export function buildDownstreamHeaders(upHeaders) {
+  const listed = connectionTokens(upHeaders)
+  const out = {}
+  for (const [name, value] of Object.entries(upHeaders)) {
+    const key = name.toLowerCase()
+    if (HOP_BY_HOP.has(key) || listed.includes(key)) continue
+    out[key] = key === 'set-cookie' ? [].concat(value).map(stripSecureAttribute) : value
+  }
+  return out
+}
+
+function sendPlain(res, status, text, extra = {}, method = 'GET') {
+  res.writeHead(status, {
+    'Content-Type': 'text/plain; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...extra,
+  })
+  res.end(method === 'HEAD' ? undefined : `${text}\n`)
+}
+
+function proxyToApi(auth, req, res, user) {
+  const { upstream } = auth
+  const headers = buildUpstreamHeaders(req.headers, {
+    user,
+    proxySecret: auth.proxySecret,
+    upstream,
+    remoteAddress: req.socket.remoteAddress,
+  })
+  const upReq = http.request(
+    {
+      host: upstream.host,
+      port: upstream.port,
+      family: upstream.host.includes(':') ? 6 : 4,
+      method: req.method,
+      path: req.url,
+      headers,
+      timeout: UPSTREAM_TIMEOUT_MS,
+    },
+    (upRes) => {
+      res.writeHead(upRes.statusCode, buildDownstreamHeaders(upRes.headers))
+      upRes.pipe(res)
+      upRes.once('error', () => res.destroy())
+    }
+  )
+  upReq.once('timeout', () =>
+    upReq.destroy(Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }))
+  )
+  upReq.once('error', (err) => {
+    if (res.headersSent) {
+      res.destroy()
+      return
+    }
+    log('proxy-error', { code: err.code || err.message })
+    sendPlain(res, err.code === 'ETIMEDOUT' ? 504 : 502, 'Bad Gateway', {}, req.method)
+  })
+  res.once('close', () => {
+    if (!res.writableFinished) upReq.destroy()
+  })
+  req.pipe(upReq)
 }
 
 export function sha256Bytes(buf) {
@@ -222,14 +613,43 @@ export function readServedFile(root, rawPath, resolve = resolveRequestFile) {
 }
 
 export function createPreviewServer(config) {
+  // config.classifySource 只供測試模擬 tailnet／區網來源（loopback 測試站做不出 100.x 來源）；正式一律用預設。
+  const classify = config.classifySource ?? classifySource
+  const { auth } = config
   const server = http.createServer((req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff')
+    const source = classify(req.socket.remoteAddress)
+    if (source !== 'loopback' && source !== 'tailnet') {
+      log('source-denied', { remote: normalizeAddr(req.socket.remoteAddress) })
+      sendPlain(res, 403, 'Forbidden', { Connection: 'close' }, req.method)
+      return
+    }
+    const rawPath = (req.url || '/').split('?')[0].split('#')[0]
+    if (auth) {
+      const toApi = isProxyPath(rawPath)
+      if (toApi || source !== 'loopback') {
+        const user = authenticateBasic(req.headers.authorization, auth.users)
+        if (!user) {
+          sendPlain(
+            res,
+            401,
+            'Unauthorized',
+            { 'WWW-Authenticate': `Basic realm="${AUTH_REALM}", charset="UTF-8"` },
+            req.method
+          )
+          return
+        }
+        if (toApi) {
+          proxyToApi(auth, req, res, user)
+          return
+        }
+      }
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405, { Allow: 'GET, HEAD', 'Content-Type': 'text/plain; charset=utf-8' })
       res.end('Method Not Allowed\n')
       return
     }
-    const rawPath = (req.url || '/').split('?')[0].split('#')[0]
     const served = readServedFile(config.root, rawPath)
     if (!served) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
@@ -517,8 +937,19 @@ async function main(argv) {
       return EXIT_CONFIG
     }
   }
+  if (opts.command === 'check-auth') {
+    try {
+      const auth = resolveAuthConfig(opts)
+      if (!auth) throw new ConfigError('check-auth 需要 --htpasswd 與 --proxy-secret-file')
+      process.stdout.write(`${JSON.stringify({ ok: true, ...describeAuth(auth) }, null, 2)}\n`)
+      return 0
+    } catch (err) {
+      log('refused', { reason: err.message })
+      return EXIT_CONFIG
+    }
+  }
   if (opts.command !== 'serve') {
-    log('refused', { reason: `第一個參數須為 serve 或 verify，收到 ${opts.command}` })
+    log('refused', { reason: `第一個參數須為 serve、verify 或 check-auth，收到 ${opts.command}` })
     return EXIT_CONFIG
   }
   let config
@@ -542,6 +973,8 @@ async function main(argv) {
     selfProbe: config.probedHosts,
     probeUnreachable: config.probeUnreachable,
     preBindUnknown: config.preBindUnknown,
+    sourcePolicy: 'loopback+tailnet',
+    apiProxy: describeAuth(config.auth),
   })
   return await new Promise((resolve) => {
     let stopping = false

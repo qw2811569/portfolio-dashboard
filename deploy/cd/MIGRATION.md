@@ -94,6 +94,15 @@
 - **CD 依目標版本驗收 3002 轉接（PD-31 第 5 輪）**：`pd-cd.mjs healthcheck`（`reload`、演練與拉取式 CD 換版、回退都會跑）對有轉接功能的 release（`scripts/local-preview-server.mjs` 含 `PD_PREVIEW_HTPASSWD_FILE`）另外要求匿名 `POST /api/session/bootstrap` 經 3002 回 `401`；回 `405`（轉接沒開）或 `200`（沒驗帳密）都算不健康。沒有轉接功能的舊版不打這一項。
 - **預期結果**：`plists` 通過 plist 驗證；`reload` 完成 `bootout` 等待、重新 `bootstrap` 並通過 `pd-cd.mjs healthcheck`（印出 `"ok":true`）。**若 `reload` 失敗，立即依 §7 執行 `restore` 退回。**
 
+### 4.1 已接 CD 的環境首次上線 PD-31
+
+現行 Web plist 若缺 `PD_PREVIEW_*`，自動切到 PD-31 會因匿名 bootstrap 回 `405` 而判定換版不健康。HA 取得本人同意後，依下列順序操作。
+
+1. **合併前停用 PD 的 CD**。用現行遷移工具跑 `registry --disable --i-have-owner-consent`，讓工具持 `cd.lock` 把 `registry.json` 內 PD 項目切到 `enabled: false`，並讀回確認。保持停用直到下列驗收完成。
+2. **手動準備首個含 PD-31 的 release**。使用含 PD-31 的已審遷移工具及原 `--backup-dir`，依 §2、§3 準備並驗證目標 release，再把 `current` 指到該版。用同一版遷移工具跑 §4 的 `plists --web-htpasswd-file <htpasswd 絕對路徑> --web-proxy-secret-file <proxy-secret.conf 絕對路徑>`，沿用現有檔案，只寫路徑，確認 Web plist 保持 `--host 127.0.0.1`。
+3. **重載並驗證**。以該目標 SHA 跑 §4 的 `reload`，帶驗收帳密檔路徑。成功後再從本機確認 `curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:3002/api/session/bootstrap` 回 `401`。舊版不支援轉接，重載舊版無法完成這項驗收。若 `reload` 失敗或未得到 `401`，保持 CD 停用並依 §7 處理。
+4. **通過後才重新開 CD**。依 §5 重做 `seed-state`，走完 §6 演練及驗收，再由 §6 的 `registry --enable` 恢復 PD 的 CD。
+
 ## 5. `state.json` 雙寫基準
 
 - **前置條件**：`current` 指向 `<SHA_V1>` 且 `receipt-reload.json` 通過；取不到 `cd.lock` 立即中止、不改寫（保留別庫內容）。

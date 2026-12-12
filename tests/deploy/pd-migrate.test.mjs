@@ -5021,6 +5021,15 @@ except mod.MigrateError as exc:
     assert "不符 htpasswd" in str(exc) and "wrong-pass" not in str(exc), str(exc)
 assert booted == [], booted
 (fdir / "probe").write_text("demo:pd31-fake-pass\\n"); os.chmod(fdir / "probe", 0o600)
+# 第 6 輪：check-auth exit 0 且其他欄位合格，但缺 probe，仍須在 bootout 前中止。
+from unittest.mock import patch
+check_auth_stub = {"ok": True, "users": 1, "schemes": ["SHA"], "upstream": good["PD_PREVIEW_API_UPSTREAM"]}
+server.write_text("// PD_PREVIEW_HTPASSWD_FILE\\nconsole.log(JSON.stringify(" + json.dumps(check_auth_stub) + "))\\n")
+try:
+    with patch.object(mod, "_bootout_and_wait", side_effect=AssertionError("check-auth without probe reached bootout")):
+        expect_abort(ns(), "3002 check-auth 失敗（exit 0）")
+finally:
+    shutil.copyfile(${JSON.stringify(path.join(REPO_ROOT, 'scripts', 'local-preview-server.mjs'))}, server)
 # 第 5 輪：上游不是本次 API 埠（正式模式也要擋；排練守門先關掉，只驗新檢查）
 _orig_reh = mod.validate_rehearsal_web_proxy
 mod.validate_rehearsal_web_proxy = lambda *a, **k: None
@@ -5080,8 +5089,9 @@ print("PD31_CMD_GUARDS_OK")`
     const r = runPyEval(
       env,
       root,
-      `import argparse, importlib.util, json, os, plistlib, shutil, socket
+      `import argparse, importlib.util, json, os, plistlib, shutil, subprocess
 from pathlib import Path
+from unittest.mock import MagicMock, call, patch
 spec = importlib.util.spec_from_file_location("pd_migrate", ${JSON.stringify(PD_MIGRATE_PY)})
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
@@ -5182,26 +5192,24 @@ assert args.count("--host") == 1 and args[-2:] == ["--host", "127.0.0.1"], args
 put_before(web_doc(None, ["--root", str(rel / "dist")]))
 expect_abort("無法安全補上 --host", ns(None))
 
-# (4) 真的「非本機連得到」：在全部網卡上開一個 listener 佔 web 埠 → verify_web_loopback_only 必須擋（有非本機位址時）
-mod.verify_web_loopback_only = real_verify
-assert real_verify(cfg, "restore") >= 0  # 沒人聽：每個非本機位址都連不上
-lsn = socket.socket(socket.AF_INET, socket.SOCK_STREAM); lsn.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-lsn.bind(("0.0.0.0", int(cfg["web_port"]))); lsn.listen(8)
-import subprocess
-addrs = json.loads(subprocess.run([str(Path(cfg["toolchain_bin"]) / "node"), "-e", mod._LOCAL_ADDR_JS], capture_output=True, text=True).stdout)
-has_v4 = any(":" not in a for a in addrs)
-try:
-    real_verify(cfg, "restore")
-    assert not has_v4, "expected reachable-off-loopback failure"
-except mod.MigrateError as exc:
-    assert has_v4 and "非本機位址上連得到" in str(exc), str(exc)
-    assert not any(a in str(exc) for a in addrs), "位址不得印出"
-lsn.close()
-lsn = socket.socket(socket.AF_INET, socket.SOCK_STREAM); lsn.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-lsn.bind(("127.0.0.1", int(cfg["web_port"]))); lsn.listen(8)
-assert real_verify(cfg, "restore") == len(addrs)  # 只聽本機 → 通過
-lsn.close()
-print("PD31_R5_RESTORE_OK", "has_v4" if has_v4 else "no-v4")`
+# (4) 用保留測試位址與 TCP 替身驗證真實守門函式，不在共享宿主開 listener。
+addrs = ["192.0.2.10", "2001:db8::10"]
+port = int(cfg["web_port"])
+probes = [call((addr, port), timeout=1.0) for addr in addrs]
+enumerated = subprocess.CompletedProcess([], 0, stdout=json.dumps(addrs))
+with patch.object(mod.subprocess, "run", return_value=enumerated):
+    with patch.object(mod.socket, "create_connection", side_effect=[ConnectionRefusedError(), MagicMock()]) as connect:
+        try:
+            real_verify(cfg, "restore")
+            raise AssertionError("expected reachable-off-loopback failure")
+        except mod.MigrateError as exc:
+            assert "在 1 個非本機位址上連得到" in str(exc), str(exc)
+            assert not any(a in str(exc) for a in addrs), "位址不得印出"
+        assert connect.call_args_list == probes
+    with patch.object(mod.socket, "create_connection", side_effect=ConnectionRefusedError) as connect:
+        assert real_verify(cfg, "restore") == len(addrs)
+        assert connect.call_args_list == probes
+print("PD31_R5_RESTORE_OK")`
     )
     expect(r.stderr).toBe('')
     expect(r.status).toBe(0)

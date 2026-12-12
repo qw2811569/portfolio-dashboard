@@ -170,6 +170,8 @@ cat "${RECEIPT_FILE}"
 
 > **⚠️ 已接上拉取式 CD 者勿用本節**：若本機已照 [deploy/cd/MIGRATION.md](deploy/cd/MIGRATION.md) 完成遷移（plist 已改指 `current` symlink），**不得**再照第 5、6 節重裝 plist——這兩節的範本會把 plist 指回固定的 `releases/<sha>`，導致 `cd-puller` 切換 `current` 後服務不跟進、自動換版直接失效。已遷移環境請改看 [deploy/cd/MIGRATION.md](deploy/cd/MIGRATION.md)。
 
+> **PD-31 首次上線**：已接 CD 的環境，HA 須在合併前停用 `registry.json` 的 PD 項目。CD 的新版健康檢查要求匿名 bootstrap 回 `401`，現行 Web plist 缺轉接設定時會回 `405`，導致自動換版回退。停用期間依 [MIGRATION.md §4.1](deploy/cd/MIGRATION.md#41-已接-cd-的環境首次上線-pd-31) 手動準備並切換目標 release，用本版遷移工具的 `plists --web-htpasswd-file … --web-proxy-secret-file …` 補上路徑，維持 `127.0.0.1`，再 `reload`。確認本機匿名 bootstrap 回 `401`，並完成遷移驗收後才重新開 CD。
+
 本節依循 [local-preview-3002.md](docs/runbooks/local-preview-3002.md) 與範本 `config/launchd/com.portfolio.local-server.plist.template` 執行。**服務期間不可原地替換 `dist/`**。
 
 ### 5.1 前置封存與環境檢查
@@ -196,6 +198,7 @@ fi
 
 ```bash
 : "${NODE_BIN:?}" "${RELEASE_ROOT:?}" "${LOG_DIR:?}"
+TEMPLATE_SRC="${RELEASE_ROOT}/config/launchd/com.portfolio.local-server.plist.template"
 # PD-31：沿用 LAN Apache 的帳密檔與密鑰檔（只填路徑，不讀、不印內容）
 JCV_APACHE_DIR="$HOME/.config/jcv/portfolio-dashboard/apache"
 HTPASSWD_FILE="${JCV_APACHE_DIR}/htpasswd"
@@ -218,7 +221,7 @@ if "${NODE_BIN}" "${RELEASE_ROOT}/scripts/local-preview-server.mjs" check-auth \
     -e "s|__HTPASSWD_FILE__|${HTPASSWD_FILE}|g" \
     -e "s|__PROXY_SECRET_FILE__|${PROXY_SECRET_FILE}|g" \
     -e "s|__API_PORT__|${API_PORT}|g" \
-    "${RELEASE_ROOT}/config/launchd/com.portfolio.local-server.plist.template" > "${STAGED_LOCAL_PLIST}" \
+    "${TEMPLATE_SRC}" > "${STAGED_LOCAL_PLIST}" \
     && plutil -lint "${STAGED_LOCAL_PLIST}" \
     && ! plutil -p "${STAGED_LOCAL_PLIST}" | grep -qE '__[A-Z0-9_]+__' \
     && CHECK_AUTH_OK=1
@@ -401,7 +404,12 @@ ls -la "${WATCH_PLIST}" 2>&1 || true
 - 若新 release 有異常：
   1. 執行 `launchctl bootout "gui/${UID_NUM}/com.portfolio.local-server" || true` 並 `rm -f "${ACTIVE_LOCAL_PLIST}"`。
   2. **預設停在卸載狀態**（不直接還原舊 `96b7ddec-copy` 每 60 秒寫 `/tmp/local-server.pid` 並 `kill` 的舊 job，以免誤殺旁觀程序；詳見 [local-preview-3002.md](docs/runbooks/local-preview-3002.md)）。
-  3. 若已有前一個同樣採用 `local-preview-server.mjs` 的不可變 release（`<PREV_SHA>`），**用本版（PD-31 第 5 輪以後）的範本**、不要用 `<PREV_SHA>` 內的範本：把 `__RUNTIME_ROOT__` 與 `__DIST_ROOT__` 指回 `<PREV_SHA>`，其餘照第 5.2 步。原因：PD-31 以前的 server 沒有帳密能力，舊範本沒寫 `--host`、會聽全部網卡，回退後前端資產會不用登入就給出去；本版範本固定 `--host 127.0.0.1`，舊 server 接受這個參數，`PD_PREVIEW_*` 環境變數則會被舊 server 忽略（只聽本機的純靜態）。啟動前確認 `plutil -p "${STAGED_LOCAL_PLIST}" | grep -A1 -- '--host'` 下一行是 `127.0.0.1`；`<PREV_SHA>` 的 server 沒有轉接功能時 5.2 的 `check-auth` 會失敗，改以 `plutil -lint` 與佔位符檢查通過後手動設 `CHECK_AUTH_OK=1`，再依第 5.3 步重新 `bootstrap`，並照第 5.4 步第 2、4 項確認只聽本機、遠端連不上。
+  3. 若已有前一個同樣採用 `local-preview-server.mjs` 的不可變 release（`<PREV_SHA>`），先固定範本來源，再改回退目標。把 `<PD31_RELEASE_ROOT>` 填成本次部署使用的 PD-31 或更新版 release 的絕對路徑，把 `<PREV_RELEASE_ROOT>` 填成上一版 release 的絕對路徑。
+     ```bash
+     TEMPLATE_SRC="<PD31_RELEASE_ROOT>/config/launchd/com.portfolio.local-server.plist.template"
+     RELEASE_ROOT="<PREV_RELEASE_ROOT>"
+     ```
+     執行第 5.2 步時，把其中的 `TEMPLATE_SRC=` 那行替換成上方設定。`sed` 從本版範本讀取，並用 `${RELEASE_ROOT}` 填入上一版程式及 `dist` 路徑。本版範本固定 `--host 127.0.0.1`，舊 server 也接受這個參數，且會忽略 `PD_PREVIEW_*` 環境變數。若上一版 server 沒有轉接功能，跳過 `check-auth`，執行第 5.2 步的參數設定與清理，再單獨執行 `sed` 產生 plist，通過 `plutil -lint` 與佔位符檢查後才設 `CHECK_AUTH_OK=1`。啟動前以 `plutil -p "${STAGED_LOCAL_PLIST}" | grep -A1 -- '--host'` 確認下一行是 `127.0.0.1`，再依第 5.3 步重新 `bootstrap`，並照第 5.4 步第 2、4 項確認只聽本機、遠端連不上。
 
 ### 8.2 `local.jcv.pd-api` 回退
 
@@ -429,7 +437,7 @@ ls -la "${WATCH_PLIST}" 2>&1 || true
 
 1. **脫離開發複本與 `~/.nvm`**：`plutil -p` 檢視 `~/Library/LaunchAgents/com.portfolio.local-server.plist` 與 `local.jcv.pd-api.plist`，確認零筆指向 `~/.nvm`、`96b7ddec-copy`、`~/app/test` 或 `npx`。
 2. **不可變與雜湊完整性**：於 `${RELEASE_ROOT}` 內執行 `shasum -a 256 -c SHA256SUMS`，並從來源 repo checkout 執行 `${NODE_BIN} scripts/build-pd-release.mjs --verify "${RELEASE_ROOT}"`，兩者皆須 exit 0。
-3. **埠 3002 與瀏覽器來源**：本機 `http://127.0.0.1:3002`、`http://[::1]:3002` 與 MacBook Tailscale `:3002`（見 [SERVER_ACCESS_GUIDE.md](docs/SERVER_ACCESS_GUIDE.md)；PD-31 起要帳密，見 5.4）之 HTML 與主要 asset SHA-256 一致，且 `netstat` 僅見單筆 `tcp46 *.3002 LISTEN`。
+3. **埠 3002 只聽本機且 API 要登入**：`netstat` 僅見單筆 `tcp4`、本機位址 `127.0.0.1.3002`、狀態 `LISTEN`。本機 HTML 與主要 asset SHA-256 依第 5.4 步第 3 項核對。從 MacBook 經 tailnet 與區網直接連 `:3002` 都須連不上（curl `000`，見第 5.4 步第 4 項）。本機不帶帳密 `POST http://127.0.0.1:3002/api/session/bootstrap` 須回 `401`。
 4. **API 健康、版本識別與路由**：`http://127.0.0.1:${API_PORT}/healthz` 回傳 `ok: true`、`gitCommit == ${TARGET_SHA}`、`overlayDigest == ${OVERLAY_DIGEST}`、`releasePath == ${RELEASE_ROOT}`、`routeCount > 0`，HTTP Header 含 `X-Build-SHA: ${TARGET_SHA}` 與 `X-Overlay-Digest: ${OVERLAY_DIGEST}`，且 `http://127.0.0.1:3002/release-manifest.json` 之 `targetSha` 與 `overlayDigest` 與其一致。
 5. **覆蓋完整與無洩漏**：receipt 檔案權限為 `0600` 且位於 release 目錄外，`verification.residualZhNameCount == 0`、`verification.residualEnInsensitiveCount == 0`、`verification.unlistedStockCodeFileCount == 0`，且 receipt 內容不含任何真實名稱或真實代號。
 6. **失效排程已移除**：`launchctl list` 無 `com.jcv.intraday.watch-2344`，對應 plist 不存在。

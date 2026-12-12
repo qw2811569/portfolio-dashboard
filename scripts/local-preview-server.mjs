@@ -40,7 +40,7 @@
 //     Secure cookie，登入就會失效；tailnet 傳輸已由 WireGuard 加密。其他 cookie 原樣轉回。
 //   * 上游只接受 loopback http（預設 http://127.0.0.1:3000），走專屬直連 agent（不吃環境 proxy）。
 //     htpasswd 與代理密鑰檔只在啟動時讀一次。選填 PD_PREVIEW_LOGIN_FILE（絕對路徑）替 podcast 驗證，
-//     每次登入都核對檔案狀態，換密碼免重啟。任何受保護的請求都受來源 IP 的登入失敗次數限制。
+//     每次登入都核對檔案狀態，換密碼免重啟。受保護的請求依來源 IP 與本機 Host 判斷分開限流。
 //
 // 用法：
 //   node scripts/local-preview-server.mjs serve --root <dist> [--port 3002] [--host ::] \
@@ -425,7 +425,7 @@ const LOGIN_CACHE_TTL_MS = 5 * 60 * 1000
 const LOGIN_CACHE_LIMIT = 64
 const FAILURE_WINDOW_MS = 15 * 60 * 1000
 const FAILURE_LIMIT = 5
-const FAILURE_IP_LIMIT = 4096
+const FAILURE_BUCKET_LIMIT = 4096
 
 function decodeLoginField(value, bytes) {
   if (typeof value !== 'string') return null
@@ -507,30 +507,33 @@ function createPodcastVerifier(file, now) {
 function createBasicLogin(auth, now) {
   const verifyPodcast = auth.loginFile ? createPodcastVerifier(auth.loginFile, now) : undefined
   const failures = new Map()
-  return (header, remoteAddress) => {
-    const ip = normalizeAddr(remoteAddress)
+  return (header, remoteAddress, trustedLocal) => {
+    const sourceKey = `${normalizeAddr(remoteAddress)}:${trustedLocal}`
     const time = now()
-    const previous = failures.get(ip)
+    const previous = failures.get(sourceKey)
     const blockedUntil = previous?.blockedUntil ?? 0
     if (blockedUntil > time) return { retryAfter: Math.ceil((blockedUntil - time) / 1000) }
 
     if (header === undefined) return {}
     const user = authenticateBasic(header, auth.users, verifyPodcast)
     if (user) {
-      failures.delete(ip)
+      failures.delete(sourceKey)
       return { user }
     }
 
-    // 解除封鎖後重新計數；其他來源只計算過去 15 分鐘內的失敗。
-    const attempts = blockedUntil
-      ? []
-      : (previous?.attempts ?? []).filter((at) => at > time - FAILURE_WINDOW_MS)
-    attempts.push(time)
-    failures.delete(ip)
-    if (failures.size >= FAILURE_IP_LIMIT) failures.delete(failures.keys().next().value)
-    failures.set(ip, {
+    // 先驗證再去重。同一組帳密可能在密碼檔換掉後變成有效，不能快取失敗回應。
+    const attempts = previous?.attempts ?? new Map()
+    for (const [digest, failedAt] of attempts) {
+      if (failedAt <= time - FAILURE_WINDOW_MS) attempts.delete(digest)
+    }
+    const digest = sha256Bytes(header)
+    if (attempts.has(digest)) return {}
+    attempts.set(digest, time)
+    failures.delete(sourceKey)
+    if (failures.size >= FAILURE_BUCKET_LIMIT) failures.delete(failures.keys().next().value)
+    failures.set(sourceKey, {
       attempts,
-      blockedUntil: attempts.length >= FAILURE_LIMIT ? time + FAILURE_WINDOW_MS : 0,
+      blockedUntil: attempts.size >= FAILURE_LIMIT ? time + FAILURE_WINDOW_MS : 0,
     })
     return {}
   }
@@ -829,7 +832,11 @@ export function createPreviewServer(config) {
     if (auth) {
       const toApi = isProxyPath(rawPath)
       if (toApi || !trustedLocal) {
-        const { user, retryAfter } = login(req.headers.authorization, req.socket.remoteAddress)
+        const { user, retryAfter } = login(
+          req.headers.authorization,
+          req.socket.remoteAddress,
+          trustedLocal
+        )
         if (retryAfter) {
           sendPlain(
             res,

@@ -123,6 +123,15 @@ function request(
   })
 }
 
+function stubUpstream() {
+  return vi.spyOn(http, 'request').mockImplementation((_options, callback) => {
+    const req = new PassThrough()
+    const res = Object.assign(Readable.from(['{}']), { statusCode: 200, headers: {} })
+    req.once('finish', () => callback(res))
+    return req
+  })
+}
+
 describe('PD-32 password setter', () => {
   it('writes one private PBKDF2 record, preserves existing directories and uses a new salt', () => {
     const password = `${randomPassword()} 密碼🧪 `
@@ -259,12 +268,7 @@ describe('PD-32 preview login', () => {
     setPassword(podcastPassword)
     const preview = createPreview()
     const compare = vi.spyOn(crypto, 'timingSafeEqual')
-    const upstream = vi.spyOn(http, 'request').mockImplementation((_options, callback) => {
-      const req = new PassThrough()
-      const res = Object.assign(Readable.from(['{}']), { statusCode: 200, headers: {} })
-      req.once('finish', () => callback(res))
-      return req
-    })
+    const upstream = stubUpstream()
 
     const denied = await request(preview, {
       authorization: basic(randomPassword()),
@@ -424,6 +428,57 @@ describe('PD-32 preview login', () => {
 })
 
 describe('PD-32 source login limits', () => {
+  it.each([
+    ['Serve Host', 'preview.invalid', 'other.invalid', 'localhost'],
+    ['local Host', 'localhost', '127.0.0.1', 'preview.invalid'],
+  ])(
+    'isolates failed %s requests from the other Host bucket on the same TCP peer',
+    async (_name, blockedHost, sameBucketHost, openHost) => {
+      const legacyPassword = randomPassword()
+      const preview = createPreview({ file: '', legacyPassword })
+      const upstream = stubUpstream()
+      const url = '/healthz'
+      for (let index = 0; index < 5; index += 1) {
+        const authorization = basic(randomPassword(), 'backup')
+        expect((await request(preview, { authorization, url, host: blockedHost })).status).toBe(401)
+      }
+
+      const authorization = basic(legacyPassword, 'backup')
+      expect((await request(preview, { authorization, url, host: sameBucketHost })).status).toBe(
+        429
+      )
+      expect((await request(preview, { authorization, url, host: openHost })).status).toBe(200)
+      expect((await request(preview, { authorization, url, host: blockedHost })).status).toBe(429)
+      expect(upstream.mock.calls.length).toBe(1)
+    }
+  )
+
+  it('counts parallel replays of a rotated password once and locks after five distinct failures', async () => {
+    const oldPassword = randomPassword()
+    const newPassword = randomPassword()
+    setPassword(oldPassword)
+    const preview = createPreview()
+    const upstream = stubUpstream()
+    const url = '/api/test'
+    const authorization = basic(oldPassword)
+    const newAuthorization = basic(newPassword)
+    expect((await request(preview, { authorization, url })).status).toBe(200)
+    expect((await request(preview, { authorization: newAuthorization, url })).status).toBe(401)
+    setPassword(newPassword)
+    expect((await request(preview, { authorization: newAuthorization, url })).status).toBe(200)
+
+    const repeated = await Promise.all(
+      Array.from({ length: 10 }, () => request(preview, { authorization, url }))
+    )
+    expect(repeated.map((reply) => reply.status)).toEqual(Array(10).fill(401))
+    for (let index = 0; index < 4; index += 1) {
+      const otherAuthorization = basic(randomPassword())
+      expect((await request(preview, { authorization: otherAuthorization, url })).status).toBe(401)
+    }
+    expect((await request(preview, { authorization: newAuthorization, url })).status).toBe(429)
+    expect(upstream.mock.calls.length).toBe(2)
+  })
+
   it('locks on the sixth request, never verifies while blocked, and shares the counter across IP forms and accounts', async () => {
     let time = 0
     const password = randomPassword()
@@ -437,7 +492,13 @@ describe('PD-32 source login limits', () => {
     }
     const wrongPodcast = basic(randomPassword())
     const wrongBackup = basic(randomPassword(), 'backup')
-    for (const authorization of [wrongPodcast, wrongBackup, '', wrongPodcast, wrongBackup]) {
+    for (const authorization of [
+      wrongPodcast,
+      wrongBackup,
+      '',
+      basic(randomPassword()),
+      basic(randomPassword(), 'backup'),
+    ]) {
       expect((await request(preview, { authorization })).status).toBe(401)
     }
     derive.mockClear()
@@ -477,40 +538,49 @@ describe('PD-32 source login limits', () => {
   it('limits both logins even without the optional file and clears failures on success', async () => {
     const legacyPassword = randomPassword()
     const preview = createPreview({ legacyPassword, file: '' })
-    const authorization = basic(randomPassword(), 'backup')
     for (let index = 0; index < 4; index += 1) {
+      const authorization = basic(randomPassword(), 'backup')
       expect((await request(preview, { authorization })).status).toBe(401)
     }
     expect(
       (await request(preview, { authorization: basic(legacyPassword, 'backup') })).status
     ).toBe(200)
     for (let index = 0; index < 5; index += 1) {
+      const authorization = basic(randomPassword(), 'backup')
       expect((await request(preview, { authorization })).status).toBe(401)
     }
-    expect((await request(preview, { authorization })).status).toBe(429)
+    expect(
+      (await request(preview, { authorization: basic(randomPassword(), 'backup') })).status
+    ).toBe(429)
     expect((await request(preview, { host: 'localhost' })).status).toBe(200)
   })
 
   it('counts only failures in a rolling 15-minute interval', async () => {
     let time = 0
     const preview = createPreview({ file: '', now: () => time })
-    const authorization = basic(randomPassword(), 'backup')
-    for (let index = 0; index < 3; index += 1) {
+    const earlier = Array.from({ length: 3 }, () => basic(randomPassword(), 'backup'))
+    for (const authorization of earlier) {
       expect((await request(preview, { authorization })).status).toBe(401)
     }
     time = 15 * MINUTE - 1
-    expect((await request(preview, { authorization })).status).toBe(401)
+    expect(
+      (await request(preview, { authorization: basic(randomPassword(), 'backup') })).status
+    ).toBe(401)
     time += 1
-    for (let index = 0; index < 4; index += 1) {
+    const later = [
+      earlier[0],
+      ...Array.from({ length: 3 }, () => basic(randomPassword(), 'backup')),
+    ]
+    for (const authorization of later) {
       expect((await request(preview, { authorization })).status).toBe(401)
     }
-    expect((await request(preview, { authorization })).status).toBe(429)
+    expect((await request(preview, { authorization: earlier[0] })).status).toBe(429)
   })
 
   it('bounds the IP table and evicts the oldest entry when it fills', async () => {
     const preview = createPreview({ file: '', now: () => 0 })
     for (let index = 0; index < 5; index += 1) {
-      expect((await request(preview, { authorization: 'invalid' })).status).toBe(401)
+      expect((await request(preview, { authorization: `invalid-${index}` })).status).toBe(401)
     }
     expect((await request(preview)).status).toBe(429)
     for (let index = 0; index < 4096; index += 1) {

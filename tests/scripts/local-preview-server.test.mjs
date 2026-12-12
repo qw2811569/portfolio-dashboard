@@ -330,7 +330,9 @@ describe('前景 server（共享宿主只開 loopback、非 3002）', () => {
     const raw = (target) =>
       new Promise((resolve, reject) => {
         const sock = net.connect({ host: '127.0.0.1', port }, () =>
-          sock.write(`GET ${target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`)
+          sock.write(
+            `GET ${target} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`
+          )
         )
         let data = ''
         sock.on('data', (d) => (data += d))
@@ -675,15 +677,17 @@ describe('launchd 範本：唯一前景主管', () => {
   const plist = () => fs.readFileSync(PLIST, 'utf8')
   const body = () => plist().replace(/<!--[\s\S]*?-->/g, '')
 
-  it('同 label、直接 exec 固定 node＋server、3002、不傳 --host', () => {
+  it('同 label、直接 exec 固定 node＋server、3002、只聽本機 127.0.0.1（PD-31 第 5 輪：維持 HA 止血、CD 回退也安全）', () => {
     const b = body()
     expect(b).toMatch(/<key>Label<\/key>\s*<string>com\.portfolio\.local-server<\/string>/)
     expect(b).toMatch(
-      /<string>__NODE_BIN__<\/string>\s*<string>__RUNTIME_ROOT__\/scripts\/local-preview-server\.mjs<\/string>\s*<string>serve<\/string>\s*<string>--root<\/string>\s*<string>__DIST_ROOT__<\/string>\s*<string>--port<\/string>\s*<string>3002<\/string>\s*<\/array>/
+      /<string>__NODE_BIN__<\/string>\s*<string>__RUNTIME_ROOT__\/scripts\/local-preview-server\.mjs<\/string>\s*<string>serve<\/string>\s*<string>--root<\/string>\s*<string>__DIST_ROOT__<\/string>\s*<string>--port<\/string>\s*<string>3002<\/string>\s*<string>--host<\/string>\s*<string>127\.0\.0\.1<\/string>\s*<\/array>/
     )
-    // 上游網址是唯一允許出現的 loopback；bind 仍不得被改成 loopback／IPv4-only
-    const withoutUpstream = b.replace('http://127.0.0.1:__API_PORT__', '')
-    expect(withoutUpstream).not.toMatch(/--host|0\.0\.0\.0|127\.0\.0\.1|::1/)
+    // 除了 --host 127.0.0.1 與上游網址，不得出現其他 bind 位址（wildcard、IPv4-any、其他網卡）
+    const rest = b
+      .replace('http://127.0.0.1:__API_PORT__', '')
+      .replace(/<string>--host<\/string>\s*<string>127\.0\.0\.1<\/string>/, '')
+    expect(rest).not.toMatch(/--host|0\.0\.0\.0|127\.0\.0\.1|::1|<string>::<\/string>/)
   })
 
   it('PD-31 轉接設定走環境變數（回退到舊 release 時不會因未知參數拒啟）', () => {

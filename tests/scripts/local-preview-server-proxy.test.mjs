@@ -26,6 +26,7 @@ import {
   buildDownstreamHeaders,
   buildUpstreamHeaders,
   classifySource,
+  isApprovedLoopbackHost,
   isProxyPath,
   parseArgs,
   parseHtpasswd,
@@ -135,6 +136,7 @@ async function fakeApi() {
           'other=1; Secure; Path=/',
         ],
         'X-Stub': 'pd31',
+        'Cache-Control': 'public, max-age=600',
       })
       res.end(JSON.stringify({ ok: true, url: req.url }))
     })
@@ -443,11 +445,16 @@ describe('header 處理（純函式）', () => {
       connection: 'close',
       'transfer-encoding': 'chunked',
       'content-type': 'application/json',
+      'cache-control': 'public, max-age=600',
+      expires: 'Thu, 01 Jan 2099 00:00:00 GMT',
+      pragma: 'cache',
     })
-    // 只有登入 claim 去掉 Secure；其他 cookie 原樣（不擴大 http 上的暴露）
+    // 只有登入 claim 去掉 Secure；其他 cookie 原樣（不擴大 http 上的暴露）；
+    // 轉接回應一律 no-store，上游快取標頭不往下傳
     expect(out).toEqual({
       'set-cookie': ['pf_auth_claim=1', 'b=2; Secure'],
       'content-type': 'application/json',
+      'cache-control': 'no-store',
     })
   })
 
@@ -914,4 +921,148 @@ describe('PD-31 第 3 輪：複合 Transfer-Encoding、日誌不印路徑', () =
       expect(out).not.toContain(SECRET)
     }
   }, 20_000)
+
+  it('PD-31 第 5 輪：check-auth --probe-auth-file 核對驗收帳密能過 htpasswd；不符或格式錯 exit 78，不印帳密與路徑', async () => {
+    const files = makeAuthFiles()
+    const server = path.join(process.cwd(), 'scripts/local-preview-server.mjs')
+    const probe = path.join(files.dir, 'probe')
+    const run = (content) => {
+      fs.writeFileSync(probe, content, { mode: 0o600 })
+      return new Promise((resolve) => {
+        const child = spawn(
+          process.execPath,
+          [
+            server,
+            'check-auth',
+            '--htpasswd',
+            files.htFile,
+            '--proxy-secret-file',
+            files.secretFile,
+            '--api-upstream',
+            'http://127.0.0.1:3999',
+            '--probe-auth-file',
+            probe,
+          ],
+          { env: { PATH: process.env.PATH }, stdio: ['ignore', 'pipe', 'pipe'] }
+        )
+        let out = ''
+        child.stdout.on('data', (d) => (out += d))
+        child.stderr.on('data', (d) => (out += d))
+        child.once('exit', (code) => resolve({ code, out }))
+      })
+    }
+    const ok = await run(`${USER}:${PASSWORD}\n`)
+    expect(ok.code).toBe(0)
+    expect(JSON.parse(ok.out)).toMatchObject({ ok: true, users: 1, probe: 'match' })
+    const cases = [
+      [`${USER}:wrong-${PASSWORD}\n`, '不符 htpasswd'],
+      [`nobody:${PASSWORD}\n`, '不符 htpasswd'],
+      [`${USER}:${PASSWORD}\n${USER}:${PASSWORD}\n`, '單行'],
+      [`:${PASSWORD}\n`, '單行'],
+    ]
+    for (const [content, needle] of cases) {
+      const r = await run(content)
+      expect(r.code, content).toBe(78)
+      expect(r.out).toContain(needle)
+      expect(r.out).not.toContain(PASSWORD)
+      expect(r.out).not.toContain(files.dir)
+    }
+    expect(ok.out).not.toContain(PASSWORD)
+  }, 20_000)
+})
+
+describe('PD-31 第 5 輪：loopback 免帳密要 loopback Host（DNS rebinding）', () => {
+  it('isApprovedLoopbackHost：只收 127.0.0.1／[::1]／localhost＋本埠或省略埠', () => {
+    for (const h of [
+      '127.0.0.1:18000',
+      '[::1]:18000',
+      'localhost:18000',
+      'LOCALHOST:18000',
+      '127.0.0.1',
+      'localhost',
+    ])
+      expect(isApprovedLoopbackHost(h, 18000), h).toBe(true)
+    for (const h of [
+      undefined,
+      '',
+      'evil.example:18000',
+      'evil.example',
+      '127.0.0.1:18001',
+      '127.0.0.1.evil.example:18000',
+      'localhost.evil.example:18000',
+      '127.0.0.2:18000',
+      '::1:18000',
+      '[::1]:18000:1',
+      ' 127.0.0.1:18000',
+      '100.101.0.1:18000',
+    ])
+      expect(isApprovedLoopbackHost(h, 18000), String(h)).toBe(false)
+  })
+
+  const get = (port, host, p = '/', extra = '') =>
+    rawSocket(port, `GET ${p} HTTP/1.1\r\nHost: ${host}\r\n${extra}Connection: close\r\n\r\n`)
+
+  it('沒設帳密：loopback 來源但 Host 是外部網域 → 403（首頁與具名資產都是）；loopback Host 照舊 200', async () => {
+    const { port } = await startPreview({ withAuth: false })
+    for (const p of ['/', `/${ASSET}`]) {
+      expect(await get(port, `evil.example:${port}`, p), p).toMatch(/^HTTP\/1\.1 403 /)
+      expect(await get(port, `127.0.0.1:${port + 1}`, p), p).toMatch(/^HTTP\/1\.1 403 /)
+      expect(await get(port, `127.0.0.1:${port}`, p), p).toMatch(/^HTTP\/1\.1 200 /)
+      expect(await get(port, `localhost:${port}`, p), p).toMatch(/^HTTP\/1\.1 200 /)
+    }
+    // 沒有 Host（HTTP/1.0）也不算本機
+    expect(await rawSocket(port, 'GET / HTTP/1.0\r\n\r\n')).toMatch(/^HTTP\/1\.1 403 /)
+  })
+
+  it('有設帳密：loopback 來源但 Host 是外部網域 → 要帳密（401），帳密對才 200 且 no-store', async () => {
+    const api = await fakeApi()
+    const { port } = await startPreview({ apiPort: api.port })
+    const anon = await get(port, `evil.example:${port}`, `/${ASSET}`)
+    expect(anon).toMatch(/^HTTP\/1\.1 401 /)
+    expect(anon).toMatch(/\r\ncache-control: no-store\r\n/i)
+    const ok = await get(
+      port,
+      `evil.example:${port}`,
+      `/${ASSET}`,
+      `Authorization: ${basic(USER, PASSWORD)}\r\n`
+    )
+    expect(ok).toMatch(/^HTTP\/1\.1 200 /)
+    expect(ok).toMatch(/\r\ncache-control: no-store\r\n/i)
+    expect(api.seen).toHaveLength(0)
+  })
+})
+
+describe('PD-31 第 5 輪：需登入的回應一律 Cache-Control: no-store', () => {
+  it('tailnet 帳密通過的首頁與具名資產 → no-store；401 也是 no-store', async () => {
+    const api = await fakeApi()
+    const { base } = await startPreview({ classify: () => 'tailnet', apiPort: api.port })
+    const auth = { Authorization: basic(USER, PASSWORD) }
+    for (const p of ['/', '/index.html', `/${ASSET}`]) {
+      const r = await fetch(`${base}${p}`, { headers: auth })
+      expect(r.status, p).toBe(200)
+      expect(r.headers.get('cache-control'), p).toBe('no-store')
+      const denied = await fetch(`${base}${p}`)
+      expect(denied.status, p).toBe(401)
+      expect(denied.headers.get('cache-control'), p).toBe('no-store')
+    }
+  })
+
+  it('轉接回應覆寫上游快取標頭為 no-store', async () => {
+    const api = await fakeApi()
+    const { base } = await startPreview({ apiPort: api.port })
+    const r = await fetch(`${base}/api/session/bootstrap`, {
+      method: 'POST',
+      headers: { Authorization: basic(USER, PASSWORD) },
+    })
+    expect(r.status).toBe(200)
+    expect(r.headers.get('cache-control')).toBe('no-store')
+  })
+
+  it('本機免帳密（loopback＋loopback Host）維持 PD-20 的快取標頭', async () => {
+    const { base } = await startPreview({ withAuth: false })
+    expect((await fetch(`${base}/`)).headers.get('cache-control')).toBe('no-cache')
+    expect((await fetch(`${base}/${ASSET}`)).headers.get('cache-control')).toBe(
+      'public, max-age=0, must-revalidate'
+    )
+  })
 })

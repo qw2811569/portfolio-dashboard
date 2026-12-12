@@ -231,53 +231,71 @@ fi
 
 ### 5.3 停舊、確認 3002 清空、起新
 
+整段一次貼上執行（bash、zsh 都可）。**三個條件全部成立才啟動新版**：舊服務卸載成功（或原本就沒載入）、3002 確認沒有任何 listener、新 plist 複製到生效位置且內容一致。任一不成立就不覆寫生效 plist、不啟動，印出原因後停下（舊 plist 備份在 `${ARCHIVE_DIR}`，依 §8.1 處理）。
+
 ```bash
-# 5.2 沒過（check-auth 失敗、plist 沒產出）就整段不做：下面這個 if 不成立時不碰舊服務
+LOCAL_TARGET="gui/${UID_NUM}/com.portfolio.local-server"
+BOOTOUT_OK=0
+PORT_CLEAR=0
+START_OK=0
 if [ "${CHECK_AUTH_OK:-}" = 1 ] && [ -s "${STAGED_LOCAL_PLIST}" ]; then
-  # 停舊並移出舊 plist
-  launchctl bootout "gui/${UID_NUM}/com.portfolio.local-server" || true
-  rm -f "${ACTIVE_LOCAL_PLIST}"
+  # 1. 卸載舊服務：有載入就必須 bootout 成功；原本沒載入也算成功
+  if launchctl print "${LOCAL_TARGET}" >/dev/null 2>&1; then
+    launchctl bootout "${LOCAL_TARGET}" && BOOTOUT_OK=1
+  else
+    BOOTOUT_OK=1
+  fi
+  # 2. 等 3002 清空（最多 30 秒）：netstat 要跑成功且篩不到 LISTEN，lsof 也查不到
+  if [ "${BOOTOUT_OK}" = 1 ]; then
+    i=0
+    while [ "$i" -lt 30 ]; do
+      ns="$(mktemp)"
+      if netstat -an -p tcp > "$ns" \
+        && ! awk '$6=="LISTEN" && $4 ~ /[.]3002$/ {found=1} END {exit !found}' "$ns" \
+        && ! lsof -nP -iTCP:3002 -sTCP:LISTEN >/dev/null 2>&1; then
+        PORT_CLEAR=1
+      fi
+      rm -f "$ns"
+      [ "${PORT_CLEAR}" = 1 ] && break
+      sleep 1
+      i=$((i + 1))
+    done
+  fi
+  # 3. 放入新 plist（複製成功且內容一致）後才啟動
+  if [ "${PORT_CLEAR}" = 1 ] \
+    && cp "${STAGED_LOCAL_PLIST}" "${ACTIVE_LOCAL_PLIST}" \
+    && cmp -s "${STAGED_LOCAL_PLIST}" "${ACTIVE_LOCAL_PLIST}"; then
+    START_OK=1
+    launchctl bootstrap "gui/${UID_NUM}" "${ACTIVE_LOCAL_PLIST}"
+  else
+    echo "5.3 中止：不啟動新版（BOOTOUT_OK=${BOOTOUT_OK} PORT_CLEAR=${PORT_CLEAR}）。bootout 失敗＝舊服務可能還在跑、生效 plist 未動；3002 仍有 listener＝有別的程序佔埠，不終止它；兩者都成立但複製失敗＝檢查磁碟與權限。舊 plist 備份在 ${ARCHIVE_DIR}，依 §8.1 處理" >&2
+  fi
 else
   echo "5.2 未通過：不停舊服務，停止換版" >&2
 fi
-
-# 確認 3002 無任何 LISTEN（lsof 應回 exit 1 且無輸出；netstat 篩選後應為空）
-lsof -nP -iTCP:3002 -sTCP:LISTEN; echo "lsof_exit=$?"
-ns="$(mktemp)"
-netstat -an -p tcp > "$ns"; echo "netstat_exit=$?"
-awk '$6=="LISTEN" && $4 ~ /[.]3002$/' "$ns"
-rm -f "$ns"
-# 若上方仍有任何 listener，立即停止，不得啟動新版。
-
-# 放入新 plist 並啟動（同樣只在 5.2 通過時）
-if [ "${CHECK_AUTH_OK:-}" = 1 ] && [ -s "${STAGED_LOCAL_PLIST}" ]; then
-  cp "${STAGED_LOCAL_PLIST}" "${ACTIVE_LOCAL_PLIST}"
-  launchctl bootstrap "gui/${UID_NUM}" "${ACTIVE_LOCAL_PLIST}"
-fi
-launchctl print "gui/${UID_NUM}/com.portfolio.local-server" | head -n 30
+echo "BOOTOUT_OK=${BOOTOUT_OK} PORT_CLEAR=${PORT_CLEAR} START_OK=${START_OK}"
+[ "${START_OK}" = 1 ] && launchctl print "${LOCAL_TARGET}" | head -n 30
 ```
 
 ### 5.4 3002 埠健康檢查
 
-1. **啟動日誌檢查**：確認 `${LOG_DIR}/local-preview-3002.err.log` 最新一行含 `"event":"listening"`，且 `host: "::"`、`family: "IPv6"`、`ipv6Only: false`、`root` 指向 `${RELEASE_ROOT}/dist`、`node` 為 `v24.13.1`、`selfProbe` 涵蓋 `127.0.0.1`、`::1` 與原 tailnet IPv4（且原 tailnet IPv4 不在 `probeUnreachable`）、`sourcePolicy: "loopback+tailnet"`、`apiProxy.upstream` 為 `http://127.0.0.1:${API_PORT}`。
-2. **單一監聽 socket 檢查**：
+1. **啟動日誌檢查**：確認 `${LOG_DIR}/local-preview-3002.err.log` 最新一行含 `"event":"listening"`，且 `host: "127.0.0.1"`、`family: "IPv4"`、`root` 指向 `${RELEASE_ROOT}/dist`、`node` 為 `v24.13.1`、`selfProbe` 為 `["127.0.0.1"]`、`sourcePolicy: "loopback+tailnet"`、`apiProxy.upstream` 為 `http://127.0.0.1:${API_PORT}`。PD-31 第 5 輪起範本固定只聽本機（維持 HA 2026-12-12 16:18 的止血；CD 回退到沒有帳密能力的舊版時也不會對網路開放）。
+2. **單一監聽 socket、只聽本機**：
    ```bash
    lsof -nP -iTCP:3002 -sTCP:LISTEN
    ns="$(mktemp)"; netstat -an -p tcp > "$ns" && awk '$6=="LISTEN" && $4 ~ /[.]3002$/' "$ns"; rm -f "$ns"
-   # 預期僅一筆 tcp46 *.3002 LISTEN，PID 與 launchctl print 一致
+   # 預期僅一筆 127.0.0.1.3002 LISTEN（不得出現 *.3002 或 tcp46），PID 與 launchctl print 一致
    ```
-3. **本機雙棧位元組驗證**：
+3. **本機位元組驗證**：
    ```bash
    ASSET_PATH="$(sed -n 's/.*src="\/\([^"]*assets\/[^"]*\)".*/\1/p' "${RELEASE_ROOT}/dist/index.html" | head -n 1)"
    "${NODE_BIN}" "${RELEASE_ROOT}/scripts/local-preview-server.mjs" verify \
      --root "${RELEASE_ROOT}/dist" \
      --url "http://127.0.0.1:3002" \
-     --url "http://[::1]:3002" \
      --asset "${ASSET_PATH}"
    ```
-4. **遠端 MacBook 經 Tailscale 驗證（僅比位元組雜湊，不開應用業務流程）**：
-   PD-31 起 tailnet 來源要帳密（`<TAILNET_HOST>` 填 mac-mini 的 Tailscale MagicDNS 名稱、`<LAN_IP>` 填它的區網位址，執行時當場查，不寫進文件）。於 MacBook 先確認 `curl -sS -o /dev/null -w '%{http_code}\n' http://<TAILNET_HOST>:3002/` 回 `401`，再執行 `curl -fsS -u <帳號> http://<TAILNET_HOST>:3002/ | shasum -a 256`（curl 互動詢問密碼，密碼不進指令列）與 `${ASSET_PATH}` 雜湊比對，須與 `${RELEASE_ROOT}/dist/index.html` 一致；連續三個 60 秒槽無重啟、PID 不變。從區網位址（`http://<LAN_IP>:3002/`）連應回 `403`。
-5. **登入與 API 轉接（PD-31）**：本機先確認 `curl -sS -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:3002/api/session/bootstrap` 回 `401`（回 `405` 代表轉接沒開，CD healthcheck 抓不到這種情況）。再由 MacBook 瀏覽器開 `http://<TAILNET_HOST>:3002/`，跳出登入框、輸入帳密後畫面不再停在「登入驗證暫時失敗」，持倉、事件、新聞可見。
+4. **遠端無法取檔（MacBook 驗證）**：`<TAILNET_HOST>` 填 mac-mini 的 Tailscale MagicDNS 名稱、`<LAN_IP>` 填它的區網位址，執行時當場查，不寫進文件。於 MacBook 執行 `curl -sS -m 5 -o /dev/null -w '%{http_code}\n' http://<TAILNET_HOST>:3002/` 與 `http://<LAN_IP>:3002/`，兩者都必須**連不上**（`Connection refused`，http_code `000`）；回任何 HTTP 狀態碼（含 401）都代表 3002 沒有只聽本機，立即 `launchctl bootout` 並排查 plist 的 `--host`。要讓 tailnet 連得到 3002，須另經 HA 與本人同意再設（例如 Tailscale Serve 轉到 `127.0.0.1:3002`；經它進來的請求 Host 不是本機名稱，3002 會要求帳密），不是改 plist 的 `--host`。
+5. **登入與 API 轉接（PD-31）**：本機確認 `curl -sS -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:3002/api/session/bootstrap` 回 `401`（回 `405` 代表轉接沒開；PD-31 第 5 輪起 `pd-cd.mjs healthcheck` 對有轉接功能的版本也會擋 `405`）。本機或經核准的 tailnet 入口開頁時跳出登入框、輸入帳密後畫面不再停在「登入驗證暫時失敗」，持倉、事件、新聞可見。
 
 ---
 
@@ -383,7 +401,7 @@ ls -la "${WATCH_PLIST}" 2>&1 || true
 - 若新 release 有異常：
   1. 執行 `launchctl bootout "gui/${UID_NUM}/com.portfolio.local-server" || true` 並 `rm -f "${ACTIVE_LOCAL_PLIST}"`。
   2. **預設停在卸載狀態**（不直接還原舊 `96b7ddec-copy` 每 60 秒寫 `/tmp/local-server.pid` 並 `kill` 的舊 job，以免誤殺旁觀程序；詳見 [local-preview-3002.md](docs/runbooks/local-preview-3002.md)）。
-  3. 若已有前一個同樣採用 `local-preview-server.mjs` 的不可變 release（`<PREV_SHA>`），可由 `<PREV_SHA>` 內的 `config/launchd/com.portfolio.local-server.plist.template` 重新替換 `__RUNTIME_ROOT__` 與 `__DIST_ROOT__` 指回 `<PREV_SHA>`，通過 `plutil -lint` 後依第 5.3～5.4 步重新 `bootstrap` 與驗收。
+  3. 若已有前一個同樣採用 `local-preview-server.mjs` 的不可變 release（`<PREV_SHA>`），**用本版（PD-31 第 5 輪以後）的範本**、不要用 `<PREV_SHA>` 內的範本：把 `__RUNTIME_ROOT__` 與 `__DIST_ROOT__` 指回 `<PREV_SHA>`，其餘照第 5.2 步。原因：PD-31 以前的 server 沒有帳密能力，舊範本沒寫 `--host`、會聽全部網卡，回退後前端資產會不用登入就給出去；本版範本固定 `--host 127.0.0.1`，舊 server 接受這個參數，`PD_PREVIEW_*` 環境變數則會被舊 server 忽略（只聽本機的純靜態）。啟動前確認 `plutil -p "${STAGED_LOCAL_PLIST}" | grep -A1 -- '--host'` 下一行是 `127.0.0.1`；`<PREV_SHA>` 的 server 沒有轉接功能時 5.2 的 `check-auth` 會失敗，改以 `plutil -lint` 與佔位符檢查通過後手動設 `CHECK_AUTH_OK=1`，再依第 5.3 步重新 `bootstrap`，並照第 5.4 步第 2、4 項確認只聽本機、遠端連不上。
 
 ### 8.2 `local.jcv.pd-api` 回退
 

@@ -24,14 +24,15 @@
 //
 // 來源限制（PD-31，HA 2026-12-12 裁 A2）：每個請求先看 TCP 來源位址，只收 loopback（127/8、::1）與
 // tailnet（100.64.0.0/10、fd7a:115c:a1e0::/48）；其餘（區網、其他）一律 403、不驗帳密、不轉接。
-// 在請求層判斷而不是改 bind，所以 PD-20 的 `::` 雙棧 socket 契約與自我探測都不變。
+// 在請求層判斷，不靠 bind；server 預設 `::` 雙棧與自我探測不變（launchd 範本另外固定只聽 127.0.0.1）。
 //
 // API 轉接（PD-31，選用）：同時給 htpasswd 與代理密鑰檔才開（環境變數 PD_PREVIEW_HTPASSWD_FILE、
 // PD_PREVIEW_PROXY_SECRET_FILE、PD_PREVIEW_API_UPSTREAM，或同名命令列參數；launchd 範本用環境變數，
 // 回退到舊 release 時舊 server 會忽略它們、退回純靜態而不是拒啟）。行為對齊 LAN 上的 Apache：
 //   * `/api/*` 與 `/healthz` 一律先驗 Basic 帳密（htpasswd，支援 `$apr1$`、`{SHA}`），錯或沒帶 → 401、不轉接。
 //   * tailnet 來源連靜態頁也要帳密（瀏覽器一開頁就跳登入框，之後同源請求自動帶上）；loopback 的靜態頁
-//     維持免帳密，讓本機 `verify`／CD healthcheck 照舊。
+//     維持免帳密，讓本機 `verify`／CD healthcheck 照舊；但 Host 必須是 127.0.0.1／[::1]／localhost（＋本埠），
+//     其他 Host 視同非本機（擋 DNS rebinding）。驗過帳密才拿到的回應（含轉接）一律 `Cache-Control: no-store`。
 //   * 沒設帳密時只供 loopback：tailnet 來源連靜態資產也 403（無從驗明來源）。
 //   * 轉接前刪掉用戶端送來的 `x-jcv-authenticated-user`、`x-jcv-proxy-secret`（含底線變體）、
 //     `authorization`、`x-forwarded-*` 與 hop-by-hop header，再由這裡寫入代理使用者與密鑰；本文邊界由這裡重建。
@@ -46,8 +47,9 @@
 //   node scripts/local-preview-server.mjs verify --root <dist> --url http://127.0.0.1:3002 \
 //        [--url http://[::1]:3002 ...] [--asset assets/index-xxxx.js]
 //   node scripts/local-preview-server.mjs check-auth --htpasswd <file> --proxy-secret-file <file> \
-//        [--api-upstream http://127.0.0.1:3000]   # 只印帳號數與雜湊種類，不印內容
-// `--host 127.0.0.1|::1` 只供共享宿主上的測試（不得用 wildcard 開測試站）；正式範本固定 `::`。
+//        [--api-upstream http://127.0.0.1:3000] [--probe-auth-file <file>]   # 只印帳號數與雜湊種類，不印內容
+//   （--probe-auth-file：單行 帳號:密碼，核對它能通過 htpasswd；只回 probe: "match"，不符則 exit 78）
+// `--host`：預設 `::`（PD-20 雙棧）；launchd 範本自 PD-31 第 5 輪固定 `127.0.0.1`（只聽本機，回退到舊版也安全）。
 
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -111,6 +113,7 @@ export function parseArgs(argv) {
     else if (key === '--htpasswd') opts.htpasswd = value
     else if (key === '--proxy-secret-file') opts.proxySecretFile = value
     else if (key === '--api-upstream') opts.apiUpstream = value
+    else if (key === '--probe-auth-file') opts.probeAuthFile = value
     else throw new ConfigError(`未知參數 ${key}`)
   }
   return opts
@@ -370,6 +373,21 @@ export function resolveAuthConfig(opts, env = process.env) {
   return { users, proxySecret, upstream }
 }
 
+/**
+ * check-auth --probe-auth-file：單行 `帳號:密碼` 是否能通過 htpasswd。不符或格式錯 → ConfigError（不帶帳號、密碼、路徑）。
+ * 供換版工具在停舊服務前確認驗收帳密是對的。
+ */
+export function checkProbeCredentials(file, users) {
+  const text = readPrivateFile(file, 'probe 帳密檔')
+  const lines = text.split(/\r?\n/).filter((l) => l !== '')
+  if (lines.length !== 1 || lines[0].indexOf(':') <= 0)
+    throw new ConfigError('probe 帳密檔格式須為單行 帳號:密碼（內容不印出）')
+  const header = `Basic ${Buffer.from(lines[0], 'utf8').toString('base64')}`
+  if (!authenticateBasic(header, users))
+    throw new ConfigError('probe 帳密檔的帳密不符 htpasswd（內容不印出）')
+  return 'match'
+}
+
 /** 給日誌與 check-auth：只有帳號數、雜湊種類、上游；不含帳號名、雜湊、密鑰，也不含檔案路徑（路徑帶本機帳號）。 */
 export function describeAuth(auth) {
   if (!auth) return null
@@ -478,9 +496,25 @@ export function buildDownstreamHeaders(upHeaders) {
   for (const [name, value] of Object.entries(upHeaders)) {
     const key = name.toLowerCase()
     if (HOP_BY_HOP.has(key) || listed.includes(key)) continue
+    // 轉接回應都是登入後的私有資料：一律 no-store，上游的快取標頭不往下傳
+    if (key === 'cache-control' || key === 'expires' || key === 'pragma') continue
     out[key] = key === 'set-cookie' ? [].concat(value).map(rewriteSetCookie) : value
   }
+  out['cache-control'] = 'no-store'
   return out
+}
+
+/**
+ * loopback 免帳密只給「Host 是 loopback 名稱」的請求：127.0.0.1、[::1]、localhost，埠須是本 server 的埠（或省略）。
+ * 擋 DNS rebinding：外部網站把自己的網域解析到 127.0.0.1 時，瀏覽器送出的 Host 是那個網域，不會被當成本機請求。
+ */
+const LOOPBACK_HOST_RE = /^(127\.0\.0\.1|\[::1\]|localhost)(?::([0-9]{1,5}))?$/i
+
+export function isApprovedLoopbackHost(hostHeader, port) {
+  if (typeof hostHeader !== 'string') return false
+  const m = LOOPBACK_HOST_RE.exec(hostHeader)
+  if (!m) return false
+  return m[2] === undefined || Number(m[2]) === Number(port)
 }
 
 function sendPlain(res, status, text, extra = {}, method = 'GET') {
@@ -656,20 +690,24 @@ export function createPreviewServer(config) {
       sendPlain(res, 403, 'Forbidden', { Connection: 'close' }, req.method)
       return
     }
-    // 沒設帳密（例如 CD 回退帶到沒有轉接設定的 plist）就沒有任何方式驗明 tailnet 來源，
-    // 只供 loopback：tailnet 連靜態資產也拒，避免前端資產（含真實識別資料）匿名外流。
-    if (!auth && source !== 'loopback') {
+    // 免帳密只給「loopback 來源＋loopback Host」：其他 Host（DNS rebinding）比照非本機處理。
+    const trustedLocal =
+      source === 'loopback' && isApprovedLoopbackHost(req.headers.host, config.port)
+    // 沒設帳密（例如 CD 回退帶到沒有轉接設定的 plist）就沒有任何方式驗明來源，
+    // 只供本機：tailnet 或非 loopback Host 連靜態資產也拒，避免前端資產（含真實識別資料）匿名外流。
+    if (!auth && !trustedLocal) {
       log('source-denied', {
         remote: normalizeAddr(req.socket.remoteAddress),
-        reason: 'no-auth-config',
+        reason: source === 'loopback' ? 'host-not-loopback' : 'no-auth-config',
       })
       sendPlain(res, 403, 'Forbidden', { Connection: 'close' }, req.method)
       return
     }
     const rawPath = (req.url || '/').split('?')[0].split('#')[0]
+    let authenticated = false
     if (auth) {
       const toApi = isProxyPath(rawPath)
-      if (toApi || source !== 'loopback') {
+      if (toApi || !trustedLocal) {
         const user = authenticateBasic(req.headers.authorization, auth.users)
         if (!user) {
           sendPlain(
@@ -681,6 +719,7 @@ export function createPreviewServer(config) {
           )
           return
         }
+        authenticated = true
         if (toApi) {
           // 轉給上游的是原始 target，必須與判斷路由用的同一份：只收 origin-form、不含 fragment
           // 本文編碼只接受單純 chunked：複合編碼（如 `gzip, chunked`）轉出時只能標成 chunked，上游會誤讀本文
@@ -714,7 +753,12 @@ export function createPreviewServer(config) {
     res.writeHead(200, {
       'Content-Type': MIME[ext] || 'application/octet-stream',
       'Content-Length': body.length,
-      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=0, must-revalidate',
+      // 驗過帳密才拿到的靜態回應是私有的：no-store（不進瀏覽器或中間快取）；本機免帳密照 PD-20
+      'Cache-Control': authenticated
+        ? 'no-store'
+        : ext === '.html'
+          ? 'no-cache'
+          : 'public, max-age=0, must-revalidate',
     })
     res.end(req.method === 'HEAD' ? undefined : body)
   })
@@ -994,7 +1038,9 @@ async function main(argv) {
     try {
       const auth = resolveAuthConfig(opts)
       if (!auth) throw new ConfigError('check-auth 需要 --htpasswd 與 --proxy-secret-file')
-      process.stdout.write(`${JSON.stringify({ ok: true, ...describeAuth(auth) }, null, 2)}\n`)
+      const report = { ok: true, ...describeAuth(auth) }
+      if (opts.probeAuthFile) report.probe = checkProbeCredentials(opts.probeAuthFile, auth.users)
+      process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
       return 0
     } catch (err) {
       log('refused', { reason: err.message })

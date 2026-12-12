@@ -624,14 +624,29 @@ function sleepMs(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-async function fetchHttpBuffer(fetchImpl, url, timeoutMs) {
+async function fetchHttpBuffer(fetchImpl, url, timeoutMs, method = 'GET') {
   const res = await fetchImpl(url, {
+    method,
     redirect: 'manual',
     cache: 'no-store',
     signal: AbortSignal.timeout(Math.max(200, timeoutMs)),
   })
   const buf = Buffer.from(await res.arrayBuffer())
   return { status: res.status, headers: res.headers, body: buf }
+}
+
+// PD-31：release 的 3002 server 有 /api 轉接功能的標記（設定用的環境變數名）。PD-31 以前的版本沒有。
+export const WEB_PROXY_FEATURE_MARKER = 'PD_PREVIEW_HTPASSWD_FILE'
+
+/** 目標 release 的 3002 server 是否有 PD-31 /api 轉接功能（回退到舊版時為 false）。 */
+export function releaseSupportsWebProxy(releaseDir) {
+  try {
+    return fs
+      .readFileSync(path.join(releaseDir, 'scripts', 'local-preview-server.mjs'), 'utf8')
+      .includes(WEB_PROXY_FEATURE_MARKER)
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -737,6 +752,10 @@ export async function runHealthcheck({
   const expectedIndexSha256 = sha256Buffer(indexBytes)
   const primaryAsset = selectPrimaryAsset(distDir, indexBytes.toString('utf8'), asset)
   const expectedAssetSha256 = sha256Buffer(fs.readFileSync(path.join(distDir, primaryAsset)))
+
+  // PD-31：依目標版本驗收 3002 轉接。有轉接功能的版本，匿名 POST /api/session/bootstrap 必須回 401
+  // （3002 先驗帳密）；405＝Web plist 沒給轉接設定，換上去 tailnet 登不進來，不能算健康。不帶帳密、不寫資料。
+  const expectWebProxy = releaseSupportsWebProxy(realRelease)
 
   const publicManifestPath = path.join(distDir, 'release-manifest.json')
   let pmStat
@@ -890,6 +909,26 @@ export async function runHealthcheck({
       )
     }
 
+    if (expectWebProxy) {
+      try {
+        const bsRes = await fetchHttpBuffer(
+          fetchImpl,
+          `${effectiveWebUrl}/api/session/bootstrap`,
+          perReqTimeout,
+          'POST'
+        )
+        if (bsRes.status !== 401) {
+          errors.push(
+            `Web 匿名 POST /api/session/bootstrap status=${bsRes.status}（應為 401${bsRes.status === 405 ? '；405＝3002 沒開 /api 轉接，Web plist 缺 PD_PREVIEW_* 設定' : ''}）`
+          )
+        }
+      } catch (error) {
+        errors.push(
+          `Web /api/session/bootstrap 連線失敗：${error instanceof Error ? error.message : String(error)}`
+        )
+      }
+    }
+
     const currentAfter = readLinkCanonical(resolvedLink)
     if (currentAfter !== realRelease) {
       errors.push(`current realpath after probes (${currentAfter}) != expected (${realRelease})`)
@@ -906,6 +945,7 @@ export async function runHealthcheck({
         primaryAsset,
         apiUrl: effectiveApiUrl,
         webUrl: effectiveWebUrl,
+        webProxyChecked: expectWebProxy,
       }
     }
 

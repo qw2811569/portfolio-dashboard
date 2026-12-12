@@ -1799,7 +1799,7 @@ def check_web_proxy_before_stop(
     cfg: Dict[str, Any], rel_dir: Path, web_doc: Dict[str, Any], probe_file: str, *, step: str = "reload"
 ) -> Dict[str, Any]:
     """PD-31：停舊服務前，用目標 release 的 3002 server 與 Web plist 的生效設定跑 `check-auth --probe-auth-file`。
-    設定缺漏、檔案讀不到、雜湊格式不支援、驗收帳密不符 htpasswd、上游不是本次 API 埠 → 中止（舊服務照跑）。
+    設定缺漏、檔案讀不到、雜湊格式不支援、驗收帳密不符登入設定、上游不是本次 API 埠 → 中止（舊服務照跑）。
     輸出只含帳號數、雜湊種類、上游與 probe 是否相符。"""
     env, flags = web_proxy_settings(web_doc)
     if not env and not flags:
@@ -1810,6 +1810,9 @@ def check_web_proxy_before_stop(
     server = rel_dir / "scripts" / "local-preview-server.mjs"
     node_bin = str(Path(cfg["toolchain_bin"]) / "node")
     child_env = {"PATH": "/usr/bin:/bin", **env}
+    login_file = (web_doc.get("EnvironmentVariables") or {}).get("PD_PREVIEW_LOGIN_FILE")
+    if isinstance(login_file, str) and login_file != "":
+        child_env["PD_PREVIEW_LOGIN_FILE"] = login_file
     try:
         proc = subprocess.run(
             [node_bin, str(server), "check-auth", *flags, "--probe-auth-file", probe_file],
@@ -2101,7 +2104,7 @@ def cmd_reload(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     needs_web_proxy = release_supports_web_proxy(rel_dir)
     probe_creds: Optional[Tuple[str, str]] = None
     if needs_web_proxy:
-        # 停舊前：驗收帳密檔先備妥，並用目標版本與生效設定跑 check-auth（含驗收帳密對 htpasswd、上游＝本次 API 埠）；
+        # 停舊前：驗收帳密檔先備妥，並用目標版本與生效設定跑 check-auth（含驗收帳密比對、上游＝本次 API 埠）；
         # 任一失敗就中止、舊服務照跑
         probe_file = getattr(args, "web_probe_auth_file", None)
         probe_creds = load_web_probe_credentials(probe_file, cfg)

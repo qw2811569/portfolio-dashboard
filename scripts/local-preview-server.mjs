@@ -32,6 +32,7 @@
 //   * `/api/*` 與 `/healthz` 一律先驗 Basic 帳密（htpasswd，支援 `$apr1$`、`{SHA}`），錯或沒帶 → 401、不轉接。
 //   * tailnet 來源連靜態頁也要帳密（瀏覽器一開頁就跳登入框，之後同源請求自動帶上）；loopback 的靜態頁
 //     維持免帳密，讓本機 `verify`／CD healthcheck 照舊。
+//   * 沒設帳密時只供 loopback：tailnet 來源連靜態資產也 403（無從驗明來源）。
 //   * 轉接前刪掉用戶端送來的 `x-jcv-authenticated-user`、`x-jcv-proxy-secret`（含底線變體）、
 //     `authorization`、`x-forwarded-*` 與 hop-by-hop header，再由這裡寫入代理使用者與密鑰；本文邊界由這裡重建。
 //   * 登入 claim（`pf_auth_claim`）的 Set-Cookie 拿掉 `Secure`：3002 是 http，瀏覽器會丟掉 http 來源設的
@@ -351,7 +352,8 @@ export const ENV_API_UPSTREAM = 'PD_PREVIEW_API_UPSTREAM'
  * 來源：命令列參數優先，其次環境變數（空字串視為沒給）。
  */
 export function resolveAuthConfig(opts, env = process.env) {
-  const pick = (flag, name) => flag || String(env?.[name] ?? '').trim() || undefined
+  // 原值照用、不去空白：pd-migrate 的排練守門核對的就是這個字串，兩邊必須一致
+  const pick = (flag, name) => flag || (env?.[name] ? String(env[name]) : undefined)
   const htpasswdPath = pick(opts.htpasswd, ENV_HTPASSWD)
   const secretPath = pick(opts.proxySecretFile, ENV_PROXY_SECRET)
   const upstreamRaw = pick(opts.apiUpstream, ENV_API_UPSTREAM)
@@ -651,6 +653,16 @@ export function createPreviewServer(config) {
     const source = classify(req.socket.remoteAddress)
     if (source !== 'loopback' && source !== 'tailnet') {
       log('source-denied', { remote: normalizeAddr(req.socket.remoteAddress) })
+      sendPlain(res, 403, 'Forbidden', { Connection: 'close' }, req.method)
+      return
+    }
+    // 沒設帳密（例如 CD 回退帶到沒有轉接設定的 plist）就沒有任何方式驗明 tailnet 來源，
+    // 只供 loopback：tailnet 連靜態資產也拒，避免前端資產（含真實識別資料）匿名外流。
+    if (!auth && source !== 'loopback') {
+      log('source-denied', {
+        remote: normalizeAddr(req.socket.remoteAddress),
+        reason: 'no-auth-config',
+      })
       sendPlain(res, 403, 'Forbidden', { Connection: 'close' }, req.method)
       return
     }
@@ -1014,7 +1026,7 @@ async function main(argv) {
     selfProbe: config.probedHosts,
     probeUnreachable: config.probeUnreachable,
     preBindUnknown: config.preBindUnknown,
-    sourcePolicy: 'loopback+tailnet',
+    sourcePolicy: config.auth ? 'loopback+tailnet' : 'loopback-only',
     apiProxy: describeAuth(config.auth),
   })
   return await new Promise((resolve) => {

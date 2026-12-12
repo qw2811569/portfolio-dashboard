@@ -82,6 +82,7 @@
   1. `/usr/bin/python3 -IB deploy/cd/pd-migrate.py plists --i-have-owner-consent`
   2. `/usr/bin/python3 -IB deploy/cd/pd-migrate.py reload --sha <SHA_V1> --i-have-owner-consent`
 - **PD-31 轉接設定**：3002 的 `/api` 轉接設定放在 Web plist 的 `EnvironmentVariables`（`PD_PREVIEW_HTPASSWD_FILE`、`PD_PREVIEW_PROXY_SECRET_FILE`、`PD_PREVIEW_API_UPSTREAM`）；`plists` 原樣保留兩個檔案路徑（不讀內容），`PD_PREVIEW_API_UPSTREAM` 改為 `http://127.0.0.1:<PD_MIG_API_PORT>`。若轉接設定寫在 `ProgramArguments`、只設一部分、空值或相對路徑即中止；排練模式下兩個路徑都必須在 `$PD_MIG_RT` 內。設定走環境變數的原因：回退到 PD-31 以前的 release 時，舊 server 會忽略環境變數、退回純靜態，而不是因未知參數拒啟。
+- **PD-31 `reload` 驗收**：目標 release 有 3002 轉接功能時，`reload` 必須帶 `--web-probe-auth-file <絕對路徑>`（單行 `帳號:密碼`、`0600`；排練模式須實際位於 `$PD_MIG_RT` 內；內容不印出、不寫收據，用完即可刪）。停舊服務前：檢查這個檔，並用目標 release 的 `scripts/local-preview-server.mjs check-auth` 與 Web plist 的生效設定檢查帳密檔／密鑰檔；Web plist 沒有轉接設定、檔案讀不到或雜湊格式不支援都中止，舊服務照跑。啟動後：匿名 `POST /api/session/bootstrap` 經 3002 須回 401，再帶 Basic 身分經 3002 `GET /healthz` 須回 200 且 `gitCommit` 等於目標 SHA（上游接對、版本對），帶身分 `POST /api/session/bootstrap` 須回 200 `{"ok":true}`（代理密鑰與帳號對得上 API），全部通過才寫 `receipt-reload.json`。這些探測不經環境 HTTP proxy、不跟隨重新導向，也不寫任何資料（bootstrap 回的 cookie 直接丟棄）。回退到沒有轉接功能的舊版時不需要這個檔，只做原本的靜態檢查。排練守門與 3002 server 讀轉接設定都用原始字串（不去頭尾空白），兩邊看到的是同一個路徑。
 - **預期結果**：`plists` 通過 plist 驗證；`reload` 完成 `bootout` 等待、重新 `bootstrap` 並通過 `pd-cd.mjs healthcheck`（印出 `"ok":true`）。**若 `reload` 失敗，立即依 §7 執行 `restore` 退回。**
 
 ## 5. `state.json` 雙寫基準

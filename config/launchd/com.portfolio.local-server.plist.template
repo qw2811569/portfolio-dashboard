@@ -22,7 +22,7 @@
     * __PROXY_SECRET_FILE__  沿用 LAN Apache 的 proxy-secret.conf 絕對路徑（同目錄；Apache RequestHeader 格式或單行密鑰都可）
     * __API_PORT__           API 埠（正式為 3000；與 local.jcv.pd-api 範本同一個值）
     兩個檔都必須是絕對路徑、一般檔、群組與其他人不可寫；啟動時讀一次，內容不進日誌。安裝前先跑 check-auth 子命令
-    （見 docs/runbooks/local-preview-3002.md），它只印帳號數與雜湊種類。三個 PD_PREVIEW_ 變數整段拿掉＝回到 PD-20 純靜態。
+    （見 docs/runbooks/local-preview-3002.md），它只印帳號數與雜湊種類。三個 PD_PREVIEW_ 變數整段拿掉＝沒有 API 且只供 loopback（tailnet 一律 403）。
 -->
 <plist version="1.0">
 <dict>

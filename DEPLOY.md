@@ -205,11 +205,11 @@ STAGED_LOCAL_PLIST="${ARCHIVE_DIR}/com.portfolio.local-server.plist.new"
 unset CHECK_AUTH_OK
 rm -f "${STAGED_LOCAL_PLIST}"
 # check-auth 須 exit 0（只印帳號數、雜湊種類、上游；不印帳號名、雜湊、密鑰或檔案路徑）。
-# 失敗就停在這裡：不產 plist、不往下做 5.3（舊服務照跑）。先修檔案權限／路徑，再從 5.2 開頭重來。
+# CHECK_AUTH_OK 只在 check-auth、產生 plist、plutil 語法檢查、佔位符檢查「全部」通過後才設；
+# 任一步失敗就停在這裡：刪掉半成品、不往下做 5.3（舊服務照跑）。修好後從 5.2 開頭重來。
 if "${NODE_BIN}" "${RELEASE_ROOT}/scripts/local-preview-server.mjs" check-auth \
   --htpasswd "${HTPASSWD_FILE}" --proxy-secret-file "${PROXY_SECRET_FILE}" \
   --api-upstream "http://127.0.0.1:${API_PORT}"; then
-  CHECK_AUTH_OK=1
   sed \
     -e "s|__NODE_BIN__|${NODE_BIN}|g" \
     -e "s|__RUNTIME_ROOT__|${RELEASE_ROOT}|g" \
@@ -218,13 +218,15 @@ if "${NODE_BIN}" "${RELEASE_ROOT}/scripts/local-preview-server.mjs" check-auth \
     -e "s|__HTPASSWD_FILE__|${HTPASSWD_FILE}|g" \
     -e "s|__PROXY_SECRET_FILE__|${PROXY_SECRET_FILE}|g" \
     -e "s|__API_PORT__|${API_PORT}|g" \
-    "${RELEASE_ROOT}/config/launchd/com.portfolio.local-server.plist.template" > "${STAGED_LOCAL_PLIST}"
-else
-  echo "check-auth 失敗：中止換版，不產 plist、不停舊服務" >&2
+    "${RELEASE_ROOT}/config/launchd/com.portfolio.local-server.plist.template" > "${STAGED_LOCAL_PLIST}" \
+    && plutil -lint "${STAGED_LOCAL_PLIST}" \
+    && ! plutil -p "${STAGED_LOCAL_PLIST}" | grep -qE '__[A-Z0-9_]+__' \
+    && CHECK_AUTH_OK=1
 fi
-
-[ "${CHECK_AUTH_OK:-}" = 1 ] && plutil -lint "${STAGED_LOCAL_PLIST}"
-! plutil -p "${STAGED_LOCAL_PLIST}" | grep -E '__[A-Z0-9_]+__'
+if [ "${CHECK_AUTH_OK:-}" != 1 ]; then
+  rm -f "${STAGED_LOCAL_PLIST}"
+  echo "5.2 未通過（check-auth、產生 plist、plutil 或佔位符檢查失敗）：中止換版，不停舊服務" >&2
+fi
 ```
 
 ### 5.3 停舊、確認 3002 清空、起新

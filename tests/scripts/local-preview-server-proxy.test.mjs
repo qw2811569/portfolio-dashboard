@@ -199,8 +199,8 @@ describe('classifySource：只收 loopback 與 tailnet', () => {
     ['fd7a:115c:a1e0::53', 'tailnet'],
     ['100.63.255.255', 'denied'],
     ['100.128.0.1', 'denied'],
-    ['192.168.1.20', 'denied'],
-    ['::ffff:192.168.1.20', 'denied'],
+    ['192.0.2.20', 'denied'],
+    ['::ffff:192.0.2.20', 'denied'],
     ['10.0.0.5', 'denied'],
     ['8.8.8.8', 'denied'],
     ['fe80::1%en0', 'denied'],
@@ -303,7 +303,7 @@ describe('parseUpstream：只接受 loopback http', () => {
   })
   it.each([
     'https://127.0.0.1:3000',
-    'http://192.168.1.160:3000',
+    'http://192.0.2.10:3000',
     'http://localhost:3000',
     'http://127.0.0.1',
     'http://127.0.0.1:3000/api',
@@ -554,6 +554,28 @@ describe('整合：loopback 測試站＋假 API stub（不碰 3000／3002）', (
     expect((await fetch(`${base}/`)).status).toBe(403)
   })
 
+  it('沒設帳密（如回退到缺轉接設定的 plist）：tailnet 匿名連靜態資產、首頁、API 一律 403，只供 loopback', async () => {
+    const { base, root } = await startPreview({ withAuth: false, classify: () => 'tailnet' })
+    for (const p of [`/${ASSET}`, '/', '/index.html', '/api/session/bootstrap', '/healthz']) {
+      const r = await fetch(`${base}${p}`)
+      expect(r.status, p).toBe(403)
+      expect(await r.text(), p).toBe('Forbidden\n')
+    }
+    // 帶任何 Basic 也一樣（沒有 htpasswd 可驗）
+    expect(
+      (await fetch(`${base}/${ASSET}`, { headers: { Authorization: basic(USER, PASSWORD) } }))
+        .status
+    ).toBe(403)
+    expect((await fetch(`${base}/api/session/bootstrap`, { method: 'POST' })).status).toBe(403)
+    expect(fs.existsSync(path.join(root, ASSET))).toBe(true)
+  })
+
+  it('沒設帳密：loopback 靜態與 verify 照舊', async () => {
+    const { base, root } = await startPreview({ withAuth: false })
+    const report = await verifyUrls({ root, urls: [base], assets: [ASSET] })
+    expect(report.ok).toBe(true)
+  })
+
   it('tailnet 來源：靜態頁要帳密（觸發瀏覽器登入框），帳密對時內容與 dist 相同', async () => {
     const api = await fakeApi()
     const { base, root } = await startPreview({ apiPort: api.port, classify: () => 'tailnet' })
@@ -767,7 +789,15 @@ describe('設定來源與錯誤訊息', () => {
     expect(resolveAuthConfig({ proxySecretFile: b.secretFile }, env).proxySecret).toBe(
       'other-secret-value'
     )
-    expect(resolveAuthConfig({}, { [ENV_HTPASSWD]: '', [ENV_PROXY_SECRET]: ' ' })).toBeNull()
+    expect(resolveAuthConfig({}, { [ENV_HTPASSWD]: '', [ENV_PROXY_SECRET]: '' })).toBeNull()
+    // 原值照用、不去空白（與 pd-migrate 排練守門核對的字串一致）：只有空白也算有給 → 半套拒啟
+    expect(() => resolveAuthConfig({}, { [ENV_HTPASSWD]: '', [ENV_PROXY_SECRET]: ' ' })).toThrow(
+      ConfigError
+    )
+    // 尾端多一個空白就是另一個路徑：照原值開檔，讀不到就拒啟，不會悄悄改讀去掉空白後的檔
+    expect(() =>
+      resolveAuthConfig({}, { [ENV_HTPASSWD]: `${a.htFile} `, [ENV_PROXY_SECRET]: a.secretFile })
+    ).toThrow(/htpasswd 不存在或讀不到/)
     expect(() => resolveAuthConfig({}, { [ENV_HTPASSWD]: a.htFile })).toThrow(ConfigError)
   })
 

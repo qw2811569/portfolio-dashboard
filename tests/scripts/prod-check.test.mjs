@@ -1,0 +1,275 @@
+// @vitest-environment node
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, expect, it } from 'vitest'
+import { buildRelease } from '../../scripts/build-pd-release.mjs'
+
+const script = path.resolve('scripts/prod-check.mjs')
+const now = '2026-12-14T01:00:00+08:00'
+const ids = `svc-api svc-web page-dashboard page-overview page-holdings close-price target-prices
+valuation analyst-reports finmind-day-cache hpi benchmark page-daily page-chips tdcc page-news
+news-live morning-note daily-events page-events page-watchlist tracked-stocks page-trade page-log
+portfolio-snapshots holdings-evidence corporate-actions finmind-health telemetry ops-health
+podcast-snapshot`.split(/\s+/)
+let root
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'prod-check-'))
+})
+afterEach(() => fs.rmSync(root, { recursive: true, force: true }))
+
+function write(rel, value, at = now) {
+  const file = path.join(root, rel)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value))
+  fs.utimesSync(file, new Date(at), new Date(at))
+}
+
+function digest() {
+  const hash = createHash('sha256')
+  for (const name of fs.readdirSync(root, { recursive: true }).sort()) {
+    const file = path.join(root, name)
+    hash.update(name)
+    if (fs.lstatSync(file).isFile()) hash.update(fs.readFileSync(file))
+  }
+  return hash.digest('hex')
+}
+
+// Only the child process's HTTP transport is replaced. No test contacts a running service.
+function run(at = now, health = { ok: true, apiRoot: path.resolve('api') }, entry = script) {
+  const mock = `let called = false
+    globalThis.fetch = async (url, opts) => {
+      if (called || String(url) !== 'http://127.0.0.1:3000/healthz' ||
+          (opts.method ?? 'GET') !== 'GET' || opts.redirect !== 'error' || !opts.signal) process.exit(9)
+      called = true
+      return Response.json(${JSON.stringify(health)})
+    }`
+  return spawnSync(
+    process.execPath,
+    [
+      '--import',
+      'data:text/javascript,' + encodeURIComponent(mock),
+      entry,
+      '--data-dir',
+      path.join(root, 'data'),
+      '--log-dir',
+      path.join(root, 'logs'),
+      '--now',
+      at,
+    ],
+    {
+      cwd: '/',
+      env: { HOME: root, PATH: '/usr/bin:/bin', TZ: 'Asia/Taipei', LANG: 'en_US.UTF-8' },
+      encoding: 'utf8',
+      timeout: 6000,
+    }
+  )
+}
+
+function check(...args) {
+  const { status, stdout, stderr } = run(...args)
+  expect(status, stderr).toBe(0)
+  expect(stderr).toBe('')
+  expect(Buffer.byteLength(stdout)).toBeLessThanOrEqual(64 * 1024)
+  expect(stdout).not.toContain('PRIVATE_MARKER')
+  const report = JSON.parse(stdout)
+  expect(report).toMatchObject({ schema: 'jcv.prod-check/v1', repo: 'portfolio-dashboard' })
+  expect(Date.parse(report.checked_at)).toBe(Date.parse(args[0] ?? now))
+  expect(report.items.map((i) => i.id).sort()).toEqual([...ids].sort())
+  for (const item of report.items) {
+    expect(item.id).toMatch(/^[a-z0-9-]{1,40}$/)
+    expect(item.name).toMatch(/^.{1,30}$/u)
+    expect(['empty', 'stale', 'log_error', 'ok']).toContain(item.status)
+    expect(item.detail).toMatch(/^.{0,200}$/u)
+    for (const value of [item.latest, item.expected]) {
+      if (value !== null) expect(value).toMatch(/^\d{4}-\d\d-\d\d$/)
+    }
+  }
+  return Object.fromEntries(report.items.map((i) => [i.id, i]))
+}
+
+it('runs read-only from / with minimal env, checks every item and prioritizes empty > stale > log_error', () => {
+  write('data/chips-snapshot/2026-11-27.json', {})
+  write('data/chips-snapshot/2026-12-11.json', '')
+  write('data/close-price/2026-12-11.json', {})
+  write('data/news-feed/latest.json', { collectedAt: '2026-12-10T17:30:00Z' })
+  write('data/valuation/PRIVATE_MARKER.json', 'broken')
+  write('data/analysis-history-index.json', {
+    reports: [{ expectedMarketDate: '2026-12-11' }, { expectedMarketDate: '2026-11-29' }],
+  })
+  write('data/target-prices/a.json', { collectedAt: '2026-12-11' })
+  write('data/target-prices/b.json', { collectedAt: '2026-10-01' })
+  write('data/analyst-reports/a.json', { fetchedAt: '2026-12-11' })
+  write('data/daily-events/latest.json', { generatedAt: '2026-12-11' })
+  write('data/finmind-health/finmind-tier-health.json', { updatedAt: '2026-12-13' })
+  write('data/tracked-stocks__PRIVATE_MARKER__latest.json', { updatedAt: '2024-01-03' })
+  write('data/telemetry-events.json', { entries: [{ receivedAt: '2024-01-02' }] })
+  write('data/tdcc-large-holder/tdcc-large-holder-snapshot.json', {
+    updatedAt: '2026-12-13',
+    snapshots: [{ asOf: '2026-12-11' }, { asOf: '2026-12-04' }],
+  })
+  for (const dir of ['holdings-evidence/portfolios/a', 'snapshot/morning-note'])
+    write('data/' + dir + '/2026-12-11.json', {})
+  for (const dir of [
+    'portfolio-snapshots/a',
+    'holdings-price-index-shadow/a',
+    'benchmark-verify',
+    'benchmark-snapshots',
+  ])
+    write('data/' + dir + '/2026-12-13.json', {})
+  write('data/corporate-actions/market/2026-12-11/index.json', {})
+  write('.tmp/server-health/latest.md', 'healthy', '2026-12-13')
+  write(
+    'logs/pd-api.err.log',
+    `[chips-overview] exact snapshot read failed PRIVATE_MARKER
+[valuation] failed
+[close-price] failed
+[target-prices] failed for PRIVATE_MARKER: Could not load the default credentials
+    at PRIVATE_MARKER`
+  )
+  const before = digest()
+  const items = check()
+  expect(digest()).toBe(before)
+  expect(items['page-chips']).toMatchObject({
+    latest: '2026-11-27',
+    expected: '2026-12-11',
+    status: 'stale',
+  })
+  expect(items.valuation.status).toBe('empty')
+  expect(items['target-prices']).toMatchObject({ status: 'log_error', latest: '2026-12-11' })
+  expect(items['close-price'].status).toBe('log_error')
+  expect(items['page-news'].latest).toBe('2026-12-11')
+  expect(items.tdcc.detail).toContain('2026-12-11')
+  for (const id of [
+    'svc-api',
+    'page-news',
+    'page-daily',
+    'tracked-stocks',
+    'telemetry',
+    'tdcc',
+    'analyst-reports',
+    'finmind-health',
+    'daily-events',
+    'morning-note',
+    'holdings-evidence',
+    'portfolio-snapshots',
+    'hpi',
+    'benchmark',
+    'ops-health',
+    'corporate-actions',
+    'podcast-snapshot',
+  ])
+    expect(items[id].status, id).toBe('ok')
+})
+
+it('uses Taipei cutoffs, the weekend, annual holidays and the Saturday TDCC schedule', () => {
+  const before = check('2026-12-14T14:59:59Z')
+  expect(before['page-chips'].expected).toBe('2026-12-11')
+  expect(before['page-daily'].expected).toBe('2026-12-14')
+  expect(before.tdcc.expected).toBe('2026-12-12')
+  expect(check('2026-12-14T15:00:00Z')['page-chips'].expected).toBe('2026-12-14')
+  const holiday = check('2026-12-26T08:00:00+08:00')
+  expect(holiday['close-price'].expected).toBe('2026-12-24')
+  expect(holiday.valuation.expected).toBe('2026-12-26')
+  expect(check('2026-12-14T06:59:59+08:00').valuation.expected).toBe('2026-12-13')
+})
+
+it('counts tagged events once, checks timestamps and log mtime, and forgets earlier untimed processes', () => {
+  write('data/chips-snapshot/2026-12-11.json', {})
+  write('data/news-feed/latest.json', { collectedAt: '2026-12-11' })
+  write(
+    'logs/pd-api.err.log',
+    `[news-feed] failed
+(node:2) [DEP0040] warning
+2026-12-01T00:00:00Z [news-feed] failed
+    at [news-feed] failed
+[chips-overview] probe
+Error: Could not load the default credentials
+[unknown] Could not load the default credentials
+[2026-12-11T00:00:00Z] [chips-overview] read failed
+Error: Could not load the default credentials`
+  )
+  write(
+    'logs/local-preview-3002.err.log',
+    JSON.stringify({ at: '2026-12-13T08:00:00Z', event: 'proxy-error' })
+  )
+  const items = check()
+  expect(items['page-news'].status).toBe('ok')
+  expect(items['page-chips'].status).toBe('log_error')
+  expect(items['page-chips'].detail).toContain('2 次')
+  expect(items['svc-web'].status).toBe('log_error')
+  write('logs/pd-api.err.log', '[chips-overview] failed', '2026-12-06')
+  expect(check()['page-chips'].status).toBe('ok')
+})
+
+it('does not hide a stale or missing dataset behind a fresh one', () => {
+  for (const dataset of ['price', 'institutional', 'margin', 'valuation'])
+    write('data/finmind-cache/day/' + dataset + '/x/2026-12-11.json', {})
+  expect(check()['finmind-day-cache'].status).toBe('empty')
+  write('data/finmind-cache/day/shareholding/x/2026-12-10.json', {})
+  expect(check()['finmind-day-cache']).toMatchObject({ latest: '2026-12-10', status: 'stale' })
+})
+
+it('fails a bad invocation, but reports a wrong API release and missing data with exit zero', () => {
+  expect(run('not-a-date').status).not.toBe(0)
+  expect(check(now, { ok: true, apiRoot: '/PRIVATE_MARKER/api' })['svc-api'].status).toBe('stale')
+  expect(check(now, { ok: false })['svc-api'].status).toBe('empty')
+})
+
+it('runs from a current symlink to a packaged release without installed dependencies', () => {
+  write('dist/index.html', '<title>test</title>')
+  const { releaseDir } = buildRelease({
+    sourceRoot: process.cwd(),
+    outRoot: path.join(root, 'releases'),
+    sha: 'a'.repeat(40),
+    dist: path.join(root, 'dist'),
+    skipBuild: true,
+    skipInstall: true,
+    noPrivateOverlay: true,
+    allowDirty: true,
+  })
+  const current = path.join(root, 'current')
+  fs.symlinkSync(releaseDir, current)
+  const health = { ok: true, apiRoot: path.join(fs.realpathSync(releaseDir), 'api') }
+  const items = check(now, health, path.join(current, 'scripts/prod-check.mjs'))
+  expect(items['svc-api'].status).toBe('ok')
+  expect(items['page-chips'].status).toBe('empty')
+})
+
+it('reads the stored telemetry array and associates API errors only with their tagged item', () => {
+  write('data/telemetry-events.json', [{ receivedAt: '2026-12-02' }, { receivedAt: '2026-12-03' }])
+  write('data/tracked-stocks__sample__latest.json', { updatedAt: '2026-07-01' })
+  write('data/valuation/a.json', { computedAt: '2026-12-13' })
+  write(
+    'logs/pd-api.err.log',
+    `[api/telemetry] rejected reason=PRIVATE_MARKER
+[api/tracked-stocks] sync failed
+[valuation] normal
+(Use node --trace-deprecation to find the source of this warning)`
+  )
+  const items = check()
+  expect(items.telemetry).toMatchObject({
+    latest: '2026-12-03',
+    expected: null,
+    status: 'log_error',
+  })
+  expect(items['tracked-stocks'].status).toBe('log_error')
+  expect(items.valuation.status).toBe('ok')
+})
+
+it('ignores backups, invalid dates, symlinks and empty reports', () => {
+  write('data/chips-snapshot/backup-2026-12-11.json', {})
+  write('data/chips-snapshot/2026-12-32.json', {})
+  write('data/chips-snapshot/2026-12-11.json.tombstone', {})
+  write('data/close-price/2026-12-11.json', {})
+  fs.symlinkSync(
+    '../close-price/2026-12-11.json',
+    path.join(root, 'data/chips-snapshot/2026-12-11.json')
+  )
+  write('.tmp/server-health/latest.md', '')
+  const items = check()
+  expect(items['page-chips'].status).toBe('empty')
+  expect(items['ops-health'].status).toBe('empty')
+})

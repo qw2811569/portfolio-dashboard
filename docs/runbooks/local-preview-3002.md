@@ -137,6 +137,10 @@ ECONNREFUSED → 拒啟；額外介面位址暫時連不上（例如 IPv6 仍在
 並提示本頁，**不拉起、不終止任何程序**。`--foreground` 檢查 dist 後 `exec` server，給手動前景使用；
 同時有 launchd 主管在跑時它會因埠被占 exit 78。
 
+## ha-pending 每小時唯讀檢查
+
+從 `/` 直接執行 `/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/node /Volumes/JCV-Projects/runtime/portfolio-dashboard/current/scripts/prod-check.mjs`。預設讀同一個 `portfolio-dashboard/` 下的 `data/`、`logs/` 與 `.tmp/server-health/latest.md`，只對本機 API 發出 `GET /healthz`（逾時 2 秒）。測試可加 `--data-dir <資料目錄> --log-dir <紀錄目錄> --now <ISO時間>`，健康報告在資料目錄旁的 `.tmp/`。stdout 只有一份 `jcv.prod-check/v1` JSON。exit 0 表示檢查完成，請看各項 `status`（優先順序為 `empty`、`stale`、`log_error`、`ok`），非 0 表示檢查失敗。日期以台北時間計，日快取取五類各自最新日中最早的一天。無時間戳的紀錄只計最近七天有修改的檔案中最後一次程序啟動後的事件。僅查紀錄的頁面未驗證登入後畫面，`podcast-snapshot` 固定標示「歸 Podcast」。
+
 ## HA 安裝／切換（施工者不執行）
 
 前提（任一未滿足就不切換）：

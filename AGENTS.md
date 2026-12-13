@@ -30,18 +30,17 @@
 
 資料誠實鐵律：`scripts/lib/agent-data-integrity-preamble.md`。Herdr 不注入 preamble；`CLAUDE.md` 同步提供 pointer。
 產品程式保留的 launcher 注入範圍與接線見 `docs/decisions/2026-07-27-agent-brief-preamble-injection.md`；
-Herdr 工作流見 `docs/decisions/2026-11-13-herdr-workflow.md`。
+Herdr 不注入 preamble 的背景見 `docs/decisions/2026-11-13-herdr-workflow.md`。
 
-## 協作入口（Pi；2026-11-27）
+## 協作入口
 
-- repo 派工以 `/Volumes/JCV-Projects/tools/PI-WORKFLOW.md` 為準，優先於下方生成區塊等牴觸的舊規則。助理用 Pi 套 Claude，先複述需求、寫施工單、派工與收審查，不自己寫程式。施工單放 `/Volumes/JCV-Projects/tools/briefs/`，列准改檔案、測試及禁止事項；Pi 無權限模式，不讀或印 `.env*`、token、金鑰，不碰正式機。
-- 執行者走 `hc run … pi --provider openai-codex`，一票一可見終端及獨立 worktree。P3 正式製作線相關檔案在 repo 內的修改也走這個入口，仍須列入施工單授權範圍。跑測試、開 PR（含 `## Authorized scope`、`git diff --name-only` 對清單），末行回 `DONE <PR 網址>`，不自行合併。
-- L1／L2 小改免 Codex 審查；L3 由助理收 `codex exec -s read-only … </dev/null` 審查，按 `VERDICT` 交回修。第二輪仍有 blocker 就停下回報；只剩 major、沒有 blocker 就回修並自動進第三輪；第三輪仍有 blocker／major 就交使用者決定。鐵律 17 的跨模型複審仍由助理（Claude）讀最終 diff 簽字。最終 head 的 CI 全綠，L3 另須 0 blocker／0 major，助理依鐵律 4 合併；main 紅燈時暫停一般合併。
+- 派工與審查見 `/Volumes/JCV-Projects/tools/WORKFLOW.md`。本專案的合併紀律與跨模型複審見 `CLAUDE.md` 鐵律 4、17。
+- 施工單須列准改檔案、測試及禁止事項，P3 正式製作線相關檔案也須明列授權。PR 內文須含 `## Authorized scope`，用 `git diff --name-only` 核對清單。不讀或印 `.env*`、token、金鑰，不碰正式機。
 - **查程式碼／除錯** → MCP `codebase-memory-mcp` 先行（`search_graph`／`trace_path`／`get_code_snippet`）；候選路徑確定後、
   引用圖譜前，對全部證據 paths 批次跑 `check_index_coverage`（否定／窮盡結論含 scopes）；有缺口或版本不符以相關 source
   補查（指定 base 用 `git show <SHA>:<path>`），「零呼叫者／不存在」另跑 `git grep` 並查間接引用／子程序入口，
   零字面命中不證明不存在；陰性證據要標 revision 與搜尋範圍。
-- 新流程及舊決策取代範圍：`docs/decisions/2026-11-27-pi-workflow.md`；查碼與同模型簽字邊界仍見 `docs/decisions/2026-10-04-pi-collaboration-entry.md` §2–3。正式機請求寫到 `/Volumes/JCV-Projects/tools/prod-requests/`，依該目錄 `README.md` 交 MacBook Home Assistant。送單不等於授權；操作前須核對本人明確授權及範圍。
+- 查碼與同模型簽字邊界見 `docs/decisions/2026-10-04-pi-collaboration-entry.md` §2–3。正式機請求寫到 `/Volumes/JCV-Projects/tools/prod-requests/`，依該目錄 `README.md` 交 MacBook Home Assistant。送單不等於授權；操作前須核對本人明確授權及範圍。
 
 ## Notion On This Host
 
@@ -77,21 +76,4 @@ Herdr 工作流見 `docs/decisions/2026-11-13-herdr-workflow.md`。
 
 Full recovery steps: `docs/runbooks/notion-mcp-remote-host.md`.
 
-<!-- prettier-ignore-start -->
-
-<!-- jcv-work-order:begin -->
-<!-- generated from qw2811569/jcv-agent-bridge:workflow/AGENTS.shared.md; sha256=44525a13a47f4f004cd8966060858a11109f628c0c3ffd469c225a1d2e6b4b81 -->
-## 共用 Herdr 任務規則
-
-規則版本：JCV-HERDR-20261127-v4。載入驗證碼：HERDR-20261127。
-本段由 P2 `workflow/AGENTS.shared.md` 產生，勿在各 repo 手改。
-
-- 各 repo 由 `asst-<repo>`（Pi 套 Claude）派工，執行者用 Pi 套 Codex 施工，Codex 只讀審查。同一來源不重複派工。
-- 沿用既有 issue／施工清單與授權範圍。任務附目標、必要背景、程式位置、驗收、依賴及短續做紀錄；只存結論與證據位置，不複製聊天歷史、不另行重企畫產品。
-- 一個執行者同時一張任務，在該票獨立分支／worktree 施工；不得回退他人修改或擴大寫入範圍。跨 repo 配合交由對方的 `asst-<repo>` 另行派工。
-- 審查依 `~/.config/jcv-workflow/installation.json` 的 sourceRoot 下 `workflow/review-policy.md`（JCV-REVIEW-20261127-v2）分級：有效 L1/L2 在原必要同 head checks／證據完整時免逐票 AI review；L3 保留一次合格獨立 review。未知或影響不明從嚴，施工者不得自行降級；原指定 Claude／跨模型／領域門保留，同模型獨立 review 不算跨模型簽字。
-- 執行者交付需 commit、PR、實跑測試、proof 及短續做紀錄，最後一行回報 `DONE <PR 網址>`，不自行合併。有效 L1/L2 免逐票 Codex 審查；L3 由 Codex 只讀審查，須達 0 blocker、0 major。第 2 輪仍有 blocker 就交本人；若只剩 major（無 blocker），自動進第 3 輪，第 3 輪仍有 blocker 或 major 才交本人。CI 與必要審查只對同一 head SHA 有效；head 變更須重跑完整 CI 並重做必要審查。免審不免 CI／native／原負件或其他原驗收門。
-- 本人授權助理在同一 head SHA 的 CI 全綠、通過原驗收門且符合上一條的分級審查要求後自動合併。先跑 `gh pr update-branch <N>`；若更新失敗（如衝突、權限不足），停止、不合併。合併前須立刻重新 fetch，確認最新 base 分支（多數 repo 是 `origin/main`） 是該 PR head 的祖先，並確認同一 head 的 CI 全綠。若該 repo 的 CI 已有 up-to-date 檢查，同一 head 的這項檢查也必須為綠。不得跳過任何已有但缺少結果或未通過的檢查。上述條件都通過才跑 `gh pr merge <N> --squash --match-head-commit <sha>`；否則先 `gh pr update-branch <N>` 再重新驗證。已知限制：伺服器端沒有分支保護，從確認到合併之間仍有短暫空窗，base 分支可能前進。不得自行部署、force push、關閉原驗收門或擴大 scope。缺依賴一次列明，沿用已授權範圍，不反覆要求同一批准。
-<!-- jcv-work-order:end -->
-
-<!-- prettier-ignore-end -->
+共通工作規則（角色、審查、合併、部署、機器與資料）看 `/Volumes/JCV-Projects/tools/WORKFLOW.md`。本檔只寫這個 repo 自己的規則。

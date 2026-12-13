@@ -91,6 +91,7 @@ function createSyntheticRepo() {
     'scripts/vercel-api-server-runtime.mjs',
     'scripts/vercel-api-server-topology.mjs',
     'scripts/local-preview-server.mjs',
+    'scripts/prod-check.mjs',
     'scripts/set-login-password.py',
     'scripts/ensure-server.sh',
     'scripts/notify-alert.mjs',
@@ -281,7 +282,7 @@ describe('build-pd-release：不可變 release 打包與驗證', () => {
     expect(() => verifyRelease(releaseDir)).toThrow(/symlink.*node_modules\/\.bin\/demo-cli/)
   })
 
-  it.each([...dailyFiles, 'deploy/cd/pd-cd.mjs', 'scripts/set-login-password.py'])(
+  it.each([...dailyFiles, 'deploy/cd/pd-cd.mjs', 'scripts/set-login-password.py', 'scripts/prod-check.mjs'])(
     '%s 會打包進 release，缺少時 verifyRelease 失敗',
     (file) => {
       const sourceRoot = createSyntheticRepo()
@@ -304,6 +305,14 @@ describe('build-pd-release：不可變 release 打包與驗證', () => {
       expect(() => verifyRelease(releaseDir, { requireNodeModules: false })).toThrow(
         `release 缺少必要檔案：${file}`
       )
+      const cli = spawnSync(
+        process.execPath,
+        [path.join(REPO, 'scripts/build-pd-release.mjs'), '--verify', releaseDir,
+          '--allow-no-node-modules', '--allow-no-overlay'],
+        { encoding: 'utf8' }
+      )
+      expect(cli.status).toBe(1)
+      expect(cli.stderr).toContain(`release 缺少必要檔案：${file}`)
     }
   )
 

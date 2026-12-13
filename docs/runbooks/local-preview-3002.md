@@ -137,6 +137,14 @@ ECONNREFUSED → 拒啟；額外介面位址暫時連不上（例如 IPv6 仍在
 並提示本頁，**不拉起、不終止任何程序**。`--foreground` 檢查 dist 後 `exec` server，給手動前景使用；
 同時有 launchd 主管在跑時它會因埠被占 exit 78。
 
+## ha-pending 每小時唯讀檢查
+
+從 `/` 直接執行 `/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin/node /Volumes/JCV-Projects/runtime/portfolio-dashboard/current/scripts/prod-check.mjs`。預設讀同一個 `portfolio-dashboard/` 下的 `data/`、`logs/` 與 `.tmp/server-health/latest.md`。測試可加 `--data-dir <資料目錄> --log-dir <紀錄目錄> --now <ISO時間>`，健康報告在資料目錄旁的 `.tmp/`。stdout 只有一份 `jcv.prod-check/v1` JSON。exit 0 表示檢查完成，請看各項 `status`（優先順序為 `empty`、`stale`、`log_error`、`ok`），非 0 表示檢查失敗。
+
+- 僅對本機發出匿名 GET，各限 2 秒，不跟隨轉址。無獨立資料檔的頁面沿用 3000 `/healthz` 的結果，再查各頁錯誤。3002 `/` 回 200 或 401 代表網頁服務有回應。空白或缺少錯誤紀錄本身不告警。這些檢查無法驗證登入後的畫面。
+- 日期以台北時間計，排除未來日期。日快取取五類各自最新日中最早的一天。TDCC 未指定週六幾點更新，暫用籌碼頁的 23:00 作為週資料檢查門檻。`podcast-snapshot` 固定標示「歸 Podcast」。
+- 只讀最近七天修改過的 log。有時間戳的事件按七天篩選。無時間戳的 API 紀錄若整檔早於 `/healthz.startedAt` 就略過，否則從首次出現或換 PID 的 `(node:PID)` 標記起算。這是估計值，首次警告若出現在執行中途，可能少算先前錯誤。重啟後若沒有新標記且檔案繼續寫入，可能計入上次錯誤。
+
 ## HA 安裝／切換（施工者不執行）
 
 前提（任一未滿足就不切換）：

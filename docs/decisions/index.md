@@ -4,7 +4,6 @@
 - [2026-11-16-main-push-reuses-pr-tree-verification](./2026-11-16-main-push-reuses-pr-tree-verification.md) — PD-32：相同程式樹沿用完整 PR CI；watch 自行重驗，失敗維持完整跑。
 
 - [2026-11-24-emergency-market-closure-overlay](./2026-11-24-emergency-market-closure-overlay.md) — #1598 步驟 1：臨時休市一市場一筆、兩邊都有正文證據才算休市；2026-10-23 兩市場都還缺可採用原件，資料列等本人一題；逐 consumer 答案與步驟 2 大綱。
-- [2026-11-13-herdr-workflow](./2026-11-13-herdr-workflow.md) — 部分取代（2026-11-27）；APP-3 v3 的 Herdr 工作流歷史。
 
 - [2026-10-22-console-error-lint](./2026-10-22-console-error-lint.md) — #1278 的 lint／診斷遷移，本人核准，實作見 PR #1656（取代 #1498）。
 - [2026-10-25-optimistic-merge](./2026-10-25-optimistic-merge.md) — 部分取代（2026-11-27）；保留 exact-head 證據要求與歷史教訓。
@@ -27,8 +26,9 @@
 ## 🔴 開工前必讀（跨所有主題）
 
 - [2026-11-27-vitest-shadow-nightly](./2026-11-27-vitest-shadow-nightly.md)：Vitest 選測先觀察兩週；PR 與 main 原驗證保留，另加夜間完整驗證。
-- [2026-11-27-pi-workflow](./2026-11-27-pi-workflow.md) — repo 派工、獨立只讀審查、最新 main 的 exact-head 合併與正式機交接。
-- [2026-11-13-herdr-workflow](./2026-11-13-herdr-workflow.md) — 部分取代（2026-11-27）；未被取代的領域與證據規則仍保留。
+- [2026-12-14-workflow-md-supersedes-pi](./2026-12-14-workflow-md-supersedes-pi.md) — PD-34：派工、審查、合併改依 `WORKFLOW.md`，本專案的合併紀律與驗收門保留。
+- [2026-11-27-pi-workflow](./2026-11-27-pi-workflow.md) — 派工、審查、合併規則已被 2026-12-14 取代。
+- [2026-11-13-herdr-workflow](./2026-11-13-herdr-workflow.md) — 派工、審查、合併規則已被 2026-12-14 取代，其餘領域與證據規則保留。
 - [2026-06-13-deep-multi-llm-consensus-protocol](./2026-06-13-deep-multi-llm-consensus-protocol.md) — 深度 multi-LLM 共識準則(6 條):STATE ground-truth packet、sequential 交叉詰問取代平行 append、分歧
 - [2026-06-14-debug-protocol](./2026-06-14-debug-protocol.md) — 說「debug」/收到 bug 回報強制三方 P0-P5 流程（現實重現→根因→對抗診斷→lived-experience 驗收→反模式掃描→capture
 - [2026-06-14-post-close-data-freshness-contract](./2026-06-14-post-close-data-freshness-contract.md) — 盤後資料新鮮度契約 R1-R6：所有時間性頁面退回最新完整交易日(不抓 today-exact/不回 null)、只給盤後完整資料、asOf 必填、空狀態僅
@@ -41,7 +41,7 @@
 
 | 主題                       | 子索引                                                       | 數量 | ⭐ umbrella authority                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | -------------------------- | ------------------------------------------------------------ | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 🧭 流程治理 Governance     | [`by-topic/governance.md`](./by-topic/governance.md)         | 50   | [2026-11-13-herdr-workflow](./2026-11-13-herdr-workflow.md)（Herdr 工作流）<br>[2026-07-25-claude-md-three-layer-slim](./2026-07-25-claude-md-three-layer-slim.md)<br>[2026-06-13-deep-multi-llm-consensus-protocol](./2026-06-13-deep-multi-llm-consensus-protocol.md)<br>[2026-06-14-debug-protocol](./2026-06-14-debug-protocol.md)                                                                                                                         |
+| 🧭 流程治理 Governance     | [`by-topic/governance.md`](./by-topic/governance.md)         | 50   | [2026-12-14-workflow-md-supersedes-pi](./2026-12-14-workflow-md-supersedes-pi.md)（派工、審查與合併）<br>[2026-07-25-claude-md-three-layer-slim](./2026-07-25-claude-md-three-layer-slim.md)<br>[2026-06-13-deep-multi-llm-consensus-protocol](./2026-06-13-deep-multi-llm-consensus-protocol.md)<br>[2026-06-14-debug-protocol](./2026-06-14-debug-protocol.md)                                                                                               |
 | 🛡️ 資料誠實 Data-Integrity | [`by-topic/data-integrity.md`](./by-topic/data-integrity.md) | 23   | [2026-06-21-deep-root-cause-fix](./2026-06-21-deep-root-cause-fix.md)                                                                                                                                                                                                                                                                                                                                                                                          |
 | 🕘 盤後新鮮度 Freshness    | [`by-topic/freshness.md`](./by-topic/freshness.md)           | 12   | [2026-06-14-post-close-data-freshness-contract](./2026-06-14-post-close-data-freshness-contract.md)<br>[2026-06-03-daily-surface-selector](./2026-06-03-daily-surface-selector.md)                                                                                                                                                                                                                                                                             |
 | 🎨 UI 設計契約 UI-Fidelity | [`by-topic/ui-fidelity.md`](./by-topic/ui-fidelity.md)       | 16   | [2026-06-11-design-fidelity-gate](./2026-06-11-design-fidelity-gate.md)（→ per-page DESIGN-LOCK）                                                                                                                                                                                                                                                                                                                                                              |
@@ -50,7 +50,7 @@
 | 🧱 產品方向 Product        | [`by-topic/product.md`](./by-topic/product.md)               | 8    | —                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | 🎙️ Podcast / 自媒體        | [`by-topic/podcast.md`](./by-topic/podcast.md)               | 21   | 文件入口 [`docs/podcast/INDEX.md`](../podcast/INDEX.md)；廣義內容在獨立 self-media repo（見 memory `project_podcast_format_system`）。報酬對帳表含息還原基準＝ `2026-07-22-podcast-total-return-basis`；B2 官方 ledger oracle 設計＝ `2026-07-22-pr3b-official-ledger-design`；資產與換股＝ `2026-07-27-podcast-asset-architecture`；產製能力與集型＝ `2026-07-27-wed-fri-production-capability`；誰先表態四格門檻＝ `2026-08-09-biaotai-quadrant-share-ratio` |
 
-**合計 165 個 decision 檔**。舊標記沿用歷史審查。
+**合計 166 個 decision 檔**。舊標記沿用歷史審查。
 
 ## ⚠️ 開新討論前必做
 
@@ -79,4 +79,4 @@
 - 🜕 [2026-07-27-agent-brief-preamble-injection](./2026-07-27-agent-brief-preamble-injection.md)：**被取代** — §D1–D3 對 Herdr 互動 brief 亦自動注入的適用範圍；其餘保留。
 - 🜕 [2026-08-05-trio-consensus-decides](./2026-08-05-trio-consensus-decides.md)：**被取代** — §3.1–3.2 三輪未簽字後仍須裁決、不得問 user 的強制流程，以及 §4 對應自測；§11 對鐵律 9 的「review 超過 3 輪不收斂→開裁決輪、不是停點」修改；其餘保留。
 
-取代原文與報告依據見 [2026-11-13-herdr-workflow](./2026-11-13-herdr-workflow.md)。
+上述歷史取代依據見 [2026-11-13-herdr-workflow](./2026-11-13-herdr-workflow.md)。現行派工、審查與合併見 [2026-12-14-workflow-md-supersedes-pi](./2026-12-14-workflow-md-supersedes-pi.md)。

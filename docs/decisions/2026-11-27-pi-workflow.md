@@ -1,5 +1,7 @@
 # Repo 派工：Pi 助理、Pi 執行者、Codex 審查
 
+> 🜕 **被取代（僅限派工、審查與合併規則）**。見 [2026-12-14-workflow-md-supersedes-pi](./2026-12-14-workflow-md-supersedes-pi.md)。其餘契約與歷史證據保留。
+
 - **定案**：2026-11-27，使用者裁示。
 - **權威**：`/Volumes/JCV-Projects/tools/PI-WORKFLOW.md` 的「repo 派工順序」與「審查與合併的常設規則」優先於下方牴觸的舊敘述；其餘操作依第 1–5 點。正式機請求的傳遞以 `/Volumes/JCV-Projects/tools/prod-requests/README.md` 為準。
 

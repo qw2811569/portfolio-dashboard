@@ -26,9 +26,10 @@ function timestamp(value) {
   return Date.parse(/(?:Z|[+-]\d\d:?\d\d)$/.test(value) ? value : value + '+08:00')
 }
 
-function dateOf(value) {
+function dateOf(value, today) {
   const ms = timestamp(value)
-  return Number.isFinite(ms) ? day(ms) : null
+  const date = Number.isFinite(ms) ? day(ms) : null
+  return date && date <= today ? date : null
 }
 
 // Taipei has no DST. Use the offline calendar directly to avoid loading seed data via market.js.
@@ -40,7 +41,9 @@ function schedule(now) {
     while ([0, 6].includes(weekday(ms)) || isMarketHoliday(day(ms))) ms -= dayMs
     return day(ms)
   }
-  const saturday = now - ((weekday(now) + 1) % 7) * dayMs
+  // TDCC has a weekly date but no documented hour. Allow Saturday through the chips cutoff.
+  const cutoff = due('23:00')
+  const saturday = cutoff - ((weekday(cutoff) + 1) % 7) * dayMs
   return {
     market: (time) => trading(due(time)),
     daily: (time) => day(due(time)),
@@ -83,7 +86,7 @@ function* files(dir, depth = 0) {
   }
 }
 
-function newestFile(dir, depth = 0, includeFolders = false) {
+function newestFile(today, dir, depth = 0, includeFolders = false) {
   let latest = null
   for (const file of files(dir, depth)) {
     // Flat stores join key segments with "__". Ignore backups and tombstones.
@@ -91,61 +94,79 @@ function newestFile(dir, depth = 0, includeFolders = false) {
     const date = includeFolders
       ? name.match(/(?:^|\/|__)(\d{4}-\d\d-\d\d)(?:\/|__|\.json$)/)?.[1]
       : name.match(/(?:^|__)(\d{4}-\d\d-\d\d)\.json$/)?.[1]
-    if (date && (!latest || date > latest) && dateOf(date) && nonempty(file)) latest = date
+    if (date && (!latest || date > latest) && dateOf(date, today) && nonempty(file)) latest = date
   }
   return latest
 }
 
-function newestField(dir, field, pattern) {
+function newestField(today, dir, field, pattern) {
   let latest = null
   for (const file of files(dir)) {
     if (pattern && !pattern.test(path.basename(file))) continue
-    latest = maxDate([latest, dateOf(json(file)?.[field])])
+    latest = maxDate([latest, dateOf(json(file)?.[field], today)])
   }
   return latest
 }
 
-function newestRow(rows, field) {
-  return Array.isArray(rows) ? maxDate(rows.map((row) => dateOf(row?.[field]))) : null
+function newestRow(today, rows, field) {
+  return Array.isArray(rows) ? maxDate(rows.map((row) => dateOf(row?.[field], today))) : null
 }
 
-async function health() {
+function probe(url) {
+  return fetch(url, { credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(2000) })
+}
+
+async function webHealth() {
   try {
-    const response = await fetch('http://127.0.0.1:3000/healthz', {
-      redirect: 'error',
-      signal: AbortSignal.timeout(2000),
-    })
-    if (response.status !== 200) return 'empty'
-    const body = await response.json()
-    if (body?.ok !== true || !body.apiRoot) return 'empty'
-    // Node resolves the current symlink before loading this module. The server reports <release>/api.
-    const release = path.dirname(import.meta.dirname)
-    return body.apiRoot === path.join(release, 'api') || body.apiRoot === release ? 'ok' : 'stale'
+    const response = await probe('http://127.0.0.1:3002/')
+    await response.body?.cancel()
+    return [200, 401].includes(response.status) ? 'ok' : 'empty'
   } catch {
     return 'empty'
   }
 }
 
+async function health() {
+  try {
+    const response = await probe('http://127.0.0.1:3000/healthz')
+    if (response.status !== 200) return { status: 'empty' }
+    const body = await response.json()
+    if (body?.ok !== true || (!body.releasePath && !body.apiRoot)) return { status: 'empty' }
+    // Node resolves current before loading the script. Reject conflicting release identities.
+    const release = path.dirname(import.meta.dirname)
+    const wrongRelease = body.releasePath != null && body.releasePath !== release
+    const wrongRoot =
+      body.apiRoot != null && body.apiRoot !== path.join(release, 'api') && body.apiRoot !== release
+    return {
+      status: wrongRelease || wrongRoot ? 'stale' : 'ok',
+      startedAt: timestamp(body.startedAt),
+    }
+  } catch {
+    return { status: 'empty' }
+  }
+}
+
 // Match only known tags. Never copy a tag, path, identifier or message from the input to stdout.
+const failure = /failed|failure|error|unavailable|timed?[- ]?out|exception|rejected|degraded/i
 const rules = [
   ['page-chips', 'chips-overview', /failed/i],
-  ['tdcc', 'tdcc-*'],
-  ['close-price', 'close-price'],
+  ['tdcc', 'tdcc-*', failure],
+  ['close-price', 'close-price', failure],
   ['holdings-evidence', 'holdings-evidence', /failed|error/i],
   ['page-news', 'news-feed', /failed/i],
   ['target-prices', 'target-prices', /failed/i],
-  ['analyst-reports', 'analyst-reports'],
+  ['analyst-reports', 'analyst-reports', failure],
   ['valuation', 'valuation', /failed/i],
-  ['morning-note', 'morning-note'],
-  ['daily-events', 'daily-events*'],
-  ['page-daily', 'generate-daily-analysis'],
-  ['page-daily', 'analysis-history*'],
-  ['portfolio-snapshots', 'snapshot-portfolios'],
-  ['hpi', 'holdings-price-index'],
+  ['morning-note', 'morning-note', failure],
+  ['daily-events', 'daily-events*', failure],
+  ['page-daily', 'generate-daily-analysis', failure],
+  ['page-daily', 'analysis-history*', failure],
+  ['portfolio-snapshots', 'snapshot-portfolios', failure],
+  ['hpi', 'holdings-price-index', failure],
   ['benchmark', 'benchmark*', /failed|error/i],
   ['corporate-actions', 'corporate-action*', /failed|error/i],
-  ['finmind-health', 'finmind-health'],
-  ['finmind-day-cache', 'finmind'],
+  ['finmind-health', 'finmind-health', failure],
+  ['finmind-day-cache', 'finmind', failure],
   ['tracked-stocks', 'api/tracked-stocks', /sync failed/i],
   ['telemetry', 'api/telemetry', /rejected/i],
   ['page-holdings', 'brain', /failed|error/i],
@@ -167,16 +188,18 @@ async function logCounts(file, now, web = false) {
     input: fs.createReadStream(file, { end: info.size - 1 }),
     crlfDelay: Infinity,
   })
-  let event
+  let event, lastPid
   for await (const raw of lines) {
     const prefix = raw.match(
       /^\[?(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?)\]?\s+/
     )
     const line = raw.slice(prefix?.[0].length ?? 0)
     let time = prefix ? timestamp(prefix[1]) : null
-    if (/^\(node:\d+\)/.test(line)) {
+    const pid = line.match(/^\(node:(\d+)\)/)?.[1]
+    if (pid) {
       event = null
-      untimed = {}
+      if (pid !== lastPid) untimed = {}
+      lastPid = pid
       continue
     }
     if (web && line.startsWith('{')) {
@@ -202,7 +225,7 @@ async function logCounts(file, now, web = false) {
         key.endsWith('*') ? tag.startsWith(key.slice(0, -1)) : tag === key
       )
       if (!rule) continue
-      event = { tag: rule.tag, counts, failed: !rule.pattern || rule.pattern.test(line) }
+      event = { tag: rule.tag, counts, failed: rule.pattern.test(line.slice(tag.length + 2)) }
     }
     // A credentials error can be on the next stack line. Charge its event only once.
     if (event && (event.failed || line.includes('Could not load the default credentials'))) {
@@ -210,18 +233,23 @@ async function logCounts(file, now, web = false) {
       event = null
     }
   }
-  return { dated, untimed }
+  return { dated, untimed, mtime: info.mtimeMs }
 }
 
 async function check(data, logs, now) {
+  const today = day(now)
   const { market, daily, saturday, weekEnd } = schedule(now)
   const apiLog = path.join(logs, 'pd-api.err.log')
   const webLog = path.join(logs, 'local-preview-3002.err.log')
-  const [api, errors, proxy] = await Promise.all([
+  const [healthz, web, errors, proxy] = await Promise.all([
     health(),
+    webHealth(),
     logCounts(apiLog, now),
     logCounts(webLog, now, true),
   ])
+  const api = healthz.status
+  // A log last written before startup cannot contain untimed events from this process.
+  if (errors.mtime < healthz.startedAt) errors.untimed = {}
   const dated = { ...errors.dated, ...proxy.dated }
   const untimed = { ...errors.untimed, ...proxy.untimed }
   const items = []
@@ -248,10 +276,10 @@ async function check(data, logs, now) {
     items.push({ id, name, status, latest, expected, detail })
   }
   function page(id, name, ...sources) {
-    add(id, name, null, null, '僅查服務紀錄，未登入', nonempty(apiLog) ? 'ok' : 'empty', sources)
+    add(id, name, null, null, '檢查 API 健康與錯誤紀錄，未登入', api, sources)
   }
   const file = (rel) => path.join(data, rel)
-  const field = (rel, key) => dateOf(json(file(rel))?.[key])
+  const field = (rel, key) => dateOf(json(file(rel))?.[key], today)
   const close = market('23:00')
   const targets = market('18:30')
 
@@ -263,17 +291,27 @@ async function check(data, logs, now) {
     api === 'stale' ? '服務版本不符' : api === 'empty' ? '健康檢查失敗' : '',
     api
   )
-  add('svc-web', '網頁與 API 轉接', null, null, '僅查轉接紀錄', nonempty(webLog) ? 'ok' : 'empty')
+  add('svc-web', '網頁與 API 轉接', null, null, web === 'ok' ? '未登入' : '網頁健康檢查失敗', web)
   page('page-dashboard', '看板', 'page-holdings', 'morning-note', 'hpi')
   page('page-overview', '多組合總覽', 'page-holdings', 'morning-note', 'hpi')
   page('page-holdings', '持倉列表', 'page-holdings', 'finmind-day-cache')
-  add('close-price', '官方收盤價', newestFile(file('close-price')), close)
-  add('target-prices', '個股目標價', newestField(file('target-prices'), 'collectedAt'), targets)
-  add('valuation', '個股估值', newestField(file('valuation'), 'computedAt'), daily('07:00'))
-  add('analyst-reports', '分析師報告', newestField(file('analyst-reports'), 'fetchedAt'), targets)
+  add('close-price', '官方收盤價', newestFile(today, file('close-price')), close)
+  add(
+    'target-prices',
+    '個股目標價',
+    newestField(today, file('target-prices'), 'collectedAt'),
+    targets
+  )
+  add('valuation', '個股估值', newestField(today, file('valuation'), 'computedAt'), daily('07:00'))
+  add(
+    'analyst-reports',
+    '分析師報告',
+    newestField(today, file('analyst-reports'), 'fetchedAt'),
+    targets
+  )
 
   const datasets = ['price', 'institutional', 'margin', 'valuation', 'shareholding']
-  const dates = datasets.map((key) => newestFile(file('finmind-cache/day/' + key), 1))
+  const dates = datasets.map((key) => newestFile(today, file('finmind-cache/day/' + key), 1))
   const oldest = dates.includes(null) ? null : [...dates].sort()[0]
   add(
     'finmind-day-cache',
@@ -285,23 +323,25 @@ async function check(data, logs, now) {
   add(
     'hpi',
     '持倉報酬指數',
-    newestFile(file('holdings-price-index-shadow'), Infinity),
+    newestFile(today, file('holdings-price-index-shadow'), Infinity),
     daily('04:30')
   )
   add(
     'benchmark',
     '大盤比較快照與驗證',
     maxDate(
-      ['benchmark-snapshots', 'benchmark-verify'].map((dir) => newestFile(file(dir), Infinity))
+      ['benchmark-snapshots', 'benchmark-verify'].map((dir) =>
+        newestFile(today, file(dir), Infinity)
+      )
     ),
     daily('05:30')
   )
   const reports = json(file('analysis-history-index.json'))?.reports
-  add('page-daily', '收盤分析', newestRow(reports, 'expectedMarketDate'), market('22:30'))
-  add('page-chips', '籌碼頁', newestFile(file('chips-snapshot')), close)
+  add('page-daily', '收盤分析', newestRow(today, reports, 'expectedMarketDate'), market('22:30'))
+  add('page-chips', '籌碼頁', newestFile(today, file('chips-snapshot')), close)
   const tdcc = json(file('tdcc-large-holder/tdcc-large-holder-snapshot.json'))
-  const asOf = newestRow(tdcc?.snapshots, 'asOf')
-  const updated = dateOf(tdcc?.updatedAt)
+  const asOf = newestRow(today, tdcc?.snapshots, 'asOf')
+  const updated = dateOf(tdcc?.updatedAt, today)
   add(
     'tdcc',
     '大戶持股快取',
@@ -312,7 +352,7 @@ async function check(data, logs, now) {
   )
   add('page-news', '持倉新聞', field('news-feed/latest.json', 'collectedAt'), market('19:00'))
   page('news-live', '即時公告與事件日曆', 'news-live')
-  add('morning-note', '晨報', newestFile(file('snapshot/morning-note')), market('09:30'))
+  add('morning-note', '晨報', newestFile(today, file('snapshot/morning-note')), market('09:30'))
   add(
     'daily-events',
     '每日自動事件',
@@ -324,7 +364,7 @@ async function check(data, logs, now) {
   add(
     'tracked-stocks',
     '追蹤清單同步',
-    newestField(data, 'updatedAt', /^tracked-stocks__.+__latest\.json$/),
+    newestField(today, data, 'updatedAt', /^tracked-stocks__.+__latest\.json$/),
     null
   )
   page('page-trade', '上傳成交', 'page-trade', 'page-log')
@@ -332,19 +372,19 @@ async function check(data, logs, now) {
   add(
     'portfolio-snapshots',
     '每日持倉快照',
-    newestFile(file('portfolio-snapshots'), Infinity),
+    newestFile(today, file('portfolio-snapshots'), Infinity),
     daily('04:00')
   )
   add(
     'holdings-evidence',
     '持倉收盤證據',
-    newestFile(file('holdings-evidence/portfolios'), 1),
+    newestFile(today, file('holdings-evidence/portfolios'), 1),
     close
   )
   add(
     'corporate-actions',
     '公司行動預告',
-    newestFile(file('corporate-actions'), Infinity, true),
+    newestFile(today, file('corporate-actions'), Infinity, true),
     market('08:30')
   )
   add(
@@ -355,9 +395,14 @@ async function check(data, logs, now) {
   )
   const telemetry = json(file('telemetry-events.json'))
   const entries = Array.isArray(telemetry) ? telemetry : telemetry?.entries
-  add('telemetry', '前端錯誤回報', newestRow(entries, 'receivedAt'), null)
+  add('telemetry', '前端錯誤回報', newestRow(today, entries, 'receivedAt'), null)
   const report = nonempty(path.join(data, '../.tmp/server-health/latest.md'))
-  add('ops-health', '伺服器健康報告', report ? day(report.mtimeMs) : null, daily('03:00'))
+  add(
+    'ops-health',
+    '伺服器健康報告',
+    report && day(report.mtimeMs) <= today ? day(report.mtimeMs) : null,
+    daily('03:00')
+  )
   add('podcast-snapshot', '盤後節目快照', null, null, '歸 Podcast', 'ok')
   return {
     schema: 'jcv.prod-check/v1',

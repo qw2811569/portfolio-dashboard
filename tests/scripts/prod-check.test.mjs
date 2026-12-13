@@ -38,12 +38,23 @@ function digest() {
 }
 
 // Only the child process's HTTP transport is replaced. No test contacts a running service.
-function run(at = now, health = { ok: true, apiRoot: path.resolve('api') }, entry = script) {
-  const mock = `let called = false
+function run(
+  at = now,
+  health = { ok: true, apiRoot: path.resolve('api') },
+  entry = script,
+  webStatus = 200
+) {
+  const mock = `const called = new Set()
     globalThis.fetch = async (url, opts) => {
-      if (called || String(url) !== 'http://127.0.0.1:3000/healthz' ||
-          (opts.method ?? 'GET') !== 'GET' || opts.redirect !== 'error' || !opts.signal) process.exit(9)
-      called = true
+      if (called.has(url) || (opts.method ?? 'GET') !== 'GET' || opts.redirect !== 'error' ||
+          !opts.signal || opts.credentials !== 'omit' || opts.headers || opts.body) process.exit(9)
+      called.add(url)
+      if (url === 'http://127.0.0.1:3002/') {
+        const status = ${JSON.stringify(webStatus)}
+        if (!status) throw new Error('offline')
+        return new Response('PRIVATE_MARKER', {status})
+      }
+      if (url !== 'http://127.0.0.1:3000/healthz') process.exit(9)
       return Response.json(${JSON.stringify(health)})
     }`
   return spawnSync(
@@ -89,6 +100,121 @@ function check(...args) {
   }
   return Object.fromEntries(report.items.map((i) => [i.id, i]))
 }
+
+const servicePages = [
+  'page-dashboard',
+  'page-overview',
+  'page-holdings',
+  'news-live',
+  'page-events',
+  'page-watchlist',
+  'page-trade',
+  'page-log',
+]
+
+it.each(['missing', 'empty'])('reports healthy services with %s error logs', (state) => {
+  if (state === 'empty') {
+    write('logs/pd-api.err.log', '')
+    write('logs/local-preview-3002.err.log', '')
+  }
+  const items = check(now, undefined, script, state === 'empty' ? 401 : 200)
+  for (const id of [...servicePages, 'svc-api', 'svc-web']) expect(items[id].status, id).toBe('ok')
+  expect(items['page-chips'].status).toBe('empty')
+})
+
+it('propagates API failures to dependent pages and checks web independently', () => {
+  write('logs/pd-api.err.log', '[trade-audit] failed')
+  write('logs/local-preview-3002.err.log', '{"event":"listening"}')
+  const healthy = check(now, { ok: true, releasePath: process.cwd() }, script, 401)
+  expect(healthy['svc-api'].status).toBe('ok')
+  expect(healthy['page-log'].status).toBe('log_error')
+  expect(healthy['page-dashboard'].status).toBe('ok')
+  const offline = check(now, { ok: false }, script, 0)
+  const wrong = check(
+    now,
+    { ok: true, releasePath: '/PRIVATE_MARKER', apiRoot: path.resolve('api') },
+    script,
+    503
+  )
+  for (const id of ['svc-api', ...servicePages]) {
+    expect(offline[id].status, id).toBe('empty')
+    expect(wrong[id].status, id).toBe('stale')
+  }
+  expect(offline['svc-web'].status).toBe('empty')
+  expect(wrong['svc-web'].status).toBe('empty')
+  expect(check(now, { ok: false })['svc-web'].status).toBe('ok')
+})
+
+it('holds the prior TDCC week until Saturday evening in Taipei', () => {
+  write('data/tdcc-large-holder/tdcc-large-holder-snapshot.json', {
+    updatedAt: '2026-12-06',
+    snapshots: [{ asOf: '2026-12-04' }],
+  })
+  for (const time of ['08:00', '22:59']) {
+    expect(check('2026-12-12T' + time + ':00+08:00').tdcc).toMatchObject({
+      expected: '2026-12-05',
+      status: 'ok',
+    })
+  }
+  expect(check('2026-12-12T23:00:00+08:00').tdcc).toMatchObject({
+    expected: '2026-12-12',
+    status: 'stale',
+  })
+})
+
+it('ignores future days before selecting the latest file, field, row or report', () => {
+  for (const date of ['2026-12-01', '2026-12-15']) {
+    write('data/chips-snapshot/' + date + '.json', {})
+    write('data/corporate-actions/market/' + date + '/index.json', {})
+    write('data/valuation/' + date + '.json', { computedAt: date })
+  }
+  write('data/analysis-history-index.json', {
+    reports: [{ expectedMarketDate: '2026-12-15' }, { expectedMarketDate: '2026-12-01' }],
+  })
+  write('data/news-feed/latest.json', { collectedAt: '2026-12-14T16:00:00Z' })
+  write('.tmp/server-health/latest.md', 'report', '2026-12-15')
+  const items = check()
+  for (const id of ['page-chips', 'corporate-actions', 'valuation', 'page-daily']) {
+    expect(items[id], id).toMatchObject({ latest: '2026-12-01', status: 'stale' })
+  }
+  expect(items['page-news'].latest).toBeNull()
+  expect(items['ops-health'].latest).toBeNull()
+})
+
+it('ignores info with matching tags and retains failures across same-PID warnings', () => {
+  write('data/close-price/2026-12-11.json', {})
+  write('data/analyst-reports/a.json', { fetchedAt: '2026-12-11' })
+  write('data/snapshot/morning-note/2026-12-11.json', {})
+  write(
+    'logs/pd-api.err.log',
+    `(node:2) warning
+[close-price] failed
+(node:2) [DEP0040] warning
+[morning-note] info cache filled
+[analyst-reports] warning: using cache`
+  )
+  const items = check()
+  expect(items['morning-note'].status).toBe('ok')
+  expect(items['analyst-reports'].status).toBe('ok')
+  expect(items['close-price'].status).toBe('log_error')
+})
+
+it('uses API startup to exclude untimed entries but retains dated errors from the past week', () => {
+  write(
+    'logs/pd-api.err.log',
+    `[trade-audit] failed
+2026-12-12T09:00:00+08:00 [twse] failed`,
+    '2026-12-12T10:00:00+08:00'
+  )
+  const items = check(now, {
+    ok: true,
+    releasePath: process.cwd(),
+    apiRoot: path.resolve('api'),
+    startedAt: '2026-12-13T08:00:00+08:00',
+  })
+  expect(items['page-log'].status).toBe('ok')
+  expect(items['page-holdings'].status).toBe('log_error')
+})
 
 it('runs read-only from / with minimal env, checks every item and prioritizes empty > stale > log_error', () => {
   write('data/chips-snapshot/2026-11-27.json', {})

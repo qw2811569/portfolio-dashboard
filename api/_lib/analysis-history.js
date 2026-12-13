@@ -320,6 +320,7 @@ export async function updateAnalysisHistoryIndex(report, options = {}) {
 
 function assertAnalysisHistoryObjectDeleteSucceeded(report, result, options = {}) {
   const primary = getAnalysisHistoryPrimaryStore(options)
+  if (primary === 'local' && ['deleted', 'missing'].includes(result?.localResult?.status)) return
   const remoteResults = Array.isArray(result?.remoteResults) ? result.remoteResults : []
   const confirmedPrimaryDelete = remoteResults.some(
     (item) => item?.backend === primary && ['deleted', 'missing'].includes(item?.status)
@@ -392,6 +393,7 @@ function getFatalAnalysisHistoryRemoteErrors(result, options = {}) {
 
 function assertAnalysisHistoryRemoteWriteSucceeded(action, result, options = {}) {
   const primary = getAnalysisHistoryPrimaryStore(options)
+  if (primary === 'local' && result?.localResult?.status === 'written') return
   const remoteResults = Array.isArray(result?.remoteResults) ? result.remoteResults : []
   const remoteErrors = getFatalAnalysisHistoryRemoteErrors(result, options)
   const confirmedPrimaryWrite = remoteResults.some(

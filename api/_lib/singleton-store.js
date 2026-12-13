@@ -1,3 +1,5 @@
+import { localOnly, SSD_POLICY } from './local-authority.js'
+import { withLocalWriteLock } from './local-write-lock.js'
 import { blobGet, blobHead, blobList, blobPut } from './vercel-blob-store.js'
 import path from 'node:path'
 import { withUpstreamTimeout, raceDeadline, UPSTREAM_FETCH_TIMEOUT_MS } from './upstream-timeout.js'
@@ -129,6 +131,7 @@ export function createEnvStoragePolicyResolver({
   }
 
   return function resolveStoragePolicy(_descriptor, options = {}) {
+    if (localOnly()) return SSD_POLICY
     if (options.storagePolicyOverride) {
       return normalizeStoragePolicy(options.storagePolicyOverride, {
         source: 'options.storagePolicyOverride',
@@ -690,6 +693,10 @@ async function writeToStore(storeName, descriptor, payload, options = {}) {
   }
 
   if (storeName === 'local') {
+    if (localOnly())
+      return withLocalWriteLock(resolveLocalFilePath(descriptor, options), () =>
+        writeLocalObject(descriptor, payload, options)
+      )
     return writeLocalObject(descriptor, payload, options)
   }
 
@@ -769,6 +776,15 @@ async function writeToStoreIfVersion(
         public: descriptor.access === 'public',
       }
     )
+  }
+  if (storeName === 'local' && localOnly()) {
+    return withLocalWriteLock(resolveLocalFilePath(descriptor, options), async () => {
+      const current = await readLocalObject(descriptor, options)
+      if ((current?.versionToken ?? null) !== (expectedVersionToken ?? null)) {
+        throw Object.assign(new Error('local version conflict'), { code: 'PRECONDITION_FAILED' })
+      }
+      return writeLocalObject(descriptor, payload, options)
+    })
   }
   // local / vercel: no native precondition. A guarded PRODUCTION publish (requireNativeCas) must NOT silently
   // downgrade to a last-writer-wins unconditional write — two overlapping writers would both "succeed" and the
@@ -951,6 +967,7 @@ export function createSingletonStore({
   })
 
   function getPolicy(descriptor, options = {}) {
+    if (localOnly()) return SSD_POLICY
     return resolveStoragePolicy(descriptor, options)
   }
 

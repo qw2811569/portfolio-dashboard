@@ -13,10 +13,11 @@ import { readdirSync, readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
+import { SSD_MODE_LINE } from './vercel-api-server-runtime.mjs'
 import { STORAGE_KEYSPACES } from '../api/_lib/storage-keyspace-registry.js'
 
 const VALID_FACTORIES = new Set(['hybrid', 'singleton', 'prefix', 'append-log', 'tracked-stocks'])
-const VALID_PRIMARIES = new Set(['vercel', 'gcs'])
+const VALID_PRIMARIES = new Set(['vercel', 'gcs', 'local'])
 const SAFE_CODE_RE = /^[A-Z][A-Z0-9_]*$/u
 const ENV_NAME_RE = /^[A-Z][A-Z0-9_]*$/u
 const PRIMARY_ENV_NAME_RE = /^STORAGE_PRIMARY_[A-Z0-9_]+$/u
@@ -559,9 +560,28 @@ export function runCli(
       return 2
     }
 
-    const statusByName = scanEnvPresence(envText, spec.watchedNames)
+    // The SSD profile also declares previously optional cloud-default names.
+    const ssd = SSD_MODE_LINE.test(envText)
+    if (ssd && /^[ \t]*(?:export[ \t]+)?CRON_LOCK_DIR[ \t]*=/mu.test(envText)) {
+      writeStdout('INCOMPATIBLE_SSD_SETTING\nCRON_LOCK_DIR\n')
+      return 1
+    }
+    const watched = new Set(spec.watchedNames)
+    if (ssd) for (const row of STORAGE_KEYSPACES) watched.add(toPrimaryEnvName(row.envPrefix))
+    const statusByName = scanEnvPresence(envText, watched)
     envText = ''
     const { missingError, missingSilent } = evaluateMissingEnvNames(statusByName, spec)
+    if (ssd) {
+      for (const row of STORAGE_KEYSPACES) {
+        const name = toPrimaryEnvName(row.envPrefix)
+        if (
+          !statusByName.get(name) &&
+          !missingError.includes(name) &&
+          !missingSilent.includes(name)
+        )
+          missingError.push(name)
+      }
+    }
     const { exitCode, stdout } = formatCheckOutput({ missingError, missingSilent })
     writeStdout(stdout)
     return exitCode

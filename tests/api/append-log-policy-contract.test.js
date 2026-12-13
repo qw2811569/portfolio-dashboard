@@ -386,14 +386,15 @@ it.each(Object.values(APPEND_LOG_KEYSPACES))(
   }
 )
 
-it('README local setup excludes append-log primaries and agrees with the runtime policy', async () => {
+it('README scopes local append-log primaries to SSD mode and agrees with the runtime policy', async () => {
   const readme = await readFile(path.resolve('README.md'), 'utf8')
   const setup = readme.split('\n').find((line) => line.startsWith('2. 複製'))
   expect(setup).toContain('支援 local 的')
   for (const { envPrefix } of Object.values(APPEND_LOG_KEYSPACES)) {
     expect(setup).toContain(`STORAGE_PRIMARY_${envPrefix}`)
   }
-  expect(setup).toContain('不能設成 local，因為 append-log 沒有 local adapter')
+  expect(setup).toContain('只在 SSD 模式支援 local')
+  expect(setup).toContain('PD_STORAGE_LOCAL_ONLY=1')
   expect(setup).toContain('保留 `vercel` 或設成 `gcs`')
   expect(() => getAppendLogStorageMode('daily_snapshot_log', 'local')).toThrow(
     UnsupportedAppendLogPrimaryError

@@ -1,3 +1,4 @@
+import { localOnly, SSD_POLICY } from './local-authority.js'
 import { blobDel, blobGet, blobHead, blobList, blobPut } from './vercel-blob-store.js'
 import path from 'node:path'
 import { types } from 'node:util'
@@ -797,6 +798,7 @@ export function createPrefixStore({
   const normalizedGcsPrefix = normalizeBasePrefix(gcsPrefix || logicalPrefix, 'gcsPrefix')
 
   function getPolicy(options = {}) {
+    if (localOnly()) return SSD_POLICY
     if (options.storagePolicyOverride) {
       return normalizeStoragePolicy(options.storagePolicyOverride, {
         source: 'options.storagePolicyOverride',

@@ -4,7 +4,7 @@
 
 共通工作規則（角色、審查、合併、部署、機器與資料）看 `/Volumes/JCV-Projects/tools/WORKFLOW.md`。本檔只寫這個 repo 自己的規則。
 
-核對 `WORKFLOW.md` 2026-12-13 版時，執行 `shasum -a 256 /Volumes/JCV-Projects/tools/WORKFLOW.md`。若無法讀取原檔，改用工作樹副本 `shasum -a 256 .tmp/WORKFLOW.md`。預期 SHA-256 為 `962ea0bc62bdae35ad66cdef1a109ddaaed0f05e95291644699810e4a390c9a0`。雜湊不符或兩者皆讀不到，須停止並回報，不得沿用舊規則。
+每個 session 首次依共通規則行事前，核對 `WORKFLOW.md` 2026-12-13 版的 SHA-256（`962ea0bc62bdae35ad66cdef1a109ddaaed0f05e95291644699810e4a390c9a0`）。副本、核對方式及改版責任見 `docs/decisions/2026-12-14-workflow-md-supersedes-pi.md`。雜湊不符或無法核對時，停止相關操作並回報。
 
 **引用本檔請用 semantic 名稱（如「鐵律 6」「§盤後新鮮度」）+ decision doc 路徑；禁止 `CLAUDE.md:行號` 式引用**（行號非 API，會漂）。
 
@@ -49,35 +49,6 @@ Runtime 健康接著看（舊 VM timer 已停，須核對產出日期，缺檔�
 2. **一次只做一件事**：bug fix commit 不夾 feat；「順便加 X」→ 停，記到 `project-status.json` 的 improvements。（教訓：132517f 一 commit 兩件事）
 3. **三個 fix 沒解決就停**：fix-on-fix 第三次失敗 → STOP，從頭讀 code path 找根因。（教訓：禾伸堂 saga，根因在 STOCK_META hardcoded alert）
 4. **Push 與合併紀律**：一票一 PR，不直推 main。施工者實跑測試，不自行合併。**main 紅燈時暫停一般合併，直到 main 恢復綠燈**。
-   - 依 `WORKFLOW.md`「審查與合併」，推送前與合併前都要掃描 persona B。先更新 `origin/main`，在待推送或合併的分支核對 HEAD。將 `patterns` 設為 repo 外的完整非空私有詞表路徑（每行一個識別字串），`title_file`、`body_file` 指向待發或線上 PR 的完整標題與內文檔。內容、分支、基準、HEAD 或 PR 文案有變就重掃。不得把詞表或命中內容寫進 repo 或 log。
-   - 下列指令逐筆掃描 `origin/main..HEAD` 的檔案內容、路徑及提交訊息，另掃分支名及 PR 文案。搜尋回傳 0 是命中，1 才是未命中，其他值是錯誤。任何命中、缺輸入或指令失敗都禁止推送與合併。只有整段回傳 0 才可繼續。
-
-     ```bash
-     bash -s -- "$patterns" "$title_file" "$body_file" <<'SCAN'
-     set -u
-     for file in "$@"; do
-       [[ -f "$file" && -r "$file" && -s "$file" ]] || exit 1
-     done
-     patterns=$1
-     scan() {
-       "$@" | grep -aiF -f "$patterns" >/dev/null
-       local codes=("${PIPESTATUS[@]}")
-       [[ ${codes[0]} == 0 && ${codes[1]} == 1 ]] || exit 1
-     }
-     commits=$(git rev-list origin/main..HEAD) || exit 1
-     [[ -n "$commits" ]] || exit 1
-     for sha in $commits; do
-       git grep -aiF -f "$patterns" "$sha" -- >/dev/null
-       [[ $? == 1 ]] || exit 1
-       scan git -c core.quotePath=false ls-tree -r --name-only "$sha"
-       scan git log -1 --format=%B "$sha"
-     done
-     scan git symbolic-ref --quiet --short HEAD
-     scan cat -- "$2"
-     scan cat -- "$3"
-     SCAN
-     ```
-
    - 手動開 PR 時先 `git push -u origin HEAD`，再 `npm run pr:create`。
    - 用 `command -v gh` 確認執行檔。助理合併前必須先 `gh pr update-branch <N>` 更新到最新 main，失敗就停止。若 head 更新，執行 `npm run pr:ci -- --pr <N>` 重跑完整 CI 並等全綠。
    - 合併前立即 fetch，確認最新 `origin/main` 是最終 head 的祖先。同一 head SHA 的必要 CI 檢查全數 `completed/success`，必要簽字與領域驗收齊全。需要審查的等級（依 `WORKFLOW.md`）須 0 blocker／0 major。以上條件都滿足後，助理才用 `gh pr merge <N> --squash --match-head-commit <sha>` 合併。head 變動就停下重驗，缺 checks、取消、跳過或逾時不算綠。

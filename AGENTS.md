@@ -2,7 +2,7 @@
 
 共通工作規則（角色、審查、合併、部署、機器與資料）看 `/Volumes/JCV-Projects/tools/WORKFLOW.md`。本檔只寫這個 repo 自己的規則。
 
-核對 `WORKFLOW.md` 2026-12-13 版時，執行 `shasum -a 256 /Volumes/JCV-Projects/tools/WORKFLOW.md`。若無法讀取原檔，改用工作樹副本 `shasum -a 256 .tmp/WORKFLOW.md`。預期 SHA-256 為 `962ea0bc62bdae35ad66cdef1a109ddaaed0f05e95291644699810e4a390c9a0`。雜湊不符或兩者皆讀不到，須停止並回報，不得沿用舊規則。
+每個 session 首次依共通規則行事前，核對 `WORKFLOW.md` 2026-12-13 版的 SHA-256（`962ea0bc62bdae35ad66cdef1a109ddaaed0f05e95291644699810e4a390c9a0`）。副本、核對方式及改版責任見 `docs/decisions/2026-12-14-workflow-md-supersedes-pi.md`。雜湊不符或無法核對時，停止相關操作並回報。
 
 **本檔不是獨立的規則權威。** 專案行為規則的單一來源是 `CLAUDE.md`（層1 路由）
 → `docs/decisions/`（全文）→ `.claude/skills/`（操作流程）。本檔補 Codex 需要自動載入的

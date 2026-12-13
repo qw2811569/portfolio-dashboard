@@ -4,8 +4,6 @@
 
 共通工作規則（角色、審查、合併、部署、機器與資料）看 `/Volumes/JCV-Projects/tools/WORKFLOW.md`。本檔只寫這個 repo 自己的規則。
 
-每個 session 首次依共通規則行事前，核對 `WORKFLOW.md` 2026-12-13 版的 SHA-256（`962ea0bc62bdae35ad66cdef1a109ddaaed0f05e95291644699810e4a390c9a0`）。副本、核對方式及改版責任見 `docs/decisions/2026-12-14-workflow-md-supersedes-pi.md`。雜湊不符或無法核對時，停止相關操作並回報。
-
 **引用本檔請用 semantic 名稱（如「鐵律 6」「§盤後新鮮度」）+ decision doc 路徑；禁止 `CLAUDE.md:行號` 式引用**（行號非 API，會漂）。
 
 最後更新：2026-12-14（派工、審查與交接改指 `WORKFLOW.md`，保留本專案的驗收與跨模型複審要求。）

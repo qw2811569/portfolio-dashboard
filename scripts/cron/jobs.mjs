@@ -105,6 +105,9 @@ export async function executeJob(job, ctx) {
       await import('../../api/cron/warm-finmind-dataset.js')
     const { readDayCacheEntry } = await import('../../api/_lib/finmind-day-cache.js')
     const warm = async () => {
+      // Validate the same SSD override used by the API before issuing requests.
+      const { resolveFinmindPriceCacheDir } = await import('../../api/finmind.js')
+      const cacheDir = resolveFinmindPriceCacheDir()
       // Only the query window changes. Cache I/O, TTL and maintenance use wall time.
       const windowEnd = ctx.historical ? new Date(day + 'T22:00:00+08:00') : now
       const codes = (await tracked()).map((stock) => stock.code)
@@ -123,8 +126,7 @@ export async function executeJob(job, ctx) {
       for (const code of codes) {
         if (
           !empty.has(code) &&
-          !(await readDayCacheEntry(path.join(root, 'finmind-cache'), dataset, code, day, { now }))
-            ?.row
+          !(await readDayCacheEntry(cacheDir, dataset, code, day, { now }))?.row
         )
           return false
       }

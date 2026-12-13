@@ -183,15 +183,13 @@ export default async function handler(req, res) {
   }
 }
 
-export async function runDailyEventsJob({
-  blobToken = getPublicBlobToken(),
-  today = new Date(),
-  stockCodes = parseStockCodes(),
-} = {}) {
+export async function runDailyEventsJob(options = {}) {
+  const { blobToken = getPublicBlobToken(), today = new Date() } = options
   // F-#133: wrap work + marker writes inside withCronLock. Marker writes stay inside the
   // lock so they serialize with the data they describe.
   return await withCronLock(CRON_LOCK_NAME, { ttlMs: CRON_LOCK_TTL_MS }, async () => {
     try {
+      const stockCodes = options.stockCodes ?? parseStockCodes()
       const fixedEvents = generateFixedEvents(today, LOOKAHEAD_DAYS)
       const finmindStats = { attempted: 0, failed: 0 }
       const finmindEvents = await fetchFinMindNewsEvents(stockCodes, { stats: finmindStats })

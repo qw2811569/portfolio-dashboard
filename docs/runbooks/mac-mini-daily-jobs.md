@@ -5,6 +5,8 @@
 ## 上線前
 
 1. 工作目錄設為已通過 `--verify` 的 release 根目錄，使用該版 Node 與正式相依套件。所有列都用同一組 `PD_STORAGE_LOCAL_ONLY`（必須啟用）、`STORAGE_LOCAL_DATA_DIR`（絕對路徑，與 pd-api 相同）。若使用外置環境檔，沿用 `LOAD_LOCAL_DOTENV`、`DEPLOY_ENV_DIR`，後者須是絕對路徑。不要在 argv 或日誌放憑證。工作不經 HTTP 回呼 pd-api，不需 `CRON_SECRET`。上游資料服務、模型、通知仍需要各自的連線。
+   預熱和 API 共用快取目錄解析。依 [PD-35 目錄遷移規則](chips-local-ssd.md)，`FINMIND_CACHE_DIR` 可不設，或指定 `STORAGE_LOCAL_DATA_DIR` 下 `finmind-cache/` 的相同絕對路徑。若衝突，先核對備份並遷移，勿透過改寫完成紀錄跳過。
+
 2. 先核對 SSD 的有效帳戶、`holdings.json`、`tracked-stocks__*__latest.json`。追蹤清單由使用者儲存時同步，沒有舊 timer。若仍是六月舊檔，先從已核准來源恢復或重新同步，再驗名單與更新時間。不要以範例名單、舊瀏覽器匯出或檔案 mtime 充當現況。快照另需 `research-index.json`、`strategy-brain.json`、`analysis-history-index.json`。
 3. 表中「F」為 `FINMIND_TOKEN`。「AI」沿用 `AI_PROVIDER`、`AI_API_KEY` 或 `ANTHROPIC_API_KEY`，依既有供應商設定使用 `AI_API_ENDPOINT`、`AI_MODE`、`GEMINI_API_KEY`、`GEMINI_MODEL`。告警管道依原設定使用 `GITHUB_REPOSITORY`、`GITHUB_TOKEN` 或 `TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID`。不要為本票變更模型、提示詞或告警接收者。
 4. 首次切換若沒有可用近端收盤價，估值先暫停。首個交易日完成收盤採集，再補跑當日估值。不要用今天的持倉回填過去的持倉證據。
@@ -90,4 +92,4 @@ node scripts/cron/run-cron.mjs holdings-price-index --from 2026-11-28 --to 2026-
 - **DISCOVERY**　`rg --files deploy/systemd -g '*.timer'` 列出 23 項，對照 `api/cron/`、`agent-bridge-standalone/workers/`、`scripts/build-pd-release.mjs` 及 `scripts/vercel-api-server.mjs`。
 - **SURFACES**　扣除 PD-35 採集與 Podcast，逐項驗 21 個入口、SSD 產物、worker 打包、API 及入口的 stderr。
 - **BOUNDARY_MATRIX**　交易日、週末、平日休市、維護、重跑、鎖衝突、封存前、缺資料、失敗續跑、非法日期、缺少 worker。
-- **MUTATION_EVIDENCE**　舊版缺入口及打包檔時新測試失敗。`npm run check:daily-jobs` 逐檔移除驗證，缺檔時要求驗證失敗。上游使用替身，正式排程、模型品質、真實資料和獨立審查另驗。
+- **MUTATION_EVIDENCE**　舊版缺入口及打包檔時新測試失敗。`npm run check:daily-jobs` 在 static 階段逐檔移除驗證，缺檔時要求驗證失敗。入口及產物測試由 `verify:local:tests` 收錄，避免在 static 重複啟動子程序。單獨驗全部日程工作可執行 `npm run test:daily-jobs`。上游使用替身，正式排程、模型品質、真實資料和獨立審查另驗。

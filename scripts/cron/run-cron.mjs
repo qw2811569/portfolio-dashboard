@@ -184,4 +184,13 @@ if (isMainModule(import.meta.url)) {
         }[process.exitCode] +
         '\n'
     )
+
+  // The job has settled and released its locks. Flush both pipes before
+  // exiting so leftover SDK timers cannot keep this one-shot CLI alive.
+  await Promise.all(
+    [process.stdout, process.stderr].map(
+      (stream) => new Promise((resolve) => stream.write('', resolve))
+    )
+  )
+  process.exit(process.exitCode)
 }

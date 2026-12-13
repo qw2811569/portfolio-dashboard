@@ -92,7 +92,7 @@ vi.mock('../../api/analyst-reports.js', async (original) => ({
 vi.mock('../../src/lib/dataAdapters/finmindValuationAdapter.js', async (original) => ({
   ...(await original()),
   fetchHistoricalPerBandValuation: vi.fn(async () => ({
-    computedAt: now.toISOString(),
+    computedAt: new Date().toISOString(),
     method: 'fixture',
   })),
 }))
@@ -148,9 +148,9 @@ afterEach(() => {
   vi.unstubAllGlobals()
   fs.rmSync(root, { recursive: true, force: true })
 })
-async function twice(job, file) {
+async function twice(job, file, at = now) {
   const execute = vi.fn(executeJob)
-  const run = () => runCron([job], { now, execute })
+  const run = () => runCron([job], { now: at, execute })
   const status = await run()
   if (status === 4) await execute.mock.results[0]?.value
   expect(status).toBe(0)
@@ -211,13 +211,25 @@ it('archives the four corporate action tables', async () => {
       .filter((f) => f.endsWith('index.json'))
   ).toHaveLength(4)
 })
-it.each(['price', 'institutional', 'margin', 'shareholding', 'valuation'])(
-  'warms %s through the real day cache',
-  async (dataset) => {
+const warmDatasets = ['price', 'institutional', 'margin', 'shareholding', 'valuation']
+it.each(
+  warmDatasets.flatMap((dataset) => [
+    [dataset, false],
+    [dataset, true],
+  ])
+)(
+  'warms %s through the real day cache (explicit FINMIND_CACHE_DIR: %s)',
+  async (dataset, explicit) => {
+    if (explicit) vi.stubEnv('FINMIND_CACHE_DIR', path.join(root, 'finmind-cache'))
     await twice(
       'warm-finmind-dataset@' + dataset,
       'finmind-cache/day/' + dataset + '/' + code + '/' + day + '.json'
     )
+    const { readLastSuccess } = await import('../../api/_lib/last-success-store.js')
+    expect(await readLastSuccess('warm-finmind-' + dataset, null)).toMatchObject({
+      lastAttemptStatus: 'success',
+      lastSuccessAt: now.toISOString(),
+    })
   },
   30000
 )
@@ -443,9 +455,10 @@ it('runs HPI shadow in a separate Node process without cloud credentials', async
   ).toBe(day)
 }, 35000)
 
-it.each(['price', 'institutional', 'margin', 'shareholding', 'valuation'])(
+it.each(warmDatasets)(
   'backfills %s without changing today’s success marker',
   async (dataset) => {
+    vi.stubEnv('FINMIND_CACHE_DIR', path.join(root, 'finmind-cache'))
     const job = 'warm-finmind-dataset@' + dataset
     const args = [job, '--from', '2026-12-10', '--to', '2026-12-13']
     expect(await runCron(args, { now })).toBe(0)
@@ -456,7 +469,8 @@ it.each(['price', 'institutional', 'margin', 'shareholding', 'valuation'])(
       expect(JSON.parse(read('cron-runs/' + job + '/' + target + '.json')).day).toBe(target)
     }
     expect(fs.existsSync(path.join(root, 'cron-runs', job, '2026-12-12.json'))).toBe(false)
-    expect(fs.existsSync(path.join(root, 'last-success'))).toBe(false)
+    const { readLastSuccess } = await import('../../api/_lib/last-success-store.js')
+    expect(await readLastSuccess('warm-finmind-' + dataset, null)).toBeNull()
     expect(await runCron(args, { now })).toBe(0)
   },
   30000
@@ -536,3 +550,66 @@ it('keeps the original worker failure when the failure marker also fails', async
     worker.mockRestore()
   }
 })
+
+it('reads back the API-resolved FINMIND_CACHE_DIR even when the cache layout changes', async () => {
+  // PD-35 currently rejects divergent SSD paths. Simulate a different accepted
+  // layout at the shared resolver only, with real API writes and real readback.
+  const paths = await import('../../api/_lib/local-data-root.js')
+  const resolve = paths.resolveStorageDataDir
+  const cache = path.join(root, 'alternate-cache')
+  vi.stubEnv('FINMIND_CACHE_DIR', cache)
+  const resolver = vi
+    .spyOn(paths, 'resolveStorageDataDir')
+    .mockImplementation((key, ...args) =>
+      key === 'FINMIND_CACHE_DIR' ? process.env.FINMIND_CACHE_DIR : resolve(key, ...args)
+    )
+  try {
+    await twice(
+      'warm-finmind-dataset@price',
+      'alternate-cache/day/price/' + code + '/' + day + '.json'
+    )
+    expect(fs.existsSync(path.join(root, 'finmind-cache'))).toBe(false)
+  } finally {
+    resolver.mockRestore()
+  }
+}, 30000)
+
+it('refuses FINMIND_CACHE_DIR outside the shared SSD layout without recording success', async () => {
+  vi.stubEnv('FINMIND_CACHE_DIR', path.join(root, 'other'))
+  expect(await runCron(['warm-finmind-dataset@price'], { now })).toBe(4)
+  expect(fs.existsSync(path.join(root, 'cron-runs'))).toBe(false)
+  expect(fs.existsSync(path.join(root, 'other'))).toBe(false)
+  const { readLastSuccess } = await import('../../api/_lib/last-success-store.js')
+  expect(await readLastSuccess('warm-finmind-price', null)).toMatchObject({
+    lastAttemptStatus: 'failed',
+    lastSuccessAt: null,
+  })
+})
+
+it('publishes Saturday snapshot and valuations using Friday close', async () => {
+  const friday = '2026-12-18'
+  const saturday = '2026-12-19'
+  const at = new Date(saturday + 'T22:10:00+08:00')
+  vi.setSystemTime(at)
+  put('close-price/' + friday + '.json', { date: friday, prices: { [code]: { close: 100 } } })
+  put('research-index.json', { schemaVersion: 1, items: [] })
+  put('strategy-brain.json', { schemaVersion: 4, rules: [] })
+  put('analysis-history-index.json', { schemaVersion: 1, reports: [] })
+  await twice('daily-snapshot', 'snapshot/daily-manifest/' + saturday + '.json', at)
+  const manifest = JSON.parse(read('snapshot/daily-manifest/' + saturday + '.json'))
+  expect(manifest.benchmarkLane.keyWritten).toBe(true)
+  expect(
+    JSON.parse(read('portfolio-snapshots/portfolios__me__snapshots__' + saturday + '.json')).date
+  ).toBe(saturday)
+  await twice('compute-valuations', 'valuation/' + code + '.json', at)
+  const { fetchHistoricalPerBandValuation } =
+    await import('../../src/lib/dataAdapters/finmindValuationAdapter.js')
+  expect(fetchHistoricalPerBandValuation).toHaveBeenCalledWith(
+    code,
+    expect.objectContaining({
+      currentPriceResolvedDate: friday,
+      currentPriceRequestedDate: saturday,
+    })
+  )
+  expect(JSON.parse(read('valuation/' + code + '.json')).computedAt).toBe(at.toISOString())
+}, 30000)

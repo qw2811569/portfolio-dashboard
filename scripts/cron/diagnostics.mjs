@@ -8,6 +8,7 @@ const descriptions = [
   [/no such file|ENOENT/i, 'file not found'],
   [/timeout|timed out|ETIMEDOUT/i, 'operation timed out'],
   [/ELOCKED|already locked/i, 'lock busy'],
+  [/FINMIND_CACHE_DIR conflicts with the SSD directory/, 'FinMind cache conflicts with SSD root'],
   [/requires absolute STORAGE_LOCAL_DATA_DIR/i, 'absolute SSD root required'],
   [/missing tracked stocks/i, 'missing tracked stocks'],
   [/missing local holdings/i, 'missing local holdings'],

@@ -146,6 +146,8 @@ it('exits after writing a fixed calendar even with the API cache loaded', () => 
       constructor(...args) { super(...(args.length ? args : ['2026-12-14T16:10:00+08:00'])) }
     }
     globalThis.fetch = () => { throw new Error('offline') }
+    // A dependency can leave a referenced handle even after all writes resolve.
+    setInterval(() => {}, 60000)
   `
   )
   const run = () =>
@@ -217,6 +219,7 @@ it('keeps CLI progress visible while masking upstream warnings and thrown data',
       static now() { return RealDate.parse('2026-12-14T16:10:00+08:00') }
       constructor(...args) { super(...(args.length ? args : [Date.now()])) }
     }
+    setInterval(() => {}, 60000)
     globalThis.fetch=async()=>{
       console.info('probe reached')
       console.error('(node:1) [DEP0040] DeprecationWarning: private-deprecation')

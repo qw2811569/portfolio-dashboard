@@ -695,7 +695,7 @@ export default async function handler(req, res) {
   if (!token) return res.status(500).json({ error: 'blob token not configured' })
 
   try {
-    const result = await runNewsJob({ token, origin: resolveInternalApiOrigin(req) })
+    const result = await runNewsJob({ token, req })
     return res.status(result.status).json(result.body)
   } catch (lockError) {
     if (lockError?.code === 'ELOCKED') {
@@ -718,6 +718,7 @@ export default async function handler(req, res) {
 
 export async function runNewsJob({
   token = getBlobToken(),
+  req,
   origin,
   allowSeedDataFallback = true,
   fetchImpl,
@@ -728,7 +729,7 @@ export async function runNewsJob({
     try {
       const tracked = await loadNewsTrackedStocks({
         logger: console,
-        origin,
+        origin: req ? resolveInternalApiOrigin(req) : origin,
         allowSeedDataFallback,
       })
       const feed = await collectNewsFeed({

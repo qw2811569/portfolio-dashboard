@@ -487,9 +487,6 @@ export function resolveRequestOrigin(req) {
 }
 
 export async function handleCollectChips(req, res, options = {}) {
-  const logger = options.logger || console
-  const clock = typeof options.clock === 'function' ? options.clock : () => Date.now()
-
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
@@ -500,6 +497,15 @@ export async function handleCollectChips(req, res, options = {}) {
   }
   if (!isAuthorized(req)) return res.status(401).json({ error: 'Unauthorized' })
 
+  const result = await runCollectChipsJob({ ...options, origin: resolveRequestOrigin(req) })
+  return res.status(result.status).json(result.body)
+}
+
+// Both entry points cross the same market calendar gate. Only the HTTP wrapper
+// handles authentication. A historical CLI run must never advance today's marker.
+export async function runCollectChipsJob(options = {}) {
+  const logger = options.logger || console
+  const clock = typeof options.clock === 'function' ? options.clock : () => Date.now()
   // F-#133: wrap work + marker writes inside withCronLock. The per-portfolio CAS writes and
   // the cron marker must be serialized with any in-flight prior run. Tests may inject a
   // no-op withCronLock implementation via options to bypass the lock for unit isolation.
@@ -529,7 +535,7 @@ export async function handleCollectChips(req, res, options = {}) {
         }
         const attemptId = randomUUID()
         const attemptedAt = runNow.toISOString()
-        const origin = resolveRequestOrigin(req)
+        const origin = options.origin
         const loadTrackedStocksImpl = options.loadTrackedStocks || loadTrackedStocks
         const trackedResult = await loadTrackedStocksImpl({ logger, origin })
         const summary = await collectChipsSnapshots({
@@ -782,23 +788,29 @@ export async function handleCollectChips(req, res, options = {}) {
         }
       }
     })
-    return res.status(result.status).json(result.body)
+    return result
   } catch (lockError) {
     if (lockError?.code === 'ELOCKED') {
-      return res.status(409).json({
-        ok: false,
-        status: 'locked',
-        error: 'ELOCKED',
-        message: 'collect-chips already running',
-        holder: lockError.holder || null,
-      })
+      return {
+        status: 409,
+        body: {
+          ok: false,
+          status: 'locked',
+          error: 'ELOCKED',
+          message: 'collect-chips already running',
+          holder: lockError.holder || null,
+        },
+      }
     }
     logger.error?.('[collect-chips] cron lock failed:', lockError)
-    return res.status(500).json({
-      ok: false,
-      status: 'failed',
-      error: 'cron_lock_failed',
-    })
+    return {
+      status: 500,
+      body: {
+        ok: false,
+        status: 'failed',
+        error: 'cron_lock_failed',
+      },
+    }
   }
 }
 

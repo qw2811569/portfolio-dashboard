@@ -4,6 +4,7 @@
 // Decision: docs/decisions/2026-09-09-holdings-price-index.md §2.3 v30 (3g contract) + v31.
 // Everything here is pure: the CLI in scripts/verify-benchmark-price-return.mjs does the I/O.
 
+import { localOnly, isLocalVersion } from './local-authority.js'
 import { hashRecord } from './jcs.js'
 import { isTradingDay, resolveLastTradingDayKey } from '../../src/lib/market.js'
 import { toNullableNumber } from '../../src/lib/numericUtils.js'
@@ -25,7 +26,8 @@ export const BENCHMARK_VERDICTS = Object.freeze([
   'identity_unknown',
 ])
 export const BENCHMARK_VERDICT_MAX_AGE_MS = 48 * 60 * 60 * 1000
-const GCS_GENERATION = /^\d+$/u
+const isAuthoritativeVersion = (token) =>
+  localOnly() ? isLocalVersion(token) : /^\d+$/u.test(token)
 
 function previousCalendarDayKey(dateKey) {
   const cursor = new Date(`${dateKey}T00:00:00Z`)
@@ -205,7 +207,7 @@ export function normalizeBenchmarkVerdict(value) {
     value.benchmarkGeneration !== null &&
     !(
       typeof value.benchmarkGeneration === 'string' &&
-      GCS_GENERATION.test(value.benchmarkGeneration)
+      isAuthoritativeVersion(value.benchmarkGeneration)
     )
   ) {
     return null
@@ -253,12 +255,12 @@ export function buildBenchmarkVerdict(classified, { runId, checkedAt, ruleVersio
 export function evaluateBenchmarkAdmission({ storageDate, benchmark, verdict, now }) {
   const deny = (reason) => ({ admitted: false, reason })
   if (!benchmark) return deny('benchmark_missing')
-  if (!GCS_GENERATION.test(String(benchmark.versionToken ?? '')))
+  if (!isAuthoritativeVersion(String(benchmark.versionToken ?? '')))
     return deny('benchmark_not_authoritative')
   const lane = normalizePriceReturnLane(benchmark.payload?.priceReturn ?? null)
   if (!lane) return deny('lane_missing')
   if (!verdict) return deny('verdict_missing')
-  if (!GCS_GENERATION.test(String(verdict.versionToken ?? '')))
+  if (!isAuthoritativeVersion(String(verdict.versionToken ?? '')))
     return deny('verdict_not_authoritative')
   const v = normalizeBenchmarkVerdict(verdict.payload)
   if (!v) return deny('verdict_invalid')

@@ -1,3 +1,5 @@
+import { localOnly, SSD_POLICY } from './local-authority.js'
+import { withLocalWriteLock } from './local-write-lock.js'
 import { blobDel, blobGet, blobList, blobPut } from './vercel-blob-store.js'
 import path from 'node:path'
 
@@ -404,7 +406,7 @@ async function withLocalCasLock(lockKey, task) {
 
   try {
     await previous.catch(() => {})
-    return await task()
+    return localOnly() ? await withLocalWriteLock(lockKey, task) : await task()
   } finally {
     release()
     if (localCasQueues.get(lockKey) === queued) {
@@ -450,6 +452,7 @@ export function createHybridStore({
   }
 
   function getPolicy(options = {}) {
+    if (localOnly()) return SSD_POLICY
     if (options.storagePolicyOverride) {
       return normalizeStoragePolicy(options.storagePolicyOverride, {
         source: 'options.storagePolicyOverride',
@@ -997,7 +1000,10 @@ export function createHybridStore({
   }
 
   async function readLocalWithVersion(descriptor, options = {}) {
-    if (authoritySource === 'local' && (await hasLocalTombstone(descriptor.localFilePath))) {
+    if (
+      (localOnly() || authoritySource === 'local') &&
+      (await hasLocalTombstone(descriptor.localFilePath))
+    ) {
       return null
     }
     const result = await readJsonFileWithVersion(descriptor.localFilePath, options)
@@ -1125,6 +1131,7 @@ export function createHybridStore({
 
     for (const filePath of files) {
       if (filePath.endsWith('.tombstone')) continue
+      if (localOnly() && (await hasLocalTombstone(filePath))) continue
       if (filePath.endsWith('.gcsmeta')) continue
       const key = normalizeLogicalKey(localKeyFromFilePath(filePath, rootPath), {
         allowEmpty: true,
@@ -1321,6 +1328,17 @@ export function createHybridStore({
     }
 
     try {
+      if (localOnly()) {
+        const result = await readLocalWithVersion(descriptor, options)
+        // Existing clients treat this field as an opaque expectedVersion.
+        return {
+          payload: result?.payload ?? null,
+          meta: createReadMeta({
+            source: 'local',
+            remoteGeneration: result?.versionToken ?? null,
+          }),
+        }
+      }
       const payload = await readViaAuthority(primaryBackend, shadowBackend, descriptor, options)
       return {
         payload,
@@ -1519,13 +1537,18 @@ export function createHybridStore({
       const descriptor = resolveDescriptor(params)
       validatePayload(payload, descriptor)
 
-      const localResult = await writeJsonFile(descriptor.localFilePath, payload, {
-        loggerPrefix,
-        ...options,
-      })
-      await clearLocalTombstone(descriptor.localFilePath)
-
       const policy = getPolicy(options)
+      const commit = async () => {
+        const written = await writeJsonFile(descriptor.localFilePath, payload, {
+          loggerPrefix,
+          ...options,
+        })
+        await clearLocalTombstone(descriptor.localFilePath)
+        return written
+      }
+      const localResult = localOnly()
+        ? await withLocalCasLock(descriptor.localFilePath, commit)
+        : await commit()
       const backends = resolveWriteRemoteBackends(policy)
 
       const remoteErrors = []
@@ -1589,7 +1612,8 @@ export function createHybridStore({
       let localResult
       await withLocalCasLock(descriptor.localFilePath, async () => {
         const current =
-          authoritySource === 'local' && (await hasLocalTombstone(descriptor.localFilePath))
+          (localOnly() || authoritySource === 'local') &&
+          (await hasLocalTombstone(descriptor.localFilePath))
             ? null
             : await readJsonFileWithVersion(descriptor.localFilePath, {
                 loggerPrefix,
@@ -1655,6 +1679,7 @@ export function createHybridStore({
       const policy = getPolicy(options)
       const shadowBackend = policy.shadowRead ? resolveShadowBackendName(policy.primary) : null
 
+      if (localOnly()) return listLocal(descriptor)
       if (authoritySource === 'remote') {
         if (isRemoteBackend(policy.primary)) {
           const primaryRemote = await listFromRemote(policy.primary, descriptor, options)
@@ -1689,10 +1714,14 @@ export function createHybridStore({
       const remoteResults = []
       const remoteErrors = []
 
-      const localResult = await deleteLocalFile(descriptor.localFilePath, {
-        loggerPrefix,
-        ...options,
-      })
+      const remove = () =>
+        deleteLocalFile(descriptor.localFilePath, {
+          loggerPrefix,
+          ...options,
+        })
+      const localResult = localOnly()
+        ? await withLocalCasLock(descriptor.localFilePath, remove)
+        : await remove()
       await clearLocalSidecarBestEffort(descriptor, options)
       const tombstoneResult =
         authoritySource === 'local'

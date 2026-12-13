@@ -34,3 +34,20 @@ export function selectFocusForOwningDay(payload, owningDay, portfolioId) {
     ? payload.focusSeriesByPortfolio[portfolioId]
     : null
 }
+
+/**
+ * Retain the previous section only when a staged backfill has no replacement.
+ * Called on the fresh CAS candidate on every retry, never across dates.
+ * @param {any} next
+ * @param {any} previous
+ */
+export function preserveFocusForBackfill(next, previous) {
+  if (
+    next.focusSeriesByPortfolio == null &&
+    previous?.focusSeriesByPortfolio != null &&
+    previous.date === next.date &&
+    isFocusOwningDay(next.date)
+  ) {
+    next.focusSeriesByPortfolio = previous.focusSeriesByPortfolio
+  }
+}

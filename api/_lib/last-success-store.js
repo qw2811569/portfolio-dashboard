@@ -1,3 +1,4 @@
+import { localOnly, SSD_POLICY } from './local-authority.js'
 import {
   createSingletonStore,
   DEFAULT_PRIMARY_STORE,
@@ -162,6 +163,7 @@ function resolveScopeDescriptor(scope, date, accessOverride) {
 }
 
 function resolveStoragePolicy(descriptor, options = {}) {
+  if (localOnly()) return SSD_POLICY
   const logger = options.logger || console
 
   if (options.storagePolicyOverride) {

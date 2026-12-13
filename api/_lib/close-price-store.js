@@ -1,5 +1,6 @@
 // @ts-check
 
+import { supportsConditionalWrite } from './local-authority.js'
 import { readdir, unlink } from 'node:fs/promises'
 import { assertCloseEvidence } from './close-price-evidence.js'
 import path from 'node:path'
@@ -580,7 +581,7 @@ export { jcsStringify }
  */
 function assertClosePriceSealPolicy(options = {}) {
   const policy = closePriceStore.resolveStoragePolicy(options)
-  if (String(policy?.primary || '') !== 'gcs') {
+  if (!supportsConditionalWrite(policy?.primary)) {
     throw createClosePriceNotRemoteError(
       `sealed writes require an effective gcs primary, got '${policy?.primary || 'unknown'}' (${policy?.source || 'policy'})`
     )

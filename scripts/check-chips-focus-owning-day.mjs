@@ -183,10 +183,10 @@ export function inspectFocusOwningDay({ files, read }) {
   let handler = null
   const collectorTokens = []
   walk(parse(PRODUCER, read(PRODUCER)), (node) => {
-    if (ts.isFunctionDeclaration(node) && node.name?.text === 'handleCollectChips') handler = node
+    if (ts.isFunctionDeclaration(node) && node.name?.text === 'runCollectChipsJob') handler = node
     if (ts.isIdentifier(node) && node.text === COLLECTOR) collectorTokens.push(node)
   })
-  if (!handler) return [...failures, `${PRODUCER}: handleCollectChips not found`]
+  if (!handler) return [...failures, `${PRODUCER}: runCollectChipsJob not found`]
   const gate = findClosedDayGate(handler)
   if (!gate) return [...failures, `${PRODUCER}: no closed-day gate for every written day`]
   walk(handler, (node) => {
@@ -206,7 +206,7 @@ export function inspectFocusOwningDay({ files, read }) {
       token.pos > handler.pos &&
       token.end < handler.end
     if (!declares && !calledByHandler)
-      failures.push(`${PRODUCER}: ${COLLECTOR} is used outside handleCollectChips`)
+      failures.push(`${PRODUCER}: ${COLLECTOR} is used outside runCollectChipsJob`)
   }
   return failures
 }

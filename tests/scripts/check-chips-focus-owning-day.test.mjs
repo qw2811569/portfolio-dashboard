@@ -140,7 +140,7 @@ describe('check:chips-focus-owning-day', () => {
       `the collector re-exported: ${line.trim()}`,
       PRODUCER,
       (source) => `${source}\n${line}`,
-      /collectChipsSnapshots is used outside handleCollectChips/u,
+      /collectChipsSnapshots is used outside runCollectChipsJob/u,
     ]),
     [
       'another caller of the ungated collector',

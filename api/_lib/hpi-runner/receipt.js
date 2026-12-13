@@ -4,6 +4,7 @@
 // terminal head-readback verdict. The portfolio-entry grammar itself lives in the store (`assertPortfolioEntry`),
 // so the GCS receipt, the journal receipt and the worker's `portfolio_done` frame are validated by one function.
 
+import { isLocalVersion } from '../local-authority.js'
 import { isTradingDay } from '../../../src/lib/market.js'
 import { isCalendarDate } from '../jcs.js'
 import {
@@ -340,7 +341,7 @@ export function buildRunReceipt({ targetDate, startedAt, finishedAt, mode, portf
 export function headCell(head, versionToken) {
   if (!head) return null
   const token = versionToken === null || versionToken === undefined ? null : String(versionToken)
-  if (token !== null && !VERSION_TOKEN_RE.test(token))
+  if (token !== null && !VERSION_TOKEN_RE.test(token) && !isLocalVersion(token))
     throw new RunnerBug(`head cell token ${token} is not a GCS generation`)
   return {
     planHash: head.planHash,

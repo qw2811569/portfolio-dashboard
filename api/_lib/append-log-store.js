@@ -1,3 +1,12 @@
+import { localOnly, SSD_POLICY } from './local-authority.js'
+import { withLocalWriteLock } from './local-write-lock.js'
+import { resolveStorageLocalDataDir } from './local-data-root.js'
+import {
+  createNestedDataPathResolver,
+  listLocalFiles,
+  readTextFileWithVersion,
+  writeTextFile,
+} from './local-json-store.js'
 import { blobGet, blobHead, blobList, blobPut } from './vercel-blob-store.js'
 
 import { getPrivateBlobToken } from './blob-tokens.js'
@@ -194,6 +203,7 @@ export function normalizeAppendLogStoragePolicy(
   policy,
   { source = 'storage policy', envName = `${source}.primary` } = {}
 ) {
+  if (localOnly()) return SSD_POLICY
   const context = { source, envName }
   validateAppendLogPrimary(policy?.primary, context)
   const normalized = normalizeStoragePolicy(policy, {
@@ -208,6 +218,7 @@ export function normalizeAppendLogStoragePolicy(
 }
 
 function resolveStoragePolicy(descriptor, options = {}, override) {
+  if (localOnly()) return SSD_POLICY
   const envName = `STORAGE_PRIMARY_${descriptor.envPrefix}`
   let policy
   if (options.storagePolicyOverride) {
@@ -396,7 +407,33 @@ const gcsBackend = {
   },
 }
 
+const localBackend = {
+  async readWithVersion({ key }) {
+    const file = createNestedDataPathResolver(resolveStorageLocalDataDir())(key)
+    const result = await readTextFileWithVersion(file)
+    return result && { body: result.rawBody, versionToken: result.versionToken }
+  },
+  async writeIfVersion(descriptor, body, expected) {
+    const file = createNestedDataPathResolver(resolveStorageLocalDataDir())(descriptor.key)
+    return withLocalWriteLock(file, async () => {
+      const current = await readTextFileWithVersion(file)
+      if ((current?.versionToken ?? null) !== normalizeVersionToken(expected))
+        throw createVersionConflictError(descriptor.key)
+      const { versionToken } = await writeTextFile(file, body)
+      return { key: descriptor.key, body, versionToken }
+    })
+  },
+  list({ prefix, keyPattern }) {
+    return listLocalFiles(resolveStorageLocalDataDir(), {
+      prefix,
+      matcher: keyPattern,
+      contentType: APPEND_LOG_CONTENT_TYPE,
+    })
+  },
+}
+
 function getBackend(name, options = {}) {
+  if (name === 'local') return localBackend
   if (name === 'gcs') return options.gcsBackend || gcsBackend
   return options.vercelBackend || vercelBackend
 }

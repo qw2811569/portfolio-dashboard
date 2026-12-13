@@ -1,3 +1,4 @@
+import { localOnly } from '../_lib/local-authority.js'
 import {
   createRemoteCorruptError,
   createStoredNullPayloadError,
@@ -80,6 +81,7 @@ export function resolvePortfolioReadBackend({
   gcsReadImpl = null,
   localDataDir = '',
 } = {}) {
+  if (localOnly()) return 'local'
   const configured = String(storagePrimary || '')
     .trim()
     .toLowerCase()

@@ -165,3 +165,77 @@ it('exits after writing a fixed calendar even with the API cache loaded', () => 
   expect(fs.existsSync(path.join(root, 'daily-events/latest.json'))).toBe(true)
   expect(run().stdout).toContain('already done')
 }, 15000)
+
+it('reports a worker error on stderr without copying a private message or payload', async () => {
+  const result = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `
+    import {runCron} from './scripts/cron/run-cron.mjs'
+    process.exitCode=await runCron(['collect-news'],{
+      now:new Date('2026-12-14T18:00:00+08:00'),
+      execute:async()=>{throw Object.assign(new Error('permission denied: private-roster 9999 amount=12345\\nsecond-line'),{
+        name:'StorageError',code:'EACCES',payload:{label:'private-payload'}
+      })}
+    })
+  `,
+    ],
+    {
+      encoding: 'utf8',
+      env: { PD_STORAGE_LOCAL_ONLY: '1', STORAGE_LOCAL_DATA_DIR: root },
+      timeout: 5000,
+    }
+  )
+  expect(result.status).toBe(4)
+  expect(result.stderr).toMatch(
+    /\+08:00 .*collect-news.*2026-12-14.*StorageError.*EACCES.*permission denied/i
+  )
+  expect(result.stderr).not.toMatch(/private-|9999|12345|second-line|amount/)
+  expect(result.stderr.trim().split('\n')).toHaveLength(1)
+})
+it('recognizes completed backfills during Sunday maintenance without starting a worker', async () => {
+  const execute = vi.fn(async () => true)
+  const args = ['warm-finmind-dataset@price', '--date', '2026-12-11']
+  expect(await runCron(args, { now: saturday, execute })).toBe(0)
+  const report = vi.fn()
+  expect(await runCron(args, { now: new Date('2026-12-13T06:30:00+08:00'), execute, report })).toBe(
+    0
+  )
+  expect(report).toHaveBeenCalledWith(expect.stringContaining('already done'))
+  expect(execute).toHaveBeenCalledTimes(1)
+})
+
+it('keeps CLI progress visible while masking upstream warnings and thrown data', () => {
+  const preload = path.join(root, 'diagnostics.mjs')
+  fs.writeFileSync(
+    preload,
+    `
+    const RealDate = Date
+    globalThis.Date = class extends RealDate {
+      static now() { return RealDate.parse('2026-12-14T16:10:00+08:00') }
+      constructor(...args) { super(...(args.length ? args : [Date.now()])) }
+    }
+    globalThis.fetch=async()=>{
+      console.info('probe reached')
+      console.warn('private-warning', {portfolio:'test-roster',amount:12345})
+      throw Object.assign(new TypeError('network failure: private-response 9999'),{code:'ECONNRESET'})
+    }
+  `
+  )
+  const result = spawnSync(
+    process.execPath,
+    ['--import', preload, 'scripts/cron/run-cron.mjs', 'finmind-health'],
+    {
+      encoding: 'utf8',
+      timeout: 5000,
+      env: { PD_STORAGE_LOCAL_ONLY: '1', STORAGE_LOCAL_DATA_DIR: root, FINMIND_TOKEN: 'fixture' },
+    }
+  )
+  expect(result.status).toBe(4)
+  expect(result.stdout).toContain('probe reached')
+  expect(result.stderr).toContain('finmind-health warn')
+  expect(result.stderr).toContain('name=TypeError code=ECONNRESET message=network failure')
+  expect(result.stdout + result.stderr).not.toMatch(/private-|test-roster|12345|9999/)
+})

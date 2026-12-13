@@ -6,7 +6,9 @@ const handlers = {
   '/api/twse': () => import('../../api/twse.js'),
   '/api/event-calendar': () => import('../../api/event-calendar.js'),
   '/api/mops-announcements': () => import('../../api/mops-announcements.js'),
-  '/api/finmind': () => import('../../api/finmind.js'),
+  '/api/finmind': async () => ({
+    handler: (await import('../../api/finmind.js')).coalesceShareholdingRequest,
+  }),
   '/api/mops-revenue': () => import('../../api/mops-revenue.js'),
 }
 

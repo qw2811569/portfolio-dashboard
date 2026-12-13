@@ -80,6 +80,7 @@ const RUNTIME_DIR_ALLOWLIST = [
 const DAILY_FILES = [
   'scripts/cron/run-cron.mjs',
   'scripts/cron/jobs.mjs',
+  'scripts/cron/diagnostics.mjs',
   'scripts/cron/in-process.mjs',
   'scripts/cron/snapshot-files.mjs',
   'scripts/lib/taipei-stderr.mjs',

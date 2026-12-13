@@ -202,7 +202,7 @@ export async function runDailyEventsJob({
       )
 
       const snapshot = {
-        generatedAt: today.toISOString(),
+        generatedAt: new Date().toISOString(),
         lookaheadDays: LOOKAHEAD_DAYS,
         stockCodes,
         stats: {

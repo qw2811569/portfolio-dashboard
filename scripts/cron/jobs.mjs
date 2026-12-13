@@ -1,9 +1,14 @@
 import { fork } from 'node:child_process'
 import path from 'node:path'
 import { withCronLock } from '../../api/_lib/cron-lock.js'
+import {
+  loadActivePortfolioIds,
+  loadPortfolioHoldings,
+} from '../../api/cron/snapshot-portfolios.js'
 import { markCronOutcome } from '../../src/lib/cronLastSuccess.js'
 import { readLastSuccess, writeLastSuccess } from '../../api/_lib/last-success-store.js'
 import { internalFetch } from './in-process.mjs'
+import { privateLogger, reportError, safeDiagnostic } from './diagnostics.mjs'
 import { snapshotFiles } from './snapshot-files.mjs'
 
 async function tracked() {
@@ -11,6 +16,7 @@ async function tracked() {
   const { trackedStocks } = await loadTrackedStocksWithFallback({
     token: '',
     allowSeedDataFallback: false,
+    logger: privateLogger('tracked-stocks'),
   })
   if (!trackedStocks?.length) throw new Error('missing tracked stocks')
   return trackedStocks
@@ -18,25 +24,35 @@ async function tracked() {
 
 async function marked(job, now, work) {
   return withCronLock(job, { ttlMs: 60 * 60 * 1000 }, async () => {
-    let produced = false
-    try {
-      produced = await work()
-      return produced
-    } finally {
-      await markCronOutcome(job, {
+    const record = (produced, error) =>
+      markCronOutcome(job, {
         produced,
         now,
+        error,
         access: 'private',
         readLastSuccessImpl: readLastSuccess,
         writeLastSuccessImpl: writeLastSuccess,
-        error: produced ? null : new Error('incomplete daily job'),
+        logger: privateLogger(job),
       })
+    let produced
+    try {
+      produced = await work()
+    } catch (error) {
+      // Private markers persist error.message verbatim, so pass the safe
+      // description and preserve the original exception for the caller.
+      try {
+        await record(false, new Error(safeDiagnostic(error)))
+      } catch (markerError) {
+        reportError(job + ' marker', markerError)
+      }
+      throw error
     }
+    await record(produced, produced ? null : new Error('incomplete daily job'))
+    return produced
   })
 }
 
 async function runHpi({ day, root, now }) {
-  const { loadActivePortfolioIds } = await import('../../api/cron/snapshot-portfolios.js')
   const { readHoldingsEvidence } = await import('../../api/_lib/holdings-evidence-store.js')
   const { readClosePrices } = await import('../../api/_lib/close-price-store.js')
   const { writeTextFile } = await import('../../api/_lib/local-json-store.js')
@@ -82,6 +98,7 @@ async function localReport(job, { now, root }) {
 
 export async function executeJob(job, ctx) {
   const { now, day, root } = ctx
+  const logger = privateLogger(job)
   if (job.startsWith('warm-finmind-dataset@')) {
     const dataset = job.split('@')[1]
     const { runWarmer, shouldMarkWarmSuccess } =
@@ -93,6 +110,7 @@ export async function executeJob(job, ctx) {
       const codes = (await tracked()).map((stock) => stock.code)
       const result = await runWarmer({
         dataset,
+        logger,
         now: windowEnd,
         origin: 'https://internal.invalid',
         fetchImpl: internalFetch,
@@ -121,10 +139,10 @@ export async function executeJob(job, ctx) {
   switch (job) {
     case 'collect-close': {
       const { collectClosePrices } = await import('../../api/cron/collect-close.js')
-      const { loadPortfolioHoldings } = await import('../../api/cron/snapshot-portfolios.js')
       return marked(job, now, async () => {
         const summary = await collectClosePrices({
           now,
+          logger,
           loadPortfolioHoldingsImpl: (id, opts) =>
             loadPortfolioHoldings(id, { ...opts, fetchImpl: internalFetch }),
         })
@@ -153,10 +171,10 @@ export async function executeJob(job, ctx) {
           job === 'collect-target-prices'
             ? await (
                 await import('../../api/cron/collect-target-prices.js')
-              ).collectTargetPriceSnapshots({ trackedStocks, fetchImpl: internalFetch })
+              ).collectTargetPriceSnapshots({ trackedStocks, logger, fetchImpl: internalFetch })
             : await (
                 await import('../../api/cron/compute-valuations.js')
-              ).collectValuationSnapshots({ trackedStocks, now })
+              ).collectValuationSnapshots({ trackedStocks, now, logger })
         return result.succeeded > 0 && !result.failed && !result.deferred
       })
     case 'finmind-health': {
@@ -172,6 +190,7 @@ export async function executeJob(job, ctx) {
         } = await import('../../api/cron/generate-daily-analysis.js')
         const result = await generateDailyAnalyses({
           now,
+          logger,
           fetchImpl: internalFetch,
           loadLatestSnapshot: async (opts) => {
             const snapshot = await loadLatestLocalStorageSnapshot(opts)
@@ -200,6 +219,7 @@ export async function executeJob(job, ctx) {
         if (!isPastDailyConfirmationCutoff(now)) return false
         const result = await confirmDailyReports({
           now,
+          logger,
           fetchDossierData: (code, opts) =>
             fetchDailyConfirmationDossier(code, { ...opts, fetchImpl: internalFetch }),
         })
@@ -219,6 +239,7 @@ export async function executeJob(job, ctx) {
       const result = await runSnapshotWorker({
         now,
         ...snapshotFiles(root),
+        logger,
         fetchImpl: internalFetch,
       })
       return result.ok && result.snapshotDate === day && result.benchmarkLane?.keyWritten === true
@@ -226,7 +247,7 @@ export async function executeJob(job, ctx) {
     case 'morning-note': {
       const { runMorningNoteWorker } =
         await import('../../agent-bridge-standalone/workers/morning-note-worker.mjs')
-      const result = await runMorningNoteWorker({ now, fetchImpl: internalFetch })
+      const result = await runMorningNoteWorker({ now, logger, fetchImpl: internalFetch })
       return !result.skipped && result.marketDate === day && result.status !== 'failed'
     }
     case 'holdings-price-index':
@@ -239,6 +260,7 @@ export async function executeJob(job, ctx) {
       const { runChipsCorrectnessCron } = await import('../chips-correctness-cron.mjs')
       const result = await runChipsCorrectnessCron({
         now,
+        deps: { logger },
         reconcileDryRun: false,
         mutationDryRun: true,
         outputDir: path.join(root, 'chips-correctness'),

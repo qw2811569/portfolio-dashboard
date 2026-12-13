@@ -2077,7 +2077,7 @@ function resolveRequestedWindowDays({ days, windowDays, defaultDays = 365 } = {}
 // A follower can otherwise finish its disk scan after the leader's daily
 // reads have settled and re-probe them; two writers can also share a temp path.
 const pendingShareholdingRequests = new Map()
-async function coalesceShareholdingRequest(req, res) {
+export async function coalesceShareholdingRequest(req, res) {
   if (req.method !== 'GET' || req.query?.dataset !== 'shareholding') return handler(req, res)
   const key = JSON.stringify([
     getShareholdingSource(),

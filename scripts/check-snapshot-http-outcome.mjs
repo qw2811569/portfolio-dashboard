@@ -13,6 +13,8 @@ const expected = [
   'api/cron/confirm-daily-report.js:loadActivePortfolioIds',
   'api/cron/generate-daily-analysis.js:loadActivePortfolioIds',
   'scripts/backfill-portfolio-snapshots.mjs:dynamic:buildPortfolioSnapshot',
+  // SSD jobs read the strict HPI roster and collect-close holdings, never the HTTP batch.
+  'scripts/cron/jobs.mjs:loadActivePortfolioIds,loadPortfolioHoldings',
 ].sort()
 const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', 'api', 'src', 'scripts', 'agent-bridge-standalone'], { encoding: 'utf8' })
   .trim().split('\n').filter((file) => /\.(?:js|jsx|mjs|cjs)$/.test(file))
@@ -66,7 +68,7 @@ for (const file of new Set(files)) {
 if (JSON.stringify(actual.sort()) !== JSON.stringify(expected) || batchCalls !== 1) {
   throw new Error(`snapshot inventory changed: ${JSON.stringify({ actual, batchCalls })}`)
 }
-console.log('snapshot inventory PASS: 6 helper import lanes / 1 handler batch call; external callers unknown')
+console.log('snapshot inventory PASS: 7 helper import lanes / 1 handler batch call; external callers unknown')
 if (!process.argv.includes('--inventory-only')) {
   const result = spawnSync(process.execPath, [
     fileURLToPath(new URL('../node_modules/vitest/vitest.mjs', import.meta.url)), 'run',

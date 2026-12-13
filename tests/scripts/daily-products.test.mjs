@@ -466,3 +466,73 @@ it('reports a stale local audit and allows a retry', async () => {
   expect(read('server-health/latest.md')).toContain('close-price')
   expect(fs.existsSync(path.join(root, 'cron-runs'))).toBe(false)
 })
+
+it('purges expired SSD snapshots across prefix, benchmark and raw stores', async () => {
+  const files = (date) => [
+    'snapshot/research/' + date + '/research-index.json',
+    'snapshot/brain/' + date + '/strategy-brain.json',
+    'snapshot/portfolio-state/' + date + '/me/holdings.json',
+    'benchmark-snapshots/snapshot__benchmark__' + date + '.json',
+    'snapshot/daily-manifest/' + date + '.json',
+    'snapshot/localStorage-checkpoint/' + date + '.json',
+    'last-success/daily-snapshot/' + date + '.txt',
+  ]
+  for (const date of ['2026-06-01', '2026-12-11'])
+    for (const file of files(date)) put(file, { date })
+  await snapshot()
+  for (const file of files('2026-06-01'))
+    expect(fs.existsSync(path.join(root, file)), file).toBe(false)
+  for (const file of files('2026-12-11'))
+    expect(fs.existsSync(path.join(root, file)), file).toBe(true)
+}, 20000)
+
+it('writes the daily event generation time independently of the calendar date', async () => {
+  const { runDailyEventsJob } = await import('../../api/cron/collect-daily-events.js')
+  await runDailyEventsJob({
+    today: new Date(day + 'T16:00:00+08:00'),
+    blobToken: '',
+    stockCodes: [],
+  })
+  expect(JSON.parse(read('daily-events/latest.json')).generatedAt).toBe(now.toISOString())
+})
+
+it('coalesces identical concurrent internal shareholding queries', async () => {
+  const { internalFetch } = await import('../../scripts/cron/in-process.mjs')
+  const { queryFinMindDataset } = await import('../../api/_lib/finmind-governor.js')
+  queryFinMindDataset.mockClear()
+  const url =
+    'https://internal.invalid/api/finmind?dataset=shareholding&code=' +
+    code +
+    '&start_date=' +
+    day +
+    '&end_date=' +
+    day
+  const result = await Promise.all([internalFetch(url), internalFetch(url)])
+  expect(result.map((r) => r.status)).toEqual([200, 200])
+  expect(await result[0].json()).toEqual(await result[1].json())
+  expect(queryFinMindDataset).toHaveBeenCalledTimes(1)
+})
+it('keeps the original worker failure when the failure marker also fails', async () => {
+  const closeJob = await import('../../api/cron/collect-close.js')
+  const markers = await import('../../src/lib/cronLastSuccess.js')
+  const { executeJob: execute } = await import('../../scripts/cron/jobs.mjs')
+  const error = Object.assign(new Error('permission denied private-input 9999'), { code: 'EACCES' })
+  const worker = vi.spyOn(closeJob, 'collectClosePrices').mockRejectedValue(error)
+  const marker = vi
+    .spyOn(markers, 'markCronOutcome')
+    .mockRejectedValue(Object.assign(new Error('private-marker'), { code: 'ENOSPC' }))
+  const output = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+  try {
+    await expect(execute('collect-close', { day, now, root })).rejects.toBe(error)
+    const recorded = marker.mock.calls[0][1].error
+    expect(recorded.message).toMatch(/permission denied/i)
+    expect(recorded.message).not.toMatch(/private-input|9999/)
+    const log = output.mock.calls.map(([line]) => String(line)).join('')
+    expect(log).toMatch(/marker.*ENOSPC/)
+    expect(log).not.toMatch(/private-|9999/)
+  } finally {
+    output.mockRestore()
+    marker.mockRestore()
+    worker.mockRestore()
+  }
+})

@@ -2,6 +2,7 @@
 // Exit 0 completed or skipped, 2 invalid request/SSD, 3 incomplete or deferred,
 // 4 storage/worker failure, 5 lock busy. Stop ranges at the first failure.
 import '../lib/taipei-stderr.mjs'
+import { privateLogger, reportError } from './diagnostics.mjs'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { isMainModule } from '../lib/is-main-module.mjs'
@@ -64,20 +65,27 @@ async function runDay(job, day, now, execute, report) {
     report(job + ' ' + day + ' skipped')
     return 0
   }
-  if (job !== 'server-health' && job !== 'deep-scan' && isFinMindMaintenanceWindow(now)) return 3
   const root = resolveStorageLocalDataDir()
   const file = path.join(root, 'cron-runs', job, day + '.json')
+  async function completed() {
+    try {
+      const receipt = JSON.parse(await readFile(file, 'utf8'))
+      if (receipt.job !== job || receipt.day !== day || receipt.ok !== true)
+        throw new Error('invalid completion receipt')
+      report(job + ' ' + day + ' already done')
+      return true
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+      return false
+    }
+  }
+  // A maintenance retry is read-only, even when the storage root is still empty.
+  if (await completed()) return 0
+  if (job !== 'server-health' && job !== 'deep-scan' && isFinMindMaintenanceWindow(now)) return 3
   // Serialize the completion check with the job and the atomic receipt. Worker
   // locks (e.g. collect-news) remain independent of this outer scheduler lock.
   return withCronLock('daily-' + job, { ttlMs: 2 * 60 * 60 * 1000 }, async () => {
-    try {
-      const receipt = JSON.parse(await readFile(file, 'utf8'))
-      if (receipt.job !== job || receipt.day !== day || receipt.ok !== true) return 4
-      report(job + ' ' + day + ' already done')
-      return 0
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error
-    }
+    if (await completed()) return 0
     if (job === 'collect-close' && now < new Date(day + 'T22:00:00+08:00')) return 3
     const success = await execute(job, {
       day,
@@ -102,7 +110,8 @@ export async function runCron(
   if (!range || range[1] > today) return 2
   try {
     if (!localOnly()) return 2
-  } catch {
+  } catch (error) {
+    reportError(job + ' SSD setup', error)
     return 2
   }
   let day = range[0]
@@ -125,13 +134,28 @@ export async function runCron(
       cursor.setUTCDate(cursor.getUTCDate() + 1)
     }
   } catch (error) {
+    reportError(job + ' ' + day, error)
     report(job + ' ' + day + ' stopped')
     return error?.code === 'ELOCKED' ? 5 : 4
   }
 }
 
 if (isMainModule(import.meta.url)) {
-  for (const method of ['log', 'error', 'warn', 'info', 'debug']) console[method] = () => {}
+  // The in-process API routes still call console.warn/error directly with
+  // symbols, requests and raw upstream errors. Limit this to the CLI worker
+  // invocation. Leave console.log/info/debug and the pd-api process alone.
+  async function execute(job, ctx) {
+    const { warn, error } = console
+    const logger = privateLogger(job)
+    try {
+      console.warn = logger.warn
+      console.error = logger.error
+      return await (await import('./jobs.mjs')).executeJob(job, ctx)
+    } finally {
+      console.warn = warn
+      console.error = error
+    }
+  }
   process.env.TZ = 'Asia/Taipei'
   process.env.NODE_ENV = 'production'
   try {
@@ -142,9 +166,11 @@ if (isMainModule(import.meta.url)) {
       loadDotEnvLocal({ repoDir: process.env.DEPLOY_ENV_DIR })
     }
     process.exitCode = await runCron(process.argv.slice(2), {
+      execute,
       report: (line) => process.stdout.write(line + '\n'),
     })
-  } catch {
+  } catch (error) {
+    reportError('daily job setup', error)
     process.exitCode = 2
   }
   if (process.exitCode)

@@ -560,9 +560,7 @@ export function runCli(
     }
 
     // The SSD profile also declares previously optional cloud-default names.
-    const ssd = scanEnvPresence(envText, new Set(['PD_STORAGE_LOCAL_ONLY'])).get(
-      'PD_STORAGE_LOCAL_ONLY'
-    )
+    const ssd = /^\s*PD_STORAGE_LOCAL_ONLY=(?:1|"1"|'1')\s*$/mu.test(envText)
     const watched = new Set(spec.watchedNames)
     if (ssd) for (const row of STORAGE_KEYSPACES) watched.add(toPrimaryEnvName(row.envPrefix))
     const statusByName = scanEnvPresence(envText, watched)

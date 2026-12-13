@@ -79,3 +79,12 @@ it('persists concurrent append lines once each, with scoped list and stale versi
   })
   expect((await store.list()).map((x) => x.key)).toEqual([key])
 })
+
+it('serializes competing guarded singleton writes, rejecting the older observation', async () => {
+  const { writeTargetPriceSnapshot, readTargetPriceSnapshot } =
+    await import('../../api/_lib/target-prices-store.js')
+  const newer = { fetchedAt: '2026-11-27T14:00:00Z' }
+  const older = { fetchedAt: '2026-11-26T14:00:00Z' }
+  await Promise.all([newer, older].map((payload) => writeTargetPriceSnapshot('synthetic', payload)))
+  expect(await readTargetPriceSnapshot('synthetic')).toEqual(newer)
+})

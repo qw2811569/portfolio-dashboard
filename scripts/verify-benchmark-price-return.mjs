@@ -10,6 +10,7 @@
 //   CAS the alert state, sending / resolving alerts → create-only receipt → exit 0 only if all
 //   of that persisted and every required alert was delivered.
 
+import { localOnly, isLocalVersion, supportsConditionalWrite } from '../api/_lib/local-authority.js'
 import { randomUUID } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
@@ -73,8 +74,8 @@ export function expectedStorageDates(
   return dates
 }
 
-function isGcsToken(token) {
-  return GCS_GENERATION.test(String(token ?? ''))
+function isAuthoritativeToken(token) {
+  return localOnly() ? isLocalVersion(token) : GCS_GENERATION.test(String(token ?? ''))
 }
 
 function sameJson(left, right) {
@@ -85,7 +86,7 @@ function sameJson(left, right) {
 async function readAuthoritative(store, key, options) {
   const read = await store.readWithVersion(key, options)
   if (read == null) return null
-  if (!isGcsToken(read.versionToken)) {
+  if (!isAuthoritativeToken(read.versionToken)) {
     throw Object.assign(new Error(`non-authoritative read for ${key}`), { code: 'NON_GCS_TOKEN' })
   }
   return { payload: read.payload, versionToken: String(read.versionToken) }
@@ -367,7 +368,7 @@ export async function runBenchmarkLaneVerification({
   options = {},
 } = {}) {
   for (const store of [benchmarkStore, verifyStore]) {
-    if (store.resolveStoragePolicy(options).primary !== 'gcs') {
+    if (!supportsConditionalWrite(store.resolveStoragePolicy(options).primary)) {
       throw Object.assign(new Error('verifier requires a GCS primary'), {
         code: 'AUTHORITY_NOT_GCS',
       })

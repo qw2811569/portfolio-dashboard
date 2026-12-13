@@ -1000,7 +1000,10 @@ export function createHybridStore({
   }
 
   async function readLocalWithVersion(descriptor, options = {}) {
-    if (authoritySource === 'local' && (await hasLocalTombstone(descriptor.localFilePath))) {
+    if (
+      (localOnly() || authoritySource === 'local') &&
+      (await hasLocalTombstone(descriptor.localFilePath))
+    ) {
       return null
     }
     const result = await readJsonFileWithVersion(descriptor.localFilePath, options)
@@ -1128,6 +1131,7 @@ export function createHybridStore({
 
     for (const filePath of files) {
       if (filePath.endsWith('.tombstone')) continue
+      if (localOnly() && (await hasLocalTombstone(filePath))) continue
       if (filePath.endsWith('.gcsmeta')) continue
       const key = normalizeLogicalKey(localKeyFromFilePath(filePath, rootPath), {
         allowEmpty: true,
@@ -1608,7 +1612,8 @@ export function createHybridStore({
       let localResult
       await withLocalCasLock(descriptor.localFilePath, async () => {
         const current =
-          authoritySource === 'local' && (await hasLocalTombstone(descriptor.localFilePath))
+          (localOnly() || authoritySource === 'local') &&
+          (await hasLocalTombstone(descriptor.localFilePath))
             ? null
             : await readJsonFileWithVersion(descriptor.localFilePath, {
                 loggerPrefix,
@@ -1674,6 +1679,7 @@ export function createHybridStore({
       const policy = getPolicy(options)
       const shadowBackend = policy.shadowRead ? resolveShadowBackendName(policy.primary) : null
 
+      if (localOnly()) return listLocal(descriptor)
       if (authoritySource === 'remote') {
         if (isRemoteBackend(policy.primary)) {
           const primaryRemote = await listFromRemote(policy.primary, descriptor, options)

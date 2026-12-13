@@ -10,13 +10,17 @@ import { readdir, unlink } from 'node:fs/promises'
 import path from 'node:path'
 
 import { createFlatDataPathResolver, createHybridStore } from './hybrid-store.js'
+import { localOnly } from './local-authority.js'
 import { resolveStorageDataDir } from './local-data-root.js'
 
+// Legacy construction defaults pinned by the registry. createHybridStore
+// selects the effective local authority before any backend or shadow access.
 export const CHIPS_SNAPSHOT_AUTHORITY_SOURCE = 'remote'
 export const CHIPS_SNAPSHOT_PRIMARY_FALLBACK = 'gcs'
 export const CHIPS_BASELINE_CALENDAR_DAYS = 20
 
 if (
+  !localOnly() &&
   CHIPS_SNAPSHOT_AUTHORITY_SOURCE === 'remote' &&
   process.env.NODE_ENV !== 'test' &&
   String(process.env.STORAGE_PRIMARY_CHIPS_SNAPSHOT || '').trim() &&
@@ -342,6 +346,13 @@ export async function writeChipsCoreSnapshotCas(date, payload, options = {}) {
     delete next.sectorFlowSource
     for (const field of ['sectorFlow', 'sectorFlowSource']) {
       if (Object.hasOwn(base ?? {}, field)) next[field] = base[field]
+    }
+    // The CLI stages sections before publishing. Preserve the last verified
+    // sector on an unsuccessful attempt, just like patchChipsSnapshot.
+    if (options.publishSections) {
+      for (const field of ['sectorFlow', 'sectorFlowSource']) {
+        if (Object.hasOwn(payload, field)) next[field] = payload[field]
+      }
     }
     try {
       return await writeChipsSnapshotIfVersion(date, next, current?.versionToken ?? null, options)

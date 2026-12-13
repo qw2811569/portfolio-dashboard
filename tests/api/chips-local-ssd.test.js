@@ -83,3 +83,35 @@ it('distinguishes confirmed zero history from an unreadable inventory', async ()
   expect(body.holdings[0].reason).toBe('尚無歷史資料')
   expect(remote).not.toHaveBeenCalled()
 })
+
+it('uses the last complete trading day on an implicit Monday request with incomplete data', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    vi.setSystemTime(new Date('2026-11-30T22:00:00+08:00'))
+    const dir = path.join(root, 'chips-snapshot')
+    await mkdir(dir)
+    const previous = '2026-11-27'
+    for (const date of [previous, '2026-11-30']) {
+      const row = completeFixture({ code, inst: 11, margin: 2, big: null }, previous)
+      await writeFile(
+        path.join(dir, date + '.json'),
+        JSON.stringify({ date, generatedAt: date + 'T14:00:00Z', holdings: { [code]: row } })
+      )
+    }
+    const body = await overview()
+    expect(body.date).toBe('2026-11-30')
+    expect(body.meta.snapshotDate).toBe(previous)
+    expect(body.provenance.resolvedTradingDay).toBe(previous)
+    expect(body.holdings[0].asOf.margin).toBe(previous)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('does not reclassify unreadable history as an empty account', async () => {
+  await mkdir(path.join(root, 'chips-snapshot'))
+  await writeFile(path.join(root, 'chips-snapshot', '2026-11-27.json'), '{')
+  const body = await overview('2026-11-27')
+  expect(body.meta.historyStatus).not.toBe('zero-history')
+  expect(body.holdings[0].reason).toBe('資料未齊')
+})

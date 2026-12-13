@@ -2,6 +2,8 @@
 
 共通工作規則（角色、審查、合併、部署、機器與資料）看 `/Volumes/JCV-Projects/tools/WORKFLOW.md`。本檔只寫這個 repo 自己的規則。
 
+本次核對的是 `WORKFLOW.md` 2026-12-13 版。若無法讀取原檔或核對過的副本，須停止並回報，不得沿用舊規則。
+
 **本檔不是獨立的規則權威。** 專案行為規則的單一來源是 `CLAUDE.md`（層1 路由）
 → `docs/decisions/`（全文）→ `.claude/skills/`（操作流程）。本檔補 Codex 需要自動載入的
 協作紀律、資料誠實鐵律可注入版本與這台 Mac 的 Notion 操作紀律；不複製各領域 SOP。

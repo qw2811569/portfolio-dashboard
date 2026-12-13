@@ -4,6 +4,8 @@
 
 共通工作規則（角色、審查、合併、部署、機器與資料）看 `/Volumes/JCV-Projects/tools/WORKFLOW.md`。本檔只寫這個 repo 自己的規則。
 
+本次核對的是 `WORKFLOW.md` 2026-12-13 版。若無法讀取原檔或核對過的副本，須停止並回報，不得沿用舊規則。
+
 **引用本檔請用 semantic 名稱（如「鐵律 6」「§盤後新鮮度」）+ decision doc 路徑；禁止 `CLAUDE.md:行號` 式引用**（行號非 API，會漂）。
 
 最後更新：2026-12-14（派工、審查與交接改指 `WORKFLOW.md`，保留本專案的驗收與跨模型複審要求。）
@@ -31,8 +33,8 @@ Runtime 健康接著看（runtime artifacts·本機可能 absent·由 VM timer �
 - **寫 SA/SD / product spec / scope outline 前**（討論中順手列 outline 也算）→ 跑 `spec-preflight` skill。兩個必跑 probe：`grep -rn "name:" src/lib/portfolio* src/seedData*`（每個 account 可能是獨立 persona）+ `grep -o "panelKey: '[a-z]*'" src/components/AppPanels.jsx | sort -u` + `grep -o "k: '[a-z]*'" src/lib/navigationTabs.js | sort -u`（真實頁面數）。preflight 未完成就先補齊；scope 須涵蓋既有主 feature、persona、頁面與互動，缺項先修正。違規處置依全文：`docs/decisions/2026-07-25-sa-sd-spec-preflight.md`。
 - **改 src/components/ 或 src/pages/ UI 前** → `ls docs/design-handoff/*/project/v2/*-DESIGN-LOCK.md` 找對應 LOCK（沒有 = 先寫 LOCK 才能改）；reply 引用契約段落**原文 quote**；改完 `npx vitest run tests/design-fidelity/<page>` 必綠。違規處置依全文：`docs/decisions/2026-06-11-design-fidelity-gate.md`。
 - **改任何有時間性資料的頁面前**（chips/daily/holdings/news/dashboard/events/research/watchlist/morning-note）→ 盤後工具鐵約 R1-R6：R1 今天沒完整快照 → 退回上一完整交易日；R2 只給盤後完整資料；R3 必標 `截至 X/XX`（共用 `<AsOfLabel>`，禁自己 `new Date()`）；R4 只有真正零歷史才空狀態（缺今天資料禁「資料更新中」類文案）；R5 單一 calendar authority（`resolveLastTradingDayKey`（`src/lib/market.js`）+ `readLatestAvailableSnapshot` walk-back（`api/_lib/snapshot-walkback.js`）；禁新增 `todayStorageDate()` 當顯示日）；R6 fallback 必誠實標示來源日。review UI PR 自問：今天缺資料是退回上一交易日、還是顯示空/今天日期？後者退回。全文：`docs/decisions/2026-06-14-post-close-data-freshness-contract.md`。
-- 設計／架構：codex 出稿，review on（codex，獨立上下文）、mustFix＝minor、rounds 3。decision 指名要跨模型簽字的才 `--reviewer claude`。分歧大才另開對照任務，再開整合任務 `--after` 兩者。簽字＝`herdr-task reviewed` 紀錄。
-- **用戶說「debug」或收到 bug 回報** → Debug Protocol P0-P5：P0 先重現症狀才准診斷 / P1 根因非症狀（file:line + 真資料；有掛且可用時，定位先走 codebase-memory）/ P2：修 bug 的任務 review on（codex 獨立上下文）；同一 class 第二次穿過修法才 `--reviewer claude`。 / P3 lived-experience 驗收（真裝置含 375px + 產出物用眼睛看）/ P4 反模式掃描（mock 冒充真資料等）/ P5 新型教訓 capture。範本 `docs/templates/debug-dispatch-brief-template.md`；全文 `docs/decisions/2026-06-14-debug-protocol.md`。
+- **設計／架構** → 審查與合併依 `WORKFLOW.md`「審查與合併」，跨模型簽字依鐵律 17。分歧大才另開對照任務，兩份結果齊全後再整合。
+- **用戶說「debug」或收到 bug 回報** → Debug Protocol P0-P5：P0 先重現症狀才准診斷 / P1 根因非症狀（file:line + 真資料；有掛且可用時，定位先走 codebase-memory）/ P2 審查依 `WORKFLOW.md`「審查與合併」，同一 class 第二次穿過修法時必須跨模型複審（依鐵律 17） / P3 lived-experience 驗收（真裝置含 375px + 產出物用眼睛看）/ P4 反模式掃描（mock 冒充真資料等）/ P5 新型教訓 capture。範本 `docs/templates/debug-dispatch-brief-template.md`；全文 `docs/decisions/2026-06-14-debug-protocol.md`。
 - **碰 deploy / VM path / cron / nginx / PM2 / storage-adapter / CI-runner** → 鐵律 8（見下）。
 - **上游 squash 合併後要 restack stacked PR** → `gh stack rebase`（自動切 `--onto`），禁手動算上游最後一個 commit；推之前先比 `git rev-parse <branch>` 與 `origin/<branch>` 確認哪層真的動了（中間層可能正在被 review，force-push 會作廢對方跑到一半的複驗）。全文：`docs/runbooks/stacked-prs.md`。
 - **派工** → `docs/decisions/2026-11-27-pi-workflow.md` 與 `docs/decisions/2026-11-13-herdr-workflow.md` 的派工、審查、合併規則，自 2026-12-14 起由 `/Volumes/JCV-Projects/tools/WORKFLOW.md` 取代；本行即推翻紀錄，兩檔留作歷史。
@@ -47,17 +49,18 @@ Runtime 健康接著看（runtime artifacts·本機可能 absent·由 VM timer �
 2. **一次只做一件事**：bug fix commit 不夾 feat；「順便加 X」→ 停，記到 `project-status.json` 的 improvements。（教訓：132517f 一 commit 兩件事）
 3. **三個 fix 沒解決就停**：fix-on-fix 第三次失敗 → STOP，從頭讀 code path 找根因。（教訓：禾伸堂 saga，根因在 STOCK_META hardcoded alert）
 4. **Push 與合併紀律**：一票一 PR，不直推 main。施工者實跑測試，不自行合併。**main 紅燈時暫停一般合併，直到 main 恢復綠燈**。
-   - 推送前與合併前都要掃描 persona B，命中就禁止推送與合併。手動開 PR 時先 `git push -u origin HEAD`，再 `npm run pr:create`。
+   - 依 `WORKFLOW.md`「審查與合併」，推送前與合併前都要掃描 persona B。助理用 `git grep -iFq -f "$patterns" "$sha" --` 掃描待推送或合併的 commit（`$sha`）中的檔案內容。`$patterns` 指向 repo 外的完整非空私有詞表，每行一個識別字串。檔名與路徑也須用同一詞表核對。只有詞表有效、指令回傳 1（未命中）且路徑檢查通過才可放行。缺詞表、命中或出錯都禁止推送與合併。
+   - 手動開 PR 時先 `git push -u origin HEAD`，再 `npm run pr:create`。
    - 用 `command -v gh` 確認執行檔。助理合併前必須先 `gh pr update-branch <N>` 更新到最新 main，失敗就停止。若 head 更新，執行 `npm run pr:ci -- --pr <N>` 重跑完整 CI 並等全綠。
    - 合併前立即 fetch，確認最新 `origin/main` 是最終 head 的祖先。同一 head SHA 的必要 CI 檢查全數 `completed/success`，必要簽字與領域驗收齊全。需要審查的等級（依 `WORKFLOW.md`）須 0 blocker／0 major。以上條件都滿足後，助理才用 `gh pr merge <N> --squash --match-head-commit <sha>` 合併。head 變動就停下重驗，缺 checks、取消、跳過或逾時不算綠。
    - main-safety 不裝，不用舊 merge／queue／batch 入口。權限被擋或 main 紅燈時的交接見 `/Volumes/JCV-Projects/tools/WORKFLOW.md`。
    - 合併後須讀回 `release-manifest.json` 的 `targetSha`，確認等於 squash 合併後的 SHA 才能回報部署完成。正式機操作寫單交 MacBook Home Assistant，VM 驗證沒 `verify:vm:fullstack` script output 就不算完成（`docs/runbooks/vm-full-stack-sync.md`）。
 5. **React/runtime/router 改動要瀏覽器驗**：`verify:local` 必要不充分；用任務的 herdr-browser 真頁面點過，截圖放 proof。（教訓：useNavigate 無 Router context crash，unit mock 抓不到）
 6. **只讀審查**依 `/Volumes/JCV-Projects/tools/WORKFLOW.md`「審查與合併」。逐條回應見鐵律 12。鐵律 17 及本人或 decision 指定的跨模型簽字仍須完成。Brief 不算 ground truth。
-7. 本人明說『你們／一起』才開兩個 Herdr 任務（`--agent codex`、`--agent claude`）各自交，再開 codex 整合任務 `--after` 兩者讀原文。Claude 那份的理由：本人要的是兩個不同模型各自的看法。
+7. 本人明說「你們／一起」才開兩個任務，由不同模型各自交付。兩份交齊後，整合者須讀兩份原文再整合。
 8. **infra/deploy/env 的 GO 必附 environment-faithful 反證**：三層 GO（static → replay → mutate；無 replay evidence 不得授權 live mutation）；雙軸計分（Code Correctness + Live-Readiness，任一 < 8 不 ship；無 live evidence 的 10/10 = 8/10-static）；reviewer 附 methodology tag（live-ssh / static-diff / stale-tree）；GO 時寫 execution charter + 單一停點；只跑 content-addressed 已審 artifact；verify oracle 從封存 live baseline 產生。缺少所宣告 GO 層級要求的證據，就不得宣告該層級；違規時依原契約補 live evidence 並滿足該層級驗收後，才能重新 GO，不因此取得未授權的 live 操作權。其餘違規處置依全文：`docs/decisions/2026-07-21-go-environment-faithful-evidence.md`。
 9. 執行者一票交付後不自行接下一件；下一張由助理確認授權、寫施工單並另開 Herdr 任務。助理透過 Herdr 追蹤進度；有實際停點就交代原因和續做位置。
-10. 每週一個 automation 回顧任務（codex 做），讀上週 Done 任務的 details，落地至少一個改進。
+10. 每週安排一次 automation 回顧，讀上週已完成任務的交付紀錄，落地至少一個改進。
 11. **Semantic-class closure gate**：修「錯誤數值/文案印給使用者」類 finding，動手前必填五欄（INVARIANT / DISCOVERY / SURFACES / BOUNDARY_MATRIX / MUTATION_EVIDENCE），任一空白 = NOT DONE 不得 merge。DISCOVERY 錨點必須語法型（貼 rg output，「沒有其他 surface」無 grep = 無效聲明）；mutation 測試須還原 pre-fix 變紅才算 tooth；每關一個 class 留一支 `check:*` gate；實作者不得自證，mutation 證據由另一方驗。全文：`docs/decisions/2026-07-25-semantic-class-closure-gate.md`。
 12. 施工者在 PR 內文逐條記錄審查意見的採納或駁回及理由。若 `WORKFLOW.md` 另指定記錄位置，以該處為準。
 13. **不叫用戶操作瀏覽器 / devtools**：持倉資料問題走程式正規流程重現，禁叫 user 開 Console 貼指令。
@@ -71,7 +74,7 @@ Runtime 健康接著看（runtime artifacts·本機可能 absent·由 VM timer �
 18. **驗證者的環境要有 manifest**：驗證在 repo 外環境跑（venv／node_modules／容器）→ 交付必附該環境 freeze（`pip freeze`／`npm ls --all`），缺檔視同未交付。**所有 gate 都讀 repo 狀態，沒有 gate 讀驗證者環境**——venv 住在 gitignore 的 `.tmp/` 內，diff／receipt／hash gate 結構性看不到。全文同上。
 
 
-19. 交付依 `/Volumes/JCV-Projects/tools/WORKFLOW.md`。卡住則回 `BLOCKED <一句原因>`。回修與合併見鐵律 4、6。
+19. 交付與遇阻回報依 `/Volumes/JCV-Projects/tools/WORKFLOW.md`。回修與合併見鐵律 4、6。
 （鐵律 1「每 session 重讀規則」已併入「Session 開頭先讀」節。）
 
 ---

@@ -10,7 +10,12 @@ export async function withLocalWriteLock(file, action) {
     try {
       return await withLock(name, { ttlMs: 120000 }, action)
     } catch (error) {
-      if (error?.code !== 'ELOCKED' || retry >= 100) throw error
+      if (error?.code !== 'ELOCKED') throw error
+      if (retry >= 100) {
+        throw Object.assign(new Error('Storage write lock busy', { cause: error }), {
+          code: 'ESTORAGELOCK',
+        })
+      }
       await delay(20)
     }
   }

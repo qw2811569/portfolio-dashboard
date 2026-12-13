@@ -30,6 +30,7 @@ import { mkdir, readFile, writeFile, unlink, link, rename, rm, stat } from 'node
 import path from 'node:path'
 import os from 'node:os'
 import { randomUUID } from 'node:crypto'
+import { localOnly } from './local-authority.js'
 import { resolveStorageLocalDataDir } from './local-data-root.js'
 
 const DEFAULT_TTL_MS = 30 * 60 * 1000
@@ -38,10 +39,9 @@ const RECLAIM_SENTINEL_TTL_MS = 10_000
 const RECLAIM_BACKOFF_MS = 25
 
 function getLockDir() {
-  return (
-    String(process.env.CRON_LOCK_DIR || '').trim() ||
-    path.join(resolveStorageLocalDataDir(), 'cron-locks')
-  )
+  // API and cron workers must lock the same SSD file even with stale per-process overrides.
+  const shared = path.join(resolveStorageLocalDataDir(), 'cron-locks')
+  return localOnly() ? shared : String(process.env.CRON_LOCK_DIR || '').trim() || shared
 }
 
 /** @typedef {{ pid: number, hostname: string, acquiredAt: number, expiresAt: number, token: string, name: string }} LockEntry */

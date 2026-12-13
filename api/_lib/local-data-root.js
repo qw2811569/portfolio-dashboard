@@ -17,7 +17,7 @@ export function resolveStorageLocalDataDir({ env = process.env, cwd = process.cw
 }
 
 /**
- * Resolve a store-specific data directory while preserving its existing
+ * SSD mode refuses divergent overrides. Legacy mode retains its existing
  * override precedence: dedicated override, shared root/subdirectory, legacy
  * cwd fallback through resolveStorageLocalDataDir().
  *
@@ -31,7 +31,14 @@ export function resolveStorageDataDir(
   { env = process.env, cwd = process.cwd() } = {}
 ) {
   const override = String((overrideEnvName && env[overrideEnvName]) || '').trim()
-  if (override && !localOnly(env)) return override
   const root = resolveStorageLocalDataDir({ env, cwd })
-  return subdirectory ? path.join(root, subdirectory) : root
+  const target = subdirectory ? path.join(root, subdirectory) : root
+  if (!override) return target
+  if (!localOnly(env)) return override
+  if (!path.isAbsolute(override) || path.resolve(override) !== path.resolve(target)) {
+    throw new Error(
+      `${overrideEnvName} conflicts with the SSD directory. Migrate data before switching.`
+    )
+  }
+  return target
 }

@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
+import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { completeFixture } from '../fixtures/chips-complete-day.js'
 
@@ -115,3 +116,20 @@ it('does not reclassify unreadable history as an empty account', async () => {
   expect(body.meta.historyStatus).not.toBe('zero-history')
   expect(body.holdings[0].reason).toBe('資料未齊')
 })
+
+it('runs the installation checker on synthetic snapshots and prints only dates and counts', async () => {
+  const date = '2026-11-27'
+  const row = completeFixture({ code, inst: 11, margin: 2, big: null }, date)
+  await writeFile(
+    path.join(root, date + '.json'),
+    JSON.stringify({ date, generatedAt: date + 'T14:00:00Z', holdings: { [code]: row } })
+  )
+  const result = spawnSync(process.execPath, ['scripts/check-local-chips.mjs', root], {
+    encoding: 'utf8',
+    env: { TMPDIR: root },
+    timeout: 15000,
+  })
+  expect(result.status).toBe(0)
+  expect(result.stdout.trim()).toBe(date + ' 1/1')
+  expect(result.stderr).not.toContain(code)
+}, 20000)

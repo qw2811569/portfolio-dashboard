@@ -10,6 +10,7 @@ import { readdir, unlink } from 'node:fs/promises'
 import path from 'node:path'
 
 import { createFlatDataPathResolver, createHybridStore } from './hybrid-store.js'
+import { preserveFocusForBackfill } from './chips/focus-owning-day.js'
 import { localOnly } from './local-authority.js'
 import { resolveStorageDataDir } from './local-data-root.js'
 
@@ -350,6 +351,7 @@ export async function writeChipsCoreSnapshotCas(date, payload, options = {}) {
     // The CLI stages sections before publishing. Preserve the last verified
     // sector on an unsuccessful attempt, just like patchChipsSnapshot.
     if (options.publishSections) {
+      preserveFocusForBackfill(next, base)
       for (const field of ['sectorFlow', 'sectorFlowSource']) {
         if (Object.hasOwn(payload, field)) next[field] = payload[field]
       }

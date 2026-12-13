@@ -13,6 +13,7 @@ import { readdirSync, readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
+import { SSD_MODE_LINE } from './vercel-api-server-runtime.mjs'
 import { STORAGE_KEYSPACES } from '../api/_lib/storage-keyspace-registry.js'
 
 const VALID_FACTORIES = new Set(['hybrid', 'singleton', 'prefix', 'append-log', 'tracked-stocks'])
@@ -560,7 +561,11 @@ export function runCli(
     }
 
     // The SSD profile also declares previously optional cloud-default names.
-    const ssd = /^\s*PD_STORAGE_LOCAL_ONLY=(?:1|"1"|'1')\s*$/mu.test(envText)
+    const ssd = SSD_MODE_LINE.test(envText)
+    if (ssd && /^[ \t]*(?:export[ \t]+)?CRON_LOCK_DIR[ \t]*=/mu.test(envText)) {
+      writeStdout('INCOMPATIBLE_SSD_SETTING\nCRON_LOCK_DIR\n')
+      return 1
+    }
     const watched = new Set(spec.watchedNames)
     if (ssd) for (const row of STORAGE_KEYSPACES) watched.add(toPrimaryEnvName(row.envPrefix))
     const statusByName = scanEnvPresence(envText, watched)

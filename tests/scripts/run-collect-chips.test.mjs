@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdtemp, rm, readdir, readFile, writeFile, mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
+import { createHash } from 'node:crypto'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { runCollectChips } from '../../scripts/cron/run-collect-chips.mjs'
 import { completeFixture } from '../fixtures/chips-complete-day.js'
@@ -59,13 +60,16 @@ async function seed() {
     buildTrackedStocksSnapshot({ portfolioId: 'me', stocks: [{ code: '9999', name: '測試' }], now })
   )
 }
-it('closed CLI exits zero without touching the store or requiring credentials', async () => {
-  const result = cli('--date', '2026-11-28')
-  expect(result.status).toBe(0)
-  expect(result.stdout.trim().split('\n')).toHaveLength(1)
-  expect(result.stdout).toContain('market closed')
-  expect(await readdir(root)).toEqual([])
-})
+it.each(['2026-11-28', '2026-11-29', '2026-09-25'])(
+  'closed CLI exits zero without writes on %s',
+  async (closed) => {
+    const result = cli('--date', closed)
+    expect(result.status).toBe(0)
+    expect(result.stdout.trim().split('\n')).toHaveLength(1)
+    expect(result.stdout).toContain('market closed')
+    expect(await readdir(root)).toEqual([])
+  }
+)
 it('validates args and reads the API deployment config before importing the store', async () => {
   expect(cli('--date', '2026-02-30').status).toBe(2)
   expect(cli('--from', day, '--to', '2026-11-26').status).toBe(2)
@@ -73,7 +77,7 @@ it('validates args and reads the API deployment config before importing the stor
   expect(cli(...single).status).toBe(2)
   await writeFile(
     path.join(root, '.env.local'),
-    'PD_STORAGE_LOCAL_ONLY=1\nSTORAGE_LOCAL_DATA_DIR=' + root
+    'export PD_STORAGE_LOCAL_ONLY=1 # SSD\nSTORAGE_LOCAL_DATA_DIR=' + root
   )
   const result = cli(...single)
   expect(result.status).toBe(3)
@@ -135,3 +139,41 @@ it('uses only active SSD portfolios and will not collect a partial registry', as
   expect(buildRecord).not.toHaveBeenCalled()
   expect(fetch).not.toHaveBeenCalled()
 })
+
+it('preserves previous focus when backfilling a legacy snapshot and focus fails', async () => {
+  await seed()
+  await mkdir(dir)
+  const file = path.join(dir, day + '.json')
+  const previous = { me: { asOf: day, cards: [] } }
+  await writeFile(
+    file,
+    JSON.stringify({
+      date: day,
+      generatedAt: day + 'T14:00:00Z',
+      holdings: {},
+      focusSeriesByPortfolio: previous,
+    })
+  )
+  expect(
+    await run(single, {
+      deps: {
+        ...deps,
+        computeFocus: async () => {
+          throw new Error('offline')
+        },
+      },
+    })
+  ).toBe(0)
+  const written = JSON.parse(await readFile(file, 'utf8'))
+  expect(written.focusSeriesByPortfolio).toEqual(previous)
+  expect(written.meta.localCollection).toBe('degraded')
+})
+
+it('reports storage contention as exit 4 while the collection lock is free', async () => {
+  await seed()
+  const file = path.join(dir, day + '.json')
+  const name = 'storage-' + createHash('sha256').update(file).digest('hex')
+  await withCronLock(name, {}, async () => expect(await run(single)).toBe(4))
+  expect(lines[0]).toContain('storage or lock failed')
+  expect(await readdir(root)).not.toContain('chips-snapshot')
+}, 10000)

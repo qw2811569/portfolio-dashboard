@@ -161,3 +161,51 @@ describe('F-#133 data-collection cron lock adoption', () => {
     }
   })
 })
+
+it.each(['collect-news', 'collect-daily-events'])(
+  '%s records setup failures inside the lock',
+  async (job) => {
+    const lockDir = await mkdtemp(path.join(os.tmpdir(), 'cron-setup-'))
+    const previous = process.env.CRON_LOCK_DIR
+    process.env.CRON_LOCK_DIR = lockDir
+    const error = new Error('fixture setup failed')
+    const logger = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const signed = await import('../../../api/_lib/signed-url.js')
+    const origin = vi.spyOn(signed, 'resolveInternalApiOrigin').mockImplementation(() => {
+      throw error
+    })
+    const { runDailyEventsJob } = await import('../../../api/cron/collect-daily-events.js')
+    let markerHeld = false
+    writers.cronOutcome.mockImplementationOnce(async () => {
+      const { access } = await import('node:fs/promises')
+      await access(path.join(lockDir, job + '.lock'))
+      markerHeld = true
+    })
+    try {
+      if (job === 'collect-news') {
+        const res = makeResponse()
+        await collectNews(makeRequest(), res)
+        expect(res.statusCode).toBe(500)
+        expect(res.payload.error).not.toBe('cron_lock_failed')
+      } else {
+        const result = await runDailyEventsJob({
+          get stockCodes() {
+            throw error
+          },
+        })
+        expect(result.status).toBe(500)
+      }
+      expect(writers.cronOutcome).toHaveBeenCalledWith(
+        job,
+        expect.objectContaining({ produced: false, error })
+      )
+      expect(markerHeld).toBe(true)
+    } finally {
+      origin.mockRestore()
+      logger.mockRestore()
+      writers.cronOutcome.mockReset()
+      restoreEnv('CRON_LOCK_DIR', previous)
+      await rm(lockDir, { recursive: true, force: true })
+    }
+  }
+)

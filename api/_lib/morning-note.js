@@ -1,3 +1,5 @@
+import { resolveStorageLocalDataDir } from './local-data-root.js'
+import { localOnly } from './local-authority.js'
 import fs from 'node:fs'
 import fsPromises from 'node:fs/promises'
 import path from 'node:path'
@@ -164,6 +166,7 @@ export function getMorningNoteLogKey(value = new Date(), timeZone = MORNING_NOTE
 }
 
 export function getMorningNoteAlertPath() {
+  if (localOnly()) return path.join(resolveStorageLocalDataDir(), 'alerts.jsonl')
   return path.join(resolveWorkspaceRoot(), 'coordination', 'llm-bus', 'alerts.jsonl')
 }
 
@@ -261,7 +264,7 @@ export async function writeMorningNoteSnapshot(
   snapshot,
   { token = readBlobToken(), ...options } = {}
 ) {
-  if (!token) {
+  if (!token && !localOnly()) {
     throw new Error('BLOB_READ_WRITE_TOKEN is required for morning note writes')
   }
 

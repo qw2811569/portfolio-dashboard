@@ -10,6 +10,8 @@ import path from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { copyDrillRuntime } from '../helpers/pd-release-fixture.mjs'
+
 const REPO_ROOT = process.cwd()
 const PD_MIGRATE_PY = path.join(REPO_ROOT, 'deploy', 'cd', 'pd-migrate.py')
 const TEST_FILE_PATH = path.join(REPO_ROOT, 'tests', 'deploy', 'pd-migrate.test.mjs')
@@ -936,7 +938,7 @@ export default createApp
 }
 
 /**
- * Build a lightweight release that passes BOTH real `scripts/build-pd-release.mjs --verify`
+ * Build a drill release that passes BOTH real `scripts/build-pd-release.mjs --verify`
  * and `cd_puller.verify_sha256sums`, and runs real `vercel-api-server.mjs` + `local-preview-server.mjs`.
  * @param {string} rt
  * @param {string} sha
@@ -944,32 +946,11 @@ export default createApp
  */
 function buildVerifiableDrillRelease(rt, sha, { assetName, overlayDigest }) {
   const releaseDir = path.join(rt, 'releases', sha)
-  for (const rel of [
-    'scripts/vercel-api-server.mjs',
-    'scripts/vercel-api-server-runtime.mjs',
-    'scripts/vercel-api-server-topology.mjs',
-    'scripts/local-preview-server.mjs',
-    'scripts/prod-check.mjs',
-    'src/lib/twse-holidays.js',
-    'scripts/set-login-password.py',
-    // PD-31：reload 經 3002 帶身分探測真的 bootstrap（核對代理密鑰與帳號）；portfolio-policy 見下方替身
-    'api/session/bootstrap.js',
-    'api/_lib/local-env.js',
-    'api/_lib/runtime-env.js',
-    'agent-bridge-standalone/server/process-topology.mjs',
-    'deploy/cd/pd-cd.mjs',
-    'config/broker-redaction-env.json',
-    'package.json',
-    'package-lock.json',
-  ]) {
-    const dst = path.join(releaseDir, rel)
-    fs.mkdirSync(path.dirname(dst), { recursive: true })
-    fs.copyFileSync(path.join(REPO_ROOT, rel), dst)
-  }
+  copyDrillRuntime(releaseDir)
   fs.chmodSync(path.join(releaseDir, 'deploy', 'cd', 'pd-cd.mjs'), 0o755)
   writeMinimalExpressShim(releaseDir)
 
-  // 真的 portfolio-policy.js 含私有覆蓋佔位字串，未覆蓋的 release 過不了 --verify；bootstrap 只用到 signAuthClaim
+  // 演練沿用最小的 signAuthClaim 替身，透過真的 bootstrap 驗證代理與帳號
   writeFile(
     path.join(releaseDir, 'api', '_lib', 'portfolio-policy.js'),
     "import { createHmac } from 'node:crypto'\n" +

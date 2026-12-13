@@ -161,106 +161,8 @@ export default async function handler(req, res) {
 
   const blobToken = getPublicBlobToken()
 
-  // F-#133: wrap work + marker writes inside withCronLock. Marker writes stay inside the
-  // lock so they serialize with the data they describe.
   try {
-    const result = await withCronLock(CRON_LOCK_NAME, { ttlMs: CRON_LOCK_TTL_MS }, async () => {
-      try {
-        const today = new Date()
-        const stockCodes = parseStockCodes()
-        const fixedEvents = generateFixedEvents(today, LOOKAHEAD_DAYS)
-        const finmindStats = { attempted: 0, failed: 0 }
-        const finmindEvents = await fetchFinMindNewsEvents(stockCodes, { stats: finmindStats })
-        const geminiEvents = []
-
-        const events = dedupeCalendarEvents([
-          ...fixedEvents,
-          ...finmindEvents,
-          ...geminiEvents,
-        ]).sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))
-
-        const snapshot = {
-          generatedAt: new Date().toISOString(),
-          lookaheadDays: LOOKAHEAD_DAYS,
-          stockCodes,
-          stats: {
-            fixedCount: fixedEvents.length,
-            finmindCount: finmindEvents.length,
-            geminiCount: geminiEvents.length,
-            total: events.length,
-          },
-          events,
-        }
-
-        // Decide the outcome BEFORE persisting. On a total outage (zero events AND every FinMind fetch failed) the
-        // snapshot is an empty calendar; the old code wrote it UNCONDITIONALLY (before computing the verdict), so an
-        // outage overwrote the last-good `daily-events/latest.json` artifact with an empty one. Only persist when the
-        // run produced usable data; otherwise leave the prior artifact intact.
-        // Scope note: the freshness MARKER was already honest on an outage (markCronOutcome was called with the same
-        // produced:false below), and `daily-events/latest.json` currently has NO runtime reader — the calendar UI
-        // generates live via /api/event-calendar. So this is storage-honesty hygiene (don't clobber a last-good
-        // artifact on an outage) that also protects any future reader/walk-back; it is not (today) a live UI fix. (N-1)
-        // PD-8: when FinMind was refused by the maintenance window this run is incomplete, not failed: keep the
-        // last-good artifact and the freshness marker untouched, and return the fixed-calendar results.
-        if (finmindStats.maintenance > 0) {
-          return {
-            status: 200,
-            body: {
-              ok: true,
-              deferred: true,
-              ...snapshot.stats,
-              generatedAt: snapshot.generatedAt,
-              finmindMaintenance: {
-                reason: FINMIND_MAINTENANCE_REASON,
-                label: FINMIND_MAINTENANCE_LABEL,
-                resumeAt: finmindStats.resumeAt,
-              },
-            },
-          }
-        }
-        const outcome = resolveDailyEventsCronOutcome({
-          eventCount: events.length,
-          finmindAttempted: finmindStats.attempted,
-          finmindFailed: finmindStats.failed,
-        })
-        if (outcome.produced) {
-          await writeDailyEventsSnapshot(snapshot, blobToken ? { token: blobToken } : {})
-        }
-        await markCronOutcome('collect-daily-events', {
-          produced: outcome.produced,
-          error: outcome.error,
-          ...(blobToken ? { token: blobToken } : {}),
-          readLastSuccessImpl: readLastSuccess,
-          writeLastSuccessImpl: writeLastSuccess,
-          logger: console,
-        })
-
-        return {
-          status: outcome.produced ? 200 : 500,
-          body: { ok: outcome.produced, ...snapshot.stats, generatedAt: snapshot.generatedAt },
-        }
-      } catch (error) {
-        // Log the RAW error to the server log FIRST — the public failure marker redacts its message/reason, so
-        // this is the only place the root cause (bucket/endpoint/stack) survives for debugging.
-        console.error('[collect-daily-events] handler failed:', error)
-        // Exception path (e.g. snapshot write failed) must mark FAILURE so a thrown run does not leave the
-        // prior stale-green marker while server-health reports the calendar cron healthy.
-        await markCronOutcome('collect-daily-events', {
-          produced: false,
-          error,
-          ...(blobToken ? { token: blobToken } : {}),
-          readLastSuccessImpl: readLastSuccess,
-          writeLastSuccessImpl: writeLastSuccess,
-          logger: console,
-        }).catch((markError) =>
-          console.error('[collect-daily-events] markCronFailure failed:', markError)
-        )
-        return {
-          status: 500,
-          body: { error: error?.message || 'collect daily events failed' },
-        }
-      }
-    })
+    const result = await runDailyEventsJob({ blobToken })
     return res.status(result.status).json(result.body)
   } catch (lockError) {
     if (lockError?.code === 'ELOCKED') {
@@ -279,4 +181,104 @@ export default async function handler(req, res) {
       error: 'cron_lock_failed',
     })
   }
+}
+
+export async function runDailyEventsJob(options = {}) {
+  const { blobToken = getPublicBlobToken(), today = new Date() } = options
+  // F-#133: wrap work + marker writes inside withCronLock. Marker writes stay inside the
+  // lock so they serialize with the data they describe.
+  return await withCronLock(CRON_LOCK_NAME, { ttlMs: CRON_LOCK_TTL_MS }, async () => {
+    try {
+      const stockCodes = options.stockCodes ?? parseStockCodes()
+      const fixedEvents = generateFixedEvents(today, LOOKAHEAD_DAYS)
+      const finmindStats = { attempted: 0, failed: 0 }
+      const finmindEvents = await fetchFinMindNewsEvents(stockCodes, { stats: finmindStats })
+      const geminiEvents = []
+
+      const events = dedupeCalendarEvents([...fixedEvents, ...finmindEvents, ...geminiEvents]).sort(
+        (a, b) => String(a.date || '').localeCompare(String(b.date || ''))
+      )
+
+      const snapshot = {
+        generatedAt: new Date().toISOString(),
+        lookaheadDays: LOOKAHEAD_DAYS,
+        stockCodes,
+        stats: {
+          fixedCount: fixedEvents.length,
+          finmindCount: finmindEvents.length,
+          geminiCount: geminiEvents.length,
+          total: events.length,
+        },
+        events,
+      }
+
+      // Decide the outcome BEFORE persisting. On a total outage (zero events AND every FinMind fetch failed) the
+      // snapshot is an empty calendar; the old code wrote it UNCONDITIONALLY (before computing the verdict), so an
+      // outage overwrote the last-good `daily-events/latest.json` artifact with an empty one. Only persist when the
+      // run produced usable data; otherwise leave the prior artifact intact.
+      // Scope note: the freshness MARKER was already honest on an outage (markCronOutcome was called with the same
+      // produced:false below), and `daily-events/latest.json` currently has NO runtime reader — the calendar UI
+      // generates live via /api/event-calendar. So this is storage-honesty hygiene (don't clobber a last-good
+      // artifact on an outage) that also protects any future reader/walk-back; it is not (today) a live UI fix. (N-1)
+      // PD-8: when FinMind was refused by the maintenance window this run is incomplete, not failed: keep the
+      // last-good artifact and the freshness marker untouched, and return the fixed-calendar results.
+      if (finmindStats.maintenance > 0) {
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            deferred: true,
+            ...snapshot.stats,
+            generatedAt: snapshot.generatedAt,
+            finmindMaintenance: {
+              reason: FINMIND_MAINTENANCE_REASON,
+              label: FINMIND_MAINTENANCE_LABEL,
+              resumeAt: finmindStats.resumeAt,
+            },
+          },
+        }
+      }
+      const outcome = resolveDailyEventsCronOutcome({
+        eventCount: events.length,
+        finmindAttempted: finmindStats.attempted,
+        finmindFailed: finmindStats.failed,
+      })
+      if (outcome.produced) {
+        await writeDailyEventsSnapshot(snapshot, blobToken ? { token: blobToken } : {})
+      }
+      await markCronOutcome('collect-daily-events', {
+        produced: outcome.produced,
+        error: outcome.error,
+        ...(blobToken ? { token: blobToken } : {}),
+        readLastSuccessImpl: readLastSuccess,
+        writeLastSuccessImpl: writeLastSuccess,
+        logger: console,
+      })
+
+      return {
+        status: outcome.produced ? 200 : 500,
+        body: { ok: outcome.produced, ...snapshot.stats, generatedAt: snapshot.generatedAt },
+      }
+    } catch (error) {
+      // Log the RAW error to the server log FIRST — the public failure marker redacts its message/reason, so
+      // this is the only place the root cause (bucket/endpoint/stack) survives for debugging.
+      console.error('[collect-daily-events] handler failed:', error)
+      // Exception path (e.g. snapshot write failed) must mark FAILURE so a thrown run does not leave the
+      // prior stale-green marker while server-health reports the calendar cron healthy.
+      await markCronOutcome('collect-daily-events', {
+        produced: false,
+        error,
+        ...(blobToken ? { token: blobToken } : {}),
+        readLastSuccessImpl: readLastSuccess,
+        writeLastSuccessImpl: writeLastSuccess,
+        logger: console,
+      }).catch((markError) =>
+        console.error('[collect-daily-events] markCronFailure failed:', markError)
+      )
+      return {
+        status: 500,
+        body: { error: error?.message || 'collect daily events failed' },
+      }
+    }
+  })
 }

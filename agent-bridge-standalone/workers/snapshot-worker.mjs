@@ -1,4 +1,6 @@
 // @ts-check
+import { resolveStorageLocalDataDir } from '../../api/_lib/local-data-root.js'
+import { localOnly } from '../../api/_lib/local-authority.js'
 
 import { realpathSync } from 'node:fs'
 import fsPromises from 'node:fs/promises'
@@ -89,6 +91,9 @@ const ALERTS_RELATIVE_PATH = path.join('coordination', 'llm-bus', 'alerts.jsonl'
 const LOCAL_STORAGE_CHECKPOINT_PATH = path.join('.tmp', 'localstorage-backups', 'latest.json')
 const DEFAULT_SNAPSHOT_API_ORIGIN = 'http://127.0.0.1:3000'
 const DATA_DIR = 'data'
+function dataRoot(repoRoot) {
+  return localOnly() ? resolveStorageLocalDataDir() : path.join(repoRoot, DATA_DIR)
+}
 const ANALYSIS_HISTORY_PREFIX = 'analysis-history/'
 const BENCHMARK_TIMEOUT_MS = 8000
 const BENCHMARK_WALKBACK_DAYS = 14
@@ -129,6 +134,7 @@ function resolveSnapshotApiOrigin() {
 }
 
 function buildAlertPath(repoRoot) {
+  if (localOnly()) return path.join(dataRoot(repoRoot), 'alerts.jsonl')
   return path.join(repoRoot, ALERTS_RELATIVE_PATH)
 }
 
@@ -190,6 +196,7 @@ async function readRequiredJsonArtifact(localPath, blobPath, { token, getImpl = 
     if (error?.code !== 'ENOENT') throw error
   }
 
+  if (localOnly()) throw new Error('missing local snapshot input')
   const payload = await readBlobJson(blobPath, { token, getImpl })
   if (payload == null) {
     throw new Error(`missing required artifact: ${localPath} / ${blobPath}`)
@@ -259,7 +266,7 @@ async function loadAnalysisHistoryArtifacts(
   repoRoot,
   { token, listImpl = blobList, getImpl = blobGet } = {}
 ) {
-  const dataDir = path.join(repoRoot, DATA_DIR)
+  const dataDir = dataRoot(repoRoot)
   const artifacts = []
 
   try {
@@ -277,7 +284,7 @@ async function loadAnalysisHistoryArtifacts(
     if (error?.code !== 'ENOENT') throw error
   }
 
-  if (artifacts.length > 0) {
+  if (localOnly() || artifacts.length > 0) {
     return artifacts.sort((left, right) => left.pathname.localeCompare(right.pathname))
   }
 
@@ -402,6 +409,8 @@ async function loadLocalStorageCheckpoint(
     logger = console,
   } = {}
 ) {
+  // Never price an old browser export as current SSD holdings.
+  if (localOnly()) return buildSyntheticLocalStorageCheckpoint({ now, token, listImpl, fetchImpl, origin, logger })
   const checkpointPath = path.join(repoRoot, LOCAL_STORAGE_CHECKPOINT_PATH)
   let text
   try {
@@ -991,7 +1000,7 @@ export async function purgeExpiredDailySnapshots({
   logger = console,
   dryRun = false,
 } = {}) {
-  if (!token) {
+  if (!token && !localOnly()) {
     throw new Error('BLOB_READ_WRITE_TOKEN is required for daily snapshot retention')
   }
 
@@ -1261,7 +1270,7 @@ async function generateSnapshotBundle({
   fetchImpl = fetch,
   logger = console,
 } = {}) {
-  if (!token) {
+  if (!token && !localOnly()) {
     throw new Error('BLOB_READ_WRITE_TOKEN is required for daily snapshot worker')
   }
 
@@ -1275,17 +1284,17 @@ async function generateSnapshotBundle({
   })
   const backupState = extractPortfolioStateFromBackup(checkpoint.payload)
   const researchIndex = await readRequiredJsonArtifact(
-    path.join(repoRoot, DATA_DIR, 'research-index.json'),
+    path.join(dataRoot(repoRoot), 'research-index.json'),
     'research-index.json',
     { token, getImpl }
   )
   const strategyBrain = await readRequiredJsonArtifact(
-    path.join(repoRoot, DATA_DIR, 'strategy-brain.json'),
+    path.join(dataRoot(repoRoot), 'strategy-brain.json'),
     'strategy-brain.json',
     { token, getImpl }
   )
   const analysisHistoryIndex = await readRequiredJsonArtifact(
-    path.join(repoRoot, DATA_DIR, 'analysis-history-index.json'),
+    path.join(dataRoot(repoRoot), 'analysis-history-index.json'),
     'analysis-history-index.json',
     { token, getImpl }
   )
@@ -1388,7 +1397,7 @@ export async function runSnapshotWorker({
   releaseRoot = resolveReleaseRoot(),
   logger = console,
 } = {}) {
-  if (!token) {
+  if (!token && !localOnly()) {
     throw new Error('BLOB_READ_WRITE_TOKEN is required for daily snapshot worker')
   }
 

@@ -1,3 +1,5 @@
+import { resolveStorageLocalDataDir } from '../../api/_lib/local-data-root.js'
+import { localOnly } from '../../api/_lib/local-authority.js'
 import fsPromises from 'node:fs/promises'
 import path from 'node:path'
 import { isMainModule } from '../../scripts/lib/is-main-module.mjs'
@@ -482,7 +484,9 @@ async function generateAiMorningNote({
 }
 
 async function loadOwnerHoldings(repoRoot) {
-  const direct = await readJsonFile(path.join(repoRoot, 'data', 'holdings.json'))
+  const dir = localOnly() ? resolveStorageLocalDataDir() : path.join(repoRoot, 'data')
+  const direct = await readJsonFile(path.join(dir, 'holdings.json'))
+  if (localOnly() && (!Array.isArray(direct) || !direct.length)) throw new Error('missing local holdings')
   if (Array.isArray(direct) && direct.length > 0) {
     return {
       holdings: normalizeHoldingRows(direct),

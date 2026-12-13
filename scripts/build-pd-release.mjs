@@ -9,7 +9,7 @@
  *   - src/                        API 執行期相依的 src/lib/、src/data/ 與指定模組
  *   - scripts/                    vercel-api-server、local-preview-server、ensure-server、shioaji 等
  *   - deploy/cd/pd-cd.mjs         CD preflight / activate / healthcheck / rollback 控制腳本
- *   - agent-bridge-standalone/    API 執行期僅用到的 process-topology 與 auth-tiers
+ *   - agent-bridge-standalone/    process-topology、auth-tiers、快照及晨報 worker
  *   - config/                     broker-redaction-env.json 與 launchd 範本
  *   - package.json, package-lock.json, node_modules/ (npm ci --omit=dev --ignore-scripts)
  *   - .jcv-release-manifest.json  API runtime 身分與檔案清單（0600）
@@ -77,7 +77,28 @@ const RUNTIME_DIR_ALLOWLIST = [
   { rel: 'src/data', exts: new Set(['.js', '.mjs', '.cjs', '.json']) },
 ]
 
+const DAILY_FILES = [
+  'scripts/cron/run-cron.mjs',
+  'scripts/cron/jobs.mjs',
+  'scripts/cron/diagnostics.mjs',
+  'scripts/cron/in-process.mjs',
+  'scripts/cron/snapshot-files.mjs',
+  'scripts/lib/taipei-stderr.mjs',
+  'scripts/lib/workspace-root.mjs',
+  'scripts/lib/chips-correctness-gate.mjs',
+  'scripts/lib/roster-group-policies.mjs',
+  'scripts/compute-holdings-price-index.mjs',
+  'scripts/verify-benchmark-price-return.mjs',
+  'scripts/chips-correctness-cron.mjs',
+  'scripts/collect-corporate-action-preannouncements.mjs',
+  'scripts/deep-scan.mjs',
+  'scripts/server-health-report.mjs',
+  'agent-bridge-standalone/workers/morning-note-worker.mjs',
+  'agent-bridge-standalone/workers/snapshot-worker.mjs',
+]
+
 const RUNTIME_FILE_ALLOWLIST = [
+  ...DAILY_FILES,
   'package.json',
   'package-lock.json',
   'src/constants.js',
@@ -110,6 +131,10 @@ const RUNTIME_FILE_ALLOWLIST = [
 ]
 
 const REQUIRED_RELEASE_FILES = [
+  'api/_lib/hpi-runner/worker.js',
+  'scripts/shioaji/collect_close.py',
+  ...DAILY_FILES,
+  'scripts/cron/run-collect-chips.mjs',
   'dist/index.html',
   'package.json',
   'package-lock.json',

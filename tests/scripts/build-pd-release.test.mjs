@@ -19,7 +19,29 @@ import {
   verifyRelease,
 } from '../../scripts/build-pd-release.mjs'
 import { resolveRuntimeReleaseIdentity } from '../../scripts/vercel-api-server-runtime.mjs'
+import { buildTestRelease, writeFakeOverlay } from '../helpers/pd-release-fixture.mjs'
 
+const dailyFiles = [
+  'api/_lib/hpi-runner/worker.js',
+  'scripts/shioaji/collect_close.py',
+  'scripts/cron/run-cron.mjs',
+  'scripts/cron/jobs.mjs',
+  'scripts/cron/diagnostics.mjs',
+  'scripts/cron/in-process.mjs',
+  'scripts/cron/snapshot-files.mjs',
+  'scripts/lib/taipei-stderr.mjs',
+  'scripts/lib/workspace-root.mjs',
+  'scripts/lib/chips-correctness-gate.mjs',
+  'scripts/lib/roster-group-policies.mjs',
+  'scripts/compute-holdings-price-index.mjs',
+  'scripts/verify-benchmark-price-return.mjs',
+  'scripts/chips-correctness-cron.mjs',
+  'scripts/collect-corporate-action-preannouncements.mjs',
+  'scripts/deep-scan.mjs',
+  'scripts/server-health-report.mjs',
+  'agent-bridge-standalone/workers/morning-note-worker.mjs',
+  'agent-bridge-standalone/workers/snapshot-worker.mjs',
+]
 const REPO = process.cwd()
 const API_PLIST = path.join(REPO, 'config', 'launchd', 'local.jcv.pd-api.plist.template')
 const ENSURE_SERVER = path.join(REPO, 'scripts', 'ensure-server.sh')
@@ -64,6 +86,7 @@ function createSyntheticRepo() {
     'src/theme.generated.js',
     'agent-bridge-standalone/server/process-topology.mjs',
     'agent-bridge-standalone/lib/auth-tiers.mjs',
+    ...dailyFiles,
     'scripts/cron/run-collect-chips.mjs',
     'scripts/vercel-api-server.mjs',
     'scripts/vercel-api-server-runtime.mjs',
@@ -78,7 +101,6 @@ function createSyntheticRepo() {
     'scripts/lib/official-corporate-actions.mjs',
     'scripts/lib/podcast-official-events.mjs',
     'scripts/lib/total-return-calc.mjs',
-    'scripts/shioaji/collect_close.py',
     'deploy/cd/pd-cd.mjs',
     'config/broker-redaction-env.json',
     'config/launchd/com.portfolio.local-server.plist.template',
@@ -261,7 +283,7 @@ describe('build-pd-release：不可變 release 打包與驗證', () => {
     expect(() => verifyRelease(releaseDir)).toThrow(/symlink.*node_modules\/\.bin\/demo-cli/)
   })
 
-  it.each(['deploy/cd/pd-cd.mjs', 'scripts/set-login-password.py', 'scripts/prod-check.mjs'])(
+  it.each([...dailyFiles, 'deploy/cd/pd-cd.mjs', 'scripts/set-login-password.py', 'scripts/prod-check.mjs'])(
     '%s 會打包進 release，缺少時 verifyRelease 失敗',
     (file) => {
       const sourceRoot = createSyntheticRepo()
@@ -605,33 +627,6 @@ describe('config/launchd/local.jcv.pd-api.plist.template 與 scripts/ensure-serv
 
 describe('build-pd-release：PD-4 私有覆蓋整合（假對照值）', () => {
   const PD4_SAMPLE_SHA = 'a'.repeat(40)
-  function writeFakeOverlay(dir, replaceFiles) {
-    const overlayPath = path.join(dir, 'private-overlay.json')
-    const payload = {
-      schemaVersion: 1,
-      strings: {
-        zhName: { from: '示範乙', to: '測試甲' },
-        enLower: { from: 'demoinsider', to: 'fakeinsider' },
-        enPascal: { from: 'Demoinsider', to: 'Fakeinsider' },
-        enUpper: { from: 'DEMOINSIDER', to: 'FAKEINSIDER' },
-      },
-      fileRenames: [
-        { from: 'src/seedDataDemoinsider.js', to: 'src/seedDataFakeinsider.js' },
-        { from: 'scripts/run-demoinsider-analysis.mjs', to: 'scripts/run-fakeinsider-analysis.mjs' },
-      ],
-      stockCode: {
-        from: '9990',
-        to: '1234',
-        replaceFiles,
-        preserveFiles: ['tests/api/valuation.test.js', 'tests/lib/stockClassifier.test.js'],
-      },
-    }
-    fs.mkdirSync(path.dirname(overlayPath), { recursive: true })
-    fs.writeFileSync(overlayPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
-    fs.chmodSync(overlayPath, 0o600)
-    return overlayPath
-  }
-
   it('預設必須套用私有覆蓋：找不到對照檔時 fail closed，且同時指定 --no-private-overlay 會衝突', () => {
     const sourceRoot = createSyntheticRepo()
     const outRoot = makeTempDir('pd4-missing-out-')
@@ -794,41 +789,10 @@ describe('build-pd-release：PD-4 私有覆蓋整合（假對照值）', () => {
   })
 
   it('真實 repo 打包（合成 dist，套用假對照檔，免 install）通過相對模組檢查、零殘留且 SHA256SUMS 一致', () => {
-    const outRoot = makeTempDir('pd4-real-out-')
-    const cfgDir = makeTempDir('pd4-real-cfg-')
-    const fakeDist = makeTempDir('pd4-real-dist-')
-    const receiptPath = path.join(makeTempDir('pd4-real-rcpt-'), 'overlay-receipt.json')
-    writeFile(path.join(fakeDist, 'index.html'), '<!doctype html><title>real-overlay-smoke</title>\n')
-    writeFile(path.join(fakeDist, 'assets', 'main.js'), 'console.log("ok");\n')
-
-    const overlayPath = writeFakeOverlay(cfgDir, [
-      'src/seedDataDemoinsider.js',
-      'src/seedData.js',
-      'src/components/Header.jsx',
-      'src/lib/viewModeContract.js',
-      'src/data/companyProfiles.json',
-      'src/data/themeClassification.json',
-      'api/_lib/portfolio-policy.js',
-      'api/_lib/trade-audit.js',
-      'api/_lib/morning-note.js',
-      'scripts/run-demoinsider-analysis.mjs',
-      'agent-bridge-standalone/workers/morning-note-worker.mjs',
-      'agent-bridge-standalone/workers/tw-events-worker.mjs',
-    ])
-
-    const summary = buildRelease({
-      sourceRoot: REPO,
-      outRoot,
-      sha: PD4_SAMPLE_SHA,
-      dist: fakeDist,
-      privateOverlay: overlayPath,
-      overlayReceipt: receiptPath,
-      skipBuild: true,
-      skipInstall: true,
-      allowDirty: true,
-    })
-
-    const releaseDir = summary.releaseDir
+    const { releaseDir, overlayReceiptPath: receiptPath } = buildTestRelease(
+      makeTempDir('pd4-real-out-'),
+      PD4_SAMPLE_SHA
+    )
     expect(fs.existsSync(path.join(releaseDir, 'src', 'seedDataDemoinsider.js'))).toBe(false)
     expect(fs.existsSync(path.join(releaseDir, 'src', 'seedDataFakeinsider.js'))).toBe(true)
     expect(

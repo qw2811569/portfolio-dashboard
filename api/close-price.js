@@ -38,7 +38,7 @@ function todayTaipeiYmd(when = new Date()) {
  * use the authoritative post-close price. Equities/ETFs only — warrants/index/
  * bonds are not collected (they keep their FinMind valuation).
  */
-async function handler(req, res) {
+export async function handler(req, res) {
   // Default fail-closed: only a fully resolved success below is CDN-cacheable.
   res.setHeader('Cache-Control', 'no-store, max-age=0')
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' })

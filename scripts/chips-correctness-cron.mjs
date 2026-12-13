@@ -456,7 +456,7 @@ export async function runChipsCorrectnessCron(options = {}) {
   const readRecent =
     deps.readRecentSnapshots ||
     ((d) => readRecentChipsSnapshots(d, CHIPS_BASELINE_CALENDAR_DAYS))
-  const writeArtifact = deps.writeArtifact || defaultWriteArtifact
+  const writeArtifact = deps.writeArtifact || ((report) => defaultWriteArtifact(report, options.outputDir))
   const markSuccess = deps.markSuccess || defaultMarkSuccess
   const markFailure = deps.markFailure || defaultMarkFailure
 
@@ -688,12 +688,12 @@ async function defaultReadCollectMarker() {
   return readLastSuccessMarker(COLLECT_JOB, { access: 'private', logger: console })
 }
 
-async function defaultWriteArtifact(report) {
-  await mkdir(ARTIFACT_DIR, { recursive: true })
-  await atomicWriteFile(path.join(ARTIFACT_DIR, 'latest.json'), JSON.stringify(report, null, 2))
-  await atomicWriteFile(path.join(ARTIFACT_DIR, 'latest.md'), renderReportMarkdown(report))
+async function defaultWriteArtifact(report, outputDir = ARTIFACT_DIR) {
+  await mkdir(outputDir, { recursive: true })
+  await atomicWriteFile(path.join(outputDir, 'latest.json'), JSON.stringify(report, null, 2))
+  await atomicWriteFile(path.join(outputDir, 'latest.md'), renderReportMarkdown(report))
   await atomicWriteFile(
-    path.join(ARTIFACT_DIR, `${report.targetDate}.json`),
+    path.join(outputDir, `${report.targetDate}.json`),
     JSON.stringify(report, null, 2)
   )
 }

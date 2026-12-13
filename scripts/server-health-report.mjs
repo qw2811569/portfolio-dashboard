@@ -22,6 +22,8 @@ import {
   isFomcCalendarStale,
 } from '../src/lib/calendarFixedEvents.js'
 import { hostOverrideOf, resolveGithubToken, TARGET_HOST } from './lib/github-token.mjs'
+import { resolveLastTradingDayKey } from '../src/lib/market.js'
+import { formatTaipeiDate } from '../src/lib/datetime.js'
 import { provenClosedMarketStatus } from '../api/_lib/chips/market-closed-day.js'
 
 const moduleUrl = new URL(import.meta.url)
@@ -49,7 +51,7 @@ export function discoverRequiredTimers(timerDir = DEFAULT_SYSTEMD_TIMER_DIR) {
 
 // deploy/systemd is the canonical registry. Adding a jcv-*.timer file automatically
 // enrolls the unit in both the installed-timer and failed-journal health gates.
-export const REQUIRED_TIMERS = Object.freeze(discoverRequiredTimers())
+export const REQUIRED_TIMERS = Object.freeze(existsSync(DEFAULT_SYSTEMD_TIMER_DIR) ? discoverRequiredTimers() : [])
 
 export const CRON_MARKER_JOBS = Object.freeze([
   { job: 'compute-valuations', cadence: 'daily', maxDayGap: 1, access: 'private' },
@@ -622,6 +624,7 @@ async function checkHttp(checks, { apiOrigin, publicOrigin, fetchImpl, headers }
 }
 
 async function checkTimers(checks, { runCommand }) {
+  if (!REQUIRED_TIMERS.length) throw new Error('missing systemd timer registry')
   const result = await runCommand('systemctl', [
     'list-timers',
     '--all',
@@ -1541,6 +1544,44 @@ async function pruneOldDatedReports(outputDir, retentionDays, now, logger = cons
   return { pruned }
 }
 
+// Local releases have no systemd registry, PM2, journal or VM webhook.
+// The night audit checks the last completed Taipei day, including weekends.
+async function localHealth(root, now, outputDir, writeFiles) {
+  const checks = []
+  const cursor = new Date(formatTaipeiDate(now) + 'T00:00:00Z')
+  cursor.setUTCDate(cursor.getUTCDate() - 1)
+  const yesterday = cursor.toISOString().slice(0, 10)
+  const market = resolveLastTradingDayKey(yesterday)
+  const expected = [
+    ['close-price', 'close-price/' + market + '.json', value => value.date === market],
+    ['daily-snapshot', 'snapshot/daily-manifest/' + yesterday + '.json', value => value.snapshotDate === yesterday],
+    ['daily-analysis', 'analysis-history-index.json', value => value.reports?.some(row =>
+      (row.finmindConfirmation?.expectedMarketDate ?? row.expectedMarketDate) === market && ['succeeded','partial'].includes(row.analysisStatus))],
+    ['morning-note', 'snapshot/morning-note/' + market + '.json', value => value.marketDate === market && value.status !== 'failed'],
+    ['news', 'news-feed/latest.json', value => isCurrent(value.collectedAt, market)],
+    ['events', 'daily-events/latest.json', value => isCurrent(value.generatedAt, market)],
+    ['finmind', 'finmind-health/finmind-tier-health.json', value => isCurrent(value.updatedAt, yesterday)],
+    ['chips', 'chips-correctness/latest.json', value => value.targetDate === market && value.ran && value.status !== 'degraded'],
+  ]
+  function isCurrent(stamp, date) {
+    const time = Date.parse(stamp)
+    return Number.isFinite(time) && time <= now.getTime() && formatTaipeiDate(new Date(time)) >= date
+  }
+  for (const [id, key, validate] of expected) {
+    let ok = false
+    try {
+      ok = Boolean(validate(JSON.parse(await readFile(path.join(root, key), 'utf8'))))
+    } catch {
+      // Missing or unreadable is a failed check. Never copy private payloads to reports.
+    }
+    addCheck(checks, {id, label: id, ok, details: {market, yesterday}})
+  }
+  const summary = summarize(checks)
+  const report = {ok:summary.ok, generatedAt:now.toISOString(),apiOrigin:'local',publicOrigin:'local',summary,checks}
+  const output = writeFiles === false ? null : await writeReports(report, outputDir)
+  return {report, output, exitCode:report.ok ? 0 : 1}
+}
+
 export async function runServerHealthReport(options = {}) {
   const now = options.now || new Date()
   const checks = []
@@ -1555,6 +1596,7 @@ export async function runServerHealthReport(options = {}) {
   const outputDir = path.resolve(
     options.outputDir || process.env.SERVER_HEALTH_OUTPUT_DIR || DEFAULT_OUTPUT_DIR
   )
+  if (options.localRoot) return localHealth(options.localRoot, now, outputDir, options.writeFiles)
   const fetchImpl = options.fetchImpl || fetch
   const runCommand = options.runCommand || execCommandText
   const readMarker = options.readMarker || readLastSuccessMarker

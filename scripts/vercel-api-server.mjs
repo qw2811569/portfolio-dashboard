@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import './lib/taipei-stderr.mjs'
 
 import express from 'express'
 import fs from 'node:fs/promises'

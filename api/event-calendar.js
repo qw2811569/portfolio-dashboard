@@ -1194,7 +1194,7 @@ export async function fetchMopsDerivedEvents(
     const dayEvents = []
 
     try {
-      const response = await fetch(`${origin}/api/mops-announcements?${params.toString()}`, {
+      const response = await (req?.internalFetch ?? fetch)(`${origin}/api/mops-announcements?${params.toString()}`, {
         signal: mergeAbortSignals(signal, 3000),
         headers: buildInternalAuthHeaders(),
       })
@@ -1521,7 +1521,7 @@ export function parseRequestedCodes(codes) {
   return result
 }
 
-async function handler(req, res) {
+export async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' })
 
   const { codes, range = '30', fast = '', detail = '' } = req.query

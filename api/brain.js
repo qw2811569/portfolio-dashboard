@@ -244,7 +244,7 @@ function mapHoldingsMetaReadResult({ payload, meta }) {
   }
 }
 
-async function mapHoldingsReadAction() {
+export async function mapHoldingsReadAction() {
   let result
   try {
     result = await readBrainObjectWithMeta(LEGACY_HOLDINGS_KEY, {

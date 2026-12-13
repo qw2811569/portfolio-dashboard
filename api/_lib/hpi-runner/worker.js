@@ -3,6 +3,7 @@
 // PR-HPI-3e: IPC-only worker and one-shot strict roster enumerator (§3.7 B/C/G).
 import { isMainModule } from '../../../scripts/lib/is-main-module.mjs'
 import { notifyAlert as deliverAlert } from '../../../scripts/notify-alert.mjs'
+import { localOnly } from '../local-authority.js'
 import { acquireRequestAuthorization } from '../gcs-storage.js'
 import { createRunReceipt, readHead, runIdFrom } from '../holdings-price-index-store.js'
 import * as hpiStore from '../holdings-price-index-store.js'
@@ -284,7 +285,7 @@ export async function runWorker(options = {}) {
       return error ? 2 : 0
     }
     try {
-      const acquired = await withDeadline(
+      const acquired = localOnly() || await withDeadline(
         (signal) =>
           (deps.acquireAuthorization ?? acquireRequestAuthorization)({
             bucketName: process.env.GCS_BUCKET_PRIVATE,

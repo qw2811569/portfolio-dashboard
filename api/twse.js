@@ -38,7 +38,7 @@ function sendDegradedQuoteResponse(res, detail = 'upstream unavailable') {
   })
 }
 
-async function handler(req, res) {
+export async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-cache, no-store')
 
   if (req.method !== 'GET') {

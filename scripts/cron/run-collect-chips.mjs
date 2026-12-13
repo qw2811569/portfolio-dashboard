@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import '../lib/taipei-stderr.mjs'
 // Exit 0 published / already collected / closed, 2 invalid arguments or configuration,
 // 3 missing inputs or insufficient post-close coverage, 4 storage/lock error,
 // 5 another collector holds the lock. A range stops at its first failed date.

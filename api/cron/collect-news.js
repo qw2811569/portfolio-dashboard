@@ -694,105 +694,8 @@ export default async function handler(req, res) {
   const token = getBlobToken()
   if (!token) return res.status(500).json({ error: 'blob token not configured' })
 
-  // F-#133: wrap work + marker writes inside withCronLock. Two parallel news collectors would
-  // otherwise race on news-feed/latest.json and produce interleaved/phantom coverage rows.
   try {
-    const result = await withCronLock(CRON_LOCK_NAME, { ttlMs: CRON_LOCK_TTL_MS }, async () => {
-      try {
-        const origin = resolveInternalApiOrigin(req)
-        const tracked = await loadNewsTrackedStocks({ logger: console, origin })
-        const feed = await collectNewsFeed({ stocks: tracked.trackedStocks, logger: console })
-        feed.trackedStocksSource = tracked.source
-        feed.trackedStocksSyncedAt = tracked.lastSyncedAt || null
-
-        // Freshness contract (3-state). Only count stocks that were actually FETCHED — 'excluded' rows
-        // (ETF/warrants/indices that are never queried) are not news targets and must not dilute any ratio.
-        const fetchedStocks = Object.values(feed.coverage?.byStock || {}).filter(
-          (entry) => entry?.status !== 'excluded'
-        )
-        const failedCount = fetchedStocks.filter((entry) => entry?.status === 'failed').length
-
-        // NO-OP: nothing was fetchable this run (universe is empty or entirely excluded ETF/warrants). This is
-        // neither fresh output nor an outage — leave the marker AND skip the writes so we never clobber the last
-        // good feed with a blank one.
-        if (fetchedStocks.length === 0) {
-          return {
-            status: 200,
-            body: {
-              ok: true,
-              outcome: 'noop',
-              reason: 'no_fetchable_stocks',
-              stockCount: feed.stockCount,
-              rawCount: feed.rawCount,
-              mergedCount: feed.mergedCount,
-              trackedStocksSource: feed.trackedStocksSource,
-            },
-          }
-        }
-
-        // TOTAL OUTAGE: every fetched stock errored (throttle / 5xx / network across the board). The empty feed
-        // is an upstream outage, not "no news today" — writing it would clobber the last good feed (defeating the
-        // walk-back the news page relies on) and an unconditional markCronSuccess would report stale-green. Mark
-        // FAILURE, skip the destructive writes, and return HTTP 500 so the systemd runner's `curl -fsSL` surfaces
-        // the outage immediately (a 200 would look healthy to systemd and only the once-daily marker checker,
-        // needing 3 consecutive failures, would ever notice). `outcome`/`reason` carry the machine-readable detail.
-        const totalFailure = failedCount === fetchedStocks.length
-        if (totalFailure) {
-          await markCronOutcome('collect-news', {
-            produced: false,
-            error: new Error(`all ${fetchedStocks.length} news fetches failed`),
-            token,
-            readLastSuccessImpl: readLastSuccess,
-            writeLastSuccessImpl: writeLastSuccess,
-            logger: console,
-          })
-          return {
-            status: 500,
-            body: {
-              ok: false,
-              outcome: 'failed',
-              reason: 'all_news_fetches_failed',
-              stockCount: feed.stockCount,
-              rawCount: feed.rawCount,
-              mergedCount: feed.mergedCount,
-              trackedStocksSource: feed.trackedStocksSource,
-            },
-          }
-        }
-
-        await writeNewsFeed(feed, { token })
-        await writeNewsFeedCoverage(feed.coverage, { token })
-        await markCronOutcome('collect-news', {
-          produced: true,
-          token,
-          readLastSuccessImpl: readLastSuccess,
-          writeLastSuccessImpl: writeLastSuccess,
-          logger: console,
-        })
-        return {
-          status: 200,
-          body: {
-            ok: true,
-            stockCount: feed.stockCount,
-            rawCount: feed.rawCount,
-            mergedCount: feed.mergedCount,
-            trackedStocksSource: feed.trackedStocksSource,
-          },
-        }
-      } catch (error) {
-        console.error('[collect-news] handler failed:', error)
-        // Exception path must mark FAILURE too — a thrown handler otherwise leaves the prior stale-green marker.
-        await markCronOutcome('collect-news', {
-          produced: false,
-          error,
-          token,
-          readLastSuccessImpl: readLastSuccess,
-          writeLastSuccessImpl: writeLastSuccess,
-          logger: console,
-        }).catch((markError) => console.error('[collect-news] markCronFailure failed:', markError))
-        return { status: 500, body: { error: error?.message || 'collect news failed' } }
-      }
-    })
+    const result = await runNewsJob({ token, origin: resolveInternalApiOrigin(req) })
     return res.status(result.status).json(result.body)
   } catch (lockError) {
     if (lockError?.code === 'ELOCKED') {
@@ -811,4 +714,117 @@ export default async function handler(req, res) {
       error: 'cron_lock_failed',
     })
   }
+}
+
+export async function runNewsJob({
+  token = getBlobToken(),
+  origin,
+  allowSeedDataFallback = true,
+  fetchImpl,
+} = {}) {
+  // F-#133: wrap work + marker writes inside withCronLock. Two parallel news collectors would
+  // otherwise race on news-feed/latest.json and produce interleaved/phantom coverage rows.
+  return await withCronLock(CRON_LOCK_NAME, { ttlMs: CRON_LOCK_TTL_MS }, async () => {
+    try {
+      const tracked = await loadNewsTrackedStocks({
+        logger: console,
+        origin,
+        allowSeedDataFallback,
+      })
+      const feed = await collectNewsFeed({
+        stocks: tracked.trackedStocks,
+        logger: console,
+        fetchImpl,
+      })
+      feed.trackedStocksSource = tracked.source
+      feed.trackedStocksSyncedAt = tracked.lastSyncedAt || null
+
+      // Freshness contract (3-state). Only count stocks that were actually FETCHED — 'excluded' rows
+      // (ETF/warrants/indices that are never queried) are not news targets and must not dilute any ratio.
+      const fetchedStocks = Object.values(feed.coverage?.byStock || {}).filter(
+        (entry) => entry?.status !== 'excluded'
+      )
+      const failedCount = fetchedStocks.filter((entry) => entry?.status === 'failed').length
+
+      // NO-OP: nothing was fetchable this run (universe is empty or entirely excluded ETF/warrants). This is
+      // neither fresh output nor an outage — leave the marker AND skip the writes so we never clobber the last
+      // good feed with a blank one.
+      if (fetchedStocks.length === 0) {
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            outcome: 'noop',
+            reason: 'no_fetchable_stocks',
+            stockCount: feed.stockCount,
+            rawCount: feed.rawCount,
+            mergedCount: feed.mergedCount,
+            trackedStocksSource: feed.trackedStocksSource,
+          },
+        }
+      }
+
+      // TOTAL OUTAGE: every fetched stock errored (throttle / 5xx / network across the board). The empty feed
+      // is an upstream outage, not "no news today" — writing it would clobber the last good feed (defeating the
+      // walk-back the news page relies on) and an unconditional markCronSuccess would report stale-green. Mark
+      // FAILURE, skip the destructive writes, and return HTTP 500 so the systemd runner's `curl -fsSL` surfaces
+      // the outage immediately (a 200 would look healthy to systemd and only the once-daily marker checker,
+      // needing 3 consecutive failures, would ever notice). `outcome`/`reason` carry the machine-readable detail.
+      const totalFailure = failedCount === fetchedStocks.length
+      if (totalFailure) {
+        await markCronOutcome('collect-news', {
+          produced: false,
+          error: new Error(`all ${fetchedStocks.length} news fetches failed`),
+          token,
+          readLastSuccessImpl: readLastSuccess,
+          writeLastSuccessImpl: writeLastSuccess,
+          logger: console,
+        })
+        return {
+          status: 500,
+          body: {
+            ok: false,
+            outcome: 'failed',
+            reason: 'all_news_fetches_failed',
+            stockCount: feed.stockCount,
+            rawCount: feed.rawCount,
+            mergedCount: feed.mergedCount,
+            trackedStocksSource: feed.trackedStocksSource,
+          },
+        }
+      }
+
+      await writeNewsFeed(feed, { token })
+      await writeNewsFeedCoverage(feed.coverage, { token })
+      await markCronOutcome('collect-news', {
+        produced: true,
+        token,
+        readLastSuccessImpl: readLastSuccess,
+        writeLastSuccessImpl: writeLastSuccess,
+        logger: console,
+      })
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          stockCount: feed.stockCount,
+          rawCount: feed.rawCount,
+          mergedCount: feed.mergedCount,
+          trackedStocksSource: feed.trackedStocksSource,
+        },
+      }
+    } catch (error) {
+      console.error('[collect-news] handler failed:', error)
+      // Exception path must mark FAILURE too — a thrown handler otherwise leaves the prior stale-green marker.
+      await markCronOutcome('collect-news', {
+        produced: false,
+        error,
+        token,
+        readLastSuccessImpl: readLastSuccess,
+        writeLastSuccessImpl: writeLastSuccess,
+        logger: console,
+      }).catch((markError) => console.error('[collect-news] markCronFailure failed:', markError))
+      return { status: 500, body: { error: error?.message || 'collect news failed' } }
+    }
+  })
 }

@@ -1554,7 +1554,7 @@ function buildDegradedPayload({ dataset, code, startDate, endDate, reason, error
   }
 }
 
-async function handler(req, res) {
+export async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' })
 
   const {

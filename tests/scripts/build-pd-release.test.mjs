@@ -20,6 +20,26 @@ import {
 } from '../../scripts/build-pd-release.mjs'
 import { resolveRuntimeReleaseIdentity } from '../../scripts/vercel-api-server-runtime.mjs'
 
+const dailyFiles = [
+  'api/_lib/hpi-runner/worker.js',
+  'scripts/shioaji/collect_close.py',
+  'scripts/cron/run-cron.mjs',
+  'scripts/cron/jobs.mjs',
+  'scripts/cron/in-process.mjs',
+  'scripts/cron/snapshot-files.mjs',
+  'scripts/lib/taipei-stderr.mjs',
+  'scripts/lib/workspace-root.mjs',
+  'scripts/lib/chips-correctness-gate.mjs',
+  'scripts/lib/roster-group-policies.mjs',
+  'scripts/compute-holdings-price-index.mjs',
+  'scripts/verify-benchmark-price-return.mjs',
+  'scripts/chips-correctness-cron.mjs',
+  'scripts/collect-corporate-action-preannouncements.mjs',
+  'scripts/deep-scan.mjs',
+  'scripts/server-health-report.mjs',
+  'agent-bridge-standalone/workers/morning-note-worker.mjs',
+  'agent-bridge-standalone/workers/snapshot-worker.mjs',
+]
 const REPO = process.cwd()
 const API_PLIST = path.join(REPO, 'config', 'launchd', 'local.jcv.pd-api.plist.template')
 const ENSURE_SERVER = path.join(REPO, 'scripts', 'ensure-server.sh')
@@ -64,6 +84,7 @@ function createSyntheticRepo() {
     'src/theme.generated.js',
     'agent-bridge-standalone/server/process-topology.mjs',
     'agent-bridge-standalone/lib/auth-tiers.mjs',
+    ...dailyFiles,
     'scripts/cron/run-collect-chips.mjs',
     'scripts/vercel-api-server.mjs',
     'scripts/vercel-api-server-runtime.mjs',
@@ -77,7 +98,6 @@ function createSyntheticRepo() {
     'scripts/lib/official-corporate-actions.mjs',
     'scripts/lib/podcast-official-events.mjs',
     'scripts/lib/total-return-calc.mjs',
-    'scripts/shioaji/collect_close.py',
     'deploy/cd/pd-cd.mjs',
     'config/broker-redaction-env.json',
     'config/launchd/com.portfolio.local-server.plist.template',
@@ -260,7 +280,7 @@ describe('build-pd-release：不可變 release 打包與驗證', () => {
     expect(() => verifyRelease(releaseDir)).toThrow(/symlink.*node_modules\/\.bin\/demo-cli/)
   })
 
-  it.each(['deploy/cd/pd-cd.mjs', 'scripts/set-login-password.py'])(
+  it.each([...dailyFiles, 'deploy/cd/pd-cd.mjs', 'scripts/set-login-password.py'])(
     '%s 會打包進 release，缺少時 verifyRelease 失敗',
     (file) => {
       const sourceRoot = createSyntheticRepo()

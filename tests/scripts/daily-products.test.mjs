@@ -1,0 +1,468 @@
+// @vitest-environment node
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import fs from 'node:fs'
+import path from 'node:path'
+import os from 'node:os'
+import { runCron } from '../../scripts/cron/run-cron.mjs'
+import { executeJob } from '../../scripts/cron/jobs.mjs'
+import {
+  buildTrackedStocksSnapshot,
+  writeTrackedStocksSnapshot,
+} from '../../api/_lib/tracked-stocks.js'
+import { warmFixture } from '../fixtures/finmind-warm.js'
+
+const day = '2026-12-14'
+const now = new Date(day + 'T22:00:00+08:00')
+const code = '9999'
+let root
+const read = (file) => fs.readFileSync(path.join(root, file), 'utf8')
+function put(file, value) {
+  const full = path.join(root, file)
+  fs.mkdirSync(path.dirname(full), { recursive: true })
+  fs.writeFileSync(full, JSON.stringify(value))
+}
+vi.mock('../../scripts/notify-alert.mjs', () => ({
+  notifyAlert: vi.fn(async () => ({ delivered: true })),
+  resolveAlert: vi.fn(),
+  checkDailySnapshotFreshnessAlert: vi.fn(),
+}))
+vi.mock('../../api/_lib/finmind-governor.js', async (original) => ({
+  ...(await original()),
+  queryFinMindDataset: vi.fn(async (dataset, { code, startDate, endDate }) => {
+    if (!startDate || !endDate || dataset === 'news') return []
+    const input = new URL('https://fixture.invalid')
+    input.search = new URLSearchParams({
+      start_date: startDate,
+      end_date: endDate,
+      dataset,
+      code,
+    }).toString()
+    return warmFixture(input).data.map(({ date }) => ({
+      date,
+      stock_id: code,
+      close: 100,
+      open: 100,
+      max: 100,
+      min: 100,
+      Trading_Volume: 10,
+      Trading_money: 1000,
+      spread: 0,
+      Trading_turnover: 10,
+      PER: 10,
+      PBR: 2,
+      dividend_yield: 1,
+      name: 'Foreign_Investor',
+      buy: 3,
+      sell: 2,
+      MarginPurchaseYesterdayBalance: 10,
+      ShortSaleYesterdayBalance: 11,
+      MarginPurchaseTodayBalance: 12,
+      ShortSaleTodayBalance: 10,
+      ForeignInvestmentShares: 12,
+      ForeignInvestmentSharesRatio: 4,
+    }))
+  }),
+}))
+vi.mock('../../src/lib/dataAdapters/twseMarginAdapter.js', async (original) => ({
+  ...(await original()),
+  fetchMarginFromOfficialSourceResult: async (code, { startDate, endDate }) => {
+    const input = new URL('https://fixture.invalid')
+    input.search = new URLSearchParams({
+      start_date: startDate,
+      end_date: endDate,
+      dataset: 'margin',
+      code,
+    }).toString()
+    const result = warmFixture(input)
+    return {
+      data: result.data.map((row) => ({ ...row, marginBalance: 12, shortBalance: 10 })),
+      provenance: { ...result.provenance, source: 'twse' },
+    }
+  },
+}))
+vi.mock('../../api/analyst-reports.js', async (original) => ({
+  ...(await original()),
+  runAnalystReportsPipeline: vi.fn(async (stock) => ({
+    ...stock,
+    fetchedAt: now.toISOString(),
+    reports: [],
+    items: [],
+  })),
+}))
+vi.mock('../../src/lib/dataAdapters/finmindValuationAdapter.js', async (original) => ({
+  ...(await original()),
+  fetchHistoricalPerBandValuation: vi.fn(async () => ({
+    computedAt: now.toISOString(),
+    method: 'fixture',
+  })),
+}))
+beforeEach(async () => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'daily-'))
+  vi.resetModules()
+  vi.stubEnv('PD_STORAGE_LOCAL_ONLY', '1')
+  vi.stubEnv('STORAGE_LOCAL_DATA_DIR', root)
+  vi.stubEnv('WORKSPACE_ROOT', root)
+  vi.stubEnv('FINMIND_CACHE_DIR', '')
+  vi.stubEnv('HOLDINGS_EVIDENCE_DATA_DIR', '')
+  vi.stubEnv('SHIOAJI_COLLECTOR_PYTHON', path.join(root, 'collector'))
+  const stamp = day + 'T13:30:00+08:00'
+  const payload = {
+    date: day,
+    asOf: stamp,
+    prices: { [code]: { close: 100, ts: stamp, exchange: 'TSE' } },
+    errors: [],
+  }
+  fs.writeFileSync(
+    path.join(root, 'collector'),
+    "#!/bin/sh\necho '" + JSON.stringify(payload) + "'\n",
+    { mode: 0o700 }
+  )
+  vi.stubEnv('EVENT_COLLECTION_CODES', '')
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => {
+      throw new Error('offline')
+    })
+  )
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(now)
+  put('holdings.json', [{ code, name: '測試', qty: 10, price: 100, cost: 90 }])
+  await writeTrackedStocksSnapshot(
+    'me',
+    buildTrackedStocksSnapshot({
+      portfolioId: 'me',
+      stocks: [{ code, name: '測試', type: '股票' }],
+      now,
+    })
+  )
+})
+afterEach(() => {
+  const selfCalls = fetch.mock.calls.filter(
+    ([url]) =>
+      String(url).includes('/api/') &&
+      /^https?:\/\/(localhost|127[.]|internal[.]invalid)/.test(String(url))
+  )
+  expect.soft(selfCalls).toHaveLength(0)
+  vi.useRealTimers()
+  vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
+  fs.rmSync(root, { recursive: true, force: true })
+})
+async function twice(job, file) {
+  const execute = vi.fn(executeJob)
+  const run = () => runCron([job], { now, execute })
+  const status = await run()
+  if (status === 4) await execute.mock.results[0]?.value
+  expect(status).toBe(0)
+  const before = read(file)
+  expect(before.length).toBeGreaterThan(1)
+  expect(await run()).toBe(0)
+  expect(read(file)).toBe(before)
+  expect(execute).toHaveBeenCalledTimes(1)
+}
+it('collect-news writes feed and coverage', async () => {
+  fetch.mockImplementation(async () => new Response('<rss><channel></channel></rss>'))
+  await twice('collect-news', 'news-feed/latest.json')
+  expect(JSON.parse(read('news-feed/coverage/latest.json'))).toBeTruthy()
+})
+it('collect-daily-events stores calendar results', async () =>
+  twice('collect-daily-events', 'daily-events/latest.json'))
+it('collect-target-prices materializes the accepted analyst snapshot', async () => {
+  await twice('collect-target-prices', 'target-prices/' + code + '.json')
+  expect(JSON.parse(read('analyst-reports/' + code + '.json')).fetchedAt).toBe(now.toISOString())
+})
+it('compute-valuations uses the local roster', async () => {
+  await close()
+  await twice('compute-valuations', 'valuation/' + code + '.json')
+})
+it('finmind-health writes the tier check', async () => {
+  vi.stubEnv('FINMIND_TOKEN', 'fixture')
+  fetch.mockImplementation(async () =>
+    Response.json({
+      level_title: 'Backer',
+      BackerInfo: { subscription_expired_date: '2027-06-01' },
+    })
+  )
+  await twice('finmind-health', 'finmind-health/finmind-tier-health.json')
+})
+it('archives the four corporate action tables', async () => {
+  const files = {
+    TWTC9U: 'twse/twtc9u-current.json',
+    TWTB7U: 'twse/twtb7u-current.json',
+    pvChgAnn: 'tpex/pvchgann-current-2026-09-11.json',
+    decap: 'tpex/decap-current-2026-09-11.json',
+  }
+  fetch.mockImplementation(
+    async (url) =>
+      new Response(
+        fs.readFileSync(
+          'tests/fixtures/corporate-actions/' +
+            files[Object.keys(files).find((key) => String(url).includes('/' + key))]
+        )
+      )
+  )
+  await twice(
+    'collect-corporate-action-preannouncements',
+    'cron-runs/collect-corporate-action-preannouncements/' + day + '.json'
+  )
+  expect(
+    fs
+      .readdirSync(path.join(root, 'corporate-actions'), { recursive: true })
+      .filter((f) => f.endsWith('index.json'))
+  ).toHaveLength(4)
+})
+it.each(['price', 'institutional', 'margin', 'shareholding', 'valuation'])(
+  'warms %s through the real day cache',
+  async (dataset) => {
+    await twice(
+      'warm-finmind-dataset@' + dataset,
+      'finmind-cache/day/' + dataset + '/' + code + '/' + day + '.json'
+    )
+  },
+  30000
+)
+it.each(['deep-scan', 'server-health'])(
+  'runs %s against previous-day products without VM probes',
+  async (job) => {
+    const date = '2026-12-11'
+    put('close-price/' + date + '.json', { date })
+    put('snapshot/daily-manifest/2026-12-13.json', { snapshotDate: '2026-12-13' })
+    put('snapshot/morning-note/' + date + '.json', { marketDate: date, status: 'fresh' })
+    put('analysis-history-index.json', {
+      reports: [{ expectedMarketDate: date, analysisStatus: 'succeeded' }],
+    })
+    put('daily-events/latest.json', { generatedAt: now.toISOString() })
+    put('news-feed/latest.json', { collectedAt: now.toISOString() })
+    put('finmind-health/finmind-tier-health.json', { updatedAt: now.toISOString() })
+    put('chips-correctness/latest.json', { targetDate: date, ran: true })
+    await twice(job, job + '/latest.md')
+    expect(fetch).not.toHaveBeenCalled()
+  }
+)
+async function close() {
+  await twice('collect-close', 'close-price/' + day + '.json')
+  expect(JSON.parse(read('holdings-evidence/portfolios/me/' + day + '.json')).economicDate).toBe(
+    day
+  )
+}
+async function snapshot() {
+  await close()
+  put('research-index.json', { schemaVersion: 1, items: [] })
+  put('strategy-brain.json', { schemaVersion: 4, rules: [] })
+  put('analysis-history-index.json', { schemaVersion: 1, reports: [] })
+  await twice('daily-snapshot', 'snapshot/daily-manifest/' + day + '.json')
+  expect(
+    JSON.parse(read('portfolio-snapshots/portfolios__me__snapshots__' + day + '.json')).date
+  ).toBe(day)
+}
+it('seals close and holdings, publishes the snapshot and its portfolio', snapshot, 20000)
+it('runs benchmark verification and saves the verdict state', async () => {
+  await twice('benchmark-lane-verify', 'benchmark-verify/snapshot__benchmark-verify__state.json')
+}, 30000)
+vi.mock('../../api/_lib/ai-provider.js', async (original) => ({
+  ...(await original()),
+  ensureAiConfigured: () => {},
+  callAiRaw: vi.fn(async (payload) => {
+    if (!payload.messages[0].content.startsWith('{'))
+      return {
+        content: [
+          {
+            type: 'text',
+            text: [
+              '## 今日總結',
+              '本日觀察摘要。',
+              '## 📈 STOCK_SIGNALS',
+              '```json',
+              JSON.stringify({
+                schemaVersion: 1,
+                STOCK_SIGNALS: [
+                  {
+                    code,
+                    name: '測試',
+                    signal: '順風 · 加碼有理',
+                    convictionTier: 'medium',
+                    coverageStatus: 'ok',
+                    verdict: '今日收盤高於前日，明天檢查量能。',
+                    evidenceBullets: ['收盤價 100', '前日收盤 99'],
+                    tags: ['測試'],
+                    missingData: [],
+                  },
+                ],
+              }),
+              '```',
+            ].join('\n'),
+          },
+        ],
+      }
+    const prompt = JSON.parse(payload.messages[0].content)
+    return {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            accuracyStatus: 'pass',
+            confidence: 0.9,
+            headline: '先看公開資訊',
+            summary: '今日公告摘要',
+            lead: '留意公告日期與進度。',
+            items: prompt.items.map((item) => ({
+              sourceId: item.id,
+              tone: 'watch',
+              title: '公司公告',
+              body: '留意公告日期。',
+            })),
+          }),
+        },
+      ],
+    }
+  }),
+}))
+it('writes a morning note without Blob or HTTP self calls', async () => {
+  await twice('morning-note', 'snapshot/morning-note/' + day + '.json')
+}, 20000)
+it('checks the latest chips snapshot', async () => {
+  for (const [i, date] of [
+    '2026-11-27',
+    '2026-11-30',
+    '2026-12-01',
+    '2026-12-02',
+    '2026-12-03',
+    '2026-12-04',
+    '2026-12-07',
+    '2026-12-08',
+    '2026-12-09',
+    '2026-12-10',
+    '2026-12-11',
+    day,
+  ].entries())
+    put('chips-snapshot/' + date + '.json', {
+      date,
+      holdings: { [code]: { code, big: 10 + (i % 3), asOf: { big: date } } },
+      meta: {},
+    })
+  await twice('chips-correctness-gate', 'chips-correctness/latest.json')
+})
+it('generates an analysis through the snapshot reader and the local AI handler', async () => {
+  await snapshot()
+  vi.stubEnv('NODE_ENV', 'production')
+  vi.stubEnv('PORTFOLIO_AUTH_SECRET', 'fixture-only-fixture-only-fixture-only')
+  fetch.mockImplementation(async (url) =>
+    String(url).includes('getStockInfo')
+      ? Response.json({
+          msgArray: [
+            { c: code, z: '100', y: '99', d: '20261214', n: '測試', ex: 'tse', t: '13:30:00' },
+          ],
+        })
+      : new Response('{}', { status: 503 })
+  )
+  await twice('generate-daily-analysis', 'analysis-history-index.json')
+  expect(JSON.parse(read('analysis-history-index.json')).reports[0].analysisStatus).toMatch(
+    /succeeded|partial/
+  )
+}, 30000)
+it('confirms a preliminary report', async () => {
+  put('analysis-history-index.json', {
+    syncedAt: now.toISOString(),
+    schemaVersion: 1,
+    reports: [
+      {
+        id: 101,
+        date: '2026/12/14',
+        time: '18:03',
+        totalTodayPnl: 1200,
+        changes: [{ code, name: '測試', type: '股票', price: 100 }],
+        aiInsight: '測試',
+        analysisStage: 't0-preliminary',
+        analysisVersion: 1,
+        finmindConfirmation: {
+          expectedMarketDate: day,
+          status: 'preliminary',
+          applicableDatasets: 4,
+          confirmedDatasets: 0,
+          pendingCodes: [code],
+        },
+      },
+    ],
+  })
+  await twice('confirm-daily-report', 'analysis-history-index.json')
+  expect(JSON.parse(read('analysis-history-index.json')).reports[0].analysisStage).toBe(
+    't1-confirmed'
+  )
+}, 30000)
+
+it('runs HPI shadow in a separate Node process without cloud credentials', async () => {
+  await close()
+  const { spawnSync } = await import('node:child_process')
+  const preload = path.join(root, 'offline.mjs')
+  fs.writeFileSync(
+    preload,
+    `
+ const RealDate=Date
+ globalThis.Date=class extends RealDate{
+   constructor(...args){super(...(args.length?args:['2026-12-14T22:00:00+08:00']))}
+ }
+ globalThis.fetch=async input=>{
+   const u=new URL(input)
+   const dataset=u.searchParams.get('dataset')
+   if(dataset==='TaiwanStockInfo'||dataset==='TaiwanStockInfoWithWarrant'){
+     const warrant=dataset.endsWith('Warrant')
+     return Response.json({status:200,msg:'success',data:[{stock_id:warrant?'999999':'9999',stock_name:'測試',type:'twse',industry_category:warrant?'權證':'測試產業'}]})
+   }
+   if(u.pathname.endsWith('t187ap03_L'))return Response.json([{'公司代號':'9999','公司名稱':'測試','公司簡稱':'測試','出表日期':'1151214','產業別':'01','上市日期':'1090101'}])
+   throw new Error('offline')
+ }
+ `
+  )
+  const options = {
+    env: {
+      PD_STORAGE_LOCAL_ONLY: '1',
+      STORAGE_LOCAL_DATA_DIR: root,
+      NODE_OPTIONS: '--import=' + preload,
+      PATH: root,
+    },
+    encoding: 'utf8',
+    timeout: 30000,
+  }
+  const invoke = () =>
+    spawnSync(
+      process.execPath,
+      ['scripts/cron/run-cron.mjs', 'holdings-price-index', '--date', day],
+      options
+    )
+  const result = invoke()
+  expect(JSON.parse(read('hpi-receipts/' + day + '.json'))).toMatchObject({
+    targetDate: day,
+    mode: 'shadow',
+    exitCode: 0,
+  })
+  expect(result.status).toBe(0)
+  expect(invoke().stdout).toContain('already done')
+  expect(
+    JSON.parse(read('holdings-price-index-shadow/portfolios/me/heads/current.json'))
+      .latestObservationDate
+  ).toBe(day)
+}, 35000)
+
+it.each(['price', 'institutional', 'margin', 'shareholding', 'valuation'])(
+  'backfills %s without changing today’s success marker',
+  async (dataset) => {
+    const job = 'warm-finmind-dataset@' + dataset
+    const args = [job, '--from', '2026-12-10', '--to', '2026-12-13']
+    expect(await runCron(args, { now })).toBe(0)
+    for (const target of ['2026-12-10', '2026-12-11']) {
+      expect(read('finmind-cache/day/' + dataset + '/' + code + '/' + target + '.json')).toContain(
+        target
+      )
+      expect(JSON.parse(read('cron-runs/' + job + '/' + target + '.json')).day).toBe(target)
+    }
+    expect(fs.existsSync(path.join(root, 'cron-runs', job, '2026-12-12.json'))).toBe(false)
+    expect(fs.existsSync(path.join(root, 'last-success'))).toBe(false)
+    expect(await runCron(args, { now })).toBe(0)
+  },
+  30000
+)
+it('reports a stale local audit and allows a retry', async () => {
+  expect(await runCron(['server-health'], { now })).toBe(3)
+  expect(read('server-health/latest.md')).toContain('close-price')
+  expect(fs.existsSync(path.join(root, 'cron-runs'))).toBe(false)
+})

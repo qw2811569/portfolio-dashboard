@@ -6,6 +6,8 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { copyDrillRuntime } from '../helpers/pd-release-fixture.mjs'
+
 import {
   CONFIG_EXIT_CODE,
   assertExpectedRepoDir,
@@ -345,19 +347,8 @@ describe('vercel API server symlink launch (CD-5b)', () => {
     const sha = 'c'.repeat(40)
     const releaseDir = path.join(runtimeRoot, 'releases', sha)
     const configDir = path.join(runtimeRoot, 'config')
-    fs.mkdirSync(path.join(releaseDir, 'scripts'), { recursive: true })
-    fs.mkdirSync(path.join(releaseDir, 'agent-bridge-standalone', 'server'), { recursive: true })
-    fs.mkdirSync(path.join(releaseDir, 'api'), { recursive: true })
+    copyDrillRuntime(releaseDir)
     fs.mkdirSync(configDir, { recursive: true })
-
-    for (const rel of [
-      'scripts/vercel-api-server.mjs',
-      'scripts/vercel-api-server-runtime.mjs',
-      'scripts/vercel-api-server-topology.mjs',
-      'agent-bridge-standalone/server/process-topology.mjs',
-    ]) {
-      fs.copyFileSync(path.join(repoRoot, rel), path.join(releaseDir, rel))
-    }
     fs.symlinkSync(path.join(repoRoot, 'node_modules'), path.join(releaseDir, 'node_modules'))
     fs.writeFileSync(
       path.join(releaseDir, '.jcv-release-manifest.json'),

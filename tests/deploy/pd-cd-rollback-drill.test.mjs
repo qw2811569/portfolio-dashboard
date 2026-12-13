@@ -12,6 +12,8 @@ import { pathToFileURL } from 'node:url'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { copyDrillRuntime } from '../helpers/pd-release-fixture.mjs'
+
 import { DEFAULT_KICKSTART_TIMEOUT_MS } from '../../deploy/cd/pd-cd.mjs'
 
 const REPO_ROOT = process.cwd()
@@ -93,20 +95,7 @@ async function runNodeCli(scriptPath, args, env) {
 
 function buildDrillRelease(runtimeRoot, sha, { assetName, brokenWeb = false } = {}) {
   const releaseDir = path.join(runtimeRoot, 'releases', sha)
-  fs.mkdirSync(path.join(releaseDir, 'scripts'), { recursive: true })
-  fs.mkdirSync(path.join(releaseDir, 'agent-bridge-standalone', 'server'), { recursive: true })
-  fs.mkdirSync(path.join(releaseDir, 'api'), { recursive: true })
-  fs.mkdirSync(path.join(releaseDir, 'deploy', 'cd'), { recursive: true })
-
-  for (const rel of [
-    'scripts/vercel-api-server.mjs',
-    'scripts/vercel-api-server-runtime.mjs',
-    'scripts/vercel-api-server-topology.mjs',
-    'agent-bridge-standalone/server/process-topology.mjs',
-    'deploy/cd/pd-cd.mjs',
-  ]) {
-    fs.copyFileSync(path.join(REPO_ROOT, rel), path.join(releaseDir, rel))
-  }
+  copyDrillRuntime(releaseDir)
   fs.chmodSync(path.join(releaseDir, 'deploy', 'cd', 'pd-cd.mjs'), 0o755)
 
   if (brokenWeb) {
@@ -114,11 +103,6 @@ function buildDrillRelease(runtimeRoot, sha, { assetName, brokenWeb = false } = 
     writeFile(
       path.join(releaseDir, 'scripts', 'local-preview-server.mjs'),
       'process.stderr.write("simulated web startup failure\\n"); process.exit(78);\n'
-    )
-  } else {
-    fs.copyFileSync(
-      path.join(REPO_ROOT, 'scripts', 'local-preview-server.mjs'),
-      path.join(releaseDir, 'scripts', 'local-preview-server.mjs')
     )
   }
 

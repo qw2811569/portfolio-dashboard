@@ -2,6 +2,7 @@
 // response anywhere in its message. Emit only known descriptions, never the
 // raw message, stack, cause, request or other properties of the exception.
 const descriptions = [
+  [/^UNKNOWN \[silent-drop-log\] authoritySource=remote /, 'silent-drop remote storage inactive'],
   [/permission denied|EACCES|EPERM/i, 'permission denied'],
   [/no space|ENOSPC/i, 'no space left'],
   [/no such file|ENOENT/i, 'file not found'],
@@ -44,6 +45,15 @@ export function reportError(context, error) {
 // include account IDs, per-stock names and amounts, or whole result objects.
 export function privateLogger(job) {
   function diagnostic(level, args) {
+    // Node emits deprecations via console.error, even on a successful job.
+    // Preserve the public warning identifier without the PID, stack or text.
+    const deprecation =
+      typeof args[0] === 'string' &&
+      /^\(node:\d+\) \[(DEP\d{4})\] DeprecationWarning:/.exec(args[0])
+    if (deprecation) {
+      process.stderr.write(job + ' warn DeprecationWarning ' + deprecation[1] + '\n')
+      return
+    }
     const error = args.find((value) => value instanceof Error)
     reportError(job + ' ' + level, error ?? { message: args[0] })
   }

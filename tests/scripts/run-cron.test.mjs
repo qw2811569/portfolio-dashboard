@@ -219,6 +219,7 @@ it('keeps CLI progress visible while masking upstream warnings and thrown data',
     }
     globalThis.fetch=async()=>{
       console.info('probe reached')
+      console.error('(node:1) [DEP0040] DeprecationWarning: private-deprecation')
       console.warn('private-warning', {portfolio:'test-roster',amount:12345})
       throw Object.assign(new TypeError('network failure: private-response 9999'),{code:'ECONNRESET'})
     }
@@ -236,6 +237,8 @@ it('keeps CLI progress visible while masking upstream warnings and thrown data',
   expect(result.status).toBe(4)
   expect(result.stdout).toContain('probe reached')
   expect(result.stderr).toContain('finmind-health warn')
+  expect(result.stderr).toContain('warn DeprecationWarning DEP0040')
+  expect(result.stderr).not.toContain('finmind-health error name=Error code=UNKNOWN')
   expect(result.stderr).toContain('name=TypeError code=ECONNRESET message=network failure')
   expect(result.stdout + result.stderr).not.toMatch(/private-|test-roster|12345|9999/)
 })

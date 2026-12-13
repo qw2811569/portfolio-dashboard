@@ -87,5 +87,7 @@ export function cleanExpiredCache() {
 if (typeof global !== 'undefined') {
   if (!global.cacheCleanInterval) {
     global.cacheCleanInterval = setInterval(cleanExpiredCache, 10 * 60 * 1000)
+    // An in-process daily job can finish while the API cache is still loaded.
+    global.cacheCleanInterval.unref?.()
   }
 }

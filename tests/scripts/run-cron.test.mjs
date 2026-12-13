@@ -135,3 +135,33 @@ it('rejects premature close and never converts a failed receipt into success', a
   expect(await runCron(['collect-close'], { now: monday, execute })).toBe(4)
   expect(execute).not.toHaveBeenCalled()
 })
+
+it('exits after writing a fixed calendar even with the API cache loaded', () => {
+  const preload = path.join(root, 'offline.mjs')
+  fs.writeFileSync(
+    preload,
+    `
+    const RealDate = Date
+    globalThis.Date = class extends RealDate {
+      constructor(...args) { super(...(args.length ? args : ['2026-12-14T16:10:00+08:00'])) }
+    }
+    globalThis.fetch = () => { throw new Error('offline') }
+  `
+  )
+  const run = () =>
+    spawnSync(
+      process.execPath,
+      ['--import', preload, 'scripts/cron/run-cron.mjs', 'collect-daily-events'],
+      {
+        env: { PD_STORAGE_LOCAL_ONLY: '1', STORAGE_LOCAL_DATA_DIR: root },
+        encoding: 'utf8',
+        timeout: 5000,
+      }
+    )
+  const first = run()
+  expect(first.stdout).toContain('completed')
+  expect(first.error).toBeUndefined()
+  expect(first.status).toBe(0)
+  expect(fs.existsSync(path.join(root, 'daily-events/latest.json'))).toBe(true)
+  expect(run().stdout).toContain('already done')
+}, 15000)

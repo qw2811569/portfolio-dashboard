@@ -28,6 +28,7 @@
  * Keyspace `corporate_action_preannouncements`, env prefix `CORPORATE_ACTION_PREANNOUNCEMENTS`,
  * remote authority on a `gcs` primary — the same contract as the manifests store.
  */
+import { localOnly, supportsConditionalWrite } from './local-authority.js'
 import path from 'node:path'
 import { createHybridStore } from './hybrid-store.js'
 import { sha256Hex } from './jcs.js'
@@ -199,8 +200,8 @@ export function createCorporateActionPreannouncementsStore({
 } = {}) {
   if (authoritySource !== 'remote') throw createNotRemoteError(`authoritySource must be 'remote', got '${authoritySource}'`)
   const configuredPrimary = String(env[`STORAGE_PRIMARY_${CORPORATE_ACTION_PREANNOUNCEMENTS_ENV_PREFIX}`] || '').trim().toLowerCase()
-  if (configuredPrimary && configuredPrimary !== 'gcs') {
-    throw createNotRemoteError(`STORAGE_PRIMARY_${CORPORATE_ACTION_PREANNOUNCEMENTS_ENV_PREFIX} must be gcs (or unset), got '${configuredPrimary}'`)
+  if (configuredPrimary && configuredPrimary !== 'gcs' && !(configuredPrimary === 'local' && localOnly(env))) {
+    throw createNotRemoteError(`STORAGE_PRIMARY_${CORPORATE_ACTION_PREANNOUNCEMENTS_ENV_PREFIX} must be gcs (or unset) outside SSD mode, got '${configuredPrimary}'`)
   }
   return createHybridStoreImpl({
     keyspaceId: CORPORATE_ACTION_PREANNOUNCEMENTS_KEYSPACE,
@@ -223,8 +224,8 @@ function getStore(options = {}) {
   const store = options.store || defaultStore || (defaultStore = createCorporateActionPreannouncementsStore())
   const policy = typeof store?.resolveStoragePolicy === 'function' ? store.resolveStoragePolicy(options) : null
   if (!policy) throw createNotRemoteError('store cannot report its effective storage policy')
-  if (String(policy.primary || '') !== 'gcs') {
-    throw createNotRemoteError(`effective storage primary must be gcs, got '${policy.primary || 'unknown'}' (${policy.source || 'policy'})`)
+  if (!supportsConditionalWrite(policy.primary)) {
+    throw createNotRemoteError(`effective storage primary must be gcs outside SSD mode, got '${policy.primary || 'unknown'}' (${policy.source || 'policy'})`)
   }
   return store
 }

@@ -73,6 +73,10 @@ export function shouldLoadLocalDotEnv({
   return false
 }
 
+// Match the pre-release check for this switch only. Never strip comments from secrets.
+export const SSD_MODE_LINE =
+  /^[ \t]*(?:export[ \t]+)?PD_STORAGE_LOCAL_ONLY=(?:1|"1"|'1')[ \t]*(?:#.*)?$/mu
+
 export function loadDotEnvLocal({
   repoDir = process.cwd(),
   env = process.env,
@@ -84,7 +88,7 @@ export function loadDotEnvLocal({
 
   const loaded = []
   for (const rawLine of readFileSyncImpl(envFile, 'utf8').split('\n')) {
-    const line = rawLine.trim()
+    const line = SSD_MODE_LINE.test(rawLine) ? 'PD_STORAGE_LOCAL_ONLY=1' : rawLine.trim()
     if (!line || line.startsWith('#')) continue
     const match = line.match(/^([A-Z][A-Z0-9_]*)=(.*)$/)
     if (!match) continue

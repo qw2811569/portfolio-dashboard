@@ -22,6 +22,7 @@
  *   scripts/hpi-supersede-evidence.mjs with the hash of the evidence it supersedes
  *   bound in; nothing is ever deleted.
  */
+import { localOnly, supportsConditionalWrite } from './local-authority.js'
 import { createHybridStore } from './hybrid-store.js'
 import { hashRecord, jcsStringify, sha256Hex } from './jcs.js'
 import { createNestedDataPathResolver } from './local-json-store.js'
@@ -280,9 +281,13 @@ export function createHoldingsEvidenceStore({
   const configuredPrimary = String(env[`STORAGE_PRIMARY_${HOLDINGS_EVIDENCE_ENV_PREFIX}`] || '')
     .trim()
     .toLowerCase()
-  if (configuredPrimary && configuredPrimary !== 'gcs') {
+  if (
+    configuredPrimary &&
+    configuredPrimary !== 'gcs' &&
+    !(configuredPrimary === 'local' && localOnly(env))
+  ) {
     throw createNotRemoteError(
-      `STORAGE_PRIMARY_${HOLDINGS_EVIDENCE_ENV_PREFIX} must be gcs (or unset), got '${configuredPrimary}'`
+      `STORAGE_PRIMARY_${HOLDINGS_EVIDENCE_ENV_PREFIX} must be gcs (or unset) outside SSD mode, got '${configuredPrimary}'`
     )
   }
   return createHybridStoreImpl({
@@ -318,9 +323,9 @@ function assertRemotePolicy(store, options = {}) {
   const policy =
     typeof store?.resolveStoragePolicy === 'function' ? store.resolveStoragePolicy(options) : null
   if (!policy) throw createNotRemoteError('store cannot report its effective storage policy')
-  if (String(policy.primary || '') !== 'gcs') {
+  if (!supportsConditionalWrite(policy.primary)) {
     throw createNotRemoteError(
-      `effective storage primary must be gcs, got '${policy.primary || 'unknown'}' (${policy.source || 'policy'})`
+      `effective storage primary must be gcs outside SSD mode, got '${policy.primary || 'unknown'}' (${policy.source || 'policy'})`
     )
   }
 }

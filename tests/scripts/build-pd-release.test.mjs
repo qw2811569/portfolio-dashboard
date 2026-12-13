@@ -64,6 +64,7 @@ function createSyntheticRepo() {
     'src/theme.generated.js',
     'agent-bridge-standalone/server/process-topology.mjs',
     'agent-bridge-standalone/lib/auth-tiers.mjs',
+    'scripts/cron/run-collect-chips.mjs',
     'scripts/vercel-api-server.mjs',
     'scripts/vercel-api-server-runtime.mjs',
     'scripts/vercel-api-server-topology.mjs',
@@ -135,6 +136,7 @@ describe('build-pd-release：不可變 release 打包與驗證', () => {
     expect(fs.existsSync(path.join(releaseDir, 'dist', 'index.html'))).toBe(true)
     expect(fs.existsSync(path.join(releaseDir, 'dist', 'release-manifest.json'))).toBe(true)
     expect(fs.existsSync(path.join(releaseDir, '.jcv-release-manifest.json'))).toBe(true)
+    expect(fs.existsSync(path.join(releaseDir, 'scripts/cron/run-collect-chips.mjs'))).toBe(true)
     expect(fs.existsSync(path.join(releaseDir, 'SHA256SUMS'))).toBe(true)
     expect(fs.existsSync(path.join(releaseDir, 'src', 'lib', 'helper.js'))).toBe(true)
     expect(fs.existsSync(path.join(releaseDir, 'src', 'data', 'items.json'))).toBe(true)

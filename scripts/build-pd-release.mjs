@@ -88,6 +88,7 @@ const RUNTIME_FILE_ALLOWLIST = [
   'src/theme.generated.js',
   'agent-bridge-standalone/server/process-topology.mjs',
   'agent-bridge-standalone/lib/auth-tiers.mjs',
+  'scripts/cron/run-collect-chips.mjs',
   'scripts/vercel-api-server.mjs',
   'scripts/vercel-api-server-runtime.mjs',
   'scripts/vercel-api-server-topology.mjs',

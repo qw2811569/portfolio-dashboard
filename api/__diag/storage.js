@@ -1,3 +1,4 @@
+import { localOnly, SSD_POLICY } from '../_lib/local-authority.js'
 import { timingSafeEqual } from 'node:crypto'
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
 import path from 'node:path'
@@ -73,6 +74,7 @@ function readStoragePolicy(env, prefix) {
     shadowWrite: shadowWrite.value,
     shadowWriteConfigured: shadowWrite.configured,
   }
+  if (localOnly(env)) return { ...policy, ...SSD_POLICY, valid: true }
   if (!APPEND_LOG_PREFIXES.has(prefix)) return policy
   try {
     const effective = normalizeAppendLogStoragePolicy(

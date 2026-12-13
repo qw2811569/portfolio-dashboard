@@ -25,6 +25,7 @@
  * Timestamps are `Date#toISOString()` bytes (v26); a plan lease is exactly 240 s from `updatedAt` (v26).
  * `options.signal` is forwarded to the hybrid store (honoured down to the transport by PR-HPI-3d).
  */
+import { localOnly, supportsConditionalWrite, isLocalVersion } from './local-authority.js'
 import path from 'node:path'
 import { createHybridStore } from './hybrid-store.js'
 import { isTransientIoShape } from './io-transient.js'
@@ -631,7 +632,10 @@ function isStrictlyAscending(values, label) {
       throw invalidPayload(`${label} must be strictly bytewise ascending and unique`)
 }
 function assertVersionTokenOrNull(value, label) {
-  if (value !== null && !(typeof value === 'string' && GCS_GENERATION_RE.test(value)))
+  if (
+    value !== null &&
+    !(typeof value === 'string' && (GCS_GENERATION_RE.test(value) || isLocalVersion(value)))
+  )
     throw invalidPayload(`${label} must be null or a positive decimal generation token`)
 }
 /** §3.7 C portfolio entry `head` — null iff not observed; virtual = three nulls, stored = three non-nulls */
@@ -1083,9 +1087,13 @@ export function createHoldingsPriceIndexStore(
   const configuredPrimary = String(env[`STORAGE_PRIMARY_${keyspace.envPrefix}`] || '')
     .trim()
     .toLowerCase()
-  if (configuredPrimary && configuredPrimary !== 'gcs')
+  if (
+    configuredPrimary &&
+    configuredPrimary !== 'gcs' &&
+    !(configuredPrimary === 'local' && localOnly(env))
+  )
     throw notRemote(
-      `STORAGE_PRIMARY_${keyspace.envPrefix} must be gcs (or unset), got '${configuredPrimary}'`
+      `STORAGE_PRIMARY_${keyspace.envPrefix} must be gcs (or unset) outside SSD mode, got '${configuredPrimary}'`
     )
   return createHybridStoreImpl({
     keyspaceId: keyspace.keyspaceId,
@@ -1113,9 +1121,9 @@ function getStore(mode, options = {}) {
   const policy =
     typeof store?.resolveStoragePolicy === 'function' ? store.resolveStoragePolicy(options) : null
   if (!policy) throw notRemote('store cannot report its effective storage policy')
-  if (String(policy.primary || '') !== 'gcs')
+  if (!supportsConditionalWrite(policy.primary))
     throw notRemote(
-      `effective storage primary must be gcs, got '${policy.primary || 'unknown'}' (${policy.source || 'policy'})`
+      `effective storage primary must be gcs outside SSD mode, got '${policy.primary || 'unknown'}' (${policy.source || 'policy'})`
     )
   return store
 }
@@ -1152,7 +1160,7 @@ export function classifyStorageError(error) {
 const GCS_GENERATION_RE = /^[1-9][0-9]*$/u
 function assertAuthoritativeToken(token, key) {
   const text = String(token ?? '')
-  if (!GCS_GENERATION_RE.test(text))
+  if (!(localOnly() ? isLocalVersion(text) : GCS_GENERATION_RE.test(text)))
     throw typedError(
       HPI_READBACK_NOT_AUTHORITATIVE,
       `read-back of ${key} is not a GCS generation (token ${JSON.stringify(text)}); refusing to decide on a cache view`

@@ -1,3 +1,10 @@
+import {
+  createFlatDataPathResolver,
+  createNestedDataPathResolver,
+  readJsonFileWithVersion,
+} from './local-json-store.js'
+import { resolveStorageLocalDataDir } from './local-data-root.js'
+import { localOnly } from './local-authority.js'
 import { createRemoteCorruptError, createStoredNullPayloadError } from './store-read-errors.js'
 import { INIT_HOLDINGS, INIT_HOLDINGS_DEMOINSIDER } from '../../src/seedData.js'
 import { getPrivateBlobToken } from './blob-tokens.js'
@@ -187,16 +194,24 @@ export async function loadActivePortfolioIds({
   origin,
 } = {}) {
   let registry
-  try {
-    registry = await readJsonFromFirstBlob(ACTIVE_PORTFOLIOS_KEY, {
-      token,
-      listImpl,
-      fetchImpl,
-      origin,
-    })
-  } catch {
-    // The registry READ failed (no token / network / signed read) — fall back to the owner portfolio.
-    return [OWNER_PORTFOLIO_ID]
+  if (localOnly()) {
+    const root = resolveStorageLocalDataDir()
+    const entry =
+      (await readJsonFileWithVersion(createNestedDataPathResolver(root)(ACTIVE_PORTFOLIOS_KEY))) ??
+      (await readJsonFileWithVersion(createFlatDataPathResolver(root)(ACTIVE_PORTFOLIOS_KEY)))
+    registry = { found: Boolean(entry), payload: entry?.payload }
+  } else {
+    try {
+      registry = await readJsonFromFirstBlob(ACTIVE_PORTFOLIOS_KEY, {
+        token,
+        listImpl,
+        fetchImpl,
+        origin,
+      })
+    } catch {
+      // The registry READ failed (no token / network / signed read) — fall back to the owner portfolio.
+      return [OWNER_PORTFOLIO_ID]
+    }
   }
 
   if (registry.readError) throw registry.readError
@@ -220,7 +235,7 @@ export async function loadActivePortfolioIds({
   const portfolioIds = dedupePortfolioIds(
     registry.payload?.portfolioIds || registry.payload?.activePortfolioIds
   )
-  return portfolioIds.length > 0 ? portfolioIds : [OWNER_PORTFOLIO_ID]
+  return localOnly() || portfolioIds.length > 0 ? portfolioIds : [OWNER_PORTFOLIO_ID]
 }
 
 function normalizeTrackedStocksRecord({
@@ -658,6 +673,7 @@ async function finishStrictAcquisition(
   }
   const absent = portfolioIds.filter((id) => states[id] === TRACKED_ACQUISITION_STATE.ABSENT)
   if (absent.length === portfolioIds.length) {
+    if (localOnly()) throw trackedSourceUnavailable('No local tracked input', acquisition)
     const legacyBlob = await readLegacyTrackedStocksBlob(legacyOptions)
     if (legacyBlob) {
       return {
@@ -777,7 +793,11 @@ export async function loadTrackedStocksWithFallback({
   // transports / policy override for tests); never to the snapshots store
   trackedStoreOptions = {},
 } = {}) {
-  const authoritative = Array.isArray(portfolioIds) ? dedupePortfolioIds(portfolioIds) : null
+  const authoritative = Array.isArray(portfolioIds)
+    ? dedupePortfolioIds(portfolioIds)
+    : localOnly()
+      ? await loadActivePortfolioIds({ token: '' })
+      : null
   if (authoritative) {
     // STRICT path (Codex R14): per-pid acquisition with receipts; nothing is enumerated,
     // nothing is dropped silently, and a partial answer is refused

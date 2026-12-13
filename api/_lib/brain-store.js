@@ -1,4 +1,5 @@
 // @ts-check
+import { localOnly } from './local-authority.js'
 import { randomUUID } from 'node:crypto'
 
 import { createFlatDataPathResolver, createHybridStore } from './hybrid-store.js'
@@ -49,6 +50,7 @@ warnIfRemoteAuthorityNotGcs({
 })
 
 export function isHoldingsRemoteAuthorityMisconfigured({ env = process.env } = {}) {
+  if (localOnly(env)) return false
   const effectivePrimary =
     String(env?.STORAGE_PRIMARY_PORTFOLIO_HOLDINGS || '').trim() ||
     PORTFOLIO_HOLDINGS_PRIMARY_FALLBACK
@@ -139,10 +141,8 @@ export async function readBrainObjectWithMeta(key, options = {}) {
   })
 }
 
-// QA G4 (Qwen): direct CAS round-trip read for the versioned save path (PR2). NOT the source of the
-// version the load-holdings handler observes — that comes from readBrainObjectWithMeta's remoteGeneration,
-// which is null under local authority. Do not swap the handler onto this: readWithVersion returns a
-// `local:<sha256>` token under local authority, which is a different (and non-writable-in-prod) semantic.
+// The handler takes its opaque version from the same meta read as the payload.
+// In SSD mode this is the same local content token checked by writeIfVersion.
 export async function readPortfolioHoldingsWithVersion(options = {}) {
   return portfolioHoldingsStore.readWithVersion(LEGACY_HOLDINGS_KEY, options)
 }

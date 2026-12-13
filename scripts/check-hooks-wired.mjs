@@ -886,6 +886,14 @@ export const RUNNER_MANIFEST = new Map([
     },
   ],
   [
+    'scripts/check-local-chips.mjs',
+    {
+      kind: 'test',
+      runner: 'tests/api/chips-local-ssd.test.js',
+      why: '裝機時人工傳入快照目錄。CI 只用合成檔執行相同入口，私人快照不得進版控或 CI。',
+    },
+  ],
+  [
     'scripts/check-storage-env-names.mjs',
     {
       kind: 'test',

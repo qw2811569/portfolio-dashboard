@@ -2,6 +2,8 @@
 
 **三層 authority**：本檔（auto-load：路由 + 鐵律 + gotcha）→ `docs/decisions/`（規則契約全文 + 歷史教訓）→ `.claude/skills/`（操作流程，觸發載入）。規則全文以 pointer 指向的 canonical 為準；本檔與 canonical 衝突時，canonical 贏。外部工具 scaffolding 文件不適用本專案。
 
+共通工作規則（角色、審查、合併、部署、機器與資料）看 `/Volumes/JCV-Projects/tools/WORKFLOW.md`。本檔只寫這個 repo 自己的規則。
+
 **引用本檔請用 semantic 名稱（如「鐵律 6」「§盤後新鮮度」）+ decision doc 路徑；禁止 `CLAUDE.md:行號` 式引用**（行號非 API，會漂）。
 
 最後更新：2026-12-14（派工、審查與交接改指 `WORKFLOW.md`，保留本專案的驗收與跨模型複審要求。）
@@ -33,7 +35,7 @@ Runtime 健康接著看（runtime artifacts·本機可能 absent·由 VM timer �
 - **用戶說「debug」或收到 bug 回報** → Debug Protocol P0-P5：P0 先重現症狀才准診斷 / P1 根因非症狀（file:line + 真資料；有掛且可用時，定位先走 codebase-memory）/ P2：修 bug 的任務 review on（codex 獨立上下文）；同一 class 第二次穿過修法才 `--reviewer claude`。 / P3 lived-experience 驗收（真裝置含 375px + 產出物用眼睛看）/ P4 反模式掃描（mock 冒充真資料等）/ P5 新型教訓 capture。範本 `docs/templates/debug-dispatch-brief-template.md`；全文 `docs/decisions/2026-06-14-debug-protocol.md`。
 - **碰 deploy / VM path / cron / nginx / PM2 / storage-adapter / CI-runner** → 鐵律 8（見下）。
 - **上游 squash 合併後要 restack stacked PR** → `gh stack rebase`（自動切 `--onto`），禁手動算上游最後一個 commit；推之前先比 `git rev-parse <branch>` 與 `origin/<branch>` 確認哪層真的動了（中間層可能正在被 review，force-push 會作廢對方跑到一半的複驗）。全文：`docs/runbooks/stacked-prs.md`。
-- **派工** → 見 `/Volumes/JCV-Projects/tools/WORKFLOW.md`「誰做什麼」與「施工單」。
+- **派工** → `docs/decisions/2026-11-27-pi-workflow.md` 與 `docs/decisions/2026-11-13-herdr-workflow.md` 的派工、審查、合併規則，自 2026-12-14 起由 `/Volumes/JCV-Projects/tools/WORKFLOW.md` 取代；本行即推翻紀錄，兩檔留作歷史。
 - **查程式碼／除錯**（有掛且可用的 codebase-memory-mcp 時）→ 圖譜「零呼叫者／不存在」結論須另以 `git grep` 與相關 source 核對當值傳遞、間接呼叫及子程序入口；查無字串不等於不存在。全文：`docs/decisions/2026-10-04-pi-collaboration-entry.md`「程式碼定位」節。
 - **說「現在開始做 Podcast／現在開始做Podcast」或「錄完了該收尾」，以及做《韭菜之聲》Podcast／EP／音檔／逐字稿／Notion 上架／圖卡／短影音** → `podcast-episode` skill。兩句自然口令分別走錄前與錄後雙模型 lane；先讀 private self-media 的 audience/tone canonical 與 episode brief，canonical 不存在就 fail closed，禁套全域舊四段模板。
 - **接手** → 先讀該票施工單，再核對 Herdr 任務的現況、停點和交付紀錄，並讀 `docs/status/current-work.md`。不確定知識庫狀態 → `docs/AI_COLLABORATION_GUIDE.md`；動 src/components 前 → `docs/conventions.md` + charter（見 gotcha 節）。
@@ -47,7 +49,7 @@ Runtime 健康接著看（runtime artifacts·本機可能 absent·由 VM timer �
 4. **Push 與合併紀律**：一票一 PR，不直推 main。施工者實跑測試，不自行合併。**main 紅燈時暫停一般合併，直到 main 恢復綠燈**。
    - 推送前與合併前都要掃描 persona B，命中就禁止推送與合併。手動開 PR 時先 `git push -u origin HEAD`，再 `npm run pr:create`。
    - 用 `command -v gh` 確認執行檔。助理合併前必須先 `gh pr update-branch <N>` 更新到最新 main，失敗就停止。若 head 更新，執行 `npm run pr:ci -- --pr <N>` 重跑完整 CI 並等全綠。
-   - 合併前立即 fetch，確認最新 `origin/main` 是最終 head 的祖先。同一 head SHA 的必要 CI 檢查全數 `completed/success`、審查 0 blocker／0 major、必要簽字與領域驗收齊全，助理才用 `gh pr merge <N> --squash --match-head-commit <sha>` 合併。head 變動就停下重驗，缺 checks、取消、跳過或逾時不算綠。
+   - 合併前立即 fetch，確認最新 `origin/main` 是最終 head 的祖先。同一 head SHA 的必要 CI 檢查全數 `completed/success`，必要簽字與領域驗收齊全。需要審查的等級（依 `WORKFLOW.md`）須 0 blocker／0 major。以上條件都滿足後，助理才用 `gh pr merge <N> --squash --match-head-commit <sha>` 合併。head 變動就停下重驗，缺 checks、取消、跳過或逾時不算綠。
    - main-safety 不裝，不用舊 merge／queue／batch 入口。權限被擋或 main 紅燈時的交接見 `/Volumes/JCV-Projects/tools/WORKFLOW.md`。
    - 合併後須讀回 `release-manifest.json` 的 `targetSha`，確認等於 squash 合併後的 SHA 才能回報部署完成。正式機操作寫單交 MacBook Home Assistant，VM 驗證沒 `verify:vm:fullstack` script output 就不算完成（`docs/runbooks/vm-full-stack-sync.md`）。
 5. **React/runtime/router 改動要瀏覽器驗**：`verify:local` 必要不充分；用任務的 herdr-browser 真頁面點過，截圖放 proof。（教訓：useNavigate 無 Router context crash，unit mock 抓不到）
@@ -57,7 +59,7 @@ Runtime 健康接著看（runtime artifacts·本機可能 absent·由 VM timer �
 9. 執行者一票交付後不自行接下一件；下一張由助理確認授權、寫施工單並另開 Herdr 任務。助理透過 Herdr 追蹤進度；有實際停點就交代原因和續做位置。
 10. 每週一個 automation 回顧任務（codex 做），讀上週 Done 任務的 details，落地至少一個改進。
 11. **Semantic-class closure gate**：修「錯誤數值/文案印給使用者」類 finding，動手前必填五欄（INVARIANT / DISCOVERY / SURFACES / BOUNDARY_MATRIX / MUTATION_EVIDENCE），任一空白 = NOT DONE 不得 merge。DISCOVERY 錨點必須語法型（貼 rg output，「沒有其他 surface」無 grep = 無效聲明）；mutation 測試須還原 pre-fix 變紅才算 tooth；每關一個 class 留一支 `check:*` gate；實作者不得自證，mutation 證據由另一方驗。全文：`docs/decisions/2026-07-25-semantic-class-closure-gate.md`。
-12. worker 在 ready details 逐條寫 reviewer finding 採納或駁回＋理由。
+12. 施工者在 PR 內文逐條記錄審查意見的採納或駁回及理由。若 `WORKFLOW.md` 另指定記錄位置，以該處為準。
 13. **不叫用戶操作瀏覽器 / devtools**：持倉資料問題走程式正規流程重現，禁叫 user 開 Console 貼指令。
 14. **A/B level 決策不問用戶**：LLM 間能決議的自己決、寫 decision、執行；只在 spec 歧異 / 商業判斷 / 不可逆才問。程式碼問題直接開 multi-LLM round 找共識，分歧才問。
 
@@ -65,7 +67,7 @@ Runtime 健康接著看（runtime artifacts·本機可能 absent·由 VM timer �
 
 16. **事故修法要有端到端 witness；證據型態要匹配 claim 型態**：動態 claim（會不會跑／可不可達／會不會清）必須從被測程序**外**觀察，source assertion 只能補充定位；expected 永不從 actual 的來源取；清理要在它要清理的那個失敗模式裡也跑得到（`afterAll` 只能是 fast path）；tracked 產出物換一個乾淨 root 重生要 byte-equivalent；同一 semantic class 連續兩次穿過修法＝停下重審模型，不是再加一條窄 gate。全文：`docs/decisions/2026-07-31-incident-fix-needs-end-to-end-witness.md`。
 
-17. **破壞性裁決必須跨模型複審**：delete disposition，以及任何**作為刪除依據**的 `SUPERSEDED`／`COVERED` 判定 → merge 或刪除前必經**非執行模型**複審。施工是 Codex，跨模型複審由 Claude 審查或助理讀最終 diff 簽字；同一家模型的審查和修正輪都不算。receipt 缺 `cross_model_review` 欄＝fail closed。（教訓：13 包裡唯一跨模型審查的那組被挖出 3 個真缺陷，而唯一實際執行的刪除零跨模型審查。）全文：`docs/decisions/2026-08-08-destructive-verdicts-and-verifier-environments.md`。
+17. **破壞性裁決必須跨模型複審**：delete disposition，以及任何**作為刪除依據**的 `SUPERSEDED`／`COVERED` 判定 → merge 或刪除前必經**非執行模型**複審。由非施工模型審查或簽字（施工是 Codex 時為 Claude）；助理與施工者同一家模型時不能簽，同家模型的審查和修正輪都不算。receipt 缺 `cross_model_review` 欄＝fail closed。（教訓：13 包裡唯一跨模型審查的那組被挖出 3 個真缺陷，而唯一實際執行的刪除零跨模型審查。）全文：`docs/decisions/2026-08-08-destructive-verdicts-and-verifier-environments.md`。
 18. **驗證者的環境要有 manifest**：驗證在 repo 外環境跑（venv／node_modules／容器）→ 交付必附該環境 freeze（`pip freeze`／`npm ls --all`），缺檔視同未交付。**所有 gate 都讀 repo 狀態，沒有 gate 讀驗證者環境**——venv 住在 gitignore 的 `.tmp/` 內，diff／receipt／hash gate 結構性看不到。全文同上。
 
 
@@ -76,7 +78,7 @@ Runtime 健康接著看（runtime artifacts·本機可能 absent·由 VM timer �
 
 ## 角色與分工
 
-角色與施工單見 `/Volumes/JCV-Projects/tools/WORKFLOW.md`。本專案仍須通過 spec-preflight 與各領域驗收。
+本專案仍須通過 spec-preflight 與各領域驗收。
 
 P3／P4 面向讀者的中文內容仍由 Codex 出稿及核對事實與數字、Claude 定稿；這不是 production code 分工。正式機請求寫到 `/Volumes/JCV-Projects/tools/prod-requests/`（見該目錄 `README.md`），由 MacBook Home Assistant 核對本人明確授權及範圍後才執行。送單不等於授權。
 
@@ -127,5 +129,3 @@ single-context：root `CONTEXT.md`（尚未建·由 `/domain-modeling` lazy 產�
 - 記憶（user-level auto memory）只放事實；行為規則放本檔（一行 trigger + pointer）+ decision doc（全文）。
 - **升級 ratchet（2026-07-29 收緊）**：同一可反證 invariant 在 **≥2 個獨立執行機會**失守（跨 session，或同 session 修正後再犯）才進本檔；同一 incident 的多個症狀只算 1 次。單次例外限**有外部 receipt 且一般 rollback 無法同時恢復原狀並消除已交付／已公開後果**、經 Codex 與 Claude 雙方明文簽字的事故（Qwen 2026-08-22 停用前為三方）。能寫成**一行 trigger + action + pointer** 才進；可機械化者 runner 必須**同 PR** 接上 CLI／CI／timer，本檔只留入口。全文：`docs/decisions/2026-07-25-claude-md-three-layer-slim.md`。
 - 行數 hard cap：`npm run check:claude-md-size`（≤200，掛在 `verify:local:static`）。
-
-共通工作規則（角色、審查、合併、部署、機器與資料）看 `/Volumes/JCV-Projects/tools/WORKFLOW.md`。本檔只寫這個 repo 自己的規則。

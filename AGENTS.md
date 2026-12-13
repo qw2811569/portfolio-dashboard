@@ -1,5 +1,7 @@
 # Codex Workspace Rules
 
+共通工作規則（角色、審查、合併、部署、機器與資料）看 `/Volumes/JCV-Projects/tools/WORKFLOW.md`。本檔只寫這個 repo 自己的規則。
+
 **本檔不是獨立的規則權威。** 專案行為規則的單一來源是 `CLAUDE.md`（層1 路由）
 → `docs/decisions/`（全文）→ `.claude/skills/`（操作流程）。本檔補 Codex 需要自動載入的
 協作紀律、資料誠實鐵律可注入版本與這台 Mac 的 Notion 操作紀律；不複製各領域 SOP。
@@ -30,11 +32,11 @@
 
 資料誠實鐵律：`scripts/lib/agent-data-integrity-preamble.md`。Herdr 不注入 preamble；`CLAUDE.md` 同步提供 pointer。
 產品程式保留的 launcher 注入範圍與接線見 `docs/decisions/2026-07-27-agent-brief-preamble-injection.md`；
-Herdr 不注入 preamble 的背景見 `docs/decisions/2026-11-13-herdr-workflow.md`。
+`docs/decisions/2026-11-13-herdr-workflow.md` 僅供查閱 Herdr 不注入 preamble 的背景。該決策的派工、審查、合併規則自 2026-12-14 起由 `WORKFLOW.md` 取代，推翻紀錄見 `CLAUDE.md`「派工」。
 
 ## 協作入口
 
-- 派工與審查見 `/Volumes/JCV-Projects/tools/WORKFLOW.md`。本專案的合併紀律與跨模型複審見 `CLAUDE.md` 鐵律 4、17。
+- 本專案的合併紀律與跨模型複審見 `CLAUDE.md` 鐵律 4、17。
 - 施工單須列准改檔案、測試及禁止事項，P3 正式製作線相關檔案也須明列授權。PR 內文須含 `## Authorized scope`，用 `git diff --name-only` 核對清單。不讀或印 `.env*`、token、金鑰，不碰正式機。
 - **查程式碼／除錯** → MCP `codebase-memory-mcp` 先行（`search_graph`／`trace_path`／`get_code_snippet`）；候選路徑確定後、
   引用圖譜前，對全部證據 paths 批次跑 `check_index_coverage`（否定／窮盡結論含 scopes）；有缺口或版本不符以相關 source
@@ -75,5 +77,3 @@ Herdr 不注入 preamble 的背景見 `docs/decisions/2026-11-13-herdr-workflow.
   cookie contents.
 
 Full recovery steps: `docs/runbooks/notion-mcp-remote-host.md`.
-
-共通工作規則（角色、審查、合併、部署、機器與資料）看 `/Volumes/JCV-Projects/tools/WORKFLOW.md`。本檔只寫這個 repo 自己的規則。

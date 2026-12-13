@@ -163,7 +163,12 @@ async function listSnapshotItems(prefix, options = {}) {
   try {
     return {
       items: await portfolioSnapshotsStore.list(prefix, options),
-      meta: createStorageMeta({ source: 'remote' }),
+      meta: createStorageMeta({
+        source:
+          portfolioSnapshotsStore.resolveStoragePolicy(options).primary === 'local'
+            ? 'local'
+            : 'remote',
+      }),
       degradedList: false,
     }
   } catch (error) {

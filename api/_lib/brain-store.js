@@ -1,4 +1,5 @@
 // @ts-check
+import { localOnly } from './local-authority.js'
 import { randomUUID } from 'node:crypto'
 
 import { createFlatDataPathResolver, createHybridStore } from './hybrid-store.js'
@@ -49,6 +50,7 @@ warnIfRemoteAuthorityNotGcs({
 })
 
 export function isHoldingsRemoteAuthorityMisconfigured({ env = process.env } = {}) {
+  if (localOnly(env)) return false
   const effectivePrimary =
     String(env?.STORAGE_PRIMARY_PORTFOLIO_HOLDINGS || '').trim() ||
     PORTFOLIO_HOLDINGS_PRIMARY_FALLBACK

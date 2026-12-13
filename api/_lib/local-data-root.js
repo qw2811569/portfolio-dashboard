@@ -1,5 +1,6 @@
 // @ts-check
 
+import { localOnly } from './local-authority.js'
 import path from 'node:path'
 
 /**
@@ -30,7 +31,7 @@ export function resolveStorageDataDir(
   { env = process.env, cwd = process.cwd() } = {}
 ) {
   const override = String((overrideEnvName && env[overrideEnvName]) || '').trim()
-  if (override) return override
+  if (override && !localOnly(env)) return override
   const root = resolveStorageLocalDataDir({ env, cwd })
   return subdirectory ? path.join(root, subdirectory) : root
 }

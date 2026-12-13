@@ -32,14 +32,16 @@ import os from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { resolveStorageLocalDataDir } from './local-data-root.js'
 
-const DEFAULT_LOCK_DIR = path.join(resolveStorageLocalDataDir(), 'cron-locks')
 const DEFAULT_TTL_MS = 30 * 60 * 1000
 const MAX_RECLAIM_ATTEMPTS = 10
 const RECLAIM_SENTINEL_TTL_MS = 10_000
 const RECLAIM_BACKOFF_MS = 25
 
 function getLockDir() {
-  return String(process.env.CRON_LOCK_DIR || '').trim() || DEFAULT_LOCK_DIR
+  return (
+    String(process.env.CRON_LOCK_DIR || '').trim() ||
+    path.join(resolveStorageLocalDataDir(), 'cron-locks')
+  )
 }
 
 /** @typedef {{ pid: number, hostname: string, acquiredAt: number, expiresAt: number, token: string, name: string }} LockEntry */

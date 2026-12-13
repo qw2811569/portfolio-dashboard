@@ -1,3 +1,4 @@
+import { localOnly } from './local-authority.js'
 import { createRemoteCorruptError, createStoredNullPayloadError } from './store-read-errors.js'
 import { INIT_HOLDINGS, INIT_HOLDINGS_DEMOINSIDER } from '../../src/seedData.js'
 import { getPrivateBlobToken } from './blob-tokens.js'
@@ -186,6 +187,10 @@ export async function loadActivePortfolioIds({
   fetchImpl = fetch,
   origin,
 } = {}) {
+  if (localOnly()) {
+    const { loadActivePortfolioIds: readRegistry } = await import('../cron/snapshot-portfolios.js')
+    return readRegistry({ strict: true })
+  }
   let registry
   try {
     registry = await readJsonFromFirstBlob(ACTIVE_PORTFOLIOS_KEY, {
@@ -725,6 +730,7 @@ export async function loadTrackedStocksFromBlob(options = {}) {
 }
 
 function isLocalTrackedStocksPrimary() {
+  if (localOnly()) return true
   return (
     String(process.env.STORAGE_PRIMARY_PORTFOLIO_TRACKED_STOCKS || '')
       .trim()
@@ -809,8 +815,17 @@ export async function loadTrackedStocksWithFallback({
     })
   }
   if (isLocalTrackedStocksPrimary()) {
-    const localResult = await loadTrackedStocksFromLocalPrimary({ logger })
+    const ids = localOnly() ? await loadActivePortfolioIds() : undefined
+    const localResult = await loadTrackedStocksFromLocalPrimary({ logger, portfolioIds: ids })
+    if (ids && localResult?.records.length !== ids.length)
+      throw Object.assign(new Error(TRACKED_SOURCE_UNAVAILABLE), {
+        code: TRACKED_SOURCE_UNAVAILABLE,
+      })
     if (localResult) return localResult
+    if (localOnly())
+      throw Object.assign(new Error(TRACKED_SOURCE_UNAVAILABLE), {
+        code: TRACKED_SOURCE_UNAVAILABLE,
+      })
   }
 
   const activePortfolioIds = await loadActivePortfolioIds({

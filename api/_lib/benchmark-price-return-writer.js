@@ -3,6 +3,7 @@
 // HPI §2.3 v30 writer contract (PR-HPI-3f): the benchmark snapshot's raw price-return lane.
 // Decision: docs/decisions/2026-09-09-holdings-price-index.md §2.3 v30.
 
+import { supportsConditionalWrite, localOnly, isLocalVersion } from './local-authority.js'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -225,7 +226,7 @@ export async function writeBenchmarkSnapshotCas({
     ...fields,
   })
 
-  if (store.resolveStoragePolicy(options).primary !== 'gcs') {
+  if (!supportsConditionalWrite(store.resolveStoragePolicy(options).primary)) {
     return receipt({
       status: 'degraded',
       reason: 'authority_not_gcs',
@@ -250,7 +251,10 @@ export async function writeBenchmarkSnapshotCas({
       })
     }
     const token = read?.versionToken ?? null
-    if (token !== null && !GCS_GENERATION.test(String(token))) {
+    if (
+      token !== null &&
+      !(localOnly() ? isLocalVersion(token) : GCS_GENERATION.test(String(token)))
+    ) {
       return receipt({
         status: 'degraded',
         reason: 'non_gcs_token',

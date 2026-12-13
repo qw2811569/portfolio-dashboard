@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { STORAGE_KEYSPACES } from '../api/_lib/storage-keyspace-registry.js'
 
 const VALID_FACTORIES = new Set(['hybrid', 'singleton', 'prefix', 'append-log', 'tracked-stocks'])
-const VALID_PRIMARIES = new Set(['vercel', 'gcs'])
+const VALID_PRIMARIES = new Set(['vercel', 'gcs', 'local'])
 const SAFE_CODE_RE = /^[A-Z][A-Z0-9_]*$/u
 const ENV_NAME_RE = /^[A-Z][A-Z0-9_]*$/u
 const PRIMARY_ENV_NAME_RE = /^STORAGE_PRIMARY_[A-Z0-9_]+$/u
@@ -559,9 +559,26 @@ export function runCli(
       return 2
     }
 
-    const statusByName = scanEnvPresence(envText, spec.watchedNames)
+    // The SSD profile also declares previously optional cloud-default names.
+    const ssd = scanEnvPresence(envText, new Set(['PD_STORAGE_LOCAL_ONLY'])).get(
+      'PD_STORAGE_LOCAL_ONLY'
+    )
+    const watched = new Set(spec.watchedNames)
+    if (ssd) for (const row of STORAGE_KEYSPACES) watched.add(toPrimaryEnvName(row.envPrefix))
+    const statusByName = scanEnvPresence(envText, watched)
     envText = ''
     const { missingError, missingSilent } = evaluateMissingEnvNames(statusByName, spec)
+    if (ssd) {
+      for (const row of STORAGE_KEYSPACES) {
+        const name = toPrimaryEnvName(row.envPrefix)
+        if (
+          !statusByName.get(name) &&
+          !missingError.includes(name) &&
+          !missingSilent.includes(name)
+        )
+          missingError.push(name)
+      }
+    }
     const { exitCode, stdout } = formatCheckOutput({ missingError, missingSilent })
     writeStdout(stdout)
     return exitCode

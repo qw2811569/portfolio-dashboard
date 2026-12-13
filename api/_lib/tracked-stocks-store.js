@@ -1,3 +1,4 @@
+import { localOnly, SSD_POLICY } from './local-authority.js'
 import { blobHead, blobPut } from './vercel-blob-store.js'
 import { getPrivateBlobToken } from './blob-tokens.js'
 import { gcsHead, gcsReadWithVersion, gcsWriteIfGeneration } from './gcs-storage.js'
@@ -8,6 +9,7 @@ import {
   sha256,
   stableJsonStringify,
 } from './storage-divergence-log.js'
+import { withLocalWriteLock } from './local-write-lock.js'
 import { resolveStorageLocalDataDir } from './local-data-root.js'
 import { assertWritableTrackedStocksPayload } from './tracked-stocks-grammar.js'
 import { extractBlobPathname, fetchSignedBlobJson } from './signed-url.js'
@@ -148,6 +150,7 @@ function mergeStoragePolicyOverride(envPolicy, override, source) {
 }
 
 function resolveStoragePolicy(options = {}) {
+  if (localOnly()) return SSD_POLICY
   const envPolicy = envStoragePolicy()
   if (options.storagePolicyOverride == null) return envPolicy
   return mergeStoragePolicyOverride(
@@ -543,22 +546,27 @@ const defaultLocalBackend = {
   },
 
   async write(descriptor, payload, expectedVersionToken, options = {}) {
-    const current = await readLocalTrackedStocks(descriptor, options)
-    const currentVersion = current ? current.versionToken : null
-    const expected = normalizeVersionToken(expectedVersionToken)
-    if (expected !== currentVersion) {
-      throw createVersionConflictError(
-        descriptor.key,
-        new Error(
-          `local version mismatch (expected ${expected || 'none'}, found ${currentVersion || 'none'})`
+    const commit = async () => {
+      const current = await readLocalTrackedStocks(descriptor, options)
+      const currentVersion = current ? current.versionToken : null
+      const expected = normalizeVersionToken(expectedVersionToken)
+      if (expected !== currentVersion) {
+        throw createVersionConflictError(
+          descriptor.key,
+          new Error(
+            `local version mismatch (expected ${expected || 'none'}, found ${currentVersion || 'none'})`
+          )
         )
-      )
+      }
+      await writeJsonFile(resolveLocalFilePath(descriptor, options), payload, {
+        logger: options.logger || console,
+        loggerPrefix: 'tracked-stocks-store',
+      })
+      return { payload, versionToken: createLocalVersionToken(serializePayload(payload)) }
     }
-    await writeJsonFile(resolveLocalFilePath(descriptor, options), payload, {
-      logger: options.logger || console,
-      loggerPrefix: 'tracked-stocks-store',
-    })
-    return { payload, versionToken: createLocalVersionToken(serializePayload(payload)) }
+    return localOnly()
+      ? withLocalWriteLock(resolveLocalFilePath(descriptor, options), commit)
+      : commit()
   },
 }
 
@@ -604,6 +612,7 @@ async function appendDivergenceForShadowWrite(
 }
 
 export function getTrackedStocksStorageMode(override) {
+  if (localOnly()) return SSD_POLICY
   const envPolicy = envStoragePolicy()
   if (override == null) return envPolicy
   return mergeStoragePolicyOverride(envPolicy, override, 'override')

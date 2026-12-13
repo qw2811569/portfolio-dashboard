@@ -1,6 +1,7 @@
 # Herdr 工作流
 
 > 🜕 **被取代（僅限派工、審查與合併規則）**。見 [2026-12-14-workflow-md-supersedes-pi](./2026-12-14-workflow-md-supersedes-pi.md)。其餘契約與歷史證據保留。
+
 - 日期：2026-11-13(Fri)
 - 狀態：本人已核准 APP-3 v3；Q1–Q9 全選 A，Q4 先 A 後 B。
 - 規格來源：Herdr artifact `vs-code-herdr-shepherdr-3806` v3（「拍板」「盤點表／P1」「分工」「遷移」）；本票 PD-7 與主責 2026-11-12 補充。

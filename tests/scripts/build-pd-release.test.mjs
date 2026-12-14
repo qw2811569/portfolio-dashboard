@@ -22,6 +22,7 @@ import { resolveRuntimeReleaseIdentity } from '../../scripts/vercel-api-server-r
 import { buildTestRelease, writeFakeOverlay } from '../helpers/pd-release-fixture.mjs'
 
 const dailyFiles = [
+  'scripts/pull-gcs-to-local.mjs',
   'api/_lib/hpi-runner/worker.js',
   'scripts/shioaji/collect_close.py',
   'scripts/cron/run-cron.mjs',

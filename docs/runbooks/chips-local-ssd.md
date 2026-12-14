@@ -7,6 +7,16 @@
 3. SSD 模式優先於各 store 的雲端預設與覆寫，停用 shadow。檔案版本使用內容雜湊，條件寫入由同機、同鎖目錄的程序互斥，先比對再原子換檔。只適用單機。未開 SSD 模式仍沿用舊契約，單改 primary 不足以切換日誌與有條件寫入的 store。
 4. 在原始碼目錄執行 `node scripts/check-storage-env-names.mjs --env-dir "$DEPLOY_ENV_DIR"`。這項檢查 primary 名稱，SSD 模式下另拒絕宣告 `CRON_LOCK_DIR`（含空值），不輸出內容。重啟後核對有效設定、API 回傳和檔案。若需回復，先停排程與寫入，保留切換後新檔，核對差異後成套回復版本、設定和資料。不可直接切回失聯遠端。
 
+### 切換前從 GCS 搬回 SSD
+
+在具備 GCS 唯讀權限的新版本目錄執行，沿用 API 的 `LOAD_LOCAL_DOTENV=1`、絕對路徑 `DEPLOY_ENV_DIR` 和 `STORAGE_LOCAL_DATA_DIR`。先核對下表的目錄覆寫。白天可先試算，晚間依序操作。
+
+1. 暫停 API、排程及其他寫入，完整備份資料和原設定。另備資料根目錄外的私有空目錄，將絕對路徑設為 `BACKUP_DIR`。
+2. 執行 `node scripts/pull-gcs-to-local.mjs --dry-run`（預設 JSON，可加 `--format md`）。逐區看數量、最新時間與衝突。缺少必要來源就停。
+3. 執行 `node scripts/pull-gcs-to-local.mjs --apply --backup-dir "$BACKUP_DIR"`。只新增缺檔或覆寫雲端較新的異動檔。本機較新、時間不明或相同但內容不同、已有刪除記號都保留。備份與 manifest 含私有路徑，不可公開。
+4. 重跑試算，核對新增與更新歸零，逐筆釐清衝突。以 SSD 模式核對持倉、事件、追蹤清單、策略、研究及分析歷史的日期和內容。任一失敗都停止切換。需回復時保持停寫，對同一資料目錄執行 `node scripts/pull-gcs-to-local.mjs --restore "$BACKUP_DIR"`。已變動的檔案保留，`skipped` 列出 manifest 序號（從 1 起），須人工核對。
+5. 確認後才依上方步驟改 API 與排程設定、驗證設定、換版，再核對讀取結果並恢復排程。
+
 ### 目錄遷移與基準驗證
 
 切換前逐一核對下列舊覆寫。把資料遷到 `STORAGE_LOCAL_DATA_DIR` 下的對應位置，核對備份、日期及檔案後移除舊設定。相同絕對路徑可保留。相對路徑或指向別處時，SSD 模式解析該目錄會報錯，避免誤認為沒有歷史。

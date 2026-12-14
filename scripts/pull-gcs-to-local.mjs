@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { createHash, randomUUID } from 'node:crypto'
 import {
+  chmod,
+  chown,
   lstat,
   mkdir,
   readFile,
@@ -42,7 +44,7 @@ function options(argv) {
       format: { type: 'string', default: 'json' },
     },
   })
-  const backup = values.restore ? path.resolve(values.restore) : values['backup-dir']
+  const backup = values.restore ?? values['backup-dir']
   if (
     values.restore === '' ||
     tokens.length !== new Set(tokens.map((t) => t.name)).size ||
@@ -286,19 +288,66 @@ async function backupDirectory(root, dir, apply) {
   if (!(await lstat(dir)).isDirectory() || (apply && (await readdir(dir)).length)) invalid()
 }
 
-async function atomic(file, bytes, mtime, renameImpl = rename) {
+async function setPermissions(file, { mode, uid, gid }) {
+  try {
+    await chown(file, uid, gid)
+  } catch (error) {
+    // An unprivileged pd-api account may not be able to assign another owner.
+    if (!['EACCES', 'EPERM', 'ENOTSUP'].includes(error.code)) throw error
+  }
+  // Set the exact access bits after chown, independently of the caller's umask.
+  await chmod(file, mode)
+}
+
+async function inheritedPermissions(dir) {
+  let parent = await statOrNull(dir)
+  if (!parent) {
+    const attrs = await inheritedPermissions(path.dirname(dir))
+    try {
+      await mkdir(dir, { mode: 0o700 })
+      await setPermissions(dir, attrs)
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error
+    }
+    parent = await lstat(dir)
+  }
+  if (!parent.isDirectory()) invalid()
+  return { mode: parent.mode & 0o777, uid: parent.uid, gid: parent.gid }
+}
+
+async function atomic(file, bytes, { mtime, permissions, renameImpl = rename } = {}) {
   const dir = path.dirname(file)
   await mkdir(dir, { recursive: true, mode: 0o700 })
   const tmp = path.join(dir, randomUUID() + '.tmp')
   try {
     await writeFile(tmp, bytes, { flag: 'wx', mode: 0o600 })
     if (mtime != null) await utimes(tmp, mtime / 1000, mtime / 1000)
+    if (permissions) await setPermissions(tmp, permissions)
     await renameImpl(tmp, file)
   } finally {
     await unlink(tmp).catch((error) => {
       if (error.code !== 'ENOENT') throw error
     })
   }
+}
+
+// A distinct marker per backup keeps successive applies independently restorable.
+// Bind the canonical location without recording a deployment path in the manifest.
+function markerPath(root, id) {
+  if (typeof id !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.test(id))
+    invalid()
+  return path.join(root, '.pd38-identity-' + id)
+}
+
+async function checkMarker(root, manifest) {
+  const marker = markerPath(root, manifest.identity)
+  if (
+    manifest.rootHash !== sha(await realpath(root)) ||
+    !(await lstat(marker)).isFile() ||
+    (await readFile(marker, 'utf8')) !== manifest.identity
+  )
+    invalid()
+  return marker
 }
 
 function report() {
@@ -348,12 +397,15 @@ async function inventory(ctx, rows, buckets) {
     do {
       if (seen.has(cursor)) invalid()
       seen.add(cursor)
+      ctx.stage = 'list'
+      ctx.keyspace = undefined
       ctx.failure = 3
       const page = await gcs.gcsListPrefix(name, '', { cursor })
       ctx.failure = 4
       for (const { key, uploadedAt } of page.items) {
         const route = candidates.find((r) => r.remote.test(key))
         if (!route) continue
+        ctx.keyspace = route.id
         checkRelative(key)
         const relative = route.resolve(key)
         checkRelative(relative)
@@ -370,32 +422,40 @@ async function inventory(ctx, rows, buckets) {
     } while (cursor)
   }
   for (const row of rows.values()) if (!row.gcsCount) row.skipReason = 'no-gcs-objects'
+  if (!buckets.archive) rows.get('ops.last_success_private').skipReason = 'archive-not-configured'
+  ctx.keyspace = undefined
   return objects
 }
 
-function validateBody(key, body) {
-  const text = new TextDecoder('utf-8', { fatal: true }).decode(body)
-  if (key.endsWith('.json') && JSON.parse(text) === null) invalid()
-  if (key.endsWith('.jsonl')) for (const line of text.split('\n')) if (line.trim()) JSON.parse(line)
+function validBody(key, body) {
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(body)
+    if (key.endsWith('.json')) return JSON.parse(text) !== null
+    if (key.endsWith('.jsonl'))
+      for (const line of text.split('\n')) if (line.trim()) JSON.parse(line)
+    return true
+  } catch (error) {
+    if (error instanceof SyntaxError || error.code === 'ERR_ENCODING_INVALID_ENCODED_DATA')
+      return false
+    throw error
+  }
 }
 
 async function migrate(object, ctx) {
   const { root, backup, gcs, manifest, renameImpl } = ctx
   const { key, relative, row, name, date } = object
   const file = path.join(root, relative)
-  const existing = await inspect(root, relative)
+  ctx.keyspace = row.keyspace
+  ctx.stage = 'inspect'
+  await inspect(root, relative)
   if (await statOrNull(getTombstonePath(file))) {
     row.conflict++
     return
   }
-  if (!existing && !backup) {
-    row.add++
-    return
-  }
-
   // Do network I/O before taking the per-file lock. Pair the download with
   // metadata from that generation, never a timestamp from a different body.
   ctx.failure = manifest?.entries.length ? 4 : 3
+  ctx.stage = 'read'
   const remote = await gcs.gcsReadWithVersion(name, key)
   if (!remote?.body) invalid()
   let updated = date
@@ -405,6 +465,11 @@ async function migrate(object, ctx) {
     updated = iso(head.lastModified)
   }
   ctx.failure = 4
+  if (!validBody(key, remote.body)) {
+    row.conflict++
+    return
+  }
+  ctx.stage = 'compare'
   const newSha256 = sha(remote.body)
 
   async function compareAndWrite() {
@@ -419,13 +484,18 @@ async function migrate(object, ctx) {
       row.unchanged++
       return
     }
-    if (stat && !(Date.parse(updated) > stat.mtimeMs)) {
+    // An updated timestamp does not prove an append log contains both histories.
+    if (stat && (key.endsWith('.jsonl') || !(Date.parse(updated) > stat.mtimeMs))) {
       row.conflict++
       return
     }
     const action = stat ? 'update' : 'add'
     if (backup) {
-      validateBody(key, remote.body)
+      ctx.stage = 'backup'
+      const permissions = stat
+        ? { mode: stat.mode & 0o777, uid: stat.uid, gid: stat.gid }
+        : await inheritedPermissions(path.dirname(file))
+      if (!stat) permissions.mode &= 0o666
       if (stat) {
         if (await inspect(backup, relative)) invalid()
         await atomic(path.join(backup, relative), original)
@@ -437,11 +507,17 @@ async function migrate(object, ctx) {
         oldSha256,
         newSha256,
         mtimeMs: stat?.mtimeMs ?? null,
+        permissions,
         status: 'pending',
       }
       manifest.entries.push(entry)
       await checkpoint(ctx)
-      await atomic(file, remote.body, updated ? Date.parse(updated) : null, renameImpl)
+      ctx.stage = 'write'
+      await atomic(file, remote.body, {
+        mtime: updated ? Date.parse(updated) : null,
+        permissions,
+        renameImpl,
+      })
       entry.status = 'done'
       await checkpoint(ctx)
     }
@@ -451,15 +527,21 @@ async function migrate(object, ctx) {
   else await compareAndWrite()
 }
 
-async function checkpoint({ backup, manifest }) {
+async function checkpoint(ctx) {
+  const { backup, manifest } = ctx
+  ctx.stage = 'manifest'
   await atomic(path.join(backup, 'manifest.json'), JSON.stringify(manifest) + '\n')
 }
 
-async function restore({ root, backup, routes, identity }) {
+async function restore(ctx) {
+  const { root, backup, routes } = ctx
+  ctx.stage = 'manifest'
   if (!(await inspect(backup, 'manifest.json'))) invalid()
   const manifest = JSON.parse(await readFile(path.join(backup, 'manifest.json'), 'utf8'))
-  if (manifest.version !== 1 || manifest.identity !== identity || !Array.isArray(manifest.entries))
-    invalid()
+  if (manifest.version !== 2 || !Array.isArray(manifest.entries)) invalid()
+  ctx.stage = 'identity'
+  const marker = await checkMarker(root, manifest)
+  ctx.stage = 'manifest'
   const seen = new Set()
   const hash = /^[0-9a-f]{64}$/u
   for (const e of manifest.entries) {
@@ -469,6 +551,12 @@ async function restore({ root, backup, routes, identity }) {
       seen.has(e.path) ||
       !['done', 'pending'].includes(e.status) ||
       !hash.test(e.newSha256) ||
+      !Number.isInteger(e.permissions?.mode) ||
+      e.permissions.mode < 0 ||
+      e.permissions.mode > 0o777 ||
+      ![e.permissions.uid, e.permissions.gid].every(
+        (n) => Number.isInteger(n) && n >= 0 && n < 0xffffffff
+      ) ||
       !(
         (e.action === 'add' && e.oldSha256 === null) ||
         (e.action === 'update' && hash.test(e.oldSha256) && Number.isFinite(e.mtimeMs))
@@ -479,6 +567,8 @@ async function restore({ root, backup, routes, identity }) {
   }
   const result = { restored: 0, alreadyRestored: 0, skipped: [] }
   for (const [index, e] of manifest.entries.entries()) {
+    ctx.stage = 'restore'
+    ctx.keyspace = routes.find((r) => r.local.test(e.path)).id
     const file = path.join(root, e.path)
     await inspect(root, e.path)
     await withLocalWriteLock(file, async () => {
@@ -496,9 +586,17 @@ async function restore({ root, backup, routes, identity }) {
         if (!(await inspect(backup, e.path))) invalid()
         const original = await readFile(path.join(backup, e.path))
         if (sha(original) !== e.oldSha256) invalid()
-        await atomic(file, original, e.mtimeMs)
+        await atomic(file, original, { mtime: e.mtimeMs, permissions: e.permissions })
       }
       result.restored++
+    })
+  }
+  if (!result.skipped.length) {
+    ctx.stage = 'identity'
+    ctx.keyspace = undefined
+    await withLocalWriteLock(marker, async () => {
+      await checkMarker(root, manifest)
+      await unlink(marker)
     })
   }
   return result
@@ -517,7 +615,7 @@ function output(rows, format) {
 }
 
 export async function runCli(argv, { gcs, renameImpl, write = console.log } = {}) {
-  const ctx = { failure: 2, renameImpl }
+  const ctx = { failure: 2, renameImpl, stage: 'configuration' }
   const previousMode = process.env.PD_STORAGE_LOCAL_ONLY
   try {
     const { mode, backup, format } = options(argv)
@@ -540,8 +638,7 @@ export async function runCli(argv, { gcs, renameImpl, write = console.log } = {}
     } finally {
       console.warn = warn
     }
-    const identity = stat ? `${stat.dev}:${stat.ino}` : null
-    Object.assign(ctx, { root, backup, routes, identity })
+    Object.assign(ctx, { root, backup, routes })
     if (backup) {
       if (mode === 'restore') ctx.failure = 4
       const lockDir = await statOrNull(path.join(root, 'cron-locks'))
@@ -564,12 +661,21 @@ export async function runCli(argv, { gcs, renameImpl, write = console.log } = {}
     ctx.gcs = gcs || (await import('../api/_lib/gcs-storage.js'))
     const rows = report()
     ctx.failure = 4
+    ctx.stage = 'inventory'
     const objects = await inventory(ctx, rows, buckets)
     if (backup) {
-      ctx.manifest = { version: 1, identity: ctx.identity, entries: [] }
+      ctx.stage = 'manifest'
+      const identity = randomUUID()
+      ctx.manifest = { version: 2, identity, rootHash: sha(await realpath(root)), entries: [] }
       await writeFile(path.join(backup, 'manifest.json'), JSON.stringify(ctx.manifest) + '\n', {
         flag: 'wx',
         mode: 0o600,
+      })
+      ctx.stage = 'identity'
+      const marker = markerPath(root, identity)
+      await withLocalWriteLock(marker, async () => {
+        if (await statOrNull(marker)) invalid()
+        await atomic(marker, identity)
       })
     }
     for (const object of objects) await migrate(object, ctx)
@@ -581,6 +687,7 @@ export async function runCli(argv, { gcs, renameImpl, write = console.log } = {}
         error: { 2: 'invalid-configuration', 3: 'gcs-read-failed', 4: 'migration-failed' }[
           ctx.failure
         ],
+        ...(ctx.failure === 4 ? { stage: ctx.stage, keyspace: ctx.keyspace } : {}),
       })
     )
     return ctx.failure
@@ -591,5 +698,7 @@ export async function runCli(argv, { gcs, renameImpl, write = console.log } = {}
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  // Keep the SDK's transitive punycode deprecation out of the CLI error channel.
+  process.noDeprecation = true
   process.exitCode = await runCli(process.argv.slice(2))
 }

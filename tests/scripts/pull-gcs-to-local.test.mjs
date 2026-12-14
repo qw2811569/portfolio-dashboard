@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto'
 import {
   chmod,
+  cp,
   lstat,
   mkdir,
   mkdtemp,
@@ -314,6 +315,7 @@ it('rejects missing, relative, nested and nonempty backup directories before acc
   for (const argv of [
     ['--apply'],
     ['--apply', '--backup-dir', 'relative'],
+    ['--restore', 'relative'],
     ['--apply', '--backup-dir', path.join(root, 'child')],
     apply(),
     ['--dry-run', ...apply()],
@@ -328,9 +330,9 @@ it('sanitizes cloud errors and refuses a mismatched generation', async () => {
   expect((await run(apply())).code).toBe(3)
   expect((await manifest()).entries).toEqual([])
   gcs.gcsListPrefix = async () => {
-    throw Error(fake)
+    throw Error(home + '/fixture-private/' + fake)
   }
-  expect((await run()).code).toBe(3)
+  expect(await run()).toMatchObject({ code: 3, text: '{"error":"gcs-read-failed"}' })
 })
 
 it('does not write through symlinks or restore paths outside the data tree', async () => {
@@ -421,4 +423,133 @@ it('keeps last-success text markers and append logs byte-for-byte', async () => 
   expect(code).toBe(0)
   expect(result.find((r) => r.keyspace === 'ops.last_success_private').add).toBe(2)
   for (const { key, body } of objects) expect(await readFile(path.join(root, key))).toEqual(body)
+})
+
+it('keeps permissions on update and restore and inherits parent permissions on add', async () => {
+  const file = await local('events.json')
+  await chmod(file, 0o640)
+  await chmod(root, 0o750)
+  const { uid, gid } = await lstat(file)
+  remote('events.json')
+  remote('holdings.json')
+  remote('news-feed/latest.json', {}, NOW, 'public')
+  expect((await run(apply())).code).toBe(0)
+  const mode = async (file) => (await lstat(file)).mode & 0o777
+  expect(await mode(file)).toBe(0o640)
+  expect(await lstat(file)).toMatchObject({ uid, gid })
+  expect(await mode(path.join(root, 'holdings.json'))).toBe(0o640)
+  expect(await mode(path.join(root, 'news-feed/latest.json'))).toBe(0o640)
+  expect(await mode(path.join(backup, 'events.json'))).toBe(0o600)
+  expect(await mode(path.join(backup, 'manifest.json'))).toBe(0o600)
+  await chmod(file, 0o600)
+  expect((await run(restore())).code).toBe(0)
+  expect(await mode(file)).toBe(0o640)
+  expect(await lstat(file)).toMatchObject({ uid, gid })
+})
+
+it('accepts a replacement SSD directory at the same realpath only with its apply marker', async () => {
+  await local('holdings.json')
+  remote('holdings.json')
+  const before = await digest()
+  expect((await run()).code).toBe(0)
+  expect(await readdir(root)).toEqual(['holdings.json'])
+  expect((await run(apply())).code).toBe(0)
+  const original = path.join(home, 'former')
+  await rename(root, original)
+  await cp(original, root, { recursive: true })
+  expect((await lstat(root)).ino).not.toBe((await lstat(original)).ino)
+  expect((await run(restore())).code).toBe(0)
+  expect(await digest()).toBe(before)
+})
+
+it('refuses a copied marker at another realpath and a missing or mismatched marker before restore', async () => {
+  remote('events.json')
+  expect((await run(apply())).code).toBe(0)
+  const other = path.join(home, 'copy')
+  await cp(root, other, { recursive: true })
+  vi.stubEnv('STORAGE_LOCAL_DATA_DIR', other)
+  expect((await run(restore())).code).toBe(4)
+  vi.stubEnv('STORAGE_LOCAL_DATA_DIR', root)
+  const marker = (await readdir(root)).find((name) => name.startsWith('.pd38-identity'))
+  expect(marker).toBeTruthy()
+  const file = path.join(root, marker)
+  const id = (await readFile(file, 'utf8')).trim()
+  expect(id).toMatch(/^[0-9a-f-]{36}$/u)
+  expect(JSON.stringify(await manifest())).toContain(id)
+  expect(JSON.stringify(await manifest())).not.toContain(root)
+  await writeFile(file, 'mismatch')
+  expect((await run(restore())).code).toBe(4)
+  await rm(file)
+  expect((await run(restore())).code).toBe(4)
+  expect(await readFile(path.join(root, 'events.json'), 'utf8')).toContain(fake)
+})
+
+it('reports differing append logs and invalid JSON as conflicts, then continues', async () => {
+  const log = 'logs/daily-snapshot-2025-01.jsonl'
+  const file = await local(log, '{"local":true}\n')
+  remote(log, { remote: true })
+  remote('holdings.json', null)
+  remote('events.json')
+  objects.at(-1).body = Buffer.from('{')
+  remote('strategy-brain.json')
+  for (const args of [[], apply()]) {
+    const { code, result } = await run(args)
+    expect(code).toBe(0)
+    for (const id of ['daily_snapshot_log', 'portfolio_holdings', 'portfolio_events']) {
+      expect(result.find((r) => r.keyspace === id)).toMatchObject({
+        conflict: 1,
+        update: 0,
+        add: 0,
+      })
+    }
+    expect(result.find((r) => r.keyspace === 'brain').add).toBe(1)
+  }
+  expect(await readFile(file, 'utf8')).toBe('{"local":true}\n')
+  expect((await manifest()).entries.map((e) => e.path)).toEqual(['strategy-brain.json'])
+})
+
+it('marks an unconfigured archive even when private markers exist', async () => {
+  vi.stubEnv('GCS_BUCKET_ARCHIVE', '')
+  remote('last-success-collect-close.json')
+  const { result } = await run()
+  expect(result.find((r) => r.keyspace === 'ops.last_success_private')).toMatchObject({
+    gcsCount: 1,
+    skipReason: 'archive-not-configured',
+  })
+})
+it('reports only trusted phase and keyspace on a write failure', async () => {
+  remote('events.json')
+  const { code, result } = await run(apply(), {
+    renameImpl: async () => {
+      throw Error(home + fake)
+    },
+  })
+  expect(code).toBe(4)
+  expect(result).toEqual({
+    error: 'migration-failed',
+    stage: 'write',
+    keyspace: 'portfolio_events',
+  })
+})
+
+it('keeps independent backup markers across a partial restore and retry', async () => {
+  const before = await digest()
+  remote('events.json')
+  const firstBackup = backup
+  expect((await run(apply())).code).toBe(0)
+  backup = path.join(home, 'second')
+  remote('holdings.json')
+  expect((await run(apply())).code).toBe(0)
+  const markers = async () =>
+    (await readdir(root)).filter((name) => name.startsWith('.pd38-identity-'))
+  expect(await markers()).toHaveLength(2)
+  await local('holdings.json', '[]')
+  expect(await run(restore())).toMatchObject({ code: 4, result: { skipped: [1] } })
+  expect(await markers()).toHaveLength(2)
+  await local('holdings.json', JSON.stringify({ code: fake }))
+  expect((await run(restore())).code).toBe(0)
+  expect(await markers()).toHaveLength(1)
+  backup = firstBackup
+  expect((await run(restore())).code).toBe(0)
+  expect(await digest()).toBe(before)
 })

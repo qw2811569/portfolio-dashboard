@@ -7,6 +7,24 @@
 3. SSD 模式優先於各 store 的雲端預設與覆寫，停用 shadow。檔案版本使用內容雜湊，條件寫入由同機、同鎖目錄的程序互斥，先比對再原子換檔。只適用單機。未開 SSD 模式仍沿用舊契約，單改 primary 不足以切換日誌與有條件寫入的 store。
 4. 在原始碼目錄執行 `node scripts/check-storage-env-names.mjs --env-dir "$DEPLOY_ENV_DIR"`。這項檢查 primary 名稱，SSD 模式下另拒絕宣告 `CRON_LOCK_DIR`（含空值），不輸出內容。重啟後核對有效設定、API 回傳和檔案。若需回復，先停排程與寫入，保留切換後新檔，核對差異後成套回復版本、設定和資料。不可直接切回失聯遠端。
 
+### 切換前從 GCS 搬回 SSD
+
+**必須用跑 pd-api 的同一個帳號執行**，確認有 GCS 唯讀權限。在新版本目錄沿用 API 的 `LOAD_LOCAL_DOTENV=1`、絕對路徑 `DEPLOY_ENV_DIR` 和 `STORAGE_LOCAL_DATA_DIR`。先核對下表的目錄覆寫。白天可先試算，晚間依序操作。
+
+1. 暫停 API、排程及其他寫入，完整備份資料和原設定。`STORAGE_LOCAL_DATA_DIR` 必須指向實際目錄，根目錄本身不可為符號連結。每次搬移另備資料根目錄外的私有空目錄，將絕對路徑設為 `BACKUP_DIR`。
+2. 保留切換前的設定，執行 `node scripts/pull-gcs-to-local.mjs --dry-run`（預設 JSON，可加 `--format md`）。記下耗時和物件數，另預留備份、寫入與還原時間。核對每列 `primary`、數量、最新時間和衝突。`localOnly` 是本機有、這次雲端清單沒有的檔數。工具不會刪檔，須確認切換後不會讓已刪資料重現。缺少必要來源就停。
+3. 執行 `node scripts/pull-gcs-to-local.mjs --apply --backup-dir "$BACKUP_DIR"`。只新增缺檔或覆寫雲端較新的異動檔。本機較新、時間不明或相同但內容不同、已有刪除記號都保留。備份目錄內的檔案含私有路徑，不可公開。
+4. 用相同的來源設定和旗標重跑試算，核對新增與更新歸零。依備份目錄 `conflicts.json` 的相對路徑及原因逐筆釐清衝突。以 SSD 模式核對持倉、事件、追蹤清單、策略、研究及分析歷史的日期和內容。任一失敗都停止切換。需回復時保持停寫，對同一資料目錄執行 `node scripts/pull-gcs-to-local.mjs --restore "$BACKUP_DIR"`。已變動的檔案保留，`skipped` 列出 manifest 序號（從 1 起），須人工核對。
+5. 確認後才依上方步驟改 API 與排程設定、驗證設定、換版，再核對讀取結果並恢復排程。
+
+預設只搬 `primary=gcs`。`primary-not-gcs` 仍列兩邊數量與日期，不下載內容。`unconfigured` 表示正式環境缺少必要的來源設定。若提早啟用 `PD_STORAGE_LOCAL_ONLY=1`，所有區都會是 `local`。GCS 可能只有舊副本，先確認實際主來源。逐區確認 GCS 可用後，才在試算、搬移及複查時加同一份明列清單，例如 `--include-non-gcs research,news.feed`，不接受萬用字元。未設封存來源時，`ops.last_success_private` 的數量不含封存標記，即使該列顯示其他略過原因也要核對。
+
+試算和搬移都核對下載版本與雲端 metadata 的 generation，以及清單與 metadata 的更新時間。雲端列舉失敗、試算讀取失敗或任一列 `contract-mismatch` 非零時結束碼為 3，須查明原因並重新試算。雲端 JSON 格式錯誤或為 `null`、追加日誌兩邊內容不同，都列為衝突，繼續處理其他檔案。保留兩份日誌，停寫期間人工核對、合併再切換。覆寫和還原保留原檔存取權限，能保留時也沿用 uid／gid。新增檔案沿用上層目錄權限並去掉執行位元。
+
+有待比對物件的 apply 會在資料根目錄建立專屬的 `.pd38-identity-*` 隱藏檔。全部略過時不建標記，無須還原。每檔寫入前先追加並同步 `intents.jsonl`，結束或捕捉到錯誤時彙整 `manifest.json`。突然中斷時還原會依 manifest 指示讀取日誌。請完整保留備份目錄和標記。還原時須使用原本的實際路徑和配對標記，並提供備份目錄的絕對路徑。全部還原成功後才移除該次標記。若有略過項目，保留標記供核對後重試。
+
+apply 建立 manifest 後，讀取失敗或版本不符都會以 `migration-failed` 停止（結束碼 4，階段 `read` 或 `contract-mismatch`）。即使第一筆就失敗，也要保留 manifest、備份和標記，保持停寫，依步驟 4 還原。**多次 apply 必須從最後一次往前倒序還原**，每次確認成功再處理前一次。缺少配對標記、manifest 損壞或有略過項目時先停下核對，勿自行刪除標記或重用備份目錄。還原只回復檔案，搬移與寫鎖建立的空目錄會保留。
+
 ### 目錄遷移與基準驗證
 
 切換前逐一核對下列舊覆寫。把資料遷到 `STORAGE_LOCAL_DATA_DIR` 下的對應位置，核對備份、日期及檔案後移除舊設定。相同絕對路徑可保留。相對路徑或指向別處時，SSD 模式解析該目錄會報錯，避免誤認為沒有歷史。

@@ -78,6 +78,7 @@ const RUNTIME_DIR_ALLOWLIST = [
 ]
 
 const DAILY_FILES = [
+  'scripts/pull-gcs-to-local.mjs',
   'scripts/cron/run-cron.mjs',
   'scripts/cron/jobs.mjs',
   'scripts/cron/diagnostics.mjs',

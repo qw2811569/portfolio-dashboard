@@ -41,11 +41,17 @@ function options(argv) {
       apply: { type: 'boolean' },
       restore: { type: 'string' },
       'backup-dir': { type: 'string' },
+      'include-non-gcs': { type: 'string' },
       format: { type: 'string', default: 'json' },
     },
   })
   const backup = values.restore ?? values['backup-dir']
+  const ids = values['include-non-gcs']?.split(',') ?? []
+  const include = new Set(ids)
   if (
+    (values.restore && ids.length) ||
+    include.size !== ids.length ||
+    ids.some((id) => !STORAGE_KEYSPACES.some((row) => row.keyspaceId === id)) ||
     values.restore === '' ||
     tokens.length !== new Set(tokens.map((t) => t.name)).size ||
     [values.apply, values.restore !== undefined, values['dry-run']].filter(Boolean).length > 1 ||
@@ -57,6 +63,7 @@ function options(argv) {
   return {
     mode: values.apply ? 'apply' : values.restore ? 'restore' : 'dry-run',
     backup,
+    include,
     format: values.format,
   }
 }
@@ -70,10 +77,117 @@ function pattern(template) {
   return new RegExp('^' + parts.join('') + '$', 'u')
 }
 
-async function makeRoutes() {
-  const brain = await import('../api/_lib/brain-store.js')
-  const { createHoldingsPriceIndexStore } =
-    await import('../api/_lib/holdings-price-index-store.js')
+// Literal imports keep store dependencies visible to the registry guard.
+async function loadStores() {
+  const modules = {
+    'api/_lib/analysis-history-store.js': await import('../api/_lib/analysis-history-store.js'),
+    'api/_lib/benchmark-snapshot-store.js': await import('../api/_lib/benchmark-snapshot-store.js'),
+    'api/_lib/benchmark-verify-store.js': await import('../api/_lib/benchmark-verify-store.js'),
+    'api/_lib/brain-store.js': await import('../api/_lib/brain-store.js'),
+    'api/_lib/chips-snapshot-store.js': await import('../api/_lib/chips-snapshot-store.js'),
+    'api/_lib/close-price-store.js': await import('../api/_lib/close-price-store.js'),
+    'api/_lib/corporate-action-manifests-store.js':
+      await import('../api/_lib/corporate-action-manifests-store.js'),
+    'api/_lib/corporate-action-preannouncements-store.js':
+      await import('../api/_lib/corporate-action-preannouncements-store.js'),
+    'api/_lib/finmind-health-store.js': await import('../api/_lib/finmind-health-store.js'),
+    'api/_lib/holdings-evidence-store.js': await import('../api/_lib/holdings-evidence-store.js'),
+    'api/_lib/holdings-price-index-store.js':
+      await import('../api/_lib/holdings-price-index-store.js'),
+    'api/_lib/portfolio-snapshots-store.js':
+      await import('../api/_lib/portfolio-snapshots-store.js'),
+    'api/_lib/research-store.js': await import('../api/_lib/research-store.js'),
+    'api/_lib/silentDropLog.js': await import('../api/_lib/silentDropLog.js'),
+    'api/_lib/silent-drop-mute-store.js': await import('../api/_lib/silent-drop-mute-store.js'),
+    'api/_lib/tdcc-cache-store.js': await import('../api/_lib/tdcc-cache-store.js'),
+    'api/_lib/telemetry-store.js': await import('../api/_lib/telemetry-store.js'),
+    'api/_lib/analyst-reports-store.js': await import('../api/_lib/analyst-reports-store.js'),
+    'api/_lib/daily-events-store.js': await import('../api/_lib/daily-events-store.js'),
+    'api/_lib/morning-note-snapshot-store.js':
+      await import('../api/_lib/morning-note-snapshot-store.js'),
+    'api/_lib/news-feed-store.js': await import('../api/_lib/news-feed-store.js'),
+    'api/_lib/last-success-store.js': await import('../api/_lib/last-success-store.js'),
+    'api/_lib/target-prices-store.js': await import('../api/_lib/target-prices-store.js'),
+    'api/_lib/valuation-store.js': await import('../api/_lib/valuation-store.js'),
+    'api/_lib/snapshot-brain-store.js': await import('../api/_lib/snapshot-brain-store.js'),
+    'api/_lib/snapshot-portfolio-state-store.js':
+      await import('../api/_lib/snapshot-portfolio-state-store.js'),
+    'api/_lib/snapshot-research-store.js': await import('../api/_lib/snapshot-research-store.js'),
+    'api/_lib/append-log-store.js': await import('../api/_lib/append-log-store.js'),
+    'api/_lib/tracked-stocks-store.js': await import('../api/_lib/tracked-stocks-store.js'),
+  }
+  const stores = new Map()
+  for (const { keyspaceId, observe } of STORAGE_KEYSPACES) {
+    const target = modules[observe.module][observe.export]
+    // Factory env only guards remote writes at construction. Descriptors are
+    // read-only here and resolveStoragePolicy reads the live deployment env.
+    stores.set(
+      keyspaceId,
+      observe.kind === 'hybrid-factory' ? target(...observe.args, { env: {} }) : target
+    )
+  }
+  return stores
+}
+
+// Same read-only observation seam as storage-keyspace-probe. The store
+// awaits its primary and catches shadow errors. No backend or task runs.
+async function injectedPrimary(read) {
+  const tag = Symbol()
+  const backend = (primary) => ({
+    async read() {
+      throw Object.assign(new Error('probe'), { [tag]: primary })
+    },
+  })
+  try {
+    await read({
+      gcsBackend: backend('gcs'),
+      localBackend: backend('local'),
+      vercelBackend: backend('vercel'),
+      scheduleBackgroundTask() {},
+      logger: { warn() {} },
+    })
+  } catch (error) {
+    if (error?.[tag]) return error[tag]
+    throw error
+  }
+  invalid()
+}
+
+async function primaryOf(store, spec) {
+  try {
+    switch (spec.kind) {
+      case 'hybrid-store':
+      case 'hybrid-factory':
+        return store.resolveStoragePolicy({}).primary
+      case 'injected-backend':
+        return await injectedPrimary((options) => store.read(spec.params, options))
+      case 'mode-fn': {
+        const mode = store(...spec.args)
+        return (spec.pick ? mode[spec.pick] : mode).primary
+      }
+      default:
+        invalid()
+    }
+  } catch (error) {
+    if (error.code === 'APPEND_LOG_UNSUPPORTED_PRIMARY' && error.primary === 'local') return 'local'
+    if (error.name !== 'PrimaryStoreNotConfiguredError') throw error
+    // The paired last-success mode can fail solely because the other side
+    // is unset in production. Observe this side independently in that case.
+    if (spec.pick) {
+      const { readLastSuccess } = await import('../api/_lib/last-success-store.js')
+      try {
+        return await injectedPrimary((options) =>
+          readLastSuccess('collect-news', null, { ...options, accessOverride: spec.pick })
+        )
+      } catch (e) {
+        if (e.name !== 'PrimaryStoreNotConfiguredError') throw e
+      }
+    }
+    return 'unconfigured'
+  }
+}
+
+async function makeRoutes(stores) {
   const { getLastSuccessScopeDescriptor } = await import('../api/_lib/last-success-store.js')
   const { APPEND_LOG_KEYSPACES } = await import('../api/_lib/append-log-store.js')
   // Resolver constructors tighten directory permissions. Project onto a nonexistent
@@ -85,7 +199,8 @@ async function makeRoutes() {
 
   // Templates declare ownership only. Derive both inventory patterns and actual
   // destinations from the same adapter, including special roots and flat keys.
-  function hybrid(store, ...templates) {
+  function hybrid(id, ...templates) {
+    const store = stores.get(id)
     function describe(key) {
       const env = process.env
       try {
@@ -99,7 +214,7 @@ async function makeRoutes() {
     for (const template of templates) {
       const d = describe(template)
       const prefix = d.gcsKey.slice(0, d.gcsKey.length - template.length)
-      if (prefix + template !== d.gcsKey) invalid()
+      if (d.keyspace !== id || prefix + template !== d.gcsKey) invalid()
       routes.push({
         id: d.keyspace,
         bucket: d.bucketClass,
@@ -110,77 +225,39 @@ async function makeRoutes() {
       })
     }
   }
+  hybrid('analysis_history', 'analysis-history-index.json', 'analysis-history/**.json')
+  hybrid('snapshot.benchmark', 'snapshot/benchmark/*.json')
   hybrid(
-    (await import('../api/_lib/analysis-history-store.js')).analysisHistoryStore,
-    'analysis-history-index.json',
-    'analysis-history/**.json'
-  )
-  hybrid(
-    (await import('../api/_lib/benchmark-snapshot-store.js')).benchmarkSnapshotStore,
-    'snapshot/benchmark/*.json'
-  )
-  hybrid(
-    (await import('../api/_lib/benchmark-verify-store.js')).benchmarkVerifyStore,
+    'snapshot.benchmark-verify',
     'snapshot/benchmark-verdict/*.json',
     'snapshot/benchmark-verify/**.json'
   )
-  hybrid(brain.brainStore, 'strategy-brain.json', 'persistent-state-backup/strategy-brain/**.json')
-  hybrid(brain.portfolioEventsStore, 'events.json', 'persistent-state-backup/events/**.json')
+  hybrid('brain', 'strategy-brain.json', 'persistent-state-backup/strategy-brain/**.json')
+  hybrid('portfolio_events', 'events.json', 'persistent-state-backup/events/**.json')
   hybrid(
-    brain.portfolioHoldingsStore,
+    'portfolio_holdings',
     'holdings.json',
     'holdings-backup/**.json',
     'persistent-state-backup/holdings/**.json'
   )
-  hybrid((await import('../api/_lib/chips-snapshot-store.js')).chipsSnapshotStore, '*.json')
+  hybrid('chips.daily_snapshot', '*.json')
+  hybrid('close_price.daily', 'close-price/*.json', 'close-price/supersessions/*.json')
   hybrid(
-    (await import('../api/_lib/close-price-store.js')).closePriceStore,
-    'close-price/*.json',
-    'close-price/supersessions/*.json'
-  )
-  hybrid(
-    (
-      await import('../api/_lib/corporate-action-manifests-store.js')
-    ).createCorporateActionManifestsStore(),
+    'corporate_action_manifests',
     'corporate-action-manifests/**.json',
     'corporate-action-raw/*.json'
   )
-  hybrid(
-    (
-      await import('../api/_lib/corporate-action-preannouncements-store.js')
-    ).createCorporateActionPreannouncementsStore(),
-    'corporate-action-preannouncements/**.json'
-  )
-  hybrid(
-    (await import('../api/_lib/finmind-health-store.js')).finmindHealthStore,
-    'finmind-tier-health.json'
-  )
-  hybrid(
-    (await import('../api/_lib/holdings-evidence-store.js')).createHoldingsEvidenceStore(),
-    'holdings-evidence/portfolios/**.json'
-  )
-  hybrid(createHoldingsPriceIndexStore('canonical'), 'holdings-price-index/**.json')
-  hybrid(createHoldingsPriceIndexStore('shadow'), 'holdings-price-index-shadow/**.json')
-  hybrid(
-    (await import('../api/_lib/portfolio-snapshots-store.js')).portfolioSnapshotsStore,
-    'portfolios/*/snapshots/*.json'
-  )
-  hybrid(
-    (await import('../api/_lib/research-store.js')).researchStore,
-    'research-index.json',
-    'research/**.json',
-    'brain-proposals/*.json'
-  )
-  hybrid((await import('../api/_lib/silentDropLog.js')).silentDropStore, 'silent-drop-log/**.json')
-  hybrid(
-    (await import('../api/_lib/silent-drop-mute-store.js')).silentDropMuteStore,
-    'silent-drop-mutes.json'
-  )
-  hybrid(
-    (await import('../api/_lib/tdcc-cache-store.js')).tdccCacheStore,
-    'tdcc-large-holder-snapshot.json'
-  )
-  hybrid((await import('../api/_lib/telemetry-store.js')).telemetryStore, 'telemetry-events.json')
+  hybrid('corporate_action_preannouncements', 'corporate-action-preannouncements/**.json')
+  hybrid('finmind.health', 'finmind-tier-health.json')
+  hybrid('holdings_evidence', 'holdings-evidence/portfolios/**.json')
+  hybrid('holdings_price_index', 'holdings-price-index/**.json')
+  hybrid('holdings_price_index_shadow', 'holdings-price-index-shadow/**.json')
+  hybrid('portfolio.snapshots', 'portfolios/*/snapshots/*.json')
+  hybrid('research', 'research-index.json', 'research/**.json', 'brain-proposals/*.json')
+  hybrid('silent_drop_log', 'silent-drop-log/**.json')
+  hybrid('silent_drop_mute', 'silent-drop-mutes.json')
+  hybrid('tdcc.large_holder_cache', 'tdcc-large-holder-snapshot.json')
+  hybrid('telemetry', 'telemetry-events.json')
 
   function direct(id, template, bucket = 'private', resolver = nested) {
     const resolve = (key) => path.relative(virtualRoot, resolver(key))
@@ -383,25 +460,28 @@ async function checkMarker(root, manifest) {
   return marker
 }
 
-function report() {
-  return new Map(
-    STORAGE_KEYSPACES.map(({ keyspaceId }) => [
-      keyspaceId,
-      {
-        keyspace: keyspaceId,
-        gcsCount: 0,
-        gcsLatest: null,
-        localCount: 0,
-        localLatest: null,
-        add: 0,
-        update: 0,
-        conflict: 0,
-        'contract-mismatch': 0,
-        unchanged: 0,
-        skipReason: null,
-      },
-    ])
-  )
+async function report(stores, include) {
+  const rows = new Map()
+  for (const { keyspaceId, observe } of STORAGE_KEYSPACES) {
+    const primary = await primaryOf(stores.get(keyspaceId), observe)
+    if (!['gcs', 'local', 'vercel', 'unconfigured'].includes(primary)) invalid()
+    rows.set(keyspaceId, {
+      keyspace: keyspaceId,
+      primary,
+      gcsCount: 0,
+      gcsLatest: null,
+      localCount: 0,
+      localOnly: 0,
+      localLatest: null,
+      add: 0,
+      update: 0,
+      conflict: 0,
+      'contract-mismatch': 0,
+      unchanged: 0,
+      skipReason: primary === 'gcs' || include.has(keyspaceId) ? null : 'primary-not-gcs',
+    })
+  }
+  return rows
 }
 
 function iso(value) {
@@ -412,6 +492,7 @@ function iso(value) {
 
 async function inventory(ctx, rows, buckets) {
   const { root, routes, gcs } = ctx
+  const local = new Map()
   for (const file of await walkLocalFiles(root)) {
     const relative = path.relative(root, file)
     const route = routes.find((r) => r.local.test(relative))
@@ -419,6 +500,8 @@ async function inventory(ctx, rows, buckets) {
     const row = rows.get(route.id)
     const date = iso((await lstat(file)).mtime)
     row.localCount++
+    row.localOnly++
+    local.set(relative.normalize('NFC'), row)
     if (date > (row.localLatest || '')) row.localLatest = date
   }
 
@@ -450,13 +533,14 @@ async function inventory(ctx, rows, buckets) {
         const date = iso(uploadedAt)
         row.gcsCount++
         if (date > (row.gcsLatest || '')) row.gcsLatest = date
-        objects.push({ row, key, name, relative, uploadedAt })
+        if (local.get(relative.normalize('NFC')) === row) row.localOnly--
+        if (!row.skipReason) objects.push({ row, key, name, relative, uploadedAt })
       }
       cursor = page.cursor
     } while (cursor)
   }
-  for (const row of rows.values()) if (!row.gcsCount) row.skipReason = 'no-gcs-objects'
-  if (!buckets.archive) rows.get('ops.last_success_private').skipReason = 'archive-not-configured'
+  if (!buckets.archive) rows.get('ops.last_success_private').skipReason ??= 'archive-not-configured'
+  for (const row of rows.values()) if (!row.gcsCount) row.skipReason ??= 'no-gcs-objects'
   ctx.keyspace = undefined
   return objects
 }
@@ -499,16 +583,17 @@ async function migrate(object, ctx) {
   const { root, backup, gcs, manifest, renameImpl } = ctx
   const { key, relative, row, name, uploadedAt } = object
   const file = path.join(root, relative)
+  function conflict(reason) {
+    row.conflict++
+    ctx.conflicts?.push({ keyspace: row.keyspace, path: relative, reason })
+  }
   ctx.keyspace = row.keyspace
   ctx.stage = 'inspect'
   await inspect(root, relative)
-  if (await statOrNull(getTombstonePath(file))) {
-    row.conflict++
-    return
-  }
+  if (await statOrNull(getTombstonePath(file))) return conflict('tombstone')
   // Do network I/O before taking the per-file lock. Pair the download with
   // metadata from that generation, never a timestamp from a different body.
-  ctx.failure = manifest?.entries.length ? 4 : 3
+  ctx.failure = manifest ? 4 : 3
   ctx.stage = 'read'
   const remote = await gcs.gcsReadWithVersion(name, key)
   const head = await gcs.gcsHead(name, key)
@@ -522,19 +607,13 @@ async function migrate(object, ctx) {
     return
   }
   const updated = head.lastModified?.getTime() ?? null
-  if (!validBody(key, remote.body)) {
-    row.conflict++
-    return
-  }
+  if (!validBody(key, remote.body)) return conflict('invalid-body')
   ctx.stage = 'compare'
   const newSha256 = sha(remote.body)
 
   async function compareAndWrite() {
     const stat = await inspect(root, relative)
-    if (await statOrNull(getTombstonePath(file))) {
-      row.conflict++
-      return
-    }
+    if (await statOrNull(getTombstonePath(file))) return conflict('tombstone')
     const original = stat ? await readFile(file) : null
     const oldSha256 = stat ? sha(original) : null
     if (newSha256 === oldSha256) {
@@ -542,9 +621,11 @@ async function migrate(object, ctx) {
       return
     }
     // An updated timestamp does not prove an append log contains both histories.
-    if (stat && (key.endsWith('.jsonl') || updated === null || !(updated > stat.mtimeMs))) {
-      row.conflict++
-      return
+    if (stat) {
+      if (key.endsWith('.jsonl')) return conflict('append-log-diverged')
+      if (updated === null || !Number.isFinite(stat.mtimeMs)) return conflict('unknown-time')
+      if (updated <= stat.mtimeMs)
+        return conflict(updated === stat.mtimeMs ? 'same-time' : 'local-newer')
     }
     const action = stat ? 'update' : 'add'
     if (backup) {
@@ -557,7 +638,8 @@ async function migrate(object, ctx) {
         if (await inspect(backup, relative)) invalid()
         await atomic(path.join(backup, relative), original)
       }
-      // Write-ahead entry also covers interruption between rename and checkpoint.
+      // Persist the intent before rename. Restore checks both hashes, so a
+      // pending entry is safe on either side of an interrupted rename.
       const entry = {
         action,
         path: relative,
@@ -567,8 +649,10 @@ async function migrate(object, ctx) {
         permissions,
         status: 'pending',
       }
+      ctx.stage = 'manifest'
+      await ctx.journal.writeFile(JSON.stringify(entry) + '\n')
+      await ctx.journal.sync()
       manifest.entries.push(entry)
-      await checkpoint(ctx)
       ctx.stage = 'write'
       await atomic(file, remote.body, {
         mtime: updated,
@@ -576,7 +660,6 @@ async function migrate(object, ctx) {
         renameImpl,
       })
       entry.status = 'done'
-      await checkpoint(ctx)
     }
     row[action]++
   }
@@ -584,10 +667,54 @@ async function migrate(object, ctx) {
   else await compareAndWrite()
 }
 
-async function checkpoint(ctx) {
-  const { backup, manifest } = ctx
+const JOURNAL = 'intents.jsonl'
+
+async function applyObjects(ctx, objects) {
+  const { root, backup } = ctx
   ctx.stage = 'manifest'
-  await atomic(path.join(backup, 'manifest.json'), JSON.stringify(manifest) + '\n')
+  const identity = randomUUID()
+  const rootHash = sha(await realpath(root))
+  const header = { version: 3, identity, rootHash, journal: JOURNAL }
+  const file = path.join(backup, 'manifest.json')
+  ctx.manifest = { version: 2, identity, rootHash, entries: [] }
+  ctx.conflicts = []
+  ctx.journal = await open(path.join(backup, JOURNAL), 'ax', 0o600)
+  try {
+    await ctx.journal.writeFile(JSON.stringify({ identity }) + '\n')
+    await ctx.journal.sync()
+    await writeSynced(file, JSON.stringify(header) + '\n')
+    await syncDirectory(backup)
+    ctx.stage = 'identity'
+    const marker = markerPath(root, identity)
+    await withLocalWriteLock(marker, async () => {
+      if (await statOrNull(marker)) invalid()
+      await atomic(marker, identity)
+    })
+    try {
+      for (const object of objects) await migrate(object, ctx)
+    } finally {
+      // Compact once on success or a handled failure. An interrupted process
+      // leaves the durable header + journal instead of a partial summary.
+      const stage = ctx.stage
+      ctx.stage = 'manifest'
+      await atomic(file, JSON.stringify(ctx.manifest) + '\n')
+      await atomic(path.join(backup, 'conflicts.json'), JSON.stringify(ctx.conflicts) + '\n')
+      ctx.stage = stage
+    }
+  } finally {
+    await ctx.journal.close()
+  }
+}
+
+async function readEntries(backup, manifest) {
+  if (manifest.version === 2 && Array.isArray(manifest.entries)) return manifest.entries
+  if (manifest.version !== 3 || manifest.journal !== JOURNAL || !(await inspect(backup, JOURNAL)))
+    invalid()
+  const lines = (await readFile(path.join(backup, JOURNAL), 'utf8')).split('\n')
+  // An incomplete final intent cannot have reached rename.
+  lines.pop()
+  if (JSON.parse(lines.shift()).identity !== manifest.identity) invalid()
+  return lines.map((line) => JSON.parse(line))
 }
 
 async function restore(ctx) {
@@ -595,13 +722,13 @@ async function restore(ctx) {
   ctx.stage = 'manifest'
   if (!(await inspect(backup, 'manifest.json'))) invalid()
   const manifest = JSON.parse(await readFile(path.join(backup, 'manifest.json'), 'utf8'))
-  if (manifest.version !== 2 || !Array.isArray(manifest.entries)) invalid()
   ctx.stage = 'identity'
   const marker = await checkMarker(root, manifest)
   ctx.stage = 'manifest'
+  const entries = await readEntries(backup, manifest)
   const seen = new Set()
   const hash = /^[0-9a-f]{64}$/u
-  for (const e of manifest.entries) {
+  for (const e of entries) {
     checkRelative(e.path)
     if (
       !routes.some((r) => r.local.test(e.path)) ||
@@ -623,7 +750,7 @@ async function restore(ctx) {
     seen.add(e.path)
   }
   const result = { restored: 0, alreadyRestored: 0, skipped: [] }
-  for (const [index, e] of manifest.entries.entries()) {
+  for (const [index, e] of entries.entries()) {
     ctx.stage = 'restore'
     ctx.keyspace = routes.find((r) => r.local.test(e.path)).id
     const file = path.join(root, e.path)
@@ -678,7 +805,7 @@ export async function runCli(argv, { gcs, renameImpl, write = console.log } = {}
   const ctx = { failure: 2, renameImpl, stage: 'configuration' }
   const previousMode = process.env.PD_STORAGE_LOCAL_ONLY
   try {
-    const { mode, backup, format } = options(argv)
+    const { mode, backup, format, include } = options(argv)
     if (process.env.LOAD_LOCAL_DOTENV === '1') {
       if (!path.isAbsolute(process.env.DEPLOY_ENV_DIR || '')) invalid()
       loadDotEnvLocal({ repoDir: process.env.DEPLOY_ENV_DIR })
@@ -688,13 +815,15 @@ export async function runCli(argv, { gcs, renameImpl, write = console.log } = {}
       invalid()
     const stat = await statOrNull(root)
     if (stat && !stat.isDirectory()) invalid()
-    process.env.PD_STORAGE_LOCAL_ONLY = '1'
     // Legacy store imports can warn with the values of primary overrides.
     const warn = console.warn
-    let routes
+    let routes, rows
     try {
       console.warn = () => {}
-      routes = await makeRoutes()
+      const stores = await loadStores()
+      if (mode !== 'restore') rows = await report(stores, include)
+      process.env.PD_STORAGE_LOCAL_ONLY = '1'
+      routes = await makeRoutes(stores)
     } finally {
       console.warn = warn
     }
@@ -719,24 +848,11 @@ export async function runCli(argv, { gcs, renameImpl, write = console.log } = {}
     if (!buckets.private || !buckets.public) invalid()
     if (backup) await backupDirectory(root, backup, true)
     ctx.gcs = gcs ?? { gcsHead, gcsListPrefix, gcsReadWithVersion }
-    const rows = report()
     ctx.failure = 4
     ctx.stage = 'inventory'
     const objects = await inventory(ctx, rows, buckets)
-    if (backup) {
-      ctx.stage = 'manifest'
-      const identity = randomUUID()
-      ctx.manifest = { version: 2, identity, rootHash: sha(await realpath(root)), entries: [] }
-      await writeSynced(path.join(backup, 'manifest.json'), JSON.stringify(ctx.manifest) + '\n')
-      await syncDirectory(backup)
-      ctx.stage = 'identity'
-      const marker = markerPath(root, identity)
-      await withLocalWriteLock(marker, async () => {
-        if (await statOrNull(marker)) invalid()
-        await atomic(marker, identity)
-      })
-    }
-    for (const object of objects) await migrate(object, ctx)
+    if (backup && objects.length) await applyObjects(ctx, objects)
+    else for (const object of objects) await migrate(object, ctx)
     write(output(rows, format))
     return [...rows.values()].some((row) => row['contract-mismatch'] > 0) ? 3 : 0
   } catch {

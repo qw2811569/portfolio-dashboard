@@ -50,6 +50,7 @@ beforeEach(async () => {
   root = path.join(home, 'ssd')
   backup = path.join(home, 'backup')
   await mkdir(root)
+  for (const { envPrefix } of STORAGE_KEYSPACES) vi.stubEnv('STORAGE_PRIMARY_' + envPrefix, 'gcs')
   for (const [key, value] of Object.entries({
     HOME: home,
     STORAGE_LOCAL_DATA_DIR: root,
@@ -121,6 +122,99 @@ async function run(argv = [], deps = {}) {
   return { code, text, result: argv.includes('md') ? null : JSON.parse(text) }
 }
 
+it('uses the registered store defaults and honors legacy and split last-success policies', async () => {
+  for (const { envPrefix } of STORAGE_KEYSPACES)
+    vi.stubEnv('STORAGE_PRIMARY_' + envPrefix, undefined)
+  const defaults = await run()
+  expect(defaults.code).toBe(0)
+  expect(defaults.result.map((r) => r.primary)).toEqual(
+    STORAGE_KEYSPACES.map((r) => r.effectivePrimaryDefault)
+  )
+  vi.stubEnv('STORAGE_PRIMARY_OPS_LAST_SUCCESS', 'gcs-only')
+  const markers = async () =>
+    (await run()).result
+      .filter((r) => r.keyspace.startsWith('ops.last_success'))
+      .map((r) => r.primary)
+  expect(await markers()).toEqual(['gcs', 'gcs'])
+  vi.stubEnv('STORAGE_PRIMARY_OPS_LAST_SUCCESS_PRIVATE', 'gcs')
+  expect(await markers()).toEqual(['vercel', 'gcs'])
+  vi.stubEnv('NODE_ENV', 'production')
+  expect(await markers()).toEqual(['unconfigured', 'gcs'])
+})
+
+it('counts skipped sources without downloading shadows or changing their files', async () => {
+  vi.stubEnv('STORAGE_PRIMARY_RESEARCH', 'local')
+  vi.stubEnv('STORAGE_PRIMARY_NEWS_FEED', 'vercel')
+  vi.stubEnv('STORAGE_SHADOW_READ_NEWS_FEED', 'true')
+  const file = await local('research-index.json')
+  remote('research-index.json')
+  remote('news-feed/latest.json', [fake], NOW, 'public')
+  remote('events.json')
+  const read = vi.spyOn(gcs, 'gcsReadWithVersion')
+  const head = vi.spyOn(gcs, 'gcsHead')
+  for (const args of [[], apply()]) {
+    const { code, result } = await run(args)
+    expect(code).toBe(0)
+    const row = (id) => result.find((r) => r.keyspace === id)
+    expect(row('portfolio_events')).toMatchObject({ primary: 'gcs', add: 1, skipReason: null })
+    for (const [id, primary, localCount] of [
+      ['research', 'local', 1],
+      ['news.feed', 'vercel', 0],
+    ]) {
+      expect(row(id)).toMatchObject({
+        primary,
+        localCount,
+        localOnly: 0,
+        gcsCount: 1,
+        gcsLatest: NOW,
+        add: 0,
+        update: 0,
+        skipReason: 'primary-not-gcs',
+      })
+    }
+  }
+  for (const spy of [read, head])
+    expect(spy.mock.calls.map((call) => call[1])).toEqual(['events.json', 'events.json'])
+  expect(await readFile(file, 'utf8')).toBe('{}')
+  await expect(lstat(path.join(root, 'news-feed'))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect((await manifest()).entries.map((e) => e.path)).toEqual(['events.json'])
+})
+
+it('honors local-only before planning and requires exact explicit exceptions', async () => {
+  vi.stubEnv('PD_STORAGE_LOCAL_ONLY', '1')
+  remote('research-index.json')
+  remote('news-feed/latest.json', [fake], NOW, 'public')
+  remote('holdings.json')
+  const before = await digest(true)
+  const skipped = await run(apply())
+  expect(skipped.code).toBe(0)
+  expect(skipped.result.reduce((n, row) => n + row.add, 0)).toBe(0)
+  for (const row of skipped.result)
+    expect(row).toMatchObject({ primary: 'local', skipReason: 'primary-not-gcs' })
+  expect(await digest(true)).toBe(before)
+  const include = ['--include-non-gcs', 'research,news.feed']
+  for (const args of [include, [...apply(), ...include]]) {
+    const { code, result } = await run(args)
+    expect(code).toBe(0)
+    expect(result.filter((r) => r.add).map((r) => r.keyspace)).toEqual(['research', 'news.feed'])
+    expect(result.find((r) => r.keyspace === 'research')).toMatchObject({
+      primary: 'local',
+      skipReason: null,
+    })
+  }
+  expect((await manifest()).entries).toHaveLength(2)
+  await expect(lstat(path.join(root, 'holdings.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect((await run(restore())).code).toBe(0)
+})
+
+it('rejects unrecognized or ambiguous exceptions before listing', async () => {
+  const list = vi.spyOn(gcs, 'gcsListPrefix')
+  for (const ids of ['', '*', 'research,', 'research,research', 'RESEARCH', 'research,news.*'])
+    expect((await run(['--include-non-gcs', ids])).code).toBe(2)
+  expect((await run([...restore(), '--include-non-gcs', 'research'])).code).toBe(2)
+  expect(list).not.toHaveBeenCalled()
+})
+
 it('covers every registered keyspace with a routed object and a local file', async () => {
   const keys = [
     'analysis-history-index.json',
@@ -170,7 +264,7 @@ it('covers every registered keyspace with a routed object and a local file', asy
   expect(code).toBe(0)
   expect(result.map((r) => r.keyspace)).toEqual(STORAGE_KEYSPACES.map((r) => r.keyspaceId))
   for (const row of result)
-    expect(row, row.keyspace).toMatchObject({ gcsCount: 1, add: 1, localCount: 0 })
+    expect(row, row.keyspace).toMatchObject({ primary: 'gcs', gcsCount: 1, add: 1, localCount: 0 })
   expect((await run(apply())).code).toBe(0)
   for (const row of (await run()).result)
     expect(row, row.keyspace).toMatchObject({ localCount: 1, unchanged: 1, add: 0 })
@@ -202,13 +296,14 @@ it('default and Markdown dry runs leave dates, permissions and bytes alone', asy
     gcsCount: 5,
     gcsLatest: NOW,
     localCount: 5,
+    localOnly: 1,
     localLatest: NEW,
     add: 1,
     update: 1,
     conflict: 3,
   })
   expect(result.find((r) => r.keyspace === 'brain').skipReason).toBe('no-gcs-objects')
-  expect((await run(['--dry-run', '--format', 'md'])).text).toContain('| research | 5 |')
+  expect((await run(['--dry-run', '--format', 'md'])).text).toContain('| research | gcs | 5 |')
   expect(await digest(true)).toBe(before)
   expect(await readdir(home)).toEqual(['ssd'])
 })
@@ -282,6 +377,14 @@ it('preserves newer, tied, undated, identical and concurrently edited files', as
   const { code, result } = await run(apply())
   expect(code).toBe(0)
   expect(result.reduce((n, r) => n + r.conflict, 0)).toBe(4)
+  const conflicts = path.join(backup, 'conflicts.json')
+  expect((await lstat(conflicts)).mode & 0o777).toBe(0o600)
+  expect(JSON.parse(await readFile(conflicts, 'utf8'))).toEqual([
+    { keyspace: 'portfolio_events', path: 'events.json', reason: 'local-newer' },
+    { keyspace: 'portfolio_holdings', path: 'holdings.json', reason: 'same-time' },
+    { keyspace: 'brain', path: 'strategy-brain.json', reason: 'unknown-time' },
+    { keyspace: 'research', path: 'research-index.json', reason: 'local-newer' },
+  ])
   expect((await manifest()).entries).toEqual([])
 })
 
@@ -349,6 +452,51 @@ it('stops an initialized apply on the first mismatched generation and leaves it 
   expect(await digest()).toBe(before)
 })
 
+it('reports first download failure after initialization as a restorable apply failure', async () => {
+  remote('events.json')
+  const before = await digest()
+  gcs.gcsReadWithVersion = async () => {
+    throw Error(fake)
+  }
+  expect((await run()).code).toBe(3)
+  expect(await run(apply())).toMatchObject({
+    code: 4,
+    result: { error: 'migration-failed', stage: 'read', keyspace: 'portfolio_events' },
+  })
+  expect((await manifest()).entries).toEqual([])
+  expect((await run(restore())).code).toBe(0)
+  expect(await digest()).toBe(before)
+})
+
+it('restores from the append-only journal if interrupted before the final manifest', async () => {
+  await local('events.json')
+  const before = await digest()
+  remote('events.json')
+  remote('holdings.json')
+  const headers = []
+  const journal = path.join(backup, 'intents.jsonl')
+  const result = await run(apply(), {
+    renameImpl: async (tmp, file) => {
+      headers.push(await manifest())
+      const lines = (await readFile(journal, 'utf8')).trim().split('\n')
+      expect(lines).toHaveLength(headers.length + 1)
+      expect(JSON.parse(lines.at(-1))).toMatchObject({
+        path: path.basename(file),
+        status: 'pending',
+      })
+      await rename(tmp, file)
+    },
+  })
+  expect(result.code).toBe(0)
+  expect(headers[0]).toEqual(headers[1])
+  expect(headers[0].journal).toBe('intents.jsonl')
+  expect((await lstat(journal)).mode & 0o777).toBe(0o600)
+  await writeFile(path.join(backup, 'manifest.json'), JSON.stringify(headers[0]))
+  await writeFile(journal, '{"path":', { flag: 'a' })
+  expect((await run(restore())).code).toBe(0)
+  expect(await digest()).toBe(before)
+})
+
 it('sanitizes cloud errors before migration starts', async () => {
   gcs.gcsListPrefix = async () => {
     throw Error(home + '/fixture-private/' + fake)
@@ -379,20 +527,24 @@ it('loads only the deployment fixture and never creates a missing SSD during dry
   vi.stubEnv('DEPLOY_ENV_DIR', home)
   vi.stubEnv('LOAD_LOCAL_DOTENV', '1')
   vi.stubEnv('STORAGE_LOCAL_DATA_DIR', '')
+  vi.stubEnv('STORAGE_PRIMARY_PORTFOLIO_HOLDINGS', '')
   vi.stubEnv('GCS_BUCKET_PRIVATE', '')
   await writeFile(
     path.join(home, '.env.local'),
     [
       'STORAGE_LOCAL_DATA_DIR="' + empty + '"',
       'GCS_BUCKET_PRIVATE=fixture-private',
-      'PD_STORAGE_LOCAL_ONLY=1',
+      'STORAGE_PRIMARY_PORTFOLIO_HOLDINGS=vercel',
     ].join('\n')
   )
   remote('holdings.json')
   const { code, result } = await run()
   expect(code).toBe(0)
   expect(result.find((r) => r.keyspace === 'portfolio_holdings')).toMatchObject({
-    add: 1,
+    primary: 'vercel',
+    skipReason: 'primary-not-gcs',
+    gcsCount: 1,
+    add: 0,
     localCount: 0,
   })
   await expect(lstat(empty)).rejects.toMatchObject({ code: 'ENOENT' })

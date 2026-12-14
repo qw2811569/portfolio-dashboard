@@ -11,8 +11,8 @@
 
 **必須用跑 pd-api 的同一個帳號執行**，確認有 GCS 唯讀權限。在新版本目錄沿用 API 的 `LOAD_LOCAL_DOTENV=1`、絕對路徑 `DEPLOY_ENV_DIR` 和 `STORAGE_LOCAL_DATA_DIR`。先核對下表的目錄覆寫。白天可先試算，晚間依序操作。
 
-1. 暫停 API、排程及其他寫入，完整備份資料和原設定。另備資料根目錄外的私有空目錄，將絕對路徑設為 `BACKUP_DIR`。
-2. 執行 `node scripts/pull-gcs-to-local.mjs --dry-run`（預設 JSON，可加 `--format md`）。試算也會下載並檢查內容。逐區核對數量、最新時間與衝突。`archive-not-configured` 表示未檢查封存標記，即使同列已有其他資料也須核對。缺少必要來源就停。
+1. 暫停 API、排程及其他寫入，完整備份資料和原設定。`STORAGE_LOCAL_DATA_DIR` 必須指向實際目錄，根目錄本身不可為符號連結。每次搬移另備資料根目錄外的私有空目錄，將絕對路徑設為 `BACKUP_DIR`。
+2. 執行 `node scripts/pull-gcs-to-local.mjs --dry-run`（預設 JSON，可加 `--format md`）。試算會下載內容，核對下載版本與雲端 metadata 的 generation，並核對清單與 metadata 的更新時間。任一列 `contract-mismatch` 非零時結束碼為 3，先查明來源是否仍在變動，重新試算通過才可搬移。逐區核對數量、最新時間與衝突。`archive-not-configured` 表示未檢查封存標記，即使同列已有其他資料也須核對。缺少必要來源就停。
 3. 執行 `node scripts/pull-gcs-to-local.mjs --apply --backup-dir "$BACKUP_DIR"`。只新增缺檔或覆寫雲端較新的異動檔。本機較新、時間不明或相同但內容不同、已有刪除記號都保留。備份與 manifest 含私有路徑，不可公開。
 4. 重跑試算，核對新增與更新歸零，逐筆釐清衝突。以 SSD 模式核對持倉、事件、追蹤清單、策略、研究及分析歷史的日期和內容。任一失敗都停止切換。需回復時保持停寫，對同一資料目錄執行 `node scripts/pull-gcs-to-local.mjs --restore "$BACKUP_DIR"`。已變動的檔案保留，`skipped` 列出 manifest 序號（從 1 起），須人工核對。
 5. 確認後才依上方步驟改 API 與排程設定、驗證設定、換版，再核對讀取結果並恢復排程。
@@ -20,6 +20,8 @@
 雲端 JSON 格式錯誤或為 `null`、追加日誌兩邊內容不同，都列為衝突，繼續處理其他檔案。保留兩份日誌，停寫期間人工核對、合併再切換。覆寫和還原保留原檔存取權限，能保留時也沿用 uid／gid。新增檔案沿用上層目錄權限並去掉執行位元。
 
 每次 apply 會在資料根目錄建立專屬的 `.pd38-identity-*` 隱藏檔。備份搬移後的資料時須一併保留。還原時須使用原本的實際路徑和配對標記，並提供備份目錄的絕對路徑。全部還原成功後才移除該次標記。若有略過項目，保留標記供核對後重試。
+
+apply 開始後遇到版本不符會以 `migration-failed`、階段 `contract-mismatch` 停止（結束碼 4）。即使第一筆就失敗，也要保留 manifest、備份和標記，保持停寫，依步驟 4 還原。**多次 apply 必須從最後一次往前倒序還原**，每次確認成功再處理前一次。缺少配對標記、manifest 損壞或有略過項目時先停下核對，勿自行刪除標記或重用備份目錄。還原只回復檔案，搬移與寫鎖建立的空目錄會保留。
 
 ### 目錄遷移與基準驗證
 

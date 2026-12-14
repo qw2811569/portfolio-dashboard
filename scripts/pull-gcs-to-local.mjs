@@ -5,19 +5,19 @@ import {
   chown,
   lstat,
   mkdir,
+  open,
   readFile,
   readdir,
   realpath,
   rename,
   unlink,
-  utimes,
-  writeFile,
 } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { loadDotEnvLocal } from './vercel-api-server-runtime.mjs'
+import { gcsHead, gcsListPrefix, gcsReadWithVersion } from '../api/_lib/gcs-storage.js'
 import { STORAGE_KEYSPACES } from '../api/_lib/storage-keyspace-registry.js'
 import { withLocalWriteLock } from '../api/_lib/local-write-lock.js'
 import {
@@ -284,7 +284,7 @@ async function backupDirectory(root, dir, apply) {
   const target = path.resolve(await realpath(parent), path.relative(parent, dir))
   const inside = (a, b) => a === b || b.startsWith(a + path.sep)
   if (inside(data, target) || inside(target, data)) invalid()
-  if (apply) await mkdir(dir, { recursive: true, mode: 0o700 })
+  if (apply) await ensureDirectory(dir)
   if (!(await lstat(dir)).isDirectory() || (apply && (await readdir(dir)).length)) invalid()
 }
 
@@ -306,6 +306,7 @@ async function inheritedPermissions(dir) {
     try {
       await mkdir(dir, { mode: 0o700 })
       await setPermissions(dir, attrs)
+      await syncDirectory(path.dirname(dir))
     } catch (error) {
       if (error.code !== 'EEXIST') throw error
     }
@@ -315,15 +316,47 @@ async function inheritedPermissions(dir) {
   return { mode: parent.mode & 0o777, uid: parent.uid, gid: parent.gid }
 }
 
+async function syncDirectory(dir) {
+  const handle = await open(dir, 'r')
+  try {
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+}
+
+async function ensureDirectory(dir) {
+  const first = await mkdir(dir, { recursive: true, mode: 0o700 })
+  if (!first) return
+  // Persist each newly created directory entry, including nested backup paths.
+  for (let current = path.resolve(dir); ; ) {
+    const parent = path.dirname(current)
+    await syncDirectory(parent)
+    if (current === path.resolve(first) || current === parent) break
+    current = parent
+  }
+}
+
+async function writeSynced(file, bytes, { mtime, permissions } = {}) {
+  const handle = await open(file, 'wx', 0o600)
+  try {
+    await handle.writeFile(bytes)
+    if (mtime != null) await handle.utimes(mtime / 1000, mtime / 1000)
+    if (permissions) await setPermissions(file, permissions)
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+}
+
 async function atomic(file, bytes, { mtime, permissions, renameImpl = rename } = {}) {
   const dir = path.dirname(file)
-  await mkdir(dir, { recursive: true, mode: 0o700 })
+  await ensureDirectory(dir)
   const tmp = path.join(dir, randomUUID() + '.tmp')
   try {
-    await writeFile(tmp, bytes, { flag: 'wx', mode: 0o600 })
-    if (mtime != null) await utimes(tmp, mtime / 1000, mtime / 1000)
-    if (permissions) await setPermissions(tmp, permissions)
+    await writeSynced(tmp, bytes, { mtime, permissions })
     await renameImpl(tmp, file)
+    await syncDirectory(dir)
   } finally {
     await unlink(tmp).catch((error) => {
       if (error.code !== 'ENOENT') throw error
@@ -363,6 +396,7 @@ function report() {
         add: 0,
         update: 0,
         conflict: 0,
+        'contract-mismatch': 0,
         unchanged: 0,
         skipReason: null,
       },
@@ -416,7 +450,7 @@ async function inventory(ctx, rows, buckets) {
         const date = iso(uploadedAt)
         row.gcsCount++
         if (date > (row.gcsLatest || '')) row.gcsLatest = date
-        objects.push({ row, key, name, relative, date })
+        objects.push({ row, key, name, relative, uploadedAt })
       }
       cursor = page.cursor
     } while (cursor)
@@ -441,9 +475,29 @@ function validBody(key, body) {
   }
 }
 
+// Do not round a 64-bit generation string through Number. A numeric SDK result
+// can be compared with a string only while it still represents an exact integer.
+function generation(value) {
+  if (typeof value === 'string' && /^[1-9]\d*$/u.test(value)) return value
+  return Number.isSafeInteger(value) && value > 0 ? String(value) : null
+}
+
+function matchesMetadata(remote, head, uploadedAt) {
+  const version = generation(remote?.generation)
+  if (!Buffer.isBuffer(remote?.body) || !version || version !== generation(head?.generation))
+    return false
+  // Null on both sides is a known missing timestamp, not a transport mismatch.
+  if (uploadedAt === null) return head.lastModified === null
+  return (
+    typeof uploadedAt === 'string' &&
+    head.lastModified instanceof Date &&
+    iso(head.lastModified) === uploadedAt
+  )
+}
+
 async function migrate(object, ctx) {
   const { root, backup, gcs, manifest, renameImpl } = ctx
-  const { key, relative, row, name, date } = object
+  const { key, relative, row, name, uploadedAt } = object
   const file = path.join(root, relative)
   ctx.keyspace = row.keyspace
   ctx.stage = 'inspect'
@@ -457,14 +511,17 @@ async function migrate(object, ctx) {
   ctx.failure = manifest?.entries.length ? 4 : 3
   ctx.stage = 'read'
   const remote = await gcs.gcsReadWithVersion(name, key)
-  if (!remote?.body) invalid()
-  let updated = date
-  if (backup) {
-    const head = await gcs.gcsHead(name, key)
-    if (!remote.generation || remote.generation !== head?.generation) invalid()
-    updated = iso(head.lastModified)
-  }
+  const head = await gcs.gcsHead(name, key)
   ctx.failure = 4
+  if (!matchesMetadata(remote, head, uploadedAt)) {
+    row['contract-mismatch']++
+    if (backup) {
+      ctx.stage = 'contract-mismatch'
+      invalid()
+    }
+    return
+  }
+  const updated = head.lastModified?.getTime() ?? null
   if (!validBody(key, remote.body)) {
     row.conflict++
     return
@@ -485,7 +542,7 @@ async function migrate(object, ctx) {
       return
     }
     // An updated timestamp does not prove an append log contains both histories.
-    if (stat && (key.endsWith('.jsonl') || !(Date.parse(updated) > stat.mtimeMs))) {
+    if (stat && (key.endsWith('.jsonl') || updated === null || !(updated > stat.mtimeMs))) {
       row.conflict++
       return
     }
@@ -514,7 +571,7 @@ async function migrate(object, ctx) {
       await checkpoint(ctx)
       ctx.stage = 'write'
       await atomic(file, remote.body, {
-        mtime: updated ? Date.parse(updated) : null,
+        mtime: updated,
         permissions,
         renameImpl,
       })
@@ -581,8 +638,10 @@ async function restore(ctx) {
         result.skipped.push(index + 1)
         return
       }
-      if (e.action === 'add') await unlink(file)
-      else {
+      if (e.action === 'add') {
+        await unlink(file)
+        await syncDirectory(path.dirname(file))
+      } else {
         if (!(await inspect(backup, e.path))) invalid()
         const original = await readFile(path.join(backup, e.path))
         if (sha(original) !== e.oldSha256) invalid()
@@ -597,6 +656,7 @@ async function restore(ctx) {
     await withLocalWriteLock(marker, async () => {
       await checkMarker(root, manifest)
       await unlink(marker)
+      await syncDirectory(root)
     })
   }
   return result
@@ -658,7 +718,7 @@ export async function runCli(argv, { gcs, renameImpl, write = console.log } = {}
       buckets.archive = process.env.GCS_BUCKET_ARCHIVE.trim()
     if (!buckets.private || !buckets.public) invalid()
     if (backup) await backupDirectory(root, backup, true)
-    ctx.gcs = gcs || (await import('../api/_lib/gcs-storage.js'))
+    ctx.gcs = gcs ?? { gcsHead, gcsListPrefix, gcsReadWithVersion }
     const rows = report()
     ctx.failure = 4
     ctx.stage = 'inventory'
@@ -667,10 +727,8 @@ export async function runCli(argv, { gcs, renameImpl, write = console.log } = {}
       ctx.stage = 'manifest'
       const identity = randomUUID()
       ctx.manifest = { version: 2, identity, rootHash: sha(await realpath(root)), entries: [] }
-      await writeFile(path.join(backup, 'manifest.json'), JSON.stringify(ctx.manifest) + '\n', {
-        flag: 'wx',
-        mode: 0o600,
-      })
+      await writeSynced(path.join(backup, 'manifest.json'), JSON.stringify(ctx.manifest) + '\n')
+      await syncDirectory(backup)
       ctx.stage = 'identity'
       const marker = markerPath(root, identity)
       await withLocalWriteLock(marker, async () => {
@@ -680,7 +738,7 @@ export async function runCli(argv, { gcs, renameImpl, write = console.log } = {}
     }
     for (const object of objects) await migrate(object, ctx)
     write(output(rows, format))
-    return 0
+    return [...rows.values()].some((row) => row['contract-mismatch'] > 0) ? 3 : 0
   } catch {
     write(
       JSON.stringify({

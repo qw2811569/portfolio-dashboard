@@ -6,6 +6,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  open,
   readFile,
   readdir,
   rename,
@@ -23,6 +24,16 @@ import { readTrackedStocks } from '../../api/_lib/tracked-stocks-store.js'
 import { readResearchIndex } from '../../api/_lib/research-store.js'
 import { readAnalysisHistoryIndex } from '../../api/_lib/analysis-history-store.js'
 import { runCli } from '../../scripts/pull-gcs-to-local.mjs'
+import * as storage from '../../api/_lib/gcs-storage.js'
+
+const sdkBucket = vi.hoisted(() => vi.fn())
+vi.mock('@google-cloud/storage', () => ({
+  Storage: class {
+    customEndpoint = true
+    baseUrl = 'https://storage.invalid'
+    bucket = sdkBucket
+  },
+}))
 
 const OLD = '2025-01-01T00:00:00.000Z'
 const NOW = '2025-02-01T00:00:00.000Z'
@@ -65,7 +76,8 @@ beforeEach(async () => {
       return { body: lookup(name, key).body, generation: '7' }
     },
     async gcsHead(name, key) {
-      return { lastModified: lookup(name, key).uploadedAt, generation: '7' }
+      const { uploadedAt } = lookup(name, key)
+      return { lastModified: uploadedAt === null ? null : new Date(uploadedAt), generation: '7' }
     },
   }
 })
@@ -324,11 +336,20 @@ it('rejects missing, relative, nested and nonempty backup directories before acc
   }
   expect(gcs.gcsListPrefix).not.toHaveBeenCalled()
 })
-it('sanitizes cloud errors and refuses a mismatched generation', async () => {
+it('stops an initialized apply on the first mismatched generation and leaves it restorable', async () => {
   remote('events.json')
-  gcs.gcsHead = async () => ({ generation: '8', lastModified: NEW })
-  expect((await run(apply())).code).toBe(3)
+  const before = await digest()
+  gcs.gcsHead = async () => ({ generation: '8', lastModified: new Date(NOW) })
+  expect(await run(apply())).toMatchObject({
+    code: 4,
+    result: { error: 'migration-failed', stage: 'contract-mismatch', keyspace: 'portfolio_events' },
+  })
   expect((await manifest()).entries).toEqual([])
+  expect((await run(restore())).code).toBe(0)
+  expect(await digest()).toBe(before)
+})
+
+it('sanitizes cloud errors before migration starts', async () => {
   gcs.gcsListPrefix = async () => {
     throw Error(home + '/fixture-private/' + fake)
   }
@@ -552,4 +573,155 @@ it('keeps independent backup markers across a partial restore and retry', async 
   backup = firstBackup
   expect((await run(restore())).code).toBe(0)
   expect(await digest()).toBe(before)
+})
+
+it('counts all dry-run contract mismatches by keyspace without writing anything', async () => {
+  await local('research-index.json')
+  remote('research-index.json')
+  remote('research/' + fake + '.json')
+  remote('holdings.json')
+  remote('events.json')
+  remote('strategy-brain.json')
+  gcs.gcsHead = vi.fn(async (_name, key) => {
+    if (key === 'holdings.json') return null
+    if (key === 'events.json') return { generation: '7', lastModified: new Date(NEW) }
+    return { generation: key === 'strategy-brain.json' ? 7 : '8', lastModified: new Date(NOW) }
+  })
+  const before = await digest(true)
+  const { code, result } = await run()
+  expect(code).toBe(3)
+  expect(gcs.gcsHead).toHaveBeenCalledTimes(5)
+  const row = (id) => result.find((r) => r.keyspace === id)
+  expect(row('research')).toMatchObject({ 'contract-mismatch': 2, add: 0, update: 0 })
+  expect(row('portfolio_holdings')['contract-mismatch']).toBe(1)
+  expect(row('portfolio_events')['contract-mismatch']).toBe(1)
+  expect(row('brain')).toMatchObject({ 'contract-mismatch': 0, add: 1 })
+  const md = await run(['--dry-run', '--format', 'md'])
+  expect(md.code).toBe(3)
+  expect(md.text).toContain('contract-mismatch')
+  expect(await digest(true)).toBe(before)
+  expect(await readdir(home)).toEqual(['ssd'])
+})
+
+it('uses the real gcs-storage list, versioned read and head contract with only the SDK mocked', async () => {
+  await local('holdings.json')
+  const fixture = [
+    { name: 'holdings.json', metadata: { updated: NOW, generation: '9007199254740993' } },
+    { name: 'events.json', metadata: { updated: NEW, generation: 42 } },
+  ]
+  const getFiles = vi.fn(async ({ pageToken }) =>
+    pageToken === 'next'
+      ? [[fixture[1]], null, {}]
+      : [[fixture[0]], { pageToken: 'next' }, { nextPageToken: 'next' }]
+  )
+  const getMetadata = vi.fn(async (key) => [fixture.find((f) => f.name === key).metadata])
+  const download = vi.fn(async (key, opts) => {
+    expect(opts).toEqual({ generation: fixture.find((f) => f.name === key).metadata.generation })
+    return [Buffer.from('[]')]
+  })
+  const file = vi.fn((key, opts) => ({
+    getMetadata: () => getMetadata(key),
+    download: () => download(key, opts),
+  }))
+  const name = 'fixture-private'
+  sdkBucket.mockImplementation((bucket) =>
+    bucket === name ? { getFiles, file } : { getFiles: async () => [[], null, {}] }
+  )
+  const first = await storage.gcsListPrefix(name, '', { limit: 1 })
+  expect(first).toMatchObject({
+    items: [{ key: 'holdings.json', uploadedAt: NOW }],
+    cursor: 'next',
+  })
+  expect(getFiles).toHaveBeenCalledWith({
+    prefix: '',
+    pageToken: undefined,
+    maxResults: 1,
+    autoPaginate: false,
+  })
+  const last = await storage.gcsListPrefix(name, '', { cursor: first.cursor })
+  expect(last).toMatchObject({ items: [{ key: 'events.json', uploadedAt: NEW }], cursor: null })
+  expect(getFiles).toHaveBeenLastCalledWith({
+    prefix: '',
+    pageToken: 'next',
+    maxResults: 1000,
+    autoPaginate: false,
+  })
+  for (const { name: key, metadata } of fixture) {
+    const read = await storage.gcsReadWithVersion(name, key)
+    expect(Buffer.isBuffer(read.body)).toBe(true)
+    expect(read.generation).toBe(metadata.generation)
+    const head = await storage.gcsHead(name, key)
+    expect(head.generation).toBe(metadata.generation)
+    expect(head.lastModified).toBeInstanceOf(Date)
+    expect(head.lastModified.toISOString()).toBe(metadata.updated)
+  }
+  const before = await digest(true)
+  for (const args of [[], apply()]) {
+    getFiles.mockClear()
+    getMetadata.mockClear()
+    download.mockClear()
+    const { code, result } = await run(args, { gcs: undefined })
+    expect(code).toBe(0)
+    expect(getFiles).toHaveBeenCalledTimes(2)
+    expect(getMetadata.mock.calls.flat()).toEqual([
+      'holdings.json',
+      'holdings.json',
+      'events.json',
+      'events.json',
+    ])
+    expect(download).toHaveBeenCalledTimes(2)
+    expect(result.find((r) => r.keyspace === 'portfolio_holdings')).toMatchObject({
+      gcsLatest: NOW,
+      update: 1,
+    })
+    expect(result.find((r) => r.keyspace === 'portfolio_events')).toMatchObject({
+      gcsLatest: NEW,
+      add: 1,
+    })
+    if (!args.length) expect(await digest(true)).toBe(before)
+  }
+  expect(await readFile(path.join(root, 'holdings.json'), 'utf8')).toBe('[]')
+  expect(await readFile(path.join(root, 'events.json'), 'utf8')).toBe('[]')
+})
+
+it('syncs the temporary data before rename and the parent immediately after, failing closed on sync error', async () => {
+  const file = await local('holdings.json')
+  remote('holdings.json')
+  const dirHandle = await open(root, 'r')
+  const proto = Object.getPrototypeOf(dirHandle)
+  const directory = await dirHandle.stat()
+  await dirHandle.close()
+  const sync = proto.sync
+  const trace = []
+  let fail = true
+  const spy = vi.spyOn(proto, 'sync').mockImplementation(async function () {
+    const stat = await this.stat()
+    if (stat.isFile() && stat.size === objects[0].body.length) {
+      if (fail) throw Error(fake)
+      trace.push('data')
+    } else if (stat.isDirectory() && stat.ino === directory.ino) trace.push('root')
+    else trace.push('other')
+    await sync.call(this)
+  })
+  try {
+    const renameImpl = vi.fn(async (tmp, dest) => {
+      trace.push('rename')
+      await rename(tmp, dest)
+    })
+    expect(await run(apply(), { renameImpl })).toMatchObject({
+      code: 4,
+      result: { stage: 'write' },
+    })
+    expect(renameImpl).not.toHaveBeenCalled()
+    expect(await readFile(file, 'utf8')).toBe('{}')
+    expect((await manifest()).entries[0].status).toBe('pending')
+    expect((await run(restore())).code).toBe(0)
+    fail = false
+    backup = path.join(home, 'retry')
+    expect((await run(apply(), { renameImpl })).code).toBe(0)
+    const index = trace.indexOf('rename')
+    expect(trace.slice(index - 1, index + 2)).toEqual(['data', 'rename', 'root'])
+  } finally {
+    spy.mockRestore()
+  }
 })

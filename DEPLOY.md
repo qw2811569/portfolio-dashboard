@@ -299,11 +299,13 @@ echo "BOOTOUT_OK=${BOOTOUT_OK} PORT_CLEAR=${PORT_CLEAR} START_OK=${START_OK}"
    ```
 4. **遠端連線（MacBook 驗證）**。當場取得區網位址和 tailnet 名稱，不記錄實值。用 `curl -sS -m 5 -o /dev/null -w '%{http_code}\n' http://<LAN_IP>:3002/` 檢查區網，再換成 `http://<TAILNET_HOST>:3002/` 檢查 tailnet。區網必須連不上。tailnet 只允許經核准的 Tailscale Serve 轉發，須同時確認第 2 項的實際監聽位置及下列設定。若發現直接對外監聽，立即 `launchctl bootout` 並排查 plist 的 `--host`。新增轉發仍須 HA 與本人同意。
 
-   `reload` 和 `restore` 驗收 3002 時，除了逐一探測本機網卡，也會執行 `tailscale serve status --json`，即使 tailnet 無法直連 3002 也會查。執行檔預設為 `/usr/local/bin/tailscale`，可用 `PD_MIG_TAILSCALE_BIN` 指定絕對路徑。只有執行檔不存在且 tailnet 無法直連時，才略過 Serve 檢查。其他網段可達、查詢失敗或格式異常都會中止。
+   `reload` 和 `restore` 驗收 3002 時，除了逐一探測本機網卡，也會執行 `tailscale serve status --json`，即使 tailnet 無法直連 3002 也會查。執行檔預設為 `/usr/local/bin/tailscale`，可用 `PD_MIG_TAILSCALE_BIN` 指定絕對路徑。明確指定路徑卻找不到執行檔時，驗收中止，即使指定的是預設路徑也一樣。只有未指定路徑、預設執行檔不存在且 tailnet 無法直連 3002 時，才略過 Serve 檢查。其他網段可達、查詢失敗或格式異常都會中止。
 
-   檢查涵蓋所有埠及前景工作階段。要轉到本機 3002，只允許 TCP 3002 啟用 HTTP 或 HTTPS，且 Web 3002 的每組規則都要有 handler，每個 handler 只能用 `Proxy` 轉到 `http://127.0.0.1:3002` 或 `http://localhost:3002`。其他埠的 Web 轉發和任何埠的 `TCPForward` 都不得指向本機 3002，包含 IPv6 loopback 及帶路徑的目標。
+   檢查涵蓋所有埠及前景工作階段。要轉到本機 3002，只允許 TCP 3002 啟用 HTTP 或 HTTPS，且 Web 3002 的每組規則都要有 handler，每個 handler 只能用 `Proxy` 轉到 `http://127.0.0.1:3002` 或 `http://localhost:3002`。其他埠的 Web 轉發和任何埠的 `TCPForward` 都不得指向目的埠 3002，無論主機名稱或位址。純數字目標視為埠號。目標缺埠、埠號不是半形數字、超出 1–65535 或格式無法解析，都會中止。
 
-   [Funnel 只能開在 443、8443、10000](https://tailscale.com/docs/features/tailscale-funnel)。任何轉到 3002 的埠開啟 Funnel 都會中止。其他服務使用 Funnel 不影響本項驗收。成功收據的 `web_loopback_only_checked_addrs` 包含全部探測，`web_tailnet_serve_exempt_addrs` 只計豁免數。設定檢查無法辨認實際接聽的程序，第 2 項仍須另驗。
+   [Funnel 只能開在 443、8443、10000](https://tailscale.com/docs/features/tailscale-funnel)。任何轉到 3002 的埠開啟 Funnel 都會中止。其他服務使用 Funnel 不影響本項驗收。
+
+   成功收據的 `web_loopback_only_checked_addrs` 包含全部探測，`web_tailnet_serve_exempt_addrs` 只計豁免數。`web_tailnet_serve_checked` 在完成 Serve 查驗時為 `true`，即使豁免數為零也一樣。略過查驗或使用排練埠時為 `false`。設定檢查無法辨認實際接聽的程序，第 2 項仍須另驗。
 5. **登入與 API 轉接（PD-31）**：本機確認 `curl -sS -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:3002/api/session/bootstrap` 回 `401`（回 `405` 代表轉接沒開；PD-31 第 5 輪起 `pd-cd.mjs healthcheck` 對有轉接功能的版本也會擋 `405`）。本機或經核准的 tailnet 入口開頁時跳出登入框、輸入帳密後畫面不再停在「登入驗證暫時失敗」，持倉、事件、新聞可見。
 
 ---

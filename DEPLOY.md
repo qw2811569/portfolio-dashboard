@@ -403,6 +403,12 @@ ls -la "${WATCH_PLIST}" 2>&1 || true
 2. `link` 將目標版頂層只有一般 `*.jsonl` 的 `logs/`、只含 `llm-bus/pending-decisions.jsonl` 的 `coordination/` 分別整包移到 `<runtime>/archived-logs-<sha>-<隨機值>/`，並印出位置。原有 `--verify` 和 `verify_sha256sums` 都通過後，才併入該版本的封存。兩項命令 `link` 和 `plists` 都會併入切換前可見的現行版及 plist 指向的固定版本紀錄。
 3. 交易紀錄和差異日誌按原檔名附加到 `<runtime>/logs/`，待決事項附加到 `<runtime>/pending-decisions.jsonl`。若 plist 已指定安全且在 releases 外的絕對路徑，分別沿用 `TRADE_AUDIT_LOG_DIR`、`STORAGE_DIVERGENCE_LOG_DIR`、`PENDING_DECISIONS_PATH`。核對新舊紀錄都能讀到，再依 §5、§6 完成驗收及恢復寫入。
 
+**遇到壞行時**，`link` 和 `plists` 會繼續匯入正常紀錄。來源中無法解析的非空行或非 JSON 物件會以原始位元組附加到 `<runtime>/rejected-logs-<來源 sha>/<原檔名>`（權限 `0600`），同一份來源重跑不會重複寫入。目的檔既有壞行只略過並計數，保留原文。若目的檔尾端缺換行，僅在附加新資料時補換行。拒收檔無法安全寫入時仍會中止。
+
+查看 `receipt-link.json` 或 `receipt-plists.json` 的 `runtime_files`。每個來源檔列出拒收行數 `rejected_lines`、本次新增拒收行數 `rejected_appended`、拒收檔位置 `reject_file`、目的檔略過行數 `destination_invalid_lines`、重複略過筆數 `duplicates_skipped`。沒有備份目錄的 `link` 若有合併紀錄，會另寫 `<runtime>/receipt-link-runtime.json`，該檔只證明合併結果。封存、拒收檔與收據都要保留至回退觀察期結束，核對資料和備份後再依授權清理。
+
+**待決事項**按附加順序重建。自動合併前先核對同一 ID 的事件順序，避免舊的待決紀錄接在較新的回答後面，讓已回答的問題重新出現。讀取端仍會拒絕目的檔中的壞行。`destination_invalid_lines` 非零時，須另行核對、修復並驗證讀取。
+
 **驗證或合併失敗時**，`link` 會保留封存且不切換 `current`。先人工核對失敗的 SHA、封存內容與兩道驗證的錯誤，確認版本完整性後才重跑。若有部分紀錄已附加，重跑會依逐行 SHA-256 和出現次數補齊缺行。勿清空目的檔或整包重複串接。
 
 如需人工合併，保持停寫，另存雙方原件。只處理已核實來源的 `logs/trade-audit-*.jsonl`、`logs/storage-divergence-*.jsonl` 和 `coordination/llm-bus/pending-decisions.jsonl`。逐檔核對上列有效目的路徑，逐行解析 JSON 物件，排除換行符後比對原文摘要和次數。按來源順序只附加不足的筆數，檔尾若沒有換行先補換行。遇到殘行或同一待決事項的狀態衝突，先停下核實事件順序。核對原有前綴未變、交易紀錄、差異日誌和待決事項都可讀，再重跑原步驟確認新增零筆。其餘檔案留在封存。

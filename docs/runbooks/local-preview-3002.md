@@ -146,7 +146,8 @@ ECONNREFUSED → 拒啟；額外介面位址暫時連不上（例如 IPv6 仍在
 - 本機服務探測用匿名 GET，各限 2 秒，不跟隨轉址。頁面沿用 3000 `/healthz` 的結果，再查各頁錯誤。3002 `/` 回 200 或 401 代表網頁服務有回應。空白或缺少錯誤紀錄本身不告警。
 - 正式排程使用預設資料目錄，不另設 `DEPLOY_ENV_DIR`。`prod-check` 以非同步 `plutil` 一次擷取上述 plist 的全部 `EnvironmentVariables`，只傳給讀取子程序。這些值不會出現在報告、錯誤訊息或 log。plist 必須提供絕對路徑的 `DEPLOY_ENV_DIR` 和 `STORAGE_LOCAL_DATA_DIR`。只有缺少 `HOME` 時才補用執行帳號的家目錄。
 - 持倉、事件與觀察股另用禁止檔案寫入的 Node 子程序讀取 API store，整批限 10 秒。若 plist 的 `NODE_OPTIONS` 要求開放檔案寫入，檢查會拒絕啟動子程序。子程序先用 `loadDotEnvLocal` 載入 `${DEPLOY_ENV_DIR}/.env.local`，保留 plist 的非空設定，再匯入 store，可能依設定讀遠端。任何一個組合讀不到、缺設定、格式錯誤或逾時，該項為 `read_error`，`detail` 只給錯誤類別。其他項目各自判定。
-- 保留 `jcv.prod-check/v1`、原有欄位與 exit 語意。三項讀取成功時只在 item 加選填的 `reads` 陣列，舊讀者可忽略。列內 `latest` 是台北日期，`count` 是筆數，`sha256` 是讀回物件以 `JSON.stringify` 序列化後的 SHA-256 前 12 碼。item 的 `latest` 取列中最新日。持倉與觀察股依啟用組合順序各一列，省略組合識別。持倉計有效快照日期數，只讀最新一份。觀察股計去重後檔數。事件讀每日事件快照一列，計事件數。這些讀取無法驗證登入後的路由或畫面，事件日曆另用 `/api/event-calendar`。
+- 保留 `jcv.prod-check/v1`、原有欄位與 exit 語意。新增的 `read_error` 對寫死狀態清單的讀取端可能是破壞性變更。ha-pending 排程只有在 `status === 'ok'` 時才能判定該項正常。遇到 `read_error`、未知值或缺少 `status` 都要告警。
+- 三項讀取成功時只在 item 加選填的 `reads` 陣列，舊讀者可忽略這個欄位。列內 `latest` 是台北日期，`count` 是筆數，`sha256` 是讀回物件以 `JSON.stringify` 序列化後的 SHA-256 前 12 碼。item 的 `latest` 取列中最新日。持倉與觀察股依啟用組合順序各一列，省略組合識別。持倉計有效快照日期數，只讀最新一份。觀察股計去重後檔數。事件讀每日事件快照一列，計事件數。這些讀取無法驗證登入後的路由或畫面，事件日曆另用 `/api/event-calendar`。
 - `page-holdings` 和 `page-events` 的 `ok` 只涵蓋每日持倉快照、每日自動事件快照的讀取及原有服務與紀錄檢查。即時持倉和手動事件分別使用 `portfolioHoldingsStore` 和 `portfolioEventsStore`，兩者均未探測。快照新鮮度另看 `portfolio-snapshots` 和 `daily-events`。
 - 新組合尚無快照、追蹤清單缺少更新日期，也會讓該項回報 `read_error`。這代表無法產生完整摘要，不能直接判定憑證失效。日期有效且清單為空時可回報 0 檔。看板與多組合總覽仍只檢查 API 健康和相關錯誤紀錄，不沿用持倉快照的讀取結果。
 - 測試以暫存 HOME、`sandbox-exec` 禁網並封鎖正式目錄，指定合成的 `DEPLOY_ENV_DIR`、`STORAGE_LOCAL_DATA_DIR` 與 `--data-dir <資料目錄> --log-dir <紀錄目錄> --now <ISO時間>`，健康報告在資料目錄旁的 `.tmp/`。

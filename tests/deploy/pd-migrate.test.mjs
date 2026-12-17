@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -1034,7 +1035,93 @@ function buildVerifiableDrillRelease(rt, sha, { assetName, overlayDigest }) {
   return releaseDir
 }
 
+function rollbackFixture() {
+  const root = makeTempDir('pd-mig-rollback-')
+  const env = buildIsolatedEnv(root)
+  const rt = env.PD_MIG_RT
+  const release = buildVerifiableDrillRelease(rt, SHA_V1, {
+    assetName: 'assets/main-v1.js',
+    overlayDigest: 'b'.repeat(64),
+  })
+  writeFile(
+    path.join(env.PD_MIG_CD_ROOT, 'registry.json'),
+    JSON.stringify({
+      schema: 'jcv.cd-registry/v1',
+      repos: [{ repo: 'qw2811569/portfolio-dashboard', enabled: false }],
+    })
+  )
+  const current = path.join(rt, 'current')
+  const previous = path.join(rt, 'releases', SHA_V2)
+  fs.mkdirSync(previous)
+  fs.symlinkSync(previous, current)
+  const logs = path.join(release, 'logs')
+  const link = () => runPyMigrate(['link', '--sha', SHA_V1], env, root)
+  return { rt, release, logs, current, previous, link }
+}
+
 describe('deploy/cd/pd-migrate.py', () => {
+  it('PD-39 link archives only runtime JSONL logs before verifying a used release', () => {
+    const { rt, release, logs, current, link } = rollbackFixture()
+    const name = 'storage-divergence-2026-12.jsonl'
+    for (const run of [1, 2]) {
+      writeFile(path.join(logs, name), JSON.stringify({ run }) + '\n')
+      writeFile(path.join(logs, 'other.jsonl'), '{}\n')
+      const inode = fs.statSync(logs).ino
+      const result = link()
+      expect(result.status, result.stderr).toBe(0)
+      expect(fs.readlinkSync(current)).toBe(release)
+      expect(fs.existsSync(logs)).toBe(false)
+      const archives = fs.readdirSync(rt).filter((file) => file.startsWith(`archived-logs-${SHA_V1}-`))
+      expect(archives).toHaveLength(run)
+      const dirs = archives.map((file) => path.join(rt, file, 'logs'))
+      const moved = dirs.find((dir) => fs.statSync(dir).ino === inode)
+      expect(moved).toBeDefined()
+      expect(result.stderr).toContain(moved)
+      expect(dirs.map((dir) => fs.readFileSync(path.join(dir, name), 'utf8')).sort()).toEqual(
+        ['{"run":1}\n', '{"run":2}\n'].slice(0, run)
+      )
+      for (const dir of dirs) expect(fs.readFileSync(path.join(dir, 'other.jsonl'), 'utf8')).toBe('{}\n')
+    }
+  })
+
+  it('PD-39 link still rejects an unlisted file and keeps current unchanged', () => {
+    const { release, logs, current, previous, link } = rollbackFixture()
+    writeFile(path.join(release, 'extra.txt'), 'unexpected')
+    for (const withLogs of [false, true]) {
+      if (withLogs) writeFile(path.join(logs, 'event.jsonl'), '{}\n')
+      const result = link()
+      expect(result.status).not.toBe(0)
+      expect(result.stderr).toContain('[build-pd-release] ERROR')
+      if (!withLogs) expect(result.stderr).toContain('extra.txt')
+      expect(fs.readlinkSync(current)).toBe(previous)
+      expect(fs.readFileSync(path.join(release, 'extra.txt'), 'utf8')).toBe('unexpected')
+    }
+  })
+
+  it.each(['symlink', 'file-link', 'hard-link', 'nested', 'mixed', 'file'])(
+    'PD-39 link refuses unsafe logs (%s) without moving them',
+    (kind) => {
+      const { rt, logs, current, previous, link } = rollbackFixture()
+      const outside = path.join(rt, 'outside', 'test.jsonl')
+      writeFile(outside, '{}\n')
+      if (kind === 'symlink') fs.symlinkSync(path.dirname(outside), logs)
+      else if (kind === 'file') writeFile(logs, '{}\n')
+      else {
+        writeFile(path.join(logs, 'ok.jsonl'), '{}\n')
+        const entry = path.join(logs, 'bad.jsonl')
+        if (kind === 'file-link') fs.symlinkSync(outside, entry)
+        if (kind === 'hard-link') fs.linkSync(outside, entry)
+        if (kind === 'nested') fs.mkdirSync(entry)
+        if (kind === 'mixed') writeFile(path.join(logs, 'extra.txt'), 'unexpected')
+      }
+      const inode = fs.lstatSync(logs).ino
+      expect(link().status).not.toBe(0)
+      expect(fs.lstatSync(logs).ino).toBe(inode)
+      expect(fs.readlinkSync(current)).toBe(previous)
+      expect(fs.readFileSync(outside, 'utf8')).toBe('{}\n')
+    }
+  )
+
   it('enforces launchIsolatedChild safety gate (refusals, timeout/SIGKILL, zero raw spawn/exec in source, and helper mutation red/green)', () => {
     const root = makeTempDir('pd-mig-gate-helper-')
     const goodEnv = buildIsolatedEnv(root)
@@ -1736,6 +1823,51 @@ time.sleep(30)`,
     expect(apiAfter.EnvironmentVariables.EXPECTED_REPO_DIR).toBe(path.join(rt, 'current'))
     expect(apiAfter.EnvironmentVariables.LOAD_LOCAL_DOTENV).toBe('1')
     expect(apiAfter.EnvironmentVariables.CUSTOM_KEEP_KEY).toBe('keep_me')
+    const logDir = apiAfter.EnvironmentVariables.STORAGE_DIVERGENCE_LOG_DIR
+    expect(logDir).toBe(path.join(rt, 'logs'))
+    expect(path.isAbsolute(logDir)).toBe(true)
+    expect(isInsideResolved(logDir, path.join(rt, 'releases'))).toBe(false)
+    expect(apiAfter.EnvironmentVariables.WORKSPACE_ROOT).toBeUndefined()
+    expect(apiAfter.EnvironmentVariables.TRADE_AUDIT_LOG_DIR).toBe(logDir)
+    const pending = path.join(rt, 'pending-decisions.jsonl')
+    expect(apiAfter.EnvironmentVariables.PENDING_DECISIONS_PATH).toBe(pending)
+
+    // 真正用生成的設定跑三個 store，另起程序讀回，再以原本的校驗碼驗證 release。
+    // 演練版 portfolio-policy 只有簽章替身，交易紀錄需用實際的 portfolio id 解析器。
+    const tradeModule = pathToFileURL(path.join(REPO_ROOT, 'api/_lib/trade-audit.js')).href
+    const runStore = (/** @type {string} */ code) =>
+      launchIsolatedChild(process.execPath, ['--input-type=module', '-e', code], {
+        env: { ...env, ...apiAfter.EnvironmentVariables },
+        testRoot: root,
+        cwd: relV1,
+        encoding: 'utf8',
+      })
+    const writer = runStore(`
+      import { appendStorageDivergenceMetric } from './api/_lib/storage-divergence-log.js'
+      import { appendTradeAuditEntry } from ${JSON.stringify(tradeModule)}
+      import { appendPendingDecision, appendPendingDecisionAnswer } from './api/_lib/pending-decisions-store.js'
+      const ts = '2026-12-17T01:00:00Z'
+      await appendStorageDivergenceMetric({ test: true }, { now: new Date(ts) })
+      await appendTradeAuditEntry({ ts, portfolioId: 'me', before: {}, after: {}, disclaimerAckedAt: ts })
+      await appendPendingDecision({ id: 'test', question: '?', options: [{ label: 'a' }, { label: 'b' }] })
+      await appendPendingDecisionAnswer('test', { answer: 'A' })
+    `)
+    expect(writer.status, writer.stderr).toBe(0)
+    expect(fs.existsSync(path.join(logDir, 'storage-divergence-2026-12.jsonl'))).toBe(true)
+    expect(fs.existsSync(path.join(logDir, 'trade-audit-2026-12.jsonl'))).toBe(true)
+    expect(fs.existsSync(pending)).toBe(true)
+    const reader = runStore(`
+      import { readTradeAuditEntries } from ${JSON.stringify(tradeModule)}
+      import { readPendingDecisionEvents } from './api/_lib/pending-decisions-store.js'
+      const audit = await readTradeAuditEntries({ portfolioId: 'me' })
+      const events = await readPendingDecisionEvents()
+      console.log(JSON.stringify([audit.length, events.at(-1).answer]))
+    `)
+    expect(reader.status, reader.stderr).toBe(0)
+    expect(JSON.parse(reader.stdout)).toEqual([1, 'A'])
+    expect(fs.existsSync(path.join(relV1, 'logs'))).toBe(false)
+    const relink = runPyMigrate(['link', '--sha', SHA_V1], env, root)
+    expect(relink.status, relink.stderr).toBe(0)
 
     // registry --enable without receipt-verify.json must fail
     const rRegNoVerify = runPyMigrate(

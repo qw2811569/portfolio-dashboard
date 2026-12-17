@@ -5647,17 +5647,19 @@ mod.probe_web_proxy_identity = lambda port, s, creds, timeout: calls.append(("pr
 from unittest.mock import MagicMock
 from subprocess import CompletedProcess
 verify_actual = mod.verify_web_loopback_only
-def verify_fixture(config, step):
+serve_port = "3002"
+direct = True
+def verify_fixture(config, step, *, allow_serve):
     interfaces = CompletedProcess([], 0, json.dumps(["192.0.2.10", "100.64.0.1"]))
     serve = CompletedProcess([], 0, json.dumps({
-        "TCP": {"3002": {"HTTP": True}},
-        "Web": {"fixture.invalid:3002": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3002"}}}},
+        "TCP": {serve_port: {"HTTP": True}},
+        "Web": {"fixture.invalid:" + serve_port: {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3002"}}}},
         "AllowFunnel": {},
-    }))
+    } if serve_port else {}))
     with patch.object(mod.subprocess, "run", side_effect=[interfaces, serve]), patch.object(
-        mod.socket, "create_connection", side_effect=[ConnectionRefusedError(), MagicMock()]
+        mod.socket, "create_connection", side_effect=[ConnectionRefusedError(), MagicMock() if direct else ConnectionRefusedError()]
     ):
-        return verify_actual(dict(config, web_port="3002", tailscale_bin="/fake/tailscale"), step)
+        return verify_actual(dict(config, web_port="3002", tailscale_bin="/fake/tailscale"), step, allow_serve=allow_serve)
 mod.verify_web_loopback_only = verify_fixture
 mod.cmd_reload(cfg, ns())
 assert calls == [("anon", cfg["web_port"]), ("probe", cfg["web_port"])], calls
@@ -5669,13 +5671,14 @@ assert not any(x in receipt for x in ("pd31-fake-pass", "192.0.2.10", "100.64.0.
 # 回退到沒有轉接功能的舊版：不需帳密檔、不跑 check-auth 與探測
 server.write_text("// PD-20 static only")
 calls.clear()
-try:
-    mod.cmd_reload(cfg, ns(None))
-    raise AssertionError("expected rejection of unauthenticated Serve on reload")
-except mod.MigrateError as exc:
-    assert "未驗證登入" in str(exc), str(exc)
-assert not (bkp / "receipt-reload.json").exists()
-mod.verify_web_loopback_only = lambda *args: (2, 0)
+for serve_port, direct, reason in (("3002", True, "未驗證登入"), ("3002", False, "未驗證登入"), ("443", False, "Proxy")):
+    try:
+        mod.cmd_reload(cfg, ns(None))
+        raise AssertionError("expected rejection of unauthenticated Serve on reload")
+    except mod.MigrateError as exc:
+        assert reason in str(exc), str(exc)
+    assert not (bkp / "receipt-reload.json").exists()
+serve_port = None
 mod.cmd_reload(cfg, ns(None))
 assert calls == [], calls
 assert json.loads((bkp / "receipt-reload.json").read_text())["web_proxy_checked"] is False
@@ -5746,7 +5749,7 @@ mod._bootstrap_both = lambda *args: calls.append("bootstrap")
 mod.run_cmd = lambda *args: SimpleNamespace(stdout='{"ok":true}')
 mod.wait_web_bootstrap_unauthorized = lambda *args: 401
 mod.probe_web_proxy_identity = lambda *args: None
-mod.verify_web_loopback_only = lambda *args: (0, 0)
+mod.verify_web_loopback_only = lambda *args, **kwargs: (0, 0)
 
 for login_file, probe in (
     (None, ${JSON.stringify(path.join(fixtureDir, 'probe-auth'))}),
@@ -5816,7 +5819,20 @@ mod.http_get_status = lambda url, timeout=5.0: 200
 mod.wait_web_bootstrap_unauthorized = lambda port, timeout, step="reload": calls.append(("anon", step)) or 401
 mod.probe_web_proxy_identity = lambda port, s, creds, timeout, step="reload": calls.append(("probe", s, step, creds[0]))
 real_verify = mod.verify_web_loopback_only
-mod.verify_web_loopback_only = lambda c, step: calls.append(("loopback-only", step)) or (3, 1)
+restore_port = "3002"
+def verify_restore(config, step, *, allow_serve):
+    calls.append(("loopback-only", step))
+    interfaces = subprocess.CompletedProcess([], 0, json.dumps(["192.0.2.10", "100.64.0.1", "2001:db8::10"]))
+    serve = subprocess.CompletedProcess([], 0, json.dumps({
+        "TCP": {restore_port: {"HTTPS": True}},
+        "Web": {"fixture.invalid:" + restore_port: {"Handlers": {"/": {"Proxy": "http://localhost:3002"}}}},
+    } if restore_port else {}))
+    tailnet = MagicMock() if allow_serve else ConnectionRefusedError()
+    with patch.object(mod.subprocess, "run", side_effect=[interfaces, serve]), patch.object(
+        mod.socket, "create_connection", side_effect=[ConnectionRefusedError(), tailnet, ConnectionRefusedError()]
+    ):
+        return real_verify(dict(config, web_port="3002", tailscale_bin="/fake/tailscale"), step, allow_serve=allow_serve)
+mod.verify_web_loopback_only = verify_restore
 def ns(probe=str(fdir / "probe")):
     return argparse.Namespace(backup_dir=str(bkp), old_sha=old, lock_wait_sec=1, skip_registry_update=False, quarantine_drifted_release=False, bootout_timeout_sec=1, ready_timeout_sec=1, web_probe_auth_file=probe)
 def put_before(wdoc):
@@ -5866,14 +5882,15 @@ mod.probe_web_proxy_identity = lambda port, s, creds, timeout, step="reload": ca
 
 # (3) 退回 PD-31 以前的版本（沒有帳密能力）＋備份 plist 是萬用位址 → 還原時改成 --host 127.0.0.1，其他不動；不需驗收帳密檔
 server.write_text("// PD-20 static only (no proxy)\\n")
-put_before(web_doc(None, ["serve", "--root", str(rel / "dist"), "--port", cfg["web_port"]]))
-try:
-    mod.cmd_restore(cfg, ns(None))
-    raise AssertionError("expected rejection of unauthenticated Serve on restore")
-except mod.MigrateError as exc:
-    assert "未驗證登入" in str(exc), str(exc)
-assert not (bkp / "receipt-restore.json").exists()
-mod.verify_web_loopback_only = lambda c, step: calls.append(("loopback-only", step)) or (3, 0)
+for restore_port, reason in (("3002", "未驗證登入"), ("443", "Proxy")):
+    put_before(web_doc(None, ["serve", "--root", str(rel / "dist"), "--port", cfg["web_port"]]))
+    try:
+        mod.cmd_restore(cfg, ns(None))
+        raise AssertionError("expected rejection of unauthenticated Serve on restore")
+    except mod.MigrateError as exc:
+        assert reason in str(exc), str(exc)
+    assert not (bkp / "receipt-restore.json").exists()
+restore_port = None
 put_before(web_doc(None, ["serve", "--root", str(rel / "dist"), "--port", cfg["web_port"]]))
 assert mod.cmd_restore(cfg, ns(None)) == 0
 restored = plistlib.loads((la / f"{cfg['web_label']}.plist").read_bytes())
@@ -5955,7 +5972,7 @@ def verify(status=good, *, addrs=(lan, v4), reachable=(v4,), port=3002, step="re
     ) as probe:
         counts = mod.verify_web_loopback_only(dict(cfg, web_port=str(port), tailscale_bin="/fake/tailscale"), step)
         assert probe.call_count == len(addrs)
-        assert runner.call_count == (2 if reachable else 1)
+        assert runner.call_count == (2 if port == 3002 else 1)
         return counts
 
 def reject(reason, *args, **kwargs):
@@ -5985,6 +6002,70 @@ assert verify(both, addrs=(lan, v4, v6), reachable=(v4, v6), step="restore") == 
 assert verify(reachable=()) == (2, 0)
 assert verify({"TCP": good["TCP"], "Web": good["Web"]}) == (2, 1)
 assert verify(addrs=(v6,), reachable=(v6,)) == (1, 1)
+`)
+  })
+
+  it('PD-42：三埠併用，443 與 8443 的 Funnel 轉到其他服務，不影響 3002', () => {
+    checkTailnetServe(`
+status = {
+    "TCP": {"3002": {"HTTP": True}, "443": {"HTTPS": True}, "8443": {"HTTPS": True}},
+    "Web": {
+        host: {"Handlers": {"/": proxy}},
+        "fixture.invalid:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:18200"}}},
+        "fixture.invalid:8443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8088"}}},
+    },
+    "AllowFunnel": {"fixture.invalid:443": True, "fixture.invalid:8443": True},
+}
+assert verify(status) == (2, 1)
+assert verify(status, reachable=(), step="restore") == (2, 0)
+`)
+  })
+
+  it('PD-42：443 開 Funnel 並轉到本機 3002 即中止，即使 3002 無法直連', () => {
+    checkTailnetServe(`
+web = {**good["Web"], "fixture.invalid:443": {"Handlers": {
+    "/": {"Proxy": "http://localhost:18200"}, "/other": proxy}}}
+status = dict(good, Web=web, AllowFunnel={"fixture.invalid:443": True})
+reject("Funnel", status)
+reject("Funnel", status, reachable=(), step="restore")
+reject("Funnel", dict(good, AllowFunnel={"other.invalid:443": True},
+                      Foreground={"session": {"Web": {"fixture.invalid:443": {"Handlers": {"/": proxy}}}}}))
+`)
+  })
+
+  it('PD-42：其他埠的 Proxy 即使沒有 Funnel 也不得指向本機 3002，包含前景與路徑', () => {
+    checkTailnetServe(`
+for target in ("http://localhost:3002/", "http://[::1]:3002/path", "https://LOCALHOST:3002/sub?q=1",
+               "http://127.0.0.1:3002/a", "localhost:3002"):
+    extra = {"fixture.invalid:8443": {"Handlers": {"/nested": {"Proxy": target}}}}
+    reject("Proxy", dict(good, Web={**good["Web"], **extra}))
+    reject("Proxy", dict(good, Foreground={"session": {"Web": extra}}), reachable=())
+    reject("Proxy", dict(good, Services={"svc:test": {"Web": extra}}), reachable=())
+assert verify(dict(good, Web={**good["Web"], "fixture.invalid:443": {"Handlers": {
+    "/": {"Proxy": "http://localhost:30020/"}, "/other": {"Proxy": "http://other.invalid:3002/"}}}})) == (2, 1)
+`)
+  })
+
+  it('PD-42：任何埠的 TCPForward 都不得轉到本機 3002，包含前景工作階段', () => {
+    checkTailnetServe(`
+for target in ("127.0.0.1:3002", "localhost:3002", "[::1]:3002"):
+    extra = {"443": {"TCPForward": target}}
+    reject("TCPForward", dict(good, TCP={**good["TCP"], **extra}))
+    reject("TCPForward", {"TCP": extra}, reachable=())
+    reject("TCPForward", dict(good, Foreground={"session": {"TCP": extra}}), reachable=())
+assert verify({"TCP": {"443": {"TCPForward": "127.0.0.1:18200"}}}, reachable=()) == (2, 0)
+`)
+  })
+
+  it('PD-42：沒有可達位址仍查 Serve，僅缺少執行檔或沒有相關規則可略過', () => {
+    checkTailnetServe(`
+reject("逾時", subprocess.TimeoutExpired(host, 10), reachable=())
+reject("JSON", host, reachable=())
+reject("執行", PermissionError(host), reachable=())
+reject("exit 1", exit_code=1, reachable=())
+assert verify(FileNotFoundError(host), reachable=()) == (2, 0)
+assert verify({}, addrs=(), reachable=()) == (0, 0)
+assert verify({}, reachable=(), port=18502) == (2, 0)
 `)
   })
 

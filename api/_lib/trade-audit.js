@@ -53,6 +53,9 @@ const TRADE_AUDIT_FILE_REGEX = /^trade-audit-\d{4}-\d{2}\.jsonl$/u
 
 function resolveTradeAuditLogDir() {
   const explicit = String(process.env.TRADE_AUDIT_LOG_DIR || '').trim()
+  if (explicit && !path.isAbsolute(explicit)) {
+    throw new Error('TRADE_AUDIT_LOG_DIR must be an absolute path')
+  }
   return explicit || path.join(resolveWorkspaceRoot(), 'logs')
 }
 

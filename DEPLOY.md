@@ -395,9 +395,17 @@ ls -la "${WATCH_PLIST}" 2>&1 || true
 
 ## 8. 回退步驟
 
-用新版 `pd-migrate.py link` 回退時，若舊版頂層 `logs/` 只有一般 `*.jsonl` 檔，工具會先整包移到 `<runtime>/archived-logs-<sha>-<隨機值>/logs/` 並印出位置，再照常執行 `--verify`，驗證失敗會保留封存、不切換 `current`。
+> **已接拉取式 CD 的環境請跳過 §8.1、§8.2。** 這兩節只適用固定版 plist。要撤回整套 CD 遷移，依 [MIGRATION.md §7](deploy/cd/MIGRATION.md) 先持鎖停用 PD 再還原。仍使用 `current` 換版或回退時，依下列步驟保留執行期紀錄。
 
-> **⚠️ 已接上拉取式 CD 者勿用本節**：若本機已照 [deploy/cd/MIGRATION.md](deploy/cd/MIGRATION.md) 遷移至 `current` symlink，請依 [deploy/cd/MIGRATION.md](deploy/cd/MIGRATION.md) 第 7 節退回（先持鎖關閉 `registry.json` 再還原舊 plist）；直接套用本節第 8.1／8.2 節會把 plist 裝回固定 `releases/<sha>` 且未停用 `cd-puller`。
+**CD 換版、回退與既有紀錄**
+
+1. 由獲授權的操作者依 [MIGRATION.md §3、§4](deploy/cd/MIGRATION.md) 停用 PD 自動換版，暫停相關寫入，備份來源和目的檔。使用新版遷移工具及原 `--backup-dir`。已有服務也要重跑 `plists` 和 `reload`，由後者透過 `launchctl` 卸載及重新載入服務。只切換 `current` 不會更新環境變數。
+2. `link` 將目標版頂層只有一般 `*.jsonl` 的 `logs/`、只含 `llm-bus/pending-decisions.jsonl` 的 `coordination/` 分別整包移到 `<runtime>/archived-logs-<sha>-<隨機值>/`，並印出位置。原有 `--verify` 和 `verify_sha256sums` 都通過後，才併入該版本的封存。兩項命令 `link` 和 `plists` 都會併入切換前可見的現行版及 plist 指向的固定版本紀錄。
+3. 交易紀錄和差異日誌按原檔名附加到 `<runtime>/logs/`，待決事項附加到 `<runtime>/pending-decisions.jsonl`。若 plist 已指定安全且在 releases 外的絕對路徑，分別沿用 `TRADE_AUDIT_LOG_DIR`、`STORAGE_DIVERGENCE_LOG_DIR`、`PENDING_DECISIONS_PATH`。核對新舊紀錄都能讀到，再依 §5、§6 完成驗收及恢復寫入。
+
+**驗證或合併失敗時**，`link` 會保留封存且不切換 `current`。先人工核對失敗的 SHA、封存內容與兩道驗證的錯誤，確認版本完整性後才重跑。若有部分紀錄已附加，重跑會依逐行 SHA-256 和出現次數補齊缺行。勿清空目的檔或整包重複串接。
+
+如需人工合併，保持停寫，另存雙方原件。只處理已核實來源的 `logs/trade-audit-*.jsonl`、`logs/storage-divergence-*.jsonl` 和 `coordination/llm-bus/pending-decisions.jsonl`。逐檔核對上列有效目的路徑，逐行解析 JSON 物件，排除換行符後比對原文摘要和次數。按來源順序只附加不足的筆數，檔尾若沒有換行先補換行。遇到殘行或同一待決事項的狀態衝突，先停下核實事件順序。核對原有前綴未變、交易紀錄、差異日誌和待決事項都可讀，再重跑原步驟確認新增零筆。其餘檔案留在封存。
 
 **原則：舊 release 目錄（如 `e8b734d5.../api-release` 或先前已覆蓋驗證過之 `<PREV_SHA>`）於回退觀察期結束前保留不刪。不可變 release 一旦打包完成便已包含完整覆蓋產物，切回舊 release 不需重新套用對照檔；若在打包或驗收階段發現對照檔內容有誤，應修正 `private-overlay.json` 後另建乾淨 release 目錄，禁止原地修改已上線的 release 目錄。**
 

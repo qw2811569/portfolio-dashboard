@@ -1035,6 +1035,25 @@ function buildVerifiableDrillRelease(rt, sha, { assetName, overlayDigest }) {
   return releaseDir
 }
 
+const auditName = 'trade-audit-2026-12.jsonl'
+const metricName = 'storage-divergence-2026-12.jsonl'
+const legacyPending = path.join('coordination', 'llm-bus', 'pending-decisions.jsonl')
+const auditLine = (/** @type {string} */ action) =>
+  JSON.stringify({ portfolioId: 'me', action, ts: '2026-12-17T01:00:00Z' }) + '\n'
+const decisionLine = (/** @type {string} */ id) => JSON.stringify({ id, status: 'pending' }) + '\n'
+const metricLine = (/** @type {string} */ store) => JSON.stringify({ store }) + '\n'
+
+/** @param {string} release @param {string} id */
+function seedLegacy(release, id) {
+  const logs = path.join(release, 'logs')
+  const pending = path.join(release, legacyPending)
+  fs.mkdirSync(logs, { recursive: true })
+  fs.mkdirSync(path.dirname(pending), { recursive: true })
+  fs.appendFileSync(path.join(logs, auditName), auditLine(id))
+  fs.appendFileSync(path.join(logs, metricName), metricLine(id))
+  fs.appendFileSync(pending, decisionLine(id))
+}
+
 function rollbackFixture() {
   const root = makeTempDir('pd-mig-rollback-')
   const env = buildIsolatedEnv(root)
@@ -1056,7 +1075,7 @@ function rollbackFixture() {
   fs.symlinkSync(previous, current)
   const logs = path.join(release, 'logs')
   const link = () => runPyMigrate(['link', '--sha', SHA_V1], env, root)
-  return { rt, release, logs, current, previous, link }
+  return { root, env, rt, release, logs, current, previous, link }
 }
 
 describe('deploy/cd/pd-migrate.py', () => {
@@ -1090,18 +1109,251 @@ describe('deploy/cd/pd-migrate.py', () => {
   }, 60_000)
 
   it('PD-39 link still rejects an unlisted file and keeps current unchanged', () => {
-    const { release, logs, current, previous, link } = rollbackFixture()
+    const { release, current, previous, link } = rollbackFixture()
     writeFile(path.join(release, 'extra.txt'), 'unexpected')
-    for (const withLogs of [false, true]) {
-      if (withLogs) writeFile(path.join(logs, 'event.jsonl'), '{}\n')
+    const result = link()
+    expect(result.status).not.toBe(0)
+    expect(result.stderr).toContain('[build-pd-release] ERROR')
+    expect(result.stderr).toContain('extra.txt')
+    expect(fs.readlinkSync(current)).toBe(previous)
+    expect(fs.readFileSync(path.join(release, 'extra.txt'), 'utf8')).toBe('unexpected')
+  }, 60_000)
+
+  it('PD-39 keeps the whole archive without importing it if verification fails', () => {
+    const { rt, release, logs, current, previous, link } = rollbackFixture()
+    writeFile(path.join(release, 'extra.txt'), 'unexpected')
+    writeFile(path.join(logs, 'event.jsonl'), '{}\n')
+    writeFile(path.join(logs, auditName), auditLine('unverified'))
+    const result = link()
+    expect(result.status).not.toBe(0)
+    expect(result.stderr).toContain('extra.txt')
+    expect(fs.readlinkSync(current)).toBe(previous)
+    expect(fs.existsSync(logs)).toBe(false)
+    expect(fs.existsSync(path.join(rt, 'logs', auditName))).toBe(false)
+    const archives = fs.readdirSync(rt).filter((name) => name.startsWith(`archived-logs-${SHA_V1}-`))
+    expect(archives).toHaveLength(1)
+    const archived = path.join(rt, archives[0], 'logs')
+    expect(fs.readFileSync(path.join(archived, 'event.jsonl'), 'utf8')).toBe('{}\n')
+    expect(fs.readFileSync(path.join(archived, auditName), 'utf8')).toBe(auditLine('unverified'))
+    expect(fs.readFileSync(path.join(release, 'extra.txt'), 'utf8')).toBe('unexpected')
+  }, 60_000)
+
+  it('PD-39 plists and link preserve historical records across switch, rollback and replay', () => {
+    const { root, env, rt, current, previous, release, link } = rollbackFixture()
+    buildVerifiableDrillRelease(rt, SHA_V2, {
+      assetName: 'assets/main-v2.js',
+      overlayDigest: 'c'.repeat(64),
+    })
+    const backup = path.join(rt, 'migration-backups', 'history')
+    const api = path.join(env.PD_MIG_LAUNCH_AGENTS_DIR, `${API_LABEL}.plist`)
+    const web = path.join(env.PD_MIG_LAUNCH_AGENTS_DIR, `${WEB_LABEL}.plist`)
+    writeFile(
+      path.join(backup, 'receipt-backup.json'),
+      JSON.stringify({
+        schema: 'jcv.pd-migrate-receipt/v1',
+        step: 'backup',
+        ok: true,
+        mode: 'rehearsal',
+        old_sha: SHA_V2,
+      })
+    )
+    const paths = {
+      TRADE_AUDIT_LOG_DIR: path.join(rt, 'audit'),
+      STORAGE_DIVERGENCE_LOG_DIR: path.join(rt, 'metrics'),
+      PENDING_DECISIONS_PATH: path.join(rt, 'decisions', 'items.jsonl'),
+    }
+    const setApi = (/** @type {string} */ auditDir) =>
+      writePlist(env, root, api, {
+        label: API_LABEL,
+        programArgs: ['node', 'api.mjs'],
+        workingDir: previous,
+        envVars: {
+          ...paths,
+          TRADE_AUDIT_LOG_DIR: auditDir,
+          DEPLOY_ENV_DIR: path.join(rt, 'rehearsal-env'),
+          STORAGE_LOCAL_DATA_DIR: path.join(rt, 'rehearsal-data'),
+        },
+      })
+    setApi(paths.TRADE_AUDIT_LOG_DIR)
+    writePlist(env, root, web, {
+      label: WEB_LABEL,
+      programArgs: ['node', 'web.mjs'],
+      workingDir: previous,
+      envVars: webProxyEnv(env),
+    })
+    for (const file of [api, web]) {
+      fs.copyFileSync(file, path.join(backup, path.basename(file) + '.before'))
+    }
+    const plists = () => runPyMigrate(['plists', '--backup-dir', backup], env, root)
+    for (const invalid of ['relative', path.join(previous, 'logs')]) {
+      setApi(invalid)
+      const before = fs.readFileSync(api)
+      expect(plists().status).not.toBe(0)
+      expect(fs.readFileSync(api)).toEqual(before)
+      const rejected = path.join(backup, 'receipt-runtime-path-rejected.json')
+      expect(JSON.parse(fs.readFileSync(rejected, 'utf8')).previous_path).toBe(invalid)
+    }
+    setApi(paths.TRADE_AUDIT_LOG_DIR)
+    const audit = path.join(paths.TRADE_AUDIT_LOG_DIR, auditName)
+    const metric = path.join(paths.STORAGE_DIVERGENCE_LOG_DIR, metricName)
+    writeFile(audit, auditLine('existing').trimEnd())
+    writeFile(paths.PENDING_DECISIONS_PATH, decisionLine('existing'))
+    writeFile(metric, metricLine('existing'))
+    seedLegacy(previous, 'old')
+    seedLegacy(release, 'target')
+    // 最後一份資料無法解析：不套用新 plist，重試時前兩份不可重複附加。
+    const beforeFailure = fs.readFileSync(api)
+    writeFile(path.join(previous, legacyPending), '{"id":NaN}\n')
+    const failed = plists()
+    expect(failed.status).not.toBe(0)
+    expect(failed.stderr).toContain('JSONL 格式錯誤')
+    expect(fs.readFileSync(api)).toEqual(beforeFailure)
+    expect(fs.readlinkSync(current)).toBe(previous)
+    expect(fs.readFileSync(paths.PENDING_DECISIONS_PATH, 'utf8')).toBe(decisionLine('existing'))
+    writeFile(path.join(previous, legacyPending), decisionLine('old'))
+    const readBack = (/** @type {string[]} */ ids) => {
+      const effective = readPlist(env, root, api).EnvironmentVariables
+      expect(effective).toMatchObject(paths)
+      const result = launchIsolatedChild(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `
+            import { readTradeAuditEntries } from './api/_lib/trade-audit.js'
+            import { readPendingDecisionEvents } from './api/_lib/pending-decisions-store.js'
+            import { collectDivergenceSummary } from './api/__diag/storage.js'
+            process.chdir(process.env.EXPECTED_REPO_DIR)
+            const audit = await readTradeAuditEntries({ portfolioId: 'me' })
+            const events = await readPendingDecisionEvents()
+            const metrics = collectDivergenceSummary({ now: new Date('2026-12-17T01:00:00Z') })
+            console.log(JSON.stringify([
+              audit.map(row => row.action).sort(),
+              events.map(row => row.id).sort(),
+              metrics.recent.map(row => row.store).sort(),
+            ]))
+          `,
+        ],
+        { env: { ...env, ...effective }, testRoot: root, cwd: REPO_ROOT, encoding: 'utf8' }
+      )
+      expect(result.status, result.stderr).toBe(0)
+      const expected = [...ids].sort()
+      expect(JSON.parse(result.stdout)).toEqual([expected, expected, expected])
+    }
+    for (let i = 0; i < 2; i++) {
+      const result = plists()
+      expect(result.status, result.stderr).toBe(0)
+      readBack(['existing', 'old'])
+    }
+    expect(fs.readFileSync(audit, 'utf8')).toBe(auditLine('existing') + auditLine('old'))
+    // link 也必須收走 plists 完成後舊版追加的尾端。
+    seedLegacy(previous, 'late')
+    for (let i = 0; i < 2; i++) {
       const result = link()
-      expect(result.status).not.toBe(0)
-      expect(result.stderr).toContain('[build-pd-release] ERROR')
-      if (!withLogs) expect(result.stderr).toContain('extra.txt')
+      expect(result.status, result.stderr).toBe(0)
+      expect(fs.readlinkSync(current)).toBe(release)
+      readBack(['existing', 'old', 'late', 'target'])
+    }
+    seedLegacy(previous, 'rollback')
+    for (let i = 0; i < 2; i++) {
+      const result = runPyMigrate(['link', '--sha', SHA_V2], env, root)
+      expect(result.status, result.stderr).toBe(0)
       expect(fs.readlinkSync(current)).toBe(previous)
-      expect(fs.readFileSync(path.join(release, 'extra.txt'), 'utf8')).toBe('unexpected')
+      expect(fs.existsSync(path.join(previous, 'coordination'))).toBe(false)
+      readBack(['existing', 'old', 'late', 'target', 'rollback'])
     }
   }, 60_000)
+
+  it('PD-39 recovers an interrupted merge from the archive without double appends', () => {
+    const { rt, release, current, previous, link } = rollbackFixture()
+    seedLegacy(release, 'first')
+    seedLegacy(release, 'first')
+    const original = auditLine('first') + auditLine('first')
+    const outside = path.join(rt, 'sentinel')
+    const dest = path.join(rt, 'logs', auditName)
+    writeFile(outside, '{}\n')
+    fs.mkdirSync(path.dirname(dest))
+    fs.symlinkSync(outside, dest)
+    expect(link().status).not.toBe(0)
+    expect(fs.readlinkSync(current)).toBe(previous)
+    expect(fs.readFileSync(outside, 'utf8')).toBe('{}\n')
+    expect(fs.existsSync(path.join(release, 'logs'))).toBe(false)
+    fs.unlinkSync(dest)
+    for (let i = 0; i < 2; i++) {
+      const result = link()
+      expect(result.status, result.stderr).toBe(0)
+      expect(fs.readFileSync(dest, 'utf8')).toBe(original)
+      expect(fs.readFileSync(path.join(rt, 'logs', metricName), 'utf8')).toBe(
+        metricLine('first').repeat(2)
+      )
+      expect(fs.readFileSync(path.join(rt, 'pending-decisions.jsonl'), 'utf8')).toBe(
+        decisionLine('first').repeat(2)
+      )
+    }
+  }, 60_000)
+
+  it('PD-39 refuses unrelated coordination files, linked inputs and invalid JSONL', () => {
+    const { rt, release, current, previous, link } = rollbackFixture()
+    const source = path.join(release, legacyPending)
+    const extra = path.join(path.dirname(source), 'extra.txt')
+    writeFile(source, decisionLine('old'))
+    writeFile(extra, 'keep')
+    expect(link().status).not.toBe(0)
+    expect(fs.readFileSync(extra, 'utf8')).toBe('keep')
+    fs.unlinkSync(extra)
+    const elsewhere = path.join(rt, 'elsewhere')
+    fs.renameSync(source, elsewhere)
+    fs.symlinkSync(elsewhere, source)
+    expect(link().status).not.toBe(0)
+    expect(fs.readFileSync(elsewhere, 'utf8')).toBe(decisionLine('old'))
+    fs.unlinkSync(source)
+    writeFile(source, 'broken\n')
+    for (let i = 0; i < 2; i++) {
+      const result = link()
+      expect(result.status).not.toBe(0)
+      expect(result.stderr).toContain('JSONL 格式錯誤')
+      expect(fs.readlinkSync(current)).toBe(previous)
+    }
+  }, 60_000)
+
+  it('PD-39 trade audit respects explicit root, absolute override and workspace fallback', () => {
+    const root = makeTempDir('pd-mig-audit-path-')
+    const env = buildIsolatedEnv(root)
+    const fallback = path.join(root, 'workspace')
+    const override = path.join(root, 'override')
+    writeFile(path.join(fallback, 'logs', auditName), '{}\n')
+    writeFile(path.join(override, auditName), '{}\n')
+    const result = launchIsolatedChild(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `
+          import assert from 'node:assert/strict'
+          import { getTradeAuditLogPath, listTradeAuditLogPaths } from './api/_lib/trade-audit.js'
+          const now = new Date('2026-12-17T01:00:00Z')
+          const fallback = process.env.WORKSPACE_ROOT + '/logs/${auditName}'
+          const override = process.env.OVERRIDE + '/${auditName}'
+          assert.equal(getTradeAuditLogPath(now), fallback)
+          assert.deepEqual(await listTradeAuditLogPaths(), [fallback])
+          process.env.TRADE_AUDIT_LOG_DIR = process.env.OVERRIDE
+          assert.equal(getTradeAuditLogPath(now), override)
+          assert.deepEqual(await listTradeAuditLogPaths(), [override])
+          assert.deepEqual(await listTradeAuditLogPaths({ root: process.env.WORKSPACE_ROOT }), [fallback])
+          process.env.TRADE_AUDIT_LOG_DIR = 'relative'
+          assert.throws(() => getTradeAuditLogPath(now), /absolute/)
+          await assert.rejects(listTradeAuditLogPaths(), /absolute/)
+        `,
+      ],
+      {
+        env: { ...env, WORKSPACE_ROOT: fallback, OVERRIDE: override },
+        testRoot: root,
+        cwd: REPO_ROOT,
+        encoding: 'utf8',
+      }
+    )
+    expect(result.status, result.stderr).toBe(0)
+  })
 
   it.each(['symlink', 'file-link', 'hard-link', 'nested', 'mixed', 'file', 'hidden', 'empty'])(
     'PD-39 link refuses unsafe logs (%s) without moving them',

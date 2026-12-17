@@ -1546,6 +1546,42 @@ def cmd_build(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     return 0
 
 
+def archive_release_logs(rt: Path, rel_dir: Path) -> None:
+    """只搬舊版頂層 logs；不跟隨連結、不跨檔案系統複製、不覆蓋前次封存。"""
+    logs = rel_dir / "logs"
+    try:
+        if rel_dir.parent.is_symlink():
+            raise MigrateError(f"拒絕 releases 符號連結：{rel_dir.parent}")
+        if "logs" not in os.listdir(rel_dir):
+            return
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        fd = os.open(logs, flags)
+        try:
+            def check_logs() -> None:
+                names = os.listdir(fd)
+                if not names:
+                    raise MigrateError(f"無法辨識執行期日誌：{logs} 為空")
+                for name in names:
+                    info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                            or name.startswith(".") or not name.endswith(".jsonl")):
+                        raise MigrateError(f"拒絕封存非一般 JSONL 檔案：{logs / name}")
+
+            check_logs()
+            archive = Path(tempfile.mkdtemp(prefix=f"archived-logs-{rel_dir.name}-", dir=rt))
+            target = archive / "logs"
+            # 一次 rename；失敗時保留原處，絕不退回逐檔複製／刪除。
+            logs.rename(target)
+            print(f"[link] 已封存 {logs} -> {target}", file=sys.stderr, flush=True)
+            if not os.path.samestat(os.fstat(fd), target.lstat()):
+                raise MigrateError(f"封存期間 logs 已被替換：{target}")
+            check_logs()
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        raise MigrateError(f"無法封存 {logs}：{exc}") from exc
+
+
 def cmd_link(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     sha = validate_sha40(args.sha)
     rt = Path(cfg["rt"])
@@ -1556,6 +1592,7 @@ def cmd_link(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
 
     node_bin = str(Path(cfg["toolchain_bin"]) / "node")
     verify_script = resolve_verify_script(args.verify_script)
+    archive_release_logs(rt, rel_dir)
     run_cmd([node_bin, str(verify_script), "--verify", str(rel_dir)])
 
     cd_puller = load_cd_puller(Path(cfg["cd_puller_dir"]))
@@ -1954,6 +1991,19 @@ def cmd_plists(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
             api_env.pop(key, None)
             removed_keys.append(key)
     api_env["PORT"] = cfg["api_port"]
+    # WORKSPACE_ROOT 也會改變 knowledge 讀取的內建資料。只指定可寫路徑。
+    runtime = rt.resolve(strict=True)
+    logs = runtime / "logs"
+    pending = runtime / "pending-decisions.jsonl"
+    if (runtime / "releases").is_symlink():
+        raise MigrateError("拒絕 releases 符號連結")
+    if logs.is_symlink() or (logs.exists() and not logs.is_dir()):
+        raise MigrateError(f"拒絕不安全的日誌目錄：{logs}")
+    if pending.is_symlink() or (pending.exists() and (not pending.is_file() or pending.stat().st_nlink != 1)):
+        raise MigrateError(f"拒絕不安全的待決事項路徑：{pending}")
+    api_env["STORAGE_DIVERGENCE_LOG_DIR"] = str(logs)
+    api_env["TRADE_AUDIT_LOG_DIR"] = str(logs)
+    api_env["PENDING_DECISIONS_PATH"] = str(pending)
     if cfg["override_deploy_env_dir"]:
         api_env["DEPLOY_ENV_DIR"] = cfg["override_deploy_env_dir"]
     if cfg["override_storage_dir"]:
@@ -2026,7 +2076,10 @@ def cmd_plists(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
             "api_plist": str(api_plist),
             "web_plist": str(web_plist),
             "removed_env_keys": removed_keys,
-            "set_env_keys": ["PORT", "EXPECTED_REPO_DIR", "LOAD_LOCAL_DOTENV"],
+            "set_env_keys": [
+                "PORT", "EXPECTED_REPO_DIR", "LOAD_LOCAL_DOTENV",
+                "STORAGE_DIVERGENCE_LOG_DIR", "TRADE_AUDIT_LOG_DIR", "PENDING_DECISIONS_PATH",
+            ],
             "web_port": cfg["web_port"],
             "web_host": cfg["web_host"],
             "web_proxy_configured": any(k in web_env for k in WEB_PROXY_FILE_ENV),

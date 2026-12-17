@@ -51,8 +51,13 @@ function formatMonthStamp(value = new Date()) {
 
 const TRADE_AUDIT_FILE_REGEX = /^trade-audit-\d{4}-\d{2}\.jsonl$/u
 
+function resolveTradeAuditLogDir() {
+  const explicit = String(process.env.TRADE_AUDIT_LOG_DIR || '').trim()
+  return explicit || path.join(resolveWorkspaceRoot(), 'logs')
+}
+
 export function getTradeAuditLogPath(now = new Date()) {
-  return path.join(resolveWorkspaceRoot(), 'logs', `trade-audit-${formatMonthStamp(now)}.jsonl`)
+  return path.join(resolveTradeAuditLogDir(), `trade-audit-${formatMonthStamp(now)}.jsonl`)
 }
 
 function normalizeTradeAuditReadLimit(value, fallback = 60) {
@@ -169,8 +174,8 @@ async function entryExistsInLog(filePath, dedupKey) {
   return null
 }
 
-export async function listTradeAuditLogPaths({ root = resolveWorkspaceRoot() } = {}) {
-  const logsDir = path.join(root, 'logs')
+export async function listTradeAuditLogPaths({ root } = {}) {
+  const logsDir = root === undefined ? resolveTradeAuditLogDir() : path.join(root, 'logs')
 
   try {
     const fileNames = await fsPromises.readdir(logsDir)

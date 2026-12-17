@@ -1071,7 +1071,9 @@ describe('deploy/cd/pd-migrate.py', () => {
       expect(result.status, result.stderr).toBe(0)
       expect(fs.readlinkSync(current)).toBe(release)
       expect(fs.existsSync(logs)).toBe(false)
-      const archives = fs.readdirSync(rt).filter((file) => file.startsWith(`archived-logs-${SHA_V1}-`))
+      const archives = fs
+        .readdirSync(rt)
+        .filter((file) => file.startsWith(`archived-logs-${SHA_V1}-`))
       expect(archives).toHaveLength(run)
       const dirs = archives.map((file) => path.join(rt, file, 'logs'))
       const moved = dirs.find((dir) => fs.statSync(dir).ino === inode)
@@ -1080,7 +1082,9 @@ describe('deploy/cd/pd-migrate.py', () => {
       expect(dirs.map((dir) => fs.readFileSync(path.join(dir, name), 'utf8')).sort()).toEqual(
         ['{"run":1}\n', '{"run":2}\n'].slice(0, run)
       )
-      for (const dir of dirs) expect(fs.readFileSync(path.join(dir, 'other.jsonl'), 'utf8')).toBe('{}\n')
+      for (const dir of dirs) {
+        expect(fs.readFileSync(path.join(dir, 'other.jsonl'), 'utf8')).toBe('{}\n')
+      }
     }
   })
 
@@ -1098,7 +1102,7 @@ describe('deploy/cd/pd-migrate.py', () => {
     }
   })
 
-  it.each(['symlink', 'file-link', 'hard-link', 'nested', 'mixed', 'file'])(
+  it.each(['symlink', 'file-link', 'hard-link', 'nested', 'mixed', 'file', 'hidden', 'empty'])(
     'PD-39 link refuses unsafe logs (%s) without moving them',
     (kind) => {
       const { rt, logs, current, previous, link } = rollbackFixture()
@@ -1106,12 +1110,14 @@ describe('deploy/cd/pd-migrate.py', () => {
       writeFile(outside, '{}\n')
       if (kind === 'symlink') fs.symlinkSync(path.dirname(outside), logs)
       else if (kind === 'file') writeFile(logs, '{}\n')
+      else if (kind === 'empty') fs.mkdirSync(logs)
       else {
         writeFile(path.join(logs, 'ok.jsonl'), '{}\n')
         const entry = path.join(logs, 'bad.jsonl')
         if (kind === 'file-link') fs.symlinkSync(outside, entry)
         if (kind === 'hard-link') fs.linkSync(outside, entry)
         if (kind === 'nested') fs.mkdirSync(entry)
+        if (kind === 'hidden') writeFile(path.join(logs, '.hidden.jsonl'), '{}\n')
         if (kind === 'mixed') writeFile(path.join(logs, 'extra.txt'), 'unexpected')
       }
       const inode = fs.lstatSync(logs).ino
@@ -1831,6 +1837,12 @@ time.sleep(30)`,
     expect(apiAfter.EnvironmentVariables.TRADE_AUDIT_LOG_DIR).toBe(logDir)
     const pending = path.join(rt, 'pending-decisions.jsonl')
     expect(apiAfter.EnvironmentVariables.PENDING_DECISIONS_PATH).toBe(pending)
+    fs.symlinkSync(relV1, logDir)
+    const unsafe = runPyMigrate(['plists', '--backup-dir', backupDir], env, root)
+    expect(unsafe.status).not.toBe(0)
+    expect(unsafe.stderr).toContain('拒絕不安全的日誌目錄')
+    expect(readPlist(env, root, apiPlistPath)).toEqual(apiAfter)
+    fs.unlinkSync(logDir)
 
     // 真正用生成的設定跑三個 store，另起程序讀回，再以原本的校驗碼驗證 release。
     // 演練版 portfolio-policy 只有簽章替身，交易紀錄需用實際的 portfolio id 解析器。

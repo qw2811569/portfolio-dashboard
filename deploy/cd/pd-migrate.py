@@ -14,6 +14,7 @@ from contextlib import contextmanager, ExitStack
 from datetime import datetime, timezone
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -30,6 +31,7 @@ import tempfile
 import time
 from typing import Any, BinaryIO, Dict, Iterator, List, Optional, Tuple
 import urllib.error
+import urllib.parse
 import urllib.request
 
 REPO_KEY = "qw2811569/portfolio-dashboard"
@@ -45,6 +47,7 @@ DEFAULT_PROD_API_PORT = "3000"
 DEFAULT_PROD_WEB_PORT = "3002"
 PROD_FORBIDDEN_PORTS = frozenset({int(DEFAULT_PROD_API_PORT), int(DEFAULT_PROD_WEB_PORT)})
 DEFAULT_PROD_LAUNCHCTL = "/bin/launchctl"
+DEFAULT_TAILSCALE_BIN = "/usr/local/bin/tailscale"
 DEFAULT_PROD_TOOLCHAIN_BIN = "/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin"
 DEFAULT_PROD_CD_PULLER_DIR = "/Volumes/JCV-Projects/runtime/jcv-ops/cd-puller/current"
 SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -92,7 +95,8 @@ AUX_VARS = (
     "PD_MIG_STORAGE_LOCAL_DATA_DIR",
     "PD_MIG_REHEARSAL_REAL_LAUNCHCTL",
 )
-KNOWN_PD_MIG_VARS = frozenset(CORE_VARS) | frozenset(AUX_VARS)
+# 工具位置也可在正式模式指定，不能當作排練模式的識別變數。
+KNOWN_PD_MIG_VARS = frozenset(CORE_VARS) | frozenset(AUX_VARS) | {"PD_MIG_TAILSCALE_BIN"}
 
 FORBIDDEN_RECEIPT_KEYS = frozenset(
     {
@@ -381,6 +385,9 @@ def validate_runtime_config(
     api_port = raw_env.get("PD_MIG_API_PORT", "").strip() or DEFAULT_PROD_API_PORT
     web_port = raw_env.get("PD_MIG_WEB_PORT", "").strip() or DEFAULT_PROD_WEB_PORT
     launchctl_bin = raw_env.get("PD_MIG_LAUNCHCTL_BIN", "").strip() or DEFAULT_PROD_LAUNCHCTL
+    tailscale_bin = raw_env.get("PD_MIG_TAILSCALE_BIN", DEFAULT_TAILSCALE_BIN).strip()
+    if not os.path.isabs(tailscale_bin):
+        raise MigrateError("中止：PD_MIG_TAILSCALE_BIN 必須使用絕對路徑")
     launchd_domain = raw_env.get("PD_MIG_LAUNCHD_DOMAIN", "").strip() or f"gui/{os.getuid()}"
     toolchain_bin = raw_env.get("PD_MIG_TOOLCHAIN_BIN", "").strip() or DEFAULT_PROD_TOOLCHAIN_BIN
     cd_puller_dir = raw_env.get("PD_MIG_CD_PULLER_DIR", "").strip() or DEFAULT_PROD_CD_PULLER_DIR
@@ -415,6 +422,8 @@ def validate_runtime_config(
         "api_port": api_port,
         "web_port": web_port,
         "launchctl_bin": launchctl_bin,
+        "tailscale_bin": tailscale_bin,
+        "tailscale_bin_explicit": "PD_MIG_TAILSCALE_BIN" in raw_env,
         "launchd_domain": launchd_domain,
         "toolchain_bin": toolchain_bin,
         "cd_puller_dir": cd_puller_dir,
@@ -2046,9 +2055,160 @@ _LOCAL_ADDR_JS = (
 )
 
 
-def verify_web_loopback_only(cfg: Dict[str, Any], step: str) -> int:
-    """PD-31 第 5 輪：從本機每個非 loopback 位址（含 tailnet、區網）連 3002 埠都必須連不上，才算「遠端無法取檔」。
-    回傳檢查的位址數；位址本身不印（含 tailnet／區網 IP）。"""
+_TAILNET_NETWORKS = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
+_WEB_SERVE_HANDLERS = ({"Proxy": "http://127.0.0.1:3002"}, {"Proxy": "http://localhost:3002"})
+
+
+def _unique_serve_fields(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
+    # JSON 預設只保留最後一筆，不能因此漏掉同名的 handler 或 Funnel 設定。
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate key")
+    return fields
+
+
+def _serve_port(key: str, error: str) -> int:
+    host, _, port = key.rpartition(":")
+    if not host.strip() or not re.fullmatch(r"[1-9][0-9]{0,4}", port) or int(port) > 65535:
+        raise MigrateError(error + "Web／AllowFunnel 主機與埠格式錯誤")
+    return int(port)
+
+
+def _targets_local_web(target: Any, error: str) -> bool:
+    """跨埠轉發只看目的埠，避免別名或非標準位址繞過 3002 限制。"""
+    if not isinstance(target, str) or not target or re.search(r"[\s\x00-\x1f\x7f]", target):
+        raise MigrateError(error + "Proxy／TCPForward 目標格式錯誤")
+    try:
+        raw_port = target
+        if not re.fullmatch(r"[0-9]+", target):
+            if not re.match(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*:)?//", target):
+                target = "//" + target
+            url = urllib.parse.urlsplit(target)
+            # 部分 Python 版本的 url.port 會把正號、底線或全形數字也解讀為埠。
+            match = re.fullmatch(r"(?:\[[^\[\]]+\]|[^:@\[\]\\]+):([0-9]+)", url.netloc)
+            if not match or not url.hostname:
+                raise ValueError
+            raw_port = match.group(1)
+        port = int(raw_port)
+        if not 1 <= port <= 65535:
+            raise ValueError
+    except ValueError:
+        raise MigrateError(error + "Proxy／TCPForward 目標缺少有效主機或埠") from None
+    return port == 3002
+
+
+def _scan_web_serve(status: Dict[str, Any], error: str, *, reachable: bool, allow_serve: bool) -> None:
+    # 先收齊各層的 Funnel 埠。轉發與 Funnel 可能分列在不同主機或工作階段。
+    configs = []
+    pending = [status]
+    funnel_ports = set()
+    while pending:
+        config = pending.pop()
+        configs.append(config)
+        for field in ("Foreground", "Services"):
+            children = config.get(field, {})
+            if not isinstance(children, dict) or not all(isinstance(c, dict) for c in children.values()):
+                raise MigrateError(error + f"{field} 結構錯誤")
+            pending.extend(children.values())
+        funnel = config.get("AllowFunnel", {})
+        if not isinstance(funnel, dict) or not all(isinstance(flag, bool) for flag in funnel.values()):
+            raise MigrateError(error + "AllowFunnel 結構錯誤")
+        for key, enabled in funnel.items():
+            port = _serve_port(key, error)
+            if config is not status and port == 3002:
+                raise MigrateError(error + "Foreground／Services 另有 3002 Funnel 規則")
+            if enabled:
+                funnel_ports.add(port)
+
+    def reject_forward(field: str, port: int) -> None:
+        reason = f"{field} 不得從埠 {port} 轉到 3002"
+        if port in funnel_ports:
+            reason += "，該埠已開啟 Funnel"
+        raise MigrateError(error + reason)
+
+    found = False
+    for config in configs:
+        tcp = config.get("TCP", {})
+        if not isinstance(tcp, dict):
+            raise MigrateError(error + "TCP 結構錯誤")
+        for key, listener in tcp.items():
+            if not re.fullmatch(r"[1-9][0-9]{0,4}", key) or int(key) > 65535 or not isinstance(listener, dict):
+                raise MigrateError(error + "TCP 埠或規則格式錯誤")
+            if "TCPForward" in listener and _targets_local_web(listener["TCPForward"], error):
+                reject_forward("TCPForward", int(key))
+            if key == "3002":
+                if config is not status:
+                    raise MigrateError(error + "Foreground／Services 另有 TCP 3002 規則")
+                if len(listener) != 1 or not (listener.get("HTTP") is True or listener.get("HTTPS") is True):
+                    raise MigrateError(error + "TCP 3002 未限定為 HTTP／HTTPS")
+
+        web = config.get("Web", {})
+        if not isinstance(web, dict):
+            raise MigrateError(error + "Web 結構錯誤")
+        for key, server in web.items():
+            port = _serve_port(key, error)
+            handlers = server.get("Handlers") if isinstance(server, dict) else None
+            if not isinstance(handlers, dict) or not handlers:
+                raise MigrateError(error + "Web 缺少有效 Handlers")
+            for mount, handler in handlers.items():
+                if not mount.startswith("/") or not isinstance(handler, dict) or not handler:
+                    raise MigrateError(error + "Web handler／Proxy 結構錯誤")
+                if port == 3002:
+                    if config is not status:
+                        raise MigrateError(error + "Foreground／Services 另有 Web 3002 規則")
+                    if handler not in _WEB_SERVE_HANDLERS:
+                        raise MigrateError(error + "Web 的 3002 handler 只能用 Proxy 轉到指定的本機目標")
+                    found = True
+                elif "Proxy" in handler and _targets_local_web(handler["Proxy"], error):
+                    reject_forward("Web Proxy", port)
+
+    if 3002 in funnel_ports:
+        raise MigrateError(error + "3002 已開啟 Funnel")
+    has_listener = "3002" in status.get("TCP", {})
+    if not (reachable or found or has_listener):
+        return
+    if not has_listener:
+        raise MigrateError(error + "TCP 缺少 3002")
+    if not found:
+        raise MigrateError(error + "Web 沒有 3002 的轉發設定")
+    if not allow_serve:
+        raise MigrateError(error + "3002 已設轉發但未驗證登入，請立即停用未受保護的轉發")
+
+
+def _require_web_tailnet_serve(cfg: Dict[str, Any], step: str, *, reachable: bool, allow_serve: bool) -> bool:
+    def reject_constant(_value: str) -> None:
+        raise ValueError  # JSON 不允許 NaN 或 Infinity
+
+    # 不轉印命令輸出或例外，兩者都可能含主機名、位址。
+    error = f"{step} 驗收失敗：無法確認 3002 的 Tailscale Serve 轉發，不寫收據："
+    try:
+        proc = subprocess.run(
+            [cfg["tailscale_bin"], "serve", "status", "--json"],
+            capture_output=True, timeout=10, env={"PATH": "/usr/bin:/bin"},
+        )
+    except FileNotFoundError:
+        # 操作者即使明寫預設路徑，也必須完成查驗。
+        if not reachable and cfg["tailscale_bin"] == DEFAULT_TAILSCALE_BIN and not cfg.get("tailscale_bin_explicit"):
+            return False
+        raise MigrateError(error + "找不到 tailscale") from None
+    except subprocess.TimeoutExpired:
+        raise MigrateError(error + "tailscale serve status 逾時") from None
+    except OSError:
+        raise MigrateError(error + "無法執行 tailscale") from None
+    if proc.returncode != 0:
+        raise MigrateError(error + f"tailscale serve status 失敗（exit {proc.returncode}）")
+    try:
+        status = json.loads(proc.stdout, object_pairs_hook=_unique_serve_fields, parse_constant=reject_constant)
+    except (ValueError, RecursionError):
+        raise MigrateError(error + "無效或欄位重複的 JSON") from None
+    if not isinstance(status, dict):
+        raise MigrateError(error + "JSON 結構錯誤")
+    _scan_web_serve(status, error, reachable=reachable, allow_serve=allow_serve)
+    return True
+
+
+def verify_web_loopback_only(cfg: Dict[str, Any], step: str, *, allow_serve: bool = True) -> Tuple[int, int, bool]:
+    """回傳探測總數、豁免數與是否完成 Serve 查驗，不記錄位址。"""
     node_bin = str(Path(cfg["toolchain_bin"]) / "node")
     try:
         proc = subprocess.run(
@@ -2060,18 +2220,29 @@ def verify_web_loopback_only(cfg: Dict[str, Any], step: str) -> int:
     if not isinstance(addrs, list) or not all(isinstance(a, str) for a in addrs):
         raise MigrateError(f"{step} 驗收失敗：列不出本機網卡位址，無法確認 3002 只聽本機；不寫收據")
     port = int(cfg["web_port"])
-    reachable = 0
+    reachable = exempt = 0
     for addr in addrs:
         try:
+            ip = ipaddress.ip_address(addr)
+        except ValueError:
+            raise MigrateError(f"{step} 驗收失敗：網卡位址格式錯誤；不寫收據") from None
+        try:
             with socket.create_connection((addr, port), timeout=1.0):
-                reachable += 1
+                if port == int(DEFAULT_PROD_WEB_PORT) and any(ip in net for net in _TAILNET_NETWORKS):
+                    exempt += 1
+                else:
+                    reachable += 1
         except OSError:
             pass
+    # 排練埠不得查正式機的 Serve。正式埠即使無法直連，也可能透過其他埠公開。
+    serve_checked = False
+    if port == int(DEFAULT_PROD_WEB_PORT):
+        serve_checked = _require_web_tailnet_serve(cfg, step, reachable=bool(exempt), allow_serve=allow_serve)
     if reachable:
         raise MigrateError(
             f"{step} 驗收失敗：3002（埠 {port}）在 {reachable} 個非本機位址上連得到（應只聽本機）；不寫收據，請立刻 bootout Web 服務並排查 plist 的 --host"
         )
-    return len(addrs)
+    return len(addrs), exempt, serve_checked
 
 
 def release_supports_web_proxy(rel_dir: Path) -> bool:
@@ -2452,7 +2623,7 @@ def cmd_reload(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
         wait_web_bootstrap_unauthorized(cfg["web_port"], 15.0)
         assert probe_creds is not None
         probe_web_proxy_identity(cfg["web_port"], sha, probe_creds, 15.0)
-    addrs_checked = verify_web_loopback_only(cfg, "reload")
+    addrs_checked, exempt, serve_checked = verify_web_loopback_only(cfg, "reload", allow_serve=needs_web_proxy)
     write_receipt(
         backup_dir,
         "reload",
@@ -2462,6 +2633,8 @@ def cmd_reload(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
             "sha": sha,
             "web_proxy_checked": needs_web_proxy,
             "web_loopback_only_checked_addrs": addrs_checked,
+            "web_tailnet_serve_exempt_addrs": exempt,
+            "web_tailnet_serve_checked": serve_checked,
         },
     )
     print(hc_proc.stdout.strip())
@@ -3171,11 +3344,13 @@ def cmd_restore(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
         time.sleep(0.5)
 
     # 依還原版本能力驗收 3002：有轉接設定 → 匿名 401＋經 3002 帶身分（版本＝old_sha、密鑰對）；
-    # 沒有轉接設定（含 PD-31 以前的版本）→ 只聽本機的純靜態，下面的「非本機連不上」就是它的驗收
+    # 沒有轉接設定（含 PD-31 以前的版本）→ 只聽本機的純靜態，下面的監聽與轉發檢查就是它的驗收
     if restore_probe_creds is not None:
         wait_web_bootstrap_unauthorized(cfg["web_port"], 15.0, step="restore")
         probe_web_proxy_identity(cfg["web_port"], old_sha, restore_probe_creds, 15.0, step="restore")
-    addrs_checked = verify_web_loopback_only(cfg, "restore")
+    addrs_checked, exempt, serve_checked = verify_web_loopback_only(
+        cfg, "restore", allow_serve=restore_probe_creds is not None
+    )
 
     restore_payload: Dict[str, Any] = {
         "ok": True,
@@ -3187,6 +3362,8 @@ def cmd_restore(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
         "web_proxy_checked": restore_probe_creds is not None,
         "web_proxy_configured": restore_proxy_configured,
         "web_loopback_only_checked_addrs": addrs_checked,
+        "web_tailnet_serve_exempt_addrs": exempt,
+        "web_tailnet_serve_checked": serve_checked,
     }
     if quarantined_release:
         restore_payload["quarantined_release"] = quarantined_release

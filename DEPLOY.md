@@ -282,7 +282,7 @@ echo "BOOTOUT_OK=${BOOTOUT_OK} PORT_CLEAR=${PORT_CLEAR} START_OK=${START_OK}"
 
 ### 5.4 3002 埠健康檢查
 
-1. **啟動日誌檢查**：確認 `${LOG_DIR}/local-preview-3002.err.log` 最新一行含 `"event":"listening"`，且 `host: "127.0.0.1"`、`family: "IPv4"`、`root` 指向 `${RELEASE_ROOT}/dist`、`node` 為 `v24.13.1`、`selfProbe` 為 `["127.0.0.1"]`、`sourcePolicy: "loopback+tailnet"`、`apiProxy.upstream` 為 `http://127.0.0.1:${API_PORT}`。PD-31 第 5 輪起範本固定只聽本機（維持 HA 2026-12-12 16:18 的止血；CD 回退到沒有帳密能力的舊版時也不會對網路開放）。
+1. **啟動日誌檢查**：確認 `${LOG_DIR}/local-preview-3002.err.log` 最新一行含 `"event":"listening"`，且 `host: "127.0.0.1"`、`family: "IPv4"`、`root` 指向 `${RELEASE_ROOT}/dist`、`node` 為 `v24.13.1`、`selfProbe` 為 `["127.0.0.1"]`、`sourcePolicy: "loopback+tailnet"`、`apiProxy.upstream` 為 `http://127.0.0.1:${API_PORT}`。PD-31 第 5 輪起範本固定只聽本機。回退到沒有帳密能力的舊版前，先確認 Serve 不會把未受保護的內容轉給遠端。只要有規則轉到本機 3002 卻未驗證登入，換版與還原都會中止驗收。此時服務已啟動，驗收失敗不會自動關閉轉發。
 2. **單一監聽 socket、只聽本機**：
    ```bash
    lsof -nP -iTCP:3002 -sTCP:LISTEN
@@ -297,7 +297,15 @@ echo "BOOTOUT_OK=${BOOTOUT_OK} PORT_CLEAR=${PORT_CLEAR} START_OK=${START_OK}"
      --url "http://127.0.0.1:3002" \
      --asset "${ASSET_PATH}"
    ```
-4. **遠端無法取檔（MacBook 驗證）**：`<TAILNET_HOST>` 填 mac-mini 的 Tailscale MagicDNS 名稱、`<LAN_IP>` 填它的區網位址，執行時當場查，不寫進文件。於 MacBook 執行 `curl -sS -m 5 -o /dev/null -w '%{http_code}\n' http://<TAILNET_HOST>:3002/` 與 `http://<LAN_IP>:3002/`，兩者都必須**連不上**（`Connection refused`，http_code `000`）；回任何 HTTP 狀態碼（含 401）都代表 3002 沒有只聽本機，立即 `launchctl bootout` 並排查 plist 的 `--host`。要讓 tailnet 連得到 3002，須另經 HA 與本人同意再設（例如 Tailscale Serve 轉到 `127.0.0.1:3002`；經它進來的請求 Host 不是本機名稱，3002 會要求帳密），不是改 plist 的 `--host`。
+4. **遠端連線（MacBook 驗證）**。當場取得區網位址和 tailnet 名稱，不記錄實值。用 `curl -sS -m 5 -o /dev/null -w '%{http_code}\n' http://<LAN_IP>:3002/` 檢查區網，再換成 `http://<TAILNET_HOST>:3002/` 檢查 tailnet。區網必須連不上。tailnet 只允許經核准的 Tailscale Serve 轉發，須同時確認第 2 項的實際監聽位置及下列設定。若發現直接對外監聽，立即 `launchctl bootout` 並排查 plist 的 `--host`。新增轉發仍須 HA 與本人同意。
+
+   `reload` 和 `restore` 驗收 3002 時，除了逐一探測本機網卡，也會執行 `tailscale serve status --json`，即使 tailnet 無法直連 3002 也會查。執行檔預設為 `/usr/local/bin/tailscale`，可用 `PD_MIG_TAILSCALE_BIN` 指定絕對路徑。明確指定路徑卻找不到執行檔時，驗收中止，即使指定的是預設路徑也一樣。只有未指定路徑、預設執行檔不存在且 tailnet 無法直連 3002 時，才略過 Serve 檢查。其他網段可達、查詢失敗或格式異常都會中止。
+
+   檢查涵蓋所有埠及前景工作階段。要轉到本機 3002，只允許 TCP 3002 啟用 HTTP 或 HTTPS，且 Web 3002 的每組規則都要有 handler，每個 handler 只能用 `Proxy` 轉到 `http://127.0.0.1:3002` 或 `http://localhost:3002`。其他埠的 Web 轉發和任何埠的 `TCPForward` 都不得指向目的埠 3002，無論主機名稱或位址。純數字目標視為埠號。目標缺埠、埠號不是半形數字、超出 1–65535 或格式無法解析，都會中止。
+
+   [Funnel 只能開在 443、8443、10000](https://tailscale.com/docs/features/tailscale-funnel)。任何轉到 3002 的埠開啟 Funnel 都會中止。其他服務使用 Funnel 不影響本項驗收。
+
+   成功收據的 `web_loopback_only_checked_addrs` 包含全部探測，`web_tailnet_serve_exempt_addrs` 只計豁免數。`web_tailnet_serve_checked` 在完成 Serve 查驗時為 `true`，即使豁免數為零也一樣。略過查驗或使用排練埠時為 `false`。設定檢查無法辨認實際接聽的程序，第 2 項仍須另驗。
 5. **登入與 API 轉接（PD-31）**：本機確認 `curl -sS -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:3002/api/session/bootstrap` 回 `401`（回 `405` 代表轉接沒開；PD-31 第 5 輪起 `pd-cd.mjs healthcheck` 對有轉接功能的版本也會擋 `405`）。本機或經核准的 tailnet 入口開頁時跳出登入框、輸入帳密後畫面不再停在「登入驗證暫時失敗」，持倉、事件、新聞可見。
 
 ---
@@ -461,7 +469,7 @@ ls -la "${WATCH_PLIST}" 2>&1 || true
 
 1. **脫離開發複本與 `~/.nvm`**：`plutil -p` 檢視 `~/Library/LaunchAgents/com.portfolio.local-server.plist` 與 `local.jcv.pd-api.plist`，確認零筆指向 `~/.nvm`、`96b7ddec-copy`、`~/app/test` 或 `npx`。
 2. **不可變與雜湊完整性**：於 `${RELEASE_ROOT}` 內執行 `shasum -a 256 -c SHA256SUMS`，並從來源 repo checkout 執行 `${NODE_BIN} scripts/build-pd-release.mjs --verify "${RELEASE_ROOT}"`，兩者皆須 exit 0。
-3. **埠 3002 只聽本機且 API 要登入**：`netstat` 僅見單筆 `tcp4`、本機位址 `127.0.0.1.3002`、狀態 `LISTEN`。本機 HTML 與主要 asset SHA-256 依第 5.4 步第 3 項核對。從 MacBook 經 tailnet 與區網直接連 `:3002` 都須連不上（curl `000`，見第 5.4 步第 4 項）。本機不帶帳密 `POST http://127.0.0.1:3002/api/session/bootstrap` 須回 `401`。
+3. **埠 3002 只聽本機且 API 要登入**：`netstat` 僅見單筆 `tcp4`、本機位址 `127.0.0.1.3002`、狀態 `LISTEN`。本機 HTML 與主要 asset SHA-256 依第 5.4 步第 3 項核對。區網不得連通，tailnet 僅允許第 5.4 步第 4 項的 Serve 轉發。本機不帶帳密 `POST http://127.0.0.1:3002/api/session/bootstrap` 須回 `401`。
 4. **API 健康、版本識別與路由**：`http://127.0.0.1:${API_PORT}/healthz` 回傳 `ok: true`、`gitCommit == ${TARGET_SHA}`、`overlayDigest == ${OVERLAY_DIGEST}`、`releasePath == ${RELEASE_ROOT}`、`routeCount > 0`，HTTP Header 含 `X-Build-SHA: ${TARGET_SHA}` 與 `X-Overlay-Digest: ${OVERLAY_DIGEST}`，且 `http://127.0.0.1:3002/release-manifest.json` 之 `targetSha` 與 `overlayDigest` 與其一致。
 5. **覆蓋完整與無洩漏**：receipt 檔案權限為 `0600` 且位於 release 目錄外，`verification.residualZhNameCount == 0`、`verification.residualEnInsensitiveCount == 0`、`verification.unlistedStockCodeFileCount == 0`，且 receipt 內容不含任何真實名稱或真實代號。
 6. **失效排程已移除**：`launchctl list` 無 `com.jcv.intraday.watch-2344`，對應 plist 不存在。

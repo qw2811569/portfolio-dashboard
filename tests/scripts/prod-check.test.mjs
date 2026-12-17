@@ -205,12 +205,13 @@ it('keeps the main report available if importing the env loader fails', () => {
     expect(items[id]).toMatchObject({ status: 'read_error', detail: 'RangeError' })
 })
 
-function scheduledEnv(omit) {
-  const directories = {
+function scheduledEnv(omit, extra = {}) {
+  const variables = {
     DEPLOY_ENV_DIR: path.join(root, 'config'),
     STORAGE_LOCAL_DATA_DIR: path.join(root, 'store'),
+    ...extra,
   }
-  const entries = Object.entries(directories)
+  const entries = Object.entries(variables)
     .filter(([key]) => key !== omit)
     .map(([key, value]) => `<key>${key}</key><string>${value}</string>`)
     .join('')
@@ -240,6 +241,67 @@ it.runIf(process.platform === 'darwin')('fails closed if either plist directory 
     const storeEnv = scheduledEnv(key)
     const items = check(now, undefined, script, 200, '', { data: null, storeEnv })
     expect(items['svc-api'].status).toBe('ok')
+    for (const id of storePages) expect(items[id].status).toBe('read_error')
+  }
+})
+
+it.runIf(process.platform === 'darwin')('applies a plist storage override before dotenv', () => {
+  // Invalid primaries keep the negative control offline even without local-only mode.
+  write('config/.env.local', [
+    'PD_STORAGE_LOCAL_ONLY=0',
+    'STORAGE_PRIMARY_PORTFOLIO_HOLDINGS=invalid',
+    'STORAGE_PRIMARY_DAILY_EVENTS=invalid',
+  ].join('\n'))
+  const preload = `
+    import path from 'node:path'
+    if (process.send && process.env.HOME !== path.dirname(process.env.DEPLOY_ENV_DIR)) process.exit(8)
+  `
+  const probe = (extra) =>
+    check(now, undefined, script, 200, preload, { data: null, storeEnv: scheduledEnv(undefined, extra) })
+  const baseline = probe({})
+  const local = probe({ PD_STORAGE_LOCAL_ONLY: '1' })
+  for (const id of storePages) {
+    expect(baseline[id].status).toBe('read_error')
+    expect(local[id].status).toBe('ok')
+  }
+})
+
+it.runIf(process.platform === 'darwin')('keeps arbitrary plist values out of output and diagnostics', () => {
+  const extra = { HOME: path.join(root, 'synthetic-home'), FUTURE_SETTING: 'SYNTHETIC_SETTING_VALUE' }
+  const storeEnv = scheduledEnv(undefined, extra)
+  const preload = `
+    import { registerHooks } from 'node:module'
+    import path from 'node:path'
+    registerHooks({
+      load(url, context, next) {
+        if (!url.endsWith('/vercel-api-server-runtime.mjs')) return next(url, context)
+        const { HOME, FUTURE_SETTING, DEPLOY_ENV_DIR } = process.env
+        if (!FUTURE_SETTING || HOME !== path.join(DEPLOY_ENV_DIR, '..', 'synthetic-home')) process.exit(8)
+        console.warn(HOME, FUTURE_SETTING)
+        throw Object.assign(new RangeError(FUTURE_SETTING), { code: FUTURE_SETTING })
+      },
+    })
+  `
+  const before = digest()
+  const { status, stdout, stderr } = run(now, undefined, script, 200, preload, { data: null, storeEnv })
+  expect(status).toBe(0)
+  expect(stderr).toBe('')
+  for (const value of [root, extra.FUTURE_SETTING]) expect(stdout).not.toContain(value)
+  const pages = JSON.parse(stdout).items.filter(({ id }) => storePages.includes(id))
+  expect(pages.map(({ status, detail }) => [status, detail])).toEqual(
+    storePages.map(() => ['read_error', 'RangeError'])
+  )
+  expect(digest()).toBe(before)
+})
+
+it.runIf(process.platform === 'darwin')('rejects relative plist paths and write grants', () => {
+  for (const extra of [
+    { DEPLOY_ENV_DIR: 'relative' },
+    { STORAGE_LOCAL_DATA_DIR: 'relative' },
+    { NODE_OPTIONS: '--allow-fs-write=' + path.join(root, 'unused') },
+  ]) {
+    const storeEnv = scheduledEnv(undefined, extra)
+    const items = check(now, undefined, script, 200, '', { data: null, storeEnv })
     for (const id of storePages) expect(items[id].status).toBe('read_error')
   }
 })

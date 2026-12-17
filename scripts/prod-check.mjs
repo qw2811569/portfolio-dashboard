@@ -347,26 +347,42 @@ async function readStores(today, send) {
 }
 
 async function storeEnvironment(data) {
-  // The scheduled CLI can start from / with no launchd variables. Resolve only
-  // the two directory settings, never dump the plist or fall back to cwd.
-  const env = { HOME: os.homedir(), TZ: 'Asia/Taipei', NODE_ENV: 'production' }
+  const home = os.homedir()
   if (process.env.DEPLOY_ENV_DIR) {
-    env.DEPLOY_ENV_DIR = process.env.DEPLOY_ENV_DIR
-    env.STORAGE_LOCAL_DATA_DIR = process.env.STORAGE_LOCAL_DATA_DIR || path.resolve(data)
-  } else if (path.isAbsolute(defaultDataDir) && path.resolve(data) === path.resolve(defaultDataDir)) {
-    const plist =
-      process.env.PD_PROD_CHECK_API_PLIST ||
-      path.join(env.HOME, 'Library/LaunchAgents/local.jcv.pd-api.plist')
-    if (!path.isAbsolute(plist)) throw new TypeError()
-    for (const key of ['DEPLOY_ENV_DIR', 'STORAGE_LOCAL_DATA_DIR']) {
-      const args = ['-extract', 'EnvironmentVariables.' + key, 'raw', plist]
-      const { stdout } = await execFileAsync('/usr/bin/plutil', args, { timeout: 1000 })
-      env[key] = stdout.trim()
-      if (!path.isAbsolute(env[key])) throw new TypeError()
+    const storage = process.env.STORAGE_LOCAL_DATA_DIR || path.resolve(data)
+    if (!path.isAbsolute(storage)) throw new TypeError()
+    return {
+      HOME: home,
+      TZ: 'Asia/Taipei',
+      NODE_ENV: 'production',
+      DEPLOY_ENV_DIR: process.env.DEPLOY_ENV_DIR,
+      STORAGE_LOCAL_DATA_DIR: storage,
     }
   }
-  if (!path.isAbsolute(env.STORAGE_LOCAL_DATA_DIR || '')) throw new TypeError()
-  return env
+  if (!path.isAbsolute(defaultDataDir) || path.resolve(data) !== path.resolve(defaultDataDir))
+    throw new TypeError()
+
+  // Mirror the API's launchd overrides before loadDotEnvLocal. Keep the full
+  // dictionary out of argv, diagnostics and the parent process environment.
+  const plist =
+    process.env.PD_PROD_CHECK_API_PLIST ||
+    path.join(home, 'Library/LaunchAgents/local.jcv.pd-api.plist')
+  if (!path.isAbsolute(plist)) throw new TypeError()
+  const args = ['-extract', 'EnvironmentVariables', 'json', '-o', '-', plist]
+  const { stdout } = await execFileAsync('/usr/bin/plutil', args, { timeout: 1000 })
+  const env = JSON.parse(stdout)
+  if (
+    !env ||
+    typeof env !== 'object' ||
+    Array.isArray(env) ||
+    Object.entries(env).some(([key, value]) => !key || key.includes('=') || typeof value !== 'string') ||
+    !path.isAbsolute(env.DEPLOY_ENV_DIR || '') ||
+    !path.isAbsolute(env.STORAGE_LOCAL_DATA_DIR || '')
+  )
+    throw new TypeError()
+  // NODE_OPTIONS grants do not appear in process.execArgv. Refuse them before fork.
+  if (env.NODE_OPTIONS?.replaceAll('_', '-').includes('--allow-fs-write')) throw new Error()
+  return { HOME: home, ...env }
 }
 
 async function probeStores(data, today) {

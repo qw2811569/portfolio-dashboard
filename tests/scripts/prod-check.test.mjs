@@ -245,6 +245,16 @@ it.runIf(process.platform === 'darwin')('fails closed if either plist directory 
   }
 })
 
+it.runIf(process.platform === 'darwin')('requires a primary when the plist omits NODE_ENV', () => {
+  write('config/.env.local', 'PD_STORAGE_LOCAL_ONLY=0\n')
+  const items = check(now, undefined, script, 200, '', { data: null, storeEnv: scheduledEnv() })
+  for (const id of storePages)
+    expect(items[id]).toMatchObject({
+      status: 'read_error',
+      detail: 'STORAGE_PRIMARY_NOT_CONFIGURED',
+    })
+})
+
 it.runIf(process.platform === 'darwin')('applies a plist storage override before dotenv', () => {
   // Invalid primaries keep the negative control offline even without local-only mode.
   write('config/.env.local', [
@@ -255,6 +265,7 @@ it.runIf(process.platform === 'darwin')('applies a plist storage override before
   const preload = `
     import path from 'node:path'
     if (process.send && process.env.HOME !== path.dirname(process.env.DEPLOY_ENV_DIR)) process.exit(8)
+    if (process.send && process.env.TZ !== 'Asia/Taipei') process.exit(8)
   `
   const probe = (extra) =>
     check(now, undefined, script, 200, preload, { data: null, storeEnv: scheduledEnv(undefined, extra) })
@@ -267,7 +278,12 @@ it.runIf(process.platform === 'darwin')('applies a plist storage override before
 })
 
 it.runIf(process.platform === 'darwin')('keeps arbitrary plist values out of output and diagnostics', () => {
-  const extra = { HOME: path.join(root, 'synthetic-home'), FUTURE_SETTING: 'SYNTHETIC_SETTING_VALUE' }
+  const extra = {
+    HOME: path.join(root, 'synthetic-home'),
+    NODE_ENV: 'test',
+    TZ: 'UTC',
+    FUTURE_SETTING: 'SYNTHETIC_SETTING_VALUE',
+  }
   const storeEnv = scheduledEnv(undefined, extra)
   const preload = `
     import { registerHooks } from 'node:module'
@@ -277,6 +293,7 @@ it.runIf(process.platform === 'darwin')('keeps arbitrary plist values out of out
         if (!url.endsWith('/vercel-api-server-runtime.mjs')) return next(url, context)
         const { HOME, FUTURE_SETTING, DEPLOY_ENV_DIR } = process.env
         if (!FUTURE_SETTING || HOME !== path.join(DEPLOY_ENV_DIR, '..', 'synthetic-home')) process.exit(8)
+        if (process.env.NODE_ENV !== 'test' || process.env.TZ !== 'UTC') process.exit(8)
         console.warn(HOME, FUTURE_SETTING)
         throw Object.assign(new RangeError(FUTURE_SETTING), { code: FUTURE_SETTING })
       },

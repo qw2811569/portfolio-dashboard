@@ -384,7 +384,7 @@ async function storeEnvironment(data) {
     throw new TypeError()
   // NODE_OPTIONS grants do not appear in process.execArgv. Refuse them before fork.
   if (env.NODE_OPTIONS?.replaceAll('_', '-').includes('--allow-fs-write')) throw new Error()
-  return { HOME: home, ...env }
+  return { HOME: home, NODE_ENV: 'production', TZ: 'Asia/Taipei', ...env }
 }
 
 async function probeStores(data, today) {

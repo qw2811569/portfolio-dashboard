@@ -72,6 +72,8 @@ describe('dataAdapters', () => {
         'adjustedPrice',
         'stockInfo',
         'stockInfoWithWarrant', // PR-HPI-2: acquisition-only warrant identity
+        'warrantSummary',
+        'stockDelisting',
         'institutional',
         'margin',
         'valuation',

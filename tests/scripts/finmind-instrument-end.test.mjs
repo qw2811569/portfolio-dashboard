@@ -49,12 +49,13 @@ async function replay(codes, evidence, gapCode = warrant) {
       return Response.json({ status: 200, msg: 'success', data })
     }
     requests.push(Object.fromEntries(url.searchParams))
-    return Response.json({ status: 200, msg: 'success', ...evidence() })
+    return Response.json({ status: 200, msg: 'success', ...evidence(dataset) })
   })
   const { buildTrackedStocksSnapshot, writeTrackedStocksSnapshot } =
     await import('../../api/_lib/tracked-stocks.js')
   const stocks = codes.map((code) => ({ code, name: '測試', type: '股票' }))
-  await writeTrackedStocksSnapshot('me', buildTrackedStocksSnapshot({ portfolioId: 'me', stocks, now }))
+  const snapshot = buildTrackedStocksSnapshot({ portfolioId: 'me', stocks, now })
+  await writeTrackedStocksSnapshot('me', snapshot)
   const exit = await runCron([job, '--date', day], { now })
   assert.deepEqual(prices.sort(), [...codes].sort())
   const { readLastSuccess } = await import('../../api/_lib/last-success-store.js')
@@ -70,7 +71,8 @@ it('backfills 21 normal codes and a warrant missing every trading day from Nov 2
   assert.deepEqual(JSON.parse(fs.readFileSync(receipt, 'utf8')).confirmedEmptyEvidence, [
     { code: warrant, reason: 'instrument-ended', source: summary, lastTradingDay: '2026-11-19' },
   ])
-  const cached = (code) => fs.existsSync(path.join(root, 'finmind-cache/day/price', code, day + '.json'))
+  const cached = (code) =>
+    fs.existsSync(path.join(root, 'finmind-cache/day/price', code, day + '.json'))
   assert.ok(normal.every(cached))
   assert.equal(cached(warrant), false)
 }, 30000)
@@ -84,15 +86,112 @@ for (const [label, evidence] of [
   ['later price contradicts end', () => ({ data: [{ ...ended, end_date: '2026-11-18' }] })],
   ['partial response', () => ({ data: [ended], isPartial: true })],
   ['provider error', () => ({ data: [ended], status: 503 })],
-  ['read failure', () => { throw new Error('offline') }],
-  ['reissued', () => ({
-    data: [{ ...ended, date: '2026-11-25', end_date: '2027-05-24' }, ended],
-  })],
+  [
+    'read failure',
+    () => {
+      throw new Error('offline')
+    },
+  ],
+  [
+    'reissued',
+    () => ({ data: [{ ...ended, date: '2026-11-25', end_date: '2027-05-24' }, ended] }),
+  ],
 ]) {
   it('keeps the missing price blocking the day for ' + label, async () => {
     const { exit, requests } = await replay([warrant], evidence)
     assert.equal(exit, 3)
     assert.deepEqual(requests, [{ dataset: summary }])
     assert.equal(fs.existsSync(receipt), false)
+  })
+}
+
+it('keeps the seven gaps visible alongside two provider empties and one ended issue', async () => {
+  const { runWarmer } = await import('../../api/cron/warm-finmind-dataset.js')
+  const normal = Array.from({ length: 19 }, (_, i) => String(9700 + i))
+  const empty = ['9800', '9801']
+  const future = { ...ended, date: '2026-12-01', end_date: '2027-05-31' }
+  vi.stubGlobal('fetch', async () =>
+    Response.json({ status: 200, msg: 'success', data: [future, ended] })
+  )
+  const result = await runWarmer({
+    dataset: 'price',
+    codes: [...normal, ...empty, warrant],
+    origin: 'https://fixture.invalid',
+    now: new Date(day + 'T22:00:00+08:00'),
+    perStockPauseMs: 0,
+    fetchImpl: async (url) => {
+      const body = warmFixture(url, { weekdaysOnly: true })
+      const { code, dataset, startDate, endDate } = body
+      if (code === warrant) body.data = body.data.filter((row) => row.date < '2026-11-20')
+      if (empty.includes(code)) {
+        body.data = []
+        body.absence = {
+          kind: 'provider-reported-empty',
+          source: 'finmind',
+          httpStatus: 200,
+          providerStatus: 200,
+          count: 0,
+          fetchedAt: now.toISOString(),
+          code,
+          dataset,
+          startDate,
+          endDate,
+        }
+      }
+      return Response.json(body)
+    },
+  })
+  assert.equal(result.warmed, 19)
+  assert.equal(result.confirmedEmpty, 3)
+  assert.equal(result.degraded, false)
+  assert.deepEqual(result.coverageGaps, [
+    {
+      code: warrant,
+      missingDays: [
+        '2026-11-20',
+        '2026-11-23',
+        '2026-11-24',
+        '2026-11-25',
+        '2026-11-26',
+        '2026-11-27',
+        day,
+      ],
+    },
+  ])
+  const reasons = new Map(result.confirmedEmptyEvidence.map(({ code, reason }) => [code, reason]))
+  assert.equal(reasons.get(warrant), 'instrument-ended')
+  for (const code of empty) assert.equal(reasons.get(code), 'provider-reported-empty')
+})
+
+for (const [label, active, expected] of [
+  ['delisted', false, 0],
+  ['still listed on another market', true, 3],
+]) {
+  it('checks stock delisting against the security registry when ' + label, async () => {
+    const code = '9901'
+    const { exit, requests } = await replay(
+      [code],
+      (dataset) => ({
+        data: [
+          {
+            stock_id: code,
+            date: dataset === 'TaiwanStockDelisting' ? '2026-11-23' : active ? day : '2026-11-19',
+          },
+        ],
+      }),
+      code
+    )
+    assert.equal(exit, expected)
+    assert.deepEqual(requests, [{ dataset: 'TaiwanStockDelisting' }, { dataset: 'TaiwanStockInfo' }])
+    if (!active) {
+      assert.deepEqual(JSON.parse(fs.readFileSync(receipt, 'utf8')).confirmedEmptyEvidence, [
+        {
+          code,
+          reason: 'instrument-ended',
+          source: 'TaiwanStockDelisting',
+          delistingDate: '2026-11-23',
+        },
+      ])
+    }
   })
 }

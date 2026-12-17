@@ -35,6 +35,7 @@ import { isProductionRuntimeEnv } from './runtime-env.js'
 
 export const DEFAULT_PRIMARY_STORE = 'vercel'
 export const PRIMARY_STORES = new Set(['vercel', 'gcs', 'local'])
+export const PRIMARY_STORE_NOT_CONFIGURED_CODE = 'STORAGE_PRIMARY_NOT_CONFIGURED'
 const PRIMARY_STORE_ERROR_MESSAGE = '"vercel", "gcs", or "local"'
 const DEFAULT_SHADOW_SAMPLE_SIZE = 5
 
@@ -47,7 +48,7 @@ export function createPrimaryStoreNotConfiguredError(envName, loggerPrefix = 'si
     `[${loggerPrefix}] ${envName || 'STORAGE_PRIMARY'} must be explicitly configured (${PRIMARY_STORE_ERROR_MESSAGE}) in production; refusing silent fallback to "vercel"`
   )
   error.name = 'PrimaryStoreNotConfiguredError'
-  error.code = 'STORAGE_PRIMARY_NOT_CONFIGURED'
+  error.code = PRIMARY_STORE_NOT_CONFIGURED_CODE
   return error
 }
 

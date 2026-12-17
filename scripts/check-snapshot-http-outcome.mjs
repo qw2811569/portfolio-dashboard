@@ -15,6 +15,7 @@ const expected = [
   'scripts/backfill-portfolio-snapshots.mjs:dynamic:buildPortfolioSnapshot',
   // SSD jobs read the strict HPI roster and collect-close holdings, never the HTTP batch.
   'scripts/cron/jobs.mjs:loadActivePortfolioIds,loadPortfolioHoldings',
+  'scripts/prod-check.mjs:dynamic:loadActivePortfolioIds',
 ].sort()
 const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', 'api', 'src', 'scripts', 'agent-bridge-standalone'], { encoding: 'utf8' })
   .trim().split('\n').filter((file) => /\.(?:js|jsx|mjs|cjs)$/.test(file))
@@ -38,11 +39,25 @@ for (const file of new Set(files)) {
   function walk(node, parent, grandParent) {
     if (!node || typeof node !== 'object') return
     if (node.type === 'ImportExpression' && node.source?.value?.endsWith('/snapshot-portfolios.js')) {
-      // The sole reviewed dynamic lane returns the builder, never the HTTP handler.
-      if (file !== 'scripts/backfill-portfolio-snapshots.mjs' || parent?.type !== 'AwaitExpression' || grandParent?.type !== 'VariableDeclarator' || grandParent.id?.name !== 'mod') {
+      const binding = parent?.type === 'AwaitExpression' && grandParent?.type === 'VariableDeclarator'
+        ? grandParent.id
+        : null
+      if (file === 'scripts/backfill-portfolio-snapshots.mjs' && binding?.name === 'mod') {
+        actual.push(`${file}:dynamic:buildPortfolioSnapshot`)
+      } else if (
+        file === 'scripts/prod-check.mjs' &&
+        node.source.value === '../api/cron/snapshot-portfolios.js' &&
+        binding?.type === 'ObjectPattern' &&
+        binding.properties.length === 1 &&
+        binding.properties[0].shorthand &&
+        binding.properties[0].value.type === 'Identifier' &&
+        binding.properties[0].value.name === 'loadActivePortfolioIds'
+      ) {
+        // Only { loadActivePortfolioIds }, never the module, an alias or the HTTP handler.
+        actual.push(`${file}:dynamic:loadActivePortfolioIds`)
+      } else {
         throw new Error(`unreviewed dynamic snapshot consumer: ${file}`)
       }
-      actual.push(`${file}:dynamic:buildPortfolioSnapshot`)
     }
     if (file === 'scripts/backfill-portfolio-snapshots.mjs' && node.type === 'Identifier' && node.name === 'mod') {
       const declaration = parent?.type === 'VariableDeclarator' && parent.id === node
@@ -68,7 +83,7 @@ for (const file of new Set(files)) {
 if (JSON.stringify(actual.sort()) !== JSON.stringify(expected) || batchCalls !== 1) {
   throw new Error(`snapshot inventory changed: ${JSON.stringify({ actual, batchCalls })}`)
 }
-console.log('snapshot inventory PASS: 7 helper import lanes / 1 handler batch call; external callers unknown')
+console.log(`snapshot inventory PASS: ${actual.length} helper import lanes / 1 handler batch call; external callers unknown`)
 if (!process.argv.includes('--inventory-only')) {
   const result = spawnSync(process.execPath, [
     fileURLToPath(new URL('../node_modules/vitest/vitest.mjs', import.meta.url)), 'run',

@@ -17,6 +17,22 @@ podcast-snapshot`.split(/\s+/)
 let root
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'prod-check-'))
+  write('config/.env.local', 'export PD_STORAGE_LOCAL_ONLY="1" # isolated\n')
+  write('store/portfolios/active.json', { portfolioIds: ['PRIVATE_MARKER', 'sample'] })
+  for (const id of ['PRIVATE_MARKER', 'sample']) {
+    write(`store/portfolio-snapshots/portfolios__${id}__snapshots__2026-12-11.json`, {
+      date: '2026-12-11',
+      totalValue: 0,
+    })
+    write(`store/tracked-stocks__${id}__latest.json`, {
+      updatedAt: '2026-12-12T17:00:00Z',
+      stocks: [{ code: 'PRIVATE_MARKER', name: 'PRIVATE_MARKER' }],
+    })
+  }
+  write('store/daily-events/latest.json', {
+    generatedAt: '2026-12-11',
+    events: ['PRIVATE_MARKER'],
+  })
 })
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }))
 
@@ -32,19 +48,54 @@ function digest() {
   for (const name of fs.readdirSync(root, { recursive: true }).sort()) {
     const file = path.join(root, name)
     hash.update(name)
-    if (fs.lstatSync(file).isFile()) hash.update(fs.readFileSync(file))
+    const stat = fs.lstatSync(file)
+    hash.update(String(stat.mode))
+    if (stat.isFile()) hash.update(fs.readFileSync(file))
   }
   return hash.digest('hex')
 }
 
-// Only the child process's HTTP transport is replaced. No test contacts a running service.
+const storePages = ['page-holdings', 'page-events', 'page-watchlist']
+const brokenStores = `
+  import { registerHooks } from 'node:module'
+  const fail = (...args) => {
+    const { logger } = args.at(-1)
+    for (const level of ['info', 'warn', 'error', 'debug']) logger[level]('PRIVATE_MARKER')
+    console.warn('PRIVATE_MARKER from SDK')
+    throw Object.assign(new Error('PRIVATE_MARKER/path'), { code: 'EACCES' })
+  }
+  const replacements = {
+    'portfolio-snapshots-store.js': 'export const listPortfolioSnapshotKeys = ' + fail,
+    'daily-events-store.js': 'export const readDailyEventsSnapshot = ' + fail,
+    'tracked-stocks-store.js': 'export const readTrackedStocks = ' + fail,
+    'snapshot-portfolios.js': 'export const loadActivePortfolioIds = () => ["PRIVATE_MARKER"]',
+  }
+  registerHooks({
+    load(url, context, next) {
+      const source = replacements[url.split('/').at(-1)]
+      return source ? { format: 'module', source, shortCircuit: true } : next(url, context)
+    },
+  })
+`
+
+// Only synthetic data and an isolated deployment directory reach the CLI.
 function run(
   at = now,
   health = { ok: true, apiRoot: path.resolve('api') },
   entry = script,
-  webStatus = 200
+  webStatus = 200,
+  preload = '',
+  {
+    data = path.join(root, 'data'),
+    storeEnv = {
+      DEPLOY_ENV_DIR: path.join(root, 'config'),
+      STORAGE_LOCAL_DATA_DIR: path.join(root, 'store'),
+    },
+    timeout = 6000,
+  } = {}
 ) {
-  const mock = `const called = new Set()
+  const mock = `${preload}
+    const called = new Set()
     globalThis.fetch = async (url, opts) => {
       if (called.has(url) || (opts.method ?? 'GET') !== 'GET' || opts.redirect !== 'error' ||
           !opts.signal || opts.credentials !== 'omit' || opts.headers || opts.body) process.exit(9)
@@ -63,8 +114,7 @@ function run(
       '--import',
       'data:text/javascript,' + encodeURIComponent(mock),
       entry,
-      '--data-dir',
-      path.join(root, 'data'),
+      ...(data === null ? [] : ['--data-dir', data]),
       '--log-dir',
       path.join(root, 'logs'),
       '--now',
@@ -72,9 +122,15 @@ function run(
     ],
     {
       cwd: '/',
-      env: { HOME: root, PATH: '/usr/bin:/bin', TZ: 'Asia/Taipei', LANG: 'en_US.UTF-8' },
+      env: {
+        HOME: root,
+        PATH: '/usr/bin:/bin',
+        TZ: 'Asia/Taipei',
+        LANG: 'en_US.UTF-8',
+        ...storeEnv,
+      },
       encoding: 'utf8',
-      timeout: 6000,
+      timeout,
     }
   )
 }
@@ -92,7 +148,7 @@ function check(...args) {
   for (const item of report.items) {
     expect(item.id).toMatch(/^[a-z0-9-]{1,40}$/)
     expect(item.name).toMatch(/^.{1,30}$/u)
-    expect(['empty', 'stale', 'log_error', 'ok']).toContain(item.status)
+    expect(['empty', 'stale', 'log_error', 'read_error', 'ok']).toContain(item.status)
     expect(item.detail).toMatch(/^.{0,200}$/u)
     for (const value of [item.latest, item.expected]) {
       if (value !== null) expect(value).toMatch(/^\d{4}-\d\d-\d\d$/)
@@ -100,6 +156,331 @@ function check(...args) {
   }
   return Object.fromEntries(report.items.map((i) => [i.id, i]))
 }
+
+it('rejects all three failed store reads even when API health is green', () => {
+  const items = check(now, undefined, script, 200, brokenStores)
+  expect(items['svc-api'].status).toBe('ok')
+  expect(storePages.map((id) => items[id].status)).toEqual(Array(3).fill('read_error'))
+  for (const id of storePages) expect(items[id].detail).toBe('EACCES')
+})
+
+it('waits for the last IPC message between exit and close', () => {
+  const preload = `
+    import cp from 'node:child_process'
+    import { EventEmitter } from 'node:events'
+    import { syncBuiltinESMExports } from 'node:module'
+    cp.fork = () => {
+      const child = new EventEmitter()
+      const send = id => child.emit('message', { id, result: { latest: '2026-12-11', reads: [] } })
+      setImmediate(() => {
+        send('page-holdings')
+        send('page-events')
+        child.emit('exit', 0, null)
+        setImmediate(() => {
+          send('page-watchlist')
+          child.emit('close', 0, null)
+        })
+      })
+      return child
+    }
+    syncBuiltinESMExports()
+  `
+  const items = check(now, undefined, script, 200, preload)
+  for (const id of storePages) expect(items[id].latest).toBe('2026-12-11')
+})
+
+it('keeps the main report available if importing the env loader fails', () => {
+  const preload = `
+    import { registerHooks } from 'node:module'
+    registerHooks({
+      load(url, context, next) {
+        if (url.endsWith('/vercel-api-server-runtime.mjs')) throw new RangeError('PRIVATE_MARKER')
+        return next(url, context)
+      },
+    })
+  `
+  const items = check(now, undefined, script, 200, preload)
+  expect(items['svc-api'].status).toBe('ok')
+  for (const id of storePages)
+    expect(items[id]).toMatchObject({ status: 'read_error', detail: 'RangeError' })
+})
+
+function scheduledEnv(omit, extra = {}) {
+  const variables = {
+    DEPLOY_ENV_DIR: path.join(root, 'config'),
+    STORAGE_LOCAL_DATA_DIR: path.join(root, 'store'),
+    ...extra,
+  }
+  const entries = Object.entries(variables)
+    .filter(([key]) => key !== omit)
+    .map(([key, value]) => `<key>${key}</key><string>${value}</string>`)
+    .join('')
+  write(
+    'launch/PRIVATE_MARKER.plist',
+    `<?xml version="1.0" encoding="UTF-8"?>
+    <plist version="1.0"><dict><key>EnvironmentVariables</key><dict>${entries}</dict></dict></plist>`
+  )
+  return {
+    PD_PROD_CHECK_DEFAULT_DATA_DIR: path.join(root, 'scheduled-data'),
+    PD_PROD_CHECK_API_PLIST: path.join(root, 'launch/PRIVATE_MARKER.plist'),
+  }
+}
+
+it.runIf(process.platform === 'darwin')('reads the default data path with or without a trailing slash via plutil', () => {
+  const storeEnv = scheduledEnv()
+  const before = digest()
+  for (const data of [null, storeEnv.PD_PROD_CHECK_DEFAULT_DATA_DIR + '/']) {
+    const items = check(now, undefined, script, 200, '', { data, storeEnv })
+    for (const id of storePages) expect(items[id].status).toBe('ok')
+  }
+  expect(digest()).toBe(before)
+})
+
+it.runIf(process.platform === 'darwin')('fails closed if either plist directory is absent', () => {
+  for (const key of ['DEPLOY_ENV_DIR', 'STORAGE_LOCAL_DATA_DIR']) {
+    const storeEnv = scheduledEnv(key)
+    const items = check(now, undefined, script, 200, '', { data: null, storeEnv })
+    expect(items['svc-api'].status).toBe('ok')
+    for (const id of storePages) expect(items[id].status).toBe('read_error')
+  }
+})
+
+it.runIf(process.platform === 'darwin')('requires a primary when the plist omits NODE_ENV', () => {
+  write('config/.env.local', 'PD_STORAGE_LOCAL_ONLY=0\n')
+  const items = check(now, undefined, script, 200, '', { data: null, storeEnv: scheduledEnv() })
+  for (const id of storePages)
+    expect(items[id]).toMatchObject({
+      status: 'read_error',
+      detail: 'STORAGE_PRIMARY_NOT_CONFIGURED',
+    })
+})
+
+it.runIf(process.platform === 'darwin')('applies a plist storage override before dotenv', () => {
+  // Invalid primaries keep the negative control offline even without local-only mode.
+  write('config/.env.local', [
+    'PD_STORAGE_LOCAL_ONLY=0',
+    'STORAGE_PRIMARY_PORTFOLIO_HOLDINGS=invalid',
+    'STORAGE_PRIMARY_DAILY_EVENTS=invalid',
+  ].join('\n'))
+  const preload = `
+    import path from 'node:path'
+    if (process.send && process.env.HOME !== path.dirname(process.env.DEPLOY_ENV_DIR)) process.exit(8)
+    if (process.send && process.env.TZ !== 'Asia/Taipei') process.exit(8)
+  `
+  const probe = (extra) =>
+    check(now, undefined, script, 200, preload, { data: null, storeEnv: scheduledEnv(undefined, extra) })
+  const baseline = probe({})
+  const local = probe({ PD_STORAGE_LOCAL_ONLY: '1' })
+  for (const id of storePages) {
+    expect(baseline[id].status).toBe('read_error')
+    expect(local[id].status).toBe('ok')
+  }
+})
+
+it.runIf(process.platform === 'darwin')('keeps arbitrary plist values out of output and diagnostics', () => {
+  const extra = {
+    HOME: path.join(root, 'synthetic-home'),
+    NODE_ENV: 'test',
+    TZ: 'UTC',
+    FUTURE_SETTING: 'SYNTHETIC_SETTING_VALUE',
+  }
+  const storeEnv = scheduledEnv(undefined, extra)
+  const preload = `
+    import { registerHooks } from 'node:module'
+    import path from 'node:path'
+    registerHooks({
+      load(url, context, next) {
+        if (!url.endsWith('/vercel-api-server-runtime.mjs')) return next(url, context)
+        const { HOME, FUTURE_SETTING, DEPLOY_ENV_DIR } = process.env
+        if (!FUTURE_SETTING || HOME !== path.join(DEPLOY_ENV_DIR, '..', 'synthetic-home')) process.exit(8)
+        if (process.env.NODE_ENV !== 'test' || process.env.TZ !== 'UTC') process.exit(8)
+        console.warn(HOME, FUTURE_SETTING)
+        throw Object.assign(new RangeError(FUTURE_SETTING), { code: FUTURE_SETTING })
+      },
+    })
+  `
+  const before = digest()
+  const { status, stdout, stderr } = run(now, undefined, script, 200, preload, { data: null, storeEnv })
+  expect(status).toBe(0)
+  expect(stderr).toBe('')
+  for (const value of [root, extra.FUTURE_SETTING]) expect(stdout).not.toContain(value)
+  const pages = JSON.parse(stdout).items.filter(({ id }) => storePages.includes(id))
+  expect(pages.map(({ status, detail }) => [status, detail])).toEqual(
+    storePages.map(() => ['read_error', 'RangeError'])
+  )
+  expect(digest()).toBe(before)
+})
+
+it.runIf(process.platform === 'darwin')('rejects relative plist paths and write grants', () => {
+  for (const extra of [
+    { DEPLOY_ENV_DIR: 'relative' },
+    { STORAGE_LOCAL_DATA_DIR: 'relative' },
+    { NODE_OPTIONS: '--allow-fs-write=' + path.join(root, 'unused') },
+  ]) {
+    const storeEnv = scheduledEnv(undefined, extra)
+    const items = check(now, undefined, script, 200, '', { data: null, storeEnv })
+    for (const id of storePages) expect(items[id].status).toBe('read_error')
+  }
+})
+
+it('does not consult the plist for a non-default data directory without DEPLOY_ENV_DIR', () => {
+  const preload = `
+    import cp from 'node:child_process'
+    import { syncBuiltinESMExports } from 'node:module'
+    cp.execFile = cp.execFileSync = () => process.exit(8)
+    syncBuiltinESMExports()
+  `
+  const items = check(now, undefined, script, 200, preload, { storeEnv: scheduledEnv() })
+  for (const id of storePages) expect(items[id].status).toBe('read_error')
+})
+
+it('rejects write permission before loading the stores', () => {
+  const preload = `
+    if (!process.send) process.execArgv.push('--allow-fs-write=' + process.env.HOME + '/unused')
+  `
+  const items = check(now, undefined, script, 200, preload)
+  for (const id of storePages)
+    expect(items[id]).toMatchObject({ status: 'read_error', detail: 'Error' })
+})
+
+it('flushes all three replies without waiting for a lingering SDK timer', () => {
+  const preload = `
+    if (process.send) {
+      setInterval(() => {}, 60000)
+      const send = process.send.bind(process)
+      process.send = (message, callback) => setTimeout(() => send(message, callback), 30)
+    }
+  `
+  const items = check(now, undefined, script, 200, preload)
+  for (const id of storePages) expect(items[id].status).toBe('ok')
+})
+
+it('keeps completed reads when a hung reader is killed at the deadline', () => {
+  const preload = `
+    import { registerHooks } from 'node:module'
+    registerHooks({
+      load(url, context, next) {
+        if (!url.endsWith('/daily-events-store.js')) return next(url, context)
+        const source = 'export function readDailyEventsSnapshot() { return new Promise(r => setTimeout(r, 60000)) }'
+        return { source, format: 'module', shortCircuit: true }
+      },
+    })
+  `
+  const items = check(now, undefined, script, 200, preload, { timeout: 16000 })
+  expect(items['page-events']).toMatchObject({ status: 'read_error', detail: 'ETIMEDOUT' })
+  expect(items['page-holdings'].status).toBe('ok')
+  expect(items['page-watchlist'].status).toBe('ok')
+}, 20000)
+
+it('never prints error messages, SDK warnings or paths, even alongside log errors', () => {
+  write('logs/pd-api.err.log', '[twse] failed')
+  const result = run(now, undefined, script, 200, brokenStores)
+  expect(result.status).toBe(0)
+  expect(result.stderr).toBe('')
+  expect(result.stdout).not.toContain('PRIVATE_MARKER')
+  const items = JSON.parse(result.stdout).items.filter(({ id }) => storePages.includes(id))
+  expect(items.map((item) => item.detail)).toEqual(Array(3).fill('EACCES'))
+})
+
+it('reads every active portfolio from the API stores and returns only anonymous summaries', () => {
+  const first = 'store/portfolio-snapshots/portfolios__PRIVATE_MARKER__snapshots__'
+  write(first + '2026-12-01.json', {})
+  write(first + '2026-12-15.json', {})
+  write(first + '2026-12-12.json', { date: '2026-12-12', totalValue: 1 })
+  write('store/tracked-stocks__sample__latest.json', { lastSyncedAt: '2026-12-10', stocks: [] })
+  const before = digest()
+  const items = check()
+  expect(digest()).toBe(before)
+  expect(items['page-holdings'].name).toBe('持倉頁（每日持倉快照讀取）')
+  expect(items['page-events'].name).toBe('事件頁（每日自動事件快照讀取）')
+  const summary = (file, latest, count) => ({
+    latest,
+    count,
+    sha256: createHash('sha256')
+      .update(fs.readFileSync(path.join(root, file)))
+      .digest('hex')
+      .slice(0, 12),
+  })
+  const expected = [
+    [
+      summary(first + '2026-12-12.json', '2026-12-12', 3),
+      summary('store/portfolio-snapshots/portfolios__sample__snapshots__2026-12-11.json', '2026-12-11', 1),
+    ],
+    [summary('store/daily-events/latest.json', '2026-12-11', 1)],
+    [
+      summary('store/tracked-stocks__PRIVATE_MARKER__latest.json', '2026-12-13', 1),
+      summary('store/tracked-stocks__sample__latest.json', '2026-12-10', 0),
+    ],
+  ]
+  storePages.forEach((id, i) => {
+    expect(items[id]).toEqual({
+      id,
+      name: expect.any(String),
+      status: 'ok',
+      latest: expected[i][0].latest,
+      expected: null,
+      detail: '',
+      reads: expected[i],
+    })
+  })
+})
+
+it('reports only the store error code when production has no primary configured', () => {
+  write('config/.env.local', 'PD_STORAGE_LOCAL_ONLY=0\n')
+  const items = check()
+  for (const id of storePages)
+    expect(items[id]).toMatchObject({
+      status: 'read_error',
+      detail: 'STORAGE_PRIMARY_NOT_CONFIGURED',
+    })
+})
+
+it('fails closed on missing configuration, absent snapshots and malformed payloads', () => {
+  const key = 'store/portfolio-snapshots/portfolios__sample__snapshots__2026-12-11.json'
+  fs.unlinkSync(path.join(root, key))
+  write('store/tracked-stocks__sample__latest.json', { updatedAt: '2026-12-11', stocks: [null] })
+  const partial = check()
+  expect(partial['page-holdings'].status).not.toBe('ok')
+  expect(partial['page-watchlist'].status).not.toBe('ok')
+  expect(partial['page-events'].status).toBe('ok')
+  write('store/daily-events/latest.json', { generatedAt: '2026-12-11' })
+  expect(check()['page-events'].status).not.toBe('ok')
+  fs.unlinkSync(path.join(root, 'config/.env.local'))
+  const missing = check()
+  for (const id of storePages) expect(missing[id].status).toBe('read_error')
+})
+
+it('prevents remote snapshot promotion and shadow metrics in the read-only child', () => {
+  write('config/.env.local', [
+    'STORAGE_PRIMARY_PORTFOLIO_HOLDINGS=local',
+    'STORAGE_PRIMARY_PORTFOLIO_SNAPSHOTS=gcs',
+    'STORAGE_PRIMARY_DAILY_EVENTS=local',
+    'STORAGE_PRIMARY_PORTFOLIO_TRACKED_STOCKS=local',
+    'STORAGE_SHADOW_WRITE_PORTFOLIO_SNAPSHOTS=true',
+    'STORAGE_SHADOW_READ_DAILY_EVENTS=true',
+    'GCS_BUCKET_PRIVATE=PRIVATE_MARKER',
+    'GCS_BUCKET_PUBLIC=PRIVATE_MARKER',
+  ].join('\n'))
+  // Substitute only the remote transport. Exercise real hybrid-store promotion.
+  const preload = `
+    import { registerHooks } from 'node:module'
+    registerHooks({
+      load(url, context, next) {
+        if (!url.endsWith('/gcs-storage.js')) return next(url, context)
+        const source = 'export * from ' + JSON.stringify(url + '?original') +
+          ';export const gcsListPrefix = (_, prefix) => ({ items: [{key: prefix + "2026-12-13.json"}] });' +
+          'export const gcsRead = () => ({ body: Buffer.from(JSON.stringify({date:"2026-12-13"})) });'
+        return { source, format: 'module', shortCircuit: true }
+      },
+    })
+    if (process.send && process.permission?.has('fs.write', process.env.STORAGE_LOCAL_DATA_DIR) !== false)
+      process.exit(8)
+  `
+  const before = digest()
+  const items = check(now, undefined, script, 200, preload)
+  expect(items['page-holdings']).toMatchObject({ status: 'ok', latest: '2026-12-13' })
+  expect(digest()).toBe(before)
+})
 
 const servicePages = [
   'page-dashboard',

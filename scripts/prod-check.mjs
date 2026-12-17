@@ -1,9 +1,13 @@
-// Read-only ha-pending probe. Keep imports independent of the API, user data and env loaders.
+// Keep SDK imports, credentials and diagnostics in the read-only child.
+import { execFileSync, fork } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { parseArgs } from 'node:util'
 import { isMarketHoliday } from '../src/lib/twse-holidays.js'
+import { loadDotEnvLocal } from './vercel-api-server-runtime.mjs'
 
 const runtime = '/Volumes/JCV-Projects/runtime/portfolio-dashboard'
 const dayMs = 86400000
@@ -236,16 +240,170 @@ async function logCounts(file, now, web = false) {
   return { dated, untimed, mtime: info.mtimeMs }
 }
 
+const storePages = ['page-holdings', 'page-events', 'page-watchlist']
+const errorClasses = new Set([
+  'EACCES', 'EPERM', 'ENOENT', 'ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND',
+  'ERR_MODULE_NOT_FOUND', 'STORAGE_PRIMARY_NOT_CONFIGURED', 'REMOTE_CORRUPT', 'LOCAL_CORRUPT',
+  'AbortError', 'TimeoutError', 'TypeError', 'SyntaxError', 'RangeError', 'ApiError', 'FetchError',
+])
+
+function readFailure(error) {
+  // An SDK may put arbitrary text even in code/name.
+  const detail = [error?.code, error?.name].find((value) => errorClasses.has(value)) ?? 'Error'
+  return { status: 'read_error', detail }
+}
+
+function summary(payload, latest, count) {
+  if (!latest || !Number.isInteger(count)) throw new TypeError()
+  const sha256 = createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 12)
+  return { latest, count, sha256 }
+}
+
+// hybrid-store promotes remote reads to disk. Stop before mkdir and suppress its
+// cleanup unlink. Singleton and tracked-stock shadow comparisons can append metrics.
+const readOptions = {
+  mkdirImpl: async () => {
+    throw new Error()
+  },
+  unlinkImpl: async () => {},
+  scheduleBackgroundTask: () => {},
+  logger: {},
+}
+
+async function readStores(today) {
+  // Local path resolvers also attempt chmod on read. Never enter them with write access.
+  if (!process.permission || process.execArgv.some((arg) => arg.startsWith('--allow-fs-write')))
+    throw new Error()
+  const repoDir = process.env.DEPLOY_ENV_DIR
+  if (!path.isAbsolute(repoDir || '') || !fs.existsSync(path.join(repoDir, '.env.local')))
+    throw Object.assign(new Error(), { code: 'ENOENT' })
+  loadDotEnvLocal({ repoDir })
+
+  async function portfolios() {
+    const { loadActivePortfolioIds } = await import('../api/cron/snapshot-portfolios.js')
+    const ids = await loadActivePortfolioIds({ strict: true })
+    if (!ids.length) throw new Error()
+    return ids
+  }
+  const active = portfolios()
+  const readers = {
+    async 'page-holdings'() {
+      const ids = await active
+      const { listPortfolioSnapshotKeys, readPortfolioSnapshotByKey } =
+        await import('../api/_lib/portfolio-snapshots-store.js')
+      return Promise.all(
+        ids.map(async (id) => {
+          const keys = await listPortfolioSnapshotKeys(id, readOptions)
+          const prefix = `portfolios/${id}/snapshots/`
+          const dates = new Set()
+          for (const key of keys) {
+            if (!key.startsWith(prefix)) continue
+            const date = key.slice(prefix.length).match(/^(\d{4}-\d\d-\d\d)\.json$/)?.[1]
+            if (dateOf(date, today)) dates.add(date)
+          }
+          const latest = maxDate([...dates])
+          if (!latest) throw new Error()
+          const payload = await readPortfolioSnapshotByKey(prefix + latest + '.json', readOptions)
+          if (payload?.date !== latest) throw new TypeError()
+          return summary(payload, latest, dates.size)
+        })
+      )
+    },
+    async 'page-events'() {
+      const { readDailyEventsSnapshot } = await import('../api/_lib/daily-events-store.js')
+      const payload = await readDailyEventsSnapshot(readOptions)
+      if (!Array.isArray(payload?.events)) throw new TypeError()
+      return [summary(payload, dateOf(payload.generatedAt, today), payload.events.length)]
+    },
+    async 'page-watchlist'() {
+      const ids = await active
+      const { readTrackedStocks } = await import('../api/_lib/tracked-stocks-store.js')
+      const { readTrackedStocksListShape } = await import('../api/_lib/tracked-stocks-grammar.js')
+      return Promise.all(
+        ids.map(async (id) => {
+          const { payload } = await readTrackedStocks(id, readOptions)
+          const list = readTrackedStocksListShape(payload)
+          if (list.kind !== 'list') throw new TypeError()
+          const latest = dateOf(payload.updatedAt || payload.lastSyncedAt, today)
+          return summary(payload, latest, list.stocks.length)
+        })
+      )
+    },
+  }
+  await Promise.all(
+    storePages.map(async (id) => {
+      try {
+        const reads = await readers[id]()
+        process.send({ id, result: { reads, latest: maxDate(reads.map((row) => row.latest)) } })
+      } catch (error) {
+        process.send({ id, result: readFailure(error) })
+      }
+    })
+  )
+}
+
+function storeEnvironment(data) {
+  // The scheduled CLI can start from / with no launchd variables. Resolve only
+  // the two directory settings, never dump the plist or fall back to cwd.
+  const env = { HOME: os.homedir(), TZ: 'Asia/Taipei', NODE_ENV: 'production' }
+  if (process.env.DEPLOY_ENV_DIR) {
+    env.DEPLOY_ENV_DIR = process.env.DEPLOY_ENV_DIR
+    env.STORAGE_LOCAL_DATA_DIR = process.env.STORAGE_LOCAL_DATA_DIR || path.resolve(data)
+  } else if (data === path.join(runtime, 'data')) {
+    const plist = path.join(env.HOME, 'Library/LaunchAgents/local.jcv.pd-api.plist')
+    for (const key of ['DEPLOY_ENV_DIR', 'STORAGE_LOCAL_DATA_DIR']) {
+      const args = ['-extract', 'EnvironmentVariables.' + key, 'raw', plist]
+      env[key] = execFileSync('/usr/bin/plutil', args, {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        timeout: 1000,
+      }).trim()
+    }
+  }
+  if (!path.isAbsolute(env.STORAGE_LOCAL_DATA_DIR || '')) throw new TypeError()
+  return env
+}
+
+async function probeStores(data, today) {
+  const results = {}
+  let failure = readFailure()
+  try {
+    const child = fork(import.meta.filename, ['--store-reads', today], {
+      cwd: path.dirname(import.meta.dirname),
+      env: storeEnvironment(data),
+      execArgv: [...process.execArgv, '--permission', '--allow-fs-read=*'],
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+      timeout: 10000,
+      killSignal: 'SIGKILL',
+    })
+    child.on('message', ({ id, result }) => {
+      if (storePages.includes(id)) results[id] = result
+    })
+    await new Promise((resolve, reject) => {
+      child.once('error', reject)
+      child.once('exit', (_, signal) => {
+        if (signal === 'SIGKILL') failure = readFailure({ code: 'ETIMEDOUT' })
+        resolve()
+      })
+    })
+  } catch (error) {
+    failure = readFailure(error)
+  }
+  for (const id of storePages) results[id] ??= failure
+  return results
+}
+
 async function check(data, logs, now) {
   const today = day(now)
   const { market, daily, saturday, weekEnd } = schedule(now)
   const apiLog = path.join(logs, 'pd-api.err.log')
   const webLog = path.join(logs, 'local-preview-3002.err.log')
-  const [healthz, web, errors, proxy] = await Promise.all([
+  const [healthz, web, errors, proxy, stores] = await Promise.all([
     health(),
     webHealth(),
     logCounts(apiLog, now),
     logCounts(webLog, now, true),
+    probeStores(data, today),
   ])
   const api = healthz.status
   // A log last written before startup cannot contain untimed events from this process.
@@ -276,6 +434,14 @@ async function check(data, logs, now) {
     items.push({ id, name, status, latest, expected, detail })
   }
   function page(id, name, ...sources) {
+    const store = stores[id]
+    if (store?.status === 'read_error')
+      return add(id, name, null, null, store.detail, store.status, [])
+    if (store) {
+      add(id, name, store.latest, null, '', api, sources)
+      items.at(-1).reads = store.reads
+      return
+    }
     add(id, name, null, null, '檢查 API 健康與錯誤紀錄，未登入', api, sources)
   }
   const file = (rel) => path.join(data, rel)
@@ -412,7 +578,16 @@ async function check(data, logs, now) {
   }
 }
 
-try {
+async function main() {
+  if (process.send && process.argv[2] === '--store-reads') {
+    try {
+      await readStores(process.argv[3])
+    } catch (error) {
+      for (const id of storePages) process.send({ id, result: readFailure(error) })
+    }
+    process.disconnect()
+    return
+  }
   const { values } = parseArgs({
     options: {
       'data-dir': { type: 'string', default: path.join(runtime, 'data') },
@@ -425,6 +600,10 @@ try {
   const output = JSON.stringify(await check(values['data-dir'], values['log-dir'], now)) + '\n'
   if (Buffer.byteLength(output) > 64 * 1024) throw new Error()
   process.stdout.write(output)
+}
+
+try {
+  await main()
 } catch {
   console.error('prod-check failed')
   process.exitCode = 1

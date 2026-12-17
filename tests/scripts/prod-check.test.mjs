@@ -17,6 +17,22 @@ podcast-snapshot`.split(/\s+/)
 let root
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'prod-check-'))
+  write('config/.env.local', 'export PD_STORAGE_LOCAL_ONLY="1" # isolated\n')
+  write('store/portfolios/active.json', { portfolioIds: ['PRIVATE_MARKER', 'sample'] })
+  for (const id of ['PRIVATE_MARKER', 'sample']) {
+    write(`store/portfolio-snapshots/portfolios__${id}__snapshots__2026-12-11.json`, {
+      date: '2026-12-11',
+      totalValue: 0,
+    })
+    write(`store/tracked-stocks__${id}__latest.json`, {
+      updatedAt: '2026-12-12T17:00:00Z',
+      stocks: [{ code: 'PRIVATE_MARKER', name: 'PRIVATE_MARKER' }],
+    })
+  }
+  write('store/daily-events/latest.json', {
+    generatedAt: '2026-12-11',
+    events: ['PRIVATE_MARKER'],
+  })
 })
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }))
 
@@ -32,19 +48,44 @@ function digest() {
   for (const name of fs.readdirSync(root, { recursive: true }).sort()) {
     const file = path.join(root, name)
     hash.update(name)
-    if (fs.lstatSync(file).isFile()) hash.update(fs.readFileSync(file))
+    const stat = fs.lstatSync(file)
+    hash.update(String(stat.mode))
+    if (stat.isFile()) hash.update(fs.readFileSync(file))
   }
   return hash.digest('hex')
 }
 
-// Only the child process's HTTP transport is replaced. No test contacts a running service.
+const storePages = ['page-holdings', 'page-events', 'page-watchlist']
+const brokenStores = `
+  import { registerHooks } from 'node:module'
+  const fail = () => {
+    console.warn('PRIVATE_MARKER from SDK')
+    throw Object.assign(new Error('PRIVATE_MARKER/path'), { code: 'EACCES' })
+  }
+  const replacements = {
+    'portfolio-snapshots-store.js': 'export const listPortfolioSnapshotKeys = ' + fail,
+    'daily-events-store.js': 'export const readDailyEventsSnapshot = ' + fail,
+    'tracked-stocks-store.js': 'export const readTrackedStocks = ' + fail,
+    'snapshot-portfolios.js': 'export const loadActivePortfolioIds = () => ["PRIVATE_MARKER"]',
+  }
+  registerHooks({
+    load(url, context, next) {
+      const source = replacements[url.split('/').at(-1)]
+      return source ? { format: 'module', source, shortCircuit: true } : next(url, context)
+    },
+  })
+`
+
+// Only synthetic data and an isolated deployment directory reach the CLI.
 function run(
   at = now,
   health = { ok: true, apiRoot: path.resolve('api') },
   entry = script,
-  webStatus = 200
+  webStatus = 200,
+  preload = ''
 ) {
-  const mock = `const called = new Set()
+  const mock = `${preload}
+    const called = new Set()
     globalThis.fetch = async (url, opts) => {
       if (called.has(url) || (opts.method ?? 'GET') !== 'GET' || opts.redirect !== 'error' ||
           !opts.signal || opts.credentials !== 'omit' || opts.headers || opts.body) process.exit(9)
@@ -72,7 +113,14 @@ function run(
     ],
     {
       cwd: '/',
-      env: { HOME: root, PATH: '/usr/bin:/bin', TZ: 'Asia/Taipei', LANG: 'en_US.UTF-8' },
+      env: {
+        HOME: root,
+        PATH: '/usr/bin:/bin',
+        TZ: 'Asia/Taipei',
+        LANG: 'en_US.UTF-8',
+        DEPLOY_ENV_DIR: path.join(root, 'config'),
+        STORAGE_LOCAL_DATA_DIR: path.join(root, 'store'),
+      },
       encoding: 'utf8',
       timeout: 6000,
     }
@@ -92,7 +140,7 @@ function check(...args) {
   for (const item of report.items) {
     expect(item.id).toMatch(/^[a-z0-9-]{1,40}$/)
     expect(item.name).toMatch(/^.{1,30}$/u)
-    expect(['empty', 'stale', 'log_error', 'ok']).toContain(item.status)
+    expect(['empty', 'stale', 'log_error', 'read_error', 'ok']).toContain(item.status)
     expect(item.detail).toMatch(/^.{0,200}$/u)
     for (const value of [item.latest, item.expected]) {
       if (value !== null) expect(value).toMatch(/^\d{4}-\d\d-\d\d$/)
@@ -100,6 +148,111 @@ function check(...args) {
   }
   return Object.fromEntries(report.items.map((i) => [i.id, i]))
 }
+
+it('rejects all three failed store reads even when API health is green', () => {
+  const items = check(now, undefined, script, 200, brokenStores)
+  expect(items['svc-api'].status).toBe('ok')
+  expect(storePages.map((id) => items[id].status)).toEqual(Array(3).fill('read_error'))
+  for (const id of storePages) expect(items[id].detail).toBe('EACCES')
+})
+
+it('never prints error messages, SDK warnings or paths, even alongside log errors', () => {
+  write('logs/pd-api.err.log', '[twse] failed')
+  const result = run(now, undefined, script, 200, brokenStores)
+  expect(result.status).toBe(0)
+  expect(result.stderr).toBe('')
+  expect(result.stdout).not.toContain('PRIVATE_MARKER')
+  const items = JSON.parse(result.stdout).items.filter(({ id }) => storePages.includes(id))
+  expect(items.map((item) => item.detail)).toEqual(Array(3).fill('EACCES'))
+})
+
+it('reads every active portfolio from the API stores and returns only anonymous summaries', () => {
+  const first = 'store/portfolio-snapshots/portfolios__PRIVATE_MARKER__snapshots__'
+  write(first + '2026-12-01.json', {})
+  write(first + '2026-12-15.json', {})
+  write(first + '2026-12-12.json', { date: '2026-12-12', totalValue: 1 })
+  write('store/tracked-stocks__sample__latest.json', { lastSyncedAt: '2026-12-10', stocks: [] })
+  const before = digest()
+  const items = check()
+  expect(digest()).toBe(before)
+  const summary = (file, latest, count) => ({
+    latest,
+    count,
+    sha256: createHash('sha256')
+      .update(fs.readFileSync(path.join(root, file)))
+      .digest('hex')
+      .slice(0, 12),
+  })
+  const expected = [
+    [
+      summary(first + '2026-12-12.json', '2026-12-12', 3),
+      summary('store/portfolio-snapshots/portfolios__sample__snapshots__2026-12-11.json', '2026-12-11', 1),
+    ],
+    [summary('store/daily-events/latest.json', '2026-12-11', 1)],
+    [
+      summary('store/tracked-stocks__PRIVATE_MARKER__latest.json', '2026-12-13', 1),
+      summary('store/tracked-stocks__sample__latest.json', '2026-12-10', 0),
+    ],
+  ]
+  storePages.forEach((id, i) => {
+    expect(items[id]).toEqual({
+      id,
+      name: expect.any(String),
+      status: 'ok',
+      latest: expected[i][0].latest,
+      expected: null,
+      detail: '',
+      reads: expected[i],
+    })
+  })
+})
+
+it('fails closed on missing configuration, absent snapshots and malformed payloads', () => {
+  const key = 'store/portfolio-snapshots/portfolios__sample__snapshots__2026-12-11.json'
+  fs.unlinkSync(path.join(root, key))
+  write('store/tracked-stocks__sample__latest.json', { updatedAt: '2026-12-11', stocks: [null] })
+  const partial = check()
+  expect(partial['page-holdings'].status).not.toBe('ok')
+  expect(partial['page-watchlist'].status).not.toBe('ok')
+  expect(partial['page-events'].status).toBe('ok')
+  write('store/daily-events/latest.json', { generatedAt: '2026-12-11' })
+  expect(check()['page-events'].status).not.toBe('ok')
+  fs.unlinkSync(path.join(root, 'config/.env.local'))
+  const missing = check()
+  for (const id of storePages) expect(missing[id].status).toBe('read_error')
+})
+
+it('prevents remote snapshot promotion and shadow metrics in the read-only child', () => {
+  write('config/.env.local', [
+    'STORAGE_PRIMARY_PORTFOLIO_HOLDINGS=local',
+    'STORAGE_PRIMARY_PORTFOLIO_SNAPSHOTS=gcs',
+    'STORAGE_PRIMARY_DAILY_EVENTS=local',
+    'STORAGE_PRIMARY_PORTFOLIO_TRACKED_STOCKS=local',
+    'STORAGE_SHADOW_WRITE_PORTFOLIO_SNAPSHOTS=true',
+    'STORAGE_SHADOW_READ_DAILY_EVENTS=true',
+    'GCS_BUCKET_PRIVATE=PRIVATE_MARKER',
+    'GCS_BUCKET_PUBLIC=PRIVATE_MARKER',
+  ].join('\n'))
+  // Substitute only the remote transport. Exercise real hybrid-store promotion.
+  const preload = `
+    import { registerHooks } from 'node:module'
+    registerHooks({
+      load(url, context, next) {
+        if (!url.endsWith('/gcs-storage.js')) return next(url, context)
+        const source = 'export * from ' + JSON.stringify(url + '?original') +
+          ';export const gcsListPrefix = (_, prefix) => ({ items: [{key: prefix + "2026-12-13.json"}] });' +
+          'export const gcsRead = () => ({ body: Buffer.from(JSON.stringify({date:"2026-12-13"})) });'
+        return { source, format: 'module', shortCircuit: true }
+      },
+    })
+    if (process.send && process.permission?.has('fs.write', process.env.STORAGE_LOCAL_DATA_DIR) !== false)
+      process.exit(8)
+  `
+  const before = digest()
+  const items = check(now, undefined, script, 200, preload)
+  expect(items['page-holdings']).toMatchObject({ status: 'ok', latest: '2026-12-13' })
+  expect(digest()).toBe(before)
+})
 
 const servicePages = [
   'page-dashboard',

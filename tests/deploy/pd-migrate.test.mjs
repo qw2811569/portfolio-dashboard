@@ -1060,6 +1060,7 @@ function rollbackFixture() {
 }
 
 describe('deploy/cd/pd-migrate.py', () => {
+  // 任一案例單跑都可能先建完整 release，沿用同檔演練的 60 秒上限。
   it('PD-39 link archives only runtime JSONL logs before verifying a used release', () => {
     const { rt, release, logs, current, link } = rollbackFixture()
     const name = 'storage-divergence-2026-12.jsonl'
@@ -1086,7 +1087,7 @@ describe('deploy/cd/pd-migrate.py', () => {
         expect(fs.readFileSync(path.join(dir, 'other.jsonl'), 'utf8')).toBe('{}\n')
       }
     }
-  })
+  }, 60_000)
 
   it('PD-39 link still rejects an unlisted file and keeps current unchanged', () => {
     const { release, logs, current, previous, link } = rollbackFixture()
@@ -1100,7 +1101,7 @@ describe('deploy/cd/pd-migrate.py', () => {
       expect(fs.readlinkSync(current)).toBe(previous)
       expect(fs.readFileSync(path.join(release, 'extra.txt'), 'utf8')).toBe('unexpected')
     }
-  })
+  }, 60_000)
 
   it.each(['symlink', 'file-link', 'hard-link', 'nested', 'mixed', 'file', 'hidden', 'empty'])(
     'PD-39 link refuses unsafe logs (%s) without moving them',
@@ -1125,7 +1126,8 @@ describe('deploy/cd/pd-migrate.py', () => {
       expect(fs.lstatSync(logs).ino).toBe(inode)
       expect(fs.readlinkSync(current)).toBe(previous)
       expect(fs.readFileSync(outside, 'utf8')).toBe('{}\n')
-    }
+    },
+    60_000
   )
 
   it('enforces launchIsolatedChild safety gate (refusals, timeout/SIGKILL, zero raw spawn/exec in source, and helper mutation red/green)', () => {

@@ -144,6 +144,7 @@ ECONNREFUSED → 拒啟；額外介面位址暫時連不上（例如 IPv6 仍在
 - 本機服務探測用匿名 GET，各限 2 秒，不跟隨轉址。頁面沿用 3000 `/healthz` 的結果，再查各頁錯誤。3002 `/` 回 200 或 401 代表網頁服務有回應。空白或缺少錯誤紀錄本身不告警。
 - 持倉、事件與觀察股另用禁止檔案寫入的 Node 子程序讀取 API store，整批限 10 秒。沿用 pd-api 的 `DEPLOY_ENV_DIR` 和 `STORAGE_LOCAL_DATA_DIR`。預設啟動時若未指定前者，從該帳號的 pd-api LaunchAgent plist 取這兩個目錄。子程序先用 `loadDotEnvLocal` 載入該目錄的 `.env.local`，再匯入 store，可能依設定讀遠端。任何一個組合讀不到、缺設定、格式錯誤或逾時，該項為 `read_error`，`detail` 只給錯誤類別。其他項目各自判定。
 - 保留 `jcv.prod-check/v1`、原有欄位與 exit 語意。三項讀取成功時只在 item 加選填的 `reads` 陣列，舊讀者可忽略。列內 `latest` 是台北日期，`count` 是筆數，`sha256` 是讀回物件以 `JSON.stringify` 序列化後的 SHA-256 前 12 碼。item 的 `latest` 取列中最新日。持倉與觀察股依啟用組合順序各一列，省略組合識別。持倉計有效快照日期數，只讀最新一份。觀察股計去重後檔數。事件讀每日事件快照一列，計事件數。這些讀取無法驗證登入後的路由或畫面，事件日曆另用 `/api/event-calendar`。
+- `page-holdings` 和 `page-events` 的 `ok` 只涵蓋每日持倉快照、每日自動事件快照的讀取及原有服務與紀錄檢查。即時持倉和手動事件分別使用 `portfolioHoldingsStore` 和 `portfolioEventsStore`，兩者均未探測。快照新鮮度另看 `portfolio-snapshots` 和 `daily-events`。
 - 測試以暫存 HOME、`sandbox-exec` 禁網並封鎖正式目錄，指定合成的 `DEPLOY_ENV_DIR`、`STORAGE_LOCAL_DATA_DIR` 與 `--data-dir <資料目錄> --log-dir <紀錄目錄> --now <ISO時間>`，健康報告在資料目錄旁的 `.tmp/`。
 - 日期以台北時間計，排除未來日期。日快取取五類各自最新日中最早的一天。TDCC 未指定週六幾點更新，暫用籌碼頁的 23:00 作為週資料檢查門檻。`podcast-snapshot` 固定標示「歸 Podcast」。
 - 只讀最近七天修改過的 log。有時間戳的事件按七天篩選。無時間戳的 API 紀錄若整檔早於 `/healthz.startedAt` 就略過，否則從首次出現或換 PID 的 `(node:PID)` 標記起算。這是估計值，首次警告若出現在執行中途，可能少算先前錯誤。重啟後若沒有新標記且檔案繼續寫入，可能計入上次錯誤。

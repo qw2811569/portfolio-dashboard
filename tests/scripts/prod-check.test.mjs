@@ -175,6 +175,8 @@ it('reads every active portfolio from the API stores and returns only anonymous 
   const before = digest()
   const items = check()
   expect(digest()).toBe(before)
+  expect(items['page-holdings'].name).toBe('持倉頁（每日持倉快照讀取）')
+  expect(items['page-events'].name).toBe('事件頁（每日自動事件快照讀取）')
   const summary = (file, latest, count) => ({
     latest,
     count,

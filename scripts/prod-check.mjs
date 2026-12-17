@@ -460,7 +460,7 @@ async function check(data, logs, now) {
   add('svc-web', '網頁與 API 轉接', null, null, web === 'ok' ? '未登入' : '網頁健康檢查失敗', web)
   page('page-dashboard', '看板', 'page-holdings', 'morning-note', 'hpi')
   page('page-overview', '多組合總覽', 'page-holdings', 'morning-note', 'hpi')
-  page('page-holdings', '持倉列表', 'page-holdings', 'finmind-day-cache')
+  page('page-holdings', '持倉頁（每日持倉快照讀取）', 'page-holdings', 'finmind-day-cache')
   add('close-price', '官方收盤價', newestFile(today, file('close-price')), close)
   add(
     'target-prices',
@@ -525,7 +525,7 @@ async function check(data, logs, now) {
     field('daily-events/latest.json', 'generatedAt'),
     market('17:00')
   )
-  page('page-events', '手動事件追蹤', 'page-holdings', 'news-live')
+  page('page-events', '事件頁（每日自動事件快照讀取）', 'page-holdings', 'news-live')
   page('page-watchlist', '觀察股', 'page-holdings', 'tracked-stocks')
   add(
     'tracked-stocks',

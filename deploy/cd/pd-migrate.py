@@ -46,6 +46,7 @@ DEFAULT_PROD_API_PORT = "3000"
 DEFAULT_PROD_WEB_PORT = "3002"
 PROD_FORBIDDEN_PORTS = frozenset({int(DEFAULT_PROD_API_PORT), int(DEFAULT_PROD_WEB_PORT)})
 DEFAULT_PROD_LAUNCHCTL = "/bin/launchctl"
+DEFAULT_TAILSCALE_BIN = "/usr/local/bin/tailscale"
 DEFAULT_PROD_TOOLCHAIN_BIN = "/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin"
 DEFAULT_PROD_CD_PULLER_DIR = "/Volumes/JCV-Projects/runtime/jcv-ops/cd-puller/current"
 SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -93,7 +94,8 @@ AUX_VARS = (
     "PD_MIG_STORAGE_LOCAL_DATA_DIR",
     "PD_MIG_REHEARSAL_REAL_LAUNCHCTL",
 )
-KNOWN_PD_MIG_VARS = frozenset(CORE_VARS) | frozenset(AUX_VARS)
+# 工具位置也可在正式模式指定，不能當作排練模式的識別變數。
+KNOWN_PD_MIG_VARS = frozenset(CORE_VARS) | frozenset(AUX_VARS) | {"PD_MIG_TAILSCALE_BIN"}
 
 FORBIDDEN_RECEIPT_KEYS = frozenset(
     {
@@ -382,6 +384,9 @@ def validate_runtime_config(
     api_port = raw_env.get("PD_MIG_API_PORT", "").strip() or DEFAULT_PROD_API_PORT
     web_port = raw_env.get("PD_MIG_WEB_PORT", "").strip() or DEFAULT_PROD_WEB_PORT
     launchctl_bin = raw_env.get("PD_MIG_LAUNCHCTL_BIN", "").strip() or DEFAULT_PROD_LAUNCHCTL
+    tailscale_bin = raw_env.get("PD_MIG_TAILSCALE_BIN", "").strip() or DEFAULT_TAILSCALE_BIN
+    if not os.path.isabs(tailscale_bin):
+        raise MigrateError("中止：PD_MIG_TAILSCALE_BIN 必須使用絕對路徑")
     launchd_domain = raw_env.get("PD_MIG_LAUNCHD_DOMAIN", "").strip() or f"gui/{os.getuid()}"
     toolchain_bin = raw_env.get("PD_MIG_TOOLCHAIN_BIN", "").strip() or DEFAULT_PROD_TOOLCHAIN_BIN
     cd_puller_dir = raw_env.get("PD_MIG_CD_PULLER_DIR", "").strip() or DEFAULT_PROD_CD_PULLER_DIR
@@ -416,7 +421,7 @@ def validate_runtime_config(
         "api_port": api_port,
         "web_port": web_port,
         "launchctl_bin": launchctl_bin,
-        "tailscale_bin": "/usr/local/bin/tailscale",
+        "tailscale_bin": tailscale_bin,
         "launchd_domain": launchd_domain,
         "toolchain_bin": toolchain_bin,
         "cd_puller_dir": cd_puller_dir,
@@ -2075,7 +2080,8 @@ def _require_web_tailnet_serve(cfg: Dict[str, Any], step: str) -> None:
     error = f"{step} 驗收失敗：無法確認 3002 的 Tailscale Serve 轉發，不寫收據："
     try:
         proc = subprocess.run(
-            [cfg["tailscale_bin"], "serve", "status", "--json"], capture_output=True, timeout=10
+            [cfg["tailscale_bin"], "serve", "status", "--json"],
+            capture_output=True, timeout=10, env={"PATH": "/usr/bin:/bin"},
         )
     except FileNotFoundError:
         raise MigrateError(error + "找不到 tailscale") from None
@@ -2548,6 +2554,8 @@ def cmd_reload(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
         assert probe_creds is not None
         probe_web_proxy_identity(cfg["web_port"], sha, probe_creds, 15.0)
     addrs_checked, exempt = verify_web_loopback_only(cfg, "reload")
+    if exempt and not needs_web_proxy:
+        raise MigrateError("reload 驗收失敗：3002 經 Serve 可達但未驗證登入；不寫收據，請立即停用未受保護的轉發")
     write_receipt(
         backup_dir,
         "reload",
@@ -3272,6 +3280,8 @@ def cmd_restore(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
         wait_web_bootstrap_unauthorized(cfg["web_port"], 15.0, step="restore")
         probe_web_proxy_identity(cfg["web_port"], old_sha, restore_probe_creds, 15.0, step="restore")
     addrs_checked, exempt = verify_web_loopback_only(cfg, "restore")
+    if exempt and restore_probe_creds is None:
+        raise MigrateError("restore 驗收失敗：3002 經 Serve 可達但未驗證登入；不寫收據，請立即停用未受保護的轉發")
 
     restore_payload: Dict[str, Any] = {
         "ok": True,

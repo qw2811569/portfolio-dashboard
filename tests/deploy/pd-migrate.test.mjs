@@ -5669,6 +5669,13 @@ assert not any(x in receipt for x in ("pd31-fake-pass", "192.0.2.10", "100.64.0.
 # 回退到沒有轉接功能的舊版：不需帳密檔、不跑 check-auth 與探測
 server.write_text("// PD-20 static only")
 calls.clear()
+try:
+    mod.cmd_reload(cfg, ns(None))
+    raise AssertionError("expected rejection of unauthenticated Serve on reload")
+except mod.MigrateError as exc:
+    assert "未驗證登入" in str(exc), str(exc)
+assert not (bkp / "receipt-reload.json").exists()
+mod.verify_web_loopback_only = lambda *args: (2, 0)
 mod.cmd_reload(cfg, ns(None))
 assert calls == [], calls
 assert json.loads((bkp / "receipt-reload.json").read_text())["web_proxy_checked"] is False
@@ -5841,6 +5848,7 @@ assert mod.cmd_restore(cfg, ns()) == 0
 assert calls[-3:] == [("anon", "restore"), ("probe", old, "restore", "demo"), ("loopback-only", "restore")], calls
 rec = json.loads((bkp / "receipt-restore.json").read_text())
 assert rec["web_proxy_checked"] is True and rec["web_host_forced_loopback"] is False, rec
+assert rec["web_loopback_only_checked_addrs"] == 3 and rec["web_tailnet_serve_exempt_addrs"] == 1
 assert "pd31-fake-pass" not in (bkp / "receipt-restore.json").read_text()
 assert (la / f"{cfg['web_label']}.plist").read_bytes() == (bkp / f"{cfg['web_label']}.plist.before").read_bytes()
 
@@ -5859,13 +5867,21 @@ mod.probe_web_proxy_identity = lambda port, s, creds, timeout, step="reload": ca
 # (3) 退回 PD-31 以前的版本（沒有帳密能力）＋備份 plist 是萬用位址 → 還原時改成 --host 127.0.0.1，其他不動；不需驗收帳密檔
 server.write_text("// PD-20 static only (no proxy)\\n")
 put_before(web_doc(None, ["serve", "--root", str(rel / "dist"), "--port", cfg["web_port"]]))
+try:
+    mod.cmd_restore(cfg, ns(None))
+    raise AssertionError("expected rejection of unauthenticated Serve on restore")
+except mod.MigrateError as exc:
+    assert "未驗證登入" in str(exc), str(exc)
+assert not (bkp / "receipt-restore.json").exists()
+mod.verify_web_loopback_only = lambda c, step: calls.append(("loopback-only", step)) or (3, 0)
+put_before(web_doc(None, ["serve", "--root", str(rel / "dist"), "--port", cfg["web_port"]]))
 assert mod.cmd_restore(cfg, ns(None)) == 0
 restored = plistlib.loads((la / f"{cfg['web_label']}.plist").read_bytes())
 assert restored["ProgramArguments"] == ["/usr/bin/true", str(server), "serve", "--root", str(rel / "dist"), "--port", cfg["web_port"], "--host", "127.0.0.1"], restored
 assert ("anon", "restore") not in calls and calls[-1] == ("loopback-only", "restore"), calls
 rec = json.loads((bkp / "receipt-restore.json").read_text())
 assert rec["web_host_forced_loopback"] is True and rec["web_proxy_checked"] is False, rec
-assert rec["web_loopback_only_checked_addrs"] == 3 and rec["web_tailnet_serve_exempt_addrs"] == 1
+assert rec["web_loopback_only_checked_addrs"] == 3 and rec["web_tailnet_serve_exempt_addrs"] == 0
 # 備份 plist 寫的是 --host :: → 一樣改成 127.0.0.1（取代，不重複）
 put_before(web_doc(None, ["serve", "--host", "::", "--root", str(rel / "dist")]))
 assert mod.cmd_restore(cfg, ns(None)) == 0
@@ -5929,6 +5945,7 @@ def verify(status=good, *, addrs=(lan, v4), reachable=(v4,), port=3002, step="re
             return subprocess.CompletedProcess(argv, 0, json.dumps(addrs))
         assert argv == ["/fake/tailscale", "serve", "status", "--json"]
         assert kwargs["capture_output"] and 0 < kwargs["timeout"] <= 30
+        assert kwargs["env"] == {"PATH": "/usr/bin:/bin"}
         if isinstance(status, Exception):
             raise status
         out = status if isinstance(status, str) else json.dumps(status)
@@ -5968,6 +5985,21 @@ assert verify(both, addrs=(lan, v4, v6), reachable=(v4, v6), step="restore") == 
 assert verify(reachable=()) == (2, 0)
 assert verify({"TCP": good["TCP"], "Web": good["Web"]}) == (2, 1)
 assert verify(addrs=(v6,), reachable=(v6,)) == (1, 1)
+`)
+  })
+
+  it('PD-42：正式模式可用絕對路徑指定 tailscale，仍須通過原有授權檢查', () => {
+    checkTailnetServe(`
+env = {"HOME": cfg["home_dir"], "PD_MIG_TAILSCALE_BIN": "/fake/tailscale"}
+custom = mod.validate_runtime_config(env, has_owner_consent=True, account_home_dir=cfg["home_dir"])
+assert custom["mode"] == "prod" and custom["tailscale_bin"] == "/fake/tailscale"
+for override, consent, reason in (("/fake/tailscale", False, "owner-consent"), ("relative", True, "絕對路徑")):
+    try:
+        mod.validate_runtime_config(dict(env, PD_MIG_TAILSCALE_BIN=override), has_owner_consent=consent)
+    except mod.MigrateError as exc:
+        assert reason in str(exc), str(exc)
+    else:
+        raise AssertionError("expected config rejection")
 `)
   })
 

@@ -282,7 +282,7 @@ echo "BOOTOUT_OK=${BOOTOUT_OK} PORT_CLEAR=${PORT_CLEAR} START_OK=${START_OK}"
 
 ### 5.4 3002 埠健康檢查
 
-1. **啟動日誌檢查**：確認 `${LOG_DIR}/local-preview-3002.err.log` 最新一行含 `"event":"listening"`，且 `host: "127.0.0.1"`、`family: "IPv4"`、`root` 指向 `${RELEASE_ROOT}/dist`、`node` 為 `v24.13.1`、`selfProbe` 為 `["127.0.0.1"]`、`sourcePolicy: "loopback+tailnet"`、`apiProxy.upstream` 為 `http://127.0.0.1:${API_PORT}`。PD-31 第 5 輪起範本固定只聽本機。回退到沒有帳密能力的舊版時，仍須確認 Serve 沒有把未受保護的內容轉給遠端。
+1. **啟動日誌檢查**：確認 `${LOG_DIR}/local-preview-3002.err.log` 最新一行含 `"event":"listening"`，且 `host: "127.0.0.1"`、`family: "IPv4"`、`root` 指向 `${RELEASE_ROOT}/dist`、`node` 為 `v24.13.1`、`selfProbe` 為 `["127.0.0.1"]`、`sourcePolicy: "loopback+tailnet"`、`apiProxy.upstream` 為 `http://127.0.0.1:${API_PORT}`。PD-31 第 5 輪起範本固定只聽本機。回退到沒有帳密能力的舊版前，先確認 Serve 不會把未受保護的內容轉給遠端。若經 Serve 可達但未驗證登入，換版與還原都會中止驗收。此時服務已啟動，驗收失敗不會自動關閉轉發。
 2. **單一監聽 socket、只聽本機**：
    ```bash
    lsof -nP -iTCP:3002 -sTCP:LISTEN
@@ -299,7 +299,7 @@ echo "BOOTOUT_OK=${BOOTOUT_OK} PORT_CLEAR=${PORT_CLEAR} START_OK=${START_OK}"
    ```
 4. **遠端連線（MacBook 驗證）**。當場取得區網位址和 tailnet 名稱，不記錄實值。用 `curl -sS -m 5 -o /dev/null -w '%{http_code}\n' http://<LAN_IP>:3002/` 檢查區網，再換成 `http://<TAILNET_HOST>:3002/` 檢查 tailnet。區網必須連不上。tailnet 只允許經核准的 Tailscale Serve 轉發，須同時確認第 2 項的實際監聽位置及下列設定。若發現直接對外監聽，立即 `launchctl bootout` 並排查 plist 的 `--host`。新增轉發仍須 HA 與本人同意。
 
-   `reload` 和 `restore` 逐一探測本機網卡。只有指定 tailnet 網段的 3002 可達時才查 `tailscale serve status --json`。TCP 3002 必須啟用 HTTP 或 HTTPS，Web 至少有一組 3002 規則，每組都要有 handler，且每個 handler 只能用 `Proxy` 轉到 `http://127.0.0.1:3002` 或 `http://localhost:3002`。任何主機的 3002 開啟 Funnel、查詢失敗、格式異常或其他網段可達，都不寫成功收據。收據的 `web_loopback_only_checked_addrs` 包含全部探測，`web_tailnet_serve_exempt_addrs` 只計豁免數。設定檢查無法辨認實際接聽的程序，第 2 項仍須另驗。
+   `reload` 和 `restore` 逐一探測本機網卡。只有指定 tailnet 網段的 3002 可達時才查 `tailscale serve status --json`。執行檔預設為 `/usr/local/bin/tailscale`，可用 `PD_MIG_TAILSCALE_BIN` 指定絕對路徑。TCP 3002 必須啟用 HTTP 或 HTTPS，Web 至少有一組 3002 規則，每組都要有 handler，且每個 handler 只能用 `Proxy` 轉到 `http://127.0.0.1:3002` 或 `http://localhost:3002`。任何主機的 3002 開啟 Funnel、查詢失敗、格式異常或其他網段可達，都不寫成功收據。收據的 `web_loopback_only_checked_addrs` 包含全部探測，`web_tailnet_serve_exempt_addrs` 只計豁免數。設定檢查無法辨認實際接聽的程序，第 2 項仍須另驗。
 5. **登入與 API 轉接（PD-31）**：本機確認 `curl -sS -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:3002/api/session/bootstrap` 回 `401`（回 `405` 代表轉接沒開；PD-31 第 5 輪起 `pd-cd.mjs healthcheck` 對有轉接功能的版本也會擋 `405`）。本機或經核准的 tailnet 入口開頁時跳出登入框、輸入帳密後畫面不再停在「登入驗證暫時失敗」，持倉、事件、新聞可見。
 
 ---

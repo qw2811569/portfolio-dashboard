@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import argparse
 import base64
-from contextlib import contextmanager
+from collections import Counter
+from contextlib import contextmanager, ExitStack
 from datetime import datetime, timezone
 import fcntl
 import hashlib
@@ -27,7 +28,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, BinaryIO, Dict, Iterator, List, Optional, Tuple
 import urllib.error
 import urllib.request
 
@@ -1546,6 +1547,292 @@ def cmd_build(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     return 0
 
 
+LEGACY_PENDING = Path("coordination/llm-bus/pending-decisions.jsonl")
+PENDING_KEY = "PENDING_DECISIONS_PATH"
+AUDIT_KEY = "TRADE_AUDIT_LOG_DIR"
+DIVERGENCE_KEY = "STORAGE_DIVERGENCE_LOG_DIR"
+
+
+def runtime_paths(
+    cfg: Dict[str, Any], api_doc: Dict[str, Any], backup_dir: Optional[Path]
+) -> Dict[str, str]:
+    """link 與 plists 使用同一份生效路徑；不改變 knowledge 的 WORKSPACE_ROOT。"""
+    rt = Path(cfg["rt"]).resolve(strict=True)
+    releases = rt / "releases"
+    if releases.is_symlink():
+        raise MigrateError("拒絕 releases 符號連結")
+    env = api_doc.get("EnvironmentVariables") or {}
+    paths = {}
+    for key in (AUDIT_KEY, DIVERGENCE_KEY, PENDING_KEY):
+        default = rt / ("pending-decisions.jsonl" if key == PENDING_KEY else "logs")
+        value = env.get(key, str(default))
+        path = Path(str(value))
+        # is_path_inside 會比對 realpath。允許系統別名，但仍拒絕指回 release。
+        invalid = (
+            not isinstance(value, str) or value.strip() != value or not path.is_absolute()
+            or ".." in path.parts or path.is_symlink()
+            or is_path_inside(str(path), str(releases))
+            or is_path_inside(str(path), str(rt / "current"))
+            or (cfg["mode"] == "rehearsal" and not is_path_inside(str(path), str(rt)))
+        )
+        if not invalid and path.exists():
+            if key == PENDING_KEY:
+                invalid = not path.is_file() or path.stat().st_nlink != 1
+            else:
+                invalid = not path.is_dir()
+        if invalid:
+            if key in env and backup_dir is not None:
+                write_receipt(backup_dir, "runtime-path-rejected", {
+                    "ok": False, "mode": cfg["mode"], "key": key, "previous_path": str(value),
+                })
+            kind = "待決事項路徑" if key == PENDING_KEY else "日誌目錄"
+            raise MigrateError(f"拒絕不安全的{kind}：{key}")
+        paths[key] = value
+    return paths
+
+
+def require_single_file(path: Path) -> None:
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise MigrateError(f"拒絕非一般檔或多重連結：{path}")
+
+
+def legacy_files(root: Path) -> List[Tuple[Path, str]]:
+    """只辨識兩種月誌及唯一的待決事項檔。其餘一般 JSONL 只封存，不匯入。"""
+    if root.is_symlink() or not root.is_dir():
+        raise MigrateError(f"拒絕不安全的資料來源：{root}")
+    files = []
+    logs = root / "logs"
+    entries = os.listdir(root)
+    if "logs" in entries:
+        fd = os.open(logs, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            names = sorted(os.listdir(fd))
+            if not names:
+                raise MigrateError(f"無法辨識執行期日誌：{logs} 為空")
+            for name in names:
+                info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                        or name.startswith(".") or not name.endswith(".jsonl")):
+                    raise MigrateError(f"拒絕封存非一般 JSONL 檔案：{logs / name}")
+                if name.startswith("trade-audit-"):
+                    files.append((logs / name, AUDIT_KEY))
+                elif name.startswith("storage-divergence-"):
+                    files.append((logs / name, DIVERGENCE_KEY))
+        finally:
+            os.close(fd)
+
+    if "coordination" in entries:
+        pending = root / LEGACY_PENDING
+        for folder, child in ((pending.parent.parent, "llm-bus"), (pending.parent, pending.name)):
+            if folder.is_symlink() or not folder.is_dir() or os.listdir(folder) != [child]:
+                raise MigrateError(f"待決事項目錄含非預期項目：{folder}")
+        require_single_file(pending)
+        files.append((pending, PENDING_KEY))
+    return files
+
+
+def archive_release_logs(rt: Path, rel_dir: Path) -> None:
+    """先另存原件，兩項 release 驗證通過才匯入。中途失敗時可從封存重試。"""
+    try:
+        legacy_files(rel_dir)
+        entries = os.listdir(rel_dir)
+        roots = [rel_dir / name for name in ("logs", "coordination") if name in entries]
+        if not roots:
+            return
+        archive = Path(tempfile.mkdtemp(prefix=f"archived-logs-{rel_dir.name}-", dir=rt))
+        for source in roots:
+            target = archive / source.name
+            info = source.lstat()
+            source.rename(target)
+            print(f"[link] 已封存 {source} -> {target}", file=sys.stderr, flush=True)
+            if not os.path.samestat(info, target.lstat()):
+                raise MigrateError(f"封存期間目錄已被替換：{target}")
+        legacy_files(archive)
+    except OSError as exc:
+        raise MigrateError(f"無法封存執行期資料：{exc}") from exc
+
+
+def jsonl_records(stream: BinaryIO) -> Iterator[Tuple[Optional[bytes], bytes]]:
+    """合法物件回傳摘要與正文。壞行保留原始 bytes（包括行尾），不讓內容進錯誤訊息。"""
+    def reject_constant(_value: str) -> None:
+        # Python 預設接受 NaN / Infinity，API 的 JSON.parse 會拒絕。
+        raise ValueError
+
+    for raw in stream:
+        line = raw.rstrip(b"\r\n")
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line.decode("utf-8"), parse_constant=reject_constant)
+        except (ValueError, RecursionError):
+            record = None
+        if isinstance(record, dict):
+            yield hashlib.sha256(line).digest(), line
+        else:
+            yield None, raw
+
+
+@contextmanager
+def locked_append_file(path: Path, *, private: bool = False) -> Iterator[BinaryIO]:
+    if path.parent.is_symlink():
+        raise MigrateError(f"拒絕寫入符號連結目錄：{path.parent}")
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if path.is_symlink() or path.exists():
+        require_single_file(path)
+    flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+    fd = os.open(path, flags, 0o600)
+    with os.fdopen(fd, "a+b") as out:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise MigrateError(f"拒絕不安全的目的檔：{path}")
+        if private:
+            os.fchmod(fd, 0o600)
+        out.seek(0)
+        yield out
+        out.flush()
+        os.fsync(fd)
+        if not os.path.samestat(info, path.lstat()):
+            raise MigrateError(f"匯入期間目的檔被替換：{path}")
+
+
+def append_separator(stream: BinaryIO) -> bytes:
+    """僅在有新行要附加時補分隔，不修改既有殘行。"""
+    if stream.seek(0, os.SEEK_END) == 0:
+        return b""
+    stream.seek(-1, os.SEEK_END)
+    return b"" if stream.read(1) == b"\n" else b"\n"
+
+
+def append_missing_records(source: Path, dest: Path, reject_path: Path) -> Dict[str, Any]:
+    """正常與拒收資料分別以目的檔的行摘要及次數去重，重試時只補缺行。"""
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(source, flags), "rb") as src, ExitStack() as files:
+        original = os.fstat(src.fileno())
+        if not stat.S_ISREG(original.st_mode) or original.st_nlink != 1:
+            raise MigrateError(f"拒絕不安全的來源：{source}")
+        out = files.enter_context(locked_append_file(dest))
+        if os.path.samestat(original, os.fstat(out.fileno())):
+            raise MigrateError(f"來源與目的檔相同：{source}")
+        present = Counter(digest for digest, _ in jsonl_records(out))
+        invalid_dest = present.pop(None, 0)
+        separator = append_separator(out)
+        rejects = None
+        appended = duplicates = rejected = rejected_added = 0
+        for digest, data in jsonl_records(src):
+            if digest is None:
+                rejected += 1
+                if rejects is None:
+                    rejects = files.enter_context(locked_append_file(reject_path, private=True))
+                    # 最後一行可能缺 LF，之後補分隔符也不能改變該行的身分。
+                    seen_bad = Counter(hashlib.sha256(row.removesuffix(b"\n")).digest() for row in rejects)
+                    reject_sep = append_separator(rejects)
+                bad_key = hashlib.sha256(data.removesuffix(b"\n")).digest()
+                if seen_bad[bad_key]:
+                    seen_bad[bad_key] -= 1
+                    continue
+                rejects.write(reject_sep + data)
+                reject_sep = b"" if data.endswith(b"\n") else b"\n"
+                rejected_added += 1
+            elif present[digest]:
+                present[digest] -= 1
+                duplicates += 1
+            else:
+                out.write(separator + data + b"\n")
+                separator = b""
+                appended += 1
+        after = source.lstat()
+        if (not os.path.samestat(original, after) or after.st_mtime_ns != original.st_mtime_ns
+                or after.st_size != original.st_size):
+            raise MigrateError(f"匯入期間檔案有變動，請暫停寫入後重試：{source}")
+    print(f"[migrate] {source} -> {dest} 新增 {appended} 筆、重複 {duplicates} 筆、"
+          f"來源拒收 {rejected} 行、目的略過 {invalid_dest} 行", file=sys.stderr)
+    return {
+        "source": str(source), "destination": str(dest), "appended": appended,
+        "duplicates_skipped": duplicates, "destination_invalid_lines": invalid_dest,
+        "rejected_lines": rejected, "rejected_appended": rejected_added,
+        "reject_file": str(reject_path) if rejected else None,
+    }
+
+
+def runtime_warning(warnings: List[str], message: str) -> None:
+    # 雜檔名可能不是合法 UTF-8，仍須能寫入 JSON 收據。
+    message = message.encode("utf-8", "backslashreplace").decode("utf-8")
+    warnings.append(message)
+    print(f"[migrate] WARNING: {message}", file=sys.stderr)
+
+
+def merge_runtime_data(
+    rt: Path, paths: Dict[str, str], api_doc: Dict[str, Any], target_sha: Optional[str] = None
+) -> Dict[str, Any]:
+    """目標版封存必須成功。退出中的版本即使無法讀取，也不能擋住回退。"""
+    rt = rt.resolve(strict=True)
+    releases = rt / "releases"
+    report = []
+    warnings: List[str] = []
+
+    def merge_file(source: Path, key: str, sha: str) -> None:
+        dest = Path(paths[key])
+        if key != PENDING_KEY:
+            dest = dest / source.name
+        dest = dest.parent.resolve() / dest.name
+        # 現行版日後轉為封存，仍沿用同一份拒收檔。
+        reject = rt / f"rejected-logs-{sha}" / source.name
+        report.append(append_missing_records(source, dest, reject))
+
+    if target_sha:
+        prefix = f"archived-logs-{target_sha}-"
+        try:
+            for name in sorted(os.listdir(rt)):
+                if name.startswith(prefix):
+                    for source, key in legacy_files(rt / name):
+                        merge_file(source, key, target_sha)
+        except OSError as exc:
+            raise MigrateError(f"無法併入目標版封存：{exc}") from exc
+
+    # 首次遷移可能只有固定版。解析父目錄別名後才比對，current 與固定版相同時只讀一次。
+    candidates = []
+    if api_doc:
+        candidates.append(("API plist WorkingDirectory", Path(str(api_doc.get("WorkingDirectory") or ""))))
+    current = rt / "current"
+    if current.is_symlink():
+        candidates.append(("current", current))
+    visited = set()
+    for label, path in candidates:
+        try:
+            if not path.is_absolute():
+                raise MigrateError("缺少絕對路徑")
+            root = path.resolve(strict=True)
+            if root.parent != releases or not SHA40_RE.fullmatch(root.name):
+                raise MigrateError("未指向 releases 下的版本")
+            if root in visited:
+                continue
+            visited.add(root)
+            sources = legacy_files(root)
+        except (OSError, RuntimeError, ValueError) as exc:
+            runtime_warning(warnings, f"{label} 無法收集執行期資料，請人工核對 {path}：{exc}")
+            continue
+        for source, key in sources:
+            try:
+                merge_file(source, key, root.name)
+            except (OSError, RuntimeError, ValueError) as exc:
+                runtime_warning(warnings, f"{label} 匯入未完成，請人工核對 {source}：{exc}")
+    return {"runtime_files": report, "runtime_warnings": warnings}
+
+
+def warn_legacy_trade_audit(rel_dir: Path, warnings: List[str]) -> None:
+    # 只讀已驗證的程式碼，不載入或執行目標版本。
+    try:
+        code = (rel_dir / "api" / "_lib" / "trade-audit.js").read_bytes()
+    except OSError as exc:
+        runtime_warning(warnings, f"無法確認目標版支援 {AUDIT_KEY}，請依 DEPLOY §8 核對交易紀錄：{exc}")
+        return
+    if not re.search(rb"\bprocess\.env\.TRADE_AUDIT_LOG_DIR\b", code):
+        runtime_warning(warnings, "目標版早於 PD-39，交易紀錄會寫回 release 內；回到新版時由 link 併回。"
+                                  "舊版看不到外部交易紀錄，請依 DEPLOY §8 核對。")
+
+
 def cmd_link(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     sha = validate_sha40(args.sha)
     rt = Path(cfg["rt"])
@@ -1556,6 +1843,18 @@ def cmd_link(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
 
     node_bin = str(Path(cfg["toolchain_bin"]) / "node")
     verify_script = resolve_verify_script(args.verify_script)
+    backup_dir = resolve_backup_dir(cfg, args.backup_dir, required=False)
+    api_plist = Path(cfg["launch_agents_dir"]) / f"{cfg['api_label']}.plist"
+    api_doc = {}
+    if api_plist.exists() or api_plist.is_symlink():
+        try:
+            api_doc = lint_plist(api_plist, cfg["api_label"], rehearsal_rt=rehearsal_rt_for(cfg))
+        except (MigrateError, OSError) as exc:
+            raise MigrateError(
+                f"link 無法確認 API 寫入位置：{exc}。請先依備份修復 API plist 並核對三個資料路徑，再重跑 link"
+            ) from exc
+    paths = runtime_paths(cfg, api_doc, backup_dir)
+    archive_release_logs(rt, rel_dir)
     run_cmd([node_bin, str(verify_script), "--verify", str(rel_dir)])
 
     cd_puller = load_cd_puller(Path(cfg["cd_puller_dir"]))
@@ -1563,9 +1862,15 @@ def cmd_link(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     if not ok:
         raise MigrateError(f"verify_sha256sums 失敗：{detail}")
 
-    backup_dir = resolve_backup_dir(cfg, args.backup_dir, required=False)
+    report = merge_runtime_data(rt, paths, api_doc, target_sha=sha)
+    warn_legacy_trade_audit(rel_dir, report["runtime_warnings"])
     if backup_dir is not None and backup_dir.is_dir():
         invalidate_receipts(backup_dir, steps=receipt_steps_from("link"))
+    elif report["runtime_files"] or report["runtime_warnings"]:
+        # 未指定備份目錄時只記錄合併結果與警告，不能替代成功切版的 receipt-link.json。
+        atomic_write_json(rt / "receipt-link-runtime.json", {
+            "step": "link-runtime", "at_utc": utc_now_iso(), "sha": sha, **report,
+        })
 
     cur_link = rt / "current"
     cd_puller.atomic_symlink(rel_dir, cur_link)
@@ -1576,7 +1881,8 @@ def cmd_link(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
         write_receipt(
             backup_dir,
             "link",
-            {"ok": True, "mode": cfg["mode"], "sha": sha, "current_link": str(cur_link), "target": realpath_str(str(cur_link))},
+            {"ok": True, "mode": cfg["mode"], "sha": sha, "current_link": str(cur_link),
+             "target": realpath_str(str(cur_link)), **report},
         )
     print(realpath_str(str(cur_link)))
     return 0
@@ -1944,6 +2250,8 @@ def cmd_plists(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
     node_bin = str(Path(cfg["toolchain_bin"]) / "node")
     cur_str = str(cur_link)
 
+    paths = runtime_paths(cfg, api_doc, backup_dir)
+    old_api_doc = api_doc.copy()
     api_doc["ProgramArguments"] = [node_bin, f"{cur_str}/scripts/vercel-api-server.mjs"]
     api_doc["WorkingDirectory"] = cur_str
     api_env = dict(api_doc.get("EnvironmentVariables") or {})
@@ -1954,6 +2262,7 @@ def cmd_plists(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
             api_env.pop(key, None)
             removed_keys.append(key)
     api_env["PORT"] = cfg["api_port"]
+    api_env.update(paths)
     if cfg["override_deploy_env_dir"]:
         api_env["DEPLOY_ENV_DIR"] = cfg["override_deploy_env_dir"]
     if cfg["override_storage_dir"]:
@@ -2012,6 +2321,7 @@ def cmd_plists(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
 
     invalidate_receipts(backup_dir, steps=receipt_steps_from("plists"))
 
+    report = merge_runtime_data(rt, paths, old_api_doc)
     atomic_write_bytes(api_plist, api_bytes, mode=api_mode)
     atomic_write_bytes(web_plist, web_bytes, mode=web_mode)
 
@@ -2026,7 +2336,11 @@ def cmd_plists(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
             "api_plist": str(api_plist),
             "web_plist": str(web_plist),
             "removed_env_keys": removed_keys,
-            "set_env_keys": ["PORT", "EXPECTED_REPO_DIR", "LOAD_LOCAL_DOTENV"],
+            **report,
+            "set_env_keys": [
+                "PORT", "EXPECTED_REPO_DIR", "LOAD_LOCAL_DOTENV",
+                "STORAGE_DIVERGENCE_LOG_DIR", "TRADE_AUDIT_LOG_DIR", "PENDING_DECISIONS_PATH",
+            ],
             "web_port": cfg["web_port"],
             "web_host": cfg["web_host"],
             "web_proxy_configured": any(k in web_env for k in WEB_PROXY_FILE_ENV),

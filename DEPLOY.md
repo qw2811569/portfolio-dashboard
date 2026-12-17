@@ -395,7 +395,31 @@ ls -la "${WATCH_PLIST}" 2>&1 || true
 
 ## 8. 回退步驟
 
-> **⚠️ 已接上拉取式 CD 者勿用本節**：若本機已照 [deploy/cd/MIGRATION.md](deploy/cd/MIGRATION.md) 遷移至 `current` symlink，請依 [deploy/cd/MIGRATION.md](deploy/cd/MIGRATION.md) 第 7 節退回（先持鎖關閉 `registry.json` 再還原舊 plist）；直接套用本節第 8.1／8.2 節會把 plist 裝回固定 `releases/<sha>` 且未停用 `cd-puller`。
+> **已接拉取式 CD 的環境請跳過 §8.1、§8.2。** 這兩節只適用固定版 plist。要撤回整套 CD 遷移，依 [MIGRATION.md §7](deploy/cd/MIGRATION.md) 先持鎖停用 PD 再還原。仍使用 `current` 換版或回退時，依下列步驟保留執行期紀錄。
+
+**CD 換版、回退與既有紀錄**
+
+1. 由獲授權的操作者依 [MIGRATION.md §3、§4](deploy/cd/MIGRATION.md) 停用 PD 自動換版，暫停相關寫入，備份來源和目的檔。使用新版遷移工具及原 `--backup-dir`。已有服務也要重跑 `plists` 和 `reload`，由後者透過 `launchctl` 卸載及重新載入服務。只切換 `current` 不會更新環境變數。
+2. `link` 將目標版頂層只有一般 `*.jsonl` 的 `logs/`、只含 `llm-bus/pending-decisions.jsonl` 的 `coordination/` 分別整包移到 `<runtime>/archived-logs-<sha>-<隨機值>/`，並印出位置。原有 `--verify` 和 `verify_sha256sums` 都通過後，才併入該版本的封存。目標版封存必須成功併入才能切換。
+3. 交易紀錄和差異日誌按原檔名附加到 `<runtime>/logs/`，待決事項附加到 `<runtime>/pending-decisions.jsonl`。若 plist 已指定安全且在 releases 外的絕對路徑，分別沿用 `TRADE_AUDIT_LOG_DIR`、`STORAGE_DIVERGENCE_LOG_DIR`、`PENDING_DECISIONS_PATH`。核對新舊紀錄都能讀到，再依 §5、§6 完成驗收及恢復寫入。
+
+**現行版與固定版**只作為補收資料的來源。`link` 和 `plists` 會嘗試讀取切換前的 `current` 和 API plist 指向的版本。遇到雜檔、空的日誌目錄、來源仍在寫入或無法安全匯入時，會印出警告並記在收據的 `runtime_warnings`，繼續切換或更新 plist。請保留警告所列的來源，按下方人工合併步驟核對缺漏。切換後重跑命令可能已找不到原來的來源。
+
+**回退到 PD-39 之前的版本**時，`link` 若偵測不到目標程式讀取 `TRADE_AUDIT_LOG_DIR`，會警告並照常切換。舊版預設只讀寫 `<舊版>/logs/`，回退期間看不到版本外的交易紀錄。回到新版時，`link` 會從當時的 `current` 嘗試併回舊版新增的紀錄。按以下步驟核對或人工回寫。
+
+1. 先停寫並備份雙方的 `trade-audit-YYYY-MM.jsonl`。依 plist 確認版本外的位置（預設 `<runtime>/logs/`）。若舊版另有 `WORKSPACE_ROOT`，先確認實際日誌位置。
+2. 回退期間若必須在舊版查歷史交易，在 `link` 驗證並切換後、恢復服務前，依下方人工合併方式從外部同名月誌補到舊版的日誌目錄。只附加缺少的紀錄，保留外部原件。這些執行期日誌會讓直接執行的 `--verify` 拒絕該版，之後切換仍須使用新版 `link`。
+3. 回到新版後，核對收據和回退期間最後一筆交易。若有警告或缺漏，從備份或舊版月誌反向補入外部同名檔，核對新版可讀、未重複，再恢復寫入。
+
+**遇到壞行時**，`link` 和 `plists` 會繼續匯入正常紀錄。來源中無法解析的非空行或非 JSON 物件會以原始位元組附加到 `<runtime>/rejected-logs-<來源 sha>/<原檔名>`（權限 `0600`），同一份來源重跑不會重複寫入。目的檔既有壞行只略過並計數，保留原文。若目的檔尾端缺換行，僅在附加新資料時補換行。目標版封存的拒收檔無法安全寫入時仍會中止。
+
+查看 `receipt-link.json` 或 `receipt-plists.json` 的 `runtime_files`。每個成功處理的來源檔列出拒收行數 `rejected_lines`、本次新增拒收行數 `rejected_appended`、拒收檔位置 `reject_file`、目的檔略過行數 `destination_invalid_lines`、重複略過筆數 `duplicates_skipped`。沒有備份目錄的 `link` 若有合併紀錄或警告，會另寫 `<runtime>/receipt-link-runtime.json`。請核對 SHA 和時間，該檔只記錄合併結果與警告。封存、拒收檔與收據都要保留至回退觀察期結束，核對資料和備份後再依授權清理。
+
+**待決事項**按附加順序重建。自動合併前先核對同一 ID 的事件順序，避免舊的待決紀錄接在較新的回答後面，讓已回答的問題重新出現。讀取端仍會拒絕目的檔中的壞行。`destination_invalid_lines` 非零時，須另行核對、修復並驗證讀取。
+
+**目標版驗證或封存合併失敗時**，`link` 會保留封存且不切換 `current`。先人工核對失敗的 SHA、封存內容與兩道驗證的錯誤，確認版本完整性後才重跑。若有部分紀錄已附加，重跑會依逐行 SHA-256 和出現次數補齊缺行。勿清空目的檔或整包重複串接。
+
+如需人工合併，保持停寫，另存雙方原件。只處理已核實來源的 `logs/trade-audit-*.jsonl`、`logs/storage-divergence-*.jsonl` 和 `coordination/llm-bus/pending-decisions.jsonl`。逐檔核對上列有效目的路徑，逐行解析 JSON 物件，排除換行符後比對原文摘要和次數。按來源順序只附加不足的筆數，檔尾若沒有換行先補換行。遇到殘行或同一待決事項的狀態衝突，先停下核實事件順序。核對原有前綴未變、交易紀錄、差異日誌和待決事項都可讀，再重跑原步驟確認新增零筆。其餘檔案留在封存。
 
 **原則：舊 release 目錄（如 `e8b734d5.../api-release` 或先前已覆蓋驗證過之 `<PREV_SHA>`）於回退觀察期結束前保留不刪。不可變 release 一旦打包完成便已包含完整覆蓋產物，切回舊 release 不需重新套用對照檔；若在打包或驗收階段發現對照檔內容有誤，應修正 `private-overlay.json` 後另建乾淨 release 目錄，禁止原地修改已上線的 release 目錄。**
 

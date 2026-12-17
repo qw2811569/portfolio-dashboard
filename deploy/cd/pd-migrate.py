@@ -1756,42 +1756,81 @@ def append_missing_records(source: Path, dest: Path, reject_path: Path) -> Dict[
     }
 
 
+def runtime_warning(warnings: List[str], message: str) -> None:
+    # 雜檔名可能不是合法 UTF-8，仍須能寫入 JSON 收據。
+    message = message.encode("utf-8", "backslashreplace").decode("utf-8")
+    warnings.append(message)
+    print(f"[migrate] WARNING: {message}", file=sys.stderr)
+
+
 def merge_runtime_data(
     rt: Path, paths: Dict[str, str], api_doc: Dict[str, Any], target_sha: Optional[str] = None
-) -> List[Dict[str, Any]]:
-    """切換前先收舊版與現行版資料。link 只重讀本次已驗證版本的封存。"""
+) -> Dict[str, Any]:
+    """目標版封存必須成功。退出中的版本即使無法讀取，也不能擋住回退。"""
+    rt = rt.resolve(strict=True)
+    releases = rt / "releases"
+    report = []
+    warnings: List[str] = []
+
+    def merge_file(source: Path, key: str, sha: str) -> None:
+        dest = Path(paths[key])
+        if key != PENDING_KEY:
+            dest = dest / source.name
+        dest = dest.parent.resolve() / dest.name
+        # 現行版日後轉為封存，仍沿用同一份拒收檔。
+        reject = rt / f"rejected-logs-{sha}" / source.name
+        report.append(append_missing_records(source, dest, reject))
+
+    if target_sha:
+        prefix = f"archived-logs-{target_sha}-"
+        try:
+            for name in sorted(os.listdir(rt)):
+                if name.startswith(prefix):
+                    for source, key in legacy_files(rt / name):
+                        merge_file(source, key, target_sha)
+        except OSError as exc:
+            raise MigrateError(f"無法併入目標版封存：{exc}") from exc
+
+    # 首次遷移可能只有固定版。解析父目錄別名後才比對，current 與固定版相同時只讀一次。
+    candidates = []
+    if api_doc:
+        candidates.append(("API plist WorkingDirectory", Path(str(api_doc.get("WorkingDirectory") or ""))))
+    current = rt / "current"
+    if current.is_symlink():
+        candidates.append(("current", current))
+    visited = set()
+    for label, path in candidates:
+        try:
+            if not path.is_absolute():
+                raise MigrateError("缺少絕對路徑")
+            root = path.resolve(strict=True)
+            if root.parent != releases or not SHA40_RE.fullmatch(root.name):
+                raise MigrateError("未指向 releases 下的版本")
+            if root in visited:
+                continue
+            visited.add(root)
+            sources = legacy_files(root)
+        except (OSError, RuntimeError, ValueError) as exc:
+            runtime_warning(warnings, f"{label} 無法收集執行期資料，請人工核對 {path}：{exc}")
+            continue
+        for source, key in sources:
+            try:
+                merge_file(source, key, root.name)
+            except (OSError, RuntimeError, ValueError) as exc:
+                runtime_warning(warnings, f"{label} 匯入未完成，請人工核對 {source}：{exc}")
+    return {"runtime_files": report, "runtime_warnings": warnings}
+
+
+def warn_legacy_trade_audit(rel_dir: Path, warnings: List[str]) -> None:
+    # 只讀已驗證的程式碼，不載入或執行目標版本。
     try:
-        rt = rt.resolve(strict=True)
-        releases = rt / "releases"
-        roots: List[Path] = []
-        if target_sha:
-            prefix = f"archived-logs-{target_sha}-"
-            roots.extend(rt / name for name in sorted(os.listdir(rt)) if name.startswith(prefix))
-        # 首次遷移時可能尚無 current，API plist 仍指向固定版本。
-        working = Path(str(api_doc.get("WorkingDirectory") or ""))
-        if working.parent == releases and SHA40_RE.fullmatch(working.name) and working.exists():
-            roots.append(working)
-        current = rt / "current"
-        if current.is_symlink():
-            live = current.resolve(strict=True)
-            if live.parent != releases or not SHA40_RE.fullmatch(live.name):
-                raise MigrateError("current 未指向 releases 下的版本")
-            roots.append(live)
-        report = []
-        for root in dict.fromkeys(roots):
-            # 同一版從 live 轉為封存後仍使用同一份拒收檔，絕不寫入 release。
-            sha = root.name if root.parent == releases else target_sha
-            reject_dir = rt / f"rejected-logs-{sha}"
-            for source, key in legacy_files(root):
-                dest = Path(paths[key])
-                if key != PENDING_KEY:
-                    dest = dest / source.name
-                # plist 保留原值，開檔時使用已通過隔離檢查的父目錄實體位置。
-                dest = dest.parent.resolve() / dest.name
-                report.append(append_missing_records(source, dest, reject_dir / source.name))
-        return report
+        code = (rel_dir / "api" / "_lib" / "trade-audit.js").read_bytes()
     except OSError as exc:
-        raise MigrateError(f"無法併入執行期資料：{exc}") from exc
+        runtime_warning(warnings, f"無法確認目標版支援 {AUDIT_KEY}，請依 DEPLOY §8 核對交易紀錄：{exc}")
+        return
+    if not re.search(rb"\bprocess\.env\.TRADE_AUDIT_LOG_DIR\b", code):
+        runtime_warning(warnings, "目標版早於 PD-39，交易紀錄會寫回 release 內；回到新版時由 link 併回。"
+                                  "舊版看不到外部交易紀錄，請依 DEPLOY §8 核對。")
 
 
 def cmd_link(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
@@ -1824,12 +1863,13 @@ def cmd_link(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
         raise MigrateError(f"verify_sha256sums 失敗：{detail}")
 
     report = merge_runtime_data(rt, paths, api_doc, target_sha=sha)
+    warn_legacy_trade_audit(rel_dir, report["runtime_warnings"])
     if backup_dir is not None and backup_dir.is_dir():
         invalidate_receipts(backup_dir, steps=receipt_steps_from("link"))
-    elif report:
-        # 未指定備份目錄時只記錄合併結果，不能替代成功切版的 receipt-link.json。
+    elif report["runtime_files"] or report["runtime_warnings"]:
+        # 未指定備份目錄時只記錄合併結果與警告，不能替代成功切版的 receipt-link.json。
         atomic_write_json(rt / "receipt-link-runtime.json", {
-            "step": "link-runtime", "at_utc": utc_now_iso(), "sha": sha, "runtime_files": report,
+            "step": "link-runtime", "at_utc": utc_now_iso(), "sha": sha, **report,
         })
 
     cur_link = rt / "current"
@@ -1842,7 +1882,7 @@ def cmd_link(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
             backup_dir,
             "link",
             {"ok": True, "mode": cfg["mode"], "sha": sha, "current_link": str(cur_link),
-             "target": realpath_str(str(cur_link)), "runtime_files": report},
+             "target": realpath_str(str(cur_link)), **report},
         )
     print(realpath_str(str(cur_link)))
     return 0
@@ -2296,7 +2336,7 @@ def cmd_plists(cfg: Dict[str, Any], args: argparse.Namespace) -> int:
             "api_plist": str(api_plist),
             "web_plist": str(web_plist),
             "removed_env_keys": removed_keys,
-            "runtime_files": report,
+            **report,
             "set_env_keys": [
                 "PORT", "EXPECTED_REPO_DIR", "LOAD_LOCAL_DOTENV",
                 "STORAGE_DIVERGENCE_LOG_DIR", "TRADE_AUDIT_LOG_DIR", "PENDING_DECISIONS_PATH",

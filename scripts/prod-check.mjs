@@ -244,7 +244,7 @@ async function logCounts(file, now, web = false) {
 const storePages = ['page-holdings', 'page-events', 'page-watchlist']
 const errorClasses = new Set([
   'EACCES', 'EPERM', 'ENOENT', 'ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND',
-  'ERR_MODULE_NOT_FOUND', 'STORAGE_PRIMARY_NOT_CONFIGURED', 'REMOTE_CORRUPT', 'LOCAL_CORRUPT',
+  'ERR_MODULE_NOT_FOUND', 'REMOTE_CORRUPT', 'LOCAL_CORRUPT',
   'AbortError', 'TimeoutError', 'TypeError', 'SyntaxError', 'RangeError', 'ApiError', 'FetchError',
 ])
 
@@ -280,6 +280,8 @@ async function readStores(today, send) {
     throw Object.assign(new Error(), { code: 'ENOENT' })
   const { loadDotEnvLocal } = await import('./vercel-api-server-runtime.mjs')
   loadDotEnvLocal({ repoDir })
+  const { PRIMARY_STORE_NOT_CONFIGURED_CODE } = await import('../api/_lib/singleton-store.js')
+  errorClasses.add(PRIMARY_STORE_NOT_CONFIGURED_CODE)
 
   async function portfolios() {
     const { loadActivePortfolioIds } = await import('../api/cron/snapshot-portfolios.js')

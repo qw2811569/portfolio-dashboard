@@ -408,6 +408,16 @@ it('reads every active portfolio from the API stores and returns only anonymous 
   })
 })
 
+it('reports only the store error code when production has no primary configured', () => {
+  write('config/.env.local', 'PD_STORAGE_LOCAL_ONLY=0\n')
+  const items = check()
+  for (const id of storePages)
+    expect(items[id]).toMatchObject({
+      status: 'read_error',
+      detail: 'STORAGE_PRIMARY_NOT_CONFIGURED',
+    })
+})
+
 it('fails closed on missing configuration, absent snapshots and malformed payloads', () => {
   const key = 'store/portfolio-snapshots/portfolios__sample__snapshots__2026-12-11.json'
   fs.unlinkSync(path.join(root, key))

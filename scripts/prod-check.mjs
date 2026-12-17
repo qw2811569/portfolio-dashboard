@@ -1,15 +1,16 @@
 // Keep SDK imports, credentials and diagnostics in the read-only child.
-import { execFileSync, fork } from 'node:child_process'
+import { execFile, fork } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
-import { parseArgs } from 'node:util'
+import { parseArgs, promisify } from 'node:util'
 import { isMarketHoliday } from '../src/lib/twse-holidays.js'
-import { loadDotEnvLocal } from './vercel-api-server-runtime.mjs'
 
 const runtime = '/Volumes/JCV-Projects/runtime/portfolio-dashboard'
+const defaultDataDir = process.env.PD_PROD_CHECK_DEFAULT_DATA_DIR || path.join(runtime, 'data')
+const execFileAsync = promisify(execFile)
 const dayMs = 86400000
 const taipei = (ms) => new Date(ms + 8 * 3600000).toISOString().slice(0, 19) + '+08:00'
 const day = (ms) => taipei(ms).slice(0, 10)
@@ -267,16 +268,17 @@ const readOptions = {
   },
   unlinkImpl: async () => {},
   scheduleBackgroundTask: () => {},
-  logger: {},
+  logger: { info() {}, warn() {}, error() {}, debug() {} },
 }
 
-async function readStores(today) {
+async function readStores(today, send) {
   // Local path resolvers also attempt chmod on read. Never enter them with write access.
   if (!process.permission || process.execArgv.some((arg) => arg.startsWith('--allow-fs-write')))
     throw new Error()
   const repoDir = process.env.DEPLOY_ENV_DIR
   if (!path.isAbsolute(repoDir || '') || !fs.existsSync(path.join(repoDir, '.env.local')))
     throw Object.assign(new Error(), { code: 'ENOENT' })
+  const { loadDotEnvLocal } = await import('./vercel-api-server-runtime.mjs')
   loadDotEnvLocal({ repoDir })
 
   async function portfolios() {
@@ -332,32 +334,35 @@ async function readStores(today) {
   }
   await Promise.all(
     storePages.map(async (id) => {
+      let result
       try {
         const reads = await readers[id]()
-        process.send({ id, result: { reads, latest: maxDate(reads.map((row) => row.latest)) } })
+        result = { reads, latest: maxDate(reads.map((row) => row.latest)) }
       } catch (error) {
-        process.send({ id, result: readFailure(error) })
+        result = readFailure(error)
       }
+      await send({ id, result })
     })
   )
 }
 
-function storeEnvironment(data) {
+async function storeEnvironment(data) {
   // The scheduled CLI can start from / with no launchd variables. Resolve only
   // the two directory settings, never dump the plist or fall back to cwd.
   const env = { HOME: os.homedir(), TZ: 'Asia/Taipei', NODE_ENV: 'production' }
   if (process.env.DEPLOY_ENV_DIR) {
     env.DEPLOY_ENV_DIR = process.env.DEPLOY_ENV_DIR
     env.STORAGE_LOCAL_DATA_DIR = process.env.STORAGE_LOCAL_DATA_DIR || path.resolve(data)
-  } else if (data === path.join(runtime, 'data')) {
-    const plist = path.join(env.HOME, 'Library/LaunchAgents/local.jcv.pd-api.plist')
+  } else if (path.isAbsolute(defaultDataDir) && path.resolve(data) === path.resolve(defaultDataDir)) {
+    const plist =
+      process.env.PD_PROD_CHECK_API_PLIST ||
+      path.join(env.HOME, 'Library/LaunchAgents/local.jcv.pd-api.plist')
+    if (!path.isAbsolute(plist)) throw new TypeError()
     for (const key of ['DEPLOY_ENV_DIR', 'STORAGE_LOCAL_DATA_DIR']) {
       const args = ['-extract', 'EnvironmentVariables.' + key, 'raw', plist]
-      env[key] = execFileSync('/usr/bin/plutil', args, {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-        timeout: 1000,
-      }).trim()
+      const { stdout } = await execFileAsync('/usr/bin/plutil', args, { timeout: 1000 })
+      env[key] = stdout.trim()
+      if (!path.isAbsolute(env[key])) throw new TypeError()
     }
   }
   if (!path.isAbsolute(env.STORAGE_LOCAL_DATA_DIR || '')) throw new TypeError()
@@ -370,7 +375,7 @@ async function probeStores(data, today) {
   try {
     const child = fork(import.meta.filename, ['--store-reads', today], {
       cwd: path.dirname(import.meta.dirname),
-      env: storeEnvironment(data),
+      env: await storeEnvironment(data),
       execArgv: [...process.execArgv, '--permission', '--allow-fs-read=*'],
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
       timeout: 10000,
@@ -381,7 +386,8 @@ async function probeStores(data, today) {
     })
     await new Promise((resolve, reject) => {
       child.once('error', reject)
-      child.once('exit', (_, signal) => {
+      // exit can precede the final IPC message. Only fill missing pages after close.
+      child.once('close', (_, signal) => {
         if (signal === 'SIGKILL') failure = readFailure({ code: 'ETIMEDOUT' })
         resolve()
       })
@@ -580,17 +586,18 @@ async function check(data, logs, now) {
 
 async function main() {
   if (process.send && process.argv[2] === '--store-reads') {
+    const send = promisify(process.send.bind(process))
     try {
-      await readStores(process.argv[3])
+      await readStores(process.argv[3], send)
     } catch (error) {
-      for (const id of storePages) process.send({ id, result: readFailure(error) })
+      await Promise.all(storePages.map((id) => send({ id, result: readFailure(error) })))
     }
-    process.disconnect()
-    return
+    // All send callbacks completed. SDK timers must not hold this child open.
+    process.exit(0)
   }
   const { values } = parseArgs({
     options: {
-      'data-dir': { type: 'string', default: path.join(runtime, 'data') },
+      'data-dir': { type: 'string', default: defaultDataDir },
       'log-dir': { type: 'string', default: path.join(runtime, 'logs') },
       now: { type: 'string' },
     },

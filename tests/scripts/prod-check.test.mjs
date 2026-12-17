@@ -58,7 +58,9 @@ function digest() {
 const storePages = ['page-holdings', 'page-events', 'page-watchlist']
 const brokenStores = `
   import { registerHooks } from 'node:module'
-  const fail = () => {
+  const fail = (...args) => {
+    const { logger } = args.at(-1)
+    for (const level of ['info', 'warn', 'error', 'debug']) logger[level]('PRIVATE_MARKER')
     console.warn('PRIVATE_MARKER from SDK')
     throw Object.assign(new Error('PRIVATE_MARKER/path'), { code: 'EACCES' })
   }
@@ -82,7 +84,15 @@ function run(
   health = { ok: true, apiRoot: path.resolve('api') },
   entry = script,
   webStatus = 200,
-  preload = ''
+  preload = '',
+  {
+    data = path.join(root, 'data'),
+    storeEnv = {
+      DEPLOY_ENV_DIR: path.join(root, 'config'),
+      STORAGE_LOCAL_DATA_DIR: path.join(root, 'store'),
+    },
+    timeout = 6000,
+  } = {}
 ) {
   const mock = `${preload}
     const called = new Set()
@@ -104,8 +114,7 @@ function run(
       '--import',
       'data:text/javascript,' + encodeURIComponent(mock),
       entry,
-      '--data-dir',
-      path.join(root, 'data'),
+      ...(data === null ? [] : ['--data-dir', data]),
       '--log-dir',
       path.join(root, 'logs'),
       '--now',
@@ -118,11 +127,10 @@ function run(
         PATH: '/usr/bin:/bin',
         TZ: 'Asia/Taipei',
         LANG: 'en_US.UTF-8',
-        DEPLOY_ENV_DIR: path.join(root, 'config'),
-        STORAGE_LOCAL_DATA_DIR: path.join(root, 'store'),
+        ...storeEnv,
       },
       encoding: 'utf8',
-      timeout: 6000,
+      timeout,
     }
   )
 }
@@ -155,6 +163,135 @@ it('rejects all three failed store reads even when API health is green', () => {
   expect(storePages.map((id) => items[id].status)).toEqual(Array(3).fill('read_error'))
   for (const id of storePages) expect(items[id].detail).toBe('EACCES')
 })
+
+it('waits for the last IPC message between exit and close', () => {
+  const preload = `
+    import cp from 'node:child_process'
+    import { EventEmitter } from 'node:events'
+    import { syncBuiltinESMExports } from 'node:module'
+    cp.fork = () => {
+      const child = new EventEmitter()
+      const send = id => child.emit('message', { id, result: { latest: '2026-12-11', reads: [] } })
+      setImmediate(() => {
+        send('page-holdings')
+        send('page-events')
+        child.emit('exit', 0, null)
+        setImmediate(() => {
+          send('page-watchlist')
+          child.emit('close', 0, null)
+        })
+      })
+      return child
+    }
+    syncBuiltinESMExports()
+  `
+  const items = check(now, undefined, script, 200, preload)
+  for (const id of storePages) expect(items[id].latest).toBe('2026-12-11')
+})
+
+it('keeps the main report available if importing the env loader fails', () => {
+  const preload = `
+    import { registerHooks } from 'node:module'
+    registerHooks({
+      load(url, context, next) {
+        if (url.endsWith('/vercel-api-server-runtime.mjs')) throw new RangeError('PRIVATE_MARKER')
+        return next(url, context)
+      },
+    })
+  `
+  const items = check(now, undefined, script, 200, preload)
+  expect(items['svc-api'].status).toBe('ok')
+  for (const id of storePages)
+    expect(items[id]).toMatchObject({ status: 'read_error', detail: 'RangeError' })
+})
+
+function scheduledEnv(omit) {
+  const directories = {
+    DEPLOY_ENV_DIR: path.join(root, 'config'),
+    STORAGE_LOCAL_DATA_DIR: path.join(root, 'store'),
+  }
+  const entries = Object.entries(directories)
+    .filter(([key]) => key !== omit)
+    .map(([key, value]) => `<key>${key}</key><string>${value}</string>`)
+    .join('')
+  write(
+    'launch/PRIVATE_MARKER.plist',
+    `<?xml version="1.0" encoding="UTF-8"?>
+    <plist version="1.0"><dict><key>EnvironmentVariables</key><dict>${entries}</dict></dict></plist>`
+  )
+  return {
+    PD_PROD_CHECK_DEFAULT_DATA_DIR: path.join(root, 'scheduled-data'),
+    PD_PROD_CHECK_API_PLIST: path.join(root, 'launch/PRIVATE_MARKER.plist'),
+  }
+}
+
+it.runIf(process.platform === 'darwin')('reads the default data path with or without a trailing slash via plutil', () => {
+  const storeEnv = scheduledEnv()
+  const before = digest()
+  for (const data of [null, storeEnv.PD_PROD_CHECK_DEFAULT_DATA_DIR + '/']) {
+    const items = check(now, undefined, script, 200, '', { data, storeEnv })
+    for (const id of storePages) expect(items[id].status).toBe('ok')
+  }
+  expect(digest()).toBe(before)
+})
+
+it.runIf(process.platform === 'darwin')('fails closed if either plist directory is absent', () => {
+  for (const key of ['DEPLOY_ENV_DIR', 'STORAGE_LOCAL_DATA_DIR']) {
+    const storeEnv = scheduledEnv(key)
+    const items = check(now, undefined, script, 200, '', { data: null, storeEnv })
+    expect(items['svc-api'].status).toBe('ok')
+    for (const id of storePages) expect(items[id].status).toBe('read_error')
+  }
+})
+
+it('does not consult the plist for a non-default data directory without DEPLOY_ENV_DIR', () => {
+  const preload = `
+    import cp from 'node:child_process'
+    import { syncBuiltinESMExports } from 'node:module'
+    cp.execFile = cp.execFileSync = () => process.exit(8)
+    syncBuiltinESMExports()
+  `
+  const items = check(now, undefined, script, 200, preload, { storeEnv: scheduledEnv() })
+  for (const id of storePages) expect(items[id].status).toBe('read_error')
+})
+
+it('rejects write permission before loading the stores', () => {
+  const preload = `
+    if (!process.send) process.execArgv.push('--allow-fs-write=' + process.env.HOME + '/unused')
+  `
+  const items = check(now, undefined, script, 200, preload)
+  for (const id of storePages)
+    expect(items[id]).toMatchObject({ status: 'read_error', detail: 'Error' })
+})
+
+it('flushes all three replies without waiting for a lingering SDK timer', () => {
+  const preload = `
+    if (process.send) {
+      setInterval(() => {}, 60000)
+      const send = process.send.bind(process)
+      process.send = (message, callback) => setTimeout(() => send(message, callback), 30)
+    }
+  `
+  const items = check(now, undefined, script, 200, preload)
+  for (const id of storePages) expect(items[id].status).toBe('ok')
+})
+
+it('keeps completed reads when a hung reader is killed at the deadline', () => {
+  const preload = `
+    import { registerHooks } from 'node:module'
+    registerHooks({
+      load(url, context, next) {
+        if (!url.endsWith('/daily-events-store.js')) return next(url, context)
+        const source = 'export function readDailyEventsSnapshot() { return new Promise(r => setTimeout(r, 60000)) }'
+        return { source, format: 'module', shortCircuit: true }
+      },
+    })
+  `
+  const items = check(now, undefined, script, 200, preload, { timeout: 16000 })
+  expect(items['page-events']).toMatchObject({ status: 'read_error', detail: 'ETIMEDOUT' })
+  expect(items['page-holdings'].status).toBe('ok')
+  expect(items['page-watchlist'].status).toBe('ok')
+}, 20000)
 
 it('never prints error messages, SDK warnings or paths, even alongside log errors', () => {
   write('logs/pd-api.err.log', '[twse] failed')

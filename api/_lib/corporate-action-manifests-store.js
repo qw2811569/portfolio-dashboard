@@ -376,6 +376,7 @@ export async function readManifestVersion(sourceKey, options = {}) {
  *    raw arrays (`{ ok: true }`), so a coverage whose bytes carry a target event cannot be
  *    published as empty;
  * 2. `manifestVersion` must be exactly head.version + 1 (or 1 with no head);
+ *    With reuseUnchanged, identical replayed content returns the verified current pin instead.
  * 3. create `v{N}.json` create-only (a second writer racing for the same N loses: conflict);
  * 4. CAS the head from the version token read in step 2 — a head that moved meanwhile is
  *    `manifest_head_conflict` (the immutable version stays; the caller re-reads and republishes
@@ -407,6 +408,18 @@ export async function publishManifest(manifest, options = {}) {
   const expectedVersion = current ? current.head.version + 1 : 1
   if (manifest.manifestVersion !== expectedVersion) {
     throw typedError(MANIFEST_HEAD_CONFLICT, `manifestVersion must be ${expectedVersion} (head is ${current ? current.head.version : 'absent'}), got ${manifest.manifestVersion}`)
+  }
+  // A scan is not a correction. Compare all bytes except the proposed version, after
+  // replay and the version fence. Never pin the mutable head or trust it without readback.
+  if (options.reuseUnchanged && current) {
+    const { version, manifestKey, manifestHash } = current.head
+    if (hashRecord({ ...manifest, manifestVersion: version }) === manifestHash) {
+      if (manifestKey !== getManifestVersionKey(manifest, version))
+        throw typedError(MANIFEST_INVALID, 'head does not name the expected manifest version')
+      const pinned = await readManifestVersion(manifestKey, { ...options, expectedHash: manifestHash })
+      if (!pinned) throw typedError(MANIFEST_RAW_MISSING, `${manifestKey}: head references a missing version`)
+      return { sourceKey: manifestKey, sourceRecordHash: manifestHash, version }
+    }
   }
   const sourceKey = getManifestVersionKey(manifest, manifest.manifestVersion)
   const sourceRecordHash = hashRecord(manifest)

@@ -1125,21 +1125,20 @@ export async function runPortfolio(input) {
         let rescan = false
         for (;;) {
           try {
+            // Only our own switch leaves us holding the new generation's lease. A concurrent
+            // completion must retain its terminal receipt and must not append any observations.
             if (ctx.working.head.stalePending && !rescan) {
-              await completedStep(revisionResume)
-              return
+              if ((await completedStep(revisionResume)) !== 'switched') return
+              break
             }
             if (ctx.working.head.latestObservationDate === null) break
             setStage('revision_scan')
             const diffs = await completedStep(() => scanGeneration(ctx.plan))
             if (diffs.length) {
-              await completedStep(() => revisionStart(diffs))
-              return
-            }
-            if (ctx.working.head.stalePending) {
+              if ((await completedStep(() => revisionStart(diffs))) !== 'switched') return
+            } else if (ctx.working.head.stalePending) {
               // evidence reverted to G's bytes while an attempt is pending: finish that attempt as is
-              await completedStep(revisionResume)
-              return
+              if ((await completedStep(revisionResume)) !== 'switched') return
             }
             break
           } catch (error) {

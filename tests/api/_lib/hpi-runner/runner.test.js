@@ -906,10 +906,10 @@ describe('hpi-runner/runner · revision (W6), resume, upgrade (W7) and the repai
     const plan2 = gcs.read(store.planKey(MODE, PID, head.planHash))
     expect(plan2.revisionOf).toMatchObject({ oldPlanHash: G, attempt: 2 })
     expect(plan2.revisionOf.scanDigest).not.toBe(marker1.scanDigest)
-    // rows: attempt 2 rebuilt all four days on the new generation
+    // Attempt 2 rebuilds all four days, then appends the target on that generation.
     expect(
       entry.dates.filter((r) => r.planHash === head.planHash).map((r) => r.observationDate)
-    ).toEqual(ECONOMIC_DATES.slice(0, 4))
+    ).toEqual(ECONOMIC_DATES.slice(0, 5))
     // attempt 1 stays active (deferred abandon), G retired in this run
     expect(gcs.read(store.planKey(MODE, PID, gPrime)).status).toBe('active')
     expect(gcs.read(store.planKey(MODE, PID, G)).status).toBe('done')
@@ -920,7 +920,7 @@ describe('hpi-runner/runner · revision (W6), resume, upgrade (W7) and the repai
       targetDate: ECONOMIC_DATES[4],
       startedAt: '2026-09-13T00:00:00.000Z',
     }).run()
-    expect(next.outcome).toBe('written')
+    expect(next).toMatchObject({ outcome: 'up_to_date', dates: [] })
     expect(next.repair.actions).toEqual([
       expect.objectContaining({
         target: gPrime,

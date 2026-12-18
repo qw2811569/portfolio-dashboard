@@ -98,8 +98,12 @@ describe('#1384 HPI revision after bug-era incomplete certificates', () => {
     )
     expect(r5.outcome).toBe('written')
     expect(r5.stage).toBe('done')
-    expect(calls.filter((c) => c.includes(' 2330 '))).toHaveLength(12)
-    expect(calls).toHaveLength(24)
+    // Both codes: scan five stored days, rebuild those five, then append day six once.
+    const scan = ECONOMIC_DATES.slice(0, 5)
+    const expectedDays = [...scan, ...scan, ECONOMIC_DATES[5]]
+    expect(calls.map((call) => [call.split(' ')[1], call.split('..')[1]])).toEqual(
+      expectedDays.flatMap((date) => ['0050', '2330'].map((code) => [code, date]))
+    )
     expect(
       bugRecords.filter((r) => JSON.stringify(r).includes('corporate_action_uncertified')).length
     ).toBeGreaterThan(0)

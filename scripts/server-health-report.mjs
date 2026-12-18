@@ -1544,6 +1544,29 @@ async function pruneOldDatedReports(outputDir, retentionDays, now, logger = cons
   return { pruned }
 }
 
+// A later collect-chips run publishes the snapshot without rerunning the
+// correctness gate. Only recover a missing-day skip, never a failed gate.
+async function backfilledChipsLabel(root, market, gate) {
+  if (
+    gate.targetDate !== market || gate.ran !== false ||
+    gate.status !== 'live' || gate.skipReason !== 'no_today_snapshot'
+  ) return null
+
+  const file = path.join(root, 'chips-snapshot', market + '.json')
+  const snapshot = JSON.parse(await readFile(file, 'utf8'))
+  const codes = snapshot.meta?.coreUniverseCodes
+  const collection = snapshot.meta?.localCollection
+  if (
+    snapshot.date !== market || !['clean', 'degraded'].includes(collection) ||
+    !Array.isArray(codes) || !codes.length
+  ) return null
+  const { isDayCompleteForRequest } = await import('../api/_lib/chips/holdings-day-reader.js')
+  if (!codes.every(code => isDayCompleteForRequest(snapshot.holdings?.[code], code, market)))
+    return null
+  const note = collection === 'degraded' ? '（收集降級）' : ''
+  return `chips 核心資料已補齊${note}，正確性檢查因當時缺快照而未執行`
+}
+
 // Local releases have no systemd registry, PM2, journal or VM webhook.
 // The night audit checks the last completed Taipei day, including weekends.
 async function localHealth(root, now, outputDir, writeFiles) {
@@ -1570,7 +1593,15 @@ async function localHealth(root, now, outputDir, writeFiles) {
   for (const [id, key, validate] of expected) {
     let ok = false
     try {
-      ok = Boolean(validate(JSON.parse(await readFile(path.join(root, key), 'utf8'))))
+      const value = JSON.parse(await readFile(path.join(root, key), 'utf8'))
+      ok = Boolean(validate(value))
+      if (id === 'chips' && !ok) {
+        const label = await backfilledChipsLabel(root, market, value)
+        if (label) {
+          addCheck(checks, { id, label, ok: false, severity: 'warn', details: { market, yesterday } })
+          continue
+        }
+      }
     } catch {
       // Missing or unreadable is a failed check. Never copy private payloads to reports.
     }

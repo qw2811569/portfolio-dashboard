@@ -87,14 +87,18 @@ async function runDay(job, day, now, execute, report) {
   return withCronLock('daily-' + job, { ttlMs: 2 * 60 * 60 * 1000 }, async () => {
     if (await completed()) return 0
     if (job === 'collect-close' && now < new Date(day + 'T22:00:00+08:00')) return 3
+    const receipt = { job, day, ok: true }
     const success = await execute(job, {
       day,
       now,
       root,
       historical: day !== formatTaipeiDate(now),
+      recordEnded(entries) {
+        receipt.confirmedEmptyEvidence = entries
+      },
     })
     if (success !== true) return 3
-    await writeJsonFile(file, { job, day, ok: true, finishedAt: new Date().toISOString() })
+    await writeJsonFile(file, { ...receipt, finishedAt: new Date().toISOString() })
     report(job + ' ' + day + ' completed')
     return 0
   })

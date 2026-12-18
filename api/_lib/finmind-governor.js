@@ -207,6 +207,7 @@ export async function queryFinMindDataset(
     endDate = '',
     fetchImpl = fetch,
     timeoutMs = 8000,
+    requireComplete = false,
     signal = null,
     // #1118: a failed query is appended to the silent-drop log store by default; a read-only caller
     // (scripts/hpi-history-export.mjs) passes a recorder that persists nothing
@@ -367,9 +368,9 @@ export async function queryFinMindDataset(
       )
     }
     const rows = Array.isArray(payload?.data) ? payload.data : []
-    // A successful exact query reporting zero rows is positive evidence;
-    // HTTP alone, the permissive legacy status check, and coerced [] are not.
-    if (
+    // Only a complete provider envelope can prove absence. A partial
+    // instrument list could omit a newer issue of the same code.
+    const complete =
       response.status === 200 &&
       !Array.isArray(payload) &&
       payload?.status === 200 &&
@@ -380,9 +381,14 @@ export async function queryFinMindDataset(
       (payload.errors === undefined ||
         (Array.isArray(payload.errors) && payload.errors.length === 0)) &&
       payload.rangeCoverage === undefined &&
-      Array.isArray(payload.data) &&
-      rows.length === 0
-    ) {
+      Array.isArray(payload.data)
+    if (requireComplete && !complete) {
+      throw new FinMindApiError('Incomplete FinMind evidence response', {
+        status: null,
+        code: 'upstream_schema_error',
+      })
+    }
+    if (complete && rows.length === 0) {
       emptyEvidenceByRows.set(
         rows,
         Object.freeze({

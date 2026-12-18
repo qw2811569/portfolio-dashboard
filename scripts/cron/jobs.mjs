@@ -130,6 +130,10 @@ export async function executeJob(job, ctx) {
         )
           return false
       }
+      const ended = result.confirmedEmptyEvidence?.filter(
+        (item) => item.reason === 'instrument-ended'
+      )
+      if (ended?.length) ctx.recordEnded?.(ended)
       return true
     }
     const name = 'warm-finmind-' + dataset

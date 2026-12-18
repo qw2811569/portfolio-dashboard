@@ -1206,7 +1206,7 @@
     },
     {
       "file": "src/lib/dataAdapters/finmindDatasetRegistry.js",
-      "sourceHash": "b92f7be8bf4be3fa89c6283e7bd4301686f798ffb48adf60efa846f094fc36f6"
+      "sourceHash": "1354bdf9b4229f1abfddc093439cc81eab7b6bdde36e6b67c8d688917d49de2d"
     },
     {
       "file": "src/lib/dataAdapters/finmindFundamentalsMapper.js",

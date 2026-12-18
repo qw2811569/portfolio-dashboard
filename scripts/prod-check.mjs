@@ -57,58 +57,101 @@ function schedule(now) {
   }
 }
 
-function stat(file) {
+// A single CLI budget includes module startup. Reserve one second for reporting.
+const deadline = 14000
+const remaining = () => Math.max(0, Math.ceil(deadline - performance.now()))
+
+async function stat(file) {
   try {
-    return fs.lstatSync(file, { throwIfNoEntry: false })
+    return await fs.promises.lstat(file)
   } catch (error) {
-    if (error.code !== 'ENOTDIR') throw error
+    if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error
   }
 }
 
-function nonempty(file) {
-  const info = stat(file)
+async function nonempty(file) {
+  const info = await stat(file)
   return info?.isFile() && info.size > 0 ? info : null
 }
 
-function json(file) {
-  if (!nonempty(file)) return null
+async function json(file) {
+  if (!(await nonempty(file))) return null
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'))
+    return JSON.parse(await fs.promises.readFile(file, 'utf8'))
   } catch (error) {
     if (error instanceof SyntaxError || error.code === 'ENOENT') return null
     throw error
   }
 }
 
-function* files(dir, depth = 0) {
-  if (!stat(dir)?.isDirectory()) return
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name.startsWith('.')) continue
-    const file = path.join(dir, entry.name)
-    if (entry.isDirectory() && depth > 0 && entry.name !== 'supersessions')
-      yield* files(file, depth - 1)
-    if (entry.isFile() && entry.name.endsWith('.json')) yield file
-  }
+async function entries(dir) {
+  return fs.promises.readdir(dir, { withFileTypes: true })
 }
 
-function newestFile(today, dir, depth = 0, includeFolders = false) {
-  let latest = null
-  for (const file of files(dir, depth)) {
-    // Flat stores join key segments with "__". Ignore backups and tombstones.
-    const name = includeFolders ? path.relative(dir, file) : path.basename(file)
-    const date = includeFolders
-      ? name.match(/(?:^|\/|__)(\d{4}-\d\d-\d\d)(?:\/|__|\.json$)/)?.[1]
-      : name.match(/(?:^|__)(\d{4}-\d\d-\d\d)\.json$/)?.[1]
-    if (date && (!latest || date > latest) && dateOf(date, today) && nonempty(file)) latest = date
+// List each allowed key level once. '*' represents a variable key segment.
+// Flat stores encode segments with "__" and need no subdirectory traversal.
+async function newestFile(today, dir, levels = [], actions = false) {
+  if (!(await stat(dir))?.isDirectory()) return null
+  const candidates = []
+  async function list(folder, index) {
+    const level = levels[index]
+    for (const entry of await entries(folder)) {
+      const { name } = entry
+      if (name.startsWith('.')) continue
+      const nested =
+        entry.isDirectory() && (level === '*' || level === name) && name !== 'supersessions'
+      if (!nested && !(entry.isFile() && name.endsWith('.json'))) continue
+      // Raw objects are keyed by SHA. Manifest keys contain an interval,
+      // never a capture date. Only preannouncements have dated folders.
+      if (
+        actions &&
+        folder === dir &&
+        nested &&
+        (name === 'corporate-action-raw' || name === 'corporate-action-manifests')
+      )
+        continue
+      const date = actions
+        ? name.match(/(?:^|__)(\d{4}-\d\d-\d\d)(?:__|\.json$|$)/)?.[1]
+        : !nested && name.match(/(?:^|__)(\d{4}-\d\d-\d\d)\.json$/)?.[1]
+      if (date) {
+        if (date <= today) candidates.push({ date, file: path.join(folder, name), nested })
+      } else if (nested) {
+        await list(path.join(folder, name), index + 1)
+      }
+    }
   }
-  return latest
+  await list(dir, 0)
+  // A newer entry may be empty or invalid. Only stat candidates until one qualifies.
+  candidates.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+  while (candidates.length) {
+    const { date, file, nested } = candidates.pop()
+    if (!dateOf(date, today)) continue
+    if (!nested) {
+      if (await nonempty(file)) return date
+    } else {
+      for (const entry of await entries(file)) {
+        if (
+          entry.isFile() &&
+          !entry.name.startsWith('.') &&
+          entry.name.endsWith('.json') &&
+          (await nonempty(path.join(file, entry.name)))
+        )
+          return date
+      }
+    }
+  }
+  return null
 }
 
-function newestField(today, dir, field, pattern) {
+async function newestField(today, dir, field, pattern) {
   let latest = null
-  for (const file of files(dir)) {
-    if (pattern && !pattern.test(path.basename(file))) continue
-    latest = maxDate([latest, dateOf(json(file)?.[field], today)])
+  if (!(await stat(dir))?.isDirectory()) return null
+  for (const entry of await entries(dir)) {
+    const { name } = entry
+    if (!entry.isFile() || name.startsWith('.') || !name.endsWith('.json')) continue
+    if (pattern && !pattern.test(name)) continue
+    latest = maxDate([latest, dateOf((await json(path.join(dir, name)))?.[field], today)])
+    if (latest === today) break
   }
   return latest
 }
@@ -184,7 +227,7 @@ const rules = [
 ].map(([id, tag, pattern]) => ({ id, tag, pattern }))
 
 async function logCounts(file, now, web = false) {
-  const info = nonempty(file)
+  const info = await nonempty(file)
   const since = now - 7 * dayMs
   if (!info || info.mtimeMs < since) return { dated: {}, untimed: {} }
   const dated = {}
@@ -387,16 +430,17 @@ async function storeEnvironment(data) {
   return { HOME: home, NODE_ENV: 'production', TZ: 'Asia/Taipei', ...env }
 }
 
-async function probeStores(data, today) {
-  const results = {}
+async function probeStores(data, today, results) {
   let failure = readFailure()
   try {
+    const env = await storeEnvironment(data)
+    if (!remaining()) return
     const child = fork(import.meta.filename, ['--store-reads', today], {
       cwd: path.dirname(import.meta.dirname),
-      env: await storeEnvironment(data),
+      env,
       execArgv: [...process.execArgv, '--permission', '--allow-fs-read=*'],
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-      timeout: 10000,
+      timeout: Math.max(1, Math.min(10000, remaining() - 100)),
       killSignal: 'SIGKILL',
     })
     child.on('message', ({ id, result }) => {
@@ -414,7 +458,81 @@ async function probeStores(data, today) {
     failure = readFailure(error)
   }
   for (const id of storePages) results[id] ??= failure
-  return results
+}
+
+// Start local reads alongside the health, log and isolated store probes. Publish
+// a value only after the entire item is known (null means completed but empty).
+async function readData(data, today, values) {
+  const file = (rel) => path.join(data, rel)
+  const field = async (rel, key) => dateOf((await json(file(rel)))?.[key], today)
+  const newest = (dir, levels) => newestFile(today, file(dir), levels)
+  const datasets = ['price', 'institutional', 'margin', 'valuation', 'shareholding']
+  const readers = {
+    'close-price': () => newest('close-price'),
+    'target-prices': () => newestField(today, file('target-prices'), 'collectedAt'),
+    valuation: () => newestField(today, file('valuation'), 'computedAt'),
+    'analyst-reports': () => newestField(today, file('analyst-reports'), 'fetchedAt'),
+    'finmind-day-cache': async () => {
+      const dates = await Promise.all(
+        datasets.map((key) => newest('finmind-cache/day/' + key, ['*']))
+      )
+      return {
+        latest: dates.includes(null) ? null : [...dates].sort()[0],
+        detail: datasets.map((key, i) => key + ' ' + (dates[i] ?? '無')).join('，'),
+      }
+    },
+    hpi: () =>
+      newest('holdings-price-index-shadow', ['*', '*', 'generations', '*', 'observations']),
+    benchmark: async () =>
+      maxDate(
+        await Promise.all([
+          newest('benchmark-snapshots', ['*', 'benchmark']),
+          newest('benchmark-verify', ['*', '*', 'receipts']),
+        ])
+      ),
+    'page-daily': async () =>
+      newestRow(
+        today,
+        (await json(file('analysis-history-index.json')))?.reports,
+        'expectedMarketDate'
+      ),
+    'page-chips': () => newest('chips-snapshot'),
+    tdcc: async () => {
+      const tdcc = await json(file('tdcc-large-holder/tdcc-large-holder-snapshot.json'))
+      return {
+        latest: dateOf(tdcc?.updatedAt, today),
+        asOf: newestRow(today, tdcc?.snapshots, 'asOf'),
+      }
+    },
+    'page-news': () => field('news-feed/latest.json', 'collectedAt'),
+    'morning-note': () => newest('snapshot/morning-note'),
+    'daily-events': () => field('daily-events/latest.json', 'generatedAt'),
+    'tracked-stocks': () =>
+      newestField(today, data, 'updatedAt', /^tracked-stocks__.+__latest\.json$/),
+    'portfolio-snapshots': () => newest('portfolio-snapshots', ['*', '*', 'snapshots']),
+    'holdings-evidence': () => newest('holdings-evidence/portfolios', ['*']),
+    'corporate-actions': () =>
+      newestFile(today, file('corporate-actions'), ['*', '*', '*', '*'], true),
+    'finmind-health': () => field('finmind-health/finmind-tier-health.json', 'updatedAt'),
+    telemetry: async () => {
+      const telemetry = await json(file('telemetry-events.json'))
+      return newestRow(
+        today,
+        Array.isArray(telemetry) ? telemetry : telemetry?.entries,
+        'receivedAt'
+      )
+    },
+    'ops-health': async () => {
+      const report = await nonempty(file('../.tmp/server-health/latest.md'))
+      return report && day(report.mtimeMs) <= today ? day(report.mtimeMs) : null
+    },
+  }
+  for (const [id, read] of Object.entries(readers)) {
+    if (!remaining()) break
+    const value = await read()
+    if (!remaining()) break
+    values[id] = value
+  }
 }
 
 async function check(data, logs, now) {
@@ -422,20 +540,49 @@ async function check(data, logs, now) {
   const { market, daily, saturday, weekEnd } = schedule(now)
   const apiLog = path.join(logs, 'pd-api.err.log')
   const webLog = path.join(logs, 'local-preview-3002.err.log')
-  const [healthz, web, errors, proxy, stores] = await Promise.all([
-    health(),
-    webHealth(),
-    logCounts(apiLog, now),
-    logCounts(webLog, now, true),
-    probeStores(data, today),
-  ])
-  const api = healthz.status
+  const probes = {}
+  const values = {}
+  const stores = {}
+  let timer
+  const budget = new Promise((resolve) => {
+    timer = setTimeout(resolve, remaining())
+  })
+  async function probeInto(key, task) {
+    probes[key] = await task
+  }
+  try {
+    await Promise.race([
+      budget,
+      Promise.all([
+        probeInto('healthz', health()),
+        probeInto('web', webHealth()),
+        probeInto('errors', logCounts(apiLog, now)),
+        probeInto('proxy', logCounts(webLog, now, true)),
+        probeStores(data, today, stores),
+        readData(data, today, values),
+      ]),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+  const { healthz, web, errors, proxy } = probes
+  const api = healthz?.status
   // A log last written before startup cannot contain untimed events from this process.
-  if (errors.mtime < healthz.startedAt) errors.untimed = {}
-  const dated = { ...errors.dated, ...proxy.dated }
-  const untimed = { ...errors.untimed, ...proxy.untimed }
+  if (errors?.mtime < healthz?.startedAt) errors.untimed = {}
+  const dated = { ...errors?.dated, ...proxy?.dated }
+  const untimed = { ...errors?.untimed, ...proxy?.untimed }
   const items = []
   function add(id, name, latest, expected, detail = '', status = null, sources = [id]) {
+    const needsLog = rules.some((rule) => sources.includes(rule.id))
+    if (
+      latest === undefined ||
+      (id === 'svc-web' && (!web || !proxy)) ||
+      (id === 'svc-api' && !api) ||
+      (needsLog && (!errors || !healthz))
+    ) {
+      items.push({ id, name, status: 'read_error', latest: null, expected, detail: 'ETIMEDOUT' })
+      return
+    }
     if (!status) {
       if (!latest) status = 'empty'
       else if (expected && latest < expected) status = 'stale'
@@ -461,15 +608,14 @@ async function check(data, logs, now) {
     const store = stores[id]
     if (store?.status === 'read_error')
       return add(id, name, null, null, store.detail, store.status, [])
+    if (!api || (storePages.includes(id) && !store)) return add(id, name, undefined, null)
     if (store) {
       add(id, name, store.latest, null, '', api, sources)
-      items.at(-1).reads = store.reads
+      if (items.at(-1).status !== 'read_error') items.at(-1).reads = store.reads
       return
     }
     add(id, name, null, null, '檢查 API 健康與錯誤紀錄，未登入', api, sources)
   }
-  const file = (rel) => path.join(data, rel)
-  const field = (rel, key) => dateOf(json(file(rel))?.[key], today)
   const close = market('23:00')
   const targets = market('18:30')
 
@@ -485,53 +631,17 @@ async function check(data, logs, now) {
   page('page-dashboard', '看板', 'page-holdings', 'morning-note', 'hpi')
   page('page-overview', '多組合總覽', 'page-holdings', 'morning-note', 'hpi')
   page('page-holdings', '持倉頁（每日持倉快照讀取）', 'page-holdings', 'finmind-day-cache')
-  add('close-price', '官方收盤價', newestFile(today, file('close-price')), close)
-  add(
-    'target-prices',
-    '個股目標價',
-    newestField(today, file('target-prices'), 'collectedAt'),
-    targets
-  )
-  add('valuation', '個股估值', newestField(today, file('valuation'), 'computedAt'), daily('07:00'))
-  add(
-    'analyst-reports',
-    '分析師報告',
-    newestField(today, file('analyst-reports'), 'fetchedAt'),
-    targets
-  )
-
-  const datasets = ['price', 'institutional', 'margin', 'valuation', 'shareholding']
-  const dates = datasets.map((key) => newestFile(today, file('finmind-cache/day/' + key), 1))
-  const oldest = dates.includes(null) ? null : [...dates].sort()[0]
-  add(
-    'finmind-day-cache',
-    '個股日快取',
-    oldest,
-    market('22:00'),
-    datasets.map((key, i) => key + ' ' + (dates[i] ?? '無')).join('，')
-  )
-  add(
-    'hpi',
-    '持倉報酬指數',
-    newestFile(today, file('holdings-price-index-shadow'), Infinity),
-    daily('04:30')
-  )
-  add(
-    'benchmark',
-    '大盤比較快照與驗證',
-    maxDate(
-      ['benchmark-snapshots', 'benchmark-verify'].map((dir) =>
-        newestFile(today, file(dir), Infinity)
-      )
-    ),
-    daily('05:30')
-  )
-  const reports = json(file('analysis-history-index.json'))?.reports
-  add('page-daily', '收盤分析', newestRow(today, reports, 'expectedMarketDate'), market('22:30'))
-  add('page-chips', '籌碼頁', newestFile(today, file('chips-snapshot')), close)
-  const tdcc = json(file('tdcc-large-holder/tdcc-large-holder-snapshot.json'))
-  const asOf = newestRow(today, tdcc?.snapshots, 'asOf')
-  const updated = dateOf(tdcc?.updatedAt, today)
+  add('close-price', '官方收盤價', values['close-price'], close)
+  add('target-prices', '個股目標價', values['target-prices'], targets)
+  add('valuation', '個股估值', values.valuation, daily('07:00'))
+  add('analyst-reports', '分析師報告', values['analyst-reports'], targets)
+  const cache = values['finmind-day-cache']
+  add('finmind-day-cache', '個股日快取', cache?.latest, market('22:00'), cache?.detail)
+  add('hpi', '持倉報酬指數', values.hpi, daily('04:30'))
+  add('benchmark', '大盤比較快照與驗證', values.benchmark, daily('05:30'))
+  add('page-daily', '收盤分析', values['page-daily'], market('22:30'))
+  add('page-chips', '籌碼頁', values['page-chips'], close)
+  const { asOf, latest: updated } = values.tdcc ?? {}
   add(
     'tdcc',
     '大戶持股快取',
@@ -540,59 +650,21 @@ async function check(data, logs, now) {
     `資料日 ${asOf ?? '無'}，應有 ${weekEnd}`,
     !asOf || !updated ? 'empty' : asOf < weekEnd ? 'stale' : null
   )
-  add('page-news', '持倉新聞', field('news-feed/latest.json', 'collectedAt'), market('19:00'))
+  add('page-news', '持倉新聞', values['page-news'], market('19:00'))
   page('news-live', '即時公告與事件日曆', 'news-live')
-  add('morning-note', '晨報', newestFile(today, file('snapshot/morning-note')), market('09:30'))
-  add(
-    'daily-events',
-    '每日自動事件',
-    field('daily-events/latest.json', 'generatedAt'),
-    market('17:00')
-  )
+  add('morning-note', '晨報', values['morning-note'], market('09:30'))
+  add('daily-events', '每日自動事件', values['daily-events'], market('17:00'))
   page('page-events', '事件頁（每日自動事件快照讀取）', 'page-holdings', 'news-live')
   page('page-watchlist', '觀察股', 'page-holdings', 'tracked-stocks')
-  add(
-    'tracked-stocks',
-    '追蹤清單同步',
-    newestField(today, data, 'updatedAt', /^tracked-stocks__.+__latest\.json$/),
-    null
-  )
+  add('tracked-stocks', '追蹤清單同步', values['tracked-stocks'], null)
   page('page-trade', '上傳成交', 'page-trade', 'page-log')
   page('page-log', '交易日誌', 'page-log')
-  add(
-    'portfolio-snapshots',
-    '每日持倉快照',
-    newestFile(today, file('portfolio-snapshots'), Infinity),
-    daily('04:00')
-  )
-  add(
-    'holdings-evidence',
-    '持倉收盤證據',
-    newestFile(today, file('holdings-evidence/portfolios'), 1),
-    close
-  )
-  add(
-    'corporate-actions',
-    '公司行動預告',
-    newestFile(today, file('corporate-actions'), Infinity, true),
-    market('08:30')
-  )
-  add(
-    'finmind-health',
-    '資料額度與等級',
-    field('finmind-health/finmind-tier-health.json', 'updatedAt'),
-    daily('07:00')
-  )
-  const telemetry = json(file('telemetry-events.json'))
-  const entries = Array.isArray(telemetry) ? telemetry : telemetry?.entries
-  add('telemetry', '前端錯誤回報', newestRow(today, entries, 'receivedAt'), null)
-  const report = nonempty(path.join(data, '../.tmp/server-health/latest.md'))
-  add(
-    'ops-health',
-    '伺服器健康報告',
-    report && day(report.mtimeMs) <= today ? day(report.mtimeMs) : null,
-    daily('03:00')
-  )
+  add('portfolio-snapshots', '每日持倉快照', values['portfolio-snapshots'], daily('04:00'))
+  add('holdings-evidence', '持倉收盤證據', values['holdings-evidence'], close)
+  add('corporate-actions', '公司行動預告', values['corporate-actions'], market('08:30'))
+  add('finmind-health', '資料額度與等級', values['finmind-health'], daily('07:00'))
+  add('telemetry', '前端錯誤回報', values.telemetry, null)
+  add('ops-health', '伺服器健康報告', values['ops-health'], daily('03:00'))
   add('podcast-snapshot', '盤後節目快照', null, null, '歸 Podcast', 'ok')
   return {
     schema: 'jcv.prod-check/v1',
@@ -624,7 +696,8 @@ async function main() {
   if (!Number.isFinite(now) || !values['data-dir'] || !values['log-dir']) throw new Error()
   const output = JSON.stringify(await check(values['data-dir'], values['log-dir'], now)) + '\n'
   if (Buffer.byteLength(output) > 64 * 1024) throw new Error()
-  process.stdout.write(output)
+  // Pending I/O must not keep the CLI alive after the budget. Flush the JSON first.
+  process.stdout.write(output, () => process.exit(0))
 }
 
 try {

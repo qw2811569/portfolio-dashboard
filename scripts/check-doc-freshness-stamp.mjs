@@ -15,6 +15,7 @@
  *
  * Run: node scripts/check-doc-freshness-stamp.mjs   (exit 0 = 一致, 1 = 漂移)
  */
+import { isMainModule } from './lib/is-main-module.mjs'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -141,8 +142,7 @@ export function runCheck(repoRoot, deps = {}) {
   return { ok: errors.length === 0, errors, scanned }
 }
 
-const isMain = process.argv[1] && process.argv[1].endsWith('check-doc-freshness-stamp.mjs')
-if (isMain) {
+if (isMainModule(import.meta.url)) {
   const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
   const result = runCheck(repoRoot)
   if (!result.ok) {

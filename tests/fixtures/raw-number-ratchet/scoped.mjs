@@ -20,6 +20,7 @@ import { oracleGraph, oracleHash } from './oracle.mjs'
 // Hand-declared minimum, independent of production TOOL_FILES and root selection.
 const tools = [
   'scripts/check-raw-number-ratchet.mjs',
+  'scripts/lib/is-main-module.mjs',
   'scripts/lib/raw-number-inventory.mjs',
   'scripts/lib/raw-number-source.mjs',
   'scripts/lib/raw-number-retirement.mjs',

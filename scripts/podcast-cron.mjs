@@ -21,6 +21,7 @@
  * Per memory feedback_codex_forgets_tscheck_directive: @ts-check directive at top.
  * Per memory feedback_number_null_zero_trap: explicit null guards before Number().
  */
+import { isMainModule } from './lib/is-main-module.mjs'
 import { readFile, writeFile, mkdir, readdir, rename } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -1606,7 +1607,7 @@ export async function runCliMain() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMainModule(import.meta.url)) {
   // Direct invocation (back-compat). The preferred systemd entry is
   // podcast-cron-bootstrap.mjs, which ALSO guards module-load failures.
   if (hasPodcastCronHelpFlag()) {

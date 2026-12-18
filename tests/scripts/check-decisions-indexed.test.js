@@ -13,6 +13,16 @@ import {
 
 const SCRIPT = join(process.cwd(), 'scripts', 'check-decisions-indexed.mjs')
 
+function copyCli(root) {
+  mkdirSync(join(root, 'scripts', 'lib'), { recursive: true })
+  const copy = join(root, 'scripts', 'check-decisions-indexed.mjs')
+  writeFileSync(copy, readFileSync(SCRIPT, 'utf8'))
+  const helper = 'scripts/lib/is-main-module.mjs'
+  writeFileSync(join(root, helper), readFileSync(helper, 'utf8'))
+  symlinkSync(join(process.cwd(), 'node_modules'), join(root, 'node_modules'))
+  return copy
+}
+
 const tmps = []
 afterEach(() => {
   while (tmps.length) rmSync(tmps.pop(), { recursive: true, force: true })
@@ -315,10 +325,7 @@ describe('runCheck — 主表的資料列：表頭看結構、逐行與畫面一
     expect(ok).toBe(false)
     expect(errors.join('\n')).toContain('index.md 主表 by-topic/governance.md 有 2 條重複 row')
     expect((await fixCounts(root)).changes).toEqual([])
-    mkdirSync(join(root, 'scripts'))
-    const copy = join(root, 'scripts', 'check-decisions-indexed.mjs')
-    writeFileSync(copy, readFileSync(SCRIPT, 'utf8'))
-    symlinkSync(join(process.cwd(), 'node_modules'), join(root, 'node_modules'))
+    const copy = copyCli(root)
     expect(spawnSync(process.execPath, [copy, '--fix'], { encoding: 'utf8' }).status).toBe(1)
     expect(readFileSync(indexPath(root), 'utf8')).toBe(before)
   })
@@ -973,11 +980,7 @@ describe('fixCounts（--fix）：只改數字，值從實際檔案算', () => {
 
   it('CLI：--fix 印出改了什麼、之後照 runCheck 結果決定 exit code（腳本複製成實體檔，不用 symlink）', async () => {
     const root = makeRepo({ total: '1', topicCount: '1' })
-    mkdirSync(join(root, 'scripts'))
-    const copy = join(root, 'scripts', 'check-decisions-indexed.mjs')
-    writeFileSync(copy, readFileSync(SCRIPT, 'utf8'))
-    // 腳本本身是實體檔（見標題）；node_modules 用 symlink 讓它找得到 prettier 的 markdown parser（#30 R8）
-    symlinkSync(join(process.cwd(), 'node_modules'), join(root, 'node_modules'))
+    const copy = copyCli(root)
     const before = spawnSync(process.execPath, [copy], { encoding: 'utf8' })
     expect(before.status).toBe(1)
     const fixed = spawnSync(process.execPath, [copy, '--fix'], { encoding: 'utf8' })

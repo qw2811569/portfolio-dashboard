@@ -1043,6 +1043,7 @@ export async function buildQuantityActionCertificate(input) {
       published = await store.publishManifest(manifest, {
         ...storeOptions,
         replayCoverage: replayCoverageBytes,
+        reuseUnchanged: true,
       })
     } catch (error) {
       // the store re-runs the replay on its own readback; a disagreement is a problem, not a crash

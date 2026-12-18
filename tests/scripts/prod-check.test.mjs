@@ -566,13 +566,20 @@ it('uses the confirmed market day for page-daily ahead of the legacy field', () 
 
 it('reads hpi only from current heads, even with a newer retired observation', () => {
   const base = 'data/holdings-price-index-shadow/portfolios/'
-  write(base + 'x/generations/retired/observations/2026-12-13.json', {})
+  write(base + 'x/generations/retired/observations/2026-12-11.json', {})
   expect(check().hpi.status).toBe('empty')
-  write(base + 'x/heads/current.json', { latestObservationDate: '2026-12-11' })
+  write(base + 'x/heads/current.json', { latestObservationDate: '2026-12-10' })
   write(base + 'y/heads/current.json', { latestObservationDate: '2026-12-15' })
-  expect(check().hpi).toMatchObject({ latest: '2026-12-11', status: 'stale' })
-  write(base + 'y/heads/current.json', { latestObservationDate: '2026-12-13' })
-  expect(check().hpi).toMatchObject({ latest: '2026-12-13', status: 'ok' })
+  expect(check().hpi).toMatchObject({ latest: '2026-12-10', status: 'stale' })
+  write(base + 'y/heads/current.json', { latestObservationDate: '2026-12-11' })
+  for (const at of [now, '2026-12-14T22:59:59+08:00']) {
+    expect(check(at).hpi).toMatchObject({
+      latest: '2026-12-11', expected: '2026-12-11', status: 'ok',
+    })
+  }
+  expect(check('2026-12-14T23:00:00+08:00').hpi).toMatchObject({
+    expected: '2026-12-14', status: 'stale',
+  })
 })
 
 function webLog(...records) {
@@ -589,12 +596,15 @@ it('discounts proxy resets only around switches between releases over seven days
   const events = [
     listening('2026-12-01T00:00:00Z', 'a'),
     reset('2026-12-10T12:00:00Z'),
-    listening('2026-12-10T12:00:01Z', 'b'),
+    listening('2026-12-10T12:00:30Z', 'b'),
+    { event: 'proxy-error', at: '2026-12-10T12:00:39Z', code: 'ECONNREFUSED' },
     reset('2026-12-12T12:00:00Z'),
     listening('2026-12-12T12:00:01Z', 'c'),
   ]
   webLog(...events)
   expect(check()['svc-web'].status).toBe('ok')
+  webLog(...events, { event: 'proxy-error', at: '2026-12-12T12:00:42Z', code: 'ECONNREFUSED' })
+  expect(check()['svc-web'].status).toBe('log_error')
   webLog(...events, reset('2026-12-12T13:00:00Z'), listening('2026-12-12T13:00:01Z', 'c'))
   expect(check()['svc-web']).toMatchObject({
     status: 'log_error',
@@ -612,8 +622,11 @@ it('keeps a proxy reset outside the switch window even after 24 hours', () => {
   const reset = { event: 'proxy-error', code: 'ECONNRESET', at: '2026-12-11T12:00:00.300Z' }
   webLog({ ...reset, at: '2026-12-11T12:02:00Z' })
   expect(check()['svc-web'].status).toBe('log_error')
-  webLog(reset)
+  const refused = { ...reset, code: 'ECONNREFUSED', at: '2026-12-11T12:00:39Z' }
+  webLog(reset, refused)
   expect(check()['svc-web'].status).toBe('ok')
+  webLog({ ...refused, at: '2026-12-11T12:00:41Z' })
+  expect(check()['svc-web'].status).toBe('log_error')
   webLog(reset, { ...reset, code: 'EPROTO' }, { ...reset, at: undefined })
   expect(check()['svc-web']).toMatchObject({
     status: 'log_error',
@@ -693,6 +706,10 @@ it('reports a fully backfilled chips day without claiming the skipped gate ran',
   expect(fs.readFileSync(path.join(root, 'data/server-health/latest.md'), 'utf8')).toContain(
     '[WARN] chips'
   )
+  fs.unlinkSync(path.join(root, 'data/cron-runs/server-health/2026-12-19.json'))
+  snapshot.meta.localCollection = 'degraded'
+  write('data/chips-snapshot/' + date + '.json', snapshot)
+  expect(chips()).toMatchObject({ exit: 0, status: 'warn', label: expect.stringContaining('收集降級') })
 }, 30000)
 
 it('ignores future days before selecting the latest file, field, row or report', () => {
@@ -775,7 +792,7 @@ it('runs read-only from / with minimal env, checks every item and prioritizes em
     write('data/' + dir + '/2026-12-13.json', {})
   write('data/corporate-actions/market/2026-12-11/index.json', {})
   write('data/holdings-price-index-shadow/portfolios/a/heads/current.json', {
-    latestObservationDate: '2026-12-13',
+    latestObservationDate: '2026-12-11',
   })
   write('data/server-health/latest.md', 'healthy', '2026-12-13')
   write(
@@ -1068,7 +1085,7 @@ it('bounds directory entries, stats and reads on a large synthetic data tree', (
   for (const dir of ['snapshot/morning-note', 'holdings-evidence/portfolios/x', 'chips-snapshot'])
     bulk(dir + '/' + date(2) + '.json')
   write('data/holdings-price-index-shadow/portfolios/x/heads/current.json', {
-    latestObservationDate: date(0),
+    latestObservationDate: date(2),
   })
   write('data/server-health/latest.md', 'ok')
   write('logs/pd-api.err.log', '[valuation] failed')
@@ -1090,8 +1107,8 @@ it('bounds directory entries, stats and reads on a large synthetic data tree', (
     })
   )
   for (const item of JSON.parse(stdout).items) expect(item.status, item.id).not.toBe('read_error')
-  // Full CLI output captured on main 22dbac5, including all 31 items and store hashes.
-  expect(digest).toBe('2a81c4efe2c459c4842adc8b0cfacae8922d41a5b5cc4acd59d8b9cb18c234c4')
+  // PD-46 full CLI golden, with only HPI latest/expected changed from Sunday to Friday.
+  expect(digest).toBe('b21fa289ebe7c3b2046c293ac045beb449541490ee18c5da59d6a7247b3269a3')
   expect(rows.stores.reads).toBeGreaterThan(0)
   expect(rows['corporate-actions'].entries).toBeLessThan(220)
   expect(total('entries')).toBeLessThan(5300)

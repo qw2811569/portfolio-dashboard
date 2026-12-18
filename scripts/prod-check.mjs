@@ -263,9 +263,11 @@ async function logCounts(file, now, web = false) {
   const dated = {}
   let untimed = {}
   const root = path.resolve(file, '../..')
-  const windowMs = 5000
-  let switchedAt, lastRelease
-  let resets = []
+  // Match pd-cd's health-check timeout. Web can start before API routes
+  // finish loading, or launchd can delay it after killing the old API.
+  const windowMs = 40_000
+  let switchedAt, lastRelease, listeningAt
+  let pending = []
   const lines = createInterface({
     input: fs.createReadStream(file, { end: info.size - 1 }),
     crlfDelay: Infinity,
@@ -301,21 +303,28 @@ async function logCounts(file, now, web = false) {
           /^[a-f0-9]{40}$/.test(sha) && record.root === path.join(root, 'releases', sha, 'dist')
             ? sha
             : null
-        if (release && lastRelease && release !== lastRelease && Number.isFinite(at)) {
-          for (const reset of resets) {
-            if (reset <= at && at - reset <= windowMs) dated['proxy-error']--
+        const changed = release && lastRelease && release !== lastRelease && Number.isFinite(at)
+        listeningAt = changed ? at : null
+        if (changed) {
+          const start = Math.max(at - windowMs, switchedAt != null && switchedAt <= at ? switchedAt : 0)
+          for (const errorAt of pending) {
+            if (start <= errorAt && errorAt <= at) dated['proxy-error']--
           }
         }
-        resets = []
+        pending = []
         lastRelease = release
         continue
       }
       if (record?.event !== 'proxy-error') continue
       if (record.at) time = timestamp(record.at)
-      if (record.code === 'ECONNRESET' && time >= since && time <= now) {
+      if (
+        (record.code === 'ECONNRESET' || record.code === 'ECONNREFUSED') &&
+        Number.isFinite(time) && time >= since && time <= now
+      ) {
         if (switchedAt === undefined) switchedAt = await currentSwitch(root)
-        if (switchedAt !== null && time >= switchedAt && time - switchedAt <= windowMs) continue
-        resets.push(time)
+        const start = Math.max(switchedAt != null && switchedAt <= time ? switchedAt : 0, listeningAt ?? 0)
+        if (start && time >= start && time - start <= windowMs) continue
+        if (lastRelease) pending.push(time)
       }
     }
     const tag = line.match(/^\[([^\]]+)\]/)?.[1]
@@ -550,9 +559,11 @@ async function readData(data, today, values) {
     'page-daily': async () => {
       const rows = (await json(file('analysis-history-index.json')))?.reports
       if (!Array.isArray(rows)) return null
-      return maxDate(rows.map((row) =>
-        dateOf(row?.finmindConfirmation?.expectedMarketDate ?? row?.expectedMarketDate, today)
-      ))
+      return maxDate(
+        rows.map((row) =>
+          dateOf(row?.finmindConfirmation?.expectedMarketDate ?? row?.expectedMarketDate, today)
+        )
+      )
     },
     'page-chips': () => newest('chips-snapshot'),
     tdcc: async () => {
@@ -695,7 +706,7 @@ async function check(data, logs, now) {
   add('analyst-reports', '分析師報告', values['analyst-reports'], targets)
   const cache = values['finmind-day-cache']
   add('finmind-day-cache', '個股日快取', cache?.latest, market('22:00'), cache?.detail)
-  add('hpi', '持倉報酬指數', values.hpi, daily('04:30'))
+  add('hpi', '持倉報酬指數', values.hpi, close)
   add('benchmark', '大盤比較快照與驗證', values.benchmark, daily('05:30'))
   add('page-daily', '收盤分析', values['page-daily'], market('22:30'))
   add('page-chips', '籌碼頁', values['page-chips'], close)

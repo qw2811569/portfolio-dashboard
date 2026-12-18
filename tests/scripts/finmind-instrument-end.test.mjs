@@ -195,3 +195,142 @@ for (const [label, active, expected] of [
     }
   })
 }
+
+const lastPrice = { date: '2026-11-18', stock_id: warrant, close: 10 }
+const expectedEnd = {
+  code: warrant,
+  reason: 'instrument-ended',
+  source: summary,
+  lastTradingDay: ended.end_date,
+}
+
+async function cachePrice(date) {
+  const { writeDayCacheRange } = await import('../../api/_lib/finmind-day-cache.js')
+  await writeDayCacheRange(path.join(root, 'finmind-cache'), 'price', warrant, {
+    startDate: date,
+    endDate: date,
+    rows: [{ date, code: warrant, close: 10 }],
+  })
+}
+
+// Simulate only the dataset response and provider transport. Keep the cron
+// completion check, local cache, governor and end-of-trading lookup real.
+function nonPriceFixture({
+  rows = [],
+  price = { data: [lastPrice] },
+  issues = [ended],
+  extra,
+} = {}) {
+  const queries = []
+  vi.stubGlobal('fetch', async (input) => {
+    const params = new URL(input).searchParams
+    const dataset = params.get('dataset')
+    queries.push(dataset)
+    if (dataset === summary) {
+      return Response.json({ status: 200, msg: 'success', data: issues })
+    }
+    if (dataset !== 'TaiwanStockPrice' || params.get('data_id') !== warrant) {
+      throw new Error('unexpected query')
+    }
+    if (price instanceof Error) throw price
+    return Response.json({ status: 200, msg: 'success', ...price })
+  })
+  const fetchImpl = async (input) => Response.json({ ...warmFixture(input), data: rows, ...extra })
+  return { fetchImpl, queries }
+}
+
+async function replayNonPrice(dataset, options) {
+  const { fetchImpl, queries } = nonPriceFixture(options)
+  const transport = await import('../../scripts/cron/in-process.mjs')
+  const spy = vi.spyOn(transport, 'internalFetch').mockImplementation(fetchImpl)
+  try {
+    const { buildTrackedStocksSnapshot, writeTrackedStocksSnapshot } =
+      await import('../../api/_lib/tracked-stocks.js')
+    const stocks = [{ code: warrant, name: '測試', type: '股票' }]
+    const snapshot = buildTrackedStocksSnapshot({ portfolioId: 'me', stocks, now })
+    await writeTrackedStocksSnapshot('me', snapshot)
+    const name = 'warm-finmind-dataset@' + dataset
+    const exit = await runCron([name, '--date', day], { now })
+    const file = path.join(root, 'cron-runs', name, day + '.json')
+    const record = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null
+    return { exit, record, queries }
+  } finally {
+    spy.mockRestore()
+  }
+}
+
+for (const dataset of ['institutional', 'shareholding', 'valuation', 'margin']) {
+  it(dataset + ' confirms an unknown empty using the cached price before expiry', async () => {
+    await cachePrice(lastPrice.date)
+    const { exit, record, queries } = await replayNonPrice(dataset)
+    assert.equal(exit, 0)
+    assert.deepEqual(record.confirmedEmptyEvidence, [expectedEnd])
+    assert.deepEqual(queries, [summary])
+  })
+
+  it(dataset + ' confirms a missing day with older rows and a fresh price lookup', async () => {
+    const { exit, record, queries } = await replayNonPrice(dataset, {
+      rows: [{ date: '2026-11-12', code: warrant }],
+    })
+    assert.equal(exit, 0)
+    assert.deepEqual(record.confirmedEmptyEvidence, [expectedEnd])
+    assert.deepEqual(queries, ['TaiwanStockPrice', summary])
+  })
+}
+
+for (const [label, options] of [
+  ['no end evidence', { issues: [] }],
+  ['no prices', { price: { data: [] } }],
+  ['price error', { price: new Error('offline') }],
+  ['partial prices', { price: { data: [lastPrice], isPartial: true } }],
+  ['another code', { price: { data: [{ ...lastPrice, stock_id: '099992' }] } }],
+  ['later price', { price: { data: [{ ...lastPrice, date: '2026-11-23' }, lastPrice] } }],
+  ['reissue', { issues: [ended, { ...ended, date: '2026-11-25', end_date: '2027-05-24' }] }],
+  ['older rows without evidence', { rows: [{ date: '2026-11-12' }], issues: [] }],
+]) {
+  it('keeps the non-price job incomplete for ' + label, async () => {
+    const { exit, record } = await replayNonPrice('institutional', options)
+    assert.equal(exit, 3)
+    assert.equal(record, null)
+  })
+}
+
+for (const [label, options] of [
+  ['partial empty', { extra: { isPartial: true } }],
+  ['partial rows', { rows: [{ date: '2026-11-12' }], extra: { errors: ['failed'] } }],
+  ['missing write of a returned row', { rows: [{ date: day }] }],
+]) {
+  it('does not look up an end for ' + label, async () => {
+    const { exit, record, queries } = await replayNonPrice('margin', options)
+    assert.equal(exit, 3)
+    assert.equal(record, null)
+    assert.deepEqual(queries, [])
+  })
+}
+
+it('keeps a cached query-day price blocking the exception', async () => {
+  await cachePrice(lastPrice.date)
+  await cachePrice(day)
+  const { exit, record, queries } = await replayNonPrice('shareholding')
+  assert.equal(exit, 3)
+  assert.equal(record, null)
+  assert.deepEqual(queries, [])
+})
+
+it('memoizes both positive and negative lookups only within one run', async () => {
+  const { runWarmer } = await import('../../api/cron/warm-finmind-dataset.js')
+  for (const issues of [[], [ended]]) {
+    const { fetchImpl, queries } = nonPriceFixture({ issues })
+    const result = await runWarmer({
+      dataset: 'margin',
+      codes: [warrant, warrant],
+      origin: 'https://fixture.invalid',
+      now: new Date(day + 'T22:00:00+08:00'),
+      perStockPauseMs: 0,
+      fetchImpl,
+    })
+    assert.deepEqual(queries, ['TaiwanStockPrice', summary])
+    assert.equal(result.confirmedEmpty, issues.length ? 2 : 0)
+    assert.equal(result.unknownEmpty, issues.length ? 0 : 2)
+  }
+})

@@ -25,8 +25,13 @@ import { withLock } from '../_lib/cron-lock.js'
 import { withUpstreamTimeout } from '../_lib/upstream-timeout.js'
 import { classifyFinMindWarmResult } from '../_lib/finmind-warm-result.js'
 import { createInstrumentEndLookup } from '../_lib/finmind-instrument-end.js'
+import { queryFinMindDataset } from '../_lib/finmind-governor.js'
 import { formatTaipeiDate } from '../../src/lib/datetime.js'
-import { pruneOldDayCache } from '../_lib/finmind-day-cache.js'
+import {
+  getDayCacheCoverage,
+  pruneOldDayCache,
+  readDayCacheRange,
+} from '../_lib/finmind-day-cache.js'
 import { pruneStaleServerCache } from '../_lib/finmind-server-cache.js'
 import { resolveInternalApiOrigin } from '../_lib/signed-url.js'
 import { markCronFailure, markCronSuccess } from '../../src/lib/cronLastSuccess.js'
@@ -158,24 +163,42 @@ async function warmStock(dataset, code, ctx) {
     if (payload?.code != null && payload.code !== code) {
       return { ok: false, status: 'failed', error: 'response code mismatch' }
     }
+    const result = { ...outcome, ok: outcome.complete, error: outcome.reason }
     if (
-      dataset === 'price' &&
-      outcome.status === 'available' &&
-      outcome.complete &&
+      ((outcome.status === 'available' && outcome.complete) ||
+        (dataset !== 'price' && outcome.status === 'unknown-empty')) &&
       outcome.missingDays?.includes(ctx.endDate) &&
       payload.code === code &&
       payload.data.every((row) => row.code == null || row.code === code)
     ) {
+      if (dataset !== 'price') return { ...result, checkEnd: true }
       const lastPriceDay = payload.data.reduce(
         (last, row) => (row.date > last ? row.date : last),
         ''
       )
       return { ...outcome, ok: true, lastPriceDay }
     }
-    return { ...outcome, ok: outcome.complete, error: outcome.reason }
+    return result
   } catch (err) {
     return { ok: false, status: 'failed', error: String(err?.message || err || 'fetch threw') }
   }
+}
+
+// Use the price history window even when warming a short non-price range.
+// Include the query day: a price on that day rules out the exception.
+async function findLastPriceDay(code, cacheDir, now, endDate) {
+  const startDate = daysAgo(getFinMindDatasetConfig('price').defaultWindowDays, now)
+  const range = { startDate, endDate }
+  const cached = await readDayCacheRange(cacheDir, 'price', code, range)
+  if (cached) {
+    const last = cached.rows.at(-1)
+    return last.code == null || last.code === code ? last.date : null
+  }
+  const rows = await queryFinMindDataset('price', { code, ...range, requireComplete: true })
+  if (!rows.length || rows.some((row) => row?.stock_id !== code)) return null
+  const prices = getDayCacheCoverage('price', rows, range)
+  if (prices.rows.length !== rows.length) return null
+  return rows.reduce((last, row) => (row.date > last ? row.date : last), '')
 }
 
 async function loadCodesFromTrackedStocks({ origin, fetchImpl, logger }) {
@@ -356,6 +379,20 @@ export async function runWarmer(opts) {
   let confirmedEmpty = 0
   const confirmedEmptyEvidence = []
   const lookupEnd = createInstrumentEndLookup(codes, range.endDate)
+  const endsByCode = new Map()
+  async function checkMissingDay(code, result) {
+    if (!result.lastPriceDay && !result.checkEnd) return null
+    if (range.endDate !== formatTaipeiDate(now)) return null
+    if (result.lastPriceDay) return lookupEnd(code, result.lastPriceDay)
+
+    if (!endsByCode.has(code)) {
+      const cacheDir = opts.cacheDir || resolveFinmindCacheDir()
+      const last = await findLastPriceDay(code, cacheDir, now, range.endDate).catch(() => null)
+      endsByCode.set(code, last ? await lookupEnd(code, last) : null)
+    }
+    return endsByCode.get(code)
+  }
+
   const unknowns = []
   const incomplete = []
   const coverageGaps = []
@@ -380,22 +417,19 @@ export async function runWarmer(opts) {
       fetchImpl: opts.fetchImpl,
       now,
     })
-    if (result.status === 'available') {
-      if (result.missingDays?.length) coverageGaps.push({ code, missingDays: result.missingDays })
-      // This proves absence only on the requested day. Preserve historical
-      // gap diagnostics and never excuse a failed write of a returned row.
-      const ended =
-        result.lastPriceDay &&
-        range.endDate === formatTaipeiDate(now) &&
-        (await lookupEnd(code, result.lastPriceDay))
-      if (ended) {
-        confirmedEmpty += 1
-        confirmedEmptyEvidence.push(ended)
-      } else {
-        available += 1
-        if (result.ok) warmed += 1
-        else incomplete.push({ code, missingDays: result.missingDays, reason: result.error })
-      }
+    // This proves absence only on the requested day. Preserve historical
+    // gap diagnostics and never excuse a failed write of a returned row.
+    if (result.status === 'available' && result.missingDays?.length) {
+      coverageGaps.push({ code, missingDays: result.missingDays })
+    }
+    const ended = await checkMissingDay(code, result)
+    if (ended) {
+      confirmedEmpty += 1
+      confirmedEmptyEvidence.push(ended)
+    } else if (result.status === 'available') {
+      available += 1
+      if (result.ok) warmed += 1
+      else incomplete.push({ code, missingDays: result.missingDays, reason: result.error })
     } else if (result.status === 'confirmed-empty') {
       confirmedEmpty += 1
       confirmedEmptyEvidence.push({ code, reason: result.reason })

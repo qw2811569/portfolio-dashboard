@@ -160,6 +160,18 @@ function newestRow(today, rows, field) {
   return Array.isArray(rows) ? maxDate(rows.map((row) => dateOf(row?.[field], today))) : null
 }
 
+async function newestHead(today, dir) {
+  if (!(await stat(dir))?.isDirectory()) return null
+  let latest = null
+  for (const entry of await entries(dir)) {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue
+    const head = await json(path.join(dir, entry.name, 'heads/current.json'))
+    latest = maxDate([latest, dateOf(head?.latestObservationDate, today)])
+    if (latest === today) break
+  }
+  return latest
+}
+
 function probe(url) {
   return fetch(url, { credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(2000) })
 }
@@ -226,12 +238,34 @@ const rules = [
   ['page-log', 'trade-audit', /failed|error/i],
 ].map(([id, tag, pattern]) => ({ id, tag, pattern }))
 
+// pd-cd replaces current just before restarting API, then web. builtAt can be
+// much earlier. Only trust a switch to a matching release under this runtime.
+async function currentSwitch(root) {
+  try {
+    const link = path.join(root, 'current')
+    const info = await stat(link)
+    if (!info?.isSymbolicLink()) return null
+    const target = path.resolve(root, await fs.promises.readlink(link))
+    const sha = path.basename(target)
+    if (!/^[a-f0-9]{40}$/.test(sha) || path.dirname(target) !== path.join(root, 'releases'))
+      return null
+    const manifest = await json(path.join(target, 'dist/release-manifest.json'))
+    return manifest?.targetSha === sha ? info.mtimeMs : null
+  } catch {
+    return null // No switch evidence: count the error.
+  }
+}
+
 async function logCounts(file, now, web = false) {
   const info = await nonempty(file)
   const since = now - 7 * dayMs
   if (!info || info.mtimeMs < since) return { dated: {}, untimed: {} }
   const dated = {}
   let untimed = {}
+  const root = path.resolve(file, '../..')
+  const windowMs = 5000
+  let switchedAt, lastRelease
+  let resets = []
   const lines = createInterface({
     input: fs.createReadStream(file, { end: info.size - 1 }),
     crlfDelay: Infinity,
@@ -257,8 +291,32 @@ async function logCounts(file, now, web = false) {
       } catch {
         continue
       }
+      // For older switches the web log retains the real releases/<sha>/dist
+      // path. A same-release restart is not a deployment.
+      if (record?.event === 'listening') {
+        const at = timestamp(record.at)
+        const sha = typeof record.root === 'string' && path.basename(path.dirname(record.root))
+        if (at > now) continue
+        const release =
+          /^[a-f0-9]{40}$/.test(sha) && record.root === path.join(root, 'releases', sha, 'dist')
+            ? sha
+            : null
+        if (release && lastRelease && release !== lastRelease && Number.isFinite(at)) {
+          for (const reset of resets) {
+            if (reset <= at && at - reset <= windowMs) dated['proxy-error']--
+          }
+        }
+        resets = []
+        lastRelease = release
+        continue
+      }
       if (record?.event !== 'proxy-error') continue
       if (record.at) time = timestamp(record.at)
+      if (record.code === 'ECONNRESET' && time >= since && time <= now) {
+        if (switchedAt === undefined) switchedAt = await currentSwitch(root)
+        if (switchedAt !== null && time >= switchedAt && time - switchedAt <= windowMs) continue
+        resets.push(time)
+      }
     }
     const tag = line.match(/^\[([^\]]+)\]/)?.[1]
     if (tag) event = null
@@ -481,8 +539,7 @@ async function readData(data, today, values) {
         detail: datasets.map((key, i) => key + ' ' + (dates[i] ?? '無')).join('，'),
       }
     },
-    hpi: () =>
-      newest('holdings-price-index-shadow', ['*', '*', 'generations', '*', 'observations']),
+    hpi: () => newestHead(today, file('holdings-price-index-shadow/portfolios')),
     benchmark: async () =>
       maxDate(
         await Promise.all([
@@ -490,12 +547,13 @@ async function readData(data, today, values) {
           newest('benchmark-verify', ['*', '*', 'receipts']),
         ])
       ),
-    'page-daily': async () =>
-      newestRow(
-        today,
-        (await json(file('analysis-history-index.json')))?.reports,
-        'expectedMarketDate'
-      ),
+    'page-daily': async () => {
+      const rows = (await json(file('analysis-history-index.json')))?.reports
+      if (!Array.isArray(rows)) return null
+      return maxDate(rows.map((row) =>
+        dateOf(row?.finmindConfirmation?.expectedMarketDate ?? row?.expectedMarketDate, today)
+      ))
+    },
     'page-chips': () => newest('chips-snapshot'),
     tdcc: async () => {
       const tdcc = await json(file('tdcc-large-holder/tdcc-large-holder-snapshot.json'))
@@ -523,7 +581,7 @@ async function readData(data, today, values) {
       )
     },
     'ops-health': async () => {
-      const report = await nonempty(file('../.tmp/server-health/latest.md'))
+      const report = await nonempty(file('server-health/latest.md'))
       return report && day(report.mtimeMs) <= today ? day(report.mtimeMs) : null
     },
   }

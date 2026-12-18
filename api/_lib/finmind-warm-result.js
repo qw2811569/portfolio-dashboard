@@ -91,7 +91,11 @@ export function classifyFinMindWarmResult(payload, request) {
         missingDays: daily.missingDays,
       }
     }
-    if (daily.missingDays.length > 0) return uncertain('no positive absence evidence')
+    // Only a clean empty response can be checked against instrument evidence.
+    // Earlier unknown-empty returns include partial and failed responses.
+    if (daily.missingDays.length > 0) {
+      return { ...uncertain('no positive absence evidence'), missingDays: daily.missingDays }
+    }
     return {
       status: 'confirmed-empty',
       complete: true,

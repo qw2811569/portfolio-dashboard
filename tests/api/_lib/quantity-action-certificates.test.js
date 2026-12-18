@@ -480,7 +480,20 @@ describe('quantity-action · end to end through the real manifests store', () =>
     expect(archived.problems).toEqual([])
     expect(archived.status).toBe('complete')
     expect(archived.corporateActions[0]).toMatchObject({ family: 'split', effectiveDate: '2025-06-18', numerator: '4', denominator: '1' })
-    expect(archived.certificate.sources.find((source) => /\/official\//u.test(source.sourceKey))?.sourceKey).toMatch(/\/official\/v2\.json$/u) // the second publish is v2, v1 stays
+    // The archive changes the action and status, but neither source's coverage bytes.
+    expect(archived.certificate.sources).toEqual(result.certificate.sources)
+    // A real change to just one source must still publish a new immutable version.
+    const corrected = await buildQuantityActionCertificate({
+      code: '0050', market: 'twse', instrumentType: 'etf', periodStart: '2025-06-17', periodEnd: '2025-06-18',
+      fetchImpl,
+      queryFinMindDatasetImpl: async () => ({ data: [] }),
+      storeOptions: storeOptions(gcs),
+    })
+    const [oldFinmind, oldOfficial] = result.certificate.sources
+    expect(corrected.certificate.sources[0].sourceKey).toMatch(/\/finmind\/v2\.json$/u)
+    expect(corrected.certificate.sources[0].sourceRecordHash).not.toBe(oldFinmind.sourceRecordHash)
+    expect(corrected.certificate.sources[1]).toEqual(oldOfficial)
+    await expect(readManifestVersion(oldFinmind.sourceKey, storeOptions(gcs))).resolves.toMatchObject(oldFinmind)
     // an archive that answers with the ratio of ANOTHER family / date is not this event's evidence → incomplete, no event
     const mismatched = await buildQuantityActionCertificate({
       code: '0050', market: 'twse', instrumentType: 'etf', periodStart: '2025-06-17', periodEnd: '2025-06-18',

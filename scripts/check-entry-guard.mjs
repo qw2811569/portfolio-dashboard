@@ -1,37 +1,57 @@
 #!/usr/bin/env node
-// Node resolves import.meta.url through current, but leaves argv[1] as invoked.
 import { readdirSync, readFileSync } from 'node:fs'
-import { parse } from 'espree'
+import { dirname, resolve } from 'node:path'
 import { KEYS } from 'eslint-visitor-keys'
+import { parse } from 'espree'
 import { isMainModule } from './lib/is-main-module.mjs'
 
-// 只准縮減，不得新增。每個舊檔只豁免一處，改用 isMainModule 時一併移除。
-const legacy = new Set([
-  // 開發 checkout 的手動補檔工具，非排程或正式版 runbook 入口。
-  'backfill-portfolio-snapshots.mjs',
-  'backfill-target-prices.mjs',
-  // 舊版一次性上傳 GCS 工具，非現行 SSD 切換或日常工作入口。
-  'migrate-append-log-to-gcs.mjs',
-  'migrate-class1-keyspace-to-gcs.mjs',
-  'migrate-last-success-to-gcs.mjs',
-  'migrate-prefix-keyspace-to-gcs.mjs',
-  'migrate-snapshot-research-to-gcs.mjs',
-  'migrate-tracked-stocks-to-gcs.mjs',
-  // CI、靜態檢查及測試選取工具，從原始碼 checkout 執行。
-  'check-ci-merge-ready.mjs',
-  'check-historical-market-calendar.mjs',
-  'check-storage-keyspace-registry.mjs',
-  'check-workflow-runner-routing.mjs',
-  'ci-hosted-fallback.mjs',
-  'ci-nightly-ratchet-base.mjs',
-  'ci-quick-check.mjs',
-  'ci-reuse-pr-verification.mjs',
-  'ci-static-without-launcher.mjs',
-  'lint-charter-owner-ledger.mjs',
-  'pr-ci.mjs',
-  'test-launcher-smoke.mjs',
-  'vitest-shadow-selection.mjs',
+// Entry points used by launchd or launched with Node in deployment and operations docs.
+const guarded = new Set([
+  'scripts/build-pd-release.mjs',
+  'scripts/check-decisions-indexed.mjs',
+  'scripts/check-doc-freshness-stamp.mjs',
+  'scripts/check-global-tap-target-inventory.mjs',
+  'scripts/check-hooks-wired.mjs',
+  'scripts/check-launcher-disk-wiring.mjs',
+  'scripts/check-raw-number-ratchet.mjs',
+  'scripts/check-storage-env-names.mjs',
+  'scripts/check-workflow-readme-matches-ci.mjs',
+  'scripts/compute-holdings-price-index.mjs',
+  'scripts/cron/run-collect-chips.mjs',
+  'scripts/cron/run-cron.mjs',
+  'scripts/extract-bridge-auth-token.mjs',
+  'scripts/hpi-journal-receipt.mjs',
+  'scripts/local-preview-server.mjs',
+  'scripts/podcast-cron.mjs',
+  'scripts/publish-shared-research.mjs',
+  'scripts/pull-gcs-to-local.mjs',
+  'scripts/verify-benchmark-price-return.mjs',
+  'scripts/vm-release-retention.mjs',
 ])
+
+// These commands start at the top level, without a direct-execution test.
+const topLevel = new Set([
+  'scripts/backup-to-vm.mjs',
+  'scripts/check-local-chips.mjs',
+  'scripts/full-smoke.mjs',
+  'scripts/prod-check.mjs',
+  'scripts/sync-tracking-universe.mjs',
+  'scripts/vercel-api-server.mjs',
+])
+
+// Read launch commands, not the many prose references to sources and tests.
+export function documentedEntries(text) {
+  const commands = text.replace(/\\\r?\n/g, ' ')
+  const node =
+    /(?:\bnode|\$\{?NODE(?:_BIN)?\}?)["']?\s+(?:-[^\s]+\s+)*["']?(?:[^\s"'|`;]*\/)?(scripts\/[\w./-]+\.mjs)\b/g
+  return new Set(Array.from(commands.matchAll(node), (match) => match[1]))
+}
+
+export function migrationEntries(text) {
+  // Both f"{cur_str}/scripts/…" and pathlib's root / "scripts" / "…" occur here.
+  const paths = text.replace(/["']\s*\/\s*["']/g, '/')
+  return new Set(Array.from(paths.matchAll(/\bscripts\/[\w./-]+\.mjs\b/g), (match) => match[0]))
+}
 
 function member(node, key) {
   return (
@@ -40,68 +60,104 @@ function member(node, key) {
   )
 }
 
-function isUnsafePair(meta, url) {
-  if (
-    !member(meta, 'url') ||
-    meta.object.type !== 'MetaProperty' ||
-    meta.object.meta.name !== 'import'
-  )
-    return false
-  const call = member(url, 'href') ? url.object : url
+function sharedGuard(node) {
+  if (node.type !== 'IfStatement') return false
+  const call = node.test
   if (
     call.type !== 'CallExpression' ||
-    !(call.callee.name === 'pathToFileURL' || member(call.callee, 'pathToFileURL'))
+    call.callee.name !== 'isMainModule' ||
+    call.arguments.length !== 1
   )
     return false
   const arg = call.arguments[0]
-  return member(arg, 1) && member(arg.object, 'argv') && arg.object.object.name === 'process'
+  return (
+    member(arg, 'url') && arg.object.type === 'MetaProperty' && arg.object.meta.name === 'import'
+  )
 }
 
-export function unsafeLines(source) {
-  const lines = []
-  function visit(node) {
-    if (!node) return
-    if (
-      node.type === 'BinaryExpression' &&
-      ['===', '==', '!==', '!='].includes(node.operator) &&
-      (isUnsafePair(node.left, node.right) || isUnsafePair(node.right, node.left))
-    ) {
-      lines.push(node.loc.start.line)
-    }
-    for (const key of KEYS[node.type]) {
-      const child = node[key]
-      if (Array.isArray(child)) child.forEach(visit)
-      else visit(child)
+// Check operands anywhere inside a comparison or condition. Ordinary argument
+// use (e.g. printing the invoked path for help) isn't an entry guard.
+function entryPathLine(node, inCondition = false) {
+  if (!node) return
+  if (
+    (inCondition &&
+      (member(node, 1) || member(node, '1')) &&
+      member(node.object, 'argv') &&
+      node.object.object.name === 'process') ||
+    (member(node, 'main') && node.object.type === 'MetaProperty')
+  )
+    return node.loc.start.line
+  for (const key of KEYS[node.type]) {
+    const value = node[key]
+    for (const child of Array.isArray(value) ? value : [value]) {
+      const line = entryPathLine(
+        child,
+        inCondition ||
+          key === 'test' ||
+          node.type === 'BinaryExpression' ||
+          node.type === 'LogicalExpression'
+      )
+      if (line) return line
     }
   }
-  visit(
-    parse(source, {
-      ecmaVersion: 'latest',
-      sourceType: 'module',
-      loc: true,
-      ecmaFeatures: { jsx: true },
-    })
+}
+
+export function guardError(file, source, topLevel) {
+  const ast = parse(source, { ecmaVersion: 'latest', sourceType: 'module', loc: true })
+  const line = entryPathLine(ast)
+  if (line)
+    return `${file}:${line} use isMainModule(import.meta.url) instead of a custom entry check`
+  const imported = ast.body.some(
+    (node) =>
+      node.type === 'ImportDeclaration' &&
+      node.source.value.startsWith('.') &&
+      resolve(dirname(file), node.source.value) === resolve('scripts/lib/is-main-module.mjs') &&
+      node.specifiers.some(
+        (spec) => spec.imported?.name === 'isMainModule' && spec.local.name === 'isMainModule'
+      )
   )
-  return lines
+  const hasGuard = ast.body.some(sharedGuard)
+  if (topLevel && !hasGuard && !imported) return
+  if (!hasGuard || !imported)
+    return `${file}: expected the shared isMainModule(import.meta.url) guard`
+}
+
+// Keep the list independent of the discovery pass so a new command cannot
+// silently opt itself in as an unconditional script.
+export function inventoryErrors(migration, deploy, runbooks) {
+  const errors = []
+  const sources = [
+    ['deploy/cd/pd-migrate.py', migrationEntries(migration)],
+    ['DEPLOY.md', documentedEntries(deploy)],
+    ['docs/runbooks/*.md', documentedEntries(runbooks.join('\n'))],
+  ]
+  for (const [label, paths] of sources) {
+    if (!paths.size) errors.push(label + ': no launch paths found')
+    for (const file of paths) {
+      if (!guarded.has(file) && !topLevel.has(file)) errors.push(label + ': unlisted entry ' + file)
+    }
+  }
+  return errors
 }
 
 if (isMainModule(import.meta.url)) {
-  const remaining = new Set(legacy)
-  for (const file of readdirSync('scripts', { recursive: true }).sort()) {
-    if (!/\.[cm]?jsx?$/.test(file)) continue
-    const source = readFileSync('scripts/' + file, 'utf8')
-    if (!source.includes('pathToFileURL')) continue
-    for (const line of unsafeLines(source)) {
-      if (remaining.delete(file)) continue
-      console.error(
-        `scripts/${file}:${line} use isMainModule(import.meta.url) for symlinked entries`
-      )
-      process.exitCode = 1
-    }
+  const read = (file) => readFileSync(file, 'utf8')
+  const runbooks = readdirSync('docs/runbooks')
+    .filter((file) => file.endsWith('.md'))
+    .sort()
+  const errors = inventoryErrors(
+    read('deploy/cd/pd-migrate.py'),
+    read('DEPLOY.md'),
+    runbooks.map((file) => read('docs/runbooks/' + file))
+  )
+  for (const file of [...guarded, ...topLevel]) {
+    const error = guardError(file, read(file), topLevel.has(file))
+    if (error) errors.push(error)
   }
-  for (const file of remaining) {
-    console.error(`scripts/${file}: remove stale entry-guard exception`)
+  if (errors.length) {
+    console.error(errors.join('\n'))
     process.exitCode = 1
+  } else {
+    console.log(`[entry-guard] OK (${guarded.size} guarded, ${topLevel.size} top-level)`)
   }
-  if (!process.exitCode) console.log(`[entry-guard] OK (${legacy.size} legacy exceptions)`)
 }

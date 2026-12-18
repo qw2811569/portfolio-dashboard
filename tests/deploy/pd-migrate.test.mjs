@@ -14,6 +14,12 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { copyDrillRuntime } from '../helpers/pd-release-fixture.mjs'
 
 const REPO_ROOT = process.cwd()
+// Minimal release for the Python probes that run the real preview CLI.
+const COPY_PREVIEW_SERVER = `
+(server.parent / "lib").mkdir(exist_ok=True)
+shutil.copyfile(${JSON.stringify(path.join(REPO_ROOT, 'scripts/lib/is-main-module.mjs'))}, server.parent / "lib/is-main-module.mjs")
+shutil.copyfile(${JSON.stringify(path.join(REPO_ROOT, 'scripts/local-preview-server.mjs'))}, server)
+`
 const PD_MIGRATE_PY = path.join(REPO_ROOT, 'deploy', 'cd', 'pd-migrate.py')
 const TEST_FILE_PATH = path.join(REPO_ROOT, 'tests', 'deploy', 'pd-migrate.test.mjs')
 const PYTHON_BIN =
@@ -5563,7 +5569,7 @@ fdir = rt / "f"; fdir.mkdir(parents=True, exist_ok=True)
 good = {"PD_PREVIEW_HTPASSWD_FILE": str(fdir / "h"), "PD_PREVIEW_PROXY_SECRET_FILE": str(fdir / "s"), "PD_PREVIEW_API_UPSTREAM": f"http://127.0.0.1:{cfg['api_port']}"}
 (la / f"{cfg['web_label']}.plist").write_bytes(plistlib.dumps(doc(cfg["web_label"], "local-preview-server.mjs", good)))
 server = rt / "releases" / sha / "scripts" / "local-preview-server.mjs"
-shutil.copyfile(${JSON.stringify(path.join(REPO_ROOT, 'scripts', 'local-preview-server.mjs'))}, server)
+${COPY_PREVIEW_SERVER}
 calls = []
 def ns(probe=str(fdir / "probe")):
     return argparse.Namespace(sha=sha, backup_dir=str(bkp), wait_timeout_sec=1, web_probe_auth_file=probe)
@@ -5736,7 +5742,8 @@ rt = Path(cfg["rt"])
 release = rt / "releases" / sha
 (release / "scripts").mkdir(parents=True)
 (rt / "current").symlink_to(release)
-shutil.copyfile(${JSON.stringify(path.join(REPO_ROOT, 'scripts', 'local-preview-server.mjs'))}, release / "scripts" / "local-preview-server.mjs")
+server = release / "scripts" / "local-preview-server.mjs"
+${COPY_PREVIEW_SERVER}
 cd_root = Path(cfg["cd_root"])
 cd_root.mkdir(exist_ok=True)
 (cd_root / "registry.json").write_text(json.dumps({"repos": [{"repo": mod.REPO_KEY, "enabled": False}]}))
@@ -5801,7 +5808,7 @@ old = ${JSON.stringify(OLD_SHA)}
 rel = rt / "releases" / old
 (rel / "scripts").mkdir(parents=True, exist_ok=True); (rel / "dist").mkdir(parents=True, exist_ok=True)
 server = rel / "scripts" / "local-preview-server.mjs"
-shutil.copyfile(${JSON.stringify(path.join(REPO_ROOT, 'scripts', 'local-preview-server.mjs'))}, server)
+${COPY_PREVIEW_SERVER}
 cd_root = Path(cfg["cd_root"]); cd_root.mkdir(parents=True, exist_ok=True)
 (cd_root / "registry.json").write_text(json.dumps({"repos": [{"repo": mod.REPO_KEY, "enabled": False}]}))
 bkp = rt / "migration-backups" / "pd31r5"; bkp.mkdir(parents=True, exist_ok=True)

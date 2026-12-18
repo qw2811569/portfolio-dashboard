@@ -30,6 +30,7 @@
 //
 // Run: node scripts/check-hooks-wired.mjs
 
+import { isMainModule } from './lib/is-main-module.mjs'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { execSync } from 'node:child_process'
 import YAML from 'yaml'
@@ -72,7 +73,6 @@ export function collectProblems(template, stat) {
       problems.push(`${event} 掛了 ${p}，但檔案不存在——hook 會靜默失敗`)
       continue
     }
-    // eslint-disable-next-line no-bitwise -- POSIX mode bits
     if ((st.mode & 0o111) === 0) {
       problems.push(`${event} 掛了 ${p}，但沒有執行權限（chmod +x）`)
     }
@@ -245,6 +245,14 @@ export function undeclaredCheckScripts(checkFiles, manifest = RUNNER_MANIFEST) {
  * @type {Map<string, {runner: string, kind: 'npm'|'workflow'|'test'|'debt', why: string}>}
  */
 export const RUNNER_MANIFEST = new Map([
+  [
+    'scripts/check-entry-guard.mjs',
+    {
+      kind: 'npm',
+      runner: 'check:entry-guard',
+      why: 'Require symlink-safe entry points for launchd and documented commands in verify:local:static',
+    },
+  ],
   [
     'scripts/check-launcher-disk-wiring.mjs',
     {
@@ -907,8 +915,7 @@ export const RUNNER_MANIFEST = new Map([
   ],
 ])
 
-const isMain = process.argv[1] && process.argv[1].endsWith('check-hooks-wired.mjs')
-if (isMain) {
+if (isMainModule(import.meta.url)) {
   const template = JSON.parse(readFileSync(TEMPLATE, 'utf8'))
   const problems = collectProblems(template, (p) => statSync(p))
 

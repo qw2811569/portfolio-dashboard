@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 // Linux only: static verification includes flock and /proc locking/process witnesses.
 // @ts-check
-import { fileURLToPath } from 'node:url'
-import path from 'node:path'
+import { isMainModule } from './lib/is-main-module.mjs'
 import {
   hash,
   json,
@@ -864,5 +863,5 @@ export function main(argv = process.argv.slice(2), root = process.cwd(), env = p
   }
   return result.exitCode
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+if (isMainModule(import.meta.url))
   process.exitCode = main()

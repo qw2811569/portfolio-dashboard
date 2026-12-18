@@ -12,7 +12,15 @@
  * node 進程走那條 symlink，看 stdout 有沒有東西。斷言函式回傳值抓不到這個形狀。
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -24,11 +32,17 @@ it.each([
   ['cron/run-collect-chips.mjs', /^Usage: run-collect-chips\.mjs /],
   ['pull-gcs-to-local.mjs', /^\{"error":"invalid-configuration"\}$/],
 ])('current/scripts/%s --bogus 會進入參數檢查', (script, message) => {
-  const root = mkdtempSync(join(tmpdir(), 'current-cli-'))
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'current-cli-')))
   try {
     const release = join(root, 'releases', 'x')
-    mkdirSync(release, { recursive: true })
-    symlinkSync(join(process.cwd(), 'scripts'), join(release, 'scripts'), 'dir')
+    // 入口是實體檔，只讓 current 改變 argv 路徑。相依模組沿用工作樹。
+    mkdirSync(join(release, 'scripts', 'cron'), { recursive: true })
+    copyFileSync(join('scripts', script), join(release, 'scripts', script))
+    for (const dir of ['api', 'src', 'scripts/lib']) {
+      symlinkSync(join(process.cwd(), dir), join(release, dir), 'dir')
+    }
+    const runtime = 'scripts/vercel-api-server-runtime.mjs'
+    symlinkSync(join(process.cwd(), runtime), join(release, runtime), 'file')
     symlinkSync(release, join(root, 'current'), 'dir')
     const entry = join(root, 'current', 'scripts', script)
     const result = spawnSync(process.execPath, [entry, '--bogus'], {

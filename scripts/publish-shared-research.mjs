@@ -17,6 +17,7 @@
 // research-store.js 在 module 載入當下就會讀 process.env 決定走哪個 backend，所以本檔
 // 對 shared-research.js／research-store.js 一律 dynamic import，且只在需要時才 import——
 // 要是頂層 static import，--env-dir 載入的 env 永遠來不及生效。
+import { isMainModule } from './lib/is-main-module.mjs'
 import { readFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import {
@@ -152,15 +153,7 @@ export async function main({
   return result
 }
 
-function isDirectRun() {
-  try {
-    return import.meta.url === `file://${process.argv[1]}`
-  } catch {
-    return false
-  }
-}
-
-if (isDirectRun()) {
+if (isMainModule(import.meta.url)) {
   main().catch((error) => {
     console.error(`[publish-shared-research] ${error.message}`)
     process.exitCode = 1

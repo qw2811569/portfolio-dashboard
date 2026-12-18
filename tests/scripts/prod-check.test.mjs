@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
+import { completeFixture } from '../fixtures/chips-complete-day.js'
 import { buildRelease } from '../../scripts/build-pd-release.mjs'
 
 const script = path.resolve('scripts/prod-check.mjs')
@@ -544,6 +545,156 @@ it('holds the prior TDCC week until Saturday evening in Taipei', () => {
   })
 })
 
+it('reads ops-health from the local job output, ignoring the VM report', () => {
+  write('.tmp/server-health/latest.md', 'old', '2026-12-01')
+  write('data/server-health/latest.md', 'fresh', '2026-12-13')
+  expect(check()['ops-health']).toMatchObject({ latest: '2026-12-13', status: 'ok' })
+})
+
+it('uses the confirmed market day for page-daily ahead of the legacy field', () => {
+  write('data/analysis-history-index.json', {
+    reports: [
+      {
+        expectedMarketDate: '2026-12-01',
+        finmindConfirmation: { expectedMarketDate: '2026-12-11' },
+      },
+      { finmindConfirmation: { expectedMarketDate: '2026-12-15' } },
+    ],
+  })
+  expect(check()['page-daily']).toMatchObject({ latest: '2026-12-11', status: 'ok' })
+})
+
+it('reads hpi only from current heads, even with a newer retired observation', () => {
+  const base = 'data/holdings-price-index-shadow/portfolios/'
+  write(base + 'x/generations/retired/observations/2026-12-13.json', {})
+  expect(check().hpi.status).toBe('empty')
+  write(base + 'x/heads/current.json', { latestObservationDate: '2026-12-11' })
+  write(base + 'y/heads/current.json', { latestObservationDate: '2026-12-15' })
+  expect(check().hpi).toMatchObject({ latest: '2026-12-11', status: 'stale' })
+  write(base + 'y/heads/current.json', { latestObservationDate: '2026-12-13' })
+  expect(check().hpi).toMatchObject({ latest: '2026-12-13', status: 'ok' })
+})
+
+function webLog(...records) {
+  write('logs/local-preview-3002.err.log', records.map((row) => JSON.stringify(row)).join('\n'))
+}
+
+it('discounts proxy resets only around switches between releases over seven days', () => {
+  const listening = (at, sha) => ({
+    event: 'listening',
+    at,
+    root: path.join(root, 'releases', sha.repeat(40), 'dist'),
+  })
+  const reset = (at) => ({ event: 'proxy-error', at, code: 'ECONNRESET' })
+  const events = [
+    listening('2026-12-01T00:00:00Z', 'a'),
+    reset('2026-12-10T12:00:00Z'),
+    listening('2026-12-10T12:00:01Z', 'b'),
+    reset('2026-12-12T12:00:00Z'),
+    listening('2026-12-12T12:00:01Z', 'c'),
+  ]
+  webLog(...events)
+  expect(check()['svc-web'].status).toBe('ok')
+  webLog(...events, reset('2026-12-12T13:00:00Z'), listening('2026-12-12T13:00:01Z', 'c'))
+  expect(check()['svc-web']).toMatchObject({
+    status: 'log_error',
+    detail: expect.stringContaining('1 次'),
+  })
+})
+
+it('keeps a proxy reset outside the switch window even after 24 hours', () => {
+  const release = 'releases/' + 'a'.repeat(40)
+  write(release + '/dist/release-manifest.json', { targetSha: 'a'.repeat(40) })
+  const current = path.join(root, 'current')
+  fs.symlinkSync(release, current)
+  const switchTime = new Date('2026-12-11T12:00:00Z')
+  fs.lutimesSync(current, switchTime, switchTime)
+  const reset = { event: 'proxy-error', code: 'ECONNRESET', at: '2026-12-11T12:00:00.300Z' }
+  webLog({ ...reset, at: '2026-12-11T12:02:00Z' })
+  expect(check()['svc-web'].status).toBe('log_error')
+  webLog(reset)
+  expect(check()['svc-web'].status).toBe('ok')
+  webLog(reset, { ...reset, code: 'EPROTO' }, { ...reset, at: undefined })
+  expect(check()['svc-web']).toMatchObject({
+    status: 'log_error',
+    detail: expect.stringContaining('2 次'),
+  })
+})
+
+it('reports a fully backfilled chips day without claiming the skipped gate ran', () => {
+  const date = '2026-12-18'
+  const gate = { targetDate: date, ran: false, status: 'live', skipReason: 'no_today_snapshot' }
+  const codes = ['9998', '9999']
+  const snapshot = {
+    date,
+    meta: { localCollection: 'clean', coreUniverseCodes: codes },
+    holdings: Object.fromEntries(
+      codes.map((code) => [code, completeFixture({ code, inst: 1, margin: 2 }, date)])
+    ),
+  }
+  const clock = `const Native = Date
+    globalThis.Date = class extends Native {
+      constructor(...args) { super(...(args.length ? args : ['2026-12-19T02:00:00+08:00'])) }
+    }
+    globalThis.fetch = () => process.exit(9)`
+  write('data/close-price/' + date + '.json', { date })
+  write('data/snapshot/daily-manifest/' + date + '.json', { snapshotDate: date })
+  write('data/analysis-history-index.json', {
+    reports: [{ finmindConfirmation: { expectedMarketDate: date }, analysisStatus: 'succeeded' }],
+  })
+  write('data/snapshot/morning-note/' + date + '.json', { marketDate: date })
+  write('data/news-feed/latest.json', { collectedAt: date })
+  write('data/daily-events/latest.json', { generatedAt: date })
+  write('data/finmind-health/finmind-tier-health.json', { updatedAt: date })
+  function chips() {
+    const { status, stderr } = spawnSync(
+      process.execPath,
+      [
+        '--import',
+        'data:text/javascript,' + encodeURIComponent(clock),
+        'scripts/cron/run-cron.mjs',
+        'server-health',
+      ],
+      {
+        env: {
+          HOME: root,
+          PD_STORAGE_LOCAL_ONLY: '1',
+          STORAGE_LOCAL_DATA_DIR: path.join(root, 'data'),
+        },
+        encoding: 'utf8',
+        timeout: 6000,
+      }
+    )
+    expect([0, 3], stderr).toContain(status)
+    const file = path.join(root, 'data/server-health/2026-12-19.json')
+    const report = JSON.parse(fs.readFileSync(file, 'utf8'))
+    expect(
+      report.checks.filter((item) => item.id !== 'chips').every((item) => item.status === 'pass')
+    ).toBe(true)
+    return { exit: status, ...report.checks.find((item) => item.id === 'chips') }
+  }
+  write('data/chips-correctness/latest.json', gate)
+  write('data/chips-snapshot/' + date + '.json', {
+    ...snapshot,
+    holdings: { 9998: snapshot.holdings['9998'] },
+  })
+  expect(chips().status).toBe('fail')
+  write('data/chips-snapshot/' + date + '.json', snapshot)
+  for (const failed of [
+    { ...gate, ran: true, status: 'degraded' },
+    { ...gate, skipReason: 'baseline_read_unavailable' },
+    { ...gate, targetDate: '2026-12-17' },
+  ]) {
+    write('data/chips-correctness/latest.json', failed)
+    expect(chips()).toMatchObject({ exit: 3, status: 'fail' })
+  }
+  write('data/chips-correctness/latest.json', gate)
+  expect(chips()).toMatchObject({ exit: 0, status: 'warn', label: expect.stringContaining('已補') })
+  expect(fs.readFileSync(path.join(root, 'data/server-health/latest.md'), 'utf8')).toContain(
+    '[WARN] chips'
+  )
+}, 30000)
+
 it('ignores future days before selecting the latest file, field, row or report', () => {
   for (const date of ['2026-12-01', '2026-12-15']) {
     write('data/chips-snapshot/' + date + '.json', {})
@@ -554,7 +705,7 @@ it('ignores future days before selecting the latest file, field, row or report',
     reports: [{ expectedMarketDate: '2026-12-15' }, { expectedMarketDate: '2026-12-01' }],
   })
   write('data/news-feed/latest.json', { collectedAt: '2026-12-14T16:00:00Z' })
-  write('.tmp/server-health/latest.md', 'report', '2026-12-15')
+  write('data/server-health/latest.md', 'report', '2026-12-15')
   const items = check()
   for (const id of ['page-chips', 'corporate-actions', 'valuation', 'page-daily']) {
     expect(items[id], id).toMatchObject({ latest: '2026-12-01', status: 'stale' })
@@ -620,15 +771,13 @@ it('runs read-only from / with minimal env, checks every item and prioritizes em
   })
   for (const dir of ['holdings-evidence/portfolios/a', 'snapshot/morning-note'])
     write('data/' + dir + '/2026-12-11.json', {})
-  for (const dir of [
-    'portfolio-snapshots/a',
-    'holdings-price-index-shadow/a',
-    'benchmark-verify',
-    'benchmark-snapshots',
-  ])
+  for (const dir of ['portfolio-snapshots/a', 'benchmark-verify', 'benchmark-snapshots'])
     write('data/' + dir + '/2026-12-13.json', {})
   write('data/corporate-actions/market/2026-12-11/index.json', {})
-  write('.tmp/server-health/latest.md', 'healthy', '2026-12-13')
+  write('data/holdings-price-index-shadow/portfolios/a/heads/current.json', {
+    latestObservationDate: '2026-12-13',
+  })
+  write('data/server-health/latest.md', 'healthy', '2026-12-13')
   write(
     'logs/pd-api.err.log',
     `[chips-overview] exact snapshot read failed PRIVATE_MARKER
@@ -776,7 +925,7 @@ it('ignores backups, invalid dates, symlinks and empty reports', () => {
     '../close-price/2026-12-11.json',
     path.join(root, 'data/chips-snapshot/2026-12-11.json')
   )
-  write('.tmp/server-health/latest.md', '')
+  write('data/server-health/latest.md', '')
   const items = check()
   expect(items['page-chips'].status).toBe('empty')
   expect(items['ops-health'].status).toBe('empty')
@@ -918,7 +1067,10 @@ it('bounds directory entries, stats and reads on a large synthetic data tree', (
   })
   for (const dir of ['snapshot/morning-note', 'holdings-evidence/portfolios/x', 'chips-snapshot'])
     bulk(dir + '/' + date(2) + '.json')
-  write('.tmp/server-health/latest.md', 'ok')
+  write('data/holdings-price-index-shadow/portfolios/x/heads/current.json', {
+    latestObservationDate: date(0),
+  })
+  write('data/server-health/latest.md', 'ok')
   write('logs/pd-api.err.log', '[valuation] failed')
   write('logs/local-preview-3002.err.log', '{"event":"listening"}')
   const start = performance.now()
@@ -951,7 +1103,6 @@ it('checks dated folders and flattened keys newest first without accepting an em
   for (const file of [
     'corporate-actions/corporate-action-preannouncements/twse/table/2026-12-13/index.json',
     'portfolio-snapshots/portfolios__x__snapshots__2026-12-13.json',
-    'holdings-price-index-shadow/portfolios/x/generations/plan/observations/2026-12-13.json',
   ]) {
     write('data/' + file, {})
     write('data/' + file.replace('12-13', '12-14'), '')
@@ -960,7 +1111,7 @@ it('checks dated folders and flattened keys newest first without accepting an em
   write('data/corporate-actions/market/2026-12-14/supersessions/index.json', {})
   write('data/corporate-actions/market/2026-12-14/.hidden.json', {})
   const items = check()
-  for (const id of ['corporate-actions', 'portfolio-snapshots', 'hpi'])
+  for (const id of ['corporate-actions', 'portfolio-snapshots'])
     expect(items[id].latest).toBe('2026-12-13')
   write('data/corporate-actions/market__2026-12-14__index.json', {})
   expect(check()['corporate-actions'].latest).toBe('2026-12-14')

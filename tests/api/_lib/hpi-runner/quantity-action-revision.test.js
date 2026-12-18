@@ -98,8 +98,8 @@ describe('#1384 HPI revision after bug-era incomplete certificates', () => {
     )
     expect(r5.outcome).toBe('written')
     expect(r5.stage).toBe('done')
-    expect(calls.filter((c) => c.includes(' 2330 '))).toHaveLength(10)
-    expect(calls).toHaveLength(20)
+    expect(calls.filter((c) => c.includes(' 2330 '))).toHaveLength(12)
+    expect(calls).toHaveLength(24)
     expect(
       bugRecords.filter((r) => JSON.stringify(r).includes('corporate_action_uncertified')).length
     ).toBeGreaterThan(0)
@@ -108,7 +108,9 @@ describe('#1384 HPI revision after bug-era incomplete certificates', () => {
       oldPlanHash: G,
       rootObservationDate: ECONOMIC_DATES[0],
     })
+    expect(head.latestObservationDate).toBe(ECONOMIC_DATES[5])
     expect(r5.dates.map((d) => d.stage)).toEqual([
+      'written',
       'written',
       'written',
       'written',

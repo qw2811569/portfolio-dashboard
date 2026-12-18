@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { viteResolvedSrcModules } from './lib/vite-resolved-src-modules.mjs'
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, extname, relative, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { isMainModule } from './lib/is-main-module.mjs'
 import { format, resolveConfig } from 'prettier'
 import ts from 'typescript'
 import {
@@ -1104,12 +1104,7 @@ export async function writeInventory({
   return { ...document, sourceFileRetirements }
 }
 
-function isDirectExecution() {
-  const invokedPath = process.argv[1]
-  return Boolean(invokedPath) && import.meta.url === pathToFileURL(resolve(invokedPath)).href
-}
-
-if (isDirectExecution()) {
+if (isMainModule(import.meta.url)) {
   try {
     const acceptedRemovedFiles = process.argv
       .slice(2)

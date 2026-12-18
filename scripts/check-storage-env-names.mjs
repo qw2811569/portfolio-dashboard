@@ -9,9 +9,10 @@
  *   1 — one or more required names are missing (prints MISSING_ERROR / MISSING_SILENT)
  *   2 — check itself failed (invalid args, discovery failure, unreadable .env.local)
  */
-import { readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { isMainModule } from './lib/is-main-module.mjs'
+import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 
 import { SSD_MODE_LINE } from './vercel-api-server-runtime.mjs'
 import { STORAGE_KEYSPACES } from '../api/_lib/storage-keyspace-registry.js'
@@ -591,16 +592,6 @@ export function runCli(
   }
 }
 
-const isMain = (() => {
-  const entry = process.argv[1]
-  if (!entry) return false
-  try {
-    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(path.resolve(entry))
-  } catch {
-    return import.meta.url === pathToFileURL(path.resolve(entry)).href
-  }
-})()
-
-if (isMain) {
+if (isMainModule(import.meta.url)) {
   process.exit(runCli(process.argv.slice(2)))
 }

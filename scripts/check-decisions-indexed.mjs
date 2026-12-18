@@ -37,6 +37,7 @@
  *
  * Run: node scripts/check-decisions-indexed.mjs   (exit 0 = all consistent, 1 = drift)
  */
+import { isMainModule } from './lib/is-main-module.mjs'
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
@@ -747,8 +748,7 @@ export async function fixCounts(repoRoot) {
   return { changes, refused }
 }
 
-const isMain = process.argv[1] && process.argv[1].endsWith('check-decisions-indexed.mjs')
-if (isMain) {
+if (isMainModule(import.meta.url)) {
   const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
   if (process.argv.includes('--fix')) {
     const { changes, refused } = await fixCounts(repoRoot)

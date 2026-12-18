@@ -4,7 +4,7 @@ import '../lib/taipei-stderr.mjs'
 // 3 missing inputs or insufficient post-close coverage, 4 storage/lock error,
 // 5 another collector holds the lock. A range stops at its first failed date.
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { isMainModule } from '../lib/is-main-module.mjs'
 import { loadDotEnvLocal } from '../vercel-api-server-runtime.mjs'
 import { localOnly } from '../../api/_lib/local-authority.js'
 import { isTradingDay } from '../../src/lib/market.js'
@@ -145,7 +145,7 @@ async function main() {
   return runCollectChips(process.argv.slice(2))
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMainModule(import.meta.url)) {
   process.exitCode = await main().catch(() => {
     process.stderr.write('Invalid collector configuration\n')
     return 2

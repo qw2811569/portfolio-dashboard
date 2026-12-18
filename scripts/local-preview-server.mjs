@@ -59,7 +59,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
-import { fileURLToPath } from 'node:url'
+import { isMainModule } from './lib/is-main-module.mjs'
 
 export const EXIT_CONFIG = 78 // EX_CONFIG：拒啟（埠被占、dist 缺、設定錯）
 export const EXIT_VERIFY_FAIL = 1
@@ -1247,6 +1247,6 @@ async function main(argv) {
   })
 }
 
-if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url)) {
   main(process.argv.slice(2)).then((code) => process.exit(code))
 }

@@ -25,7 +25,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
-import { fileURLToPath } from 'node:url'
+import { isMainModule } from './lib/is-main-module.mjs'
 import {
   applyPrivateOverlay,
   assertNoOverlayValuesLeaked,
@@ -1562,17 +1562,7 @@ function printUsage() {
   --json                    以 JSON 格式輸出結果`)
 }
 
-function isDirectRun() {
-  if (!process.argv[1]) return false
-  const self = fileURLToPath(import.meta.url)
-  try {
-    return fs.realpathSync(self) === fs.realpathSync(process.argv[1])
-  } catch {
-    return path.resolve(self) === path.resolve(process.argv[1])
-  }
-}
-
-if (isDirectRun()) {
+if (isMainModule(import.meta.url)) {
   try {
     const opts = parseArgs(process.argv.slice(2))
     if (opts.help) {

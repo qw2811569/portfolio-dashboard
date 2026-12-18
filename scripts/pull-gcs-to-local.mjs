@@ -14,8 +14,8 @@ import {
 } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
+import { isMainModule } from './lib/is-main-module.mjs'
 import { loadDotEnvLocal } from './vercel-api-server-runtime.mjs'
 import { gcsHead, gcsListPrefix, gcsReadWithVersion } from '../api/_lib/gcs-storage.js'
 import { STORAGE_KEYSPACES } from '../api/_lib/storage-keyspace-registry.js'
@@ -871,7 +871,7 @@ export async function runCli(argv, { gcs, renameImpl, write = console.log } = {}
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMainModule(import.meta.url)) {
   // Keep the SDK's transitive punycode deprecation out of the CLI error channel.
   process.noDeprecation = true
   process.exitCode = await runCli(process.argv.slice(2))

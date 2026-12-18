@@ -15,6 +15,7 @@ import {
 } from './raw-number-inventory.mjs'
 export const TOOL_FILES = [
   'scripts/check-raw-number-ratchet.mjs',
+  'scripts/lib/is-main-module.mjs',
   ...['inventory', 'source', 'retirement', 'state', 'atomic', 'witness'].map(
     (n) => `scripts/lib/raw-number-${n}.mjs`
   ),

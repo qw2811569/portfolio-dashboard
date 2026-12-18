@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { isMainModule } from './lib/is-main-module.mjs'
 import { LAUNCHER_TESTS } from './test-launcher-smoke.mjs'
 
 // Per-file reviewed prelude: changing anything executable before admission needs review.
@@ -290,7 +290,7 @@ export function checkDiskWiring(root = process.cwd()) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMainModule(import.meta.url)) {
   try {
     const args = process.argv.slice(2)
     if (args.length && (args.length !== 2 || args[0] !== '--root'))

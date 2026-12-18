@@ -279,6 +279,7 @@
 //
 // Run: node scripts/check-workflow-readme-matches-ci.mjs
 
+import { isMainModule } from './lib/is-main-module.mjs'
 import { readFileSync } from 'node:fs'
 import YAML from 'yaml'
 import process from 'node:process'
@@ -1310,8 +1311,7 @@ export function compare(yamlText, mdText) {
   return problems
 }
 
-const isMain = process.argv[1] && process.argv[1].endsWith('check-workflow-readme-matches-ci.mjs')
-if (isMain) {
+if (isMainModule(import.meta.url)) {
   const problems = compare(readFileSync(CI, 'utf8'), readFileSync(README, 'utf8'))
   if (problems.length === 0) {
     console.log(

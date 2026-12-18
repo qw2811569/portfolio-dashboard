@@ -21,6 +21,7 @@
  * ending with a real `$`. This file is the durable replacement — checked
  * in, unit-tested, no shell-escape footguns.
  */
+import { isMainModule } from './lib/is-main-module.mjs'
 import { readFileSync } from 'node:fs'
 
 /**
@@ -44,7 +45,7 @@ export function extractBridgeAuthToken(content) {
   return match ? match[2] : null
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMainModule(import.meta.url)) {
   const envPath = process.argv[2]
   if (!envPath) {
     process.stderr.write('usage: node scripts/extract-bridge-auth-token.mjs <env-file>\n')

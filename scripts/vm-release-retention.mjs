@@ -2,7 +2,7 @@
 // Advisory snapshot planner only. No filesystem inspection, deletion, or live approval.
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { isMainModule } from './lib/is-main-module.mjs'
 
 /** @typedef {{schemaVersion: number, runId: string, targetSha: string}} Identity */
 /** @typedef {{path: string, manifest: Identity | null}} Release */
@@ -209,7 +209,7 @@ export function planReleaseRetention(snapshot) {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url)) {
   try {
     if (process.argv.length !== 3)
       throw new Error('usage: node scripts/vm-release-retention.mjs SNAPSHOT.json')

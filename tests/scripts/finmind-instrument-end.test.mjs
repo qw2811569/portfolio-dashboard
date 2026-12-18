@@ -229,7 +229,12 @@ function nonPriceFixture({
     if (dataset === summary) {
       return Response.json({ status: 200, msg: 'success', data: issues })
     }
-    if (dataset !== 'TaiwanStockPrice' || params.get('data_id') !== warrant) {
+    if (
+      dataset !== 'TaiwanStockPrice' ||
+      params.get('data_id') !== warrant ||
+      params.get('start_date') > lastPrice.date ||
+      params.get('end_date') !== day
+    ) {
       throw new Error('unexpected query')
     }
     if (price instanceof Error) throw price
@@ -270,7 +275,7 @@ for (const dataset of ['institutional', 'shareholding', 'valuation', 'margin']) 
 
   it(dataset + ' confirms a missing day with older rows and a fresh price lookup', async () => {
     const { exit, record, queries } = await replayNonPrice(dataset, {
-      rows: [{ date: '2026-11-12', code: warrant }],
+      rows: [{ date: dataset === 'valuation' ? '2026-03-12' : '2026-11-12', code: warrant }],
     })
     assert.equal(exit, 0)
     assert.deepEqual(record.confirmedEmptyEvidence, [expectedEnd])
@@ -315,6 +320,21 @@ it('keeps a cached query-day price blocking the exception', async () => {
   assert.equal(exit, 3)
   assert.equal(record, null)
   assert.deepEqual(queries, [])
+})
+
+it('uses price history beyond the 20-day warm window on a later backfill', async () => {
+  await cachePrice(lastPrice.date)
+  const { runWarmer } = await import('../../api/cron/warm-finmind-dataset.js')
+  const { fetchImpl, queries } = nonPriceFixture()
+  const result = await runWarmer({
+    dataset: 'institutional',
+    codes: [warrant],
+    origin: 'https://fixture.invalid',
+    now: new Date('2026-12-17T22:00:00+08:00'),
+    fetchImpl,
+  })
+  assert.deepEqual(result.confirmedEmptyEvidence, [expectedEnd])
+  assert.deepEqual(queries, [summary])
 })
 
 it('memoizes both positive and negative lookups only within one run', async () => {

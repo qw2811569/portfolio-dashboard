@@ -34,7 +34,8 @@ beforeEach(() => {
     events: ['PRIVATE_MARKER'],
   })
 })
-afterEach(() => fs.rmSync(root, { recursive: true, force: true }))
+// Removing the 21k-file synthetic tree on a busy disk can exceed Vitest's 10s hook limit.
+afterEach(() => fs.rmSync(root, { recursive: true, force: true }), 120000)
 
 function write(rel, value, at = now) {
   const file = path.join(root, rel)
@@ -780,3 +781,208 @@ it('ignores backups, invalid dates, symlinks and empty reports', () => {
   expect(items['page-chips'].status).toBe('empty')
   expect(items['ops-health'].status).toBe('empty')
 })
+
+// Count actual entries returned, metadata lookups and file reads, including the
+// permission child. Only the test parent writes the counters, outside stdout.
+const measureIO = `
+  import fs from 'node:fs'
+  import cp from 'node:child_process'
+  import { syncBuiltinESMExports } from 'node:module'
+  const home = process.env.HOME
+  const rows = {}
+  function measure(name, file) {
+    if (typeof file !== 'string' || !file.startsWith(home + '/')) return
+    const [dir, part] = file.slice(home.length + 1).split('/')
+    const key = process.send ? 'stores' : dir === 'data' ? part || 'root' : dir === 'logs' ? part : dir
+    const row = rows[key] ??= { entries: 0, stats: 0, reads: 0, start: performance.now() }
+    if (name.includes('stat')) row.stats++
+    if (name.includes('readFile') || name === 'createReadStream') row.reads++
+    return value => {
+      if (name.startsWith('readdir')) row.entries += value?.length ?? 0
+      row.ms = +(performance.now() - row.start).toFixed(3)
+    }
+  }
+  for (const name of ['readdirSync', 'lstatSync', 'statSync', 'readFileSync', 'createReadStream']) {
+    const original = fs[name]
+    fs[name] = (...args) => {
+      const record = measure(name, args[0])
+      const result = original(...args)
+      if (name === 'createReadStream') result.on('end', () => record?.(result))
+      else record?.(result)
+      return result
+    }
+  }
+  for (const name of ['readdir', 'lstat', 'stat', 'readFile']) {
+    const original = fs.promises[name]
+    fs.promises[name] = async (...args) => {
+      const record = measure(name, args[0])
+      let result
+      try { return result = await original(...args) } finally { record?.(result) }
+    }
+  }
+  if (process.send) {
+    const send = process.send.bind(process)
+    process.send = (message, cb) => send({ ...message, io: rows.stores }, cb)
+  } else {
+    queueMicrotask(() => {
+      const fetch = globalThis.fetch
+      globalThis.fetch = async (...args) => {
+        const start = performance.now()
+        const response = await fetch(...args)
+        const key = args[0].endsWith('healthz') ? 'api' : 'web'
+        rows[key] = { entries: 0, stats: 0, reads: 0, ms: +(performance.now() - start).toFixed(3) }
+        return response
+      }
+    })
+    const fork = cp.fork
+    cp.fork = (...args) => {
+      const start = performance.now()
+      rows.stores = { entries: 0, stats: 0, reads: 0 }
+      const child = fork(...args)
+      child.on('message', ({io}) => { rows.stores = io })
+      child.on('close', () => { rows.stores.ms = +(performance.now() - start).toFixed(3) })
+      return child
+    }
+    process.on('exit', () => fs.writeFileSync(home + '/counts.json', JSON.stringify(rows)))
+  }
+  syncBuiltinESMExports()
+`
+
+it('bounds directory entries, stats and reads on a large synthetic data tree', () => {
+  // All bulk files are nonempty. Hard links keep the fixture cheap to create.
+  write('bulk', {})
+  const dirs = new Set()
+  function bulk(rel) {
+    const dest = path.join(root, 'data', rel)
+    const dir = path.dirname(dest)
+    if (!dirs.has(dir)) {
+      fs.mkdirSync(dir, { recursive: true })
+      dirs.add(dir)
+    }
+    fs.linkSync(path.join(root, 'bulk'), dest)
+  }
+  const date = (i) => new Date(Date.parse('2026-12-13') - i * 86400000).toISOString().slice(0, 10)
+  const hash = (i) => i.toString(16).padStart(64, '0')
+  for (let i = 0; i < 10000; i++)
+    bulk('corporate-actions/corporate-action-raw/' + hash(i) + '.json')
+  for (let i = 0; i < 2500; i++) {
+    const prefix =
+      'corporate-actions/corporate-action-manifests/twse/x' + i + '/2026-01-01_2026-12-13/official/'
+    bulk(prefix + 'head.json')
+    bulk(prefix + 'v1.json')
+  }
+  for (let i = 0; i < 200; i++) {
+    const prefix = 'corporate-actions/corporate-action-preannouncements/twse/table/' + date(i) + '/'
+    bulk(prefix + 'index.json')
+    bulk(prefix + hash(i) + '.json')
+  }
+  const datasets = ['price', 'institutional', 'margin', 'valuation', 'shareholding']
+  for (let i = 0; i < 3323; i++)
+    bulk(
+      'finmind-cache/day/' +
+        datasets[i % 5] +
+        '/x' +
+        (i % 50) +
+        '/' +
+        date(Math.floor(i / 50)) +
+        '.json'
+    )
+  for (const [dir, count] of Object.entries({
+    'holdings-price-index-shadow/portfolios/x/generations/': 604,
+    'holdings-backup': 446,
+    'benchmark-verify': 327,
+    'silent-drop-log': 285,
+    'close-price': 189,
+    'portfolio-snapshots': 187,
+    'benchmark-snapshots': 182,
+    'analysis-history': 154,
+  })) {
+    const prefix = dir.endsWith('/') ? dir + hash(0) + '/observations/' : dir + '/'
+    for (let i = 0; i < count; i++) bulk(prefix + date(i) + '.json')
+  }
+  for (const [file, key] of Object.entries({
+    'valuation/a': 'computedAt',
+    'target-prices/a': 'collectedAt',
+    'analyst-reports/a': 'fetchedAt',
+    'news-feed/latest': 'collectedAt',
+    'daily-events/latest': 'generatedAt',
+    'finmind-health/finmind-tier-health': 'updatedAt',
+    'tracked-stocks__sample__latest': 'updatedAt',
+  }))
+    write('data/' + file + '.json', { [key]: date(0) })
+  write('data/analysis-history-index.json', { reports: [{ expectedMarketDate: date(0) }] })
+  write('data/telemetry-events.json', [{ receivedAt: date(0) }])
+  write('data/tdcc-large-holder/tdcc-large-holder-snapshot.json', {
+    updatedAt: date(0),
+    snapshots: [{ asOf: date(2) }],
+  })
+  for (const dir of ['snapshot/morning-note', 'holdings-evidence/portfolios/x', 'chips-snapshot'])
+    bulk(dir + '/' + date(2) + '.json')
+  write('.tmp/server-health/latest.md', 'ok')
+  write('logs/pd-api.err.log', '[valuation] failed')
+  write('logs/local-preview-3002.err.log', '{"event":"listening"}')
+  const start = performance.now()
+  const { status, stdout, stderr } = run(now, undefined, script, 200, measureIO, { timeout: 30000 })
+  expect(status, stderr).toBe(0)
+  const rows = JSON.parse(fs.readFileSync(path.join(root, 'counts.json'), 'utf8'))
+  const total = (key) => Object.values(rows).reduce((sum, row) => sum + row[key], 0)
+  const digest = createHash('sha256').update(stdout).digest('hex')
+  console.log(
+    JSON.stringify({
+      ms: performance.now() - start,
+      entries: total('entries'),
+      stats: total('stats'),
+      reads: total('reads'),
+      digest,
+      rows,
+    })
+  )
+  for (const item of JSON.parse(stdout).items) expect(item.status, item.id).not.toBe('read_error')
+  // Full CLI output captured on main 22dbac5, including all 31 items and store hashes.
+  expect(digest).toBe('2a81c4efe2c459c4842adc8b0cfacae8922d41a5b5cc4acd59d8b9cb18c234c4')
+  expect(rows.stores.reads).toBeGreaterThan(0)
+  expect(rows['corporate-actions'].entries).toBeLessThan(220)
+  expect(total('entries')).toBeLessThan(5300)
+  expect(total('stats')).toBeLessThan(150)
+  expect(total('reads')).toBeLessThanOrEqual(32)
+}, 180000)
+
+it('checks dated folders and flattened keys newest first without accepting an empty latest', () => {
+  for (const file of [
+    'corporate-actions/corporate-action-preannouncements/twse/table/2026-12-13/index.json',
+    'portfolio-snapshots/portfolios__x__snapshots__2026-12-13.json',
+    'holdings-price-index-shadow/portfolios/x/generations/plan/observations/2026-12-13.json',
+  ]) {
+    write('data/' + file, {})
+    write('data/' + file.replace('12-13', '12-14'), '')
+  }
+  write('data/corporate-actions/market__2026-12-12__index.json', {})
+  write('data/corporate-actions/market/2026-12-14/supersessions/index.json', {})
+  write('data/corporate-actions/market/2026-12-14/.hidden.json', {})
+  const items = check()
+  for (const id of ['corporate-actions', 'portfolio-snapshots', 'hpi'])
+    expect(items[id].latest).toBe('2026-12-13')
+  write('data/corporate-actions/market__2026-12-14__index.json', {})
+  expect(check()['corporate-actions'].latest).toBe('2026-12-14')
+})
+
+it('reports completed items and times out a stuck directory and remaining reads', () => {
+  write('data/close-price/2026-12-11.json', {})
+  write('data/valuation/a.json', { computedAt: '2026-12-11' })
+  write('data/telemetry-events.json', [])
+  const preload = `
+    import fs from 'node:fs'
+    if (!process.send) {
+      const read = fs.promises.readdir
+      fs.promises.readdir = (dir, ...args) => {
+        if (dir.endsWith('/valuation')) return new Promise(resolve => setTimeout(resolve, 60000))
+        return read(dir, ...args)
+      }
+    }
+  `
+  const items = check(now, undefined, script, 200, preload, { timeout: 16000 })
+  expect(items['close-price'].status).toBe('ok')
+  expect(items['page-events'].status).toBe('ok')
+  for (const id of ['valuation', 'analyst-reports', 'telemetry', 'ops-health'])
+    expect(items[id]).toMatchObject({ status: 'read_error', detail: 'ETIMEDOUT', latest: null })
+}, 20000)

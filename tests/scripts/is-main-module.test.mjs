@@ -1,3 +1,4 @@
+// @vitest-environment node
 // @ts-check
 /**
  * systemd 會用 `node /var/www/app/current/scripts/<x>.mjs` 執行，而 `current` 是
@@ -10,14 +11,42 @@
  * 這支測試從被測進程**外面**觀察（鐵律 16）：真的建一條 symlink、真的 spawn 一個
  * node 進程走那條 symlink，看 stdout 有沒有東西。斷言函式回傳值抓不到這個形狀。
  */
-import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 // vitest 從 repo root 跑；用 cwd 解析比 import.meta.url 穩，後者會被 transform 影響。
 const HELPER = join(process.cwd(), 'scripts', 'lib', 'is-main-module.mjs')
+
+it.each([
+  ['cron/run-collect-chips.mjs', /^Usage: run-collect-chips\.mjs /],
+  ['pull-gcs-to-local.mjs', /^\{"error":"invalid-configuration"\}$/],
+])('current/scripts/%s --bogus 會進入參數檢查', (script, message) => {
+  const root = mkdtempSync(join(tmpdir(), 'current-cli-'))
+  try {
+    const release = join(root, 'releases', 'x')
+    mkdirSync(release, { recursive: true })
+    symlinkSync(join(process.cwd(), 'scripts'), join(release, 'scripts'), 'dir')
+    symlinkSync(release, join(root, 'current'), 'dir')
+    const entry = join(root, 'current', 'scripts', script)
+    const result = spawnSync(process.execPath, [entry, '--bogus'], {
+      cwd: root,
+      env: { HOME: root },
+      encoding: 'utf8',
+      timeout: 10_000,
+    })
+    expect(result.error).toBeUndefined()
+    expect({ status: result.status, stdout: result.stdout.trim(), stderr: result.stderr }).toEqual({
+      status: 2,
+      stdout: expect.stringMatching(message),
+      stderr: '',
+    })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
 
 function buildFixture() {
   // macOS 的 /var 本身是通往 /private/var 的 symlink，不先 realpath 的話

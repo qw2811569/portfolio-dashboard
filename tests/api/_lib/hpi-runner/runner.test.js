@@ -784,7 +784,8 @@ describe('hpi-runner/runner · revision (W6), resume, upgrade (W7) and the repai
     const head = gcs.read(keyHead)
     expect(head.planHash).not.toBe(G)
     expect(head.stalePending).toBe(false)
-    expect(head.latestObservationDate).toBe(ECONOMIC_DATES[4]) // the revision ends at the old head date; catch-up to day 5 is the next run (B14)
+    expect(head.latestObservationDate).toBe(ECONOMIC_DATES[5])
+    store.assertPortfolioEntry(entry, { targetDate: ECONOMIC_DATES[5] })
     const planPrime = gcs.read(store.planKey(MODE, PID, head.planHash))
     expect(planPrime).toMatchObject({
       status: 'active',
@@ -792,10 +793,10 @@ describe('hpi-runner/runner · revision (W6), resume, upgrade (W7) and the repai
       supersedes: null,
       pipelineStartDate: ECONOMIC_DATES[0],
     })
-    // rows: five rebuilt days on G' (days 0–1 same bytes as before → still `written` on the NEW generation), all success
+    // Five rebuilt days followed by catch-up on the same generation.
     expect(
       entry.dates.map((r) => [r.observationDate, r.stage, r.planHash === head.planHash])
-    ).toEqual(ECONOMIC_DATES.slice(0, 5).map((d) => [d, 'written', true]))
+    ).toEqual(ECONOMIC_DATES.slice(0, 6).map((d) => [d, 'written', true]))
     expect(entry.dates[0].recordHash).toBe(oldRecords[0].recordHash)
     expect(entry.dates[2].recordHash).not.toBe(oldRecords[2].recordHash)
     // the stale marker binds G → G'
@@ -812,15 +813,14 @@ describe('hpi-runner/runner · revision (W6), resume, upgrade (W7) and the repai
     expect(entry.repair.actions).toEqual([
       expect.objectContaining({ target: G, kind: 'retire', status: 'done', reason: null }),
     ])
-    // B14: the next day catches up on G'
+    // The next run sees unchanged evidence on G'.
     const next = await harness({
       gcs,
       sources,
       targetDate: ECONOMIC_DATES[5],
       startedAt: '2026-09-13T00:00:00.000Z',
     }).run()
-    expect(next).toMatchObject({ outcome: 'written', stage: 'done' })
-    expect(next.dates.map((r) => r.observationDate)).toEqual([ECONOMIC_DATES[5]])
+    expect(next).toMatchObject({ outcome: 'up_to_date', stage: 'done', dates: [] })
     expect(gcs.read(keyHead)).toMatchObject({
       planHash: head.planHash,
       latestObservationDate: ECONOMIC_DATES[5],
@@ -854,7 +854,7 @@ describe('hpi-runner/runner · revision (W6), resume, upgrade (W7) and the repai
     }).run()
     expect(resumed).toMatchObject({ outcome: 'written', stage: 'done' })
     const head = gcs.read(keyHead)
-    expect(head).toMatchObject({ stalePending: false, latestObservationDate: ECONOMIC_DATES[3] })
+    expect(head).toMatchObject({ stalePending: false, latestObservationDate: ECONOMIC_DATES[4] })
     expect(gcs.read(store.planKey(MODE, PID, head.planHash))).toMatchObject({
       revisionOf: { oldPlanHash: G },
     })
@@ -906,10 +906,10 @@ describe('hpi-runner/runner · revision (W6), resume, upgrade (W7) and the repai
     const plan2 = gcs.read(store.planKey(MODE, PID, head.planHash))
     expect(plan2.revisionOf).toMatchObject({ oldPlanHash: G, attempt: 2 })
     expect(plan2.revisionOf.scanDigest).not.toBe(marker1.scanDigest)
-    // rows: attempt 2 rebuilt all four days on the new generation
+    // Attempt 2 rebuilds all four days, then appends the target on that generation.
     expect(
       entry.dates.filter((r) => r.planHash === head.planHash).map((r) => r.observationDate)
-    ).toEqual(ECONOMIC_DATES.slice(0, 4))
+    ).toEqual(ECONOMIC_DATES.slice(0, 5))
     // attempt 1 stays active (deferred abandon), G retired in this run
     expect(gcs.read(store.planKey(MODE, PID, gPrime)).status).toBe('active')
     expect(gcs.read(store.planKey(MODE, PID, G)).status).toBe('done')
@@ -920,7 +920,7 @@ describe('hpi-runner/runner · revision (W6), resume, upgrade (W7) and the repai
       targetDate: ECONOMIC_DATES[4],
       startedAt: '2026-09-13T00:00:00.000Z',
     }).run()
-    expect(next.outcome).toBe('written')
+    expect(next).toMatchObject({ outcome: 'up_to_date', dates: [] })
     expect(next.repair.actions).toEqual([
       expect.objectContaining({
         target: gPrime,

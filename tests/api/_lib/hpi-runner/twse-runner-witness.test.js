@@ -36,6 +36,7 @@ const WINDOW_KEYS = [
   '20260602:20260603',
   '20260603:20260604',
   '20260604:20260605',
+  '20260605:20260608',
   '20260603:20260603',
   '20260605:20260605',
 ]
@@ -61,6 +62,7 @@ const NEXT_URLS = urlsFor([
   '20260602:20260603',
   '20260603:20260604',
   '20260604:20260605',
+  '20260605:20260608',
 ])
 
 // All dates/rows below are synthetic; captured fixtures supply table schemas only.
@@ -110,6 +112,16 @@ function network(clock, sent) {
   }
 }
 
+function manifestStore(gcs) {
+  const manifestOptions = storeOptionsFor(gcs)
+  return Object.fromEntries(
+    ['putRawObject', 'publishManifest', 'readManifestHead'].map((name) => [
+      name,
+      (input, options = {}) => manifests[name](input, { ...options, ...manifestOptions }),
+    ])
+  )
+}
+
 function inputs(gcs, sources, date, startedAt, pid = 'golden') {
   return {
     mode: 'shadow',
@@ -125,6 +137,82 @@ function inputs(gcs, sources, date, startedAt, pid = 'golden') {
 
 describe('#1384/#1390 real runner TWSE fetch witness', () => {
   useIsolatedStore()
+  it('fixed coverage bytes keep their immutable pins and stop revising the same two days', async () => {
+    const gcs = createFakeGcs()
+    const { deps } = goldenSources()
+    const key = store.headKey('shadow', 'golden')
+    const [start, prior, target] = ECONOMIC_DATES
+    await runPortfolio(inputs(gcs, deps, start, '2026-09-10T00:00:00Z'))
+    await runPortfolio(inputs(gcs, deps, prior, '2026-09-11T00:00:00Z'))
+    const initial = gcs.read(key)
+    expect(initial.latestObservationDate).toBe(prior)
+
+    // One genuine correction from fixture pins to the real builder. Each worker then
+    // sees identical bytes, with a fresh run cache and the same durable manifest store.
+    const identities = chain.observations[0].envelope.instrumentIdentities.map((row) => ({
+      ...row,
+      instrumentType: 'equity',
+    }))
+    deps.certifyIdentities = async () => ({ status: 'certified', instrumentIdentities: identities })
+    const clock = { time: Date.parse('2026-10-13T00:00:00Z') }
+    const isolatedStore = manifestStore(gcs)
+    const rows = []
+    const pins = []
+    for (const day of [12, 13, 14]) {
+      const real = createRealSources({
+        fetchImpl: network(clock, []),
+        spacingOptions: {
+          now: () => clock.time,
+          sleep: async (ms) => {
+            clock.time += ms
+          },
+        },
+      })
+      const sources = {
+        ...deps,
+        certificateFor: async (input, options) => {
+          const result = await real.certificateFor(
+            {
+              ...input,
+              store: isolatedStore,
+            },
+            options
+          )
+          if (input.code === '2330' && input.periodEnd === start)
+            pins.push(result.certificate.sources)
+          return result
+        },
+      }
+      const entry = await runPortfolio(inputs(gcs, sources, target, `2026-09-${day}T00:00:00Z`))
+      const head = gcs.read(key)
+      rows.push([
+        entry.outcome,
+        head.latestObservationDate,
+        entry.dates.map((d) => d.observationDate),
+      ])
+    }
+    console.log(
+      'fixed bytes',
+      JSON.stringify(rows),
+      'pins',
+      pins.map((pair) => pair.map((pin) => pin.sourceKey.split('/').at(-1)))
+    )
+    expect.soft(rows).toEqual([
+      ['written', target, [start, prior, target]],
+      ['up_to_date', target, []],
+      ['up_to_date', target, []],
+    ])
+    expect(pins[0]).toHaveLength(2)
+    expect(pins).toEqual(Array(4).fill(pins[0]))
+    const head = gcs.read(key)
+    expect(gcs.read(store.planKey('shadow', 'golden', head.planHash)).revisionOf.oldPlanHash).toBe(
+      initial.planHash
+    )
+    expect(gcs.read(store.observationKey('shadow', 'golden', head.planHash, target)).kind).toBe(
+      'candidate'
+    )
+  })
+
   it('revises two portfolios with one send per URL per run, spaced starts and complete equity certificates', async () => {
     const gcs = createFakeGcs()
     const golden = goldenSources()
@@ -181,13 +269,7 @@ describe('#1384/#1390 real runner TWSE fetch witness', () => {
         clock.time += ms
       },
     }
-    const manifestOptions = storeOptionsFor(gcs)
-    const isolatedStore = Object.fromEntries(
-      ['putRawObject', 'publishManifest', 'readManifestHead'].map((name) => [
-        name,
-        (input, options = {}) => manifests[name](input, { ...options, ...manifestOptions }),
-      ])
-    )
+    const isolatedStore = manifestStore(gcs)
     const install = () => {
       // One factory per worker execution, outside its portfolio/date/certificate loops.
       const real = createRealSources({ fetchImpl, spacingOptions })
@@ -221,15 +303,15 @@ describe('#1384/#1390 real runner TWSE fetch witness', () => {
         rootObservationDate: '2026-06-01',
       })
       expect(result.dates.map((date) => [date.observationDate, date.stage])).toEqual(
-        ECONOMIC_DATES.slice(0, 5).map((date) => [date, 'written'])
+        ECONOMIC_DATES.slice(0, 6).map((date) => [date, 'written'])
       )
       // Store readback proves the prior rejection becomes a candidate, not just "written".
-      for (const date of ECONOMIC_DATES.slice(1, 5)) {
+      for (const date of ECONOMIC_DATES.slice(1, 6)) {
         expect(gcs.read(store.observationKey('shadow', pid, head.planHash, date)).kind).toBe(
           'candidate'
         )
       }
-      expect(certCalls.slice(callsBefore)).toHaveLength(20)
+      expect(certCalls.slice(callsBefore)).toHaveLength(22)
       expect(new Set(certCalls.slice(callsBefore).map((call) => call.code))).toEqual(
         new Set(['0050', '2330'])
       )
@@ -242,14 +324,16 @@ describe('#1384/#1390 real runner TWSE fetch witness', () => {
       ).toEqual(pid === 'golden' ? EXPECTED_URLS : [])
       assertSpacing()
     }
+    const revised = gcs.read(store.headKey('shadow', 'golden'))
     const firstRunCount = sent.length
     certCalls.length = 0
     install()
     const next = await runPortfolio(
-      inputs(gcs, golden.deps, ECONOMIC_DATES[4], '2026-09-13T00:00:00Z')
+      inputs(gcs, golden.deps, ECONOMIC_DATES[5], '2026-09-13T00:00:00Z')
     )
-    expect(next.outcome).toBe('written') // Fresh reads republish versioned manifests.
-    expect(certCalls).toHaveLength(20)
+    expect(next).toMatchObject({ outcome: 'up_to_date', dates: [] })
+    expect(gcs.read(store.headKey('shadow', 'golden'))).toEqual(revised)
+    expect(certCalls).toHaveLength(12)
     expect(
       sent
         .slice(firstRunCount)

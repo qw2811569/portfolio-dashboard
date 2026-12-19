@@ -189,17 +189,26 @@ async function readBlobJson(pathname, { token, getImpl = blobGet } = {}) {
   return text ? JSON.parse(text) : null
 }
 
-async function readRequiredJsonArtifact(localPath, blobPath, { token, getImpl = blobGet } = {}) {
+async function readRequiredJsonArtifact(
+  localPath,
+  blobPath,
+  missingCode,
+  { token, getImpl = blobGet } = {}
+) {
   try {
     return await readJsonFile(localPath)
   } catch (error) {
     if (error?.code !== 'ENOENT') throw error
   }
 
-  if (localOnly()) throw new Error('missing local snapshot input')
+  if (localOnly()) {
+    throw Object.assign(new Error('missing local snapshot input'), { code: missingCode })
+  }
   const payload = await readBlobJson(blobPath, { token, getImpl })
   if (payload == null) {
-    throw new Error(`missing required artifact: ${localPath} / ${blobPath}`)
+    throw Object.assign(new Error(`missing required artifact: ${localPath} / ${blobPath}`), {
+      code: missingCode,
+    })
   }
   return payload
 }
@@ -377,8 +386,9 @@ async function buildSyntheticLocalStorageCheckpoint({
   }
 
   if (nonEmptyHoldingsCount === 0) {
-    throw new Error(
-      `${LOCAL_STORAGE_CHECKPOINT_PATH} is missing and server holdings are unavailable`
+    throw Object.assign(
+      new Error(`${LOCAL_STORAGE_CHECKPOINT_PATH} is missing and server holdings are unavailable`),
+      { code: 'MISSING_SERVER_HOLDINGS' }
     )
   }
 
@@ -1286,16 +1296,19 @@ async function generateSnapshotBundle({
   const researchIndex = await readRequiredJsonArtifact(
     path.join(dataRoot(repoRoot), 'research-index.json'),
     'research-index.json',
+    'MISSING_RESEARCH_INDEX',
     { token, getImpl }
   )
   const strategyBrain = await readRequiredJsonArtifact(
     path.join(dataRoot(repoRoot), 'strategy-brain.json'),
     'strategy-brain.json',
+    'MISSING_STRATEGY_BRAIN',
     { token, getImpl }
   )
   const analysisHistoryIndex = await readRequiredJsonArtifact(
     path.join(dataRoot(repoRoot), 'analysis-history-index.json'),
     'analysis-history-index.json',
+    'MISSING_ANALYSIS_HISTORY_INDEX',
     { token, getImpl }
   )
   const analysisHistoryArtifacts = await loadAnalysisHistoryArtifacts(repoRoot, {

@@ -38,6 +38,12 @@ function writeWitness(file, contents, io) {
 }
 const publishWitness = (file, contents) =>
   `(${writeWitness.toString()})(${JSON.stringify(file)},${contents},fs);`
+const pidHolder = (file, lifetimeMs) =>
+  `${lifetime(lifetimeMs)}const fs=require('node:fs');${publishWitness(file, 'String(process.pid)')}setInterval(()=>{},1000)`
+// Python fixtures 也由 trackPids 讀取，半截 PID 仍可能通過 pid > 0。
+const publishPythonPid = (file, pid = 'os.getpid()') => `with open(${file} + '.next', 'w') as out:
+    out.write(str(${pid}))
+os.replace(${file} + '.next', ${file})`
 const gatePath = path.resolve('scripts/check-test-output-isolation.mjs')
 const mutations = {
   directoryCoverage: [
@@ -237,7 +243,7 @@ function fixtureProcesses(outer) {
 // python 主執行緒 pthread_exit → leader 變 zombie，另一條 thread 等 release 後才寫檔／結束。
 // 自帶壽命上限：teardown 沒跑到時，zombie leader 的活 thread 也會自己結束。
 const zombieLeaderPy = (pidFile, release, write, lifetimeMs = FIXTURE_LIFETIME_MS) => `import ctypes, os, threading, time
-open(${JSON.stringify(pidFile)}, 'w').write(str(os.getpid()))
+${publishPythonPid(JSON.stringify(pidFile))}
 def late():
     try:
         end = time.time() + ${lifetimeMs / 1000}
@@ -685,7 +691,7 @@ describe.skipIf(process.platform !== 'linux')('#1093 detached descendant externa
     const parentRelease = path.join(f.outer, 'parent-release')
     const code = `${lifetime()}const fs=require('node:fs');
       ${publishWitness(ready, 'JSON.stringify({pid:process.pid,marker:process.env.TEST_OUTPUT_ISOLATION_RUN??null})')}
-      const write=()=>{fs.mkdirSync('logs',{recursive:true});fs.writeFileSync('logs/late.txt','late');process.exit(0)};
+      const write=()=>{fs.mkdirSync('logs',{recursive:true});${publishWitness('logs/late.txt', "'late'")}process.exit(0)};
       ${hold ? `setInterval(()=>{if(fs.existsSync(${JSON.stringify(release)}))write()},25)` : 'setTimeout(write,500)'};`
     const parent = `${lifetime()}const fs=require('node:fs');const cp=require('node:child_process');
       cp.spawn(process.execPath,['-e',${JSON.stringify(code)}],{detached:true,stdio:'ignore'${emptyEnv ? ',env:{}' : ''}}).unref();
@@ -831,7 +837,7 @@ describe.skipIf(process.platform !== 'linux')('#1093 detached descendant externa
   async function holderRun({ handshake = true, lifetimeMs } = {}) {
     const f = fixture()
     const holderFile = path.join(f.outer, 'holder-pid')
-    const holder = `${lifetime(lifetimeMs)}require('node:fs').writeFileSync(${JSON.stringify(holderFile)},String(process.pid));setInterval(()=>{},1000)`
+    const holder = pidHolder(holderFile, lifetimeMs)
     const w = launch(f, `${lifetime(lifetimeMs)}process.on('SIGTERM',()=>{});require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(holder)}],{detached:true,stdio:'ignore'}).unref();setInterval(()=>{},1000)`)
     return { f, w, pid: await handshakeOf(holderFile, handshake) }
   }
@@ -976,7 +982,7 @@ describe.skipIf(process.platform !== 'linux')('#1093 detached descendant externa
 libc = ctypes.CDLL(None)
 assert libc.prctl(4, 0, 0, 0, 0) == 0
 assert libc.prctl(15, b'iso) nodump', 0, 0, 0) == 0
-open(sys.argv[1], 'w').write(str(os.getpid()))
+${publishPythonPid('sys.argv[1]')}
 end = time.time() + ${FIXTURE_LIFETIME_MS / 1000}
 while not os.path.exists(sys.argv[2]) and time.time() < end:
     time.sleep(0.02)
@@ -1017,8 +1023,11 @@ describe('#1093 observation availability', () => {
   it.skipIf(process.platform !== 'linux')('unreadable current-UID identity fails closed without dumping env or cmdline args', () => {
     const f = fixture()
     const pidFile = path.join(f.outer, 'unreadable-pid')
+    const child = `${lifetime()}const fs=require('node:fs');
+      require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(pidHolder(pidFile))}],{detached:true,stdio:'ignore'}).unref();
+      const t=setInterval(()=>{if(fs.existsSync(${JSON.stringify(pidFile)})){clearInterval(t);process.exit(0)}},5)`
     const r = preloadRun(f, `import fs from 'node:fs';import {syncBuiltinESMExports} from 'node:module';
-      const original=fs.readFileSync;fs.readFileSync=(p,...args)=>{if(typeof p==='string'&&/^\\/proc\\/\\d+\\/environ$/.test(p))throw Object.assign(new Error('secret-must-not-print'),{code:'EACCES'});return original(p,...args)};syncBuiltinESMExports();`, `${lifetime()}const fs=require('node:fs');require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(lifetime()+"require('node:fs').writeFileSync("+JSON.stringify(pidFile)+",String(process.pid));setInterval(()=>{},1000)")}],{detached:true,stdio:'ignore'}).unref();const t=setInterval(()=>{if(fs.existsSync(${JSON.stringify(pidFile)})){clearInterval(t);process.exit(0)}},5)` )
+      const original=fs.readFileSync;fs.readFileSync=(p,...args)=>{if(typeof p==='string'&&/^\\/proc\\/\\d+\\/environ$/.test(p))throw Object.assign(new Error('secret-must-not-print'),{code:'EACCES'});return original(p,...args)};syncBuiltinESMExports();`, child)
     processes.push(Number(readFileSync(pidFile, 'utf8')))
     expect(r.status, r.stderr).toBe(3)
     expect(r.stderr).toContain('UNVERIFIED')
@@ -1075,10 +1084,9 @@ it.skipIf(process.platform !== 'linux')('#1093 reports a confirmed marked surviv
     const original=fs.readFileSync;fs.readFileSync=(p,...args)=>{
       if(fs.existsSync(${JSON.stringify(badPid)})&&p==='/proc/'+original(${JSON.stringify(badPid)},'utf8')+'/environ')throw Object.assign(new Error('private-args-must-not-print'),{code:'EACCES'});
       return original(p,...args)};syncBuiltinESMExports();`)
-  const holder = (file) => `${lifetime()}require('node:fs').writeFileSync(${JSON.stringify(file)},String(process.pid));setInterval(()=>{},1000)`
   const parent = `${lifetime()}const fs=require('node:fs');const cp=require('node:child_process');
-    cp.spawn(process.execPath,['-e',${JSON.stringify(holder(badPid))}],{detached:true,stdio:'ignore',env:{}}).unref();
-    cp.spawn(process.execPath,['-e',${JSON.stringify(holder(markedPid))}],{detached:true,stdio:'ignore'}).unref();
+    cp.spawn(process.execPath,['-e',${JSON.stringify(pidHolder(badPid))}],{detached:true,stdio:'ignore',env:{}}).unref();
+    cp.spawn(process.execPath,['-e',${JSON.stringify(pidHolder(markedPid))}],{detached:true,stdio:'ignore'}).unref();
     const t=setInterval(()=>{if(fs.existsSync(${JSON.stringify(badPid)})&&fs.existsSync(${JSON.stringify(markedPid)})){clearInterval(t);process.exit(0)}},5);`
   const wrapper = spawn(process.execPath, ['--import', preload, f.gate, '--', process.execPath, '-e', parent], {
     cwd: f.root, stdio: ['ignore', 'pipe', 'pipe'],
@@ -1555,17 +1563,17 @@ describe.skipIf(process.platform !== 'linux')('R1 real PTY hangup external witne
     const grand = file('grand.cjs')
     const parent = file('parent.cjs')
     writeFileSync(grand, `${lifetime()}const fs=require('node:fs');
-      process.on('SIGHUP',()=>{fs.writeFileSync(${JSON.stringify(hup)},'SIGHUP');${ignoreHup ? '' : 'process.exit(0)'}});
-      fs.writeFileSync(${JSON.stringify(grandPid)},String(process.pid));setInterval(()=>{},1000);`)
+      process.on('SIGHUP',()=>{${publishWitness(hup, "'SIGHUP'")}${ignoreHup ? '' : 'process.exit(0)'}});
+      ${publishWitness(grandPid, 'String(process.pid)')}setInterval(()=>{},1000);`)
     writeFileSync(parent, `${lifetime()}const fs=require('node:fs');
       process.on('SIGHUP',()=>process.exit(0));
       require('node:child_process').spawn(process.execPath,[${JSON.stringify(grand)}],{stdio:'ignore'}).unref();
-      fs.writeFileSync(${JSON.stringify(parentPid)},String(process.pid));setInterval(()=>{},1000);`)
+      ${publishWitness(parentPid, 'String(process.pid)')}setInterval(()=>{},1000);`)
     const py = spawn('python3', ['-c', `import json, os, pty, select, signal, sys, time
 pid, fd = pty.fork()
 if pid == 0:
     os.execv(sys.argv[1], sys.argv[1:6])
-open(sys.argv[6], 'w').write(str(pid))
+${publishPythonPid('sys.argv[6]', 'pid')}
 try:
     deadline = time.monotonic() + 18
     while not os.path.exists(sys.argv[7]) and time.monotonic() < deadline:

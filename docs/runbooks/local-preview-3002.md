@@ -1,7 +1,7 @@
 # 本機預覽 3002：前景 server 與唯一 launchd 主管（PD-20）
 
 **Status**: candidate（未安裝；正式啟用另由 HA 排窗口）
-最後更新：2026-12-12（PD-31：同埠轉接 `/api`、只收 loopback 與 tailnet 來源；第 5 輪：範本只聽 127.0.0.1、loopback 免帳密要核對 Host、需登入回應 no-store）
+最後更新：2026-12-20（PD-31：同埠轉接 `/api`、只收 loopback 與 tailnet 來源；第 5 輪：範本只聽 127.0.0.1、loopback 免帳密要核對 Host、需登入回應 no-store）
 **Scope**: Mac mini 上 `com.portfolio.local-server` 供應的靜態 `dist` 預覽（TCP 3002）與同埠 API 轉接
 
 ## 這份在解決什麼

@@ -324,7 +324,11 @@ async function emptyWarm({
     origin: 'https://fixture.invalid',
     now: new Date(day + 'T22:00:00+08:00'),
     perStockPauseMs: 0,
-    fetchImpl: async (input) => Response.json({ ...warmFixture(input), data: [], ...extra }),
+    fetchImpl: async (input) => {
+      const body = warmFixture(input)
+      const fields = typeof extra === 'function' ? extra(body) : extra
+      return Response.json({ ...body, data: [], ...fields })
+    },
   })
   return { result, queries, success: shouldMarkWarmSuccess(result) }
 }
@@ -340,13 +344,62 @@ it('only excuses a matching margin warrant in a mixed run, sharing a single snap
   assert.equal(success, false)
 })
 
-it('accepts an active warrant without claiming a warmed row or requiring a price gap', async () => {
-  const { result, success } = await emptyWarm({ extra: {} })
+it('confirms a warrant fallback without claiming a warmed row or a price gap', async () => {
+  const { result, success } = await emptyWarm()
   assert.deepEqual(result.confirmedEmptyEvidence, [notApplicable])
   assert.equal(result.warmed, 0)
   assert.equal(result.unknownEmpty, 0)
   assert.equal(result.degraded, false)
   assert.equal(success, true)
+})
+
+it('leaves an unconfirmed non-fallback empty on the existing end-of-trading path', async () => {
+  const { result, queries, success } = await emptyWarm({ extra: {} })
+  assert.deepEqual(queries, ['TaiwanStockPrice'])
+  assert.equal(result.unknownEmpty, 1)
+  assert.equal(success, false)
+})
+
+for (const withFallback of [false, true]) {
+  it('checks exact stock margin evidence with fallback=' + withFallback, async () => {
+    const { result, queries, success } = await emptyWarm({
+      codes: ['ZZEQ01'],
+      extra: ({ code, dataset, startDate, endDate }) => ({
+        ...(withFallback ? fallback : {}),
+        absence: {
+          kind: 'provider-reported-empty',
+          source: 'finmind',
+          httpStatus: 200,
+          providerStatus: 200,
+          count: 0,
+          fetchedAt: now.toISOString(),
+          code,
+          dataset,
+          startDate,
+          endDate,
+        },
+      }),
+    })
+    assert.deepEqual(queries, withFallback ? [summary] : [])
+    assert.equal(result.unknownEmpty, withFallback ? 1 : 0)
+    assert.deepEqual(
+      result.confirmedEmptyEvidence,
+      withFallback ? [] : [{ code: 'ZZEQ01', reason: 'provider-reported-empty' }]
+    )
+    assert.equal(success, !withFallback)
+  })
+}
+
+it('keeps ordinary stock shareholding gaps unknown', async () => {
+  const { result, queries, success } = await emptyWarm({
+    dataset: 'shareholding',
+    codes: ['ZZEQ', 'XXEQ'],
+  })
+  assert.deepEqual(queries, [])
+  assert.equal(result.unknownEmpty, 2)
+  assert.equal(result.confirmedEmpty, 0)
+  assert.equal(result.degraded, true)
+  assert.equal(success, false)
 })
 
 it('uses the issue covering the requested day even when the code has been reused', async () => {

@@ -388,18 +388,15 @@ export async function runWarmer(opts) {
   async function checkMissingDay(code, result) {
     if (!result.lastPriceDay && !result.checkEnd && !result.checkWarrant) return null
     if (range.endDate !== formatTaipeiDate(now)) return null
+    if (result.checkWarrant) return activeWarrant(code)
     if (result.lastPriceDay) return lookupEnd(code, result.lastPriceDay)
 
-    if (result.checkEnd) {
-      if (!endsByCode.has(code)) {
-        const cacheDir = opts.cacheDir || resolveFinmindCacheDir()
-        const last = await findLastPriceDay(code, cacheDir, now, range.endDate).catch(() => null)
-        endsByCode.set(code, last ? await lookupEnd(code, last) : null)
-      }
-      const ended = endsByCode.get(code)
-      if (ended) return ended
+    if (!endsByCode.has(code)) {
+      const cacheDir = opts.cacheDir || resolveFinmindCacheDir()
+      const last = await findLastPriceDay(code, cacheDir, now, range.endDate).catch(() => null)
+      endsByCode.set(code, last ? await lookupEnd(code, last) : null)
     }
-    return result.checkWarrant ? activeWarrant(code) : null
+    return endsByCode.get(code)
   }
 
   const unknowns = []

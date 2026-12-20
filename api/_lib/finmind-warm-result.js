@@ -63,18 +63,18 @@ export function classifyFinMindWarmResult(payload, request) {
         range.notAttemptedByCap ||
         range.stopReason))
   if (empty) {
-    // A fresh empty after official fallback cannot prove absence or expiry.
-    // It can still be checked independently against the warrant issue table.
-    const checkWarrant =
-      request.dataset === 'margin' &&
-      provenance.source === 'finmind' &&
-      !hasErrors &&
-      typeof request.code === 'string' &&
-      request.code.length > 0 &&
-      daily.missingDays.includes(request.endDate) &&
-      ['code', 'dataset', 'startDate', 'endDate'].every((key) => payload[key] === request[key])
     if (provenance.fallbackReason || hasErrors) {
       const result = uncertain('empty fallback or partial upstream')
+      // Only a fresh, exact margin fallback can be checked independently
+      // against the warrant table. Never excuse partial or failed requests.
+      const checkWarrant =
+        request.dataset === 'margin' &&
+        provenance.source === 'finmind' &&
+        !hasErrors &&
+        typeof request.code === 'string' &&
+        request.code.length > 0 &&
+        daily.missingDays.includes(request.endDate) &&
+        ['code', 'dataset', 'startDate', 'endDate'].every((key) => payload[key] === request[key])
       return checkWarrant ? { ...result, checkWarrant } : result
     }
     const absence = payload.absence
@@ -105,8 +105,7 @@ export function classifyFinMindWarmResult(payload, request) {
     }
     // Only a clean empty response can be checked against end-of-trading evidence.
     if (daily.missingDays.length > 0) {
-      const result = { ...uncertain('no positive absence evidence'), missingDays: daily.missingDays }
-      return checkWarrant ? { ...result, checkWarrant } : result
+      return { ...uncertain('no positive absence evidence'), missingDays: daily.missingDays }
     }
     return {
       status: 'confirmed-empty',

@@ -294,6 +294,16 @@ it('records active warrant evidence in the margin cron receipt on an empty fallb
   assert.deepEqual(queries, [summary])
 })
 
+it('rejects a normal stock on the same empty margin fallback, without a receipt', async () => {
+  const { exit, record } = await replayNonPrice(
+    'margin',
+    { issues: [active], extra: fallback },
+    'ZZEQ01'
+  )
+  assert.equal(exit, 3)
+  assert.equal(record, null)
+})
+
 async function emptyWarm({
   dataset = 'margin',
   codes = [active.stock_id],
@@ -338,6 +348,32 @@ it('accepts an active warrant without claiming a warmed row or requiring a price
   assert.equal(result.degraded, false)
   assert.equal(success, true)
 })
+
+it('uses the issue covering the requested day even when the code has been reused', async () => {
+  const prior = { ...active, date: '2026-01-02', end_date: '2026-10-30' }
+  const current = { ...active, end_date: day }
+  const future = { ...active, date: '2026-12-01' }
+  const { result, success } = await emptyWarm({ snapshot: { data: [future, prior, current] } })
+  assert.deepEqual(result.confirmedEmptyEvidence, [{ ...notApplicable, lastTradingDay: day }])
+  assert.equal(success, true)
+})
+
+for (const extra of [
+  { isPartial: true },
+  { errors: ['failed'] },
+  { rangeCoverage: { stopReason: 'failfast' } },
+  { provenance: { ...fallback.provenance, freshness: 'stale' } },
+  { code: 'ZZOTHER' },
+  { startDate: '2026-01-01' },
+  { degraded: true },
+]) {
+  it('does not excuse an invalid margin response with ' + Object.keys(extra)[0], async () => {
+    const { result, queries, success } = await emptyWarm({ extra: { ...fallback, ...extra } })
+    assert.deepEqual(queries, [])
+    assert.equal(result.confirmedEmpty, 0)
+    assert.equal(success, false)
+  })
+}
 
 for (const [label, snapshot] of [
   ['offline', new Error('offline')],

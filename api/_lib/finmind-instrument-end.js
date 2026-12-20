@@ -24,7 +24,7 @@ function warrantEnd(rows, lastPriceDay, day) {
  * @param {string[]} codes
  * @param {string} day
  */
-export function createInstrumentEndLookup(codes, day) {
+export function createInstrumentEvidenceLookup(codes, day) {
   const wanted = new Set(codes)
   const snapshots = new Map()
   async function matching(key, code) {
@@ -39,7 +39,31 @@ export function createInstrumentEndLookup(codes, day) {
     return snapshots.get(key).filter((row) => row.stock_id === code)
   }
 
-  return async (code, lastPriceDay) => {
+  // The summary is warrant-only. Match the issue itself (not its underlying),
+  // and only on its trading interval: an old or future use of the same id
+  // says nothing about the instrument trading on the requested day.
+  async function activeWarrant(code) {
+    const rows = await matching('warrantSummary', code)
+    let issue
+    for (const row of rows) {
+      const { date, end_date: last } = row
+      if (!isCalendarDate(date) || !isCalendarDate(last) || date > last) return null
+      if (date > day || last < day) continue
+      if (issue) return null
+      issue = row
+    }
+    if (!issue) return null
+    return {
+      code,
+      reason: 'not-applicable',
+      source: getFinMindDatasetConfig('warrantSummary').finmindDataset,
+      instrumentType: 'warrant',
+      listingDate: issue.date,
+      lastTradingDay: issue.end_date,
+    }
+  }
+
+  async function lookupEnd(code, lastPriceDay) {
     if (!isCalendarDate(lastPriceDay) || lastPriceDay >= day) return null
     let key
     let evidence
@@ -67,4 +91,5 @@ export function createInstrumentEndLookup(codes, day) {
       ...evidence,
     }
   }
+  return { lookupEnd, activeWarrant }
 }

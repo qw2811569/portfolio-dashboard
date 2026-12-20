@@ -93,7 +93,7 @@ async function runDay(job, day, now, execute, report) {
       now,
       root,
       historical: day !== formatTaipeiDate(now),
-      recordEnded(entries) {
+      recordInstrumentEvidence(entries) {
         receipt.confirmedEmptyEvidence = entries
       },
     })

@@ -49,13 +49,23 @@ afterEach(() => {
 })
 
 // Exercise both official parsers and the real FinMind governor. No network passthrough.
-function providers({ listed = false, gaps = [], fail = [], fill = [], empty = false } = {}) {
+function providers({
+  listed = false,
+  gaps = [],
+  fail = [],
+  fill = [],
+  empty = false,
+  rows,
+  quota = false,
+} = {}) {
   const calls = { twse: [], tpex: [], finmind: [] }
   vi.stubGlobal('fetch', async (input) => {
     const params = new URL(input).searchParams
     if (params.get('dataset') === 'TaiwanStockShareholding') {
       calls.finmind.push([params.get('data_id'), params.get('start_date'), params.get('end_date')])
-      const data = fill.map((date) => ({ date, stock_id: code, ForeignInvestmentSharesRatio: 3 }))
+      if (quota) return new Response('', { status: 429 })
+      const data =
+        rows ?? fill.map((date) => ({ date, stock_id: code, ForeignInvestmentSharesRatio: 3 }))
       return Response.json({ status: 200, msg: 'success', data })
     }
     const otc = params.has('d')
@@ -84,6 +94,36 @@ async function stitched() {
   )
 }
 
+it('repairs a silent gap even when an old exact-range cache claims live official data', async () => {
+  const fetchedAt = now.toISOString()
+  const data = [cached, middle, last, end].map((date) => ({ date, foreignShareRatio: 1 }))
+  const payload = {
+    dataset: 'shareholding',
+    code,
+    startDate: cached,
+    endDate: end,
+    success: true,
+    source: 'official-shareholding',
+    fetchedAt,
+    count: data.length,
+    data,
+    provenance: {
+      source: 'tpex',
+      freshness: 'live',
+      fallbackReason: null,
+      preliminary: false,
+      fetchedAt,
+    },
+  }
+  const file = path.join(cache, `api-shareholding-${code}-${cached}-${end}.json`)
+  fs.writeFileSync(file, JSON.stringify({ ts: now.getTime(), payload }))
+  const calls = providers({ gaps: [first], fill: [first] })
+  const result = await stitched()
+  expect(calls.finmind).toEqual([[code, first, first]])
+  expect(result.data).toHaveLength(5)
+  expect(read(dayFile(first)).row.foreignShareRatio).toBe(3)
+})
+
 it('fills only OTC gaps in one span, preserving official rows and the cached timestamp', async () => {
   const before = read(dayFile(cached))
   const calls = providers({ gaps: [first], fail: [last], fill: [first, middle, last] })
@@ -106,6 +146,32 @@ it('retains good days and reports only the unresolved gap after a partial FinMin
   expect(result.errors.map((error) => error.date)).toEqual([last])
   expect(read(dayFile(first)).row.foreignShareRatio).toBe(3)
   expect(fs.existsSync(dayFile(last))).toBe(false)
+})
+
+it('rejects foreign codes and missing levels, but preserves a zero share ratio', async () => {
+  providers({
+    gaps: [first, middle, last],
+    rows: [
+      { date: first, stock_id: 'ZZ01', ForeignInvestmentSharesRatio: 4 },
+      { date: middle, stock_id: code, ForeignInvestmentSharesRatio: null },
+      { date: last, stock_id: code, ForeignInvestmentSharesRatio: 0 },
+    ],
+  })
+  const result = await stitched()
+  expect(result.rangeCoverage).toEqual({ missingDays: [first, middle], finmindDays: [last] })
+  expect(read(dayFile(last)).row.foreignShareRatio).toBe(0)
+  expect(fs.existsSync(dayFile(first))).toBe(false)
+  expect(fs.existsSync(dayFile(middle))).toBe(false)
+})
+
+it('keeps positive OTC rows on quota exhaustion without another full-range fallback', async () => {
+  const calls = providers({ gaps: [first], quota: true })
+  const result = await stitched()
+  expect(calls.finmind).toEqual([[code, first, first]])
+  expect(result.errors).toEqual([{ date: first, reason: 'quota-exceeded' }])
+  expect(result.provenance.freshness).toBe('fallback')
+  expect(read(dayFile(end)).row.foreignShareRatio).toBe(2)
+  expect(fs.existsSync(dayFile(first))).toBe(false)
 })
 
 it('keeps the cached day when every uncached OTC lookup fails', async () => {
@@ -188,6 +254,7 @@ it('keeps complete listed cron reads official-only', async () => {
   expect(exit).toBe(0)
   expect(read(receipt).ok).toBe(true)
   expect(calls.twse).toContain(end)
+  expect(calls.twse).toHaveLength(65)
   expect(calls.tpex).toEqual([])
   expect(calls.finmind).toEqual([])
 })

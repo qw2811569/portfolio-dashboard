@@ -647,6 +647,42 @@ describe('scripts/server-health-report.mjs', () => {
     expect((await stat(path.join(outputDir, staleDirName))).isDirectory()).toBe(true)
   })
 
+  it.each(['local', 'standard'])('warm health rejects missing success and failed attempts (%s)', async mode => {
+    const now = new Date('2026-12-14T02:00:00+08:00')
+    const root = await mkdtemp(path.join(os.tmpdir(), 'health-warm-'))
+    const markers = {
+      'warm-finmind-price': { lastSuccessAt: null },
+      'warm-finmind-institutional': freshMarker(now),
+      'warm-finmind-valuation': freshMarker(now),
+      'warm-finmind-margin': freshMarker(now),
+      'warm-finmind-shareholding': {
+        ...freshMarker(now), lastAttemptStatus: 'failed', error: 'PRIVATE_MARKER',
+        reason: { unknownEmpty: { count: 1, missingDays: ['PRIVATE_MARKER'] } },
+      },
+    }
+    try {
+      for (const [job, marker] of Object.entries(markers))
+        await writeFile(path.join(root, 'last-success-' + job + '.json'), JSON.stringify(marker))
+      const { report, exitCode } = await runServerHealthReport({
+        ...passingReportOptions(now, root),
+        writeFiles: false,
+        ...(mode === 'local' ? { localRoot: root } : {
+          readMarker: async job => markers[job] ?? freshMarker(now),
+        }),
+      })
+      const checks = new Map(report.checks.map(check => [check.id, check]))
+      for (const job of Object.keys(markers)) {
+        const check = checks.get('cron-marker-' + job)
+        expect(check?.status, job).toBe(markers[job].lastSuccessAt && markers[job].lastAttemptStatus !== 'failed' ? 'pass' : 'fail')
+      }
+      expect(exitCode).toBe(1)
+      expect(JSON.stringify(report)).not.toContain('PRIVATE_MARKER')
+      expect(renderMarkdownReport(report)).toContain('last_attempt_failed')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('surfaces a snapshot-portfolios failure without dragging the daily-snapshot lane red', async () => {
     // The snapshot worker writes the artifact lane's `daily-snapshot` marker even when
     // canonical portfolio pricing fails, so the outer green marker hid an all-day

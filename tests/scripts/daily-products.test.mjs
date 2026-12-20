@@ -234,6 +234,38 @@ it.each(
   },
   30000
 )
+it('warm health passes anonymous gap counts through a real failure marker into local reports', async () => {
+  const warmer = await import('../../api/cron/warm-finmind-dataset.js')
+  const spy = vi.spyOn(warmer, 'runWarmer').mockResolvedValue({
+    unknownEmpty: 1,
+    unknowns: [{ code: 'PRIVATE_A', reason: 'PRIVATE_ERROR' }],
+    incomplete: [{ code: 'PRIVATE_B', missingDays: [day] }],
+    coverageGaps: [
+      { code: 'PRIVATE_B', missingDays: [day] },
+      { code: 'PRIVATE_C', missingDays: ['2026-12-11', day] },
+    ],
+  })
+  try {
+    expect(await runCron(['warm-finmind-dataset@shareholding'], { now })).toBe(3)
+    const marker = JSON.parse(read('last-success-warm-finmind-shareholding.json'))
+    expect(marker.lastAttemptStatus).toBe('failed')
+    expect(marker.reason).toMatchObject({
+      unknownEmpty: { count: 1, missingDays: [null] },
+      incomplete: { count: 1, missingDays: [1] },
+      coverageGaps: { count: 2, missingDays: [1, 2] },
+    })
+    expect(JSON.stringify(marker)).not.toContain('PRIVATE_')
+    expect(await runCron(['server-health'], { now })).toBe(3)
+    const report = JSON.parse(read('server-health/' + day + '.json'))
+    const check = report.checks.find(row => row.id === 'cron-marker-warm-finmind-shareholding')
+    expect(check.details.gaps).toEqual(marker.reason)
+    expect(read('server-health/latest.md')).toContain('coverageGaps')
+    expect(JSON.stringify(report)).not.toContain('PRIVATE_')
+  } finally {
+    spy.mockRestore()
+  }
+})
+
 it.each(['deep-scan', 'server-health'])(
   'runs %s against previous-day products without VM probes',
   async (job) => {
@@ -248,6 +280,8 @@ it.each(['deep-scan', 'server-health'])(
     put('news-feed/latest.json', { collectedAt: now.toISOString() })
     put('finmind-health/finmind-tier-health.json', { updatedAt: now.toISOString() })
     put('chips-correctness/latest.json', { targetDate: date, ran: true })
+    for (const dataset of warmDatasets)
+      put('last-success-warm-finmind-' + dataset + '.json', { lastSuccessAt: date + 'T12:00:00Z' })
     await twice(job, job + '/latest.md')
     expect(fetch).not.toHaveBeenCalled()
   }

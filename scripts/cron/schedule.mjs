@@ -1,0 +1,26 @@
+// Asia/Taipei. The separate collect-chips launcher has no confirmed timeout here.
+// Use the recommended 600 s from docs/runbooks/chips-local-ssd.md for checks only.
+export const schedule = [
+  { job: 'server-health', time: '02:00', days: 'daily', limitMinutes: 5 },
+  { job: 'deep-scan', time: '02:30', days: 'monday', limitMinutes: 5 },
+  { job: 'finmind-health', time: '07:05', days: 'daily', limitMinutes: 5 },
+  { job: 'compute-valuations', time: '07:15', days: 'daily', limitMinutes: 45 },
+  { job: 'collect-corporate-action-preannouncements', time: '07:30', days: 'trading', limitMinutes: 10 },
+  { job: 'morning-note', time: '08:30', days: 'trading', limitMinutes: 20 },
+  { job: 'warm-finmind-dataset@price', time: '15:30', days: 'trading', limitMinutes: 35 },
+  { job: 'collect-daily-events', time: '16:10', days: 'trading', limitMinutes: 15 },
+  { job: 'collect-target-prices', time: '17:30', days: 'trading', limitMinutes: 10 },
+  { job: 'collect-news', time: '18:00', days: 'trading', limitMinutes: 20 },
+  { job: 'warm-finmind-dataset@institutional', time: '18:10', days: 'trading', limitMinutes: 35 },
+  { job: 'warm-finmind-dataset@shareholding', time: '18:50', days: 'trading', limitMinutes: 35 },
+  { job: 'warm-finmind-dataset@valuation', time: '19:30', days: 'trading', limitMinutes: 35 },
+  { job: 'warm-finmind-dataset@margin', time: '21:05', days: 'trading', limitMinutes: 35 },
+  { job: 'collect-chips', time: '22:00', days: 'trading', limitMinutes: 10, separate: true },
+  { job: 'collect-close', time: '22:01', days: 'trading', limitMinutes: 10 },
+  { job: 'daily-snapshot', time: '22:10', days: 'daily', limitMinutes: 10 },
+  { job: 'holdings-price-index', time: '22:20', days: 'trading', limitMinutes: 25 },
+  { job: 'chips-correctness-gate', time: '22:30', days: 'trading', limitMinutes: 15 },
+  { job: 'generate-daily-analysis', time: '22:35', days: 'trading', limitMinutes: 20 },
+  { job: 'confirm-daily-report', time: '22:55', days: 'trading', limitMinutes: 10 },
+  { job: 'benchmark-lane-verify', time: '23:05', days: 'daily', limitMinutes: 15 },
+]

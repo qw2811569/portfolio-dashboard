@@ -7,6 +7,30 @@ import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { completeFixture } from '../fixtures/chips-complete-day.js'
 import { buildRelease } from '../../scripts/build-pd-release.mjs'
+import { schedule } from '../../scripts/cron/schedule.mjs'
+
+// Independent contract for the IDs that carry a freshness deadline in the CLI.
+const producers = {
+  'close-price': ['collect-close'],
+  'target-prices': ['collect-target-prices'],
+  valuation: ['compute-valuations'],
+  'analyst-reports': ['collect-target-prices'],
+  'finmind-day-cache': ['price', 'institutional', 'margin', 'valuation', 'shareholding'].map(
+    (key) => 'warm-finmind-dataset@' + key
+  ),
+  hpi: ['holdings-price-index'],
+  benchmark: ['daily-snapshot', 'benchmark-lane-verify'],
+  'page-daily': ['generate-daily-analysis', 'confirm-daily-report'],
+  'page-chips': ['collect-chips'],
+  'page-news': ['collect-news'],
+  'morning-note': ['morning-note'],
+  'daily-events': ['collect-daily-events'],
+  'portfolio-snapshots': ['daily-snapshot'],
+  'holdings-evidence': ['collect-close'],
+  'corporate-actions': ['collect-corporate-action-preannouncements'],
+  'finmind-health': ['finmind-health'],
+  'ops-health': ['server-health'],
+}
 
 const script = path.resolve('scripts/prod-check.mjs')
 const now = '2026-12-14T01:00:00+08:00'
@@ -528,22 +552,59 @@ it('propagates API failures to dependent pages and checks web independently', ()
   expect(check(now, { ok: false })['svc-web'].status).toBe('ok')
 })
 
-it('holds the prior TDCC week until Saturday evening in Taipei', () => {
-  write('data/tdcc-large-holder/tdcc-large-holder-snapshot.json', {
-    updatedAt: '2026-12-06',
-    snapshots: [{ asOf: '2026-12-04' }],
-  })
-  for (const time of ['08:00', '22:59']) {
-    expect(check('2026-12-12T' + time + ':00+08:00').tdcc).toMatchObject({
-      expected: '2026-12-05',
-      status: 'ok',
-    })
-  }
-  expect(check('2026-12-12T23:00:00+08:00').tdcc).toMatchObject({
-    expected: '2026-12-12',
-    status: 'stale',
-  })
+it.each([
+  ['06:00', 'benchmark', '2026-12-13', 'ok'],
+  ['07:10', 'valuation', '2026-12-13', 'ok'],
+  ['07:10', 'finmind-health', '2026-12-13', 'ok'],
+  ['23:30', 'benchmark', '2026-12-14', 'stale'],
+])('mac-mini %s %s expects %s (%s with yesterday’s data)', (time, id, expected, status) => {
+  const latest = '2026-12-13'
+  write('data/benchmark-verify/a/b/receipts/2026-12-13.json', {})
+  write('data/valuation/sample.json', { computedAt: latest })
+  write('data/finmind-health/finmind-tier-health.json', { updatedAt: latest })
+  expect(check('2026-12-14T' + time + ':00+08:00')[id]).toMatchObject({ latest, expected, status })
 })
+
+it('mac-mini only dates scheduled outputs and validates every job definition', () => {
+  expect(new Set(schedule.map(({ job }) => job)).size).toBe(schedule.length)
+  for (const row of schedule) {
+    expect(row.time).toMatch(/^([01]\d|2[0-3]):[0-5]\d$/)
+    expect(['daily', 'trading', 'monday']).toContain(row.days)
+    expect(Number.isInteger(row.limitMinutes) && row.limitMinutes > 0).toBe(true)
+  }
+  const items = Object.values(check()).filter((item) => item.expected !== null)
+  expect(items.map((item) => item.id).sort()).toEqual(Object.keys(producers).sort())
+})
+
+it.each(Object.entries(producers))('mac-mini %s waits for its producers and grace', (id, jobs) => {
+  // Monday follows a closed weekend. Compute the boundary independently of the CLI.
+  const runs = jobs.map((job) => {
+    const row = schedule.find((entry) => entry.job === job)
+    expect(row, job).toBeDefined()
+    const start = Date.parse('2026-12-14T' + row.time + ':00+08:00')
+    return { finish: start + row.limitMinutes * 60000, days: row.days }
+  })
+  const deadline = Math.max(...runs.map((run) => run.finish)) + (id === 'benchmark' ? 10 : 15) * 60000
+  const previous = runs.some((run) => run.days === 'trading') ? '2026-12-11' : '2026-12-13'
+  expect(check(new Date(deadline - 1000).toISOString())[id].expected).toBe(previous)
+  expect(check(new Date(deadline).toISOString())[id].expected).toBe('2026-12-14')
+}, 20000)
+
+it('mac-mini TDCC has no Saturday refresh guarantee and still checks both dates', () => {
+  const at = '2026-12-20T23:00:00+08:00'
+  const file = 'data/tdcc-large-holder/tdcc-large-holder-snapshot.json'
+  for (const incomplete of [{ updatedAt: '2026-12-17' }, { snapshots: [{ asOf: '2026-12-11' }] }]) {
+    write(file, incomplete)
+    expect(check(at).tdcc.status).toBe('empty')
+  }
+  write(file, { updatedAt: '2026-12-17', snapshots: [{ asOf: '2026-12-11' }] })
+  expect(check(at).tdcc).toMatchObject({
+    expected: null,
+    latest: '2026-12-17',
+    detail: expect.stringContaining('資料日 2026-12-11'),
+    status: 'ok',
+  })
+}, 20000)
 
 it('reads ops-health from the local job output, ignoring the VM report', () => {
   write('.tmp/server-health/latest.md', 'old', '2026-12-01')

@@ -822,10 +822,10 @@ it('runs read-only from / with minimal env, checks every item and prioritizes em
 })
 
 it('uses Taipei cutoffs, the weekend and annual holidays', () => {
-  const before = check('2026-12-14T14:24:59Z')
+  const before = check('2026-12-14T14:44:59Z')
   expect(before['page-chips'].expected).toBe('2026-12-11')
   expect(before['page-daily'].expected).toBe('2026-12-11')
-  expect(check('2026-12-14T14:25:00Z')['page-chips'].expected).toBe('2026-12-14')
+  expect(check('2026-12-14T14:45:00Z')['page-chips'].expected).toBe('2026-12-14')
   const holiday = check('2026-12-26T08:15:00+08:00')
   expect(holiday['close-price'].expected).toBe('2026-12-24')
   expect(holiday.valuation.expected).toBe('2026-12-26')

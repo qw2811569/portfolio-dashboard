@@ -1,5 +1,4 @@
-// Asia/Taipei. The separate collect-chips launcher has no confirmed timeout here.
-// Use the recommended 600 s from docs/runbooks/chips-local-ssd.md for checks only.
+// mac-mini launchd, Asia/Taipei. Limits are in minutes.
 export const schedule = [
   { job: 'server-health', time: '02:00', days: 'daily', limitMinutes: 5 },
   { job: 'deep-scan', time: '02:30', days: 'monday', limitMinutes: 5 },
@@ -15,7 +14,8 @@ export const schedule = [
   { job: 'warm-finmind-dataset@shareholding', time: '18:50', days: 'trading', limitMinutes: 35 },
   { job: 'warm-finmind-dataset@valuation', time: '19:30', days: 'trading', limitMinutes: 35 },
   { job: 'warm-finmind-dataset@margin', time: '21:05', days: 'trading', limitMinutes: 35 },
-  { job: 'collect-chips', time: '22:00', days: 'trading', limitMinutes: 10, separate: true },
+  // The separate production launchd wrapper uses Perl alarm 1800 (seconds).
+  { job: 'collect-chips', time: '22:00', days: 'trading', limitMinutes: 30, separate: true },
   { job: 'collect-close', time: '22:01', days: 'trading', limitMinutes: 10 },
   { job: 'daily-snapshot', time: '22:10', days: 'daily', limitMinutes: 10 },
   { job: 'holdings-price-index', time: '22:20', days: 'trading', limitMinutes: 25 },

@@ -7,12 +7,12 @@ import {
   normalizeTradingDayKey,
   parseFlexibleDate,
 } from './datetime.js'
+import { WEEKLY_MAX_SERVE_DAYS } from './freshnessLimits.js'
 import { countTradingDaysBetween } from './market.js'
 
 const DAILY_FRESH_TRADING_DAYS = 1
 const DAILY_MAX_SERVE_TRADING_DAYS = 3
 const WEEKLY_FRESH_DAYS = 7
-const WEEKLY_MAX_SERVE_DAYS = 14
 const INTRADAY_FRESH_MINUTES = 15
 const INTRADAY_MAX_SERVE_MINUTES = 60
 

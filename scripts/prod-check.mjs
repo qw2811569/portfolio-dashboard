@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { parseArgs, promisify } from 'node:util'
+import { WEEKLY_MAX_SERVE_DAYS } from '../src/lib/freshnessLimits.js'
 import { isMarketHoliday } from '../src/lib/twse-holidays.js'
 import { schedule } from './cron/schedule.mjs'
 
@@ -717,15 +718,16 @@ async function check(data, logs, now) {
   add('page-daily', '收盤分析', values['page-daily'], analysis)
   add('page-chips', '籌碼頁', values['page-chips'], due('collect-chips'))
   // Chips collection and on-demand reads can reuse the TDCC cache for 24 h.
-  // No job guarantees a weekly refresh. Still flag missing or invalid dates.
+  // No weekly deadline, but degraded reads reject data past the weekly age limit.
   const { asOf, latest: updated } = values.tdcc ?? {}
+  const oldest = day(now - WEEKLY_MAX_SERVE_DAYS * dayMs)
   add(
     'tdcc',
     '大戶持股快取',
     updated,
     null,
     `資料日 ${asOf ?? '無'}，按需更新`,
-    asOf ? null : 'empty'
+    !asOf || !updated ? 'empty' : asOf < oldest || updated < oldest ? 'stale' : null
   )
   add('page-news', '持倉新聞', values['page-news'], due('collect-news'))
   page('news-live', '即時公告與事件日曆', 'news-live')

@@ -66,7 +66,7 @@ it.each([
   ['23:30', 'benchmark', '2026-12-14', 'stale'],
 ])('mac-mini %s %s expects %s (%s with yesterday’s data)', (time, id, expected, status) => {
   const latest = '2026-12-13'
-  write('data/benchmark-verify/a/b/receipts/2026-12-13.json', {})
+  write('data/benchmark-snapshots/snapshot__benchmark__2026-12-13.json', { date: latest })
   write('data/valuation/sample.json', { computedAt: latest })
   write('data/finmind-health/finmind-tier-health.json', { updatedAt: latest })
   expect(check('2026-12-14T' + time + ':00+08:00')[id]).toMatchObject({ latest, expected, status })
@@ -76,9 +76,12 @@ it('mac-mini only dates scheduled outputs and validates every job definition', (
   expect(new Set(schedule.map(({ job }) => job)).size).toBe(schedule.length)
   for (const job of ['deep-scan', 'chips-correctness-gate'])
     expect(schedule.some((row) => row.job === job), job).toBe(true)
+  // Independent of the schedule, matching the runner's weekday gates.
+  const daily = ['daily-snapshot', 'compute-valuations', 'finmind-health', 'server-health', 'benchmark-lane-verify']
+  expect(schedule.filter((row) => row.days === 'daily').map((row) => row.job).sort()).toEqual(daily.sort())
   for (const row of schedule) {
     expect(row.time).toMatch(/^([01]\d|2[0-3]):[0-5]\d$/)
-    expect(['daily', 'trading', 'monday']).toContain(row.days)
+    if (!daily.includes(row.job)) expect(row.days).toBe(row.job === 'deep-scan' ? 'monday' : 'trading')
     expect(Number.isInteger(row.limitMinutes) && row.limitMinutes > 0).toBe(true)
   }
   const items = Object.values(check()).filter((item) => item.expected !== null)
@@ -115,6 +118,23 @@ it('mac-mini TDCC has no Saturday refresh guarantee and still checks both dates'
     status: 'ok',
   })
 }, 20000)
+
+it.each([
+  ['2026-12-06', '2026-12-06', 'ok'],
+  ['2026-12-05', '2026-12-05', 'stale'],
+  ['2026-12-20', '2026-12-05', 'stale'],
+  ['2026-12-05', '2026-12-06', 'stale'],
+])('TDCC updated %s with data as of %s is %s at the weekly age limit', (updatedAt, asOf, status) => {
+  write('data/tdcc-large-holder/tdcc-large-holder-snapshot.json', {
+    updatedAt,
+    snapshots: [{ asOf }],
+  })
+  expect(check('2026-12-20T23:59:59+08:00').tdcc).toMatchObject({
+    expected: null,
+    latest: updatedAt,
+    status,
+  })
+})
 
 it('uses the last dataset window even if rescheduled past midnight', () => {
   const url = pathToFileURL(path.resolve('scripts/cron/schedule.mjs'))

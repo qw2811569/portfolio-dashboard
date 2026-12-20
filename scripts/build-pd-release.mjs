@@ -81,6 +81,7 @@ const DAILY_FILES = [
   'scripts/pull-gcs-to-local.mjs',
   'scripts/cron/run-cron.mjs',
   'scripts/cron/jobs.mjs',
+  'scripts/cron/schedule.mjs',
   'scripts/cron/diagnostics.mjs',
   'scripts/cron/in-process.mjs',
   'scripts/cron/snapshot-files.mjs',

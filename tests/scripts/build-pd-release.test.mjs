@@ -27,6 +27,7 @@ const dailyFiles = [
   'scripts/shioaji/collect_close.py',
   'scripts/cron/run-cron.mjs',
   'scripts/cron/jobs.mjs',
+  'scripts/cron/schedule.mjs',
   'scripts/cron/diagnostics.mjs',
   'scripts/cron/in-process.mjs',
   'scripts/cron/snapshot-files.mjs',

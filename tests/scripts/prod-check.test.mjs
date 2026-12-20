@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
+import { resolveDegradedFreshness } from '../../src/lib/freshness.js'
 import { completeFixture } from '../fixtures/chips-complete-day.js'
 import { buildRelease } from '../../scripts/build-pd-release.mjs'
 
@@ -528,20 +529,28 @@ it('propagates API failures to dependent pages and checks web independently', ()
   expect(check(now, { ok: false })['svc-web'].status).toBe('ok')
 })
 
-it('holds the prior TDCC week until Saturday evening in Taipei', () => {
-  write('data/tdcc-large-holder/tdcc-large-holder-snapshot.json', {
-    updatedAt: '2026-12-06',
-    snapshots: [{ asOf: '2026-12-04' }],
+it.each([
+  ['2026-12-06', '2026-12-06', 'ok'],
+  ['2026-12-05', '2026-12-05', 'stale'],
+  ['2026-12-20', '2026-12-05', 'stale'],
+  ['2026-12-05', '2026-12-06', 'stale'],
+])('TDCC updated %s with data as of %s is %s at the weekly age limit', (updatedAt, asOf, status) => {
+  const at = '2026-12-20T23:59:59+08:00'
+  const { action } = resolveDegradedFreshness({
+    storeType: 'weekly',
+    payload: { asOf },
+    sidecar: { updatedAt },
+    now: at,
   })
-  for (const time of ['08:00', '22:59']) {
-    expect(check('2026-12-12T' + time + ':00+08:00').tdcc).toMatchObject({
-      expected: '2026-12-05',
-      status: 'ok',
-    })
-  }
-  expect(check('2026-12-12T23:00:00+08:00').tdcc).toMatchObject({
-    expected: '2026-12-12',
-    status: 'stale',
+  expect(action).toBe(status === 'stale' ? 'reject' : 'serve')
+  write('data/tdcc-large-holder/tdcc-large-holder-snapshot.json', {
+    updatedAt,
+    snapshots: [{ asOf }],
+  })
+  expect(check(at).tdcc).toMatchObject({
+    expected: null,
+    latest: updatedAt,
+    status,
   })
 })
 
@@ -838,16 +847,15 @@ it('runs read-only from / with minimal env, checks every item and prioritizes em
     expect(items[id].status, id).toBe('ok')
 })
 
-it('uses Taipei cutoffs, the weekend, annual holidays and the Saturday TDCC schedule', () => {
-  const before = check('2026-12-14T14:59:59Z')
+it('uses Taipei cutoffs, the weekend and annual holidays', () => {
+  const before = check('2026-12-14T14:44:59Z')
   expect(before['page-chips'].expected).toBe('2026-12-11')
-  expect(before['page-daily'].expected).toBe('2026-12-14')
-  expect(before.tdcc.expected).toBe('2026-12-12')
-  expect(check('2026-12-14T15:00:00Z')['page-chips'].expected).toBe('2026-12-14')
-  const holiday = check('2026-12-26T08:00:00+08:00')
+  expect(before['page-daily'].expected).toBe('2026-12-11')
+  expect(check('2026-12-14T14:45:00Z')['page-chips'].expected).toBe('2026-12-14')
+  const holiday = check('2026-12-26T08:15:00+08:00')
   expect(holiday['close-price'].expected).toBe('2026-12-24')
   expect(holiday.valuation.expected).toBe('2026-12-26')
-  expect(check('2026-12-14T06:59:59+08:00').valuation.expected).toBe('2026-12-13')
+  expect(check('2026-12-14T08:14:59+08:00').valuation.expected).toBe('2026-12-13')
 })
 
 it('counts tagged events once, checks timestamps and log mtime, and forgets earlier untimed processes', () => {
@@ -1107,8 +1115,8 @@ it('bounds directory entries, stats and reads on a large synthetic data tree', (
     })
   )
   for (const item of JSON.parse(stdout).items) expect(item.status, item.id).not.toBe('read_error')
-  // PD-46 full CLI golden, with only HPI latest/expected changed from Sunday to Friday.
-  expect(digest).toBe('b21fa289ebe7c3b2046c293ac045beb449541490ee18c5da59d6a7247b3269a3')
+  // Full CLI golden: only TDCC expected/detail changed for on-demand refresh.
+  expect(digest).toBe('12510d9f72177a95d4cc02c6a31a65e1ae73656353a63c69aedbeb0725274d11')
   expect(rows.stores.reads).toBeGreaterThan(0)
   expect(rows['corporate-actions'].entries).toBeLessThan(220)
   expect(total('entries')).toBeLessThan(5300)

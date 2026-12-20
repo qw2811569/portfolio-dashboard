@@ -260,7 +260,22 @@ describe('runBenchmarkLaneVerification', () => {
     )
   })
 
-  it('an undelivered required alert fails the run (skipped is not delivered)', async () => {
+  it('a hash mismatch fails even when Telegram succeeds and failures is empty', async () => {
+    const benchmarkStore = fakeStore()
+    benchmarkStore.seed(getBenchmarkSnapshotStoreKey(S), benchmarkPayload({ rows: R0 }))
+    const result = await run({
+      benchmarkStore,
+      verifyStore: fakeStore(),
+      windowDays: 0,
+      fetchRaw: async () => R1,
+    })
+    expect(result.receipt.counts).toEqual({ mismatch: 1 })
+    expect(result.failures).toEqual([])
+    expect(result.alertFailed).toBe(false)
+    expect(result.ok).toBe(false)
+  })
+
+  it('a skipped alert still leaves the hash mismatch fatal', async () => {
     const benchmarkStore = fakeStore()
     const verifyStore = fakeStore()
     benchmarkStore.seed(getBenchmarkSnapshotStoreKey(S), benchmarkPayload({ rows: R0 }))
@@ -475,7 +490,7 @@ describe('reconcileAlerts · v31 G6 counting', () => {
     expect(notify.mock.calls.map(([input]) => input.severity)).toEqual(['P1', 'P2'])
   })
 
-  it('verified after an open alert resolves it; a failed resolve stays pending and fails the run', async () => {
+  it('verified after an open alert resolves it; a failed resolve stays pending', async () => {
     const open = {
       schemaVersion: 1,
       entries: {
@@ -507,6 +522,67 @@ describe('reconcileAlerts · v31 G6 counting', () => {
     })
     expect(bad.failed).toBe(true)
     expect(bad.state.entries[S].pendingResolve).toBe(true)
+  })
+
+  it('groups recovery and expiry, retries both after a throw and keeps daily receipts', async () => {
+    const open = {
+      lastVerdict: 'missing_lane',
+      badScheduledRuns: 2,
+      lastCountedScheduledSlot: T,
+      alertOpen: true,
+      pendingResolve: false,
+    }
+    const input = {
+      ...base,
+      outcomes: [outcome('verified')],
+      slot: S,
+      notify: okNotify(),
+      logger: { warn: vi.fn() },
+    }
+    const failed = await reconcileAlerts({
+      ...input,
+      state: { entries: { [P]: open, [T]: open, [S]: open } },
+      resolve: async () => {
+        throw new Error('private')
+      },
+    })
+    expect(input.logger.warn).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(input.logger.warn.mock.calls)).not.toContain('private')
+    expect(failed.actions).toHaveLength(3)
+    expect(Object.values(failed.state.entries).every((e) => e.pendingResolve)).toBe(true)
+    const resolve = okResolve()
+    const retried = await reconcileAlerts({ ...input, state: failed.state, resolve })
+    expect(resolve).toHaveBeenCalledTimes(1)
+    expect(resolve.mock.calls[0][0].comment).toContain('verified: 1')
+    expect(resolve.mock.calls[0][0].comment).toContain('out_of_window: 2')
+    expect(Object.keys(retried.state.entries)).toEqual([S])
+    expect(retried.state.entries[S]).toMatchObject({ alertOpen: false, pendingResolve: false })
+  })
+
+  it('retries an undelivered change to P1 without repeating successfully sent dates', async () => {
+    const input = {
+      ...base,
+      windowDates: [P, S],
+      slot: S,
+      resolve: okResolve(),
+      outcomes: [outcome('identity_unknown', P), outcome('identity_unknown', S)],
+    }
+    const first = await reconcileAlerts({ ...input, state: null, notify: okNotify() })
+    const outcomes = [outcome('mismatch', P), outcome('identity_unknown', S)]
+    const failed = await reconcileAlerts({
+      ...input,
+      state: first.state,
+      outcomes,
+      notify: async () => {
+        throw new Error('private')
+      },
+    })
+    expect(failed.failed).toBe(true)
+    const notify = okNotify()
+    const retry = await reconcileAlerts({ ...input, outcomes, state: failed.state, notify })
+    expect(notify).toHaveBeenCalledTimes(1)
+    expect(notify.mock.calls[0][0].severity).toBe('P1')
+    expect(retry.actions.map((a) => a.date)).toEqual([P])
   })
 
   it('a date that rolled out of the window has its open alert resolved, then is dropped', async () => {

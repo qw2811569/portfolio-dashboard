@@ -1,7 +1,7 @@
 # 本機預覽 3002：前景 server 與唯一 launchd 主管（PD-20）
 
 **Status**: candidate（未安裝；正式啟用另由 HA 排窗口）
-最後更新：2026-12-12（PD-31：同埠轉接 `/api`、只收 loopback 與 tailnet 來源；第 5 輪：範本只聽 127.0.0.1、loopback 免帳密要核對 Host、需登入回應 no-store）
+最後更新：2026-12-20（PD-31：同埠轉接 `/api`、只收 loopback 與 tailnet 來源；第 5 輪：範本只聽 127.0.0.1、loopback 免帳密要核對 Host、需登入回應 no-store）
 **Scope**: Mac mini 上 `com.portfolio.local-server` 供應的靜態 `dist` 預覽（TCP 3002）與同埠 API 轉接
 
 ## 這份在解決什麼
@@ -152,7 +152,7 @@ ECONNREFUSED → 拒啟；額外介面位址暫時連不上（例如 IPv6 仍在
 - 新組合尚無快照、追蹤清單缺少更新日期，也會讓該項回報 `read_error`。這代表無法產生完整摘要，不能直接判定憑證失效。日期有效且清單為空時可回報 0 檔。看板與多組合總覽仍只檢查 API 健康和相關錯誤紀錄，不沿用持倉快照的讀取結果。
 - 測試以暫存 HOME、`sandbox-exec` 禁網並封鎖正式目錄，指定合成的 `DEPLOY_ENV_DIR`、`STORAGE_LOCAL_DATA_DIR` 與 `--data-dir <資料目錄> --log-dir <紀錄目錄> --now <ISO時間>`，健康報告在資料目錄內的 `server-health/latest.md`。
 - 排程路徑的隔離測試要移除 `DEPLOY_ENV_DIR`，以 `PD_PROD_CHECK_API_PLIST` 指向合成 plist，`PD_PROD_CHECK_DEFAULT_DATA_DIR` 指向測試預設資料目錄，兩者皆用絕對路徑。正式排程禁止設定這兩個測試變數。比對資料目錄時忽略路徑尾端斜線。兩個必要目錄鍵任一缺漏或非絕對路徑就回報 `read_error`。自訂資料目錄若與預設路徑不同，必須提供 `DEPLOY_ENV_DIR`。明確指定 `DEPLOY_ENV_DIR` 時不讀 plist。
-- 日期以台北時間計，排除未來日期。日快取取五類各自最新日中最早的一天。TDCC 未指定週六幾點更新，暫用籌碼頁的 23:00 作為週資料檢查門檻。`podcast-snapshot` 固定標示「歸 Podcast」。
+- 日期以台北時間計，排除未來日期。日快取取五類各自最新日中最早的一天。期限依 `scripts/cron/schedule.mjs` 的時刻與上限加 15 分鐘，大盤驗證加 10 分鐘。TDCC 按需更新，沒有固定週六期限。資料日或更新日距今超過 14 天判為 `stale`，缺任一日期則為 `empty`。`podcast-snapshot` 固定標示「歸 Podcast」。
 - 只讀最近七天修改過的 log。有時間戳的事件按七天篩選。無時間戳的 API 紀錄若整檔早於 `/healthz.startedAt` 就略過，否則從首次出現或換 PID 的 `(node:PID)` 標記起算。這是估計值，首次警告若出現在執行中途，可能少算先前錯誤。重啟後若沒有新標記且檔案繼續寫入，可能計入上次錯誤。
 
 ## HA 安裝／切換（施工者不執行）

@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
+import { resolveDegradedFreshness } from '../../src/lib/freshness.js'
 import { completeFixture } from '../fixtures/chips-complete-day.js'
 import { buildRelease } from '../../scripts/build-pd-release.mjs'
 
@@ -526,6 +527,31 @@ it('propagates API failures to dependent pages and checks web independently', ()
   expect(offline['svc-web'].status).toBe('empty')
   expect(wrong['svc-web'].status).toBe('empty')
   expect(check(now, { ok: false })['svc-web'].status).toBe('ok')
+})
+
+it.each([
+  ['2026-12-06', '2026-12-06', 'ok'],
+  ['2026-12-05', '2026-12-05', 'stale'],
+  ['2026-12-20', '2026-12-05', 'stale'],
+  ['2026-12-05', '2026-12-06', 'stale'],
+])('TDCC updated %s with data as of %s is %s at the weekly age limit', (updatedAt, asOf, status) => {
+  const at = '2026-12-20T23:59:59+08:00'
+  const { action } = resolveDegradedFreshness({
+    storeType: 'weekly',
+    payload: { asOf },
+    sidecar: { updatedAt },
+    now: at,
+  })
+  expect(action).toBe(status === 'stale' ? 'reject' : 'serve')
+  write('data/tdcc-large-holder/tdcc-large-holder-snapshot.json', {
+    updatedAt,
+    snapshots: [{ asOf }],
+  })
+  expect(check(at).tdcc).toMatchObject({
+    expected: null,
+    latest: updatedAt,
+    status,
+  })
 })
 
 it('reads ops-health from the local job output, ignoring the VM report', () => {

@@ -6,7 +6,6 @@ import os from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { parseArgs, promisify } from 'node:util'
-import { WEEKLY_MAX_SERVE_DAYS } from '../src/lib/freshnessLimits.js'
 import { isMarketHoliday } from '../src/lib/twse-holidays.js'
 import { schedule } from './cron/schedule.mjs'
 
@@ -14,6 +13,9 @@ const runtime = '/Volumes/JCV-Projects/runtime/portfolio-dashboard'
 const defaultDataDir = process.env.PD_PROD_CHECK_DEFAULT_DATA_DIR || path.join(runtime, 'data')
 const execFileAsync = promisify(execFile)
 const dayMs = 86400000
+// Keep the offline CLI free of market.js and seed data. The test compares this
+// boundary with resolveDegradedFreshness for weekly data.
+const weeklyMaxServeDays = 14
 const taipei = (ms) => new Date(ms + 8 * 3600000).toISOString().slice(0, 19) + '+08:00'
 const day = (ms) => taipei(ms).slice(0, 10)
 const maxDate = (values) =>
@@ -720,7 +722,7 @@ async function check(data, logs, now) {
   // Chips collection and on-demand reads can reuse the TDCC cache for 24 h.
   // No weekly deadline, but degraded reads reject data past the weekly age limit.
   const { asOf, latest: updated } = values.tdcc ?? {}
-  const oldest = day(now - WEEKLY_MAX_SERVE_DAYS * dayMs)
+  const oldest = day(now - weeklyMaxServeDays * dayMs)
   add(
     'tdcc',
     '大戶持股快取',

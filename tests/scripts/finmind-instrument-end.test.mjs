@@ -244,14 +244,14 @@ function nonPriceFixture({
   return { fetchImpl, queries }
 }
 
-async function replayNonPrice(dataset, options) {
+async function replayNonPrice(dataset, options, code = warrant) {
   const { fetchImpl, queries } = nonPriceFixture(options)
   const transport = await import('../../scripts/cron/in-process.mjs')
   const spy = vi.spyOn(transport, 'internalFetch').mockImplementation(fetchImpl)
   try {
     const { buildTrackedStocksSnapshot, writeTrackedStocksSnapshot } =
       await import('../../api/_lib/tracked-stocks.js')
-    const stocks = [{ code: warrant, name: '測試', type: '股票' }]
+    const stocks = [{ code, name: '測試', type: '股票' }]
     const snapshot = buildTrackedStocksSnapshot({ portfolioId: 'me', stocks, now })
     await writeTrackedStocksSnapshot('me', snapshot)
     const name = 'warm-finmind-dataset@' + dataset
@@ -262,6 +262,108 @@ async function replayNonPrice(dataset, options) {
   } finally {
     spy.mockRestore()
   }
+}
+
+const active = { stock_id: 'ZZWRT', date: '2026-11-02', end_date: '2027-03-31' }
+const fallback = {
+  provenance: {
+    source: 'finmind',
+    freshness: 'live',
+    fetchedAt: now.toISOString(),
+    preliminary: false,
+    fallbackReason: 'twse-failed',
+  },
+}
+const notApplicable = {
+  code: active.stock_id,
+  reason: 'not-applicable',
+  source: summary,
+  instrumentType: 'warrant',
+  listingDate: active.date,
+  lastTradingDay: active.end_date,
+}
+
+it('records active warrant evidence in the margin cron receipt on an empty fallback', async () => {
+  const { exit, record, queries } = await replayNonPrice(
+    'margin',
+    { issues: [active], extra: fallback },
+    active.stock_id
+  )
+  assert.equal(exit, 0)
+  assert.deepEqual(record.confirmedEmptyEvidence, [notApplicable])
+  assert.deepEqual(queries, [summary])
+})
+
+async function emptyWarm({
+  dataset = 'margin',
+  codes = [active.stock_id],
+  snapshot = { data: [active] },
+  extra = fallback,
+} = {}) {
+  const { runWarmer, shouldMarkWarmSuccess } = await import('../../api/cron/warm-finmind-dataset.js')
+  const queries = []
+  vi.stubGlobal('fetch', async (input) => {
+    const key = new URL(input).searchParams.get('dataset')
+    queries.push(key)
+    if (key !== summary || snapshot instanceof Error) throw new Error('offline')
+    return Response.json({ status: 200, msg: 'success', ...snapshot })
+  })
+  const result = await runWarmer({
+    dataset,
+    codes,
+    origin: 'https://fixture.invalid',
+    now: new Date(day + 'T22:00:00+08:00'),
+    perStockPauseMs: 0,
+    fetchImpl: async (input) => Response.json({ ...warmFixture(input), data: [], ...extra }),
+  })
+  return { result, queries, success: shouldMarkWarmSuccess(result) }
+}
+
+it('only excuses a matching margin warrant in a mixed run, sharing a single snapshot', async () => {
+  const { result, queries, success } = await emptyWarm({ codes: ['ZZEQ01', active.stock_id] })
+  assert.deepEqual(queries, [summary])
+  assert.deepEqual(result.confirmedEmptyEvidence, [notApplicable])
+  assert.equal(result.confirmedEmpty, 1)
+  assert.equal(result.unknownEmpty, 1)
+  assert.equal(result.unknowns[0].code, 'ZZEQ01')
+  assert.equal(result.degraded, true)
+  assert.equal(success, false)
+})
+
+it('accepts an active warrant without claiming a warmed row or requiring a price gap', async () => {
+  const { result, success } = await emptyWarm({ extra: {} })
+  assert.deepEqual(result.confirmedEmptyEvidence, [notApplicable])
+  assert.equal(result.warmed, 0)
+  assert.equal(result.unknownEmpty, 0)
+  assert.equal(result.degraded, false)
+  assert.equal(success, true)
+})
+
+for (const [label, snapshot] of [
+  ['offline', new Error('offline')],
+  ['no match', { data: [] }],
+  ['partial', { data: [active], isPartial: true }],
+  ['invalid date', { data: [{ ...active, date: '2026-11-31' }] }],
+  ['expired code', { data: [{ ...active, end_date: '2026-11-27' }] }],
+  ['future issue', { data: [{ ...active, date: '2026-12-01' }] }],
+  ['ambiguous issue', { data: [active, { ...active, date: '2026-11-03' }] }],
+]) {
+  it('keeps empty margin unknown when the warrant snapshot is ' + label, async () => {
+    const { result, queries, success } = await emptyWarm({ snapshot })
+    assert.deepEqual(queries, [summary])
+    assert.equal(result.confirmedEmpty, 0)
+    assert.equal(result.unknownEmpty, 1)
+    assert.equal(success, false)
+  })
+}
+
+for (const dataset of ['price', 'institutional', 'shareholding', 'valuation']) {
+  it(dataset + ' does not inherit the margin exception on an empty fallback', async () => {
+    const { result, queries, success } = await emptyWarm({ dataset })
+    assert.deepEqual(queries, [])
+    assert.equal(result.unknownEmpty, 1)
+    assert.equal(success, false)
+  })
 }
 
 for (const dataset of ['institutional', 'shareholding', 'valuation', 'margin']) {

@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { benchmarkJob } from './benchmark-telegram-replay.mjs'
 import { runCron } from '../../scripts/cron/run-cron.mjs'
 
 const jobs = fs
@@ -245,3 +246,42 @@ it('keeps CLI progress visible while masking upstream warnings and thrown data',
   expect(result.stderr).toContain('name=TypeError code=ECONNRESET message=network failure')
   expect(result.stdout + result.stderr).not.toMatch(/private-|test-roster|12345|9999/)
 })
+
+it.each([
+  ['a', true, false, 0],
+  ['b', false, false, 0],
+  ['c', true, true, 3],
+  ['d', false, true, 3],
+])(
+  'benchmark Telegram %s delivery=%s readFailure=%s exit=%i',
+  (_, delivery, readFailure, exit) => {
+    const { child, messages, receipt } = benchmarkJob(root, { delivery, readFailure })
+    expect(receipt.failures.map((f) => f.stage)).toEqual(readFailure ? ['benchmark_read'] : [])
+    expect.soft(child.status).toBe(exit)
+    expect.soft(messages.length).toBe(1)
+    expect.soft(messages[0]).toContain('2026-09-30')
+    expect.soft(messages[0]).toContain('2026-10-24')
+    expect.soft(messages[0]).toContain('missing_lane: 5')
+    expect.soft(messages[0]).toContain('missing_key: 20')
+    expect(receipt.alerts).toHaveLength(25)
+    expect(receipt.alerts.every((action) => action.ok === delivery)).toBe(true)
+    const warnings = child.stderr
+      .split('\n')
+      .filter((line) => line.includes('benchmark-lane-verify warn') && line.includes('Telegram'))
+    expect(warnings.length).toBe(delivery ? 0 : 1)
+    if (!delivery) expect(warnings[0]).toContain('Telegram delivery failed')
+  },
+  185000
+)
+
+it.each([{ load: false }, { blank: true }])(
+  'benchmark Telegram absent configuration %o',
+  (options) => {
+    const { child, messages, receipt } = benchmarkJob(root, options)
+    expect(messages).toEqual([])
+    expect(child.stderr.match(/Telegram not configured/g)).toHaveLength(1)
+    expect(receipt.alerts[0]).toMatchObject({ ok: false, reason: 'telegram_not_configured' })
+    expect(child.status).toBe(0)
+  },
+  185000
+)

@@ -24,7 +24,7 @@ import { withApiAuth, buildInternalAuthHeaders } from '../_lib/auth-middleware.j
 import { withLock } from '../_lib/cron-lock.js'
 import { withUpstreamTimeout } from '../_lib/upstream-timeout.js'
 import { classifyFinMindWarmResult } from '../_lib/finmind-warm-result.js'
-import { createInstrumentEndLookup } from '../_lib/finmind-instrument-end.js'
+import { createInstrumentEvidenceLookup } from '../_lib/finmind-instrument-end.js'
 import { queryFinMindDataset } from '../_lib/finmind-governor.js'
 import { formatTaipeiDate } from '../../src/lib/datetime.js'
 import {
@@ -185,7 +185,7 @@ async function warmStock(dataset, code, ctx) {
 }
 
 // Use the price history window even when warming a short non-price range.
-// Include the query day: a price on that day rules out the exception.
+// Include the query day: a price on that day rules out an ended instrument.
 async function findLastPriceDay(code, cacheDir, now, endDate) {
   const startDate = daysAgo(getFinMindDatasetConfig('price').defaultWindowDays, now)
   const range = { startDate, endDate }
@@ -255,6 +255,11 @@ async function pruneFinMindCaches(summary, opts, { dataset, now, logger }) {
 }
 
 /**
+ * @typedef {{ code: string, reason: string, source?: string, instrumentType?: string,
+ *   listingDate?: string, lastTradingDay?: string, delistingDate?: string }} ConfirmedEmptyEvidence
+ */
+
+/**
  * Run the warmer for a single dataset across a list of stock codes.
  *
  * If `codes` is empty AND `loadCodes` is permitted (default true), the warmer
@@ -277,7 +282,7 @@ async function pruneFinMindCaches(summary, opts, { dataset, now, logger }) {
  *   pruneDayCacheImpl?: typeof pruneOldDayCache,
  *   pruneServerCacheImpl?: typeof pruneStaleServerCache,
  * }} opts
- * @returns {Promise<{ dataset: string, warmed: number, coverageGaps?: Array<{code: string, missingDays: string[]}>, available?: number, confirmedEmpty?: number, confirmedEmptyEvidence?: Array<{ code: string, reason: string, source?: string, lastTradingDay?: string, delistingDate?: string }>, unknownEmpty?: number, unknowns?: Array<{code: string, reason: string}>, incomplete?: Array<{code: string, missingDays?: string[], reason: string}>, degraded?: boolean, skipped: number, deferred?: number, failures: Array<{ code: string, error: string }>, durationMs: number, applicable: boolean, reason?: string, codeSource?: string, prunedDayFiles: number, prunedServerFiles: number, pruneBytesFreed: number, pruneError?: string }>}
+ * @returns {Promise<{ dataset: string, warmed: number, coverageGaps?: Array<{code: string, missingDays: string[]}>, available?: number, confirmedEmpty?: number, confirmedEmptyEvidence?: ConfirmedEmptyEvidence[], unknownEmpty?: number, unknowns?: Array<{code: string, reason: string}>, incomplete?: Array<{code: string, missingDays?: string[], reason: string}>, degraded?: boolean, skipped: number, deferred?: number, failures: Array<{ code: string, error: string }>, durationMs: number, applicable: boolean, reason?: string, codeSource?: string, prunedDayFiles: number, prunedServerFiles: number, pruneBytesFreed: number, pruneError?: string }>}
  */
 export async function runWarmer(opts) {
   const nowMsFn = typeof opts.nowMsFn === 'function' ? opts.nowMsFn : () => Date.now()
@@ -378,19 +383,22 @@ export async function runWarmer(opts) {
   let available = 0
   let confirmedEmpty = 0
   const confirmedEmptyEvidence = []
-  const lookupEnd = createInstrumentEndLookup(codes, range.endDate)
-  const endsByCode = new Map()
-  async function checkMissingDay(code, result) {
-    if (!result.lastPriceDay && !result.checkEnd) return null
-    if (range.endDate !== formatTaipeiDate(now)) return null
-    if (result.lastPriceDay) return lookupEnd(code, result.lastPriceDay)
-
-    if (!endsByCode.has(code)) {
+  const { lookupEnd, lookupMarginWarrant } = createInstrumentEvidenceLookup(codes, range.endDate)
+  const priceDays = new Map()
+  async function getLastPriceDay(code) {
+    if (!priceDays.has(code)) {
       const cacheDir = opts.cacheDir || resolveFinmindCacheDir()
       const last = await findLastPriceDay(code, cacheDir, now, range.endDate).catch(() => null)
-      endsByCode.set(code, last ? await lookupEnd(code, last) : null)
+      priceDays.set(code, last)
     }
-    return endsByCode.get(code)
+    return priceDays.get(code)
+  }
+
+  async function checkMissingDay(code, result) {
+    if (!result.lastPriceDay && !result.checkEnd && !result.checkWarrant) return null
+    if (range.endDate !== formatTaipeiDate(now)) return null
+    if (result.checkWarrant) return lookupMarginWarrant(code, getLastPriceDay)
+    return lookupEnd(code, result.lastPriceDay || (await getLastPriceDay(code)))
   }
 
   const unknowns = []
@@ -422,10 +430,10 @@ export async function runWarmer(opts) {
     if (result.status === 'available' && result.missingDays?.length) {
       coverageGaps.push({ code, missingDays: result.missingDays })
     }
-    const ended = await checkMissingDay(code, result)
-    if (ended) {
+    const evidence = await checkMissingDay(code, result)
+    if (evidence) {
       confirmedEmpty += 1
-      confirmedEmptyEvidence.push(ended)
+      confirmedEmptyEvidence.push(evidence)
     } else if (result.status === 'available') {
       available += 1
       if (result.ok) warmed += 1
@@ -472,7 +480,7 @@ export async function runWarmer(opts) {
  * satisfied (trusted fresh response or positively confirmed absence), and — crucially — zero codes deferred by the whole-run deadline. A run that deferred a rotating subset
  * has not refreshed every code; advancing lastSuccessAt for it would be a stale-green claim (Codex PR-A2 review P1).
  *
- * @param {{ applicable?: boolean, failures?: unknown[], deferred?: number, warmed?: number, confirmedEmpty?: number, confirmedEmptyEvidence?: Array<{ code: string, reason: string, source?: string, lastTradingDay?: string, delistingDate?: string }>, unknownEmpty?: number, incomplete?: unknown[], degraded?: boolean }} result
+ * @param {{ applicable?: boolean, failures?: unknown[], deferred?: number, warmed?: number, confirmedEmpty?: number, confirmedEmptyEvidence?: ConfirmedEmptyEvidence[], unknownEmpty?: number, incomplete?: unknown[], degraded?: boolean }} result
  * @returns {boolean}
  */
 export function shouldMarkWarmSuccess(result) {

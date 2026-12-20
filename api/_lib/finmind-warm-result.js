@@ -63,8 +63,20 @@ export function classifyFinMindWarmResult(payload, request) {
         range.notAttemptedByCap ||
         range.stopReason))
   if (empty) {
-    if (provenance.fallbackReason || hasErrors)
-      return uncertain('empty fallback or partial upstream')
+    if (provenance.fallbackReason || hasErrors) {
+      const result = uncertain('empty fallback or partial upstream')
+      // Only a fresh, exact margin fallback can be checked independently
+      // against the warrant table. Never excuse partial or failed requests.
+      const checkWarrant =
+        request.dataset === 'margin' &&
+        provenance.source === 'finmind' &&
+        !hasErrors &&
+        typeof request.code === 'string' &&
+        request.code.length > 0 &&
+        daily.missingDays.includes(request.endDate) &&
+        ['code', 'dataset', 'startDate', 'endDate'].every((key) => payload[key] === request[key])
+      return checkWarrant ? { ...result, checkWarrant } : result
+    }
     const absence = payload.absence
     if (
       provenance.source === 'finmind' &&
@@ -91,8 +103,7 @@ export function classifyFinMindWarmResult(payload, request) {
         missingDays: daily.missingDays,
       }
     }
-    // Only a clean empty response can be checked against instrument evidence.
-    // Earlier unknown-empty returns include partial and failed responses.
+    // Only a clean empty response can be checked against end-of-trading evidence.
     if (daily.missingDays.length > 0) {
       return { ...uncertain('no positive absence evidence'), missingDays: daily.missingDays }
     }

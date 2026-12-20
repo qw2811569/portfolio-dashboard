@@ -1,4 +1,5 @@
 // @ts-check
+import { isDeepStrictEqual } from 'node:util'
 import { queryFinMindDataset } from './finmind-governor.js'
 import { isCalendarDate } from './jcs.js'
 import { getFinMindDatasetConfig } from '../../src/lib/dataAdapters/finmindDatasetRegistry.js'
@@ -24,7 +25,7 @@ function warrantEnd(rows, lastPriceDay, day) {
  * @param {string[]} codes
  * @param {string} day
  */
-export function createInstrumentEndLookup(codes, day) {
+export function createInstrumentEvidenceLookup(codes, day) {
   const wanted = new Set(codes)
   const snapshots = new Map()
   async function matching(key, code) {
@@ -39,13 +40,47 @@ export function createInstrumentEndLookup(codes, day) {
     return snapshots.get(key).filter((row) => row.stock_id === code)
   }
 
-  return async (code, lastPriceDay) => {
+  // The summary is warrant-only. Match the issue itself (not its underlying),
+  // and only on its trading interval: an old or future use of the same id
+  // says nothing about the instrument trading on the requested day.
+  async function lookupMarginWarrant(code, getLastPriceDay) {
+    const rows = await matching('warrantSummary', code)
+    let issue
+    let expired = false
+    for (const row of rows) {
+      const { date, end_date: last } = row
+      if (!isCalendarDate(date) || !isCalendarDate(last) || date > last) return null
+      if (date > day) continue
+      if (last < day) {
+        expired = true
+        continue
+      }
+      if (issue && !isDeepStrictEqual(issue, row)) return null
+      issue = row
+    }
+    // The official adapter also falls back for expired warrants. An old
+    // issue alone cannot prove expiry: apply the same price test as PD-43.
+    if (!issue) {
+      if (!expired) return null
+      return lookupEnd(code, await getLastPriceDay(code), rows)
+    }
+    return {
+      code,
+      reason: 'not-applicable',
+      source: getFinMindDatasetConfig('warrantSummary').finmindDataset,
+      instrumentType: 'warrant',
+      listingDate: issue.date,
+      lastTradingDay: issue.end_date,
+    }
+  }
+
+  async function lookupEnd(code, lastPriceDay, warrantRows = null) {
     if (!isCalendarDate(lastPriceDay) || lastPriceDay >= day) return null
     let key
     let evidence
-    if (/^\d{5}[0-9A-Z]$/.test(code)) {
+    if (warrantRows || /^\d{5}[0-9A-Z]$/.test(code)) {
       key = 'warrantSummary'
-      evidence = warrantEnd(await matching(key, code), lastPriceDay, day)
+      evidence = warrantEnd(warrantRows ?? (await matching(key, code)), lastPriceDay, day)
     } else if (/^\d{4}$/.test(code)) {
       key = 'stockDelisting'
       const rows = await matching(key, code)
@@ -67,4 +102,5 @@ export function createInstrumentEndLookup(codes, day) {
       ...evidence,
     }
   }
+  return { lookupEnd, lookupMarginWarrant }
 }

@@ -244,14 +244,14 @@ function nonPriceFixture({
   return { fetchImpl, queries }
 }
 
-async function replayNonPrice(dataset, options) {
+async function replayNonPrice(dataset, options, code = warrant) {
   const { fetchImpl, queries } = nonPriceFixture(options)
   const transport = await import('../../scripts/cron/in-process.mjs')
   const spy = vi.spyOn(transport, 'internalFetch').mockImplementation(fetchImpl)
   try {
     const { buildTrackedStocksSnapshot, writeTrackedStocksSnapshot } =
       await import('../../api/_lib/tracked-stocks.js')
-    const stocks = [{ code: warrant, name: '測試', type: '股票' }]
+    const stocks = [{ code, name: '測試', type: '股票' }]
     const snapshot = buildTrackedStocksSnapshot({ portfolioId: 'me', stocks, now })
     await writeTrackedStocksSnapshot('me', snapshot)
     const name = 'warm-finmind-dataset@' + dataset
@@ -262,6 +262,247 @@ async function replayNonPrice(dataset, options) {
   } finally {
     spy.mockRestore()
   }
+}
+
+const active = { stock_id: 'ZZWRT', date: '2026-11-02', end_date: '2027-03-31' }
+const fallback = {
+  provenance: {
+    source: 'finmind',
+    freshness: 'live',
+    fetchedAt: now.toISOString(),
+    preliminary: false,
+    fallbackReason: 'twse-failed',
+  },
+}
+const notApplicable = {
+  code: active.stock_id,
+  reason: 'not-applicable',
+  source: summary,
+  instrumentType: 'warrant',
+  listingDate: active.date,
+  lastTradingDay: active.end_date,
+}
+
+// Keep the actual internal route and official adapter. A non-common code
+// takes the adapter's fallback path before any exchange request is sent.
+for (const [label, issue, priceDate, expected] of [
+  ['active', active, null, notApplicable],
+  ['expired with price evidence', ended, lastPrice.date, expectedEnd],
+  ['expired without price evidence', ended, null, null],
+  ['expired with a later trade', ended, day, null],
+]) {
+  it('checks the real margin fallback through cron for a warrant ' + label, async () => {
+    const code = 'ZZWRT1'
+    const margin = 'TaiwanStockMarginPurchaseShortSale'
+    const queries = []
+    vi.stubGlobal('fetch', async (input) => {
+      const params = new URL(input).searchParams
+      const key = params.get('dataset')
+      queries.push(key)
+      const data = []
+      if (key === summary) data.push({ ...issue, stock_id: code })
+      else if (params.get('data_id') !== code) throw new Error('unexpected code')
+      else if (key === 'TaiwanStockPrice') {
+        if (priceDate) data.push({ date: priceDate, stock_id: code, close: 10 })
+      } else if (key !== margin) throw new Error('unexpected dataset')
+      return Response.json({ status: 200, msg: 'success', data })
+    })
+    const { buildTrackedStocksSnapshot, writeTrackedStocksSnapshot } =
+      await import('../../api/_lib/tracked-stocks.js')
+    const stocks = [{ code, name: '測試', type: '股票' }]
+    const snapshot = buildTrackedStocksSnapshot({ portfolioId: 'me', stocks, now })
+    await writeTrackedStocksSnapshot('me', snapshot)
+    const name = 'warm-finmind-dataset@margin'
+    const exit = await runCron([name, '--date', day], { now })
+    const file = path.join(root, 'cron-runs', name, day + '.json')
+    assert.equal(exit, expected ? 0 : 3)
+    assert.deepEqual(
+      queries,
+      issue === active ? [margin, summary] : [margin, summary, 'TaiwanStockPrice']
+    )
+    if (!expected) return assert.equal(fs.existsSync(file), false)
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).confirmedEmptyEvidence, [
+      { ...expected, code },
+    ])
+  })
+}
+
+it('records active warrant evidence in the margin cron receipt on an empty fallback', async () => {
+  const { exit, record, queries } = await replayNonPrice(
+    'margin',
+    { issues: [active], extra: fallback },
+    active.stock_id
+  )
+  assert.equal(exit, 0)
+  assert.deepEqual(record.confirmedEmptyEvidence, [notApplicable])
+  assert.deepEqual(queries, [summary])
+})
+
+it('rejects a normal stock on the same empty margin fallback, without a receipt', async () => {
+  const { exit, record } = await replayNonPrice(
+    'margin',
+    { issues: [active], extra: fallback },
+    'ZZEQ01'
+  )
+  assert.equal(exit, 3)
+  assert.equal(record, null)
+})
+
+async function emptyWarm({
+  dataset = 'margin',
+  codes = [active.stock_id],
+  snapshot = { data: [active] },
+  extra = fallback,
+} = {}) {
+  const { runWarmer, shouldMarkWarmSuccess } = await import('../../api/cron/warm-finmind-dataset.js')
+  const queries = []
+  vi.stubGlobal('fetch', async (input) => {
+    const key = new URL(input).searchParams.get('dataset')
+    queries.push(key)
+    if (key !== summary || snapshot instanceof Error) throw new Error('offline')
+    return Response.json({ status: 200, msg: 'success', ...snapshot })
+  })
+  const result = await runWarmer({
+    dataset,
+    codes,
+    origin: 'https://fixture.invalid',
+    now: new Date(day + 'T22:00:00+08:00'),
+    perStockPauseMs: 0,
+    fetchImpl: async (input) => {
+      const body = warmFixture(input)
+      const fields = typeof extra === 'function' ? extra(body) : extra
+      return Response.json({ ...body, data: [], ...fields })
+    },
+  })
+  return { result, queries, success: shouldMarkWarmSuccess(result) }
+}
+
+it('only excuses a matching margin warrant in a mixed run, sharing a single snapshot', async () => {
+  const { result, queries, success } = await emptyWarm({ codes: ['ZZEQ01', active.stock_id] })
+  assert.deepEqual(queries, [summary])
+  assert.deepEqual(result.confirmedEmptyEvidence, [notApplicable])
+  assert.equal(result.confirmedEmpty, 1)
+  assert.equal(result.unknownEmpty, 1)
+  assert.equal(result.unknowns[0].code, 'ZZEQ01')
+  assert.equal(result.degraded, true)
+  assert.equal(success, false)
+})
+
+it('confirms a warrant fallback without claiming a warmed row or a price gap', async () => {
+  const { result, success } = await emptyWarm()
+  assert.deepEqual(result.confirmedEmptyEvidence, [notApplicable])
+  assert.equal(result.warmed, 0)
+  assert.equal(result.unknownEmpty, 0)
+  assert.equal(result.degraded, false)
+  assert.equal(success, true)
+})
+
+it('leaves an unconfirmed non-fallback empty on the existing end-of-trading path', async () => {
+  const { result, queries, success } = await emptyWarm({ extra: {} })
+  assert.deepEqual(queries, ['TaiwanStockPrice'])
+  assert.equal(result.unknownEmpty, 1)
+  assert.equal(success, false)
+})
+
+for (const withFallback of [false, true]) {
+  it('checks exact stock margin evidence with fallback=' + withFallback, async () => {
+    const { result, queries, success } = await emptyWarm({
+      codes: ['ZZEQ01'],
+      extra: ({ code, dataset, startDate, endDate }) => ({
+        ...(withFallback ? fallback : {}),
+        absence: {
+          kind: 'provider-reported-empty',
+          source: 'finmind',
+          httpStatus: 200,
+          providerStatus: 200,
+          count: 0,
+          fetchedAt: now.toISOString(),
+          code,
+          dataset,
+          startDate,
+          endDate,
+        },
+      }),
+    })
+    assert.deepEqual(queries, withFallback ? [summary] : [])
+    assert.equal(result.unknownEmpty, withFallback ? 1 : 0)
+    assert.deepEqual(
+      result.confirmedEmptyEvidence,
+      withFallback ? [] : [{ code: 'ZZEQ01', reason: 'provider-reported-empty' }]
+    )
+    assert.equal(success, !withFallback)
+  })
+}
+
+it('keeps ordinary stock shareholding gaps unknown', async () => {
+  const { result, queries, success } = await emptyWarm({
+    dataset: 'shareholding',
+    codes: ['ZZEQ', 'XXEQ'],
+  })
+  assert.deepEqual(queries, [])
+  assert.equal(result.unknownEmpty, 2)
+  assert.equal(result.confirmedEmpty, 0)
+  assert.equal(result.degraded, true)
+  assert.equal(success, false)
+})
+
+it('uses the issue covering the requested day even when the code has been reused', async () => {
+  const prior = { ...active, date: '2026-01-02', end_date: '2026-10-30' }
+  const current = { ...active, end_date: day }
+  const future = { ...active, date: '2026-12-01' }
+  const { result, success } = await emptyWarm({ snapshot: { data: [future, prior, current] } })
+  assert.deepEqual(result.confirmedEmptyEvidence, [{ ...notApplicable, lastTradingDay: day }])
+  assert.equal(success, true)
+})
+
+it('treats identical copies of a warrant record as a single issue', async () => {
+  const { result, success } = await emptyWarm({ snapshot: { data: [active, { ...active }] } })
+  assert.deepEqual(result.confirmedEmptyEvidence, [notApplicable])
+  assert.equal(success, true)
+})
+
+for (const extra of [
+  { isPartial: true },
+  { errors: ['failed'] },
+  { rangeCoverage: { stopReason: 'failfast' } },
+  { provenance: { ...fallback.provenance, freshness: 'stale' } },
+  { code: 'ZZOTHER' },
+  { startDate: '2026-01-01' },
+  { degraded: true },
+]) {
+  it('does not excuse an invalid margin response with ' + Object.keys(extra)[0], async () => {
+    const { result, queries, success } = await emptyWarm({ extra: { ...fallback, ...extra } })
+    assert.deepEqual(queries, [])
+    assert.equal(result.confirmedEmpty, 0)
+    assert.equal(success, false)
+  })
+}
+
+for (const [label, snapshot] of [
+  ['offline', new Error('offline')],
+  ['no match', { data: [] }],
+  ['partial', { data: [active], isPartial: true }],
+  ['invalid date', { data: [{ ...active, date: '2026-11-31' }] }],
+  ['future issue', { data: [{ ...active, date: '2026-12-01' }] }],
+  ['ambiguous issue', { data: [active, { ...active, date: '2026-11-03' }] }],
+  ['conflicting details', { data: [active, { ...active, stock_name: '另一檔' }] }],
+]) {
+  it('keeps empty margin unknown when the warrant snapshot is ' + label, async () => {
+    const { result, queries, success } = await emptyWarm({ snapshot })
+    assert.deepEqual(queries, [summary])
+    assert.equal(result.confirmedEmpty, 0)
+    assert.equal(result.unknownEmpty, 1)
+    assert.equal(success, false)
+  })
+}
+
+for (const dataset of ['price', 'institutional', 'shareholding', 'valuation']) {
+  it(dataset + ' does not inherit the margin exception on an empty fallback', async () => {
+    const { result, queries, success } = await emptyWarm({ dataset })
+    assert.deepEqual(queries, [])
+    assert.equal(result.unknownEmpty, 1)
+    assert.equal(success, false)
+  })
 }
 
 for (const dataset of ['institutional', 'shareholding', 'valuation', 'margin']) {

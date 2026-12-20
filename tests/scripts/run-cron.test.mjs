@@ -285,3 +285,31 @@ it.each([{ load: false }, { blank: true }])(
   },
   185000
 )
+
+it.each([
+  ['runtime', 1],
+  ['partial', 0],
+  ['absent', 0],
+  ['both', 1],
+  ['process', 1],
+])(
+  'benchmark Telegram runtime file %s sends %i without exposing settings',
+  (config, sent) => {
+    const { child, messages, receipt } = benchmarkJob(root, { config })
+    expect(child.status).toBe(0)
+    expect(messages.length).toBe(sent)
+    expect(receipt.alerts.every((action) => action.ok === Boolean(sent))).toBe(true)
+    const output = child.stdout + child.stderr + JSON.stringify(receipt.alerts)
+    expect(output.includes('fixture')).toBe(false)
+    expect(child.stderr.match(/Telegram not configured/g) ?? []).toHaveLength(1 - sent)
+  },
+  185000
+)
+
+it('benchmark missing credentials warn once even without alert actions', () => {
+  const { child, messages, receipt } = benchmarkJob(root, { config: 'absent', quiet: true })
+  expect(child.status).toBe(0)
+  expect(messages).toEqual([])
+  expect(receipt.alerts).toEqual([])
+  expect(child.stderr.match(/Telegram not configured/g)).toHaveLength(1)
+}, 185000)

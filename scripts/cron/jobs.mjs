@@ -259,8 +259,10 @@ export async function executeJob(job, ctx) {
     case 'holdings-price-index':
       return runHpi(ctx)
     case 'benchmark-lane-verify': {
-      const { runBenchmarkLaneVerification } = await import('../verify-benchmark-price-return.mjs')
-      return (await runBenchmarkLaneVerification({ now, scheduled: true })).ok
+      const { loadBenchmarkTelegramEnv, runBenchmarkLaneVerification } =
+        await import('../verify-benchmark-price-return.mjs')
+      const telegramEnv = await loadBenchmarkTelegramEnv(process.env)
+      return (await runBenchmarkLaneVerification({ now, scheduled: true, telegramEnv, logger })).ok
     }
     case 'chips-correctness-gate': {
       const { runChipsCorrectnessCron } = await import('../chips-correctness-cron.mjs')

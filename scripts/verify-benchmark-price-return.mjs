@@ -14,6 +14,7 @@ import { localOnly, isLocalVersion, supportsConditionalWrite } from '../api/_lib
 import { randomUUID } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -227,15 +228,44 @@ export function parseVerifyState(read) {
   return { schemaVersion: 1, entries }
 }
 
+// run-cron has already loaded .env.local without overriding inherited settings.
+// Only the scheduled benchmark job opts in. Keep the fallback out of process.env.
+export async function loadBenchmarkTelegramEnv(env) {
+  const telegram = {
+    TELEGRAM_BOT_TOKEN: env.TELEGRAM_BOT_TOKEN,
+    TELEGRAM_CHAT_ID: env.TELEGRAM_CHAT_ID,
+    TELEGRAM_API_BASE: env.TELEGRAM_API_BASE,
+  }
+  if (
+    resolveTelegramConfig(telegram).configured ||
+    env.LOAD_LOCAL_DOTENV !== '1' ||
+    !path.isAbsolute(env.DEPLOY_ENV_DIR || '')
+  )
+    return telegram
+
+  try {
+    const text = await readFile(path.join(env.DEPLOY_ENV_DIR, 'portfolio-runtime.env'), 'utf8')
+    for (const raw of text.split('\n')) {
+      const match = raw.trim().match(/^(TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID)=(.*)$/u)
+      if (!match || telegram[match[1]]?.trim()) continue
+      const value = match[2].trim()
+      telegram[match[1]] = value.replace(/^(['"])(.*)\1$/u, '$2')
+    }
+  } catch {
+    // Never log file contents or the exception. The verifier warns once per run.
+  }
+  return telegram
+}
+
 function alertDedupeKey(date) {
   return `hpi-benchmark-${date}`
 }
 
 // Per-date state owns deduplication. A shared file marker for a whole batch could
 // suppress a later change, and this job must never fall back to GitHub.
-function telegramOnly(send) {
+function telegramOnly(send, source = process.env) {
   return (input) => {
-    const { TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, TELEGRAM_API_BASE } = process.env
+    const { TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, TELEGRAM_API_BASE } = source
     const env = { TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, TELEGRAM_API_BASE }
     if (!resolveTelegramConfig(env).configured) {
       return { ok: false, reason: 'telegram_not_configured' }
@@ -400,8 +430,9 @@ export async function runBenchmarkLaneVerification({
       timeoutMs: RAW_TIMEOUT_MS,
     }),
   calendar = DEFAULT_VERIFIER_CALENDAR,
-  notify = telegramOnly(notifyAlert),
-  resolve = telegramOnly(resolveAlert),
+  telegramEnv = undefined,
+  notify = telegramOnly(notifyAlert, telegramEnv),
+  resolve = telegramOnly(resolveAlert, telegramEnv),
   windowDays = VERIFY_WINDOW_DAYS,
   writerEpoch = PRICE_RETURN_WRITER_EPOCH,
   maxAttempts = VERIFY_CAS_ATTEMPTS,
@@ -488,6 +519,9 @@ export async function runBenchmarkLaneVerification({
     failures.push({ date: null, stage: 'alert_state', error: error?.message || String(error) })
   }
 
+  if (telegramEnv && !alertResult.failed && !resolveTelegramConfig(telegramEnv).configured) {
+    logger?.warn?.('[verify-benchmark] Telegram not configured')
+  }
   const counts = {}
   for (const outcome of outcomes)
     counts[outcome.verdict.verdict] = (counts[outcome.verdict.verdict] || 0) + 1

@@ -7,7 +7,14 @@ import { isMainModule } from '../../scripts/lib/is-main-module.mjs'
 // The child inherits no credentials. Only the clock and outbound HTTP are replaced.
 export function benchmarkJob(
   root,
-  { delivery = true, readFailure = false, load = true, blank = false } = {}
+  {
+    delivery = true,
+    readFailure = false,
+    load = true,
+    blank = false,
+    config = 'local',
+    quiet = false,
+  } = {}
 ) {
   const verifyDir = path.join(root, 'benchmark-verify')
   const snapshotDir = path.join(root, 'benchmark-snapshots')
@@ -27,7 +34,7 @@ export function benchmarkJob(
     }
     entries[date] = {
       lastVerdict: i < 5 ? 'missing_lane' : 'missing_key',
-      badScheduledRuns: 1,
+      badScheduledRuns: quiet ? 0 : 1,
       lastCountedScheduledSlot: '2026-10-24',
       alertOpen: false,
       pendingResolve: false,
@@ -39,15 +46,25 @@ export function benchmarkJob(
   )
   // Today's first miss would not be eligible. An unreadable key must still fail this run.
   if (readFailure) fs.mkdirSync(path.join(snapshotDir, 'snapshot__benchmark__2026-10-25.json'))
-  fs.writeFileSync(
-    path.join(root, '.env.local'),
-    [
+  const local = ['TELEGRAM_API_BASE=http://telegram.invalid', 'TELEGRAM_ALERT_ENABLED=1']
+  if (config === 'local' || config === 'both') {
+    local.push(
       blank ? 'TELEGRAM_BOT_TOKEN=' : 'TELEGRAM_BOT_TOKEN=fixture',
-      'TELEGRAM_CHAT_ID=fixture',
-      'TELEGRAM_ALERT_ENABLED=1',
-      'TELEGRAM_API_BASE=http://telegram.invalid',
-    ].join('\n')
-  )
+      'TELEGRAM_CHAT_ID=fixture'
+    )
+  }
+  fs.writeFileSync(path.join(root, '.env.local'), local.join('\n'))
+  if (['runtime', 'partial', 'both', 'process'].includes(config)) {
+    const lines = [
+      'TELEGRAM_API_BASE=http://ignored.invalid',
+      'IGNORE_RUNTIME_SETTING=fixture-private',
+      'TELEGRAM_BOT_TOKEN=' + (config === 'runtime' ? 'fixture' : 'fixture-private'),
+    ]
+    if (config !== 'partial') {
+      lines.push('TELEGRAM_CHAT_ID=' + (config === 'both' ? 'fixture-private' : 'fixture'))
+    }
+    fs.writeFileSync(path.join(root, 'portfolio-runtime.env'), lines.join('\n'))
+  }
   const preload = path.join(root, 'offline.mjs')
   fs.writeFileSync(
     preload,
@@ -56,7 +73,11 @@ export function benchmarkJob(
       constructor(...args) { super(...(args.length ? args : ['2026-10-25T16:10:00+08:00'])) }
     }
     globalThis.fetch = async (url, options) => {
-      if (new URL(url).origin !== 'http://telegram.invalid') throw new Error('offline')
+      const endpoint = new URL(url)
+      if (endpoint.origin !== 'http://telegram.invalid') throw new Error('offline')
+      if (endpoint.pathname !== '/botfixture/sendMessage' || JSON.parse(options.body).chat_id !== 'fixture')
+        throw new Error('unexpected credentials')
+      if (process.env.IGNORE_RUNTIME_SETTING) throw new Error('unexpected setting')
       console.log(JSON.stringify({ telegram: JSON.parse(options.body).text }))
       return Response.json({ ok: ${delivery} })
     }
@@ -68,6 +89,7 @@ export function benchmarkJob(
     {
       env: {
         HOME: root,
+        ...(config === 'process' ? { TELEGRAM_BOT_TOKEN: 'fixture' } : {}),
         PD_STORAGE_LOCAL_ONLY: '1',
         STORAGE_LOCAL_DATA_DIR: root,
         DEPLOY_ENV_DIR: root,
@@ -99,6 +121,11 @@ if (isMainModule(import.meta.url)) {
     ['d', { delivery: false, readFailure: true }],
     ['loader-off', { load: false }],
     ['empty-key', { blank: true }],
+    ['runtime', { config: 'runtime' }],
+    ['partial', { config: 'partial' }],
+    ['absent', { config: 'absent' }],
+    ['both', { config: 'both' }],
+    ['process', { config: 'process' }],
   ]) {
     const root = fs.mkdtempSync(path.resolve('.tmp', 'benchmark-replay-'))
     try {

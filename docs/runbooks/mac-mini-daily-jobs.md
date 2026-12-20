@@ -1,6 +1,6 @@
 # mac-mini 每日排程表
 
-給 t8 建卡與驗收。PD-37 提供 21 項入口，不安裝排程。舊版 23 項另有 PD-35 的 `collect-chips` 及 Podcast 的 `podcast-snapshot`，不要重複派工。以下時間均為 Asia/Taipei。
+給 t8 建卡與驗收。PD-37 提供 21 項入口，不安裝排程。舊版 23 項另有 PD-35 的 `collect-chips` 及 Podcast 的 `podcast-snapshot`，不要重複派工。以下時間均為 Asia/Taipei。排程時刻、天別及上限以 [schedule.mjs](../../scripts/cron/schedule.mjs) 為準。
 
 ## 上線前
 
@@ -35,7 +35,7 @@
 | 18:50 | `warm-finmind-dataset@shareholding` | 交易 | F | 5–20／35 | `finmind-cache/day/shareholding/*/D.json` | 可補區間，重查日快取 |
 | 19:30 | `warm-finmind-dataset@valuation` | 交易 | F | 5–20／35 | `finmind-cache/day/valuation/*/D.json` | 可補區間，重查日快取 |
 | 21:05 | `warm-finmind-dataset@margin` | 交易 | F | 5–20／35 | `finmind-cache/day/margin/*/D.json` | 可補區間，重查日快取 |
-| 22:00 | `collect-close` | 交易 | `SHIOAJI_COLLECTOR_PYTHON`、`SHIOAJI_API_KEY`、`SHIOAJI_SECRET_KEY` | 1–6／10 | `close-price/D.json`、`holdings-evidence/portfolios/*/D.json` | 僅當日，唯讀採集。已封存有異動就報衝突，不覆蓋 |
+| 22:01 | `collect-close` | 交易 | `SHIOAJI_COLLECTOR_PYTHON`、`SHIOAJI_API_KEY`、`SHIOAJI_SECRET_KEY` | 1–6／10 | `close-price/D.json`、`holdings-evidence/portfolios/*/D.json` | 僅當日，唯讀採集。已封存有異動就報衝突，不覆蓋 |
 | 22:10 | `daily-snapshot` | 每天 | F | 1–5／10 | `portfolio-snapshots/portfolios__*__snapshots__D.json`、`snapshot/{research,brain,portfolio-state,localStorage-checkpoint,daily-manifest}/`、`benchmark-snapshots/` | 只存當日狀態，重試會重建，另執行原保留期清理 |
 | 22:20 | `holdings-price-index` | 交易 | F、告警 | 1–8／25 | `holdings-price-index-shadow/portfolios/*/`、`hpi-receipts/D.json` | 有當日收盤與封存持倉才能補區間，只跑 shadow |
 | 22:30 | `chips-correctness-gate` | 交易 | F、告警 | 1–5／15 | `chips-correctness/{latest.json,latest.md,D.json}` | 只驗當日籌碼，過期需先修上游，保留原比對及變異偵測設定 |

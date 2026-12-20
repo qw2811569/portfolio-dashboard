@@ -7,6 +7,7 @@ import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { parseArgs, promisify } from 'node:util'
 import { isMarketHoliday } from '../src/lib/twse-holidays.js'
+import { schedule } from './cron/schedule.mjs'
 
 const runtime = '/Volumes/JCV-Projects/runtime/portfolio-dashboard'
 const defaultDataDir = process.env.PD_PROD_CHECK_DEFAULT_DATA_DIR || path.join(runtime, 'data')
@@ -37,24 +38,26 @@ function dateOf(value, today) {
   return date && date <= today ? date : null
 }
 
-// Taipei has no DST. Use the offline calendar directly to avoid loading seed data via market.js.
-function schedule(now) {
-  const clock = taipei(now).slice(11, 16)
-  const weekday = (ms) => new Date(day(ms)).getUTCDay()
-  const due = (time) => now - (clock < time ? dayMs : 0)
-  function trading(ms) {
-    while ([0, 6].includes(weekday(ms)) || isMarketHoliday(day(ms))) ms -= dayMs
-    return day(ms)
+const datasets = ['price', 'institutional', 'margin', 'valuation', 'shareholding']
+const jobs = new Map(schedule.map((row) => [row.job, row]))
+
+// Shift the instant, not just the clock, so a deadline past midnight still
+// belongs to the run's Taipei date. Taipei has no DST.
+function expectedDate(now, job) {
+  const { time, days, limitMinutes } = jobs.get(job)
+  const [hour, minute] = time.split(':').map(Number)
+  // Verification has ten minutes of grace to meet the 23:30 reporting window.
+  const grace = job === 'benchmark-lane-verify' ? 10 : 15
+  let ms = now - (hour * 60 + minute + limitMinutes + grace) * 60000
+  const weekday = () => new Date(day(ms)).getUTCDay()
+  if (days === 'trading') {
+    while ([0, 6].includes(weekday()) || isMarketHoliday(day(ms))) ms -= dayMs
+  } else if (days === 'monday') {
+    ms -= ((weekday() + 6) % 7) * dayMs
+  } else if (days !== 'daily') {
+    throw new Error('Invalid schedule')
   }
-  // TDCC has a weekly date but no documented hour. Allow Saturday through the chips cutoff.
-  const cutoff = due('23:00')
-  const saturday = cutoff - ((weekday(cutoff) + 1) % 7) * dayMs
-  return {
-    market: (time) => trading(due(time)),
-    daily: (time) => day(due(time)),
-    saturday: day(saturday),
-    weekEnd: trading(saturday - dayMs),
-  }
+  return day(ms)
 }
 
 // A single CLI budget includes module startup. Reserve one second for reporting.
@@ -533,7 +536,6 @@ async function readData(data, today, values) {
   const file = (rel) => path.join(data, rel)
   const field = async (rel, key) => dateOf((await json(file(rel)))?.[key], today)
   const newest = (dir, levels) => newestFile(today, file(dir), levels)
-  const datasets = ['price', 'institutional', 'margin', 'valuation', 'shareholding']
   const readers = {
     'close-price': () => newest('close-price'),
     'target-prices': () => newestField(today, file('target-prices'), 'collectedAt'),
@@ -606,7 +608,8 @@ async function readData(data, today, values) {
 
 async function check(data, logs, now) {
   const today = day(now)
-  const { market, daily, saturday, weekEnd } = schedule(now)
+  // A shared output isn't due until every producer has had its window.
+  const due = (...names) => names.map((name) => expectedDate(now, name)).sort()[0]
   const apiLog = path.join(logs, 'pd-api.err.log')
   const webLog = path.join(logs, 'local-preview-3002.err.log')
   const probes = {}
@@ -685,8 +688,8 @@ async function check(data, logs, now) {
     }
     add(id, name, null, null, '檢查 API 健康與錯誤紀錄，未登入', api, sources)
   }
-  const close = market('23:00')
-  const targets = market('18:30')
+  const close = due('collect-close')
+  const targets = due('collect-target-prices')
 
   add(
     'svc-api',
@@ -702,38 +705,44 @@ async function check(data, logs, now) {
   page('page-holdings', '持倉頁（每日持倉快照讀取）', 'page-holdings', 'finmind-day-cache')
   add('close-price', '官方收盤價', values['close-price'], close)
   add('target-prices', '個股目標價', values['target-prices'], targets)
-  add('valuation', '個股估值', values.valuation, daily('07:00'))
+  add('valuation', '個股估值', values.valuation, due('compute-valuations'))
   add('analyst-reports', '分析師報告', values['analyst-reports'], targets)
   const cache = values['finmind-day-cache']
-  add('finmind-day-cache', '個股日快取', cache?.latest, market('22:00'), cache?.detail)
-  add('hpi', '持倉報酬指數', values.hpi, close)
-  add('benchmark', '大盤比較快照與驗證', values.benchmark, daily('05:30'))
-  add('page-daily', '收盤分析', values['page-daily'], market('22:30'))
-  add('page-chips', '籌碼頁', values['page-chips'], close)
+  const warm = due(...datasets.map((key) => 'warm-finmind-dataset@' + key))
+  add('finmind-day-cache', '個股日快取', cache?.latest, warm, cache?.detail)
+  add('hpi', '持倉報酬指數', values.hpi, due('holdings-price-index'))
+  const benchmark = due('daily-snapshot', 'benchmark-lane-verify')
+  add('benchmark', '大盤比較快照與驗證', values.benchmark, benchmark)
+  const analysis = due('generate-daily-analysis', 'confirm-daily-report')
+  add('page-daily', '收盤分析', values['page-daily'], analysis)
+  add('page-chips', '籌碼頁', values['page-chips'], due('collect-chips'))
+  // Chips collection and on-demand reads can reuse the TDCC cache for 24 h.
+  // No job guarantees a weekly refresh. Still flag missing or invalid dates.
   const { asOf, latest: updated } = values.tdcc ?? {}
   add(
     'tdcc',
     '大戶持股快取',
     updated,
-    saturday,
-    `資料日 ${asOf ?? '無'}，應有 ${weekEnd}`,
-    !asOf || !updated ? 'empty' : asOf < weekEnd ? 'stale' : null
+    null,
+    `資料日 ${asOf ?? '無'}，按需更新`,
+    asOf ? null : 'empty'
   )
-  add('page-news', '持倉新聞', values['page-news'], market('19:00'))
+  add('page-news', '持倉新聞', values['page-news'], due('collect-news'))
   page('news-live', '即時公告與事件日曆', 'news-live')
-  add('morning-note', '晨報', values['morning-note'], market('09:30'))
-  add('daily-events', '每日自動事件', values['daily-events'], market('17:00'))
+  add('morning-note', '晨報', values['morning-note'], due('morning-note'))
+  add('daily-events', '每日自動事件', values['daily-events'], due('collect-daily-events'))
   page('page-events', '事件頁（每日自動事件快照讀取）', 'page-holdings', 'news-live')
   page('page-watchlist', '觀察股', 'page-holdings', 'tracked-stocks')
   add('tracked-stocks', '追蹤清單同步', values['tracked-stocks'], null)
   page('page-trade', '上傳成交', 'page-trade', 'page-log')
   page('page-log', '交易日誌', 'page-log')
-  add('portfolio-snapshots', '每日持倉快照', values['portfolio-snapshots'], daily('04:00'))
+  add('portfolio-snapshots', '每日持倉快照', values['portfolio-snapshots'], due('daily-snapshot'))
   add('holdings-evidence', '持倉收盤證據', values['holdings-evidence'], close)
-  add('corporate-actions', '公司行動預告', values['corporate-actions'], market('08:30'))
-  add('finmind-health', '資料額度與等級', values['finmind-health'], daily('07:00'))
+  const actions = due('collect-corporate-action-preannouncements')
+  add('corporate-actions', '公司行動預告', values['corporate-actions'], actions)
+  add('finmind-health', '資料額度與等級', values['finmind-health'], due('finmind-health'))
   add('telemetry', '前端錯誤回報', values.telemetry, null)
-  add('ops-health', '伺服器健康報告', values['ops-health'], daily('03:00'))
+  add('ops-health', '伺服器健康報告', values['ops-health'], due('server-health'))
   add('podcast-snapshot', '盤後節目快照', null, null, '歸 Podcast', 'ok')
   return {
     schema: 'jcv.prod-check/v1',

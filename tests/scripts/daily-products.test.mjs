@@ -266,6 +266,22 @@ it('warm health passes anonymous gap counts through a real failure marker into l
   }
 })
 
+it('warm health retains provider-confirmed empties in successful daily receipts', async () => {
+  const warmer = await import('../../api/cron/warm-finmind-dataset.js')
+  const evidence = [{ code, reason: 'provider-reported-empty' }]
+  const spy = vi.spyOn(warmer, 'runWarmer').mockResolvedValue({
+    confirmedEmpty: 1, confirmedEmptyEvidence: evidence,
+  })
+  try {
+    const job = 'warm-finmind-dataset@institutional'
+    expect(await runCron([job], { now })).toBe(0)
+    expect(JSON.parse(read('cron-runs/' + job + '/' + day + '.json')).confirmedEmptyEvidence)
+      .toEqual(evidence)
+  } finally {
+    spy.mockRestore()
+  }
+})
+
 it.each(['deep-scan', 'server-health'])(
   'runs %s against previous-day products without VM probes',
   async (job) => {

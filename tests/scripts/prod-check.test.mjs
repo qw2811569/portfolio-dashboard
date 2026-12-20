@@ -923,6 +923,34 @@ it('warm health uses each deadline and allows exactly one trading day', () => {
   expect(check('2026-12-14T16:20:00+08:00')['finmind-day-cache'].status).toBe('stale')
 })
 
+it('warm health accepts a holiday weekend and refuses a null row as proof of freshness', () => {
+  write('data/portfolios__active.json', { activePortfolioIds: ['one'] })
+  write('data/tracked-stocks__one__latest.json', {
+    stocks: [{ code: 'PRIVATE_MARKER', name: 'synthetic' }],
+  })
+  const at = '2026-12-28T22:00:00+08:00'
+  for (const dataset of warmKeys) cacheRow(dataset, 'PRIVATE_MARKER', '2026-12-24')
+  expect(check(at)['finmind-day-cache'].status).toBe('ok')
+  cacheRow('valuation', 'PRIVATE_MARKER', '2026-12-23')
+  write('data/finmind-cache/day/valuation/PRIVATE_MARKER/2026-12-24.json', {
+    date: '2026-12-24', code: 'PRIVATE_MARKER', dataset: 'valuation', row: null,
+  })
+  expect(check(at)['finmind-day-cache'].status).toBe('stale')
+})
+
+it('warm health skips a whole dataset only with evidence for every tracked stock', () => {
+  const code = 'PRIVATE_MARKER'
+  write('data/tracked-stocks__me__latest.json', { stocks: [{ code, name: 'synthetic' }] })
+  for (const dataset of warmKeys.filter(key => key !== 'institutional'))
+    cacheRow(dataset, code, expectedDay)
+  const job = 'warm-finmind-dataset@institutional'
+  write(`data/cron-runs/${job}/${expectedDay}.json`, {
+    job, day: expectedDay, ok: true,
+    confirmedEmptyEvidence: [{ code, reason: 'provider-reported-empty' }],
+  })
+  expect(check()['finmind-day-cache'].status).toBe('ok')
+})
+
 it('warm health counts missing files unless matching confirmed evidence covers this day', () => {
   warmTree('margin')
   const job = 'warm-finmind-dataset@margin'

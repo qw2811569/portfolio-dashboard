@@ -283,6 +283,50 @@ const notApplicable = {
   lastTradingDay: active.end_date,
 }
 
+// Keep the actual internal route and official adapter. A non-common code
+// takes the adapter's fallback path before any exchange request is sent.
+for (const [label, issue, priceDate, expected] of [
+  ['active', active, null, notApplicable],
+  ['expired with price evidence', ended, lastPrice.date, expectedEnd],
+  ['expired without price evidence', ended, null, null],
+  ['expired with a later trade', ended, day, null],
+]) {
+  it('checks the real margin fallback through cron for a warrant ' + label, async () => {
+    const code = 'ZZWRT1'
+    const margin = 'TaiwanStockMarginPurchaseShortSale'
+    const queries = []
+    vi.stubGlobal('fetch', async (input) => {
+      const params = new URL(input).searchParams
+      const key = params.get('dataset')
+      queries.push(key)
+      const data = []
+      if (key === summary) data.push({ ...issue, stock_id: code })
+      else if (params.get('data_id') !== code) throw new Error('unexpected code')
+      else if (key === 'TaiwanStockPrice') {
+        if (priceDate) data.push({ date: priceDate, stock_id: code, close: 10 })
+      } else if (key !== margin) throw new Error('unexpected dataset')
+      return Response.json({ status: 200, msg: 'success', data })
+    })
+    const { buildTrackedStocksSnapshot, writeTrackedStocksSnapshot } =
+      await import('../../api/_lib/tracked-stocks.js')
+    const stocks = [{ code, name: '測試', type: '股票' }]
+    const snapshot = buildTrackedStocksSnapshot({ portfolioId: 'me', stocks, now })
+    await writeTrackedStocksSnapshot('me', snapshot)
+    const name = 'warm-finmind-dataset@margin'
+    const exit = await runCron([name, '--date', day], { now })
+    const file = path.join(root, 'cron-runs', name, day + '.json')
+    assert.equal(exit, expected ? 0 : 3)
+    assert.deepEqual(
+      queries,
+      issue === active ? [margin, summary] : [margin, summary, 'TaiwanStockPrice']
+    )
+    if (!expected) return assert.equal(fs.existsSync(file), false)
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).confirmedEmptyEvidence, [
+      { ...expected, code },
+    ])
+  })
+}
+
 it('records active warrant evidence in the margin cron receipt on an empty fallback', async () => {
   const { exit, record, queries } = await replayNonPrice(
     'margin',
@@ -411,6 +455,12 @@ it('uses the issue covering the requested day even when the code has been reused
   assert.equal(success, true)
 })
 
+it('treats identical copies of a warrant record as a single issue', async () => {
+  const { result, success } = await emptyWarm({ snapshot: { data: [active, { ...active }] } })
+  assert.deepEqual(result.confirmedEmptyEvidence, [notApplicable])
+  assert.equal(success, true)
+})
+
 for (const extra of [
   { isPartial: true },
   { errors: ['failed'] },
@@ -433,9 +483,9 @@ for (const [label, snapshot] of [
   ['no match', { data: [] }],
   ['partial', { data: [active], isPartial: true }],
   ['invalid date', { data: [{ ...active, date: '2026-11-31' }] }],
-  ['expired code', { data: [{ ...active, end_date: '2026-11-27' }] }],
   ['future issue', { data: [{ ...active, date: '2026-12-01' }] }],
   ['ambiguous issue', { data: [active, { ...active, date: '2026-11-03' }] }],
+  ['conflicting details', { data: [active, { ...active, stock_name: '另一檔' }] }],
 ]) {
   it('keeps empty margin unknown when the warrant snapshot is ' + label, async () => {
     const { result, queries, success } = await emptyWarm({ snapshot })

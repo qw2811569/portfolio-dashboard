@@ -383,20 +383,22 @@ export async function runWarmer(opts) {
   let available = 0
   let confirmedEmpty = 0
   const confirmedEmptyEvidence = []
-  const { lookupEnd, activeWarrant } = createInstrumentEvidenceLookup(codes, range.endDate)
-  const endsByCode = new Map()
+  const { lookupEnd, lookupMarginWarrant } = createInstrumentEvidenceLookup(codes, range.endDate)
+  const priceDays = new Map()
+  async function getLastPriceDay(code) {
+    if (!priceDays.has(code)) {
+      const cacheDir = opts.cacheDir || resolveFinmindCacheDir()
+      const last = await findLastPriceDay(code, cacheDir, now, range.endDate).catch(() => null)
+      priceDays.set(code, last)
+    }
+    return priceDays.get(code)
+  }
+
   async function checkMissingDay(code, result) {
     if (!result.lastPriceDay && !result.checkEnd && !result.checkWarrant) return null
     if (range.endDate !== formatTaipeiDate(now)) return null
-    if (result.checkWarrant) return activeWarrant(code)
-    if (result.lastPriceDay) return lookupEnd(code, result.lastPriceDay)
-
-    if (!endsByCode.has(code)) {
-      const cacheDir = opts.cacheDir || resolveFinmindCacheDir()
-      const last = await findLastPriceDay(code, cacheDir, now, range.endDate).catch(() => null)
-      endsByCode.set(code, last ? await lookupEnd(code, last) : null)
-    }
-    return endsByCode.get(code)
+    if (result.checkWarrant) return lookupMarginWarrant(code, getLastPriceDay)
+    return lookupEnd(code, result.lastPriceDay || (await getLastPriceDay(code)))
   }
 
   const unknowns = []

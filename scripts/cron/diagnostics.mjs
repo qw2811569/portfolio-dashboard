@@ -2,6 +2,8 @@
 // response anywhere in its message. Emit only known descriptions, never the
 // raw message, stack, cause, request or other properties of the exception.
 const descriptions = [
+  [/^UNKNOWN \[verify-benchmark\] Telegram not configured$/, 'Telegram not configured'],
+  [/^UNKNOWN \[verify-benchmark\] Telegram delivery failed$/, 'Telegram delivery failed'],
   [/^UNKNOWN \[silent-drop-log\] authoritySource=remote /, 'silent-drop remote storage inactive'],
   [/permission denied|EACCES|EPERM/i, 'permission denied'],
   [/no space|ENOSPC/i, 'no space left'],

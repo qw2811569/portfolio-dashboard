@@ -21,7 +21,8 @@ function put(file, value) {
   fs.mkdirSync(path.dirname(full), { recursive: true })
   fs.writeFileSync(full, JSON.stringify(value))
 }
-vi.mock('../../scripts/notify-alert.mjs', () => ({
+vi.mock('../../scripts/notify-alert.mjs', async (original) => ({
+  resolveTelegramConfig: (await original()).resolveTelegramConfig,
   notifyAlert: vi.fn(async () => ({ delivered: true })),
   resolveAlert: vi.fn(),
   checkDailySnapshotFreshnessAlert: vi.fn(),

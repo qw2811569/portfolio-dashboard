@@ -8,12 +8,13 @@
 //   read every expected storage date's benchmark key → one raw fetch → classify each date →
 //   CAS the verdict (re-verify with fresh reads when the key moved) → read it back →
 //   CAS the alert state, sending / resolving alerts → create-only receipt → exit 0 only if all
-//   of that persisted and every required alert was delivered.
+//   of that persisted and no mismatch was found. Delivery failures are retried independently.
 
 import { localOnly, isLocalVersion, supportsConditionalWrite } from '../api/_lib/local-authority.js'
 import { randomUUID } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -39,7 +40,7 @@ import { formatDailySnapshotDate } from '../api/_lib/daily-snapshot.js'
 import { queryFinMindDataset } from '../api/_lib/finmind-governor.js'
 import { isMainModule } from './lib/is-main-module.mjs'
 import { resolveWorkspaceRoot } from './lib/workspace-root.mjs'
-import { notifyAlert, resolveAlert } from './notify-alert.mjs'
+import { notifyAlert, resolveAlert, resolveTelegramConfig } from './notify-alert.mjs'
 
 export const VERIFY_WINDOW_DAYS = 60
 // v31 補: 2026-09-30 is the first storage date that actually has a lane. The 3f writer (#1200)
@@ -227,20 +228,82 @@ export function parseVerifyState(read) {
   return { schemaVersion: 1, entries }
 }
 
+// run-cron has already loaded .env.local without overriding inherited settings.
+// Only the scheduled benchmark job opts in. Keep the fallback out of process.env.
+export async function loadBenchmarkTelegramEnv(env) {
+  const telegram = {
+    TELEGRAM_BOT_TOKEN: env.TELEGRAM_BOT_TOKEN,
+    TELEGRAM_CHAT_ID: env.TELEGRAM_CHAT_ID,
+    TELEGRAM_API_BASE: env.TELEGRAM_API_BASE,
+  }
+  if (
+    resolveTelegramConfig(telegram).configured ||
+    env.LOAD_LOCAL_DOTENV !== '1' ||
+    !path.isAbsolute(env.DEPLOY_ENV_DIR || '')
+  )
+    return telegram
+
+  try {
+    const text = await readFile(path.join(env.DEPLOY_ENV_DIR, 'portfolio-runtime.env'), 'utf8')
+    for (const raw of text.split('\n')) {
+      const match = raw.trim().match(/^(TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID)=(.*)$/u)
+      if (!match || telegram[match[1]]?.trim()) continue
+      const value = match[2].trim()
+      telegram[match[1]] = value.replace(/^(['"])(.*)\1$/u, '$2')
+    }
+  } catch {
+    // Never log file contents or the exception. The verifier warns once per run.
+  }
+  return telegram
+}
+
 function alertDedupeKey(date) {
   return `hpi-benchmark-${date}`
 }
 
-function alertBody(outcome) {
-  const { verdict } = outcome
-  return [
-    `storage date: ${verdict.storageDate}`,
-    `verdict: ${verdict.verdict}${verdict.reason ? ` (${verdict.reason})` : ''}`,
-    `observation: ${verdict.observation ? `${verdict.observation.previousDate} → ${verdict.observation.date}` : 'n/a'}`,
-    `benchmark generation: ${verdict.benchmarkGeneration ?? 'n/a'}`,
-    `run: ${verdict.runId} at ${verdict.checkedAt}`,
-    'A non-verified observation is kept out of vsBenchmark (HPI §2.3 v30/v31).',
-  ].join('\n')
+// Per-date state owns deduplication. A shared file marker for a whole batch could
+// suppress a later change, and this job must never fall back to GitHub.
+function telegramOnly(send, source = process.env) {
+  return (input) => {
+    const { TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, TELEGRAM_API_BASE } = source
+    const env = { TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, TELEGRAM_API_BASE }
+    if (!resolveTelegramConfig(env).configured) {
+      return { ok: false, reason: 'telegram_not_configured' }
+    }
+    // One safe warning per run below, even if both sends fail.
+    return send(input, { env, logger: {} })
+  }
+}
+
+function dateRanges(dates) {
+  const ranges = []
+  for (const date of dates.sort()) {
+    const last = ranges.at(-1)
+    if (last && shiftDate(last.to, 1) === date) last.to = date
+    else ranges.push({ from: date, to: date })
+  }
+  return ranges.map(({ from, to }) => (from === to ? from : `${from} – ${to}`)).join(', ')
+}
+
+function batchSummary(batch) {
+  const groups = new Map()
+  for (const { date, kind } of batch) {
+    if (!groups.has(kind)) groups.set(kind, [])
+    groups.get(kind).push(date)
+  }
+  return [...groups]
+    .map(([kind, dates]) => `${kind}: ${dates.length} 天（${dateRanges(dates)}）`)
+    .join('\n')
+}
+
+async function deliver(send, input) {
+  try {
+    const result = await send(input)
+    if (result?.ok === true) return { ok: true, reason: null }
+    return { ok: false, reason: result?.reason ?? 'telegram_send_failed' }
+  } catch {
+    return { ok: false, reason: 'telegram_send_failed' }
+  }
 }
 
 /**
@@ -258,11 +321,11 @@ export async function reconcileAlerts({
 }) {
   const next = { schemaVersion: 1, entries: { ...(state?.entries || {}) } }
   const actions = []
-  let failed = false
+  const notifications = []
+  const recoveries = []
 
   for (const outcome of outcomes) {
     const { date, verdict } = outcome
-    const key = alertDedupeKey(date)
     const entry = {
       lastVerdict: null,
       badScheduledRuns: 0,
@@ -275,18 +338,7 @@ export async function reconcileAlerts({
     if (verdict.verdict === 'verified') {
       entry.badScheduledRuns = 0
       if (entry.alertOpen || entry.pendingResolve) {
-        const r = await resolve({
-          dedupeKey: key,
-          comment: `Recovered: ${date} verified in run ${verdict.runId}.`,
-        })
-        actions.push({ date, action: 'resolve', ok: r?.ok === true, reason: r?.reason ?? null })
-        if (r?.ok === true) {
-          entry.alertOpen = false
-          entry.pendingResolve = false
-        } else {
-          entry.pendingResolve = true
-          failed = true
-        }
+        recoveries.push({ date, action: 'resolve', kind: 'verified' })
       }
     } else {
       if (slot && slot !== entry.lastCountedScheduledSlot) {
@@ -298,21 +350,7 @@ export async function reconcileAlerts({
         (PERSISTENT.has(verdict.verdict) && entry.badScheduledRuns >= 2 ? 'P2' : null)
       const changed = entry.lastVerdict !== verdict.verdict
       if (severity && (!entry.alertOpen || changed)) {
-        const r = await notify({
-          severity,
-          title: `HPI benchmark lane ${verdict.verdict}: ${date}`,
-          body: alertBody(outcome),
-          dedupeKey: key,
-        })
-        actions.push({
-          date,
-          action: 'notify',
-          severity,
-          ok: r?.ok === true,
-          reason: r?.reason ?? null,
-        })
-        if (r?.ok === true) entry.alertOpen = true
-        else failed = true
+        notifications.push({ date, severity, kind: verdict.verdict })
       }
     }
     entry.lastVerdict = verdict.verdict
@@ -323,25 +361,58 @@ export async function reconcileAlerts({
   for (const [date, entry] of Object.entries(next.entries)) {
     if (inWindow.has(date)) continue
     if (entry.alertOpen || entry.pendingResolve) {
-      const r = await resolve({
-        dedupeKey: alertDedupeKey(date),
-        comment: `Out of the verification window; no longer affects vsBenchmark.`,
-      })
-      actions.push({
-        date,
-        action: 'resolve_out_of_window',
-        ok: r?.ok === true,
-        reason: r?.reason ?? null,
-      })
-      if (r?.ok !== true) {
-        next.entries[date] = { ...entry, pendingResolve: true }
-        failed = true
-        continue
+      recoveries.push({ date, action: 'resolve_out_of_window', kind: 'out_of_window' })
+    } else {
+      delete next.entries[date]
+    }
+  }
+
+  if (notifications.length) {
+    const result = await deliver(notify, {
+      severity: notifications.some((item) => item.severity === 'P1') ? 'P1' : 'P2',
+      title: `HPI 大盤驗證異常（${notifications.length} 天）`,
+      body: batchSummary(notifications),
+      dedupeKey: alertDedupeKey(notifications[0].date),
+    })
+    for (const { date, severity } of notifications) {
+      const entry = next.entries[date]
+      actions.push({ date, action: 'notify', severity, ...result })
+      // Retry a changed verdict even if an earlier alert was delivered. Keep
+      // that earlier recovery obligation if verification succeeds before retry.
+      entry.pendingResolve = !result.ok && (entry.alertOpen || entry.pendingResolve)
+      entry.alertOpen = result.ok
+    }
+  }
+
+  if (recoveries.length) {
+    const result = await deliver(resolve, {
+      dedupeKey: alertDedupeKey(recoveries[0].date),
+      comment: `HPI 大盤驗證解除（${recoveries.length} 天）\n${batchSummary(recoveries)}`,
+    })
+    for (const { date, action } of recoveries) {
+      actions.push({ date, action, ...result })
+      if (result.ok && action === 'resolve_out_of_window') {
+        delete next.entries[date]
+      } else {
+        const entry = next.entries[date]
+        next.entries[date] = {
+          ...entry,
+          alertOpen: !result.ok && entry.alertOpen,
+          pendingResolve: !result.ok,
+        }
       }
     }
-    delete next.entries[date]
   }
-  if (failed) logger?.warn?.('[verify-benchmark] one or more alerts were not delivered/resolved')
+
+  const failed = actions.some((action) => !action.ok)
+  if (failed) {
+    const missing = actions.some((action) => action.reason === 'telegram_not_configured')
+    logger?.warn?.(
+      missing
+        ? '[verify-benchmark] Telegram not configured'
+        : '[verify-benchmark] Telegram delivery failed'
+    )
+  }
   return { state: next, actions, failed }
 }
 
@@ -359,8 +430,9 @@ export async function runBenchmarkLaneVerification({
       timeoutMs: RAW_TIMEOUT_MS,
     }),
   calendar = DEFAULT_VERIFIER_CALENDAR,
-  notify = notifyAlert,
-  resolve = resolveAlert,
+  telegramEnv = undefined,
+  notify = telegramOnly(notifyAlert, telegramEnv),
+  resolve = telegramOnly(resolveAlert, telegramEnv),
   windowDays = VERIFY_WINDOW_DAYS,
   writerEpoch = PRICE_RETURN_WRITER_EPOCH,
   maxAttempts = VERIFY_CAS_ATTEMPTS,
@@ -447,6 +519,9 @@ export async function runBenchmarkLaneVerification({
     failures.push({ date: null, stage: 'alert_state', error: error?.message || String(error) })
   }
 
+  if (telegramEnv && !alertResult.failed && !resolveTelegramConfig(telegramEnv).configured) {
+    logger?.warn?.('[verify-benchmark] Telegram not configured')
+  }
   const counts = {}
   for (const outcome of outcomes)
     counts[outcome.verdict.verdict] = (counts[outcome.verdict.verdict] || 0) + 1
@@ -488,7 +563,7 @@ export async function runBenchmarkLaneVerification({
     failures.push({ date: null, stage: 'receipt', error: error?.message || String(error) })
   }
 
-  const ok = failures.length === 0 && !alertResult.failed
+  const ok = failures.length === 0 && !counts.mismatch
   return { ok, runId, receipt, failures, alertFailed: alertResult.failed }
 }
 

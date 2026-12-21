@@ -323,7 +323,8 @@ describe('scripts/server-health-report.mjs', () => {
     // now=2026-05-14 is well within both coverages so they pass → failed stays 0, total 21 → 23.
     // 2026-08-23: +1 (github-token) —— beforeEach 塞了 token，probe 走 mock fetch 不進 fail 分支。
     // PR-HPI-2b: +1 (cron-marker-collect-corporate-action-preannouncements) → 26.
-    expect(result.report.summary).toMatchObject({ failed: 0, total: 26 })
+    // Each of the five warm datasets reports its own failure.
+    expect(result.report.summary).toMatchObject({ failed: 0, total: 31 })
     // family-I: the FOMC silent-exhaustion guard runs and passes (covered through 2027).
     const coverageChecks = new Map(result.report.checks.map((check) => [check.id, check]))
     expect(coverageChecks.get('fomc-calendar-coverage')).toMatchObject({

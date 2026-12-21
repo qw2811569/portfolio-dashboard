@@ -7,6 +7,7 @@ import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { parseArgs, promisify } from 'node:util'
 import { isMarketHoliday } from '../src/lib/twse-holidays.js'
+import { readTrackedStocksListShape } from '../api/_lib/tracked-stocks-grammar.js'
 import { schedule } from './cron/schedule.mjs'
 
 const runtime = '/Volumes/JCV-Projects/runtime/portfolio-dashboard'
@@ -214,6 +215,7 @@ async function health() {
 
 // Match only known tags. Never copy a tag, path, identifier or message from the input to stdout.
 const failure = /failed|failure|error|unavailable|timed?[- ]?out|exception|rejected|degraded/i
+const warmFailure = new RegExp(failure.source + '|incomplete or deferred', 'i')
 const rules = [
   ['page-chips', 'chips-overview', /failed/i],
   ['tdcc', 'tdcc-*', failure],
@@ -232,7 +234,9 @@ const rules = [
   ['benchmark', 'benchmark*', /failed|error/i],
   ['corporate-actions', 'corporate-action*', /failed|error/i],
   ['finmind-health', 'finmind-health', failure],
-  ['finmind-day-cache', 'finmind', failure],
+  ['finmind-day-cache', 'finmind', warmFailure],
+  ['finmind-day-cache', 'warm-finmind-dataset*', warmFailure],
+  ['ops-health', 'daily-job', /incomplete or deferred/i],
   ['tracked-stocks', 'api/tracked-stocks', /sync failed/i],
   ['telemetry', 'api/telemetry', /rejected/i],
   ['page-holdings', 'brain', /failed|error/i],
@@ -341,6 +345,13 @@ async function logCounts(file, now, web = false) {
       if (/proxy-error/.test(line)) counts['proxy-error'] = (counts['proxy-error'] ?? 0) + 1
       continue
     }
+    // Older run-cron output had no job identity. Do not blame the warmer
+    // for an untagged exit from another scheduled job.
+    if (/^daily job: incomplete or deferred$/i.test(line.trim())) {
+      counts['daily-job'] = (counts['daily-job'] ?? 0) + 1
+      event = null
+      continue
+    }
     if (tag) {
       const rule = rules.find(({ tag: key }) =>
         key.endsWith('*') ? tag.startsWith(key.slice(0, -1)) : tag === key
@@ -438,7 +449,6 @@ async function readStores(today, send) {
     async 'page-watchlist'() {
       const ids = await active
       const { readTrackedStocks } = await import('../api/_lib/tracked-stocks-store.js')
-      const { readTrackedStocksListShape } = await import('../api/_lib/tracked-stocks-grammar.js')
       return Promise.all(
         ids.map(async (id) => {
           const { payload } = await readTrackedStocks(id, readOptions)
@@ -533,9 +543,138 @@ async function probeStores(data, today, results) {
   for (const id of storePages) results[id] ??= failure
 }
 
+// Mirror the warmer's local registry and exact keys. The SDK path can chmod
+// on read, so use the read-only JSON helpers and the shared payload grammar.
+async function trackedCodes(data, today) {
+  let ids = ['me']
+  for (const key of ['portfolios/active.json', 'portfolios__active.json']) {
+    const file = path.join(data, key)
+    if (!(await stat(file))) continue
+    const registry = await json(file)
+    ids = registry?.portfolioIds ?? registry?.activePortfolioIds
+    if (!Array.isArray(ids)) throw new TypeError()
+    break
+  }
+  const codes = new Set()
+  let snapshots
+  for (const id of new Set(ids)) {
+    if (typeof id !== 'string' || !id.trim() || id.includes('/')) throw new TypeError()
+    const file = path.join(data, 'tracked-stocks__' + id.trim() + '__latest.json')
+    let payload
+    if (await stat(file)) {
+      payload = await json(file)
+    } else {
+      // As in loadTrackedStocksWithFallback, only absence allows a snapshot.
+      const dir = path.join(data, 'portfolio-snapshots')
+      if (!(await stat(dir))?.isDirectory()) return null
+      snapshots ??= await entries(dir)
+      const prefix = 'portfolios__' + id.trim() + '__snapshots__'
+      const latest = maxDate(snapshots.flatMap(({ name }) => {
+        if (!name.startsWith(prefix)) return []
+        const date = name.slice(prefix.length).match(/^(\d{4}-\d\d-\d\d)\.json$/)?.[1]
+        return dateOf(date, today) ? [date] : []
+      }))
+      if (!latest) return null
+      payload = await json(path.join(dir, prefix + latest + '.json'))
+    }
+    const list = readTrackedStocksListShape(payload)
+    if (list.kind !== 'list') throw new TypeError()
+    for (const { code } of list.stocks) codes.add(code)
+  }
+  return codes.size ? codes : null
+}
+
+async function latestWarmRow(dir, dataset, code, today) {
+  if (!/^[\w.-]+$/.test(code) || code === '.' || code === '..') return null
+  const folder = path.join(dir, code)
+  if (!(await stat(folder))?.isDirectory()) return null
+  const days = (await entries(folder))
+    .filter(entry => entry.isFile() && /^\d{4}-\d\d-\d\d\.json$/.test(entry.name))
+    .map(entry => entry.name.slice(0, 10))
+    .sort()
+  while (days.length) {
+    const date = days.pop()
+    if (!dateOf(date, today)) continue
+    const entry = await json(path.join(folder, date + '.json'))
+    if (entry?.code === code && entry.dataset === dataset && entry.date === date &&
+      entry.row?.[entry.rowDateField ?? 'date'] === date) return date
+  }
+  return null
+}
+
+function tradingLag(latest, expected) {
+  let count = 0
+  const end = Date.parse(expected)
+  for (let ms = Date.parse(latest) + dayMs; ms <= end; ms += dayMs) {
+    const date = new Date(ms)
+    if (![0, 6].includes(date.getUTCDay()) && !isMarketHoliday(date.toISOString().slice(0, 10))) count++
+  }
+  return count
+}
+
+async function warmCoverage(data, today, now) {
+  const codes = await trackedCodes(data, today)
+  if (!codes) {
+    // Retain the old dataset dates for diagnosis, but no roster means we
+    // cannot certify per-stock health even if every dataset has a fresh file.
+    const dates = await Promise.all(datasets.map(key =>
+      newestFile(today, path.join(data, 'finmind-cache/day', key), ['*'])))
+    const latest = dates.includes(null) ? null : dates.sort()[0]
+    const late = datasets.every(key => latest < expectedDate(now, 'warm-finmind-dataset@' + key))
+    return { latest, detail: '缺追蹤清單', status: latest && late ? 'stale' : 'empty' }
+  }
+  const results = await Promise.all(datasets.map(async dataset => {
+    const job = 'warm-finmind-dataset@' + dataset
+    const expected = expectedDate(now, job)
+    const receipt = await json(path.join(data, 'cron-runs', job, expected + '.json'))
+    const empty = new Set()
+    if (receipt?.ok === true && receipt.job === job && receipt.day === expected &&
+      Array.isArray(receipt.confirmedEmptyEvidence)) {
+      for (const item of receipt.confirmedEmptyEvidence) {
+        if (['not-applicable', 'instrument-ended', 'provider-reported-empty', 'calendar-closed'].includes(item?.reason))
+          empty.add(item.code)
+      }
+    }
+    const dir = path.join(data, 'finmind-cache/day', dataset)
+    let latest = null, missing = 0, late = 0, worst = 0
+    for (const code of codes) {
+      if (empty.has(code)) continue
+      const date = await latestWarmRow(dir, dataset, code, today)
+      if (!date) {
+        missing++
+        continue
+      }
+      latest = maxDate([latest, date])
+      const lag = tradingLag(date, expected)
+      if (lag > 1) {
+        late++
+        worst = Math.max(worst, lag)
+      }
+    }
+    const detail = []
+    if (late) detail.push(`${late} 檔最多落後 ${worst} 個交易日`)
+    if (missing) detail.push(`${missing} 檔無日檔`)
+    return { latest, late, missing, worst, detail: detail.length ? dataset + ' ' + detail.join('、') : '' }
+  }))
+  const dates = results.map(row => row.latest).filter(Boolean)
+  const problems = results.filter(row => row.detail)
+  let detail = problems.map(row => row.detail).join('，')
+  if (detail.length > 150) {
+    const late = problems.reduce((sum, row) => sum + row.late, 0)
+    const missing = problems.reduce((sum, row) => sum + row.missing, 0)
+    const worst = Math.max(...problems.map(row => row.worst))
+    detail = `${problems.length} 組資料共 ${late} 筆落後，最多 ${worst} 個交易日，${missing} 筆無日檔`
+  }
+  return {
+    latest: dates.sort()[0] ?? null,
+    status: problems.length ? 'stale' : 'ok',
+    detail,
+  }
+}
+
 // Start local reads alongside the health, log and isolated store probes. Publish
 // a value only after the entire item is known (null means completed but empty).
-async function readData(data, today, values) {
+async function readData(data, today, values, now) {
   const file = (rel) => path.join(data, rel)
   const field = async (rel, key) => dateOf((await json(file(rel)))?.[key], today)
   const newest = (dir, levels) => newestFile(today, file(dir), levels)
@@ -544,15 +683,7 @@ async function readData(data, today, values) {
     'target-prices': () => newestField(today, file('target-prices'), 'collectedAt'),
     valuation: () => newestField(today, file('valuation'), 'computedAt'),
     'analyst-reports': () => newestField(today, file('analyst-reports'), 'fetchedAt'),
-    'finmind-day-cache': async () => {
-      const dates = await Promise.all(
-        datasets.map((key) => newest('finmind-cache/day/' + key, ['*']))
-      )
-      return {
-        latest: dates.includes(null) ? null : [...dates].sort()[0],
-        detail: datasets.map((key, i) => key + ' ' + (dates[i] ?? '無')).join('，'),
-      }
-    },
+    'finmind-day-cache': () => warmCoverage(data, today, now).catch(readFailure),
     hpi: () => newestHead(today, file('holdings-price-index-shadow/portfolios')),
     benchmark: async () =>
       maxDate(
@@ -634,7 +765,7 @@ async function check(data, logs, now) {
         probeInto('errors', logCounts(apiLog, now)),
         probeInto('proxy', logCounts(webLog, now, true)),
         probeStores(data, today, stores),
-        readData(data, today, values),
+        readData(data, today, values, now),
       ]),
     ])
   } finally {
@@ -712,7 +843,7 @@ async function check(data, logs, now) {
   add('analyst-reports', '分析師報告', values['analyst-reports'], targets)
   const cache = values['finmind-day-cache']
   const warm = due(...datasets.map((key) => 'warm-finmind-dataset@' + key))
-  add('finmind-day-cache', '個股日快取', cache?.latest, warm, cache?.detail)
+  add('finmind-day-cache', '個股日快取', cache ? cache.latest ?? null : undefined, warm, cache?.detail, cache?.status)
   add('hpi', '持倉報酬指數', values.hpi, due('holdings-price-index'))
   const benchmark = due('daily-snapshot', 'benchmark-lane-verify')
   add('benchmark', '大盤比較快照與驗證', values.benchmark, benchmark)

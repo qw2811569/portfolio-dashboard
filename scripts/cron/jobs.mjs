@@ -22,7 +22,7 @@ async function tracked() {
   return trackedStocks
 }
 
-async function marked(job, now, work) {
+async function marked(job, now, work, failureReason) {
   return withCronLock(job, { ttlMs: 60 * 60 * 1000 }, async () => {
     const record = (produced, error) =>
       markCronOutcome(job, {
@@ -47,9 +47,29 @@ async function marked(job, now, work) {
       }
       throw error
     }
-    await record(produced, produced ? null : new Error('incomplete daily job'))
+    const error = produced ? null : new Error('incomplete daily job')
+    if (error && failureReason) error.reason = failureReason()
+    await record(produced, error)
     return produced
   })
+}
+
+// Private failure markers keep structured reasons. Never retain codes, messages,
+// dates or the original roster order. Unknown empties lack a day count.
+function warmFailure(result, cacheMissing = 0) {
+  function summarize(rows = []) {
+    const missingDays = rows.map(row => Array.isArray(row.missingDays) ? row.missingDays.length : null)
+    missingDays.sort((a, b) => (a ?? -1) - (b ?? -1))
+    return { count: rows.length, missingDays }
+  }
+  return {
+    unknownEmpty: summarize(result.unknowns),
+    incomplete: summarize(result.incomplete),
+    coverageGaps: summarize(result.coverageGaps),
+    failures: result.failures?.length ?? 0,
+    deferred: result.deferred ?? 0,
+    cacheMissing,
+  }
 }
 
 async function runHpi({ day, root, now }) {
@@ -104,6 +124,7 @@ export async function executeJob(job, ctx) {
     const { runWarmer, shouldMarkWarmSuccess } =
       await import('../../api/cron/warm-finmind-dataset.js')
     const { readDayCacheEntry } = await import('../../api/_lib/finmind-day-cache.js')
+    let gaps
     const warm = async () => {
       // Validate the same SSD override used by the API before issuing requests.
       const { resolveFinmindPriceCacheDir } = await import('../../api/finmind.js')
@@ -119,20 +140,26 @@ export async function executeJob(job, ctx) {
         fetchImpl: internalFetch,
         codes,
       })
-      if (!shouldMarkWarmSuccess(result)) return false
+      if (!shouldMarkWarmSuccess(result)) {
+        gaps = warmFailure(result)
+        return false
+      }
       // The API can return good data after a failed cache write. Require each
       // positive day's file, except for evidence-backed empty responses.
       const empty = new Set(result.confirmedEmptyEvidence?.map((entry) => entry.code))
+      let cacheMissing = 0
       for (const code of codes) {
         if (
           !empty.has(code) &&
           !(await readDayCacheEntry(cacheDir, dataset, code, day, { now }))?.row
         )
-          return false
+          cacheMissing++
       }
-      const evidence = result.confirmedEmptyEvidence?.filter(
-        (item) => item.reason === 'instrument-ended' || item.reason === 'not-applicable'
-      )
+      if (cacheMissing) {
+        gaps = warmFailure(result, cacheMissing)
+        return false
+      }
+      const evidence = result.confirmedEmptyEvidence
       if (evidence?.length) ctx.recordInstrumentEvidence?.(evidence)
       return true
     }
@@ -140,7 +167,7 @@ export async function executeJob(job, ctx) {
     // A historical warm must not advance today's freshness marker.
     return ctx.historical
       ? withCronLock(name, { ttlMs: 60 * 60 * 1000 }, warm)
-      : marked(name, now, warm)
+      : marked(name, now, warm, () => gaps)
   }
   switch (job) {
     case 'collect-close': {

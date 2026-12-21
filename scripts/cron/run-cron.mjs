@@ -179,7 +179,8 @@ if (isMainModule(import.meta.url)) {
   }
   if (process.exitCode)
     process.stderr.write(
-      'daily job: ' +
+      (process.argv[2]?.startsWith('warm-finmind-dataset@') ? '[finmind] ' : '') +
+        'daily job: ' +
         {
           2: 'invalid arguments or SSD configuration',
           3: 'incomplete or deferred',

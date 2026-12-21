@@ -43,8 +43,8 @@ import path from 'node:path'
 //   news            — 個股新聞（提供 Qwen 建動態事件來源）
 //   risk            — 注意 / 處置 / 變更交易（TWSE/TPEx official only）
 
-import { normalizeClockHour } from '../src/lib/datetime.js'
-import { isTradingDay } from '../src/lib/market.js'
+import { normalizeClockHour, storageDateDaysAgo } from '../src/lib/datetime.js'
+import { isTradingDay, resolveLastTradingDayKey } from '../src/lib/market.js'
 import { classifyMarketDate } from '../src/lib/twse-holidays.js'
 import { normalizeFinancialStatementRows } from '../src/lib/finmindPeriodUtils.js'
 import { toNullableNumber } from '../src/lib/numericUtils.js'
@@ -65,6 +65,7 @@ import {
   enumerateCalendarDaysIso,
   formatTaipeiDate,
   formatTaipeiToday,
+  isCommonStockCode,
   normalizeOfficialDate,
   officialFallbackReason,
   resolveDaysRequested,
@@ -469,18 +470,65 @@ const hasPrivateCacheKey = (value) =>
   isCacheObject(value) && PRIVATE_CACHE_KEYS.some((key) => Object.hasOwn(value, key))
 const isCacheTimestamp = (value) => typeof value === 'string' && Number.isFinite(Date.parse(value))
 
-// Only the two coverage shapes emitted by this route's real producers are
-// cacheable. Return a projection so disk extensions never become wire fields.
+// Recompute the allowed gaps before replay. Historical provider misses are
+// valid only in this bounded cache, never as persistent empty day markers.
+function cacheableShareholdingCoverage(payload, coverage) {
+  const keys = ['missingDays', 'providerMissingDays', 'finmindDays']
+  if (Object.keys(coverage).some((key) => !keys.includes(key))) return null
+  if (!isCacheTimestamp(payload.fetchedAt)) return null
+  const now = new Date(payload.fetchedAt)
+  const endDate = payload.endDate || formatTaipeiDate(now)
+  const startDate = payload.startDate
+  const days = computeInclusiveDayCount(startDate, endDate)
+  if (days < 2 || days > SHAREHOLDING_MAX_RANGE_FANOUT_DAYS || endDate > formatTaipeiDate(now))
+    return null
+  const { missingDays, rows } = getDayCacheCoverage('shareholding', payload.data, {
+    startDate,
+    endDate,
+    now,
+  })
+  if (rows.length !== payload.data.length) return null
+  const sameDates = (actual, expected) =>
+    Array.isArray(actual) &&
+    actual.length === expected.length &&
+    actual.every((date, i) => date === expected[i])
+  if (!sameDates(coverage.missingDays, missingDays)) return null
+  const providerMissingDays = missingDays.filter((date) => needsShareholdingRecovery(date, endDate))
+  if (providerMissingDays.includes(resolveLastTradingDayKey(endDate))) return null
+  if (!sameDates(coverage.providerMissingDays ?? [], providerMissingDays)) return null
+  const finmindDays = coverage.finmindDays ?? []
+  const present = new Set(rows.map((row) => row.date))
+  if (
+    !Array.isArray(finmindDays) ||
+    new Set(finmindDays).size !== finmindDays.length ||
+    !finmindDays.every((day) => present.has(day))
+  )
+    return null
+  if (
+    !finmindDays.length &&
+    !providerMissingDays.length &&
+    (payload.source !== 'shareholding-cache-stitched' ||
+      missingDays.length ||
+      payload.provenance?.fallbackReason !== null)
+  )
+    return null
+  return {
+    missingDays,
+    ...(providerMissingDays.length ? { providerMissingDays } : {}),
+    ...(finmindDays.length ? { finmindDays: [...finmindDays] } : {}),
+  }
+}
+
+// Return a projection so disk extensions never become wire fields.
 function completeMarketCacheRangeCoverage(payload) {
   const coverage = payload.rangeCoverage
   if (!isCacheObject(coverage)) return null
   if (!Array.isArray(payload.errors) || payload.errors.length !== 0) return null
   const isEmptyList = (value) => Array.isArray(value) && value.length === 0
-  if (payload.dataset === 'shareholding' && payload.source === 'shareholding-cache-stitched') {
-    return Object.keys(coverage).every((key) => key === 'missingDays') &&
-      isEmptyList(coverage.missingDays)
-      ? { missingDays: [] }
-      : null
+  if (payload.dataset === 'shareholding') {
+    if (!['shareholding-cache-stitched', 'shareholding-range', 'finmind'].includes(payload.source))
+      return null
+    return cacheableShareholdingCoverage(payload, coverage)
   }
   if (payload.dataset !== 'margin' || !['official-margin', 'finmind'].includes(payload.source))
     return null
@@ -571,8 +619,15 @@ function isMarketCacheProvenance(payload, dataset) {
       dataset === 'shareholding' &&
       payload.rangeCoverage !== undefined &&
       provenance.source === 'fallback' &&
-      provenance.freshness === 'cached' &&
-      provenance.fallbackReason === null
+      provenance.freshness === 'cached'
+    )
+  }
+  if (payload.source === 'shareholding-range') {
+    return (
+      dataset === 'shareholding' &&
+      payload.rangeCoverage !== undefined &&
+      provenance.source === 'finmind' &&
+      provenance.freshness === 'live'
     )
   }
   if (!['institutional', 'margin', 'valuation', 'shareholding', 'risk'].includes(dataset))
@@ -1040,12 +1095,20 @@ function getShareholdingSource() {
   return source === 'finmind-only' ? 'finmind-only' : DEFAULT_SHAREHOLDING_SOURCE
 }
 
-async function queryFinMindDatasetWithRetry(datasetKey, { code, startDate, endDate } = {}) {
+async function queryFinMindDatasetWithRetry(
+  datasetKey,
+  { code, startDate, endDate, requireComplete } = {}
+) {
   let attempt = 0
 
   while (true) {
     try {
-      return await queryFinMindDataset(datasetKey, { code, startDate, endDate })
+      return await queryFinMindDataset(datasetKey, {
+        code,
+        startDate,
+        endDate,
+        ...(requireComplete ? { requireComplete } : {}),
+      })
     } catch (error) {
       const shouldRetry = isRetryableFinMindError(error) && attempt + 1 < FINMIND_RETRY_ATTEMPTS
       if (!shouldRetry) {
@@ -1066,6 +1129,7 @@ async function fetchShareholdingFromFinMind(
     code: stockCode,
     startDate,
     endDate,
+    requireComplete: forRecovery,
   })
   if (!forRecovery) return carryFinMindEmptyEvidence(rows, transformShareholding(rows))
   // Check identity before transformation drops stock_id. An empty subrange
@@ -1426,19 +1490,35 @@ function hasUnresolvedOfficialShareholding(payload, startDate, endDate, now) {
 // here, before either can publish a partial response as a complete refresh.
 async function recoverShareholdingRange(
   stockCode,
-  { dates, cachedRows, officialRows, officialProvenance, market, todayTpe }
+  {
+    dates,
+    cachedRows,
+    officialRows,
+    officialProvenance,
+    market,
+    publishedThrough,
+    startDate,
+    endDate,
+  }
 ) {
   const byDate = new Map(cachedRows.map((row) => [row.date, row]))
   for (const row of officialRows) byDate.set(row.date, row)
   const gaps = [...dates].filter((date) => !byDate.has(date))
   // Keep closed weekday gaps observable (settlement data can appear later),
   // but don't spend quota or fail the nightly job on confirmed closures.
-  const needed = gaps.filter((date) => needsShareholdingRecovery(date, todayTpe))
-  if (!needed.length && !cachedRows.length && !officialRows.errors?.length && officialRows.length)
+  const needed = gaps.filter((date) => needsShareholdingRecovery(date, publishedThrough))
+  if (!gaps.length && !cachedRows.length && officialRows.length) return null
+  if (
+    !needed.length &&
+    !cachedRows.length &&
+    !officialRows.errors?.length &&
+    officialRows.length &&
+    gaps.every((date) => date <= publishedThrough)
+  )
     return null
 
   const supplements = []
-  let failure = null
+  let degradedMeta = null
   if (needed.length) {
     // One bounded query per stock, including when holes are non-contiguous.
     // An intervening official row or cached day must never be overwritten.
@@ -1447,7 +1527,7 @@ async function recoverShareholdingRange(
       const rows = await fetchShareholdingFromFinMind(stockCode, {
         startDate: needed[0],
         endDate: needed.at(-1),
-        forRecovery: true,
+        forRecovery: needed[0] !== startDate || needed.at(-1) !== endDate,
       })
       for (const row of rows) {
         if (!pending.delete(row.date)) continue
@@ -1456,22 +1536,27 @@ async function recoverShareholdingRange(
       }
     } catch (error) {
       if (!byDate.size) throw error // Keep typed maintenance/quota responses.
-      failure = classifyFinMindDegradedReason(error) || 'finmind-failed'
+      const reason = classifyFinMindDegradedReason(error) || 'finmind-failed'
+      degradedMeta = buildDegradedPayload({ reason, error }).degradedMeta
     }
   }
 
   const missingDays = gaps.filter((date) => !byDate.has(date))
-  const errors = needed
-    .filter((date) => !byDate.has(date))
-    .map((date) => ({ date, reason: failure || 'shareholding-missing' }))
+  const latest = resolveLastTradingDayKey(endDate < publishedThrough ? endDate : publishedThrough)
+  const unresolved = needed.filter((date) => !byDate.has(date))
+  // Only the latest completed session is mandatory after a successful
+  // lookup. Older absences stay visible until the exact-range TTL expires.
+  const providerMissingDays = degradedMeta ? [] : unresolved.filter((date) => date !== latest)
+  const errors = unresolved
+    .filter((date) => degradedMeta || date === latest)
+    .map((date) => ({ date, reason: degradedMeta?.reason || 'shareholding-missing' }))
   const cached = cachedRows.length > 0
   const reason = officialFallbackReasonForProvenance(officialProvenance, market)
   // The warm classifier needs the live provider that completed the request.
   // Record the exact FinMind dates separately so mixed ranges remain traceable.
-  const provider =
-    supplements.length || (!officialRows.length && needed.length)
-      ? 'finmind'
-      : officialProvenance?.source
+  const provider = needed.length && !degradedMeta ? 'finmind' : officialProvenance?.source
+  const closedFailure =
+    cached && !needed.length && Boolean(reason) && gaps.every((date) => date <= publishedThrough)
   let source = 'official-shareholding'
   if (needed.length) source = officialRows.length ? 'shareholding-range' : 'finmind'
   if (cached) source = 'shareholding-cache-stitched'
@@ -1479,16 +1564,18 @@ async function recoverShareholdingRange(
     data: [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)),
     cacheWriteRows: [...officialRows, ...supplements],
     errors,
+    degradedMeta,
     rangeCoverage: {
       missingDays,
+      ...(providerMissingDays.length ? { providerMissingDays } : {}),
       ...(supplements.length ? { finmindDays: supplements.map((row) => row.date) } : {}),
     },
     source,
     provenance: buildApiSourceProvenance({
       source: cached ? 'fallback' : provider,
       cached,
-      degraded: errors.length > 0 || (cached && !needed.length && Boolean(reason)),
-      reason: failure || (needed.length || cached ? reason : null),
+      degraded: errors.length > 0 || closedFailure,
+      reason: degradedMeta?.reason || (needed.length || closedFailure ? reason : null),
     }),
   }
 }
@@ -1501,11 +1588,14 @@ async function fetchShareholding(
     market = 'auto',
     todayTpe = '',
     nowDate,
+    isInPublishWindow,
     cachedRows = [],
     requestedDates = null,
   } = {}
 ) {
-  if (getShareholdingSource() === 'finmind-only') {
+  // The official adapter only supports four-digit stocks. For other codes
+  // FinMind is the sole provider and can prove an exact empty response.
+  if (getShareholdingSource() === 'finmind-only' || !isCommonStockCode(stockCode)) {
     const data = await fetchShareholdingFromFinMind(stockCode, { startDate, endDate })
     return {
       data,
@@ -1577,7 +1667,9 @@ async function fetchShareholding(
         officialRows,
         officialProvenance,
         market,
-        todayTpe: effectiveTodayTpe,
+        publishedThrough: isInPublishWindow ? storageDateDaysAgo(1, nowDate) : effectiveTodayTpe,
+        startDate: effectiveStart,
+        endDate: effectiveEnd,
       })
       if (result) return result
     }
@@ -1888,6 +1980,7 @@ export async function handler(req, res) {
     if (dataset === 'shareholding') {
       const result = await fetchShareholding(code, {
         nowDate,
+        isInPublishWindow,
         cachedRows: cachedShareholdingRows,
         requestedDates: shareholdingRequestedDates,
         startDate,
@@ -1902,6 +1995,10 @@ export async function handler(req, res) {
       dayCacheWriteData = result.cacheWriteRows || null
       if (result.rangeCoverage) {
         rangeMetadata = { errors: result.errors, rangeCoverage: result.rangeCoverage }
+        if (result.degradedMeta) {
+          rangeMetadata.degraded = true
+          rangeMetadata.degradedMeta = result.degradedMeta
+        }
       }
       source = result.source
       provenance = result.provenance || null

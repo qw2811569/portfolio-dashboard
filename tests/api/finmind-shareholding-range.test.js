@@ -228,8 +228,9 @@ describe('#1327 actual handler range measurement', () => {
     expect(probe.calls.length - cold).toBe(1)
     expect(probe.calls.every((call) => !/\((Sat|Sun)\)/.test(call.date))).toBe(true)
     expect(queryFinMindDataset).toHaveBeenCalledTimes(2)
-    expect(shifted.provenance.freshness).toBe('fallback')
-    expect(shifted.errors.map((error) => error.date)).toEqual([hole])
+    expect(shifted.provenance.freshness).toBe('cached')
+    expect(shifted.errors).toEqual([])
+    expect(shifted.rangeCoverage.providerMissingDays).toEqual([hole])
     await expect(
       readFile(path.join(fixture.root, 'day/shareholding/2330', `${hole}.json`))
     ).rejects.toMatchObject({ code: 'ENOENT' })
@@ -275,6 +276,11 @@ describe('#1327 actual handler range measurement', () => {
     expect(probe.calls.map((call) => call.date)).toContain(isoLabel('2026-10-12'))
     expect(probe.calls.map((call) => call.date)).toContain(isoLabel('2026-10-13'))
     expect(result.data.some((row) => row.date >= '2026-10-12')).toBe(false)
+    expect(queryFinMindDataset).not.toHaveBeenCalled()
+    expect(result.provenance.freshness).toBe('cached')
+    expect(result.degraded).not.toBe(true)
+    expect(result.errors).toEqual([])
+    expect(result.rangeCoverage.missingDays).toEqual(['2026-10-12', '2026-10-13'])
     const { getDayCacheCoverage } = await import('../../api/_lib/finmind-day-cache.js')
     expect(
       getDayCacheCoverage('shareholding', result.data, {

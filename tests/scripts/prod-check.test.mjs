@@ -1220,8 +1220,9 @@ it('bounds directory entries, stats and reads on a large synthetic data tree', (
     })
   )
   for (const item of JSON.parse(stdout).items) expect(item.status, item.id).not.toBe('read_error')
-  // Full CLI golden: only TDCC expected/detail changed for on-demand refresh.
-  expect(digest).toBe('12510d9f72177a95d4cc02c6a31a65e1ae73656353a63c69aedbeb0725274d11')
+  // Derived from the verified main golden. The timestamp-only fixture has no usable
+  // roster, so only finmind-day-cache changes to status "empty" and detail "缺追蹤清單".
+  expect(digest).toBe('61030ee996d0ab517cc8e6d7c863519be307a16f347ba75900e8c48edd73df05')
   expect(rows.stores.reads).toBeGreaterThan(0)
   expect(rows['corporate-actions'].entries).toBeLessThan(220)
   expect(total('entries')).toBeLessThan(5300)

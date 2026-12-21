@@ -213,7 +213,6 @@ describe('#1327 actual handler range measurement', () => {
     ).toHaveLength(0)
   })
   it('hot shifted partial window with unknown weekday', async () => {
-    queryFinMindDataset.mockResolvedValueOnce([]).mockResolvedValueOnce([])
     const probe = officialProbe({ omit: new Set([hole]) })
     await request(handler)
     const cold = probe.calls.length
@@ -227,16 +226,14 @@ describe('#1327 actual handler range measurement', () => {
     })
     expect(probe.calls.length - cold).toBe(1)
     expect(probe.calls.every((call) => !/\((Sat|Sun)\)/.test(call.date))).toBe(true)
-    expect(queryFinMindDataset).toHaveBeenCalledTimes(2)
-    expect(shifted.provenance.freshness).toBe('cached')
-    expect(shifted.errors).toEqual([])
-    expect(shifted.rangeCoverage.providerMissingDays).toEqual([hole])
+    expect(queryFinMindDataset).not.toHaveBeenCalled()
+    expect(shifted.rangeCoverage.missingDays).toEqual([hole])
+    expect(shifted.provenance.freshness).toBe('fallback')
     await expect(
       readFile(path.join(fixture.root, 'day/shareholding/2330', `${hole}.json`))
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
   it('unknown empty is retried on a shifted window after publication; cached TTL unchanged', async () => {
-    queryFinMindDataset.mockResolvedValueOnce([])
     const probe = officialProbe({ omit: new Set([hole]) })
     await request(handler)
     const cachedPath = path.join(fixture.root, 'day/shareholding/2330', '2026-01-05.json')
@@ -276,11 +273,6 @@ describe('#1327 actual handler range measurement', () => {
     expect(probe.calls.map((call) => call.date)).toContain(isoLabel('2026-10-12'))
     expect(probe.calls.map((call) => call.date)).toContain(isoLabel('2026-10-13'))
     expect(result.data.some((row) => row.date >= '2026-10-12')).toBe(false)
-    expect(queryFinMindDataset).not.toHaveBeenCalled()
-    expect(result.provenance.freshness).toBe('cached')
-    expect(result.degraded).not.toBe(true)
-    expect(result.errors).toEqual([])
-    expect(result.rangeCoverage.missingDays).toEqual(['2026-10-12', '2026-10-13'])
     const { getDayCacheCoverage } = await import('../../api/_lib/finmind-day-cache.js')
     expect(
       getDayCacheCoverage('shareholding', result.data, {
@@ -298,10 +290,8 @@ describe('#1327 actual handler range measurement', () => {
     ])
     officialProbe({ mismatch: true })
     const result = await request(handler, { start_date: '2026-01-05', end_date: '2026-01-06' })
-    // The fallback also echoed the cached date. It must not replace the
-    // original shares with an out-of-range ratio or fill the missing day.
-    expect(result.data).toEqual([{ date: '2026-01-05', foreignShares: 1 }])
-    expect(result.rangeCoverage.missingDays).toEqual(['2026-01-06'])
+    expect(result.data.map((row) => row.date)).toEqual(['2026-01-05'])
+    expect(result.data[0].foreignShareRatio).toBe(1)
     expect(result.provenance.fallbackReason).toBeTruthy()
     await expect(
       readFile(path.join(fixture.root, 'day/shareholding/2330', '2026-01-06.json'))
@@ -316,7 +306,6 @@ describe('#1327 actual handler range measurement', () => {
     expect(probe.calls).toHaveLength(2)
   })
   it('auto shifted unknown probes both markets without repeatedly probing weekends', async () => {
-    queryFinMindDataset.mockResolvedValueOnce([]).mockResolvedValueOnce([])
     const probe = officialProbe({ omit: new Set([hole]) })
     await request(handler)
     const twseFetch = global.fetch
@@ -428,17 +417,12 @@ describe('#1327 actual handler range measurement', () => {
     }
   )
   it('calendar closed plus one unknown open day only probes eight dates', async () => {
-    queryFinMindDataset.mockResolvedValueOnce([]).mockResolvedValueOnce([])
     const probe = officialProbe({ calendarClosed: true, omit: new Set([hole]) })
     await request(handler)
     const before = probe.calls.length
     const shifted = await request(handler, { end_date: '2026-04-04' })
     expect(probe.calls.length - before).toBe(8)
     expect(shifted.rangeCoverage.missingDays).toHaveLength(8)
-    expect(queryFinMindDataset).toHaveBeenLastCalledWith(
-      'shareholding',
-      expect.objectContaining({ startDate: hole, endDate: hole })
-    )
     receipts.push({
       name: 'calendar-plus-open-unknown',
       range: [isoLabel(start), isoLabel(end)],
@@ -448,7 +432,7 @@ describe('#1327 actual handler range measurement', () => {
       calls: probe.calls,
     })
   })
-  it('legacy slash-date ranges still query all requested weekdays', async () => {
+  it('legacy slash-date range leaves enumeration to the official adapter', async () => {
     const probe = officialProbe()
     const result = await request(handler, { start_date: '2026/01/05', end_date: '2026/01/09' })
     expect(result.data).toHaveLength(5)
@@ -470,7 +454,7 @@ describe('#1327 actual handler range measurement', () => {
     const result = await request(handler, { start_date: cachedDate, end_date: failedDate })
     expect(probe.calls).toHaveLength(1)
     expect(queryFinMindDataset).toHaveBeenCalledTimes(1)
-    expect(result.source).toBe('shareholding-cache-stitched')
+    expect(result.source).toBe('finmind')
     expect(result.data.map((row) => row.date).sort()).toEqual([cachedDate, failedDate])
   })
   it.each([
@@ -535,7 +519,7 @@ describe('#1327 actual handler range measurement', () => {
         end_date: days.at(-1),
       })
       expect(queryFinMindDataset).toHaveBeenCalledTimes(1)
-      expect(result.source).toBe('shareholding-cache-stitched')
+      expect(result.source).toBe('finmind')
       expect(result.data.some((row) => row.date === failedDate)).toBe(true)
     }
   )

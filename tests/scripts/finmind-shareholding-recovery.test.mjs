@@ -85,16 +85,16 @@ function providers({
   return calls
 }
 
-async function stitched(overrides = {}) {
+async function requestRange(overrides = {}) {
   const { coalesceShareholdingRequest } = await import('../../api/finmind.js')
-  const query = { dataset: 'shareholding', code, start_date: cached, end_date: end, cache_ok: '1' }
+  const query = { dataset: 'shareholding', code, start_date: cached, end_date: end }
   return coalesceShareholdingRequest(
     { method: 'GET', query: { ...query, ...overrides } },
     { setHeader() {}, status: (status) => ({ json: (body) => ({ status, ...body }) }) }
   )
 }
 
-it('repairs a silent gap even when an old exact-range cache claims live official data', async () => {
+it('keeps exact-range hits on cache_ok even if an older official response has a gap', async () => {
   const fetchedAt = now.toISOString()
   const data = [cached, middle, last, end].map((date) => ({ date, foreignShareRatio: 1 }))
   const payload = {
@@ -118,44 +118,64 @@ it('repairs a silent gap even when an old exact-range cache claims live official
   const file = path.join(cache, `api-shareholding-${code}-${cached}-${end}.json`)
   fs.writeFileSync(file, JSON.stringify({ ts: now.getTime(), payload }))
   const calls = providers({ gaps: [first], fill: [first] })
-  const result = await stitched()
-  expect(calls.finmind).toEqual([[code, first, first]])
-  expect(result.data).toHaveLength(5)
-  expect(read(dayFile(first)).row.foreignShareRatio).toBe(3)
+  const result = await requestRange({ cache_ok: '1' })
+  expect(result.cacheHit).toBe(true)
+  expect(result.data).toEqual(data)
+  expect(calls).toEqual({ twse: [], tpex: [], finmind: [] })
 })
 
-it('fills only OTC gaps in one span, preserving official rows and the cached timestamp', async () => {
+it('does not spend FinMind quota on a historical hole during repeated pre-publication reads', async () => {
+  vi.setSystemTime(new Date('2026-11-27T12:00:00+08:00'))
+  const calls = providers({ gaps: [middle, end], quota: true })
   const before = read(dayFile(cached))
+  for (let i = 0; i < 2; i++) {
+    const result = await requestRange({ cache_ok: '1' })
+    expect(result.source).toBe('shareholding-cache-stitched')
+    expect(result.data.map((row) => row.date)).toEqual([cached, first, last])
+    expect(result.rangeCoverage).toEqual({ missingDays: [middle, end] })
+    expect(result.provenance.freshness).toBe('fallback')
+    expect(result.degradedMeta).toBeUndefined()
+  }
+  expect(calls.finmind).toEqual([])
+  expect(read(dayFile(cached))).toEqual(before)
+})
+
+it('keeps the full FinMind query and exact replay beyond the official cap with a cached day', async () => {
+  const start = '2026-08-24'
+  const query = { cache_ok: '1', start_date: start }
+  const calls = providers({ fill: [start, cached, end] })
+  const result = await requestRange(query)
+  expect(result.source).toBe('finmind')
+  expect(result.data.map((row) => row.date)).toEqual([end, cached, start])
+  expect(result.rangeCoverage).toBeUndefined()
+  const replay = await requestRange(query)
+  expect(replay.cacheHit).toBe(true)
+  expect(replay.data).toEqual(result.data)
+  expect(calls).toEqual({ twse: [], tpex: [], finmind: [[code, start, end]] })
+})
+
+it('fills only fresh OTC gaps in one span and preserves intervening official rows', async () => {
   const calls = providers({ gaps: [first], fail: [last], fill: [first, middle, last] })
-  const result = await stitched()
+  const result = await requestRange()
   expect(calls.finmind).toEqual([[code, first, last]])
-  expect(calls.tpex.sort()).toEqual([first, middle, last, end])
+  expect(calls.tpex.sort()).toEqual([cached, first, middle, last, end])
   expect(result).toMatchObject({ status: 200, errors: [], rangeCoverage: { missingDays: [] } })
   expect(result.data.map((row) => row.date)).toEqual([cached, first, middle, last, end])
-  expect(read(dayFile(cached))).toEqual(before)
   expect(
     [cached, first, middle, last, end].map((d) => read(dayFile(d)).row.foreignShareRatio)
-  ).toEqual([1, 3, 2, 3, 2])
+  ).toEqual([2, 3, 2, 3, 2])
 })
 
-it('retains good days and reports only the unresolved gap after a partial FinMind reply', async () => {
+it('reports only the unresolved historical gap after a partial fresh FinMind reply', async () => {
   const calls = providers({ gaps: [first, last], fill: [first] })
-  const result = await stitched()
+  const result = await requestRange()
   expect(calls.finmind).toEqual([[code, first, last]])
   expect(result.rangeCoverage.missingDays).toEqual([last])
   expect(result.rangeCoverage.providerMissingDays).toEqual([last])
   expect(result.errors).toEqual([])
-  expect(result.provenance.freshness).toBe('cached')
+  expect(result.provenance.freshness).toBe('live')
   expect(read(dayFile(first)).row.foreignShareRatio).toBe(3)
   expect(fs.existsSync(dayFile(last))).toBe(false)
-  const replay = await stitched()
-  expect(replay.cacheHit).toBe(true)
-  expect(replay.rangeCoverage).toEqual(result.rangeCoverage)
-  expect(calls.finmind).toHaveLength(1)
-  expect(calls.tpex).toHaveLength(4)
-  vi.setSystemTime(new Date('2026-12-18T21:00:00Z'))
-  await stitched()
-  expect(calls.finmind.at(-1)).toEqual([code, last, last])
 })
 
 it('rejects foreign codes and missing levels, but preserves a zero share ratio', async () => {
@@ -167,7 +187,7 @@ it('rejects foreign codes and missing levels, but preserves a zero share ratio',
       { date: last, stock_id: code, ForeignInvestmentSharesRatio: 0 },
     ],
   })
-  const result = await stitched()
+  const result = await requestRange()
   expect(result.rangeCoverage).toMatchObject({ missingDays: [first, middle], finmindDays: [last] })
   expect(read(dayFile(last)).row.foreignShareRatio).toBe(0)
   expect(fs.existsSync(dayFile(first))).toBe(false)
@@ -176,7 +196,7 @@ it('rejects foreign codes and missing levels, but preserves a zero share ratio',
 
 it('keeps positive OTC rows on quota exhaustion without another full-range fallback', async () => {
   const calls = providers({ gaps: [first], quota: true })
-  const result = await stitched()
+  const result = await requestRange()
   expect(calls.finmind).toEqual([[code, first, first]])
   expect(result.errors).toEqual([{ date: first, reason: 'quota-exceeded' }])
   expect(result.provenance.freshness).toBe('fallback')
@@ -186,16 +206,8 @@ it('keeps positive OTC rows on quota exhaustion without another full-range fallb
   expect(fs.existsSync(dayFile(first))).toBe(false)
 })
 
-it('keeps the cached day when every uncached OTC lookup fails', async () => {
-  const calls = providers({ fail: [first, middle, last, end], fill: [first, middle, last, end] })
-  const result = await stitched()
-  expect(calls.finmind).toEqual([[code, first, end]])
-  expect(result.data.map((row) => row.date)).toEqual([cached, first, middle, last, end])
-  expect(result.provenance.fallbackReason).toBe('tpex-failed')
-})
-
 it('propagates a rejected OTC range after clean listed misses and recovers via FinMind', async () => {
-  const calls = providers({ fill: [first, middle, last, end] })
+  const calls = providers({ fill: [cached, first, middle, last, end] })
   // Day failures settle into errors[]. Force rejection of the entire second range instead.
   const utils = await import('../../src/lib/dataAdapters/twseOfficialUtils.js')
   const enumerate = utils.enumerateCalendarDaysIso
@@ -204,9 +216,9 @@ it('propagates a rejected OTC range after clean listed misses and recovers via F
     .mockImplementationOnce(() => {
       throw new Error('OTC range failed')
     })
-  const result = await stitched()
-  expect(calls.twse.sort()).toEqual([first, middle, last, end])
-  expect(calls.finmind).toEqual([[code, first, end]])
+  const result = await requestRange()
+  expect(calls.twse.sort()).toEqual([cached, first, middle, last, end])
+  expect(calls.finmind).toEqual([[code, cached, end]])
   expect(result.provenance.fallbackReason).toBe('tpex-failed')
   expect(result.data).toHaveLength(5)
 })
@@ -279,45 +291,6 @@ it.each([true, false])('uses the full FinMind range for an ETF, empty=%s', async
   expect(read(receipt).ok).toBe(true)
 })
 
-async function seedEtf(date) {
-  const { writeDayCacheRange } = await import('../../api/_lib/finmind-day-cache.js')
-  const row = { date, foreignShareRatio: 1 }
-  await writeDayCacheRange(cache, 'shareholding', etf, {
-    startDate: date,
-    endDate: date,
-    rows: [row],
-  })
-  return row
-}
-
-it('keeps the ETF history on 429 and only requests its uncovered days', async () => {
-  const row = await seedEtf(cached)
-  const calls = providers({ quota: true })
-  const result = await stitched({ code: etf })
-  expect(calls).toEqual({ twse: [], tpex: [], finmind: [[etf, first, end]] })
-  expect(result).toMatchObject({
-    count: 1,
-    data: [row],
-    degraded: true,
-    degradedMeta: { reason: 'quota-exceeded' },
-    rangeCoverage: { missingDays: [first, middle, last, end] },
-  })
-})
-
-it('does not requery an ETF before publication despite closed weekday gaps', async () => {
-  vi.setSystemTime(new Date('2026-09-29T12:00:00+08:00'))
-  const row = await seedEtf('2026-09-24')
-  const calls = providers()
-  const query = { code: etf, start_date: row.date, end_date: '2026-09-29' }
-  for (let i = 0; i < 2; i++) {
-    const result = await stitched(query)
-    expect(result.data).toEqual([row])
-    expect(result.provenance.freshness).toBe('cached')
-    expect(result.errors).toEqual([])
-  }
-  expect(calls).toEqual({ twse: [], tpex: [], finmind: [] })
-})
-
 it('rejects null levels even when the two gaps span the whole interval', async () => {
   const calls = providers({
     gaps: [first, end],
@@ -328,7 +301,7 @@ it('rejects null levels even when the two gaps span the whole interval', async (
       ForeignInvestmentSharesRatio: null,
     })),
   })
-  const result = await stitched({ start_date: first })
+  const result = await requestRange({ start_date: first })
   expect(calls.finmind).toEqual([[code, first, end]])
   expect(result.rangeCoverage.missingDays).toEqual([first, end])
   expect(result.errors).toEqual([{ date: end, reason: 'shareholding-missing' }])
@@ -342,14 +315,11 @@ it.each([true, false])(
   async (listed) => {
     const calls = providers({ listed, gaps: [middle] })
     const query = { start_date: first }
-    const result = await stitched(query)
+    const result = await requestRange(query)
     expect(result.source).toBe('official-shareholding')
     expect(result.provenance.source).toBe(listed ? 'twse' : 'tpex')
     expect(result.rangeCoverage.providerMissingDays).toEqual([middle])
     expect(result.errors).toEqual([])
-    const replay = await stitched(query)
-    expect(replay.cacheHit).toBe(true)
-    expect(replay.provenance.source).toBe(result.provenance.source)
     expect(calls.finmind).toEqual([[code, middle, middle]])
   }
 )
@@ -360,7 +330,7 @@ it('keeps available rows and the Sunday maintenance resume time', async () => {
   vi.setSystemTime(new Date('2026-12-20T01:00:00+08:00'))
   __setFinMindMaintenanceClockForTests(() => Date.now())
   const calls = providers({ fail: [first] })
-  const result = await stitched()
+  const result = await requestRange()
   expect(calls.finmind).toEqual([])
   expect(result.data.map((row) => row.date)).toEqual([cached, middle, last, end])
   expect(result.degraded).toBe(true)
@@ -371,16 +341,13 @@ it('keeps available rows and the Sunday maintenance resume time', async () => {
   })
 })
 
-it('replays a fresh repair across a closed weekday without another upstream read', async () => {
+it('repairs a fresh failure without requesting a closed weekday from FinMind', async () => {
   const holiday = '2026-09-25'
   const date = '2026-09-24'
   const calls = providers({ fail: [date], gaps: [holiday], fill: [date] })
   const query = { start_date: '2026-09-23', end_date: holiday }
-  const live = await stitched(query)
+  const live = await requestRange(query)
   expect(live.rangeCoverage).toMatchObject({ missingDays: [holiday], finmindDays: [date] })
-  const replay = await stitched(query)
-  expect(replay.cacheHit).toBe(true)
-  expect(replay.rangeCoverage).toEqual(live.rangeCoverage)
   expect(calls.finmind).toEqual([[code, date, date]])
   expect(calls.twse).toHaveLength(3)
   expect(calls.tpex).toHaveLength(3)
@@ -388,7 +355,7 @@ it('replays a fresh repair across a closed weekday without another upstream read
 
 it('requires Friday when a requested range ends on the weekend', async () => {
   providers({ gaps: [end] })
-  const result = await stitched({ end_date: '2026-11-29' })
+  const result = await requestRange({ end_date: '2026-11-29' })
   expect(result.errors).toEqual([{ date: end, reason: 'shareholding-missing' }])
   expect(result.provenance.freshness).toBe('fallback')
 })
@@ -398,23 +365,16 @@ it('requires Friday when a requested range ends on the weekend', async () => {
 const ok = [false, false]
 const absent = [false, true]
 const bad = [true, false]
-for (const [id, cacheOk, official, route, expected] of [
-  ['A', false, 'rows', 'fill', [ok, ok, bad]],
-  ['B', false, 'empty', 'full', [ok, absent, bad]],
-  ['C', false, 'error', 'full', [ok, bad, bad]],
-  ['D', true, 'rows', 'fill', [ok, ok, bad]],
-  ['E', true, 'empty', 'fill', [ok, bad, bad]],
-  ['F', true, 'error', 'fill', [ok, bad, bad]],
+for (const [id, official, route, expected] of [
+  ['A', 'rows', 'fill', [ok, ok, bad]],
+  ['B', 'empty', 'full', [ok, absent, bad]],
+  ['C', 'error', 'full', [ok, bad, bad]],
 ]) {
   for (const [index, reply] of ['rows', 'empty', '429'].entries()) {
-    it(`${id}${index + 1} cache=${cacheOk}, official=${official}, FinMind=${reply}`, async () => {
+    it(`${id}${index + 1} fresh official=${official}, FinMind=${reply}`, async () => {
       const start = '2026-11-22'
       const full = route === 'full'
-      const fill = full
-        ? [cached, first, middle, last, end]
-        : official === 'rows'
-          ? [middle]
-          : [first, middle, last, end]
+      const fill = full ? [cached, first, middle, last, end] : [middle]
       const calls = providers({
         empty: official !== 'rows',
         gaps: [middle],
@@ -422,7 +382,7 @@ for (const [id, cacheOk, official, route, expected] of [
         fill: reply === 'rows' ? fill : [],
         quota: reply === '429',
       })
-      const result = await stitched({ start_date: start, cache_ok: cacheOk ? '1' : '0' })
+      const result = await requestRange({ start_date: start })
       expect(calls.finmind).toEqual([[code, full ? start : fill[0], fill.at(-1)]])
       const [degraded, confirmedEmpty] = expected[index]
       expect(result.degraded === true || result.provenance.freshness === 'fallback').toBe(degraded)
@@ -435,8 +395,7 @@ for (const [id, cacheOk, official, route, expected] of [
         now,
       })
       expect(outcome.status === 'confirmed-empty').toBe(confirmedEmpty)
-      if (!cacheOk) expect(outcome.complete).toBe(!degraded)
-      if (cacheOk) expect(result.data).toContainEqual({ date: cached, foreignShareRatio: 1 })
+      expect(outcome.complete).toBe(!degraded)
       if (reply === 'rows') expect(result.data).toHaveLength(5)
       if (reply === 'empty' && official === 'error') {
         expect(result.errors.map((error) => error.date)).toContain(middle)

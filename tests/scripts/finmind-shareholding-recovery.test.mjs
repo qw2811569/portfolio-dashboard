@@ -393,14 +393,84 @@ it('requires Friday when a requested range ends on the weekend', async () => {
   expect(result.provenance.freshness).toBe('fallback')
 })
 
-it('does not turn two empty upstreams into a confirmed-empty cron receipt', async () => {
+// Start on Sunday so a full query differs from even the widest weekday fill.
+// Each expectation is [degraded, confirmedEmpty] for rows, empty, then 429.
+const ok = [false, false]
+const absent = [false, true]
+const bad = [true, false]
+for (const [id, cacheOk, official, route, expected] of [
+  ['A', false, 'rows', 'fill', [ok, ok, bad]],
+  ['B', false, 'empty', 'full', [ok, absent, bad]],
+  ['C', false, 'error', 'full', [ok, bad, bad]],
+  ['D', true, 'rows', 'fill', [ok, ok, bad]],
+  ['E', true, 'empty', 'fill', [ok, bad, bad]],
+  ['F', true, 'error', 'fill', [ok, bad, bad]],
+]) {
+  for (const [index, reply] of ['rows', 'empty', '429'].entries()) {
+    it(`${id}${index + 1} cache=${cacheOk}, official=${official}, FinMind=${reply}`, async () => {
+      const start = '2026-11-22'
+      const full = route === 'full'
+      const fill = full
+        ? [cached, first, middle, last, end]
+        : official === 'rows'
+          ? [middle]
+          : [first, middle, last, end]
+      const calls = providers({
+        empty: official !== 'rows',
+        gaps: [middle],
+        fail: official === 'error' ? [middle] : [],
+        fill: reply === 'rows' ? fill : [],
+        quota: reply === '429',
+      })
+      const result = await stitched({ start_date: start, cache_ok: cacheOk ? '1' : '0' })
+      expect(calls.finmind).toEqual([[code, full ? start : fill[0], fill.at(-1)]])
+      const [degraded, confirmedEmpty] = expected[index]
+      expect(result.degraded === true || result.provenance.freshness === 'fallback').toBe(degraded)
+      const { classifyFinMindWarmResult } = await import('../../api/_lib/finmind-warm-result.js')
+      const outcome = classifyFinMindWarmResult(result, {
+        dataset: 'shareholding',
+        code,
+        startDate: start,
+        endDate: end,
+        now,
+      })
+      expect(outcome.status === 'confirmed-empty').toBe(confirmedEmpty)
+      if (!cacheOk) expect(outcome.complete).toBe(!degraded)
+      if (cacheOk) expect(result.data).toContainEqual({ date: cached, foreignShareRatio: 1 })
+      if (reply === 'rows') expect(result.data).toHaveLength(5)
+      if (reply === 'empty' && official === 'error') {
+        expect(result.errors.map((error) => error.date)).toContain(middle)
+        expect(result.rangeCoverage.providerMissingDays ?? []).not.toContain(middle)
+      }
+      if (reply === 'empty' && official === 'rows')
+        expect(result.rangeCoverage.providerMissingDays).toEqual([middle])
+    })
+  }
+}
+
+it('confirms a clean four-digit empty query through the cron receipt', async () => {
   const calls = providers({ empty: true })
   const { exit, receipt, result } = await cron()
-  expect(calls.finmind).toHaveLength(1)
-  expect(exit).toBe(3)
-  expect(result).toMatchObject({ warmed: 0, confirmedEmpty: 0, degraded: true })
-  expect(fs.existsSync(receipt)).toBe(false)
+  expect(calls.finmind).toEqual([[code, result.range.startDate, end]])
+  expect(exit).toBe(0)
+  expect(result).toMatchObject({ warmed: 0, confirmedEmpty: 1, degraded: false })
+  expect(read(receipt).ok).toBe(true)
 })
+
+it.each([false, true])(
+  'blocks cron when an older official failure stays unfilled, empty=%s',
+  async (empty) => {
+    const calls = providers({ empty, fail: [first] })
+    const { exit, receipt, result } = await cron()
+    expect(calls.finmind).toEqual([
+      [code, empty ? result.range.startDate : first, empty ? end : first],
+    ])
+    expect(exit).toBe(3)
+    expect(result).toMatchObject({ warmed: 0, confirmedEmpty: 0, degraded: true })
+    expect(fs.existsSync(receipt)).toBe(false)
+    if (!empty) expect(read(dayFile(end)).row.foreignShareRatio).toBe(2)
+  }
+)
 
 it('keeps complete listed cron reads official-only', async () => {
   const calls = providers({ listed: true })

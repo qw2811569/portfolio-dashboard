@@ -65,7 +65,6 @@ import {
   enumerateCalendarDaysIso,
   formatTaipeiDate,
   formatTaipeiToday,
-  isCommonStockCode,
   normalizeOfficialDate,
   officialFallbackReason,
   resolveDaysRequested,
@@ -1506,9 +1505,20 @@ function hasUnresolvedOfficialShareholding(payload, startDate, endDate, now) {
 
 // Cron intentionally omits cache_ok. Check both fresh and stitched ranges
 // here, before either can publish a partial response as a complete refresh.
-async function recoverShareholdingRange(
+async function resolveShareholdingRange(
   stockCode,
-  { dates, cachedRows, officialRows, officialProvenance, market, publishedThrough, endDate }
+  {
+    dates,
+    cachedRows,
+    officialRows,
+    officialProvenance,
+    officialFailed,
+    market,
+    publishedThrough,
+    effectiveEnd,
+    startDate,
+    endDate,
+  }
 ) {
   const byDate = new Map(cachedRows.map((row) => [row.date, row]))
   for (const row of officialRows) byDate.set(row.date, row)
@@ -1526,9 +1536,15 @@ async function recoverShareholdingRange(
   )
     return null
 
+  // Only a query for the exact original range can prove provider absence.
+  // Once either source has rows, even a gap spanning both endpoints is a fill.
+  let fullData = null
   const supplements = []
   let degradedMeta = null
-  if (needed.length) {
+  if (!byDate.size) {
+    fullData = await fetchShareholdingFromFinMind(stockCode, { startDate, endDate })
+    for (const row of fullData) byDate.set(row.date, row)
+  } else if (needed.length) {
     // One bounded query per stock, including when holes are non-contiguous.
     // An intervening official row or cached day must never be overwritten.
     const pending = new Set(needed)
@@ -1544,23 +1560,46 @@ async function recoverShareholdingRange(
         supplements.push(row)
       }
     } catch (error) {
-      if (!byDate.size) throw error // Keep typed maintenance/quota responses.
       const reason = classifyFinMindDegradedReason(error) || 'finmind-failed'
       degradedMeta = buildDegradedPayload({ reason, error }).degradedMeta
     }
   }
 
   const missingDays = gaps.filter((date) => !byDate.has(date))
-  const latest = resolveLastTradingDayKey(endDate < publishedThrough ? endDate : publishedThrough)
-  const unresolved = needed.filter((date) => !byDate.has(date))
-  // Only the latest completed session is mandatory after a successful
-  // lookup. Older absences stay visible until the exact-range TTL expires.
-  const providerMissingDays = degradedMeta ? [] : unresolved.filter((date) => date !== latest)
-  const errors = unresolved
-    .filter((date) => degradedMeta || date === latest)
-    .map((date) => ({ date, reason: degradedMeta?.reason || 'shareholding-missing' }))
-  const cached = cachedRows.length > 0
+  const latest = resolveLastTradingDayKey(
+    effectiveEnd < publishedThrough ? effectiveEnd : publishedThrough
+  )
   const reason = officialFallbackReasonForProvenance(officialProvenance, market)
+  const failedDates = new Map((officialRows.errors || []).map(({ date, reason }) => [date, reason]))
+  const providerEmpty = fullData && readFinMindEmptyEvidence(fullData)
+  const providerMissingDays = []
+  const errors = []
+  for (const date of needed) {
+    if (byDate.has(date)) continue
+    // A failed official lookup is not evidence of a historical absence.
+    const failure = officialFailed ? reason || 'official-failed' : failedDates.get(date)
+    if (degradedMeta || failure || (date === latest && !providerEmpty)) {
+      errors.push({ date, reason: degradedMeta?.reason || failure || 'shareholding-missing' })
+    } else if (!providerEmpty) providerMissingDays.push(date)
+  }
+  if (fullData) {
+    // Keep the original array carrying exact-query evidence for the warmer.
+    return {
+      data: fullData,
+      source: 'finmind',
+      errors,
+      rangeCoverage: {
+        missingDays,
+        ...(providerMissingDays.length ? { providerMissingDays } : {}),
+      },
+      provenance: buildApiSourceProvenance({
+        source: 'finmind',
+        degraded: errors.length > 0,
+        reason: providerEmpty && !errors.length ? null : reason,
+      }),
+    }
+  }
+  const cached = cachedRows.length > 0
   // An empty supplement does not change the provider of the returned rows.
   const provider = supplements.length ? 'finmind' : officialProvenance?.source
   const closedFailure =
@@ -1603,29 +1642,6 @@ async function fetchShareholding(
 ) {
   const effectiveTodayTpe = todayTpe || formatTaipeiToday()
   const publishedThrough = isInPublishWindow ? storageDateDaysAgo(1, nowDate) : effectiveTodayTpe
-  const supportsOfficial = isCommonStockCode(stockCode)
-  // Non-stock codes have no official adapter. Keep existing day rows and
-  // only ask FinMind for published gaps, even if the range exceeds the official cap.
-  if (!supportsOfficial && cachedRows.length && requestedDates) {
-    return recoverShareholdingRange(stockCode, {
-      dates: requestedDates,
-      cachedRows,
-      officialRows: [],
-      officialProvenance: null,
-      market,
-      publishedThrough,
-      endDate: endDate || effectiveTodayTpe,
-    })
-  }
-  // Only a direct full-range query can prove provider-reported emptiness.
-  if (getShareholdingSource() === 'finmind-only' || !supportsOfficial) {
-    const data = await fetchShareholdingFromFinMind(stockCode, { startDate, endDate })
-    return {
-      data,
-      source: 'finmind',
-      provenance: buildApiSourceProvenance({ source: 'finmind' }),
-    }
-  }
 
   // Wave 6.4c (Codex 2026-05-18): mirror the fetchOfficialFirstDataset
   // open-ended-range fill + 92-day cap for shareholding so the range
@@ -1639,20 +1655,20 @@ async function fetchShareholding(
     effectiveEnd = effectiveTodayTpe
   }
   const rangeFanoutDays = computeInclusiveDayCount(effectiveStart, effectiveEnd)
-  const isRangeBeyondCap =
-    Boolean(effectiveStart && effectiveEnd && effectiveStart < effectiveEnd) &&
-    rangeFanoutDays > SHAREHOLDING_MAX_RANGE_FANOUT_DAYS
+  const isRange = Boolean(effectiveStart && effectiveEnd && effectiveStart < effectiveEnd)
+  const isRangeBeyondCap = isRange && rangeFanoutDays > SHAREHOLDING_MAX_RANGE_FANOUT_DAYS
 
   // Wave 6.4c R1 (Codex 2026-05-18): preserve the official-attempt provenance
   // so when we fall back to FinMind we can include `fallbackReason` (e.g.
   // 'twse-failed') in the API response. Mirrors `officialFallbackReasonForProvenance`
   // used by fetchOfficialFirstDataset.
   let officialProvenance = null
-  if (!isRangeBeyondCap) {
-    const isOfficialRange = Boolean(effectiveStart && effectiveEnd && effectiveStart < effectiveEnd)
+  let officialRows = []
+  let officialFailed = false
+  if (!isRangeBeyondCap && getShareholdingSource() !== 'finmind-only') {
     // Fresh warms also skip historical weekends. Keep holiday weekdays
     // eligible for official settlement-only rows, just like cache_ok reads.
-    if (isOfficialRange && rangeFanoutDays > 0 && !requestedDates) {
+    if (isRange && rangeFanoutDays > 0 && !requestedDates) {
       const coverage = getDayCacheCoverage('shareholding', [], {
         startDate: effectiveStart,
         endDate: effectiveEnd,
@@ -1660,46 +1676,54 @@ async function fetchShareholding(
       })
       if (coverage.coverage.total > 0) requestedDates = new Set(coverage.missingDays)
     }
-    let officialRows = []
     try {
       officialRows = await fetchShareholdingFromOfficial(stockCode, {
         startDate: effectiveStart,
         endDate: effectiveEnd || endDate,
         market,
         timeoutMs: SHAREHOLDING_OFFICIAL_TIMEOUT_MS,
-        retryProfile: isOfficialRange ? 'range' : 'interactive',
+        retryProfile: isRange ? 'range' : 'interactive',
         silentDropRecorder: recordOfficialSilentDrop,
-        requestedDates: isOfficialRange ? requestedDates : undefined,
+        requestedDates: isRange ? requestedDates : undefined,
       })
-      officialProvenance = officialRows.provenance || null
+      // An adapter that skipped the query contributed neither rows nor failures.
+      if (
+        officialRows.length ||
+        officialRows.errors?.length ||
+        officialRows.provenance?.source !== 'fallback'
+      )
+        officialProvenance = officialRows.provenance || null
     } catch (officialError) {
+      officialFailed = true
       officialProvenance = {
         source: 'fallback',
         freshness: 'fallback',
         fallbackReason: normalizeFallbackReason(officialError) || 'http-5xx',
       }
     }
-
-    // Stay outside the official catch: a FinMind failure must not trigger
-    // another full-window query.
-    if (isOfficialRange && requestedDates) {
-      const result = await recoverShareholdingRange(stockCode, {
-        dates: requestedDates,
-        cachedRows,
-        officialRows,
-        officialProvenance,
-        market,
-        publishedThrough,
-        endDate: effectiveEnd,
-      })
-      if (result) return result
-    }
-    if (officialRows.length) {
-      return {
-        data: officialRows,
-        source: 'official-shareholding',
-        provenance: officialProvenance || buildApiSourceProvenance({ source: 'fallback' }),
-      }
+  }
+  // Stay outside the official catch: a FinMind failure must not trigger
+  // another full-window query.
+  if (isRange && requestedDates) {
+    const result = await resolveShareholdingRange(stockCode, {
+      dates: requestedDates,
+      cachedRows,
+      officialRows,
+      officialProvenance,
+      officialFailed,
+      market,
+      publishedThrough,
+      effectiveEnd,
+      startDate,
+      endDate,
+    })
+    if (result) return result
+  }
+  if (officialRows.length) {
+    return {
+      data: officialRows,
+      source: 'official-shareholding',
+      provenance: officialProvenance || buildApiSourceProvenance({ source: 'fallback' }),
     }
   }
 

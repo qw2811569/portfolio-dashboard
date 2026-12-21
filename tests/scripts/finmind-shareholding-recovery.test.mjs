@@ -263,8 +263,9 @@ it.each([
   expect(fs.existsSync(receipt)).toBe(false)
 })
 
+const etf = 'ZZETF'
+
 it.each([true, false])('uses the full FinMind range for an ETF, empty=%s', async (empty) => {
-  const etf = 'ZZETF'
   const calls = providers({
     rows: empty ? [] : [{ date: end, stock_id: etf, ForeignInvestmentSharesRatio: 2 }],
   })
@@ -277,6 +278,81 @@ it.each([true, false])('uses the full FinMind range for an ETF, empty=%s', async
   expect(exit).toBe(0)
   expect(read(receipt).ok).toBe(true)
 })
+
+async function seedEtf(date) {
+  const { writeDayCacheRange } = await import('../../api/_lib/finmind-day-cache.js')
+  const row = { date, foreignShareRatio: 1 }
+  await writeDayCacheRange(cache, 'shareholding', etf, {
+    startDate: date,
+    endDate: date,
+    rows: [row],
+  })
+  return row
+}
+
+it('keeps the ETF history on 429 and only requests its uncovered days', async () => {
+  const row = await seedEtf(cached)
+  const calls = providers({ quota: true })
+  const result = await stitched({ code: etf })
+  expect(calls).toEqual({ twse: [], tpex: [], finmind: [[etf, first, end]] })
+  expect(result).toMatchObject({
+    count: 1,
+    data: [row],
+    degraded: true,
+    degradedMeta: { reason: 'quota-exceeded' },
+    rangeCoverage: { missingDays: [first, middle, last, end] },
+  })
+})
+
+it('does not requery an ETF before publication despite closed weekday gaps', async () => {
+  vi.setSystemTime(new Date('2026-09-29T12:00:00+08:00'))
+  const row = await seedEtf('2026-09-24')
+  const calls = providers()
+  const query = { code: etf, start_date: row.date, end_date: '2026-09-29' }
+  for (let i = 0; i < 2; i++) {
+    const result = await stitched(query)
+    expect(result.data).toEqual([row])
+    expect(result.provenance.freshness).toBe('cached')
+    expect(result.errors).toEqual([])
+  }
+  expect(calls).toEqual({ twse: [], tpex: [], finmind: [] })
+})
+
+it('rejects null levels even when the two gaps span the whole interval', async () => {
+  const calls = providers({
+    gaps: [first, end],
+    rows: [first, end].map((date) => ({
+      date,
+      stock_id: code,
+      ForeignInvestmentShares: null,
+      ForeignInvestmentSharesRatio: null,
+    })),
+  })
+  const result = await stitched({ start_date: first })
+  expect(calls.finmind).toEqual([[code, first, end]])
+  expect(result.rangeCoverage.missingDays).toEqual([first, end])
+  expect(result.errors).toEqual([{ date: end, reason: 'shareholding-missing' }])
+  expect(result.provenance.freshness).toBe('fallback')
+  expect(fs.existsSync(dayFile(first))).toBe(false)
+  expect(fs.existsSync(dayFile(end))).toBe(false)
+})
+
+it.each([true, false])(
+  'keeps official provenance on an empty supplement, listed=%s',
+  async (listed) => {
+    const calls = providers({ listed, gaps: [middle] })
+    const query = { start_date: first }
+    const result = await stitched(query)
+    expect(result.source).toBe('official-shareholding')
+    expect(result.provenance.source).toBe(listed ? 'twse' : 'tpex')
+    expect(result.rangeCoverage.providerMissingDays).toEqual([middle])
+    expect(result.errors).toEqual([])
+    const replay = await stitched(query)
+    expect(replay.cacheHit).toBe(true)
+    expect(replay.provenance.source).toBe(result.provenance.source)
+    expect(calls.finmind).toEqual([[code, middle, middle]])
+  }
+)
 
 it('keeps available rows and the Sunday maintenance resume time', async () => {
   const { __setFinMindMaintenanceClockForTests } =

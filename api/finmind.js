@@ -526,7 +526,14 @@ function completeMarketCacheRangeCoverage(payload) {
   if (!Array.isArray(payload.errors) || payload.errors.length !== 0) return null
   const isEmptyList = (value) => Array.isArray(value) && value.length === 0
   if (payload.dataset === 'shareholding') {
-    if (!['shareholding-cache-stitched', 'shareholding-range', 'finmind'].includes(payload.source))
+    if (
+      ![
+        'shareholding-cache-stitched',
+        'shareholding-range',
+        'official-shareholding',
+        'finmind',
+      ].includes(payload.source)
+    )
       return null
     return cacheableShareholdingCoverage(payload, coverage)
   }
@@ -625,8 +632,17 @@ function isMarketCacheProvenance(payload, dataset) {
   if (payload.source === 'shareholding-range') {
     return (
       dataset === 'shareholding' &&
-      payload.rangeCoverage !== undefined &&
+      payload.rangeCoverage?.finmindDays?.length > 0 &&
       provenance.source === 'finmind' &&
+      provenance.freshness === 'live'
+    )
+  }
+  if (payload.source === 'official-shareholding' && payload.rangeCoverage !== undefined) {
+    return (
+      dataset === 'shareholding' &&
+      payload.rangeCoverage.providerMissingDays?.length > 0 &&
+      payload.rangeCoverage.finmindDays === undefined &&
+      ['twse', 'tpex'].includes(provenance.source) &&
       provenance.freshness === 'live'
     )
   }
@@ -1475,6 +1491,8 @@ function needsShareholdingRecovery(date, todayTpe) {
 // Don't let such a hit bypass repair until the legacy range cache expires.
 function hasUnresolvedOfficialShareholding(payload, startDate, endDate, now) {
   if (payload?.source !== 'official-shareholding') return false
+  // The cache reader already validated these bounded historical misses.
+  if (payload.rangeCoverage?.providerMissingDays?.length) return false
   const days = computeInclusiveDayCount(startDate, endDate)
   if (days < 2 || days > SHAREHOLDING_MAX_RANGE_FANOUT_DAYS) return false
   const { missingDays } = getDayCacheCoverage('shareholding', payload.data, {
@@ -1490,16 +1508,7 @@ function hasUnresolvedOfficialShareholding(payload, startDate, endDate, now) {
 // here, before either can publish a partial response as a complete refresh.
 async function recoverShareholdingRange(
   stockCode,
-  {
-    dates,
-    cachedRows,
-    officialRows,
-    officialProvenance,
-    market,
-    publishedThrough,
-    startDate,
-    endDate,
-  }
+  { dates, cachedRows, officialRows, officialProvenance, market, publishedThrough, endDate }
 ) {
   const byDate = new Map(cachedRows.map((row) => [row.date, row]))
   for (const row of officialRows) byDate.set(row.date, row)
@@ -1527,7 +1536,7 @@ async function recoverShareholdingRange(
       const rows = await fetchShareholdingFromFinMind(stockCode, {
         startDate: needed[0],
         endDate: needed.at(-1),
-        forRecovery: needed[0] !== startDate || needed.at(-1) !== endDate,
+        forRecovery: true,
       })
       for (const row of rows) {
         if (!pending.delete(row.date)) continue
@@ -1552,13 +1561,12 @@ async function recoverShareholdingRange(
     .map((date) => ({ date, reason: degradedMeta?.reason || 'shareholding-missing' }))
   const cached = cachedRows.length > 0
   const reason = officialFallbackReasonForProvenance(officialProvenance, market)
-  // The warm classifier needs the live provider that completed the request.
-  // Record the exact FinMind dates separately so mixed ranges remain traceable.
-  const provider = needed.length && !degradedMeta ? 'finmind' : officialProvenance?.source
+  // An empty supplement does not change the provider of the returned rows.
+  const provider = supplements.length ? 'finmind' : officialProvenance?.source
   const closedFailure =
     cached && !needed.length && Boolean(reason) && gaps.every((date) => date <= publishedThrough)
   let source = 'official-shareholding'
-  if (needed.length) source = officialRows.length ? 'shareholding-range' : 'finmind'
+  if (supplements.length) source = officialRows.length ? 'shareholding-range' : 'finmind'
   if (cached) source = 'shareholding-cache-stitched'
   return {
     data: [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)),
@@ -1593,9 +1601,24 @@ async function fetchShareholding(
     requestedDates = null,
   } = {}
 ) {
-  // The official adapter only supports four-digit stocks. For other codes
-  // FinMind is the sole provider and can prove an exact empty response.
-  if (getShareholdingSource() === 'finmind-only' || !isCommonStockCode(stockCode)) {
+  const effectiveTodayTpe = todayTpe || formatTaipeiToday()
+  const publishedThrough = isInPublishWindow ? storageDateDaysAgo(1, nowDate) : effectiveTodayTpe
+  const supportsOfficial = isCommonStockCode(stockCode)
+  // Non-stock codes have no official adapter. Keep existing day rows and
+  // only ask FinMind for published gaps, even if the range exceeds the official cap.
+  if (!supportsOfficial && cachedRows.length && requestedDates) {
+    return recoverShareholdingRange(stockCode, {
+      dates: requestedDates,
+      cachedRows,
+      officialRows: [],
+      officialProvenance: null,
+      market,
+      publishedThrough,
+      endDate: endDate || effectiveTodayTpe,
+    })
+  }
+  // Only a direct full-range query can prove provider-reported emptiness.
+  if (getShareholdingSource() === 'finmind-only' || !supportsOfficial) {
     const data = await fetchShareholdingFromFinMind(stockCode, { startDate, endDate })
     return {
       data,
@@ -1610,7 +1633,6 @@ async function fetchShareholding(
   //   - start_date with no end_date: fill effectiveEndDate=todayTpe
   //   - if start_date > todayTpe (future): skip the fill, fall through
   //   - effective range > 92 days: bypass official, route to FinMind
-  const effectiveTodayTpe = todayTpe || formatTaipeiToday()
   const effectiveStart = normalizeOfficialDate(startDate) || String(startDate || '').trim()
   let effectiveEnd = normalizeOfficialDate(endDate) || String(endDate || '').trim()
   if (effectiveStart && !effectiveEnd && effectiveStart <= effectiveTodayTpe) {
@@ -1667,8 +1689,7 @@ async function fetchShareholding(
         officialRows,
         officialProvenance,
         market,
-        publishedThrough: isInPublishWindow ? storageDateDaysAgo(1, nowDate) : effectiveTodayTpe,
-        startDate: effectiveStart,
+        publishedThrough,
         endDate: effectiveEnd,
       })
       if (result) return result

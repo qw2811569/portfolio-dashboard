@@ -177,10 +177,12 @@ if (isMainModule(import.meta.url)) {
     reportError('daily job setup', error)
     process.exitCode = 2
   }
-  if (process.exitCode)
+  if (process.exitCode) {
+    // Only emit a known job name. Invalid CLI arguments can contain private data.
+    const job = process.argv[2]
+    const tag = daily.has(job) || trading.has(job) || job === 'deep-scan' ? job : 'unknown'
     process.stderr.write(
-      (process.argv[2]?.startsWith('warm-finmind-dataset@') ? '[finmind] ' : '') +
-        'daily job: ' +
+      `[cron:${tag}] daily job: ` +
         {
           2: 'invalid arguments or SSD configuration',
           3: 'incomplete or deferred',
@@ -189,6 +191,7 @@ if (isMainModule(import.meta.url)) {
         }[process.exitCode] +
         '\n'
     )
+  }
 
   // The job has settled and released its locks. Flush both pipes before
   // exiting so leftover SDK timers cannot keep this one-shot CLI alive.

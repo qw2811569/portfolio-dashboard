@@ -917,10 +917,22 @@ it('warm health catches one tracked stock fifteen trading days behind fresh peer
   expect(item.detail).not.toMatch(/ALPHA_TEST|BETA_TEST/)
 })
 
-it('warm health uses each deadline and allows exactly one trading day', () => {
-  warmTree('price', '2026-12-10')
+it('warm health flags one missing stock as soon as its dataset is due', () => {
+  warmTree()
+  for (const code of ['ALPHA_TEST', 'BETA_TEST']) cacheRow('price', code, '2026-12-14')
   expect(check('2026-12-14T16:19:59+08:00')['finmind-day-cache'].status).toBe('ok')
-  expect(check('2026-12-14T16:20:00+08:00')['finmind-day-cache'].status).toBe('stale')
+  expect(check('2026-12-14T16:20:00+08:00')['finmind-day-cache']).toMatchObject({
+    status: 'stale',
+    detail: 'price 1 檔最多落後 1 個交易日',
+  })
+})
+
+it('warm health flags all tracked stocks missing the latest day after the deadlines', () => {
+  warmTree()
+  const item = check('2026-12-14T22:00:00+08:00')['finmind-day-cache']
+  expect(item.status).toBe('stale')
+  for (const dataset of warmKeys)
+    expect(item.detail).toContain(dataset + ' 3 檔最多落後 1 個交易日')
 })
 
 it('warm health accepts a holiday weekend and refuses a null row as proof of freshness', () => {
@@ -928,14 +940,17 @@ it('warm health accepts a holiday weekend and refuses a null row as proof of fre
   write('data/tracked-stocks__one__latest.json', {
     stocks: [{ code: 'PRIVATE_MARKER', name: 'synthetic' }],
   })
-  const at = '2026-12-28T22:00:00+08:00'
   for (const dataset of warmKeys) cacheRow(dataset, 'PRIVATE_MARKER', '2026-12-24')
-  expect(check(at)['finmind-day-cache'].status).toBe('ok')
-  cacheRow('valuation', 'PRIVATE_MARKER', '2026-12-23')
-  write('data/finmind-cache/day/valuation/PRIVATE_MARKER/2026-12-24.json', {
-    date: '2026-12-24', code: 'PRIVATE_MARKER', dataset: 'valuation', row: null,
+  for (const dataset of ['price', 'institutional', 'shareholding'])
+    cacheRow(dataset, 'PRIVATE_MARKER', '2026-12-28')
+  write('data/finmind-cache/day/valuation/PRIVATE_MARKER/2026-12-28.json', {
+    date: '2026-12-28', code: 'PRIVATE_MARKER', dataset: 'valuation', row: null,
   })
-  expect(check(at)['finmind-day-cache'].status).toBe('stale')
+  expect(check('2026-12-28T20:19:59+08:00')['finmind-day-cache'].status).toBe('ok')
+  expect(check('2026-12-28T20:20:00+08:00')['finmind-day-cache']).toMatchObject({
+    status: 'stale',
+    detail: 'valuation 1 檔最多落後 1 個交易日',
+  })
 })
 
 it('warm health skips a whole dataset only with evidence for every tracked stock', () => {
@@ -965,10 +980,8 @@ it('warm health counts missing files unless matching confirmed evidence covers t
   expect(check()['finmind-day-cache'].status).toBe('stale')
 })
 
-it('warm health accepts fresh tracked files and flags only the warm incomplete log', () => {
-  warmTree()
-  expect(check()['finmind-day-cache'].status).toBe('ok')
-  // A dated retry during Sunday maintenance returns exit 3 before any worker runs.
+function deferredLog(job, ...args) {
+  // Sunday maintenance returns exit 3 before any worker runs.
   const preload = `
     const Native = Date
     globalThis.Date = class extends Native {
@@ -978,7 +991,7 @@ it('warm health accepts fresh tracked files and flags only the warm incomplete l
   const { status, stderr } = spawnSync(
     process.execPath,
     ['--import', 'data:text/javascript,' + encodeURIComponent(preload),
-      'scripts/cron/run-cron.mjs', 'warm-finmind-dataset@price', '--date', expectedDay],
+      'scripts/cron/run-cron.mjs', job, ...args],
     {
       env: { HOME: root, PD_STORAGE_LOCAL_ONLY: '1', STORAGE_LOCAL_DATA_DIR: path.join(root, 'data') },
       encoding: 'utf8',
@@ -986,9 +999,32 @@ it('warm health accepts fresh tracked files and flags only the warm incomplete l
     }
   )
   expect(status, stderr).toBe(3)
-  expect(stderr).toContain('incomplete or deferred')
-  write('logs/pd-api.err.log', stderr)
-  expect(check()['finmind-day-cache'].status).toBe('log_error')
+  expect(stderr).toContain(`[cron:${job}] daily job: incomplete or deferred`)
+  return stderr
+}
+
+it('warm health attributes exit 3 only to the tagged job and ignores old untagged lines', () => {
+  warmTree()
+  write('data/server-health/latest.md', 'report', '2026-12-13')
+  write('data/valuation/sample.json', { computedAt: '2026-12-13' })
+  const log = 'logs/pd-api.err.log'
+  write(log, [
+    'daily job: incomplete or deferred',
+    '[cron:server-health] daily job: incomplete or deferred',
+    '[cron:deep-scan] daily job: incomplete or deferred',
+    deferredLog('compute-valuations'),
+  ].join('\n'))
+  const other = check()
+  expect(other.valuation.status).toBe('log_error')
+  expect(other['ops-health'].status).toBe('ok')
+  expect(other['finmind-day-cache'].status).toBe('ok')
+  write(log, deferredLog('warm-finmind-dataset@price', '--date', expectedDay))
+  const warm = check()
+  expect(warm['finmind-day-cache'].status).toBe('log_error')
+  expect(warm.valuation.status).toBe('ok')
+  expect(warm['ops-health'].status).toBe('ok')
+  write(log, '[cron:server-health] daily job: worker or storage failed')
+  expect(check()['ops-health'].status).toBe('log_error')
 })
 
 it('does not hide a stale or missing dataset behind a fresh one', () => {

@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
@@ -234,6 +235,26 @@ it.each(
   },
   30000
 )
+it('warm health accepts the actual five daily warm outputs in prod-check', async () => {
+  for (const dataset of warmDatasets) {
+    expect(await runCron(['warm-finmind-dataset@' + dataset], { now }), dataset).toBe(0)
+    expect(fs.existsSync(path.join(root, 'finmind-cache/day', dataset, code, day + '.json'))).toBe(true)
+  }
+  const offline = "globalThis.fetch = async () => { throw new Error('offline') }"
+  const { status, stdout, stderr } = spawnSync(
+    process.execPath,
+    [
+      '--import', 'data:text/javascript,' + encodeURIComponent(offline),
+      'scripts/prod-check.mjs', '--data-dir', root, '--log-dir', path.join(root, 'logs'),
+      '--now', now.toISOString(),
+    ],
+    { env: { HOME: root }, encoding: 'utf8', timeout: 16000 }
+  )
+  expect(status, stderr).toBe(0)
+  const item = JSON.parse(stdout).items.find(row => row.id === 'finmind-day-cache')
+  expect(item).toMatchObject({ status: 'ok', latest: day, expected: day, detail: '' })
+}, 60000)
+
 it('warm health passes anonymous gap counts through a real failure marker into local reports', async () => {
   const warmer = await import('../../api/cron/warm-finmind-dataset.js')
   const spy = vi.spyOn(warmer, 'runWarmer').mockResolvedValue({

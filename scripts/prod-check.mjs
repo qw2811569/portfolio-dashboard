@@ -216,6 +216,7 @@ async function health() {
 // Match only known tags. Never copy a tag, path, identifier or message from the input to stdout.
 const failure = /failed|failure|error|unavailable|timed?[- ]?out|exception|rejected|degraded/i
 const warmFailure = new RegExp(failure.source + '|incomplete or deferred', 'i')
+const cronFailure = /daily job: (?:incomplete or deferred|worker or storage failed)/i
 const rules = [
   ['page-chips', 'chips-overview', /failed/i],
   ['tdcc', 'tdcc-*', failure],
@@ -236,7 +237,25 @@ const rules = [
   ['finmind-health', 'finmind-health', failure],
   ['finmind-day-cache', 'finmind', warmFailure],
   ['finmind-day-cache', 'warm-finmind-dataset*', warmFailure],
-  ['ops-health', 'daily-job', /incomplete or deferred/i],
+  ['finmind-day-cache', 'cron:warm-finmind-dataset@*', cronFailure],
+  ['finmind-health', 'cron:finmind-health', cronFailure],
+  ['close-price', 'cron:collect-close', cronFailure],
+  ['page-news', 'cron:collect-news', cronFailure],
+  ['daily-events', 'cron:collect-daily-events', cronFailure],
+  ['target-prices', 'cron:collect-target-prices', cronFailure],
+  ['valuation', 'cron:compute-valuations', cronFailure],
+  ['page-daily', 'cron:generate-daily-analysis', cronFailure],
+  ['page-daily', 'cron:confirm-daily-report', cronFailure],
+  ['morning-note', 'cron:morning-note', cronFailure],
+  ['portfolio-snapshots', 'cron:daily-snapshot', cronFailure],
+  ['benchmark', 'cron:benchmark-lane-verify', cronFailure],
+  ['hpi', 'cron:holdings-price-index', cronFailure],
+  ['page-chips', 'cron:chips-correctness-gate', cronFailure],
+  ['corporate-actions', 'cron:collect-corporate-action-preannouncements', cronFailure],
+  // An audit can complete and report unhealthy inputs (exit 3). Only a worker
+  // or storage failure implicates the audit itself.
+  ['ops-health', 'cron:server-health', /daily job: worker or storage failed/i],
+  ['ops-health', 'cron:deep-scan', /daily job: worker or storage failed/i],
   ['tracked-stocks', 'api/tracked-stocks', /sync failed/i],
   ['telemetry', 'api/telemetry', /rejected/i],
   ['page-holdings', 'brain', /failed|error/i],
@@ -343,13 +362,6 @@ async function logCounts(file, now, web = false) {
     const counts = time === null ? untimed : dated
     if (web) {
       if (/proxy-error/.test(line)) counts['proxy-error'] = (counts['proxy-error'] ?? 0) + 1
-      continue
-    }
-    // Older run-cron output had no job identity. Do not blame the warmer
-    // for an untagged exit from another scheduled job.
-    if (/^daily job: incomplete or deferred$/i.test(line.trim())) {
-      counts['daily-job'] = (counts['daily-job'] ?? 0) + 1
-      event = null
       continue
     }
     if (tag) {
@@ -646,7 +658,7 @@ async function warmCoverage(data, today, now) {
       }
       latest = maxDate([latest, date])
       const lag = tradingLag(date, expected)
-      if (lag > 1) {
+      if (lag > 0) {
         late++
         worst = Math.max(worst, lag)
       }

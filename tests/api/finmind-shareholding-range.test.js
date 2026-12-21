@@ -292,8 +292,10 @@ describe('#1327 actual handler range measurement', () => {
     ])
     officialProbe({ mismatch: true })
     const result = await request(handler, { start_date: '2026-01-05', end_date: '2026-01-06' })
-    expect(result.data.map((row) => row.date)).toEqual(['2026-01-05'])
-    expect(result.data[0].foreignShareRatio).toBe(1)
+    // The fallback also echoed the cached date. It must not replace the
+    // original shares with an out-of-range ratio or fill the missing day.
+    expect(result.data).toEqual([{ date: '2026-01-05', foreignShares: 1 }])
+    expect(result.rangeCoverage.missingDays).toEqual(['2026-01-06'])
     expect(result.provenance.fallbackReason).toBeTruthy()
     await expect(
       readFile(path.join(fixture.root, 'day/shareholding/2330', '2026-01-06.json'))

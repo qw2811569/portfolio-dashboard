@@ -28,6 +28,11 @@ import { isMissingCostLike, isMissingPriceLike } from './holdingDisplayMetrics.j
 import { computeTargetConsensus } from './targetConsensus.js'
 import { computeInstitutionalStreak } from './institutionalStreak.js'
 import {
+  filterDatedDailyRows,
+  formatDailyAsOfTag,
+  resolveDatedDailySeries,
+} from './promptDailyAsOf.js'
+import {
   STOCK_SIGNAL_CONVICTION_GATE_STATUS,
   STOCK_SIGNAL_CONVICTION_HIGH_LIMIT,
   STOCK_SIGNAL_LABELS,
@@ -1253,11 +1258,12 @@ export function normalizeDividendYield(value) {
   return toNullableNumber(value)
 }
 
-function buildValuationEvidence(valuation = {}) {
+function buildValuationEvidence(valuation = {}, asOf = null) {
   const dividendYield = valuation?.dividendYieldPercentile?.current ?? valuation?.dividendYield
   const dividendYieldPercentileMethod = valuation?.dividendYieldPercentile?.method || ''
   const pbrPercentileMethod = valuation?.pbrBand?.method || ''
   return {
+    asOf: asOf || null,
     per: compactFinancialEvidenceValue(valuation?.pe),
     perPercentile: compactPercentileEvidence(valuation?.perPercentile),
     dividendYield: compactFinancialEvidenceValue(
@@ -1324,9 +1330,21 @@ function buildFinancialEvidenceForStock({
   const ttmClock = /^\d{4}-\d{2}-\d{2}$/.test(String(today || ''))
     ? new Date(`${today}T12:00:00+08:00`)
     : null
-  const valuation = buildValuationSlice(position, dossier || { code, finmind: {} }, code, {
+  const datedValuationRows = filterDatedDailyRows(dossier?.finmind?.valuation)
+  const valuationDossier =
+    dossier?.finmind && Array.isArray(dossier.finmind.valuation)
+      ? {
+          ...dossier,
+          finmind: {
+            ...dossier.finmind,
+            valuation: datedValuationRows,
+          },
+        }
+      : dossier || { code, finmind: {} }
+  const valuation = buildValuationSlice(position, valuationDossier, code, {
     now: ttmClock && Number.isFinite(ttmClock.getTime()) ? ttmClock : null,
   })
+  const valuationAsOf = datedValuationRows[0]?.date || null
   const targetConsensus =
     computeTargetConsensus({
       targets: dossier?.targets,
@@ -1343,9 +1361,7 @@ function buildFinancialEvidenceForStock({
       .filter(Boolean)
       .sort()
       .at(-1) || null
-  const institutionalRows = Array.isArray(dossier?.finmind?.institutional)
-    ? dossier.finmind.institutional
-    : []
+  const institutionalRows = filterDatedDailyRows(dossier?.finmind?.institutional)
   const institutionalStreak = computeInstitutionalStreak(institutionalRows)
 
   return {
@@ -1371,7 +1387,7 @@ function buildFinancialEvidenceForStock({
           currentPrice,
         }
       : null,
-    valuation: buildValuationEvidence(valuation),
+    valuation: buildValuationEvidence(valuation, valuationAsOf),
     institutionalStreak: {
       ...institutionalStreak,
       rowCount: institutionalRows.length,
@@ -1602,9 +1618,13 @@ export function buildTaiwanMarketSignals({
     )
     const dealerNetLegacy = pickFirstNumber(legacyBuySell?.dealer, legacyBuySell?.自營商)
 
-    const finmindInstitutional5d = Array.isArray(finmind.institutional)
-      ? finmind.institutional.slice(0, 5)
-      : []
+    const instSeries = resolveDatedDailySeries(finmind.institutional, {
+      referenceDate: typeof today === 'string' ? today : null,
+      now: today instanceof Date ? today : null,
+      dateSelection: 'max',
+      windowSize: 5,
+    })
+    const finmindInstitutional5d = instSeries ? instSeries.rows.slice(0, 5) : []
     // Audit Phase 2A R2 (Qwen Fix 3) — institutional flow sums must
     // route through `toNullableNumber` so boolean / null / '' / 'N/A'
     // values do not fabricate fake flow. `readInstitutionalTrust` is
@@ -1655,6 +1675,13 @@ export function buildTaiwanMarketSignals({
         ),
         dealer: sharesToLots(pickFlow(dealerNetLegacy, finmindFlowSums.dealer)),
       },
+      institutionalFlow5dAsOf:
+        !Number.isFinite(foreignNetLegacy) &&
+        !Number.isFinite(investmentTrustNetLegacy) &&
+        !Number.isFinite(dealerNetLegacy) &&
+        instSeries
+          ? instSeries.asOf.dateKey
+          : null,
       targetConsensus: financialEvidence.targetConsensus,
       targetPresence: financialEvidence.targetPresence,
       targetReadState: financialEvidence.targetReadState,
@@ -1787,6 +1814,7 @@ function formatInstitutionalStreakSignal(streak = null) {
 }
 
 export function formatTaiwanMarketSignals(signals = [], { now = new Date() } = {}) {
+  const asOfOptions = typeof now === 'string' ? { referenceDate: now } : { now }
   const rows = (Array.isArray(signals) ? signals : []).map((signal) => {
     const revenueText = formatCanonicalRevenueSignal(signal)
     const quarterlyText = formatQuarterlyFundamentals(signal, { now })
@@ -1806,9 +1834,22 @@ export function formatTaiwanMarketSignals(signals = [], { now = new Date() } = {
             ? `目標價: ${signal.targetReferenceValue != null ? `單一來源 ${formatEvidenceNumber(signal.targetReferenceValue)} · ` : ''}券商 ${signal.targetFreshnessDays} 天前發報告（已過時 ${signal.targetFreshnessDays} 天，僅供參考；券商長期未更新 · 屬正常區間 · 非資料異常）`
             : `目標價: 券商 ${signal.targetFreshnessDays} 天前更新`
     const flow = signal.institutionalFlow5d || {}
-    const flowText = `三大法人5日(張): 外資 ${flow.foreign ?? 'NA'} / 投信 ${flow.investmentTrust ?? 'NA'} / 自營商 ${flow.dealer ?? 'NA'}`
+    const hasFlowValue = flow.foreign != null || flow.investmentTrust != null || flow.dealer != null
+    const flowAsOf =
+      hasFlowValue && signal.institutionalFlow5dAsOf
+        ? formatDailyAsOfTag(signal.institutionalFlow5dAsOf, asOfOptions)
+        : null
+    const flowText = `三大法人5日(張): 外資 ${flow.foreign ?? 'NA'} / 投信 ${flow.investmentTrust ?? 'NA'} / 自營商 ${flow.dealer ?? 'NA'}${flowAsOf ? `（${flowAsOf.text}）` : ''}`
     const valuationText = formatValuationEvidenceSignal(signal.valuationPercentiles)
+    const valuationAsOf =
+      valuationText && signal.valuationPercentiles?.asOf
+        ? formatDailyAsOfTag(signal.valuationPercentiles.asOf, asOfOptions)
+        : null
     const streakText = formatInstitutionalStreakSignal(signal.institutionalStreak)
+    const streakAsOf =
+      streakText && signal.institutionalStreak?.latestDate
+        ? formatDailyAsOfTag(signal.institutionalStreak.latestDate, asOfOptions)
+        : null
     return [
       `${signal.code} ${signal.name}`,
       revenueText,
@@ -1817,9 +1858,11 @@ export function formatTaiwanMarketSignals(signals = [], { now = new Date() } = {
       cashFlowText,
       eventText,
       targetText,
-      valuationText ? `估值: ${valuationText}` : '',
+      valuationText
+        ? `估值: ${valuationText}${valuationAsOf ? `（${valuationAsOf.text}）` : ''}`
+        : '',
       flowText,
-      streakText ? `法人連續: ${streakText}` : '',
+      streakText ? `法人連續: ${streakText}${streakAsOf ? `（${streakAsOf.text}）` : ''}` : '',
     ]
       .filter(Boolean)
       .join('｜')

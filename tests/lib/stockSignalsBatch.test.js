@@ -166,7 +166,7 @@ describe('buildBatchTargetContextLines', () => {
           institutional: [
             { date: '2026-05-11', foreign: 800_000, investment: 250_000, dealer: -50_000 },
           ],
-          valuation: [{ per: 18.2, pbr: 4.5, dividendYield: 1.6 }],
+          valuation: [{ date: '2026-05-11', per: 18.2, pbr: 4.5, dividendYield: 1.6 }],
         },
         targets: [{ firm: '高盛', target: 1200, date: '2026-03-20' }],
       },
@@ -203,7 +203,7 @@ describe('buildBatchTargetContextLines', () => {
         code: '2330',
         finmind: {
           revenue: [{ revenueMonth: '2026/05', revenueYoY: -0.04, revenueMoM: -0.04 }],
-          institutional: [{ foreign: -300, investment: -300, dealer: -300 }],
+          institutional: [{ date: '2026-05-11', foreign: -300, investment: -300, dealer: -300 }],
         },
       },
     })
@@ -296,7 +296,7 @@ describe('buildBatchTargetContextLines', () => {
       const text = buildBatchTargetContextLines({
         dossier: {
           finmind: {
-            valuation: [{ per: true, pbr: true, dividendYield: true }],
+            valuation: [{ date: '2026-05-11', per: true, pbr: true, dividendYield: true }],
           },
         },
       })
@@ -309,7 +309,7 @@ describe('buildBatchTargetContextLines', () => {
       const text = buildBatchTargetContextLines({
         dossier: {
           finmind: {
-            valuation: [{ per: false, pbr: false, dividendYield: false }],
+            valuation: [{ date: '2026-05-11', per: false, pbr: false, dividendYield: false }],
           },
         },
       })
@@ -322,7 +322,7 @@ describe('buildBatchTargetContextLines', () => {
       const text = buildBatchTargetContextLines({
         dossier: {
           finmind: {
-            valuation: [{ per: 15.5, pbr: 2.1, dividendYield: 3.2 }],
+            valuation: [{ date: '2026-05-11', per: 15.5, pbr: 2.1, dividendYield: 3.2 }],
           },
         },
       })
@@ -352,8 +352,8 @@ describe('buildBatchTargetContextLines', () => {
         dossier: {
           finmind: {
             institutional: [
-              { foreign: null, investment: undefined, dealer: null },
-              { foreign: null, investment: null, dealer: null },
+              { date: '2026-05-11', foreign: null, investment: undefined, dealer: null },
+              { date: '2026-05-10', foreign: null, investment: null, dealer: null },
             ],
           },
         },
@@ -367,8 +367,8 @@ describe('buildBatchTargetContextLines', () => {
         dossier: {
           finmind: {
             institutional: [
-              { foreign: true, investment: true, dealer: true },
-              { foreign: true, investment: true, dealer: true },
+              { date: '2026-05-11', foreign: true, investment: true, dealer: true },
+              { date: '2026-05-10', foreign: true, investment: true, dealer: true },
             ],
           },
         },
@@ -384,8 +384,8 @@ describe('buildBatchTargetContextLines', () => {
         dossier: {
           finmind: {
             institutional: [
-              { foreign: 1_000_000, investment: 500_000, dealer: 200_000 },
-              { foreign: -300_000, investment: 100_000, dealer: -50_000 },
+              { date: '2026-05-11', foreign: 1_000_000, investment: 500_000, dealer: 200_000 },
+              { date: '2026-05-10', foreign: -300_000, investment: 100_000, dealer: -50_000 },
             ],
           },
         },
@@ -400,8 +400,8 @@ describe('buildBatchTargetContextLines', () => {
         dossier: {
           finmind: {
             institutional: [
-              { foreign: 1_000_000, investment: null, dealer: 200_000 },
-              { foreign: null, investment: 50_000, dealer: null },
+              { date: '2026-05-11', foreign: 1_000_000, investment: null, dealer: 200_000 },
+              { date: '2026-05-10', foreign: null, investment: 50_000, dealer: null },
             ],
           },
         },
@@ -419,8 +419,8 @@ describe('buildBatchTargetContextLines', () => {
         dossier: {
           finmind: {
             institutional: [
-              { foreign: 100_000, investmentTrust: 50_000, dealer: 25_000 },
-              { foreign: 200_000, investmentTrust: 75_000, dealer: 30_000 },
+              { date: '2026-05-11', foreign: 100_000, investmentTrust: 50_000, dealer: 25_000 },
+              { date: '2026-05-10', foreign: 200_000, investmentTrust: 75_000, dealer: 30_000 },
             ],
           },
         },
@@ -434,7 +434,9 @@ describe('buildBatchTargetContextLines', () => {
       const text = buildBatchTargetContextLines({
         dossier: {
           finmind: {
-            institutional: [{ foreign: 100_000, trust: 60_000, dealer: 25_000 }],
+            institutional: [
+              { date: '2026-05-11', foreign: 100_000, trust: 60_000, dealer: 25_000 },
+            ],
           },
         },
       })

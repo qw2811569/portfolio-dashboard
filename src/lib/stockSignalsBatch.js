@@ -5,6 +5,7 @@ import { sumInstitutionalLots } from './institutionalUnits.js'
 import { normalizeUntrustedPromptSlices } from './promptInjectionGuard.js'
 import { readTargetEligibility } from './targetEligibility.js'
 import { summarizeQualifiedTargetsForPrompt } from './targetConsensus.js'
+import { resolveDatedDailySeries } from './promptDailyAsOf.js'
 
 export const STOCK_SIGNALS_BATCH_SIZE = 3
 export const STOCK_SIGNALS_PRIMARY_BATCH_SIZE = 20
@@ -267,11 +268,19 @@ export function buildProactiveStockSignalsRequest(targets, context = {}) {
  * @param {object} args
  * @param {{code?: string, name?: string, finmind?: any, fundamentals?: any, targets?: Array<any>, meta?: any} | null} [args.dossier]
  * @param {{code?: string, name?: string, price?: number, changePct?: number, todayPnl?: number, totalPct?: number, type?: string} | null} [args.change]
+ * @param {unknown} [args.now]
+ * @param {unknown} [args.referenceDate]
  * @returns {string}
  */
-export function buildBatchTargetContextLines({ dossier = null, change = null } = {}) {
+export function buildBatchTargetContextLines({
+  dossier = null,
+  change = null,
+  now = null,
+  referenceDate = null,
+} = {}) {
   const lines = []
   const finmind = dossier?.finmind || {}
+  const asOfOptions = { now, referenceDate }
 
   // Audit Phase 1 R6 — same null/boolean trap applies to price chip
   // fields. Use the helper to keep real `0` while collapsing null +
@@ -315,10 +324,13 @@ export function buildBatchTargetContextLines({ dossier = null, change = null } =
     if (revParts.length > 0) lines.push(revParts.join(' '))
   }
 
-  const institutional5d = Array.isArray(finmind.institutional)
-    ? finmind.institutional.slice(0, 5)
-    : []
-  if (institutional5d.length > 0) {
+  const instSeries = resolveDatedDailySeries(finmind.institutional, {
+    ...asOfOptions,
+    dateSelection: 'max',
+    windowSize: 5,
+  })
+  const institutional5d = instSeries ? instSeries.rows.slice(0, 5) : []
+  if (institutional5d.length > 0 && instSeries) {
     // Audit Phase 2A (Qwen F2) — `Number(row?.foreign) || 0` accepted
     // boolean `true → 1` as fake institutional flow and collapsed `null`
     // (no published data) into `0`. Route through canonical helper so
@@ -345,7 +357,7 @@ export function buildBatchTargetContextLines({ dossier = null, change = null } =
           : `${rounded >= 0 ? '+' : ''}${Math.round(rounded).toLocaleString('en-US')}`
       }
       lines.push(
-        `法人5日 外資${fmt(sums.foreign)} 投信${fmt(sums.investment)} 自營${fmt(sums.dealer)}`
+        `法人5日 外資${fmt(sums.foreign)} 投信${fmt(sums.investment)} 自營${fmt(sums.dealer)}(${instSeries.asOf.text})`
       )
     }
   }
@@ -355,8 +367,9 @@ export function buildBatchTargetContextLines({ dossier = null, change = null } =
   // `false → 0` (since 0 fails `> 0`) but still accepted `true → 1`
   // as a valid PER/PBR/yield. Route through `toNullableNumber` so
   // booleans are rejected at the helper.
-  const valuationLatest = Array.isArray(finmind.valuation) ? finmind.valuation[0] : null
-  if (valuationLatest) {
+  const valSeries = resolveDatedDailySeries(finmind.valuation, asOfOptions)
+  const valuationLatest = valSeries ? valSeries.rows[0] : null
+  if (valuationLatest && valSeries) {
     const valParts = []
     const per = toNullableNumber(valuationLatest.per)
     if (per != null && per > 0) valParts.push(`PER ${per.toFixed(1)}`)
@@ -365,7 +378,7 @@ export function buildBatchTargetContextLines({ dossier = null, change = null } =
     const dividendYield = toNullableNumber(valuationLatest.dividendYield)
     if (dividendYield != null && dividendYield > 0)
       valParts.push(`殖利率 ${dividendYield.toFixed(2)}%`)
-    if (valParts.length > 0) lines.push(valParts.join(' · '))
+    if (valParts.length > 0) lines.push(`${valParts.join(' · ')} (${valSeries.asOf.text})`)
   }
 
   const targetRead = readTargetEligibility(dossier || {})

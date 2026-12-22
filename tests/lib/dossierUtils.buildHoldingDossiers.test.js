@@ -411,9 +411,14 @@ describe('dossierUtils - buildHoldingDossiers', () => {
         },
         stockMeta: { strategy: '成長股' },
         finmind: {
-          institutional: [{ foreign: 6_824_000, investment: 80_000, dealer: -20_000 }],
-          valuation: [{ per: 24.3, pbr: 7.12 }],
-          margin: [{ marginBalance: 15000 }, { marginBalance: 15300 }],
+          institutional: [
+            { date: '2026-04-17', foreign: 6_824_000, investment: 80_000, dealer: -20_000 },
+          ],
+          valuation: [{ date: '2026-04-17', per: 24.3, pbr: 7.12 }],
+          margin: [
+            { date: '2026-04-17', marginBalance: 15000 },
+            { date: '2026-04-16', marginBalance: 15300 },
+          ],
           revenue: [{ revenueMonth: '2026/03', revenueYoY: 32, revenueMoM: 8 }],
           balanceSheet: [
             {
@@ -424,7 +429,10 @@ describe('dossierUtils - buildHoldingDossiers', () => {
             },
           ],
           cashFlow: [{ operatingCF: 62000, investingCF: -18000, financingCF: -9000 }],
-          shareholding: [{ foreignShareRatio: 72.5 }, { foreignShareRatio: 71.8 }],
+          shareholding: [
+            { date: '2026-04-17', foreignShareRatio: 72.5 },
+            { date: '2026-04-16', foreignShareRatio: 71.8 },
+          ],
         },
         freshness: { fundamentals: 'fresh', targets: 'fresh', events: 'tracking' },
       }
@@ -521,7 +529,7 @@ describe('dossierUtils - buildHoldingDossiers', () => {
 
       expect(text).toContain('YoY +0.0%')
       expect(text).toContain('MoM +0.0%')
-      expect(text).toContain('（+0.00pp）')
+      expect(text).toContain('（+0.00pp，截至 5/16')
       expect(text).not.toContain('-0.0%')
       expect(text).not.toContain('-0.00pp')
     })
@@ -529,11 +537,17 @@ describe('dossierUtils - buildHoldingDossiers', () => {
     it('family D: non-positive FinMind PER (0 / negative) is not stringified into the AI chip context', () => {
       // FinMind emits PER=0 for loss-making stocks; a negative PER is equally meaningless — neither
       // should reach the AI prompt as a real multiple (per > 0 guard, parity with the UI fixes).
-      expect(buildFinMindChipContext({ valuation: [{ per: 0, pbr: 3.1 }] })).not.toContain('PER=')
+      expect(
+        buildFinMindChipContext({ valuation: [{ date: '2026-05-16', per: 0, pbr: 3.1 }] })
+      ).not.toContain('PER=')
       // fail-on-old: the old `per !== 0` guard rendered a negative PER as a real number
-      expect(buildFinMindChipContext({ valuation: [{ per: -5, pbr: 3.1 }] })).not.toContain('PER=')
+      expect(
+        buildFinMindChipContext({ valuation: [{ date: '2026-05-16', per: -5, pbr: 3.1 }] })
+      ).not.toContain('PER=')
       // positive PER still renders (guard does not over-suppress)
-      expect(buildFinMindChipContext({ valuation: [{ per: 15, pbr: 3.1 }] })).toContain('PER=15.0')
+      expect(
+        buildFinMindChipContext({ valuation: [{ date: '2026-05-16', per: 15, pbr: 3.1 }] })
+      ).toContain('PER=15.0')
     })
 
     it('SWEEP-38c: daily dossier context pct signs follow rounded display values', () => {

@@ -115,13 +115,21 @@ describe('api/research', () => {
             stockMeta: { strategy: '成長股', industry: '電源管理' },
             fundamentals: { revenueMonth: '2026/03', revenueYoY: 12, revenueMoM: 3, eps: 4.2 },
             finmind: {
-              institutional: [{ foreign: 100_000, investment: 10_000, dealer: -5_000 }],
-              valuation: [{ per: 18.2, pbr: 3.1 }],
-              margin: [{ marginBalance: 1200 }, { marginBalance: 1180 }],
+              institutional: [
+                { date: '2026-03-31', foreign: 100_000, investment: 10_000, dealer: -5_000 },
+              ],
+              valuation: [{ date: '2026-03-31', per: 18.2, pbr: 3.1 }],
+              margin: [
+                { date: '2026-03-31', marginBalance: 1200 },
+                { date: '2026-03-30', marginBalance: 1180 },
+              ],
               revenue: [{ revenueMonth: '2026/03', revenueYoY: 12, revenueMoM: 3 }],
               balanceSheet: [{ totalAssets: 120000, totalLiabilities: 52000, debtRatio: 43.3 }],
               cashFlow: [{ operatingCF: 18000, investingCF: -3200, financingCF: -1400 }],
-              shareholding: [{ foreignShareRatio: 61.5 }, { foreignShareRatio: 61.1 }],
+              shareholding: [
+                { date: '2026-03-31', foreignShareRatio: 61.5 },
+                { date: '2026-03-30', foreignShareRatio: 61.1 },
+              ],
             },
           },
         ],

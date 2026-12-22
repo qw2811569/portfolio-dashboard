@@ -285,46 +285,71 @@ const notApplicable = {
 
 // Keep the actual internal route and official adapter. A non-common code
 // takes the adapter's fallback path before any exchange request is sent.
-for (const [label, issue, priceDate, expected] of [
-  ['active', active, null, notApplicable],
-  ['expired with price evidence', ended, lastPrice.date, expectedEnd],
-  ['expired without price evidence', ended, null, null],
-  ['expired with a later trade', ended, day, null],
-]) {
-  it('checks the real margin fallback through cron for a warrant ' + label, async () => {
-    const code = 'ZZWRT1'
-    const margin = 'TaiwanStockMarginPurchaseShortSale'
-    const queries = []
-    vi.stubGlobal('fetch', async (input) => {
-      const params = new URL(input).searchParams
-      const key = params.get('dataset')
-      queries.push(key)
-      const data = []
-      if (key === summary) data.push({ ...issue, stock_id: code })
-      else if (params.get('data_id') !== code) throw new Error('unexpected code')
-      else if (key === 'TaiwanStockPrice') {
-        if (priceDate) data.push({ date: priceDate, stock_id: code, close: 10 })
-      } else if (key !== margin) throw new Error('unexpected dataset')
-      return Response.json({ status: 200, msg: 'success', data })
+// The price window opens 90 days before the requested day.
+const windowStart = '2026-09-01'
+const endedOn = (end_date) => ({ ...ended, date: '2023-07-12', end_date })
+const fallbackDatasets = {
+  margin: 'TaiwanStockMarginPurchaseShortSale',
+  institutional: 'TaiwanStockInstitutionalInvestorsBuySell',
+}
+for (const [dataset, source] of Object.entries(fallbackDatasets)) {
+  for (const [label, issues, priceDate, expected] of [
+    // A live warrant can have institutional rows. Its empty answer is the provider's word, and only
+    // evidence about the instrument itself is written to the receipt.
+    ['active', [active], null, dataset === 'margin' ? notApplicable : 'provider-empty'],
+    ['expired with price evidence', [ended], lastPrice.date, expectedEnd],
+    ['expired without price evidence', [ended], null, null],
+    ['expired with a later trade', [ended], day, null],
+    [
+      'expired before the price window opened',
+      [endedOn('2024-01-09'), endedOn('2026-08-31')],
+      null,
+      { ...expectedEnd, lastTradingDay: '2026-08-31' },
+    ],
+    ['expired on the first day of the price window', [endedOn(windowStart)], null, null],
+    [
+      'old, with one issue that ended inside the window',
+      [endedOn('2026-08-31'), ended],
+      null,
+      null,
+    ],
+    ['not in the warrant table', [], null, null],
+  ]) {
+    it(`checks the real ${dataset} fallback through cron for a warrant ${label}`, async () => {
+      const code = 'ZZWRT1'
+      const queries = []
+      const opened = []
+      vi.stubGlobal('fetch', async (input) => {
+        const params = new URL(input).searchParams
+        const key = params.get('dataset')
+        queries.push(key)
+        const data = []
+        if (key === summary) data.push(...issues.map((issue) => ({ ...issue, stock_id: code })))
+        else if (params.get('data_id') !== code) throw new Error('unexpected code')
+        else if (key === 'TaiwanStockPrice') {
+          opened.push(params.get('start_date'))
+          if (priceDate) data.push({ date: priceDate, stock_id: code, close: 10 })
+        } else if (key !== source) throw new Error('unexpected dataset')
+        return Response.json({ status: 200, msg: 'success', data })
+      })
+      const { buildTrackedStocksSnapshot, writeTrackedStocksSnapshot } =
+        await import('../../api/_lib/tracked-stocks.js')
+      const stocks = [{ code, name: '測試', type: '股票' }]
+      const snapshot = buildTrackedStocksSnapshot({ portfolioId: 'me', stocks, now })
+      await writeTrackedStocksSnapshot('me', snapshot)
+      const name = 'warm-finmind-dataset@' + dataset
+      const exit = await runCron([name, '--date', day], { now })
+      const file = path.join(root, 'cron-runs', name, day + '.json')
+      assert.equal(exit, expected ? 0 : 3)
+      const expired = issues.length > 0 && issues[0] !== active
+      assert.deepEqual(queries, expired ? [source, summary, 'TaiwanStockPrice'] : [source, summary])
+      assert.deepEqual(opened, expired ? [windowStart] : [])
+      if (!expected) return assert.equal(fs.existsSync(file), false)
+      const recorded = JSON.parse(fs.readFileSync(file, 'utf8')).confirmedEmptyEvidence
+      if (expected === 'provider-empty') return assert.equal(recorded, undefined)
+      assert.deepEqual(recorded, [{ ...expected, code }])
     })
-    const { buildTrackedStocksSnapshot, writeTrackedStocksSnapshot } =
-      await import('../../api/_lib/tracked-stocks.js')
-    const stocks = [{ code, name: '測試', type: '股票' }]
-    const snapshot = buildTrackedStocksSnapshot({ portfolioId: 'me', stocks, now })
-    await writeTrackedStocksSnapshot('me', snapshot)
-    const name = 'warm-finmind-dataset@margin'
-    const exit = await runCron([name, '--date', day], { now })
-    const file = path.join(root, 'cron-runs', name, day + '.json')
-    assert.equal(exit, expected ? 0 : 3)
-    assert.deepEqual(
-      queries,
-      issue === active ? [margin, summary] : [margin, summary, 'TaiwanStockPrice']
-    )
-    if (!expected) return assert.equal(fs.existsSync(file), false)
-    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).confirmedEmptyEvidence, [
-      { ...expected, code },
-    ])
-  })
+  }
 }
 
 it('records active warrant evidence in the margin cron receipt on an empty fallback', async () => {

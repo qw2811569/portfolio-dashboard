@@ -186,19 +186,21 @@ async function warmStock(dataset, code, ctx) {
 
 // Use the price history window even when warming a short non-price range.
 // Include the query day: a price on that day rules out an ended instrument.
-async function findLastPriceDay(code, cacheDir, now, endDate) {
+async function findPrices(code, cacheDir, now, endDate) {
   const startDate = daysAgo(getFinMindDatasetConfig('price').defaultWindowDays, now)
   const range = { startDate, endDate }
   const cached = await readDayCacheRange(cacheDir, 'price', code, range)
   if (cached) {
     const last = cached.rows.at(-1)
-    return last.code == null || last.code === code ? last.date : null
+    return { lastPriceDay: last.code == null || last.code === code ? last.date : null }
   }
   const rows = await queryFinMindDataset('price', { code, ...range, requireComplete: true })
-  if (!rows.length || rows.some((row) => row?.stock_id !== code)) return null
+  // requireComplete: an empty list here is the provider's own complete answer.
+  if (!rows.length) return { emptySince: startDate }
+  if (rows.some((row) => row?.stock_id !== code)) return {}
   const prices = getDayCacheCoverage('price', rows, range)
-  if (prices.rows.length !== rows.length) return null
-  return rows.reduce((last, row) => (row.date > last ? row.date : last), '')
+  if (prices.rows.length !== rows.length) return {}
+  return { lastPriceDay: rows.reduce((last, row) => (row.date > last ? row.date : last), '') }
 }
 
 async function loadCodesFromTrackedStocks({ origin, fetchImpl, logger }) {
@@ -383,22 +385,21 @@ export async function runWarmer(opts) {
   let available = 0
   let confirmedEmpty = 0
   const confirmedEmptyEvidence = []
-  const { lookupEnd, lookupMarginWarrant } = createInstrumentEvidenceLookup(codes, range.endDate)
-  const priceDays = new Map()
-  async function getLastPriceDay(code) {
-    if (!priceDays.has(code)) {
+  const { lookupEnd, lookupWarrant } = createInstrumentEvidenceLookup(codes, range.endDate)
+  const pricesByCode = new Map()
+  async function getPrices(code) {
+    if (!pricesByCode.has(code)) {
       const cacheDir = opts.cacheDir || resolveFinmindCacheDir()
-      const last = await findLastPriceDay(code, cacheDir, now, range.endDate).catch(() => null)
-      priceDays.set(code, last)
+      pricesByCode.set(code, await findPrices(code, cacheDir, now, range.endDate).catch(() => ({})))
     }
-    return priceDays.get(code)
+    return pricesByCode.get(code)
   }
 
   async function checkMissingDay(code, result) {
     if (!result.lastPriceDay && !result.checkEnd && !result.checkWarrant) return null
     if (range.endDate !== formatTaipeiDate(now)) return null
-    if (result.checkWarrant) return lookupMarginWarrant(code, getLastPriceDay)
-    return lookupEnd(code, result.lastPriceDay || (await getLastPriceDay(code)))
+    if (result.checkWarrant) return lookupWarrant(dataset, code, getPrices)
+    return lookupEnd(code, result.lastPriceDay || (await getPrices(code)).lastPriceDay)
   }
 
   const unknowns = []

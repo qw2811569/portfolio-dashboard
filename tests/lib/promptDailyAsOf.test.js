@@ -15,7 +15,7 @@ import { buildBatchTargetContextLines } from '../../src/lib/stockSignalsBatch.js
 const TEST_CODE = '9001'
 const TEST_NAME = '測試甲'
 
-function makeDailyFinMind(latestDate = '2026-12-18', prevDate = '2026-12-17') {
+function makeDailyFinMind(latestDate, prevDate) {
   return {
     institutional: [
       { date: latestDate, foreign: 80_000, investment: 20_000, dealer: -5_000 },
@@ -104,7 +104,9 @@ describe('PD-58 daily FinMind prompt as-of dates and staleness', () => {
       })
       const formattedSignals = formatTaiwanMarketSignals(signals, { now: marketToday })
       const valSegment = formattedSignals.split('｜').find((seg) => seg.startsWith('估值:'))
-      const flowSegment = formattedSignals.split('｜').find((seg) => seg.startsWith('三大法人5日(張):'))
+      const flowSegment = formattedSignals
+        .split('｜')
+        .find((seg) => seg.startsWith('三大法人5日(張):'))
       expect(valSegment).toContain('（截至 12/18）')
       expect(flowSegment).toContain('（截至 12/18）')
       expect(formattedSignals).not.toContain('非最新')
@@ -113,7 +115,13 @@ describe('PD-58 daily FinMind prompt as-of dates and staleness', () => {
 
   describe('stale daily data flags 截至 M/D，非最新', () => {
     it.each([
-      ['referenceDate 2026-12-18 with 11/26 rows', '2026-11-26', '2026-11-25', { referenceDate: '2026-12-18' }, '11/26'],
+      [
+        'referenceDate 2026-12-18 with 11/26 rows',
+        '2026-11-26',
+        '2026-11-25',
+        { referenceDate: '2026-12-18' },
+        '11/26',
+      ],
       [
         'pre-close Monday 2026-12-21 04:39 TPE with 11/26 rows',
         '2026-11-26',
@@ -202,10 +210,14 @@ describe('PD-58 daily FinMind prompt as-of dates and staleness', () => {
       const finmind = makeDailyFinMind(/** @type {any} */ (badDate), /** @type {any} */ (badDate))
       const dossier = makeDossier(finmind)
 
-      const compact = buildDailyHoldingDossierContext(dossier, {}, {
-        compact: true,
-        referenceDate: '2026-12-18',
-      })
+      const compact = buildDailyHoldingDossierContext(
+        dossier,
+        {},
+        {
+          compact: true,
+          referenceDate: '2026-12-18',
+        }
+      )
       expect(compact).toContain('finmind=無')
       expect(compact).not.toContain('外資持股')
       expect(compact).not.toContain('法人5日')

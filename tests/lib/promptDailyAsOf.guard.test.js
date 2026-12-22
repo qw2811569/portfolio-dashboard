@@ -1,6 +1,7 @@
 // @ts-check
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
+import * as espree from 'espree'
 import { describe, expect, it } from 'vitest'
 import { FINMIND_DATASET_REGISTRY } from '../../src/lib/dataAdapters/finmindDatasetRegistry.js'
 import {
@@ -49,45 +50,20 @@ const SAMPLE_BY_DATASET = Object.freeze({
   },
 })
 
-function extractFunctionBody(source, fnHeader) {
-  const start = source.indexOf(fnHeader)
-  if (start === -1) throw new Error(`Function header not found: ${fnHeader}`)
-  const braceOpen = source.indexOf('{', start)
-  let depth = 0
-  let inSingle = false
-  let inDouble = false
-  let inTemplate = false
-  let escaped = false
-  for (let i = braceOpen; i < source.length; i += 1) {
-    const ch = source[i]
-    if (escaped) {
-      escaped = false
-      continue
-    }
-    if (ch === '\\') {
-      escaped = true
-      continue
-    }
-    if (!inDouble && !inTemplate && ch === "'") {
-      inSingle = !inSingle
-      continue
-    }
-    if (!inSingle && !inTemplate && ch === '"') {
-      inDouble = !inDouble
-      continue
-    }
-    if (!inSingle && !inDouble && ch === '`') {
-      inTemplate = !inTemplate
-      continue
-    }
-    if (inSingle || inDouble || inTemplate) continue
-    if (ch === '{') depth += 1
-    if (ch === '}') {
-      depth -= 1
-      if (depth === 0) return source.slice(braceOpen, i + 1)
+function extractFunctionBody(source, fnName) {
+  const ast = espree.parse(source, {
+    ecmaVersion: 'latest',
+    sourceType: 'module',
+    range: true,
+  })
+  for (const node of ast.body) {
+    const fnNode =
+      node.type === 'ExportNamedDeclaration' && node.declaration ? node.declaration : node
+    if (fnNode.type === 'FunctionDeclaration' && fnNode.id?.name === fnName) {
+      return source.slice(fnNode.body.range[0], fnNode.body.range[1])
     }
   }
-  throw new Error(`Unclosed function body for: ${fnHeader}`)
+  throw new Error(`Function declaration not found: ${fnName}`)
 }
 
 describe('promptDailyAsOf helper contract', () => {
@@ -130,34 +106,28 @@ describe('promptDailyAsOf helper contract', () => {
   it('resolves expected trading day across weekend and pre-close/post-close timestamps', () => {
     expect(resolvePromptExpectedTradingDay({ referenceDate: '2026-12-18' })).toBe('2026-12-18')
     expect(resolvePromptExpectedTradingDay({ referenceDate: '2026-12-20' })).toBe('2026-12-18')
-    expect(
-      resolvePromptExpectedTradingDay({ now: new Date('2026-12-21T04:39:00+08:00') })
-    ).toBe('2026-12-18')
-    expect(
-      resolvePromptExpectedTradingDay({ now: new Date('2026-12-21T21:30:00+08:00') })
-    ).toBe('2026-12-21')
+    expect(resolvePromptExpectedTradingDay({ now: new Date('2026-12-21T04:39:00+08:00') })).toBe(
+      '2026-12-18'
+    )
+    expect(resolvePromptExpectedTradingDay({ now: new Date('2026-12-21T21:30:00+08:00') })).toBe(
+      '2026-12-21'
+    )
   })
 
   it('formats fresh, stale, and cross-year as-of tags consistently', () => {
-    expect(
-      formatDailyAsOfTag('2026-12-18', { referenceDate: '2026-12-18' })
-    ).toEqual({
+    expect(formatDailyAsOfTag('2026-12-18', { referenceDate: '2026-12-18' })).toEqual({
       dateKey: '2026-12-18',
       displayDate: '12/18',
       isStale: false,
       text: '截至 12/18',
     })
-    expect(
-      formatDailyAsOfTag('2026-11-26', { referenceDate: '2026-12-18' })
-    ).toEqual({
+    expect(formatDailyAsOfTag('2026-11-26', { referenceDate: '2026-12-18' })).toEqual({
       dateKey: '2026-11-26',
       displayDate: '11/26',
       isStale: true,
       text: '截至 11/26，非最新',
     })
-    expect(
-      formatDailyAsOfTag('2025-12-18', { referenceDate: '2026-12-18' })
-    ).toEqual({
+    expect(formatDailyAsOfTag('2025-12-18', { referenceDate: '2026-12-18' })).toEqual({
       dateKey: '2025-12-18',
       displayDate: '2025/12/18',
       isStale: true,
@@ -199,14 +169,22 @@ describe('PD-58 anti-regression guard for daily prompt datasets', () => {
         finmind: { [datasetKey]: rows },
       })
 
-      const compactDated = buildDailyHoldingDossierContext(makeDossier(sample.dated), {}, {
-        compact: true,
-        referenceDate: '2026-12-18',
-      })
-      const verboseDated = buildDailyHoldingDossierContext(makeDossier(sample.dated), {}, {
-        compact: false,
-        referenceDate: '2026-12-18',
-      })
+      const compactDated = buildDailyHoldingDossierContext(
+        makeDossier(sample.dated),
+        {},
+        {
+          compact: true,
+          referenceDate: '2026-12-18',
+        }
+      )
+      const verboseDated = buildDailyHoldingDossierContext(
+        makeDossier(sample.dated),
+        {},
+        {
+          compact: false,
+          referenceDate: '2026-12-18',
+        }
+      )
       const chipDated = buildFinMindChipContext(
         { [datasetKey]: sample.dated },
         { referenceDate: '2026-12-18' }
@@ -215,10 +193,14 @@ describe('PD-58 anti-regression guard for daily prompt datasets', () => {
       expect(verboseDated).toMatch(AS_OF_DATE_PATTERN)
       expect(chipDated).toMatch(AS_OF_DATE_PATTERN)
 
-      const compactUndated = buildDailyHoldingDossierContext(makeDossier(sample.undated), {}, {
-        compact: true,
-        referenceDate: '2026-12-18',
-      })
+      const compactUndated = buildDailyHoldingDossierContext(
+        makeDossier(sample.undated),
+        {},
+        {
+          compact: true,
+          referenceDate: '2026-12-18',
+        }
+      )
       const chipUndated = buildFinMindChipContext(
         { [datasetKey]: sample.undated },
         { referenceDate: '2026-12-18' }
@@ -241,10 +223,14 @@ describe('PD-58 anti-regression guard for daily prompt datasets', () => {
       position: { qty: 1, cost: 100, price: 110, value: 110, pnl: 10, pct: 10 },
       finmind,
     }
-    const compact = buildDailyHoldingDossierContext(dossier, {}, {
-      compact: true,
-      referenceDate: '2026-12-18',
-    })
+    const compact = buildDailyHoldingDossierContext(
+      dossier,
+      {},
+      {
+        compact: true,
+        referenceDate: '2026-12-18',
+      }
+    )
     const finmindLine = compact.split('\n').find((line) => line.startsWith('finmind=')) || ''
     const segments = finmindLine.replace(/^finmind=/, '').split(' | ')
     expect(segments.length).toBe(DAILY_TIME_SERIES_PROMPT_DATASETS.length)
@@ -271,9 +257,9 @@ describe('PD-58 anti-regression guard for daily prompt datasets', () => {
       'utf8'
     )
     const bodies = [
-      extractFunctionBody(dossierUtilsSource, 'function buildCompactFinMindSummary('),
-      extractFunctionBody(dossierUtilsSource, 'export function buildFinMindChipContext('),
-      extractFunctionBody(stockSignalsSource, 'export function buildBatchTargetContextLines('),
+      extractFunctionBody(dossierUtilsSource, 'buildCompactFinMindSummary'),
+      extractFunctionBody(dossierUtilsSource, 'buildFinMindChipContext'),
+      extractFunctionBody(stockSignalsSource, 'buildBatchTargetContextLines'),
     ]
     const forbiddenPatterns = [
       /finmind\.institutional\.slice\s*\(/,

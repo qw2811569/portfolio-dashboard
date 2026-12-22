@@ -1834,8 +1834,7 @@ export function formatTaiwanMarketSignals(signals = [], { now = new Date() } = {
             ? `目標價: ${signal.targetReferenceValue != null ? `單一來源 ${formatEvidenceNumber(signal.targetReferenceValue)} · ` : ''}券商 ${signal.targetFreshnessDays} 天前發報告（已過時 ${signal.targetFreshnessDays} 天，僅供參考；券商長期未更新 · 屬正常區間 · 非資料異常）`
             : `目標價: 券商 ${signal.targetFreshnessDays} 天前更新`
     const flow = signal.institutionalFlow5d || {}
-    const hasFlowValue =
-      flow.foreign != null || flow.investmentTrust != null || flow.dealer != null
+    const hasFlowValue = flow.foreign != null || flow.investmentTrust != null || flow.dealer != null
     const flowAsOf =
       hasFlowValue && (signal.institutionalFlow5dAsOf || signal.institutionalStreak?.latestDate)
         ? formatDailyAsOfTag(
@@ -1862,7 +1861,9 @@ export function formatTaiwanMarketSignals(signals = [], { now = new Date() } = {
       cashFlowText,
       eventText,
       targetText,
-      valuationText ? `估值: ${valuationText}${valuationAsOf ? `（${valuationAsOf.text}）` : ''}` : '',
+      valuationText
+        ? `估值: ${valuationText}${valuationAsOf ? `（${valuationAsOf.text}）` : ''}`
+        : '',
       flowText,
       streakText ? `法人連續: ${streakText}${streakAsOf ? `（${streakAsOf.text}）` : ''}` : '',
     ]

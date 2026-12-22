@@ -215,7 +215,13 @@ export function mergeThesesIntoHoldingDossiers(holdingDossiers = [], theses = []
 
 function buildCompactFinMindSummary(
   finmind,
-  { debugLabel = '', suppressRevenue = false, now = null, referenceDate = null, ...valuationOptions } = {}
+  {
+    debugLabel = '',
+    suppressRevenue = false,
+    now = null,
+    referenceDate = null,
+    ...valuationOptions
+  } = {}
 ) {
   if (debugLabel && shouldDebugFinMindPromptCoverage()) {
     console.warn('[finmind-summary]', {

@@ -434,7 +434,9 @@ describe('buildBatchTargetContextLines', () => {
       const text = buildBatchTargetContextLines({
         dossier: {
           finmind: {
-            institutional: [{ date: '2026-05-11', foreign: 100_000, trust: 60_000, dealer: 25_000 }],
+            institutional: [
+              { date: '2026-05-11', foreign: 100_000, trust: 60_000, dealer: 25_000 },
+            ],
           },
         },
       })

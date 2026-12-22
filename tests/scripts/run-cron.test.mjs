@@ -313,3 +313,45 @@ it('benchmark missing credentials warn once even without alert actions', () => {
   expect(receipt.alerts).toEqual([])
   expect(child.stderr.match(/Telegram not configured/g)).toHaveLength(1)
 }, 185000)
+
+// launchd starts every job through the `current` symlink and declares the SSD data directory, but no
+// WORKSPACE_ROOT. In-process tests cannot see that shape: these two jobs failed on every production run.
+it.each(['daily-snapshot', 'morning-note'])(
+  '%s gets past its state root when launched the way launchd launches it',
+  (job) => {
+    fs.symlinkSync(process.cwd(), path.join(root, 'current'))
+    const data = path.join(root, 'data')
+    fs.mkdirSync(data)
+    const offline =
+      "globalThis.fetch = async () => { throw new Error('offline') }; const RealDate = Date; const at = RealDate.parse('2026-12-14T22:10:00+08:00'); globalThis.Date = class extends RealDate { constructor(...args) { super(...(args.length ? args : [at])) } static now() { return at } }"
+    const { status, stderr } = spawnSync(
+      process.execPath,
+      [
+        '--import',
+        'data:text/javascript,' + encodeURIComponent(offline),
+        path.join(root, 'current', 'scripts', 'cron', 'run-cron.mjs'),
+        job,
+      ],
+      {
+        cwd: path.join(root, 'current'),
+        encoding: 'utf8',
+        timeout: 60000,
+        env: {
+          HOME: root,
+          PATH: '/usr/bin:/bin',
+          TZ: 'Asia/Taipei',
+          NODE_ENV: 'production',
+          PD_STORAGE_LOCAL_ONLY: '1',
+          STORAGE_LOCAL_DATA_DIR: data,
+        },
+      }
+    )
+    // The data directory is empty, so the job still stops, but on its first real input.
+    expect(status, stderr).toBe(4)
+    expect(stderr).not.toContain('WORKSPACE_ROOT')
+    expect(stderr).toContain(
+      job === 'daily-snapshot' ? 'missing input: server holdings' : 'missing local holdings'
+    )
+  },
+  70000
+)

@@ -71,9 +71,11 @@ it('identifies a symlink launch without disclosing its entry path', async () => 
   vi.stubEnv('WORKSPACE_ROOT', '')
   const entry = path.join(root, '987654.json')
   fs.symlinkSync(root, entry)
-  await failsWith('missing config: WORKSPACE_ROOT', () =>
-    resolveWorkspaceRoot(import.meta.url, 1, entry)
-  )
+  await failsWith('missing config: WORKSPACE_ROOT', () => {
+    // SSD-only mode derives the root from the data directory. Only legacy hosts reach this error.
+    vi.stubEnv('PD_STORAGE_LOCAL_ONLY', '')
+    return resolveWorkspaceRoot(import.meta.url, 1, entry)
+  })
 })
 
 it('identifies absent backup storage', async () => {

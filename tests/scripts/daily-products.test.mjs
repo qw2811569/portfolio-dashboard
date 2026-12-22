@@ -246,7 +246,8 @@ it('warm health accepts the actual five daily warm outputs in prod-check', async
     [
       '--import', 'data:text/javascript,' + encodeURIComponent(offline),
       'scripts/prod-check.mjs', '--data-dir', root, '--log-dir', path.join(root, 'logs'),
-      '--now', now.toISOString(),
+      // After every warm job is due, whatever its start time.
+      '--now', day + 'T23:59:00+08:00',
     ],
     { env: { HOME: root }, encoding: 'utf8', timeout: 16000 }
   )

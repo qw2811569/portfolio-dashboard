@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest'
 import { resolveDegradedFreshness } from '../../src/lib/freshness.js'
 import { completeFixture } from '../fixtures/chips-complete-day.js'
 import { buildRelease } from '../../scripts/build-pd-release.mjs'
+import { schedule } from '../../scripts/cron/schedule.mjs'
 
 const script = path.resolve('scripts/prod-check.mjs')
 const now = '2026-12-14T01:00:00+08:00'
@@ -890,6 +891,12 @@ Error: Could not load the default credentials`
 
 const warmKeys = ['price', 'institutional', 'margin', 'valuation', 'shareholding']
 const expectedDay = '2026-12-11'
+// Start, limit and grace come from the schedule: a moved job must not break these cases.
+function warmDue(dataset, offsetMs = 0) {
+  const { time, limitMinutes } = schedule.find(({ job }) => job === 'warm-finmind-dataset@' + dataset)
+  const start = Date.parse('2026-12-14T' + time + ':00+08:00')
+  return new Date(start + (limitMinutes + 15) * 60000 + offsetMs).toISOString()
+}
 function cacheRow(dataset, code, date) {
   write(`data/finmind-cache/day/${dataset}/${code}/${date}.json`, {
     dataset, code, date, row: { date }, ts: Date.parse(date),
@@ -920,8 +927,8 @@ it('warm health catches one tracked stock fifteen trading days behind fresh peer
 it('warm health flags one missing stock as soon as its dataset is due', () => {
   warmTree()
   for (const code of ['ALPHA_TEST', 'BETA_TEST']) cacheRow('price', code, '2026-12-14')
-  expect(check('2026-12-14T16:19:59+08:00')['finmind-day-cache'].status).toBe('ok')
-  expect(check('2026-12-14T16:20:00+08:00')['finmind-day-cache']).toMatchObject({
+  expect(check(warmDue('price', -1000))['finmind-day-cache'].status).toBe('ok')
+  expect(check(warmDue('price'))['finmind-day-cache']).toMatchObject({
     status: 'stale',
     detail: 'price 1 檔最多落後 1 個交易日',
   })
@@ -929,7 +936,7 @@ it('warm health flags one missing stock as soon as its dataset is due', () => {
 
 it('warm health flags all tracked stocks missing the latest day after the deadlines', () => {
   warmTree()
-  const item = check('2026-12-14T22:00:00+08:00')['finmind-day-cache']
+  const item = check(warmKeys.map(key => warmDue(key)).sort().at(-1))['finmind-day-cache']
   expect(item.status).toBe('stale')
   for (const dataset of warmKeys)
     expect(item.detail).toContain(dataset + ' 3 檔最多落後 1 個交易日')

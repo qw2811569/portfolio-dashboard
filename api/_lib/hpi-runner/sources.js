@@ -28,6 +28,7 @@ const fetchWithSignal =
  * well inside the runner's 120 s envelope deadline.
  */
 export const IDENTITY_SOURCE_TIMEOUT_MS = 60_000
+export const IDENTITY_SOURCE_MAX_ATTEMPTS = 3
 
 /** @typedef {(key: string, load: () => Promise<any>) => Promise<any>} Remember */
 
@@ -59,18 +60,65 @@ const certifyIdentitiesWith =
       },
     })
 
+/** @param {any} error */
+function isRateLimitError(error) {
+  const status = Number(
+    error?.status ??
+      error?.statusCode ??
+      error?.response?.status ??
+      (Number.isInteger(error?.code) ? error.code : NaN)
+  )
+  return status === 429
+}
+
 /**
- * Keep each source's rows for the rest of the run. Only a usable, non-empty answer is kept: a failure, a
- * cancellation or an empty snapshot is asked again by the next date, with that call's own signal.
+ * @param {string} key
+ * @param {number} maxAttempts
+ */
+function createRefetchLimitError(key, maxAttempts) {
+  return Object.assign(
+    new Error(`${key}: identity source refetch limit reached (${maxAttempts})`),
+    {
+      status: 503,
+      code: 'identity_refetch_limit',
+    }
+  )
+}
+
+/**
+ * Keep each complete, non-empty source response for the rest of the run.
+ * Failures, cancellations, empty snapshots and `isPartial: true` responses are
+ * not kept; refetches are capped per run, and HTTP 429 stops immediately.
+ * @param {{ maxAttempts?: number }} [options]
  * @returns {Remember}
  */
-function createRowMemory() {
+function createRowMemory({ maxAttempts = IDENTITY_SOURCE_MAX_ATTEMPTS } = {}) {
   /** @type {Map<string, any>} */
   const kept = new Map()
+  /** @type {Map<string, number>} */
+  const attempts = new Map()
+  /** @type {Map<string, any>} */
+  const stopped = new Map()
+  /** @type {any} */
+  let finmindRateLimited = null
   return async (key, load) => {
     if (kept.has(key)) return kept.get(key)
-    const rows = await load()
-    if (Array.isArray(rows) && rows.length > 0) kept.set(key, rows)
+    if (key.startsWith('finmind:') && finmindRateLimited) throw finmindRateLimited
+    if (stopped.has(key)) throw stopped.get(key)
+    const count = attempts.get(key) ?? 0
+    if (count >= maxAttempts) throw createRefetchLimitError(key, maxAttempts)
+    attempts.set(key, count + 1)
+    let rows
+    try {
+      rows = await load()
+    } catch (error) {
+      if (isRateLimitError(error)) {
+        stopped.set(key, error)
+        if (key.startsWith('finmind:')) finmindRateLimited = error
+      }
+      throw error
+    }
+    if (Array.isArray(rows) && rows.length > 0 && rows.isPartial !== true) kept.set(key, rows)
     return rows
   }
 }

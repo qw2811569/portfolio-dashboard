@@ -1,10 +1,12 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   buildMorningNotePortfolioArtifact,
   generateMorningNoteSnapshot,
+  runMorningNoteWorker,
 } from '../../agent-bridge-standalone/workers/morning-note-worker.mjs'
 
 function buildAiResponse(payload) {
@@ -151,8 +153,28 @@ describe('morning-note-worker', () => {
     await writeFile(
       path.join(repoRoot, 'data', 'holdings.json'),
       JSON.stringify([
-        { code: '2330', name: '台積電', qty: 10, cost: 90, price: 100, value: 1000, pnl: 100, pct: 11.1, type: '股票' },
-        { code: '2454', name: '聯發科', qty: 5, cost: 800, price: 900, value: 4500, pnl: null, pct: null, type: '股票' },
+        {
+          code: '2330',
+          name: '台積電',
+          qty: 10,
+          cost: 90,
+          price: 100,
+          value: 1000,
+          pnl: 100,
+          pct: 11.1,
+          type: '股票',
+        },
+        {
+          code: '2454',
+          name: '聯發科',
+          qty: 5,
+          cost: 800,
+          price: 900,
+          value: 4500,
+          pnl: null,
+          pct: null,
+          type: '股票',
+        },
       ])
     )
 
@@ -221,5 +243,182 @@ describe('morning-note-worker', () => {
     expect(snapshot.portfolios.me.staleStatus).toBe('stale')
     expect(snapshot.portfolios.me.headline).toBe('今天先把節奏排好')
     expect(snapshot.portfolios.me.staleReasons).toContain('calendar_fetch_failed')
+  })
+})
+
+describe('runMorningNoteWorker failure honesty', () => {
+  const prevSuccessAt = '2026-12-11T00:30:00.000Z'
+  const runNow = new Date('2026-12-14T00:30:00.000Z')
+  const marketDate = '2026-12-14'
+  let tempDir
+
+  async function seedLocalEnv() {
+    tempDir = await mkdtemp(path.join(tmpdir(), 'morning-note-run-'))
+    vi.stubEnv('PD_STORAGE_LOCAL_ONLY', '1')
+    vi.stubEnv('STORAGE_LOCAL_DATA_DIR', tempDir)
+    vi.stubEnv('BLOB_READ_WRITE_TOKEN', '')
+    vi.stubEnv('PUB_BLOB_READ_WRITE_TOKEN', '')
+    await writeFile(
+      path.join(tempDir, 'holdings.json'),
+      JSON.stringify([
+        {
+          code: '2330',
+          name: '台積電',
+          qty: 10,
+          cost: 90,
+          price: 100,
+          value: 1000,
+          pnl: 100,
+          pct: 11.1,
+          type: '股票',
+        },
+      ])
+    )
+    await writeFile(
+      path.join(tempDir, 'last-success-morning-note.json'),
+      JSON.stringify({
+        job: 'morning-note',
+        lastSuccessAt: prevSuccessAt,
+        lastAttemptAt: prevSuccessAt,
+        lastAttemptStatus: 'success',
+        expectedCadence: 'weekday-daily',
+      })
+    )
+  }
+
+  afterEach(async () => {
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+    if (tempDir) {
+      await rm(tempDir, { recursive: true, force: true })
+      tempDir = undefined
+    }
+  })
+
+  it('does not update last-success or write a failed snapshot when AI key is missing', async () => {
+    await seedLocalEnv()
+    const snapshot = await runMorningNoteWorker({
+      now: runNow,
+      fetchImpl: vi.fn(async () => new Response(JSON.stringify({ events: [] }))),
+      callAiRawImpl: vi.fn(async () => {
+        throw new Error('未設定 AI_API_KEY')
+      }),
+      logger: { info: vi.fn(), warn: vi.fn() },
+    })
+
+    expect(snapshot.status).toBe('failed')
+    expect(existsSync(path.join(tempDir, 'snapshot', 'morning-note', `${marketDate}.json`))).toBe(
+      false
+    )
+    const marker = JSON.parse(
+      await readFile(path.join(tempDir, 'last-success-morning-note.json'), 'utf8')
+    )
+    expect(marker.lastSuccessAt).toBe(prevSuccessAt)
+    expect(marker.lastAttemptStatus).toBe('failed')
+    expect(marker.lastAttemptAt).toBe(runNow.toISOString())
+    expect(marker.reason).toBe('ai_generation_failed')
+    expect(marker.error).toContain('missing config: AI_API_KEY')
+
+    const alerts = (await readFile(path.join(tempDir, 'alerts.jsonl'), 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+    expect(alerts.at(-1)?.error).toContain('missing config: AI_API_KEY')
+  })
+
+  it('redacts arbitrary AI error messages instead of leaking raw values into the marker', async () => {
+    await seedLocalEnv()
+    const snapshot = await runMorningNoteWorker({
+      now: runNow,
+      fetchImpl: vi.fn(async () => new Response(JSON.stringify({ events: [] }))),
+      callAiRawImpl: vi.fn(async () => {
+        throw new Error('upstream rejected secret-token-value-999')
+      }),
+      logger: { info: vi.fn(), warn: vi.fn() },
+    })
+
+    expect(snapshot.status).toBe('failed')
+    expect(existsSync(path.join(tempDir, 'snapshot', 'morning-note', `${marketDate}.json`))).toBe(
+      false
+    )
+    const marker = JSON.parse(
+      await readFile(path.join(tempDir, 'last-success-morning-note.json'), 'utf8')
+    )
+    expect(marker.lastSuccessAt).toBe(prevSuccessAt)
+    expect(marker.lastAttemptStatus).toBe('failed')
+    expect(marker.error).toContain('ai_generation_failed')
+    expect(marker.error).toContain('name=Error')
+    expect(marker.error).toContain('[redacted]')
+    expect(marker.error).not.toContain('secret-token-value-999')
+  })
+
+  it('records accuracy_gate_blocked without raw blockedReason or writing a failed snapshot', async () => {
+    await seedLocalEnv()
+    const callAiRawImpl = buildPromptAwareAi((prompt) => ({
+      accuracyStatus: 'pass',
+      confidence: 0.91,
+      headline: '先看公開資訊節奏',
+      summary: '今天先看公開資訊。',
+      lead: prompt.portfolio.id === '9990' ? '這裡還是可以買進一點。' : '盤前先看主要部位。',
+      items: prompt.items.map((item, index) => ({
+        sourceId: item.id,
+        tone: index === 0 ? 'watch' : 'calm',
+        title: `焦點 ${index + 1}`,
+        body: `先看 ${item.id} 的節奏。`,
+      })),
+    }))
+
+    const snapshot = await runMorningNoteWorker({
+      now: runNow,
+      fetchImpl: vi.fn(async () => new Response(JSON.stringify({ events: [] }))),
+      callAiRawImpl,
+      logger: { info: vi.fn(), warn: vi.fn() },
+    })
+
+    expect(snapshot.status).toBe('failed')
+    expect(existsSync(path.join(tempDir, 'snapshot', 'morning-note', `${marketDate}.json`))).toBe(
+      false
+    )
+    const marker = JSON.parse(
+      await readFile(path.join(tempDir, 'last-success-morning-note.json'), 'utf8')
+    )
+    expect(marker.lastSuccessAt).toBe(prevSuccessAt)
+    expect(marker.lastAttemptStatus).toBe('failed')
+    expect(marker.reason).toBe('accuracy_gate_blocked')
+    expect(marker.error).toBe('accuracy_gate_blocked')
+  })
+
+  it('writes the snapshot and advances last-success when generation succeeds', async () => {
+    await seedLocalEnv()
+    const callAiRawImpl = buildPromptAwareAi((prompt) => ({
+      accuracyStatus: 'pass',
+      confidence: 0.91,
+      headline: '先看公開資訊節奏',
+      summary: '今天先看公開資訊。',
+      lead: '盤前先看主要部位與公告進度。',
+      items: prompt.items.map((item, index) => ({
+        sourceId: item.id,
+        tone: index === 0 ? 'watch' : 'calm',
+        title: `焦點 ${index + 1}`,
+        body: `先看 ${item.id} 的節奏。`,
+      })),
+    }))
+
+    const snapshot = await runMorningNoteWorker({
+      now: runNow,
+      fetchImpl: vi.fn(async () => new Response(JSON.stringify({ events: [] }))),
+      callAiRawImpl,
+      logger: { info: vi.fn(), warn: vi.fn() },
+    })
+
+    expect(snapshot.status).not.toBe('failed')
+    expect(existsSync(path.join(tempDir, 'snapshot', 'morning-note', `${marketDate}.json`))).toBe(
+      true
+    )
+    const marker = JSON.parse(
+      await readFile(path.join(tempDir, 'last-success-morning-note.json'), 'utf8')
+    )
+    expect(marker.lastSuccessAt).toBe(runNow.toISOString())
+    expect(marker.lastAttemptStatus).toBe('success')
   })
 })

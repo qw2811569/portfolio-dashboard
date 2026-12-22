@@ -4,6 +4,7 @@ import fsPromises from 'node:fs/promises'
 import path from 'node:path'
 import { isMainModule } from '../../scripts/lib/is-main-module.mjs'
 import { resolveWorkspaceRoot } from '../../scripts/lib/workspace-root.mjs'
+import { safeDiagnostic } from '../../scripts/cron/diagnostics.mjs'
 import { fileURLToPath } from 'node:url'
 import { callAiRaw, extractAiText } from '../../api/_lib/ai-provider.js'
 import { buildInternalAuthHeaders } from '../../api/_lib/auth-middleware.js'
@@ -22,7 +23,7 @@ import {
   resolveMorningNotePortfolioMeta,
   writeMorningNoteSnapshot,
 } from '../../api/_lib/morning-note.js'
-import { markCronSuccess } from '../../src/lib/cronLastSuccess.js'
+import { markCronFailure, markCronSuccess } from '../../src/lib/cronLastSuccess.js'
 import { buildMorningNote } from '../../src/lib/morningNoteBuilder.js'
 import { withMorningNoteQualityWarnings } from '../../src/lib/morningNoteRuntime.js'
 import { toNullableNumber } from '../../src/lib/numericUtils.js'
@@ -37,6 +38,35 @@ const MORNING_NOTE_RETRY_LIMIT = 3
 const MORNING_NOTE_CONFIDENCE_THRESHOLD = 0.7
 const INSIDER_BUY_SELL_RE =
   /(操作建議|買進|買入|賣出|加碼|減碼|停損|出場|布局|進場|調節|續抱|buy|sell|trim|rebalance|exit|action)/iu
+const KNOWN_FAILURE_REASONS = Object.freeze([
+  'ai_generation_failed',
+  'accuracy_gate_blocked',
+  'holdings_missing',
+  'empty_focus_candidates',
+])
+const noteFailureError = new WeakMap()
+const snapshotFailureError = new WeakMap()
+
+function resolveSafeDiagnostic(error) {
+  if (error?.message === 'AI API 逾時（120秒），請稍後再試') {
+    return 'name=Error code=UNKNOWN message=operation timed out'
+  }
+  return safeDiagnostic(error, 'morning-note error')
+}
+
+function buildSafeMorningNoteError(snapshot, causeError) {
+  const reasons = Object.values(snapshot?.portfolios || {}).flatMap((note) =>
+    Array.isArray(note?.staleReasons) ? note.staleReasons : []
+  )
+  const reason =
+    KNOWN_FAILURE_REASONS.find((known) => reasons.includes(known)) || 'morning_note_failed'
+  const message = causeError ? `${reason}: ${resolveSafeDiagnostic(causeError)}` : reason
+  return Object.assign(new Error(message), { reason })
+}
+
+function buildSafeThrownError(error) {
+  return Object.assign(new Error(resolveSafeDiagnostic(error)), { reason: 'worker_error' })
+}
 
 function resolveRepoRoot() {
   // This root locates `data/`, the localStorage checkpoint and alerts.jsonl.
@@ -686,7 +716,7 @@ export async function buildMorningNotePortfolioArtifact(
     )
   } catch (error) {
     logger.warn?.(`[morning-note-worker] AI generation fallback for ${portfolioKey}:`, error)
-    return {
+    const fallbackNote = {
       ...buildMorningNoteFallbackNote({
         portfolioKey,
         marketDate,
@@ -700,6 +730,8 @@ export async function buildMorningNotePortfolioArtifact(
       staleReasons: [...staleReasons, 'ai_generation_failed'],
       sections: sectionsNote.sections,
     }
+    noteFailureError.set(fallbackNote, error)
+    return fallbackNote
   }
 }
 
@@ -759,7 +791,8 @@ export async function generateMorningNoteSnapshot({
   }
 
   const notes = Object.values(portfolios)
-  return {
+  const firstError = notes.map((note) => noteFailureError.get(note)).find(Boolean) || null
+  const snapshot = {
     schemaVersion: 1,
     timeZone: MORNING_NOTE_TIMEZONE,
     marketDate,
@@ -770,6 +803,8 @@ export async function generateMorningNoteSnapshot({
     staleReasons: calendarFailure ? ['calendar_fetch_failed'] : [],
     portfolios,
   }
+  if (firstError) snapshotFailureError.set(snapshot, firstError)
+  return snapshot
 }
 
 function buildAlertPayload({ snapshot = null, error = null, now = new Date() } = {}) {
@@ -795,14 +830,31 @@ export async function runMorningNoteWorker({
   fetchImpl = fetch,
   callAiRawImpl = callAiRaw,
   logger = console,
+  repoRoot = resolveRepoRoot(),
 } = {}) {
-  const snapshot = await generateMorningNoteSnapshot({
+  const markerOptions = {
+    token: process.env.BLOB_READ_WRITE_TOKEN || process.env.PUB_BLOB_READ_WRITE_TOKEN || '',
     now,
-    origin,
-    fetchImpl,
-    callAiRawImpl,
+    access: 'private',
     logger,
-  })
+  }
+
+  let snapshot
+  try {
+    snapshot = await generateMorningNoteSnapshot({
+      now,
+      origin,
+      fetchImpl,
+      callAiRawImpl,
+      logger,
+      repoRoot,
+    })
+  } catch (error) {
+    await markCronFailure('morning-note', buildSafeThrownError(error), markerOptions).catch(
+      () => {}
+    )
+    throw error
+  }
 
   if (snapshot.skipped) {
     logger.info?.(
@@ -811,7 +863,11 @@ export async function runMorningNoteWorker({
     return snapshot
   }
 
-  await writeMorningNoteSnapshot(snapshot)
+  const failed = snapshot.status === 'failed'
+  if (!failed) {
+    await writeMorningNoteSnapshot(snapshot)
+  }
+
   await appendMorningNoteLog({
     ts: new Date(now).toISOString(),
     marketDate: snapshot.marketDate,
@@ -826,19 +882,22 @@ export async function runMorningNoteWorker({
     })),
   })
 
-  if (
-    snapshot.status === 'failed' ||
-    Object.values(snapshot.portfolios).some((note) => note?.blockedReason)
-  ) {
+  if (failed) {
+    const failureError = buildSafeMorningNoteError(
+      snapshot,
+      snapshotFailureError.get(snapshot) || null
+    )
+    await appendMorningNoteAlert(buildAlertPayload({ snapshot, error: failureError, now }))
+    await markCronFailure('morning-note', failureError, markerOptions)
+    logger.info?.(`[morning-note-worker] failed ${snapshot.marketDate} (${failureError.reason})`)
+    return snapshot
+  }
+
+  if (Object.values(snapshot.portfolios).some((note) => note?.blockedReason)) {
     await appendMorningNoteAlert(buildAlertPayload({ snapshot, now }))
   }
 
-  await markCronSuccess('morning-note', {
-    token: process.env.BLOB_READ_WRITE_TOKEN || process.env.PUB_BLOB_READ_WRITE_TOKEN || '',
-    now,
-    access: 'private',
-    logger,
-  })
+  await markCronSuccess('morning-note', markerOptions)
 
   logger.info?.(`[morning-note-worker] completed ${snapshot.marketDate} (${snapshot.status})`)
   return snapshot

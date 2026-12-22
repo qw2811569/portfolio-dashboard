@@ -405,6 +405,14 @@ export async function queryFinMindDataset(
         })
       )
     }
+    if (payload?.isPartial === true) {
+      Object.defineProperty(rows, 'isPartial', {
+        value: true,
+        enumerable: false,
+        configurable: true,
+        writable: true,
+      })
+    }
     return rows
   } catch (error) {
     // PD-8: a maintenance refusal sent nothing upstream; it is not a silent drop (ops error surface)

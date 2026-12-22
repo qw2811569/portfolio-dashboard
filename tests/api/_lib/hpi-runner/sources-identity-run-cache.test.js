@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  IDENTITY_SOURCE_MAX_ATTEMPTS,
   IDENTITY_SOURCE_TIMEOUT_MS,
   createRealSources,
   realSources,
@@ -123,5 +124,61 @@ describe('HPI identity sources are downloaded once per run', () => {
     expect(timeout.mock.calls.filter(([ms]) => ms === IDENTITY_SOURCE_TIMEOUT_MS)).toHaveLength(2)
     expect(timeout.mock.calls.filter(([ms]) => ms === 8000)).toHaveLength(0)
     expect(IDENTITY_SOURCE_TIMEOUT_MS).toBeLessThan(IO_TIMEOUT_MS)
+  })
+
+  it('an isPartial: true snapshot is used for the current date but not kept for the next', async () => {
+    const run = createRealSources()
+    answers.stockInfo = () =>
+      calls.stockInfo === 1
+        ? body({ status: 200, msg: 'success', isPartial: true, data: stockInfo })
+        : finmind(stockInfo)
+
+    expect(await ask(run)).toMatchObject({ status: 'certified' })
+    expect(calls).toEqual({ stockInfo: 1, warrants: 1, catalog: 1 })
+
+    expect(await ask(run)).toMatchObject({ status: 'certified' })
+    expect(calls).toEqual({ stockInfo: 2, warrants: 1, catalog: 1 })
+
+    expect(await ask(run)).toMatchObject({ status: 'certified' })
+    expect(calls).toEqual({ stockInfo: 2, warrants: 1, catalog: 1 })
+  })
+
+  it('persistent isPartial responses stop refetching at the per-run cap', async () => {
+    expect(IDENTITY_SOURCE_MAX_ATTEMPTS).toBeGreaterThanOrEqual(2)
+    const run = createRealSources()
+    answers.stockInfo = () =>
+      body({ status: 200, msg: 'success', isPartial: true, data: stockInfo })
+
+    for (let i = 0; i < IDENTITY_SOURCE_MAX_ATTEMPTS; i += 1) {
+      expect(await ask(run), `attempt ${i + 1}`).toMatchObject({ status: 'certified' })
+    }
+    for (let i = 0; i < 3; i += 1) {
+      expect(await ask(run), `capped ${i + 1}`).toMatchObject({ status: 'unavailable' })
+    }
+    expect(calls).toEqual({
+      stockInfo: IDENTITY_SOURCE_MAX_ATTEMPTS,
+      warrants: 1,
+      catalog: 1,
+    })
+  })
+
+  it('HTTP 429 stops refetching immediately for the rest of the run, even after governor cooldown', async () => {
+    let fakeNow = Date.now() - 300_000
+    vi.spyOn(Date, 'now').mockImplementation(() => fakeNow)
+
+    const run = createRealSources()
+    answers.stockInfo = () => body({ status: 429, msg: 'too many requests' }, 429)
+
+    expect(await ask(run)).toMatchObject({ status: 'unavailable' })
+    expect(calls.stockInfo).toBe(1)
+
+    fakeNow += 120_000
+    answers.stockInfo = () => finmind(stockInfo)
+
+    expect(await ask(run)).toMatchObject({ status: 'unavailable' })
+    expect(calls.stockInfo).toBe(1)
+
+    expect(await ask(createRealSources())).toMatchObject({ status: 'certified' })
+    expect(calls.stockInfo).toBe(2)
   })
 })

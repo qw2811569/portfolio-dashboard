@@ -1014,24 +1014,111 @@ it('warm health attributes exit 3 only to the tagged job and ignores old untagge
   warmTree()
   write('data/server-health/latest.md', 'report', '2026-12-13')
   write('data/valuation/sample.json', { computedAt: '2026-12-13' })
-  const log = 'logs/pd-api.err.log'
-  write(log, [
+  write('logs/cron-compute-valuations.err.log', [
     'daily job: incomplete or deferred',
-    '[cron:server-health] daily job: incomplete or deferred',
-    '[cron:deep-scan] daily job: incomplete or deferred',
     deferredLog('compute-valuations'),
   ].join('\n'))
+  write('logs/cron-server-health.err.log', '[cron:server-health] daily job: incomplete or deferred')
+  write('logs/cron-deep-scan.err.log', '[cron:deep-scan] daily job: incomplete or deferred')
   const other = check()
   expect(other.valuation.status).toBe('log_error')
   expect(other['ops-health'].status).toBe('ok')
   expect(other['finmind-day-cache'].status).toBe('ok')
-  write(log, deferredLog('warm-finmind-dataset@price', '--date', expectedDay))
+  fs.unlinkSync(path.join(root, 'logs/cron-compute-valuations.err.log'))
+  write('logs/cron-warm-finmind-dataset-price.err.log', deferredLog('warm-finmind-dataset@price', '--date', expectedDay))
   const warm = check()
   expect(warm['finmind-day-cache'].status).toBe('log_error')
   expect(warm.valuation.status).toBe('ok')
   expect(warm['ops-health'].status).toBe('ok')
-  write(log, '[cron:server-health] daily job: worker or storage failed')
+  write('logs/cron-server-health.err.log', '[cron:server-health] daily job: worker or storage failed')
   expect(check()['ops-health'].status).toBe('log_error')
+})
+
+it('reads cron-*.err.log per job and ignores cron:* lines in pd-api.err.log', () => {
+  warmTree()
+  write('data/valuation/sample.json', { computedAt: '2026-12-13' })
+  write('logs/pd-api.err.log', '[cron:compute-valuations] daily job: worker or storage failed')
+  expect(check().valuation.status).toBe('ok')
+  write(
+    'logs/cron-compute-valuations.err.log',
+    '2026-12-13T07:16:00+08:00 [cron:compute-valuations] daily job: worker or storage failed'
+  )
+  write(
+    'logs/cron-warm-finmind-dataset-price.err.log',
+    '2026-12-13T17:50:00+08:00 [cron:warm-finmind-dataset@price] daily job: incomplete or deferred'
+  )
+  const items = check()
+  expect(items.valuation.status).toBe('log_error')
+  expect(items['finmind-day-cache'].status).toBe('log_error')
+})
+
+it('reads only the latest run segment of each cron-*.err.log', () => {
+  warmTree()
+  write('data/valuation/sample.json', { computedAt: '2026-12-13' })
+  write('data/server-health/latest.md', 'report', '2026-12-13')
+  write(
+    'logs/cron-compute-valuations.err.log',
+    [
+      '2026-12-11T07:16:00+08:00 [cron:compute-valuations] daily job: worker or storage failed',
+      '2026-12-12T07:15:05+08:00 compute-valuations warn DeprecationWarning DEP0040',
+    ].join('\n')
+  )
+  write(
+    'logs/cron-warm-finmind-dataset-price.err.log',
+    [
+      '2026-12-11T17:50:00+08:00 [cron:warm-finmind-dataset@price] daily job: incomplete or deferred',
+      '2026-12-12T17:50:00+08:00 [cron:warm-finmind-dataset@price] daily job: incomplete or deferred',
+    ].join('\n')
+  )
+  write(
+    'logs/cron-server-health.err.log',
+    [
+      '2026-12-11T02:01:00+08:00 [cron:server-health] daily job: worker or storage failed',
+      '2026-12-12T02:01:00+08:00 [cron:server-health] daily job: incomplete or deferred',
+    ].join('\n')
+  )
+  const items = check()
+  expect(items.valuation.status).toBe('ok')
+  expect(items['ops-health'].status).toBe('ok')
+  expect(items['finmind-day-cache'].status).toBe('log_error')
+  expect(items['finmind-day-cache'].detail).toContain('1 次')
+})
+
+it('clears an old cron error when a newer run completed silently', () => {
+  write('data/valuation/sample.json', { computedAt: '2026-12-13' })
+  write('data/snapshot/morning-note/2026-12-11.json', {})
+  write(
+    'logs/cron-compute-valuations.err.log',
+    '2026-12-11T07:16:00+08:00 [cron:compute-valuations] daily job: worker or storage failed\n'
+  )
+  write('data/cron-runs/compute-valuations/2026-12-12.json', {
+    job: 'compute-valuations',
+    day: '2026-12-12',
+    ok: true,
+    finishedAt: '2026-12-12T07:18:00+08:00',
+  })
+  write(
+    'logs/cron-morning-note.err.log',
+    '2026-12-11T08:31:00+08:00 [cron:morning-note] daily job: worker or storage failed\n',
+    '2026-12-11T08:31:00+08:00'
+  )
+  write(
+    'logs/cron-morning-note.out.log',
+    'morning-note 2026-12-12 completed\n',
+    '2026-12-12T08:32:00+08:00'
+  )
+  const cleared = check()
+  expect(cleared.valuation.status).toBe('ok')
+  expect(cleared['morning-note'].status).toBe('ok')
+
+  write(
+    'logs/cron-compute-valuations.err.log',
+    [
+      '2026-12-11T07:16:00+08:00 [cron:compute-valuations] daily job: worker or storage failed',
+      '2026-12-13T07:16:00+08:00 [cron:compute-valuations] daily job: worker or storage failed',
+    ].join('\n')
+  )
+  expect(check().valuation.status).toBe('log_error')
 })
 
 it('does not hide a stale or missing dataset behind a fresh one', () => {

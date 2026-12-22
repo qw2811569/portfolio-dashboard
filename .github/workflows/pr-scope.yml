@@ -135,3 +135,16 @@ jobs:
         run: |
           printf 'workflow_ref=%s\nworkflow_sha=%s\nref=%s\nsha=%s\n' \
             "$GITHUB_WORKFLOW_REF" "$GITHUB_WORKFLOW_SHA" "$GITHUB_REF" "$GITHUB_SHA"
+
+      - name: Keep Drive IDs and owner rulings out of this public repository
+        env:
+          # tools/public-guard in jcv-ops, pinned by commit and checksum.
+          GUARD_COMMIT: f883c95bc67539ab305cc05760ff154233b74e46
+          GUARD_SHA256: c5e231cb94c22dbaa801ae010035c39e0a5e0d27a830aa9a601bb75175b9abde
+          GUARD_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GUARD_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          guard="$RUNNER_TEMP/public_guard.py"
+          curl -fsSL --retry 3 -o "$guard" "https://raw.githubusercontent.com/qw2811569/jcv-ops/$GUARD_COMMIT/tools/public-guard/public_guard.py"
+          echo "$GUARD_SHA256  $guard" | shasum -a 256 -c -
+          python3 -I -B "$guard" range "$GUARD_BASE_SHA" "$GUARD_HEAD_SHA"

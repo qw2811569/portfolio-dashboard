@@ -17,7 +17,7 @@
 
 - **交易** 在非交易日跳過，exit 0，不取資料、不寫檔。使用 repository 的 `isTradingDay` 行事曆。**每天** 在週末與休市日仍工作。**週一** 在休市週一仍工作，其他日跳過且不寫檔。
 - **每列同日重跑** 都先檢查同一 job、D 的完成紀錄。已成功就 exit 0，不重寫產物、不再叫模型。失敗或中斷的重試行為見末欄。共用結束碼見下節。
-- FinMind 每週日 00:00–07:00 維護，資料工作避開這段，補歷史也適用。法人資料 18:00 之後才完整。相依工作等前項成功並確認產物日期才執行，勿只看時間。
+- FinMind 每週日 00:00–07:00 維護，資料工作避開這段，補歷史也適用。法人資料 18:00 之後才完整。FinMind 的股價 17:30 更新，外資持股、融資 21:00 之後才更新，太早跑只會拿到前一個交易日。程式在登記的公布時間加 60 分鐘之前不寫當天資料，所以融資要排在 22:00 之後。改這張表不會改到正式機：launchd 的 plist 各自寫死時間，換版時要一起改。相依工作等前項成功並確認產物日期才執行，勿只看時間。
 
 | 台北 | job | 頻率 | 額外 env | 估／限 | 主要產物 | 歷史與失敗重試 |
 |---|---|---|---|---|---|---|
@@ -27,15 +27,15 @@
 | 07:15 | `compute-valuations` | 每天 | F | 5–20／45 | `valuation/*.json` | 只重算目前估值，依最近可用收盤價 |
 | 07:30 | `collect-corporate-action-preannouncements` | 交易 | 無 | 1–3／10 | `corporate-actions/**` 原始檔及 index | 只存捕獲時四張表，同小時相同內容重用，跨小時另留紀錄 |
 | 08:30 | `morning-note` | 交易 | AI、F | 2–8／20 | `snapshot/morning-note/D.json` | 只產當日晨報，失敗重試可能再叫模型 |
-| 15:30 | `warm-finmind-dataset@price` | 交易 | F | 5–20／35 | `finmind-cache/day/price/*/D.json` | 可補區間，重查日快取 |
 | 16:10 | `collect-daily-events` | 交易 | F、`EVENT_COLLECTION_CODES` | 1–5／15 | `daily-events/latest.json` | 只重建目前行事曆，未設標的只收固定事件 |
 | 17:30 | `collect-target-prices` | 交易 | AI，選用 `USE_CMONEY_NOTES`、`USE_GEMINI_GROUNDING` | 2–5／10 | `analyst-reports/*.json`、`target-prices/*.json` | 只抓現況，重試會重抓報告，從已接受版本產生目標價 |
+| 17:45 | `warm-finmind-dataset@price` | 交易 | F | 5–20／35 | `finmind-cache/day/price/*/D.json` | 可補區間，重查日快取 |
 | 18:00 | `collect-news` | 交易 | 無 | 2–10／20 | `news-feed/latest.json`、`news-feed/coverage/latest.json` | 只抓最新，全數失敗保留上次資料 |
 | 18:10 | `warm-finmind-dataset@institutional` | 交易 | F | 5–20／35 | `finmind-cache/day/institutional/*/D.json` | 可補區間，重查日快取 |
-| 18:50 | `warm-finmind-dataset@shareholding` | 交易 | F | 5–20／35 | `finmind-cache/day/shareholding/*/D.json` | 可補區間，重查日快取 |
 | 19:30 | `warm-finmind-dataset@valuation` | 交易 | F | 5–20／35 | `finmind-cache/day/valuation/*/D.json` | 可補區間，重查日快取 |
-| 21:05 | `warm-finmind-dataset@margin` | 交易 | F | 5–20／35 | `finmind-cache/day/margin/*/D.json` | 可補區間，重查日快取 |
+| 21:35 | `warm-finmind-dataset@shareholding` | 交易 | F | 5–20／35 | `finmind-cache/day/shareholding/*/D.json` | 可補區間，重查日快取 |
 | 22:01 | `collect-close` | 交易 | `SHIOAJI_COLLECTOR_PYTHON`、`SHIOAJI_API_KEY`、`SHIOAJI_SECRET_KEY` | 1–6／10 | `close-price/D.json`、`holdings-evidence/portfolios/*/D.json` | 僅當日，唯讀採集。已封存有異動就報衝突，不覆蓋 |
+| 22:05 | `warm-finmind-dataset@margin` | 交易 | F | 5–20／35 | `finmind-cache/day/margin/*/D.json` | 可補區間，重查日快取 |
 | 22:10 | `daily-snapshot` | 每天 | F | 1–5／10 | `portfolio-snapshots/portfolios__*__snapshots__D.json`、`snapshot/{research,brain,portfolio-state,localStorage-checkpoint,daily-manifest}/`、`benchmark-snapshots/` | 只存當日狀態，重試會重建，另執行原保留期清理 |
 | 22:20 | `holdings-price-index` | 交易 | F、告警 | 1–8／25 | `holdings-price-index-shadow/portfolios/*/`、`hpi-receipts/D.json` | 有當日收盤與封存持倉才能補區間，只跑 shadow |
 | 22:30 | `chips-correctness-gate` | 交易 | F、告警 | 1–5／15 | `chips-correctness/{latest.json,latest.md,D.json}` | 只驗當日籌碼，過期需先修上游，保留原比對及變異偵測設定 |

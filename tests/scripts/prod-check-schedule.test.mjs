@@ -6,6 +6,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { schedule } from '../../scripts/cron/schedule.mjs'
+import { getDatasetPublishWindow } from '../../src/lib/dataAdapters/finmindDatasetRegistry.js'
 
 // Independent contract for the IDs that carry a freshness deadline in the CLI.
 const producers = {
@@ -87,6 +88,31 @@ it('mac-mini only dates scheduled outputs and validates every job definition', (
   const items = Object.values(check()).filter((item) => item.expected !== null)
   expect(items.map((item) => item.id).sort()).toEqual(Object.keys(producers).sort())
 })
+
+// Times observed or documented for the provider, not read from the schedule.
+it.each([
+  ['price', '17:30'],
+  ['institutional', '18:00'],
+  ['shareholding', '21:05'],
+  ['margin', '21:05'],
+])('warms %s after the provider has the same day, and before the closing analysis', (key, published) => {
+  const start = (job) => schedule.find((row) => row.job === job).time
+  expect(start('warm-finmind-dataset@' + key) > published).toBe(true)
+  expect(start('warm-finmind-dataset@' + key) < start('generate-daily-analysis')).toBe(true)
+})
+
+// api/finmind.js does not save today's row until 60 minutes after the registered time.
+it.each(['price', 'institutional', 'shareholding', 'valuation', 'margin'])(
+  'warms %s when the API already saves the row of the same day',
+  (key) => {
+    const [hour, minute] = schedule
+      .find((row) => row.job === 'warm-finmind-dataset@' + key)
+      .time.split(':')
+      .map(Number)
+    const published = getDatasetPublishWindow(key)
+    expect(hour * 60 + minute).toBeGreaterThanOrEqual(published.hour * 60 + published.minute + 60)
+  }
+)
 
 it.each(Object.entries(producers))('mac-mini %s waits for its producers and grace', (id, jobs) => {
   // Monday follows a closed weekend. Compute the boundary independently of the CLI.

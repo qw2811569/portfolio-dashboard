@@ -63,22 +63,8 @@ export function classifyFinMindWarmResult(payload, request) {
         range.notAttemptedByCap ||
         range.stopReason))
   if (empty) {
-    if (provenance.fallbackReason || hasErrors) {
-      const result = uncertain('empty fallback or partial upstream')
-      // Only a fresh, exact margin fallback can be checked independently
-      // against the warrant table. Never excuse partial or failed requests.
-      const checkWarrant =
-        request.dataset === 'margin' &&
-        provenance.source === 'finmind' &&
-        !hasErrors &&
-        typeof request.code === 'string' &&
-        request.code.length > 0 &&
-        daily.missingDays.includes(request.endDate) &&
-        ['code', 'dataset', 'startDate', 'endDate'].every((key) => payload[key] === request[key])
-      return checkWarrant ? { ...result, checkWarrant } : result
-    }
     const absence = payload.absence
-    if (
+    const providerEmpty =
       provenance.source === 'finmind' &&
       absence &&
       !Array.isArray(absence) &&
@@ -94,7 +80,23 @@ export function classifyFinMindWarmResult(payload, request) {
       ) &&
       typeof absence.fetchedAt === 'string' &&
       Number.isFinite(Date.parse(absence.fetchedAt))
-    ) {
+    if (provenance.fallbackReason || hasErrors) {
+      const result = uncertain('empty fallback or partial upstream')
+      // Only a fresh, exact fallback can be checked independently against the
+      // warrant table. Never excuse partial or failed requests. Margin does not
+      // apply to warrants at all. Institutional flow does (a live warrant can
+      // have rows), so its empty answer also needs the provider's own evidence.
+      const checkWarrant =
+        (request.dataset === 'margin' || (request.dataset === 'institutional' && providerEmpty)) &&
+        provenance.source === 'finmind' &&
+        !hasErrors &&
+        typeof request.code === 'string' &&
+        request.code.length > 0 &&
+        daily.missingDays.includes(request.endDate) &&
+        ['code', 'dataset', 'startDate', 'endDate'].every((key) => payload[key] === request[key])
+      return checkWarrant ? { ...result, checkWarrant } : result
+    }
+    if (providerEmpty) {
       return {
         status: 'confirmed-empty',
         complete: true,

@@ -88,6 +88,18 @@ it('mac-mini only dates scheduled outputs and validates every job definition', (
   expect(items.map((item) => item.id).sort()).toEqual(Object.keys(producers).sort())
 })
 
+// Times observed or documented for the provider, not read from the schedule.
+it.each([
+  ['price', '17:30'],
+  ['institutional', '18:00'],
+  ['shareholding', '21:05'],
+  ['margin', '21:05'],
+])('warms %s after the provider has the same day, and before the closing analysis', (key, published) => {
+  const start = (job) => schedule.find((row) => row.job === job).time
+  expect(start('warm-finmind-dataset@' + key) > published).toBe(true)
+  expect(start('warm-finmind-dataset@' + key) < start('generate-daily-analysis')).toBe(true)
+})
+
 it.each(Object.entries(producers))('mac-mini %s waits for its producers and grace', (id, jobs) => {
   // Monday follows a closed weekend. Compute the boundary independently of the CLI.
   const runs = jobs.map((job) => {

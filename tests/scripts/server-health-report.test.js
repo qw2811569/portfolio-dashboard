@@ -323,7 +323,8 @@ describe('scripts/server-health-report.mjs', () => {
     // now=2026-05-14 is well within both coverages so they pass → failed stays 0, total 21 → 23.
     // 2026-08-23: +1 (github-token) —— beforeEach 塞了 token，probe 走 mock fetch 不進 fail 分支。
     // PR-HPI-2b: +1 (cron-marker-collect-corporate-action-preannouncements) → 26.
-    expect(result.report.summary).toMatchObject({ failed: 0, total: 26 })
+    // Each of the five warm datasets reports its own failure.
+    expect(result.report.summary).toMatchObject({ failed: 0, total: 31 })
     // family-I: the FOMC silent-exhaustion guard runs and passes (covered through 2027).
     const coverageChecks = new Map(result.report.checks.map((check) => [check.id, check]))
     expect(coverageChecks.get('fomc-calendar-coverage')).toMatchObject({
@@ -645,6 +646,42 @@ describe('scripts/server-health-report.mjs', () => {
 
     expect(result.exitCode).toBe(0)
     expect((await stat(path.join(outputDir, staleDirName))).isDirectory()).toBe(true)
+  })
+
+  it.each(['local', 'standard'])('warm health rejects missing success and failed attempts (%s)', async mode => {
+    const now = new Date('2026-12-14T02:00:00+08:00')
+    const root = await mkdtemp(path.join(os.tmpdir(), 'health-warm-'))
+    const markers = {
+      'warm-finmind-price': { lastSuccessAt: null },
+      'warm-finmind-institutional': freshMarker(now),
+      'warm-finmind-valuation': freshMarker(now),
+      'warm-finmind-margin': freshMarker(now),
+      'warm-finmind-shareholding': {
+        ...freshMarker(now), lastAttemptStatus: 'failed', error: 'PRIVATE_MARKER',
+        reason: { unknownEmpty: { count: 1, missingDays: ['PRIVATE_MARKER'] } },
+      },
+    }
+    try {
+      for (const [job, marker] of Object.entries(markers))
+        await writeFile(path.join(root, 'last-success-' + job + '.json'), JSON.stringify(marker))
+      const { report, exitCode } = await runServerHealthReport({
+        ...passingReportOptions(now, root),
+        writeFiles: false,
+        ...(mode === 'local' ? { localRoot: root } : {
+          readMarker: async job => markers[job] ?? freshMarker(now),
+        }),
+      })
+      const checks = new Map(report.checks.map(check => [check.id, check]))
+      for (const job of Object.keys(markers)) {
+        const check = checks.get('cron-marker-' + job)
+        expect(check?.status, job).toBe(markers[job].lastSuccessAt && markers[job].lastAttemptStatus !== 'failed' ? 'pass' : 'fail')
+      }
+      expect(exitCode).toBe(1)
+      expect(JSON.stringify(report)).not.toContain('PRIVATE_MARKER')
+      expect(renderMarkdownReport(report)).toContain('last_attempt_failed')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 
   it('surfaces a snapshot-portfolios failure without dragging the daily-snapshot lane red', async () => {

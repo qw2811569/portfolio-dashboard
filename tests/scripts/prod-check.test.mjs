@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest'
 import { resolveDegradedFreshness } from '../../src/lib/freshness.js'
 import { completeFixture } from '../fixtures/chips-complete-day.js'
 import { buildRelease } from '../../scripts/build-pd-release.mjs'
+import { schedule } from '../../scripts/cron/schedule.mjs'
 
 const script = path.resolve('scripts/prod-check.mjs')
 const now = '2026-12-14T01:00:00+08:00'
@@ -668,6 +669,8 @@ it('reports a fully backfilled chips day without claiming the skipped gate ran',
   write('data/news-feed/latest.json', { collectedAt: date })
   write('data/daily-events/latest.json', { generatedAt: date })
   write('data/finmind-health/finmind-tier-health.json', { updatedAt: date })
+  for (const dataset of warmKeys)
+    write('data/last-success-warm-finmind-' + dataset + '.json', { lastSuccessAt: date + 'T12:00:00Z' })
   function chips() {
     const { status, stderr } = spawnSync(
       process.execPath,
@@ -884,6 +887,151 @@ Error: Could not load the default credentials`
   expect(items['svc-web'].status).toBe('log_error')
   write('logs/pd-api.err.log', '[chips-overview] failed', '2026-12-06')
   expect(check()['page-chips'].status).toBe('ok')
+})
+
+const warmKeys = ['price', 'institutional', 'margin', 'valuation', 'shareholding']
+const expectedDay = '2026-12-11'
+// Start, limit and grace come from the schedule: a moved job must not break these cases.
+function warmDue(dataset, offsetMs = 0) {
+  const { time, limitMinutes } = schedule.find(({ job }) => job === 'warm-finmind-dataset@' + dataset)
+  const start = Date.parse('2026-12-14T' + time + ':00+08:00')
+  return new Date(start + (limitMinutes + 15) * 60000 + offsetMs).toISOString()
+}
+function cacheRow(dataset, code, date) {
+  write(`data/finmind-cache/day/${dataset}/${code}/${date}.json`, {
+    dataset, code, date, row: { date }, ts: Date.parse(date),
+  })
+}
+function warmTree(skip, lastDay) {
+  const stocks = ['ALPHA_TEST', 'BETA_TEST', 'PRIVATE_MARKER'].map(code => ({ code, name: code }))
+  write('data/portfolios/active.json', { portfolioIds: ['one', 'two'] })
+  write('data/tracked-stocks__one__latest.json', { stocks: stocks.slice(0, 2) })
+  write('data/tracked-stocks__two__latest.json', { stocks: stocks.slice(1) })
+  write('data/tracked-stocks__retired__latest.json', { stocks: [{ code: 'OLD', name: 'OLD' }] })
+  for (const dataset of warmKeys) {
+    for (const { code } of stocks) {
+      const date = dataset === skip && code === 'PRIVATE_MARKER' ? lastDay : expectedDay
+      if (date) cacheRow(dataset, code, date)
+    }
+  }
+}
+
+it('warm health catches one tracked stock fifteen trading days behind fresh peers', () => {
+  warmTree('shareholding', '2026-11-20')
+  const item = check()['finmind-day-cache']
+  expect(item.status).toBe('stale')
+  expect(item.detail).toMatch(/shareholding.*1 檔.*15 個交易日/)
+  expect(item.detail).not.toMatch(/ALPHA_TEST|BETA_TEST/)
+})
+
+it('warm health flags one missing stock as soon as its dataset is due', () => {
+  warmTree()
+  for (const code of ['ALPHA_TEST', 'BETA_TEST']) cacheRow('price', code, '2026-12-14')
+  expect(check(warmDue('price', -1000))['finmind-day-cache'].status).toBe('ok')
+  expect(check(warmDue('price'))['finmind-day-cache']).toMatchObject({
+    status: 'stale',
+    detail: 'price 1 檔最多落後 1 個交易日',
+  })
+})
+
+it('warm health flags all tracked stocks missing the latest day after the deadlines', () => {
+  warmTree()
+  const item = check(warmKeys.map(key => warmDue(key)).sort().at(-1))['finmind-day-cache']
+  expect(item.status).toBe('stale')
+  for (const dataset of warmKeys)
+    expect(item.detail).toContain(dataset + ' 3 檔最多落後 1 個交易日')
+})
+
+it('warm health accepts a holiday weekend and refuses a null row as proof of freshness', () => {
+  write('data/portfolios__active.json', { activePortfolioIds: ['one'] })
+  write('data/tracked-stocks__one__latest.json', {
+    stocks: [{ code: 'PRIVATE_MARKER', name: 'synthetic' }],
+  })
+  for (const dataset of warmKeys) cacheRow(dataset, 'PRIVATE_MARKER', '2026-12-24')
+  for (const dataset of ['price', 'institutional', 'shareholding'])
+    cacheRow(dataset, 'PRIVATE_MARKER', '2026-12-28')
+  write('data/finmind-cache/day/valuation/PRIVATE_MARKER/2026-12-28.json', {
+    date: '2026-12-28', code: 'PRIVATE_MARKER', dataset: 'valuation', row: null,
+  })
+  expect(check('2026-12-28T20:19:59+08:00')['finmind-day-cache'].status).toBe('ok')
+  expect(check('2026-12-28T20:20:00+08:00')['finmind-day-cache']).toMatchObject({
+    status: 'stale',
+    detail: 'valuation 1 檔最多落後 1 個交易日',
+  })
+})
+
+it('warm health skips a whole dataset only with evidence for every tracked stock', () => {
+  const code = 'PRIVATE_MARKER'
+  write('data/tracked-stocks__me__latest.json', { stocks: [{ code, name: 'synthetic' }] })
+  for (const dataset of warmKeys.filter(key => key !== 'institutional'))
+    cacheRow(dataset, code, expectedDay)
+  const job = 'warm-finmind-dataset@institutional'
+  write(`data/cron-runs/${job}/${expectedDay}.json`, {
+    job, day: expectedDay, ok: true,
+    confirmedEmptyEvidence: [{ code, reason: 'provider-reported-empty' }],
+  })
+  expect(check()['finmind-day-cache'].status).toBe('ok')
+})
+
+it('warm health counts missing files unless matching confirmed evidence covers this day', () => {
+  warmTree('margin')
+  const job = 'warm-finmind-dataset@margin'
+  const receipt = { job, day: expectedDay, ok: true,
+    confirmedEmptyEvidence: [{ code: 'PRIVATE_MARKER', reason: 'not-applicable' }] }
+  const file = `data/cron-runs/${job}/${expectedDay}.json`
+  write(file, { ...receipt, day: '2026-12-10' })
+  expect(check()['finmind-day-cache'].status).toBe('stale')
+  write(file, receipt)
+  expect(check()['finmind-day-cache'].status).toBe('ok')
+  write(file, { ...receipt, ok: false })
+  expect(check()['finmind-day-cache'].status).toBe('stale')
+})
+
+function deferredLog(job, ...args) {
+  // Sunday maintenance returns exit 3 before any worker runs.
+  const preload = `
+    const Native = Date
+    globalThis.Date = class extends Native {
+      constructor(...args) { super(...(args.length ? args : ['2026-12-13T02:00:00+08:00'])) }
+    }
+    globalThis.fetch = () => process.exit(9)`
+  const { status, stderr } = spawnSync(
+    process.execPath,
+    ['--import', 'data:text/javascript,' + encodeURIComponent(preload),
+      'scripts/cron/run-cron.mjs', job, ...args],
+    {
+      env: { HOME: root, PD_STORAGE_LOCAL_ONLY: '1', STORAGE_LOCAL_DATA_DIR: path.join(root, 'data') },
+      encoding: 'utf8',
+      timeout: 6000,
+    }
+  )
+  expect(status, stderr).toBe(3)
+  expect(stderr).toContain(`[cron:${job}] daily job: incomplete or deferred`)
+  return stderr
+}
+
+it('warm health attributes exit 3 only to the tagged job and ignores old untagged lines', () => {
+  warmTree()
+  write('data/server-health/latest.md', 'report', '2026-12-13')
+  write('data/valuation/sample.json', { computedAt: '2026-12-13' })
+  const log = 'logs/pd-api.err.log'
+  write(log, [
+    'daily job: incomplete or deferred',
+    '[cron:server-health] daily job: incomplete or deferred',
+    '[cron:deep-scan] daily job: incomplete or deferred',
+    deferredLog('compute-valuations'),
+  ].join('\n'))
+  const other = check()
+  expect(other.valuation.status).toBe('log_error')
+  expect(other['ops-health'].status).toBe('ok')
+  expect(other['finmind-day-cache'].status).toBe('ok')
+  write(log, deferredLog('warm-finmind-dataset@price', '--date', expectedDay))
+  const warm = check()
+  expect(warm['finmind-day-cache'].status).toBe('log_error')
+  expect(warm.valuation.status).toBe('ok')
+  expect(warm['ops-health'].status).toBe('ok')
+  write(log, '[cron:server-health] daily job: worker or storage failed')
+  expect(check()['ops-health'].status).toBe('log_error')
 })
 
 it('does not hide a stale or missing dataset behind a fresh one', () => {
@@ -1115,8 +1263,9 @@ it('bounds directory entries, stats and reads on a large synthetic data tree', (
     })
   )
   for (const item of JSON.parse(stdout).items) expect(item.status, item.id).not.toBe('read_error')
-  // Full CLI golden: only TDCC expected/detail changed for on-demand refresh.
-  expect(digest).toBe('12510d9f72177a95d4cc02c6a31a65e1ae73656353a63c69aedbeb0725274d11')
+  // Derived from the verified main golden. The timestamp-only fixture has no usable
+  // roster, so only finmind-day-cache changes to status "empty" and detail "缺追蹤清單".
+  expect(digest).toBe('61030ee996d0ab517cc8e6d7c863519be307a16f347ba75900e8c48edd73df05')
   expect(rows.stores.reads).toBeGreaterThan(0)
   expect(rows['corporate-actions'].entries).toBeLessThan(220)
   expect(total('entries')).toBeLessThan(5300)

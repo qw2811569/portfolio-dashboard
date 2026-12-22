@@ -6,6 +6,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { schedule } from '../../scripts/cron/schedule.mjs'
+import { getDatasetPublishWindow } from '../../src/lib/dataAdapters/finmindDatasetRegistry.js'
 
 // Independent contract for the IDs that carry a freshness deadline in the CLI.
 const producers = {
@@ -99,6 +100,19 @@ it.each([
   expect(start('warm-finmind-dataset@' + key) > published).toBe(true)
   expect(start('warm-finmind-dataset@' + key) < start('generate-daily-analysis')).toBe(true)
 })
+
+// api/finmind.js does not save today's row until 60 minutes after the registered time.
+it.each(['price', 'institutional', 'shareholding', 'valuation', 'margin'])(
+  'warms %s when the API already saves the row of the same day',
+  (key) => {
+    const [hour, minute] = schedule
+      .find((row) => row.job === 'warm-finmind-dataset@' + key)
+      .time.split(':')
+      .map(Number)
+    const published = getDatasetPublishWindow(key)
+    expect(hour * 60 + minute).toBeGreaterThanOrEqual(published.hour * 60 + published.minute + 60)
+  }
+)
 
 it.each(Object.entries(producers))('mac-mini %s waits for its producers and grace', (id, jobs) => {
   // Monday follows a closed weekend. Compute the boundary independently of the CLI.

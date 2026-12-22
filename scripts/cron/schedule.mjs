@@ -14,10 +14,11 @@ export const schedule = [
   { job: 'warm-finmind-dataset@institutional', time: '18:10', days: 'trading', limitMinutes: 35 },
   { job: 'warm-finmind-dataset@valuation', time: '19:30', days: 'trading', limitMinutes: 35 },
   { job: 'warm-finmind-dataset@shareholding', time: '21:35', days: 'trading', limitMinutes: 35 },
-  { job: 'warm-finmind-dataset@margin', time: '21:50', days: 'trading', limitMinutes: 35 },
   // The separate production launchd wrapper uses Perl alarm 1800 (seconds).
   { job: 'collect-chips', time: '22:00', days: 'trading', limitMinutes: 30, separate: true },
   { job: 'collect-close', time: '22:01', days: 'trading', limitMinutes: 10 },
+  // The API does not save today's margin row before 22:00 (published at 21:00 plus 60 minutes).
+  { job: 'warm-finmind-dataset@margin', time: '22:05', days: 'trading', limitMinutes: 35 },
   { job: 'daily-snapshot', time: '22:10', days: 'daily', limitMinutes: 10 },
   { job: 'holdings-price-index', time: '22:20', days: 'trading', limitMinutes: 25 },
   { job: 'chips-correctness-gate', time: '22:30', days: 'trading', limitMinutes: 15 },

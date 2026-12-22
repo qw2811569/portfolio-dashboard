@@ -5,6 +5,9 @@ const descriptions = [
   [/^UNKNOWN \[verify-benchmark\] Telegram not configured$/, 'Telegram not configured'],
   [/^UNKNOWN \[verify-benchmark\] Telegram delivery failed$/, 'Telegram delivery failed'],
   [/^UNKNOWN \[silent-drop-log\] authoritySource=remote /, 'silent-drop remote storage inactive'],
+  // Name the setting that only an operator can add. The whole message must match: it holds nothing else.
+  [/^UNKNOWN 未設定 AI_API_KEY$/, 'missing config: AI_API_KEY'],
+  [/^UNKNOWN 未設定 GEMINI_API_KEY$/, 'missing config: GEMINI_API_KEY'],
   [/permission denied|EACCES|EPERM/i, 'permission denied'],
   [/no space|ENOSPC/i, 'no space left'],
   [/no such file|ENOENT/i, 'file not found'],

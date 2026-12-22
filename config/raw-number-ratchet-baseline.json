@@ -406,7 +406,7 @@
     },
     {
       "file": "src/components/reports/AnalysisStageCard.jsx",
-      "sourceHash": "3ebd78b159a4b9a8621a004dcaba51144e989ea4481e15aba4331f2d44417d2c"
+      "sourceHash": "35cd1496a5785c8f7806b1c8a7b150cd7bdb01aab28a928505c680d8d04c86d6"
     },
     {
       "file": "src/components/reports/AnalyzingState.jsx",
@@ -1146,7 +1146,7 @@
     },
     {
       "file": "src/lib/dailyReportHelpers.js",
-      "sourceHash": "24faa4fb8d24f95f8ebd73d82ba0c757b2e669d67e95b497836dc3987d24ac8f"
+      "sourceHash": "51d4556ca97a7df3a13386e39d33af1c20a19834c57a51e38d27e91bc0285272"
     },
     {
       "file": "src/lib/dailyReportRuntimeSelection.js",
@@ -1266,7 +1266,7 @@
     },
     {
       "file": "src/lib/dataAdapters/twseShareholdingAdapter.js",
-      "sourceHash": "184d474f977b6a61df1ab3d71684290853f771176ce757b4372bc66af2c53814"
+      "sourceHash": "3c4a8f232a2362c690fb7174d09d5dd19e81a3052d36a878dd76b7bc7b2684e3"
     },
     {
       "file": "src/lib/dataAdapters/twseValuationAdapter.js",

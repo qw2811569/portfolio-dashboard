@@ -11,6 +11,7 @@ import { notifyAlert } from './notify-alert.mjs'
 import {
   countElapsedCalendarDays,
   countElapsedWeekdays,
+  getLastSuccessBlobKey,
   readLastSuccessMarker,
 } from '../src/lib/cronLastSuccess.js'
 import {
@@ -53,7 +54,12 @@ export function discoverRequiredTimers(timerDir = DEFAULT_SYSTEMD_TIMER_DIR) {
 // enrolls the unit in both the installed-timer and failed-journal health gates.
 export const REQUIRED_TIMERS = Object.freeze(existsSync(DEFAULT_SYSTEMD_TIMER_DIR) ? discoverRequiredTimers() : [])
 
+const warmMarkerJobs = ['price', 'institutional', 'margin', 'valuation', 'shareholding'].map(
+  dataset => ({ job: 'warm-finmind-' + dataset, cadence: 'trading', access: 'private' })
+)
+
 export const CRON_MARKER_JOBS = Object.freeze([
+  ...warmMarkerJobs,
   { job: 'compute-valuations', cadence: 'daily', maxDayGap: 1, access: 'private' },
   { job: 'collect-daily-events', cadence: 'weekday-daily', maxWeekdayGap: 1, access: 'public' },
   { job: 'collect-target-prices', cadence: 'weekday-daily', maxWeekdayGap: 1, access: 'private' },
@@ -396,8 +402,45 @@ async function fetchStatus(url, { fetchImpl }) {
   }
 }
 
+// Rebuild from known numeric fields only. Legacy private markers can contain
+// arbitrary provider errors, paths and identifiers, even inside reason.
+function readWarmGaps(reason) {
+  const valid = value => Number.isSafeInteger(value) && value >= 0
+  const gaps = {}
+  for (const key of ['unknownEmpty', 'incomplete', 'coverageGaps']) {
+    const group = reason?.[key]
+    if (!valid(group?.count) || !Array.isArray(group.missingDays) ||
+      group.missingDays.length !== group.count ||
+      !group.missingDays.every(value => value === null || valid(value))) return null
+    gaps[key] = { count: group.count, missingDays: group.missingDays }
+  }
+  for (const key of ['failures', 'deferred', 'cacheMissing']) {
+    if (!valid(reason[key])) return null
+    gaps[key] = reason[key]
+  }
+  return gaps
+}
+
+function evaluateWarmMarker(marker, now) {
+  if (marker.lastAttemptStatus && marker.lastAttemptStatus !== 'success') {
+    return { ok: false, reason: 'last_attempt_failed', gaps: readWarmGaps(marker.reason) }
+  }
+  const time = typeof marker.lastSuccessAt === 'string' ? Date.parse(marker.lastSuccessAt) : NaN
+  if (!Number.isFinite(time) || time > now.getTime()) {
+    return { ok: false, reason: 'missing_last_success' }
+  }
+  // The nightly audit covers yesterday. A weekday holiday cannot make a
+  // Thursday marker late on the following Monday morning.
+  const yesterday = formatTaipeiDate(new Date(now.getTime() - 86400000))
+  const expected = resolveLastTradingDayKey(yesterday)
+  const lastSuccess = new Date(time)
+  const ok = formatTaipeiDate(lastSuccess) >= expected
+  return { ok, reason: ok ? 'fresh' : 'stale_marker', expected, lastSuccessAt: lastSuccess.toISOString() }
+}
+
 function evaluateCronMarker(marker, config, now) {
   if (!marker) return { ok: false, reason: 'missing_marker' }
+  if (config.cadence === 'trading') return evaluateWarmMarker(marker, now)
 
   const lastAttemptStatus = String(marker.lastAttemptStatus || '').trim()
   if (lastAttemptStatus && lastAttemptStatus !== 'success') {
@@ -646,14 +689,15 @@ async function checkTimers(checks, { runCommand }) {
   })
 }
 
-async function checkCronMarkers(checks, { readMarker, now }) {
-  for (const config of CRON_MARKER_JOBS) {
+async function checkCronMarkers(checks, { readMarker, now }, jobs = CRON_MARKER_JOBS) {
+  for (const config of jobs) {
+    const warm = config.cadence === 'trading'
     try {
-      const marker = await readMarker(config.job, { access: config.access, logger: console })
+      const marker = await readMarker(config.job, { access: config.access, logger: warm ? { warn() {} } : console })
       const evaluation = evaluateCronMarker(marker, config, now)
       addCheck(checks, {
         id: `cron-marker-${config.job}`,
-        label: `${config.job} last-success marker is fresh`,
+        label: warm ? `${config.job} ${evaluation.reason}` : `${config.job} last-success marker is fresh`,
         ok: evaluation.ok,
         details: evaluation,
       })
@@ -662,7 +706,7 @@ async function checkCronMarkers(checks, { readMarker, now }) {
         id: `cron-marker-${config.job}`,
         label: `${config.job} last-success marker is readable`,
         ok: false,
-        details: { error: error?.message || String(error), code: error?.code || null },
+        details: warm ? { reason: 'unreadable_marker' } : { error: error?.message || String(error), code: error?.code || null },
       })
     }
   }
@@ -1379,6 +1423,15 @@ export function renderMarkdownReport(report) {
   for (const check of report.checks) {
     const mark = check.status === 'pass' ? 'PASS' : check.status === 'warn' ? 'WARN' : 'FAIL'
     lines.push(`- [${mark}] ${check.label}`)
+    if (check.id?.startsWith('cron-marker-warm-finmind-') && check.details?.gaps) {
+      const gaps = check.details.gaps
+      for (const key of ['unknownEmpty', 'incomplete', 'coverageGaps']) {
+        const { count, missingDays } = gaps[key]
+        const days = missingDays.map(n => n === null ? '未知' : n + ' 天')
+        lines.push(`  ${key} ${count} 檔` + (count ? '，缺 ' + days.join('、') : ''))
+      }
+      lines.push(`  失敗 ${gaps.failures} 檔，延後 ${gaps.deferred} 檔，未寫入 ${gaps.cacheMissing} 檔`)
+    }
     if (check.id === 'data-disk-free-space') {
       const filesystem = check.details?.filesystem || {}
       const sizes = check.details?.sizes || {}
@@ -1607,6 +1660,17 @@ async function localHealth(root, now, outputDir, writeFiles) {
     }
     addCheck(checks, {id, label: id, ok, details: {market, yesterday}})
   }
+  await checkCronMarkers(checks, {
+    now,
+    readMarker: async job => {
+      try {
+        return JSON.parse(await readFile(path.join(root, getLastSuccessBlobKey(job)), 'utf8'))
+      } catch (error) {
+        if (error.code === 'ENOENT') return null
+        throw error
+      }
+    },
+  }, warmMarkerJobs)
   const summary = summarize(checks)
   const report = {ok:summary.ok, generatedAt:now.toISOString(),apiOrigin:'local',publicOrigin:'local',summary,checks}
   const output = writeFiles === false ? null : await writeReports(report, outputDir)

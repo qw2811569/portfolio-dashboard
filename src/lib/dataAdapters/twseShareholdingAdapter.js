@@ -729,8 +729,10 @@ export async function fetchShareholdingFromOfficial(stockCode, options = {}) {
 
   const otcRows = await fetchOtcShareholding(code, options).catch((error) => {
     if (listedError) throw listedError
-    if (listedDegraded) throw error
-    return listedRows
+    // A clean TWSE miss cannot establish that TPEx also had no rows.
+    throw Object.assign(new Error('TPEx shareholding range failed', { cause: error }), {
+      reason: 'tpex-failed',
+    })
   })
   if (otcRows.length > 0) return otcRows
   if (listedError) throw listedError

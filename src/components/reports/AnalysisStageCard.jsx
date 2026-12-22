@@ -24,12 +24,9 @@ export function AnalysisStageCard({ report }) {
   const shareholdingPendingCodes = Array.isArray(confirmation?.shareholdingPendingCodes)
     ? confirmation.shareholdingPendingCodes
     : []
-  // On a t1-confirmed report the only "pending" left is best-effort 大戶 (TDCC weekly), so
-  // label those codes as "大戶持股尚未確認" — NOT generic "待確認標的", which would contradict
-  // the green confirmed badge and read as if the report is still incomplete.
   const isConfirmed = String(report.analysisStage || '').trim() === 't1-confirmed'
   const pendingLabelCodes = isConfirmed ? shareholdingPendingCodes : pendingCodes
-  const pendingLabelPrefix = isConfirmed ? '大戶持股尚未確認' : '待確認標的'
+  const pendingLabelPrefix = isConfirmed ? '外資持股尚未確認' : '待確認標的'
 
   return h(
     Card,

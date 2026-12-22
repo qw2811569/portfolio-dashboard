@@ -246,6 +246,11 @@ export async function callAiRaw({ system, messages, maxTokens = 3000, allowThink
     data = await response.json()
   } catch (err) {
     if (err.name === 'AbortError') throw new Error('AI API 逾時（120秒），請稍後再試')
+    if (!response.ok) {
+      throw Object.assign(new Error(`AI request failed (${response.status})`), {
+        status: response.status,
+      })
+    }
     throw err
   } finally {
     clearTimeout(timer)
@@ -256,7 +261,7 @@ export async function callAiRaw({ system, messages, maxTokens = 3000, allowThink
       data?.error ||
       data?.detail ||
       `AI request failed (${response.status})`
-    throw new Error(detail)
+    throw Object.assign(new Error(detail), { status: response.status })
   }
   const payload = data && typeof data === 'object' ? data : {}
   return { ...payload, model: payload.model || config.model }

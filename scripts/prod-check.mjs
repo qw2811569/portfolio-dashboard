@@ -338,6 +338,7 @@ async function hasNewerCronCompletion({
         const outDay = dateOf(rawDate, today)
         if (
           outDay &&
+          outDay >= errDay &&
           ((outInfo.mtimeMs <= now && outInfo.mtimeMs > errMs) || (hasDatedErr && outDay > errDay))
         ) {
           return true
@@ -395,8 +396,9 @@ async function cronLogCounts(logs, data, today, now) {
       if (time !== null) prevTime = time
       const isTerminal = /^(?:\[cron:[^\]]+\]\s+)?daily job:/i.test(line)
       const tag = line.match(/^\[([^\]]+)\]/)?.[1]
-      if (tag === expectedTag) {
-        const rest = line.slice(tag.length + 2)
+      const matchesJob = tag === expectedTag || (!tag && /^daily job:/i.test(line))
+      if (matchesJob) {
+        const rest = tag ? line.slice(tag.length + 2) : line
         if (meta.rule.pattern.test(rest) && (time === null || time >= since)) {
           if (time === null) {
             segment.untimed += 1

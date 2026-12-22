@@ -352,6 +352,50 @@ describe('runMorningNoteWorker failure honesty', () => {
     expect(marker.error).not.toContain('secret-token-value-999')
   })
 
+  it('records numeric HTTP status code without leaking response body on AI 429/503 failures', async () => {
+    await seedLocalEnv()
+    const snapshot429 = await runMorningNoteWorker({
+      now: runNow,
+      fetchImpl: vi.fn(async () => new Response(JSON.stringify({ events: [] }))),
+      callAiRawImpl: vi.fn(async () => {
+        throw Object.assign(new Error('rate limit secret-body-429'), { status: 429 })
+      }),
+      logger: { info: vi.fn(), warn: vi.fn() },
+    })
+
+    expect(snapshot429.status).toBe('failed')
+    const marker429 = JSON.parse(
+      await readFile(path.join(tempDir, 'last-success-morning-note.json'), 'utf8')
+    )
+    expect(marker429.lastSuccessAt).toBe(prevSuccessAt)
+    expect(marker429.error).toContain('ai_generation_failed')
+    expect(marker429.error).toContain('status=429')
+    expect(marker429.error).not.toContain('secret-body-429')
+
+    const alerts = (await readFile(path.join(tempDir, 'alerts.jsonl'), 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+    expect(alerts.at(-1)?.error).toContain('status=429')
+    expect(alerts.at(-1)?.error).not.toContain('secret-body-429')
+
+    const snapshot503 = await runMorningNoteWorker({
+      now: runNow,
+      fetchImpl: vi.fn(async () => new Response(JSON.stringify({ events: [] }))),
+      callAiRawImpl: vi.fn(async () => {
+        throw new Error('AI request failed (503)')
+      }),
+      logger: { info: vi.fn(), warn: vi.fn() },
+    })
+
+    expect(snapshot503.status).toBe('failed')
+    const marker503 = JSON.parse(
+      await readFile(path.join(tempDir, 'last-success-morning-note.json'), 'utf8')
+    )
+    expect(marker503.error).toContain('ai_generation_failed')
+    expect(marker503.error).toContain('status=503')
+  })
+
   it('records accuracy_gate_blocked without raw blockedReason or writing a failed snapshot', async () => {
     await seedLocalEnv()
     const callAiRawImpl = buildPromptAwareAi((prompt) => ({

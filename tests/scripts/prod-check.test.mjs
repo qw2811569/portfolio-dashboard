@@ -1149,6 +1149,59 @@ it('clears an old cron error when a newer run completed silently', () => {
   expect(check().valuation.status).toBe('log_error')
 })
 
+it('counts untagged daily job failures in cron-*.err.log while keeping audit exit 3 non-failing and ignoring foreign tags', () => {
+  warmTree()
+  write('data/valuation/sample.json', { computedAt: '2026-12-13' })
+  write('data/server-health/latest.md', 'report', '2026-12-13')
+  write('data/snapshot/morning-note/2026-12-11.json', {})
+  write(
+    'logs/cron-compute-valuations.err.log',
+    '2026-12-13T07:16:00+08:00 daily job: worker or storage failed\n'
+  )
+  write(
+    'logs/cron-warm-finmind-dataset-price.err.log',
+    '2026-12-13T17:50:00+08:00 daily job: incomplete or deferred\n'
+  )
+  write(
+    'logs/cron-server-health.err.log',
+    [
+      '2026-12-11T02:01:00+08:00 daily job: worker or storage failed',
+      '2026-12-12T02:01:00+08:00 daily job: incomplete or deferred',
+    ].join('\n')
+  )
+  write(
+    'logs/cron-morning-note.err.log',
+    '2026-12-13T08:31:00+08:00 [cron:other-job] daily job: worker or storage failed\n'
+  )
+  write('logs/pd-api.err.log', 'daily job: worker or storage failed\n')
+  const items = check()
+  expect(items.valuation.status).toBe('log_error')
+  expect(items['finmind-day-cache'].status).toBe('log_error')
+  expect(items['ops-health'].status).toBe('ok')
+  expect(items['morning-note'].status).toBe('ok')
+})
+
+it('does not let an older-day backfill completion in cron-*.out.log clear a newer failure', () => {
+  write('data/snapshot/morning-note/2026-12-11.json', {})
+  write(
+    'logs/cron-morning-note.err.log',
+    '2026-12-13T08:31:00+08:00 [cron:morning-note] daily job: worker or storage failed\n',
+    '2026-12-13T08:31:00+08:00'
+  )
+  write(
+    'logs/cron-morning-note.out.log',
+    'morning-note 2026-12-08 completed\n',
+    '2026-12-13T09:00:00+08:00'
+  )
+  expect(check()['morning-note'].status).toBe('log_error')
+  write(
+    'logs/cron-morning-note.out.log',
+    'morning-note 2026-12-13 completed\n',
+    '2026-12-13T09:05:00+08:00'
+  )
+  expect(check()['morning-note'].status).toBe('ok')
+})
+
 it('does not hide a stale or missing dataset behind a fresh one', () => {
   for (const dataset of ['price', 'institutional', 'margin', 'valuation'])
     write('data/finmind-cache/day/' + dataset + '/x/2026-12-11.json', {})

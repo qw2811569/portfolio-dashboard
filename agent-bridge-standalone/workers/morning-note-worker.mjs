@@ -47,11 +47,32 @@ const KNOWN_FAILURE_REASONS = Object.freeze([
 const noteFailureError = new WeakMap()
 const snapshotFailureError = new WeakMap()
 
+function resolveHttpStatus(error) {
+  for (const candidate of [error?.status, error?.statusCode, error?.response?.status]) {
+    const code =
+      typeof candidate === 'number'
+        ? candidate
+        : typeof candidate === 'string' && /^\d{3}$/.test(candidate.trim())
+          ? Number.parseInt(candidate.trim(), 10)
+          : NaN
+    if (Number.isInteger(code) && code >= 400 && code <= 599) return code
+  }
+  const match =
+    typeof error?.message === 'string' && error.message.match(/^AI request failed \((\d{3})\)$/)
+  if (match) {
+    const code = Number.parseInt(match[1], 10)
+    if (Number.isInteger(code) && code >= 400 && code <= 599) return code
+  }
+  return null
+}
+
 function resolveSafeDiagnostic(error) {
   if (error?.message === 'AI API 逾時（120秒），請稍後再試') {
     return 'name=Error code=UNKNOWN message=operation timed out'
   }
-  return safeDiagnostic(error, 'morning-note error')
+  const base = safeDiagnostic(error, 'morning-note error')
+  const httpStatus = resolveHttpStatus(error)
+  return httpStatus ? `${base} status=${httpStatus}` : base
 }
 
 function buildSafeMorningNoteError(snapshot, causeError) {

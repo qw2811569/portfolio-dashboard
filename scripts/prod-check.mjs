@@ -361,11 +361,13 @@ async function cronLogCounts(logs, data, today, now) {
     const info = await nonempty(file)
     if (!info || info.mtimeMs < since) continue
     let segment = { dated: 0, untimed: 0, lastErrorTime: null }
+    let lastFailed = null
     let prevEnded = false
     let segmentPid = null
     let prevTime = null
     const gapMs = (meta.limitMinutes + 15) * 60_000
     const expectedTag = 'cron:' + meta.job
+    const isAuditJob = meta.job === 'server-health' || meta.job === 'deep-scan'
     const lines = createInterface({
       input: fs.createReadStream(file, { end: info.size - 1 }),
       crlfDelay: Infinity,
@@ -393,21 +395,23 @@ async function cronLogCounts(logs, data, today, now) {
       if (time !== null) prevTime = time
       const isTerminal = /^(?:\[cron:[^\]]+\]\s+)?daily job:/i.test(line)
       const tag = line.match(/^\[([^\]]+)\]/)?.[1]
-      if (
-        tag === expectedTag &&
-        meta.rule.pattern.test(line.slice(tag.length + 2)) &&
-        (time === null || time >= since)
-      ) {
-        if (time === null) {
-          segment.untimed += 1
-        } else {
-          segment.dated += 1
-          segment.lastErrorTime = time
+      if (tag === expectedTag) {
+        const rest = line.slice(tag.length + 2)
+        if (meta.rule.pattern.test(rest) && (time === null || time >= since)) {
+          if (time === null) {
+            segment.untimed += 1
+          } else {
+            segment.dated += 1
+            segment.lastErrorTime = time
+          }
+          lastFailed = { ...segment }
+        } else if (isAuditJob && /daily job: incomplete or deferred/i.test(rest)) {
+          lastFailed = null
         }
       }
       prevEnded = isTerminal
     }
-    if (!segment.dated && !segment.untimed) continue
+    if (!lastFailed) continue
     const cleared = await hasNewerCronCompletion({
       job: meta.job,
       data,
@@ -416,12 +420,13 @@ async function cronLogCounts(logs, data, today, now) {
       hasOutFile: fileSet.has(meta.outFile),
       today,
       now,
-      errMs: segment.lastErrorTime ?? info.mtimeMs,
-      hasDatedErr: segment.lastErrorTime !== null,
+      errMs: lastFailed.lastErrorTime ?? info.mtimeMs,
+      hasDatedErr: lastFailed.lastErrorTime !== null,
     })
     if (cleared) continue
-    if (segment.dated) dated[meta.rule.tag] = (dated[meta.rule.tag] ?? 0) + segment.dated
-    if (segment.untimed) untimed[meta.rule.tag] = (untimed[meta.rule.tag] ?? 0) + segment.untimed
+    if (lastFailed.dated) dated[meta.rule.tag] = (dated[meta.rule.tag] ?? 0) + lastFailed.dated
+    if (lastFailed.untimed)
+      untimed[meta.rule.tag] = (untimed[meta.rule.tag] ?? 0) + lastFailed.untimed
   }
   return { dated, untimed }
 }

@@ -1063,6 +1063,12 @@ it('reads only the latest run segment of each cron-*.err.log', () => {
       '2026-12-12T07:15:05+08:00 compute-valuations warn DeprecationWarning DEP0040',
     ].join('\n')
   )
+  write('data/cron-runs/compute-valuations/2026-12-12.json', {
+    job: 'compute-valuations',
+    day: '2026-12-12',
+    ok: true,
+    finishedAt: '2026-12-12T07:16:00+08:00',
+  })
   write(
     'logs/cron-warm-finmind-dataset-price.err.log',
     [
@@ -1082,6 +1088,28 @@ it('reads only the latest run segment of each cron-*.err.log', () => {
   expect(items['ops-health'].status).toBe('ok')
   expect(items['finmind-day-cache'].status).toBe('log_error')
   expect(items['finmind-day-cache'].detail).toContain('1 次')
+})
+
+it('retains prior cron failure when a later run is busy or exits without completing', () => {
+  write('data/valuation/sample.json', { computedAt: '2026-12-13' })
+  write('data/snapshot/morning-note/2026-12-11.json', {})
+  write(
+    'logs/cron-compute-valuations.err.log',
+    [
+      '2026-12-11T07:16:00+08:00 [cron:compute-valuations] daily job: worker or storage failed',
+      '2026-12-12T07:15:02+08:00 [cron:compute-valuations] daily job: busy',
+    ].join('\n')
+  )
+  write(
+    'logs/cron-morning-note.err.log',
+    [
+      '2026-12-11T08:31:00+08:00 [cron:morning-note] daily job: worker or storage failed',
+      '2026-12-12T08:30:05+08:00 morning-note warn DeprecationWarning DEP0040',
+    ].join('\n')
+  )
+  const items = check()
+  expect(items.valuation.status).toBe('log_error')
+  expect(items['morning-note'].status).toBe('log_error')
 })
 
 it('clears an old cron error when a newer run completed silently', () => {

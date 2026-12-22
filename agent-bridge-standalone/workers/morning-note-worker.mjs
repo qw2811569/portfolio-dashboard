@@ -933,7 +933,9 @@ async function main() {
     })
     console.log(JSON.stringify(snapshot, null, 2))
   } catch (error) {
-    await appendMorningNoteAlert(buildAlertPayload({ error, now: new Date() }))
+    await appendMorningNoteAlert(
+      buildAlertPayload({ error: buildSafeThrownError(error), now: new Date() })
+    )
     console.error('[morning-note-worker] fatal error:', error)
     process.exitCode = 1
   }

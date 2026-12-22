@@ -3,7 +3,7 @@
 # or the text of an owner ruling. The guard is tools/public-guard in jcv-ops.
 guard="${JCV_PUBLIC_GUARD:-/Volumes/JCV-Projects/tools/public-guard/public_guard.py}"
 if [ ! -f "$guard" ]; then
-  echo "public-guard is not installed here ($guard). The PR scope workflow checks this push." >&2
+  echo "public-guard is not installed here ($guard). The PR scope workflow checks it when a pull request to main is open." >&2
   exit 0
 fi
 exec python3 -I -B "$guard" pre-push "$2"

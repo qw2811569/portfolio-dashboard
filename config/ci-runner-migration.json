@@ -123,7 +123,7 @@
     "runner-cancel-canary.yml": "69fe79bf42416a75c085c621273d02df185fc2d37ed333cb474f970fe6f82efb",
     "visual-canonical-gate.yml": "462e69352793c5a971aa3e0ba09939e85d9412798c2efb995b38b5ae7846fec5",
     "weekly-health.yml": "1af7f62944b2b365da6922030e42cd2fc9b96e7a5c6f147821d885ebc87bd336",
-    "pr-scope.yml": "889dbb67698b1e7dcb06ec96df4f8cfda99bc20c4ff5c5e79745a47955321d44",
+    "pr-scope.yml": "0f1fc57566c039ae1a362fa9442bf1d45f445a8f0ad1e0cd8aab377ca13699e7",
     "ci-hosted-fallback.yml": "8af9732fd5f4745a5614a75238445ec1be2bdd4e2a42810fba8ee2ecf2e822bb"
   }
 }

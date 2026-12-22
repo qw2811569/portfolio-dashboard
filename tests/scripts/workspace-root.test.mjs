@@ -16,7 +16,7 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resolveWorkspaceRoot } from '../../scripts/lib/workspace-root.mjs'
 
 /** 被取代的舊寫法，逐字保留以供對照。 */
@@ -119,5 +119,36 @@ describe('resolveWorkspaceRoot', () => {
       process.env.WORKSPACE_ROOT = blank
       expect(resolveWorkspaceRoot(url, levelsUp)).toBe(legacyRoot(url, levelsUp))
     }
+  })
+
+  describe('mac-mini SSD-only 模式：資料目錄已經宣告，狀態根就是它的上一層', () => {
+    const release =
+      'file:///ssd/runtime/portfolio-dashboard/releases/abc-123/agent-bridge-standalone/workers/snapshot-worker.mjs'
+
+    beforeEach(() => {
+      vi.stubEnv('PD_STORAGE_LOCAL_ONLY', '1')
+      vi.stubEnv('STORAGE_LOCAL_DATA_DIR', '/ssd/runtime/portfolio-dashboard/data')
+    })
+    afterEach(() => vi.unstubAllEnvs())
+
+    it('不進 release，走不走 symlink 都一樣', () => {
+      expect(resolveWorkspaceRoot(release, 2)).toBe('/ssd/runtime/portfolio-dashboard')
+      const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'ws-ssd-')))
+      mkdirSync(path.join(root, 'r1'))
+      symlinkSync(path.join(root, 'r1'), path.join(root, 'current'))
+      expect(resolveWorkspaceRoot(release, 2, path.join(root, 'current'))).toBe(
+        '/ssd/runtime/portfolio-dashboard'
+      )
+    })
+
+    it('有宣告 WORKSPACE_ROOT 時仍以它為準', () => {
+      process.env.WORKSPACE_ROOT = '/srv/state'
+      expect(resolveWorkspaceRoot(release, 2)).toBe('/srv/state')
+    })
+
+    it.each(['', 'data'])('資料目錄是「%s」時不猜，直接拒絕', (dir) => {
+      vi.stubEnv('STORAGE_LOCAL_DATA_DIR', dir)
+      expect(() => resolveWorkspaceRoot(release, 2)).toThrow('absolute STORAGE_LOCAL_DATA_DIR')
+    })
   })
 })

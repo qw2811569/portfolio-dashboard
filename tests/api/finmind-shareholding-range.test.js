@@ -226,7 +226,9 @@ describe('#1327 actual handler range measurement', () => {
     })
     expect(probe.calls.length - cold).toBe(1)
     expect(probe.calls.every((call) => !/\((Sat|Sun)\)/.test(call.date))).toBe(true)
-    expect(shifted.provenance.freshness).toBe('cached')
+    expect(queryFinMindDataset).not.toHaveBeenCalled()
+    expect(shifted.rangeCoverage.missingDays).toEqual([hole])
+    expect(shifted.provenance.freshness).toBe('fallback')
     await expect(
       readFile(path.join(fixture.root, 'day/shareholding/2330', `${hole}.json`))
     ).rejects.toMatchObject({ code: 'ENOENT' })

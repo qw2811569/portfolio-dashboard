@@ -194,13 +194,10 @@ export function buildDailyStageMeta(report = null) {
     const base = expectedLabel
       ? `已用 FinMind ${expectedLabel} 的收盤後資料確認`
       : '已用 FinMind 的收盤後資料確認'
-    // Best-effort honesty: the report confirms on daily-core data (法人/估值/融資), but
-    // 大戶持股 (TDCC, weekly + Sponsor-gated) is often not yet refreshed for this date. Say so
-    // rather than imply everything is fresh — otherwise a green "已確認" silently hides stale
-    // 大戶 (freshness-contract R3). The core confirmation is still genuine.
+    // Core confirmation does not require the daily foreign shareholding dataset.
     return {
       badgeColor: 'positive',
-      summary: shareholdingPendingCount > 0 ? `${base}（大戶持股尚未確認）` : base,
+      summary: shareholdingPendingCount > 0 ? `${base}（外資持股尚未確認）` : base,
     }
   }
 

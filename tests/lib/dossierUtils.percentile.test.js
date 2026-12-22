@@ -7,7 +7,7 @@ import { buildDailyAnalysisRequest } from '../../src/lib/dailyAnalysisRuntime.js
 
 describe('dossierUtils nullable percentile boundary', () => {
   it('does not turn a missing percentile into a fabricated zero percentile', () => {
-    const text = buildFinMindChipContext({ valuation: [{ per: 15, pbr: 3.1 }] })
+    const text = buildFinMindChipContext({ valuation: [{ date: '2026-08-01', per: 15, pbr: 3.1 }] })
 
     expect(text).toContain('PER=15.0（缺 5y 資料）')
     expect(text).not.toContain('0 分位')
@@ -19,7 +19,7 @@ describe('dossierUtils nullable percentile boundary', () => {
         code: '2330',
         name: '台積電',
         position: { qty: 1, cost: 10, price: 15, value: 15, pnl: 5, pct: 50 },
-        finmind: { valuation: [{ per: 15, pbr: 3.1 }] },
+        finmind: { valuation: [{ date: '2026-08-01', per: 15, pbr: 3.1 }] },
       },
       {},
       { compact: true }

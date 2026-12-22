@@ -2161,12 +2161,19 @@ function buildHoldingPrompt({
   blind = false,
   maxChars = 2200,
   maxEntries = 5,
+  now = null,
+  referenceDate = null,
 } = {}) {
   const entries = dossiers.map((dossier) => {
     const change = changes.find((item) => item.code === dossier.code)
     // 共用研究不在這裡嵌入——它是獨立、獨立預算的一段（見呼叫端 sharedResearchContext），
     // 不跟著這裡的持股權重排序被砍掉。見 shared-research.js R6 fix #3。
-    const text = buildDailyHoldingDossierContext(dossier, change, { blind, compact: true })
+    const text = buildDailyHoldingDossierContext(dossier, change, {
+      blind,
+      compact: true,
+      now,
+      referenceDate,
+    })
     return {
       key: dossier.code,
       code: dossier.code,
@@ -2272,7 +2279,7 @@ async function runStockSignalRepairBatches({
     const dossier = dossierByCode.get(String(target.code)) || null
     return {
       ...target,
-      contextLines: buildBatchTargetContextLines({ dossier, change: target }),
+      contextLines: buildBatchTargetContextLines({ dossier, change: target, referenceDate: today }),
     }
   })
   const batches = chunkStockSignalTargets(enriched, STOCK_SIGNALS_PRIMARY_BATCH_SIZE)
@@ -2682,6 +2689,7 @@ export async function generateDailyAnalysisForPortfolio(
     holdingSummary: buildHoldingPrompt({
       dossiers: dailyDossiers,
       changes,
+      now,
     }),
     sharedResearchContext:
       sharedResearchSelection.status === 'ok' ? sharedResearchSelection.text : '',

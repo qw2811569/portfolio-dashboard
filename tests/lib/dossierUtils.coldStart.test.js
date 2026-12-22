@@ -8,15 +8,21 @@ describe('dossierUtils cold start summary', () => {
       '2308',
       {
         institutional: [
-          { foreign: 1000, investment: 200 },
-          { foreign: 500, investment: 0 },
+          { date: '2026-03-30', foreign: 1000, investment: 200 },
+          { date: '2026-03-27', foreign: 500, investment: 0 },
         ],
-        valuation: [{ per: 18.5, pbr: 4.1 }],
-        margin: [{ marginBalance: 12000 }, { marginBalance: 11800 }],
+        valuation: [{ date: '2026-03-30', per: 18.5, pbr: 4.1 }],
+        margin: [
+          { date: '2026-03-30', marginBalance: 12000 },
+          { date: '2026-03-27', marginBalance: 11800 },
+        ],
         revenue: [{ revenueMonth: '2026/03', revenueYoY: 22.5, revenueMoM: 4.2 }],
         balanceSheet: [{ totalAssets: 1000, totalLiabilities: 400, debtRatio: 40 }],
         cashFlow: [{ operatingCF: 180, investingCF: -30, financingCF: -20 }],
-        shareholding: [{ foreignShareRatio: 23.5 }, { foreignShareRatio: 22.9 }],
+        shareholding: [
+          { date: '2026-03-30', foreignShareRatio: 23.5 },
+          { date: '2026-03-27', foreignShareRatio: 22.9 },
+        ],
       },
       [{ date: '2026-03-30', title: '台達電法說會' }],
       getTopKnowledgeRules({ maxItems: 10 })

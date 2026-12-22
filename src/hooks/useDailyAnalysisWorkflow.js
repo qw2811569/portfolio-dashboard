@@ -1224,7 +1224,10 @@ export function useDailyAnalysisWorkflow({
                 Number(change?.price || dossier?.position?.price || 0) *
                   // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
                   Number(dossier?.position?.qty || 0),
-              text: buildDailyHoldingDossierContext(dossier, change, { compact: true }),
+              text: buildDailyHoldingDossierContext(dossier, change, {
+                compact: true,
+                referenceDate: today,
+              }),
             }
           })
           const holdingSummaryBudget =
@@ -1392,6 +1395,7 @@ ${losers
                         text: buildDailyHoldingDossierContext(dossier, change, {
                           blind: true,
                           compact: true,
+                          referenceDate: today,
                         }),
                       }
                     }),
@@ -1634,7 +1638,11 @@ ${losers
                   const dossier = dossierByCodeForBatch.get(code) || null
                   const framework = frameworkByCode.get(code)?.framework || null
                   const persona = selectPersona(dossier?.stockMeta || dossier?.meta || {})
-                  const baseContext = buildBatchTargetContextLines({ dossier, change })
+                  const baseContext = buildBatchTargetContextLines({
+                    dossier,
+                    change,
+                    referenceDate: today,
+                  })
                   const frameworkLine = framework?.mode
                     ? `框架 ${framework.mode}${framework.reason ? `：${framework.reason}` : ''}`
                     : ''
@@ -1721,7 +1729,11 @@ ${losers
               const code = String(target.code)
               const dossier = dossierByCodeForBatch.get(code) || null
               const change = changeByCodeForBatch.get(code) || null
-              const contextLines = buildBatchTargetContextLines({ dossier, change })
+              const contextLines = buildBatchTargetContextLines({
+                dossier,
+                change,
+                referenceDate: todayMarketDate,
+              })
               return { ...target, contextLines }
             })
             const batches = chunkStockSignalTargets(

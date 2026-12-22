@@ -30,6 +30,7 @@ import {
 } from './holdingDisplayMetrics.js'
 import { todayStorageDate } from './datetime.js'
 import { sumInstitutionalLots } from './institutionalUnits.js'
+import { resolveDatedDailySeries } from './promptDailyAsOf.js'
 
 function compactPromptText(value, limit = 48) {
   const text = String(value || '')
@@ -214,7 +215,7 @@ export function mergeThesesIntoHoldingDossiers(holdingDossiers = [], theses = []
 
 function buildCompactFinMindSummary(
   finmind,
-  { debugLabel = '', suppressRevenue = false, ...valuationOptions } = {}
+  { debugLabel = '', suppressRevenue = false, now = null, referenceDate = null, ...valuationOptions } = {}
 ) {
   if (debugLabel && shouldDebugFinMindPromptCoverage()) {
     console.warn('[finmind-summary]', {
@@ -237,34 +238,62 @@ function buildCompactFinMindSummary(
   }
 
   const parts = []
+  const asOfOptions = { now, referenceDate }
 
   if (finmind.institutional?.length > 0) {
-    const recent5 = finmind.institutional.slice(0, 5)
-    const foreignLots = sumInstitutionalLots(recent5, 'foreign')
-    const investmentLots = sumInstitutionalLots(recent5, 'investment')
-    // null = no published data → 'NA', not '+0' (Codex 股張 adversarial R1 #2).
-    if (foreignLots != null || investmentLots != null) {
-      const fmtL = (n) => (n == null ? 'NA' : formatSignedNumber(n))
-      parts.push(`法人5日 外資${fmtL(foreignLots)} 投信${fmtL(investmentLots)}`)
+    const instSeries = resolveDatedDailySeries(finmind.institutional, {
+      ...asOfOptions,
+      dateSelection: 'max',
+      windowSize: 5,
+    })
+    if (instSeries) {
+      const recent5 = instSeries.rows.slice(0, 5)
+      const foreignLots = sumInstitutionalLots(recent5, 'foreign')
+      const investmentLots = sumInstitutionalLots(recent5, 'investment')
+      // null = no published data → 'NA', not '+0' (Codex 股張 adversarial R1 #2).
+      if (foreignLots != null || investmentLots != null) {
+        const fmtL = (n) => (n == null ? 'NA' : formatSignedNumber(n))
+        parts.push(
+          `法人5日 外資${fmtL(foreignLots)} 投信${fmtL(investmentLots)}(${instSeries.asOf.text})`
+        )
+      }
     }
   }
 
   if (finmind.valuation?.length > 0) {
-    const valuation = buildCompactValuationParts(finmind, {
-      debugLabel,
-      code: debugLabel,
-      ...valuationOptions,
-    }).join(' ')
-    if (valuation) parts.push(valuation)
+    const valSeries = resolveDatedDailySeries(finmind.valuation, asOfOptions)
+    if (valSeries) {
+      const datedFinMind = { ...finmind, valuation: valSeries.rows }
+      const datedDossier =
+        valuationOptions?.dossier && typeof valuationOptions.dossier === 'object'
+          ? {
+              ...valuationOptions.dossier,
+              finmind: {
+                ...(valuationOptions.dossier.finmind || {}),
+                valuation: valSeries.rows,
+              },
+            }
+          : valuationOptions.dossier
+      const valuation = buildCompactValuationParts(datedFinMind, {
+        debugLabel,
+        code: debugLabel,
+        ...valuationOptions,
+        dossier: datedDossier,
+      }).join(' ')
+      if (valuation) parts.push(`${valuation} (${valSeries.asOf.text})`)
+    }
   }
 
   if (finmind.margin?.length > 1) {
-    // ROOT-A: only compute the delta when BOTH balances are real. A missing
-    // balance is now null (not 0) — `|| 0` here would fabricate a 融資 collapse.
-    const latestBal = toNullableNumber(finmind.margin[0]?.marginBalance)
-    const prevBal = toNullableNumber(finmind.margin[1]?.marginBalance)
-    if (latestBal != null && prevBal != null) {
-      parts.push(`融資${formatSignedNumber(latestBal - prevBal)}張`)
+    const marginSeries = resolveDatedDailySeries(finmind.margin, asOfOptions)
+    if (marginSeries && marginSeries.rows.length > 1) {
+      // ROOT-A: only compute the delta when BOTH balances are real. A missing
+      // balance is now null (not 0) — `|| 0` here would fabricate a 融資 collapse.
+      const latestBal = toNullableNumber(marginSeries.rows[0]?.marginBalance)
+      const prevBal = toNullableNumber(marginSeries.rows[1]?.marginBalance)
+      if (latestBal != null && prevBal != null) {
+        parts.push(`融資${formatSignedNumber(latestBal - prevBal)}張(${marginSeries.asOf.text})`)
+      }
     }
   }
 
@@ -331,13 +360,17 @@ function buildCompactFinMindSummary(
   }
 
   if (finmind.shareholding?.length > 0) {
-    const latest = finmind.shareholding[0]
-    const prev = finmind.shareholding[1]
-    const ratio = toNullableNumber(latest?.foreignShareRatio)
-    const prevRatio = toNullableNumber(prev?.foreignShareRatio)
-    if (ratio != null) {
-      const delta = prevRatio != null ? `${formatSignedNumber(ratio - prevRatio, 2)}pp` : null
-      parts.push(`外資持股 ${ratio.toFixed(2)}%${delta ? `(${delta})` : ''}`)
+    const shareSeries = resolveDatedDailySeries(finmind.shareholding, asOfOptions)
+    if (shareSeries) {
+      const latest = shareSeries.rows[0]
+      const prev = shareSeries.rows[1]
+      const ratio = toNullableNumber(latest?.foreignShareRatio)
+      const prevRatio = toNullableNumber(prev?.foreignShareRatio)
+      if (ratio != null) {
+        const delta = prevRatio != null ? `${formatSignedNumber(ratio - prevRatio, 2)}pp` : null
+        const detail = delta ? `${delta}，${shareSeries.asOf.text}` : shareSeries.asOf.text
+        parts.push(`外資持股 ${ratio.toFixed(2)}%(${detail})`)
+      }
     }
   }
 
@@ -365,7 +398,7 @@ function buildRuleSkipLogger(code, lane = 'knowledge-base') {
 export function buildDailyHoldingDossierContext(
   dossier,
   change,
-  { blind = false, compact = false } = {}
+  { blind = false, compact = false, now = null, referenceDate = null } = {}
 ) {
   if (!dossier) return ''
   const position = dossier.position || {}
@@ -429,6 +462,8 @@ export function buildDailyHoldingDossierContext(
     dossier,
     position,
     suppressRevenue: suppressFinmindRevenue,
+    now,
+    referenceDate,
   })
 
   if (compact) {
@@ -469,6 +504,8 @@ export function buildDailyHoldingDossierContext(
         code: dossier.code,
         dossier,
         position,
+        now,
+        referenceDate,
       })}`,
       knowledgeInfo ? `knowledge=${knowledgeInfo}` : '',
       summarizeFreshnessForPrompt(dossier.freshness)
@@ -566,7 +603,7 @@ export function buildColdStartDossierSummary(
   finmindData = {},
   events = [],
   knowledgeRules = [],
-  { maxChars = 2000 } = {}
+  { maxChars = 2000, now = null, referenceDate = null } = {}
 ) {
   const supplyChain = getSupplyChain(code)
   const topRules = (
@@ -585,7 +622,11 @@ export function buildColdStartDossierSummary(
     .map((event) => `${compactPromptText(event.date, 10)} ${compactPromptText(event.title, 18)}`)
     .join('；')
 
-  const finmindSummary = buildCompactFinMindSummary(finmindData, { debugLabel: code })
+  const finmindSummary = buildCompactFinMindSummary(finmindData, {
+    debugLabel: code,
+    now,
+    referenceDate,
+  })
   const supplySummary = buildSupplyChainContext(code)
   const themeSummary = buildThemeChipsText(code)
 
@@ -743,64 +784,92 @@ export function buildFinMindChipContext(finmind, options = {}) {
   }
 
   const lines = ['籌碼數據 (FinMind):']
+  const asOfOptions = {
+    now: options?.now ?? null,
+    referenceDate: options?.referenceDate ?? null,
+  }
 
   // 三大法人近 5 日合計
   if (finmind.institutional?.length > 0) {
-    const recent5 = finmind.institutional.slice(0, 5)
-    const foreignLots = sumInstitutionalLots(recent5, 'foreign')
-    const investmentLots = sumInstitutionalLots(recent5, 'investment')
-    const dealerLots = sumInstitutionalLots(recent5, 'dealer')
-    // null = no published data → 'NA', not '+0' (Codex 股張 adversarial R1 #2).
-    if (foreignLots != null || investmentLots != null || dealerLots != null) {
-      const fmtL = (n) => (n == null ? 'NA' : `${formatSignedNumber(n)}張`)
-      lines.push(
-        `  三大法人近 5 日：外資${fmtL(foreignLots)}、投信${fmtL(investmentLots)}、自營商${fmtL(dealerLots)}`
-      )
+    const instSeries = resolveDatedDailySeries(finmind.institutional, {
+      ...asOfOptions,
+      dateSelection: 'max',
+      windowSize: 5,
+    })
+    if (instSeries) {
+      const recent5 = instSeries.rows.slice(0, 5)
+      const foreignLots = sumInstitutionalLots(recent5, 'foreign')
+      const investmentLots = sumInstitutionalLots(recent5, 'investment')
+      const dealerLots = sumInstitutionalLots(recent5, 'dealer')
+      // null = no published data → 'NA', not '+0' (Codex 股張 adversarial R1 #2).
+      if (foreignLots != null || investmentLots != null || dealerLots != null) {
+        const fmtL = (n) => (n == null ? 'NA' : `${formatSignedNumber(n)}張`)
+        lines.push(
+          `  三大法人近 5 日：外資${fmtL(foreignLots)}、投信${fmtL(investmentLots)}、自營商${fmtL(dealerLots)}（${instSeries.asOf.text}）`
+        )
+      }
     }
   }
 
   // 最新 PER/PBR
   if (finmind.valuation?.length > 0) {
-    const latest = finmind.valuation[0]
-    const valuation = resolvePromptValuationSlice(finmind, options)
-    const per = Number(valuation?.pe ?? latest?.per)
-    const pbr = Number(valuation?.pbr ?? latest?.pbr)
-    const dividendYield = Number(valuation?.dividendYield ?? latest?.dividendYield)
-    const perPercentile = formatPercentile(valuation?.perPercentile?.percentile)
-    const pbrPercentile = formatPercentile(valuation?.pbrBand?.percentile)
-    const yieldPercentile = formatPercentile(valuation?.dividendYieldPercentile?.percentile)
-    const perStr =
-      Number.isFinite(per) && per > 0
-        ? perPercentile
-          ? `PER=${per.toFixed(1)}（5y ${perPercentile}）`
-          : `PER=${per.toFixed(1)}（缺 5y 資料）`
-        : ''
-    const pbrStr =
-      Number.isFinite(pbr) && pbr !== 0
-        ? pbrPercentile
-          ? `PBR=${pbr.toFixed(2)}（5y ${pbrPercentile}）`
-          : `PBR=${pbr.toFixed(2)}`
-        : ''
-    const yieldStr =
-      Number.isFinite(dividendYield) && dividendYield !== 0
-        ? yieldPercentile
-          ? `殖利率=${formatUnsignedPct(dividendYield, 2)}（5y ${yieldPercentile}）`
-          : `殖利率=${formatUnsignedPct(dividendYield, 2)}`
-        : ''
-    const metrics = [perStr, pbrStr, yieldStr].filter(Boolean).join('、')
-    if (metrics) lines.push(`  估值：${metrics}`)
+    const valSeries = resolveDatedDailySeries(finmind.valuation, asOfOptions)
+    if (valSeries) {
+      const latest = valSeries.rows[0]
+      const datedFinMind = { ...finmind, valuation: valSeries.rows }
+      const datedOptions =
+        options?.dossier && typeof options.dossier === 'object'
+          ? {
+              ...options,
+              dossier: {
+                ...options.dossier,
+                finmind: {
+                  ...(options.dossier.finmind || {}),
+                  valuation: valSeries.rows,
+                },
+              },
+            }
+          : options
+      const valuation = resolvePromptValuationSlice(datedFinMind, datedOptions)
+      const per = Number(valuation?.pe ?? latest?.per)
+      const pbr = Number(valuation?.pbr ?? latest?.pbr)
+      const dividendYield = Number(valuation?.dividendYield ?? latest?.dividendYield)
+      const perPercentile = formatPercentile(valuation?.perPercentile?.percentile)
+      const pbrPercentile = formatPercentile(valuation?.pbrBand?.percentile)
+      const yieldPercentile = formatPercentile(valuation?.dividendYieldPercentile?.percentile)
+      const perStr =
+        Number.isFinite(per) && per > 0
+          ? perPercentile
+            ? `PER=${per.toFixed(1)}（5y ${perPercentile}）`
+            : `PER=${per.toFixed(1)}（缺 5y 資料）`
+          : ''
+      const pbrStr =
+        Number.isFinite(pbr) && pbr !== 0
+          ? pbrPercentile
+            ? `PBR=${pbr.toFixed(2)}（5y ${pbrPercentile}）`
+            : `PBR=${pbr.toFixed(2)}`
+          : ''
+      const yieldStr =
+        Number.isFinite(dividendYield) && dividendYield !== 0
+          ? yieldPercentile
+            ? `殖利率=${formatUnsignedPct(dividendYield, 2)}（5y ${yieldPercentile}）`
+            : `殖利率=${formatUnsignedPct(dividendYield, 2)}`
+          : ''
+      const metrics = [perStr, pbrStr, yieldStr].filter(Boolean).join('、')
+      if (metrics) lines.push(`  估值：${metrics}（${valSeries.asOf.text}）`)
+    }
   }
 
   // 融資餘額變化
   if (finmind.margin?.length > 0) {
-    const recent = finmind.margin.slice(0, 2)
-    if (recent.length >= 2) {
+    const marginSeries = resolveDatedDailySeries(finmind.margin, asOfOptions)
+    if (marginSeries && marginSeries.rows.length >= 2) {
       // ROOT-A: skip when either balance is unknown (null) — `|| 0` fabricated a collapse.
-      const latestBal = toNullableNumber(recent[0].marginBalance)
-      const prevBal = toNullableNumber(recent[1].marginBalance)
+      const latestBal = toNullableNumber(marginSeries.rows[0].marginBalance)
+      const prevBal = toNullableNumber(marginSeries.rows[1].marginBalance)
       if (latestBal != null && prevBal != null) {
         const change = latestBal - prevBal
-        lines.push(`  融資變化：${change >= 0 ? '+' : ''}${change}張`)
+        lines.push(`  融資變化：${formatSignedNumber(change)}張（${marginSeries.asOf.text}）`)
       }
     }
   }
@@ -862,25 +931,28 @@ export function buildFinMindChipContext(finmind, options = {}) {
   }
 
   if (finmind.shareholding?.length > 0) {
-    const latest = finmind.shareholding[0]
-    const prev = finmind.shareholding[1]
-    // toNullableNumber (not Number()) so a row that has a date but a null foreignShareRatio
-    // stays null — Number(null)===0 would pass Number.isFinite and feed the AI prompt a fake
-    // 「外資持股比：0.00%」, and a null prev would print a fabricated one-night surge (delta =
-    // latestRatio - 0). Null stays excluded by the isFinite guard (deep-scan R5, Number(null) trap).
-    const latestRatio = toNullableNumber(latest?.foreignShareRatio)
-    const prevRatio = toNullableNumber(prev?.foreignShareRatio)
-    if (Number.isFinite(latestRatio)) {
-      const delta = Number.isFinite(prevRatio) ? latestRatio - prevRatio : null
-      lines.push(
-        `  外資持股比：${latestRatio.toFixed(2)}%${
-          delta != null ? `（${formatSignedNumber(delta, 2)}pp）` : ''
-        }`
-      )
+    const shareSeries = resolveDatedDailySeries(finmind.shareholding, asOfOptions)
+    if (shareSeries) {
+      const latest = shareSeries.rows[0]
+      const prev = shareSeries.rows[1]
+      // toNullableNumber (not Number()) so a row that has a date but a null foreignShareRatio
+      // stays null — Number(null)===0 would pass Number.isFinite and feed the AI prompt a fake
+      // 「外資持股比：0.00%」, and a null prev would print a fabricated one-night surge (delta =
+      // latestRatio - 0). Null stays excluded by the isFinite guard (deep-scan R5, Number(null) trap).
+      const latestRatio = toNullableNumber(latest?.foreignShareRatio)
+      const prevRatio = toNullableNumber(prev?.foreignShareRatio)
+      if (Number.isFinite(latestRatio)) {
+        const delta = Number.isFinite(prevRatio) ? latestRatio - prevRatio : null
+        const detail =
+          delta != null
+            ? `${formatSignedNumber(delta, 2)}pp，${shareSeries.asOf.text}`
+            : shareSeries.asOf.text
+        lines.push(`  外資持股比：${latestRatio.toFixed(2)}%（${detail}）`)
+      }
     }
   }
 
-  return lines.join('\n')
+  return lines.length > 1 ? lines.join('\n') : ''
 }
 
 export function buildTaiwanHardGateEvidenceRefs(dossier, issues) {

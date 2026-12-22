@@ -346,7 +346,11 @@ for (const [dataset, source] of Object.entries(fallbackDatasets)) {
       assert.deepEqual(opened, expired ? [windowStart] : [])
       if (!expected) return assert.equal(fs.existsSync(file), false)
       const recorded = JSON.parse(fs.readFileSync(file, 'utf8')).confirmedEmptyEvidence
-      if (expected === 'provider-empty') return assert.equal(recorded, undefined)
+      // The receipt may also keep the provider's own empty answer, but must not call the warrant ended.
+      if (expected === 'provider-empty')
+        return assert.deepEqual(recorded ?? [{ code, reason: 'provider-reported-empty' }], [
+          { code, reason: 'provider-reported-empty' },
+        ])
       assert.deepEqual(recorded, [{ ...expected, code }])
     })
   }

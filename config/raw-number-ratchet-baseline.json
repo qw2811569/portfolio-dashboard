@@ -758,7 +758,7 @@
     },
     {
       "file": "src/hooks/useDailyAnalysisWorkflow.js",
-      "sourceHash": "dd1050eeb4574389080f422daa8975dc4bfef25f6646a3440c09d39816b36485"
+      "sourceHash": "a37855e0d6eade0706ee34aaa3f145a49f009d7bbbcac983df4de793b5f76e84"
     },
     {
       "file": "src/hooks/useDailyReportState.js",
@@ -1094,7 +1094,7 @@
     },
     {
       "file": "src/lib/dailyAnalysisRuntime.js",
-      "sourceHash": "b9d8c26a4358ccae1fe40050c219f92990f52fa568933aadebd2f9db0e56e88a"
+      "sourceHash": "86adde60ea010f8c8d92c8d25ef3c67ff3b53c38d1cbeb87070f59b3b4197516"
     },
     {
       "file": "src/lib/dailyConfirmationStatus.js",
@@ -1294,7 +1294,7 @@
     },
     {
       "file": "src/lib/dossierUtils.js",
-      "sourceHash": "04b1366aa566ad1c3c63469ddeaefcb43b031daf0393bcfb054fd16f726d29d6"
+      "sourceHash": "234193517eb27d0e31530b004350a411c982fed63581904b2b4c10a10c492ab6"
     },
     {
       "file": "src/lib/errorTypes.js",
@@ -1605,6 +1605,10 @@
       "sourceHash": "0a6e6c50d089ba4e7bc3028fc3e64e6101a4639ad90b85b21662114274e90154"
     },
     {
+      "file": "src/lib/promptDailyAsOf.js",
+      "sourceHash": "c0dd2bce9e38e48a948d9a0f2107bfdc7cc0748d8376fe531b6a3a7f4f056f21"
+    },
+    {
       "file": "src/lib/promptInjectionGuard.js",
       "sourceHash": "5a61230b353b8d081ae536006886b9e52876f8882672d8582fe010096cb1c87d"
     },
@@ -1678,7 +1682,7 @@
     },
     {
       "file": "src/lib/stockSignalsBatch.js",
-      "sourceHash": "517dde1002d78b060696126071a14d7b4f673d12752361f932333e45486a4fa2"
+      "sourceHash": "2a9b94b8e19c060ec75037ab46536064f3eb5fa93f2725feec993a715da3f86a"
     },
     {
       "file": "src/lib/stopLossState.js",

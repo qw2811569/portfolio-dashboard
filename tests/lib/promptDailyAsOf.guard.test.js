@@ -105,6 +105,7 @@ describe('promptDailyAsOf helper contract', () => {
 
   it('resolves expected trading day across weekend and pre-close/post-close timestamps', () => {
     expect(resolvePromptExpectedTradingDay({ referenceDate: '2026-12-18' })).toBe('2026-12-18')
+    expect(resolvePromptExpectedTradingDay({ referenceDate: '2026/12/23' })).toBe('2026-12-23')
     expect(resolvePromptExpectedTradingDay({ referenceDate: '2026-12-20' })).toBe('2026-12-18')
     expect(resolvePromptExpectedTradingDay({ now: new Date('2026-12-21T04:39:00+08:00') })).toBe(
       '2026-12-18'
@@ -256,20 +257,38 @@ describe('PD-58 anti-regression guard for daily prompt datasets', () => {
       path.resolve(process.cwd(), 'src/lib/stockSignalsBatch.js'),
       'utf8'
     )
-    const bodies = [
+    const dailyAnalysisSource = readFileSync(
+      path.resolve(process.cwd(), 'src/lib/dailyAnalysisRuntime.js'),
+      'utf8'
+    )
+    const seriesBuilders = [
       extractFunctionBody(dossierUtilsSource, 'buildCompactFinMindSummary'),
       extractFunctionBody(dossierUtilsSource, 'buildFinMindChipContext'),
       extractFunctionBody(stockSignalsSource, 'buildBatchTargetContextLines'),
+      extractFunctionBody(dailyAnalysisSource, 'buildTaiwanMarketSignals'),
+    ]
+    const rowHelpers = [
+      extractFunctionBody(dossierUtilsSource, 'buildCompactValuationParts'),
+      extractFunctionBody(dailyAnalysisSource, 'buildFinancialEvidenceForStock'),
     ]
     const forbiddenPatterns = [
+      /finmind\.institutional\s*\[/,
       /finmind\.institutional\.slice\s*\(/,
       /finmind\.valuation\s*\[/,
+      /finmind\.valuation\.slice\s*\(/,
       /finmind\.margin\s*\[/,
       /finmind\.margin\.slice\s*\(/,
       /finmind\.shareholding\s*\[/,
+      /finmind\.shareholding\.slice\s*\(/,
     ]
-    for (const body of bodies) {
+    for (const body of seriesBuilders) {
       expect(body).toContain('resolveDatedDailySeries(')
+      for (const pattern of forbiddenPatterns) {
+        expect(body).not.toMatch(pattern)
+      }
+    }
+    for (const body of rowHelpers) {
+      expect(body).toContain('filterDatedDailyRows(')
       for (const pattern of forbiddenPatterns) {
         expect(body).not.toMatch(pattern)
       }

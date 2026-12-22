@@ -850,6 +850,7 @@ export function useDailyAnalysisWorkflow({
         }
 
         today = toSlashDate()
+        const analysisNow = new Date()
         const todayMarketDate = String(today || '').replace(/\//g, '-')
         const preferredConfirmationMarketDate = normalizeMarketDateKey(dailyConfirmationMarketDate)
         const existingTodayReport = (Array.isArray(analysisHistory) ? analysisHistory : []).find(
@@ -1226,7 +1227,7 @@ export function useDailyAnalysisWorkflow({
                   Number(dossier?.position?.qty || 0),
               text: buildDailyHoldingDossierContext(dossier, change, {
                 compact: true,
-                referenceDate: today,
+                now: analysisNow,
               }),
             }
           })
@@ -1395,7 +1396,7 @@ ${losers
                         text: buildDailyHoldingDossierContext(dossier, change, {
                           blind: true,
                           compact: true,
-                          referenceDate: today,
+                          now: analysisNow,
                         }),
                       }
                     }),
@@ -1564,7 +1565,7 @@ ${losers
             resolveHoldingPrice,
           })
           const formattedTaiwanMarketSignals = formatTaiwanMarketSignals(taiwanMarketSignals, {
-            now: today,
+            now: analysisNow,
           })
 
           // Sprint 5 Phase 2 C1 R1 (Codex review fix #3) — assign to the
@@ -1641,7 +1642,7 @@ ${losers
                   const baseContext = buildBatchTargetContextLines({
                     dossier,
                     change,
-                    referenceDate: today,
+                    now: analysisNow,
                   })
                   const frameworkLine = framework?.mode
                     ? `框架 ${framework.mode}${framework.reason ? `：${framework.reason}` : ''}`
@@ -1732,7 +1733,7 @@ ${losers
               const contextLines = buildBatchTargetContextLines({
                 dossier,
                 change,
-                referenceDate: todayMarketDate,
+                now: analysisNow,
               })
               return { ...target, contextLines }
             })
@@ -1748,7 +1749,7 @@ ${losers
                 dossiers: analysisDossiers,
                 newsEvents,
               }),
-              { now: todayMarketDate }
+              { now: analysisNow }
             )
             const batchTraces = []
             const repairBatchTimings = []

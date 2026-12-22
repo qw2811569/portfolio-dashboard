@@ -1836,11 +1836,8 @@ export function formatTaiwanMarketSignals(signals = [], { now = new Date() } = {
     const flow = signal.institutionalFlow5d || {}
     const hasFlowValue = flow.foreign != null || flow.investmentTrust != null || flow.dealer != null
     const flowAsOf =
-      hasFlowValue && (signal.institutionalFlow5dAsOf || signal.institutionalStreak?.latestDate)
-        ? formatDailyAsOfTag(
-            signal.institutionalFlow5dAsOf || signal.institutionalStreak?.latestDate,
-            asOfOptions
-          )
+      hasFlowValue && signal.institutionalFlow5dAsOf
+        ? formatDailyAsOfTag(signal.institutionalFlow5dAsOf, asOfOptions)
         : null
     const flowText = `三大法人5日(張): 外資 ${flow.foreign ?? 'NA'} / 投信 ${flow.investmentTrust ?? 'NA'} / 自營商 ${flow.dealer ?? 'NA'}${flowAsOf ? `（${flowAsOf.text}）` : ''}`
     const valuationText = formatValuationEvidenceSignal(signal.valuationPercentiles)

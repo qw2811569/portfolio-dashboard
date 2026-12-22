@@ -2254,6 +2254,7 @@ async function runStockSignalRepairBatches({
   dailyDossiers = [],
   initialStockSignalResult = null,
   today = '',
+  now = null,
   marketContextText = '',
   requestAnalyze,
   logger = console,
@@ -2279,7 +2280,9 @@ async function runStockSignalRepairBatches({
     const dossier = dossierByCode.get(String(target.code)) || null
     return {
       ...target,
-      contextLines: buildBatchTargetContextLines({ dossier, change: target, referenceDate: today }),
+      contextLines: buildBatchTargetContextLines(
+        now ? { dossier, change: target, now } : { dossier, change: target, referenceDate: today }
+      ),
     }
   })
   const batches = chunkStockSignalTargets(enriched, STOCK_SIGNALS_PRIMARY_BATCH_SIZE)
@@ -2754,6 +2757,7 @@ export async function generateDailyAnalysisForPortfolio(
         dailyDossiers,
         initialStockSignalResult: stockSignalResult,
         today: dateSlash,
+        now,
         marketContextText: formattedTaiwanMarketSignals,
         requestAnalyze,
         logger,

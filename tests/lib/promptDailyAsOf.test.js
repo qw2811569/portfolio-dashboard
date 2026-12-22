@@ -1,5 +1,5 @@
 // @ts-check
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   buildColdStartDossierSummary,
   buildDailyHoldingDossierContext,
@@ -314,30 +314,143 @@ describe('PD-58 daily FinMind prompt as-of dates and staleness', () => {
     })
 
     it('keeps 6 dated holdings within the 2200-char prompt budget', () => {
-      const finmind = makeDailyFinMind('2026-11-26', '2026-11-25')
-      const entries = Array.from({ length: 6 }, (_, index) => {
-        const code = String(9001 + index)
-        const name = `測試${index + 1}`
-        const dossier = {
-          ...makeDossier(finmind),
-          code,
-          name,
-          position: { qty: 10, cost: 100, price: 110, value: 1100 - index * 50, pnl: 100, pct: 10 },
-        }
-        return {
-          key: code,
-          code,
-          name,
-          weight: dossier.position.value,
-          text: buildDailyHoldingDossierContext(
-            dossier,
-            { code, price: 110, changePct: 1.2 },
-            { compact: true, referenceDate: '2026-12-18' }
-          ),
-        }
+      const makeEntries = (latestDate, prevDate) => {
+        const finmind = makeDailyFinMind(latestDate, prevDate)
+        return Array.from({ length: 6 }, (_, index) => {
+          const code = String(9001 + index)
+          const name = `測試${index + 1}`
+          const dossier = {
+            ...makeDossier(finmind),
+            code,
+            name,
+            position: {
+              qty: 10,
+              cost: 100,
+              price: 110,
+              value: 1100 - index * 50,
+              pnl: 100,
+              pct: 10,
+            },
+          }
+          return {
+            key: code,
+            code,
+            name,
+            weight: dossier.position.value,
+            text: buildDailyHoldingDossierContext(
+              dossier,
+              { code, price: 110, changePct: 1.2 },
+              { compact: true, referenceDate: '2026-12-18' }
+            ),
+          }
+        })
+      }
+
+      const staleEntries = makeEntries('2026-11-26', '2026-11-25')
+      const freshEntries = makeEntries('2026-12-18', '2026-12-17')
+      const strippedEntries = staleEntries.map((entry) => ({
+        ...entry,
+        text: entry.text
+          .replace(/，截至 \d{1,2}\/\d{1,2}，非最新/g, '')
+          .replace(/ \(截至 \d{1,2}\/\d{1,2}，非最新\)/g, '')
+          .replace(/\(截至 \d{1,2}\/\d{1,2}，非最新\)/g, ''),
+      }))
+
+      const strippedBudgeted = buildBudgetedHoldingSummary(strippedEntries, {
+        maxChars: 2200,
+        maxEntries: 5,
       })
-      const budgeted = buildBudgetedHoldingSummary(entries, { maxChars: 2200, maxEntries: 5 })
-      expect(budgeted.text.length).toBeLessThanOrEqual(2200)
+      const freshBudgeted = buildBudgetedHoldingSummary(freshEntries, {
+        maxChars: 2200,
+        maxEntries: 5,
+      })
+      const staleBudgeted = buildBudgetedHoldingSummary(staleEntries, {
+        maxChars: 2200,
+        maxEntries: 5,
+      })
+
+      expect(freshBudgeted.text.length).toBeLessThanOrEqual(2200)
+      expect(freshBudgeted.retainedKeys.length).toBe(strippedBudgeted.retainedKeys.length)
+      expect(staleBudgeted.text.length).toBeLessThanOrEqual(2200)
+      expect(staleBudgeted.retainedKeys.length).toBeGreaterThanOrEqual(3)
+
+      for (let i = 0; i < freshEntries.length; i += 1) {
+        expect(freshEntries[i].text.length - strippedEntries[i].text.length).toBeLessThanOrEqual(40)
+        expect(staleEntries[i].text.length - strippedEntries[i].text.length).toBeLessThanOrEqual(60)
+      }
+    })
+
+    it('uses a Date clock in pre-close browser runs so prior trading day data stays fresh', () => {
+      vi.useFakeTimers()
+      try {
+        vi.setSystemTime(new Date('2026-12-23T10:00:00+08:00'))
+        const analysisNow = new Date()
+        const finmind = makeDailyFinMind('2026-12-22', '2026-12-21')
+        const dossier = makeDossier(finmind)
+        const change = { code: TEST_CODE, price: 110, changePct: 1.5, totalPct: 10 }
+
+        const compactFresh = buildDailyHoldingDossierContext(dossier, change, {
+          compact: true,
+          now: analysisNow,
+        })
+        const verboseFresh = buildDailyHoldingDossierContext(dossier, change, {
+          compact: false,
+          now: analysisNow,
+        })
+        const batchFresh = buildBatchTargetContextLines({ dossier, change, now: analysisNow })
+        const signals = buildTaiwanMarketSignals({
+          holdings: [{ code: TEST_CODE, name: TEST_NAME, price: 110 }],
+          dossiers: [dossier],
+          newsEvents: [],
+          today: '2026-12-23',
+        })
+        const formattedFresh = formatTaiwanMarketSignals(signals, { now: analysisNow })
+
+        for (const output of [compactFresh, verboseFresh, batchFresh, formattedFresh]) {
+          expect(output).toContain('截至 12/22')
+          expect(output).not.toContain('非最新')
+        }
+
+        const dateOnlyStale = buildDailyHoldingDossierContext(dossier, change, {
+          compact: true,
+          referenceDate: '2026/12/23',
+        })
+        expect(dateOnlyStale).toContain('截至 12/22，非最新')
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('does not borrow FinMind streak date for legacy TWSE institutionalFlow5d', () => {
+      const dossier = {
+        ...makeDossier({
+          institutional: [
+            { date: '2026-11-26', foreign: 50_000, investment: 10_000, dealer: 0 },
+            { date: '2026-11-25', foreign: 40_000, investment: 10_000, dealer: 0 },
+          ],
+        }),
+        fundamentals: {
+          institutionalInvestors: {
+            last5Days: { foreign: 5_000, investmentTrust: 1_000, dealer: 0 },
+          },
+        },
+      }
+      const signals = buildTaiwanMarketSignals({
+        holdings: [{ code: TEST_CODE, name: TEST_NAME, price: 110 }],
+        dossiers: [dossier],
+        newsEvents: [],
+        today: '2026-12-18',
+      })
+      expect(signals[0].institutionalFlow5dAsOf).toBeNull()
+
+      const formatted = formatTaiwanMarketSignals(signals, { now: '2026-12-18' })
+      const segments = formatted.split('｜')
+      const flowSegment = segments.find((seg) => seg.startsWith('三大法人5日(張):'))
+      const streakSegment = segments.find((seg) => seg.startsWith('法人連續:'))
+
+      expect(flowSegment).toBeDefined()
+      expect(flowSegment).not.toContain('截至 11/26')
+      expect(streakSegment).toContain('截至 11/26，非最新')
     })
   })
 })

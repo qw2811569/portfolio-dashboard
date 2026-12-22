@@ -30,7 +30,7 @@ import {
 } from './holdingDisplayMetrics.js'
 import { todayStorageDate } from './datetime.js'
 import { sumInstitutionalLots } from './institutionalUnits.js'
-import { resolveDatedDailySeries } from './promptDailyAsOf.js'
+import { filterDatedDailyRows, resolveDatedDailySeries } from './promptDailyAsOf.js'
 
 function compactPromptText(value, limit = 48) {
   const text = String(value || '')
@@ -102,9 +102,10 @@ function resolvePromptValuationSlice(finmind, options = {}) {
 }
 
 function buildCompactValuationParts(finmind, options = {}) {
-  if (!finmind?.valuation?.length) return []
-  const latest = finmind.valuation[0]
-  const valuation = resolvePromptValuationSlice(finmind, options)
+  const datedValuation = filterDatedDailyRows(finmind?.valuation)
+  if (!datedValuation.length) return []
+  const latest = datedValuation[0]
+  const valuation = resolvePromptValuationSlice({ ...finmind, valuation: datedValuation }, options)
   const parts = []
   const per = Number(valuation?.pe ?? latest?.per)
   // per > 0 (not just !== 0): FinMind emits PER=0 for loss-making stocks and a corrupt/computed

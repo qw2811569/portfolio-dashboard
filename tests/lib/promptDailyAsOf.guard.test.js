@@ -50,6 +50,17 @@ const SAMPLE_BY_DATASET = Object.freeze({
   },
 })
 
+const FORBIDDEN_UNDATED_DAILY_PATTERNS = [
+  /finmind\??\.institutional\??\.?\s*\[/,
+  /finmind\??\.institutional\??\.slice\s*\(/,
+  /finmind\??\.valuation\??\.?\s*\[/,
+  /finmind\??\.valuation\??\.slice\s*\(/,
+  /finmind\??\.margin\??\.?\s*\[/,
+  /finmind\??\.margin\??\.slice\s*\(/,
+  /finmind\??\.shareholding\??\.?\s*\[/,
+  /finmind\??\.shareholding\??\.slice\s*\(/,
+]
+
 function extractFunctionBody(source, fnName) {
   const ast = espree.parse(source, {
     ecmaVersion: 'latest',
@@ -271,27 +282,37 @@ describe('PD-58 anti-regression guard for daily prompt datasets', () => {
       extractFunctionBody(dossierUtilsSource, 'buildCompactValuationParts'),
       extractFunctionBody(dailyAnalysisSource, 'buildFinancialEvidenceForStock'),
     ]
-    const forbiddenPatterns = [
-      /finmind\.institutional\s*\[/,
-      /finmind\.institutional\.slice\s*\(/,
-      /finmind\.valuation\s*\[/,
-      /finmind\.valuation\.slice\s*\(/,
-      /finmind\.margin\s*\[/,
-      /finmind\.margin\.slice\s*\(/,
-      /finmind\.shareholding\s*\[/,
-      /finmind\.shareholding\.slice\s*\(/,
-    ]
     for (const body of seriesBuilders) {
       expect(body).toContain('resolveDatedDailySeries(')
-      for (const pattern of forbiddenPatterns) {
+      for (const pattern of FORBIDDEN_UNDATED_DAILY_PATTERNS) {
         expect(body).not.toMatch(pattern)
       }
     }
     for (const body of rowHelpers) {
       expect(body).toContain('filterDatedDailyRows(')
-      for (const pattern of forbiddenPatterns) {
+      for (const pattern of FORBIDDEN_UNDATED_DAILY_PATTERNS) {
         expect(body).not.toMatch(pattern)
       }
+    }
+  })
+
+  it('catches optional-chaining undated daily FinMind reads such as finmind?.valuation?.[0]', () => {
+    const regressions = [
+      'const latest = dossier?.finmind?.valuation?.[0]',
+      'const recent = finmind?.institutional?.slice(0, 5)',
+      'const margin = finmind?.margin?.[0]',
+      'const ratio = dossier?.finmind?.shareholding?.slice(0, 2)',
+    ]
+    for (const snippet of regressions) {
+      expect(FORBIDDEN_UNDATED_DAILY_PATTERNS.some((pattern) => pattern.test(snippet))).toBe(true)
+    }
+
+    const safeCalls = [
+      'const dated = filterDatedDailyRows(dossier?.finmind?.valuation)',
+      'const series = resolveDatedDailySeries(finmind?.institutional, opts)',
+    ]
+    for (const snippet of safeCalls) {
+      expect(FORBIDDEN_UNDATED_DAILY_PATTERNS.some((pattern) => pattern.test(snippet))).toBe(false)
     }
   })
 })

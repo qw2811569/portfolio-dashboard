@@ -1,5 +1,15 @@
 // @ts-check
 import { describe, expect, it, vi } from 'vitest'
+
+vi.mock('../../src/lib/holdingDetailDossier.js', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    buildValuationSlice: vi.fn((...args) => actual.buildValuationSlice(...args)),
+  }
+})
+
+import { buildValuationSlice } from '../../src/lib/holdingDetailDossier.js'
 import {
   buildColdStartDossierSummary,
   buildDailyHoldingDossierContext,
@@ -451,6 +461,33 @@ describe('PD-58 daily FinMind prompt as-of dates and staleness', () => {
       expect(flowSegment).toBeDefined()
       expect(flowSegment).not.toContain('截至 11/26')
       expect(streakSegment).toContain('截至 11/26，非最新')
+    })
+
+    it('forwards caller clock (now) in compact prompt so #146 TTM recency bound withholds stale financials', () => {
+      vi.mocked(buildValuationSlice).mockClear()
+      const clockNow = new Date('2026-12-18T16:00:00+08:00')
+      const dossier = {
+        ...makeDossier({
+          valuation: [{ date: '2026-12-18', per: 15, pbr: 2, dividendYield: 3 }],
+          financials: [
+            { date: '2019-12-31', quarter: '2019Q4', EPS: 2.5 },
+            { date: '2019-09-30', quarter: '2019Q3', EPS: 2.4 },
+            { date: '2019-06-30', quarter: '2019Q2', EPS: 2.3 },
+            { date: '2019-03-31', quarter: '2019Q1', EPS: 2.2 },
+          ],
+        }),
+        position: { qty: 1, cost: 100, price: 120, value: 120, pnl: 20, pct: 20 },
+      }
+
+      buildDailyHoldingDossierContext(dossier, {}, { compact: true, now: clockNow })
+
+      expect(buildValuationSlice).toHaveBeenCalled()
+      const lastCall = vi.mocked(buildValuationSlice).mock.calls.at(-1)
+      expect(lastCall?.[3]).toEqual({ now: clockNow })
+
+      const lastResult = vi.mocked(buildValuationSlice).mock.results.at(-1)?.value
+      expect(lastResult?.epsTtm).toBeNull()
+      expect(lastResult?.historicalPerBand).toBeNull()
     })
   })
 })

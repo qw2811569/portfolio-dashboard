@@ -284,6 +284,7 @@ function buildCompactFinMindSummary(
       const valuation = buildCompactValuationParts(datedFinMind, {
         debugLabel,
         code: debugLabel,
+        now,
         ...valuationOptions,
         dossier: datedDossier,
       }).join(' ')

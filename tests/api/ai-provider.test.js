@@ -95,6 +95,48 @@ describe('api/_lib/ai-provider.js', () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).model).toBe('claude-opus-4-8')
   })
 
+  it('attaches numeric HTTP status to errors thrown by callAiRaw on 429 and non-JSON 503 responses', async () => {
+    const fetch429 = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      json: async () => ({ error: { message: 'rate limited' } }),
+    })
+    vi.stubGlobal('fetch', fetch429)
+    const { callAiRaw: call429 } = await loadProviderWithEnv({
+      AI_API_KEY: 'test-key',
+      AI_MODE: '',
+    })
+    await expect(
+      call429({
+        system: 'system',
+        messages: [{ role: 'user', content: 'user' }],
+        maxTokens: 100,
+        allowThinking: false,
+      })
+    ).rejects.toMatchObject({ status: 429 })
+
+    const fetch503 = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 503,
+      json: async () => {
+        throw new SyntaxError('Unexpected token <')
+      },
+    })
+    vi.stubGlobal('fetch', fetch503)
+    const { callAiRaw: call503 } = await loadProviderWithEnv({
+      AI_API_KEY: 'test-key',
+      AI_MODE: '',
+    })
+    await expect(
+      call503({
+        system: 'system',
+        messages: [{ role: 'user', content: 'user' }],
+        maxTokens: 100,
+        allowThinking: false,
+      })
+    ).rejects.toMatchObject({ status: 503 })
+  })
+
   it('RC1: callAiRaw keeps the deadline over the body read — an abort there surfaces as a timeout', async () => {
     // Server returned headers then stalls/aborts the body. Fail-on-old: the old code cleared the timer BEFORE
     // response.json() (so a hung body never aborted) and awaited json() with no try (so a raw abort — not the

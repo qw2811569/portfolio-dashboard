@@ -267,6 +267,172 @@ const rules = [
   ['page-log', 'trade-audit', /failed|error/i],
 ].map(([id, tag, pattern]) => ({ id, tag, pattern }))
 
+const apiRules = rules.filter((rule) => !rule.tag.startsWith('cron:'))
+const cronJobsByLog = new Map(
+  schedule
+    .filter((row) => !row.separate)
+    .map((row) => {
+      const rule = rules.find(
+        (candidate) =>
+          candidate.tag.startsWith('cron:') &&
+          (candidate.tag.endsWith('*')
+            ? ('cron:' + row.job).startsWith(candidate.tag.slice(0, -1))
+            : candidate.tag === 'cron:' + row.job)
+      )
+      const slug = row.job.replace('@', '-')
+      return [
+        `cron-${slug}.err.log`,
+        {
+          job: row.job,
+          rule,
+          outFile: `cron-${slug}.out.log`,
+          limitMinutes: row.limitMinutes,
+        },
+      ]
+    })
+    .filter(([, meta]) => Boolean(meta.rule))
+)
+
+async function hasNewerCronCompletion({
+  job,
+  data,
+  logs,
+  outFile,
+  hasOutFile,
+  today,
+  now,
+  errMs,
+  hasDatedErr,
+}) {
+  const errDay = day(errMs)
+  const runDir = path.join(data, 'cron-runs', job)
+  if ((await stat(runDir))?.isDirectory()) {
+    const days = (await entries(runDir))
+      .filter((entry) => entry.isFile() && /^\d{4}-\d\d-\d\d\.json$/.test(entry.name))
+      .map((entry) => entry.name.slice(0, 10))
+      .filter((d) => d <= today && d >= errDay)
+      .sort()
+    while (days.length) {
+      const d = days.pop()
+      if (!dateOf(d, today)) continue
+      const receipt = await json(path.join(runDir, d + '.json'))
+      if (receipt?.ok !== true || receipt.job !== job || receipt.day !== d) continue
+      const finishedAt = timestamp(receipt.finishedAt)
+      if (Number.isFinite(finishedAt) && finishedAt <= now && finishedAt > errMs) return true
+      break
+    }
+  }
+  if (hasOutFile) {
+    const outPath = path.join(logs, outFile)
+    const outInfo = await nonempty(outPath)
+    if (outInfo && outInfo.mtimeMs <= now) {
+      const text = await fs.promises.readFile(outPath, 'utf8')
+      const last = text
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .at(-1)
+      const prefix = job + ' '
+      if (last?.startsWith(prefix) && (last.endsWith(' completed') || last.endsWith(' already done'))) {
+        const rawDate = last.slice(prefix.length).split(' ', 1)[0]
+        const outDay = dateOf(rawDate, today)
+        if (
+          outDay &&
+          outDay >= errDay &&
+          ((outInfo.mtimeMs <= now && outInfo.mtimeMs > errMs) || (hasDatedErr && outDay > errDay))
+        ) {
+          return true
+        }
+      }
+    }
+  }
+  return false
+}
+
+async function cronLogCounts(logs, data, today, now) {
+  if (!(await stat(logs))?.isDirectory()) return { dated: {}, untimed: {} }
+  const dirEntries = await entries(logs)
+  const fileSet = new Set(dirEntries.filter((entry) => entry.isFile()).map((entry) => entry.name))
+  const since = now - 7 * dayMs
+  const dated = {}
+  const untimed = {}
+  for (const [errFile, meta] of cronJobsByLog) {
+    if (!fileSet.has(errFile)) continue
+    const file = path.join(logs, errFile)
+    const info = await nonempty(file)
+    if (!info || info.mtimeMs < since) continue
+    let segment = { dated: 0, untimed: 0, lastErrorTime: null }
+    let lastFailed = null
+    let prevEnded = false
+    let segmentPid = null
+    let prevTime = null
+    const gapMs = (meta.limitMinutes + 15) * 60_000
+    const expectedTag = 'cron:' + meta.job
+    const isAuditJob = meta.job === 'server-health' || meta.job === 'deep-scan'
+    const lines = createInterface({
+      input: fs.createReadStream(file, { end: info.size - 1 }),
+      crlfDelay: Infinity,
+    })
+    for await (const raw of lines) {
+      const prefix = raw.match(
+        /^\[?(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?)\]?\s+/
+      )
+      const line = raw.slice(prefix?.[0].length ?? 0)
+      if (!line.trim()) continue
+      const time = prefix ? timestamp(prefix[1]) : null
+      if (time !== null && (!Number.isFinite(time) || time > now)) continue
+      const pid = line.match(/^\(node:(\d+)\)/)?.[1] ?? null
+      const newRun =
+        prevEnded ||
+        (pid && segmentPid && pid !== segmentPid) ||
+        (time !== null && prevTime !== null && time - prevTime > gapMs)
+      if (newRun) {
+        segment = { dated: 0, untimed: 0, lastErrorTime: null }
+        segmentPid = pid
+        prevEnded = false
+      } else if (pid && !segmentPid) {
+        segmentPid = pid
+      }
+      if (time !== null) prevTime = time
+      const isTerminal = /^(?:\[cron:[^\]]+\]\s+)?daily job:/i.test(line)
+      const tag = line.match(/^\[([^\]]+)\]/)?.[1]
+      const matchesJob = tag === expectedTag || (!tag && /^daily job:/i.test(line))
+      if (matchesJob) {
+        const rest = tag ? line.slice(tag.length + 2) : line
+        if (meta.rule.pattern.test(rest) && (time === null || time >= since)) {
+          if (time === null) {
+            segment.untimed += 1
+          } else {
+            segment.dated += 1
+            segment.lastErrorTime = time
+          }
+          lastFailed = { ...segment }
+        } else if (isAuditJob && /daily job: incomplete or deferred/i.test(rest)) {
+          lastFailed = null
+        }
+      }
+      prevEnded = isTerminal
+    }
+    if (!lastFailed) continue
+    const cleared = await hasNewerCronCompletion({
+      job: meta.job,
+      data,
+      logs,
+      outFile: meta.outFile,
+      hasOutFile: fileSet.has(meta.outFile),
+      today,
+      now,
+      errMs: lastFailed.lastErrorTime ?? info.mtimeMs,
+      hasDatedErr: lastFailed.lastErrorTime !== null,
+    })
+    if (cleared) continue
+    if (lastFailed.dated) dated[meta.rule.tag] = (dated[meta.rule.tag] ?? 0) + lastFailed.dated
+    if (lastFailed.untimed)
+      untimed[meta.rule.tag] = (untimed[meta.rule.tag] ?? 0) + lastFailed.untimed
+  }
+  return { dated, untimed }
+}
+
 // pd-cd replaces current just before restarting API, then web. builtAt can be
 // much earlier. Only trust a switch to a matching release under this runtime.
 async function currentSwitch(root) {
@@ -365,7 +531,7 @@ async function logCounts(file, now, web = false) {
       continue
     }
     if (tag) {
-      const rule = rules.find(({ tag: key }) =>
+      const rule = apiRules.find(({ tag: key }) =>
         key.endsWith('*') ? tag.startsWith(key.slice(0, -1)) : tag === key
       )
       if (!rule) continue
@@ -775,6 +941,7 @@ async function check(data, logs, now) {
         probeInto('healthz', health()),
         probeInto('web', webHealth()),
         probeInto('errors', logCounts(apiLog, now)),
+        probeInto('cronErrors', cronLogCounts(logs, data, today, now)),
         probeInto('proxy', logCounts(webLog, now, true)),
         probeStores(data, today, stores),
         readData(data, today, values, now),
@@ -783,20 +950,22 @@ async function check(data, logs, now) {
   } finally {
     clearTimeout(timer)
   }
-  const { healthz, web, errors, proxy } = probes
+  const { healthz, web, errors, cronErrors, proxy } = probes
   const api = healthz?.status
   // A log last written before startup cannot contain untimed events from this process.
   if (errors?.mtime < healthz?.startedAt) errors.untimed = {}
-  const dated = { ...errors?.dated, ...proxy?.dated }
-  const untimed = { ...errors?.untimed, ...proxy?.untimed }
+  const dated = { ...errors?.dated, ...cronErrors?.dated, ...proxy?.dated }
+  const untimed = { ...errors?.untimed, ...cronErrors?.untimed, ...proxy?.untimed }
   const items = []
   function add(id, name, latest, expected, detail = '', status = null, sources = [id]) {
     const needsLog = rules.some((rule) => sources.includes(rule.id))
+    const needsCronLog = rules.some((rule) => rule.tag.startsWith('cron:') && sources.includes(rule.id))
     if (
       latest === undefined ||
       (id === 'svc-web' && (!web || !proxy)) ||
       (id === 'svc-api' && !api) ||
-      (needsLog && (!errors || !healthz))
+      (needsLog && (!errors || !healthz)) ||
+      (needsCronLog && !cronErrors)
     ) {
       items.push({ id, name, status: 'read_error', latest: null, expected, detail: 'ETIMEDOUT' })
       return

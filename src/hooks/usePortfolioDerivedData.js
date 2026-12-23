@@ -501,13 +501,7 @@ export function usePortfolioDerivedData({
     formatDateToStorageDate,
     getTaipeiClock,
   } = helpers
-  const {
-    OWNER_PORTFOLIO_ID,
-    PORTFOLIO_VIEW_MODE,
-    OVERVIEW_VIEW_MODE,
-    POST_CLOSE_SYNC_MINUTES,
-    STOCK_META,
-  } = constants
+  const { OWNER_PORTFOLIO_ID, PORTFOLIO_VIEW_MODE, OVERVIEW_VIEW_MODE, STOCK_META } = constants
   const effectiveCurrentUser = currentUser || OWNER_PORTFOLIO_ID
 
   const H = useMemo(() => {
@@ -1543,7 +1537,6 @@ export function usePortfolioDerivedData({
       todayMarketClock,
       marketPriceCache,
       marketPriceSync,
-      POST_CLOSE_SYNC_MINUTES,
       valuationClock,
     ]
   )

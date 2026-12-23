@@ -1257,6 +1257,41 @@ describe('hooks/usePortfolioPersistence.js', () => {
     expect(props.writeSyncAt).toHaveBeenCalledWith('pf-analysis-cloud-sync-at', expect.any(Number))
   })
 
+  it('keeps existing local analysis history when cloud history payload is malformed', async () => {
+    const existingHistory = [{ id: 'local-1', date: '2026/12/23' }]
+    let currentHistory = existingHistory
+    const props = createPersistenceProps({
+      canPersistPortfolioData: false,
+      canUseCloud: true,
+      tab: 'daily',
+      analysisHistory: existingHistory,
+      setAnalysisHistory: vi.fn((updater) => {
+        currentHistory = typeof updater === 'function' ? updater(currentHistory) : updater
+      }),
+    })
+
+    global.fetch = vi.fn(async (input) => {
+      if (String(input) === '/api/brain?action=history') {
+        return { ok: true, json: async () => ({ history: 'oops-not-an-array' }) }
+      }
+      throw new Error(`unexpected fetch: ${String(input)}`)
+    })
+
+    renderHook(() => usePortfolioPersistence(props))
+
+    await waitFor(() => {
+      expectAbortableFetch('/api/brain?action=history')
+    })
+
+    expect(props.savePortfolioData).not.toHaveBeenCalledWith(
+      'me',
+      'analysis-history-v1',
+      expect.anything()
+    )
+    expect(currentHistory).toEqual(existingHistory)
+    expect(props.writeSyncAt).toHaveBeenCalledWith('pf-analysis-cloud-sync-at', expect.any(Number))
+  })
+
   it('keeps existing research history when the payload shape is malformed', async () => {
     const props = createPersistenceProps({
       canPersistPortfolioData: false,

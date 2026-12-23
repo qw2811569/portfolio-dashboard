@@ -880,6 +880,13 @@ export function usePortfolioPersistence({
           )
           return
         }
+        if (!Array.isArray(data?.history)) {
+          // Malformed cloud history payload must never overwrite local analysis-history-v1.
+          setAnalysisHistory((prev) => (Array.isArray(prev) ? prev : []))
+          setAnalysisHistoryStatus(buildHistorySyncStatus('success'))
+          writeSyncAt('pf-analysis-cloud-sync-at', Date.now())
+          return
+        }
         const historyRows = ensureArray(data?.history)
         const retainedHistory = token
           ? readingsOwner.getPortfolio(activePortfolioId).fields.analysisHistory?.selected?.value ||

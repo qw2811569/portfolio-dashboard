@@ -46,9 +46,24 @@ export const IMPACT_META = Object.freeze({
 export function formatEventSource(source) {
   if (!source) return '手動'
   if (source === 'auto-calendar') return '行事曆'
+  if (source === 'dgbas-calendar') return '主計總處'
+  if (
+    source === 'cbc-calendar' ||
+    source === 'cbc-board' ||
+    source === 'cbc-fx' ||
+    source === 'cbc-news'
+  ) {
+    return '央行'
+  }
+  if (source === 'fsc-rss') return '金管會'
+  if (source === 'mof-calendar') return '財政部'
+  if (source === 'twse-ex-rights') return '證交所'
+  if (source === 'preannouncements') return '官方預告'
+  if (source === 'market-holidays') return '開休市日曆'
   if (source === 'finmind-news') return 'FinMind'
   if (source === 'finmind-dividend') return 'FinMind'
   if (source === 'finmind-capital-reduction') return 'FinMind'
+  if (source === 'mops') return 'MOPS'
   if (source === 'mops-shareholder') return 'MOPS'
   if (source === 'shareholder-announcement') return 'MOPS'
   if (source === 'tw-events-worker') return 'Worker'

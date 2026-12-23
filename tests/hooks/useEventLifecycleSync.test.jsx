@@ -835,14 +835,15 @@ describe('useEventLifecycleSync', () => {
         eventType: 'earnings',
         status: 'tracking',
         pred: 'neutral',
-        stocks: ['台積電 2330'],
+        stocks: ['2330|台積電'],
         date: '2026/12/10',
         eventDate: '2026/12/10',
         trackingStart: '2026/12/10',
         priceAtEvent: { 2330: 100 },
       }
       const { event: closedPlus3 } = await sync(autoRev, {
-        today: '2026-12-24',
+        toSlashDate: () => '2026/12/24',
+        marketPriceDate: '2026/12/24',
         getMarketQuotesForCodes: quotes(103, '2026-12-24'),
       })
       expect(closedPlus3).toMatchObject({
@@ -855,7 +856,8 @@ describe('useEventLifecycleSync', () => {
       })
 
       const { event: closedPlus05 } = await sync(autoRev, {
-        today: '2026-12-24',
+        toSlashDate: () => '2026/12/24',
+        marketPriceDate: '2026/12/24',
         getMarketQuotesForCodes: quotes(100.5, '2026-12-24'),
       })
       expect(closedPlus05).toMatchObject({
@@ -872,14 +874,16 @@ describe('useEventLifecycleSync', () => {
           ...autoRev,
           id: 'rev-2026-12-10-up',
           pred: 'up',
+          priceAtEventDate: '2026-12-10',
           priceHistory: [
-            { date: '2026-12-10', prices: { 2330: 100 } },
-            { date: '2026-12-11', prices: { 2330: 101 } },
-            { date: '2026-12-14', prices: { 2330: 102 } },
+            { date: '2026/12/11', prices: { 2330: 101 } },
+            { date: '2026/12/14', prices: { 2330: 102 } },
+            { date: '2026/12/15', prices: { 2330: 102.5 } },
           ],
         },
         {
-          today: '2026-12-24',
+          toSlashDate: () => '2026/12/24',
+          marketPriceDate: '2026/12/24',
           getMarketQuotesForCodes: quotes(103, '2026-12-24'),
         }
       )

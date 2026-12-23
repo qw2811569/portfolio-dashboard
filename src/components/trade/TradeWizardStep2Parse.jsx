@@ -89,6 +89,7 @@ export default function TradeWizardStep2Parse({
   onBack,
   hasUnconfirmedActions = false,
   notice = '',
+  rowWarnings = [],
   // B-NEW-001 (full-sweep 2026-05-25): note state lifted to
   // `TradeWizard.jsx` so it survives Back/Next + flows into
   // `persistTradeApply` as `tradeNote`. Both props optional: if the
@@ -121,6 +122,15 @@ export default function TradeWizardStep2Parse({
         {trades.map((trade, index) => {
           const action = displayAction(trade.action)
           const numericWarning = readNumericWarning(trade)
+          // The reader's own words about this row. A missing figure already has its warning below.
+          const readWarning = numericWarning
+            ? ''
+            : rowWarnings
+                .filter(
+                  (warning) => warning?.sourceRowId && warning.sourceRowId === trade.sourceRowId
+                )
+                .flatMap((warning) => warning.issues || [])
+                .join('、')
           return (
             <div
               key={`${trade.code}-${index}`}
@@ -216,6 +226,11 @@ export default function TradeWizardStep2Parse({
               {trade.needsActionConfirmation ? (
                 <div data-testid="trade-action-warning" className="trade-action-warning">
                   未指定動作，請確認這筆是買進或賣出。
+                </div>
+              ) : null}
+              {readWarning ? (
+                <div data-testid="trade-row-read-warning" className="trade-action-warning">
+                  {readWarning}
                 </div>
               ) : null}
               {numericWarning ? (

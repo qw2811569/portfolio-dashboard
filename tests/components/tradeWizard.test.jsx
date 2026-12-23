@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useEffect, useState } from 'react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import TradeWizard from '../../src/components/trade/TradeWizard.jsx'
@@ -1297,6 +1298,89 @@ describe('components/TradeWizard', () => {
       expect(screen.queryByRole('img')).not.toBeInTheDocument()
       expect(screen.queryByTestId('trade-screenshot-unavailable')).not.toBeInTheDocument()
       expect(revokeObjectURL).toHaveBeenCalledWith('blob:trade-1')
+    })
+  })
+
+  describe('PR #45 review', () => {
+    const parseText = (value) => {
+      fireEvent.change(screen.getByTestId('trade-wizard-text-input'), { target: { value } })
+      fireEvent.click(screen.getByTestId('trade-wizard-parse-text-btn'))
+    }
+
+    function Host({ onChange }) {
+      const [holdings, setHoldings] = useState([
+        { code: '2330', name: '台積電', qty: 5000, cost: 900, price: 950 },
+      ])
+      const [tradeLog, setTradeLog] = useState([])
+      useEffect(() => onChange({ holdings, tradeLog }), [holdings, onChange, tradeLog])
+      return (
+        <TradeWizard
+          portfolioId="me"
+          holdings={holdings}
+          tradeLog={tradeLog}
+          setHoldings={setHoldings}
+          setTradeLog={setTradeLog}
+          toSlashDate={() => '2026/12/24'}
+          disclaimerAckedAt={ACKED_AT}
+        />
+      )
+    }
+
+    it('m2: an applied batch cannot be confirmed a second time from an earlier step', async () => {
+      const onChange = vi.fn()
+      render(<Host onChange={onChange} />)
+      const apply = async () => {
+        parseText('賣出 2330 1張 950')
+        fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+        fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+        await screen.findByTestId('trade-wizard-applied')
+      }
+      await apply()
+
+      for (const name of ['1 · 上傳', '2 · 解析', '3 · 預覽']) {
+        const chip = screen.getByRole('button', { name })
+        expect(chip).toBeDisabled()
+        fireEvent.click(chip)
+        expect(screen.getByTestId('trade-wizard-applied')).toBeInTheDocument()
+      }
+      expect(onChange.mock.lastCall[0].tradeLog).toHaveLength(1)
+      expect(onChange.mock.lastCall[0].holdings[0].qty).toBe(4000)
+
+      // A new upload starts a new batch, with the steps working again.
+      fireEvent.click(screen.getByRole('button', { name: /再上傳一筆/ }))
+      parseText('賣出 2330 1張 950')
+      expect(screen.getByRole('button', { name: '1 · 上傳' })).toBeEnabled()
+      fireEvent.click(screen.getByRole('button', { name: '1 · 上傳' }))
+      await apply()
+      expect(onChange.mock.lastCall[0].tradeLog).toHaveLength(2)
+      expect(onChange.mock.lastCall[0].holdings[0].qty).toBe(3000)
+    })
+
+    it('M1: words that were not read put a visible warning on that row', () => {
+      render(<Host onChange={vi.fn()} />)
+      parseText('買進 2330 台積電 1張 950\n買進 2330 台積電 2張 951 老王推薦')
+      const [clean, unread] = screen.getAllByTestId('trade-wizard-trade-row')
+      expect(within(clean).queryByTestId('trade-row-read-warning')).not.toBeInTheDocument()
+      expect(within(unread).getByTestId('trade-row-read-warning')).toHaveTextContent(
+        '這行有沒讀懂的字，請核對股數和價格'
+      )
+      expect(screen.getByTestId('trade-parse-notice')).toHaveTextContent('沒讀懂的字')
+    })
+
+    it('M1: every example shown next to the text box is one that parses', () => {
+      render(<Host onChange={vi.fn()} />)
+      const input = screen.getByTestId('trade-wizard-text-input')
+      const examples = [
+        input.getAttribute('placeholder'),
+        input.nextElementSibling.textContent,
+      ].map((copy) => copy.match(/例如：([^。]+)/)[1])
+      parseText(examples.join('\n'))
+      expect(screen.getAllByTestId('trade-wizard-trade-row')).toHaveLength(2)
+      for (const index of [1, 2]) {
+        expect(screen.getByLabelText(`第 ${index} 筆股數`)).toHaveValue(1000)
+        expect(screen.getByLabelText(`第 ${index} 筆成交價`)).toHaveValue(950)
+      }
+      expect(screen.queryByTestId('trade-row-read-warning')).not.toBeInTheDocument()
     })
   })
 

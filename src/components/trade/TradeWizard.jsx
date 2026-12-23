@@ -101,6 +101,7 @@ export default function TradeWizard({
   const [applying, setApplying] = useState(false)
   const [error, setError] = useState('')
   const [parseNotice, setParseNotice] = useState('')
+  const [rowWarnings, setRowWarnings] = useState([])
   const [applyResult, setApplyResult] = useState(null)
   const [selectedErrorRowIds, setSelectedErrorRowIds] = useState([])
   const [localDisclaimerAckedAt, setLocalDisclaimerAckedAt] = useState(
@@ -158,10 +159,8 @@ export default function TradeWizard({
 
   const acceptParsed = (parsed) => {
     const nextTrades = Array.isArray(parsed?.trades) ? parsed.trades : []
-    const rowWarningText = (Array.isArray(parsed?.rowWarnings) ? parsed.rowWarnings : [])
-      .map(formatRowWarning)
-      .filter(Boolean)
-      .join('；')
+    const nextRowWarnings = Array.isArray(parsed?.rowWarnings) ? parsed.rowWarnings : []
+    const rowWarningText = nextRowWarnings.map(formatRowWarning).filter(Boolean).join('；')
     const nextParseNotice = [String(parsed?.note || '').trim(), rowWarningText]
       .filter(Boolean)
       .join('；')
@@ -177,6 +176,7 @@ export default function TradeWizard({
     setTradeDate(parsed.tradeDate || nextTrades[0]?.date || toSlashDate())
     setTrades(nextTrades)
     setParseNotice(nextParseNotice)
+    setRowWarnings(nextRowWarnings)
     setSelectedErrorRowIds([])
     setError('')
     setStep(2)
@@ -281,7 +281,7 @@ export default function TradeWizard({
   }
 
   const applyTrades = async ({ ackedAt = '' } = {}) => {
-    if (applyingRef.current) return
+    if (applyingRef.current || applyResult) return
     applyingRef.current = true
     let startedApplying = false
 
@@ -353,6 +353,7 @@ export default function TradeWizard({
     setTradeDate(toSlashDate())
     setError('')
     setParseNotice('')
+    setRowWarnings([])
     setApplyResult(null)
     setSelectedErrorRowIds([])
     // B-NEW-001 R2 (Codex R1 finding 1 · 2026-05-25): clear `tradeNote`
@@ -370,6 +371,9 @@ export default function TradeWizard({
           const stepNumber = index + 1
           const active = step === stepNumber
           const done = step > stepNumber
+          // Once a batch is written, going back would let it be confirmed and written again. Only a
+          // new upload (reset) opens the earlier steps.
+          const canOpen = active || (done && !applyResult)
 
           return (
             <div key={key} className="trade-step-item">
@@ -378,10 +382,8 @@ export default function TradeWizard({
                 className={['trade-step-chip', active ? 'is-active' : '', done ? 'is-done' : '']
                   .filter(Boolean)
                   .join(' ')}
-                disabled={!done && !active}
-                onClick={() => {
-                  if (done || active) setStep(stepNumber)
-                }}
+                disabled={!canOpen}
+                onClick={() => setStep(stepNumber)}
               >
                 {label}
               </button>
@@ -421,6 +423,7 @@ export default function TradeWizard({
             onNext={goToPreview}
             hasUnconfirmedActions={hasUnconfirmedActions}
             notice={parseNotice}
+            rowWarnings={rowWarnings}
             tradeNote={tradeNote}
             onChangeTradeNote={setTradeNote}
           />

@@ -188,7 +188,8 @@ export default function TradeWizardStep1Upload({
           placeholder="例如：買進 2330 台積電 1張 @ 950"
         />
         <p className="trade-manual-hint">
-          一行一筆，要有代號、買賣、數量和成交價。1 張算 1000 股；沒寫張或股，就當成股。
+          一行一筆，要有代號、買賣、數量和成交價。1 張算 1000 股。數量寫上張或股、價格寫上元，
+          才不會讀反，例如：買進 2330 台積電 1000股 950元。
         </p>
         <button
           data-testid="trade-wizard-parse-text-btn"

@@ -13,7 +13,6 @@ import {
   appendBlobJsonLine,
   buildManifestFileRecord,
   DAILY_SNAPSHOT_COLD_RETENTION_DAYS,
-  DAILY_SNAPSHOT_HOT_RETENTION_DAYS,
   DAILY_SNAPSHOT_SCHEMA_VERSION,
   DAILY_SNAPSHOT_STALE_AFTER_HOURS,
   DAILY_SNAPSHOT_TIMEZONE,
@@ -25,7 +24,10 @@ import {
   getDailySnapshotManifestKey,
   inferArtifactSchemaVersion,
   readBlobText,
+  resolveDailySnapshotColdRetentionDays,
+  resolveDailySnapshotHotRetentionDays,
 } from '../../api/_lib/daily-snapshot.js'
+import { parseRetentionDays } from '../../api/_lib/retention-days.js'
 import {
   DEFAULT_BENCHMARK_CODE,
   DEFAULT_BENCHMARK_LABEL,
@@ -1005,7 +1007,7 @@ function daysBetween(fromDate, toDate) {
 export async function purgeExpiredDailySnapshots({
   now = new Date(),
   token = getBlobToken(),
-  keepDays = DAILY_SNAPSHOT_COLD_RETENTION_DAYS,
+  keepDays = resolveDailySnapshotColdRetentionDays(),
   listImpl = blobList,
   delImpl = blobDel,
   logger = console,
@@ -1015,6 +1017,7 @@ export async function purgeExpiredDailySnapshots({
     throw new Error('BLOB_READ_WRITE_TOKEN is required for daily snapshot retention')
   }
 
+  const effectiveKeepDays = parseRetentionDays(keepDays, DAILY_SNAPSHOT_COLD_RETENTION_DAYS)
   const today = formatDailySnapshotDate(now)
   const researchCandidates = []
   const brainCandidates = []
@@ -1028,7 +1031,7 @@ export async function purgeExpiredDailySnapshots({
   })) {
     const snapshotDate = parseDateFromPathname(item.pathname)
     if (!snapshotDate) continue
-    if (daysBetween(snapshotDate, today) <= keepDays) continue
+    if (daysBetween(snapshotDate, today) <= effectiveKeepDays) continue
     researchCandidates.push(item.pathname)
   }
 
@@ -1038,7 +1041,7 @@ export async function purgeExpiredDailySnapshots({
   })) {
     const snapshotDate = parseDateFromPathname(item.pathname)
     if (!snapshotDate) continue
-    if (daysBetween(snapshotDate, today) <= keepDays) continue
+    if (daysBetween(snapshotDate, today) <= effectiveKeepDays) continue
     brainCandidates.push(item.pathname)
   }
 
@@ -1048,7 +1051,7 @@ export async function purgeExpiredDailySnapshots({
   })) {
     const snapshotDate = parseDateFromPathname(item.pathname)
     if (!snapshotDate) continue
-    if (daysBetween(snapshotDate, today) <= keepDays) continue
+    if (daysBetween(snapshotDate, today) <= effectiveKeepDays) continue
     portfolioStateCandidates.push(item.pathname)
   }
 
@@ -1056,7 +1059,7 @@ export async function purgeExpiredDailySnapshots({
   for (const key of benchmarkKeys) {
     const snapshotDate = parseDateFromPathname(key)
     if (!snapshotDate) continue
-    if (daysBetween(snapshotDate, today) <= keepDays) continue
+    if (daysBetween(snapshotDate, today) <= effectiveKeepDays) continue
     benchmarkCandidates.push(key)
   }
 
@@ -1071,7 +1074,7 @@ export async function purgeExpiredDailySnapshots({
     for (const blob of blobs) {
       const snapshotDate = parseDateFromPathname(blob.pathname)
       if (!snapshotDate) continue
-      if (daysBetween(snapshotDate, today) <= keepDays) continue
+      if (daysBetween(snapshotDate, today) <= effectiveKeepDays) continue
       genericCandidates.push(blob.pathname)
     }
   }
@@ -1166,13 +1169,13 @@ export async function purgeExpiredDailySnapshots({
   if (candidates.length > 0) {
     const failureSuffix = retentionFailures.length > 0 ? `; ${retentionFailures.length} failed` : ''
     logger.info?.(
-      `[snapshot-worker] ${dryRun ? 'would purge' : 'purged'} ${deletedPathnames.length} daily snapshot artifact(s) older than ${keepDays} days${failureSuffix}`
+      `[snapshot-worker] ${dryRun ? 'would purge' : 'purged'} ${deletedPathnames.length} daily snapshot artifact(s) older than ${effectiveKeepDays} days${failureSuffix}`
     )
   }
 
   return {
     dryRun,
-    keepDays,
+    keepDays: effectiveKeepDays,
     deletedCount: deletedPathnames.length,
     deletedPathnames,
     failedCount: retentionFailures.length,
@@ -1497,9 +1500,9 @@ export async function runSnapshotWorker({
           backupState: bundle.backupState,
           files: writtenArtifacts,
           retention: {
-            hotDays: DAILY_SNAPSHOT_HOT_RETENTION_DAYS,
-            coldDays: DAILY_SNAPSHOT_COLD_RETENTION_DAYS,
-            purgeAfterDays: DAILY_SNAPSHOT_COLD_RETENTION_DAYS,
+            hotDays: resolveDailySnapshotHotRetentionDays(),
+            coldDays: resolveDailySnapshotColdRetentionDays(),
+            purgeAfterDays: retention.keepDays ?? resolveDailySnapshotColdRetentionDays(),
             mode: 'manual-purge-script',
             deletedOnThisRun: retention.deletedCount,
             failedOnThisRun: retention.failedCount || 0,

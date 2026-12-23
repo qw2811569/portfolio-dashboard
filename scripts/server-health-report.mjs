@@ -8,6 +8,7 @@ import path from 'node:path'
 import { isMainModule } from './lib/is-main-module.mjs'
 import { fileURLToPath } from 'node:url'
 import { notifyAlert } from './notify-alert.mjs'
+import { parseRetentionDays } from '../api/_lib/retention-days.js'
 import {
   countElapsedCalendarDays,
   countElapsedWeekdays,
@@ -1462,10 +1463,9 @@ async function writeReports(report, outputDir) {
   const mdPath = path.join(outputDir, 'latest.md')
   await writeFile(jsonPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8')
   await writeFile(mdPath, renderMarkdownReport(report), 'utf8')
-  const retentionDays =
-    Number(process.env.SERVER_HEALTH_RETENTION_DAYS) > 0
-      ? Number(process.env.SERVER_HEALTH_RETENTION_DAYS)
-      : 90
+  const retentionDays = parseRetentionDays(process.env.SERVER_HEALTH_RETENTION_DAYS, 90, {
+    allowZero: false,
+  })
   await pruneOldDatedReports(outputDir, retentionDays, report.generatedAt)
   return { jsonPath, mdPath }
 }

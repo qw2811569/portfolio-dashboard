@@ -5,6 +5,7 @@ import path from 'node:path'
 import { isMainModule } from './lib/is-main-module.mjs'
 import { notifyAlert } from './notify-alert.mjs'
 import { runServerHealthReport } from './server-health-report.mjs'
+import { parseRetentionDays } from '../api/_lib/retention-days.js'
 
 const DEFAULT_API_ORIGIN = 'http://127.0.0.1:3000'
 const DEFAULT_PUBLIC_ORIGIN = 'http://34.80.207.76'
@@ -514,10 +515,9 @@ async function writeReports(report, outputDir) {
   await writeFile(datedJsonPath, json, 'utf8')
   await writeFile(datedMdPath, markdown, 'utf8')
 
-  const retentionDays =
-    Number(process.env.DEEP_SCAN_RETENTION_DAYS) > 0
-      ? Number(process.env.DEEP_SCAN_RETENTION_DAYS)
-      : 90
+  const retentionDays = parseRetentionDays(process.env.DEEP_SCAN_RETENTION_DAYS, 90, {
+    allowZero: false,
+  })
   await pruneOldDatedReports(outputDir, retentionDays, report.generatedAt)
 
   return { latestJsonPath, latestMdPath, datedJsonPath, datedMdPath }

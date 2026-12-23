@@ -1473,7 +1473,7 @@ describe('api/cron/generate-daily-analysis', () => {
     expect(listImpl).toHaveBeenCalledWith({
       prefix: 'snapshot/localStorage-checkpoint/',
       token: 'blob-token',
-      limit: 100,
+      limit: 1000,
     })
     expect(getImpl).toHaveBeenCalledWith(
       'snapshot/localStorage-checkpoint/2026-06-15.json',
@@ -1488,6 +1488,41 @@ describe('api/cron/generate-daily-analysis', () => {
       uploadedAt,
       storage,
     })
+  })
+
+  it('paginates legacy Blob localStorage checkpoints with limit 1000 and picks the newest across 2,500 entries', async () => {
+    const allBlobs = Array.from({ length: 2500 }, (_, i) => ({
+      pathname: `snapshot/localStorage-checkpoint/2026-${String(i).padStart(4, '0')}.json`,
+      uploadedAt: new Date(Date.UTC(2020, 0, 1) + i * 60_000).toISOString(),
+    }))
+    const listImpl = vi.fn(async ({ cursor, limit }) => {
+      const start = cursor ? Number(cursor) : 0
+      const slice = allBlobs.slice(start, start + limit)
+      const next = start + slice.length
+      return {
+        blobs: slice,
+        cursor: next < allBlobs.length ? String(next) : null,
+      }
+    })
+    const storage = createStorage()
+    const getImpl = vi.fn(async () => ({
+      stream: new Response(JSON.stringify({ storage })).body,
+    }))
+
+    const { loadLatestLocalStorageSnapshot } =
+      await import('../../../api/cron/generate-daily-analysis.js')
+    const snapshot = await loadLatestLocalStorageSnapshot({
+      token: 'blob-token',
+      listImpl,
+      getImpl,
+      now: RUN_AT_2026_06_15_1430_TPE,
+      storagePolicyOverride: { primary: 'vercel' },
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    })
+
+    expect(listImpl).toHaveBeenCalledTimes(3)
+    expect(listImpl.mock.calls.map(([params]) => params.limit)).toEqual([1000, 1000, 1000])
+    expect(snapshot?.pathname).toBe(allBlobs[2499].pathname)
   })
 
   it('lists the events that went into the prompt on the saved report', async () => {

@@ -155,6 +155,7 @@ vi.mock('../../api/_lib/gcs-storage.js', async (importOriginal) => ({
 }))
 
 import {
+  listAllPrefixStoreObjects,
   purgeExpiredDailySnapshots,
   runSnapshotWorker,
 } from '../../agent-bridge-standalone/workers/snapshot-worker.mjs'
@@ -1572,6 +1573,31 @@ describe('snapshot-worker', () => {
     expect(delImpl).toHaveBeenCalledTimes(1)
     expect(blobs.has(oldKey)).toBe(false)
     expect(blobs.has(todayKey)).toBe(true)
+  })
+
+  it('lists 2,500 prefix-store objects in 3 calls with limit 1000', async () => {
+    const allItems = Array.from({ length: 2500 }, (_, i) => ({
+      pathname: `snapshot/brain/2026-01-01/item-${String(i).padStart(4, '0')}.json`,
+    }))
+    const calls = []
+    const listObjects = vi.fn(async (params) => {
+      calls.push(params)
+      const start = params.cursor ? Number(params.cursor) : 0
+      const slice = allItems.slice(start, start + params.limit)
+      const next = start + slice.length
+      return {
+        items: slice,
+        nextCursor: next < allItems.length ? String(next) : null,
+      }
+    })
+
+    const collected = await listAllPrefixStoreObjects(listObjects, { token: 'blob-token' })
+
+    expect(listObjects).toHaveBeenCalledTimes(3)
+    expect(calls.map((c) => c.limit)).toEqual([1000, 1000, 1000])
+    expect(collected).toHaveLength(2500)
+    expect(collected[0]).toEqual(allItems[0])
+    expect(collected[2499]).toEqual(allItems[2499])
   })
 
   // Codex review R2 blocker #3. The previous attempt tested writeCanonicalPortfolioSnapshots' own

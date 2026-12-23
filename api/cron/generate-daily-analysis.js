@@ -536,8 +536,19 @@ export async function loadLatestLocalStorageSnapshot({
     }
 
     if (!token) return null
-    const page = await listImpl({ prefix: SNAPSHOT_LOCAL_STORAGE_PREFIX, token, limit: 100 })
-    const blob = (Array.isArray(page?.blobs) ? page.blobs : [])
+    const blobs = []
+    let cursor = null
+    do {
+      const page = await listImpl({
+        prefix: SNAPSHOT_LOCAL_STORAGE_PREFIX,
+        token,
+        limit: 1000,
+        ...(cursor ? { cursor } : {}),
+      })
+      blobs.push(...(Array.isArray(page?.blobs) ? page.blobs : []))
+      cursor = page?.cursor || null
+    } while (cursor)
+    const blob = blobs
       .filter((item) => item?.pathname)
       .sort(
         (left, right) =>

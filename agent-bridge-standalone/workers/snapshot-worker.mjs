@@ -232,7 +232,7 @@ async function listAllBlobs(prefix, { token, listImpl = blobList } = {}) {
   return blobs
 }
 
-async function listAllPrefixStoreObjects(listObjects, { token, listImpl = blobList } = {}) {
+export async function listAllPrefixStoreObjects(listObjects, { token, listImpl = blobList } = {}) {
   const items = []
   let cursor = null
 
@@ -241,7 +241,7 @@ async function listAllPrefixStoreObjects(listObjects, { token, listImpl = blobLi
       {
         prefix: '',
         cursor,
-        limit: 100,
+        limit: 1000,
       },
       {
         token,
@@ -420,7 +420,8 @@ async function loadLocalStorageCheckpoint(
   } = {}
 ) {
   // Never price an old browser export as current SSD holdings.
-  if (localOnly()) return buildSyntheticLocalStorageCheckpoint({ now, token, listImpl, fetchImpl, origin, logger })
+  if (localOnly())
+    return buildSyntheticLocalStorageCheckpoint({ now, token, listImpl, fetchImpl, origin, logger })
   const checkpointPath = path.join(repoRoot, LOCAL_STORAGE_CHECKPOINT_PATH)
   let text
   try {

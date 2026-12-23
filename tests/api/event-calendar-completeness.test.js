@@ -6,6 +6,7 @@ import os from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import eventCalendarHandler, {
   buildDgbasMacroCalendarEvents,
+  buildFinMindDividendEventsFromRows,
   buildTwseExRightsEventsFromResponse,
   buildCbcAnnouncementEvents,
   buildCbcBoardMeetingEvents,
@@ -14,6 +15,8 @@ import eventCalendarHandler, {
   buildMofTradeReleaseEvents,
   collectFullCalendarEvents,
   dedupeCalendarEvents,
+  fetchFinMindNewsEvents,
+  fetchMopsDerivedEvents,
   generateRevenueAnnouncementEvents,
   parseCbcBoardScheduleLinks,
 } from '../../api/event-calendar.js'
@@ -155,7 +158,11 @@ function createFixtureFetch({ modeBySource = {}, fixtures = {} } = {}) {
       if (mode('twse-ex-rights') === 'failed')
         return { ok: false, status: 503, json: async () => ({}) }
       if (mode('twse-ex-rights') === 'empty')
-        return { ok: true, status: 200, json: async () => ({ stat: 'OK', data: [] }) }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ stat: '很抱歉，沒有符合條件的資料!', data: [] }),
+        }
       return { ok: true, status: 200, json: async () => JSON.parse(fixtures.twt48u) }
     }
     if (url.includes('api.finmindtrade.com')) {
@@ -347,7 +354,7 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
     expect(rev.detail).toContain('原定 1/10，遇假日順延至 1/11')
     // Cross-year FOMC (inside 45d fixed lookahead) and DGBAS GDP advance (2027-01-29)
     expect(titles).toContain('2027-01-27 FOMC 利率決議')
-    expect(titles).toContain('2027-01-29 115Q4 概估')
+    expect(titles).toContain('2027-01-29 115Q4 GDP 概估')
     // FSC RSS RFC-2822 dates parsed
     expect(events.some((e) => e.source === 'fsc-rss')).toBe(true)
     // Preannouncement decap (2317) + FinMind cap red deduplicated into ONE event preferring official preannouncements
@@ -358,12 +365,13 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
       source: 'preannouncements',
       title: '鴻海(2317) 減資恢復買賣',
     })
-    // Conference deduplicated across MOPS + FinMind news -> prefers MOPS
+    // Conference derived from FinMind news (date in title) present; MOPS is explicitly not_checked
     const confEvents = events.filter((e) => e.date === '2027-01-14' && e.stocks.includes('2330'))
     expect(confEvents).toHaveLength(1)
-    expect(confEvents[0]).toMatchObject({ source: 'mops', title: '台積電(2330) 法說會' })
-    // Every event has a link
-    expect(events.every((e) => Boolean(e.link))).toBe(true)
+    expect(confEvents[0]).toMatchObject({ source: 'finmind-news', title: '台積電(2330) 法說會' })
+    expect(bundle.sourceStatus.mops.status).toBe('not_checked')
+    // Every event has a safe http/https link
+    expect(events.every((e) => /^https?:\/\//i.test(e.link || ''))).toBe(true)
     // CPI link is NOT the broken 404 English URL
     const cpi = events.find((e) => e.id === 'dgbas-cpi-2027-01-08')
     expect(cpi.link).not.toContain('english/cpi.htm')
@@ -378,7 +386,7 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
     expect(dec25.map((e) => [e.date, e.title])).toEqual(
       expect.arrayContaining([
         ['2027-01-08', '2026/12 CPI / PPI 公布'],
-        ['2027-01-29', '115Q4 概估'],
+        ['2027-01-29', '115Q4 GDP 概估'],
       ])
     )
 
@@ -390,7 +398,7 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
     expect(jan01.map((e) => [e.date, e.title])).toEqual(
       expect.arrayContaining([
         ['2027-01-08', '2026/12 CPI / PPI 公布'],
-        ['2027-01-29', '115Q4 概估'],
+        ['2027-01-29', '115Q4 GDP 概估'],
         ['2027-02-12', '2027/01 CPI / PPI 公布'],
       ])
     )
@@ -411,10 +419,12 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
     expect(feb2027.map((e) => [e.date, e.title])).toEqual(
       expect.arrayContaining([
         ['2027-02-12', '2027/01 CPI / PPI 公布'],
-        ['2027-02-26', '115Q3~115Q4 更新'],
+        ['2027-02-26', 'GDP 115Q3～115Q4 更新（最晚 2/26，確定日未公布）'],
         ['2027-03-09', '2027/02 CPI / PPI 公布'],
       ])
     )
+    const gdpDeadline = feb2027.find((e) => e.id === 'dgbas-gdp-final-115Q3~115Q4')
+    expect(gdpDeadline).toMatchObject({ date: '2027-02-26', time: '' })
     expect(feb2027.some((e) => e.date === '2027-03-08')).toBe(false)
     // Cross-year CBC 116 board schedule includes 2027-03-18
     const boardLinks = parseCbcBoardScheduleLinks(fixtures.cbcLp357)
@@ -462,7 +472,6 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
       'finmind-dividend',
       'finmind-capital-reduction',
       'finmind-news',
-      'mops',
     ]
 
     // OK
@@ -475,6 +484,7 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
       dataDir: tempDir,
     })
     expect(okBundle.sourceStatus.preannouncements.status).toBe('empty') // 2317 not in ['7631','2330']
+    expect(okBundle.sourceStatus.mops.status).toBe('not_checked')
     const okAllBundle = await collectFullCalendarEvents({
       today: new Date('2026-12-23T19:00:00+08:00'),
       rangeDays: 90,
@@ -483,27 +493,113 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
       dataDir: tempDir,
     })
     expect(okAllBundle.sourceStatus.preannouncements.status).toBe('ok')
+    expect(okAllBundle.sourceStatus.mops.status).toBe('not_checked')
     for (const key of externalKeys) {
       expect(okAllBundle.sourceStatus[key].status, `expected ${key} ok`).toBe('ok')
     }
 
-    // EMPTY
-    const emptyModes = Object.fromEntries(externalKeys.map((k) => [k, 'empty']))
-    globalThis.fetch = createFixtureFetch({ modeBySource: emptyModes, fixtures })
+    // EMPTY (structurally valid pages with no in-window events; blank/maintenance pages must be 'failed')
+    const finmindEmptyKeys = new Set([
+      'finmind-dividend',
+      'finmind-capital-reduction',
+      'finmind-news',
+      'twse-ex-rights',
+    ])
+    const baseEmptyFetch = createFixtureFetch({
+      modeBySource: Object.fromEntries(externalKeys.map((k) => [k, 'empty'])),
+      fixtures,
+    })
+    globalThis.fetch = vi.fn(async (input) => {
+      const url = String(input || '')
+      if (url.includes('stat.gov.tw/News_NoticeCalendar')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            '<!doctype html><html><body><script>VueData = {"list":[{"name":"消費者物價指數","timedatas":[[],[],[],[],[],[],[],[],[],[],[],[]],"IsPressConference":false}],"year":115,"month":10}</script></body></html>',
+        }
+      }
+      if (url.includes('cbc.gov.tw/tw/lp-357-1.html')) {
+        return { ok: true, status: 200, text: async () => fixtures.cbcLp357 }
+      }
+      if (url.includes('cbc.gov.tw/tw/cp-357-')) {
+        return { ok: true, status: 200, text: async () => fixtures.cbcBoard116 }
+      }
+      if (url.includes('cbc.gov.tw/tw/lp-302-1.html')) {
+        return { ok: true, status: 200, text: async () => fixtures.cbcList }
+      }
+      if (url.includes('cbc.gov.tw/tw/cp-302-')) {
+        return { ok: true, status: 200, text: async () => fixtures.cbcFxDetail }
+      }
+      if (url.includes('fsc.gov.tw/RSS')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            '<rss><channel><item><title>舊聞</title><pubDate>Mon, 01 Jan 2024 00:00:00 GMT</pubDate><link>https://www.fsc.gov.tw/1</link></item></channel></rss>',
+        }
+      }
+      if (url.includes('mof.gov.tw/singlehtml/121')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => '<p>下一次之發布時間為117年1月8日下午4時</p>',
+        }
+      }
+      return baseEmptyFetch(input)
+    })
     const emptyDir = await fs.mkdtemp(path.join(os.tmpdir(), 'evcal-empty-'))
     try {
       const emptyBundle = await collectFullCalendarEvents({
         today: new Date('2026-12-23T19:00:00+08:00'),
-        rangeDays: 30,
+        rangeDays: 10,
         stockCodes: ['2330'],
         req: createMockReq(),
         dataDir: emptyDir,
       })
-      for (const key of [...externalKeys, 'preannouncements']) {
+      for (const key of [
+        ...finmindEmptyKeys,
+        'mof-calendar',
+        'fsc-rss',
+        'cbc-board',
+        'preannouncements',
+      ]) {
         expect(emptyBundle.sourceStatus[key].status, `expected ${key} empty`).toBe('empty')
       }
+      expect(emptyBundle.sourceStatus.mops.status).toBe('not_checked')
     } finally {
       await fs.rm(emptyDir, { recursive: true, force: true })
+    }
+
+    // UNEXPECTED MAINTENANCE / BLANK 200 PAGES -> MUST BE 'failed' (never 'empty')
+    for (const body of ['<html><body>系統維護中</body></html>', '']) {
+      globalThis.fetch = vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        text: async () => body,
+        json: async () => ({}),
+      }))
+      const maintBundle = await collectFullCalendarEvents({
+        today: new Date('2026-12-23T19:00:00+08:00'),
+        rangeDays: 30,
+        stockCodes: ['2330'],
+        req: createMockReq(),
+        dataDir: tempDir,
+      })
+      for (const key of [
+        'dgbas-calendar',
+        'cbc-board',
+        'cbc-fx',
+        'cbc-news',
+        'fsc-rss',
+        'mof-calendar',
+        'twse-ex-rights',
+      ]) {
+        expect(
+          maintBundle.sourceStatus[key].status,
+          `expected ${key} failed for maintenance body`
+        ).toBe('failed')
+      }
     }
 
     // FAILED
@@ -530,6 +626,7 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
       for (const key of [...externalKeys, 'preannouncements']) {
         expect(failedBundle.sourceStatus[key].status, `expected ${key} failed`).toBe('failed')
       }
+      expect(failedBundle.sourceStatus.mops.status).toBe('not_checked')
     } finally {
       await fs.rm(badDir, { recursive: true, force: true })
     }
@@ -599,11 +696,11 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
     })
     expect(nov06.some((e) => e.title.includes('2026/10 CPI'))).toBe(false)
 
-    // When official row lacks a month (e.g. truncated calendar without 消費者物價指數 entries),
+    // When official 消費者物價指數 row exists with an unpublished month (index 1 empty),
     // fallback marks title with （預估） and detail with 官方日期還沒公布.
-    const missingCpiHtml =
-      '<!doctype html><html><body><script>VueData = {"list":[{"name":"國民所得概估統計","timedatas":[[],[],[],[],[],[],[],[],[],[],[],[]],"IsPressConference":false}],"year":115,"month":10}</script></body></html>'
-    const fallback = buildDgbasMacroCalendarEvents(missingCpiHtml, {
+    const missingMonthHtml =
+      '<!doctype html><html><body><script>VueData = {"list":[{"name":"消費者物價指數","timedatas":[[{"date":"7","time":"16:00","notice":"(11509)"}],[],[],[],[],[],[],[],[],[],[],[]],"IsPressConference":false}],"year":115,"month":10}</script></body></html>'
+    const fallback = buildDgbasMacroCalendarEvents(missingMonthHtml, {
       today: '2026-11-01',
       rangeDays: 10,
     })
@@ -615,6 +712,13 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
         estimated: true,
       }),
     ])
+
+    // When VueData exists but the CPI column is completely missing (renamed), do NOT fabricate guesses.
+    const renamedCpiHtml =
+      '<!doctype html><html><body><script>VueData = {"list":[{"name":"國民所得概估統計","timedatas":[[],[],[],[],[],[],[],[],[],[],[],[]],"IsPressConference":false}],"year":115,"month":10}</script></body></html>'
+    expect(
+      buildDgbasMacroCalendarEvents(renamedCpiHtml, { today: '2026-11-01', rangeDays: 10 })
+    ).toEqual([])
 
     // Deduping an estimated fallback record and the official record leaves ONE official record.
     const merged = dedupeCalendarEvents([fallback[0], octDec.find((e) => e.date === '2026-11-05')])
@@ -710,5 +814,262 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
     } finally {
       await fs.rm(badDir, { recursive: true, force: true })
     }
+  })
+
+  it('reports total outage (HTTP 500) and allows retry even when local preannouncements archive is healthy', async () => {
+    vi.setSystemTime(new Date('2026-12-23T16:10:00+08:00'))
+    const snapshotPath = path.join(tempDir, 'daily-events', 'latest.json')
+    await fs.mkdir(path.dirname(snapshotPath), { recursive: true })
+    const previousJson = JSON.stringify({
+      generatedAt: '2026-12-22T08:10:00.000Z',
+      stockCodes: ['2330'],
+      events: [{ id: 'last-good-cpi', date: '2027-01-08', title: '2026/12 CPI / PPI 公布' }],
+    })
+    await fs.writeFile(snapshotPath, previousJson, 'utf8')
+
+    globalThis.fetch = createFixtureFetch({
+      modeBySource: {
+        'dgbas-calendar': 'failed',
+        'cbc-board': 'failed',
+        'cbc-fx': 'failed',
+        'cbc-news': 'failed',
+        'fsc-rss': 'failed',
+        'mof-calendar': 'failed',
+        'twse-ex-rights': 'failed',
+        'finmind-dividend': 'failed',
+        'finmind-capital-reduction': 'failed',
+        'finmind-news': 'failed',
+      },
+      fixtures,
+    })
+
+    const failedRun = await runDailyEventsJob({
+      today: new Date('2026-12-23T16:10:00+08:00'),
+      stockCodes: ['2330'],
+      dataDir: tempDir,
+    })
+    expect(failedRun.status).toBe(500)
+    expect(failedRun.body.ok).toBe(false)
+    expect(failedRun.body.sourceStatus.mops.status).toBe('not_checked')
+    expect(await fs.readFile(snapshotPath, 'utf8')).toBe(previousJson)
+
+    vi.setSystemTime(new Date('2026-12-23T16:40:00+08:00'))
+    globalThis.fetch = createFixtureFetch({ fixtures })
+    const recoveredRun = await runDailyEventsJob({
+      today: new Date('2026-12-23T16:40:00+08:00'),
+      stockCodes: ['2330'],
+      dataDir: tempDir,
+    })
+    expect(recoveredRun.status).toBe(200)
+    expect(recoveredRun.body.ok).toBe(true)
+    expect(await fs.readFile(snapshotPath, 'utf8')).not.toBe(previousJson)
+  })
+
+  it('sums earnings + statutory surplus dividends accurately, handles rights issues, and remaps TWSE fields', () => {
+    const baseRow = {
+      stock_id: '2412',
+      AnnouncementDate: '2026-12-20',
+      CashExDividendTradingDate: '2027-01-08',
+      StockExDividendTradingDate: '',
+      CashEarningsDistribution: 0,
+      CashStatutorySurplus: 0,
+      StockEarningsDistribution: 0,
+      StockStatutorySurplus: 0,
+      year: '115年',
+    }
+    const build = (over) =>
+      buildFinMindDividendEventsFromRows([{ ...baseRow, ...over }], {
+        today: '2026-12-23',
+        rangeDays: 30,
+      })
+
+    expect(
+      build({ CashEarningsDistribution: 0.1067, CashStatutorySurplus: 3.3933 })[0].detail
+    ).toContain('預計配息 3.5 元 / 股')
+    expect(build({ CashStatutorySurplus: 1 })[0].detail).toContain('預計配息 1 元 / 股')
+    expect(build({ CashEarningsDistribution: 0.072 })[0].detail).toContain('預計配息 0.072 元 / 股')
+    expect(build({ CashEarningsDistribution: 4 })[0].detail).toContain('預計配息 4 元 / 股')
+
+    const stockAndCash = build({
+      CashEarningsDistribution: 2,
+      StockEarningsDistribution: 0.6,
+      StockStatutorySurplus: 0.4,
+      StockExDividendTradingDate: '2027-01-08',
+    })
+    expect(stockAndCash).toHaveLength(1)
+    expect(stockAndCash[0].title).toContain('除權息')
+    expect(stockAndCash[0].detail).toContain('預計配股 1 元（每千股配 100 股）')
+
+    const reordered = {
+      stat: 'OK',
+      fields: [
+        '名稱',
+        '現金股利',
+        '現金增資認購價',
+        '除權除息日期',
+        '現金增資配股率',
+        '無償配股率',
+        '股票代號',
+        '除權息',
+      ],
+      data: [['測試增資', '0.00', '', '116年01月08日', '0.11052', '0.00', '4919', '權']],
+    }
+    const rights = buildTwseExRightsEventsFromResponse(reordered, {
+      today: '2026-12-23',
+      rangeDays: 30,
+      stockCodes: ['4919'],
+    })
+    expect(rights).toHaveLength(1)
+    expect(rights[0].detail).toContain('現金增資：每千股可認 110.52 股，認購價尚未公告')
+    expect(rights[0].detail).not.toContain('0.00')
+    expect(rights[0].detail).not.toContain('填息')
+    expect(rights[0].cashDividend).toBeNull()
+  })
+
+  it('requires explicit date for conference events, parses 1/14 and 2027年1月14日, and keeps legacy news id', async () => {
+    const req = createMockReq()
+    const runNews = async (date, title, link = 'https://example.com/news') => {
+      globalThis.fetch = vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        text: async () => '',
+        json: async () => ({
+          status: 200,
+          data: [{ date: `${date} 09:00:00`, title, description: '', link }],
+        }),
+      }))
+      return fetchFinMindNewsEvents(new Date(`${date}T18:00:00+08:00`), 60, ['2330'], req)
+    }
+
+    expect(await runNews('2027-01-12', '台積電法說會倒數 外資看法一次看')).toEqual([])
+    expect(await runNews('2027-01-15', '台積電法說會後 外資連夜調高目標價')).toEqual([])
+    expect((await runNews('2027-01-11', '台積電1/14法說會 市場聚焦三大重點'))[0].date).toBe(
+      '2027-01-14'
+    )
+    expect((await runNews('2027-01-11', '台積電2027年1月14日召開法說會'))[0].date).toBe(
+      '2027-01-14'
+    )
+
+    const legacyNews = await runNews('2027-01-11', '台積電宣布重大投資案', 'javascript:alert(1)')
+    expect(legacyNews[0].id).toContain('2330 台積電宣布重大投資案'.slice(0, 24))
+    expect(legacyNews[0].link).toBe('')
+
+    const mopsReq = {
+      headers: { host: '127.0.0.1:3002' },
+      internalFetch: async () => ({
+        ok: true,
+        json: async () => ({
+          announcements: [
+            {
+              code: '2330',
+              name: '台積電',
+              type: 'conference',
+              title: '公告本公司受邀參加法人說明會',
+              link: '',
+            },
+          ],
+        }),
+      }),
+    }
+    expect(
+      await fetchMopsDerivedEvents(new Date('2027-01-08T18:00:00+08:00'), 30, ['2330'], mopsReq)
+    ).toEqual([])
+  })
+
+  it('reports partial FinMind failures, missing/stale daily snapshots, excludes ETFs from monthly revenue, and flags 2028', async () => {
+    vi.setSystemTime(new Date('2026-12-23T20:00:00+08:00'))
+    const rev = generateRevenueAnnouncementEvents('2026-12-23', 30, [
+      '2330',
+      '0050',
+      '00907',
+      '070123',
+    ])
+    expect(rev[0].stocks).toEqual(['2330'])
+    expect(rev[0].detail).not.toContain('0050')
+
+    globalThis.fetch = vi.fn(async (url) => {
+      const parsed = new URL(String(url))
+      if (parsed.searchParams.get('dataset') === 'TaiwanStockDividend') {
+        if (parsed.searchParams.get('data_id') === '2317') {
+          return { ok: false, status: 500, text: async () => 'err', json: async () => ({}) }
+        }
+        return {
+          ok: true,
+          status: 200,
+          text: async () => '',
+          json: async () => ({
+            status: 200,
+            data: [
+              {
+                stock_id: parsed.searchParams.get('data_id'),
+                CashExDividendTradingDate: '2027-01-08',
+                CashEarningsDistribution: 2,
+              },
+            ],
+          }),
+        }
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => '',
+        json: async () => ({ status: 200, data: [] }),
+      }
+    })
+    const partialBundle = await collectFullCalendarEvents({
+      today: new Date('2026-12-23T20:00:00+08:00'),
+      rangeDays: 30,
+      stockCodes: ['2330', '2317', '2454'],
+      dataDir: tempDir,
+    })
+    expect(partialBundle.sourceStatus['finmind-dividend']).toMatchObject({
+      status: 'failed',
+      failedCount: 1,
+      totalCount: 3,
+    })
+
+    await writeDailyEventsSnapshot({ generatedAt: '2026-12-23T08:00:00.000Z', events: [] })
+    const resLegacy = createMockRes()
+    await eventCalendarHandler(createMockReq({ codes: '2330', range: '30', fast: '1' }), resLegacy)
+    expect(resLegacy.payload.dailySnapshot.status).toBe('missing')
+
+    await writeDailyEventsSnapshot({
+      generatedAt: '2026-12-16T08:10:00.000Z',
+      events: [
+        {
+          id: 'cbc-fx-2027-01-06',
+          date: '2027-01-06',
+          type: 'macro',
+          source: 'cbc-fx',
+          title: '央行外匯存底公布',
+          stocks: [],
+        },
+      ],
+      sourceStatus: { 'cbc-fx': { status: 'ok', count: 1 } },
+    })
+    const resStale = createMockRes()
+    await eventCalendarHandler(createMockReq({ codes: '2330', range: '30', fast: '1' }), resStale)
+    expect(resStale.payload.dailySnapshot).toMatchObject({
+      status: 'stale',
+      snapshotDate: '2026-12-16',
+    })
+    expect(resStale.payload.events.find((e) => e.id === 'cbc-fx-2027-01-06').sourceUpdatedAt).toBe(
+      '2026-12-16T08:10:00.000Z'
+    )
+
+    vi.setSystemTime(new Date('2027-12-20T18:00:00+08:00'))
+    const res2028 = createMockRes()
+    await eventCalendarHandler(createMockReq({ codes: '2330', range: '30', fast: '1' }), res2028)
+    expect(res2028.payload.sourceStatus['market-holidays'].uncoveredYears).toEqual([2028])
+
+    vi.setSystemTime(new Date('2027-02-10T10:00:00+08:00'))
+    await writeDailyEventsSnapshot({
+      generatedAt: '2027-02-01T08:10:00.000Z',
+      events: [],
+      sourceStatus: { 'dgbas-calendar': { status: 'ok', count: 1 } },
+    })
+    const resLny = createMockRes()
+    await eventCalendarHandler(createMockReq({ codes: '2330', range: '30', fast: '1' }), resLny)
+    expect(resLny.payload.dailySnapshot.status).toBe('fresh')
   })
 })

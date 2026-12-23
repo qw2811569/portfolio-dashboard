@@ -4,6 +4,9 @@
 // so a zero-event outage day clobbered the prior artifact. (The freshness marker was already honest; the artifact
 // has no runtime reader today — the calendar UI is live via /api/event-calendar — so this is storage-honesty
 // hygiene protecting a future reader, not a live-UI fix. See PR #763 discussion.)
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { queryFinMindDataset, writeDailyEventsSnapshotMock, markCronOutcomeMock } = vi.hoisted(
@@ -69,9 +72,11 @@ async function importFreshHandler() {
 
 describe('collect-daily-events preserves last-good on a total FinMind outage (N-1)', () => {
   let saved
+  let lockTempDir = ''
   const originalFetch = globalThis.fetch
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks()
+    lockTempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-daily-events-lock-'))
     globalThis.fetch = vi.fn(async () => {
       throw new Error('offline fixture')
     })
@@ -79,21 +84,28 @@ describe('collect-daily-events preserves last-good on a total FinMind outage (N-
       blob: process.env[BLOB_ENV],
       cron: process.env.CRON_SECRET,
       codes: process.env.EVENT_COLLECTION_CODES,
+      dataDir: process.env.STORAGE_LOCAL_DATA_DIR,
+      localOnly: process.env.PD_STORAGE_LOCAL_ONLY,
     }
     process.env[BLOB_ENV] = 'test-blob-token'
     process.env.CRON_SECRET = TEST_CRON_SECRET
     process.env.EVENT_COLLECTION_CODES = '2330' // stockCodes non-empty → FinMind is attempted
+    process.env.STORAGE_LOCAL_DATA_DIR = lockTempDir
+    process.env.PD_STORAGE_LOCAL_ONLY = '1'
   })
-  afterEach(() => {
+  afterEach(async () => {
     for (const [k, key] of [
       [saved.blob, BLOB_ENV],
       [saved.cron, 'CRON_SECRET'],
       [saved.codes, 'EVENT_COLLECTION_CODES'],
+      [saved.dataDir, 'STORAGE_LOCAL_DATA_DIR'],
+      [saved.localOnly, 'PD_STORAGE_LOCAL_ONLY'],
     ]) {
       if (k === undefined) delete process.env[key]
       else process.env[key] = k
     }
     globalThis.fetch = originalFetch
+    if (lockTempDir) await fs.rm(lockTempDir, { recursive: true, force: true })
   })
 
   it('does NOT write the empty snapshot when zero events + every FinMind fetch failed (preserve last-good)', async () => {

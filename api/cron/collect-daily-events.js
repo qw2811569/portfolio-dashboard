@@ -4,7 +4,10 @@ import { writeDailyEventsSnapshot } from '../_lib/daily-events-store.js'
 import { readLastSuccess, writeLastSuccess } from '../_lib/last-success-store.js'
 import { dedupeTrackedStocks, loadTrackedStocksWithFallback } from '../_lib/tracked-stocks.js'
 import { shouldFetchNewsForInstrument } from './collect-news.js'
-import { buildFixedCalendarEvents } from '../../src/lib/calendarFixedEvents.js'
+import {
+  buildFixedCalendarEvents,
+  findUncoveredHolidayYears,
+} from '../../src/lib/calendarFixedEvents.js'
 import { markCronOutcome } from '../../src/lib/cronLastSuccess.js'
 import { EVENT_SOURCE_LABELS } from '../../src/lib/eventCalendarSourceStatus.js'
 import { formatTaipeiDate } from '../../src/lib/datetime.js'
@@ -59,12 +62,26 @@ function generateFixedEvents(today, rangeDays) {
   return buildFixedCalendarEvents(today, rangeDays)
 }
 
+const MOPS_CONFERENCE_PAGE_URL = 'https://mops.twse.com.tw/mops/web/t100sb07_1'
+
 const LOCAL_CALENDAR_SOURCE_KEYS = new Set([
   'revenue-calendar',
   'fixed-calendar',
   'market-holidays',
   'dividend-season',
+  'preannouncements',
 ])
+
+function sanitizeHttpLink(value) {
+  const raw = String(value || '').trim()
+  if (!raw) return ''
+  try {
+    const parsed = new URL(raw)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? raw : ''
+  } catch {
+    return ''
+  }
+}
 
 function formatDateForFinMind(d) {
   return formatTaipeiDate(d instanceof Date ? d : new Date(d))
@@ -122,7 +139,7 @@ export async function fetchFinMindNewsEvents(
           stocks: [code],
           status: 'pending',
           impact: 'medium',
-          link: item.link || '',
+          link: sanitizeHttpLink(item.link),
         })
       }
     } catch (error) {
@@ -160,11 +177,18 @@ export function resolveDailyEventsCronOutcome({
 } = {}) {
   if (sourceStatus && typeof sourceStatus === 'object' && !Array.isArray(sourceStatus)) {
     const externalEntries = Object.entries(sourceStatus).filter(
-      ([key, entry]) => !LOCAL_CALENDAR_SOURCE_KEYS.has(key) && entry && typeof entry === 'object'
+      ([key, entry]) =>
+        !LOCAL_CALENDAR_SOURCE_KEYS.has(key) &&
+        entry &&
+        typeof entry === 'object' &&
+        entry.status !== 'not_checked'
     )
+    const isCompleteFailure = (entry) =>
+      entry.status === 'failed' &&
+      !(entry.count > 0 && entry.failedCount > 0 && entry.totalCount > entry.failedCount)
     if (
       externalEntries.length > 0 &&
-      externalEntries.every(([, entry]) => entry.status === 'failed')
+      externalEntries.every(([, entry]) => isCompleteFailure(entry))
     ) {
       return {
         produced: false,
@@ -305,12 +329,17 @@ export async function runDailyEventsJob(options = {}) {
 
       const holidayCount = fixedEvents.filter((event) => event?.source === 'market-holidays').length
       const otherFixedCount = fixedEvents.length - holidayCount
+      const uncoveredHolidayYears = findUncoveredHolidayYears(today, LOOKAHEAD_DAYS)
       const finmindNewsStatus = {
-        status: finmindEvents.length > 0 ? 'ok' : finmindStats.failed > 0 ? 'failed' : 'empty',
+        status: finmindStats.failed > 0 ? 'failed' : finmindEvents.length > 0 ? 'ok' : 'empty',
         count: finmindEvents.length,
         label: EVENT_SOURCE_LABELS['finmind-news'] || 'FinMind 新聞',
         ...(finmindStats.failed > 0
-          ? { reason: `failed:${finmindStats.failed}/${finmindStats.attempted}` }
+          ? {
+              reason: `failed:${finmindStats.failed}/${finmindStats.attempted}`,
+              failedCount: finmindStats.failed,
+              totalCount: finmindStats.attempted,
+            }
           : {}),
       }
       const sourceStatus = {
@@ -324,8 +353,15 @@ export async function runDailyEventsJob(options = {}) {
           status: holidayCount > 0 ? 'ok' : 'empty',
           count: holidayCount,
           label: EVENT_SOURCE_LABELS['market-holidays'] || '開休市日曆',
+          ...(uncoveredHolidayYears.length > 0 ? { uncoveredYears: uncoveredHolidayYears } : {}),
         },
         'finmind-news': finmindNewsStatus,
+        mops: {
+          status: 'not_checked',
+          count: 0,
+          label: EVENT_SOURCE_LABELS.mops || 'MOPS 公告',
+          link: MOPS_CONFERENCE_PAGE_URL,
+        },
       }
       const sources = []
       for (const [key, entry] of Object.entries(sourceStatus)) {

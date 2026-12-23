@@ -384,6 +384,15 @@ async function loadHoldingsForPortfolio(meta) {
     }
   }
   const normalized = normalizeHoldingsList(scoped.holdings)
+  if (scoped.status === 'ok' && scoped.holdings.length > 0 && normalized.length === 0) {
+    return {
+      status: 'unreadable',
+      holdings: [],
+      source: 'portfolio-holdings',
+      lastChangedDate: null,
+      lastChangedExact: false,
+    }
+  }
   return {
     status: normalized.length > 0 ? 'ok' : 'missing',
     holdings: normalized,
@@ -614,7 +623,7 @@ export async function loadFixedMarketNoteData({
     const feed = await readNewsFeed()
     if (feed && Array.isArray(feed.items)) {
       newsItems = feed.items
-      newsCollectedDate = toTaipeiDateKey(feed.collectedAt, normalizedTargetDate)
+      newsCollectedDate = toTaipeiDateKey(feed.collectedAt)
     }
   } catch {
     logger.warn?.('[fixed-market-note-data] news feed read unavailable')
@@ -639,7 +648,7 @@ export async function loadFixedMarketNoteData({
       if (!eventSnap || !Array.isArray(eventSnap.events)) {
         eventsStatus = 'unavailable'
       } else {
-        eventsGeneratedDate = toTaipeiDateKey(eventSnap.generatedAt, normalizedTargetDate)
+        eventsGeneratedDate = toTaipeiDateKey(eventSnap.generatedAt)
         resolvedEvents = filterUpcomingEvents(
           eventSnap.events,
           normalizedTargetDate,

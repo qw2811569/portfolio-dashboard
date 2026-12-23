@@ -11,6 +11,11 @@
  * - `dataDate`: `YYYY-MM-DD` (required; primary session date for summary, news cutoff,
  *   stale-holdings age, and missing-item labels)
  * - `closeDate?`: `YYYY-MM-DD | null` (defaults to `dataDate`)
+ * - `expectedDataDate?`: `YYYY-MM-DD | null` (expected session close date before walkback;
+ *   without this or `expectedCloseDate`, Block 9 will not emit「缺少 M/D 收盤價，改用 M/D 收盤。」
+ *   and news/events/chips staleness falls back to `dataDate`)
+ * - `expectedCloseDate?`: `YYYY-MM-DD | null` (alias for `expectedDataDate`)
+ * - `targetDate?`: `YYYY-MM-DD | null` (optional run date, e.g. `YYYY-MM-DD` for manual `--date`)
  * - `complianceMode?`: `'retail' | 'insider'` (defaults to `'retail'`; `'insider'`
  *   replaces per-stock tables/links with aggregate-only notices and keeps macro events only)
  * - `holdings?`: `Array<{ code, name, qty, cost?, price?, type? }>` (only `qty > 0` included)
@@ -25,9 +30,9 @@
  *   (low/none/insufficient confidence excluded from outlier table)
  * - `newsItems?`: `Array<{ title, link, qualityTier, publishedAt|pubDate, relatedStocks, source?, normalizedLink? }> | null`
  *   (null → 「缺少新聞資料。」; [] → 「沒有。」)
- * - `newsCollectedDate?`: `YYYY-MM-DD | null` (if >= `SOURCE_STALE_TRADING_DAYS` trading days behind `dataDate`, discloses 「新聞只到 M/D。」)
+ * - `newsCollectedDate?`: `YYYY-MM-DD | null` (if >= `SOURCE_STALE_TRADING_DAYS` trading days behind `expectedDataDate || dataDate`, discloses 「新聞只到 M/D。」)
  * - `events?`: `Array<{ date|eventDate?, title, impact?, catalystType?, type?, stocks?, codes? }> | null`
- * - `eventsGeneratedDate?`: `YYYY-MM-DD | null` (if >= `SOURCE_STALE_TRADING_DAYS` trading days behind `dataDate`, discloses 「事件資料停在 M/D，這幾天有沒有事件不知道。」)
+ * - `eventsGeneratedDate?`: `YYYY-MM-DD | null` (if >= `SOURCE_STALE_TRADING_DAYS` trading days behind `expectedDataDate || dataDate`, discloses stale events wording)
  * - `eventsStatus?`: `'ok' | 'empty' | 'unavailable'`
  * - `extraMissingNotes?`: `string[]` (appended deduplicated to Block 9)
  *
@@ -66,12 +71,11 @@ export const HOLDINGS_STALE_CALENDAR_DAYS = 14
 
 /**
  * `collect-news` (18:00) and `collect-daily-events` (16:10) run on trading days
- * (`scripts/cron/schedule.mjs`). Morning runs at 08:30 after the previous
- * trading day's collectors have finished, so 1 trading day behind
- * `expectedDataDate` is already stale. Closing keeps 2 trading days.
+ * (`scripts/cron/schedule.mjs`). Both morning (08:30 next trading day) and
+ * closing (22:35 same trading day) run after those collectors finish, so 1
+ * trading day behind `expectedDataDate` is already stale.
  */
-export const MORNING_SOURCE_STALE_TRADING_DAYS = 1
-export const SOURCE_STALE_TRADING_DAYS = 2
+export const SOURCE_STALE_TRADING_DAYS = 1
 
 const EVENT_IMPACT_LABELS = Object.freeze({
   high: '高影響',
@@ -87,7 +91,8 @@ const LOW_CONFIDENCE_LEVELS = new Set(['low', 'none', 'insufficient'])
 const UNUSABLE_CHIP_STATUSES = new Set(['fetch_failed', 'failed', 'error'])
 const MACRO_EVENT_CATALYSTS = new Set(['macro', 'market'])
 const STOCK_NAME_SUFFIX_RE = /(?:-KY|-DR|\*)+$/iu
-const CALENDAR_YEAR_RE = /(?:19|20)\d{2}(?:\s*年|[-/]\d{1,2})/gu
+const CALENDAR_YEAR_RE = /(?:19|20)\d{2}(?:\s*(?:年|Q[1-4]|H[12])|[-/]\d{1,2})/giu
+const MACRO_QUANTITY_RE = /(?<!\d)\d+(?:,\d{3})*(?:\.\d+)?\s*(?:億|兆|萬|點|元|人|%)/gu
 const STOCK_CODE_IN_TITLE_RE = /(?<!\d)\d{4,6}[A-Z]?(?!\d)/u
 const ETF_TYPE_RE = /\betf\b|指數型基金/iu
 const ETF_CODE_RE = /^00\d{2,4}[A-Z]?$/iu
@@ -442,8 +447,10 @@ function isMacroEvent(event) {
   const stocks = Array.isArray(event?.stocks) ? event.stocks : []
   const codes = Array.isArray(event?.codes) ? event.codes : []
   if (stocks.length > 0 || codes.length > 0) return false
-  const titleWithoutYears = String(event?.title || '').replace(CALENDAR_YEAR_RE, '')
-  return !STOCK_CODE_IN_TITLE_RE.test(titleWithoutYears)
+  const cleanedTitle = String(event?.title || '')
+    .replace(CALENDAR_YEAR_RE, '')
+    .replace(MACRO_QUANTITY_RE, '')
+  return !STOCK_CODE_IN_TITLE_RE.test(cleanedTitle)
 }
 
 /**
@@ -511,14 +518,12 @@ export function buildFixedMarketNote(input) {
   const complianceMode = input?.complianceMode === 'insider' ? 'insider' : 'retail'
   const isInsider = complianceMode === 'insider'
   const dataDate = normalizeTradingDayKey(input?.dataDate) || ''
-  const targetDate = normalizeTradingDayKey(input?.targetDate) || ''
   const closeDate = normalizeTradingDayKey(input?.closeDate) || dataDate
   const expectedCloseDate =
     normalizeTradingDayKey(input?.expectedCloseDate || input?.expectedDataDate) || ''
   const stalenessRefDate = expectedCloseDate || dataDate
   const stalenessRefMd = formatAsOfMonthDay(stalenessRefDate) || stalenessRefDate
-  const sourceStaleThreshold =
-    kind === 'morning' ? MORNING_SOURCE_STALE_TRADING_DAYS : SOURCE_STALE_TRADING_DAYS
+  const sourceStaleThreshold = SOURCE_STALE_TRADING_DAYS
   const dataMd = formatAsOfMonthDay(dataDate) || dataDate || '日期不明'
   const closeMd = formatAsOfMonthDay(closeDate) || dataMd
   const expectedCloseMd = formatAsOfMonthDay(expectedCloseDate) || expectedCloseDate
@@ -593,11 +598,7 @@ export function buildFixedMarketNote(input) {
   const hasNewsCollectedField = Boolean(
     input && 'newsCollectedDate' in input && input.newsCollectedDate !== undefined
   )
-  const rawNewsCollectedDate = normalizeTradingDayKey(input?.newsCollectedDate)
-  const newsCollectedDate =
-    rawNewsCollectedDate && (!targetDate || rawNewsCollectedDate <= targetDate)
-      ? rawNewsCollectedDate
-      : null
+  const newsCollectedDate = normalizeTradingDayKey(input?.newsCollectedDate) || null
   const newsDateUnknown = Boolean(newsItems && hasNewsCollectedField && !newsCollectedDate)
   const newsCollectedMd = formatAsOfMonthDay(newsCollectedDate) || newsCollectedDate
   const newsLagDays =
@@ -622,11 +623,7 @@ export function buildFixedMarketNote(input) {
   const hasEventsGeneratedField = Boolean(
     input && 'eventsGeneratedDate' in input && input.eventsGeneratedDate !== undefined
   )
-  const rawEventsGeneratedDate = normalizeTradingDayKey(input?.eventsGeneratedDate)
-  const eventsGeneratedDate =
-    rawEventsGeneratedDate && (!targetDate || rawEventsGeneratedDate <= targetDate)
-      ? rawEventsGeneratedDate
-      : null
+  const eventsGeneratedDate = normalizeTradingDayKey(input?.eventsGeneratedDate) || null
   const eventsDateUnknown = Boolean(
     eventsStatus !== 'unavailable' && hasEventsGeneratedField && !eventsGeneratedDate
   )
@@ -922,25 +919,25 @@ export function buildFixedMarketNote(input) {
     below.sort((a, b) => a.ratio - b.ratio || a.code.localeCompare(b.code))
     const outlierRows = [
       ...above.map((r) => {
-        const pct = Math.round((r.ratio - 1) * 100)
+        const rawPct = (r.ratio - 1) * 100
         return [
           r.name,
           formatPrice(r.close),
           r.lower != null
             ? `${formatPrice(r.lower)} 到 ${formatPrice(r.upper)}`
             : `上緣 ${formatPrice(r.upper)}`,
-          pct < 1 ? '高於上緣不到 1%' : `高於上緣 ${pct}%`,
+          rawPct < 1 ? '高於上緣不到 1%' : `高於上緣 ${Math.round(rawPct)}%`,
         ]
       }),
       ...below.map((r) => {
-        const pct = Math.round((1 - r.ratio) * 100)
+        const rawPct = (1 - r.ratio) * 100
         return [
           r.name,
           formatPrice(r.close),
           r.upper != null
             ? `${formatPrice(r.lower)} 到 ${formatPrice(r.upper)}`
             : `下緣 ${formatPrice(r.lower)}`,
-          pct < 1 ? '低於下緣不到 1%' : `低於下緣 ${pct}%`,
+          rawPct < 1 ? '低於下緣不到 1%' : `低於下緣 ${Math.round(rawPct)}%`,
         ]
       }),
     ]
@@ -1070,9 +1067,17 @@ export function buildFixedMarketNote(input) {
   if (eventsStatus === 'unavailable') {
     missingItems.push('無法取得事件資料。')
   } else if (eventsDateUnknown) {
-    missingItems.push('事件檔沒有產生日期，這幾天有沒有事件不知道。')
+    missingItems.push(
+      eventLines.length > 0
+        ? '事件檔沒有產生日期，之後新增的可能沒列到。'
+        : '事件檔沒有產生日期，這幾天有沒有事件不知道。'
+    )
   } else if (eventsIsStale) {
-    missingItems.push(`事件資料停在 ${eventsGeneratedMd}，這幾天有沒有事件不知道。`)
+    missingItems.push(
+      eventLines.length > 0
+        ? `事件資料停在 ${eventsGeneratedMd}，之後新增的可能沒列到。`
+        : `事件資料停在 ${eventsGeneratedMd}，這幾天有沒有事件不知道。`
+    )
   } else if (eventLines.length === 0) {
     missingItems.push(kind === 'closing' ? '接下來幾天沒有事件。' : '今天和接下來幾天沒有事件。')
   }

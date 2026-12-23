@@ -14,7 +14,8 @@ vi.mock('../../../api/_lib/finmind-governor.js', () => ({
   queryFinMindDataset: queryFinMindDatasetMock,
 }))
 
-vi.mock('../../../src/lib/calendarFixedEvents.js', () => ({
+vi.mock('../../../src/lib/calendarFixedEvents.js', async (importOriginal) => ({
+  ...(await importOriginal()),
   buildFixedCalendarEvents: () => [],
 }))
 

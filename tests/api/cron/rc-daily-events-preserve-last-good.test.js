@@ -27,7 +27,10 @@ vi.mock('../../../api/_lib/daily-events-store.js', () => ({
 }))
 vi.mock('../../../src/lib/cronLastSuccess.js', () => ({ markCronOutcome: markCronOutcomeMock }))
 // Force a QUIET window: no fixed events + no Gemini events, so the only event source is FinMind.
-vi.mock('../../../src/lib/calendarFixedEvents.js', () => ({ buildFixedCalendarEvents: () => [] }))
+vi.mock('../../../src/lib/calendarFixedEvents.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  buildFixedCalendarEvents: () => [],
+}))
 vi.mock('../../../api/event-calendar.js', () => ({
   loadGeminiCalendarEvents: async () => [],
   dedupeCalendarEvents: (events) => events,
@@ -133,6 +136,9 @@ describe('collect-daily-events preserves last-good on a total FinMind outage (N-
       'collect-daily-events',
       expect.objectContaining({ produced: false, error: expect.any(Error) })
     )
+    expect(markCronOutcomeMock.mock.calls[0][1].error.message).toBe(
+      'daily-events total outage: every external event source failed'
+    )
   })
 
   it('DOES write the snapshot when FinMind returns data (a real event day still persists)', async () => {
@@ -204,6 +210,9 @@ describe('collect-daily-events preserves last-good on a total FinMind outage (N-
     expect(markCronOutcomeMock).toHaveBeenCalledWith(
       'collect-daily-events',
       expect.objectContaining({ produced: false, error: expect.any(Error) })
+    )
+    expect(markCronOutcomeMock.mock.calls[0][1].error.message).toBe(
+      'daily-events total outage: every external event source failed'
     )
   })
 })

@@ -1921,6 +1921,8 @@ export async function generateFixedDailyAnalysisForPortfolio(
   const reportId = existing && isFixedFormatDailyReport(existing) ? existing.id : now.getTime()
   const candidate = buildFixedClosingReport({
     dataDate: todayMarketDate,
+    targetDate: loadedAny.targetDate || todayMarketDate,
+    expectedDataDate: loadedAny.expectedDataDate || todayMarketDate,
     closeDate: loaded.closeDate || todayMarketDate,
     complianceMode: loaded.complianceMode === 'insider' ? 'insider' : 'retail',
     holdings: loaded.holdings,

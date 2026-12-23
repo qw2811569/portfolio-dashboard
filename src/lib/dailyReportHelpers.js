@@ -183,7 +183,7 @@ export function buildDailyStageMeta(report = null) {
     const fixedStage = String(report?.analysisStage || '').trim()
     const confirmation = report?.finmindConfirmation
     const expected = confirmation?.expectedMarketDate
-      ? confirmation.expectedMarketDate.replace(/-/g, '/')
+      ? String(confirmation.expectedMarketDate).replace(/-/g, '/')
       : ''
     const chipsCovered = toNullableNumber(
       report?.dataCoverage?.chipsCoveredCount ?? confirmation?.chipsCoveredCount
@@ -225,7 +225,7 @@ export function buildDailyStageMeta(report = null) {
     ? confirmation.shareholdingPendingCodes.length
     : 0
   const expectedLabel = confirmation?.expectedMarketDate
-    ? confirmation.expectedMarketDate.replace(/-/g, '/')
+    ? String(confirmation.expectedMarketDate).replace(/-/g, '/')
     : ''
 
   if (stage === 't1-confirmed') {

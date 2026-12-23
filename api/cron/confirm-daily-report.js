@@ -571,6 +571,8 @@ async function confirmDailyReportForPortfolio(
     const nextStatus = coverage.isConfirmed ? 'succeeded' : 'partial'
     const nextReport = buildFixedClosingReport({
       dataDate: todayMarketDate,
+      targetDate: loadedFixedAny.targetDate || todayMarketDate,
+      expectedDataDate: loadedFixedAny.expectedDataDate || todayMarketDate,
       closeDate: loadedFixed.closeDate || todayMarketDate,
       complianceMode: loadedFixed.complianceMode === 'insider' ? 'insider' : 'retail',
       holdings: loadedFixed.holdings,

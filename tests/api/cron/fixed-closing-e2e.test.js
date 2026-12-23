@@ -530,4 +530,21 @@ describe('fixed-format closing analysis end-to-end (offline, no AI key)', () => 
     const eventsAfter = await readBrainObjectWithMeta(LEGACY_EVENTS_KEY)
     expect(eventsAfter.payload).toEqual(eventsBefore)
   })
+
+  it('discloses late chips using the shared PD-60 wording when today chips have not arrived', async () => {
+    await seedFullDay('2026-12-23', '2026-12-22', { includeTodayChips: false })
+
+    const summary = await generateDailyAnalyses({
+      now: new Date('2026-12-23T22:35:00+08:00'),
+      token: '',
+      loadActivePortfolioIdsFn: async () => ['me'],
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    })
+    expect(summary.generated).toBe(1)
+
+    const [report] = await readRecentAnalysisHistory()
+    expect(report.analysisStage).toBe('t0-preliminary')
+    const missingBlock = report.fixedMarketNote.blocks.find((b) => b.id === 'missing')
+    expect(missingBlock.items.join('\n')).toContain('缺少 12/23 籌碼資料，改用 12/22 籌碼')
+  })
 })

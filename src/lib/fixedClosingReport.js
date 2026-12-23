@@ -390,6 +390,8 @@ export function compareFixedClosingReports(existing, candidate) {
  *
  * @param {{
  *   dataDate: string,
+ *   targetDate?: string | null,
+ *   expectedDataDate?: string | null,
  *   closeDate?: string | null,
  *   complianceMode?: 'retail' | 'insider',
  *   holdings?: Array<Record<string, any>>,
@@ -420,6 +422,8 @@ export function compareFixedClosingReports(existing, candidate) {
  */
 export function buildFixedClosingReport(input) {
   const dataDate = normalizeTradingDayKey(input?.dataDate) || ''
+  const targetDate = normalizeTradingDayKey(input?.targetDate) || dataDate
+  const expectedDataDate = normalizeTradingDayKey(input?.expectedDataDate) || dataDate
   const closeDate = normalizeTradingDayKey(input?.closeDate) || dataDate
   const complianceMode = input?.complianceMode === 'insider' ? 'insider' : 'retail'
   const holdings = Array.isArray(input?.holdings) ? input.holdings : []
@@ -466,6 +470,8 @@ export function buildFixedClosingReport(input) {
   const noteInput = {
     kind: 'closing',
     dataDate,
+    targetDate,
+    expectedDataDate,
     closeDate,
     complianceMode,
     holdings,
@@ -482,8 +488,12 @@ export function buildFixedClosingReport(input) {
     eventsStatus,
     extraMissingNotes,
   }
-  if (newsCollectedDate) noteInput.newsCollectedDate = newsCollectedDate
-  if (eventsGeneratedDate) noteInput.eventsGeneratedDate = eventsGeneratedDate
+  if (input && 'newsCollectedDate' in input && input.newsCollectedDate !== undefined) {
+    noteInput.newsCollectedDate = newsCollectedDate
+  }
+  if (input && 'eventsGeneratedDate' in input && input.eventsGeneratedDate !== undefined) {
+    noteInput.eventsGeneratedDate = eventsGeneratedDate
+  }
   const fixedMarketNote = buildFixedMarketNote(noteInput)
   const { headline, summary } = summarizeFixedMarketNote(fixedMarketNote)
   const plainText = renderFixedMarketNotePlainText(fixedMarketNote)

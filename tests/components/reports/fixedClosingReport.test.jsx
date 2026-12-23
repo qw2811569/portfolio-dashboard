@@ -4,6 +4,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { DailyReportPanel } from '../../../src/components/reports/DailyReportPanel.jsx'
 import { DailyHitRateHistorySection } from '../../../src/components/reports/DailyHitRateHistory.jsx'
+import DailyHitRateChart from '../../../src/components/reports/DailyHitRateChart.jsx'
+import { FixedClosingReportView } from '../../../src/components/reports/FixedClosingReportView.jsx'
 import { buildFixedClosingReport } from '../../../src/lib/fixedClosingReport.js'
 import {
   isPrintableDailyReport,
@@ -221,5 +223,30 @@ describe('fixed-format closing analysis UI (DAILY-PAGE-DESIGN-LOCK 契約 13)', 
     expect(reflection).not.toContain('由 AI 補上')
     expect(acc).toContain('沒有預測與命中率')
     expect(acc).not.toContain('資料累積中')
+  })
+
+  it('handles null rows in DailyHitRateChart and numeric dates in FixedClosingReportView', () => {
+    const { container: nullContainer } = render(h(DailyHitRateChart, { rows: null }))
+    expect(nullContainer.textContent).toBe('')
+
+    const { container: mixedContainer } = render(
+      h(DailyHitRateChart, { rows: [null, { label: '12/23', rate: 80 }] })
+    )
+    expect(mixedContainer.textContent).toContain('最近 1 筆')
+    expect(mixedContainer.textContent).toContain('80%')
+
+    const numericDateReport = {
+      ...makeFixedReport(),
+      fixedMarketNote: { ...makeFixedReport().fixedMarketNote, dataDate: 20261224 },
+      finmindConfirmation: {
+        ...makeFixedReport().finmindConfirmation,
+        expectedMarketDate: 20261224,
+      },
+    }
+    render(h(FixedClosingReportView, { report: numericDateReport }))
+    expect(screen.getByTestId('fixed-closing-blocks')).toHaveAttribute(
+      'data-note-date',
+      '20261224'
+    )
   })
 })

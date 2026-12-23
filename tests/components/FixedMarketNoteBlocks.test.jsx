@@ -119,4 +119,32 @@ describe('FixedMarketNoteBlocks', () => {
     expect(valTable).toHaveClass('fixed-note-table', 'is-cols-4')
     expect(valTable).not.toHaveClass('is-cols-5')
   })
+
+  it('drops malformed stats or table blocks and tolerates numeric dataDate without crashing', () => {
+    const note = {
+      schemaVersion: 1,
+      kind: 'closing',
+      dataDate: 20261224,
+      blocks: [
+        { id: 'summary', type: 'summary', text: '正常摘要仍在' },
+        { id: 'stats-bad', type: 'stats', items: [null] },
+        {
+          id: 'stats-mixed',
+          type: 'stats',
+          items: [null, { key: 'pnl', label: '當日損益', value: '+1,000', tone: 'positive' }],
+        },
+        { id: 'table-bad', type: 'table', title: '壞表', columns: [null, '個股'], rows: [['x', 'y']] },
+      ],
+    }
+
+    render(h(FixedMarketNoteBlocks, { note }))
+    expect(screen.getByTestId('fixed-market-note-blocks')).toHaveAttribute(
+      'data-note-date',
+      '20261224'
+    )
+    expect(screen.getByTestId('fixed-market-note-blocks-summary')).toHaveTextContent('正常摘要仍在')
+    expect(screen.queryByTestId('fixed-market-note-blocks-stats-bad')).toBeNull()
+    expect(screen.getByTestId('fixed-market-note-blocks-stats-mixed')).toHaveTextContent('當日損益')
+    expect(screen.queryByTestId('fixed-market-note-blocks-table-bad')).toBeNull()
+  })
 })

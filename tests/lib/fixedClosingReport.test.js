@@ -460,4 +460,30 @@ describe('fixedClosingReport contract', () => {
     expect(haltedReport.dataCoverage.chipsCoveredCount).toBe(1)
     expect(haltedReport.dataCoverage.chipsExpectedCount).toBe(2)
   })
+
+  it('forwards expectedDataDate and explicit null news/events dates into buildFixedMarketNote', () => {
+    const walkbackReport = buildFixedClosingReport({
+      dataDate: '2026-12-22',
+      targetDate: '2026-12-23',
+      expectedDataDate: '2026-12-23',
+      closeDate: '2026-12-22',
+      holdings: BASE_HOLDINGS,
+      closePrices: {
+        2330: { close: 990, previousClose: 980, asOf: '2026-12-22' },
+      },
+      chips: BASE_CHIPS,
+      chipsDate: '2026-12-22',
+      newsItems: [],
+      newsCollectedDate: null,
+      events: [],
+      eventsGeneratedDate: null,
+      eventsStatus: 'empty',
+    })
+    const missingItems = walkbackReport.fixedMarketNote.blocks
+      .find((block) => block.id === 'missing')
+      .items.join('\n')
+    expect(missingItems).toContain('缺少 12/23 收盤價，改用 12/22 收盤。')
+    expect(missingItems).toContain('新聞檔沒有收集日期，不確定是哪天的。')
+    expect(missingItems).toContain('事件檔沒有產生日期，這幾天有沒有事件不知道。')
+  })
 })

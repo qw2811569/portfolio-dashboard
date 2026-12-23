@@ -15,6 +15,21 @@ import { isFixedMarketNote, isSafeHttpUrl } from '../../lib/fixedMarketNote.js'
  *   testId?: string,
  * }} props
  */
+function isPlainObject(value) {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value))
+}
+
+function toSafeText(value) {
+  return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
+}
+
+function isValidColumn(col) {
+  return (
+    typeof col === 'string' ||
+    (isPlainObject(col) && (typeof col.label === 'string' || typeof col.label === 'number'))
+  )
+}
+
 export function FixedMarketNoteBlocks({
   note,
   viewMode = 'retail',
@@ -24,21 +39,25 @@ export function FixedMarketNoteBlocks({
   const isInsider = viewMode === 'insider-compressed' || note.complianceMode === 'insider'
 
   const renderCellContent = (cell) => {
-    if (cell && typeof cell === 'object' && 'emphasis' in cell) {
+    if (isPlainObject(cell) && 'emphasis' in cell) {
+      const emphasis = toSafeText(cell.emphasis)
+      const text = toSafeText(cell.text)
       return h(
         'span',
         null,
-        h('strong', { className: 'fixed-note-emphasis' }, cell.emphasis),
-        cell.text ? ` ${cell.text}` : null
+        h('strong', { className: 'fixed-note-emphasis' }, emphasis),
+        text ? ` ${text}` : null
       )
     }
-    return String(cell ?? '')
+    return cell == null ? '' : toSafeText(cell)
   }
 
   const renderBlock = (block) => {
-    if (!block || typeof block !== 'object') return null
+    if (!isPlainObject(block)) return null
 
     if (block.type === 'summary') {
+      const text = toSafeText(block.text)
+      if (!text) return null
       return h(
         'p',
         {
@@ -47,12 +66,14 @@ export function FixedMarketNoteBlocks({
           className: 'fixed-note-summary',
           style: { color: C.text },
         },
-        block.text
+        text
       )
     }
 
     if (block.type === 'stats') {
-      const items = Array.isArray(block.items) ? block.items : []
+      if (!Array.isArray(block.items)) return null
+      const items = block.items.filter(isPlainObject)
+      if (items.length === 0) return null
       return h(
         'div',
         {
@@ -60,37 +81,36 @@ export function FixedMarketNoteBlocks({
           'data-testid': `${testId}-${block.id}`,
           className: 'fixed-note-stats',
         },
-        items.map((item) => {
+        items.map((item, idx) => {
+          const label = toSafeText(item.label)
+          const value = toSafeText(item.value)
+          const noteText = toSafeText(item.note)
           const valueColor =
             item.tone === 'positive' ? C.cta : item.tone === 'negative' ? C.down : C.text
           return h(
             'div',
             {
-              key: item.key || item.label,
+              key: toSafeText(item.key) || label || idx,
               className: 'fixed-note-stat-card',
               style: {
                 borderColor: alpha(C.ink, '14'),
                 background: C.boneSoft || 'var(--bone-soft)',
               },
             },
-            h(
-              'div',
-              { className: 'fixed-note-stat-label', style: { color: C.textMute } },
-              item.label
-            ),
+            h('div', { className: 'fixed-note-stat-label', style: { color: C.textMute } }, label),
             h(
               'div',
               {
                 className: 'num fixed-note-stat-value',
                 style: { color: valueColor },
               },
-              item.value
+              value
             ),
-            item.note
+            noteText
               ? h(
                   'div',
                   { className: 'num fixed-note-stat-note', style: { color: C.textSec } },
-                  item.note
+                  noteText
                 )
               : null
           )
@@ -99,6 +119,9 @@ export function FixedMarketNoteBlocks({
     }
 
     if (block.type === 'callout') {
+      const title = toSafeText(block.title)
+      const text = toSafeText(block.text)
+      if (!title && !text) return null
       const isWarn = block.tone === 'warn'
       return h(
         'div',
@@ -113,12 +136,15 @@ export function FixedMarketNoteBlocks({
             color: C.text,
           },
         },
-        h('div', { className: 'fixed-note-callout-title' }, block.title),
-        h('p', { className: 'fixed-note-callout-text', style: { color: C.textSec } }, block.text)
+        h('div', { className: 'fixed-note-callout-title' }, title),
+        h('p', { className: 'fixed-note-callout-text', style: { color: C.textSec } }, text)
       )
     }
 
     if (block.type === 'notice') {
+      const title = toSafeText(block.title)
+      const text = toSafeText(block.text)
+      if (!title && !text) return null
       return h(
         'section',
         {
@@ -126,12 +152,13 @@ export function FixedMarketNoteBlocks({
           'data-testid': `${testId}-${block.id}`,
           className: 'fixed-note-section',
         },
-        h('h3', { className: 'fixed-note-heading', style: { color: C.textSec } }, block.title),
-        h('p', { className: 'fixed-note-empty', style: { color: C.textMute } }, block.text)
+        h('h3', { className: 'fixed-note-heading', style: { color: C.textSec } }, title),
+        h('p', { className: 'fixed-note-empty', style: { color: C.textMute } }, text)
       )
     }
 
     if (block.type === 'table') {
+      const title = toSafeText(block.title)
       if (isInsider) {
         return h(
           'section',
@@ -140,7 +167,7 @@ export function FixedMarketNoteBlocks({
             'data-testid': `${testId}-${block.id}`,
             className: 'fixed-note-section',
           },
-          h('h3', { className: 'fixed-note-heading', style: { color: C.textSec } }, block.title),
+          h('h3', { className: 'fixed-note-heading', style: { color: C.textSec } }, title),
           h(
             'p',
             { className: 'fixed-note-empty', style: { color: C.textMute } },
@@ -148,8 +175,11 @@ export function FixedMarketNoteBlocks({
           )
         )
       }
-      const columns = Array.isArray(block.columns) ? block.columns : []
-      const rows = Array.isArray(block.rows) ? block.rows : []
+      if (!Array.isArray(block.columns) || block.columns.some((col) => !isValidColumn(col))) {
+        return null
+      }
+      const columns = block.columns
+      const rows = (Array.isArray(block.rows) ? block.rows : []).filter(Array.isArray)
       return h(
         'section',
         {
@@ -157,12 +187,12 @@ export function FixedMarketNoteBlocks({
           'data-testid': `${testId}-${block.id}`,
           className: 'fixed-note-section',
         },
-        h('h3', { className: 'fixed-note-heading', style: { color: C.textSec } }, block.title),
+        h('h3', { className: 'fixed-note-heading', style: { color: C.textSec } }, title),
         rows.length === 0
           ? h(
               'p',
               { className: 'fixed-note-empty', style: { color: C.textMute } },
-              block.emptyText || '沒有。'
+              toSafeText(block.emptyText) || '沒有。'
             )
           : h(
               'div',
@@ -182,7 +212,7 @@ export function FixedMarketNoteBlocks({
                     'tr',
                     null,
                     columns.map((col, idx) => {
-                      const label = typeof col === 'string' ? col : col.label
+                      const label = typeof col === 'string' ? col : toSafeText(col.label)
                       const align =
                         typeof col === 'object' && col.align === 'right' ? 'right' : 'left'
                       return h(
@@ -204,7 +234,7 @@ export function FixedMarketNoteBlocks({
                     h(
                       'tr',
                       { key: rowIdx },
-                      (Array.isArray(row) ? row : []).map((cell, cellIdx) => {
+                      row.map((cell, cellIdx) => {
                         const col = columns[cellIdx]
                         const align =
                           col && typeof col === 'object' && col.align === 'right' ? 'right' : 'left'
@@ -227,6 +257,7 @@ export function FixedMarketNoteBlocks({
     }
 
     if (block.type === 'links') {
+      const title = toSafeText(block.title)
       if (isInsider) {
         return h(
           'section',
@@ -235,7 +266,7 @@ export function FixedMarketNoteBlocks({
             'data-testid': `${testId}-${block.id}`,
             className: 'fixed-note-section',
           },
-          h('h3', { className: 'fixed-note-heading', style: { color: C.textSec } }, block.title),
+          h('h3', { className: 'fixed-note-heading', style: { color: C.textSec } }, title),
           h(
             'p',
             { className: 'fixed-note-empty', style: { color: C.textMute } },
@@ -243,7 +274,9 @@ export function FixedMarketNoteBlocks({
           )
         )
       }
-      const items = Array.isArray(block.items) ? block.items : []
+      if (!Array.isArray(block.items)) return null
+      const items = block.items.filter(isPlainObject)
+      if (block.items.length > 0 && items.length === 0) return null
       return h(
         'section',
         {
@@ -251,21 +284,24 @@ export function FixedMarketNoteBlocks({
           'data-testid': `${testId}-${block.id}`,
           className: 'fixed-note-section',
         },
-        h('h3', { className: 'fixed-note-heading', style: { color: C.textSec } }, block.title),
+        h('h3', { className: 'fixed-note-heading', style: { color: C.textSec } }, title),
         items.length === 0
           ? h(
               'p',
               { className: 'fixed-note-empty', style: { color: C.textMute } },
-              block.emptyText || '沒有。'
+              toSafeText(block.emptyText) || '沒有。'
             )
           : h(
               'ul',
               { className: 'fixed-note-list' },
-              items.map((item, idx) =>
-                h(
+              items.map((item, idx) => {
+                const stockName = toSafeText(item.stockName)
+                const itemTitle = toSafeText(item.title)
+                const source = toSafeText(item.source)
+                return h(
                   'li',
-                  { key: `${item.code || idx}-${idx}`, style: { color: C.text } },
-                  item.stockName ? `${item.stockName}：` : null,
+                  { key: `${toSafeText(item.code) || idx}-${idx}`, style: { color: C.text } },
+                  stockName ? `${stockName}：` : null,
                   isSafeHttpUrl(item.url)
                     ? h(
                         'a',
@@ -276,20 +312,23 @@ export function FixedMarketNoteBlocks({
                           className: 'fixed-note-link',
                           style: { color: C.text },
                         },
-                        item.title
+                        itemTitle
                       )
-                    : item.title,
-                  item.source
-                    ? h('span', { style: { color: C.textMute } }, `（${item.source}）`)
-                    : null
+                    : itemTitle,
+                  source ? h('span', { style: { color: C.textMute } }, `（${source}）`) : null
                 )
-              )
+              })
             )
       )
     }
 
     if (block.type === 'list') {
-      const items = Array.isArray(block.items) ? block.items : []
+      const title = toSafeText(block.title)
+      if (!Array.isArray(block.items)) return null
+      const items = block.items.filter(
+        (item) => typeof item === 'string' || typeof item === 'number'
+      )
+      if (block.items.length > 0 && items.length === 0) return null
       return h(
         'section',
         {
@@ -297,12 +336,12 @@ export function FixedMarketNoteBlocks({
           'data-testid': `${testId}-${block.id}`,
           className: 'fixed-note-section',
         },
-        h('h3', { className: 'fixed-note-heading', style: { color: C.textSec } }, block.title),
+        h('h3', { className: 'fixed-note-heading', style: { color: C.textSec } }, title),
         items.length === 0
           ? h(
               'p',
               { className: 'fixed-note-empty', style: { color: C.textMute } },
-              block.emptyText || '沒有。'
+              toSafeText(block.emptyText) || '沒有。'
             )
           : h(
               'ul',
@@ -321,8 +360,8 @@ export function FixedMarketNoteBlocks({
     'div',
     {
       'data-testid': testId,
-      'data-note-kind': note.kind || 'morning',
-      'data-note-date': note.dataDate || '',
+      'data-note-kind': toSafeText(note.kind) || 'morning',
+      'data-note-date': toSafeText(note.dataDate),
       className: 'fixed-note-blocks',
     },
     note.blocks.map(renderBlock)

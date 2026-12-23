@@ -693,7 +693,13 @@ export function buildFixedMarketNote(input) {
 
   const rawEventsList = Array.isArray(input?.events) ? input.events : []
   const heldCodeSet = new Set(
-    heldHoldings.map((row) => String(row.code || '').trim().toUpperCase()).filter(Boolean)
+    heldHoldings
+      .map((row) =>
+        String(row.code || '')
+          .trim()
+          .toUpperCase()
+      )
+      .filter(Boolean)
   )
   const eventsList = rawEventsList.filter((event) => {
     if (!event || typeof event !== 'object') return false

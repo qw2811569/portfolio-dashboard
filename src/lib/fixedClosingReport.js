@@ -50,9 +50,7 @@ export function evaluateFixedClosingCoverage({
     normalizedDataDate && normalizedChipsDate && normalizedChipsDate === normalizedDataDate
   )
   const closeMap =
-    closePrices && typeof closePrices === 'object' && !Array.isArray(closePrices)
-      ? closePrices
-      : {}
+    closePrices && typeof closePrices === 'object' && !Array.isArray(closePrices) ? closePrices : {}
   const chipsMap =
     chipsMatchedDataDate && chips && typeof chips === 'object' && !Array.isArray(chips) ? chips : {}
 

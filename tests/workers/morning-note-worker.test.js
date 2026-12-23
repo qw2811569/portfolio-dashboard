@@ -509,7 +509,9 @@ describe('morning-note-worker (fixed format, no AI)', () => {
 
     const saved = await readMorningNoteSnapshot(MARKET_DATE)
     const plainText = renderFixedMarketNotePlainText(saved.portfolios.me)
-    expect(plainText).toContain('事件有來源沒抓到：主計總處、央行外匯存底、證交所除權息、財政部，可能有漏。')
+    expect(plainText).toContain(
+      '事件有來源沒抓到：主計總處、央行外匯存底、證交所除權息、財政部，可能有漏。'
+    )
     expect(plainText).not.toContain('天沒有事件')
   })
 })

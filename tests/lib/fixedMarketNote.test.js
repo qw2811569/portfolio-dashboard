@@ -1275,7 +1275,9 @@ describe('fixedMarketNote', () => {
         eventsCoverage: allOkCheckedCov,
       })
       expect(insiderStockOnly.blocks.find((b) => b.id === 'events').items).toEqual([])
-      expect(insiderStockOnly.blocks.find((b) => b.id === 'events').emptyText).toBe('沒有總經事件。')
+      expect(insiderStockOnly.blocks.find((b) => b.id === 'events').emptyText).toBe(
+        '沒有總經事件。'
+      )
       expect(insiderStockOnly.blocks.find((b) => b.id === 'missing').items).toContain(noMacroLabel)
       expect(insiderStockOnly.blocks.find((b) => b.id === 'missing').items).toContain(
         '這個組合只看合計，不列個股事件。'
@@ -1376,9 +1378,7 @@ describe('fixedMarketNote', () => {
         })
 
       // 1. Held stock event -> listed
-      const heldNote = make([
-        { date: '2026-12-24', title: '台積電除息', stocks: ['2330 台積電'] },
-      ])
+      const heldNote = make([{ date: '2026-12-24', title: '台積電除息', stocks: ['2330 台積電'] }])
       expect(heldNote.blocks.find((b) => b.id === 'events').items).toEqual(['12/24 台積電除息'])
 
       // 2. Unheld stock events (stocks or codes) -> filtered out, reflects "沒有事件"

@@ -46,6 +46,7 @@ import {
 import { applyAccuracyGatePrompt } from '../src/lib/accuracyGate.js'
 import { findPromptInjectionInSlices } from '../src/lib/promptInjectionGuard.js'
 import {
+  formatUnitCostForText,
   hasMissingHoldingCost,
   isMissingPriceLike,
   isZeroCostHolding,
@@ -196,6 +197,14 @@ function formatPromptNumber(value, digits = 1) {
   return digits === 0 ? String(Math.round(num)) : num.toFixed(digits)
 }
 
+function formatPromptCost(value) {
+  const num = toNullableNumber(value)
+  if (num == null) return '—'
+  return Math.abs(num) > 0 && Math.abs(num) < 10
+    ? formatUnitCostForText(num)
+    : formatPromptNumber(num)
+}
+
 // ROOT (missing-price boundary): single-mode prompt appends a raw position summary; for an
 // unpriced holding it printed `現價：0 | 損益：+null(null%)`. Emit one honest line instead.
 // The request carries prices without the market date they belong to, so this server cannot say
@@ -206,15 +215,15 @@ const PRICE_BASIS_PROMPT_NOTE = '【部位價格由請求端提供·截至日未
 function formatStockPnlSummary(s) {
   const missingCost = hasMissingHoldingCost(s)
   if (isMissingPriceLike(s)) {
-    return `現價：無收盤價 | 成本：${missingCost ? '資料缺失' : s.cost} | ${MISSING_PRICE_PROMPT_NOTE}${missingCost ? ` | ${MISSING_COST_PROMPT_NOTE}` : ''}`
+    return `現價：無收盤價 | 成本：${missingCost ? '資料缺失' : formatUnitCostForText(s.cost)} | ${MISSING_PRICE_PROMPT_NOTE}${missingCost ? ` | ${MISSING_COST_PROMPT_NOTE}` : ''}`
   }
   if (missingCost)
     return `現價：${s.price} | 成本：資料缺失 | 損益：資料缺失 | ${MISSING_COST_PROMPT_NOTE} | ${PRICE_BASIS_PROMPT_NOTE}`
   // SWEEP-44: explicit zero cost basis — 損益 is known, but the return % is undefined; don't
   // emit `(0%)`/`(null%)` which reads as breakeven for a pure-profit gifted holding.
   if (isZeroCostHolding(s))
-    return `現價：${s.price} | 成本：${s.cost} | 損益：${s.pnl >= 0 ? '+' : ''}${s.pnl} | ${ZERO_COST_PROMPT_NOTE} | ${PRICE_BASIS_PROMPT_NOTE}`
-  return `現價：${s.price} | 成本：${s.cost} | 損益：${s.pnl >= 0 ? '+' : ''}${s.pnl}(${s.pct}%) | ${PRICE_BASIS_PROMPT_NOTE}`
+    return `現價：${s.price} | 成本：${formatUnitCostForText(s.cost)} | 損益：${s.pnl >= 0 ? '+' : ''}${s.pnl} | ${ZERO_COST_PROMPT_NOTE} | ${PRICE_BASIS_PROMPT_NOTE}`
+  return `現價：${s.price} | 成本：${formatUnitCostForText(s.cost)} | 損益：${s.pnl >= 0 ? '+' : ''}${s.pnl}(${s.pct}%) | ${PRICE_BASIS_PROMPT_NOTE}`
 }
 
 function formatFreshnessLabel(status) {
@@ -459,14 +468,14 @@ function buildResearchDossierContext(dossier, { compact = false, sharedResearch 
     // ROOT (missing-price boundary): an unpriced holding must not feed the research prompt a
     // fabricated 現價 0.0 / +0.00%. Structural guard → one honest note.
     isMissingPriceLike(position)
-      ? `持倉：${position.type || '股票'} | 現價 無收盤價 成本 ${hasMissingHoldingCost(position) ? '資料缺失' : formatPromptNumber(position.cost)} | ${MISSING_PRICE_PROMPT_NOTE}${hasMissingHoldingCost(position) ? ` | ${MISSING_COST_PROMPT_NOTE}` : ''} | 股數 ${formatPromptNumber(position.qty, 0)}`
+      ? `持倉：${position.type || '股票'} | 現價 無收盤價 成本 ${hasMissingHoldingCost(position) ? '資料缺失' : formatPromptCost(position.cost)} | ${MISSING_PRICE_PROMPT_NOTE}${hasMissingHoldingCost(position) ? ` | ${MISSING_COST_PROMPT_NOTE}` : ''} | 股數 ${formatPromptNumber(position.qty, 0)}`
       : hasMissingHoldingCost(position)
         ? `持倉：${position.type || '股票'} | 現價 ${formatPromptNumber(position.price)} 成本 資料缺失 | ${MISSING_COST_PROMPT_NOTE} | 股數 ${formatPromptNumber(position.qty, 0)} | ${PRICE_BASIS_PROMPT_NOTE}`
         : isZeroCostHolding(position)
           ? // SWEEP-44: zero/missing cost basis — 現價/成本 known, return % undefined (Number(null)=0
             // would otherwise re-fabricate `累計 +0.00%` here). Emit the honest note instead.
-            `持倉：${position.type || '股票'} | 現價 ${formatPromptNumber(position.price)} 成本 ${formatPromptNumber(position.cost)} | ${ZERO_COST_PROMPT_NOTE} | 股數 ${formatPromptNumber(position.qty, 0)} | ${PRICE_BASIS_PROMPT_NOTE}`
-          : `持倉：${position.type || '股票'} | 現價 ${formatPromptNumber(position.price)} 成本 ${formatPromptNumber(position.cost)} | 累計 ${Number(position.pct) >= 0 ? '+' : ''}${formatPromptNumber(position.pct, 2)}% | 股數 ${formatPromptNumber(position.qty, 0)} | ${PRICE_BASIS_PROMPT_NOTE}`,
+            `持倉：${position.type || '股票'} | 現價 ${formatPromptNumber(position.price)} 成本 ${formatPromptCost(position.cost)} | ${ZERO_COST_PROMPT_NOTE} | 股數 ${formatPromptNumber(position.qty, 0)} | ${PRICE_BASIS_PROMPT_NOTE}`
+          : `持倉：${position.type || '股票'} | 現價 ${formatPromptNumber(position.price)} 成本 ${formatPromptCost(position.cost)} | 累計 ${Number(position.pct) >= 0 ? '+' : ''}${formatPromptNumber(position.pct, 2)}% | 股數 ${formatPromptNumber(position.qty, 0)} | ${PRICE_BASIS_PROMPT_NOTE}`,
     `定位：${meta.industry || '未分類'} / ${meta.strategy || '未分類'} / ${meta.period || '?'}期 / ${meta.position || '未定'} / ${meta.leader || '未知'}`,
     thesis.summary ? `thesis：${thesis.summary}` : null,
     thesis.catalyst ? `催化劑：${thesis.catalyst}` : null,

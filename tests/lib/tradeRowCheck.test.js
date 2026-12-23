@@ -250,3 +250,103 @@ describe('describeTradeRow', () => {
     expect(describeTradeRow({ ...GOOD, ...patch }, known)).toBe(sentence)
   })
 })
+
+describe('PD-63: A-2 order suspicion, Minor 3 partial date, Minor 4 ROC year 0115', () => {
+  it('A-2: flags ordering suspicion when same-day sell precedes buy with 0 held and no time', () => {
+    const emptyKnown = buildTradeKnowledge({
+      today: TODAY,
+      holdings: [],
+      marketQuotes: { 2330: { price: 115, name: '台積電' } },
+    })
+    const rows = [
+      { ...GOOD, action: '賣出', qty: 1000, price: 120, date: '2026/12/23' },
+      { ...GOOD, action: '買進', qty: 1000, price: 110, date: '2026/12/23' },
+    ]
+    const problems = checkTradeRows(rows, emptyKnown)
+    expect(problems[0][0]).toContain('賣出 1,000 股，比持有的 0 股多')
+    expect(problems[0][0]).toContain('順序')
+    expect(problems[0][0]).toMatch(/套用時會被擋下$/)
+  })
+
+  it('Minor 3: keeps partial or empty assumed batch date instead of jumping back to today', () => {
+    const partial = checkAssumedDate([{ ...GOOD, date: '0002/12/23', dateAssumed: true }], known)
+    expect(partial?.date).toBe('0002-12-23')
+
+    const empty = checkAssumedDate([{ ...GOOD, date: '', dateAssumed: true }], known)
+    expect(empty?.date).toBe('')
+  })
+
+  it('Minor 4: warns that 0115-12-23 is not a Western year and hints 2026', () => {
+    const problems = checkTradeRow({ ...GOOD, date: '0115-12-23' }, known)
+    expect(problems.join(' ')).not.toContain('沒有成交日，會當成今天')
+    expect(problems.join(' ')).toContain('0115/12/23')
+    expect(problems.join(' ')).toContain('2026')
+    expect(problems.join(' ')).toContain('套用時會被擋下')
+  })
+})
+
+describe('PD-63: P-3 duplicate log detection & P-4 small sell unit check', () => {
+  it('P-3: warns when date, code, action, qty, and price match an existing tradeLog entry', () => {
+    const withLog = buildTradeKnowledge({
+      today: TODAY,
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, price: 950 }],
+      marketQuotes: { 2330: { price: 950, name: '台積電' } },
+      tradeLog: [
+        { date: '2026/12/22', code: '2330', action: '買進', qty: 1000, price: 950 },
+      ],
+    })
+    const dup = checkTradeRow(GOOD, withLog)
+    expect(dup).toContain('日誌已經有一筆一樣的，請確認不是重複上傳')
+    expect(isTradeRowSettled(GOOD, dup)).toBe(false)
+    expect(isTradeRowSettled({ ...GOOD, checkedProblems: dup }, dup)).toBe(true)
+
+    expect(checkTradeRow({ ...GOOD, price: 951 }, withLog)).toEqual([])
+    expect(checkTradeRow({ ...GOOD, qty: 2000 }, withLog)).toEqual([])
+    expect(checkTradeRow({ ...GOOD, date: '2026/12/23' }, withLog)).toEqual([])
+    expect(checkTradeRow({ ...GOOD, action: '賣出' }, withLog)).toEqual([])
+  })
+
+  it('P-4: requires 10x headroom above held + same-batch buys before skipping sell unit question', () => {
+    // Held 1000, sell 2 without unit: 2 * 1000 = 2000 <= 10 * 1000 -> must still ask.
+    const smallSell = checkTradeRow(
+      { ...GOOD, action: '賣出', qty: 2, price: 955.5, qtyUnitAssumed: true },
+      known
+    )
+    expect(smallSell).toContain('數量沒寫張或股，先當成 2 股（1 張是 1,000 股）')
+
+    // Held 1000 + buy 2 (unit assumed -> 2000 headroom), sell 20 (unit assumed): 20000 <= 10 * 3000 -> must ask.
+    const batch = checkTradeRows(
+      [
+        { ...GOOD, action: '買進', qty: 2, price: 950, qtyUnitAssumed: true },
+        { ...GOOD, action: '賣出', qty: 20, price: 955.5, qtyUnitAssumed: true },
+      ],
+      known
+    )
+    expect(batch[1]).toContain('數量沒寫張或股，先當成 20 股（1 張是 1,000 股）')
+
+    // Held 1000, sell 500 without unit: 500 * 1000 = 500000 > 10 * 1000 -> clearly shares, no question.
+    const clearShares = checkTradeRow(
+      { ...GOOD, action: '賣出', qty: 500, price: 955.5, qtyUnitAssumed: true },
+      known
+    )
+    expect(clearShares).toEqual([])
+  })
+
+  it('minor 5 (補充二): timed day-trade sell-before-buy does not tell user to reorder paste or add time', () => {
+    const emptyKnown = buildTradeKnowledge({
+      today: TODAY,
+      holdings: [],
+      marketQuotes: { 2330: { price: 115, name: '台積電' } },
+    })
+    const problems = checkTradeRows(
+      [
+        { ...GOOD, action: '賣出', qty: 1000, price: 120, date: '2026/12/23', time: '09:05' },
+        { ...GOOD, action: '買進', qty: 1000, price: 110, date: '2026/12/23', time: '13:00' },
+      ],
+      emptyKnown
+    )
+    expect(problems[0][0]).toContain('先套用買進再補記賣出')
+    expect(problems[0][0]).not.toContain('把買進排在前面')
+    expect(problems[0][0]).not.toContain('補上成交時間')
+  })
+})

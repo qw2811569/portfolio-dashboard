@@ -104,6 +104,8 @@ export default function TradeWizardStep2Parse({
   onChangeAssumedDate = null,
   onCheckAssumedDate = null,
   checkBlockReason = '',
+  sameDayOrderNote = '',
+  resolveCodeName = null,
   // B-NEW-001 (full-sweep 2026-05-25): note state lifted to
   // `TradeWizard.jsx` so it survives Back/Next + flows into
   // `persistTradeApply` as `tradeNote`. Both props optional: if the
@@ -130,6 +132,11 @@ export default function TradeWizardStep2Parse({
       {notice ? (
         <div data-testid="trade-parse-notice" className="trade-action-warning">
           {notice}
+        </div>
+      ) : null}
+      {sameDayOrderNote ? (
+        <div data-testid="trade-same-day-order-note" className="trade-action-warning">
+          {sameDayOrderNote}
         </div>
       ) : null}
       {assumedDate ? (
@@ -212,13 +219,14 @@ export default function TradeWizardStep2Parse({
                   aria-label={`第 ${index + 1} 筆方向`}
                   value={trade.action}
                   style={mobileTouchStyle}
-                  onChange={(event) =>
+                  onChange={(event) => {
+                    const nextAction = event.target.value
                     onChangeTrade(index, {
-                      action: event.target.value,
-                      confidence: 'medium',
-                      needsActionConfirmation: false,
+                      action: nextAction,
+                      confidence: nextAction ? 'medium' : 'low',
+                      needsActionConfirmation: !nextAction,
                     })
-                  }
+                  }}
                 >
                   <option value="">選擇</option>
                   <option value="買進">BUY</option>
@@ -233,9 +241,13 @@ export default function TradeWizardStep2Parse({
                   value={trade.code ?? ''}
                   onChange={(event) => {
                     const code = event.target.value.trim().toUpperCase()
-                    // A row without a name of its own carries the code there.
-                    const isUnnamed = trade.name === trade.code
-                    onChangeTrade(index, { code, ...(isUnnamed ? { name: code } : {}) })
+                    const prevCode = String(trade.code || '').trim().toUpperCase()
+                    if (code !== prevCode) {
+                      const resolvedName = resolveCodeName?.(code) || ''
+                      onChangeTrade(index, { code, name: resolvedName || code })
+                    } else {
+                      onChangeTrade(index, { code })
+                    }
                   }}
                 />
                 <div className="trade-parse-name">{trade.name}</div>

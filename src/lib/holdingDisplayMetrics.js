@@ -192,6 +192,22 @@ export function getHoldingDisplayMetric(holding, options = {}) {
 }
 
 /**
+ * Format a unit cost for plain-text prompts, reports, and exports so low-priced
+ * warrants (< 10) retain up to 4 decimals while regular prices (>= 10) stay at
+ * most 2 decimals, without trailing zeros.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function formatUnitCostForText(value) {
+  const num = toNullableNumber(value)
+  if (num == null) return MISSING_METRIC_TEXT
+  const factor = Math.abs(num) > 0 && Math.abs(num) < 10 ? 10000 : 100
+  const rounded = Math.round(num * factor) / factor
+  return String(rounded === 0 ? 0 : rounded)
+}
+
+/**
  * Render a metric value through `formatter`, but emit the honest missing sentinel for
  * null / non-finite so a UI never prints `$0` / `0%` / `-100%` for unknown data. A legit
  * finite 0 still formats normally.

@@ -2,16 +2,27 @@
 
 import { todayStorageDate } from './datetime.js'
 import {
+  extractTradeTime,
+  isTimeOnlyCell,
   normalizeTradeDate,
   normalizeTradeNumber,
   normalizeTradeParseResult,
+  parseOptionalTradeNumber,
   readTradeDirection,
 } from './tradeParseUtils.js'
-import { describeNotFilled, isNotFilledNote, saysNotFilled } from './tradeFillStatus.js'
+import {
+  describeNotFilled,
+  isNotFilledNote,
+  isUnsureStatus,
+  saysNotFilled,
+} from './tradeFillStatus.js'
 import {
   classifyTradeHeader,
+  isFillStatusColumnHeader,
+  isNoteColumnHeader,
   isOrderFigureHeader,
   isStatusHeader,
+  isTradeKindColumnHeader,
   readHeaderUnit,
   readQuantityUnit,
 } from './tradeTableHeader.js'
@@ -199,7 +210,7 @@ export function parseDelimitedRows(text) {
  * a time only, and 張數 may stand next to 零股股數.
  *
  * @param {string[]} headerRow
- * @returns {Record<string, number> & { dates?: number[], quantities?: number[] }}
+ * @returns {Record<string, number> & { dates?: number[], times?: number[], quantities?: number[] }}
  */
 export function buildTradeColumns(headerRow) {
   const found = headerRow
@@ -212,6 +223,7 @@ export function buildTradeColumns(headerRow) {
   return {
     ...columns,
     ...(columns.date == null ? {} : { dates: all('date') }),
+    ...(columns.time == null ? {} : { times: all('time') }),
     ...(columns.qty == null ? {} : { quantities: all('qty') }),
   }
 }
@@ -353,9 +365,21 @@ function readCodeCell(cell) {
 
 function readRowDate(row, columns) {
   const cells = (columns.dates ?? []).map((index) => normalizeText(row[index])).filter(Boolean)
-  // A cell with only a time (09:05:32) is not a date. Anything else is kept, so an unreadable date
+  // A cell with only a time (09:05:32, 下午 01:00) is not a date. Anything else is kept, so an unreadable date
   // is reported and never swapped for today without a word.
-  return cells.find((cell) => !/^\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(cell)) ?? ''
+  return cells.find((cell) => !isTimeOnlyCell(cell)) ?? ''
+}
+
+function readRowTime(row, columns, headerRow) {
+  const candidateIndexes = [
+    ...(columns.times ?? []),
+    ...(columns.dates ?? []).filter((index) => !/委託/.test(normalizeText(headerRow[index]))),
+  ]
+  for (const index of candidateIndexes) {
+    const time = extractTradeTime(row[index])
+    if (time) return time
+  }
+  return ''
 }
 
 function pushWarning(
@@ -416,13 +440,39 @@ export function parseTradeTableRow({ record, sourceIndex, columns, headerRow, ro
     warn(FRACTION_WARNING)
     return null
   }
-  const notes = [quantity.lotNote, quantity.conflict].filter(Boolean)
+  const rowWords = row
+    .filter((_, index) => index !== columns.code && index !== columns.name)
+    .join(' ')
+  const kindConflict =
+    (/零股/.test(rowWords) && quantity.unit === 'lots') ||
+    (/整股/.test(rowWords) && qty % 1000 !== 0)
+      ? '零股／整股和數量的單位對不上，請核對股數'
+      : ''
+  const unsureStatus = row.find(
+    (cell, index) => isFillStatusColumnHeader(headerRow[index]) && isUnsureStatus(cell)
+  )
+  const statusNote = unsureStatus
+    ? `狀態寫著「${normalizeText(unsureStatus)}」，請確認已經成交`
+    : ''
+  const hasStandaloneShortKind = row.some(
+    (cell, index) =>
+      index !== columns.code &&
+      index !== columns.name &&
+      !isNoteColumnHeader(headerRow[index]) &&
+      isTradeKindColumnHeader(headerRow[index]) &&
+      normalizeText(cell) === '券'
+  )
+  const isShort = /融券|借券|券賣|券買/.test(rowWords) || hasStandaloneShortKind
+  const shortNote = isShort ? '這筆是融券／借券，不會直接當一般買賣套用，請手動確認方向' : ''
+  const notes = [quantity.lotNote, quantity.conflict, kindConflict, statusNote, shortNote].filter(
+    Boolean
+  )
   if (notes.length > 0) warn(...notes)
 
   const trade = {
     sourceRowId,
     sourceIndex,
-    action: direction.action,
+    action: isShort ? '' : direction.action,
     code,
     name,
     qty,
@@ -430,15 +480,16 @@ export function parseTradeTableRow({ record, sourceIndex, columns, headerRow, ro
     qtyUnit: quantity.unit ? 'shares' : '',
     price,
     date: readRowDate(row, columns),
-    confidence: direction.needsActionConfirmation ? 'low' : 'high',
-    needsActionConfirmation: direction.needsActionConfirmation,
+    time: readRowTime(row, columns, headerRow),
+    confidence: direction.needsActionConfirmation || isShort ? 'low' : 'high',
+    needsActionConfirmation: direction.needsActionConfirmation || isShort,
   }
-  const fee = readCell(row, columns, 'fee')
-  const tax = readCell(row, columns, 'tax')
-  const amount = readCell(row, columns, 'amount')
-  if (fee) trade.fee = normalizeTradeNumber(fee)
-  if (tax) trade.tax = normalizeTradeNumber(tax)
-  if (amount) trade.amount = normalizeTradeNumber(amount)
+  const fee = parseOptionalTradeNumber(readCell(row, columns, 'fee'))
+  const tax = parseOptionalTradeNumber(readCell(row, columns, 'tax'))
+  const amount = parseOptionalTradeNumber(readCell(row, columns, 'amount'))
+  if (fee != null) trade.fee = fee
+  if (tax != null) trade.tax = tax
+  if (amount != null) trade.amount = amount
   return trade
 }
 

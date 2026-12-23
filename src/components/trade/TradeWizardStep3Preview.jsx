@@ -68,13 +68,35 @@ export default function TradeWizardStep3Preview({
   const selectableRowErrors = (Array.isArray(rowErrors) ? rowErrors : []).filter(
     (rowError) => rowError?.selectable && String(rowError?.sourceRowId || '').trim()
   )
+  const groupedRowErrors = Array.from(
+    selectableRowErrors
+      .reduce((map, rowError) => {
+        const sourceRowId = String(rowError.sourceRowId).trim()
+        const existing = map.get(sourceRowId)
+        // safe-error-render: message is curated locally by tradeApply.js warnings from normalized trade fields
+        const message = String(rowError?.message || '').trim()
+        if (!existing) {
+          map.set(sourceRowId, {
+            sourceRowId,
+            sourceIndex: rowError.sourceIndex,
+            code: rowError.code,
+            name: rowError.name,
+            messages: message ? [message] : [],
+          })
+        } else if (message && !existing.messages.includes(message)) {
+          existing.messages.push(message)
+        }
+        return map
+      }, new Map())
+      .values()
+  )
   const selectedRowIdSet = new Set(
     (Array.isArray(selectedErrorRowIds) ? selectedErrorRowIds : [])
       .map((sourceRowId) => String(sourceRowId || '').trim())
       .filter(Boolean)
   )
-  const selectedErrorCount = selectableRowErrors.filter((rowError) =>
-    selectedRowIdSet.has(String(rowError.sourceRowId))
+  const selectedErrorCount = groupedRowErrors.filter((rowError) =>
+    selectedRowIdSet.has(rowError.sourceRowId)
   ).length
   // `realizedPnl` comes from `previewTradeApply`: the sum over the sales whose
   // average cost is known, null when none is, 0 when nothing is sold. A missing
@@ -131,6 +153,12 @@ export default function TradeWizardStep3Preview({
   return (
     <div data-testid="trade-preview-panel" className="trade-preview-step">
       <div className="caps trade-preview-kicker">部位變動預覽 · 套用後生效</div>
+
+      {preview?.sameDayOrderNote ? (
+        <div data-testid="trade-preview-same-day-order-note" className="trade-action-warning">
+          {preview.sameDayOrderNote}
+        </div>
+      ) : null}
 
       <div className="trade-diff-grid">
         {cards.length ? (
@@ -206,20 +234,20 @@ export default function TradeWizardStep3Preview({
         ) : null}
       </div>
 
-      {blockReason ? (
+      {!applying && blockReason ? (
         <div data-testid="trade-preview-block-reason" className="trade-preview-block-reason">
           {/* safe-error-render: blockReason is curated local Chinese copy, not an Error.message */}
           {blockReason}
         </div>
       ) : null}
 
-      {selectableRowErrors.length ? (
+      {!applying && groupedRowErrors.length ? (
         <fieldset data-testid="trade-apply-row-errors" className="trade-apply-row-errors">
           <legend className="caps">整批尚未套用</legend>
           <p>勾選要排除的錯誤列，確認後會先重新預覽；其餘交易不會在這一步自動套用。</p>
           <div className="trade-apply-row-error-list">
-            {selectableRowErrors.map((rowError) => {
-              const sourceRowId = String(rowError.sourceRowId)
+            {groupedRowErrors.map((rowError) => {
+              const sourceRowId = rowError.sourceRowId
               const rowNumber =
                 Number.isInteger(rowError.sourceIndex) && rowError.sourceIndex >= 0
                   ? rowError.sourceIndex + 1
@@ -240,7 +268,7 @@ export default function TradeWizardStep3Preview({
                       {label || sourceRowId}
                     </strong>
                     {/* safe-error-render: message is curated locally by buildSellOvershootWarning from normalized trade quantities */}
-                    <span>{rowError.message}</span>
+                    <span>{rowError.messages.join('；')}</span>
                   </span>
                 </label>
               )

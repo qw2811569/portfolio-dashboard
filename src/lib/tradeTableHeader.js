@@ -5,7 +5,7 @@
 const NOT_THE_FILL =
   /委託|限價|未成交|取消|剩餘|庫存|餘額|結餘|持有|可用|可賣|在庫|現價|市價|昨收|收盤|開盤|參考|成本|損益|目標|停損/
 
-/** @typedef {'date' | 'action' | 'code' | 'name' | 'qty' | 'unit' | 'price' | 'fee' | 'tax' | 'amount'} TradeField */
+/** @typedef {'date' | 'time' | 'action' | 'code' | 'name' | 'qty' | 'unit' | 'price' | 'fee' | 'tax' | 'amount'} TradeField */
 
 /** @param {unknown} value */
 export function normalizeTradeHeader(value) {
@@ -21,6 +21,7 @@ export function normalizeTradeHeader(value) {
 const HEADER_FIELDS = [
   [/^(?:date|成交日期?|交易日期?)$/, 'date', 300],
   [/^(?:成交|交易)(?:日期?)?時間$/, 'date', 250],
+  [/^(?:time|時間)$/, 'time', 250],
   [/^日期$/, 'date', 200],
   [/^委託(?:日期?|(?:日期?)?時間)$/, 'date', 50],
   [/^(?:side|交易別|買賣別?|別|動作)$/, 'action', 300],
@@ -41,7 +42,7 @@ const FILL_FIELDS = [
   [/^(?:shares|成交(?:股數|數量|張數))$/, 'qty', 400],
   [/^(?:股數|數量|張數|qty|quantity|lots?)$/, 'qty', 300],
   [/成交(?:股數|張數|數量)/, 'qty', 200],
-  [/股數|張數|^數量/, 'qty', 100],
+  [/股數|張數|^數量|^(?:成交)?零股$/, 'qty', 100],
   [/^成交(?:均價|價格?|單價)$/, 'price', 400],
   [/^(?:price|價格?|單價|均價|價位|股價)$/, 'price', 300],
   [/^(?!.*金額).*(?:成交價|單價|均價|價格)/, 'price', 100],
@@ -57,6 +58,26 @@ export function classifyTradeHeader(value) {
   const fields = NOT_THE_FILL.test(header) ? HEADER_FIELDS : [...HEADER_FIELDS, ...FILL_FIELDS]
   const found = fields.find(([pattern]) => pattern.test(header))
   return found ? { field: found[1], priority: found[2] } : null
+}
+
+/** Status-only columns (not note/remark columns): 狀態, 委託狀態, 成交狀態, 狀況, 結果, status. */
+export function isFillStatusColumnHeader(/** @type {unknown} */ value) {
+  return /狀態|狀況|結果|status/.test(normalizeTradeHeader(value))
+}
+
+/** Note/remark columns excluded from standalone 券 short-sale detection. */
+export function isNoteColumnHeader(/** @type {unknown} */ value) {
+  return /備註|附註|註記|說明|訊息|note|remark|memo/.test(normalizeTradeHeader(value))
+}
+
+/** Trade kind/type columns where a standalone 券 means short sale (融券). */
+export function isTradeKindColumnHeader(/** @type {unknown} */ value) {
+  return (
+    !isNoteColumnHeader(value) &&
+    /種類|類別|類型|方式|資券|信用|委託別|交易別|買賣別|type|category/.test(
+      normalizeTradeHeader(value)
+    )
+  )
 }
 
 /** 狀態, 委託結果, 備註: a cell here can say that the row is not a fill. */

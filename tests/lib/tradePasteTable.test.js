@@ -3,7 +3,13 @@
 // row says what is wrong with it. It is never wrong without a word.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  isFillStated,
+  isNotFilledNote,
+  isUnsureStatus,
+} from '../../src/lib/tradeFillStatus.js'
 import { parseTradesFromText } from '../../src/lib/tradeParser.js'
+import { previewTradeApply } from '../../src/lib/tradeApply.js'
 import { normalizeTradeParseResult } from '../../src/lib/tradeParseUtils.js'
 import {
   buildTradeKnowledge,
@@ -1074,5 +1080,326 @@ describe('screenshots', () => {
     })
     expect(trades[0].code).toBe('00632R')
     expect(problems[0]).toEqual([])
+  })
+})
+
+describe('PD-63: P-1, P-2, P-5 and 2 extras (with do-not-break cases)', () => {
+  describe('P-1: name trailing digits glued to comma quantity', () => {
+    it.each([
+      '12/22 買進 0050 元大台灣50，100股，195元',
+      '12/22 買進 00637L 元大滬深300正2，200股，18.5元',
+      '12/22 買進 2330 台積電1,500股 950元',
+    ])('asks to check qty for %s', (line) => {
+      const { problems } = read(line)
+      expect(problems[0].join(' ')).toContain('數字緊貼在名稱後面，請核對股數')
+    })
+
+    it.each([
+      ['12/22 2330 買進1,000股 950元', 1000],
+      ['12/22 買進 2330 台積電1,000股 950元', 1000],
+      ['12/22 買進 2330 台積電 1，000股 950元', 1000],
+      ['12/22 買進 0050 元大台灣50 100股 195元', 100],
+      ['12/22 買進 0050 元大台灣50、100股、195元', 100],
+    ])('keeps %s passing cleanly as %i shares without glued warning', (line, expectedQty) => {
+      const { trades, problems } = read(line)
+      expect(trades).toHaveLength(1)
+      expect(trades[0].qty).toBe(expectedQty)
+      expect(problems[0]).toEqual([])
+    })
+  })
+
+  describe('P-2: status column reverse allowlist (note column excluded)', () => {
+    it.each(['已失效', '已撤單', '失效', '已拒絕', '等待中', '洗價中', 'Cancelled', 'Pending'])(
+      'asks to confirm fill when 狀態 column says %s',
+      (status) => {
+        const { trades, problems } = read(
+          `日期\t代號\t名稱\t買賣\t股數\t成交價\t狀態\n2026/12/22\t2330\t台積電\t買進\t1000\t950\t${status}`
+        )
+        expect(trades).toHaveLength(1)
+        expect(problems[0].join(' ')).toContain(`狀態寫著「${status}」，請確認已經成交`)
+      }
+    )
+
+    it.each(['全部成交', '部分成交', '已成交', 'Filled', 'Partially Filled', ''])(
+      'does not warn when 狀態 column says %s',
+      (status) => {
+        const { trades, problems } = read(
+          `日期\t代號\t名稱\t買賣\t股數\t成交價\t狀態\n2026/12/22\t2330\t台積電\t買進\t1000\t950\t${status}`
+        )
+        expect(trades).toHaveLength(1)
+        expect(problems[0]).toEqual([])
+      }
+    )
+
+    it.each(['零股', '委託書號 A0001'])(
+      'does not apply reverse status check to 備註 column (%s)',
+      (note) => {
+        const { trades, problems } = read(
+          `日期\t代號\t名稱\t買賣\t股數\t成交價\t備註\n2026/12/22\t2330\t台積電\t買進\t1000\t950\t${note}`
+        )
+        expect(trades).toHaveLength(1)
+        expect(problems[0]).toEqual([])
+      }
+    )
+
+    it('keeps dropping known non-filled statuses and notes', () => {
+      for (const status of ['已取消', '委託失敗', '未成交', '委託中']) {
+        const { trades, refusals } = read(
+          `日期\t代號\t名稱\t買賣\t股數\t成交價\t狀態\n2026/12/22\t2330\t台積電\t買進\t1000\t950\t${status}`
+        )
+        expect(trades).toHaveLength(0)
+        expect(refusals.join(' ')).toContain('不是成交，沒有列入')
+      }
+    })
+  })
+
+  describe('P-5: 整股 / 零股 mismatch with unit', () => {
+    it('asks to check when 整股 quantity is not a multiple of 1000', () => {
+      const { trades, problems } = read(
+        '日期\t代號\t名稱\t買賣\t數量\t單位\t成交價\n2026/12/22\t2330\t台積電\t買進\t2\t整股\t950'
+      )
+      expect(trades).toHaveLength(1)
+      expect(problems[0].join(' ')).toContain('零股／整股和數量的單位對不上，請核對股數')
+    })
+
+    it('asks to check when 零股 trade uses lots column (張數)', () => {
+      const { trades, problems } = read(
+        '日期\t代號\t名稱\t買賣\t張數\t成交價\n2026/12/22\t2317\t鴻海\t零股買進\t37\t230'
+      )
+      expect(trades).toHaveLength(1)
+      expect(problems[0].join(' ')).toContain('零股／整股和數量的單位對不上，請核對股數')
+    })
+
+    it('does not warn when 零股 uses shares or 整股 is a multiple of 1000', () => {
+      const odd = read('日期\t代號\t名稱\t買賣\t股數\t成交價\n2026/12/22\t2317\t鴻海\t零股買進\t37\t230')
+      expect(odd.trades[0].qty).toBe(37)
+      expect(odd.problems[0]).toEqual([])
+
+      const whole = read(
+        '日期\t代號\t名稱\t買賣\t數量\t單位\t成交價\n2026/12/22\t2330\t台積電\t買進\t1000\t整股\t950'
+      )
+      expect(whole.trades[0].qty).toBe(1000)
+      expect(whole.problems[0]).toEqual([])
+    })
+  })
+
+  describe('2 extras: short-sale word in any column & 張數 + 零股 sum', () => {
+    it.each(['融券', '借券', '券賣', '券買'])(
+      'clears direction and asks confirmation when 類別 column contains %s',
+      (kind) => {
+        const { trades } = read(
+          `日期\t代號\t名稱\t類別\t買賣\t股數\t成交價\n2026/12/22\t2330\t台積電\t${kind}\t賣出\t1000\t950`
+        )
+        expect(trades).toHaveLength(1)
+        expect(trades[0]).toMatchObject({ action: '', needsActionConfirmation: true })
+      }
+    )
+
+    it('sums 張數 and 零股 columns together', () => {
+      const { trades, problems } = read(
+        '日期\t代號\t名稱\t買賣\t張數\t零股\t成交價\n2026/12/22\t2330\t台積電\t買進\t1\t500\t950'
+      )
+      expect(trades).toHaveLength(1)
+      expect(trades[0].qty).toBe(1500)
+      expect(problems[0]).toEqual([])
+    })
+  })
+
+  describe('補充二: R4b review fixes (M-2, M-3, minor 3, 4, 6)', () => {
+    it('M-2: parses 上午/下午/AM/PM including 12:xx accurately and rejects unrecognized meridiem', () => {
+      const textParsed = parseTradesFromText(
+        [
+          '2026/12/23 上午 09:05 買進 2330 台積電 1000股 110元',
+          '2026/12/23 下午 01:00 買進 2330 台積電 1000股 110元',
+          '2026/12/23 下午 01:05:12 買進 2330 台積電 1000股 110元',
+          '2026/12/23 9:05 AM 買進 2330 台積電 1000股 110元',
+          '2026/12/23 01:00 PM 買進 2330 台積電 1000股 110元',
+          '2026/12/23 上午 12:05 買進 2330 台積電 1000股 110元',
+          '2026/12/23 12:05 AM 買進 2330 台積電 1000股 110元',
+          '2026/12/23 下午 12:30 買進 2330 台積電 1000股 110元',
+          '2026/12/23 12:30 PM 買進 2330 台積電 1000股 110元',
+          '2026/12/23 午後 01:00 買進 2330 台積電 1000股 110元',
+          '2026/12/23 晚上 01:00 買進 2330 台積電 1000股 110元',
+          '2026/12/23 下午 13:00 買進 2330 台積電 1000股 110元',
+          '2026/12/23 13:00 PM 買進 2330 台積電 1000股 110元',
+          '2026/12/23 25:00 買進 2330 台積電 1000股 110元',
+        ].join('\n'),
+        { fallbackDate: '2026/12/23' }
+      )
+      expect(textParsed.trades.map((t) => t.time)).toEqual([
+        '09:05',
+        '13:00',
+        '13:05:12',
+        '09:05',
+        '13:00',
+        '00:05',
+        '00:05',
+        '12:30',
+        '12:30',
+        '',
+        '',
+        '',
+        '',
+        '',
+      ])
+      for (const idx of [0, 1, 2, 3, 4, 5, 6, 7, 8]) {
+        const warning = textParsed.rowWarnings.find(
+          (w) => w.sourceRowId === textParsed.trades[idx].sourceRowId
+        )
+        expect(warning?.issues?.join(' ') ?? '').not.toContain('沒讀懂的字')
+      }
+
+      const tableParsed = parseTradesFromText(
+        [
+          '日期\t成交時間\t代號\t名稱\t買賣\t股數\t成交價',
+          '2026/12/23\t下午 01:00\t2330\t台積電\t買進\t1000\t110',
+          '2026/12/23\t上午 12:05\t2330\t台積電\t買進\t1000\t110',
+          '2026/12/23\t下午 12:30\t2330\t台積電\t買進\t1000\t110',
+          '2026/12/23\t午後 01:00\t2330\t台積電\t買進\t1000\t110',
+        ].join('\n'),
+        { fallbackDate: '2026/12/24' }
+      )
+      expect(tableParsed.trades.map((t) => ({ date: t.date, time: t.time }))).toEqual([
+        { date: '2026/12/23', time: '13:00' },
+        { date: '2026/12/23', time: '00:05' },
+        { date: '2026/12/23', time: '12:30' },
+        { date: '2026/12/23', time: '' },
+      ])
+    })
+
+    it('M-2 repro: 上午 09:05 sell sorts before 下午 01:00 buy for exact realized P&L and cost', () => {
+      const held = [{ code: '2330', name: '台積電', qty: 1000, cost: 100, price: 115 }]
+      const parsed = parseTradesFromText(
+        [
+          '日期\t成交時間\t代號\t名稱\t買賣\t股數\t成交價',
+          '2026/12/23\t下午 01:00\t2330\t台積電\t買進\t1000\t110',
+          '2026/12/23\t上午 09:05\t2330\t台積電\t賣出\t1000\t120',
+        ].join('\n'),
+        { fallbackDate: '2026/12/23' }
+      )
+      const preview = previewTradeApply({ holdings: held, trades: parsed.trades })
+      expect(preview.sameDayOrderNote).toBe('')
+      expect(preview.realizedPnl).toBe(20000)
+      expect(preview.after[0]).toMatchObject({ code: '2330', qty: 1000, cost: 110 })
+
+      const unclear = parseTradesFromText(
+        [
+          '日期\t成交時間\t代號\t名稱\t買賣\t股數\t成交價',
+          '2026/12/23\t午後 01:00\t2330\t台積電\t買進\t1000\t110',
+          '2026/12/23\t上午 09:05\t2330\t台積電\t賣出\t1000\t120',
+        ].join('\n'),
+        { fallbackDate: '2026/12/23' }
+      )
+      expect(previewTradeApply({ holdings: held, trades: unclear.trades }).sameDayOrderNote).toContain(
+        '照貼上的順序算'
+      )
+    })
+
+    it('M-3: flags glued quantity after hyphenated digit names like 1-3 and 7-10', () => {
+      for (const line of [
+        '買進 00719B 元大美債1-3，100股，31.2元',
+        '買進 00695B 富邦美債7-10，200股，35.1元',
+      ]) {
+        const parsed = parseTradesFromText(line, { fallbackDate: '2026/12/23' })
+        expect(parsed.trades[0]?.confidence, line).toBe('low')
+        expect(parsed.rowWarnings[0]?.issues?.join(' '), line).toContain(
+          '數字緊貼在名稱後面，請核對股數'
+        )
+      }
+    })
+
+    it('minor 6: does not flag 價金1,150,000 or 合計1,150,000 as glued quantity', () => {
+      for (const line of [
+        '買進 2330 台積電 1,000股 1,150元 價金1,150,000',
+        '買進 2330 台積電 1,000股 1,150元 合計1,150,000',
+      ]) {
+        const parsed = parseTradesFromText(line, { fallbackDate: '2026/12/23' })
+        const warningText = parsed.rowWarnings.flatMap((w) => w.issues || []).join(' ')
+        expect(warningText, line).not.toContain('數字緊貼在名稱後面，請核對股數')
+      }
+    })
+
+    it('minor 3: never treats 無成交, Not Filled, or 未成交 as filled', () => {
+      expect(isFillStated('無成交')).toBe(false)
+      expect(isFillStated('未成交')).toBe(false)
+      expect(isUnsureStatus('Not Filled')).toBe(true)
+      expect(isNotFilledNote('無成交')).toBe(true)
+      expect(isNotFilledNote('Not Filled')).toBe(true)
+      expect(isNotFilledNote('未成交')).toBe(true)
+
+      for (const status of ['無成交', 'Not Filled', '未成交']) {
+        const parsed = parseTradesFromText(
+          `日期\t代號\t名稱\t買賣\t股數\t成交價\t狀態\n2026/12/23\t2330\t台積電\t買進\t1000\t950\t${status}`,
+          { fallbackDate: '2026/12/23' }
+        )
+        expect(parsed.trades, status).toEqual([])
+      }
+
+      for (const status of ['完全成交', '部分成交', 'Filled', 'Partially Filled']) {
+        const parsed = parseTradesFromText(
+          `日期\t代號\t名稱\t買賣\t股數\t成交價\t狀態\n2026/12/23\t2330\t台積電\t買進\t1000\t950\t${status}`,
+          { fallbackDate: '2026/12/23' }
+        )
+        expect(parsed.trades, status).toHaveLength(1)
+        expect(parsed.rowWarnings, status).toEqual([])
+      }
+    })
+
+    it('minor 4: treats standalone 券 in 種類 column as 融券 with reason, but ignores 備註 column', () => {
+      const kindShort = read(
+        '日期\t代號\t名稱\t種類\t買賣\t股數\t成交價\n2026/12/22\t2330\t台積電\t券\t賣出\t1000\t950'
+      )
+      expect(kindShort.trades[0]).toMatchObject({ action: '', needsActionConfirmation: true })
+      expect(kindShort.problems[0].join(' ')).toContain('融券')
+
+      const noteOnly = read(
+        '日期\t代號\t名稱\t買賣\t股數\t成交價\t備註\n2026/12/22\t2330\t台積電\t賣出\t1000\t950\t券'
+      )
+      expect(noteOnly.trades[0]).toMatchObject({ action: '賣出', needsActionConfirmation: false })
+
+      const fullShort = read(
+        '日期\t代號\t名稱\t種類\t買賣\t股數\t成交價\n2026/12/22\t2330\t台積電\t融券\t賣出\t1000\t950'
+      )
+      expect(fullShort.trades[0]).toMatchObject({ action: '', needsActionConfirmation: true })
+      expect(fullShort.problems[0].join(' ')).toContain('融券')
+    })
+
+    it('t245 R2 minor 1: 先賣 asks confirmation without labelling it 融券', () => {
+      const parsed = parseTradesFromText('現股當沖 先賣 2330 1張 950', {
+        fallbackDate: '2026/12/23',
+      })
+      expect(parsed.trades[0]).toMatchObject({ action: '', needsActionConfirmation: true })
+      const warningText = parsed.rowWarnings.flatMap((w) => w.issues || []).join(' ')
+      expect(warningText).not.toContain('融券')
+      expect(warningText).toContain('先賣')
+    })
+
+    it('t245 R2 minor 2: adjacent 下午 / PM timestamps keep the first time without stealing the second prefix', () => {
+      const zh = parseTradesFromText('2026/12/23 下午 01:01:00 下午 01:05:12 買進 2330 台積電 1000股 950元', {
+        fallbackDate: '2026/12/23',
+      })
+      expect(zh.trades[0]?.time).toBe('13:01:00')
+
+      const en = parseTradesFromText('2026/12/23 01:00 PM 02:00 PM 買進 2330 台積電 1000股 950元', {
+        fallbackDate: '2026/12/23',
+      })
+      expect(en.trades[0]?.time).toBe('13:00')
+    })
+
+    it('t245 R2 minor 3: unrecognized meridiem without a stock name is treated as missing time, not refused', () => {
+      for (const line of [
+        '早上 09:05 買進 2330 1000股 950元',
+        '午後 01:00 買進 2330 1000股 950元',
+      ]) {
+        const parsed = parseTradesFromText(line, { fallbackDate: '2026/12/23' })
+        expect(parsed.trades, line).toHaveLength(1)
+        expect(parsed.trades[0], line).toMatchObject({
+          code: '2330',
+          qty: 1000,
+          price: 950,
+          time: '',
+        })
+      }
+    })
   })
 })

@@ -7,7 +7,7 @@ import { formatTaipeiClockHHMM } from './datetime.js'
 // the dossier via `useTradeCaptureRuntime → upsertTargetReport`.
 import { toNullableNumber } from './numericUtils.js'
 import { parseTargetReportDay } from './targetEligibility.js'
-import { describeNotFilled, isNotFilledNote } from './tradeFillStatus.js'
+import { describeNotFilled, isNotFilledNote, isUnsureStatus } from './tradeFillStatus.js'
 import { readHeaderUnit, readQuantityUnit } from './tradeTableHeader.js'
 
 const DATE_FALLBACK_WARNING = '日期無法解析，已用今天'
@@ -60,6 +60,15 @@ export function normalizeTradeNumericText(value) {
   )
 }
 
+export function parseOptionalTradeNumber(value) {
+  const stripped = normalizeTradeNumericText(value)
+    .replace(/,/g, '')
+    .replace(/[股張元$]/g, '')
+    .replace(/\s/g, '')
+    .trim()
+  return toNullableNumber(stripped)
+}
+
 /**
  * Parse a strict scalar trade number after Unicode/unit normalization.
  * Invalid or non-scalar values use the existing numeric sentinel `0`.
@@ -68,12 +77,7 @@ export function normalizeTradeNumericText(value) {
  * @returns {number}
  */
 export function normalizeTradeNumber(value) {
-  const stripped = normalizeTradeNumericText(value)
-    .replace(/,/g, '')
-    .replace(/[股張元$]/g, '')
-    .replace(/\s/g, '')
-    .trim()
-  const normalized = toNullableNumber(stripped)
+  const normalized = parseOptionalTradeNumber(value)
   return normalized != null ? normalized : 0
 }
 
@@ -149,11 +153,9 @@ function normalizeDateCandidate(value, today) {
 
   const fullYearMatch = raw.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/)
   if (fullYearMatch) {
-    return normalizeDateParts(
-      Number(fullYearMatch[1]),
-      Number(fullYearMatch[2]),
-      Number(fullYearMatch[3])
-    )
+    const year = Number(fullYearMatch[1])
+    if (year < 1900) return null
+    return normalizeDateParts(year, Number(fullYearMatch[2]), Number(fullYearMatch[3]))
   }
 
   // SWEEP-40: Western "D/M/YYYY" or "M/D/YYYY" (4-digit year LAST). M/D vs D/M is ambiguous, so only parse
@@ -254,6 +256,77 @@ function normalizeTradeDateInfo(value, fallbackDate = toSlashDate(), today = fal
 
 export function normalizeTradeDate(value, fallbackDate = toSlashDate()) {
   return normalizeTradeDateInfo(value, fallbackDate).date
+}
+
+const PREFIX_MERIDIEM =
+  '(上午|下午|早上|早晨|清晨|凌晨|中午|正午|午後|午后|傍晚|晚上|晚間|夜間|半夜|午夜|(?<![a-z])(?:a\\.?m\\.?|p\\.?m\\.?)(?![a-z]))'
+const SUFFIX_MERIDIEM =
+  '((?<![a-z])(?:a\\.?m\\.?|p\\.?m\\.?)(?![a-z])(?!\\s*\\d{1,2}:\\d{2}(?!\\s*(?:a\\.?m\\.?|p\\.?m\\.?)))|(?:上午|下午|午後|午后)(?!\\s*\\d{1,2}:\\d{2}))'
+const RECOGNIZED_AM = /^(?:上午|a\.?m\.?)$/i
+const RECOGNIZED_PM = /^(?:下午|p\.?m\.?)$/i
+
+export const TRADE_TIME_REGEX_SOURCE = `(?:${PREFIX_MERIDIEM}\\s*)?(?<![\\d:])(\\d{1,2}):(\\d{2})(?::(\\d{2})(?:\\.(\\d+))?)?(?![\\d:])(?:\\s*${SUFFIX_MERIDIEM})?`
+
+const TRADE_TIME_MATCH_RE = new RegExp(TRADE_TIME_REGEX_SOURCE, 'i')
+const TRADE_TIME_EXACT_RE = new RegExp(`^${TRADE_TIME_REGEX_SOURCE}$`, 'i')
+const SHORT_SALE_REASON = '這筆是融券／借券，不會直接當一般買賣套用，請手動確認方向'
+
+/**
+ * Convert matched clock components (including optional 上午/下午/AM/PM) into a
+ * normalized 24-hour HH:MM[:SS[.fff]] string, or '' when invalid/unrecognized.
+ */
+export function formatMatchedTradeClock(prefix, hourStr, minuteStr, secondStr, fracStr, suffix) {
+  if (prefix && suffix) return ''
+  const meridiem = String(prefix || suffix || '').trim()
+  let hour = toNullableNumber(hourStr)
+  const minute = toNullableNumber(minuteStr)
+  const second = secondStr == null ? 0 : toNullableNumber(secondStr)
+  if (hour == null || minute == null || second == null) return ''
+  if (minute < 0 || minute > 59 || second < 0 || second > 59) return ''
+
+  if (meridiem) {
+    const isAm = RECOGNIZED_AM.test(meridiem)
+    const isPm = RECOGNIZED_PM.test(meridiem)
+    if (!isAm && !isPm) return ''
+    if (hour < 1 || hour > 12) return ''
+    if (isAm && hour === 12) hour = 0
+    if (isPm && hour < 12) hour += 12
+  } else if (hour < 0 || hour > 23) {
+    return ''
+  }
+
+  const hhmm = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+  if (secondStr == null) return hhmm
+  const ss = String(second).padStart(2, '0')
+  return fracStr ? `${hhmm}:${ss}.${fracStr}` : `${hhmm}:${ss}`
+}
+
+/**
+ * Normalize an exact wall-clock string (with optional 上午/下午/AM/PM) to 24-hour
+ * HH:MM[:SS[.fff]], or '' when missing, invalid, or carrying an unrecognized meridiem.
+ */
+export function parseTradeClockTime(value) {
+  const raw = normalizeTradeNumericText(value).trim()
+  if (!raw) return ''
+  const match = raw.match(TRADE_TIME_EXACT_RE)
+  if (!match) return ''
+  return formatMatchedTradeClock(match[1], match[2], match[3], match[4], match[5], match[6])
+}
+
+/** Extract and normalize the first wall-clock timestamp embedded in a cell or string. */
+export function extractTradeTime(value) {
+  const raw = normalizeTradeNumericText(value).trim()
+  if (!raw) return ''
+  const match = raw.match(TRADE_TIME_MATCH_RE)
+  if (!match) return ''
+  return formatMatchedTradeClock(match[1], match[2], match[3], match[4], match[5], match[6])
+}
+
+/** Return true when a cell contains only a time (including unrecognized meridiem + HH:MM). */
+export function isTimeOnlyCell(value) {
+  const raw = normalizeTradeNumericText(value).trim()
+  if (!raw) return false
+  return TRADE_TIME_EXACT_RE.test(raw)
 }
 
 function normalizeTradeTime(value, fallbackTime) {
@@ -380,6 +453,38 @@ function normalizeTradeRow(
     pushRowWarning(rowWarnings, row, index, describeNotFilled(notFilled))
     return null
   }
+  if (isUnsureStatus(row.status)) {
+    pushRowWarning(
+      rowWarnings,
+      row,
+      index,
+      `狀態寫著「${String(row.status).trim()}」，請確認已經成交`
+    )
+  }
+  const shortContext = [
+    row.action,
+    row.side,
+    row.direction,
+    row.type,
+    row.category,
+    row.tradeType,
+    row.note,
+  ]
+    .filter(Boolean)
+    .join(' ')
+  const isStandaloneShortKind = [row.type, row.category, row.tradeType].some(
+    (field) => String(field ?? '').trim() === '券'
+  )
+  const isShort = /融券|借券|券賣|券買/.test(shortContext) || isStandaloneShortKind
+  if (isShort) {
+    const alreadyExplained = rowWarnings.some(
+      (warning) =>
+        warning?.sourceRowId === sourceRowId &&
+        Array.isArray(warning?.issues) &&
+        warning.issues.some((issue) => /融券|借券/.test(String(issue || '')))
+    )
+    if (!alreadyExplained) pushRowWarning(rowWarnings, row, index, SHORT_SALE_REASON)
+  }
   const rawAction = row.action ?? row.side ?? row.direction
   if (options.missingActionIsHolding && !String(rawAction || '').trim()) {
     pushRowWarning(rowWarnings, row, index, HOLDING_SKIPPED_WARNING)
@@ -414,21 +519,21 @@ function normalizeTradeRow(
   return {
     sourceRowId,
     sourceIndex,
-    action: actionInfo.action,
+    action: isShort ? '' : actionInfo.action,
     code,
     name,
     qty: normalizePositiveTradeNumber(Math.abs(signedQty)),
     qtyUnit: CANONICAL_QTY_UNIT,
     price: normalizePositiveTradeNumber(row.price || row.close || row.currentPrice),
-    amount: amount == null ? null : normalizeTradeNumeric(amount),
-    fee: fee == null ? null : normalizeTradeNumeric(fee),
-    tax: tax == null ? null : normalizeTradeNumeric(tax),
+    amount: amount == null ? null : parseOptionalTradeNumber(amount),
+    fee: fee == null ? null : parseOptionalTradeNumber(fee),
+    tax: tax == null ? null : parseOptionalTradeNumber(tax),
     date: dateInfo.date,
-    time: String(row.time || '').trim(),
+    time: parseTradeClockTime(row.time ?? row.tradeTime ?? ''),
     cost: row.cost != null ? normalizeTradeNumeric(row.cost ?? row.avgCost) : null,
     confidence: normalizeConfidence(row.confidence ?? row.conf),
     needsActionConfirmation:
-      actionInfo.needsActionConfirmation || Boolean(row.needsActionConfirmation),
+      isShort || actionInfo.needsActionConfirmation || Boolean(row.needsActionConfirmation),
     ...(writtenUnit && !row.qtyUnitAssumed ? {} : { qtyUnitAssumed: true }),
     ...(isDateAssumed ? { dateAssumed: true } : {}),
     ...(toNullableNumber(row.statedAmount) != null ? { statedAmount: row.statedAmount } : {}),
@@ -446,26 +551,186 @@ function tradeDateSortKey(trade) {
 }
 
 /**
- * Stable chronological order for preview and apply. Same-date rows keep their
- * source order even when an OCR provider returns its array out of order.
+ * Parse a wall-clock trade timestamp (HH:MM or HH:MM:SS[.fff]) into a
+ * lexicographically sortable key, or null when missing or invalid.
+ *
+ * @param {unknown} value
+ * @returns {string | null}
+ */
+export function parseTradeTimeSortKey(value) {
+  const normalized = parseTradeClockTime(value)
+  if (!normalized) return null
+  const match = normalized.match(/^(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/)
+  if (!match) return null
+  const second = match[3] || '00'
+  const ms = (match[4] || '').slice(0, 3).padEnd(3, '0')
+  return `${match[1]}:${match[2]}:${second}.${ms}`
+}
+
+function compareBySourceOrder(left, right) {
+  if (left.sourceIndex !== right.sourceIndex) return left.sourceIndex - right.sourceIndex
+  return left.inputIndex - right.inputIndex
+}
+
+function compareByTimeThenSource(left, right) {
+  if (left.timeKey !== right.timeKey) return left.timeKey < right.timeKey ? -1 : 1
+  return compareBySourceOrder(left, right)
+}
+
+/**
+ * Stable chronological order for preview and apply. Within a date, rows are
+ * sorted by time whenever every trade on that date (or every trade of the same
+ * stock on that date) has a valid timestamp. Otherwise, source/paste order is
+ * preserved so partial timestamps never invent an order.
  *
  * @param {unknown[]} trades
  * @returns {unknown[]}
  */
 export function sortTradeDraftsChronologically(trades = []) {
-  return (Array.isArray(trades) ? trades : [])
-    .map((trade, inputIndex) => ({
-      trade,
-      inputIndex,
-      date: tradeDateSortKey(trade),
-      sourceIndex: resolveSourceIndex(trade, inputIndex),
-    }))
-    .sort((left, right) => {
-      if (left.date !== right.date) return left.date < right.date ? -1 : 1
-      if (left.sourceIndex !== right.sourceIndex) return left.sourceIndex - right.sourceIndex
-      return left.inputIndex - right.inputIndex
+  const annotated = (Array.isArray(trades) ? trades : []).map((trade, inputIndex) => ({
+    trade,
+    inputIndex,
+    date: tradeDateSortKey(trade),
+    timeKey: parseTradeTimeSortKey(trade?.time),
+    code: String(trade?.code || '')
+      .trim()
+      .toUpperCase(),
+    sourceIndex: resolveSourceIndex(trade, inputIndex),
+  }))
+
+  /** @type {Map<string, typeof annotated>} */
+  const byDate = new Map()
+  for (const item of annotated) {
+    const group = byDate.get(item.date) ?? []
+    group.push(item)
+    byDate.set(item.date, group)
+  }
+
+  const sortedDates = Array.from(byDate.keys()).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  const ordered = []
+
+  for (const date of sortedDates) {
+    const dayItems = byDate.get(date) ?? []
+    if (dayItems.every((item) => item.timeKey != null)) {
+      dayItems.sort(compareByTimeThenSource)
+      ordered.push(...dayItems)
+      continue
+    }
+
+    dayItems.sort(compareBySourceOrder)
+    /** @type {Map<string, number[]>} */
+    const codePositions = new Map()
+    dayItems.forEach((item, idx) => {
+      if (!item.code) return
+      const positions = codePositions.get(item.code) ?? []
+      positions.push(idx)
+      codePositions.set(item.code, positions)
     })
-    .map(({ trade }) => trade)
+
+    for (const positions of codePositions.values()) {
+      if (positions.length < 2) continue
+      const group = positions.map((pos) => dayItems[pos])
+      if (group.every((item) => item.timeKey != null)) {
+        group.sort(compareByTimeThenSource)
+        positions.forEach((pos, idx) => {
+          dayItems[pos] = group[idx]
+        })
+      }
+    }
+
+    ordered.push(...dayItems)
+  }
+
+  return ordered.map(({ trade }) => trade)
+}
+
+/**
+ * Identify (date, code) groups that contain both buy and sell trades where at
+ * least one trade lacks a valid timestamp, meaning pasted order determines the
+ * running average cost and realized P&L.
+ *
+ * @param {unknown[]} trades
+ * @returns {Array<{ date: string, code: string, name: string }>}
+ */
+export function findSameDayOrderAssumptions(trades = []) {
+  /** @type {Map<string, { date: string, code: string, name: string, hasBuy: boolean, hasSell: boolean, hasMissingTime: boolean, buyTimeKeys: Set<string>, sellTimeKeys: Set<string> }>} */
+  const groups = new Map()
+  for (const trade of Array.isArray(trades) ? trades : []) {
+    const code = String(trade?.code || '')
+      .trim()
+      .toUpperCase()
+    const action = normalizeTradeAction(trade?.action)
+    const qty = parseOptionalTradeNumber(trade?.qty)
+    const price = parseOptionalTradeNumber(trade?.price)
+    if (!code || (action !== '買進' && action !== '賣出')) continue
+    if (qty == null || qty <= 0 || price == null || price <= 0) continue
+    const date = tradeDateSortKey(trade)
+    const key = `${date}|${code}`
+    const current = groups.get(key) ?? {
+      date,
+      code,
+      name: String(trade?.name || '').trim(),
+      hasBuy: false,
+      hasSell: false,
+      hasMissingTime: false,
+      buyTimeKeys: new Set(),
+      sellTimeKeys: new Set(),
+    }
+    if (!current.name && trade?.name) current.name = String(trade.name).trim()
+    const timeKey = parseTradeTimeSortKey(trade?.time)
+    if (action === '買進') {
+      current.hasBuy = true
+      if (timeKey != null) current.buyTimeKeys.add(timeKey)
+    }
+    if (action === '賣出') {
+      current.hasSell = true
+      if (timeKey != null) current.sellTimeKeys.add(timeKey)
+    }
+    if (timeKey == null) current.hasMissingTime = true
+    groups.set(key, current)
+  }
+
+  return Array.from(groups.values())
+    .map((group) => {
+      const hasTiedTime = Array.from(group.buyTimeKeys).some((k) => group.sellTimeKeys.has(k))
+      if (!group.hasBuy || !group.hasSell || (!group.hasMissingTime && !hasTiedTime)) return null
+      const reason =
+        group.hasMissingTime && hasTiedTime
+          ? 'mixed'
+          : group.hasMissingTime
+            ? 'missing-time'
+            : 'tied-time'
+      return { date: group.date, code: group.code, name: group.name, reason }
+    })
+    .filter(Boolean)
+    .sort((a, b) =>
+      a.date !== b.date ? (a.date < b.date ? -1 : 1) : a.code < b.code ? -1 : a.code > b.code ? 1 : 0
+    )
+}
+
+/**
+ * Format a plain-language disclosure when same-day buy/sell order follows the
+ * pasted order because timestamps are missing or tied.
+ *
+ * @param {Array<{ date: string, code: string, name?: string, reason?: string }>} assumptions
+ * @returns {string}
+ */
+export function formatSameDayOrderNote(assumptions = []) {
+  const list = Array.isArray(assumptions) ? assumptions : []
+  if (list.length === 0) return ''
+  const labels = list.map((item) => {
+    const stock = item.name && item.name !== item.code ? `${item.code} ${item.name}` : item.code
+    return `${stock} ${item.date}`
+  })
+  const hasMissing = list.some((item) => !item.reason || item.reason === 'missing-time' || item.reason === 'mixed')
+  const hasTied = list.some((item) => item.reason === 'tied-time' || item.reason === 'mixed')
+  const why =
+    hasMissing && hasTied
+      ? '因缺少成交時間或時間相同分不出先後'
+      : hasTied
+        ? '因成交時間相同分不出先後'
+        : '因缺少成交時間'
+  return `同一天有買也有賣（${labels.join('、')}），${why}，這批照貼上的順序算。`
 }
 
 function normalizeTargetPriceUpdate(update, invalidWarnings) {

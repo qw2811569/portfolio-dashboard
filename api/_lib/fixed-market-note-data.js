@@ -25,6 +25,7 @@ import {
 import { MORNING_NOTE_PORTFOLIOS } from './morning-note.js'
 import { readNewsFeed } from './news-feed-store.js'
 import { readLatestAvailableSnapshot } from './snapshot-walkback.js'
+import { createRemoteCorruptError } from './store-read-errors.js'
 import { readTrackedStocks } from './tracked-stocks-store.js'
 import { readValuationSnapshot } from './valuation-store.js'
 import { formatTaipeiDate, normalizeTradingDayKey } from '../../src/lib/datetime.js'
@@ -300,7 +301,7 @@ export async function resolveHoldingsLastChangedDate(portfolioKey, currentHoldin
  * instead of masquerading as missing.
  *
  * @param {typeof MORNING_NOTE_PORTFOLIOS[keyof typeof MORNING_NOTE_PORTFOLIOS]} meta
- * @returns {Promise<{ status: 'ok' | 'missing' | 'unreadable', holdings: Array<Record<string, any>> }>}
+ * @returns {Promise<{ status: 'ok' | 'missing' | 'unreadable', holdings: Array<Record<string, any>>, readError?: Error | null }>}
  */
 async function readScopedNonOwnerHoldings(meta) {
   if (!localOnly()) return { status: 'missing', holdings: [] }
@@ -321,21 +322,50 @@ async function readScopedNonOwnerHoldings(meta) {
           loggerPrefix: 'fixed-market-note-data',
         })
       }
-    } catch {
-      return { status: 'unreadable', holdings: [] }
+    } catch (error) {
+      return {
+        status: 'unreadable',
+        holdings: [],
+        readError:
+          error instanceof Error
+            ? error
+            : createRemoteCorruptError('local', key, error, 'fixed-market-note-data'),
+      }
     }
     if (!result) continue
     try {
       const parsed = JSON.parse(result.rawBody)
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        return { status: 'unreadable', holdings: [] }
+        return {
+          status: 'unreadable',
+          holdings: [],
+          readError: createRemoteCorruptError(
+            'local',
+            key,
+            new Error('invalid non-owner holdings payload'),
+            'fixed-market-note-data'
+          ),
+        }
       }
       if (parsed.degraded === true || !Array.isArray(parsed.holdings)) {
-        return { status: 'unreadable', holdings: [] }
+        return {
+          status: 'unreadable',
+          holdings: [],
+          readError: createRemoteCorruptError(
+            'local',
+            key,
+            new Error('invalid non-owner holdings payload'),
+            'fixed-market-note-data'
+          ),
+        }
       }
       return { status: 'ok', holdings: parsed.holdings }
-    } catch {
-      return { status: 'unreadable', holdings: [] }
+    } catch (error) {
+      return {
+        status: 'unreadable',
+        holdings: [],
+        readError: createRemoteCorruptError('local', key, error, 'fixed-market-note-data'),
+      }
     }
   }
   return { status: 'missing', holdings: [] }
@@ -346,20 +376,29 @@ async function readScopedNonOwnerHoldings(meta) {
  * Never mixes the owner portfolio's holdings with another portfolio.
  *
  * @param {typeof MORNING_NOTE_PORTFOLIOS[keyof typeof MORNING_NOTE_PORTFOLIOS]} meta
- * @returns {Promise<{ status: 'ok' | 'missing' | 'unreadable', holdings: Array<Record<string, any>>, source: string, lastChangedDate: string | null, lastChangedExact: boolean }>}
+ * @returns {Promise<{ status: 'ok' | 'missing' | 'unreadable', holdings: Array<Record<string, any>>, source: string, lastChangedDate: string | null, lastChangedExact: boolean, readError?: Error | null }>}
  */
 async function loadHoldingsForPortfolio(meta) {
   if (meta.policyId === MORNING_NOTE_PORTFOLIOS.me.policyId) {
     let raw = null
     try {
       raw = await portfolioHoldingsStore.read(LEGACY_HOLDINGS_KEY)
-    } catch {
+    } catch (error) {
       return {
         status: 'unreadable',
         holdings: [],
         source: 'local-holdings',
         lastChangedDate: null,
         lastChangedExact: false,
+        readError:
+          error instanceof Error
+            ? error
+            : createRemoteCorruptError(
+                'local',
+                LEGACY_HOLDINGS_KEY,
+                error,
+                'fixed-market-note-data'
+              ),
       }
     }
     if (raw != null && !Array.isArray(raw)) {
@@ -369,6 +408,12 @@ async function loadHoldingsForPortfolio(meta) {
         source: 'local-holdings',
         lastChangedDate: null,
         lastChangedExact: false,
+        readError: createRemoteCorruptError(
+          'local',
+          LEGACY_HOLDINGS_KEY,
+          new Error('invalid owner holdings payload'),
+          'fixed-market-note-data'
+        ),
       }
     }
     const holdings = normalizeHoldingsList(raw)
@@ -379,6 +424,12 @@ async function loadHoldingsForPortfolio(meta) {
         source: 'local-holdings',
         lastChangedDate: null,
         lastChangedExact: false,
+        readError: createRemoteCorruptError(
+          'local',
+          LEGACY_HOLDINGS_KEY,
+          new Error('invalid owner holdings payload'),
+          'fixed-market-note-data'
+        ),
       }
     }
     if (holdings.length === 0) {
@@ -410,6 +461,7 @@ async function loadHoldingsForPortfolio(meta) {
       source: 'portfolio-holdings',
       lastChangedDate: null,
       lastChangedExact: false,
+      readError: scoped.readError || null,
     }
   }
   const normalized = normalizeHoldingsList(scoped.holdings)
@@ -420,6 +472,12 @@ async function loadHoldingsForPortfolio(meta) {
       source: 'portfolio-holdings',
       lastChangedDate: null,
       lastChangedExact: false,
+      readError: createRemoteCorruptError(
+        'local',
+        meta.snapshotKey,
+        new Error('invalid non-owner holdings rows'),
+        'fixed-market-note-data'
+      ),
     }
   }
   return {
@@ -568,6 +626,7 @@ export async function loadFixedMarketNoteData({
     return {
       ok: false,
       failureCode: 'holdings_unreadable',
+      readError: holdingState.readError || null,
       targetDate: normalizedTargetDate,
       portfolioKey: meta.snapshotKey,
       complianceMode: meta.complianceMode,

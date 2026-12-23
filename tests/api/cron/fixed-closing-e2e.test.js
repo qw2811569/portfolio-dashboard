@@ -19,6 +19,7 @@ import {
 } from '../../../api/_lib/analysis-history.js'
 import { loadFixedMarketNoteData } from '../../../api/_lib/fixed-market-note-data.js'
 import { writeNewsFeed } from '../../../api/_lib/news-feed-store.js'
+import { createRemoteCorruptError } from '../../../api/_lib/store-read-errors.js'
 import { writeValuationSnapshot } from '../../../api/_lib/valuation-store.js'
 import generateDailyAnalysisHandler, {
   generateDailyAnalyses,
@@ -647,5 +648,94 @@ describe('fixed-format closing analysis end-to-end (offline, no AI key)', () => 
     expect(upgraded.dataCoverage.eventsCoverage).toEqual(expectedCoverage)
     expect(upgraded.plainText).toContain('事件有來源沒抓到')
     expect(upgraded.plainText).not.toContain('天沒有事件')
+  })
+
+  it.each(['{bad', 'null'])(
+    'throws corrupt error with SNAPSHOT_READ_ERROR and does not fall back to older backup when owner holdings.json is %s',
+    async (raw) => {
+      await seedFullDay('2026-12-23', '2026-12-22')
+      await writeBrainObject('holdings-backup/2026-12/2026-12-22-120000-me.json', {
+        version: 1,
+        type: 'holdings-prewrite-backup',
+        portfolioId: 'me',
+        createdAt: '2026-12-22T04:00:00.000Z',
+        previousHoldings: HOLDINGS,
+      })
+      fs.writeFileSync(path.join(dataDir, 'holdings.json'), raw, 'utf8')
+      const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+
+      const error = await generateDailyAnalyses({
+        now: new Date('2026-12-23T22:35:00+08:00'),
+        token: '',
+        loadActivePortfolioIdsFn: async () => ['me'],
+        logger,
+      }).catch((e) => e)
+
+      expect(error).toBeInstanceOf(Error)
+      expect(error.code).toBe('LOCAL_CORRUPT')
+      if (raw === 'null') expect(error.cause?.code).toBe('STORED_NULL_PAYLOAD')
+      const logCall = logger.error.mock.calls.find(
+        (call) => call[1]?.errorCode === 'SNAPSHOT_READ_ERROR'
+      )
+      expect(logCall?.[1]).toMatchObject({
+        portfolioId: 'me',
+        errorCode: 'SNAPSHOT_READ_ERROR',
+        failedDate: '2026-12-23',
+        cause: error,
+      })
+      expect(await readRecentAnalysisHistory()).toEqual([])
+    }
+  )
+
+  it('keeps generating owner closing report when a non-owner portfolio holdings read fails with corruption', async () => {
+    await seedFullDay('2026-12-23', '2026-12-22')
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+    const nonOwnerError = createRemoteCorruptError(
+      'local',
+      'portfolios/family/holdings/latest.json',
+      new SyntaxError('Unexpected end of JSON input'),
+      'fixed-market-note-data'
+    )
+
+    const summary = await generateDailyAnalyses({
+      now: new Date('2026-12-23T22:35:00+08:00'),
+      token: '',
+      loadActivePortfolioIdsFn: async () => ['family', 'me'],
+      generateFixedPortfolio: async (portfolioId, opts) => {
+        if (portfolioId === 'family') throw nonOwnerError
+        return generateFixedDailyAnalysisForPortfolio(portfolioId, opts)
+      },
+      logger,
+    })
+
+    expect(summary.processed).toBe(2)
+    expect(summary.failed).toBe(1)
+    expect(summary.generated).toBe(1)
+    expect(summary.results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          portfolioId: 'family',
+          status: 'failed',
+          reason: 'holdings_unreadable',
+        }),
+        expect.objectContaining({
+          portfolioId: 'me',
+          status: 'generated',
+          reportFormat: 'fixed',
+          dataDate: '2026-12-23',
+        }),
+      ])
+    )
+    const logCall = logger.error.mock.calls.find(
+      (call) => call[1]?.portfolioId === 'family' && call[1]?.errorCode === 'SNAPSHOT_READ_ERROR'
+    )
+    expect(logCall?.[1]).toMatchObject({
+      portfolioId: 'family',
+      errorCode: 'SNAPSHOT_READ_ERROR',
+      cause: nonOwnerError,
+    })
+    const history = await readRecentAnalysisHistory()
+    expect(history).toHaveLength(1)
+    expect(history[0].marketDate).toBe('2026-12-23')
   })
 })

@@ -17,6 +17,7 @@ import {
   assertNeverSnapshotWalkbackStatus,
   readLatestAvailableSnapshot,
 } from '../_lib/snapshot-walkback.js'
+import { createRemoteCorruptError } from '../_lib/store-read-errors.js'
 import { createEnvStoragePolicyResolver, DEFAULT_PRIMARY_STORE } from '../_lib/singleton-store.js'
 import { readTargetPriceSnapshot } from '../_lib/target-prices-store.js'
 import { blobGet, blobList } from '../_lib/vercel-blob-store.js'
@@ -1848,6 +1849,17 @@ function findBestTodayReport(history = [], dateSlash = '') {
  * Never saves a walked-back prior trading day's close as today, and never overwrites a
  * better same-day report with a worse one.
  */
+function isCorruptHoldingsError(error) {
+  if (!error || typeof error !== 'object') return false
+  return (
+    error.name === 'RemoteCorruptError' ||
+    error.name === 'LocalCorruptError' ||
+    error.code === 'REMOTE_CORRUPT' ||
+    error.code === 'LOCAL_CORRUPT' ||
+    error.code === 'SNAPSHOT_READ_ERROR'
+  )
+}
+
 export async function generateFixedDailyAnalysisForPortfolio(
   portfolioId,
   {
@@ -1872,6 +1884,24 @@ export async function generateFixedDailyAnalysisForPortfolio(
   })
   if (!loaded || loaded.ok === false) {
     const code = String(loaded?.failureCode || 'no_price_data')
+    if (code === 'holdings_unreadable') {
+      const corruptError =
+        loaded?.readError instanceof Error
+          ? loaded.readError
+          : createRemoteCorruptError(
+              'local',
+              'holdings.json',
+              new Error('holdings_unreadable'),
+              'generate-daily-analysis'
+            )
+      logger.error?.('[generate-daily-analysis] holdings read failed:', {
+        portfolioId,
+        errorCode: 'SNAPSHOT_READ_ERROR',
+        cause: corruptError,
+        failedDate: todayMarketDate,
+      })
+      throw corruptError
+    }
     if (code === 'holdings_missing') {
       return { portfolioId, status: 'skipped', reason: 'no_holdings' }
     }
@@ -3138,6 +3168,7 @@ export async function generateDailyAnalyses({
     history = []
   }
   if (mode === 'fixed') {
+    await loadLatestSnapshot({ token, listImpl, getImpl, now, logger })
     for (const portfolioId of resolvedPortfolioIds) {
       summary.processed += 1
       try {
@@ -3154,16 +3185,29 @@ export async function generateDailyAnalyses({
         else summary.skipped += 1
         logger.info?.(`[generate-daily-analysis] ${portfolioId} ${result.status}:${result.reason}`)
       } catch (error) {
+        if (portfolioId === OWNER_PORTFOLIO_ID && isCorruptHoldingsError(error)) {
+          throw error
+        }
+        const reason = isCorruptHoldingsError(error) ? 'holdings_unreadable' : 'exception'
         const result = {
           portfolioId,
           status: 'failed',
-          reason: 'exception',
+          reason,
           error: error?.message || String(error),
         }
         summary.failed += 1
         summary.results.push(result)
         recordReason(summary, result.reason)
-        logger.error?.(`[generate-daily-analysis] ${portfolioId} failed:`, error)
+        if (isCorruptHoldingsError(error)) {
+          logger.error?.('[generate-daily-analysis] non-owner portfolio failed:', {
+            portfolioId,
+            errorCode: 'SNAPSHOT_READ_ERROR',
+            cause: error,
+            failedDate: marketDate,
+          })
+        } else {
+          logger.error?.(`[generate-daily-analysis] ${portfolioId} failed:`, error)
+        }
       }
     }
     logger.info?.(`[generate-daily-analysis] summary ${JSON.stringify(summary)}`)

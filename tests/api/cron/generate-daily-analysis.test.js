@@ -3361,7 +3361,7 @@ describe('api/cron/generate-daily-analysis', () => {
     }
   }
 
-  it('returns holdings_unreadable and records a failure marker when local holdings.json is corrupt', async () => {
+  it('keeps a local holdings.json read-error on the handler exception path (failure marker + 500)', async () => {
     const localDataDir = await fsPromises.mkdtemp(
       path.join(os.tmpdir(), 'daily-analysis-local-read-error-')
     )
@@ -3420,18 +3420,27 @@ describe('api/cron/generate-daily-analysis', () => {
       await handler(createAuthorizedHandlerRequest(), res)
 
       expect(res.statusCode).toBe(500)
-      expect(res.body).toMatchObject({
-        ok: false,
-        processed: 1,
-        skipped: 1,
-        reasons: { holdings_unreadable: 1 },
+      expect(res.body).toEqual({ error: expect.stringContaining('local JSON is corrupt') })
+      const readErrorLog = consoleError.mock.calls.find(
+        (call) => call[1]?.errorCode === 'SNAPSHOT_READ_ERROR'
+      )
+      expect(readErrorLog?.[1]).toMatchObject({
+        errorCode: 'SNAPSHOT_READ_ERROR',
+        failedDate: '2026-06-15',
+        cause: expect.objectContaining({ code: 'LOCAL_CORRUPT' }),
       })
       const { readRecentAnalysisHistory } = await import('../../../api/_lib/analysis-history.js')
       expect(await readRecentAnalysisHistory()).toEqual([])
       expect(markCronOutcomeMock).toHaveBeenCalledTimes(1)
       expect(markCronOutcomeMock).toHaveBeenCalledWith(
         'generate-daily-analysis',
-        expect.objectContaining({ produced: false })
+        expect.objectContaining({
+          produced: false,
+          error: expect.objectContaining({
+            code: 'LOCAL_CORRUPT',
+            message: expect.stringContaining('local JSON is corrupt'),
+          }),
+        })
       )
     } finally {
       consoleError.mockRestore()
@@ -4023,7 +4032,12 @@ describe('daily-holdings-corrupt/local-production', () => {
         asOf: '2026-06-15T13:30:00+08:00',
         basis: 'shioaji-raw',
         prices: {
-          2330: { close: 1000, previousClose: 990, ts: '2026-06-15T13:30:00+08:00', exchange: 'TSE' },
+          2330: {
+            close: 1000,
+            previousClose: 990,
+            ts: '2026-06-15T13:30:00+08:00',
+            exchange: 'TSE',
+          },
         },
         errors: [],
         meta: {
@@ -4057,12 +4071,16 @@ describe('daily-holdings-corrupt/local-production', () => {
         const res = createHandlerResponse()
         await handler(createAuthorizedHandlerRequest(), res)
         expect(res.statusCode).toBe(500)
-        expect(res.body).toMatchObject({
-          ok: false,
-          processed: 1,
-          skipped: 1,
-          reasons: { holdings_unreadable: 1 },
+        expect(res.body).toEqual({ error: expect.stringMatching(/corrupt|null/i) })
+        const walkbackLog = logger.mock.calls.find(
+          (call) => call[1]?.errorCode === 'SNAPSHOT_READ_ERROR'
+        )
+        expect(walkbackLog?.[1]).toMatchObject({
+          failedDate: '2026-06-15',
+          cause: { code: 'LOCAL_CORRUPT' },
         })
+        if (raw === 'null') expect(walkbackLog[1].cause.cause.code).toBe('STORED_NULL_PAYLOAD')
+        else expect(walkbackLog[1].cause.cause).toBeInstanceOf(SyntaxError)
         expect(marker).toMatchObject({
           lastSuccessAt: previousSuccess,
           lastAttemptStatus: 'failed',

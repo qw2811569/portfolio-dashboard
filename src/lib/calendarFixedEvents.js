@@ -1,6 +1,131 @@
 // @ts-check
+import { EMERGENCY_MARKET_CLOSURES, MARKET_CALENDAR_RECORDS } from './twse-holidays.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
+const TWSE_HOLIDAY_URL = 'https://www.twse.com.tw/zh/trading/holiday.html'
+const FOMC_CALENDARS_URL = 'https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm'
+const MOPS_FINANCIALS_URL = 'https://mops.twse.com.tw/mops/web/t163sb01'
+
+// Official holiday names copied from config/market-calendar/raw/twse-{2026,2027}.body.
+// Dates themselves always come strictly from MARKET_CALENDAR_RECORDS / EMERGENCY_MARKET_CLOSURES.
+const MARKET_HOLIDAY_LABELS = Object.freeze({
+  '2026-01-01': '中華民國開國紀念日',
+  '2026-02-15': '農曆除夕及春節',
+  '2026-02-16': '農曆除夕及春節',
+  '2026-02-17': '農曆除夕及春節',
+  '2026-02-18': '農曆除夕及春節',
+  '2026-02-19': '農曆除夕及春節',
+  '2026-02-20': '農曆除夕及春節',
+  '2026-02-27': '和平紀念日',
+  '2026-02-28': '和平紀念日',
+  '2026-04-03': '兒童節及民族掃墓節',
+  '2026-04-04': '兒童節及民族掃墓節',
+  '2026-04-05': '兒童節及民族掃墓節',
+  '2026-04-06': '兒童節及民族掃墓節',
+  '2026-05-01': '勞動節',
+  '2026-06-19': '端午節',
+  '2026-09-25': '中秋節',
+  '2026-09-28': '孔子誕辰紀念日／教師節',
+  '2026-10-09': '國慶日',
+  '2026-10-10': '國慶日',
+  '2026-10-25': '臺灣光復暨金門古寧頭大捷紀念日',
+  '2026-10-26': '臺灣光復暨金門古寧頭大捷紀念日',
+  '2026-12-25': '行憲紀念日',
+  '2027-01-01': '中華民國開國紀念日',
+  '2027-02-04': '農曆除夕及春節',
+  '2027-02-05': '農曆除夕及春節',
+  '2027-02-06': '農曆除夕及春節',
+  '2027-02-07': '農曆除夕及春節',
+  '2027-02-08': '農曆除夕及春節',
+  '2027-02-09': '農曆除夕及春節',
+  '2027-02-10': '農曆除夕及春節',
+  '2027-02-28': '和平紀念日',
+  '2027-03-01': '和平紀念日',
+  '2027-04-04': '兒童節及民族掃墓節',
+  '2027-04-05': '兒童節及民族掃墓節',
+  '2027-04-06': '兒童節及民族掃墓節',
+  '2027-04-30': '勞動節',
+  '2027-05-01': '勞動節',
+  '2027-06-09': '端午節',
+  '2027-09-15': '中秋節',
+  '2027-09-28': '孔子誕辰紀念日／教師節',
+  '2027-10-10': '國慶日',
+  '2027-10-11': '國慶日',
+  '2027-10-25': '臺灣光復暨金門古寧頭大捷紀念日',
+  '2027-12-24': '行憲紀念日',
+  '2027-12-25': '行憲紀念日',
+  '2027-12-31': '117年中華民國開國紀念日',
+})
+
+const NATIONAL_HOLIDAY_DATES = new Set(
+  MARKET_CALENDAR_RECORDS.filter((record) => record.status === 'closed').map(
+    (record) => record.date
+  )
+)
+const SETTLEMENT_ONLY_DATES = new Set(
+  MARKET_CALENDAR_RECORDS.filter((record) => record.status === 'settlement-only').map(
+    (record) => record.date
+  )
+)
+const EMERGENCY_CLOSURE_DATES = new Set(
+  (() => {
+    const byDate = new Map()
+    for (const row of EMERGENCY_MARKET_CLOSURES) {
+      if (!byDate.has(row.date)) byDate.set(row.date, new Set())
+      byDate.get(row.date).add(row.market)
+    }
+    return [...byDate.entries()]
+      .filter(([, markets]) => markets.has('TWSE') && markets.has('TPEx'))
+      .map(([date]) => date)
+  })()
+)
+for (const emergencyDate of EMERGENCY_CLOSURE_DATES) {
+  NATIONAL_HOLIDAY_DATES.add(emergencyDate)
+}
+
+function isWeekendIso(dateKey) {
+  const date = new Date(`${dateKey}T00:00:00.000Z`)
+  if (Number.isNaN(date.getTime())) return false
+  const day = date.getUTCDay()
+  return day === 0 || day === 6
+}
+
+/**
+ * True when `dateKey` (YYYY-MM-DD) is a national market closure (`closed` in the annual
+ * official schedule or an emergency closure affecting both TWSE and TPEx).
+ * Settlement-only days return false because offices/banks remain open for filings and stats.
+ * @param {unknown} dateKey
+ * @returns {boolean}
+ */
+export function isTaiwanNationalHoliday(dateKey) {
+  const iso = toIsoDate(dateKey)
+  return Boolean(iso && NATIONAL_HOLIDAY_DATES.has(iso))
+}
+
+/**
+ * Roll a nominal statutory deadline forward to the next Taiwan business day when it falls
+ * on a weekend or national holiday (and optionally on a TWSE settlement-only day).
+ * @param {unknown} dateKey
+ * @param {{ treatSettlementOnlyAsClosed?: boolean }} [options]
+ * @returns {string}
+ */
+export function resolveNextTaiwanBusinessDay(
+  dateKey,
+  { treatSettlementOnlyAsClosed = false } = {}
+) {
+  const start = toIsoDate(dateKey)
+  if (!start) return ''
+  let cursor = start
+  for (let step = 0; step < 21; step += 1) {
+    const closed =
+      isWeekendIso(cursor) ||
+      NATIONAL_HOLIDAY_DATES.has(cursor) ||
+      (treatSettlementOnlyAsClosed && SETTLEMENT_ONLY_DATES.has(cursor))
+    if (!closed) return cursor
+    cursor = addDaysIso(cursor, 1)
+  }
+  return start
+}
 
 // Fed FOMC schedules, keyed by policy decision date (final day of meeting).
 // Source checked 2026-05-11:
@@ -137,11 +262,15 @@ function createFomcEvent(date) {
     predReason: '利率決議結果不確定',
     catalystType: 'macro',
     impact: 'high',
+    link: FOMC_CALENDARS_URL,
     marketContext: true,
   }
 }
 
-function createEarningsEvent(date, label) {
+function createEarningsEvent(date, label, nominalDate = date) {
+  const rolled = date !== nominalDate
+  const [, nomM, nomD] = nominalDate.split('-')
+  const [, actM, actD] = date.split('-')
   return {
     id: `earnings-${date}`,
     date,
@@ -150,14 +279,73 @@ function createEarningsEvent(date, label) {
     eventType: 'earnings',
     source: 'auto-calendar',
     title: label,
-    detail: '財報公布截止日，關注持股財報是否優於預期',
+    detail: rolled
+      ? `原定 ${Number.parseInt(nomM, 10)}/${Number.parseInt(nomD, 10)}，遇假日順延至 ${Number.parseInt(actM, 10)}/${Number.parseInt(actD, 10)} 財報公布截止，關注持股財報是否優於預期`
+      : '財報公布截止日，關注持股財報是否優於預期',
     stocks: [],
     status: 'pending',
     pred: 'neutral',
     predReason: '財報季定期事件',
     catalystType: 'earnings',
     impact: 'high',
+    link: MOPS_FINANCIALS_URL,
   }
+}
+
+function createMarketHolidayEvent(date, status) {
+  const isSettlementOnly = status === 'settlement-only'
+  const holidayName = isSettlementOnly
+    ? ''
+    : MARKET_HOLIDAY_LABELS[date] || (EMERGENCY_CLOSURE_DATES.has(date) ? '臨時休市' : '')
+  return {
+    id: `market-holiday-${date}`,
+    date,
+    eventDate: date,
+    type: 'market',
+    eventType: 'market',
+    source: 'market-holidays',
+    title: isSettlementOnly
+      ? '台股無交易｜僅辦理結算交割'
+      : holidayName
+        ? `台股休市｜${holidayName}`
+        : '台股休市',
+    detail: isSettlementOnly
+      ? '市場無交易，僅辦理給付結算交割作業。'
+      : EMERGENCY_CLOSURE_DATES.has(date)
+        ? '證交所與櫃買中心公告臨時休市，當日無交易。'
+        : `${holidayName ? `${holidayName}，` : ''}台股集中與櫃買市場休市一日，無交易。`,
+    stocks: [],
+    status: 'pending',
+    pred: 'neutral',
+    predReason: isSettlementOnly ? '台股結算交割日提醒' : '台股官方休市日',
+    catalystType: 'macro',
+    impact: 'medium',
+    link: TWSE_HOLIDAY_URL,
+    marketContext: true,
+    needsThesisReview: false,
+  }
+}
+
+export function buildMarketHolidayEvents(today, lookaheadDays) {
+  const { start, end } = getWindow(today, lookaheadDays)
+  if (!start || !end) return []
+
+  const statusByDate = new Map()
+  for (const record of MARKET_CALENDAR_RECORDS) {
+    if (record.status === 'open') continue
+    if (!isDateInWindow(record.date, start, end)) continue
+    if (isWeekendIso(record.date)) continue
+    statusByDate.set(record.date, record.status)
+  }
+  for (const date of EMERGENCY_CLOSURE_DATES) {
+    if (!isDateInWindow(date, start, end)) continue
+    if (isWeekendIso(date)) continue
+    statusByDate.set(date, 'closed')
+  }
+
+  return [...statusByDate.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([date, status]) => createMarketHolidayEvent(date, status))
 }
 
 export function buildFomcEvents(today, lookaheadDays) {
@@ -188,8 +376,13 @@ export function buildEarningsSeasonDeadlines(today, lookaheadDays) {
     ]
 
     for (const item of deadlines) {
-      const date = formatIsoDate(year, item.month, item.day)
-      if (isDateInWindow(date, start, end)) events.push(createEarningsEvent(date, item.label))
+      const nominalDate = formatIsoDate(year, item.month, item.day)
+      const date = resolveNextTaiwanBusinessDay(nominalDate, {
+        treatSettlementOnlyAsClosed: false,
+      })
+      if (isDateInWindow(date, start, end)) {
+        events.push(createEarningsEvent(date, item.label, nominalDate))
+      }
     }
   }
 
@@ -200,5 +393,6 @@ export function buildFixedCalendarEvents(today, lookaheadDays) {
   return [
     ...buildFomcEvents(today, lookaheadDays),
     ...buildEarningsSeasonDeadlines(today, lookaheadDays),
+    ...buildMarketHolidayEvents(today, lookaheadDays),
   ].sort((a, b) => a.date.localeCompare(b.date))
 }

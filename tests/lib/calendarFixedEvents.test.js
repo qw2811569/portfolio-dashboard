@@ -6,6 +6,9 @@ import {
   buildEarningsSeasonDeadlines,
   buildFixedCalendarEvents,
   buildFomcEvents,
+  buildMarketHolidayEvents,
+  isTaiwanNationalHoliday,
+  resolveNextTaiwanBusinessDay,
 } from '../../src/lib/calendarFixedEvents.js'
 
 describe('calendarFixedEvents', () => {
@@ -63,9 +66,11 @@ describe('calendarFixedEvents', () => {
           title: '2026 年報公布截止',
         }),
         expect.objectContaining({
-          id: 'earnings-2027-05-15',
-          date: '2027-05-15',
+          // 2027-05-15 is a Saturday -> rolls to Monday 2027-05-17
+          id: 'earnings-2027-05-17',
+          date: '2027-05-17',
           title: '2027 Q1 季報公布截止',
+          detail: expect.stringContaining('原定 5/15，遇假日順延至 5/17'),
         }),
       ])
     )
@@ -74,9 +79,59 @@ describe('calendarFixedEvents', () => {
       expect.arrayContaining([
         expect.objectContaining({ id: 'fomc-2027-01-27' }),
         expect.objectContaining({ id: 'earnings-2027-03-31' }),
-        expect.objectContaining({ id: 'earnings-2027-05-15' }),
+        expect.objectContaining({ id: 'earnings-2027-05-17' }),
+        expect.objectContaining({
+          id: 'market-holiday-2026-12-25',
+          date: '2026-12-25',
+          source: 'market-holidays',
+          title: '台股休市｜行憲紀念日',
+        }),
+        expect.objectContaining({
+          id: 'market-holiday-2027-01-01',
+          date: '2027-01-01',
+          source: 'market-holidays',
+          title: '台股休市｜中華民國開國紀念日',
+        }),
       ])
     )
+  })
+
+  it('emits weekday market holiday and settlement-only events around Lunar New Year 2027', () => {
+    const events = buildMarketHolidayEvents('2027-02-01', 14)
+    expect(events.map((event) => [event.date, event.title])).toEqual([
+      ['2027-02-02', '台股無交易｜僅辦理結算交割'],
+      ['2027-02-03', '台股無交易｜僅辦理結算交割'],
+      ['2027-02-04', '台股休市｜農曆除夕及春節'],
+      ['2027-02-05', '台股休市｜農曆除夕及春節'],
+      ['2027-02-08', '台股休市｜農曆除夕及春節'],
+      ['2027-02-09', '台股休市｜農曆除夕及春節'],
+      ['2027-02-10', '台股休市｜農曆除夕及春節'],
+    ])
+  })
+
+  it('rolls 2027 H1 and Q3 statutory earnings deadlines off weekends', () => {
+    expect(isTaiwanNationalHoliday('2027-01-01')).toBe(true)
+    expect(isTaiwanNationalHoliday('2027-02-02')).toBe(false) // settlement-only
+    expect(resolveNextTaiwanBusinessDay('2027-01-10')).toBe('2027-01-11')
+    expect(resolveNextTaiwanBusinessDay('2027-02-10')).toBe('2027-02-11')
+    const h1 = buildEarningsSeasonDeadlines('2027-08-01', 30)
+    expect(h1).toEqual([
+      expect.objectContaining({
+        id: 'earnings-2027-08-16',
+        date: '2027-08-16',
+        title: '2027 H1 半年報公布截止',
+        detail: expect.stringContaining('原定 8/14，遇假日順延至 8/16'),
+      }),
+    ])
+    const q3 = buildEarningsSeasonDeadlines('2027-11-01', 30)
+    expect(q3).toEqual([
+      expect.objectContaining({
+        id: 'earnings-2027-11-15',
+        date: '2027-11-15',
+        title: '2027 Q3 季報公布截止',
+        detail: expect.stringContaining('原定 11/14，遇假日順延至 11/15'),
+      }),
+    ])
   })
 
   // Silent-exhaustion drift guard (mirrors twse-holidays.test.js): FOMC_ANCHORS_COVERED_THROUGH

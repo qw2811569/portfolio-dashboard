@@ -144,7 +144,9 @@
 
 **標題句**：`holdings-glance-headline` 是「{累積／本日}{順風／逆風／持平}，{N} 檔觸發停損。」，N 是停損規則實際算出的檔數；0 檔時寫「沒有一檔觸發停損。」。不得寫死檔數，也不得寫「該收手」這類叫人買賣的句子。
 
-**Test**：`tests/components/holdingsPanel.test.jsx`、`tests/hooks/dayValuationFourPlaces.test.jsx`。
+**列上的標籤與展開列第三欄**：標籤只由停損規則（停損／驗證）或報酬率門檻（順風）決定；「本週主力」退役，因為它只看累積報酬率與排在第一列，沒有任何本週或主力的資料。第三欄印使用者自己寫的買進理由，kicker 是「買進理由」，不掛「AI 觀察 · 收盤分析提取」；沒寫時印「{名稱} 還沒寫買進理由。從買進到現在 {報酬率}。」，沒有當天報價時後半句改成「沒有當天報價，損益先不算。」。
+
+**Test**：`tests/components/holdingsPanel.test.jsx`、`tests/components/HoldingsTable.test.jsx`、`tests/components/holdingsAggregateOnlyPanel.test.jsx`、`tests/hooks/dayValuationFourPlaces.test.jsx`。
 
 ---
 

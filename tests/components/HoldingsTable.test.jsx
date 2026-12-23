@@ -692,7 +692,9 @@ describe('components/HoldingsTable', () => {
 
     expect(screen.getByTestId('holding-pnl-hero-2330')).toHaveStyle({ color: C.cta })
     expect(screen.getByTestId('holding-pnl-hero-2330')).toHaveClass('holdings-canonical-pnl-panel')
-    expect(screen.getByText('本週主力')).toHaveClass('holdings-canonical-signal-chip')
+    // First in the list and up 10% is not a signal: no tag may claim one.
+    expect(screen.queryByText('本週主力')).toBeNull()
+    expect(document.querySelector('.holdings-canonical-signal-chip')).toBeNull()
 
     // Cost VS Price legacy bar replaced by PricePositionBar (PR #150 follow-up).
     // Assert the new section testid is present in the inline expanded row.
@@ -947,7 +949,12 @@ describe('components/HoldingsTable', () => {
       />
     )
 
-    expect(screen.getByText('AI 觀察 · 收盤分析提取')).toBeInTheDocument()
+    // The text below it is the owner's thesis or the plain result, never an AI reading.
+    expect(screen.queryByText(/AI 觀察/)).toBeNull()
+    expect(screen.getByText('買進理由')).toBeInTheDocument()
+    expect(document.querySelector('.holdings-canonical-insight-quote')).toHaveTextContent(
+      /^台積電 還沒寫買進理由。從買進到現在 \+10\.00%。$/
+    )
     expect(screen.queryByText(/信心 88%/)).not.toBeInTheDocument()
     expect(screen.queryByText(/ACCURACYGATE/)).not.toBeInTheDocument()
   })

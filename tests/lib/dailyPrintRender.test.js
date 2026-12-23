@@ -938,6 +938,28 @@ describe('public/daily-print-render.js · §3.6.B renderer', () => {
     expect(sub.textContent).not.toMatch(/占今日 \d+%/)
   })
 
+  it('omits 占今日 N% when top contributor exceeds 100% or has opposite sign to net total', () => {
+    seedDom()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalTodayPnl: 100,
+      topContributors: [{ code: '2330', name: '台積電', todayPnl: 10000 }],
+    })
+    let sub = document.querySelector('[data-print-bind="kpi-top-contrib-sub"]')
+    expect(sub.textContent).toBe('台積電 +10,000')
+    expect(sub.textContent).not.toContain('占今日')
+
+    seedDom()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalTodayPnl: 100,
+      topContributors: [{ code: '2317', name: '鴻海', todayPnl: -10100 }],
+    })
+    sub = document.querySelector('[data-print-bind="kpi-top-contrib-sub"]')
+    expect(sub.textContent).toBe('鴻海 -10,100')
+    expect(sub.textContent).not.toContain('占今日')
+  })
+
   it('caps >20 rollCallRows within each bucket and renders a collapsed remainder row', () => {
     seedDom()
     const rollCallRows = Array.from({ length: 30 }, (_, index) => ({

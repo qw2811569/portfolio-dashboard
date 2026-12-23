@@ -939,37 +939,76 @@ export function normalizeDailyPrintPayload(ctx) {
   // finmindConfirmation), enough for the print page to render the P1
   // cover + P2 aggregate today-in-brief.
   const isCompressed = viewMode === 'insider-compressed'
-  const hasDayQuoteTags = safeArray(safeCtx.holdings).some((h) => Boolean(h?.dayQuote))
-  const holdingAggregate = hasDayQuoteTags
-    ? summarizeDayValuation(safeCtx.holdings)
-    : aggregateHoldingMetrics(safeCtx.holdings)
-  const providedTotalVal = isFiniteNumber(safeCtx.totalVal) ? Number(safeCtx.totalVal) : null
-  const totalVal = isUnpricedAggregate(holdingAggregate)
-    ? null
-    : (providedTotalVal ?? holdingAggregate.pricedValue)
-  const allTodayPnlMissing =
-    r.pricedTodayPnlCount === 0 &&
-    isFiniteNumber(r.missingTodayPnlCount) &&
-    r.missingTodayPnlCount > 0
-  const totalTodayPnl =
-    !allTodayPnlMissing && isFiniteNumber(r.totalTodayPnl) ? Number(r.totalTodayPnl) : null
-  // Codex §3.6.B R0 #4 — derived metrics enrich the schema enough to
-  // populate P6 stat blocks + P7 group headers without falling back to
-  // mockup hardcoded numbers. A missing total or all-missing today P&L stays null so the
-  // renderer emits `--`; a genuine flat numeric 0 remains 0.
-  const portfolioReturnPct =
-    totalVal != null && totalVal > 0 && totalTodayPnl != null
-      ? (totalTodayPnl / totalVal) * 100
+  const isFixedReport = isFixedFormatDailyReport(r)
+  const fixedStatsBlock =
+    isFixedReport && Array.isArray(r.fixedMarketNote?.blocks)
+      ? r.fixedMarketNote.blocks.find((block) => block?.id === 'stats')
       : null
+  const fixedStatItems = Array.isArray(fixedStatsBlock?.items) ? fixedStatsBlock.items : []
+  const fixedMarketValueItem = fixedStatItems.find((item) => item?.key === 'marketValue') || null
+  const fixedDayPnlItem = fixedStatItems.find((item) => item?.key === 'dayPnl') || null
   const safeChanges = safeArray(r.changes).map((change) => ({
     ...change,
     financialEvidence: sanitizeTargetFinancialEvidence(change.financialEvidence, {
       code: change.code,
     }),
   }))
-  const enrichedChanges = enrichChangeRows(safeChanges, safeCtx.holdings, totalVal)
-  const rollCallRows = buildRollCallRows(safeCtx.holdings, r.changes)
-  const isFixedReport = isFixedFormatDailyReport(r)
+  // Fixed-format closing reports must print only numbers stored in the report itself, never live holdings.
+  const reportOnlyHoldings = isFixedReport
+    ? safeChanges
+        .filter((change) => String(change?.code || '').trim())
+        .map((change) => {
+          const qty = toNullableNumber(change?.qty)
+          const price = toNullableNumber(change?.price)
+          return {
+            code: change.code,
+            name: change.name,
+            type: change.type,
+            industry: change.industry,
+            sector: change.sector,
+            qty,
+            price,
+            value: qty != null && price != null && qty > 0 && price > 0 ? qty * price : null,
+            pnl: null,
+          }
+        })
+    : null
+  const effectiveHoldings = isFixedReport ? reportOnlyHoldings : safeCtx.holdings
+  const hasDayQuoteTags = safeArray(effectiveHoldings).some((h) => Boolean(h?.dayQuote))
+  const holdingAggregate = hasDayQuoteTags
+    ? summarizeDayValuation(effectiveHoldings)
+    : aggregateHoldingMetrics(effectiveHoldings)
+  const providedTotalVal = isFiniteNumber(safeCtx.totalVal) ? toNullableNumber(safeCtx.totalVal) : null
+  const totalVal = isFixedReport
+    ? toNullableNumber(fixedMarketValueItem?.rawValue)
+    : isUnpricedAggregate(holdingAggregate)
+      ? null
+      : (providedTotalVal ?? holdingAggregate.pricedValue)
+  const allTodayPnlMissing =
+    r.pricedTodayPnlCount === 0 &&
+    isFiniteNumber(r.missingTodayPnlCount) &&
+    r.missingTodayPnlCount > 0
+  const totalTodayPnl = isFixedReport
+    ? (toNullableNumber(fixedDayPnlItem?.rawValue) ??
+      (!allTodayPnlMissing && isFiniteNumber(r.totalTodayPnl)
+        ? toNullableNumber(r.totalTodayPnl)
+        : null))
+    : !allTodayPnlMissing && isFiniteNumber(r.totalTodayPnl)
+      ? toNullableNumber(r.totalTodayPnl)
+      : null
+  // Fixed reports copy the report's own prior-close-based return % directly without recomputing.
+  // Legacy AI reports without a `stats` block divide by prior-close total (totalVal - totalTodayPnl).
+  const priorTotalVal =
+    totalVal != null && totalTodayPnl != null ? totalVal - totalTodayPnl : null
+  const portfolioReturnPct = isFixedReport
+    ? toNullableNumber(fixedDayPnlItem?.rawPct)
+    : priorTotalVal != null && priorTotalVal > 0 && totalTodayPnl != null
+      ? (totalTodayPnl / priorTotalVal) * 100
+      : null
+  const enrichedChanges = enrichChangeRows(safeChanges, effectiveHoldings, totalVal)
+  const rollCallRows = buildRollCallRows(effectiveHoldings, r.changes).map((row) =>
+    isFixedReport ? { ...row, cumulativePnl: null } : row
+  )
   const fixedSummary = isFixedReport
     ? String(r.summary || '').trim() || summarizeFixedMarketNote(r.fixedMarketNote).summary
     : ''
@@ -1004,11 +1043,11 @@ export function normalizeDailyPrintPayload(ctx) {
     reportTime: String(r.time || ''),
     totalTodayPnl,
     totalVal,
-    holdingsCount: safeArray(safeCtx.holdings).length,
+    holdingsCount: safeArray(effectiveHoldings).length,
     portfolioReturnPct,
     analysisStage: String(r.analysisStage || ''),
     analysisStageLabel: String(r.analysisStageLabel || ''),
-    analysisVersion: isFiniteNumber(r.analysisVersion) ? Number(r.analysisVersion) : 0,
+    analysisVersion: isFiniteNumber(r.analysisVersion) ? toNullableNumber(r.analysisVersion) : 0,
     isQuickPdf: Boolean(safeCtx.isQuickPdf),
     finmindConfirmation:
       r.finmindConfirmation && typeof r.finmindConfirmation === 'object'
@@ -1018,10 +1057,10 @@ export function normalizeDailyPrintPayload(ctx) {
     rollCallRows: isCompressed ? [] : rollCallRows,
     themeSections: isCompressed ? [] : buildThemeSections(rollCallRows, r),
     topContributors: isCompressed ? [] : pickTopContributors(r.changes),
-    topHolding: isCompressed ? null : pickTopHolding(safeCtx.holdings, totalVal),
+    topHolding: isCompressed ? null : pickTopHolding(effectiveHoldings, totalVal),
     industryAllocation: isCompressed
       ? []
-      : buildIndustryAllocation(safeCtx.holdings, r.changes, totalVal),
+      : buildIndustryAllocation(effectiveHoldings, r.changes, totalVal),
     changeSummary: isCompressed
       ? { positiveCount: 0, negativeCount: 0, flatCount: 0, alertCount: 0 }
       : summarizeChangeCounts(r.changes),
@@ -1044,7 +1083,7 @@ export function normalizeDailyPrintPayload(ctx) {
       : aiInsightRaw.length > AI_INSIGHT_MAX_CHARS
         ? aiInsightRaw.slice(0, AI_INSIGHT_MAX_CHARS)
         : aiInsightRaw,
-    groupedHoldings: isCompressed ? [] : groupByIndustry(safeCtx.holdings),
+    groupedHoldings: isCompressed ? [] : groupByIndustry(effectiveHoldings),
     portfolioId: String(safeCtx.renderContext?.portfolioId || safeCtx.portfolioId || ''),
     holdingsPriceIndex:
       safeCtx.holdingsPriceIndex || safeCtx.renderContext?.holdingsPriceIndex || null,

@@ -284,21 +284,26 @@
     if (payload.topContributors && payload.topContributors[0]) {
       var top = payload.topContributors[0]
       setAllText('kpi-top-contrib-code', top.code)
-      // Codex §3.6.B C2 R1 #4 — when the portfolio's net P&L is exactly 0
-      // a denominator hack would surface a meaningless "占今日 N%". Show
-      // the name + signed amount only and skip the percentage.
-      var totalAbs = Math.abs(payload.totalTodayPnl)
-      if (totalAbs > 0) {
-        var contribPct = Math.round((Math.abs(top.todayPnl) / totalAbs) * 100)
+      // Codex §3.6.B C2 R1 #4 — when the portfolio's net P&L is 0, or the single
+      // contributor exceeds 100% of the net move or has the opposite sign, omit the
+      // meaningless "占今日 N%" share (it would print values like 10000%).
+      var totalPnl = payload.totalTodayPnl
+      var totalAbs = Math.abs(totalPnl)
+      var topPnl = top.todayPnl
+      var sameSign = (totalPnl > 0 && topPnl > 0) || (totalPnl < 0 && topPnl < 0)
+      var contribPct = totalAbs > 0 ? Math.round((Math.abs(topPnl) / totalAbs) * 100) : null
+      if (totalAbs > 0 && sameSign && contribPct <= 100) {
         setAllText(
           'kpi-top-contrib-sub',
-          top.name + ' ' + fmtSignedMoney(top.todayPnl) + ' · 占今日 ' + contribPct + '%'
+          top.name + ' ' + fmtSignedMoney(topPnl) + ' · 占今日 ' + contribPct + '%'
+        )
+      } else if (totalAbs === 0) {
+        setAllText(
+          'kpi-top-contrib-sub',
+          top.name + ' ' + fmtSignedMoney(topPnl) + ' · 今日淨額 0'
         )
       } else {
-        setAllText(
-          'kpi-top-contrib-sub',
-          top.name + ' ' + fmtSignedMoney(top.todayPnl) + ' · 今日淨額 0'
-        )
+        setAllText('kpi-top-contrib-sub', top.name + ' ' + fmtSignedMoney(topPnl))
       }
     } else {
       setAllText('kpi-top-contrib-code', '--')

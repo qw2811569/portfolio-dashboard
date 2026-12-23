@@ -694,7 +694,7 @@ describe('dailyPrintPayload · v2 handoff §3.7 bridge', () => {
         portfolioName: '小奎',
       })
       expect(payload.totalVal).toBe(TOTAL)
-      expect(payload.portfolioReturnPct).toBeCloseTo((5170 / TOTAL) * 100, 4)
+      expect(payload.portfolioReturnPct).toBeCloseTo((5170 / (TOTAL - 5170)) * 100, 4)
       expect(payload.topHolding?.code).toBe('2330')
       expect(payload.topHolding?.weightPct).toBeGreaterThan(0)
       expect(payload.industryAllocation.length).toBeGreaterThanOrEqual(2)
@@ -1505,6 +1505,72 @@ describe('dailyPrintPayload · v2 handoff §3.7 bridge', () => {
       expect(payload.topHolding?.weightPct).toBeCloseTo(100, 5)
       expect(payload.changes.find((row) => row.code === '2330')?.weightPct).toBeCloseTo(100, 5)
       expect(payload.changes.find((row) => row.code === '2317')?.weightPct).toBeNull()
+    })
+  })
+
+  describe('normalizeDailyPrintPayload · fixed-format reports print only their own numbers', () => {
+    const fixedReport = {
+      id: 'fixed-2026-12-28',
+      date: '2026/12/28',
+      time: '22:35',
+      reportFormat: 'fixed',
+      analysisStage: 't1-confirmed',
+      analysisStageLabel: '固定格式確認版',
+      totalTodayPnl: 91000,
+      changes: [
+        { code: '2330', name: '台積電', qty: 1000, price: 1090, changePct: 9.0, todayPnl: 90000 },
+        { code: '2317', name: '鴻海', qty: 1000, price: 401, changePct: 0.25, todayPnl: 1000 },
+      ],
+      fixedMarketNote: {
+        schemaVersion: 1,
+        kind: 'closing',
+        dataDate: '2026-12-28',
+        blocks: [
+          {
+            id: 'stats',
+            type: 'stats',
+            items: [
+              { key: 'dayPnl', label: '當日損益', rawValue: 91000, rawPct: 6.5 },
+              { key: 'marketValue', label: '市值', rawValue: 1491000, rawPct: null },
+            ],
+          },
+        ],
+      },
+    }
+
+    it('reads totalVal and portfolioReturnPct straight from fixed stats and blanks cumulativePnl', () => {
+      const payload = normalizeDailyPrintPayload({
+        dailyReport: fixedReport,
+        holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 1200, pnl: 300000 }],
+        totalVal: 1200000,
+      })
+
+      expect(payload.totalVal).toBe(1491000)
+      expect(payload.totalTodayPnl).toBe(91000)
+      expect(payload.portfolioReturnPct).toBe(6.5)
+      expect(payload.rollCallRows.every((row) => row.cumulativePnl === null)).toBe(true)
+      expect(payload.holdingsCount).toBe(2)
+    })
+
+    it('stays identical when live holdings and live totalVal are mutated', () => {
+      const before = normalizeDailyPrintPayload({
+        dailyReport: fixedReport,
+        holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 1090, pnl: 190000 }],
+        totalVal: 1491000,
+      })
+      const after = normalizeDailyPrintPayload({
+        dailyReport: fixedReport,
+        holdings: [
+          { code: '2454', name: '聯發科', qty: 5000, cost: 500, price: 9999, pnl: 9999999 },
+        ],
+        totalVal: 49995000,
+      })
+
+      expect({ ...after, createdAtMs: 0, expiresAtMs: 0 }).toEqual({
+        ...before,
+        createdAtMs: 0,
+        expiresAtMs: 0,
+      })
     })
   })
 })

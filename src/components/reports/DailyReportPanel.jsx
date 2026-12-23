@@ -295,16 +295,9 @@ export function getInitialSelectedArchiveDate() {
   return `${yearStr}/${String(month).padStart(2, '0')}/${String(day).padStart(2, '0')}`
 }
 
-function resolvePortfolioFloatPct(dailyReport, portfolioFloat, totalVal) {
+function resolvePortfolioFloatPct(dailyReport) {
   const report = dailyReport && typeof dailyReport === 'object' ? dailyReport : {}
-  const explicit = toNullableNumber(report.totalTodayPnlPct ?? report.todayTotalPnlPct)
-  if (explicit != null) return explicit
-  const pnl = toNullableNumber(
-    portfolioFloat && typeof portfolioFloat === 'object' ? portfolioFloat.value : portfolioFloat
-  )
-  const value = toNullableNumber(totalVal)
-  if (pnl != null && value != null && value > 0) return (pnl / value) * 100
-  return null
+  return toNullableNumber(report.totalTodayPnlPct ?? report.todayTotalPnlPct)
 }
 
 function resolvePersistedAnalysisHistory(portfolioId) {
@@ -936,8 +929,7 @@ export function DailyReportPanel({
   // Deferred from B6a (different metric label; fallback-only path). See B6b batch in fix-roadmap.
   const resolvedPortfolioFloat = portfolioFloat ?? panelDailyReport?.totalTodayPnl ?? null
   const resolvedPortfolioFloatPct =
-    portfolioFloatPct ??
-    resolvePortfolioFloatPct(panelDailyReport, resolvedPortfolioFloat, totalVal)
+    portfolioFloatPct ?? resolvePortfolioFloatPct(panelDailyReport)
   const resolvedWeeklyHitRateBreakdown =
     weeklyHitRateBreakdown && typeof weeklyHitRateBreakdown === 'object'
       ? weeklyHitRateBreakdown

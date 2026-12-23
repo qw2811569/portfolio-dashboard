@@ -15,6 +15,7 @@ import {
   backfillHoldingNamesFromQuotes,
   usePortfolioPanelsContextComposer,
 } from '../../src/hooks/usePortfolioPanelsContextComposer.js'
+import { summarizeDayValuation, tagDayQuotes } from '../../src/lib/dayValuation.js'
 
 describe('backfillHoldingNamesFromQuotes (6239 name fix)', () => {
   const prices = { 6239: { name: '力成', price: 184.5 }, 2330: { name: '台積電' } }
@@ -469,16 +470,56 @@ describe('hooks/usePortfolioPanelsContextComposer.js', () => {
     })
   })
 
-  it('treats totalTodayPnlPct=null as missing and falls back to pnl over total value', () => {
+  it('returns null instead of dividing pnl by today total value when todayRetPct and totalTodayPnlPct are missing', () => {
     const { result } = renderComposer({
       dailyReport: { id: 'daily-2026-06-20', totalTodayPnlPct: null },
       todayTotalPnl: 500,
       totalVal: 10000,
     })
 
-    expect(result.current.portfolioPanelsData.dashboard.portfolioFloatPct).toBe(5)
-    expect(result.current.portfolioPanelsData.daily.portfolioFloatPct).toBe(5)
-    expect(result.current.portfolioPanelsData.daily.marketSnapshot.portfolioFloatPct).toBe(5)
+    expect(result.current.portfolioPanelsData.dashboard.portfolioFloatPct).toBeNull()
+    expect(result.current.portfolioPanelsData.daily.portfolioFloatPct).toBeNull()
+    expect(result.current.portfolioPanelsData.daily.marketSnapshot.portfolioFloatPct).toBeNull()
+  })
+
+  it('prefers live todayRetPct over totalTodayPnlPct and matches dashboard valuation when 1 of 4 holdings has no change', () => {
+    const holdings = [
+      { code: '2330', name: '台積電', qty: 100, cost: 900 },
+      { code: '2317', name: '鴻海', qty: 100, cost: 180 },
+      { code: '2454', name: '聯發科', qty: 10, cost: 1000 },
+      { code: '2308', name: '台達電', qty: 100, cost: 300 },
+    ]
+    const priceCache = {
+      marketDate: '2026-12-23',
+      prices: {
+        2330: { price: 1020, yesterday: 1000, change: 20, asOf: '2026-12-23' },
+        2317: { price: 205, yesterday: 200, change: 5, asOf: '2026-12-23' },
+        2454: { price: 1030, yesterday: 1000, change: 30, asOf: '2026-12-23' },
+        // 2308 has current price only (no yesterday/change) -> included in totalValue, excluded from today pnl
+        2308: { price: 320, asOf: '2026-12-23' },
+      },
+    }
+    const valuation = summarizeDayValuation(tagDayQuotes(holdings, priceCache))
+    const wrongTodayValuePct = (valuation.today.todayTotalPnl / valuation.totalValue) * 100
+    expect(valuation.today.todayRetPct).not.toBeNull()
+    expect(valuation.today.todayRetPct).not.toBeCloseTo(wrongTodayValuePct, 2)
+
+    const { result } = renderComposer({
+      dailyReport: { id: 'daily-2026-12-23', totalTodayPnlPct: 9.99 },
+      todayTotalPnl: valuation.today.todayTotalPnl,
+      todayRetPct: valuation.today.todayRetPct,
+      totalVal: valuation.totalValue,
+    })
+
+    expect(result.current.portfolioPanelsData.dashboard.portfolioFloatPct).toBe(
+      valuation.today.todayRetPct
+    )
+    expect(result.current.portfolioPanelsData.daily.portfolioFloatPct).toBe(
+      valuation.today.todayRetPct
+    )
+    expect(result.current.portfolioPanelsData.daily.marketSnapshot.portfolioFloatPct).toBe(
+      valuation.today.todayRetPct
+    )
   })
 
   it('keeps totalTodayPnlPct=0 as a real flat portfolio pct', () => {

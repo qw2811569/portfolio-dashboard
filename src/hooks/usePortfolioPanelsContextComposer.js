@@ -120,6 +120,7 @@ export function usePortfolioPanelsContextComposer({
   totalVal,
   totalCost,
   todayTotalPnl,
+  todayRetPct,
   todayPnlHasPriceData,
   todayPnlIsStale,
   urgentCount,
@@ -331,13 +332,10 @@ export function usePortfolioPanelsContextComposer({
     }
   }, [portfolioReadings, activePortfolioId, safeHoldings, marketPriceCache, marketPriceSync])
   const portfolioFloatPct = useMemo(() => {
-    const explicit = toNullableNumber(dailyReport?.totalTodayPnlPct)
-    if (explicit != null) return explicit
-    const pnl = toNullableNumber(todayTotalPnl)
-    const value = toNullableNumber(totalVal)
-    if (pnl != null && value != null && value > 0) return (pnl / value) * 100
-    return null
-  }, [dailyReport?.totalTodayPnlPct, todayTotalPnl, totalVal])
+    const livePct = toNullableNumber(todayRetPct)
+    if (livePct != null) return livePct
+    return toNullableNumber(dailyReport?.totalTodayPnlPct)
+  }, [dailyReport?.totalTodayPnlPct, todayRetPct])
   const marketSnapshot = useMemo(
     () =>
       buildDailyPartialMarketSnapshot(dailyReport, {

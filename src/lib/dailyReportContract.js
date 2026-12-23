@@ -387,6 +387,30 @@ function reportFingerprint(report) {
   return `fp:${date}|${timestamp}`
 }
 
+/**
+ * Later write of the same report: the 22:55 confirmation keeps the 22:35 id, so an id alone
+ * cannot tell the two versions apart.
+ */
+export function isNewerVersionOfSameReport(next, prev) {
+  if (!next || !prev || !next.id || String(next.id) !== String(prev.id)) return false
+  const stageDelta =
+    (ANALYSIS_STAGE_RANK[asText(next.analysisStage)] || 0) -
+    (ANALYSIS_STAGE_RANK[asText(prev.analysisStage)] || 0)
+  if (stageDelta !== 0) return stageDelta > 0
+  const nextAt = Date.parse(asText(next.generatedAt))
+  const prevAt = Date.parse(asText(prev.generatedAt))
+  return Number.isFinite(nextAt) && Number.isFinite(prevAt) && nextAt > prevAt
+}
+
+export function isSameDailyReportVersion(left, right) {
+  if (!left || !right) return !left && !right
+  return (
+    left.id === right.id &&
+    !isNewerVersionOfSameReport(left, right) &&
+    !isNewerVersionOfSameReport(right, left)
+  )
+}
+
 function tierMatchesRequiredLevel(tier, requiredLevel) {
   if (requiredLevel === 'any') return true
   if (requiredLevel === 'data-only') return tier !== DAILY_REPORT_USABLE_TIER.UNUSABLE
@@ -435,17 +459,18 @@ export function selectLatestDailyReport({
   requiredLevel = 'full',
   excludeDiagnostic = true,
 } = {}) {
-  const seen = new Set()
-  const candidates = [dailyReport, ...(Array.isArray(history) ? history : [])]
+  const newestByFingerprint = new Map()
+  ;[dailyReport, ...(Array.isArray(history) ? history : [])]
     .filter((report) => report && typeof report === 'object' && !Array.isArray(report))
     .filter((report) => !excludeDiagnostic || !isDiagnosticDailyReport(report))
-    .filter((report) => {
+    .forEach((report) => {
       const key = reportFingerprint(report)
-      if (seen.has(key)) return false
-      seen.add(key)
-      return true
+      const kept = newestByFingerprint.get(key)
+      if (!kept || isNewerVersionOfSameReport(report, kept)) newestByFingerprint.set(key, report)
     })
-    .map((report) => withDailyReportUsability(report))
+  const candidates = [...newestByFingerprint.values()].map((report) =>
+    withDailyReportUsability(report)
+  )
 
   const normalizedPreferredDate = normalizeDateKey(preferredDate)
   const scopedCandidates = normalizedPreferredDate

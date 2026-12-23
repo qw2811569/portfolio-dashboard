@@ -18,6 +18,7 @@ import { INIT_HOLDINGS, STOCK_META } from '../seedData.js'
 import { isSeedFallbackHoldings } from '../lib/portfolioUtils.js'
 import { normalizeWatchlist } from '../lib/watchlistUtils.js'
 import { readStoredWatchlist } from '../lib/watchlistSync.js'
+import { isSameDailyReportVersion } from '../lib/dailyReportContract.js'
 import { resolveRuntimeDailyReport } from '../lib/dailyReportRuntimeSelection.js'
 import {
   adoptCloudHoldingsLocally,
@@ -648,7 +649,7 @@ export function usePortfolioPersistence({
         if (
           typeof setDailyReport === 'function' &&
           nextDailyReport &&
-          nextDailyReport.id !== dailyReport?.id
+          !isSameDailyReportVersion(nextDailyReport, dailyReport)
         ) {
           setDailyReport(nextDailyReport)
         }
@@ -865,7 +866,7 @@ export function usePortfolioPersistence({
             history: projectedHistory,
             normalizeDailyReportEntry,
           })
-          if (nextDailyReport && nextDailyReport.id !== dailyReport?.id) {
+          if (nextDailyReport && !isSameDailyReportVersion(nextDailyReport, dailyReport)) {
             savePortfolioData(
               activePortfolioId,
               PORTFOLIO_ALIAS_TO_SUFFIX.dailyReport,

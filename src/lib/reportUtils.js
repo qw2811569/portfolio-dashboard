@@ -5,7 +5,7 @@ import { HISTORY_ENTRY_LIMIT } from '../constants.js'
 import { MAX_AUTO_RETRY_COUNT, clampRetryCount } from './analysisRetry.js'
 import { inferAnalysisStatus, normalizeAnalysisStatus } from './analysisStatus.js'
 import { normalizeBrainAuditBuckets } from './brainRuntime.js'
-import { inferRowKind } from './dailyReportContract.js'
+import { inferRowKind, isNewerVersionOfSameReport } from './dailyReportContract.js'
 import { FIXED_DAILY_REPORT_FORMAT, isFixedFormatDailyReport } from './fixedClosingReport.js'
 import { parseFlexibleDate } from './datetime.js'
 import { toNullableNumber } from './numericUtils.js'
@@ -461,9 +461,19 @@ export function normalizeDailyReportEntry(value) {
 export function normalizeAnalysisHistoryEntries(entries) {
   if (!Array.isArray(entries)) return []
   const byKey = new Map()
-  entries.forEach((entry) => {
-    if (!entry || typeof entry !== 'object') return
-    const normalizedEntry = normalizeDailyReportEntry(entry)
+  const newestById = new Map()
+  const normalizedEntries = entries
+    .filter((entry) => entry && typeof entry === 'object')
+    .map((entry) => normalizeDailyReportEntry(entry))
+  normalizedEntries.forEach((entry) => {
+    const id = String(entry?.id ?? '').trim()
+    if (!id) return
+    const kept = newestById.get(id)
+    if (!kept || isNewerVersionOfSameReport(entry, kept)) newestById.set(id, entry)
+  })
+  normalizedEntries.forEach((normalizedEntry) => {
+    const entryKey = String(normalizedEntry?.id ?? '').trim()
+    if (entryKey && newestById.get(entryKey) !== normalizedEntry) return
     const date = String(
       normalizedEntry?.date || normalizedEntry?.marketDate || normalizedEntry?.displayDate || ''
     ).trim()

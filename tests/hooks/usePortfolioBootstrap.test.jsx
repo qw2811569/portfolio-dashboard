@@ -459,6 +459,118 @@ describe('hooks/usePortfolioBootstrap.js', () => {
     )
   })
 
+  it('adopts a cloud-confirmed same-id report over a local t0 report', async () => {
+    const localT0Report = {
+      id: 501,
+      date: '2026/12/23',
+      analysisStage: 't0-preliminary',
+      analysisStageLabel: '固定格式收盤版',
+      reportFormat: 'fixed',
+      fixedMarketNote: { schemaVersion: 1, kind: 'closing', dataDate: '2026-12-23', blocks: [{}] },
+      analysisStatus: 'partial',
+      generatedAt: '2026-12-23T14:35:00.000Z',
+    }
+    const cloudT1Report = {
+      ...localT0Report,
+      analysisStage: 't1-confirmed',
+      analysisStageLabel: '固定格式確認版',
+      analysisStatus: 'succeeded',
+      generatedAt: '2026-12-23T14:55:00.000Z',
+    }
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: [{ code: '2330', qty: 1 }],
+        analysisHistory: [localT0Report],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: localT0Report,
+      }),
+      normalizeAnalysisHistoryEntries: vi.fn((rows) => rows),
+    })
+
+    global.fetch = vi.fn(async (input, init) => {
+      const url = String(input)
+      if (url === '/api/brain?action=brain') return { json: async () => ({ brain: null }) }
+      if (url === '/api/brain?action=history') {
+        return { json: async () => ({ history: [cloudT1Report] }) }
+      }
+      if (url === '/api/research') return { json: async () => ({ reports: [] }) }
+      const payload = JSON.parse(init.body)
+      if (payload.action === 'load-events') return { json: async () => ({ events: [] }) }
+      if (payload.action === 'load-holdings') return { json: async () => ({ holdings: [] }) }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(props.savePortfolioData).toHaveBeenCalledWith(
+      OWNER_PORTFOLIO_ID,
+      'daily-report-v1',
+      expect.objectContaining({
+        id: 501,
+        analysisStage: 't1-confirmed',
+        generatedAt: '2026-12-23T14:55:00.000Z',
+      })
+    )
+    expect(props.setDailyReport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 501,
+        analysisStage: 't1-confirmed',
+        generatedAt: '2026-12-23T14:55:00.000Z',
+      })
+    )
+  })
+
+  it('does not call setDailyReport again when cloud returns the exact same report version', async () => {
+    const confirmedReport = {
+      id: 501,
+      date: '2026/12/23',
+      analysisStage: 't1-confirmed',
+      analysisStageLabel: '固定格式確認版',
+      reportFormat: 'fixed',
+      fixedMarketNote: { schemaVersion: 1, kind: 'closing', dataDate: '2026-12-23', blocks: [{}] },
+      analysisStatus: 'succeeded',
+      generatedAt: '2026-12-23T14:55:00.000Z',
+    }
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: [{ code: '2330', qty: 1 }],
+        analysisHistory: [confirmedReport],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: confirmedReport,
+      }),
+      normalizeAnalysisHistoryEntries: vi.fn((rows) => rows),
+    })
+
+    global.fetch = vi.fn(async (input, init) => {
+      const url = String(input)
+      if (url === '/api/brain?action=brain') return { json: async () => ({ brain: null }) }
+      if (url === '/api/brain?action=history') {
+        return { json: async () => ({ history: [{ ...confirmedReport }] }) }
+      }
+      if (url === '/api/research') return { json: async () => ({ reports: [] }) }
+      const payload = JSON.parse(init.body)
+      if (payload.action === 'load-events') return { json: async () => ({ events: [] }) }
+      if (payload.action === 'load-holdings') return { json: async () => ({ holdings: [] }) }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(props.setDailyReport).not.toHaveBeenCalled()
+  })
+
   it('runs owner cooldown branch with holdings-only cloud check', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
 

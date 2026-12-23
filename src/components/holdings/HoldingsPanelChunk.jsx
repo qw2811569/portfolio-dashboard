@@ -116,9 +116,6 @@ function findDossierByCode({ tableProps, panelHoldingDossiers, code }) {
   const normalizedCode = normalizeHoldingCode(code)
   if (!normalizedCode) return null
 
-  const detailDossier = tableProps?.detailDossier || null
-  if (normalizeHoldingCode(detailDossier?.code) === normalizedCode) return detailDossier
-
   const dossierByCode = tableProps?.dossierByCode
   if (dossierByCode && typeof dossierByCode.get === 'function') {
     const mapped = dossierByCode.get(normalizedCode)
@@ -126,12 +123,15 @@ function findDossierByCode({ tableProps, panelHoldingDossiers, code }) {
   }
 
   if (Array.isArray(panelHoldingDossiers)) {
-    return (
+    const matched =
       panelHoldingDossiers.find(
         (dossier) => normalizeHoldingCode(dossier?.code) === normalizedCode
       ) || null
-    )
+    if (matched) return matched
   }
+
+  const detailDossier = tableProps?.detailDossier || null
+  if (normalizeHoldingCode(detailDossier?.code) === normalizedCode) return detailDossier
 
   return null
 }

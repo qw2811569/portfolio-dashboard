@@ -589,4 +589,45 @@ describe('B-fix-13 Batch 1A full-page checks (P-5, P-19)', () => {
     expect(shareholdingCalls).toHaveLength(1)
     expect(getPane()).toHaveTextContent('這一檔沒有外資持股資料')
   })
+
+  it('T-1: hydrates all three thesis fields on reopen and keeps untouched fields when editing one', async () => {
+    const getForm = () => document.querySelector('[data-testid^="holding-thesis-quick-form-"]')
+    const getValues = () =>
+      [...(getForm()?.querySelectorAll('textarea') || [])].map((el) => el.value)
+    const clickEdit = () =>
+      tap(
+        [...getPane().querySelectorAll('button')].find((b) => b.textContent?.includes('編輯論述'))
+      )
+    const clickSave = () =>
+      tap(
+        [...getForm().querySelectorAll('button')].find((b) => b.textContent?.includes('存為')),
+        40
+      )
+
+    await openPages({ holdings: STOCKS.slice(0, 1), twse: makeQuotes({ 9901: [112, 110] }) })
+    await openDrawer('9901')
+    await clickEdit()
+
+    const firstAreas = [...getForm().querySelectorAll('textarea')]
+    await act(async () => {
+      ;['毛利回升', '營收年增', '連兩月衰退'].forEach((val, idx) => {
+        if (firstAreas[idx]) fireEvent.change(firstAreas[idx], { target: { value: val } })
+      })
+    })
+    await clickSave()
+
+    if (!getPane()) await openDrawer('9901')
+    await clickEdit()
+    expect(getValues()).toEqual(['毛利回升', '營收年增', '連兩月衰退'])
+
+    const secondAreas = [...getForm().querySelectorAll('textarea')]
+    await act(async () => {
+      fireEvent.change(secondAreas[0], { target: { value: '毛利回升改' } })
+    })
+    await clickSave()
+
+    if (!getPane()) await openDrawer('9901')
+    await clickEdit()
+    expect(getValues()).toEqual(['毛利回升改', '營收年增', '連兩月衰退'])
+  })
 })

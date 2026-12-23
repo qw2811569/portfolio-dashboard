@@ -14,6 +14,135 @@ import { toNullableNumber } from './numericUtils.js'
 
 const SESSION_CLOSE_TIME = 'T13:30:00+08:00'
 
+function validTimestamp(value) {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : ''
+}
+
+/**
+ * Pure, idempotent legacy cache hydration. Every quote owns its own `asOf` and `fetchedAt`;
+ * package-level `marketDate` / `syncedAt` may be applied only once here, using `sync` to mark
+ * unanswered/unverifiable rows `unconfirmed: true` (no `asOf`, no `fetchedAt`).
+ *
+ * Completely undated & untimestamped `{ prices: {...} }` fixtures are returned untouched.
+ *
+ * @param {any} cache
+ * @param {any} [sync]
+ */
+export function hydrateLegacyPriceCache(cache, sync = null) {
+  if (!cache || typeof cache !== 'object' || !cache.prices || typeof cache.prices !== 'object') {
+    return cache
+  }
+  const prices = cache.prices
+  const entries = Object.entries(prices)
+  if (entries.length === 0) return cache
+
+  const packageDay = normalizeTradingDayKey(cache.marketDate)
+  const packageSyncedAt = validTimestamp(cache.syncedAt)
+  const hasOwnDates = entries.some(([, q]) => Boolean(normalizeTradingDayKey(q?.asOf)))
+  const hasOwnFetchedAt = entries.some(([, q]) => Boolean(validTimestamp(q?.fetchedAt)))
+  const eventQuotes =
+    cache.eventQuotes && typeof cache.eventQuotes === 'object' ? cache.eventQuotes : {}
+  const hasAnyEventQuotes = Object.keys(eventQuotes).length > 0
+
+  if (!packageDay && !packageSyncedAt && !hasOwnDates && !hasOwnFetchedAt && !hasAnyEventQuotes) {
+    return cache
+  }
+
+  const syncFailedAll = sync?.status === 'failed'
+  const unanswered = new Set(
+    syncFailedAll ? [] : [...(sync?.failedCodes || []), ...(sync?.unquotedCodes || [])].map(String)
+  )
+  const hasPackageDayEventQuotes = Boolean(
+    packageDay &&
+    Object.values(eventQuotes).some(
+      (rows) =>
+        Array.isArray(rows) && rows.some((row) => normalizeTradingDayKey(row?.asOf) === packageDay)
+    )
+  )
+
+  let changed = false
+  const nextPrices = {}
+  for (const [code, quote] of entries) {
+    if (!quote || typeof quote !== 'object') {
+      nextPrices[code] = quote
+      continue
+    }
+    if (quote.unconfirmed === true) {
+      if (quote.asOf != null || quote.fetchedAt != null) {
+        const cleaned = { ...quote }
+        delete cleaned.asOf
+        delete cleaned.fetchedAt
+        nextPrices[code] = { ...cleaned, unconfirmed: true }
+        changed = true
+      } else {
+        nextPrices[code] = quote
+      }
+      continue
+    }
+    const ownDay = normalizeTradingDayKey(quote.asOf)
+    const ownFetchedAt = validTimestamp(quote.fetchedAt)
+    const hasSource = typeof quote.source === 'string' && quote.source.trim().length > 0
+    if (ownDay) {
+      if (
+        !ownFetchedAt &&
+        !hasSource &&
+        ownDay === packageDay &&
+        packageSyncedAt &&
+        !unanswered.has(code)
+      ) {
+        nextPrices[code] = { ...quote, fetchedAt: packageSyncedAt }
+        changed = true
+      } else {
+        nextPrices[code] = quote
+      }
+      continue
+    }
+    if (unanswered.has(code)) {
+      const cleaned = { ...quote }
+      delete cleaned.asOf
+      delete cleaned.fetchedAt
+      nextPrices[code] = { ...cleaned, unconfirmed: true }
+      changed = true
+      continue
+    }
+    const seen = (Array.isArray(eventQuotes[code]) ? eventQuotes[code] : []).find(
+      (row) => row?.price === quote.price
+    )
+    const seenDay = normalizeTradingDayKey(seen?.asOf)
+    if (seenDay) {
+      nextPrices[code] = {
+        ...quote,
+        asOf: seenDay,
+        ...(!ownFetchedAt && seenDay === packageDay && packageSyncedAt
+          ? { fetchedAt: packageSyncedAt }
+          : {}),
+      }
+      changed = true
+      continue
+    }
+    if (hasOwnDates || hasPackageDayEventQuotes) {
+      const cleaned = { ...quote }
+      delete cleaned.asOf
+      delete cleaned.fetchedAt
+      nextPrices[code] = { ...cleaned, unconfirmed: true }
+      changed = true
+      continue
+    }
+    if (packageDay) {
+      nextPrices[code] = {
+        ...quote,
+        asOf: packageDay,
+        ...(!ownFetchedAt && packageSyncedAt ? { fetchedAt: packageSyncedAt } : {}),
+      }
+      changed = true
+      continue
+    }
+    nextPrices[code] = quote
+  }
+
+  return changed ? { ...cache, prices: nextPrices } : cache
+}
+
 /**
  * True only when a quote is proven to come from after the session close (or official close file).
  * Intraday reads saved before 13:30 Taipei cannot stand in as a session close later.
@@ -25,7 +154,7 @@ const SESSION_CLOSE_TIME = 'T13:30:00+08:00'
  */
 export function isQuoteProvenClose(quote, day, cache = null, { strict = false } = {}) {
   const normalizedDay = normalizeTradingDayKey(day)
-  if (!quote || !normalizedDay) return false
+  if (!quote || quote.unconfirmed === true || !normalizedDay) return false
   if (quote.source === 'official' || quote.source === 'twse-close') return true
   const rawTimestamp = quote.fetchedAt || cache?.syncedAt || null
   if (!rawTimestamp) return !strict
@@ -116,11 +245,16 @@ export function stampQuoteDays(quotes, rowSources, fallbackDay = null) {
 
 /** The day this row's own price belongs to, or null when that is not known. */
 export function readHoldingPriceDays(holdings, cache, sync = null) {
-  const dayOf = quoteDayReader(cache, sync)
+  const hydrated = hydrateLegacyPriceCache(cache, sync)
+  const dayOf = quoteDayReader(hydrated, sync)
   return new Map(
     (Array.isArray(holdings) ? holdings : []).map((row) => {
-      const quotePrice = toNullableNumber(cache?.prices?.[row?.code]?.price)
-      const sameSource = quotePrice != null && quotePrice === toNullableNumber(row?.price)
+      const quote = hydrated?.prices?.[row?.code]
+      const quotePrice = toNullableNumber(quote?.price)
+      const sameSource =
+        quote?.unconfirmed !== true &&
+        quotePrice != null &&
+        quotePrice === toNullableNumber(row?.price)
       return [row?.code, sameSource ? dayOf(row.code) : null]
     })
   )
@@ -135,11 +269,12 @@ export function readHoldingPriceDays(holdings, cache, sync = null) {
  * @returns {any[]}
  */
 export function tagDayQuotes(holdings, cache, sync = null) {
+  const hydrated = hydrateLegacyPriceCache(cache, sync)
   const rows = Array.isArray(holdings) ? holdings : []
-  const prices = cache?.prices && typeof cache.prices === 'object' ? cache.prices : {}
-  const dayOf = quoteDayReader(cache, sync)
+  const prices = hydrated?.prices && typeof hydrated.prices === 'object' ? hydrated.prices : {}
+  const dayOf = quoteDayReader(hydrated, sync)
   const day =
-    normalizeTradingDayKey(cache?.marketDate) ||
+    normalizeTradingDayKey(hydrated?.marketDate) ||
     Object.keys(prices).map(dayOf).filter(Boolean).sort().at(-1) ||
     null
 
@@ -154,10 +289,12 @@ export function tagDayQuotes(holdings, cache, sync = null) {
     // A session without a trade still returns yesterday's close as a reference price, with no
     // daily change. That is not a quote for the day.
     const referenceOnly = change == null && toNullableNumber(quote?.yesterday) === price
-    const quoteDay = dayOf(code)
-    const provenClose = !day || isQuoteProvenClose(quote, day, cache)
-    const liveIntraday = Boolean(day) && !provenClose && isLiveIntradayForDay(day)
+    const isUnconfirmed = quote?.unconfirmed === true
+    const quoteDay = isUnconfirmed ? null : dayOf(code)
+    const provenClose = !day || isQuoteProvenClose(quote, day, hydrated)
+    const liveIntraday = Boolean(day) && !isUnconfirmed && !provenClose && isLiveIntradayForDay(day)
     const current =
+      !isUnconfirmed &&
       price != null &&
       price > 0 &&
       !referenceOnly &&

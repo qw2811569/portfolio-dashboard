@@ -3,6 +3,7 @@ import { normalizeTradingDayKey, canRunPostClosePriceSync as sessionSyncGate } f
 import { toNullableNumber } from './numericUtils.js'
 import { classifyMarketDateFor, isMarketHoliday } from './twse-holidays.js'
 import { normalizeEventQuoteHistory } from './eventQuoteHistory.js'
+import { hydrateLegacyPriceCache } from './dayValuation.js'
 
 export { normalizeTradingDayKey } from './datetime.js'
 
@@ -48,12 +49,15 @@ export function normalizeMarketPriceCache(value) {
         const name = typeof quote.name === 'string' ? quote.name.trim() : ''
         // The session this one quote belongs to. A partial sync keeps older quotes under the new
         // package date; without this field they pass as today's (dayValuation.js).
-        const asOf = normalizeTradingDayKey(quote.asOf)
+        const isUnconfirmed = quote.unconfirmed === true
+        const asOf = isUnconfirmed ? null : normalizeTradingDayKey(quote.asOf)
         const fetchedAt =
-          typeof quote.fetchedAt === 'string' && Number.isFinite(Date.parse(quote.fetchedAt))
+          !isUnconfirmed &&
+          typeof quote.fetchedAt === 'string' &&
+          Number.isFinite(Date.parse(quote.fetchedAt))
             ? quote.fetchedAt
             : ''
-        const source = typeof quote.source === 'string' ? quote.source.trim() : ''
+        const source = !isUnconfirmed && typeof quote.source === 'string' ? quote.source.trim() : ''
         return [
           code,
           {
@@ -71,6 +75,7 @@ export function normalizeMarketPriceCache(value) {
             ...(asOf ? { asOf } : {}),
             ...(fetchedAt ? { fetchedAt } : {}),
             ...(source ? { source } : {}),
+            ...(isUnconfirmed ? { unconfirmed: true } : {}),
           },
         ]
       })
@@ -321,38 +326,20 @@ export function buildPostCloseSyncMeta({
       })
     : normalizeOfficialCloseAvailability(cachedSync?.officialClose)
 
+  const hydratedCachedPrice = hydrateLegacyPriceCache(cachedPrice, cachedSync)
   const existingPricesRaw =
-    cachedPrice?.prices && typeof cachedPrice.prices === 'object' ? cachedPrice.prices : {}
+    hydratedCachedPrice?.prices && typeof hydratedCachedPrice.prices === 'object'
+      ? hydratedCachedPrice.prices
+      : {}
   const hasExistingQuotes = Object.values(existingPricesRaw).some((quote) => {
     const p = toNullableNumber(quote?.price)
     return p != null && p > 0
   })
 
   if (preserveExisting && hasExistingQuotes) {
-    const existingDay = normalizeTradingDayKey(cachedPrice?.marketDate)
-    const packageIsDated = Object.values(existingPricesRaw).some((quote) =>
-      normalizeTradingDayKey(quote?.asOf)
-    )
-    const priorUnanswered = new Set(
-      cachedSync?.status === 'failed'
-        ? []
-        : [...(cachedSync?.failedCodes || []), ...(cachedSync?.unquotedCodes || [])].map(String)
-    )
-    // Stamp legacy undated quotes before merging any dated backfilled quote, so adding a
-    // newer-day missing code cannot turn existing quotes into undated orphans in dayValuation.js.
-    const preservedPrices = Object.fromEntries(
-      Object.entries(existingPricesRaw).map(([code, quote]) => {
-        const withDay =
-          !packageIsDated && existingDay && !priorUnanswered.has(code) && !quote?.asOf
-            ? { ...quote, asOf: existingDay }
-            : quote
-        const withProvenance =
-          withDay && !withDay.fetchedAt && cachedPrice?.syncedAt
-            ? { ...withDay, fetchedAt: cachedPrice.syncedAt }
-            : withDay
-        return [code, withProvenance]
-      })
-    )
+    // Hydration already stamped each legacy quote's own `asOf` / `fetchedAt` (or `unconfirmed: true`)
+    // once at read time; never re-stamp package date/time onto preserved rows during a merge.
+    const preservedPrices = existingPricesRaw
     const backfilledQuotes = Object.fromEntries(
       Object.entries(quotes || {}).filter(([code]) => {
         const existingPrice = toNullableNumber(preservedPrices[code]?.price)

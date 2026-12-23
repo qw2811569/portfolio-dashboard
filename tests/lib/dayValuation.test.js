@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   formatLeftOutNote,
   formatQuoteCoverage,
+  hydrateLegacyPriceCache,
   isQuoteProvenClose,
   quoteDayWord,
   readDayValuation,
@@ -230,6 +231,73 @@ describe('copy', () => {
     expect(formatQuoteCoverage(0, 0)).toBe('')
     expect(formatLeftOutNote(3)).toBe('3 檔沒有當天報價，沒算在裡面')
     expect(formatLeftOutNote(0)).toBe('')
+  })
+})
+
+describe('hydrateLegacyPriceCache', () => {
+  it('is idempotent even when called a second time without sync', () => {
+    const cache = {
+      marketDate: '20261224',
+      syncedAt: '2026-12-24T05:41:30.000Z',
+      prices: {
+        9901: { price: 960, yesterday: 950, change: 10 },
+        '099901': { price: 1.8, yesterday: 1.8, change: null },
+      },
+      eventQuotes: {
+        9901: [{ code: '9901', price: 960, asOf: '2026-12-24' }],
+        '099901': [{ code: '099901', price: 1.8, asOf: '2026-12-23' }],
+      },
+    }
+    const sync = { status: 'success', failedCodes: [] }
+    const once = hydrateLegacyPriceCache(cache, sync)
+    expect(once.prices['9901']).toMatchObject({
+      asOf: '2026-12-24',
+      fetchedAt: '2026-12-24T05:41:30.000Z',
+    })
+    expect(once.prices['099901'].asOf).toBe('2026-12-23')
+    expect(once.prices['099901'].fetchedAt).toBeUndefined()
+    expect(hydrateLegacyPriceCache(once, sync)).toEqual(once)
+    expect(hydrateLegacyPriceCache(once, null)).toEqual(once)
+  })
+
+  it('marks failed legacy quotes unconfirmed without asOf or fetchedAt (big-deg shape)', () => {
+    const cache = {
+      marketDate: '20261224',
+      syncedAt: '2026-12-24T05:40:00.000Z',
+      prices: {
+        9901: { price: 960, yesterday: 950, change: 10 },
+        '099901': { price: 1.89, yesterday: 1.8, change: 0.09 },
+      },
+      eventQuotes: { 9901: [{ code: '9901', price: 960, asOf: '2026-12-24' }] },
+    }
+    const sync = { status: 'partial', failedCodes: ['099901'] }
+    const hydrated = hydrateLegacyPriceCache(cache, sync)
+    expect(hydrated.prices['099901'].unconfirmed).toBe(true)
+    expect(hydrated.prices['099901'].asOf).toBeUndefined()
+    expect(hydrated.prices['099901'].fetchedAt).toBeUndefined()
+    expect(isQuoteProvenClose(hydrated.prices['099901'], '2026-12-24', hydrated)).toBe(false)
+  })
+
+  it('marks orphan quotes unconfirmed after a failed whole-batch sync (st-g2 shape)', () => {
+    const cache = {
+      marketDate: '20261224',
+      syncedAt: '2026-12-24T05:40:00.000Z',
+      prices: {
+        9901: { price: 960, yesterday: 950, change: 10 },
+        9902: { price: 207.9, yesterday: 198, change: 9.9 },
+      },
+      eventQuotes: { 9901: [{ code: '9901', price: 960, asOf: '2026-12-24' }] },
+    }
+    const sync = { status: 'failed', failedCodes: ['9901', '9902'] }
+    const hydrated = hydrateLegacyPriceCache(cache, sync)
+    expect(hydrated.prices['9901'].asOf).toBe('2026-12-24')
+    expect(hydrated.prices['9902'].unconfirmed).toBe(true)
+    expect(hydrated.prices['9902'].asOf).toBeUndefined()
+  })
+
+  it('leaves completely undated and untimestamped caches untouched', () => {
+    const cache = { prices: { 2330: { price: 600 }, 2382: { price: 1500 } } }
+    expect(hydrateLegacyPriceCache(cache, null)).toBe(cache)
   })
 })
 

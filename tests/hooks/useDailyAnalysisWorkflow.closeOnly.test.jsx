@@ -494,15 +494,17 @@ describe('useDailyAnalysisWorkflow · close-only trading-day gate', () => {
       retryable: true,
     }
 
-    const { result } = renderHook(() =>
-      useDailyAnalysisWorkflow(
-        makeWorkflowOptions({
-          activePortfolioId: 'demoinsider',
-          dailyReport: failedReport,
-          getMarketQuotesForCodes,
-          setSaved,
-        })
-      )
+    const { result, rerender } = renderHook(
+      ({ dailyReport }) =>
+        useDailyAnalysisWorkflow(
+          makeWorkflowOptions({
+            activePortfolioId: 'demoinsider',
+            dailyReport,
+            getMarketQuotesForCodes,
+            setSaved,
+          })
+        ),
+      { initialProps: { dailyReport: null } }
     )
 
     let first
@@ -517,6 +519,12 @@ describe('useDailyAnalysisWorkflow · close-only trading-day gate', () => {
     expect(getMarketQuotesForCodes).toHaveBeenCalledTimes(1)
     expect(analyzeBodies).toHaveLength(0)
     expect(setSaved).not.toHaveBeenCalled()
+
+    await act(async () => {
+      rerender({ dailyReport: failedReport })
+      await Promise.resolve()
+    })
+    expect(getMarketQuotesForCodes).toHaveBeenCalledTimes(1)
   })
 
   it('refuses at 14:30 when every holding quote is marked unconfirmed: true (no PnL computed, 0 AI calls)', async () => {

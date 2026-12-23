@@ -737,6 +737,7 @@ export function useDailyAnalysisWorkflow({
   )
 
   const autoRefusedDayRef = useRef(null)
+  const autoRetryInFlightRef = useRef(false)
   const runDailyAnalysis = useCallback(
     async ({ triggerSource = 'manual' } = {}) => {
       if (analyzing) return
@@ -2675,7 +2676,9 @@ ${losers
     async (currentReport) => {
       const normalizedReport = normalizeDailyReportEntry(currentReport)
       if (!normalizedReport) return { status: 'skipped', reason: 'no-report' }
-      if (analyzing) return { status: 'skipped', reason: 'analyzing' }
+      if (analyzing || autoRetryInFlightRef.current) {
+        return { status: 'skipped', reason: 'analyzing' }
+      }
       if (autoRefusedDayRef.current === getTaipeiClock(new Date()).marketDate) {
         return { status: 'skipped', reason: 'no-session-close' }
       }
@@ -2685,7 +2688,12 @@ ${losers
       if (!isRetryEligible({ report: normalizedReport, now: Date.now() })) {
         return { status: 'skipped', reason: 'not-eligible' }
       }
-      await runDailyAnalysis({ triggerSource: 'auto-retry' })
+      autoRetryInFlightRef.current = true
+      try {
+        await runDailyAnalysis({ triggerSource: 'auto-retry' })
+      } finally {
+        autoRetryInFlightRef.current = false
+      }
       return { status: 'triggered', reason: 'failed-retry' }
     },
     [analyzing, runDailyAnalysis, toSlashDate]
@@ -2693,6 +2701,7 @@ ${losers
 
   useEffect(() => {
     if (activePortfolioId === OWNER_PORTFOLIO_ID) return undefined
+    if (autoRefusedDayRef.current === getTaipeiClock(new Date()).marketDate) return undefined
 
     const normalizedReport = normalizeDailyReportEntry(dailyReport)
     const todayKey = normalizeReportDateKey(toSlashDate())
@@ -2718,6 +2727,7 @@ ${losers
     let timeoutId = null
     const fireRetry = () => {
       if (!active) return
+      if (autoRefusedDayRef.current === getTaipeiClock(new Date()).marketDate) return
       maybeRetryFailedAnalysis(normalizedReport).catch((error) => {
         console.warn('[pf] automatic daily analysis retry failed', error)
       })

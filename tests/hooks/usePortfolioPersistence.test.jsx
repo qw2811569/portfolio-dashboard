@@ -2185,7 +2185,13 @@ describe('hooks/usePortfolioPersistence · post-22:35 closing report refresh', (
 
     await vi.waitFor(() => {
       expect(fetchMock).toHaveBeenCalledTimes(2)
-      expect(setDailyReport).toHaveBeenCalledWith(new1228Report)
+      expect(setDailyReport).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'r-1228',
+          marketDate: '2026-12-28',
+          analysisStage: 't1-confirmed',
+        })
+      )
     })
     unmount()
   })

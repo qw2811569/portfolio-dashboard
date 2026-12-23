@@ -889,7 +889,15 @@ async function readData(data, today, values, now) {
     },
     'page-news': () => field('news-feed/latest.json', 'collectedAt'),
     'morning-note': () => newest('snapshot/morning-note'),
-    'daily-events': () => field('daily-events/latest.json', 'generatedAt'),
+    'daily-events': async () => {
+      const saved = await json(file('daily-events/latest.json'))
+      return {
+        latest: dateOf(saved?.generatedAt, today),
+        stocks: Array.isArray(saved?.stockCodes) ? saved.stockCodes.length : 0,
+        outage: saved?.stats?.finmindAttempted > 0 &&
+          saved.stats.finmindFailed >= saved.stats.finmindAttempted,
+      }
+    },
     'tracked-stocks': () =>
       newestField(today, data, 'updatedAt', /^tracked-stocks__.+__latest\.json$/),
     'portfolio-snapshots': () => newest('portfolio-snapshots', ['*', '*', 'snapshots']),
@@ -1046,7 +1054,23 @@ async function check(data, logs, now) {
   add('page-news', '持倉新聞', values['page-news'], due('collect-news'))
   page('news-live', '即時公告與事件日曆', 'news-live')
   add('morning-note', '晨報', values['morning-note'], due('morning-note'))
-  add('daily-events', '每日自動事件', values['daily-events'], due('collect-daily-events'))
+  // A fresh file can still cover nobody. Judge the roster and the fetches, never the timestamp alone.
+  const events = values['daily-events']
+  const eventGap = !events?.latest
+    ? ''
+    : !events.stocks
+      ? '收集 0 檔，追蹤清單沒有讀到'
+      : events.outage
+        ? '個股新聞全數抓取失敗'
+        : ''
+  add(
+    'daily-events',
+    '每日自動事件',
+    events?.latest,
+    due('collect-daily-events'),
+    eventGap,
+    eventGap ? 'empty' : null
+  )
   page('page-events', '事件頁（每日自動事件快照讀取）', 'page-holdings', 'news-live')
   page('page-watchlist', '觀察股', 'page-holdings', 'tracked-stocks')
   add('tracked-stocks', '追蹤清單同步', values['tracked-stocks'], null)

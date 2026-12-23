@@ -2,6 +2,8 @@ import { dedupeCalendarEvents } from '../event-calendar.js'
 import { queryFinMindDataset } from '../_lib/finmind-governor.js'
 import { writeDailyEventsSnapshot } from '../_lib/daily-events-store.js'
 import { readLastSuccess, writeLastSuccess } from '../_lib/last-success-store.js'
+import { dedupeTrackedStocks, loadTrackedStocksWithFallback } from '../_lib/tracked-stocks.js'
+import { shouldFetchNewsForInstrument } from './collect-news.js'
 import { buildFixedCalendarEvents } from '../../src/lib/calendarFixedEvents.js'
 import { markCronOutcome } from '../../src/lib/cronLastSuccess.js'
 import { withCronLock } from '../_lib/cron-lock.js'
@@ -20,6 +22,7 @@ const LOOKAHEAD_DAYS = 30
 // F-#133: per-VM cross-process lock for the daily-events collection.
 const CRON_LOCK_NAME = 'collect-daily-events'
 const CRON_LOCK_TTL_MS = 10 * 60 * 1000
+const NO_TRACKED_STOCKS_REASON = 'no_tracked_stocks'
 
 function getCronSecret() {
   return String(process.env.CRON_SECRET || '').trim()
@@ -34,6 +37,20 @@ function parseStockCodes() {
     .split(',')
     .map((code) => code.trim())
     .filter(Boolean)
+}
+
+/**
+ * Same roster as collect-news and the other daily jobs: holdings plus tracked stocks of the active
+ * portfolios. EVENT_COLLECTION_CODES stays as an explicit override. The seed fallback is off: a
+ * missing roster must fail the run, not collect events for demo stocks.
+ */
+async function loadEventStockCodes() {
+  const configured = parseStockCodes()
+  if (configured.length > 0) return configured
+  const { trackedStocks } = await loadTrackedStocksWithFallback({ allowSeedDataFallback: false })
+  return dedupeTrackedStocks(trackedStocks)
+    .filter(shouldFetchNewsForInstrument)
+    .map((stock) => stock.code)
 }
 
 function generateFixedEvents(today, rangeDays) {
@@ -189,7 +206,32 @@ export async function runDailyEventsJob(options = {}) {
   // lock so they serialize with the data they describe.
   return await withCronLock(CRON_LOCK_NAME, { ttlMs: CRON_LOCK_TTL_MS }, async () => {
     try {
-      const stockCodes = options.stockCodes ?? parseStockCodes()
+      const stockCodes = options.stockCodes ?? (await loadEventStockCodes())
+      if (stockCodes.length === 0) {
+        // An empty roster is a broken input, not a quiet day. Fail before any write, so the last good
+        // snapshot survives and the marker shows the failure.
+        const error = Object.assign(new Error('missing tracked stocks'), {
+          reason: NO_TRACKED_STOCKS_REASON,
+        })
+        console.error('[collect-daily-events] failed:', error)
+        await markCronOutcome('collect-daily-events', {
+          produced: false,
+          error,
+          ...(blobToken ? { token: blobToken } : {}),
+          readLastSuccessImpl: readLastSuccess,
+          writeLastSuccessImpl: writeLastSuccess,
+          logger: console,
+        })
+        return {
+          status: 500,
+          body: {
+            ok: false,
+            reason: NO_TRACKED_STOCKS_REASON,
+            error: error.message,
+            stockCount: 0,
+          },
+        }
+      }
       const fixedEvents = generateFixedEvents(today, LOOKAHEAD_DAYS)
       const finmindStats = { attempted: 0, failed: 0 }
       const finmindEvents = await fetchFinMindNewsEvents(stockCodes, { stats: finmindStats })
@@ -204,6 +246,9 @@ export async function runDailyEventsJob(options = {}) {
         lookaheadDays: LOOKAHEAD_DAYS,
         stockCodes,
         stats: {
+          stockCount: stockCodes.length,
+          finmindAttempted: finmindStats.attempted,
+          finmindFailed: finmindStats.failed,
           fixedCount: fixedEvents.length,
           finmindCount: finmindEvents.length,
           geminiCount: geminiEvents.length,

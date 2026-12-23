@@ -324,4 +324,26 @@ describe('B-fix-13 Section 2 full-page checks (H-17, H-2, P-7, P-16, P-17)', () 
       '已同步 12/24 22:30'
     )
   })
+
+  it('H-2: keeps header net value and quote coverage on the full portfolio when list filter chips narrow rows', async () => {
+    await openPages()
+    await tap(within(hold()).getByTestId('holdings-glance-view-switcher-list'), 60)
+
+    const netBefore = within(hold()).getByTestId('holdings-glance-net-value').textContent
+    const coverageBefore = within(hold()).getByTestId('holdings-glance-coverage').textContent
+    const rowsBefore = hold().querySelectorAll('[data-testid^="holding-row-"]').length
+    expect(rowsBefore).toBe(5)
+    expect(coverageBefore).toContain('5/5 檔有報價')
+
+    const lossChip = within(hold())
+      .getAllByRole('button')
+      .find((btn) => /^賠/.test(btn.textContent?.trim() || ''))
+    expect(lossChip).toBeTruthy()
+    await tap(lossChip, 40)
+
+    const rowsAfter = hold().querySelectorAll('[data-testid^="holding-row-"]').length
+    expect(rowsAfter).toBe(3)
+    expect(within(hold()).getByTestId('holdings-glance-net-value').textContent).toBe(netBefore)
+    expect(within(hold()).getByTestId('holdings-glance-coverage').textContent).toBe(coverageBefore)
+  })
 })

@@ -782,14 +782,19 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
           : sourceHoldings,
     [complianceViewMode, isListView, sourceHoldings, tableHoldings, visibleHoldings]
   )
+  const headerHoldings = useMemo(
+    () =>
+      complianceViewMode === 'insider-compressed' ? tableHoldings || EMPTY_LIST : sourceHoldings,
+    [complianceViewMode, sourceHoldings, tableHoldings]
+  )
   const hasUnquotedHoldings = useMemo(
     () => sourceHoldings.some((item) => isMissingPriceLike(item) || !hasDayQuote(item)),
     [sourceHoldings]
   )
   const shouldRenderGlanceView = showHoldingsRows && contentHoldings.length > 0 && !isListView
   const glanceSummary = useMemo(
-    () => summarizeHoldingsGlance(contentHoldings, glanceReport, metricMode),
-    [contentHoldings, metricMode, glanceReport]
+    () => summarizeHoldingsGlance(headerHoldings, glanceReport, metricMode),
+    [headerHoldings, metricMode, glanceReport]
   )
   const normalizedDetailStockCode = normalizeHoldingCode(tableProps?.detailStockCode)
   useEffect(() => {

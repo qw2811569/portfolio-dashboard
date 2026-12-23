@@ -5,6 +5,7 @@ import {
   buildFixedClosingContentFingerprint,
   buildFixedClosingReport,
   compareFixedClosingReports,
+  evaluateFixedClosingCoverage,
   getFixedDailyReportDataDate,
   isFixedFormatDailyReport,
 } from '../../src/lib/fixedClosingReport.js'
@@ -338,5 +339,125 @@ describe('fixedClosingReport contract', () => {
     })
     expect(weeklyTemplate).toContain(FIXED_NO_AI_COPY)
     expect(weeklyTemplate).not.toContain('（無 AI 分析）')
+  })
+
+  it('excludes ETFs from chips coverage while keeping ETFs in close coverage and rejects unusable chip entries', () => {
+    const d = '2026-12-24'
+    const okChip = { verdict: '集中', status: 'ok' }
+    const withEtf = [
+      { code: '2330', name: '台積電', qty: 1000, type: '股票' },
+      { code: '2317', name: '鴻海', qty: 1000, type: '股票' },
+      { code: '0050', name: '元大台灣50', qty: 1000, type: 'ETF' },
+    ]
+    const closeOf = (...codes) => Object.fromEntries(codes.map((code) => [code, { close: 100 }]))
+
+    // 1. 2 stocks with usable chips + 1 ETF without chips -> confirmed, close 3/3, chips 2/2
+    const etfCoverage = evaluateFixedClosingCoverage({
+      holdings: withEtf,
+      closePrices: closeOf('2330', '2317', '0050'),
+      chips: { 2330: okChip, 2317: okChip },
+      chipsDate: d,
+      dataDate: d,
+    })
+    expect(etfCoverage.closeCoveredCount).toBe(3)
+    expect(etfCoverage.closeExpectedCount).toBe(3)
+    expect(etfCoverage.chipsCoveredCount).toBe(2)
+    expect(etfCoverage.chipsExpectedCount).toBe(2)
+    expect(etfCoverage.isConfirmed).toBe(true)
+
+    const etfReport = buildFixedClosingReport({
+      dataDate: d,
+      holdings: withEtf,
+      closePrices: closeOf('2330', '2317', '0050'),
+      chips: { 2330: okChip, 2317: okChip },
+      chipsDate: d,
+    })
+    expect(etfReport.analysisStage).toBe('t1-confirmed')
+    expect(etfReport.dataCoverage.closeExpectedCount).toBe(3)
+    expect(etfReport.dataCoverage.chipsExpectedCount).toBe(2)
+    expect(etfReport.finmindConfirmation.chipsExpectedCount).toBe(2)
+
+    // 2. fetch_failed and empty object chip entries are NOT usable -> not confirmed, denominator excludes ETF
+    const fetchFailedCoverage = evaluateFixedClosingCoverage({
+      holdings: withEtf,
+      closePrices: closeOf('2330', '2317', '0050'),
+      chips: { 2330: okChip, 2317: { status: 'fetch_failed', verdict: null } },
+      chipsDate: d,
+      dataDate: d,
+    })
+    expect(fetchFailedCoverage.chipsCoveredCount).toBe(1)
+    expect(fetchFailedCoverage.chipsExpectedCount).toBe(2)
+    expect(fetchFailedCoverage.isConfirmed).toBe(false)
+
+    const fetchFailedReport = buildFixedClosingReport({
+      dataDate: d,
+      holdings: withEtf,
+      closePrices: closeOf('2330', '2317', '0050'),
+      chips: { 2330: okChip, 2317: { status: 'fetch_failed', verdict: null } },
+      chipsDate: d,
+    })
+    expect(fetchFailedReport.analysisStage).toBe('t0-preliminary')
+    expect(buildDailyStageMeta(fetchFailedReport).summary).toBe('已含 2026/12/24 盤後籌碼（1/2 檔）')
+
+    const emptyObjCoverage = evaluateFixedClosingCoverage({
+      holdings: withEtf.slice(0, 2),
+      closePrices: closeOf('2330', '2317'),
+      chips: { 2330: okChip, 2317: {} },
+      chipsDate: d,
+      dataDate: d,
+    })
+    expect(emptyObjCoverage.chipsCoveredCount).toBe(1)
+    expect(emptyObjCoverage.chipsExpectedCount).toBe(2)
+    expect(emptyObjCoverage.isConfirmed).toBe(false)
+
+    // 3. ETF-only portfolio with close present -> confirmed, chips 0/0
+    const etfOnlyCoverage = evaluateFixedClosingCoverage({
+      holdings: withEtf.slice(2),
+      closePrices: closeOf('0050'),
+      chips: {},
+      chipsDate: d,
+      dataDate: d,
+    })
+    expect(etfOnlyCoverage.closeCoveredCount).toBe(1)
+    expect(etfOnlyCoverage.closeExpectedCount).toBe(1)
+    expect(etfOnlyCoverage.chipsCoveredCount).toBe(0)
+    expect(etfOnlyCoverage.chipsExpectedCount).toBe(0)
+    expect(etfOnlyCoverage.isConfirmed).toBe(true)
+
+    const etfOnlyReport = buildFixedClosingReport({
+      dataDate: d,
+      holdings: withEtf.slice(2),
+      closePrices: closeOf('0050'),
+      chips: {},
+      chipsDate: d,
+    })
+    expect(etfOnlyReport.analysisStage).toBe('t1-confirmed')
+
+    // 4. Halted stock missing close and chips -> preliminary with exact counts
+    const haltedCoverage = evaluateFixedClosingCoverage({
+      holdings: withEtf.slice(0, 2),
+      closePrices: closeOf('2330'),
+      chips: { 2330: okChip },
+      chipsDate: d,
+      dataDate: d,
+    })
+    expect(haltedCoverage.closeCoveredCount).toBe(1)
+    expect(haltedCoverage.closeExpectedCount).toBe(2)
+    expect(haltedCoverage.chipsCoveredCount).toBe(1)
+    expect(haltedCoverage.chipsExpectedCount).toBe(2)
+    expect(haltedCoverage.isConfirmed).toBe(false)
+
+    const haltedReport = buildFixedClosingReport({
+      dataDate: d,
+      holdings: withEtf.slice(0, 2),
+      closePrices: closeOf('2330'),
+      chips: { 2330: okChip },
+      chipsDate: d,
+    })
+    expect(haltedReport.analysisStage).toBe('t0-preliminary')
+    expect(haltedReport.dataCoverage.closeCoveredCount).toBe(1)
+    expect(haltedReport.dataCoverage.closeExpectedCount).toBe(2)
+    expect(haltedReport.dataCoverage.chipsCoveredCount).toBe(1)
+    expect(haltedReport.dataCoverage.chipsExpectedCount).toBe(2)
   })
 })

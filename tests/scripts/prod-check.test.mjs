@@ -662,12 +662,35 @@ it('accepts fixed-format closing reports for page-daily, ignores failed/diagnost
   expect(check('2026-12-24T23:15:00+08:00')['page-daily']).toMatchObject({
     latest: '2026-12-24',
     status: 'stale',
-    detail: '收盤分析停在收盤版，22:55 確認沒有跑',
+    detail: '收盤分析停在收盤版，22:55 沒有補成確認版',
   })
   expect(check('2026-12-25T23:30:00+08:00')['page-daily']).toMatchObject({
     latest: '2026-12-24',
     status: 'stale',
-    detail: '收盤分析停在收盤版，22:55 確認沒有跑',
+    detail: '收盤分析停在收盤版，22:55 沒有補成確認版',
+  })
+
+  // Stuck with dataCoverage counts -> report exact close/chips counts
+  write('data/analysis-history-index.json', {
+    reports: [
+      {
+        reportFormat: 'fixed',
+        fixedMarketNote: { dataDate: '2026-12-24' },
+        analysisStage: 't0-preliminary',
+        analysisStatus: 'partial',
+        dataCoverage: {
+          closeCoveredCount: 17,
+          closeExpectedCount: 17,
+          chipsCoveredCount: 15,
+          chipsExpectedCount: 16,
+        },
+      },
+    ],
+  })
+  expect(check('2026-12-24T23:15:00+08:00')['page-daily']).toMatchObject({
+    latest: '2026-12-24',
+    status: 'stale',
+    detail: '收盤分析停在收盤版（收盤 17/17 檔、籌碼 15/16 檔），22:55 沒有補成確認版',
   })
 })
 

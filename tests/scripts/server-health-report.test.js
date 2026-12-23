@@ -1686,7 +1686,41 @@ describe('fixed-format closing analysis health checks', () => {
       })
       const stuckCheck = stuckRun.report.checks.find((c) => c.id === 'daily-analysis')
       expect(stuckCheck.status).toBe('fail')
-      expect(stuckCheck.label).toBe('收盤分析停在收盤版，22:55 確認沒有跑')
+      expect(stuckCheck.label).toBe('收盤分析停在收盤版，22:55 沒有補成確認版')
+
+      // Stuck with dataCoverage counts must include close/chips counts
+      await writeFile(
+        path.join(localRoot, 'analysis-history-index.json'),
+        JSON.stringify({
+          reports: [
+            {
+              reportFormat: 'fixed',
+              fixedMarketNote: { dataDate: '2026-12-31' },
+              analysisStage: 't0-preliminary',
+              analysisStatus: 'partial',
+              dataCoverage: {
+                closeCoveredCount: 17,
+                closeExpectedCount: 17,
+                chipsCoveredCount: 15,
+                chipsExpectedCount: 16,
+              },
+            },
+          ],
+        })
+      )
+      const stuckWithCountsRun = await runServerHealthReport({
+        now: new Date('2027-01-02T00:30:00+08:00'),
+        localRoot,
+        outputDir,
+        writeFiles: false,
+      })
+      const stuckWithCountsCheck = stuckWithCountsRun.report.checks.find(
+        (c) => c.id === 'daily-analysis'
+      )
+      expect(stuckWithCountsCheck.status).toBe('fail')
+      expect(stuckWithCountsCheck.label).toBe(
+        '收盤分析停在收盤版（收盤 17/17 檔、籌碼 15/16 檔），22:55 沒有補成確認版'
+      )
 
       // Diagnostic-only report must fail even if date matches
       await writeFile(

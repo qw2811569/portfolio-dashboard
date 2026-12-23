@@ -11,7 +11,9 @@ import { isCashHolding, summarizeDayValuation, tagDayQuotes } from './dayValuati
 import { isSkippedClosePriceInstrument } from './instrumentTypes.js'
 import {
   buildFixedMarketNote,
+  isEtfHolding,
   isFixedMarketNote,
+  isUsableChipEntry,
   renderFixedMarketNotePlainText,
   summarizeFixedMarketNote,
 } from './fixedMarketNote.js'
@@ -24,9 +26,10 @@ export const FIXED_NO_AI_COPY = '固定格式（無 AI，無預測）'
 const WARRANT_CODE_RE = /^0[3-8]\d{4}[A-Z0-9]?$/i
 
 /**
- * Evaluate whether every eligible held stock (excluding cash, warrants, index, bonds)
- * has BOTH today's close price AND today's chips verdict. Shared between 22:35 generation
- * and 22:55 confirmation so partial data never gets promoted to `t1-confirmed`.
+ * Evaluate whether every eligible held position (excluding cash, warrants, index, bonds)
+ * has today's close price (ETFs included) AND every non-ETF stock has today's usable chips.
+ * Shared between 22:35 generation and 22:55 confirmation so partial or failed data never
+ * gets promoted to `t1-confirmed`, and ETFs never block confirmation.
  *
  * @param {{
  *   holdings?: Array<Record<string, any>>,
@@ -57,6 +60,8 @@ export function evaluateFixedClosingCoverage({
 
   /** @type {Set<string>} */
   const eligibleCodes = new Set()
+  /** @type {Set<string>} */
+  const chipsEligibleCodes = new Set()
   for (const row of Array.isArray(holdings) ? holdings : []) {
     if (!row || typeof row !== 'object') continue
     const qty = toNullableNumber(row.qty)
@@ -66,10 +71,12 @@ export function evaluateFixedClosingCoverage({
     const code = String(row.code || '').trim()
     if (!code || WARRANT_CODE_RE.test(code)) continue
     eligibleCodes.add(code)
+    if (!isEtfHolding(row)) {
+      chipsEligibleCodes.add(code)
+    }
   }
 
   let closeCoveredCount = 0
-  let chipsCoveredCount = 0
   for (const code of eligibleCodes) {
     const closeRow = closeMap[code]
     const closeVal = toNullableNumber(closeRow?.close ?? closeRow?.price)
@@ -77,20 +84,27 @@ export function evaluateFixedClosingCoverage({
     if (closeVal != null && closeVal > 0 && (!rowAsOf || rowAsOf === normalizedDataDate)) {
       closeCoveredCount += 1
     }
-    const chipRow = chipsMap[code]
-    if (chipRow && typeof chipRow === 'object' && !Array.isArray(chipRow)) {
+  }
+
+  let chipsCoveredCount = 0
+  for (const code of chipsEligibleCodes) {
+    if (isUsableChipEntry(chipsMap[code])) {
       chipsCoveredCount += 1
     }
   }
 
   const eligibleCount = eligibleCodes.size
-  const hasAnyClose = eligibleCount === 0 || closeCoveredCount > 0
-  const closeComplete = eligibleCount === 0 || closeCoveredCount === eligibleCount
+  const closeExpectedCount = eligibleCount
+  const chipsExpectedCount = chipsEligibleCodes.size
+  const hasAnyClose = closeExpectedCount === 0 || closeCoveredCount > 0
+  const closeComplete = closeExpectedCount === 0 || closeCoveredCount === closeExpectedCount
   const chipsComplete =
-    eligibleCount === 0 || (chipsMatchedDataDate && chipsCoveredCount === eligibleCount)
+    chipsExpectedCount === 0 || (chipsMatchedDataDate && chipsCoveredCount === chipsExpectedCount)
 
   return {
     eligibleCount,
+    closeExpectedCount,
+    chipsExpectedCount,
     closeCoveredCount,
     chipsCoveredCount,
     chipsMatchedDataDate,
@@ -543,9 +557,9 @@ export function buildFixedClosingReport(input) {
       chipsDate,
       chipsMatchedDataDate: coverage.chipsMatchedDataDate,
       closeCoveredCount: coverage.closeCoveredCount,
-      closeExpectedCount: coverage.eligibleCount,
+      closeExpectedCount: coverage.closeExpectedCount,
       chipsCoveredCount: coverage.chipsCoveredCount,
-      chipsExpectedCount: coverage.eligibleCount,
+      chipsExpectedCount: coverage.chipsExpectedCount,
     },
     ritualMode: {
       mode: 'post-close',
@@ -561,11 +575,11 @@ export function buildFixedClosingReport(input) {
       quotedCount: valuation.quotedCount,
       quotableCount: valuation.quotableCount,
       closeCoveredCount: coverage.closeCoveredCount,
-      closeExpectedCount: coverage.eligibleCount,
+      closeExpectedCount: coverage.closeExpectedCount,
       hasChips,
       chipsDate,
       chipsCoveredCount: coverage.chipsCoveredCount,
-      chipsExpectedCount: coverage.eligibleCount,
+      chipsExpectedCount: coverage.chipsExpectedCount,
       hasPreviousChips,
       previousChipsDate,
       hasValuations,

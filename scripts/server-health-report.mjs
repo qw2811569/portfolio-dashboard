@@ -1621,6 +1621,26 @@ async function backfilledChipsLabel(root, market, gate) {
   return `chips 核心資料已補齊${note}，正確性檢查因當時缺快照而未執行`
 }
 
+function isNonNegativeFiniteNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+function formatStuckPreliminaryDetail(rows) {
+  const rowWithCoverage = (Array.isArray(rows) ? rows : []).find((row) => {
+    const cov = row?.dataCoverage
+    return (
+      cov &&
+      isNonNegativeFiniteNumber(cov.closeCoveredCount) &&
+      isNonNegativeFiniteNumber(cov.closeExpectedCount) &&
+      isNonNegativeFiniteNumber(cov.chipsCoveredCount) &&
+      isNonNegativeFiniteNumber(cov.chipsExpectedCount)
+    )
+  })
+  if (!rowWithCoverage) return '收盤分析停在收盤版，22:55 沒有補成確認版'
+  const cov = rowWithCoverage.dataCoverage
+  return `收盤分析停在收盤版（收盤 ${cov.closeCoveredCount}/${cov.closeExpectedCount} 檔、籌碼 ${cov.chipsCoveredCount}/${cov.chipsExpectedCount} 檔），22:55 沒有補成確認版`
+}
+
 // Local releases have no systemd registry, PM2, journal or VM webhook.
 // The night audit checks the last completed Taipei day, including weekends.
 async function localHealth(root, now, outputDir, writeFiles) {
@@ -1698,7 +1718,7 @@ async function localHealth(root, now, outputDir, writeFiles) {
         const stuckPreliminary =
           validRows.length > 0 && validRows.every((row) => row.analysisStage === 't0-preliminary')
         ok = validRows.length > 0 && !stuckPreliminary
-        if (stuckPreliminary) label = '收盤分析停在收盤版，22:55 確認沒有跑'
+        if (stuckPreliminary) label = formatStuckPreliminaryDetail(validRows)
       } else {
         ok = Boolean(validate(value))
       }

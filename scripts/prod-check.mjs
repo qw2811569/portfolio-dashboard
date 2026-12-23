@@ -857,6 +857,26 @@ async function warmCoverage(data, today, now) {
   }
 }
 
+function isNonNegativeFiniteNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+function formatStuckPreliminaryDetail(rows) {
+  const rowWithCoverage = (Array.isArray(rows) ? rows : []).find((row) => {
+    const cov = row?.dataCoverage
+    return (
+      cov &&
+      isNonNegativeFiniteNumber(cov.closeCoveredCount) &&
+      isNonNegativeFiniteNumber(cov.closeExpectedCount) &&
+      isNonNegativeFiniteNumber(cov.chipsCoveredCount) &&
+      isNonNegativeFiniteNumber(cov.chipsExpectedCount)
+    )
+  })
+  if (!rowWithCoverage) return '收盤分析停在收盤版，22:55 沒有補成確認版'
+  const cov = rowWithCoverage.dataCoverage
+  return `收盤分析停在收盤版（收盤 ${cov.closeCoveredCount}/${cov.closeExpectedCount} 檔、籌碼 ${cov.chipsCoveredCount}/${cov.chipsExpectedCount} 檔），22:55 沒有補成確認版`
+}
+
 // Start local reads alongside the health, log and isolated store probes. Publish
 // a value only after the entire item is known (null means completed but empty).
 async function readData(data, today, values, now) {
@@ -907,7 +927,11 @@ async function readData(data, today, values, now) {
         latest === confirmDue &&
         latestRows.length > 0 &&
         latestRows.every((row) => row.analysisStage === 't0-preliminary')
-      return { latest, stuckPreliminary }
+      return {
+        latest,
+        stuckPreliminary,
+        stuckDetail: stuckPreliminary ? formatStuckPreliminaryDetail(latestRows) : '',
+      }
     },
     'page-chips': () => newest('chips-snapshot'),
     tdcc: async () => {
@@ -1108,7 +1132,7 @@ async function check(data, logs, now) {
       '收盤分析',
       dailyValue.latest,
       analysis,
-      '收盤分析停在收盤版，22:55 確認沒有跑',
+      dailyValue.stuckDetail || '收盤分析停在收盤版，22:55 沒有補成確認版',
       'stale'
     )
   } else {

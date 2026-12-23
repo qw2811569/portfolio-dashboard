@@ -185,7 +185,7 @@ function isWarrantHolding(holding) {
  * @param {unknown} holding
  * @returns {boolean}
  */
-function isEtfHolding(holding) {
+export function isEtfHolding(holding) {
   if (!holding || typeof holding !== 'object') return false
   const row = /** @type {Record<string, unknown>} */ (holding)
   const typeText = [row.type, row.kind, row.assetType, row.instrumentType, row.category]
@@ -204,7 +204,7 @@ function isEtfHolding(holding) {
  * @param {unknown} entry
  * @returns {boolean}
  */
-function isUsableChipEntry(entry) {
+export function isUsableChipEntry(entry) {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false
   const row = /** @type {Record<string, unknown>} */ (entry)
   const status = String(row.status || '')

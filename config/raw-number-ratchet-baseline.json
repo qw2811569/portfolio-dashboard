@@ -830,7 +830,7 @@
     },
     {
       "file": "src/hooks/useMarketData.js",
-      "sourceHash": "d04340dff6e6b551d800c78ad5577e43970e0f0f7c3f9f9df664379d574d5bba"
+      "sourceHash": "fd208b64d2fc17d5bd8ffd3dbe84dc8e12ca489a578cac7be3bf08fe96398671"
     },
     {
       "file": "src/hooks/useMorningNoteRuntime.js",
@@ -986,7 +986,7 @@
     },
     {
       "file": "src/lib/appMessages.js",
-      "sourceHash": "824421254f6db4367b0e4398bcd1d26c965266b84a9fb63886b18cf112d814aa"
+      "sourceHash": "c8f294ec9e5ef9f8c144be1eef56eb7512d6b160a8b07143be24a85a8cab7571"
     },
     {
       "file": "src/lib/appShellRuntime.js",
@@ -1486,7 +1486,7 @@
     },
     {
       "file": "src/lib/marketQuoteFallback.js",
-      "sourceHash": "6105c7cc2d1d8d1f8aa7e22028cc46ad62cfa45b49d0602e7ff07be0cabd2dca"
+      "sourceHash": "5424c60e20666446f44ce2abb6f1b6929aada8ee6ae2ce8dbcdf7cb957add5f4"
     },
     {
       "file": "src/lib/marketSyncBudget.js",
@@ -1494,7 +1494,7 @@
     },
     {
       "file": "src/lib/marketSyncRuntime.js",
-      "sourceHash": "b6da09a8060b7c9db3e28544f6bd7d29daf7d1be3a459e36de14897114e3689b"
+      "sourceHash": "2be0b4bcab4023b47be0b3c2ff14f6bbcc1ee84a06b205f832423904f31d0926"
     },
     {
       "file": "src/lib/missingDataCopy.js",

@@ -12,6 +12,17 @@ import { schedule } from '../../scripts/cron/schedule.mjs'
 
 const script = path.resolve('scripts/prod-check.mjs')
 const now = '2026-12-14T01:00:00+08:00'
+const validMorningNote = (marketDate) => ({
+  marketDate,
+  status: 'fresh',
+  portfolios: {
+    me: {
+      format: 'fixed-blocks',
+      staleStatus: 'fresh',
+      blocks: [{ id: 'summary', type: 'summary', text: '1/1 檔有報價。' }],
+    },
+  },
+})
 const ids = `svc-api svc-web page-dashboard page-overview page-holdings close-price target-prices
 valuation analyst-reports finmind-day-cache hpi benchmark page-daily page-chips tdcc page-news
 news-live morning-note daily-events page-events page-watchlist tracked-stocks page-trade page-log
@@ -751,7 +762,7 @@ it('reports a fully backfilled chips day without claiming the skipped gate ran',
   write('data/analysis-history-index.json', {
     reports: [{ finmindConfirmation: { expectedMarketDate: date }, analysisStatus: 'succeeded' }],
   })
-  write('data/snapshot/morning-note/' + date + '.json', { marketDate: date })
+  write('data/snapshot/morning-note/' + date + '.json', validMorningNote(date))
   write('data/news-feed/latest.json', { collectedAt: date })
   write('data/daily-events/latest.json', { generatedAt: date, stockCodes: ['9999'] })
   write('data/finmind-health/finmind-tier-health.json', { updatedAt: date })
@@ -832,7 +843,7 @@ it('ignores future days before selecting the latest file, field, row or report',
 it('ignores info with matching tags and retains failures across same-PID warnings', () => {
   write('data/close-price/2026-12-11.json', {})
   write('data/analyst-reports/a.json', { fetchedAt: '2026-12-11' })
-  write('data/snapshot/morning-note/2026-12-11.json', {})
+  write('data/snapshot/morning-note/2026-12-11.json', validMorningNote('2026-12-11'))
   write(
     'logs/pd-api.err.log',
     `(node:2) warning
@@ -845,6 +856,51 @@ it('ignores info with matching tags and retains failures across same-PID warning
   expect(items['morning-note'].status).toBe('ok')
   expect(items['analyst-reports'].status).toBe('ok')
   expect(items['close-price'].status).toBe('log_error')
+})
+
+it('judges fixed-format morning notes by status, content, and freshness', () => {
+  write('data/snapshot/morning-note/2026-12-11.json', {
+    marketDate: '2026-12-11',
+    status: 'fresh',
+    portfolios: {
+      me: {
+        format: 'fixed-blocks',
+        staleStatus: 'fresh',
+        blocks: [{ id: 'summary', type: 'summary', text: '2/2 檔有報價。' }],
+      },
+    },
+  })
+  expect(check()['morning-note']).toMatchObject({ latest: '2026-12-11', status: 'ok' })
+
+  write('data/snapshot/morning-note/2026-12-11.json', {
+    marketDate: '2026-12-11',
+    status: 'failed',
+    portfolios: { me: { staleStatus: 'failed', blocks: [] } },
+  })
+  expect(check()['morning-note']).toMatchObject({ latest: '2026-12-11', status: 'empty' })
+
+  write('data/snapshot/morning-note/2026-12-11.json', {})
+  expect(check()['morning-note']).toMatchObject({ latest: '2026-12-11', status: 'empty' })
+
+  write('data/snapshot/morning-note/2026-12-11.json', {
+    marketDate: '2026-12-11',
+    status: 'fresh',
+  })
+  expect(check()['morning-note']).toMatchObject({ latest: '2026-12-11', status: 'empty' })
+
+  write('data/snapshot/morning-note/2026-12-11.json', {
+    marketDate: '2026-12-11',
+    status: 'fresh',
+    portfolios: {
+      me: { staleStatus: 'failed', blocks: [] },
+      second: {
+        format: 'fixed-blocks',
+        staleStatus: 'fresh',
+        blocks: [{ id: 'summary', type: 'summary', text: '1/1 檔有報價。' }],
+      },
+    },
+  })
+  expect(check()['morning-note']).toMatchObject({ latest: '2026-12-11', status: 'empty' })
 })
 
 it('uses API startup to exclude untimed entries but retains dated errors from the past week', () => {
@@ -884,8 +940,8 @@ it('runs read-only from / with minimal env, checks every item and prioritizes em
     updatedAt: '2026-12-13',
     snapshots: [{ asOf: '2026-12-11' }, { asOf: '2026-12-04' }],
   })
-  for (const dir of ['holdings-evidence/portfolios/a', 'snapshot/morning-note'])
-    write('data/' + dir + '/2026-12-11.json', {})
+  write('data/holdings-evidence/portfolios/a/2026-12-11.json', {})
+  write('data/snapshot/morning-note/2026-12-11.json', validMorningNote('2026-12-11'))
   for (const dir of ['portfolio-snapshots/a', 'benchmark-verify', 'benchmark-snapshots'])
     write('data/' + dir + '/2026-12-13.json', {})
   write('data/corporate-actions/market/2026-12-11/index.json', {})
@@ -1196,7 +1252,7 @@ it('reads only the latest run segment of each cron-*.err.log', () => {
 
 it('retains prior cron failure when a later run is busy or exits without completing', () => {
   write('data/valuation/sample.json', { computedAt: '2026-12-13' })
-  write('data/snapshot/morning-note/2026-12-11.json', {})
+  write('data/snapshot/morning-note/2026-12-11.json', validMorningNote('2026-12-11'))
   write(
     'logs/cron-compute-valuations.err.log',
     [
@@ -1218,7 +1274,7 @@ it('retains prior cron failure when a later run is busy or exits without complet
 
 it('clears an old cron error when a newer run completed silently', () => {
   write('data/valuation/sample.json', { computedAt: '2026-12-13' })
-  write('data/snapshot/morning-note/2026-12-11.json', {})
+  write('data/snapshot/morning-note/2026-12-11.json', validMorningNote('2026-12-11'))
   write(
     'logs/cron-compute-valuations.err.log',
     '2026-12-11T07:16:00+08:00 [cron:compute-valuations] daily job: worker or storage failed\n'
@@ -1257,7 +1313,7 @@ it('counts untagged daily job failures in cron-*.err.log while keeping audit exi
   warmTree()
   write('data/valuation/sample.json', { computedAt: '2026-12-13' })
   write('data/server-health/latest.md', 'report', '2026-12-13')
-  write('data/snapshot/morning-note/2026-12-11.json', {})
+  write('data/snapshot/morning-note/2026-12-11.json', validMorningNote('2026-12-11'))
   write(
     'logs/cron-compute-valuations.err.log',
     '2026-12-13T07:16:00+08:00 daily job: worker or storage failed\n'
@@ -1286,7 +1342,7 @@ it('counts untagged daily job failures in cron-*.err.log while keeping audit exi
 })
 
 it('does not let an older-day backfill completion in cron-*.out.log clear a newer failure', () => {
-  write('data/snapshot/morning-note/2026-12-11.json', {})
+  write('data/snapshot/morning-note/2026-12-11.json', validMorningNote('2026-12-11'))
   write(
     'logs/cron-morning-note.err.log',
     '2026-12-13T08:31:00+08:00 [cron:morning-note] daily job: worker or storage failed\n',
@@ -1510,8 +1566,9 @@ it('bounds directory entries, stats and reads on a large synthetic data tree', (
     updatedAt: date(0),
     snapshots: [{ asOf: date(2) }],
   })
-  for (const dir of ['snapshot/morning-note', 'holdings-evidence/portfolios/x', 'chips-snapshot'])
+  for (const dir of ['holdings-evidence/portfolios/x', 'chips-snapshot'])
     bulk(dir + '/' + date(2) + '.json')
+  write('data/snapshot/morning-note/' + date(2) + '.json', validMorningNote(date(2)))
   write('data/holdings-price-index-shadow/portfolios/x/heads/current.json', {
     latestObservationDate: date(2),
   })

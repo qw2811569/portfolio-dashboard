@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { buildFixedCalendarEvents } from '../../src/lib/calendarFixedEvents.js'
 import {
   buildFixedMarketNote,
   cleanNewsTitle,
@@ -207,14 +208,13 @@ describe('fixedMarketNote', () => {
 
     // Top movers limited to 6 and ordered by |dayPnl| desc, code asc on ties
     const topBlock = note.blocks[3]
-    expect(topBlock.rows).toHaveLength(6)
-    expect(topBlock.rows.map((row) => row[0])).toEqual([
-      '台積電',
-      '台達電',
-      '鴻海',
-      '聯發科',
-      '富邦金',
-      '元大台灣50',
+    expect(topBlock.rows).toEqual([
+      ['台積電', '1,020', '+2.0%', '+20,000', { emphasis: '偏多', text: '外資連買' }],
+      ['台達電', '390', '-2.5%', '-10,000', { emphasis: '中性', text: '買賣互見' }],
+      ['鴻海', '195', '-2.5%', '-10,000', { emphasis: '偏空', text: '外資轉賣' }],
+      ['聯發科', '1,320', '+1.5%', '+10,000', { emphasis: '偏多', text: '投信買超' }],
+      ['富邦金', '92', '+2.2%', '+6,000', { emphasis: '偏多', text: '法人同步買' }],
+      ['元大台灣50', '185', '+0.5%', '+2,000', '沒有資料'],
     ])
 
     // Chips flips
@@ -455,5 +455,592 @@ describe('fixedMarketNote', () => {
     const titles = note.blocks.find((b) => b.id === 'news').items.map((item) => item.title)
     expect(titles).toContain('台積電 Wi-Fi 7 晶片需求升溫')
     expect(titles).toContain('鴻海毛利率 50%-52%')
+  })
+
+  it('uses Chinese event impact labels and adds night-session caveat only for morning notes', () => {
+    const morningNote = buildFixedMarketNote(
+      buildSampleInput({
+        kind: 'morning',
+        events: [
+          { date: '2026-12-23', title: '央行決議', impact: 'high', catalystType: 'macro' },
+          { date: '2026-12-24', title: '景氣燈號', impact: 'medium', catalystType: 'macro' },
+          { date: '2026-12-25', title: '例行公告', impact: 'low', catalystType: 'macro' },
+        ],
+      })
+    )
+    expect(morningNote.blocks.find((b) => b.id === 'events').items).toEqual([
+      '12/23 央行決議（高影響）',
+      '12/24 景氣燈號（中影響）',
+      '12/25 例行公告（低影響）',
+    ])
+    expect(morningNote.blocks.find((b) => b.id === 'missing').items).toContain(
+      '美股和台指期夜盤還沒接，所以這份只講到 12/22 收盤。'
+    )
+
+    const closingNote = buildFixedMarketNote(buildSampleInput({ kind: 'closing' }))
+    expect(
+      closingNote.blocks.find((b) => b.id === 'missing').items.some((line) => line.includes('夜盤'))
+    ).toBe(false)
+  })
+
+  it('discloses stale previous chips, stale chips date, stale news, and stale events without holiday false alarms', () => {
+    const staleNote = buildFixedMarketNote(
+      buildSampleInput({
+        chipsDate: '2026-12-22',
+        previousChipsDate: '2026-12-15',
+        newsItems: [],
+        newsCollectedDate: '2026-12-17',
+        events: [],
+        eventsStatus: 'empty',
+        eventsGeneratedDate: '2026-12-10',
+      })
+    )
+    expect(staleNote.blocks.find((b) => b.id === 'chips-flips').columns[1]).toBe('12/15')
+    expect(staleNote.blocks.find((b) => b.id === 'news').emptyText).toBe('新聞只到 12/17。')
+    expect(staleNote.blocks.find((b) => b.id === 'events').emptyText).toBe(
+      '事件資料停在 12/10，這幾天有沒有事件不知道。'
+    )
+    const missing = staleNote.blocks.find((b) => b.id === 'missing').items
+    expect(missing).toContain('前一個交易日（12/21）沒有籌碼，改跟 12/15 比。')
+    expect(missing).toContain('新聞只到 12/17。')
+    expect(missing).toContain('事件資料停在 12/10，這幾天有沒有事件不知道。')
+    expect(missing).not.toContain('今天和接下來幾天沒有事件。')
+
+    const oldChipsNote = buildFixedMarketNote(
+      buildSampleInput({
+        expectedDataDate: '2026-12-22',
+        closeDate: '2026-12-22',
+        chipsDate: '2026-12-18',
+        previousChipsDate: '2026-12-17',
+      })
+    )
+    expect(oldChipsNote.blocks.find((b) => b.id === 'chips-flips').columns).toEqual([
+      '股票',
+      '12/17',
+      '12/18',
+      '原因',
+    ])
+    expect(oldChipsNote.blocks.find((b) => b.id === 'missing').items).toContain(
+      '缺少 12/22 籌碼資料，改用 12/18 籌碼。'
+    )
+
+    // Both morning and closing use the 1-trading-day staleness threshold:
+    // 12/24 -> 12/28 is 1 trading day behind -> stale; 12/23 closing with 12/22 news/events is also stale.
+    const closingHolidayNote = buildFixedMarketNote(
+      buildSampleInput({
+        kind: 'closing',
+        dataDate: '2026-12-28',
+        closeDate: '2026-12-28',
+        chipsDate: '2026-12-28',
+        previousChipsDate: '2026-12-24',
+        newsItems: [],
+        newsCollectedDate: '2026-12-24',
+        events: [],
+        eventsStatus: 'empty',
+        eventsGeneratedDate: '2026-12-24',
+      })
+    )
+    expect(closingHolidayNote.blocks.find((b) => b.id === 'chips-flips').columns).toEqual([
+      '股票',
+      '前一天',
+      '現在',
+      '原因',
+    ])
+    expect(closingHolidayNote.blocks.find((b) => b.id === 'news').emptyText).toBe(
+      '新聞只到 12/24。'
+    )
+    expect(closingHolidayNote.blocks.find((b) => b.id === 'events').emptyText).toBe(
+      '事件資料停在 12/24，這幾天有沒有事件不知道。'
+    )
+
+    const closingOneDayStale = buildFixedMarketNote(
+      buildSampleInput({
+        kind: 'closing',
+        targetDate: '2026-12-23',
+        expectedDataDate: '2026-12-23',
+        dataDate: '2026-12-23',
+        closeDate: '2026-12-23',
+        newsItems: [],
+        newsCollectedDate: '2026-12-22',
+        events: [],
+        eventsStatus: 'empty',
+        eventsGeneratedDate: '2026-12-22',
+      })
+    )
+    expect(closingOneDayStale.blocks.find((b) => b.id === 'news').emptyText).toBe(
+      '新聞只到 12/22。'
+    )
+    expect(closingOneDayStale.blocks.find((b) => b.id === 'events').emptyText).toBe(
+      '事件資料停在 12/22，這幾天有沒有事件不知道。'
+    )
+
+    // Four normal morning dates: previous trading day collected completely -> zero stale warnings.
+    for (const [target, expectedData, prevData] of [
+      ['2026-12-21', '2026-12-18', '2026-12-17'],
+      ['2026-12-23', '2026-12-22', '2026-12-21'],
+      ['2026-12-28', '2026-12-24', '2026-12-23'],
+      ['2027-01-04', '2026-12-31', '2026-12-30'],
+    ]) {
+      const okMorning = buildFixedMarketNote(
+        buildSampleInput({
+          kind: 'morning',
+          targetDate: target,
+          expectedDataDate: expectedData,
+          dataDate: expectedData,
+          closeDate: expectedData,
+          chipsDate: expectedData,
+          previousChipsDate: prevData,
+          newsItems: [],
+          newsCollectedDate: expectedData,
+          events: [],
+          eventsStatus: 'empty',
+          eventsGeneratedDate: expectedData,
+        })
+      )
+      expect(okMorning.blocks.find((b) => b.id === 'chips-flips').columns).toEqual([
+        '股票',
+        '前一天',
+        '現在',
+        '原因',
+      ])
+      expect(okMorning.blocks.find((b) => b.id === 'news').emptyText).toBe('沒有。')
+      expect(okMorning.blocks.find((b) => b.id === 'events').emptyText).toBe('沒有。')
+      expect(
+        okMorning.blocks
+          .find((b) => b.id === 'missing')
+          .items.some((line) => /停在|只到/.test(line))
+      ).toBe(false)
+    }
+  })
+
+  it('compares news/events/chips against expectedDataDate, uses 1-trading-day threshold for morning, omits unused news in summary, and flags missing timestamps', () => {
+    // 12/24 morning: all collectors stopped at 12/16
+    const allStopped = buildFixedMarketNote(
+      buildSampleInput({
+        kind: 'morning',
+        targetDate: '2026-12-24',
+        expectedDataDate: '2026-12-23',
+        dataDate: '2026-12-16',
+        closeDate: '2026-12-16',
+        chipsDate: '2026-12-16',
+        previousChipsDate: '2026-12-15',
+        newsItems: [],
+        newsCollectedDate: '2026-12-16',
+        events: [],
+        eventsStatus: 'empty',
+        eventsGeneratedDate: '2026-12-16',
+      })
+    )
+    expect(allStopped.blocks[0].text).not.toContain('新聞')
+    expect(allStopped.blocks.find((b) => b.id === 'chips-flips').columns).toEqual([
+      '股票',
+      '12/15',
+      '12/16',
+      '原因',
+    ])
+    expect(allStopped.blocks.find((b) => b.id === 'news').emptyText).toBe('新聞只到 12/16。')
+    expect(allStopped.blocks.find((b) => b.id === 'events').emptyText).toBe(
+      '事件資料停在 12/16，這幾天有沒有事件不知道。'
+    )
+    const stoppedMissing = allStopped.blocks.find((b) => b.id === 'missing').items
+    expect(stoppedMissing).toContain('缺少 12/23 籌碼資料，改用 12/16 籌碼。')
+    expect(stoppedMissing).toContain('新聞只到 12/16。')
+    expect(stoppedMissing).toContain('事件資料停在 12/16，這幾天有沒有事件不知道。')
+
+    // 12/22 morning: Monday (12/21) news/events missing, last collected 12/18 -> 1 trading day lag = stale
+    const oneDayStale = buildFixedMarketNote(
+      buildSampleInput({
+        kind: 'morning',
+        targetDate: '2026-12-22',
+        expectedDataDate: '2026-12-21',
+        dataDate: '2026-12-21',
+        closeDate: '2026-12-21',
+        chipsDate: '2026-12-21',
+        previousChipsDate: '2026-12-18',
+        newsItems: [],
+        newsCollectedDate: '2026-12-18',
+        events: [],
+        eventsStatus: 'empty',
+        eventsGeneratedDate: '2026-12-18',
+      })
+    )
+    expect(oneDayStale.blocks.find((b) => b.id === 'news').emptyText).toBe('新聞只到 12/18。')
+    expect(oneDayStale.blocks.find((b) => b.id === 'events').emptyText).toBe(
+      '事件資料停在 12/18，這幾天有沒有事件不知道。'
+    )
+
+    // Missing/bad timestamps are disclosed explicitly; dates newer than targetDate count as received (backfill).
+    const badTimestamps = buildFixedMarketNote(
+      buildSampleInput({
+        kind: 'morning',
+        targetDate: '2026-12-23',
+        expectedDataDate: '2026-12-22',
+        dataDate: '2026-12-22',
+        closeDate: '2026-12-22',
+        newsItems: [],
+        newsCollectedDate: null,
+        events: [],
+        eventsStatus: 'empty',
+        eventsGeneratedDate: 'not-a-date',
+      })
+    )
+    expect(badTimestamps.blocks.find((b) => b.id === 'news').emptyText).toBe(
+      '新聞檔沒有收集日期，不確定是哪天的。'
+    )
+    expect(badTimestamps.blocks.find((b) => b.id === 'events').emptyText).toBe(
+      '事件檔沒有產生日期，這幾天有沒有事件不知道。'
+    )
+    expect(badTimestamps.blocks.find((b) => b.id === 'missing').items).toContain(
+      '新聞檔沒有收集日期，不確定是哪天的。'
+    )
+    expect(badTimestamps.blocks.find((b) => b.id === 'missing').items).toContain(
+      '事件檔沒有產生日期，這幾天有沒有事件不知道。'
+    )
+
+    const backfillNewerFiles = buildFixedMarketNote(
+      buildSampleInput({
+        kind: 'morning',
+        targetDate: '2026-12-23',
+        expectedDataDate: '2026-12-22',
+        dataDate: '2026-12-22',
+        closeDate: '2026-12-22',
+        newsItems: [],
+        newsCollectedDate: '2026-12-24',
+        events: [],
+        eventsStatus: 'empty',
+        eventsGeneratedDate: '2026-12-24',
+      })
+    )
+    expect(backfillNewerFiles.blocks.find((b) => b.id === 'news').emptyText).toBe('沒有。')
+    expect(backfillNewerFiles.blocks.find((b) => b.id === 'events').emptyText).toBe('沒有。')
+  })
+
+  it('handles review batch 1 regressions: unusable chips, news prefix matching, walkback close, ETFs, closing events, and strict macro filtering', () => {
+    const note = buildFixedMarketNote({
+      kind: 'morning',
+      dataDate: '2026-12-21',
+      closeDate: '2026-12-21',
+      expectedDataDate: '2026-12-22',
+      complianceMode: 'retail',
+      holdings: [
+        { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
+        { code: '2317', name: '鴻海', qty: 2000, cost: 180, type: '股票' },
+        { code: '2892', name: '第一金', qty: 1000, cost: 25, type: '股票' },
+        { code: '3661', name: '世芯-KY', qty: 100, cost: 2800, type: '股票' },
+        { code: '0050', name: '元大台灣50', qty: 1000, cost: 180, type: 'ETF' },
+      ],
+      closePrices: {
+        2330: { close: 1050, previousClose: 1020 },
+        2317: { close: 195, previousClose: 199.5 },
+        2892: { close: 27, previousClose: 26.8 },
+        3661: { close: 3000, previousClose: 2950 },
+        '0050': { close: 201, previousClose: 199 },
+      },
+      chipsDate: '2026-12-22',
+      previousChipsDate: '2026-12-21',
+      chips: {
+        2330: { verdict: '集中', reason: 'r', status: 'ok', inst: {}, margin: {} },
+        2317: { verdict: '觀察', reason: '資料未齊 / 無明確訊號', inst: null, margin: {} },
+        2892: {
+          verdict: '觀察',
+          reason: '資料來源連線失敗，請稍後重試',
+          status: 'fetch_failed',
+        },
+        3661: { verdict: '集中', reason: 'ok', status: 'ok', inst: {}, margin: {} },
+      },
+      previousChips: {
+        2330: { verdict: '集中', reason: 'r', status: 'ok', inst: {}, margin: {} },
+        2317: { verdict: '集中', reason: 'r', status: 'ok', inst: {}, margin: {} },
+        2892: { verdict: '觀察2', reason: 'r', status: 'ok', inst: {}, margin: {} },
+        3661: { verdict: '觀察', reason: 'r', status: 'ok', inst: {}, margin: {} },
+      },
+      valuations: {
+        2330: { lowerBound: 800, upperBound: 1049, confidence: 'high' }, // +0.1% -> 不到 1%
+        2317: { lowerBound: 196, upperBound: 260, confidence: 'high' }, // -0.5% -> 不到 1%
+        2892: { lowerBound: 20, upperBound: 30, confidence: 'high' },
+        3661: { lowerBound: 2500, upperBound: 3500, confidence: 'high' },
+      },
+      newsItems: [
+        {
+          title: '輝達第一季財報優於預期 - 經濟日報',
+          link: 'https://example.com/q1',
+          qualityTier: 'clean',
+          publishedAt: '2026-12-21T08:00:00Z',
+          relatedStocks: ['2892'],
+          source: 'rss-udn',
+        },
+        {
+          title: '第一金11月獲利創高 - 工商時報',
+          link: 'https://example.com/2892',
+          qualityTier: 'clean',
+          publishedAt: '2026-12-21T09:00:00Z',
+          relatedStocks: ['2892'],
+          source: 'rss-ctee',
+        },
+        {
+          title: '世芯新訂單到手 - 鉅亨網',
+          link: 'https://example.com/3661',
+          qualityTier: 'clean',
+          publishedAt: '2026-12-21T09:00:00Z',
+          relatedStocks: ['3661'],
+          source: 'rss-cnyes',
+        },
+      ],
+      newsCollectedDate: '2026-12-21',
+      events: [
+        { date: '2026-12-21', title: '新聞列', type: 'news', recordType: 'news', impact: 'low' },
+      ],
+      eventsStatus: 'ok',
+      eventsGeneratedDate: '2026-12-21',
+    })
+
+    // Walkback close + mismatched chips date explicitly shown in summary & first missing item
+    expect(note.blocks[0].text).toContain('12/21 收盤、12/22 籌碼')
+    const missing = note.blocks.find((b) => b.id === 'missing').items
+    expect(missing[0]).toBe('缺少 12/22 收盤價，改用 12/21 收盤。')
+    // 2317 (inst: null), 2892 (fetch_failed), and 0050 (no chip entry) -> 3 missing
+    expect(missing).toContain('3 檔持股缺少 12/22 籌碼資料。')
+    // ETF (0050) excluded from missing valuation count
+    expect(missing.some((line) => line.includes('缺少可用估值'))).toBe(false)
+
+    // Unusable chips excluded from flips and rendered as 沒有資料 in top movers
+    expect(note.blocks.find((b) => b.id === 'chips-flips').rows).toEqual([
+      ['世芯-KY', '觀察', { emphasis: '集中', text: '' }, 'ok'],
+    ])
+    const moverRows = note.blocks.find((b) => b.id === 'top-movers').rows
+    expect(moverRows.find((r) => r[0] === '鴻海')[4]).toBe('沒有資料')
+    expect(moverRows.find((r) => r[0] === '第一金')[4]).toBe('沒有資料')
+
+    // Valuation outliers < 1% wording
+    expect(note.blocks.find((b) => b.id === 'valuation-outliers').rows).toEqual([
+      ['台積電', '1,050', '800 到 1,049', '高於上緣不到 1%'],
+      ['鴻海', '195', '196 到 260', '低於下緣不到 1%'],
+    ])
+
+    // News matching avoids 第一季 collision and matches 世芯-KY -> 世芯
+    const newsTitles = note.blocks.find((b) => b.id === 'news').items.map((item) => item.title)
+    expect(newsTitles).not.toContain('輝達第一季財報優於預期')
+    expect(newsTitles).toContain('第一金11月獲利創高')
+    expect(newsTitles).toContain('世芯新訂單到手')
+
+    // News rows excluded from events
+    expect(note.blocks.find((b) => b.id === 'events').items).toEqual([])
+
+    // Closing excludes same-day events; insider only allows macro/market or market-wide auto-calendar deadlines without stock codes
+    const autoQ3Deadline = buildFixedCalendarEvents('2027-11-10', 10).filter((e) =>
+      e.title.includes('季報公布截止')
+    )
+    const autoH1Deadline = buildFixedCalendarEvents('2027-08-10', 10).filter((e) =>
+      e.title.includes('半年報公布截止')
+    )
+    expect(autoQ3Deadline.length).toBeGreaterThan(0)
+    expect(autoH1Deadline.length).toBeGreaterThan(0)
+    const closingNote = buildFixedMarketNote({
+      kind: 'closing',
+      dataDate: '2026-12-22',
+      complianceMode: 'insider',
+      holdings: [{ code: '2330', name: '台積電', qty: 100, cost: 900, type: '股票' }],
+      closePrices: { 2330: { close: 1050, previousClose: 1020 } },
+      events: [
+        { date: '2026-12-22', title: '當天的事件', catalystType: 'macro', stocks: [] },
+        { date: '2026-12-24', title: '未分類公告', impact: 'medium', stocks: [] },
+        { date: '2026-12-24', title: '關於 2330 的總經', catalystType: 'macro', stocks: [] },
+        { date: '2026-12-24', title: '台積電(2330)法說會', catalystType: 'macro', stocks: [] },
+        {
+          date: '2026-12-24',
+          title: '某公司法說財報',
+          type: 'earnings',
+          catalystType: 'earnings',
+          source: 'mops',
+          stocks: [],
+        },
+        {
+          date: '2026-12-24',
+          title: '個股季報',
+          type: 'earnings',
+          catalystType: 'earnings',
+          source: 'auto-calendar',
+          stocks: ['2330'],
+        },
+        { date: '2026-12-24', title: '2330 元月營收', catalystType: 'macro', stocks: [] },
+        { date: '2026-12-24', title: '2885 元大金 法說會', catalystType: 'macro', stocks: [] },
+        { date: '2026-12-24', title: '2886 兆豐金 股東會', catalystType: 'macro', stocks: [] },
+        { date: '2026-12-24', title: '2615 萬海 法說會', catalystType: 'macro', stocks: [] },
+        { date: '2026-12-24', title: '8069 元太 法說會', catalystType: 'macro', stocks: [] },
+        { date: '2026-12-24', title: '0050 元大台灣50 除息', catalystType: 'macro', stocks: [] },
+        { date: '2026-12-24', title: '2330 人事異動', catalystType: 'macro', stocks: [] },
+        { date: '2026-12-24', title: '2026 年央行紀要', catalystType: 'macro', stocks: [] },
+        ...autoQ3Deadline,
+        ...autoH1Deadline,
+        { date: '2026-12-24', title: '美國 2026Q4 GDP 初值', catalystType: 'macro', stocks: [] },
+        { date: '2026-12-24', title: '2027 Q1 央行理監事會', catalystType: 'macro', stocks: [] },
+        { date: '2026-12-24', title: '台灣 2026/12 CPI', catalystType: 'macro', stocks: [] },
+        { date: '2026-12-24', title: '美國 CPI（2026-12）', catalystType: 'macro', stocks: [] },
+        { date: '2026-12-24', title: 'Fed 縮表 6500 億', catalystType: 'macro', stocks: [] },
+        { date: '2026-12-24', title: '道瓊 45000 點', catalystType: 'macro', stocks: [] },
+        { date: '2026-12-24', title: '出口 6500 億美元', catalystType: 'macro', stocks: [] },
+        { date: '2026-12-24', title: '非農 25000 人', catalystType: 'macro', stocks: [] },
+      ],
+      eventsStatus: 'ok',
+    })
+    expect(closingNote.blocks.find((b) => b.id === 'events').items).toEqual([
+      '12/24 2026 年央行紀要',
+      '11/14 2027 Q3 季報公布截止（高影響）',
+      '8/14 2027 H1 半年報公布截止（高影響）',
+      '12/24 美國 2026Q4 GDP 初值',
+      '12/24 2027 Q1 央行理監事會',
+      '12/24 台灣 2026/12 CPI',
+      '12/24 美國 CPI（2026-12）',
+      '12/24 Fed 縮表 6500 億',
+      '12/24 道瓊 45000 點',
+      '12/24 出口 6500 億美元',
+      '12/24 非農 25000 人',
+    ])
+  })
+
+  it('covers final batch checks: raw <1% bounds, stale-with-events copy, prev fetch_failed, margin null, -DR/* suffixes, code-only ETF, and stale news summary date', () => {
+    // Raw < 1% vs >= 1% before rounding (1005/1000=+0.5%, 1009.9/1000=+0.99%, 1010/1000=+1%, 195/196=-0.51%)
+    const checkOutlier = (close, lowerBound, upperBound) =>
+      buildFixedMarketNote({
+        kind: 'morning',
+        dataDate: '2026-12-22',
+        holdings: [{ code: '2330', name: '台積電', qty: 100, cost: 900, type: '股票' }],
+        closePrices: { 2330: { close, previousClose: close } },
+        valuations: { 2330: { lowerBound, upperBound, confidence: 'high' } },
+      }).blocks.find((b) => b.id === 'valuation-outliers').rows[0][3]
+
+    expect(checkOutlier(1005, 500, 1000)).toBe('高於上緣不到 1%')
+    expect(checkOutlier(1009.9, 500, 1000)).toBe('高於上緣不到 1%')
+    expect(checkOutlier(1010, 500, 1000)).toBe('高於上緣 1%')
+    expect(checkOutlier(195, 196, 300)).toBe('低於下緣不到 1%')
+
+    // Stale events WITH a known event listed uses softer wording
+    const staleWithEvent = buildFixedMarketNote(
+      buildSampleInput({
+        kind: 'morning',
+        targetDate: '2026-12-23',
+        expectedDataDate: '2026-12-22',
+        dataDate: '2026-12-22',
+        events: [{ date: '2026-12-24', title: '示範總經', catalystType: 'macro', stocks: [] }],
+        eventsStatus: 'ok',
+        eventsGeneratedDate: '2026-12-21',
+      })
+    )
+    expect(staleWithEvent.blocks.find((b) => b.id === 'missing').items).toContain(
+      '事件資料停在 12/21，之後新增的可能沒列到。'
+    )
+
+    // Missing eventsGeneratedDate WITH a known event listed uses softer wording too
+    const unknownDateWithEvent = buildFixedMarketNote(
+      buildSampleInput({
+        kind: 'morning',
+        targetDate: '2026-12-23',
+        expectedDataDate: '2026-12-22',
+        dataDate: '2026-12-22',
+        events: [{ date: '2026-12-24', title: '示範總經', catalystType: 'macro', stocks: [] }],
+        eventsStatus: 'ok',
+        eventsGeneratedDate: null,
+      })
+    )
+    expect(unknownDateWithEvent.blocks.find((b) => b.id === 'missing').items).toContain(
+      '事件檔沒有產生日期，之後新增的可能沒列到。'
+    )
+
+    // Previous fetch_failed, current margin: null, -DR/* name stripping, code-only ETF, stale news summary date
+    const detailNote = buildFixedMarketNote({
+      kind: 'morning',
+      targetDate: '2026-12-23',
+      expectedDataDate: '2026-12-22',
+      dataDate: '2026-12-22',
+      closeDate: '2026-12-22',
+      holdings: [
+        { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
+        { code: '2317', name: '鴻海', qty: 1000, cost: 180, type: '股票' },
+        { code: '9105', name: '泰金寶-DR', qty: 1000, cost: 5, type: '股票' },
+        { code: '6415', name: '矽力*-KY', qty: 100, cost: 400, type: '股票' },
+        { code: '9991', name: '示範星*', qty: 100, cost: 50, type: '股票' },
+        { code: '0050', name: '元大台灣50', qty: 1000, cost: 180, type: '股票' }, // code-only ETF
+      ],
+      closePrices: {
+        2330: { close: 1000, previousClose: 990 },
+        2317: { close: 195, previousClose: 200 },
+        9105: { close: 6, previousClose: 5.8 },
+        6415: { close: 420, previousClose: 410 },
+        9991: { close: 52, previousClose: 50 },
+        '0050': { close: 200, previousClose: 198 },
+      },
+      chipsDate: '2026-12-22',
+      previousChipsDate: '2026-12-21',
+      chips: {
+        2330: { verdict: '集中', reason: 'ok', status: 'ok', inst: {}, margin: {} },
+        2317: { verdict: '觀察', reason: '融資缺資料', status: 'ok', inst: {}, margin: null },
+        9105: { verdict: '集中', reason: 'ok', status: 'ok', inst: {}, margin: {} },
+        6415: { verdict: '集中', reason: 'ok', status: 'ok', inst: {}, margin: {} },
+        9991: { verdict: '集中', reason: 'ok', status: 'ok', inst: {}, margin: {} },
+        '0050': { verdict: '集中', reason: 'ok', status: 'ok', inst: {}, margin: {} },
+      },
+      previousChips: {
+        2330: { verdict: '觀察', reason: '失敗', status: 'fetch_failed' },
+        2317: { verdict: '集中', reason: 'ok', status: 'ok', inst: {}, margin: {} },
+        9105: { verdict: '集中', reason: 'ok', status: 'ok', inst: {}, margin: {} },
+        6415: { verdict: '集中', reason: 'ok', status: 'ok', inst: {}, margin: {} },
+        9991: { verdict: '集中', reason: 'ok', status: 'ok', inst: {}, margin: {} },
+        '0050': { verdict: '集中', reason: 'ok', status: 'ok', inst: {}, margin: {} },
+      },
+      valuations: {
+        2330: { lowerBound: 800, upperBound: 1200, confidence: 'high' },
+        2317: { lowerBound: 150, upperBound: 250, confidence: 'high' },
+        9105: { lowerBound: 4, upperBound: 8, confidence: 'high' },
+        6415: { lowerBound: 300, upperBound: 500, confidence: 'high' },
+        9991: { lowerBound: 40, upperBound: 60, confidence: 'high' },
+      },
+      newsItems: [
+        {
+          title: '泰金寶營收報喜 - 經濟日報',
+          link: 'https://example.com/9105',
+          qualityTier: 'clean',
+          publishedAt: '2026-12-21T09:00:00+08:00',
+          relatedStocks: ['9105'],
+          source: 'rss-udn',
+        },
+        {
+          title: '矽力出貨增溫 - 鉅亨網',
+          link: 'https://example.com/6415',
+          qualityTier: 'clean',
+          publishedAt: '2026-12-21T10:00:00+08:00',
+          relatedStocks: ['6415'],
+          source: 'rss-cnyes',
+        },
+        {
+          title: '示範星新品亮相 - 工商時報',
+          link: 'https://example.com/9991',
+          qualityTier: 'clean',
+          publishedAt: '2026-12-21T11:00:00+08:00',
+          relatedStocks: ['9991'],
+          source: 'rss-ctee',
+        },
+      ],
+      newsCollectedDate: '2026-12-21',
+    })
+
+    expect(detailNote.blocks.find((b) => b.id === 'chips-flips').rows).toEqual([])
+    expect(
+      detailNote.blocks.find((b) => b.id === 'top-movers').rows.find((r) => r[0] === '鴻海')[4]
+    ).toBe('沒有資料')
+    expect(detailNote.blocks.find((b) => b.id === 'missing').items).toContain(
+      '1 檔持股缺少 12/22 籌碼資料。'
+    )
+    // Code-only ETF (0050) excluded from missing valuation count
+    expect(
+      detailNote.blocks
+        .find((b) => b.id === 'missing')
+        .items.some((line) => line.includes('缺少可用估值'))
+    ).toBe(false)
+    // -DR and * stripped for news matching
+    expect(detailNote.blocks.find((b) => b.id === 'news').items.map((i) => i.title)).toEqual(
+      expect.arrayContaining(['泰金寶營收報喜', '矽力出貨增溫', '示範星新品亮相'])
+    )
+    // Summary includes stale news date when stale news matched articles
+    expect(detailNote.blocks[0].text).toContain('12/21 新聞')
   })
 })

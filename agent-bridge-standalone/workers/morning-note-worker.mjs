@@ -19,11 +19,15 @@ import {
   getMorningNoteClock,
   listMorningNotePortfolioKeys,
   MORNING_NOTE_FALLBACK_COPY,
+  MORNING_NOTE_PORTFOLIOS,
   MORNING_NOTE_TIMEZONE,
   resolveMorningNotePortfolioMeta,
   writeMorningNoteSnapshot,
 } from '../../api/_lib/morning-note.js'
+import { loadFixedMarketNoteData } from '../../api/_lib/fixed-market-note-data.js'
 import { markCronFailure, markCronSuccess } from '../../src/lib/cronLastSuccess.js'
+import { buildFixedMarketNote, summarizeFixedMarketNote } from '../../src/lib/fixedMarketNote.js'
+import { isTradingDay } from '../../src/lib/market.js'
 import { buildMorningNote } from '../../src/lib/morningNoteBuilder.js'
 import { withMorningNoteQualityWarnings } from '../../src/lib/morningNoteRuntime.js'
 import { toNullableNumber } from '../../src/lib/numericUtils.js'
@@ -39,9 +43,13 @@ const MORNING_NOTE_CONFIDENCE_THRESHOLD = 0.7
 const INSIDER_BUY_SELL_RE =
   /(操作建議|買進|買入|賣出|加碼|減碼|停損|出場|布局|進場|調節|續抱|buy|sell|trim|rebalance|exit|action)/iu
 const KNOWN_FAILURE_REASONS = Object.freeze([
+  'holdings_missing',
+  'holdings_unreadable',
+  'unknown_portfolio',
+  'close_prices_missing',
+  'invalid_target_date',
   'ai_generation_failed',
   'accuracy_gate_blocked',
-  'holdings_missing',
   'empty_focus_candidates',
 ])
 const noteFailureError = new WeakMap()
@@ -76,7 +84,16 @@ function resolveSafeDiagnostic(error) {
 }
 
 function buildSafeMorningNoteError(snapshot, causeError) {
-  const reasons = Object.values(snapshot?.portfolios || {}).flatMap((note) =>
+  const ownerNote = snapshot?.portfolios?.[MORNING_NOTE_PORTFOLIOS.me.snapshotKey]
+  const allNotes = Object.values(snapshot?.portfolios || {})
+  const failedNotes = allNotes.filter((note) => note?.staleStatus === 'failed')
+  const primaryNotes =
+    ownerNote?.staleStatus === 'failed'
+      ? [ownerNote]
+      : failedNotes.length > 0
+        ? failedNotes
+        : allNotes
+  const reasons = primaryNotes.flatMap((note) =>
     Array.isArray(note?.staleReasons) ? note.staleReasons : []
   )
   const reason =
@@ -157,7 +174,11 @@ function summarizeCandidateFacts(candidate) {
   return Array.isArray(candidate?.facts) ? candidate.facts.filter(Boolean).join('；') : ''
 }
 
-async function retryAsync(label, fn, { attempts = MORNING_NOTE_RETRY_LIMIT, logger = console } = {}) {
+async function retryAsync(
+  label,
+  fn,
+  { attempts = MORNING_NOTE_RETRY_LIMIT, logger = console } = {}
+) {
   let lastError = null
 
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
@@ -165,7 +186,10 @@ async function retryAsync(label, fn, { attempts = MORNING_NOTE_RETRY_LIMIT, logg
       return await fn(attempt)
     } catch (error) {
       lastError = error
-      logger.warn?.(`[morning-note-worker] ${label} failed on attempt ${attempt}/${attempts}:`, error)
+      logger.warn?.(
+        `[morning-note-worker] ${label} failed on attempt ${attempt}/${attempts}:`,
+        error
+      )
       if (attempt >= attempts) break
     }
   }
@@ -205,8 +229,12 @@ function compareEventPriority(left, right, holdingCodes = new Set(), marketDate 
     const eventCodes = extractEventCodes(event)
     const hitsHolding = eventCodes.some((code) => holdingCodes.has(code))
     const isToday = String(event?.date || '').trim() === marketDate
-    const impact = String(event?.impact || '').trim().toLowerCase()
-    const catalyst = String(event?.catalystType || event?.type || '').trim().toLowerCase()
+    const impact = String(event?.impact || '')
+      .trim()
+      .toLowerCase()
+    const catalyst = String(event?.catalystType || event?.type || '')
+      .trim()
+      .toLowerCase()
 
     let total = 0
     if (isToday) total += 90
@@ -282,10 +310,7 @@ function buildDrawdownCandidate(holdings = []) {
 
   const pct = roundToOneDecimal(toFiniteNumber(worst.pct))
   const tone = pct <= -10 ? 'watch' : 'calm'
-  const pnlFact =
-    worst.pnl == null
-      ? null
-      : `未實現損益 ${Math.round(worst.pnl).toLocaleString()}`
+  const pnlFact = worst.pnl == null ? null : `未實現損益 ${Math.round(worst.pnl).toLocaleString()}`
 
   return {
     id: `drawdown-${worst.code}`,
@@ -293,11 +318,7 @@ function buildDrawdownCandidate(holdings = []) {
     tone,
     title: `${worst.name} 還在拉扯組合心情`,
     body: `${worst.name} (${worst.code}) 目前未實現報酬 ${pct}% · 先把風險節奏看清楚`,
-    facts: [
-      `${worst.name} (${worst.code})`,
-      `未實現報酬 ${pct}%`,
-      pnlFact,
-    ].filter(Boolean),
+    facts: [`${worst.name} (${worst.code})`, `未實現報酬 ${pct}%`, pnlFact].filter(Boolean),
   }
 }
 
@@ -307,9 +328,7 @@ function buildPortfolioPulseCandidate(holdings = []) {
 
   const totalValue = normalized.reduce((sum, holding) => sum + Math.max(0, holding.value), 0)
   const hasCompletePnl = normalized.every((holding) => holding.pnl != null)
-  const totalPnl = hasCompletePnl
-    ? normalized.reduce((sum, holding) => sum + holding.pnl, 0)
-    : null
+  const totalPnl = hasCompletePnl ? normalized.reduce((sum, holding) => sum + holding.pnl, 0) : null
 
   return {
     id: 'portfolio-pulse',
@@ -403,7 +422,9 @@ function evaluateMorningNoteAiPayload(payload, candidates = [], meta) {
     throw new Error('morning note AI payload must be an object')
   }
 
-  const accuracyStatus = String(payload.accuracyStatus || '').trim().toLowerCase()
+  const accuracyStatus = String(payload.accuracyStatus || '')
+    .trim()
+    .toLowerCase()
   const blockedReason = String(payload.blockedReason || '').trim()
   const confidence = Number(payload.confidence)
 
@@ -465,7 +486,9 @@ function evaluateMorningNoteAiPayload(payload, candidates = [], meta) {
     })
   }
 
-  const combinedText = [headline, summary, lead, ...normalizedItems.map(buildCandidateText)].join('\n')
+  const combinedText = [headline, summary, lead, ...normalizedItems.map(buildCandidateText)].join(
+    '\n'
+  )
   if (meta.complianceMode === 'insider' && INSIDER_BUY_SELL_RE.test(combinedText)) {
     return {
       blocked: true,
@@ -491,11 +514,7 @@ function evaluateMorningNoteAiPayload(payload, candidates = [], meta) {
   }
 }
 
-async function generateAiMorningNote({
-  meta,
-  candidates,
-  callAiRawImpl = callAiRaw,
-}) {
+async function generateAiMorningNote({ meta, candidates, callAiRawImpl = callAiRaw }) {
   const system = buildMorningNoteSystemPrompt(meta)
   const userPrompt = JSON.stringify(
     {
@@ -537,7 +556,8 @@ async function generateAiMorningNote({
 async function loadOwnerHoldings(repoRoot) {
   const dir = localOnly() ? resolveStorageLocalDataDir() : path.join(repoRoot, 'data')
   const direct = await readJsonFile(path.join(dir, 'holdings.json'))
-  if (localOnly() && (!Array.isArray(direct) || !direct.length)) throw new Error('missing local holdings')
+  if (localOnly() && (!Array.isArray(direct) || !direct.length))
+    throw new Error('missing local holdings')
   if (Array.isArray(direct) && direct.length > 0) {
     return {
       holdings: normalizeHoldingRows(direct),
@@ -612,7 +632,9 @@ function filterPortfolioEvents(events = [], holdings = [], marketDate = '') {
     const eventCodes = extractEventCodes(event)
     return (
       date === marketDate ||
-      String(event?.catalystType || event?.type || '').trim().toLowerCase() === 'macro' ||
+      String(event?.catalystType || event?.type || '')
+        .trim()
+        .toLowerCase() === 'macro' ||
       eventCodes.some((code) => holdingCodes.has(code))
     )
   })
@@ -620,202 +642,141 @@ function filterPortfolioEvents(events = [], holdings = [], marketDate = '') {
 
 export async function buildMorningNotePortfolioArtifact(
   portfolioKey,
-  {
-    marketDate,
-    events = [],
-    repoRoot = resolveRepoRoot(),
-    callAiRawImpl = callAiRaw,
-    logger = console,
-  } = {}
+  { marketDate, events = null, generatedAt = new Date().toISOString(), logger = console } = {}
 ) {
-  const meta = resolveMorningNotePortfolioMeta(portfolioKey)
-  const generatedAt = new Date().toISOString()
-  const date = formatMorningNoteDisplayDate(new Date(`${marketDate}T00:30:00.000Z`), MORNING_NOTE_TIMEZONE)
-  const holdingState = await loadPortfolioHoldings(portfolioKey, { repoRoot })
-  const holdings = holdingState.holdings
-  const staleReasons = holdingState.staleReason ? [holdingState.staleReason] : []
+  const date = formatMorningNoteDisplayDate(
+    new Date(`${marketDate}T00:30:00.000Z`),
+    MORNING_NOTE_TIMEZONE
+  )
+  const loaded = await loadFixedMarketNoteData({
+    portfolioKey,
+    targetDate: marketDate,
+    kind: 'morning',
+    events: Array.isArray(events) ? events : null,
+    logger,
+  })
 
-  if (!Array.isArray(holdings) || holdings.length === 0) {
+  if (!loaded.ok) {
+    const isOwner = portfolioKey === MORNING_NOTE_PORTFOLIOS.me.snapshotKey
+    const staleStatus = !isOwner && loaded.failureCode === 'holdings_missing' ? 'missing' : 'failed'
+    const message =
+      loaded.failureCode === 'close_prices_missing'
+        ? '缺少收盤價資料，無法產生晨報'
+        : loaded.failureCode === 'holdings_unreadable'
+          ? '持股資料無法讀取或已降級，無法產生晨報'
+          : loaded.failureCode === 'unknown_portfolio'
+            ? '無法辨識投組代號，無法產生晨報'
+            : '缺少持股資料，無法產生晨報'
     return buildMorningNoteFallbackNote({
       portfolioKey,
       marketDate,
       date,
-      staleStatus: 'failed',
-      reason: 'holdings_missing',
+      staleStatus,
+      reason: loaded.failureCode,
+      message,
       generatedAt,
-      source: 'vm-worker',
+      source: 'fixed-morning-note',
     })
   }
 
-  const portfolioEvents = filterPortfolioEvents(events, holdings, marketDate)
-  const sectionsNote = buildMorningNote({
-    holdings,
-    theses: [],
-    events: portfolioEvents,
-    watchlist: [],
-    institutional: null,
-    announcements: [],
-    today: marketDate,
+  const fixedNote = buildFixedMarketNote({
+    kind: 'morning',
+    targetDate: marketDate,
+    dataDate: loaded.dataDate,
+    closeDate: loaded.closeDate,
+    expectedDataDate: loaded.expectedDataDate,
+    complianceMode: loaded.complianceMode,
+    holdings: loaded.holdings,
+    holdingsLastChangedDate: loaded.holdingsLastChangedDate,
+    holdingsLastChangedExact: loaded.holdingsLastChangedExact,
+    closePrices: loaded.closePrices,
+    chips: loaded.chips,
+    chipsDate: loaded.chipsDate,
+    previousChips: loaded.previousChips,
+    previousChipsDate: loaded.previousChipsDate,
+    valuations: loaded.valuations,
+    newsItems: loaded.newsItems,
+    newsCollectedDate: loaded.newsCollectedDate,
+    events: loaded.events,
+    eventsGeneratedDate: loaded.eventsGeneratedDate,
+    eventsStatus: loaded.eventsStatus,
   })
-  const candidates = deriveMorningFocusCandidates({
-    events: portfolioEvents,
-    holdings,
-  })
+  const { headline, summary } = summarizeFixedMarketNote(fixedNote)
+  const staleReasons = loaded.closeIsStale ? ['close_price_walkback'] : []
 
-  if (candidates.length === 0) {
-    return {
-      ...buildMorningNoteFallbackNote({
-        portfolioKey,
-        marketDate,
-        date,
-        staleStatus: 'failed',
-        reason: 'empty_focus_candidates',
-        generatedAt,
-        source: 'vm-worker',
-      }),
-      sections: sectionsNote.sections,
+  return coerceMorningNotePortfolio(
+    {
+      format: 'fixed-blocks',
+      schemaVersion: fixedNote.schemaVersion,
+      kind: fixedNote.kind,
+      dataDate: fixedNote.dataDate,
+      blocks: fixedNote.blocks,
+      marketDate,
+      date,
+      generatedAt,
+      source: 'fixed-morning-note',
+      staleStatus: loaded.closeIsStale ? 'stale' : 'fresh',
+      staleReasons,
+      accuracyStatus: 'pass',
+      headline,
+      summary,
+      lead: '',
+      focusPoints: [],
+      fallbackMessage: null,
+      blockedReason: null,
+    },
+    {
+      portfolioKey,
+      marketDate,
     }
-  }
-
-  try {
-    const aiResult = await retryAsync(
-      `morning-note-ai:${portfolioKey}`,
-      () =>
-        generateAiMorningNote({
-          meta,
-          candidates,
-          callAiRawImpl,
-        }),
-      { logger }
-    )
-
-    if (aiResult.blocked) {
-      return {
-        ...buildMorningNoteFallbackNote({
-          portfolioKey,
-          marketDate,
-          date,
-          staleStatus: 'failed',
-          reason: 'accuracy_gate_blocked',
-          blockedReason: aiResult.reason,
-          message: 'Accuracy Gate 已攔下今日盤前文案，請查看原因',
-          generatedAt,
-          source: 'vm-worker',
-        }),
-        sections: sectionsNote.sections,
-      }
-    }
-
-    return coerceMorningNotePortfolio(
-      {
-        ...sectionsNote,
-        marketDate,
-        date,
-        generatedAt,
-        source: 'vm-worker',
-        staleStatus: staleReasons.length > 0 ? 'stale' : 'fresh',
-        staleReasons,
-        accuracyStatus: 'pass',
-        headline: aiResult.headline,
-        summary: aiResult.summary,
-        lead: aiResult.lead,
-        focusPoints: aiResult.focusPoints,
-        analysisTrace: aiResult.analysisTrace,
-        fallbackMessage: null,
-        blockedReason: null,
-      },
-      {
-        portfolioKey,
-        marketDate,
-      }
-    )
-  } catch (error) {
-    logger.warn?.(`[morning-note-worker] AI generation fallback for ${portfolioKey}:`, error)
-    const fallbackNote = {
-      ...buildMorningNoteFallbackNote({
-        portfolioKey,
-        marketDate,
-        date,
-        staleStatus: 'failed',
-        reason: 'ai_generation_failed',
-        message: MORNING_NOTE_FALLBACK_COPY,
-        generatedAt,
-        source: 'vm-worker',
-      }),
-      staleReasons: [...staleReasons, 'ai_generation_failed'],
-      sections: sectionsNote.sections,
-    }
-    noteFailureError.set(fallbackNote, error)
-    return fallbackNote
-  }
+  )
 }
 
 export async function generateMorningNoteSnapshot({
   now = new Date(),
-  origin = resolveApiOrigin(),
-  fetchImpl = fetch,
-  callAiRawImpl = callAiRaw,
+  events = null,
   logger = console,
-  repoRoot = resolveRepoRoot(),
 } = {}) {
   const clock = getMorningNoteClock(now)
   const marketDate = formatMorningNoteMarketDate(now, MORNING_NOTE_TIMEZONE)
   const noteDate = formatMorningNoteDisplayDate(now, MORNING_NOTE_TIMEZONE)
 
-  if (clock.isWeekend) {
+  if (!isTradingDay(marketDate)) {
     return {
       skipped: true,
-      reason: 'weekend',
+      reason: clock.isWeekend ? 'weekend' : 'market_holiday',
       marketDate,
       noteDate,
     }
   }
 
-  const ownerHoldings = await loadPortfolioHoldings('me', { repoRoot })
-  let events = []
-  let calendarFailure = null
-
-  try {
-    events = await loadCalendarEvents({
-      origin,
-      holdings: ownerHoldings.holdings,
-      fetchImpl,
-      logger,
-    })
-  } catch (error) {
-    calendarFailure = error
-    logger.warn?.('[morning-note-worker] event calendar unavailable, proceeding with holdings-only note', error)
-  }
-
+  const generatedAt = now.toISOString()
   const portfolios = {}
   for (const portfolioKey of listMorningNotePortfolioKeys()) {
-    const note = await buildMorningNotePortfolioArtifact(portfolioKey, {
+    portfolios[portfolioKey] = await buildMorningNotePortfolioArtifact(portfolioKey, {
       marketDate,
       events,
-      repoRoot,
-      callAiRawImpl,
+      generatedAt,
       logger,
     })
-
-    if (calendarFailure) {
-      note.staleStatus = note.staleStatus === 'failed' ? 'failed' : 'stale'
-      note.staleReasons = Array.from(new Set([...(note.staleReasons || []), 'calendar_fetch_failed']))
-    }
-
-    portfolios[portfolioKey] = note
   }
 
   const notes = Object.values(portfolios)
+  const ownerNote = portfolios[MORNING_NOTE_PORTFOLIOS.me.snapshotKey]
+  const snapshotStatus =
+    !ownerNote || ownerNote.staleStatus === 'failed' ? 'failed' : ownerNote.staleStatus || 'fresh'
   const firstError = notes.map((note) => noteFailureError.get(note)).find(Boolean) || null
   const snapshot = {
     schemaVersion: 1,
     timeZone: MORNING_NOTE_TIMEZONE,
     marketDate,
     date: noteDate,
-    generatedAt: now.toISOString(),
-    source: 'vm-worker',
-    status: buildSnapshotStatus(notes),
-    staleReasons: calendarFailure ? ['calendar_fetch_failed'] : [],
+    generatedAt,
+    source: 'fixed-morning-note',
+    status: snapshotStatus,
+    staleReasons: Array.from(
+      new Set(notes.flatMap((note) => (Array.isArray(note?.staleReasons) ? note.staleReasons : [])))
+    ),
     portfolios,
   }
   if (firstError) snapshotFailureError.set(snapshot, firstError)
@@ -908,7 +869,11 @@ export async function runMorningNoteWorker({
     return snapshot
   }
 
-  if (Object.values(snapshot.portfolios).some((note) => note?.blockedReason)) {
+  if (
+    Object.values(snapshot.portfolios).some(
+      (note) => note?.blockedReason || note?.staleStatus === 'failed'
+    )
+  ) {
     await appendMorningNoteAlert(buildAlertPayload({ snapshot, now }))
   }
 

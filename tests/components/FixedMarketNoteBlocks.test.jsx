@@ -100,4 +100,23 @@ describe('FixedMarketNoteBlocks', () => {
     expect(screen.queryByRole('link', { name: '壞連結' })).toBeNull()
     expect(screen.getByTestId('fixed-market-note-blocks-news')).toHaveTextContent('壞連結')
   })
+
+  it('adds explicit column-count class names so only 5-column tables stack chips on mobile', () => {
+    render(h(FixedMarketNoteBlocks, { note: makeNote() }))
+    const topTable = screen
+      .getByTestId('fixed-market-note-blocks-top-movers')
+      .querySelector('table')
+    const flipsTable = screen
+      .getByTestId('fixed-market-note-blocks-chips-flips')
+      .querySelector('table')
+    const valTable = screen
+      .getByTestId('fixed-market-note-blocks-valuation-outliers')
+      .querySelector('table')
+
+    expect(topTable).toHaveClass('fixed-note-table', 'is-cols-5')
+    expect(flipsTable).toHaveClass('fixed-note-table', 'is-cols-4')
+    expect(flipsTable).not.toHaveClass('is-cols-5')
+    expect(valTable).toHaveClass('fixed-note-table', 'is-cols-4')
+    expect(valTable).not.toHaveClass('is-cols-5')
+  })
 })

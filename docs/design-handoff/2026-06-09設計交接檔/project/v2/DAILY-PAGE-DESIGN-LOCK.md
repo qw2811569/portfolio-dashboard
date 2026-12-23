@@ -633,6 +633,19 @@ walk-back 的 window-exhausted／invalid-request／read-error／invalid-snapshot
 
 ---
 
+### 契約 12 · 固定格式晨報區塊（PD-60 · 2026-12-23 · 候選修訂，待獨立簽）
+
+- 新版晨報改用固定結構 `{ schemaVersion, kind: 'morning'|'closing', dataDate, blocks }`，不呼叫 AI、不依賴金鑰。`MorningNoteSection`（看板、`DailyWaitingState` 與 `legacy` 路徑共用）偵測到 `blocks` 時改用 `FixedMarketNoteBlocks` 渲染九段固定區塊（摘要、三個關鍵數字、持股清單過期提醒、影響最大六檔、籌碼變化、本益比區間外個股、相關新聞、近期事件、這份缺什麼）；不含任何互動式「可以嗎？」選項。
+- 6/15 以前的舊格式（只有 `sections`／`headline`／`summary`）維持原渲染路徑，不中斷舊資料讀取。
+- 最新一份比 `resolveLastTradingDayKey(requestedTradingDay)` 舊時，卡片在區塊前先顯示 `[data-testid="morning-note-outdated-notice"]`，明確標出「這份是 {M/D} 的晨報（資料日 {M/D}），{M/D} 的還沒產生。」；沒有 `requestedTradingDay` 或 `loadAvailability === 'temporarily-unavailable'` 時不顯示。
+- 合規壓縮模式（`insider-compressed` 或 `complianceMode === 'insider'`）不渲染個股表格與個股新聞連結，改顯示合計限制說明。
+- 所有連結僅允許 `http:`／`https:`；數字沿用 `src/lib/dayValuation.js`，缺資料顯示「—」；負值不使用紅色。
+- 手機寬度時，影響最大的六檔把籌碼放到第二行，股名不得一字一行。
+- 純文字版目前沒有接到畫面（`renderMorningNotePlainText` 已支援固定格式輸出，保留給未來匯出／列印接線）。
+- Test lock：`tests/components/MorningNoteSection.test.jsx`、`tests/components/FixedMarketNoteBlocks.test.jsx`、`tests/lib/fixedMarketNote.test.js`。
+
+---
+
 ### 契約 13 · 固定格式收盤分析與無金鑰手動 AI 按鈕（PD wave 2 · 2026-12-23 · 候選修訂，待獨立簽）
 
 - 當目前選中或最新可顯示的報告帶有 `reportFormat: 'fixed'`（固定格式，無 AI、無預測）時，`DailyReportStateRouter` 必須切到 `variant = 'fixed'`（`data-daily-state="fixed"`），交由 `FixedClosingReportView` 直接渲染共用的 `FixedMarketNoteBlocks`，**不得**進入 legacy AI 結論卡、**不得**套用 AI 專用準確性閘門、**不得**合成買賣建議（`holdingActions` 維持空陣列）。

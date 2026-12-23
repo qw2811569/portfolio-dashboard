@@ -169,7 +169,12 @@ export function FixedMarketNoteBlocks({
               { className: 'fixed-note-table-wrap' },
               h(
                 'table',
-                { className: 'fixed-note-table' },
+                {
+                  className:
+                    columns.length > 0
+                      ? `fixed-note-table is-cols-${columns.length}`
+                      : 'fixed-note-table',
+                },
                 h(
                   'thead',
                   null,

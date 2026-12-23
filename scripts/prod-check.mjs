@@ -918,7 +918,41 @@ async function readData(data, today, values, now) {
       }
     },
     'page-news': () => field('news-feed/latest.json', 'collectedAt'),
-    'morning-note': () => newest('snapshot/morning-note'),
+    'morning-note': async () => {
+      const latest = await newest('snapshot/morning-note')
+      if (!latest) return null
+      const saved = await json(file(`snapshot/morning-note/${latest}.json`))
+      if (!saved || typeof saved !== 'object' || Array.isArray(saved))
+        return { latest, status: 'empty', detail: '晨報檔無法讀取' }
+      if (saved.status === 'failed') return { latest, status: 'empty', detail: '最新晨報產出失敗' }
+      const portfolios = saved.portfolios
+      if (!portfolios || typeof portfolios !== 'object' || Array.isArray(portfolios))
+        return { latest, status: 'empty', detail: '最新晨報沒有可用內容' }
+      const ownerNote = portfolios.me
+      const hasUsableOwner = (() => {
+        if (!ownerNote || typeof ownerNote !== 'object' || Array.isArray(ownerNote)) return false
+        if (['failed', 'missing'].includes(String(ownerNote.staleStatus || '').trim())) return false
+        if (Array.isArray(ownerNote.blocks) && ownerNote.blocks.length > 0) return true
+        if (
+          [ownerNote.headline, ownerNote.summary, ownerNote.lead].some(
+            (t) => typeof t === 'string' && t.trim()
+          )
+        )
+          return true
+        return Boolean(
+          ownerNote.sections &&
+          typeof ownerNote.sections === 'object' &&
+          !Array.isArray(ownerNote.sections) &&
+          Object.values(ownerNote.sections).some((v) =>
+            Array.isArray(v)
+              ? v.length > 0
+              : Boolean(v && typeof v === 'object' && Object.keys(v).length > 0)
+          )
+        )
+      })()
+      if (!hasUsableOwner) return { latest, status: 'empty', detail: '最新晨報沒有可用內容' }
+      return { latest, status: null, detail: '' }
+    },
     'daily-events': async () => {
       const saved = await json(file('daily-events/latest.json'))
       return {
@@ -1100,7 +1134,15 @@ async function check(data, logs, now) {
   )
   add('page-news', '持倉新聞', values['page-news'], due('collect-news'))
   page('news-live', '即時公告與事件日曆', 'news-live')
-  add('morning-note', '晨報', values['morning-note'], due('morning-note'))
+  const morningNote = values['morning-note']
+  add(
+    'morning-note',
+    '晨報',
+    morningNote ? morningNote.latest ?? null : morningNote,
+    due('morning-note'),
+    morningNote?.detail ?? '',
+    morningNote?.status ?? null
+  )
   // A fresh file can still cover nobody. Judge the roster and the fetches, never the timestamp alone.
   const events = values['daily-events']
   const eventGap = !events?.latest

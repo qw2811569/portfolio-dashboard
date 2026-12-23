@@ -930,4 +930,147 @@ describe('api/morning-note', () => {
     // The walk-back must start from the sanitized (today) key, never the bogus one.
     expect(get.mock.calls[0][0]).not.toContain('2026-02-31')
   })
+
+  it('serves fixed-format morning notes with blocks preserved and keeps pre-6/15 legacy notes readable', async () => {
+    get.mockResolvedValueOnce({
+      stream: toBlobStream({
+        schemaVersion: 1,
+        marketDate: '2026-12-23',
+        status: 'fresh',
+        portfolios: {
+          me: {
+            format: 'fixed-blocks',
+            schemaVersion: 1,
+            kind: 'morning',
+            dataDate: '2026-12-22',
+            date: '2026/12/23',
+            staleStatus: 'fresh',
+            blocks: [{ id: 'summary', type: 'summary', text: '2/2 檔有報價，沒有用 AI。' }],
+          },
+        },
+      }),
+    })
+
+    const { default: handler } = await import('../../api/morning-note.js')
+    const fixedRes = createMockResponse()
+    await handler(
+      {
+        method: 'GET',
+        query: { portfolioId: 'me', date: '2026-12-23' },
+        headers: { host: 'localhost:3002' },
+      },
+      fixedRes
+    )
+    expect(fixedRes.statusCode).toBe(200)
+    expect(fixedRes.payload.ok).toBe(true)
+    expect(fixedRes.payload.note.format).toBe('fixed-blocks')
+    expect(fixedRes.payload.note.dataDate).toBe('2026-12-22')
+    expect(fixedRes.payload.note.blocks).toHaveLength(1)
+
+    // Pre-6/15 legacy note without blocks stays readable
+    get.mockResolvedValueOnce({
+      stream: toBlobStream({
+        marketDate: '2026-06-15',
+        status: 'fresh',
+        portfolios: {
+          me: {
+            date: '2026/06/15',
+            headline: '舊版晨報',
+            summary: '舊版摘要',
+            staleStatus: 'fresh',
+            sections: { todayEvents: [] },
+          },
+        },
+      }),
+    })
+    const legacyRes = createMockResponse()
+    await handler(
+      {
+        method: 'GET',
+        query: { portfolioId: 'me', date: '2026-06-15' },
+        headers: { host: 'localhost:3002' },
+      },
+      legacyRes
+    )
+    expect(legacyRes.statusCode).toBe(200)
+    expect(legacyRes.payload.ok).toBe(true)
+    expect(legacyRes.payload.note.headline).toBe('舊版晨報')
+    expect(legacyRes.payload.note.blocks).toBeUndefined()
+  })
+
+  it('returns note: null for unknown custom portfolios after auth without leaking owner note, while keeping auth gate and empty-id owner fallback', async () => {
+    process.env.CRON_SECRET = 'cron-only-secret'
+    process.env.BRIDGE_INTERNAL_TOKEN = 'bridge-operator-token'
+    const { default: handler } = await import('../../api/morning-note.js')
+
+    // 1. Cron-only credential for unknown portfolio MUST still fail auth (401) before returning note: null
+    const unauthRes = createMockResponse()
+    await handler(
+      {
+        method: 'GET',
+        query: { portfolioId: 'p-abc123', portfolioName: '委託人 A', date: '2026-12-23' },
+        headers: {
+          authorization: 'Bearer cron-only-secret',
+          host: 'jcv-dev.example',
+        },
+      },
+      unauthRes
+    )
+    expect(unauthRes.statusCode).toBe(401)
+    expect(unauthRes.payload).toMatchObject({ code: 'missing_auth_claim' })
+
+    // 2. Authorized request for unknown custom portfolio returns note: null / zero-history (no owner leakage)
+    const unknownRes = createMockResponse()
+    await handler(
+      {
+        method: 'GET',
+        query: { portfolioId: 'p-abc123', portfolioName: '委託人 A', date: '2026-12-23' },
+        headers: {
+          authorization: 'Bearer bridge-operator-token',
+          host: 'jcv-dev.example',
+        },
+      },
+      unknownRes
+    )
+    expect(unknownRes.statusCode).toBe(200)
+    expect(unknownRes.payload).toMatchObject({
+      ok: true,
+      status: 'unknown-portfolio',
+      historyStatus: 'zero-history',
+      loadAvailability: 'zero-history',
+      note: null,
+    })
+
+    // 3. Empty portfolioId still resolves to owner ('me')
+    get.mockResolvedValueOnce({
+      stream: toBlobStream({
+        marketDate: '2026-12-23',
+        status: 'fresh',
+        portfolios: {
+          me: {
+            marketDate: '2026-12-23',
+            date: '2026/12/23',
+            headline: '主投組晨報',
+            staleStatus: 'fresh',
+            sections: { todayEvents: [] },
+          },
+        },
+      }),
+    })
+    const ownerRes = createMockResponse()
+    await handler(
+      {
+        method: 'GET',
+        query: { portfolioId: '', date: '2026-12-23' },
+        headers: {
+          authorization: 'Bearer bridge-operator-token',
+          host: 'jcv-dev.example',
+        },
+      },
+      ownerRes
+    )
+    expect(ownerRes.statusCode).toBe(200)
+    expect(ownerRes.payload.portfolioId).toBe('me')
+    expect(ownerRes.payload.note.headline).toBe('主投組晨報')
+  })
 })

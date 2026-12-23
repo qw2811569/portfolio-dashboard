@@ -15,11 +15,15 @@ import {
   loadFixedMarketNoteData,
   resolveHoldingsLastChangedDate,
 } from '../../api/_lib/fixed-market-note-data.js'
-import { listMorningNotePortfolioKeys } from '../../api/_lib/morning-note.js'
+import {
+  listMorningNotePortfolioKeys,
+  MORNING_NOTE_PORTFOLIOS,
+} from '../../api/_lib/morning-note.js'
 import { writeNewsFeed } from '../../api/_lib/news-feed-store.js'
 import { writeValuationSnapshot } from '../../api/_lib/valuation-store.js'
+import { buildFixedMarketNote } from '../../src/lib/fixedMarketNote.js'
 
-const TMP_BASE = '/private/tmp/pd-60-morning-note'
+const TMP_PREFIX = 'pd-60-data-loader-'
 let dataDir
 let origHome
 
@@ -55,8 +59,9 @@ function buildClosePayload(date, prices) {
 }
 
 beforeEach(() => {
-  fs.mkdirSync(TMP_BASE, { recursive: true })
-  dataDir = fs.mkdtempSync(path.join(TMP_BASE, 'data-loader-'))
+  const tmpRoot = os.tmpdir()
+  fs.mkdirSync(tmpRoot, { recursive: true })
+  dataDir = fs.mkdtempSync(path.join(tmpRoot, TMP_PREFIX))
   origHome = process.env.HOME
   vi.stubEnv('HOME', dataDir)
   vi.stubEnv('PD_STORAGE_LOCAL_ONLY', '1')
@@ -271,5 +276,328 @@ describe('api/_lib/fixed-market-note-data', () => {
     expect(loaded.complianceMode).toBe('insider')
     expect(loaded.holdingsSource).toBe('portfolio-holdings')
     expect(loaded.holdings.map((row) => row.code)).toEqual(['2454'])
+  })
+
+  it('discloses stale chips fallback, news, events, and filters stale valuations using real store writers', async () => {
+    await portfolioHoldingsStore.write(LEGACY_HOLDINGS_KEY, [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
+      { code: '2317', name: '鴻海', qty: 1000, cost: 180, type: '股票' },
+    ])
+    await writeClosePrices(
+      '2026-12-22',
+      buildClosePayload('2026-12-22', {
+        2330: { close: 1020, previousClose: 1000 },
+        2317: { close: 195, previousClose: 200 },
+      })
+    )
+    // Chips only on 2026-12-22 and 2026-12-15 (missing 12/21, 12/18)
+    await writeChipsSnapshot('2026-12-15', {
+      date: '2026-12-15',
+      generatedAt: '2026-12-15T14:00:00Z',
+      holdings: { 2330: { verdict: '中性', reason: '量縮' } },
+    })
+    await writeChipsSnapshot('2026-12-22', {
+      date: '2026-12-22',
+      generatedAt: '2026-12-22T14:00:00Z',
+      holdings: { 2330: { verdict: '偏多', reason: '外資連買' } },
+    })
+    // News stopped at 2026-12-17
+    await writeNewsFeed({
+      items: [],
+      collectedAt: '2026-12-17T10:00:00Z',
+    })
+    // Events stopped at 2026-12-10
+    await writeDailyEventsSnapshot({
+      generatedAt: '2026-12-10T08:10:00Z',
+      events: [],
+    })
+    // 2330 valuation fresh; 2317 valuation stale (stopped 2026-06-14)
+    await writeValuationSnapshot('2330', {
+      code: '2330',
+      computedAt: '2026-12-23T07:15:00+08:00',
+      lowerBound: 700,
+      upperBound: 1000,
+      confidence: 'high',
+    })
+    await writeValuationSnapshot('2317', {
+      code: '2317',
+      computedAt: '2026-06-14T23:15:00Z',
+      lowerBound: 200,
+      upperBound: 280,
+      confidence: 'high',
+    })
+
+    const loaded = await loadFixedMarketNoteData({
+      portfolioKey: 'me',
+      targetDate: '2026-12-23',
+      kind: 'morning',
+    })
+    expect(loaded.ok).toBe(true)
+    expect(loaded.previousChipsDate).toBe('2026-12-15')
+    expect(loaded.newsCollectedDate).toBe('2026-12-17')
+    expect(loaded.eventsGeneratedDate).toBe('2026-12-10')
+    expect(Object.keys(loaded.valuations)).toEqual(['2330'])
+
+    const note = buildFixedMarketNote({
+      kind: 'morning',
+      dataDate: loaded.dataDate,
+      closeDate: loaded.closeDate,
+      complianceMode: loaded.complianceMode,
+      holdings: loaded.holdings,
+      closePrices: loaded.closePrices,
+      chips: loaded.chips,
+      chipsDate: loaded.chipsDate,
+      previousChips: loaded.previousChips,
+      previousChipsDate: loaded.previousChipsDate,
+      valuations: loaded.valuations,
+      newsItems: loaded.newsItems,
+      newsCollectedDate: loaded.newsCollectedDate,
+      events: loaded.events,
+      eventsGeneratedDate: loaded.eventsGeneratedDate,
+      eventsStatus: loaded.eventsStatus,
+    })
+
+    expect(note.blocks.find((b) => b.id === 'chips-flips').columns[1]).toBe('12/15')
+    expect(note.blocks.find((b) => b.id === 'news').emptyText).toBe('新聞只到 12/17。')
+    expect(note.blocks.find((b) => b.id === 'events').emptyText).toBe(
+      '事件資料停在 12/10，這幾天有沒有事件不知道。'
+    )
+    expect(note.blocks.find((b) => b.id === 'valuation-outliers').rows.map((r) => r[0])).toEqual([
+      '台積電',
+    ])
+    const missing = note.blocks.find((b) => b.id === 'missing').items
+    expect(missing).toContain('前一個交易日（12/21）沒有籌碼，改跟 12/15 比。')
+    expect(missing).toContain('新聞只到 12/17。')
+    expect(missing).toContain('事件資料停在 12/10，這幾天有沒有事件不知道。')
+    expect(missing).toContain('1 檔持股缺少可用估值，未納入區間比對。')
+    expect(missing).toContain('美股和台指期夜盤還沒接，所以這份只講到 12/22 收盤。')
+  })
+
+  it('rejects unknown portfolios, excludes news rows and closing-day events, reads policyId first, and flags corrupt or degraded files', async () => {
+    await portfolioHoldingsStore.write(LEGACY_HOLDINGS_KEY, [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
+    ])
+    await writeClosePrices(
+      '2026-12-22',
+      buildClosePayload('2026-12-22', {
+        2330: { close: 1020, previousClose: 1000 },
+        2317: { close: 195, previousClose: 200 },
+      })
+    )
+
+    // Unknown/empty portfolio keys must never fall back to owner holdings
+    for (const badKey of ['p-other', '']) {
+      const res = await loadFixedMarketNoteData({
+        portfolioKey: badKey,
+        targetDate: '2026-12-23',
+        kind: 'morning',
+      })
+      expect(res).toMatchObject({ ok: false, failureCode: 'unknown_portfolio' })
+      expect(res.holdings).toBeUndefined()
+    }
+
+    // News rows filtered out and closing excludes targetDate itself
+    await writeDailyEventsSnapshot({
+      generatedAt: '2026-12-22T08:10:00Z',
+      events: [
+        {
+          date: '2026-12-22',
+          title: '台積電 今天的新聞',
+          type: 'news',
+          recordType: 'news',
+          impact: 'medium',
+          stocks: ['2330'],
+        },
+        {
+          date: '2026-12-22',
+          title: '當天的法說',
+          type: 'conference',
+          impact: 'high',
+          stocks: ['2330'],
+        },
+        {
+          date: '2026-12-24',
+          title: '鴻海法說',
+          type: 'conference',
+          impact: 'high',
+          stocks: ['2317'],
+        },
+      ],
+    })
+    const closingLoaded = await loadFixedMarketNoteData({
+      portfolioKey: 'me',
+      targetDate: '2026-12-22',
+      kind: 'closing',
+    })
+    expect(closingLoaded.events.map((e) => e.title)).toEqual(['鴻海法說'])
+
+    // Non-owner reads policyId path first, then flags corrupt JSON or degraded payloads
+    const otherKey = listMorningNotePortfolioKeys().find((key) => key !== 'me')
+    const policyId = MORNING_NOTE_PORTFOLIOS[otherKey].policyId
+    const policyDir = path.join(dataDir, 'portfolios', policyId, 'holdings')
+    fs.mkdirSync(policyDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(policyDir, 'latest.json'),
+      JSON.stringify({
+        holdings: [{ code: '2317', name: '鴻海', qty: 100, cost: 180, type: '股票' }],
+      }),
+      'utf8'
+    )
+    const fromPolicy = await loadFixedMarketNoteData({
+      portfolioKey: otherKey,
+      targetDate: '2026-12-23',
+      kind: 'morning',
+    })
+    expect(fromPolicy.ok).toBe(true)
+    expect(fromPolicy.holdings.map((row) => row.code)).toEqual(['2317'])
+
+    fs.writeFileSync(path.join(policyDir, 'latest.json'), '{broken', 'utf8')
+    const broken = await loadFixedMarketNoteData({
+      portfolioKey: otherKey,
+      targetDate: '2026-12-23',
+      kind: 'morning',
+    })
+    expect(broken).toMatchObject({ ok: false, failureCode: 'holdings_unreadable' })
+
+    fs.writeFileSync(
+      path.join(policyDir, 'latest.json'),
+      JSON.stringify({ degraded: true, holdings: [] }),
+      'utf8'
+    )
+    const degraded = await loadFixedMarketNoteData({
+      portfolioKey: otherKey,
+      targetDate: '2026-12-23',
+      kind: 'morning',
+    })
+    expect(degraded).toMatchObject({ ok: false, failureCode: 'holdings_unreadable' })
+
+    // File with rows where every row is invalid (e.g. string qty with comma) is unreadable, not missing
+    fs.writeFileSync(
+      path.join(policyDir, 'latest.json'),
+      JSON.stringify({ holdings: [{ code: '2317', name: '鴻海', qty: '1,000', cost: 180 }] }),
+      'utf8'
+    )
+    const invalidRows = await loadFixedMarketNoteData({
+      portfolioKey: otherKey,
+      targetDate: '2026-12-23',
+      kind: 'morning',
+    })
+    expect(invalidRows).toMatchObject({ ok: false, failureCode: 'holdings_unreadable' })
+  })
+
+  it('seeds chips walkback from expectedDataDate even when close walks back, and skips code-only ETF valuations', async () => {
+    await portfolioHoldingsStore.write(LEGACY_HOLDINGS_KEY, [
+      { code: '2330', name: '台積電', qty: 100, cost: 900, type: '股票' },
+      { code: '0050', name: '元大台灣50', qty: 100, cost: 180, type: '股票' },
+    ])
+    await writeClosePrices(
+      '2026-12-21',
+      buildClosePayload('2026-12-21', {
+        2330: { close: 1000, previousClose: 990 },
+        '0050': { close: 190, previousClose: 188 },
+      })
+    )
+    await writeChipsSnapshot('2026-12-22', {
+      date: '2026-12-22',
+      generatedAt: '2026-12-22T14:00:00Z',
+      holdings: { 2330: { verdict: '集中', reason: 'ok' } },
+    })
+    await writeValuationSnapshot('0050', {
+      code: '0050',
+      computedAt: '2026-12-23T07:15:00+08:00',
+      lowerBound: 150,
+      upperBound: 220,
+      confidence: 'high',
+    })
+
+    const loaded = await loadFixedMarketNoteData({
+      portfolioKey: 'me',
+      targetDate: '2026-12-23',
+      kind: 'morning',
+    })
+    expect(loaded.ok).toBe(true)
+    expect(loaded.closeDate).toBe('2026-12-21')
+    expect(loaded.chipsDate).toBe('2026-12-22')
+    expect(loaded.valuations).toBeNull()
+  })
+
+  it('returns null for missing, corrupt, or numeric news/events timestamps, while accepting newer backfill dates', async () => {
+    await portfolioHoldingsStore.write(LEGACY_HOLDINGS_KEY, [
+      { code: '2330', name: '台積電', qty: 100, cost: 900, type: '股票' },
+    ])
+    await writeClosePrices(
+      '2026-12-22',
+      buildClosePayload('2026-12-22', { 2330: { close: 1020, previousClose: 1000 } })
+    )
+
+    for (const badValue of ['', undefined, null, 'not-a-date', 1766400000000]) {
+      await writeNewsFeed({ items: [], collectedAt: badValue })
+      await writeDailyEventsSnapshot({ generatedAt: badValue, events: [] })
+      const loaded = await loadFixedMarketNoteData({
+        portfolioKey: 'me',
+        targetDate: '2026-12-23',
+        kind: 'morning',
+      })
+      expect(loaded.ok).toBe(true)
+      expect(loaded.newsCollectedDate).toBeNull()
+      expect(loaded.eventsGeneratedDate).toBeNull()
+
+      const note = buildFixedMarketNote({
+        kind: 'morning',
+        targetDate: loaded.targetDate,
+        expectedDataDate: loaded.expectedDataDate,
+        dataDate: loaded.dataDate,
+        closeDate: loaded.closeDate,
+        holdings: loaded.holdings,
+        closePrices: loaded.closePrices,
+        newsItems: loaded.newsItems,
+        newsCollectedDate: loaded.newsCollectedDate,
+        events: loaded.events,
+        eventsGeneratedDate: loaded.eventsGeneratedDate,
+        eventsStatus: loaded.eventsStatus,
+      })
+      expect(note.blocks.find((b) => b.id === 'news').emptyText).toBe(
+        '新聞檔沒有收集日期，不確定是哪天的。'
+      )
+      expect(note.blocks.find((b) => b.id === 'events').emptyText).toBe(
+        '事件檔沒有產生日期，這幾天有沒有事件不知道。'
+      )
+    }
+
+    // Backfill run for 2026-12-23 when news/events files are already at 2026-12-24
+    await writeNewsFeed({ items: [], collectedAt: '2026-12-24T10:00:00Z' })
+    await writeDailyEventsSnapshot({ generatedAt: '2026-12-24T08:10:00Z', events: [] })
+    const backfillLoaded = await loadFixedMarketNoteData({
+      portfolioKey: 'me',
+      targetDate: '2026-12-23',
+      kind: 'morning',
+    })
+    expect(backfillLoaded.newsCollectedDate).toBe('2026-12-24')
+    expect(backfillLoaded.eventsGeneratedDate).toBe('2026-12-24')
+  })
+
+  it('filters out valuation snapshots whose computedAt is in the future relative to targetDate', async () => {
+    await portfolioHoldingsStore.write(LEGACY_HOLDINGS_KEY, [
+      { code: '2330', name: '台積電', qty: 100, cost: 900, type: '股票' },
+    ])
+    await writeClosePrices(
+      '2026-12-22',
+      buildClosePayload('2026-12-22', { 2330: { close: 1020, previousClose: 1000 } })
+    )
+    await writeValuationSnapshot('2330', {
+      code: '2330',
+      computedAt: '2027-03-01T07:15:00+08:00',
+      lowerBound: 700,
+      upperBound: 1000,
+      confidence: 'high',
+    })
+
+    const loaded = await loadFixedMarketNoteData({
+      portfolioKey: 'me',
+      targetDate: '2026-12-23',
+      kind: 'morning',
+    })
+    expect(loaded.ok).toBe(true)
+    expect(loaded.valuations).toBeNull()
   })
 })

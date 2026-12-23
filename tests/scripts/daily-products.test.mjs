@@ -324,7 +324,17 @@ it.each(['deep-scan', 'server-health'])(
     const date = '2026-12-11'
     put('close-price/' + date + '.json', { date })
     put('snapshot/daily-manifest/2026-12-13.json', { snapshotDate: '2026-12-13' })
-    put('snapshot/morning-note/' + date + '.json', { marketDate: date, status: 'fresh' })
+    put('snapshot/morning-note/' + date + '.json', {
+      marketDate: date,
+      status: 'fresh',
+      portfolios: {
+        me: {
+          format: 'fixed-blocks',
+          staleStatus: 'fresh',
+          blocks: [{ id: 'summary', type: 'summary', text: '1/1 檔有報價。' }],
+        },
+      },
+    })
     put('analysis-history-index.json', {
       reports: [{ expectedMarketDate: date, analysisStatus: 'succeeded' }],
     })
@@ -338,6 +348,28 @@ it.each(['deep-scan', 'server-health'])(
     expect(fetch).not.toHaveBeenCalled()
   }
 )
+it.each([
+  ['missing portfolios', { status: 'fresh' }],
+  [
+    'owner failed while second portfolio is fresh',
+    {
+      status: 'fresh',
+      portfolios: {
+        me: { staleStatus: 'failed', blocks: [] },
+        second: {
+          staleStatus: 'fresh',
+          blocks: [{ id: 'summary', type: 'summary', text: '1/1 檔有報價。' }],
+        },
+      },
+    },
+  ],
+])('server-health fails morning-note when %s', async (_, saved) => {
+  const date = '2026-12-11'
+  put('snapshot/morning-note/' + date + '.json', { marketDate: date, ...saved })
+  await executeJob('server-health', { now, root, day })
+  const { checks } = JSON.parse(read('server-health/' + day + '.json'))
+  expect(checks.find((item) => item.id === 'morning-note').status).toBe('fail')
+})
 it.each([
   ['no roster', { stockCodes: [] }],
   ['no usable fetch', { stockCodes: [code], stats: { finmindAttempted: 1, finmindFailed: 1 } }],
@@ -427,6 +459,30 @@ vi.mock('../../api/_lib/ai-provider.js', async (original) => ({
   }),
 }))
 it('writes a morning note without Blob or HTTP self calls', async () => {
+  const prevDay = '2026-12-11'
+  const ts = `${prevDay}T13:30:00+08:00`
+  put(`close-price/${prevDay}.json`, {
+    date: prevDay,
+    asOf: ts,
+    basis: 'shioaji-raw',
+    prices: { [code]: { close: 100, previousClose: 98, ts, exchange: 'TSE' } },
+    errors: [],
+    meta: {
+      source: 'shioaji',
+      sourceUniverse: 'active',
+      collector: 'fixture',
+      collectedAt: `${prevDay}T14:00:00.000Z`,
+      universeCount: 1,
+      trackedTotal: 1,
+      skippedNonEquity: 0,
+      noDataSkips: 0,
+      noDataSkipCodes: [],
+      diagnostics: 0,
+      priceCount: 1,
+      errorCount: 0,
+      readOnly: { SHIOAJI_READONLY: 'true', SHIOAJI_ALLOW_ORDER: 'false' },
+    },
+  })
   await twice('morning-note', 'snapshot/morning-note/' + day + '.json')
 }, 20000)
 it('checks the latest chips snapshot', async () => {

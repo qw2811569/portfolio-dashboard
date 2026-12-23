@@ -1,5 +1,6 @@
 import { CLOSED_EVENT_STATUSES, DEFAULT_REVIEW_FORM, EVENT_HISTORY_LIMIT } from '../constants.js'
 import { STOCK_META } from '../seedData.js'
+import { APP_LABELS } from './appMessages.js'
 import { normalizeBrainEvidenceRefs } from './brainEvidenceRefs.js'
 import { matchesTaipeiCalendarDay, todayStorageDate } from './datetime.js'
 import { getEventTypeLabel, inferEventType, shouldEventNeedThesisReview } from './eventTypeMeta.js'
@@ -342,6 +343,10 @@ export function inferEventActual(priceAtEvent, priceAtExit, weights = null) {
   return classifyEventReturnPct(pct)
 }
 
+export function isAutoNeutralEvent(event) {
+  return Boolean(event?.source) && event?.pred === 'neutral'
+}
+
 /**
  * @param {any} event
  * @param {any} priceAtExit
@@ -349,6 +354,7 @@ export function inferEventActual(priceAtEvent, priceAtExit, weights = null) {
  */
 export function autoReviewEvent(event, priceAtExit, { today } = {}) {
   if (!event || event.status !== 'tracking') return null
+  if (event.recordType === 'news' || isAutoNeutralEvent(event)) return null
   if (!event.pred) return null
   if (!event.priceAtEvent || Object.keys(event.priceAtEvent).length === 0) return null
   if (!priceAtExit || Object.keys(priceAtExit).length === 0) return null
@@ -569,8 +575,14 @@ export function inferImpact(event) {
 
 export function normalizeEventRecord(event) {
   if (!event || typeof event !== 'object') return null
-  const status =
-    event.status === 'tracking' ? 'tracking' : isClosedEvent(event) ? 'closed' : 'pending'
+  const isStoredAutoReviewedNeutral = event.autoReviewed === true && event.pred === 'neutral'
+  const status = isStoredAutoReviewedNeutral
+    ? 'closed'
+    : event.status === 'tracking'
+      ? 'tracking'
+      : isClosedEvent(event)
+        ? 'closed'
+        : 'pending'
   const priceAtEvent = normalizePriceRecord(event.priceAtEvent, event)
   const priceAtExit = normalizePriceRecord(event.priceAtExit, event)
   const reviewDate = event.reviewDate || null
@@ -633,7 +645,19 @@ export function normalizeEventRecord(event) {
     actual: actual || null,
     actualNote: event.actualNote || '',
     stockOutcomes,
-    correct: typeof event.correct === 'boolean' ? event.correct : null,
+    ...(isStoredAutoReviewedNeutral
+      ? {
+          autoReviewed: false,
+          autoClosed: true,
+          autoClosedReason: APP_LABELS.eventClosedWithoutPrediction,
+          verificationStatus: 'not-applicable',
+        }
+      : {}),
+    correct: isStoredAutoReviewedNeutral
+      ? null
+      : typeof event.correct === 'boolean'
+        ? event.correct
+        : null,
     lessons: event.lessons || '',
     reviewDate,
     // Catalyst fields (backward compatible)

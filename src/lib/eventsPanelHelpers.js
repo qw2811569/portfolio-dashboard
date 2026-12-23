@@ -117,8 +117,10 @@ export function getPredictionMeta(
     return { label: '正向催化', color: C.textSec, bg: alpha(C.charcoal, '08') }
   if (event?.pred === 'down')
     return { label: '負向風險', color: C.textSec, bg: alpha(C.charcoal, '08') }
-  if (event?.pred === 'neutral')
+  if (event?.pred === 'neutral') {
+    if (event?.source) return null
     return { label: '中性記錄', color: C.textSec, bg: alpha(C.charcoal, '08') }
+  }
   return null
 }
 

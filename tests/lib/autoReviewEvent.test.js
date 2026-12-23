@@ -5,6 +5,7 @@ import {
   eventDirectionsMatch,
   inferEventActual,
   normalizeEventDirectionLabel,
+  normalizeEventRecord,
 } from '../../src/lib/eventUtils.js'
 import { feedbackToKnowledge } from '../../src/lib/backtestRuntime.js'
 
@@ -163,5 +164,43 @@ describe('autoReviewEvent', () => {
     const event = { ...baseEvent, status: 'closed' }
     const result = autoReviewEvent(event, { 2330: 600 }, { today: '2026/04/12' })
     expect(result).toBeNull()
+  })
+
+  it('C-fix-14 item 2: never scores auto-neutral events or news, and converts stored autoReviewed neutral events while keeping pred', () => {
+    const autoRev = {
+      ...baseEvent,
+      id: 'rev-2026-12-10',
+      source: 'auto-calendar',
+      recordType: 'event',
+      pred: 'neutral',
+      priceAtEvent: { 2330: 100 },
+    }
+    expect(autoReviewEvent(autoRev, { 2330: 103 }, { today: '2026/12/24' })).toBeNull()
+    expect(autoReviewEvent(autoRev, { 2330: 100.5 }, { today: '2026/12/24' })).toBeNull()
+    expect(
+      autoReviewEvent(
+        { ...baseEvent, source: 'finmind-news', recordType: 'news' },
+        { 2330: 620 },
+        { today: '2026/12/24' }
+      )
+    ).toBeNull()
+
+    const converted = normalizeEventRecord({
+      ...autoRev,
+      status: 'closed',
+      autoReviewed: true,
+      correct: false,
+      actual: 'up',
+    })
+    expect(converted).toMatchObject({
+      status: 'closed',
+      recordType: 'event',
+      pred: 'neutral',
+      correct: null,
+      autoReviewed: false,
+      autoClosed: true,
+      autoClosedReason: '日期已過，沒有寫預測，不判對錯',
+      verificationStatus: 'not-applicable',
+    })
   })
 })

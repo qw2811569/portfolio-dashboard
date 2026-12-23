@@ -825,5 +825,69 @@ describe('useEventLifecycleSync', () => {
       await new Promise((r) => setTimeout(r, 100))
       expect(setNewsEvents).not.toHaveBeenCalled()
     })
+
+    it('C-fix-14 item 2: closes past auto-neutral monthly revenue without scoring and still scores pred=up', async () => {
+      const autoRev = {
+        id: 'rev-2026-12-10',
+        title: '12/10 公布截止｜2026/11 月營收',
+        source: 'auto-calendar',
+        recordType: 'event',
+        eventType: 'earnings',
+        status: 'tracking',
+        pred: 'neutral',
+        stocks: ['台積電 2330'],
+        date: '2026/12/10',
+        eventDate: '2026/12/10',
+        trackingStart: '2026/12/10',
+        priceAtEvent: { 2330: 100 },
+      }
+      const { event: closedPlus3 } = await sync(autoRev, {
+        today: '2026-12-24',
+        getMarketQuotesForCodes: quotes(103, '2026-12-24'),
+      })
+      expect(closedPlus3).toMatchObject({
+        status: 'closed',
+        pred: 'neutral',
+        correct: null,
+        autoClosed: true,
+        autoClosedReason: '日期已過，沒有寫預測，不判對錯',
+        verificationStatus: 'not-applicable',
+      })
+
+      const { event: closedPlus05 } = await sync(autoRev, {
+        today: '2026-12-24',
+        getMarketQuotesForCodes: quotes(100.5, '2026-12-24'),
+      })
+      expect(closedPlus05).toMatchObject({
+        status: 'closed',
+        pred: 'neutral',
+        correct: null,
+        autoClosed: true,
+        autoClosedReason: '日期已過，沒有寫預測，不判對錯',
+        verificationStatus: 'not-applicable',
+      })
+
+      const { event: scoredUp } = await sync(
+        {
+          ...autoRev,
+          id: 'rev-2026-12-10-up',
+          pred: 'up',
+          priceHistory: [
+            { date: '2026-12-10', prices: { 2330: 100 } },
+            { date: '2026-12-11', prices: { 2330: 101 } },
+            { date: '2026-12-14', prices: { 2330: 102 } },
+          ],
+        },
+        {
+          today: '2026-12-24',
+          getMarketQuotesForCodes: quotes(103, '2026-12-24'),
+        }
+      )
+      expect(scoredUp).toMatchObject({
+        status: 'closed',
+        autoReviewed: true,
+        correct: true,
+      })
+    })
   })
 })

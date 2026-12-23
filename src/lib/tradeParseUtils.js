@@ -7,6 +7,7 @@ import { formatTaipeiClockHHMM } from './datetime.js'
 // the dossier via `useTradeCaptureRuntime → upsertTargetReport`.
 import { toNullableNumber } from './numericUtils.js'
 import { parseTargetReportDay } from './targetEligibility.js'
+import { readQuantityUnit } from './tradeTableHeader.js'
 
 const DATE_FALLBACK_WARNING = '日期無法解析，已用今天'
 const HOLDING_SKIPPED_WARNING = '庫存(非成交)已略過'
@@ -75,11 +76,6 @@ export function normalizeTradeNumber(value) {
   return normalized != null ? normalized : 0
 }
 
-function normalizeTradeQtyUnit(value) {
-  const raw = normalizeTradeNumericText(value).trim().toLowerCase()
-  return /^(?:張|lots?)$/.test(raw) ? 'lots' : CANONICAL_QTY_UNIT
-}
-
 function resolveSourceIndex(row, fallbackIndex) {
   return Number.isInteger(row?.sourceIndex) && row.sourceIndex >= 0
     ? row.sourceIndex
@@ -123,7 +119,25 @@ function normalizeDateParts(year, month, day) {
   return canonicalSlashDate(year, month, day)
 }
 
-function normalizeDateCandidate(value, fallbackYear) {
+// A month and a day alone mean the latest such date that has already come.
+function latestDateNotAfter(month, day, today) {
+  const thisYear = toNullableNumber(today.slice(0, 4)) ?? 0
+  // 2/29 comes back after four years, or eight around 2100.
+  for (let year = thisYear; year >= thisYear - 8; year -= 1) {
+    const date = normalizeDateParts(year, month, day)
+    if (date && date <= today) return date
+  }
+  return null
+}
+
+// 26/12/22 is 2026 and 99/12/22 is 民國 99 (2010): whichever has already come. Neither: not a date.
+function resolveShortYear(year, month, day, today) {
+  const candidates = [2000 + year, 1911 + year].map((full) => normalizeDateParts(full, month, day))
+  return candidates.find((date) => date && date >= '2000/01/01' && date <= today) ?? null
+}
+
+/** @param {unknown} value @param {string} today YYYY/MM/DD, what a date without a full year is read against */
+function normalizeDateCandidate(value, today) {
   if (value instanceof Date) {
     if (Number.isNaN(value.getTime())) return null
     return canonicalSlashDate(value.getFullYear(), value.getMonth() + 1, value.getDate())
@@ -162,6 +176,12 @@ function normalizeDateCandidate(value, fallbackYear) {
   const rocYearMatch = raw.match(/^(\d{1,3})[/-](\d{1,2})[/-](\d{1,2})$/)
   if (rocYearMatch) {
     const rocYear = Number(rocYearMatch[1])
+    if (rocYearMatch[1].length < 3) {
+      // One digit is a month or a day in some other order, never a year.
+      return rocYearMatch[1].length === 2
+        ? resolveShortYear(rocYear, Number(rocYearMatch[2]), Number(rocYearMatch[3]), today)
+        : null
+    }
     if (rocYear >= 1 && rocYear <= 300) {
       return normalizeDateParts(rocYear + 1911, Number(rocYearMatch[2]), Number(rocYearMatch[3]))
     }
@@ -190,7 +210,7 @@ function normalizeDateCandidate(value, fallbackYear) {
 
   const monthDayMatch = raw.match(/^(\d{1,2})[/-](\d{1,2})$/)
   if (monthDayMatch) {
-    return normalizeDateParts(fallbackYear, Number(monthDayMatch[1]), Number(monthDayMatch[2]))
+    return latestDateNotAfter(Number(monthDayMatch[1]), Number(monthDayMatch[2]), today)
   }
 
   // SWEEP-40 R2: extract an embedded date from noisy text (prefix/suffix/time). The 4-digit-TRAILING-year
@@ -202,7 +222,7 @@ function normalizeDateCandidate(value, fallbackYear) {
     /(\d{4}[/-]\d{1,2}[/-]\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{4}|\d{1,3}[/-]\d{1,2}[/-]\d{1,2}|\b\d{8}\b|\b\d{7}\b|\b\d{1,2}[/-]\d{1,2}\b)/
   )
   if (extracted?.[1] && extracted[1] !== raw) {
-    return normalizeDateCandidate(extracted[1], fallbackYear)
+    return normalizeDateCandidate(extracted[1], today)
   }
 
   const parsed = new Date(raw)
@@ -215,17 +235,15 @@ function normalizeDateCandidate(value, fallbackYear) {
 
 function normalizeFallbackDate(fallbackDate = toSlashDate()) {
   const current = toSlashDate()
-  const fallbackYear = Number(String(current).slice(0, 4)) || new Date().getFullYear()
-  return normalizeDateCandidate(fallbackDate, fallbackYear) || current
+  return normalizeDateCandidate(fallbackDate, current) || current
 }
 
-function normalizeTradeDateInfo(value, fallbackDate = toSlashDate()) {
+function normalizeTradeDateInfo(value, fallbackDate = toSlashDate(), today = fallbackDate) {
   const fallback = normalizeFallbackDate(fallbackDate)
-  const fallbackYear = Number(fallback.slice(0, 4))
   const raw = String(value || '').trim()
   if (!raw) return { date: fallback, usedFallback: false }
 
-  const normalized = normalizeDateCandidate(value, fallbackYear)
+  const normalized = normalizeDateCandidate(value, normalizeFallbackDate(today))
   if (normalized) return { date: normalized, usedFallback: false }
 
   return { date: fallback, usedFallback: true, warning: DATE_FALLBACK_WARNING }
@@ -263,6 +281,15 @@ export function classifyTradeAction(value) {
     return { action: '', kind: 'holding', needsActionConfirmation: false }
   }
   return { action: '', kind: 'unknown', needsActionConfirmation: true }
+}
+
+/** The direction of a row, where a negative quantity means a sale unless the row says it was a buy. */
+export function readTradeDirection(value, signedQty) {
+  const written = classifyTradeAction(value)
+  if (!(signedQty < 0) || written.kind === 'holding') return written
+  return written.action === '買進'
+    ? { action: '', kind: 'unknown', needsActionConfirmation: true }
+    : { action: '賣出', kind: 'trade', needsActionConfirmation: false }
 }
 
 export function normalizeTradeAction(value) {
@@ -323,7 +350,18 @@ function normalizeIncomingRowWarning(warning) {
   return normalized
 }
 
-function normalizeTradeRow(row, fallbackDate, index, rowWarnings, options = {}) {
+/**
+ * Every reader (text, table, screenshot, manual form) passes through here, so this is where a row is
+ * marked for what was not written: `qtyUnitAssumed` and `dateAssumed`. A reader that says nothing
+ * about the unit gets the mark.
+ */
+function normalizeTradeRow(
+  row,
+  { fallbackDate, today, hasBatchDate },
+  index,
+  rowWarnings,
+  options
+) {
   if (!row || typeof row !== 'object') return null
 
   const sourceIndex = resolveSourceIndex(row, index)
@@ -337,26 +375,24 @@ function normalizeTradeRow(row, fallbackDate, index, rowWarnings, options = {}) 
     return null
   }
   const rawQty = row.qty ?? row.quantity ?? row.shares ?? row.volume
+  const rawUnit = row.qtyUnit ?? row.quantityUnit ?? row.quantity_unit ?? row.unit
   // "1張" with no unit field is still one lot: the unit is in the figure itself.
-  const sourceQtyUnit = /(?:張|\blots?)\s*$/i.test(normalizeTradeNumericText(rawQty))
-    ? 'lots'
-    : normalizeTradeQtyUnit(row.qtyUnit ?? row.quantityUnit ?? row.quantity_unit ?? row.unit)
-  const signedQty = normalizeTradeNumeric(rawQty) * (sourceQtyUnit === 'lots' ? 1000 : 1)
-  const classifiedAction = classifyTradeAction(rawAction)
-  const actionInfo =
-    signedQty < 0
-      ? { action: '賣出', kind: 'trade', needsActionConfirmation: false }
-      : classifiedAction
+  const writtenUnit =
+    readQuantityUnit(normalizeTradeNumericText(rawQty)) ??
+    readQuantityUnit(normalizeTradeNumericText(rawUnit))
+  const signedQty = normalizeTradeNumeric(rawQty) * (writtenUnit === 'lots' ? 1000 : 1)
+  const actionInfo = readTradeDirection(rawAction, signedQty)
   if (actionInfo.kind === 'holding') {
     pushRowWarning(rowWarnings, row, index, HOLDING_SKIPPED_WARNING)
     return null
   }
 
   const rawDate = row.date ?? row.tradeDate ?? row.trade_date ?? row.transactionDate
-  const dateInfo = normalizeTradeDateInfo(rawDate, fallbackDate)
+  const dateInfo = normalizeTradeDateInfo(rawDate, fallbackDate, today)
   if (dateInfo.usedFallback) {
     pushRowWarning(rowWarnings, row, index, DATE_FALLBACK_WARNING)
   }
+  const isDateAssumed = Boolean(row.dateAssumed) || (!String(rawDate ?? '').trim() && !hasBatchDate)
 
   const amount = row.amount ?? row.value ?? row.total
   const fee = row.fee ?? row.commission
@@ -380,6 +416,12 @@ function normalizeTradeRow(row, fallbackDate, index, rowWarnings, options = {}) 
     confidence: normalizeConfidence(row.confidence ?? row.conf),
     needsActionConfirmation:
       actionInfo.needsActionConfirmation || Boolean(row.needsActionConfirmation),
+    ...(writtenUnit ? {} : { qtyUnitAssumed: true }),
+    ...(isDateAssumed ? { dateAssumed: true } : {}),
+    ...(toNullableNumber(row.statedAmount) != null ? { statedAmount: row.statedAmount } : {}),
+    ...(Array.isArray(row.otherCodes) && row.otherCodes.length > 0
+      ? { otherCodes: row.otherCodes.map(String) }
+      : {}),
   }
 }
 
@@ -458,7 +500,9 @@ function normalizeTargetPriceUpdate(update, invalidWarnings) {
 }
 
 export function normalizeTradeParseResult(raw, fallbackDate = toSlashDate()) {
-  const tradeDate = normalizeTradeDate(raw?.tradeDate, fallbackDate)
+  const batchDate = normalizeTradeDateInfo(raw?.tradeDate, fallbackDate)
+  const tradeDate = batchDate.date
+  const hasBatchDate = Boolean(String(raw?.tradeDate ?? '').trim()) && !batchDate.usedFallback
   const hasTrades = Array.isArray(raw?.trades)
   const hasTransactions = Array.isArray(raw?.transactions)
   const hasHoldings = Array.isArray(raw?.holdings)
@@ -479,7 +523,13 @@ export function normalizeTradeParseResult(raw, fallbackDate = toSlashDate()) {
   const trades = Array.isArray(rawTrades)
     ? rawTrades
         .map((row, index) =>
-          normalizeTradeRow(row, tradeDate, index, rowWarnings, { missingActionIsHolding })
+          normalizeTradeRow(
+            row,
+            { fallbackDate: tradeDate, today: fallbackDate, hasBatchDate },
+            index,
+            rowWarnings,
+            { missingActionIsHolding }
+          )
         )
         .filter(Boolean)
     : []

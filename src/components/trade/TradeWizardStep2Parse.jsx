@@ -1,6 +1,8 @@
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { formatTradeBlockReasonHuman } from './tradeMessages.js'
 import { toNullableNumber } from '../../lib/numericUtils.js'
+import { LOT_ISSUE } from '../../lib/tradeParser.js'
+import { isTradeRowSettled } from '../../lib/tradeRowCheck.js'
 
 const DASH = '—'
 const INVALID_TRADE_NUMERIC_WARNING = '股數/價格無效，將略過'
@@ -90,6 +92,11 @@ export default function TradeWizardStep2Parse({
   hasUnconfirmedActions = false,
   notice = '',
   rowWarnings = [],
+  // One entry per trade: what the shared check found, and the trade read back as a sentence.
+  rowProblems = [],
+  readbacks = [],
+  onCheckTrade = null,
+  checkBlockReason = '',
   // B-NEW-001 (full-sweep 2026-05-25): note state lifted to
   // `TradeWizard.jsx` so it survives Back/Next + flows into
   // `persistTradeApply` as `tradeNote`. Both props optional: if the
@@ -106,7 +113,7 @@ export default function TradeWizardStep2Parse({
   const unconfirmedActionCount = trades.filter((trade) => trade?.needsActionConfirmation).length
   const nextBlockReason = hasUnconfirmedActions
     ? formatTradeBlockReasonHuman(unconfirmedActionCount)
-    : invalidTradeBlockReason
+    : invalidTradeBlockReason || checkBlockReason
   const isNoteEnabled = typeof onChangeTradeNote === 'function'
   const mobileTouchStyle = isMobile ? { minHeight: 44 } : undefined
 
@@ -122,15 +129,15 @@ export default function TradeWizardStep2Parse({
         {trades.map((trade, index) => {
           const action = displayAction(trade.action)
           const numericWarning = readNumericWarning(trade)
-          // The reader's own words about this row. A missing figure already has its warning below.
-          const readWarning = numericWarning
-            ? ''
-            : rowWarnings
-                .filter(
-                  (warning) => warning?.sourceRowId && warning.sourceRowId === trade.sourceRowId
-                )
-                .flatMap((warning) => warning.issues || [])
-                .join('、')
+          // What does not fit about this row. A missing figure already has its warning below, and such
+          // a row is not applied.
+          const problems = numericWarning ? [] : (rowProblems[index] ?? [])
+          // Lots turned into shares because the table said so: worth saying, nothing to confirm.
+          const isLotRow = rowWarnings.some(
+            (warning) =>
+              warning?.sourceRowId === trade.sourceRowId && warning.issues?.includes(LOT_ISSUE)
+          )
+          const notes = isLotRow && !numericWarning ? [LOT_ISSUE, ...problems] : problems
           return (
             <div
               key={`${trade.code}-${index}`}
@@ -150,6 +157,7 @@ export default function TradeWizardStep2Parse({
                       // app's canonical 'YYYY/MM/DD' so edited dates match parsed
                       // ones everywhere (Qwen Batch A #2). Empty → '' → fallback.
                       date: event.target.value ? event.target.value.replace(/-/g, '/') : '',
+                      dateAssumed: false,
                     })
                   }
                 />
@@ -195,7 +203,10 @@ export default function TradeWizardStep2Parse({
                     step="1"
                     value={trade.qty ?? ''}
                     style={mobileTouchStyle}
-                    onChange={(event) => onChangeTrade(index, { qty: event.target.value })}
+                    onChange={(event) =>
+                      // The field says 股, so a figure typed here has its unit.
+                      onChangeTrade(index, { qty: event.target.value, qtyUnitAssumed: false })
+                    }
                   />
                   <span>股</span>
                 </label>
@@ -228,9 +239,30 @@ export default function TradeWizardStep2Parse({
                   未指定動作，請確認這筆是買進或賣出。
                 </div>
               ) : null}
-              {readWarning ? (
+              {readbacks[index] ? (
+                <p data-testid="trade-row-readback" className="trade-parse-readback" role="cell">
+                  {readbacks[index]}
+                </p>
+              ) : null}
+              {notes.length > 0 ? (
                 <div data-testid="trade-row-read-warning" className="trade-action-warning">
-                  {readWarning}
+                  <ul className="trade-row-problems">
+                    {notes.map((note) => (
+                      <li key={note}>{note}</li>
+                    ))}
+                  </ul>
+                  {problems.length > 0 ? (
+                    <label className="trade-row-check">
+                      <input
+                        type="checkbox"
+                        data-testid="trade-row-check"
+                        aria-label={`第 ${index + 1} 筆，我核對過這筆`}
+                        checked={isTradeRowSettled(trade, problems)}
+                        onChange={(event) => onCheckTrade?.(index, event.target.checked)}
+                      />
+                      <span>我核對過這筆</span>
+                    </label>
+                  ) : null}
                 </div>
               ) : null}
               {numericWarning ? (
@@ -265,6 +297,13 @@ export default function TradeWizardStep2Parse({
         />
       </div>
 
+      {checkBlockReason ? (
+        <p data-testid="trade-check-block-reason" className="trade-check-block-reason">
+          {/* safe-error-render: curated local Chinese copy, not an Error.message */}
+          {checkBlockReason}。
+        </p>
+      ) : null}
+
       <div className="trade-action-row trade-action-row-between">
         <button type="button" className="btn ghost" onClick={onBack}>
           ← 退回上傳
@@ -275,7 +314,12 @@ export default function TradeWizardStep2Parse({
           className="btn primary"
           aria-label="跳過備忘，先看預覽"
           onClick={onNext}
-          disabled={!trades.length || hasUnconfirmedActions || !hasApplicableTrades}
+          disabled={
+            !trades.length ||
+            hasUnconfirmedActions ||
+            !hasApplicableTrades ||
+            Boolean(checkBlockReason)
+          }
           title={nextBlockReason}
         >
           看部位變動 →

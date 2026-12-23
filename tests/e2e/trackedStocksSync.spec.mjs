@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import { readTrackedStocksForPortfolio } from '../../api/_lib/tracked-stocks.js'
 import { DEFAULT_UPLOAD_FIXTURE_PATH, PORTFOLIO_BASE_URL } from './support/qaHelpers.mjs'
 import { maybeAcceptTradeDisclaimer } from './support/tradeHelpers.mjs'
+import { tickCheckedTradeRows } from './support/tradeWizardSteps.mjs'
 
 const baseUrl = new URL(PORTFOLIO_BASE_URL)
 const baseOrigin = `${baseUrl.protocol}//${baseUrl.host}`
@@ -54,6 +55,7 @@ test('trade route syncs tracked stocks into blob and shows last-synced badge', a
   await page.getByTestId('manual-trade-submit-btn').click()
 
   await expect(page.getByRole('button', { name: '跳過備忘，先看預覽' })).toBeVisible()
+  await tickCheckedTradeRows(page)
 
   const syncResponsePromise = page.waitForResponse(
     (response) =>

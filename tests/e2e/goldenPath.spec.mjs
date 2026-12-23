@@ -8,6 +8,7 @@ import {
   savePageScreenshot,
 } from './support/qaHelpers.mjs'
 import { maybeAcceptTradeDisclaimer } from './support/tradeHelpers.mjs'
+import { tickCheckedTradeRows } from './support/tradeWizardSteps.mjs'
 
 const STEP_WAIT_MS = 1800
 const GOLDEN_PATH_IGNORED_RESPONSE_PATTERNS = [
@@ -392,6 +393,7 @@ test('golden path smoke covers holdings, research, events, news, daily, log, upl
       )
     ).toBeVisible()
 
+    await tickCheckedTradeRows(page)
     const skipMemoButton = await requireLocator(
       'missing skip memo button',
       page.getByTestId('skip-memo-btn'),

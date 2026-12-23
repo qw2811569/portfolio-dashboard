@@ -126,6 +126,19 @@ describe('hooks/usePortfolioPanelsContextComposer.js', () => {
     mockFetchOfficialClosePrices.mockResolvedValue({ prices: {}, asOf: null })
   })
 
+  it('gives the trade page what its row check compares with: the watchlist and the Taipei date', () => {
+    const watchlist = [{ code: '0050', name: '元大台灣50', price: 195 }]
+    const { result } = renderComposer({ watchlist })
+    expect(result.current.portfolioPanelsData.trade.watchlist).toBe(watchlist)
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-12-22T17:00:00Z'))
+      expect(result.current.portfolioPanelsActions.trade.toSlashDate()).toBe('2026/12/23')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('PR-H propagates the dated-only rate and breakdown to dashboard and daily', () => {
     const { result } = renderComposer({
       analysisHistory: [

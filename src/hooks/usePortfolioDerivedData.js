@@ -1928,7 +1928,7 @@ export function usePortfolioDerivedData({
     hasIncompletePnl,
     hasIncompleteMetrics,
     todayTotalPnl,
-    // #46: the hero's `較昨日收盤` needs the PRIOR-CLOSE denominator, which only this metric has.
+    // #46: the hero's `較前一交易日收盤` needs the PRIOR-CLOSE denominator, which only this metric has.
     // Exposed at the top level because the hero reads the active portfolio, not the overview rows.
     todayRetPct: todayMetrics.todayRetPct,
     todayPnlHasPriceData: todayMetrics.hasPriceData,

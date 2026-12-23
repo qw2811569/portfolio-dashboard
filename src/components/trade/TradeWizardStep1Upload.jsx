@@ -185,11 +185,12 @@ export default function TradeWizardStep1Upload({
           aria-label="貼上成交內容"
           value={text}
           onChange={(event) => setText(event.target.value)}
-          placeholder="例如：買進 2330 台積電 1張 @ 950"
+          placeholder="例如：12/22 買進 2330 台積電 1張 @ 950"
         />
         <p className="trade-manual-hint">
-          一行一筆，要有代號、買賣、數量和成交價。1 張算 1000 股。數量寫上張或股、價格寫上元，
-          才不會讀反，例如：買進 2330 台積電 1000股 950元。
+          一行一筆，要有日期、代號、買賣、數量和成交價。1 張算 1000 股。數量寫上張或股、價格寫上元，
+          才不會讀反，例如：12/22 買進 2330 台積電 1000股
+          950元。沒寫日期會先當成今天，沒寫單位會先當成股，那筆要你核對過才能套用。
         </p>
         <button
           data-testid="trade-wizard-parse-text-btn"

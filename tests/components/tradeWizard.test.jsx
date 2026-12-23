@@ -47,6 +47,14 @@ function mockMatchMedia(matches) {
   })
 }
 
+// The owner ticks every row the check asks about, then goes on. Tests about something else use this.
+function checkRowsAndPreview() {
+  for (const box of screen.queryAllByTestId('trade-row-check')) {
+    if (!box.checked) fireEvent.click(box)
+  }
+  fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+}
+
 describe('components/TradeWizard', () => {
   beforeEach(() => {
     window.localStorage.clear()
@@ -95,7 +103,7 @@ describe('components/TradeWizard', () => {
     const parsedDateInput = screen.getByLabelText('第 1 筆成交日期')
     expect(parsedDateInput).toHaveValue('2026-06-13')
     fireEvent.change(parsedDateInput, { target: { value: '2026-06-14' } })
-    fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+    checkRowsAndPreview()
 
     expect(screen.getByTestId('trade-preview-panel')).toBeInTheDocument()
     expect(screen.getByText('聯發科')).toBeInTheDocument()
@@ -139,7 +147,7 @@ describe('components/TradeWizard', () => {
     fireEvent.change(screen.getByTestId('manual-trade-qty-input'), { target: { value: '120' } })
     fireEvent.change(screen.getByTestId('manual-trade-price-input'), { target: { value: '960' } })
     fireEvent.click(screen.getByTestId('manual-trade-submit-btn'))
-    fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+    checkRowsAndPreview()
 
     expect(screen.getByTestId('trade-preview-block-reason')).toHaveTextContent(
       '2330 台積電 賣出 120 股，但目前持有 100 股。'
@@ -178,7 +186,7 @@ describe('components/TradeWizard', () => {
     fireEvent.click(screen.getByTestId('trade-wizard-parse-text-btn'))
     expect(screen.getAllByTestId('trade-wizard-trade-row')).toHaveLength(10)
 
-    fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+    checkRowsAndPreview()
 
     const staleSellCheckbox = screen.getByRole('checkbox', {
       name: /排除.*2330.*台積電/,
@@ -243,7 +251,7 @@ describe('components/TradeWizard', () => {
       '2454 聯發科：讀不出股數，請補上'
     )
 
-    fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+    checkRowsAndPreview()
 
     const summaryCell = screen.getByText('新增筆數').parentElement
     expect(summaryCell).toHaveTextContent('1')
@@ -273,7 +281,7 @@ describe('components/TradeWizard', () => {
     expect(screen.getByLabelText('第 1 筆股數')).toHaveValue(1000)
     expect(screen.getByLabelText('第 1 筆成交價')).toHaveValue(950)
     expect(screen.getByTestId('trade-parse-notice')).toHaveTextContent(
-      '第 2 行讀不出來，沒有列入：「買進 聯發科 1張 1200」（看不出哪個數字是股票代號）'
+      '第 2 行讀不出來，沒有列入：「買進 聯發科 1張 1200」（看不出哪個數字是股票代號，請把代號寫在最前面，例如 2330 買進 1000股 950元）'
     )
   })
 
@@ -328,7 +336,7 @@ describe('components/TradeWizard', () => {
     fireEvent.change(screen.getByLabelText('第 1 筆成交價'), { target: { value: '960' } })
 
     expect(screen.queryByTestId('trade-row-warning')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+    checkRowsAndPreview()
 
     expect(screen.getByTestId('trade-preview-panel')).toBeInTheDocument()
     expect(screen.getByText('+200 股')).toBeInTheDocument()
@@ -371,7 +379,7 @@ describe('components/TradeWizard', () => {
     const noteTextarea = screen.getByTestId('trade-note-textarea')
     fireEvent.change(noteTextarea, { target: { value: 'A 號標的的關鍵理由' } })
 
-    fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+    checkRowsAndPreview()
     fireEvent.click(screen.getByTestId('trade-confirm-btn'))
 
     await waitFor(() => {
@@ -398,7 +406,7 @@ describe('components/TradeWizard', () => {
       /** @type {HTMLTextAreaElement} */ (screen.getByTestId('trade-note-textarea')).value
     ).toBe('')
 
-    fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+    checkRowsAndPreview()
     fireEvent.click(screen.getByTestId('trade-confirm-btn'))
 
     await waitFor(() => {
@@ -582,10 +590,9 @@ describe('components/TradeWizard', () => {
     fireEvent.change(screen.getByLabelText('第 1 筆方向'), { target: { value: '買進' } })
 
     expect(screen.queryByTestId('trade-action-warning')).not.toBeInTheDocument()
-    const confirmedNextButton = screen.getByTestId('trade-wizard-to-preview')
-    expect(confirmedNextButton).toBeEnabled()
-
-    fireEvent.click(confirmedNextButton)
+    // The direction is settled. The unknown code is a separate question, with its own box.
+    expect(screen.getByTestId('trade-wizard-to-preview')).toBeDisabled()
+    checkRowsAndPreview()
 
     expect(screen.getByTestId('trade-preview-panel')).toBeInTheDocument()
     expect(screen.getByTestId('trade-confirm-btn')).toBeEnabled()
@@ -1064,7 +1071,7 @@ describe('components/TradeWizard', () => {
 
     fireEvent.change(screen.getByLabelText('第 1 筆方向'), { target: { value: '買進' } })
 
-    fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+    checkRowsAndPreview()
     fireEvent.click(screen.getByTestId('trade-confirm-btn'))
 
     expect(screen.getByTestId('trade-confirm-btn')).toBeDisabled()
@@ -1099,7 +1106,7 @@ describe('components/TradeWizard', () => {
     fireEvent.change(screen.getByTestId('manual-trade-qty-input'), { target: { value: '2' } })
     fireEvent.change(screen.getByTestId('manual-trade-price-input'), { target: { value: '1250' } })
     fireEvent.click(screen.getByTestId('manual-trade-submit-btn'))
-    fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+    checkRowsAndPreview()
 
     const confirmButton = screen.getByTestId('trade-confirm-btn')
     await act(async () => {
@@ -1145,7 +1152,7 @@ describe('components/TradeWizard', () => {
     fireEvent.change(screen.getByTestId('manual-trade-qty-input'), { target: { value: '2' } })
     fireEvent.change(screen.getByTestId('manual-trade-price-input'), { target: { value: '1250' } })
     fireEvent.click(screen.getByTestId('manual-trade-submit-btn'))
-    fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+    checkRowsAndPreview()
     fireEvent.click(screen.getByTestId('trade-disclaimer-open-btn'))
     fireEvent.click(screen.getByTestId('trade-disclaimer-checkbox'))
 
@@ -1287,7 +1294,7 @@ describe('components/TradeWizard', () => {
         target: { value: '買進 2330 台積電 1張 950' },
       })
       fireEvent.click(screen.getByTestId('trade-wizard-parse-text-btn'))
-      fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+      checkRowsAndPreview()
       global.fetch = vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }))
       fireEvent.click(screen.getByTestId('trade-confirm-btn'))
       await screen.findByTestId('trade-wizard-applied')
@@ -1331,7 +1338,7 @@ describe('components/TradeWizard', () => {
       render(<Host onChange={onChange} />)
       const apply = async () => {
         parseText('賣出 2330 1張 950')
-        fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+        checkRowsAndPreview()
         fireEvent.click(screen.getByTestId('trade-confirm-btn'))
         await screen.findByTestId('trade-wizard-applied')
       }
@@ -1358,13 +1365,94 @@ describe('components/TradeWizard', () => {
 
     it('M1: words that were not read put a visible warning on that row', () => {
       render(<Host onChange={vi.fn()} />)
-      parseText('買進 2330 台積電 1張 950\n買進 2330 台積電 2張 951 老王推薦')
+      parseText('12/24 買進 2330 台積電 1張 950\n12/24 買進 2330 台積電 2張 951 老王推薦')
       const [clean, unread] = screen.getAllByTestId('trade-wizard-trade-row')
       expect(within(clean).queryByTestId('trade-row-read-warning')).not.toBeInTheDocument()
       expect(within(unread).getByTestId('trade-row-read-warning')).toHaveTextContent(
         '這行有沒讀懂的字，請核對股數和價格'
       )
       expect(screen.getByTestId('trade-parse-notice')).toHaveTextContent('沒讀懂的字')
+    })
+
+    describe('every row is read back and checked before it is applied', () => {
+      const next = () => screen.getByTestId('trade-wizard-to-preview')
+
+      it('says a row back in one sentence and asks nothing about a clear one', () => {
+        render(<Host onChange={vi.fn()} />)
+        parseText('12/23 買進 2330 台積電 1張 950')
+        expect(screen.getByTestId('trade-row-readback')).toHaveTextContent(
+          '12/23 買進 台積電 2330，1,000 股，每股 950 元，共 950,000 元'
+        )
+        expect(screen.queryByTestId('trade-row-check')).not.toBeInTheDocument()
+        expect(next()).toBeEnabled()
+      })
+
+      it('blocks the batch until the row with a problem is ticked', async () => {
+        const onChange = vi.fn()
+        render(<Host onChange={onChange} />)
+        parseText('12/23 買進 2330 1張 950\n12/23 買進 2330 2 @ 950')
+        const [clear, asked] = screen.getAllByTestId('trade-wizard-trade-row')
+        expect(within(clear).queryByTestId('trade-row-check')).not.toBeInTheDocument()
+        expect(within(asked).getByTestId('trade-row-read-warning')).toHaveTextContent(
+          '數量沒寫張或股，先當成 2 股（1 張是 1,000 股）'
+        )
+        expect(next()).toBeDisabled()
+        expect(screen.getByTestId('trade-check-block-reason')).toHaveTextContent(
+          '還有 1 筆要先核對'
+        )
+
+        fireEvent.click(within(asked).getByText('我核對過這筆'))
+        expect(within(asked).getByTestId('trade-row-check')).toBeChecked()
+        expect(screen.queryByTestId('trade-check-block-reason')).not.toBeInTheDocument()
+        fireEvent.click(next())
+        fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+        await screen.findByTestId('trade-wizard-applied')
+        const { holdings, tradeLog } = onChange.mock.lastCall[0]
+        expect(holdings[0].qty).toBe(6002)
+        // The questions and the tick stay in the wizard. They are not part of the trade.
+        for (const entry of tradeLog) {
+          for (const note of ['checkedProblems', 'qtyUnitAssumed', 'dateAssumed', 'otherCodes']) {
+            expect(entry).not.toHaveProperty(note)
+          }
+        }
+      })
+
+      it('checks an edited row again and takes the tick back', () => {
+        render(<Host onChange={vi.fn()} />)
+        parseText('12/23 買進 2330 2 @ 950')
+        fireEvent.click(screen.getByTestId('trade-row-check'))
+        expect(next()).toBeEnabled()
+
+        fireEvent.change(screen.getByLabelText('第 1 筆成交價'), { target: { value: '9500' } })
+        expect(screen.getByTestId('trade-row-check')).not.toBeChecked()
+        expect(screen.getByTestId('trade-row-read-warning')).toHaveTextContent(
+          '每股 9,500 元，和最近的價格 950 元差超過 25%'
+        )
+        expect(next()).toBeDisabled()
+
+        // Correcting the values answers the questions, so the box goes away.
+        fireEvent.change(screen.getByLabelText('第 1 筆成交價'), { target: { value: '950' } })
+        fireEvent.change(screen.getByLabelText('第 1 筆股數'), { target: { value: '2000' } })
+        expect(screen.queryByTestId('trade-row-check')).not.toBeInTheDocument()
+        expect(screen.getByTestId('trade-row-readback')).toHaveTextContent('2,000 股')
+        expect(next()).toBeEnabled()
+      })
+
+      it('checks the manual form as well', () => {
+        render(<Host onChange={vi.fn()} />)
+        const fill = (id, value) =>
+          fireEvent.change(screen.getByTestId(`manual-trade-${id}-input`), { target: { value } })
+        fill('code', '2330')
+        fill('name', '鴻海')
+        fill('qty', '1000')
+        fill('price', '95')
+        fireEvent.click(screen.getByTestId('manual-trade-submit-btn'))
+        expect(screen.getByTestId('trade-row-read-warning')).toHaveTextContent(
+          '鴻海 的代號是 2317，這筆寫的是 2330'
+        )
+        expect(screen.getByTestId('trade-row-read-warning')).toHaveTextContent('差超過 25%')
+        expect(next()).toBeDisabled()
+      })
     })
 
     it('M1: every example shown next to the text box is one that parses', () => {
@@ -1406,7 +1494,7 @@ describe('components/TradeWizard', () => {
     fireEvent.change(screen.getByTestId('manual-trade-qty-input'), { target: { value: '2' } })
     fireEvent.change(screen.getByTestId('manual-trade-price-input'), { target: { value: '1250' } })
     fireEvent.click(screen.getByTestId('manual-trade-submit-btn'))
-    fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+    checkRowsAndPreview()
     fireEvent.click(screen.getByTestId('trade-confirm-btn'))
 
     await waitFor(() => {
@@ -1471,7 +1559,7 @@ describe('components/TradeWizard', () => {
     fireEvent.change(screen.getByTestId('manual-trade-price-input'), { target: { value: '1250' } })
     fireEvent.click(screen.getByTestId('manual-trade-submit-btn'))
 
-    fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+    checkRowsAndPreview()
     fireEvent.click(screen.getByTestId('trade-confirm-btn'))
 
     await waitFor(() => {
@@ -1513,7 +1601,7 @@ describe('components/TradeWizard', () => {
     fireEvent.change(screen.getByTestId('manual-trade-qty-input'), { target: { value: '2' } })
     fireEvent.change(screen.getByTestId('manual-trade-price-input'), { target: { value: '1250' } })
     fireEvent.click(screen.getByTestId('manual-trade-submit-btn'))
-    fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+    checkRowsAndPreview()
 
     const applyButton = screen.getByTestId('trade-confirm-btn')
     expect(applyButton).toBeDisabled()

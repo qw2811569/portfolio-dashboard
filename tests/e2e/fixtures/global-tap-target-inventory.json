@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "entry": "src/main.jsx",
   "baseline": {
-    "reachableFiles": 446,
-    "candidates": 253,
-    "jsxCandidates": 71,
+    "reachableFiles": 449,
+    "candidates": 254,
+    "jsxCandidates": 72,
     "createElementCandidates": 182
   },
   "entries": [
@@ -2433,6 +2433,16 @@
       "syntax": "jsx",
       "testId": null,
       "identity": "type=button",
+      "scenarios": ["trade.step2"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep2Parse.jsx::TradeWizardStep2Parse::input::data-testid=trade-row-check",
+      "file": "src/components/trade/TradeWizardStep2Parse.jsx",
+      "component": "TradeWizardStep2Parse",
+      "tag": "input",
+      "syntax": "jsx",
+      "testId": "trade-row-check",
+      "identity": "data-testid=trade-row-check",
       "scenarios": ["trade.step2"]
     },
     {

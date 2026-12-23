@@ -249,7 +249,9 @@ describe('lib/tradeParseUtils', () => {
     expect(normalizeTradeDate('115/06/13', '2026/01/02')).toBe('2026/06/13')
     expect(normalizeTradeDate('1150613', '2026/01/02')).toBe('2026/06/13')
     expect(normalizeTradeDate('20260613', '2026/01/02')).toBe('2026/06/13')
-    expect(normalizeTradeDate('06/13', '2026/01/02')).toBe('2026/06/13')
+    // Without a year it is the latest such day that has already come (PR #45 M-4).
+    expect(normalizeTradeDate('06/13', '2026/01/02')).toBe('2025/06/13')
+    expect(normalizeTradeDate('06/13', '2026/06/13')).toBe('2026/06/13')
 
     const normalized = normalizeTradeParseResult(
       {

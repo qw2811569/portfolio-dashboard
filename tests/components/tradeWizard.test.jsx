@@ -71,6 +71,7 @@ function checkRowsAndPreview() {
 
 describe('components/TradeWizard', () => {
   beforeEach(() => {
+    __resetHoldingsCloudSyncRuntimeForTests()
     window.localStorage.clear()
     window.localStorage.getItem?.mockClear?.()
     window.localStorage.setItem?.mockClear?.()
@@ -80,6 +81,7 @@ describe('components/TradeWizard', () => {
   })
 
   afterEach(() => {
+    __resetHoldingsCloudSyncRuntimeForTests()
     vi.useRealTimers()
     vi.unstubAllGlobals()
     delete window.__designState
@@ -1052,9 +1054,7 @@ describe('components/TradeWizard', () => {
       )
 
       act(() => publishHoldingsCloudSyncStatus('me', 'local-only'))
-      expect(screen.getByTestId('trade-wizard-applied')).toHaveTextContent(
-        '日誌與部位已記在這台。'
-      )
+      expect(screen.getByTestId('trade-wizard-applied')).toHaveTextContent('日誌與部位已記在這台。')
 
       act(() => publishHoldingsCloudSyncStatus('me', 'saved'))
       rerender(
@@ -1064,9 +1064,7 @@ describe('components/TradeWizard', () => {
           onReset={vi.fn()}
         />
       )
-      expect(screen.getByTestId('trade-wizard-applied')).toHaveTextContent(
-        '日誌與部位都同步好了。'
-      )
+      expect(screen.getByTestId('trade-wizard-applied')).toHaveTextContent('日誌與部位都同步好了。')
     } finally {
       unregister()
       __resetHoldingsCloudSyncRuntimeForTests()

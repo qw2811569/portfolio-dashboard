@@ -19,7 +19,7 @@ import { listMorningNotePortfolioKeys } from '../../api/_lib/morning-note.js'
 import { writeNewsFeed } from '../../api/_lib/news-feed-store.js'
 import { writeValuationSnapshot } from '../../api/_lib/valuation-store.js'
 
-const TMP_BASE = '/private/tmp/pd-60-morning-note'
+const TMP_PREFIX = 'pd-60-data-loader-'
 let dataDir
 let origHome
 
@@ -55,8 +55,9 @@ function buildClosePayload(date, prices) {
 }
 
 beforeEach(() => {
-  fs.mkdirSync(TMP_BASE, { recursive: true })
-  dataDir = fs.mkdtempSync(path.join(TMP_BASE, 'data-loader-'))
+  const tmpRoot = os.tmpdir()
+  fs.mkdirSync(tmpRoot, { recursive: true })
+  dataDir = fs.mkdtempSync(path.join(tmpRoot, TMP_PREFIX))
   origHome = process.env.HOME
   vi.stubEnv('HOME', dataDir)
   vi.stubEnv('PD_STORAGE_LOCAL_ONLY', '1')

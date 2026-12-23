@@ -58,6 +58,7 @@ export function buildTestRelease(root, sha) {
     'scripts/run-demoinsider-analysis.mjs',
     'agent-bridge-standalone/workers/morning-note-worker.mjs',
     'agent-bridge-standalone/workers/tw-events-worker.mjs',
+    'scripts/data/seed-security-names.json',
   ])
 
   return buildRelease({

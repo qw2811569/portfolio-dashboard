@@ -1,6 +1,6 @@
 # PD 正式網站與 API 部署指南（mac-mini 單一正式版）
 
-最後更新：2026-12-11
+最後更新：2026-12-24
 適用票號：PD-1、PD-2（W2-4）、PD-4（對應既有 3002 Runbook：[local-preview-3002.md](docs/runbooks/local-preview-3002.md)）
 
 ## 1. 概述與正式架構定位
@@ -105,7 +105,8 @@ fi
       "api/_lib/morning-note.js",
       "scripts/run-demoinsider-analysis.mjs",
       "agent-bridge-standalone/workers/morning-note-worker.mjs",
-      "agent-bridge-standalone/workers/tw-events-worker.mjs"
+      "agent-bridge-standalone/workers/tw-events-worker.mjs",
+      "scripts/data/seed-security-names.json"
     ],
     "preserveFiles": ["tests/api/valuation.test.js", "tests/lib/stockClassifier.test.js"]
   }

@@ -11,6 +11,7 @@ import { useAutoEventCalendar } from '../../src/hooks/useAutoEventCalendar.js'
 import { useEventCalendarSourceStatus } from '../../src/hooks/useEventCalendarSourceStatus.js'
 import { __resetEventCalendarSourceStatusForTests } from '../../src/lib/eventCalendarSourceStatus.js'
 import { __resetNewsFeedRequestCacheForTests } from '../../src/lib/newsPanelHelpers.js'
+import { markSeedFallbackHoldings } from '../../src/lib/portfolioUtils.js'
 
 describe('useDeferredAutoEventsFetch · Item 5 (Codex R1 + Qwen R3 reconciled)', () => {
   let idleSpy
@@ -515,5 +516,73 @@ describe('portfolio switch integration (useAutoEventCalendar + useDeferredAutoEv
     expect(result.current.loading).toBe(false)
     expect(result.current.hasFetched).toBe(true)
     expect(eventsState.map((e) => e.id)).toEqual(['fomc-c'])
+  })
+
+  it('fetches market-wide only while viewing built-in seed holdings before cloud settles, then fetches live codes once cloud settles', () => {
+    const fetchAutoEvents = vi.fn()
+    const seedHoldings = markSeedFallbackHoldings([{ code: '2330' }, { code: '2454' }])
+    const { rerender } = renderHook(
+      ({ holdings, cloudSettled, activePortfolioId }) =>
+        useDeferredAutoEventsFetch({
+          ready: true,
+          holdings,
+          fetchAutoEvents,
+          activePortfolioId,
+          cloudSettled,
+        }),
+      {
+        initialProps: {
+          holdings: seedHoldings,
+          cloudSettled: false,
+          activePortfolioId: 'me',
+        },
+      }
+    )
+
+    act(() => {
+      vi.advanceTimersByTime(FETCH_AUTO_EVENTS_GUARANTEED_FALLBACK_MS)
+    })
+    expect(fetchAutoEvents).toHaveBeenCalledTimes(1)
+    expect(fetchAutoEvents).toHaveBeenLastCalledWith([])
+
+    // Seed marker disappears while cloud is still unsettled -> do NOT fetch per-stock yet
+    rerender({
+      holdings: [{ code: '2330' }, { code: '2454' }],
+      cloudSettled: false,
+      activePortfolioId: 'me',
+    })
+    act(() => {
+      vi.advanceTimersByTime(FETCH_AUTO_EVENTS_GUARANTEED_FALLBACK_MS)
+    })
+    expect(fetchAutoEvents).toHaveBeenCalledTimes(1)
+
+    // Cloud settles -> fetch once with current codes
+    rerender({
+      holdings: [{ code: '2317' }, { code: '3711' }],
+      cloudSettled: true,
+      activePortfolioId: 'me',
+    })
+    act(() => {
+      vi.advanceTimersByTime(FETCH_AUTO_EVENTS_GUARANTEED_FALLBACK_MS)
+    })
+    expect(fetchAutoEvents).toHaveBeenCalledTimes(2)
+    expect(fetchAutoEvents).toHaveBeenLastCalledWith(['2317', '3711'])
+
+    // Normal browser (never saw seed holdings) fetches immediately even when cloudSettled is false
+    const normalFetch = vi.fn()
+    renderHook(() =>
+      useDeferredAutoEventsFetch({
+        ready: true,
+        holdings: [{ code: '2330' }],
+        fetchAutoEvents: normalFetch,
+        activePortfolioId: 'p2',
+        cloudSettled: false,
+      })
+    )
+    act(() => {
+      vi.advanceTimersByTime(FETCH_AUTO_EVENTS_GUARANTEED_FALLBACK_MS)
+    })
+    expect(normalFetch).toHaveBeenCalledTimes(1)
+    expect(normalFetch).toHaveBeenCalledWith(['2330'])
   })
 })

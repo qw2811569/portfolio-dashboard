@@ -1322,3 +1322,173 @@ describe('PD-33 bootstrap conflict ownership', () => {
     })
   })
 })
+
+describe('fresh browser holdings adoption (real arbitrateHoldingsBootstrap)', () => {
+  const builtInRows = [{ code: '2330', name: '台積電', qty: 1, cost: 900 }]
+  const cloudTwoRows = [
+    { code: '2317', name: '鴻海', qty: 2, cost: 150 },
+    { code: '2454', name: '聯發科', qty: 1, cost: 1200 },
+  ]
+  const editedRows = [
+    { code: '2330', name: '台積電', qty: 1, cost: 900 },
+    { code: '2308', name: '台達電', qty: 3, cost: 350 },
+  ]
+
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', createReportStorage())
+    window.__PORTFOLIO_BOOTSTRAP_RUN_COUNTER__ = 0
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  function setupBrainFetch({ holdings, version }) {
+    const requests = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input, init = {}) => {
+        const body = init.body ? JSON.parse(init.body) : {}
+        const action = body.action || String(input)
+        requests.push(action)
+        if (action === 'load-holdings') {
+          return jsonResponse({ holdings, version })
+        }
+        if (action === 'save-holdings') {
+          return jsonResponse({ ok: true, version: 'saved-v1' })
+        }
+        if (action === 'load-events') return jsonResponse({ events: [] })
+        if (String(input).includes('history')) return jsonResponse({ history: [] })
+        if (String(input).includes('research')) return jsonResponse({ reports: [] })
+        return jsonResponse({ brain: null, ok: true })
+      })
+    )
+    return requests
+  }
+
+  it('adopts cloud holdings without conflict when browser had no stored holdings and backfill saved the built-in list', async () => {
+    setupBrainFetch({ holdings: cloudTwoRows, version: 'v2' })
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: builtInRows,
+        analysisHistory: [],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: null,
+      }),
+      applyTradeBackfillPatchesIfNeeded: vi.fn(async () => {
+        localStorage.setItem('pf-me-holdings-v2', JSON.stringify(builtInRows))
+        return 0
+      }),
+      getCurrentHoldings: vi.fn(() => builtInRows),
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(props.setHoldings).toHaveBeenCalledWith(cloudTwoRows)
+    expect(props.savePortfolioData).toHaveBeenCalledWith(
+      OWNER_PORTFOLIO_ID,
+      'holdings-v2',
+      cloudTwoRows
+    )
+    expect(props.setHoldingsSyncConflict).toHaveBeenCalledWith(null)
+  })
+
+  it.each([null, 'v1'])(
+    'preserves existing behavior when browser had no stored holdings and cloud is empty (version: %s)',
+    async (version) => {
+      const requests = setupBrainFetch({ holdings: [], version })
+      const props = createBootstrapProps({
+        loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+          holdings: builtInRows,
+          analysisHistory: [],
+          researchHistory: [],
+          newsEvents: [],
+          strategyBrain: null,
+          dailyReport: null,
+        }),
+        applyTradeBackfillPatchesIfNeeded: vi.fn(async () => {
+          localStorage.setItem('pf-me-holdings-v2', JSON.stringify(builtInRows))
+          return 0
+        }),
+        getCurrentHoldings: vi.fn(() => builtInRows),
+      })
+
+      renderHook(() => usePortfolioBootstrap(props))
+      await waitFor(() => {
+        expect(props.setCloudSync).toHaveBeenCalledWith(true)
+      })
+
+      expect(props.setHoldings).not.toHaveBeenCalledWith([])
+      if (version == null) {
+        expect(requests).toContain('save-holdings')
+        expect(props.setHoldingsSyncConflict).toHaveBeenCalledWith(null)
+      } else {
+        expect(requests).not.toContain('save-holdings')
+        expect(props.setHoldingsSyncConflict).toHaveBeenCalledWith(
+          expect.objectContaining({ kind: 'migration' })
+        )
+      }
+    }
+  )
+
+  it('still raises a conflict when localStorage already had user holdings differing from cloud', async () => {
+    localStorage.setItem('pf-me-holdings-v2', JSON.stringify(builtInRows))
+    setupBrainFetch({ holdings: cloudTwoRows, version: 'v2' })
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: builtInRows,
+        analysisHistory: [],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: null,
+      }),
+      getCurrentHoldings: vi.fn(() => builtInRows),
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(props.setHoldings).not.toHaveBeenCalledWith(cloudTwoRows)
+    expect(props.setHoldingsSyncConflict).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'migration' })
+    )
+  })
+
+  it('does not overwrite a trade recorded before cloud returned on a fresh browser', async () => {
+    setupBrainFetch({ holdings: cloudTwoRows, version: 'v2' })
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: builtInRows,
+        analysisHistory: [],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: null,
+      }),
+      applyTradeBackfillPatchesIfNeeded: vi.fn(async () => {
+        localStorage.setItem('pf-me-holdings-v2', JSON.stringify(editedRows))
+        return 0
+      }),
+      getCurrentHoldings: vi.fn(() => editedRows),
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(props.setHoldings).not.toHaveBeenCalledWith(cloudTwoRows)
+    expect(props.setHoldingsSyncConflict).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'migration' })
+    )
+  })
+})

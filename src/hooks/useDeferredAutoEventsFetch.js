@@ -1,5 +1,6 @@
 // @ts-check
 import { useEffect, useRef } from 'react'
+import { isSeedFallbackHoldings } from '../lib/portfolioUtils.js'
 
 // Holdings perf Item 5 (Codex R1 + Qwen R3 reconciled): defer the auto-events
 // fan-out so dashboard first paint gets a clean tick before the network slots
@@ -17,6 +18,7 @@ export const FETCH_AUTO_EVENTS_GUARANTEED_FALLBACK_MS = 5000
  *   holdings: Array<{ code?: string | null }> | null | undefined,
  *   fetchAutoEvents: (codes: string[]) => any,
  *   activePortfolioId?: string | null,
+ *   cloudSettled?: boolean,
  * }} args
  */
 export function useDeferredAutoEventsFetch({
@@ -24,20 +26,28 @@ export function useDeferredAutoEventsFetch({
   holdings,
   fetchAutoEvents,
   activePortfolioId = '',
+  cloudSettled = true,
 }) {
   const autoEventsFetchedKeyRef = useRef('')
   const prevPortfolioIdRef = useRef(activePortfolioId)
+  const sawBuiltInListRef = useRef(false)
 
   useEffect(() => {
     if (prevPortfolioIdRef.current !== activePortfolioId) {
       prevPortfolioIdRef.current = activePortfolioId
       autoEventsFetchedKeyRef.current = ''
+      sawBuiltInListRef.current = false
     }
-    const codes = (Array.isArray(holdings) ? holdings : [])
+    // A browser with nothing stored shows the built-in list until the cloud answers. Those stocks may
+    // not be the user's any more, so ask for market-wide events only: their dividends and news would
+    // otherwise be merged into the saved events and stay.
+    if (isSeedFallbackHoldings(holdings)) sawBuiltInListRef.current = true
+    const waitingForCloud = sawBuiltInListRef.current && !cloudSettled
+    const codes = (Array.isArray(holdings) && !waitingForCloud ? holdings : [])
       .map((h) => h?.code)
       .filter(Boolean)
       .sort()
-    const holdingsKey = codes.join(',')
+    const holdingsKey = waitingForCloud ? 'market-wide' : codes.join(',')
     const portfolioKey = String(activePortfolioId ?? '')
     const fetchKey = holdingsKey ? `${portfolioKey}::${holdingsKey}` : ''
     if (!ready || !fetchKey || autoEventsFetchedKeyRef.current === fetchKey) {
@@ -78,5 +88,5 @@ export function useDeferredAutoEventsFetch({
       }
       clearTimeout(guaranteedTimer)
     }
-  }, [ready, holdings, fetchAutoEvents, activePortfolioId])
+  }, [ready, holdings, fetchAutoEvents, activePortfolioId, cloudSettled])
 }

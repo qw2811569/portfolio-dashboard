@@ -16,6 +16,7 @@ import {
   readHoldingsSyncMeta,
   saveVersionedHoldings,
   writeHoldingsSyncMeta,
+  stableHashHoldingsForCloudSync,
 } from '../lib/holdingsSync.js'
 import { isSeedFallbackHoldings } from '../lib/portfolioUtils.js'
 import { captureClientDiagnostic } from '../lib/runtimeLogger.js'
@@ -226,6 +227,9 @@ export function usePortfolioBootstrap({
         activatePortfolio: false,
         reason: 'backfill',
       })
+      // Nothing was ever stored in this browser: the holdings on screen are the built-in list, and the
+      // backfill is about to store it. A cloud copy must win over it, not raise a false conflict.
+      const startedWithoutHoldings = pid === OWNER_PORTFOLIO_ID && !hasStoredHoldingsKey(pid)
       const postReadyBackfillStartedAt = getNow()
       const postReadyBackfillChanges = await applyTradeBackfillPatchesIfNeeded({
         fetchImpl: importFetch,
@@ -360,14 +364,19 @@ export function usePortfolioBootstrap({
         const liveLocalHoldings = Array.isArray(currentHoldings)
           ? currentHoldings
           : snapshot.holdings
+        const isUntouchedBuiltInList =
+          startedWithoutHoldings &&
+          normalizedCloudHoldings.length > 0 &&
+          stableHashHoldingsForCloudSync(liveLocalHoldings) ===
+            stableHashHoldingsForCloudSync(snapshot.holdings)
         const arbitration = arbitrateHoldingsBootstrap({
           localHoldings: liveLocalHoldings,
           cloudHoldings: normalizedCloudHoldings,
           cloudVersion: cloudResponse.version,
           cloudAvailable,
-          localKeyExists: hasStoredHoldingsKey(pid),
+          localKeyExists: !isUntouchedBuiltInList && hasStoredHoldingsKey(pid),
           localIsSeedFallback: isSeedFallbackHoldings(liveLocalHoldings),
-          syncMeta: readHoldingsSyncMeta(pid),
+          syncMeta: isUntouchedBuiltInList ? null : readHoldingsSyncMeta(pid),
           now: new Date().toISOString(),
         })
 

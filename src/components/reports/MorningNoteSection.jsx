@@ -9,7 +9,10 @@ import { formatAsOfMonthDay } from '../../lib/asOfPresentation.js'
 import { normalizeTradingDayKey } from '../../lib/datetime.js'
 import { isFixedMarketNote } from '../../lib/fixedMarketNote.js'
 import { resolveLastTradingDayKey } from '../../lib/market.js'
-import { buildMorningNoteDateLabel } from '../../lib/morningNoteBuilder.js'
+import {
+  buildMorningNoteDateLabel,
+  stripMorningNoteMarkdown,
+} from '../../lib/morningNoteBuilder.js'
 import { toNullableNumber } from '../../lib/numericUtils.js'
 import {
   formatWatchlistReferenceSegment,
@@ -120,19 +123,24 @@ export function MorningNoteSection({
     }
     return false
   }
+  const hasText = (value) => typeof value === 'string' && value.trim() !== ''
+  const hasHoldingStatusContent = (row) =>
+    hasText(row?.conviction) ||
+    hasText(row?.pillarSummary) ||
+    toNullableNumber(row?.stopLossDistance) != null
   const todayEvents = safeArr(sections.todayEvents)
     .filter(isObjectRow)
     .filter((row) => hasAny(row, 'title', 'name'))
   const holdingStatusRows = safeArr(sections.holdingStatus)
     .filter(isObjectRow)
     .filter((row) => hasAny(row, 'code', 'name'))
+    .filter(hasHoldingStatusContent)
   const watchlistAlerts = safeArr(sections.watchlistAlerts)
     .filter(isObjectRow)
     .filter((row) => hasAny(row, 'code', 'name'))
   const announcements = safeArr(sections.announcements)
     .filter(isObjectRow)
     .filter((row) => hasAny(row, 'code', 'name', 'title'))
-  const hasText = (value) => typeof value === 'string' && value.trim() !== ''
   const formatWatchlistAlert = (row) => {
     const referencePrice = formatWatchlistReferenceSegment(row)
     if (referencePrice === WATCHLIST_REFERENCE_UNAVAILABLE) {
@@ -152,9 +160,20 @@ export function MorningNoteSection({
   const noteIsUnavailable =
     morningNote.staleStatus === 'missing' || morningNote.staleStatus === 'failed'
   const isFixedFormat = !noteIsUnavailable && isFixedMarketNote(morningNote)
-  const isQuietDayNote =
-    !noteIsUnavailable &&
-    (hasText(morningNote.headline) || hasText(morningNote.summary) || hasText(morningNote.lead))
+  const legacyHeadline = noteIsUnavailable ? '' : stripMorningNoteMarkdown(morningNote.headline)
+  const legacySummary = noteIsUnavailable
+    ? ''
+    : stripMorningNoteMarkdown(morningNote.summary || morningNote.lead)
+  const legacyFocusPoints = noteIsUnavailable
+    ? []
+    : safeArr(morningNote.focusPoints)
+        .map((item) =>
+          stripMorningNoteMarkdown(
+            typeof item === 'string' ? item : item?.text || item?.title || ''
+          )
+        )
+        .filter(Boolean)
+  const hasLegacyText = Boolean(legacyHeadline || legacySummary || legacyFocusPoints.length > 0)
 
   if (isFixedFormat) {
     const resolvedDay =
@@ -253,47 +272,21 @@ export function MorningNoteSection({
     watchlistAlerts.length > 0 ||
     announcements.length > 0
 
-  if (!hasContent) {
-    if (!isQuietDayNote && !loadIsTemporarilyUnavailable) return null
+  if (!hasContent && !hasLegacyText && !loadIsTemporarilyUnavailable) return null
 
-    if (!isQuietDayNote) {
-      return h(
-        Card,
-        {
-          style: { marginBottom: 8, borderLeft: `3px solid ${alpha(C.ink, '40')}` },
-        },
-        dateStatusLabel
-      )
-    }
-
-    const quietDayTitle = hasText(morningNote.headline) ? morningNote.headline : '今日無顯著主題'
-    // Card shows ONLY the headline (plain) + a generic guide line. summary/lead are the
-    // verbose MARKDOWN body meant for the daily page, not the dashboard — rendering them raw
-    // here leaked「## / ** / | 代號 |」into the v3 homepage (Qwen PR #484 leak test). The
-    // headline carries the AI's quiet-day statement; the guide line points the user onward.
-    const quietDayMessage = '今天沒有需要特別留意的事件，先看持倉與觀察清單即可。'
-
+  if (!hasContent && !hasLegacyText) {
     return h(
       Card,
       {
         style: { marginBottom: 8, borderLeft: `3px solid ${alpha(C.ink, '40')}` },
       },
-      h(
-        'div',
-        {
-          style: {
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            marginBottom: 8,
-          },
-        },
-        dateStatusLabel
-      ),
-      h('div', { style: quietDayTitleStyle }, quietDayTitle),
-      h('div', { style: quietDayBodyStyle }, quietDayMessage)
+      dateStatusLabel
     )
   }
+
+  const showQuietDayMessage =
+    !hasContent && !legacySummary && legacyFocusPoints.length === 0 && Boolean(legacyHeadline)
+  const quietDayMessage = '今天沒有需要特別留意的事件，先看持倉與觀察清單即可。'
 
   // SA §6.12 handoff resolver — today events.
   // R2 (Codex eng #4): derive a DISTINCT candidate set from `stocks`
@@ -375,6 +368,44 @@ export function MorningNoteSection({
       },
       dateStatusLabel
     ),
+
+    hasLegacyText &&
+      h(
+        'div',
+        { style: { marginBottom: hasContent ? 8 : 0 } },
+        legacyHeadline &&
+          h(
+            'div',
+            { 'data-testid': 'morning-note-headline', style: quietDayTitleStyle },
+            legacyHeadline
+          ),
+        legacySummary &&
+          h(
+            'div',
+            { 'data-testid': 'morning-note-summary', style: quietDayBodyStyle },
+            legacySummary
+          ),
+        legacyFocusPoints.length > 0 &&
+          h(
+            'div',
+            {
+              'data-testid': 'morning-note-focus-points',
+              style: { marginTop: legacyHeadline || legacySummary ? 6 : 0 },
+            },
+            h(
+              'div',
+              // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+              { style: { fontSize: 12, color: C.textSec, fontWeight: 600, marginBottom: 4 } },
+              '重點'
+            ),
+            h(
+              'ul',
+              { className: 'fixed-note-list', style: { color: C.text } },
+              legacyFocusPoints.map((point, idx) => h('li', { key: idx }, point))
+            )
+          ),
+        showQuietDayMessage && h('div', { style: quietDayBodyStyle }, quietDayMessage)
+      ),
 
     // Today events — clickable when onHandoff is provided.
     todayEvents.length > 0 &&

@@ -419,6 +419,42 @@ describe('generated text carries its own date', () => {
     }
   })
 
+  it('D-16: renders legacy morning note headline, stripped summary, focusPoints and hides blank stock rows on the dashboard', () => {
+    board({
+      morningNote: {
+        date: '2026/12/22',
+        resolvedTradingDay: DAY,
+        headline: '甲股法說在即，乙股先看停損',
+        summary: '# 重點\n**甲股下午法說** [新聞](https://example.com) `9901`\n- 看毛利率',
+        focusPoints: ['丙股量縮'],
+        sections: {
+          todayEvents: [],
+          holdingStatus: [
+            {
+              code: '9901',
+              name: '空列甲',
+              price: 100,
+              conviction: null,
+              pillarSummary: '',
+              stopLossDistance: null,
+            },
+          ],
+          watchlistAlerts: [],
+          announcements: [],
+        },
+      },
+    })
+    const shell = screen.getByTestId('dashboard-morning-note-shell')
+    expect(shell).toHaveTextContent('甲股法說在即，乙股先看停損')
+    expect(shell).toHaveTextContent('甲股下午法說')
+    expect(shell).toHaveTextContent('丙股量縮')
+    expect(shell).not.toHaveTextContent('空列甲')
+    expect(shell.textContent).not.toContain('**')
+    expect(shell.textContent).not.toContain('#')
+    expect(shell.textContent).not.toContain('`')
+    expect(shell.textContent).not.toContain('https://example.com')
+  })
+
   it('does not let an old report speak in the headline block', () => {
     const holdingsPriceIndexState = {
       status: 'ready',

@@ -74,11 +74,11 @@ describe('components/MorningNoteSection · F8 null-guard', () => {
     expect(container.textContent).toContain('今天沒有需要特別留意的事件')
   })
 
-  it('quiet day card with no headline uses 今日無顯著主題 + generic line, never leaks summary markdown', () => {
+  it('renders markdown-stripped summary cleanly when headline is absent', () => {
     const { container } = render(
       <MorningNoteSection
         morningNote={{
-          summary: '## 量縮整理\n**靜待方向**',
+          summary: '# 標題\n**量縮整理** 與 [經濟日報](https://example.com) 的 `2330`\n- 靜待方向',
           sections: {
             todayEvents: [],
             holdingStatus: [],
@@ -88,11 +88,63 @@ describe('components/MorningNoteSection · F8 null-guard', () => {
         }}
       />
     )
-    expect(container.textContent).toContain('今日無顯著主題')
-    expect(container.textContent).toContain('今天沒有需要特別留意的事件')
-    // summary/lead are the verbose markdown body — must NOT leak into the card.
-    expect(container.textContent).not.toContain('## ')
+    expect(container.textContent).toContain('標題')
+    expect(container.textContent).toContain('量縮整理')
+    expect(container.textContent).toContain('經濟日報')
+    expect(container.textContent).toContain('2330')
+    expect(container.textContent).toContain('靜待方向')
     expect(container.textContent).not.toContain('**')
+    expect(container.textContent).not.toContain('#')
+    expect(container.textContent).not.toContain('`')
+    expect(container.textContent).not.toContain('https://example.com')
+    expect(container.textContent).not.toContain('今天沒有需要特別留意的事件')
+  })
+
+  it('D-16: renders legacy headline, stripped summary, focusPoints and drops blank holdingStatus rows', () => {
+    const { container } = render(
+      <MorningNoteSection
+        morningNote={{
+          date: '2026/06/15',
+          headline: '甲股法說在即，乙股先看停損',
+          summary: '**重點甲** [中央社](https://example.com/a) `9901`\n- 留意毛利率',
+          focusPoints: ['丙股量縮整理'],
+          sections: {
+            todayEvents: [],
+            holdingStatus: [
+              {
+                code: '9901',
+                name: '空列甲',
+                price: 100,
+                conviction: null,
+                pillarSummary: '',
+                stopLoss: null,
+                stopLossDistance: null,
+              },
+              {
+                code: '9902',
+                name: '有內容乙',
+                conviction: 'high',
+                pillarSummary: '1/1 on_track',
+                stopLossDistance: null,
+              },
+            ],
+            watchlistAlerts: [],
+            announcements: [],
+          },
+        }}
+      />
+    )
+    expect(screen.getByTestId('morning-note-headline')).toHaveTextContent(
+      '甲股法說在即，乙股先看停損'
+    )
+    expect(screen.getByTestId('morning-note-summary')).toHaveTextContent(
+      '重點甲 中央社 9901 留意毛利率'
+    )
+    expect(screen.getByTestId('morning-note-focus-points')).toHaveTextContent('丙股量縮整理')
+    expect(screen.queryByTestId('morning-note-holding-9901')).toBeNull()
+    expect(screen.getByTestId('morning-note-holding-9902')).toHaveTextContent('有內容乙')
+    expect(container.textContent).not.toContain('**')
+    expect(container.textContent).not.toContain('`')
   })
 
   it('returns null only for a true zero-history missing note', () => {
@@ -163,7 +215,7 @@ describe('components/MorningNoteSection · F8 null-guard', () => {
   it('does not render a fake +0.0% stop-loss distance when the built note has no stop loss', () => {
     const morningNote = buildMorningNote({
       holdings: [{ code: '2330', name: '台積電', price: 950 }],
-      theses: [],
+      theses: [{ stockId: '2330', conviction: 'high' }],
       today: '2026/06/20',
     })
 

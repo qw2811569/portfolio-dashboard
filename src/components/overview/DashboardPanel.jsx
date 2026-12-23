@@ -1498,6 +1498,14 @@ function hasMorningNoteText(note) {
   if ([note?.headline, note?.summary, note?.lead].some((text) => String(text || '').trim())) {
     return true
   }
+  if (
+    Array.isArray(note?.focusPoints) &&
+    note.focusPoints.some((point) =>
+      String(typeof point === 'string' ? point : point?.text || point?.title || '').trim()
+    )
+  ) {
+    return true
+  }
   if (Array.isArray(note?.blocks) && note.blocks.length > 0) return true
   return Object.values(note?.sections || {}).some((rows) => Array.isArray(rows) && rows.length > 0)
 }

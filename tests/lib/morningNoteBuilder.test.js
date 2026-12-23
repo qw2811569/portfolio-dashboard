@@ -8,6 +8,7 @@ import {
   buildMorningNoteDateLabel,
   buildMorningNoteDeepLinks,
   renderMorningNotePlainText,
+  stripMorningNoteMarkdown,
 } from '../../src/lib/morningNoteBuilder.js'
 import { normalizeWatchlist } from '../../src/lib/watchlistUtils.js'
 
@@ -220,6 +221,22 @@ describe('buildWatchlistAlerts', () => {
     expect(text).toContain('鴻海(2317) 報價未取得')
     expect(text).not.toContain('接近進場價')
     expect(text).not.toContain('距離')
+  })
+
+  it('stripMorningNoteMarkdown removes bold, heading, list dash, backticks, and links', () => {
+    const input = '# 標題\n**重點甲** 與 [經濟日報](https://example.com) 的 `2330` 追蹤\n- 項目一'
+    const output = stripMorningNoteMarkdown(input)
+    expect(output).toContain('標題')
+    expect(output).toContain('重點甲')
+    expect(output).toContain('經濟日報')
+    expect(output).toContain('2330')
+    expect(output).toContain('項目一')
+    expect(output).not.toContain('**')
+    expect(output).not.toContain('#')
+    expect(output).not.toContain('`')
+    expect(output).not.toContain('https://example.com')
+    expect(output).not.toContain('[')
+    expect(output).not.toMatch(/(?:^|\n)\s*-\s/)
   })
 })
 

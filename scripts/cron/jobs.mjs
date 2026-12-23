@@ -22,6 +22,25 @@ async function tracked() {
   return trackedStocks
 }
 
+const SAFE_DAILY_FAILURE_REASONS = new Set([
+  'close_price_not_today',
+  'no_price_data',
+  'holdings_unreadable',
+  'no_holdings',
+  'no_report',
+  'datasets_not_ready',
+  'before_confirmation_cutoff',
+])
+
+function pickDailyFailureReason(result, fallback = null) {
+  const rows = Array.isArray(result?.results) ? result.results : []
+  for (const row of rows) {
+    const code = String(row?.reason || '').trim()
+    if (SAFE_DAILY_FAILURE_REASONS.has(code)) return code
+  }
+  return fallback
+}
+
 async function marked(job, now, work, failureReason) {
   return withCronLock(job, { ttlMs: 60 * 60 * 1000 }, async () => {
     const record = (produced, error) =>
@@ -214,60 +233,79 @@ export async function executeJob(job, ctx) {
       const { runFinMindHealthCheck } = await import('../../api/cron/finmind-health.js')
       return (await runFinMindHealthCheck({ now })).markerCount > 0
     }
-    case 'generate-daily-analysis':
-      return marked(job, now, async () => {
-        const {
-          generateDailyAnalyses,
-          resolveGenerateCronOutcome,
-          loadLatestLocalStorageSnapshot,
-        } = await import('../../api/cron/generate-daily-analysis.js')
-        const result = await generateDailyAnalyses({
-          now,
-          logger,
-          mode: 'fixed',
-          fetchImpl: internalFetch,
-          loadLatestSnapshot: async (opts) => {
-            const snapshot = await loadLatestLocalStorageSnapshot(opts)
-            return snapshot?.resolvedDate === day ? snapshot : null
-          },
-        })
-        return (
-          !result.failed &&
-          resolveGenerateCronOutcome(result)?.produced === true &&
-          result.results.some(
-            (row) =>
-              row.reason === 'already_generated' ||
-              row.reason === 'existing_report_better' ||
-              (['generated', 'retried'].includes(row.status) &&
-                ['succeeded', 'partial'].includes(row.analysisStatus))
-          )
-        )
-      })
-    case 'confirm-daily-report':
-      return marked(job, now, async () => {
-        const {
-          confirmDailyReports,
-          fetchDailyConfirmationDossier,
-          isPastDailyConfirmationCutoff,
-          resolveConfirmCronOutcome,
-        } = await import('../../api/cron/confirm-daily-report.js')
-        if (!isPastDailyConfirmationCutoff(now)) return false
-        const result = await confirmDailyReports({
-          now,
-          logger,
-          fetchDossierData: (code, opts) =>
-            fetchDailyConfirmationDossier(code, { ...opts, fetchImpl: internalFetch }),
-        })
-        return (
-          resolveConfirmCronOutcome(result)?.produced === true &&
-          !result.deferred &&
-          !result.failed &&
-          !result.stillT0 &&
-          result.results.some(
-            (row) => row.status === 'upgraded' || row.reason === 'already_confirmed'
-          )
-        )
-      })
+    case 'generate-daily-analysis': {
+      let reason = null
+      return marked(
+        job,
+        now,
+        async () => {
+          const {
+            generateDailyAnalyses,
+            resolveGenerateCronOutcome,
+            loadLatestLocalStorageSnapshot,
+          } = await import('../../api/cron/generate-daily-analysis.js')
+          const result = await generateDailyAnalyses({
+            now,
+            logger,
+            mode: 'fixed',
+            fetchImpl: internalFetch,
+            loadLatestSnapshot: async (opts) => {
+              const snapshot = await loadLatestLocalStorageSnapshot(opts)
+              return snapshot?.resolvedDate === day ? snapshot : null
+            },
+          })
+          const ok =
+            !result.failed &&
+            resolveGenerateCronOutcome(result)?.produced === true &&
+            result.results.some(
+              (row) =>
+                row.reason === 'already_generated' ||
+                row.reason === 'existing_report_better' ||
+                (['generated', 'retried'].includes(row.status) &&
+                  ['succeeded', 'partial'].includes(row.analysisStatus))
+            )
+          if (!ok) reason = pickDailyFailureReason(result)
+          return ok
+        },
+        () => reason
+      )
+    }
+    case 'confirm-daily-report': {
+      let reason = null
+      return marked(
+        job,
+        now,
+        async () => {
+          const {
+            confirmDailyReports,
+            fetchDailyConfirmationDossier,
+            isPastDailyConfirmationCutoff,
+            resolveConfirmCronOutcome,
+          } = await import('../../api/cron/confirm-daily-report.js')
+          if (!isPastDailyConfirmationCutoff(now)) {
+            reason = 'before_confirmation_cutoff'
+            return false
+          }
+          const result = await confirmDailyReports({
+            now,
+            logger,
+            fetchDossierData: (code, opts) =>
+              fetchDailyConfirmationDossier(code, { ...opts, fetchImpl: internalFetch }),
+          })
+          const ok =
+            resolveConfirmCronOutcome(result)?.produced === true &&
+            !result.deferred &&
+            !result.failed &&
+            !result.stillT0 &&
+            result.results.some(
+              (row) => row.status === 'upgraded' || row.reason === 'already_confirmed'
+            )
+          if (!ok) reason = pickDailyFailureReason(result)
+          return ok
+        },
+        () => reason
+      )
+    }
     case 'daily-snapshot': {
       const { runSnapshotWorker } =
         await import('../../agent-bridge-standalone/workers/snapshot-worker.mjs')

@@ -536,12 +536,23 @@ async function confirmDailyReportForPortfolio(
       kind: 'closing',
       logger,
     })
-    if (
-      !loadedFixed ||
-      loadedFixed.ok === false ||
-      loadedFixed.dataDate !== todayMarketDate ||
-      loadedFixed.closeIsStale
-    ) {
+    if (!loadedFixed || loadedFixed.ok === false) {
+      const code = String(loadedFixed?.failureCode || 'no_price_data')
+      const reason =
+        code === 'holdings_unreadable'
+          ? 'holdings_unreadable'
+          : code === 'holdings_missing'
+            ? 'no_holdings'
+            : 'no_price_data'
+      return {
+        portfolioId,
+        status: 'still_t0',
+        reason,
+        fetchOutage: false,
+        reportId: report.id || null,
+      }
+    }
+    if (loadedFixed.dataDate !== todayMarketDate || loadedFixed.closeIsStale) {
       return {
         portfolioId,
         status: 'still_t0',

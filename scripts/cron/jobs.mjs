@@ -32,6 +32,17 @@ const SAFE_DAILY_FAILURE_REASONS = new Set([
   'before_confirmation_cutoff',
 ])
 
+function isCorruptHoldingsError(error) {
+  if (!error || typeof error !== 'object') return false
+  return (
+    error.name === 'RemoteCorruptError' ||
+    error.name === 'LocalCorruptError' ||
+    error.code === 'REMOTE_CORRUPT' ||
+    error.code === 'LOCAL_CORRUPT' ||
+    error.code === 'SNAPSHOT_READ_ERROR'
+  )
+}
+
 function pickDailyFailureReason(result, fallback = null) {
   const rows = Array.isArray(result?.results) ? result.results : []
   for (const row of rows) {
@@ -60,7 +71,12 @@ async function marked(job, now, work, failureReason) {
       // Private markers persist error.message verbatim, so pass the safe
       // description and preserve the original exception for the caller.
       try {
-        await record(false, new Error(safeDiagnostic(error)))
+        const markerError = new Error(safeDiagnostic(error))
+        if (failureReason) {
+          const safeReason = failureReason()
+          if (safeReason) markerError.reason = safeReason
+        }
+        await record(false, markerError)
       } catch (markerError) {
         reportError(job + ' marker', markerError)
       }
@@ -77,7 +93,9 @@ async function marked(job, now, work, failureReason) {
 // dates or the original roster order. Unknown empties lack a day count.
 function warmFailure(result, cacheMissing = 0) {
   function summarize(rows = []) {
-    const missingDays = rows.map(row => Array.isArray(row.missingDays) ? row.missingDays.length : null)
+    const missingDays = rows.map((row) =>
+      Array.isArray(row.missingDays) ? row.missingDays.length : null
+    )
     missingDays.sort((a, b) => (a ?? -1) - (b ?? -1))
     return { count: rows.length, missingDays }
   }
@@ -244,16 +262,22 @@ export async function executeJob(job, ctx) {
             resolveGenerateCronOutcome,
             loadLatestLocalStorageSnapshot,
           } = await import('../../api/cron/generate-daily-analysis.js')
-          const result = await generateDailyAnalyses({
-            now,
-            logger,
-            mode: 'fixed',
-            fetchImpl: internalFetch,
-            loadLatestSnapshot: async (opts) => {
-              const snapshot = await loadLatestLocalStorageSnapshot(opts)
-              return snapshot?.resolvedDate === day ? snapshot : null
-            },
-          })
+          let result
+          try {
+            result = await generateDailyAnalyses({
+              now,
+              logger,
+              mode: 'fixed',
+              fetchImpl: internalFetch,
+              loadLatestSnapshot: async (opts) => {
+                const snapshot = await loadLatestLocalStorageSnapshot(opts)
+                return snapshot?.resolvedDate === day ? snapshot : null
+              },
+            })
+          } catch (error) {
+            if (isCorruptHoldingsError(error)) reason = 'holdings_unreadable'
+            throw error
+          }
           const ok =
             !result.failed &&
             resolveGenerateCronOutcome(result)?.produced === true &&
@@ -286,12 +310,18 @@ export async function executeJob(job, ctx) {
             reason = 'before_confirmation_cutoff'
             return false
           }
-          const result = await confirmDailyReports({
-            now,
-            logger,
-            fetchDossierData: (code, opts) =>
-              fetchDailyConfirmationDossier(code, { ...opts, fetchImpl: internalFetch }),
-          })
+          let result
+          try {
+            result = await confirmDailyReports({
+              now,
+              logger,
+              fetchDossierData: (code, opts) =>
+                fetchDailyConfirmationDossier(code, { ...opts, fetchImpl: internalFetch }),
+            })
+          } catch (error) {
+            if (isCorruptHoldingsError(error)) reason = 'holdings_unreadable'
+            throw error
+          }
           const ok =
             resolveConfirmCronOutcome(result)?.produced === true &&
             !result.deferred &&

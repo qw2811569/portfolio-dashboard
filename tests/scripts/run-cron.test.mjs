@@ -390,14 +390,23 @@ it.each([
       )
     }
 
-    if (scenario === 'stale-close' || scenario === 'corrupt-holdings' || scenario === 'empty-holdings') {
+    if (
+      scenario === 'stale-close' ||
+      scenario === 'corrupt-holdings' ||
+      scenario === 'empty-holdings'
+    ) {
       const closeDate = scenario === 'stale-close' ? '2026-12-22' : day
       await writeClosePrices(closeDate, {
         date: closeDate,
         asOf: `${closeDate}T13:30:00+08:00`,
         basis: 'shioaji-raw',
         prices: {
-          2330: { close: 1000, previousClose: 990, ts: `${closeDate}T13:30:00+08:00`, exchange: 'TSE' },
+          2330: {
+            close: 1000,
+            previousClose: 990,
+            ts: `${closeDate}T13:30:00+08:00`,
+            exchange: 'TSE',
+          },
         },
         errors: [],
         meta: {
@@ -429,7 +438,11 @@ it.each([
       fixedMarketNote: { schemaVersion: 1, kind: 'closing', dataDate: day, blocks: [] },
     })
 
-    expect(await executeJob('generate-daily-analysis', { now, day, root })).toBe(false)
+    if (scenario === 'corrupt-holdings') {
+      await expect(executeJob('generate-daily-analysis', { now, day, root })).rejects.toThrow()
+    } else {
+      expect(await executeJob('generate-daily-analysis', { now, day, root })).toBe(false)
+    }
     const genMarker = await readLastSuccess('generate-daily-analysis', null, {
       accessOverride: 'private',
     })

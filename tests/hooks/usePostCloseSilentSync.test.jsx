@@ -135,4 +135,76 @@ describe('hooks/usePostCloseSilentSync.js', () => {
     expect(syncPostClosePrices).toHaveBeenCalledTimes(2)
     expect(warnSpy).not.toHaveBeenCalled()
   })
+
+  it('skips retry while offline and retries once on online recovery when budget allows', async () => {
+    let online = false
+    Object.defineProperty(window.navigator, 'onLine', {
+      configurable: true,
+      get: () => online,
+    })
+    let allowed = true
+    const syncPostClosePrices = vi.fn().mockRejectedValueOnce(new Error('offline'))
+    syncPostClosePrices.getPriceRetryDecision = vi.fn(() =>
+      allowed
+        ? { allowed: true, reason: 'retry-ready', delayMs: 0 }
+        : { allowed: false, reason: 'complete' }
+    )
+
+    try {
+      renderHook(() =>
+        usePostCloseSilentSync({
+          ready: true,
+          viewMode: 'portfolio',
+          portfolioViewMode: 'portfolio',
+          activePortfolioId: 'me',
+          syncPostClosePrices,
+        })
+      )
+
+      await waitFor(() => expect(syncPostClosePrices).toHaveBeenCalledTimes(1))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(syncPostClosePrices).toHaveBeenCalledTimes(1)
+
+      online = true
+      syncPostClosePrices.mockImplementationOnce(async () => {
+        allowed = false
+      })
+      window.dispatchEvent(new Event('online'))
+      await waitFor(() => expect(syncPostClosePrices).toHaveBeenCalledTimes(2))
+      expect(syncPostClosePrices).toHaveBeenLastCalledWith({
+        silent: true,
+        evidenceRetry: true,
+        reason: 'price-evidence-retry',
+      })
+    } finally {
+      Object.defineProperty(window.navigator, 'onLine', {
+        configurable: true,
+        get: () => true,
+      })
+    }
+  })
+
+  it('does not bypass getPriceRetryDecision when online fires during budget backoff', async () => {
+    const syncPostClosePrices = vi.fn().mockResolvedValue(undefined)
+    syncPostClosePrices.getPriceRetryDecision = vi.fn(() => ({
+      allowed: false,
+      reason: 'backoff',
+      delayMs: 60000,
+    }))
+
+    renderHook(() =>
+      usePostCloseSilentSync({
+        ready: true,
+        viewMode: 'portfolio',
+        portfolioViewMode: 'portfolio',
+        activePortfolioId: 'me',
+        syncPostClosePrices,
+      })
+    )
+
+    await waitFor(() => expect(syncPostClosePrices).toHaveBeenCalledTimes(1))
+    window.dispatchEvent(new Event('online'))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(syncPostClosePrices).toHaveBeenCalledTimes(1)
+  })
 })

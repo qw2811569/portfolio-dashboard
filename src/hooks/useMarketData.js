@@ -186,6 +186,39 @@ function stampQuoteProvenance(quotes, resolveSource, fetchedAt) {
   )
 }
 
+function needsStaleSessionCatchup(
+  cache,
+  sync,
+  codes,
+  clock,
+  { isTrading = isTradingDay(clock.marketDate), missingCodesCount = null } = {}
+) {
+  if (!Array.isArray(codes) || codes.length === 0) return false
+  const hasExistingPrices = Object.values(cache?.prices || {}).some((quote) => {
+    const price = toNullableNumber(quote?.price)
+    return price != null && price > 0
+  })
+  if (!hasExistingPrices) return false
+  const cachedMarketDate =
+    normalizeTradingDayKey(cache?.marketDate) || normalizeTradingDayKey(sync?.marketDate)
+  const provenCachedMarketDate = hasProvenCloseForDay(cache, codes, cachedMarketDate)
+    ? cachedMarketDate
+    : null
+  const isIntradayOnlyCache = Boolean(cachedMarketDate && !provenCachedMarketDate)
+  const lastCompleteSession = eventQuoteHorizon(clock)
+  const isBeforeCloseTrading = isTrading && clock.minutes < POST_CLOSE_SYNC_MINUTES
+  const isTodayLiveIntradayCache =
+    isBeforeCloseTrading && isIntradayOnlyCache && cachedMarketDate === clock.marketDate
+  return (
+    !isTodayLiveIntradayCache &&
+    Boolean(
+      lastCompleteSession &&
+      (!provenCachedMarketDate || provenCachedMarketDate < lastCompleteSession)
+    ) &&
+    (isBeforeCloseTrading || (!isTrading && (missingCodesCount == null || missingCodesCount === 0)))
+  )
+}
+
 function hasSuccessfulCurrentPrices(cache, sync, codes, clock) {
   if (
     sync?.status !== 'success' ||
@@ -762,20 +795,16 @@ export function useMarketData({
             (gate.reason === 'market-closed' || gate.reason === 'before-close')
               ? findColdStartMissingCodes(cachedPrice, cachedSync, trackedCodes, gate.clock)
               : []
-          const isTodayLiveIntradayCache =
-            gate.reason === 'before-close' &&
-            isIntradayOnlyCache &&
-            cachedMarketDate === gate.clock.marketDate
-          const isStaleSessionCatchup =
-            trackedCodes.length > 0 &&
-            hasExistingPrices &&
-            !isTodayLiveIntradayCache &&
-            Boolean(
-              lastCompleteSession &&
-              (!provenCachedMarketDate || provenCachedMarketDate < lastCompleteSession)
-            ) &&
-            (gate.reason === 'before-close' ||
-              (gate.reason === 'market-closed' && missingCodes.length === 0))
+          const isStaleSessionCatchup = needsStaleSessionCatchup(
+            cachedPrice,
+            cachedSync,
+            trackedCodes,
+            gate.clock,
+            {
+              isTrading: gate.reason === 'before-close',
+              missingCodesCount: missingCodes.length,
+            }
+          )
 
           if (isStaleSessionCatchup) {
             const budgetOptions = { session: lastCompleteSession }
@@ -1300,7 +1329,8 @@ export function useMarketData({
     const coldStart = hasColdStartGap(cachedPrice, cachedSync, trackedCodes, clock)
     const budgetOptions = { session: eventQuoteHorizon(clock) }
     if (!isTradingDay(clock.marketDate) || clock.minutes < POST_CLOSE_SYNC_MINUTES) {
-      if (!coldStart) return { allowed: false, reason: 'session-gate' }
+      const staleCatchup = needsStaleSessionCatchup(cachedPrice, cachedSync, trackedCodes, clock)
+      if (!coldStart && !staleCatchup) return { allowed: false, reason: 'session-gate' }
       return marketSyncBudgetDecision(readMarketSyncBudget(), new Date(), budgetOptions)
     }
     if (selectCompletePrices(durable, trackedCodes)?.asOf === clock.marketDate)

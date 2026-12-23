@@ -28,7 +28,7 @@ describe('components/EventsPanel', () => {
   it('shows the empty-state welcome card when no events are filtered in', () => {
     render(<EventsPanel {...buildProps()} />)
 
-    expect(screen.getByText('未來 30 天無重大事件')).toBeInTheDocument()
+    expect(screen.getByText('清單裡沒有事件')).toBeInTheDocument()
     expect(document.querySelector('[data-empty-state="events"]')).toBeTruthy()
   })
 
@@ -50,7 +50,7 @@ describe('components/EventsPanel', () => {
 
     render(<EventsPanel {...buildProps({ filteredEvents: events })} />)
 
-    expect(screen.queryByText('未來 30 天無重大事件')).not.toBeInTheDocument()
+    expect(screen.queryByText('清單裡沒有事件')).not.toBeInTheDocument()
     expect(screen.getByText('台積電法說會')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '補充結果' })).not.toBeInTheDocument()
   })
@@ -646,7 +646,7 @@ describe('components/EventsPanel', () => {
       />
     )
     expect(screen.getByText('事件載入中')).toBeInTheDocument()
-    expect(screen.queryByText('接下來 30 天無重大事件')).toBeNull()
+    expect(screen.queryByText('清單裡沒有接下來 30 天的事件')).toBeNull()
 
     rerender(
       <EventsPanel
@@ -742,10 +742,44 @@ describe('components/EventsPanel', () => {
       <EventsPanel {...buildProps({ holdingCodes: ['2330'], filteredEvents: [] })} />
     )
     expect(screen.getByText('事件載入中')).toBeInTheDocument()
-    expect(screen.queryByText('接下來 30 天無重大事件')).toBeNull()
+    expect(screen.queryByText('清單裡沒有接下來 30 天的事件')).toBeNull()
 
     rerender(<EventsPanel {...buildProps({ holdingCodes: [], filteredEvents: [] })} />)
     expect(screen.queryByText('事件載入中')).toBeNull()
-    expect(screen.getByText('接下來 30 天無重大事件')).toBeInTheDocument()
+    expect(screen.getByText('清單裡沒有接下來 30 天的事件')).toBeInTheDocument()
+  })
+
+  it('uses factual empty-list copy when event-calendar fails and no events are cached', () => {
+    const { container } = render(
+      <EventsPanel
+        {...buildProps({
+          filteredEvents: [],
+          calendarSourceStatus: {
+            'event-calendar': { status: 'failed', label: '事件行事曆' },
+          },
+        })}
+      />
+    )
+
+    expect(screen.getByTestId('events-source-status-notice')).toHaveTextContent(
+      '有來源沒抓到：事件行事曆，其餘事件照常顯示。'
+    )
+    expect(screen.getByText('清單裡沒有接下來 30 天的事件')).toBeInTheDocument()
+    expect(screen.getByText('清單裡沒有事件')).toBeInTheDocument()
+    expect(container.textContent).not.toContain('無重大事件')
+  })
+
+  it('uses factual empty-list copy when a filter matches zero events', () => {
+    const { container } = render(
+      <EventsPanel
+        {...buildProps({
+          filterType: 'macro',
+          filteredEvents: [],
+        })}
+      />
+    )
+
+    expect(screen.getByText('清單裡沒有事件')).toBeInTheDocument()
+    expect(container.textContent).not.toContain('無重大事件')
   })
 })

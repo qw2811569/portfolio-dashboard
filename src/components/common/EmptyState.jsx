@@ -17,9 +17,9 @@ const RESOURCE_META = {
     actionLabel: '記下買進理由',
   },
   events: {
-    eyebrow: '近期沉靜',
-    title: '未來 30 天無重大事件',
-    description: '這段時間先維持觀察節奏，若有新的法說、財報或產業催化，這裡會再補進來。',
+    eyebrow: '事件清單',
+    title: '清單裡沒有事件',
+    description: '可能真的沒有，也可能還沒收到。來源有沒有抓齊，看上面的資料狀態。',
     actionLabel: '',
   },
   research: {

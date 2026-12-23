@@ -117,7 +117,7 @@ describe('components/events/EventsTimeline', () => {
       />
     )
 
-    expect(screen.queryByText('接下來 30 天無重大事件')).not.toBeInTheDocument()
+    expect(screen.queryByText('清單裡沒有接下來 30 天的事件')).not.toBeInTheDocument()
     expect(screen.getByText('事件清單仍有 7 件待查看')).toBeInTheDocument()
   })
 

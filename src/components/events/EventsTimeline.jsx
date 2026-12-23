@@ -303,7 +303,7 @@ function EmptyTimelineState({ eventCount = 0, loading = false }) {
         ? `事件清單仍有 ${eventCount} 件待查看`
         : loading
           ? '事件載入中'
-          : '接下來 30 天無重大事件'
+          : '清單裡沒有接下來 30 天的事件'
     ),
     h(
       'div',

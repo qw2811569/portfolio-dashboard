@@ -1405,7 +1405,12 @@ function OldGeneratedText({ testId, label, day, children }) {
       'summary',
       {
         'data-testid': 'dashboard-old-text-toggle',
-        style: { color: C.textMute, cursor: 'pointer' },
+        style: {
+          minHeight: 44,
+          padding: '13px 0',
+          color: C.textMute,
+          cursor: 'pointer',
+        },
       },
       `舊的${label} · `,
       formatAsOfMonthDay(day) != null ? h(AsOfLabel, { resolvedTradingDay: day }) : '日期不明'
@@ -1943,7 +1948,18 @@ export function DashboardPanel({
   const resolvedLatestInsight =
     visibleDailyReport?.aiInsight || visibleDailyReport?.insight || latestInsight
   // The day a report or note is about decides whether it may lead. Text without a day counts as old.
-  const lastTradingDay = marketResolvedTradingDay || normalizedHoldingsResolvedTradingDay
+  // Take the latest day any source knows: a report must not be called current because the
+  // market index failed to load and the report itself is the only date left.
+  const lastTradingDay =
+    [
+      marketResolvedTradingDay,
+      normalizedHoldingsResolvedTradingDay,
+      quoteMetricDay,
+      toMarketDateString(bookValuation.day),
+    ]
+      .filter(Boolean)
+      .sort()
+      .at(-1) || null
   const insightDay = toMarketDateString(
     visibleDailyReport?.marketDate || visibleDailyReport?.displayDate || visibleDailyReport?.date
   )

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // Every sentence on the board must come from data, and generated text must carry its own date.
+import { readFileSync } from 'node:fs'
 import { createElement as h } from 'react'
 import { cleanup, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -166,6 +167,22 @@ describe('generated text carries its own date', () => {
     expect(card.tagName).toBe('DETAILS')
     expect(card.open).toBe(false)
     expect(card.querySelector('summary')).toHaveTextContent('舊的 AI 快評 · 截至 11/26')
+  })
+
+  it('knows the last trading day from the quotes when the market index is unavailable', () => {
+    board({
+      dailyReport: report('2026/11/26'),
+      resolvedTradingDay: null,
+      holdingsResolvedTradingDay: '2026-11-26',
+    })
+    expect(screen.getByTestId('dashboard-ai-summary')).toHaveAttribute('data-old', 'true')
+  })
+
+  it('small text is really small: the class it uses exists in the stylesheet', () => {
+    expect(readFileSync('src/index.css', 'utf8')).toMatch(/\.text-xs \{[^}]*font-size: 12px/)
+    board({ dailyReport: report('2026/11/26') })
+    expect(screen.getByTestId('dashboard-ai-summary')).toHaveClass('text-xs')
+    expect(screen.getByTestId('dashboard-old-text-toggle')).toHaveStyle({ minHeight: '44px' })
   })
 
   it('says so when a comment has no date', () => {

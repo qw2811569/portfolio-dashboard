@@ -238,6 +238,12 @@ p {
   color: var(--iron, #6b7672);
 }
 
+/* Small supporting text. Component files may not set a font size inline. */
+.text-xs {
+  font-size: 12px;
+  line-height: 1.6;
+}
+
 .pos {
   color: var(--cta, #ec662d);
 }

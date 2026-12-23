@@ -498,4 +498,57 @@ describe('hooks/useMorningNoteRuntime.js', () => {
     await waitFor(() => expect(result.current?.format).toBe('fixed-blocks'))
     expect(result.current?.blocks).toHaveLength(1)
   })
+
+  it('clears stale LKG cache and returns null when API reports unknown-portfolio', async () => {
+    localStorage.setItem(
+      'pf-morning-note-lkg-v1',
+      JSON.stringify({
+        schemaVersion: 1,
+        entries: {
+          'p-abc123:standard': {
+            cachedAt: '2026-06-15T01:00:00Z',
+            note: {
+              marketDate: '2026-06-15',
+              headline: '舊的主投組晨報',
+              sections: { todayEvents: [{ title: '台積電' }] },
+            },
+          },
+          'me:standard': {
+            cachedAt: '2026-12-23T01:00:00Z',
+            note: { marketDate: '2026-12-23', headline: '主投組晨報' },
+          },
+        },
+      })
+    )
+    const fetchImpl = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        ok: true,
+        status: 'unknown-portfolio',
+        historyStatus: 'zero-history',
+        loadAvailability: 'zero-history',
+        note: null,
+      }),
+    }))
+
+    const { result } = renderHook(() =>
+      useMorningNoteRuntime({
+        portfolioId: 'p-abc123',
+        portfolioName: '委託人 A',
+        holdings: [],
+        theses: [],
+        newsEvents: [],
+        watchlist: [],
+        fetchImpl,
+      })
+    )
+
+    await waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(1))
+    await waitFor(() => {
+      const saved = JSON.parse(localStorage.getItem('pf-morning-note-lkg-v1') || '{}')
+      expect(saved.entries?.['p-abc123:standard']).toBeUndefined()
+      expect(saved.entries?.['me:standard']?.note?.headline).toBe('主投組晨報')
+    })
+    expect(result.current).toBeNull()
+  })
 })

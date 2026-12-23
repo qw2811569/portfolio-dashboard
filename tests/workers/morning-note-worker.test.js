@@ -475,5 +475,23 @@ describe('morning-note-worker (fixed format, no AI)', () => {
     const savedAfterDegraded = await readMorningNoteSnapshot(MARKET_DATE)
     expect(savedAfterDegraded.portfolios.me.blocks.length).toBeGreaterThan(0)
     expect(savedAfterDegraded.portfolios[otherKey].staleStatus).toBe('failed')
+
+    // All rows invalid (e.g. string qty with comma) -> treated as unreadable, owner saved, alert logged
+    fs.writeFileSync(
+      path.join(policyDir, 'latest.json'),
+      JSON.stringify({ holdings: [{ code: '2317', name: '鴻海', qty: '1,000', cost: 180 }] }),
+      'utf8'
+    )
+    const invalidRowsSnap = await runMorningNoteWorker({
+      now: RUN_NOW,
+      logger: { info: vi.fn(), warn: vi.fn() },
+    })
+    expect(invalidRowsSnap.status).toBe('fresh')
+    expect(invalidRowsSnap.portfolios.me.staleStatus).toBe('fresh')
+    expect(invalidRowsSnap.portfolios[otherKey].staleStatus).toBe('failed')
+    expect(invalidRowsSnap.portfolios[otherKey].staleReasons).toContain('holdings_unreadable')
+    const savedAfterInvalid = await readMorningNoteSnapshot(MARKET_DATE)
+    expect(savedAfterInvalid.portfolios.me.blocks.length).toBeGreaterThan(0)
+    expect(savedAfterInvalid.portfolios[otherKey].staleStatus).toBe('failed')
   })
 })

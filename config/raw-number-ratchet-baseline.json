@@ -830,7 +830,7 @@
     },
     {
       "file": "src/hooks/useMarketData.js",
-      "sourceHash": "fd208b64d2fc17d5bd8ffd3dbe84dc8e12ca489a578cac7be3bf08fe96398671"
+      "sourceHash": "4c81fe005b402c85bfe923dc2379a944d2822e4f27b71ed88886631977b6722b"
     },
     {
       "file": "src/hooks/useMorningNoteRuntime.js",
@@ -858,7 +858,7 @@
     },
     {
       "file": "src/hooks/usePortfolioPanelsContextComposer.js",
-      "sourceHash": "467559b558b33af641643577cddf23e5f6c2ea0c4d16536539da25cb24c43b22"
+      "sourceHash": "bad57d48d8258ec4933821357cc296d8e0ea3d67e93a828bdb5d895a060869d7"
     },
     {
       "file": "src/hooks/usePortfolioPersistence.js",
@@ -986,7 +986,7 @@
     },
     {
       "file": "src/lib/appMessages.js",
-      "sourceHash": "c8f294ec9e5ef9f8c144be1eef56eb7512d6b160a8b07143be24a85a8cab7571"
+      "sourceHash": "0315962fc5fa931f9e46ecd1845c5693990d600d7887bb299c5159e9a768a9a6"
     },
     {
       "file": "src/lib/appShellRuntime.js",
@@ -1290,11 +1290,11 @@
     },
     {
       "file": "src/lib/datetime.js",
-      "sourceHash": "50640feb33b353ac7d866854bc60a7add4e56ef378d2a56d18775287d3e052d4"
+      "sourceHash": "22ddb3a3284f16c2061b6243eb45b512700c6b0ce33676599e0923c2a81cd242"
     },
     {
       "file": "src/lib/dayValuation.js",
-      "sourceHash": "3adc1bc813f9b7d8265631e53a12d1d63c65dc980ca95980ff163c9ab79be2d3"
+      "sourceHash": "78f64827da3a2d8cea40b2b0c1cafb1929fa20f82d2cfc47034b697a4a935dbf"
     },
     {
       "file": "src/lib/dossierCompleteness.js",
@@ -1482,7 +1482,7 @@
     },
     {
       "file": "src/lib/market.js",
-      "sourceHash": "7e3dba64cf74b242fe4ff1910bbd08e81fcc609aa76ff70d40cfda35c3bc10e9"
+      "sourceHash": "7691426bea836b44f61f51e1a8753dc69e8a1509f56bc68a4b8540958a031ba9"
     },
     {
       "file": "src/lib/marketQuoteFallback.js",
@@ -1494,7 +1494,7 @@
     },
     {
       "file": "src/lib/marketSyncRuntime.js",
-      "sourceHash": "2be0b4bcab4023b47be0b3c2ff14f6bbcc1ee84a06b205f832423904f31d0926"
+      "sourceHash": "1b8be9ff61fe027b09227391f836f7fcb3c8e603a02437b81be82c5360717bda"
     },
     {
       "file": "src/lib/missingDataCopy.js",
@@ -1610,7 +1610,7 @@
     },
     {
       "file": "src/lib/priceSyncPresentation.js",
-      "sourceHash": "02c72fbdfa257b01f4ec0e2f077031e9bced8bca964c850c09993b06c51df0fc"
+      "sourceHash": "b7f26557fe437599c51a7ff809087a4a5958a49ab6fd291061b3f12f19143977"
     },
     {
       "file": "src/lib/promptBudget.js",

@@ -1607,8 +1607,10 @@ describe('snapshot-worker', () => {
       blobs: Array.from(blobs.values()).filter((blob) => blob.pathname.startsWith(prefix)),
       cursor: null,
     }))
-    const delImpl = vi.fn(async (pathname) => {
-      blobs.delete(pathname)
+    const delImpl = vi.fn(async (target) => {
+      for (const pathname of Array.isArray(target) ? target : [target]) {
+        blobs.delete(pathname)
+      }
     })
     const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
     const now = new Date('2026-12-24T03:00:00+08:00')

@@ -6,7 +6,9 @@ import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 import { formatSignedPct, summarizeHoldingStatus } from '../../lib/dailyReportHelpers.js'
 import { DAILY_REPORT_USABLE_TIER, getReportUsableTier } from '../../lib/dailyReportContract.js'
 import { formatAsOfMonthDay } from '../../lib/asOfPresentation.js'
+import { normalizeTradingDayKey } from '../../lib/datetime.js'
 import { isFixedMarketNote } from '../../lib/fixedMarketNote.js'
+import { resolveLastTradingDayKey } from '../../lib/market.js'
 import { buildMorningNoteDateLabel } from '../../lib/morningNoteBuilder.js'
 import { toNullableNumber } from '../../lib/numericUtils.js'
 import {
@@ -155,7 +157,18 @@ export function MorningNoteSection({
     (hasText(morningNote.headline) || hasText(morningNote.summary) || hasText(morningNote.lead))
 
   if (isFixedFormat) {
-    const resolvedMd = formatAsOfMonthDay(morningNote.resolvedTradingDay || morningNote.marketDate)
+    const resolvedDay =
+      normalizeTradingDayKey(morningNote.resolvedTradingDay || morningNote.marketDate) || ''
+    const requestedDay = normalizeTradingDayKey(morningNote.requestedTradingDay) || ''
+    const expectedNoteDay = requestedDay ? resolveLastTradingDayKey(requestedDay) : ''
+    const showOutdatedNotice = Boolean(
+      !loadIsTemporarilyUnavailable &&
+      expectedNoteDay &&
+      resolvedDay &&
+      resolvedDay < expectedNoteDay
+    )
+    const resolvedMd = formatAsOfMonthDay(resolvedDay)
+    const expectedMd = formatAsOfMonthDay(expectedNoteDay)
     const dataMd = formatAsOfMonthDay(morningNote.dataDate)
     const dailyUsableTierFixed = getReportUsableTier(dailyReport)
     const dailyHandoffReadyFixed =
@@ -181,8 +194,9 @@ export function MorningNoteSection({
         },
         dateStatusLabel
       ),
-      morningNote.isFallback === true &&
+      showOutdatedNotice &&
         resolvedMd &&
+        expectedMd &&
         h(
           'div',
           {
@@ -196,7 +210,7 @@ export function MorningNoteSection({
               color: C.text,
             },
           },
-          `這份是 ${resolvedMd} 的晨報${dataMd ? `（資料日 ${dataMd}）` : ''}，不是最近一個交易日。`
+          `這份是 ${resolvedMd} 的晨報${dataMd ? `（資料日 ${dataMd}）` : ''}，${expectedMd} 的還沒產生。`
         ),
       h(FixedMarketNoteBlocks, {
         note: morningNote,

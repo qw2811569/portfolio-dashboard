@@ -385,6 +385,7 @@ describe('components/MorningNoteSection · F8 null-guard', () => {
           kind: 'morning',
           dataDate: '2026-12-18',
           marketDate: '2026-12-21',
+          requestedTradingDay: '2026-12-22',
           resolvedTradingDay: '2026-12-21',
           isFallback: true,
           staleStatus: 'fresh',
@@ -412,12 +413,63 @@ describe('components/MorningNoteSection · F8 null-guard', () => {
     )
 
     expect(screen.getByTestId('morning-note-outdated-notice')).toHaveTextContent(
-      '這份是 12/21 的晨報（資料日 12/18），不是最近一個交易日。'
+      '這份是 12/21 的晨報（資料日 12/18），12/22 的還沒產生。'
     )
     expect(screen.getByTestId('fixed-market-note-blocks-summary')).toHaveTextContent(
       '2/2 檔有報價，沒有用 AI。'
     )
     expect(screen.getByTestId('fixed-market-note-blocks-stats')).toHaveTextContent('+1,000')
+  })
+
+  it('shows exact missing day before 08:30 and hides outdated notice on holidays, missing requestedTradingDay, or temporary load errors', () => {
+    const baseFixed = {
+      format: 'fixed-blocks',
+      schemaVersion: 1,
+      kind: 'morning',
+      dataDate: '2026-12-22',
+      marketDate: '2026-12-23',
+      resolvedTradingDay: '2026-12-23',
+      isFallback: true,
+      staleStatus: 'fresh',
+      blocks: [{ id: 'summary', type: 'summary', text: '2/2 檔有報價，沒有用 AI。' }],
+    }
+
+    const { rerender } = render(
+      <MorningNoteSection morningNote={{ ...baseFixed, requestedTradingDay: '2026-12-24' }} />
+    )
+    expect(screen.getByTestId('morning-note-outdated-notice')).toHaveTextContent(
+      '這份是 12/23 的晨報（資料日 12/22），12/24 的還沒產生。'
+    )
+
+    // Holiday 12/25: expected trading day is 12/24 -> viewing 12/24 note is NOT outdated
+    rerender(
+      <MorningNoteSection
+        morningNote={{
+          ...baseFixed,
+          dataDate: '2026-12-23',
+          marketDate: '2026-12-24',
+          resolvedTradingDay: '2026-12-24',
+          requestedTradingDay: '2026-12-25',
+        }}
+      />
+    )
+    expect(screen.queryByTestId('morning-note-outdated-notice')).not.toBeInTheDocument()
+
+    // Missing requestedTradingDay -> hide notice
+    rerender(<MorningNoteSection morningNote={{ ...baseFixed, requestedTradingDay: undefined }} />)
+    expect(screen.queryByTestId('morning-note-outdated-notice')).not.toBeInTheDocument()
+
+    // Temporary load error -> hide notice
+    rerender(
+      <MorningNoteSection
+        morningNote={{
+          ...baseFixed,
+          requestedTradingDay: '2026-12-24',
+          loadAvailability: 'temporarily-unavailable',
+        }}
+      />
+    )
+    expect(screen.queryByTestId('morning-note-outdated-notice')).not.toBeInTheDocument()
   })
 
   it('suppresses per-stock fixed blocks in insider-compressed mode', () => {

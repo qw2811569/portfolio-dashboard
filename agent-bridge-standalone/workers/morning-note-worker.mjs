@@ -681,6 +681,7 @@ export async function buildMorningNotePortfolioArtifact(
 
   const fixedNote = buildFixedMarketNote({
     kind: 'morning',
+    targetDate: marketDate,
     dataDate: loaded.dataDate,
     closeDate: loaded.closeDate,
     expectedDataDate: loaded.expectedDataDate,
@@ -762,11 +763,8 @@ export async function generateMorningNoteSnapshot({
 
   const notes = Object.values(portfolios)
   const ownerNote = portfolios[MORNING_NOTE_PORTFOLIOS.me.snapshotKey]
-  const activeNotes = notes.filter((note) => note?.staleStatus !== 'missing')
   const snapshotStatus =
-    ownerNote?.staleStatus === 'failed' || activeNotes.length === 0
-      ? 'failed'
-      : buildSnapshotStatus(activeNotes)
+    !ownerNote || ownerNote.staleStatus === 'failed' ? 'failed' : ownerNote.staleStatus || 'fresh'
   const firstError = notes.map((note) => noteFailureError.get(note)).find(Boolean) || null
   const snapshot = {
     schemaVersion: 1,
@@ -871,7 +869,11 @@ export async function runMorningNoteWorker({
     return snapshot
   }
 
-  if (Object.values(snapshot.portfolios).some((note) => note?.blockedReason)) {
+  if (
+    Object.values(snapshot.portfolios).some(
+      (note) => note?.blockedReason || note?.staleStatus === 'failed'
+    )
+  ) {
     await appendMorningNoteAlert(buildAlertPayload({ snapshot, now }))
   }
 

@@ -892,29 +892,35 @@ async function readData(data, today, values, now) {
       const latest = await newest('snapshot/morning-note')
       if (!latest) return null
       const saved = await json(file(`snapshot/morning-note/${latest}.json`))
-      if (!saved || typeof saved !== 'object') return { latest, status: 'empty', detail: '晨報檔無法讀取' }
+      if (!saved || typeof saved !== 'object' || Array.isArray(saved))
+        return { latest, status: 'empty', detail: '晨報檔無法讀取' }
       if (saved.status === 'failed') return { latest, status: 'empty', detail: '最新晨報產出失敗' }
       const portfolios = saved.portfolios
-      if (portfolios && typeof portfolios === 'object' && !Array.isArray(portfolios)) {
-        const entries = Object.values(portfolios)
-        const hasUsable =
-          entries.length > 0 &&
-          entries.some((note) => {
-            if (!note || typeof note !== 'object') return false
-            if (['failed', 'missing'].includes(String(note.staleStatus || '').trim())) return false
-            if (Array.isArray(note.blocks) && note.blocks.length > 0) return true
-            if ([note.headline, note.summary, note.lead].some((t) => typeof t === 'string' && t.trim()))
-              return true
-            return Boolean(
-              note.sections &&
-              typeof note.sections === 'object' &&
-              Object.values(note.sections).some((v) =>
-                Array.isArray(v) ? v.length > 0 : Boolean(v && typeof v === 'object' && Object.keys(v).length > 0)
-              )
-            )
-          })
-        if (!hasUsable) return { latest, status: 'empty', detail: '最新晨報沒有可用內容' }
-      }
+      if (!portfolios || typeof portfolios !== 'object' || Array.isArray(portfolios))
+        return { latest, status: 'empty', detail: '最新晨報沒有可用內容' }
+      const ownerNote = portfolios.me
+      const hasUsableOwner = (() => {
+        if (!ownerNote || typeof ownerNote !== 'object' || Array.isArray(ownerNote)) return false
+        if (['failed', 'missing'].includes(String(ownerNote.staleStatus || '').trim())) return false
+        if (Array.isArray(ownerNote.blocks) && ownerNote.blocks.length > 0) return true
+        if (
+          [ownerNote.headline, ownerNote.summary, ownerNote.lead].some(
+            (t) => typeof t === 'string' && t.trim()
+          )
+        )
+          return true
+        return Boolean(
+          ownerNote.sections &&
+          typeof ownerNote.sections === 'object' &&
+          !Array.isArray(ownerNote.sections) &&
+          Object.values(ownerNote.sections).some((v) =>
+            Array.isArray(v)
+              ? v.length > 0
+              : Boolean(v && typeof v === 'object' && Object.keys(v).length > 0)
+          )
+        )
+      })()
+      if (!hasUsableOwner) return { latest, status: 'empty', detail: '最新晨報沒有可用內容' }
       return { latest, status: null, detail: '' }
     },
     'daily-events': async () => {

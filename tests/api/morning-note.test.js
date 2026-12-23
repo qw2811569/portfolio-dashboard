@@ -997,4 +997,80 @@ describe('api/morning-note', () => {
     expect(legacyRes.payload.note.headline).toBe('舊版晨報')
     expect(legacyRes.payload.note.blocks).toBeUndefined()
   })
+
+  it('returns note: null for unknown custom portfolios after auth without leaking owner note, while keeping auth gate and empty-id owner fallback', async () => {
+    process.env.CRON_SECRET = 'cron-only-secret'
+    process.env.BRIDGE_INTERNAL_TOKEN = 'bridge-operator-token'
+    const { default: handler } = await import('../../api/morning-note.js')
+
+    // 1. Cron-only credential for unknown portfolio MUST still fail auth (401) before returning note: null
+    const unauthRes = createMockResponse()
+    await handler(
+      {
+        method: 'GET',
+        query: { portfolioId: 'p-abc123', portfolioName: '委託人 A', date: '2026-12-23' },
+        headers: {
+          authorization: 'Bearer cron-only-secret',
+          host: 'jcv-dev.example',
+        },
+      },
+      unauthRes
+    )
+    expect(unauthRes.statusCode).toBe(401)
+    expect(unauthRes.payload).toMatchObject({ code: 'missing_auth_claim' })
+
+    // 2. Authorized request for unknown custom portfolio returns note: null / zero-history (no owner leakage)
+    const unknownRes = createMockResponse()
+    await handler(
+      {
+        method: 'GET',
+        query: { portfolioId: 'p-abc123', portfolioName: '委託人 A', date: '2026-12-23' },
+        headers: {
+          authorization: 'Bearer bridge-operator-token',
+          host: 'jcv-dev.example',
+        },
+      },
+      unknownRes
+    )
+    expect(unknownRes.statusCode).toBe(200)
+    expect(unknownRes.payload).toMatchObject({
+      ok: true,
+      status: 'unknown-portfolio',
+      historyStatus: 'zero-history',
+      loadAvailability: 'zero-history',
+      note: null,
+    })
+
+    // 3. Empty portfolioId still resolves to owner ('me')
+    get.mockResolvedValueOnce({
+      stream: toBlobStream({
+        marketDate: '2026-12-23',
+        status: 'fresh',
+        portfolios: {
+          me: {
+            marketDate: '2026-12-23',
+            date: '2026/12/23',
+            headline: '主投組晨報',
+            staleStatus: 'fresh',
+            sections: { todayEvents: [] },
+          },
+        },
+      }),
+    })
+    const ownerRes = createMockResponse()
+    await handler(
+      {
+        method: 'GET',
+        query: { portfolioId: '', date: '2026-12-23' },
+        headers: {
+          authorization: 'Bearer bridge-operator-token',
+          host: 'jcv-dev.example',
+        },
+      },
+      ownerRes
+    )
+    expect(ownerRes.statusCode).toBe(200)
+    expect(ownerRes.payload.portfolioId).toBe('me')
+    expect(ownerRes.payload.note.headline).toBe('主投組晨報')
+  })
 })

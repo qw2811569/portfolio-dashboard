@@ -201,6 +201,24 @@ async function handler(req, res) {
       }
     }
 
+    if (!snapshotKey) {
+      res.setHeader('Cache-Control', 'no-store, max-age=0')
+      return res.status(200).json({
+        ok: true,
+        status: 'unknown-portfolio',
+        marketDate: requestedTradingDay,
+        requestedTradingDay,
+        resolvedTradingDay: null,
+        isFallback: false,
+        scannedDates: [],
+        portfolioId: requestedPortfolioId,
+        snapshotStatus: 'missing',
+        historyStatus: 'zero-history',
+        loadAvailability: 'zero-history',
+        note: null,
+      })
+    }
+
     const walkback = await readLatestAvailableSnapshot(
       async (date) => {
         const candidate = await readMorningNoteSnapshot(date)

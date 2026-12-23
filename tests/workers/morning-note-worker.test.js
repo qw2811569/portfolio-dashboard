@@ -15,6 +15,7 @@ import { writeDailyEventsSnapshot } from '../../api/_lib/daily-events-store.js'
 import {
   listMorningNotePortfolioKeys,
   MORNING_NOTE_PORTFOLIOS,
+  readMorningNoteSnapshot,
 } from '../../api/_lib/morning-note.js'
 import { writeNewsFeed } from '../../api/_lib/news-feed-store.js'
 import { writeValuationSnapshot } from '../../api/_lib/valuation-store.js'
@@ -407,23 +408,36 @@ describe('morning-note-worker (fixed format, no AI)', () => {
     expect(mondayResult.portfolios.me.dataDate).toBe('2026-12-24')
   })
 
-  it('discloses walked-back close day and fails when non-owner holdings file is corrupt or degraded', async () => {
+  it('discloses walked-back close day, saves owner note when non-owner file is corrupt or degraded with alert, and wires freshness dates', async () => {
     await seedCompleteStore()
-    // Remove 12/22 close so morning note walks back to 12/21
+    // Remove 12/22 close so morning note walks back to 12/21; also make news/events stale at 12/18
     await rm(path.join(tempDir, 'close-price', `${PREV_TRADING_DAY}.json`))
     await writeClosePrices(
       PREV_PREV_TRADING_DAY,
       buildClosePayload(PREV_PREV_TRADING_DAY, SAMPLE_CLOSES)
     )
-    const walked = await generateMorningNoteSnapshot({
+    await writeNewsFeed({
+      collectedAt: '2026-12-18T18:00:00+08:00',
+      items: [],
+    })
+    await writeDailyEventsSnapshot({
+      generatedAt: '2026-12-18T16:10:00+08:00',
+      events: [],
+    })
+    const walked = await runMorningNoteWorker({
       now: RUN_NOW,
       logger: { info: vi.fn(), warn: vi.fn() },
     })
     expect(walked.status).toBe('stale')
-    const missing = walked.portfolios.me.blocks.find((b) => b.id === 'missing').items
-    expect(missing[0]).toBe('缺少 12/22 收盤價，改用 12/21 收盤。')
+    const walkedSaved = await readMorningNoteSnapshot(MARKET_DATE)
+    const walkedMissing = walkedSaved.portfolios.me.blocks.find((b) => b.id === 'missing').items
+    expect(walkedMissing[0]).toBe('缺少 12/22 收盤價，改用 12/21 收盤。')
+    expect(walkedMissing).toContain('新聞只到 12/18。')
+    expect(walkedMissing).toContain('事件資料停在 12/18，這幾天有沒有事件不知道。')
 
-    // Restore 12/22 close and test non-owner policyId path + corrupt + degraded
+    // Restore 12/22 close and test non-owner policyId path + corrupt + degraded:
+    // owner's healthy note MUST still be persisted and readable, while non-owner is
+    // marked failed/holdings_unreadable and an alert is appended.
     await writeClosePrices(PREV_TRADING_DAY, buildClosePayload(PREV_TRADING_DAY, SAMPLE_CLOSES))
     const otherKey = listMorningNotePortfolioKeys().find((key) => key !== 'me')
     const policyId = MORNING_NOTE_PORTFOLIOS[otherKey].policyId
@@ -435,9 +449,15 @@ describe('morning-note-worker (fixed format, no AI)', () => {
       now: RUN_NOW,
       logger: { info: vi.fn(), warn: vi.fn() },
     })
-    expect(brokenSnap.status).toBe('failed')
+    expect(brokenSnap.status).toBe('fresh')
+    expect(brokenSnap.portfolios.me.staleStatus).toBe('fresh')
     expect(brokenSnap.portfolios[otherKey].staleStatus).toBe('failed')
     expect(brokenSnap.portfolios[otherKey].staleReasons).toContain('holdings_unreadable')
+    const savedAfterBroken = await readMorningNoteSnapshot(MARKET_DATE)
+    expect(savedAfterBroken.portfolios.me.blocks.length).toBeGreaterThan(0)
+    expect(savedAfterBroken.portfolios[otherKey].staleStatus).toBe('failed')
+    const alertsTextBroken = await readFile(path.join(tempDir, 'alerts.jsonl'), 'utf8')
+    expect(alertsTextBroken).toContain('holdings_unreadable')
 
     fs.writeFileSync(
       path.join(policyDir, 'latest.json'),
@@ -448,8 +468,12 @@ describe('morning-note-worker (fixed format, no AI)', () => {
       now: RUN_NOW,
       logger: { info: vi.fn(), warn: vi.fn() },
     })
-    expect(degradedSnap.status).toBe('failed')
+    expect(degradedSnap.status).toBe('fresh')
+    expect(degradedSnap.portfolios.me.staleStatus).toBe('fresh')
     expect(degradedSnap.portfolios[otherKey].staleStatus).toBe('failed')
     expect(degradedSnap.portfolios[otherKey].staleReasons).toContain('holdings_unreadable')
+    const savedAfterDegraded = await readMorningNoteSnapshot(MARKET_DATE)
+    expect(savedAfterDegraded.portfolios.me.blocks.length).toBeGreaterThan(0)
+    expect(savedAfterDegraded.portfolios[otherKey].staleStatus).toBe('failed')
   })
 })

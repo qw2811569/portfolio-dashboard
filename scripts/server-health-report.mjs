@@ -1637,20 +1637,27 @@ async function localHealth(root, now, outputDir, writeFiles) {
     ['morning-note', 'snapshot/morning-note/' + market + '.json', value => {
       if (value?.marketDate !== market || value?.status === 'failed') return false
       if (!value?.portfolios || typeof value.portfolios !== 'object' || Array.isArray(value.portfolios))
-        return true
-      const entries = Object.values(value.portfolios)
-      return entries.some(note => {
-        if (!note || typeof note !== 'object') return false
-        if (['failed', 'missing'].includes(String(note.staleStatus || '').trim())) return false
-        if (Array.isArray(note.blocks) && note.blocks.length > 0) return true
-        if ([note.headline, note.summary, note.lead].some(text => typeof text === 'string' && text.trim()))
-          return true
-        return Boolean(
-          note.sections &&
-          typeof note.sections === 'object' &&
-          Object.values(note.sections).some(rows => Array.isArray(rows) && rows.length > 0)
+        return false
+      const ownerNote = value.portfolios.me
+      if (!ownerNote || typeof ownerNote !== 'object' || Array.isArray(ownerNote)) return false
+      if (['failed', 'missing'].includes(String(ownerNote.staleStatus || '').trim())) return false
+      if (Array.isArray(ownerNote.blocks) && ownerNote.blocks.length > 0) return true
+      if (
+        [ownerNote.headline, ownerNote.summary, ownerNote.lead].some(
+          text => typeof text === 'string' && text.trim()
         )
-      })
+      )
+        return true
+      return Boolean(
+        ownerNote.sections &&
+        typeof ownerNote.sections === 'object' &&
+        !Array.isArray(ownerNote.sections) &&
+        Object.values(ownerNote.sections).some(rows =>
+          Array.isArray(rows)
+            ? rows.length > 0
+            : Boolean(rows && typeof rows === 'object' && Object.keys(rows).length > 0)
+        )
+      )
     }],
     ['news', 'news-feed/latest.json', value => isCurrent(value.collectedAt, market)],
     // A fresh snapshot that covers 0 stocks, or whose every fetch failed, is not a healthy product.

@@ -637,10 +637,10 @@ walk-back 的 window-exhausted／invalid-request／read-error／invalid-snapshot
 
 - 新版晨報改用固定結構 `{ schemaVersion, kind: 'morning'|'closing', dataDate, blocks }`，不呼叫 AI、不依賴金鑰。`MorningNoteSection`（看板、`DailyWaitingState` 與 `legacy` 路徑共用）偵測到 `blocks` 時改用 `FixedMarketNoteBlocks` 渲染九段固定區塊（摘要、三個關鍵數字、持股清單過期提醒、影響最大六檔、籌碼變化、本益比區間外個股、相關新聞、近期事件、這份缺什麼）；不含任何互動式「可以嗎？」選項。
 - 6/15 以前的舊格式（只有 `sections`／`headline`／`summary`）維持原渲染路徑，不中斷舊資料讀取。
-- 最新一份不是最近交易日時（`isFallback === true`），卡片在區塊前先顯示 `[data-testid="morning-note-outdated-notice"]`，明確標出「這份是 {M/D} 的晨報（資料日 {M/D}），不是最近一個交易日」。
+- 最新一份比 `resolveLastTradingDayKey(requestedTradingDay)` 舊時，卡片在區塊前先顯示 `[data-testid="morning-note-outdated-notice"]`，明確標出「這份是 {M/D} 的晨報（資料日 {M/D}），{M/D} 的還沒產生。」；沒有 `requestedTradingDay` 或 `loadAvailability === 'temporarily-unavailable'` 時不顯示。
 - 合規壓縮模式（`insider-compressed` 或 `complianceMode === 'insider'`）不渲染個股表格與個股新聞連結，改顯示合計限制說明。
 - 所有連結僅允許 `http:`／`https:`；數字沿用 `src/lib/dayValuation.js`，缺資料顯示「—」；負值不使用紅色。
-- 純文字匯出／列印透過 `renderMorningNotePlainText` 轉出同順序文字版。
+- 純文字版目前沒有接到畫面（`renderMorningNotePlainText` 已支援固定格式輸出，保留給未來匯出／列印接線）。
 - Test lock：`tests/components/MorningNoteSection.test.jsx`、`tests/components/FixedMarketNoteBlocks.test.jsx`、`tests/lib/fixedMarketNote.test.js`。
 
 ---

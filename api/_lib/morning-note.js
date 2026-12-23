@@ -133,7 +133,7 @@ export function resolveMorningNotePortfolioKey(value, { portfolioName = '', view
   const matched = MORNING_NOTE_PORTFOLIO_LIST.find((portfolio) =>
     portfolio.aliases.some((alias) => normalizeId(alias) === normalized)
   )
-  return matched?.snapshotKey || 'me'
+  return matched?.snapshotKey || ''
 }
 
 export function resolveMorningNotePortfolioMeta(value, options = {}) {

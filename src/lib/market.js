@@ -49,6 +49,11 @@ export function normalizeMarketPriceCache(value) {
         // The session this one quote belongs to. A partial sync keeps older quotes under the new
         // package date; without this field they pass as today's (dayValuation.js).
         const asOf = normalizeTradingDayKey(quote.asOf)
+        const fetchedAt =
+          typeof quote.fetchedAt === 'string' && Number.isFinite(Date.parse(quote.fetchedAt))
+            ? quote.fetchedAt
+            : ''
+        const source = typeof quote.source === 'string' ? quote.source.trim() : ''
         return [
           code,
           {
@@ -64,6 +69,8 @@ export function normalizeMarketPriceCache(value) {
               normalizedChange == null ? null : Number.isFinite(changePct) ? changePct : null,
             ...(name ? { name } : {}),
             ...(asOf ? { asOf } : {}),
+            ...(fetchedAt ? { fetchedAt } : {}),
+            ...(source ? { source } : {}),
           },
         ]
       })
@@ -335,10 +342,15 @@ export function buildPostCloseSyncMeta({
     // newer-day missing code cannot turn existing quotes into undated orphans in dayValuation.js.
     const preservedPrices = Object.fromEntries(
       Object.entries(existingPricesRaw).map(([code, quote]) => {
-        if (!packageIsDated && existingDay && !priorUnanswered.has(code) && !quote?.asOf) {
-          return [code, { ...quote, asOf: existingDay }]
-        }
-        return [code, quote]
+        const withDay =
+          !packageIsDated && existingDay && !priorUnanswered.has(code) && !quote?.asOf
+            ? { ...quote, asOf: existingDay }
+            : quote
+        const withProvenance =
+          withDay && !withDay.fetchedAt && cachedPrice?.syncedAt
+            ? { ...withDay, fetchedAt: cachedPrice.syncedAt }
+            : withDay
+        return [code, withProvenance]
       })
     )
     const backfilledQuotes = Object.fromEntries(

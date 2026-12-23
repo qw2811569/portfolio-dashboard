@@ -38,7 +38,7 @@ import {
   isTradingDay,
   resolveLastTradingDayKey,
 } from '../lib/market.js'
-import { stampQuoteDays } from '../lib/dayValuation.js'
+import { isQuoteProvenClose, stampQuoteDays } from '../lib/dayValuation.js'
 import { mergeEventQuoteHistory, selectEventQuotePacket } from '../lib/eventQuoteHistory.js'
 import {
   marketSyncBudgetDecision,
@@ -118,6 +118,35 @@ function hasColdStartGap(cache, sync, codes, clock) {
   return findColdStartMissingCodes(cache, sync, codes, clock).length > 0
 }
 
+function hasProvenCloseForDay(cache, codes, day) {
+  const targetDay = normalizeTradingDayKey(day)
+  if (!targetDay || !cache?.prices || typeof cache.prices !== 'object') return false
+  const packageIsDated = Object.values(cache.prices).some((quote) =>
+    normalizeTradingDayKey(quote?.asOf)
+  )
+  return codes.some((code) => {
+    const quote = cache.prices[code]
+    const price = toNullableNumber(quote?.price)
+    if (!(price != null && price > 0)) return false
+    const ownDay = normalizeTradingDayKey(quote.asOf)
+    const quoteDay = ownDay || (!packageIsDated ? normalizeTradingDayKey(cache.marketDate) : null)
+    return quoteDay === targetDay && isQuoteProvenClose(quote, targetDay, cache)
+  })
+}
+
+function stampQuoteProvenance(quotes, resolveSource, fetchedAt) {
+  return Object.fromEntries(
+    Object.entries(quotes || {}).map(([code, quote]) => [
+      code,
+      {
+        ...quote,
+        fetchedAt,
+        source: resolveSource(code, quote),
+      },
+    ])
+  )
+}
+
 function hasSuccessfulCurrentPrices(cache, sync, codes, clock) {
   if (
     sync?.status !== 'success' ||
@@ -128,7 +157,14 @@ function hasSuccessfulCurrentPrices(cache, sync, codes, clock) {
     return false
   const unquoted = unquotedForSession(sync, clock)
   const quotable = codes.filter((code) => !unquoted.has(code))
-  if (!quotable.every((code) => cache?.prices?.[code]?.price > 0)) return false
+  if (
+    !quotable.every(
+      (code) =>
+        cache?.prices?.[code]?.price > 0 &&
+        isQuoteProvenClose(cache.prices[code], clock.marketDate, cache)
+    )
+  )
+    return false
   // Legacy caches predate per-code history. Once observations exist, a global
   // date must not mark a mixed-date package complete for today's tracked set.
   return (
@@ -400,8 +436,19 @@ export function useMarketData({
             : []
         })
       )
+      const readAt = new Date().toISOString()
+      const normalizedObservedDay = normalizeTradingDayKey(observedMarketDate)
+      const matchedOfficialDay =
+        normalizeTradingDayKey(official?.asOf) &&
+        normalizeTradingDayKey(official?.asOf) === normalizedObservedDay
+      const stampedQuotes = stampQuoteProvenance(
+        stampQuoteDays(quotes, [priceRows, officialRows], observedMarketDate),
+        (code, quote) =>
+          matchedOfficialDay && officialRows[code]?.price === quote.price ? 'official' : 'twse',
+        readAt
+      )
       return {
-        quotes: stampQuoteDays(quotes, [priceRows, officialRows], observedMarketDate),
+        quotes: stampedQuotes,
         attempt,
         eventRows,
         // ROOT-B: the overlay reconciles failedCodes (rescued codes drop out), so a
@@ -498,9 +545,20 @@ export function useMarketData({
           ])
         )
         const combinedRows = { ...officialRows, ...uncoveredRows }
+        const readAt = new Date().toISOString()
+        const stampedOfficialQuotes = stampQuoteProvenance(
+          stampQuoteDays(quotes, [officialRows], targetSession),
+          () => 'official',
+          readAt
+        )
+        const stampedUncoveredCloses = stampQuoteProvenance(
+          uncoveredCloses,
+          () => 'twse-close',
+          readAt
+        )
         const mergedQuotes = {
-          ...stampQuoteDays(quotes, [officialRows], targetSession),
-          ...uncoveredCloses,
+          ...stampedOfficialQuotes,
+          ...stampedUncoveredCloses,
         }
         const hasAnyQuotes = Object.keys(mergedQuotes).length > 0
         const attempt = settle(
@@ -590,6 +648,21 @@ export function useMarketData({
         const cachedMarketDate =
           normalizeTradingDayKey(cachedPrice?.marketDate) ||
           normalizeTradingDayKey(cachedSync?.marketDate)
+        const provenCachedMarketDate = hasProvenCloseForDay(
+          cachedPrice,
+          trackedCodes,
+          cachedMarketDate
+        )
+          ? cachedMarketDate
+          : null
+        const isIntradayOnlyCache = Boolean(cachedMarketDate && !provenCachedMarketDate)
+        const gateMessage = (reason, outcome = priorOutcome) =>
+          priceSyncGateMessage(
+            reason,
+            outcome,
+            isIntradayOnlyCache ? cachedMarketDate : provenCachedMarketDate,
+            { intraday: isIntradayOnlyCache }
+          )
         const hasExistingPrices = Object.values(cachedPrice?.prices || {}).some((quote) => {
           const price = toNullableNumber(quote?.price)
           return price != null && price > 0
@@ -619,8 +692,10 @@ export function useMarketData({
               : []
           const isStaleSessionCatchup =
             trackedCodes.length > 0 &&
+            hasExistingPrices &&
             Boolean(
-              cachedMarketDate && lastCompleteSession && cachedMarketDate < lastCompleteSession
+              lastCompleteSession &&
+              (!provenCachedMarketDate || provenCachedMarketDate < lastCompleteSession)
             ) &&
             (gate.reason === 'before-close' ||
               (gate.reason === 'market-closed' && missingCodes.length === 0))
@@ -631,7 +706,7 @@ export function useMarketData({
               return {
                 cache: cachedPrice,
                 reason: decision.reason,
-                message: priceSyncGateMessage(decision.reason, priorOutcome, cachedMarketDate),
+                message: gateMessage(decision.reason),
               }
             const reservation = reserveMarketSyncAttempt()
             if (!reservation.ok) {
@@ -640,7 +715,7 @@ export function useMarketData({
                 return {
                   cache: cachedPrice,
                   reason: 'storage-failed',
-                  message: priceSyncGateMessage('storage-failed', priorOutcome, cachedMarketDate),
+                  message: gateMessage('storage-failed'),
                 }
             } else {
               priceRetryBlockedRef.current = false
@@ -660,7 +735,7 @@ export function useMarketData({
                 reason: 'previous-close-unavailable',
                 message: APP_TOAST_MESSAGES.priceSyncPreviousCloseUnavailable(
                   formatAsOfMonthDay(lastCompleteSession),
-                  formatAsOfMonthDay(cachedMarketDate)
+                  formatAsOfMonthDay(provenCachedMarketDate)
                 ),
                 outcome: attempt,
                 duration: STATUS_MESSAGE_TIMEOUT_MS.LONG,
@@ -674,15 +749,19 @@ export function useMarketData({
             const packageIsDated = Object.values(existingPricesRaw).some((quote) =>
               normalizeTradingDayKey(quote?.asOf)
             )
-            const datedExistingPrices =
-              !packageIsDated && cachedMarketDate
-                ? Object.fromEntries(
-                    Object.entries(existingPricesRaw).map(([code, quote]) => [
-                      code,
-                      quote && !quote.asOf ? { ...quote, asOf: cachedMarketDate } : quote,
-                    ])
-                  )
-                : existingPricesRaw
+            const datedExistingPrices = Object.fromEntries(
+              Object.entries(existingPricesRaw).map(([code, quote]) => {
+                const withDay =
+                  !packageIsDated && cachedMarketDate && quote && !quote.asOf
+                    ? { ...quote, asOf: cachedMarketDate }
+                    : quote
+                const withProvenance =
+                  withDay && !withDay.fetchedAt && cachedPrice?.syncedAt
+                    ? { ...withDay, fetchedAt: cachedPrice.syncedAt }
+                    : withDay
+                return [code, withProvenance]
+              })
+            )
             const datedCachedPrice = cachedPrice
               ? { ...cachedPrice, prices: datedExistingPrices }
               : cachedPrice
@@ -734,7 +813,7 @@ export function useMarketData({
               cachedSync,
               timeoutMs: silent ? 5000 : 3000,
             })
-            const message = priceSyncGateMessage(gate.reason, priorOutcome, cachedMarketDate)
+            const message = gateMessage(gate.reason)
             if (refreshedCachedPrice?.prices && currentViewMode === PORTFOLIO_VIEW_MODE) {
               setHoldings((prev) => applyMarketQuotesToHoldings(prev, refreshedCachedPrice.prices))
             }
@@ -979,7 +1058,10 @@ export function useMarketData({
         isTradingDay(clock.marketDate) && clock.minutes >= POST_CLOSE_SYNC_MINUTES
       // Normalize compact (20260618) vs dashed (2026-06-18) — a raw === is always
       // false and would make this never true / force-repair always fire.
-      const alreadySyncedToday = isMarketDateForClock(marketPriceSync?.marketDate, clock)
+      const trackedCodes = collectTrackedCodes()
+      const alreadySyncedToday =
+        isMarketDateForClock(marketPriceSync?.marketDate, clock) &&
+        hasProvenCloseForDay(marketPriceCache, trackedCodes, clock.marketDate)
 
       const confirmationOutcome = selectPriceSyncOutcome(
         settledPriceReadRef.current,
@@ -1044,6 +1126,7 @@ export function useMarketData({
       setRefreshing(false)
     }
   }, [
+    collectTrackedCodes,
     holdings,
     marketPriceCache,
     marketPriceSync,

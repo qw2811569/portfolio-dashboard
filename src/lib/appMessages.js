@@ -173,6 +173,9 @@ export const APP_TOAST_MESSAGES = {
   priceSyncBeforeCloseWithDate(dateLabel) {
     return `⚠️ 收盤後才更新，現在顯示 ${dateLabel} 收盤`
   },
+  priceSyncBeforeCloseWithIntradayDate(dateLabel) {
+    return `⚠️ 收盤後才更新，現在顯示 ${dateLabel} 盤中價`
+  },
   priceSyncMarketClosed: '⚠️ 非交易日，本次未重新抓取',
   priceSyncMarketClosedWithDate(dateLabel) {
     return `⚠️ 非交易日，收盤後才更新，現在顯示 ${dateLabel} 收盤`

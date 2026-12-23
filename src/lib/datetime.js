@@ -414,10 +414,15 @@ export function canRunPostClosePriceSync(date = new Date(), syncMeta = null, ret
     return { allowed: false, reason: `evidence-${retryDecision.reason}`, clock }
   if (priceEvidenceRetryDecision({ ...retry, targetDate: clock.marketDate, now: date }).allowed)
     return { allowed: true, reason: 'evidence-retry', clock }
+  const syncedAtMs = syncMeta?.syncedAt ? Date.parse(String(syncMeta.syncedAt)) : NaN
+  const closeAtMs = Date.parse(`${clock.marketDate}T13:30:00+08:00`)
+  const wasBeforeClose =
+    Number.isFinite(syncedAtMs) && Number.isFinite(closeAtMs) && syncedAtMs < closeAtMs
   if (
     normalizeTradingDayKey(syncMeta?.marketDate) === clock.marketDate &&
     syncMeta?.status &&
-    syncMeta.status !== 'idle'
+    syncMeta.status !== 'idle' &&
+    !wasBeforeClose
   ) {
     return { allowed: false, reason: 'already-synced', clock }
   }

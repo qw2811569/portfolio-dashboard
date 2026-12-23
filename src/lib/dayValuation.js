@@ -9,11 +9,42 @@
  */
 import { aggregateHoldingMetrics, isMissingPriceLike } from './holdingDisplayMetrics.js'
 import { formatAsOfMonthDay } from './asOfPresentation.js'
-import { normalizeTradingDayKey, todayStorageDate } from './datetime.js'
+import { formatTaipeiDate, normalizeTradingDayKey, todayStorageDate } from './datetime.js'
 import { toNullableNumber } from './numericUtils.js'
 
+const SESSION_CLOSE_TIME = 'T13:30:00+08:00'
+
 /**
- * @typedef {{ day: string | null, current: boolean, exempt?: boolean, price: number | null, change: number | null }} DayQuote
+ * True only when a quote is proven to come from after the session close (or official close file).
+ * Intraday reads saved before 13:30 Taipei cannot stand in as a session close later.
+ *
+ * @param {any} quote
+ * @param {string | null} day
+ * @param {any} [cache]
+ * @param {{ strict?: boolean }} [options]
+ */
+export function isQuoteProvenClose(quote, day, cache = null, { strict = false } = {}) {
+  const normalizedDay = normalizeTradingDayKey(day)
+  if (!quote || !normalizedDay) return false
+  if (quote.source === 'official' || quote.source === 'twse-close') return true
+  const rawTimestamp = quote.fetchedAt || cache?.syncedAt || null
+  if (!rawTimestamp) return !strict
+  const readAt = Date.parse(String(rawTimestamp))
+  const closeAt = Date.parse(`${normalizedDay}${SESSION_CLOSE_TIME}`)
+  return Number.isFinite(readAt) && Number.isFinite(closeAt) && readAt >= closeAt
+}
+
+function isLiveIntradayForDay(day, now = new Date()) {
+  const normalizedDay = normalizeTradingDayKey(day)
+  if (!normalizedDay) return false
+  const closeAt = Date.parse(`${normalizedDay}${SESSION_CLOSE_TIME}`)
+  return (
+    formatTaipeiDate(now) === normalizedDay && Number.isFinite(closeAt) && now.getTime() < closeAt
+  )
+}
+
+/**
+ * @typedef {{ day: string | null, current: boolean, exempt?: boolean, intraday?: boolean, price: number | null, change: number | null }} DayQuote
  */
 
 /** Cash carries its own value and never has a market quote. */
@@ -123,10 +154,23 @@ export function tagDayQuotes(holdings, cache, sync = null) {
     // A session without a trade still returns yesterday's close as a reference price, with no
     // daily change. That is not a quote for the day.
     const referenceOnly = change == null && toNullableNumber(quote?.yesterday) === price
-    const current = price != null && price > 0 && !referenceOnly && dayOf(code) === day
+    const provenClose = isQuoteProvenClose(quote, day, cache)
+    const liveIntraday = !provenClose && isLiveIntradayForDay(day)
+    const current =
+      price != null &&
+      price > 0 &&
+      !referenceOnly &&
+      dayOf(code) === day &&
+      (provenClose || liveIntraday)
     return {
       ...row,
-      dayQuote: { day, current, price: current ? price : null, change: current ? change : null },
+      dayQuote: {
+        day,
+        current,
+        ...(current && liveIntraday ? { intraday: true } : {}),
+        price: current ? price : null,
+        change: current ? change : null,
+      },
     }
   })
 }
@@ -157,6 +201,7 @@ export function summarizeDayValuation(rows) {
   let day = null
   let quotableCount = 0
   let quotedCount = 0
+  let intradayCount = 0
   let todayCount = 0
   let todayPnl = 0
   let priorCloseValue = 0
@@ -177,6 +222,7 @@ export function summarizeDayValuation(rows) {
       continue
     }
     quotedCount += 1
+    if (quote?.intraday) intradayCount += 1
     priced.push(quote ? priceWithDayQuote(row) : row)
     if (quote?.change == null || quote.price == null) continue
 
@@ -214,6 +260,7 @@ export function summarizeDayValuation(rows) {
     missingPriceCount: leftOut.length,
     unpricedHoldings: leftOut,
     hasIncompleteMetrics: leftOut.length > 0,
+    isIntraday: quotedCount > 0 && intradayCount === quotedCount,
     totalValue: nothingPriced ? null : aggregate.pricedValue,
     totalPnl: nothingPriced || nothingQuoted ? null : aggregate.pnl,
     totalRetPct: nothingPriced || nothingQuoted ? null : aggregate.retPct,

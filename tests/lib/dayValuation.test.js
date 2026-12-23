@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   formatLeftOutNote,
   formatQuoteCoverage,
+  isQuoteProvenClose,
   quoteDayWord,
   readDayValuation,
   readHoldingPriceDays,
@@ -229,6 +230,21 @@ describe('copy', () => {
     expect(formatQuoteCoverage(0, 0)).toBe('')
     expect(formatLeftOutNote(3)).toBe('3 檔沒有當天報價，沒算在裡面')
     expect(formatLeftOutNote(0)).toBe('')
+  })
+})
+
+describe('isQuoteProvenClose', () => {
+  it('accepts official/twse-close sources and post-close reads, rejects intraday reads', () => {
+    expect(isQuoteProvenClose({ price: 2, source: 'official' }, DAY)).toBe(true)
+    expect(isQuoteProvenClose({ price: 2, source: 'twse-close' }, DAY)).toBe(true)
+    expect(
+      isQuoteProvenClose({ price: 2, source: 'twse', fetchedAt: `${DAY}T13:35:00+08:00` }, DAY)
+    ).toBe(true)
+    expect(
+      isQuoteProvenClose({ price: 2, source: 'twse', fetchedAt: `${DAY}T10:00:00+08:00` }, DAY)
+    ).toBe(false)
+    expect(isQuoteProvenClose({ price: 2 }, DAY, { syncedAt: `${DAY}T10:00:00+08:00` })).toBe(false)
+    expect(isQuoteProvenClose({ price: 2 }, DAY, { syncedAt: `${DAY}T13:30:00+08:00` })).toBe(true)
   })
 })
 

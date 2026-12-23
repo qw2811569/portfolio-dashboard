@@ -1,6 +1,7 @@
 import { PORTFOLIO_ALIAS_TO_SUFFIX } from '../constants.js'
 import { API_ENDPOINTS } from './apiEndpoints.js'
 import { applyTradeEntryToHoldings } from './holdings.js'
+import { requestImmediateHoldingsCloudSave } from './holdingsSync.js'
 import { toNullableNumber } from './numericUtils.js'
 import { pfKey } from './portfolioUtils.js'
 import {
@@ -480,6 +481,7 @@ export async function persistTradeApply({
     holdings: preview.after,
     tradeLog: nextTradeLog,
   })
+  requestImmediateHoldingsCloudSave(portfolioId)
   setHoldings?.(preview.after)
   setTradeLog?.(nextTradeLog)
 

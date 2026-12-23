@@ -22,10 +22,13 @@ import { isSameDailyReportVersion } from '../lib/dailyReportContract.js'
 import { resolveRuntimeDailyReport } from '../lib/dailyReportRuntimeSelection.js'
 import {
   adoptCloudHoldingsLocally,
+  consumeImmediateHoldingsCloudSave,
   isHoldingsSyncPortfolioCurrent,
   markHoldingsSyncDirty,
   overwriteCloudHoldingsWithLocal,
+  publishHoldingsCloudSyncStatus,
   readHoldingsSyncMeta,
+  registerHoldingsCloudSaveRuntime,
   saveVersionedHoldings,
   stableHashHoldingsForCloudSync,
 } from '../lib/holdingsSync.js'
@@ -255,13 +258,19 @@ export function usePortfolioPersistence({
     [cloudSyncStateRef, emitSaved, writeSyncAt]
   )
 
+  const latestHoldingsRef = useRef(holdings)
+  latestHoldingsRef.current = holdings
+
   const scheduleHoldingsCloudSave = useCallback(
-    (data) => {
-      if (!cloudSyncStateRef.current.enabled) return
+    (data, { immediate = false } = {}) => {
+      if (!cloudSyncStateRef.current.enabled) {
+        if (immediate) publishHoldingsCloudSyncStatus(activePortfolioId, 'local-only')
+        return
+      }
 
       clearTimeout(cloudSaveTimersRef.current['save-holdings'])
       const epoch = captureImportEpoch()
-      cloudSaveTimersRef.current['save-holdings'] = setTimeout(async () => {
+      const runSave = async () => {
         if (!isImportEpochCurrent(epoch)) return
         // #1527 F6: finish the captured portfolio's save, but project its metadata and
         // receipt only while that portfolio is on screen (including a return to it).
@@ -270,8 +279,10 @@ export function usePortfolioPersistence({
         const currentMeta = readHoldingsSyncMeta(activePortfolioId)
         if (currentMeta?.conflict) {
           applyHoldingsSyncMeta(currentMeta)
+          publishHoldingsCloudSyncStatus(activePortfolioId, 'blocked')
           return
         }
+        publishHoldingsCloudSyncStatus(activePortfolioId, 'saving')
         // The helper awaits a load before it may save, and commits meta after the reply;
         // the same epoch gates the actual send and every commit.
         const result = await saveVersionedHoldings({
@@ -281,13 +292,21 @@ export function usePortfolioPersistence({
           fetchImpl: createImportEpochFetch(backupImportPause, epoch),
           canCommit: () => isImportEpochCurrent(epoch),
         })
-        if (
-          (result.status === 'saved' || result.status === 'clean') &&
-          isImportEpochCurrent(epoch) &&
-          isCurrentHoldingsSyncPortfolio()
-        )
-          markCloudSyncCompleted()
-      }, CLOUD_SAVE_DEBOUNCE)
+        if (!isImportEpochCurrent(epoch)) return
+        if (result.status === 'saved' || result.status === 'clean') {
+          publishHoldingsCloudSyncStatus(activePortfolioId, 'saved')
+          if (isCurrentHoldingsSyncPortfolio()) markCloudSyncCompleted()
+        } else if (result.status === 'conflict') {
+          publishHoldingsCloudSyncStatus(activePortfolioId, 'blocked')
+        } else if (result.status === 'deferred') {
+          publishHoldingsCloudSyncStatus(activePortfolioId, 'failed')
+        }
+      }
+      if (immediate) {
+        void runSave()
+        return
+      }
+      cloudSaveTimersRef.current['save-holdings'] = setTimeout(runSave, CLOUD_SAVE_DEBOUNCE)
     },
     [
       activePortfolioId,
@@ -300,6 +319,19 @@ export function usePortfolioPersistence({
       isImportEpochCurrent,
       markCloudSyncCompleted,
     ]
+  )
+
+  useEffect(
+    () =>
+      registerHoldingsCloudSaveRuntime(activePortfolioId, {
+        cloudEnabled: Boolean(cloudSyncStateRef.current.enabled),
+        retry: () => {
+          if (Array.isArray(latestHoldingsRef.current)) {
+            scheduleHoldingsCloudSave(latestHoldingsRef.current, { immediate: true })
+          }
+        },
+      }),
+    [activePortfolioId, cloudSyncStateRef, scheduleHoldingsCloudSave]
   )
 
   // Cloud-sync baseline per-portfolio. Suppresses redundant `save-holdings` POSTs
@@ -365,7 +397,9 @@ export function usePortfolioPersistence({
     const dirtyMeta = markHoldingsSyncDirty(activePortfolioId, holdings)
     setHoldingsSyncConflict(dirtyMeta.conflict)
     savePortfolioData(activePortfolioId, PORTFOLIO_ALIAS_TO_SUFFIX.holdings, holdings)
-    if (!dirtyMeta.conflict) scheduleHoldingsCloudSave(holdings)
+    const immediate = consumeImmediateHoldingsCloudSave(activePortfolioId)
+    if (!dirtyMeta.conflict) scheduleHoldingsCloudSave(holdings, { immediate })
+    else if (immediate) publishHoldingsCloudSyncStatus(activePortfolioId, 'blocked')
   }, [
     readingsOwner,
     activePortfolioId,

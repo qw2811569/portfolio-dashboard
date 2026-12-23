@@ -511,3 +511,57 @@ describe('lib/holdingsSync.js same-version 409 shrink & post-empty buy (C-fix-11
     expect(arb.nextMeta.conflict.diff).toEqual(diff)
   })
 })
+
+describe('lib/holdingsSync.js lost-response recovery (C-fix-11 Item 2)', () => {
+  it('auto-recovers without conflict when the previous save landed on host before its response dropped', async () => {
+    const start = [{ code: '9901', name: '測試甲', qty: 1000, cost: 100 }]
+    const firstTrade = [...start, { code: '9902', name: '測試乙', qty: 1000, cost: 50 }]
+    const secondTrade = [...firstTrade, { code: '9903', name: '測試丙', qty: 1000, cost: 80 }]
+    const storage = createMemoryStorage()
+    storage.setItem(
+      getHoldingsSyncKey('me'),
+      JSON.stringify(createCleanHoldingsSyncMeta('v1', start))
+    )
+    let cloud = { holdings: start, version: 'v1' }
+    let dropFirstResponse = true
+    const fetchImpl = async (_url, init) => {
+      const body = JSON.parse(String(init?.body || '{}'))
+      if (body.action === 'load-holdings') {
+        return { ok: true, status: 200, json: async () => cloud }
+      }
+      if (body.action === 'save-holdings') {
+        if (body.expectedVersion !== cloud.version) {
+          return { ok: false, status: 409, json: async () => ({ error: 'version-conflict' }) }
+        }
+        cloud = { holdings: body.data, version: `v${Number(cloud.version.slice(1)) + 1}` }
+        if (dropFirstResponse) {
+          dropFirstResponse = false
+          throw new Error('network dropped after write')
+        }
+        return { ok: true, status: 200, json: async () => ({ ok: true, version: cloud.version }) }
+      }
+      throw new Error(`unexpected ${body.action}`)
+    }
+
+    const firstResult = await saveVersionedHoldings({
+      portfolioId: 'me',
+      holdings: firstTrade,
+      fetchImpl,
+      storage,
+    })
+    expect(firstResult.status).toBe('deferred')
+    expect(cloud.version).toBe('v2')
+
+    const secondResult = await saveVersionedHoldings({
+      portfolioId: 'me',
+      holdings: secondTrade,
+      fetchImpl,
+      storage,
+    })
+    expect(secondResult).toMatchObject({
+      status: 'saved',
+      meta: { baseVersion: 'v3', dirty: false, conflict: null },
+    })
+    expect(cloud.holdings).toHaveLength(3)
+  })
+})

@@ -25,8 +25,12 @@ import {
   writeEncryptedPortfolioField,
 } from '../../src/lib/localStorageCrypto.js'
 import {
+  __resetHoldingsCloudSyncRuntimeForTests,
   createCleanHoldingsSyncMeta,
+  getHoldingsCloudSyncStatus,
   readHoldingsSyncMeta,
+  requestImmediateHoldingsCloudSave,
+  retryHoldingsCloudSave,
   writeHoldingsSyncMeta,
 } from '../../src/lib/holdingsSync.js'
 import { __resetPortfolioRealtimeSyncForTests } from '../../src/lib/portfolioRealtimeSync.js'
@@ -749,6 +753,53 @@ describe('hooks/usePortfolioPersistence.js', () => {
       conflict: null,
     })
     expect(props.writeSyncAt).not.toHaveBeenCalled()
+  })
+
+  it('sends save-holdings within 1s after a trade apply and supports retry after failure (C-fix-11 Item 2)', async () => {
+    vi.useFakeTimers()
+    __resetHoldingsCloudSyncRuntimeForTests()
+    try {
+      const initialHoldings = [{ code: '2330', name: '台積電', qty: 1000, cost: 900 }]
+      const props = createPersistenceProps({
+        holdings: initialHoldings,
+        cloudSyncStateRef: { current: { enabled: true, syncedAt: 0 } },
+      })
+      seedHoldingsSyncMeta(initialHoldings)
+      let failSave = true
+      global.fetch = vi.fn(async (input) => {
+        if (String(input) === '/api/brain') {
+          if (failSave) {
+            return { ok: false, status: 503, json: async () => ({ error: 'offline' }) }
+          }
+          return { ok: true, status: 200, json: async () => ({ ok: true, version: 'cloud-v2' }) }
+        }
+        return { ok: true, json: async () => ({ ok: true }) }
+      })
+
+      const { rerender } = renderHook((p) => usePortfolioPersistence(p), { initialProps: props })
+      requestImmediateHoldingsCloudSave('me')
+      rerender({ ...props, holdings: [{ code: '2330', name: '台積電', qty: 2000, cost: 950 }] })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500)
+      })
+
+      const brainCalls = global.fetch.mock.calls.filter(([url]) => String(url) === '/api/brain')
+      expect(brainCalls).toHaveLength(1)
+      expect(getHoldingsCloudSyncStatus('me')).toBe('failed')
+
+      failSave = false
+      await act(async () => {
+        await retryHoldingsCloudSave('me')
+        await vi.advanceTimersByTimeAsync(100)
+      })
+      const brainCallsAfterRetry = global.fetch.mock.calls.filter(
+        ([url]) => String(url) === '/api/brain'
+      )
+      expect(brainCallsAfterRetry).toHaveLength(2)
+      expect(getHoldingsCloudSyncStatus('me')).toBe('saved')
+    } finally {
+      __resetHoldingsCloudSyncRuntimeForTests()
+    }
   })
 
   it('does not persist seed fallback holdings to local storage or cloud', async () => {

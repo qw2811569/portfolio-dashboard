@@ -12,6 +12,11 @@ import {
   TRADE_BLOCK_REASON_HUMAN,
   TRADE_BLOCK_REASON_UNCONFIRMED,
 } from '../../src/components/trade/tradeMessages.js'
+import {
+  __resetHoldingsCloudSyncRuntimeForTests,
+  publishHoldingsCloudSyncStatus,
+  registerHoldingsCloudSaveRuntime,
+} from '../../src/lib/holdingsSync.js'
 
 const callAiImage = vi.fn()
 vi.mock('../../api/_lib/ai-provider.js', async (importActual) => ({
@@ -1014,6 +1019,58 @@ describe('components/TradeWizard', () => {
       '日誌與部位都同步好了'
     )
     expect(document.querySelector('[data-testid="trade-audit-unsaved"]')).toBeNull()
+  })
+
+  it('C-fix-11 Item 2: Step 4 reflects real cloud sync status and exposes retry when failed', () => {
+    __resetHoldingsCloudSyncRuntimeForTests()
+    const retry = vi.fn()
+    const unregister = registerHoldingsCloudSaveRuntime('me', { cloudEnabled: true, retry })
+    try {
+      publishHoldingsCloudSyncStatus('me', 'saving')
+      const { rerender } = render(
+        <TradeWizardStep4Apply
+          portfolioId="me"
+          result={{ entries: [{ code: '9901' }], applied: true, auditSaved: true }}
+          onReset={vi.fn()}
+        />
+      )
+      expect(screen.getByTestId('trade-wizard-applied')).toHaveTextContent(
+        '已記在這台，正在送到主機…'
+      )
+
+      act(() => publishHoldingsCloudSyncStatus('me', 'failed'))
+      expect(screen.getByTestId('trade-wizard-applied')).toHaveTextContent(
+        '只記在這台，還沒送到主機。'
+      )
+      expect(screen.getByTestId('trade-wizard-applied')).not.toHaveTextContent('同步好了')
+      fireEvent.click(screen.getByTestId('trade-sync-retry-btn'))
+      expect(retry).toHaveBeenCalledTimes(1)
+
+      act(() => publishHoldingsCloudSyncStatus('me', 'blocked'))
+      expect(screen.getByTestId('trade-wizard-applied')).toHaveTextContent(
+        '主機先擋下來了，請看上面的提示。'
+      )
+
+      act(() => publishHoldingsCloudSyncStatus('me', 'local-only'))
+      expect(screen.getByTestId('trade-wizard-applied')).toHaveTextContent(
+        '日誌與部位已記在這台。'
+      )
+
+      act(() => publishHoldingsCloudSyncStatus('me', 'saved'))
+      rerender(
+        <TradeWizardStep4Apply
+          portfolioId="me"
+          result={{ entries: [{ code: '9901' }], applied: true, auditSaved: true }}
+          onReset={vi.fn()}
+        />
+      )
+      expect(screen.getByTestId('trade-wizard-applied')).toHaveTextContent(
+        '日誌與部位都同步好了。'
+      )
+    } finally {
+      unregister()
+      __resetHoldingsCloudSyncRuntimeForTests()
+    }
   })
 
   it('disables Step 3 confirm when a defensive block reason is present', () => {

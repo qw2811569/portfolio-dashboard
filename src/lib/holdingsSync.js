@@ -207,6 +207,8 @@ export function normalizeHoldingsSyncMeta(value) {
     schemaVersion: HOLDINGS_SYNC_SCHEMA_VERSION,
     baseVersion: toOpaqueVersion(value.baseVersion),
     baseFingerprint: typeof value.baseFingerprint === 'string' ? value.baseFingerprint : null,
+    pendingFingerprint:
+      typeof value.pendingFingerprint === 'string' ? value.pendingFingerprint : null,
     dirty: value.dirty === true,
     conflict: normalizeConflict(value.conflict),
   }
@@ -286,6 +288,7 @@ export function createCleanHoldingsSyncMeta(baseVersion, holdings) {
     schemaVersion: HOLDINGS_SYNC_SCHEMA_VERSION,
     baseVersion: toOpaqueVersion(baseVersion),
     baseFingerprint: stableHashHoldingsForCloudSync(holdings),
+    pendingFingerprint: null,
     dirty: false,
     conflict: null,
   }
@@ -302,6 +305,7 @@ export function markHoldingsSyncDirty(portfolioId, holdings, storage = null) {
     schemaVersion: HOLDINGS_SYNC_SCHEMA_VERSION,
     baseVersion: current?.baseVersion ?? null,
     baseFingerprint: current?.baseFingerprint ?? null,
+    pendingFingerprint: current?.pendingFingerprint ?? null,
     dirty: true,
     conflict: current?.conflict ?? null,
   }
@@ -560,6 +564,8 @@ async function reconcileHoldingsVersionConflict({
   holdings,
   previousMeta,
   expectedVersion,
+  priorPendingFingerprint = null,
+  retriedLostResponse = false,
   confirmEmpty = false,
   confirmOverwrite = false,
   fetchImpl,
@@ -586,6 +592,28 @@ async function reconcileHoldingsVersionConflict({
   }
 
   const sameVersion = toOpaqueVersion(cloud.version) === toOpaqueVersion(expectedVersion)
+  // If the prior save actually landed on the host before its HTTP response dropped, the host
+  // now holds `priorPendingFingerprint` at a newer version — adopt that version and retry once.
+  if (
+    !sameVersion &&
+    priorPendingFingerprint &&
+    cloudFingerprint === priorPendingFingerprint &&
+    !retriedLostResponse
+  ) {
+    return saveVersionedHoldings({
+      portfolioId,
+      holdings,
+      fetchImpl,
+      storage,
+      confirmOverwrite,
+      confirmEmpty,
+      expectedVersionOverride: cloud.version,
+      now,
+      onMetaChange,
+      canCommit,
+      _retriedLostResponse: true,
+    })
+  }
   // After this device legitimately emptied the host, api/brain.js still blocks the next buy
   // with 409 unless confirmEmpty is set. Retry once silently when version and empty base match.
   if (
@@ -640,6 +668,7 @@ export async function saveVersionedHoldings({
   now = new Date().toISOString(),
   onMetaChange,
   canCommit = () => true,
+  _retriedLostResponse = false,
 } = {}) {
   if (!portfolioId || !Array.isArray(holdings) || typeof fetchImpl !== 'function') {
     return { status: 'deferred', meta: null }
@@ -686,7 +715,12 @@ export async function saveVersionedHoldings({
 
   if (!canCommit()) return supersededResult(portfolioId, storage)
   meta = meta || markHoldingsSyncDirty(portfolioId, holdings, storage)
-  const dirtyMeta = { ...meta, dirty: true }
+  const priorPendingFingerprint = meta?.pendingFingerprint ?? null
+  const dirtyMeta = {
+    ...meta,
+    dirty: true,
+    pendingFingerprint: stableHashHoldingsForCloudSync(holdings),
+  }
   writeHoldingsSyncMeta(portfolioId, dirtyMeta, storage)
   onMetaChange?.(dirtyMeta)
   const expectedVersion = hasExpectedOverride
@@ -717,6 +751,8 @@ export async function saveVersionedHoldings({
       holdings,
       previousMeta: dirtyMeta,
       expectedVersion,
+      priorPendingFingerprint,
+      retriedLostResponse: _retriedLostResponse,
       confirmEmpty,
       confirmOverwrite,
       fetchImpl,
@@ -812,4 +848,91 @@ export async function adoptCloudHoldingsLocally({
   writeHoldingsSyncMeta(portfolioId, cleanMeta, storage)
   onMetaChange?.(cleanMeta)
   return { status: 'adopted', meta: cleanMeta, holdings: normalized }
+}
+
+// Lightweight module-level channel bridging tradeApply / usePortfolioPersistence / Step 4 UI
+// without editing TradeWizard.jsx.
+/** @typedef {'idle' | 'saving' | 'saved' | 'failed' | 'blocked' | 'local-only'} HoldingsCloudSyncStatus */
+/** @type {Set<string>} */
+const immediateSaveRequests = new Set()
+/** @type {Map<string, HoldingsCloudSyncStatus>} */
+const cloudSyncStatusByPortfolio = new Map()
+/** @type {Map<string, { cloudEnabled: boolean, retry: () => any }>} */
+const cloudSaveRuntimes = new Map()
+/** @type {Set<() => void>} */
+const cloudSyncStatusListeners = new Set()
+
+function notifyCloudSyncStatusListeners() {
+  for (const listener of cloudSyncStatusListeners) listener()
+}
+
+/** @param {string} portfolioId */
+export function requestImmediateHoldingsCloudSave(portfolioId) {
+  const pid = String(portfolioId || '').trim()
+  if (!pid) return
+  immediateSaveRequests.add(pid)
+  const runtime = cloudSaveRuntimes.get(pid)
+  publishHoldingsCloudSyncStatus(pid, runtime && !runtime.cloudEnabled ? 'local-only' : 'saving')
+}
+
+/** @param {string} portfolioId */
+export function consumeImmediateHoldingsCloudSave(portfolioId) {
+  const pid = String(portfolioId || '').trim()
+  if (!pid || !immediateSaveRequests.has(pid)) return false
+  immediateSaveRequests.delete(pid)
+  return true
+}
+
+/**
+ * @param {string} portfolioId
+ * @param {HoldingsCloudSyncStatus} status
+ */
+export function publishHoldingsCloudSyncStatus(portfolioId, status) {
+  const pid = String(portfolioId || '').trim()
+  if (!pid) return
+  if (cloudSyncStatusByPortfolio.get(pid) === status) return
+  cloudSyncStatusByPortfolio.set(pid, status)
+  notifyCloudSyncStatusListeners()
+}
+
+/** @param {string} portfolioId @returns {HoldingsCloudSyncStatus} */
+export function getHoldingsCloudSyncStatus(portfolioId) {
+  const pid = String(portfolioId || '').trim()
+  return pid ? cloudSyncStatusByPortfolio.get(pid) || 'idle' : 'idle'
+}
+
+/** @param {() => void} listener */
+export function subscribeHoldingsCloudSyncStatus(listener) {
+  cloudSyncStatusListeners.add(listener)
+  return () => {
+    cloudSyncStatusListeners.delete(listener)
+  }
+}
+
+/**
+ * @param {string} portfolioId
+ * @param {{ cloudEnabled: boolean, retry: () => any }} runtime
+ */
+export function registerHoldingsCloudSaveRuntime(portfolioId, runtime) {
+  const pid = String(portfolioId || '').trim()
+  if (!pid) return () => {}
+  cloudSaveRuntimes.set(pid, runtime)
+  return () => {
+    if (cloudSaveRuntimes.get(pid) === runtime) cloudSaveRuntimes.delete(pid)
+  }
+}
+
+/** @param {string} portfolioId */
+export function retryHoldingsCloudSave(portfolioId) {
+  const pid = String(portfolioId || '').trim()
+  const runtime = pid ? cloudSaveRuntimes.get(pid) : null
+  if (!runtime || typeof runtime.retry !== 'function') return undefined
+  return runtime.retry()
+}
+
+export function __resetHoldingsCloudSyncRuntimeForTests() {
+  immediateSaveRequests.clear()
+  cloudSyncStatusByPortfolio.clear()
+  cloudSaveRuntimes.clear()
+  notifyCloudSyncStatusListeners()
 }

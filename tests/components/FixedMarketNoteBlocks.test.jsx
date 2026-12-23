@@ -189,4 +189,33 @@ describe('FixedMarketNoteBlocks', () => {
       '（中央社） 12/21'
     )
   })
+
+  it('drops multi-column table rows whose detail cells are all blank', () => {
+    const note = {
+      schemaVersion: 1,
+      kind: 'morning',
+      dataDate: '2026-12-24',
+      blocks: [
+        {
+          id: 'top-movers',
+          type: 'table',
+          title: '影響最大的六檔',
+          columns: ['股票', '收盤', '漲跌'],
+          rows: [
+            ['空列甲', '', '   '],
+            ['空列乙', null, { emphasis: '', text: '' }],
+            ['測試甲', '112', { emphasis: '+2', text: '(+1.8%)' }],
+          ],
+          emptyText: '沒有。',
+        },
+      ],
+    }
+    render(h(FixedMarketNoteBlocks, { note }))
+    const section = screen.getByTestId('fixed-market-note-blocks-top-movers')
+    const bodyRows = section.querySelectorAll('tbody tr')
+    expect(bodyRows).toHaveLength(1)
+    expect(section).toHaveTextContent('測試甲')
+    expect(section).not.toHaveTextContent('空列甲')
+    expect(section).not.toHaveTextContent('空列乙')
+  })
 })

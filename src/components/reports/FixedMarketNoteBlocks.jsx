@@ -23,6 +23,13 @@ function toSafeText(value) {
   return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
 }
 
+function hasCellText(cell) {
+  if (isPlainObject(cell) && 'emphasis' in cell) {
+    return Boolean(toSafeText(cell.emphasis).trim() || toSafeText(cell.text).trim())
+  }
+  return Boolean(toSafeText(cell).trim())
+}
+
 function isValidColumn(col) {
   return (
     typeof col === 'string' ||
@@ -195,7 +202,9 @@ export function FixedMarketNoteBlocks({
         return null
       }
       const columns = block.columns
-      const rows = (Array.isArray(block.rows) ? block.rows : []).filter(Array.isArray)
+      const rows = (Array.isArray(block.rows) ? block.rows : [])
+        .filter(Array.isArray)
+        .filter((row) => row.length <= 1 || row.slice(1).some(hasCellText))
       return h(
         'section',
         {

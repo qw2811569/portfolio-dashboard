@@ -14,6 +14,7 @@ import {
   buildTodayInMarketsItems,
   DashboardPanel,
 } from '../../src/components/overview/DashboardPanel.jsx'
+import { buildFixedMarketNote, summarizeFixedMarketNote } from '../../src/lib/fixedMarketNote.js'
 
 const DAY = '2026-12-22'
 
@@ -295,6 +296,127 @@ describe('generated text carries its own date', () => {
     const old = screen.getByTestId('dashboard-morning-note-old')
     expect(old.open).toBe(false)
     expect(old.querySelector('summary')).toHaveTextContent('舊的晨報 · 截至 12/18')
+  })
+
+  it('renders an 08:30 fixed-format morning note across the whole dashboard on desktop and 375px mobile without blank stock rows', () => {
+    vi.setSystemTime(new Date('2026-12-28T08:30:00+08:00'))
+    const fixedNote = buildFixedMarketNote({
+      kind: 'morning',
+      targetDate: '2026-12-28',
+      dataDate: '2026-12-24',
+      closeDate: '2026-12-24',
+      expectedDataDate: '2026-12-24',
+      complianceMode: 'retail',
+      holdings: [
+        { code: '9901', name: '測試甲', qty: 1000, cost: 100, type: '股票' },
+        { code: '9902', name: '測試乙', qty: 1000, cost: 100, type: '股票' },
+        { code: '9903', name: '測試丙', qty: 2000, cost: 50, type: '股票' },
+        { code: '9904', name: '測試丁', qty: 1000, cost: 60, type: '股票' },
+      ],
+      holdingsLastChangedDate: '2026-12-01',
+      closePrices: {
+        9901: { close: 112, previousClose: 110 },
+        9902: { close: 78, previousClose: 80 },
+        9903: { close: 52, previousClose: 50 },
+      },
+      chips: {
+        9901: { verdict: '偏多', reason: '外資買超' },
+        9902: { verdict: '偏空', reason: '投信續賣' },
+        9903: { verdict: '中性', reason: '土洋對作' },
+      },
+      chipsDate: '2026-12-24',
+      previousChips: {
+        9901: { verdict: '中性', reason: '觀望' },
+        9902: { verdict: '偏空', reason: '賣超' },
+      },
+      previousChipsDate: '2026-12-23',
+      valuations: {
+        9901: { lowerBound: 60, upperBound: 100, confidence: 'high' },
+      },
+      newsItems: [
+        {
+          title: '測試甲公布月營收成長 - 經濟日報',
+          link: 'https://example.com/news/9901',
+          qualityTier: 'clean',
+          publishedAt: '2026-12-24T10:00:00+08:00',
+          relatedStocks: ['9901'],
+          source: '經濟日報',
+        },
+      ],
+      newsCollectedDate: '2026-12-24',
+      newsCollectedAt: '2026-12-24T18:00:00+08:00',
+      events: [
+        { date: '2026-12-28', title: '測試甲法說會', impact: 'high', catalystType: 'company' },
+      ],
+      eventsGeneratedDate: '2026-12-24',
+      eventsStatus: 'ok',
+    })
+    const { headline, summary } = summarizeFixedMarketNote(fixedNote)
+    const morningNote = {
+      format: 'fixed-blocks',
+      schemaVersion: fixedNote.schemaVersion,
+      kind: fixedNote.kind,
+      dataDate: fixedNote.dataDate,
+      marketDate: '2026-12-28',
+      requestedTradingDay: '2026-12-28',
+      resolvedTradingDay: '2026-12-28',
+      isFallback: false,
+      staleStatus: 'fresh',
+      headline,
+      summary,
+      blocks: fixedNote.blocks,
+    }
+
+    const assertWholePage = () => {
+      const shell = screen.getByTestId('dashboard-morning-note-shell')
+      expect(screen.queryByTestId('dashboard-morning-note-old')).toBeNull()
+      expect(shell).toHaveTextContent('每日交易備忘 — 12/28')
+      expect(shell).toHaveTextContent('沒有用 AI')
+      expect(shell).toHaveTextContent('12/24 損益')
+      expect(shell).toHaveTextContent('未實現損益')
+      expect(shell).toHaveTextContent('市值')
+      expect(shell).toHaveTextContent('影響最大的六檔')
+      expect(shell).toHaveTextContent('籌碼跟前一天不一樣的')
+      expect(shell).toHaveTextContent('價格跑出自己歷史本益比區間的')
+      expect(shell).toHaveTextContent('跟你持股有關的新聞')
+      expect(shell).toHaveTextContent('今天和接下來幾天的事件')
+      expect(shell).toHaveTextContent('這份缺什麼')
+      for (const row of shell.querySelectorAll('tbody tr')) {
+        const cells = [...row.querySelectorAll('td')]
+        if (cells.length > 1) {
+          expect(cells.slice(1).some((cell) => cell.textContent.trim() !== '')).toBe(true)
+        }
+      }
+      return shell
+    }
+
+    const { unmount } = board({ morningNote, resolvedTradingDay: '2026-12-24' })
+    assertWholePage()
+    unmount()
+
+    const prevWidth = window.innerWidth
+    const prevMatchMedia = window.matchMedia
+    window.innerWidth = 375
+    window.matchMedia = (query) => ({
+      matches: /max-width:\s*(520|560|768)px/.test(query),
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+      addListener() {},
+      removeListener() {},
+    })
+    try {
+      board({ morningNote, resolvedTradingDay: '2026-12-24' })
+      const mobileShell = assertWholePage()
+      expect(mobileShell).toHaveStyle({ boxSizing: 'border-box', maxWidth: '100%' })
+      const css = readFileSync('src/index.css', 'utf8')
+      expect(css).toContain('@media (max-width: 520px)')
+      expect(css).toContain('.fixed-note-table.is-cols-5 tr')
+      expect(css).toContain('min-width: 3.7em')
+    } finally {
+      window.innerWidth = prevWidth
+      window.matchMedia = prevMatchMedia
+    }
   })
 
   it('does not let an old report speak in the headline block', () => {

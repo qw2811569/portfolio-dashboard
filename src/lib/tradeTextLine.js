@@ -9,6 +9,8 @@
 //   2. A number that cannot be told apart is returned as null with a reason. It is never 0, and a
 //      line is never dropped without a word: the caller gets either a trade or an unreadable line.
 
+import { toNullableNumber } from './numericUtils.js'
+
 const SHARES_PER_LOT = 1000
 // Consumed text is overwritten with this character, so positions stay valid and a name or a pair of
 // numbers can never be stitched together across something that was already read.
@@ -129,6 +131,17 @@ function resolveCommas(line) {
   return ambiguous ? null : text.replaceAll(SEPARATOR, ' ')
 }
 
+/**
+ * Every caller passes text that already matched NUMBER, so this is always a real figure. Should that
+ * ever change, NaN fails the checks below and the line is reported as unreadable, never as 0.
+ *
+ * @param {string} text
+ * @returns {number}
+ */
+function readFigure(text) {
+  return toNullableNumber(text) ?? NaN
+}
+
 /** @param {string} text @returns {NumberToken[]} */
 function readBareNumbers(text) {
   // A digit glued to a word belongs to the word: 元大台灣50, 滬深300正2.
@@ -136,7 +149,7 @@ function readBareNumbers(text) {
   return Array.from(text.matchAll(pattern), (match) => ({
     start: match.index ?? 0,
     end: (match.index ?? 0) + match[0].length,
-    value: Number(match[0]),
+    value: readFigure(match[0]),
     text: match[0],
   }))
 }
@@ -293,10 +306,10 @@ export function readTradeTextLine(rawLine, { bareQtyIsLots = false } = {}) {
   /** @type {number[]} */
   const amounts = []
   text = take(text, new RegExp(`手續費${labelled}\\s*元?`, 'g'), (match) => {
-    fee = Number(match[1])
+    fee = readFigure(match[1])
   })
   text = take(text, new RegExp(`(?:證券交易稅|證交稅|交易稅)${labelled}\\s*元?`, 'g'), (match) => {
-    tax = Number(match[1])
+    tax = readFigure(match[1])
   })
   text = take(
     text,
@@ -305,7 +318,7 @@ export function readTradeTextLine(rawLine, { bareQtyIsLots = false } = {}) {
       'g'
     ),
     (match) => {
-      amounts.push(Number(match[1]))
+      amounts.push(readFigure(match[1]))
     }
   )
 
@@ -338,7 +351,7 @@ export function readTradeTextLine(rawLine, { bareQtyIsLots = false } = {}) {
   /** @param {string} figure @param {string} unit @param {boolean} [labelIsLots] */
   const addQuantity = (figure, unit, labelIsLots = false) => {
     const isLots = unit ? !new RegExp(`^(?:${SHARE_UNIT})`, 'i').test(unit) : labelIsLots
-    quantities.push(tidy(Number(figure) * (isLots ? SHARES_PER_LOT : 1)))
+    quantities.push(tidy(readFigure(figure) * (isLots ? SHARES_PER_LOT : 1)))
   }
   text = take(
     text,
@@ -381,14 +394,14 @@ export function readTradeTextLine(rawLine, { bareQtyIsLots = false } = {}) {
       'gi'
     ),
     (match) => {
-      labelledPrices.push(Number(match[1]))
+      labelledPrices.push(readFigure(match[1]))
     }
   )
   text = take(text, new RegExp(`(?<![\\d.,])(${NUMBER})\\s*${YUAN}`, 'g'), (match) => {
-    moneyFigures.push(Number(match[1]))
+    moneyFigures.push(readFigure(match[1]))
   })
   text = take(text, new RegExp(`${CURRENCY}\\s*(${NUMBER})`, 'gi'), (match) => {
-    moneyFigures.push(Number(match[1]))
+    moneyFigures.push(readFigure(match[1]))
   })
 
   // 6. Words that only describe the notice, then the stock itself.
@@ -420,7 +433,7 @@ export function readTradeTextLine(rawLine, { bareQtyIsLots = false } = {}) {
 
   // "台積電 1200 950 1140000" has no code: 1200 is the quantity, not a stock.
   if (!code.isCertain && qty == null && bare.length >= 2) {
-    if (isSameAmount(bare[1].value, Number(codeRead) * bare[0].value)) {
+    if (isSameAmount(bare[1].value, readFigure(codeRead) * bare[0].value)) {
       return unreadable('沒有股票代號')
     }
   }

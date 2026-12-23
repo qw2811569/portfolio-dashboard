@@ -16,18 +16,31 @@ export const FETCH_AUTO_EVENTS_GUARANTEED_FALLBACK_MS = 5000
  *   ready: boolean,
  *   holdings: Array<{ code?: string | null }> | null | undefined,
  *   fetchAutoEvents: (codes: string[]) => any,
+ *   activePortfolioId?: string | null,
  * }} args
  */
-export function useDeferredAutoEventsFetch({ ready, holdings, fetchAutoEvents }) {
+export function useDeferredAutoEventsFetch({
+  ready,
+  holdings,
+  fetchAutoEvents,
+  activePortfolioId = '',
+}) {
   const autoEventsFetchedKeyRef = useRef('')
+  const prevPortfolioIdRef = useRef(activePortfolioId)
 
   useEffect(() => {
+    if (prevPortfolioIdRef.current !== activePortfolioId) {
+      prevPortfolioIdRef.current = activePortfolioId
+      autoEventsFetchedKeyRef.current = ''
+    }
     const codes = (Array.isArray(holdings) ? holdings : [])
       .map((h) => h?.code)
       .filter(Boolean)
       .sort()
     const holdingsKey = codes.join(',')
-    if (!ready || !holdingsKey || autoEventsFetchedKeyRef.current === holdingsKey) {
+    const portfolioKey = String(activePortfolioId ?? '')
+    const fetchKey = holdingsKey ? `${portfolioKey}::${holdingsKey}` : ''
+    if (!ready || !fetchKey || autoEventsFetchedKeyRef.current === fetchKey) {
       return undefined
     }
 
@@ -40,7 +53,7 @@ export function useDeferredAutoEventsFetch({ ready, holdings, fetchAutoEvents })
     const runFetch = () => {
       if (cancelled || scheduleState.fired) return
       scheduleState.fired = true
-      autoEventsFetchedKeyRef.current = holdingsKey
+      autoEventsFetchedKeyRef.current = fetchKey
       fetchAutoEvents(codes)
     }
 
@@ -65,5 +78,5 @@ export function useDeferredAutoEventsFetch({ ready, holdings, fetchAutoEvents })
       }
       clearTimeout(guaranteedTimer)
     }
-  }, [ready, holdings, fetchAutoEvents])
+  }, [ready, holdings, fetchAutoEvents, activePortfolioId])
 }

@@ -186,7 +186,7 @@
     },
     {
       "file": "src/components/events/EventCard.jsx",
-      "sourceHash": "9df174c2820bc625e815d624a814bb23c1e2af0e38eb2e21e7abe706b538db57"
+      "sourceHash": "58ab02250f18413bc231e2275282bc1bdad3ffd26781710af38d6f34e736047a"
     },
     {
       "file": "src/components/events/EventContextBlock.jsx",
@@ -234,7 +234,7 @@
     },
     {
       "file": "src/components/holdings/HoldingsAggregateOnlyPanel.jsx",
-      "sourceHash": "abff9dd698652d9a8d8cec0464a0e2c221f0993901cb910ca00d3fbf9a8d38bb"
+      "sourceHash": "e9f93e4194e75ab84866504f5b4b73ad553c533b1517de4a13ea9259f7992aaa"
     },
     {
       "file": "src/components/holdings/HoldingsFilterChipBar.jsx",
@@ -250,7 +250,7 @@
     },
     {
       "file": "src/components/holdings/HoldingsPanel.jsx",
-      "sourceHash": "76dd6dbe536851e216e5d1505d181e0ea33740fc7b1d34ad160bd6d6180fc035"
+      "sourceHash": "2766df228011b470533ba1021d042bc3bffa0999e5a3b64d907a55dc52f11f93"
     },
     {
       "file": "src/components/holdings/HoldingsPanelChunk.jsx",
@@ -374,11 +374,11 @@
     },
     {
       "file": "src/components/overview/DashboardHeroMetrics.jsx",
-      "sourceHash": "dddc36d05eb9ae1f96163d513b89dd5a320960764d86313a2cdda276fe1cbed7"
+      "sourceHash": "5075c3221c16953bf2ce02230f132ff9ff9c025922f6c02cbea18013f505aa61"
     },
     {
       "file": "src/components/overview/DashboardPanel.jsx",
-      "sourceHash": "15f2bb2ec2c594625e519f99352986b1f51dd85363b339152c5ea5d8f82b178c"
+      "sourceHash": "d1afbc91a67226ee38d817bf96f610b6be82045a2f1f200eea7f4166c31ac994"
     },
     {
       "file": "src/components/overview/KpiCards.jsx",
@@ -574,15 +574,15 @@
     },
     {
       "file": "src/components/trade/TradeWizard.jsx",
-      "sourceHash": "579ad6aac7f9c6f4b1088fa163f435a8a6f8914b7f45111c29cce7ff3a98b326"
+      "sourceHash": "4bd2ce8703e0ec208e073d4e7ad150779158331b79a682177dc203589620dc4e"
     },
     {
       "file": "src/components/trade/TradeWizardStep1Upload.jsx",
-      "sourceHash": "ee1d48353e1d116d97366fabfc6d1c74bf707ca9eb3c662cd334fbc396763d03"
+      "sourceHash": "7d821ee46dd56fd89d29bf3f30407ae882d8dfd239e119e472b341516d22c39e"
     },
     {
       "file": "src/components/trade/TradeWizardStep2Parse.jsx",
-      "sourceHash": "c483b389b10a0601e558b95feb7355467a7394bc2b7540caff95ba3dba83d19c"
+      "sourceHash": "34c08e3f51a59407af43361661bdea37b77e02c426cf1f600b9ea710e2afa8a6"
     },
     {
       "file": "src/components/trade/TradeWizardStep3Preview.jsx",
@@ -786,7 +786,7 @@
     },
     {
       "file": "src/hooks/useEventLifecycleSync.js",
-      "sourceHash": "8854feb040cf9c8a2f8a125427dc4d1c90b0f01903f9fa278b6862e8401dca8b"
+      "sourceHash": "bfa5cda9e169a02a0de82412a7974ae54482f3621bafd2a808069fccbd9deddf"
     },
     {
       "file": "src/hooks/useEventReviewWorkflow.js",
@@ -846,7 +846,7 @@
     },
     {
       "file": "src/hooks/usePortfolioDerivedData.js",
-      "sourceHash": "95a7e94f114c5da6004d04a19b67c9b427842433abc8fc105f598f2f4fc944d6"
+      "sourceHash": "ee043c1b73a5e5963723b9bff137add72e01445a1b0a3cc397c8b21c93b7c3ff"
     },
     {
       "file": "src/hooks/usePortfolioDossierActions.js",
@@ -986,7 +986,7 @@
     },
     {
       "file": "src/lib/appMessages.js",
-      "sourceHash": "3a70890eb6a8400033a801621b1f5947ffad5aeef35755f20d4fdff5ff3adfec"
+      "sourceHash": "4a89e626156a27f8a2f5482e3acd7154f57f09d2908cbb17ff62c884ee4c966e"
     },
     {
       "file": "src/lib/appShellRuntime.js",
@@ -1182,7 +1182,7 @@
     },
     {
       "file": "src/lib/dashboardHeadlineEngine.js",
-      "sourceHash": "c70766f37c2e2753991a11e7a45857c60a55e9a23f31e82b8ec9d99c817f1793"
+      "sourceHash": "53e493d272d9f0806c7b4a753c761bbe2fde8a8dcb9f44596962eeb2a132ca09"
     },
     {
       "file": "src/lib/dashboardMetricMeaning.js",
@@ -1294,7 +1294,7 @@
     },
     {
       "file": "src/lib/dayValuation.js",
-      "sourceHash": "3fa60663090cc893b5203a35dfdae26e9701ade55f7bc4090f4e710823f6cb73"
+      "sourceHash": "9b0006b9fa2c73a13e858f6ab2b30d9557bfddd09fb14194461eeaf6a7dd80f5"
     },
     {
       "file": "src/lib/dossierCompleteness.js",
@@ -1342,7 +1342,7 @@
     },
     {
       "file": "src/lib/eventUtils.js",
-      "sourceHash": "e1314fd248e27e8f0a0067dc2933a0b9bb6d4920c7de1ff27f4c446cae771d09"
+      "sourceHash": "7234d19347f2d17a64e3fee43846f0e5492f0f195b8a56585fc1a2dff7401c7e"
     },
     {
       "file": "src/lib/eventWindows.js",
@@ -1758,11 +1758,11 @@
     },
     {
       "file": "src/lib/tradeParser.js",
-      "sourceHash": "4c7e6c172f152ee09e23097e3d791e5332f0cce3c5f085080b9129f3eebc2fab"
+      "sourceHash": "c89bda9da1bd2cb7ca409896ad3f21fb8f59a6a4d755bcbfc618eeb082ff2905"
     },
     {
       "file": "src/lib/tradeTextLine.js",
-      "sourceHash": "dc8834a2763e71002501c31028314cd046742fe4df127f2f39745df61c721283"
+      "sourceHash": "9f53597c3906ebbe67713c0dd86fca2f33c4105e3272ce702b1210c75211d37f"
     },
     {
       "file": "src/lib/twse-holidays.js",

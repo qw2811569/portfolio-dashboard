@@ -25,7 +25,9 @@
  *   (low/none/insufficient confidence excluded from outlier table)
  * - `newsItems?`: `Array<{ title, link, qualityTier, publishedAt|pubDate, relatedStocks, source?, normalizedLink? }> | null`
  *   (null → 「缺少新聞資料。」; [] → 「沒有。」)
+ * - `newsCollectedDate?`: `YYYY-MM-DD | null` (if >= `SOURCE_STALE_TRADING_DAYS` trading days behind `dataDate`, discloses 「新聞只到 M/D。」)
  * - `events?`: `Array<{ date|eventDate?, title, impact?, catalystType?, type?, stocks?, codes? }> | null`
+ * - `eventsGeneratedDate?`: `YYYY-MM-DD | null` (if >= `SOURCE_STALE_TRADING_DAYS` trading days behind `dataDate`, discloses 「事件資料停在 M/D，這幾天有沒有事件不知道。」)
  * - `eventsStatus?`: `'ok' | 'empty' | 'unavailable'`
  * - `extraMissingNotes?`: `string[]` (appended deduplicated to Block 9)
  *
@@ -50,6 +52,7 @@ import {
   summarizeDayValuation,
   tagDayQuotes,
 } from './dayValuation.js'
+import { countTradingDaysBetween, resolveLastTradingDayKey } from './market.js'
 import { getRelatedStockCode, normalizeNewsDedupeLink } from './newsItemContract.js'
 import { roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
 
@@ -60,6 +63,21 @@ export const FIXED_MARKET_NOTE_SCHEMA_VERSION = 1
  * without nagging buy-and-hold portfolios that trade infrequently.
  */
 export const HOLDINGS_STALE_CALENDAR_DAYS = 14
+
+/**
+ * `collect-news` (18:00) and `collect-daily-events` (16:10) run on trading days
+ * (`scripts/cron/schedule.mjs`). Counting TWSE trading days behind `dataDate`
+ * flags jobs stopped for 2+ trading sessions (e.g. 12/17 vs 12/22 = 3 trading
+ * days; 12/10 vs 12/22 = 8 trading days) without false alarms on normal 1-day
+ * pre-18:00 closing runs or across weekends, 3-day holidays, or Lunar New Year.
+ */
+export const SOURCE_STALE_TRADING_DAYS = 2
+
+const EVENT_IMPACT_LABELS = Object.freeze({
+  high: '高影響',
+  medium: '中影響',
+  low: '低影響',
+})
 
 export const TOP_MOVERS_LIMIT = 6
 export const NEWS_ITEMS_LIMIT = 5
@@ -351,6 +369,20 @@ function isMacroEvent(event) {
 }
 
 /**
+ * @param {string} dateKey YYYY-MM-DD
+ * @param {number} offsetDays
+ * @returns {string}
+ */
+function shiftIsoCalendarDay(dateKey, offsetDays) {
+  const normalized = normalizeTradingDayKey(dateKey)
+  if (!normalized) return ''
+  const [y, m, d] = normalized.split('-').map(toNullableNumber)
+  if (y == null || m == null || d == null) return ''
+  const shifted = new Date(Date.UTC(y, m - 1, d + offsetDays))
+  return shifted.toISOString().slice(0, 10)
+}
+
+/**
  * @param {Record<string, any>} event
  * @returns {string}
  */
@@ -358,11 +390,12 @@ function formatEventLine(event) {
   const dateMd = formatAsOfMonthDay(event?.date || event?.eventDate || '')
   const title = String(event?.title || '').trim()
   if (!title) return ''
-  const impact = String(event?.impact || '')
+  const impactKey = String(event?.impact || '')
     .trim()
-    .toUpperCase()
+    .toLowerCase()
+  const impactLabel = EVENT_IMPACT_LABELS[impactKey] || ''
   const prefix = dateMd ? `${dateMd} ` : ''
-  const suffix = impact ? `（${impact}）` : ''
+  const suffix = impactLabel ? `（${impactLabel}）` : ''
   return `${prefix}${title}${suffix}`
 }
 
@@ -384,7 +417,9 @@ function formatEventLine(event) {
  *   previousChipsDate?: string | null,
  *   valuations?: Record<string, any> | null,
  *   newsItems?: Array<Record<string, any>> | null,
+ *   newsCollectedDate?: string | null,
  *   events?: Array<Record<string, any>> | null,
+ *   eventsGeneratedDate?: string | null,
  *   eventsStatus?: 'ok' | 'empty' | 'unavailable',
  *   extraMissingNotes?: string[],
  * }} input
@@ -439,6 +474,18 @@ export function buildFixedMarketNote(input) {
     : null
   const chipsDate = normalizeTradingDayKey(input?.chipsDate)
   const chipsMd = formatAsOfMonthDay(chipsDate) || dataMd
+  const expectedPrevChipsDate = chipsDate
+    ? resolveLastTradingDayKey(shiftIsoCalendarDay(chipsDate, -1))
+    : ''
+  const expectedPrevChipsMd = formatAsOfMonthDay(expectedPrevChipsDate) || expectedPrevChipsDate
+  const previousChipsDate = normalizeTradingDayKey(input?.previousChipsDate)
+  const previousChipsMd = formatAsOfMonthDay(previousChipsDate) || previousChipsDate
+  const prevChipsIsStale = Boolean(
+    hasPreviousChips &&
+    previousChipsDate &&
+    expectedPrevChipsDate &&
+    previousChipsDate < expectedPrevChipsDate
+  )
 
   const hasValuations = Boolean(
     input?.valuations &&
@@ -449,8 +496,29 @@ export function buildFixedMarketNote(input) {
   const valuationsMap = hasValuations ? /** @type {Record<string, any>} */ (input.valuations) : null
   const hasNews = Array.isArray(input?.newsItems) && input.newsItems.length > 0
   const newsItems = Array.isArray(input?.newsItems) ? input.newsItems : null
+  const newsCollectedDate = normalizeTradingDayKey(input?.newsCollectedDate)
+  const newsCollectedMd = formatAsOfMonthDay(newsCollectedDate) || newsCollectedDate
+  const newsLagDays =
+    newsCollectedDate && dataDate ? countTradingDaysBetween(newsCollectedDate, dataDate) : null
+  const newsIsStale = Boolean(
+    newsItems &&
+    newsCollectedDate &&
+    newsLagDays != null &&
+    newsLagDays >= SOURCE_STALE_TRADING_DAYS
+  )
+
   const eventsList = Array.isArray(input?.events) ? input.events : []
   const eventsStatus = input?.eventsStatus || (eventsList.length > 0 ? 'ok' : 'empty')
+  const eventsGeneratedDate = normalizeTradingDayKey(input?.eventsGeneratedDate)
+  const eventsGeneratedMd = formatAsOfMonthDay(eventsGeneratedDate) || eventsGeneratedDate
+  const eventsLagDays =
+    eventsGeneratedDate && dataDate ? countTradingDaysBetween(eventsGeneratedDate, dataDate) : null
+  const eventsIsStale = Boolean(
+    eventsStatus !== 'unavailable' &&
+    eventsGeneratedDate &&
+    eventsLagDays != null &&
+    eventsLagDays >= SOURCE_STALE_TRADING_DAYS
+  )
 
   const coverage = formatQuoteCoverage(valuation.quotedCount, valuation.quotableCount)
 
@@ -464,7 +532,7 @@ export function buildFixedMarketNote(input) {
     const sameDayChipsLabel = kind === 'closing' ? '盤後籌碼' : '當晚籌碼'
     sourceParts.push(chipsDate && chipsDate !== closeDate ? `${chipsMd} 籌碼` : sameDayChipsLabel)
   }
-  if (hasNews) sourceParts.push('新聞')
+  if (hasNews) sourceParts.push(newsIsStale ? `${newsCollectedMd} 新聞` : '新聞')
 
   let summaryText = ''
   if (valuation.quotableCount === 0) {
@@ -623,7 +691,7 @@ export function buildFixedMarketNote(input) {
       id: 'chips-flips',
       type: 'table',
       title: '籌碼跟前一天不一樣的',
-      columns: ['股票', '前一天', '現在', '原因'],
+      columns: ['股票', prevChipsIsStale ? previousChipsMd : '前一天', '現在', '原因'],
       rows: /** @type {FixedTableCell[][]} */ (flips),
       emptyText: !chipsMap || !prevChipsMap ? '缺少籌碼資料，無法比對。' : '沒有。',
     })
@@ -759,7 +827,11 @@ export function buildFixedMarketNote(input) {
       type: 'links',
       title: '跟你持股有關的新聞',
       items: selectedNews,
-      emptyText: !newsItems ? '缺少新聞資料。' : '沒有。',
+      emptyText: !newsItems
+        ? '缺少新聞資料。'
+        : newsIsStale
+          ? `新聞只到 ${newsCollectedMd}。`
+          : '沒有。',
     })
   }
 
@@ -772,7 +844,12 @@ export function buildFixedMarketNote(input) {
     type: 'list',
     title: eventsTitle,
     items: eventLines,
-    emptyText: eventsStatus === 'unavailable' ? '無法取得事件資料。' : '沒有。',
+    emptyText:
+      eventsStatus === 'unavailable'
+        ? '無法取得事件資料。'
+        : eventsIsStale
+          ? `事件資料停在 ${eventsGeneratedMd}，這幾天有沒有事件不知道。`
+          : '沒有。',
   })
 
   // Block 9: explicit missing items
@@ -796,6 +873,9 @@ export function buildFixedMarketNote(input) {
     if (!hasChips) {
       missingItems.push(`缺少 ${dataMd} 籌碼資料。`)
     } else {
+      if (chipsDate && closeDate && chipsDate < closeDate) {
+        missingItems.push(`缺少 ${closeMd} 籌碼資料，改用 ${chipsMd} 籌碼。`)
+      }
       const missingChipsCount = equityRows.filter(
         (row) => !chipsMap?.[String(row.code || '').trim()]
       ).length
@@ -804,6 +884,10 @@ export function buildFixedMarketNote(input) {
       }
       if (!hasPreviousChips) {
         missingItems.push('缺少前一交易日籌碼資料，無法比對籌碼變化。')
+      } else if (prevChipsIsStale) {
+        missingItems.push(
+          `前一個交易日（${expectedPrevChipsMd}）沒有籌碼，改跟 ${previousChipsMd} 比。`
+        )
       }
     }
 
@@ -826,12 +910,20 @@ export function buildFixedMarketNote(input) {
 
   if (!newsItems) {
     missingItems.push('缺少新聞資料。')
+  } else if (newsIsStale) {
+    missingItems.push(`新聞只到 ${newsCollectedMd}。`)
   }
 
   if (eventsStatus === 'unavailable') {
     missingItems.push('無法取得事件資料。')
+  } else if (eventsIsStale) {
+    missingItems.push(`事件資料停在 ${eventsGeneratedMd}，這幾天有沒有事件不知道。`)
   } else if (eventLines.length === 0) {
     missingItems.push(kind === 'closing' ? '接下來幾天沒有事件。' : '今天和接下來幾天沒有事件。')
+  }
+
+  if (kind === 'morning' && closeMd) {
+    missingItems.push(`美股和台指期夜盤還沒接，所以這份只講到 ${closeMd} 收盤。`)
   }
 
   for (const extra of Array.isArray(input?.extraMissingNotes) ? input.extraMissingNotes : []) {

@@ -456,4 +456,83 @@ describe('fixedMarketNote', () => {
     expect(titles).toContain('台積電 Wi-Fi 7 晶片需求升溫')
     expect(titles).toContain('鴻海毛利率 50%-52%')
   })
+
+  it('uses Chinese event impact labels and adds night-session caveat only for morning notes', () => {
+    const morningNote = buildFixedMarketNote(
+      buildSampleInput({
+        kind: 'morning',
+        events: [
+          { date: '2026-12-23', title: '央行決議', impact: 'high', catalystType: 'macro' },
+          { date: '2026-12-24', title: '景氣燈號', impact: 'medium', catalystType: 'macro' },
+          { date: '2026-12-25', title: '例行公告', impact: 'low', catalystType: 'macro' },
+        ],
+      })
+    )
+    expect(morningNote.blocks.find((b) => b.id === 'events').items).toEqual([
+      '12/23 央行決議（高影響）',
+      '12/24 景氣燈號（中影響）',
+      '12/25 例行公告（低影響）',
+    ])
+    expect(morningNote.blocks.find((b) => b.id === 'missing').items).toContain(
+      '美股和台指期夜盤還沒接，所以這份只講到 12/22 收盤。'
+    )
+
+    const closingNote = buildFixedMarketNote(buildSampleInput({ kind: 'closing' }))
+    expect(
+      closingNote.blocks.find((b) => b.id === 'missing').items.some((line) => line.includes('夜盤'))
+    ).toBe(false)
+  })
+
+  it('discloses stale previous chips, stale chips date, stale news, and stale events without holiday false alarms', () => {
+    const staleNote = buildFixedMarketNote(
+      buildSampleInput({
+        chipsDate: '2026-12-22',
+        previousChipsDate: '2026-12-15',
+        newsItems: [],
+        newsCollectedDate: '2026-12-17',
+        events: [],
+        eventsStatus: 'empty',
+        eventsGeneratedDate: '2026-12-10',
+      })
+    )
+    expect(staleNote.blocks.find((b) => b.id === 'chips-flips').columns[1]).toBe('12/15')
+    expect(staleNote.blocks.find((b) => b.id === 'news').emptyText).toBe('新聞只到 12/17。')
+    expect(staleNote.blocks.find((b) => b.id === 'events').emptyText).toBe(
+      '事件資料停在 12/10，這幾天有沒有事件不知道。'
+    )
+    const missing = staleNote.blocks.find((b) => b.id === 'missing').items
+    expect(missing).toContain('前一個交易日（12/21）沒有籌碼，改跟 12/15 比。')
+    expect(missing).toContain('新聞只到 12/17。')
+    expect(missing).toContain('事件資料停在 12/10，這幾天有沒有事件不知道。')
+    expect(missing).not.toContain('今天和接下來幾天沒有事件。')
+
+    const oldChipsNote = buildFixedMarketNote(
+      buildSampleInput({
+        closeDate: '2026-12-22',
+        chipsDate: '2026-12-18',
+        previousChipsDate: '2026-12-17',
+      })
+    )
+    expect(oldChipsNote.blocks.find((b) => b.id === 'missing').items).toContain(
+      '缺少 12/22 籌碼資料，改用 12/18 籌碼。'
+    )
+
+    // Across 2026-12-25 holiday + weekend: 12/24 is the previous trading day before 12/28.
+    const holidayNote = buildFixedMarketNote(
+      buildSampleInput({
+        dataDate: '2026-12-28',
+        closeDate: '2026-12-28',
+        chipsDate: '2026-12-28',
+        previousChipsDate: '2026-12-24',
+        newsItems: [],
+        newsCollectedDate: '2026-12-24',
+        events: [],
+        eventsStatus: 'empty',
+        eventsGeneratedDate: '2026-12-24',
+      })
+    )
+    expect(holidayNote.blocks.find((b) => b.id === 'chips-flips').columns[1]).toBe('前一天')
+    expect(holidayNote.blocks.find((b) => b.id === 'news').emptyText).toBe('沒有。')
+    expect(holidayNote.blocks.find((b) => b.id === 'events').emptyText).toBe('沒有。')
+  })
 })

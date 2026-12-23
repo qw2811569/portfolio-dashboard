@@ -28,8 +28,15 @@ import { readLatestAvailableSnapshot } from './snapshot-walkback.js'
 import { readTrackedStocks } from './tracked-stocks-store.js'
 import { readValuationSnapshot } from './valuation-store.js'
 import { formatTaipeiDate, normalizeTradingDayKey } from '../../src/lib/datetime.js'
-import { resolveLastTradingDayKey } from '../../src/lib/market.js'
+import { countTradingDaysBetween, resolveLastTradingDayKey } from '../../src/lib/market.js'
 import { toNullableNumber } from '../../src/lib/numericUtils.js'
+
+/**
+ * `compute-valuations` runs daily at 07:15 (`scripts/cron/schedule.mjs`).
+ * Measuring lag in TWSE trading days catches a stopped job without false
+ * alarms across weekends or long holiday closures (e.g. Lunar New Year).
+ */
+export const VALUATION_STALE_TRADING_DAYS = 3
 
 const DEFAULT_MAX_BACK = 16
 const DEFAULT_EVENT_RANGE_DAYS = 5
@@ -50,6 +57,18 @@ export function shiftCalendarDay(dateKey, offsetDays) {
   if (y == null || m == null || d == null) return ''
   const shifted = new Date(Date.UTC(y, m - 1, d + offsetDays))
   return shifted.toISOString().slice(0, 10)
+}
+
+/**
+ * Convert an ISO timestamp string to an Asia/Taipei YYYY-MM-DD key.
+ * @param {unknown} rawTimestamp
+ * @returns {string | null}
+ */
+function toTaipeiDateKey(rawTimestamp) {
+  if (typeof rawTimestamp !== 'string' || !rawTimestamp.trim()) return null
+  const ms = Date.parse(rawTimestamp.trim())
+  if (!Number.isFinite(ms)) return null
+  return formatTaipeiDate(new Date(ms))
 }
 
 /**
@@ -442,6 +461,8 @@ export async function loadFixedMarketNoteData({
   }
 
   // Valuations: read only for non-warrant held codes (computed daily at 07:15).
+  // Filter out valuations whose computedAt is missing or stale so stopped jobs
+  // are disclosed as missing usable valuations instead of stale PER bands.
   const equityCodes = Array.from(
     new Set(
       holdingState.holdings
@@ -459,7 +480,12 @@ export async function loadFixedMarketNoteData({
       equityCodes.map(async (code) => {
         try {
           const snap = await readValuationSnapshot(code)
-          if (snap && typeof snap === 'object') collected[code] = snap
+          if (!snap || typeof snap !== 'object') return
+          const computedDate = toTaipeiDateKey(snap.computedAt)
+          if (!computedDate) return
+          const lagDays = countTradingDaysBetween(computedDate, dataDate) ?? 0
+          if (lagDays >= VALUATION_STALE_TRADING_DAYS) return
+          collected[code] = snap
         } catch {
           // Single-stock valuation absence is disclosed in Block 9.
         }
@@ -470,10 +496,13 @@ export async function loadFixedMarketNoteData({
 
   // News feed
   let newsItems = null
+  /** @type {string | null} */
+  let newsCollectedDate = null
   try {
     const feed = await readNewsFeed()
     if (feed && Array.isArray(feed.items)) {
       newsItems = feed.items
+      newsCollectedDate = toTaipeiDateKey(feed.collectedAt)
     }
   } catch {
     logger.warn?.('[fixed-market-note-data] news feed read unavailable')
@@ -481,6 +510,8 @@ export async function loadFixedMarketNoteData({
 
   // Events (caller-supplied or daily-events snapshot)
   let resolvedEvents = []
+  /** @type {string | null} */
+  let eventsGeneratedDate = null
   /** @type {'ok' | 'empty' | 'unavailable'} */
   let eventsStatus = 'empty'
   if (Array.isArray(events)) {
@@ -492,6 +523,7 @@ export async function loadFixedMarketNoteData({
       if (!eventSnap || !Array.isArray(eventSnap.events)) {
         eventsStatus = 'unavailable'
       } else {
+        eventsGeneratedDate = toTaipeiDateKey(eventSnap.generatedAt)
         resolvedEvents = filterUpcomingEvents(
           eventSnap.events,
           normalizedTargetDate,
@@ -524,7 +556,9 @@ export async function loadFixedMarketNoteData({
     previousChipsDate,
     valuations,
     newsItems,
+    newsCollectedDate,
     events: resolvedEvents,
+    eventsGeneratedDate,
     eventsStatus,
   }
 }

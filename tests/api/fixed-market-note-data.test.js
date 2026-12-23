@@ -18,6 +18,7 @@ import {
 import { listMorningNotePortfolioKeys } from '../../api/_lib/morning-note.js'
 import { writeNewsFeed } from '../../api/_lib/news-feed-store.js'
 import { writeValuationSnapshot } from '../../api/_lib/valuation-store.js'
+import { buildFixedMarketNote } from '../../src/lib/fixedMarketNote.js'
 
 const TMP_PREFIX = 'pd-60-data-loader-'
 let dataDir
@@ -272,5 +273,100 @@ describe('api/_lib/fixed-market-note-data', () => {
     expect(loaded.complianceMode).toBe('insider')
     expect(loaded.holdingsSource).toBe('portfolio-holdings')
     expect(loaded.holdings.map((row) => row.code)).toEqual(['2454'])
+  })
+
+  it('discloses stale chips fallback, news, events, and filters stale valuations using real store writers', async () => {
+    await portfolioHoldingsStore.write(LEGACY_HOLDINGS_KEY, [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
+      { code: '2317', name: '鴻海', qty: 1000, cost: 180, type: '股票' },
+    ])
+    await writeClosePrices(
+      '2026-12-22',
+      buildClosePayload('2026-12-22', {
+        2330: { close: 1020, previousClose: 1000 },
+        2317: { close: 195, previousClose: 200 },
+      })
+    )
+    // Chips only on 2026-12-22 and 2026-12-15 (missing 12/21, 12/18)
+    await writeChipsSnapshot('2026-12-15', {
+      date: '2026-12-15',
+      generatedAt: '2026-12-15T14:00:00Z',
+      holdings: { 2330: { verdict: '中性', reason: '量縮' } },
+    })
+    await writeChipsSnapshot('2026-12-22', {
+      date: '2026-12-22',
+      generatedAt: '2026-12-22T14:00:00Z',
+      holdings: { 2330: { verdict: '偏多', reason: '外資連買' } },
+    })
+    // News stopped at 2026-12-17
+    await writeNewsFeed({
+      items: [],
+      collectedAt: '2026-12-17T10:00:00Z',
+    })
+    // Events stopped at 2026-12-10
+    await writeDailyEventsSnapshot({
+      generatedAt: '2026-12-10T08:10:00Z',
+      events: [],
+    })
+    // 2330 valuation fresh; 2317 valuation stale (stopped 2026-06-14)
+    await writeValuationSnapshot('2330', {
+      code: '2330',
+      computedAt: '2026-12-23T07:15:00+08:00',
+      lowerBound: 700,
+      upperBound: 1000,
+      confidence: 'high',
+    })
+    await writeValuationSnapshot('2317', {
+      code: '2317',
+      computedAt: '2026-06-14T23:15:00Z',
+      lowerBound: 200,
+      upperBound: 280,
+      confidence: 'high',
+    })
+
+    const loaded = await loadFixedMarketNoteData({
+      portfolioKey: 'me',
+      targetDate: '2026-12-23',
+      kind: 'morning',
+    })
+    expect(loaded.ok).toBe(true)
+    expect(loaded.previousChipsDate).toBe('2026-12-15')
+    expect(loaded.newsCollectedDate).toBe('2026-12-17')
+    expect(loaded.eventsGeneratedDate).toBe('2026-12-10')
+    expect(Object.keys(loaded.valuations)).toEqual(['2330'])
+
+    const note = buildFixedMarketNote({
+      kind: 'morning',
+      dataDate: loaded.dataDate,
+      closeDate: loaded.closeDate,
+      complianceMode: loaded.complianceMode,
+      holdings: loaded.holdings,
+      closePrices: loaded.closePrices,
+      chips: loaded.chips,
+      chipsDate: loaded.chipsDate,
+      previousChips: loaded.previousChips,
+      previousChipsDate: loaded.previousChipsDate,
+      valuations: loaded.valuations,
+      newsItems: loaded.newsItems,
+      newsCollectedDate: loaded.newsCollectedDate,
+      events: loaded.events,
+      eventsGeneratedDate: loaded.eventsGeneratedDate,
+      eventsStatus: loaded.eventsStatus,
+    })
+
+    expect(note.blocks.find((b) => b.id === 'chips-flips').columns[1]).toBe('12/15')
+    expect(note.blocks.find((b) => b.id === 'news').emptyText).toBe('新聞只到 12/17。')
+    expect(note.blocks.find((b) => b.id === 'events').emptyText).toBe(
+      '事件資料停在 12/10，這幾天有沒有事件不知道。'
+    )
+    expect(note.blocks.find((b) => b.id === 'valuation-outliers').rows.map((r) => r[0])).toEqual([
+      '台積電',
+    ])
+    const missing = note.blocks.find((b) => b.id === 'missing').items
+    expect(missing).toContain('前一個交易日（12/21）沒有籌碼，改跟 12/15 比。')
+    expect(missing).toContain('新聞只到 12/17。')
+    expect(missing).toContain('事件資料停在 12/10，這幾天有沒有事件不知道。')
+    expect(missing).toContain('1 檔持股缺少可用估值，未納入區間比對。')
+    expect(missing).toContain('美股和台指期夜盤還沒接，所以這份只講到 12/22 收盤。')
   })
 })

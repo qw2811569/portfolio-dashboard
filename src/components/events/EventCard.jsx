@@ -5,7 +5,8 @@ import { Card } from '../common'
 import { EventCountdownBadge } from './EventCountdownBadge.jsx'
 import { EventContextBlock } from './EventContextBlock.jsx'
 import { calculateEventCountdown } from '../../lib/eventCountdown.js'
-import { isClosedEvent } from '../../lib/eventUtils.js'
+import { isClosedEvent, needsStockCodeForPrediction } from '../../lib/eventUtils.js'
+import { APP_LABELS } from '../../lib/appMessages.js'
 import {
   IMPACT_META,
   formatEventSource,
@@ -41,6 +42,9 @@ export function NewsEventCard({
   const statusNote = [
     isClosedEvent(event) ? event.autoClosedReason : null,
     isScored ? null : event.unscoredReason,
+    event.status === 'pending' && countdown.daysUntil < 0 && needsStockCodeForPrediction(event)
+      ? APP_LABELS.eventNeedsStockCode
+      : null,
   ]
     .filter(Boolean)
     .join('｜')

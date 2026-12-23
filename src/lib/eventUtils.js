@@ -116,6 +116,15 @@ export function getEventStockCodes(event) {
 }
 
 /**
+ * A prediction without a stock code can never be priced or scored. The calendar puts a neutral
+ * placeholder on every event it creates; that is not a prediction anyone made.
+ */
+export function needsStockCodeForPrediction(event) {
+  if (!event?.pred || getEventStockCodes(event).length > 0) return false
+  return !(event.pred === 'neutral' && (event.source || inferEventType(event) === 'macro'))
+}
+
+/**
  * Extract the primary stock code from an event-shaped payload.
  *
  * Used by the A7 deep-link contract: `InformationEventDrawer` /

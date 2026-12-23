@@ -11,6 +11,8 @@
 
 focus.upsideLabel 是距進場，使用entryPrice，沿用原語意，不套報告日資格。
 
+新聞不算事件。總事件是還沒結束的事件數。待驗證是正在追蹤的事件數，0 就不寫這一句。
+
 **Selector／oracle**：從 `events-panel` 真入口驗共享卡片的「需注意 N 檔」及刷新摘要全文，後續可在既有數字加 `operating-attention-count`／`operating-target-backlog-count`。unknown-only且無其他注意原因時兩數不增加；含獨立事件仍正常計數。none／reference-only／eligible／fetch-error各一，owner／示範乙、375px／桌面驗。不只驗 helper，也不把未知說成尚無目標。
 
 ## 契約 2 · 事件來源抓不到提示行

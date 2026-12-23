@@ -90,7 +90,11 @@ const stubHelpers = () => ({
   applyMarketQuotesToHoldings: vi.fn((holdings) => holdings || []),
   clonePortfolioNotes: vi.fn(() => ({ riskProfile: '', preferences: '', customNotes: '' })),
   normalizeNewsEvents: vi.fn((v) => (Array.isArray(v) ? v : [])),
-  getEventStockCodes: vi.fn(() => []),
+  getEventStockCodes: vi.fn((event) =>
+    (Array.isArray(event?.stocks) ? event.stocks : [])
+      .map((stock) => String(stock || '').match(/(?<![A-Z0-9])\d{4,6}[A-Z]?L?(?![A-Z0-9])/i)?.[0])
+      .filter(Boolean)
+  ),
   isClosedEvent: vi.fn(() => false),
   parseFlexibleDate: vi.fn(() => null),
   todayStorageDate: vi.fn(() => '2026-04-04'),
@@ -3081,4 +3085,57 @@ it('#1478 enrichment protects derived quarterly EPS before the overlay can repai
     expect(result.current.dossierByCode.get('2330')?.fundamentals?.quarterly?.eps).toBe(3)
   )
   expect(result.current.dossierByCode.get('2330').finmind.financials[0].EPS).toBe(3)
+})
+
+describe('C-fix-14 item 1: event counts and exact code matching', () => {
+  it('excludes pending revenue events and news from attention/pending counts and matches full stock codes', () => {
+    const profitableHoldings = [
+      { code: '9901', name: '甲股', qty: 1000, cost: 100, price: 110, type: '股票' },
+      { code: '9902', name: '乙股', qty: 1000, cost: 50, price: 55, type: '股票' },
+      { code: '9903', name: '丙股', qty: 1000, cost: 20, price: 22, type: '股票' },
+    ]
+    const revenueProps = defaultProps({
+      holdings: profitableHoldings,
+      newsEvents: [
+        {
+          id: 'rev-2027-01-11',
+          status: 'pending',
+          recordType: 'event',
+          eventType: 'earnings',
+          source: 'auto-calendar',
+          pred: 'neutral',
+          date: '2027-01-11',
+          stocks: ['甲股 9901', '乙股 9902', '丙股 9903'],
+        },
+      ],
+    })
+    const { result: revResult } = renderHook(() => usePortfolioDerivedData(revenueProps))
+    expect(revResult.current.attentionCount).toBe(0)
+    expect(revResult.current.pendingCount).toBe(0)
+
+    const newsOnlyProps = defaultProps({
+      holdings: profitableHoldings,
+      watchlist: [{ code: '1234', name: '觀察甲', entryPrice: 100, currentPrice: 105 }],
+      newsEvents: [
+        { id: 'n1', status: 'pending', recordType: 'news', date: '2026-04-04', stocks: ['9901'] },
+        { id: 'n2', status: 'pending', recordType: 'news', date: '2026-04-04', stocks: ['9902'] },
+        { id: 'n3', status: 'pending', recordType: 'news', date: '2026-04-04', stocks: ['1234'] },
+        { id: 'n4', status: 'pending', recordType: 'news', date: '2026-04-05', stocks: ['9903'] },
+        { id: 'n5', status: 'pending', recordType: 'news', date: '2026-04-06', stocks: ['1234'] },
+        {
+          id: 'warrant-evt',
+          status: 'tracking',
+          recordType: 'event',
+          date: '2026-04-04',
+          stocks: ['權證 031234'],
+        },
+      ],
+    })
+    const { result: newsResult } = renderHook(() => usePortfolioDerivedData(newsOnlyProps))
+    expect(newsResult.current.pendingCount).toBe(0)
+    expect(newsResult.current.attentionCount).toBe(0)
+    expect(newsResult.current.watchlistRows[0].relatedEvents).toEqual([])
+    expect(newsResult.current.watchlistRows[0].trackingCount).toBe(0)
+    expect(newsResult.current.watchlistRows[0].pendingCount).toBe(0)
+  })
 })

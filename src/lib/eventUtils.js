@@ -16,7 +16,7 @@ export function isClosedEvent(event) {
 export function countPendingEventsForToday(newsEvents = [], today = todayStorageDate()) {
   if (!Array.isArray(newsEvents) || newsEvents.length === 0) return 0
   return newsEvents.filter((event) => {
-    if (!event || event.status !== 'pending') return false
+    if (!event || event.status !== 'pending' || event.recordType === 'news') return false
     const rawDate = event.eventDate || event.date || event.trackingStart
     return matchesTaipeiCalendarDay(rawDate, today)
   }).length

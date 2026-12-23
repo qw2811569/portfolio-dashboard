@@ -467,9 +467,10 @@ export function usePortfolioPanelsContextComposer({
   )
 
   const operatingContext = useMemo(() => {
-    const pendingEventCount = safeNewsEvents.filter((event) => event?.status === 'pending').length
-    const trackingEventCount = safeNewsEvents.filter((event) => event?.status === 'tracking').length
-    const autoReviewedEvents = safeNewsEvents.filter((event) => event?.autoReviewed === true)
+    const realEvents = safeNewsEvents.filter((event) => event?.recordType !== 'news')
+    const pendingEventCount = realEvents.filter((event) => event?.status === 'pending').length
+    const trackingEventCount = realEvents.filter((event) => event?.status === 'tracking').length
+    const autoReviewedEvents = realEvents.filter((event) => event?.autoReviewed === true)
     const autoReviewedCorrect = autoReviewedEvents.filter((event) => event?.correct === true).length
     const autoReviewedWrong = autoReviewedEvents.filter((event) => event?.correct === false).length
 
@@ -500,7 +501,7 @@ export function usePortfolioPanelsContextComposer({
     ) {
       nextActionLabel = `事件自動驗證完成：${autoReviewedCorrect} 件正確、${autoReviewedWrong} 件錯誤`
       nextActionReason = `共 ${autoReviewedEvents.length} 件事件已自動驗證預測方向與實際走勢，可直接查看結果。`
-    } else if (pendingCount > 0 || pendingEventCount > 0 || trackingEventCount > 0) {
+    } else if (pendingCount > 0) {
       // R25: hero count must match the explicit chip definition (待驗證 = pendingCount).
       // R24 used Math.max(pendingCount, pendingEventCount) which gave 25 when chip showed 20.
       // chip OperatingContextCard.jsx:217 uses pendingCount directly, so hero must too.

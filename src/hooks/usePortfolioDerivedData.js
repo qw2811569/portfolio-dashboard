@@ -27,7 +27,7 @@ import { mapFinMindToPerBandTargets } from '../lib/dataAdapters/finmindTargetsMa
 import { computeFreshnessGrade, parseFlexibleDate } from '../lib/dateUtils.js'
 import { isSkippedTargetPriceInstrumentType } from '../lib/instrumentTypes.js'
 import { classifyStock, mergeClassification } from '../lib/stockClassifier.js'
-import { countPendingEventsForToday } from '../lib/eventUtils.js'
+import { countPendingEventsForToday, getEventStockCodes } from '../lib/eventUtils.js'
 import { buildReportRefreshCandidates } from '../lib/reportRefreshRuntime.js'
 import {
   buildThesisByCode,
@@ -1661,8 +1661,9 @@ export function usePortfolioDerivedData({
   const watchlistRows = useMemo(
     () =>
       W.map((item, index) => {
-        const relatedEvents = currentNewsEvents.filter((event) =>
-          event.stocks?.some((stock) => stock.includes(item.code))
+        const relatedEvents = currentNewsEvents.filter(
+          (event) =>
+            event.recordType !== 'news' && getEventStockCodes(event).includes(String(item.code))
         )
         const trackingCount = relatedEvents.filter((event) => event.status === 'tracking').length
         const pendingCount = relatedEvents.filter((event) => event.status === 'pending').length
@@ -1747,10 +1748,11 @@ export function usePortfolioDerivedData({
       sorted.map((item) => {
         const meta = STOCK_META[item.code]
         const targetEntry = targets?.[item.code]
-        const relatedEvents = currentNewsEvents.filter((event) =>
-          event.stocks?.some((stock) => stock.includes(item.code))
+        const relatedEvents = currentNewsEvents.filter(
+          (event) =>
+            event.recordType !== 'news' && getEventStockCodes(event).includes(String(item.code))
         )
-        const hasPending = relatedEvents.some((event) => event.correct == null)
+        const hasPending = relatedEvents.some((event) => event.status === 'tracking')
         const displayMetric = getHoldingDisplayMetric(item)
         const priority =
           item.alert ||
@@ -1805,7 +1807,11 @@ export function usePortfolioDerivedData({
   const attentionCount = scanRows.filter(
     (item) => item.needsAttention && attentionCodes.has(item.h.code)
   ).length
-  const pendingCount = scanRows.filter((item) => item.hasPending).length
+  const pendingCount = new Set(
+    scanRows.flatMap((item) =>
+      item.relatedEvents.filter((event) => event.status === 'tracking').map((event) => event.id)
+    )
+  ).size
   const targetUpdateCount = scanRows.filter(
     (item) =>
       item.T?.isNew &&

@@ -518,4 +518,145 @@ describe('useDailyAnalysisWorkflow · close-only trading-day gate', () => {
     expect(analyzeBodies).toHaveLength(0)
     expect(setSaved).not.toHaveBeenCalled()
   })
+
+  it('refuses at 14:30 when every holding quote is marked unconfirmed: true (no PnL computed, 0 AI calls)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-29T14:30:00+08:00'))
+    const { analyzeBodies } = stubAnalyzeFetch()
+    const setDailyReport = vi.fn()
+    const setSaved = vi.fn()
+    const holdings = [
+      {
+        code: '9901',
+        name: '測試甲',
+        qty: 1000,
+        cost: 90,
+        price: 104,
+        value: 104000,
+        pnl: 14000,
+        pct: 15.56,
+      },
+      {
+        code: '9902',
+        name: '測試乙',
+        qty: 100,
+        cost: 40,
+        price: 50,
+        value: 5000,
+        pnl: 1000,
+        pct: 25,
+      },
+    ]
+
+    const { result } = renderHook(() =>
+      useDailyAnalysisWorkflow(
+        makeWorkflowOptions({
+          holdings,
+          setDailyReport,
+          setSaved,
+          getMarketQuotesForCodes: async () => ({
+            9901: {
+              price: 104,
+              yesterday: 102,
+              change: 2,
+              changePct: 1.96,
+              asOf: '2026-12-29',
+              fetchedAt: '2026-12-29T13:45:00+08:00',
+              unconfirmed: true,
+            },
+            9902: {
+              price: 50,
+              yesterday: 40,
+              change: 10,
+              changePct: 25,
+              asOf: '2026-12-29',
+              fetchedAt: '2026-12-29T13:45:00+08:00',
+              unconfirmed: true,
+            },
+          }),
+        })
+      )
+    )
+
+    let outcome
+    await act(async () => {
+      outcome = await result.current.runDailyAnalysis({ triggerSource: 'manual' })
+    })
+
+    expect(outcome).toMatchObject({ ok: false, reason: 'no-session-close' })
+    expect(analyzeBodies).toHaveLength(0)
+    expect(
+      setDailyReport.mock.calls.filter(([value]) => value && typeof value === 'object')
+    ).toHaveLength(0)
+    expect(setSaved).toHaveBeenCalledWith('今天的收盤價還沒抓到，先按更新再分析')
+  })
+
+  it('counts unconfirmed quotes as missing today PnL (missingTodayPnlCount > 0) when mixed with confirmed closes', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-29T14:30:00+08:00'))
+    stubAnalyzeFetch()
+    const setDailyReport = vi.fn()
+    const holdings = [
+      {
+        code: '9901',
+        name: '測試甲',
+        qty: 1000,
+        cost: 90,
+        price: 104,
+        value: 104000,
+        pnl: 14000,
+        pct: 15.56,
+      },
+      {
+        code: '9902',
+        name: '測試乙',
+        qty: 100,
+        cost: 40,
+        price: 50,
+        value: 5000,
+        pnl: 1000,
+        pct: 25,
+      },
+    ]
+
+    const { result } = renderHook(() =>
+      useDailyAnalysisWorkflow(
+        makeWorkflowOptions({
+          holdings,
+          setDailyReport,
+          getMarketQuotesForCodes: async () => ({
+            9901: {
+              price: 104,
+              yesterday: 102,
+              change: 2,
+              changePct: 1.96,
+              asOf: '2026-12-29',
+              fetchedAt: '2026-12-29T13:45:00+08:00',
+            },
+            9902: {
+              price: 50,
+              yesterday: 40,
+              change: 10,
+              changePct: 25,
+              asOf: '2026-12-29',
+              fetchedAt: '2026-12-29T13:45:00+08:00',
+              unconfirmed: true,
+            },
+          }),
+        })
+      )
+    )
+
+    await act(async () => {
+      await result.current.runDailyAnalysis({ triggerSource: 'manual' })
+    })
+
+    const finalReport = setDailyReport.mock.calls
+      .map(([value]) => value)
+      .filter((value) => value && typeof value === 'object')
+      .at(-1)
+    expect(finalReport.totalTodayPnl).toBe(2000)
+    expect(finalReport.pricedTodayPnlCount).toBe(1)
+    expect(finalReport.missingTodayPnlCount).toBe(1)
+  })
 })

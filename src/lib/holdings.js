@@ -266,9 +266,9 @@ function inferHoldingTypeFromTrade(trade = {}) {
     .trim()
     .toUpperCase()
   const name = String(trade?.name || '').trim()
-  if (/^00/.test(code) || /^\d{5}L$/.test(code) || /ETF|指數|正[2二]|反[1一]|槓桿/.test(name))
-    return 'ETF'
+  if (/^00/.test(code)) return 'ETF'
   if (/^\d{6}$/.test(code) || /權證|購|售|認/.test(name)) return '權證'
+  if (/^\d{5}L$/.test(code) || /ETF|指數|正[2二]|反[1一]|槓桿/.test(name)) return 'ETF'
   return '股票'
 }
 

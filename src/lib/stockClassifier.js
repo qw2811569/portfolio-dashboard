@@ -168,18 +168,14 @@ function classifyStrategy(code, { stockMeta, finmind, holding, industryValue } =
   const codeStr = String(code || '')
     .trim()
     .toUpperCase()
-  if (
-    /^00/.test(codeStr) ||
-    /^\d{5}L$/.test(codeStr) ||
-    (name && /ETF|指數|反[1一]|正[2二]|槓桿/.test(name))
-  ) {
+  if (/^00/.test(codeStr)) {
     return { value: 'ETF/指數', confidence: 'low', source: 'name-keyword' }
   }
-  if (name) {
-    // 6-digit non-ETF code or name contains 購/售/認 = warrant
-    if ((/^\d{6}$/.test(codeStr) && !/^00/.test(codeStr)) || /[購售認][0-9]/.test(name)) {
-      return { value: '權證', confidence: 'low', source: 'name-keyword' }
-    }
+  if (/^\d{6}$/.test(codeStr) || (name && /權證|[購售認][0-9]/.test(name))) {
+    return { value: '權證', confidence: 'low', source: 'name-keyword' }
+  }
+  if (/^\d{5}L$/.test(codeStr) || (name && /ETF|指數|反[1一]|正[2二]|槓桿/.test(name))) {
+    return { value: 'ETF/指數', confidence: 'low', source: 'name-keyword' }
   }
 
   return { value: '待分類', confidence: 'low', source: 'unresolved' }

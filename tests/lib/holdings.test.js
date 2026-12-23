@@ -301,6 +301,42 @@ describe('lib/holdings.js', () => {
       expect(rows.find((row) => row.code === '070001')?.type).toBe('權證')
     })
 
+    it('keeps 6-digit warrants with ETF/index keywords as 權證 while keeping 006208 and 00631L as ETF', () => {
+      let rows = applyTradeEntryToHoldings([], {
+        action: '買進',
+        code: '030001',
+        name: '測試50正2某某購01',
+        qty: 1000,
+        price: 1.5,
+      })
+      rows = applyTradeEntryToHoldings(rows, {
+        action: '買進',
+        code: '070002',
+        name: '測試指數某某購02',
+        qty: 1000,
+        price: 2.0,
+      })
+      rows = applyTradeEntryToHoldings(rows, {
+        action: '買進',
+        code: '006208',
+        name: '富邦台50',
+        qty: 1000,
+        price: 120,
+      })
+      rows = applyTradeEntryToHoldings(rows, {
+        action: '買進',
+        code: '00631L',
+        name: '元大台灣50正2',
+        qty: 1000,
+        price: 200,
+      })
+
+      expect(rows.find((row) => row.code === '030001')?.type).toBe('權證')
+      expect(rows.find((row) => row.code === '070002')?.type).toBe('權證')
+      expect(rows.find((row) => row.code === '006208')?.type).toBe('ETF')
+      expect(rows.find((row) => row.code === '00631L')?.type).toBe('ETF')
+    })
+
     it('includes buy-side fee and tax in the new holding cost basis', () => {
       const after = applyTradeEntryToHoldings([], {
         action: '買進',

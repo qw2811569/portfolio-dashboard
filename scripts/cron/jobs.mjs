@@ -58,7 +58,9 @@ async function marked(job, now, work, failureReason) {
 // dates or the original roster order. Unknown empties lack a day count.
 function warmFailure(result, cacheMissing = 0) {
   function summarize(rows = []) {
-    const missingDays = rows.map(row => Array.isArray(row.missingDays) ? row.missingDays.length : null)
+    const missingDays = rows.map((row) =>
+      Array.isArray(row.missingDays) ? row.missingDays.length : null
+    )
     missingDays.sort((a, b) => (a ?? -1) - (b ?? -1))
     return { count: rows.length, missingDays }
   }
@@ -283,7 +285,20 @@ export async function executeJob(job, ctx) {
       const { runMorningNoteWorker } =
         await import('../../agent-bridge-standalone/workers/morning-note-worker.mjs')
       const result = await runMorningNoteWorker({ now, logger, fetchImpl: internalFetch })
-      return !result.skipped && result.marketDate === day && result.status !== 'failed'
+      if (!result.skipped && result.status === 'failed') {
+        const ownerNote = result.portfolios?.me
+        const reasons = Array.isArray(ownerNote?.staleReasons)
+          ? ownerNote.staleReasons
+          : Array.isArray(result.staleReasons)
+            ? result.staleReasons
+            : []
+        if (reasons.includes('holdings_missing')) throw new Error('missing local holdings')
+        if (reasons.includes('holdings_unreadable'))
+          throw new Error('read failed: holdings_unreadable')
+        if (reasons.includes('close_prices_missing')) throw new Error('no close-price snapshot')
+        throw new Error(`morning-note failed: ${reasons[0] || 'unknown'}`)
+      }
+      return !result.skipped && result.marketDate === day
     }
     case 'holdings-price-index':
       return runHpi(ctx)

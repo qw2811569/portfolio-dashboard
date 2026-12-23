@@ -175,9 +175,9 @@ function normalizeDateCandidate(value, today) {
 
   const rocYearMatch = raw.match(/^(\d{1,3})[/-](\d{1,2})[/-](\d{1,2})$/)
   if (rocYearMatch) {
-    const [rocYear, rocMonth, rocDay] = rocYearMatch
-      .slice(1, 4)
-      .map((part) => toNullableNumber(part) ?? 0)
+    const rocYear = Number(rocYearMatch[1])
+    const rocMonth = Number(rocYearMatch[2])
+    const rocDay = Number(rocYearMatch[3])
     if (rocYearMatch[1].length < 3) {
       // One digit is a month or a day in some other order, never a year.
       return rocYearMatch[1].length === 2

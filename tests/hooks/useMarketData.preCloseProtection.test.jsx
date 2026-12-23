@@ -1984,4 +1984,80 @@ describe('補充五 #2 retry only missing close codes on manual refresh', () => 
       totalValue: 1260000,
     })
   })
+
+  it('supp6 M3 (ha.mjs open): manual refresh after failed post-close sync always retries when today close is missing', async () => {
+    vi.setSystemTime(new Date('2026-12-29T10:00:00+08:00'))
+    const notifySaved = vi.fn()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => {
+        const text = String(url)
+        if (text.includes('/api/twse')) {
+          return response({
+            serverToday: '2026-12-29',
+            msgArray: [
+              { c: '2330', d: '20261229', z: '1029', y: '980' },
+              { c: '2317', d: '20261229', z: '215.25', y: '205' },
+              { c: '2454', d: '20261229', z: '1060.5', y: '1010' },
+              { c: '039999', d: '20261229', z: '2.31', y: '2.2' },
+            ],
+          })
+        }
+        if (text.includes('/api/close-price')) return response({ status: 'window-exhausted' })
+        return response({ status: 'unexpected' }, false)
+      })
+    )
+    const { result } = renderHook(() =>
+      useMarketData(makeArgs({ holdings: HOLDINGS_WITH_WARRANT, notifySaved }))
+    )
+    await act(async () => {
+      await result.current.syncPostClosePrices({ silent: true })
+    })
+
+    // 13:36: auto-sync failed while TWSE was down
+    vi.setSystemTime(new Date('2026-12-29T13:36:00+08:00'))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => {
+        if (String(url).includes('/api/twse')) return response({ error: 'down' }, false)
+        return response({ status: 'window-exhausted' })
+      })
+    )
+    await act(async () => {
+      await result.current.syncPostClosePrices({ silent: true })
+    })
+
+    // 13:36:10: TWSE recovers; one manual click must fetch immediately
+    vi.setSystemTime(new Date('2026-12-29T13:36:10+08:00'))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => {
+        const text = String(url)
+        if (text.includes('/api/twse')) {
+          return response({
+            serverToday: '2026-12-29',
+            msgArray: [
+              { c: '2330', d: '20261229', z: '990', y: '980' },
+              { c: '2317', d: '20261229', z: '207', y: '205' },
+              { c: '2454', d: '20261229', z: '1005', y: '1010' },
+              { c: '039999', d: '20261229', z: '2.4', y: '2.2' },
+            ],
+          })
+        }
+        return response({ status: 'window-exhausted' })
+      })
+    )
+    await act(async () => {
+      await result.current.refreshPrices()
+    })
+
+    const savedCache = JSON.parse(localStorage.getItem(MARKET_PRICE_CACHE_KEY))
+    const savedSync = JSON.parse(localStorage.getItem(MARKET_PRICE_SYNC_KEY))
+    expect(notifySaved.mock.calls.at(-1)?.[0] || '').not.toContain('今天已執行過同步')
+    expect(readDayValuation(HOLDINGS_WITH_WARRANT, savedCache, savedSync)).toMatchObject({
+      day: '2026-12-29',
+      quotedCount: 4,
+      totalValue: 1744500,
+    })
+  })
 })

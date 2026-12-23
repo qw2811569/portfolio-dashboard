@@ -260,16 +260,60 @@ function buildPriceCache(closePrices, effectiveCloseDate) {
   return { marketDate: effectiveCloseDate, prices }
 }
 
+const NEWS_OUTLET_SUFFIX_RE =
+  /(?:日報|時報|新聞網|理財網|財經網|經濟網|財經|周刊|週刊|雙週刊|通訊社|電子報|雜誌|電視台|News|Times|Post|Daily|Today|Finance|Media|Journal|Weekly|TV)$/iu
+const NEWS_OUTLET_NAME_RE =
+  /^(?:鉅亨網|中央社|財訊|今周刊|商周|商業周刊|鏡週刊|遠見|天下|風傳媒|數位時代|科技新報|經理人|財報狗|玩股網|聚財網|CMoney|MoneyDJ|MoneyDJ理財網|Yahoo奇摩|Yahoo\s*奇摩股市|Yahoo\s*奇摩新聞|Yahoo\s*財經|Yahoo|Anue|Anue鉅亨|UDN|CTEE|CNA|ETtoday|TVBS|SETN|NOWnews|LINE\s*TODAY|Reuters|Bloomberg|CNBC|WSJ|Digitimes|Nikkei|FT|Financial\s*Times|經濟日報|工商時報|自由時報|聯合報|中國時報|中時|東森|三立|民視|非凡|壹蘋|太報|上報|新頭殼|匯流|華視|台視|公視)$/iu
+
 /**
+ * @param {string} tail
+ * @param {unknown} rawSource
+ * @returns {boolean}
+ */
+function isLikelyNewsOutletSuffix(tail, rawSource) {
+  const candidate = String(tail || '').trim()
+  if (!candidate) return false
+  const candidateLower = candidate.toLowerCase()
+  const rawSourceLower = String(rawSource || '')
+    .trim()
+    .toLowerCase()
+  const cleanedSourceLower = cleanNewsSource(rawSource).toLowerCase()
+  if (
+    (cleanedSourceLower && candidateLower === cleanedSourceLower) ||
+    (rawSourceLower && candidateLower === rawSourceLower)
+  ) {
+    return true
+  }
+  if (candidate.length < 2 || candidate.length > 24) return false
+  if (/\d/u.test(candidate)) return false
+  if (/[%％+$=<>]/u.test(candidate)) return false
+  if (/[，。！？：；、（）()「」『』]/u.test(candidate)) return false
+  const tokens = candidate.split(/\s+/).filter(Boolean)
+  if (tokens.length > 3) return false
+  return NEWS_OUTLET_NAME_RE.test(candidate) || NEWS_OUTLET_SUFFIX_RE.test(candidate)
+}
+
+/**
+ * Strip a trailing Google News style `" - <outlet>"` suffix without touching
+ * hyphens inside the headline itself (e.g. `Wi-Fi 7`, `50%-52%`).
+ *
  * @param {unknown} rawTitle
+ * @param {unknown} [rawSource='']
  * @returns {string}
  */
-function cleanNewsTitle(rawTitle) {
-  return String(rawTitle || '')
-    .replace(/\s*-\s*[^-]*$/, '')
-    .replace(/-\s*上市櫃/g, '')
-    .replace(/\[|\]/g, '')
+export function cleanNewsTitle(rawTitle, rawSource = '') {
+  let title = String(rawTitle || '')
+    .replace(/\s+-\s+上市櫃$/u, '')
     .trim()
+  const match = title.match(/^(.*?)\s+-\s+([^-]+)$/u)
+  if (match) {
+    const head = match[1].trim()
+    const tail = match[2].trim()
+    if (head && isLikelyNewsOutletSuffix(tail, rawSource)) {
+      title = head
+    }
+  }
+  return title.replace(/\[|\]/g, '').trim()
 }
 
 /**
@@ -697,7 +741,7 @@ export function buildFixedMarketNote(input) {
           const rawTitle = String(item.title || '')
           if (!rawTitle.includes(matchToken)) continue
 
-          const cleanedTitle = cleanNewsTitle(rawTitle) || rawTitle.trim()
+          const cleanedTitle = cleanNewsTitle(rawTitle, item.source) || rawTitle.trim()
           seenLinks.add(dedupeKey)
           selectedNews.push({
             code,

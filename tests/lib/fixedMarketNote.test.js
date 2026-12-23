@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildFixedMarketNote,
+  cleanNewsTitle,
   FIXED_MARKET_NOTE_SCHEMA_VERSION,
   HOLDINGS_STALE_CALENDAR_DAYS,
   isFixedMarketNote,
@@ -415,5 +416,44 @@ describe('fixedMarketNote', () => {
     expect(isSafeHttpUrl('data:text/html,hi')).toBe(false)
     expect(isSafeHttpUrl('not-a-url')).toBe(false)
     expect(isSafeHttpUrl('')).toBe(false)
+  })
+
+  it('preserves hyphens inside news titles and only strips matching outlet suffixes', () => {
+    expect(cleanNewsTitle('甲公司 Wi-Fi 7 晶片需求升溫')).toBe('甲公司 Wi-Fi 7 晶片需求升溫')
+    expect(cleanNewsTitle('甲公司毛利率 50%-52%')).toBe('甲公司毛利率 50%-52%')
+    expect(cleanNewsTitle('甲公司 Wi-Fi 7 晶片需求升溫 - 經濟日報')).toBe(
+      '甲公司 Wi-Fi 7 晶片需求升溫'
+    )
+    expect(cleanNewsTitle('甲公司毛利率 50%-52% - 鉅亨網')).toBe('甲公司毛利率 50%-52%')
+    expect(cleanNewsTitle('甲公司新品 - 預估年增 30%')).toBe('甲公司新品 - 預估年增 30%')
+    expect(cleanNewsTitle('甲公司發表新品 - 擴產計畫曝光')).toBe('甲公司發表新品 - 擴產計畫曝光')
+    expect(cleanNewsTitle('甲公司消息 - 自訂媒體', 'rss-自訂媒體')).toBe('甲公司消息')
+    expect(cleanNewsTitle('甲公司消息 - 經濟日報 - 上市櫃')).toBe('甲公司消息')
+
+    const note = buildFixedMarketNote(
+      buildSampleInput({
+        newsItems: [
+          {
+            title: '台積電 Wi-Fi 7 晶片需求升溫 - 經濟日報',
+            link: 'https://example.com/news/2330-wifi',
+            qualityTier: 'clean',
+            publishedAt: '2026-12-22T09:00:00+08:00',
+            relatedStocks: ['2330'],
+            source: 'rss-udn',
+          },
+          {
+            title: '鴻海毛利率 50%-52% - 鉅亨網',
+            link: 'https://example.com/news/2317-gm',
+            qualityTier: 'clean',
+            publishedAt: '2026-12-22T10:00:00+08:00',
+            relatedStocks: ['2317'],
+            source: 'rss-cnyes',
+          },
+        ],
+      })
+    )
+    const titles = note.blocks.find((b) => b.id === 'news').items.map((item) => item.title)
+    expect(titles).toContain('台積電 Wi-Fi 7 晶片需求升溫')
+    expect(titles).toContain('鴻海毛利率 50%-52%')
   })
 })

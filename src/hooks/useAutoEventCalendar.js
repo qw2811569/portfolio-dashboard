@@ -224,7 +224,7 @@ export function useAutoEventCalendar({
           if (completeCalendarEvents.length > 0) {
             mergeNewsEvents(guardedSetNewsEvents, completeCalendarEvents, {
               replaceBatchStocks: true,
-              marketWideOnly: codes.length === 0,
+              clearEmptyBatchStocks: codes.length > 0,
             })
           }
         }

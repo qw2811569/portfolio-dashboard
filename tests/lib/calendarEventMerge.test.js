@@ -134,7 +134,7 @@ describe('lib/calendarEventMerge.js', () => {
     expect(agmDeduped).toHaveLength(1)
   })
 
-  it('distinguishes marketWideOnly from empty stock holdings for monthly revenue focus', () => {
+  it('preserves stored monthly revenue holdings unless clearEmptyBatchStocks is explicitly true', () => {
     const stored = [
       normalizeEventRecord({
         id: 'rev-2027-01-11',
@@ -166,25 +166,29 @@ describe('lib/calendarEventMerge.js', () => {
       }),
     ]
 
-    const marketWideMerge = mergeCalendarEvents(stored, incomingEmpty, {
-      replaceBatchStocks: true,
-      marketWideOnly: true,
-    })
-    expect(codesOf(marketWideMerge[0].stocks)).toEqual(['2330', '2454'])
-    expect(marketWideMerge[0].detail).toContain('2330')
-    expect(marketWideMerge[0].detail).toContain('2454')
+    // 1. keepCalendarEvents (default safe 2-arg call): preserves stored stocks and detail.
+    const kept = keepCalendarEvents(stored, incomingEmpty)
+    expect(codesOf(kept[0].stocks)).toEqual(['2330', '2454'])
+    expect(kept[0].detail).toContain('關注：')
+    expect(kept[0].detail).toContain('2330')
+    expect(kept[0].detail).toContain('2454')
 
-    const marketWideKeep = keepCalendarEvents(stored, incomingEmpty, { marketWideOnly: true })
-    expect(codesOf(marketWideKeep[0].stocks)).toEqual(['2330', '2454'])
-
-    // All stocks sold (e.g. only ETF held): marketWideOnly=false clears sold stocks and detail.
-    const etfOnlyMerge = mergeCalendarEvents(stored, incomingEmpty, {
+    // 2. Stock fetch explicitly ran and returned empty stocks: clears stocks and 關注： summary.
+    const cleared = mergeCalendarEvents(stored, incomingEmpty, {
       replaceBatchStocks: true,
-      marketWideOnly: false,
+      clearEmptyBatchStocks: true,
     })
-    expect(etfOnlyMerge[0].stocks).toEqual([])
-    expect(etfOnlyMerge[0].detail).not.toContain('2330')
-    expect(etfOnlyMerge[0].detail).not.toContain('2454')
-    expect(etfOnlyMerge[0].detail).not.toContain('關注：')
+    expect(cleared[0].stocks).toEqual([])
+    expect(cleared[0].detail).not.toContain('2330')
+    expect(cleared[0].detail).not.toContain('2454')
+    expect(cleared[0].detail).not.toContain('關注：')
+
+    // 3. Market-wide fetch (codes was empty -> clearEmptyBatchStocks: false): preserves stored stocks.
+    const marketWide = mergeCalendarEvents(stored, incomingEmpty, {
+      replaceBatchStocks: true,
+      clearEmptyBatchStocks: false,
+    })
+    expect(codesOf(marketWide[0].stocks)).toEqual(['2330', '2454'])
+    expect(marketWide[0].detail).toContain('關注：')
   })
 })

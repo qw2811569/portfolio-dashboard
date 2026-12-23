@@ -208,12 +208,12 @@ function isAutoCalendarManagedEvent(event) {
  * Pure merge: calendar rows onto an existing list. Returns `prev` itself when nothing changed.
  * @param {any} prev
  * @param {any[]} normalized
- * @param {{ replaceBatchStocks?: boolean, marketWideOnly?: boolean }} [options]
+ * @param {{ replaceBatchStocks?: boolean, clearEmptyBatchStocks?: boolean }} [options]
  */
 export function mergeCalendarEvents(
   prev,
   normalized,
-  { replaceBatchStocks = false, marketWideOnly = false } = {}
+  { replaceBatchStocks = false, clearEmptyBatchStocks = false } = {}
 ) {
   if (!Array.isArray(normalized) || normalized.length === 0) return prev
 
@@ -264,11 +264,15 @@ export function mergeCalendarEvents(
     const preserveUserPred = existing?.pred && existing.pred !== 'neutral'
     const hasStartedTracking = Boolean(existing?.status) && existing.status !== 'pending'
     const batchUnion = !nextIsNews && isBatchUnionSemanticKey(semanticKey)
+    const nextBatchStocks = batchUnion ? unionEventStocks([], nextEvent?.stocks) : []
     const shouldReplaceBatchStocks =
-      Boolean(replaceBatchStocks) && !marketWideOnly && !preserveUserPred && !hasStartedTracking
+      Boolean(replaceBatchStocks) &&
+      !preserveUserPred &&
+      !hasStartedTracking &&
+      (nextBatchStocks.length > 0 || Boolean(clearEmptyBatchStocks))
     const mergedStocks = batchUnion
       ? shouldReplaceBatchStocks
-        ? unionEventStocks([], nextEvent?.stocks)
+        ? nextBatchStocks
         : unionEventStocks(existing?.stocks, nextEvent?.stocks)
       : nextEvent.stocks
     const mergedDetail = batchUnion
@@ -333,12 +337,8 @@ export function mergeCalendarEvents(
  * it would drop the calendar rows already on screen, so carry them onto the stored list.
  * @param {any[]} storedEvents
  * @param {any} prev
- * @param {{ marketWideOnly?: boolean }} [options]
  */
-export function keepCalendarEvents(storedEvents, prev, { marketWideOnly = false } = {}) {
+export function keepCalendarEvents(storedEvents, prev) {
   const calendarRows = (Array.isArray(prev) ? prev : []).filter(isAutoCalendarManagedEvent)
-  return mergeCalendarEvents(storedEvents, calendarRows, {
-    replaceBatchStocks: true,
-    marketWideOnly,
-  })
+  return mergeCalendarEvents(storedEvents, calendarRows, { replaceBatchStocks: true })
 }

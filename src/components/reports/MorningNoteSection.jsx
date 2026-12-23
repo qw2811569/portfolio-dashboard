@@ -5,6 +5,8 @@ import { Card } from '../common'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 import { formatSignedPct, summarizeHoldingStatus } from '../../lib/dailyReportHelpers.js'
 import { DAILY_REPORT_USABLE_TIER, getReportUsableTier } from '../../lib/dailyReportContract.js'
+import { formatAsOfMonthDay } from '../../lib/asOfPresentation.js'
+import { isFixedMarketNote } from '../../lib/fixedMarketNote.js'
 import { buildMorningNoteDateLabel } from '../../lib/morningNoteBuilder.js'
 import { toNullableNumber } from '../../lib/numericUtils.js'
 import {
@@ -12,6 +14,7 @@ import {
   WATCHLIST_REFERENCE_UNAVAILABLE,
 } from '../../lib/watchlistReference.js'
 import { AggregateDailySummary } from './AggregateDailySummary.jsx'
+import { FixedMarketNoteBlocks } from './FixedMarketNoteBlocks.jsx'
 
 const dateStatusStyle = {
   fontSize: 12,
@@ -146,9 +149,89 @@ export function MorningNoteSection({
   // fallbackMessage as quiet-day content (Qwen PR #484 D-1/E-1 BLOCKER).
   const noteIsUnavailable =
     morningNote.staleStatus === 'missing' || morningNote.staleStatus === 'failed'
+  const isFixedFormat = !noteIsUnavailable && isFixedMarketNote(morningNote)
   const isQuietDayNote =
     !noteIsUnavailable &&
     (hasText(morningNote.headline) || hasText(morningNote.summary) || hasText(morningNote.lead))
+
+  if (isFixedFormat) {
+    const resolvedMd = formatAsOfMonthDay(morningNote.resolvedTradingDay || morningNote.marketDate)
+    const dataMd = formatAsOfMonthDay(morningNote.dataDate)
+    const dailyUsableTierFixed = getReportUsableTier(dailyReport)
+    const dailyHandoffReadyFixed =
+      dailyUsableTierFixed === DAILY_REPORT_USABLE_TIER.FULL ||
+      dailyUsableTierFixed === DAILY_REPORT_USABLE_TIER.SUMMARY
+    const dailyHandoffLabelFixed =
+      dailyUsableTierFixed === DAILY_REPORT_USABLE_TIER.FULL ? '看完整收盤分析' : '看目前的收盤分析'
+
+    return h(
+      Card,
+      {
+        style: { marginBottom: 8, borderLeft: `3px solid ${alpha(C.ink, '40')}` },
+      },
+      h(
+        'div',
+        {
+          style: {
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            marginBottom: 8,
+          },
+        },
+        dateStatusLabel
+      ),
+      morningNote.isFallback === true &&
+        resolvedMd &&
+        h(
+          'div',
+          {
+            'data-testid': 'morning-note-outdated-notice',
+            role: 'note',
+            className: 'fixed-note-callout',
+            style: {
+              marginBottom: 10,
+              borderLeftColor: C.ctaSoft,
+              background: C.amberBg || alpha(C.ctaSoft, '14'),
+              color: C.text,
+            },
+          },
+          `這份是 ${resolvedMd} 的晨報${dataMd ? `（資料日 ${dataMd}）` : ''}，不是最近一個交易日。`
+        ),
+      h(FixedMarketNoteBlocks, {
+        note: morningNote,
+        viewMode,
+      }),
+      handoffEnabled &&
+        dailyHandoffReadyFixed &&
+        h(
+          'div',
+          { style: { marginTop: 8, paddingTop: 8, borderTop: `1px solid ${alpha(C.ink, '12')}` } },
+          h(
+            'button',
+            {
+              type: 'button',
+              'data-testid': 'morning-note-daily-handoff',
+              'aria-label': dailyHandoffLabelFixed,
+              onClick: () => onHandoff({ target: 'daily' }),
+              style: {
+                background: 'transparent',
+                border: 'none',
+                cursor: 'pointer',
+                color: C.textSec,
+                // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=p5-morning-note reason=cta-affordance
+                fontSize: 13,
+                minHeight: 44,
+                padding: '12px 4px',
+                textDecoration: 'underline',
+                textAlign: 'left',
+              },
+            },
+            `${dailyHandoffLabelFixed} →`
+          )
+        )
+    )
+  }
 
   const hasContent =
     todayEvents.length > 0 ||

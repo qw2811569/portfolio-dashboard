@@ -468,4 +468,34 @@ describe('hooks/useMorningNoteRuntime.js', () => {
       expect(result.current).toBeDefined()
     })
   })
+
+  it('accepts fixed-format morning note payloads carrying blocks without headline or sections', async () => {
+    const fixedNote = {
+      format: 'fixed-blocks',
+      schemaVersion: 1,
+      kind: 'morning',
+      dataDate: '2026-12-22',
+      marketDate: '2026-12-23',
+      resolvedTradingDay: '2026-12-23',
+      staleStatus: 'fresh',
+      blocks: [{ id: 'summary', type: 'summary', text: '2/2 檔有報價，沒有用 AI。' }],
+    }
+    const fetchImpl = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ ok: true, status: 'resolved', note: fixedNote }),
+    }))
+    const { result } = renderHook(() =>
+      useMorningNoteRuntime({
+        portfolioId: 'me',
+        holdings: [],
+        theses: [],
+        newsEvents: [],
+        watchlist: [],
+        fetchImpl,
+      })
+    )
+
+    await waitFor(() => expect(result.current?.format).toBe('fixed-blocks'))
+    expect(result.current?.blocks).toHaveLength(1)
+  })
 })

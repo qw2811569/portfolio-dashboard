@@ -6,6 +6,7 @@
 import { matchesTaipeiCalendarDay, todaySlashDate } from './datetime.js'
 import { resolveLastTradingDayKey, isMarketDateFallback } from './market.js'
 import { formatSignedPct } from './dailyReportHelpers.js'
+import { isFixedMarketNote, renderFixedMarketNotePlainText } from './fixedMarketNote.js'
 import { isMissingPriceLike } from './holdingDisplayMetrics.js'
 import {
   formatWatchlistReferenceSegment,
@@ -230,6 +231,9 @@ export function buildMorningNoteDeepLinks(note) {
  */
 export function renderMorningNotePlainText(note) {
   if (!note) return ''
+  if (isFixedMarketNote(note)) {
+    return renderFixedMarketNotePlainText(note, { title: buildMorningNoteDateLabel(note) })
+  }
   const { date, sections } = note
   const lines = [`每日交易備忘 — ${date}`, '']
 

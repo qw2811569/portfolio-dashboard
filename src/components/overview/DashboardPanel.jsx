@@ -1486,6 +1486,7 @@ function hasMorningNoteText(note) {
   if ([note?.headline, note?.summary, note?.lead].some((text) => String(text || '').trim())) {
     return true
   }
+  if (Array.isArray(note?.blocks) && note.blocks.length > 0) return true
   return Object.values(note?.sections || {}).some((rows) => Array.isArray(rows) && rows.length > 0)
 }
 
@@ -1983,7 +1984,9 @@ export function DashboardPanel({
     visibleDailyReport?.marketDate || visibleDailyReport?.displayDate || visibleDailyReport?.date
   )
   const insightIsOld = !insightDay || isOlderThanTradingDay(insightDay, lastTradingDay)
-  const morningNoteDay = toMarketDateString(morningNote?.resolvedTradingDay || morningNote?.date)
+  const morningNoteDay = toMarketDateString(
+    morningNote?.resolvedTradingDay || morningNote?.marketDate || morningNote?.date
+  )
   const morningNoteIsOld = morningNoteDay
     ? isOlderThanTradingDay(morningNoteDay, lastTradingDay)
     : hasMorningNoteText(morningNote)

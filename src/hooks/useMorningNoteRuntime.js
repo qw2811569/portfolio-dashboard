@@ -18,6 +18,9 @@ function hasUsableMorningNote(note) {
   if ([note.headline, note.summary, note.lead].some((value) => String(value || '').trim())) {
     return true
   }
+  if (Array.isArray(note.blocks) && note.blocks.length > 0) {
+    return true
+  }
   const sections = note.sections
   if (!sections || typeof sections !== 'object' || Array.isArray(sections)) return false
   return Object.values(sections).some((value) =>

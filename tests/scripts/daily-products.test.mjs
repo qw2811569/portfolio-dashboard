@@ -472,14 +472,14 @@ it('checks the latest chips snapshot', async () => {
     })
   await twice('chips-correctness-gate', 'chips-correctness/latest.json')
 })
-it('generates a fixed-format closing analysis without AI keys or network', async () => {
+it('generates a fixed-format closing analysis without AI keys, snapshot, or network', async () => {
   await close()
-  await snapshot()
   await twice('generate-daily-analysis', 'analysis-history-index.json')
   const report = JSON.parse(read('analysis-history-index.json')).reports[0]
   expect(report.reportFormat).toBe('fixed')
   expect(report.analysisStatus).toMatch(/succeeded|partial/)
   expect(report.aiInsight).toBe('')
+  expect(report).not.toHaveProperty('snapshotAvailable')
 }, 30000)
 it('confirms a preliminary fixed-format closing report offline', async () => {
   await close()
@@ -488,7 +488,6 @@ it('confirms a preliminary fixed-format closing report offline', async () => {
     generatedAt: day + 'T14:50:00Z',
     holdings: { [code]: { verdict: '偏多', reason: '外資買超' } },
   })
-  await snapshot()
   await twice('generate-daily-analysis', 'analysis-history-index.json')
   const generated = JSON.parse(read('analysis-history-index.json')).reports[0]
   put('analysis-history-index.json', {

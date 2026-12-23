@@ -180,7 +180,6 @@ export function buildFixedClosingContentFingerprint(report) {
     pricedTodayPnlCount: toNullableNumber(report.pricedTodayPnlCount),
     missingTodayPnlCount: toNullableNumber(report.missingTodayPnlCount),
     holdingsSource: String(report.holdingsSource || ''),
-    snapshotAvailable: report.snapshotAvailable === true,
     chipsDate: normalizeTradingDayKey(report.dataCoverage?.chipsDate) || null,
     hasPreviousChips: report.dataCoverage?.hasPreviousChips === true,
     hasValuations: report.dataCoverage?.hasValuations === true,
@@ -212,7 +211,6 @@ export function scoreFixedClosingCompleteness(report) {
   if (isFixedMarketNote(rec.fixedMarketNote)) score += 100
   const quoted = toNullableNumber(cov.quotedCount ?? rec.pricedTodayPnlCount) ?? 0
   if (quoted > 0) score += 20
-  if (cov.snapshotAvailable === true || rec.snapshotAvailable === true) score += 10
   if (cov.hasChips === true) score += 8
   if (chipsDate && dataDate && chipsDate === dataDate) score += 8
   if (cov.hasPreviousChips === true) score += 4
@@ -292,8 +290,7 @@ export function compareFixedClosingReports(existing, candidate) {
  *   closeDate?: string | null,
  *   complianceMode?: 'retail' | 'insider',
  *   holdings?: Array<Record<string, any>>,
- *   holdingsSource?: 'daily-snapshot' | 'current-holdings-fallback' | string,
- *   snapshotAvailable?: boolean,
+ *   holdingsSource?: string,
  *   holdingsLastChangedDate?: string | null,
  *   holdingsLastChangedExact?: boolean,
  *   closePrices?: Record<string, any> | null,
@@ -349,10 +346,7 @@ export function buildFixedClosingReport(input) {
   const eventsStatus =
     input?.eventsStatus ||
     (Array.isArray(input?.events) && input.events.length > 0 ? 'ok' : 'empty')
-  const snapshotAvailable = input?.snapshotAvailable === true
-  const holdingsSource =
-    String(input?.holdingsSource || '').trim() ||
-    (snapshotAvailable ? 'daily-snapshot' : 'current-holdings-fallback')
+  const holdingsSource = String(input?.holdingsSource || '').trim() || 'unknown'
 
   const newsCollectedDate = normalizeTradingDayKey(input?.newsCollectedDate) || null
   const eventsGeneratedDate = normalizeTradingDayKey(input?.eventsGeneratedDate) || null
@@ -461,7 +455,6 @@ export function buildFixedClosingReport(input) {
     stockBreakdownRows: [],
     stockSignalMeta: null,
     accuracyDebriefAudit: null,
-    snapshotAvailable,
     holdingsSource,
     dataCoverage: {
       quotedCount: valuation.quotedCount,
@@ -475,7 +468,6 @@ export function buildFixedClosingReport(input) {
       newsCollectedDate,
       eventsStatus,
       eventsGeneratedDate,
-      snapshotAvailable,
     },
   }
 

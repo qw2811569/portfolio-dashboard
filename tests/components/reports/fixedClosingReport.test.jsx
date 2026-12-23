@@ -41,13 +41,12 @@ function makeFixedReport(overrides = {}) {
     newsItems: [],
     events: [],
     eventsStatus: 'empty',
-    snapshotAvailable: true,
     generatedAt: '2026-12-23T22:35:00+08:00',
     ...overrides,
   })
 }
 
-describe('fixed-format closing analysis UI (DAILY-PAGE-DESIGN-LOCK 契約 12)', () => {
+describe('fixed-format closing analysis UI (DAILY-PAGE-DESIGN-LOCK 契約 13)', () => {
   it('routes fixed-format closing reports to FixedClosingReportView and renders FixedMarketNoteBlocks', () => {
     const report = makeFixedReport()
     const maybeAutoConfirmDailyReport = vi.fn()

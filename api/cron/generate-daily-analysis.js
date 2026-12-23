@@ -83,7 +83,6 @@ import { fetchMonthlyRevenueMultiSource as fetchMonthlyRevenueMultiSourceDefault
 import { buildDailyHoldingDossierContext } from '../../src/lib/dossierUtils.js'
 import { loadSharedResearchPacket, selectSharedResearchRecords } from '../_lib/shared-research.js'
 import { loadFixedMarketNoteData } from '../_lib/fixed-market-note-data.js'
-import { formatAsOfMonthDay } from '../../src/lib/asOfPresentation.js'
 import { compareDailyReportsByCanonicalPriority } from '../../src/lib/dailyReportContract.js'
 import {
   buildFixedClosingReport,
@@ -1852,7 +1851,6 @@ export async function generateFixedDailyAnalysisForPortfolio(
   {
     now = new Date(),
     history = [],
-    snapshot = null,
     loadFixedData = loadFixedMarketNoteData,
     saveReport = saveAnalysisHistoryReport,
     logger = console,
@@ -1897,27 +1895,9 @@ export async function generateFixedDailyAnalysisForPortfolio(
     }
   }
 
-  const snapshotDate = normalizeMarketDate(snapshot?.resolvedDate || snapshot?.date || '')
-  const snapshotAvailable = Boolean(snapshot && (!snapshotDate || snapshotDate === todayMarketDate))
   const hasSameDayChips = Boolean(
     loaded.chips && Object.keys(loaded.chips).length > 0 && loaded.chipsDate === todayMarketDate
   )
-  /** @type {string[]} */
-  const extraMissingNotes = []
-  if (!snapshotAvailable) {
-    if (snapshotDate) {
-      extraMissingNotes.push(
-        `持倉快照停在 ${formatAsOfMonthDay(snapshotDate)}，這份改用目前持股清單試算。`
-      )
-    } else {
-      extraMissingNotes.push('沒有當天的持倉快照，這份改用目前持股清單試算。')
-    }
-  }
-  if (!hasSameDayChips && loaded.chipsDate && loaded.chipsDate < todayMarketDate) {
-    extraMissingNotes.push(
-      `盤後籌碼停在 ${formatAsOfMonthDay(loaded.chipsDate)}（${formatAsOfMonthDay(todayMarketDate)} 籌碼資料尚未寫入）。`
-    )
-  }
 
   const loadedAny = /** @type {any} */ (loaded)
   const existing = findBestTodayReport(history, dateSlash)
@@ -1926,8 +1906,7 @@ export async function generateFixedDailyAnalysisForPortfolio(
     closeDate: loaded.closeDate || todayMarketDate,
     complianceMode: loaded.complianceMode === 'insider' ? 'insider' : 'retail',
     holdings: loaded.holdings,
-    holdingsSource: snapshotAvailable ? 'daily-snapshot' : 'current-holdings-fallback',
-    snapshotAvailable,
+    holdingsSource: loaded.holdingsSource,
     holdingsLastChangedDate: loaded.holdingsLastChangedDate ?? null,
     holdingsLastChangedExact: loaded.holdingsLastChangedExact,
     closePrices: loaded.closePrices,
@@ -1941,7 +1920,6 @@ export async function generateFixedDailyAnalysisForPortfolio(
     events: loaded.events ?? null,
     eventsGeneratedDate: loadedAny.eventsGeneratedDate ?? null,
     eventsStatus: loaded.eventsStatus,
-    extraMissingNotes,
     analysisStage: hasSameDayChips ? 't1-confirmed' : 't0-preliminary',
     analysisStatus: hasSameDayChips ? 'succeeded' : 'partial',
     id: now.getTime(),
@@ -3139,24 +3117,12 @@ export async function generateDailyAnalyses({
     history = []
   }
   if (mode === 'fixed') {
-    let fixedSnapshot = null
-    try {
-      fixedSnapshot = await loadLatestSnapshot({ token, listImpl, getImpl, now, logger })
-    } catch (error) {
-      if (error?.code === 'LOCAL_CORRUPT') throw error
-      logger.warn?.(
-        '[generate-daily-analysis] snapshot unavailable in fixed mode; falling back to current holdings',
-        { error: error?.message || String(error) }
-      )
-      fixedSnapshot = null
-    }
     for (const portfolioId of resolvedPortfolioIds) {
       summary.processed += 1
       try {
         const result = await generateFixedPortfolio(portfolioId, {
           now,
           history,
-          snapshot: fixedSnapshot,
           loadFixedData,
           logger,
         })

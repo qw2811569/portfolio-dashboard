@@ -167,7 +167,6 @@ describe('fixed-format closing analysis end-to-end (offline, no AI key)', () => 
       now,
       token: '',
       loadActivePortfolioIdsFn: async () => ['me'],
-      loadLatestSnapshot: async () => ({ resolvedDate: '2026-12-23', storage: {} }),
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     })
 
@@ -241,7 +240,6 @@ describe('fixed-format closing analysis end-to-end (offline, no AI key)', () => 
       now: new Date('2026-12-23T22:35:00+08:00'),
       token: '',
       loadActivePortfolioIdsFn: async () => ['me'],
-      loadLatestSnapshot: async () => ({ resolvedDate: '2026-12-23', storage: {} }),
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     })
     expect(gen.results[0]).toMatchObject({ status: 'generated', analysisStatus: 'partial' })
@@ -250,7 +248,7 @@ describe('fixed-format closing analysis end-to-end (offline, no AI key)', () => 
     const prelim = beforeHistory[0]
     expect(prelim.analysisStage).toBe('t0-preliminary')
     const missingBlock = prelim.fixedMarketNote.blocks.find((b) => b.id === 'missing')
-    expect(missingBlock.items.join('\n')).toContain('盤後籌碼停在 12/22')
+    expect(missingBlock.items.join('\n')).not.toContain('盤後籌碼停在')
 
     // Confirm before chips land -> stays t0 offline
     const stillT0 = await confirmDailyReports({
@@ -286,23 +284,27 @@ describe('fixed-format closing analysis end-to-end (offline, no AI key)', () => 
     expect(fetch).not.toHaveBeenCalled()
   })
 
-  it('falls back to current holdings with explicit stop-date when daily-snapshot is missing or stale', async () => {
+  it('never reads daily-snapshot in fixed mode and records holdingsSource directly from the data loader', async () => {
     await seedFullDay('2026-12-23', '2026-12-22')
+    const loadLatestSnapshot = vi.fn(async () => {
+      throw new Error('daily-snapshot must not be called in fixed mode')
+    })
 
-    const staleSnapSummary = await generateDailyAnalyses({
+    const summary = await generateDailyAnalyses({
       now: new Date('2026-12-23T22:35:00+08:00'),
       token: '',
       loadActivePortfolioIdsFn: async () => ['me'],
-      loadLatestSnapshot: async () => ({ resolvedDate: '2026-12-18', storage: {} }),
+      loadLatestSnapshot,
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     })
-    expect(staleSnapSummary.generated).toBe(1)
+    expect(summary.generated).toBe(1)
+    expect(loadLatestSnapshot).not.toHaveBeenCalled()
 
     const [report] = await readRecentAnalysisHistory()
-    expect(report.snapshotAvailable).toBe(false)
-    expect(report.holdingsSource).toBe('current-holdings-fallback')
+    expect(report).not.toHaveProperty('snapshotAvailable')
+    expect(report.holdingsSource).toBe('local-holdings')
     const missingBlock = report.fixedMarketNote.blocks.find((b) => b.id === 'missing')
-    expect(missingBlock.items.join('\n')).toContain('持倉快照停在 12/18')
+    expect(missingBlock.items.join('\n')).not.toContain('持倉快照')
   })
 
   it('refuses to save a walked-back prior day close price as today', async () => {
@@ -338,7 +340,6 @@ describe('fixed-format closing analysis end-to-end (offline, no AI key)', () => 
       now: new Date('2026-12-23T22:35:00+08:00'),
       token: '',
       loadActivePortfolioIdsFn: async () => ['me'],
-      loadLatestSnapshot: async () => ({ resolvedDate: '2026-12-23', storage: {} }),
       logger,
     })
     const firstHistory = await readRecentAnalysisHistory()
@@ -346,7 +347,6 @@ describe('fixed-format closing analysis end-to-end (offline, no AI key)', () => 
       now: new Date('2026-12-23T22:40:00+08:00'),
       token: '',
       loadActivePortfolioIdsFn: async () => ['me'],
-      loadLatestSnapshot: async () => ({ resolvedDate: '2026-12-23', storage: {} }),
       logger,
     })
     expect(rerun.results[0]).toMatchObject({
@@ -424,7 +424,6 @@ describe('fixed-format closing analysis end-to-end (offline, no AI key)', () => 
       now: new Date('2026-12-23T22:35:00+08:00'),
       token: '',
       loadActivePortfolioIdsFn: async () => ['me'],
-      loadLatestSnapshot: async () => ({ resolvedDate: '2026-12-23', storage: {} }),
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     })
 

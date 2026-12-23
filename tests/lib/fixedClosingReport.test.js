@@ -66,7 +66,6 @@ function makeFixedReport(overrides = {}) {
     newsItems: [],
     events: [],
     eventsStatus: 'empty',
-    snapshotAvailable: true,
     generatedAt: '2026-12-23T22:35:00+08:00',
     ...overrides,
   })
@@ -129,12 +128,10 @@ describe('fixedClosingReport contract', () => {
       chipsDate: null,
       previousChips: null,
       previousChipsDate: null,
-      snapshotAvailable: false,
       analysisStage: 't0-preliminary',
       analysisStatus: 'partial',
     })
     const confirmedWithChips = makeFixedReport({
-      snapshotAvailable: true,
       analysisStage: 't1-confirmed',
       analysisStatus: 'succeeded',
     })

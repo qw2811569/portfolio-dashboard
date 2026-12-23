@@ -563,26 +563,13 @@ async function confirmDailyReportForPortfolio(
         reportId: report.id || null,
       }
     }
-    const priorMissingBlock = Array.isArray(report.fixedMarketNote?.blocks)
-      ? report.fixedMarketNote.blocks.find((block) => block?.id === 'missing')
-      : null
-    const extraMissingNotes = Array.isArray(priorMissingBlock?.items)
-      ? priorMissingBlock.items.filter(
-          (line) =>
-            typeof line === 'string' &&
-            (line.startsWith('持倉快照停在 ') || line.startsWith('沒有當天的持倉快照'))
-        )
-      : []
     const loadedFixedAny = /** @type {any} */ (loadedFixed)
     const nextReport = buildFixedClosingReport({
       dataDate: todayMarketDate,
       closeDate: loadedFixed.closeDate || todayMarketDate,
       complianceMode: loadedFixed.complianceMode === 'insider' ? 'insider' : 'retail',
       holdings: loadedFixed.holdings,
-      holdingsSource:
-        report.holdingsSource ||
-        (report.snapshotAvailable === true ? 'daily-snapshot' : 'current-holdings-fallback'),
-      snapshotAvailable: report.snapshotAvailable === true,
+      holdingsSource: loadedFixed.holdingsSource,
       holdingsLastChangedDate: loadedFixed.holdingsLastChangedDate ?? null,
       holdingsLastChangedExact: loadedFixed.holdingsLastChangedExact,
       closePrices: loadedFixed.closePrices,
@@ -596,7 +583,6 @@ async function confirmDailyReportForPortfolio(
       events: loadedFixed.events ?? null,
       eventsGeneratedDate: loadedFixedAny.eventsGeneratedDate ?? null,
       eventsStatus: loadedFixed.eventsStatus,
-      extraMissingNotes,
       analysisStage: 't1-confirmed',
       analysisStatus: 'succeeded',
       id: now.getTime(),

@@ -633,7 +633,7 @@ walk-back 的 window-exhausted／invalid-request／read-error／invalid-snapshot
 
 ---
 
-### 契約 12 · 固定格式收盤分析與無金鑰手動 AI 按鈕（PD wave 2 · 2026-12-23 · 候選修訂，待獨立簽）
+### 契約 13 · 固定格式收盤分析與無金鑰手動 AI 按鈕（PD wave 2 · 2026-12-23 · 候選修訂，待獨立簽）
 
 - 當目前選中或最新可顯示的報告帶有 `reportFormat: 'fixed'`（固定格式，無 AI、無預測）時，`DailyReportStateRouter` 必須切到 `variant = 'fixed'`（`data-daily-state="fixed"`），交由 `FixedClosingReportView` 直接渲染共用的 `FixedMarketNoteBlocks`，**不得**進入 legacy AI 結論卡、**不得**套用 AI 專用準確性閘門、**不得**合成買賣建議（`holdingActions` 維持空陣列）。
 - 固定格式收盤頁固定顯示清楚標籤「固定格式（無 AI，無預測）」與「這份沒有預測」，並保留：資料日與確認階段（`t0-preliminary` 收盤版 / `t1-confirmed` 確認版）、封存日期切換、PDF／列印輸出，以及手動用 AI 分析按鈕。

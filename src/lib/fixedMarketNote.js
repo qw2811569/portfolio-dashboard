@@ -283,6 +283,19 @@ function isNewsLikeEvent(event) {
 }
 
 /**
+ * Static built-in calendar rows (holidays, FOMC anchors, filing deadlines) are
+ * always present even when the event collector stopped running.
+ * @param {any} event
+ * @returns {boolean}
+ */
+function isBuiltInCalendarEvent(event) {
+  const source = String(event?.source || '')
+    .trim()
+    .toLowerCase()
+  return source === 'auto-calendar' || source === 'market-holidays'
+}
+
+/**
  * @param {string | null} earlierDate
  * @param {string | null} laterDate
  * @returns {number | null}
@@ -1304,6 +1317,10 @@ export function buildFixedMarketNote(input) {
   const eventsTitle = kind === 'closing' ? '接下來幾天的事件' : '今天和接下來幾天的事件'
   const visibleEvents = isInsider ? eventsList.filter(isMacroEvent) : eventsList
   const eventLines = visibleEvents.map(formatEventLine).filter(Boolean)
+  const collectedEventLines = visibleEvents
+    .filter((event) => !isBuiltInCalendarEvent(event))
+    .map(formatEventLine)
+    .filter(Boolean)
   blocks.push({
     id: 'events',
     type: 'list',
@@ -1434,13 +1451,13 @@ export function buildFixedMarketNote(input) {
     missingItems.push('無法取得事件資料。')
   } else if (eventsDateUnknown) {
     missingItems.push(
-      eventLines.length > 0
+      collectedEventLines.length > 0
         ? '事件檔沒有產生日期，之後新增的可能沒列到。'
         : '事件檔沒有產生日期，這幾天有沒有事件不知道。'
     )
   } else if (eventsIsStale) {
     missingItems.push(
-      eventLines.length > 0
+      collectedEventLines.length > 0
         ? `事件資料停在 ${eventsGeneratedMd}，之後新增的可能沒列到。`
         : `事件資料停在 ${eventsGeneratedMd}，這幾天有沒有事件不知道。`
     )

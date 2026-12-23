@@ -211,6 +211,7 @@ export function isPrintableDailyReport(reportOrBundle, maybeContext) {
     context != null && typeof context === 'object' && Boolean(context.isPastArchiveExport)
   if (isFixedFormatDailyReport(report)) {
     if (!isUsableDailyReport(report, 'summary')) return false
+    if (!isPastArchiveExport && !stagePolicyAllowsReady(report?.analysisStage)) return false
   } else if (isPastArchiveExport) {
     if (!isUsableDailyReport(report, 'summary')) return false
   } else if (

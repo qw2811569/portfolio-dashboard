@@ -110,7 +110,7 @@ export function DailyReportStateRouter({
       ? variant
       : isDailyWaiting
         ? 'waiting'
-        : !demoStateOverride && isFixedFormatDailyReport(visibleRitualReport)
+        : isFixedFormatDailyReport(visibleRitualReport)
           ? 'fixed'
           : isDailyPartial && !analyzing && isAccuracyBlockedPartialSurface && !isInsiderCompressed
             ? 'partial-gate'

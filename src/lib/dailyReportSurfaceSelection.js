@@ -304,7 +304,9 @@ function selectExportPdf(ctx) {
   // gate so live-in-progress reports never surface a half-finished PDF.
   const reportPrintableForPastArchive = isPastArchiveExport && isExportableDailyReport(report)
   const reportPrintableForFixed =
-    isFixedFormatDailyReport(report) && isExportableDailyReport(report)
+    isFixedFormatDailyReport(report) &&
+    isExportableDailyReport(report) &&
+    stagePolicyAllowsReady(report)
   const isPrintable =
     reportPrintableForFixed ||
     (isFullUsableDailyReport(report) && stagePolicyAllowsReady(report)) ||

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createElement as h } from 'react'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { DailyReportPanel } from '../../../src/components/reports/DailyReportPanel.jsx'
 import { DailyHitRateHistorySection } from '../../../src/components/reports/DailyHitRateHistory.jsx'
 import DailyHitRateChart from '../../../src/components/reports/DailyHitRateChart.jsx'
@@ -22,6 +22,8 @@ const HOLDINGS = [
   { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
   { code: '2317', name: '鴻海', qty: 2000, cost: 180, type: '股票' },
 ]
+
+afterEach(() => cleanup())
 
 function makeFixedReport(overrides = {}) {
   return buildFixedClosingReport({
@@ -199,7 +201,14 @@ describe('fixed-format closing analysis UI (DAILY-PAGE-DESIGN-LOCK 契約 13)', 
       chips: null,
       chipsDate: null,
     })
-    expect(isPrintableDailyReport(prelim)).toBe(true)
+    const confirmed = makeFixedReport({
+      analysisStage: 't1-confirmed',
+      analysisStatus: 'succeeded',
+    })
+    // Unified rule: today's closing report requires t1-confirmed for PDF export; past archives remain exportable.
+    expect(isPrintableDailyReport(prelim)).toBe(false)
+    expect(isPrintableDailyReport(prelim, { isPastArchiveExport: true })).toBe(true)
+    expect(isPrintableDailyReport(confirmed)).toBe(true)
 
     const payload = normalizeDailyPrintPayload({
       dailyReport: prelim,
@@ -248,5 +257,119 @@ describe('fixed-format closing analysis UI (DAILY-PAGE-DESIGN-LOCK 契約 13)', 
       'data-note-date',
       '20261224'
     )
+  })
+
+  it('keeps fixed-format view on partial/ready pills and switches to waiting on waiting pill', () => {
+    const variants = [
+      makeFixedReport({
+        analysisStage: 't0-preliminary',
+        analysisStatus: 'partial',
+        chips: null,
+        chipsDate: null,
+      }),
+      makeFixedReport({
+        analysisStage: 't1-confirmed',
+        analysisStatus: 'succeeded',
+      }),
+    ]
+
+    for (const report of variants) {
+      cleanup()
+      render(
+        h(DailyReportPanel, {
+          dailyReport: report,
+          analysisHistory: [report],
+          holdings: HOLDINGS,
+          analyzing: false,
+          analyzeStep: '',
+          runDailyAnalysis: vi.fn(),
+          setTab: vi.fn(),
+        })
+      )
+
+      fireEvent.click(screen.getByTestId('daily-ritual-state-pill-partial'))
+      let panel = screen.getByTestId('daily-panel')
+      expect(screen.getByTestId('fixed-closing-report-view')).toBeTruthy()
+      expect(panel.textContent).toContain('固定格式（無 AI，無預測）')
+      expect(panel.textContent).not.toContain('開始 AI 分析')
+
+      fireEvent.click(screen.getByTestId('daily-ritual-state-pill-ready'))
+      panel = screen.getByTestId('daily-panel')
+      expect(screen.getByTestId('fixed-closing-report-view')).toBeTruthy()
+      expect(panel.textContent).toContain('固定格式（無 AI，無預測）')
+      expect(panel.textContent).not.toContain('開始 AI 分析')
+
+      fireEvent.click(screen.getByTestId('daily-ritual-state-pill-waiting'))
+      panel = screen.getByTestId('daily-panel')
+      expect(panel.getAttribute('data-daily-state')).toBe('waiting')
+      expect(screen.queryByTestId('fixed-closing-report-view')).toBeNull()
+    }
+  })
+
+  it('shows PDF export button only for confirmed today or past-date fixed reports', () => {
+    const todayPrelim = makeFixedReport({
+      dataDate: '2026-12-23',
+      analysisStage: 't0-preliminary',
+      analysisStatus: 'partial',
+      chips: null,
+      chipsDate: null,
+    })
+    const todayConfirmed = makeFixedReport({
+      dataDate: '2026-12-23',
+      analysisStage: 't1-confirmed',
+      analysisStatus: 'succeeded',
+    })
+    const pastPrelim = makeFixedReport({
+      dataDate: '2026-12-20',
+      analysisStage: 't0-preliminary',
+      analysisStatus: 'partial',
+      chips: null,
+      chipsDate: null,
+    })
+
+    cleanup()
+    render(
+      h(DailyReportPanel, {
+        dailyReport: todayPrelim,
+        analysisHistory: [todayPrelim],
+        holdings: HOLDINGS,
+        todayTradingDay: '2026-12-23',
+        analyzing: false,
+        analyzeStep: '',
+        runDailyAnalysis: vi.fn(),
+        setTab: vi.fn(),
+      })
+    )
+    expect(screen.queryByTestId('daily-pdf-export-button')).toBeNull()
+
+    cleanup()
+    render(
+      h(DailyReportPanel, {
+        dailyReport: todayConfirmed,
+        analysisHistory: [todayConfirmed],
+        holdings: HOLDINGS,
+        todayTradingDay: '2026-12-23',
+        analyzing: false,
+        analyzeStep: '',
+        runDailyAnalysis: vi.fn(),
+        setTab: vi.fn(),
+      })
+    )
+    expect(screen.getByTestId('daily-pdf-export-button')).toBeTruthy()
+
+    cleanup()
+    render(
+      h(DailyReportPanel, {
+        dailyReport: pastPrelim,
+        analysisHistory: [pastPrelim],
+        holdings: HOLDINGS,
+        todayTradingDay: '2026-12-23',
+        analyzing: false,
+        analyzeStep: '',
+        runDailyAnalysis: vi.fn(),
+        setTab: vi.fn(),
+      })
+    )
+    expect(screen.getByTestId('daily-pdf-export-button')).toBeTruthy()
   })
 })

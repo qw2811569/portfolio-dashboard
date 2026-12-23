@@ -879,11 +879,10 @@ export function DailyReportPanel({
   const isPastArchiveExport = Boolean(
     exportSurfaceDateKey && exportSurfaceTodayKey && exportSurfaceDateKey !== exportSurfaceTodayKey
   )
-  const isFixedExportReport = isFixedFormatDailyReport(exportDailyReport)
   const canExportDailyPdf = Boolean(
     exportDailyReport &&
     exportReportIsExportable &&
-    (isFixedExportReport || stagePolicyAllowsReady(exportReportStage) || isPastArchiveExport) &&
+    (stagePolicyAllowsReady(exportReportStage) || isPastArchiveExport) &&
     !trustGateBlocksExport &&
     exportSurfaceResult.isExportable
   )

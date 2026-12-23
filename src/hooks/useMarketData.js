@@ -38,7 +38,7 @@ import {
   isTradingDay,
   resolveLastTradingDayKey,
 } from '../lib/market.js'
-import { isQuoteProvenClose, stampQuoteDays } from '../lib/dayValuation.js'
+import { isQuoteProvenClose, stampQuoteDays, tagDayQuotes } from '../lib/dayValuation.js'
 import { mergeEventQuoteHistory, selectEventQuotePacket } from '../lib/eventQuoteHistory.js'
 import {
   marketSyncBudgetDecision,
@@ -116,6 +116,30 @@ function findColdStartMissingCodes(cache, sync, codes, clock) {
 
 function hasColdStartGap(cache, sync, codes, clock) {
   return findColdStartMissingCodes(cache, sync, codes, clock).length > 0
+}
+
+function findUncoveredCloseCodes(cache, sync, codes, targetSession) {
+  const targetDay = normalizeTradingDayKey(targetSession)
+  if (!targetDay || !Array.isArray(codes) || codes.length === 0) return []
+  const tagged = tagDayQuotes(
+    codes.map((code) => ({ code, qty: 1 })),
+    cache,
+    sync
+  )
+  return tagged
+    .filter((row) => {
+      const code = String(row?.code || '').trim()
+      const quote = cache?.prices?.[code]
+      const dq = row?.dayQuote
+      return !(
+        dq?.current &&
+        !dq.intraday &&
+        dq.day === targetDay &&
+        isQuoteProvenClose(quote, targetDay, cache)
+      )
+    })
+    .map((row) => String(row.code || '').trim())
+    .filter(Boolean)
 }
 
 function hasProvenCloseForDay(cache, codes, day) {
@@ -801,6 +825,213 @@ export function useMarketData({
               outcome: attempt,
               duration: STATUS_MESSAGE_TIMEOUT_MS.LONG,
               attempted: true,
+            }
+          }
+
+          const shouldCheckMissingCloseRetry =
+            provenCachedMarketDate === lastCompleteSession &&
+            (gate.reason === 'before-close' || gate.reason === 'market-closed') &&
+            (!silent || missingCodes.length === 0)
+          if (shouldCheckMissingCloseRetry) {
+            const unquoted = unquotedForSession(cachedSync, gate.clock)
+            const rawUncovered = findUncoveredCloseCodes(
+              cachedPrice,
+              cachedSync,
+              trackedCodes,
+              lastCompleteSession
+            )
+            const codesToRetry = silent
+              ? rawUncovered.filter((code) => !unquoted.has(code))
+              : rawUncovered
+            if (codesToRetry.length > 0) {
+              const decision = marketSyncBudgetDecision(readMarketSyncBudget())
+              if (silent && (!decision.allowed || priceRetryBlockedRef.current))
+                return {
+                  cache: cachedPrice,
+                  reason: decision.reason,
+                  message: gateMessage(decision.reason),
+                }
+              const reservation = reserveMarketSyncAttempt()
+              if (!reservation.ok) {
+                priceRetryBlockedRef.current = true
+                if (silent)
+                  return {
+                    cache: cachedPrice,
+                    reason: 'storage-failed',
+                    message: gateMessage('storage-failed'),
+                  }
+              } else {
+                priceRetryBlockedRef.current = false
+              }
+              const syncedAt = new Date().toISOString()
+              attemptedPriceRead = true
+              let rescuedQuotes = {}
+              let officialCloseResult = null
+              let retryEventRows = {}
+              const alreadyHasTargetOfficial =
+                cachedSync?.officialClose?.asOf === lastCompleteSession
+              if (alreadyHasTargetOfficial) {
+                const rawRescued = await fetchPreviousSessionCloseForUncovered(
+                  codesToRetry,
+                  lastCompleteSession,
+                  {
+                    timeoutMs: silent ? 15000 : 8000,
+                    signal,
+                    fetchImpl: fetch,
+                  }
+                )
+                rescuedQuotes = stampQuoteProvenance(rawRescued, () => 'twse-close', syncedAt)
+              } else {
+                const catchup = await fetchOfficialCloseCatchup(
+                  codesToRetry,
+                  lastCompleteSession,
+                  silent ? 15000 : 8000,
+                  { signal }
+                )
+                rescuedQuotes = catchup.quotes || {}
+                officialCloseResult = catchup.officialCloseResult ?? null
+                retryEventRows = catchup.eventRows || {}
+              }
+              const existingPricesRaw =
+                cachedPrice?.prices && typeof cachedPrice.prices === 'object'
+                  ? cachedPrice.prices
+                  : {}
+              const preservedExisting = Object.fromEntries(
+                Object.entries(existingPricesRaw).map(([code, quote]) => [
+                  code,
+                  quote && !quote.fetchedAt && cachedPrice?.syncedAt
+                    ? { ...quote, fetchedAt: cachedPrice.syncedAt }
+                    : quote,
+                ])
+              )
+              const rescuedCount = Object.keys(rescuedQuotes).length
+              const mergedPrices =
+                rescuedCount > 0 ? { ...preservedExisting, ...rescuedQuotes } : preservedExisting
+              const stillMissingCodes = findUncoveredCloseCodes(
+                { ...(cachedPrice || {}), marketDate: lastCompleteSession, prices: mergedPrices },
+                { ...(cachedSync || {}), failedCodes: [], unquotedCodes: [] },
+                trackedCodes,
+                lastCompleteSession
+              )
+              const priorRows = durable?.latestAttempt?.rows || {}
+              const combinedRows = Object.fromEntries(
+                trackedCodes.flatMap((code) => {
+                  if (stillMissingCodes.includes(code)) return []
+                  const quote = mergedPrices[code]
+                  const price = toNullableNumber(quote?.price)
+                  if (!(price != null && price > 0)) return []
+                  const existingRow = priorRows[code]
+                  if (
+                    !rescuedQuotes[code] &&
+                    existingRow &&
+                    existingRow.asOf === lastCompleteSession &&
+                    existingRow.price === price
+                  ) {
+                    return [[code, existingRow]]
+                  }
+                  return [
+                    [
+                      code,
+                      {
+                        code,
+                        price,
+                        asOf: lastCompleteSession,
+                        source: quote?.source === 'official' ? 'shioaji-raw' : 'twse-mis',
+                        priceKind: 'unverified',
+                      },
+                    ],
+                  ]
+                })
+              )
+              const identity = createPriceRequestIdentity()
+              priceTaskRejectedRef.current = false
+              priceReadIdentityRef.current = identity
+              const retryAttempt = createPriceAttempt({
+                ...identity,
+                requestedCodes: trackedCodes,
+                rows: combinedRows,
+                settledAt: syncedAt,
+                errorCode: null,
+              })
+              const prevEnv = readPriceEnvelope() || priceEvidenceRef.current
+              const nextEnv = reconcilePriceEnvelope(
+                prevEnv,
+                retryAttempt,
+                priceReadIdentityRef.current
+              )
+              if (nextEnv !== prevEnv) {
+                if (prevEnv?.retry) nextEnv.retry = prevEnv.retry
+                const stored = writePriceEnvelope(nextEnv)
+                priceRetryBlockedRef.current = !stored.ok
+                if (stored.ok) {
+                  priceEvidenceRef.current = stored.record
+                  setPriceEvidence(stored.record)
+                }
+              }
+              const retryOutcome = {
+                ...retryAttempt,
+                status: priceRetryBlockedRef.current ? 'failed' : retryAttempt.status,
+              }
+              settledPriceReadRef.current = retryOutcome
+              setPriceRead(retryOutcome)
+              const history = mergeEventQuoteHistory(cachedPrice?.eventQuotes, retryEventRows)
+              const nextCache = {
+                ...(cachedPrice || createEmptyMarketPriceCache()),
+                marketDate: lastCompleteSession,
+                syncedAt: rescuedCount > 0 ? syncedAt : cachedPrice?.syncedAt || syncedAt,
+                source: cachedPrice?.source || 'twse',
+                status: stillMissingCodes.length === 0 ? 'fresh' : 'partial',
+                prices: mergedPrices,
+                ...(Object.keys(history).length ? { eventQuotes: history } : {}),
+              }
+              const remainingUnquoted = (cachedSync?.unquotedCodes || []).filter(
+                (code) => !rescuedQuotes[code]
+              )
+              const nextSync = {
+                marketDate: lastCompleteSession,
+                serverToday: gate.clock.marketDate,
+                syncedAt,
+                status: stillMissingCodes.length === 0 ? 'success' : 'partial',
+                codes: trackedCodes,
+                failedCodes: stillMissingCodes,
+                ...(remainingUnquoted.length ? { unquotedCodes: remainingUnquoted } : {}),
+                coldStartDay: cachedSync?.coldStartDay ?? todayStorageDate(),
+                ...(officialCloseResult
+                  ? { officialClose: officialCloseResult }
+                  : cachedSync?.officialClose
+                    ? { officialClose: cachedSync.officialClose }
+                    : {}),
+              }
+              if (rescuedCount > 0) {
+                await persistMarketPriceState(nextCache, nextSync)
+                if (currentViewMode === PORTFOLIO_VIEW_MODE) {
+                  setHoldings((prev) => applyMarketQuotesToHoldings(prev, nextCache.prices))
+                }
+              } else {
+                await persistMarketPriceState(nextCache, nextSync)
+              }
+              const targetDateLabel = formatAsOfMonthDay(lastCompleteSession)
+              const message =
+                stillMissingCodes.length === 0
+                  ? APP_TOAST_MESSAGES.priceSyncCaughtUpAll(targetDateLabel, trackedCodes.length)
+                  : rescuedCount > 0
+                    ? APP_TOAST_MESSAGES.priceSyncCaughtUpPartial(
+                        targetDateLabel,
+                        trackedCodes.length - stillMissingCodes.length,
+                        trackedCodes.length
+                      )
+                    : APP_TOAST_MESSAGES.priceSyncMissingCloseStillUnavailable(
+                        targetDateLabel,
+                        stillMissingCodes.length,
+                        trackedCodes.length
+                      )
+              return {
+                cache: nextCache,
+                message,
+                outcome: retryOutcome,
+                duration: STATUS_MESSAGE_TIMEOUT_MS.LONG,
+                attempted: true,
+              }
             }
           }
 

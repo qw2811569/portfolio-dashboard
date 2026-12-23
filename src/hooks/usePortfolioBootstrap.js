@@ -20,7 +20,7 @@ import {
 } from '../lib/holdingsSync.js'
 import { isSeedFallbackHoldings } from '../lib/portfolioUtils.js'
 import { captureClientDiagnostic } from '../lib/runtimeLogger.js'
-import { keepCalendarEvents } from './useAutoEventCalendar.js'
+import { keepCalendarEvents } from '../lib/calendarEventMerge.js'
 import { createImportEpochFetch } from './useBackupImportPause.js'
 
 const BOOTSTRAP_RUN_COUNTER_KEY = '__PORTFOLIO_BOOTSTRAP_RUN_COUNTER__'

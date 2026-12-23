@@ -17,7 +17,7 @@ import {
 import { getPersistedMarketQuotes } from '../lib/market.js'
 import { PORTFOLIO_READING_FIELDS, projectReadingStatus } from './usePortfolioReadingsRuntime.js'
 import { resolveRuntimeDailyReport } from '../lib/dailyReportRuntimeSelection.js'
-import { keepCalendarEvents } from './useAutoEventCalendar.js'
+import { keepCalendarEvents } from '../lib/calendarEventMerge.js'
 
 export function usePortfolioSnapshotRuntime({
   targetStore = null,

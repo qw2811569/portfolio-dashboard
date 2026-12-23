@@ -1267,7 +1267,7 @@ describe('hooks/useAutoEventCalendar.js', () => {
     })
 
     const confDay1 = state.filter((e) => e.title === '台積電(2330) 法說會')
-    const newsDay1 = state.filter((e) => e.type === 'news')
+    const newsDay1 = state.filter((e) => e.recordType === 'news')
     expect(confDay1).toHaveLength(1)
     expect(newsDay1).toHaveLength(2)
 
@@ -1331,7 +1331,7 @@ describe('hooks/useAutoEventCalendar.js', () => {
       trackingStart: '2027/01/11',
       priceAtEvent: { 2330: 1000 },
     })
-    expect(state.filter((e) => e.type === 'news')).toHaveLength(2)
+    expect(state.filter((e) => e.recordType === 'news')).toHaveLength(2)
   })
 
   it('sums live finmind-news batch counts, omits stale snapshot date on live failures, and isolates loading across portfolio switch', async () => {

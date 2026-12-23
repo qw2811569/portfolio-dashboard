@@ -548,7 +548,8 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
         return {
           ok: true,
           status: 200,
-          text: async () => '<p>下一次之發布時間為117年1月8日下午4時</p>',
+          text: async () =>
+            '<p>海關進出口貿易初步統計 發布日期：116年12月8日 下次發布日期：117年1月8日下午4時</p>',
         }
       }
       return baseEmptyFetch(input)
@@ -750,7 +751,7 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
           ok: true,
           status: 200,
           text: async () =>
-            '<html><ul><li><a href="cp-302-999-1.html" title="115年11月金融情況">115年11月金融情況</a></li></ul></html>',
+            '<html><ul><li><span class="num">1</span><time>2026-12-23</time><a href="cp-302-999-1.html" title="115年11月金融情況">115年11月金融情況</a></li></ul></html>',
         }
       }
       return baseFetch(input)
@@ -1353,7 +1354,7 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
   it('uses #/web/ MOPS links (t100sb02_1 for conferences), tightens slash dates, and trims cash dividend decimals to match expanded summary', async () => {
     const resNoReq = await collectFullCalendarEvents({
       today: new Date('2026-12-23T19:00:00+08:00'),
-      rangeDays: 10,
+      rangeDays: 30,
       stockCodes: ['2330'],
       req: null,
       dataDir: tempDir,

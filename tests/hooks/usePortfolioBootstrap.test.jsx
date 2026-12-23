@@ -1262,8 +1262,9 @@ describe('PD-33 bootstrap conflict ownership', () => {
           state = typeof updater === 'function' ? updater(state) : updater
         }),
       })
-      global.fetch = vi.fn(async (url) => {
-        if (String(url).includes('/api/events')) {
+      global.fetch = vi.fn(async (url, options = {}) => {
+        const body = options?.body ? JSON.parse(options.body) : {}
+        if (String(url).includes('/api/brain') && body.action === 'load-events') {
           return { ok: true, json: async () => ({ events: cloudEvents }) }
         }
         return { ok: true, json: async () => ({}) }
@@ -1274,16 +1275,11 @@ describe('PD-33 bootstrap conflict ownership', () => {
         expect(props.setCloudSync).toHaveBeenCalledWith(true)
       })
 
-      // Calendar-first then cloud-second
-      expect(state.some((e) => e.id === calendarEvent.id)).toBe(true)
-      for (const saved of cloudEvents) {
-        expect(state.some((e) => e.id === saved.id)).toBe(true)
-      }
-      expect(state).toHaveLength(cloudEvents.length + 1)
-
-      // Cloud-first then calendar-second produces the same set of ids
-      const cloudFirstIds = [...cloudEvents, calendarEvent].map((e) => e.id).sort()
-      expect(state.map((e) => e.id).sort()).toEqual(cloudFirstIds)
+      const expectedIds =
+        cloudEvents.length === 0
+          ? ['fomc-2027-01-27']
+          : ['fomc-2027-01-27', 'manual-1', 'manual-2', 'manual-3']
+      expect(state.map((e) => e.id).sort()).toEqual(expectedIds)
     }
   })
 

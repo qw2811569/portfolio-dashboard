@@ -441,38 +441,99 @@ describe('hooks/usePortfolioPanelsContextComposer.js', () => {
     )
   })
 
-  it('builds news priceChangePctByCode from daily today change rows only for held codes', () => {
+  it('builds news priceChangePctByCode from quote-day report only for held codes', () => {
     const { result } = renderComposer({
-      holdings: [{ code: '2330' }, { code: '2454' }, { code: '2603' }],
+      holdings: [
+        { code: '2330', qty: 100 },
+        { code: '2454', qty: 100 },
+        { code: '2603', qty: 100 },
+      ],
+      marketPriceCache: {
+        marketDate: '2026-12-29',
+        prices: {
+          2330: { price: 103.2, yesterday: 100, change: 3.2, asOf: '2026-12-29' },
+          2454: { price: 1000, yesterday: null, change: null, asOf: '2026-12-29' },
+          2603: { price: 97.29, yesterday: 100, change: -2.71, asOf: '2026-12-29' },
+          9999: { price: 109.1, yesterday: 100, change: 9.1, asOf: '2026-12-29' },
+        },
+      },
       dailyReport: {
+        date: '2026/12/28',
         changes: [
-          { code: '2330', changePct: 3.2 },
-          { code: '2454', changePct: null },
-          { code: '2603', todayPct: -2.71 },
+          { code: '2330', changePct: 9.9 },
           { code: '9999', changePct: 9.1 },
         ],
       },
     })
 
-    expect(result.current.portfolioPanelsData.news.priceChangePctByCode).toEqual({
-      2330: 3.2,
-      2603: -2.71,
-    })
+    expect(result.current.portfolioPanelsData.news.priceChangePctByCode['2330']).toBeCloseTo(3.2, 5)
+    expect(result.current.portfolioPanelsData.news.priceChangePctByCode['2603']).toBeCloseTo(
+      -2.71,
+      5
+    )
     expect(result.current.portfolioPanelsData.news.priceChangePctByCode).not.toHaveProperty('2454')
     expect(result.current.portfolioPanelsData.news.priceChangePctByCode).not.toHaveProperty('9999')
   })
 
   it('keeps zero today pct as real news ticker data', () => {
     const { result } = renderComposer({
-      holdings: [{ code: '2330' }],
-      dailyReport: {
-        changes: [{ code: '2330', changePct: 0 }],
+      holdings: [{ code: '2330', qty: 100 }],
+      marketPriceCache: {
+        marketDate: '2026-12-29',
+        prices: {
+          2330: { price: 100, yesterday: 100, change: 0, asOf: '2026-12-29' },
+        },
       },
     })
 
     expect(result.current.portfolioPanelsData.news.priceChangePctByCode).toEqual({
       2330: 0,
     })
+  })
+
+  it('matches holdings quote-day change when dailyReport is older and hides pct when quotes are missing', () => {
+    const olderReport = {
+      id: 'daily-2026-12-28',
+      date: '2026/12/28',
+      analysisStatus: 'succeeded',
+      analysisStage: 't1-confirmed',
+      finmindDataCount: 1,
+      changes: [{ code: '2330', name: '台積電', changePct: 3.16, todayPnl: 3160 }],
+    }
+
+    const withNewerQuotes = renderComposer({
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900 }],
+      dailyReport: olderReport,
+      marketPriceCache: {
+        marketDate: '2026-12-29',
+        prices: {
+          2330: {
+            price: 918.4,
+            yesterday: 1000,
+            change: -81.6,
+            asOf: '2026-12-29',
+          },
+        },
+      },
+      marketPriceSync: { marketDate: '2026-12-29', serverToday: '2026-12-29' },
+    })
+
+    const holdingsPct =
+      withNewerQuotes.result.current.portfolioPanelsData.holdings.quoteDay?.report?.changes.find(
+        (row) => row.code === '2330'
+      )?.changePct
+    expect(holdingsPct).toBeCloseTo(-8.16, 4)
+    expect(
+      withNewerQuotes.result.current.portfolioPanelsData.news.priceChangePctByCode['2330']
+    ).toBeCloseTo(holdingsPct, 4)
+
+    const withoutQuotes = renderComposer({
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900 }],
+      dailyReport: olderReport,
+      marketPriceCache: null,
+    })
+
+    expect(withoutQuotes.result.current.portfolioPanelsData.news.priceChangePctByCode).toEqual({})
   })
 
   it('treats totalTodayPnlPct=null as missing and uses home todayRetPct instead of pnl over total value', () => {

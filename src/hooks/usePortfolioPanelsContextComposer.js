@@ -92,11 +92,12 @@ function resolvePendingEventsCount(portfolio) {
   return toNullableNumber(portfolio?.pendingEvents) ?? 0
 }
 
-function buildNewsPriceChangePctByCode(holdings, dailyReport) {
+function buildNewsPriceChangePctByCode(holdings, quoteDayReport) {
+  if (!quoteDayReport) return {}
   const next = {}
   const rows = Array.isArray(holdings) ? holdings : EMPTY_LIST
   for (const holding of rows) {
-    const metric = resolveHoldingGlanceMetric(holding, dailyReport, 'today')
+    const metric = resolveHoldingGlanceMetric(holding, quoteDayReport, 'today')
     const code = String(metric?.code || holding?.code || '').trim()
     const pct = metric?.pct
     if (!code || !Number.isFinite(pct)) continue
@@ -371,10 +372,6 @@ export function usePortfolioPanelsContextComposer({
     [dailyReport, portfolioFloatPct, todayTotalPnl]
   )
   const previewEvents = useMemo(() => resolveDailyPartialPreviewEvents(dailyReport), [dailyReport])
-  const newsPriceChangePctByCode = useMemo(
-    () => buildNewsPriceChangePctByCode(safeHoldings, dailyReport),
-    [dailyReport, safeHoldings]
-  )
   const dossierByCode = useMemo(
     () => new Map(safeHoldingDossiers.map((dossier) => [dossier.code, dossier])),
     [safeHoldingDossiers]
@@ -595,6 +592,10 @@ export function usePortfolioPanelsContextComposer({
     holdingsDailyReportFreshness.resolvedTradingDay,
     dashboardAsOfIsFallback,
   ])
+  const newsPriceChangePctByCode = useMemo(
+    () => buildNewsPriceChangePctByCode(dayQuoteHoldings, holdingsQuoteDay?.report || null),
+    [dayQuoteHoldings, holdingsQuoteDay?.report]
+  )
 
   const portfolioPanelsData = useMemo(
     () => ({

@@ -846,7 +846,7 @@
     },
     {
       "file": "src/hooks/usePortfolioDerivedData.js",
-      "sourceHash": "0f5a63d6b35121c9f06cc1969d44b441759030401e04e1a4cbccf21b3e2a5ba4"
+      "sourceHash": "14995ee76a1899dc9f85321e71405106de1cb5bd77d1150d7d95177069331406"
     },
     {
       "file": "src/hooks/usePortfolioDossierActions.js",

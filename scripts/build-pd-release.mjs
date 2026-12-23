@@ -172,7 +172,10 @@ function sha256File(filePath) {
 function atomicWriteFile(filePath, content, mode = 0o644) {
   const dir = path.dirname(filePath)
   fs.mkdirSync(dir, { recursive: true })
-  const tmp = path.join(dir, `.${path.basename(filePath)}.${process.pid}.${crypto.randomUUID()}.tmp`)
+  const tmp = path.join(
+    dir,
+    `.${path.basename(filePath)}.${process.pid}.${crypto.randomUUID()}.tmp`
+  )
   let fd = null
   try {
     fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, mode)
@@ -338,7 +341,9 @@ export function assertCleanGitSource(sourceRoot, targetSha) {
     stdio: ['ignore', 'pipe', 'pipe'],
   }).trim()
   if (head !== targetSha) {
-    throw new Error(`來源 repo HEAD (${head}) 與目標 SHA (${targetSha}) 不符，請先切換到目標 commit`)
+    throw new Error(
+      `來源 repo HEAD (${head}) 與目標 SHA (${targetSha}) 不符，請先切換到目標 commit`
+    )
   }
   const dirty = execFileSync('git', ['status', '--porcelain'], {
     cwd: sourceRoot,
@@ -374,7 +379,9 @@ function copyFilteredTree(srcDir, dstDir, { allowedExts = null } = {}) {
     throw new Error(`來源目錄不存在：${srcDir}`)
   }
   const visit = (curSrc, curDst) => {
-    const entries = fs.readdirSync(curSrc, { withFileTypes: true }).sort((a, b) => compareCodepoints(a.name, b.name))
+    const entries = fs
+      .readdirSync(curSrc, { withFileTypes: true })
+      .sort((a, b) => compareCodepoints(a.name, b.name))
     for (const entry of entries) {
       const name = entry.name
       if (name.startsWith('.')) continue
@@ -408,7 +415,9 @@ export function assertNoForbiddenEntries(releaseDir) {
   const violations = []
 
   const visit = (dir) => {
-    const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => compareCodepoints(a.name, b.name))
+    const entries = fs
+      .readdirSync(dir, { withFileTypes: true })
+      .sort((a, b) => compareCodepoints(a.name, b.name))
     for (const entry of entries) {
       const abs = path.join(dir, entry.name)
       const rel = toPosix(path.relative(root, abs))
@@ -726,7 +735,9 @@ export function assertLocalImportsResolved(releaseDir) {
 
   const visit = (dir) => {
     if (!fs.existsSync(dir)) return
-    const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => compareCodepoints(a.name, b.name))
+    const entries = fs
+      .readdirSync(dir, { withFileTypes: true })
+      .sort((a, b) => compareCodepoints(a.name, b.name))
     for (const entry of entries) {
       const abs = path.join(dir, entry.name)
       if (entry.isDirectory()) {
@@ -767,7 +778,9 @@ export function collectTrackedReleaseFiles(releaseDir) {
   const files = []
 
   const visit = (dir) => {
-    const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => compareCodepoints(a.name, b.name))
+    const entries = fs
+      .readdirSync(dir, { withFileTypes: true })
+      .sort((a, b) => compareCodepoints(a.name, b.name))
     for (const entry of entries) {
       const abs = path.join(dir, entry.name)
       const rel = toPosix(path.relative(root, abs))
@@ -799,7 +812,9 @@ export function collectSha256SumFiles(releaseDir) {
   const files = []
 
   const visit = (dir) => {
-    const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => compareCodepoints(a.name, b.name))
+    const entries = fs
+      .readdirSync(dir, { withFileTypes: true })
+      .sort((a, b) => compareCodepoints(a.name, b.name))
     for (const entry of entries) {
       const abs = path.join(dir, entry.name)
       const rel = toPosix(path.relative(root, abs))
@@ -837,7 +852,10 @@ export function generateSha256Sums(releaseDir) {
   return `${files.map((rel) => `${sha256File(path.join(root, rel))}  ${rel}`).join('\n')}\n`
 }
 
-function writeManifests(releaseDir, { sha, runId, builtAt, overlayDigest = null, overlaySha256 = null }) {
+function writeManifests(
+  releaseDir,
+  { sha, runId, builtAt, overlayDigest = null, overlaySha256 = null }
+) {
   const root = path.resolve(releaseDir)
   const files = collectTrackedReleaseFiles(root).filter(
     (rel) => rel !== '.jcv-release-manifest.json' && rel !== 'dist/release-manifest.json'
@@ -871,8 +889,16 @@ function writeManifests(releaseDir, { sha, runId, builtAt, overlayDigest = null,
     ...(overlayDigest ? { overlayDigest } : {}),
     artifactRootHash,
   }
-  atomicWriteFile(path.join(root, '.jcv-release-manifest.json'), `${JSON.stringify(canonicalManifest)}\n`, 0o600)
-  atomicWriteFile(path.join(root, 'dist', 'release-manifest.json'), `${JSON.stringify(publicManifest)}\n`, 0o644)
+  atomicWriteFile(
+    path.join(root, '.jcv-release-manifest.json'),
+    `${JSON.stringify(canonicalManifest)}\n`,
+    0o600
+  )
+  atomicWriteFile(
+    path.join(root, 'dist', 'release-manifest.json'),
+    `${JSON.stringify(publicManifest)}\n`,
+    0o644
+  )
 }
 
 /**
@@ -880,7 +906,10 @@ function writeManifests(releaseDir, { sha, runId, builtAt, overlayDigest = null,
  * @param {string} releaseDir
  * @param {{ requireNodeModules?: boolean, requireOverlayDigest?: boolean }} [options]
  */
-export function verifyRelease(releaseDir, { requireNodeModules = true, requireOverlayDigest = false } = {}) {
+export function verifyRelease(
+  releaseDir,
+  { requireNodeModules = true, requireOverlayDigest = false } = {}
+) {
   const root = path.resolve(releaseDir)
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
     throw new Error(`release 目錄不存在：${root}`)
@@ -890,7 +919,11 @@ export function verifyRelease(releaseDir, { requireNodeModules = true, requireOv
 
   if (requireNodeModules) {
     const nmDir = path.join(root, 'node_modules')
-    if (!fs.existsSync(nmDir) || fs.lstatSync(nmDir).isSymbolicLink() || !fs.statSync(nmDir).isDirectory()) {
+    if (
+      !fs.existsSync(nmDir) ||
+      fs.lstatSync(nmDir).isSymbolicLink() ||
+      !fs.statSync(nmDir).isDirectory()
+    ) {
       throw new Error('release 缺少生產依賴目錄 node_modules/')
     }
     const expressPkg = path.join(nmDir, 'express', 'package.json')
@@ -914,7 +947,9 @@ export function verifyRelease(releaseDir, { requireNodeModules = true, requireOv
   const publicPath = path.join(root, 'dist', 'release-manifest.json')
   const sumsPath = path.join(root, 'SHA256SUMS')
   if (!fs.existsSync(canonicalPath) || !fs.existsSync(publicPath) || !fs.existsSync(sumsPath)) {
-    throw new Error('release 缺少 .jcv-release-manifest.json、dist/release-manifest.json 或 SHA256SUMS')
+    throw new Error(
+      'release 缺少 .jcv-release-manifest.json、dist/release-manifest.json 或 SHA256SUMS'
+    )
   }
 
   const canonical = JSON.parse(fs.readFileSync(canonicalPath, 'utf8'))
@@ -940,16 +975,23 @@ export function verifyRelease(releaseDir, { requireNodeModules = true, requireOv
     if (!FULL_HASH_RE.test(String(canonical.overlayDigest))) {
       throw new Error('.jcv-release-manifest.json 的 overlayDigest 無效')
     }
-    if (canonical.overlaySha256 !== undefined && !FULL_HASH_RE.test(String(canonical.overlaySha256))) {
+    if (
+      canonical.overlaySha256 !== undefined &&
+      !FULL_HASH_RE.test(String(canonical.overlaySha256))
+    ) {
       throw new Error('.jcv-release-manifest.json 的 overlaySha256 無效')
     }
     if (publicManifest?.overlayDigest !== canonical.overlayDigest) {
-      throw new Error('dist/release-manifest.json 與 .jcv-release-manifest.json 的 overlayDigest 不一致')
+      throw new Error(
+        'dist/release-manifest.json 與 .jcv-release-manifest.json 的 overlayDigest 不一致'
+      )
     }
   } else if (requireOverlayDigest) {
     throw new Error('.jcv-release-manifest.json 缺少 overlayDigest')
   } else if (publicManifest?.overlayDigest !== undefined) {
-    throw new Error('dist/release-manifest.json 與 .jcv-release-manifest.json 的 overlayDigest 不一致')
+    throw new Error(
+      'dist/release-manifest.json 與 .jcv-release-manifest.json 的 overlayDigest 不一致'
+    )
   }
 
   for (const item of canonical.artifacts) {
@@ -1057,7 +1099,9 @@ function dirByteSize(dirPath) {
  */
 export function summarizeRelease(releaseDir) {
   const root = path.resolve(releaseDir)
-  const manifest = JSON.parse(fs.readFileSync(path.join(root, '.jcv-release-manifest.json'), 'utf8'))
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(root, '.jcv-release-manifest.json'), 'utf8')
+  )
   const tracked = collectTrackedReleaseFiles(root)
   /** @type {Record<string, { files: number, bytes: number }>} */
   const sections = {}
@@ -1154,7 +1198,7 @@ function copyReachableSrcModules(sourceRoot, stagingDir) {
   }
 }
 
-function prepareOverlayWorkCopy(sourceRoot, overlayConfig, { skipBuild }) {
+export function prepareOverlayWorkCopy(sourceRoot, overlayConfig, { skipBuild }) {
   const workCopyDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pd-release-overlay-')))
   const rootFiles = ['index.html', 'package.json', 'package-lock.json', 'vite.config.js']
   for (const rel of rootFiles) {
@@ -1182,6 +1226,7 @@ function prepareOverlayWorkCopy(sourceRoot, overlayConfig, { skipBuild }) {
   const extraFiles = [...RUNTIME_FILE_ALLOWLIST]
   if (!skipBuild) {
     extraFiles.push('scripts/lib/vite-module-manifest.mjs')
+    extraFiles.push('scripts/data/seed-security-names.json')
   }
   for (const renameEntry of overlayConfig.fileRenames) {
     extraFiles.push(renameEntry.from)
@@ -1221,7 +1266,11 @@ function prepareOverlayWorkCopy(sourceRoot, overlayConfig, { skipBuild }) {
  */
 export function buildRelease(options = {}) {
   const sourceRoot = path.resolve(options.sourceRoot || process.cwd())
-  if (options.privateOverlay !== undefined && options.privateOverlay !== null && options.noPrivateOverlay) {
+  if (
+    options.privateOverlay !== undefined &&
+    options.privateOverlay !== null &&
+    options.noPrivateOverlay
+  ) {
     throw new Error('--private-overlay 與 --no-private-overlay 不得同時使用')
   }
   if (options.dist && !options.skipBuild) {
@@ -1396,7 +1445,9 @@ export function buildRelease(options = {}) {
     }
 
     for (const relFile of RUNTIME_FILE_ALLOWLIST) {
-      const effectiveRelFile = overlayResult ? (overlayResult.renameMap.get(relFile) ?? relFile) : relFile
+      const effectiveRelFile = overlayResult
+        ? (overlayResult.renameMap.get(relFile) ?? relFile)
+        : relFile
       const srcFile = path.join(effectiveSource, effectiveRelFile)
       if (!fs.existsSync(srcFile)) {
         throw new Error(`找不到必要執行期檔案：${effectiveRelFile}`)
@@ -1508,10 +1559,7 @@ function formatBytes(bytes) {
 }
 
 function formatHumanSummary(summary) {
-  const lines = [
-    `[build-pd-release] OK: ${summary.releaseDir}`,
-    `  SHA: ${summary.targetSha}`,
-  ]
+  const lines = [`[build-pd-release] OK: ${summary.releaseDir}`, `  SHA: ${summary.targetSha}`]
   if (summary.overlayDigest) {
     lines.push(`  Overlay digest: ${summary.overlayDigest}`)
   }
@@ -1525,7 +1573,9 @@ function formatHumanSummary(summary) {
     `  Total size: ${formatBytes(summary.totalBytes)} (${summary.totalBytes} B)`,
     '  Sections:'
   )
-  for (const [name, info] of Object.entries(summary.sections).sort(([a], [b]) => compareCodepoints(a, b))) {
+  for (const [name, info] of Object.entries(summary.sections).sort(([a], [b]) =>
+    compareCodepoints(a, b)
+  )) {
     lines.push(`    - ${name}: ${info.files} files, ${formatBytes(info.bytes)} (${info.bytes} B)`)
   }
   lines.push('  dist/ artifacts:')
@@ -1602,7 +1652,9 @@ if (isMainModule(import.meta.url)) {
     if (opts.json) console.log(JSON.stringify(summary, null, 2))
     else printHumanSummary(summary)
   } catch (error) {
-    console.error(`[build-pd-release] ERROR: ${error instanceof Error ? error.message : String(error)}`)
+    console.error(
+      `[build-pd-release] ERROR: ${error instanceof Error ? error.message : String(error)}`
+    )
     process.exit(1)
   }
 }

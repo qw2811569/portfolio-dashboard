@@ -3432,7 +3432,7 @@ describe('api/cron/generate-daily-analysis', () => {
   // produce today's analysis. FAIL-ON-OLD: pre-RC2 stale_snapshot went through writeCronSkippedMarker, a
   // SUCCESS marker that never called markCronOutcome (and, with no prior marker, invented lastSuccessAt=now).
   // So the produced:false + call-count assertions can only pass on the new wiring.
-  it('records a FAILED marker (produced:false) when stale_snapshot hits AI mode or close_price_not_today hits default fixed mode', async () => {
+  it('records a FAILED marker (produced:false) + HTTP 500 on default fixed close_price_not_today and returns stale_snapshot skip summary in explicit AI mode', async () => {
     const localDataDir = await fsPromises.mkdtemp(
       path.join(os.tmpdir(), 'daily-analysis-close-stale-')
     )

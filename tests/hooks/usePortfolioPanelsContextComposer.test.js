@@ -482,7 +482,7 @@ describe('hooks/usePortfolioPanelsContextComposer.js', () => {
     expect(result.current.portfolioPanelsData.daily.marketSnapshot.portfolioFloatPct).toBeNull()
   })
 
-  it('prefers live todayRetPct over totalTodayPnlPct and matches dashboard valuation when 1 of 4 holdings has no change', () => {
+  it('forwards live todayRetPct over totalTodayPnlPct without dividing by totalVal', () => {
     const holdings = [
       { code: '2330', name: '台積電', qty: 100, cost: 900 },
       { code: '2317', name: '鴻海', qty: 100, cost: 180 },

@@ -574,15 +574,15 @@
     },
     {
       "file": "src/components/trade/TradeWizard.jsx",
-      "sourceHash": "6ed97729f37368c50d0fe79b53e2edf0d41c070dcb291d25a025d2683d5c5f4f"
+      "sourceHash": "70a5837c1c978f2743d0ea3d358b0dbb6c2428f6757b65cf36a4a27002882eea"
     },
     {
       "file": "src/components/trade/TradeWizardStep1Upload.jsx",
-      "sourceHash": "37ad26dda2c9280b0101da40581a5c00024d00030120f50bb10025fed8ab18b5"
+      "sourceHash": "ba27aba4886125689e5559df468a484385458577a4b01905385c5fb1043ae3ac"
     },
     {
       "file": "src/components/trade/TradeWizardStep2Parse.jsx",
-      "sourceHash": "226bbba89e340103bef67f7db8f155e89da34a25a20a6edd5c910ef42fe3c287"
+      "sourceHash": "68a697689aef1510230fd156d4cafaef84c7a711f36b09477bb11006fc4254b4"
     },
     {
       "file": "src/components/trade/TradeWizardStep3Preview.jsx",
@@ -598,7 +598,7 @@
     },
     {
       "file": "src/components/trade/tradeMessages.js",
-      "sourceHash": "777f1a92c844fd536592fabfa3082bc6e9fe13f595c8bdd8c9245bb633551c6e"
+      "sourceHash": "f44f5fd354134b2f1c66756185898c8fdd80f1213af9b78af43e194c3f3b2410"
     },
     {
       "file": "src/components/watchlist/WatchlistEditor.jsx",
@@ -1754,27 +1754,31 @@
     },
     {
       "file": "src/lib/tradeCsvParser.js",
-      "sourceHash": "2e25d8eb5c8369c8ea084322c3cdaf323ae13d5e7c72e6af4f232321400c6e76"
+      "sourceHash": "0413c730b2f306b64c68f113b3271244d856607e3238f113b0d8473510fdd2f1"
+    },
+    {
+      "file": "src/lib/tradeFillStatus.js",
+      "sourceHash": "771b7acf43eef84d159fa1a34a81e71ec848830e3d6807fa217362741a4402e7"
     },
     {
       "file": "src/lib/tradeParseUtils.js",
-      "sourceHash": "6ecc5634a39ac794d9470fac8f72b26d368e38a1256e6d46491b4683c3a836ab"
+      "sourceHash": "3b78856d746ea8fe25a69be9364ac7521bcea04a83c68e72aaa1e02636cb7d1a"
     },
     {
       "file": "src/lib/tradeParser.js",
-      "sourceHash": "ba2cac3b55f576231aed666cf99a66f06f5e1e8234ede1a3985277b00a049c59"
+      "sourceHash": "3390469da9759d7620fcce8231fa3bbb8351ab01afaaef73b5c9cb10e9e61e20"
     },
     {
       "file": "src/lib/tradeRowCheck.js",
-      "sourceHash": "68e0d2091931cccd0d85685b75b8c40130b44f55883eca62971c6c599bdb85a3"
+      "sourceHash": "e597a76bafe4c3331195ce135258dc7a5b7c74a075c8f03db49297daf3d93fa9"
     },
     {
       "file": "src/lib/tradeTableHeader.js",
-      "sourceHash": "e4f6561502376245949342d0427bfe72c2ddbb067a077fffb1b102f5e1411238"
+      "sourceHash": "9cffeb1ef1361025c119e314c365e07457173ee4055ccd8cfe34405c64be51c0"
     },
     {
       "file": "src/lib/tradeTextLine.js",
-      "sourceHash": "6a7f6725758c5d83ff6629fabdaf77aeca848252c28ca7943bd04c2b1958cad2"
+      "sourceHash": "e7f4b382c3e80f01cefe3e1dd2502c78641fb46e5df984be4b98f877374f174e"
     },
     {
       "file": "src/lib/twse-holidays.js",

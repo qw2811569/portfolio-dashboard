@@ -588,13 +588,15 @@ it('purges expired SSD snapshots across prefix, benchmark and raw stores', async
     'snapshot/localStorage-checkpoint/' + date + '.json',
     'last-success/daily-snapshot/' + date + '.txt',
   ]
-  for (const date of ['2026-06-01', '2026-12-11'])
+  // Default retention is 3650 days: only the 2016 set is expired, the half-year-old set stays.
+  for (const date of ['2016-06-01', '2026-06-01', '2026-12-11'])
     for (const file of files(date)) put(file, { date })
   await snapshot()
-  for (const file of files('2026-06-01'))
+  for (const file of files('2016-06-01'))
     expect(fs.existsSync(path.join(root, file)), file).toBe(false)
-  for (const file of files('2026-12-11'))
-    expect(fs.existsSync(path.join(root, file)), file).toBe(true)
+  for (const date of ['2026-06-01', '2026-12-11'])
+    for (const file of files(date))
+      expect(fs.existsSync(path.join(root, file)), file).toBe(true)
 }, 20000)
 
 it('writes the daily event generation time independently of the calendar date', async () => {

@@ -272,9 +272,13 @@ function mergeNewsEvents(setNewsEvents, normalized, { replaceBatchStocks = false
         Boolean(nextEvent?.estimated) || String(nextEvent?.title || '').includes('（預估）')
       if (!existingEstimated && nextEstimated) continue
 
+      const preserveUserPred = existing?.pred && existing.pred !== 'neutral'
+      const hasStartedTracking = Boolean(existing?.status) && existing.status !== 'pending'
+      const shouldReplaceBatchStocks =
+        Boolean(replaceBatchStocks) && !preserveUserPred && !hasStartedTracking
       const batchUnion = !nextIsNews && isBatchUnionSemanticKey(semanticKey)
       const mergedStocks = batchUnion
-        ? replaceBatchStocks
+        ? shouldReplaceBatchStocks
           ? unionEventStocks([], nextEvent?.stocks)
           : unionEventStocks(existing?.stocks, nextEvent?.stocks)
         : nextEvent.stocks
@@ -284,14 +288,13 @@ function mergeNewsEvents(setNewsEvents, normalized, { replaceBatchStocks = false
             semanticKey,
             formatMergedHoldingSummary(
               extractHoldingLabels(
-                replaceBatchStocks ? [nextEvent] : [existing, nextEvent],
+                shouldReplaceBatchStocks ? [nextEvent] : [existing, nextEvent],
                 mergedStocks
               )
             )
           )
         : nextEvent.detail
 
-      const preserveUserPred = existing?.pred && existing.pred !== 'neutral'
       const merged = normalizeEventRecord({
         ...existing,
         ...nextEvent,
@@ -347,7 +350,7 @@ async function fetchCalendarBatch({ stockCodes, timeoutMs }) {
     recordEventCalendarSourceStatus({
       sourceStatus: { 'event-calendar': { status: 'failed', label: '事件行事曆' } },
     })
-    return []
+    return { ok: false, events: [] }
   }
 
   const data = await res.json()
@@ -355,15 +358,18 @@ async function fetchCalendarBatch({ stockCodes, timeoutMs }) {
   recordEventCalendarMaintenance(data)
   recordEventCalendarSourceStatus(data)
   const sourceUpdatedAt = String(data.generatedAt || '').trim() || new Date().toISOString()
-  return (Array.isArray(data.events) ? data.events : [])
-    .map((event) =>
-      normalizeEventRecord({
-        ...event,
-        eventDate: event?.eventDate || event?.date || null,
-        sourceUpdatedAt: event?.sourceUpdatedAt || sourceUpdatedAt,
-      })
-    )
-    .filter(Boolean)
+  return {
+    ok: true,
+    events: (Array.isArray(data.events) ? data.events : [])
+      .map((event) =>
+        normalizeEventRecord({
+          ...event,
+          eventDate: event?.eventDate || event?.date || null,
+          sourceUpdatedAt: event?.sourceUpdatedAt || sourceUpdatedAt,
+        })
+      )
+      .filter(Boolean),
+  }
 }
 
 async function fetchNewsFeedEvents({ stockCodes, scope }) {
@@ -452,26 +458,38 @@ export function useAutoEventCalendar({
       })
 
       try {
-        let replacedBatchStocks = false
+        let hadBatchFailure = false
+        const calendarBatchEvents = []
         for (let batchIndex = 0; batchIndex < batches.length; batchIndex += 1) {
           const batch = batches[batchIndex]
           // eslint-disable-next-line codebase-rules/no-component-trycatch -- legacy/2026-05-03
           try {
-            const batchEvents = dedupeNormalizedEvents(
-              await fetchCalendarBatch({ stockCodes: batch, timeoutMs })
-            )
+            const batchResult = await fetchCalendarBatch({ stockCodes: batch, timeoutMs })
+            if (!batchResult.ok) {
+              hadBatchFailure = true
+              continue
+            }
+            const batchEvents = dedupeNormalizedEvents(batchResult.events)
+            calendarBatchEvents.push(...batchEvents)
             collected.push(...batchEvents)
-            mergeNewsEvents(guardedSetNewsEvents, batchEvents, {
-              replaceBatchStocks: !replacedBatchStocks,
-            })
-            replacedBatchStocks = true
+            mergeNewsEvents(guardedSetNewsEvents, batchEvents)
           } catch (error) {
+            hadBatchFailure = true
             recordEventCalendarSourceStatus({
               sourceStatus: { 'event-calendar': { status: 'failed', label: '事件行事曆' } },
             })
             if (logFailures) {
               console.warn('自動事件行事曆載入失敗:', error)
             }
+          }
+        }
+
+        if (!hadBatchFailure) {
+          const completeCalendarEvents = dedupeNormalizedEvents(calendarBatchEvents)
+          if (completeCalendarEvents.length > 0) {
+            mergeNewsEvents(guardedSetNewsEvents, completeCalendarEvents, {
+              replaceBatchStocks: true,
+            })
           }
         }
 

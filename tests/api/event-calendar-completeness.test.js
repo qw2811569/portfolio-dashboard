@@ -22,7 +22,11 @@ import eventCalendarHandler, {
 } from '../../api/event-calendar.js'
 import { loadPreannouncementCalendarEvents } from '../../api/_lib/event-calendar-preannouncements.js'
 import { writeDailyEventsSnapshot } from '../../api/_lib/daily-events-store.js'
-import { runDailyEventsJob } from '../../api/cron/collect-daily-events.js'
+import {
+  resolveDailyEventsCronOutcome,
+  runDailyEventsJob,
+} from '../../api/cron/collect-daily-events.js'
+import { formatFailedEventSourcesNotice } from '../../src/lib/eventCalendarSourceStatus.js'
 import { clearCache } from '../../api/_lib/cache.js'
 
 const FIXTURE_DIR = path.resolve(process.cwd(), 'tests/fixtures/event-calendar')
@@ -1071,5 +1075,125 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
     const resLny = createMockRes()
     await eventCalendarHandler(createMockReq({ codes: '2330', range: '30', fast: '1' }), resLny)
     expect(resLny.payload.dailySnapshot.status).toBe('fresh')
+  })
+
+  it('preserves failedCount/totalCount from collectFullCalendarEvents through notice copy and cron outcome for all 3 FinMind sources', async () => {
+    vi.setSystemTime(new Date('2026-12-23T20:00:00+08:00'))
+    globalThis.fetch = vi.fn(async (url) => {
+      const parsed = new URL(String(url))
+      const dataset = parsed.searchParams.get('dataset')
+      const code = parsed.searchParams.get('data_id')
+      if (
+        dataset === 'TaiwanStockDividend' ||
+        dataset === 'TaiwanStockCapitalReductionReferencePrice' ||
+        dataset === 'TaiwanStockNews'
+      ) {
+        if (code === '2317') {
+          return { ok: false, status: 500, text: async () => 'err', json: async () => ({}) }
+        }
+        if (dataset === 'TaiwanStockDividend') {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => '',
+            json: async () => ({
+              status: 200,
+              data: [
+                {
+                  stock_id: code,
+                  CashExDividendTradingDate: '2027-01-08',
+                  CashEarningsDistribution: 2,
+                },
+              ],
+            }),
+          }
+        }
+        if (dataset === 'TaiwanStockCapitalReductionReferencePrice') {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => '',
+            json: async () => ({
+              status: 200,
+              data: [
+                {
+                  date: '2027-01-12',
+                  stock_id: code,
+                  ReasonforCapitalReduction: '現金減資',
+                  PostReductionReferencePrice: 120.5,
+                },
+              ],
+            }),
+          }
+        }
+        return {
+          ok: true,
+          status: 200,
+          text: async () => '',
+          json: async () => ({
+            status: 200,
+            data: [
+              {
+                date: '2026-12-23',
+                title: `${code} 法說會將於 1 月 14 日舉行`,
+                link: `https://example.com/conf-${code}`,
+              },
+            ],
+          }),
+        }
+      }
+      return {
+        ok: false,
+        status: 503,
+        text: async () => '',
+        json: async () => ({}),
+      }
+    })
+
+    const bundle = await collectFullCalendarEvents({
+      today: new Date('2026-12-23T20:00:00+08:00'),
+      rangeDays: 30,
+      stockCodes: ['2330', '2317', '2454'],
+      dataDir: tempDir,
+    })
+
+    for (const key of ['finmind-dividend', 'finmind-capital-reduction', 'finmind-news']) {
+      expect(bundle.sourceStatus[key]).toMatchObject({
+        status: 'failed',
+        failedCount: 1,
+        totalCount: 3,
+      })
+      expect(bundle.sourceStatus[key].count).toBeGreaterThan(0)
+    }
+
+    const notice = formatFailedEventSourcesNotice(bundle.sourceStatus)
+    expect(notice).toContain('FinMind 除權息（3 檔有 1 檔沒抓到）')
+    expect(notice).toContain('FinMind 減資（3 檔有 1 檔沒抓到）')
+    expect(notice).toContain('FinMind 新聞（3 檔有 1 檔沒抓到）')
+
+    const partialOutcome = resolveDailyEventsCronOutcome({
+      eventCount: bundle.events.length,
+      finmindAttempted: 3,
+      finmindFailed: 1,
+      sourceStatus: bundle.sourceStatus,
+    })
+    expect(partialOutcome).toEqual({ produced: true, error: null })
+
+    for (const key of ['finmind-dividend', 'finmind-capital-reduction', 'finmind-news']) {
+      const singleSourceStatus = Object.fromEntries(
+        Object.entries(bundle.sourceStatus).map(([entryKey, entry]) => [
+          entryKey,
+          entryKey === key ? entry : { ...entry, status: 'failed', count: 0 },
+        ])
+      )
+      expect(
+        resolveDailyEventsCronOutcome({
+          eventCount: 1,
+          finmindAttempted: 3,
+          finmindFailed: 1,
+          sourceStatus: singleSourceStatus,
+        })
+      ).toEqual({ produced: true, error: null })
+    }
   })
 })

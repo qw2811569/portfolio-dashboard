@@ -877,7 +877,7 @@ describe('hooks/useAutoEventCalendar.js', () => {
     expect(JSON.stringify(state[1])).toBe(closedSnapshot)
   })
 
-  it('drops sold holdings from auto monthly-revenue events when a new refresh cycle replaces batch 0', () => {
+  it('drops sold holdings from neutral pending auto monthly-revenue events when replacing batch stocks', () => {
     let state = [
       normalizeEventRecord({
         id: 'rev-2027-01-11',
@@ -890,15 +890,14 @@ describe('hooks/useAutoEventCalendar.js', () => {
         detail: '原定 1/10，遇假日順延至 1/11 公布截止 · 關注：台積電(2330)、鴻海(2317)',
         stocks: ['2330', '2317'],
         status: 'pending',
-        pred: 'up',
-        predReason: '看好營收',
+        pred: 'neutral',
       }),
     ]
     const setNewsEvents = (updater) => {
       state = typeof updater === 'function' ? updater(state) : updater
     }
 
-    // 2317 was sold; new cycle batch 0 returns only 2330
+    // 2317 was sold; full refresh replaces stocks on a neutral pending event
     mergeNewsEvents(
       setNewsEvents,
       [
@@ -923,9 +922,238 @@ describe('hooks/useAutoEventCalendar.js', () => {
     expect(state[0].stocks.map((s) => String(s).match(/\d{4}/)?.[0])).toEqual(['2330'])
     expect(state[0].detail).toContain('關注：台積電(2330)')
     expect(state[0].detail).not.toContain('2317')
-    // User prediction still preserved
+  })
+
+  it('never shrinks stock list on predicted or tracking events even when replaceBatchStocks is true', () => {
+    const incoming = [
+      normalizeEventRecord({
+        id: 'rev-2027-01-11',
+        date: '2027-01-11',
+        eventDate: '2027-01-11',
+        type: 'revenue',
+        eventType: 'earnings',
+        source: 'auto-calendar',
+        title: '1/11 公布截止｜2026/12 月營收（遇假日順延）',
+        detail: '原定 1/10，遇假日順延至 1/11 公布截止 · 關注：台積電(2330)',
+        stocks: ['2330'],
+        status: 'pending',
+        pred: 'neutral',
+      }),
+    ]
+    const codesOf = (stocks) => stocks.map((s) => String(s).match(/\d{4}/)?.[0])
+
+    let predictedState = [
+      normalizeEventRecord({
+        id: 'rev-2027-01-11',
+        date: '2027-01-11',
+        eventDate: '2027-01-11',
+        type: 'revenue',
+        eventType: 'earnings',
+        source: 'auto-calendar',
+        title: '1/11 公布截止｜2026/12 月營收（遇假日順延）',
+        detail: '原定 1/10，遇假日順延至 1/11 公布截止 · 關注：台積電(2330)、鴻海(2317)',
+        stocks: ['2330', '2317'],
+        status: 'pending',
+        pred: 'up',
+        predReason: '看好營收',
+      }),
+    ]
+    mergeNewsEvents(
+      (updater) => {
+        predictedState = typeof updater === 'function' ? updater(predictedState) : updater
+      },
+      incoming,
+      { replaceBatchStocks: true }
+    )
+    expect(codesOf(predictedState[0].stocks)).toEqual(['2330', '2317'])
+    expect(predictedState[0].detail).toContain('鴻海(2317)')
+    expect(predictedState[0].pred).toBe('up')
+    expect(predictedState[0].predReason).toBe('看好營收')
+
+    let trackingState = [
+      normalizeEventRecord({
+        id: 'rev-2027-01-11',
+        date: '2027-01-11',
+        eventDate: '2027-01-11',
+        type: 'revenue',
+        eventType: 'earnings',
+        source: 'auto-calendar',
+        title: '1/11 公布截止｜2026/12 月營收（遇假日順延）',
+        detail: '原定 1/10，遇假日順延至 1/11 公布截止 · 關注：台積電(2330)、鴻海(2317)',
+        stocks: ['2330', '2317'],
+        status: 'tracking',
+        pred: 'neutral',
+        priceAtEvent: { 2330: 1000, 2317: 200 },
+      }),
+    ]
+    mergeNewsEvents(
+      (updater) => {
+        trackingState = typeof updater === 'function' ? updater(trackingState) : updater
+      },
+      incoming,
+      { replaceBatchStocks: true }
+    )
+    expect(codesOf(trackingState[0].stocks)).toEqual(['2330', '2317'])
+    expect(trackingState[0].detail).toContain('鴻海(2317)')
+    expect(trackingState[0].priceAtEvent).toEqual({ 2330: 1000, 2317: 200 })
+  })
+
+  it('replaces auto monthly-revenue stocks only when every batch succeeds, preserving full list on batch timeout or HTTP error', async () => {
+    const labelByCode = {
+      2308: '台達電(2308)',
+      2317: '鴻海(2317)',
+      2330: '台積電(2330)',
+      2454: '聯發科(2454)',
+    }
+    const buildRevEvent = (codes) => ({
+      id: 'rev-2027-01-11',
+      date: '2027-01-11',
+      eventDate: '2027-01-11',
+      type: 'revenue',
+      eventType: 'earnings',
+      source: 'auto-calendar',
+      title: '1/11 公布截止｜2026/12 月營收（遇假日順延）',
+      detail: `原定 1/10，遇假日順延至 1/11 公布截止 · 關注：${codes
+        .map((c) => labelByCode[c] || c)
+        .join('、')}`,
+      stocks: codes,
+      status: 'pending',
+      pred: 'neutral',
+    })
+    const makeInitialState = (overrides = {}) => [
+      normalizeEventRecord({
+        ...buildRevEvent(['2317', '2330', '2454']),
+        ...overrides,
+      }),
+    ]
+    const codesOf = (stocks) => stocks.map((s) => String(s).match(/\d{4}/)?.[0])
+    const makeBatchFetch = (onBatch) =>
+      vi.fn(async (url) => {
+        const str = String(url)
+        if (!str.includes('/api/event-calendar')) {
+          return { ok: true, json: async () => ({ items: [] }) }
+        }
+        const codes = new URL(str, 'http://localhost').searchParams
+          .get('codes')
+          .split(',')
+          .filter(Boolean)
+        return onBatch(codes)
+      })
+
+    // Case 1: Batch 0 (2317, 2330) throws/times out, Batch 1 (2454) succeeds -> keep 2317 & 2330
+    let state = makeInitialState()
+    vi.stubGlobal(
+      'fetch',
+      makeBatchFetch((codes) => {
+        if (codes.includes('2317')) throw new DOMException('timed out', 'TimeoutError')
+        return {
+          ok: true,
+          json: async () => ({ sourceStatus: {}, events: [buildRevEvent(codes)] }),
+        }
+      })
+    )
+    const { result: r1 } = renderHook(() =>
+      useAutoEventCalendar({
+        batchSize: 2,
+        setNewsEvents: (updater) => {
+          state = typeof updater === 'function' ? updater(state) : updater
+        },
+      })
+    )
+    await act(async () => {
+      await r1.current.fetchAutoEvents(['2330', '2317', '2454'])
+    })
+    expect(codesOf(state[0].stocks)).toEqual(['2317', '2330', '2454'])
+
+    // Case 2: Batch 0 (2317, 2330) returns HTTP 500, Batch 1 (2454) succeeds -> keep 2317 & 2330
+    state = makeInitialState()
+    vi.stubGlobal(
+      'fetch',
+      makeBatchFetch((codes) => {
+        if (codes.includes('2317')) return { ok: false, status: 500, json: async () => ({}) }
+        return {
+          ok: true,
+          json: async () => ({ sourceStatus: {}, events: [buildRevEvent(codes)] }),
+        }
+      })
+    )
+    const { result: r2 } = renderHook(() =>
+      useAutoEventCalendar({
+        batchSize: 2,
+        setNewsEvents: (updater) => {
+          state = typeof updater === 'function' ? updater(state) : updater
+        },
+      })
+    )
+    await act(async () => {
+      await r2.current.fetchAutoEvents(['2330', '2317', '2454'])
+    })
+    expect(codesOf(state[0].stocks)).toEqual(['2317', '2330', '2454'])
+
+    // Case 3: Batch 0 (2317, 2330) succeeds, Batch 1 (2454) throws/times out -> keep 2454
+    state = makeInitialState()
+    vi.stubGlobal(
+      'fetch',
+      makeBatchFetch((codes) => {
+        if (codes.includes('2454')) throw new DOMException('timed out', 'TimeoutError')
+        return {
+          ok: true,
+          json: async () => ({ sourceStatus: {}, events: [buildRevEvent(codes)] }),
+        }
+      })
+    )
+    const { result: r3 } = renderHook(() =>
+      useAutoEventCalendar({
+        batchSize: 2,
+        setNewsEvents: (updater) => {
+          state = typeof updater === 'function' ? updater(state) : updater
+        },
+      })
+    )
+    await act(async () => {
+      await r3.current.fetchAutoEvents(['2330', '2317', '2454'])
+    })
+    expect(codesOf(state[0].stocks)).toEqual(['2317', '2330', '2454'])
+
+    // Case 4: All batches succeed after selling 2317 -> neutral pending event drops 2317
+    state = makeInitialState()
+    vi.stubGlobal(
+      'fetch',
+      makeBatchFetch((codes) => ({
+        ok: true,
+        json: async () => ({ sourceStatus: {}, events: [buildRevEvent(codes)] }),
+      }))
+    )
+    const { result: r4 } = renderHook(() =>
+      useAutoEventCalendar({
+        batchSize: 2,
+        setNewsEvents: (updater) => {
+          state = typeof updater === 'function' ? updater(state) : updater
+        },
+      })
+    )
+    await act(async () => {
+      await r4.current.fetchAutoEvents(['2330', '2308', '2454'])
+    })
+    expect(codesOf(state[0].stocks)).toEqual(['2308', '2330', '2454'])
+    expect(state[0].detail).not.toContain('2317')
+
+    // Case 5: All batches succeed after selling 2317, but event has prediction -> keeps 2317
+    state = makeInitialState({ pred: 'up', predReason: '我寫的' })
+    const { result: r5 } = renderHook(() =>
+      useAutoEventCalendar({
+        batchSize: 2,
+        setNewsEvents: (updater) => {
+          state = typeof updater === 'function' ? updater(state) : updater
+        },
+      })
+    )
+    await act(async () => {
+      await r5.current.fetchAutoEvents(['2330', '2308', '2454'])
+    })
+    expect(codesOf(state[0].stocks)).toEqual(['2317', '2330', '2454', '2308'])
     expect(state[0].pred).toBe('up')
-    expect(state[0].predReason).toBe('看好營收')
+    expect(state[0].predReason).toBe('我寫的')
   })
 
   it('toggles loading state during fetchAutoEvents and records dailySnapshot metadata', async () => {

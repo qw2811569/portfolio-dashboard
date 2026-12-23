@@ -106,12 +106,19 @@ function formatHoldingSummary(stockCodes = [], maxNames = 3) {
   return list.length > maxNames ? `${shown.join('、')} 等 ${list.length} 檔` : shown.join('、')
 }
 
-function sourceStatusEntry(sourceKey, { status, count = 0, reason = '' }) {
+function sourceStatusEntry(
+  sourceKey,
+  { status, count = 0, reason = '', failedCount = null, totalCount = null }
+) {
+  const parsedFailed = toNullableNumber(failedCount)
+  const parsedTotal = toNullableNumber(totalCount)
   return {
     status,
     count,
     label: EVENT_SOURCE_LABELS[sourceKey] || sourceKey,
     ...(reason ? { reason } : {}),
+    ...(parsedFailed != null ? { failedCount: parsedFailed } : {}),
+    ...(parsedTotal != null ? { totalCount: parsedTotal } : {}),
   }
 }
 

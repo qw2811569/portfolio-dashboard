@@ -132,14 +132,16 @@ function formatShortDate(value = '') {
 function formatTime(value = '') {
   const raw = String(value || '').trim()
   if (!raw) return ''
-  const localizedMatch = raw.match(/^(上午|下午)?\s*(\d{1,2}):(\d{2})$/u)
+  const localizedMatch = raw.match(/^(上午|下午)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?$/u)
   if (!localizedMatch) return raw
 
   let hours = Number(localizedMatch[2])
   const minutes = localizedMatch[3]
+  const seconds = localizedMatch[4]
   if (localizedMatch[1] === '下午' && hours < 12) hours += 12
   if (localizedMatch[1] === '上午' && hours === 12) hours = 0
-  return `${String(hours).padStart(2, '0')}:${minutes}`
+  const hhmm = `${String(hours).padStart(2, '0')}:${minutes}`
+  return seconds != null ? `${hhmm}:${seconds}` : hhmm
 }
 
 // A year-less `MM/DD` has no year, and nothing on the record can supply one:
@@ -193,23 +195,42 @@ function parseStrictCalendarDate(value = '') {
 function parseStrictClock(value = '') {
   const match = String(value || '')
     .trim()
-    .match(/^(\d{1,2}):(\d{2})$/u)
+    .match(/^(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/u)
   if (!match) return null
   const hours = Number.parseInt(match[1], 10)
   const minutes = Number.parseInt(match[2], 10)
-  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null
-  return { hours, minutes }
+  const seconds = match[3] == null ? 0 : toNullableNumber(match[3])
+  const ms = match[4] ? (toNullableNumber(match[4].slice(0, 3).padEnd(3, '0')) ?? 0) : 0
+  if (
+    hours < 0 ||
+    hours > 23 ||
+    minutes < 0 ||
+    minutes > 59 ||
+    seconds == null ||
+    seconds < 0 ||
+    seconds > 59
+  ) {
+    return null
+  }
+  if (match[3] == null) return { hours, minutes }
+  if (ms > 0) return { hours, minutes, seconds, ms }
+  return { hours, minutes, seconds }
 }
 
 // The ONE sortable key for every row: the Taipei wall-clock fields laid on the UTC
-// axis (`Date.UTC(y, m, d, HH, mm)`). It is host-timezone independent (a browser in
+// axis (`Date.UTC(y, m, d, HH, mm, ss, ms)`). It is host-timezone independent (a browser in
 // Los Angeles used to normalise the DST spring-gap `02:30` past `03:15`) and it is
 // the same axis an audit event's `ts` is mapped onto below, so a trade and an audit
 // event never compare a local epoch against an absolute one (Codex R6 on #1106).
 export function taipeiWallClockOrdinal(calendar, clock) {
   const ordinal = new Date(0)
   ordinal.setUTCFullYear(calendar.year, calendar.monthIndex, calendar.day)
-  ordinal.setUTCHours(clock ? clock.hours : 0, clock ? clock.minutes : 0, 0, 0)
+  ordinal.setUTCHours(
+    clock ? clock.hours : 0,
+    clock ? clock.minutes : 0,
+    clock ? clock.seconds || 0 : 0,
+    clock ? clock.ms || 0 : 0
+  )
   return ordinal.getTime()
 }
 

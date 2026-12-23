@@ -130,7 +130,7 @@ export default function TradeWizard({
   const [disclaimerModalOpen, setDisclaimerModalOpen] = useState(false)
   const [disclaimerChecked, setDisclaimerChecked] = useState(false)
   const applyingRef = useRef(false)
-  const frozenPreviewRef = useRef(null)
+  const [frozenPreview, setFrozenPreview] = useState(null)
   // B-NEW-001 (full-sweep 2026-05-25): Step 2 free-text note. Lives
   // here so the value survives back/next navigation between steps
   // and is forwarded to `persistTradeApply` at apply time.
@@ -376,7 +376,7 @@ export default function TradeWizard({
       }
 
       startedApplying = true
-      frozenPreviewRef.current = preview
+      setFrozenPreview(preview)
       setApplying(true)
       setError('')
       const appliedAt = new Date()
@@ -402,7 +402,9 @@ export default function TradeWizard({
       // there rather than contradict it.
       flashSaved?.(
         result.auditSaved === false
-          ? `已寫入 ${result.entries.length} 筆成交（稽核紀錄未寫入，見下方說明）`
+          ? result.auditTimedOut === true
+            ? `已寫入 ${result.entries.length} 筆成交（稽核紀錄尚未收到伺服器確認，見下方說明）`
+            : `已寫入 ${result.entries.length} 筆成交（稽核紀錄未寫入，見下方說明）`
           : `已寫入 ${result.entries.length} 筆成交`,
         3000
       )
@@ -410,7 +412,7 @@ export default function TradeWizard({
       setError(publicErrorMessage(err, TRADE_APPLY_ERROR))
     } finally {
       applyingRef.current = false
-      frozenPreviewRef.current = null
+      setFrozenPreview(null)
       if (startedApplying) setApplying(false)
     }
   }
@@ -519,18 +521,14 @@ export default function TradeWizard({
         ) : null}
         {step === 3 ? (
           <TradeWizardStep3Preview
-            preview={applying && frozenPreviewRef.current ? frozenPreviewRef.current : preview}
+            preview={applying && frozenPreview ? frozenPreview : preview}
             onBack={() => {
               setSelectedErrorRowIds([])
               setStep(2)
             }}
             onApply={applyTrades}
             onRequestDisclaimer={requestDisclaimerBeforeApply}
-            rowErrors={
-              applying
-                ? []
-                : (applying && frozenPreviewRef.current ? frozenPreviewRef.current : preview)?.errors
-            }
+            rowErrors={applying ? [] : preview?.errors}
             selectedErrorRowIds={selectedErrorRowIds}
             onToggleErrorRow={toggleErrorRowSelection}
             onConfirmFiltered={confirmFilteredBatch}

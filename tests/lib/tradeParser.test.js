@@ -881,4 +881,33 @@ describe('lib/tradeParser', () => {
       tax: null,
     })
   })
+
+  it('minor 4 (補充二): explains 融券 when pasted text is a short sale', () => {
+    const parsed = parseTradesFromText('融券賣出 2330 台積電 1張 950', {
+      fallbackDate: '2026/12/23',
+    })
+    expect(parsed.trades[0]).toMatchObject({ action: '', needsActionConfirmation: true })
+    expect(parsed.rowWarnings[0]?.issues?.join(' ')).toContain('融券')
+  })
+
+  it('M-2 (補充二): CSV parses 上午/下午/AM/PM timestamps and keeps trade date', () => {
+    const parsed = parseTradeCsv(
+      [
+        '成交日期,成交時間,代號,名稱,買賣,股數,成交價',
+        '2026/12/23,上午 12:05,2330,台積電,買進,1000,110',
+        '2026/12/23,下午 12:30,2330,台積電,買進,1000,110',
+        '2026/12/23,下午 01:00,2330,台積電,賣出,1000,120',
+        '2026/12/23,01:00 PM,2330,台積電,賣出,1000,120',
+        '2026/12/23,午後 01:00,2330,台積電,賣出,1000,120',
+      ].join('\n'),
+      { fallbackDate: '2026/12/24' }
+    )
+    expect(parsed.trades.map((t) => ({ date: t.date, time: t.time }))).toEqual([
+      { date: '2026/12/23', time: '00:05' },
+      { date: '2026/12/23', time: '12:30' },
+      { date: '2026/12/23', time: '13:00' },
+      { date: '2026/12/23', time: '13:00' },
+      { date: '2026/12/23', time: '' },
+    ])
+  })
 })

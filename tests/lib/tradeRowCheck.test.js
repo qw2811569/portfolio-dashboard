@@ -331,4 +331,22 @@ describe('PD-63: P-3 duplicate log detection & P-4 small sell unit check', () =>
     )
     expect(clearShares).toEqual([])
   })
+
+  it('minor 5 (補充二): timed day-trade sell-before-buy does not tell user to reorder paste or add time', () => {
+    const emptyKnown = buildTradeKnowledge({
+      today: TODAY,
+      holdings: [],
+      marketQuotes: { 2330: { price: 115, name: '台積電' } },
+    })
+    const problems = checkTradeRows(
+      [
+        { ...GOOD, action: '賣出', qty: 1000, price: 120, date: '2026/12/23', time: '09:05' },
+        { ...GOOD, action: '買進', qty: 1000, price: 110, date: '2026/12/23', time: '13:00' },
+      ],
+      emptyKnown
+    )
+    expect(problems[0][0]).toContain('先套用買進再補記賣出')
+    expect(problems[0][0]).not.toContain('把買進排在前面')
+    expect(problems[0][0]).not.toContain('補上成交時間')
+  })
 })

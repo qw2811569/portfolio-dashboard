@@ -65,6 +65,7 @@ export default function TradeWizardStep4Apply({ portfolioId = 'me', result, onRe
   // audit as unsaved on an explicit `false`; `undefined` means a caller that predates the flag and
   // must keep the plain copy rather than grow a warning nobody can act on.
   const auditUnsaved = result?.auditSaved === false
+  const auditTimedOut = auditUnsaved && result?.auditTimedOut === true
 
   return (
     <div className="trade-done-step">
@@ -77,8 +78,9 @@ export default function TradeWizardStep4Apply({ portfolioId = 'me', result, onRe
         </div>
         {auditUnsaved && (
           <p data-testid="trade-audit-unsaved" role="alert" className="trade-done-copy">
-            這批交易的稽核紀錄沒有寫進伺服器
-            {result?.retryable === false ? '，且這次不會自動重試' : ''}
+            {auditTimedOut
+              ? '這批交易的稽核紀錄沒有收到伺服器確認'
+              : `這批交易的稽核紀錄沒有寫進伺服器${result?.retryable === false ? '，且這次不會自動重試' : ''}`}
             。部位和日誌已經存好，不用再上傳；再上傳會重複計算。
           </p>
         )}

@@ -65,6 +65,21 @@ export function isFillStatusColumnHeader(/** @type {unknown} */ value) {
   return /狀態|狀況|結果|status/.test(normalizeTradeHeader(value))
 }
 
+/** Note/remark columns excluded from standalone 券 short-sale detection. */
+export function isNoteColumnHeader(/** @type {unknown} */ value) {
+  return /備註|附註|註記|說明|訊息|note|remark|memo/.test(normalizeTradeHeader(value))
+}
+
+/** Trade kind/type columns where a standalone 券 means short sale (融券). */
+export function isTradeKindColumnHeader(/** @type {unknown} */ value) {
+  return (
+    !isNoteColumnHeader(value) &&
+    /種類|類別|類型|方式|資券|信用|委託別|交易別|買賣別|type|category/.test(
+      normalizeTradeHeader(value)
+    )
+  )
+}
+
 /** 狀態, 委託結果, 備註: a cell here can say that the row is not a fill. */
 export function isStatusHeader(/** @type {unknown} */ value) {
   return /狀態|狀況|結果|備註|附註|註記|說明|訊息|回報|status|note|remark|memo/.test(

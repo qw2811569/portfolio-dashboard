@@ -2075,5 +2075,60 @@ describe('components/TradeWizard', () => {
       await screen.findByTestId('trade-wizard-applied')
       expect(onChange.mock.lastCall[0].tradeLog).toHaveLength(2)
     })
+
+    it('minor 7 (補充二): distinguishes audit timeout copy from confirmed server failure', () => {
+      const { unmount } = render(
+        <TradeWizardStep4Apply
+          portfolioId="me"
+          result={{
+            entries: [{ code: '2330' }],
+            applied: true,
+            auditSaved: false,
+            auditTimedOut: true,
+            retryable: true,
+          }}
+          onReset={vi.fn()}
+        />
+      )
+      const timedOutMsg = screen.getByTestId('trade-audit-unsaved')
+      expect(timedOutMsg).toHaveTextContent('沒有收到伺服器確認')
+      expect(timedOutMsg).not.toHaveTextContent('沒有寫進伺服器')
+      unmount()
+
+      render(
+        <TradeWizardStep4Apply
+          portfolioId="me"
+          result={{
+            entries: [{ code: '2330' }],
+            applied: true,
+            auditSaved: false,
+            auditTimedOut: false,
+            retryable: false,
+          }}
+          onReset={vi.fn()}
+        />
+      )
+      expect(screen.getByTestId('trade-audit-unsaved')).toHaveTextContent('沒有寫進伺服器')
+    })
+
+    it('Step 3 (補充二): counts one row once when the same row has both invalid-date and sell-overshoot errors', () => {
+      render(<PD63Host />)
+      parseText('2026/12/23 賣出 2330 台積電 2000股 115元')
+      fireEvent.change(screen.getByTestId('trade-row-date-input'), {
+        target: { value: '0115-12-23' },
+      })
+      fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+      const checkboxes = within(screen.getByTestId('trade-apply-row-errors')).getAllByRole(
+        'checkbox'
+      )
+      expect(checkboxes).toHaveLength(1)
+      const errorText = screen.getByTestId('trade-apply-row-errors').textContent
+      expect(errorText).toContain('0115/12/23')
+      expect(errorText).toContain('賣出 2,000 股')
+      fireEvent.click(checkboxes[0])
+      expect(screen.getByTestId('trade-confirm-filtered-btn')).toHaveTextContent(
+        '確認排除 1 筆並重新預覽'
+      )
+    })
   })
 })

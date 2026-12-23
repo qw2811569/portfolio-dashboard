@@ -886,4 +886,65 @@ describe('PD-63: A-1 audit timeout, A-2 same-day ordering, A-3 warrant precision
     expect(preview.blockReasons[0]).toContain('2026')
     expect(preview.errors[0]).toMatchObject({ type: 'invalid-date', selectable: true })
   })
+
+  it('minor 5 (補充二): timed day-trade sell-before-buy gives actionable advice without saying to reorder paste', () => {
+    const preview = previewTradeApply({
+      holdings: [],
+      trades: [
+        {
+          sourceRowId: 'sell-row',
+          sourceIndex: 0,
+          date: '2026/12/23',
+          time: '09:05',
+          code: '2330',
+          name: '台積電',
+          action: '賣出',
+          qty: 1000,
+          price: 120,
+        },
+        {
+          sourceRowId: 'buy-row',
+          sourceIndex: 1,
+          date: '2026/12/23',
+          time: '13:00',
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1000,
+          price: 110,
+        },
+      ],
+    })
+    expect(preview.blockReasons[0]).toContain('排除這筆賣出並套用買進')
+    expect(preview.blockReasons[0]).not.toContain('把買進排在前面')
+    expect(preview.blockReasons[0]).not.toContain('補上成交時間')
+  })
+
+  it('minor 7 (補充二): reports auditTimedOut true on timeout and false on HTTP 500', async () => {
+    vi.useFakeTimers()
+    try {
+      global.fetch = vi.fn(() => new Promise(() => {}))
+      const pending = persistTradeApply({
+        holdings: [],
+        tradeLog: [],
+        trades: [{ date: '2026/12/23', code: '2330', name: '台積電', action: '買進', qty: 1000, price: 110 }],
+        disclaimerAckedAt: '2026-12-23T01:00:00.000Z',
+        auditTimeoutMs: 50,
+      })
+      await vi.advanceTimersByTimeAsync(50)
+      const timedOut = await pending
+      expect(timedOut).toMatchObject({ auditSaved: false, auditTimedOut: true })
+
+      global.fetch = vi.fn(async () => ({ ok: false, status: 500 }))
+      const failed = await persistTradeApply({
+        holdings: [],
+        tradeLog: [],
+        trades: [{ date: '2026/12/23', code: '2330', name: '台積電', action: '買進', qty: 1000, price: 110 }],
+        disclaimerAckedAt: '2026-12-23T01:00:00.000Z',
+      })
+      expect(failed).toMatchObject({ auditSaved: false, auditTimedOut: false })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

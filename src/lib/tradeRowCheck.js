@@ -12,6 +12,7 @@ import { LOT_ISSUES, MISSING_PRICE_ISSUE, MISSING_QTY_ISSUE } from './tradeParse
 import {
   normalizeTradeAction,
   normalizeTradeNumber,
+  parseTradeTimeSortKey,
   sortTradeDraftsChronologically,
 } from './tradeParseUtils.js'
 import { AMOUNT_ISSUE } from './tradeTextLine.js'
@@ -275,8 +276,14 @@ function isSurelyShares(row, qty, heldQty, boughtInBatch = 0) {
   return row.action === '賣出' && qty <= heldQty && qty * 1000 > 10 * (heldQty + boughtInBatch)
 }
 
-/** @param {any} row @param {number} heldQty @param {number} [laterSameDayBuyQty] @param {number} [boughtInBatch] */
-function checkQuantity(row, heldQty, laterSameDayBuyQty = 0, boughtInBatch = 0) {
+/** @param {any} row @param {number} heldQty @param {number} [laterSameDayBuyQty] @param {number} [boughtInBatch] @param {boolean} [hasExplicitLaterBuyTime] */
+function checkQuantity(
+  row,
+  heldQty,
+  laterSameDayBuyQty = 0,
+  boughtInBatch = 0,
+  hasExplicitLaterBuyTime = false
+) {
   const qty = positive(row.qty)
   if (qty == null) return []
   const problems = []
@@ -287,7 +294,9 @@ function checkQuantity(row, heldQty, laterSameDayBuyQty = 0, boughtInBatch = 0) 
   if (row.action === '賣出' && qty > heldQty) {
     const orderHint =
       laterSameDayBuyQty > 0 && heldQty + laterSameDayBuyQty >= qty
-        ? `（同日後面有買進 ${figure(laterSameDayBuyQty)} 股，可能是順序把賣出排在買進前面，若實際是先買後賣請把買進排在前面或補上成交時間）`
+        ? hasExplicitLaterBuyTime
+          ? `（同日較晚有買進 ${figure(laterSameDayBuyQty)} 股，成交時間在賣出之後；系統不支援先賣後買的負庫存，若是先賣後買當沖請分成兩批先套用買進再補記賣出，或核對成交時間是否寫錯）`
+          : `（同日後面有買進 ${figure(laterSameDayBuyQty)} 股，可能是順序把賣出排在買進前面；若實際是先買後賣請把買進排在前面或補上成交時間，若是先賣後買當沖請先套用買進再補記賣出）`
         : ''
     problems.push(`賣出 ${figure(qty)} 股，比持有的 ${figure(heldQty)} 股多${orderHint}，${REFUSED_LATER}`)
   }
@@ -359,14 +368,20 @@ function checkAmount(row) {
  *
  * @param {any} row
  * @param {TradeKnowledge} known
- * @param {{ heldQty?: number, laterSameDayBuyQty?: number, boughtInBatch?: number, readerIssues?: string[] }} [context] shares held right before this trade,
+ * @param {{ heldQty?: number, laterSameDayBuyQty?: number, hasExplicitLaterBuyTime?: boolean, boughtInBatch?: number, readerIssues?: string[] }} [context] shares held right before this trade,
  *   and what the reader itself said about the row
  * @returns {string[]}
  */
 export function checkTradeRow(
   row,
   known,
-  { heldQty, laterSameDayBuyQty = 0, boughtInBatch = 0, readerIssues = [] } = {}
+  {
+    heldQty,
+    laterSameDayBuyQty = 0,
+    hasExplicitLaterBuyTime = false,
+    boughtInBatch = 0,
+    readerIssues = [],
+  } = {}
 ) {
   const day = parseRawCalendarDate(row?.date)
   const comparableDay = normalizeTradingDayKey(row?.date)
@@ -374,7 +389,7 @@ export function checkTradeRow(
   const problems = [
     ...readerIssues.filter((issue) => !SETTLED_HERE.has(issue)),
     ...checkCode(row, known),
-    ...checkQuantity(row, held, laterSameDayBuyQty, boughtInBatch),
+    ...checkQuantity(row, held, laterSameDayBuyQty, boughtInBatch, hasExplicitLaterBuyTime),
     ...checkPrice(row, comparableDay, known),
     ...checkAmount(row),
     ...checkDate(row, day, known),
@@ -407,7 +422,8 @@ export function checkTradeRows(rows, known, rowWarnings = []) {
     const code = text(row?.code)
     const rowDay = parseRawCalendarDate(row?.date)
     const heldQty = running.get(code) ?? 0
-    const laterSameDayBuyQty =
+    const sellTimeKey = parseTradeTimeSortKey(row?.time)
+    const laterSameDayBuys =
       row?.action === '賣出' && rowDay
         ? ordered
             .slice(orderIndex + 1)
@@ -418,8 +434,18 @@ export function checkTradeRows(rows, known, rowWarnings = []) {
                 later?.action === '買進' &&
                 isApplicableTradeRow(later)
             )
-            .reduce((sum, later) => sum + (positive(later?.qty) ?? 0), 0)
-        : 0
+        : []
+    const laterSameDayBuyQty = laterSameDayBuys.reduce(
+      (sum, later) => sum + (positive(later?.qty) ?? 0),
+      0
+    )
+    const hasExplicitLaterBuyTime =
+      sellTimeKey != null &&
+      laterSameDayBuys.length > 0 &&
+      laterSameDayBuys.every((later) => {
+        const buyKey = parseTradeTimeSortKey(later?.time)
+        return buyKey != null && sellTimeKey < buyKey
+      })
     const boughtInBatch = ordered
       .filter(
         (other) =>
@@ -434,7 +460,13 @@ export function checkTradeRows(rows, known, rowWarnings = []) {
       .flatMap((warning) => warning.issues ?? [])
     found.set(
       row,
-      checkTradeRow(row, known, { heldQty, laterSameDayBuyQty, boughtInBatch, readerIssues })
+      checkTradeRow(row, known, {
+        heldQty,
+        laterSameDayBuyQty,
+        hasExplicitLaterBuyTime,
+        boughtInBatch,
+        readerIssues,
+      })
     )
     const qty = isApplicableTradeRow(row) ? (positive(row.qty) ?? 0) : 0
     if (row?.action === '買進') running.set(code, heldQty + qty)

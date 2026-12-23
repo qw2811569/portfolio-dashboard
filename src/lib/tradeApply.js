@@ -11,6 +11,7 @@ import {
   normalizeTradeDate,
   normalizeTradeNumber,
   normalizeTradeNumericText,
+  parseTradeTimeSortKey,
   sortTradeDraftsChronologically,
 } from './tradeParseUtils.js'
 import { todayStorageDate } from './datetime.js'
@@ -104,13 +105,16 @@ function buildSellOvershootWarning({
   availableQty,
   requestedQty,
   laterSameDayBuyQty = 0,
+  hasExplicitLaterBuyTime = false,
 }) {
   const code = String(trade?.code || '').trim()
   const name = String(trade?.name || code).trim()
   const label = name && name !== code ? `${code} ${name}` : code
   const orderSuspected = laterSameDayBuyQty > 0 && availableQty + laterSameDayBuyQty >= requestedQty
   const orderNote = orderSuspected
-    ? `同日後面有 ${label} 買進 ${laterSameDayBuyQty.toLocaleString()} 股，可能是順序把賣出排在買進前面；若實際是先買後賣，請把買進排在前面或補上成交時間，不要直接排除賣出。`
+    ? hasExplicitLaterBuyTime
+      ? `同日較晚有 ${label} 買進 ${laterSameDayBuyQty.toLocaleString()} 股（成交時間在賣出之後）。系統不支援盤中先賣後買的負庫存；若是先賣後買當沖，請先勾選排除這筆賣出並套用買進，完成後再單獨補記這筆賣出（或確認成交時間是否填錯）。`
+      : `同日後面有 ${label} 買進 ${laterSameDayBuyQty.toLocaleString()} 股，可能是順序把賣出排在買進前面；若實際是先買後賣，請返回重貼把買進排在前面或補上成交時間，不要直接排除賣出；若是先賣後買當沖，請先套用買進再補記賣出。`
     : ''
   return {
     type: 'sell-overshoot',
@@ -185,7 +189,8 @@ function detectTradeApplyWarnings({ holdings = [], trades = [] } = {}) {
 
     if (trade.action === '賣出') {
       if (qty > currentQty) {
-        const laterSameDayBuyQty = trades
+        const sellTimeKey = parseTradeTimeSortKey(trade?.time)
+        const laterSameDayBuys = trades
           .slice(index + 1)
           .filter(
             (later) =>
@@ -193,7 +198,17 @@ function detectTradeApplyWarnings({ holdings = [], trades = [] } = {}) {
               String(later?.date || '').trim() === String(trade?.date || '').trim() &&
               later?.action === '買進'
           )
-          .reduce((sum, later) => sum + (toNullableNumber(later?.qty) ?? 0), 0)
+        const laterSameDayBuyQty = laterSameDayBuys.reduce(
+          (sum, later) => sum + (toNullableNumber(later?.qty) ?? 0),
+          0
+        )
+        const hasExplicitLaterBuyTime =
+          sellTimeKey != null &&
+          laterSameDayBuys.length > 0 &&
+          laterSameDayBuys.every((later) => {
+            const buyKey = parseTradeTimeSortKey(later?.time)
+            return buyKey != null && sellTimeKey < buyKey
+          })
         warnings.push(
           buildSellOvershootWarning({
             trade,
@@ -201,6 +216,7 @@ function detectTradeApplyWarnings({ holdings = [], trades = [] } = {}) {
             availableQty: currentQty,
             requestedQty: qty,
             laterSameDayBuyQty,
+            hasExplicitLaterBuyTime,
           })
         )
         return
@@ -469,6 +485,7 @@ export async function persistTradeApply({
   setTradeLog?.(nextTradeLog)
 
   let auditSaved = false
+  let auditTimedOut = false
   let auditResponse = null
   if (typeof fetch === 'function') {
     const controller = typeof AbortController === 'function' ? new AbortController() : null
@@ -501,6 +518,7 @@ export async function persistTradeApply({
       })
       const timeoutPromise = new Promise((_, reject) => {
         timeoutId = setTimeout(() => {
+          auditTimedOut = true
           controller?.abort()
           reject(new Error('trade audit timeout'))
         }, auditTimeoutMs)
@@ -524,6 +542,7 @@ export async function persistTradeApply({
     appliedAt,
     applied: true,
     auditSaved,
+    auditTimedOut,
     retryable: auditResponse ? auditResponse.status >= 500 : true,
   }
 }

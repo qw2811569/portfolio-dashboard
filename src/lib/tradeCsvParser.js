@@ -1,8 +1,9 @@
 // @ts-check
 
 import { todayStorageDate } from './datetime.js'
-import { toNullableNumber } from './numericUtils.js'
 import {
+  extractTradeTime,
+  isTimeOnlyCell,
   normalizeTradeDate,
   normalizeTradeNumber,
   normalizeTradeParseResult,
@@ -18,8 +19,10 @@ import {
 import {
   classifyTradeHeader,
   isFillStatusColumnHeader,
+  isNoteColumnHeader,
   isOrderFigureHeader,
   isStatusHeader,
+  isTradeKindColumnHeader,
   readHeaderUnit,
   readQuantityUnit,
 } from './tradeTableHeader.js'
@@ -362,36 +365,9 @@ function readCodeCell(cell) {
 
 function readRowDate(row, columns) {
   const cells = (columns.dates ?? []).map((index) => normalizeText(row[index])).filter(Boolean)
-  // A cell with only a time (09:05:32) is not a date. Anything else is kept, so an unreadable date
+  // A cell with only a time (09:05:32, 下午 01:00) is not a date. Anything else is kept, so an unreadable date
   // is reported and never swapped for today without a word.
-  return cells.find((cell) => !/^\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(cell)) ?? ''
-}
-
-function extractTimeText(cell) {
-  const match = normalizeText(cell).match(
-    /(?<![\d:])(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(?![\d:])/
-  )
-  if (!match) return ''
-  const hour = toNullableNumber(match[1])
-  const minute = toNullableNumber(match[2])
-  const second = match[3] == null ? 0 : toNullableNumber(match[3])
-  if (
-    hour == null ||
-    minute == null ||
-    second == null ||
-    hour < 0 ||
-    hour > 23 ||
-    minute < 0 ||
-    minute > 59 ||
-    second < 0 ||
-    second > 59
-  ) {
-    return ''
-  }
-  const hhmm = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
-  if (match[3] == null) return hhmm
-  const ss = String(second).padStart(2, '0')
-  return match[4] ? `${hhmm}:${ss}.${match[4]}` : `${hhmm}:${ss}`
+  return cells.find((cell) => !isTimeOnlyCell(cell)) ?? ''
 }
 
 function readRowTime(row, columns, headerRow) {
@@ -400,7 +376,7 @@ function readRowTime(row, columns, headerRow) {
     ...(columns.dates ?? []).filter((index) => !/委託/.test(normalizeText(headerRow[index]))),
   ]
   for (const index of candidateIndexes) {
-    const time = extractTimeText(row[index])
+    const time = extractTradeTime(row[index])
     if (time) return time
   }
   return ''
@@ -478,8 +454,19 @@ export function parseTradeTableRow({ record, sourceIndex, columns, headerRow, ro
   const statusNote = unsureStatus
     ? `狀態寫著「${normalizeText(unsureStatus)}」，請確認已經成交`
     : ''
-  const isShort = /融券|借券|券賣|券買/.test(rowWords)
-  const notes = [quantity.lotNote, quantity.conflict, kindConflict, statusNote].filter(Boolean)
+  const hasStandaloneShortKind = row.some(
+    (cell, index) =>
+      index !== columns.code &&
+      index !== columns.name &&
+      !isNoteColumnHeader(headerRow[index]) &&
+      isTradeKindColumnHeader(headerRow[index]) &&
+      normalizeText(cell) === '券'
+  )
+  const isShort = /融券|借券|券賣|券買/.test(rowWords) || hasStandaloneShortKind
+  const shortNote = isShort ? '這筆是融券／借券，不會直接當一般買賣套用，請手動確認方向' : ''
+  const notes = [quantity.lotNote, quantity.conflict, kindConflict, statusNote, shortNote].filter(
+    Boolean
+  )
   if (notes.length > 0) warn(...notes)
 
   const trade = {

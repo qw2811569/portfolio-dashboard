@@ -4,10 +4,13 @@ import {
   applyParsedTradesToHoldings,
   buildTradeLogEntries,
   classifyTradeAction,
+  findSameDayOrderAssumptions,
+  formatSameDayOrderNote,
   getTradeBatchMode,
   normalizeTradeAction,
   normalizeTradeDate,
   normalizeTradeParseResult,
+  parseTradeTimeSortKey,
   resolveTradeSourceRowId,
   summarizeLastUpload,
   summarizeTradeBatch,
@@ -832,5 +835,30 @@ describe('PR3b OCR report day and provenance', () => {
     expect(parsed.tradeDate).toBe('2026/10/12')
     expect(parsed.trades[0].date).toBe('2026/10/12')
     expect(parsed.targetPriceUpdates[0].date).toBeNull()
+  })
+})
+
+describe('補充二: M-2 meridiem parsing and minor 2 tied-time assumptions', () => {
+  it('M-2: parseTradeTimeSortKey handles 上午/下午/AM/PM including 12:xx and rejects invalid forms', () => {
+    expect(parseTradeTimeSortKey('上午 12:05')).toBe('00:05:00.000')
+    expect(parseTradeTimeSortKey('下午 12:30')).toBe('12:30:00.000')
+    expect(parseTradeTimeSortKey('下午 01:00')).toBe('13:00:00.000')
+    expect(parseTradeTimeSortKey('01:00 PM')).toBe('13:00:00.000')
+    expect(parseTradeTimeSortKey('下午 13:00')).toBeNull()
+    expect(parseTradeTimeSortKey('13:00 PM')).toBeNull()
+    expect(parseTradeTimeSortKey('午後 01:00')).toBeNull()
+  })
+
+  it('minor 2: discloses pasted-order assumption when same-day buy and sell share the exact timestamp', () => {
+    for (const time of ['09:05', '09:05:12']) {
+      const assumptions = findSameDayOrderAssumptions([
+        { date: '2026/12/23', time, code: '2330', name: '台積電', action: '買進', qty: 1000, price: 110 },
+        { date: '2026/12/23', time, code: '2330', name: '台積電', action: '賣出', qty: 1000, price: 120 },
+      ])
+      expect(assumptions, time).toHaveLength(1)
+      const note = formatSameDayOrderNote(assumptions)
+      expect(note, time).toContain('照貼上的順序算')
+      expect(note, time).not.toContain('缺少成交時間')
+    }
   })
 })

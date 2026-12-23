@@ -1451,4 +1451,25 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
     })
     expect(rows.map((row) => row.id)).toEqual(['last-valid', 'first-valid', 'bogus', 'day-before'])
   })
+
+  it('minor 1 (補充二): parses HH:MM:SS clocks so same-day trades sort by seconds and rejects invalid seconds', () => {
+    expect(resolveCalendarDateTime({ dateFull: '2026/12/23', time: '09:05:12' }).clock).toEqual({
+      hours: 9,
+      minutes: 5,
+      seconds: 12,
+    })
+    expect(resolveCalendarDateTime({ dateFull: '2026/12/23', time: '09:05:60' }).clock).toBeNull()
+
+    const rows = mergeLogItems({
+      tradeLog: [
+        buildTradeLogEntry({ id: 't-min', date: '2026/12/23', time: '09:05' }),
+        buildTradeLogEntry({ id: 't-late', date: '2026/12/23', time: '10:00' }),
+        buildTradeLogEntry({ id: 't-s01', date: '2026/12/23', time: '09:05:01' }),
+        buildTradeLogEntry({ id: 't-s12', date: '2026/12/23', time: '09:05:12' }),
+        buildTradeLogEntry({ id: 't-bad', date: '2026/12/23', time: '25:00' }),
+      ],
+      auditEntries: [],
+    })
+    expect(rows.map((row) => row.id)).toEqual(['t-late', 't-s12', 't-s01', 't-min', 't-bad'])
+  })
 })

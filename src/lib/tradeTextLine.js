@@ -11,6 +11,7 @@
 
 import { toNullableNumber } from './numericUtils.js'
 import { isFillStated as statesFill, saysNotFilled, saysOrderOnly } from './tradeFillStatus.js'
+import { TRADE_TIME_REGEX_SOURCE, formatMatchedTradeClock } from './tradeParseUtils.js'
 
 const SHARES_PER_LOT = 1000
 // Consumed text is overwritten with this character, so positions stay valid and a name or a pair of
@@ -163,11 +164,12 @@ function resolveCommas(line) {
       ambiguous = true
       return figure
     }
-    // 元大台灣50,100股: digits immediately following a stock name before a comma
-    // followed by 1-9 may be the name's trailing digits glued to the quantity.
+    // 元大台灣50,100股 / 元大美債1-3,100股: digits immediately following a stock name
+    // (or hyphenated digits like 1-3, 7-10) before a comma followed by 1-9 may be glued to qty.
     if (
-      /\p{L}$/u.test(before) &&
-      !/[買賣進出入價額費稅共數交股張元]$/.test(before) &&
+      /\p{L}(?:\d+-)?$/u.test(before) &&
+      !/[買賣進出入價額費稅共數交股張元塊]$/.test(before) &&
+      !/(?:價金|合計|總計|小計|應[收付]|淨[收付]|價位)$/.test(before) &&
       /^\d+,[1-9]/.test(figure)
     ) {
       isGlued = true
@@ -378,7 +380,7 @@ function findName(text, code) {
 
 /**
  * @param {string} text
- * @returns {{ text: string, action: string, needsActionConfirmation: boolean, hasWord: boolean, isMixed: boolean }}
+ * @returns {{ text: string, action: string, needsActionConfirmation: boolean, hasWord: boolean, isMixed: boolean, isShortSale: boolean }}
  */
 function takeAction(text) {
   const shortSale = SHORT_SALE.test(text)
@@ -404,6 +406,7 @@ function takeAction(text) {
     needsActionConfirmation: !isKnown,
     hasWord,
     isMixed,
+    isShortSale: shortSale,
   }
 }
 
@@ -435,37 +438,18 @@ export function readTradeTextLine(
   text = take(text, /第?\s*\d+\s*[筆次]/g)
   text = take(text, /[-+]?(?:\d+(?:\.\d+)?|\.\d+)\s*%/g)
   let time = ''
-  text = take(
-    text,
-    /(?<![\d:])(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(?![\d:])/g,
-    (match) => {
-      const hour = toNullableNumber(match[1])
-      const minute = toNullableNumber(match[2])
-      const second = match[3] == null ? 0 : toNullableNumber(match[3])
-      if (
-        hour == null ||
-        minute == null ||
-        second == null ||
-        hour < 0 ||
-        hour > 23 ||
-        minute < 0 ||
-        minute > 59 ||
-        second < 0 ||
-        second > 59
-      ) {
-        return false
-      }
-      if (!time) {
-        const hhmm = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
-        if (match[3] != null) {
-          const ss = String(second).padStart(2, '0')
-          time = match[4] ? `${hhmm}:${ss}.${match[4]}` : `${hhmm}:${ss}`
-        } else {
-          time = hhmm
-        }
-      }
-    }
-  )
+  text = take(text, new RegExp(TRADE_TIME_REGEX_SOURCE, 'gi'), (match) => {
+    const parsedClock = formatMatchedTradeClock(
+      match[1],
+      match[2],
+      match[3],
+      match[4],
+      match[5],
+      match[6]
+    )
+    if (!parsedClock) return false
+    if (!time) time = parsedClock
+  })
   text = take(
     text,
     /(?:委託書號|委託單號|委託編號|成交編號|成交序號|交易序號|書號|單號|序號|帳號|客戶)\s*[:#]?\s*[a-z0-9*-]+/gi
@@ -650,7 +634,10 @@ export function readTradeTextLine(
   /** @type {number | null} */
   let price = null
   /** @type {string[]} */
-  const notes = withoutCommas.isGlued ? ['數字緊貼在名稱後面，請核對股數'] : []
+  const notes = [
+    ...(withoutCommas.isGlued ? ['數字緊貼在名稱後面，請核對股數'] : []),
+    ...(direction.isShortSale ? ['這筆是融券／借券，不會直接當一般買賣套用，請手動確認方向'] : []),
+  ]
   const allBare = readBareNumbers(text)
   let bare = allBare
 

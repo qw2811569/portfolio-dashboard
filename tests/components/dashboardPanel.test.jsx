@@ -2603,7 +2603,7 @@ describe('components/DashboardPanel', () => {
     expect(screen.queryByTestId('dashboard-portfolio-incomplete-note')).toBeNull()
   })
 
-  it('does not present a partial same-day holdings P&L sum as the complete hero result', () => {
+  it('shows a partial same-day P&L with its coverage instead of blanking it', () => {
     render(
       <DashboardPanel
         {...buildProps({
@@ -2631,13 +2631,17 @@ describe('components/DashboardPanel', () => {
     )
 
     const hero = screen.getByTestId('dashboard-poster-hero')
-    expect(hero).toHaveTextContent('累積 P&L')
-    expect(screen.getByTestId('dashboard-today-pnl-value')).not.toHaveTextContent('108')
+    expect(hero).toHaveTextContent('今日 P&L')
     expect(screen.getByTestId('dashboard-today-pnl-value')).not.toHaveTextContent('9,999')
-    expect(screen.getByTestId('dashboard-hero-status')).toHaveTextContent('資料待補 1 檔')
-    expect(screen.getByTestId('dashboard-portfolio-incomplete-note')).toHaveTextContent(
-      '今日報酬資料不全（1/2 檔取得收盤價，1 檔未取得），暫不計算整組今日報酬。'
+    expect(screen.getByTestId('dashboard-today-pnl-metric')).toHaveTextContent('+$108')
+    expect(screen.getByTestId('dashboard-today-pnl-metric-helper')).toHaveTextContent(
+      '1 檔沒有當天報價，沒算在裡面'
     )
+    expect(screen.getByTestId('dashboard-pnl-coverage')).toHaveTextContent(
+      '1/2 檔有報價 · 截至 7/14 · 1 檔沒有當天報價，沒算在裡面'
+    )
+    expect(screen.getByTestId('dashboard-hero-status')).toHaveTextContent('資料待補 1 檔')
+    expect(screen.queryByTestId('dashboard-portfolio-incomplete-note')).not.toBeInTheDocument()
   })
 
   it('uses FinMind degraded reason for the dashboard headline gate when fallback data is active', () => {

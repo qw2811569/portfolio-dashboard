@@ -1,6 +1,7 @@
 // @ts-check
 import { selectCompletePrices } from './priceEnvelope.js'
-import { aggregateHoldingMetrics } from './holdingDisplayMetrics.js'
+import { aggregateHoldingMetrics, isMissingPriceLike } from './holdingDisplayMetrics.js'
+import { readDayValuation } from './dayValuation.js'
 import { normalizeTradingDayKey, storageDateDaysAgo } from './datetime.js'
 import { resolveLastTradingDayKey, computeTradingDayLag } from './market.js'
 
@@ -14,6 +15,15 @@ export function headlineTargetSession(clock, serverToday, postCloseMinutes) {
   if (day === clock?.marketDate && clock.minutes < postCloseMinutes)
     day = storageDateDaysAgo(1, new Date(`${day}T12:00:00+08:00`))
   return resolveLastTradingDayKey(day)
+}
+
+const SESSION_CLOSE = 'T13:30:00+08:00'
+
+/** The header says 「收盤」, so quotes read before the close of their own session do not qualify. */
+function isClosedSession(day, syncedAt, targetSession) {
+  if (!day || !targetSession || day > targetSession) return false
+  const readAt = Date.parse(String(syncedAt || ''))
+  return Number.isFinite(readAt) && readAt >= Date.parse(`${day}${SESSION_CLOSE}`)
 }
 
 function coverage(complete = false, reason = 'unconfirmed', excludedCount = 0) {
@@ -43,6 +53,8 @@ export function buildPortfolioHeadlineEnvelope({
   portfolio,
   priceEvidence,
   priceRead,
+  marketPriceCache = null,
+  marketPriceSync = null,
   targetSession,
 }) {
   const field = portfolio?.fields?.holdings
@@ -65,6 +77,7 @@ export function buildPortfolioHeadlineEnvelope({
     moneyCoverage: coverage(),
     percentCoverage: coverage(),
     priceComplete: false,
+    quoteCoverage: null,
     state: 'unconfirmed',
     holdingsRead,
     priceRead: priceRead ?? null,
@@ -99,7 +112,38 @@ export function buildPortfolioHeadlineEnvelope({
   if (!Array.isArray(holdings)) return finish(result, targetSession)
   if (holdings.length === 0)
     return finish({ ...result, state: 'empty', priceComplete: true }, targetSession)
+  // First choice: the valuation the dashboard, overview and holdings page also print.
   const codes = holdings.map((row) => String(row.code || '').trim())
+  const valuation = readDayValuation(holdings, marketPriceCache, marketPriceSync)
+  const dayQuotesUsable =
+    codes.every(Boolean) &&
+    isClosedSession(valuation.day, marketPriceCache?.syncedAt, targetSession)
+  const quoteCoverage = dayQuotesUsable
+    ? { quotedCount: valuation.quotedCount, quotableCount: valuation.quotableCount }
+    : null
+  if (dayQuotesUsable && valuation.quotedCount > 0)
+    return finish(
+      describeValuation(
+        {
+          ...result,
+          priceVersion: { syncedAt: marketPriceCache.syncedAt },
+          // Some rows without certified proof make every attempt 「partial」. Only a failed read
+          // means these quotes are older than the last attempt.
+          updateFailure: priceOutcome?.status === 'failed',
+          quoteCoverage,
+        },
+        // A left-out holding is already counted there; its cost cannot block the quoted ones.
+        {
+          ...valuation,
+          missingCostCount: valuation.missingCostHoldings.filter((row) => !isMissingPriceLike(row))
+            .length,
+        },
+        valuation.day,
+        valuation.leftOutCount === 0
+      ),
+      targetSession
+    )
+
   const prices = codes.every(Boolean)
     ? selectCompletePrices(priceEvidence, codes, { maxAsOf: targetSession })
     : null
@@ -107,6 +151,7 @@ export function buildPortfolioHeadlineEnvelope({
     return finish(
       {
         ...result,
+        quoteCoverage,
         state:
           priceRead?.status === 'loading'
             ? 'loading'
@@ -128,41 +173,49 @@ export function buildPortfolioHeadlineEnvelope({
       price: prices.rows[String(row.code || '').trim()].price,
     }))
   )
+  return finish(
+    describeValuation(
+      { ...result, priceVersion: { requestId: prices.requestId, generation: prices.generation } },
+      aggregate,
+      prices.asOf,
+      true
+    ),
+    targetSession
+  )
+}
+
+function describeValuation(result, aggregate, asOf, priceComplete) {
   const moneyComplete = aggregate.missingCostCount === 0 && Number.isFinite(aggregate.pnl)
   const percentComplete =
     Number.isFinite(aggregate.costBasis) && Number.isFinite(aggregate.costedPnl)
   const percent = percentComplete && Number.isFinite(aggregate.retPct) ? aggregate.retPct : null
-  return finish(
-    {
-      ...result,
-      priceComplete: true,
-      priceVersion: { requestId: prices.requestId, generation: prices.generation },
-      priceAsOf: prices.asOf,
-      money: moneyComplete ? aggregate.pnl : null,
-      percent,
-      costBasis: percentComplete ? aggregate.costBasis : null,
-      costedPnl: percentComplete ? aggregate.costedPnl : null,
-      moneyCoverage: coverage(moneyComplete, moneyComplete ? null : 'missing-cost-or-nonfinite'),
-      percentCoverage: {
-        ...coverage(
-          percentComplete,
-          !percentComplete
-            ? 'nonfinite'
-            : aggregate.costBasis <= 0
-              ? 'no-return-basis'
-              : percent === null
-                ? 'nonfinite'
-                : null,
-          aggregate.zeroCostCount + aggregate.missingCostCount
-        ),
-        zeroCostCount: aggregate.zeroCostCount,
-        missingCostCount: aggregate.missingCostCount,
-        hasIncompleteReturnBasis: aggregate.hasIncompleteReturnBasis,
-      },
-      state: moneyComplete || percent !== null ? 'available' : 'unavailable',
+  return {
+    ...result,
+    priceComplete,
+    priceAsOf: asOf,
+    money: moneyComplete ? aggregate.pnl : null,
+    percent,
+    costBasis: percentComplete ? aggregate.costBasis : null,
+    costedPnl: percentComplete ? aggregate.costedPnl : null,
+    moneyCoverage: coverage(moneyComplete, moneyComplete ? null : 'missing-cost-or-nonfinite'),
+    percentCoverage: {
+      ...coverage(
+        percentComplete,
+        !percentComplete
+          ? 'nonfinite'
+          : aggregate.costBasis <= 0
+            ? 'no-return-basis'
+            : percent === null
+              ? 'nonfinite'
+              : null,
+        aggregate.zeroCostCount + aggregate.missingCostCount
+      ),
+      zeroCostCount: aggregate.zeroCostCount,
+      missingCostCount: aggregate.missingCostCount,
+      hasIncompleteReturnBasis: aggregate.hasIncompleteReturnBasis,
     },
-    targetSession
-  )
+    state: moneyComplete || percent !== null ? 'available' : 'unavailable',
+  }
 }
 
 export function buildPortfolioHeadlineDisplay({
@@ -170,6 +223,8 @@ export function buildPortfolioHeadlineDisplay({
   activePortfolioId,
   portfolioIds = [],
   overview = false,
+  marketPriceCache = null,
+  marketPriceSync = null,
   targetSession,
 }) {
   const component = (portfolioId) =>
@@ -178,6 +233,8 @@ export function buildPortfolioHeadlineDisplay({
       portfolio: readings?.byPortfolio?.[portfolioId],
       priceEvidence: readings?.priceEvidence,
       priceRead: readings?.priceRead,
+      marketPriceCache,
+      marketPriceSync,
       targetSession,
     })
   if (!overview) {
@@ -197,6 +254,7 @@ export function buildPortfolioHeadlineDisplay({
         costBasis: null,
         costedPnl: null,
         priceComplete: false,
+        quoteCoverage: null,
         priceVersion: null,
         priceAsOf: null,
         moneyCoverage: coverage(false, 'scope-transition'),
@@ -206,8 +264,23 @@ export function buildPortfolioHeadlineDisplay({
     )
   }
   const components = [...new Set(portfolioIds)].map(component)
-  const dated = components.filter((item) => item.state !== 'empty')
-  const complete = components.length > 0 && components.every((item) => item.priceComplete)
+  // A portfolio with holdings but no quote for the day adds nothing to the sum. Its holdings are
+  // still counted as left out.
+  const unquoted = (item) => item.quoteCoverage?.quotedCount === 0
+  const dated = components.filter((item) => item.state !== 'empty' && !unquoted(item))
+  const quoteCoverage = dated.some((item) => item.quoteCoverage)
+    ? components.reduce(
+        (sum, item) => ({
+          quotedCount: sum.quotedCount + (item.quoteCoverage?.quotedCount || 0),
+          quotableCount: sum.quotableCount + (item.quoteCoverage?.quotableCount || 0),
+        }),
+        { quotedCount: 0, quotableCount: 0 }
+      )
+    : null
+  const complete =
+    components.length > 0 &&
+    (dated.length > 0 || components.every((item) => item.state === 'empty')) &&
+    components.every((item) => item.priceComplete || item.quoteCoverage)
   const sameDay = new Set(dated.map((item) => item.priceAsOf)).size === 1
   const moneyComplete = complete && sameDay && dated.every((item) => item.moneyCoverage.complete)
   const percentComplete =
@@ -223,7 +296,11 @@ export function buildPortfolioHeadlineDisplay({
       scope: 'overview',
       portfolioId: null,
       components,
-      priceComplete: complete && (sameDay || dated.length === 0),
+      priceComplete:
+        complete &&
+        (sameDay || dated.length === 0) &&
+        components.every((item) => item.priceComplete),
+      quoteCoverage: complete && sameDay ? quoteCoverage : null,
       priceAsOf: complete && sameDay ? dated[0].priceAsOf : null,
       money: finiteMoney,
       percent: finitePercent,

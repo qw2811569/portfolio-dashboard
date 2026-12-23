@@ -151,7 +151,7 @@ describe('Dashboard · DESIGN-LOCK · 契約 3 hero status caption (Qwen R1 STRI
     expect(status.textContent).toContain('停在前一交易日')
   })
 
-  it('partial same-day holdings coverage uses the locked incomplete status and canonical note', () => {
+  it('partial same-day coverage keeps the day P&L on screen with its count, date and left-out holdings', () => {
     render(
       <DashboardPanel
         {...buildProps({
@@ -168,10 +168,11 @@ describe('Dashboard · DESIGN-LOCK · 契約 3 hero status caption (Qwen R1 STRI
     )
 
     expect(screen.getByTestId('dashboard-hero-status')).toHaveTextContent('資料待補 1 檔')
-    expect(screen.getByTestId('dashboard-portfolio-incomplete-note')).toHaveTextContent(
-      '今日報酬資料不全（1/2 檔取得收盤價，1 檔未取得），暫不計算整組今日報酬。'
+    expect(screen.getByTestId('dashboard-poster-hero')).toHaveTextContent('今日 P&L')
+    expect(screen.getByTestId('dashboard-pnl-coverage')).toHaveTextContent(
+      '1/2 檔有報價 · 截至 6/13 · 1 檔沒有當天報價，沒算在裡面'
     )
-    expect(screen.getByTestId('dashboard-poster-hero')).toHaveTextContent('累積 P&L')
+    expect(screen.queryByTestId('dashboard-portfolio-incomplete-note')).not.toBeInTheDocument()
   })
 })
 

@@ -54,8 +54,8 @@ for (const portfolioId of ['me', '9990'])
       [{ holdings: [] }, '0', '這裡沒有部位，先上傳成交單'],
       [{ holdings: [], tradeLog: [{}] }, '0', '目前沒有持倉部位，這格沒有市場曝險。'],
       [{ holdings: [], tradeLog: null }, '—', '目前無法確認持倉，先別據此判斷曝險。'],
-      [{ holdings: [missing] }, '—', '1 檔未計價，不能用這格判斷完整曝險'],
-      [{ holdings: [priced, missing] }, '40', '1 檔未計價，沒算在裡面'],
+      [{ holdings: [missing] }, '—', '1 檔沒有當天報價，不能用這格判斷完整曝險'],
+      [{ holdings: [priced, missing] }, '40', '1 檔沒有當天報價，沒算在裡面'],
       [
         { holdings: [priced, { ...missing, qty: 0 }, { ...missing, qty: NaN }] },
         '40',
@@ -188,7 +188,7 @@ it('raw string qty cannot become effective through normalization', async () => {
   expect(rows).toEqual([missing])
   expect(holdingTypeBreakdown(selected.value)).toBe('ETF 1')
   render(h(DashboardHeroMetrics, { ...base, holdings: rows }))
-  pair('dashboard-total-assets-value', '—', '1 檔未計價，不能用這格判斷完整曝險')
+  pair('dashboard-total-assets-value', '—', '1 檔沒有當天報價，不能用這格判斷完整曝險')
 })
 
 function dashboardReadingProps(rows, pid = 'me') {
@@ -231,79 +231,86 @@ for (const pid of ['me', '9990'])
   })
 
 it.each([
-  [true, '+$777', '6/18'],
-  [false, '+$138', '6/17'],
-])('D3 newest complete source wins, fresh quotes complete=%s', async (complete, value, date) => {
-  const { DashboardPanel } = await import('../../src/components/overview/DashboardPanel.jsx')
-  const rows = [
-    { ...priced, code: '1503' },
-    { ...priced, code: '2308' },
-  ]
-  const props = dashboardReadingProps(rows)
-  const report = {
-    date: '2026/06/17',
-    analysisStatus: 'succeeded',
-    changes: [
-      { code: '1503', todayPnl: 108 },
-      { code: '2308', todayPnl: 30 },
-    ],
-  }
-  render(
-    h(DashboardPanel, {
-      ...props,
-      holdingsDailyReport: report,
-      holdingsResolvedTradingDay: '2026/06/17',
-      holdingsDailyReportFreshness: { data: report, isFallback: true },
-      holdingsDailyReportIsFallback: true,
-      resolvedTradingDay: '2026/06/18',
-      dashboardMetricRead: {
-        portfolioId: 'me',
-        requestId: props.selected.requestId,
-        dataVersion: props.selected.dataVersion,
-        status: 'confirmed',
-        resolvedTradingDay: '2026-06-18',
-        daily: {
-          todayTotalPnl: 777,
-          expectedCount: 2,
-          coveredCount: complete ? 2 : 1,
-          isFullyCovered: complete,
+  [true, '2/2 檔有報價 · 截至 6/18'],
+  [false, '1/2 檔有報價 · 截至 6/18 · 1 檔沒有當天報價，沒算在裡面'],
+])(
+  'the newest session wins and says how many holdings it covers, complete=%s',
+  async (complete, coverage) => {
+    const { DashboardPanel } = await import('../../src/components/overview/DashboardPanel.jsx')
+    const rows = [
+      { ...priced, code: '1503' },
+      { ...priced, code: '2308' },
+    ]
+    const props = dashboardReadingProps(rows)
+    const report = {
+      date: '2026/06/17',
+      analysisStatus: 'succeeded',
+      changes: [
+        { code: '1503', todayPnl: 108 },
+        { code: '2308', todayPnl: 30 },
+      ],
+    }
+    render(
+      h(DashboardPanel, {
+        ...props,
+        holdingsDailyReport: report,
+        holdingsResolvedTradingDay: '2026/06/17',
+        holdingsDailyReportFreshness: { data: report, isFallback: true },
+        holdingsDailyReportIsFallback: true,
+        resolvedTradingDay: '2026/06/18',
+        dashboardMetricRead: {
+          portfolioId: 'me',
+          requestId: props.selected.requestId,
+          dataVersion: props.selected.dataVersion,
+          status: 'confirmed',
+          resolvedTradingDay: '2026-06-18',
+          daily: {
+            todayTotalPnl: 777,
+            expectedCount: 2,
+            coveredCount: complete ? 2 : 1,
+            isFullyCovered: complete,
+          },
         },
-      },
-    })
-  )
-  expect(screen.getByTestId('dashboard-today-pnl-metric')).toHaveTextContent(value)
-  expect(screen.getByTestId('dashboard-hero-status')).toHaveTextContent(`截至 ${date}`)
-})
+      })
+    )
+    expect(screen.getByTestId('dashboard-today-pnl-metric')).toHaveTextContent('+$777')
+    expect(screen.getByTestId('dashboard-pnl-coverage')).toHaveTextContent(coverage)
+    expect(screen.getByTestId('dashboard-hero-status')).toHaveTextContent('截至 6/18')
+  }
+)
 
 it.each([
-  [1, '有部位未計入這個損益讀數，先別把它當成整個組合的變動。'],
-  [0, '先別把不完整的損益讀數當成整個組合的變動。'],
-])('D3 known quote exclusions versus no daily reading, covered=%s', async (covered, copy) => {
-  const { DashboardPanel } = await import('../../src/components/overview/DashboardPanel.jsx')
-  const props = dashboardReadingProps([priced, { ...priced, code: '2308' }])
-  const { selected } = props
-  render(
-    h(DashboardPanel, {
-      ...props,
-      resolvedTradingDay: '2026/06/18',
-      dashboardMetricRead: {
-        portfolioId: 'me',
-        requestId: selected.requestId,
-        dataVersion: selected.dataVersion,
-        status: 'confirmed',
-        resolvedTradingDay: '2026-06-18',
-        daily: {
-          todayTotalPnl: covered ? 2 : null,
-          expectedCount: 2,
-          coveredCount: covered,
-          isFullyCovered: false,
+  [1, '+$2', '有部位未計入這個損益讀數，先別把它當成整個組合的變動。'],
+  [0, '—', '先別把不完整的損益讀數當成整個組合的變動。'],
+])(
+  'D3 known quote exclusions versus no daily reading, covered=%s',
+  async (covered, value, copy) => {
+    const { DashboardPanel } = await import('../../src/components/overview/DashboardPanel.jsx')
+    const props = dashboardReadingProps([priced, { ...priced, code: '2308' }])
+    const { selected } = props
+    render(
+      h(DashboardPanel, {
+        ...props,
+        resolvedTradingDay: '2026/06/18',
+        dashboardMetricRead: {
+          portfolioId: 'me',
+          requestId: selected.requestId,
+          dataVersion: selected.dataVersion,
+          status: 'confirmed',
+          resolvedTradingDay: '2026-06-18',
+          daily: {
+            todayTotalPnl: covered ? 2 : null,
+            expectedCount: 2,
+            coveredCount: covered,
+            isFullyCovered: false,
+          },
         },
-      },
-    })
-  )
-  expect(screen.getByText(copy)).toBeVisible()
-  expect(screen.getByTestId('dashboard-today-pnl-metric')).toHaveTextContent('—')
-})
+      })
+    )
+    expect(screen.getByText(copy)).toBeVisible()
+    expect(screen.getByTestId('dashboard-today-pnl-metric')).toHaveTextContent(value)
+  }
+)
 
 it('category ties use Unicode code points, including non-BMP labels', async () => {
   const { holdingTypeBreakdown } = await import('../../src/lib/dashboardMetricMeaning.js')
@@ -367,7 +374,12 @@ for (const pid of ['me', '9990'])
               dataVersion: selected.dataVersion,
               status: 'confirmed',
               resolvedTradingDay: '2026-06-18',
-              daily: { todayTotalPnl: 2, expectedCount: 2, coveredCount: 1, isFullyCovered: false },
+              daily: {
+                todayTotalPnl: null,
+                expectedCount: 2,
+                coveredCount: 0,
+                isFullyCovered: false,
+              },
             },
           })
         )
@@ -427,6 +439,6 @@ for (const pid of ['me', '9990'])
       expect(screen.getByTestId('holdings-glance-type-breakdown')).toHaveTextContent('股票 2')
       view.unmount()
       render(h(DashboardPanel, { ...props, holdings: displayed }))
-      pair('dashboard-total-assets-value', '40', '1 檔未計價，沒算在裡面')
+      pair('dashboard-total-assets-value', '40', '1 檔沒有當天報價，沒算在裡面')
     })
   })

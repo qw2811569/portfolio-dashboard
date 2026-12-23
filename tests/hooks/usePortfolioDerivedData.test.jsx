@@ -287,7 +287,13 @@ describe('usePortfolioDerivedData', () => {
 
   describe('PnL computations', () => {
     it('computes totalVal, totalCost, totalPnl, retPct from holdings', () => {
-      const { result } = renderHook(() => usePortfolioDerivedData(defaultProps()))
+      const { result } = renderHook(() =>
+        usePortfolioDerivedData(
+          defaultProps({
+            marketPriceCache: { prices: { 2330: { price: 600 }, 2382: { price: 1500 } } },
+          })
+        )
+      )
       // 2330: 600*1000=600000, 2382: 1500*500=750000
       expect(result.current.totalVal).toBe(600000 + 750000)
       // 2330: 550*1000=550000, 2382: 1400*500=700000
@@ -315,6 +321,7 @@ describe('usePortfolioDerivedData', () => {
               { code: '2317', name: '鴻海', qty: 10, cost: 100, price: 120 },
               { code: '6488', name: '環球晶', qty: 100, cost: 600, price: null },
             ],
+            marketPriceCache: { prices: { 2317: { price: 120, change: 1 } } },
           })
         )
       ).result
@@ -632,6 +639,7 @@ describe('usePortfolioDerivedData', () => {
               { code: '2330', name: '台積電', qty: 1, cost: 100, price: 120 },
               { code: 'GIFT', name: '贈股', qty: 1, cost: 0, price: 1000 },
             ],
+            marketPriceCache: { prices: { 2330: { price: 120 }, GIFT: { price: 1000 } } },
             portfolioSummaries: [{ id: 'me', name: '我', totalValue: 1120, totalPnl: 1020 }],
           })
         )

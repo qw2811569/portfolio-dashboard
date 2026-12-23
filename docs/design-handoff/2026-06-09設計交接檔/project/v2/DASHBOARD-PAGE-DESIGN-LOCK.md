@@ -6,7 +6,7 @@
 - `docs/design-handoff/2026-06-09設計交接檔/project/v2/panes.jsx` (canonical RecapItem render)
 - `hero.jsx` for the hero status caption
 
-**Last reconciled**: 2026-10-17(Sat)（#1478 R1：FinMind degraded 誠實文案契約候選；LOCK 先行，UI 另案且尚未驗收）； 2026-10-15(Thu)（PR-C 前置：新增契約 9「上緣」句子附註；LOCK 先行，UI 由 PR-C 落地）； 2026-10-10(Sat)（#1170 目標日期／來源目標契約，後續 PR 落地）； 2026-10-05（owner D3：新增契約 6 hero 四格小字說意義、契約 7 首頁不得承諾資料會補，依 Codex LOCK 複審 R2 改寫狀態定義與文案；UI 由後續 PR 落地）；2026-09-30（PR-HPI-6b：契約 5 生效，依其生效範圍刪除過渡期契約 4 與其 selector `dashboard-hero-composition-note`；契約 5 的比較可見條件改寫為自足定義，不再引用已刪的契約 4）
+**Last reconciled**: 2026-12-23(Wed)（契約 6、7：部分持股沒有當天報價時照印有報價的部分，並標涵蓋檔數與日期）； 2026-10-17(Sat)（#1478 R1：FinMind degraded 誠實文案契約候選；LOCK 先行，UI 另案且尚未驗收）； 2026-10-15(Thu)（PR-C 前置：新增契約 9「上緣」句子附註；LOCK 先行，UI 由 PR-C 落地）； 2026-10-10(Sat)（#1170 目標日期／來源目標契約，後續 PR 落地）； 2026-10-05（owner D3：新增契約 6 hero 四格小字說意義、契約 7 首頁不得承諾資料會補，依 Codex LOCK 複審 R2 改寫狀態定義與文案；UI 由後續 PR 落地）；2026-09-30（PR-HPI-6b：契約 5 生效，依其生效範圍刪除過渡期契約 4 與其 selector `dashboard-hero-composition-note`；契約 5 的比較可見條件改寫為自足定義，不再引用已刪的契約 4）
 **Test**: `tests/design-fidelity/dashboard.test.jsx`
 **Trigger**: BG drift-audit `wf_9535e63d` MED finding (RecapItem warn-tone painted in negative gray, breaking the brand-orange editorial accent rule).
 
@@ -119,8 +119,8 @@ Hard rule: hero status 顯示 `資料已更新 · 截至 M/D 收盤`（resolved 
 1. 每格的 value 與小字取自**同一個** activePortfolioId 的**同一份**資料集，兩者用同一個判定結果；切組合時不得把舊組合的值或小字配新組合。
 2. 資料狀態分三種，不得混用：**讀取中**（hydration／切組合讀取尚未完成）、**讀取失敗**、**已確認**。`[]`、`null`、`undefined` 本身不證明「已確認為空」。
 3. **有效持倉**＝合法物件、`qty` 是有限數且 > 0。`qty = 0` 是已清倉、不算在市場裡的部位；`qty` 非法不算有效持倉、也不當成已清倉。
-4. 持倉總值的 `pricedValue`（有價部位的市值合計）與 `missingPriceCount`（沒有收盤價的有效持倉數）對**同一個有效持倉集合**計算。
-5. 今日損益先取最新可用的完整盤後資料（共用 resolver／walk-back，as-of 照契約 3）；walk-back 完成仍沒有可用值才算「沒有數字」。有效值含 0；非有限值不算有效。
+4. 持倉總值的 `pricedValue`（有當天報價部位的市值合計）與 `missingPriceCount`（沒有當天報價的有效持倉數）對**同一個有效持倉集合**計算，算法是四頁共用的 `src/lib/dayValuation.js`（規則見 NAV／HEADER 契約 4「當天報價的共用算法」）。存檔價與較舊的報價不算當天報價。
+5. 今日損益取最新交易日有報價的那幾檔，**不因為少了幾檔就留白**；報價與每日報告的日期不同時取較新的那一天（as-of 照契約 3）；walk-back 完成仍沒有可用值才算「沒有數字」。有效值含 0；非有限值不算有效。
 6. **資料接線是 UI PR 的前置工作**（Codex R1 D3-F1）：UI PR 必須由實際 portfolio 載入／切換入口，提供綁定 portfolioId 與資料版本的 holdings、成交紀錄及 analysisHistory 讀取結果（讀取中／成功／失敗）；成功空集合與讀取失敗不得在 composer 被壓成同一個 `[]`。單日讀數另帶完整性、適用歷史的選取結果與排除原因，stale-report／期間不匹配不得當零歷史。若現行入口缺此資訊，補 producer／composer 接線是本 UI PR 的前置工作；用 props fixture 驗表格之外，須從自然入口驗讀取延遲、失敗、成功空集合及兩組合切換。接線未完成不得宣稱契約 6 與 HOLDINGS 契約 8 已履約。
 
 **Hard rule — 逐格逐狀態（實作逐字相同；`{N}` 照實填；判定由上往下、互斥，第一個成立的列決定）**：
@@ -131,18 +131,21 @@ Hard rule: hero status 顯示 `資料已更新 · 截至 M/D 收盤`（resolved 
 | ---------------------------------- | -------- | -------------------------------------- |
 | 讀取中或讀取失敗、且沒有已確認的值 | `—`      | 目前無法確認這格的數字，先別據此判斷。 |
 | walk-back 完成仍沒有可用值         | `—`      | 沒有數字，不代表沒有變動               |
-| 有可用值（含 0）                   | 帶號金額 | 沒賣掉的也算，數字是估的               |
+| 有可用值，但有持股沒有當天報價     | 帶號金額 | `{N} 檔沒有當天報價，沒算在裡面`       |
+| 有可用值（含 0），全部有報價       | 帶號金額 | 沒賣掉的也算，數字是估的               |
 
 **持倉總值**
 
-| 狀態                                                          | value                         | 小字                                                             |
-| ------------------------------------------------------------- | ----------------------------- | ---------------------------------------------------------------- |
-| 讀取中或讀取失敗                                              | `—`                           | 目前無法確認持倉，先別據此判斷曝險。                             |
-| 已確認零有效持倉、且這個組合沒有任何成交紀錄                  | `0`                           | 這裡沒有部位，先上傳成交單                                       |
-| 已確認零有效持倉、有成交紀錄（全部已清倉）                    | `0`                           | 目前沒有持倉部位，這格沒有市場曝險。                             |
-| `missingPriceCount > 0` 且 `pricedValue` 不 > 0（全部未計價） | `—`                           | `{N} 檔未計價，不能用這格判斷完整曝險`（N＝`missingPriceCount`） |
-| `missingPriceCount > 0` 且 `pricedValue > 0`（部分未計價）    | `pricedValue`（只含有價部位） | `{N} 檔未計價，沒算在裡面`                                       |
-| `missingPriceCount = 0` 且 `pricedValue > 0`                  | 完整市值                      | 這些錢還在市場裡，會跟著漲跌                                     |
+| 狀態                                                          | value                           | 小字                                                                   |
+| ------------------------------------------------------------- | ------------------------------- | ---------------------------------------------------------------------- |
+| 讀取中或讀取失敗                                              | `—`                             | 目前無法確認持倉，先別據此判斷曝險。                                   |
+| 已確認零有效持倉、且這個組合沒有任何成交紀錄                  | `0`                             | 這裡沒有部位，先上傳成交單                                             |
+| 已確認零有效持倉、有成交紀錄（全部已清倉）                    | `0`                             | 目前沒有持倉部位，這格沒有市場曝險。                                   |
+| `missingPriceCount > 0` 且 `pricedValue` 不 > 0（全部沒報價） | `—`                             | `{N} 檔沒有當天報價，不能用這格判斷完整曝險`（N＝`missingPriceCount`） |
+| `missingPriceCount > 0` 且 `pricedValue > 0`（部分沒報價）    | `pricedValue`（只含有報價部位） | `{N} 檔沒有當天報價，沒算在裡面`                                       |
+| `missingPriceCount = 0` 且 `pricedValue > 0`                  | 完整市值                        | 這些錢還在市場裡，會跟著漲跌                                           |
+
+**涵蓋檔數**：hero 印今日損益時，同屏必有 `[data-testid="dashboard-pnl-coverage"]`，逐字「17/20 檔有報價 · 截至 12/22 · 3 檔沒有當天報價，沒算在裡面」（全部有報價時只有前兩段；日期用共用 `<AsOfLabel>`）。
 
 **近期命中**（原 label「本週命中」改名：它算的是最近最多 5 個去重紀錄日，不是當週日曆窗。欄位定義：`rate`＝與 value 同源的命中率，規範化成有限 0–100 的百分點，0 有效；`consideredEntries`＝被選取的去重紀錄日數；`scoredEntries`＝能評分的紀錄日數；`assessmentTotal`＝逐項評分筆數；`fallbackCount`＝改取摘要 hitRate 的紀錄日數——**不是估算天數**；`days`＝`totalDays`，缺值時用 `scoredEntries`。合法計數是非負整數；缺值或非法不等於 0。value 一律由 `rate` 產生：有效時印四捨五入的 `{rate}%`，否則 `—`。外層另一個命中率數字不得配這裡的小字。）
 

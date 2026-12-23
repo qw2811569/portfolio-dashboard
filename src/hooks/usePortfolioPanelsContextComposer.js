@@ -1,7 +1,12 @@
 // @ts-check
 import { readTargetEligibility } from '../lib/targetEligibility.js'
 import { useMemo } from 'react'
-import { buildPortfolioTodayMetrics } from './usePortfolioDerivedData.js'
+import {
+  buildQuoteDayReport,
+  quotesAnswerToday,
+  summarizeDayValuation,
+  tagDayQuotes,
+} from '../lib/dayValuation.js'
 import { useSharedNewsFeed } from './useSharedNewsFeed.js'
 import { buildDashboardHeadline } from '../lib/dashboardHeadline.js'
 import {
@@ -15,7 +20,10 @@ import { buildOverviewDashboardHeadline } from '../lib/overviewCompare.js'
 import { displayPortfolioName } from '../lib/portfolioDisplay.js'
 import { confirmedMetricField, metricHoldingsFromSelection } from '../lib/dashboardMetricMeaning.js'
 import { computeWeeklyHitRateDetails } from '../lib/dashboardWeeklyHitRate.js'
-import { resolveHoldingGlanceMetric } from '../lib/holdingsGlanceMetrics.js'
+import {
+  resolveHoldingGlanceMetric,
+  summarizeHoldingsGlance,
+} from '../lib/holdingsGlanceMetrics.js'
 import {
   buildDailyPartialMarketSnapshot,
   resolveDailyPartialPreviewEvents,
@@ -223,6 +231,11 @@ export function usePortfolioPanelsContextComposer({
     () => backfillHoldingNamesFromQuotes(rawHoldings, quotePrices),
     [rawHoldings, quotePrices]
   )
+  // The pages that print totals get rows that say whether they have a quote for the day.
+  const dayQuoteHoldings = useMemo(
+    () => tagDayQuotes(safeHoldings, marketPriceCache, marketPriceSync),
+    [safeHoldings, marketPriceCache, marketPriceSync]
+  )
   const safeWatchlist = Array.isArray(watchlist) ? watchlist : EMPTY_LIST
   const safeHoldingDossiers = Array.isArray(holdingDossiers) ? holdingDossiers : EMPTY_LIST
   const sharedNewsFeed = useSharedNewsFeed({
@@ -285,15 +298,21 @@ export function usePortfolioPanelsContextComposer({
   const dashboardMetricRead = useMemo(() => {
     const selected = confirmedMetricField(portfolioReadings, activePortfolioId, 'holdings')
     if (!selected) return { portfolioId: activePortfolioId, status: 'unconfirmed', daily: null }
-    const rows = metricHoldingsFromSelection(selected, safeHoldings)
-    const daily = buildPortfolioTodayMetrics(rows, marketPriceCache?.prices)
+    const valuation = summarizeDayValuation(
+      tagDayQuotes(
+        metricHoldingsFromSelection(selected, safeHoldings),
+        marketPriceCache,
+        marketPriceSync
+      )
+    )
     return {
       portfolioId: activePortfolioId,
       requestId: selected.requestId,
       dataVersion: selected.dataVersion,
       status: 'confirmed',
-      daily,
-      resolvedTradingDay: marketPriceCache?.marketDate || marketPriceSync?.marketDate || null,
+      valuation,
+      daily: valuation.today,
+      resolvedTradingDay: valuation.day || marketPriceSync?.marketDate || null,
     }
   }, [portfolioReadings, activePortfolioId, safeHoldings, marketPriceCache, marketPriceSync])
   const portfolioFloatPct = useMemo(() => {
@@ -516,6 +535,29 @@ export function usePortfolioPanelsContextComposer({
     asOfUpdateAvailability: dashboardAsOfUpdateAvailability,
   } = useRouteMarketAsOf({ marketPriceCache, marketPriceSync })
 
+  // 「本日」 on the holdings page reads the same quotes as the dashboard, unless the daily report
+  // is from a newer session.
+  const holdingsQuoteDay = useMemo(() => {
+    const report = buildQuoteDayReport(dayQuoteHoldings)
+    const dailyReportDay = summarizeHoldingsGlance(safeHoldings, holdingsDailyReport, 'today')
+      .hasAnyPnl
+      ? holdingsDailyReportFreshness.resolvedTradingDay
+      : null
+    return quotesAnswerToday(report?.marketDate, dailyReportDay)
+      ? {
+          report,
+          resolvedTradingDay: report.marketDate,
+          isFallback: Boolean(dashboardAsOfIsFallback),
+        }
+      : null
+  }, [
+    dayQuoteHoldings,
+    safeHoldings,
+    holdingsDailyReport,
+    holdingsDailyReportFreshness.resolvedTradingDay,
+    dashboardAsOfIsFallback,
+  ])
+
   const portfolioPanelsData = useMemo(
     () => ({
       overview: {
@@ -541,7 +583,7 @@ export function usePortfolioPanelsContextComposer({
       dashboard: {
         portfolioReadings,
         dashboardMetricRead,
-        holdings: safeHoldings,
+        holdings: dayQuoteHoldings,
         watchlist: safeWatchlist,
         holdingDossiers: safeHoldingDossiers,
         dataRefreshRows: safeDataRefreshRows,
@@ -582,7 +624,7 @@ export function usePortfolioPanelsContextComposer({
       holdings: {
         portfolioReadings,
         activePortfolioId,
-        holdings: safeHoldings,
+        holdings: dayQuoteHoldings,
         holdingDossiers: safeHoldingDossiers,
         newsEvents: safeNewsEvents,
         totalVal,
@@ -591,6 +633,8 @@ export function usePortfolioPanelsContextComposer({
         todayPnlHasPriceData,
         todayPnlIsStale,
         dailyReport: holdingsDailyReport,
+        quoteDay: holdingsQuoteDay,
+        quoteDayIsFallback: Boolean(dashboardAsOfIsFallback),
         dailyReportFreshness: holdingsDailyReportFreshness,
         resolvedTradingDay: holdingsDailyReportFreshness.resolvedTradingDay,
         dailyReportIsFallback: holdingsDailyReportFreshness.isFallback,
@@ -616,7 +660,7 @@ export function usePortfolioPanelsContextComposer({
         refreshing,
       },
       holdingsTable: {
-        holdings: safeHoldings,
+        holdings: dayQuoteHoldings,
         portfolioId: activePortfolioId,
         expandedStock,
         detailStockCode,
@@ -773,6 +817,8 @@ export function usePortfolioPanelsContextComposer({
       filterType,
       filteredEvents,
       safeHoldings,
+      dayQuoteHoldings,
+      holdingsQuoteDay,
       safeHoldingDossiers,
       holdingsDailyReport,
       holdingsDailyReportFreshness,

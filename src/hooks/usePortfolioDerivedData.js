@@ -26,7 +26,6 @@ import { mapFinMindToFundamentals } from '../lib/dataAdapters/finmindFundamental
 import { mapFinMindToPerBandTargets } from '../lib/dataAdapters/finmindTargetsMapper.js'
 import { computeFreshnessGrade, parseFlexibleDate } from '../lib/dateUtils.js'
 import { isSkippedTargetPriceInstrumentType } from '../lib/instrumentTypes.js'
-import { toNullableNumber } from '../lib/numericUtils.js'
 import { classifyStock, mergeClassification } from '../lib/stockClassifier.js'
 import { countPendingEventsForToday } from '../lib/eventUtils.js'
 import { buildReportRefreshCandidates } from '../lib/reportRefreshRuntime.js'
@@ -41,11 +40,8 @@ import { publicErrorMessage } from '../lib/safeErrorMessage.js'
 import { formatStaleBadgeRelativeLabel } from '../lib/staleBadge.js'
 import { resolveViewMode } from '../lib/viewModeContract.js'
 import { normalizeWatchlist, projectWatchlistQuote } from '../lib/watchlistUtils.js'
-import {
-  aggregateHoldingMetrics,
-  getHoldingDisplayMetric,
-  isUnpricedAggregate,
-} from '../lib/holdingDisplayMetrics.js'
+import { getHoldingDisplayMetric } from '../lib/holdingDisplayMetrics.js'
+import { readDayValuation, readHoldingPriceDays } from '../lib/dayValuation.js'
 
 function buildAggregateConsensusTargets(snapshot) {
   const aggregate =
@@ -82,11 +78,6 @@ function buildAggregateConsensusTargets(snapshot) {
   ]
 }
 
-function readHoldingDisplayValue(holding) {
-  const metric = getHoldingDisplayMetric(holding)
-  return metric.value
-}
-
 function compareNullableMetricDesc(left, right, field) {
   const leftMetric = getHoldingDisplayMetric(left)
   const rightMetric = getHoldingDisplayMetric(right)
@@ -98,27 +89,6 @@ function compareNullableMetricDesc(left, right, field) {
   if (!leftHasValue) return 1
   if (!rightHasValue) return -1
   return rightValue - leftValue
-}
-
-function readTodayQuoteSnapshot(quote = null) {
-  const safeQuote = quote && typeof quote === 'object' ? quote : null
-  const price = toNullableNumber(safeQuote?.price)
-  // N2 flat-day (live path): raw Number(null) is 0, which would conflate a MISSING change with a
-  // genuine flat day. toNullableNumber keeps null for missing and rejects
-  // booleans, so change === 0 unambiguously means flat.
-  const change = toNullableNumber(safeQuote?.change)
-  const hasQuote = price != null && price > 0
-  // A real quote (price > 0) with a known change is usable price data — INCLUDING a flat day
-  // (change === 0, today P&L exactly 0). Only a missing change (null) is excluded. This mirrors
-  // the server-side usable-delta contract so the live dashboard and the server never disagree (the old
-  // `change !== 0` gate dropped real flat days → all-flat portfolio showed "—" in the browser).
-  const hasUsableDelta = Boolean(hasQuote && change != null)
-
-  return {
-    hasQuote,
-    hasUsableDelta,
-    change: change != null ? change : 0,
-  }
 }
 
 function readMostRecentParsedTime(values = []) {
@@ -219,81 +189,6 @@ function buildTargetEnrichmentState(
     targetAggregate: nextTargetAggregate,
     targetSource: nextTargetSource,
     targetsFreshness: eligibility.freshness,
-  }
-}
-
-export function buildPortfolioTodayMetrics(holdings = [], priceMap = {}) {
-  const safeHoldings = Array.isArray(holdings) ? holdings : []
-  const safePriceMap = priceMap && typeof priceMap === 'object' ? priceMap : {}
-  if (safeHoldings.length === 0) {
-    // SWEEP-45: an empty portfolio has NO today data — mirror the all-missing loop path's null/null
-    // sentinel so a consumer reading todayRetPct can't mistake "empty" for a genuine flat 0%.
-    return {
-      todayTotalPnl: null,
-      todayRetPct: null,
-      todayTopContributor: null,
-      todayTopDrag: null,
-      hasPriceData: false,
-      isStale: false,
-    }
-  }
-
-  let todayTotalPnl = 0
-  let priorCloseValue = 0
-  let todayTopContributor = null
-  let todayTopDrag = null
-  let hasPriceData = false
-  let coveredCount = 0
-
-  for (const holding of safeHoldings) {
-    const code = String(holding?.code || '').trim()
-    const qty = toNullableNumber(holding?.qty) ?? 0
-    const quoteSnapshot = readTodayQuoteSnapshot(safePriceMap?.[code])
-    const quoteChange = quoteSnapshot.hasUsableDelta ? quoteSnapshot.change : 0
-    const currentValue = readHoldingDisplayValue(holding)
-    const hasPricedValue = currentValue != null && Number.isFinite(currentValue)
-    const usableToday = quoteSnapshot.hasUsableDelta && hasPricedValue
-    const holdingTodayPnl = usableToday ? quoteChange * qty : 0
-    // SWEEP-45: gate the today-return DENOMINATOR by the SAME condition as the numerator. A priced
-    // holding with no usable today delta adds 0 to todayTotalPnl, so its prior value must not enter
-    // priorCloseValue either — else it dilutes todayRetPct toward 0 (the Dashboard hero's 較昨日收盤
-    // reads this metric, see #46 below). Matches the live panel.
-    const previousValue = usableToday ? Math.max(0, currentValue - holdingTodayPnl) : null
-    if (usableToday) {
-      hasPriceData = true
-      coveredCount += 1
-    }
-
-    todayTotalPnl += holdingTodayPnl
-    if (previousValue != null) priorCloseValue += previousValue
-
-    const metric = {
-      code,
-      name: holding?.name || code,
-      todayPnl: holdingTodayPnl,
-      pnl: holdingTodayPnl,
-    }
-
-    if (!todayTopContributor || metric.todayPnl > todayTopContributor.todayPnl) {
-      todayTopContributor = metric
-    }
-    if (!todayTopDrag || metric.todayPnl < todayTopDrag.todayPnl) {
-      todayTopDrag = metric
-    }
-  }
-
-  return {
-    expectedCount: safeHoldings.length,
-    coveredCount,
-    isFullyCovered: safeHoldings.length > 0 && coveredCount === safeHoldings.length,
-    todayTotalPnl: hasPriceData ? Math.round(todayTotalPnl) : null,
-    todayRetPct:
-      hasPriceData && priorCloseValue > 0 ? (todayTotalPnl / priorCloseValue) * 100 : null,
-    todayTopContributor:
-      hasPriceData && todayTopContributor?.todayPnl > 0 ? todayTopContributor : null,
-    todayTopDrag: hasPriceData && todayTopDrag?.todayPnl < 0 ? todayTopDrag : null,
-    hasPriceData,
-    isStale: !hasPriceData,
   }
 }
 
@@ -614,19 +509,14 @@ export function usePortfolioDerivedData({
   } = constants
   const effectiveCurrentUser = currentUser || OWNER_PORTFOLIO_ID
 
-  const H = useMemo(
-    () =>
-      (Array.isArray(holdings) ? holdings : []).map((holding) => {
-        const quote = marketPriceCache?.prices?.[holding.code]
-        const asOf = normalizeTradingDayKey(marketPriceCache?.marketDate)
-        return asOf &&
-          toNullableNumber(quote?.price) != null &&
-          toNullableNumber(quote.price) === toNullableNumber(holding.price)
-          ? { ...holding, asOf }
-          : holding
-      }),
-    [holdings, marketPriceCache]
-  )
+  const H = useMemo(() => {
+    const rows = Array.isArray(holdings) ? holdings : []
+    const priceDays = readHoldingPriceDays(rows, marketPriceCache, marketPriceSync)
+    return rows.map((holding) => {
+      const asOf = priceDays.get(holding.code)
+      return asOf ? { ...holding, asOf } : holding
+    })
+  }, [holdings, marketPriceCache, marketPriceSync])
   const activePortfolio = useMemo(
     () =>
       (Array.isArray(portfolioSummaries) ? portfolioSummaries : []).find(
@@ -1414,26 +1304,24 @@ export function usePortfolioDerivedData({
     () => new Map(dossiersToUse.map((item) => [item.code, item])),
     [dossiersToUse]
   )
-  const aggregate = useMemo(() => aggregateHoldingMetrics(H), [H])
-  const activeAllUnpriced = isUnpricedAggregate(aggregate)
-  const totalVal = activeAllUnpriced ? null : aggregate.pricedValue
+  // Every total on this page set comes from one valuation (`dayValuation.js`): only holdings with a
+  // quote for the package day count, the rest are listed in `unpricedHoldings`.
+  const aggregate = useMemo(
+    () => readDayValuation(H, marketPriceCache, marketPriceSync),
+    [H, marketPriceCache, marketPriceSync]
+  )
+  const totalVal = aggregate.totalValue
   const totalCost = aggregate.costBasis
-  const totalPnl = activeAllUnpriced ? null : aggregate.pnl
-  // SWEEP-41 (missing-price boundary): an all-unpriced portfolio's return is UNKNOWN, not 0.
-  // SWEEP-44: aggregate.retPct is also null when there is no costed cost basis (all-zero-cost /
-  // empty). Preserve that null — the old `?? 0` fabricated a +0% breakeven. A real flat portfolio
-  // (priced, costed, retPct=0) stays 0. Consumers (formatPortfolioReturnPct) null-guard it.
-  const retPct = activeAllUnpriced ? null : aggregate.retPct
+  const totalPnl = aggregate.totalPnl
+  // Null means unknown (nothing quoted, or no costed basis). A real flat portfolio stays 0.
+  const retPct = aggregate.totalRetPct
   const missingPriceCount = aggregate.missingPriceCount
   const unpricedHoldings = aggregate.unpricedHoldings
   const missingCostCount = aggregate.missingCostCount
   const missingCostHoldings = aggregate.missingCostHoldings
   const hasIncompletePnl = aggregate.hasIncompletePnl
   const hasIncompleteMetrics = aggregate.hasIncompleteMetrics
-  const todayMetrics = useMemo(
-    () => buildPortfolioTodayMetrics(H, marketPriceCache?.prices),
-    [H, marketPriceCache]
-  )
+  const todayMetrics = aggregate.today
   const todayTotalPnl = todayMetrics.todayTotalPnl
   const todayMarketClock =
     runtimeTaipeiClock && typeof runtimeTaipeiClock === 'object'
@@ -1489,9 +1377,8 @@ export function usePortfolioDerivedData({
     return (portfolioSummaries || []).map((portfolio) => {
       const snapshot = getPortfolioSnapshot(portfolio.id)
       const pendingEvents = (snapshot.newsEvents || []).filter((event) => !isClosedEvent(event))
-      const aggregate = aggregateHoldingMetrics(snapshot.holdings)
-      const allUnpriced = isUnpricedAggregate(aggregate)
-      const todayMetrics = buildPortfolioTodayMetrics(snapshot.holdings, marketPriceCache?.prices)
+      const valuation = readDayValuation(snapshot.holdings, marketPriceCache, marketPriceSync)
+      const todayMetrics = valuation.today
       return {
         ...portfolio,
         holdings: snapshot.holdings,
@@ -1499,23 +1386,25 @@ export function usePortfolioDerivedData({
         notes: snapshot.notes,
         pendingEvents,
         pendingEventsCount: pendingEvents.length,
-        totalValue: allUnpriced ? null : aggregate.pricedValue,
-        totalCost: aggregate.costBasis,
-        totalPnl: allUnpriced ? null : aggregate.pnl,
+        totalValue: valuation.totalValue,
+        totalCost: valuation.costBasis,
+        totalPnl: valuation.totalPnl,
         // SWEEP-44: costed-subset P&L (matches totalCost) so the overview can aggregate return with
         // matched scope instead of re-deriving it from the zero-cost-inflated total pnl.
-        costedPnl: aggregate.costedPnl,
-        // SWEEP-41 (missing-price): all-unpriced return is unknown, not 0. SWEEP-44: also null when
-        // no costed basis (all-zero-cost). The old `?? 0` fabricated +0%; keep null for honest '—'.
-        retPct: allUnpriced ? null : aggregate.retPct,
-        missingPriceCount: aggregate.missingPriceCount,
-        unpricedHoldings: aggregate.unpricedHoldings,
-        zeroCostCount: aggregate.zeroCostCount,
-        missingCostCount: aggregate.missingCostCount,
-        missingCostHoldings: aggregate.missingCostHoldings,
-        hasIncompletePnl: aggregate.hasIncompletePnl,
-        hasIncompleteMetrics: aggregate.hasIncompleteMetrics,
-        hasIncompleteReturnBasis: aggregate.hasIncompleteReturnBasis,
+        costedPnl: valuation.costedPnl,
+        // Null means unknown (nothing quoted, or no costed basis), never a fabricated +0%.
+        retPct: valuation.totalRetPct,
+        quoteDay: valuation.day,
+        quotedCount: valuation.quotedCount,
+        quotableCount: valuation.quotableCount,
+        missingPriceCount: valuation.missingPriceCount,
+        unpricedHoldings: valuation.unpricedHoldings,
+        zeroCostCount: valuation.zeroCostCount,
+        missingCostCount: valuation.missingCostCount,
+        missingCostHoldings: valuation.missingCostHoldings,
+        hasIncompletePnl: valuation.hasIncompletePnl,
+        hasIncompleteMetrics: valuation.hasIncompleteMetrics,
+        hasIncompleteReturnBasis: valuation.hasIncompleteReturnBasis,
         todayTotalPnl: todayMetrics.todayTotalPnl,
         todayRetPct: todayMetrics.todayRetPct,
         todayTopContributor: todayMetrics.todayTopContributor,
@@ -1533,6 +1422,7 @@ export function usePortfolioDerivedData({
     currentNewsEvents,
     portfolioNotes,
     marketPriceCache,
+    marketPriceSync,
     applyMarketQuotesToHoldings,
     normalizeNewsEvents,
     clonePortfolioNotes,
@@ -1608,6 +1498,8 @@ export function usePortfolioDerivedData({
         activePortfolioId,
         portfolioIds: (portfolioSummaries || []).map((portfolio) => portfolio.id),
         overview: appViewMode === OVERVIEW_VIEW_MODE,
+        marketPriceCache,
+        marketPriceSync,
         targetSession: headlineTargetSession(
           todayMarketClock,
           marketPriceSync?.serverToday,
@@ -1621,7 +1513,8 @@ export function usePortfolioDerivedData({
       appViewMode,
       OVERVIEW_VIEW_MODE,
       todayMarketClock,
-      marketPriceSync?.serverToday,
+      marketPriceCache,
+      marketPriceSync,
       POST_CLOSE_SYNC_MINUTES,
     ]
   )
@@ -1645,6 +1538,7 @@ export function usePortfolioDerivedData({
   const overviewDuplicateHoldings = useMemo(() => {
     const byCode = new Map()
     overviewPortfolios.forEach((portfolio) => {
+      const leftOut = new Set((portfolio.unpricedHoldings || []).map((item) => item.code))
       ;(portfolio.holdings || []).forEach((item) => {
         const existing = byCode.get(item.code) || {
           code: item.code,
@@ -1654,7 +1548,9 @@ export function usePortfolioDerivedData({
           hasIncompleteMetrics: false,
           portfolios: [],
         }
-        const metric = getHoldingDisplayMetric(item)
+        const metric = getHoldingDisplayMetric(
+          leftOut.has(item.code) ? { ...item, integrityIssue: 'missing-price' } : item
+        )
         const holdingValue = metric.value
         const holdingPnl = metric.pnl
         if (metric.hasMissingPrice) {

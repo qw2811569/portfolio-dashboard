@@ -8,12 +8,8 @@ import { calendarDaysBetween, formatTaipeiMonthDayClock } from '../../lib/dateti
 import { normalizeEventType } from '../../lib/eventTypeMeta.js'
 import { displayPortfolioName } from '../../lib/portfolioDisplay.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
-import {
-  aggregateHoldingMetrics,
-  getHoldingDisplayMetric,
-  isMissingPriceLike,
-  isUnpricedAggregate,
-} from '../../lib/holdingDisplayMetrics.js'
+import { getHoldingDisplayMetric, isMissingPriceLike } from '../../lib/holdingDisplayMetrics.js'
+import { hasDayQuote, quotesAnswerToday, summarizeDayValuation } from '../../lib/dayValuation.js'
 import { summarizeHoldingsGlance } from '../../lib/holdingsGlanceMetrics.js'
 import { normalizeHoldings } from '../../lib/holdings.js'
 import {
@@ -36,6 +32,7 @@ import {
   Card,
   formatAsOfMonthDay,
   MarkdownText,
+  QuoteCoverageLine,
   StaleBadge,
   UpstreamHealthBanner,
 } from '../common'
@@ -376,7 +373,8 @@ function resolveTodayInMarketsFreshness(items = []) {
 /**
  * Hero summary — total assets with supporting context
  */
-function buildDashboardRiskLine(holdings = []) {
+function buildDashboardRiskLine(allHoldings = []) {
+  const holdings = allHoldings.filter(hasDayQuote)
   const riskHolding = holdings
     .map((holding) => {
       const metric = getHoldingDisplayMetric(holding)
@@ -408,7 +406,7 @@ function buildDashboardRiskLine(holdings = []) {
     return `${largestHolding.name} 是目前最大部位；今晚先確認論述與資料是否完整。`
   }
 
-  return holdings.length
+  return allHoldings.length
     ? '目前沒有可比較的有效持倉市值，不能據此判定沒有虧損。'
     : '目前沒有持倉部位可供查看。'
 }
@@ -477,6 +475,7 @@ function TodayPnlHero({
   todayRetPct = null,
   todayPnlCoverage = null,
   todayPnlIsStale = false,
+  valuation = null,
   holdings = [],
   portfolioName = '',
   headline = '',
@@ -538,8 +537,12 @@ function TodayPnlHero({
   // negative-cost / zero-cost corruption rows, where the raw `totalVal - totalCost` (pricedValue -
   // costBasis) diverges from the honest aggregate.pnl. `holdings` is the hero's authoritative
   // source; it already drives the cumulative return % on the line below.
-  const cumulativeAggregate = useMemo(() => aggregateHoldingMetrics(holdings), [holdings])
-  const fallbackTotalPnl = cumulativeAggregate.pnl
+  // The panel passes the shared day valuation, so this number, the header and the other pages agree.
+  const cumulativeAggregate = useMemo(
+    () => valuation || summarizeDayValuation(holdings),
+    [valuation, holdings]
+  )
+  const fallbackTotalPnl = cumulativeAggregate.totalPnl
   // 缺價→假損失 (family B): when there is NO live today-P&L and EVERY holding is unpriced, the
   // cumulative P&L is genuinely UNKNOWN — aggregate.pnl is 0, but rendering「累積 P&L $0」is a
   // confident lie (reads as breakeven). Render — instead (muted, per DASHBOARD-LOCK 契約 2 palette).
@@ -547,8 +550,7 @@ function TodayPnlHero({
   const cumulativePnlUnknown =
     !holdingsHaveConfirmedValues ||
     (!holdingsReadConfirmed && holdings.length === 0) ||
-    (!todayPnlHasUsableNumber &&
-      (isUnpricedAggregate(cumulativeAggregate) || cumulativeAggregate.pnl == null))
+    (!todayPnlHasUsableNumber && fallbackTotalPnl == null)
   // 持倉總值 (market value) is UNKNOWN whenever every holding is unpriced — independent of whether a
   // walk-back today-P&L happens to exist — so it guards on isUnpricedAggregate alone. Without this the
   // 4-DCell prints「持倉總值 0」for a total-outage book (a fabricated zero, same family as the P&L lie).
@@ -558,7 +560,7 @@ function TodayPnlHero({
   // old `fallbackTotalPnl / totalCost` put a gifted holding's full value in the numerator over a
   // costed denominator → the same inflation the aggregate fix removed. Reuse the canonical
   // aggregate's retPct (null when no costed basis → hero shows no %, matching '—').
-  const cumulativeReturnPct = cumulativeAggregate.retPct
+  const cumulativeReturnPct = cumulativeAggregate.totalRetPct
   // #46: `較昨日收盤` must divide by yesterday's closing VALUE, not by cost. Dividing today's move
   // by the cost basis answers "how much of my cost did today move", which on a book carrying any
   // unrealized gain reads far larger than the day actually was — and the caption claimed otherwise.
@@ -657,9 +659,11 @@ function TodayPnlHero({
   // DASHBOARD 契約 5: the relative verdict reads only the admitted HPI pair, so the old
   // portfolioLatest／taiexProxy deltas (and the notes that explained why they were withheld) are gone.
   // The coverage note below is about the hero's own today-P&L number, not the comparison.
-  const portfolioIncompleteNote = todayPnlCoverageIncomplete
-    ? `今日報酬資料不全（${todayPnlCoverageCoveredCount}/${todayPnlCoverageExpectedCount} 檔取得收盤價，${todayPnlCoverageMissingCount} 檔未取得），暫不計算整組今日報酬。`
-    : ''
+  // With a partial number on screen, the coverage line beside it says what is missing.
+  const portfolioIncompleteNote =
+    todayPnlCoverageIncomplete && !todayPnlHasUsableNumber
+      ? `今日報酬資料不全（${todayPnlCoverageCoveredCount}/${todayPnlCoverageExpectedCount} 檔取得收盤價，${todayPnlCoverageMissingCount} 檔未取得），暫不計算整組今日報酬。`
+      : ''
   const engineHeadline = useMemo(
     () =>
       buildDashboardHeroHeadline({
@@ -1068,7 +1072,19 @@ function TodayPnlHero({
               },
             },
             `${pnlPctText} · ${pnlPctBasisLabel}`
-          )
+          ),
+        !cumulativePnlUnknown &&
+          h(QuoteCoverageLine, {
+            testId: 'dashboard-pnl-coverage',
+            coveredCount: todayPnlHasUsableNumber
+              ? todayPnlCoverageCoveredCount
+              : cumulativeAggregate.quotedCount,
+            expectedCount: todayPnlHasUsableNumber
+              ? todayPnlCoverageExpectedCount
+              : cumulativeAggregate.quotableCount,
+            resolvedTradingDay,
+            isFallback: asOfIsFallback,
+          })
       ),
       h(
         'p',
@@ -1114,6 +1130,7 @@ function TodayPnlHero({
         attentionCount,
         todayTotalPnl: todayPnlNumber,
         todayPnlHasUsableNumber,
+        todayPnlLeftOutCount: todayPnlCoverageMissingCount,
         todayPnlReadConfirmed,
       }),
       h(
@@ -1133,15 +1150,19 @@ function TodayPnlHero({
           label: '下一步',
           body: '查看既有盤後事件驗證結果',
         }),
+        holdingsReadConfirmed &&
+          holdings.length > 0 &&
+          (!todayPnlHasUsableNumber || todayPnlCoverageIncomplete) &&
+          h(DashboardNextLine, {
+            kind: 'warn',
+            label: '提醒',
+            body:
+              todayPnlCoverageCoveredCount > 0 && todayPnlCoverageMissingCount > 0
+                ? '有部位未計入這個損益讀數，先別把它當成整個組合的變動。'
+                : '先別把不完整的損益讀數當成整個組合的變動。',
+          }),
         holdingsReadConfirmed && holdings.length > 0 && !todayPnlHasUsableNumber
-          ? h(DashboardNextLine, {
-              kind: 'warn',
-              label: '提醒',
-              body:
-                todayPnlCoverageCoveredCount > 0 && todayPnlCoverageMissingCount > 0
-                  ? '有部位未計入這個損益讀數，先別把它當成整個組合的變動。'
-                  : '先別把不完整的損益讀數當成整個組合的變動。',
-            })
+          ? null
           : h(DashboardNextLine, {
               kind: 'warn',
               label: '提醒',
@@ -1874,34 +1895,42 @@ export function DashboardPanel({
     dashboardMetricRead?.dataVersion === metricSelection?.dataVersion &&
     dashboardMetricRead?.status === 'confirmed'
   const quoteMetricDay = toMarketDateString(dashboardMetricRead?.resolvedTradingDay)
-  const quoteMetricComplete = Boolean(
-    metricReadMatches && quoteMetricDay && dashboardMetricRead?.daily?.isFullyCovered
+  const quoteMetricUsable = Boolean(
+    metricReadMatches &&
+    quoteMetricDay &&
+    toNullableNumber(dashboardMetricRead?.daily?.todayTotalPnl) != null
   )
+  // Partial coverage is shown with its count. It is never a reason to blank the number.
   const useHoldingsTodaySummary = Boolean(
     holdingsTodaySummary?.hasAnyPnl &&
-    holdingsTodaySummary?.isFullyCovered &&
-    (!quoteMetricComplete || normalizedHoldingsResolvedTradingDay >= quoteMetricDay)
+    !(quoteMetricUsable && quotesAnswerToday(quoteMetricDay, normalizedHoldingsResolvedTradingDay))
   )
-  const sourceTodayTotalPnl = dashboardMetricRead
-    ? quoteMetricComplete
-      ? dashboardMetricRead.daily.todayTotalPnl
-      : null
-    : todayTotalPnl
   const heroTodayTotalPnl = useHoldingsTodaySummary
     ? holdingsTodaySummary.netPnl
-    : sourceTodayTotalPnl
-  const heroTodayPnlHasPriceData = useHoldingsTodaySummary
-    ? true
     : dashboardMetricRead
-      ? quoteMetricComplete
-      : holdingsTodaySummary?.expectedCount > 0
-        ? holdingsTodaySummary.isFullyCovered
-        : todayPnlHasPriceData
+      ? quoteMetricUsable
+        ? dashboardMetricRead.daily.todayTotalPnl
+        : null
+      : todayTotalPnl
+  // The return needs the prior-close value of the same holdings, which only the quotes carry.
+  const heroTodayRetPct = useHoldingsTodaySummary
+    ? null
+    : quoteMetricUsable
+      ? dashboardMetricRead.daily.todayRetPct
+      : todayRetPct
+  const heroTodayPnlHasPriceData =
+    useHoldingsTodaySummary || (dashboardMetricRead ? quoteMetricUsable : todayPnlHasPriceData)
   const heroTodayPnlIsStale = useHoldingsTodaySummary
     ? false
     : dashboardMetricRead
-      ? !quoteMetricComplete
+      ? !quoteMetricUsable
       : todayPnlIsStale
+  const bookValuation = useMemo(
+    () =>
+      (metricReadMatches && dashboardMetricRead?.valuation) ||
+      summarizeDayValuation(metricHoldings),
+    [metricReadMatches, dashboardMetricRead, metricHoldings]
+  )
   const heroHoldingsDailyReport = useHoldingsTodaySummary ? holdingsDailyReport : null
   const heroResolvedTradingDay = useHoldingsTodaySummary
     ? holdingsResolvedTradingDay
@@ -1954,7 +1983,7 @@ export function DashboardPanel({
   const dailyReadConfirmed =
     holdingsReadConfirmed &&
     (useHoldingsTodaySummary ||
-      quoteMetricComplete ||
+      quoteMetricUsable ||
       (!dashboardMetricRead ? true : holdingsDailyReportFreshness?.status === 'confirmed'))
   // [] and zero aggregates also occur after failed reads. Only the active,
   // completed holdings selection certifies empty; daily PnL stays null.
@@ -2042,8 +2071,9 @@ export function DashboardPanel({
       attentionCount,
       todayTotalPnl: heroTodayTotalPnl,
       todayPnlHasPriceData: heroTodayPnlHasPriceData,
-      todayRetPct,
+      todayRetPct: heroTodayRetPct,
       todayPnlCoverage: heroDailyCoverage,
+      valuation: bookValuation,
       todayPnlIsStale: heroTodayPnlIsStale,
       marketPriceSync,
       portfolioName: displayPortfolioName({ displayName: portfolioName, id: portfolioId }),

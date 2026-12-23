@@ -1508,14 +1508,14 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
   // Phase 6.4 R7 (Codex R6 F2 fix): the drawer bar guard tightened from
   // `Math.round(x) >= 1` (admitted 0.5-0.99 as `$1`) to strict `x >= 1`.
   // Sub-1 targets that round to 1 must now also be suppressed from the bar.
-  it('R7: target=0.7 hides bar tick (was rendered as $1 pre-R7)', () => {
+  it('R7/P-10: target=0.7 renders bar tick with $0.70 (never rounded to $1)', () => {
     useLegalTargetClock()
 
     renderPane({
       ...canonicalDetail,
       valuation: {
         currentPrice: 3.35,
-        targetPrice: 0.7, // Math.round(0.7) = 1, pre-R7 would have rendered "$1"
+        targetPrice: 0.7,
         dividendYield: null,
       },
       targetDossier: {
@@ -1529,10 +1529,12 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
     const valuationGrid = screen.getByTestId('holding-drawer-valuation-grid')
     expect(within(valuationGrid).getByText('$0.70')).toBeInTheDocument()
 
-    // Bar suppresses the target tick (no `[data-marker="target"]`).
+    // P-10: bar preserves exact decimal label for sub-1 targets instead of rounding to $1.
     const barWrap = screen.getByTestId('holding-drawer-price-position-702157')
     const innerBar = barWrap.querySelector('[data-testid="price-position-bar"]')
-    expect(innerBar?.querySelector('[data-marker="target"]')).toBeNull()
+    expect(innerBar?.querySelector('[data-marker="target"]')).toBeTruthy()
+    expect(innerBar?.textContent || '').toContain('$0.70')
+    expect(innerBar?.textContent || '').not.toMatch(/\$1(?![.\d])/)
   })
 
   // Phase 6.4 R6 (Codex R5 P2 fix): tiny-positive target regression test.
@@ -1568,7 +1570,7 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
     const innerBar = barWrap.querySelector('[data-testid="price-position-bar"]')
     expect(innerBar?.querySelector('[data-marker="target"]')).toBeTruthy()
     expect(innerBar?.textContent || '').toContain('$0.40')
-    expect(innerBar?.textContent || '').not.toMatch(/\$0(?:\D|$)/)
+    expect(innerBar?.textContent || '').not.toMatch(/\$0(?![.\d])/)
   })
 
   // Phase 6.4 R5 (Codex R4 P2 finding): zero-cost regression test.

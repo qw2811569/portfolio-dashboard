@@ -913,6 +913,12 @@ describe('components/HoldingsTable', () => {
             value: 9900,
             type: '股票',
             targetPrice: 0.4,
+            targetOrigin: {
+              kind: 'owner-personal',
+              code: '2330',
+              value: 0.4,
+              entryPoint: 'personal-target-field',
+            },
           },
         ]}
         dossierByCode={new Map()}
@@ -923,7 +929,7 @@ describe('components/HoldingsTable', () => {
     expect(bar).toBeInTheDocument()
     expect(bar.querySelector('[data-marker="target"]')).toBeTruthy()
     expect(bar.textContent || '').toContain('$0.40')
-    expect(bar.textContent || '').not.toMatch(/\$0(?:\D|$)/)
+    expect(bar.textContent || '').not.toMatch(/\$0(?![.\d])/)
 
     fetchSpy.mockRestore()
   })

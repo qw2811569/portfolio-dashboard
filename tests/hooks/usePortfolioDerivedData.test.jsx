@@ -596,7 +596,7 @@ describe('usePortfolioDerivedData', () => {
       const event = (id, status) => ({ id, status, stocks: ['聯發科 2454'], title: '虛構事件' })
 
       expect(actionFor(stock, [event('a', 'tracking'), event('b', 'pending')])).toBe(
-        '1 件事件追蹤中，1 件事件待驗證'
+        '1 件事件追蹤中，1 件事件還沒到'
       )
       expect(actionFor(stock, [])).toBe('等法說')
       expect(actionFor({ ...stock, note: '' }, [])).toBe('還沒寫觀察重點')
@@ -629,6 +629,34 @@ describe('usePortfolioDerivedData', () => {
       expect(result.current.overviewPortfolios[0]).toHaveProperty('holdings')
       expect(result.current.overviewPortfolios[0]).toHaveProperty('newsEvents')
       expect(result.current.overviewPortfolios[0]).toHaveProperty('pendingEvents')
+    })
+
+    it('excludes news records from overviewPortfolios pendingEvents and overviewPendingItems', () => {
+      const newsItems = Array.from({ length: 5 }, (_, index) => ({
+        id: `news-${index + 1}`,
+        recordType: 'news',
+        status: 'pending',
+        date: '2026/12/24',
+        title: `新聞 ${index + 1}`,
+      }))
+      const { result } = renderHook(() =>
+        usePortfolioDerivedData(
+          defaultProps({
+            holdings: [{ code: '2330', name: '台積電', qty: 10, cost: 90, price: 100 }],
+            newsEvents: newsItems,
+            marketPriceCache: {
+              prices: {
+                2330: { change: 1, price: 100 },
+              },
+            },
+            portfolioSummaries: [{ id: 'me', name: '我', totalValue: 1000, totalPnl: 100 }],
+          })
+        )
+      )
+
+      expect(result.current.overviewPortfolios[0].pendingEvents).toEqual([])
+      expect(result.current.overviewPortfolios[0].pendingEventsCount).toBe(0)
+      expect(result.current.overviewPendingItems).toEqual([])
     })
 
     it('adds pending event counts and daily compare metrics for overview consumers', () => {

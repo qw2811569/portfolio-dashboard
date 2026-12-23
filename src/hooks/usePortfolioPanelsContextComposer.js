@@ -87,7 +87,9 @@ function resolvePendingEventsCount(portfolio) {
   const explicitCount = toNullableNumber(portfolio?.pendingEventsCount)
   if (explicitCount != null) return explicitCount
 
-  if (Array.isArray(portfolio?.pendingEvents)) return portfolio.pendingEvents.length
+  if (Array.isArray(portfolio?.pendingEvents)) {
+    return portfolio.pendingEvents.filter((event) => event?.recordType !== 'news').length
+  }
 
   return toNullableNumber(portfolio?.pendingEvents) ?? 0
 }

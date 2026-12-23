@@ -1384,7 +1384,9 @@ export function usePortfolioDerivedData({
 
     return (portfolioSummaries || []).map((portfolio) => {
       const snapshot = getPortfolioSnapshot(portfolio.id)
-      const pendingEvents = (snapshot.newsEvents || []).filter((event) => !isClosedEvent(event))
+      const pendingEvents = (snapshot.newsEvents || []).filter(
+        (event) => event?.recordType !== 'news' && !isClosedEvent(event)
+      )
       const valuation = readDayValuation(
         snapshot.holdings,
         marketPriceCache,
@@ -1693,7 +1695,7 @@ export function usePortfolioDerivedData({
         const action =
           [
             trackingCount > 0 ? `${trackingCount} 件事件追蹤中` : '',
-            pendingCount > 0 ? `${pendingCount} 件事件待驗證` : '',
+            pendingCount > 0 ? `${pendingCount} 件事件還沒到` : '',
           ]
             .filter(Boolean)
             .join('，') ||

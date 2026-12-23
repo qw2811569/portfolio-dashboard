@@ -559,6 +559,7 @@ export function buildDailyEventCollections({
     (change) => change.changePct != null && Math.abs(change.changePct) > 3
   )
   const needsReview = pendingEvents.filter((event) => {
+    if (event?.recordType === 'news') return false
     if (!String(event?.date || '').match(/^\d{4}\/\d{2}/)) return false
     return event.date <= today
   })

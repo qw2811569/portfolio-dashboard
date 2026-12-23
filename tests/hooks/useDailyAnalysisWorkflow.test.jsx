@@ -15,6 +15,10 @@ import { inferAnalysisStatus } from '../../src/lib/analysisStatus.js'
 import { DAILY_REPORT_USABLE_TIER, getReportUsableTier } from '../../src/lib/dailyReportContract.js'
 import { normalizeDailyReportEntry } from '../../src/lib/reportUtils.js'
 import {
+  AI_NOT_CONFIGURED_CODE,
+  AI_NOT_CONFIGURED_MESSAGE,
+} from '../../src/lib/safeErrorMessage.js'
+import {
   isSemanticFailure,
   requestStockSignalsBatchWithRetry,
   requestStockSignalsBatchWithSplitFallback,
@@ -4077,5 +4081,60 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
       reason: 'probe-cooldown',
     })
     expect(fetchStockDossierData).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns AI_NOT_CONFIGURED without writing report or history when AI key is missing', async () => {
+    const payload = { code: AI_NOT_CONFIGURED_CODE, error: AI_NOT_CONFIGURED_MESSAGE }
+    const fetchMock = vi.fn(async (input) => {
+      if (String(input).includes('/api/analyze')) {
+        return {
+          ok: false,
+          status: 503,
+          headers: { get: () => 'application/json' },
+          clone: () => ({ text: async () => JSON.stringify(payload) }),
+          json: async () => payload,
+        }
+      }
+      return { ok: true, status: 200, json: async () => ({}) }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const setDailyReport = vi.fn()
+    const setAnalysisHistory = vi.fn()
+    const setAnalyzing = vi.fn()
+    const setAnalyzeStep = vi.fn()
+    const setSaved = vi.fn()
+
+    const { result } = renderHook(() =>
+      useDailyAnalysisWorkflow(
+        createMinimalDailyWorkflowOptions({
+          getMarketQuotesForCodes: async () => ({
+            2330: { price: 905, yesterday: 900, change: 5, changePct: 0.56 },
+          }),
+          canUseCloud: true,
+          setDailyReport,
+          setAnalysisHistory,
+          setAnalyzing,
+          setAnalyzeStep,
+          setSaved,
+        })
+      )
+    )
+
+    let outcome
+    await act(async () => {
+      outcome = await result.current.runDailyAnalysis({ triggerSource: 'manual' })
+    })
+
+    expect(outcome).toMatchObject({ ok: false, reason: AI_NOT_CONFIGURED_CODE })
+    expect(setDailyReport).not.toHaveBeenCalled()
+    expect(setAnalysisHistory).not.toHaveBeenCalled()
+    expect(setAnalyzing).toHaveBeenCalledWith(false)
+    expect(setAnalyzeStep).toHaveBeenCalledWith('')
+    expect(setSaved).toHaveBeenCalledWith(AI_NOT_CONFIGURED_MESSAGE)
+    const saveCalls = fetchMock.mock.calls.filter(
+      ([, init]) => typeof init?.body === 'string' && init.body.includes('save-analysis')
+    )
+    expect(saveCalls).toHaveLength(0)
   })
 })

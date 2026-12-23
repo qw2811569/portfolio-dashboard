@@ -290,6 +290,19 @@ describe('fixed-format closing analysis end-to-end (offline, no AI key)', () => 
       reason: 'datasets_not_ready',
       reportId: prelim.id,
     })
+    const midHistory = await readRecentAnalysisHistory()
+    expect(midHistory).toHaveLength(1)
+    expect(midHistory[0].id).toBe(prelim.id)
+    expect(midHistory[0].analysisStage).toBe('t0-preliminary')
+    expect(midHistory[0].dataCoverage).toMatchObject({
+      closeCoveredCount: 3,
+      closeExpectedCount: 3,
+      chipsCoveredCount: 2,
+      chipsExpectedCount: 3,
+      chipsDate: '2026-12-23',
+    })
+    expect(midHistory[0].generatedAt).toBe(new Date('2026-12-23T22:50:00+08:00').toISOString())
+    expect(midHistory[0].generatedAt).not.toBe(prelim.generatedAt)
 
     // All 3/3 chips finish arriving before 22:55 confirm -> upgrades to t1-confirmed with SAME id
     await writeChipsSnapshot('2026-12-23', {

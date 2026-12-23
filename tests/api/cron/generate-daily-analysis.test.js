@@ -3433,15 +3433,22 @@ describe('api/cron/generate-daily-analysis', () => {
   // SUCCESS marker that never called markCronOutcome (and, with no prior marker, invented lastSuccessAt=now).
   // So the produced:false + call-count assertions can only pass on the new wiring.
   it('records a FAILED marker (produced:false) when stale_snapshot hits AI mode or close_price_not_today hits default fixed mode', async () => {
+    const localDataDir = await fsPromises.mkdtemp(
+      path.join(os.tmpdir(), 'daily-analysis-close-stale-')
+    )
     const savedEnv = {
       BLOB_READ_WRITE_TOKEN: process.env.BLOB_READ_WRITE_TOKEN,
       CRON_SECRET: process.env.CRON_SECRET,
       STORAGE_PRIMARY_SNAPSHOT_PORTFOLIO_STATE:
         process.env.STORAGE_PRIMARY_SNAPSHOT_PORTFOLIO_STATE,
+      PD_STORAGE_LOCAL_ONLY: process.env.PD_STORAGE_LOCAL_ONLY,
+      STORAGE_LOCAL_DATA_DIR: process.env.STORAGE_LOCAL_DATA_DIR,
     }
     process.env.BLOB_READ_WRITE_TOKEN = 'rc2-test-blob-token'
     process.env.CRON_SECRET = HANDLER_CRON_SECRET
     process.env.STORAGE_PRIMARY_SNAPSHOT_PORTFOLIO_STATE = 'vercel'
+    process.env.PD_STORAGE_LOCAL_ONLY = '1'
+    process.env.STORAGE_LOCAL_DATA_DIR = localDataDir
 
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(RUN_AT_1430_TPE)
@@ -3453,6 +3460,65 @@ describe('api/cron/generate-daily-analysis', () => {
     const staleUploadedAt = new Date(RUN_AT_1430_TPE.getTime() - 25 * 60 * 60 * 1000).toISOString()
 
     try {
+      // 1. Default handler (mode: 'fixed') does not read daily-snapshot; stale close price
+      // (only 2026-06-04 on disk while today is 2026-06-05) is the equivalent failure path
+      // and must return HTTP 500 + markCronOutcome({ produced: false }).
+      const { LEGACY_HOLDINGS_KEY, portfolioHoldingsStore } =
+        await import('../../../api/_lib/brain-store.js')
+      const { writeClosePrices } = await import('../../../api/_lib/close-price-store.js')
+      await portfolioHoldingsStore.write(LEGACY_HOLDINGS_KEY, [
+        { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
+      ])
+      await writeClosePrices('2026-06-04', {
+        date: '2026-06-04',
+        asOf: '2026-06-04T13:30:00+08:00',
+        basis: 'shioaji-raw',
+        prices: {
+          2330: {
+            close: 1000,
+            previousClose: 990,
+            ts: '2026-06-04T13:30:00+08:00',
+            exchange: 'TSE',
+          },
+        },
+        errors: [],
+        meta: {
+          source: 'shioaji',
+          sourceUniverse: 'active',
+          collector: 'fixture',
+          collectedAt: '2026-06-04T14:00:00.000Z',
+          universeCount: 1,
+          trackedTotal: 1,
+          skippedNonEquity: 0,
+          noDataSkips: 0,
+          noDataSkipCodes: [],
+          diagnostics: 0,
+          priceCount: 1,
+          errorCount: 0,
+          readOnly: { SHIOAJI_READONLY: 'true', SHIOAJI_ALLOW_ORDER: 'false' },
+        },
+      })
+      const handler = (await import('../../../api/cron/generate-daily-analysis.js')).default
+      const res = createResDouble()
+      await handler(createAuthorizedHandlerRequest(), res)
+      expect(res.statusCode).toBe(500)
+      expect(res.body).toMatchObject({
+        ok: false,
+        processed: 1,
+        skipped: 1,
+        reasons: { close_price_not_today: 1 },
+      })
+      expect(markCronOutcomeMock).toHaveBeenCalledTimes(1)
+      expect(markCronOutcomeMock).toHaveBeenCalledWith(
+        'generate-daily-analysis',
+        expect.objectContaining({ produced: false })
+      )
+      expect(markCronOutcomeMock).not.toHaveBeenCalledWith(
+        'generate-daily-analysis',
+        expect.objectContaining({ produced: true })
+      )
+
+      // 2. Explicit mode: 'ai' still returns the stale_snapshot whole-run skip when snapshot >24h old.
       const { generateDailyAnalyses } = await import('../../../api/cron/generate-daily-analysis.js')
       const summary = await generateDailyAnalyses({
         now: RUN_AT_1430_TPE,
@@ -3479,6 +3545,7 @@ describe('api/cron/generate-daily-analysis', () => {
       vi.useRealTimers()
       blobListMock.mockImplementation(BLOB_STORE_EMPTY_LIST)
       blobGetMock.mockImplementation(() => null)
+      await fsPromises.rm(localDataDir, { recursive: true, force: true })
       for (const key of Object.keys(savedEnv)) {
         if (savedEnv[key] == null) delete process.env[key]
         else process.env[key] = savedEnv[key]

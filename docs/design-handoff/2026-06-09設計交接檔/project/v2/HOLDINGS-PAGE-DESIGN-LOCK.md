@@ -150,6 +150,8 @@
 
 **清單篩選不改頁首總計（2026-12-24 補 · H-2）**：`未實現累積`／`本日損益` 與 `holdings-glance-coverage` 永遠計算整個組合（`sourceHoldings`；`insider-compressed` 模式為 `tableHoldings`），清單檢視套用篩選只縮小下方表格列，不得讓頁首總計在標題未變的情況下變成篩選子集。
 
+**法人動向日期（2026-12-24 補 · P-7）**：抽屜「法人動向 · 5 日」的 `三大法人 5 日累計` 在 `institutionalFlow.lastUpdated`（或 `series` 最後一筆日期）已知時，緊接顯示 `（截至 M/D）`（`[data-testid="holding-drawer-flow-as-of"]`）。
+
 **列上的標籤與展開列第三欄**：標籤只由停損規則（停損／驗證）或報酬率門檻（順風）決定；「本週主力」退役，因為它只看累積報酬率與排在第一列，沒有任何本週或主力的資料。第三欄印使用者自己寫的買進理由，kicker 是「買進理由」，不掛「AI 觀察 · 收盤分析提取」；沒寫時印「{名稱} 還沒寫買進理由。從買進到現在 {報酬率}。」，沒有當天報價時後半句改成「沒有當天報價，損益先不算。」。
 
 **Test**：`tests/components/holdingsPanel.test.jsx`、`tests/components/HoldingsTable.test.jsx`、`tests/components/holdingsAggregateOnlyPanel.test.jsx`、`tests/hooks/dayValuationFourPlaces.test.jsx`。

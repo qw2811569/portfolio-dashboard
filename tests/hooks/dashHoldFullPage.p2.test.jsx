@@ -346,4 +346,25 @@ describe('B-fix-13 Section 2 full-page checks (H-17, H-2, P-7, P-16, P-17)', () 
     expect(within(hold()).getByTestId('holdings-glance-net-value').textContent).toBe(netBefore)
     expect(within(hold()).getByTestId('holdings-glance-coverage').textContent).toBe(coverageBefore)
   })
+
+  it('P-7: shows the as-of date next to the 5-day institutional flow summary in the drawer', async () => {
+    await openPages({
+      over: {
+        institutional: weekdays(5, '2026-12-10').map((date, i) => ({
+          date,
+          foreign: 100000 * (i + 1),
+          investment: 0,
+          dealer: 0,
+        })),
+      },
+    })
+
+    await tap(within(hold()).getByTestId('holdings-glance-spectrum-bar-9902'), 160)
+    const pane = document.querySelector('[data-testid^="holding-detail-pane"]')
+    expect(pane).toBeTruthy()
+    expect(within(pane).getByText('三大法人 5 日累計 +1,500 張')).toBeInTheDocument()
+    expect(within(pane).getByTestId('holding-drawer-flow-as-of')).toHaveTextContent(
+      '（截至 12/10）'
+    )
+  })
 })

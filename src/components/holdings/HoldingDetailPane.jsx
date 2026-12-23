@@ -1624,12 +1624,34 @@ function RiskChip({ chip }) {
   )
 }
 
-function FlowBars({ values, total5d = null }) {
+/**
+ * @param {HoldingFlow | null | undefined} flow
+ * @returns {string | null}
+ */
+function resolveFlowLastUpdated(flow) {
+  const direct = normalizeText(flow?.lastUpdated)
+  if (direct) return direct
+  const series = Array.isArray(flow?.series) ? flow.series : []
+  for (let i = series.length - 1; i >= 0; i -= 1) {
+    const row = series[i]
+    if (row && typeof row === 'object' && 'date' in row) {
+      const candidate = normalizeText(/** @type {UnknownRecord} */ (row).date)
+      if (candidate) return candidate
+    }
+  }
+  return null
+}
+
+/**
+ * @param {{ values: number[], total5d?: number | null, lastUpdated?: string | null }} props
+ */
+function FlowBars({ values, total5d = null, lastUpdated = null }) {
   const fallbackTotal = values.reduce((sum, value) => sum + value, 0)
   const explicitTotal = toNullableNumber(total5d)
   const total = explicitTotal == null ? fallbackTotal : explicitTotal
   const roundedTotal = roundForSignedDisplay(total, 0) ?? 0
   const maxAbs = Math.max(1, ...values.map((value) => Math.abs(value)))
+  const asOfLabel = formatAsOfMonthDay(lastUpdated)
   return (
     <>
       <div className="holding-drawer-flow-bars" aria-hidden="true">
@@ -1653,8 +1675,13 @@ function FlowBars({ values, total5d = null }) {
         })}
       </div>
       <div className="num holding-drawer-flow-summary">
-        三大法人 5 日累計 {roundedTotal >= 0 ? '+' : '−'}
-        {Math.abs(roundedTotal).toLocaleString('zh-TW')} 張
+        <span>
+          三大法人 5 日累計 {roundedTotal >= 0 ? '+' : '−'}
+          {Math.abs(roundedTotal).toLocaleString('zh-TW')} 張
+        </span>
+        {asOfLabel ? (
+          <span data-testid="holding-drawer-flow-as-of">（截至 {asOfLabel}）</span>
+        ) : null}
       </div>
     </>
   )
@@ -2469,7 +2496,11 @@ export default function HoldingDetailPane(props) {
 
           <DSection caps="法人動向 · 5 日">
             {hasFlowData ? (
-              <FlowBars values={flowValues} total5d={detail.institutionalFlow?.total5d} />
+              <FlowBars
+                values={flowValues}
+                total5d={detail.institutionalFlow?.total5d}
+                lastUpdated={resolveFlowLastUpdated(detail.institutionalFlow)}
+              />
             ) : (
               <p className="holding-drawer-empty-copy" data-testid="holding-drawer-flow-empty">
                 {EMPTY_FLOW_COPY}

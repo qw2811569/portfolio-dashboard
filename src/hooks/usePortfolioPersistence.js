@@ -910,16 +910,14 @@ export function usePortfolioPersistence({
           }
           return projectedHistory
         }
+        persistProjectedHistory(uniqueHistory)
         if (token) {
           // Commit the accepted value synchronously; a later React updater must not
           // write an old request after an edit or a portfolio navigation.
-          persistProjectedHistory(uniqueHistory)
           setAnalysisHistory(uniqueHistory)
         } else {
           setAnalysisHistory((prev) =>
-            persistProjectedHistory(
-              normalizeAnalysisHistoryEntries([...(prev || []), ...historyRows])
-            )
+            normalizeAnalysisHistoryEntries([...(prev || []), ...historyRows])
           )
         }
         setAnalysisHistoryStatus(

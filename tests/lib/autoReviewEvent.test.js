@@ -4,6 +4,7 @@ import {
   buildEventStockOutcomes,
   eventDirectionsMatch,
   inferEventActual,
+  isAutoNeutralEvent,
   normalizeEventDirectionLabel,
   normalizeEventRecord,
 } from '../../src/lib/eventUtils.js'
@@ -202,5 +203,41 @@ describe('autoReviewEvent', () => {
       autoClosedReason: '日期已過，沒有寫預測，不判對錯',
       verificationStatus: 'not-applicable',
     })
+  })
+
+  it('C-fix-15 item 2: classifies active tracking events without pred as events instead of news', () => {
+    const tracked = normalizeEventRecord({
+      id: 'partial-dated',
+      title: 'synthetic',
+      date: '2026-10-13',
+      trackingStart: '2026/10/13',
+      status: 'tracking',
+      stocks: ['3443 mock'],
+      priceAtEvent: { 3443: 210 },
+      priceHistory: [],
+    })
+    expect(tracked.recordType).toBe('event')
+    expect(tracked.status).toBe('tracking')
+    expect(isAutoNeutralEvent(tracked)).toBe(false)
+
+    const plainNews = normalizeEventRecord({
+      id: 'plain-news',
+      title: '市場快訊',
+      date: '2026-10-13',
+      status: 'pending',
+      stocks: ['2330 台積電'],
+    })
+    expect(plainNews.recordType).toBe('news')
+
+    const explicitNews = normalizeEventRecord({
+      id: 'explicit-news',
+      title: '新聞',
+      date: '2026-10-13',
+      recordType: 'news',
+      status: 'tracking',
+      trackingStart: '2026/10/13',
+      priceAtEvent: { 2330: 100 },
+    })
+    expect(explicitNews.recordType).toBe('news')
   })
 })

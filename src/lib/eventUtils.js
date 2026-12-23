@@ -609,7 +609,7 @@ export function normalizeEventRecord(event) {
   const recordType =
     event.recordType === 'news' || event.recordType === 'event'
       ? event.recordType
-      : event.pred
+      : event.pred || status === 'tracking' || event.trackingStart || priceAtEvent
         ? 'event'
         : 'news'
 

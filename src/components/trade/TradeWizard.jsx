@@ -130,6 +130,8 @@ export default function TradeWizard({
   const [disclaimerModalOpen, setDisclaimerModalOpen] = useState(false)
   const [disclaimerChecked, setDisclaimerChecked] = useState(false)
   const applyingRef = useRef(false)
+  const stageRef = useRef(null)
+  const prevStepRef = useRef(step)
   const [frozenPreview, setFrozenPreview] = useState(null)
   // B-NEW-001 (full-sweep 2026-05-25): Step 2 free-text note. Lives
   // here so the value survives back/next navigation between steps
@@ -142,6 +144,12 @@ export default function TradeWizard({
   const uploadUrlRef = useRef('')
 
   useEffect(() => () => revokePreviewUrl(uploadUrlRef.current), [])
+
+  useEffect(() => {
+    if (prevStepRef.current === step) return
+    prevStepRef.current = step
+    stageRef.current?.scrollIntoView?.({ block: 'start', behavior: 'auto' })
+  }, [step])
 
   // The page may stay open past midnight, so today is asked for again every minute.
   const [, readDayAgain] = useReducer((count) => count + 1, 0)
@@ -479,7 +487,11 @@ export default function TradeWizard({
         </div>
       ) : null}
 
-      <div className="trade-stage" data-trade-step={TRADE_STEP_KEYS[step - 1] || 'upload'}>
+      <div
+        ref={stageRef}
+        className="trade-stage"
+        data-trade-step={TRADE_STEP_KEYS[step - 1] || 'upload'}
+      >
         {step === 1 ? (
           <TradeWizardStep1Upload
             parsing={parsing}

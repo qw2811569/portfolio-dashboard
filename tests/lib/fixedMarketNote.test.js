@@ -11,6 +11,7 @@ import {
   summarizeFixedMarketNote,
 } from '../../src/lib/fixedMarketNote.js'
 import { readDayValuation } from '../../src/lib/dayValuation.js'
+import { applyTradeEntryToHoldings } from '../../src/lib/holdings.js'
 
 const DATA_DATE = '2026-12-22'
 
@@ -1694,5 +1695,29 @@ describe('fixedMarketNote', () => {
     expect(insiderMissing.some((line) => line.includes('除權息，漲跌和損益'))).toBe(false)
     expect(JSON.stringify(insider)).not.toContain('聯發科')
     expect(JSON.stringify(insider)).not.toContain('2454')
+  })
+
+  it('values a first-time 006208 ETF buy (1,000 shares @ close 120) at 120,000 in the fixed note', () => {
+    const d = '2026-12-22'
+    const holdings = applyTradeEntryToHoldings([], {
+      action: '買進',
+      code: '006208',
+      name: '富邦台50',
+      qty: 1000,
+      price: 118,
+    })
+    expect(holdings[0].type).toBe('ETF')
+    const note = buildFixedMarketNote({
+      kind: 'closing',
+      dataDate: d,
+      holdings,
+      closePrices: { '006208': { close: 120, previousClose: 119, asOf: d } },
+    })
+    expect(note.blocks.find((b) => b.id === 'summary').text).toContain('1/1 檔有報價')
+    const marketValue = note.blocks
+      .find((b) => b.id === 'stats')
+      .items.find((item) => item.key === 'marketValue')
+    expect(marketValue.rawValue).toBe(120000)
+    expect(marketValue.value).toBe('120,000')
   })
 })

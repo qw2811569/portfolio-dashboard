@@ -257,6 +257,50 @@ describe('lib/holdings.js', () => {
       expect(withWarrant.find((row) => row.code === '053848')?.type).toBe('權證')
     })
 
+    it('classifies 00-prefixed ETFs (006208, 00981A, 0050) as ETF before 6-digit warrant rules', () => {
+      let rows = applyTradeEntryToHoldings([], {
+        action: '買進',
+        code: '006208',
+        name: '富邦台50',
+        qty: 1000,
+        price: 120,
+      })
+      rows = applyTradeEntryToHoldings(rows, {
+        action: '買進',
+        code: '00981A',
+        name: '示範主動ETF',
+        qty: 1000,
+        price: 15,
+      })
+      rows = applyTradeEntryToHoldings(rows, {
+        action: '買進',
+        code: '0050',
+        name: '元大台灣50',
+        qty: 1000,
+        price: 185,
+      })
+      rows = applyTradeEntryToHoldings(rows, {
+        action: '買進',
+        code: '030001',
+        name: '示範權證甲',
+        qty: 1000,
+        price: 1.5,
+      })
+      rows = applyTradeEntryToHoldings(rows, {
+        action: '買進',
+        code: '070001',
+        name: '示範權證乙',
+        qty: 1000,
+        price: 2.0,
+      })
+
+      expect(rows.find((row) => row.code === '006208')?.type).toBe('ETF')
+      expect(rows.find((row) => row.code === '00981A')?.type).toBe('ETF')
+      expect(rows.find((row) => row.code === '0050')?.type).toBe('ETF')
+      expect(rows.find((row) => row.code === '030001')?.type).toBe('權證')
+      expect(rows.find((row) => row.code === '070001')?.type).toBe('權證')
+    })
+
     it('includes buy-side fee and tax in the new holding cost basis', () => {
       const after = applyTradeEntryToHoldings([], {
         action: '買進',

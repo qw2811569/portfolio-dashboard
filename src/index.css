@@ -5610,6 +5610,7 @@ textarea {
 
 .trade-stage {
   margin-top: 40px;
+  scroll-margin-top: calc(88px + env(safe-area-inset-top));
 }
 
 .trade-disclaimer-dialog {

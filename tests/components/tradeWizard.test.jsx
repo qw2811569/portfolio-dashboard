@@ -2135,5 +2135,35 @@ describe('components/TradeWizard', () => {
         '確認排除 1 筆並重新預覽'
       )
     })
+
+    it('scrolls the step stage into view once on every step transition and never on initial mount', async () => {
+      const originalScrollIntoView = Element.prototype.scrollIntoView
+      const scrollSpy = vi.fn()
+      Element.prototype.scrollIntoView = scrollSpy
+      try {
+        render(<PD63Host />)
+        // Initial mount on step 1 must not scroll.
+        expect(scrollSpy).toHaveBeenCalledTimes(0)
+
+        // Step 1 -> 2 (parse)
+        parseText('2026/12/23 買進 2330 台積電 1000股 950元')
+        expect(scrollSpy).toHaveBeenCalledTimes(1)
+
+        // Step 2 -> 3 (preview)
+        checkRowsAndPreview()
+        expect(scrollSpy).toHaveBeenCalledTimes(2)
+
+        // Step 3 -> 4 (apply)
+        fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+        await screen.findByTestId('trade-wizard-applied')
+        expect(scrollSpy).toHaveBeenCalledTimes(3)
+
+        // Step 4 -> 1 (reset)
+        fireEvent.click(screen.getByRole('button', { name: /再上傳一筆/ }))
+        expect(scrollSpy).toHaveBeenCalledTimes(4)
+      } finally {
+        Element.prototype.scrollIntoView = originalScrollIntoView
+      }
+    })
   })
 })

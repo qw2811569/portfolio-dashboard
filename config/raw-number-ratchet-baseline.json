@@ -30,7 +30,7 @@
     },
     {
       "file": "src/components/Header.jsx",
-      "sourceHash": "3d09bfff8d87bdf2c470cc8f49d9e69bcb0663b77267cb060b89b0e106944ae9"
+      "sourceHash": "8ccba4848768b6e0766871b52de5e361de037b06552559a7c5cf0bf3526671d6"
     },
     {
       "file": "src/components/HoldingsSyncConflictBanner.jsx",
@@ -149,6 +149,10 @@
       "sourceHash": "f59891c74b3ecc5acfea60ce4dc3d04eec95085bc6afe8a092f57b2ccd58a9b1"
     },
     {
+      "file": "src/components/common/QuoteCoverageLine.jsx",
+      "sourceHash": "047dfb482f37e98596bf5ad140c4baf509fc551c82aa409418a834ee70c4d6f8"
+    },
+    {
       "file": "src/components/common/Skeleton.jsx",
       "sourceHash": "7c07ecb0f619438f7189eef0eb2af44ffa4e075a161da303b7a4a10fa8ebdc2f"
     },
@@ -174,7 +178,7 @@
     },
     {
       "file": "src/components/common/index.js",
-      "sourceHash": "0a6ab22eb4dae0ea225a81c36573fb7743e971858e3cd4080b9e6df2c49fc5db"
+      "sourceHash": "81d3f02426efc9b04477538b08e26580e626ef0cb8300312c8adf3eb2b164317"
     },
     {
       "file": "src/components/common/useModalFocusTrap.js",
@@ -230,7 +234,7 @@
     },
     {
       "file": "src/components/holdings/HoldingsAggregateOnlyPanel.jsx",
-      "sourceHash": "4f39149f4cce96d1c61e804cd6b0f024155f7fabbd520eed633b58e56c2e31d2"
+      "sourceHash": "abff9dd698652d9a8d8cec0464a0e2c221f0993901cb910ca00d3fbf9a8d38bb"
     },
     {
       "file": "src/components/holdings/HoldingsFilterChipBar.jsx",
@@ -246,11 +250,11 @@
     },
     {
       "file": "src/components/holdings/HoldingsPanel.jsx",
-      "sourceHash": "e728e037cdc404bc0fcdf95574aea092af78939548fdb9fc0ae1361cab886969"
+      "sourceHash": "76dd6dbe536851e216e5d1505d181e0ea33740fc7b1d34ad160bd6d6180fc035"
     },
     {
       "file": "src/components/holdings/HoldingsPanelChunk.jsx",
-      "sourceHash": "8e603d649c8347a5f56a1c5c8859d8d5595682444438b8944354789d76a3acc6"
+      "sourceHash": "46fe45cc3da89a169dd1c63ef5eb1372d0161d0641626cf958baa002050d2bd5"
     },
     {
       "file": "src/components/holdings/HoldingsRightRail.jsx",
@@ -262,7 +266,7 @@
     },
     {
       "file": "src/components/holdings/HoldingsTable.jsx",
-      "sourceHash": "4097b057e00ff51fc5b49472c3b1658561fee5c782ee5147f74afbbae7096845"
+      "sourceHash": "8e835d0e799ab64fbc01a3b448bac92be76e72f717c30c21fc7af6e0e35a8171"
     },
     {
       "file": "src/components/holdings/HoldingsTopWinLoss.jsx",
@@ -278,7 +282,7 @@
     },
     {
       "file": "src/components/holdings/PortfolioHealthCheck.jsx",
-      "sourceHash": "5f12c5a7f2cfea56d7069166da829684a22edd4eb0f680437ff03c8f6fa1f5e8"
+      "sourceHash": "f2c40a9a5852d39be5a6190bac1b59aee506e1a998565b9baac6f4986882f95e"
     },
     {
       "file": "src/components/holdings/PricePositionBar.jsx",
@@ -370,11 +374,11 @@
     },
     {
       "file": "src/components/overview/DashboardHeroMetrics.jsx",
-      "sourceHash": "654ad1419a1f26004a3f38ae9ad42eb63a8fffeb83739a1c3b273ea0f5ccca05"
+      "sourceHash": "dddc36d05eb9ae1f96163d513b89dd5a320960764d86313a2cdda276fe1cbed7"
     },
     {
       "file": "src/components/overview/DashboardPanel.jsx",
-      "sourceHash": "2b5a0f4b405f0619564988d7609339e09dac9ecb9f9c3e4691126bad68e41adf"
+      "sourceHash": "15f2bb2ec2c594625e519f99352986b1f51dd85363b339152c5ea5d8f82b178c"
     },
     {
       "file": "src/components/overview/KpiCards.jsx",
@@ -382,7 +386,7 @@
     },
     {
       "file": "src/components/overview/OverviewPanel.jsx",
-      "sourceHash": "ede569712087ce80927d32c3d4c0fe828c09029e94603706eb283e60d8fd67f2"
+      "sourceHash": "10f3fc29e097bf5e78b209b5a70047222053e6733582ef68a472b9cad5cc0424"
     },
     {
       "file": "src/components/overview/PrincipleCards.jsx",
@@ -602,11 +606,11 @@
     },
     {
       "file": "src/components/watchlist/WatchlistPanel.jsx",
-      "sourceHash": "08914d55eeba739f657ec3aa890388f4049038c034efe33dc0ebe928d7a165cc"
+      "sourceHash": "d7bce516f7daae4532be051fc5122c1f4b92993bda53d99d5f8f6c8d729d123f"
     },
     {
       "file": "src/components/watchlist/WatchlistRow.jsx",
-      "sourceHash": "862c346024d512b91bb7cae6965bd7fe05cc88f22fef7b6836bbb510b81b8284"
+      "sourceHash": "8c55ac39986dfb76c9f9f93ef1a6e472c383e99d6fc52ce9184e38b13daa76fa"
     },
     {
       "file": "src/components/watchlist/index.js",
@@ -658,7 +662,7 @@
     },
     {
       "file": "src/hooks/useAppRuntimeComposer.boot.js",
-      "sourceHash": "967c3629295b4013aa3435b78f4a35e2fd6ab7b5c572ec0cafd8647b7eb69513"
+      "sourceHash": "88e024fb81e953a0aa7194d70661255248dff81911d2047497d15b50e7440d2f"
     },
     {
       "file": "src/hooks/useAppRuntimeComposer.derived.js",
@@ -686,7 +690,7 @@
     },
     {
       "file": "src/hooks/useAppRuntimeCoreLifecycle.js",
-      "sourceHash": "85bcf4f072c5a7e7e84681e44ac56c580a60d010610677dd014d4ac671ccffa0"
+      "sourceHash": "c6dad87fad9ea73d8d23d6374da43b9e0c16546f8d2b927949b7ebe63eb7db92"
     },
     {
       "file": "src/hooks/useAppRuntimeHeaderProps.js",
@@ -822,7 +826,7 @@
     },
     {
       "file": "src/hooks/useMarketData.js",
-      "sourceHash": "c85d94dac8581cddde22a8c92c4ebd886e7abe9632ccbe8b2dde26edf8974225"
+      "sourceHash": "c0f50228fc6344ceee067c5ff792a1f63842ec748865a127d2db270aeb86893c"
     },
     {
       "file": "src/hooks/useMorningNoteRuntime.js",
@@ -838,7 +842,7 @@
     },
     {
       "file": "src/hooks/usePortfolioDerivedData.js",
-      "sourceHash": "13b1b7909523130fea1cfbb1850a83dde9e0f8da851e0f3a38ec26416dbe33e6"
+      "sourceHash": "95a7e94f114c5da6004d04a19b67c9b427842433abc8fc105f598f2f4fc944d6"
     },
     {
       "file": "src/hooks/usePortfolioDossierActions.js",
@@ -846,11 +850,11 @@
     },
     {
       "file": "src/hooks/usePortfolioManagement.js",
-      "sourceHash": "1cd0a20741b86c87e1b01eb16cc13c243292730946ba4b7444bacbefa0b5d622"
+      "sourceHash": "1f7bcb901a0ac35de1526e143f89728fca9035374eb7e778d9286b7055fd2e8a"
     },
     {
       "file": "src/hooks/usePortfolioPanelsContextComposer.js",
-      "sourceHash": "e7a8df6efd3d0671adba16fd20c3317d606d211fac33d8e2f8ed7131342fffe8"
+      "sourceHash": "fe7e5863d6321f6cb0ba698a1f43c04da17b0e4f993b5fa6ea4934059f1c27be"
     },
     {
       "file": "src/hooks/usePortfolioPersistence.js",
@@ -951,10 +955,6 @@
     {
       "file": "src/lib/accuracyGate.js",
       "sourceHash": "1a003fa22e0cbacbe67c8a66499eb4fb6d51d2de29f038bb4e2e62a1cfcece52"
-    },
-    {
-      "file": "src/lib/accuracyGateDisplayConfidence.js",
-      "sourceHash": "8fa4dceb81d1cf39e8341548c81b8dd1829d8d5a8f7c0edc397f3044935248f3"
     },
     {
       "file": "src/lib/accuracyGateUi.js",
@@ -1178,11 +1178,11 @@
     },
     {
       "file": "src/lib/dashboardHeadlineEngine.js",
-      "sourceHash": "e98dd349efb81215ccf44d77b1814a7936fbc067a98932153a0fc29b2e96e39b"
+      "sourceHash": "c70766f37c2e2753991a11e7a45857c60a55e9a23f31e82b8ec9d99c817f1793"
     },
     {
       "file": "src/lib/dashboardMetricMeaning.js",
-      "sourceHash": "90bbf6d66c3260ba5d36812e508c31b9d627267ee53ff0494e9dbe8a2ea2aa8e"
+      "sourceHash": "4a8b555827c8f839aaa38f97fab5d874d151b0e1dc6dc1e833a9d9d4d896a065"
     },
     {
       "file": "src/lib/dashboardWeeklyHitRate.js",
@@ -1287,6 +1287,10 @@
     {
       "file": "src/lib/datetime.js",
       "sourceHash": "50640feb33b353ac7d866854bc60a7add4e56ef378d2a56d18775287d3e052d4"
+    },
+    {
+      "file": "src/lib/dayValuation.js",
+      "sourceHash": "3fa60663090cc893b5203a35dfdae26e9701ade55f7bc4090f4e710823f6cb73"
     },
     {
       "file": "src/lib/dossierCompleteness.js",
@@ -1410,7 +1414,7 @@
     },
     {
       "file": "src/lib/holdingsGlanceMetrics.js",
-      "sourceHash": "fdf977af0757982d93d583879a30fb17ca0840547d8e3dd0646388eee8f12d21"
+      "sourceHash": "6e6c376b047752c82e7745b6d6eaaa60f85e008f9caa9ab9114918be21c1a236"
     },
     {
       "file": "src/lib/holdingsPriceIndexAdmission.js",
@@ -1470,7 +1474,7 @@
     },
     {
       "file": "src/lib/market.js",
-      "sourceHash": "cddedd9ae523b3c0b76f744ed2c21ac19c6cbe3979cbcc2c63acd8ab1a185acf"
+      "sourceHash": "c2b1181704988a279ffdce4c58ebd4406d947bb43d7a59376d47c67432df7020"
     },
     {
       "file": "src/lib/marketQuoteFallback.js",
@@ -1566,7 +1570,7 @@
     },
     {
       "file": "src/lib/portfolioHeadlineEnvelope.js",
-      "sourceHash": "ad6144829eee87cc2a4f7edef28dc7c80d6f8ad60e81b7355740add6979ae4e8"
+      "sourceHash": "ebf1690fd59f76da2bdff8302c8fc2f731731c8083d88304c2c085a64435aa04"
     },
     {
       "file": "src/lib/portfolioMetrics.js",
@@ -7077,17 +7081,6 @@
       "count": 1
     },
     {
-      "debtKey": "de65182a62c88ef8edc645432eda21e53299798e9aa105d964602586d106e219",
-      "file": "src/components/overview/DashboardPanel.jsx",
-      "owner": "buildPositivePnlPullquote",
-      "calleeForm": "direct",
-      "bindingKind": "global",
-      "bindingIdentity": "Number",
-      "family": "D",
-      "callOrReferenceHash": "f63501210e5e6340383f846b0504f39753e9d351f7f54ec580790c2720a490ff",
-      "count": 1
-    },
-    {
       "debtKey": "de9b34093d14bf7e022bc709cd3ad148cd404e4894954004faf71109272bdca9",
       "file": "src/hooks/useEventLifecycleSync.js",
       "owner": "useEventLifecycleSync/buildEventPriceRecord",
@@ -7481,17 +7474,6 @@
       "bindingIdentity": "Number",
       "family": "C",
       "callOrReferenceHash": "86315b259b94fba476930d65a48b7bf09951973e13797059e8765cdb36df5f76",
-      "count": 1
-    },
-    {
-      "debtKey": "ec97190decef0b70e20063506558ef0fe99e911117f3d36ac9f723fa1db60227",
-      "file": "src/components/overview/DashboardPanel.jsx",
-      "owner": "buildPositivePnlPullquote",
-      "calleeForm": "direct",
-      "bindingKind": "global",
-      "bindingIdentity": "Number",
-      "family": "D",
-      "callOrReferenceHash": "7da21870abc5383fdeaec9d6e551b32706d93296e6739ba68e84ad4378b8e23e",
       "count": 1
     },
     {
@@ -8078,11 +8060,11 @@
       "count": 1
     }
   ],
-  "total": 627,
+  "total": 625,
   "fileCount": 139,
   "families": {
     "C": 351,
-    "D": 230,
+    "D": 228,
     "other": 46
   },
   "perFile": [
@@ -8164,7 +8146,7 @@
     },
     {
       "file": "src/components/overview/DashboardPanel.jsx",
-      "count": 6
+      "count": 4
     },
     {
       "file": "src/components/overview/OverviewPanel.jsx",

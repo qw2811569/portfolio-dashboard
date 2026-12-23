@@ -8,10 +8,46 @@ import {
 } from '../../src/lib/holdings.js'
 
 const FOUR_HOLDINGS = [
-  { code: '2330', name: '甲股', qty: 100, cost: 900, price: 1000, value: 100000, pnl: 10000, pct: 11.11 },
-  { code: '2317', name: '乙股', qty: 1000, cost: 180, price: 205, value: 205000, pnl: 25000, pct: 13.89 },
-  { code: '2454', name: '丙股', qty: 100, cost: 950, price: 1050, value: 105000, pnl: 10000, pct: 10.53 },
-  { code: '2308', name: '丁股', qty: 100, cost: 300, price: 320, value: 32000, pnl: 2000, pct: 6.67 },
+  {
+    code: '2330',
+    name: '甲股',
+    qty: 100,
+    cost: 900,
+    price: 1000,
+    value: 100000,
+    pnl: 10000,
+    pct: 11.11,
+  },
+  {
+    code: '2317',
+    name: '乙股',
+    qty: 1000,
+    cost: 180,
+    price: 205,
+    value: 205000,
+    pnl: 25000,
+    pct: 13.89,
+  },
+  {
+    code: '2454',
+    name: '丙股',
+    qty: 100,
+    cost: 950,
+    price: 1050,
+    value: 105000,
+    pnl: 10000,
+    pct: 10.53,
+  },
+  {
+    code: '2308',
+    name: '丁股',
+    qty: 100,
+    cost: 300,
+    price: 320,
+    value: 32000,
+    pnl: 2000,
+    pct: 6.67,
+  },
 ]
 
 // Closed moves sum to: 100*20 + 1000*20 + 100*100 + 100*15 = 2000 + 20000 + 10000 + 1500 = 33500
@@ -172,7 +208,9 @@ describe('useDailyAnalysisWorkflow · close-only trading-day gate', () => {
     }))
 
     const { result } = renderHook(() =>
-      useDailyAnalysisWorkflow(makeWorkflowOptions({ setSaved, setAnalyzing, getMarketQuotesForCodes }))
+      useDailyAnalysisWorkflow(
+        makeWorkflowOptions({ setSaved, setAnalyzing, getMarketQuotesForCodes })
+      )
     )
 
     let outcome
@@ -322,7 +360,9 @@ describe('useDailyAnalysisWorkflow · close-only trading-day gate', () => {
     const { analyzeBodies } = stubAnalyzeFetch()
     const setDailyReport = vi.fn()
     const holdings = FOUR_HOLDINGS.map((h) =>
-      h.code === '2317' ? { ...h, price: INTRADAY_WEIRD_PRICE, value: INTRADAY_WEIRD_PRICE * 1000 } : h
+      h.code === '2317'
+        ? { ...h, price: INTRADAY_WEIRD_PRICE, value: INTRADAY_WEIRD_PRICE * 1000 }
+        : h
     )
 
     const { result } = renderHook(() =>

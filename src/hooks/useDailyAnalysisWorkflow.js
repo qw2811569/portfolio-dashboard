@@ -3,7 +3,11 @@ import { captureClientDiagnostic } from '../lib/runtimeLogger.js'
 // @arch-decisions: 2026-04-11-staged-daily-analysis · 2026-05-13-daily-analysis-state-contract · 2026-05-29-row-kind-required · 2026-05-29-failed-report-tag-not-drop · 2026-05-20-conviction-tier-three-state-contract · 2026-04-18-appshell-state-ownership
 // HIGH-RISK SURFACE: this hook owns runDailyAnalysis · 4 serial AI call topology (blind / main streaming / signals repair / fallback brain) · auto-confirm probe · auto-retry · _diagnosticOnly tag write. Changes to trigger sources, fallback async-ness, or stock signal repair flow directly affect staged T0/T1 contract and rowKind enforcement. Read decisions before any control-flow change.
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
-import { OWNER_PORTFOLIO_ID, POST_CLOSE_SYNC_MINUTES, REPORT_REFRESH_DAILY_LIMIT } from '../constants.js'
+import {
+  OWNER_PORTFOLIO_ID,
+  POST_CLOSE_SYNC_MINUTES,
+  REPORT_REFRESH_DAILY_LIMIT,
+} from '../constants.js'
 import { selectDayCloses } from '../lib/dayValuation.js'
 import { headlineTargetSession } from '../lib/portfolioHeadlineEnvelope.js'
 import { isTradingDay } from '../lib/market.js'
@@ -2659,6 +2663,7 @@ ${losers
     [
       analysisHistory,
       analyzing,
+      dailyConfirmationMarketDate,
       dossierByCode,
       fetchStockDossierForFinMindState,
       runDailyAnalysis,

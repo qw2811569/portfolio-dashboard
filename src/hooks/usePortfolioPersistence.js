@@ -845,9 +845,11 @@ export function usePortfolioPersistence({
       (tab === 'daily' || tab === 'log') &&
       (!lastCheckAt || nowMs - lastCheckAt > analysisSyncTtl)
     if (!shouldFetchAnalysis) return undefined
+    const prevAttemptAt = lastAnalysisAttemptAtRef.current
     lastAnalysisAttemptAtRef.current = nowMs
 
     let active = true
+    let settled = false
     const controller = typeof AbortController === 'function' ? new AbortController() : null
 
     const token = readingsOwner?.begin(activePortfolioId, ['analysisHistory'], {
@@ -863,6 +865,7 @@ export function usePortfolioPersistence({
       'analysis history sync failed'
     )
       .then((data) => {
+        if (active) settled = true
         if (!active || (token && !readingsOwner.isCurrent(token, 'analysisHistory'))) return
         if (
           token &&
@@ -929,6 +932,7 @@ export function usePortfolioPersistence({
         writeSyncAt('pf-analysis-cloud-sync-at', Date.now())
       })
       .catch((error) => {
+        if (active && error?.name !== 'AbortError') settled = true
         if (token)
           readingsOwner.fail(
             token,
@@ -950,6 +954,9 @@ export function usePortfolioPersistence({
 
     return () => {
       active = false
+      if (!settled && lastAnalysisAttemptAtRef.current === nowMs) {
+        lastAnalysisAttemptAtRef.current = prevAttemptAt
+      }
       if (token) readingsOwner.fail(token, 'aborted')
       controller?.abort()
     }

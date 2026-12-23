@@ -978,7 +978,9 @@ export function normalizeDailyPrintPayload(ctx) {
   const holdingAggregate = hasDayQuoteTags
     ? summarizeDayValuation(effectiveHoldings)
     : aggregateHoldingMetrics(effectiveHoldings)
-  const providedTotalVal = isFiniteNumber(safeCtx.totalVal) ? toNullableNumber(safeCtx.totalVal) : null
+  const providedTotalVal = isFiniteNumber(safeCtx.totalVal)
+    ? toNullableNumber(safeCtx.totalVal)
+    : null
   const totalVal = isFixedReport
     ? toNullableNumber(fixedMarketValueItem?.rawValue)
     : isUnpricedAggregate(holdingAggregate)
@@ -998,8 +1000,7 @@ export function normalizeDailyPrintPayload(ctx) {
       : null
   // Fixed reports copy the report's own prior-close-based return % directly without recomputing.
   // Legacy AI reports without a `stats` block divide by prior-close total (totalVal - totalTodayPnl).
-  const priorTotalVal =
-    totalVal != null && totalTodayPnl != null ? totalVal - totalTodayPnl : null
+  const priorTotalVal = totalVal != null && totalTodayPnl != null ? totalVal - totalTodayPnl : null
   const portfolioReturnPct = isFixedReport
     ? toNullableNumber(fixedDayPnlItem?.rawPct)
     : priorTotalVal != null && priorTotalVal > 0 && totalTodayPnl != null

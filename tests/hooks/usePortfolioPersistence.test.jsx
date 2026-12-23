@@ -2095,4 +2095,57 @@ describe('hooks/usePortfolioPersistence · post-22:35 closing report refresh', (
     expect(fetchMock).not.toHaveBeenCalled()
     fresh.unmount()
   })
+
+  it('retries immediately when an in-flight post-22:35 fetch is aborted by a rerender before settling', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-28T22:40:00+08:00'))
+    const oldReport = { id: 'r-1224', date: '2026/12/24', marketDate: '2026-12-24' }
+    const new1228Report = {
+      id: 'r-1228',
+      date: '2026/12/28',
+      marketDate: '2026-12-28',
+      reportFormat: 'fixed',
+      analysisStage: 't1-confirmed',
+      analysisStatus: 'succeeded',
+    }
+    const firstPending = deferred()
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce((_url, init) => {
+        init?.signal?.addEventListener?.('abort', () => {
+          firstPending.reject(new DOMException('Aborted', 'AbortError'))
+        })
+        return firstPending.promise
+      })
+      .mockResolvedValueOnce(jsonResponse({ history: [new1228Report] }))
+    global.fetch = fetchMock
+
+    const readSyncAt = vi.fn(() => Date.parse('2026-12-28T22:30:00+08:00'))
+    const setDailyReport = vi.fn()
+    const { rerender, unmount } = renderHook(
+      ({ dailyReport }) =>
+        usePortfolioPersistence(
+          createPersistenceProps({
+            canUseCloud: true,
+            tab: 'daily',
+            dailyReport,
+            analysisHistory: [oldReport],
+            readSyncAt,
+            setDailyReport,
+          })
+        ),
+      { initialProps: { dailyReport: oldReport } }
+    )
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    // Same content, new reference before the first response settles -> aborts call 1 and must retry immediately
+    rerender({ dailyReport: { ...oldReport } })
+
+    await vi.waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      expect(setDailyReport).toHaveBeenCalledWith(new1228Report)
+    })
+    unmount()
+  })
 })

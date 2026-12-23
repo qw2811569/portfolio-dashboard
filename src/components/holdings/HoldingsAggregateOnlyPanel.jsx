@@ -152,7 +152,9 @@ export function computeHoldingsAggregate(holdings, options = {}) {
   const nothingQuoted = missingPriceCount > 0 && quotedCount === 0
   const hasDayQuoteRows = safeHoldings.some((row) => Boolean(row?.dayQuote))
   const dayValuationRetPct =
-    useTodayMetrics && hasDayQuoteRows ? summarizeDayValuation(safeHoldings).today.todayRetPct : null
+    useTodayMetrics && hasDayQuoteRows
+      ? summarizeDayValuation(safeHoldings).today.todayRetPct
+      : null
   const totalReturnPct = useTodayMetrics
     ? (dayValuationRetPct ??
       (todayPriorValueSum > 0

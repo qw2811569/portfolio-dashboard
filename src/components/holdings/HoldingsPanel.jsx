@@ -14,6 +14,7 @@ import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { useUpstreamHealth } from '../../hooks/useUpstreamHealth.js'
 import { AccuracyGateBlock, DataError, QuoteCoverageLine, UpstreamHealthBanner } from '../common'
 import { AsOfLabel, formatAsOfMonthDay } from '../common/AsOfLabel.jsx'
+import { formatTaipeiMonthDayClock } from '../../lib/datetime.js'
 import { HoldingsIntegrityWarning } from './HoldingsIntegrityWarning.jsx'
 import { hasDayQuote, quoteDayWord, summarizeDayValuation } from '../../lib/dayValuation.js'
 import { toNullableNumber } from '../../lib/numericUtils.js'
@@ -61,6 +62,15 @@ export {
   Top5Holdings,
   WinLossSummary,
   PortfolioHealthCheck,
+}
+
+function buildPriceSyncFailureNotice(marketPriceSync = null, fallbackDate = null) {
+  if (marketPriceSync?.status !== 'failed') return null
+  const attemptedStamp = formatTaipeiMonthDayClock(marketPriceSync?.syncedAt)
+  const fallbackDay = formatAsOfMonthDay(marketPriceSync?.marketDate || fallbackDate)
+  const head = attemptedStamp ? `${attemptedStamp} 收盤價同步失敗` : '收盤價同步失敗'
+  const label = fallbackDay ? `${head}，現在是 ${fallbackDay} 的價` : head
+  return { label, title: label }
 }
 
 function TrackedStocksSyncBadge({ badge = null }) {
@@ -336,6 +346,10 @@ export function HoldingsPanel({
           ? 'neg'
           : 'flat-c'
   const quoteCoverage = summary.quoteCoverage || null
+  const priceSyncFailureNotice = buildPriceSyncFailureNotice(
+    marketPriceSync,
+    quoteCoverage?.day || headerResolvedTradingDay
+  )
   const isIntradayHoldings = summarizeDayValuation(holdings).isIntraday
   const leftOutNames = isViewModeEnabled('showHoldingsRows', viewMode)
     ? holdings
@@ -573,13 +587,41 @@ export function HoldingsPanel({
               )
             : null,
           !isCanonicalCaptureMode &&
-            (trackedSyncBadge || canRefreshPrices) &&
+            (priceSyncFailureNotice || trackedSyncBadge || canRefreshPrices) &&
             h(
               'div',
               { className: 'holdings-glance-actions' },
-              h(TrackedStocksSyncBadge, {
-                badge: trackedSyncBadge,
-              }),
+              priceSyncFailureNotice
+                ? h(
+                    'span',
+                    {
+                      'data-testid': 'holdings-price-sync-failed',
+                      role: 'status',
+                      title: priceSyncFailureNotice.title,
+                      style: {
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                        borderRadius: 999,
+                        padding: '5px 10px',
+                        // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                        fontSize: 12,
+                        // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                        lineHeight: 1.2,
+                        // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                        fontWeight: 700,
+                        // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                        letterSpacing: '0.02em',
+                        border: `1px solid ${trackedSyncTone.failed.border}`,
+                        background: trackedSyncTone.failed.background,
+                        color: trackedSyncTone.failed.color,
+                      },
+                    },
+                    priceSyncFailureNotice.label
+                  )
+                : h(TrackedStocksSyncBadge, {
+                    badge: trackedSyncBadge,
+                  }),
               canRefreshPrices &&
                 h(
                   'button',

@@ -146,6 +146,8 @@
 
 **舊價日期與停損牌子（2026-12-24 補）**：清單、報紙、光譜與抽屜「現價／市值」顯示舊價時，一律附「（截至 M/D）」。光譜與報紙的「停損」牌子與大標共用 `collectDangerHoldings`，觸發幾檔就掛幾檔（insider-compressed 組合仍不列任何單檔明細）。持倉頁遇到 `isSeedFallbackHoldings` 時不得列出任何預設持股或停損檔數，顯示「讀不到持倉，按重試」與重試鈕（接重新載入），待真實持倉讀回後自動恢復。
 
+**收盤價同步失敗狀態（2026-12-24 補 · H-17）**：`同步收盤價` 按鈕旁在 `marketPriceSync?.status === 'failed'` 時，改顯示收盤價失敗時間與目前沿用的價格日期（`M/D HH:MM 收盤價同步失敗，現在是 M/D 的價`；無時間或無價格日期時省略該段），不得繼續顯示與收盤價無關的追蹤清單 `已同步` 徽章。
+
 **列上的標籤與展開列第三欄**：標籤只由停損規則（停損／驗證）或報酬率門檻（順風）決定；「本週主力」退役，因為它只看累積報酬率與排在第一列，沒有任何本週或主力的資料。第三欄印使用者自己寫的買進理由，kicker 是「買進理由」，不掛「AI 觀察 · 收盤分析提取」；沒寫時印「{名稱} 還沒寫買進理由。從買進到現在 {報酬率}。」，沒有當天報價時後半句改成「沒有當天報價，損益先不算。」。
 
 **Test**：`tests/components/holdingsPanel.test.jsx`、`tests/components/HoldingsTable.test.jsx`、`tests/components/holdingsAggregateOnlyPanel.test.jsx`、`tests/hooks/dayValuationFourPlaces.test.jsx`。

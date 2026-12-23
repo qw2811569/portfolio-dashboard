@@ -243,14 +243,17 @@ export function normalizeHoldingRow(item, overridePrice = null) {
 export function normalizeHoldings(rows, quotes = null, priceHints = null) {
   const priceQuotes = quotes && typeof quotes === 'object' ? quotes : null
   const hintMap = priceHints && typeof priceHints === 'object' ? priceHints : null
+  const arraySeedFallback = rows?.__seedFallback === true
 
   return (Array.isArray(rows) ? rows : [])
-    .map((item) =>
-      normalizeHoldingRow(
+    .map((item) => {
+      const normalized = normalizeHoldingRow(
         item,
         priceQuotes?.[item?.code]?.price || hintMap?.[String(item?.code || '').trim()] || null
       )
-    )
+      if (!normalized) return null
+      return arraySeedFallback ? { ...normalized, __seedFallback: true } : normalized
+    })
     .filter(Boolean)
 }
 

@@ -14,6 +14,7 @@ import {
   MARKET_PRICE_SYNC_KEY,
   PORTFOLIO_STORAGE_FIELDS,
 } from '../../src/constants.js'
+import { INIT_HOLDINGS } from '../../src/seedData.js'
 import { response } from '../fixtures/price-envelope.js'
 
 vi.mock('../../src/hooks/useAutoEventCalendar.js', () => ({
@@ -527,6 +528,41 @@ describe('B-fix-13 Batch 1A full-page checks (P-5, P-19)', () => {
 
     expect(within(hold()).queryByTestId('holdings-seed-fallback-guard')).toBeNull()
     expect(within(hold()).getByTestId('holdings-glance-spectrum-bar-9901')).toBeInTheDocument()
+  })
+
+  it('H-13 (real route with live quotes): keeps seed fallback guard after normalize/backfill/tagDayQuotes', async () => {
+    const seedQuotes = INIT_HOLDINGS.map((row) => {
+      const price = Number(row.price) > 0 ? Number(row.price) : 10
+      const yesterday = Math.max(0.01, Number((price * 0.99).toFixed(2)))
+      return {
+        c: row.code,
+        n: row.name,
+        d: '20261224',
+        t: '13:30:00',
+        z: String(price),
+        o: String(yesterday),
+        y: String(yesterday),
+      }
+    })
+    await openPages({
+      noBook: true,
+      twse: seedQuotes,
+      routes: async (_u, action) =>
+        action === 'load-holdings' ? new Response('{"error":"x"}', { status: 500 }) : undefined,
+    })
+
+    expect(within(hold()).getByTestId('holdings-seed-fallback-guard')).toHaveTextContent(
+      '讀不到持倉，按重試'
+    )
+    expect(within(hold()).getByTestId('holdings-seed-fallback-retry')).toHaveTextContent('重試')
+    expect(hold().querySelectorAll('[data-testid^="holdings-glance-spectrum-bar-"]')).toHaveLength(
+      0
+    )
+    expect(hold().querySelectorAll('[data-testid^="holding-row-"]')).toHaveLength(0)
+    const bodyText = hold().textContent || ''
+    for (const row of INIT_HOLDINGS) {
+      expect(bodyText).not.toContain(row.name)
+    }
   })
 
   it('W1 & P-4: fetches shareholding lazily on drawer open, renders percentage points, and caches empty responses per day', async () => {

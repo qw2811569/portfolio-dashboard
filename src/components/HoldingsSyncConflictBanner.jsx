@@ -150,7 +150,7 @@ export function HoldingsSyncConflictBanner({
               data-testid="holdings-sync-conflict-error"
             >
               {/* safe-error-render: controlled friendly copy set only via setActionError() above (never a raw exception/message) */}
-            {actionError}
+              {actionError}
             </div>
           ) : null}
         </div>

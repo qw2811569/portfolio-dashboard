@@ -561,10 +561,7 @@ export function usePortfolioBootstrap({
             history: uniqueHistory,
             normalizeDailyReportEntry,
           })
-          if (
-            nextDailyReport &&
-            !isSameDailyReportVersion(nextDailyReport, snapshot.dailyReport)
-          ) {
+          if (nextDailyReport && !isSameDailyReportVersion(nextDailyReport, snapshot.dailyReport)) {
             savePortfolioData(pid, 'daily-report-v1', nextDailyReport)
             if (isStillActivePortfolio(pid)) {
               snapshot.dailyReport = nextDailyReport

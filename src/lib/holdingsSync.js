@@ -104,8 +104,7 @@ export function summarizeHoldingsConflictDiff(localHoldings, cloudHoldings, { li
       if (!prev) {
         map.set(code, { code, name, qty })
       } else {
-        const nextQty =
-          prev.qty != null && qty != null ? prev.qty + qty : (qty ?? prev.qty ?? null)
+        const nextQty = prev.qty != null && qty != null ? prev.qty + qty : (qty ?? prev.qty ?? null)
         map.set(code, { code, name: prev.name || name, qty: nextQty })
       }
     }

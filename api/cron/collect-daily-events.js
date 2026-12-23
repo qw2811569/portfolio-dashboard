@@ -186,9 +186,13 @@ export function resolveDailyEventsCronOutcome({
     const isCompleteFailure = (entry) =>
       entry.status === 'failed' &&
       !(entry.count > 0 && entry.failedCount > 0 && entry.totalCount > entry.failedCount)
+    // FinMind answering with zero rows must not hide that every official source is down.
+    const officialEntries = externalEntries.filter(([key]) => !key.startsWith('finmind-'))
     if (
-      externalEntries.length > 0 &&
-      externalEntries.every(([, entry]) => isCompleteFailure(entry))
+      (externalEntries.length > 0 &&
+        externalEntries.every(([, entry]) => isCompleteFailure(entry))) ||
+      (officialEntries.length > 0 &&
+        officialEntries.every(([, entry]) => isCompleteFailure(entry)))
     ) {
       return {
         produced: false,

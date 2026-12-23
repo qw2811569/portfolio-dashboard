@@ -1031,6 +1031,18 @@ it('judges daily events by the roster and the fetches, not by a fresh file', () 
   expect(
     saved({ stockCodes: ['9999'], stats: { finmindAttempted: 1, finmindFailed: 0 } })
   ).toMatchObject({ status: 'ok', detail: '' })
+  expect(
+    saved({
+      stockCodes: ['9999'],
+      stats: { finmindAttempted: 1, finmindFailed: 0 },
+      sourceStatus: {
+        'dgbas-calendar': { status: 'failed' },
+        'mof-calendar': { status: 'failed' },
+        'cbc-news': { status: 'ok' },
+        'unknown-raw-key': { status: 'failed' },
+      },
+    })
+  ).toMatchObject({ status: 'ok', detail: '部分來源沒抓到：主計總處、財政部' })
 })
 
 it('uses Taipei cutoffs, the weekend and annual holidays', () => {

@@ -364,4 +364,77 @@ describe('api/cron/collect-daily-events', () => {
     expect(events).toEqual([])
     expect(stats).toMatchObject({ attempted: 2, failed: 2 })
   })
+
+  it('fails when every official source fails even if FinMind returned empty (0 rows)', () => {
+    const res = resolveDailyEventsCronOutcome({
+      eventCount: 3,
+      finmindAttempted: 2,
+      finmindFailed: 0,
+      sourceStatus: {
+        'market-holidays': { status: 'ok' },
+        'revenue-calendar': { status: 'ok' },
+        'dgbas-calendar': { status: 'failed' },
+        'cbc-board': { status: 'failed' },
+        'cbc-fx': { status: 'failed' },
+        'cbc-news': { status: 'failed' },
+        'fsc-rss': { status: 'failed' },
+        'mof-calendar': { status: 'failed' },
+        'twse-ex-rights': { status: 'failed' },
+        preannouncements: { status: 'failed' },
+        'finmind-news': { status: 'empty' },
+        'finmind-dividend': { status: 'empty' },
+        mops: { status: 'not_checked' },
+      },
+    })
+    expect(res.produced).toBe(false)
+    expect(res.error).toBeInstanceOf(Error)
+  })
+
+  it('fails when every external HTTP 200 response is empty so official parsers report failed', () => {
+    const res = resolveDailyEventsCronOutcome({
+      eventCount: 3,
+      sourceStatus: {
+        'market-holidays': { status: 'ok' },
+        'dgbas-calendar': { status: 'failed' },
+        'cbc-fx': { status: 'failed' },
+        'mof-calendar': { status: 'failed' },
+        'twse-ex-rights': { status: 'failed' },
+        'finmind-news': { status: 'empty' },
+      },
+    })
+    expect(res.produced).toBe(false)
+    expect(res.error).toBeInstanceOf(Error)
+  })
+
+  it('succeeds when only three official sources fail and another official source succeeds', () => {
+    const res = resolveDailyEventsCronOutcome({
+      eventCount: 8,
+      sourceStatus: {
+        'dgbas-calendar': { status: 'failed' },
+        'cbc-fx': { status: 'failed' },
+        'mof-calendar': { status: 'failed' },
+        'cbc-news': { status: 'ok' },
+        'fsc-rss': { status: 'ok' },
+        'finmind-news': { status: 'empty' },
+      },
+    })
+    expect(res.produced).toBe(true)
+    expect(res.error).toBeNull()
+  })
+
+  it('succeeds when all FinMind sources fail while official sources are ok', () => {
+    const res = resolveDailyEventsCronOutcome({
+      eventCount: 10,
+      finmindAttempted: 2,
+      finmindFailed: 2,
+      sourceStatus: {
+        'dgbas-calendar': { status: 'ok' },
+        'cbc-news': { status: 'ok' },
+        'finmind-news': { status: 'failed' },
+        'finmind-dividend': { status: 'failed' },
+      },
+    })
+    expect(res.produced).toBe(true)
+    expect(res.error).toBeNull()
+  })
 })

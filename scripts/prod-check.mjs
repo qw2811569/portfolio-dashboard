@@ -220,6 +220,21 @@ async function health() {
   }
 }
 
+const DAILY_EVENT_SOURCE_LABELS = Object.freeze({
+  'dgbas-calendar': '主計總處',
+  'cbc-board': '央行理監事會',
+  'cbc-fx': '央行外匯存底',
+  'cbc-news': '央行新聞',
+  'fsc-rss': '金管會',
+  'mof-calendar': '財政部',
+  'twse-ex-rights': '證交所除權息',
+  preannouncements: '官方預告',
+  'finmind-dividend': 'FinMind 除權息',
+  'finmind-capital-reduction': 'FinMind 減資',
+  'finmind-news': 'FinMind 新聞',
+  mops: '法說會',
+})
+
 // Match only known tags. Never copy a tag, path, identifier or message from the input to stdout.
 const failure = /failed|failure|error|unavailable|timed?[- ]?out|exception|rejected|degraded/i
 const warmFailure = new RegExp(failure.source + '|incomplete or deferred', 'i')
@@ -979,11 +994,20 @@ async function readData(data, today, values, now) {
     },
     'daily-events': async () => {
       const saved = await json(file('daily-events/latest.json'))
+      const failedSources = []
+      if (saved?.sourceStatus && typeof saved.sourceStatus === 'object' && !Array.isArray(saved.sourceStatus)) {
+        for (const [key, entry] of Object.entries(saved.sourceStatus)) {
+          if (entry?.status !== 'failed') continue
+          const label = DAILY_EVENT_SOURCE_LABELS[key]
+          if (label && !failedSources.includes(label)) failedSources.push(label)
+        }
+      }
       return {
         latest: dateOf(saved?.generatedAt, today),
         stocks: Array.isArray(saved?.stockCodes) ? saved.stockCodes.length : 0,
         outage: saved?.stats?.finmindAttempted > 0 &&
           saved.stats.finmindFailed >= saved.stats.finmindAttempted,
+        failedSources,
       }
     },
     'tracked-stocks': () =>
@@ -1176,12 +1200,20 @@ async function check(data, logs, now) {
       : events.outage
         ? '個股新聞全數抓取失敗'
         : ''
+  const eventDetail = [
+    eventGap,
+    events?.latest && events.failedSources?.length
+      ? `部分來源沒抓到：${events.failedSources.join('、')}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('，')
   add(
     'daily-events',
     '每日自動事件',
     events?.latest,
     due('collect-daily-events'),
-    eventGap,
+    eventDetail,
     eventGap ? 'empty' : null
   )
   page('page-events', '事件頁（每日自動事件快照讀取）', 'page-holdings', 'news-live')

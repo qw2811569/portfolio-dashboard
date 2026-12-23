@@ -63,12 +63,11 @@ Body 2     — 動作建議（維持／觀察／分批／停損預警）
 
 1. **Ticker chip 文字 = `<code> <pct>`** — 不是只有 code。pct 是「**今日**價格漲跌 %」（不是新聞 impact 嚴重度）。
 2. **Tone 從 pct 符號推**：`pct > 0` → `up`（橘）；`pct < 0` → `warn`（灰）。
-3. **無 pct 時從「標題情緒」推（不是 event.impact）**：用 `inferImpact(raw)`（src/lib/newsPanelHelpers.js · 已 import）的關鍵字情緒 → `positive` → `up`（橘）、`negative` → `warn`（灰）、`neutral` → `neutral`（`is-neutral` · iron 灰）。`event.impact === 'high'` 僅在 sentiment 為 `neutral` 時 override 成 `warn`（保留向後相容）。
-   - 🔴 **不准 fallback 成單一 tone（monochrome）**：原本 `tone = event.impact === 'high' ? 'warn' : 'up'` 在 production 預設態（無 daily report → pct map 為空，且 RSS 新聞 impact 永遠是 `normal`）會讓**每一則** chip 都落 `up`（全橘），把混合情緒的 news stream 壓平成單色。fallback 必須**逐則**從標題情緒推，才能保住每則不同色。
+3. **無 pct 時一律中性色**：沒有當天漲跌幅時，ticker chip 的 `tone` 一律為 `neutral`（`is-neutral` · iron 灰），**不得**從標題關鍵字（`inferImpact`）或 `event.impact` 猜漲跌，避免「虧損擴大」因含「擴」字標成橘色、「擺脫衰退 重返獲利」被標成灰色。
 4. 格式：`+3.20%` / `−2.71%`（用 `−` 不是 `-`），2 位小數，sign 前無空格。
-5. 「市場」chip（無 stockCodes 的事件）保持 code='市場' + 空 pct，tone 同樣走標題情緒 fallback（非固定 up）。
+5. 「市場」chip（無 stockCodes 的事件）保持 code='市場' + 空 pct，`tone` 一律為 `neutral`，不從標題猜色。
 6. **Tone CSS**：`is-up` = base 橘（cta）· `is-warn` = charcoal 灰（negative #3c3c3c）· `is-neutral` = iron 灰（#6b7672）。三者視覺須可區分；無紅色（§3）。
-7. **Test lock**: `tests/design-fidelity/news.test.jsx` 須有「空 pct map（degraded）下 mixed-sentiment stream 仍逐則變色」案——`priceChangePctByCode={}`、正面標題 → up、負面標題 → warn、中性標題 → neutral，且 `new Set(tones).size > 1`。
+7. **Test lock**: `tests/design-fidelity/news.test.jsx` 須驗證「虧損擴大」「擺脫衰退 重返獲利」在無 pct 時皆為 `neutral`，有 pct 時照正負號（`up` / `warn`）。
 
 **Why this matters**: BG drift-audit `wf_9535e63d` 指出 shipped code 把 ticker chip 寫成 `pct: ''` + `tone = event.impact === 'high' ? 'warn' : 'up'`。結果：
 

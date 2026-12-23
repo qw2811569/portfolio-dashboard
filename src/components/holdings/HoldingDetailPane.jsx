@@ -17,7 +17,7 @@ import {
   buildAnchoredValuationBands,
   buildShareholdingFlow,
 } from '../../lib/holdingDetailDossier.js'
-import { firstFiniteNumber, sanitizeTargetForRoundedBar } from '../../lib/numberSelection.js'
+import { firstFiniteNumber } from '../../lib/numberSelection.js'
 import { roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.js'
 import { sanitizeHref } from '../../lib/safeHref.js'
 import { isMissingPriceLike } from '../../lib/holdingDisplayMetrics.js'
@@ -2160,8 +2160,11 @@ export default function HoldingDetailPane(props) {
                 // labels (100% display error at the boundary). The valuation
                 // cell uses formatDrawerPrice (2 decimals < 10) so sub-1
                 // targets still surface there with proper precision.
-                targetPrice={sanitizeTargetForRoundedBar(drawerTargetPrice)}
+                targetPrice={
+                  drawerTargetPrice != null && drawerTargetPrice > 0 ? drawerTargetPrice : null
+                }
                 low52w={fiftyTwoWeek.range?.low ?? null}
+                high52w={fiftyTwoWeek.range?.high ?? null}
                 rangeLabel={fiftyTwoWeek.range?.label ?? null}
               />
             </div>

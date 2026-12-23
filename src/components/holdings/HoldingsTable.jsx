@@ -5,7 +5,6 @@ import { targetCompositionLabel } from '../../lib/targetEligibility.js'
 import { createElement as h, useEffect, useMemo, useRef, useState } from 'react'
 import { useHolding52wRange } from '../../hooks/useHolding52wRange.js'
 import { PricePositionBar } from './PricePositionBar.jsx'
-import { sanitizeTargetForRoundedBar } from '../../lib/numberSelection.js'
 import { C, alpha } from '../../theme.js'
 import { Button, Card, StaleBadge } from '../common'
 import { EmptyState } from '../common/EmptyState.jsx'
@@ -604,8 +603,9 @@ function HoldingEditorialExpandedDetails({
         // the drawer uses. Sub-1 manual targets (e.g. user typing `0.4`
         // into the 手動目標價 input at line 604) would otherwise render
         // as `$0` via PricePositionBar's Math.round label formatter.
-        targetPrice: sanitizeTargetForRoundedBar(targetPrice),
+        targetPrice: targetPrice != null && targetPrice > 0 ? targetPrice : null,
         low52w: fiftyTwoWeek.range?.low ?? null,
+        high52w: fiftyTwoWeek.range?.high ?? null,
         rangeLabel: fiftyTwoWeek.range?.label ?? null,
       })
     ),

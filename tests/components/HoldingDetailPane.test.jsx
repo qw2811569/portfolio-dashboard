@@ -1416,7 +1416,7 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
   // formatDrawerMoney(0.4, digits=0) rendered `$0` — misleading false zero.
   // R6 switches the target cell to formatDrawerPrice (2 decimals < 10) and
   // guards the bar's target tick from sub-1 inputs that would Math.round to 0.
-  it('R6: sub-1 broker target (e.g. 0.4) renders as $0.40 in valuation cell, hidden from bar tick', () => {
+  it('P-10: sub-1 broker target (e.g. 0.4) renders as $0.40 in valuation cell and bar tick', () => {
     useLegalTargetClock()
 
     renderPane({
@@ -1435,17 +1435,14 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
 
     const valuationGrid = screen.getByTestId('holding-drawer-valuation-grid')
     expect(within(valuationGrid).getByText('單一來源')).toBeInTheDocument()
-    // R6 fix: $0.40 (formatDrawerPrice) instead of $0 (formatDrawerMoney rounding)
     expect(within(valuationGrid).getByText('$0.40')).toBeInTheDocument()
     expect(within(valuationGrid).queryByText('$0')).not.toBeInTheDocument()
 
-    // Bar prop guard: 0.4 rounds to 0 at the bar label's Math.round precision,
-    // so the wrapper passes `null` and PricePositionBar does not render
-    // a target tick or `$0` label. (No assertion on target marker here —
-    // it's intentionally absent. Cost+current markers still present.)
     const barWrap = screen.getByTestId('holding-drawer-price-position-702157')
     const innerBar = barWrap.querySelector('[data-testid="price-position-bar"]')
-    expect(innerBar?.querySelector('[data-marker="target"]')).toBeNull()
+    expect(innerBar?.querySelector('[data-marker="target"]')).toBeTruthy()
+    expect(innerBar?.textContent || '').toContain('$0.40')
+    expect(innerBar?.textContent || '').not.toMatch(/\$0(?:\D|$)/)
   })
 
   // Phase 6.4 R5 (Codex R4 P2 finding): zero-cost regression test.

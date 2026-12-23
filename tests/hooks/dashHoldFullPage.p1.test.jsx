@@ -644,4 +644,83 @@ describe('B-fix-13 Batch 1A full-page checks (P-5, P-19)', () => {
     expect(pane).not.toBeNull()
     expect(pane).toHaveTextContent(targetName)
   })
+
+  it('P-10, M-2, P-22: preserves decimals, draws sub-$1 target and 52W high, and aligns edge labels inside track', async () => {
+    const warrant = {
+      code: '099001',
+      name: '權證一',
+      type: '權證',
+      qty: 10000,
+      cost: 2,
+      price: 0.85,
+      targetPrice: 0.95,
+      targetOrigin: {
+        kind: 'owner-personal',
+        code: '099001',
+        value: 0.95,
+        entryPoint: 'personal-target-field',
+      },
+    }
+    await openPages({
+      holdings: [
+        { code: '9901', name: '測試甲', qty: 100, cost: 3000, price: 3200.55 },
+        { code: '9903', name: '測試丙', qty: 2000, cost: 50, price: 40.5 },
+        warrant,
+      ],
+      twse: [
+        { c: '9901', d: '20261224', t: '13:30:00', z: '3200.55', o: '3100', y: '3100' },
+        { c: '9903', d: '20261224', t: '13:30:00', z: '40.5', o: '40', y: '40' },
+      ],
+      prices: {
+        '099001': {
+          price: 0.85,
+          yesterday: 0.9,
+          change: -0.05,
+          asOf: '2026-12-24',
+          source: 'twse-close',
+        },
+      },
+      routes: async (u) => {
+        if (u.includes('/api/finmind') && u.includes('dataset=price') && u.includes('code=9901')) {
+          return {
+            success: true,
+            code: '9901',
+            dataset: 'price',
+            data: [{ date: '2026-12-23', open: 3000, high: 3500, low: 2500, close: 3100 }],
+          }
+        }
+        return undefined
+      },
+    })
+
+    await openDrawer('9903')
+    const bar9903 = within(getPane()).getByTestId('price-position-bar')
+    expect(bar9903).toHaveTextContent('$40.5')
+    expect(bar9903).not.toHaveTextContent('$41')
+    expect(bar9903.querySelector('[data-marker="high52w"]')).toBeTruthy()
+    expect(bar9903).toHaveTextContent('52W 高')
+    expect(bar9903).toHaveTextContent('$130')
+
+    await tap(within(getPane()).getByRole('button', { name: /關閉/ }))
+    await openDrawer('099001')
+    const barWarrant = within(getPane()).getByTestId('price-position-bar')
+    expect(barWarrant).toHaveTextContent('$0.85')
+    expect(barWarrant.querySelector('[data-marker="target"]')).toBeTruthy()
+    expect(barWarrant).toHaveTextContent('$0.95')
+
+    await tap(within(getPane()).getByRole('button', { name: /關閉/ }))
+    await openDrawer('9901')
+    const bar9901 = within(getPane()).getByTestId('price-position-bar')
+    expect(bar9901).toHaveTextContent('$3,200.55')
+    expect(bar9901.querySelector('[data-marker="high52w"]')).toBeTruthy()
+    expect(bar9901).toHaveTextContent('$3,500')
+    const lowLabel = [...bar9901.querySelectorAll('span')].find((el) =>
+      el.textContent?.includes('52W 低')
+    )
+    expect(lowLabel?.style.transform).toBe('none')
+    const highLabel = [...bar9901.querySelectorAll('span')].find((el) =>
+      el.textContent?.includes('52W 高')
+    )
+    expect(highLabel?.style.transform).toBe('none')
+  })
 })

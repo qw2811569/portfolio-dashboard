@@ -32,23 +32,41 @@ export function HoldingsSyncConflictBanner({
   }
 
   const isMigration = conflict.kind === 'migration'
-  const actions = [
-    {
-      key: 'cloud',
-      label: '採用雲端',
-      action: adoptCloudHoldings,
-    },
-    {
-      key: 'local',
-      label: '以本機覆寫',
-      action: overwriteCloudWithLocal,
-    },
-    {
-      key: 'merge',
-      label: '手動合併後儲存',
-      action: saveManuallyMergedHoldings,
-    },
-  ]
+  const isShrink = conflict.kind === 'shrink'
+  const shrinkTitle =
+    conflict.localCount === 0
+      ? '這次會把持股清空，先擋下來等你確認'
+      : `這次會把主機的持股從 ${conflict.cloudCount ?? '?'} 檔改成 ${conflict.localCount ?? '?'} 檔，先擋下來等你確認`
+  const actions = isShrink
+    ? [
+        {
+          key: 'local',
+          label: '確定存到主機',
+          action: overwriteCloudWithLocal,
+        },
+        {
+          key: 'cloud',
+          label: '改回主機的',
+          action: adoptCloudHoldings,
+        },
+      ]
+    : [
+        {
+          key: 'cloud',
+          label: '採用雲端',
+          action: adoptCloudHoldings,
+        },
+        {
+          key: 'local',
+          label: '以本機覆寫',
+          action: overwriteCloudWithLocal,
+        },
+        {
+          key: 'merge',
+          label: '手動合併後儲存',
+          action: saveManuallyMergedHoldings,
+        },
+      ]
 
   return (
     <section
@@ -72,7 +90,11 @@ export function HoldingsSyncConflictBanner({
       >
         <div>
           <div className="holdings-sync-conflict-title">
-            {isMigration ? '本機與雲端持倉第一次同步時不同' : '本機與雲端持倉同時有變更'}
+            {isShrink
+              ? shrinkTitle
+              : isMigration
+                ? '本機與雲端持倉第一次同步時不同'
+                : '本機與雲端持倉同時有變更'}
           </div>
           <div className="holdings-sync-conflict-copy" style={{ color: C.textSec }}>
             系統沒有覆寫或自動合併任何一邊。你可以採用雲端、明確用本機覆寫，或先在持倉頁整理好內容再儲存。

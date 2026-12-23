@@ -5,6 +5,7 @@ import {
   arbitrateHoldingsBootstrap,
   createCleanHoldingsSyncMeta,
   getHoldingsSyncKey,
+  overwriteCloudHoldingsWithLocal,
   saveVersionedHoldings,
   stableHashHoldingsForCloudSync,
   writeHoldingsPreMigrationBackup,
@@ -376,6 +377,111 @@ describe('lib/holdingsSync.js vanished cloud file guard (C-fix-9 Item 3)', () =>
     expect(result).toMatchObject({
       decision: 'adopt-cloud',
       shouldAdoptCloud: true,
+    })
+  })
+})
+
+describe('lib/holdingsSync.js same-version 409 shrink & post-empty buy (C-fix-11 Item 3)', () => {
+  it('classifies 2->0 same-version 409 as shrink, confirms empty via overwrite, and auto-confirms next buy', async () => {
+    const two = [
+      { code: '9901', name: '測試甲', qty: 1000, cost: 100 },
+      { code: '9902', name: '測試乙', qty: 2000, cost: 50 },
+    ]
+    const storage = createMemoryStorage()
+    storage.setItem(getHoldingsSyncKey('me'), JSON.stringify(createCleanHoldingsSyncMeta('v1', two)))
+    let cloud = { holdings: two, version: 'v1' }
+    const bodies = []
+    const fetchImpl = async (_url, init) => {
+      const body = JSON.parse(String(init?.body || '{}'))
+      bodies.push(body)
+      if (body.action === 'load-holdings') {
+        return { ok: true, status: 200, json: async () => cloud }
+      }
+      if (body.action === 'save-holdings') {
+        if (body.data.length === 0 && !body.confirmEmpty) {
+          return { ok: false, status: 409, json: async () => ({ error: 'empty-blocked' }) }
+        }
+        if (cloud.holdings.length === 0 && body.data.length > 0 && !body.confirmEmpty) {
+          return { ok: false, status: 409, json: async () => ({ error: 'prior-evidence' }) }
+        }
+        cloud = { holdings: body.data, version: `v${Number(cloud.version.slice(1)) + 1}` }
+        return { ok: true, status: 200, json: async () => ({ ok: true, version: cloud.version }) }
+      }
+      throw new Error(`unexpected action ${body.action}`)
+    }
+
+    // 1. Sell all 2 -> 0: hits same-version 409 -> shrink conflict (not concurrent)
+    const soldOut = await saveVersionedHoldings({ portfolioId: 'me', holdings: [], fetchImpl, storage })
+    expect(soldOut).toMatchObject({
+      status: 'conflict',
+      meta: { conflict: { kind: 'shrink', cloudCount: 2, localCount: 0 } },
+    })
+
+    // 2. Confirm overwrite: sends confirmEmpty=true and saves empty baseFingerprint='[]'
+    const confirmed = await overwriteCloudHoldingsWithLocal({
+      portfolioId: 'me',
+      holdings: [],
+      fetchImpl,
+      storage,
+    })
+    expect(confirmed).toMatchObject({
+      status: 'saved',
+      meta: { baseVersion: 'v2', baseFingerprint: '[]', dirty: false, conflict: null },
+    })
+
+    // 3. Re-buy 1 stock on empty cloud: auto-retries once with confirmEmpty=true, NO conflict!
+    const bought = await saveVersionedHoldings({
+      portfolioId: 'me',
+      holdings: [{ code: '9903', name: '測試丙', qty: 1000, cost: 80 }],
+      fetchImpl,
+      storage,
+    })
+    expect(bought).toMatchObject({
+      status: 'saved',
+      meta: { baseVersion: 'v3', dirty: false, conflict: null },
+    })
+    expect(bodies.at(-1)).toMatchObject({
+      action: 'save-holdings',
+      expectedVersion: 'v2',
+      confirmEmpty: true,
+    })
+  })
+
+  it('classifies 5->2 same-version 409 as shrink and keeps version-mismatch 409 as concurrent', async () => {
+    const five = ['9901', '9902', '9903', '9904', '9905'].map((code) => ({
+      code,
+      name: `測${code}`,
+      qty: 1000,
+      cost: 10,
+    }))
+    const two = five.slice(0, 2)
+    const storage = createMemoryStorage()
+    storage.setItem(getHoldingsSyncKey('me'), JSON.stringify(createCleanHoldingsSyncMeta('v5', five)))
+    let cloudVersion = 'v5'
+    const fetchImpl = async (_url, init) => {
+      const body = JSON.parse(String(init?.body || '{}'))
+      if (body.action === 'load-holdings') {
+        return { ok: true, status: 200, json: async () => ({ holdings: five, version: cloudVersion }) }
+      }
+      return { ok: false, status: 409, json: async () => ({ error: 'guard' }) }
+    }
+
+    const shrink = await saveVersionedHoldings({ portfolioId: 'me', holdings: two, fetchImpl, storage })
+    expect(shrink).toMatchObject({
+      status: 'conflict',
+      meta: { conflict: { kind: 'shrink', cloudCount: 5, localCount: 2 } },
+    })
+
+    cloudVersion = 'v6'
+    const concurrent = await saveVersionedHoldings({
+      portfolioId: 'me',
+      holdings: two,
+      fetchImpl,
+      storage,
+    })
+    expect(concurrent).toMatchObject({
+      status: 'conflict',
+      meta: { conflict: { kind: 'concurrent' } },
     })
   })
 })

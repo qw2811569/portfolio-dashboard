@@ -216,6 +216,36 @@ describe('components/AppShellFrame.jsx', () => {
     expect(screen.getByTestId('holdings-sync-conflict')).toBeInTheDocument()
   })
 
+  it('renders shrink confirmation copy and two buttons for 5->2 and 2->0 guards', () => {
+    const adoptCloudHoldings = vi.fn().mockResolvedValue({ status: 'adopted' })
+    const overwriteCloudWithLocal = vi.fn().mockResolvedValue({ status: 'saved' })
+
+    const view = renderReadyAppShellFrame({
+      holdingsSync: {
+        conflict: { kind: 'shrink', cloudVersion: 'v5', cloudCount: 5, localCount: 2 },
+        adoptCloudHoldings,
+        overwriteCloudWithLocal,
+      },
+    })
+
+    expect(
+      screen.getByText('這次會把主機的持股從 5 檔改成 2 檔，先擋下來等你確認')
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '確定存到主機' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '改回主機的' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '手動合併後儲存' })).toBeNull()
+
+    view.unmount()
+    renderReadyAppShellFrame({
+      holdingsSync: {
+        conflict: { kind: 'shrink', cloudVersion: 'v5', cloudCount: 2, localCount: 0 },
+        adoptCloudHoldings,
+        overwriteCloudWithLocal,
+      },
+    })
+    expect(screen.getByText('這次會把持股清空，先擋下來等你確認')).toBeInTheDocument()
+  })
+
   it('suppresses global overlays in canonical capture mode', () => {
     window.history.replaceState({}, '', '/portfolio/me/holdings?capture=canonical')
 

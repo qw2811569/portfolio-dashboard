@@ -1,6 +1,7 @@
 // @ts-check
 
 import { API_ENDPOINTS } from './apiEndpoints.js'
+import { toNullableNumber } from './numericUtils.js'
 
 export const HOLDINGS_SYNC_SCHEMA_VERSION = 1
 
@@ -81,12 +82,18 @@ function resolveStorage(storage) {
 /** @param {unknown} value */
 function normalizeConflict(value) {
   if (!isRecord(value)) return null
-  if (value.kind !== 'concurrent' && value.kind !== 'migration') return null
+  if (value.kind !== 'concurrent' && value.kind !== 'migration' && value.kind !== 'shrink') {
+    return null
+  }
+  const cloudCount = toNullableNumber(value.cloudCount)
+  const localCount = toNullableNumber(value.localCount)
   return {
     kind: value.kind,
     cloudVersion: toOpaqueVersion(value.cloudVersion),
     cloudFingerprint: String(value.cloudFingerprint || ''),
     detectedAt: String(value.detectedAt || ''),
+    ...(cloudCount != null ? { cloudCount } : {}),
+    ...(localCount != null ? { localCount } : {}),
   }
 }
 
@@ -202,7 +209,17 @@ export function markHoldingsSyncDirty(portfolioId, holdings, storage = null) {
 /**
  * @param {Record<string, any>} args
  */
-function createConflictMeta({ syncMeta, cloudVersion, cloudFingerprint, kind, now }) {
+function createConflictMeta({
+  syncMeta,
+  cloudVersion,
+  cloudFingerprint,
+  kind,
+  now,
+  cloudCount = null,
+  localCount = null,
+}) {
+  const normalizedCloudCount = toNullableNumber(cloudCount)
+  const normalizedLocalCount = toNullableNumber(localCount)
   return {
     schemaVersion: HOLDINGS_SYNC_SCHEMA_VERSION,
     baseVersion: syncMeta?.baseVersion ?? toOpaqueVersion(cloudVersion),
@@ -213,6 +230,8 @@ function createConflictMeta({ syncMeta, cloudVersion, cloudFingerprint, kind, no
       cloudVersion: toOpaqueVersion(cloudVersion),
       cloudFingerprint,
       detectedAt: String(now || ''),
+      ...(normalizedCloudCount != null ? { cloudCount: normalizedCloudCount } : {}),
+      ...(normalizedLocalCount != null ? { localCount: normalizedLocalCount } : {}),
     },
   }
 }
@@ -426,6 +445,9 @@ async function reconcileHoldingsVersionConflict({
   portfolioId,
   holdings,
   previousMeta,
+  expectedVersion,
+  confirmEmpty = false,
+  confirmOverwrite = false,
   fetchImpl,
   storage,
   now,
@@ -441,19 +463,44 @@ async function reconcileHoldingsVersionConflict({
   }
   if (!canCommit()) return supersededResult(portfolioId, storage)
 
-  if (stableHashHoldingsForCloudSync(cloud.holdings) === stableHashHoldingsForCloudSync(holdings)) {
+  const cloudFingerprint = stableHashHoldingsForCloudSync(cloud.holdings)
+  if (cloudFingerprint === stableHashHoldingsForCloudSync(holdings)) {
     const cleanMeta = createCleanHoldingsSyncMeta(cloud.version, holdings)
     writeHoldingsSyncMeta(portfolioId, cleanMeta, storage)
     onMetaChange?.(cleanMeta)
     return { status: 'clean', meta: cleanMeta, cloudHoldings: cloud.holdings }
   }
 
+  const sameVersion = toOpaqueVersion(cloud.version) === toOpaqueVersion(expectedVersion)
+  // After this device legitimately emptied the host, api/brain.js still blocks the next buy
+  // with 409 unless confirmEmpty is set. Retry once silently when version and empty base match.
+  if (
+    sameVersion &&
+    cloud.holdings.length === 0 &&
+    previousMeta?.baseFingerprint === '[]' &&
+    !confirmEmpty
+  ) {
+    return saveVersionedHoldings({
+      portfolioId,
+      holdings,
+      fetchImpl,
+      storage,
+      confirmOverwrite,
+      confirmEmpty: true,
+      expectedVersionOverride: cloud.version,
+      now,
+      onMetaChange,
+      canCommit,
+    })
+  }
+
   const conflictMeta = createConflictMeta({
     syncMeta: previousMeta,
     cloudVersion: cloud.version,
-    cloudFingerprint: stableHashHoldingsForCloudSync(cloud.holdings),
-    kind: 'concurrent',
+    cloudFingerprint,
+    kind: sameVersion ? 'shrink' : 'concurrent',
     now,
+    ...(sameVersion ? { cloudCount: cloud.holdings.length, localCount: holdings.length } : {}),
   })
   writeHoldingsSyncMeta(portfolioId, conflictMeta, storage)
   onMetaChange?.(conflictMeta)
@@ -553,6 +600,9 @@ export async function saveVersionedHoldings({
       portfolioId,
       holdings,
       previousMeta: dirtyMeta,
+      expectedVersion,
+      confirmEmpty,
+      confirmOverwrite,
       fetchImpl,
       storage,
       now,
@@ -613,7 +663,9 @@ export async function overwriteCloudHoldingsWithLocal(args = {}) {
     ...args,
     expectedVersionOverride: cloud.version,
     confirmOverwrite: true,
-    confirmEmpty: Array.isArray(args.holdings) && args.holdings.length === 0,
+    confirmEmpty:
+      (Array.isArray(args.holdings) && args.holdings.length === 0) ||
+      (Array.isArray(cloud.holdings) && cloud.holdings.length === 0),
   })
 }
 

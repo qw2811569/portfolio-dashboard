@@ -51,6 +51,25 @@ describe('isUnverifiedBuiltInHoldings', () => {
     ).toBe(true)
   })
 
+  it('returns false when syncMeta carries a shrink conflict even if holdings match built-in', () => {
+    expect(
+      isUnverifiedBuiltInHoldings(OWNER_PORTFOLIO_ID, builtIn, {
+        schemaVersion: 1,
+        baseVersion: 'v5',
+        baseFingerprint: cloudSampleFingerprint,
+        dirty: true,
+        conflict: {
+          kind: 'shrink',
+          cloudVersion: 'v5',
+          cloudFingerprint: cloudSampleFingerprint,
+          cloudCount: 5,
+          localCount: 2,
+          detectedAt: '2026-12-24T01:30:00.000Z',
+        },
+      })
+    ).toBe(false)
+  })
+
   it('returns false when syncMeta carries a concurrent conflict even if holdings match built-in', () => {
     expect(
       isUnverifiedBuiltInHoldings(OWNER_PORTFOLIO_ID, builtIn, {

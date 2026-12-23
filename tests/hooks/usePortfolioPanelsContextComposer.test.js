@@ -535,8 +535,29 @@ describe('hooks/usePortfolioPanelsContextComposer.js', () => {
     const naivePct = (valuation.today.todayTotalPnl / valuation.totalValue) * 100
     expect(result.current.portfolioPanelsData.dashboard.portfolioFloatPct).toBe(homePct)
     expect(result.current.portfolioPanelsData.daily.portfolioFloatPct).toBe(homePct)
-    expect(result.current.portfolioPanelsData.daily.marketSnapshot.portfolioFloatPct).toBe(homePct)
     expect(result.current.portfolioPanelsData.daily.portfolioFloatPct).not.toBeCloseTo(naivePct, 2)
+
+    const withReport = renderComposer({
+      dailyReport: { id: 'daily-2026-12-28', totalTodayPnlPct: null },
+      holdings,
+      totalVal: valuation.totalValue,
+      totalCost: valuation.costBasis,
+      todayTotalPnl: valuation.today.todayTotalPnl,
+      todayRetPct: valuation.today.todayRetPct,
+      marketPriceCache: cache,
+      marketPriceSync: sync,
+      portfolioReadings: {
+        activePortfolioId: 'me',
+        fields: portfolio.fields,
+        byPortfolio: { me: portfolio },
+      },
+    })
+    expect(
+      withReport.result.current.portfolioPanelsData.daily.marketSnapshot.portfolioFloatPct
+    ).toBe(homePct)
+    expect(
+      withReport.result.current.portfolioPanelsData.daily.marketSnapshot.portfolioFloatPct
+    ).not.toBeCloseTo(naivePct, 2)
   })
 
   it('keeps totalTodayPnlPct=0 as a real flat portfolio pct', () => {

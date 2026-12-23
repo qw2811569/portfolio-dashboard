@@ -154,13 +154,14 @@ export function tagDayQuotes(holdings, cache, sync = null) {
     // A session without a trade still returns yesterday's close as a reference price, with no
     // daily change. That is not a quote for the day.
     const referenceOnly = change == null && toNullableNumber(quote?.yesterday) === price
-    const provenClose = isQuoteProvenClose(quote, day, cache)
-    const liveIntraday = !provenClose && isLiveIntradayForDay(day)
+    const quoteDay = dayOf(code)
+    const provenClose = !day || isQuoteProvenClose(quote, day, cache)
+    const liveIntraday = Boolean(day) && !provenClose && isLiveIntradayForDay(day)
     const current =
       price != null &&
       price > 0 &&
       !referenceOnly &&
-      dayOf(code) === day &&
+      quoteDay === day &&
       (provenClose || liveIntraday)
     return {
       ...row,

@@ -714,9 +714,14 @@ export function useMarketData({
             (gate.reason === 'market-closed' || gate.reason === 'before-close')
               ? findColdStartMissingCodes(cachedPrice, cachedSync, trackedCodes, gate.clock)
               : []
+          const isTodayLiveIntradayCache =
+            gate.reason === 'before-close' &&
+            isIntradayOnlyCache &&
+            cachedMarketDate === gate.clock.marketDate
           const isStaleSessionCatchup =
             trackedCodes.length > 0 &&
             hasExistingPrices &&
+            !isTodayLiveIntradayCache &&
             Boolean(
               lastCompleteSession &&
               (!provenCachedMarketDate || provenCachedMarketDate < lastCompleteSession)
@@ -1290,9 +1295,11 @@ export function useMarketData({
       // Normalize compact (20260618) vs dashed (2026-06-18) — a raw === is always
       // false and would make this never true / force-repair always fire.
       const trackedCodes = collectTrackedCodes()
+      const isTodayIntradayOnly =
+        isMarketDateForClock(marketPriceCache?.marketDate, clock) &&
+        !hasProvenCloseForDay(marketPriceCache, trackedCodes, clock.marketDate)
       const alreadySyncedToday =
-        isMarketDateForClock(marketPriceSync?.marketDate, clock) &&
-        hasProvenCloseForDay(marketPriceCache, trackedCodes, clock.marketDate)
+        isMarketDateForClock(marketPriceSync?.marketDate, clock) && !isTodayIntradayOnly
 
       const confirmationOutcome = selectPriceSyncOutcome(
         settledPriceReadRef.current,

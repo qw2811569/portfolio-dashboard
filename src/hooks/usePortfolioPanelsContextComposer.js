@@ -97,7 +97,13 @@ function buildNewsPriceChangePctByCode(holdings, quoteDayReport) {
   const next = {}
   const rows = Array.isArray(holdings) ? holdings : EMPTY_LIST
   for (const holding of rows) {
-    const metric = resolveHoldingGlanceMetric(holding, quoteDayReport, 'today')
+    const dayPrice =
+      holding?.dayQuote?.current === true ? toNullableNumber(holding.dayQuote.price) : null
+    const effectiveHolding =
+      dayPrice != null && dayPrice > 0 && !(toNullableNumber(holding?.price) > 0)
+        ? { ...holding, price: dayPrice, integrityIssue: undefined }
+        : holding
+    const metric = resolveHoldingGlanceMetric(effectiveHolding, quoteDayReport, 'today')
     const code = String(metric?.code || holding?.code || '').trim()
     const pct = metric?.pct
     if (!code || !Number.isFinite(pct)) continue

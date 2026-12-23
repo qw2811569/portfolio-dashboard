@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "entry": "src/main.jsx",
   "baseline": {
-    "reachableFiles": 449,
-    "candidates": 254,
-    "jsxCandidates": 72,
+    "reachableFiles": 450,
+    "candidates": 257,
+    "jsxCandidates": 75,
     "createElementCandidates": 182
   },
   "entries": [
@@ -2436,6 +2436,26 @@
       "scenarios": ["trade.step2"]
     },
     {
+      "fingerprint": "src/components/trade/TradeWizardStep2Parse.jsx::TradeWizardStep2Parse::input::data-testid=trade-batch-date-check",
+      "file": "src/components/trade/TradeWizardStep2Parse.jsx",
+      "component": "TradeWizardStep2Parse",
+      "tag": "input",
+      "syntax": "jsx",
+      "testId": "trade-batch-date-check",
+      "identity": "data-testid=trade-batch-date-check",
+      "scenarios": ["trade.step2"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep2Parse.jsx::TradeWizardStep2Parse::input::data-testid=trade-batch-date-input",
+      "file": "src/components/trade/TradeWizardStep2Parse.jsx",
+      "component": "TradeWizardStep2Parse",
+      "tag": "input",
+      "syntax": "jsx",
+      "testId": "trade-batch-date-input",
+      "identity": "data-testid=trade-batch-date-input",
+      "scenarios": ["trade.step2"]
+    },
+    {
       "fingerprint": "src/components/trade/TradeWizardStep2Parse.jsx::TradeWizardStep2Parse::input::data-testid=trade-row-check",
       "file": "src/components/trade/TradeWizardStep2Parse.jsx",
       "component": "TradeWizardStep2Parse",
@@ -2443,6 +2463,16 @@
       "syntax": "jsx",
       "testId": "trade-row-check",
       "identity": "data-testid=trade-row-check",
+      "scenarios": ["trade.step2"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep2Parse.jsx::TradeWizardStep2Parse::input::data-testid=trade-row-code-input",
+      "file": "src/components/trade/TradeWizardStep2Parse.jsx",
+      "component": "TradeWizardStep2Parse",
+      "tag": "input",
+      "syntax": "jsx",
+      "testId": "trade-row-code-input",
+      "identity": "data-testid=trade-row-code-input",
       "scenarios": ["trade.step2"]
     },
     {

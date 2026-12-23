@@ -3,6 +3,7 @@ import { buildManualTrade } from '../../src/lib/tradeParser.js'
 import { normalizeTradeParseResult } from '../../src/lib/tradeParseUtils.js'
 import {
   buildTradeKnowledge,
+  checkAssumedDate,
   checkTradeRow,
   checkTradeRows,
   describeTradeRow,
@@ -126,10 +127,23 @@ describe('checkTradeRow', () => {
       [{ date: '2026/12/24' }, '成交日 2026/12/24 還沒到'],
       [{ date: '2026/12/19' }, '2026/12/19 是星期六，股市沒開'],
       [{ date: '2026/12/20' }, '2026/12/20 是星期日，股市沒開'],
-      [{ date: TODAY, dateAssumed: true }, '沒寫成交日，先當成今天 2026/12/23'],
       [{ date: '' }, '沒有成交日，會當成今天 2026/12/23'],
     ])('asks about %j', (patch, problem) => {
       expect(check(patch)).toEqual([problem])
+    })
+
+    it('asks once about all rows without a date, and names a day that cannot be right', () => {
+      const undated = (date) => ({ ...GOOD, date, dateAssumed: true })
+      expect(check(undated('2026/12/19'))).toEqual([])
+      const ask = (...rows) => checkAssumedDate(rows, known)?.problems
+      expect(ask(GOOD, undated(TODAY), undated(TODAY))).toEqual([
+        '有 2 筆沒寫成交日，先當成今天 2026/12/23',
+      ])
+      expect(ask(undated('2026/12/19'))).toEqual([
+        '有 1 筆沒寫成交日，先當成 2026/12/19',
+        '2026/12/19 是星期六，股市沒開',
+      ])
+      expect(ask(GOOD, { ...undated(TODAY), price: null })).toBeUndefined()
     })
 
     it('asks about a year before 2000', () => {
@@ -210,6 +224,13 @@ describe('isTradeRowSettled', () => {
 
   it('asks nothing about a row that is not applied', () => {
     expect(isTradeRowSettled({ ...GOOD, price: null }, [problem])).toBe(true)
+    expect(isTradeRowSettled({ ...GOOD, code: '' }, [problem])).toBe(true)
+  })
+
+  it('needs no tick for a sale that is refused at the next step anyway', () => {
+    const [oversold] = check({ action: '賣出', qty: 1001 })
+    expect(isTradeRowSettled(GOOD, [oversold])).toBe(true)
+    expect(isTradeRowSettled(GOOD, [oversold, problem])).toBe(false)
   })
 })
 

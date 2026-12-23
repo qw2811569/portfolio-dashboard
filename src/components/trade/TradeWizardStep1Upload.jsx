@@ -67,11 +67,13 @@ export default function TradeWizardStep1Upload({
   const [manual, setManual] = useState({
     code: '',
     name: '',
-    date: toDateInputValue(defaultTradeDate),
+    // Null until the owner picks a day: the field then follows today, also past midnight.
+    date: null,
     action: '買進',
     qty: '',
     price: '',
   })
+  const manualDate = manual.date ?? toDateInputValue(defaultTradeDate)
   const normalizedManualCode = String(manual.code || '')
     .trim()
     .toUpperCase()
@@ -86,7 +88,7 @@ export default function TradeWizardStep1Upload({
   const manualCodeValid = /^\d{4,6}[A-Z]?$/.test(normalizedManualCode)
   const manualCodeError = String(manual.code || '').trim() !== '' && !manualCodeValid
   const canManual =
-    manualCodeValid && Number(manual.qty) > 0 && Number(manual.price) > 0 && Boolean(manual.date)
+    manualCodeValid && Number(manual.qty) > 0 && Number(manual.price) > 0 && Boolean(manualDate)
   const selectedFileKind = getSelectedFileKind(file)
   const parseFileLabel =
     selectedFileKind === 'text'
@@ -229,7 +231,7 @@ export default function TradeWizardStep1Upload({
           <input
             data-testid="manual-trade-date-input"
             id="manual-trade-date-input"
-            value={manual.date}
+            value={manualDate}
             type="date"
             onChange={(event) => setManual((prev) => ({ ...prev, date: event.target.value }))}
             aria-label="成交日期"
@@ -254,7 +256,9 @@ export default function TradeWizardStep1Upload({
           <button
             data-testid="manual-trade-submit-btn"
             type="button"
-            onClick={() => onManualTrade?.({ ...manual, code: normalizedManualCode })}
+            onClick={() =>
+              onManualTrade?.({ ...manual, date: manualDate, code: normalizedManualCode })
+            }
             disabled={!canManual}
           >
             新增

@@ -59,6 +59,13 @@ export function classifyTradeHeader(value) {
   return found ? { field: found[1], priority: found[2] } : null
 }
 
+/** 狀態, 委託結果, 備註: a cell here can say that the row is not a fill. */
+export function isStatusHeader(/** @type {unknown} */ value) {
+  return /狀態|狀況|結果|備註|附註|註記|說明|訊息|回報|status|note|remark|memo/.test(
+    normalizeTradeHeader(value)
+  )
+}
+
 /** 委託股數, 未成交張數, 委託價: a table that has only these does not say what was filled. */
 export function isOrderFigureHeader(/** @type {unknown} */ value) {
   return /(?:委託|未成交|限價).*(?:股數|張數|數量|價)|^限價$/.test(normalizeTradeHeader(value))

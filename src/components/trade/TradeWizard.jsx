@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import {
   buildManualTrade,
   parseTradeCsvFile,
@@ -8,7 +8,9 @@ import {
 import { persistTradeApply, previewTradeApply } from '../../lib/tradeApply.js'
 import { resolveTradeSourceRowId } from '../../lib/tradeParseUtils.js'
 import {
+  areProblemsChecked,
   buildTradeKnowledge,
+  checkAssumedDate,
   checkTradeRows,
   describeTradeRow,
   isKnownTradeCode,
@@ -22,7 +24,11 @@ import TradeWizardStep2Parse from './TradeWizardStep2Parse.jsx'
 import TradeWizardStep3Preview from './TradeWizardStep3Preview.jsx'
 import TradeWizardStep4Apply from './TradeWizardStep4Apply.jsx'
 import { TradeDisclaimerModal } from './TradeDisclaimerModal.jsx'
-import { formatTradeBlockReasonHuman, formatTradeCheckBlockReason } from './tradeMessages.js'
+import {
+  TRADE_DATE_BLOCK_REASON,
+  formatTradeBlockReasonHuman,
+  formatTradeCheckBlockReason,
+} from './tradeMessages.js'
 import { todayStorageDate } from '../../lib/datetime.js'
 import {
   readTradeDisclaimerAckAt,
@@ -38,6 +44,7 @@ const steps = [
   ['done', '4 · 完成'],
 ]
 const NO_WATCHLIST = []
+const DAY_CHECK_MS = 60_000
 const TRADE_PARSE_ERROR = '成交單解析失敗，請改用文字或手動填單。'
 const TRADE_APPLY_ERROR = '交易寫入失敗，請稍後再試。'
 // Say which row a warning is about. Lines that gave no stock quote their own text instead.
@@ -112,6 +119,8 @@ export default function TradeWizard({
   const [error, setError] = useState('')
   const [parseNotice, setParseNotice] = useState('')
   const [rowWarnings, setRowWarnings] = useState([])
+  // What was on screen about the shared date when the owner ticked it.
+  const [checkedDateProblems, setCheckedDateProblems] = useState([])
   const [applyResult, setApplyResult] = useState(null)
   const [selectedErrorRowIds, setSelectedErrorRowIds] = useState([])
   const [localDisclaimerAckedAt, setLocalDisclaimerAckedAt] = useState(
@@ -131,6 +140,13 @@ export default function TradeWizard({
   const uploadUrlRef = useRef('')
 
   useEffect(() => () => revokePreviewUrl(uploadUrlRef.current), [])
+
+  // The page may stay open past midnight, so today is asked for again every minute.
+  const [, readDayAgain] = useReducer((count) => count + 1, 0)
+  useEffect(() => {
+    const timer = setInterval(readDayAgain, DAY_CHECK_MS)
+    return () => clearInterval(timer)
+  }, [])
 
   const selectFile = (file) => {
     revokePreviewUrl(uploadUrlRef.current)
@@ -174,7 +190,16 @@ export default function TradeWizard({
   const uncheckedCount = trades.filter(
     (trade, index) => !isTradeRowSettled(trade, rowProblems[index])
   ).length
-  const checkBlockReason = uncheckedCount > 0 ? formatTradeCheckBlockReason(uncheckedCount) : ''
+  // Rows without a date of their own share one date field and one tick.
+  const assumedDate = useMemo(() => checkAssumedDate(trades, known), [known, trades])
+  const isDateChecked =
+    !assumedDate || areProblemsChecked(assumedDate.problems, checkedDateProblems)
+  const checkBlockReason = [
+    isDateChecked ? '' : TRADE_DATE_BLOCK_REASON,
+    uncheckedCount > 0 ? formatTradeCheckBlockReason(uncheckedCount) : '',
+  ]
+    .filter(Boolean)
+    .join('。')
   const applyBlockReason = Array.isArray(preview?.blockReasons)
     ? preview.blockReasons.join('；')
     : ''
@@ -202,6 +227,7 @@ export default function TradeWizard({
     setTrades(nextTrades)
     setParseNotice(nextParseNotice)
     setRowWarnings(nextRowWarnings)
+    setCheckedDateProblems([])
     setSelectedErrorRowIds([])
     setError('')
     setStep(2)
@@ -213,7 +239,7 @@ export default function TradeWizard({
     try {
       acceptParsed(
         parseTradesFromText(text, {
-          fallbackDate: today,
+          fallbackDate: toSlashDate(),
           isKnownCode: (code) => isKnownTradeCode(code, known),
         })
       )
@@ -259,6 +285,13 @@ export default function TradeWizard({
 
   const checkTrade = (index, checked) =>
     updateTrade(index, { checkedProblems: checked ? rowProblems[index] : [] })
+
+  const changeAssumedDate = (date) => {
+    setTrades((current) =>
+      current.map((trade) => (trade.dateAssumed ? { ...trade, date: date || today } : trade))
+    )
+    setCheckedDateProblems([])
+  }
 
   const goToPreview = () => {
     if (hasUnconfirmedActions) {
@@ -395,6 +428,7 @@ export default function TradeWizard({
     setError('')
     setParseNotice('')
     setRowWarnings([])
+    setCheckedDateProblems([])
     setApplyResult(null)
     setSelectedErrorRowIds([])
     // B-NEW-001 R2 (Codex R1 finding 1 · 2026-05-25): clear `tradeNote`
@@ -468,6 +502,12 @@ export default function TradeWizard({
             rowProblems={rowProblems}
             readbacks={trades.map((trade) => describeTradeRow(trade, known))}
             onCheckTrade={checkTrade}
+            assumedDate={assumedDate}
+            isAssumedDateChecked={isDateChecked}
+            onChangeAssumedDate={changeAssumedDate}
+            onCheckAssumedDate={(checked) =>
+              setCheckedDateProblems(checked ? assumedDate.problems : [])
+            }
             checkBlockReason={checkBlockReason}
             tradeNote={tradeNote}
             onChangeTradeNote={setTradeNote}

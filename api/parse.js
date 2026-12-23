@@ -6,6 +6,7 @@ import { withApiAuth } from './_lib/auth-middleware.js'
 import { callAiImage, ensureAiConfigured, extractAiText } from './_lib/ai-provider.js'
 import { applyAccuracyGatePrompt } from '../src/lib/accuracyGate.js'
 import { TradeParseRequestSchema } from '../src/lib/contracts/index.mjs'
+import { todayStorageDate } from '../src/lib/datetime.js'
 import { classifyTradeAction, normalizeTradeParseResult } from '../src/lib/tradeParseUtils.js'
 import {
   SCREENSHOT_PARSE_CODES,
@@ -31,16 +32,20 @@ function buildParsePrompt(systemPrompt = '') {
       '- ETF：4-5 位數字或代碼（如 0050、00637L、00918）',
       '- 注意區分：不要把股票名稱的數字跟代碼搞混',
       '',
-      '常見台股券商截圖欄位：股票代碼、股票名稱、買/賣/庫存、成交價/現價、張數/股數、成本均價、損益',
+      '常見台股券商截圖欄位：股票代碼、股票名稱、買/賣/庫存、成交日期、成交價/現價、張數/股數、成交金額、成本均價、損益',
       '',
       '必須嚴格按以下 JSON 格式回傳，不要加任何說明文字、markdown 或 code fence：',
-      '{"trades":[{"code":"股票代碼","name":"股票名稱","action":"buy或sell或hold","price":現價數字,"quantity":股數數字,"cost":成本均價數字或null,"pnl":損益數字或null,"note":"備註"}]}',
+      '{"trades":[{"code":"股票代碼","name":"股票名稱","action":"buy或sell或hold","price":現價數字,"quantity":圖上的數量數字,"unit":"張或股或null","date":"成交日期或null","amount":總金額數字或null,"cost":成本均價數字或null,"pnl":損益數字或null,"note":"備註或null"}]}',
       '',
       '重要：',
       '- code 必須是正確的台股代碼格式',
       '- 如果是持倉庫存截圖，action 用 "hold"',
       '- price 和 cost 用實際數字，不要帶逗號或千分位',
-      '- quantity 是股數（1張=1000股，如果看到"張"要乘1000）',
+      '- quantity 照抄圖上印的數字，不要換算（印 2 張就填 2，不要乘 1000）',
+      '- unit 看數字旁邊或欄位名稱：印「張」或「張數」填 "張"，印「股」或「股數」填 "股"，沒印就填 null',
+      '- date 照抄圖上的成交日期，例如 2026/12/22、115/12/22 或 12/22，不要自己補年份。整張圖只印一個成交日期時，每筆都填它。沒印就填 null，不要填今天',
+      '- amount 照抄圖上印的成交金額或應收付金額，沒印就填 null，不要自己乘',
+      '- note 照抄這筆的狀態文字，例如 已取消、委託失敗、未成交、部分成交，沒有就填 null',
       '- 如果某欄看不清楚，寧可填 null 也不要亂猜',
     ]
       .filter(Boolean)
@@ -203,7 +208,8 @@ async function handler(req, res) {
       throw new Error(`JSON 解析失敗: ${error.message}`)
     }
 
-    const normalized = normalizeTradeParseResult(parsedPayload)
+    // The day in Taiwan. The server clock is on UTC, which is a day behind until 08:00.
+    const normalized = normalizeTradeParseResult(parsedPayload, todayStorageDate())
 
     // Fuzzy match：用 STOCK_META 修正 OCR 辨識錯誤
     try {
@@ -264,7 +270,9 @@ async function handler(req, res) {
       })
     }
 
-    if (!normalized.trades.length && !normalized.targetPriceUpdates.length) {
+    // Rows that were left out come with a reason (委託已取消), and the page shows it.
+    const hasNothing = !normalized.trades.length && !normalized.targetPriceUpdates.length
+    if (hasNothing && !normalized.rowWarnings.length) {
       return sendParseFailure(res, 422, SCREENSHOT_PARSE_CODES.UNREADABLE)
     }
 

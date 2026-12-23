@@ -7,9 +7,11 @@ import {
   normalizeTradeParseResult,
   readTradeDirection,
 } from './tradeParseUtils.js'
+import { describeNotFilled, isNotFilledNote, saysNotFilled } from './tradeFillStatus.js'
 import {
   classifyTradeHeader,
   isOrderFigureHeader,
+  isStatusHeader,
   readHeaderUnit,
   readQuantityUnit,
 } from './tradeTableHeader.js'
@@ -21,6 +23,7 @@ const INVALID_TRADE_ROW_WARNING = '欄位缺少代號、股數或價格，已略
 const FRACTION_WARNING = '股數不是整數，沒有列入，請改寫股數'
 const NO_HEADER_WARNING = '上面沒有能用的表頭（表頭只管到空白行），沒有列入，請補一行表頭'
 export const LOT_QTY_WARNING = '股數欄位疑似以張為單位，已乘以 1000，請確認'
+export const LOT_HEADER_NOTE = '表頭寫的是張，已換算成股'
 const MALFORMED_QUOTE_WARNING = 'CSV 引號格式錯誤，該列已略過'
 const MALFORMED_QUOTE_ERROR_CODE = 'trade_csv_malformed_quote'
 
@@ -192,10 +195,11 @@ export function parseDelimitedRows(text) {
 }
 
 /**
- * Column index by field. `dates` lists every date column, best first: 成交時間 often holds a time only.
+ * Column index by field. `dates` and `quantities` list every such column, best first: 成交時間 often holds
+ * a time only, and 張數 may stand next to 零股股數.
  *
  * @param {string[]} headerRow
- * @returns {Record<string, number> & { dates?: number[] }}
+ * @returns {Record<string, number> & { dates?: number[], quantities?: number[] }}
  */
 export function buildTradeColumns(headerRow) {
   const found = headerRow
@@ -204,8 +208,12 @@ export function buildTradeColumns(headerRow) {
     .sort((left, right) => right.priority - left.priority || left.index - right.index)
   const columns = {}
   for (const { field, index } of found) columns[field] ??= index
-  const dates = found.filter(({ field }) => field === 'date').map(({ index }) => index)
-  return dates.length > 0 ? { ...columns, dates } : columns
+  const all = (wanted) => found.filter(({ field }) => field === wanted).map(({ index }) => index)
+  return {
+    ...columns,
+    ...(columns.date == null ? {} : { dates: all('date') }),
+    ...(columns.qty == null ? {} : { quantities: all('qty') }),
+  }
 }
 
 export function hasRequiredColumns(columns) {
@@ -264,16 +272,73 @@ function readCell(row, columns, field) {
 
 /**
  * The unit of one quantity: the figure itself first (500股), then the unit column, then the header.
- * Null when nothing says it, or when the unit column and the header contradict each other.
+ * Null when nothing says it, or when the unit column and the header contradict each other. The unit
+ * column speaks of the main quantity column only.
  */
-function readRowUnit(row, columns, headerRow) {
-  const inCell = readQuantityUnit(readCell(row, columns, 'qty'))
+function readRowUnit(row, columns, headerRow, index) {
+  const inCell = readQuantityUnit(row[index])
   if (inCell) return inCell
-  const header = readHeaderUnit(headerRow[columns.qty])
-  const inColumn = readQuantityUnit(readCell(row, columns, 'unit'))
+  const header = readHeaderUnit(headerRow[index])
+  const inColumn = index === columns.qty ? readQuantityUnit(readCell(row, columns, 'unit')) : null
   if (!inColumn) return header.unit
   const isContradiction = header.unit === 'lots' || header.isExplicit
   return isContradiction && header.unit !== inColumn ? null : inColumn
+}
+
+/**
+ * The quantity of a row in shares, a sale as a negative figure. With more than one quantity column:
+ *   1. 零股股數 next to a column in lots is the rest of the same fill, so the two are added;
+ *   2. a column named 本次 or 成交 counts before the others, and 累計 never counts as such;
+ *   3. if what is left still disagrees, `conflict` says so and the row is asked about.
+ */
+function readRowQuantity(row, columns, headerRow) {
+  const figures = columns.quantities
+    .filter((index) => /\p{Nd}/u.test(row[index] ?? ''))
+    .map((index) => {
+      const cell = normalizeText(row[index])
+      const unit = readRowUnit(row, columns, headerRow, index)
+      const name = normalizeText(headerRow[index])
+      // Rounded because 0.057 * 1000 is not exactly 57.
+      const qty =
+        Math.round(normalizeTradeNumber(cell) * (unit === 'lots' ? 1000 : 1) * 10000) / 10000
+      return { cell, unit, name, qty, isOddLot: unit === 'shares' && name.includes('零股') }
+    })
+  const oddLot = figures.find(({ isOddLot }) => isOddLot)
+  const isSplit = Boolean(oddLot) && figures.some(({ unit }) => unit === 'lots')
+  const totals = figures
+    .filter(({ isOddLot }) => !isSplit || !isOddLot)
+    .map((figure) =>
+      isSplit && figure.unit === 'lots' ? { ...figure, qty: figure.qty + oddLot.qty } : figure
+    )
+  const named = totals.filter(({ name }) => /本次|成交/.test(name) && !/累[計積]/.test(name))
+  const choices = named.length > 0 ? named : totals
+  const chosen = choices.find(({ unit }) => unit) ?? choices[0]
+  if (!chosen) return { qty: 0, unit: null, lotNote: '', conflict: '' }
+  const isClear = choices.every(({ qty }) => qty === chosen.qty)
+  const list = choices.map(({ name, cell }) => `${name} ${cell}`).join('、')
+  const isLotCell = readQuantityUnit(chosen.cell) === 'lots'
+  const isLotHeader = !isLotCell && readHeaderUnit(chosen.name).unit === 'lots'
+  return {
+    qty: chosen.qty,
+    unit: chosen.unit,
+    lotNote: chosen.unit !== 'lots' ? '' : isLotHeader ? LOT_HEADER_NOTE : LOT_QTY_WARNING,
+    conflict: isClear ? '' : `股數欄位對不上（${list}），請核對股數`,
+  }
+}
+
+// 已取消 counts in any column. 委託 alone may be how the order was sent (網路委託), so it only counts where
+// a status or a note is kept.
+function findNotFilledCell(row, columns, headerRow) {
+  return row.find(
+    (cell, index) =>
+      index !== columns.code &&
+      index !== columns.name &&
+      (saysNotFilled(cell) || (isStatusHeader(headerRow[index]) && isNotFilledNote(cell)))
+  )
+}
+
+function countCells(row) {
+  return row.reduce((count, cell, index) => (normalizeText(cell) ? index + 1 : count), 0)
 }
 
 /** 2330, but also a cell that holds the name as well: 2330 台積電, 台積電(2330). */
@@ -293,14 +358,17 @@ function readRowDate(row, columns) {
   return cells.find((cell) => !/^\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(cell)) ?? ''
 }
 
-function pushWarning(rowWarnings, { sourceIndex, sourceRowId, code, name, issue, errorCode = '' }) {
+function pushWarning(
+  rowWarnings,
+  { sourceIndex, sourceRowId, code, name, issues, errorCode = '' }
+) {
   const warning = {
     index: sourceIndex,
     sourceIndex,
     sourceRowId,
     code: normalizeText(code),
     name: normalizeText(name),
-    issues: [issue],
+    issues,
   }
   if (errorCode) warning.errorCode = errorCode
   rowWarnings.push(warning)
@@ -316,18 +384,29 @@ export function parseTradeTableRow({ record, sourceIndex, columns, headerRow, ro
   const codeCell = readCodeCell(readCell(row, columns, 'code'))
   const code = codeCell.code
   const name = readCell(row, columns, 'name') || codeCell.name || code
-  const warn = (issue) => pushWarning(rowWarnings, { sourceIndex, sourceRowId, code, name, issue })
-  const signedQty = normalizeTradeNumber(readCell(row, columns, 'qty'))
-  const direction = readTradeDirection(readCell(row, columns, 'action'), signedQty)
+  const warn = (...issues) =>
+    pushWarning(rowWarnings, { sourceIndex, sourceRowId, code, name, issues })
+  const notFilled = findNotFilledCell(row, columns, headerRow)
+  if (notFilled) {
+    warn(describeNotFilled(notFilled))
+    return null
+  }
+  // 2,000 without quotes is two cells, and every cell after it is read under the wrong name.
+  const [cellCount, headerCount] = [row, headerRow].map(countCells)
+  if (cellCount > headerCount) {
+    warn(
+      `這列有 ${cellCount} 格，表頭只有 ${headerCount} 格，沒有列入。數字有逗號時請用引號包起來（"2,000"），或改用 Tab 分隔`
+    )
+    return null
+  }
+  const quantity = readRowQuantity(row, columns, headerRow)
+  const direction = readTradeDirection(readCell(row, columns, 'action'), quantity.qty)
   if (direction.kind === 'holding') {
     warn(HOLDING_SKIPPED_WARNING)
     return null
   }
 
-  const unit = readRowUnit(row, columns, headerRow)
-  const isLots = unit === 'lots'
-  // Rounded because 0.057 * 1000 is not exactly 57.
-  const qty = Math.round(Math.abs(signedQty) * (isLots ? 1000 : 1) * 10000) / 10000
+  const qty = Math.abs(quantity.qty)
   const price = normalizeTradeNumber(readCell(row, columns, 'price'))
   if (!code || qty <= 0 || price <= 0) {
     warn(INVALID_TRADE_ROW_WARNING)
@@ -337,7 +416,8 @@ export function parseTradeTableRow({ record, sourceIndex, columns, headerRow, ro
     warn(FRACTION_WARNING)
     return null
   }
-  if (isLots) warn(LOT_QTY_WARNING)
+  const notes = [quantity.lotNote, quantity.conflict].filter(Boolean)
+  if (notes.length > 0) warn(...notes)
 
   const trade = {
     sourceRowId,
@@ -347,7 +427,7 @@ export function parseTradeTableRow({ record, sourceIndex, columns, headerRow, ro
     name,
     qty,
     // Already in shares. Left blank when no unit was written, so the row gets asked about.
-    qtyUnit: unit ? 'shares' : '',
+    qtyUnit: quantity.unit ? 'shares' : '',
     price,
     date: readRowDate(row, columns),
     confidence: direction.needsActionConfirmation ? 'low' : 'high',
@@ -410,7 +490,7 @@ export function parseTradeCsv(text, { fallbackDate = todayStorageDate() } = {}) 
           sourceRowId,
           code,
           name: readCell(record.cells, header.columns, 'name') || code,
-          issue: MALFORMED_QUOTE_WARNING,
+          issues: [MALFORMED_QUOTE_WARNING],
           errorCode: MALFORMED_QUOTE_ERROR_CODE,
         })
         return null
@@ -425,7 +505,13 @@ export function parseTradeCsv(text, { fallbackDate = todayStorageDate() } = {}) 
         // Titles and totals between two tables carry no trade.
         if (record.cells.some((cell) => /\d/.test(cell))) {
           const issue = `「${record.cells.map(normalizeText).filter(Boolean).join(' ')}」：${NO_HEADER_WARNING}`
-          pushWarning(rowWarnings, { sourceIndex, sourceRowId, code: '', name: '', issue })
+          pushWarning(rowWarnings, {
+            sourceIndex,
+            sourceRowId,
+            code: '',
+            name: '',
+            issues: [issue],
+          })
         }
         return null
       }

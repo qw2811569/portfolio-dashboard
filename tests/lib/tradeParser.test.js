@@ -303,7 +303,7 @@ describe('lib/tradeParser', () => {
         ['2330', 1000, 950],
         ['2454', 2000, 1250],
       ])
-      expect(parsed.rowWarnings[0].issues).toContain('股數欄位疑似以張為單位，已乘以 1000，請確認')
+      expect(parsed.rowWarnings[0].issues).toContain('表頭寫的是張，已換算成股')
     })
 
     it('asks for the direction on a short sale instead of recording an ordinary sale', () => {
@@ -679,9 +679,7 @@ describe('lib/tradeParser', () => {
     )
 
     expect(fromHeader.trades[0]).toMatchObject({ code: '00637L', qty: 2000 })
-    expect(fromHeader.rowWarnings[0]?.issues).toContain(
-      '股數欄位疑似以張為單位，已乘以 1000，請確認'
-    )
+    expect(fromHeader.rowWarnings[0]?.issues).toContain('表頭寫的是張，已換算成股')
     expect(fromValue.trades[0]).toMatchObject({ action: '賣出', code: '2454', qty: 1000 })
     expect(fromValue.rowWarnings[0]?.issues).toContain(
       '股數欄位疑似以張為單位，已乘以 1000，請確認'

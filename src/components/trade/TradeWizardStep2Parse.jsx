@@ -1,8 +1,8 @@
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { formatTradeBlockReasonHuman } from './tradeMessages.js'
 import { toNullableNumber } from '../../lib/numericUtils.js'
-import { LOT_ISSUE } from '../../lib/tradeParser.js'
-import { isTradeRowSettled } from '../../lib/tradeRowCheck.js'
+import { LOT_ISSUES } from '../../lib/tradeParser.js'
+import { isApplicableTradeRow, isTradeRowSettled, needsTick } from '../../lib/tradeRowCheck.js'
 
 const DASH = '—'
 const INVALID_TRADE_NUMERIC_WARNING = '股數/價格無效，將略過'
@@ -47,9 +47,11 @@ function isBlank(value) {
 // A figure the reader could not make out arrives blank, never as 0. Say which one is missing, and
 // that the row is not applied until it is filled in.
 function readNumericWarning(trade) {
-  const missing = [isBlank(trade?.qty) ? '股數' : '', isBlank(trade?.price) ? '成交價' : ''].filter(
-    Boolean
-  )
+  const missing = [
+    isBlank(trade?.code) ? '代號' : '',
+    isBlank(trade?.qty) ? '股數' : '',
+    isBlank(trade?.price) ? '成交價' : '',
+  ].filter(Boolean)
   if (missing.length > 0) return `讀不出${missing.join('和')}，請補上。沒補的話這筆不會套用。`
   return hasPositiveQtyAndPrice(trade) ? '' : INVALID_TRADE_NUMERIC_WARNING
 }
@@ -96,6 +98,11 @@ export default function TradeWizardStep2Parse({
   rowProblems = [],
   readbacks = [],
   onCheckTrade = null,
+  // The one question about the rows without a date of their own, and the date they share.
+  assumedDate = null,
+  isAssumedDateChecked = false,
+  onChangeAssumedDate = null,
+  onCheckAssumedDate = null,
   checkBlockReason = '',
   // B-NEW-001 (full-sweep 2026-05-25): note state lifted to
   // `TradeWizard.jsx` so it survives Back/Next + flows into
@@ -106,9 +113,9 @@ export default function TradeWizardStep2Parse({
   onChangeTradeNote = null,
 }) {
   const isMobile = useIsMobile()
-  const hasApplicableTrades = trades.some(hasPositiveQtyAndPrice)
+  const hasApplicableTrades = trades.some(isApplicableTradeRow)
   const invalidTradeBlockReason = !hasApplicableTrades
-    ? '沒有可套用的有效成交，請修正股數或價格。'
+    ? '沒有可套用的有效成交，請修正代號、股數或價格。'
     : ''
   const unconfirmedActionCount = trades.filter((trade) => trade?.needsActionConfirmation).length
   const nextBlockReason = hasUnconfirmedActions
@@ -125,6 +132,33 @@ export default function TradeWizardStep2Parse({
           {notice}
         </div>
       ) : null}
+      {assumedDate ? (
+        <div data-testid="trade-batch-date" className="trade-batch-date">
+          <ul className="trade-row-problems">
+            {assumedDate.problems.map((problem) => (
+              <li key={problem}>{problem}</li>
+            ))}
+          </ul>
+          <label className="trade-parse-date trade-batch-date-field">
+            <span>這幾筆的成交日</span>
+            <input
+              data-testid="trade-batch-date-input"
+              type="date"
+              value={toDateInputValue(assumedDate.date)}
+              onChange={(event) => onChangeAssumedDate?.(event.target.value.replace(/-/g, '/'))}
+            />
+          </label>
+          <label className="trade-row-check">
+            <input
+              type="checkbox"
+              data-testid="trade-batch-date-check"
+              checked={isAssumedDateChecked}
+              onChange={(event) => onCheckAssumedDate?.(event.target.checked)}
+            />
+            <span>成交日我核對過</span>
+          </label>
+        </div>
+      ) : null}
       <div className="trade-parse-table" role="table" aria-label="解析後成交">
         {trades.map((trade, index) => {
           const action = displayAction(trade.action)
@@ -133,14 +167,16 @@ export default function TradeWizardStep2Parse({
           // a row is not applied.
           const problems = numericWarning ? [] : (rowProblems[index] ?? [])
           // Lots turned into shares because the table said so: worth saying, nothing to confirm.
-          const isLotRow = rowWarnings.some(
-            (warning) =>
-              warning?.sourceRowId === trade.sourceRowId && warning.issues?.includes(LOT_ISSUE)
-          )
-          const notes = isLotRow && !numericWarning ? [LOT_ISSUE, ...problems] : problems
+          const lotNotes = rowWarnings
+            .filter((warning) => warning?.sourceRowId === trade.sourceRowId)
+            .flatMap((warning) =>
+              (warning.issues ?? []).filter((issue) => LOT_ISSUES.includes(issue))
+            )
+          const notes = numericWarning ? [] : [...lotNotes, ...problems]
           return (
             <div
-              key={`${trade.code}-${index}`}
+              // Not the code: it can be edited here, and a new key would take the focus away.
+              key={trade.sourceRowId || index}
               data-testid="trade-wizard-trade-row"
               className="trade-parse-row"
               role="row"
@@ -190,7 +226,18 @@ export default function TradeWizardStep2Parse({
                 </select>
               </div>
               <div className="trade-parse-name-cell" role="cell">
-                <div className="num trade-parse-code">{trade.code}</div>
+                <input
+                  data-testid="trade-row-code-input"
+                  aria-label={`第 ${index + 1} 筆代號`}
+                  className="num trade-parse-code"
+                  value={trade.code ?? ''}
+                  onChange={(event) => {
+                    const code = event.target.value.trim().toUpperCase()
+                    // A row without a name of its own carries the code there.
+                    const isUnnamed = trade.name === trade.code
+                    onChangeTrade(index, { code, ...(isUnnamed ? { name: code } : {}) })
+                  }}
+                />
                 <div className="trade-parse-name">{trade.name}</div>
               </div>
               <div className="num trade-parse-qty trade-parse-number" role="cell">
@@ -251,7 +298,7 @@ export default function TradeWizardStep2Parse({
                       <li key={note}>{note}</li>
                     ))}
                   </ul>
-                  {problems.length > 0 ? (
+                  {problems.some(needsTick) ? (
                     <label className="trade-row-check">
                       <input
                         type="checkbox"

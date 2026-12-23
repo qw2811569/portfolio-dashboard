@@ -8,7 +8,7 @@ import { normalizeTradingDayKey } from './datetime.js'
 import { getCurrentPrice, isTradingDay } from './market.js'
 import { toNullableNumber } from './numericUtils.js'
 import { OFFICIAL_SECURITY_NAMES } from './securityNames.js'
-import { LOT_ISSUE, MISSING_PRICE_ISSUE, MISSING_QTY_ISSUE } from './tradeParser.js'
+import { LOT_ISSUES, MISSING_PRICE_ISSUE, MISSING_QTY_ISSUE } from './tradeParser.js'
 import { normalizeTradeNumber, sortTradeDraftsChronologically } from './tradeParseUtils.js'
 import { AMOUNT_ISSUE } from './tradeTextLine.js'
 
@@ -22,7 +22,9 @@ const AMOUNT_TOLERANCE = 0.01
 const MINIMUM_FEE = 25
 
 // What a reader says that this check works out again from the row as it stands now.
-const SETTLED_HERE = new Set([LOT_ISSUE, MISSING_QTY_ISSUE, MISSING_PRICE_ISSUE, AMOUNT_ISSUE])
+const SETTLED_HERE = new Set([...LOT_ISSUES, MISSING_QTY_ISSUE, MISSING_PRICE_ISSUE, AMOUNT_ISSUE])
+// A tick does not change this one: such a sale is refused at the next step whatever the owner says.
+const REFUSED_LATER = '套用時會被擋下'
 
 /**
  * @typedef {{
@@ -178,46 +180,92 @@ function checkPrice(row, day, known) {
   return [`每股 ${figure(price)} 元，和最近的價格 ${figure(last)} 元差超過 25%`]
 }
 
+/**
+ * The stated total next to quantity times price, fees and tax allowed. Null when a figure is missing.
+ *
+ * @param {any} row
+ */
+function compareAmount(row) {
+  const stated = positive(row.statedAmount ?? row.amount)
+  const qty = positive(row.qty)
+  const price = positive(row.price)
+  if (stated == null || qty == null || price == null) return null
+  const total = qty * price
+  const isSame = Math.abs(stated - total) <= Math.max(total * AMOUNT_TOLERANCE, MINIMUM_FEE)
+  return { stated, total, isSame }
+}
+
+/**
+ * Whether the figure can only be a number of shares, though no unit was written. Either rule is enough:
+ *   1. The stated total equals quantity times price.
+ *   2. It is a sale, and what is held covers that many shares but not that many lots. Nothing the app
+ *      knows limits a purchase, so a purchase has rule 1 only.
+ *
+ * @param {any} row @param {number} qty @param {number} heldQty
+ */
+function isSurelyShares(row, qty, heldQty) {
+  if (compareAmount(row)?.isSame) return true
+  return row.action === '賣出' && qty <= heldQty && qty * 1000 > heldQty
+}
+
 /** @param {any} row @param {number} heldQty */
 function checkQuantity(row, heldQty) {
   const qty = positive(row.qty)
   if (qty == null) return []
   const problems = []
-  if (row.qtyUnitAssumed) {
+  if (row.qtyUnitAssumed && !isSurelyShares(row, qty, heldQty)) {
     problems.push(`數量沒寫張或股，先當成 ${figure(qty)} 股（1 張是 1,000 股）`)
   }
   if (!Number.isInteger(qty)) problems.push(`股數 ${figure(qty)} 不是整數`)
   if (row.action === '賣出' && qty > heldQty) {
-    problems.push(`賣出 ${figure(qty)} 股，比持有的 ${figure(heldQty)} 股多，套用時會被擋下`)
+    problems.push(`賣出 ${figure(qty)} 股，比持有的 ${figure(heldQty)} 股多，${REFUSED_LATER}`)
   }
   return problems
+}
+
+/** @param {string} day @param {TradeKnowledge} known */
+function checkDay(day, known) {
+  const shown = day.replaceAll('-', '/')
+  if (day > known.today) return [`成交日 ${shown} 還沒到`]
+  if (day < EARLIEST_DAY) return [`成交日 ${shown} 太早，請核對年份`]
+  if (isTradingDay(day)) return []
+  const weekday = new Date(`${day}T00:00:00Z`).getUTCDay()
+  const reason = weekday === 0 || weekday === 6 ? `星期${WEEKDAYS[weekday]}` : '休市日'
+  return [`${shown} 是${reason}，股市沒開`]
 }
 
 /** @param {any} row @param {string | null} day @param {TradeKnowledge} known */
 function checkDate(row, day, known) {
+  // Asked once for the whole batch, see checkAssumedDate.
+  if (row.dateAssumed) return []
   if (!day) return [`沒有成交日，會當成今天 ${known.today.replaceAll('-', '/')}`]
-  const problems = []
-  const shown = day.replaceAll('-', '/')
-  if (row.dateAssumed) problems.push(`沒寫成交日，先當成今天 ${shown}`)
-  if (day > known.today) return [...problems, `成交日 ${shown} 還沒到`]
-  if (day < EARLIEST_DAY) return [...problems, `成交日 ${shown} 太早，請核對年份`]
-  if (!isTradingDay(day)) {
-    const weekday = new Date(`${day}T00:00:00Z`).getUTCDay()
-    const reason = weekday === 0 || weekday === 6 ? `星期${WEEKDAYS[weekday]}` : '休市日'
-    problems.push(`${shown} 是${reason}，股市沒開`)
+  return checkDay(day, known)
+}
+
+/**
+ * The rows without a date of their own share one date and one question. Null when there are none that
+ * would be applied.
+ *
+ * @param {any[]} rows
+ * @param {TradeKnowledge} known
+ * @returns {{ date: string, problems: string[] } | null}
+ */
+export function checkAssumedDate(rows, known) {
+  const undated = rows.filter((row) => row?.dateAssumed && isApplicableTradeRow(row))
+  if (undated.length === 0) return null
+  const day = normalizeTradingDayKey(undated[0].date) ?? known.today
+  const shown = `${day === known.today ? '今天 ' : ' '}${day.replaceAll('-', '/')}`
+  return {
+    date: day,
+    problems: [`有 ${undated.length} 筆沒寫成交日，先當成${shown}`, ...checkDay(day, known)],
   }
-  return problems
 }
 
 /** @param {any} row */
 function checkAmount(row) {
-  const stated = positive(row.statedAmount ?? row.amount)
-  const qty = positive(row.qty)
-  const price = positive(row.price)
-  if (stated == null || qty == null || price == null) return []
-  const total = qty * price
-  if (Math.abs(stated - total) <= Math.max(total * AMOUNT_TOLERANCE, MINIMUM_FEE)) return []
-  return [`寫的金額是 ${figure(stated)} 元，但股數乘價格是 ${figure(total)} 元`]
+  const amount = compareAmount(row)
+  if (!amount || amount.isSame) return []
+  return [`寫的金額是 ${figure(amount.stated)} 元，但股數乘價格是 ${figure(amount.total)} 元`]
 }
 
 /**
@@ -244,9 +292,9 @@ export function checkTradeRow(row, known, { heldQty, readerIssues = [] } = {}) {
   return [...new Set(problems)]
 }
 
-/** Rows without a quantity or a price are never applied. @param {any} row */
+/** Rows without a code, a quantity or a price are never applied. @param {any} row */
 export function isApplicableTradeRow(row) {
-  return positive(row?.qty) != null && positive(row?.price) != null
+  return text(row?.code) !== '' && positive(row?.qty) != null && positive(row?.price) != null
 }
 
 /**
@@ -281,6 +329,17 @@ function withoutFigures(problem) {
   return problem.replace(/\d[\d,.]*/g, '')
 }
 
+/** @param {string} problem */
+export function needsTick(problem) {
+  return !problem.endsWith(REFUSED_LATER)
+}
+
+/** @param {string[]} problems @param {unknown} checked the problems on screen when the tick was given */
+export function areProblemsChecked(problems, checked) {
+  const seen = (Array.isArray(checked) ? checked : []).map(withoutFigures)
+  return problems.filter(needsTick).every((problem) => seen.includes(withoutFigures(problem)))
+}
+
 /**
  * The owner's tick covers the problems that were on screen when it was given. Another problem needs
  * another tick; the same one with a fresher quote in it does not. An edit clears the tick, so a figure
@@ -290,11 +349,7 @@ function withoutFigures(problem) {
  * @param {string[]} problems
  */
 export function isTradeRowSettled(row, problems) {
-  const seen = (Array.isArray(row?.checkedProblems) ? row.checkedProblems : []).map(withoutFigures)
-  return (
-    !isApplicableTradeRow(row) ||
-    problems.every((problem) => seen.includes(withoutFigures(problem)))
-  )
+  return !isApplicableTradeRow(row) || areProblemsChecked(problems, row.checkedProblems)
 }
 
 /**

@@ -12,13 +12,15 @@ export const TRADE_WIZARD_STEP_MARKERS = Object.freeze({
 export const TRADE_WIZARD_LATER_STEPS = Object.freeze(['parse', 'preview', 'done'])
 
 /**
- * Tick 「我核對過這筆」 on every row that asks for it. Made-up trades are unknown to the app, so they do.
+ * Tick the shared date and 「我核對過這筆」 on every row, wherever they are asked for. Made-up trades are unknown to the app, so they do.
  *
  * @param {import('playwright').Page} page
  */
 export async function tickCheckedTradeRows(page) {
   await page.getByTestId('trade-parse-results').waitFor({ state: 'visible', timeout: 30000 })
-  for (const box of await page.getByTestId('trade-row-check').all()) await box.check()
+  for (const testId of ['trade-batch-date-check', 'trade-row-check']) {
+    for (const box of await page.getByTestId(testId).all()) await box.check()
+  }
 }
 
 /**

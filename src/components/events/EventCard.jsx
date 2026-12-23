@@ -37,7 +37,13 @@ export function NewsEventCard({
   const subtitle = event.sub || event.detail || ''
   const reviewSummary = [event.actualNote, event.lessons].filter(Boolean).join('｜')
   const displayDate = formatEventDisplayDate(event)
-  const statusNote = isClosedEvent(event) ? event.autoClosedReason : null
+  const isScored = typeof event.correct === 'boolean'
+  const statusNote = [
+    isClosedEvent(event) ? event.autoClosedReason : null,
+    isScored ? null : event.unscoredReason,
+  ]
+    .filter(Boolean)
+    .join('｜')
 
   return h(
     Card,

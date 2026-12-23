@@ -486,6 +486,31 @@ describe('components/EventsPanel', () => {
     expect(expired).not.toHaveTextContent('未驗證')
   })
 
+  it('shows why a tracked event has no score', () => {
+    render(
+      <EventsPanel
+        {...buildProps({
+          filterType: '全部',
+          filteredEvents: [
+            {
+              id: 'evt-unscored',
+              title: '台積電法說會',
+              date: '2026-03-16',
+              eventType: 'earnings',
+              recordType: 'event',
+              status: 'tracking',
+              stocks: ['台積電 2330'],
+              unscoredReason: '未計分：還查不到 3/16 的收盤價',
+            },
+          ],
+        })}
+      />
+    )
+    expect(screen.getByTestId('event-status-note')).toHaveTextContent(
+      '未計分：還查不到 3/16 的收盤價'
+    )
+  })
+
   it('expands the informational section on demand', () => {
     render(
       <EventsPanel

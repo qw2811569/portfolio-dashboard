@@ -87,6 +87,8 @@ import { compareDailyReportsByCanonicalPriority } from '../../src/lib/dailyRepor
 import {
   buildFixedClosingReport,
   compareFixedClosingReports,
+  evaluateFixedClosingCoverage,
+  isFixedFormatDailyReport,
 } from '../../src/lib/fixedClosingReport.js'
 import { formatTaipeiClockHHMM, formatTaipeiDate, getTaipeiClock } from '../../src/lib/datetime.js'
 import { buildOfficialCloseQuotes } from '../../src/lib/officialCloseOverlay.js'
@@ -1895,12 +1897,28 @@ export async function generateFixedDailyAnalysisForPortfolio(
     }
   }
 
-  const hasSameDayChips = Boolean(
-    loaded.chips && Object.keys(loaded.chips).length > 0 && loaded.chipsDate === todayMarketDate
-  )
+  const coverage = evaluateFixedClosingCoverage({
+    holdings: loaded.holdings,
+    closePrices: loaded.closePrices,
+    chips: loaded.chips ?? null,
+    chipsDate: loaded.chipsDate ?? null,
+    dataDate: todayMarketDate,
+  })
+  // If zero eligible holdings have today's close price, treat close as missing and do not save.
+  if (!coverage.hasAnyClose) {
+    return {
+      portfolioId,
+      status: 'skipped',
+      reason: 'no_price_data',
+      expectedDataDate: todayMarketDate,
+      closeCoveredCount: 0,
+      closeExpectedCount: coverage.eligibleCount,
+    }
+  }
 
   const loadedAny = /** @type {any} */ (loaded)
   const existing = findBestTodayReport(history, dateSlash)
+  const reportId = existing && isFixedFormatDailyReport(existing) ? existing.id : now.getTime()
   const candidate = buildFixedClosingReport({
     dataDate: todayMarketDate,
     closeDate: loaded.closeDate || todayMarketDate,
@@ -1920,9 +1938,9 @@ export async function generateFixedDailyAnalysisForPortfolio(
     events: loaded.events ?? null,
     eventsGeneratedDate: loadedAny.eventsGeneratedDate ?? null,
     eventsStatus: loaded.eventsStatus,
-    analysisStage: hasSameDayChips ? 't1-confirmed' : 't0-preliminary',
-    analysisStatus: hasSameDayChips ? 'succeeded' : 'partial',
-    id: now.getTime(),
+    analysisStage: coverage.isConfirmed ? 't1-confirmed' : 't0-preliminary',
+    analysisStatus: coverage.isConfirmed ? 'succeeded' : 'partial',
+    id: reportId,
     time: formatTaipeiClockHHMM(now),
     generatedAt: now.toISOString(),
     triggerSource: 'cron',

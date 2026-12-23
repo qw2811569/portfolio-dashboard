@@ -21,6 +21,7 @@ import { formatTaipeiClockHHMM } from '../../src/lib/datetime.js'
 import {
   buildFixedClosingReport,
   compareFixedClosingReports,
+  evaluateFixedClosingCoverage,
   isFixedFormatDailyReport,
 } from '../../src/lib/fixedClosingReport.js'
 import {
@@ -549,21 +550,25 @@ async function confirmDailyReportForPortfolio(
         reportId: report.id || null,
       }
     }
-    const hasSameDayChips = Boolean(
-      loadedFixed.chips &&
-      Object.keys(loadedFixed.chips).length > 0 &&
-      loadedFixed.chipsDate === todayMarketDate
-    )
-    if (!hasSameDayChips) {
+    const coverage = evaluateFixedClosingCoverage({
+      holdings: loadedFixed.holdings,
+      closePrices: loadedFixed.closePrices,
+      chips: loadedFixed.chips ?? null,
+      chipsDate: loadedFixed.chipsDate ?? null,
+      dataDate: todayMarketDate,
+    })
+    if (!coverage.hasAnyClose) {
       return {
         portfolioId,
         status: 'still_t0',
-        reason: 'datasets_not_ready',
+        reason: 'no_price_data',
         fetchOutage: false,
         reportId: report.id || null,
       }
     }
     const loadedFixedAny = /** @type {any} */ (loadedFixed)
+    const nextStage = coverage.isConfirmed ? 't1-confirmed' : 't0-preliminary'
+    const nextStatus = coverage.isConfirmed ? 'succeeded' : 'partial'
     const nextReport = buildFixedClosingReport({
       dataDate: todayMarketDate,
       closeDate: loadedFixed.closeDate || todayMarketDate,
@@ -583,15 +588,34 @@ async function confirmDailyReportForPortfolio(
       events: loadedFixed.events ?? null,
       eventsGeneratedDate: loadedFixedAny.eventsGeneratedDate ?? null,
       eventsStatus: loadedFixed.eventsStatus,
-      analysisStage: 't1-confirmed',
-      analysisStatus: 'succeeded',
-      id: now.getTime(),
+      analysisStage: nextStage,
+      analysisStatus: nextStatus,
+      // Reuse the preliminary report's id so one trading day keeps one entry in analysis-history.
+      id: report.id ?? now.getTime(),
       time: formatTaipeiClockHHMM(now),
       generatedAt: now.toISOString(),
       triggerSource: 'confirm-cron',
-      rerunReason: 'chips-confirmed',
+      rerunReason: coverage.isConfirmed ? 'chips-confirmed' : 'partial-refresh',
     })
-    if (compareFixedClosingReports(report, nextReport) === 'regressed') {
+    const comparison = compareFixedClosingReports(report, nextReport)
+    if (!coverage.isConfirmed) {
+      if (comparison === 'upgraded') {
+        await writeDailyReport(portfolioId, nextReport, {
+          now,
+          previousReport: report,
+          confirmation: nextReport.finmindConfirmation,
+          origin,
+        })
+      }
+      return {
+        portfolioId,
+        status: 'still_t0',
+        reason: 'datasets_not_ready',
+        fetchOutage: false,
+        reportId: nextReport.id || null,
+      }
+    }
+    if (comparison === 'regressed') {
       return {
         portfolioId,
         status: 'skipped',

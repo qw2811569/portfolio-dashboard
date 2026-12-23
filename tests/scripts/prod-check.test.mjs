@@ -632,6 +632,32 @@ it('accepts fixed-format closing reports for page-daily, ignores failed/diagnost
     latest: '2026-12-31',
     status: 'ok',
   })
+
+  // Stuck at t0-preliminary after 23:10 -> stale with explicit message
+  write('data/analysis-history-index.json', {
+    reports: [
+      {
+        reportFormat: 'fixed',
+        fixedMarketNote: { dataDate: '2026-12-24' },
+        analysisStage: 't0-preliminary',
+        analysisStatus: 'partial',
+      },
+    ],
+  })
+  expect(check('2026-12-24T23:05:00+08:00')['page-daily']).toMatchObject({
+    latest: '2026-12-24',
+    status: 'ok',
+  })
+  expect(check('2026-12-24T23:15:00+08:00')['page-daily']).toMatchObject({
+    latest: '2026-12-24',
+    status: 'stale',
+    detail: '收盤分析停在收盤版，22:55 確認沒有跑',
+  })
+  expect(check('2026-12-25T23:30:00+08:00')['page-daily']).toMatchObject({
+    latest: '2026-12-24',
+    status: 'stale',
+    detail: '收盤分析停在收盤版，22:55 確認沒有跑',
+  })
 })
 
 it('reads hpi only from current heads, even with a newer retired observation', () => {

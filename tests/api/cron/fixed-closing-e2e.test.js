@@ -233,8 +233,14 @@ describe('fixed-format closing analysis end-to-end (offline, no AI key)', () => 
     expect(closingTop).toEqual(morningTop)
   })
 
-  it('degrades to t0-preliminary with stop-date when today chips are missing, then upgrades offline on confirm', async () => {
+  it('keeps partial chips or partial close at t0-preliminary and upgrades in place with the same id once complete', async () => {
     await seedFullDay('2026-12-23', '2026-12-22', { includeTodayChips: false })
+    // Partial chips: only 1 of 3 eligible holdings present
+    await writeChipsSnapshot('2026-12-23', {
+      date: '2026-12-23',
+      generatedAt: '2026-12-23T14:20:00Z',
+      holdings: { 2330: { verdict: '外資買超', reason: '連 3 買' } },
+    })
 
     const gen = await generateDailyAnalyses({
       now: new Date('2026-12-23T22:35:00+08:00'),
@@ -245,12 +251,17 @@ describe('fixed-format closing analysis end-to-end (offline, no AI key)', () => 
     expect(gen.results[0]).toMatchObject({ status: 'generated', analysisStatus: 'partial' })
 
     const beforeHistory = await readRecentAnalysisHistory()
+    expect(beforeHistory).toHaveLength(1)
     const prelim = beforeHistory[0]
     expect(prelim.analysisStage).toBe('t0-preliminary')
-    const missingBlock = prelim.fixedMarketNote.blocks.find((b) => b.id === 'missing')
-    expect(missingBlock.items.join('\n')).not.toContain('盤後籌碼停在')
+    expect(prelim.dataCoverage).toMatchObject({
+      closeCoveredCount: 3,
+      closeExpectedCount: 3,
+      chipsCoveredCount: 1,
+      chipsExpectedCount: 3,
+    })
 
-    // Confirm before chips land -> stays t0 offline
+    // Confirm while chips are still only 1/3 -> stays t0 offline
     const stillT0 = await confirmDailyReports({
       now: new Date('2026-12-23T22:45:00+08:00'),
       token: '',
@@ -259,7 +270,28 @@ describe('fixed-format closing analysis end-to-end (offline, no AI key)', () => 
     })
     expect(stillT0.results[0]).toMatchObject({ status: 'still_t0', reason: 'datasets_not_ready' })
 
-    // Chips finish arriving before 22:55 confirm
+    // Partial upgrade (2/3 chips) stays t0 and reuses the same report id
+    await writeChipsSnapshot('2026-12-23', {
+      date: '2026-12-23',
+      generatedAt: '2026-12-23T14:48:00Z',
+      holdings: {
+        2330: { verdict: '外資買超', reason: '連 3 買' },
+        2317: { verdict: '偏多', reason: '續抱' },
+      },
+    })
+    const stillPartial = await confirmDailyReports({
+      now: new Date('2026-12-23T22:50:00+08:00'),
+      token: '',
+      loadActivePortfolioIdsFn: async () => ['me'],
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    })
+    expect(stillPartial.results[0]).toMatchObject({
+      status: 'still_t0',
+      reason: 'datasets_not_ready',
+      reportId: prelim.id,
+    })
+
+    // All 3/3 chips finish arriving before 22:55 confirm -> upgrades to t1-confirmed with SAME id
     await writeChipsSnapshot('2026-12-23', {
       date: '2026-12-23',
       generatedAt: '2026-12-23T14:50:00Z',
@@ -275,13 +307,81 @@ describe('fixed-format closing analysis end-to-end (offline, no AI key)', () => 
       loadActivePortfolioIdsFn: async () => ['me'],
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     })
-    expect(confirmed.results[0]).toMatchObject({ status: 'upgraded', reason: 'confirmed' })
+    expect(confirmed.results[0]).toMatchObject({
+      status: 'upgraded',
+      reason: 'confirmed',
+      reportId: prelim.id,
+    })
 
     const afterHistory = await readRecentAnalysisHistory()
-    const upgraded = afterHistory.find((r) => r.analysisStage === 't1-confirmed')
-    expect(upgraded).toBeDefined()
+    expect(afterHistory).toHaveLength(1)
+    const upgraded = afterHistory[0]
+    expect(upgraded.id).toBe(prelim.id)
     expect(upgraded.reportFormat).toBe('fixed')
+    expect(upgraded.analysisStage).toBe('t1-confirmed')
+    expect(upgraded.analysisStatus).toBe('succeeded')
+    expect(upgraded.dataCoverage).toMatchObject({
+      closeCoveredCount: 3,
+      closeExpectedCount: 3,
+      chipsCoveredCount: 3,
+      chipsExpectedCount: 3,
+    })
     expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('skips saving when today close file contains zero held stocks, then succeeds once close arrives', async () => {
+    await portfolioHoldingsStore.write(LEGACY_HOLDINGS_KEY, HOLDINGS)
+    await writeClosePrices(
+      '2026-12-23',
+      buildClosePayload('2026-12-23', {
+        1101: { close: 35, previousClose: 34.5 },
+      })
+    )
+    const emptyClose = await generateFixedDailyAnalysisForPortfolio('me', {
+      now: new Date('2026-12-23T22:35:00+08:00'),
+      history: [],
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    })
+    expect(emptyClose).toMatchObject({
+      portfolioId: 'me',
+      status: 'skipped',
+      reason: 'no_price_data',
+      expectedDataDate: '2026-12-23',
+      closeCoveredCount: 0,
+      closeExpectedCount: 3,
+    })
+    expect(await readRecentAnalysisHistory()).toEqual([])
+
+    // Partial close (1/3) saves as t0-preliminary, never t1-confirmed
+    await writeClosePrices(
+      '2026-12-23',
+      buildClosePayload('2026-12-23', {
+        2330: { close: 1020, previousClose: 1000 },
+      })
+    )
+    await writeChipsSnapshot('2026-12-23', {
+      date: '2026-12-23',
+      generatedAt: '2026-12-23T14:30:00Z',
+      holdings: {
+        2330: { verdict: '外資買超', reason: '連 3 買' },
+        2317: { verdict: '偏多', reason: '續抱' },
+        2454: { verdict: '中性', reason: '量縮' },
+      },
+    })
+    const partialClose = await generateFixedDailyAnalysisForPortfolio('me', {
+      now: new Date('2026-12-23T22:36:00+08:00'),
+      history: [],
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    })
+    expect(partialClose).toMatchObject({ status: 'generated', analysisStatus: 'partial' })
+    const [partialReport] = await readRecentAnalysisHistory()
+    expect(partialReport.analysisStage).toBe('t0-preliminary')
+    expect(partialReport.dataCoverage).toMatchObject({
+      closeCoveredCount: 1,
+      closeExpectedCount: 3,
+      chipsCoveredCount: 3,
+      chipsExpectedCount: 3,
+    })
   })
 
   it('never reads daily-snapshot in fixed mode and records holdingsSource directly from the data loader', async () => {

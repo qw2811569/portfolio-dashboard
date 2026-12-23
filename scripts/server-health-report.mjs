@@ -72,8 +72,7 @@ export const CRON_MARKER_JOBS = Object.freeze([
     access: 'private',
   },
   { job: 'collect-news', cadence: 'weekday-daily', maxWeekdayGap: 1, access: 'public' },
-  { job: 'generate-daily-analysis', cadence: 'trading', access: 'private' },
-  { job: 'confirm-daily-report', cadence: 'trading', access: 'private' },
+  { job: 'confirm-daily-report', cadence: 'weekday-daily', maxWeekdayGap: 1, access: 'private' },
   { job: 'daily-snapshot', cadence: 'daily', maxDayGap: 1, access: 'private' },
   // Separate lane from `daily-snapshot` on purpose. The snapshot worker writes the
   // artifact lane's marker even when canonical portfolio pricing fails, so the outer
@@ -1656,20 +1655,39 @@ async function localHealth(root, now, outputDir, writeFiles) {
   }
   for (const [id, key, validate] of expected) {
     let ok = false
+    let label = id
     try {
       const value = JSON.parse(await readFile(path.join(root, key), 'utf8'))
-      ok = Boolean(validate(value))
+      if (id === 'daily-analysis') {
+        const validRows = (Array.isArray(value.reports) ? value.reports : []).filter(
+          (row) =>
+            row &&
+            row._diagnosticOnly !== true &&
+            (row.finmindConfirmation?.expectedMarketDate ??
+              row.fixedMarketNote?.dataDate ??
+              row.expectedMarketDate ??
+              row.marketDate ??
+              (typeof row.date === 'string' ? row.date.replaceAll('/', '-') : null)) === market &&
+            ['succeeded', 'partial'].includes(row.analysisStatus)
+        )
+        const stuckPreliminary =
+          validRows.length > 0 && validRows.every((row) => row.analysisStage === 't0-preliminary')
+        ok = validRows.length > 0 && !stuckPreliminary
+        if (stuckPreliminary) label = '收盤分析停在收盤版，22:55 確認沒有跑'
+      } else {
+        ok = Boolean(validate(value))
+      }
       if (id === 'chips' && !ok) {
-        const label = await backfilledChipsLabel(root, market, value)
-        if (label) {
-          addCheck(checks, { id, label, ok: false, severity: 'warn', details: { market, yesterday } })
+        const backfilledLabel = await backfilledChipsLabel(root, market, value)
+        if (backfilledLabel) {
+          addCheck(checks, { id, label: backfilledLabel, ok: false, severity: 'warn', details: { market, yesterday } })
           continue
         }
       }
     } catch {
       // Missing or unreadable is a failed check. Never copy private payloads to reports.
     }
-    addCheck(checks, {id, label: id, ok, details: {market, yesterday}})
+    addCheck(checks, {id, label, ok, details: {market, yesterday}})
   }
   await checkCronMarkers(checks, {
     now,

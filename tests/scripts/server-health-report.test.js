@@ -1591,14 +1591,7 @@ describe('github-token lane', () => {
 })
 
 describe('fixed-format closing analysis health checks', () => {
-  it('registers generate-daily-analysis and confirm-daily-report as trading cadence', () => {
-    const gen = CRON_MARKER_JOBS.find((job) => job.job === 'generate-daily-analysis')
-    const confirm = CRON_MARKER_JOBS.find((job) => job.job === 'confirm-daily-report')
-    expect(gen).toMatchObject({ cadence: 'trading', access: 'private' })
-    expect(confirm).toMatchObject({ cadence: 'trading', access: 'private' })
-  })
-
-  it('passes local daily-analysis for a fixed-format report, rejects diagnostic/failed, and respects 12/25 & 1/1 holidays', async () => {
+  it('passes local daily-analysis for a fixed-format t1-confirmed report, rejects stuck t0-preliminary & diagnostic/failed, and respects 12/25 & 1/1 holidays', async () => {
     const localRoot = await mkdtemp(path.join(os.tmpdir(), 'health-fixed-daily-'))
     const outputDir = await mkdtemp(path.join(os.tmpdir(), 'health-fixed-out-'))
     try {
@@ -1609,6 +1602,7 @@ describe('fixed-format closing analysis health checks', () => {
             {
               reportFormat: 'fixed',
               fixedMarketNote: { dataDate: '2026-12-24' },
+              analysisStage: 't1-confirmed',
               analysisStatus: 'succeeded',
             },
           ],
@@ -1632,7 +1626,8 @@ describe('fixed-format closing analysis health checks', () => {
             {
               reportFormat: 'fixed',
               fixedMarketNote: { dataDate: '2026-12-31' },
-              analysisStatus: 'partial',
+              analysisStage: 't1-confirmed',
+              analysisStatus: 'succeeded',
             },
           ],
         })
@@ -1646,6 +1641,30 @@ describe('fixed-format closing analysis health checks', () => {
       const newYearCheck = newYearRun.report.checks.find((c) => c.id === 'daily-analysis')
       expect(newYearCheck.status).toBe('pass')
 
+      // Stuck at t0-preliminary must fail with explicit 22:55 confirm message
+      await writeFile(
+        path.join(localRoot, 'analysis-history-index.json'),
+        JSON.stringify({
+          reports: [
+            {
+              reportFormat: 'fixed',
+              fixedMarketNote: { dataDate: '2026-12-31' },
+              analysisStage: 't0-preliminary',
+              analysisStatus: 'partial',
+            },
+          ],
+        })
+      )
+      const stuckRun = await runServerHealthReport({
+        now: new Date('2027-01-02T00:30:00+08:00'),
+        localRoot,
+        outputDir,
+        writeFiles: false,
+      })
+      const stuckCheck = stuckRun.report.checks.find((c) => c.id === 'daily-analysis')
+      expect(stuckCheck.status).toBe('fail')
+      expect(stuckCheck.label).toBe('收盤分析停在收盤版，22:55 確認沒有跑')
+
       // Diagnostic-only report must fail even if date matches
       await writeFile(
         path.join(localRoot, 'analysis-history-index.json'),
@@ -1654,6 +1673,7 @@ describe('fixed-format closing analysis health checks', () => {
             {
               reportFormat: 'fixed',
               fixedMarketNote: { dataDate: '2026-12-31' },
+              analysisStage: 't1-confirmed',
               analysisStatus: 'succeeded',
               _diagnosticOnly: true,
             },

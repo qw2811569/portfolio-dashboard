@@ -64,6 +64,13 @@ function expectedDate(now, job) {
   return day(ms)
 }
 
+function confirmExpectedDate(now) {
+  let ms = now - (23 * 60 + 10) * 60000
+  const weekday = () => new Date(day(ms)).getUTCDay()
+  while ([0, 6].includes(weekday()) || isMarketHoliday(day(ms))) ms -= dayMs
+  return day(ms)
+}
+
 // A single CLI budget includes module startup. Reserve one second for reporting.
 const deadline = 14000
 const remaining = () => Math.max(0, Math.ceil(deadline - performance.now()))
@@ -873,25 +880,34 @@ async function readData(data, today, values, now) {
     'page-daily': async () => {
       const rows = (await json(file('analysis-history-index.json')))?.reports
       if (!Array.isArray(rows)) return null
-      return maxDate(
-        rows
-          .filter(
-            (row) =>
-              row &&
-              row._diagnosticOnly !== true &&
-              !['failed', 'pending', 'running'].includes(row.analysisStatus)
-          )
-          .map((row) =>
-            dateOf(
-              row?.finmindConfirmation?.expectedMarketDate ??
-                row?.fixedMarketNote?.dataDate ??
-                row?.expectedMarketDate ??
-                row?.marketDate ??
-                (typeof row?.date === 'string' ? row.date.replaceAll('/', '-') : undefined),
-              today
-            )
-          )
-      )
+      const dated = rows
+        .filter(
+          (row) =>
+            row &&
+            row._diagnosticOnly !== true &&
+            !['failed', 'pending', 'running'].includes(row.analysisStatus)
+        )
+        .map((row) => ({
+          row,
+          date: dateOf(
+            row?.finmindConfirmation?.expectedMarketDate ??
+              row?.fixedMarketNote?.dataDate ??
+              row?.expectedMarketDate ??
+              row?.marketDate ??
+              (typeof row?.date === 'string' ? row.date.replaceAll('/', '-') : undefined),
+            today
+          ),
+        }))
+        .filter((item) => Boolean(item.date))
+      const latest = maxDate(dated.map((item) => item.date))
+      if (!latest) return { latest: null, stuckPreliminary: false }
+      const confirmDue = confirmExpectedDate(now)
+      const latestRows = dated.filter((item) => item.date === latest).map((item) => item.row)
+      const stuckPreliminary =
+        latest === confirmDue &&
+        latestRows.length > 0 &&
+        latestRows.every((row) => row.analysisStage === 't0-preliminary')
+      return { latest, stuckPreliminary }
     },
     'page-chips': () => newest('chips-snapshot'),
     tdcc: async () => {
@@ -1051,7 +1067,24 @@ async function check(data, logs, now) {
   const benchmark = due('daily-snapshot', 'benchmark-lane-verify')
   add('benchmark', '大盤比較快照與驗證', values.benchmark, benchmark)
   const analysis = due('generate-daily-analysis', 'confirm-daily-report')
-  add('page-daily', '收盤分析', values['page-daily'], analysis)
+  const dailyValue = values['page-daily']
+  if (dailyValue?.stuckPreliminary) {
+    add(
+      'page-daily',
+      '收盤分析',
+      dailyValue.latest,
+      analysis,
+      '收盤分析停在收盤版，22:55 確認沒有跑',
+      'stale'
+    )
+  } else {
+    add(
+      'page-daily',
+      '收盤分析',
+      dailyValue && typeof dailyValue === 'object' ? dailyValue.latest : dailyValue,
+      analysis
+    )
+  }
   add('page-chips', '籌碼頁', values['page-chips'], due('collect-chips'))
   // Chips collection and on-demand reads can reuse the TDCC cache for 24 h.
   // No weekly deadline, but degraded reads reject data past the weekly age limit.

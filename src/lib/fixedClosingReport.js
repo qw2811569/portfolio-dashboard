@@ -8,6 +8,7 @@
  */
 import { normalizeTradingDayKey } from './datetime.js'
 import { isCashHolding, summarizeDayValuation, tagDayQuotes } from './dayValuation.js'
+import { isSkippedClosePriceInstrument } from './instrumentTypes.js'
 import {
   buildFixedMarketNote,
   isFixedMarketNote,
@@ -19,6 +20,86 @@ import { toNullableNumber } from './numericUtils.js'
 export const FIXED_DAILY_REPORT_FORMAT = 'fixed'
 export const FIXED_NO_PREDICTION_COPY = '這份沒有預測'
 export const FIXED_NO_AI_COPY = '固定格式（無 AI，無預測）'
+
+const WARRANT_CODE_RE = /^0[3-8]\d{4}[A-Z0-9]?$/i
+
+/**
+ * Evaluate whether every eligible held stock (excluding cash, warrants, index, bonds)
+ * has BOTH today's close price AND today's chips verdict. Shared between 22:35 generation
+ * and 22:55 confirmation so partial data never gets promoted to `t1-confirmed`.
+ *
+ * @param {{
+ *   holdings?: Array<Record<string, any>>,
+ *   closePrices?: Record<string, any> | null,
+ *   chips?: Record<string, any> | null,
+ *   chipsDate?: string | null,
+ *   dataDate: string,
+ * }} input
+ */
+export function evaluateFixedClosingCoverage({
+  holdings = [],
+  closePrices = null,
+  chips = null,
+  chipsDate = null,
+  dataDate = '',
+}) {
+  const normalizedDataDate = normalizeTradingDayKey(dataDate)
+  const normalizedChipsDate = normalizeTradingDayKey(chipsDate)
+  const chipsMatchedDataDate = Boolean(
+    normalizedDataDate && normalizedChipsDate && normalizedChipsDate === normalizedDataDate
+  )
+  const closeMap =
+    closePrices && typeof closePrices === 'object' && !Array.isArray(closePrices)
+      ? closePrices
+      : {}
+  const chipsMap =
+    chipsMatchedDataDate && chips && typeof chips === 'object' && !Array.isArray(chips) ? chips : {}
+
+  /** @type {Set<string>} */
+  const eligibleCodes = new Set()
+  for (const row of Array.isArray(holdings) ? holdings : []) {
+    if (!row || typeof row !== 'object') continue
+    const qty = toNullableNumber(row.qty)
+    if (qty == null || qty <= 0) continue
+    if (isCashHolding(row)) continue
+    if (isSkippedClosePriceInstrument(row)) continue
+    const code = String(row.code || '').trim()
+    if (!code || WARRANT_CODE_RE.test(code)) continue
+    eligibleCodes.add(code)
+  }
+
+  let closeCoveredCount = 0
+  let chipsCoveredCount = 0
+  for (const code of eligibleCodes) {
+    const closeRow = closeMap[code]
+    const closeVal = toNullableNumber(closeRow?.close ?? closeRow?.price)
+    const rowAsOf = normalizeTradingDayKey(closeRow?.asOf)
+    if (closeVal != null && closeVal > 0 && (!rowAsOf || rowAsOf === normalizedDataDate)) {
+      closeCoveredCount += 1
+    }
+    const chipRow = chipsMap[code]
+    if (chipRow && typeof chipRow === 'object' && !Array.isArray(chipRow)) {
+      chipsCoveredCount += 1
+    }
+  }
+
+  const eligibleCount = eligibleCodes.size
+  const hasAnyClose = eligibleCount === 0 || closeCoveredCount > 0
+  const closeComplete = eligibleCount === 0 || closeCoveredCount === eligibleCount
+  const chipsComplete =
+    eligibleCount === 0 || (chipsMatchedDataDate && chipsCoveredCount === eligibleCount)
+
+  return {
+    eligibleCount,
+    closeCoveredCount,
+    chipsCoveredCount,
+    chipsMatchedDataDate,
+    hasAnyClose,
+    closeComplete,
+    chipsComplete,
+    isConfirmed: closeComplete && chipsComplete,
+  }
+}
 
 const STAGE_RANK = Object.freeze({
   't1-confirmed': 3,
@@ -181,6 +262,10 @@ export function buildFixedClosingContentFingerprint(report) {
     missingTodayPnlCount: toNullableNumber(report.missingTodayPnlCount),
     holdingsSource: String(report.holdingsSource || ''),
     chipsDate: normalizeTradingDayKey(report.dataCoverage?.chipsDate) || null,
+    closeCoveredCount: toNullableNumber(report.dataCoverage?.closeCoveredCount),
+    closeExpectedCount: toNullableNumber(report.dataCoverage?.closeExpectedCount),
+    chipsCoveredCount: toNullableNumber(report.dataCoverage?.chipsCoveredCount),
+    chipsExpectedCount: toNullableNumber(report.dataCoverage?.chipsExpectedCount),
     hasPreviousChips: report.dataCoverage?.hasPreviousChips === true,
     hasValuations: report.dataCoverage?.hasValuations === true,
     hasNews: report.dataCoverage?.hasNews === true,
@@ -211,6 +296,10 @@ export function scoreFixedClosingCompleteness(report) {
   if (isFixedMarketNote(rec.fixedMarketNote)) score += 100
   const quoted = toNullableNumber(cov.quotedCount ?? rec.pricedTodayPnlCount) ?? 0
   if (quoted > 0) score += 20
+  const closeCovered = toNullableNumber(cov.closeCoveredCount ?? quoted) ?? 0
+  const chipsCovered = toNullableNumber(cov.chipsCoveredCount) ?? 0
+  score += Math.min(20, Math.max(0, closeCovered))
+  score += Math.min(20, Math.max(0, chipsCovered))
   if (cov.hasChips === true) score += 8
   if (chipsDate && dataDate && chipsDate === dataDate) score += 8
   if (cov.hasPreviousChips === true) score += 4
@@ -329,7 +418,13 @@ export function buildFixedClosingReport(input) {
     !Array.isArray(input.chips) &&
     Object.keys(input.chips).length > 0
   )
-  const hasSameDayChips = Boolean(hasChips && chipsDate && dataDate && chipsDate === dataDate)
+  const coverage = evaluateFixedClosingCoverage({
+    holdings,
+    closePrices,
+    chips: input?.chips ?? null,
+    chipsDate,
+    dataDate,
+  })
   const hasPreviousChips = Boolean(
     input?.previousChips &&
     typeof input.previousChips === 'object' &&
@@ -382,14 +477,16 @@ export function buildFixedClosingReport(input) {
     buildFixedClosingChanges(holdings, closePrices, closeDate)
 
   const analysisStage =
-    input?.analysisStage === 't1-confirmed' || (!input?.analysisStage && hasSameDayChips)
+    input?.analysisStage === 't1-confirmed' || (!input?.analysisStage && coverage.isConfirmed)
       ? 't1-confirmed'
       : 't0-preliminary'
   const isConfirmed = analysisStage === 't1-confirmed'
   const analysisStatus =
     input?.analysisStatus === 'partial' || input?.analysisStatus === 'succeeded'
       ? input.analysisStatus
-      : 'succeeded'
+      : isConfirmed
+        ? 'succeeded'
+        : 'partial'
   const slashDate = toSlashDate(dataDate)
   const generatedAt = String(input?.generatedAt || '').trim() || `${dataDate}T22:35:00+08:00`
   const time = String(input?.time || '').trim() || '22:35'
@@ -444,7 +541,11 @@ export function buildFixedClosingReport(input) {
       shareholdingPendingCodes: [],
       source: 'fixed-format',
       chipsDate,
-      chipsMatchedDataDate: hasSameDayChips,
+      chipsMatchedDataDate: coverage.chipsMatchedDataDate,
+      closeCoveredCount: coverage.closeCoveredCount,
+      closeExpectedCount: coverage.eligibleCount,
+      chipsCoveredCount: coverage.chipsCoveredCount,
+      chipsExpectedCount: coverage.eligibleCount,
     },
     ritualMode: {
       mode: 'post-close',
@@ -459,8 +560,12 @@ export function buildFixedClosingReport(input) {
     dataCoverage: {
       quotedCount: valuation.quotedCount,
       quotableCount: valuation.quotableCount,
+      closeCoveredCount: coverage.closeCoveredCount,
+      closeExpectedCount: coverage.eligibleCount,
       hasChips,
       chipsDate,
+      chipsCoveredCount: coverage.chipsCoveredCount,
+      chipsExpectedCount: coverage.eligibleCount,
       hasPreviousChips,
       previousChipsDate,
       hasValuations,

@@ -641,7 +641,7 @@ walk-back 的 window-exhausted／invalid-request／read-error／invalid-snapshot
   - 前端立即停止轉圈，**不得**重試 fallback、**不得**覆寫或清空目前顯示的報告、**不得**寫入 `analysis-history`、**不得**把舊報告當成新結果顯示。
   - 按鈕下方與提示訊息直接寫明「目前未設定 AI 金鑰，無法執行手動 AI 分析。」。
 - `DailyHitRateHistory` 與 `DailyHitRateChart` 遇到 `source === 'fixed-no-prediction'` 的紀錄時，顯示「這份沒有預測」，**不得**寫成「0%」、**不得**算進平均分母。
-- PDF／列印（`daily-print-render.js`）遇到 `reportFormat === 'fixed'` 時，P8 顯示固定格式摘要與「這份收盤分析為固定格式，沒有預測與命中率」，**不得**出現「由 AI 補上」或「資料累積中」。
+- PDF／列印（`daily-print-render.js`）遇到 `reportFormat === 'fixed'` 時，P8 顯示固定格式摘要與「這份收盤分析為固定格式，沒有預測與命中率」，**不得**出現「由 AI 補上」或「資料累積中」。列印只印這份報告的數字；沒有資料來源的句子不印。
 - Test lock：`tests/components/reports/fixedClosingReport.test.jsx`。
 
 ---

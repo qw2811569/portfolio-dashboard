@@ -190,16 +190,22 @@ describe('fixedClosingReport contract', () => {
     const confirmed = makeFixedReport({ analysisStage: 't1-confirmed' })
 
     expect(resolveDailyAccuracyGate({ report: prelim, staleStatus: 'stale' })).toBeNull()
-    expect(
-      resolveDailyAccuracyGate({ report: confirmed, viewMode: 'insider-compressed' })
-    ).toBeNull()
-    expect(buildDailyStageMeta(prelim).summary).toContain('固定格式（無 AI，無預測）')
+    expect(resolveDailyAccuracyGate({ report: confirmed, viewMode: 'insider-compressed' })).toBeNull()
+    expect(buildDailyStageMeta(prelim).summary).toBe('2026/12/23 收盤版')
     expect(buildDailyStageMeta(confirmed).summary).toContain('2026/12/23 盤後籌碼')
-    expect(buildInlineConfirmationStatus(prelim)).toContain('無 AI／無預測')
-    expect(buildInlineConfirmationStatus(confirmed)).toContain('固定格式確認版')
+    expect(buildInlineConfirmationStatus(prelim)).toBe('收盤版')
+    expect(buildInlineConfirmationStatus(confirmed)).toBe('確認版')
+
+    const partialChips = makeFixedReport({
+      analysisStage: 't0-preliminary',
+      analysisStatus: 'partial',
+      chips: { 2330: { verdict: '外資買超', reason: '連 3 買' } },
+      chipsDate: '2026-12-23',
+    })
+    expect(buildDailyStageMeta(partialChips).summary).toBe('已含 2026/12/23 盤後籌碼（1/3 檔）')
   })
 
-  it('never counts fixed reports as 0% or pollutes hit-rate denominators', async () => {
+  it('never counts fixed reports as 0%, never pollutes hit-rate denominators, and never advances periodEnd/resolvedTradingDay', async () => {
     const fixedReport = makeFixedReport({
       // Even if stray fields appear, fixed format must be ignored by hit-rate scoring.
       hitRate: '0%',
@@ -221,6 +227,8 @@ describe('fixedClosingReport contract', () => {
     const weekly = computeWeeklyHitRateDetails([fixedReport, legacyAiHit])
     expect(weekly.scoredEntries).toBe(1)
     expect(weekly.hitRate).toBe(100)
+    expect(weekly.periodEnd).toBe('2026-12-22')
+    expect(weekly.resolvedTradingDay).toBe('2026-12-22')
 
     const historyProjection = await composeDailyHitRateHistory({
       history: [fixedReport, legacyAiHit],
@@ -233,6 +241,23 @@ describe('fixedClosingReport contract', () => {
     expect(fixedRow.status).toContain('固定格式（無預測）')
     expect(historyProjection.scoredCount).toBe(1)
     expect(historyProjection.mean).toBe(100)
+    expect(historyProjection.resolvedTradingDay).toBe('2026-12-22')
+
+    // 6 July AI reports + 5 December fixed reports must still keep July hit rate & 7/15 date
+    const julyHistory = [
+      { id: 10, date: '2026/07/15', marketDate: '2026-07-15', analysisStage: 't1-confirmed', analysisStatus: 'succeeded', aiInsight: 'a', finmindConfirmation: { status: 'confirmed', coreConfirmed: true }, changes: [{ code: '2330', changePct: 1 }], eventAssessments: [{ correct: true }] },
+      { id: 9, date: '2026/07/14', marketDate: '2026-07-14', analysisStage: 't1-confirmed', analysisStatus: 'succeeded', aiInsight: 'a', finmindConfirmation: { status: 'confirmed', coreConfirmed: true }, changes: [{ code: '2330', changePct: 1 }], eventAssessments: [{ correct: false }] },
+      { id: 8, date: '2026/07/13', marketDate: '2026-07-13', analysisStage: 't1-confirmed', analysisStatus: 'succeeded', aiInsight: 'a', finmindConfirmation: { status: 'confirmed', coreConfirmed: true }, changes: [{ code: '2330', changePct: 1 }], eventAssessments: [{ correct: true }] },
+      { id: 7, date: '2026/07/10', marketDate: '2026-07-10', analysisStage: 't1-confirmed', analysisStatus: 'succeeded', aiInsight: 'a', finmindConfirmation: { status: 'confirmed', coreConfirmed: true }, changes: [{ code: '2330', changePct: 1 }], eventAssessments: [{ correct: true }] },
+      { id: 6, date: '2026/07/09', marketDate: '2026-07-09', analysisStage: 't1-confirmed', analysisStatus: 'succeeded', aiInsight: 'a', finmindConfirmation: { status: 'confirmed', coreConfirmed: true }, changes: [{ code: '2330', changePct: 1 }], eventAssessments: [{ correct: false }] },
+    ]
+    const decFixed = ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-28'].map(
+      (d, idx) => makeFixedReport({ id: 100 + idx, dataDate: d, chipsDate: d })
+    )
+    const weeklyJuly = computeWeeklyHitRateDetails([...decFixed, ...julyHistory])
+    expect(weeklyJuly.hitRate).toBe(60)
+    expect(weeklyJuly.periodEnd).toBe('2026-07-15')
+    expect(weeklyJuly.resolvedTradingDay).toBe('2026-07-15')
   })
 
   it('suppresses synthesized buy/sell actions in composer and skips fixed claims in headline', () => {

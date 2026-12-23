@@ -5,8 +5,8 @@ const PRELIMINARY_COPY = '📈 收盤快版 · 資料確認尚未完成'
 const UNKNOWN_COPY = '確認狀態不明'
 const CONFIRMED_COPY = '✅ 資料確認版已產出'
 const CONFIRMED_BLOCKED_COPY = '✅ 資料確認版已產出 · 目前不能輸出 PDF'
-const FIXED_PRELIMINARY_COPY = '固定格式收盤版 · 無 AI／無預測'
-const FIXED_CONFIRMED_COPY = '固定格式確認版 · 無 AI／無預測'
+const FIXED_PRELIMINARY_COPY = '收盤版'
+const FIXED_CONFIRMED_COPY = '確認版'
 
 /**
  * @param {{ analysisStage?: unknown, reportFormat?: unknown } | null | undefined} report

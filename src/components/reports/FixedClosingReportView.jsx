@@ -1,6 +1,6 @@
 // @ts-check
 import { createElement as h } from 'react'
-import { FIXED_NO_AI_COPY, FIXED_NO_PREDICTION_COPY } from '../../lib/fixedClosingReport.js'
+import { FIXED_NO_AI_COPY } from '../../lib/fixedClosingReport.js'
 import { buildDailyStageMeta } from '../../lib/dailyReportHelpers.js'
 import { buildInlineConfirmationStatus } from '../../lib/dailyConfirmationStatus.js'
 import { formatAsOfMonthDay } from '../../lib/asOfPresentation.js'
@@ -71,8 +71,7 @@ export function FixedClosingReportView({
         'div',
         { className: 'fixed-closing-badges' },
         h('span', { className: 'fixed-closing-badge is-fixed' }, FIXED_NO_AI_COPY),
-        h('span', { className: stageBadgeClass }, confirmationStatus),
-        h('span', { className: 'fixed-closing-badge is-neutral' }, FIXED_NO_PREDICTION_COPY)
+        h('span', { className: stageBadgeClass }, confirmationStatus)
       ),
       h(
         'h2',

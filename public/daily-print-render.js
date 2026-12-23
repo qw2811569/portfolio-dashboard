@@ -622,34 +622,34 @@
       if (isFixed) {
         accountabilityEl.textContent = '這份收盤分析為固定格式，沒有預測與命中率。'
       } else {
-      var acc =
-        payload.accountability && typeof payload.accountability === 'object'
-          ? payload.accountability
-          : null
-      var pastDays = acc && Array.isArray(acc.pastDays) ? acc.pastDays : []
-      var hr7 = acc && typeof acc.hitRate7d === 'number' ? acc.hitRate7d : null
-      var hr30 = acc && typeof acc.hitRate30d === 'number' ? acc.hitRate30d : null
-      var streak =
-        acc && Number.isFinite(acc.streakCorrect) && acc.streakCorrect > 0 ? acc.streakCorrect : 0
-      var past7 = pastDays.slice(0, 7)
-      var scoredDays7 = past7.filter(function (d) {
-        return d && (d.correct === true || d.correct === false)
-      }).length
-      if (scoredDays7 === 0 && hr7 == null && hr30 == null) {
-        accountabilityEl.textContent = '資料累積中：尚未有足夠的歷史命中紀錄可計算。'
-      } else {
-        var parts = []
-        if (hr7 != null) parts.push('7 日命中率 ' + hr7 + '%')
-        if (hr30 != null) parts.push('30 日 ' + hr30 + '%')
-        if (streak > 0) parts.push('連續命中 ' + streak + ' 日')
-        var hitDayCount7 = past7.filter(function (d) {
-          return d && d.correct === true
+        var acc =
+          payload.accountability && typeof payload.accountability === 'object'
+            ? payload.accountability
+            : null
+        var pastDays = acc && Array.isArray(acc.pastDays) ? acc.pastDays : []
+        var hr7 = acc && typeof acc.hitRate7d === 'number' ? acc.hitRate7d : null
+        var hr30 = acc && typeof acc.hitRate30d === 'number' ? acc.hitRate30d : null
+        var streak =
+          acc && Number.isFinite(acc.streakCorrect) && acc.streakCorrect > 0 ? acc.streakCorrect : 0
+        var past7 = pastDays.slice(0, 7)
+        var scoredDays7 = past7.filter(function (d) {
+          return d && (d.correct === true || d.correct === false)
         }).length
-        if (scoredDays7 > 0) {
-          parts.push('近 7 日 ' + hitDayCount7 + '/' + scoredDays7 + ' 日達標')
+        if (scoredDays7 === 0 && hr7 == null && hr30 == null) {
+          accountabilityEl.textContent = '資料累積中：尚未有足夠的歷史命中紀錄可計算。'
+        } else {
+          var parts = []
+          if (hr7 != null) parts.push('7 日命中率 ' + hr7 + '%')
+          if (hr30 != null) parts.push('30 日 ' + hr30 + '%')
+          if (streak > 0) parts.push('連續命中 ' + streak + ' 日')
+          var hitDayCount7 = past7.filter(function (d) {
+            return d && d.correct === true
+          }).length
+          if (scoredDays7 > 0) {
+            parts.push('近 7 日 ' + hitDayCount7 + '/' + scoredDays7 + ' 日達標')
+          }
+          accountabilityEl.textContent = parts.join(' · ')
         }
-        accountabilityEl.textContent = parts.join(' · ')
-      }
       }
     }
 
@@ -891,6 +891,42 @@
    *
    * @param {Object} payload
    */
+  function bindP2FixedBrief(payload) {
+    var host = document.querySelector('[data-print-bind="p2-fixed-brief"]')
+    if (!host) return
+    host.innerHTML = ''
+    if (!payload || payload.reportFormat !== 'fixed') return
+    var summaryText =
+      typeof payload.fixedSummary === 'string' && payload.fixedSummary.trim().length > 0
+        ? payload.fixedSummary.trim()
+        : ''
+    if (summaryText) {
+      var p = document.createElement('p')
+      p.className = 'lede'
+      p.textContent = summaryText
+      host.appendChild(p)
+    }
+    var missing = Array.isArray(payload.fixedMissingItems)
+      ? payload.fixedMissingItems.filter(function (item) {
+          return typeof item === 'string' && item.trim().length > 0
+        })
+      : []
+    if (missing.length > 0) {
+      var heading = document.createElement('h3')
+      heading.className = 'p2-fixed-missing-title'
+      heading.textContent = '這份缺什麼'
+      host.appendChild(heading)
+      var ul = document.createElement('ul')
+      ul.className = 'p2-fixed-missing-list'
+      missing.forEach(function (item) {
+        var li = document.createElement('li')
+        li.textContent = item.trim()
+        ul.appendChild(li)
+      })
+      host.appendChild(ul)
+    }
+  }
+
   function renderDailyPrint(payload) {
     if (!isPrintablePayload(payload) || isExpired(payload)) {
       renderBlankState()
@@ -904,6 +940,7 @@
     bindKpis(payload)
     bindHoldingsPriceIndex(payload)
     bindStatBlocks(payload)
+    bindP2FixedBrief(payload)
     bindThemes(payload)
     bindP8(payload)
     renderRollCallTable(payload)

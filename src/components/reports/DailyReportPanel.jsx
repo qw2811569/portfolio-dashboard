@@ -37,7 +37,7 @@ import {
 import { resolvePartialPreviewRows } from './DailyPartialState.jsx'
 import { toNullableNumber } from '../../lib/numericUtils.js'
 import { normalizeDailyHoldingsPriceIndex } from '../../lib/dailyHoldingsPriceIndex.js'
-import { FIXED_NO_AI_COPY, isFixedFormatDailyReport } from '../../lib/fixedClosingReport.js'
+import { isFixedFormatDailyReport } from '../../lib/fixedClosingReport.js'
 import {
   AI_NOT_CONFIGURED_CODE,
   AI_NOT_CONFIGURED_MESSAGE,
@@ -94,9 +94,7 @@ export function buildDailyLiveRegionMessage({
   if (ritualState === 'waiting') return '目前沒有可顯示的最新收盤分析。'
   if (isFixedFormatDailyReport(report)) {
     const reportDate = report?.date || report?.displayDate
-    return reportDate
-      ? `已有收盤分析（${FIXED_NO_AI_COPY}）：${reportDate}。`
-      : `已有收盤分析（${FIXED_NO_AI_COPY}）。`
+    return reportDate ? `已有收盤分析：${reportDate}。` : '已有收盤分析。'
   }
   if (String(report?.aiInsight || report?.insight || '').trim()) {
     const reportDate = report?.date || report?.displayDate

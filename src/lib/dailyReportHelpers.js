@@ -181,22 +181,39 @@ export function summarizeDailyChanges(changes = []) {
 export function buildDailyStageMeta(report = null) {
   if (isFixedFormatDailyReport(report)) {
     const fixedStage = String(report?.analysisStage || '').trim()
-    const expected = report?.finmindConfirmation?.expectedMarketDate
-      ? report.finmindConfirmation.expectedMarketDate.replace(/-/g, '/')
+    const confirmation = report?.finmindConfirmation
+    const expected = confirmation?.expectedMarketDate
+      ? confirmation.expectedMarketDate.replace(/-/g, '/')
       : ''
+    const chipsCovered = toNullableNumber(
+      report?.dataCoverage?.chipsCoveredCount ?? confirmation?.chipsCoveredCount
+    )
+    const chipsExpected = toNullableNumber(
+      report?.dataCoverage?.chipsExpectedCount ?? confirmation?.chipsExpectedCount
+    )
     if (fixedStage === 't1-confirmed') {
       return {
         badgeColor: 'positive',
+        summary: expected ? `已含 ${expected} 盤後籌碼` : '已含當晚盤後籌碼',
+      }
+    }
+    if (
+      chipsCovered != null &&
+      chipsExpected != null &&
+      chipsExpected > 0 &&
+      chipsCovered > 0 &&
+      chipsCovered < chipsExpected
+    ) {
+      return {
+        badgeColor: 'amber',
         summary: expected
-          ? `固定格式（無 AI，無預測）· 已含 ${expected} 盤後籌碼`
-          : '固定格式（無 AI，無預測）· 已含當晚盤後籌碼',
+          ? `已含 ${expected} 盤後籌碼（${chipsCovered}/${chipsExpected} 檔）`
+          : `已含盤後籌碼（${chipsCovered}/${chipsExpected} 檔）`,
       }
     }
     return {
       badgeColor: 'amber',
-      summary: expected
-        ? `固定格式（無 AI，無預測）· ${expected} 收盤版`
-        : '固定格式（無 AI，無預測）· 收盤版',
+      summary: expected ? `${expected} 收盤版` : '收盤版',
     }
   }
   const stage = String(report?.analysisStage || '').trim()

@@ -956,6 +956,14 @@ export function normalizeDailyPrintPayload(ctx) {
     isFixedReport && !isCompressed
       ? String(r.plainText || '').trim() || renderFixedMarketNotePlainText(r.fixedMarketNote)
       : ''
+  const fixedMissingBlock =
+    isFixedReport && Array.isArray(r.fixedMarketNote?.blocks)
+      ? r.fixedMarketNote.blocks.find((block) => block?.id === 'missing')
+      : null
+  const fixedMissingItems =
+    fixedMissingBlock && Array.isArray(fixedMissingBlock.items)
+      ? fixedMissingBlock.items.map((item) => String(item || '').trim()).filter(Boolean)
+      : []
   return {
     schemaVersion: PRINT_PAYLOAD_SCHEMA_VERSION,
     createdAtMs: now,
@@ -967,6 +975,7 @@ export function normalizeDailyPrintPayload(ctx) {
       ? {
           reportFormat: FIXED_DAILY_REPORT_FORMAT,
           fixedSummary,
+          fixedMissingItems,
           plainText: fixedPlainText,
         }
       : {}),

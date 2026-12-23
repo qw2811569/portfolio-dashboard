@@ -91,6 +91,7 @@ function selectRecentRecordRows(analysisHistory, limit) {
       exclusionReasons.invalidEntry += 1
       continue
     }
+    if (isFixedFormatDailyReport(entry)) continue
     const row = getEntrySortMeta(entry, index)
     if (!row.dayKey) {
       const hasDate = [entry.date, entry.marketDate, entry.createdAt, entry.timestamp].some(

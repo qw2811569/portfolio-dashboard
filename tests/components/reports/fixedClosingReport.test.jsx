@@ -69,8 +69,30 @@ describe('fixed-format closing analysis UI (DAILY-PAGE-DESIGN-LOCK 契約 13)', 
     expect(screen.getByTestId('fixed-closing-report-view')).toBeTruthy()
     expect(screen.getByTestId('fixed-closing-blocks')).toBeTruthy()
     expect(panel.textContent).toContain('固定格式（無 AI，無預測）')
-    expect(panel.textContent).toContain('這份沒有預測')
+    expect(panel.textContent.match(/無 AI/g)).toHaveLength(1)
+    expect(panel.textContent).not.toContain('（固定格式（')
     expect(maybeAutoConfirmDailyReport).not.toHaveBeenCalled()
+  })
+
+  it('stays in fixed view while waiting on manual AI analysis instead of flashing AI view', () => {
+    const report = makeFixedReport()
+
+    render(
+      h(DailyReportPanel, {
+        dailyReport: report,
+        analysisHistory: [report],
+        holdings: HOLDINGS,
+        analyzing: true,
+        analyzeStep: '準備中',
+        runDailyAnalysis: vi.fn(),
+        setTab: vi.fn(),
+      })
+    )
+
+    const panel = screen.getByTestId('daily-panel')
+    expect(panel.getAttribute('data-daily-state')).toBe('fixed')
+    expect(screen.getByTestId('fixed-closing-report-view')).toBeTruthy()
+    expect(panel.textContent).not.toContain('準確性閘門未通過')
   })
 
   it('shows clear missing-key feedback when manual AI button returns AI_NOT_CONFIGURED without clearing the report', async () => {

@@ -79,6 +79,14 @@ function mergeNewsEvents(setNewsEvents, normalized) {
         ...nextEvent,
         status: existing?.status || nextEvent.status,
         trackingStart: existing?.trackingStart || nextEvent.trackingStart,
+        // Prices are observed on this side. The calendar never carries them, so a refresh must not
+        // blank the starting price or restart the observation window.
+        priceAtEvent: existing?.priceAtEvent || nextEvent.priceAtEvent,
+        priceAtExit: existing?.priceAtExit || nextEvent.priceAtExit,
+        priceHistory:
+          Array.isArray(existing?.priceHistory) && existing.priceHistory.length > 0
+            ? existing.priceHistory
+            : nextEvent.priceHistory,
         exitDate: existing?.exitDate || nextEvent.exitDate,
         reviewDate: existing?.reviewDate || nextEvent.reviewDate,
         actual: existing?.actual || nextEvent.actual,

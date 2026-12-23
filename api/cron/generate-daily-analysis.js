@@ -82,7 +82,14 @@ import { mapFinMindToFundamentals } from '../../src/lib/dataAdapters/finmindFund
 import { fetchMonthlyRevenueMultiSource as fetchMonthlyRevenueMultiSourceDefault } from '../../src/lib/dataAdapters/sourceAdapter.js'
 import { buildDailyHoldingDossierContext } from '../../src/lib/dossierUtils.js'
 import { loadSharedResearchPacket, selectSharedResearchRecords } from '../_lib/shared-research.js'
-import { formatTaipeiDate, getTaipeiClock } from '../../src/lib/datetime.js'
+import { loadFixedMarketNoteData } from '../_lib/fixed-market-note-data.js'
+import { formatAsOfMonthDay } from '../../src/lib/asOfPresentation.js'
+import { compareDailyReportsByCanonicalPriority } from '../../src/lib/dailyReportContract.js'
+import {
+  buildFixedClosingReport,
+  compareFixedClosingReports,
+} from '../../src/lib/fixedClosingReport.js'
+import { formatTaipeiClockHHMM, formatTaipeiDate, getTaipeiClock } from '../../src/lib/datetime.js'
 import { buildOfficialCloseQuotes } from '../../src/lib/officialCloseOverlay.js'
 import { isClosedEvent } from '../../src/lib/eventUtils.js'
 import {
@@ -1827,6 +1834,155 @@ function findTodayReport(history = [], dateSlash = '') {
   )
 }
 
+function findBestTodayReport(history = [], dateSlash = '') {
+  const matches = (Array.isArray(history) ? history : []).filter(
+    (report) => normalizeReportDateKey(report?.date || report?.marketDate) === dateSlash
+  )
+  if (matches.length === 0) return null
+  return matches.slice().sort(compareDailyReportsByCanonicalPriority)[0] || null
+}
+
+/**
+ * Generate today's closing analysis using the shared fixed format (no AI, no predictions).
+ * Never saves a walked-back prior trading day's close as today, and never overwrites a
+ * better same-day report with a worse one.
+ */
+export async function generateFixedDailyAnalysisForPortfolio(
+  portfolioId,
+  {
+    now = new Date(),
+    history = [],
+    snapshot = null,
+    loadFixedData = loadFixedMarketNoteData,
+    saveReport = saveAnalysisHistoryReport,
+    logger = console,
+  } = {}
+) {
+  if (portfolioId !== OWNER_PORTFOLIO_ID) {
+    return { portfolioId, status: 'skipped', reason: 'unsupported_portfolio_storage' }
+  }
+
+  const todayMarketDate = formatTaipeiDate(now)
+  const dateSlash = todayMarketDate.replace(/-/g, '/')
+  const loaded = await loadFixedData({
+    portfolioKey: portfolioId,
+    targetDate: todayMarketDate,
+    kind: 'closing',
+    logger,
+  })
+  if (!loaded || loaded.ok === false) {
+    const code = String(loaded?.failureCode || 'no_price_data')
+    if (code === 'holdings_missing') {
+      return { portfolioId, status: 'skipped', reason: 'no_holdings' }
+    }
+    if (code === 'close_prices_missing') {
+      return {
+        portfolioId,
+        status: 'skipped',
+        reason: 'no_price_data',
+        expectedDataDate: loaded?.expectedDataDate || todayMarketDate,
+      }
+    }
+    return { portfolioId, status: 'skipped', reason: code }
+  }
+
+  // Never persist a walked-back prior session's close as today's closing analysis.
+  if (loaded.dataDate !== todayMarketDate || loaded.closeIsStale) {
+    return {
+      portfolioId,
+      status: 'skipped',
+      reason: 'close_price_not_today',
+      expectedDataDate: todayMarketDate,
+      lastCloseDate: loaded.dataDate || null,
+    }
+  }
+
+  const snapshotDate = normalizeMarketDate(snapshot?.resolvedDate || snapshot?.date || '')
+  const snapshotAvailable = Boolean(snapshot && (!snapshotDate || snapshotDate === todayMarketDate))
+  const hasSameDayChips = Boolean(
+    loaded.chips && Object.keys(loaded.chips).length > 0 && loaded.chipsDate === todayMarketDate
+  )
+  /** @type {string[]} */
+  const extraMissingNotes = []
+  if (!snapshotAvailable) {
+    if (snapshotDate) {
+      extraMissingNotes.push(
+        `持倉快照停在 ${formatAsOfMonthDay(snapshotDate)}，這份改用目前持股清單試算。`
+      )
+    } else {
+      extraMissingNotes.push('沒有當天的持倉快照，這份改用目前持股清單試算。')
+    }
+  }
+  if (!hasSameDayChips && loaded.chipsDate && loaded.chipsDate < todayMarketDate) {
+    extraMissingNotes.push(
+      `盤後籌碼停在 ${formatAsOfMonthDay(loaded.chipsDate)}（${formatAsOfMonthDay(todayMarketDate)} 籌碼資料尚未寫入）。`
+    )
+  }
+
+  const loadedAny = /** @type {any} */ (loaded)
+  const existing = findBestTodayReport(history, dateSlash)
+  const candidate = buildFixedClosingReport({
+    dataDate: todayMarketDate,
+    closeDate: loaded.closeDate || todayMarketDate,
+    complianceMode: loaded.complianceMode === 'insider' ? 'insider' : 'retail',
+    holdings: loaded.holdings,
+    holdingsSource: snapshotAvailable ? 'daily-snapshot' : 'current-holdings-fallback',
+    snapshotAvailable,
+    holdingsLastChangedDate: loaded.holdingsLastChangedDate ?? null,
+    holdingsLastChangedExact: loaded.holdingsLastChangedExact,
+    closePrices: loaded.closePrices,
+    chips: loaded.chips ?? null,
+    chipsDate: loaded.chipsDate ?? null,
+    previousChips: loaded.previousChips ?? null,
+    previousChipsDate: loaded.previousChipsDate ?? null,
+    valuations: loaded.valuations ?? null,
+    newsItems: loaded.newsItems ?? null,
+    newsCollectedDate: loadedAny.newsCollectedDate ?? null,
+    events: loaded.events ?? null,
+    eventsGeneratedDate: loadedAny.eventsGeneratedDate ?? null,
+    eventsStatus: loaded.eventsStatus,
+    extraMissingNotes,
+    analysisStage: hasSameDayChips ? 't1-confirmed' : 't0-preliminary',
+    analysisStatus: hasSameDayChips ? 'succeeded' : 'partial',
+    id: now.getTime(),
+    time: formatTaipeiClockHHMM(now),
+    generatedAt: now.toISOString(),
+    triggerSource: 'cron',
+    rerunReason: existing ? 'cron-rerun' : null,
+  })
+
+  if (existing) {
+    const comparison = compareFixedClosingReports(existing, candidate)
+    if (comparison === 'same') {
+      return {
+        portfolioId,
+        status: 'skipped',
+        reason: 'already_generated',
+        reportId: existing.id || null,
+      }
+    }
+    if (comparison === 'regressed' || comparison === 'tie') {
+      return {
+        portfolioId,
+        status: 'skipped',
+        reason: 'existing_report_better',
+        reportId: existing.id || null,
+      }
+    }
+  }
+
+  await saveReport(candidate)
+  return {
+    portfolioId,
+    status: existing ? 'retried' : 'generated',
+    reason: candidate.analysisStatus,
+    reportId: candidate.id || null,
+    analysisStatus: candidate.analysisStatus,
+    reportFormat: candidate.reportFormat,
+    dataDate: candidate.marketDate,
+  }
+}
+
 function isTradingGenerationDay(now = new Date(), { isTradingDay } = {}) {
   if (typeof isTradingDay === 'function') return Boolean(isTradingDay(now))
   return isDatasetApplicableNow('price', { now })
@@ -2919,8 +3075,11 @@ export async function generateDailyAnalyses({
   loadActivePortfolioIdsFn = loadActivePortfolioIds,
   loadHistory = readRecentAnalysisHistory,
   loadLatestSnapshot = loadLatestLocalStorageSnapshot,
+  loadFixedData = loadFixedMarketNoteData,
   isTradingDay,
+  mode = 'fixed',
   generatePortfolio = generateDailyAnalysisForPortfolio,
+  generateFixedPortfolio = generateFixedDailyAnalysisForPortfolio,
   readLastSuccessImpl = readLastSuccess,
   writeLastSuccessImpl = writeLastSuccess,
   logger = console,
@@ -2979,6 +3138,51 @@ export async function generateDailyAnalyses({
     )
     history = []
   }
+  if (mode === 'fixed') {
+    let fixedSnapshot = null
+    try {
+      fixedSnapshot = await loadLatestSnapshot({ token, listImpl, getImpl, now, logger })
+    } catch (error) {
+      if (error?.code === 'LOCAL_CORRUPT') throw error
+      logger.warn?.(
+        '[generate-daily-analysis] snapshot unavailable in fixed mode; falling back to current holdings',
+        { error: error?.message || String(error) }
+      )
+      fixedSnapshot = null
+    }
+    for (const portfolioId of resolvedPortfolioIds) {
+      summary.processed += 1
+      try {
+        const result = await generateFixedPortfolio(portfolioId, {
+          now,
+          history,
+          snapshot: fixedSnapshot,
+          loadFixedData,
+          logger,
+        })
+        summary.results.push(result)
+        recordReason(summary, result.reason)
+        if (result.status === 'generated') summary.generated += 1
+        else if (result.status === 'retried') summary.retried += 1
+        else summary.skipped += 1
+        logger.info?.(`[generate-daily-analysis] ${portfolioId} ${result.status}:${result.reason}`)
+      } catch (error) {
+        const result = {
+          portfolioId,
+          status: 'failed',
+          reason: 'exception',
+          error: error?.message || String(error),
+        }
+        summary.failed += 1
+        summary.results.push(result)
+        recordReason(summary, result.reason)
+        logger.error?.(`[generate-daily-analysis] ${portfolioId} failed:`, error)
+      }
+    }
+    logger.info?.(`[generate-daily-analysis] summary ${JSON.stringify(summary)}`)
+    return summary
+  }
+
   const snapshot = await loadLatestSnapshot({ token, listImpl, getImpl, now, logger })
   if (!snapshot) {
     // The upstream daily-snapshot produced NO snapshot (missing, or a read failure that resolved to null).
@@ -3062,12 +3266,14 @@ export function resolveGenerateCronOutcome(summary) {
   const GOOD_ANALYSIS = new Set(['succeeded', 'partial'])
   const HARD_SKIP_REASONS = new Set([
     'no_price_data',
+    'close_price_not_today',
     'retry_exhausted',
     'unsupported_portfolio_storage',
   ])
   const isCurrentOutput = (result) =>
     (isReport(result) && GOOD_ANALYSIS.has(result?.analysisStatus)) ||
-    (result?.status === 'skipped' && result?.reason === 'already_generated')
+    (result?.status === 'skipped' &&
+      (result?.reason === 'already_generated' || result?.reason === 'existing_report_better'))
   const isNoOp = (result) => result?.status === 'skipped' && result?.reason === 'no_holdings'
   const isHardFailure = (result) =>
     result?.status === 'failed' ||

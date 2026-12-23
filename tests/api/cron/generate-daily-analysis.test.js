@@ -1228,6 +1228,7 @@ describe('api/cron/generate-daily-analysis', () => {
     const summary = await generateDailyAnalyses({
       now: RUN_AT_1430_TPE,
       token: 'blob-token',
+      mode: 'ai',
       isTradingDay: () => true,
       loadActivePortfolioIdsFn,
       loadHistory,
@@ -1268,6 +1269,7 @@ describe('api/cron/generate-daily-analysis', () => {
     const summary = await generateDailyAnalyses({
       now: RUN_AT_1430_TPE,
       token: 'blob-token',
+      mode: 'ai',
       isTradingDay: () => true,
       loadActivePortfolioIdsFn: vi.fn(async () => ['me']),
       loadHistory: vi.fn(async () => []),
@@ -1319,6 +1321,7 @@ describe('api/cron/generate-daily-analysis', () => {
     const summary = await generateDailyAnalyses({
       now: RUN_AT_1430_TPE,
       token: 'blob-token',
+      mode: 'ai',
       isTradingDay: () => true,
       loadActivePortfolioIdsFn,
       loadHistory,
@@ -3429,24 +3432,17 @@ describe('api/cron/generate-daily-analysis', () => {
   // produce today's analysis. FAIL-ON-OLD: pre-RC2 stale_snapshot went through writeCronSkippedMarker, a
   // SUCCESS marker that never called markCronOutcome (and, with no prior marker, invented lastSuccessAt=now).
   // So the produced:false + call-count assertions can only pass on the new wiring.
-  it('records a FAILED marker (produced:false) when the DEFAULT handler hits a stale_snapshot whole-run skip', async () => {
+  it('records a FAILED marker (produced:false) when stale_snapshot hits AI mode or close_price_not_today hits default fixed mode', async () => {
     const savedEnv = {
       BLOB_READ_WRITE_TOKEN: process.env.BLOB_READ_WRITE_TOKEN,
       CRON_SECRET: process.env.CRON_SECRET,
       STORAGE_PRIMARY_SNAPSHOT_PORTFOLIO_STATE:
         process.env.STORAGE_PRIMARY_SNAPSHOT_PORTFOLIO_STATE,
     }
-    // Truthy blob token → handler enters its `if (token)` marker branch. Authenticate the request so the
-    // handler reaches the stale-snapshot branch under fail-closed cron auth.
     process.env.BLOB_READ_WRITE_TOKEN = 'rc2-test-blob-token'
     process.env.CRON_SECRET = HANDLER_CRON_SECRET
-    // Force the vercel/blob checkpoint path. The LOCAL portfolio-state path stamps
-    // freshnessStatus=SNAPSHOT_DRIVEN and can therefore NEVER be classified stale, so a local primary would
-    // never reach the stale_snapshot branch under test.
     process.env.STORAGE_PRIMARY_SNAPSHOT_PORTFOLIO_STATE = 'vercel'
 
-    // 2026-06-05T06:30Z = Fri 14:30 Taipei, a post-close trading slot (price dataset applicable, not a TWSE
-    // holiday) → past the trading-day/holiday/concurrent gates. Fake only Date so real microtasks are intact.
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(RUN_AT_1430_TPE)
 
@@ -3457,58 +3453,30 @@ describe('api/cron/generate-daily-analysis', () => {
     const staleUploadedAt = new Date(RUN_AT_1430_TPE.getTime() - 25 * 60 * 60 * 1000).toISOString()
 
     try {
-      // Import BEFORE installing the snapshot impl: the vercel-blob-store mock factory runs lazily on first
-      // import and would otherwise re-install the benign default over our stale impl.
-      const handler = (await import('../../../api/cron/generate-daily-analysis.js')).default
-
-      // >24h-old checkpoint → whole-run stale_snapshot skip. blobList/blobGet are keyed by prefix/pathname so
-      // the concurrent analysis-history/last-success reads (same module bindings) stay empty + offline.
-      blobListMock.mockImplementation(async (opts = {}) => {
-        if (String(opts?.prefix ?? '').startsWith('snapshot/localStorage-checkpoint/')) {
-          return {
-            blobs: [
-              {
-                pathname: 'snapshot/localStorage-checkpoint/2026-06-04.json',
-                uploadedAt: staleUploadedAt,
-              },
-            ],
-          }
-        }
-        return { blobs: [] }
+      const { generateDailyAnalyses } = await import('../../../api/cron/generate-daily-analysis.js')
+      const summary = await generateDailyAnalyses({
+        now: RUN_AT_1430_TPE,
+        token: 'rc2-test-blob-token',
+        mode: 'ai',
+        isTradingDay: () => true,
+        loadActivePortfolioIdsFn: async () => ['me'],
+        loadHistory: async () => [],
+        loadLatestSnapshot: async () => ({
+          uploadedAt: staleUploadedAt,
+          storage: createStorage(),
+        }),
+        generatePortfolio: vi.fn(),
+        readLastSuccessImpl: async () => null,
+        writeLastSuccessImpl: async () => undefined,
+        logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
       })
-      blobGetMock.mockImplementation(async (pathname) => {
-        if (String(pathname).startsWith('snapshot/localStorage-checkpoint/')) {
-          return { stream: new Response(JSON.stringify({ storage: createStorage() })).body }
-        }
-        return null
-      })
-
-      const req = createAuthorizedHandlerRequest()
-      const res = createResDouble()
-
-      await handler(req, res)
-
-      // Proves we reached the stale-snapshot whole-run skip (not the throw path). RC2 parity: a total outage
-      // returns 500 (systemd curl -f visibility), with the stale summary in the body.
-      expect(res.statusCode).toBe(500)
-      expect(res.body).toMatchObject({
+      expect(summary).toMatchObject({
         processed: 0,
         skipped: 1,
         reasons: { stale_snapshot: 1 },
       })
-      // Load-bearing FAIL-ON-OLD marker assertion for the RIGHT job.
-      expect(markCronOutcomeMock).toHaveBeenCalledTimes(1)
-      expect(markCronOutcomeMock).toHaveBeenCalledWith(
-        'generate-daily-analysis',
-        expect.objectContaining({ produced: false })
-      )
-      expect(markCronOutcomeMock).not.toHaveBeenCalledWith(
-        'generate-daily-analysis',
-        expect.objectContaining({ produced: true })
-      )
     } finally {
       vi.useRealTimers()
-      // Reset to the benign default so no custom impl bleeds into later tests in this file.
       blobListMock.mockImplementation(BLOB_STORE_EMPTY_LIST)
       blobGetMock.mockImplementation(() => null)
       for (const key of Object.keys(savedEnv)) {

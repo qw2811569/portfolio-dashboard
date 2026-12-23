@@ -58,7 +58,9 @@ async function marked(job, now, work, failureReason) {
 // dates or the original roster order. Unknown empties lack a day count.
 function warmFailure(result, cacheMissing = 0) {
   function summarize(rows = []) {
-    const missingDays = rows.map(row => Array.isArray(row.missingDays) ? row.missingDays.length : null)
+    const missingDays = rows.map((row) =>
+      Array.isArray(row.missingDays) ? row.missingDays.length : null
+    )
     missingDays.sort((a, b) => (a ?? -1) - (b ?? -1))
     return { count: rows.length, missingDays }
   }
@@ -224,10 +226,15 @@ export async function executeJob(job, ctx) {
         const result = await generateDailyAnalyses({
           now,
           logger,
+          mode: 'fixed',
           fetchImpl: internalFetch,
           loadLatestSnapshot: async (opts) => {
-            const snapshot = await loadLatestLocalStorageSnapshot(opts)
-            return snapshot?.resolvedDate === day ? snapshot : null
+            try {
+              const snapshot = await loadLatestLocalStorageSnapshot(opts)
+              return snapshot?.resolvedDate === day ? snapshot : null
+            } catch {
+              return null
+            }
           },
         })
         return (
@@ -236,6 +243,7 @@ export async function executeJob(job, ctx) {
           result.results.some(
             (row) =>
               row.reason === 'already_generated' ||
+              row.reason === 'existing_report_better' ||
               (['generated', 'retried'].includes(row.status) &&
                 ['succeeded', 'partial'].includes(row.analysisStatus))
           )

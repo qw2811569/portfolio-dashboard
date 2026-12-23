@@ -63,27 +63,27 @@
 }
 
 :root {
-  --app-bg: #FAFAFA;
-  --bone: #F4F1EC;
-  --bone-soft: #FAFAF7;
-  --bone-deep: #E5E2DD;
-  --ink: #0B120E;
-  --ink-soft: #2A312E;
-  --iron: #6B7672;
-  --cta: #EC662D;
-  --cta-soft: #C8884A;
+  --app-bg: #fafafa;
+  --bone: #f4f1ec;
+  --bone-soft: #fafaf7;
+  --bone-deep: #e5e2dd;
+  --ink: #0b120e;
+  --ink-soft: #2a312e;
+  --iron: #6b7672;
+  --cta: #ec662d;
+  --cta-soft: #c8884a;
   /* 2026-05-24 Charter P2 R3 #2: deep gray, NOT red. See tokens.css for full rationale. */
-  --negative: #3C3C3C;
-  --pos: #2F7A45;
-  --neg-strong: #B83A3A;
-  --surface: #F2EDE5;
-  --surface-muted: #E5E2DD;
-  --paper: #E5E2DD;
-  --raised: #FFFFFF;
-  --dark-panel: #0B120E;
-  --text: #0B120E;
-  --text-secondary: #2A312E;
-  --text-muted: #6B7672;
+  --negative: #3c3c3c;
+  --pos: #2f7a45;
+  --neg-strong: #b83a3a;
+  --surface: #f2ede5;
+  --surface-muted: #e5e2dd;
+  --paper: #e5e2dd;
+  --raised: #ffffff;
+  --dark-panel: #0b120e;
+  --text: #0b120e;
+  --text-secondary: #2a312e;
+  --text-muted: #6b7672;
   --border: rgba(11, 18, 14, 0.14);
   --border-soft: rgba(11, 18, 14, 0.08);
   --mobile-bottom-nav-height: 88px;
@@ -122,27 +122,27 @@
 }
 
 [data-theme='light'] {
-  --app-bg: #FAFAFA;
-  --bone: #F4F1EC;
-  --bone-soft: #FAFAF7;
-  --bone-deep: #E5E2DD;
-  --ink: #0B120E;
-  --ink-soft: #2A312E;
-  --iron: #6B7672;
-  --cta: #EC662D;
-  --cta-soft: #C8884A;
+  --app-bg: #fafafa;
+  --bone: #f4f1ec;
+  --bone-soft: #fafaf7;
+  --bone-deep: #e5e2dd;
+  --ink: #0b120e;
+  --ink-soft: #2a312e;
+  --iron: #6b7672;
+  --cta: #ec662d;
+  --cta-soft: #c8884a;
   /* 2026-05-24 Charter P2 R3 #2: deep gray duplicate of :root. */
-  --negative: #3C3C3C;
-  --pos: #2F7A45;
-  --neg-strong: #B83A3A;
-  --surface: #F2EDE5;
-  --surface-muted: #E5E2DD;
-  --paper: #E5E2DD;
-  --raised: #FFFFFF;
-  --dark-panel: #0B120E;
-  --text: #0B120E;
-  --text-secondary: #2A312E;
-  --text-muted: #6B7672;
+  --negative: #3c3c3c;
+  --pos: #2f7a45;
+  --neg-strong: #b83a3a;
+  --surface: #f2ede5;
+  --surface-muted: #e5e2dd;
+  --paper: #e5e2dd;
+  --raised: #ffffff;
+  --dark-panel: #0b120e;
+  --text: #0b120e;
+  --text-secondary: #2a312e;
+  --text-muted: #6b7672;
   --border: rgba(11, 18, 14, 0.14);
   --border-soft: rgba(11, 18, 14, 0.08);
 }
@@ -7487,7 +7487,9 @@ textarea {
   margin-bottom: 8px;
 }
 @media (max-width: 600px) {
-  .manual-target-report-grid { grid-template-columns: minmax(0, 1fr); }
+  .manual-target-report-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .manual-target-report-form label {
   color: var(--text-muted);
@@ -7507,7 +7509,6 @@ textarea {
   font-size: 12px;
   line-height: 1.6;
 }
-
 
 .holding-completion-details {
   border-block: 1px solid var(--border);
@@ -7667,4 +7668,85 @@ textarea {
   .fixed-note-table-wrap {
     overflow: visible;
   }
+}
+
+.fixed-closing-view {
+  display: grid;
+  gap: 20px;
+  padding: 28px 0 40px;
+  min-width: 0;
+}
+.fixed-closing-header {
+  display: grid;
+  gap: 8px;
+}
+.fixed-closing-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fixed-closing-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  border: 1px solid rgba(11, 18, 14, 0.14);
+  color: var(--ink-soft, #2a312e);
+  background: var(--bone-soft, #fafafa);
+}
+.fixed-closing-badge.is-confirmed {
+  border-color: rgba(60, 122, 109, 0.32);
+  color: var(--accent, #2e6b5e);
+}
+.fixed-closing-badge.is-preliminary {
+  border-color: rgba(200, 136, 74, 0.4);
+  color: var(--cta-soft, #a0662a);
+}
+.fixed-closing-title {
+  margin: 4px 0 0;
+  font-size: clamp(26px, 3vw, 36px);
+  line-height: 1.2;
+  color: var(--ink, #0b120e);
+}
+.fixed-closing-meta,
+.fixed-closing-empty {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--iron, #6b7672);
+}
+.fixed-closing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  padding-top: 8px;
+  border-top: 1px solid rgba(11, 18, 14, 0.08);
+}
+.fixed-closing-notice {
+  margin: 0;
+  padding: 10px 12px;
+  border-left: 3px solid var(--cta, #ec662d);
+  background: rgba(236, 102, 45, 0.08);
+  border-radius: 4px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink, #0b120e);
+}
+.fixed-closing-archive {
+  display: grid;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(11, 18, 14, 0.08);
+}
+.fixed-closing-archive-label {
+  color: var(--iron, #6b7672);
+}
+.fixed-closing-archive-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }

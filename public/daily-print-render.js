@@ -246,7 +246,9 @@
   }
 
   function buildKpiTodayPnlSub(payload) {
-    return payload.portfolioReturnPct != null && isFinite(payload.portfolioReturnPct) && payload.totalVal > 0
+    return payload.portfolioReturnPct != null &&
+      isFinite(payload.portfolioReturnPct) &&
+      payload.totalVal > 0
       ? fmtSignedPct(payload.portfolioReturnPct, 2)
       : '--'
   }
@@ -255,10 +257,15 @@
     var hpi = payload.holdingsPriceIndex
     if (hpi && hpi.status === 'admitted') {
       setAllText('hpi-title', '持股價格 vs 0050（未含股息／現金）')
-      setAllText('hpi-comparison',
-        '持股 ' + fmtSignedPct(hpi.portfolioReturnPct, 2) +
-        '｜0050 ' + fmtSignedPct(hpi.benchmarkReturnPct, 2) +
-        '｜差 ' + fmtSignedPp(hpi.diffPct, 2))
+      setAllText(
+        'hpi-comparison',
+        '持股 ' +
+          fmtSignedPct(hpi.portfolioReturnPct, 2) +
+          '｜0050 ' +
+          fmtSignedPct(hpi.benchmarkReturnPct, 2) +
+          '｜差 ' +
+          fmtSignedPp(hpi.diffPct, 2)
+      )
       var parts = String(hpi.latestDate).split('-')
       setAllText('hpi-date', '截至 ' + Number(parts[1]) + '/' + Number(parts[2]))
       var disclosureCopy = [
@@ -271,9 +278,12 @@
       return
     }
     setAllText('hpi-title', '')
-    setAllText('hpi-comparison', hpi && hpi.reason === 'report_date_mismatch'
-      ? '持股 vs 0050：這份日報的日期與可核對的價格比較日期不同，不列入。'
-      : '持股 vs 0050：列印當下尚無可核對的價格比較。')
+    setAllText(
+      'hpi-comparison',
+      hpi && hpi.reason === 'report_date_mismatch'
+        ? '持股 vs 0050：這份日報的日期與可核對的價格比較日期不同，不列入。'
+        : '持股 vs 0050：列印當下尚無可核對的價格比較。'
+    )
     setAllText('hpi-date', '')
     for (var j = 0; j < 4; j += 1) setAllText('hpi-disclosure-' + j, '')
   }
@@ -570,6 +580,7 @@
    *     scored history exists yet.
    */
   function bindP8(payload) {
+    var isFixed = payload && payload.reportFormat === 'fixed'
     var topContrib = (payload.topContributors && payload.topContributors[0]) || null
     var aiInsight =
       typeof payload.aiInsight === 'string' && payload.aiInsight.trim().length > 0
@@ -580,7 +591,13 @@
     var editorEl = document.querySelector('[data-print-bind="p8-editor-reflection"]')
     if (editorEl) {
       editorEl.innerHTML = ''
-      if (aiInsight) {
+      if (isFixed) {
+        var fixedSummary =
+          typeof payload.fixedSummary === 'string' && payload.fixedSummary.trim().length > 0
+            ? payload.fixedSummary.trim()
+            : '固定格式收盤分析（無 AI，無預測）。'
+        editorEl.textContent = fixedSummary
+      } else if (aiInsight) {
         // First paragraph (or first 280 chars) of the AI insight as
         // the editor reflection. Avoids rendering the full multi-page
         // analysis here.
@@ -612,33 +629,37 @@
     // `payload.changes` is empty.
     var accountabilityEl = document.querySelector('[data-print-bind="p8-accountability-summary"]')
     if (accountabilityEl) {
-      var acc =
-        payload.accountability && typeof payload.accountability === 'object'
-          ? payload.accountability
-          : null
-      var pastDays = acc && Array.isArray(acc.pastDays) ? acc.pastDays : []
-      var hr7 = acc && typeof acc.hitRate7d === 'number' ? acc.hitRate7d : null
-      var hr30 = acc && typeof acc.hitRate30d === 'number' ? acc.hitRate30d : null
-      var streak =
-        acc && Number.isFinite(acc.streakCorrect) && acc.streakCorrect > 0 ? acc.streakCorrect : 0
-      var past7 = pastDays.slice(0, 7)
-      var scoredDays7 = past7.filter(function (d) {
-        return d && (d.correct === true || d.correct === false)
-      }).length
-      if (scoredDays7 === 0 && hr7 == null && hr30 == null) {
-        accountabilityEl.textContent = '資料累積中：尚未有足夠的歷史命中紀錄可計算。'
+      if (isFixed) {
+        accountabilityEl.textContent = '這份收盤分析為固定格式，沒有預測與命中率。'
       } else {
-        var parts = []
-        if (hr7 != null) parts.push('7 日命中率 ' + hr7 + '%')
-        if (hr30 != null) parts.push('30 日 ' + hr30 + '%')
-        if (streak > 0) parts.push('連續命中 ' + streak + ' 日')
-        var hitDayCount7 = past7.filter(function (d) {
-          return d && d.correct === true
+        var acc =
+          payload.accountability && typeof payload.accountability === 'object'
+            ? payload.accountability
+            : null
+        var pastDays = acc && Array.isArray(acc.pastDays) ? acc.pastDays : []
+        var hr7 = acc && typeof acc.hitRate7d === 'number' ? acc.hitRate7d : null
+        var hr30 = acc && typeof acc.hitRate30d === 'number' ? acc.hitRate30d : null
+        var streak =
+          acc && Number.isFinite(acc.streakCorrect) && acc.streakCorrect > 0 ? acc.streakCorrect : 0
+        var past7 = pastDays.slice(0, 7)
+        var scoredDays7 = past7.filter(function (d) {
+          return d && (d.correct === true || d.correct === false)
         }).length
-        if (scoredDays7 > 0) {
-          parts.push('近 7 日 ' + hitDayCount7 + '/' + scoredDays7 + ' 日達標')
+        if (scoredDays7 === 0 && hr7 == null && hr30 == null) {
+          accountabilityEl.textContent = '資料累積中：尚未有足夠的歷史命中紀錄可計算。'
+        } else {
+          var parts = []
+          if (hr7 != null) parts.push('7 日命中率 ' + hr7 + '%')
+          if (hr30 != null) parts.push('30 日 ' + hr30 + '%')
+          if (streak > 0) parts.push('連續命中 ' + streak + ' 日')
+          var hitDayCount7 = past7.filter(function (d) {
+            return d && d.correct === true
+          }).length
+          if (scoredDays7 > 0) {
+            parts.push('近 7 日 ' + hitDayCount7 + '/' + scoredDays7 + ' 日達標')
+          }
+          accountabilityEl.textContent = parts.join(' · ')
         }
-        accountabilityEl.textContent = parts.join(' · ')
       }
     }
 

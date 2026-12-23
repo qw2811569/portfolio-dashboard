@@ -37,8 +37,11 @@ export async function handler(req, res) {
 
   try {
     ensureAiConfigured()
-  } catch (err) {
-    return res.status(500).json({ error: err.message })
+  } catch {
+    return res.status(503).json({
+      error: '目前未設定 AI 金鑰，無法執行手動 AI 分析。',
+      code: 'AI_NOT_CONFIGURED',
+    })
   }
 
   try {

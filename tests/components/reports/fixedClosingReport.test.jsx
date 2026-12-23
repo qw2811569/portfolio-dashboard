@@ -1,0 +1,204 @@
+// @vitest-environment jsdom
+import { createElement as h } from 'react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { DailyReportPanel } from '../../../src/components/reports/DailyReportPanel.jsx'
+import { DailyHitRateHistorySection } from '../../../src/components/reports/DailyHitRateHistory.jsx'
+import { buildFixedClosingReport } from '../../../src/lib/fixedClosingReport.js'
+import {
+  isPrintableDailyReport,
+  normalizeDailyPrintPayload,
+} from '../../../src/lib/dailyPrintPayload.js'
+import {
+  AI_NOT_CONFIGURED_CODE,
+  AI_NOT_CONFIGURED_MESSAGE,
+} from '../../../src/lib/safeErrorMessage.js'
+import { requestAnalyzeWithFallback } from '../../../src/lib/analyzeRequest.js'
+import { renderDailyPrint } from '../../../public/daily-print-render.js'
+
+const HOLDINGS = [
+  { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
+  { code: '2317', name: '鴻海', qty: 2000, cost: 180, type: '股票' },
+]
+
+function makeFixedReport(overrides = {}) {
+  return buildFixedClosingReport({
+    dataDate: '2026-12-23',
+    holdings: HOLDINGS,
+    closePrices: {
+      2330: { close: 1020, previousClose: 1000, change: 20, asOf: '2026-12-23' },
+      2317: { close: 190, previousClose: 185, change: 5, asOf: '2026-12-23' },
+    },
+    chips: {
+      2330: { verdict: '外資買超', reason: '連 3 買' },
+    },
+    chipsDate: '2026-12-23',
+    previousChips: {
+      2330: { verdict: '中性', reason: '觀望' },
+    },
+    previousChipsDate: '2026-12-22',
+    valuations: {},
+    newsItems: [],
+    events: [],
+    eventsStatus: 'empty',
+    snapshotAvailable: true,
+    generatedAt: '2026-12-23T22:35:00+08:00',
+    ...overrides,
+  })
+}
+
+describe('fixed-format closing analysis UI (DAILY-PAGE-DESIGN-LOCK 契約 12)', () => {
+  it('routes fixed-format closing reports to FixedClosingReportView and renders FixedMarketNoteBlocks', () => {
+    const report = makeFixedReport()
+    const maybeAutoConfirmDailyReport = vi.fn()
+
+    render(
+      h(DailyReportPanel, {
+        dailyReport: report,
+        analysisHistory: [report],
+        holdings: HOLDINGS,
+        analyzing: false,
+        analyzeStep: '',
+        maybeAutoConfirmDailyReport,
+        runDailyAnalysis: vi.fn(),
+        setTab: vi.fn(),
+      })
+    )
+
+    const panel = screen.getByTestId('daily-panel')
+    expect(panel.getAttribute('data-daily-state')).toBe('fixed')
+    expect(screen.getByTestId('fixed-closing-report-view')).toBeTruthy()
+    expect(screen.getByTestId('fixed-closing-blocks')).toBeTruthy()
+    expect(panel.textContent).toContain('固定格式（無 AI，無預測）')
+    expect(panel.textContent).toContain('這份沒有預測')
+    expect(maybeAutoConfirmDailyReport).not.toHaveBeenCalled()
+  })
+
+  it('shows clear missing-key feedback when manual AI button returns AI_NOT_CONFIGURED without clearing the report', async () => {
+    const report = makeFixedReport()
+    const runDailyAnalysis = vi.fn(async () => ({
+      ok: false,
+      reason: AI_NOT_CONFIGURED_CODE,
+    }))
+
+    render(
+      h(DailyReportPanel, {
+        dailyReport: report,
+        analysisHistory: [report],
+        holdings: HOLDINGS,
+        analyzing: false,
+        analyzeStep: '',
+        runDailyAnalysis,
+        setTab: vi.fn(),
+      })
+    )
+
+    fireEvent.click(screen.getByTestId('daily-manual-ai-button'))
+    await waitFor(() => {
+      expect(screen.getByTestId('daily-manual-ai-notice').textContent).toContain(
+        AI_NOT_CONFIGURED_MESSAGE
+      )
+    })
+    expect(screen.getByTestId('fixed-closing-blocks')).toBeTruthy()
+  })
+
+  it('stops fallback retry immediately on 503 AI_NOT_CONFIGURED', async () => {
+    const fetchImpl = vi.fn(async () => ({
+      ok: false,
+      status: 503,
+      headers: { get: () => 'application/json' },
+      clone: () => ({
+        text: async () =>
+          JSON.stringify({ code: AI_NOT_CONFIGURED_CODE, error: AI_NOT_CONFIGURED_MESSAGE }),
+      }),
+      json: async () => ({ code: AI_NOT_CONFIGURED_CODE, error: AI_NOT_CONFIGURED_MESSAGE }),
+    }))
+    const onFallback = vi.fn()
+
+    await expect(
+      requestAnalyzeWithFallback({
+        requestBody: { userPrompt: 'test' },
+        fetchImpl,
+        consumeStream: vi.fn(),
+        onFallback,
+        localRuntime: false,
+      })
+    ).rejects.toMatchObject({
+      code: AI_NOT_CONFIGURED_CODE,
+      message: AI_NOT_CONFIGURED_MESSAGE,
+    })
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect(onFallback).not.toHaveBeenCalled()
+  })
+
+  it('renders fixed-no-prediction rows in DailyHitRateHistorySection as 這份沒有預測', () => {
+    render(
+      h(DailyHitRateHistorySection, {
+        id: 'hist-1',
+        expanded: true,
+        headingRef: null,
+        history: {
+          status: 'confirmed',
+          rawCount: 1,
+          projection: {
+            rows: [
+              {
+                date: '2026-12-23',
+                label: '2026-12-23(Wed)',
+                status: '已確認 · 固定格式（無預測）',
+                rate: null,
+                source: 'fixed-no-prediction',
+                hitCount: null,
+                scoredCount: null,
+              },
+            ],
+            mean: null,
+            scoredCount: 0,
+            limitations: [],
+            resolvedTradingDay: '2026-12-23',
+            isFallback: false,
+            fallbackLag: 0,
+          },
+        },
+      })
+    )
+
+    const row = screen.getByTestId('daily-hit-history-row')
+    expect(row.textContent).toContain('這份沒有預測')
+    expect(row.textContent).not.toContain('0%')
+  })
+
+  it('prints fixed-format closing reports honestly without saying 由 AI 補上 or 資料累積中', () => {
+    const prelim = makeFixedReport({
+      analysisStage: 't0-preliminary',
+      analysisStatus: 'partial',
+      chips: null,
+      chipsDate: null,
+    })
+    expect(isPrintableDailyReport(prelim)).toBe(true)
+
+    const payload = normalizeDailyPrintPayload({
+      dailyReport: prelim,
+      holdings: HOLDINGS,
+      portfolioName: '測試組合',
+    })
+    expect(payload.reportFormat).toBe('fixed')
+
+    document.body.innerHTML = [
+      '<div data-print-bind="p8-editor-reflection"></div>',
+      '<div data-print-bind="p8-accountability-summary"></div>',
+      '<div data-print-list="p8-checks-list"></div>',
+    ].join('')
+    renderDailyPrint(payload)
+
+    const reflection = document.querySelector(
+      '[data-print-bind="p8-editor-reflection"]'
+    ).textContent
+    const acc = document.querySelector('[data-print-bind="p8-accountability-summary"]').textContent
+    expect(reflection).toContain('沒有用 AI')
+    expect(reflection).not.toContain('由 AI 補上')
+    expect(acc).toContain('沒有預測與命中率')
+    expect(acc).not.toContain('資料累積中')
+  })
+})

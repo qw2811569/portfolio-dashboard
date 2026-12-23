@@ -25,7 +25,13 @@ export default function DailyHitRateChart({ rows = [], showSummary = true }) {
         {ratedRows.slice(0, 30).map((row, index) => (
           <div
             key={`${row.label}-${index}`}
-            title={row.rate == null ? `${row.label} 無資料` : `${row.label} ${row.rate}%`}
+            title={
+              row.source === 'fixed-no-prediction'
+                ? `${row.label} 這份沒有預測`
+                : row.rate == null
+                  ? `${row.label} 無資料`
+                  : `${row.label} ${row.rate}%`
+            }
             style={{
               flex: '1 1 0',
               minWidth: 5,

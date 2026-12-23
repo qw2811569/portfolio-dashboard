@@ -1,6 +1,8 @@
 // @ts-check
 import { sanitizeTargetFinancialEvidence } from './targetConsensus.js'
 import { isUsableDailyReport } from './dailyReportContract.js'
+import { FIXED_DAILY_REPORT_FORMAT, isFixedFormatDailyReport } from './fixedClosingReport.js'
+import { renderFixedMarketNotePlainText, summarizeFixedMarketNote } from './fixedMarketNote.js'
 import {
   computeWeeklyHitRateDetails,
   pickRecentTradingEntries,
@@ -207,7 +209,9 @@ export function isPrintableDailyReport(reportOrBundle, maybeContext) {
   // live in-progress report never produces a half-finished PDF.
   const isPastArchiveExport =
     context != null && typeof context === 'object' && Boolean(context.isPastArchiveExport)
-  if (isPastArchiveExport) {
+  if (isFixedFormatDailyReport(report)) {
+    if (!isUsableDailyReport(report, 'summary')) return false
+  } else if (isPastArchiveExport) {
     if (!isUsableDailyReport(report, 'summary')) return false
   } else if (
     !isUsableDailyReport(report, 'full') ||
@@ -944,6 +948,14 @@ export function normalizeDailyPrintPayload(ctx) {
   }))
   const enrichedChanges = enrichChangeRows(safeChanges, safeCtx.holdings, totalVal)
   const rollCallRows = buildRollCallRows(safeCtx.holdings, r.changes)
+  const isFixedReport = isFixedFormatDailyReport(r)
+  const fixedSummary = isFixedReport
+    ? String(r.summary || '').trim() || summarizeFixedMarketNote(r.fixedMarketNote).summary
+    : ''
+  const fixedPlainText =
+    isFixedReport && !isCompressed
+      ? String(r.plainText || '').trim() || renderFixedMarketNotePlainText(r.fixedMarketNote)
+      : ''
   return {
     schemaVersion: PRINT_PAYLOAD_SCHEMA_VERSION,
     createdAtMs: now,
@@ -951,6 +963,13 @@ export function normalizeDailyPrintPayload(ctx) {
     sourceReportId: String(r.id || ''),
     portfolioName: String(safeCtx.portfolioName || '') || '我的組合',
     viewMode,
+    ...(isFixedReport
+      ? {
+          reportFormat: FIXED_DAILY_REPORT_FORMAT,
+          fixedSummary,
+          plainText: fixedPlainText,
+        }
+      : {}),
     reportDate: String(r.date || ''),
     reportTime: String(r.time || ''),
     totalTodayPnl,

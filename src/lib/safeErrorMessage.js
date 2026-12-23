@@ -17,12 +17,33 @@
  }} PublicErrorMessages
  */
 
+export const AI_NOT_CONFIGURED_CODE = 'AI_NOT_CONFIGURED'
+export const AI_NOT_CONFIGURED_MESSAGE = '目前未設定 AI 金鑰，無法執行手動 AI 分析。'
+
 export const DEFAULT_PUBLIC_ERROR_MESSAGES = Object.freeze({
   fallbackMessage: '這個動作暫時沒有完成，請稍後再試。',
   authMessage: '需要重新登入後才能繼續。',
   timeoutMessage: '處理逾時，請稍後再試。',
   quotaMessage: '服務額度暫時卡住，晚一點再試。',
 })
+
+/**
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+export function isAiNotConfiguredError(value) {
+  if (!value) return false
+  if (typeof value === 'object') {
+    const rec =
+      /** @type {{ code?: unknown, status?: unknown, serverMessage?: unknown, error?: unknown, message?: unknown }} */ (
+        value
+      )
+    if (String(rec.code || '').trim() === AI_NOT_CONFIGURED_CODE) return true
+    const text = String(rec.serverMessage || rec.error || rec.message || '').trim()
+    return /AI_NOT_CONFIGURED|未設定\s*AI_API_KEY|未設定\s*AI\s*金鑰/i.test(text)
+  }
+  return /AI_NOT_CONFIGURED|未設定\s*AI_API_KEY|未設定\s*AI\s*金鑰/i.test(String(value))
+}
 
 /**
  * @param {unknown} value
@@ -100,6 +121,7 @@ export function resolvePublicErrorMessage(
   messages = {}
 ) {
   const copy = { ...DEFAULT_PUBLIC_ERROR_MESSAGES, ...messages }
+  if (isAiNotConfiguredError({ status, code, serverMessage })) return AI_NOT_CONFIGURED_MESSAGE
   if (isAuthLikeError({ status, code, serverMessage })) return copy.authMessage
   if (isTimeoutLikeErrorText(serverMessage) || status === 504) return copy.timeoutMessage
   if (isQuotaLikeError({ status, serverMessage })) return copy.quotaMessage

@@ -3,6 +3,7 @@ import { API_ENDPOINTS } from './apiEndpoints.js'
 import {
   createPublicError,
   createTrustedPublicError,
+  isAiNotConfiguredError,
   isTimeoutLikeErrorText,
   normalizePublicError,
   readErrorCode,
@@ -283,7 +284,7 @@ export async function requestAnalyzeWithFallback({
 
       return { rawText, mode: 'stream', streamError: null }
     } catch (error) {
-      if (signal?.aborted) {
+      if (signal?.aborted || isAiNotConfiguredError(error)) {
         throw signal?.reason || error || createAbortError()
       }
       streamError = error

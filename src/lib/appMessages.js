@@ -177,6 +177,11 @@ export const APP_TOAST_MESSAGES = {
   priceSyncMarketClosedWithDate(dateLabel) {
     return `⚠️ 非交易日，收盤後才更新，現在顯示 ${dateLabel} 收盤`
   },
+  priceSyncPreviousCloseUnavailable(targetDateLabel, cachedDateLabel = null) {
+    return cachedDateLabel
+      ? `⚠️ ${targetDateLabel} 收盤還沒拿到，現在顯示 ${cachedDateLabel} 收盤`
+      : `⚠️ ${targetDateLabel} 收盤還沒拿到`
+  },
   priceSyncAlreadyAttempted: '⚠️ 今日已嘗試同步收盤價，本次未重新抓取',
   priceSyncAlreadyDone: 'ℹ️ 今天已執行過同步，本次未重新抓取',
   priceSyncNotRefetched: 'ℹ️ 本次未重新抓取',

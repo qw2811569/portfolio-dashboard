@@ -1208,6 +1208,98 @@ describe('components/TradeWizard', () => {
     expect(document.body.textContent).not.toMatch(/Missing|invalid|auth claim|Error:/i)
   })
 
+  // PD wave 1 A3: with no AI key every screenshot ended in "成交單解析失敗", and the picture was gone
+  // from view as soon as the owner started typing it in by hand.
+  describe('A3: screenshot reading is not available', () => {
+    const SCREENSHOT = () => new File(['fake'], 'trade.png', { type: 'image/png' })
+    let createObjectURL
+    let revokeObjectURL
+
+    beforeEach(() => {
+      let count = 0
+      createObjectURL = vi.fn(() => `blob:trade-${(count += 1)}`)
+      revokeObjectURL = vi.fn()
+      vi.stubGlobal(
+        'URL',
+        Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL })
+      )
+      global.fetch = vi.fn(() =>
+        Promise.resolve({
+          ok: false,
+          status: 503,
+          json: () =>
+            Promise.resolve({ code: 'screenshot_reading_unavailable', error: 'server wording' }),
+        })
+      )
+    })
+
+    async function uploadScreenshot() {
+      render(
+        <TradeWizard
+          portfolioId="me"
+          holdings={[]}
+          tradeLog={[]}
+          setHoldings={vi.fn()}
+          setTradeLog={vi.fn()}
+          toSlashDate={() => '2026-06-13'}
+          disclaimerAckedAt={ACKED_AT}
+        />
+      )
+      fireEvent.change(screen.getByTestId('trade-wizard-file-input'), {
+        target: { files: [SCREENSHOT()] },
+      })
+      fireEvent.click(screen.getByRole('button', { name: '解析截圖' }))
+      return screen.findByTestId('trade-screenshot-unavailable')
+    }
+
+    it('says so plainly and offers the two other ways, instead of a generic failure', async () => {
+      const notice = await uploadScreenshot()
+      expect(notice).toHaveTextContent('截圖辨識目前不能用')
+      expect(screen.queryByTestId('trade-wizard-error')).not.toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: '改貼文字' }))
+      expect(screen.getByTestId('trade-wizard-text-input')).toHaveFocus()
+      fireEvent.click(screen.getByRole('button', { name: '改手動登' }))
+      expect(screen.getByTestId('manual-trade-code-input')).toHaveFocus()
+    })
+
+    it('keeps the picture in view through typing, checking and going back', async () => {
+      await uploadScreenshot()
+      const picture = () => screen.getByRole('img', { name: '上傳的截圖 trade.png' })
+      expect(picture()).toHaveAttribute('src', 'blob:trade-1')
+
+      fireEvent.change(screen.getByTestId('trade-wizard-text-input'), {
+        target: { value: '買進 2330 台積電 1張 950' },
+      })
+      fireEvent.click(screen.getByTestId('trade-wizard-parse-text-btn'))
+      expect(screen.getByTestId('trade-parse-results')).toBeInTheDocument()
+      expect(picture()).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: '← 退回上傳' }))
+      expect(picture()).toHaveAttribute('src', 'blob:trade-1')
+      expect(revokeObjectURL).not.toHaveBeenCalled()
+    })
+
+    it('keeps the picture for the next trade on it, until the owner removes it', async () => {
+      await uploadScreenshot()
+      fireEvent.change(screen.getByTestId('trade-wizard-text-input'), {
+        target: { value: '買進 2330 台積電 1張 950' },
+      })
+      fireEvent.click(screen.getByTestId('trade-wizard-parse-text-btn'))
+      fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+      global.fetch = vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }))
+      fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+      await screen.findByTestId('trade-wizard-applied')
+      fireEvent.click(screen.getByRole('button', { name: /再上傳一筆/ }))
+
+      expect(screen.getByRole('img', { name: '上傳的截圖 trade.png' })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: '移除圖片' }))
+      expect(screen.queryByRole('img')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('trade-screenshot-unavailable')).not.toBeInTheDocument()
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:trade-1')
+    })
+  })
+
   it('does not render raw auth errors when trade apply fails', async () => {
     const setHoldings = vi.fn(() => {
       throw Object.assign(new Error('Missing or invalid auth claim'), { status: 401 })

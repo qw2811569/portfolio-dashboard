@@ -2,10 +2,10 @@
   "schemaVersion": 2,
   "entry": "src/main.jsx",
   "baseline": {
-    "reachableFiles": 442,
-    "candidates": 246,
-    "jsxCandidates": 67,
-    "createElementCandidates": 179
+    "reachableFiles": 444,
+    "candidates": 249,
+    "jsxCandidates": 69,
+    "createElementCandidates": 180
   },
   "entries": [
     {
@@ -2213,6 +2213,16 @@
       "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
     },
     {
+      "fingerprint": "src/components/trade/TradeScreenshotPreview.jsx::TradeScreenshotPreview::button::data-testid=trade-screenshot-remove",
+      "file": "src/components/trade/TradeScreenshotPreview.jsx",
+      "component": "TradeScreenshotPreview",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "trade-screenshot-remove",
+      "identity": "data-testid=trade-screenshot-remove",
+      "scenarios": ["trade.step1.screenshot-unavailable"]
+    },
+    {
       "fingerprint": "src/components/trade/TradeWizard.jsx::TradeWizard::button::type=button",
       "file": "src/components/trade/TradeWizard.jsx",
       "component": "TradeWizard",
@@ -2231,6 +2241,26 @@
       "testId": "manual-trade-submit-btn",
       "identity": "data-testid=manual-trade-submit-btn",
       "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep1Upload.jsx::TradeWizardStep1Upload::button::data-testid=trade-screenshot-use-manual",
+      "file": "src/components/trade/TradeWizardStep1Upload.jsx",
+      "component": "TradeWizardStep1Upload",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "trade-screenshot-use-manual",
+      "identity": "data-testid=trade-screenshot-use-manual",
+      "scenarios": ["trade.step1.screenshot-unavailable"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep1Upload.jsx::TradeWizardStep1Upload::button::data-testid=trade-screenshot-use-text",
+      "file": "src/components/trade/TradeWizardStep1Upload.jsx",
+      "component": "TradeWizardStep1Upload",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "trade-screenshot-use-text",
+      "identity": "data-testid=trade-screenshot-use-text",
+      "scenarios": ["trade.step1.screenshot-unavailable"]
     },
     {
       "fingerprint": "src/components/trade/TradeWizardStep1Upload.jsx::TradeWizardStep1Upload::button::data-testid=trade-wizard-parse-text-btn",

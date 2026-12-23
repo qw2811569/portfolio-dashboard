@@ -8,6 +8,8 @@ import {
 import { persistTradeApply, previewTradeApply } from '../../lib/tradeApply.js'
 import { resolveTradeSourceRowId } from '../../lib/tradeParseUtils.js'
 import { publicErrorMessage } from '../../lib/safeErrorMessage.js'
+import { SCREENSHOT_PARSE_CODES } from '../../lib/tradeAiResponse.js'
+import TradeScreenshotPreview from './TradeScreenshotPreview.jsx'
 import TradeWizardStep1Upload from './TradeWizardStep1Upload.jsx'
 import TradeWizardStep2Parse from './TradeWizardStep2Parse.jsx'
 import TradeWizardStep3Preview from './TradeWizardStep3Preview.jsx'
@@ -38,6 +40,22 @@ function formatRowWarning(warning) {
   const name = String(warning.name || '').trim()
   const stock = [code, name === code ? '' : name].filter(Boolean).join(' ')
   return stock ? `${stock}：${issues}` : issues
+}
+
+function isImageFile(file) {
+  return String(file?.type || '')
+    .toLowerCase()
+    .startsWith('image/')
+}
+
+function createPreviewUrl(file) {
+  return isImageFile(file) && typeof URL.createObjectURL === 'function'
+    ? URL.createObjectURL(file)
+    : ''
+}
+
+function revokePreviewUrl(url) {
+  if (url && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url)
 }
 
 function isTextTradeFile(file) {
@@ -95,6 +113,20 @@ export default function TradeWizard({
   // here so the value survives back/next navigation between steps
   // and is forwarded to `persistTradeApply` at apply time.
   const [tradeNote, setTradeNote] = useState('')
+  // The chosen file lives here, not in step 1, so the picture survives moving between steps. `wasRead`
+  // tells reset() whether the owner still needs it for the next trade on the same picture.
+  const [upload, setUpload] = useState({ file: null, url: '', wasRead: false })
+  const [screenshotUnavailable, setScreenshotUnavailable] = useState(false)
+  const uploadUrlRef = useRef('')
+
+  useEffect(() => () => revokePreviewUrl(uploadUrlRef.current), [])
+
+  const selectFile = (file) => {
+    revokePreviewUrl(uploadUrlRef.current)
+    uploadUrlRef.current = createPreviewUrl(file)
+    setUpload({ file: file || null, url: uploadUrlRef.current, wasRead: false })
+    setScreenshotUnavailable(false)
+  }
 
   useEffect(() => {
     const nextAckedAt = String(disclaimerAckedAt || '').trim()
@@ -164,16 +196,19 @@ export default function TradeWizard({
     if (!file) return
     setParsing(true)
     setError('')
+    setScreenshotUnavailable(false)
     // eslint-disable-next-line codebase-rules/no-component-trycatch -- reason: user-facing inline error pattern; ErrorBoundary would over-disrupt for file-parse failure
     try {
       const options = { fallbackDate: toSlashDate() }
-      acceptParsed(
-        await (isTextTradeFile(file)
-          ? parseTradeCsvFile(file, options)
-          : parseTradeScreenshot(file, options))
-      )
+      const parsed = await (isTextTradeFile(file)
+        ? parseTradeCsvFile(file, options)
+        : parseTradeScreenshot(file, options))
+      if (parsed?.trades?.length) setUpload((current) => ({ ...current, wasRead: true }))
+      acceptParsed(parsed)
     } catch (err) {
-      setError(publicErrorMessage(err, TRADE_PARSE_ERROR))
+      // Not a failure of this picture: say so in step 1 next to it, with the other two ways in.
+      if (err?.code === SCREENSHOT_PARSE_CODES.UNAVAILABLE) setScreenshotUnavailable(true)
+      else setError(publicErrorMessage(err, TRADE_PARSE_ERROR))
     } finally {
       setParsing(false)
     }
@@ -325,6 +360,7 @@ export default function TradeWizard({
     // to the next "再上傳一筆" trade because state survives across the
     // reset() path. Real data-contamination class.
     setTradeNote('')
+    if (upload.wasRead) selectFile(null)
   }
 
   return (
@@ -369,9 +405,14 @@ export default function TradeWizard({
             onParseText={handleParseText}
             onParseFile={handleParseFile}
             onManualTrade={handleManualTrade}
+            file={upload.file}
+            fileUrl={upload.url}
+            onSelectFile={selectFile}
+            screenshotUnavailable={screenshotUnavailable}
             defaultTradeDate={toSlashDate()}
           />
         ) : null}
+        {step === 2 ? <TradeScreenshotPreview url={upload.url} name={upload.file?.name} /> : null}
         {step === 2 ? (
           <TradeWizardStep2Parse
             trades={trades}

@@ -7,6 +7,7 @@ import {
 } from './tradeParseUtils.js'
 import { looksLikeTradeTable, parseTradeCsv } from './tradeCsvParser.js'
 import { readTradeTextLine } from './tradeTextLine.js'
+import { SCREENSHOT_PARSE_MESSAGES } from './tradeAiResponse.js'
 import { API_ENDPOINTS } from './apiEndpoints.js'
 import { todayStorageDate } from './datetime.js'
 
@@ -209,7 +210,16 @@ export async function parseTradeScreenshot(file, { fallbackDate, fetchImpl = fet
       mediaType: file.type || 'image/jpeg',
     }),
   })
-  const payload = await response.json()
-  if (!response.ok) throw new Error(payload?.detail || payload?.error || '解析失敗')
+  // An error page from a proxy is not JSON; the status still says what happened.
+  const payload = await response.json().catch(() => null)
+  if (!response.ok) {
+    const code = String(payload?.code || '')
+    throw Object.assign(new Error(payload?.detail || payload?.error || '解析失敗'), {
+      status: response.status,
+      code,
+      // Only the documented reason codes carry their own copy; anything else keeps the generic one.
+      publicMessage: SCREENSHOT_PARSE_MESSAGES[code] || '',
+    })
+  }
   return normalizeTradeParseResult(payload, fallbackDate)
 }

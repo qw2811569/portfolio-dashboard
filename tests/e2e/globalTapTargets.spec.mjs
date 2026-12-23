@@ -454,6 +454,27 @@ const fixtureHandlers = {
     await page.getByTestId('manual-trade-entry').scrollIntoViewIfNeeded()
     await audit(page, 'trade.step1.manual')
 
+    // No AI key: the notice, its two buttons and the kept picture only exist after a failed read.
+    await page.route('**/api/parse', (route) =>
+      route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({ code: 'screenshot_reading_unavailable', error: '' }),
+      })
+    )
+    await page.getByTestId('trade-wizard-file-input').setInputFiles({
+      name: 'made-up.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+        'base64'
+      ),
+    })
+    await page.getByRole('button', { name: '解析截圖' }).click()
+    await page.getByTestId('trade-screenshot-unavailable').waitFor({ state: 'visible' })
+    await expect(page.getByRole('img', { name: '上傳的截圖 made-up.png' })).toBeVisible()
+    await audit(page, 'trade.step1.screenshot-unavailable')
+
     const scenarioIds = { parse: 'trade.step2', preview: 'trade.step3', done: 'trade.step4' }
     for (const step of TRADE_WIZARD_LATER_STEPS) {
       await advanceTradeWizardTo(page, step)

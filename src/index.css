@@ -5652,6 +5652,33 @@ textarea {
   font-size: 12px;
 }
 
+.trade-screenshot-preview {
+  display: grid;
+  gap: 10px;
+}
+
+.trade-stage > .trade-screenshot-preview {
+  margin-bottom: 18px;
+}
+
+.trade-screenshot-frame {
+  max-height: min(40vh, 360px);
+  overflow: auto;
+  border-radius: 8px;
+  border: 1px solid rgba(11, 18, 14, 0.12);
+}
+
+.trade-screenshot-frame img {
+  display: block;
+  width: 100%;
+  max-width: 720px;
+  height: auto;
+}
+
+.trade-screenshot-unavailable p {
+  margin: 0 0 10px;
+}
+
 .trade-functional-panel textarea,
 .trade-functional-panel input,
 .trade-functional-panel select {

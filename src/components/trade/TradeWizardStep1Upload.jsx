@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { todayStorageDate } from '../../lib/datetime.js'
+import TradeScreenshotPreview from './TradeScreenshotPreview.jsx'
 
 const uploadCards = Object.freeze([
   {
@@ -55,9 +56,14 @@ export default function TradeWizardStep1Upload({
   onManualTrade,
   parsing,
   defaultTradeDate = todayStorageDate(),
+  file = null,
+  fileUrl = '',
+  onSelectFile,
+  screenshotUnavailable = false,
 }) {
   const [text, setText] = useState('')
-  const [file, setFile] = useState(null)
+  const textInputRef = useRef(null)
+  const manualCodeInputRef = useRef(null)
   const [manual, setManual] = useState({
     code: '',
     name: '',
@@ -90,7 +96,11 @@ export default function TradeWizardStep1Upload({
         : '解析成交單'
 
   const handleFileChange = (event) => {
-    setFile(event.target.files?.[0] || null)
+    // Closing the file dialog without choosing must not throw away the picture already here.
+    const nextFile = event.target.files?.[0]
+    if (nextFile) onSelectFile?.(nextFile)
+    // Let the same file be chosen again after it was removed.
+    event.target.value = ''
   }
 
   return (
@@ -137,10 +147,41 @@ export default function TradeWizardStep1Upload({
         <button type="button" onClick={() => onParseFile?.(file)} disabled={parsing || !file}>
           {parsing ? '解析中...' : parseFileLabel}
         </button>
+        {screenshotUnavailable ? (
+          <div
+            className="trade-action-warning trade-screenshot-unavailable"
+            data-testid="trade-screenshot-unavailable"
+            role="alert"
+          >
+            <p>截圖辨識目前不能用。圖片還在下面，請看著它貼上文字，或手動一筆一筆登。</p>
+            <div className="trade-action-row">
+              <button
+                type="button"
+                data-testid="trade-screenshot-use-text"
+                onClick={() => textInputRef.current?.focus()}
+              >
+                改貼文字
+              </button>
+              <button
+                type="button"
+                data-testid="trade-screenshot-use-manual"
+                onClick={() => manualCodeInputRef.current?.focus()}
+              >
+                改手動登
+              </button>
+            </div>
+          </div>
+        ) : null}
+        <TradeScreenshotPreview
+          url={fileUrl}
+          name={file?.name}
+          onRemove={() => onSelectFile?.(null)}
+        />
 
         <textarea
           data-testid="trade-wizard-text-input"
           id="trade-wizard-text-input"
+          ref={textInputRef}
           aria-label="貼上成交內容"
           value={text}
           onChange={(event) => setText(event.target.value)}
@@ -163,6 +204,7 @@ export default function TradeWizardStep1Upload({
           <input
             data-testid="manual-trade-code-input"
             id="manual-trade-code-input"
+            ref={manualCodeInputRef}
             value={manual.code}
             onChange={(event) => setManual((prev) => ({ ...prev, code: event.target.value }))}
             placeholder="股票代碼"

@@ -372,4 +372,34 @@ describe('fixed-format closing analysis UI (DAILY-PAGE-DESIGN-LOCK 契約 13)', 
     )
     expect(screen.getByTestId('daily-pdf-export-button')).toBeTruthy()
   })
+
+  it('shows — instead of dividing report totalTodayPnl by totalVal when portfolioFloatPct is absent', () => {
+    const reportWithoutPct = makeFixedReport({
+      analysisStage: 't1-confirmed',
+      analysisStatus: 'succeeded',
+    })
+    reportWithoutPct.totalTodayPnl = 5000
+    delete reportWithoutPct.totalTodayPnlPct
+    delete reportWithoutPct.todayTotalPnlPct
+
+    render(
+      h(DailyReportPanel, {
+        dailyReport: reportWithoutPct,
+        analysisHistory: [reportWithoutPct],
+        holdings: HOLDINGS,
+        totalVal: 100000,
+        portfolioFloat: undefined,
+        portfolioFloatPct: undefined,
+        analyzing: false,
+        analyzeStep: '',
+        runDailyAnalysis: vi.fn(),
+        setTab: vi.fn(),
+      })
+    )
+
+    fireEvent.click(screen.getByTestId('daily-ritual-state-pill-waiting'))
+    const pctEl = screen.getByTestId('daily-waiting-portfolio-float-pct')
+    expect(pctEl.textContent).toBe('—')
+    expect(pctEl.textContent).not.toContain('5.00%')
+  })
 })

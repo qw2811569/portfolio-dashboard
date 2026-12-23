@@ -1511,6 +1511,87 @@
    "conference": "2027-01-14",
    "shareholder": null,
    "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/14法說會順延一週",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/14法說會改1/21舉行",
+   "truth": "2027-01-21",
+   "conference": null,
+   "shareholder": null,
+   "rule": "mayMiss"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/14法說會提前至1/13",
+   "truth": "2027-01-13",
+   "conference": null,
+   "shareholder": null,
+   "rule": "mayMiss"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/14法說會喊卡",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2317",
+   "title": "鴻海5/28股東會停開 將擇期再辦",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-03-25",
+   "code": "2317",
+   "title": "鴻海4/1股東會最後買進日 紀念品曝光",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-03-25",
+   "code": "2317",
+   "title": "鴻海4/6股東會停止過戶",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2317",
+   "title": "鴻海4/28股東會電子投票開跑",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/5公布第四季財報及法說會時間",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
   }
  ]
 }

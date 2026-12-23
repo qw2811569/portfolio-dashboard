@@ -18,7 +18,10 @@ const FILLER = new RegExp(
     `今年|明年|本季|年度|公布(?:今年|去年|20\\d{2}年)?${QUARTER}(?:財報|業績|營運)(?:並|及|暨|與))`,
   'iu'
 )
-const CALLED_OFF = /取消|延期|延後|改期|改至|改到|延至|改訂|變更/u
+const CALLED_OFF =
+  /取消|延期|延後|改期|改至|改到|延至|改訂|變更|順延|停開|停辦|暫緩|喊卡|提前|改(?=\d|為|在|於)/u
+const OTHER_DATE =
+  /^(?:最後買進|最後過戶|停止過戶|電子投票|紀念品|年報|議案|委託書|日期|時間)/u
 // 「法說會前」「股東會後」: adjacent date belongs to another event.
 const NOT_THE_MEETING = /^(?:前(?!瞻)|後|行情|概念|題材|效應|倒數|在即|將至|落幕|結束)/u
 const TIME_SET = /^(?:時間|時程|日期|行程)?(?:出爐|確定|敲定|公布|曝光|底定)$/u
@@ -201,11 +204,14 @@ export function readMeetingDate(title, { aliases, kind, toIso }) {
   // 1. Company + date + meeting: 台積電1/14（召開）法說會
   scan(
     /O[sF]*D[sFV]*K/g,
-    (match, end) => !(/D.*s/.test(match[0]) && NOT_THE_MEETING.test(textAt(end)))
+    (match, end) =>
+      !OTHER_DATE.test(tokens[end]?.text || '') &&
+      !(/D.*s/.test(match[0]) && NOT_THE_MEETING.test(textAt(end)))
   )
   // 2. Company + meeting + date: 台積電法說會（將於）1/14（登場）
   scan(/O[sF]*K([sF]*)D(?=V(?:[sh]|$)|s|h|$)/g, (match, end) => {
     if (sharedWithAnother(match.index ?? 0)) return false
+    if (/^h?D/.test(shape.slice(end))) return false
     return !match[1].includes('s') || /^(?:V(?:[sh]|$)|h|$)/.test(shape.slice(end))
   })
   // 3. Preceding clause names own company's meeting, next clause is date + verb

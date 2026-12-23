@@ -29,7 +29,7 @@ function makeToIso(baseIso) {
   }
 }
 
-describe('api/_lib/meeting-date.js — meeting-titles.json (166 cases × 9 publisher tails)', () => {
+describe('api/_lib/meeting-date.js — meeting-titles.json (175 cases × 9 publisher tails)', () => {
   it.each(fixture.cases.map((entry, index) => [index, entry]))(
     'case #%i [%s] %s',
     (_index, entry) => {

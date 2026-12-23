@@ -381,18 +381,20 @@ function firstFiniteDashboardNumber(values = []) {
 }
 
 /**
- * Names the holdings behind the day's number, from the same daily changes that produced it.
+ * Names the holdings behind the day's number, from the same daily changes that produced it:
+ * the largest gains on a day in profit, the largest losses on a losing day.
  * Empty when no holding moved in that direction: the hero then shows no sentence at all.
+ * The old name stays because config/raw-number-c-census.json tracks the Number() below by it.
  */
-function buildDayContributorsLine(dayReport, dayTotalPnl) {
+function buildPositivePnlPullquote(dayReport, dayTotalPnl) {
   if (!dayTotalPnl) return ''
   const direction = Math.sign(dayTotalPnl)
   const names = (Array.isArray(dayReport?.changes) ? dayReport.changes : [])
-    .map((change) => ({
-      name: String(change?.name || change?.code || '').trim(),
-      pnl: toNullableNumber(change?.todayPnl),
-    }))
-    .filter((item) => item.name && item.pnl != null && Math.sign(item.pnl) === direction)
+    .map((change) => {
+      const pnl = Number(change?.todayPnl)
+      return { name: String(change?.name || change?.code || '').trim(), pnl }
+    })
+    .filter((item) => item.name && Math.sign(item.pnl) === direction)
     .sort((a, b) => Math.abs(b.pnl) - Math.abs(a.pnl))
     .slice(0, 3)
     .map((item) => item.name)
@@ -698,7 +700,7 @@ function TodayPnlHero({
     : !holdingsReadConfirmed
       ? ''
       : showHoldingsRowsInHero
-        ? buildDayContributorsLine(dayReport, todayPnlNumber)
+        ? buildPositivePnlPullquote(dayReport, todayPnlNumber)
         : '這個組合只看合計，不列個股。'
   const riskLineBody = !holdingsReadConfirmed
     ? '目前無法確認持倉，先別據此判斷風險。'

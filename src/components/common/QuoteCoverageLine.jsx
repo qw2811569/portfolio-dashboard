@@ -27,7 +27,7 @@ export function QuoteCoverageLine({
 }) {
   const coverage = formatQuoteCoverage(coveredCount, expectedCount)
   if (!coverage) return null
-  const leftOut = formatLeftOutNote(Number(expectedCount) - Number(coveredCount))
+  const leftOut = formatLeftOutNote((expectedCount ?? 0) - (coveredCount ?? 0))
   return h(
     'div',
     { 'data-testid': testId, className: 'text-xs', style: { color: C.textSec, ...style } },

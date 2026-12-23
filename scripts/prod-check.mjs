@@ -874,9 +874,23 @@ async function readData(data, today, values, now) {
       const rows = (await json(file('analysis-history-index.json')))?.reports
       if (!Array.isArray(rows)) return null
       return maxDate(
-        rows.map((row) =>
-          dateOf(row?.finmindConfirmation?.expectedMarketDate ?? row?.expectedMarketDate, today)
-        )
+        rows
+          .filter(
+            (row) =>
+              row &&
+              row._diagnosticOnly !== true &&
+              !['failed', 'pending', 'running'].includes(row.analysisStatus)
+          )
+          .map((row) =>
+            dateOf(
+              row?.finmindConfirmation?.expectedMarketDate ??
+                row?.fixedMarketNote?.dataDate ??
+                row?.expectedMarketDate ??
+                row?.marketDate ??
+                (typeof row?.date === 'string' ? row.date.replaceAll('/', '-') : undefined),
+              today
+            )
+          )
       )
     },
     'page-chips': () => newest('chips-snapshot'),

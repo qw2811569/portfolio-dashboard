@@ -1589,3 +1589,88 @@ describe('github-token lane', () => {
     expect(check).toMatchObject({ status: 'warn', details: { reason: 'unparseable_expiry', header: 'someday soon' } })
   })
 })
+
+describe('fixed-format closing analysis health checks', () => {
+  it('registers generate-daily-analysis and confirm-daily-report as trading cadence', () => {
+    const gen = CRON_MARKER_JOBS.find((job) => job.job === 'generate-daily-analysis')
+    const confirm = CRON_MARKER_JOBS.find((job) => job.job === 'confirm-daily-report')
+    expect(gen).toMatchObject({ cadence: 'trading', access: 'private' })
+    expect(confirm).toMatchObject({ cadence: 'trading', access: 'private' })
+  })
+
+  it('passes local daily-analysis for a fixed-format report, rejects diagnostic/failed, and respects 12/25 & 1/1 holidays', async () => {
+    const localRoot = await mkdtemp(path.join(os.tmpdir(), 'health-fixed-daily-'))
+    const outputDir = await mkdtemp(path.join(os.tmpdir(), 'health-fixed-out-'))
+    try {
+      await writeFile(
+        path.join(localRoot, 'analysis-history-index.json'),
+        JSON.stringify({
+          reports: [
+            {
+              reportFormat: 'fixed',
+              fixedMarketNote: { dataDate: '2026-12-24' },
+              analysisStatus: 'succeeded',
+            },
+          ],
+        })
+      )
+      // On 2026-12-26 morning (day after Christmas holiday 2026-12-25), expected trading day is 2026-12-24
+      const holidayRun = await runServerHealthReport({
+        now: new Date('2026-12-26T00:30:00+08:00'),
+        localRoot,
+        outputDir,
+        writeFiles: false,
+      })
+      const holidayCheck = holidayRun.report.checks.find((c) => c.id === 'daily-analysis')
+      expect(holidayCheck.status).toBe('pass')
+
+      // New Year's Day 2027-01-01 closure -> on 2027-01-02 expected trading day is 2026-12-31
+      await writeFile(
+        path.join(localRoot, 'analysis-history-index.json'),
+        JSON.stringify({
+          reports: [
+            {
+              reportFormat: 'fixed',
+              fixedMarketNote: { dataDate: '2026-12-31' },
+              analysisStatus: 'partial',
+            },
+          ],
+        })
+      )
+      const newYearRun = await runServerHealthReport({
+        now: new Date('2027-01-02T00:30:00+08:00'),
+        localRoot,
+        outputDir,
+        writeFiles: false,
+      })
+      const newYearCheck = newYearRun.report.checks.find((c) => c.id === 'daily-analysis')
+      expect(newYearCheck.status).toBe('pass')
+
+      // Diagnostic-only report must fail even if date matches
+      await writeFile(
+        path.join(localRoot, 'analysis-history-index.json'),
+        JSON.stringify({
+          reports: [
+            {
+              reportFormat: 'fixed',
+              fixedMarketNote: { dataDate: '2026-12-31' },
+              analysisStatus: 'succeeded',
+              _diagnosticOnly: true,
+            },
+          ],
+        })
+      )
+      const diagRun = await runServerHealthReport({
+        now: new Date('2027-01-02T00:30:00+08:00'),
+        localRoot,
+        outputDir,
+        writeFiles: false,
+      })
+      const diagCheck = diagRun.report.checks.find((c) => c.id === 'daily-analysis')
+      expect(diagCheck.status).toBe('fail')
+    } finally {
+      await rm(localRoot, { recursive: true, force: true })
+      await rm(outputDir, { recursive: true, force: true })
+    }
+  })
+})

@@ -574,6 +574,66 @@ it('uses the confirmed market day for page-daily ahead of the legacy field', () 
   expect(check()['page-daily']).toMatchObject({ latest: '2026-12-11', status: 'ok' })
 })
 
+it('accepts fixed-format closing reports for page-daily, ignores failed/diagnostic, and skips holidays', () => {
+  write('data/analysis-history-index.json', {
+    reports: [
+      {
+        reportFormat: 'fixed',
+        fixedMarketNote: { dataDate: '2026-12-11' },
+        analysisStatus: 'succeeded',
+      },
+      {
+        reportFormat: 'fixed',
+        fixedMarketNote: { dataDate: '2026-12-15' },
+        analysisStatus: 'failed',
+        _diagnosticOnly: true,
+      },
+    ],
+  })
+  expect(check()['page-daily']).toMatchObject({ latest: '2026-12-11', status: 'ok' })
+
+  write('data/analysis-history-index.json', {
+    reports: [
+      {
+        reportFormat: 'fixed',
+        fixedMarketNote: { dataDate: '2026-12-10' },
+        analysisStatus: 'succeeded',
+      },
+    ],
+  })
+  expect(check()['page-daily']).toMatchObject({ latest: '2026-12-10', status: 'stale' })
+
+  write('data/analysis-history-index.json', {
+    reports: [
+      {
+        reportFormat: 'fixed',
+        fixedMarketNote: { dataDate: '2026-12-24' },
+        analysisStatus: 'succeeded',
+      },
+    ],
+  })
+  expect(check('2026-12-25T23:00:00+08:00')['page-daily']).toMatchObject({
+    expected: '2026-12-24',
+    latest: '2026-12-24',
+    status: 'ok',
+  })
+
+  write('data/analysis-history-index.json', {
+    reports: [
+      {
+        reportFormat: 'fixed',
+        fixedMarketNote: { dataDate: '2026-12-31' },
+        analysisStatus: 'succeeded',
+      },
+    ],
+  })
+  expect(check('2027-01-01T23:00:00+08:00')['page-daily']).toMatchObject({
+    expected: '2026-12-31',
+    latest: '2026-12-31',
+    status: 'ok',
+  })
+})
+
 it('reads hpi only from current heads, even with a newer retired observation', () => {
   const base = 'data/holdings-price-index-shadow/portfolios/'
   write(base + 'x/generations/retired/observations/2026-12-11.json', {})

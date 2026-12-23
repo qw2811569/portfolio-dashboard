@@ -72,7 +72,8 @@ export const CRON_MARKER_JOBS = Object.freeze([
     access: 'private',
   },
   { job: 'collect-news', cadence: 'weekday-daily', maxWeekdayGap: 1, access: 'public' },
-  { job: 'confirm-daily-report', cadence: 'weekday-daily', maxWeekdayGap: 1, access: 'private' },
+  { job: 'generate-daily-analysis', cadence: 'trading', access: 'private' },
+  { job: 'confirm-daily-report', cadence: 'trading', access: 'private' },
   { job: 'daily-snapshot', cadence: 'daily', maxDayGap: 1, access: 'private' },
   // Separate lane from `daily-snapshot` on purpose. The snapshot worker writes the
   // artifact lane's marker even when canonical portfolio pricing fails, so the outer
@@ -1632,7 +1633,14 @@ async function localHealth(root, now, outputDir, writeFiles) {
     ['close-price', 'close-price/' + market + '.json', value => value.date === market],
     ['daily-snapshot', 'snapshot/daily-manifest/' + yesterday + '.json', value => value.snapshotDate === yesterday],
     ['daily-analysis', 'analysis-history-index.json', value => value.reports?.some(row =>
-      (row.finmindConfirmation?.expectedMarketDate ?? row.expectedMarketDate) === market && ['succeeded','partial'].includes(row.analysisStatus))],
+      row &&
+      row._diagnosticOnly !== true &&
+      (row.finmindConfirmation?.expectedMarketDate ??
+        row.fixedMarketNote?.dataDate ??
+        row.expectedMarketDate ??
+        row.marketDate ??
+        (typeof row.date === 'string' ? row.date.replaceAll('/', '-') : null)) === market &&
+      ['succeeded','partial'].includes(row.analysisStatus))],
     ['morning-note', 'snapshot/morning-note/' + market + '.json', value => value.marketDate === market && value.status !== 'failed'],
     ['news', 'news-feed/latest.json', value => isCurrent(value.collectedAt, market)],
     // A fresh snapshot that covers 0 stocks, or whose every fetch failed, is not a healthy product.

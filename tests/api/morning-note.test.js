@@ -930,4 +930,71 @@ describe('api/morning-note', () => {
     // The walk-back must start from the sanitized (today) key, never the bogus one.
     expect(get.mock.calls[0][0]).not.toContain('2026-02-31')
   })
+
+  it('serves fixed-format morning notes with blocks preserved and keeps pre-6/15 legacy notes readable', async () => {
+    get.mockResolvedValueOnce({
+      stream: toBlobStream({
+        schemaVersion: 1,
+        marketDate: '2026-12-23',
+        status: 'fresh',
+        portfolios: {
+          me: {
+            format: 'fixed-blocks',
+            schemaVersion: 1,
+            kind: 'morning',
+            dataDate: '2026-12-22',
+            date: '2026/12/23',
+            staleStatus: 'fresh',
+            blocks: [{ id: 'summary', type: 'summary', text: '2/2 檔有報價，沒有用 AI。' }],
+          },
+        },
+      }),
+    })
+
+    const { default: handler } = await import('../../api/morning-note.js')
+    const fixedRes = createMockResponse()
+    await handler(
+      {
+        method: 'GET',
+        query: { portfolioId: 'me', date: '2026-12-23' },
+        headers: { host: 'localhost:3002' },
+      },
+      fixedRes
+    )
+    expect(fixedRes.statusCode).toBe(200)
+    expect(fixedRes.payload.ok).toBe(true)
+    expect(fixedRes.payload.note.format).toBe('fixed-blocks')
+    expect(fixedRes.payload.note.dataDate).toBe('2026-12-22')
+    expect(fixedRes.payload.note.blocks).toHaveLength(1)
+
+    // Pre-6/15 legacy note without blocks stays readable
+    get.mockResolvedValueOnce({
+      stream: toBlobStream({
+        marketDate: '2026-06-15',
+        status: 'fresh',
+        portfolios: {
+          me: {
+            date: '2026/06/15',
+            headline: '舊版晨報',
+            summary: '舊版摘要',
+            staleStatus: 'fresh',
+            sections: { todayEvents: [] },
+          },
+        },
+      }),
+    })
+    const legacyRes = createMockResponse()
+    await handler(
+      {
+        method: 'GET',
+        query: { portfolioId: 'me', date: '2026-06-15' },
+        headers: { host: 'localhost:3002' },
+      },
+      legacyRes
+    )
+    expect(legacyRes.statusCode).toBe(200)
+    expect(legacyRes.payload.ok).toBe(true)
+    expect(legacyRes.payload.note.headline).toBe('舊版晨報')
+    expect(legacyRes.payload.note.blocks).toBeUndefined()
+  })
 })

@@ -1,468 +1,400 @@
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  buildMorningNotePortfolioArtifact,
+  backupHoldingsBeforeWrite,
+  LEGACY_HOLDINGS_KEY,
+  portfolioHoldingsStore,
+} from '../../api/_lib/brain-store.js'
+import { writeChipsSnapshot } from '../../api/_lib/chips-snapshot-store.js'
+import { writeClosePrices } from '../../api/_lib/close-price-store.js'
+import { writeDailyEventsSnapshot } from '../../api/_lib/daily-events-store.js'
+import { listMorningNotePortfolioKeys } from '../../api/_lib/morning-note.js'
+import { writeNewsFeed } from '../../api/_lib/news-feed-store.js'
+import { writeValuationSnapshot } from '../../api/_lib/valuation-store.js'
+import { readDayValuation } from '../../src/lib/dayValuation.js'
+import {
   generateMorningNoteSnapshot,
   runMorningNoteWorker,
 } from '../../agent-bridge-standalone/workers/morning-note-worker.mjs'
 
-function buildAiResponse(payload) {
+const TMP_PREFIX = 'pd-60-worker-'
+const RUN_NOW = new Date('2026-12-23T00:30:00.000Z') // 2026-12-23 08:30 Asia/Taipei (Wed)
+const MARKET_DATE = '2026-12-23'
+const PREV_TRADING_DAY = '2026-12-22'
+const PREV_PREV_TRADING_DAY = '2026-12-21'
+
+function buildClosePayload(date, prices) {
+  const ts = `${date}T13:30:00+08:00`
   return {
-    content: [
-      {
-        type: 'text',
-        text: JSON.stringify(payload),
-      },
-    ],
+    date,
+    asOf: ts,
+    basis: 'shioaji-raw',
+    prices: Object.fromEntries(
+      Object.entries(prices).map(([code, row]) => [
+        code,
+        { close: row.close, previousClose: row.previousClose, ts, exchange: 'TSE' },
+      ])
+    ),
+    errors: [],
+    meta: {
+      source: 'shioaji',
+      sourceUniverse: 'active',
+      collector: 'fixture',
+      collectedAt: `${date}T14:00:00.000Z`,
+      universeCount: Object.keys(prices).length,
+      trackedTotal: Object.keys(prices).length,
+      skippedNonEquity: 0,
+      noDataSkips: 0,
+      noDataSkipCodes: [],
+      diagnostics: 0,
+      priceCount: Object.keys(prices).length,
+      errorCount: 0,
+      readOnly: { SHIOAJI_READONLY: 'true', SHIOAJI_ALLOW_ORDER: 'false' },
+    },
   }
 }
 
-function buildPromptAwareAi(factory) {
-  return vi.fn(async (payload) => {
-    const prompt = JSON.parse(payload.messages[0].content)
-    return buildAiResponse(factory(prompt))
-  })
+const SAMPLE_HOLDINGS = [
+  { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
+  { code: '2317', name: '鴻海', qty: 2000, cost: 180, type: '股票' },
+  { code: '030001', name: '示範權證', qty: 10000, cost: 1.5, type: '權證' },
+]
+
+const SAMPLE_CLOSES = {
+  2330: { close: 1020, previousClose: 1000 },
+  2317: { close: 195, previousClose: 200 },
 }
 
-describe('morning-note-worker', () => {
-  afterEach(() => {
-    vi.restoreAllMocks()
-  })
-
-  it('hard-blocks insider notes when the AI returns buy/sell language', async () => {
-    const callAiRawImpl = buildPromptAwareAi((prompt) => ({
-      accuracyStatus: 'pass',
-      confidence: 0.91,
-      headline: '先看公開資訊節奏',
-      summary: '今天先看公開資訊。',
-      lead: '這裡還是可以買進一點，等量能出來再說。',
-      items: prompt.items.map((item, index) => ({
-        sourceId: item.id,
-        tone: index === 0 ? 'watch' : 'calm',
-        title: `焦點 ${index + 1}`,
-        body: index === 0 ? '今天可以買進一點再觀察。' : '如果不對就停損。',
-      })),
-    }))
-
-    const note = await buildMorningNotePortfolioArtifact('9990', {
-      marketDate: '2026-04-24',
-      events: [],
-      callAiRawImpl,
-    })
-
-    expect(note.staleStatus).toBe('failed')
-    expect(note.blockedReason).toContain('買賣語氣')
-  })
-
-  it('adds quality warning trace when AI morning note contains forbidden hedge prose', async () => {
-    const callAiRawImpl = buildPromptAwareAi((prompt) => ({
-      accuracyStatus: 'pass',
-      confidence: 0.91,
-      headline: '今日：AI不確定走勢',
-      summary: '先看持倉節奏。',
-      lead: '盤前先把兩三件事排好。',
-      items: prompt.items.map((item, index) => ({
-        sourceId: item.id,
-        tone: index === 0 ? 'watch' : 'calm',
-        title: `焦點 ${index + 1}`,
-        body: index === 0 ? '難以判斷' : `先看 ${item.id} 的節奏。`,
-      })),
-    }))
-
-    const note = await buildMorningNotePortfolioArtifact('me', {
-      marketDate: '2026-04-24',
-      events: [],
-      callAiRawImpl,
-    })
-
-    expect(note.staleStatus).not.toBe('failed')
-    expect(note.analysisTrace.steps.qualityWarnings).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          source: 'morningNote.headline',
-          hits: expect.arrayContaining(['AI不確定']),
-        }),
-        expect.objectContaining({
-          source: 'morningNote.focusPoints[0].body',
-          hits: expect.arrayContaining(['難以判斷']),
-        }),
-      ])
-    )
-  })
-
-  it('omits missing holding pct and pnl facts instead of fabricating 0% and 0', async () => {
-    const repoRoot = await mkdtemp(path.join(tmpdir(), 'morning-note-worker-'))
-    await mkdir(path.join(repoRoot, 'data'), { recursive: true })
-    await writeFile(
-      path.join(repoRoot, 'data', 'holdings.json'),
-      JSON.stringify([
-        {
-          code: '2330',
-          name: '台積電',
-          qty: 10,
-          cost: 90,
-          price: 100,
-          value: 1000,
-          pnl: null,
-          pct: null,
-          type: '股票',
-        },
-      ])
-    )
-
-    try {
-      const callAiRawImpl = buildPromptAwareAi((prompt) => ({
-        accuracyStatus: 'pass',
-        confidence: 0.91,
-        headline: '先看持倉節奏',
-        summary: '今天先看主要部位。',
-        lead: '盤前先把主要影響組合情緒的事放前面。',
-        items: prompt.items.map((item, index) => ({
-          sourceId: item.id,
-          tone: index === 0 ? 'watch' : 'calm',
-          title: `焦點 ${index + 1}`,
-          body: `先看 ${item.id} 的節奏。`,
-        })),
-      }))
-
-      const note = await buildMorningNotePortfolioArtifact('me', {
-        marketDate: '2026-04-24',
-        events: [],
-        repoRoot,
-        callAiRawImpl,
-      })
-      const facts = note.focusPoints.flatMap((item) => item.facts || [])
-
-      expect(note.focusPoints.map((item) => item.id)).not.toContain('drawdown-2330')
-      expect(facts).not.toContain('未實現報酬 0%')
-      expect(facts.some((fact) => fact.startsWith('未實現損益 '))).toBe(false)
-    } finally {
-      await rm(repoRoot, { recursive: true, force: true })
-    }
-  })
-
-  it('omits the portfolio-pulse total P&L when the book is only partially priced', async () => {
-    // Qwen QA completeness: a mixed book (one priced holding + one missing-price holding) must NOT
-    // publish an aggregate 未實現損益 — summing only the priced leg would fabricate a total that
-    // understates/misstates the real book. hasCompletePnl guards this; the檔數/市值 facts still show.
-    const repoRoot = await mkdtemp(path.join(tmpdir(), 'morning-note-worker-'))
-    await mkdir(path.join(repoRoot, 'data'), { recursive: true })
-    await writeFile(
-      path.join(repoRoot, 'data', 'holdings.json'),
-      JSON.stringify([
-        {
-          code: '2330',
-          name: '台積電',
-          qty: 10,
-          cost: 90,
-          price: 100,
-          value: 1000,
-          pnl: 100,
-          pct: 11.1,
-          type: '股票',
-        },
-        {
-          code: '2454',
-          name: '聯發科',
-          qty: 5,
-          cost: 800,
-          price: 900,
-          value: 4500,
-          pnl: null,
-          pct: null,
-          type: '股票',
-        },
-      ])
-    )
-
-    try {
-      const callAiRawImpl = buildPromptAwareAi((prompt) => ({
-        accuracyStatus: 'pass',
-        confidence: 0.9,
-        headline: '先看整體節奏',
-        summary: '今天先看組合節奏。',
-        lead: '盤前把整體節奏排一下。',
-        items: prompt.items.map((item, index) => ({
-          sourceId: item.id,
-          tone: index === 0 ? 'watch' : 'calm',
-          title: `焦點 ${index + 1}`,
-          body: `先看 ${item.id}。`,
-        })),
-      }))
-
-      const note = await buildMorningNotePortfolioArtifact('me', {
-        marketDate: '2026-04-24',
-        events: [],
-        repoRoot,
-        callAiRawImpl,
-      })
-      const pulse = note.focusPoints.find((item) => item.id === 'portfolio-pulse')
-
-      expect(pulse).toBeTruthy()
-      // Aggregate P&L fact suppressed (incomplete book) but the non-P&L facts remain.
-      expect(pulse.facts.some((fact) => fact.startsWith('未實現損益 '))).toBe(false)
-      expect(pulse.facts.some((fact) => fact.startsWith('持倉檔數 '))).toBe(true)
-      expect(pulse.facts.some((fact) => fact.startsWith('組合市值 '))).toBe(true)
-    } finally {
-      await rm(repoRoot, { recursive: true, force: true })
-    }
-  })
-
-  it('marks the snapshot stale when the calendar source is unavailable but holdings-only notes still render', async () => {
-    const callAiRawImpl = buildPromptAwareAi((prompt) => ({
-      accuracyStatus: 'pass',
-      confidence: 0.88,
-      headline: '今天先把節奏排好',
-      summary: '先看主部位，再看風險節奏。',
-      lead: '盤前先把主要影響組合情緒的兩三件事放前面。',
-      items: prompt.items.map((item, index) => ({
-        sourceId: item.id,
-        tone: index === 0 ? 'watch' : 'calm',
-        title: `焦點 ${index + 1}`,
-        body: `先看 ${item.id} 的節奏。`,
-      })),
-    }))
-
-    const snapshot = await generateMorningNoteSnapshot({
-      now: new Date('2026-04-24T00:30:00.000Z'),
-      fetchImpl: vi.fn(async () => {
-        throw new Error('calendar offline')
-      }),
-      callAiRawImpl,
-      logger: {
-        info: vi.fn(),
-        warn: vi.fn(),
-      },
-    })
-
-    expect(snapshot.status).toBe('stale')
-    expect(snapshot.staleReasons).toContain('calendar_fetch_failed')
-    expect(snapshot.portfolios.me.staleStatus).toBe('stale')
-    expect(snapshot.portfolios.me.headline).toBe('今天先把節奏排好')
-    expect(snapshot.portfolios.me.staleReasons).toContain('calendar_fetch_failed')
-  })
-})
-
-describe('runMorningNoteWorker failure honesty', () => {
-  const prevSuccessAt = '2026-12-11T00:30:00.000Z'
-  const runNow = new Date('2026-12-14T00:30:00.000Z')
-  const marketDate = '2026-12-14'
+describe('morning-note-worker (fixed format, no AI)', () => {
   let tempDir
+  let origHome
 
-  async function seedLocalEnv() {
-    tempDir = await mkdtemp(path.join(tmpdir(), 'morning-note-run-'))
+  beforeEach(async () => {
+    const tmpRoot = os.tmpdir()
+    fs.mkdirSync(tmpRoot, { recursive: true })
+    tempDir = await mkdtemp(path.join(tmpRoot, TMP_PREFIX))
+    origHome = process.env.HOME
+    vi.stubEnv('HOME', tempDir)
     vi.stubEnv('PD_STORAGE_LOCAL_ONLY', '1')
     vi.stubEnv('STORAGE_LOCAL_DATA_DIR', tempDir)
+    vi.stubEnv('AI_API_KEY', '')
+    vi.stubEnv('ANTHROPIC_API_KEY', '')
+    vi.stubEnv('OPENAI_API_KEY', '')
+    vi.stubEnv('GEMINI_API_KEY', '')
     vi.stubEnv('BLOB_READ_WRITE_TOKEN', '')
     vi.stubEnv('PUB_BLOB_READ_WRITE_TOKEN', '')
-    await writeFile(
-      path.join(tempDir, 'holdings.json'),
-      JSON.stringify([
-        {
-          code: '2330',
-          name: '台積電',
-          qty: 10,
-          cost: 90,
-          price: 100,
-          value: 1000,
-          pnl: 100,
-          pct: 11.1,
-          type: '股票',
-        },
-      ])
-    )
-    await writeFile(
-      path.join(tempDir, 'last-success-morning-note.json'),
-      JSON.stringify({
-        job: 'morning-note',
-        lastSuccessAt: prevSuccessAt,
-        lastAttemptAt: prevSuccessAt,
-        lastAttemptStatus: 'success',
-        expectedCadence: 'weekday-daily',
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new Error('network disabled')
       })
     )
-  }
+  })
 
   afterEach(async () => {
     vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
+    process.env.HOME = origHome
     if (tempDir) {
       await rm(tempDir, { recursive: true, force: true })
       tempDir = undefined
     }
   })
 
-  it('does not update last-success or write a failed snapshot when AI key is missing', async () => {
-    await seedLocalEnv()
-    const snapshot = await runMorningNoteWorker({
-      now: runNow,
-      fetchImpl: vi.fn(async () => new Response(JSON.stringify({ events: [] }))),
-      callAiRawImpl: vi.fn(async () => {
-        throw new Error('未設定 AI_API_KEY')
-      }),
-      logger: { info: vi.fn(), warn: vi.fn() },
+  async function seedCompleteStore() {
+    await portfolioHoldingsStore.write(LEGACY_HOLDINGS_KEY, SAMPLE_HOLDINGS)
+    await backupHoldingsBeforeWrite({
+      portfolioId: 'me',
+      previousHoldings: [{ code: '2330', name: '台積電', qty: 500, cost: 850, type: '股票' }],
+      nextHoldings: SAMPLE_HOLDINGS,
+      now: new Date('2026-12-01T02:00:00Z'),
+    })
+    await writeClosePrices(PREV_TRADING_DAY, buildClosePayload(PREV_TRADING_DAY, SAMPLE_CLOSES))
+    await writeChipsSnapshot(PREV_PREV_TRADING_DAY, {
+      date: PREV_PREV_TRADING_DAY,
+      generatedAt: `${PREV_PREV_TRADING_DAY}T14:00:00Z`,
+      holdings: {
+        2330: { verdict: '偏多', reason: '外資買超' },
+        2317: { verdict: '偏多', reason: '外資買超' },
+      },
+    })
+    await writeChipsSnapshot(PREV_TRADING_DAY, {
+      date: PREV_TRADING_DAY,
+      generatedAt: `${PREV_TRADING_DAY}T14:00:00Z`,
+      holdings: {
+        2330: { verdict: '偏多', reason: '外資連買' },
+        2317: { verdict: '偏空', reason: '外資轉賣' },
+      },
+    })
+    await writeValuationSnapshot('2330', {
+      code: '2330',
+      computedAt: `${MARKET_DATE}T07:15:00+08:00`,
+      lowerBound: 700,
+      upperBound: 1000,
+      confidence: 'high',
+    })
+    await writeValuationSnapshot('2317', {
+      code: '2317',
+      computedAt: `${MARKET_DATE}T07:15:00+08:00`,
+      lowerBound: 200,
+      upperBound: 280,
+      confidence: 'high',
+    })
+    await writeNewsFeed({
+      collectedAt: `${PREV_TRADING_DAY}T10:00:00Z`,
+      items: [
+        {
+          title: '台積電最新產能 - 經濟日報',
+          link: 'https://example.com/2330',
+          qualityTier: 'clean',
+          publishedAt: `${PREV_TRADING_DAY}T09:00:00+08:00`,
+          relatedStocks: ['2330'],
+          source: 'rss-udn',
+        },
+      ],
+    })
+    await writeDailyEventsSnapshot({
+      generatedAt: `${PREV_TRADING_DAY}T08:10:00Z`,
+      events: [
+        { date: MARKET_DATE, title: '央行理監事會議紀要', impact: 'medium', catalystType: 'macro' },
+      ],
+    })
+  }
+
+  it('succeeds without AI keys or network, builds all 9 blocks deterministically, and matches dayValuation', async () => {
+    await seedCompleteStore()
+    const logger = { info: vi.fn(), warn: vi.fn() }
+
+    const first = await runMorningNoteWorker({ now: RUN_NOW, logger })
+    const second = await generateMorningNoteSnapshot({
+      now: new Date('2026-12-23T00:35:00.000Z'),
+      logger,
     })
 
-    expect(snapshot.status).toBe('failed')
-    expect(existsSync(path.join(tempDir, 'snapshot', 'morning-note', `${marketDate}.json`))).toBe(
-      false
-    )
-    const marker = JSON.parse(
-      await readFile(path.join(tempDir, 'last-success-morning-note.json'), 'utf8')
-    )
-    expect(marker.lastSuccessAt).toBe(prevSuccessAt)
-    expect(marker.lastAttemptStatus).toBe('failed')
-    expect(marker.lastAttemptAt).toBe(runNow.toISOString())
-    expect(marker.reason).toBe('ai_generation_failed')
-    expect(marker.error).toContain('missing config: AI_API_KEY')
-
-    const alerts = (await readFile(path.join(tempDir, 'alerts.jsonl'), 'utf8'))
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line))
-    expect(alerts.at(-1)?.error).toContain('missing config: AI_API_KEY')
-  })
-
-  it('redacts arbitrary AI error messages instead of leaking raw values into the marker', async () => {
-    await seedLocalEnv()
-    const snapshot = await runMorningNoteWorker({
-      now: runNow,
-      fetchImpl: vi.fn(async () => new Response(JSON.stringify({ events: [] }))),
-      callAiRawImpl: vi.fn(async () => {
-        throw new Error('upstream rejected secret-token-value-999')
-      }),
-      logger: { info: vi.fn(), warn: vi.fn() },
-    })
-
-    expect(snapshot.status).toBe('failed')
-    expect(existsSync(path.join(tempDir, 'snapshot', 'morning-note', `${marketDate}.json`))).toBe(
-      false
-    )
-    const marker = JSON.parse(
-      await readFile(path.join(tempDir, 'last-success-morning-note.json'), 'utf8')
-    )
-    expect(marker.lastSuccessAt).toBe(prevSuccessAt)
-    expect(marker.lastAttemptStatus).toBe('failed')
-    expect(marker.error).toContain('ai_generation_failed')
-    expect(marker.error).toContain('name=Error')
-    expect(marker.error).toContain('[redacted]')
-    expect(marker.error).not.toContain('secret-token-value-999')
-  })
-
-  it('records numeric HTTP status code without leaking response body on AI 429/503 failures', async () => {
-    await seedLocalEnv()
-    const snapshot429 = await runMorningNoteWorker({
-      now: runNow,
-      fetchImpl: vi.fn(async () => new Response(JSON.stringify({ events: [] }))),
-      callAiRawImpl: vi.fn(async () => {
-        throw Object.assign(new Error('rate limit secret-body-429'), { status: 429 })
-      }),
-      logger: { info: vi.fn(), warn: vi.fn() },
-    })
-
-    expect(snapshot429.status).toBe('failed')
-    const marker429 = JSON.parse(
-      await readFile(path.join(tempDir, 'last-success-morning-note.json'), 'utf8')
-    )
-    expect(marker429.lastSuccessAt).toBe(prevSuccessAt)
-    expect(marker429.error).toContain('ai_generation_failed')
-    expect(marker429.error).toContain('status=429')
-    expect(marker429.error).not.toContain('secret-body-429')
-
-    const alerts = (await readFile(path.join(tempDir, 'alerts.jsonl'), 'utf8'))
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line))
-    expect(alerts.at(-1)?.error).toContain('status=429')
-    expect(alerts.at(-1)?.error).not.toContain('secret-body-429')
-
-    const snapshot503 = await runMorningNoteWorker({
-      now: runNow,
-      fetchImpl: vi.fn(async () => new Response(JSON.stringify({ events: [] }))),
-      callAiRawImpl: vi.fn(async () => {
-        throw new Error('AI request failed (503)')
-      }),
-      logger: { info: vi.fn(), warn: vi.fn() },
-    })
-
-    expect(snapshot503.status).toBe('failed')
-    const marker503 = JSON.parse(
-      await readFile(path.join(tempDir, 'last-success-morning-note.json'), 'utf8')
-    )
-    expect(marker503.error).toContain('ai_generation_failed')
-    expect(marker503.error).toContain('status=503')
-  })
-
-  it('records accuracy_gate_blocked without raw blockedReason or writing a failed snapshot', async () => {
-    await seedLocalEnv()
-    const callAiRawImpl = buildPromptAwareAi((prompt) => ({
-      accuracyStatus: 'pass',
-      confidence: 0.91,
-      headline: '先看公開資訊節奏',
-      summary: '今天先看公開資訊。',
-      lead: prompt.portfolio.id === '9990' ? '這裡還是可以買進一點。' : '盤前先看主要部位。',
-      items: prompt.items.map((item, index) => ({
-        sourceId: item.id,
-        tone: index === 0 ? 'watch' : 'calm',
-        title: `焦點 ${index + 1}`,
-        body: `先看 ${item.id} 的節奏。`,
-      })),
-    }))
-
-    const snapshot = await runMorningNoteWorker({
-      now: runNow,
-      fetchImpl: vi.fn(async () => new Response(JSON.stringify({ events: [] }))),
-      callAiRawImpl,
-      logger: { info: vi.fn(), warn: vi.fn() },
-    })
-
-    expect(snapshot.status).toBe('failed')
-    expect(existsSync(path.join(tempDir, 'snapshot', 'morning-note', `${marketDate}.json`))).toBe(
-      false
-    )
-    const marker = JSON.parse(
-      await readFile(path.join(tempDir, 'last-success-morning-note.json'), 'utf8')
-    )
-    expect(marker.lastSuccessAt).toBe(prevSuccessAt)
-    expect(marker.lastAttemptStatus).toBe('failed')
-    expect(marker.reason).toBe('accuracy_gate_blocked')
-    expect(marker.error).toBe('accuracy_gate_blocked')
-  })
-
-  it('writes the snapshot and advances last-success when generation succeeds', async () => {
-    await seedLocalEnv()
-    const callAiRawImpl = buildPromptAwareAi((prompt) => ({
-      accuracyStatus: 'pass',
-      confidence: 0.91,
-      headline: '先看公開資訊節奏',
-      summary: '今天先看公開資訊。',
-      lead: '盤前先看主要部位與公告進度。',
-      items: prompt.items.map((item, index) => ({
-        sourceId: item.id,
-        tone: index === 0 ? 'watch' : 'calm',
-        title: `焦點 ${index + 1}`,
-        body: `先看 ${item.id} 的節奏。`,
-      })),
-    }))
-
-    const snapshot = await runMorningNoteWorker({
-      now: runNow,
-      fetchImpl: vi.fn(async () => new Response(JSON.stringify({ events: [] }))),
-      callAiRawImpl,
-      logger: { info: vi.fn(), warn: vi.fn() },
-    })
-
-    expect(snapshot.status).not.toBe('failed')
-    expect(existsSync(path.join(tempDir, 'snapshot', 'morning-note', `${marketDate}.json`))).toBe(
+    expect(first.status).toBe('fresh')
+    expect(existsSync(path.join(tempDir, 'snapshot', 'morning-note', `${MARKET_DATE}.json`))).toBe(
       true
     )
+    expect(globalThis.fetch).not.toHaveBeenCalled()
+
+    const me = first.portfolios.me
+    expect(me.format).toBe('fixed-blocks')
+    expect(me.dataDate).toBe(PREV_TRADING_DAY)
+    expect(me.blocks.map((b) => b.id)).toEqual([
+      'summary',
+      'stats',
+      'holdings-stale',
+      'top-movers',
+      'chips-flips',
+      'valuation-outliers',
+      'news',
+      'events',
+      'missing',
+    ])
+
+    // Determinism across repeated runs (excluding generatedAt)
+    expect({ ...first.portfolios.me, generatedAt: null }).toEqual({
+      ...second.portfolios.me,
+      generatedAt: null,
+    })
+
+    // Exact parity with Dashboard readDayValuation
+    const expectedVal = readDayValuation(SAMPLE_HOLDINGS, {
+      marketDate: PREV_TRADING_DAY,
+      prices: Object.fromEntries(
+        Object.entries(SAMPLE_CLOSES).map(([code, row]) => [
+          code,
+          {
+            price: row.close,
+            yesterday: row.previousClose,
+            change: row.close - row.previousClose,
+            asOf: PREV_TRADING_DAY,
+          },
+        ])
+      ),
+    })
+    const stats = me.blocks.find((b) => b.id === 'stats')
+    expect(stats.items[0].rawValue).toBe(expectedVal.today.todayTotalPnl)
+    expect(stats.items[1].rawValue).toBe(expectedVal.totalPnl)
+    expect(stats.items[2].rawValue).toBe(expectedVal.totalValue)
+
+    // Second portfolio has no stored holdings yet: marked missing (no sample data),
+    // and must not fail or block the owner's morning note.
+    const otherKey = listMorningNotePortfolioKeys().find((key) => key !== 'me')
+    expect(otherKey).toBeTruthy()
+    const otherNote = first.portfolios[otherKey]
+    expect(otherNote.complianceMode).toBe('insider')
+    expect(otherNote.staleStatus).toBe('missing')
+    expect(otherNote.staleReasons).toContain('holdings_missing')
+    expect(otherNote.blocks).toBeUndefined()
+    expect(JSON.stringify(otherNote)).not.toContain('台積電')
+    expect(JSON.stringify(otherNote)).not.toContain('示範權證')
+
     const marker = JSON.parse(
       await readFile(path.join(tempDir, 'last-success-morning-note.json'), 'utf8')
     )
-    expect(marker.lastSuccessAt).toBe(runNow.toISOString())
     expect(marker.lastAttemptStatus).toBe('success')
+    expect(marker.lastSuccessAt).toBe(RUN_NOW.toISOString())
+  })
+
+  it('builds fixed-format insider note when scoped non-owner holdings exist without owner leakage', async () => {
+    await seedCompleteStore()
+    const otherKey = listMorningNotePortfolioKeys().find((key) => key !== 'me')
+    expect(otherKey).toBeTruthy()
+    const scopedDir = path.join(tempDir, 'portfolios', otherKey, 'holdings')
+    fs.mkdirSync(scopedDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(scopedDir, 'latest.json'),
+      JSON.stringify({
+        holdings: [{ code: '2454', name: '聯發科', qty: 100, cost: 1200, type: '股票' }],
+      }),
+      'utf8'
+    )
+    await writeClosePrices(
+      PREV_TRADING_DAY,
+      buildClosePayload(PREV_TRADING_DAY, {
+        ...SAMPLE_CLOSES,
+        2454: { close: 1320, previousClose: 1300 },
+      })
+    )
+
+    const snapshot = await runMorningNoteWorker({
+      now: RUN_NOW,
+      logger: { info: vi.fn(), warn: vi.fn() },
+    })
+    expect(snapshot.status).toBe('fresh')
+    const otherNote = snapshot.portfolios[otherKey]
+    expect(otherNote.staleStatus).toBe('fresh')
+    expect(otherNote.complianceMode).toBe('insider')
+    expect(otherNote.format).toBe('fixed-blocks')
+    expect(otherNote.blocks.map((b) => b.id)).toEqual([
+      'summary',
+      'stats',
+      'top-movers',
+      'chips-flips',
+      'valuation-outliers',
+      'news',
+      'events',
+      'missing',
+    ])
+    expect(JSON.stringify(otherNote)).not.toContain('台積電')
+    expect(JSON.stringify(otherNote)).not.toContain('示範權證')
+    expect(JSON.stringify(otherNote)).not.toContain('聯發科')
+  })
+
+  it('fails with close_prices_missing without leaking holdings when close prices are absent', async () => {
+    await portfolioHoldingsStore.write(LEGACY_HOLDINGS_KEY, SAMPLE_HOLDINGS)
+    const snapshot = await runMorningNoteWorker({
+      now: RUN_NOW,
+      logger: { info: vi.fn(), warn: vi.fn() },
+    })
+
+    expect(snapshot.status).toBe('failed')
+    expect(snapshot.portfolios.me.staleReasons).toContain('close_prices_missing')
+    expect(existsSync(path.join(tempDir, 'snapshot', 'morning-note', `${MARKET_DATE}.json`))).toBe(
+      false
+    )
+    const marker = JSON.parse(
+      await readFile(path.join(tempDir, 'last-success-morning-note.json'), 'utf8')
+    )
+    expect(marker.reason).toBe('close_prices_missing')
+    expect(marker.error).not.toContain('台積電')
+    expect(marker.error).not.toContain('2330')
+  })
+
+  it('succeeds and discloses missing chips', async () => {
+    await portfolioHoldingsStore.write(LEGACY_HOLDINGS_KEY, SAMPLE_HOLDINGS)
+    await writeClosePrices(PREV_TRADING_DAY, buildClosePayload(PREV_TRADING_DAY, SAMPLE_CLOSES))
+
+    const snapshot = await generateMorningNoteSnapshot({
+      now: RUN_NOW,
+      logger: { info: vi.fn(), warn: vi.fn() },
+    })
+    expect(snapshot.status).toBe('fresh')
+    const missing = snapshot.portfolios.me.blocks.find((b) => b.id === 'missing')
+    expect(missing.items.some((line) => line.includes('籌碼'))).toBe(true)
+  })
+
+  it('succeeds and discloses missing valuations', async () => {
+    await portfolioHoldingsStore.write(LEGACY_HOLDINGS_KEY, SAMPLE_HOLDINGS)
+    await writeClosePrices(PREV_TRADING_DAY, buildClosePayload(PREV_TRADING_DAY, SAMPLE_CLOSES))
+
+    const snapshot = await generateMorningNoteSnapshot({
+      now: RUN_NOW,
+      logger: { info: vi.fn(), warn: vi.fn() },
+    })
+    expect(snapshot.status).toBe('fresh')
+    const missing = snapshot.portfolios.me.blocks.find((b) => b.id === 'missing')
+    expect(missing.items.some((line) => line.includes('估值'))).toBe(true)
+  })
+
+  it('succeeds and discloses missing news', async () => {
+    await portfolioHoldingsStore.write(LEGACY_HOLDINGS_KEY, SAMPLE_HOLDINGS)
+    await writeClosePrices(PREV_TRADING_DAY, buildClosePayload(PREV_TRADING_DAY, SAMPLE_CLOSES))
+
+    const snapshot = await generateMorningNoteSnapshot({
+      now: RUN_NOW,
+      logger: { info: vi.fn(), warn: vi.fn() },
+    })
+    expect(snapshot.status).toBe('fresh')
+    const missing = snapshot.portfolios.me.blocks.find((b) => b.id === 'missing')
+    expect(missing.items).toContain('缺少新聞資料。')
+  })
+
+  it('fails with holdings_missing when owner has 0 holdings', async () => {
+    await portfolioHoldingsStore.write(LEGACY_HOLDINGS_KEY, [])
+    await writeClosePrices(PREV_TRADING_DAY, buildClosePayload(PREV_TRADING_DAY, SAMPLE_CLOSES))
+
+    const snapshot = await runMorningNoteWorker({
+      now: RUN_NOW,
+      logger: { info: vi.fn(), warn: vi.fn() },
+    })
+    expect(snapshot.status).toBe('failed')
+    expect(snapshot.portfolios.me.staleReasons).toContain('holdings_missing')
+  })
+
+  it('succeeds with — totals when all holdings are unpriced warrants', async () => {
+    await portfolioHoldingsStore.write(LEGACY_HOLDINGS_KEY, [
+      { code: '030001', name: '示範權證', qty: 10000, cost: 1.5, type: '權證' },
+    ])
+    await writeClosePrices(PREV_TRADING_DAY, buildClosePayload(PREV_TRADING_DAY, SAMPLE_CLOSES))
+
+    const snapshot = await generateMorningNoteSnapshot({
+      now: RUN_NOW,
+      logger: { info: vi.fn(), warn: vi.fn() },
+    })
+    expect(snapshot.status).toBe('fresh')
+    const stats = snapshot.portfolios.me.blocks.find((b) => b.id === 'stats')
+    expect(stats.items.map((i) => i.value)).toEqual(['—', '—', '—'])
+    const missing = snapshot.portfolios.me.blocks.find((b) => b.id === 'missing')
+    expect(missing.items.some((line) => line.includes('1 檔權證沒有'))).toBe(true)
+  })
+
+  it('skips market holidays and walks back across prior holiday when running the next trading day', async () => {
+    const holidayResult = await generateMorningNoteSnapshot({
+      now: new Date('2026-12-25T00:30:00.000Z'), // 2026-12-25 Constitution Day holiday
+      logger: { info: vi.fn(), warn: vi.fn() },
+    })
+    expect(holidayResult).toMatchObject({ skipped: true, reason: 'market_holiday' })
+
+    const newYearResult = await generateMorningNoteSnapshot({
+      now: new Date('2026-01-01T00:30:00.000Z'),
+      logger: { info: vi.fn(), warn: vi.fn() },
+    })
+    expect(newYearResult).toMatchObject({ skipped: true, reason: 'market_holiday' })
+
+    await portfolioHoldingsStore.write(LEGACY_HOLDINGS_KEY, SAMPLE_HOLDINGS)
+    await writeClosePrices('2026-12-24', buildClosePayload('2026-12-24', SAMPLE_CLOSES))
+    const mondayResult = await generateMorningNoteSnapshot({
+      now: new Date('2026-12-28T00:30:00.000Z'), // Monday after 12/25 holiday
+      logger: { info: vi.fn(), warn: vi.fn() },
+    })
+    expect(mondayResult.status).toBe('fresh')
+    expect(mondayResult.portfolios.me.dataDate).toBe('2026-12-24')
   })
 })

@@ -223,6 +223,16 @@ export function coerceMorningNotePortfolio(note, { portfolioKey = 'me', marketDa
       ? normalizedMarketDate.replace(/-/g, '/')
       : formatMorningNoteDisplayDate())
   const analysisTrace = normalizeMorningNoteAnalysisTrace(note.analysisTrace)
+  const hasFixedBlocks = Array.isArray(note.blocks) && note.blocks.length > 0
+  const fixedFields = hasFixedBlocks
+    ? {
+        format: String(note.format || '').trim() || 'fixed-blocks',
+        ...(Number.isInteger(note.schemaVersion) ? { schemaVersion: note.schemaVersion } : {}),
+        ...(note.kind === 'morning' || note.kind === 'closing' ? { kind: note.kind } : {}),
+        ...(String(note.dataDate || '').trim() ? { dataDate: String(note.dataDate).trim() } : {}),
+        blocks: note.blocks,
+      }
+    : {}
 
   return {
     portfolioId: meta.snapshotKey,
@@ -249,6 +259,7 @@ export function coerceMorningNotePortfolio(note, { portfolioKey = 'me', marketDa
         : buildEmptySections(),
     blockedReason: String(note.blockedReason || '').trim() || null,
     fallbackMessage: String(note.fallbackMessage || '').trim() || null,
+    ...fixedFields,
     ...(analysisTrace ? { analysisTrace } : {}),
   }
 }

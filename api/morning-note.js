@@ -80,6 +80,7 @@ function hasUsableMorningNotePayload(note) {
   // today's valid quiet-day note. A truly malformed stub with no headline and no
   // section content is still skipped by the hasSectionContent fall-through below.
   if ([note.headline, note.summary, note.lead, note.fallbackMessage].some(hasText)) return true
+  if (Array.isArray(note.blocks) && note.blocks.length > 0) return true
   if (Array.isArray(note.focusPoints) && note.focusPoints.length > 0) return true
   return hasSectionContent(note.sections)
 }

@@ -2,6 +2,12 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { persistTradeApply, previewTradeApply } from '../../src/lib/tradeApply.js'
+import { arbitrateHoldingsBootstrap } from '../../src/lib/holdingsSync.js'
+import {
+  isSeedFallbackHoldings,
+  markSeedFallbackHoldings,
+  SEED_FALLBACK_FLAG,
+} from '../../src/lib/portfolioUtils.js'
 
 function installLocalStorageMap(initialEntries = []) {
   const storage = new Map(
@@ -1017,5 +1023,125 @@ describe('PD-63: A-1 audit timeout, A-2 same-day ordering, A-3 warrant precision
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('C-fix-12 item 1: buying more of an existing seed-fallback holding strips the flag and triggers conflict on next boot', async () => {
+    const cloudHoldings = [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950, value: 950000 },
+      { code: '2317', name: '鴻海', qty: 2000, cost: 150, price: 160, value: 320000 },
+    ]
+    const seedHoldings = markSeedFallbackHoldings(cloudHoldings)
+    const setHoldings = vi.fn()
+
+    await persistTradeApply({
+      holdings: seedHoldings,
+      tradeLog: [],
+      setHoldings,
+      trades: [
+        {
+          date: '2026/12/24',
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 500,
+          price: 960,
+        },
+      ],
+      disclaimerAckedAt: '2026-12-24T01:00:00.000Z',
+    })
+
+    const persistedHoldings = JSON.parse(window.localStorage.getItem('pf-me-holdings-v2'))
+    const stateHoldings = setHoldings.mock.calls[0][0]
+    expect(persistedHoldings.every((row) => !(SEED_FALLBACK_FLAG in row))).toBe(true)
+    expect(stateHoldings.every((row) => !(SEED_FALLBACK_FLAG in row))).toBe(true)
+    expect(isSeedFallbackHoldings(persistedHoldings)).toBe(false)
+    expect(isSeedFallbackHoldings(stateHoldings)).toBe(false)
+
+    const boot = arbitrateHoldingsBootstrap({
+      localHoldings: persistedHoldings,
+      cloudHoldings,
+      cloudVersion: 'v1',
+      cloudAvailable: true,
+      localKeyExists: true,
+      localIsSeedFallback: isSeedFallbackHoldings(persistedHoldings),
+      syncMeta: null,
+      now: '2026-12-24T01:00:00.000Z',
+    })
+    expect(boot.decision).toBe('conflict')
+    expect(boot.nextMeta.conflict.kind).toBe('migration')
+    expect(boot.nextMeta.conflict.diff.qtyChanged).toEqual([
+      expect.objectContaining({ code: '2330', name: '台積電', localQty: 1500, cloudQty: 1000 }),
+    ])
+  })
+
+  it('C-fix-12 item 1: selling an existing seed-fallback holding strips the flag and triggers conflict on next boot', async () => {
+    const cloudHoldings = [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950, value: 950000 },
+      { code: '2317', name: '鴻海', qty: 2000, cost: 150, price: 160, value: 320000 },
+    ]
+    const seedHoldings = markSeedFallbackHoldings(cloudHoldings)
+    const setHoldings = vi.fn()
+
+    await persistTradeApply({
+      holdings: seedHoldings,
+      tradeLog: [],
+      setHoldings,
+      trades: [
+        {
+          date: '2026/12/24',
+          code: '2330',
+          name: '台積電',
+          action: '賣出',
+          qty: 500,
+          price: 980,
+        },
+      ],
+      disclaimerAckedAt: '2026-12-24T01:00:00.000Z',
+    })
+
+    const persistedHoldings = JSON.parse(window.localStorage.getItem('pf-me-holdings-v2'))
+    const stateHoldings = setHoldings.mock.calls[0][0]
+    expect(persistedHoldings.every((row) => !(SEED_FALLBACK_FLAG in row))).toBe(true)
+    expect(stateHoldings.every((row) => !(SEED_FALLBACK_FLAG in row))).toBe(true)
+    expect(isSeedFallbackHoldings(persistedHoldings)).toBe(false)
+    expect(isSeedFallbackHoldings(stateHoldings)).toBe(false)
+
+    const boot = arbitrateHoldingsBootstrap({
+      localHoldings: persistedHoldings,
+      cloudHoldings,
+      cloudVersion: 'v1',
+      cloudAvailable: true,
+      localKeyExists: true,
+      localIsSeedFallback: isSeedFallbackHoldings(persistedHoldings),
+      syncMeta: null,
+      now: '2026-12-24T01:00:00.000Z',
+    })
+    expect(boot.decision).toBe('conflict')
+    expect(boot.nextMeta.conflict.kind).toBe('migration')
+    expect(boot.nextMeta.conflict.diff.qtyChanged).toEqual([
+      expect.objectContaining({ code: '2330', name: '台積電', localQty: 500, cloudQty: 1000 }),
+    ])
+  })
+
+  it('C-fix-12 item 1: untouched seed-fallback holdings still adopt cloud', () => {
+    const cloudHoldings = [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950, value: 950000 },
+      { code: '2317', name: '鴻海', qty: 2000, cost: 150, price: 160, value: 320000 },
+    ]
+    const seedHoldings = markSeedFallbackHoldings(cloudHoldings)
+    expect(isSeedFallbackHoldings(seedHoldings)).toBe(true)
+
+    const boot = arbitrateHoldingsBootstrap({
+      localHoldings: seedHoldings,
+      cloudHoldings,
+      cloudVersion: 'v1',
+      cloudAvailable: true,
+      localKeyExists: false,
+      localIsSeedFallback: isSeedFallbackHoldings(seedHoldings),
+      syncMeta: null,
+      now: '2026-12-24T01:00:00.000Z',
+    })
+    expect(boot.decision).toBe('adopt-cloud')
+    expect(boot.shouldAdoptCloud).toBe(true)
   })
 })

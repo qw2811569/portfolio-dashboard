@@ -820,7 +820,7 @@ describe('補充四 warrant / uncovered-code catchup (3-case TWSE date rule) and
     expect(result.current.priceRead.missingCodes).toEqual(['039999'])
   })
 
-  it('Case 2 (d === targetSession 20261228) uses z and leaves change null', async () => {
+  it('Case 2 (d === targetSession 20261228) uses z and computes change from z - y', async () => {
     vi.setSystemTime(new Date('2026-12-29T08:45:00+08:00'))
     seedDec24WithWarrant('2026-12-24')
     vi.stubGlobal(
@@ -849,15 +849,57 @@ describe('補充四 warrant / uncovered-code catchup (3-case TWSE date rule) and
     const savedSync = JSON.parse(localStorage.getItem(MARKET_PRICE_SYNC_KEY))
     expect(savedCache.prices['039999']).toMatchObject({
       price: 2.2,
-      yesterday: null,
-      change: null,
-      changePct: null,
+      yesterday: 2,
       asOf: '2026-12-28',
     })
+    expect(savedCache.prices['039999'].change).toBeCloseTo(0.2, 6)
+    expect(savedCache.prices['039999'].changePct).toBeCloseTo(10, 6)
     const valuation = readDayValuation(HOLDINGS_WITH_WARRANT, savedCache, savedSync)
     expect(valuation).toMatchObject({ quotedCount: 4, totalValue: 1711000 })
-    expect(valuation.today.todayTotalPnl).toBe(31000)
+    expect(valuation.today.todayTotalPnl).toBe(51000)
   })
+
+  it.each(['-', '', '0'])(
+    'Case 2 (d === targetSession 20261228) with missing/zero y (%j) keeps price z and leaves change null',
+    async (badY) => {
+      vi.setSystemTime(new Date('2026-12-29T08:45:00+08:00'))
+      seedDec24WithWarrant('2026-12-24')
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url) => {
+          const text = String(url)
+          if (text.includes('/api/close-price')) return response(dec28OfficialClose())
+          if (text.includes('/api/twse')) {
+            return response({
+              serverToday: '2026-12-29',
+              msgArray: [{ c: '039999', d: '20261228', z: '2.2', h: '2.3', o: '2.1', y: badY }],
+            })
+          }
+          return response({ status: 'unexpected' }, false)
+        })
+      )
+
+      const { result } = renderHook(() =>
+        useMarketData(makeArgs({ holdings: HOLDINGS_WITH_WARRANT }))
+      )
+      await act(async () => {
+        await result.current.syncPostClosePrices({ silent: true })
+      })
+
+      const savedCache = JSON.parse(localStorage.getItem(MARKET_PRICE_CACHE_KEY))
+      const savedSync = JSON.parse(localStorage.getItem(MARKET_PRICE_SYNC_KEY))
+      expect(savedCache.prices['039999']).toMatchObject({
+        price: 2.2,
+        yesterday: null,
+        change: null,
+        changePct: null,
+        asOf: '2026-12-28',
+      })
+      const valuation = readDayValuation(HOLDINGS_WITH_WARRANT, savedCache, savedSync)
+      expect(valuation).toMatchObject({ quotedCount: 4, totalValue: 1711000 })
+      expect(valuation.today.todayTotalPnl).toBe(31000)
+    }
+  )
 
   it.each(['-', ''])(
     'Case 2 (d === targetSession 20261228) with empty z (%j) stays unquoted and never uses y/h/o',
@@ -1149,15 +1191,18 @@ describe('補充四 warrant / uncovered-code catchup (3-case TWSE date rule) and
     const savedSync = JSON.parse(localStorage.getItem(MARKET_PRICE_SYNC_KEY))
     expect(savedCache.prices['039999']).toMatchObject({
       price: 2.2,
-      change: null,
-      changePct: null,
+      yesterday: 2,
       asOf: '2026-12-24',
     })
-    expect(readDayValuation(HOLDINGS_WITH_WARRANT, savedCache, savedSync)).toMatchObject({
+    expect(savedCache.prices['039999'].change).toBeCloseTo(0.2, 6)
+    expect(savedCache.prices['039999'].changePct).toBeCloseTo(10, 6)
+    const valuation = readDayValuation(HOLDINGS_WITH_WARRANT, savedCache, savedSync)
+    expect(valuation).toMatchObject({
       day: '2026-12-24',
       quotedCount: 4,
       totalValue: 1711000,
     })
+    expect(valuation.today.todayTotalPnl).toBe(51000)
   })
 
   it('same-day post-close (13:40) overwrites 08:45 catchup normally with 12/29 closes including warrant delta', async () => {

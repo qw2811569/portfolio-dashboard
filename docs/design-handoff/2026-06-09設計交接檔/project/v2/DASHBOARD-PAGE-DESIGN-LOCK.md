@@ -146,6 +146,8 @@ Hard rule: hero status 顯示 `資料已更新 · 截至 M/D 收盤`（resolved 
 | `missingPriceCount > 0` 且 `pricedValue > 0`（部分沒報價）    | `pricedValue`（只含有報價部位） | `{N} 檔沒有當天報價，沒算在裡面`                                       |
 | `missingPriceCount = 0` 且 `pricedValue > 0`                  | 完整市值                        | 這些錢還在市場裡，會跟著漲跌                                           |
 
+**「今天」只給當天的報價**：數字來自較早的交易日（休市、開盤前）時，「今日 P&L」「今日損益」與標題、副標、pull-quote 裡的「今天」都改印那一天的日期，例：「12/24 P&L」「12/24 損益」「12/24 賺最多的是…」，「較昨日收盤」改為「較前一交易日收盤」；日期不明時寫「當天」。用詞由 `quoteDayWord`（`src/lib/dayValuation.js`）決定。沒有數字（`—`）時 label 維持「今日損益」。
+
 **涵蓋檔數**：hero 印今日損益時，同屏必有 `[data-testid="dashboard-pnl-coverage"]`，逐字「17/20 檔有報價 · 截至 12/22 · 3 檔沒有當天報價，沒算在裡面」（全部有報價時只有前兩段；日期用共用 `<AsOfLabel>`）。
 
 **近期命中**（原 label「本週命中」改名：它算的是最近最多 5 個去重紀錄日，不是當週日曆窗。欄位定義：`rate`＝與 value 同源的命中率，規範化成有限 0–100 的百分點，0 有效；`consideredEntries`＝被選取的去重紀錄日數；`scoredEntries`＝能評分的紀錄日數；`assessmentTotal`＝逐項評分筆數；`fallbackCount`＝改取摘要 hitRate 的紀錄日數——**不是估算天數**；`days`＝`totalDays`，缺值時用 `scoredEntries`。合法計數是非負整數；缺值或非法不等於 0。value 一律由 `rate` 產生：有效時印四捨五入的 `{rate}%`，否則 `—`。外層另一個命中率數字不得配這裡的小字。）

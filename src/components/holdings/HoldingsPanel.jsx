@@ -15,7 +15,7 @@ import { useUpstreamHealth } from '../../hooks/useUpstreamHealth.js'
 import { AccuracyGateBlock, DataError, QuoteCoverageLine, UpstreamHealthBanner } from '../common'
 import { AsOfLabel, formatAsOfMonthDay } from '../common/AsOfLabel.jsx'
 import { HoldingsIntegrityWarning } from './HoldingsIntegrityWarning.jsx'
-import { hasDayQuote } from '../../lib/dayValuation.js'
+import { hasDayQuote, quoteDayWord } from '../../lib/dayValuation.js'
 import { toNullableNumber } from '../../lib/numericUtils.js'
 import { getDailyReportEmptyReasonCopy } from '../../lib/dailyReportEmptyReasonCopy.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
@@ -251,8 +251,6 @@ export function HoldingsPanel({
     netPnl: null,
     totalCount: holdings.length,
   }
-  const metricLabel = isTodayMode(metricMode) ? '本日' : '累積'
-  const rightMetricLabel = isTodayMode(metricMode) ? '本日損益' : '未實現累積'
   const rawNetPnl = toNullableNumber(summary.netPnl)
   const hasNetPnl = rawNetPnl != null
   const netPnl = hasNetPnl ? rawNetPnl : 0
@@ -280,6 +278,13 @@ export function HoldingsPanel({
   const headerResolvedTradingDay = reportPresentation?.asOf
     ? reportPresentation.asOf.resolvedTradingDay
     : reportResolvedTradingDay
+  // A number from an earlier session is named by its date. Without a number 本日 is only the mode.
+  const metricLabel = !isTodayMode(metricMode)
+    ? '累積'
+    : hasNetPnl && !reportPresentation
+      ? quoteDayWord(headerResolvedTradingDay, '本日')
+      : '本日'
+  const rightMetricLabel = isTodayMode(metricMode) ? `${metricLabel}損益` : '未實現累積'
   const headerIsFallback = reportPresentation?.asOf?.isFallback ?? reportIsFallback
   const headerTradingDayLag = reportPresentation?.asOf
     ? reportPresentation.asOf.tradingDayLag

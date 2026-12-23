@@ -12,6 +12,7 @@ import {
 import { selectEventLifecycleState } from '../lib/eventCountdown.js'
 import {
   autoReviewEvent,
+  needsStockCodeForPrediction,
   parseStoredEventDate as parseStoredEventDateImpl,
 } from '../lib/eventUtils.js'
 import { isTradingDay } from '../lib/market.js'
@@ -160,9 +161,10 @@ export function useEventLifecycleSync({
 
       // A dated event without a stock code (FOMC, filing deadlines) has no price to observe, so the
       // price path below can never move it on. It ends with its date and is never a hit or a miss.
+      // With a prediction of its own it stays open: the card asks for the code instead.
       normalizedEvents = normalizedEvents.map((event) => {
         if (event.status !== 'pending' || event.recordType === 'news') return event
-        if (getEventStockCodes(event).length > 0) return event
+        if (getEventStockCodes(event).length > 0 || needsStockCodeForPrediction(event)) return event
         const scheduled = parseStoredDateKey(event.date)
         if (!scheduled || scheduled >= todayKey) return event
         return {
@@ -238,8 +240,14 @@ export function useEventLifecycleSync({
           parseStoredDateKey(event.date) || parseStoredDateKey(event.trackingStart)
         )
       const hasBaseline = (event) =>
+        Boolean(event.priceAtEventDate) &&
         event.priceAtEventDate === baselineDateOf(event) &&
         getEventStockCodes(event).every((code) => event.priceAtEvent?.[code] > 0)
+      const hasStoredPrice = (event) => Object.keys(event.priceAtEvent || {}).length > 0
+      // Without a prediction there is nothing to score, so a stored price is never replaced. An
+      // empty one is filled only when tracking starts.
+      const keepsEventPrice = (event) =>
+        hasBaseline(event) || (!event.pred && (event.status !== 'pending' || hasStoredPrice(event)))
       const knownClose = (event, code, date) =>
         (Array.isArray(event.priceHistory) ? event.priceHistory : []).find(
           (entry) => normalizeTradingDayKey(entry?.date) === date
@@ -252,7 +260,7 @@ export function useEventLifecycleSync({
         [...duePending, ...trackingEvents, ...autoCloseCandidates].map(async (event) => {
           const codes = getEventStockCodes(event)
           const date = baselineDateOf(event)
-          if (!date || !buildEventPriceRecord(event, priceMap) || hasBaseline(event)) return
+          if (!date || !buildEventPriceRecord(event, priceMap) || keepsEventPrice(event)) return
           const entries = await Promise.all(
             codes.map(async (code) => {
               const known = knownClose(event, code, date)
@@ -267,15 +275,21 @@ export function useEventLifecycleSync({
       )
       const withBaseline = (event) => {
         const date = baselineDateOf(event)
-        if (!date || getEventStockCodes(event).length === 0 || hasBaseline(event)) return event
+        if (!date || getEventStockCodes(event).length === 0 || keepsEventPrice(event)) return event
         const next = { ...event }
-        delete next.unscoredReason
-        delete next.priceAtEventDate
         const prices = baselinePrices.get(event)
-        if (prices) return { ...next, priceAtEvent: prices, priceAtEventDate: date }
+        if (prices) {
+          delete next.unscoredReason
+          // The first price ever stored stays in the record, so the replacement can be undone.
+          if (hasStoredPrice(event) && !event.priceAtEventBefore)
+            next.priceAtEventBefore = event.priceAtEvent
+          return { ...next, priceAtEvent: prices, priceAtEventDate: date }
+        }
+        // No close to replace it with (often only an outage): leave the stored price alone.
         if (event.pred && date < todayKey)
           next.unscoredReason = APP_LABELS.eventUnscoredNoStartClose(formatAsOfMonthDay(date))
-        return { ...next, priceAtEvent: null }
+        else delete next.unscoredReason
+        return next
       }
 
       // Auto-review: tracking events with valid priceAtEvent get automatic
@@ -311,7 +325,8 @@ export function useEventLifecycleSync({
           },
           acceptedDate || todayKey
         )
-        if (lifecycle.reviewReady) {
+        // A price that is not the event-date close may be shown, but it never decides a score.
+        if (lifecycle.reviewReady && hasBaseline(event)) {
           const reviewed = autoReviewEvent(
             { ...event, priceHistory: bankedPriceHistory },
             latestPrices,
@@ -320,8 +335,12 @@ export function useEventLifecycleSync({
           if (reviewed) return reviewed
         }
 
-        // Fallback: 90-day auto-close without correctness (no pred or no priceAtEvent)
-        if (autoCloseCandidates.some((item) => item.id === event.id)) {
+        // Fallback: 90-day auto-close without correctness. A prediction that still lacks its
+        // starting close stays open: closing it would end the lookup because of one bad load.
+        if (
+          autoCloseCandidates.some((item) => item.id === event.id) &&
+          (!event.pred || hasBaseline(event))
+        ) {
           return {
             ...event,
             priceHistory: bankedPriceHistory,

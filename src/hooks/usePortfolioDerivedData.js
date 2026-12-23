@@ -1479,12 +1479,21 @@ export function usePortfolioDerivedData({
   // already excludes zero-cost). Deriving it from (totalValue - totalPnl) put a zero-cost holding's
   // full P&L into the numerator over a denominator that excluded its 0 cost → the same +1020%
   // inflation fixed per-portfolio. Sum the matched costed numerator (costedPnl) instead.
+  // A portfolio with an unknown P&L stays out of both sides, or its cash cost would read as 0%.
   const overviewCostBasis = useMemo(
-    () => overviewPortfolios.reduce((sum, portfolio) => sum + (portfolio.totalCost || 0), 0),
+    () =>
+      overviewPortfolios.reduce(
+        (sum, portfolio) => sum + (portfolio.totalPnl == null ? 0 : portfolio.totalCost || 0),
+        0
+      ),
     [overviewPortfolios]
   )
   const overviewCostedPnl = useMemo(
-    () => overviewPortfolios.reduce((sum, portfolio) => sum + (portfolio.costedPnl || 0), 0),
+    () =>
+      overviewPortfolios.reduce(
+        (sum, portfolio) => sum + (portfolio.totalPnl == null ? 0 : portfolio.costedPnl || 0),
+        0
+      ),
     [overviewPortfolios]
   )
   // SWEEP-41/44: the overview return is UNKNOWN (null → '—'), not a fabricated 0, when there is no

@@ -3,7 +3,7 @@ import { createElement as h } from 'react'
 import { C, alpha } from '../../theme.js'
 import { Card } from '../common'
 import { toNullableNumber, roundForSignedDisplay } from '../../lib/numericUtils.js'
-import { hasDayQuote } from '../../lib/dayValuation.js'
+import { hasDayQuote, isCashHolding, quoteDayWord } from '../../lib/dayValuation.js'
 import { resolveHoldingGlanceMetric } from '../../lib/holdingsGlanceMetrics.js'
 import {
   hasMissingHoldingCost,
@@ -67,6 +67,7 @@ export function computeHoldingsAggregate(holdings, options = {}) {
   let hasAnyPnl = false
   let profitableCount = 0
   let losingCount = 0
+  let quotedCount = 0
   for (const h0 of safeHoldings) {
     const qty = toNullableNumber(h0?.qty) ?? 0
     const rawCost = toNullableNumber(h0?.cost)
@@ -128,6 +129,7 @@ export function computeHoldingsAggregate(holdings, options = {}) {
             ? pnl
             : resolvedValue - resolvedCost
     if (!missing) totalValue += resolvedValue
+    if (!missing && !isCashHolding(h0)) quotedCount += 1
     if (resolvedPnl != null) {
       totalPnl += resolvedPnl
       hasAnyPnl = true
@@ -141,6 +143,8 @@ export function computeHoldingsAggregate(holdings, options = {}) {
       weightedPctValue += resolvedValue
     }
   }
+  // Same rule as dayValuation.js: cash alone does not make an unknown P&L 0.
+  const nothingQuoted = missingPriceCount > 0 && quotedCount === 0
   const totalReturnPct = useTodayMetrics
     ? weightedPctValue > 0
       ? weightedPctSum / weightedPctValue
@@ -158,8 +162,11 @@ export function computeHoldingsAggregate(holdings, options = {}) {
     holdingCount: safeHoldings.length,
     totalValue,
     totalCost,
-    totalPnl: hasAnyPnl || (!useTodayMetrics && missingCostCount === 0) ? totalPnl : null,
-    totalReturnPct,
+    totalPnl:
+      !nothingQuoted && (hasAnyPnl || (!useTodayMetrics && missingCostCount === 0))
+        ? totalPnl
+        : null,
+    totalReturnPct: nothingQuoted ? null : totalReturnPct,
     missingPriceCount,
     missingCostCount,
     dualMissingCount,
@@ -223,7 +230,11 @@ export function HoldingsAggregateOnlyPanel({
   )
   const labelSuffix = portfolioLabel ? `${portfolioLabel} 組合` : '組合'
   const noteCopy = `${labelSuffix}先保守看，我只列總體狀態，不把語氣往個股建議延伸。`
-  const modeLabel = useTodayMetrics ? '本日' : '累積'
+  const modeLabel = !useTodayMetrics
+    ? '累積'
+    : aggregate.totalPnl == null
+      ? '本日'
+      : quoteDayWord(dailyReport?.marketDate || dailyReport?.date, '本日')
   const flatCount = Math.max(
     0,
     aggregate.holdingCount -
@@ -288,7 +299,7 @@ export function HoldingsAggregateOnlyPanel({
             testId: 'aggregate-total-value',
           },
           {
-            label: useTodayMetrics ? '本日損益' : '累積損益',
+            label: `${modeLabel}損益`,
             value:
               isUnpricedAggregate(aggregate) || aggregate.totalPnl == null
                 ? '—'

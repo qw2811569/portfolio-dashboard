@@ -5,6 +5,7 @@ import { createElement as h } from 'react'
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { DashboardHeroMetrics } from '../../src/components/overview/DashboardHeroMetrics.jsx'
+import { todayStorageDate } from '../../src/lib/datetime.js'
 afterEach(cleanup)
 function mount() {
   return render(
@@ -14,6 +15,7 @@ function mount() {
       tradeLog: [],
       todayTotalPnl: 0,
       todayPnlHasUsableNumber: true,
+      todayPnlDay: todayStorageDate(),
       weeklyHitRateDetails: null,
       attentionCount: 0,
     })

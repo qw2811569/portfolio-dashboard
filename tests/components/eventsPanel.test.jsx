@@ -511,6 +511,31 @@ describe('components/EventsPanel', () => {
     )
   })
 
+  it('asks for the stock code when an overdue prediction names none', () => {
+    const event = {
+      id: 'evt-no-code',
+      title: '鴻海法說會',
+      eventType: 'earnings',
+      recordType: 'event',
+      status: 'pending',
+      pred: 'up',
+      stocks: [],
+    }
+    const show = (date) =>
+      render(
+        <EventsPanel
+          {...buildProps({ filterType: '全部', filteredEvents: [{ ...event, date }] })}
+        />
+      )
+    const { unmount } = show('2026-03-16')
+    expect(screen.getByTestId('event-status-note')).toHaveTextContent(
+      '日期已過，還沒有股票代號，沒辦法計分。請補上代號'
+    )
+    unmount()
+    show('2099-03-16')
+    expect(screen.queryByTestId('event-status-note')).toBeNull()
+  })
+
   it('expands the informational section on demand', () => {
     render(
       <EventsPanel

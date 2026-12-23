@@ -4,7 +4,7 @@ import { C, alpha } from '../../theme.js'
 import { roundForSignedDisplay } from '../../lib/numericUtils.js'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { AsOfLabel } from '../common'
-import { formatLeftOutNote } from '../../lib/dayValuation.js'
+import { formatLeftOutNote, quoteDayWord } from '../../lib/dayValuation.js'
 import { holdingValueMeaning, recentHitMeaning } from '../../lib/dashboardMetricMeaning.js'
 
 /** Contract 6: render a value and its limitation from one resolved state, without transitional zeroes. */
@@ -17,6 +17,7 @@ export function DashboardHeroMetrics({
   attentionCount,
   todayTotalPnl,
   todayPnlHasUsableNumber,
+  todayPnlDay = null,
   todayPnlLeftOutCount = 0,
 }) {
   const isMobileFold = useIsMobile('(max-width: 600px)')
@@ -68,7 +69,7 @@ export function DashboardHeroMetrics({
       : null
   const heroMetrics = [
     metric(
-      '今日損益',
+      pnl == null ? '今日損益' : `${quoteDayWord(todayPnlDay, '今日')}損益`,
       pnl == null
         ? '—'
         : `${pnl > 0 ? '+' : pnl < 0 ? '−' : ''}$${Math.abs(Math.round(pnl)).toLocaleString()}`,

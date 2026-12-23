@@ -2,6 +2,7 @@ import { renderHook, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { useEventLifecycleSync } from '../../src/hooks/useEventLifecycleSync.js'
 import { appendPriceHistory } from '../../src/lib/eventUtils.js'
+import { normalizeEventRecord } from '../../src/lib/events.js'
 
 function makeTrackingEvent(overrides = {}) {
   return {
@@ -514,6 +515,25 @@ describe('useEventLifecycleSync', () => {
       expect(setNewsEvents).not.toHaveBeenCalled()
     })
 
+    it('stay open when they carry a prediction of their own, with nothing written to the record', async () => {
+      const setNewsEvents = sync([
+        fomc({ id: 'index', title: '大盤會漲', eventType: 'market', pred: 'up' }),
+        fomc({ id: 'by-name', title: '鴻海法說', eventType: 'earnings', pred: 'down' }),
+        fomc({ id: 'manual-neutral', title: '鴻海法說', eventType: 'earnings' }),
+        fomc({ id: 'macro-call', pred: 'down' }),
+      ])
+      await new Promise((r) => setTimeout(r, 100))
+      expect(setNewsEvents).not.toHaveBeenCalled()
+    })
+
+    it('close when the neutral prediction is only the calendar placeholder', async () => {
+      const setNewsEvents = sync([
+        fomc({ id: 'filing', title: '季報截止', eventType: 'earnings', source: 'auto-calendar' }),
+      ])
+      await waitFor(() => expect(setNewsEvents).toHaveBeenCalled())
+      expect(setNewsEvents.mock.calls[0][0][0].status).toBe('closed')
+    })
+
     it('still close when the quotes for other events fail', async () => {
       const setNewsEvents = sync([fomc(), makeTrackingEvent()], {
         getMarketQuotesForCodes: vi.fn(async () => {
@@ -640,9 +660,11 @@ describe('useEventLifecycleSync', () => {
       })
       expect(event).toMatchObject({
         status: 'tracking',
-        priceAtEvent: null,
+        priceAtEvent: { 2330: 580 },
         unscoredReason: '未計分：還查不到 2/26 的收盤價',
       })
+      expect(event).not.toHaveProperty('priceAtEventDate')
+      expect(event).not.toHaveProperty('priceAtEventBefore')
       expect(event.autoReviewed).toBeUndefined()
     })
 
@@ -683,6 +705,114 @@ describe('useEventLifecycleSync', () => {
       expect(unpredicted).toMatchObject({ status: 'tracking', priceAtEvent: null })
       expect(unpredicted).not.toHaveProperty('unscoredReason')
       expect(readEventClose).not.toHaveBeenCalled()
+    })
+
+    describe('records stored by the previous version', () => {
+      const old = (overrides = {}) =>
+        makeTrackingEvent({ date: '2026/02/26', eventDate: '2026/03/01', ...overrides })
+      const day = quotes(600, '2026-04-10')
+
+      it('keeps the replaced price once, and does not touch it on later loads', async () => {
+        const first = await sync(old({ pred: 'up', priceHistory: [] }), {
+          getMarketQuotesForCodes: day,
+          readEventClose: vi.fn(async () => 550),
+        })
+        expect(first.event).toMatchObject({
+          status: 'tracking',
+          priceAtEvent: { 2330: 550 },
+          priceAtEventDate: '2026-02-26',
+          priceAtEventBefore: { 2330: 580 },
+        })
+        const setNewsEvents = vi.fn()
+        const readEventClose = vi.fn(async () => 551)
+        renderHook(() =>
+          useEventLifecycleSync(
+            baseProps({
+              newsEvents: [first.event],
+              setNewsEvents,
+              readEventClose,
+              getMarketQuotesForCodes: day,
+            })
+          )
+        )
+        await new Promise((r) => setTimeout(r, 100))
+        expect(setNewsEvents).not.toHaveBeenCalled()
+        expect(readEventClose).not.toHaveBeenCalled()
+      })
+
+      it('keeps the first stored price when the event date moves afterwards', async () => {
+        const { event } = await sync(
+          old({
+            priceHistory: [],
+            priceAtEvent: { 2330: 550 },
+            priceAtEventDate: '2026-02-25',
+            priceAtEventBefore: { 2330: 580 },
+          }),
+          { getMarketQuotesForCodes: day, readEventClose: vi.fn(async () => 555) }
+        )
+        expect(event).toMatchObject({
+          priceAtEvent: { 2330: 555 },
+          priceAtEventBefore: { 2330: 580 },
+        })
+      })
+
+      it('is scored on a later load, when the close can be read again', async () => {
+        const down = await sync(old(), { getMarketQuotesForCodes: day })
+        expect(down.event).toMatchObject({ status: 'tracking', priceAtEvent: { 2330: 580 } })
+        const { event } = await sync(down.event, {
+          getMarketQuotesForCodes: day,
+          readEventClose: vi.fn(async () => 550),
+        })
+        expect(event).toMatchObject({
+          status: 'closed',
+          autoReviewed: true,
+          correct: true,
+          priceAtEvent: { 2330: 550 },
+          priceAtEventBefore: { 2330: 580 },
+        })
+        expect(event).not.toHaveProperty('unscoredReason')
+      })
+
+      it('stays open past 90 days while a predicted event has no starting close', async () => {
+        const { event } = await sync(
+          old({ date: '2025/12/01', eventDate: '2025/12/01', trackingStart: '2025/12/01' }),
+          { getMarketQuotesForCodes: day }
+        )
+        expect(event).toMatchObject({
+          status: 'tracking',
+          priceAtEvent: { 2330: 580 },
+          unscoredReason: '未計分：還查不到 12/1 的收盤價',
+        })
+      })
+
+      it('never changes the event price of an event without a prediction', async () => {
+        const { event } = await sync(old({ pred: null }), { getMarketQuotesForCodes: day })
+        expect(event).toMatchObject({ status: 'tracking', priceAtEvent: { 2330: 580 } })
+        for (const key of ['priceAtEventDate', 'priceAtEventBefore', 'unscoredReason'])
+          expect(event).not.toHaveProperty(key)
+      })
+
+      it('closes an event without a prediction after 90 days with both prices', async () => {
+        const { event } = await sync(
+          old({
+            pred: null,
+            date: '2025/12/01',
+            eventDate: '2025/12/01',
+            trackingStart: '2025/12/01',
+            priceAtEvent: { 2330: 500 },
+          }),
+          { getMarketQuotesForCodes: day }
+        )
+        expect(event).toMatchObject({
+          status: 'closed',
+          autoClosed: true,
+          priceAtEvent: { 2330: 500 },
+          priceAtExit: { 2330: 600 },
+        })
+        expect(normalizeEventRecord(event).stockOutcomes[0].note).toContain(
+          '事件價 500.0 -> 結案 600.0'
+        )
+      })
     })
 
     it('settles: running again on its own output changes nothing', async () => {

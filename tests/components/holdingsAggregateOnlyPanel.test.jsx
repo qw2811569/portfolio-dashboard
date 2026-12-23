@@ -42,6 +42,14 @@ describe('lib HoldingsAggregateOnlyPanel · computeHoldingsAggregate', () => {
     })
   })
 
+  it('knows no P&L or return when cash is the only row with a price', () => {
+    const aggregate = computeHoldingsAggregate([
+      { code: 'CASH', type: '現金', qty: 1, cost: 5000, price: 5000, dayQuote: { current: true } },
+      { code: '2330', qty: 10, cost: 900, price: 950, dayQuote: { current: false } },
+    ])
+    expect(aggregate).toMatchObject({ totalValue: 5000, totalPnl: null, totalReturnPct: null })
+  })
+
   it('C1: excludes a missing-price holding fabricated pnl from the aggregate tally', () => {
     const aggregate = computeHoldingsAggregate([
       { qty: 10, cost: 900, price: 950, value: 9500, pnl: 500 },

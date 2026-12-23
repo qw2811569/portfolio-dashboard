@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   formatLeftOutNote,
   formatQuoteCoverage,
+  quoteDayWord,
   readDayValuation,
   readHoldingPriceDays,
   stampQuoteDays,
@@ -144,6 +145,19 @@ describe('readDayValuation', () => {
     expect(result.today.isFullyCovered).toBe(true)
   })
 
+  it('does not turn cash into a 0 P&L when no other holding has a quote', () => {
+    const cash = { code: 'CASH', name: '現金', type: '現金', qty: 1, cost: 5000, price: 5000 }
+    expect(readDayValuation([stocks[0], cash], null)).toMatchObject({
+      quotedCount: 0,
+      leftOutCount: 1,
+      totalValue: 5000,
+      totalPnl: null,
+      totalRetPct: null,
+    })
+    // Cash alone leaves nothing out: its P&L really is 0.
+    expect(readDayValuation([cash], null)).toMatchObject({ leftOutCount: 0, totalPnl: 0 })
+  })
+
   it('returns an honest empty result for an empty portfolio', () => {
     const result = readDayValuation([], { marketDate: DAY, prices: freshQuotes(DAY) })
     expect(result).toMatchObject({ quotableCount: 0, totalValue: 0, totalRetPct: null })
@@ -191,5 +205,14 @@ describe('copy', () => {
     expect(formatQuoteCoverage(0, 0)).toBe('')
     expect(formatLeftOutNote(3)).toBe('3 檔沒有當天報價，沒算在裡面')
     expect(formatLeftOutNote(0)).toBe('')
+  })
+})
+
+describe('quoteDayWord', () => {
+  it('uses the today word only for quotes from today', () => {
+    expect(quoteDayWord('2026-12-25', '今天', '2026-12-25')).toBe('今天')
+    expect(quoteDayWord('2026/12/25', '本日', '2026-12-25')).toBe('本日')
+    expect(quoteDayWord('2026-12-24', '今天', '2026-12-25')).toBe('12/24 ')
+    expect(quoteDayWord(null, '今天', '2026-12-25')).toBe('當天')
   })
 })

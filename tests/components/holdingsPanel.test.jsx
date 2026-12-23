@@ -3,6 +3,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HoldingsPanel } from '../../src/components/holdings/HoldingsPanel.jsx'
+import { todayStorageDate } from '../../src/lib/datetime.js'
 
 function buildProps(overrides = {}) {
   return {
@@ -178,12 +179,34 @@ describe('components/HoldingsPanel', () => {
     expect(screen.queryByText(/預設只展開最該看的一檔/)).not.toBeInTheDocument()
   })
 
+  it('names the quote date instead of 本日 when the quotes are not from today', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-25T10:00:00+08:00'))
+    const props = buildProps({
+      metricMode: 'today',
+      holdings: [{ code: '2330', name: '測試股' }],
+      glanceSummary: { netPnl: 1200, totalCount: 1, wins: 1, losses: 0 },
+    })
+    const { rerender } = render(<HoldingsPanel {...props} resolvedTradingDay="2026-12-24" />)
+    const headline = screen.getByTestId('holdings-glance-headline')
+    expect(headline).toHaveTextContent('12/24 順風，沒有一檔觸發停損。')
+    expect(screen.getByText('12/24 損益')).toBeInTheDocument()
+    expect(screen.queryByText('本日損益')).toBeNull()
+
+    rerender(<HoldingsPanel {...props} resolvedTradingDay="2026-12-25" />)
+    expect(headline).toHaveTextContent('本日順風，沒有一檔觸發停損。')
+
+    rerender(<HoldingsPanel {...props} resolvedTradingDay={null} />)
+    expect(headline).toHaveTextContent('當天順風，沒有一檔觸發停損。')
+  })
+
   it('renders canonical glance header copy for today and cumulative metrics', () => {
     const dangerHolding = { code: '3013', name: '晟銘電', signal: 'cut' }
     const { rerender } = render(
       <HoldingsPanel
         {...buildProps({
           metricMode: 'today',
+          resolvedTradingDay: todayStorageDate(),
           holdings: [dangerHolding],
           glanceSummary: {
             netPnl: 1200,

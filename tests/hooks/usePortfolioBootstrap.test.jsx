@@ -10,6 +10,7 @@ import {
 import { writeEncryptedPortfolioField } from '../../src/lib/localStorageCrypto.js'
 import { readClientDiagnostics } from '../../src/lib/runtimeLogger.js'
 import {
+  applyTradeBackfillPatchesIfNeeded,
   getPortfolioFallback,
   savePortfolioData,
   loadPortfolioData,
@@ -1792,5 +1793,59 @@ describe('fresh browser holdings adoption (real arbitrateHoldingsBootstrap)', ()
     expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(
       expect.objectContaining({ kind: 'concurrent' })
     )
+  })
+
+  it('adopts host 21 holdings with no banner and zero writes when an empty browser runs the real backfill', async () => {
+    const hostRows = [
+      ...builtInRows,
+      { code: '9901', name: '測試甲', qty: 1000, cost: 100, price: 105 },
+    ]
+    const { requests } = setupBrainFetch({ holdings: hostRows, version: 'v2' })
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: builtInRows,
+        analysisHistory: [],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: null,
+      }),
+      applyTradeBackfillPatchesIfNeeded: () => applyTradeBackfillPatchesIfNeeded(),
+      getCurrentHoldings: vi.fn(() => builtInRows),
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(props.setHoldings).toHaveBeenCalledWith(hostRows)
+    expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(null)
+    expect(requests).not.toContain('save-holdings')
+  })
+
+  it('shows built-in fallback without writing to an empty host when browser has no stored holdings and real backfill runs', async () => {
+    const { requests } = setupBrainFetch({ holdings: [], version: null })
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: builtInRows,
+        analysisHistory: [],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: null,
+      }),
+      applyTradeBackfillPatchesIfNeeded: () => applyTradeBackfillPatchesIfNeeded(),
+      getCurrentHoldings: vi.fn(() => builtInRows),
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(props.setHoldings).not.toHaveBeenCalledWith([])
+    expect(requests).not.toContain('save-holdings')
+    expect(localStorage.getItem('pf-me-holdings-v2')).toBeNull()
   })
 })

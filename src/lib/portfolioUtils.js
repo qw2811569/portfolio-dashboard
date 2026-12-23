@@ -38,6 +38,7 @@ import {
 } from './localStorageCrypto.js'
 import { projectStoredPortfolioTargetDates, validationError } from './portfolioReadings.js'
 import {
+  hasStoredHoldingsKey,
   markHoldingsSyncDirty,
   normalizeHoldingsSyncMeta,
   saveVersionedHoldings,
@@ -193,6 +194,11 @@ export async function applyTradeBackfillPatchesIfNeeded({
 
   for (const patch of TRADE_BACKFILL_PATCHES) {
     if (applied.has(patch.id)) continue
+    // A new device has no holdings of its own to correct; the sample rows must never be saved as its own.
+    if (patch.portfolioId === OWNER_PORTFOLIO_ID && !hasStoredHoldingsKey(patch.portfolioId)) {
+      applied.add(patch.id)
+      continue
+    }
 
     const tradeLog = await loadPortfolioData(
       patch.portfolioId,

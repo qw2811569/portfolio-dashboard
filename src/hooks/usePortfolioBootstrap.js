@@ -355,6 +355,16 @@ export function usePortfolioBootstrap({
             fallbackRows: getPortfolioFallback(pid, 'holdings-v2'),
           })
         )
+        // Brand-new browser + host has no holdings file yet ({ holdings: [], version: null }):
+        // keep showing the built-in fallback without persisting it locally or writing to host.
+        if (
+          !hasStoredHoldingsKey(pid) &&
+          normalizedCloudHoldings.length === 0 &&
+          cloudResponse.version == null
+        ) {
+          acceptField('holdings', cloudRows, false, cloudResponse.version)
+          return null
+        }
         const cloudAvailable =
           cloudResponse?.degraded !== true && cloudResponse?.storage?.writable !== false
         const currentHoldings = getCurrentHoldings?.()

@@ -1589,4 +1589,110 @@ describe('fixedMarketNote', () => {
       '那 2 檔'
     )
   })
+
+  it('classifies all four official preannouncement corporate action shapes without mislabeling par-value change as ex-dividend', () => {
+    const d = '2026-12-22'
+    const holdings = [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
+      { code: '0050', name: '元大台灣50', qty: 1000, cost: 180, type: 'ETF' },
+      { code: '0056', name: '元大高股息', qty: 1000, cost: 35, type: 'ETF' },
+      { code: '2454', name: '聯發科', qty: 1000, cost: 1000, type: '股票' },
+    ]
+    const closePrices = {
+      2330: { close: 1000, previousClose: 990 },
+      '0050': { close: 185, previousClose: 184 },
+      '0056': { close: 36, previousClose: 35 },
+      2454: { close: 1100, previousClose: 1080 },
+    }
+    // Shapes match api/_lib/event-calendar-preannouncements.js verbatim
+    const preannEvents = [
+      {
+        date: d,
+        eventDate: d,
+        type: 'dividend',
+        eventType: 'ex-dividend',
+        eventSubType: 'capital-reduction',
+        source: 'preannouncements',
+        title: '台積電(2330) 減資恢復買賣',
+        stocks: ['2330'],
+      },
+      {
+        date: d,
+        eventDate: d,
+        type: 'dividend',
+        eventType: 'ex-dividend',
+        eventSubType: 'etf-split',
+        source: 'preannouncements',
+        title: '元大台灣50(0050) ETF 分割恢復買賣',
+        stocks: ['0050'],
+      },
+      {
+        date: d,
+        eventDate: d,
+        type: 'dividend',
+        eventType: 'ex-dividend',
+        eventSubType: 'etf-split',
+        source: 'preannouncements',
+        title: '元大高股息(0056) ETF 反分割恢復買賣',
+        stocks: ['0056'],
+      },
+      {
+        date: d,
+        eventDate: d,
+        type: 'dividend',
+        eventType: 'ex-dividend',
+        eventSubType: 'par-value-change',
+        source: 'preannouncements',
+        title: '聯發科(2454) 變更面額恢復買賣',
+        stocks: ['2454'],
+      },
+    ]
+
+    const retail = buildFixedMarketNote({
+      kind: 'closing',
+      dataDate: d,
+      holdings,
+      closePrices,
+      sameDayCorporateActions: preannEvents,
+    })
+    const retailMissing = retail.blocks.find((b) => b.id === 'missing').items
+    expect(retailMissing).toContain(
+      '台積電12/22 減資，漲跌和損益是跟減資前比的，沒有用減資參考價重算。'
+    )
+    expect(retailMissing).toContain(
+      '元大台灣5012/22 分割，漲跌和損益是跟分割前比的，沒有用分割參考價重算。'
+    )
+    expect(retailMissing).toContain(
+      '元大高股息12/22 反分割，漲跌和損益是跟反分割前比的，沒有用反分割參考價重算。'
+    )
+    expect(retailMissing).toContain(
+      '聯發科12/22 變更面額，漲跌和損益是跟變更面額前比的，沒有用變更面額參考價重算。'
+    )
+    expect(retailMissing.some((line) => line.includes('聯發科12/22 除權息'))).toBe(false)
+
+    const insider = buildFixedMarketNote({
+      kind: 'closing',
+      complianceMode: 'insider',
+      dataDate: d,
+      holdings,
+      closePrices,
+      sameDayCorporateActions: preannEvents,
+    })
+    const insiderMissing = insider.blocks.find((b) => b.id === 'missing').items
+    expect(insiderMissing).toContain(
+      '有持股今天減資，漲跌和損益是跟減資前比的，沒有用減資參考價重算。'
+    )
+    expect(insiderMissing).toContain(
+      '有持股今天分割，漲跌和損益是跟分割前比的，沒有用分割參考價重算。'
+    )
+    expect(insiderMissing).toContain(
+      '有持股今天反分割，漲跌和損益是跟反分割前比的，沒有用反分割參考價重算。'
+    )
+    expect(insiderMissing).toContain(
+      '有持股今天變更面額，漲跌和損益是跟變更面額前比的，沒有用變更面額參考價重算。'
+    )
+    expect(insiderMissing.some((line) => line.includes('除權息，漲跌和損益'))).toBe(false)
+    expect(JSON.stringify(insider)).not.toContain('聯發科')
+    expect(JSON.stringify(insider)).not.toContain('2454')
+  })
 })

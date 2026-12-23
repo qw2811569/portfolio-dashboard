@@ -446,8 +446,9 @@ const CORPORATE_ACTION_TYPES = new Set([
   'capital_reduction',
   'split',
   'reverse-split',
+  'par-value-change',
 ])
-const CORPORATE_ACTION_TITLE_RE = /(除權息|除息|除權|減資|反分割|分割)/u
+const CORPORATE_ACTION_TITLE_RE = /(除權息|除息|除權|減資|反分割|分割|變更面額)/u
 
 /**
  * Extract same-day corporate action events (ex-dividend / ex-right / capital reduction / split)

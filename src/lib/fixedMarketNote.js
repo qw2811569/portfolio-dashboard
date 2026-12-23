@@ -575,22 +575,30 @@ const CORPORATE_ACTION_TYPES = new Set([
   'capital_reduction',
   'split',
   'reverse-split',
+  'par-value-change',
 ])
 
 /**
  * Resolve the corporate action label for an event, or null if it is not a price-resetting action.
  * @param {Record<string, any>} event
- * @returns {'除權息' | '除息' | '除權' | '減資' | '反分割' | '分割' | null}
+ * @returns {'除權息' | '除息' | '除權' | '減資' | '反分割' | '分割' | '變更面額' | null}
  */
 function resolveCorporateActionKind(event) {
   const title = String(event?.title || '').trim()
   if (title.includes('旺季')) return null
+  if (title.includes('變更面額')) return '變更面額'
   if (title.includes('除權息')) return '除權息'
   if (title.includes('除息')) return '除息'
   if (title.includes('除權')) return '除權'
   if (title.includes('減資')) return '減資'
   if (title.includes('反分割')) return '反分割'
   if (title.includes('分割')) return '分割'
+  const subType = String(event?.eventSubType || '')
+    .trim()
+    .toLowerCase()
+  if (subType === 'par-value-change') return '變更面額'
+  if (subType === 'capital-reduction') return '減資'
+  if (subType === 'etf-split') return '分割'
   const typeTokens = [event?.type, event?.eventType, event?.catalystType]
     .map((v) =>
       String(v || '')
@@ -598,6 +606,7 @@ function resolveCorporateActionKind(event) {
         .toLowerCase()
     )
     .filter(Boolean)
+  if (typeTokens.some((t) => t === 'par-value-change')) return '變更面額'
   if (typeTokens.some((t) => t === 'capital-reduction' || t === 'capital_reduction')) return '減資'
   if (typeTokens.some((t) => t === 'reverse-split')) return '反分割'
   if (typeTokens.some((t) => t === 'split')) return '分割'
@@ -644,7 +653,7 @@ export function buildSameDayCorporateActionNotes({
 
   /** @type {Set<string>} */
   const seenKeys = new Set()
-  /** @type {Array<{ code: string, name: string, kind: '除權息' | '除息' | '除權' | '減資' | '反分割' | '分割' }>} */
+  /** @type {Array<{ code: string, name: string, kind: '除權息' | '除息' | '除權' | '減資' | '反分割' | '分割' | '變更面額' }>} */
   const matched = []
   for (const event of events) {
     if (!event || typeof event !== 'object') continue
@@ -681,6 +690,11 @@ export function buildSameDayCorporateActionNotes({
     }
     if (kinds.has('減資')) {
       insiderNotes.push('有持股今天減資，漲跌和損益是跟減資前比的，沒有用減資參考價重算。')
+    }
+    if (kinds.has('變更面額')) {
+      insiderNotes.push(
+        '有持股今天變更面額，漲跌和損益是跟變更面額前比的，沒有用變更面額參考價重算。'
+      )
     }
     if (kinds.has('反分割')) {
       insiderNotes.push('有持股今天反分割，漲跌和損益是跟反分割前比的，沒有用反分割參考價重算。')

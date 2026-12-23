@@ -6,7 +6,7 @@ Trade/holdings live data uses the A + B combo from the R1 investigation:
 
 - A, hard separation: real holdings are live cloud data; localStorage seed fallback is display/bootstrap data and must not persist as live holdings.
 - B, dated backup: before every accepted `save-holdings` overwrite, the server writes an immutable dated backup under `holdings-backup/YYYY-MM/YYYY-MM-DD-HHMMSS-{portfolioId}.json`.
-- Backup retention defaults to 90 days and can be configured with `HOLDINGS_BACKUP_RETENTION_DAYS`.
+- Backup retention defaults to 3650 days and can be configured with `HOLDINGS_BACKUP_RETENTION_DAYS`. 2026-12-24 起不自動清掉舊備份。
 - Trade Q7 is A now: Trade route-shell remains a documented read-only exception while storage guards land. Moving Trade onto canonical AppShell mutation flow is left for a later PR after this guard exists.
 
 ## Root Cause

@@ -2060,6 +2060,26 @@ export async function collectFullCalendarEvents({
   const mofRes = getSettledSourceResult(settled[7], 'mof-calendar')
   const finmindDerivedEvents = getSettledEvents(settled[8])
   const mopsDerivedEvents = getSettledEvents(settled[9])
+  // Prefer official MOPS conference schedules when both MOPS and FinMind news saw the same (date, code).
+  const mopsConferenceKeys = new Set()
+  for (const event of mopsDerivedEvents) {
+    const date = String(event?.eventDate || event?.date || '').slice(0, 10)
+    if (!date) continue
+    for (const code of Array.isArray(event?.stocks) ? event.stocks : []) {
+      const normalized = String(code || '')
+        .trim()
+        .toUpperCase()
+      if (normalized) mopsConferenceKeys.add(`${date}:${normalized}`)
+    }
+  }
+  const filteredFinmindDerivedEvents = finmindDerivedEvents.filter((event) => {
+    if (event?.catalystType !== 'conference') return true
+    const date = String(event?.eventDate || event?.date || '').slice(0, 10)
+    const code = String(event?.stocks?.[0] || '')
+      .trim()
+      .toUpperCase()
+    return !(date && code && mopsConferenceKeys.has(`${date}:${code}`))
+  })
 
   const allEvents = [
     ...revenueEvents,
@@ -2075,7 +2095,7 @@ export async function collectFullCalendarEvents({
     ...fmDivRes.capitalReductionEvents,
     ...mofRes.events,
     ...dividendSeasonEvents,
-    ...finmindDerivedEvents,
+    ...filteredFinmindDerivedEvents,
     ...mopsDerivedEvents,
   ]
 

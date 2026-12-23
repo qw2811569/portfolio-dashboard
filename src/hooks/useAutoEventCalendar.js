@@ -3,7 +3,10 @@ import { API_ENDPOINTS } from '../lib/apiEndpoints.js'
 import { normalizeEventRecord } from '../lib/events.js'
 import { isClosedEvent } from '../lib/eventUtils.js'
 import { buildCanonicalEventSemanticKey } from '../lib/eventSemanticKey.js'
-import { recordEventCalendarSourceStatus } from '../lib/eventCalendarSourceStatus.js'
+import {
+  beginEventCalendarSourceStatusCycle,
+  recordEventCalendarSourceStatus,
+} from '../lib/eventCalendarSourceStatus.js'
 import { requestSharedNewsFeed } from '../lib/sharedNewsFeed.js'
 import { recordEventCalendarMaintenance } from '../lib/finmindMaintenanceNotice.js'
 
@@ -40,17 +43,177 @@ function chunkStockCodes(stockCodes, batchSize) {
 }
 
 function dedupeNormalizedEvents(events = []) {
-  const seen = new Set()
+  const indexByKey = new Map()
   const rows = []
 
   for (const event of events) {
     const key = buildCanonicalEventSemanticKey(event) || event?.id || ''
-    if (!key || seen.has(key)) continue
-    seen.add(key)
-    rows.push(event)
+    if (!key) continue
+    const existingIndex = indexByKey.get(key)
+    if (existingIndex == null) {
+      indexByKey.set(key, rows.length)
+      rows.push(event)
+      continue
+    }
+    if (isBatchUnionSemanticKey(key)) {
+      rows[existingIndex] = mergeBatchUnionEventFields(rows[existingIndex], event, key)
+    }
   }
 
   return rows
+}
+
+function isNewsLikeEvent(event, semanticKey = '') {
+  if (String(semanticKey || '').startsWith('news:')) return true
+  const id = String(event?.id || '').trim()
+  const recordType = String(event?.recordType || '')
+    .trim()
+    .toLowerCase()
+  const type = String(event?.type || '')
+    .trim()
+    .toLowerCase()
+  const source = String(event?.source || '')
+    .trim()
+    .toLowerCase()
+  if (type === 'news') return true
+  if (source === 'rss' || source.startsWith('rss-')) return true
+  if (
+    source === 'finmind-news' ||
+    source === 'vm-news-feed' ||
+    source === 'news-feed' ||
+    source === 'cbc-news' ||
+    source === 'fsc-rss'
+  ) {
+    return true
+  }
+  const isScheduled =
+    source === 'auto-calendar' ||
+    source === 'twse-ex-rights' ||
+    source === 'finmind-dividend' ||
+    source === 'finmind-capital-reduction' ||
+    source === 'preannouncements' ||
+    source === 'dgbas-calendar' ||
+    source === 'cbc-board' ||
+    source === 'cbc-fx' ||
+    source === 'mof-calendar' ||
+    source === 'market-holidays' ||
+    source === 'mops' ||
+    /^(?:rev|earnings|div-season|dgbas|market-holiday|fomc|cbc-board|cbc-fx|mof-export|twse-ex-rights|finmind-dividend|preann|mops-conf)-/i.test(
+      id
+    )
+  if (isScheduled) return false
+  return recordType === 'news'
+}
+
+function isBatchUnionSemanticKey(semanticKey = '') {
+  return (
+    semanticKey.startsWith('rev:') ||
+    semanticKey.startsWith('div-season:') ||
+    semanticKey.startsWith('earnings:')
+  )
+}
+
+function extractCanonicalStockCode(entry) {
+  const raw =
+    entry && typeof entry === 'object'
+      ? entry.code || entry.stockCode || entry.ticker || entry.id
+      : entry
+  const match = String(raw || '')
+    .trim()
+    .toUpperCase()
+    .match(/\d{4,6}[A-Z]?L?/)
+  return match?.[0] || ''
+}
+
+function unionEventStocks(existingStocks = [], nextStocks = []) {
+  const byCode = new Map()
+  const order = []
+  const append = (list) => {
+    for (const item of Array.isArray(list) ? list : []) {
+      const code = extractCanonicalStockCode(item)
+      const label = String(item || '').trim()
+      if (!code) {
+        if (label && !byCode.has(label)) {
+          byCode.set(label, label)
+          order.push(label)
+        }
+        continue
+      }
+      if (!byCode.has(code)) {
+        byCode.set(code, item)
+        order.push(code)
+      } else {
+        const prev = String(byCode.get(code) || '').trim()
+        if (label.length > prev.length) byCode.set(code, item)
+      }
+    }
+  }
+  append(existingStocks)
+  append(nextStocks)
+  return order.map((key) => byCode.get(key))
+}
+
+function extractHoldingLabels(events = [], unionStocks = []) {
+  const labelByCode = new Map()
+  const pairPattern = /([\u4e00-\u9fffA-Za-z0-9&.-]+)\((\d{4,6}[A-Z]?L?)\)/g
+  for (const event of events) {
+    const text = String(event?.detail || '')
+    for (const match of text.matchAll(pairPattern)) {
+      const code = match[2].toUpperCase()
+      if (!labelByCode.has(code)) labelByCode.set(code, `${match[1]}(${code})`)
+    }
+  }
+  return unionStocks
+    .map((entry) => {
+      const code = extractCanonicalStockCode(entry)
+      if (!code) return String(entry || '').trim()
+      if (labelByCode.has(code)) return labelByCode.get(code)
+      const raw = String(entry || '').trim()
+      return raw && raw !== code ? raw : code
+    })
+    .filter(Boolean)
+}
+
+function formatMergedHoldingSummary(labels = []) {
+  if (labels.length === 0) return ''
+  if (labels.length <= 3) return labels.join('、')
+  return `${labels.slice(0, 3).join('、')} 等 ${labels.length} 檔`
+}
+
+function rebuildBatchUnionDetail(baseDetail, semanticKey, summary) {
+  const detail = String(baseDetail || '').trim()
+  if (!summary) return detail
+  if (semanticKey.startsWith('rev:') || semanticKey.startsWith('earnings:')) {
+    const cleaned = detail.replace(/\s*·\s*關注：.*$/, '').trim()
+    return cleaned ? `${cleaned} · 關注：${summary}` : `關注：${summary}`
+  }
+  if (semanticKey.startsWith('div-season:')) {
+    if (/關注\s+.*?\s+的除權息日程與填息表現/.test(detail)) {
+      return detail.replace(
+        /關注\s+.*?\s+的除權息日程與填息表現/,
+        `關注 ${summary} 的除權息日程與填息表現`
+      )
+    }
+    const cleaned = detail.replace(/\s*·\s*關注：.*$/, '').trim()
+    return cleaned ? `${cleaned} · 關注：${summary}` : `關注：${summary}`
+  }
+  return detail
+}
+
+function mergeBatchUnionEventFields(existing, nextEvent, semanticKey) {
+  const stocks = unionEventStocks(existing?.stocks, nextEvent?.stocks)
+  const labels = extractHoldingLabels([existing, nextEvent], stocks)
+  const summary = formatMergedHoldingSummary(labels)
+  const baseDetail = nextEvent?.detail || existing?.detail || ''
+  const detail = rebuildBatchUnionDetail(baseDetail, semanticKey, summary)
+  return normalizeEventRecord({
+    ...existing,
+    ...nextEvent,
+    id: existing?.id || nextEvent.id,
+    stocks,
+    detail,
+    sub: detail,
+  })
 }
 
 function isAutoCalendarManagedEvent(event) {
@@ -68,10 +231,11 @@ function mergeNewsEvents(setNewsEvents, normalized) {
     const indexById = new Map(current.map((event, index) => [event?.id, index]))
     const indexBySemanticKey = new Map()
     current.forEach((event, index) => {
-      // Never match or overwrite manually created user events by semantic key.
+      // Never match or overwrite manually created user events or news articles by semantic key.
       if (!isAutoCalendarManagedEvent(event)) return
       const semanticKey = buildCanonicalEventSemanticKey(event)
-      if (semanticKey && !indexBySemanticKey.has(semanticKey)) {
+      if (!semanticKey || isNewsLikeEvent(event, semanticKey)) return
+      if (!indexBySemanticKey.has(semanticKey)) {
         indexBySemanticKey.set(semanticKey, index)
       }
     })
@@ -79,15 +243,16 @@ function mergeNewsEvents(setNewsEvents, normalized) {
 
     for (const nextEvent of normalized) {
       const semanticKey = buildCanonicalEventSemanticKey(nextEvent)
+      const nextIsNews = isNewsLikeEvent(nextEvent, semanticKey)
       let existingIndex = indexById.get(nextEvent.id)
-      if (existingIndex == null && semanticKey) {
+      if (existingIndex == null && !nextIsNews && semanticKey) {
         existingIndex = indexBySemanticKey.get(semanticKey)
       }
       if (existingIndex == null) {
         current.push(nextEvent)
         const insertedIndex = current.length - 1
         indexById.set(nextEvent.id, insertedIndex)
-        if (semanticKey && isAutoCalendarManagedEvent(nextEvent)) {
+        if (!nextIsNews && semanticKey && isAutoCalendarManagedEvent(nextEvent)) {
           indexBySemanticKey.set(semanticKey, insertedIndex)
         }
         changed = true
@@ -95,6 +260,8 @@ function mergeNewsEvents(setNewsEvents, normalized) {
       }
 
       const existing = current[existingIndex]
+      // News articles and scheduled calendar events must never overwrite each other.
+      if (isNewsLikeEvent(existing) !== nextIsNews) continue
       // Closed events are historical facts — never rewrite them on refresh.
       if (isClosedEvent(existing)) continue
       // Never downgrade an official dated event back to an estimated fallback record.
@@ -104,11 +271,24 @@ function mergeNewsEvents(setNewsEvents, normalized) {
         Boolean(nextEvent?.estimated) || String(nextEvent?.title || '').includes('（預估）')
       if (!existingEstimated && nextEstimated) continue
 
+      const batchUnion = !nextIsNews && isBatchUnionSemanticKey(semanticKey)
+      const mergedStocks = batchUnion
+        ? unionEventStocks(existing?.stocks, nextEvent?.stocks)
+        : nextEvent.stocks
+      const mergedDetail = batchUnion
+        ? rebuildBatchUnionDetail(
+            nextEvent?.detail || existing?.detail || '',
+            semanticKey,
+            formatMergedHoldingSummary(extractHoldingLabels([existing, nextEvent], mergedStocks))
+          )
+        : nextEvent.detail
+
       const preserveUserPred = existing?.pred && existing.pred !== 'neutral'
       const merged = normalizeEventRecord({
         ...existing,
         ...nextEvent,
         id: existing?.id || nextEvent.id,
+        ...(batchUnion ? { stocks: mergedStocks, detail: mergedDetail, sub: mergedDetail } : {}),
         pred: preserveUserPred ? existing.pred : (nextEvent.pred ?? existing?.pred),
         predReason: preserveUserPred
           ? existing?.predReason || nextEvent.predReason
@@ -254,6 +434,7 @@ export function useAutoEventCalendar({
       const codes = normalizeStockCodes(stockCodes)
       const batches = codes.length > 0 ? chunkStockCodes(codes, batchSize) : [[]]
       const collected = []
+      beginEventCalendarSourceStatusCycle()
       const feedEventsPromise = startNewsFeedEventsRequest({
         stockCodes: codes,
         scope: startedPortfolioId,
@@ -293,3 +474,5 @@ export function useAutoEventCalendar({
 
   return { fetchAutoEvents }
 }
+
+export { dedupeNormalizedEvents, mergeNewsEvents }

@@ -46,6 +46,56 @@ function extractCodes(event) {
   return codes.sort()
 }
 
+const NEWS_SOURCE_SET = new Set([
+  'finmind-news',
+  'vm-news-feed',
+  'news-feed',
+  'cbc-news',
+  'fsc-rss',
+])
+const SCHEDULED_EVENT_SOURCE_SET = new Set([
+  'auto-calendar',
+  'twse-ex-rights',
+  'finmind-dividend',
+  'finmind-capital-reduction',
+  'preannouncements',
+  'dgbas-calendar',
+  'cbc-board',
+  'cbc-fx',
+  'mof-calendar',
+  'market-holidays',
+  'mops',
+])
+const SCHEDULED_EVENT_ID_PREFIX_RE =
+  /^(?:rev|earnings|div-season|dgbas|market-holiday|fomc|cbc-board|cbc-fx|mof-export|twse-ex-rights|finmind-dividend|preann|mops-conf)-/i
+
+/**
+ * News articles (as opposed to scheduled calendar events) must never be merged
+ * into another article or overwrite a scheduled event by semantic key.
+ * @param {any} event
+ * @returns {boolean}
+ */
+export function isNewsRecord(event) {
+  if (!event || typeof event !== 'object') return false
+  const id = String(event.id || '').trim()
+  const recordType = String(event.recordType || '')
+    .trim()
+    .toLowerCase()
+  const type = String(event.type || '')
+    .trim()
+    .toLowerCase()
+  const source = String(event.source || '')
+    .trim()
+    .toLowerCase()
+  if (type === 'news') return true
+  if (source === 'rss' || source.startsWith('rss-')) return true
+  if (NEWS_SOURCE_SET.has(source)) return true
+  // Scheduled calendar records may carry defaulted recordType='news' when legacy pred is absent.
+  if (SCHEDULED_EVENT_SOURCE_SET.has(source) || SCHEDULED_EVENT_ID_PREFIX_RE.test(id)) return false
+  if (recordType === 'news') return true
+  return false
+}
+
 /**
  * @param {any} event
  * @returns {string}
@@ -55,6 +105,7 @@ export function buildCanonicalEventSemanticKey(event) {
   const id = String(event.id || '').trim()
   const date = normalizeDate(event.eventDate || event.date)
   const title = String(event.title || event.label || '').trim()
+  const link = String(event.link || event.url || '').trim()
   const type = String(event.type || '')
     .trim()
     .toLowerCase()
@@ -69,10 +120,24 @@ export function buildCanonicalEventSemanticKey(event) {
     .toLowerCase()
   const codes = extractCodes(event)
 
+  // News records stay keyed strictly by their own id/link — never matched by topic keywords.
+  if (isNewsRecord(event)) {
+    if (id) return `news:id:${id}`
+    if (link) return `news:link:${link}`
+    return `news:${[date, source, title].join('|')}`
+  }
+
   // Monthly revenue: keyed by the stats month (YYYY/MM) so rolled deadlines merge cleanly.
   if (id.startsWith('rev-') || /月營收/.test(title)) {
     const monthMatch = title.match(/(20\d{2})\/(\d{2})/)
     if (monthMatch) return `rev:${monthMatch[1]}/${monthMatch[2]}`
+  }
+
+  // Statutory earnings deadlines: keyed by report period so rolled deadlines/batches merge cleanly.
+  if (id.startsWith('earnings-')) {
+    const periodMatch = title.match(/(20\d{2})\s*(Q[1-4]|H1|年報)/i)
+    if (periodMatch) return `earnings:${periodMatch[1]}:${periodMatch[2].toUpperCase()}`
+    if (title) return `earnings:${title}`
   }
 
   // DGBAS CPI/PPI: keyed by the stats month (YYYY/MM) so corrected dates merge cleanly.

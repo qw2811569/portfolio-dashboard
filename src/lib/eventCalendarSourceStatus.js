@@ -44,20 +44,67 @@ function emit() {
   for (const listener of [...listeners]) listener()
 }
 
+const STATUS_SEVERITY = Object.freeze({
+  empty: 1,
+  ok: 2,
+  failed: 3,
+})
+
+function statusSeverity(entry) {
+  const status = String(entry?.status || '')
+    .trim()
+    .toLowerCase()
+  return STATUS_SEVERITY[/** @type {keyof typeof STATUS_SEVERITY} */ (status)] || 0
+}
+
+function mergeSourceStatusEntry(prevEntry, nextEntry) {
+  if (!prevEntry || typeof prevEntry !== 'object') return nextEntry
+  if (!nextEntry || typeof nextEntry !== 'object') return prevEntry
+  const prevRank = statusSeverity(prevEntry)
+  const nextRank = statusSeverity(nextEntry)
+  if (prevRank > nextRank) return prevEntry
+  if (nextRank > prevRank) return nextEntry
+  const prevCount = toNullableNumber(prevEntry.count)
+  const nextCount = toNullableNumber(nextEntry.count)
+  const mergedCount =
+    prevCount != null && nextCount != null
+      ? Math.max(prevCount, nextCount)
+      : (nextCount ?? prevCount)
+  return {
+    ...prevEntry,
+    ...nextEntry,
+    ...(mergedCount != null ? { count: mergedCount } : {}),
+  }
+}
+
 /**
- * Record `sourceStatus` from an `/api/event-calendar` response payload.
+ * Reset accumulated source health at the start of a new multi-batch refresh cycle.
+ * Within a cycle, `recordEventCalendarSourceStatus` keeps the worst status per source.
+ */
+export function beginEventCalendarSourceStatusCycle() {
+  const changed = Object.keys(currentSourceStatus).length > 0 || currentFinMindMaintenance
+  if (!changed) return
+  currentSourceStatus = {}
+  currentFinMindMaintenance = false
+  emit()
+}
+
+/**
+ * Record `sourceStatus` from an `/api/event-calendar` response payload,
+ * keeping the worst status per source across batches (`failed` > `ok` > `empty`).
  * @param {unknown} payload
  */
 export function recordEventCalendarSourceStatus(payload) {
   const incoming = /** @type {any} */ (payload)?.sourceStatus
   if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) return
-  const maintenance = Boolean(/** @type {any} */ (payload)?.finmindMaintenance)
-  const hasOwnTransportError = Object.prototype.hasOwnProperty.call(incoming, 'event-calendar')
-  const base = { ...currentSourceStatus }
-  if (!hasOwnTransportError && Object.prototype.hasOwnProperty.call(base, 'event-calendar')) {
-    delete base['event-calendar']
+  const maintenance =
+    currentFinMindMaintenance || Boolean(/** @type {any} */ (payload)?.finmindMaintenance)
+  /** @type {Record<string, any>} */
+  const next = { ...currentSourceStatus }
+  for (const [key, entry] of Object.entries(incoming)) {
+    if (!entry || typeof entry !== 'object') continue
+    next[key] = mergeSourceStatusEntry(next[key], entry)
   }
-  const next = { ...base, ...incoming }
   const changed =
     JSON.stringify(next) !== JSON.stringify(currentSourceStatus) ||
     maintenance !== currentFinMindMaintenance

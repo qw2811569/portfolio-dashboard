@@ -3,9 +3,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { __resetNewsFeedRequestCacheForTests } from '../../src/lib/newsPanelHelpers.js'
 import {
   __resetEventCalendarSourceStatusForTests,
+  beginEventCalendarSourceStatusCycle,
+  formatFailedEventSourcesNotice,
   readEventCalendarSourceStatus,
+  recordEventCalendarSourceStatus,
 } from '../../src/lib/eventCalendarSourceStatus.js'
-import { useAutoEventCalendar } from '../../src/hooks/useAutoEventCalendar.js'
+import {
+  dedupeNormalizedEvents,
+  mergeNewsEvents,
+  useAutoEventCalendar,
+} from '../../src/hooks/useAutoEventCalendar.js'
+import { normalizeEventRecord } from '../../src/lib/events.js'
 
 describe('hooks/useAutoEventCalendar.js', () => {
   afterEach(() => {
@@ -530,5 +538,342 @@ describe('hooks/useAutoEventCalendar.js', () => {
       predReason: '擔心通膨偏高',
       estimated: false,
     })
+  })
+
+  it('never merges distinct news articles or overwrites a scheduled event with same-day news', () => {
+    const apply = (prev, batch) => {
+      let state = prev
+      mergeNewsEvents(
+        (updater) => {
+          state = typeof updater === 'function' ? updater(state) : updater
+        },
+        dedupeNormalizedEvents(
+          batch.map((e) =>
+            normalizeEventRecord({
+              ...e,
+              eventDate: e.eventDate || e.date,
+              sourceUpdatedAt: '2026-12-23T10:00:00Z',
+            })
+          )
+        )
+      )
+      return state
+    }
+
+    const newsItem = (id, title, extra = {}) => ({
+      id,
+      date: '2026-12-23',
+      type: 'news',
+      recordType: 'news',
+      source: 'rss-test',
+      title,
+      stocks: ['2330'],
+      link: `https://example.com/${id}`,
+      pred: 'neutral',
+      ...extra,
+    })
+
+    // Two distinct conference news articles on same day stay 2 records
+    const confNews = apply(
+      [],
+      [
+        newsItem('n1', '台積電法說會前瞻：毛利率看 60%'),
+        newsItem('n2', '外資看台積電法說會：目標價上調'),
+      ]
+    )
+    expect(confNews).toHaveLength(2)
+    expect(confNews.map((e) => e.id)).toEqual(['n1', 'n2'])
+
+    // Scheduled MOPS conference + same-day conference news remain 2 separate records; event untouched
+    const scheduled = normalizeEventRecord({
+      id: 'mops-conf-2330-20270114',
+      date: '2027-01-14',
+      eventDate: '2027-01-14',
+      type: 'conference',
+      eventType: 'conference',
+      source: 'mops',
+      title: '台積電(2330) 法說會',
+      link: 'https://mops.twse.com.tw/mops/web/t100sb07_1',
+      stocks: ['2330'],
+      pred: 'up',
+      status: 'pending',
+    })
+    const confAndNews = apply(
+      [scheduled],
+      [newsItem('n3', '台積電法說會登場，股價先跌 2%', { date: '2027-01-14' })]
+    )
+    expect(confAndNews).toHaveLength(2)
+    expect(confAndNews[0]).toMatchObject({
+      id: 'mops-conf-2330-20270114',
+      source: 'mops',
+      title: '台積電(2330) 法說會',
+      link: 'https://mops.twse.com.tw/mops/web/t100sb07_1',
+      pred: 'up',
+    })
+    expect(confAndNews[1]).toMatchObject({
+      id: 'n3',
+      source: 'rss-test',
+      title: '台積電法說會登場，股價先跌 2%',
+    })
+
+    // Two distinct ex-dividend news articles on same day stay 2 records
+    const divNews = apply(
+      [],
+      [
+        newsItem('n4', '聯發科除息 24.5 元，填息行情啟動', {
+          stocks: ['2454'],
+          eventType: 'ex-dividend',
+        }),
+        newsItem('n5', '聯發科除息日外資賣超', {
+          stocks: ['2454'],
+          eventType: 'ex-dividend',
+        }),
+      ]
+    )
+    expect(divNews).toHaveLength(2)
+    expect(divNews.map((e) => e.id)).toEqual(['n4', 'n5'])
+  })
+
+  it('unions stocks and rebuilds holding summary across batches for revenue, dividend-season and earnings deadlines', () => {
+    const apply = (prev, batch) => {
+      let state = prev
+      mergeNewsEvents(
+        (updater) => {
+          state = typeof updater === 'function' ? updater(state) : updater
+        },
+        dedupeNormalizedEvents(batch.map((e) => normalizeEventRecord(e)))
+      )
+      return state
+    }
+
+    const revBatch = (stocks, summary) => [
+      {
+        id: 'rev-2027-01-11',
+        date: '2027-01-11',
+        eventDate: '2027-01-11',
+        type: 'revenue',
+        eventType: 'earnings',
+        source: 'auto-calendar',
+        title: '1/11 公布截止｜2026/12 月營收（遇假日順延）',
+        detail: `原定 1/10，遇假日順延至 1/11 公布截止 · 關注：${summary}`,
+        stocks,
+        status: 'pending',
+        pred: 'neutral',
+      },
+    ]
+
+    let state = []
+    state = apply(
+      state,
+      revBatch(
+        ['2330', '2317', '2454', '2308', '2382'],
+        '台積電(2330)、鴻海(2317)、聯發科(2454) 等 5 檔'
+      )
+    )
+    state = apply(
+      state,
+      revBatch(
+        ['2412', '2881', '2882', '3711', '3231'],
+        '中華電(2412)、富邦金(2881)、國泰金(2882) 等 5 檔'
+      )
+    )
+    state = apply(state, revBatch(['1301', '2002'], '1301、2002'))
+
+    const codesOf = (stocks) =>
+      stocks.map((item) => String(item).match(/\d{4,6}[A-Z]?L?/i)?.[0] || item)
+    expect(state).toHaveLength(1)
+    expect(codesOf(state[0].stocks)).toEqual([
+      '2330',
+      '2317',
+      '2454',
+      '2308',
+      '2382',
+      '2412',
+      '2881',
+      '2882',
+      '3711',
+      '3231',
+      '1301',
+      '2002',
+    ])
+    expect(state[0].detail).toContain('台積電(2330)、鴻海(2317)、聯發科(2454) 等 12 檔')
+    expect(state[0].sub).toBe(state[0].detail)
+
+    // Dividend season & earnings deadline union
+    let seasonState = apply(
+      [],
+      [
+        {
+          id: 'div-season-2027',
+          date: '2027-07-01',
+          eventDate: '2027-07-01',
+          type: 'dividend',
+          eventType: 'ex-dividend',
+          source: 'auto-calendar',
+          title: '2027 除權息旺季開始',
+          detail: '7-8 月為台股除權息旺季，關注 台積電(2330)、鴻海(2317) 的除權息日程與填息表現',
+          stocks: ['2330', '2317'],
+          status: 'pending',
+          pred: 'neutral',
+        },
+        {
+          id: 'earnings-2027-05-17',
+          date: '2027-05-17',
+          eventDate: '2027-05-17',
+          type: 'earnings',
+          eventType: 'earnings',
+          source: 'auto-calendar',
+          title: '2027 Q1 季報公布截止',
+          detail: '原定 5/15，遇假日順延至 5/17 財報公布截止',
+          stocks: ['2330', '2317'],
+          status: 'pending',
+          pred: 'neutral',
+        },
+      ]
+    )
+    seasonState = apply(seasonState, [
+      {
+        id: 'div-season-2027',
+        date: '2027-07-01',
+        eventDate: '2027-07-01',
+        type: 'dividend',
+        eventType: 'ex-dividend',
+        source: 'auto-calendar',
+        title: '2027 除權息旺季開始',
+        detail: '7-8 月為台股除權息旺季，關注 聯發科(2454)、台達電(2308) 的除權息日程與填息表現',
+        stocks: ['2454', '2308'],
+        status: 'pending',
+        pred: 'neutral',
+      },
+      {
+        id: 'earnings-2027-05-17',
+        date: '2027-05-17',
+        eventDate: '2027-05-17',
+        type: 'earnings',
+        eventType: 'earnings',
+        source: 'auto-calendar',
+        title: '2027 Q1 季報公布截止',
+        detail: '原定 5/15，遇假日順延至 5/17 財報公布截止',
+        stocks: ['2454', '2308'],
+        status: 'pending',
+        pred: 'neutral',
+      },
+    ])
+    expect(seasonState).toHaveLength(2)
+    expect(codesOf(seasonState[0].stocks)).toEqual(['2330', '2317', '2454', '2308'])
+    expect(seasonState[0].detail).toContain('台積電(2330)、鴻海(2317)、聯發科(2454) 等 4 檔')
+    expect(codesOf(seasonState[1].stocks)).toEqual(['2330', '2317', '2454', '2308'])
+  })
+
+  it('keeps the worst sourceStatus across batches within one cycle and resets on the next cycle', () => {
+    beginEventCalendarSourceStatusCycle()
+    // Batch 1: finmind-news failed + event-calendar HTTP 500
+    recordEventCalendarSourceStatus({
+      sourceStatus: {
+        'finmind-news': { status: 'failed', label: 'FinMind 新聞' },
+        'event-calendar': { status: 'failed', label: '事件行事曆' },
+      },
+    })
+    // Batch 4: finmind-news ok and response succeeded (no event-calendar error key)
+    recordEventCalendarSourceStatus({
+      sourceStatus: {
+        'finmind-news': { status: 'ok', label: 'FinMind 新聞', count: 2 },
+        'dgbas-calendar': { status: 'ok', label: '主計總處', count: 1 },
+      },
+    })
+    const mid = readEventCalendarSourceStatus().sourceStatus
+    expect(mid['finmind-news'].status).toBe('failed')
+    expect(mid['event-calendar'].status).toBe('failed')
+    expect(formatFailedEventSourcesNotice(mid)).toContain('FinMind 新聞')
+    expect(formatFailedEventSourcesNotice(mid)).toContain('事件行事曆')
+
+    // Next refresh cycle clears prior failures when every source succeeds
+    beginEventCalendarSourceStatusCycle()
+    recordEventCalendarSourceStatus({
+      sourceStatus: {
+        'finmind-news': { status: 'ok', label: 'FinMind 新聞', count: 2 },
+        'dgbas-calendar': { status: 'ok', label: '主計總處', count: 1 },
+      },
+    })
+    const after = readEventCalendarSourceStatus().sourceStatus
+    expect(after['finmind-news'].status).toBe('ok')
+    expect(after['event-calendar']).toBeUndefined()
+    expect(formatFailedEventSourcesNotice(after)).toBe('')
+  })
+
+  it('preserves production-style legacy records (id, prediction, baseline price, and closed record verbatim)', () => {
+    const legacyTracked = normalizeEventRecord({
+      id: 'legacy-div-2330-20261215',
+      date: '2026-12-15',
+      eventDate: '2026-12-15',
+      source: 'finmind-dividend',
+      eventType: 'ex-dividend',
+      title: '台積電(2330) 除息',
+      stocks: ['2330'],
+      status: 'tracking',
+      pred: 'up',
+      predReason: '舊紀錄預測',
+      priceAtEvent: { 2330: 980 },
+      priceAtEventDate: '2026-12-15',
+      priceAtEventBefore: { 2330: 975 },
+    })
+    const legacyClosed = normalizeEventRecord({
+      id: 'rev-2026-12-10',
+      date: '2026-12-10',
+      eventDate: '2026-12-10',
+      source: 'auto-calendar',
+      eventType: 'earnings',
+      title: '12/10 公布｜2026/11 月營收',
+      detail: '已結案原始說明',
+      stocks: ['2330', '2317'],
+      status: 'closed',
+      exitDate: '2026-12-10',
+      actual: 'supported',
+      correct: true,
+    })
+    const closedSnapshot = JSON.stringify(legacyClosed)
+
+    let state = [legacyTracked, legacyClosed]
+    mergeNewsEvents(
+      (updater) => {
+        state = typeof updater === 'function' ? updater(state) : updater
+      },
+      dedupeNormalizedEvents([
+        normalizeEventRecord({
+          id: 'twse-ex-rights-2330-2026-12-15',
+          date: '2026-12-15',
+          eventDate: '2026-12-15',
+          source: 'twse-ex-rights',
+          eventType: 'ex-dividend',
+          title: '台積電(2330) 除息',
+          stocks: ['2330'],
+          status: 'pending',
+          pred: 'neutral',
+        }),
+        normalizeEventRecord({
+          id: 'rev-2026-12-11',
+          date: '2026-12-11',
+          eventDate: '2026-12-11',
+          source: 'auto-calendar',
+          eventType: 'earnings',
+          title: '12/11 公布截止｜2026/11 月營收（遇假日順延）',
+          detail: '新版說明',
+          stocks: ['2330', '2454'],
+          status: 'pending',
+          pred: 'neutral',
+        }),
+      ])
+    )
+
+    expect(state).toHaveLength(2)
+    expect(state[0]).toMatchObject({
+      id: 'legacy-div-2330-20261215',
+      pred: 'up',
+      predReason: '舊紀錄預測',
+      priceAtEvent: { 2330: 980 },
+      priceAtEventDate: '2026-12-15',
+      priceAtEventBefore: { 2330: 975 },
+    })
+    expect(JSON.stringify(state[1])).toBe(closedSnapshot)
   })
 })

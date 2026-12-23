@@ -447,4 +447,22 @@ describe('B-fix-13 Batch 1A full-page checks (P-5, P-19)', () => {
 
     expect(dash().textContent || '').not.toContain('已超過個人目標')
   })
+
+  it('H-1: renders a stop-loss badge on every triggered holding in both spectrum and agate views', async () => {
+    await openPages({ holdings: STOCKS })
+
+    expect(within(hold()).getByTestId('holdings-glance-header-summary')).toHaveTextContent(
+      '2 檔觸發停損'
+    )
+    const spectrumBadges = [
+      ...hold().querySelectorAll('[data-testid^="holdings-glance-spectrum-bar-"]'),
+    ].filter((el) => el.textContent?.includes('停損'))
+    expect(spectrumBadges).toHaveLength(2)
+
+    await tap(within(hold()).getByTestId('holdings-glance-view-switcher-agate'))
+    const agateBadges = [
+      ...hold().querySelectorAll('[data-testid^="holdings-glance-agate-row-"]'),
+    ].filter((el) => el.textContent?.includes('停損'))
+    expect(agateBadges).toHaveLength(2)
+  })
 })

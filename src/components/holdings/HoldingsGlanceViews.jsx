@@ -3,11 +3,11 @@ import { useMemo, useState } from 'react'
 import { AsOfLabel } from '../common/AsOfLabel.jsx'
 import {
   buildHoldingGlanceRows,
+  collectDangerHoldings,
   formatSignedMoney,
   formatSignedPct,
   normalizeHoldingCode,
   resolveChampionHolding,
-  resolveDangerHolding,
 } from '../../lib/holdingsGlanceMetrics.js'
 import { isMissingPriceLike, MISSING_METRIC_LABEL } from '../../lib/holdingDisplayMetrics.js'
 import { hasDayQuote, summarizeDayValuation } from '../../lib/dayValuation.js'
@@ -100,9 +100,9 @@ function openHolding(onOpenDetail, code) {
   onOpenDetail(normalizedCode)
 }
 
-function resolveTone(row, championCode, dangerCode) {
+function resolveTone(row, championCode, dangerCodes) {
+  if (dangerCodes.has(row.code)) return 'danger'
   if (row.code === championCode) return 'champ'
-  if (row.code === dangerCode) return 'danger'
   const pnl = getNullableMetricPnl(row)
   if (pnl == null) return 'flat'
   if (pnl > 0) return 'pos'
@@ -122,9 +122,12 @@ export function SpectrumView({
   const [hoveredCode, setHoveredCode] = useState('')
   const sortedRows = useMemo(() => [...rows].sort(comparePctAsc), [rows])
   const champion = resolveChampionHolding(holdings, metricMode, dailyReport)
-  const danger = resolveDangerHolding(holdings)
+  const dangerCodes = new Set(
+    collectDangerHoldings(holdings)
+      .map((item) => normalizeHoldingCode(item?.code))
+      .filter(Boolean)
+  )
   const championCode = normalizeHoldingCode(champion?.code)
-  const dangerCode = normalizeHoldingCode(danger?.code)
   const maxMarket = Math.max(0, ...sortedRows.map((row) => toNullableNumber(row.marketValue) ?? 0))
   const maxDailyPct = Math.max(0, ...sortedRows.map((row) => Math.abs(getMetricPct(row))))
   const cap = isTodayMode(metricMode) && maxDailyPct > 0 ? maxDailyPct * 1.08 : 45
@@ -169,7 +172,7 @@ export function SpectrumView({
               ? Math.sqrt(toNullableNumber(row.marketValue) ?? 0) / Math.sqrt(maxMarket)
               : 0
           const width = 3 + marketRatio * 8
-          const tone = resolveTone(row, championCode, dangerCode)
+          const tone = resolveTone(row, championCode, dangerCodes)
           const showCallout = tone === 'champ' || tone === 'danger' || hoveredCode === row.code
           const align = x > 84 ? 'right' : x < 16 ? 'left' : 'center'
           const calloutTop = up
@@ -253,11 +256,11 @@ function AgateHead() {
   )
 }
 
-function AgateRow({ row, dangerCode = '', onOpenDetail, registerDetailTriggerRef }) {
+function AgateRow({ row, isDanger = false, onOpenDetail, registerDetailTriggerRef }) {
   const pnl = getNullableMetricPnl(row)
   const pct = getNullableMetricPct(row)
   const positive = pnl != null && pnl > 0
-  const danger = row.code === dangerCode
+  const danger = Boolean(isDanger)
   const tone = danger ? 'danger' : pnl == null || pnl === 0 ? 'flat' : positive ? 'pos' : 'neg'
   const staleAsOf = !hasDayQuote(row.holding) ? formatAsOfMonthDay(row.holding?.asOf) : null
 
@@ -301,7 +304,11 @@ function AgateView({
   const sortedRows = useMemo(() => [...rows].sort(comparePnlDesc), [rows])
   const half = Math.ceil(sortedRows.length / 2)
   const columns = [sortedRows.slice(0, half), sortedRows.slice(half)]
-  const dangerCode = normalizeHoldingCode(resolveDangerHolding(holdings)?.code)
+  const dangerCodes = new Set(
+    collectDangerHoldings(holdings)
+      .map((item) => normalizeHoldingCode(item?.code))
+      .filter(Boolean)
+  )
   const valuation = summarizeDayValuation(holdings)
   const quotedRows = sortedRows.filter(
     (row) => !isMissingPriceLike(row.holding) && hasDayQuote(row.holding)
@@ -351,7 +358,7 @@ function AgateView({
           <AgateRow
             key={row.code}
             row={row}
-            dangerCode={dangerCode}
+            isDanger={dangerCodes.has(row.code)}
             onOpenDetail={onOpenDetail}
             registerDetailTriggerRef={registerDetailTriggerRef}
           />
@@ -364,7 +371,7 @@ function AgateView({
           <AgateRow
             key={row.code}
             row={row}
-            dangerCode={dangerCode}
+            isDanger={dangerCodes.has(row.code)}
             onOpenDetail={onOpenDetail}
             registerDetailTriggerRef={registerDetailTriggerRef}
           />

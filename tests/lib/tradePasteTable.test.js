@@ -2,14 +2,24 @@
 // are made up. The promise under test: a line is read as it was meant, or refused with a reason, or its
 // row says what is wrong with it. It is never wrong without a word.
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseTradesFromText } from '../../src/lib/tradeParser.js'
+import { normalizeTradeParseResult } from '../../src/lib/tradeParseUtils.js'
 import {
   buildTradeKnowledge,
+  checkAssumedDate,
   checkTradeRows,
   isApplicableTradeRow,
   isKnownTradeCode,
 } from '../../src/lib/tradeRowCheck.js'
+
+const callAiImage = vi.fn()
+vi.mock('../../api/_lib/ai-provider.js', async (importActual) => ({
+  ...(await importActual()),
+  callAiImage: (...args) => callAiImage(...args),
+  ensureAiConfigured: () => ({ provider: 'anthropic' }),
+}))
+const { default: parseHandler } = await import('../../api/parse.js')
 
 // A Wednesday.
 const TODAY = '2026/12/23'
@@ -30,7 +40,6 @@ const HOLDINGS = [
   ['00632R', '元大台灣50反1', 3.45],
 ].map(([code, name, price]) => ({ code, name, price, qty: 20000 }))
 const known = buildTradeKnowledge({ today: TODAY, holdings: HOLDINGS })
-const isDateAssumed = (problem) => problem.startsWith('沒寫成交日，先當成今天')
 
 function read(text) {
   let parsed
@@ -46,6 +55,7 @@ function read(text) {
   return {
     trades: parsed.trades,
     problems: checkTradeRows(parsed.trades, known, parsed.rowWarnings),
+    dateQuestion: checkAssumedDate(parsed.trades, known),
     refusals: parsed.rowWarnings.flatMap((warning) => warning.issues),
   }
 }
@@ -388,12 +398,66 @@ const READ = [
     '代號,名稱,買賣,股數,價格\n2330,台積電,買,1000,950\n\n2317,鴻海,賣,230,2000',
     '買進 2330 1000 950',
   ],
+  // A sale of that many shares fits the 20,000 held, and of that many lots does not.
+  ['賣 00919 23.50 10,000', '賣出 00919 10000 23.5'],
+  ['賣出　００９１９　１０，０００　２３．５０', '賣出 00919 10000 23.5'],
+  ['2330 -1000 950', '賣出 2330 1000 950'],
+  ['賣 2330 -1,000 950.00', '賣出 2330 1000 950'],
+  ['賣出 2330 台積電 價格 950.00 數量 1,000', '賣出 2330 1000 950'],
+  ['sell 1000 2330 @ 950', '賣出 2330 1000 950'],
+  // A stated total that equals quantity times price.
+  ['買進 2330 數量 1000 價格 950 金額 951,354', '買進 2330 1000 950'],
+  // Two fills on one line.
+  [
+    '12/22 買進 2330 1張 950元、1張 950元',
+    '買進 2330 1000 950 2026/12/22',
+    '買進 2330 1000 950 2026/12/22',
+  ],
+  ['買 2330 1張 950 / 1張 951', '買進 2330 1000 950', '買進 2330 1000 951'],
+  ['買 2330 1張 950 第2筆 1張 951', '買進 2330 1000 950', '買進 2330 1000 951'],
+  ['賣出 2330 台積電 950元 2張，951.5元 500股', '賣出 2330 2000 950', '賣出 2330 500 951.5'],
+  ['買進 2330 1張 950元 1000股 950,000元', '買進 2330 1000 950'],
+  // A status or note cell.
+  [
+    '代號\t名稱\t買賣\t股數\t價格\t狀態\n2330\t台積電\t買\t1000\t950\t部分成交\n2317\t鴻海\t賣\t2000\t230\t全部成交',
+    '買進 2330 1000 950',
+    '賣出 2317 2000 230',
+  ],
+  [
+    '代號,買賣,股數,價格,備註\n2330,買,1000,950,委託書號 A0001\n2317,賣,2000,230,委託已成交',
+    '買進 2330 1000 950',
+    '賣出 2317 2000 230',
+  ],
+  // Quantity columns.
+  ['代號,買賣,成交價,股數\n2330,買,950,"2,000"', '買進 2330 2000 950'],
+  ['代號,買賣,成交價,股數\n2330,買,950,2000,,', '買進 2330 2000 950'],
+  ['代號\t買賣\t張數\t零股股數\t成交價\n2330\t買\t1\t500\t950', '買進 2330 1500 950'],
+  ['代號\t買賣\t張數\t零股股數\t成交價\n2330\t買\t\t500\t950', '買進 2330 500 950'],
+  ['代號\t買賣\t張數\t零股股數\t成交價\n2330\t買\t1\t-\t950', '買進 2330 1000 950'],
+  ['代號 買賣 張數 零股股數 成交價\n2330 買 1 500 950', '買進 2330 1500 950'],
+  [
+    '代號\t買賣\t累計成交股數\t本次成交股數\t成交價\n2330\t買\t3000\t1000\t950',
+    '買進 2330 1000 950',
+  ],
+  ['代號\t買賣\t累計成交股數\t成交股數\t成交價\n2330\t買\t3000\t1000\t950', '買進 2330 1000 950'],
+  ['代號\t買賣\t張數\t股數\t成交價\n2330\t買\t2\t2000\t950', '買進 2330 2000 950'],
+  // A heading for another day ends the date above it, and the day of printing is not a trade date.
+  ...['今天', '昨天', '12.22', '1222', '星期二', '週二 成交'].map((heading) => [
+    `12/21\n買進 2330 1張 950\n${heading}\n賣出 2317 1張 230`,
+    '買進 2330 1000 950 2026/12/21',
+    '賣出 2317 1000 230',
+  ]),
+  ...['列印日期：2026/12/22', '製表日 2026/12/22', '列印時間：2026/12/22 15:30'].map((printed) => [
+    `${printed}\n代號 名稱 買賣 股數 價格\n2330 台積電 買 1000 950`,
+    '買進 2330 1000 950',
+  ]),
 ]
 
 // The row asks to be looked at. The second item is what the line means, where it has one meaning.
 const FLAGGED = [
-  ['賣 00919 23.50 10,000', '賣出 00919 10000 23.5'],
   ['2330 台積電 買進 950.00 1,000', '買進 2330 1000 950'],
+  // Two fills, and only the first one has a unit.
+  ['買進 2330 股數 500股 價格 950 股數 600 價格 951', '買進 2330 500 950', '買進 2330 600 951'],
   ['您的委託已成交：買進 台積電(2330) 1張 成交價950元 成交時間09:05:32', '買進 2330 1000 950'],
   ['元大證券成交回報:2330台積電 現買 成交1張 成交價950元 時間09:10:22', '買進 2330 1000 950'],
   ['凱基證券 成交通知 帳號1234567 台積電(2330) 買進 1000股 價格950', '買進 2330 1000 950'],
@@ -407,14 +471,12 @@ const FLAGGED = [
   ['昨天買進 2330 1張 950', '買進 2330 1000 950 2026/12/22'],
   ['2330 1張 950 買 1/5', '買進 2330 1000 950 2026/01/05'],
   ['2026/12/22 09:05:01 2330 台積電 現買 1000 950.0', '買進 2330 1000 950 2026/12/22'],
-  ['賣出　００９１９　１０，０００　２３．５０', '賣出 00919 10000 23.5'],
   ['零股 2330 買 5 1085.0', '買進 2330 5 1085'],
   ['買 2330 100 @ 1085', '買進 2330 100 1085'],
   ['買 2330 1085.0*100', '買進 2330 100 1085'],
   ['買 6669 緯穎 2850 1張', '買進 6669 1000 2850'],
   ['緯穎 6669 買 1張 2850', '買進 6669 1000 2850'],
   ['大立光 賣 2張 2400 (3008)', '賣出 3008 2000 2400'],
-  ['2330 -1000 950', '賣出 2330 1000 950'],
   ['12/22/26 買進 2330 1張 950', '買進 2330 1000 950 2026/12/22'],
   ['12/31 買進 2330 1張 950', '買進 2330 1000 950 2025/12/31'],
   ['2026/12/22 2026/12/24 買進 2330 1張 950', '買進 2330 1000 950 2026/12/22'],
@@ -497,7 +559,6 @@ const FLAGGED = [
   ['現買 2330 台積電 1,000 95.00 95,000', '買進 2330 1000 95'],
   ['買 00919 10,000 23.15 231,500 329', '買進 00919 10000 23.15'],
   ['買 2330 100 1000.0 100000 142', '買進 2330 100 1000'],
-  ['賣 2330 -1,000 950.00', '賣出 2330 1000 950'],
   ['買進 2330 (1,000) 950.00'],
   ['2330 | 台積電 | 買進 | 1,000 | 950.00', '買進 2330 1000 950'],
   ['2330、台積電、買進、1000股、950元', '買進 2330 1000 950'],
@@ -514,7 +575,6 @@ const FLAGGED = [
   ['買進 030001 元大購01 10張 1.25', '買進 030001 10000 1.25'],
   ['賣出 03001P 群益售01 10張 0.85', '賣出 03001P 10000 0.85'],
   ['買進 2330 1000 股 @950.00 TWD', '買進 2330 1000 950'],
-  ['sell 1000 2330 @ 950', '賣出 2330 1000 950'],
   ['2330 加買 1張 950', '買進 2330 1000 950'],
   ['2330 沒買 1張 950'],
   ['2330 不買 1張 950'],
@@ -566,7 +626,6 @@ const FLAGGED = [
   ['2330買1000@950', '買進 2330 1000 950'],
   ['賣 00919 23.5 10', '賣出 00919 10 23.5'],
   ['賣 2330 1張 950 停利', '賣出 2330 1000 950'],
-  ['賣出 2330 台積電 價格 950.00 數量 1,000', '賣出 2330 1000 950'],
   ['賣 030001 元大購01 5 1.25', '賣出 030001 5 1.25'],
   ['賣 030001 1.25 5000', '賣出 030001 5000 1.25'],
   ['114/12/30 2330 台積電 買進 1張 950', '買進 2330 1000 950 2025/12/30'],
@@ -582,6 +641,14 @@ const FLAGGED = [
   ['買進 1216 統一 1張 75', '買進 1216 1000 75'],
   ['買進 7999 1張 950', '買進 7999 1000 950'],
   ['代號,名稱,買賣,股數(張),單位,價格\n2330,台積電,買,2000,股,950', '買進 2330 2000 950'],
+  // 張數 in a sentence is not a unit for the lines under it.
+  ['今日張數如下\n買進 2330 500 @ 950', '買進 2330 500 950'],
+  // Two quantity columns that disagree, and no name to choose by.
+  ['代號\t買賣\t股數\t累計成交股數\t成交價\n2330\t買\t3000\t1000\t950', '買進 2330 1000 950'],
+  ['代號\t買賣\t張數\t股數\t成交價\n2330\t買\t1\t500\t950', '買進 2330 500 950'],
+  ['代號\t買賣\t本次成交股數\t成交股數\t成交價\n2330\t買\t1000\t3000\t950', '買進 2330 3000 950'],
+  // Both readings of a small sale fit what is held.
+  ['賣 2330 5 950.5', '賣出 2330 5000 950.5'],
 ]
 
 // A row is offered with a blank or without a direction. It cannot be applied as it stands.
@@ -607,11 +674,7 @@ const INCOMPLETE = [
   '買進 2330 1000股 一千元',
   '買進 2330 1000股 9百5',
   '買進 2330 1k 950.5',
-  '買 2330 1張 950 第2筆 1張 951',
-  '買 2330 1張 950, 2317 1張 230',
   '買 2330 2317 各1張 950 230',
-  '買進 2330 台積電 1張 950 買進 2317 鴻海 1張 230',
-  '買進 2330 1張950 2317 1張230',
   '買進 2330 1張 950 均攤 940',
   '買進 2330 1張 停損 900',
   '買進 2330 1張 停損900',
@@ -765,43 +828,68 @@ const REFUSED = [
   '買進 2330 台積電 5 950',
   '買進 台積電 1,000股 950 2330',
   '2330 台積電 現股當沖 賣 1張 950 買 1張 940',
-  '買 2330 1張 950 / 1張 951',
   '代號,名稱,買賣,股數,價格\n2330,台積電,買,23.5,1000',
   '買進 2330 第2張 950',
   '買 2330 3,000.00 950',
   '委託賣出 2330 1張 950',
 ]
 
+// Refused, with these words in the reason.
+const REFUSED_BECAUSE = [
+  // Which price goes with which quantity is a guess here.
+  ['買進 2330 1張 950元 951元 1張', '請一筆一行'],
+  // Two pairs that are not two plain fills of one stock.
+  ...[
+    '買 2330 1張 950, 2317 1張 230',
+    '買進 2330 台積電 1張 950 買進 2317 鴻海 1張 230',
+    '買進 2330 1張950 2317 1張230',
+    '買進 2330 1張 950元，已成交 1張 950元',
+    '買進 2330 1張 950元 (1000股 950元)',
+    '買進 2330 1張 950元、1張 951元 手續費 2,707',
+    '買 2330 1張 950、1張 951、1張 952',
+  ].map((text) => [text, '請一筆一行']),
+  ...['已取消', '委託失敗', '未成交', '已刪單', '退單', '預約中', '委託中'].map((status) => [
+    `代號\t名稱\t買賣\t股數\t價格\t狀態\n2330\t台積電\t買\t1000\t950\t${status}`,
+    `「${status}」`,
+  ]),
+  ['代號,買賣,股數,價格,備註\n2330,買,1000,950,客戶取消', '「客戶取消」'],
+  ['代號 買賣 股數 價格 委託狀態\n2330 買 1000 950 委託成功', '「委託成功」'],
+  ['代號,買賣,成交價,股數\n2330,買,950,2,000', '請用引號包起來'],
+  ['代號,買賣,成交價,股數,\n2330,買,950,2,000', '請用引號包起來'],
+]
+
 const ABOUT = {
   action: /沒讀懂|這筆寫的是/,
   code: /代號|這筆寫的是/,
-  qty: /張或股|不是整數|比持有的|寫的金額|沒讀懂|沒讀到/,
+  qty: /張或股|不是整數|比持有的|寫的金額|沒讀懂|沒讀到|對不上/,
   price: /每股|寫的金額|沒讀懂|沒讀到/,
   date: /成交日|股市沒開|日期無法解析/,
 }
 
 describe('pasted trade lines', () => {
   it.each(READ)('reads %j', (text, ...meaning) => {
-    const { trades, problems } = read(text)
+    const { trades, problems, dateQuestion } = read(text)
     expect(trades.map(say)).toEqual(meaning)
-    expect(problems.flat().filter((problem) => !isDateAssumed(problem))).toEqual([])
-    // Only a date that was written goes without a question.
-    trades.forEach((trade, index) => {
-      expect(problems[index].length > 0).toBe(Boolean(trade.dateAssumed))
-    })
+    expect(problems.flat()).toEqual([])
+    // Only a date that was written goes without a question, and it is one question for all rows.
+    const undated = trades.filter((trade) => trade.dateAssumed).length
+    expect(dateQuestion?.problems ?? []).toEqual(
+      undated > 0 ? [`有 ${undated} 筆沒寫成交日，先當成今天 ${TODAY}`] : []
+    )
   })
 
   it.each(FLAGGED)('asks about %j', (text, ...meaning) => {
-    const { trades, problems } = read(text)
+    const { trades, problems, dateQuestion } = read(text)
     expect(trades.length).toBeGreaterThan(0)
-    expect(problems.flat().filter((problem) => !isDateAssumed(problem))).not.toEqual([])
+    expect(problems.flat()).not.toEqual([])
     meaning.forEach((line, index) => {
       const [action, code, qty, price, date = TODAY] = line.split(' ')
       const meant = { action, code, qty, price, date }
       for (const field of Object.keys(meant)) {
         if (String(trades[index][field]) === meant[field]) continue
         // What was read wrongly is named. A general "look at this row" is not enough.
-        expect(problems[index].join('\n'), field).toMatch(ABOUT[field])
+        const aboutDate = trades[index].dateAssumed ? dateQuestion.problems : []
+        expect([...problems[index], ...aboutDate].join('\n'), field).toMatch(ABOUT[field])
       }
     })
   })
@@ -819,6 +907,12 @@ describe('pasted trade lines', () => {
     expect(refusals.join('')).not.toBe('')
   })
 
+  it.each(REFUSED_BECAUSE)('refuses %j and says %s', (text, reason) => {
+    const { trades, refusals } = read(text)
+    expect(trades).toEqual([])
+    expect(refusals.join('')).toContain(reason)
+  })
+
   it.each([
     ['代號 名稱 買賣 價格 股數\n2330 台積電 買 950 2000\n\n買 2317 2000 230', '第 4 行讀不出來'],
     ['代號,名稱,買賣,股數,價格\n2330,台積電,買,1000,950\n\n2317,鴻海,賣,230,2000', '請補一行表頭'],
@@ -826,5 +920,156 @@ describe('pasted trade lines', () => {
     const { trades, refusals } = read(text)
     expect(trades.map((trade) => trade.code)).toEqual(['2330'])
     expect(refusals.join('')).toContain(reason)
+  })
+})
+
+// The answer of a faked AI, through the real server function and then the reader in the browser.
+async function readScreenshot(answer) {
+  callAiImage.mockResolvedValueOnce({ content: [{ type: 'text', text: JSON.stringify(answer) }] })
+  const res = {
+    statusCode: 200,
+    setHeader() {},
+    status(code) {
+      this.statusCode = code
+      return this
+    },
+    json(payload) {
+      this.payload = JSON.parse(JSON.stringify(payload))
+      return this
+    },
+  }
+  await parseHandler({ method: 'POST', body: { base64: 'ZmFrZS1pbWFnZQ==' } }, res)
+  const parsed = normalizeTradeParseResult(res.payload, TODAY)
+  return {
+    status: res.statusCode,
+    server: res.payload,
+    parsed,
+    trades: parsed.trades,
+    problems: checkTradeRows(parsed.trades, known, parsed.rowWarnings),
+    dateQuestion: checkAssumedDate(parsed.trades, known),
+    refusals: parsed.rowWarnings.flatMap((warning) => warning.issues),
+  }
+}
+
+describe('screenshots', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date('2026-12-23T06:00:00Z'), toFake: ['Date'] })
+    vi.spyOn(console, 'debug').mockImplementation(() => {})
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  const row = (patch) => ({
+    code: '2330',
+    name: '台積電',
+    action: 'buy',
+    price: 950,
+    quantity: 1000,
+    cost: null,
+    pnl: null,
+    note: null,
+    ...patch,
+  })
+  const FIVE = [
+    row({ quantity: 1, unit: '張', amount: 950000 }),
+    row({ code: '2317', name: '鴻海', action: 'sell', price: 230, quantity: 2, unit: '張' }),
+    row({ code: '2454', name: '聯發科', price: 1250, quantity: 100, unit: '股', amount: 125178 }),
+    row({ code: '00919', name: '群益台灣精選高息', price: '23.10', quantity: '5,000', unit: '股' }),
+    row({ code: '2308', name: '台達電', action: 'sell', price: 1085, quantity: 3, unit: '張' }),
+  ]
+  const QTYS = [1000, 2000, 100, 5000, 3000]
+
+  it('asks nothing about five trades with the date and the unit printed', async () => {
+    const { trades, problems, dateQuestion } = await readScreenshot({
+      trades: FIVE.map((trade) => ({ ...trade, date: '115/12/22' })),
+    })
+    expect(trades.map((trade) => trade.qty)).toEqual(QTYS)
+    expect(trades.every((trade) => trade.date === '2026/12/22')).toBe(true)
+    expect(problems.flat()).toEqual([])
+    expect(dateQuestion).toBeNull()
+  })
+
+  it('asks one question about five trades without a printed date', async () => {
+    const { trades, problems, dateQuestion } = await readScreenshot({
+      trades: FIVE.map((trade) => ({ ...trade, date: null })),
+    })
+    expect(trades.map((trade) => trade.qty)).toEqual(QTYS)
+    expect(problems.flat()).toEqual([])
+    expect(dateQuestion.problems).toEqual([`有 5 筆沒寫成交日，先當成今天 ${TODAY}`])
+  })
+
+  it('takes today from Taiwan, though the server runs on UTC', async () => {
+    vi.stubEnv('TZ', 'UTC')
+    vi.setSystemTime(new Date('2026-12-22T20:00:00Z'))
+    const { trades, dateQuestion } = await readScreenshot({ trades: [row({ date: null })] })
+    vi.unstubAllEnvs()
+    expect(trades[0].date).toBe(TODAY)
+    expect(dateQuestion.problems).toEqual([`有 1 筆沒寫成交日，先當成今天 ${TODAY}`])
+  })
+
+  it('keeps the marks for what was assumed, however often the rows are read again', async () => {
+    const { server, parsed, problems } = await readScreenshot({
+      trades: [row({ quantity: 2, date: '12/22' }), row({ quantity: 2, unit: null, date: null })],
+    })
+    expect(problems).toEqual([
+      ['數量沒寫張或股，先當成 2 股（1 張是 1,000 股）'],
+      ['數量沒寫張或股，先當成 2 股（1 張是 1,000 股）'],
+    ])
+    expect(parsed.trades.map((trade) => Boolean(trade.dateAssumed))).toEqual([false, true])
+    expect(parsed.trades).toMatchObject(server.trades.map(({ qty, date }) => ({ qty, date })))
+    expect(normalizeTradeParseResult(parsed, '2026/12/25').trades).toEqual(parsed.trades)
+  })
+
+  it('reads an older answer, which has none of the three new fields', async () => {
+    const { trades, problems, dateQuestion } = await readScreenshot({ trades: [row({})] })
+    expect(trades.map(say)).toEqual(['買進 2330 1000 950'])
+    expect(problems.flat()).toEqual(['數量沒寫張或股，先當成 1,000 股（1 張是 1,000 股）'])
+    expect(dateQuestion.problems).toHaveLength(1)
+  })
+
+  it.each([
+    [{ quantity: 1000, amount: 951354 }, []],
+    [{ quantity: 2, amount: 1900 }, []],
+    [{ action: 'sell', quantity: 500 }, []],
+    [{ action: 'sell', quantity: 20 }, ['數量沒寫張或股']],
+    [{ quantity: 500 }, ['數量沒寫張或股']],
+    [{ quantity: 2, amount: 1900000 }, ['數量沒寫張或股', '寫的金額是 1,900,000 元']],
+  ])('settles the unit of %j from what is known', async (patch, questions) => {
+    const { problems } = await readScreenshot({ trades: [row({ ...patch, date: '12/22' })] })
+    expect(problems[0]).toHaveLength(questions.length)
+    questions.forEach((question, index) => expect(problems[0][index]).toContain(question))
+  })
+
+  it('leaves out a row whose note says it was not filled, and says why', async () => {
+    const { trades, refusals } = await readScreenshot({
+      trades: [
+        row({ note: '委託已取消' }),
+        row({ note: '部分成交', unit: '股' }),
+        row({ note: '委託中' }),
+      ],
+    })
+    expect(trades).toHaveLength(1)
+    expect(refusals.join()).toContain('「委託已取消」')
+    expect(refusals.join()).toContain('「委託中」')
+  })
+
+  it('says why when that leaves no trade at all', async () => {
+    const { status, trades, refusals } = await readScreenshot({
+      trades: [row({ note: '委託失敗' })],
+    })
+    expect([status, trades]).toEqual([200, []])
+    expect(refusals.join()).toContain('「委託失敗」')
+  })
+
+  it('writes a code in capitals, so it stays one holding', async () => {
+    const { trades, problems } = await readScreenshot({
+      trades: [
+        row({ code: '00632r', name: '元大台灣50反1', price: 3.45, unit: '股', date: '12/22' }),
+      ],
+    })
+    expect(trades[0].code).toBe('00632R')
+    expect(problems[0]).toEqual([])
   })
 })

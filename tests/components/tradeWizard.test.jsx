@@ -13,6 +13,13 @@ import {
   TRADE_BLOCK_REASON_UNCONFIRMED,
 } from '../../src/components/trade/tradeMessages.js'
 
+const callAiImage = vi.fn()
+vi.mock('../../api/_lib/ai-provider.js', async (importActual) => ({
+  ...(await importActual()),
+  callAiImage: (...args) => callAiImage(...args),
+  ensureAiConfigured: () => ({ provider: 'anthropic' }),
+}))
+
 // These cases exercise an already-acknowledged wizard. A fixed calendar date
 // silently turns into an expired acknowledgement once the 90-day window passes.
 const ACKED_AT = new Date().toISOString()
@@ -47,10 +54,12 @@ function mockMatchMedia(matches) {
   })
 }
 
-// The owner ticks every row the check asks about, then goes on. Tests about something else use this.
+// The owner ticks the shared date and every row the check asks about, then goes on. Tests about something else use this.
 function checkRowsAndPreview() {
-  for (const box of screen.queryAllByTestId('trade-row-check')) {
-    if (!box.checked) fireEvent.click(box)
+  for (const testId of ['trade-batch-date-check', 'trade-row-check']) {
+    for (const box of screen.queryAllByTestId(testId)) {
+      if (!box.checked) fireEvent.click(box)
+    }
   }
   fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
 }
@@ -1314,10 +1323,10 @@ describe('components/TradeWizard', () => {
       fireEvent.click(screen.getByTestId('trade-wizard-parse-text-btn'))
     }
 
-    function Host({ onChange }) {
-      const [holdings, setHoldings] = useState([
-        { code: '2330', name: '台積電', qty: 5000, cost: 900, price: 950 },
-      ])
+    const HELD = [{ code: '2330', name: '台積電', qty: 5000, cost: 900, price: 950 }]
+
+    function Host({ onChange, held = HELD, toSlashDate = () => '2026/12/24' }) {
+      const [holdings, setHoldings] = useState(held)
       const [tradeLog, setTradeLog] = useState([])
       useEffect(() => onChange({ holdings, tradeLog }), [holdings, onChange, tradeLog])
       return (
@@ -1327,7 +1336,7 @@ describe('components/TradeWizard', () => {
           tradeLog={tradeLog}
           setHoldings={setHoldings}
           setTradeLog={setTradeLog}
-          toSlashDate={() => '2026/12/24'}
+          toSlashDate={toSlashDate}
           disclaimerAckedAt={ACKED_AT}
         />
       )
@@ -1452,6 +1461,187 @@ describe('components/TradeWizard', () => {
         )
         expect(screen.getByTestId('trade-row-read-warning')).toHaveTextContent('差超過 25%')
         expect(next()).toBeDisabled()
+      })
+    })
+
+    describe('third review', () => {
+      const next = () => screen.getByTestId('trade-wizard-to-preview')
+      const boxes = () => screen.queryAllByRole('checkbox')
+      const rows = () => screen.getAllByTestId('trade-wizard-trade-row')
+      const apply = async (onChange) => {
+        fireEvent.click(next())
+        fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+        await screen.findByTestId('trade-wizard-applied')
+        return onChange.mock.lastCall[0]
+      }
+
+      // The picture goes through the real server function. Only the AI behind it is made up.
+      const readPicture = async (trades) => {
+        vi.spyOn(console, 'debug').mockImplementation(() => {})
+        const { default: handler } = await import('../../api/parse.js')
+        callAiImage.mockResolvedValueOnce({
+          content: [{ type: 'text', text: JSON.stringify({ trades }) }],
+        })
+        global.fetch = vi.fn(async (_url, { body }) => {
+          const res = {
+            statusCode: 200,
+            setHeader() {},
+            status(code) {
+              this.statusCode = code
+              return this
+            },
+            json(payload) {
+              this.payload = JSON.stringify(payload)
+            },
+          }
+          await handler({ method: 'POST', body: JSON.parse(body) }, res)
+          return { ok: res.statusCode === 200, json: async () => JSON.parse(res.payload) }
+        })
+        fireEvent.change(screen.getByTestId('trade-wizard-file-input'), {
+          target: { files: [new File(['fake'], 'trade.png', { type: 'image/png' })] },
+        })
+        fireEvent.click(screen.getByRole('button', { name: '解析截圖' }))
+        await screen.findByTestId('trade-parse-results')
+      }
+
+      const FIVE = [
+        ['2330', '台積電', 'buy', 950, 1, '張'],
+        ['2317', '鴻海', 'sell', 230, 2, '張'],
+        ['2454', '聯發科', 'buy', 1250, 100, '股'],
+        ['00919', '群益台灣精選高息', 'buy', 23.1, 5000, '股'],
+        ['2308', '台達電', 'sell', 1085, 3, '張'],
+      ].map(([code, name, action, price, quantity, unit]) => ({
+        ...{ code, name, action, price, quantity, unit, date: '12/23', amount: null },
+      }))
+      const HELD_FIVE = FIVE.map(({ code, name, price }) => ({
+        ...{ code, name, price, qty: 5000, cost: price },
+      }))
+
+      beforeEach(() =>
+        vi.useFakeTimers({ now: new Date('2026-12-24T06:00:00Z'), toFake: ['Date'] })
+      )
+
+      it('M-5: five trades with the date and the unit printed need no tick', async () => {
+        const onChange = vi.fn()
+        render(<Host onChange={onChange} held={HELD_FIVE} />)
+        await readPicture(FIVE)
+        expect(rows()).toHaveLength(5)
+        expect(boxes()).toHaveLength(0)
+        const { holdings } = await apply(onChange)
+        expect(holdings.map(({ qty }) => qty)).toEqual([6000, 3000, 5100, 10000, 2000])
+      })
+
+      it('M-5: without a printed date, one date and one tick stand for all of them', async () => {
+        const onChange = vi.fn()
+        render(<Host onChange={onChange} held={HELD_FIVE} />)
+        // The first row has a date of its own.
+        await readPicture(FIVE.map((trade, index) => (index ? { ...trade, date: null } : trade)))
+        expect(boxes()).toHaveLength(1)
+        expect(screen.getByTestId('trade-batch-date')).toHaveTextContent(
+          '有 4 筆沒寫成交日，先當成今天 2026/12/24'
+        )
+        expect(screen.getByTestId('trade-batch-date-input')).toHaveValue('2026-12-24')
+        expect(next()).toBeDisabled()
+        fireEvent.click(boxes()[0])
+        expect(next()).toBeEnabled()
+
+        // Another day is another question. A Saturday is asked about here too, not in every row.
+        const pick = (value) =>
+          fireEvent.change(screen.getByTestId('trade-batch-date-input'), { target: { value } })
+        pick('2026-12-19')
+        expect(screen.getByTestId('trade-batch-date')).toHaveTextContent('2026/12/19 是星期六')
+        expect(boxes()).toHaveLength(1)
+        expect(boxes()[0]).not.toBeChecked()
+        expect(next()).toBeDisabled()
+        pick('2026-12-22')
+        fireEvent.click(boxes()[0])
+        const { tradeLog } = await apply(onChange)
+        expect(tradeLog.map(({ date }) => date).sort()).toEqual([
+          ...Array(4).fill('2026/12/22'),
+          '2026/12/23',
+        ])
+      })
+
+      it('M-1: a quantity without a unit is still asked about after the server read it', async () => {
+        render(<Host onChange={vi.fn()} />)
+        await readPicture([{ ...FIVE[0], quantity: 2, unit: null }])
+        expect(screen.getByTestId('trade-row-read-warning')).toHaveTextContent(
+          '數量沒寫張或股，先當成 2 股（1 張是 1,000 股）'
+        )
+        expect(next()).toBeDisabled()
+      })
+
+      it('M-2: says why a cancelled row in a picture was left out', async () => {
+        render(<Host onChange={vi.fn()} />)
+        await readPicture([FIVE[0], { ...FIVE[0], note: '委託已取消' }])
+        expect(rows()).toHaveLength(1)
+        expect(screen.getByTestId('trade-parse-notice')).toHaveTextContent(
+          '2330 台積電：寫著「委託已取消」，不是成交，沒有列入'
+        )
+      })
+
+      it('M-4: two equal fills on one line are two trades', async () => {
+        const onChange = vi.fn()
+        render(<Host onChange={onChange} />)
+        parseText('12/22 買進 2330 1張 950元、1張 950元')
+        expect(rows()).toHaveLength(2)
+        const { holdings, tradeLog } = await apply(onChange)
+        expect(holdings[0].qty).toBe(7000)
+        expect(tradeLog).toHaveLength(2)
+      })
+
+      it('m-4: a wrong code is corrected in the row, and the row is checked again', async () => {
+        const onChange = vi.fn()
+        render(<Host onChange={onChange} />)
+        parseText('12/22 買進 2331 1張 950')
+        expect(screen.getByTestId('trade-row-read-warning')).toHaveTextContent(
+          '沒有這檔的價格可以比'
+        )
+        expect(screen.getByTestId('trade-check-block-reason')).toHaveTextContent(
+          '代號、股數、價格、日期有錯可以直接改'
+        )
+        fireEvent.click(boxes()[0])
+        const code = screen.getByLabelText('第 1 筆代號')
+        code.focus()
+        fireEvent.change(code, { target: { value: '23' } })
+        expect(boxes()[0]).not.toBeChecked()
+        expect(code).toHaveFocus()
+        fireEvent.change(code, { target: { value: '' } })
+        expect(screen.getByTestId('trade-row-warning')).toHaveTextContent('讀不出代號，請補上')
+        expect(next()).toBeDisabled()
+        fireEvent.change(code, { target: { value: '2330' } })
+        expect(boxes()).toHaveLength(0)
+        expect(screen.getByTestId('trade-row-readback')).toHaveTextContent('買進 台積電 2330')
+        const { holdings } = await apply(onChange)
+        expect(holdings.map(({ code: held, qty }) => [held, qty])).toEqual([['2330', 6000]])
+      })
+
+      it('m-5: a page left open past midnight takes the new day', () => {
+        vi.useFakeTimers()
+        let day = '2026/12/23'
+        render(<Host onChange={vi.fn()} toSlashDate={() => day} />)
+        expect(screen.getByTestId('manual-trade-date-input')).toHaveValue('2026-12-23')
+        day = '2026/12/24'
+        parseText('買進 2330 1張 950')
+        expect(screen.getByTestId('trade-batch-date-input')).toHaveValue('2026-12-24')
+        fireEvent.click(screen.getByRole('button', { name: '← 退回上傳' }))
+        day = '2026/12/25'
+        act(() => vi.advanceTimersByTime(60_000))
+        expect(screen.getByTestId('manual-trade-date-input')).toHaveValue('2026-12-25')
+      })
+
+      it('shows what a tick cannot change, and what needs none, without a box', () => {
+        render(<Host onChange={vi.fn()} />)
+        parseText('日期 代號 買賣 張數 價格\n12/22 2330 賣 1 950\n12/23 2330 賣 5 950')
+        const [sold, oversold] = rows()
+        expect(within(sold).getByText('表頭寫的是張，已換算成股')).toBeInTheDocument()
+        expect(within(oversold).getByTestId('trade-row-read-warning')).toHaveTextContent(
+          '比持有的 4,000 股多，套用時會被擋下'
+        )
+        expect(boxes()).toHaveLength(0)
+        expect(next()).toBeEnabled()
+        fireEvent.click(next())
+        expect(screen.getByTestId('trade-confirm-btn')).toBeDisabled()
       })
     })
 

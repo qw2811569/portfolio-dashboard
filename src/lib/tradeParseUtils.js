@@ -7,7 +7,8 @@ import { formatTaipeiClockHHMM } from './datetime.js'
 // the dossier via `useTradeCaptureRuntime → upsertTargetReport`.
 import { toNullableNumber } from './numericUtils.js'
 import { parseTargetReportDay } from './targetEligibility.js'
-import { readQuantityUnit } from './tradeTableHeader.js'
+import { describeNotFilled, isNotFilledNote } from './tradeFillStatus.js'
+import { readHeaderUnit, readQuantityUnit } from './tradeTableHeader.js'
 
 const DATE_FALLBACK_WARNING = '日期無法解析，已用今天'
 const HOLDING_SKIPPED_WARNING = '庫存(非成交)已略過'
@@ -355,7 +356,8 @@ function normalizeIncomingRowWarning(warning) {
 /**
  * Every reader (text, table, screenshot, manual form) passes through here, so this is where a row is
  * marked for what was not written: `qtyUnitAssumed` and `dateAssumed`. A reader that says nothing
- * about the unit gets the mark.
+ * about the unit gets the mark. A row may pass more than once (the server, then the browser), so a mark
+ * that is already there stays: by then the unit and the date it is about have been filled in.
  */
 function normalizeTradeRow(
   row,
@@ -368,9 +370,16 @@ function normalizeTradeRow(
 
   const sourceIndex = resolveSourceIndex(row, index)
   const sourceRowId = resolveTradeSourceRowId(row, sourceIndex)
-  const code = String(row.code || row.stock_code || row.stockCode || row.symbol || '').trim()
+  const code = String(row.code || row.stock_code || row.stockCode || row.symbol || '')
+    .trim()
+    .toUpperCase()
   const name = String(row.name || row.stock_name || row.stockName || '').trim()
   if (!code && !name) return null
+  const notFilled = [row.status, row.note].find(isNotFilledNote)
+  if (notFilled) {
+    pushRowWarning(rowWarnings, row, index, describeNotFilled(notFilled))
+    return null
+  }
   const rawAction = row.action ?? row.side ?? row.direction
   if (options.missingActionIsHolding && !String(rawAction || '').trim()) {
     pushRowWarning(rowWarnings, row, index, HOLDING_SKIPPED_WARNING)
@@ -378,10 +387,12 @@ function normalizeTradeRow(
   }
   const rawQty = row.qty ?? row.quantity ?? row.shares ?? row.volume
   const rawUnit = row.qtyUnit ?? row.quantityUnit ?? row.quantity_unit ?? row.unit
-  // "1張" with no unit field is still one lot: the unit is in the figure itself.
+  // "1張" with no unit field is still one lot: the unit is in the figure itself. A unit field may hold
+  // the name of the column instead (張數).
   const writtenUnit =
     readQuantityUnit(normalizeTradeNumericText(rawQty)) ??
-    readQuantityUnit(normalizeTradeNumericText(rawUnit))
+    readQuantityUnit(normalizeTradeNumericText(rawUnit)) ??
+    readHeaderUnit(rawUnit).unit
   const signedQty = normalizeTradeNumeric(rawQty) * (writtenUnit === 'lots' ? 1000 : 1)
   const actionInfo = readTradeDirection(rawAction, signedQty)
   if (actionInfo.kind === 'holding') {
@@ -418,7 +429,7 @@ function normalizeTradeRow(
     confidence: normalizeConfidence(row.confidence ?? row.conf),
     needsActionConfirmation:
       actionInfo.needsActionConfirmation || Boolean(row.needsActionConfirmation),
-    ...(writtenUnit ? {} : { qtyUnitAssumed: true }),
+    ...(writtenUnit && !row.qtyUnitAssumed ? {} : { qtyUnitAssumed: true }),
     ...(isDateAssumed ? { dateAssumed: true } : {}),
     ...(toNullableNumber(row.statedAmount) != null ? { statedAmount: row.statedAmount } : {}),
     ...(Array.isArray(row.otherCodes) && row.otherCodes.length > 0

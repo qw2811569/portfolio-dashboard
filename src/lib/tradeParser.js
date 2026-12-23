@@ -6,6 +6,7 @@ import {
   normalizeTradeParseResult,
 } from './tradeParseUtils.js'
 import {
+  LOT_HEADER_NOTE,
   LOT_QTY_WARNING,
   buildTradeColumns,
   hasRequiredColumns,
@@ -47,12 +48,16 @@ const DATE_PLACES = [
   `(?<=\\s)(?<date>${LINE_DATE_PATTERN})$`,
   `(?<![\\d./-])(?<date>${INNER_DATE_PATTERN})(?![\\d./-])`,
 ].map((source) => new RegExp(source))
-// The day the money moves is not the day of the trade. The day of the order is, if nothing better is
-// written.
-const SETTLEMENT_DATE = new RegExp(`(?:交割|入帳|除權|除息)${DATE_LABEL}${LINE_DATE_PATTERN}`, 'g')
+// The day the money moves, or the list was printed, is not the day of the trade. The day of the order
+// is, if nothing better is written.
+const OTHER_DATE = new RegExp(
+  `(?:交割|入帳|除權|除息|列印|印表|製表|查詢|下載|匯出)${DATE_LABEL}${LINE_DATE_PATTERN}`,
+  'g'
+)
 const ORDER_DATE = new RegExp(`委託${DATE_LABEL}(${LINE_DATE_PATTERN})(?![\\d./-])`)
 
-export const LOT_ISSUE = LOT_QTY_WARNING
+/** Lots turned into shares because the table or the file says so: worth saying, nothing to confirm. */
+export const LOT_ISSUES = [LOT_HEADER_NOTE, LOT_QTY_WARNING]
 export const MISSING_QTY_ISSUE = '讀不出股數，請補上'
 export const MISSING_PRICE_ISSUE = '讀不出成交價，請補上'
 const UNREAD_TEXT_ISSUE = '這行有沒讀懂的字，請核對股數和價格'
@@ -73,7 +78,7 @@ function extractLineDate(rawLine) {
     // Two dots cannot be a number: 2026.12.22.
     .replace(/(?<![\d.])(\d{2,4})\.(\d{1,2})\.(\d{1,2})(?![\d.])/g, '$1/$2/$3')
     .replace(/\(\s*(?:星期|週|周|禮拜)?[一二三四五六日]\s*\)|(?:星期|禮拜)[一二三四五六日]/g, ' ')
-    .replace(SETTLEMENT_DATE, ' ')
+    .replace(OTHER_DATE, ' ')
     .trim()
   const ordered = line.match(ORDER_DATE)
   // The word stays: a line that only speaks of the order is still refused.
@@ -90,6 +95,15 @@ function extractLineDate(rawLine) {
 // A date that stands alone (2026/12/22, 12/22 成交, 成交日期：12/22 共 2 筆) belongs to the lines under it.
 function isDateLine({ text, date }) {
   return Boolean(date) && !/\d/.test(text.replace(/\d{1,2}:\d{2}(?::\d{2})?|\d+\s*筆/g, ''))
+}
+
+// 今天, 昨天, 星期二, and 12.22 or 1222 on a line of its own: a day, but not one that is read as a date.
+const DAY_WORD = /[今昨前本][天日]|(?:星期|禮拜|週|周)[一二三四五六日天]/
+const UNREAD_DAY =
+  /^(?:(?:成交|交易)?(?:日期?|時間)?:?\s*)(?:0?[1-9]|1[0-2])(?:\.(?:0?[1-9]|[12]\d|3[01])|(?:0[1-9]|[12]\d|3[01]))\s*(?:成交|交易|明細)*:?$/
+
+function namesUnreadDay(line, text) {
+  return DAY_WORD.test(line) || UNREAD_DAY.test(text)
 }
 
 function describeMissing({ qty, price }) {
@@ -110,17 +124,24 @@ function describeRefusal(line, sourceIndex, reason) {
   }
 }
 
+/** The trades of one line: usually one, or two when it holds two fills. */
 function parseTradeLine({ line, text, date, sourceIndex }, options) {
   const read = readTradeTextLine(text, options)
-  if (read.kind === 'ignored') return null
-  if (read.kind === 'unreadable') return describeRefusal(line, sourceIndex, read.reason)
+  if (read.kind === 'ignored') return []
+  if (read.kind === 'unreadable') return [describeRefusal(line, sourceIndex, read.reason)]
   const sourceRowId = `text-row-${sourceIndex + 1}`
+  const first = describeTrade(read, { date, sourceIndex, sourceRowId })
+  if (!read.secondFill) return [first]
+  const second = { ...read, ...read.secondFill }
+  return [first, describeTrade(second, { date, sourceIndex, sourceRowId: `${sourceRowId}-2` })]
+}
 
+function describeTrade(read, { date, sourceIndex, sourceRowId }) {
   const { qty, price, code, name } = read
   const issues = [
     describeMissing(read),
     ...read.notes,
-    read.usedLotHeader ? LOT_ISSUE : '',
+    read.usedLotHeader ? LOT_HEADER_NOTE : '',
     // A second trade on the same line would otherwise vanish.
     read.hasUnreadNumber ? '這行還有沒讀到的數字，請確認有沒有漏掉成交' : '',
   ].filter(Boolean)
@@ -155,19 +176,16 @@ function parseTradeLine({ line, text, date, sourceIndex }, options) {
   }
 }
 
-// A line above the trades that only says the unit: （單位：張）.
+// A line above the trades that only says the unit: （單位：張）. 張數 in a sentence does not say that the
+// bare figures under it are lots.
 function isLotNote(line) {
-  return (
-    !/\d/.test(line) &&
-    /張數|\((?:張|[千仟]股)\)|單位:?\s*(?:張|[千仟]股)/.test(line) &&
-    !/股數/.test(line)
-  )
+  return !/\d|股數/.test(line) && /\((?:張|[千仟]股)\)|單位:?\s*(?:張|[千仟]股)/.test(line)
 }
 
 // 數量 under a unit note is in lots; a column that names its own unit keeps it.
 function withLotUnit({ row, columns }) {
   return row.map((name, index) =>
-    index === columns.qty && !readHeaderUnit(name).unit ? `${name}(張)` : name
+    columns.quantities.includes(index) && !readHeaderUnit(name).unit ? `${name}(張)` : name
   )
 }
 
@@ -210,7 +228,7 @@ export function parseTradesFromText(
   }
 
   // What the lines above say about the lines under them. A header and a unit note end at a blank
-  // line; a date holds until the next date.
+  // line; a date holds until the next date, or the next word for a day.
   let header = null
   let bareQtyIsLots = false
   let above = { date: '', isOrderDate: false }
@@ -224,7 +242,7 @@ export function parseTradesFromText(
     if (isDateLine(dated)) {
       if (!dated.isOrderDate || !above.date) above = dated
       if (!/[買賣]/.test(dated.text)) return null
-    } else if (dated.date && dated.date !== above.date) {
+    } else if (dated.date ? dated.date !== above.date : namesUnreadDay(line, dated.text)) {
       above = { date: '', isOrderDate: false }
     }
     if (isLotNote(line)) bareQtyIsLots = true
@@ -261,8 +279,7 @@ export function parseTradesFromText(
   }
   const results = normalizeText(normalizeTradeNumericText(text))
     .split(/\n|；|;/)
-    .map((line, sourceIndex) => readLine(line.trim(), sourceIndex))
-    .filter(Boolean)
+    .flatMap((line, sourceIndex) => readLine(line.trim(), sourceIndex) ?? [])
   const trades = results.map((result) => result.trade).filter(Boolean)
   const rowWarnings = results.map((result) => result.warning).filter(Boolean)
   const hasUnspecifiedAction = trades.some((trade) => trade.needsActionConfirmation)

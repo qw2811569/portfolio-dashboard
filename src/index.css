@@ -5918,8 +5918,17 @@ textarea {
 }
 
 .trade-parse-code {
-  color: var(--iron, #6b7672);
+  width: 100%;
+  max-width: 120px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 8px;
+  border: 1px solid rgba(11, 18, 14, 0.14);
+  border-radius: 6px;
+  background: var(--bone-soft, #fafafa);
+  color: var(--ink, #0b120e);
   font-size: 12px;
+  font-weight: 700;
   line-height: 1.2;
 }
 
@@ -5963,6 +5972,20 @@ textarea {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.trade-batch-date {
+  padding: 16px 0;
+  color: var(--ink, #0b120e);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.trade-batch-date-field {
+  display: grid;
+  gap: 4px;
+  max-width: 200px;
+  margin-top: 8px;
 }
 
 /* The whole line is the tap target, not the small box in it. */
@@ -6323,15 +6346,15 @@ textarea {
     grid-column: 1 / -1;
   }
 
+  /* Date and side, then the stock, then quantity and price: half a line each shows a whole price. */
   .trade-parse-row {
-    grid-template-columns: minmax(124px, 1fr) 64px minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
   }
 
-  .trade-parse-qty,
-  .trade-parse-price,
+  .trade-parse-name-cell,
   .trade-parse-confidence {
-    grid-column: span 1;
+    grid-column: 1 / -1;
   }
 
   .trade-done-panel {

@@ -10,6 +10,7 @@
 //      line is never dropped without a word: the caller gets either a trade or an unreadable line.
 
 import { toNullableNumber } from './numericUtils.js'
+import { isFillStated as statesFill, saysNotFilled, saysOrderOnly } from './tradeFillStatus.js'
 
 const SHARES_PER_LOT = 1000
 // Consumed text is overwritten with this character, so positions stay valid and a name or a pair of
@@ -40,6 +41,8 @@ const NO_CODE_REASON = '沒有股票代號'
 const UNSURE_CODE_REASON =
   '看不出哪個數字是股票代號，請把代號寫在最前面，例如 2330 買進 1000股 950元'
 const ORDER_REASON = '這行是委託，不是成交'
+const TWO_QUANTITIES_REASON = '有兩個不同的股數，請一筆一行'
+const TWO_FILLS_REASON = '這行不只一組股數和價格，請一筆一行'
 export const AMOUNT_ISSUE = '股數乘成交價和寫的金額對不上，請核對'
 export const SINGLE_NUMBER_ISSUE = '只有一個數字，先當成股數，請核對'
 
@@ -59,6 +62,7 @@ const SELL_WORD = new RegExp(`${KIND_PREFIX}(?:賣出|賣)|(?<![a-z])(?:sell|sol
 
 /**
  * @typedef {{ start: number, end: number, value: number, text: string }} NumberToken
+ * @typedef {{ start: number, end: number, value: number, isUnitWritten?: boolean }} FigureToken
  * @typedef {{
  *   kind: 'trade',
  *   action: string,
@@ -77,6 +81,7 @@ const SELL_WORD = new RegExp(`${KIND_PREFIX}(?:賣出|賣)|(?<![a-z])(?:sell|sol
  *   hasUnreadText: boolean,
  *   hasUnreadNumber: boolean,
  *   notes: string[],
+ *   secondFill?: { qty: number, price: number },
  * }} TradeLineRead
  * @typedef {{ kind: 'unreadable', reason: string }} UnreadableLine
  * @typedef {{ kind: 'ignored' }} IgnoredLine
@@ -193,6 +198,17 @@ function isSameAmount(amount, expected) {
   return Math.abs(amount - expected) <= Math.max(1, expected * 0.01)
 }
 
+/** @param {string} text @param {{ start: number, end: number }[]} tokens */
+function maskTokens(text, tokens) {
+  return tokens.reduce(
+    (current, token) =>
+      current.slice(0, token.start) +
+      TAKEN.repeat(token.end - token.start) +
+      current.slice(token.end),
+    text
+  )
+}
+
 /** @param {string} text */
 function hasUnread(text) {
   return /[\p{L}\p{N}]/u.test(text)
@@ -231,6 +247,28 @@ function pairBareNumbers(text, bare) {
           )
         )
   return quantities.length === 1 ? { quantity: quantities[0], price } : null
+}
+
+/**
+ * The quantities and prices of a line with two of each next to each other (1張 950元、1張 951元), in the
+ * order written. Null when there is one fill only: 1張 950元 1000股 950,000元 ends in the total of the
+ * first pair.
+ *
+ * @param {FigureToken[]} quantities
+ * @param {FigureToken[]} prices
+ */
+function findFillPairs(quantities, prices) {
+  const tokens = [
+    ...quantities.map((token) => ({ ...token, kind: 'Q' })),
+    ...prices.map((token) => ({ ...token, kind: 'P' })),
+  ].sort((left, right) => left.start - right.start)
+  if (!/(?:QP|PQ).*(?:QP|PQ)/.test(tokens.map(({ kind }) => kind).join(''))) return null
+  const hasTotal = quantities.some(
+    ({ value }) =>
+      value > 1 &&
+      prices.some((price) => prices.some((sum) => isSameAmount(sum.value, price.value * value)))
+  )
+  return hasTotal ? null : tokens
 }
 
 /**
@@ -424,15 +462,19 @@ export function readTradeTextLine(
   const balanceQty = `(?:(?:股數|張數|數量)\\s*:?\\s*(?:${NUMBER})\\s*(?:${QTY_UNIT})?|\\s*:?\\s*(?:0(?![\\d.])|(?:${NUMBER})\\s*(?:${QTY_UNIT})))`
   text = take(text, new RegExp(`(?:未成交|剩餘|庫存|持有|可用|取消)${balanceQty}`, 'gi'))
   text = take(text, new RegExp(`(?:${OTHER_PRICE})${labelled}\\s*元?`, 'g'))
-  const isFillStated = /(?<!未)成交/.test(text)
+  const isFillStated = statesFill(text)
   if (isFillStated) text = take(text, new RegExp(`委託(?:量)?${balanceQty}`, 'gi'))
-  if (/未成交|取消|刪單|退單|失敗|駁回|作廢|預約|[買賣]超/.test(text)) {
-    return unreadable('這行不是成交')
-  }
+  if (saysNotFilled(text) || /[買賣]超/.test(text)) return unreadable('這行不是成交')
   if (/庫存|持有/.test(text)) return unreadable('這行是庫存，不是成交')
-  if (/委託|掛單|[掛委][買賣]/.test(text) && !isFillStated) return unreadable(ORDER_REASON)
-  // 1/3張: one of three filled, or a third of one. 第3張: the third lot, not three.
-  if (new RegExp(`(?:(?<!\\d)\\d{1,3}\\s*/|第)\\s*\\d+\\s*(?:${QTY_UNIT})`, 'i').test(text)) {
+  if (saysOrderOnly(text)) return unreadable(ORDER_REASON)
+  // 1/3張: one of three filled, or a third of one. 第3張: the third lot, not three. The figure right after
+  // a quantity is its price: 1張 950 / 1張 951.
+  if (
+    new RegExp(
+      `(?:(?<![\\d.]|[張股][\\s@x×*]*)\\d{1,3}\\s*/|第)\\s*\\d+\\s*(?:${QTY_UNIT})`,
+      'i'
+    ).test(text)
+  ) {
     return unreadable('看不出成交幾張，請寫成 1張 或 1000股')
   }
 
@@ -444,8 +486,8 @@ export function readTradeTextLine(
   const withFigures = text
 
   // 4. Quantity, when it says what it is.
-  /** @type {number[]} */
-  const quantities = []
+  /** @type {FigureToken[]} */
+  const quantityTokens = []
   let usedLotHeader = false
   let isUnitWritten = false
   let hasOddShareFigure = false
@@ -460,13 +502,22 @@ export function readTradeTextLine(
       lineUnit = match[1]
     }
   )
-  /** @param {string} figure @param {string} unit @param {boolean} [labelIsLots] */
-  const addQuantity = (figure, unit, labelIsLots = false) => {
+  /** @param {RegExpMatchArray} match @param {number} value */
+  const tokenOf = (match, value) => {
+    const start = match.index ?? 0
+    return { start, end: start + match[0].length, value }
+  }
+  /** @param {RegExpMatchArray} match @param {string} figure @param {string} unit @param {boolean} [labelIsLots] */
+  const addQuantity = (match, figure, unit, labelIsLots = false) => {
     const isLots = unit ? isLotUnit(unit) : labelIsLots
     if (unit || labelIsLots) isUnitWritten = true
     // 1.000 股 may be 1 or 1000. Shares come whole.
     if (!isLots && /\.(?!0{1,2}$)/.test(figure)) hasOddShareFigure = true
-    quantities.push(tidy(readFigure(figure) * (isLots ? SHARES_PER_LOT : 1)))
+    const shares = tidy(readFigure(figure) * (isLots ? SHARES_PER_LOT : 1))
+    quantityTokens.push({
+      ...tokenOf(match, shares),
+      isUnitWritten: Boolean(unit) || labelIsLots,
+    })
   }
   text = take(
     text,
@@ -478,21 +529,23 @@ export function readTradeTextLine(
       const unit = match[4] || match[2] || (match[1] === '張數' ? '' : lineUnit)
       if (!unit && match[1] === '數量' && bareQtyIsLots) usedLotHeader = true
       if (match[1] !== '數量') isUnitWritten = true
-      addQuantity(match[3], unit, match[1] === '張數' || (match[1] === '數量' && bareQtyIsLots))
+      const isLotLabel = match[1] === '張數' || (match[1] === '數量' && bareQtyIsLots)
+      addQuantity(match, match[3], unit, isLotLabel)
     }
   )
   text = take(
     text,
     new RegExp(`(?<![\\d.,])([-+]?(?:${NUMBER}))${UNIT_AFTER_FIGURE}`, 'gi'),
     (match) => {
-      addQuantity(match[1], match[2])
+      addQuantity(match, match[1], match[2])
     }
   )
   text = take(
     text,
     new RegExp(`(?<![\\p{L}\\p{N}])([兩${CHINESE_DIGITS}])\\s*(${QTY_UNIT})`, 'giu'),
     (match) => {
-      addQuantity(String(match[1] === '兩' ? 2 : CHINESE_DIGITS.indexOf(match[1]) + 1), match[2])
+      const figure = match[1] === '兩' ? 2 : CHINESE_DIGITS.indexOf(match[1]) + 1
+      addQuantity(match, String(figure), match[2])
     }
   )
   // 十二張, 半張, 3萬股, 1張半: whatever number is left over is not the quantity.
@@ -503,18 +556,20 @@ export function readTradeTextLine(
     text,
     new RegExp(`(?<![a-z])(?:qty|quantity)\\s*:?\\s*([-+]?(?:${NUMBER}))(?![\\d.])`, 'gi'),
     (match) => {
-      addQuantity(match[1], '')
+      addQuantity(match, match[1], '')
     }
   )
   if (hasOddShareFigure) return unreadable('股數不是整數，請寫成 1000股 950元')
+  const quantities = quantityTokens.map(({ value }) => value)
   const statedQuantities = distinct(quantities)
-  if (statedQuantities.length > 1) return unreadable('有兩個不同的股數，請一筆一行')
 
   // 5. Price, when it says what it is.
   /** @type {number[]} */
   const labelledPrices = []
   /** @type {number[]} */
   const moneyFigures = []
+  /** @type {FigureToken[]} */
+  const priceTokens = []
   text = take(
     text,
     new RegExp(
@@ -523,14 +578,16 @@ export function readTradeTextLine(
     ),
     (match) => {
       labelledPrices.push(readFigure(match[1]))
+      priceTokens.push(tokenOf(match, readFigure(match[1])))
     }
   )
-  text = take(text, new RegExp(`(?<![\\d.,])(${NUMBER})\\s*${YUAN}`, 'g'), (match) => {
+  /** @param {RegExpMatchArray} match */
+  const addMoney = (match) => {
     moneyFigures.push(readFigure(match[1]))
-  })
-  text = take(text, new RegExp(`${CURRENCY}\\s*(${NUMBER})`, 'gi'), (match) => {
-    moneyFigures.push(readFigure(match[1]))
-  })
+    priceTokens.push(tokenOf(match, readFigure(match[1])))
+  }
+  text = take(text, new RegExp(`(?<![\\d.,])(${NUMBER})\\s*${YUAN}`, 'g'), addMoney)
+  text = take(text, new RegExp(`${CURRENCY}\\s*(${NUMBER})`, 'gi'), addMoney)
 
   // 6. Words that only describe the notice, then the stock itself.
   text = take(
@@ -552,7 +609,7 @@ export function readTradeTextLine(
   }
 
   // 7. Bare numbers fill whatever is still missing, only where the order leaves one reading.
-  let qty = statedQuantities.length === 1 ? statedQuantities[0] : null
+  let qty = statedQuantities[0] ?? null
   /** @type {number | null} */
   let price = null
   /** @type {string[]} */
@@ -586,6 +643,48 @@ export function readTradeTextLine(
   ) {
     return unreadable(UNSURE_CODE_REASON)
   }
+
+  // 8. Two fills on one line are two trades, but only when the line holds nothing else.
+  const pairs = findFillPairs(quantityTokens, [...priceTokens, ...allBare])
+  if (pairs) {
+    const isPlain =
+      /^(QP|PQ)\1$/.test(pairs.map(({ kind }) => kind).join('')) &&
+      fee == null &&
+      tax == null &&
+      amounts.length === 0 &&
+      pairs.every(({ value }) => value > 0) &&
+      /^[\s、,;/+&和及與\uE000]*$/.test(withFigures.slice(pairs[1].end, pairs[2].start)) &&
+      !hasUnread(maskTokens(text, allBare))
+    if (!isPlain) {
+      return unreadable(statedQuantities.length > 1 ? TWO_QUANTITIES_REASON : TWO_FILLS_REASON)
+    }
+    const [first, second] = [pairs.slice(0, 2), pairs.slice(2)].map((pair) => ({
+      qty: pair.find(({ kind }) => kind === 'Q')?.value ?? 0,
+      price: pair.find(({ kind }) => kind === 'P')?.value ?? 0,
+    }))
+    return {
+      kind: 'trade',
+      action: direction.action,
+      needsActionConfirmation: direction.needsActionConfirmation,
+      code: codeRead,
+      name: stock.name || codeRead,
+      ...first,
+      secondFill: second,
+      fee,
+      tax,
+      // One time on the line may belong to either of them.
+      time: '',
+      isUnitWritten: quantityTokens.every((token) => token.isUnitWritten),
+      usedLotHeader,
+      statedAmount: null,
+      otherCodes: code.others,
+      hasUnreadText: false,
+      hasUnreadNumber: false,
+      notes,
+    }
+  }
+  if (statedQuantities.length > 1) return unreadable(TWO_QUANTITIES_REASON)
+
   if (statedPrices.length === 1) price = statedPrices[0]
   if (statedPrices.length === 0 && otherMoney.length === 1) price = otherMoney[0]
 
@@ -682,13 +781,7 @@ export function readTradeTextLine(
   // 1張 x 2 @950: the number left over changes the size of the trade.
   if (isMultiplied && unexplained.length > 0) return unreadable(PAIR_REASON)
   // Every free-standing number is accounted for above; what is left is words, or digits stuck to them.
-  const rest = allBare.reduce(
-    (current, token) =>
-      current.slice(0, token.start) +
-      TAKEN.repeat(token.end - token.start) +
-      current.slice(token.end),
-    text
-  )
+  const rest = maskTokens(text, allBare)
 
   return {
     kind: 'trade',

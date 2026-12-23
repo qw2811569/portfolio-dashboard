@@ -192,3 +192,35 @@ it('three warrants without a quote: every page shows the same totals, 17/20 and 
   expect(holdings.getByTestId('holdings-glance-net-value')).toHaveTextContent('+$1,700')
   expect(holdings.getByTestId('holdings-glance-coverage')).toHaveTextContent(COVERAGE)
 })
+
+it('cash plus a holding without a quote: no page turns the unknown P&L into 0', async () => {
+  localStorage.setItem(
+    'pf-me-holdings-v2',
+    JSON.stringify([
+      { code: '2330', name: '測試股', qty: 100, cost: 10, price: 11 },
+      { code: 'CASH', name: '現金', type: '現金', qty: 1, cost: 5000, price: 5000 },
+    ])
+  )
+  render(h(Pages))
+  await act(async () => {
+    for (let i = 0; i < 40; i++) await vi.advanceTimersByTimeAsync(50)
+  })
+  const header = within(screen.getByTestId('page-header'))
+  const dashboard = within(screen.getByTestId('page-dashboard'))
+  const overview = screen.getByTestId('page-overview')
+  const holdings = within(screen.getByTestId('page-holdings'))
+
+  expect(runtime.headerProps.displayedTotalPnl).toBeNull()
+  expect(runtime.headerProps.displayedRetPct).toBeNull()
+  expect(runtime.headerProps.portfolioSummaries[0]).toMatchObject({ totalPnl: null, retPct: null })
+  expect(header.queryByTestId('header-portfolio-pnl-money')).toBeNull()
+  expect(header.queryByTestId('header-portfolio-pnl-percent')).toBeNull()
+  expect(dashboard.getByTestId('dashboard-today-pnl-value')).toHaveTextContent('—')
+  expect(dashboard.getByTestId('dashboard-total-assets-value')).toHaveTextContent('5,000')
+  expect(overview).toHaveTextContent('總損益—')
+  expect(overview).not.toHaveTextContent(/[+-]?0\.0+%/)
+  expect(holdings.getByTestId('holdings-glance-headline')).toHaveTextContent(
+    '累積損益，待估暫不判斷。'
+  )
+  expect(holdings.getByTestId('holdings-glance-net-value')).toHaveTextContent('—')
+})

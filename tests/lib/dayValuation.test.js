@@ -144,6 +144,19 @@ describe('readDayValuation', () => {
     expect(result.today.isFullyCovered).toBe(true)
   })
 
+  it('does not turn cash into a 0 P&L when no other holding has a quote', () => {
+    const cash = { code: 'CASH', name: '現金', type: '現金', qty: 1, cost: 5000, price: 5000 }
+    expect(readDayValuation([stocks[0], cash], null)).toMatchObject({
+      quotedCount: 0,
+      leftOutCount: 1,
+      totalValue: 5000,
+      totalPnl: null,
+      totalRetPct: null,
+    })
+    // Cash alone leaves nothing out: its P&L really is 0.
+    expect(readDayValuation([cash], null)).toMatchObject({ leftOutCount: 0, totalPnl: 0 })
+  })
+
   it('returns an honest empty result for an empty portfolio', () => {
     const result = readDayValuation([], { marketDate: DAY, prices: freshQuotes(DAY) })
     expect(result).toMatchObject({ quotableCount: 0, totalValue: 0, totalRetPct: null })

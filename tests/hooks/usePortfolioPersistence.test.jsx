@@ -2140,6 +2140,12 @@ describe('hooks/usePortfolioPersistence · post-22:35 closing report refresh', (
       date: '2026/12/28',
       marketDate: '2026-12-28',
       reportFormat: 'fixed',
+      fixedMarketNote: {
+        schemaVersion: 1,
+        kind: 'closing',
+        dataDate: '2026-12-28',
+        blocks: [{ id: 'stats', title: '今日表現' }],
+      },
       analysisStage: 't1-confirmed',
       analysisStatus: 'succeeded',
     }

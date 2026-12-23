@@ -998,14 +998,37 @@ export function normalizeDailyPrintPayload(ctx) {
     : !allTodayPnlMissing && isFiniteNumber(r.totalTodayPnl)
       ? toNullableNumber(r.totalTodayPnl)
       : null
-  // Fixed reports copy the report's own prior-close-based return % directly without recomputing.
-  // Legacy AI reports without a `stats` block divide by prior-close total (totalVal - totalTodayPnl).
-  const priorTotalVal = totalVal != null && totalTodayPnl != null ? totalVal - totalTodayPnl : null
+  // Fixed reports copy the report's own saved return % directly without touching live holdings.
+  // Legacy AI reports call the same `summarizeDayValuation` entry that daily page and home use:
+  // - live dayQuote-tagged holdings (`!safeCtx.isPastArchiveExport && hasDayQuoteTags`) read
+  //   `holdingAggregate.today.todayRetPct` directly (matches daily page even under partial quote coverage);
+  // - untagged / past-archive legacy callers feed `(totalVal, totalTodayPnl)` into `summarizeDayValuation`
+  //   so there is no hand-copied denominator formula.
+  const explicitReportReturnPct = toNullableNumber(r.totalTodayPnlPct ?? r.todayTotalPnlPct)
+  const useLiveTaggedValuation = !safeCtx.isPastArchiveExport && hasDayQuoteTags
+  const legacyReturnValuation =
+    !isFixedReport &&
+    !allTodayPnlMissing &&
+    explicitReportReturnPct == null &&
+    !useLiveTaggedValuation &&
+    totalVal != null &&
+    totalVal > 0 &&
+    totalTodayPnl != null
+      ? summarizeDayValuation([
+          {
+            qty: 1,
+            dayQuote: { current: true, price: totalVal, change: totalTodayPnl },
+          },
+        ])
+      : null
   const portfolioReturnPct = isFixedReport
     ? toNullableNumber(fixedDayPnlItem?.rawPct)
-    : priorTotalVal != null && priorTotalVal > 0 && totalTodayPnl != null
-      ? (totalTodayPnl / priorTotalVal) * 100
-      : null
+    : allTodayPnlMissing
+      ? null
+      : (explicitReportReturnPct ??
+        (useLiveTaggedValuation
+          ? toNullableNumber(holdingAggregate.today?.todayRetPct)
+          : toNullableNumber(legacyReturnValuation?.today?.todayRetPct)))
   const enrichedChanges = enrichChangeRows(safeChanges, effectiveHoldings, totalVal)
   const rollCallRows = buildRollCallRows(effectiveHoldings, r.changes).map((row) =>
     isFixedReport ? { ...row, cumulativePnl: null } : row

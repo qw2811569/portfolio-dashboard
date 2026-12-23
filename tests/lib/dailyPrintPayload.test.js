@@ -20,6 +20,7 @@ import {
   summarizeChangeCounts,
   writeDailyPrintPayload,
 } from '../../src/lib/dailyPrintPayload.js'
+import { readDayValuation, tagDayQuotes } from '../../src/lib/dayValuation.js'
 
 /**
  * In-memory localStorage stand-in. Lets a single test seed multiple
@@ -1541,7 +1542,9 @@ describe('dailyPrintPayload · v2 handoff §3.7 bridge', () => {
     it('reads totalVal and portfolioReturnPct straight from fixed stats and blanks cumulativePnl', () => {
       const payload = normalizeDailyPrintPayload({
         dailyReport: fixedReport,
-        holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 1200, pnl: 300000 }],
+        holdings: [
+          { code: '2330', name: '台積電', qty: 1000, cost: 900, price: 1200, pnl: 300000 },
+        ],
         totalVal: 1200000,
       })
 
@@ -1555,7 +1558,9 @@ describe('dailyPrintPayload · v2 handoff §3.7 bridge', () => {
     it('stays identical when live holdings and live totalVal are mutated', () => {
       const before = normalizeDailyPrintPayload({
         dailyReport: fixedReport,
-        holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 1090, pnl: 190000 }],
+        holdings: [
+          { code: '2330', name: '台積電', qty: 1000, cost: 900, price: 1090, pnl: 190000 },
+        ],
         totalVal: 1491000,
       })
       const after = normalizeDailyPrintPayload({
@@ -1571,6 +1576,115 @@ describe('dailyPrintPayload · v2 handoff §3.7 bridge', () => {
         createdAtMs: 0,
         expiresAtMs: 0,
       })
+    })
+  })
+
+  describe('normalizeDailyPrintPayload · shared dayValuation return % parity with daily page', () => {
+    const cache = {
+      marketDate: '2026-12-29',
+      prices: {
+        9901: {
+          price: 104,
+          change: 2,
+          asOf: '2026-12-29',
+          fetchedAt: '2026-12-29T13:45:00+08:00',
+        },
+        9902: {
+          price: 50,
+          change: null,
+          asOf: '2026-12-29',
+          fetchedAt: '2026-12-29T13:45:00+08:00',
+        },
+      },
+    }
+
+    it('matches readDayValuation for legacy AI reports with partial daily-change coverage', () => {
+      const holdings = [
+        { code: '9901', name: '測試甲', qty: 1000, cost: 90, price: 104 },
+        { code: '9902', name: '測試乙', qty: 1000, cost: 45, price: 50 },
+      ]
+      const daily = readDayValuation(holdings, cache)
+      const tagged = tagDayQuotes(holdings, cache)
+      const payload = normalizeDailyPrintPayload({
+        dailyReport: {
+          id: 'legacy-partial-2026-12-29',
+          date: '2026/12/29',
+          totalTodayPnl: 2000,
+          changes: [],
+        },
+        holdings: tagged,
+        totalVal: 154000,
+      })
+
+      expect(daily.today.todayRetPct).toBeCloseTo((2000 / 102000) * 100, 6)
+      expect(payload.portfolioReturnPct).toBe(daily.today.todayRetPct)
+      expect(payload.portfolioReturnPct).not.toBeCloseTo((2000 / 152000) * 100, 4)
+      expect(payload.portfolioReturnPct).not.toBeCloseTo((2000 / 154000) * 100, 4)
+    })
+
+    it('matches readDayValuation for untagged single-stock legacy AI reports (prior-close basis)', () => {
+      const singleHolding = [{ code: '9901', name: '測試甲', qty: 1000, cost: 90, price: 104 }]
+      const daily = readDayValuation(singleHolding, {
+        marketDate: '2026-12-29',
+        prices: { 9901: cache.prices[9901] },
+      })
+      const payload = normalizeDailyPrintPayload({
+        dailyReport: {
+          id: 'legacy-untagged-2026-12-29',
+          date: '2026/12/29',
+          totalTodayPnl: 2000,
+          changes: [],
+        },
+        holdings: singleHolding,
+        totalVal: 104000,
+      })
+
+      expect(payload.portfolioReturnPct).toBe(daily.today.todayRetPct)
+      expect(payload.portfolioReturnPct).toBeCloseTo((2000 / 102000) * 100, 6)
+      expect(payload.portfolioReturnPct).not.toBeCloseTo((2000 / 104000) * 100, 4)
+    })
+
+    it('keeps fixed-format closing reports pinned to their stored rawPct from readDayValuation', () => {
+      const singleHolding = [{ code: '9901', name: '測試甲', qty: 1000, cost: 90, price: 104 }]
+      const daily = readDayValuation(singleHolding, {
+        marketDate: '2026-12-29',
+        prices: { 9901: cache.prices[9901] },
+      })
+      const fixedReport = {
+        id: 'fixed-2026-12-29',
+        date: '2026/12/29',
+        reportFormat: 'fixed',
+        totalTodayPnl: 2000,
+        changes: [{ code: '9901', name: '測試甲', qty: 1000, price: 104, todayPnl: 2000 }],
+        fixedMarketNote: {
+          schemaVersion: 1,
+          kind: 'closing',
+          dataDate: '2026-12-29',
+          blocks: [
+            {
+              id: 'stats',
+              type: 'stats',
+              items: [
+                {
+                  key: 'dayPnl',
+                  label: '當日損益',
+                  rawValue: 2000,
+                  rawPct: daily.today.todayRetPct,
+                },
+                { key: 'marketValue', label: '市值', rawValue: 104000, rawPct: null },
+              ],
+            },
+          ],
+        },
+      }
+      const payload = normalizeDailyPrintPayload({
+        dailyReport: fixedReport,
+        holdings: [{ code: '9902', name: '變動股', qty: 5000, cost: 10, price: 999 }],
+        totalVal: 4995000,
+      })
+
+      expect(payload.portfolioReturnPct).toBe(daily.today.todayRetPct)
+      expect(payload.totalVal).toBe(104000)
     })
   })
 })

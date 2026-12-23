@@ -1942,9 +1942,33 @@ describe('補充五 #2 retry only missing close codes on manual refresh', () => 
           '039999': { price: 2, yesterday: 1.8, change: 0.2, changePct: 11.1111 },
         },
         eventQuotes: {
-          2330: [{ code: '2330', price: 960, asOf: '2026-12-24' }],
-          2454: [{ code: '2454', price: 1000, asOf: '2026-12-24' }],
-          '039999': [{ code: '039999', price: 2, asOf: '2026-12-24' }],
+          2330: [
+            {
+              code: '2330',
+              price: 960,
+              asOf: '2026-12-24',
+              source: 'twse-mis',
+              priceKind: 'intraday',
+            },
+          ],
+          2454: [
+            {
+              code: '2454',
+              price: 1000,
+              asOf: '2026-12-24',
+              source: 'twse-mis',
+              priceKind: 'intraday',
+            },
+          ],
+          '039999': [
+            {
+              code: '039999',
+              price: 2,
+              asOf: '2026-12-24',
+              source: 'twse-mis',
+              priceKind: 'intraday',
+            },
+          ],
         },
       })
     )

@@ -46,12 +46,36 @@ describe('api/cron/collect-daily-events', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     delete process.env.NEWS_SOURCE_QUALITY_MODE
-    globalThis.fetch = vi.fn(async () => ({
-      ok: true,
-      status: 200,
-      text: async () => '',
-      json: async () => ({ status: 200, data: [] }),
-    }))
+    globalThis.fetch = vi.fn(async (input) => {
+      const url = String(input || '')
+      if (url.includes('TWT48U')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => '',
+          json: async () => ({
+            stat: 'OK',
+            fields: [
+              '除權除息日期',
+              '股票代號',
+              '名稱',
+              '除權息',
+              '無償配股率',
+              '現金增資配股率',
+              '現金增資認購價',
+              '現金股利',
+            ],
+            data: [],
+          }),
+        }
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => '',
+        json: async () => ({ status: 200, data: [] }),
+      }
+    })
   })
 
   afterEach(() => {

@@ -250,7 +250,7 @@ function createFixtureFetch({ modeBySource = {}, fixtures = {} } = {}) {
             data: [
               {
                 date: '2026-12-23',
-                title: `${code} 法說會將於 1 月 14 日舉行`,
+                title: '台積電1/14法說會登場',
                 link: `https://example.com/conf-${code}`,
               },
             ],
@@ -1140,7 +1140,7 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
             data: [
               {
                 date: '2026-12-23',
-                title: `${code} 法說會將於 1 月 14 日舉行`,
+                title: '台積電1/14法說會登場',
                 link: `https://example.com/conf-${code}`,
               },
             ],
@@ -1176,13 +1176,16 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
     expect(notice).toContain('FinMind 減資（3 檔有 1 檔沒抓到）')
     expect(notice).toContain('FinMind 新聞（3 檔有 1 檔沒抓到）')
 
+    // C-fix-9 Item 5: when every official source fails (non-FinMind URLs return 503 here),
+    // partial FinMind data must NOT mark the daily-events run as healthy.
     const partialOutcome = resolveDailyEventsCronOutcome({
       eventCount: bundle.events.length,
       finmindAttempted: 3,
       finmindFailed: 1,
       sourceStatus: bundle.sourceStatus,
     })
-    expect(partialOutcome).toEqual({ produced: true, error: null })
+    expect(partialOutcome.produced).toBe(false)
+    expect(partialOutcome.error).toBeInstanceOf(Error)
 
     for (const key of ['finmind-dividend', 'finmind-capital-reduction', 'finmind-news']) {
       const singleSourceStatus = Object.fromEntries(
@@ -1191,12 +1194,25 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
           entryKey === key ? entry : { ...entry, status: 'failed', count: 0 },
         ])
       )
+      const outageOutcome = resolveDailyEventsCronOutcome({
+        eventCount: 1,
+        finmindAttempted: 3,
+        finmindFailed: 1,
+        sourceStatus: singleSourceStatus,
+      })
+      expect(outageOutcome.produced).toBe(false)
+      expect(outageOutcome.error).toBeInstanceOf(Error)
+
+      const withHealthyOfficial = {
+        ...singleSourceStatus,
+        'twse-ex-rights': { status: 'empty', count: 0 },
+      }
       expect(
         resolveDailyEventsCronOutcome({
           eventCount: 1,
           finmindAttempted: 3,
           finmindFailed: 1,
-          sourceStatus: singleSourceStatus,
+          sourceStatus: withHealthyOfficial,
         })
       ).toEqual({ produced: true, error: null })
     }
@@ -1352,6 +1368,7 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
   })
 
   it('uses #/web/ MOPS links (t100sb02_1 for conferences), tightens slash dates, and trims cash dividend decimals to match expanded summary', async () => {
+    globalThis.fetch = createFixtureFetch({ fixtures })
     const resNoReq = await collectFullCalendarEvents({
       today: new Date('2026-12-23T19:00:00+08:00'),
       rangeDays: 30,

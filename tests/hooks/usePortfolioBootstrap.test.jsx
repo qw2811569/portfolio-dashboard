@@ -49,6 +49,7 @@ function createBootstrapProps(overrides = {}) {
       setActivePortfolioId: vi.fn(),
       setViewMode: vi.fn(),
       portfolioTransitionRef,
+      ...(overrides.getCurrentHoldings ? { getCurrentHoldings: overrides.getCurrentHoldings } : {}),
     },
   }
 

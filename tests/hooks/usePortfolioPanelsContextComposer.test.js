@@ -735,3 +735,14 @@ it('#881 EventsPanel actual default consumer badge explicitly names target-price
   expect(screen.getByTestId('events-panel')).toHaveTextContent('還有 1 檔尚未取得目標價')
   expect(screen.getByTestId('events-panel')).not.toHaveTextContent('資料沒補齊')
 })
+
+it('an insight older than the last market day may not become the next action', () => {
+  const nextAction = (reportDate) =>
+    renderComposer({
+      dailyReport: { date: reportDate, insight: '虛構的收盤分析內容。' },
+      marketPriceCache: { marketDate: '2026-12-22', prices: {} },
+    }).result.current.portfolioPanelsData.events.operatingContext.nextActionLabel
+
+  expect(nextAction('2026-12-22')).toBe('先延續最近一次收盤分析的結論')
+  expect(nextAction('2026-11-26')).not.toBe('先延續最近一次收盤分析的結論')
+})

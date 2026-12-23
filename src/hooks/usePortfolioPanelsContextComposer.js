@@ -29,6 +29,7 @@ import {
   resolveDailyPartialPreviewEvents,
 } from '../lib/dailyPartialSurfaceData.js'
 import { toNullableNumber, roundForSignedDisplay } from '../lib/numericUtils.js'
+import { normalizeTradingDayKey } from '../lib/datetime.js'
 
 const EMPTY_LIST = []
 
@@ -284,6 +285,10 @@ export function usePortfolioPanelsContextComposer({
   ])
   const holdingsDailyReport = holdingsDailyReportFreshness.data
   const latestInsight = dailyReport?.insight || dailyReport?.aiInsight || null
+  // An older insight may be shown with its date, but it may not become the page's next action.
+  const insightDay = normalizeTradingDayKey(dailyReport?.date)
+  const marketDay = normalizeTradingDayKey(marketPriceCache?.marketDate)
+  const insightMayLead = Boolean(latestInsight && insightDay && !(marketDay > insightDay))
   const weeklyHitRateDetails = useMemo(() => {
     const selected = confirmedMetricField(portfolioReadings, activePortfolioId, 'analysisHistory')
     if (!selected) return null
@@ -448,8 +453,6 @@ export function usePortfolioPanelsContextComposer({
       focusUpsideRounded == null
         ? ''
         : `距進場 ${focusUpsideRounded >= 0 ? '+' : ''}${focusUpsideRounded.toFixed(1)}%`
-    const hasInsight = Boolean(latestInsight)
-
     let nextActionLabel = '持倉健檢與待處理事件都整理在這裡'
     let nextActionReason = '目前持股、觀察名單與事件清單可以一起對照主線。'
 
@@ -473,7 +476,7 @@ export function usePortfolioPanelsContextComposer({
       nextActionLabel = `先聚焦 ${focusItem.name} 的事件追蹤`
       nextActionReason =
         watchlistFocus?.action || focusSummary || '先看焦點標的與相關事件是否支持下一步操作。'
-    } else if (hasInsight) {
+    } else if (insightMayLead) {
       nextActionLabel = '先延續最近一次收盤分析的結論'
       nextActionReason = latestInsight
     }
@@ -518,6 +521,7 @@ export function usePortfolioPanelsContextComposer({
     dailyReport,
     safeHoldings.length,
     latestInsight,
+    insightMayLead,
     safeNewsEvents,
     pendingCount,
     watchlistFocus,

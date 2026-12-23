@@ -2,10 +2,10 @@
   "schemaVersion": 2,
   "entry": "src/main.jsx",
   "baseline": {
-    "reachableFiles": 442,
-    "candidates": 247,
+    "reachableFiles": 443,
+    "candidates": 248,
     "jsxCandidates": 68,
-    "createElementCandidates": 179
+    "createElementCandidates": 180
   },
   "entries": [
     {
@@ -1185,6 +1185,16 @@
       "syntax": "createElement",
       "testId": null,
       "identity": "type=button",
+      "scenarios": ["route.dashboard"]
+    },
+    {
+      "fingerprint": "src/components/overview/DashboardPanel.jsx::OldGeneratedText::summary::data-testid=dashboard-old-text-toggle",
+      "file": "src/components/overview/DashboardPanel.jsx",
+      "component": "OldGeneratedText",
+      "tag": "summary",
+      "syntax": "createElement",
+      "testId": "dashboard-old-text-toggle",
+      "identity": "data-testid=dashboard-old-text-toggle",
       "scenarios": ["route.dashboard"]
     },
     {

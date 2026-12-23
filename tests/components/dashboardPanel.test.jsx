@@ -1247,8 +1247,7 @@ describe('components/DashboardPanel', () => {
     )
 
     expect(screen.queryByTestId('anxiety-metrics-panel')).not.toBeInTheDocument()
-    expect(screen.getByText('本週 · 你做對了什麼')).toBeInTheDocument()
-    expect(screen.getByText('三件事，一句話。')).toBeInTheDocument()
+    expect(screen.getByText(/^帳上金額最大的 \d 檔：/)).toBeInTheDocument()
   })
 
   it('keeps the overview pending-event summary off the dashboard', () => {
@@ -2424,8 +2423,7 @@ describe('components/DashboardPanel', () => {
   })
 
   // Audit Phase 2C R3 (Codex R2 P1) — pre-fix the sentence always said
-  // `三檔權值補漲` regardless of contributor count. Now count-aware:
-  // 3+ → "三檔權值補漲", 1-2 → "撐住組合" (no fake count).
+  // `三檔權值補漲` regardless of contributor count. Now it only names them.
   it('does not fabricate 三檔 count when fewer than 3 positive contributors exist (Phase 2C R3)', () => {
     render(
       <DashboardPanel
@@ -2449,7 +2447,7 @@ describe('components/DashboardPanel', () => {
     expect(text).toContain('國泰金')
   })
 
-  it('renders 三檔 count only when exactly 3 positive contributors exist (Phase 2C R3)', () => {
+  it('names all three when exactly 3 positive contributors exist (Phase 2C R3)', () => {
     render(
       <DashboardPanel
         {...buildProps({
@@ -2476,7 +2474,7 @@ describe('components/DashboardPanel', () => {
 
     const surface = screen.getByTestId('dashboard-today-pnl-value').parentElement?.parentElement
     const text = surface?.textContent || ''
-    expect(text).toContain('三檔權值補漲')
+    expect(text).toContain('今天賺最多的是 國泰金、中信金、統一超。')
   })
 
   it('confirmed empty ignores leftover numeric aggregates instead of inventing a positive pullquote', () => {

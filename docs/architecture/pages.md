@@ -315,7 +315,7 @@ Per invariant · 列 minimum verification evidence path:
 ### Dashboard P0 invariants
 
 - Watermark zh: `tests/components/watermark.test.jsx` + `git grep -E "PORTFOLIO" src/components/` should return 0 outside test fixtures
-- Accuracy gate tier 78/86/92: `src/lib/accuracyGateDisplayConfidence.js` (NOT raw model confidence) + `tests/lib/accuracyGateDisplayConfidence.test.js`
+- No fixed confidence percentage or judgement sentence, and generated text carries its own date: `tests/components/dashboardHonestText.test.jsx` (DASHBOARD LOCK 契約 11)
 - Naming (no `dashboard` user-facing label): inspect `src/components/` for visible copy; Agent Bridge / 持倉看板 only
 
 ### Events P0 invariants

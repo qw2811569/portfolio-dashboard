@@ -341,7 +341,7 @@ function resolveRecentClaim({ dailyReport = null, analysisHistory = [] } = {}) {
       requiredLevel: 'summary',
     })
   )
-  if (!report) return { sourceDate: '', claim: '' }
+  if (!report) return { sourceDate: '', claimDay: null, claim: '' }
 
   const claim = firstSentence(
     report.conclusionHeadline ||
@@ -354,7 +354,7 @@ function resolveRecentClaim({ dailyReport = null, analysisHistory = [] } = {}) {
       report.pillars?.[0]?.body,
     ''
   )
-  if (!claim) return { sourceDate: '', claim: '' }
+  if (!claim) return { sourceDate: '', claimDay: null, claim: '' }
 
   return {
     sourceDate: formatShortDate(
@@ -365,6 +365,7 @@ function resolveRecentClaim({ dailyReport = null, analysisHistory = [] } = {}) {
         report.createdAt ||
         report.timestamp
     ),
+    claimDay: report.marketDate || report.displayDate || report.date || null,
     claim,
   }
 }
@@ -550,7 +551,7 @@ export function buildDashboardHeroHeadline({
     portfolioRegime,
     relativeReturnPct,
   })
-  const { sourceDate, claim } = resolveRecentClaim({
+  const { sourceDate, claimDay, claim } = resolveRecentClaim({
     dailyReport,
     analysisHistory,
   })
@@ -605,6 +606,7 @@ export function buildDashboardHeroHeadline({
     portfolioReturnPct,
     relativeReturnPct,
     hasUsableDailyEvidence: true,
+    claimDay,
     evidenceRefs: sourceDate ? [{ date: sourceDate, type: 'daily-report', label: claim }] : [],
     hpiComparison: comparison,
   }

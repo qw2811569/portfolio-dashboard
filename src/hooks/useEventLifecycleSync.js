@@ -261,7 +261,7 @@ export function useEventLifecycleSync({
               return [code, await closeReaderRef.current(code, date)]
             })
           )
-          if (entries.every(([, price]) => Number.isFinite(price) && Number(price) > 0))
+          if (entries.every(([, price]) => typeof price === 'number' && price > 0))
             baselinePrices.set(event, Object.fromEntries(entries))
         })
       )

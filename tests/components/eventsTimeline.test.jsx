@@ -121,6 +121,12 @@ describe('components/events/EventsTimeline', () => {
     expect(screen.getByText('事件清單仍有 7 件待查看')).toBeInTheDocument()
   })
 
+  it('uses factual empty-window copy without claiming full list retained', () => {
+    render(<EventsTimeline events={[]} summaryCount={0} loading={false} />)
+    expect(screen.getByText('清單裡沒有接下來 30 天的事件')).toBeInTheDocument()
+    expect(screen.getByText('時間軸只顯示今天前後 30 天內的事件。')).toBeInTheDocument()
+  })
+
   // Phase 4C F12 (Codex + Qwen 3-way consensus) — pre-F12 timeline
   // anchored `today` to browser-local midnight. A US/Pacific user
   // (UTC-7) viewing Taiwan-market events around the calendar boundary

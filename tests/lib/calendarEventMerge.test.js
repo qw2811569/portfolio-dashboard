@@ -134,7 +134,7 @@ describe('lib/calendarEventMerge.js', () => {
     expect(agmDeduped).toHaveLength(1)
   })
 
-  it('never wipes stored monthly revenue stocks to empty when incoming batch event has no codes', () => {
+  it('distinguishes marketWideOnly from empty stock holdings for monthly revenue focus', () => {
     const stored = [
       normalizeEventRecord({
         id: 'rev-2027-01-11',
@@ -166,12 +166,25 @@ describe('lib/calendarEventMerge.js', () => {
       }),
     ]
 
-    const viaMerge = mergeCalendarEvents(stored, incomingEmpty, { replaceBatchStocks: true })
-    expect(codesOf(viaMerge[0].stocks)).toEqual(['2330', '2454'])
-    expect(viaMerge[0].detail).toContain('2330')
-    expect(viaMerge[0].detail).toContain('2454')
+    const marketWideMerge = mergeCalendarEvents(stored, incomingEmpty, {
+      replaceBatchStocks: true,
+      marketWideOnly: true,
+    })
+    expect(codesOf(marketWideMerge[0].stocks)).toEqual(['2330', '2454'])
+    expect(marketWideMerge[0].detail).toContain('2330')
+    expect(marketWideMerge[0].detail).toContain('2454')
 
-    const viaKeep = keepCalendarEvents(stored, incomingEmpty)
-    expect(codesOf(viaKeep[0].stocks)).toEqual(['2330', '2454'])
+    const marketWideKeep = keepCalendarEvents(stored, incomingEmpty, { marketWideOnly: true })
+    expect(codesOf(marketWideKeep[0].stocks)).toEqual(['2330', '2454'])
+
+    // All stocks sold (e.g. only ETF held): marketWideOnly=false clears sold stocks and detail.
+    const etfOnlyMerge = mergeCalendarEvents(stored, incomingEmpty, {
+      replaceBatchStocks: true,
+      marketWideOnly: false,
+    })
+    expect(etfOnlyMerge[0].stocks).toEqual([])
+    expect(etfOnlyMerge[0].detail).not.toContain('2330')
+    expect(etfOnlyMerge[0].detail).not.toContain('2454')
+    expect(etfOnlyMerge[0].detail).not.toContain('關注：')
   })
 })

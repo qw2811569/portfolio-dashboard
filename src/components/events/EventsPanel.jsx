@@ -190,7 +190,7 @@ export function EventsPanel({
 
     h(EventsTimeline, {
       events: eventCards,
-      summaryCount: operatingContext?.activeEventCount || eventCards.length,
+      summaryCount: eventCards.length,
       holdingCodes: resolvedHoldingCodes,
       loading: isLoading,
     }),

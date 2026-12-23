@@ -775,11 +775,41 @@ describe('components/EventsPanel', () => {
         {...buildProps({
           filterType: 'macro',
           filteredEvents: [],
+          operatingContext: { activeEventCount: 12 },
         })}
       />
     )
 
+    expect(screen.getByText('清單裡沒有接下來 30 天的事件')).toBeInTheDocument()
+    expect(screen.getByText('時間軸只顯示今天前後 30 天內的事件。')).toBeInTheDocument()
+    expect(screen.queryByText('事件清單仍有 12 件待查看')).toBeNull()
     expect(screen.getByText('清單裡沒有事件')).toBeInTheDocument()
     expect(container.textContent).not.toContain('無重大事件')
+  })
+
+  it('uses honest loading copy and omits empty-list card while calendarLoading is true', () => {
+    render(<EventsPanel {...buildProps({ filteredEvents: [], calendarLoading: true })} />)
+
+    expect(screen.getByText('事件載入中')).toBeInTheDocument()
+    expect(screen.getByText('正在讀取行事曆與公告資料。')).toBeInTheDocument()
+    expect(screen.queryByText('清單裡沒有事件')).toBeNull()
+  })
+
+  it('omits 其餘事件照常顯示 when dailySnapshot is missing and a live source also failed', () => {
+    render(
+      <EventsPanel
+        {...buildProps({
+          filteredEvents: [],
+          calendarDailySnapshot: { status: 'missing', snapshotDate: null },
+          calendarSourceStatus: {
+            'finmind-news': { status: 'failed', label: 'FinMind 新聞' },
+          },
+        })}
+      />
+    )
+
+    const notice = screen.getByTestId('events-source-status-notice')
+    expect(notice).toHaveTextContent('有來源沒抓到：FinMind 新聞。')
+    expect(notice.textContent).not.toContain('其餘事件照常顯示')
   })
 })

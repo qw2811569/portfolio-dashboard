@@ -153,10 +153,15 @@ function formatMergedHoldingSummary(labels = []) {
   return `${labels.slice(0, 3).join('、')} 等 ${labels.length} 檔`
 }
 
-/** @param {any} baseDetail @param {string} semanticKey @param {string} summary */
-function rebuildBatchUnionDetail(baseDetail, semanticKey, summary) {
+/** @param {any} baseDetail @param {string} semanticKey @param {string} summary @param {boolean} [clearEmptySummary] */
+function rebuildBatchUnionDetail(baseDetail, semanticKey, summary, clearEmptySummary = false) {
   const detail = String(baseDetail || '').trim()
-  if (!summary) return detail
+  if (!summary) {
+    if (clearEmptySummary && (semanticKey.startsWith('rev:') || semanticKey.startsWith('earnings:'))) {
+      return detail.replace(/\s*·\s*關注：.*$/, '').trim()
+    }
+    return detail
+  }
   if (semanticKey.startsWith('rev:') || semanticKey.startsWith('earnings:')) {
     const cleaned = detail.replace(/\s*·\s*關注：.*$/, '').trim()
     return cleaned ? `${cleaned} · 關注：${summary}` : `關注：${summary}`
@@ -203,9 +208,13 @@ function isAutoCalendarManagedEvent(event) {
  * Pure merge: calendar rows onto an existing list. Returns `prev` itself when nothing changed.
  * @param {any} prev
  * @param {any[]} normalized
- * @param {{ replaceBatchStocks?: boolean }} [options]
+ * @param {{ replaceBatchStocks?: boolean, marketWideOnly?: boolean }} [options]
  */
-export function mergeCalendarEvents(prev, normalized, { replaceBatchStocks = false } = {}) {
+export function mergeCalendarEvents(
+  prev,
+  normalized,
+  { replaceBatchStocks = false, marketWideOnly = false } = {}
+) {
   if (!Array.isArray(normalized) || normalized.length === 0) return prev
 
   const current = Array.isArray(prev) ? [...prev] : []
@@ -255,15 +264,11 @@ export function mergeCalendarEvents(prev, normalized, { replaceBatchStocks = fal
     const preserveUserPred = existing?.pred && existing.pred !== 'neutral'
     const hasStartedTracking = Boolean(existing?.status) && existing.status !== 'pending'
     const batchUnion = !nextIsNews && isBatchUnionSemanticKey(semanticKey)
-    const nextBatchStocks = batchUnion ? unionEventStocks([], nextEvent?.stocks) : []
     const shouldReplaceBatchStocks =
-      Boolean(replaceBatchStocks) &&
-      !preserveUserPred &&
-      !hasStartedTracking &&
-      nextBatchStocks.length > 0
+      Boolean(replaceBatchStocks) && !marketWideOnly && !preserveUserPred && !hasStartedTracking
     const mergedStocks = batchUnion
       ? shouldReplaceBatchStocks
-        ? nextBatchStocks
+        ? unionEventStocks([], nextEvent?.stocks)
         : unionEventStocks(existing?.stocks, nextEvent?.stocks)
       : nextEvent.stocks
     const mergedDetail = batchUnion
@@ -275,7 +280,8 @@ export function mergeCalendarEvents(prev, normalized, { replaceBatchStocks = fal
               shouldReplaceBatchStocks ? [nextEvent] : [existing, nextEvent],
               mergedStocks
             )
-          )
+          ),
+          shouldReplaceBatchStocks
         )
       : nextEvent.detail
 
@@ -327,8 +333,12 @@ export function mergeCalendarEvents(prev, normalized, { replaceBatchStocks = fal
  * it would drop the calendar rows already on screen, so carry them onto the stored list.
  * @param {any[]} storedEvents
  * @param {any} prev
+ * @param {{ marketWideOnly?: boolean }} [options]
  */
-export function keepCalendarEvents(storedEvents, prev) {
+export function keepCalendarEvents(storedEvents, prev, { marketWideOnly = false } = {}) {
   const calendarRows = (Array.isArray(prev) ? prev : []).filter(isAutoCalendarManagedEvent)
-  return mergeCalendarEvents(storedEvents, calendarRows, { replaceBatchStocks: true })
+  return mergeCalendarEvents(storedEvents, calendarRows, {
+    replaceBatchStocks: true,
+    marketWideOnly,
+  })
 }

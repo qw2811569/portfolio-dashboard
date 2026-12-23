@@ -393,9 +393,10 @@ export function buildEventCalendarNotices({
     if (labels.length > 0) {
       const dateShort = hasLiveFetchedFailure ? '' : snapshotShort || fallbackShort
       const prefix = dateShort ? `${dateShort} ` : ''
+      const suffix = snapshotStatus === 'missing' ? '。' : '，其餘事件照常顯示。'
       notices.push({
         key: 'sources-failed',
-        text: `${prefix}有來源沒抓到：${labels.join('、')}，其餘事件照常顯示。`,
+        text: `${prefix}有來源沒抓到：${labels.join('、')}${suffix}`,
       })
     }
 

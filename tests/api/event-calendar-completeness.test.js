@@ -184,12 +184,12 @@ function createFixtureFetch({ modeBySource = {}, fixtures = {} } = {}) {
             text: async () => '',
             json: async () => ({ status: 200, data: [] }),
           }
-        if (code === '7631')
+        if (code === '2330')
           return {
             ok: true,
             status: 200,
-            text: async () => fixtures.fm7631,
-            json: async () => JSON.parse(fixtures.fm7631),
+            text: async () => fixtures.fm2330,
+            json: async () => JSON.parse(fixtures.fm2330),
           }
         return {
           ok: true,
@@ -310,7 +310,7 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
       mof: await readFixture('mof-trade-20261223.html'),
       fsc: await readFixture('fsc-rss-20261223.xml'),
       twt48u: await readFixture('twt48u-20261223.json'),
-      fm7631: await readFixture('finmind-dividend-7631-20261223.json'),
+      fm2330: await readFixture('finmind-dividend-2330-20261223.json'),
       decap: await readFixture('tpex-decap-sample.json'),
     }
     await seedPreannouncementArchive(tempDir, '2026-12-23', 'tpex', 'decap', fixtures.decap)
@@ -484,16 +484,16 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
     const okBundle = await collectFullCalendarEvents({
       today: new Date('2026-12-23T19:00:00+08:00'),
       rangeDays: 30,
-      stockCodes: ['7631', '2330'],
+      stockCodes: ['2330', '2454'],
       req: createMockReq(),
       dataDir: tempDir,
     })
-    expect(okBundle.sourceStatus.preannouncements.status).toBe('empty') // 2317 not in ['7631','2330']
+    expect(okBundle.sourceStatus.preannouncements.status).toBe('empty') // 2317 not in ['2330','2454']
     expect(okBundle.sourceStatus.mops.status).toBe('ok')
     const okAllBundle = await collectFullCalendarEvents({
       today: new Date('2026-12-23T19:00:00+08:00'),
       rangeDays: 90,
-      stockCodes: ['00907', '7631', '2330', '2317'],
+      stockCodes: ['00907', '2330', '2454', '2317'],
       req: createMockReq(),
       dataDir: tempDir,
     })

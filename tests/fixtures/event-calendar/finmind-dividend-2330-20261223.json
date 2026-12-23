@@ -4,7 +4,7 @@
   "data": [
     {
       "date": "2027-01-05",
-      "stock_id": "7631",
+      "stock_id": "2330",
       "year": "115年第2季",
       "StockEarningsDistribution": 0,
       "StockStatutorySurplus": 0,
@@ -13,7 +13,7 @@
       "TotalEmployeeStockDividendAmount": 0,
       "RatioOfEmployeeStockDividendOfTotal": 0,
       "RatioOfEmployeeStockDividend": 0,
-      "CashEarningsDistribution": 1.98655216,
+      "CashEarningsDistribution": 4.5,
       "CashStatutorySurplus": 0,
       "CashExDividendTradingDate": "2026-12-30",
       "CashDividendPaymentDate": "2027-01-29",
@@ -22,9 +22,9 @@
       "CashIncreaseSubscriptionRate": 0,
       "CashIncreaseSubscriptionpRrice": 0,
       "RemunerationOfDirectorsAndSupervisors": 0,
-      "ParticipateDistributionOfTotalShares": 20278350,
+      "ParticipateDistributionOfTotalShares": 1000000,
       "AnnouncementDate": "2026-12-10",
-      "AnnouncementTime": "15:31:38"
+      "AnnouncementTime": "15:00:00"
     }
   ]
 }

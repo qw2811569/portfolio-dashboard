@@ -7657,6 +7657,42 @@ textarea {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+@media screen and (max-width: 560px) {
+  .fixed-note-table th,
+  .fixed-note-table td {
+    padding: 6px 4px;
+  }
+  .fixed-note-table th:first-child,
+  .fixed-note-table td:first-child {
+    padding-left: 0;
+    min-width: 3.2em;
+  }
+  .fixed-note-table th:last-child,
+  .fixed-note-table td:last-child {
+    padding-right: 0;
+  }
+  .fixed-note-table.is-cols-5 tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 4.4em 4.4em 7em;
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .fixed-note-table.is-cols-5 tr > th,
+  .fixed-note-table.is-cols-5 tr > td {
+    border-bottom-width: 0;
+    border-bottom-style: none;
+  }
+  .fixed-note-table.is-cols-5 tr > td:nth-child(5) {
+    grid-column: 1 / -1;
+    padding: 0 0 6px;
+    font-size: 12px;
+  }
+  .fixed-note-table.is-cols-5 tr > th:nth-child(5) {
+    display: none;
+  }
+  .fixed-note-table td:nth-child(3) .fixed-note-emphasis {
+    white-space: nowrap;
+  }
+}
 @media print {
   .fixed-note-blocks {
     gap: 10px;

@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { useMarketData } from '../../src/hooks/useMarketData.js'
 import { readDayValuation, tagDayQuotes } from '../../src/lib/dayValuation.js'
 import { MARKET_PRICE_CACHE_KEY, MARKET_PRICE_SYNC_KEY } from '../../src/constants.js'
-import { response } from '../fixtures/price-envelope.js'
+import { officialFixture, response } from '../fixtures/price-envelope.js'
 
 // Real producer, gate, extractor, fallback, overlay, and dayValuation under test.
 // Only localStorage IO and network fetch are stubbed.
@@ -2234,6 +2234,11 @@ describe('補充五 #2 retry only missing close codes on manual refresh', () => 
             ],
           })
         }
+        if (text.includes('/api/close-price')) {
+          return response(
+            officialFixture({ 2330: 990, 2317: 207, 2454: 1005, '039999': 2.4 }, '2026-12-29')
+          )
+        }
         return response({ status: 'window-exhausted' })
       })
     )
@@ -2264,6 +2269,40 @@ describe('補充五 #2 retry only missing close codes on manual refresh', () => 
     await act(async () => {
       await result.current.syncPostClosePrices({ silent: false, force: true })
     })
+    expect(notifySaved.mock.calls.at(-1)?.[0] || '').not.toContain('已更新到')
+  })
+
+  it('D3 / 7b: post-close fetch where any active holding finally adopts an intraday quote reports 盤中價 instead of 已更新到', async () => {
+    const notifySaved = vi.fn()
+    vi.setSystemTime(new Date('2026-12-29T14:00:00+08:00'))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => {
+        const text = String(url)
+        if (text.includes('/api/twse')) {
+          return response({
+            serverToday: '2026-12-29',
+            msgArray: [
+              { c: '2330', d: '20261229', z: '990', y: '980' },
+              { c: '2317', d: '20261229', z: '207', y: '205' },
+              { c: '2454', d: '20261229', z: '1005', y: '1010' },
+              { c: '039999', d: '20261229', z: '2.4', y: '2.2' },
+            ],
+          })
+        }
+        if (text.includes('/api/close-price')) {
+          return response(officialFixture({ 2330: 990, 2317: 207, 2454: 1005 }, '2026-12-29'))
+        }
+        return response({ status: 'window-exhausted' })
+      })
+    )
+    const { result } = renderHook(() =>
+      useMarketData(makeArgs({ holdings: HOLDINGS_WITH_WARRANT, notifySaved }))
+    )
+    await act(async () => {
+      await result.current.refreshPrices()
+    })
+    expect(notifySaved.mock.calls.at(-1)?.[0]).toBe('⚠️ 收盤後才更新，現在顯示 12/29 盤中價')
     expect(notifySaved.mock.calls.at(-1)?.[0] || '').not.toContain('已更新到')
   })
 

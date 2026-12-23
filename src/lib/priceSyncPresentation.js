@@ -151,14 +151,19 @@ export function buildPriceSyncResultToast({
   const activeCodes = new Set(
     activeHoldings.map((row) => String(row?.code || '').trim()).filter(Boolean)
   )
+  const adoptedPrices = cache?.prices && typeof cache.prices === 'object' ? cache.prices : {}
   const activeAttemptHasIntraday = Boolean(
-    isPreCloseTrading &&
     didFetch &&
     attemptRows &&
     typeof attemptRows === 'object' &&
-    Object.entries(attemptRows).some(
-      ([code, row]) => activeCodes.has(String(code || '').trim()) && row?.priceKind === 'intraday'
-    )
+    Array.from(activeCodes).some((code) => {
+      const adoptedQuote = adoptedPrices[code]
+      if (!adoptedQuote) return false
+      if (adoptedQuote.source === 'official' || adoptedQuote.source === 'twse-close') {
+        return false
+      }
+      return attemptRows[code]?.priceKind === 'intraday'
+    })
   )
 
   // Step 2: 0 quoted holdings

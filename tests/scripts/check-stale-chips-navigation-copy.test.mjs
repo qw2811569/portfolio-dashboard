@@ -125,6 +125,7 @@ describe('#884 concept scan, independent of canonical consumers', () => {
       ...CANONICAL_CONSUMERS,
       'src/lib/accuracyGateUi.js',
       'src/lib/analysisFramework.js',
+      'src/lib/fixedMarketNote.js',
     ]
     const put = (file, source) => {
       mkdirSync(dirname(join(root, file)), { recursive: true })

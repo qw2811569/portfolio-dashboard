@@ -99,6 +99,51 @@ describe('hooks/useAutoEventCalendar.js', () => {
     expect(state.map((event) => event.id)).toEqual(['event-2308,2330', 'event-2454'])
   })
 
+  it('keeps the starting price and price history of a tracked event when the calendar refreshes', async () => {
+    const upstream = {
+      id: 'strategic-2330-2026-03-16',
+      title: '台積電重大訊息',
+      date: '2026-03-16',
+      stocks: ['2330'],
+      status: 'pending',
+      pred: 'up',
+      recordType: 'event',
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => ({
+        ok: true,
+        json: async () =>
+          String(url).includes('/api/event-calendar') ? { events: [upstream] } : { items: [] },
+      }))
+    )
+    const tracked = {
+      ...upstream,
+      status: 'tracking',
+      trackingStart: '2026/03/16',
+      priceAtEvent: { 2330: 550 },
+      priceAtEventDate: '2026-03-16',
+      priceHistory: [{ date: '2026/03/17', prices: { 2330: 560 } }],
+    }
+    let events = [tracked]
+    const setNewsEvents = vi.fn((updater) => {
+      events = updater(events)
+    })
+    const { result } = renderHook(() => useAutoEventCalendar({ setNewsEvents }))
+    await act(async () => {
+      await result.current.fetchAutoEvents(['2330'])
+    })
+
+    expect(setNewsEvents).toHaveBeenCalled()
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({
+      status: 'tracking',
+      priceAtEvent: { 2330: 550 },
+      priceAtEventDate: '2026-03-16',
+      priceHistory: [{ date: '2026/03/17', prices: { 2330: 560 } }],
+    })
+  })
+
   it('merges VM news-feed items into the shared newsEvents stream', async () => {
     let state = []
     const setNewsEvents = vi.fn((updater) => {

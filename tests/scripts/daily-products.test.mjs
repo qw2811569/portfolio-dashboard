@@ -167,8 +167,22 @@ it('collect-news writes feed and coverage', async () => {
   await twice('collect-news', 'news-feed/latest.json')
   expect(JSON.parse(read('news-feed/coverage/latest.json'))).toBeTruthy()
 })
-it('collect-daily-events stores calendar results', async () =>
-  twice('collect-daily-events', 'daily-events/latest.json'))
+it('collect-daily-events covers the local tracked roster', async () => {
+  await twice('collect-daily-events', 'daily-events/latest.json')
+  const saved = JSON.parse(read('daily-events/latest.json'))
+  expect(saved.stockCodes).toEqual([code])
+  expect(saved.stats).toMatchObject({ stockCount: 1, finmindAttempted: 1, finmindFailed: 0 })
+})
+it('collect-daily-events does not complete on an empty roster', async () => {
+  const before = { generatedAt: day + 'T00:00:00Z', stockCodes: [code] }
+  put('daily-events/latest.json', before)
+  const roster = 'tracked-stocks__me__latest.json'
+  put(roster, { ...JSON.parse(read(roster)), stocks: [], count: 0 })
+  expect(await runCron(['collect-daily-events'], { now, execute: executeJob })).toBe(3)
+  expect(JSON.parse(read('daily-events/latest.json'))).toEqual(before)
+  expect(fs.existsSync(path.join(root, 'cron-runs/collect-daily-events', day + '.json'))).toBe(false)
+  expect(JSON.parse(read('last-success-collect-daily-events.json')).lastAttemptStatus).toBe('failed')
+})
 it('collect-target-prices materializes the accepted analyst snapshot', async () => {
   await twice('collect-target-prices', 'target-prices/' + code + '.json')
   expect(JSON.parse(read('analyst-reports/' + code + '.json')).fetchedAt).toBe(now.toISOString())
@@ -314,7 +328,7 @@ it.each(['deep-scan', 'server-health'])(
     put('analysis-history-index.json', {
       reports: [{ expectedMarketDate: date, analysisStatus: 'succeeded' }],
     })
-    put('daily-events/latest.json', { generatedAt: now.toISOString() })
+    put('daily-events/latest.json', { generatedAt: now.toISOString(), stockCodes: [code] })
     put('news-feed/latest.json', { collectedAt: now.toISOString() })
     put('finmind-health/finmind-tier-health.json', { updatedAt: now.toISOString() })
     put('chips-correctness/latest.json', { targetDate: date, ran: true })
@@ -324,6 +338,16 @@ it.each(['deep-scan', 'server-health'])(
     expect(fetch).not.toHaveBeenCalled()
   }
 )
+it.each([
+  ['no roster', { stockCodes: [] }],
+  ['no usable fetch', { stockCodes: [code], stats: { finmindAttempted: 1, finmindFailed: 1 } }],
+  ['a covered roster', { stockCodes: [code], stats: { finmindAttempted: 1, finmindFailed: 0 } }, 'pass'],
+])('server-health judges a fresh events file with %s by its content', async (_, saved, status = 'fail') => {
+  put('daily-events/latest.json', { generatedAt: now.toISOString(), ...saved })
+  await executeJob('server-health', { now, root, day })
+  const { checks } = JSON.parse(read('server-health/' + day + '.json'))
+  expect(checks.find((item) => item.id === 'events').status).toBe(status)
+})
 async function close() {
   await twice('collect-close', 'close-price/' + day + '.json')
   expect(JSON.parse(read('holdings-evidence/portfolios/me/' + day + '.json')).economicDate).toBe(
@@ -578,7 +602,7 @@ it('writes the daily event generation time independently of the calendar date', 
   await runDailyEventsJob({
     today: new Date(day + 'T16:00:00+08:00'),
     blobToken: '',
-    stockCodes: [],
+    stockCodes: [code],
   })
   expect(JSON.parse(read('daily-events/latest.json')).generatedAt).toBe(now.toISOString())
 })

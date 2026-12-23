@@ -6,7 +6,10 @@ describe('lib/eventWindows · groupEventCardsByWindow dateless handling (SWEEP-2
   const now = new Date('2026-06-15T04:00:00.000Z')
 
   it('routes a dateless event to 日期未定, NOT the fabricated 兩週後 window', () => {
-    const groups = groupEventCardsByWindow([{ recordType: 'event', title: '日期未定的法說會' }], now)
+    const groups = groupEventCardsByWindow(
+      [{ recordType: 'event', title: '日期未定的法說會' }],
+      now
+    )
     const undated = groups.find((group) => group.key === 'undated')
     expect(undated?.label).toBe('日期未定')
     expect(undated?.items).toHaveLength(1)
@@ -37,5 +40,34 @@ describe('lib/eventWindows · groupEventCardsByWindow dateless handling (SWEEP-2
     )
     expect(groups.find((group) => group.key === 'undated')?.items).toHaveLength(1)
     expect(groups.find((group) => group.key === 'later')?.items).toHaveLength(1)
+  })
+})
+
+describe('lib/eventWindows · upcoming first, expired last', () => {
+  const now = new Date('2026-06-15T04:00:00.000Z')
+  const event = (date) => ({ date, title: date })
+
+  it('puts expired events after every upcoming window and after undated ones', () => {
+    const groups = groupEventCardsByWindow(
+      [event('2026-06-01'), { title: '日期未定' }, event('2026-07-30'), event('2026-06-16')],
+      now
+    )
+    expect(groups.map((group) => group.key)).toEqual(['this-week', 'later', 'undated', 'expired'])
+  })
+
+  it('orders upcoming events by the nearest date and expired events by the most recent date', () => {
+    const groups = groupEventCardsByWindow(
+      [
+        event('2026-06-18'),
+        event('2026-05-01'),
+        event('2026-06-15'),
+        event('2026-06-14'),
+        event('2026-06-16'),
+      ],
+      now
+    )
+    const dates = (key) => groups.find((group) => group.key === key).items.map((item) => item.date)
+    expect(dates('this-week')).toEqual(['2026-06-15', '2026-06-16', '2026-06-18'])
+    expect(dates('expired')).toEqual(['2026-06-14', '2026-05-01'])
   })
 })

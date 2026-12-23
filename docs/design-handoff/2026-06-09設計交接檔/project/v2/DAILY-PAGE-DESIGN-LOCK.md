@@ -625,6 +625,14 @@ walk-back 的 window-exhausted／invalid-request／read-error／invalid-snapshot
 
 ---
 
+### 契約 11 · 最新一份不是最近交易日時，先說（PD wave 1 · 2026-12-23 · 候選修訂，待獨立簽）
+
+- 最新一份可顯示的報告，日期早於最近一個已收盤的交易日（13:35 前不算當天）時，五種 variant 的第一個元素都是 `[data-testid="daily-outdated-report"]`，逐字：`最新一份是 {M/D}`，下一行 `最近一個交易日 {M/D} 沒有可顯示的收盤分析，下面是 {M/D} 的報告。`（waiting 沒有顯示報告，只寫到「收盤分析。」）任一日期不明就不顯示，不猜。
+- 畫面上的報告早於最近一個已收盤的交易日時（含使用者自己選的舊日期），「今日摘要」「今日盤後」「今日儀式 · 完成」「帶一份今日報告走。」「輸出今日 PDF →」「今天真正需要看的股票」改寫該報告的日期；partial 的「先看看今天值不值得花 8 分鐘。」改為「這份是 {M/D} 的報告。」。欄位名（契約 10.1）不變。
+- Test lock：`tests/components/reports/outdatedReport.test.jsx`。
+
+---
+
 ## 違反契約 = 下列 PR 拒絕 merge
 
 任一條失守，`tests/design-fidelity/daily.test.jsx` 一個 case 紅燈 → CI 卡 → merge 不過。

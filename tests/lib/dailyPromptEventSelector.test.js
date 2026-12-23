@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  collectReportedNewsKeys,
   DAILY_PROMPT_AUTO_EVENT_LIMIT,
   getDailyPromptEventId,
-  selectDailyPromptEventIds,
+  getDailyPromptNewsKey,
   selectDailyPromptNewsEvents,
   shouldIncludeDailyPromptNewsEvent,
 } from '../../src/lib/dailyPromptEventSelector.js'
@@ -125,14 +126,22 @@ describe('dailyPromptEventSelector', () => {
     ).toBe('2026-05-19|央行|利率決議')
   })
 
-  it('returns a Set of selected top-10 event IDs', () => {
-    const ids = selectDailyPromptEventIds({
-      newsEvents: Array.from({ length: 11 }, (_, index) => buildEvent(index + 1)),
-    })
+  it('knows an item as used only from reports that list it', () => {
+    const used = buildEvent(1)
+    const other = buildEvent(2)
+    const keys = collectReportedNewsKeys([
+      null,
+      { id: 1, aiInsight: '舊報告沒有清單' },
+      { id: 2, promptNewsKeys: [getDailyPromptNewsKey(used)] },
+    ])
 
-    expect(ids).toBeInstanceOf(Set)
-    expect(ids.has('event-1')).toBe(true)
-    expect(ids.has('event-10')).toBe(true)
-    expect(ids.has('event-11')).toBe(false)
+    expect(keys.has(getDailyPromptNewsKey(used))).toBe(true)
+    expect(keys.has(getDailyPromptNewsKey(other))).toBe(false)
+    expect(collectReportedNewsKeys(undefined).size).toBe(0)
+  })
+
+  it('keeps the stored key short even for a very long link', () => {
+    const key = getDailyPromptNewsKey({ id: `news-feed-https://example.com/${'a'.repeat(600)}` })
+    expect(key).toMatch(/^[0-9a-z]{4,12}$/)
   })
 })

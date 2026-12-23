@@ -2810,6 +2810,7 @@ export async function generateDailyAnalysisForPortfolio(
     brainAudit: createEmptyBrainAudit(),
     injectedKnowledgeIds,
     injectedKnowledgeItems,
+    promptEvents: pendingEvents,
     crossPortfolioEvents,
     finmindDataCount: dailyDossiers.reduce((sum, dossier) => {
       const finmind = dossier?.finmind || {}

@@ -478,6 +478,7 @@ function resolveSnapshotRows(marketSnapshot) {
 /**
  * @param {{
  *   dailyReport?: Record<string, any> | null,
+ *   reportDay?: string | null,
  *   weeklyAccountability?: Array<unknown> | null,
  *   analysisHistory?: Array<unknown>,
  *   weeklyHitRate?: number | null,
@@ -498,6 +499,8 @@ function resolveSnapshotRows(marketSnapshot) {
  */
 export function DailyPartialState({
   dailyReport = null,
+  // M/D of a report older than the last trading day; null for the current one.
+  reportDay = null,
   weeklyAccountability = null,
   analysisHistory = [],
   weeklyHitRate = null,
@@ -665,17 +668,19 @@ export function DailyPartialState({
         h(
           'p',
           { className: 'daily-partial-hero-copy' },
-          isSystemManaged
-            ? teaserRows.length
-              ? `${systemManagedCopy}。先看看今天值不值得花 8 分鐘。`
-              : `${systemManagedCopy}。目前沒有列出值得看的事。`
-            : !showStartButton
+          reportDay && teaserRows.length
+            ? `這份是 ${reportDay} 的報告。`
+            : isSystemManaged
               ? teaserRows.length
-                ? '這份不是完整的資料確認版。先看看今天值不值得花 8 分鐘。'
-                : '目前沒有列出值得看的事。'
-              : teaserRows.length
-                ? '先看看今天值不值得花 8 分鐘。'
-                : '目前沒有列出值得看的事。'
+                ? `${systemManagedCopy}。先看看今天值不值得花 8 分鐘。`
+                : `${systemManagedCopy}。目前沒有列出值得看的事。`
+              : !showStartButton
+                ? teaserRows.length
+                  ? '這份不是完整的資料確認版。先看看今天值不值得花 8 分鐘。'
+                  : '目前沒有列出值得看的事。'
+                : teaserRows.length
+                  ? '先看看今天值不值得花 8 分鐘。'
+                  : '目前沒有列出值得看的事。'
         ),
         !teaserRows.length
           ? h(

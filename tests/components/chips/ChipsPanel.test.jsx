@@ -169,10 +169,10 @@ describe('ChipsPanel · spec §1-§3 narrative arc', () => {
     )
   })
 
-  it('renders the three section titles in the spec-defined order', () => {
+  it('renders only the sections with a real producer, in the spec-defined order', () => {
     renderWithQuery(<ChipsPanel holdings={makeHoldings()} />)
     const titles = screen.getAllByRole('heading', { level: 2 }).map((el) => el.textContent || '')
-    expect(titles).toEqual(['錢往哪裡跑。', '誰在悄悄買。', '你的股票，誰在買賣。'])
+    expect(titles).toEqual(['錢往哪裡跑。', '你的股票，誰在買賣。'])
   })
 
   it('renders tier 3 unavailable without any mock/directional flow shell', () => {
@@ -204,13 +204,12 @@ describe('ChipsPanel · spec §1-§3 narrative arc', () => {
     }
   })
 
-  it('production § 2 radar shows backtesting state without named CHIP_RADAR cards', () => {
+  it('production hides the whole § 2 radar block while it has no producer', () => {
     renderWithQuery(<ChipsPanel holdings={makeHoldings()} />)
 
-    const state = screen.getByTestId('chips-radar-unavailable')
-    expect(state.dataset.radarSource).toBe('backtesting')
-    expect(state.textContent).toContain('偵測演算法回測中')
-    expect(state.textContent).toContain('即將推出')
+    expect(document.body.textContent).not.toMatch(/誰在悄悄買|悄悄佈局雷達|回測中|即將推出/)
+    expect(screen.queryByTestId('chips-radar-unavailable')).not.toBeInTheDocument()
+    expect(document.querySelectorAll('.chips-section-divider')).toHaveLength(1)
     expect(screen.queryByTestId('chips-radar-source-mock')).not.toBeInTheDocument()
     expect(screen.queryByTestId('chips-radar-grid')).not.toBeInTheDocument()
     for (const card of CHIP_RADAR) {
@@ -1800,11 +1799,11 @@ describe('ChipsPanel · W1 §3 focus live-override + honest fallback states', ()
     expect(screen.queryByTestId('chips-focus-source-mock')).not.toBeInTheDocument()
   })
 
-  it('§1 fails closed while production §2 radar uses the no-named backtesting state', () => {
+  it('§1 fails closed while production §2 radar stays hidden', () => {
     renderWithQuery(<ChipsPanel holdings={makeHoldings()} />)
     expect(screen.getByTestId('chips-flow-unavailable')).toBeInTheDocument()
     expect(screen.queryByTestId('chips-flow-source-mock')).not.toBeInTheDocument()
-    expect(screen.getByTestId('chips-radar-unavailable')).toBeInTheDocument()
+    expect(document.body.textContent).not.toContain('誰在悄悄買')
     expect(screen.queryByTestId('chips-radar-source-mock')).not.toBeInTheDocument()
   })
 
@@ -1816,9 +1815,10 @@ describe('ChipsPanel · W1 §3 focus live-override + honest fallback states', ()
 
   it('§3 lead carries the「不是買進建議」disclaimer (AV6)', () => {
     renderWithQuery(<ChipsPanel holdings={makeHoldings()} />)
+    // The §2 radar and its lead are hidden in production, so §3 is the only carrier.
     const matches = screen.getAllByText((content) => content.includes('這是觀察名單，不是買進建議'))
-    // §2 lead + §3 lead both carry it now.
-    expect(matches.length).toBeGreaterThanOrEqual(2)
+    expect(matches).toHaveLength(1)
+    expect(matches[0].textContent).toContain('全部持倉的籌碼體檢')
   })
 })
 

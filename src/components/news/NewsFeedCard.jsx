@@ -179,28 +179,29 @@ export function NewsFeedCard({
           },
           item.title
         ),
-        h(
-          'div',
-          {
-            style: {
-              marginTop: 8,
-              // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
-              fontSize: 14,
-              // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
-              lineHeight: 1.7,
-              color: TOKENS.charcoal,
-              fontFamily: TOKENS.fontBody,
-              maxWidth: 560,
-              textDecorationLine: isRead ? 'line-through' : 'none',
-              opacity: isRead ? 0.72 : 1,
-              display: '-webkit-box',
-              WebkitLineClamp: 2,
-              WebkitBoxOrient: 'vertical',
-              overflow: 'hidden',
+        summarizeItem(item) &&
+          h(
+            'div',
+            {
+              style: {
+                marginTop: 8,
+                // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                fontSize: 14,
+                // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                lineHeight: 1.7,
+                color: TOKENS.charcoal,
+                fontFamily: TOKENS.fontBody,
+                maxWidth: 560,
+                textDecorationLine: isRead ? 'line-through' : 'none',
+                opacity: isRead ? 0.72 : 1,
+                display: '-webkit-box',
+                WebkitLineClamp: 2,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+              },
             },
-          },
-          summarizeItem(item)
-        ),
+            summarizeItem(item)
+          ),
         h(
           'div',
           {

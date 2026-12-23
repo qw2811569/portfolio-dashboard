@@ -41,7 +41,7 @@ function getBlobToken() {
   return String(process.env.PUB_BLOB_READ_WRITE_TOKEN || '').trim()
 }
 
-function shouldFetchNewsForInstrument(stock = {}) {
+export function shouldFetchNewsForInstrument(stock = {}) {
   const type = String(stock?.type || '').trim()
   return !['權證', 'ETF', '指數', '債券', 'ETF/指數'].includes(type)
 }

@@ -37,6 +37,7 @@ const event = (status = 'pending') => ({
   pred: 'up',
   trackingStart: '2026/10/08',
   priceAtEvent: status === 'tracking' ? { 2330: 100 } : null,
+  priceAtEventDate: status === 'tracking' ? '2026-10-08' : undefined,
   priceHistory:
     status === 'tracking'
       ? [
@@ -1100,6 +1101,7 @@ it('hydration completion consumes already cached prices without changing the quo
     parseSlashDate,
     toSlashDate,
     appendPriceHistory,
+    readEventClose: async () => 104,
   }
   const mounted = renderHook(() => useEventLifecycleSync(props))
   await act(async () => {
@@ -1115,7 +1117,8 @@ it('hydration completion consumes already cached prices without changing the quo
   expect(reader).toHaveBeenCalledWith(['2330'], { ensureSynced: false, acceptedOnly: true })
   expect(setNewsEvents).toHaveBeenCalledWith(
     expect.arrayContaining([
-      expect.objectContaining({ status: 'tracking', priceAtEvent: { 2330: 110 } }),
+      // The event-day close (10/8), not the 10/14 quote that is current when the page opens.
+      expect.objectContaining({ status: 'tracking', priceAtEvent: { 2330: 104 } }),
     ])
   )
   expect(priceCalls()).toHaveLength(0)

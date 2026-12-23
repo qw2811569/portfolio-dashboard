@@ -1,7 +1,15 @@
 // @ts-check
+import { POST_CLOSE_SYNC_MINUTES } from '../constants.js'
+import { formatAsOfMonthDay } from './asOfPresentation.js'
 import { selectLatestDailyReport } from './dailyReportContract.js'
+import { getTaipeiClock } from './datetime.js'
 import { buildFreshnessResult } from './freshnessResult.js'
-import { computeTradingDayLag, normalizeTradingDayKey, resolveLastTradingDayKey } from './market.js'
+import {
+  computeTradingDayLag,
+  isTradingDay,
+  normalizeTradingDayKey,
+  resolveLastTradingDayKey,
+} from './market.js'
 import { toNullableNumber } from './numericUtils.js'
 import {
   findConfirmedSameDayReportForPreliminary,
@@ -46,6 +54,36 @@ function resolveRowPnlTradingDayLag(report, referenceDate) {
     tradingDay: reportTradingDay.replace(/-/g, '/'),
     lag: computeTradingDayLag(reportTradingDay, latestCompleteTradingDay),
   }
+}
+
+/**
+ * Last trading day that has closed. A trading day does not count before its own close, so the
+ * report of the day before is still the right one in the morning.
+ *
+ * @param {{ marketDate: string, minutes: number }} [clock]
+ * @returns {string} YYYY-MM-DD
+ */
+export function resolveLastClosedTradingDay(clock = getTaipeiClock()) {
+  if (!isTradingDay(clock.marketDate) || clock.minutes >= POST_CLOSE_SYNC_MINUTES) {
+    return resolveLastTradingDayKey(clock.marketDate)
+  }
+  const previous = new Date(`${clock.marketDate}T00:00:00Z`)
+  previous.setUTCDate(previous.getUTCDate() - 1)
+  return resolveLastTradingDayKey(previous.toISOString().slice(0, 10))
+}
+
+/**
+ * The day (M/D) of a report that is older than the last closed trading day, else null. Null also
+ * when either day is unknown: then nothing can be claimed.
+ *
+ * @param {any} report
+ * @param {string | null | undefined} lastClosedTradingDay
+ * @returns {string | null}
+ */
+export function resolveOutdatedReportDay(report, lastClosedTradingDay) {
+  const reportDay = normalizeTradingDayKey(reportDateKey(report))
+  const lastDay = normalizeTradingDayKey(lastClosedTradingDay)
+  return reportDay && lastDay && reportDay < lastDay ? formatAsOfMonthDay(reportDay) : null
 }
 
 export function resolveRuntimeDailyReport({

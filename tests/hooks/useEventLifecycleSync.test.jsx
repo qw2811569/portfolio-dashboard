@@ -41,6 +41,7 @@ const baseProps = (overrides = {}) => ({
   },
   toSlashDate: () => '2026/04/12',
   appendPriceHistory,
+  readEventClose: vi.fn(async () => null),
   ...overrides,
 })
 
@@ -245,6 +246,7 @@ describe('useEventLifecycleSync', () => {
         baseProps({
           newsEvents: [event],
           setNewsEvents,
+          readEventClose: vi.fn(async () => 580),
           toSlashDate: () => '2026/07/22',
           marketPriceDate: '2026/07/22',
           getMarketQuotesForCodes: vi.fn(async () => ({ 2330: { price: 620 } })),
@@ -427,7 +429,6 @@ describe('useEventLifecycleSync', () => {
     const updated = setNewsEvents.mock.calls[0][0].find((e) => e.id === 'evt-dashed')
     // Before the fix: parseSlashDate('2026-03-15') === null → stayed 'pending'.
     expect(updated.status).toBe('tracking')
-    expect(updated.priceAtEvent).toEqual({ 2330: 600 })
   })
 
   it('does NOT transition an event with a malformed/freeform date (strict parseStoredEventDate)', async () => {
@@ -465,5 +466,234 @@ describe('useEventLifecycleSync', () => {
     const updated = setNewsEvents.mock.calls[0][0]
     expect(updated.find((e) => e.id === 'evt-ok').status).toBe('tracking') // valid dashed → tracking
     expect(updated.find((e) => e.id === 'evt-bad').status).toBe('pending') // garbage → stays put
+  })
+
+  describe('dated events without a stock code', () => {
+    const fomc = (overrides = {}) => ({
+      id: 'fomc-2026-03-18',
+      title: 'FOMC 利率決議',
+      status: 'pending',
+      recordType: 'event',
+      eventType: 'macro',
+      pred: 'neutral',
+      stocks: [],
+      date: '2026-03-18',
+      ...overrides,
+    })
+    const sync = (newsEvents, overrides = {}) => {
+      const setNewsEvents = vi.fn()
+      renderHook(() =>
+        useEventLifecycleSync(baseProps({ newsEvents, setNewsEvents, ...overrides }))
+      )
+      return setNewsEvents
+    }
+
+    it('close themselves once the date has passed, without a hit or a miss', async () => {
+      const setNewsEvents = sync([fomc()])
+      await waitFor(() => expect(setNewsEvents).toHaveBeenCalled())
+      const [closed] = setNewsEvents.mock.calls[0][0]
+      expect(closed).toMatchObject({
+        status: 'closed',
+        exitDate: '2026-03-18',
+        correct: null,
+        autoClosed: true,
+        autoClosedReason: '日期已過，沒有對應個股，不計命中',
+        verificationStatus: 'not-applicable',
+      })
+      expect(closed.autoReviewed).toBeUndefined()
+    })
+
+    it('stay open on the day itself, when undated, malformed, or a news item', async () => {
+      const setNewsEvents = sync([
+        fomc({ id: 'today', date: '2026-04-12' }),
+        fomc({ id: 'undated', date: null }),
+        fomc({ id: 'malformed', date: '三月中' }),
+        fomc({ id: 'news', recordType: 'news' }),
+      ])
+      await new Promise((r) => setTimeout(r, 100))
+      expect(setNewsEvents).not.toHaveBeenCalled()
+    })
+
+    it('still close when the quotes for other events fail', async () => {
+      const setNewsEvents = sync([fomc(), makeTrackingEvent()], {
+        getMarketQuotesForCodes: vi.fn(async () => {
+          throw new Error('offline')
+        }),
+      })
+      await waitFor(() => expect(setNewsEvents).toHaveBeenCalled())
+      const [macro, stock] = setNewsEvents.mock.calls[0][0]
+      expect(macro.status).toBe('closed')
+      expect(stock.status).toBe('tracking')
+    })
+  })
+
+  describe('starting price is the close of the event date', () => {
+    // Event on Sunday 2026-03-15, page opened on 2026-04-12 with the 2026-04-10 close.
+    const pending = (overrides = {}) =>
+      makeTrackingEvent({
+        status: 'pending',
+        date: '2026-03-15',
+        eventDate: '2026-03-15',
+        trackingStart: '2026-03-15',
+        priceAtEvent: null,
+        priceHistory: [],
+        ...overrides,
+      })
+    const quotes = (price, asOf) => vi.fn(async () => ({ 2330: { price, asOf } }))
+    const sync = async (event, overrides = {}) => {
+      const setNewsEvents = vi.fn()
+      const props = baseProps({ newsEvents: [event], setNewsEvents, ...overrides })
+      renderHook(() => useEventLifecycleSync(props))
+      await waitFor(() => expect(setNewsEvents).toHaveBeenCalled())
+      return { event: setNewsEvents.mock.calls[0][0][0], props }
+    }
+
+    it('uses the close of the next trading day, not the price on the day the page is opened', async () => {
+      const { event, props } = await sync(pending(), {
+        getMarketQuotesForCodes: quotes(600, '2026-04-10'),
+        readEventClose: vi.fn(async () => 550),
+      })
+      expect(props.readEventClose).toHaveBeenCalledExactlyOnceWith('2330', '2026-03-16')
+      expect(event).toMatchObject({
+        status: 'tracking',
+        eventDate: '2026-03-15',
+        trackingStart: '2026/03/16',
+        priceAtEvent: { 2330: 550 },
+        priceAtEventDate: '2026-03-16',
+      })
+      expect(event).not.toHaveProperty('unscoredReason')
+    })
+
+    it('leaves the event unscored with a reason when that close is not available', async () => {
+      const { event } = await sync(pending(), {
+        getMarketQuotesForCodes: quotes(600, '2026-04-10'),
+      })
+      expect(event).toMatchObject({
+        status: 'tracking',
+        priceAtEvent: null,
+        unscoredReason: '未計分：還查不到 3/16 的收盤價',
+      })
+      expect(event.correct ?? null).toBeNull()
+    })
+
+    it('waits for the close when the event is today', async () => {
+      const setNewsEvents = vi.fn()
+      const readEventClose = vi.fn(async () => 1)
+      renderHook(() =>
+        useEventLifecycleSync(
+          baseProps({
+            newsEvents: [pending({ date: '2026-04-13', trackingStart: '2026-04-13' })],
+            setNewsEvents,
+            readEventClose,
+            toSlashDate: () => '2026/04/13',
+            getMarketQuotesForCodes: quotes(600, '2026-04-10'),
+          })
+        )
+      )
+      await new Promise((r) => setTimeout(r, 100))
+      expect(setNewsEvents).not.toHaveBeenCalled()
+      expect(readEventClose).not.toHaveBeenCalled()
+    })
+
+    it("uses the accepted quote when it is the event day's own close", async () => {
+      const { event, props } = await sync(
+        pending({ date: '2026-04-13', trackingStart: '2026-04-13' }),
+        {
+          toSlashDate: () => '2026/04/13',
+          getMarketQuotesForCodes: quotes(605, '2026-04-13'),
+        }
+      )
+      expect(props.readEventClose).not.toHaveBeenCalled()
+      expect(event).toMatchObject({
+        status: 'tracking',
+        priceAtEvent: { 2330: 605 },
+        priceAtEventDate: '2026-04-13',
+      })
+    })
+
+    it('corrects a tracked event that started from the wrong price before it is scored', async () => {
+      // Opened late: 500 was the price on that day. From the event-day close (640) the call missed.
+      const { event } = await sync(
+        makeTrackingEvent({
+          date: '2026/02/26',
+          eventDate: '2026/03/01',
+          priceAtEvent: { 2330: 500 },
+        }),
+        {
+          getMarketQuotesForCodes: quotes(600, '2026-04-10'),
+          readEventClose: vi.fn(async () => 640),
+        }
+      )
+      expect(event).toMatchObject({
+        status: 'closed',
+        autoReviewed: true,
+        priceAtEvent: { 2330: 640 },
+        priceAtEventDate: '2026-02-26',
+        actual: 'down',
+        correct: false,
+      })
+    })
+
+    it('does not score a tracked event from a price it cannot trace to the event date', async () => {
+      const { event } = await sync(makeTrackingEvent({ date: '2026/02/26' }), {
+        getMarketQuotesForCodes: quotes(620, '2026-04-10'),
+      })
+      expect(event).toMatchObject({
+        status: 'tracking',
+        priceAtEvent: null,
+        unscoredReason: '未計分：還查不到 2/26 的收盤價',
+      })
+      expect(event.autoReviewed).toBeUndefined()
+    })
+
+    it('does not count the starting close itself as an observed day', async () => {
+      const { event } = await sync(
+        makeTrackingEvent({
+          priceHistory: [
+            { date: '2026/03/02', prices: { 2330: 590 } },
+            { date: '2026/03/03', prices: { 2330: 600 } },
+          ],
+        }),
+        {
+          toSlashDate: () => '2026/03/04',
+          getMarketQuotesForCodes: quotes(610, '2026-03-04'),
+        }
+      )
+      expect(event.status).toBe('tracking')
+      expect(event.priceAtEvent).toEqual({ 2330: 590 })
+    })
+
+    it('never rewrites a stored result and never looks up prices for events without a prediction', async () => {
+      const scored = makeTrackingEvent({ status: 'closed', correct: true, autoReviewed: true })
+      const setNewsEvents = vi.fn()
+      const readEventClose = vi.fn(async () => 1)
+      renderHook(() =>
+        useEventLifecycleSync(
+          baseProps({
+            newsEvents: [scored, pending({ id: 'no-pred', pred: null })],
+            setNewsEvents,
+            readEventClose,
+            getMarketQuotesForCodes: quotes(600, '2026-04-10'),
+          })
+        )
+      )
+      await waitFor(() => expect(setNewsEvents).toHaveBeenCalled())
+      const [kept, unpredicted] = setNewsEvents.mock.calls[0][0]
+      expect(kept).toEqual(scored)
+      expect(unpredicted).toMatchObject({ status: 'tracking', priceAtEvent: null })
+      expect(unpredicted).not.toHaveProperty('unscoredReason')
+      expect(readEventClose).not.toHaveBeenCalled()
+    })
+
+    it('settles: running again on its own output changes nothing', async () => {
+      const overrides = { getMarketQuotesForCodes: quotes(600, '2026-04-10') }
+      const { event } = await sync(pending(), overrides)
+      const setNewsEvents = vi.fn()
+      renderHook(() =>
+        useEventLifecycleSync(baseProps({ newsEvents: [event], setNewsEvents, ...overrides }))
+      )
+      await new Promise((r) => setTimeout(r, 100))
+      expect(setNewsEvents).not.toHaveBeenCalled()
+    })
   })
 })

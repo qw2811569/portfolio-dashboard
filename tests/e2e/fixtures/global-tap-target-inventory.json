@@ -3,8 +3,8 @@
   "entry": "src/main.jsx",
   "baseline": {
     "reachableFiles": 443,
-    "candidates": 248,
-    "jsxCandidates": 68,
+    "candidates": 250,
+    "jsxCandidates": 70,
     "createElementCandidates": 180
   },
   "entries": [
@@ -1000,6 +1000,16 @@
       "scenarios": ["shell.base"]
     },
     {
+      "fingerprint": "src/components/news/CanonicalNewsSurface.jsx::CanonicalNewsStream::a::href=safeLink",
+      "file": "src/components/news/CanonicalNewsSurface.jsx",
+      "component": "CanonicalNewsStream",
+      "tag": "a",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "href=safeLink",
+      "scenarios": ["route.news", "news.empty", "news.populated"]
+    },
+    {
       "fingerprint": "src/components/news/CanonicalNewsSurface.jsx::CanonicalNewsStream::button::aria-label=查看說明",
       "file": "src/components/news/CanonicalNewsSurface.jsx",
       "component": "CanonicalNewsStream",
@@ -1010,13 +1020,23 @@
       "scenarios": ["route.news", "news.empty", "news.populated"]
     },
     {
-      "fingerprint": "src/components/news/CanonicalNewsSurface.jsx::CanonicalNewsStream::Button::content={item.genericSystemEvent ? '查看收盤分析' : '查看收盤分析中的影響'}",
+      "fingerprint": "src/components/news/CanonicalNewsSurface.jsx::CanonicalNewsStream::Button::content={isReported ? '查看收盤分析中的影響' : '查看收盤分析'}",
       "file": "src/components/news/CanonicalNewsSurface.jsx",
       "component": "CanonicalNewsStream",
       "tag": "Button",
       "syntax": "jsx",
       "testId": null,
-      "identity": "content={item.genericSystemEvent ? '查看收盤分析' : '查看收盤分析中的影響'}",
+      "identity": "content={isReported ? '查看收盤分析中的影響' : '查看收盤分析'}",
+      "scenarios": ["route.news", "news.empty", "news.populated"]
+    },
+    {
+      "fingerprint": "src/components/news/CanonicalNewsSurface.jsx::CanonicalNewsStream::summary::content=較早 {older.length} 則",
+      "file": "src/components/news/CanonicalNewsSurface.jsx",
+      "component": "CanonicalNewsStream",
+      "tag": "summary",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "content=較早 {older.length} 則",
       "scenarios": ["route.news", "news.empty", "news.populated"]
     },
     {
@@ -1040,13 +1060,23 @@
       "scenarios": ["route.news", "news.empty", "news.populated"]
     },
     {
-      "fingerprint": "src/components/news/InformationEventDrawer.jsx::InformationEventDrawer::Button::content={genericSystemEvent ? '查看收盤分析' : '查看收盤分析中的影響'}",
+      "fingerprint": "src/components/news/InformationEventDrawer.jsx::InformationEventDrawer::a::href=safeLink",
+      "file": "src/components/news/InformationEventDrawer.jsx",
+      "component": "InformationEventDrawer",
+      "tag": "a",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "href=safeLink",
+      "scenarios": ["news.event-drawer"]
+    },
+    {
+      "fingerprint": "src/components/news/InformationEventDrawer.jsx::InformationEventDrawer::Button::content={isReported ? '查看收盤分析中的影響' : '查看收盤分析'}",
       "file": "src/components/news/InformationEventDrawer.jsx",
       "component": "InformationEventDrawer",
       "tag": "Button",
       "syntax": "createElement",
       "testId": null,
-      "identity": "content={genericSystemEvent ? '查看收盤分析' : '查看收盤分析中的影響'}",
+      "identity": "content={isReported ? '查看收盤分析中的影響' : '查看收盤分析'}",
       "scenarios": ["news.event-drawer"]
     },
     {
@@ -1185,16 +1215,6 @@
       "syntax": "createElement",
       "testId": null,
       "identity": "type=button",
-      "scenarios": ["route.dashboard"]
-    },
-    {
-      "fingerprint": "src/components/overview/DashboardPanel.jsx::OldGeneratedText::summary::data-testid=dashboard-old-text-toggle",
-      "file": "src/components/overview/DashboardPanel.jsx",
-      "component": "OldGeneratedText",
-      "tag": "summary",
-      "syntax": "createElement",
-      "testId": "dashboard-old-text-toggle",
-      "identity": "data-testid=dashboard-old-text-toggle",
       "scenarios": ["route.dashboard"]
     },
     {

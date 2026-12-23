@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { resolveRuntimeDailyReport } from '../../src/lib/dailyReportRuntimeSelection.js'
+import { getTaipeiClock } from '../../src/lib/datetime.js'
+import {
+  resolveLastClosedTradingDay,
+  resolveRuntimeDailyReport,
+} from '../../src/lib/dailyReportRuntimeSelection.js'
 import {
   BAD_DAILY_REPORT_2026_05_13,
   GOOD_DAILY_REPORT_2026_05_12,
@@ -314,5 +318,19 @@ describe('lib/dailyReportRuntimeSelection.js', () => {
 
     expect(result?.id).toBe(59)
     expect(result?.marketDate).toBe('2026-05-14')
+  })
+})
+
+describe('resolveLastClosedTradingDay', () => {
+  const at = (iso) => resolveLastClosedTradingDay(getTaipeiClock(new Date(iso)))
+
+  it('counts a trading day only after its close', () => {
+    expect(at('2026-12-23T10:00:00+08:00')).toBe('2026-12-22')
+    expect(at('2026-12-23T15:00:00+08:00')).toBe('2026-12-23')
+  })
+
+  it('walks back over the weekend', () => {
+    expect(at('2026-12-20T15:00:00+08:00')).toBe('2026-12-18')
+    expect(at('2026-12-21T08:00:00+08:00')).toBe('2026-12-18')
   })
 })

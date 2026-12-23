@@ -97,6 +97,7 @@ export function NewsAnalysisPanel({
   onLoadCoverage = null,
   holdingCodes = [],
   priceChangePctByCode = {},
+  reportedNewsKeys = undefined,
   resolvedTradingDay = null,
   asOfIsFallback = false,
   asOfUpdateAvailability = 'available',
@@ -227,6 +228,7 @@ export function NewsAnalysisPanel({
       emptyCopyByCode: resolvedEmptyCopyByCode,
       holdingCodes,
       priceChangePctByCode,
+      reportedNewsKeys,
       resolvedTradingDay,
       asOfIsFallback,
       asOfUpdateAvailability,
@@ -244,6 +246,7 @@ export function NewsAnalysisPanel({
       returnFocus: eventTrigger,
       onClose: () => setSelectedTimelineEvent(null),
       onNavigateDaily,
+      reportedNewsKeys,
       viewMode,
     })
   )

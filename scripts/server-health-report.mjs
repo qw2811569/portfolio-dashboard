@@ -1635,7 +1635,10 @@ async function localHealth(root, now, outputDir, writeFiles) {
       (row.finmindConfirmation?.expectedMarketDate ?? row.expectedMarketDate) === market && ['succeeded','partial'].includes(row.analysisStatus))],
     ['morning-note', 'snapshot/morning-note/' + market + '.json', value => value.marketDate === market && value.status !== 'failed'],
     ['news', 'news-feed/latest.json', value => isCurrent(value.collectedAt, market)],
-    ['events', 'daily-events/latest.json', value => isCurrent(value.generatedAt, market)],
+    // A fresh snapshot that covers 0 stocks, or whose every fetch failed, is not a healthy product.
+    ['events', 'daily-events/latest.json', value => isCurrent(value.generatedAt, market) &&
+      value.stockCodes?.length > 0 &&
+      !(value.stats?.finmindAttempted > 0 && value.stats.finmindFailed >= value.stats.finmindAttempted)],
     ['finmind', 'finmind-health/finmind-tier-health.json', value => isCurrent(value.updatedAt, yesterday)],
     ['chips', 'chips-correctness/latest.json', value => value.targetDate === market && value.ran && value.status !== 'degraded'],
   ]

@@ -27,7 +27,7 @@
 | 07:15 | `compute-valuations` | 每天 | F | 5–20／45 | `valuation/*.json` | 只重算目前估值，依最近可用收盤價 |
 | 07:30 | `collect-corporate-action-preannouncements` | 交易 | 無 | 1–3／10 | `corporate-actions/**` 原始檔及 index | 只存捕獲時四張表，同小時相同內容重用，跨小時另留紀錄 |
 | 08:30 | `morning-note` | 交易 | AI、F | 2–8／20 | `snapshot/morning-note/D.json` | 只產當日晨報，失敗重試可能再叫模型 |
-| 16:10 | `collect-daily-events` | 交易 | F、`EVENT_COLLECTION_CODES` | 1–5／15 | `daily-events/latest.json` | 只重建目前行事曆，未設標的只收固定事件 |
+| 16:10 | `collect-daily-events` | 交易 | F，選用 `EVENT_COLLECTION_CODES` | 1–5／15 | `daily-events/latest.json` | 只重建目前行事曆，標的取自追蹤清單。0 檔算失敗，保留上次資料 |
 | 17:30 | `collect-target-prices` | 交易 | AI，選用 `USE_CMONEY_NOTES`、`USE_GEMINI_GROUNDING` | 2–5／10 | `analyst-reports/*.json`、`target-prices/*.json` | 只抓現況，重試會重抓報告，從已接受版本產生目標價 |
 | 17:45 | `warm-finmind-dataset@price` | 交易 | F | 5–20／35 | `finmind-cache/day/price/*/D.json` | 可補區間，重查日快取 |
 | 18:00 | `collect-news` | 交易 | 無 | 2–10／20 | `news-feed/latest.json`、`news-feed/coverage/latest.json` | 只抓最新，全數失敗保留上次資料 |

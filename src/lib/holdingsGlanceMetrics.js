@@ -1,9 +1,6 @@
 // @ts-check
-import {
-  getHoldingMarketValue,
-  getHoldingReturnPct,
-  getHoldingUnrealizedPnl,
-} from './holdings.js'
+import { getHoldingMarketValue, getHoldingReturnPct, getHoldingUnrealizedPnl } from './holdings.js'
+import { hasDayQuote, summarizeDayValuation } from './dayValuation.js'
 import { isMissingPriceLike } from './holdingDisplayMetrics.js'
 import { toNullableNumber, roundForSignedDisplay } from './numericUtils.js'
 import { collectStopLossTriggered, isStopLossTriggered } from './stopLossState.js'
@@ -238,8 +235,9 @@ export function resolveChampionHolding(
   metricMode = HOLDINGS_GLANCE_METRIC_MODES.CUMULATIVE,
   dailyReport = null
 ) {
-  const rows = buildHoldingGlanceRows({ holdings, dailyReport, metricMode }).filter((row) =>
-    Number.isFinite(row.metric.pnl)
+  const rows = buildHoldingGlanceRows({ holdings, dailyReport, metricMode }).filter(
+    (row) =>
+      Number.isFinite(row.metric.pnl) && (isDailyMode(metricMode) || hasDayQuote(row.holding))
   )
 
   if (rows.length === 0) return null
@@ -334,7 +332,9 @@ export function summarizeHoldingsGlance(
   let coveredCount = 0
   let expectedCount = 0
 
-  for (const row of rows) {
+  // Daily rows already carry their own session; a cumulative row needs a quote for the day.
+  const counted = dailyMode ? rows : rows.filter((row) => hasDayQuote(row.holding))
+  for (const row of counted) {
     if (row.intraday) {
       counts.當沖 += 1
     } else if (Number(row.metric.pnl) > 0) {
@@ -347,7 +347,9 @@ export function summarizeHoldingsGlance(
       netPnl += row.metric.pnl
       hasAnyPnl = true
     }
+  }
 
+  for (const row of rows) {
     const expectsPnl = dailyMode
       ? expectsTodayPnl(row.holding, dailyChangeByCode?.get(row.code) || null)
       : true
@@ -357,13 +359,20 @@ export function summarizeHoldingsGlance(
     }
   }
 
+  // The cumulative total must match the header and the dashboard: only holdings quoted for the day.
+  const valuation = summarizeDayValuation(holdings)
+  if (!dailyMode) {
+    netPnl = valuation.totalPnl ?? 0
+    hasAnyPnl = rows.length > 0 && valuation.totalPnl != null
+  }
+
   const isFullyCovered = expectedCount > 0 && coveredCount === expectedCount
   const missingPriceCount = rows.filter((row) => isMissingPriceLike(row.holding)).length
 
   return {
     counts,
-    wins: rows.filter((row) => Number(row.metric.pnl) > 0).length,
-    losses: rows.filter((row) => Number(row.metric.pnl) < 0).length,
+    wins: counted.filter((row) => Number(row.metric.pnl) > 0).length,
+    losses: counted.filter((row) => Number(row.metric.pnl) < 0).length,
     dangerHolding: resolveDangerHolding(holdings),
     netPnl: hasAnyPnl ? netPnl : null,
     hasAnyPnl,
@@ -372,6 +381,13 @@ export function summarizeHoldingsGlance(
     missingCount: Math.max(0, expectedCount - coveredCount),
     missingPriceCount,
     isFullyCovered,
+    quoteCoverage: dailyMode
+      ? { coveredCount, expectedCount, day: null }
+      : {
+          coveredCount: valuation.quotedCount,
+          expectedCount: valuation.quotableCount,
+          day: valuation.day,
+        },
     totalCount: rows.length,
     metricMode: rows[0]?.metric?.mode || (isDailyMode(metricMode) ? 'today' : 'cumulative'),
     headline: `${counts.順風} 順風 · ${counts.逆風} 逆風 · ${counts.當沖} 當沖`,

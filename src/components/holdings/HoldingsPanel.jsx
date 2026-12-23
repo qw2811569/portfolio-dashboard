@@ -12,9 +12,10 @@ import { C, alpha } from '../../theme.js'
 import { readCanonicalCaptureModeFromWindow } from '../../hooks/useAppShellUiState.js'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { useUpstreamHealth } from '../../hooks/useUpstreamHealth.js'
-import { AccuracyGateBlock, DataError, UpstreamHealthBanner } from '../common'
+import { AccuracyGateBlock, DataError, QuoteCoverageLine, UpstreamHealthBanner } from '../common'
 import { AsOfLabel, formatAsOfMonthDay } from '../common/AsOfLabel.jsx'
 import { HoldingsIntegrityWarning } from './HoldingsIntegrityWarning.jsx'
+import { hasDayQuote } from '../../lib/dayValuation.js'
 import { toNullableNumber } from '../../lib/numericUtils.js'
 import { getDailyReportEmptyReasonCopy } from '../../lib/dailyReportEmptyReasonCopy.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
@@ -215,6 +216,7 @@ export function HoldingsPanel({
   glanceSummary = null,
   resolvedTradingDay = null,
   dailyReportIsFallback = false,
+  quoteDayIsFallback = false,
   dailyReportEmptyReason = null,
   dailyReportFreshness = null,
   // B-019 R2 (Codex R1 P1 #3): viewMode propagates into the panel so
@@ -308,6 +310,13 @@ export function HoldingsPanel({
         : netPnl < 0
           ? 'neg'
           : 'flat-c'
+  const quoteCoverage = summary.quoteCoverage || null
+  const leftOutNames = isViewModeEnabled('showHoldingsRows', viewMode)
+    ? holdings
+        .filter((row) => !hasDayQuote(row))
+        .map((row) => String(row?.name || row?.code || '').trim())
+        .filter(Boolean)
+    : []
   const subline =
     reportPresentation?.subline ??
     `${winsLosses.wins} 紅 ${winsLosses.losses} 綠 · ${stopLossPhrase}`
@@ -410,13 +419,14 @@ export function HoldingsPanel({
             reportPresentation?.prefix ??
               (!hasNetPnl
                 ? `${metricLabel}損益，`
-                : `${metricLabel}${netPnl >= 0 ? '順風' : '逆風'}，`),
+                : `${metricLabel}${netPnl > 0 ? '順風' : netPnl < 0 ? '逆風' : '持平'}，`),
             h(
               'span',
               { className: 'holdings-glance-headline-accent' },
-              reportPresentation?.accent ?? (!hasNetPnl ? '待估' : '一檔')
+              reportPresentation?.accent ??
+                (!hasNetPnl ? '待估' : dangerCount > 0 ? `${dangerCount} 檔` : '沒有一檔')
             ),
-            reportPresentation?.suffix ?? (!hasNetPnl ? '暫不判斷。' : '該收手。')
+            reportPresentation?.suffix ?? (!hasNetPnl ? '暫不判斷。' : '觸發停損。')
           ),
           h(
             'div',
@@ -456,6 +466,29 @@ export function HoldingsPanel({
             },
             reportPresentation?.value ?? formatSignedMoney(summary.netPnl)
           ),
+          !reportPresentation &&
+            h(QuoteCoverageLine, {
+              testId: 'holdings-glance-coverage',
+              coveredCount: quoteCoverage?.coveredCount,
+              expectedCount: quoteCoverage?.expectedCount,
+              resolvedTradingDay: isTodayMode(metricMode)
+                ? headerResolvedTradingDay
+                : quoteCoverage?.day,
+              isFallback: isTodayMode(metricMode) ? headerIsFallback : quoteDayIsFallback,
+            }),
+          !reportPresentation && leftOutNames.length > 0
+            ? h(
+                'div',
+                {
+                  'data-testid': 'holdings-glance-left-out',
+                  className: 'text-xs',
+                  style: { color: C.textMute },
+                },
+                `沒有當天報價：${leftOutNames.slice(0, 5).join('、')}${
+                  leftOutNames.length > 5 ? ` 等 ${leftOutNames.length} 檔` : ''
+                }`
+              )
+            : null,
           !isCanonicalCaptureMode &&
             (trackedSyncBadge || canRefreshPrices) &&
             h(

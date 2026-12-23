@@ -544,8 +544,9 @@ describe('components/HoldingsTable', () => {
     )
 
     const aggregate = screen.getByTestId('holdings-aggregate-only-panel')
-    expect(aggregate).toHaveTextContent('保守模式 · 本日組合層級')
-    expect(aggregate).toHaveTextContent('本日損益')
+    // The report is from 6/17, not from the day this test runs.
+    expect(aggregate).toHaveTextContent('保守模式 · 6/17 組合層級')
+    expect(aggregate).toHaveTextContent('6/17 損益')
     expect(screen.getByTestId('aggregate-total-pnl')).toHaveTextContent('−$22')
     expect(screen.getByTestId('aggregate-total-pnl')).not.toHaveTextContent('9,850')
   })

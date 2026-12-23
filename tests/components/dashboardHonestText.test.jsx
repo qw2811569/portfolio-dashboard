@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import { createElement as h } from 'react'
 import { cleanup, render, screen, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../src/hooks/useUpstreamHealth.js', () => ({
   useUpstreamHealth: () => ({ accuracyGate: null, banner: null, shouldCollapseBanners: false }),
@@ -51,7 +51,48 @@ function board({ holdings = BOOK, ...overrides } = {}) {
   )
 }
 
-afterEach(() => cleanup())
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(`${DAY}T15:00:00+08:00`))
+})
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
+
+describe('「today」 is the day of the quotes', () => {
+  const heroText = () => screen.getByTestId('dashboard-poster-hero').textContent
+
+  it('says 今天 only when the quotes are from today in Taipei', () => {
+    // 23:30 on 12/21 in UTC is already 12/22 in Taipei.
+    vi.setSystemTime(new Date('2026-12-21T23:30:00Z'))
+    board()
+    expect(screen.getByTestId('dashboard-day-contributors')).toHaveTextContent(/^今天賺最多的是/)
+    expect(heroText()).toContain('今日 P&L')
+    expect(heroText()).toContain('今日損益')
+  })
+
+  it('names the quote date when the market is closed today', () => {
+    vi.setSystemTime(new Date('2026-12-25T10:00:00+08:00'))
+    board({ todayRetPct: 1.5 })
+    expect(screen.getByTestId('dashboard-day-contributors')).toHaveTextContent(
+      /^12\/22 賺最多的是 測試丙、測試甲、測試丁。$/
+    )
+    expect(heroText()).toContain('12/22 P&L')
+    expect(heroText()).toContain('12/22 損益')
+    expect(heroText()).toContain('+1.50% · 較前一交易日收盤')
+    expect(heroText()).not.toMatch(/今天賺|今日 P&L|今日損益|昨日/)
+  })
+
+  it('names no day when the quote date is unknown', () => {
+    board({
+      holdings: BOOK.map((row) => ({ ...row, dayQuote: { ...row.dayQuote, day: null } })),
+      resolvedTradingDay: null,
+    })
+    expect(screen.getByTestId('dashboard-day-contributors')).toHaveTextContent(/^當天賺最多的是/)
+    expect(heroText()).not.toMatch(/今天賺|今日 P&L|今日損益/)
+  })
+})
 
 describe('sentences come from data', () => {
   it('names the holdings that made the most today, and claims nothing else', () => {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   formatLeftOutNote,
   formatQuoteCoverage,
+  quoteDayWord,
   readDayValuation,
   readHoldingPriceDays,
   stampQuoteDays,
@@ -204,5 +205,14 @@ describe('copy', () => {
     expect(formatQuoteCoverage(0, 0)).toBe('')
     expect(formatLeftOutNote(3)).toBe('3 檔沒有當天報價，沒算在裡面')
     expect(formatLeftOutNote(0)).toBe('')
+  })
+})
+
+describe('quoteDayWord', () => {
+  it('uses the today word only for quotes from today', () => {
+    expect(quoteDayWord('2026-12-25', '今天', '2026-12-25')).toBe('今天')
+    expect(quoteDayWord('2026/12/25', '本日', '2026-12-25')).toBe('本日')
+    expect(quoteDayWord('2026-12-24', '今天', '2026-12-25')).toBe('12/24 ')
+    expect(quoteDayWord(null, '今天', '2026-12-25')).toBe('當天')
   })
 })

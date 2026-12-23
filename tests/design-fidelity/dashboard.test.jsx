@@ -168,7 +168,7 @@ describe('Dashboard · DESIGN-LOCK · 契約 3 hero status caption (Qwen R1 STRI
     )
 
     expect(screen.getByTestId('dashboard-hero-status')).toHaveTextContent('資料待補 1 檔')
-    expect(screen.getByTestId('dashboard-poster-hero')).toHaveTextContent('今日 P&L')
+    expect(screen.getByTestId('dashboard-poster-hero')).toHaveTextContent('6/13 P&L')
     expect(screen.getByTestId('dashboard-pnl-coverage')).toHaveTextContent(
       '1/2 檔有報價 · 截至 6/13 · 1 檔沒有當天報價，沒算在裡面'
     )

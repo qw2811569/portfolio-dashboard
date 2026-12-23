@@ -4,7 +4,11 @@ import { createElement as h, useMemo, useState } from 'react'
 import { C, alpha } from '../../theme.js'
 import { buildDashboardHeadline } from '../../lib/dashboardHeadline.js'
 import { buildDashboardHeroHeadline } from '../../lib/dashboardHeadlineEngine.js'
-import { calendarDaysBetween, formatTaipeiMonthDayClock } from '../../lib/datetime.js'
+import {
+  calendarDaysBetween,
+  formatTaipeiMonthDayClock,
+  todayStorageDate,
+} from '../../lib/datetime.js'
 import { normalizeEventType } from '../../lib/eventTypeMeta.js'
 import { displayPortfolioName } from '../../lib/portfolioDisplay.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
@@ -12,6 +16,7 @@ import { getHoldingDisplayMetric, isMissingPriceLike } from '../../lib/holdingDi
 import {
   buildQuoteDayReport,
   hasDayQuote,
+  quoteDayWord,
   quotesAnswerToday,
   summarizeDayValuation,
 } from '../../lib/dayValuation.js'
@@ -386,7 +391,7 @@ function firstFiniteDashboardNumber(values = []) {
  * Empty when no holding moved in that direction: the hero then shows no sentence at all.
  * The old name stays because config/raw-number-c-census.json tracks the Number() below by it.
  */
-function buildPositivePnlPullquote(dayReport, dayTotalPnl) {
+function buildPositivePnlPullquote(dayReport, dayTotalPnl, pnlDay) {
   if (!dayTotalPnl) return ''
   const direction = Math.sign(dayTotalPnl)
   const names = (Array.isArray(dayReport?.changes) ? dayReport.changes : [])
@@ -399,7 +404,7 @@ function buildPositivePnlPullquote(dayReport, dayTotalPnl) {
     .slice(0, 3)
     .map((item) => item.name)
   if (names.length === 0) return ''
-  return `今天${direction > 0 ? '賺' : '賠'}最多的是 ${names.join('、')}。`
+  return `${quoteDayWord(pnlDay)}${direction > 0 ? '賺' : '賠'}最多的是 ${names.join('、')}。`
 }
 
 function TodayPnlHero({
@@ -497,7 +502,14 @@ function TodayPnlHero({
   // walk-back today-P&L happens to exist — so it guards on isUnpricedAggregate alone. Without this the
   // 4-DCell prints「持倉總值 0」for a total-outage book (a fabricated zero, same family as the P&L lie).
   const primaryPnlValue = todayPnlHasUsableNumber ? todayPnlNumber : fallbackTotalPnl
-  const primaryPnlLabel = todayPnlHasUsableNumber ? '今日 P&L' : '累積 P&L'
+  // The session behind the day's number. On a closed market it is not today.
+  const todayPnlDay =
+    heroResolvedTradingDay ||
+    holdingsFactsReportTradingDay ||
+    toMarketDateString(cumulativeAggregate.day)
+  const primaryPnlLabel = todayPnlHasUsableNumber
+    ? `${quoteDayWord(todayPnlDay, '今日').trim()} P&L`
+    : '累積 P&L'
   // SWEEP-44: the cumulative-fallback % must be the honest costed return (excludes zero-cost). The
   // old `fallbackTotalPnl / totalCost` put a gifted holding's full value in the numerator over a
   // costed denominator → the same inflation the aggregate fix removed. Reuse the canonical
@@ -555,7 +567,11 @@ function TodayPnlHero({
         pnlMagnitude,
       ].filter(Boolean)
   const pnlPctText = primaryPnlPct == null ? '' : formatDashboardSignedPct(primaryPnlPct)
-  const pnlPctBasisLabel = todayPnlHasUsableNumber ? '較昨日收盤' : '累積報酬'
+  const pnlPctBasisLabel = !todayPnlHasUsableNumber
+    ? '累積報酬'
+    : todayPnlDay === todayStorageDate()
+      ? '較昨日收盤'
+      : '較前一交易日收盤'
   const portfolioLabel = displayPortfolioName({ displayName: portfolioName }) || '目前組合'
   const safeRefreshRows = Array.isArray(dataRefreshRows) ? dataRefreshRows : []
   const pendingRefreshRows = safeRefreshRows.filter((row) => {
@@ -604,7 +620,7 @@ function TodayPnlHero({
   // With a partial number on screen, the coverage line beside it says what is missing.
   const portfolioIncompleteNote =
     todayPnlCoverageIncomplete && !todayPnlHasUsableNumber
-      ? `今日報酬資料不全（${todayPnlCoverageCoveredCount}/${todayPnlCoverageExpectedCount} 檔取得收盤價，${todayPnlCoverageMissingCount} 檔未取得），暫不計算整組今日報酬。`
+      ? `${quoteDayWord(todayPnlDay, '今日')}報酬資料不全（${todayPnlCoverageCoveredCount}/${todayPnlCoverageExpectedCount} 檔取得收盤價，${todayPnlCoverageMissingCount} 檔未取得），暫不計算整組${quoteDayWord(todayPnlDay, '今日')}報酬。`
       : ''
   const engineHeadline = useMemo(
     () =>
@@ -613,6 +629,7 @@ function TodayPnlHero({
         dailyReport: holdingsReadConfirmed ? dailyReport : null,
         analysisHistory: holdingsReadConfirmed ? analysisHistory : [],
         holdingsPriceIndex: holdingsReadConfirmed ? holdingsPriceIndexState : null,
+        today: todayStorageDate(),
       }),
     [holdingsReadConfirmed, holdings, dailyReport, analysisHistory, holdingsPriceIndexState]
   )
@@ -700,7 +717,7 @@ function TodayPnlHero({
     : !holdingsReadConfirmed
       ? ''
       : showHoldingsRowsInHero
-        ? buildPositivePnlPullquote(dayReport, todayPnlNumber)
+        ? buildPositivePnlPullquote(dayReport, todayPnlNumber, todayPnlDay)
         : '這個組合只看合計，不列個股。'
   const riskLineBody = !holdingsReadConfirmed
     ? '目前無法確認持倉，先別據此判斷風險。'
@@ -1050,6 +1067,7 @@ function TodayPnlHero({
         attentionCount,
         todayTotalPnl: todayPnlNumber,
         todayPnlHasUsableNumber,
+        todayPnlDay,
         todayPnlLeftOutCount: todayPnlCoverageMissingCount,
         todayPnlReadConfirmed,
       }),

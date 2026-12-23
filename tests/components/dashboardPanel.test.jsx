@@ -4,6 +4,7 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createPortfolioReadingsOwner } from '../../src/hooks/usePortfolioReadingsRuntime.js'
+import { todayStorageDate } from '../../src/lib/datetime.js'
 import {
   DashboardPanel,
   buildTodayInMarketsItems,
@@ -202,6 +203,7 @@ describe('components/DashboardPanel', () => {
           todayTotalPnl: 100,
           todayPnlHasPriceData: true,
           todayRetPct: 10,
+          resolvedTradingDay: todayStorageDate(),
         })}
       />
     )
@@ -545,6 +547,7 @@ describe('components/DashboardPanel', () => {
             scoredEntries: 4,
             consideredEntries: 4,
           },
+          resolvedTradingDay: todayStorageDate(),
           attentionCount: 3,
         })}
       />
@@ -2474,7 +2477,7 @@ describe('components/DashboardPanel', () => {
 
     const surface = screen.getByTestId('dashboard-today-pnl-value').parentElement?.parentElement
     const text = surface?.textContent || ''
-    expect(text).toContain('今天賺最多的是 國泰金、中信金、統一超。')
+    expect(text).toContain('5/22 賺最多的是 國泰金、中信金、統一超。')
   })
 
   it('confirmed empty ignores leftover numeric aggregates instead of inventing a positive pullquote', () => {
@@ -2629,7 +2632,7 @@ describe('components/DashboardPanel', () => {
     )
 
     const hero = screen.getByTestId('dashboard-poster-hero')
-    expect(hero).toHaveTextContent('今日 P&L')
+    expect(hero).toHaveTextContent('7/14 P&L')
     expect(screen.getByTestId('dashboard-today-pnl-value')).not.toHaveTextContent('9,999')
     expect(screen.getByTestId('dashboard-today-pnl-metric')).toHaveTextContent('+$108')
     expect(screen.getByTestId('dashboard-today-pnl-metric-helper')).toHaveTextContent(

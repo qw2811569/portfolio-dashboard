@@ -3,6 +3,7 @@
 // from `./dailyReportSurfaceSelection.js`. The intent is defined and ready;
 // only the engine wiring is deferred until headline-specific schema settles.
 // See docs/decisions/2026-06-03-daily-surface-selector.md §7 + Section 1.
+import { quoteDayWord } from './dayValuation.js'
 import { selectLatestDailyReport } from './dailyReportContract.js'
 import { parseNullablePercent, roundForSignedDisplay } from './numericUtils.js'
 import { admitHoldingsPriceIndex } from './holdingsPriceIndexAdmission.js'
@@ -458,6 +459,7 @@ function buildSubcopy({
   draggers,
   pairMode = 'empty',
   relativeReturnPct,
+  dayWord = '今天',
 }) {
   const source = sourceDate || '前一版收盤分析'
   const safeClaim = claim || '最近的持倉判斷'
@@ -470,17 +472,19 @@ function buildSubcopy({
       ? ''
       : `${roundedRelativeReturnPct >= 0 ? '+' : ''}${roundedRelativeReturnPct.toFixed(1)}pp`
 
+  const dayWordInline = dayWord === '今天' ? dayWord : ` ${dayWord}`
+
   if (validationStatus === 'confirmed') {
-    return `${source} 提過「${safeClaim}」，今天主要貢獻來自 ${top}。這條先記一分，但還要看明天有沒有第二根確認。`
+    return `${source} 提過「${safeClaim}」，${dayWord}主要貢獻來自 ${top}。這條先記一分，但還要看明天有沒有第二根確認。`
   }
   if (validationStatus === 'mixed') {
-    return `${source} 的方向沒有錯，但今天主要靠 ${top} 撐住。先不要講滿，明天看其他持股有沒有補上。`
+    return `${source} 的方向沒有錯，但${dayWordInline}主要靠 ${top} 撐住。先不要講滿，明天看其他持股有沒有補上。`
   }
   if (validationStatus === 'missed') {
-    return `${source} 的判斷今天沒有得到價格支持。先把 ${weak} 拆出來，這筆要回到策略回顧，不要讓錯誤安靜過去。`
+    return `${source} 的判斷${dayWordInline}沒有得到價格支持。先把 ${weak} 拆出來，這筆要回到策略回顧，不要讓錯誤安靜過去。`
   }
   if (validationStatus === 'pending') {
-    return `${source} 提過「${safeClaim}」，但還沒到驗收點。今天先記價格反應${relative ? `，持股價格相對大盤 ${relative}` : ''}，等事件、財報或法人報告補上再下結論。`
+    return `${source} 提過「${safeClaim}」，但還沒到驗收點。${dayWord}先記價格反應${relative ? `，持股價格相對大盤 ${relative}` : ''}，等事件、財報或法人報告補上再下結論。`
   }
   // No-evidence default — pairMode drives template choice.
   if (pairMode === 'empty' || pairMode === 'neutral') {
@@ -522,6 +526,8 @@ export function buildDashboardHeroHeadline({
   dailyReport = null,
   analysisHistory = [],
   holdingsPriceIndex = null,
+  // The current day in Taipei. With it, a comparison from an earlier session is not called 今天.
+  today = null,
 } = {}) {
   const usableDailyReport = selectLatestDailyReport({
     dailyReport,
@@ -561,6 +567,7 @@ export function buildDashboardHeroHeadline({
     marketReturnPct,
     relativeReturnPct,
   })
+  const dayWord = today ? quoteDayWord(comparison.latestDate, '今天', today) : '今天'
   const { top: topContributors, weak: draggers, mode: pairMode } = summarizeHoldingsPair(holdings)
   const subcopy = buildSubcopy({
     validationStatus,
@@ -570,6 +577,7 @@ export function buildDashboardHeroHeadline({
     draggers,
     pairMode,
     relativeReturnPct,
+    dayWord,
   })
   if (!claim) {
     return {
@@ -595,7 +603,12 @@ export function buildDashboardHeroHeadline({
   )
 
   return {
-    headline: picked.headline,
+    headline:
+      dayWord === '今天'
+        ? picked.headline
+        : picked.headline.replace(/(\S?)今天/g, (_match, before) =>
+            before ? `${before} ${dayWord}` : dayWord
+          ),
     highlight: picked.highlight,
     subcopy,
     marketRegime,

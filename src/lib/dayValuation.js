@@ -8,7 +8,8 @@
  * session would pass as current.
  */
 import { aggregateHoldingMetrics, isMissingPriceLike } from './holdingDisplayMetrics.js'
-import { normalizeTradingDayKey } from './datetime.js'
+import { formatAsOfMonthDay } from './asOfPresentation.js'
+import { normalizeTradingDayKey, todayStorageDate } from './datetime.js'
 import { toNullableNumber } from './numericUtils.js'
 
 /**
@@ -271,6 +272,20 @@ export function quotesAnswerToday(quoteDay, reportDay) {
   if (!quote) return false
   const report = normalizeTradingDayKey(reportDay)
   return !report || quote >= report
+}
+
+/**
+ * The word for the day of a number. Only quotes from today in Taipei may be called 「今天」. Any
+ * other day is named by its date, with a space for the text that follows: 「12/24 」.
+ *
+ * @param {unknown} quoteDay
+ * @param {string} [todayWord] how this sentence says today
+ * @param {string} [today] YYYY-MM-DD
+ */
+export function quoteDayWord(quoteDay, todayWord = '今天', today = todayStorageDate()) {
+  const day = normalizeTradingDayKey(quoteDay)
+  if (!day) return '當天'
+  return day === today ? todayWord : `${formatAsOfMonthDay(day)} `
 }
 
 /** 「17/20 檔有報價」. Empty when nothing needs a quote. */

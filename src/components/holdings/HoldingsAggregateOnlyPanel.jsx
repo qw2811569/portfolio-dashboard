@@ -3,7 +3,7 @@ import { createElement as h } from 'react'
 import { C, alpha } from '../../theme.js'
 import { Card } from '../common'
 import { toNullableNumber, roundForSignedDisplay } from '../../lib/numericUtils.js'
-import { hasDayQuote, isCashHolding } from '../../lib/dayValuation.js'
+import { hasDayQuote, isCashHolding, quoteDayWord } from '../../lib/dayValuation.js'
 import { resolveHoldingGlanceMetric } from '../../lib/holdingsGlanceMetrics.js'
 import {
   hasMissingHoldingCost,
@@ -230,7 +230,11 @@ export function HoldingsAggregateOnlyPanel({
   )
   const labelSuffix = portfolioLabel ? `${portfolioLabel} 組合` : '組合'
   const noteCopy = `${labelSuffix}先保守看，我只列總體狀態，不把語氣往個股建議延伸。`
-  const modeLabel = useTodayMetrics ? '本日' : '累積'
+  const modeLabel = !useTodayMetrics
+    ? '累積'
+    : aggregate.totalPnl == null
+      ? '本日'
+      : quoteDayWord(dailyReport?.marketDate || dailyReport?.date, '本日')
   const flatCount = Math.max(
     0,
     aggregate.holdingCount -
@@ -295,7 +299,7 @@ export function HoldingsAggregateOnlyPanel({
             testId: 'aggregate-total-value',
           },
           {
-            label: useTodayMetrics ? '本日損益' : '累積損益',
+            label: `${modeLabel}損益`,
             value:
               isUnpricedAggregate(aggregate) || aggregate.totalPnl == null
                 ? '—'

@@ -3151,7 +3151,7 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
     expect(finalReport._diagnosticOnly).toBeUndefined()
     expect(finalReport.finmindConfirmation.coverage[0].datasets.margin).toMatchObject({
       status: 'waiting_for_publish',
-      publishCutoffTpe: '2026-04-11T21:00:00+08:00',
+      publishCutoffTpe: '2026-04-10T21:00:00+08:00',
     })
   })
 

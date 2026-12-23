@@ -12,6 +12,7 @@ import { toNullableNumber } from '../lib/numericUtils.js'
  * @property {number} sampleCount — number of trading rows used
  * @property {'high-low' | 'close-only'} basis — extrema source used for the range
  * @property {string | null} label — explicit degraded-basis label for the UI
+ * @property {Record<string, number>} [closeByDate] — per-date close prices for valuation-date anchoring
  */
 
 /**
@@ -78,6 +79,8 @@ function computeRangeFromRows(rows) {
   let count = 0
   let hasHighLow = false
   let hasClose = false
+  /** @type {Record<string, number>} */
+  const closeByDate = {}
   for (const row of rows) {
     const dailyHigh = toNullableNumber(row?.high ?? row?.max)
     const dailyLow = toNullableNumber(row?.low ?? row?.min)
@@ -104,6 +107,7 @@ function computeRangeFromRows(rows) {
     if (date) {
       if (fromDate == null || date < fromDate) fromDate = date
       if (toDate == null || date > toDate) toDate = date
+      if (close != null && close > 0) closeByDate[date] = close
     }
   }
   if (!Number.isFinite(low) || !Number.isFinite(high)) return null
@@ -116,6 +120,7 @@ function computeRangeFromRows(rows) {
     sampleCount: count,
     basis: closeOnly ? 'close-only' : 'high-low',
     label: closeOnly ? '52週收盤區間' : null,
+    closeByDate,
   }
 }
 

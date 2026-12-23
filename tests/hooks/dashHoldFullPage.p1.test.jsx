@@ -1,0 +1,331 @@
+// @vitest-environment jsdom
+import { createElement as h } from 'react'
+import { MemoryRouter } from 'react-router-dom'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { useAppRuntime } from '../../src/hooks/useAppRuntime.js'
+import { DashboardPanel } from '../../src/components/overview/DashboardPanel.jsx'
+import HoldingsPanelChunk from '../../src/components/holdings/HoldingsPanelChunk.jsx'
+import {
+  MARKET_PRICE_CACHE_KEY,
+  MARKET_PRICE_SYNC_KEY,
+  PORTFOLIO_STORAGE_FIELDS,
+} from '../../src/constants.js'
+import { response } from '../fixtures/price-envelope.js'
+
+vi.mock('../../src/hooks/useAutoEventCalendar.js', () => ({
+  useAutoEventCalendar: () => ({ fetchAutoEvents: () => {} }),
+}))
+vi.mock('../../src/hooks/useDeferredAutoEventsFetch.js', () => ({
+  useDeferredAutoEventsFetch: () => {},
+}))
+vi.mock('../../src/hooks/useTrackedStocksSync.js', () => ({
+  useTrackedStocksSync: () => {},
+}))
+vi.mock('../../src/hooks/useWatchlistStorageSync.js', () => ({
+  useWatchlistStorageSync: () => {},
+}))
+vi.mock('../../src/hooks/useEventLifecycleSync.js', () => ({
+  useEventLifecycleSync: () => {},
+}))
+vi.mock('../../src/lib/dataAdapters/cronTargetsAdapter.js', () => ({
+  fetchCronTargets: async () => null,
+  isCronTargetUsable: () => false,
+}))
+vi.mock('../../src/hooks/useAppRuntimeHelperCatalog.js', async (original) => {
+  const actual = await original()
+  return {
+    ...actual,
+    APP_RUNTIME_CORE_LIFECYCLE_HELPERS: {
+      ...actual.APP_RUNTIME_CORE_LIFECYCLE_HELPERS,
+      migrateLegacyPortfolioStorageIfNeeded: async () => {},
+      seedDemoinsiderIfNeeded: async () => {},
+      applyTradeBackfillPatchesIfNeeded: async () => 0,
+      ensurePortfolioRegistry: async () => ({
+        portfolios: [{ id: 'me', name: '測試組合' }],
+        activePortfolioId: 'me',
+        viewMode: 'portfolio',
+      }),
+    },
+  }
+})
+
+afterEach(() => {
+  cleanup()
+  document.body.replaceChildren()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
+
+function Pages() {
+  const r = useAppRuntime()
+  if (!r.ready) return null
+  const A = r.panelsActions || {}
+  const D = r.panelsData
+  return h(
+    MemoryRouter,
+    null,
+    h('div', { 'data-testid': 'p-dash' }, h(DashboardPanel, { ...D.dashboard, ...A.dashboard })),
+    h(
+      'div',
+      { 'data-testid': 'p-hold' },
+      h(HoldingsPanelChunk, {
+        panelProps: { ...D.holdings, ...A.holdings },
+        tableProps: { ...D.holdingsTable, ...A.holdingsTable },
+      })
+    )
+  )
+}
+
+const tick = (n = 80) =>
+  act(async () => {
+    for (let i = 0; i < n; i += 1) await vi.advanceTimersByTimeAsync(50)
+  })
+
+const day = (n, base = '2026-12-24') => {
+  const d = new Date(`${base}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() - n)
+  return d.toISOString().slice(0, 10)
+}
+
+const weekdays = (count, from = '2026-12-23') => {
+  const out = []
+  for (let i = 0; out.length < count; i += 1) {
+    const s = day(i, from)
+    const w = new Date(`${s}T00:00:00Z`).getUTCDay()
+    if (w && w !== 6) out.push(s)
+  }
+  return out
+}
+
+const STOCKS = [
+  ['9901', '測試甲', 1000, 100, 110],
+  ['9902', '測試乙', 1000, 100, 80],
+  ['9903', '測試丙', 2000, 50, 40],
+  ['9904', '測試丁', 1000, 200, 198],
+  ['9905', '測試戊', 1000, 60, 60],
+].map(([code, name, qty, cost, price]) => ({ code, name, qty, cost, price }))
+
+const DEFAULT_CLOSE = {
+  9901: [112, 110],
+  9902: [79, 80],
+  9903: [40.5, 40],
+  9904: [199, 198],
+  9905: [60, 61],
+}
+
+const makeQuotes = (map = DEFAULT_CLOSE) =>
+  STOCKS.filter((s) => map[s.code]).map((s) => ({
+    c: s.code,
+    d: '20261224',
+    t: '13:30:00',
+    z: String(map[s.code][0]),
+    o: String(map[s.code][1]),
+    y: String(map[s.code][1]),
+  }))
+
+const D5 = weekdays(240, '2026-12-23')
+
+function finmindPayload(urlStr, over = {}) {
+  const q = new URL(urlStr, 'http://localhost').searchParams
+  const code = q.get('code')
+  const dataset = q.get('dataset')
+  const base = {
+    institutional: D5.slice(0, 20).map((date, i) => ({
+      date,
+      foreign: 100000 * (i + 1),
+      investment: 0,
+      dealer: 0,
+    })),
+    valuation: D5.slice(0, 100).map((date, i) => ({
+      date,
+      per: 14 + (i % 100) / 10,
+      pbr: i === 0 ? 1.6 : 1.2 + (i % 100) / 100,
+      dividendYield: i === 0 ? 4 : 3 + (i % 100) / 50,
+    })),
+    revenue: [{ date: '2026-12-10', revenueMonth: '2026-11', revenueYoY: 10, revenue: 1e9 }],
+    shareholding: D5.slice(0, 20).map((date, i) => ({
+      date,
+      foreignShareRatio: 30 - i * 0.1,
+      foreignUpperLimitRatio: 100,
+    })),
+    price: D5.slice(0, 240).map((date, i) => ({
+      date,
+      open: 100,
+      high: 130,
+      low: 70,
+      close: i === 0 && code === '9901' ? 110 : 100,
+      max: 130,
+      min: 70,
+      spread: 0,
+    })),
+  }
+  return {
+    success: true,
+    code,
+    dataset,
+    data: { ...base, ...over }[dataset] || [],
+  }
+}
+
+async function openPages({
+  holdings = STOCKS,
+  twse = makeQuotes(),
+  prices = {},
+  over = {},
+  routes = null,
+} = {}) {
+  window.history.replaceState(null, '', '/')
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-12-24T22:30:00+08:00'))
+  const store = new Map()
+  const ls = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+    key: (i) => [...store.keys()][i] ?? null,
+    get length() {
+      return store.size
+    },
+    clear: () => store.clear(),
+  }
+  vi.stubGlobal('localStorage', ls)
+  Object.defineProperty(window, 'localStorage', { configurable: true, value: ls })
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: (media) => ({
+      matches: false,
+      media,
+      addEventListener() {},
+      removeEventListener() {},
+      addListener() {},
+      removeListener() {},
+    }),
+  })
+  for (const field of PORTFOLIO_STORAGE_FIELDS) {
+    ls.setItem(`pf-me-${field.suffix}`, JSON.stringify(field.emptyFallback()))
+  }
+  ls.setItem('pf-me-holdings-v2', JSON.stringify(holdings))
+  ls.setItem(
+    MARKET_PRICE_CACHE_KEY,
+    JSON.stringify({
+      marketDate: '2026-12-23',
+      syncedAt: '2026-12-23T14:00:00+08:00',
+      prices,
+    })
+  )
+  ls.setItem(MARKET_PRICE_SYNC_KEY, JSON.stringify({ marketDate: '2026-12-23', status: 'success' }))
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url, options) => {
+      const u = String(url)
+      let action = ''
+      try {
+        action = JSON.parse(options?.body || '{}').action || ''
+      } catch {
+        action = ''
+      }
+      if (routes) {
+        const res = await routes(u, action)
+        if (res !== undefined) return res && typeof res.json === 'function' ? res : response(res)
+      }
+      if (u.includes('/api/twse')) return response({ serverToday: '2026-12-24', msgArray: twse })
+      if (u.includes('/api/close-price')) return response({ status: 'unavailable' })
+      if (u.includes('/api/valuation')) return new Response(null, { status: 304 })
+      if (u.includes('/api/finmind')) return response(finmindPayload(u, over))
+      if (action === 'load-holdings') return response({ holdings: [], version: 'v1' })
+      if (action === 'load-events') return response({ events: [] })
+      if (u.includes('action=history')) return response({ history: [] })
+      if (u.includes('research')) return response({ reports: [] })
+      return response({ brain: null, ok: true, version: 'v2', data: [] })
+    })
+  )
+  render(h(Pages))
+  await tick(80)
+}
+
+const dash = () => screen.getByTestId('p-dash')
+const hold = () => screen.getByTestId('p-hold')
+const tap = async (el, n = 40) => {
+  await act(async () => {
+    fireEvent.click(el)
+  })
+  await tick(n)
+}
+const openDrawer = (code) =>
+  tap(within(hold()).getByTestId(`holdings-glance-spectrum-bar-${code}`), 160)
+const getPane = () => document.querySelector('[data-testid^="holding-detail-pane"]')
+
+describe('B-fix-13 Batch 1A full-page checks (P-5, P-19)', () => {
+  it('P-5: uses today dayQuote (79) across all drawer metrics even when valuation file has yesterday (80) or undated 6/14 price (60)', async () => {
+    await openPages({
+      routes: async (u) =>
+        u.includes('/api/valuation') && u.includes('9902')
+          ? {
+              code: '9902',
+              currentPrice: 80,
+              currentPriceAsOf: '2026-12-23',
+              per: 20,
+              pbr: 1.6,
+              dividendYield: 4,
+              updatedAt: '2026-12-24T07:15:00+08:00',
+            }
+          : undefined,
+    })
+
+    await openDrawer('9902')
+    const pane = getPane()
+    expect(pane).toHaveTextContent('$79')
+    expect(pane).toHaveTextContent('79,000')
+    expect(pane).toHaveTextContent('-21,000')
+    expect(pane).toHaveTextContent('-21.00%')
+    expect(pane).not.toHaveTextContent('$80')
+
+    cleanup()
+    await openPages({
+      holdings: [{ code: '9902', name: '測試乙', qty: 1000, cost: 100, price: null }],
+      twse: [],
+      routes: async (u) =>
+        u.includes('/api/valuation') && u.includes('9902')
+          ? {
+              code: '9902',
+              currentPrice: 60,
+              updatedAt: '2026-06-14T07:15:00+08:00',
+            }
+          : undefined,
+    })
+
+    await openDrawer('9902')
+    const missingPane = getPane()
+    expect(missingPane).not.toHaveTextContent('$60')
+    expect(missingPane).not.toHaveTextContent('60,000')
+    expect(missingPane).toHaveTextContent('—')
+  })
+
+  it('P-19: keeps fair-value median anchored to valuation-date close (110) across 110, 99, 121 and hides fair value when same-day close is absent', async () => {
+    const medians = []
+    for (const px of [110, 99, 121]) {
+      await openPages({
+        holdings: STOCKS.slice(0, 1),
+        twse: makeQuotes({ 9901: [px, 110] }),
+      })
+      await openDrawer('9901')
+      const text = getPane()?.textContent || ''
+      const match = text.match(/三法中位\s*\$([0-9,]+(?:\.[0-9]+)?)/)
+      expect(match).not.toBeNull()
+      medians.push(match?.[1])
+      cleanup()
+    }
+    expect(medians[1]).toBe(medians[0])
+    expect(medians[2]).toBe(medians[0])
+
+    await openPages({
+      holdings: STOCKS.slice(0, 1),
+      twse: makeQuotes({ 9901: [99, 110] }),
+      over: { price: [] },
+    })
+    await openDrawer('9901')
+    expect(getPane()?.textContent || '').not.toContain('三法中位')
+  })
+})

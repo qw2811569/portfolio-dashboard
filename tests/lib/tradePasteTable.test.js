@@ -838,6 +838,7 @@ const REFUSED = [
 const REFUSED_BECAUSE = [
   // Which price goes with which quantity is a guess here.
   ['買進 2330 1張 950元 951元 1張', '請一筆一行'],
+  ['買進 2330 1張、1張 950元、950元', '請一筆一行'],
   // Two pairs that are not two plain fills of one stock.
   ...[
     '買 2330 1張 950, 2317 1張 230',

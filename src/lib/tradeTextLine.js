@@ -250,19 +250,18 @@ function pairBareNumbers(text, bare) {
 }
 
 /**
- * The quantities and prices of a line with two of each next to each other (1張 950元、1張 951元), in the
- * order written. Null when there is one fill only: 1張 950元 1000股 950,000元 ends in the total of the
+ * The quantities and prices of a line with two of each (1張 950元、1張 951元), in the order written. Null when there is one fill only: 1張 950元 1000股 950,000元 ends in the total of the
  * first pair.
  *
  * @param {FigureToken[]} quantities
  * @param {FigureToken[]} prices
  */
 function findFillPairs(quantities, prices) {
+  if (quantities.length < 2 || prices.length < 2) return null
   const tokens = [
     ...quantities.map((token) => ({ ...token, kind: 'Q' })),
     ...prices.map((token) => ({ ...token, kind: 'P' })),
   ].sort((left, right) => left.start - right.start)
-  if (!/(?:QP|PQ).*(?:QP|PQ)/.test(tokens.map(({ kind }) => kind).join(''))) return null
   const hasTotal = quantities.some(
     ({ value }) =>
       value > 1 &&

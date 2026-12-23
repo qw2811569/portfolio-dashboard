@@ -169,34 +169,51 @@ describe('W2-4 production isolation (no BLOB_READ_WRITE_TOKEN, no GITHUB_TOKEN, 
       { title: '台積電營收公告', date: '2026-12-08', link: 'https://example.com/2330' },
     ])
 
-    const { default: handler } = await import('../../../api/cron/collect-daily-events.js')
-    const req = {
-      method: 'POST',
-      headers: { authorization: 'Bearer w24-cron-secret' },
-      query: {},
-      body: {},
-    }
-    const res = createMockRes()
-
-    await handler(req, res)
-
-    expect(res.statusCode).toBe(200)
-    expect(res.body).toMatchObject({
-      ok: true,
-      finmindCount: 1,
-      geminiCount: 0,
+    const origFetch = globalThis.fetch
+    globalThis.fetch = vi.fn(async (url, init) => {
+      const href = String(url || '')
+      if (/^https?:\/\/(127\.0\.0\.1|localhost)(:|\/)/i.test(href)) {
+        return origFetch(url, init)
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => '',
+        json: async () => ({ status: 200, data: [] }),
+      }
     })
+    try {
+      const { default: handler } = await import('../../../api/cron/collect-daily-events.js')
+      const req = {
+        method: 'POST',
+        headers: { authorization: 'Bearer w24-cron-secret' },
+        query: {},
+        body: {},
+      }
+      const res = createMockRes()
 
-    const savedSnapshot = JSON.parse(
-      await readFile(path.join(dataDir, 'daily-events', 'latest.json'), 'utf8')
-    )
-    expect(savedSnapshot.stats.geminiCount).toBe(0)
-    expect(savedSnapshot.events.some((event) => event.source === 'gemini-research')).toBe(false)
+      await handler(req, res)
 
-    const savedMarker = JSON.parse(
-      await readFile(path.join(dataDir, 'last-success-collect-daily-events.json'), 'utf8')
-    )
-    expect(savedMarker.lastAttemptStatus).toBe('success')
+      expect(res.statusCode).toBe(200)
+      expect(res.body).toMatchObject({
+        ok: true,
+        finmindCount: 1,
+        geminiCount: 0,
+      })
+
+      const savedSnapshot = JSON.parse(
+        await readFile(path.join(dataDir, 'daily-events', 'latest.json'), 'utf8')
+      )
+      expect(savedSnapshot.stats.geminiCount).toBe(0)
+      expect(savedSnapshot.events.some((event) => event.source === 'gemini-research')).toBe(false)
+
+      const savedMarker = JSON.parse(
+        await readFile(path.join(dataDir, 'last-success-collect-daily-events.json'), 'utf8')
+      )
+      expect(savedMarker.lastAttemptStatus).toBe('success')
+    } finally {
+      globalThis.fetch = origFetch
+    }
   })
 
   it('runs snapshot-portfolios for me + demoinsider on formal local store and gcs without blob token', async () => {

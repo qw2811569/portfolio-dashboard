@@ -24,6 +24,13 @@ vi.mock('../../../src/lib/calendarFixedEvents.js', () => ({ buildFixedCalendarEv
 vi.mock('../../../api/event-calendar.js', () => ({
   loadGeminiCalendarEvents: async () => [],
   dedupeCalendarEvents: (events) => events,
+  collectFullCalendarEvents: async () => ({
+    events: [],
+    sourceStatus: {
+      'dgbas-calendar': { status: 'failed', count: 0, label: '主計總處' },
+    },
+    sources: [],
+  }),
 }))
 
 const BLOB_ENV = 'PUB_BLOB_READ_WRITE_TOKEN'
@@ -62,8 +69,12 @@ async function importFreshHandler() {
 
 describe('collect-daily-events preserves last-good on a total FinMind outage (N-1)', () => {
   let saved
+  const originalFetch = globalThis.fetch
   beforeEach(() => {
     vi.clearAllMocks()
+    globalThis.fetch = vi.fn(async () => {
+      throw new Error('offline fixture')
+    })
     saved = {
       blob: process.env[BLOB_ENV],
       cron: process.env.CRON_SECRET,
@@ -82,6 +93,7 @@ describe('collect-daily-events preserves last-good on a total FinMind outage (N-
       if (k === undefined) delete process.env[key]
       else process.env[key] = k
     }
+    globalThis.fetch = originalFetch
   })
 
   it('does NOT write the empty snapshot when zero events + every FinMind fetch failed (preserve last-good)', async () => {

@@ -41,13 +41,22 @@ import {
 } from '../../api/cron/collect-daily-events.js'
 
 describe('api/cron/collect-daily-events', () => {
+  const originalFetch = globalThis.fetch
+
   beforeEach(() => {
     vi.clearAllMocks()
     delete process.env.NEWS_SOURCE_QUALITY_MODE
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => '',
+      json: async () => ({ status: 200, data: [] }),
+    }))
   })
 
   afterEach(() => {
     delete process.env.NEWS_SOURCE_QUALITY_MODE
+    globalThis.fetch = originalFetch
   })
 
   it('drops hard FinMind news before the top-5 slice in enforce mode', async () => {
@@ -248,6 +257,25 @@ describe('api/cron/collect-daily-events', () => {
       ).toBe(true)
     })
 
+    it('produced:FALSE when sourceStatus reports every external source failed (even with fixed events)', () => {
+      const outcome = resolveDailyEventsCronOutcome({
+        eventCount: 2,
+        finmindAttempted: 1,
+        finmindFailed: 1,
+        sourceStatus: {
+          'revenue-calendar': { status: 'ok' },
+          'fixed-calendar': { status: 'ok' },
+          'market-holidays': { status: 'ok' },
+          'dividend-season': { status: 'empty' },
+          'dgbas-calendar': { status: 'failed' },
+          'cbc-board': { status: 'failed' },
+          'finmind-news': { status: 'failed' },
+        },
+      })
+      expect(outcome.produced).toBe(false)
+      expect(outcome.error).toBeInstanceOf(Error)
+    })
+
     it('produced:FALSE on a total outage: zero events and every FinMind fetch failed', () => {
       const outcome = resolveDailyEventsCronOutcome({
         eventCount: 0,
@@ -291,7 +319,11 @@ describe('api/cron/collect-daily-events', () => {
       expect(loadTrackedStocksWithFallback).toHaveBeenCalledWith(
         expect.objectContaining({ allowSeedDataFallback: false })
       )
-      expect(queryFinMindDataset.mock.calls.map(([, { code }]) => code)).toEqual(['2330', '2454'])
+      expect(
+        queryFinMindDataset.mock.calls
+          .filter(([dataset]) => dataset === 'news')
+          .map(([, { code }]) => code)
+      ).toEqual(['2330', '2454'])
       expect(res.statusCode).toBe(200)
       expect(res.body).toMatchObject({ ok: true, stockCount: 2, finmindCount: 2 })
       expect(writeDailyEventsSnapshotMock.mock.calls[0][0].stockCodes).toEqual(['2330', '2454'])

@@ -1,4 +1,4 @@
-import { dedupeCalendarEvents } from '../event-calendar.js'
+import { collectFullCalendarEvents, dedupeCalendarEvents } from '../event-calendar.js'
 import { queryFinMindDataset } from '../_lib/finmind-governor.js'
 import { writeDailyEventsSnapshot } from '../_lib/daily-events-store.js'
 import { readLastSuccess, writeLastSuccess } from '../_lib/last-success-store.js'
@@ -6,6 +6,8 @@ import { dedupeTrackedStocks, loadTrackedStocksWithFallback } from '../_lib/trac
 import { shouldFetchNewsForInstrument } from './collect-news.js'
 import { buildFixedCalendarEvents } from '../../src/lib/calendarFixedEvents.js'
 import { markCronOutcome } from '../../src/lib/cronLastSuccess.js'
+import { EVENT_SOURCE_LABELS } from '../../src/lib/eventCalendarSourceStatus.js'
+import { formatTaipeiDate } from '../../src/lib/datetime.js'
 import { withCronLock } from '../_lib/cron-lock.js'
 import {
   classifyNewsSource,
@@ -57,11 +59,15 @@ function generateFixedEvents(today, rangeDays) {
   return buildFixedCalendarEvents(today, rangeDays)
 }
 
+const LOCAL_CALENDAR_SOURCE_KEYS = new Set([
+  'revenue-calendar',
+  'fixed-calendar',
+  'market-holidays',
+  'dividend-season',
+])
+
 function formatDateForFinMind(d) {
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
+  return formatTaipeiDate(d instanceof Date ? d : new Date(d))
 }
 
 export async function fetchFinMindNewsEvents(
@@ -143,14 +149,29 @@ export async function fetchFinMindNewsEvents(
  * attempted code threw) that also produced zero events is an outage the marker must show, not stale-green.
  * (Static docs/gemini-research/ reads are retired; geminiCount remains 0 for payload compatibility.)
  *
- * @param {{ eventCount?: number, finmindAttempted?: number, finmindFailed?: number }} input
+ * @param {{ eventCount?: number, finmindAttempted?: number, finmindFailed?: number, sourceStatus?: Record<string, { status?: string }> | null }} input
  * @returns {{ produced: boolean, error: Error | null }}
  */
 export function resolveDailyEventsCronOutcome({
   eventCount = 0,
   finmindAttempted = 0,
   finmindFailed = 0,
+  sourceStatus = null,
 } = {}) {
+  if (sourceStatus && typeof sourceStatus === 'object' && !Array.isArray(sourceStatus)) {
+    const externalEntries = Object.entries(sourceStatus).filter(
+      ([key, entry]) => !LOCAL_CALENDAR_SOURCE_KEYS.has(key) && entry && typeof entry === 'object'
+    )
+    if (
+      externalEntries.length > 0 &&
+      externalEntries.every(([, entry]) => entry.status === 'failed')
+    ) {
+      return {
+        produced: false,
+        error: new Error('daily-events total outage: every external event source failed'),
+      }
+    }
+  }
   const finmindTotalOutage = finmindAttempted > 0 && finmindFailed >= finmindAttempted
   const produced = eventCount > 0 || !finmindTotalOutage
   return {
@@ -237,14 +258,95 @@ export async function runDailyEventsJob(options = {}) {
       const finmindEvents = await fetchFinMindNewsEvents(stockCodes, { stats: finmindStats })
       const geminiEvents = []
 
-      const events = dedupeCalendarEvents([...fixedEvents, ...finmindEvents, ...geminiEvents]).sort(
-        (a, b) => String(a.date || '').localeCompare(String(b.date || ''))
-      )
+      // PD-8: when FinMind was refused by the maintenance window this run is incomplete, not failed: keep the
+      // last-good artifact and the freshness marker untouched, and return the fixed-calendar results.
+      if (finmindStats.maintenance > 0) {
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            deferred: true,
+            stockCount: stockCodes.length,
+            finmindAttempted: finmindStats.attempted,
+            finmindFailed: finmindStats.failed,
+            fixedCount: fixedEvents.length,
+            finmindCount: finmindEvents.length,
+            geminiCount: geminiEvents.length,
+            total: dedupeCalendarEvents([...fixedEvents, ...finmindEvents]).length,
+            generatedAt: new Date().toISOString(),
+            finmindMaintenance: {
+              reason: FINMIND_MAINTENANCE_REASON,
+              label: FINMIND_MAINTENANCE_LABEL,
+              resumeAt: finmindStats.resumeAt,
+            },
+          },
+        }
+      }
+
+      const calendarBundle =
+        typeof collectFullCalendarEvents === 'function'
+          ? await collectFullCalendarEvents({
+              today,
+              rangeDays: LOOKAHEAD_DAYS,
+              stockCodes,
+              req: options.req || null,
+              dataDir: options.dataDir || '',
+              skipFixed: true,
+              skipFinMindNews: true,
+            })
+          : { events: [], sourceStatus: {}, sources: [] }
+
+      const events = dedupeCalendarEvents([
+        ...fixedEvents,
+        ...(calendarBundle.events || []),
+        ...finmindEvents,
+        ...geminiEvents,
+      ]).sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))
+
+      const holidayCount = fixedEvents.filter((event) => event?.source === 'market-holidays').length
+      const otherFixedCount = fixedEvents.length - holidayCount
+      const finmindNewsStatus = {
+        status: finmindEvents.length > 0 ? 'ok' : finmindStats.failed > 0 ? 'failed' : 'empty',
+        count: finmindEvents.length,
+        label: EVENT_SOURCE_LABELS['finmind-news'] || 'FinMind 新聞',
+        ...(finmindStats.failed > 0
+          ? { reason: `failed:${finmindStats.failed}/${finmindStats.attempted}` }
+          : {}),
+      }
+      const sourceStatus = {
+        ...(calendarBundle.sourceStatus || {}),
+        'fixed-calendar': {
+          status: otherFixedCount > 0 ? 'ok' : 'empty',
+          count: otherFixedCount,
+          label: EVENT_SOURCE_LABELS['fixed-calendar'] || '固定行事曆',
+        },
+        'market-holidays': {
+          status: holidayCount > 0 ? 'ok' : 'empty',
+          count: holidayCount,
+          label: EVENT_SOURCE_LABELS['market-holidays'] || '開休市日曆',
+        },
+        'finmind-news': finmindNewsStatus,
+      }
+      const sources = []
+      for (const [key, entry] of Object.entries(sourceStatus)) {
+        if (LOCAL_CALENDAR_SOURCE_KEYS.has(key)) {
+          if (key !== 'market-holidays' || (entry?.count || 0) > 0) sources.push(key)
+          continue
+        }
+        if ((entry?.count || 0) > 0) {
+          sources.push(key)
+          if ((key === 'cbc-board' || key === 'cbc-fx') && !sources.includes('cbc-calendar')) {
+            sources.push('cbc-calendar')
+          }
+        }
+      }
 
       const snapshot = {
         generatedAt: new Date().toISOString(),
         lookaheadDays: LOOKAHEAD_DAYS,
         stockCodes,
+        sources,
+        sourceStatus,
         stats: {
           stockCount: stockCodes.length,
           finmindAttempted: finmindStats.attempted,
@@ -257,36 +359,11 @@ export async function runDailyEventsJob(options = {}) {
         events,
       }
 
-      // Decide the outcome BEFORE persisting. On a total outage (zero events AND every FinMind fetch failed) the
-      // snapshot is an empty calendar; the old code wrote it UNCONDITIONALLY (before computing the verdict), so an
-      // outage overwrote the last-good `daily-events/latest.json` artifact with an empty one. Only persist when the
-      // run produced usable data; otherwise leave the prior artifact intact.
-      // Scope note: the freshness MARKER was already honest on an outage (markCronOutcome was called with the same
-      // produced:false below), and `daily-events/latest.json` currently has NO runtime reader — the calendar UI
-      // generates live via /api/event-calendar. So this is storage-honesty hygiene (don't clobber a last-good
-      // artifact on an outage) that also protects any future reader/walk-back; it is not (today) a live UI fix. (N-1)
-      // PD-8: when FinMind was refused by the maintenance window this run is incomplete, not failed: keep the
-      // last-good artifact and the freshness marker untouched, and return the fixed-calendar results.
-      if (finmindStats.maintenance > 0) {
-        return {
-          status: 200,
-          body: {
-            ok: true,
-            deferred: true,
-            ...snapshot.stats,
-            generatedAt: snapshot.generatedAt,
-            finmindMaintenance: {
-              reason: FINMIND_MAINTENANCE_REASON,
-              label: FINMIND_MAINTENANCE_LABEL,
-              resumeAt: finmindStats.resumeAt,
-            },
-          },
-        }
-      }
       const outcome = resolveDailyEventsCronOutcome({
         eventCount: events.length,
         finmindAttempted: finmindStats.attempted,
         finmindFailed: finmindStats.failed,
+        sourceStatus,
       })
       if (outcome.produced) {
         await writeDailyEventsSnapshot(snapshot, blobToken ? { token: blobToken } : {})
@@ -302,7 +379,13 @@ export async function runDailyEventsJob(options = {}) {
 
       return {
         status: outcome.produced ? 200 : 500,
-        body: { ok: outcome.produced, ...snapshot.stats, generatedAt: snapshot.generatedAt },
+        body: {
+          ok: outcome.produced,
+          ...snapshot.stats,
+          sources,
+          sourceStatus,
+          generatedAt: snapshot.generatedAt,
+        },
       }
     } catch (error) {
       // Log the RAW error to the server log FIRST — the public failure marker redacts its message/reason, so

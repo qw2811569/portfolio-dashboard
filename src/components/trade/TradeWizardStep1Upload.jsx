@@ -208,7 +208,7 @@ export default function TradeWizardStep1Upload({
             value={manual.code}
             onChange={(event) => setManual((prev) => ({ ...prev, code: event.target.value }))}
             placeholder="股票代碼"
-            aria-label="股票代碼"
+            aria-label="成交的股票代碼"
           />
           <input
             data-testid="manual-trade-name-input"

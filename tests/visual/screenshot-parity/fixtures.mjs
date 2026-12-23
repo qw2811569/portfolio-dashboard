@@ -272,31 +272,6 @@ export const CANONICAL_NEWS_EVENTS = Object.freeze([
   },
 ])
 
-export const CANONICAL_TRADE_ROWS = Object.freeze([
-  {
-    id: 'trade-20260428-3017-buy',
-    code: '3017',
-    name: '奇鋐',
-    action: 'BUY',
-    qty: 1,
-    price: 1905,
-    tradeDate: '2026/04/28',
-    confidence: 99,
-    source: 'broker-screenshot',
-  },
-  {
-    id: 'trade-20260428-3013-sell',
-    code: '3013',
-    name: '晟銘電',
-    action: 'SELL',
-    qty: 10,
-    price: 99,
-    tradeDate: '2026/04/28',
-    confidence: 96,
-    source: 'broker-screenshot',
-  },
-])
-
 export const CANONICAL_LOG_ROWS = Object.freeze([
   logRow('l1', 'BUY', '3017', '奇鋐', 1, 1905, '2026/04/28', '14:08', 'parse', {
     memo: '法人連 5 日買超，加碼一張',
@@ -507,24 +482,6 @@ export const SCREENSHOT_PARITY_SURFACES = Object.freeze({
     expectedSelectors: ['[data-testid="trade-panel"]', '[data-testid="trade-wizard-upload-zone"]'],
     expectedText: ['把今天的成交放進來。'],
   },
-  '/trade-parse': {
-    family: 'trade',
-    reference: '09-trade-parse',
-    expectedSelectors: ['[data-testid="trade-panel"]', '[data-testid="trade-parse-results"]'],
-    expectedText: ['解析'],
-  },
-  '/trade-preview': {
-    family: 'trade',
-    reference: '10-trade-preview',
-    expectedSelectors: ['[data-testid="trade-panel"]', '[data-testid="trade-preview-panel"]'],
-    expectedText: ['預覽'],
-  },
-  '/trade-done': {
-    family: 'trade',
-    reference: '11-trade-done',
-    expectedSelectors: ['[data-testid="trade-panel"]', '[data-testid="trade-wizard-applied"]'],
-    expectedText: ['完成'],
-  },
   '/trade-log': {
     family: 'log',
     reference: '12-log',
@@ -698,7 +655,6 @@ function buildJsonStorage(captureState) {
     [`pf-${SCREENSHOT_PARITY_PORTFOLIO_ID}-log-v2`]: CANONICAL_LOG_ROWS,
     [`pf-${SCREENSHOT_PARITY_PORTFOLIO_ID}-report-refresh-meta-v1`]: {},
     'pf-applied-trade-patches-v1': ['2026-03-25-sell-039108-5000'],
-    'screenshot-parity-trade-rows-v1': CANONICAL_TRADE_ROWS,
   }
 }
 

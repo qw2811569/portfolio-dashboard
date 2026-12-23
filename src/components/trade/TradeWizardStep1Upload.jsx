@@ -4,18 +4,23 @@ import { todayStorageDate } from '../../lib/datetime.js'
 const uploadCards = Object.freeze([
   {
     key: 'image',
+    inputId: 'fi',
+    testId: 'trade-wizard-upload-zone',
     kicker: '檔案',
     title: '上傳成交單(CSV/截圖)',
     body: '選擇券商 CSV、純文字成交單或截圖後解析。',
   },
   {
     key: 'text',
+    inputId: 'trade-wizard-text-input',
     kicker: '文字',
     title: '貼上成交內容',
     body: '從 LINE / Email 貼純文字，逐筆抽出。',
   },
   {
     key: 'manual',
+    inputId: 'manual-trade-code-input',
+    testId: 'manual-trade-entry',
     kicker: '手動',
     title: '一筆一筆登',
     body: '6 個欄位：代號 / 名稱 / 動作 / 日期 / 股數 / 價格。',
@@ -48,7 +53,6 @@ export default function TradeWizardStep1Upload({
   onParseText,
   onParseFile,
   onManualTrade,
-  onDemoNext,
   parsing,
   defaultTradeDate = todayStorageDate(),
 }) {
@@ -92,64 +96,22 @@ export default function TradeWizardStep1Upload({
   return (
     <div className="trade-upload-step">
       <div className="trade-upload-card-grid">
-        {uploadCards.map((card) => {
-          const content = (
-            <>
-              <div className="caps trade-card-kicker">{card.kicker}</div>
-              <div className="trade-card-title">{card.title}</div>
-              <p className="trade-card-body">{card.body}</p>
-            </>
-          )
-
-          if (card.key === 'image') {
-            return (
-              <label
-                key={card.key}
-                htmlFor="fi"
-                data-testid="trade-wizard-upload-zone"
-                className="trade-upload-card trade-upload-card-button"
-              >
-                {content}
-              </label>
-            )
-          }
-
-          return (
-            <div
-              key={card.key}
-              className="trade-upload-card"
-              data-testid={card.key === 'manual' ? 'manual-trade-entry' : undefined}
-            >
-              {content}
-            </div>
-          )
-        })}
-      </div>
-
-      {/* Audit Phase 2C R3 (Codex R2 P1) — pre-fix the demo block
-          minted specific fabricated values (`富邦.png 142KB`,
-          `2 筆成交 · 信心 96%`, `04/28 14:02 · 解析時間 2.4s`) as if
-          they were real upload state. Now we render generic
-          placeholder copy that explicitly signals this is a sample
-          flow preview, not a current run. */}
-      <div className="caps trade-demo-kicker">示範流程預覽 · 點下方按鈕進入互動範例</div>
-      <div className="trade-demo-panel">
-        <div className="trade-demo-received">
-          <span className="trade-demo-dot" aria-hidden="true" />
-          <span>已收到 · 對帳檔或截圖 · 解析中</span>
-        </div>
-        <div className="trade-demo-title">偵測到成交筆數 · 解析信心將顯示於此</div>
-        <p className="trade-demo-copy">解析時間視來源檔案而定，等資料齊就可進下一步確認</p>
-      </div>
-
-      <div className="trade-action-row trade-action-row-end">
-        <button type="button" className="btn primary" onClick={onDemoNext}>
-          進入解析確認 →
-        </button>
+        {uploadCards.map((card) => (
+          <label
+            key={card.key}
+            htmlFor={card.inputId}
+            data-testid={card.testId}
+            className="trade-upload-card trade-upload-card-button"
+          >
+            <div className="caps trade-card-kicker">{card.kicker}</div>
+            <div className="trade-card-title">{card.title}</div>
+            <p className="trade-card-body">{card.body}</p>
+          </label>
+        ))}
       </div>
 
       <div className="trade-functional-panel" aria-label="交易輸入控制">
-        <div className="caps">實際輸入 · 可選</div>
+        <div className="caps">三種方式選一種，在這裡輸入</div>
         {file ? (
           <div className="trade-upload-queue">
             <span>待處理成交單</span>
@@ -178,6 +140,8 @@ export default function TradeWizardStep1Upload({
 
         <textarea
           data-testid="trade-wizard-text-input"
+          id="trade-wizard-text-input"
+          aria-label="貼上成交內容"
           value={text}
           onChange={(event) => setText(event.target.value)}
           placeholder="例如：買進 2330 台積電 100 股 @ 950"
@@ -199,6 +163,7 @@ export default function TradeWizardStep1Upload({
             value={manual.code}
             onChange={(event) => setManual((prev) => ({ ...prev, code: event.target.value }))}
             placeholder="股票代碼"
+            aria-label="股票代碼"
           />
           <input
             data-testid="manual-trade-name-input"

@@ -59,7 +59,6 @@ describe('components/TradeWizard', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
-    delete window.__TRADE_WIZARD_SEED_ENV__
     delete window.__designState
     delete window.__screenshotParityState
     delete window.matchMedia
@@ -563,10 +562,18 @@ describe('components/TradeWizard', () => {
     expect(nextButton).toHaveAttribute('title', '有 2 筆未指定買賣方向，請在解析表逐筆確認')
   })
 
-  it('does not inject URL/design-state demo trades when the production seed gate is active', () => {
-    window.__TRADE_WIZARD_SEED_ENV__ = 'production'
+  // PD wave 1 A1: the upload page used to lead with a button that loaded two invented trades
+  // (3017 buy, 3013 sell) which could then be confirmed into the real holdings and log. The whole
+  // path is gone, so no URL, design state or leftover storage row may bring a trade into the wizard.
+  it('A1: nothing outside the three inputs can put a trade into the wizard', () => {
     window.__designState = { tradeStep: 'preview' }
+    window.__screenshotParityState = { captureState: { tradeStep: 'done' } }
     window.history.pushState({}, '', '/trade?tradeStep=preview')
+    window.localStorage.getItem.mockImplementation((key) =>
+      key === 'screenshot-parity-trade-rows-v1'
+        ? JSON.stringify([{ code: '3017', name: '奇鋐', action: 'BUY', qty: 1, price: 1905 }])
+        : null
+    )
 
     render(
       <TradeWizard
@@ -581,9 +588,56 @@ describe('components/TradeWizard', () => {
     )
 
     expect(screen.getByTestId('trade-wizard-file-input')).toBeInTheDocument()
+    expect(screen.queryByTestId('trade-parse-results')).not.toBeInTheDocument()
     expect(screen.queryByTestId('trade-preview-panel')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('trade-wizard-applied')).not.toBeInTheDocument()
     expect(document.body).not.toHaveTextContent('3017')
     expect(document.body).not.toHaveTextContent('奇鋐')
+    window.localStorage.getItem.mockReset()
+  })
+
+  it('A1: no button on the untouched upload page can move the wizard past step 1', () => {
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[]}
+        tradeLog={[]}
+        setHoldings={vi.fn()}
+        setTradeLog={vi.fn()}
+        toSlashDate={() => '2026-06-13'}
+        disclaimerAckedAt={ACKED_AT}
+      />
+    )
+
+    expect(screen.queryByText(/進入解析確認/)).not.toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('示範')
+    expect(document.body).not.toHaveTextContent('範例')
+    for (const button of screen.getAllByRole('button')) fireEvent.click(button)
+    expect(screen.queryByTestId('trade-parse-results')).not.toBeInTheDocument()
+    expect(document.querySelector('[data-trade-step]')).toHaveAttribute('data-trade-step', 'upload')
+  })
+
+  it('A1: the three cards lead to the three real inputs', () => {
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[]}
+        tradeLog={[]}
+        setHoldings={vi.fn()}
+        setTradeLog={vi.fn()}
+        toSlashDate={() => '2026-06-13'}
+        disclaimerAckedAt={ACKED_AT}
+      />
+    )
+
+    const targets = Array.from(
+      document.querySelectorAll('.trade-upload-card-grid label.trade-upload-card')
+    ).map((card) => document.getElementById(card.getAttribute('for') || '')?.dataset.testid)
+    expect(targets).toEqual([
+      'trade-wizard-file-input',
+      'trade-wizard-text-input',
+      'manual-trade-code-input',
+    ])
   })
 
   it('keeps Step 2 mobile edit controls at a 44px touch target', () => {
@@ -1158,99 +1212,6 @@ describe('components/TradeWizard', () => {
     expect(parseResults.textContent || '').not.toContain('信心 96%')
     // The kicker should at least contain "解析結果" (generic prefix).
     expect(parseResults).toHaveTextContent('解析結果')
-  })
-
-  // Audit Phase 2C R4 (Codex R3 P1) — demo CTA path read
-  // CANONICAL_TRADE_WIZARD_ROWS with hardcoded `tradeDate: '2026/04/28'`
-  // + `confidence: 99/96`. Click "進入解析確認" on a non-04/28 day
-  // and the seed rendered fake dates. Now seeds omit date/confidence
-  // and rely on `fallbackDate` from `toSlashDate`.
-  it('does not render hardcoded 04/28 / 信心 96% via demo CTA seed path (Phase 2C R4)', () => {
-    const setHoldings = vi.fn()
-    const setTradeLog = vi.fn()
-
-    render(
-      <TradeWizard
-        portfolioId="me"
-        holdings={[]}
-        tradeLog={[]}
-        setHoldings={setHoldings}
-        setTradeLog={setTradeLog}
-        toSlashDate={() => '2026-05-22'}
-        disclaimerAckedAt={ACKED_AT}
-      />
-    )
-
-    // Click the demo CTA on the upload step.
-    const demoButton = screen.getByText('進入解析確認 →')
-    fireEvent.click(demoButton)
-
-    const parseResults = screen.getByTestId('trade-parse-results')
-    const text = parseResults.textContent || ''
-    expect(text).not.toContain('04/28')
-    expect(text).not.toContain('信心 96%')
-    expect(text).not.toContain('信心 99%')
-    // The seeds use the fallback date (2026/05/22 → 05/22).
-    expect(text).toContain('05/22')
-  })
-
-  // Audit Phase 2C R5 (Codex R4 P1) — stale localStorage from older
-  // fixture versions could contain `tradeDate: '2026/04/28'` +
-  // `confidence: 99/96`. `readCanonicalTradeRows` now sanitizes
-  // stored rows before normalization so demo CTA can never render
-  // fabricated dates/confidence from stale storage.
-  it('sanitizes stale storage demo seed so 04/28 / 96% cannot resurface (Phase 2C R5)', () => {
-    // Seed v1 storage with the retired hardcoded values.
-    window.localStorage.setItem(
-      'screenshot-parity-trade-rows-v1',
-      JSON.stringify([
-        {
-          id: 'trade-stale-3017',
-          code: '3017',
-          name: '奇鋐',
-          action: 'BUY',
-          qty: 1,
-          price: 1905,
-          tradeDate: '2026/04/28',
-          confidence: 99,
-        },
-        {
-          id: 'trade-stale-3013',
-          code: '3013',
-          name: '晟銘電',
-          action: 'SELL',
-          qty: 10,
-          price: 99,
-          tradeDate: '2026/04/28',
-          confidence: 96,
-        },
-      ])
-    )
-
-    const setHoldings = vi.fn()
-    const setTradeLog = vi.fn()
-
-    render(
-      <TradeWizard
-        portfolioId="me"
-        holdings={[]}
-        tradeLog={[]}
-        setHoldings={setHoldings}
-        setTradeLog={setTradeLog}
-        toSlashDate={() => '2026-05-22'}
-        disclaimerAckedAt={ACKED_AT}
-      />
-    )
-
-    fireEvent.click(screen.getByText('進入解析確認 →'))
-    const parseResults = screen.getByTestId('trade-parse-results')
-    const text = parseResults.textContent || ''
-    // Stale storage values must be sanitized out.
-    expect(text).not.toContain('04/28')
-    expect(text).not.toContain('信心 96%')
-    expect(text).not.toContain('信心 99%')
-    // Demo CTA uses the fallback date instead.
-    expect(text).toContain('05/22')
   })
 
   it('does not render hardcoded 04/28 14:08 in apply step (Phase 2C R3)', async () => {

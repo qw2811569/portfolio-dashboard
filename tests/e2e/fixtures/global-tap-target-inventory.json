@@ -3,8 +3,8 @@
   "entry": "src/main.jsx",
   "baseline": {
     "reachableFiles": 442,
-    "candidates": 247,
-    "jsxCandidates": 68,
+    "candidates": 246,
+    "jsxCandidates": 67,
     "createElementCandidates": 179
   },
   "entries": [
@@ -2243,17 +2243,7 @@
       "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
     },
     {
-      "fingerprint": "src/components/trade/TradeWizardStep1Upload.jsx::TradeWizardStep1Upload::button::type=button::variant=0d147ff60d",
-      "file": "src/components/trade/TradeWizardStep1Upload.jsx",
-      "component": "TradeWizardStep1Upload",
-      "tag": "button",
-      "syntax": "jsx",
-      "testId": null,
-      "identity": "type=button",
-      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
-    },
-    {
-      "fingerprint": "src/components/trade/TradeWizardStep1Upload.jsx::TradeWizardStep1Upload::button::type=button::variant=3c5ebc056b",
+      "fingerprint": "src/components/trade/TradeWizardStep1Upload.jsx::TradeWizardStep1Upload::button::type=button",
       "file": "src/components/trade/TradeWizardStep1Upload.jsx",
       "component": "TradeWizardStep1Upload",
       "tag": "button",

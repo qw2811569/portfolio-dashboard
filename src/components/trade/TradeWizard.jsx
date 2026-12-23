@@ -6,7 +6,7 @@ import {
   parseTradesFromText,
 } from '../../lib/tradeParser.js'
 import { persistTradeApply, previewTradeApply } from '../../lib/tradeApply.js'
-import { normalizeTradeAction, resolveTradeSourceRowId } from '../../lib/tradeParseUtils.js'
+import { resolveTradeSourceRowId } from '../../lib/tradeParseUtils.js'
 import { publicErrorMessage } from '../../lib/safeErrorMessage.js'
 import TradeWizardStep1Upload from './TradeWizardStep1Upload.jsx'
 import TradeWizardStep2Parse from './TradeWizardStep2Parse.jsx'
@@ -22,12 +22,6 @@ import {
 } from '../../lib/tradeCompliance.js'
 
 const TRADE_STEP_KEYS = ['upload', 'parse', 'preview', 'done']
-const TRADE_STEP_INDEX = Object.freeze({
-  upload: 1,
-  parse: 2,
-  preview: 3,
-  done: 4,
-})
 const steps = [
   ['upload', '1 · 上傳'],
   ['parse', '2 · 解析'],
@@ -36,161 +30,12 @@ const steps = [
 ]
 const TRADE_PARSE_ERROR = '成交單解析失敗，請改用文字或手動填單。'
 const TRADE_APPLY_ERROR = '交易寫入失敗，請稍後再試。'
-const CANONICAL_TRADE_STORAGE_KEY = 'screenshot-parity-trade-rows-v1'
-
-// Audit Phase 2C R4 (Codex R3 P1) — pre-fix the demo CTA path read
-// these seed rows with hardcoded `tradeDate: '2026/04/28'` and
-// `confidence: 99/96`, so clicking "進入解析確認" rendered fake
-// 04/28/96% rows on a non-04/28 day. Now the dates use sentinels so
-// the demo seeds are anchored to whatever `fallbackDate` is passed by
-// the consumer (typically today via `toSlashDate`), and confidence
-// fields are omitted so the Step 2 cells render `—` instead of a
-// fabricated 96%.
-export const CANONICAL_TRADE_WIZARD_ROWS = Object.freeze([
-  {
-    id: 'trade-demo-3017-buy',
-    code: '3017',
-    name: '奇鋐',
-    action: 'BUY',
-    qty: 1,
-    price: 1905,
-    source: 'broker-screenshot-demo',
-  },
-  {
-    id: 'trade-demo-3013-sell',
-    code: '3013',
-    name: '晟銘電',
-    action: 'SELL',
-    qty: 10,
-    price: 99,
-    source: 'broker-screenshot-demo',
-  },
-])
-
-function normalizeTradeStep(value) {
-  const normalized = String(value || '')
-    .trim()
-    .toLowerCase()
-  return TRADE_STEP_KEYS.includes(normalized) ? normalized : 'upload'
-}
-
-function normalizeSeedTrade(row, fallbackDate) {
-  const code = String(row?.code || '').trim()
-  const qty = Number(row?.qty ?? row?.quantity ?? row?.shares)
-  const price = Number(row?.price ?? row?.close ?? row?.currentPrice)
-  if (!code || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(price) || price <= 0) {
-    return null
-  }
-
-  // Audit Phase 2C R4 (Codex R3 P1) — `Number(row?.confidence ?? 96)`
-  // minted a fabricated 96 when the seed row lacked confidence. Now
-  // null when not provided so Step 2 cell renders `—` instead of a
-  // fake percentage.
-  const rawConfidence = Number(row?.confidence ?? row?.conf)
-  return {
-    id: String(row?.id || `trade-${code}`).trim(),
-    code,
-    name: String(row?.name || code).trim(),
-    action: normalizeTradeAction(row?.action || row?.side || row?.direction),
-    qty,
-    price,
-    date: String(row?.date || row?.tradeDate || fallbackDate).trim(),
-    confidence: Number.isFinite(rawConfidence) && rawConfidence > 0 ? rawConfidence : null,
-    source: String(row?.source || 'broker-screenshot').trim(),
-  }
-}
-
-// Audit Phase 2C R5 (Codex R4 P1) — strip retired date / confidence
-// from stored rows BEFORE normalization so stale localStorage from
-// older fixture versions (e.g. `screenshot-parity-trade-rows-v1` with
-// `tradeDate: '2026/04/28'` + `confidence: 99/96`) cannot reintroduce
-// fabricated values via the demo CTA path. Stored rows now contribute
-// only structural fields (code/name/qty/price/action); date is forced
-// to `fallbackDate` and confidence is dropped.
-function sanitizeStoredDemoRow(row) {
-  if (!row || typeof row !== 'object') return row
-  // eslint-disable-next-line no-unused-vars -- reason: explicitly drop date/tradeDate/confidence/conf from stored seed
-  const { date, tradeDate, confidence, conf, ...rest } = row
-  return rest
-}
-
-function readCanonicalTradeRows(fallbackDate) {
-  const fallbackRows = CANONICAL_TRADE_WIZARD_ROWS.map((row) =>
-    normalizeSeedTrade(row, fallbackDate)
-  ).filter(Boolean)
-
-  if (typeof window === 'undefined') return fallbackRows
-
-  // eslint-disable-next-line codebase-rules/no-component-trycatch -- reason: localStorage JSON may be malformed; fallback keeps capture deterministic
-  try {
-    const stored = window.localStorage?.getItem(CANONICAL_TRADE_STORAGE_KEY)
-    const parsed = stored ? JSON.parse(stored) : null
-    const rows = Array.isArray(parsed)
-      ? parsed
-          .map((row) => normalizeSeedTrade(sanitizeStoredDemoRow(row), fallbackDate))
-          .filter(Boolean)
-      : []
-    return rows.length ? rows : fallbackRows
-  } catch {
-    return fallbackRows
-  }
-}
-
-function readCaptureTradeStep() {
-  if (!isTradeSeedCaptureEnabled()) return 'upload'
-  if (typeof window === 'undefined') return 'upload'
-  const params = new URLSearchParams(window.location.search)
-  const screenshotState =
-    window.__screenshotParityState && typeof window.__screenshotParityState === 'object'
-      ? window.__screenshotParityState.captureState
-      : null
-  const designState =
-    window.__designState && typeof window.__designState === 'object' ? window.__designState : null
-  const injectedState =
-    screenshotState && typeof screenshotState === 'object' ? screenshotState : designState || {}
-
-  return normalizeTradeStep(params.get('tradeStep') || injectedState.tradeStep)
-}
-
-function isTradeSeedCaptureEnabled() {
-  if (typeof window !== 'undefined' && window.__TRADE_WIZARD_SEED_ENV__ === 'production') {
-    return false
-  }
-
-  const env = import.meta.env || {}
-  return Boolean(env.DEV || env.MODE === 'test' || env.VITEST)
-}
-
 function isTextTradeFile(file) {
   const type = String(file?.type || '').toLowerCase()
   const name = String(file?.name || '').toLowerCase()
   return (
     type === 'text/csv' || type === 'text/plain' || name.endsWith('.csv') || name.endsWith('.txt')
   )
-}
-
-function buildInitialState(toSlashDate) {
-  const fallbackDate = toSlashDate()
-  const stepKey = readCaptureTradeStep()
-  const step = TRADE_STEP_INDEX[stepKey] || 1
-  const seededTrades = step > 1 ? readCanonicalTradeRows(fallbackDate) : []
-  const tradeDate = seededTrades[0]?.date || fallbackDate
-
-  return {
-    step,
-    trades: seededTrades,
-    tradeDate,
-    applyResult:
-      step === 4
-        ? {
-            entries: seededTrades.map((trade) => ({
-              ...trade,
-              tradeDate,
-            })),
-            appliedAt: new Date().toISOString(),
-          }
-        : null,
-  }
 }
 
 /**
@@ -218,15 +63,17 @@ export default function TradeWizard({
   flashSaved = () => {},
   disclaimerAckedAt = '',
 }) {
-  const [initialState] = useState(() => buildInitialState(toSlashDate))
-  const [step, setStep] = useState(initialState.step)
-  const [trades, setTrades] = useState(initialState.trades)
-  const [tradeDate, setTradeDate] = useState(initialState.tradeDate)
+  // The wizard always opens empty on step 1. Trades only ever enter it through the three inputs on
+  // that step (file or screenshot, pasted text, manual entry): nothing here may seed rows, because
+  // whatever is on step 2 can be confirmed into the real holdings.
+  const [step, setStep] = useState(1)
+  const [trades, setTrades] = useState([])
+  const [tradeDate, setTradeDate] = useState(() => toSlashDate())
   const [parsing, setParsing] = useState(false)
   const [applying, setApplying] = useState(false)
   const [error, setError] = useState('')
   const [parseNotice, setParseNotice] = useState('')
-  const [applyResult, setApplyResult] = useState(initialState.applyResult)
+  const [applyResult, setApplyResult] = useState(null)
   const [selectedErrorRowIds, setSelectedErrorRowIds] = useState([])
   const [localDisclaimerAckedAt, setLocalDisclaimerAckedAt] = useState(
     () => disclaimerAckedAt || readTradeDisclaimerAckAt()
@@ -324,15 +171,6 @@ export default function TradeWizard({
 
   const handleManualTrade = (manual) => {
     acceptParsed(buildManualTrade({ ...manual, tradeDate: manual?.date || toSlashDate() }))
-  }
-
-  const handleDemoTrade = () => {
-    const fallbackDate = toSlashDate()
-    const seededTrades = readCanonicalTradeRows(fallbackDate)
-    acceptParsed({
-      tradeDate: seededTrades[0]?.date || fallbackDate,
-      trades: seededTrades,
-    })
   }
 
   const updateTrade = (index, patch) => {
@@ -521,7 +359,6 @@ export default function TradeWizard({
             onParseText={handleParseText}
             onParseFile={handleParseFile}
             onManualTrade={handleManualTrade}
-            onDemoNext={handleDemoTrade}
             defaultTradeDate={toSlashDate()}
           />
         ) : null}

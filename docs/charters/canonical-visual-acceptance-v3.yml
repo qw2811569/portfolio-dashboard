@@ -394,8 +394,7 @@ surfaces:
       capture_state:
         tab: "trade"
         device: "both"
-        tradeStep: "upload"
-    production_url: "/portfolio/me/trade?capture=canonical&tradeStep=upload"
+    production_url: "/portfolio/me/trade?capture=canonical"
     data_fixture:
       seed: "canonical trade seed from screenshot 08"
       default_step: "upload"
@@ -408,8 +407,8 @@ surfaces:
       - "[L] Section title kicker is 上傳成交 · TradeCapture · 4 步驟 and H1 is 「把今天的成交放進來。」"
       - "[L] Four-step indicator shows 1 · 上傳 active, then 2 · 解析, 3 · 預覽, 4 · 完成."
       - "[D] Three upload cards appear for image, text, and manual entry."
-      - "[D] Demo panel shows detected trades, confidence, and parse timing from the screenshot."
-      - "[M] Primary CTA reads 進入解析確認."
+      - "[D] Each card leads to its own real input: file or screenshot, pasted text, manual entry."
+      - "[D] No demo panel and no 進入解析確認 button. Screenshot 08 still shows both; they loaded invented trades that could be confirmed into the real holdings and were removed on 2026-12-23."
     visual_gate:
       tool: "Playwright toHaveScreenshot"
       threshold:
@@ -425,7 +424,7 @@ surfaces:
       qa_owner: "codex-playwright"
 
   - surface_id: "/trade-parse"
-    reference_status: "active-screenshot"
+    reference_status: "retired-invented-trade-seed"
     canonical_ref:
       screenshot_reference:
         desktop: "docs/design-handoff/2026-05-05設計交接檔/screenshots/desktop/09-trade-parse.jpg"
@@ -457,8 +456,8 @@ surfaces:
         default: { maxDiffPixelRatio: 0.02 }
         per_browser:
           webkit-mobile: { maxDiffPixelRatio: 0.04 }
-      blocking: true
-      activation: "after final user sign-off"
+      blocking: false
+      activation: "retired 2026-12-23: this step was only reachable by seeding invented trades"
     ownership:
       round_id: "v3-pr5-matrix-v01"
       implementation_owner: "codex"
@@ -466,7 +465,7 @@ surfaces:
       qa_owner: "codex-playwright"
 
   - surface_id: "/trade-preview"
-    reference_status: "active-screenshot"
+    reference_status: "retired-invented-trade-seed"
     canonical_ref:
       screenshot_reference:
         desktop: "docs/design-handoff/2026-05-05設計交接檔/screenshots/desktop/10-trade-preview.jpg"
@@ -498,8 +497,8 @@ surfaces:
         default: { maxDiffPixelRatio: 0.02 }
         per_browser:
           webkit-mobile: { maxDiffPixelRatio: 0.04 }
-      blocking: true
-      activation: "after final user sign-off"
+      blocking: false
+      activation: "retired 2026-12-23: this step was only reachable by seeding invented trades"
     ownership:
       round_id: "v3-pr5-matrix-v01"
       implementation_owner: "codex"
@@ -507,7 +506,7 @@ surfaces:
       qa_owner: "codex-playwright"
 
   - surface_id: "/trade-done"
-    reference_status: "active-screenshot"
+    reference_status: "retired-invented-trade-seed"
     canonical_ref:
       screenshot_reference:
         desktop: "docs/design-handoff/2026-05-05設計交接檔/screenshots/desktop/11-trade-done.jpg"
@@ -539,8 +538,8 @@ surfaces:
         default: { maxDiffPixelRatio: 0.02 }
         per_browser:
           webkit-mobile: { maxDiffPixelRatio: 0.04 }
-      blocking: true
-      activation: "after final user sign-off"
+      blocking: false
+      activation: "retired 2026-12-23: this step was only reachable by seeding invented trades"
     ownership:
       round_id: "v3-pr5-matrix-v01"
       implementation_owner: "codex"

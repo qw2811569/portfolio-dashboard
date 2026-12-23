@@ -9,6 +9,11 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
+import {
+  TRADE_WIZARD_LATER_STEPS,
+  TRADE_WIZARD_STEP_MARKERS,
+  advanceTradeWizardTo,
+} from '../tests/e2e/support/tradeWizardSteps.mjs'
 import { classifyRequestFailure, summarizeRequestFailures } from './capture-screenshot-parity.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -1214,13 +1219,13 @@ export async function captureCoercionReceipt(argv = process.argv.slice(2)) {
           await closeVerifiedPage(page, state)
         }
 
-        // Trade wizard stages are full route transitions and deliberately exercise cancellation classification.
+        // Trade wizard stages are reached the way a person reaches them: type one made-up trade, then go on.
         {
           const { page, state } = await createObservedPage('trade')
           await openReceiptApp(page, {
-            pathname: '/portfolio/me/trade?tradeStep=upload',
+            pathname: '/portfolio/me/trade',
             marker: '[data-testid="trade-wizard-upload-zone"]',
-            captureState: { tab: 'trade', tradeStep: 'upload' },
+            captureState: { tab: 'trade' },
           })
           await captureCheckpoint(
             page,
@@ -1229,28 +1234,14 @@ export async function captureCoercionReceipt(argv = process.argv.slice(2)) {
             { id: 'trade-upload', marker: '[data-testid="trade-wizard-upload-zone"]', viewport },
             outputDir
           )
-          const tradeSteps = [
-            { id: 'trade-parse', step: 'parse', marker: '[data-testid="trade-parse-results"]' },
-            {
-              id: 'trade-preview',
-              step: 'preview',
-              marker: '[data-testid="trade-preview-panel"]',
-            },
-            { id: 'trade-done', step: 'done', marker: '[data-testid="trade-wizard-applied"]' },
-          ]
-          for (const trade of tradeSteps) {
+          for (const step of TRADE_WIZARD_LATER_STEPS) {
             state.surfaceVerified = false
-            await navigateForReceipt(
-              page,
-              state,
-              absoluteUrl(args.baseUrl, `/portfolio/me/trade?tradeStep=${trade.step}`),
-              trade.marker
-            )
+            await advanceTradeWizardTo(page, step)
             await captureCheckpoint(
               page,
               state,
               receipt,
-              { id: trade.id, marker: trade.marker, viewport },
+              { id: `trade-${step}`, marker: TRADE_WIZARD_STEP_MARKERS[step], viewport },
               outputDir
             )
           }

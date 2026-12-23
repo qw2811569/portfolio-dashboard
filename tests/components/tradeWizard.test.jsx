@@ -233,7 +233,14 @@ describe('components/TradeWizard', () => {
     fireEvent.click(screen.getByTestId('trade-wizard-parse-text-btn'))
 
     expect(screen.getAllByTestId('trade-wizard-trade-row')).toHaveLength(2)
-    expect(screen.getByTestId('trade-row-warning')).toHaveTextContent('股數/價格無效，將略過')
+    // A2: the unread quantity is blank, not 0, and the row says what is missing.
+    expect(screen.getByLabelText('第 2 筆股數')).toHaveValue(null)
+    expect(screen.getByTestId('trade-row-warning')).toHaveTextContent(
+      '讀不出股數，請補上。沒補的話這筆不會套用。'
+    )
+    expect(screen.getByTestId('trade-parse-notice')).toHaveTextContent(
+      '2454 聯發科：讀不出股數，請補上'
+    )
 
     fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
 
@@ -241,6 +248,54 @@ describe('components/TradeWizard', () => {
     expect(summaryCell).toHaveTextContent('1')
     expect(screen.getByText('台積電')).toBeInTheDocument()
     expect(screen.queryByText('聯發科')).not.toBeInTheDocument()
+  })
+
+  it('A2: pasted lots reach the preview as 1000 shares each, and an unread line is quoted back', () => {
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[]}
+        tradeLog={[]}
+        setHoldings={vi.fn()}
+        setTradeLog={vi.fn()}
+        toSlashDate={() => '2026-06-13'}
+        disclaimerAckedAt={ACKED_AT}
+      />
+    )
+
+    fireEvent.change(screen.getByTestId('trade-wizard-text-input'), {
+      target: { value: '買進 台積電(2330) 1張 @ 950\n買進 聯發科 1張 1200' },
+    })
+    fireEvent.click(screen.getByTestId('trade-wizard-parse-text-btn'))
+
+    expect(screen.getAllByTestId('trade-wizard-trade-row')).toHaveLength(1)
+    expect(screen.getByLabelText('第 1 筆股數')).toHaveValue(1000)
+    expect(screen.getByLabelText('第 1 筆成交價')).toHaveValue(950)
+    expect(screen.getByTestId('trade-parse-notice')).toHaveTextContent(
+      '第 2 行讀不出來，沒有列入：「買進 聯發科 1張 1200」（看不出哪個數字是股票代號）'
+    )
+  })
+
+  it('A2: says which line could not be read when nothing could be read', () => {
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[]}
+        tradeLog={[]}
+        setHoldings={vi.fn()}
+        setTradeLog={vi.fn()}
+        toSlashDate={() => '2026-06-13'}
+        disclaimerAckedAt={ACKED_AT}
+      />
+    )
+
+    fireEvent.change(screen.getByTestId('trade-wizard-text-input'), {
+      target: { value: '買進 台積電 1張 950' },
+    })
+    fireEvent.click(screen.getByTestId('trade-wizard-parse-text-btn'))
+
+    expect(screen.getByTestId('trade-wizard-error')).toHaveTextContent('第 1 行讀不出來')
+    expect(screen.queryByTestId('trade-parse-results')).not.toBeInTheDocument()
   })
 
   it('lets Step 2 edit qty and price before preview and recomputes the diff', () => {
@@ -261,8 +316,12 @@ describe('components/TradeWizard', () => {
     })
     fireEvent.click(screen.getByTestId('trade-wizard-parse-text-btn'))
 
-    expect(screen.getByTestId('trade-row-warning')).toHaveTextContent('股數/價格無效，將略過')
+    expect(screen.getByTestId('trade-row-warning')).toHaveTextContent('讀不出股數，請補上')
     expect(screen.getByTestId('trade-wizard-to-preview')).toBeDisabled()
+
+    // A figure the owner typed that cannot be a trade keeps its own wording.
+    fireEvent.change(screen.getByLabelText('第 1 筆股數'), { target: { value: '0' } })
+    expect(screen.getByTestId('trade-row-warning')).toHaveTextContent('股數/價格無效，將略過')
 
     fireEvent.change(screen.getByLabelText('第 1 筆股數'), { target: { value: '200' } })
     fireEvent.change(screen.getByLabelText('第 1 筆成交價'), { target: { value: '960' } })

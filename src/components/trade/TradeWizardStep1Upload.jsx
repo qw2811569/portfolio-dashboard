@@ -144,8 +144,11 @@ export default function TradeWizardStep1Upload({
           aria-label="貼上成交內容"
           value={text}
           onChange={(event) => setText(event.target.value)}
-          placeholder="例如：買進 2330 台積電 100 股 @ 950"
+          placeholder="例如：買進 2330 台積電 1張 @ 950"
         />
+        <p className="trade-manual-hint">
+          一行一筆，要有代號、買賣、數量和成交價。1 張算 1000 股；沒寫張或股，就當成股。
+        </p>
         <button
           data-testid="trade-wizard-parse-text-btn"
           type="button"

@@ -30,6 +30,16 @@ const steps = [
 ]
 const TRADE_PARSE_ERROR = '成交單解析失敗，請改用文字或手動填單。'
 const TRADE_APPLY_ERROR = '交易寫入失敗，請稍後再試。'
+// Say which row a warning is about. Lines that gave no stock quote their own text instead.
+function formatRowWarning(warning) {
+  const issues = (warning?.issues || []).filter(Boolean).join('、')
+  if (!issues) return ''
+  const code = String(warning.code || '').trim()
+  const name = String(warning.name || '').trim()
+  const stock = [code, name === code ? '' : name].filter(Boolean).join(' ')
+  return stock ? `${stock}：${issues}` : issues
+}
+
 function isTextTradeFile(file) {
   const type = String(file?.type || '').toLowerCase()
   const name = String(file?.name || '').toLowerCase()
@@ -117,7 +127,7 @@ export default function TradeWizard({
   const acceptParsed = (parsed) => {
     const nextTrades = Array.isArray(parsed?.trades) ? parsed.trades : []
     const rowWarningText = (Array.isArray(parsed?.rowWarnings) ? parsed.rowWarnings : [])
-      .flatMap((warning) => warning?.issues || [])
+      .map(formatRowWarning)
       .filter(Boolean)
       .join('；')
     const nextParseNotice = [String(parsed?.note || '').trim(), rowWarningText]

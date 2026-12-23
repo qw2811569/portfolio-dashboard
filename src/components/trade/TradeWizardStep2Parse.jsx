@@ -38,6 +38,20 @@ function hasPositiveQtyAndPrice(trade) {
   return qty != null && qty > 0 && price != null && price > 0
 }
 
+function isBlank(value) {
+  return value == null || String(value).trim() === ''
+}
+
+// A figure the reader could not make out arrives blank, never as 0. Say which one is missing, and
+// that the row is not applied until it is filled in.
+function readNumericWarning(trade) {
+  const missing = [isBlank(trade?.qty) ? '股數' : '', isBlank(trade?.price) ? '成交價' : ''].filter(
+    Boolean
+  )
+  if (missing.length > 0) return `讀不出${missing.join('和')}，請補上。沒補的話這筆不會套用。`
+  return hasPositiveQtyAndPrice(trade) ? '' : INVALID_TRADE_NUMERIC_WARNING
+}
+
 function readConfidenceValue(trade) {
   const raw = trade?.confidence ?? trade?.conf
   if (raw == null || raw === '') return null
@@ -106,7 +120,7 @@ export default function TradeWizardStep2Parse({
       <div className="trade-parse-table" role="table" aria-label="解析後成交">
         {trades.map((trade, index) => {
           const action = displayAction(trade.action)
-          const hasInvalidNumeric = !hasPositiveQtyAndPrice(trade)
+          const numericWarning = readNumericWarning(trade)
           return (
             <div
               key={`${trade.code}-${index}`}
@@ -204,9 +218,9 @@ export default function TradeWizardStep2Parse({
                   未指定動作，請確認這筆是買進或賣出。
                 </div>
               ) : null}
-              {hasInvalidNumeric ? (
+              {numericWarning ? (
                 <div data-testid="trade-row-warning" className="trade-action-warning">
-                  {INVALID_TRADE_NUMERIC_WARNING}
+                  {numericWarning}
                 </div>
               ) : null}
             </div>

@@ -241,16 +241,22 @@ function normalizeTradeTime(value, fallbackTime) {
   return raw
 }
 
+// The kinds of an ordinary trade a broker prints in front of the verb. 融券 and 借券 are left out on
+// purpose: a short sale does not reduce shares the owner holds, so the owner has to confirm it.
+const ACTION_KIND = '(?:現股|零股|整股|盤中零股|盤後零股|盤後|定盤|融資|當沖|現沖|現|資|沖)?'
+const BUY_ACTION = new RegExp(`^${ACTION_KIND}(?:買進|買入|買)$`)
+const SELL_ACTION = new RegExp(`^${ACTION_KIND}(?:賣出|賣)$`)
+
 export function classifyTradeAction(value) {
   const raw = String(value || '').trim()
   // NOTE: single-char S/B are intentionally NOT matched — they are ambiguous
   // across brokers (S could be "settled", B "balance"), so an ambiguous code
   // falls through to unknown → needsActionConfirmation (the user resolves it)
   // rather than risk silently mis-mapping it to a real buy/sell (Qwen Batch A #1).
-  if (/^(sell|sold|賣出|賣|現賣|現股賣出)$/i.test(raw)) {
+  if (/^(sell|sold)$/i.test(raw) || SELL_ACTION.test(raw)) {
     return { action: '賣出', kind: 'trade', needsActionConfirmation: false }
   }
-  if (/^(buy|bought|買進|買|現買|現股買進)$/i.test(raw)) {
+  if (/^(buy|bought)$/i.test(raw) || BUY_ACTION.test(raw)) {
     return { action: '買進', kind: 'trade', needsActionConfirmation: false }
   }
   if (/^(hold|持有|庫存)$/i.test(raw)) {
@@ -265,6 +271,13 @@ export function normalizeTradeAction(value) {
 
 function normalizeTradeNumeric(value) {
   return normalizeTradeNumber(value)
+}
+
+// A share count or a price is a positive number or it is missing. 0 is not a reading: it used to stand
+// in for "could not read this", which put rows of 0 shares at $0 on screen as if they were trades.
+function normalizePositiveTradeNumber(value) {
+  const number = normalizeTradeNumber(value)
+  return number > 0 ? number : null
 }
 
 function normalizeConfidence(value) {
@@ -324,9 +337,10 @@ function normalizeTradeRow(row, fallbackDate, index, rowWarnings, options = {}) 
     return null
   }
   const rawQty = row.qty ?? row.quantity ?? row.shares ?? row.volume
-  const sourceQtyUnit = normalizeTradeQtyUnit(
-    row.qtyUnit ?? row.quantityUnit ?? row.quantity_unit ?? row.unit
-  )
+  // "1張" with no unit field is still one lot: the unit is in the figure itself.
+  const sourceQtyUnit = /(?:張|\blots?)\s*$/i.test(normalizeTradeNumericText(rawQty))
+    ? 'lots'
+    : normalizeTradeQtyUnit(row.qtyUnit ?? row.quantityUnit ?? row.quantity_unit ?? row.unit)
   const signedQty = normalizeTradeNumeric(rawQty) * (sourceQtyUnit === 'lots' ? 1000 : 1)
   const classifiedAction = classifyTradeAction(rawAction)
   const actionInfo =
@@ -354,9 +368,9 @@ function normalizeTradeRow(row, fallbackDate, index, rowWarnings, options = {}) 
     action: actionInfo.action,
     code,
     name,
-    qty: Math.abs(signedQty),
+    qty: normalizePositiveTradeNumber(Math.abs(signedQty)),
     qtyUnit: CANONICAL_QTY_UNIT,
-    price: normalizeTradeNumeric(row.price || row.close || row.currentPrice),
+    price: normalizePositiveTradeNumber(row.price || row.close || row.currentPrice),
     amount: amount == null ? null : normalizeTradeNumeric(amount),
     fee: fee == null ? null : normalizeTradeNumeric(fee),
     tax: tax == null ? null : normalizeTradeNumeric(tax),

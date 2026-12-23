@@ -132,6 +132,49 @@ describe('lib/tradeParseUtils', () => {
     }
   })
 
+  it('A2: an unreadable screenshot quantity or price is missing, never 0', () => {
+    const { trades } = normalizeTradeParseResult({
+      trades: [
+        { action: '買進', code: '2330', name: '台積電', qty: null, price: 950 },
+        { action: '買進', code: '2454', name: '聯發科', qty: 1000, price: '看不清楚' },
+        { action: '買進', code: '3017', name: '奇鋐', qty: 0, price: 0 },
+      ],
+    })
+    expect(trades.map((trade) => [trade.qty, trade.price])).toEqual([
+      [null, 950],
+      [1000, null],
+      [null, null],
+    ])
+  })
+
+  it('A2: a screenshot quantity written as 1張 is 1000 shares even without a unit field', () => {
+    const { trades } = normalizeTradeParseResult({
+      trades: [
+        { action: '買進', code: '2330', name: '台積電', qty: '1張', price: 950 },
+        { action: '賣出', code: '2454', name: '聯發科', qty: '500股', price: 1200 },
+      ],
+    })
+    expect(trades.map((trade) => [trade.qty, trade.qtyUnit])).toEqual([
+      [1000, 'shares'],
+      [500, 'shares'],
+    ])
+  })
+
+  it('A2: reads the ordinary trade kinds, and leaves a short sale for the owner to confirm', () => {
+    for (const word of ['零股買進', '買入', '現股買進', '融資買進', '盤後買進']) {
+      expect(classifyTradeAction(word).action, word).toBe('買進')
+    }
+    for (const word of ['零股賣出', '現股賣出', '沖賣', '融資賣出']) {
+      expect(classifyTradeAction(word).action, word).toBe('賣出')
+    }
+    for (const word of ['融券賣出', '融券買進', '借券賣出', '券賣']) {
+      expect(classifyTradeAction(word), word).toMatchObject({
+        action: '',
+        needsActionConfirmation: true,
+      })
+    }
+  })
+
   it('preserves explicit zero confidence instead of treating it as missing', () => {
     const normalized = normalizeTradeParseResult(
       {
@@ -527,6 +570,10 @@ describe('lib/tradeParseUtils', () => {
     expect(quality.confidence).toBe('low')
     expect(quality.needsManualReview).toBe(true)
     expect(quality.rowWarnings).toEqual([
+      expect.objectContaining({
+        code: '2330',
+        issues: ['這行還有沒讀到的數字，請確認有沒有漏掉成交'],
+      }),
       expect.objectContaining({ code: '2330', issues: ['可能含未解析內容，請人工確認'] }),
     ])
   })

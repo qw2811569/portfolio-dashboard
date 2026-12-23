@@ -6,6 +6,7 @@ import {
   normalizeTradeParseResult,
 } from './tradeParseUtils.js'
 import { looksLikeTradeTable, parseTradeCsv } from './tradeCsvParser.js'
+import { readTradeTextLine } from './tradeTextLine.js'
 import { API_ENDPOINTS } from './apiEndpoints.js'
 import { todayStorageDate } from './datetime.js'
 
@@ -22,68 +23,100 @@ function normalizeText(value) {
 // D/M-vs-M/D ambiguity + warning, so no Western date is ever mangled into a 19xx date here either.
 const LINE_DATE_PATTERN =
   '(?:\\d{4}[/-]\\d{1,2}[/-]\\d{1,2}|\\d{1,2}[/-]\\d{1,2}[/-]\\d{4}|\\d{1,3}[/-]\\d{1,2}[/-]\\d{1,2}|\\d{8}|\\d{7}|\\d{1,2}[/-]\\d{1,2})'
+// Inside a line only a slash date is safe to lift out: nothing else in a fill notice uses a slash.
+const INNER_DATE_PATTERN =
+  /(?<![\d./-])(?:\d{4}[/-]\d{1,2}[/-]\d{1,2}|\d{1,2}\/\d{1,2}\/\d{4}|\d{1,3}\/\d{1,2}\/\d{1,2}|\d{1,2}\/\d{1,2})(?![\d./-])/
+const LOT_ISSUE = '股數欄位疑似以張為單位，已乘以 1000，請確認'
 
-function extractLineDate(line, fallbackDate) {
-  const startPattern = new RegExp(`^\\s*(${LINE_DATE_PATTERN})\\s+(.+)$`)
-  const endPattern = new RegExp(`^(.+?)\\s+(${LINE_DATE_PATTERN})\\s*$`)
-  const startMatch = line.match(startPattern)
-  if (startMatch) {
-    return {
-      text: normalizeText(startMatch[2]),
-      date: normalizeTradeDate(startMatch[1], fallbackDate),
-    }
+// 1000000 at the end of a line is a quantity; 1150613 and 20260613 are dates.
+function isRealDate(value) {
+  if (!/^\d{7,8}$/.test(value)) return true
+  return normalizeTradeDate(value, '1900/01/01') !== '1900/01/01'
+}
+
+// The raw date text is returned on purpose: normalizeTradeParseResult turns it into a real date and
+// warns when it cannot, so an unreadable date is never replaced by today without a word.
+function extractLineDate(rawLine) {
+  const line = rawLine
+    .replace(/(\d{2,4})年(\d{1,2})月(\d{1,2})日?/g, ' $1/$2/$3 ')
+    .replace(/(\d{1,2})月(\d{1,2})日/g, ' $1/$2 ')
+    .trim()
+  const startMatch = line.match(new RegExp(`^(${LINE_DATE_PATTERN})\\s+(.+)$`))
+  if (startMatch && isRealDate(startMatch[1])) {
+    return { text: normalizeText(startMatch[2]), date: startMatch[1] }
+  }
+  const endMatch = line.match(new RegExp(`^(.+?)\\s+(${LINE_DATE_PATTERN})$`))
+  if (endMatch && isRealDate(endMatch[2])) {
+    return { text: normalizeText(endMatch[1]), date: endMatch[2] }
+  }
+  const innerMatch = line.match(INNER_DATE_PATTERN)
+  if (innerMatch) {
+    return { text: normalizeText(line.replace(innerMatch[0], ' ')), date: innerMatch[0] }
+  }
+  return { text: line, date: '' }
+}
+
+function describeMissing({ qty, price }) {
+  if (qty == null) return '讀不出股數，請補上'
+  if (price == null) return '讀不出成交價，請補上'
+  return ''
+}
+
+function quoteLine(line) {
+  return line.length > 40 ? `${line.slice(0, 40)}…` : line
+}
+
+function parseTradeLine(line, sourceIndex, options) {
+  const { text, date } = extractLineDate(line)
+  const read = readTradeTextLine(text, options)
+  if (read.kind === 'ignored') return null
+
+  const sourceRowId = `text-row-${sourceIndex + 1}`
+  if (read.kind === 'unreadable') {
+    const issue = `第 ${sourceIndex + 1} 行讀不出來，沒有列入：「${quoteLine(line)}」（${read.reason}）`
+    return { trade: null, warning: { sourceRowId, sourceIndex, issues: [issue] } }
   }
 
-  const endMatch = line.match(endPattern)
-  if (endMatch) {
-    return {
-      text: normalizeText(endMatch[1]),
-      date: normalizeTradeDate(endMatch[2], fallbackDate),
-    }
-  }
-
+  const { qty, price, code, name } = read
+  const issues = [
+    describeMissing(read),
+    ...read.notes,
+    read.usedLotHeader ? LOT_ISSUE : '',
+    // A second trade on the same line would otherwise vanish.
+    read.hasUnreadNumber ? '這行還有沒讀到的數字，請確認有沒有漏掉成交' : '',
+  ].filter(Boolean)
+  const isComplete = qty != null && price != null
   return {
-    text: line,
-    date: normalizeTradeDate(null, fallbackDate),
+    trade: {
+      sourceRowId,
+      sourceIndex,
+      action: read.action,
+      code,
+      name,
+      qty,
+      qtyUnit: 'shares',
+      price,
+      fee: read.fee,
+      tax: read.tax,
+      date,
+      time: read.time,
+      // Low when anything is missing or left over: such a row is shown for the owner to complete, and
+      // it must never read as a confident trade.
+      confidence:
+        read.needsActionConfirmation || !isComplete || read.hasUnreadText || issues.length > 0
+          ? 'low'
+          : 'medium',
+      needsActionConfirmation: read.needsActionConfirmation,
+    },
+    warning: issues.length > 0 ? { sourceRowId, sourceIndex, code, name, issues } : null,
   }
 }
 
-function parseTradeLine(line, fallbackDate, sourceIndex) {
-  const normalizedLine = normalizeTradeNumericText(normalizeText(line))
-  const { text, date } = extractLineDate(normalizedLine, fallbackDate)
-  if (!text) return null
-
-  const match = text.match(
-    /^(?:(買進|賣出|買|賣|buy|bought|sell|sold|b|s)\s*)?([A-Za-z0-9]{4,6})(?:\s+([\u3400-\u9fffA-Za-z._-][\u3400-\u9fffA-Za-z0-9._-]*))?(?:\s+|\s*(?:股數|qty|quantity|x)\s*)([-+]?[0-9,]+(?:\.[0-9]+)?)\s*(?:股|shares?)?\s*(?:@|＠|成交價|price|元)?\s*([0-9,]+(?:\.[0-9]+)?)?/i
+// A pasted table without tabs keeps its unit in the header only: 代號 名稱 買賣 張數 價格.
+function hasLotHeader(lines) {
+  return lines.some(
+    ({ line }) => !/\d/.test(line) && /張數|\(張\)|單位:?\s*張/.test(line) && !/股數/.test(line)
   )
-  if (!match) return null
-
-  const [, action, code, name, qty, price] = match
-  const normalizedCode = normalizeText(code).toUpperCase()
-  const signedQty = normalizeTradeNumber(qty)
-  const hasSignedSell = signedQty < 0
-  const normalizedAction = hasSignedSell ? '賣出' : normalizeTradeAction(action)
-  const needsActionConfirmation = hasSignedSell ? false : !normalizeText(action)
-  const hasPrice = normalizeTradeNumber(price) > 0
-  // If the pattern did not consume the whole (date-stripped) line, there is unhandled trailing content
-  // — a note, garbage, or a second trade the line-based parser can't take. Surface it as low-confidence
-  // for review rather than silently dropping it (anchoring hard would instead lose the valid trade).
-  const consumedFullLine = normalizeText(match[0]) === normalizeText(text)
-  return {
-    sourceRowId: `text-row-${sourceIndex + 1}`,
-    sourceIndex,
-    action: normalizedAction,
-    code: normalizedCode,
-    name: normalizeText(name) || normalizedCode,
-    qty: Math.abs(signedQty),
-    qtyUnit: 'shares',
-    price: normalizeTradeNumber(price),
-    date,
-    // low confidence when the action OR the price is missing — a priceless line must not read as a
-    // confident trade; it is surfaced for the user to complete, not applied.
-    confidence: needsActionConfirmation || !hasPrice || !consumedFullLine ? 'low' : 'medium',
-    needsActionConfirmation,
-  }
 }
 
 export function parseTradesFromText(text, { fallbackDate = todayStorageDate() } = {}) {
@@ -95,25 +128,32 @@ export function parseTradesFromText(text, { fallbackDate = todayStorageDate() } 
     .split(/\n|；|;/)
     .map((line, sourceIndex) => ({ line: line.trim(), sourceIndex }))
     .filter(({ line }) => Boolean(line))
-  const trades = lines
-    .map(({ line, sourceIndex }) => parseTradeLine(line, fallbackDate, sourceIndex))
+  const options = { bareQtyIsLots: hasLotHeader(lines) }
+  const results = lines
+    .map(({ line, sourceIndex }) => parseTradeLine(line, sourceIndex, options))
     .filter(Boolean)
+  const trades = results.map((result) => result.trade).filter(Boolean)
+  const rowWarnings = results.map((result) => result.warning).filter(Boolean)
   const hasUnspecifiedAction = trades.some((trade) => trade.needsActionConfirmation)
   // Top-level confidence must never exceed the weakest row: a missing price, an unspecified action, OR
   // unconsumed trailing content each already marks its row low (see parseTradeLine). Mirror that here so
   // a consumer keying off parsed.confidence (the TradeWizard banner, assessTradeParseQuality) can never
   // read a flagged parse as medium while one of its rows is low.
-  const hasLowConfidenceRow = trades.some((trade) => trade.confidence === 'low')
+  const hasLowConfidenceRow =
+    trades.length < results.length || trades.some((trade) => trade.confidence === 'low')
 
   return normalizeTradeParseResult(
     {
       tradeDate: fallbackDate,
       trades,
+      rowWarnings,
       note: hasUnspecifiedAction
         ? '文字解析：部分交易未指定買進或賣出'
         : trades.length
           ? '文字解析'
-          : '未偵測到交易',
+          : rowWarnings.length
+            ? ''
+            : '未偵測到交易',
       confidence: trades.length && !hasLowConfidenceRow ? 'medium' : 'low',
     },
     fallbackDate

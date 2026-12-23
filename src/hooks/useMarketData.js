@@ -474,21 +474,38 @@ export function useMarketData({
         const officialRows = matchedOfficial
           ? buildOfficialPriceRows(official, normalizedCodes)
           : {}
-        const hasQuotes = Object.keys(quotes).length > 0
         // Official close snapshots omit warrants; ask TWSE strictly for uncovered codes
         // using the 3-case trading-day calendar rule (never intraday prices; deltas null).
         const uncovered = normalizedCodes.filter((code) => !quotes[code])
         const uncoveredCloses =
-          hasQuotes && uncovered.length > 0
+          matchedOfficial && uncovered.length > 0
             ? await fetchPreviousSessionCloseForUncovered(uncovered, targetSession, {
                 timeoutMs,
                 signal: options.signal,
                 fetchImpl: fetch,
               })
             : {}
+        const uncoveredRows = Object.fromEntries(
+          Object.entries(uncoveredCloses).map(([code, quote]) => [
+            code,
+            {
+              code,
+              price: quote.price,
+              asOf: targetSession,
+              source: 'twse-mis',
+              priceKind: 'unverified',
+            },
+          ])
+        )
+        const combinedRows = { ...officialRows, ...uncoveredRows }
+        const mergedQuotes = {
+          ...stampQuoteDays(quotes, [officialRows], targetSession),
+          ...uncoveredCloses,
+        }
+        const hasAnyQuotes = Object.keys(mergedQuotes).length > 0
         const attempt = settle(
-          hasQuotes ? officialRows : {},
-          hasQuotes ? null : 'PREVIOUS_CLOSE_UNAVAILABLE'
+          hasAnyQuotes ? combinedRows : {},
+          hasAnyQuotes ? null : 'PREVIOUS_CLOSE_UNAVAILABLE'
         )
         const eventRows = Object.fromEntries(
           Object.entries(quotes).flatMap(([code]) => {
@@ -499,10 +516,10 @@ export function useMarketData({
           })
         )
         return {
-          quotes: { ...stampQuoteDays(quotes, [officialRows], targetSession), ...uncoveredCloses },
+          quotes: mergedQuotes,
           attempt,
           failedCodes: reconciledFailedCodes.filter((code) => !uncoveredCloses[code]),
-          marketDate: hasQuotes ? targetSession : null,
+          marketDate: hasAnyQuotes ? targetSession : null,
           officialCloseResult: official,
           eventRows,
         }

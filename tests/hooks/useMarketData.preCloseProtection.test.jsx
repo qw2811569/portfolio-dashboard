@@ -766,6 +766,8 @@ describe('補充四 warrant / uncovered-code catchup (3-case TWSE date rule) and
         asOf: '2026-12-28',
       })
       expect(savedSync.failedCodes).toEqual([])
+      expect(result.current.priceRead.status).toBe('success')
+      expect(result.current.priceRead.missingCodes).toEqual([])
       const valuation = readDayValuation(HOLDINGS_WITH_WARRANT, savedCache, savedSync)
       expect(valuation).toMatchObject({
         day: '2026-12-28',
@@ -814,6 +816,8 @@ describe('補充四 warrant / uncovered-code catchup (3-case TWSE date rule) and
       totalValue: 1491000,
     })
     expect(savedCache.prices['039999'].asOf).toBe('2026-12-24')
+    expect(result.current.priceRead.status).toBe('partial')
+    expect(result.current.priceRead.missingCodes).toEqual(['039999'])
   })
 
   it('Case 2 (d === targetSession 20261228) uses z and leaves change null', async () => {
@@ -993,6 +997,94 @@ describe('補充四 warrant / uncovered-code catchup (3-case TWSE date rule) and
       totalValue: 1491000,
     })
     expect(savedCache.prices['039999'].asOf).toBe('2026-12-24')
+    expect(result.current.priceRead.status).toBe('partial')
+    expect(result.current.priceRead.missingCodes).toEqual(['039999'])
+  })
+
+  it('all-warrant portfolio still queries /api/twse when official close matches targetSession', async () => {
+    vi.setSystemTime(new Date('2026-12-29T08:45:00+08:00'))
+    const day = '2026-12-24'
+    localStorage.setItem(
+      MARKET_PRICE_CACHE_KEY,
+      JSON.stringify({
+        marketDate: day,
+        syncedAt: `${day}T14:00:00+08:00`,
+        source: 'twse',
+        status: 'fresh',
+        prices: {
+          '039999': {
+            price: 2,
+            yesterday: 1.9,
+            change: 0.1,
+            changePct: (0.1 / 1.9) * 100,
+            asOf: day,
+          },
+        },
+      })
+    )
+    localStorage.setItem(
+      MARKET_PRICE_SYNC_KEY,
+      JSON.stringify({
+        marketDate: day,
+        serverToday: day,
+        syncedAt: `${day}T14:00:00+08:00`,
+        status: 'success',
+        codes: ['039999'],
+        failedCodes: [],
+      })
+    )
+    const notifySaved = vi.fn()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => {
+        const text = String(url)
+        if (text.includes('/api/close-price')) return response(dec28OfficialClose())
+        if (text.includes('/api/twse')) {
+          return response({
+            serverToday: '2026-12-29',
+            msgArray: [
+              {
+                c: '039999',
+                n: '示範購01',
+                d: '20261229',
+                z: '2.4',
+                h: '2.5',
+                o: '2.3',
+                y: '2.2',
+              },
+            ],
+          })
+        }
+        return response({ status: 'unexpected' }, false)
+      })
+    )
+
+    const { result } = renderHook(() =>
+      useMarketData(makeArgs({ holdings: [WARRANT_HOLDING], notifySaved }))
+    )
+    await act(async () => {
+      await result.current.refreshPrices()
+    })
+
+    const savedCache = JSON.parse(localStorage.getItem(MARKET_PRICE_CACHE_KEY))
+    const savedSync = JSON.parse(localStorage.getItem(MARKET_PRICE_SYNC_KEY))
+    expect(savedCache.prices['039999']).toMatchObject({
+      price: 2.2,
+      yesterday: null,
+      change: null,
+      changePct: null,
+      asOf: '2026-12-28',
+    })
+    expect(result.current.priceRead.status).toBe('success')
+    expect(result.current.priceRead.missingCodes).toEqual([])
+    const valuation = readDayValuation([WARRANT_HOLDING], savedCache, savedSync)
+    expect(valuation).toMatchObject({
+      day: '2026-12-28',
+      quotedCount: 1,
+      leftOutCount: 0,
+    })
+    expect(valuation.totalValue).toBeCloseTo(220000, 6)
+    expect(notifySaved.mock.calls.at(-1)?.[0] || '').toContain('已更新到 12/28 收盤')
   })
 
   it('does not call /api/twse when official close covers every tracked code', async () => {

@@ -1,21 +1,27 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { todayStorageDate } from '../../lib/datetime.js'
+import TradeScreenshotPreview from './TradeScreenshotPreview.jsx'
 
 const uploadCards = Object.freeze([
   {
     key: 'image',
+    inputId: 'fi',
+    testId: 'trade-wizard-upload-zone',
     kicker: '檔案',
     title: '上傳成交單(CSV/截圖)',
     body: '選擇券商 CSV、純文字成交單或截圖後解析。',
   },
   {
     key: 'text',
+    inputId: 'trade-wizard-text-input',
     kicker: '文字',
     title: '貼上成交內容',
     body: '從 LINE / Email 貼純文字，逐筆抽出。',
   },
   {
     key: 'manual',
+    inputId: 'manual-trade-code-input',
+    testId: 'manual-trade-entry',
     kicker: '手動',
     title: '一筆一筆登',
     body: '6 個欄位：代號 / 名稱 / 動作 / 日期 / 股數 / 價格。',
@@ -48,12 +54,16 @@ export default function TradeWizardStep1Upload({
   onParseText,
   onParseFile,
   onManualTrade,
-  onDemoNext,
   parsing,
   defaultTradeDate = todayStorageDate(),
+  file = null,
+  fileUrl = '',
+  onSelectFile,
+  screenshotUnavailable = false,
 }) {
   const [text, setText] = useState('')
-  const [file, setFile] = useState(null)
+  const textInputRef = useRef(null)
+  const manualCodeInputRef = useRef(null)
   const [manual, setManual] = useState({
     code: '',
     name: '',
@@ -86,70 +96,32 @@ export default function TradeWizardStep1Upload({
         : '解析成交單'
 
   const handleFileChange = (event) => {
-    setFile(event.target.files?.[0] || null)
+    // Closing the file dialog without choosing must not throw away the picture already here.
+    const nextFile = event.target.files?.[0]
+    if (nextFile) onSelectFile?.(nextFile)
+    // Let the same file be chosen again after it was removed.
+    event.target.value = ''
   }
 
   return (
     <div className="trade-upload-step">
       <div className="trade-upload-card-grid">
-        {uploadCards.map((card) => {
-          const content = (
-            <>
-              <div className="caps trade-card-kicker">{card.kicker}</div>
-              <div className="trade-card-title">{card.title}</div>
-              <p className="trade-card-body">{card.body}</p>
-            </>
-          )
-
-          if (card.key === 'image') {
-            return (
-              <label
-                key={card.key}
-                htmlFor="fi"
-                data-testid="trade-wizard-upload-zone"
-                className="trade-upload-card trade-upload-card-button"
-              >
-                {content}
-              </label>
-            )
-          }
-
-          return (
-            <div
-              key={card.key}
-              className="trade-upload-card"
-              data-testid={card.key === 'manual' ? 'manual-trade-entry' : undefined}
-            >
-              {content}
-            </div>
-          )
-        })}
-      </div>
-
-      {/* Audit Phase 2C R3 (Codex R2 P1) — pre-fix the demo block
-          minted specific fabricated values (`富邦.png 142KB`,
-          `2 筆成交 · 信心 96%`, `04/28 14:02 · 解析時間 2.4s`) as if
-          they were real upload state. Now we render generic
-          placeholder copy that explicitly signals this is a sample
-          flow preview, not a current run. */}
-      <div className="caps trade-demo-kicker">示範流程預覽 · 點下方按鈕進入互動範例</div>
-      <div className="trade-demo-panel">
-        <div className="trade-demo-received">
-          <span className="trade-demo-dot" aria-hidden="true" />
-          <span>已收到 · 對帳檔或截圖 · 解析中</span>
-        </div>
-        <div className="trade-demo-title">偵測到成交筆數 · 解析信心將顯示於此</div>
-        <p className="trade-demo-copy">解析時間視來源檔案而定，等資料齊就可進下一步確認</p>
-      </div>
-
-      <div className="trade-action-row trade-action-row-end">
-        <button type="button" className="btn primary" onClick={onDemoNext}>
-          進入解析確認 →
-        </button>
+        {uploadCards.map((card) => (
+          <label
+            key={card.key}
+            htmlFor={card.inputId}
+            data-testid={card.testId}
+            className="trade-upload-card trade-upload-card-button"
+          >
+            <div className="caps trade-card-kicker">{card.kicker}</div>
+            <div className="trade-card-title">{card.title}</div>
+            <p className="trade-card-body">{card.body}</p>
+          </label>
+        ))}
       </div>
 
       <div className="trade-functional-panel" aria-label="交易輸入控制">
-        <div className="caps">實際輸入 · 可選</div>
+        <div className="caps">三種方式選一種，在這裡輸入</div>
         {file ? (
           <div className="trade-upload-queue">
             <span>待處理成交單</span>
@@ -175,13 +147,49 @@ export default function TradeWizardStep1Upload({
         <button type="button" onClick={() => onParseFile?.(file)} disabled={parsing || !file}>
           {parsing ? '解析中...' : parseFileLabel}
         </button>
+        {screenshotUnavailable ? (
+          <div
+            className="trade-action-warning trade-screenshot-unavailable"
+            data-testid="trade-screenshot-unavailable"
+            role="alert"
+          >
+            <p>截圖辨識目前不能用。圖片還在下面，請看著它貼上文字，或手動一筆一筆登。</p>
+            <div className="trade-action-row">
+              <button
+                type="button"
+                data-testid="trade-screenshot-use-text"
+                onClick={() => textInputRef.current?.focus()}
+              >
+                改貼文字
+              </button>
+              <button
+                type="button"
+                data-testid="trade-screenshot-use-manual"
+                onClick={() => manualCodeInputRef.current?.focus()}
+              >
+                改手動登
+              </button>
+            </div>
+          </div>
+        ) : null}
+        <TradeScreenshotPreview
+          url={fileUrl}
+          name={file?.name}
+          onRemove={() => onSelectFile?.(null)}
+        />
 
         <textarea
           data-testid="trade-wizard-text-input"
+          id="trade-wizard-text-input"
+          ref={textInputRef}
+          aria-label="貼上成交內容"
           value={text}
           onChange={(event) => setText(event.target.value)}
-          placeholder="例如：買進 2330 台積電 100 股 @ 950"
+          placeholder="例如：買進 2330 台積電 1張 @ 950"
         />
+        <p className="trade-manual-hint">
+          一行一筆，要有代號、買賣、數量和成交價。1 張算 1000 股；沒寫張或股，就當成股。
+        </p>
         <button
           data-testid="trade-wizard-parse-text-btn"
           type="button"
@@ -196,9 +204,11 @@ export default function TradeWizardStep1Upload({
           <input
             data-testid="manual-trade-code-input"
             id="manual-trade-code-input"
+            ref={manualCodeInputRef}
             value={manual.code}
             onChange={(event) => setManual((prev) => ({ ...prev, code: event.target.value }))}
             placeholder="股票代碼"
+            aria-label="成交的股票代碼"
           />
           <input
             data-testid="manual-trade-name-input"

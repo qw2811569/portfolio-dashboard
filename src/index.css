@@ -5669,60 +5669,9 @@ textarea {
   line-height: 1.7;
 }
 
-.trade-demo-kicker {
-  margin-top: 8px;
-}
-
-.trade-demo-panel {
-  padding: 24px;
-  border-radius: 12px;
-  border: 1px dashed rgba(11, 18, 14, 0.2);
-  background: rgba(236, 102, 45, 0.04);
-}
-
-.trade-demo-received {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--cta, #ec662d);
-  font-family: var(--font-mono, monospace);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1.35;
-  text-transform: uppercase;
-}
-
-.trade-demo-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 999px;
-  background: var(--cta, #ec662d);
-}
-
-.trade-demo-title {
-  margin-top: 14px;
-  color: var(--ink, #0b120e);
-  font-family: 'Noto Sans TC', 'PingFang TC', 'Source Han Sans TC', sans-serif;
-  font-size: 24px;
-  font-weight: 900;
-  line-height: 1.35;
-  letter-spacing: 0;
-}
-
-.trade-demo-copy {
-  margin: 8px 0 0;
-  color: var(--iron, #6b7672);
-  font-size: 13px;
-  line-height: 1.65;
-}
-
 .trade-action-row {
   display: flex;
   gap: 8px;
-}
-
-.trade-action-row-end {
-  justify-content: flex-end;
 }
 
 .trade-action-row-between {
@@ -5750,6 +5699,33 @@ textarea {
 .trade-upload-queue {
   color: var(--iron, #6b7672);
   font-size: 12px;
+}
+
+.trade-screenshot-preview {
+  display: grid;
+  gap: 10px;
+}
+
+.trade-stage > .trade-screenshot-preview {
+  margin-bottom: 18px;
+}
+
+.trade-screenshot-frame {
+  max-height: min(40vh, 360px);
+  overflow: auto;
+  border-radius: 8px;
+  border: 1px solid rgba(11, 18, 14, 0.12);
+}
+
+.trade-screenshot-frame img {
+  display: block;
+  width: 100%;
+  max-width: 720px;
+  height: auto;
+}
+
+.trade-screenshot-unavailable p {
+  margin: 0 0 10px;
 }
 
 .trade-functional-panel textarea,
@@ -6282,13 +6258,8 @@ textarea {
     min-height: 148px;
   }
 
-  .trade-demo-panel {
-    padding: 24px;
-  }
-
   .trade-action-row,
-  .trade-action-row-between,
-  .trade-action-row-end {
+  .trade-action-row-between {
     justify-content: flex-start;
     flex-wrap: wrap;
   }
@@ -6732,6 +6703,13 @@ textarea {
 
 .trade-log-detail-value.is-neg {
   color: var(--negative, #3c3c3c);
+}
+
+.trade-log-realized-note {
+  margin: 12px 0 0;
+  color: var(--iron, #6b7672);
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 .trade-log-detail-block {

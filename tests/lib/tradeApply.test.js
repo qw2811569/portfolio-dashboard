@@ -527,3 +527,112 @@ describe('lib/tradeApply', () => {
     expect(capturedAuditBody?.after?.memoAnswers).toEqual([])
   })
 })
+
+// A4: realised profit and loss was read by the preview and the log page, but no
+// code ever produced it, so the log total was always 0.
+describe('A4: realised profit and loss of a sale', () => {
+  const HOLDINGS = [{ code: '2330', name: '台積電', qty: 2000, cost: 500, price: 600 }]
+  const sell = (overrides = {}) => ({
+    code: '2330',
+    name: '台積電',
+    action: '賣出',
+    qty: 1000,
+    price: 612.5,
+    date: '2026/12/01',
+    ...overrides,
+  })
+
+  beforeEach(() => {
+    installLocalStorageMap()
+    global.fetch = vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }))
+  })
+
+  it('is the quantity sold times price minus average cost', () => {
+    const preview = previewTradeApply({ holdings: HOLDINGS, trades: [sell()] })
+    expect(preview.trades[0]).toMatchObject({ realized: 112500, realizedCost: 500 })
+    expect(preview.realizedPnl).toBe(112500)
+    expect(preview.realizedUnknownCount).toBe(0)
+  })
+
+  it('uses the average cost at that moment, after an earlier purchase in the same batch', () => {
+    const preview = previewTradeApply({
+      holdings: HOLDINGS,
+      trades: [
+        sell({ qty: 1000, price: 700, date: '2026/12/02' }),
+        { ...sell(), action: '買進', qty: 2000, price: 600, date: '2026/12/01' },
+      ],
+    })
+    // (2000 × 500 + 2000 × 600) / 4000 = 550
+    expect(preview.trades[1]).toMatchObject({ action: '賣出', realizedCost: 550, realized: 150000 })
+  })
+
+  it('keeps an unknown cost unknown instead of counting the whole sale as profit', () => {
+    const preview = previewTradeApply({
+      holdings: [
+        { code: '2330', name: '台積電', qty: 2000, cost: null, price: 600 },
+        { code: '2317', name: '鴻海', qty: 1000, cost: 100, price: 120 },
+      ],
+      trades: [sell(), sell({ code: '2317', name: '鴻海', price: 90 })],
+    })
+    expect(preview.trades[0]).toMatchObject({ realized: null, realizedNote: 'cost-unknown' })
+    expect(preview.realizedPnl).toBe(-10000)
+    expect(preview.realizedUnknownCount).toBe(1)
+  })
+
+  it('has no total when no sale has a known cost, and 0 when nothing was sold', () => {
+    const unknown = previewTradeApply({
+      holdings: [{ code: '2330', name: '台積電', qty: 2000, cost: null, price: 600 }],
+      trades: [sell()],
+    })
+    expect(unknown.realizedPnl).toBeNull()
+    const buyOnly = previewTradeApply({
+      holdings: HOLDINGS,
+      trades: [{ ...sell(), action: '買進' }],
+    })
+    expect(buyOnly.realizedPnl).toBe(0)
+    expect(buyOnly.trades[0]).not.toHaveProperty('realized')
+  })
+
+  it('does not put a figure on a sale larger than the position', () => {
+    const preview = previewTradeApply({ holdings: HOLDINGS, trades: [sell({ qty: 3000 })] })
+    expect(preview.blockReasons).toHaveLength(1)
+    expect(preview.realizedPnl).toBeNull()
+  })
+
+  it('ignores a figure that arrives with the pasted or parsed row', () => {
+    const preview = previewTradeApply({
+      holdings: HOLDINGS,
+      trades: [
+        sell({ realized: 999, realizedCost: 1, realizedNote: 'x' }),
+        { ...sell({ realized: 999 }), action: '買進' },
+      ],
+    })
+    const sold = preview.trades.find((trade) => trade.action === '賣出')
+    const bought = preview.trades.find((trade) => trade.action === '買進')
+    expect(sold).toMatchObject({ realized: 112500, realizedCost: 500 })
+    expect(sold).not.toHaveProperty('realizedNote')
+    expect(bought).not.toHaveProperty('realized')
+  })
+
+  it('is stored on the log entry, on this device and in the audit record', async () => {
+    const storage = installLocalStorageMap()
+    const result = await persistTradeApply({
+      portfolioId: 'me',
+      holdings: HOLDINGS,
+      tradeLog: [],
+      trades: [sell(), { ...sell({ code: '2317', name: '鴻海' }), action: '買進' }],
+      now: new Date('2026-12-01T05:00:00.000Z'),
+      disclaimerAckedAt: '2026-12-01T04:59:00.000Z',
+    })
+    const stored = JSON.parse(storage.get('pf-me-log-v2'))
+    const sold = stored.find((entry) => entry.action === '賣出')
+    const bought = stored.find((entry) => entry.action === '買進')
+    expect(sold).toMatchObject({ code: '2330', realized: 112500, realizedCost: 500 })
+    expect(bought).not.toHaveProperty('realized')
+    const posted = JSON.parse(global.fetch.mock.calls[0][1].body)
+    expect(posted.after.appendedTradeLogEntries).toEqual(result.entries)
+    expect(posted.after.appendedTradeLogEntries).toContainEqual(
+      expect.objectContaining({ code: '2330', realized: 112500 })
+    )
+  })
+})

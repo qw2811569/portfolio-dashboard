@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import { APPLIED_TRADE_PATCHES_KEY, TRADE_BACKFILL_PATCHES } from '../../src/constants.js'
 import { auditGlobalTapTargets } from './helpers/globalTapTargetAudit.mjs'
 import { savePageScreenshot } from './support/qaHelpers.mjs'
+import { TRADE_WIZARD_LATER_STEPS, advanceTradeWizardTo } from './support/tradeWizardSteps.mjs'
 const base = process.env.PORTFOLIO_BASE_URL || 'http://127.0.0.1:5177'
 const canonical = JSON.parse(fs.readFileSync('tests/e2e/persona-canonical.json', 'utf8'))
 const otherId = Object.keys(canonical).find((key) => key !== 'me')
@@ -248,13 +249,15 @@ for (const kind of ['undated', 'stale'])
       )
     })
   }
-for (const step of ['parse', 'preview', 'done'])
-  test(`broker form remains after wizard ${step}`, async ({ page }) => {
-    await setup(page, 'me', false)
-    await page.goto(`${base}/portfolio/me/trade?tradeStep=${step}`)
+test('broker form remains after every later wizard step', async ({ page }) => {
+  await setup(page, 'me', false)
+  await page.goto(`${base}/portfolio/me/trade`)
+  for (const step of TRADE_WIZARD_LATER_STEPS) {
+    await advanceTradeWizardTo(page, step)
     await expect(page.locator(`[data-trade-step="${step}"]`)).toBeVisible()
     await expect(page.getByTestId('manual-target-report-form')).toBeVisible()
-  })
+  }
+})
 
 test('manual form rejects a same-day conflicting report that only exists in enrichment', async ({
   page,

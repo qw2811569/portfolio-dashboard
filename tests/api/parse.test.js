@@ -339,4 +339,81 @@ describe('api/parse', () => {
     expect(res.statusCode).toBe(400)
     expect(res.payload).toEqual({ error: '缺少圖片內容(base64)' })
   })
+
+  // PD wave 1 A3: a missing key used to answer a bare 500 with the environment variable's name.
+  describe('A3: reason codes when a screenshot cannot be read', () => {
+    async function parseScreenshot() {
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const consoleDebugSpy = vi.spyOn(console, 'debug').mockImplementation(() => {})
+      const res = createMockResponse()
+      try {
+        await handler({ method: 'POST', body: { base64: 'ZmFrZS1pbWFnZQ==' } }, res)
+      } finally {
+        consoleErrorSpy.mockRestore()
+        consoleDebugSpy.mockRestore()
+      }
+      return res
+    }
+
+    it('answers 503 screenshot_reading_unavailable when the key is missing', async () => {
+      ensureAiConfigured.mockImplementationOnce(() => {
+        throw new Error('未設定 AI_API_KEY')
+      })
+      const res = await parseScreenshot()
+      expect(callAiImage).not.toHaveBeenCalled()
+      expect(res.statusCode).toBe(503)
+      expect(res.payload).toEqual({
+        code: 'screenshot_reading_unavailable',
+        error: '截圖辨識目前不能用，請改用貼文字或手動填單。',
+      })
+    })
+
+    it.each([
+      ['a rejected key', Object.assign(new Error('invalid x-api-key'), { status: 401 })],
+      [
+        'an empty account',
+        Object.assign(new Error('Your credit balance is too low to access the API'), {
+          status: 400,
+        }),
+      ],
+    ])('treats %s as unavailable, not as "try again later"', async (_label, error) => {
+      callAiImage.mockRejectedValueOnce(error)
+      const res = await parseScreenshot()
+      expect(res.statusCode).toBe(503)
+      expect(res.payload.code).toBe('screenshot_reading_unavailable')
+    })
+
+    it.each([
+      ['a rate limit', Object.assign(new Error('rate limit exceeded'), { status: 429 })],
+      ['an overloaded service', Object.assign(new Error('Overloaded'), { status: 529 })],
+      ['a timeout', new Error('AI API 逾時（120秒），請稍後再試')],
+    ])('answers screenshot_reading_busy for %s', async (_label, error) => {
+      callAiImage.mockRejectedValueOnce(error)
+      const res = await parseScreenshot()
+      expect(res.statusCode).toBe(502)
+      expect(res.payload.code).toBe('screenshot_reading_busy')
+    })
+
+    it.each([
+      ['no text', { content: [] }],
+      ['text that is not JSON', { content: [{ type: 'text', text: 'secret-model-output' }] }],
+      ['no trade', { content: [{ type: 'text', text: '{"trades":[]}' }] }],
+    ])('answers screenshot_unreadable when the model returns %s', async (_label, data) => {
+      callAiImage.mockResolvedValueOnce(data)
+      const res = await parseScreenshot()
+      expect(res.statusCode).toBe(422)
+      expect(res.payload.code).toBe('screenshot_unreadable')
+    })
+
+    it('never sends vendor or model wording to the page', async () => {
+      callAiImage.mockRejectedValueOnce(
+        Object.assign(new Error('image exceeds 5 MB maximum: vendor-detail'), { status: 400 })
+      )
+      expect(JSON.stringify((await parseScreenshot()).payload)).not.toContain('vendor-detail')
+      callAiImage.mockResolvedValueOnce({
+        content: [{ type: 'text', text: 'secret-model-output' }],
+      })
+      expect(JSON.stringify((await parseScreenshot()).payload)).not.toContain('secret-model-output')
+    })
+  })
 })

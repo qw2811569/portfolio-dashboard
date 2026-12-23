@@ -1,10 +1,17 @@
 import { withApiAuth } from './_lib/auth-middleware.js'
 // Vercel Serverless Function — 截圖解析（圖片 → 交易資料）
+// Failure contract: every "could not read the screenshot" answer carries a reason `code` from
+// SCREENSHOT_PARSE_CODES (documented in src/lib/tradeAiResponse.js) and a plain `error` for the page.
+// The vendor's or the model's own wording goes to the server log only.
 import { callAiImage, ensureAiConfigured, extractAiText } from './_lib/ai-provider.js'
 import { applyAccuracyGatePrompt } from '../src/lib/accuracyGate.js'
 import { TradeParseRequestSchema } from '../src/lib/contracts/index.mjs'
 import { classifyTradeAction, normalizeTradeParseResult } from '../src/lib/tradeParseUtils.js'
-import { extractTradeParseJsonText } from '../src/lib/tradeAiResponse.js'
+import {
+  SCREENSHOT_PARSE_CODES,
+  SCREENSHOT_PARSE_MESSAGES,
+  extractTradeParseJsonText,
+} from '../src/lib/tradeAiResponse.js'
 
 function truncateForLog(value, maxLength = 4000) {
   const text = typeof value === 'string' ? value : JSON.stringify(value)
@@ -44,30 +51,28 @@ function buildParsePrompt(systemPrompt = '') {
   )
 }
 
-function buildUserFacingParseError(error, rawText = '') {
-  const message = String(error?.message || '').trim()
-  if (/credit balance is too low|rate limit|overloaded|timeout/i.test(message)) {
-    return { status: 502, error: 'OCR 服務暫時忙碌，請稍後再試', detail: message }
+function sendParseFailure(res, status, code) {
+  return res.status(status).json({ code, error: SCREENSHOT_PARSE_MESSAGES[code] })
+}
+
+function classifyParseFailure(error) {
+  const status = Number(error?.status)
+  const message = String(error?.message || '')
+  if (
+    status === 401 ||
+    status === 403 ||
+    /AI_API_KEY|x-api-key|credit balance is too low/i.test(message)
+  ) {
+    return { status: 503, code: SCREENSHOT_PARSE_CODES.UNAVAILABLE }
   }
-  if (message.includes('AI 未回傳可解析的內容')) {
-    return {
-      status: 422,
-      error: '圖片無法解析成成交資料',
-      detail: rawText ? `模型未回傳有效 JSON：${truncateForLog(rawText, 300)}` : message,
-    }
+  if (
+    status === 429 ||
+    status >= 500 ||
+    /rate limit|overloaded|timeout|逾時|fetch failed/i.test(message)
+  ) {
+    return { status: 502, code: SCREENSHOT_PARSE_CODES.BUSY }
   }
-  if (message.includes('JSON')) {
-    return {
-      status: 422,
-      error: 'OCR 已讀到內容，但格式無法解析',
-      detail: rawText ? `模型輸出格式錯誤：${truncateForLog(rawText, 300)}` : message,
-    }
-  }
-  return {
-    status: 422,
-    error: '圖片解析失敗',
-    detail: message || '請改用更清晰的截圖，或確認圖片中有成交明細',
-  }
+  return { status: 422, code: SCREENSHOT_PARSE_CODES.UNREADABLE }
 }
 
 const HOLDING_FEATURE_KEYS = [
@@ -144,7 +149,8 @@ async function handler(req, res) {
   try {
     ensureAiConfigured()
   } catch (err) {
-    return res.status(500).json({ error: err.message })
+    console.error('[api/parse] screenshot reading is not configured:', err?.message)
+    return sendParseFailure(res, 503, SCREENSHOT_PARSE_CODES.UNAVAILABLE)
   }
 
   let rawText = ''
@@ -259,20 +265,14 @@ async function handler(req, res) {
     }
 
     if (!normalized.trades.length && !normalized.targetPriceUpdates.length) {
-      return res.status(422).json({
-        error: '圖片中未辨識到有效成交或目標價資訊',
-        detail: normalized.note || '請確認截圖包含成交明細，且文字清晰可辨識',
-      })
+      return sendParseFailure(res, 422, SCREENSHOT_PARSE_CODES.UNREADABLE)
     }
 
     return res.status(200).json(normalized)
   } catch (err) {
-    console.error('[api/parse] OCR parse failed:', err)
-    const parsedError = buildUserFacingParseError(err, rawText)
-    return res.status(parsedError.status).json({
-      error: parsedError.error,
-      detail: parsedError.detail,
-    })
+    console.error('[api/parse] OCR parse failed:', err, truncateForLog(rawText, 300))
+    const failure = classifyParseFailure(err)
+    return sendParseFailure(res, failure.status, failure.code)
   }
 }
 

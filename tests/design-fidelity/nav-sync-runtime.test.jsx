@@ -179,7 +179,9 @@ it('natural runtime forwards settled date and actual silent-read loading through
   expect(screen.getByTestId('header-price-sync-meta').textContent).toBe(
     '已同步 10/12 10:00 · 收盤價截至 10/8'
   )
-  expect(screen.getByTestId('header-saved-status').textContent).toBe('✅ 收盤價已同步（1 檔）')
+  expect(screen.getByTestId('header-saved-status').textContent).toBe(
+    '✅ 已更新到 10/8 收盤（1 檔）'
+  )
 })
 it('natural silent ritual keeps refreshing false while real price-read loading reaches Header', async () => {
   vi.setSystemTime(new Date('2026-10-12T14:00:00+08:00'))

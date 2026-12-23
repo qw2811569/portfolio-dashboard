@@ -376,10 +376,10 @@ describe('NAV-HEADER contract 10 · 18 main rows, synthetic 2026 dates', () => {
   })
   it('row 4b · silent weekday holiday only pings', async () => {
     clock('2026-10-09T14:00:00+08:00')
-    seed({ day: '2026-10-07', at: '2026-10-07T14:00:00+08:00' })
+    seed({ day: '2026-10-08', at: '2026-10-08T14:00:00+08:00' })
     mount()
     await api({ silent: true, force: false })
-    assertStatus('已同步 10/7 14:00 · 收盤價截至 10/7 · 停在前一交易日')
+    assertStatus('已同步 10/8 14:00 · 收盤價截至 10/8')
     expect(notices).toHaveLength(0)
     expect(fallback.fetchMarketQuotesWithDegradedFallback).not.toHaveBeenCalled()
   })
@@ -626,12 +626,12 @@ describe('required producer subcases and channels', () => {
     ],
     [
       '2026-10-09T14:00:00+08:00',
-      '⚠️ 非交易日，收盤後才更新，現在顯示 10/7 收盤',
-      '已同步 10/7 14:00 · 收盤價截至 10/7 · 停在前一交易日',
+      '⚠️ 非交易日，收盤後才更新，現在顯示 10/8 收盤',
+      '已同步 10/8 14:00 · 收盤價截至 10/8',
     ],
   ])('rows 2/4b · nonforced API gate at %s', async (time, message, label) => {
     clock(time)
-    seed(time.includes('10-09') ? { day: '2026-10-07', at: '2026-10-07T14:00:00+08:00' } : {})
+    seed(time.includes('10-09') ? { day: '2026-10-08', at: '2026-10-08T14:00:00+08:00' } : {})
     mount()
     await api({ silent: false, force: false })
     assertStatus(label, message)
@@ -639,10 +639,10 @@ describe('required producer subcases and channels', () => {
   })
   it('row 4b weekend counterpart remains silent and does not read', async () => {
     clock('2026-10-10T14:00:00+08:00')
-    seed({ day: '2026-10-07', at: '2026-10-07T14:00:00+08:00' })
+    seed({ day: '2026-10-08', at: '2026-10-08T14:00:00+08:00' })
     mount()
     await api({ silent: true })
-    assertStatus('已同步 10/7 14:00 · 收盤價截至 10/7 · 停在前一交易日')
+    assertStatus('已同步 10/8 14:00 · 收盤價截至 10/8')
     expect(notices).toHaveLength(0)
     expect(fallback.fetchMarketQuotesWithDegradedFallback).not.toHaveBeenCalled()
   })

@@ -182,6 +182,12 @@ export const APP_TOAST_MESSAGES = {
       ? `⚠️ ${targetDateLabel} 收盤還沒拿到，現在顯示 ${cachedDateLabel} 收盤`
       : `⚠️ ${targetDateLabel} 收盤還沒拿到`
   },
+  priceSyncCaughtUpAll(dateLabel, totalCount) {
+    return `✅ 已更新到 ${dateLabel} 收盤（${totalCount} 檔）`
+  },
+  priceSyncCaughtUpPartial(dateLabel, successCount, totalCount) {
+    return `⚠️ 已更新到 ${dateLabel} 收盤（${successCount}/${totalCount} 檔）`
+  },
   priceSyncAlreadyAttempted: '⚠️ 今日已嘗試同步收盤價，本次未重新抓取',
   priceSyncAlreadyDone: 'ℹ️ 今天已執行過同步，本次未重新抓取',
   priceSyncNotRefetched: 'ℹ️ 本次未重新抓取',

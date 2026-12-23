@@ -49,7 +49,10 @@ import {
   buildTwseBatchQueries,
   collectTrackedCodes as collectTrackedCodesFromPortfolios,
 } from '../lib/marketSyncRuntime.js'
-import { fetchMarketQuotesWithDegradedFallback } from '../lib/marketQuoteFallback.js'
+import {
+  fetchMarketQuotesWithDegradedFallback,
+  fetchPreviousSessionCloseForUncovered,
+} from '../lib/marketQuoteFallback.js'
 import { pfKey, readStorageValue, save } from '../lib/portfolioUtils.js'
 import { formatAsOfMonthDay } from '../lib/asOfPresentation.js'
 import { headlineTargetSession } from '../lib/portfolioHeadlineEnvelope.js'
@@ -472,6 +475,17 @@ export function useMarketData({
           ? buildOfficialPriceRows(official, normalizedCodes)
           : {}
         const hasQuotes = Object.keys(quotes).length > 0
+        // Official close snapshots omit warrants; ask TWSE strictly for uncovered codes
+        // using the 3-case trading-day calendar rule (never intraday prices; deltas null).
+        const uncovered = normalizedCodes.filter((code) => !quotes[code])
+        const uncoveredCloses =
+          hasQuotes && uncovered.length > 0
+            ? await fetchPreviousSessionCloseForUncovered(uncovered, targetSession, {
+                timeoutMs,
+                signal: options.signal,
+                fetchImpl: fetch,
+              })
+            : {}
         const attempt = settle(
           hasQuotes ? officialRows : {},
           hasQuotes ? null : 'PREVIOUS_CLOSE_UNAVAILABLE'
@@ -485,9 +499,9 @@ export function useMarketData({
           })
         )
         return {
-          quotes: stampQuoteDays(quotes, [officialRows], targetSession),
+          quotes: { ...stampQuoteDays(quotes, [officialRows], targetSession), ...uncoveredCloses },
           attempt,
-          failedCodes: reconciledFailedCodes,
+          failedCodes: reconciledFailedCodes.filter((code) => !uncoveredCloses[code]),
           marketDate: hasQuotes ? targetSession : null,
           officialCloseResult: official,
           eventRows,
@@ -581,14 +595,20 @@ export function useMarketData({
 
         if (!gate.allowed && !allowForcedRetry) {
           const lastCompleteSession = eventQuoteHorizon(gate.clock)
-          const isStaleBeforeCloseCatchup =
-            gate.reason === 'before-close' &&
+          const missingCodes =
+            trackedCodes.length > 0 &&
+            (gate.reason === 'market-closed' || gate.reason === 'before-close')
+              ? findColdStartMissingCodes(cachedPrice, cachedSync, trackedCodes, gate.clock)
+              : []
+          const isStaleSessionCatchup =
             trackedCodes.length > 0 &&
             Boolean(
               cachedMarketDate && lastCompleteSession && cachedMarketDate < lastCompleteSession
-            )
+            ) &&
+            (gate.reason === 'before-close' ||
+              (gate.reason === 'market-closed' && missingCodes.length === 0))
 
-          if (isStaleBeforeCloseCatchup) {
+          if (isStaleSessionCatchup) {
             const decision = marketSyncBudgetDecision(readMarketSyncBudget())
             if (silent && (!decision.allowed || priceRetryBlockedRef.current))
               return {
@@ -670,10 +690,12 @@ export function useMarketData({
             if (currentViewMode === PORTFOLIO_VIEW_MODE) {
               setHoldings((prev) => applyMarketQuotesToHoldings(prev, nextCache.prices))
             }
+            const targetDateLabel = formatAsOfMonthDay(lastCompleteSession)
             const message =
               failedCodes.length === 0
-                ? APP_TOAST_MESSAGES.priceSyncSyncedAll(trackedCodes.length)
-                : APP_TOAST_MESSAGES.priceSyncSyncedPartial(
+                ? APP_TOAST_MESSAGES.priceSyncCaughtUpAll(targetDateLabel, trackedCodes.length)
+                : APP_TOAST_MESSAGES.priceSyncCaughtUpPartial(
+                    targetDateLabel,
                     Object.keys(quotes).length,
                     trackedCodes.length
                   )
@@ -688,12 +710,6 @@ export function useMarketData({
 
           // Non-trading or before-close reads keep the previous complete trading day intact.
           // When cached quotes already exist, fetch only codes that have no quote yet.
-          const missingCodes =
-            trackedCodes.length > 0 &&
-            (gate.reason === 'market-closed' || gate.reason === 'before-close')
-              ? findColdStartMissingCodes(cachedPrice, cachedSync, trackedCodes, gate.clock)
-              : []
-
           if (missingCodes.length === 0) {
             const refreshedCachedPrice = await refreshCachedServerTodaySignal({
               trackedCodes,

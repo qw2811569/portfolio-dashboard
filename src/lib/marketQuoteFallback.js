@@ -2,7 +2,11 @@
 
 import { API_ENDPOINTS } from './apiEndpoints.js'
 import { normalizeTradingDayKey } from './datetime.js'
-import { buildTwseBatchQueries, extractQuotesFromTwsePayload } from './marketSyncRuntime.js'
+import {
+  buildTwseBatchQueries,
+  extractPreviousSessionCloseFromTwsePayload,
+  extractQuotesFromTwsePayload,
+} from './marketSyncRuntime.js'
 
 /**
  * @typedef {(input: string, init?: { signal?: AbortSignal }) => Promise<{ ok: boolean, status?: number, json: () => Promise<any> }>} FetchImpl
@@ -295,4 +299,57 @@ export async function fetchMarketQuotesWithDegradedFallback(codes, opts = {}) {
     serverToday: Array.from(observedServerTodays).sort().slice(-1)[0] || null,
     ...(includeEvidence ? { priceRows } : {}),
   }
+}
+
+/**
+ * Fetch prior completed session closes from `/api/twse` strictly for codes missing from
+ * the official close snapshot (e.g. warrants). Uses `extractPreviousSessionCloseFromTwsePayload`
+ * (3-case trading-day calendar rule; no intraday fallback; delta fields null). Non-abort errors
+ * degrade cleanly so official stock closes are preserved.
+ *
+ * @param {string[]} codes
+ * @param {string | null} targetSession
+ * @param {{ timeoutMs?: number, signal?: AbortSignal | null, fetchImpl?: FetchImpl }} [opts]
+ * @returns {Promise<Record<string, { price: number, yesterday: null, change: null, changePct: null, asOf: string, name?: string }>>}
+ */
+export async function fetchPreviousSessionCloseForUncovered(
+  codes,
+  targetSession,
+  { timeoutMs = 8000, signal = null, fetchImpl = getDefaultFetch() } = {}
+) {
+  const normalizedTarget = normalizeTradingDayKey(targetSession)
+  const batches = buildTwseBatchQueries(codes)
+  if (!normalizedTarget || batches.length === 0) return {}
+
+  const quotes = {}
+  await Promise.all(
+    batches.map(async (batch) => {
+      const exCh = batch.flatMap((code) => [`tse_${code}.tw`, `otc_${code}.tw`]).join('|')
+      const controller = new AbortController()
+      const abort = () => controller.abort()
+      signal?.addEventListener('abort', abort, { once: true })
+      if (signal?.aborted) abort()
+      const timer = setTimeout(abort, timeoutMs)
+      try {
+        const res = await fetchImpl(`${API_ENDPOINTS.TWSE}?ex_ch=${encodeURIComponent(exCh)}`, {
+          signal: controller.signal,
+        })
+        if (!res.ok) return
+        const data = await res.json()
+        Object.assign(
+          quotes,
+          extractPreviousSessionCloseFromTwsePayload(data, {
+            codes: batch,
+            targetSession: normalizedTarget,
+          })
+        )
+      } catch (error) {
+        if (signal?.aborted) throw error
+      } finally {
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', abort)
+      }
+    })
+  )
+  return quotes
 }

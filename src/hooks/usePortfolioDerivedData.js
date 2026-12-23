@@ -27,7 +27,7 @@ import { mapFinMindToPerBandTargets } from '../lib/dataAdapters/finmindTargetsMa
 import { computeFreshnessGrade, parseFlexibleDate } from '../lib/dateUtils.js'
 import { isSkippedTargetPriceInstrumentType } from '../lib/instrumentTypes.js'
 import { classifyStock, mergeClassification } from '../lib/stockClassifier.js'
-import { countPendingEventsForToday, getEventStockCodes } from '../lib/eventUtils.js'
+import { countPendingEventsForToday } from '../lib/eventUtils.js'
 import { buildReportRefreshCandidates } from '../lib/reportRefreshRuntime.js'
 import {
   buildThesisByCode,
@@ -1721,7 +1721,14 @@ export function usePortfolioDerivedData({
           priority,
         }
       }),
-    [W, currentNewsEvents, parseFlexibleDate, formatDateToStorageDate, todayStorageDate]
+    [
+      W,
+      currentNewsEvents,
+      getEventStockCodes,
+      parseFlexibleDate,
+      formatDateToStorageDate,
+      todayStorageDate,
+    ]
   )
 
   const watchlistFocus = useMemo(
@@ -1778,7 +1785,7 @@ export function usePortfolioDerivedData({
           priority,
         }
       }),
-    [sorted, targets, currentNewsEvents, STOCK_META, dossierByCode]
+    [sorted, targets, currentNewsEvents, getEventStockCodes, STOCK_META, dossierByCode]
   )
 
   const top5 = useMemo(

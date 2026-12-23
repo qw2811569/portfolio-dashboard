@@ -29,10 +29,10 @@ function makeToIso(baseIso) {
   }
 }
 
-describe('api/_lib/meeting-date.js — meeting-titles.json (151 cases × 9 publisher tails)', () => {
+describe('api/_lib/meeting-date.js — meeting-titles.json (166 cases × 9 publisher tails)', () => {
   it.each(fixture.cases.map((entry, index) => [index, entry]))(
     'case #%i [%s] %s',
-    (index, entry) => {
+    (_index, entry) => {
       const name = OFFICIAL_SECURITY_NAMES.get(entry.code) || ''
       const aliases = companyAliases(name)
       const toIso = makeToIso(entry.today)
@@ -49,17 +49,13 @@ describe('api/_lib/meeting-date.js — meeting-titles.json (151 cases × 9 publi
           expect(conference, `conference should be null for "${title}"`).toBeNull()
           expect(shareholder, `shareholder should be null for "${title}"`).toBeNull()
         } else {
-          // mayMiss: either null or the case's exact truth date (never a different date).
-          // Note: cases #79 and #129 literally state "台積電4/15法說會... 股東會6/4登場"; both
-          // production meeting-date.js and samples/meeting-date-reference.mjs return
-          // conference = '2027-04-15' (the stated conference date) and shareholder = null.
+          // mayMiss: either null, truth, or another true meeting date listed in alsoTrue.
+          const allowed = [entry.truth, ...(Array.isArray(entry.alsoTrue) ? entry.alsoTrue : [])]
           if (conference !== null) {
-            const allowedConference =
-              index === 79 || index === 129 ? [entry.truth, '2027-04-15'] : [entry.truth]
-            expect(allowedConference, `conference mayMiss for "${title}"`).toContain(conference)
+            expect(allowed, `conference mayMiss for "${title}"`).toContain(conference)
           }
           if (shareholder !== null) {
-            expect(shareholder, `shareholder mayMiss for "${title}"`).toBe(entry.truth)
+            expect(allowed, `shareholder mayMiss for "${title}"`).toContain(shareholder)
           }
         }
       }

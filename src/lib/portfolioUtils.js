@@ -135,8 +135,7 @@ export function isUnverifiedBuiltInHoldings(portfolioId, holdings, syncMeta = nu
   if (!Array.isArray(holdings) || holdings.length === 0) return false
   const meta = normalizeHoldingsSyncMeta(syncMeta)
   if (meta) {
-    if (!meta.dirty && !meta.conflict) return false
-    if (meta.baseVersion && !meta.conflict) return false
+    if (!meta.conflict && (meta.baseVersion != null || !meta.dirty)) return false
     if (meta.baseFingerprint === '[]' || meta.conflict?.cloudFingerprint === '[]') return false
   }
   return stableHashHoldingsForCloudSync(holdings) === getBuiltInHoldingsFingerprint()

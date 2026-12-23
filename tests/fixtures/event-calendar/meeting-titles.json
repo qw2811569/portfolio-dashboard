@@ -1,5 +1,5 @@
 {
- "note": "標題都是編的，公司用公開代號。must：一定要抓到 truth 那天，而且 conference/shareholder 欄就是正確答案；never：不可以有會議日；mayMiss：可以沒有，但不可以是別的日期。",
+ "note": "標題都是編的，公司用公開代號。must：一定要抓到 truth 那天，而且 conference/shareholder 欄就是正確答案；never：不可以有會議日；mayMiss：可以沒有，但不可以是別的日期。 alsoTrue：同一則標題裡另一個也是真的的會議日（只有 mayMiss 會有）。日期不看有沒有在查詢範圍內，範圍由呼叫的地方擋。",
  "tails": [
   "",
   " - 經濟日報",
@@ -730,7 +730,10 @@
    "truth": "2027-06-04",
    "conference": null,
    "shareholder": null,
-   "rule": "mayMiss"
+   "rule": "mayMiss",
+   "alsoTrue": [
+    "2027-04-15"
+   ]
   },
   {
    "today": "2027-04-10",
@@ -1180,7 +1183,10 @@
    "truth": "2027-06-04",
    "conference": null,
    "shareholder": null,
-   "rule": "mayMiss"
+   "rule": "mayMiss",
+   "alsoTrue": [
+    "2027-04-15"
+   ]
   },
   {
    "today": "2027-04-20",
@@ -1370,6 +1376,141 @@
    "conference": null,
    "shareholder": null,
    "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/14法說會延期",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/14法說會取消 改發書面說明",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/14法說會、台積電4/15法說會 時程一次看",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/13 法說會前夕外資賣超",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/15 法說會後首日開高走高",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電法說會1/13前卡位",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電法說會1/10營收先報喜",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電法說會釋出樂觀展望 1/27登場",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電法說會落幕！1/27登場 聯準會利率決議",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "外資1/10台積電法說會報告出爐",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電股東會後 6/5登場 COMPUTEX",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "3711",
+   "title": "日月光1/30法說會登場",
+   "truth": "2027-01-30",
+   "conference": "2027-01-30",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "4958",
+   "title": "臻鼎法說會2/25登場",
+   "truth": "2027-02-25",
+   "conference": "2027-02-25",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2633",
+   "title": "高鐵股東會5/27登場",
+   "truth": "2027-05-27",
+   "conference": null,
+   "shareholder": "2027-05-27",
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電法說會 1/14",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
   }
  ]
 }

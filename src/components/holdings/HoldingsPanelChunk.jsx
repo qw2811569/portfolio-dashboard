@@ -20,6 +20,7 @@ import {
   summarizeHoldingsGlance,
 } from '../../lib/holdingsGlanceMetrics.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
+import { isSeedFallbackHoldings } from '../../lib/portfolioUtils.js'
 import { hasDayQuote } from '../../lib/dayValuation.js'
 import { isMissingPriceLike } from '../../lib/holdingDisplayMetrics.js'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
@@ -937,6 +938,8 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
     closeThesisFormFn()
   }, [closeThesisFormFn])
 
+  const isSeedFallback = isSeedFallbackHoldings(sourceHoldings)
+
   return (
     <div
       data-testid="holdings-panel-with-rail"
@@ -1020,7 +1023,11 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
           )}
         </HoldingsPanel>
         <HoldingDetailPane
-          open={showHoldingsRows && Boolean(normalizedDetailStockCode && detailDossier)}
+          open={
+            !isSeedFallback &&
+            showHoldingsRows &&
+            Boolean(normalizedDetailStockCode && detailDossier)
+          }
           detail={detailDossier}
           portfolioTotalValue={panelProps?.totalVal || 0}
           hasUnquotedHoldings={hasUnquotedHoldings}

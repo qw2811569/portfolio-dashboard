@@ -19,6 +19,7 @@ import { hasDayQuote, quoteDayWord, summarizeDayValuation } from '../../lib/dayV
 import { toNullableNumber } from '../../lib/numericUtils.js'
 import { getDailyReportEmptyReasonCopy } from '../../lib/dailyReportEmptyReasonCopy.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
+import { isSeedFallbackHoldings } from '../../lib/portfolioUtils.js'
 import { HoldingsSummary } from './HoldingsSummary.jsx'
 import { Top5Holdings, WinLossSummary } from './HoldingsTopWinLoss.jsx'
 import { HoldingsFilterChipBar } from './HoldingsFilterChipBar.jsx'
@@ -345,6 +346,44 @@ export function HoldingsPanel({
     if (typeof window !== 'undefined') {
       window.location.reload()
     }
+  }
+
+  if (isSeedFallbackHoldings(holdings)) {
+    return h(
+      'section',
+      {
+        'data-testid': 'holdings-panel',
+        className: 'editorial-holdings-page editorial-shell',
+        style: {
+          paddingTop: isMobileCanonicalCapture ? 34 : 'clamp(54px, 6vw, 82px)',
+          paddingBottom: isMobileCanonicalCapture ? 48 : 88,
+        },
+      },
+      h(
+        'div',
+        {
+          'data-testid': 'holdings-seed-fallback-guard',
+          className: 'card',
+          style: {
+            display: 'grid',
+            gap: 12,
+            justifyItems: 'start',
+            padding: 20,
+          },
+        },
+        h('div', { className: 'serif' }, '讀不到持倉，按重試'),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'btn ghost',
+            'data-testid': 'holdings-seed-fallback-retry',
+            onClick: handleRetryAll,
+          },
+          '重試'
+        )
+      )
+    )
   }
 
   return h(

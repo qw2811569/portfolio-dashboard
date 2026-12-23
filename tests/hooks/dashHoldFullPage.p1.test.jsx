@@ -175,6 +175,7 @@ async function openPages({
   prices = {},
   over = {},
   routes = null,
+  noBook = false,
 } = {}) {
   window.history.replaceState(null, '', '/')
   vi.useFakeTimers()
@@ -206,7 +207,11 @@ async function openPages({
   for (const field of PORTFOLIO_STORAGE_FIELDS) {
     ls.setItem(`pf-me-${field.suffix}`, JSON.stringify(field.emptyFallback()))
   }
-  ls.setItem('pf-me-holdings-v2', JSON.stringify(holdings))
+  if (noBook) {
+    store.delete('pf-me-holdings-v2')
+  } else {
+    ls.setItem('pf-me-holdings-v2', JSON.stringify(holdings))
+  }
   ls.setItem(
     MARKET_PRICE_CACHE_KEY,
     JSON.stringify({
@@ -464,5 +469,55 @@ describe('B-fix-13 Batch 1A full-page checks (P-5, P-19)', () => {
       ...hold().querySelectorAll('[data-testid^="holdings-glance-agate-row-"]'),
     ].filter((el) => el.textContent?.includes('停損'))
     expect(agateBadges).toHaveLength(2)
+  })
+
+  it('H-13: hides seed fallback holdings with a retry guard and renders real holdings once loaded', async () => {
+    await openPages({
+      noBook: true,
+      routes: async (_u, action) =>
+        action === 'load-holdings' ? new Response('{"error":"x"}', { status: 500 }) : undefined,
+    })
+
+    expect(hold().querySelectorAll('[data-testid^="holdings-glance-spectrum-bar-"]')).toHaveLength(
+      0
+    )
+    expect(hold().querySelectorAll('[data-testid^="holding-row-"]')).toHaveLength(0)
+    expect(within(hold()).getByTestId('holdings-seed-fallback-guard')).toHaveTextContent(
+      '讀不到持倉，按重試'
+    )
+    expect(within(hold()).getByTestId('holdings-seed-fallback-retry')).toHaveTextContent('重試')
+    expect(hold().textContent || '').not.toContain('觸發停損')
+
+    cleanup()
+    let resolveLoad
+    await openPages({
+      noBook: true,
+      routes: async (_u, action) =>
+        action === 'load-holdings'
+          ? new Promise((resolve) => {
+              resolveLoad = resolve
+            })
+          : undefined,
+    })
+
+    expect(within(hold()).getByTestId('holdings-seed-fallback-guard')).toHaveTextContent(
+      '讀不到持倉，按重試'
+    )
+    expect(hold().querySelectorAll('[data-testid^="holdings-glance-spectrum-bar-"]')).toHaveLength(
+      0
+    )
+
+    await act(async () => {
+      resolveLoad?.(
+        response({
+          holdings: [{ code: '9901', name: '測試甲', qty: 1000, cost: 100, price: 112 }],
+          version: 'v1',
+        })
+      )
+    })
+    await tick(80)
+
+    expect(within(hold()).queryByTestId('holdings-seed-fallback-guard')).toBeNull()
+    expect(within(hold()).getByTestId('holdings-glance-spectrum-bar-9901')).toBeInTheDocument()
   })
 })

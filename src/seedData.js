@@ -636,39 +636,3 @@ export const INIT_HOLDINGS = [
     type: '股票',
   },
 ]
-
-export const INIT_WATCHLIST = [
-  {
-    code: '1513',
-    name: '中興電',
-    currentPrice: 158.5,
-    entryPrice: 193,
-    asOf: null,
-    status: '等Q4財報',
-    catalyst: '3–4月財報',
-    scKey: 'warning',
-    note: '積極163–165元；保守155–160元；催化：台電GIS+台積電',
-  },
-  {
-    code: '4588',
-    name: '玖鼎電力',
-    currentPrice: 69.1,
-    entryPrice: 154,
-    asOf: null,
-    status: '持有中',
-    catalyst: '台電電表訂單',
-    scKey: 'positive',
-    note: '訂單排到2028；現價已偏高不追；持有者繼續抱',
-  },
-  {
-    code: '6274',
-    name: '台燿',
-    currentPrice: 505,
-    entryPrice: 710,
-    asOf: null,
-    status: '⚡法說追蹤',
-    catalyst: '3/18法說+財報',
-    scKey: 'positive',
-    note: '成本507；毛利率回沖→補足2/3；展望差→停損430',
-  },
-]

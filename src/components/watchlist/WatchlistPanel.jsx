@@ -109,7 +109,7 @@ export function WatchlistPanel({
             maxWidth: 640,
           },
         },
-        '看好的還沒出手，先盯住價位、觸發條件與催化劑。'
+        '還沒買、先看著的股票放這裡，記下進場價和理由。'
       )
     ),
     h(OperatingContextCard, { context: operatingContext }),
@@ -155,7 +155,7 @@ export function WatchlistPanel({
               // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
               style: { fontSize: 12, color: C.textMute, fontWeight: 400 },
             },
-            '這個組合目前沒有觀察股'
+            '還沒有觀察股'
           ),
           h(
             Button,
@@ -263,7 +263,6 @@ export function WatchlistPanel({
         misses: wMisses,
         pendingCount,
         trackingCount,
-        upside,
       } = row
       return h(WatchlistRow, {
         key: w?.code || `watchlist-${rowIndex}`,
@@ -274,7 +273,6 @@ export function WatchlistPanel({
         misses: wMisses,
         pendingCount,
         trackingCount,
-        upside,
         expanded: expandedStock === `w-${w?.code}`,
         onToggle: () => setExpandedStock(expandedStock === `w-${w?.code}` ? null : `w-${w?.code}`),
         onEdit: () => openEditModal(w),

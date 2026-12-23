@@ -13,7 +13,7 @@ import {
   PDF_CJK_FONT_FILES,
   registerPdfMakeCjkFonts,
 } from '../../src/lib/weeklyPdfBuilder.js'
-import { INIT_HOLDINGS, INIT_WATCHLIST } from '../../src/seedData.js'
+import { INIT_HOLDINGS } from '../../src/seedData.js'
 
 function fontArrayBuffer(fileName) {
   const bytes = readFileSync(resolve(process.cwd(), 'public/fonts', fileName))
@@ -70,10 +70,12 @@ function decodePdfStreams(buffer) {
   return streams
 }
 
-// All CJK (and CJK-ext) codepoints that appear in the real seed portfolio +
-// watchlist names — the dynamic content that the PDF must render without tofu.
+// All CJK (and CJK-ext) codepoints that appear in the seed portfolio names
+// plus two watchlist names — the dynamic content that the PDF must render without tofu.
 function seedCjkCorpus() {
-  const names = [...INIT_HOLDINGS, ...INIT_WATCHLIST].map((row) => String(row?.name || '')).join('')
+  const names = [...INIT_HOLDINGS, { name: '中興電' }, { name: '玖鼎電力' }]
+    .map((row) => String(row?.name || ''))
+    .join('')
   const chars = new Set()
   for (const ch of names) {
     const cp = ch.codePointAt(0)

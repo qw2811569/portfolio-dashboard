@@ -12,6 +12,15 @@ import { Card, Button, StaleBadge } from '../common'
 
 const bgTints = [C.raised, C.surface, C.raised]
 
+/** Distance at which the bar is full. A larger distance is only told by the number. */
+const ENTRY_BAR_SCALE_PCT = 30
+
+/** The bar starts at the entry price in the middle: right = above, left = below. */
+function getEntryBarStyle(distancePct) {
+  const width = (Math.min(Math.abs(distancePct), ENTRY_BAR_SCALE_PCT) / ENTRY_BAR_SCALE_PCT) * 50
+  return { left: `${distancePct < 0 ? 50 - width : 50}%`, width: `${width}%` }
+}
+
 /**
  * Single Watchlist Row
  */
@@ -23,7 +32,6 @@ export function WatchlistRow({
   misses,
   pendingCount,
   trackingCount,
-  upside,
   expanded,
   onToggle,
   onEdit,
@@ -40,16 +48,12 @@ export function WatchlistRow({
   const currentPrice = priceSource === 'missing' ? null : Number(w.currentPrice)
   const entryPrice = toNullableNumber(w.entryPrice) ?? 0
   const priceLabel = getWatchlistPriceSourceLabel(priceSource)
-  // SWEEP-38b: round to display precision BEFORE choosing the sign so a
-  // sub-precision negative that rounds to zero renders "+0.0%", not "-0.0%".
-  // Operator-preserving (`>= 0`, matching the canonical formatSignedPct).
-  const roundedUpside = upside == null ? null : (roundForSignedDisplay(upside, 1) ?? 0)
-  const upsideText =
-    roundedUpside != null ? `${roundedUpside >= 0 ? '+' : ''}${roundedUpside.toFixed(1)}%` : '—'
   const entryDistancePct =
     entryPrice > 0 && currentPrice ? ((currentPrice - entryPrice) / entryPrice) * 100 : null
+  // SWEEP-38b: round to display precision BEFORE choosing the sign so a
+  // sub-precision negative that rounds to zero renders "+0.0%", not "-0.0%".
   // Round only for the DISPLAY text; the raw entryDistancePct still drives the
-  // entry-status bands below (which need the unrounded magnitude).
+  // entry-status bands and the bar below (which need the unrounded magnitude).
   const roundedEntryDistancePct =
     entryDistancePct == null ? null : (roundForSignedDisplay(entryDistancePct, 1) ?? 0)
   const entryDistanceText =
@@ -64,8 +68,7 @@ export function WatchlistRow({
         : entryDistancePct > 0
           ? '高於'
           : '低於'
-  const prog =
-    entryPrice > 0 && currentPrice > 0 ? Math.min((currentPrice / entryPrice) * 100, 100) : 0
+  const entryBar = entryDistancePct == null ? null : getEntryBarStyle(entryDistancePct)
   const sc = resolveTone(w.scKey, 'info')
   const isWExp = expanded
 
@@ -354,30 +357,44 @@ export function WatchlistRow({
           )
         )
       ),
-      h(
-        'div',
-        { style: { marginTop: 12 } },
+      entryBar &&
         h(
           'div',
-          // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
-          { style: { background: C.subtle, borderRadius: 2, height: 1 } },
-          h('div', {
-            style: {
-              width: `${prog}%`,
-              height: '100%',
-              background: alpha(sc, '60'),
-              // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
-              borderRadius: 2,
+          { style: { marginTop: 12 } },
+          h(
+            'div',
+            {
+              'data-testid': `watchlist-entry-bar-${w.code}`,
+              'aria-hidden': 'true',
+              style: { position: 'relative', background: C.subtle, height: 4 },
             },
-          })
+            h('div', {
+              style: {
+                position: 'absolute',
+                top: 0,
+                height: '100%',
+                background: alpha(sc, '60'),
+                left: entryBar.left,
+                width: entryBar.width,
+              },
+            }),
+            h('div', {
+              style: {
+                position: 'absolute',
+                top: -2,
+                bottom: -2,
+                left: 'calc(50% - 1px)',
+                width: 2,
+                background: C.textMute,
+              },
+            })
+          ),
+          h(
+            'div',
+            { className: 'text-xs', style: { color: C.textMute, marginTop: 4 } },
+            `中線是進場價，兩端是 ±${ENTRY_BAR_SCALE_PCT}%`
+          )
         ),
-        h(
-          'div',
-          // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
-          { style: { fontSize: 11, color: C.textMute, marginTop: 4 } },
-          `距進場 ${upsideText}`
-        )
-      ),
       h(
         'div',
         {

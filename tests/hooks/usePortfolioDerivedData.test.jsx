@@ -556,6 +556,20 @@ describe('usePortfolioDerivedData', () => {
   })
 
   describe('watchlistRows', () => {
+    it('describes a watched stock with counts or the saved note, never with trading advice', () => {
+      const actionFor = (item, newsEvents) =>
+        renderHook(() => usePortfolioDerivedData(defaultProps({ watchlist: [item], newsEvents })))
+          .result.current.watchlistRows[0].action
+      const stock = { code: '2454', name: '聯發科', status: '⚡', note: '等法說' }
+      const event = (id, status) => ({ id, status, stocks: ['聯發科 2454'], title: '虛構事件' })
+
+      expect(actionFor(stock, [event('a', 'tracking'), event('b', 'pending')])).toBe(
+        '1 件事件追蹤中，1 件事件待驗證'
+      )
+      expect(actionFor(stock, [])).toBe('等法說')
+      expect(actionFor({ ...stock, note: '' }, [])).toBe('還沒寫觀察重點')
+    })
+
     it('produces watchlistRows from watchlist items', () => {
       const { result } = renderHook(() => usePortfolioDerivedData(defaultProps()))
       expect(result.current.watchlistRows).toHaveLength(1)

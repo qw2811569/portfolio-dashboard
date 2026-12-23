@@ -49,7 +49,7 @@ describe('components/WatchlistPanel', () => {
   it('shows the empty-state card when watchlistRows is empty', () => {
     render(<WatchlistPanel {...buildProps()} />)
 
-    expect(screen.getByText('這個組合目前沒有觀察股')).toBeInTheDocument()
+    expect(screen.getByText('還沒有觀察股')).toBeInTheDocument()
     expect(screen.getByText('＋ 新增觀察股')).toBeInTheDocument()
   })
 
@@ -109,7 +109,7 @@ describe('components/WatchlistPanel', () => {
     ]
     render(<WatchlistPanel {...buildProps({ watchlistRows: rows })} />)
 
-    expect(screen.queryByText('這個組合目前沒有觀察股')).not.toBeInTheDocument()
+    expect(screen.queryByText('還沒有觀察股')).not.toBeInTheDocument()
   })
 
   it('searches and sorts watchlist rows without changing the row envelope', () => {
@@ -206,7 +206,6 @@ describe('components/WatchlistPanel', () => {
         misses={0}
         pendingCount={0}
         trackingCount={0}
-        upside={122.9}
         expanded={false}
         onToggle={onToggle}
         onEdit={vi.fn()}
@@ -301,7 +300,6 @@ describe('components/WatchlistPanel', () => {
         misses={0}
         pendingCount={0}
         trackingCount={0}
-        upside={-4.2}
         expanded={false}
         onToggle={vi.fn()}
         onEdit={vi.fn()}
@@ -332,7 +330,6 @@ describe('components/WatchlistPanel', () => {
         misses={0}
         pendingCount={0}
         trackingCount={0}
-        upside={null}
         expanded={false}
         onToggle={vi.fn()}
         onEdit={vi.fn()}
@@ -365,7 +362,6 @@ describe('components/WatchlistPanel', () => {
         misses={0}
         pendingCount={0}
         trackingCount={0}
-        upside={122.9}
         expanded={false}
         onToggle={onToggle}
         onEdit={onEdit}
@@ -406,7 +402,6 @@ describe('components/WatchlistPanel', () => {
         misses={0}
         pendingCount={0}
         trackingCount={0}
-        upside={122.9}
         expanded={false}
         onToggle={onToggle}
         onEdit={onEdit}
@@ -431,7 +426,6 @@ describe('components/WatchlistPanel', () => {
         misses={0}
         pendingCount={0}
         trackingCount={0}
-        upside={122.9}
         expanded={true}
         onToggle={vi.fn()}
         onEdit={vi.fn()}
@@ -460,7 +454,6 @@ describe('components/WatchlistPanel', () => {
         misses={0}
         pendingCount={0}
         trackingCount={0}
-        upside={122.9}
         expanded={false}
         onToggle={vi.fn()}
         onEdit={vi.fn()}

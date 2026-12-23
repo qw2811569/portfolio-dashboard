@@ -1662,13 +1662,16 @@ export function usePortfolioDerivedData({
             ? ((item.currentPrice - item.entryPrice) / item.entryPrice) * 100
             : null
         const summary = primaryEvent?.title || item.catalyst || item.note || '持續觀察'
-        const action = isUrgent
-          ? '今天先看事件結果，再決定是否加碼、續抱或停損。'
-          : trackingCount > 0
-            ? '目前已進入追蹤期，優先看價格與事件驗證。'
-            : pendingCount > 0
-              ? '先保留觀察，等事件落地再加大部位。'
-              : item.note || '暫列觀察名單，還不急著動作。'
+        // Counts and the owner's own note only: no sentence here may tell the owner to trade.
+        const action =
+          [
+            trackingCount > 0 ? `${trackingCount} 件事件追蹤中` : '',
+            pendingCount > 0 ? `${pendingCount} 件事件待驗證` : '',
+          ]
+            .filter(Boolean)
+            .join('，') ||
+          item.note ||
+          '還沒寫觀察重點'
         const priority =
           (isUrgent ? 5 : 0) +
           (trackingCount > 0 ? 3 : 0) +

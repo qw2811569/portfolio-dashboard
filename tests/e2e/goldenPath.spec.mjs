@@ -244,7 +244,7 @@ test('golden path smoke covers holdings, research, events, news, daily, log, upl
     const watchlistPanel = await requireLocator(
       'missing watchlist panel',
       page.getByTestId('watchlist-panel'),
-      page.getByText(/這個組合目前沒有觀察股|新增觀察股|焦點觀察/)
+      page.getByText(/還沒有觀察股|新增觀察股|焦點觀察/)
     )
     await expect(watchlistPanel).toBeVisible()
 

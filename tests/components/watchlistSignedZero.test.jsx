@@ -6,7 +6,7 @@
 // render a misleading "-0.0%". Operator-preserving fix routes through
 // roundForSignedDisplay, so it renders "+0.0%" (never "-0.0%").
 
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WatchlistRow } from '../../src/components/watchlist/WatchlistRow.jsx'
 import { WatchlistFocus } from '../../src/components/watchlist/WatchlistFocus.jsx'
@@ -33,7 +33,6 @@ describe('SWEEP-38b watchlist signed-zero', () => {
         misses={[]}
         pendingCount={0}
         trackingCount={1}
-        upside={-0.04}
         expanded={false}
         onToggle={vi.fn()}
         onEdit={vi.fn()}
@@ -42,7 +41,7 @@ describe('SWEEP-38b watchlist signed-zero', () => {
     )
     const text = container.textContent || ''
     expect(text).not.toMatch(NO_NEG_ZERO)
-    // upside -0.04 → "+0.0%"; entry distance (100-100.04)/100.04*100 ≈ -0.04 → "+0.0%"
+    // entry distance (100-100.04)/100.04*100 ≈ -0.04 → "+0.0%"
     expect(text).toContain('+0.0%')
     // The 接近 status band must keep using the RAW entryDistancePct (-0.04 →
     // 接近), NOT the rounded display value. Locks the
@@ -67,7 +66,6 @@ describe('SWEEP-38b watchlist signed-zero', () => {
         misses={[]}
         pendingCount={0}
         trackingCount={1}
-        upside={null}
         expanded={false}
         onToggle={vi.fn()}
         onEdit={vi.fn()}
@@ -75,7 +73,7 @@ describe('SWEEP-38b watchlist signed-zero', () => {
       />
     )
     const text = container.textContent || ''
-    expect(text).toContain('距進場 —')
+    expect(screen.getByTestId('watchlist-entry-distance-2330')).toHaveTextContent('—')
     expect(text).not.toContain('+0.0%')
     expect(text).not.toMatch(NO_NEG_ZERO)
   })
@@ -123,14 +121,13 @@ describe('SWEEP-38b watchlist signed-zero', () => {
         misses={[]}
         pendingCount={0}
         trackingCount={1}
-        upside={-8.3}
         expanded={false}
         onToggle={vi.fn()}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
       />
     )
-    expect(container.textContent || '').toContain('-8.3%')
+    expect(container.textContent || '').toContain('-16.7%')
   })
 
   it('WatchlistFocus: a sub-precision negative distance renders 距進場 +0.0%, not -0.0%', () => {

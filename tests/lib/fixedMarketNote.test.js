@@ -1308,4 +1308,107 @@ describe('fixedMarketNote', () => {
       expect(omittedMissing.some((line) => line.includes('法說會沒有自動查'))).toBe(false)
     }
   })
+
+  it('avoids duplicating leading M/D date in event lines only when it matches the same day plus a space', () => {
+    const note = buildFixedMarketNote(
+      buildSampleInput({
+        dataDate: '2027-01-07',
+        eventsGeneratedDate: '2027-01-07',
+        events: [
+          {
+            date: '2027-01-11',
+            title: '1/11 公布截止｜2026/12 月營收（遇假日順延）',
+            impact: 'medium',
+          },
+          {
+            date: '2027-01-08',
+            title: '1/11 公布截止',
+          },
+          {
+            date: '2027-01-08',
+            title: '1/8x 測試',
+          },
+          {
+            date: '2027-01-11',
+            title: '台積電除息',
+          },
+        ],
+        eventsStatus: 'ok',
+      })
+    )
+
+    expect(note.blocks.find((b) => b.id === 'events').items).toEqual([
+      '1/11 公布截止｜2026/12 月營收（遇假日順延）（中影響）',
+      '1/8 1/11 公布截止',
+      '1/8 1/8x 測試',
+      '1/11 台積電除息',
+    ])
+  })
+
+  it('filters stock-scoped events to held codes across morning and closing notes while keeping macro events', () => {
+    const holdings = [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
+      { code: '2317', name: '鴻海', qty: 1000, cost: 180, type: '股票' },
+    ]
+    const closePrices = {
+      2330: { close: 1000, previousClose: 990 },
+      2317: { close: 190, previousClose: 185 },
+    }
+    const allOkCov = {
+      failedSources: [],
+      officialMissing: false,
+      conferencesChecked: true,
+    }
+
+    for (const kind of ['morning', 'closing']) {
+      const noEventsLabel =
+        kind === 'closing' ? '接下來幾天沒有事件。' : '今天和接下來幾天沒有事件。'
+      const make = (events) =>
+        buildFixedMarketNote({
+          kind,
+          dataDate: '2026-12-22',
+          holdings,
+          closePrices,
+          events,
+          eventsGeneratedDate: '2026-12-22',
+          eventsStatus: events.length > 0 ? 'ok' : 'empty',
+          eventsCoverage: allOkCov,
+        })
+
+      // 1. Held stock event -> listed
+      const heldNote = make([
+        { date: '2026-12-24', title: '台積電除息', stocks: ['2330 台積電'] },
+      ])
+      expect(heldNote.blocks.find((b) => b.id === 'events').items).toEqual(['12/24 台積電除息'])
+
+      // 2. Unheld stock events (stocks or codes) -> filtered out, reflects "沒有事件"
+      const unheldNote = make([
+        { date: '2026-12-24', title: '聯發科除息', stocks: ['2454 聯發科'] },
+        { date: '2026-12-24', title: '台達電法說', codes: ['2308'] },
+      ])
+      expect(unheldNote.blocks.find((b) => b.id === 'events').items).toEqual([])
+      expect(unheldNote.blocks.find((b) => b.id === 'events').emptyText).toBe('沒有。')
+      expect(unheldNote.blocks.find((b) => b.id === 'missing').items).toContain(noEventsLabel)
+
+      // 3. Multi-stock event where at least one stock is held -> listed
+      const multiNote = make([
+        {
+          date: '2026-12-24',
+          title: '月營收截止',
+          stocks: ['2454 聯發科', '2317 鴻海'],
+        },
+      ])
+      expect(multiNote.blocks.find((b) => b.id === 'events').items).toEqual(['12/24 月營收截止'])
+
+      // 4. Market-wide / no-stock event -> listed
+      const macroNote = make([
+        { date: '2026-12-24', title: '央行理監事會', stocks: [] },
+        { date: '2026-12-25', title: '休市日' },
+      ])
+      expect(macroNote.blocks.find((b) => b.id === 'events').items).toEqual([
+        '12/24 央行理監事會',
+        '12/25 休市日',
+      ])
+    }
+  })
 })

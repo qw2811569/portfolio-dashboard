@@ -507,6 +507,46 @@ function shiftIsoCalendarDay(dateKey, offsetDays) {
 }
 
 /**
+ * Extract normalized uppercase stock code from an event's `stocks`/`codes` entry
+ * (e.g. `'2454'`, `'2454 聯發科'`, `{ code: '2454' }`).
+ *
+ * @param {unknown} entry
+ * @returns {string}
+ */
+function extractEventStockCode(entry) {
+  const raw =
+    entry && typeof entry === 'object'
+      ? String(
+          /** @type {Record<string, unknown>} */ (entry).code ||
+            /** @type {Record<string, unknown>} */ (entry).stockCode ||
+            /** @type {Record<string, unknown>} */ (entry).ticker ||
+            ''
+        ).trim()
+      : String(entry || '').trim()
+  if (!raw) return ''
+  const match = raw.match(/^([0-9A-Za-z]+)/)
+  return match ? match[1].toUpperCase() : ''
+}
+
+/**
+ * @param {Record<string, any>} event
+ * @returns {string[]}
+ */
+function extractEventStockCodes(event) {
+  const raw = [
+    ...(Array.isArray(event?.stocks) ? event.stocks : []),
+    ...(Array.isArray(event?.codes) ? event.codes : []),
+  ]
+  /** @type {string[]} */
+  const codes = []
+  for (const item of raw) {
+    const code = extractEventStockCode(item)
+    if (code) codes.push(code)
+  }
+  return codes
+}
+
+/**
  * @param {Record<string, any>} event
  * @returns {string}
  */
@@ -518,7 +558,8 @@ function formatEventLine(event) {
     .trim()
     .toLowerCase()
   const impactLabel = EVENT_IMPACT_LABELS[impactKey] || ''
-  const prefix = dateMd ? `${dateMd} ` : ''
+  const alreadyStartsWithSameDate = Boolean(dateMd && title.startsWith(`${dateMd} `))
+  const prefix = dateMd && !alreadyStartsWithSameDate ? `${dateMd} ` : ''
   const suffix = impactLabel ? `（${impactLabel}）` : ''
   return `${prefix}${title}${suffix}`
 }
@@ -651,12 +692,19 @@ export function buildFixedMarketNote(input) {
   )
 
   const rawEventsList = Array.isArray(input?.events) ? input.events : []
+  const heldCodeSet = new Set(
+    heldHoldings.map((row) => String(row.code || '').trim().toUpperCase()).filter(Boolean)
+  )
   const eventsList = rawEventsList.filter((event) => {
     if (!event || typeof event !== 'object') return false
     if (isNewsLikeEvent(event)) return false
     if (kind === 'closing' && dataDate) {
       const eventDate = normalizeTradingDayKey(event.date || event.eventDate || event.trackingStart)
       if (eventDate && eventDate <= dataDate) return false
+    }
+    const eventCodes = extractEventStockCodes(event)
+    if (eventCodes.length > 0 && !eventCodes.some((code) => heldCodeSet.has(code))) {
+      return false
     }
     return true
   })

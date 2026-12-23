@@ -92,7 +92,8 @@ const UNUSABLE_CHIP_STATUSES = new Set(['fetch_failed', 'failed', 'error'])
 const MACRO_EVENT_CATALYSTS = new Set(['macro', 'market'])
 const STOCK_NAME_SUFFIX_RE = /(?:-KY|-DR|\*)+$/iu
 const CALENDAR_YEAR_RE = /(?:19|20)\d{2}(?:\s*(?:年|Q[1-4]|H[12])|[-/]\d{1,2})/giu
-const MACRO_QUANTITY_RE = /(?<!\d)\d+(?:,\d{3})*(?:\.\d+)?\s*(?:億|兆|萬|點|元|人|%)/gu
+const MACRO_QUANTITY_RE =
+  /(?<!\d)\d+(?:,\d{3})*(?:\.\d+)?\s*(?:[億兆萬]?(?:美元|美金|日圓|歐元|元|點|人)|[億兆萬]|%)(?!\p{Script=Han})/gu
 const STOCK_CODE_IN_TITLE_RE = /(?<!\d)\d{4,6}[A-Z]?(?!\d)/u
 const ETF_TYPE_RE = /\betf\b|指數型基金/iu
 const ETF_CODE_RE = /^00\d{2,4}[A-Z]?$/iu
@@ -443,7 +444,12 @@ function isMacroEvent(event) {
         .toLowerCase()
     )
     .filter(Boolean)
-  if (!labels.some((label) => MACRO_EVENT_CATALYSTS.has(label))) return false
+  const source = String(event?.source || '')
+    .trim()
+    .toLowerCase()
+  if (!labels.some((label) => MACRO_EVENT_CATALYSTS.has(label)) && source !== 'auto-calendar') {
+    return false
+  }
   const stocks = Array.isArray(event?.stocks) ? event.stocks : []
   const codes = Array.isArray(event?.codes) ? event.codes : []
   if (stocks.length > 0 || codes.length > 0) return false

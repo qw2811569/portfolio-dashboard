@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { buildFixedCalendarEvents } from '../../src/lib/calendarFixedEvents.js'
 import {
   buildFixedMarketNote,
   cleanNewsTitle,
@@ -825,7 +826,15 @@ describe('fixedMarketNote', () => {
     // News rows excluded from events
     expect(note.blocks.find((b) => b.id === 'events').items).toEqual([])
 
-    // Closing excludes same-day events; insider only allows macro/market without stock codes
+    // Closing excludes same-day events; insider only allows macro/market or market-wide auto-calendar deadlines without stock codes
+    const autoQ3Deadline = buildFixedCalendarEvents('2027-11-10', 10).filter((e) =>
+      e.title.includes('季報公布截止')
+    )
+    const autoH1Deadline = buildFixedCalendarEvents('2027-08-10', 10).filter((e) =>
+      e.title.includes('半年報公布截止')
+    )
+    expect(autoQ3Deadline.length).toBeGreaterThan(0)
+    expect(autoH1Deadline.length).toBeGreaterThan(0)
     const closingNote = buildFixedMarketNote({
       kind: 'closing',
       dataDate: '2026-12-22',
@@ -837,28 +846,55 @@ describe('fixedMarketNote', () => {
         { date: '2026-12-24', title: '未分類公告', impact: 'medium', stocks: [] },
         { date: '2026-12-24', title: '關於 2330 的總經', catalystType: 'macro', stocks: [] },
         { date: '2026-12-24', title: '台積電(2330)法說會', catalystType: 'macro', stocks: [] },
+        {
+          date: '2026-12-24',
+          title: '某公司法說財報',
+          type: 'earnings',
+          catalystType: 'earnings',
+          source: 'mops',
+          stocks: [],
+        },
+        {
+          date: '2026-12-24',
+          title: '個股季報',
+          type: 'earnings',
+          catalystType: 'earnings',
+          source: 'auto-calendar',
+          stocks: ['2330'],
+        },
+        { date: '2026-12-24', title: '2330 元月營收', catalystType: 'macro', stocks: [] },
+        { date: '2026-12-24', title: '2885 元大金 法說會', catalystType: 'macro', stocks: [] },
+        { date: '2026-12-24', title: '2886 兆豐金 股東會', catalystType: 'macro', stocks: [] },
+        { date: '2026-12-24', title: '2615 萬海 法說會', catalystType: 'macro', stocks: [] },
+        { date: '2026-12-24', title: '8069 元太 法說會', catalystType: 'macro', stocks: [] },
+        { date: '2026-12-24', title: '0050 元大台灣50 除息', catalystType: 'macro', stocks: [] },
+        { date: '2026-12-24', title: '2330 人事異動', catalystType: 'macro', stocks: [] },
         { date: '2026-12-24', title: '2026 年央行紀要', catalystType: 'macro', stocks: [] },
-        { date: '2026-12-24', title: '2027 Q3 季報公布截止', catalystType: 'macro', stocks: [] },
-        { date: '2026-12-24', title: '2027 H1 半年報公布截止', catalystType: 'macro', stocks: [] },
+        ...autoQ3Deadline,
+        ...autoH1Deadline,
         { date: '2026-12-24', title: '美國 2026Q4 GDP 初值', catalystType: 'macro', stocks: [] },
         { date: '2026-12-24', title: '2027 Q1 央行理監事會', catalystType: 'macro', stocks: [] },
         { date: '2026-12-24', title: '台灣 2026/12 CPI', catalystType: 'macro', stocks: [] },
         { date: '2026-12-24', title: '美國 CPI（2026-12）', catalystType: 'macro', stocks: [] },
         { date: '2026-12-24', title: 'Fed 縮表 6500 億', catalystType: 'macro', stocks: [] },
         { date: '2026-12-24', title: '道瓊 45000 點', catalystType: 'macro', stocks: [] },
+        { date: '2026-12-24', title: '出口 6500 億美元', catalystType: 'macro', stocks: [] },
+        { date: '2026-12-24', title: '非農 25000 人', catalystType: 'macro', stocks: [] },
       ],
       eventsStatus: 'ok',
     })
     expect(closingNote.blocks.find((b) => b.id === 'events').items).toEqual([
       '12/24 2026 年央行紀要',
-      '12/24 2027 Q3 季報公布截止',
-      '12/24 2027 H1 半年報公布截止',
+      '11/14 2027 Q3 季報公布截止（高影響）',
+      '8/14 2027 H1 半年報公布截止（高影響）',
       '12/24 美國 2026Q4 GDP 初值',
       '12/24 2027 Q1 央行理監事會',
       '12/24 台灣 2026/12 CPI',
       '12/24 美國 CPI（2026-12）',
       '12/24 Fed 縮表 6500 億',
       '12/24 道瓊 45000 點',
+      '12/24 出口 6500 億美元',
+      '12/24 非農 25000 人',
     ])
   })
 
@@ -892,6 +928,22 @@ describe('fixedMarketNote', () => {
     )
     expect(staleWithEvent.blocks.find((b) => b.id === 'missing').items).toContain(
       '事件資料停在 12/21，之後新增的可能沒列到。'
+    )
+
+    // Missing eventsGeneratedDate WITH a known event listed uses softer wording too
+    const unknownDateWithEvent = buildFixedMarketNote(
+      buildSampleInput({
+        kind: 'morning',
+        targetDate: '2026-12-23',
+        expectedDataDate: '2026-12-22',
+        dataDate: '2026-12-22',
+        events: [{ date: '2026-12-24', title: '示範總經', catalystType: 'macro', stocks: [] }],
+        eventsStatus: 'ok',
+        eventsGeneratedDate: null,
+      })
+    )
+    expect(unknownDateWithEvent.blocks.find((b) => b.id === 'missing').items).toContain(
+      '事件檔沒有產生日期，之後新增的可能沒列到。'
     )
 
     // Previous fetch_failed, current margin: null, -DR/* name stripping, code-only ETF, stale news summary date

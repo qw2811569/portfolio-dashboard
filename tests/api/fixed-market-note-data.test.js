@@ -575,4 +575,29 @@ describe('api/_lib/fixed-market-note-data', () => {
     expect(backfillLoaded.newsCollectedDate).toBe('2026-12-24')
     expect(backfillLoaded.eventsGeneratedDate).toBe('2026-12-24')
   })
+
+  it('filters out valuation snapshots whose computedAt is in the future relative to targetDate', async () => {
+    await portfolioHoldingsStore.write(LEGACY_HOLDINGS_KEY, [
+      { code: '2330', name: '台積電', qty: 100, cost: 900, type: '股票' },
+    ])
+    await writeClosePrices(
+      '2026-12-22',
+      buildClosePayload('2026-12-22', { 2330: { close: 1020, previousClose: 1000 } })
+    )
+    await writeValuationSnapshot('2330', {
+      code: '2330',
+      computedAt: '2027-03-01T07:15:00+08:00',
+      lowerBound: 700,
+      upperBound: 1000,
+      confidence: 'high',
+    })
+
+    const loaded = await loadFixedMarketNoteData({
+      portfolioKey: 'me',
+      targetDate: '2026-12-23',
+      kind: 'morning',
+    })
+    expect(loaded.ok).toBe(true)
+    expect(loaded.valuations).toBeNull()
+  })
 })

@@ -1437,7 +1437,12 @@ export function useMarketData({
         confirmationOutcome?.requestedCodes ?? []
       )
       const confirmationDate = formatAsOfMonthDay(confirmationPackage?.asOf)
-      if (isCompletedSession && alreadySyncedToday && !hasMissingTrackedQuotes) {
+      if (
+        isCompletedSession &&
+        alreadySyncedToday &&
+        !hasMissingTrackedQuotes &&
+        !hasUncoveredTodayClose
+      ) {
         const confirmed = await requestConfirmation(
           APP_DIALOG_MESSAGES.priceSyncAlreadySynced(confirmationDate)
         )

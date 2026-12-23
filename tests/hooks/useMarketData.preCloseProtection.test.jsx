@@ -2335,4 +2335,118 @@ describe('補充五 #2 retry only missing close codes on manual refresh', () => 
       totalValue: 1744500,
     })
   })
+
+  it('fetches immediately on post-close refresh without confirmation when one code lacks today close', async () => {
+    vi.setSystemTime(new Date('2026-12-29T15:00:00+08:00'))
+    const holdings = [
+      { code: '2330', name: '台積電', qty: 100, cost: 900, price: 990 },
+      { code: '9901', name: '缺今收股', qty: 100, cost: 90, price: 100 },
+    ]
+    localStorage.setItem(
+      MARKET_PRICE_CACHE_KEY,
+      JSON.stringify({
+        marketDate: '2026-12-29',
+        syncedAt: '2026-12-29T14:00:00+08:00',
+        prices: {
+          2330: {
+            price: 990,
+            yesterday: 980,
+            change: 10,
+            asOf: '2026-12-29',
+            fetchedAt: '2026-12-29T14:00:00+08:00',
+            source: 'twse',
+          },
+          9901: {
+            price: 100,
+            yesterday: 99,
+            change: 1,
+            asOf: '2026-12-28',
+            fetchedAt: '2026-12-28T14:00:00+08:00',
+            source: 'twse',
+          },
+        },
+      })
+    )
+    localStorage.setItem(
+      MARKET_PRICE_SYNC_KEY,
+      JSON.stringify({
+        marketDate: '2026-12-29',
+        serverToday: '2026-12-29',
+        syncedAt: '2026-12-29T14:00:00+08:00',
+        status: 'partial',
+        codes: ['2330', '9901'],
+        failedCodes: ['9901'],
+      })
+    )
+    const requestConfirmation = vi.fn(async () => false)
+    const fetchMock = vi.fn(async (url) => {
+      if (String(url).includes('/api/twse')) {
+        return response({
+          serverToday: '2026-12-29',
+          msgArray: [
+            { c: '2330', d: '20261229', z: '990', y: '980' },
+            { c: '9901', d: '20261229', z: '102', y: '100' },
+          ],
+        })
+      }
+      return response({ status: 'window-exhausted' })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const { result } = renderHook(() => useMarketData(makeArgs({ holdings, requestConfirmation })))
+    await act(async () => {
+      await result.current.refreshPrices()
+    })
+    expect(requestConfirmation).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalled()
+  })
+
+  it('asks for confirmation on post-close refresh when all tracked codes have today close', async () => {
+    vi.setSystemTime(new Date('2026-12-29T15:00:00+08:00'))
+    const holdings = [
+      { code: '2330', name: '台積電', qty: 100, cost: 900, price: 990 },
+      { code: '9901', name: '已收盤股', qty: 100, cost: 90, price: 102 },
+    ]
+    localStorage.setItem(
+      MARKET_PRICE_CACHE_KEY,
+      JSON.stringify({
+        marketDate: '2026-12-29',
+        syncedAt: '2026-12-29T14:00:00+08:00',
+        prices: {
+          2330: {
+            price: 990,
+            yesterday: 980,
+            change: 10,
+            asOf: '2026-12-29',
+            fetchedAt: '2026-12-29T14:00:00+08:00',
+            source: 'twse',
+          },
+          9901: {
+            price: 102,
+            yesterday: 100,
+            change: 2,
+            asOf: '2026-12-29',
+            fetchedAt: '2026-12-29T14:00:00+08:00',
+            source: 'twse',
+          },
+        },
+      })
+    )
+    localStorage.setItem(
+      MARKET_PRICE_SYNC_KEY,
+      JSON.stringify({
+        marketDate: '2026-12-29',
+        serverToday: '2026-12-29',
+        syncedAt: '2026-12-29T14:00:00+08:00',
+        status: 'success',
+        codes: ['2330', '9901'],
+        failedCodes: [],
+      })
+    )
+    const requestConfirmation = vi.fn(async () => false)
+    const { result } = renderHook(() => useMarketData(makeArgs({ holdings, requestConfirmation })))
+    await act(async () => {
+      await result.current.refreshPrices()
+    })
+    expect(requestConfirmation).toHaveBeenCalledTimes(1)
+  })
 })

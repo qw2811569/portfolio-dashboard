@@ -377,3 +377,283 @@ describe('B-1 pre-close and closed-day sync protection', () => {
     expect(valuation.today.todayTotalPnl).toBe(15000)
   })
 })
+
+function dec28OfficialClose(prices = null) {
+  return {
+    status: 'resolved',
+    asOf: '2026-12-28',
+    prices: prices || {
+      2330: { close: 980, previousClose: 960, ts: '2026-12-28T13:30:00+08:00' },
+      2317: { close: 205, previousClose: 200, ts: '2026-12-28T13:30:00+08:00' },
+      2454: { close: 1010, previousClose: 1000, ts: '2026-12-28T13:30:00+08:00' },
+    },
+  }
+}
+
+function seedDec28() {
+  const cache = {
+    marketDate: '2026-12-28',
+    syncedAt: '2026-12-28T14:00:00+08:00',
+    source: 'twse',
+    status: 'fresh',
+    prices: {
+      2330: {
+        price: 980,
+        yesterday: 960,
+        change: 20,
+        changePct: (20 / 960) * 100,
+        asOf: '2026-12-28',
+      },
+      2317: { price: 205, yesterday: 200, change: 5, changePct: 2.5, asOf: '2026-12-28' },
+      2454: { price: 1010, yesterday: 1000, change: 10, changePct: 1, asOf: '2026-12-28' },
+    },
+  }
+  const sync = {
+    marketDate: '2026-12-28',
+    serverToday: '2026-12-28',
+    syncedAt: '2026-12-28T14:00:00+08:00',
+    status: 'success',
+    codes: ['2330', '2317', '2454'],
+    failedCodes: [],
+  }
+  localStorage.setItem(MARKET_PRICE_CACHE_KEY, JSON.stringify(cache))
+  localStorage.setItem(MARKET_PRICE_SYNC_KEY, JSON.stringify(sync))
+  return { cache, sync }
+}
+
+describe('補充三 stale-session pre-open/intraday catchup via /api/close-price', () => {
+  beforeEach(() => {
+    const values = new Map()
+    vi.stubGlobal('localStorage', {
+      getItem: vi.fn((key) => values.get(key) ?? null),
+      setItem: vi.fn((key, value) => values.set(key, value)),
+      removeItem: vi.fn((key) => values.delete(key)),
+      clear: () => values.clear(),
+    })
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it.each(['2026-12-29T08:45:00+08:00', '2026-12-29T10:00:00+08:00'])(
+    'auto-sync at %s catches up stale 12/24 cache from /api/close-price without calling /api/twse',
+    async (isoTime) => {
+      vi.setSystemTime(new Date(isoTime))
+      seedDec24()
+      const calledUrls = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url) => {
+          calledUrls.push(String(url))
+          if (String(url).includes('/api/close-price')) return response(dec28OfficialClose())
+          return response({ status: 'unexpected' }, false)
+        })
+      )
+
+      const { result } = renderHook(() => useMarketData(makeArgs()))
+      await act(async () => {
+        await result.current.syncPostClosePrices({ silent: true })
+      })
+
+      expect(calledUrls.some((u) => u.includes('/api/close-price'))).toBe(true)
+      expect(calledUrls.some((u) => u.includes('/api/twse'))).toBe(false)
+
+      const savedCache = JSON.parse(localStorage.getItem(MARKET_PRICE_CACHE_KEY))
+      const savedSync = JSON.parse(localStorage.getItem(MARKET_PRICE_SYNC_KEY))
+      const valuation = readDayValuation(HOLDINGS, savedCache, savedSync)
+      expect(valuation).toMatchObject({
+        day: '2026-12-28',
+        quotableCount: 3,
+        quotedCount: 3,
+        leftOutCount: 0,
+        totalValue: 1491000,
+      })
+      expect(valuation.today.todayTotalPnl).toBe(31000)
+    }
+  )
+
+  it.each(['2026-12-29T08:45:00+08:00', '2026-12-29T10:00:00+08:00'])(
+    'manual refresh button at %s catches up stale 12/24 cache from /api/close-price without calling /api/twse',
+    async (isoTime) => {
+      vi.setSystemTime(new Date(isoTime))
+      seedDec24()
+      const calledUrls = []
+      const notifySaved = vi.fn()
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url) => {
+          calledUrls.push(String(url))
+          if (String(url).includes('/api/close-price')) return response(dec28OfficialClose())
+          return response({ status: 'unexpected' }, false)
+        })
+      )
+
+      const { result } = renderHook(() => useMarketData(makeArgs({ notifySaved })))
+      await act(async () => {
+        await result.current.refreshPrices()
+      })
+
+      expect(calledUrls.some((u) => u.includes('/api/close-price'))).toBe(true)
+      expect(calledUrls.some((u) => u.includes('/api/twse'))).toBe(false)
+
+      const savedCache = JSON.parse(localStorage.getItem(MARKET_PRICE_CACHE_KEY))
+      const savedSync = JSON.parse(localStorage.getItem(MARKET_PRICE_SYNC_KEY))
+      const valuation = readDayValuation(HOLDINGS, savedCache, savedSync)
+      expect(valuation).toMatchObject({
+        day: '2026-12-28',
+        quotableCount: 3,
+        quotedCount: 3,
+        totalValue: 1491000,
+      })
+      expect(valuation.today.todayTotalPnl).toBe(31000)
+      const message = notifySaved.mock.calls.at(-1)?.[0] || ''
+      expect(message).not.toContain('收盤後才更新')
+      expect(message).toContain('3')
+    }
+  )
+
+  it('keeps 12/24 cache and notifies 12/28 收盤還沒拿到 when /api/close-price fails', async () => {
+    vi.setSystemTime(new Date('2026-12-29T08:45:00+08:00'))
+    seedDec24()
+    const calledUrls = []
+    const notifySaved = vi.fn()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => {
+        calledUrls.push(String(url))
+        if (String(url).includes('/api/close-price')) {
+          return response({ status: 'unavailable' }, false)
+        }
+        return response({ status: 'unexpected' }, false)
+      })
+    )
+
+    const { result } = renderHook(() => useMarketData(makeArgs({ notifySaved })))
+    await act(async () => {
+      await result.current.refreshPrices()
+    })
+
+    expect(calledUrls.some((u) => u.includes('/api/close-price'))).toBe(true)
+    expect(calledUrls.some((u) => u.includes('/api/twse'))).toBe(false)
+    const savedCache = JSON.parse(localStorage.getItem(MARKET_PRICE_CACHE_KEY))
+    const savedSync = JSON.parse(localStorage.getItem(MARKET_PRICE_SYNC_KEY))
+    expectDec24TotalsPreserved(savedCache, savedSync)
+    const message = notifySaved.mock.calls.at(-1)?.[0] || ''
+    expect(message).toContain('12/28 收盤還沒拿到')
+    expect(message).not.toContain('收盤後才更新')
+  })
+
+  it.each(['2026-12-24', '2026-12-29'])(
+    'rejects /api/close-price with wrong asOf (%s), keeps 12/24, and tells user 12/28 收盤還沒拿到',
+    async (wrongAsOf) => {
+      vi.setSystemTime(new Date('2026-12-29T10:00:00+08:00'))
+      seedDec24()
+      const calledUrls = []
+      const notifySaved = vi.fn()
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url) => {
+          calledUrls.push(String(url))
+          if (String(url).includes('/api/close-price')) {
+            return response({ ...dec28OfficialClose(), asOf: wrongAsOf })
+          }
+          return response({ status: 'unexpected' }, false)
+        })
+      )
+
+      const { result } = renderHook(() => useMarketData(makeArgs({ notifySaved })))
+      await act(async () => {
+        await result.current.refreshPrices()
+      })
+
+      expect(calledUrls.some((u) => u.includes('/api/close-price'))).toBe(true)
+      expect(calledUrls.some((u) => u.includes('/api/twse'))).toBe(false)
+      const savedCache = JSON.parse(localStorage.getItem(MARKET_PRICE_CACHE_KEY))
+      const savedSync = JSON.parse(localStorage.getItem(MARKET_PRICE_SYNC_KEY))
+      expectDec24TotalsPreserved(savedCache, savedSync)
+      const message = notifySaved.mock.calls.at(-1)?.[0] || ''
+      expect(message).toContain('12/28 收盤還沒拿到')
+      expect(message).not.toContain('收盤後才更新')
+    }
+  )
+
+  it('partial /api/close-price for 12/28 updates quoted codes and marks missing code unquoted without mixing old dates (even from legacy undated cache)', async () => {
+    vi.setSystemTime(new Date('2026-12-29T08:45:00+08:00'))
+    seedDec24({ dated: false })
+    const notifySaved = vi.fn()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => {
+        if (String(url).includes('/api/close-price')) {
+          return response(
+            dec28OfficialClose({
+              2330: { close: 980, previousClose: 960, ts: '2026-12-28T13:30:00+08:00' },
+              2317: { close: 205, previousClose: 200, ts: '2026-12-28T13:30:00+08:00' },
+            })
+          )
+        }
+        return response({ status: 'unexpected' }, false)
+      })
+    )
+
+    const { result } = renderHook(() => useMarketData(makeArgs({ notifySaved })))
+    await act(async () => {
+      await result.current.refreshPrices()
+    })
+
+    const savedCache = JSON.parse(localStorage.getItem(MARKET_PRICE_CACHE_KEY))
+    const savedSync = JSON.parse(localStorage.getItem(MARKET_PRICE_SYNC_KEY))
+    expect(savedCache.marketDate).toBe('2026-12-28')
+    expect(savedCache.prices['2330'].asOf).toBe('2026-12-28')
+    expect(savedCache.prices['2317'].asOf).toBe('2026-12-28')
+    expect(savedCache.prices['2454'].asOf).toBe('2026-12-24')
+
+    const tagged = tagDayQuotes(HOLDINGS, savedCache, savedSync)
+    expect(tagged.find((r) => r.code === '2330').dayQuote.current).toBe(true)
+    expect(tagged.find((r) => r.code === '2317').dayQuote.current).toBe(true)
+    expect(tagged.find((r) => r.code === '2454').dayQuote.current).toBe(false)
+
+    const valuation = readDayValuation(HOLDINGS, savedCache, savedSync)
+    expect(valuation).toMatchObject({
+      day: '2026-12-28',
+      quotableCount: 3,
+      quotedCount: 2,
+      leftOutCount: 1,
+      totalValue: 1390000,
+    })
+    expect(valuation.today.todayTotalPnl).toBe(30000)
+  })
+
+  it.each(['2026-12-29T08:45:00+08:00', '2026-12-29T10:00:00+08:00'])(
+    'B-1 guard: when cache is already on 12/28 at %s, does not call /api/close-price and tells user 收盤後才更新',
+    async (isoTime) => {
+      vi.setSystemTime(new Date(isoTime))
+      seedDec28()
+      const calledUrls = []
+      const notifySaved = vi.fn()
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url) => {
+          calledUrls.push(String(url))
+          return response({ serverToday: '2026-12-29', msgArray: [] })
+        })
+      )
+
+      const { result } = renderHook(() => useMarketData(makeArgs({ notifySaved })))
+      await act(async () => {
+        await result.current.refreshPrices()
+      })
+
+      expect(calledUrls.some((u) => u.includes('/api/close-price'))).toBe(false)
+      const savedCache = JSON.parse(localStorage.getItem(MARKET_PRICE_CACHE_KEY))
+      expect(savedCache.marketDate).toBe('2026-12-28')
+      const message = notifySaved.mock.calls.at(-1)?.[0] || ''
+      expect(message).toContain('收盤後才更新')
+      expect(message).toContain('12/28 收盤')
+    }
+  )
+})

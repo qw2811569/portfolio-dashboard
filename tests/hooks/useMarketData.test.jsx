@@ -83,29 +83,34 @@ vi.mock('../../src/lib/holdings.js', async (importOriginal) => ({
   resolveHoldingPrice: vi.fn(() => 100),
 }))
 
-vi.mock('../../src/lib/appMessages.js', async (original) => ({
-  ...(await original()),
-  APP_DIALOG_MESSAGES: {
-    priceSyncAlreadySynced: vi.fn(() => 'already synced'),
-  },
-  APP_TOAST_MESSAGES: {
-    priceSyncBeforeClose: 'before close',
-    priceSyncBeforeCloseNoPrices: 'before close no prices',
-    priceSyncCloseUnavailableNoPrices: vi.fn(() => 'close unavailable no prices'),
-    priceSyncMarketClosed: 'market closed',
-    priceSyncAlreadyAttempted: 'already attempted',
-    priceSyncAlreadyDone: 'already done',
-    priceSyncNoTrackedCodes: 'no tracked codes',
-    priceSyncFailedKeepCache: 'failed keep cache',
-    priceSyncFailedRetry: 'failed retry',
-    priceSyncUseCache: 'use cache',
-    priceSyncUseUnconfirmedCache: 'use unconfirmed cache',
-    priceSyncNotRefetched: 'not refetched',
-    priceSyncUnconfirmed: vi.fn(() => 'unconfirmed'),
-    priceSyncSyncedPartial: vi.fn(() => 'partial'),
-    priceSyncSyncedAll: vi.fn(() => 'all synced'),
-  },
-}))
+vi.mock('../../src/lib/appMessages.js', async (original) => {
+  const actual = await original()
+  return {
+    ...actual,
+    APP_DIALOG_MESSAGES: {
+      ...actual.APP_DIALOG_MESSAGES,
+      priceSyncAlreadySynced: vi.fn(() => 'already synced'),
+    },
+    APP_TOAST_MESSAGES: {
+      ...actual.APP_TOAST_MESSAGES,
+      priceSyncBeforeClose: 'before close',
+      priceSyncBeforeCloseNoPrices: 'before close no prices',
+      priceSyncCloseUnavailableNoPrices: vi.fn(() => 'close unavailable no prices'),
+      priceSyncMarketClosed: 'market closed',
+      priceSyncAlreadyAttempted: 'already attempted',
+      priceSyncAlreadyDone: 'already done',
+      priceSyncNoTrackedCodes: 'no tracked codes',
+      priceSyncFailedKeepCache: 'failed keep cache',
+      priceSyncFailedRetry: 'failed retry',
+      priceSyncUseCache: 'use cache',
+      priceSyncUseUnconfirmedCache: 'use unconfirmed cache',
+      priceSyncNotRefetched: 'not refetched',
+      priceSyncUnconfirmed: vi.fn(() => 'unconfirmed'),
+      priceSyncSyncedPartial: vi.fn(() => 'partial'),
+      priceSyncSyncedAll: vi.fn(() => 'all synced'),
+    },
+  }
+})
 
 vi.mock('../../src/constants.js', async (original) => ({
   ...(await original()),

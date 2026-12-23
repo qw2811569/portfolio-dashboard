@@ -1,16 +1,25 @@
 import { buildInternalAuthHeaders, withApiAuth } from './_lib/auth-middleware.js'
 import { resolveInternalApiOrigin } from './_lib/signed-url.js'
 import { getCachedResponse, setCachedResponse } from './_lib/cache.js'
+import { readDailyEventsSnapshot } from './_lib/daily-events-store.js'
+import { loadPreannouncementCalendarEvents } from './_lib/event-calendar-preannouncements.js'
 import { queryFinMindDataset } from './_lib/finmind-governor.js'
 import {
   FINMIND_MAINTENANCE_LABEL,
   FINMIND_MAINTENANCE_REASON,
   isFinMindMaintenanceError,
 } from './_lib/finmind-maintenance.js'
-import { buildFixedCalendarEvents } from '../src/lib/calendarFixedEvents.js'
+import {
+  buildFixedCalendarEvents,
+  isTaiwanNationalHoliday,
+  resolveNextTaiwanBusinessDay,
+} from '../src/lib/calendarFixedEvents.js'
+import { EVENT_SOURCE_LABELS } from '../src/lib/eventCalendarSourceStatus.js'
+import { buildCanonicalEventSemanticKey } from '../src/lib/eventSemanticKey.js'
 import { inferEventType } from '../src/lib/eventTypeMeta.js'
 import { toNullableNumber } from '../src/lib/numericUtils.js'
 import { formatTaipeiDate, normalizeTradingDayKey } from '../src/lib/datetime.js'
+import { OFFICIAL_SECURITY_NAMES } from '../src/lib/securityNames.js'
 import {
   classifyNewsSource,
   readNewsSourceQualityMode,
@@ -19,30 +28,98 @@ import {
 // Vercel Serverless Function — 自動事件行事曆 API
 // 整合多種來源產生投資事件：
 // 1. MOPS 重大訊息（法說會、股利、重訊）
-// 2. 月營收公布日（每月 1-10 號）
-// 3. TWSE 除權息日程
-// 4. 固定行事曆（FOMC、央行、財報季）
+// 2. 月營收公布日（每月 10 號，遇假日順延）
+// 3. TWSE 除權息日程（TWT48U）＋ 07:30 官方公司行動預告檔
+// 4. 固定行事曆（FOMC、財報季、台股開休市日）
+// 5. 官方總經 / 央行 / 金管會 / 財政部
 
 const FIXED_EVENT_LOOKAHEAD_DAYS = 45
 const ANNOUNCEMENT_LOOKBACK_DAYS = 7
 const FSC_PRESS_RSS_URL = 'https://www.fsc.gov.tw/RSS/Messages?language=chinese&serno=201202290009'
 const CBC_PRESS_LIST_URL = 'https://www.cbc.gov.tw/tw/lp-302-1.html'
+const CBC_PRESS_LIST_PAGE2_URL = 'https://www.cbc.gov.tw/tw/lp-302-1-2-20.html'
+const CBC_BOARD_LIST_URL = 'https://www.cbc.gov.tw/tw/lp-357-1.html'
 const CBC_BOARD_SCHEDULE_URL = 'https://www.cbc.gov.tw/tw/cp-357-189514-82841-1.html'
 const TWSE_EX_RIGHTS_URL = 'https://www.twse.com.tw/exchangeReport/TWT48U?response=json'
 const MOF_TRADE_NEWS_URL = 'https://www.mof.gov.tw/singlehtml/121?cntId=1201'
-const DGBAS_RELEASE_CALENDAR_URL = 'https://www.stat.gov.tw/News_NoticeCalendar.aspx?n=3717'
-const DGBAS_CPI_REFERENCE_URL = 'https://ws.dgbas.gov.tw/win/dgbas03/bs7/sdds/english/cpi.htm'
+const DGBAS_RELEASE_CALENDAR_URL =
+  'https://www.stat.gov.tw/News_NoticeCalendar.aspx?n=3717&page=1&PageSize=50'
 const TWSE_EX_RIGHTS_PAGE_URL = 'https://www.twse.com.tw/zh/page/trading/exchange/TWT48U.html'
 const DGBAS_GDP_NEWS_URL = 'https://www.stat.gov.tw/News.aspx?n=3703&sms=10980'
+const MOPS_REVENUE_PAGE_URL = 'https://mops.twse.com.tw/mops/web/t21sc04_ifrs'
+const MOPS_CONFERENCE_PAGE_URL = 'https://mops.twse.com.tw/mops/web/t100sb07_1'
+const MOPS_DIVIDEND_PAGE_URL = 'https://mops.twse.com.tw/mops/web/t05st09_2'
+const MOPS_CAPITAL_REDUCTION_PAGE_URL = 'https://mops.twse.com.tw/mops/web/t05st01'
 const DETAIL_CACHE_TTL_SECONDS = 300
 const DETAIL_CONCURRENCY_LIMIT = 2
 const MARKET_CONTEXT_SOURCES = new Set([
   'dgbas-calendar',
   'cbc-calendar',
+  'cbc-board',
+  'cbc-fx',
   'cbc-news',
   'fsc-rss',
   'mof-calendar',
+  'market-holidays',
 ])
+const LOCAL_SOURCE_KEYS = new Set([
+  'revenue-calendar',
+  'fixed-calendar',
+  'market-holidays',
+  'dividend-season',
+])
+
+const SOURCE_MERGE_PRIORITY = Object.freeze({
+  'twse-ex-rights': 100,
+  preannouncements: 100,
+  mops: 100,
+  'mops-shareholder': 100,
+  'dgbas-calendar': 100,
+  'cbc-board': 100,
+  'cbc-fx': 100,
+  'cbc-calendar': 100,
+  'mof-calendar': 100,
+  'market-holidays': 100,
+  'shareholder-announcement': 95,
+  'fsc-rss': 90,
+  'cbc-news': 90,
+  'auto-calendar': 80,
+  'finmind-dividend': 60,
+  'finmind-capital-reduction': 60,
+  'finmind-news': 50,
+  'gemini-research': 40,
+})
+
+function resolveCompanyLabel(code, explicitName = '') {
+  const normalizedCode = normalizeText(code).toUpperCase()
+  if (!normalizedCode) return normalizeText(explicitName)
+  const name = normalizeText(explicitName) || OFFICIAL_SECURITY_NAMES.get(normalizedCode) || ''
+  return name && name !== normalizedCode ? `${name}(${normalizedCode})` : normalizedCode
+}
+
+function formatHoldingSummary(stockCodes = [], maxNames = 3) {
+  const list = Array.isArray(stockCodes) ? stockCodes.filter(Boolean) : []
+  if (list.length === 0) return ''
+  const shown = list.slice(0, maxNames).map((code) => resolveCompanyLabel(code))
+  return list.length > maxNames ? `${shown.join('、')} 等 ${list.length} 檔` : shown.join('、')
+}
+
+function sourceStatusEntry(sourceKey, { status, count = 0, reason = '' }) {
+  return {
+    status,
+    count,
+    label: EVENT_SOURCE_LABELS[sourceKey] || sourceKey,
+    ...(reason ? { reason } : {}),
+  }
+}
+
+function toSafeSourceErrorReason(error) {
+  const msg = String(error?.message || '')
+  if (/timeout|aborted/i.test(msg)) return 'timeout'
+  const httpMatch = msg.match(/\((\d{3})\)/)
+  if (httpMatch) return `http_${httpMatch[1]}`
+  return 'fetch_failed'
+}
 
 let detailActive = 0
 const detailQueue = []
@@ -177,9 +254,23 @@ function parseRocDateTimeString(value) {
   const date = parseRocDateString(raw)
   if (!date) return null
 
-  const timeMatch = raw.match(/(\d{1,2})[:時](\d{2})/)
+  const amPmMatch = raw.match(/(上午|下午)\s*(\d{1,2})\s*(?:[:時]\s*(\d{1,2})\s*分?)?/)
+  if (amPmMatch) {
+    let hour = Number.parseInt(amPmMatch[2], 10)
+    const minute = amPmMatch[3] ? Number.parseInt(amPmMatch[3], 10) : 0
+    if (amPmMatch[1] === '下午' && hour < 12) hour += 12
+    if (amPmMatch[1] === '上午' && hour === 12) hour = 0
+    return {
+      date,
+      time: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`,
+    }
+  }
+
+  const timeMatch = raw.match(/(\d{1,2})\s*[:時]\s*(\d{2})\s*分?/)
   const time = timeMatch
-    ? `${String(Number(timeMatch[1])).padStart(2, '0')}:${String(Number(timeMatch[2])).padStart(2, '0')}`
+    ? `${String(Number.parseInt(timeMatch[1], 10)).padStart(2, '0')}:${String(
+        Number.parseInt(timeMatch[2], 10)
+      ).padStart(2, '0')}`
     : ''
 
   return {
@@ -190,24 +281,25 @@ function parseRocDateTimeString(value) {
 
 function readNumericDateToken(value) {
   const match = String(value || '').match(/(\d{1,2})/)
-  return match ? Number(match[1]) : null
-}
-
-function isBusinessDay(date) {
-  const day = date.getDay()
-  return day !== 0 && day !== 6
+  return match ? Number.parseInt(match[1], 10) : null
 }
 
 function nthBusinessDayAfterMonthEnd(year, month, nth = 5) {
-  let cursor = new Date(year, month, 1)
+  // `month` is 1-based (1 = January, 12 = December). Date.UTC expects 0-based monthIndex.
+  const cursor = new Date(Date.UTC(year, month - 1, 1))
   let businessCount = 0
 
   while (businessCount < nth) {
-    if (isBusinessDay(cursor)) businessCount += 1
-    if (businessCount === nth) {
-      return formatIsoDate(cursor.getFullYear(), cursor.getMonth() + 1, cursor.getDate())
+    const day = cursor.getUTCDay()
+    const iso = `${cursor.getUTCFullYear()}-${String(cursor.getUTCMonth() + 1).padStart(
+      2,
+      '0'
+    )}-${String(cursor.getUTCDate()).padStart(2, '0')}`
+    if (day !== 0 && day !== 6 && !isTaiwanNationalHoliday(iso)) {
+      businessCount += 1
+      if (businessCount === nth) return iso
     }
-    cursor.setDate(cursor.getDate() + 1)
+    cursor.setUTCDate(cursor.getUTCDate() + 1)
   }
 
   return formatIsoDate(year, month, nth)
@@ -377,6 +469,14 @@ async function fetchText(url, timeoutMs = 4500, signal = null) {
   return response.text()
 }
 
+function parseRssDateString(raw) {
+  const direct = parseRocDateString(raw)
+  if (direct) return direct
+  const parsed = new Date(String(raw || '').trim())
+  if (Number.isNaN(parsed.getTime())) return ''
+  return formatTaipeiDate(parsed)
+}
+
 function parseRssItems(xml = '') {
   const items = []
   const itemRegex = /<item>([\s\S]*?)<\/item>/gi
@@ -389,7 +489,7 @@ function parseRssItems(xml = '') {
     items.push({
       title,
       link,
-      pubDate: parseRocDateString(pubDate) || pubDate,
+      pubDate: parseRssDateString(pubDate) || pubDate,
     })
   }
   return items
@@ -409,16 +509,56 @@ function parseCbcPressList(html = '') {
   return rows
 }
 
+export function parseCbcBoardScheduleLinks(html = '') {
+  const links = []
+  for (const row of parseCbcPressList(html)) {
+    const yearMatch = row.title.match(/(\d{2,3})\s*年.*理監事聯席會議預定日期/)
+    if (!yearMatch) continue
+    const rocYear = Number.parseInt(yearMatch[1], 10)
+    if (!Number.isFinite(rocYear)) continue
+    links.push({
+      year: rocYear + 1911,
+      title: row.title,
+      link: row.link,
+    })
+  }
+  return links
+}
+
 function parseCbcBoardScheduleDates(html = '') {
   return [...html.matchAll(/(\d{2,3})年(\d{1,2})月(\d{1,2})日/g)].map((match) =>
-    formatIsoDate(Number(match[1]) + 1911, Number(match[2]), Number(match[3]))
+    formatIsoDate(
+      Number.parseInt(match[1], 10) + 1911,
+      Number.parseInt(match[2], 10),
+      Number.parseInt(match[3], 10)
+    )
   )
 }
 
-function buildStatCalendarDate(year, monthIndex, item = {}) {
+function extractStatCalendarMeta(html = '') {
+  const compact = html.replace(/\s+/g, ' ')
+  const vueIndex = compact.indexOf('VueData')
+  if (vueIndex < 0) return null
+  const slice = compact.slice(vueIndex)
+  const yearMatch = slice.match(/"year"\s*:\s*(\d{3,4})/)
+  const monthMatch = slice.match(/"month"\s*:\s*(\d{1,2})/)
+  if (!yearMatch || !monthMatch) return null
+  const rawYear = Number.parseInt(yearMatch[1], 10)
+  const month = Number.parseInt(monthMatch[1], 10)
+  if (!Number.isFinite(rawYear) || !Number.isFinite(month) || month < 1 || month > 12) return null
+  return {
+    baseYear: rawYear < 1911 ? rawYear + 1911 : rawYear,
+    baseMonth: month,
+  }
+}
+
+function buildStatCalendarDate(baseYear, baseMonth, monthIndex, item = {}) {
   const day = readNumericDateToken(item?.date)
   if (!day) return null
-  return formatIsoDate(year, monthIndex + 1, day)
+  const totalMonths = baseMonth - 1 + monthIndex
+  const entryYear = baseYear + Math.floor(totalMonths / 12)
+  const entryMonth = (totalMonths % 12) + 1
+  return formatIsoDate(entryYear, entryMonth, day)
 }
 
 function extractStatCalendarTimedatas(html = '', name = '') {
@@ -437,6 +577,30 @@ function extractStatCalendarTimedatas(html = '', name = '') {
   }
 }
 
+function parseRocStatsMonthNotice(notice = '', fallbackDateIso = '') {
+  const cleaned = normalizeText(notice).replace(/[()\s]/g, '')
+  const match = cleaned.match(/^(\d{3})(\d{2})$/)
+  if (match) {
+    const year = Number.parseInt(match[1], 10) + 1911
+    const month = Number.parseInt(match[2], 10)
+    if (month >= 1 && month <= 12) {
+      return `${year}/${String(month).padStart(2, '0')}`
+    }
+  }
+  const isoMatch = String(fallbackDateIso || '').match(/^(\d{4})-(\d{2})-\d{2}$/)
+  if (isoMatch) {
+    const statsMonth = new Date(
+      Date.UTC(Number.parseInt(isoMatch[1], 10), Number.parseInt(isoMatch[2], 10) - 2, 1)
+    )
+    return `${statsMonth.getUTCFullYear()}/${String(statsMonth.getUTCMonth() + 1).padStart(2, '0')}`
+  }
+  return ''
+}
+
+function isEstimatedCalendarEvent(event) {
+  return Boolean(event?.estimated) || String(event?.title || '').includes('（預估）')
+}
+
 export function buildDgbasMacroCalendarEvents(
   html = '',
   { today = new Date(), rangeDays = 30 } = {}
@@ -444,13 +608,17 @@ export function buildDgbasMacroCalendarEvents(
   const events = []
   const todayKey = resolveTaipeiDateKey(today)
   const endDate = addDateOnlyDays(todayKey, rangeDays)
-  const year = Number(todayKey?.slice(0, 4))
-  if (!todayKey || !endDate || !Number.isFinite(year)) return events
+  const todayYear = Number.parseInt(String(todayKey || '').slice(0, 4), 10)
+  if (!todayKey || !endDate || !Number.isFinite(todayYear)) return events
+
+  const vueMeta = extractStatCalendarMeta(html)
+  const baseYear = vueMeta ? vueMeta.baseYear : todayYear
+  const baseMonth = vueMeta ? vueMeta.baseMonth : 1
 
   const gdpAdvanceTimedatas = extractStatCalendarTimedatas(html, '國民所得概估統計')
   for (let monthIndex = 0; monthIndex < gdpAdvanceTimedatas.length; monthIndex += 1) {
     for (const item of gdpAdvanceTimedatas[monthIndex] || []) {
-      const date = buildStatCalendarDate(year, monthIndex, item)
+      const date = buildStatCalendarDate(baseYear, baseMonth, monthIndex, item)
       if (!isIsoDateInWindow(date, today, endDate)) continue
       const quarter = normalizeText(item.notice || '').replace(/[()]/g, '')
       const time = normalizeText(item.time || '')
@@ -483,7 +651,7 @@ export function buildDgbasMacroCalendarEvents(
     const forecastEntry = (forecastTimedatas[monthIndex] || [])[0] || null
     const referenceEntry = gdpEntry || forecastEntry
     if (!referenceEntry) continue
-    const date = buildStatCalendarDate(year, monthIndex, referenceEntry)
+    const date = buildStatCalendarDate(baseYear, baseMonth, monthIndex, referenceEntry)
     if (!isIsoDateInWindow(date, today, endDate)) continue
     const time = normalizeText(referenceEntry.time || gdpEntry?.time || forecastEntry?.time || '')
     const notice = normalizeText(gdpEntry?.notice || forecastEntry?.notice || '').replace(
@@ -508,21 +676,62 @@ export function buildDgbasMacroCalendarEvents(
     )
   }
 
-  const [, todayMonth] = todayKey.split('-').map(Number)
-  for (let offset = 0; offset < 2; offset += 1) {
-    const referenceMonth = new Date(Date.UTC(year, todayMonth - 1 + offset + 1, 1))
-    const releaseDate = nthBusinessDayAfterMonthEnd(
-      referenceMonth.getUTCFullYear(),
-      referenceMonth.getUTCMonth() + 1,
-      5
-    )
-    if (!isIsoDateInWindow(releaseDate, today, endDate)) continue
-    const statsMonth = new Date(referenceMonth)
-    statsMonth.setUTCMonth(statsMonth.getUTCMonth() - 1)
+  const cpiTimedatas = extractStatCalendarTimedatas(html, '消費者物價指數')
+  const hasCalendarPayload =
+    Boolean(vueMeta) ||
+    gdpAdvanceTimedatas.length > 0 ||
+    gdpTimedatas.length > 0 ||
+    forecastTimedatas.length > 0 ||
+    cpiTimedatas.length > 0
+  if (!hasCalendarPayload) return events.filter(Boolean)
+
+  // Track every stats month present in the official calendar (even outside [today, endDate])
+  // so a passed official release (e.g. 2026-11-05) never triggers a guessed fallback the next day.
+  const officialCpiStatsMonths = new Set()
+  for (let monthIndex = 0; monthIndex < cpiTimedatas.length; monthIndex += 1) {
+    for (const item of cpiTimedatas[monthIndex] || []) {
+      const date = buildStatCalendarDate(baseYear, baseMonth, monthIndex, item)
+      if (!date) continue
+      const label = parseRocStatsMonthNotice(item?.notice, date)
+      if (!label) continue
+      officialCpiStatsMonths.add(label)
+      if (!isIsoDateInWindow(date, today, endDate)) continue
+      const time = normalizeText(item?.time || '') || '16:00'
+      events.push(
+        createCalendarEvent({
+          id: `dgbas-cpi-${date}`,
+          date,
+          time,
+          type: 'macro',
+          source: 'dgbas-calendar',
+          title: `${label} CPI / PPI 公布`,
+          detail: '行政院主計總處預告日曆公布之物價指數（CPI / PPI）發布時點。',
+          predReason: '主計總處預告日曆官方發布時點',
+          catalystType: 'macro',
+          impact: 'high',
+          link: DGBAS_RELEASE_CALENDAR_URL,
+          marketSegment: 'macro',
+          estimated: false,
+        })
+      )
+    }
+  }
+
+  const [, todayMonth] = todayKey.split('-').map((part) => Number.parseInt(part, 10))
+  const endMonthKey = endDate.slice(0, 7)
+  for (let offset = 0; offset < 12; offset += 1) {
+    const releaseMonthAnchor = new Date(Date.UTC(todayYear, todayMonth - 1 + offset, 1))
+    const releaseYear = releaseMonthAnchor.getUTCFullYear()
+    const releaseMonth = releaseMonthAnchor.getUTCMonth() + 1
+    if (`${releaseYear}-${String(releaseMonth).padStart(2, '0')}` > endMonthKey) break
+    const statsMonth = new Date(Date.UTC(releaseYear, releaseMonth - 2, 1))
     const label = `${statsMonth.getUTCFullYear()}/${String(statsMonth.getUTCMonth() + 1).padStart(
       2,
       '0'
     )}`
+    if (officialCpiStatsMonths.has(label)) continue
+    const releaseDate = nthBusinessDayAfterMonthEnd(releaseYear, releaseMonth, 5)
+    if (!isIsoDateInWindow(releaseDate, today, endDate)) continue
     events.push(
       createCalendarEvent({
         id: `dgbas-cpi-${releaseDate}`,
@@ -530,14 +739,15 @@ export function buildDgbasMacroCalendarEvents(
         time: '16:00',
         type: 'macro',
         source: 'dgbas-calendar',
-        title: `${label} CPI / PPI 公布`,
+        title: `${label} CPI / PPI 公布（預估）`,
         detail:
-          '主計總處通常在下午 4 點更新物價數字，利率敏感、內需與零售股常會先看這組資料怎麼落地。',
-        predReason: '官方物價統計固定發布節奏',
+          '官方日期還沒公布，暫依主計總處慣例次月第 5 個工作日推算（遇連假以官方預告日曆為準）。',
+        predReason: '官方日期尚未公布，暫依過往發布慣例推估',
         catalystType: 'macro',
         impact: 'high',
-        link: DGBAS_CPI_REFERENCE_URL,
+        link: DGBAS_RELEASE_CALENDAR_URL,
         marketSegment: 'macro',
+        estimated: true,
       })
     )
   }
@@ -545,48 +755,71 @@ export function buildDgbasMacroCalendarEvents(
   return events.filter(Boolean)
 }
 
+function formatTwseDividendType(rawType) {
+  const cleaned = normalizeText(rawType)
+  if (!cleaned) return '除權息'
+  if (cleaned === '息') return '除息'
+  if (cleaned === '權') return '除權'
+  if (cleaned === '權息') return '除權息'
+  return cleaned
+}
+
 export function buildTwseExRightsEventsFromResponse(
   payload = {},
-  { today = new Date(), rangeDays = 30 } = {}
+  { today = new Date(), rangeDays = 30, stockCodes = [] } = {}
 ) {
   const endDate = shiftDate(today, rangeDays)
   const rows = Array.isArray(payload?.data) ? payload.data : []
+  const filterSet =
+    Array.isArray(stockCodes) && stockCodes.length > 0
+      ? new Set(stockCodes.map((c) => normalizeText(c).toUpperCase()).filter(Boolean))
+      : null
 
-  return rows
+  const items = rows
     .map((row) => {
       const date = parseRocDateString(row?.[0])
       if (!isIsoDateInWindow(date, today, endDate)) return null
-      const code = normalizeText(row?.[1])
+      const code = normalizeText(row?.[1]).toUpperCase()
+      if (filterSet && !filterSet.has(code)) return null
       const name = normalizeText(row?.[2])
-      const dividendType = normalizeText(row?.[3]) || '除權息'
-      const cashDividendRaw = normalizeText(row?.[7])
+      const dividendType = formatTwseDividendType(row?.[3])
+      const stockRatio = toNullableNumber(row?.[4])
+      const cashDividendRaw = stripHtml(row?.[7])
       // ROOT (unannounced ≠ zero): an absent/blank cash-dividend column means TWSE has not
-      // announced one. `Number('')` is 0 and `Number.isFinite(0)` is true, so the blank case took
-      // the announced branch and printed 現金股利 0.00 元 — a figure TWSE never published — while
-      // the `現金股利待公告` fallback beside it stayed unreachable for exactly that case. Decide on
-      // the RAW string first; only a non-empty raw value may be read as a number.
-      const cashDividend = cashDividendRaw === '' ? null : Number(cashDividendRaw)
+      // announced one. Decide on the RAW string first; only a non-empty raw value may be parsed.
+      const cashDividend = cashDividendRaw === '' ? null : toNullableNumber(cashDividendRaw)
       const cashDividendLabel =
-        cashDividend != null && Number.isFinite(cashDividend)
+        cashDividend != null
           ? `現金股利 ${cashDividend.toFixed(2)} 元`
           : cashDividendRaw || '現金股利待公告'
+      const stockDividendLabel =
+        stockRatio != null && stockRatio > 0 ? `無償配股率 ${stockRatio.toFixed(2)}` : ''
+      const detailLead = [cashDividendLabel, stockDividendLabel].filter(Boolean).join(' · ')
 
       return {
         event: createCalendarEvent({
           id: `twse-ex-rights-${code}-${date}`,
           date,
           type: 'dividend',
+          eventType: 'ex-dividend',
+          eventSubType:
+            dividendType.includes('權') && !dividendType.includes('息')
+              ? 'ex-rights'
+              : 'ex-dividend',
           source: 'twse-ex-rights',
-          title: `${name}(${code}) ${dividendType}`,
-          detail: `${cashDividendLabel}，除權息日靠近時，殖利率與填息題材通常會重新被拿出來看。`,
+          canonicalSource: 'TWSE TWT48U',
+          title: `${resolveCompanyLabel(code, name)} ${dividendType}`,
+          detail: `${detailLead}，除權息日靠近時，殖利率與填息題材通常會重新被拿出來看。`,
           predReason: 'TWSE 除權息預告表',
           catalystType: 'dividend',
           impact: 'medium',
           link: TWSE_EX_RIGHTS_PAGE_URL,
           marketSegment: 'calendar',
           stocks: code ? [code] : [],
+          cashDividend: cashDividend != null ? cashDividend : null,
+          stockDividend: stockRatio != null && stockRatio > 0 ? stockRatio : null,
         }),
-        sortCashDividend: Number.isFinite(cashDividend) ? cashDividend : -1,
+        sortCashDividend: cashDividend != null ? cashDividend : -1,
       }
     })
     .filter(Boolean)
@@ -595,8 +828,8 @@ export function buildTwseExRightsEventsFromResponse(
       if (dateDiff !== 0) return dateDiff
       return right.sortCashDividend - left.sortCashDividend
     })
-    .slice(0, 8)
-    .map((item) => item.event)
+
+  return (filterSet ? items : items.slice(0, 8)).map((item) => item.event)
 }
 
 export function buildFinMindDividendEventsFromRows(
@@ -607,8 +840,9 @@ export function buildFinMindDividendEventsFromRows(
 
   return (Array.isArray(rows) ? rows : [])
     .flatMap((row) => {
-      const code = normalizeText(row?.stock_id)
-      const name = normalizeText(row?.stock_name) || normalizeText(row?.stock_name_tw) || code
+      const code = normalizeText(row?.stock_id).toUpperCase()
+      const explicitName = normalizeText(row?.stock_name) || normalizeText(row?.stock_name_tw)
+      const label = resolveCompanyLabel(code, explicitName)
       const year = normalizeText(row?.year)
       const cashDividend = toNullableNumber(row?.CashEarningsDistribution)
       const stockDividend = toNullableNumber(row?.StockEarningsDistribution)
@@ -631,10 +865,10 @@ export function buildFinMindDividendEventsFromRows(
         .map((entry) => {
           if (!isIsoDateInWindow(entry.date, today, endDate)) return null
           const detailParts = []
-          if (Number.isFinite(cashDividend) && cashDividend > 0) {
+          if (cashDividend != null && cashDividend > 0) {
             detailParts.push(`預計配息 ${cashDividend.toFixed(1)} 元 / 股`)
           }
-          if (Number.isFinite(stockDividend) && stockDividend > 0) {
+          if (stockDividend != null && stockDividend > 0) {
             detailParts.push(`預計配股 ${stockDividend.toFixed(2)} 股 / 股`)
           }
 
@@ -646,17 +880,18 @@ export function buildFinMindDividendEventsFromRows(
             eventSubType: entry.eventSubType,
             source: 'finmind-dividend',
             canonicalSource: 'TaiwanStockDividend',
-            title: `${name}(${code}) ${entry.titleSuffix}`,
+            title: `${label} ${entry.titleSuffix}`,
             detail:
               detailParts.join(' · ') ||
               '除權息日期以 FinMind canonical source 為準，持股價格會在當日做參考調整。',
             predReason: 'FinMind TaiwanStockDividend',
             catalystType: 'corporate',
             impact: entry.eventSubType === 'ex-dividend' ? 'medium' : 'high',
+            link: MOPS_DIVIDEND_PAGE_URL,
             marketSegment: 'calendar',
             stocks: code ? [code] : [],
-            cashDividend: Number.isFinite(cashDividend) ? cashDividend : null,
-            stockDividend: Number.isFinite(stockDividend) ? stockDividend : null,
+            cashDividend: cashDividend != null ? cashDividend : null,
+            stockDividend: stockDividend != null ? stockDividend : null,
             dividendYear: year || null,
             announcementDate,
           })
@@ -677,8 +912,9 @@ export function buildCapitalReductionEventsFromRows(
       const date = String(row?.date || '').trim()
       if (!isIsoDateInWindow(date, today, endDate)) return null
 
-      const code = normalizeText(row?.stock_id)
-      const reason = normalizeText(row?.ReasonforCapitalReduction) || 'Capital reduction'
+      const code = normalizeText(row?.stock_id).toUpperCase()
+      const label = resolveCompanyLabel(code)
+      const reason = normalizeText(row?.ReasonforCapitalReduction) || '減資'
       const postReductionReferencePrice = toNullableNumber(row?.PostReductionReferencePrice)
 
       return createCalendarEvent({
@@ -689,17 +925,17 @@ export function buildCapitalReductionEventsFromRows(
         eventSubType: 'capital-reduction',
         source: 'finmind-capital-reduction',
         canonicalSource: 'TaiwanStockCapitalReductionReferencePrice',
-        title: `${code} 減資恢復買賣`,
-        detail: `減資原因 ${reason}${Number.isFinite(postReductionReferencePrice) ? ` · 參考價 ${postReductionReferencePrice.toFixed(2)}` : ''}`,
+        title: `${label} 減資恢復買賣`,
+        detail: `減資原因 ${reason}${postReductionReferencePrice != null ? ` · 參考價 ${postReductionReferencePrice.toFixed(2)}` : ''}`,
         predReason: 'FinMind TaiwanStockCapitalReductionReferencePrice',
         catalystType: 'corporate',
         impact: 'high',
+        link: MOPS_CAPITAL_REDUCTION_PAGE_URL,
         marketSegment: 'calendar',
         stocks: code ? [code] : [],
         reasonForCapitalReduction: reason,
-        postReductionReferencePrice: Number.isFinite(postReductionReferencePrice)
-          ? postReductionReferencePrice
-          : null,
+        postReductionReferencePrice:
+          postReductionReferencePrice != null ? postReductionReferencePrice : null,
       })
     })
     .filter(Boolean)
@@ -736,152 +972,294 @@ const FSC_MARKET_KEYWORDS =
 const CBC_MARKET_KEYWORDS =
   /理監事|外匯|匯率|外匯存底|金融|五大銀行|信用管制|房貸|人民幣|準備貨幣|CBDC/i
 
+function buildFscAnnouncementEvents(xml, today) {
+  return parseRssItems(xml)
+    .filter((item) => filterRecentWindow(item.pubDate, today))
+    .filter((item) => FSC_MARKET_KEYWORDS.test(item.title))
+    .slice(0, 4)
+    .map((item, index) =>
+      createCalendarEvent({
+        id: `fsc-news-${item.pubDate}-${index}`,
+        date: item.pubDate,
+        type: 'macro',
+        source: 'fsc-rss',
+        title: item.title,
+        detail: '金管會本週有新公告，金融股、券商與保險族群可以留意盤面怎麼消化這個訊息。',
+        predReason: '金管會 RSS 新聞稿',
+        catalystType: 'macro',
+        impact: 'medium',
+        link: item.link,
+        marketSegment: 'regulator',
+      })
+    )
+    .filter(Boolean)
+}
+
+export { buildFscAnnouncementEvents }
+
 async function fetchFscAnnouncementEvents(today, _rangeDays, { signal = null } = {}) {
   try {
     const xml = await fetchText(FSC_PRESS_RSS_URL, 3500, signal)
-    return parseRssItems(xml)
-      .filter((item) => filterRecentWindow(item.pubDate, today))
-      .filter((item) => FSC_MARKET_KEYWORDS.test(item.title))
-      .slice(0, 4)
-      .map((item, index) =>
-        createCalendarEvent({
-          id: `fsc-news-${item.pubDate}-${index}`,
-          date: item.pubDate,
-          type: 'macro',
-          source: 'fsc-rss',
-          title: item.title,
-          detail: '金管會本週有新公告，金融股、券商與保險族群可以留意盤面怎麼消化這個訊息。',
-          predReason: '金管會 RSS 新聞稿',
-          catalystType: 'macro',
-          impact: 'medium',
-          link: item.link,
-          marketSegment: 'regulator',
-        })
-      )
-      .filter(Boolean)
+    const events = buildFscAnnouncementEvents(xml, today)
+    return {
+      events,
+      status: events.length > 0 ? 'ok' : 'empty',
+      count: events.length,
+    }
   } catch (error) {
     if (isAbortError(error)) throw error
     console.warn('FSC announcements fetch error:', error.message)
-    return []
+    return {
+      events: [],
+      status: 'failed',
+      count: 0,
+      reason: toSafeSourceErrorReason(error),
+    }
   }
 }
 
-async function fetchCbcAnnouncementEvents(today, _rangeDays, { signal = null } = {}) {
-  try {
-    const html = await fetchText(CBC_PRESS_LIST_URL, 3500, signal)
-    return parseCbcPressList(html)
-      .filter((item) => filterRecentWindow(item.date, today))
-      .filter((item) => CBC_MARKET_KEYWORDS.test(item.title))
-      .slice(0, 4)
-      .map((item) =>
-        createCalendarEvent({
-          id: `cbc-news-${item.date}-${item.title.slice(0, 18)}`,
-          date: item.date,
-          type: 'macro',
-          source: 'cbc-news',
-          title: item.title,
-          detail: '央行這週有新訊息，金融、利率敏感與匯率連動族群通常會先有情緒反應。',
-          predReason: '央行新聞稿列表',
-          catalystType: 'macro',
-          impact: /理監事|外匯存底|匯率/.test(item.title) ? 'high' : 'medium',
-          link: item.link,
-          marketSegment: 'central-bank',
-        })
-      )
-      .filter(Boolean)
-  } catch (error) {
-    if (isAbortError(error)) throw error
-    console.warn('CBC announcements fetch error:', error.message)
-    return []
-  }
+export function buildCbcAnnouncementEvents(html, today) {
+  return parseCbcPressList(html)
+    .filter((item) => filterRecentWindow(item.date, today))
+    .filter((item) => CBC_MARKET_KEYWORDS.test(item.title))
+    .slice(0, 4)
+    .map((item) =>
+      createCalendarEvent({
+        id: `cbc-news-${item.date}-${item.title.slice(0, 18)}`,
+        date: item.date,
+        type: 'macro',
+        source: 'cbc-news',
+        title: item.title,
+        detail: '央行這週有新訊息，金融、利率敏感與匯率連動族群通常會先有情緒反應。',
+        predReason: '央行新聞稿列表',
+        catalystType: 'macro',
+        impact: /理監事|外匯存底|匯率/.test(item.title) ? 'high' : 'medium',
+        link: item.link,
+        marketSegment: 'central-bank',
+      })
+    )
+    .filter(Boolean)
+}
+
+export function buildCbcBoardMeetingEvents(html, today, rangeDays, link = CBC_BOARD_SCHEDULE_URL) {
+  const endDate = shiftDate(today, rangeDays)
+  return parseCbcBoardScheduleDates(html)
+    .filter((date) => isIsoDateInWindow(date, today, endDate))
+    .map((date) =>
+      createCalendarEvent({
+        id: `cbc-board-${date}`,
+        date,
+        time: '16:00',
+        type: 'macro',
+        source: 'cbc-board',
+        title: '台灣央行理監事會議',
+        detail: '利率與選擇性信用管制通常都在這天定調，金融、營建與高股息族群容易先被點名。',
+        predReason: '央行公告之年度理監事會議日期',
+        catalystType: 'macro',
+        impact: 'high',
+        link,
+        marketSegment: 'central-bank',
+      })
+    )
+    .filter(Boolean)
 }
 
 async function fetchCbcBoardMeetingEvents(today, rangeDays, { signal = null } = {}) {
   try {
-    const html = await fetchText(CBC_BOARD_SCHEDULE_URL, 3500, signal)
-    const endDate = shiftDate(today, rangeDays)
-    return parseCbcBoardScheduleDates(html)
-      .filter((date) => isIsoDateInWindow(date, today, endDate))
-      .map((date) =>
-        createCalendarEvent({
-          id: `cbc-board-${date}`,
-          date,
-          time: '16:00',
-          type: 'macro',
-          source: 'cbc-calendar',
-          title: '台灣央行理監事會議',
-          detail: '利率與選擇性信用管制通常都在這天定調，金融、營建與高股息族群容易先被點名。',
-          predReason: '央行公告之年度理監事會議日期',
-          catalystType: 'macro',
-          impact: 'high',
-          link: CBC_BOARD_SCHEDULE_URL,
-          marketSegment: 'central-bank',
-        })
-      )
-      .filter(Boolean)
+    const todayKey = resolveTaipeiDateKey(today)
+    const endKey = addDateOnlyDays(todayKey, rangeDays)
+    const startYear = Number.parseInt(String(todayKey || '').slice(0, 4), 10)
+    const endYear = Number.parseInt(String(endKey || '').slice(0, 4), 10)
+    const listHtml = await fetchText(CBC_BOARD_LIST_URL, 3500, signal)
+    const scheduleLinks = parseCbcBoardScheduleLinks(listHtml).filter(
+      (entry) => entry.year >= startYear && entry.year <= endYear
+    )
+    const targets =
+      scheduleLinks.length > 0
+        ? scheduleLinks.slice(0, 2)
+        : [{ year: startYear, link: CBC_BOARD_SCHEDULE_URL }]
+
+    const results = await Promise.allSettled(
+      targets.map(async (target) => {
+        const html = await fetchText(target.link, 3500, signal)
+        return buildCbcBoardMeetingEvents(html, today, rangeDays, target.link)
+      })
+    )
+    throwOnSettledAbort(results)
+    const events = []
+    let failedCount = 0
+    let lastError = null
+    for (const result of results) {
+      if (result.status === 'fulfilled') {
+        events.push(...result.value)
+      } else {
+        failedCount += 1
+        lastError = result.reason
+      }
+    }
+    if (events.length === 0 && failedCount === targets.length) {
+      return {
+        events: [],
+        status: 'failed',
+        count: 0,
+        reason: toSafeSourceErrorReason(lastError),
+      }
+    }
+    return {
+      events,
+      status: events.length > 0 ? 'ok' : 'empty',
+      count: events.length,
+      ...(failedCount > 0 ? { reason: `partial_failed:${failedCount}` } : {}),
+    }
   } catch (error) {
     if (isAbortError(error)) throw error
     console.warn('CBC board schedule fetch error:', error.message)
-    return []
+    return {
+      events: [],
+      status: 'failed',
+      count: 0,
+      reason: toSafeSourceErrorReason(error),
+    }
   }
 }
 
-async function fetchCbcFxCalendarEvents(today, rangeDays, { signal = null } = {}) {
+export function buildCbcFxCalendarEvents(detailHtml, today, rangeDays, link = CBC_PRESS_LIST_URL) {
+  const nextReleaseMatch = String(detailHtml || '').match(
+    /下一次之發布時間為\s*([0-9]{2,3}年[0-9]{1,2}月[0-9]{1,2}日)([0-9]{1,2}時[0-9]{2}分)/
+  )
+  if (!nextReleaseMatch) return []
+
+  const nextReleaseDate = parseRocDateString(nextReleaseMatch[1])
+  const nextReleaseTime = normalizeText(nextReleaseMatch[2]).replace('時', ':').replace('分', '')
+  if (!nextReleaseDate) return []
+  const endDate = shiftDate(today, rangeDays)
+  if (!isIsoDateInWindow(nextReleaseDate, today, endDate)) return []
+
+  return [
+    createCalendarEvent({
+      id: `cbc-fx-${nextReleaseDate}`,
+      date: nextReleaseDate,
+      time: nextReleaseTime || '16:20',
+      type: 'macro',
+      source: 'cbc-fx',
+      title: '央行外匯存底公布',
+      detail: '外匯存底固定在下午更新，台幣、壽險與金控題材通常會順手被拿來比對。',
+      predReason: '央行外匯存底新聞稿註記之下次發布時間',
+      catalystType: 'macro',
+      impact: 'medium',
+      link,
+      marketSegment: 'central-bank',
+    }),
+  ].filter(Boolean)
+}
+
+async function fetchCbcPressSources(today, rangeDays, { signal = null } = {}) {
+  let listHtml = ''
   try {
-    const html = await fetchText(CBC_PRESS_LIST_URL, 3500, signal)
-    const latestReserve = parseCbcPressList(html).find((item) => /外匯存底/.test(item.title))
-    if (!latestReserve?.link) return []
+    listHtml = await fetchText(CBC_PRESS_LIST_URL, 3500, signal)
+  } catch (error) {
+    if (isAbortError(error)) throw error
+    console.warn('CBC press list fetch error:', error.message)
+    const reason = toSafeSourceErrorReason(error)
+    return {
+      news: { events: [], status: 'failed', count: 0, reason },
+      fx: { events: [], status: 'failed', count: 0, reason },
+    }
+  }
 
+  const newsEvents = buildCbcAnnouncementEvents(listHtml, today)
+  const news = {
+    events: newsEvents,
+    status: newsEvents.length > 0 ? 'ok' : 'empty',
+    count: newsEvents.length,
+  }
+
+  let latestReserve = parseCbcPressList(listHtml).find((item) => /外匯存底/.test(item.title))
+  if (!latestReserve?.link) {
+    // Page 1 holds 20 press releases; FX reserve occasionally slips to page 2 during busy weeks.
+    try {
+      const page2Html = await fetchText(CBC_PRESS_LIST_PAGE2_URL, 3500, signal)
+      latestReserve = parseCbcPressList(page2Html).find((item) => /外匯存底/.test(item.title))
+    } catch (error) {
+      if (isAbortError(error)) throw error
+      console.warn('CBC press list page 2 fetch error:', error.message)
+      return {
+        news,
+        fx: {
+          events: [],
+          status: 'failed',
+          count: 0,
+          reason: toSafeSourceErrorReason(error),
+        },
+      }
+    }
+  }
+  if (!latestReserve?.link) {
+    return {
+      news,
+      fx: { events: [], status: 'empty', count: 0 },
+    }
+  }
+
+  try {
     const detailHtml = await fetchText(latestReserve.link, 3500, signal)
-    const nextReleaseMatch = detailHtml.match(
-      /下一次之發布時間為\s*([0-9]{2,3}年[0-9]{1,2}月[0-9]{1,2}日)([0-9]{1,2}時[0-9]{2}分)/
-    )
-    if (!nextReleaseMatch) return []
-
-    const nextReleaseDate = parseRocDateString(nextReleaseMatch[1])
-    const nextReleaseTime = normalizeText(nextReleaseMatch[2]).replace('時', ':').replace('分', '')
-    if (!nextReleaseDate) return []
-    const endDate = shiftDate(today, rangeDays)
-    if (!isIsoDateInWindow(nextReleaseDate, today, endDate)) return []
-
-    return [
-      createCalendarEvent({
-        id: `cbc-fx-${nextReleaseDate}`,
-        date: nextReleaseDate,
-        time: nextReleaseTime || '16:20',
-        type: 'macro',
-        source: 'cbc-calendar',
-        title: '央行外匯存底公布',
-        detail: '外匯存底固定在下午更新，台幣、壽險與金控題材通常會順手被拿來比對。',
-        predReason: '央行外匯存底新聞稿註記之下次發布時間',
-        catalystType: 'macro',
-        impact: 'medium',
-        link: latestReserve.link,
-        marketSegment: 'central-bank',
-      }),
-    ].filter(Boolean)
+    const fxEvents = buildCbcFxCalendarEvents(detailHtml, today, rangeDays, latestReserve.link)
+    return {
+      news,
+      fx: {
+        events: fxEvents,
+        status: fxEvents.length > 0 ? 'ok' : 'empty',
+        count: fxEvents.length,
+      },
+    }
   } catch (error) {
     if (isAbortError(error)) throw error
     console.warn('CBC FX calendar fetch error:', error.message)
-    return []
+    return {
+      news,
+      fx: {
+        events: [],
+        status: 'failed',
+        count: 0,
+        reason: toSafeSourceErrorReason(error),
+      },
+    }
   }
 }
 
-async function fetchTwseExRightsEvents(today, rangeDays) {
+async function fetchTwseExRightsEvents(today, rangeDays, stockCodes = [], { signal = null } = {}) {
   try {
     const response = await fetch(TWSE_EX_RIGHTS_URL, {
-      signal: AbortSignal.timeout(3500),
+      signal: mergeAbortSignals(signal, 3500),
       headers: {
         Accept: 'application/json',
         'User-Agent': 'portfolio-dashboard/1.0',
       },
     })
-    if (!response.ok) return []
+    if (!response.ok) {
+      return {
+        events: [],
+        status: 'failed',
+        count: 0,
+        reason: `http_${response.status}`,
+      }
+    }
     const payload = await response.json()
-    return buildTwseExRightsEventsFromResponse(payload, { today, rangeDays })
+    const events = buildTwseExRightsEventsFromResponse(payload, { today, rangeDays, stockCodes })
+    return {
+      events,
+      status: events.length > 0 ? 'ok' : 'empty',
+      count: events.length,
+    }
   } catch (error) {
+    if (isAbortError(error)) throw error
     console.warn('TWSE ex-rights fetch error:', error.message)
-    return []
+    return {
+      events: [],
+      status: 'failed',
+      count: 0,
+      reason: toSafeSourceErrorReason(error),
+    }
   }
 }
 
@@ -930,11 +1308,41 @@ async function fetchFinMindDividendEvents(
   stockCodes = [],
   { signal = null, maintenance = null } = {}
 ) {
-  if (stockCodes.length === 0) return []
+  if (stockCodes.length === 0) {
+    return {
+      dividendEvents: [],
+      capitalReductionEvents: [],
+      dividendStatus: sourceStatusEntry('finmind-dividend', { status: 'empty', count: 0 }),
+      capitalReductionStatus: sourceStatusEntry('finmind-capital-reduction', {
+        status: 'empty',
+        count: 0,
+      }),
+    }
+  }
 
   const todayKey = resolveTaipeiDateKey(today)
-  if (!todayKey) return []
-  const startDate = `${Number(todayKey.slice(0, 4)) - 1}-01-01`
+  if (!todayKey) {
+    return {
+      dividendEvents: [],
+      capitalReductionEvents: [],
+      dividendStatus: sourceStatusEntry('finmind-dividend', {
+        status: 'failed',
+        count: 0,
+        reason: 'invalid_date',
+      }),
+      capitalReductionStatus: sourceStatusEntry('finmind-capital-reduction', {
+        status: 'failed',
+        count: 0,
+        reason: 'invalid_date',
+      }),
+    }
+  }
+  const startDate = `${Number.parseInt(todayKey.slice(0, 4), 10) - 1}-01-01`
+  let dividendFailed = 0
+  let dividendMaint = 0
+  let capFailed = 0
+  let capMaint = 0
+
   const dividendTasks = stockCodes.map(async (code) => {
     try {
       throwIfDetailAborted(signal)
@@ -948,7 +1356,11 @@ async function fetchFinMindDividendEvents(
       return buildFinMindDividendEventsFromRows(rows, { today, rangeDays })
     } catch (error) {
       if (isAbortError(error)) throw error
-      if (maintenance?.note(error)) return []
+      if (maintenance?.note(error)) {
+        dividendMaint += 1
+        return []
+      }
+      dividendFailed += 1
       console.warn('[event-calendar] FinMind dividend failed:', code, error?.message)
       return []
     }
@@ -967,18 +1379,49 @@ async function fetchFinMindDividendEvents(
       return buildCapitalReductionEventsFromRows(rows, { today, rangeDays })
     } catch (error) {
       if (isAbortError(error)) throw error
-      if (maintenance?.note(error)) return []
+      if (maintenance?.note(error)) {
+        capMaint += 1
+        return []
+      }
+      capFailed += 1
       console.warn('[event-calendar] FinMind capital reduction failed:', code, error?.message)
       return []
     }
   })
 
-  const settled = await Promise.allSettled([...dividendTasks, ...capitalReductionTasks])
-  const abortResult = settled.find(
-    (result) => result.status === 'rejected' && isAbortError(result.reason)
+  const [dividendSettled, capSettled] = await Promise.all([
+    Promise.allSettled(dividendTasks),
+    Promise.allSettled(capitalReductionTasks),
+  ])
+  throwOnSettledAbort([...dividendSettled, ...capSettled])
+  const dividendEvents = dividendSettled.flatMap((result) =>
+    result.status === 'fulfilled' ? result.value : []
   )
-  if (abortResult) throw abortResult.reason
-  return settled.flatMap((result) => (result.status === 'fulfilled' ? result.value : []))
+  const capitalReductionEvents = capSettled.flatMap((result) =>
+    result.status === 'fulfilled' ? result.value : []
+  )
+
+  const resolveStatus = (events, failed, maint, total) => {
+    if (events.length > 0) return 'ok'
+    if (failed > 0 && failed + maint >= total) return 'failed'
+    if (failed > 0) return 'failed'
+    return 'empty'
+  }
+
+  return {
+    dividendEvents,
+    capitalReductionEvents,
+    dividendStatus: sourceStatusEntry('finmind-dividend', {
+      status: resolveStatus(dividendEvents, dividendFailed, dividendMaint, stockCodes.length),
+      count: dividendEvents.length,
+      ...(dividendFailed > 0 ? { reason: `failed:${dividendFailed}/${stockCodes.length}` } : {}),
+    }),
+    capitalReductionStatus: sourceStatusEntry('finmind-capital-reduction', {
+      status: resolveStatus(capitalReductionEvents, capFailed, capMaint, stockCodes.length),
+      count: capitalReductionEvents.length,
+      ...(capFailed > 0 ? { reason: `failed:${capFailed}/${stockCodes.length}` } : {}),
+    }),
+  }
 }
 
 function buildDerivedFinMindEvent({
@@ -1055,8 +1498,33 @@ function deriveEventsFromNewsRows(
     const extractedEventDate = extractIsoDateFromText(combinedText, today)
     const souvenir = extractSouvenirText(combinedText)
     const hasShareholderKeyword = /股東(?:常)?會|股東臨時會/u.test(combinedText)
+    const hasConferenceKeyword = /法說會|法人說明會/u.test(combinedText)
     const hasInformationalKeyword = /紀念品|股東贈品|股東禮/u.test(combinedText)
     const hasStrategicKeyword = strategicPattern.test(combinedText)
+    const companyName = OFFICIAL_SECURITY_NAMES.get(String(code || '').toUpperCase()) || ''
+    const titlePrefix =
+      companyName && !title.includes(companyName) ? `${companyName}(${code})` : code
+
+    if (hasConferenceKeyword && !hasShareholderKeyword) {
+      const eventDate = extractedEventDate || newsDate
+      if (eventDate && isIsoDateInWindow(eventDate, today, endDate)) {
+        events.push(
+          buildDerivedFinMindEvent({
+            code,
+            date: newsDate,
+            eventDate,
+            title: `${resolveCompanyLabel(code)} 法說會`,
+            detail: description || title,
+            link: String(row?.link || '').trim(),
+            source: 'finmind-news',
+            eventType: 'earnings',
+            catalystType: 'conference',
+            impact: 'high',
+          })
+        )
+      }
+      continue
+    }
 
     if (hasShareholderKeyword) {
       const eventDate = extractedEventDate || newsDate
@@ -1066,7 +1534,7 @@ function deriveEventsFromNewsRows(
             code,
             date: newsDate,
             eventDate,
-            title: `${code} ${title}`.trim(),
+            title: `${titlePrefix} ${title}`.trim(),
             detail: description || title,
             link: String(row?.link || '').trim(),
             source: 'finmind-news',
@@ -1085,7 +1553,7 @@ function deriveEventsFromNewsRows(
           buildDerivedFinMindEvent({
             code,
             date: newsDate,
-            title: `${code} ${title}`.trim(),
+            title: `${titlePrefix} ${title}`.trim(),
             detail: description || title,
             link: String(row?.link || '').trim(),
             source: 'finmind-news',
@@ -1105,7 +1573,7 @@ function deriveEventsFromNewsRows(
         buildDerivedFinMindEvent({
           code,
           date: newsDate,
-          title: `${code} ${title}`.trim(),
+          title: `${titlePrefix} ${title}`.trim(),
           detail: description || title,
           link: String(row?.link || '').trim(),
           source: 'finmind-news',
@@ -1125,7 +1593,7 @@ function deriveEventsFromNewsRows(
       buildDerivedFinMindEvent({
         code,
         date: newsDate,
-        title: `${code} ${title}`.trim(),
+        title: `${titlePrefix} ${title}`.trim(),
         detail: description || title,
         link: String(row?.link || '').trim(),
         source: 'finmind-news',
@@ -1141,11 +1609,17 @@ function deriveEventsFromNewsRows(
 
 async function fetchFinMindDerivedEvents(
   stockCodes = [],
-  { today = new Date(), rangeDays = 30, signal = null, maintenance = null } = {}
+  { today = new Date(), rangeDays = 30, signal = null, maintenance = null, statusOut = null } = {}
 ) {
-  if (stockCodes.length === 0) return []
+  if (stockCodes.length === 0) {
+    if (statusOut)
+      Object.assign(statusOut, sourceStatusEntry('finmind-news', { status: 'empty', count: 0 }))
+    return []
+  }
 
   const startDate = formatDateForFinMind(shiftDate(today, 90 * -1))
+  let failed = 0
+  let maint = 0
   const tasks = stockCodes.map(async (code) => {
     try {
       throwIfDetailAborted(signal)
@@ -1159,7 +1633,11 @@ async function fetchFinMindDerivedEvents(
       return deriveEventsFromNewsRows(rows, code, { today, rangeDays })
     } catch (error) {
       if (isAbortError(error)) throw error
-      if (maintenance?.note(error)) return []
+      if (maintenance?.note(error)) {
+        maint += 1
+        return []
+      }
+      failed += 1
       console.warn('[event-calendar] FinMind news derived events failed:', code, error?.message)
       return []
     }
@@ -1170,7 +1648,22 @@ async function fetchFinMindDerivedEvents(
     (result) => result.status === 'rejected' && isAbortError(result.reason)
   )
   if (abortResult) throw abortResult.reason
-  return settled.flatMap((result) => (result.status === 'fulfilled' ? result.value : []))
+  const events = settled.flatMap((result) => (result.status === 'fulfilled' ? result.value : []))
+  if (statusOut) {
+    Object.assign(
+      statusOut,
+      sourceStatusEntry('finmind-news', {
+        status: events.length > 0 ? 'ok' : failed > 0 ? 'failed' : 'empty',
+        count: events.length,
+        ...(failed > 0
+          ? { reason: `failed:${failed}/${stockCodes.length}` }
+          : maint > 0
+            ? { reason: 'finmind-maintenance' }
+            : {}),
+      })
+    )
+  }
+  return events
 }
 
 export async function fetchMopsDerivedEvents(
@@ -1194,10 +1687,13 @@ export async function fetchMopsDerivedEvents(
     const dayEvents = []
 
     try {
-      const response = await (req?.internalFetch ?? fetch)(`${origin}/api/mops-announcements?${params.toString()}`, {
-        signal: mergeAbortSignals(signal, 3000),
-        headers: buildInternalAuthHeaders(),
-      })
+      const response = await (req?.internalFetch ?? fetch)(
+        `${origin}/api/mops-announcements?${params.toString()}`,
+        {
+          signal: mergeAbortSignals(signal, 3000),
+          headers: buildInternalAuthHeaders(),
+        }
+      )
       throwIfDetailAborted(signal)
       if (!response.ok) {
         maintenance?.noteMops({ failed: true })
@@ -1217,6 +1713,32 @@ export async function fetchMopsDerivedEvents(
         const code = normalizeText(announcement?.code)
         if (!code || !title) continue
 
+        if (announcement?.type === 'conference') {
+          const eventDate = extractIsoDateFromText(title, today) || dateKey
+          if (!isIsoDateInWindow(eventDate, today, shiftDate(today, rangeDays))) continue
+          dayEvents.push(
+            createCalendarEvent({
+              id: `mops-conf-${code}-${eventDate.replace(/-/g, '')}`,
+              date: eventDate,
+              type: 'conference',
+              eventType: 'earnings',
+              source: 'mops',
+              canonicalSource: 'MOPS announcement',
+              title: `${resolveCompanyLabel(code, announcement?.name)} 法說會`,
+              detail: title,
+              stocks: [code],
+              status: 'pending',
+              pred: 'neutral',
+              predReason: '法說會結果待觀察',
+              catalystType: 'conference',
+              impact: 'high',
+              link: String(announcement?.link || '').trim() || MOPS_CONFERENCE_PAGE_URL,
+              marketSegment: 'calendar',
+            })
+          )
+          continue
+        }
+
         if (announcement?.type === 'shareholder') {
           const eventDate = extractIsoDateFromText(title, today) || dateKey
           if (!isIsoDateInWindow(eventDate, today, shiftDate(today, rangeDays))) continue
@@ -1225,7 +1747,7 @@ export async function fetchMopsDerivedEvents(
               code,
               date: dateKey,
               eventDate,
-              title: `${announcement?.name || code}(${code}) 股東會`,
+              title: `${resolveCompanyLabel(code, announcement?.name)} 股東會`,
               detail: title,
               source: 'mops-shareholder',
               eventType: 'shareholding-meeting',
@@ -1243,7 +1765,7 @@ export async function fetchMopsDerivedEvents(
             buildDerivedFinMindEvent({
               code,
               date: dateKey,
-              title: `${announcement?.name || code}(${code}) ${title}`,
+              title: `${resolveCompanyLabel(code, announcement?.name)} ${title}`,
               detail: title,
               source: 'shareholder-announcement',
               eventType: 'informational',
@@ -1264,7 +1786,7 @@ export async function fetchMopsDerivedEvents(
             buildDerivedFinMindEvent({
               code,
               date: dateKey,
-              title: `${announcement?.name || code}(${code}) ${title}`,
+              title: `${resolveCompanyLabel(code, announcement?.name)} ${title}`,
               detail: title,
               source: 'mops-shareholder',
               eventType: 'strategic',
@@ -1294,34 +1816,147 @@ export async function fetchMopsDerivedEvents(
     .filter(Boolean)
 }
 
+export function buildMofTradeReleaseEvents(html, today, rangeDays) {
+  const parsed = parseMofNextTradeRelease(html)
+  if (!parsed?.nextReleaseDate) return []
+  const endDate = shiftDate(today, rangeDays)
+  if (!isIsoDateInWindow(parsed.nextReleaseDate, today, endDate)) return []
+
+  return [
+    createCalendarEvent({
+      id: `mof-export-${parsed.nextReleaseDate}`,
+      date: parsed.nextReleaseDate,
+      time: parsed.nextReleaseTime || '16:00',
+      type: 'macro',
+      source: 'mof-calendar',
+      title: '財政部出口統計公布',
+      detail: '出口數字一更新，電子鏈、航運與景氣循環股通常會很快被重新定價。',
+      predReason: '財政部海關進出口貿易初步統計之下次發布日期',
+      catalystType: 'macro',
+      impact: 'high',
+      link: MOF_TRADE_NEWS_URL,
+      marketSegment: 'macro',
+    }),
+  ].filter(Boolean)
+}
+
 async function fetchMofTradeReleaseEvents(today, rangeDays, { signal = null } = {}) {
   try {
     const html = await fetchText(MOF_TRADE_NEWS_URL, 3500, signal)
-    const parsed = parseMofNextTradeRelease(html)
-    if (!parsed?.nextReleaseDate) return []
-    const endDate = shiftDate(today, rangeDays)
-    if (!isIsoDateInWindow(parsed.nextReleaseDate, today, endDate)) return []
-
-    return [
-      createCalendarEvent({
-        id: `mof-export-${parsed.nextReleaseDate}`,
-        date: parsed.nextReleaseDate,
-        time: parsed.nextReleaseTime || '16:00',
-        type: 'macro',
-        source: 'mof-calendar',
-        title: '財政部出口統計公布',
-        detail: '出口數字一更新，電子鏈、航運與景氣循環股通常會很快被重新定價。',
-        predReason: '財政部海關進出口貿易初步統計之下次發布日期',
-        catalystType: 'macro',
-        impact: 'high',
-        link: MOF_TRADE_NEWS_URL,
-        marketSegment: 'macro',
-      }),
-    ].filter(Boolean)
+    const events = buildMofTradeReleaseEvents(html, today, rangeDays)
+    return {
+      events,
+      status: events.length > 0 ? 'ok' : 'empty',
+      count: events.length,
+    }
   } catch (error) {
     if (isAbortError(error)) throw error
     console.warn('MOF trade release fetch error:', error.message)
-    return []
+    return {
+      events: [],
+      status: 'failed',
+      count: 0,
+      reason: toSafeSourceErrorReason(error),
+    }
+  }
+}
+
+async function fetchDgbasMacroSource(today, rangeDays, { signal = null } = {}) {
+  try {
+    const html = await fetchText(DGBAS_RELEASE_CALENDAR_URL, 3500, signal)
+    const events = buildDgbasMacroCalendarEvents(html, { today, rangeDays })
+    return {
+      events,
+      status: events.length > 0 ? 'ok' : 'empty',
+      count: events.length,
+    }
+  } catch (error) {
+    if (isAbortError(error)) throw error
+    console.warn('DGBAS calendar fetch error:', error.message)
+    return {
+      events: [],
+      status: 'failed',
+      count: 0,
+      reason: toSafeSourceErrorReason(error),
+    }
+  }
+}
+
+function buildMopsSourceStatus(mopsMeta, eventCount) {
+  if (!mopsMeta || mopsMeta.days === 0) {
+    return sourceStatusEntry('mops', { status: 'empty', count: eventCount })
+  }
+  const pureMaintenance =
+    mopsMeta.failedDays === 0 &&
+    mopsMeta.finmindMaintenanceDays === mopsMeta.days &&
+    mopsMeta.days > 0
+  const status =
+    eventCount > 0 ? 'ok' : mopsMeta.failedDays > 0 && !pureMaintenance ? 'failed' : 'empty'
+  return {
+    ...sourceStatusEntry('mops', {
+      status,
+      count: eventCount,
+      ...(mopsMeta.failedDays > 0
+        ? { reason: `failed_days:${mopsMeta.failedDays}/${mopsMeta.days}` }
+        : {}),
+    }),
+    days: mopsMeta.days,
+    failedDays: mopsMeta.failedDays,
+    finmindMaintenanceDays: mopsMeta.finmindMaintenanceDays,
+  }
+}
+
+function buildLocalSourceStatuses(revenueEvents, fixedEvents, dividendSeasonEvents) {
+  const holidayCount = fixedEvents.filter((event) => event?.source === 'market-holidays').length
+  const otherFixedCount = fixedEvents.length - holidayCount
+  return {
+    'revenue-calendar': sourceStatusEntry('revenue-calendar', {
+      status: revenueEvents.length > 0 ? 'ok' : 'empty',
+      count: revenueEvents.length,
+    }),
+    'fixed-calendar': sourceStatusEntry('fixed-calendar', {
+      status: otherFixedCount > 0 ? 'ok' : 'empty',
+      count: otherFixedCount,
+    }),
+    'market-holidays': sourceStatusEntry('market-holidays', {
+      status: holidayCount > 0 ? 'ok' : 'empty',
+      count: holidayCount,
+    }),
+    'dividend-season': sourceStatusEntry('dividend-season', {
+      status: dividendSeasonEvents.length > 0 ? 'ok' : 'empty',
+      count: dividendSeasonEvents.length,
+    }),
+  }
+}
+
+function buildSourcesListFromStatus(sourceStatus = {}) {
+  const active = []
+  for (const [key, entry] of Object.entries(sourceStatus)) {
+    if (LOCAL_SOURCE_KEYS.has(key)) {
+      if (key !== 'market-holidays') active.push(key)
+      else if (entry?.count > 0) active.push(key)
+      continue
+    }
+    if (entry?.count > 0) {
+      active.push(key)
+      if ((key === 'cbc-board' || key === 'cbc-fx') && !active.includes('cbc-calendar')) {
+        active.push('cbc-calendar')
+      }
+    }
+  }
+  return active
+}
+
+function getSettledSourceResult(result, sourceKey) {
+  if (result?.status === 'fulfilled' && result.value && Array.isArray(result.value.events)) {
+    return result.value
+  }
+  return {
+    events: [],
+    status: 'failed',
+    count: 0,
+    reason: toSafeSourceErrorReason(result?.reason),
+    label: EVENT_SOURCE_LABELS[sourceKey] || sourceKey,
   }
 }
 
@@ -1334,6 +1969,151 @@ function throwOnSettledAbort(results = []) {
 
 function getSettledEvents(result) {
   return result?.status === 'fulfilled' && Array.isArray(result.value) ? result.value : []
+}
+
+export async function collectFullCalendarEvents({
+  today = new Date(),
+  rangeDays = 30,
+  stockCodes = [],
+  req = null,
+  signal = null,
+  dataDir = '',
+  skipFixed = false,
+  skipFinMindNews = false,
+  maintenance = createFinMindMaintenanceTracker(),
+} = {}) {
+  const fixedLookaheadDays = Math.max(rangeDays, FIXED_EVENT_LOOKAHEAD_DAYS)
+  const revenueEvents = generateRevenueAnnouncementEvents(today, rangeDays, stockCodes)
+  const fixedEvents = skipFixed ? [] : generateFixedCalendarEvents(today, fixedLookaheadDays)
+  const dividendSeasonEvents = generateDividendSeasonEvents(today, fixedLookaheadDays, stockCodes)
+  const finmindNewsStatus = sourceStatusEntry('finmind-news', { status: 'empty', count: 0 })
+
+  const settled = await Promise.allSettled([
+    fetchDgbasMacroSource(today, fixedLookaheadDays, { signal }),
+    fetchCbcBoardMeetingEvents(today, fixedLookaheadDays, { signal }),
+    fetchCbcPressSources(today, fixedLookaheadDays, { signal }),
+    fetchFscAnnouncementEvents(today, fixedLookaheadDays, { signal }),
+    fetchTwseExRightsEvents(today, fixedLookaheadDays, stockCodes, { signal }),
+    loadPreannouncementCalendarEvents({
+      today,
+      rangeDays: fixedLookaheadDays,
+      stockCodes,
+      dataDir,
+    }),
+    fetchFinMindDividendEvents(today, fixedLookaheadDays, stockCodes, { signal, maintenance }),
+    fetchMofTradeReleaseEvents(today, fixedLookaheadDays, { signal }),
+    skipFinMindNews
+      ? Promise.resolve([])
+      : fetchFinMindDerivedEvents(stockCodes, {
+          today,
+          rangeDays,
+          signal,
+          maintenance,
+          statusOut: finmindNewsStatus,
+        }),
+    req
+      ? fetchMopsDerivedEvents(today, rangeDays, stockCodes, req, { signal, maintenance })
+      : Promise.resolve([]),
+  ])
+  throwOnSettledAbort(settled)
+  throwIfDetailAborted(signal)
+
+  const dgbasRes = getSettledSourceResult(settled[0], 'dgbas-calendar')
+  const cbcBoardRes = getSettledSourceResult(settled[1], 'cbc-board')
+  const cbcPressRes =
+    settled[2]?.status === 'fulfilled' && settled[2].value
+      ? settled[2].value
+      : {
+          news: {
+            events: [],
+            status: 'failed',
+            count: 0,
+            reason: toSafeSourceErrorReason(settled[2]?.reason),
+          },
+          fx: {
+            events: [],
+            status: 'failed',
+            count: 0,
+            reason: toSafeSourceErrorReason(settled[2]?.reason),
+          },
+        }
+  const fscRes = getSettledSourceResult(settled[3], 'fsc-rss')
+  const twseRes = getSettledSourceResult(settled[4], 'twse-ex-rights')
+  const preannRes = getSettledSourceResult(settled[5], 'preannouncements')
+  const fmDivRes =
+    settled[6]?.status === 'fulfilled' && settled[6].value
+      ? settled[6].value
+      : {
+          dividendEvents: [],
+          capitalReductionEvents: [],
+          dividendStatus: sourceStatusEntry('finmind-dividend', {
+            status: 'failed',
+            count: 0,
+            reason: toSafeSourceErrorReason(settled[6]?.reason),
+          }),
+          capitalReductionStatus: sourceStatusEntry('finmind-capital-reduction', {
+            status: 'failed',
+            count: 0,
+            reason: toSafeSourceErrorReason(settled[6]?.reason),
+          }),
+        }
+  const mofRes = getSettledSourceResult(settled[7], 'mof-calendar')
+  const finmindDerivedEvents = getSettledEvents(settled[8])
+  const mopsDerivedEvents = getSettledEvents(settled[9])
+
+  const allEvents = [
+    ...revenueEvents,
+    ...fixedEvents,
+    ...dgbasRes.events,
+    ...cbcBoardRes.events,
+    ...cbcPressRes.fx.events,
+    ...cbcPressRes.news.events,
+    ...fscRes.events,
+    ...twseRes.events,
+    ...preannRes.events,
+    ...fmDivRes.dividendEvents,
+    ...fmDivRes.capitalReductionEvents,
+    ...mofRes.events,
+    ...dividendSeasonEvents,
+    ...finmindDerivedEvents,
+    ...mopsDerivedEvents,
+  ]
+
+  const maintenancePayload = maintenance.payload()
+  const sourceStatus = {
+    ...buildLocalSourceStatuses(revenueEvents, fixedEvents, dividendSeasonEvents),
+    'dgbas-calendar': sourceStatusEntry('dgbas-calendar', dgbasRes),
+    'cbc-board': sourceStatusEntry('cbc-board', cbcBoardRes),
+    'cbc-fx': sourceStatusEntry('cbc-fx', cbcPressRes.fx),
+    'cbc-news': sourceStatusEntry('cbc-news', cbcPressRes.news),
+    'fsc-rss': sourceStatusEntry('fsc-rss', fscRes),
+    'twse-ex-rights': sourceStatusEntry('twse-ex-rights', twseRes),
+    preannouncements: sourceStatusEntry('preannouncements', preannRes),
+    'finmind-dividend': fmDivRes.dividendStatus,
+    'finmind-capital-reduction': fmDivRes.capitalReductionStatus,
+    'mof-calendar': sourceStatusEntry('mof-calendar', mofRes),
+    ...(skipFinMindNews ? {} : { 'finmind-news': finmindNewsStatus }),
+    ...(req
+      ? {
+          mops: buildMopsSourceStatus(
+            maintenancePayload.sourceStatus?.mops,
+            mopsDerivedEvents.length
+          ),
+        }
+      : {}),
+  }
+
+  return {
+    events: allEvents,
+    revenueEvents,
+    fixedEvents,
+    dividendSeasonEvents,
+    finmindDerivedEvents,
+    mopsDerivedEvents,
+    sourceStatus,
+    sources: buildSourcesListFromStatus(sourceStatus),
+    maintenancePayload,
+  }
 }
 
 function addGeneratedMetadata(events = [], generatedAt = new Date().toISOString()) {
@@ -1350,57 +2130,22 @@ async function buildDetailCalendarPayload(req, { code, rangeDays, signal }) {
   const today = new Date()
   const generatedAt = new Date().toISOString()
   const stockCodes = [code]
-  const fixedLookaheadDays = Math.max(rangeDays, FIXED_EVENT_LOOKAHEAD_DAYS)
-  const events = []
   const maintenance = createFinMindMaintenanceTracker()
 
   throwIfDetailAborted(signal)
-  events.push(...generateRevenueAnnouncementEvents(today, rangeDays, stockCodes))
-  events.push(...generateFixedCalendarEvents(today, fixedLookaheadDays))
-  events.push(...generateDividendSeasonEvents(today, fixedLookaheadDays, stockCodes))
-
-  const settled = await Promise.allSettled([
-    fetchText(DGBAS_RELEASE_CALENDAR_URL, 3500, signal).then((html) =>
-      buildDgbasMacroCalendarEvents(html, { today, rangeDays: fixedLookaheadDays })
-    ),
-    fetchCbcBoardMeetingEvents(today, fixedLookaheadDays, { signal }),
-    fetchCbcFxCalendarEvents(today, fixedLookaheadDays, { signal }),
-    fetchCbcAnnouncementEvents(today, fixedLookaheadDays, { signal }),
-    fetchFscAnnouncementEvents(today, fixedLookaheadDays, { signal }),
-    fetchFinMindDividendEvents(today, fixedLookaheadDays, stockCodes, { signal, maintenance }),
-    fetchMofTradeReleaseEvents(today, fixedLookaheadDays, { signal }),
-    fetchFinMindDerivedEvents(stockCodes, { today, rangeDays, signal, maintenance }),
-    fetchMopsDerivedEvents(today, rangeDays, stockCodes, req, { signal, maintenance }),
-  ])
-  throwOnSettledAbort(settled)
+  const bundle = await collectFullCalendarEvents({
+    today,
+    rangeDays,
+    stockCodes,
+    req,
+    signal,
+    maintenance,
+  })
   throwIfDetailAborted(signal)
 
-  const [
-    dgbasMacroEvents,
-    cbcBoardEvents,
-    cbcFxEvents,
-    cbcAnnouncementEvents,
-    fscAnnouncementEvents,
-    finmindDividendEvents,
-    mofTradeReleaseEvents,
-    finmindDerivedEvents,
-    mopsDerivedEvents,
-  ] = settled.map(getSettledEvents)
-
-  events.push(
-    ...dgbasMacroEvents,
-    ...cbcBoardEvents,
-    ...cbcFxEvents,
-    ...cbcAnnouncementEvents,
-    ...fscAnnouncementEvents,
-    ...finmindDividendEvents,
-    ...mofTradeReleaseEvents,
-    ...finmindDerivedEvents,
-    ...mopsDerivedEvents
-  )
-
-  const dedupedEvents = addGeneratedMetadata(events, generatedAt)
-  const finmindNewsEventCount = finmindDerivedEvents.length
+  const dedupedEvents = addGeneratedMetadata(bundle.events, generatedAt)
+  const finmindNewsEventCount = bundle.finmindDerivedEvents.length
+  const { sourceStatus: _ignoredMopsStatus, ...maintenanceFlags } = bundle.maintenancePayload
 
   return {
     success: true,
@@ -1423,20 +2168,9 @@ async function buildDetailCalendarPayload(req, { code, rangeDays, signal }) {
         },
       },
     },
-    ...maintenance.payload(),
-    sources: [
-      'revenue-calendar',
-      'fixed-calendar',
-      dgbasMacroEvents.length > 0 ? 'dgbas-calendar' : null,
-      cbcBoardEvents.length > 0 || cbcFxEvents.length > 0 ? 'cbc-calendar' : null,
-      cbcAnnouncementEvents.length > 0 ? 'cbc-news' : null,
-      fscAnnouncementEvents.length > 0 ? 'fsc-rss' : null,
-      finmindDividendEvents.length > 0 ? 'finmind-dividend' : null,
-      mofTradeReleaseEvents.length > 0 ? 'mof-calendar' : null,
-      'dividend-season',
-      finmindDerivedEvents.length > 0 ? 'finmind-news' : null,
-      mopsDerivedEvents.length > 0 ? 'mops' : null,
-    ].filter(Boolean),
+    ...maintenanceFlags,
+    sourceStatus: bundle.sourceStatus,
+    sources: bundle.sources,
     generatedAt,
   }
 }
@@ -1538,124 +2272,100 @@ export async function handler(req, res) {
 
   try {
     const today = new Date()
-    const events = []
     const generatedAt = new Date().toISOString()
 
-    // ── 1. 月營收公布日（每月 1-10 號，所有上市櫃公司） ──
-    const revenueEvents = generateRevenueAnnouncementEvents(today, rangeDays, stockCodes)
-    events.push(...revenueEvents)
-
-    // ── 2. 固定行事曆事件（FOMC、財報季） ──
-    const fixedEvents = generateFixedCalendarEvents(today, fixedLookaheadDays)
-    events.push(...fixedEvents)
-
-    // ── 3. 官方總經 / 央行 / 監理 calendar 與公告 ──
-    const emptySettled = { status: 'fulfilled', value: [] }
-    let dgbasMacroEvents = emptySettled
-    let cbcBoardEvents = emptySettled
-    let cbcFxEvents = emptySettled
-    let cbcAnnouncementEvents = emptySettled
-    let fscAnnouncementEvents = emptySettled
-    let finmindDividendEvents = emptySettled
-    let mofTradeReleaseEvents = emptySettled
-    let mopsDerivedEvents = emptySettled
-    let finmindDerivedEvents = emptySettled
-    const maintenance = createFinMindMaintenanceTracker()
-
     if (fastMode) {
-      ;[finmindDerivedEvents] = await Promise.allSettled([
-        fetchFinMindDerivedEvents(stockCodes, { today, rangeDays, maintenance }),
+      const maintenance = createFinMindMaintenanceTracker()
+      const revenueEvents = generateRevenueAnnouncementEvents(today, rangeDays, stockCodes)
+      const fixedEvents = generateFixedCalendarEvents(today, fixedLookaheadDays)
+      const dividendSeasonEvents = generateDividendSeasonEvents(
+        today,
+        fixedLookaheadDays,
+        stockCodes
+      )
+      const finmindNewsStatus = sourceStatusEntry('finmind-news', { status: 'empty', count: 0 })
+      const [finmindSettled, snapshotSettled] = await Promise.allSettled([
+        fetchFinMindDerivedEvents(stockCodes, {
+          today,
+          rangeDays,
+          maintenance,
+          statusOut: finmindNewsStatus,
+        }),
+        readDailyEventsSnapshot().catch(() => null),
       ])
-    } else {
-      ;[
-        dgbasMacroEvents,
-        cbcBoardEvents,
-        cbcFxEvents,
-        cbcAnnouncementEvents,
-        fscAnnouncementEvents,
-        finmindDividendEvents,
-        mofTradeReleaseEvents,
-        finmindDerivedEvents,
-        mopsDerivedEvents,
-      ] = await Promise.allSettled([
-        fetchText(DGBAS_RELEASE_CALENDAR_URL, 3500).then((html) =>
-          buildDgbasMacroCalendarEvents(html, { today, rangeDays: fixedLookaheadDays })
-        ),
-        fetchCbcBoardMeetingEvents(today, fixedLookaheadDays),
-        fetchCbcFxCalendarEvents(today, fixedLookaheadDays),
-        fetchCbcAnnouncementEvents(today, fixedLookaheadDays),
-        fetchFscAnnouncementEvents(today, fixedLookaheadDays),
-        fetchFinMindDividendEvents(today, fixedLookaheadDays, stockCodes, { maintenance }),
-        fetchMofTradeReleaseEvents(today, fixedLookaheadDays),
-        fetchFinMindDerivedEvents(stockCodes, { today, rangeDays, maintenance }),
-        fetchMopsDerivedEvents(today, rangeDays, stockCodes, req, { maintenance }),
-      ])
-    }
+      const finmindDerivedEvents = getSettledEvents(finmindSettled)
+      const snapshot =
+        snapshotSettled.status === 'fulfilled' && snapshotSettled.value
+          ? snapshotSettled.value
+          : null
+      const codeSet = new Set(stockCodes.map((c) => c.toUpperCase()))
+      const endDate = shiftDate(today, fixedLookaheadDays)
+      const snapshotEvents = (Array.isArray(snapshot?.events) ? snapshot.events : []).filter(
+        (event) => {
+          const eventDate = event?.eventDate || event?.date
+          if (!isIsoDateInWindow(eventDate, today, endDate)) return false
+          const eventStocks = Array.isArray(event?.stocks) ? event.stocks : []
+          if (eventStocks.length === 0) return true
+          if (codeSet.size === 0) return false
+          return eventStocks.some((entry) => {
+            const match = String(entry || '')
+              .toUpperCase()
+              .match(/\d{4,6}[A-Z]?L?/)
+            return match && codeSet.has(match[0])
+          })
+        }
+      )
 
-    for (const result of [
-      dgbasMacroEvents,
-      cbcBoardEvents,
-      cbcFxEvents,
-      cbcAnnouncementEvents,
-      fscAnnouncementEvents,
-      finmindDividendEvents,
-      mofTradeReleaseEvents,
-      finmindDerivedEvents,
-      mopsDerivedEvents,
-    ]) {
-      if (result.status === 'fulfilled') {
-        events.push(...(result.value || []))
+      const snapshotStatus =
+        snapshot?.sourceStatus && typeof snapshot.sourceStatus === 'object'
+          ? snapshot.sourceStatus
+          : {}
+      const sourceStatus = {
+        ...snapshotStatus,
+        ...buildLocalSourceStatuses(revenueEvents, fixedEvents, dividendSeasonEvents),
+        'finmind-news': finmindNewsStatus,
       }
+      const dedupedEvents = addGeneratedMetadata(
+        [
+          ...revenueEvents,
+          ...fixedEvents,
+          ...dividendSeasonEvents,
+          ...snapshotEvents,
+          ...finmindDerivedEvents,
+        ],
+        generatedAt
+      )
+      const { sourceStatus: _ignoredMopsStatus, ...maintenanceFlags } = maintenance.payload()
+
+      return res.status(200).json({
+        success: true,
+        events: dedupedEvents,
+        mode: 'fast',
+        sources: buildSourcesListFromStatus(sourceStatus),
+        sourceStatus,
+        ...maintenanceFlags,
+        generatedAt,
+      })
     }
 
-    // ── 4. 除權息旺季提醒（TWSE 預告失敗時至少保留季節提醒） ──
-    const dividendEvents = generateDividendSeasonEvents(today, fixedLookaheadDays, stockCodes)
-    events.push(...dividendEvents)
-
-    // ── 5. MOPS 事件衍生 / FinMind news-derived events ──
-
-    // 去重後按日期排序
-    const dedupedEvents = dedupeCalendarEvents(events).map((event) => ({
-      ...event,
-      eventDate: event?.eventDate || event?.date || null,
-      sourceUpdatedAt: String(event?.sourceUpdatedAt || generatedAt).trim() || generatedAt,
-    }))
-    dedupedEvents.sort((a, b) => a.date.localeCompare(b.date))
+    const maintenance = createFinMindMaintenanceTracker()
+    const bundle = await collectFullCalendarEvents({
+      today,
+      rangeDays,
+      stockCodes,
+      req,
+      maintenance,
+    })
+    const dedupedEvents = addGeneratedMetadata(bundle.events, generatedAt)
+    const { sourceStatus: _ignoredMopsStatus, ...maintenanceFlags } = bundle.maintenancePayload
 
     return res.status(200).json({
       success: true,
       events: dedupedEvents,
-      mode: fastMode ? 'fast' : 'full',
-      sources: [
-        'revenue-calendar',
-        'fixed-calendar',
-        dgbasMacroEvents.status === 'fulfilled' && dgbasMacroEvents.value?.length > 0
-          ? 'dgbas-calendar'
-          : null,
-        cbcBoardEvents.status === 'fulfilled' && cbcBoardEvents.value?.length > 0
-          ? 'cbc-calendar'
-          : null,
-        cbcAnnouncementEvents.status === 'fulfilled' && cbcAnnouncementEvents.value?.length > 0
-          ? 'cbc-news'
-          : null,
-        fscAnnouncementEvents.status === 'fulfilled' && fscAnnouncementEvents.value?.length > 0
-          ? 'fsc-rss'
-          : null,
-        finmindDividendEvents.status === 'fulfilled' && finmindDividendEvents.value?.length > 0
-          ? 'finmind-dividend'
-          : null,
-        mofTradeReleaseEvents.status === 'fulfilled' && mofTradeReleaseEvents.value?.length > 0
-          ? 'mof-calendar'
-          : null,
-        'dividend-season',
-        finmindDerivedEvents.status === 'fulfilled' && finmindDerivedEvents.value?.length > 0
-          ? 'finmind-news'
-          : null,
-        mopsDerivedEvents.status === 'fulfilled' && mopsDerivedEvents.value?.length > 0
-          ? 'mops'
-          : null,
-      ].filter(Boolean),
-      ...maintenance.payload(),
+      mode: 'full',
+      sources: bundle.sources,
+      sourceStatus: bundle.sourceStatus,
+      ...maintenanceFlags,
       generatedAt,
     })
   } catch (error) {
@@ -1697,40 +2407,51 @@ export function isDateInRange(dateStr, today, endDate) {
 }
 
 // ── 月營收公布日 ──
-export function generateRevenueAnnouncementEvents(today, rangeDays, stockCodes) {
+export function generateRevenueAnnouncementEvents(today, rangeDays, stockCodes = []) {
   const events = []
   const todayKey = resolveTaipeiDateKey(today)
   const endKey = addDateOnlyDays(todayKey, rangeDays)
   if (!todayKey || !endKey || endKey < todayKey) return events
-  let [year, month] = todayKey.split('-').map(Number)
+  let [year, month] = todayKey.split('-').map((part) => Number.parseInt(part, 10))
+  const holdingSummary = formatHoldingSummary(stockCodes)
 
   while (formatDateOnly(year, month, 1) <= endKey) {
-    // 每月 10 號是月營收公布截止日
-    const deadline = formatDateOnly(year, month, 10)
-    if (deadline && deadline >= todayKey && deadline <= endKey) {
+    // 每月 10 號是月營收公布法定截止日；遇週末或國定假日順延至次一營業日。
+    const nominalDeadline = formatDateOnly(year, month, 10)
+    const actualDeadline = resolveNextTaiwanBusinessDay(nominalDeadline, {
+      treatSettlementOnlyAsClosed: false,
+    })
+    if (actualDeadline && actualDeadline >= todayKey && actualDeadline <= endKey) {
       const previousMonth = new Date(Date.UTC(year, month - 2, 1))
       const monthLabel = `${previousMonth.getUTCFullYear()}/${String(
         previousMonth.getUTCMonth() + 1
       ).padStart(2, '0')}`
-      const deadlineLabel = `${month}/10`
+      const [, actMonth, actDay] = actualDeadline
+        .split('-')
+        .map((part) => Number.parseInt(part, 10))
+      const rolled = actualDeadline !== nominalDeadline
+      const baseDetail = rolled
+        ? `原定 ${month}/10，遇假日順延至 ${actMonth}/${actDay} 公布截止（如遇春節專案展延以主管機關公告為準）`
+        : `所有上市櫃公司 ${monthLabel} 月營收公布截止`
 
       events.push({
-        id: `rev-${deadline}`,
-        date: deadline,
+        id: `rev-${actualDeadline}`,
+        date: actualDeadline,
+        eventDate: actualDeadline,
         type: 'revenue',
         eventType: 'earnings',
         source: 'auto-calendar',
-        title: `${deadlineLabel} 公布｜${monthLabel} 月營收`,
-        detail:
-          stockCodes.length > 0
-            ? `${monthLabel} 月營收公布截止 · 關注持股：${stockCodes.join(', ')}`
-            : `所有上市櫃公司 ${monthLabel} 月營收公布截止`,
+        title: rolled
+          ? `${actMonth}/${actDay} 公布截止｜${monthLabel} 月營收（遇假日順延）`
+          : `${month}/10 公布｜${monthLabel} 月營收`,
+        detail: holdingSummary ? `${baseDetail} · 關注：${holdingSummary}` : baseDetail,
         stocks: stockCodes,
         status: 'pending',
         pred: 'neutral',
         predReason: '月營收是基本面追蹤的定期事件',
         catalystType: 'earnings',
         impact: 'medium',
+        link: MOPS_REVENUE_PAGE_URL,
       })
     }
     month += 1
@@ -1742,19 +2463,20 @@ export function generateRevenueAnnouncementEvents(today, rangeDays, stockCodes) 
   return events
 }
 
-// ── 固定行事曆（FOMC、央行、財報季） ──
+// ── 固定行事曆（FOMC、財報季、台股休市日） ──
 function generateFixedCalendarEvents(today, rangeDays) {
   return buildFixedCalendarEvents(resolveTaipeiDateKey(today), rangeDays)
 }
 
 // ── 除權息旺季提醒 ──
-export function generateDividendSeasonEvents(today, rangeDays, stockCodes) {
+export function generateDividendSeasonEvents(today, rangeDays, stockCodes = []) {
   const events = []
   const todayKey = resolveTaipeiDateKey(today)
   const endKey = addDateOnlyDays(todayKey, rangeDays)
   if (!todayKey || !endKey || endKey < todayKey) return events
-  const startYear = Number(todayKey.slice(0, 4))
-  const endYear = Number(endKey.slice(0, 4))
+  const startYear = Number.parseInt(todayKey.slice(0, 4), 10)
+  const endYear = Number.parseInt(endKey.slice(0, 4), 10)
+  const holdingSummary = formatHoldingSummary(stockCodes)
 
   for (let year = startYear; year <= endYear; year += 1) {
     const divStart = `${year}-07-01`
@@ -1762,20 +2484,21 @@ export function generateDividendSeasonEvents(today, rangeDays, stockCodes) {
       events.push({
         id: `div-season-${year}`,
         date: divStart,
+        eventDate: divStart,
         type: 'dividend',
         eventType: 'ex-dividend',
         source: 'auto-calendar',
         title: `${year} 除權息旺季開始`,
-        detail:
-          stockCodes.length > 0
-            ? `關注持股 ${stockCodes.join(', ')} 的除權息日程與填息機率`
-            : '7-8 月為台股除權息旺季，留意高股息股填息表現',
+        detail: holdingSummary
+          ? `7-8 月為台股除權息旺季，關注 ${holdingSummary} 的除權息日程與填息表現`
+          : '7-8 月為台股除權息旺季，留意高股息股填息表現',
         stocks: stockCodes,
         status: 'pending',
         pred: 'neutral',
         predReason: '除權息旺季，需個別評估填息機率',
         catalystType: 'dividend',
         impact: 'medium',
+        link: TWSE_EX_RIGHTS_PAGE_URL,
       })
     }
   }
@@ -1783,24 +2506,18 @@ export function generateDividendSeasonEvents(today, rangeDays, stockCodes) {
 }
 
 // ── MOPS 法說會事件 ──
-// 2026-06-09 fix: extend the lookback window so recent past conferences (within
-// MOPS_CONFERENCE_BACKWARD_DAYS days) also show up in 情報頁. Pre-fix the loop
-// only iterated `i = 0..checkDays-1` (future only) so any 法說 that already
-// happened was structurally invisible — not just for a single stock, every
-// holding suffered the same gap. Now walks past 30 days + future 7 days,
-// classifies past events as `status: 'completed'`, and parallelizes per-day
-// MOPS fetches via Promise.allSettled to mirror `fetchMopsDerivedEvents` so
-// sequential blocking no longer caps TTFB.
-export const MOPS_CONFERENCE_FORWARD_DAYS = 7
+export const MOPS_CONFERENCE_FORWARD_DAYS = 30
 export const MOPS_CONFERENCE_BACKWARD_DAYS = 30
-export async function fetchMopsConferenceEvents(today, rangeDays, stockCodes, req) {
+export async function fetchMopsConferenceEvents(
+  today,
+  rangeDays,
+  stockCodes,
+  req,
+  { maintenance = null, onDayOutcome = null } = {}
+) {
   if (stockCodes.length === 0) return []
 
   const todayIso = resolveTaipeiDateKey(today)
-  // Caller may explicitly pass rangeDays=0 to suppress the future window
-  // (lookback-only mode); preserve that intent (Qwen R5). Non-finite values
-  // fall back to the default forward bound; positive values are capped to
-  // the bound.
   const forward = (() => {
     if (rangeDays === 0) return 0
     const numeric = Number(rangeDays)
@@ -1823,13 +2540,25 @@ export async function fetchMopsConferenceEvents(today, rangeDays, stockCodes, re
       const mopsParams = new URLSearchParams({ date: dateStr })
       if (stockCodes.length > 0) mopsParams.set('codes', stockCodes.join(','))
       const mopsUrl = `${origin}/api/mops-announcements?${mopsParams.toString()}`
-      const mopsRes = await fetch(mopsUrl, {
+      const mopsRes = await (req?.internalFetch ?? fetch)(mopsUrl, {
         signal: AbortSignal.timeout(3000),
         headers: buildInternalAuthHeaders(),
       })
-      if (!mopsRes.ok) return []
+      if (!mopsRes.ok) {
+        maintenance?.noteMops({ failed: true })
+        onDayOutcome?.({ date: dateIso, status: 'failed' })
+        return []
+      }
 
       const mopsData = await mopsRes.json()
+      maintenance?.noteMops({
+        failed: mopsData?.fallbackReason === 'mops-failed',
+        finmindMaintenance: mopsData?.finmindMaintenance || null,
+      })
+      onDayOutcome?.({
+        date: dateIso,
+        status: mopsData?.fallbackReason === 'mops-failed' ? 'failed' : 'ok',
+      })
       const announcements = mopsData.announcements || []
       const relevant = announcements.filter(
         (a) => a.type === 'conference' && (stockCodes.length === 0 || stockCodes.includes(a.code))
@@ -1838,23 +2567,23 @@ export async function fetchMopsConferenceEvents(today, rangeDays, stockCodes, re
       return relevant.map((ann) => ({
         id: `mops-conf-${ann.code}-${dateStr}`,
         date: dateIso,
+        eventDate: dateIso,
         type: 'conference',
         eventType: 'earnings',
         source: 'mops',
-        title: `${ann.name}(${ann.code}) 法說會`,
+        title: `${resolveCompanyLabel(ann.code, ann.name)} 法說會`,
         detail: ann.title,
         stocks: [ann.code],
         status: isPast ? 'completed' : 'pending',
-        // Past events have no forward-looking prediction semantics — null pred
-        // prevents downstream UI / ML pipelines from treating a finished event
-        // as still-pending sentiment (Qwen R5 data-hallucination guard).
         pred: isPast ? null : 'neutral',
         predReason: isPast ? '法說會已舉行' : '法說會結果待觀察',
         catalystType: 'conference',
         impact: 'high',
+        link: String(ann.link || '').trim() || MOPS_CONFERENCE_PAGE_URL,
       }))
     } catch {
-      // Skip failed dates silently
+      maintenance?.noteMops({ failed: true })
+      onDayOutcome?.({ date: dateIso, status: 'failed' })
       return []
     }
   })
@@ -1896,24 +2625,71 @@ export async function fetchFinMindNewsEvents(today, rangeDays, stockCodes, req) 
   return dedupeCalendarEvents(events)
 }
 
-function buildCalendarEventDedupeKey(event) {
-  return [
-    String(event?.date || ''),
-    String(event?.eventType || event?.type || ''),
-    String(event?.title || ''),
-    (Array.isArray(event?.stocks) ? event.stocks : []).join(','),
-  ].join('|')
+function sourcePriority(source) {
+  return SOURCE_MERGE_PRIORITY[String(source || '').toLowerCase()] || 0
+}
+
+function hasCompanyNameInTitle(title) {
+  return /[\u4e00-\u9fffA-Za-z]+\s*\(\d{4,6}[A-Z]?L?\)/.test(String(title || ''))
+}
+
+function mergeDuplicateEvents(existing, incoming) {
+  const existingEstimated = isEstimatedCalendarEvent(existing)
+  const incomingEstimated = isEstimatedCalendarEvent(incoming)
+  let primary
+  let secondary
+  if (existingEstimated !== incomingEstimated) {
+    // Official dated record always supersedes an estimated fallback record.
+    primary = incomingEstimated ? existing : incoming
+    secondary = primary === incoming ? existing : incoming
+  } else {
+    const existingRank = sourcePriority(existing?.source)
+    const incomingRank = sourcePriority(incoming?.source)
+    primary = incomingRank > existingRank ? incoming : existing
+    secondary = primary === incoming ? existing : incoming
+  }
+
+  const title = hasCompanyNameInTitle(primary?.title)
+    ? primary.title
+    : hasCompanyNameInTitle(secondary?.title)
+      ? secondary.title
+      : primary?.title || secondary?.title || ''
+
+  return {
+    ...secondary,
+    ...primary,
+    title,
+    detail: primary?.detail || secondary?.detail || '',
+    link: primary?.link || secondary?.link || '',
+    time: primary?.time || secondary?.time || '',
+    canonicalSource: primary?.canonicalSource || secondary?.canonicalSource || null,
+    cashDividend: primary?.cashDividend ?? secondary?.cashDividend ?? null,
+    stockDividend: primary?.stockDividend ?? secondary?.stockDividend ?? null,
+    dividendYear: primary?.dividendYear ?? secondary?.dividendYear ?? null,
+    announcementDate: primary?.announcementDate ?? secondary?.announcementDate ?? null,
+    reasonForCapitalReduction:
+      primary?.reasonForCapitalReduction ?? secondary?.reasonForCapitalReduction ?? null,
+    postReductionReferencePrice:
+      primary?.postReductionReferencePrice ?? secondary?.postReductionReferencePrice ?? null,
+    souvenir: primary?.souvenir || secondary?.souvenir || '',
+  }
 }
 
 export function dedupeCalendarEvents(events) {
-  const seen = new Set()
+  const indexByKey = new Map()
   const rows = []
 
   for (const event of Array.isArray(events) ? events : []) {
-    const key = buildCalendarEventDedupeKey(event)
-    if (!key || seen.has(key)) continue
-    seen.add(key)
-    rows.push(event)
+    if (!event) continue
+    const key = buildCanonicalEventSemanticKey(event)
+    if (!key) continue
+    const existingIndex = indexByKey.get(key)
+    if (existingIndex == null) {
+      indexByKey.set(key, rows.length)
+      rows.push(event)
+      continue
+    }
+    rows[existingIndex] = mergeDuplicateEvents(rows[existingIndex], event)
   }
 
   return rows

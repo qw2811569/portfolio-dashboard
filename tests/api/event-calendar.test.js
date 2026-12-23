@@ -979,9 +979,9 @@ describe('fetchMopsConferenceEvents · backward + forward MOPS conference lookba
 
   it('catches a conference exactly MOPS_CONFERENCE_FORWARD_DAYS - 1 days ahead (boundary upper)', async () => {
     const today = new Date('2026-06-09T00:00:00.000Z')
-    expect(MOPS_CONFERENCE_FORWARD_DAYS).toBe(7)
-    const futureDateStr = '20260615'
-    const futureIso = '2026-06-15'
+    expect(MOPS_CONFERENCE_FORWARD_DAYS).toBe(30)
+    const futureDateStr = '20260708'
+    const futureIso = '2026-07-08'
 
     global.fetch = vi.fn(async (url) => {
       if (String(url).includes(`date=${futureDateStr}`)) {
@@ -1099,7 +1099,7 @@ describe('fetchMopsConferenceEvents · backward + forward MOPS conference lookba
     expect(typeof MOPS_CONFERENCE_BACKWARD_DAYS).toBe('number')
     expect(MOPS_CONFERENCE_BACKWARD_DAYS).toBeGreaterThanOrEqual(30)
     expect(typeof MOPS_CONFERENCE_FORWARD_DAYS).toBe('number')
-    expect(MOPS_CONFERENCE_FORWARD_DAYS).toBeGreaterThanOrEqual(7)
+    expect(MOPS_CONFERENCE_FORWARD_DAYS).toBeGreaterThanOrEqual(30)
   })
 })
 

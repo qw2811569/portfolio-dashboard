@@ -20,13 +20,24 @@ const SEPARATOR = '\uE001'
 
 const NUMBER = '\\d+(?:\\.\\d+)?|\\.\\d+'
 const CURRENCY = '(?:NT\\$|NTD|TWD|\\$)'
-const LOT_UNIT = '張|lots?(?![a-z])'
+// 張 must not swallow the first character of 張數.
+const LOT_UNIT = '張(?!數)|lots?(?![a-z])'
 const THOUSAND_SHARE_UNIT = '[千仟]股'
-// 股 must not swallow the first character of 股價 / 股票 / 股數.
-const SHARE_UNIT = '股(?![價票數利息])|shares?(?![a-z])'
+// 股 must not swallow the first character of 股價 / 股票 / 股數 / 股份.
+const SHARE_UNIT = '股(?![價票數利息份])|shares?(?![a-z])'
 const QTY_UNIT = `${LOT_UNIT}|${THOUSAND_SHARE_UNIT}|${SHARE_UNIT}`
+// 1張, 1 (張). An opening bracket only counts when the unit is all there is inside it.
+const UNIT_AFTER_FIGURE = `\\s*(?:[([]\\s*(?=(?:${QTY_UNIT})\\s*[)\\]]))?(${QTY_UNIT})(?:\\s*[)\\]])?`
+// One numeral in front of a unit is read (兩張). Anything longer, or a half, is refused. 零 is left out:
+// 零股 is a kind of trade.
+const CHINESE_DIGITS = '一二三四五六七八九十'
+const CHINESE_NUMERAL = '[〇○一二兩三四五六七八九十廿卅百千仟萬半幾壹貳參肆伍陸柒捌玖拾佰]'
 // 元 is a price unit only when it ends the figure. "元大台灣50 元大證券" must not read as 50 元.
 const YUAN = '(?:元|塊)(?=$|[^\\u3400-\\u9fff]|整|共|成交|買|賣|手續|稅|金額|合計|總)'
+
+const PAIR_REASON = '分不出哪個是股數、哪個是價格，請寫成 1000股 950元'
+const NO_CODE_REASON = '沒有股票代號'
+const UNSURE_CODE_REASON = '看不出哪個數字是股票代號'
 
 const SHORT_SALE = /融券|借券|券賣|券買|先賣/
 const TRADE_KIND = '盤中零股|盤後零股|現股|零股|整股|普通股|盤後|盤中|定盤|融資|當沖|現沖'
@@ -75,6 +86,11 @@ function tidy(value) {
   return Math.round(value * 10000) / 10000
 }
 
+/** 張, lot and 千股 are 1000 shares. @param {string} unit */
+function isLotUnit(unit) {
+  return !new RegExp(`^(?:${SHARE_UNIT})`, 'i').test(unit)
+}
+
 /** @param {number[]} values */
 function distinct(values) {
   return values.filter((value, index) => values.indexOf(value) === index)
@@ -100,10 +116,11 @@ function take(text, pattern, onMatch) {
 
 /**
  * Turn commas into either "part of a number" or "separator". Returns null when a comma could be
- * both, or groups digits wrongly: guessing there changes the size of a trade.
+ * both, or groups digits wrongly: guessing there changes the size of a trade. `groupedStarts` holds
+ * where the figures written with thousands separators begin: such a figure is never a stock code.
  *
  * @param {string} line
- * @returns {string | null}
+ * @returns {{ text: string, groupedStarts: Set<number> } | null}
  */
 function resolveCommas(line) {
   const isCommaDelimited = /[^\d\s],\S|\S,[^\d\s]|\d{4,},/.test(line)
@@ -113,6 +130,9 @@ function resolveCommas(line) {
     .replace(/,(?!\d)|(?<!\d),/g, SEPARATOR)
 
   let ambiguous = false
+  let removed = 0
+  /** @type {Set<number>} */
+  const groupedStarts = new Set()
   text = text.replace(/\d+(?:,\d+)+(?:\.\d+)?/g, (figure, offset) => {
     const isThousands = /^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(figure)
     const before = text.slice(0, offset)
@@ -126,9 +146,12 @@ function resolveCommas(line) {
       ambiguous = true
       return figure
     }
-    return figure.replace(/,/g, '')
+    const digits = figure.replace(/,/g, '')
+    groupedStarts.add(offset - removed)
+    removed += figure.length - digits.length
+    return digits
   })
-  return ambiguous ? null : text.replaceAll(SEPARATOR, ' ')
+  return ambiguous ? null : { text: text.replaceAll(SEPARATOR, ' '), groupedStarts }
 }
 
 /**
@@ -154,15 +177,6 @@ function readBareNumbers(text) {
   }))
 }
 
-/**
- * Nothing but spaces and punctuation between two positions: no name and nothing already taken.
- *
- * @param {string} text @param {number} from @param {number} to
- */
-function isAdjacent(text, from, to) {
-  return /^[^\p{L}\p{N}\uE000]*$/u.test(text.slice(from, to))
-}
-
 /** @param {number} amount @param {number} expected */
 function isSameAmount(amount, expected) {
   return Math.abs(amount - expected) <= Math.max(1, expected * 0.01)
@@ -174,13 +188,51 @@ function hasUnread(text) {
 }
 
 /**
+ * Which bare number is the quantity and which the price, or null when the line allows both readings.
+ * Only a header, decimals (a price has them, a number of shares does not) or a leading minus (a sale)
+ * settle it. A total does not: 1000 x 950 and 950 x 1000 give the same one.
+ *
+ * @param {string} text
+ * @param {NumberToken[]} bare
+ * @param {string[] | null} columnOrder
+ * @returns {{ quantity: NumberToken, price: NumberToken } | null}
+ */
+function pairBareNumbers(text, bare, columnOrder) {
+  if (columnOrder?.length === bare.length) {
+    return { quantity: bare[columnOrder.indexOf('qty')], price: bare[columnOrder.indexOf('price')] }
+  }
+  const [first, second] = bare
+  if (/[\p{L}\p{N}]/u.test(text.slice(first.end, second.start))) return null
+  if (bare.slice(1).some((token) => token.value < 0)) return null
+  const isWhole = (/** @type {NumberToken} */ token) => !token.text.includes('.')
+  if (bare.length === 2 && first.value < 0 && isWhole(first)) {
+    return { quantity: first, price: second }
+  }
+  const withDecimals = bare.filter((token) => !isWhole(token))
+  if (withDecimals.length !== 1) return null
+  const [price] = withDecimals
+  const whole = bare.filter(isWhole)
+  // With more than two numbers, the quantity is the one whose total is on the line as well.
+  const quantities =
+    whole.length === 1
+      ? whole
+      : whole.filter((token) =>
+          whole.some(
+            (other) => other !== token && isSameAmount(other.value, token.value * price.value)
+          )
+        )
+  return quantities.length === 1 ? { quantity: quantities[0], price } : null
+}
+
+/**
  * `isCertain` means the line itself says this is the code (brackets, a label, .TW) or the code leads
  * the line. Otherwise a quantity such as 1250 could have been taken for one.
  *
  * @param {string} text
+ * @param {Set<number>} groupedStarts
  * @returns {{ start: number, end: number, code: string, isCertain: boolean } | null}
  */
-function findCode(text) {
+function findCode(text, groupedStarts) {
   const explicit = [
     /[([【「<]\s*(\d{4,6}[a-z]?)(?:\.two?)?\s*[)\]】」>]/i,
     /(?:代號|代碼|股號)\s*:?\s*(\d{4,6}[a-z]?)(?![\da-z.,%])/i,
@@ -188,8 +240,8 @@ function findCode(text) {
   ]
   for (const pattern of explicit) {
     const match = text.match(pattern)
-    if (match) {
-      const start = match.index ?? 0
+    const start = match?.index ?? 0
+    if (match && !groupedStarts.has(start + match[0].indexOf(match[1]))) {
       return { start, end: start + match[0].length, code: match[1].toUpperCase(), isCertain: true }
     }
   }
@@ -197,6 +249,7 @@ function findCode(text) {
     // 1000, 2000, 10000: a round quantity, never a listed code.
     if (/^[1-9]0{3,}$/.test(match[1])) continue
     const start = match.index ?? 0
+    if (groupedStarts.has(start)) continue
     const isCertain = !hasUnread(text.slice(0, start))
     return { start, end: start + match[0].length, code: match[1].toUpperCase(), isCertain }
   }
@@ -267,11 +320,35 @@ function takeAction(text) {
 }
 
 /**
+ * The column names above a pasted table (代號 名稱 買賣 價格 股數). `columnOrder` lists the columns that
+ * hold numbers. Each name has to stand on its own, so a sentence that mentions both is not a header.
+ *
+ * @param {string} line
+ * @returns {{ columnOrder: string[], isLots: boolean | null } | null}
+ */
+export function readTradeTextHeader(line) {
+  if (/\d/.test(line)) return null
+  const columns = line.split(/[\s|]+/).map((column) => {
+    const label = column.replace(/[([].*$/, '')
+    if (/^(?:成交)?(?:股數|張數|數量)$/.test(label)) return { kind: 'qty', column }
+    if (/^(?:成交)?(?:均價|價格|單價|價位|股價|價)$/.test(label)) return { kind: 'price', column }
+    const isNumber = /委託|未成交|剩餘|庫存|金額|價|費|稅|淨|應[收付]|損益|成本|總|計/.test(label)
+    return { kind: isNumber ? 'other' : '', column }
+  })
+  const columnOrder = columns.map(({ kind }) => kind).filter(Boolean)
+  const [quantity, ...moreQuantities] = columns.filter(({ kind }) => kind === 'qty')
+  const prices = columns.filter(({ kind }) => kind === 'price')
+  if (!quantity || moreQuantities.length > 0 || prices.length !== 1) return null
+  const isLots = /張數|[([](?:張|[千仟]股)[)\]]/.test(quantity.column)
+  return { columnOrder, isLots: isLots || (/股數/.test(quantity.column) ? false : null) }
+}
+
+/**
  * @param {string} rawLine a line already put through normalizeTradeNumericText, without its date
- * @param {{ bareQtyIsLots?: boolean }} [options]
+ * @param {{ bareQtyIsLots?: boolean, columnOrder?: string[] | null }} [options] what the header says
  * @returns {TradeLineRead | UnreadableLine | IgnoredLine}
  */
-export function readTradeTextLine(rawLine, { bareQtyIsLots = false } = {}) {
+export function readTradeTextLine(rawLine, { bareQtyIsLots = false, columnOrder = null } = {}) {
   const line = String(rawLine || '')
   const hasDigit = /\d/.test(line)
   const hasActionWord = /[買賣]|(?<![a-z])(?:buy|bought|sell|sold)(?![a-z])/i.test(
@@ -283,7 +360,7 @@ export function readTradeTextLine(rawLine, { bareQtyIsLots = false } = {}) {
 
   const withoutCommas = resolveCommas(line)
   if (withoutCommas == null) return unreadable('數字裡的逗號看不出是千分位還是分隔')
-  let text = withoutCommas
+  let { text } = withoutCommas
 
   // 1. Things that carry digits but are never a price or a quantity.
   text = take(text, /^\s*(?:\(?\d{1,2}[.)、]|[-*•·])\s*(?=\D)/g)
@@ -343,38 +420,61 @@ export function readTradeTextLine(rawLine, { bareQtyIsLots = false } = {}) {
   const direction = takeAction(text)
   if (direction.isMixed) return unreadable('同一行有買也有賣，請分成兩行')
   text = direction.text
+  const withFigures = text
 
   // 4. Quantity, when it says what it is.
   /** @type {number[]} */
   const quantities = []
   let usedLotHeader = false
+  // 1000 x 950 and 1000*950 are two bare numbers: the sign does not say which one is the quantity.
+  text = text.replace(/(?<=[\d\s股張元塊)\]\uE000])[x×*](?=\s*(?:[@$\d]|NT))/gi, ' ')
+  const isMultiplied = text !== withFigures
+  let lineUnit = ''
+  text = take(
+    text,
+    new RegExp(`(?:交易)?單位\\s*:?\\s*[([]?\\s*(${QTY_UNIT})\\s*[)\\]]?`, 'gi'),
+    (match) => {
+      lineUnit = match[1]
+    }
+  )
   /** @param {string} figure @param {string} unit @param {boolean} [labelIsLots] */
   const addQuantity = (figure, unit, labelIsLots = false) => {
-    const isLots = unit ? !new RegExp(`^(?:${SHARE_UNIT})`, 'i').test(unit) : labelIsLots
+    const isLots = unit ? isLotUnit(unit) : labelIsLots
     quantities.push(tidy(readFigure(figure) * (isLots ? SHARES_PER_LOT : 1)))
   }
   text = take(
     text,
     new RegExp(
-      `(?:成交)?(股數|張數|數量)(?:\\((張|股)\\))?\\s*:?\\s*([-+]?(?:${NUMBER}))\\s*(${QTY_UNIT})?`,
+      `(?:成交)?(股數|張數|數量)(?:\\s*[([]\\s*(${QTY_UNIT})\\s*[)\\]])?\\s*:?\\s*([-+]?(?:${NUMBER}))(?:${UNIT_AFTER_FIGURE})?`,
       'gi'
     ),
     (match) => {
-      const unit = match[4] || match[2] || ''
+      const unit = match[4] || match[2] || (match[1] === '張數' ? '' : lineUnit)
       if (!unit && match[1] === '數量' && bareQtyIsLots) usedLotHeader = true
       addQuantity(match[3], unit, match[1] === '張數' || (match[1] === '數量' && bareQtyIsLots))
     }
   )
   text = take(
     text,
-    new RegExp(`(?<![\\d.,])([-+]?(?:${NUMBER}))\\s*(${QTY_UNIT})`, 'gi'),
+    new RegExp(`(?<![\\d.,])([-+]?(?:${NUMBER}))${UNIT_AFTER_FIGURE}`, 'gi'),
     (match) => {
       addQuantity(match[1], match[2])
     }
   )
   text = take(
     text,
-    new RegExp(`(?<![a-z])(?:qty|quantity|x)\\s*:?\\s*([-+]?(?:${NUMBER}))(?![\\d.])`, 'gi'),
+    new RegExp(`(?<![\\p{L}\\p{N}])([兩${CHINESE_DIGITS}])\\s*(${QTY_UNIT})`, 'giu'),
+    (match) => {
+      addQuantity(String(match[1] === '兩' ? 2 : CHINESE_DIGITS.indexOf(match[1]) + 1), match[2])
+    }
+  )
+  // 十二張, 半張, 3萬股, 1張半: whatever number is left over is not the quantity.
+  if (new RegExp(`${CHINESE_NUMERAL}\\s*(?:${QTY_UNIT})|\\uE000半(?!\\p{L})`, 'iu').test(text)) {
+    return unreadable('數量請用阿拉伯數字寫，例如 2張 或 500股')
+  }
+  text = take(
+    text,
+    new RegExp(`(?<![a-z])(?:qty|quantity)\\s*:?\\s*([-+]?(?:${NUMBER}))(?![\\d.])`, 'gi'),
     (match) => {
       addQuantity(match[1], '')
     }
@@ -390,7 +490,7 @@ export function readTradeTextLine(rawLine, { bareQtyIsLots = false } = {}) {
   text = take(
     text,
     new RegExp(
-      `(?:成交均價|成交價格?|成交單價|均價|單價|價格|股價|價位|每股|價|(?<![a-z])(?:price|at)|@)${labelled}\\s*元?`,
+      `(?:成交均價|成交價格?|成交單價|均價|單價|價格|股價|價位|每股|價|(?<![a-z])(?:price|at)|@)(?:\\s*\\(元\\))?${labelled}\\s*(?:元|\\(元\\))?`,
       'gi'
     ),
     (match) => {
@@ -412,10 +512,11 @@ export function readTradeTextLine(rawLine, { bareQtyIsLots = false } = {}) {
       'g'
     )
   )
-  const code = findCode(text)
-  if (!code) return unreadable('沒有股票代號')
+  const code = findCode(text, withoutCommas.groupedStarts)
+  if (!code) return unreadable(NO_CODE_REASON)
   const stock = findName(text, code)
   const codeRead = code.code
+  const hasFigureBeforeCode = /\d/.test(withFigures.slice(0, code.start))
   text = text.slice(0, code.start) + TAKEN.repeat(code.end - code.start) + text.slice(code.end)
   if (stock.name) {
     text =
@@ -434,12 +535,29 @@ export function readTradeTextLine(rawLine, { bareQtyIsLots = false } = {}) {
   // "台積電 1200 950 1140000" has no code: 1200 is the quantity, not a stock.
   if (!code.isCertain && qty == null && bare.length >= 2) {
     if (isSameAmount(bare[1].value, readFigure(codeRead) * bare[0].value)) {
-      return unreadable('沒有股票代號')
+      return unreadable(NO_CODE_REASON)
     }
   }
 
   const statedPrices = distinct(labelledPrices)
   const otherMoney = distinct(moneyFigures)
+  // A total is not a code either. A short code in front of the figures may match by chance.
+  if (hasFigureBeforeCode || /^[1-9]\d{5}$/.test(codeRead)) {
+    const figures = [...quantities, ...statedPrices, ...otherMoney, ...bare.map((t) => t.value)]
+    const isTotal = figures.some((figure, index) =>
+      figures.slice(index + 1).some((other) => isSameAmount(readFigure(codeRead), figure * other))
+    )
+    if (isTotal) return unreadable(NO_CODE_REASON)
+  }
+  // "台積電 買進 950 元 1000 股 1354": the line names a stock elsewhere, and this is a fee.
+  if (
+    !code.isCertain &&
+    !stock.name &&
+    hasFigureBeforeCode &&
+    /\p{L}/u.test(text.slice(0, code.start))
+  ) {
+    return unreadable(UNSURE_CODE_REASON)
+  }
   if (statedPrices.length === 1) price = statedPrices[0]
   if (statedPrices.length === 0 && otherMoney.length === 1) price = otherMoney[0]
 
@@ -449,18 +567,28 @@ export function readTradeTextLine(rawLine, { bareQtyIsLots = false } = {}) {
     if (price != null) {
       if (bare.length === 1) quantityToken = bare[0]
       else if (bare.length > 1) notes.push('有好幾個數字，看不出哪個是股數')
-    } else if (bare.length > 0) {
-      quantityToken = bare[0]
-      const next = bare[1]
-      if (next && isAdjacent(text, bare[0].end, next.start)) {
-        price = next.value
-        bare = bare.filter((token) => token !== next)
+    } else if (bare.length === 1) {
+      // Shares come whole, so a lone figure with decimals can only be the price.
+      if (bare[0].text.includes('.')) {
+        price = bare[0].value
+        bare = []
+      } else {
+        quantityToken = bare[0]
+        notes.push('只有一個數字，先當成股數，請核對')
       }
+    } else if (bare.length > 1) {
+      const pair = pairBareNumbers(text, bare, columnOrder)
+      if (!pair) return unreadable(PAIR_REASON)
+      quantityToken = pair.quantity
+      price = pair.price.value
+      bare = bare.filter((token) => token !== pair.price)
     }
     if (quantityToken) {
       const used = quantityToken
-      qty = tidy(used.value * (bareQtyIsLots ? SHARES_PER_LOT : 1))
-      usedLotHeader = bareQtyIsLots
+      const isLots = lineUnit ? isLotUnit(lineUnit) : bareQtyIsLots
+      qty = tidy(used.value * (isLots ? SHARES_PER_LOT : 1))
+      if (!Number.isInteger(qty)) return unreadable('股數不是整數，請寫成 1000股 950元')
+      usedLotHeader = isLots && !lineUnit
       bare = bare.filter((token) => token !== used)
     }
   } else if (price == null && statedPrices.length === 0 && otherMoney.length === 0) {
@@ -503,7 +631,7 @@ export function readTradeTextLine(rawLine, { bareQtyIsLots = false } = {}) {
   // Something is missing and the code did not lead the line: what looks like a code may be the
   // quantity or the price ("台積電 1250 1張"). Do not offer a stock that may not exist.
   if (!code.isCertain && (shares == null || unitPrice == null)) {
-    return unreadable('看不出哪個數字是股票代號')
+    return unreadable(UNSURE_CODE_REASON)
   }
   if (!direction.hasWord && !isSignedSell && (shares == null || unitPrice == null)) {
     return unreadable('讀不出買賣、股數和成交價')
@@ -518,6 +646,8 @@ export function readTradeTextLine(rawLine, { bareQtyIsLots = false } = {}) {
   const unexplained = [...bare.map((token) => token.value), ...otherMoney].filter(
     (value) => !isExplained(value)
   )
+  // 1張 x 2 @950: the number left over changes the size of the trade.
+  if (isMultiplied && unexplained.length > 0) return unreadable(PAIR_REASON)
   // Every free-standing number is accounted for above; what is left is words, or digits stuck to them.
   const rest = allBare.reduce(
     (current, token) =>

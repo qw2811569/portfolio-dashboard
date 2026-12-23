@@ -563,7 +563,7 @@ describe('lib/tradeParseUtils', () => {
   // surface it: top-level low confidence AND a concrete manual-review rowWarning (not just the generic
   // low-confidence note), so the wizard shows why the row needs checking.
   it('surfaces unconsumed trailing content as a manual-review rowWarning (SWEEP-33 R3)', () => {
-    const parsed = parseTradesFromText('買 2330 100 950 買 2454 10 1200', {
+    const parsed = parseTradesFromText('買 2330 100股 950元 買 2454 10 1200', {
       fallbackDate: '2026-04-26',
     })
     const quality = assessTradeParseQuality(parsed)

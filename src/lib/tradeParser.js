@@ -6,7 +6,7 @@ import {
   normalizeTradeParseResult,
 } from './tradeParseUtils.js'
 import { looksLikeTradeTable, parseTradeCsv } from './tradeCsvParser.js'
-import { readTradeTextLine } from './tradeTextLine.js'
+import { readTradeTextHeader, readTradeTextLine } from './tradeTextLine.js'
 import { SCREENSHOT_PARSE_MESSAGES } from './tradeAiResponse.js'
 import { API_ENDPOINTS } from './apiEndpoints.js'
 import { todayStorageDate } from './datetime.js'
@@ -28,6 +28,7 @@ const LINE_DATE_PATTERN =
 const INNER_DATE_PATTERN =
   /(?<![\d./-])(?:\d{4}[/-]\d{1,2}[/-]\d{1,2}|\d{1,2}\/\d{1,2}\/\d{4}|\d{1,3}\/\d{1,2}\/\d{1,2}|\d{1,2}\/\d{1,2})(?![\d./-])/
 const LOT_ISSUE = '股數欄位疑似以張為單位，已乘以 1000，請確認'
+const UNREAD_TEXT_ISSUE = '這行有沒讀懂的字，請核對股數和價格'
 
 // 1000000 at the end of a line is a quantity; 1150613 and 20260613 are dates.
 function isRealDate(value) {
@@ -86,6 +87,7 @@ function parseTradeLine(line, sourceIndex, options) {
     // A second trade on the same line would otherwise vanish.
     read.hasUnreadNumber ? '這行還有沒讀到的數字，請確認有沒有漏掉成交' : '',
   ].filter(Boolean)
+  if (read.hasUnreadText && issues.length === 0) issues.push(UNREAD_TEXT_ISSUE)
   const isComplete = qty != null && price != null
   return {
     trade: {
@@ -116,7 +118,10 @@ function parseTradeLine(line, sourceIndex, options) {
 // A pasted table without tabs keeps its unit in the header only: 代號 名稱 買賣 張數 價格.
 function hasLotHeader(lines) {
   return lines.some(
-    ({ line }) => !/\d/.test(line) && /張數|\(張\)|單位:?\s*張/.test(line) && !/股數/.test(line)
+    ({ line }) =>
+      !/\d/.test(line) &&
+      /張數|\((?:張|[千仟]股)\)|單位:?\s*(?:張|[千仟]股)/.test(line) &&
+      !/股數/.test(line)
   )
 }
 
@@ -129,9 +134,18 @@ export function parseTradesFromText(text, { fallbackDate = todayStorageDate() } 
     .split(/\n|；|;/)
     .map((line, sourceIndex) => ({ line: line.trim(), sourceIndex }))
     .filter(({ line }) => Boolean(line))
-  const options = { bareQtyIsLots: hasLotHeader(lines) }
+  const isLotText = hasLotHeader(lines)
+  /** @type {ReturnType<typeof readTradeTextHeader>} */
+  let header = null
   const results = lines
-    .map(({ line, sourceIndex }) => parseTradeLine(line, sourceIndex, options))
+    .map(({ line, sourceIndex }) => {
+      // A header speaks for the lines under it, until the next header.
+      header = readTradeTextHeader(line) ?? header
+      return parseTradeLine(line, sourceIndex, {
+        columnOrder: header?.columnOrder ?? null,
+        bareQtyIsLots: header?.isLots ?? isLotText,
+      })
+    })
     .filter(Boolean)
   const trades = results.map((result) => result.trade).filter(Boolean)
   const rowWarnings = results.map((result) => result.warning).filter(Boolean)

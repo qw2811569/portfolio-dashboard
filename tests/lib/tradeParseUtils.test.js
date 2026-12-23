@@ -852,8 +852,24 @@ describe('補充二: M-2 meridiem parsing and minor 2 tied-time assumptions', ()
   it('minor 2: discloses pasted-order assumption when same-day buy and sell share the exact timestamp', () => {
     for (const time of ['09:05', '09:05:12']) {
       const assumptions = findSameDayOrderAssumptions([
-        { date: '2026/12/23', time, code: '2330', name: '台積電', action: '買進', qty: 1000, price: 110 },
-        { date: '2026/12/23', time, code: '2330', name: '台積電', action: '賣出', qty: 1000, price: 120 },
+        {
+          date: '2026/12/23',
+          time,
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1000,
+          price: 110,
+        },
+        {
+          date: '2026/12/23',
+          time,
+          code: '2330',
+          name: '台積電',
+          action: '賣出',
+          qty: 1000,
+          price: 120,
+        },
       ])
       expect(assumptions, time).toHaveLength(1)
       const note = formatSameDayOrderNote(assumptions)

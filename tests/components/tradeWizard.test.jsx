@@ -1873,7 +1873,12 @@ describe('components/TradeWizard', () => {
       render(
         <TradeWizardStep4Apply
           portfolioId="me"
-          result={{ entries: [{ code: '2330' }], applied: true, auditSaved: false, retryable: true }}
+          result={{
+            entries: [{ code: '2330' }],
+            applied: true,
+            auditSaved: false,
+            retryable: true,
+          }}
           onReset={vi.fn()}
         />
       )

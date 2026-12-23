@@ -241,7 +241,9 @@ export default function TradeWizardStep2Parse({
                   value={trade.code ?? ''}
                   onChange={(event) => {
                     const code = event.target.value.trim().toUpperCase()
-                    const prevCode = String(trade.code || '').trim().toUpperCase()
+                    const prevCode = String(trade.code || '')
+                      .trim()
+                      .toUpperCase()
                     if (code !== prevCode) {
                       const resolvedName = resolveCodeName?.(code) || ''
                       onChangeTrade(index, { code, name: resolvedName || code })

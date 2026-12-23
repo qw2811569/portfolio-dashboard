@@ -704,7 +704,15 @@ export function findSameDayOrderAssumptions(trades = []) {
     })
     .filter(Boolean)
     .sort((a, b) =>
-      a.date !== b.date ? (a.date < b.date ? -1 : 1) : a.code < b.code ? -1 : a.code > b.code ? 1 : 0
+      a.date !== b.date
+        ? a.date < b.date
+          ? -1
+          : 1
+        : a.code < b.code
+          ? -1
+          : a.code > b.code
+            ? 1
+            : 0
     )
 }
 
@@ -722,7 +730,9 @@ export function formatSameDayOrderNote(assumptions = []) {
     const stock = item.name && item.name !== item.code ? `${item.code} ${item.name}` : item.code
     return `${stock} ${item.date}`
   })
-  const hasMissing = list.some((item) => !item.reason || item.reason === 'missing-time' || item.reason === 'mixed')
+  const hasMissing = list.some(
+    (item) => !item.reason || item.reason === 'missing-time' || item.reason === 'mixed'
+  )
   const hasTied = list.some((item) => item.reason === 'tied-time' || item.reason === 'mixed')
   const why =
     hasMissing && hasTied

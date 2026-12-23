@@ -833,9 +833,30 @@ describe('PD-63: A-1 audit timeout, A-2 same-day ordering, A-3 warrant precision
     const exactHalf = previewTradeApply({
       holdings: [],
       trades: [
-        { date: '2026/12/21', code: '053848', name: '測試權證', action: '買進', qty: 100000, price: 0.33 },
-        { date: '2026/12/22', code: '053848', name: '測試權證', action: '買進', qty: 100000, price: 0.34 },
-        { date: '2026/12/23', code: '053848', name: '測試權證', action: '賣出', qty: 200000, price: 0.34 },
+        {
+          date: '2026/12/21',
+          code: '053848',
+          name: '測試權證',
+          action: '買進',
+          qty: 100000,
+          price: 0.33,
+        },
+        {
+          date: '2026/12/22',
+          code: '053848',
+          name: '測試權證',
+          action: '買進',
+          qty: 100000,
+          price: 0.34,
+        },
+        {
+          date: '2026/12/23',
+          code: '053848',
+          name: '測試權證',
+          action: '賣出',
+          qty: 200000,
+          price: 0.34,
+        },
       ],
     })
     expect(exactHalf.trades[2]).toMatchObject({ realizedCost: 0.335, realized: 1000 })
@@ -844,10 +865,38 @@ describe('PD-63: A-1 audit timeout, A-2 same-day ordering, A-3 warrant precision
     const repeating = previewTradeApply({
       holdings: [],
       trades: [
-        { date: '2026/12/20', code: '053848', name: '測試權證', action: '買進', qty: 100000, price: 0.33 },
-        { date: '2026/12/21', code: '053848', name: '測試權證', action: '買進', qty: 100000, price: 0.33 },
-        { date: '2026/12/22', code: '053848', name: '測試權證', action: '買進', qty: 100000, price: 0.34 },
-        { date: '2026/12/23', code: '053848', name: '測試權證', action: '賣出', qty: 300000, price: 0.34 },
+        {
+          date: '2026/12/20',
+          code: '053848',
+          name: '測試權證',
+          action: '買進',
+          qty: 100000,
+          price: 0.33,
+        },
+        {
+          date: '2026/12/21',
+          code: '053848',
+          name: '測試權證',
+          action: '買進',
+          qty: 100000,
+          price: 0.33,
+        },
+        {
+          date: '2026/12/22',
+          code: '053848',
+          name: '測試權證',
+          action: '買進',
+          qty: 100000,
+          price: 0.34,
+        },
+        {
+          date: '2026/12/23',
+          code: '053848',
+          name: '測試權證',
+          action: '賣出',
+          qty: 300000,
+          price: 0.34,
+        },
       ],
     })
     // Unrounded avg cost is (0.33*100k + 0.33*100k + 0.34*100k) / 300k = 100000 / 300000 = 1/3.
@@ -860,7 +909,9 @@ describe('PD-63: A-1 audit timeout, A-2 same-day ordering, A-3 warrant precision
     const legacy = { code: '2330', name: '台積電', qty: 1000, cost: 106.67, price: 110 }
     const preview = previewTradeApply({
       holdings: [legacy],
-      trades: [{ date: '2026/12/23', code: '2330', name: '台積電', action: '賣出', qty: 500, price: 110 }],
+      trades: [
+        { date: '2026/12/23', code: '2330', name: '台積電', action: '賣出', qty: 500, price: 110 },
+      ],
     })
     expect(preview.trades[0]).toMatchObject({ realizedCost: 106.67, realized: 1665 })
     expect(preview.after[0].cost).toBe(106.67)
@@ -880,7 +931,9 @@ describe('PD-63: A-1 audit timeout, A-2 same-day ordering, A-3 warrant precision
   it('Minor 4: blocks AD 0115 dates instead of persisting them', () => {
     const preview = previewTradeApply({
       holdings: [],
-      trades: [{ date: '0115/12/23', code: '2330', name: '台積電', action: '買進', qty: 1000, price: 110 }],
+      trades: [
+        { date: '0115/12/23', code: '2330', name: '台積電', action: '買進', qty: 1000, price: 110 },
+      ],
     })
     expect(preview.blockReasons[0]).toContain('0115/12/23')
     expect(preview.blockReasons[0]).toContain('2026')
@@ -927,7 +980,16 @@ describe('PD-63: A-1 audit timeout, A-2 same-day ordering, A-3 warrant precision
       const pending = persistTradeApply({
         holdings: [],
         tradeLog: [],
-        trades: [{ date: '2026/12/23', code: '2330', name: '台積電', action: '買進', qty: 1000, price: 110 }],
+        trades: [
+          {
+            date: '2026/12/23',
+            code: '2330',
+            name: '台積電',
+            action: '買進',
+            qty: 1000,
+            price: 110,
+          },
+        ],
         disclaimerAckedAt: '2026-12-23T01:00:00.000Z',
         auditTimeoutMs: 50,
       })
@@ -939,7 +1001,16 @@ describe('PD-63: A-1 audit timeout, A-2 same-day ordering, A-3 warrant precision
       const failed = await persistTradeApply({
         holdings: [],
         tradeLog: [],
-        trades: [{ date: '2026/12/23', code: '2330', name: '台積電', action: '買進', qty: 1000, price: 110 }],
+        trades: [
+          {
+            date: '2026/12/23',
+            code: '2330',
+            name: '台積電',
+            action: '買進',
+            qty: 1000,
+            price: 110,
+          },
+        ],
         disclaimerAckedAt: '2026-12-23T01:00:00.000Z',
       })
       expect(failed).toMatchObject({ auditSaved: false, auditTimedOut: false })

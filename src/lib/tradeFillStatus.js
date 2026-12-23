@@ -29,8 +29,7 @@ export function isUnsureStatus(value) {
   const text = String(value ?? '')
     .normalize('NFKC')
     .trim()
-  const isEnglishFilled =
-    /\bfilled\b/i.test(text) && !/\b(?:not\s+filled|unfilled)\b/i.test(text)
+  const isEnglishFilled = /\bfilled\b/i.test(text) && !/\b(?:not\s+filled|unfilled)\b/i.test(text)
   return /[\p{L}]/u.test(text) && !isFillStated(text) && !isEnglishFilled
 }
 

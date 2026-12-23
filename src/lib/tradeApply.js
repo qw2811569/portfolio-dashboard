@@ -137,9 +137,7 @@ function buildInvalidDateWarning({ trade, index }) {
   const rawDate = String(trade?.rawInvalidDate || '').trim()
   const year = toNullableNumber(rawDate.slice(0, 4)) ?? 0
   const hint =
-    year >= 1 && year <= 300
-      ? `（民國 ${year} 年請改填 ${year + 1911}）`
-      : '（請改填有效的西元年）'
+    year >= 1 && year <= 300 ? `（民國 ${year} 年請改填 ${year + 1911}）` : '（請改填有效的西元年）'
   return {
     type: 'invalid-date',
     index,
@@ -308,7 +306,8 @@ function withSaleResult(rows, trade, exactAverageCost) {
   delete rest.realizedNote
   if (rest.action !== '賣出') return rest
   const held = rows.find((row) => String(row?.code || '').trim() === rest.code)
-  const averageCost = exactAverageCost !== undefined ? exactAverageCost : toNullableNumber(held?.cost)
+  const averageCost =
+    exactAverageCost !== undefined ? exactAverageCost : toNullableNumber(held?.cost)
   if (averageCost == null) return { ...rest, realized: null, realizedNote: 'cost-unknown' }
   return {
     ...rest,

@@ -172,7 +172,8 @@ export function resolveKnownTradeName(code, known) {
 function parseRawCalendarDate(value) {
   const raw = text(value)
   if (!raw) return null
-  const match = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/) ?? raw.match(/^(\d{4})(\d{2})(\d{2})$/)
+  const match =
+    raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/) ?? raw.match(/^(\d{4})(\d{2})(\d{2})$/)
   if (!match) return null
   const year = toNullableNumber(match[1])
   const month = toNullableNumber(match[2])
@@ -298,7 +299,9 @@ function checkQuantity(
           ? `（同日較晚有買進 ${figure(laterSameDayBuyQty)} 股，成交時間在賣出之後；系統不支援先賣後買的負庫存，若是先賣後買當沖請分成兩批先套用買進再補記賣出，或核對成交時間是否寫錯）`
           : `（同日後面有買進 ${figure(laterSameDayBuyQty)} 股，可能是順序把賣出排在買進前面；若實際是先買後賣請把買進排在前面或補上成交時間，若是先賣後買當沖請先套用買進再補記賣出）`
         : ''
-    problems.push(`賣出 ${figure(qty)} 股，比持有的 ${figure(heldQty)} 股多${orderHint}，${REFUSED_LATER}`)
+    problems.push(
+      `賣出 ${figure(qty)} 股，比持有的 ${figure(heldQty)} 股多${orderHint}，${REFUSED_LATER}`
+    )
   }
   return problems
 }
@@ -309,7 +312,9 @@ function checkDay(day, known) {
   const year = toNullableNumber(day.slice(0, 4)) ?? 0
   if (year < 1900) {
     if (year >= 1 && year <= 300) {
-      return [`成交日 ${shown} 不是西元年（民國 ${year} 年請改填 ${year + 1911}），${REFUSED_LATER}`]
+      return [
+        `成交日 ${shown} 不是西元年（民國 ${year} 年請改填 ${year + 1911}），${REFUSED_LATER}`,
+      ]
     }
     return [`成交日 ${shown} 年份無效，請填西元年，${REFUSED_LATER}`]
   }
@@ -345,7 +350,9 @@ export function checkAssumedDate(rows, known) {
   if (!day) {
     return {
       date: rawDate,
-      problems: [`有 ${undated.length} 筆沒寫成交日，空白會先當成今天 ${known.today.replaceAll('-', '/')}`],
+      problems: [
+        `有 ${undated.length} 筆沒寫成交日，空白會先當成今天 ${known.today.replaceAll('-', '/')}`,
+      ],
     }
   }
   const shown = `${day === known.today ? '今天 ' : ' '}${day.replaceAll('-', '/')}`

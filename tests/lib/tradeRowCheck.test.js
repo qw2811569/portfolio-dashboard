@@ -291,9 +291,7 @@ describe('PD-63: P-3 duplicate log detection & P-4 small sell unit check', () =>
       today: TODAY,
       holdings: [{ code: '2330', name: '台積電', qty: 1000, price: 950 }],
       marketQuotes: { 2330: { price: 950, name: '台積電' } },
-      tradeLog: [
-        { date: '2026/12/22', code: '2330', action: '買進', qty: 1000, price: 950 },
-      ],
+      tradeLog: [{ date: '2026/12/22', code: '2330', action: '買進', qty: 1000, price: 950 }],
     })
     const dup = checkTradeRow(GOOD, withLog)
     expect(dup).toContain('日誌已經有一筆一樣的，請確認不是重複上傳')

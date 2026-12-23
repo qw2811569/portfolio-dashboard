@@ -3,11 +3,7 @@
 // row says what is wrong with it. It is never wrong without a word.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  isFillStated,
-  isNotFilledNote,
-  isUnsureStatus,
-} from '../../src/lib/tradeFillStatus.js'
+import { isFillStated, isNotFilledNote, isUnsureStatus } from '../../src/lib/tradeFillStatus.js'
 import { parseTradesFromText } from '../../src/lib/tradeParser.js'
 import { previewTradeApply } from '../../src/lib/tradeApply.js'
 import { normalizeTradeParseResult } from '../../src/lib/tradeParseUtils.js'
@@ -1171,7 +1167,9 @@ describe('PD-63: P-1, P-2, P-5 and 2 extras (with do-not-break cases)', () => {
     })
 
     it('does not warn when 零股 uses shares or 整股 is a multiple of 1000', () => {
-      const odd = read('日期\t代號\t名稱\t買賣\t股數\t成交價\n2026/12/22\t2317\t鴻海\t零股買進\t37\t230')
+      const odd = read(
+        '日期\t代號\t名稱\t買賣\t股數\t成交價\n2026/12/22\t2317\t鴻海\t零股買進\t37\t230'
+      )
       expect(odd.trades[0].qty).toBe(37)
       expect(odd.problems[0]).toEqual([])
 
@@ -1290,9 +1288,9 @@ describe('PD-63: P-1, P-2, P-5 and 2 extras (with do-not-break cases)', () => {
         ].join('\n'),
         { fallbackDate: '2026/12/23' }
       )
-      expect(previewTradeApply({ holdings: held, trades: unclear.trades }).sameDayOrderNote).toContain(
-        '照貼上的順序算'
-      )
+      expect(
+        previewTradeApply({ holdings: held, trades: unclear.trades }).sameDayOrderNote
+      ).toContain('照貼上的順序算')
     })
 
     it('M-3: flags glued quantity after hyphenated digit names like 1-3 and 7-10', () => {
@@ -1375,9 +1373,12 @@ describe('PD-63: P-1, P-2, P-5 and 2 extras (with do-not-break cases)', () => {
     })
 
     it('t245 R2 minor 2: adjacent 下午 / PM timestamps keep the first time without stealing the second prefix', () => {
-      const zh = parseTradesFromText('2026/12/23 下午 01:01:00 下午 01:05:12 買進 2330 台積電 1000股 950元', {
-        fallbackDate: '2026/12/23',
-      })
+      const zh = parseTradesFromText(
+        '2026/12/23 下午 01:01:00 下午 01:05:12 買進 2330 台積電 1000股 950元',
+        {
+          fallbackDate: '2026/12/23',
+        }
+      )
       expect(zh.trades[0]?.time).toBe('13:01:00')
 
       const en = parseTradesFromText('2026/12/23 01:00 PM 02:00 PM 買進 2330 台積電 1000股 950元', {

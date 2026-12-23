@@ -869,4 +869,45 @@ describe('api/research', () => {
       expect(text).toContain('ROE 0.0%')
     })
   })
+
+  it('A-3: preserves 4-decimal low-price warrant cost in single-mode dossier prompt', async () => {
+    callAiText.mockResolvedValueOnce('warrant ok')
+    const req = {
+      method: 'POST',
+      body: {
+        mode: 'single',
+        target: {
+          code: '053848',
+          name: '測試權證',
+          type: '權證',
+          price: 0.34,
+          cost: 0.335,
+          qty: 200000,
+          pnl: 1000,
+          pct: 1.49,
+        },
+        holdingDossiers: [
+          {
+            code: '053848',
+            name: '測試權證',
+            position: {
+              type: '權證',
+              price: 0.34,
+              cost: 0.335,
+              qty: 200000,
+              pct: 1.49,
+            },
+          },
+        ],
+        persist: false,
+      },
+    }
+    const res = createMockResponse()
+    await handler(req, res)
+    expect(res.statusCode).toBe(200)
+    const prompt = String(callAiText.mock.calls.at(-1)?.[0]?.user || '')
+    expect(prompt).toContain('成本 0.335')
+    expect(prompt).toContain('成本：0.335')
+    expect(prompt).not.toContain('成本 0.3 ')
+  })
 })

@@ -1913,6 +1913,32 @@ describe('components/TradeWizard', () => {
       expect(onChange.mock.lastCall[0].tradeLog).toHaveLength(1)
     })
 
+    it('A-1: full sell hanging on audit POST never flashes 整批尚未套用 after holdings drop to 0', async () => {
+      vi.useFakeTimers()
+      const onChange = vi.fn()
+      global.fetch = vi.fn(() => new Promise(() => {}))
+
+      render(<PD63Host onChange={onChange} />)
+      parseText('2026/12/23 賣出 2330 台積電 1000股 120元')
+      checkRowsAndPreview()
+      fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+
+      expect(screen.getByTestId('trade-confirm-btn')).toHaveTextContent('套用中...')
+      expect(screen.queryByTestId('trade-apply-row-errors')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('trade-preview-block-reason')).not.toBeInTheDocument()
+      expect(document.body.textContent).not.toContain('整批尚未套用')
+      expect(onChange.mock.lastCall[0].holdings).toEqual([])
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000)
+      })
+
+      expect(screen.getByTestId('trade-wizard-applied')).toBeInTheDocument()
+      const auditWarning = screen.getByTestId('trade-audit-unsaved')
+      expect(auditWarning).toHaveTextContent('部位和日誌已經存好，不用再上傳；再上傳會重複計算')
+      expect(onChange.mock.lastCall[0].tradeLog).toHaveLength(1)
+    })
+
     it('A-2: shows pasted-order notice when same-day buy/sell lacks time, and hides it when both have time', async () => {
       const onChange = vi.fn()
       const { unmount } = render(<PD63Host onChange={onChange} />)

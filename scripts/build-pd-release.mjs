@@ -120,6 +120,7 @@ const RUNTIME_FILE_ALLOWLIST = [
   'scripts/set-login-password.py',
   'scripts/ensure-server.sh',
   'scripts/notify-alert.mjs',
+  'scripts/data/seed-security-names.json',
   'scripts/lib/github-token.mjs',
   'scripts/lib/is-main-module.mjs',
   'scripts/lib/official-corporate-actions.mjs',

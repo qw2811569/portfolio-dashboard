@@ -239,4 +239,9 @@ export function useHolding52wRange(code) {
   return resolved
 }
 
+export function __resetHolding52wRangeCacheForTests() {
+  rangeCache.clear()
+  inflightByCode.clear()
+}
+
 export default useHolding52wRange

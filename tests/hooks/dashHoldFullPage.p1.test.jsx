@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useAppRuntime } from '../../src/hooks/useAppRuntime.js'
+import { __resetHolding52wRangeCacheForTests } from '../../src/hooks/useHolding52wRange.js'
 import { __resetHoldingShareholdingCacheForTests } from '../../src/hooks/useHoldingShareholding.js'
 import { DashboardPanel } from '../../src/components/overview/DashboardPanel.jsx'
 import HoldingsPanelChunk from '../../src/components/holdings/HoldingsPanelChunk.jsx'
@@ -53,6 +54,7 @@ vi.mock('../../src/hooks/useAppRuntimeHelperCatalog.js', async (original) => {
 })
 
 afterEach(() => {
+  __resetHolding52wRangeCacheForTests()
   __resetHoldingShareholdingCacheForTests()
   cleanup()
   document.body.replaceChildren()
@@ -288,8 +290,8 @@ describe('B-fix-13 Batch 1A full-page checks (P-5, P-19)', () => {
     const pane = getPane()
     expect(pane).toHaveTextContent('$79')
     expect(pane).toHaveTextContent('79,000')
-    expect(pane).toHaveTextContent('-21,000')
-    expect(pane).toHaveTextContent('-21.00%')
+    expect(pane).toHaveTextContent('−$21,000')
+    expect(pane).toHaveTextContent('−21.00%')
     expect(pane).not.toHaveTextContent('$80')
 
     cleanup()
@@ -330,6 +332,7 @@ describe('B-fix-13 Batch 1A full-page checks (P-5, P-19)', () => {
     expect(medians[1]).toBe(medians[0])
     expect(medians[2]).toBe(medians[0])
 
+    __resetHolding52wRangeCacheForTests()
     await openPages({
       holdings: STOCKS.slice(0, 1),
       twse: makeQuotes({ 9901: [99, 110] }),

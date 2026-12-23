@@ -713,6 +713,7 @@ export function usePortfolioPanelsContextComposer({
       daily: {
         morningNote,
         dailyReport,
+        todayTradingDay,
         analysisHistory: safeAnalysisHistory,
         attentionCount,
         analyzing,
@@ -891,6 +892,7 @@ export function usePortfolioPanelsContextComposer({
       urgentCount,
       targetUpdateCount,
       todayTotalPnl,
+      todayTradingDay,
       todayPnlHasPriceData,
       todayPnlIsStale,
       todayAlertSummary,

@@ -522,6 +522,14 @@ describe('hooks/usePortfolioPanelsContextComposer.js', () => {
     )
   })
 
+  it('forwards todayTradingDay to daily panel data and updates when the day changes', () => {
+    const { result, rerender } = renderComposer({ todayTradingDay: '2026-12-23' })
+    expect(result.current.portfolioPanelsData.daily.todayTradingDay).toBe('2026-12-23')
+
+    rerender({ todayTradingDay: '2026-12-24' })
+    expect(result.current.portfolioPanelsData.daily.todayTradingDay).toBe('2026-12-24')
+  })
+
   it('keeps totalTodayPnlPct=0 as a real flat portfolio pct', () => {
     const { result } = renderComposer({
       dailyReport: { id: 'daily-2026-06-20', totalTodayPnlPct: 0 },

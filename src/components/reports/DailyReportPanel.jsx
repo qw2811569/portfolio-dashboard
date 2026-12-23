@@ -351,6 +351,7 @@ export function DailyReportPanel({
   historyReadings = null,
   historyServerToday = null,
   lastClosedTradingDay = null,
+  todayTradingDay = null,
   analyzing,
   analyzeStep,
   dailyExpanded,
@@ -790,7 +791,8 @@ export function DailyReportPanel({
   //
   // Decision doc: docs/decisions/2026-06-03-daily-surface-selector.md
   const exportSurfaceTodayKey = String(
-    panelDailyReport?.marketDate ||
+    (isFixedFormatDailyReport(exportDailyReport) && todayTradingDay) ||
+      panelDailyReport?.marketDate ||
       panelDailyReport?.displayDate ||
       panelDailyReport?.date ||
       dailyReport?.marketDate ||

@@ -216,6 +216,7 @@ export function useAppRuntime() {
     runtime: {
       flashSaved,
       requestAppConfirmation,
+      runtimeTaipeiClock,
     },
     refs: {
       targetStore,

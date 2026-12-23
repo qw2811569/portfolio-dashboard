@@ -37,6 +37,7 @@ export function useAppRuntimeCoreArgs({ state, setters, ui, runtime, refs, helpe
     runtime: {
       flashSaved: runtime.flashSaved,
       requestAppConfirmation: runtime.requestAppConfirmation,
+      runtimeTaipeiClock: runtime.runtimeTaipeiClock ?? null,
     },
     refs: {
       targetStore: refs.targetStore,

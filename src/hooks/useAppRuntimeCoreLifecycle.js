@@ -91,7 +91,7 @@ export function useAppRuntimeCoreLifecycle({ state, setters, ui, runtime, refs, 
   } = setters
 
   const { restoreTabForPortfolio, resetTransientUiState, setReviewingEvent, setReviewForm } = ui
-  const { flashSaved, requestAppConfirmation } = runtime
+  const { flashSaved, requestAppConfirmation, runtimeTaipeiClock = null } = runtime
   const {
     targetStore,
     activePortfolioIdRef,
@@ -266,6 +266,7 @@ export function useAppRuntimeCoreLifecycle({ state, setters, ui, runtime, refs, 
     portfolioNotes,
     marketPriceCache,
     marketPriceSync,
+    runtimeTaipeiClock,
     flushCurrentPortfolio,
     restoreTabForPortfolio,
     resetTransientUiState,

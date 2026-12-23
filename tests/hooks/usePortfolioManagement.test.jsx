@@ -161,4 +161,63 @@ describe('hooks/usePortfolioManagement', () => {
       trackedStocksLocalOnly: true,
     })
   })
+
+  it('recomputes portfolioSummaries when runtimeTaipeiClock rolls over past close or date', () => {
+    const activeHoldings = [{ code: '9901', name: '盤中測試股', qty: 100, cost: 100, price: 110 }]
+    const marketPriceCache = {
+      marketDate: '2026-12-29',
+      syncedAt: '2026-12-29T10:00:00+08:00',
+      prices: {
+        9901: {
+          price: 110,
+          yesterday: 100,
+          change: 10,
+          asOf: '2026-12-29',
+          fetchedAt: '2026-12-29T10:00:00+08:00',
+          source: 'twse',
+        },
+      },
+    }
+    const baseProps = {
+      initialPortfolios: [{ id: 'me', name: '我', isOwner: true, createdAt: '2026-12-01' }],
+      initialActivePortfolioId: 'me',
+      initialViewMode: 'portfolio',
+      activeHoldings,
+      marketPriceCache,
+    }
+
+    const { result, rerender } = renderHook((props) => usePortfolioManagement(props), {
+      initialProps: {
+        ...baseProps,
+        runtimeTaipeiClock: { marketDate: '2026-12-29', minutes: 600 },
+      },
+    })
+    expect(result.current.portfolioSummaries[0]).toMatchObject({
+      totalValue: 11000,
+      totalPnl: 1000,
+      retPct: 10,
+    })
+
+    // Same cache reference, clock crosses 13:35 (815 minutes).
+    rerender({
+      ...baseProps,
+      runtimeTaipeiClock: { marketDate: '2026-12-29', minutes: 815 },
+    })
+    expect(result.current.portfolioSummaries[0]).toMatchObject({
+      totalValue: null,
+      totalPnl: null,
+      retPct: null,
+    })
+
+    // Same cache reference, next morning 08:47.
+    rerender({
+      ...baseProps,
+      runtimeTaipeiClock: { marketDate: '2026-12-30', minutes: 527 },
+    })
+    expect(result.current.portfolioSummaries[0]).toMatchObject({
+      totalValue: null,
+      totalPnl: null,
+      retPct: null,
+    })
+  })
 })

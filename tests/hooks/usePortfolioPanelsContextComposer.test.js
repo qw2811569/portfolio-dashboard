@@ -1004,7 +1004,7 @@ it('an insight older than the last market day may not become the next action', (
   expect(nextAction('2026-11-26')).not.toBe('先延續最近一次收盤分析的結論')
 })
 
-it('threads todayMarketClock into dayQuoteHoldings and dashboardMetricRead valuation', () => {
+it('threads todayMarketClock into dayQuoteHoldings and dashboardMetricRead valuation (10:00 vs 13:35)', () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-12-29T14:00:00+08:00'))
   try {
@@ -1045,7 +1045,7 @@ it('threads todayMarketClock into dayQuoteHoldings and dashboardMetricRead valua
       holdings,
       portfolioReadings,
       marketPriceCache,
-      todayMarketClock: { marketDate: '2026-12-29', minutes: 810, isWeekend: false },
+      todayMarketClock: { marketDate: '2026-12-29', minutes: 815, isWeekend: false },
     })
 
     expect(result.current.portfolioPanelsData.holdings.holdings[0]?.dayQuote?.current).toBe(false)

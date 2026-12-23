@@ -3084,7 +3084,7 @@ it('#1478 enrichment protects derived quarterly EPS before the overlay can repai
 })
 
 describe('wave-1 wiring: runtimeTaipeiClock threads valuationClock into totals, overview, and headline envelope', () => {
-  it('switches intraday valuation across 10:00 vs 13:30 using runtimeTaipeiClock even when system Date is after close', () => {
+  it('switches intraday valuation across 10:00 vs 13:35 using runtimeTaipeiClock even when system Date is after close', () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-12-29T14:00:00+08:00'))
     const holdings = [{ code: '9901', name: '測試甲', qty: 100, cost: 90, price: 100 }]
@@ -3136,7 +3136,7 @@ describe('wave-1 wiring: runtimeTaipeiClock threads valuationClock into totals, 
     expect(result.current.overviewPortfolios[0]?.isIntraday).toBe(true)
     expect(result.current.portfolioHeadlineEnvelope?.isIntraday).toBe(true)
 
-    rerender(makeProps({ marketDate: '2026-12-29', minutes: 810, isWeekend: false }))
+    rerender(makeProps({ marketDate: '2026-12-29', minutes: 815, isWeekend: false }))
 
     expect(result.current.totalVal).toBeNull()
     expect(result.current.todayTotalPnl).toBeNull()

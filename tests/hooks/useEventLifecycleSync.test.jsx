@@ -466,4 +466,63 @@ describe('useEventLifecycleSync', () => {
     expect(updated.find((e) => e.id === 'evt-ok').status).toBe('tracking') // valid dashed → tracking
     expect(updated.find((e) => e.id === 'evt-bad').status).toBe('pending') // garbage → stays put
   })
+
+  describe('dated events without a stock code', () => {
+    const fomc = (overrides = {}) => ({
+      id: 'fomc-2026-03-18',
+      title: 'FOMC 利率決議',
+      status: 'pending',
+      recordType: 'event',
+      eventType: 'macro',
+      pred: 'neutral',
+      stocks: [],
+      date: '2026-03-18',
+      ...overrides,
+    })
+    const sync = (newsEvents, overrides = {}) => {
+      const setNewsEvents = vi.fn()
+      renderHook(() =>
+        useEventLifecycleSync(baseProps({ newsEvents, setNewsEvents, ...overrides }))
+      )
+      return setNewsEvents
+    }
+
+    it('close themselves once the date has passed, without a hit or a miss', async () => {
+      const setNewsEvents = sync([fomc()])
+      await waitFor(() => expect(setNewsEvents).toHaveBeenCalled())
+      const [closed] = setNewsEvents.mock.calls[0][0]
+      expect(closed).toMatchObject({
+        status: 'closed',
+        exitDate: '2026-03-18',
+        correct: null,
+        autoClosed: true,
+        autoClosedReason: '日期已過，沒有對應個股，不計命中',
+        verificationStatus: 'not-applicable',
+      })
+      expect(closed.autoReviewed).toBeUndefined()
+    })
+
+    it('stay open on the day itself, when undated, malformed, or a news item', async () => {
+      const setNewsEvents = sync([
+        fomc({ id: 'today', date: '2026-04-12' }),
+        fomc({ id: 'undated', date: null }),
+        fomc({ id: 'malformed', date: '三月中' }),
+        fomc({ id: 'news', recordType: 'news' }),
+      ])
+      await new Promise((r) => setTimeout(r, 100))
+      expect(setNewsEvents).not.toHaveBeenCalled()
+    })
+
+    it('still close when the quotes for other events fail', async () => {
+      const setNewsEvents = sync([fomc(), makeTrackingEvent()], {
+        getMarketQuotesForCodes: vi.fn(async () => {
+          throw new Error('offline')
+        }),
+      })
+      await waitFor(() => expect(setNewsEvents).toHaveBeenCalled())
+      const [macro, stock] = setNewsEvents.mock.calls[0][0]
+      expect(macro.status).toBe('closed')
+      expect(stock.status).toBe('tracking')
+    })
+  })
 })

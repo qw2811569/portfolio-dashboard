@@ -377,6 +377,10 @@ describe('components/EventsPanel', () => {
       />
     )
 
+    const upcoming = screen.getByTestId('events-group-this-week')
+    const expired = screen.getByTestId('events-group-expired')
+    expect(upcoming.compareDocumentPosition(expired)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(screen.getByTestId('events-group-expired-details')).not.toHaveAttribute('open')
     expect(screen.getByTestId('events-group-expired')).toHaveTextContent('已過期')
     expect(screen.getByTestId('events-group-expired')).toHaveTextContent('三星記憶體工人罷工威脅')
     expect(screen.getByTestId('events-group-this-week')).toHaveTextContent('台積電法說會')
@@ -449,6 +453,37 @@ describe('components/EventsPanel', () => {
 
     expect(screen.getByTestId('events-group-this-week')).toHaveTextContent('今天法說')
     expect(screen.getByTestId('events-group-this-week-rest')).not.toHaveAttribute('open')
+  })
+
+  it('shows a macro event that closed itself as ended, not as unverified', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-04-27T09:00:00+08:00'))
+    render(
+      <EventsPanel
+        {...buildProps({
+          filterType: '全部',
+          filteredEvents: [
+            {
+              id: 'fomc-2026-03-18',
+              title: 'FOMC 利率決議',
+              date: '2026-03-18',
+              eventType: 'macro',
+              recordType: 'event',
+              status: 'closed',
+              correct: null,
+              autoClosed: true,
+              autoClosedReason: '日期已過，沒有對應個股，不計命中',
+              verificationStatus: 'not-applicable',
+            },
+          ],
+        })}
+      />
+    )
+
+    const expired = screen.getByTestId('events-group-expired')
+    expect(expired).toHaveTextContent('已結束')
+    expect(expired).toHaveTextContent('日期已過，沒有對應個股，不計命中')
+    expect(expired).not.toHaveTextContent('未驗證')
   })
 
   it('expands the informational section on demand', () => {

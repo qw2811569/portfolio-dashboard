@@ -73,6 +73,7 @@ export const APP_LABELS = {
   manualEntryFirm: '手動輸入',
   publicReportSource: '公開報告',
   eventAutoClosedAfter90Days: '追蹤已滿 90 天',
+  eventClosedWithoutStock: '日期已過，沒有對應個股，不計命中',
 }
 
 export const APP_DIALOG_MESSAGES = {

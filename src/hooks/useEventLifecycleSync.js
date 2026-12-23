@@ -128,7 +128,7 @@ export function useEventLifecycleSync({
     }
 
     const syncEventLifecycle = async (events = newsEvents) => {
-      const normalizedEvents = normalizeNewsEvents(events)
+      let normalizedEvents = normalizeNewsEvents(events)
       if (normalizedEvents.length === 0) return normalizedEvents
 
       let today
@@ -148,6 +148,24 @@ export function useEventLifecycleSync({
         if (!parseStoredEventDate(value)) return null
         return normalizeTradingDayKey(value)
       }
+
+      // A dated event without a stock code (FOMC, filing deadlines) has no price to observe, so the
+      // price path below can never move it on. It ends with its date and is never a hit or a miss.
+      normalizedEvents = normalizedEvents.map((event) => {
+        if (event.status !== 'pending' || event.recordType === 'news') return event
+        if (getEventStockCodes(event).length > 0) return event
+        const scheduled = parseStoredDateKey(event.date)
+        if (!scheduled || scheduled >= todayKey) return event
+        return {
+          ...event,
+          status: 'closed',
+          exitDate: event.date,
+          correct: null,
+          autoClosed: true,
+          autoClosedReason: APP_LABELS.eventClosedWithoutStock,
+          verificationStatus: 'not-applicable',
+        }
+      })
 
       const autoCloseCandidates = normalizedEvents.filter((event) => {
         if (event.status !== 'tracking') return false

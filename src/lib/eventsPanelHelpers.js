@@ -103,6 +103,10 @@ export function getReviewMeta(event, { now = new Date(), lifecycle = null } = {}
     return { label: '無法驗證', color: C.textSec, bg: alpha(C.amber, '16') }
   }
   if (state.state === 'unverified') {
+    // An event without a stock code has nothing to verify, so it ended; it is not an open question.
+    if (event?.verificationStatus === 'not-applicable') {
+      return { label: '已結束', color: C.textSec, bg: alpha(C.charcoal, '08') }
+    }
     return { label: '未驗證', color: C.textSec, bg: alpha(C.amber, '16') }
   }
   if (state.state === 'tracking') {

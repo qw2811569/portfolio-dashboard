@@ -350,8 +350,37 @@ async function readScopedNonOwnerHoldings(meta) {
  */
 async function loadHoldingsForPortfolio(meta) {
   if (meta.policyId === MORNING_NOTE_PORTFOLIOS.me.policyId) {
-    const raw = await portfolioHoldingsStore.read(LEGACY_HOLDINGS_KEY).catch(() => null)
+    let raw = null
+    try {
+      raw = await portfolioHoldingsStore.read(LEGACY_HOLDINGS_KEY)
+    } catch {
+      return {
+        status: 'unreadable',
+        holdings: [],
+        source: 'local-holdings',
+        lastChangedDate: null,
+        lastChangedExact: false,
+      }
+    }
+    if (raw != null && !Array.isArray(raw)) {
+      return {
+        status: 'unreadable',
+        holdings: [],
+        source: 'local-holdings',
+        lastChangedDate: null,
+        lastChangedExact: false,
+      }
+    }
     const holdings = normalizeHoldingsList(raw)
+    if (raw != null && raw.length > 0 && holdings.length === 0) {
+      return {
+        status: 'unreadable',
+        holdings: [],
+        source: 'local-holdings',
+        lastChangedDate: null,
+        lastChangedExact: false,
+      }
+    }
     if (holdings.length === 0) {
       return {
         status: 'missing',

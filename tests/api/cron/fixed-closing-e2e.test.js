@@ -20,7 +20,7 @@ import {
 import { loadFixedMarketNoteData } from '../../../api/_lib/fixed-market-note-data.js'
 import { writeNewsFeed } from '../../../api/_lib/news-feed-store.js'
 import { writeValuationSnapshot } from '../../../api/_lib/valuation-store.js'
-import {
+import generateDailyAnalysisHandler, {
   generateDailyAnalyses,
   generateFixedDailyAnalysisForPortfolio,
 } from '../../../api/cron/generate-daily-analysis.js'
@@ -449,25 +449,61 @@ describe('fixed-format closing analysis end-to-end (offline, no AI key)', () => 
   it('is deterministic on same-day rerun and refuses to overwrite a better existing report', async () => {
     await seedFullDay('2026-12-23', '2026-12-22')
     const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+    vi.stubEnv('CRON_SECRET', 'fixed-closing-test-secret')
+    vi.stubEnv('BLOB_READ_WRITE_TOKEN', 'local-only-marker-token')
+    vi.useFakeTimers({ toFake: ['Date'] })
 
-    await generateDailyAnalyses({
-      now: new Date('2026-12-23T22:35:00+08:00'),
-      token: '',
-      loadActivePortfolioIdsFn: async () => ['me'],
-      logger,
-    })
-    const firstHistory = await readRecentAnalysisHistory()
-    const rerun = await generateDailyAnalyses({
-      now: new Date('2026-12-23T22:40:00+08:00'),
-      token: '',
-      loadActivePortfolioIdsFn: async () => ['me'],
-      logger,
-    })
-    expect(rerun.results[0]).toMatchObject({
-      status: 'skipped',
-      reason: 'already_generated',
-      reportId: firstHistory[0].id,
-    })
+    const invokeHandler = async () => {
+      const req = {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer fixed-closing-test-secret',
+          host: '127.0.0.1:3002',
+        },
+        body: {},
+        query: {},
+      }
+      const res = {
+        statusCode: 0,
+        body: null,
+        headers: {},
+        setHeader(key, value) {
+          this.headers[key] = value
+        },
+        status(code) {
+          this.statusCode = code
+          return this
+        },
+        json(payload) {
+          this.body = payload
+          return this
+        },
+        end() {
+          return this
+        },
+      }
+      await generateDailyAnalysisHandler(req, res)
+      return res
+    }
+
+    try {
+      vi.setSystemTime(new Date('2026-12-23T22:35:00+08:00'))
+      const firstRes = await invokeHandler()
+      expect(firstRes.statusCode).toBe(200)
+      expect(firstRes.body.generated).toBe(1)
+
+      const firstHistory = await readRecentAnalysisHistory()
+      vi.setSystemTime(new Date('2026-12-23T22:40:00+08:00'))
+      const rerunRes = await invokeHandler()
+      expect(rerunRes.statusCode).toBe(200)
+      expect(rerunRes.body.results[0]).toMatchObject({
+        status: 'skipped',
+        reason: 'already_generated',
+        reportId: firstHistory[0].id,
+      })
+    } finally {
+      vi.useRealTimers()
+    }
 
     // A legacy AI report on the same day must not be overwritten by a fixed rerun.
     const aiReport = {

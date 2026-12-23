@@ -3254,6 +3254,7 @@ export function resolveGenerateCronOutcome(summary) {
   const HARD_SKIP_REASONS = new Set([
     'no_price_data',
     'close_price_not_today',
+    'holdings_unreadable',
     'retry_exhausted',
     'unsupported_portfolio_storage',
   ])

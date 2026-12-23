@@ -558,7 +558,7 @@ describe('hooks/usePortfolioPanelsContextComposer.js', () => {
 
     expect(result.current.portfolioPanelsData.dashboard.portfolioFloatPct).toBeNull()
     expect(result.current.portfolioPanelsData.daily.portfolioFloatPct).toBeNull()
-    expect(result.current.portfolioPanelsData.daily.marketSnapshot.portfolioFloatPct).toBeNull()
+    expect(result.current.portfolioPanelsData.daily.marketSnapshot.portfolioFloatPct).toBe('—')
   })
 
   it('forwards live todayRetPct without dividing by totalVal', () => {

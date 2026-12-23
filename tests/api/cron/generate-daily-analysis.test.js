@@ -3361,28 +3361,51 @@ describe('api/cron/generate-daily-analysis', () => {
     }
   }
 
-  it('keeps a local-primary snapshot read-error on the handler exception path (failure marker + 500)', async () => {
+  it('returns holdings_unreadable and records a failure marker when local holdings.json is corrupt', async () => {
     const localDataDir = await fsPromises.mkdtemp(
       path.join(os.tmpdir(), 'daily-analysis-local-read-error-')
     )
     const savedEnv = {
       BLOB_READ_WRITE_TOKEN: process.env.BLOB_READ_WRITE_TOKEN,
       CRON_SECRET: process.env.CRON_SECRET,
-      STORAGE_PRIMARY_SNAPSHOT_PORTFOLIO_STATE:
-        process.env.STORAGE_PRIMARY_SNAPSHOT_PORTFOLIO_STATE,
+      PD_STORAGE_LOCAL_ONLY: process.env.PD_STORAGE_LOCAL_ONLY,
       STORAGE_LOCAL_DATA_DIR: process.env.STORAGE_LOCAL_DATA_DIR,
     }
     process.env.BLOB_READ_WRITE_TOKEN = 'typed-read-error-blob-token'
     process.env.CRON_SECRET = HANDLER_CRON_SECRET
-    process.env.STORAGE_PRIMARY_SNAPSHOT_PORTFOLIO_STATE = 'local'
+    process.env.PD_STORAGE_LOCAL_ONLY = '1'
     process.env.STORAGE_LOCAL_DATA_DIR = localDataDir
 
-    await writeCompleteLocalPortfolioStateSnapshot(localDataDir, '2026-06-15')
     await fsPromises.writeFile(
-      path.join(localDataDir, 'snapshot', 'portfolio-state', '2026-06-15', 'me', 'holdings.json'),
+      path.join(localDataDir, 'holdings.json'),
       '{ definitely-not-json',
       'utf8'
     )
+    const { writeClosePrices } = await import('../../../api/_lib/close-price-store.js')
+    await writeClosePrices('2026-06-15', {
+      date: '2026-06-15',
+      asOf: '2026-06-15T13:30:00+08:00',
+      basis: 'shioaji-raw',
+      prices: {
+        2330: { close: 1000, previousClose: 990, ts: '2026-06-15T13:30:00+08:00', exchange: 'TSE' },
+      },
+      errors: [],
+      meta: {
+        source: 'shioaji',
+        sourceUniverse: 'active',
+        collector: 'fixture',
+        collectedAt: '2026-06-15T14:00:00.000Z',
+        universeCount: 1,
+        trackedTotal: 1,
+        skippedNonEquity: 0,
+        noDataSkips: 0,
+        noDataSkipCodes: [],
+        diagnostics: 0,
+        priceCount: 1,
+        errorCount: 0,
+        readOnly: { SHIOAJI_READONLY: 'true', SHIOAJI_ALLOW_ORDER: 'false' },
+      },
+    })
 
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(RUN_AT_2026_06_15_1430_TPE)
@@ -3396,23 +3419,19 @@ describe('api/cron/generate-daily-analysis', () => {
 
       await handler(createAuthorizedHandlerRequest(), res)
 
-      // loadLatestLocalStorageSnapshot intentionally uses `return loadLatest...`
-      // (not `return await`), so the rejected local read escapes its local catch
-      // and reaches the handler exception path. If it were swallowed to null this
-      // body would instead be a snapshot_unavailable summary.
       expect(res.statusCode).toBe(500)
-      expect(res.body).toMatchObject({ error: expect.stringContaining('local JSON is corrupt') })
-      expect(res.body).not.toHaveProperty('reasons')
+      expect(res.body).toMatchObject({
+        ok: false,
+        processed: 1,
+        skipped: 1,
+        reasons: { holdings_unreadable: 1 },
+      })
+      const { readRecentAnalysisHistory } = await import('../../../api/_lib/analysis-history.js')
+      expect(await readRecentAnalysisHistory()).toEqual([])
       expect(markCronOutcomeMock).toHaveBeenCalledTimes(1)
       expect(markCronOutcomeMock).toHaveBeenCalledWith(
         'generate-daily-analysis',
-        expect.objectContaining({
-          produced: false,
-          error: expect.objectContaining({
-            code: 'LOCAL_CORRUPT',
-            message: expect.stringContaining('local JSON is corrupt'),
-          }),
-        })
+        expect.objectContaining({ produced: false })
       )
     } finally {
       consoleError.mockRestore()
@@ -3972,9 +3991,9 @@ describe('RC2 resolveGenerateCronOutcome (freshness predicate)', () => {
   })
 })
 
-describe('daily-portfolio-state-corrupt/local-production', () => {
+describe('daily-holdings-corrupt/local-production', () => {
   it.each(['{bad', 'null'])(
-    'default handler consumes local %s, preserves previous success via real marker logic, and creates no daily output',
+    'default handler consumes local %s holdings.json, preserves previous success via real marker logic, and creates no daily output',
     async (raw) => {
       const root = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'daily-prefix-contract-'))
       const savedEnv = { ...process.env }
@@ -3995,16 +4014,34 @@ describe('daily-portfolio-state-corrupt/local-production', () => {
       loadActivePortfolioIdsHandlerMock.mockReset().mockResolvedValue(['me'])
       process.env.BLOB_READ_WRITE_TOKEN = 'fixture'
       process.env.CRON_SECRET = HANDLER_CRON_SECRET
-      process.env.STORAGE_PRIMARY_SNAPSHOT_PORTFOLIO_STATE = 'local'
-      process.env.STORAGE_SHADOW_READ_SNAPSHOT_PORTFOLIO_STATE = 'false'
+      process.env.PD_STORAGE_LOCAL_ONLY = '1'
       process.env.STORAGE_LOCAL_DATA_DIR = root
-      await writeCompleteLocalPortfolioStateSnapshot(root, '2026-06-12')
-      await writeCompleteLocalPortfolioStateSnapshot(root, '2026-06-15')
-      await fsPromises.writeFile(
-        path.join(root, 'snapshot/portfolio-state/2026-06-15/me/holdings.json'),
-        raw
-      )
-      const before = await fsPromises.readdir(root, { recursive: true })
+      await fsPromises.writeFile(path.join(root, 'holdings.json'), raw, 'utf8')
+      const { writeClosePrices } = await import('../../../api/_lib/close-price-store.js')
+      await writeClosePrices('2026-06-15', {
+        date: '2026-06-15',
+        asOf: '2026-06-15T13:30:00+08:00',
+        basis: 'shioaji-raw',
+        prices: {
+          2330: { close: 1000, previousClose: 990, ts: '2026-06-15T13:30:00+08:00', exchange: 'TSE' },
+        },
+        errors: [],
+        meta: {
+          source: 'shioaji',
+          sourceUniverse: 'active',
+          collector: 'fixture',
+          collectedAt: '2026-06-15T14:00:00.000Z',
+          universeCount: 1,
+          trackedTotal: 1,
+          skippedNonEquity: 0,
+          noDataSkips: 0,
+          noDataSkipCodes: [],
+          diagnostics: 0,
+          priceCount: 1,
+          errorCount: 0,
+          readOnly: { SHIOAJI_READONLY: 'true', SHIOAJI_ALLOW_ORDER: 'false' },
+        },
+      })
       vi.useFakeTimers({ toFake: ['Date'] })
       vi.setSystemTime(RUN_AT_2026_06_15_1430_TPE)
       const logger = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -4020,24 +4057,20 @@ describe('daily-portfolio-state-corrupt/local-production', () => {
         const res = createHandlerResponse()
         await handler(createAuthorizedHandlerRequest(), res)
         expect(res.statusCode).toBe(500)
-        expect(res.body).toEqual({ error: expect.stringContaining('local JSON is corrupt') })
-        const walkbackLog = logger.mock.calls.find(
-          (call) => call[1]?.errorCode === 'SNAPSHOT_READ_ERROR'
-        )
-        expect(walkbackLog?.[1]).toMatchObject({
-          failedDate: '2026-06-15',
-          scannedDates: ['2026-06-15'],
-          cause: { code: 'LOCAL_CORRUPT' },
+        expect(res.body).toMatchObject({
+          ok: false,
+          processed: 1,
+          skipped: 1,
+          reasons: { holdings_unreadable: 1 },
         })
-        if (raw === 'null') expect(walkbackLog[1].cause.cause.code).toBe('STORED_NULL_PAYLOAD')
-        else expect(walkbackLog[1].cause.cause).toBeInstanceOf(SyntaxError)
         expect(marker).toMatchObject({
           lastSuccessAt: previousSuccess,
           lastAttemptStatus: 'failed',
         })
+        const { readRecentAnalysisHistory } = await import('../../../api/_lib/analysis-history.js')
+        expect(await readRecentAnalysisHistory()).toEqual([])
         expect(network).not.toHaveBeenCalled()
         expect(save).not.toHaveBeenCalled()
-        expect(await fsPromises.readdir(root, { recursive: true })).toEqual(before)
       } finally {
         network.mockRestore()
         save.mockRestore()

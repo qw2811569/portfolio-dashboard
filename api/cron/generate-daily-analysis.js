@@ -3168,7 +3168,6 @@ export async function generateDailyAnalyses({
     history = []
   }
   if (mode === 'fixed') {
-    await loadLatestSnapshot({ token, listImpl, getImpl, now, logger })
     for (const portfolioId of resolvedPortfolioIds) {
       summary.processed += 1
       try {

@@ -1,5 +1,7 @@
 // @ts-check
 import { inferAnalysisStatus, normalizeAnalysisStatus } from './analysisStatus.js'
+import { isFixedFormatDailyReport } from './fixedClosingReport.js'
+import { isFixedMarketNote } from './fixedMarketNote.js'
 import { toNullableNumber } from './numericUtils.js'
 import { normalizeStockSignalLabel } from './stockSignalContract.js'
 
@@ -79,6 +81,9 @@ export function isDiagnosticDailyReport(report) {
   // Explicit manual diagnostic marker wins — the FinMind carve-out below does
   // NOT rescue a report a human/pipeline deliberately flagged diagnostic.
   if (record.historyVisibility === 'diagnostic') return true
+  if (isFixedFormatDailyReport(record)) {
+    return record._diagnosticOnly === true || record.analysisStatus === 'failed'
+  }
   // A FinMind-confirmed day with numeric rows is NOT diagnostic even if the AI
   // step failed (_diagnosticOnly / analysisStatus 'failed') — it carries real
   // post-close data the surface must show (freshness contract R1/R4), so it is
@@ -198,6 +203,7 @@ const GENUINE_AI_STOCK_SIGNAL_SOURCES = new Set([
 ])
 
 export function hasGenuineAiStockSignals(report) {
+  if (isFixedFormatDailyReport(report)) return false
   const meta = asRecord(report?.stockSignalMeta)
   if (!meta) return false
   const source = asText(meta.source)
@@ -246,6 +252,20 @@ function hasFundamentalEvidence(report) {
 export function getReportUsableTier(report) {
   const record = asRecord(report)
   if (!record) return DAILY_REPORT_USABLE_TIER.UNUSABLE
+
+  if (isFixedFormatDailyReport(record)) {
+    const fixedStatus = normalizeAnalysisStatus(record.analysisStatus, 'succeeded')
+    if (hasAiError(record) || ['pending', 'running', 'failed'].includes(fixedStatus)) {
+      return DAILY_REPORT_USABLE_TIER.UNUSABLE
+    }
+    if (isFixedMarketNote(record.fixedMarketNote)) {
+      if (fixedStatus === 'succeeded') return DAILY_REPORT_USABLE_TIER.FULL
+      if (fixedStatus === 'partial') return DAILY_REPORT_USABLE_TIER.SUMMARY
+      return DAILY_REPORT_USABLE_TIER.DATA_ONLY
+    }
+    if (hasNonEmptyArray(record.changes)) return DAILY_REPORT_USABLE_TIER.DATA_ONLY
+    return DAILY_REPORT_USABLE_TIER.UNUSABLE
+  }
 
   const aiInsight = resolveAiInsight(record)
   const stockSignalMeta = asRecord(record.stockSignalMeta)

@@ -3,6 +3,8 @@ import { normalizeStockSignalLabel } from './stockSignalContract.js'
 import { resolveStoredDailyCopy } from './dailyStoredCopy.js'
 import { resolveAccountabilityHit } from './accountabilityRow.js'
 import { parseHitRate } from './dashboardWeeklyHitRate.js'
+import { FIXED_NO_AI_COPY, isFixedFormatDailyReport } from './fixedClosingReport.js'
+import { renderFixedMarketNotePlainText, summarizeFixedMarketNote } from './fixedMarketNote.js'
 import { toNullableNumber } from './numericUtils.js'
 import {
   DAILY_REPORT_USABLE_TIER,
@@ -228,6 +230,15 @@ export function composeDailyReportRitual(
     dailyReport ||
     archive[0]?.report ||
     null
+  const isFixedReport = isFixedFormatDailyReport(selectedReport)
+  const fixedSummary = isFixedReport
+    ? normalizeText(selectedReport?.summary) ||
+      summarizeFixedMarketNote(selectedReport?.fixedMarketNote).summary
+    : ''
+  const fixedPlainText = isFixedReport
+    ? normalizeText(selectedReport?.plainText) ||
+      renderFixedMarketNotePlainText(selectedReport?.fixedMarketNote)
+    : ''
   const insight = normalizeText(selectedReport?.aiInsight || selectedReport?.insight)
   const hasInsight = Boolean(insight)
   const hasFullUsableReport = isFullUsableDailyReport(selectedReport)
@@ -254,40 +265,52 @@ export function composeDailyReportRitual(
     : analysisStage.startsWith('t1')
       ? 'confirmed'
       : ''
-  const canShowAIActions = state === 'ready'
+  const canShowAIActions = state === 'ready' && !isFixedReport
   const canShowActions = canShowAIActions
   const canShowDataSections = state !== 'waiting'
-  const canShowHitRate = state === 'ready'
+  const canShowHitRate = state === 'ready' && !isFixedReport
   const canShowArchive = state !== 'waiting'
   const isPartialPendingAnalysis = state === 'partial'
   const isPreliminaryReport = stageKind === 'preliminary'
   const isConfirmedReport = stageKind === 'confirmed'
-  const eventText = firstSentence(
-    selectedReport?.eventSummary ||
-      selectedReport?.eventInsight ||
-      selectedReport?.eventCorrelations?.[0]?.summary ||
-      selectedReport?.eventAssessments?.[0]?.summary ||
-      selectedReport?.eventAssessments?.[0]?.assessment,
-    '今天事件面先看已驗證催化是否延續。'
-  )
-  const riskText = firstSentence(
-    selectedReport?.riskSummary ||
-      selectedReport?.riskInsight ||
-      selectedReport?.anomalies?.[0]?.reason ||
-      selectedReport?.needsReview?.[0]?.reason,
-    '風險面先看集中度、回撤與未確認事件。'
-  )
+  const eventText = isFixedReport
+    ? FIXED_NO_AI_COPY
+    : firstSentence(
+        selectedReport?.eventSummary ||
+          selectedReport?.eventInsight ||
+          selectedReport?.eventCorrelations?.[0]?.summary ||
+          selectedReport?.eventAssessments?.[0]?.summary ||
+          selectedReport?.eventAssessments?.[0]?.assessment,
+        '今天事件面先看已驗證催化是否延續。'
+      )
+  const riskText = isFixedReport
+    ? FIXED_NO_AI_COPY
+    : firstSentence(
+        selectedReport?.riskSummary ||
+          selectedReport?.riskInsight ||
+          selectedReport?.anomalies?.[0]?.reason ||
+          selectedReport?.needsReview?.[0]?.reason,
+        '風險面先看集中度、回撤與未確認事件。'
+      )
   const fundamentalSource =
     selectedReport?.fundamentalSummary ||
     selectedReport?.fundamentalInsight ||
     sentenceAt(insight, 1, '')
-  const fundamentalText = firstSentence(fundamentalSource, '目前沒有基本面摘要。')
+  const fundamentalText = isFixedReport
+    ? fixedSummary || FIXED_NO_AI_COPY
+    : firstSentence(fundamentalSource, '目前沒有基本面摘要。')
 
   const hitRows =
     hitHistoryProjection?.rows ??
     dedupeHistoryReportsByDate(history)
       .slice(0, 30)
       .map((report, index) => {
+        if (isFixedFormatDailyReport(report)) {
+          return {
+            label: normalizeReportDate(report).slice(5) || `${index + 1}`,
+            rate: null,
+          }
+        }
         // Phase 4D (Codex Phase 4A R3 P4 follow-up) — pre-R4 this used
         // `item.correct === true/false` directly, ignoring `hit/isHit/mark/
         // check/check_or_x` aliases. `dashboardWeeklyHitRate.scoreEntry`
@@ -313,23 +336,27 @@ export function composeDailyReportRitual(
         }
       })
 
-  const holdingActions = changes.map((change) => {
-    const changePct = toNullableNumber(change?.changePct)
-    return {
-      code: normalizeText(change.code),
-      name: normalizeText(change.name || change.code),
-      action:
-        normalizeStockSignalLabel(change.signal) ||
-        normalizeText(change.action) ||
-        deriveHoldingAction(change),
-      reason: firstSentence(
-        resolveStoredDailyCopy(change.verdict || change.reason || change.summary || change.note),
-        changePct != null
-          ? `今日漲跌 ${changePct.toFixed(1)}%，先照原計畫檢查。`
-          : '今日漲跌 NA，先照原計畫檢查。'
-      ),
-    }
-  })
+  const holdingActions = isFixedReport
+    ? []
+    : changes.map((change) => {
+        const changePct = toNullableNumber(change?.changePct)
+        return {
+          code: normalizeText(change.code),
+          name: normalizeText(change.name || change.code),
+          action:
+            normalizeStockSignalLabel(change.signal) ||
+            normalizeText(change.action) ||
+            deriveHoldingAction(change),
+          reason: firstSentence(
+            resolveStoredDailyCopy(
+              change.verdict || change.reason || change.summary || change.note
+            ),
+            changePct != null
+              ? `今日漲跌 ${changePct.toFixed(1)}%，先照原計畫檢查。`
+              : '今日漲跌 NA，先照原計畫檢查。'
+          ),
+        }
+      })
   const holdingActionLines = holdingActions
     .slice(0, 5)
     .map((item) =>
@@ -360,8 +387,9 @@ export function composeDailyReportRitual(
     hero: {
       date: normalizeReportDate(selectedReport),
       time: normalizeText(selectedReport?.time),
-      text:
-        state === 'ready'
+      text: isFixedReport
+        ? fixedSummary || FIXED_NO_AI_COPY
+        : state === 'ready'
           ? insightSummary
           : state === 'partial'
             ? '這份不是完整的資料確認版'
@@ -377,17 +405,19 @@ export function composeDailyReportRitual(
     holdingActions,
     archive,
     hitRows,
-    copyText: [
-      `收盤摘要 ${normalizeReportDate(selectedReport)}`,
-      hasInsight ? insight : '收盤分析目前沒有 AI 結論。',
-      `基本面：${fundamentalText}`,
-      `事件：${eventText}`,
-      `風險：${riskText}`,
-      holdingActionLines.length ? `每檔今日該做：\n${holdingActionLines.join('\n')}` : '',
-      hitRowsLine,
-    ]
-      .filter(Boolean)
-      .join('\n'),
+    copyText: isFixedReport
+      ? fixedPlainText
+      : [
+          `收盤摘要 ${normalizeReportDate(selectedReport)}`,
+          hasInsight ? insight : '收盤分析目前沒有 AI 結論。',
+          `基本面：${fundamentalText}`,
+          `事件：${eventText}`,
+          `風險：${riskText}`,
+          holdingActionLines.length ? `每檔今日該做：\n${holdingActionLines.join('\n')}` : '',
+          hitRowsLine,
+        ]
+          .filter(Boolean)
+          .join('\n'),
   }
 }
 
@@ -421,7 +451,7 @@ export async function composeDailyHitRateHistory({ history = [], serverToday = n
       normalizeTradingDayKey(dedupeDate) !== sourceDate
     ) {
       reason = 1
-    } else if (!isFinmindConfirmedDataComplete(report)) {
+    } else if (!isFixedFormatDailyReport(report) && !isFinmindConfirmedDataComplete(report)) {
       reason = 2
     }
     if (reason === null) admitted.push(report)
@@ -437,6 +467,27 @@ export async function composeDailyHitRateHistory({ history = [], serverToday = n
     .slice(0, 30)
     .map((report) => {
       const date = normalizeTradingDayKey(normalizeReportDate(report))
+      const stage =
+        report.analysisStage === 't0-preliminary'
+          ? '初步'
+          : report.analysisStage === 't1-confirmed'
+            ? '已確認'
+            : '歷史紀錄'
+      const weekday = new Intl.DateTimeFormat('en-US', {
+        weekday: 'short',
+        timeZone: 'UTC',
+      }).format(new Date(`${date}T00:00:00Z`))
+      if (isFixedFormatDailyReport(report)) {
+        return {
+          date,
+          label: `${date}(${weekday})`,
+          status: `${stage} · 固定格式（無預測）`,
+          rate: null,
+          source: 'fixed-no-prediction',
+          hitCount: null,
+          scoredCount: null,
+        }
+      }
       const hits = (Array.isArray(report?.eventAssessments) ? report.eventAssessments : [])
         .map(resolveAccountabilityHit)
         .filter((hit) => hit === true || hit === false)
@@ -444,20 +495,10 @@ export async function composeDailyHitRateHistory({ history = [], serverToday = n
       const rate = hits.length
         ? Math.round((hitCount / hits.length) * 100)
         : parseHitRate(report?.hitRate)
-      const stage =
-        report.analysisStage === 't0-preliminary'
-          ? '初步'
-          : report.analysisStage === 't1-confirmed'
-            ? '已確認'
-            : '歷史紀錄'
       const status =
         getReportUsableTier(report) === DAILY_REPORT_USABLE_TIER.DATA_ONLY
           ? `${stage} · 盤後數值完整，AI 分析失敗`
           : stage
-      const weekday = new Intl.DateTimeFormat('en-US', {
-        weekday: 'short',
-        timeZone: 'UTC',
-      }).format(new Date(`${date}T00:00:00Z`))
       return {
         date,
         label: `${date}(${weekday})`,

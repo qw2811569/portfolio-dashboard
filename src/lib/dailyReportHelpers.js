@@ -12,6 +12,7 @@ import { C } from '../theme.js'
 import { classifyAccuracyGateReasonFromError } from './accuracyGateUi.js'
 import { normalizeAnalyzeError } from './analyzeRequest.js'
 import { summarizeTodayPnlCoverage } from './dailyPnlAggregate.js'
+import { isFixedFormatDailyReport } from './fixedClosingReport.js'
 import { toNullableNumber, roundForSignedDisplay } from './numericUtils.js'
 
 const DAILY_ERROR_GATE_REASONS = new Set([
@@ -178,6 +179,26 @@ export function summarizeDailyChanges(changes = []) {
  * @param {{ analysisStage?: string, finmindConfirmation?: { pendingCodes?: string[], shareholdingPendingCodes?: string[], expectedMarketDate?: string } } | null} [report]
  */
 export function buildDailyStageMeta(report = null) {
+  if (isFixedFormatDailyReport(report)) {
+    const fixedStage = String(report?.analysisStage || '').trim()
+    const expected = report?.finmindConfirmation?.expectedMarketDate
+      ? report.finmindConfirmation.expectedMarketDate.replace(/-/g, '/')
+      : ''
+    if (fixedStage === 't1-confirmed') {
+      return {
+        badgeColor: 'positive',
+        summary: expected
+          ? `固定格式（無 AI，無預測）· 已含 ${expected} 盤後籌碼`
+          : '固定格式（無 AI，無預測）· 已含當晚盤後籌碼',
+      }
+    }
+    return {
+      badgeColor: 'amber',
+      summary: expected
+        ? `固定格式（無 AI，無預測）· ${expected} 收盤版`
+        : '固定格式（無 AI，無預測）· 收盤版',
+    }
+  }
   const stage = String(report?.analysisStage || '').trim()
   const confirmation = report?.finmindConfirmation
   const pendingCount = Array.isArray(confirmation?.pendingCodes)

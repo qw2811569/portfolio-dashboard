@@ -153,7 +153,7 @@ it('manual subscribers to a silent in-flight each receive exactly one success/fa
     expect(notifySaved).toHaveBeenCalledTimes(2)
     expect(notifySaved.mock.calls[0][0]).toBe(
       success
-        ? APP_TOAST_MESSAGES.priceSyncSyncedAll(1)
+        ? APP_TOAST_MESSAGES.priceSyncCaughtUpAll('10/14', 1)
         : APP_TOAST_MESSAGES.priceSyncFailedKeepCache
     )
     expect(notifySaved.mock.calls[1][0]).toBe(notifySaved.mock.calls[0][0])
@@ -544,7 +544,7 @@ it('manual force joined to a silent serverToday-only ping performs a real repair
   })
   expect(priceCalls()).toHaveLength(3)
   expect(notifySaved).toHaveBeenCalledTimes(1)
-  expect(notifySaved.mock.calls[0][0]).toBe(APP_TOAST_MESSAGES.priceSyncSyncedAll(1))
+  expect(notifySaved.mock.calls[0][0]).toBe(APP_TOAST_MESSAGES.priceSyncCaughtUpAll('10/14', 1))
   expect(JSON.parse(localStorage.getItem(MARKET_SYNC_BUDGET_KEY)).attempts).toBe(1)
 })
 

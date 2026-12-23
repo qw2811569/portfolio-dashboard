@@ -77,7 +77,8 @@ vi.mock('../../src/lib/eventUtils.js', () => ({
   getEventStockCodes: vi.fn(() => []),
 }))
 
-vi.mock('../../src/lib/holdings.js', () => ({
+vi.mock('../../src/lib/holdings.js', async (importOriginal) => ({
+  ...(await importOriginal()),
   applyMarketQuotesToHoldings: vi.fn((holdings) => holdings),
   resolveHoldingPrice: vi.fn(() => 100),
 }))

@@ -839,4 +839,17 @@ describe('components/EventsPanel', () => {
     )
     expect(screen.queryByTestId('events-source-status-notice')).toBeNull()
   })
+
+  it('C-fix-15 item 5: treats filterType="all" as unfiltered empty state instead of filtered category empty copy', () => {
+    render(
+      <EventsPanel
+        {...buildProps({
+          filterType: 'all',
+          filteredEvents: [],
+        })}
+      />
+    )
+    expect(screen.getByText('清單裡沒有事件')).toBeInTheDocument()
+    expect(screen.queryByText('這個分類沒有事件。')).toBeNull()
+  })
 })

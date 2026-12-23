@@ -104,10 +104,13 @@ export function EventsPanel({
   const informationalCards = groupEventCardsByWindow(
     eventCards.filter((event) => shouldCollapseEventByDefault(event))
   ).flatMap((group) => group.items)
-  const primaryCards =
-    filterType === ALL_EVENTS_FILTER_LABEL
-      ? eventCards.filter((event) => !shouldCollapseEventByDefault(event))
-      : eventCards
+  const isAllFilter =
+    !filterType ||
+    filterType === ALL_EVENTS_FILTER_LABEL ||
+    String(filterType).trim().toLowerCase() === 'all'
+  const primaryCards = isAllFilter
+    ? eventCards.filter((event) => !shouldCollapseEventByDefault(event))
+    : eventCards
   const primaryCardGroups = groupEventCardsByWindow(primaryCards)
 
   return h(
@@ -203,7 +206,7 @@ export function EventsPanel({
     !isLoading &&
       primaryCards.length === 0 &&
       informationalCards.length === 0 &&
-      (filterType && filterType !== ALL_EVENTS_FILTER_LABEL
+      (!isAllFilter
         ? h(EmptyState, {
             resource: 'events',
             title: '這個分類沒有事件。',
@@ -211,7 +214,7 @@ export function EventsPanel({
           })
         : h(EmptyState, { resource: 'events' })),
 
-    filterType === ALL_EVENTS_FILTER_LABEL &&
+    isAllFilter &&
       informationalCards.length > 0 &&
       h(
         Card,
@@ -284,7 +287,7 @@ export function EventsPanel({
       })
     ),
 
-    filterType === ALL_EVENTS_FILTER_LABEL &&
+    isAllFilter &&
       showInformational &&
       informationalCards.map((event, index) =>
         h(EventCard, {

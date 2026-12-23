@@ -2183,6 +2183,8 @@ describe('hooks/usePortfolioPersistence · post-22:35 closing report refresh', (
     // Same content, new reference before the first response settles -> aborts call 1 and must retry immediately
     rerender({ dailyReport: { ...oldReport } })
 
+    await expect(firstPending.promise).rejects.toMatchObject({ name: 'AbortError' })
+
     await vi.waitFor(() => {
       expect(fetchMock).toHaveBeenCalledTimes(2)
       expect(setDailyReport).toHaveBeenCalledWith(

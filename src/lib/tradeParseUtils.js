@@ -260,7 +260,8 @@ export function normalizeTradeDate(value, fallbackDate = toSlashDate()) {
 
 const PREFIX_MERIDIEM =
   '(上午|下午|早上|早晨|清晨|凌晨|中午|正午|午後|午后|傍晚|晚上|晚間|夜間|半夜|午夜|(?<![a-z])(?:a\\.?m\\.?|p\\.?m\\.?)(?![a-z]))'
-const SUFFIX_MERIDIEM = '((?<![a-z])(?:a\\.?m\\.?|p\\.?m\\.?)(?![a-z])|上午|下午|午後|午后)'
+const SUFFIX_MERIDIEM =
+  '((?<![a-z])(?:a\\.?m\\.?|p\\.?m\\.?)(?![a-z])(?!\\s*\\d{1,2}:\\d{2}(?!\\s*(?:a\\.?m\\.?|p\\.?m\\.?)))|(?:上午|下午|午後|午后)(?!\\s*\\d{1,2}:\\d{2}))'
 const RECOGNIZED_AM = /^(?:上午|a\.?m\.?)$/i
 const RECOGNIZED_PM = /^(?:下午|p\.?m\.?)$/i
 

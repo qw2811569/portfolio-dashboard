@@ -73,6 +73,7 @@ export default function TradeWizardStep3Preview({
       .reduce((map, rowError) => {
         const sourceRowId = String(rowError.sourceRowId).trim()
         const existing = map.get(sourceRowId)
+        // safe-error-render: message is curated locally by tradeApply.js warnings from normalized trade fields
         const message = String(rowError?.message || '').trim()
         if (!existing) {
           map.set(sourceRowId, {

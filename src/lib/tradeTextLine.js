@@ -51,7 +51,8 @@ export const SINGLE_NUMBER_ISSUE = '只有一個數字，先當成股數，請�
 const OTHER_PRICE =
   '委託(?:價格?|均價|單價)|限價|掛單?價|現價|市價|(?:平均)?成本(?:均價|單價|價)?|昨收價?|收盤價?|開盤價?|[漲跌]停價?|參考價|目標價?|停[損利]價?|損益|市值'
 
-const SHORT_SALE = /融券|借券|券賣|券買|先賣/
+const SHORT_SALE = /融券|借券|券賣|券買/
+const SELL_FIRST = /先賣/
 const TRADE_KIND = '盤中零股|盤後零股|現股|零股|整股|普通股|盤後|盤中|定盤|融資|當沖|現沖'
 // The one-character forms (現買, 沖賣) only count when they touch the verb: a name may end in one.
 const KIND_PREFIX = `(?:(?:${TRADE_KIND})\\s*|[現資沖])?`
@@ -380,10 +381,11 @@ function findName(text, code) {
 
 /**
  * @param {string} text
- * @returns {{ text: string, action: string, needsActionConfirmation: boolean, hasWord: boolean, isMixed: boolean, isShortSale: boolean }}
+ * @returns {{ text: string, action: string, needsActionConfirmation: boolean, hasWord: boolean, isMixed: boolean, isShortSale: boolean, isSellFirst: boolean }}
  */
 function takeAction(text) {
   const shortSale = SHORT_SALE.test(text)
+  const sellFirst = SELL_FIRST.test(text)
   let next = take(text, /融券|借券|券(?=[買賣])/g)
   let buys = 0
   let sells = 0
@@ -399,7 +401,7 @@ function takeAction(text) {
 
   const hasWord = buys + sells > 0 || Boolean(letter)
   const isMixed = buys > 0 && sells > 0
-  const isKnown = !shortSale && !isMixed && buys + sells > 0
+  const isKnown = !shortSale && !sellFirst && !isMixed && buys + sells > 0
   return {
     text: next,
     action: isKnown ? (buys > 0 ? '買進' : '賣出') : '',
@@ -407,6 +409,7 @@ function takeAction(text) {
     hasWord,
     isMixed,
     isShortSale: shortSale,
+    isSellFirst: sellFirst,
   }
 }
 
@@ -447,8 +450,7 @@ export function readTradeTextLine(
       match[5],
       match[6]
     )
-    if (!parsedClock) return false
-    if (!time) time = parsedClock
+    if (parsedClock && !time) time = parsedClock
   })
   text = take(
     text,
@@ -636,7 +638,11 @@ export function readTradeTextLine(
   /** @type {string[]} */
   const notes = [
     ...(withoutCommas.isGlued ? ['數字緊貼在名稱後面，請核對股數'] : []),
-    ...(direction.isShortSale ? ['這筆是融券／借券，不會直接當一般買賣套用，請手動確認方向'] : []),
+    ...(direction.isShortSale
+      ? ['這筆是融券／借券，不會直接當一般買賣套用，請手動確認方向']
+      : direction.isSellFirst
+        ? ['這筆寫到先賣，請手動確認買賣方向']
+        : []),
   ]
   const allBare = readBareNumbers(text)
   let bare = allBare

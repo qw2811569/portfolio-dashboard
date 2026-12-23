@@ -1363,5 +1363,43 @@ describe('PD-63: P-1, P-2, P-5 and 2 extras (with do-not-break cases)', () => {
       expect(fullShort.trades[0]).toMatchObject({ action: '', needsActionConfirmation: true })
       expect(fullShort.problems[0].join(' ')).toContain('融券')
     })
+
+    it('t245 R2 minor 1: 先賣 asks confirmation without labelling it 融券', () => {
+      const parsed = parseTradesFromText('現股當沖 先賣 2330 1張 950', {
+        fallbackDate: '2026/12/23',
+      })
+      expect(parsed.trades[0]).toMatchObject({ action: '', needsActionConfirmation: true })
+      const warningText = parsed.rowWarnings.flatMap((w) => w.issues || []).join(' ')
+      expect(warningText).not.toContain('融券')
+      expect(warningText).toContain('先賣')
+    })
+
+    it('t245 R2 minor 2: adjacent 下午 / PM timestamps keep the first time without stealing the second prefix', () => {
+      const zh = parseTradesFromText('2026/12/23 下午 01:01:00 下午 01:05:12 買進 2330 台積電 1000股 950元', {
+        fallbackDate: '2026/12/23',
+      })
+      expect(zh.trades[0]?.time).toBe('13:01:00')
+
+      const en = parseTradesFromText('2026/12/23 01:00 PM 02:00 PM 買進 2330 台積電 1000股 950元', {
+        fallbackDate: '2026/12/23',
+      })
+      expect(en.trades[0]?.time).toBe('13:00')
+    })
+
+    it('t245 R2 minor 3: unrecognized meridiem without a stock name is treated as missing time, not refused', () => {
+      for (const line of [
+        '早上 09:05 買進 2330 1000股 950元',
+        '午後 01:00 買進 2330 1000股 950元',
+      ]) {
+        const parsed = parseTradesFromText(line, { fallbackDate: '2026/12/23' })
+        expect(parsed.trades, line).toHaveLength(1)
+        expect(parsed.trades[0], line).toMatchObject({
+          code: '2330',
+          qty: 1000,
+          price: 950,
+          time: '',
+        })
+      }
+    })
   })
 })

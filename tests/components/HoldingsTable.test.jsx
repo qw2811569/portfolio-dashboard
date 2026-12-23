@@ -913,6 +913,7 @@ describe('components/HoldingsTable', () => {
             value: 9900,
             type: '股票',
             targetPrice: 0.4,
+            asOf: '2026-06-01',
             targetOrigin: {
               kind: 'owner-personal',
               code: '2330',

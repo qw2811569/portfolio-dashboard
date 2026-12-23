@@ -427,6 +427,30 @@ vi.mock('../../api/_lib/ai-provider.js', async (original) => ({
   }),
 }))
 it('writes a morning note without Blob or HTTP self calls', async () => {
+  const prevDay = '2026-12-11'
+  const ts = `${prevDay}T13:30:00+08:00`
+  put(`close-price/${prevDay}.json`, {
+    date: prevDay,
+    asOf: ts,
+    basis: 'shioaji-raw',
+    prices: { [code]: { close: 100, previousClose: 98, ts, exchange: 'TSE' } },
+    errors: [],
+    meta: {
+      source: 'shioaji',
+      sourceUniverse: 'active',
+      collector: 'fixture',
+      collectedAt: `${prevDay}T14:00:00.000Z`,
+      universeCount: 1,
+      trackedTotal: 1,
+      skippedNonEquity: 0,
+      noDataSkips: 0,
+      noDataSkipCodes: [],
+      diagnostics: 0,
+      priceCount: 1,
+      errorCount: 0,
+      readOnly: { SHIOAJI_READONLY: 'true', SHIOAJI_ALLOW_ORDER: 'false' },
+    },
+  })
   await twice('morning-note', 'snapshot/morning-note/' + day + '.json')
 }, 20000)
 it('checks the latest chips snapshot', async () => {

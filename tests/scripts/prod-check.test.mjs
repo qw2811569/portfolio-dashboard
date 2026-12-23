@@ -761,6 +761,28 @@ it('ignores info with matching tags and retains failures across same-PID warning
   expect(items['close-price'].status).toBe('log_error')
 })
 
+it('judges fixed-format morning notes by status, content, and freshness', () => {
+  write('data/snapshot/morning-note/2026-12-11.json', {
+    marketDate: '2026-12-11',
+    status: 'fresh',
+    portfolios: {
+      me: {
+        format: 'fixed-blocks',
+        staleStatus: 'fresh',
+        blocks: [{ id: 'summary', type: 'summary', text: '2/2 檔有報價。' }],
+      },
+    },
+  })
+  expect(check()['morning-note']).toMatchObject({ latest: '2026-12-11', status: 'ok' })
+
+  write('data/snapshot/morning-note/2026-12-11.json', {
+    marketDate: '2026-12-11',
+    status: 'failed',
+    portfolios: { me: { staleStatus: 'failed', blocks: [] } },
+  })
+  expect(check()['morning-note']).toMatchObject({ latest: '2026-12-11', status: 'empty' })
+})
+
 it('uses API startup to exclude untimed entries but retains dated errors from the past week', () => {
   write(
     'logs/pd-api.err.log',

@@ -828,6 +828,29 @@ describe('scripts/server-health-report.mjs', () => {
     expect(result.exitCode).toBe(1)
   })
 
+  it('marks expired fallback morning-note API payloads unhealthy even when ok is true', async () => {
+    const now = new Date('2026-05-14T00:00:00.000Z')
+    const outputDir = await mkdtemp(path.join(os.tmpdir(), 'server-health-morning-stale-'))
+    const morningPayload = {
+      ok: true,
+      status: 'walkback-resolved',
+      snapshotStatus: 'fresh',
+      isFallback: true,
+      resolvedTradingDay: '2026-05-11',
+      note: {
+        format: 'fixed-blocks',
+        blocks: [{ id: 'summary', type: 'summary', text: '2/2 檔有報價。' }],
+      },
+    }
+
+    const result = await runServerHealthReport({
+      ...passingReportOptions(now, outputDir),
+      fetchImpl: createFetch({ morningPayload }),
+    })
+    const check = result.report.checks.find((item) => item.id === 'morning-note-status')
+    expect(check.status).toBe('fail')
+  })
+
   it('notifies when server-health has 3 consecutive failed dated reports', async () => {
     const now = new Date('2026-05-14T00:00:00.000Z')
     const outputDir = await mkdtemp(path.join(os.tmpdir(), 'server-health-streak-3-'))

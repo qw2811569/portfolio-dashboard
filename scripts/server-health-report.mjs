@@ -970,7 +970,8 @@ async function checkDailyProducts(checks, { apiOrigin, fetchImpl, headers }) {
       id: 'morning-note-status',
       label: 'morning note has usable snapshot output',
       url: `${apiOrigin}/api/morning-note?portfolioId=me`,
-      ok: (payload) => payload?.ok === true,
+      ok: (payload) =>
+        payload?.ok === true && payload?.snapshotStatus !== 'failed' && payload?.isFallback !== true,
     },
   ]
 
@@ -1633,7 +1634,24 @@ async function localHealth(root, now, outputDir, writeFiles) {
     ['daily-snapshot', 'snapshot/daily-manifest/' + yesterday + '.json', value => value.snapshotDate === yesterday],
     ['daily-analysis', 'analysis-history-index.json', value => value.reports?.some(row =>
       (row.finmindConfirmation?.expectedMarketDate ?? row.expectedMarketDate) === market && ['succeeded','partial'].includes(row.analysisStatus))],
-    ['morning-note', 'snapshot/morning-note/' + market + '.json', value => value.marketDate === market && value.status !== 'failed'],
+    ['morning-note', 'snapshot/morning-note/' + market + '.json', value => {
+      if (value?.marketDate !== market || value?.status === 'failed') return false
+      if (!value?.portfolios || typeof value.portfolios !== 'object' || Array.isArray(value.portfolios))
+        return true
+      const entries = Object.values(value.portfolios)
+      return entries.some(note => {
+        if (!note || typeof note !== 'object') return false
+        if (['failed', 'missing'].includes(String(note.staleStatus || '').trim())) return false
+        if (Array.isArray(note.blocks) && note.blocks.length > 0) return true
+        if ([note.headline, note.summary, note.lead].some(text => typeof text === 'string' && text.trim()))
+          return true
+        return Boolean(
+          note.sections &&
+          typeof note.sections === 'object' &&
+          Object.values(note.sections).some(rows => Array.isArray(rows) && rows.length > 0)
+        )
+      })
+    }],
     ['news', 'news-feed/latest.json', value => isCurrent(value.collectedAt, market)],
     // A fresh snapshot that covers 0 stocks, or whose every fetch failed, is not a healthy product.
     ['events', 'daily-events/latest.json', value => isCurrent(value.generatedAt, market) &&

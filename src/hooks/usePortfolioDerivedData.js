@@ -540,7 +540,8 @@ export function usePortfolioDerivedData({
     return watchlistRows
       .map((item) => {
         const quote = marketPriceCache?.prices?.[item.code] || null
-        const quoteAsOf = normalizeTradingDayKey(quote?.asOf) || marketAsOf
+        const quoteAsOf =
+          normalizeTradingDayKey(quote?.asOf) || (quote?.unconfirmed ? null : marketAsOf)
         return projectWatchlistQuote(item, {
           quote,
           asOf: quoteAsOf,

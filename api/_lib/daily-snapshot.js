@@ -11,7 +11,7 @@ export const DAILY_SNAPSHOT_SCHEMA_VERSION = 1
 export const DAILY_SNAPSHOT_TIMEZONE = 'Asia/Taipei'
 export const DAILY_SNAPSHOT_STALE_AFTER_HOURS = 36
 export const DAILY_SNAPSHOT_HOT_RETENTION_DAYS = 30
-export const DAILY_SNAPSHOT_COLD_RETENTION_DAYS = 90
+export const DAILY_SNAPSHOT_COLD_RETENTION_DAYS = 3650
 
 export const DAILY_SNAPSHOT_LOG_PREFIX = 'logs/daily-snapshot'
 export const RESTORE_REHEARSAL_LOG_PREFIX = 'logs/restore-rehearsal'

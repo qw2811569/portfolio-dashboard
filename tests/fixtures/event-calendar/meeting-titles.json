@@ -1,0 +1,1375 @@
+{
+ "note": "標題都是編的，公司用公開代號。must：一定要抓到 truth 那天，而且 conference/shareholder 欄就是正確答案；never：不可以有會議日；mayMiss：可以沒有，但不可以是別的日期。",
+ "tails": [
+  "",
+  " - 經濟日報",
+  " - 工商時報",
+  " - 自由時報",
+  " - 聯合新聞網",
+  " - DIGITIMES",
+  " - Yahoo股市",
+  " - 經濟日報 - 聯合新聞網",
+  " - 股市爆料同學會 - CMoney"
+ ],
+ "cases": [
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/14法說會 法人聚焦CoWoS產能與資本支出 - 經濟日報",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電法說會1/14登場 五大關鍵一次看 - Yahoo股市",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電 1/14 法說會前 外資喊買 - 工商時報",
+   "truth": "2027-01-14",
+   "conference": null,
+   "shareholder": null,
+   "rule": "mayMiss"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "《半導體》台積電1/14召開法人說明會 - 富聯網",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電（2330）將於1月14日（四）下午2點舉行線上法人說明會 - 鉅亨網",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電將於1/14（四）14:00舉行2026年第四季法人說明會",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電2027/1/14法說會 市場看什麼？",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電116年1月14日召開法人說明會",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電116/1/14法說會",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電１／１４法說會 全形數字",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1／14法說會 聚焦AI",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/14週四法說會 三大看點",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/14(週四)下午2點法說會",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/14（星期四）法說會",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電 1 / 14 法說會",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電法說會1月14日下午登場",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "下周大事：1/13美國CPI、1/14台積電法說會、1/20台指結算",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "法說會行事曆／台積電1/14、聯發科1/29、大立光1/7",
+   "truth": "2027-01-14",
+   "conference": null,
+   "shareholder": null,
+   "rule": "mayMiss"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "輝達1/6 CES演講、台積電1/14法說會 AI雙引擎",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "2330 台積電 - 1/14法說會前瞻｜5大重點 - 股市爆料同學會 - CMoney",
+   "truth": "2027-01-14",
+   "conference": null,
+   "shareholder": null,
+   "rule": "mayMiss"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/16除息、1/14法說會",
+   "truth": "2027-01-14",
+   "conference": null,
+   "shareholder": null,
+   "rule": "mayMiss"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/14法說會、3/18除息",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "大立光法說會釋利多 台積電1/14登場",
+   "truth": "2027-01-14",
+   "conference": null,
+   "shareholder": null,
+   "rule": "mayMiss"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "3008",
+   "title": "大立光1/7法說會 林恩平談潛望式鏡頭",
+   "truth": "2027-01-07",
+   "conference": "2027-01-07",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2026-12-28",
+   "code": "2330",
+   "title": "台積電明年1/14法說會 外資上調目標價",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2026-12-28",
+   "code": "2330",
+   "title": "台積電1月14日法說會 跨年行情看它",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2026-12-28",
+   "code": "3008",
+   "title": "大立光1/7線上法說會",
+   "truth": "2027-01-07",
+   "conference": "2027-01-07",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電14日法說會 市場緊盯毛利率",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電法說會倒數！1/14 聚焦三大看點",
+   "truth": "2027-01-14",
+   "conference": null,
+   "shareholder": null,
+   "rule": "mayMiss"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "【台積電法說會】1/14 14:00線上直播",
+   "truth": "2027-01-14",
+   "conference": null,
+   "shareholder": null,
+   "rule": "mayMiss"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電法說會前1/13外資買超破百億",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電法說會後1/15 ADR大漲",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電法說會前夕 1/13融資大增",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "CES 1/6登場 台積電法說會接力",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "FOMC 1/27登場 台積電法說會先行",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "川普1/20召開記者會 台積電法說會受矚",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/12董事會召開 法說會前先通過配息案",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "蘋果法說會1/28登場 台積電迎拉貨潮 - 工商時報",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "輝達2/24法說會 台積電先進封裝受矚 - Yahoo股市",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "艾司摩爾1/27法說會 台積電擴產成焦點 - 鉅亨網",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "ASML法說會1/27登場 台積電供應鏈嗨 - 自由財經",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "2330 台積電 - 輝達2/24法說會前先跑一趟 - 股市爆料同學會 - CMoney",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2317",
+   "title": "特斯拉1/27法說會 鴻海電動車供應鏈卡位",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2408",
+   "title": "美光法說會1/21登場 南亞科聞聲大漲",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "美光法說會1/21登場 台積電、南亞科聞聲大漲",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電法說會看3/4外資怎麼說",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電法說會 9/10外資喊買",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/10營收1/14法說會 雙利多",
+   "truth": "2027-01-14",
+   "conference": null,
+   "shareholder": null,
+   "rule": "mayMiss"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/10公布營收後1/14法說會登場",
+   "truth": "2027-01-14",
+   "conference": null,
+   "shareholder": null,
+   "rule": "mayMiss"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/5股價創高1/14法說會成關鍵",
+   "truth": "2027-01-14",
+   "conference": null,
+   "shareholder": null,
+   "rule": "mayMiss"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電2027/1/10公布12月營收，1/14法說會登場",
+   "truth": "2027-01-14",
+   "conference": null,
+   "shareholder": null,
+   "rule": "mayMiss"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電法說會1/14登場（2027/1/5更新）",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "2027/1/5台股盤前：台積電1/14法說會成焦點",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "【2027.01.05盤前】台積電1/14法說會前卡位",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2303",
+   "title": "台積電、聯電法說會1/14、1/27登場",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電、聯電法說會1/14、1/27登場",
+   "truth": "2027-01-14",
+   "conference": null,
+   "shareholder": null,
+   "rule": "mayMiss"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2454",
+   "title": "聯發科法說會1/29登場 台積電1/14打頭陣",
+   "truth": "2027-01-29",
+   "conference": "2027-01-29",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "聯發科法說會1/29登場 台積電1/14打頭陣",
+   "truth": "2027-01-14",
+   "conference": null,
+   "shareholder": null,
+   "rule": "mayMiss"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2603",
+   "title": "長榮航1/21法說會 旅運旺季報喜",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "1301",
+   "title": "台塑化1/20法說會 油價成焦點",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電28/16/12奈米滿載 1/14法說會報喜",
+   "truth": "2027-01-14",
+   "conference": null,
+   "shareholder": null,
+   "rule": "mayMiss"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電6/4股東常會 擬配息6元",
+   "truth": "2027-06-04",
+   "conference": null,
+   "shareholder": "2027-06-04",
+   "rule": "must"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電116年股東常會訂6/4召開",
+   "truth": "2027-06-04",
+   "conference": null,
+   "shareholder": "2027-06-04",
+   "rule": "must"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電股東會6/4登場 最後過戶日4/5",
+   "truth": "2027-06-04",
+   "conference": null,
+   "shareholder": "2027-06-04",
+   "rule": "must"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "COMPUTEX 6/2登場 台積電股東會6/4接力",
+   "truth": "2027-06-04",
+   "conference": null,
+   "shareholder": null,
+   "rule": "mayMiss"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電6/17除息 股東會6/4登場",
+   "truth": "2027-06-04",
+   "conference": null,
+   "shareholder": null,
+   "rule": "mayMiss"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2317",
+   "title": "鴻海股東會5/28登場 劉揚偉談AI伺服器",
+   "truth": "2027-05-28",
+   "conference": null,
+   "shareholder": "2027-05-28",
+   "rule": "must"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電6月4日召開股東常會 改選董事",
+   "truth": "2027-06-04",
+   "conference": null,
+   "shareholder": "2027-06-04",
+   "rule": "must"
+  },
+  {
+   "today": "2027-02-20",
+   "code": "2330",
+   "title": "台積電3/10召開股東臨時會",
+   "truth": "2027-03-10",
+   "conference": null,
+   "shareholder": "2027-03-10",
+   "rule": "must"
+  },
+  {
+   "today": "2027-03-25",
+   "code": "2330",
+   "title": "台積電股東會最後過戶日4/5 想領紀念品看這裡",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-03-25",
+   "code": "2330",
+   "title": "台積電股東會最後買進日4/1 紀念品曝光",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電股東會電子投票5/5開跑",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電股東會紀念品5/20起發放",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電股東會紀念品6/3前領取",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "COMPUTEX 6/2登場 台積電股東會行情發酵",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電股東會落幕 除息秀6/17登場",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電股東會通過每股配息6元 6/17除息",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "股東會旺季來臨 5/27單日百家召開",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電股東會通過配息 除息日2027/6/17",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電4/15法說會後股價強 股東會6/4登場",
+   "truth": "2027-06-04",
+   "conference": null,
+   "shareholder": null,
+   "rule": "mayMiss"
+  },
+  {
+   "today": "2027-04-10",
+   "code": "2330",
+   "title": "台積電4/15法說會 股東會紀念品同步曝光",
+   "truth": "2027-04-15",
+   "conference": "2027-04-15",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-04-10",
+   "code": "2330",
+   "title": "台積電4/15法說會、6/4股東會 上半年兩大重頭戲",
+   "truth": "2027-04-15",
+   "conference": "2027-04-15",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "輝達2/24財報登場 台積電法說會後領漲 - Yahoo股市",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "聯準會1/27利率決議登場 台積電法說會牽動台股 - 鉅亨網",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電法說會倒數 美國CPI 1/13登場 - 經濟日報",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "超微2/3法說會 台積電先進製程受惠 - 經濟日報",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "英特爾法說會1/28登場 台積電代工訂單受關注 - 鉅亨網",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2317",
+   "title": "蘋果1/28法說會 鴻海拉貨動能看旺 - Yahoo股市",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/14法說會 5大看點搶先看 - Yahoo股市",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電法說會將於1/14舉行 法人看好 - 中央社",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "法說會前瞻／台積電1/14登場 - 工商時報",
+   "truth": "2027-01-14",
+   "conference": null,
+   "shareholder": null,
+   "rule": "mayMiss"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電（2330）1/14 法說會前瞻 - 聯合新聞網",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電 (2330) 法說會時間確定 1/14登場 - 自由時報",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "權王台積電法說會，1/14 登場 - 東森新聞",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2454",
+   "title": "聯發科 1/29 法說會 - 工商時報",
+   "truth": "2027-01-29",
+   "conference": "2027-01-29",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電股東會 6/4登場 魏哲家主持 - 經濟日報",
+   "truth": "2027-06-04",
+   "conference": null,
+   "shareholder": "2027-06-04",
+   "rule": "must"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電 6/4 股東會 紀念品曝光 - 聯合新聞網",
+   "truth": "2027-06-04",
+   "conference": null,
+   "shareholder": "2027-06-04",
+   "rule": "must"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2317",
+   "title": "鴻海股東會時間出爐，5/28登場 - 工商時報",
+   "truth": "2027-05-28",
+   "conference": null,
+   "shareholder": "2027-05-28",
+   "rule": "must"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "COMPUTEX 6/2登場 黃仁勳演講與台積電股東會撞期 - 鉅亨網",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2317",
+   "title": "電動車展5/20登場 鴻海股東會行情熱 - Yahoo股市",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-03-25",
+   "code": "2330",
+   "title": "股東會紀念品最後買進日4/1 台積電送什麼 - Yahoo股市",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電股東會電子投票5/5開跑 - 經濟日報",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電股東會後6/17除息 填息行情看好 - Yahoo股市",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電股東會年報出爐 2027/4/20揭露薪酬 - 鏡週刊",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "〈台積電法說會〉2026年12月31日止現金創高 - 鉅亨網",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/14法說會登場 外資上調目標價至2000元 - 中時新聞網",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "法說會1/14登場！台積電能否帶動台股衝關 - 東森新聞",
+   "truth": "2027-01-14",
+   "conference": null,
+   "shareholder": null,
+   "rule": "mayMiss"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電法說會1/14舉行 ASML 1/27接棒 - 鉅亨網",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台股本周大事：台積電1/14法說會、美國CPI 1/13公布 - 自由時報",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "美國12月CPI 1/13公布、台積電1/14法說會 牽動台股 - 經濟日報",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電 Q4 法說會 1/14 登場，AI 需求成焦點 - 數位時代",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電第四季法說會訂1月14日舉行 - 中央社",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電法說會前夕 三大法人1/12賣超 - Yahoo股市",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/4收盤創高 法說會行情啟動 - 工商時報",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "三星1/29法說會 台積電先行登場 - 鉅亨網",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台指期1/20結算 台積電法說會後震盪 - 經濟日報",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/13除息？法說會前投資人必看 - CMoney",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2454",
+   "title": "聯發科法說會2/5登場 手機晶片展望受關注 - 工商時報",
+   "truth": "2027-02-05",
+   "conference": "2027-02-05",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2454",
+   "title": "台積電1/14法說會後 聯發科法說會2/5接力 - 經濟日報",
+   "truth": "2027-02-05",
+   "conference": null,
+   "shareholder": null,
+   "rule": "mayMiss"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2317",
+   "title": "鴻海1/5公布營收 法說會3月登場 - 自由時報",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2382",
+   "title": "廣達法說會倒數 GTC 3/16登場添利多 - 鉅亨網",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2603",
+   "title": "長榮2/26法說會 運價成焦點 - 聯合新聞網",
+   "truth": "2027-02-26",
+   "conference": "2027-02-26",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "1301",
+   "title": "台塑四寶2/25法說會 - 工商時報",
+   "truth": "2027-02-25",
+   "conference": null,
+   "shareholder": null,
+   "rule": "mayMiss"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電6/4股東會 魏哲家將談海外布局 - 中央社",
+   "truth": "2027-06-04",
+   "conference": null,
+   "shareholder": "2027-06-04",
+   "rule": "must"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "股東會紀念品懶人包 5/6前買進台積電 - Yahoo股市",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2317",
+   "title": "鴻海股東會5/28登場 劉揚偉親自主持 - 工商時報",
+   "truth": "2027-05-28",
+   "conference": null,
+   "shareholder": "2027-05-28",
+   "rule": "must"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2317",
+   "title": "鴻海5/28股東會 電子投票4/28起 - 經濟日報",
+   "truth": "2027-05-28",
+   "conference": null,
+   "shareholder": "2027-05-28",
+   "rule": "must"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電股東會後 6/11除息4.5元 - 自由時報",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2412",
+   "title": "中華電5/29股東常會 擬配息5元 - 聯合新聞網",
+   "truth": "2027-05-29",
+   "conference": null,
+   "shareholder": "2027-05-29",
+   "rule": "must"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電4/15法說會報喜 股東會6/4登場 - 經濟日報",
+   "truth": "2027-06-04",
+   "conference": null,
+   "shareholder": null,
+   "rule": "mayMiss"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2454",
+   "title": "聯發科股東會5/27召開、除息日7/2 - 鉅亨網",
+   "truth": "2027-05-27",
+   "conference": null,
+   "shareholder": "2027-05-27",
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/14法說會登場",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/14(四)法說會 三大看點",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/14（四）召開法說會",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電法說會（1/14）聚焦三大重點",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/14 14:00法說會",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/14公布去年第4季財報並召開法說會",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電法說會時程出爐，1/14登場",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電 1 月 14 日 法說會",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "聯發科1/28、台積電1/14法說會",
+   "truth": "2027-01-14",
+   "conference": "2027-01-14",
+   "shareholder": null,
+   "rule": "must"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電股東會（6/4）改選董事",
+   "truth": "2027-06-04",
+   "conference": null,
+   "shareholder": "2027-06-04",
+   "rule": "must"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電6/4(五)股東會 配息案受矚目",
+   "truth": "2027-06-04",
+   "conference": null,
+   "shareholder": "2027-06-04",
+   "rule": "must"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電股東會改選董事，6/4登場",
+   "truth": "2027-06-04",
+   "conference": null,
+   "shareholder": "2027-06-04",
+   "rule": "must"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電3/5奈米產能滿載，法說會前市場關注",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/10公布12月營收，法說會前市場關注",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1月10日公布12月營收，法說會前市場關注",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/10召開記者會，法說會前市場關注",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-01-04",
+   "code": "2330",
+   "title": "台積電1/14、聯發科1/28法說會",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電股東會通過配息案，除息日6/17",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電股東會前瞻：外資估配息",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  },
+  {
+   "today": "2027-04-20",
+   "code": "2330",
+   "title": "台積電股東會紀念品出爐！6/3前要領取",
+   "truth": null,
+   "conference": null,
+   "shareholder": null,
+   "rule": "never"
+  }
+ ]
+}

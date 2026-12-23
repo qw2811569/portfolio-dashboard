@@ -1405,7 +1405,8 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
     expect(await runNews('台積電3/5奈米產能滿載，法說會前市場關注')).toEqual([])
     expect(await runNews('台積電傳將於3/5公告新廠進度，外界預期法說會釋利多')).toEqual([])
     expect((await runNews('台積電1/14法說會登場'))[0]?.date).toBe('2027-01-14')
-    expect((await runNews('台積電法說會改到1/21'))[0]?.date).toBe('2027-01-21')
+    // Strict meeting-date rule intentionally drops rescheduled ("改到") headlines.
+    expect(await runNews('台積電法說會改到1/21')).toEqual([])
     expect((await runNews('台積電法說會1/14登場'))[0]?.date).toBe('2027-01-14')
   })
 
@@ -1544,5 +1545,55 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
       expect(bundle.sourceStatus['dgbas-calendar'].status, `missing ${tableName}`).toBe('failed')
       expect(bundle.events.some((e) => e.id === 'dgbas-cpi-2027-01-08')).toBe(true)
     }
+  })
+
+  it('derives conference, shareholder, dual-meeting, and souvenir fallback events accurately via fetchFinMindNewsEvents (6 cases)', async () => {
+    const req = createMockReq()
+    const runOne = async (todayIso, title, description = '') => {
+      globalThis.fetch = vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        text: async () => '',
+        json: async () => ({
+          status: 200,
+          data: [
+            {
+              date: `${todayIso} 09:00:00`,
+              title,
+              description,
+              link: 'https://example.com/n',
+            },
+          ],
+        }),
+      }))
+      return fetchFinMindNewsEvents(new Date(`${todayIso}T18:00:00+08:00`), 90, ['2330'], req)
+    }
+
+    // 1. Conference only
+    const confOnly = await runOne('2027-01-04', '台積電1/14法說會登場 - 經濟日報')
+    expect(confOnly).toHaveLength(1)
+    expect(confOnly[0]).toMatchObject({ date: '2027-01-14', catalystType: 'conference' })
+
+    // 2. Shareholder meeting only
+    const agmOnly = await runOne('2027-04-20', '台積電股東會6/4登場 改選董事 - 工商時報')
+    expect(agmOnly).toHaveLength(1)
+    expect(agmOnly[0]).toMatchObject({ date: '2027-06-04', eventType: 'shareholding-meeting' })
+
+    // 3. Both meetings in one headline emit 2 separate events with distinct dates
+    const both = await runOne('2027-04-10', '台積電4/15法說會、台積電6/4股東會')
+    expect(both).toHaveLength(2)
+    expect(both.find((e) => e.catalystType === 'conference')?.date).toBe('2027-04-15')
+    expect(both.find((e) => e.eventType === 'shareholding-meeting')?.date).toBe('2027-06-04')
+
+    // 4. Another company's meeting emits nothing
+    expect(await runOne('2027-01-04', '輝達2/24法說會 台積電先進封裝受矚')).toEqual([])
+
+    // 5. Ex-dividend date emits no shareholder meeting event
+    expect(await runOne('2027-04-20', '台積電股東會通過配息 除息日2027/6/17')).toEqual([])
+
+    // 6. Souvenir headline without meeting date emits informational event only
+    const souvenir = await runOne('2027-04-20', '台積電股東會紀念品出爐！6/3前領取')
+    expect(souvenir).toHaveLength(1)
+    expect(souvenir[0].eventType).toBe('informational')
   })
 })

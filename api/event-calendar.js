@@ -4,6 +4,7 @@ import { getCachedResponse, setCachedResponse } from './_lib/cache.js'
 import { readDailyEventsSnapshot } from './_lib/daily-events-store.js'
 import { loadPreannouncementCalendarEvents } from './_lib/event-calendar-preannouncements.js'
 import { queryFinMindDataset } from './_lib/finmind-governor.js'
+import { companyAliases, readMeetingDate } from './_lib/meeting-date.js'
 import {
   FINMIND_MAINTENANCE_LABEL,
   FINMIND_MAINTENANCE_REASON,
@@ -498,73 +499,6 @@ function extractIsoDateFromText(text = '', baseDate = new Date()) {
     return coerceMonthDayToIso(Number(monthDayMatch[1]), Number(monthDayMatch[2]), baseDate)
   }
 
-  return null
-}
-
-function namesAnotherCompany(text, companyName) {
-  if (!companyName) return false
-  const rest = text.replaceAll(companyName, '')
-  for (const name of OFFICIAL_SECURITY_NAMES.values()) {
-    if (name.length >= 2 && rest.includes(name)) return true
-  }
-  return false
-}
-
-const MEETING_KEYWORD = /法說會|法人說明會|股東(?:常|臨時)?會/u
-// 「1/14登場」 on its own; 「1/10召開記者會」 is some other event.
-const MEETING_VERB = /(?:登場|召開|舉行|舉辦)$/u
-const MONTH_DAY_SOURCE =
-  '(?:(?<!\\d)(\\d{1,2})\\/(\\d{1,2})(?!\\d|\\/|\\s*(?:奈米|nm|%|倍|成))|(?<!\\d)(\\d{1,2})月(\\d{1,2})日)'
-
-/**
- * Month/day of a shareholder meeting or earnings conference in a news text. The date counts only
- * when it stands in the same phrase as the meeting itself (or its verb): a revenue date, a process
- * node such as 3/5奈米 or a souvenir deadline elsewhere in the headline is not the meeting date.
- */
-function extractMeetingDate(text = '', baseDate = new Date(), companyName = '') {
-  const raw = normalizeText(text)
-  if (!raw) return null
-  const withYear = extractFullDate(raw)
-  if (withYear) return withYear
-
-  const joined = raw
-    .replace(/(\d{1,2})\s*月\s*(\d{1,2})\s*日/gu, '$1月$2日')
-    // 1/14(四)、1/14（週四）
-    .replace(
-      /(\d{1,2}\/\d{1,2}|\d{1,2}月\d{1,2}日)\s*[(（](?:週|周|星期)?[一二三四五六日][)）]/gu,
-      '$1'
-    )
-    // 1/14 14:00
-    .replace(/(\d{1,2}\/\d{1,2}|\d{1,2}月\d{1,2}日)\s*\d{1,2}[:：]\d{2}/gu, '$1')
-    // （1/14）
-    .replace(/\s*[(（]\s*(\d{1,2}\/\d{1,2}|\d{1,2}月\d{1,2}日)\s*[)）]\s*/gu, '$1')
-    // 台積電 1/14 法說會
-    .replace(/(\d{1,2}\/\d{1,2}|\d日)\s+(?=法說會|法人說明會|股東)/gu, '$1')
-    .replace(/(法說會|法人說明會|股東(?:常|臨時)?會)\s+(?=\d{1,2}(?:\/|月))/gu, '$1')
-  const phrases = joined.split(/[\s，。、；：！？,.;:!?()（）「」【】『』]+/u)
-
-  for (const anchor of [MEETING_KEYWORD, MEETING_VERB]) {
-    for (const phrase of phrases) {
-      if (!anchor.test(phrase)) continue
-      const match = phrase.match(new RegExp(MONTH_DAY_SOURCE, 'iu'))
-      const month = Number.parseInt(match?.[1] ?? match?.[3] ?? '', 10)
-      const day = Number.parseInt(match?.[2] ?? match?.[4] ?? '', 10)
-      if (
-        !match ||
-        !Number.isFinite(month) ||
-        !Number.isFinite(day) ||
-        month < 1 ||
-        month > 12 ||
-        day < 1 ||
-        day > 31
-      ) {
-        continue
-      }
-      // 「台積電1/14、聯發科1/28法說會」：1/28 is the other company's meeting.
-      if (!phrase.includes(companyName) && namesAnotherCompany(raw, companyName)) continue
-      return coerceMonthDayToIso(month, day, baseDate)
-    }
-  }
   return null
 }
 
@@ -1751,78 +1685,88 @@ function deriveEventsFromNewsRows(
     const newsDate = String(row?.date || '')
       .trim()
       .slice(0, 10)
-    const extractedEventDate = extractIsoDateFromText(combinedText, today)
     const souvenir = extractSouvenirText(combinedText)
     const hasShareholderKeyword = /股東(?:常)?會|股東臨時會/u.test(combinedText)
     const hasConferenceKeyword = /法說會|法人說明會/u.test(combinedText)
     const hasInformationalKeyword = /紀念品|股東贈品|股東禮/u.test(combinedText)
     const hasStrategicKeyword = strategicPattern.test(combinedText)
     const companyName = OFFICIAL_SECURITY_NAMES.get(String(code || '').toUpperCase()) || ''
+    const aliases = companyAliases(companyName)
+    const toIso = (month, day, year) =>
+      year != null ? formatIsoDate(year, month, day) : coerceMonthDayToIso(month, day, today) || ''
     const titlePrefix =
       companyName && !title.includes(companyName) ? `${companyName}(${code})` : code
 
-    if (hasConferenceKeyword && !hasShareholderKeyword) {
-      const eventDate = extractMeetingDate(combinedText, today, companyName)
-      if (eventDate && isIsoDateInWindow(eventDate, today, endDate)) {
-        events.push(
-          buildDerivedFinMindEvent({
-            code,
-            date: newsDate,
-            eventDate,
-            title: `${resolveCompanyLabel(code)} 法說會`,
-            idTitle: `${code} ${title}`.trim(),
-            detail: description || title,
-            link: String(row?.link || '').trim(),
-            source: 'finmind-news',
-            eventType: 'earnings',
-            catalystType: 'conference',
-            impact: 'high',
-          })
-        )
-      }
-      continue
+    const findMeetingDate = (kind) =>
+      readMeetingDate(title, { aliases, kind, toIso }) ||
+      (description ? readMeetingDate(description, { aliases, kind, toIso }) : null)
+
+    const conferenceDate = hasConferenceKeyword ? findMeetingDate('conference') : null
+    const shareholderDate = hasShareholderKeyword ? findMeetingDate('shareholder') : null
+    let emittedMeeting = false
+
+    if (conferenceDate && isIsoDateInWindow(conferenceDate, today, endDate)) {
+      events.push(
+        buildDerivedFinMindEvent({
+          code,
+          date: newsDate,
+          eventDate: conferenceDate,
+          title: `${resolveCompanyLabel(code)} 法說會`,
+          idTitle: `${code} ${title}`.trim(),
+          detail: description || title,
+          link: String(row?.link || '').trim(),
+          source: 'finmind-news',
+          eventType: 'earnings',
+          catalystType: 'conference',
+          impact: 'high',
+        })
+      )
+      emittedMeeting = true
     }
 
-    if (hasShareholderKeyword) {
-      const eventDate = extractMeetingDate(combinedText, today, companyName)
-      if (eventDate && isIsoDateInWindow(eventDate, today, endDate)) {
-        events.push(
-          buildDerivedFinMindEvent({
-            code,
-            date: newsDate,
-            eventDate,
-            title: `${titlePrefix} ${title}`.trim(),
-            idTitle: `${code} ${title}`.trim(),
-            detail: description || title,
-            link: String(row?.link || '').trim(),
-            source: 'finmind-news',
-            eventType: 'shareholding-meeting',
-            catalystType: 'corporate',
-            impact: souvenir ? 'medium' : 'high',
-            souvenir,
-          })
-        )
-      } else if (
-        hasInformationalKeyword &&
-        newsDate &&
-        isIsoDateInWindow(newsDate, startDate, endDate)
-      ) {
-        events.push(
-          buildDerivedFinMindEvent({
-            code,
-            date: newsDate,
-            title: `${titlePrefix} ${title}`.trim(),
-            idTitle: `${code} ${title}`.trim(),
-            detail: description || title,
-            link: String(row?.link || '').trim(),
-            source: 'finmind-news',
-            eventType: 'informational',
-            catalystType: 'corporate',
-            impact: 'low',
-            souvenir,
-          })
-        )
-      }
+    if (shareholderDate && isIsoDateInWindow(shareholderDate, today, endDate)) {
+      events.push(
+        buildDerivedFinMindEvent({
+          code,
+          date: newsDate,
+          eventDate: shareholderDate,
+          title: `${titlePrefix} ${title}`.trim(),
+          idTitle: `${code} ${title}`.trim(),
+          detail: description || title,
+          link: String(row?.link || '').trim(),
+          source: 'finmind-news',
+          eventType: 'shareholding-meeting',
+          catalystType: 'corporate',
+          impact: souvenir ? 'medium' : 'high',
+          souvenir,
+        })
+      )
+      emittedMeeting = true
+    } else if (
+      hasShareholderKeyword &&
+      hasInformationalKeyword &&
+      newsDate &&
+      isIsoDateInWindow(newsDate, startDate, endDate)
+    ) {
+      events.push(
+        buildDerivedFinMindEvent({
+          code,
+          date: newsDate,
+          title: `${titlePrefix} ${title}`.trim(),
+          idTitle: `${code} ${title}`.trim(),
+          detail: description || title,
+          link: String(row?.link || '').trim(),
+          source: 'finmind-news',
+          eventType: 'informational',
+          catalystType: 'corporate',
+          impact: 'low',
+          souvenir,
+        })
+      )
+      emittedMeeting = true
+    }
+
+    if (emittedMeeting || hasConferenceKeyword || hasShareholderKeyword) {
       continue
     }
 

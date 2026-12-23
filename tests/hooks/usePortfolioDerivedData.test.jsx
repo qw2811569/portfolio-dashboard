@@ -32,6 +32,7 @@ vi.mock('../../src/lib/reportRefreshRuntime.js', () => ({
 }))
 
 import { usePortfolioDerivedData } from '../../src/hooks/usePortfolioDerivedData.js'
+import { hydrateLegacyPriceCache } from '../../src/lib/dayValuation.js'
 import { buildReportRefreshCandidates } from '../../src/lib/reportRefreshRuntime.js'
 import { fetchStockDossierDataState } from '../../src/lib/dataAdapters/finmindAdapter.js'
 import {
@@ -441,6 +442,58 @@ describe('usePortfolioDerivedData', () => {
         asOf: '2026-04-01',
         priceSource: 'manual',
       })
+    })
+
+    it('matches watchlist quote right after sync and after reload for an unanswered no-trade row', () => {
+      const watchlist = [
+        {
+          code: '9901',
+          name: '無成交測試股',
+          currentPrice: 70,
+          entryPrice: 68,
+          asOf: '2026-12-20',
+        },
+      ]
+      const rawMarketPriceCache = {
+        marketDate: '2026-12-24',
+        syncedAt: '2026-12-24T15:00:00+08:00',
+        prices: {
+          2330: { price: 1000, yesterday: 990, change: 10, asOf: '2026-12-24' },
+          9901: { price: 88, yesterday: 88, change: null },
+        },
+      }
+      const marketPriceSync = {
+        marketDate: '2026-12-24',
+        serverToday: '2026-12-24',
+        status: 'partial',
+        unquotedCodes: ['9901'],
+      }
+
+      const rightAfterSync = renderHook(() =>
+        usePortfolioDerivedData(
+          defaultProps({
+            watchlist,
+            marketPriceCache: rawMarketPriceCache,
+            marketPriceSync,
+          })
+        )
+      )
+      const afterReload = renderHook(() =>
+        usePortfolioDerivedData(
+          defaultProps({
+            watchlist,
+            marketPriceCache: hydrateLegacyPriceCache(rawMarketPriceCache, marketPriceSync),
+            marketPriceSync,
+          })
+        )
+      )
+
+      expect(rightAfterSync.result.current.W[0]).toMatchObject({
+        currentPrice: 70,
+        asOf: '2026-12-20',
+        priceSource: 'manual',
+      })
+      expect(afterReload.result.current.W[0]).toEqual(rightAfterSync.result.current.W[0])
     })
 
     it('F-#92: a no-quote watchlist row stays canonical and marks its saved price as manual/stale', () => {

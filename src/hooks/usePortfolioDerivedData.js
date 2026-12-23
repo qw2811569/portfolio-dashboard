@@ -42,7 +42,11 @@ import { formatStaleBadgeRelativeLabel } from '../lib/staleBadge.js'
 import { resolveViewMode } from '../lib/viewModeContract.js'
 import { normalizeWatchlist, projectWatchlistQuote } from '../lib/watchlistUtils.js'
 import { getHoldingDisplayMetric } from '../lib/holdingDisplayMetrics.js'
-import { readDayValuation, readHoldingPriceDays } from '../lib/dayValuation.js'
+import {
+  hydrateLegacyPriceCache,
+  readDayValuation,
+  readHoldingPriceDays,
+} from '../lib/dayValuation.js'
 
 function buildAggregateConsensusTargets(snapshot) {
   const aggregate =
@@ -532,14 +536,17 @@ export function usePortfolioDerivedData({
 
   const W = useMemo(() => {
     const watchlistRows = normalizeWatchlist(watchlist)
+    // Hydrate with the same entry point as holdings/dayValuation so unconfirmed
+    // or unanswered rows match immediately after sync and after a full reload.
+    const hydratedCache = hydrateLegacyPriceCache(marketPriceCache, marketPriceSync)
     // Quote and date must come from the same persisted cache envelope. A price
     // without its own marketDate cannot borrow the sync record's date and pose
     // as a dated close.
-    const marketAsOf = normalizeTradingDayKey(marketPriceCache?.marketDate)
+    const marketAsOf = normalizeTradingDayKey(hydratedCache?.marketDate)
 
     return watchlistRows
       .map((item) => {
-        const quote = marketPriceCache?.prices?.[item.code] || null
+        const quote = hydratedCache?.prices?.[item.code] || null
         const quoteAsOf =
           normalizeTradingDayKey(quote?.asOf) || (quote?.unconfirmed ? null : marketAsOf)
         return projectWatchlistQuote(item, {

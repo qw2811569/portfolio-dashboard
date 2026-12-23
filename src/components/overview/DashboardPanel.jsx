@@ -515,7 +515,7 @@ function TodayPnlHero({
   // costed denominator → the same inflation the aggregate fix removed. Reuse the canonical
   // aggregate's retPct (null when no costed basis → hero shows no %, matching '—').
   const cumulativeReturnPct = cumulativeAggregate.totalRetPct
-  // #46: `較昨日收盤` must divide by yesterday's closing VALUE, not by cost. Dividing today's move
+  // #46: `較前一交易日收盤` must divide by yesterday's closing VALUE, not by cost. Dividing today's move
   // by the cost basis answers "how much of my cost did today move", which on a book carrying any
   // unrealized gain reads far larger than the day actually was — and the caption claimed otherwise.
   // The correct series already exists upstream (`todayRetPct`), and it also gates its denominator to
@@ -569,9 +569,8 @@ function TodayPnlHero({
   const pnlPctText = primaryPnlPct == null ? '' : formatDashboardSignedPct(primaryPnlPct)
   const pnlPctBasisLabel = !todayPnlHasUsableNumber
     ? '累積報酬'
-    : todayPnlDay === todayStorageDate()
-      ? '較昨日收盤'
-      : '較前一交易日收盤'
+    : // Not 昨日: on a Monday or after a holiday the previous close is days old.
+      '較前一交易日收盤'
   const portfolioLabel = displayPortfolioName({ displayName: portfolioName }) || '目前組合'
   const safeRefreshRows = Array.isArray(dataRefreshRows) ? dataRefreshRows : []
   const pendingRefreshRows = safeRefreshRows.filter((row) => {

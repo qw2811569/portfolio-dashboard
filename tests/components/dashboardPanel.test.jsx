@@ -186,12 +186,12 @@ describe('components/DashboardPanel', () => {
     expect(container.textContent).toContain('1,234')
   })
 
-  // #46: the hero prints this percentage under the caption 較昨日收盤, but it was computed as
+  // #46: the hero prints this percentage under the caption 較前一交易日收盤, but it was computed as
   // todayPnl / totalCost — today's move over the COST basis, which answers a different question and
   // inflates by the whole unrealized gain. The canonical prior-close denominator already exists
   // upstream (usePortfolioDerivedData's todayRetPct, which also gates the denominator to holdings
   // that actually have a usable today delta); the hero just wasn't given it.
-  it('#46: 較昨日收盤 % uses the prior-close value, not the cost basis', () => {
+  it('#46: 較前一交易日收盤 % uses the prior-close value, not the cost basis', () => {
     // qty 10, cost 50, prior close 100, now 110 → today +100 on a 1,000 prior-close book = +10.00%.
     // Over cost (500) the same move reads +20.00%.
     const { container } = render(
@@ -212,11 +212,11 @@ describe('components/DashboardPanel', () => {
     // any unrelated card that legitimately shows 20% — an assertion that broad reports the wrong
     // thing when it breaks.
     const heroPct = [...container.querySelectorAll('div')]
-      .filter((node) => /較昨日收盤$/.test(node.textContent || ''))
+      .filter((node) => /較前一交易日收盤$/.test(node.textContent || ''))
       // Ancestors match the same suffix; the innermost node is the caption itself.
       .sort((a, b) => (a.textContent || '').length - (b.textContent || '').length)[0]
     expect(heroPct).toBeTruthy()
-    expect(heroPct.textContent).toBe('+10.00% · 較昨日收盤')
+    expect(heroPct.textContent).toBe('+10.00% · 較前一交易日收盤')
   })
 
   it('falls back to cumulative pnl and explains when today price data is incomplete', () => {
@@ -236,7 +236,7 @@ describe('components/DashboardPanel', () => {
     expect(screen.getByTestId('dashboard-today-pnl-value')).toHaveTextContent('+$50')
     expect(screen.getAllByText('累積 P&L').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('+5.56% · 累積報酬')).toBeInTheDocument()
-    expect(screen.queryByText('+5.56% · 較昨日收盤')).not.toBeInTheDocument()
+    expect(screen.queryByText('+5.56% · 較前一交易日收盤')).not.toBeInTheDocument()
     expect(screen.getByText('上方是累積損益，不能當成單日變動。')).toBeInTheDocument()
   })
 

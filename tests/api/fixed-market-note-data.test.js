@@ -15,7 +15,10 @@ import {
   loadFixedMarketNoteData,
   resolveHoldingsLastChangedDate,
 } from '../../api/_lib/fixed-market-note-data.js'
-import { listMorningNotePortfolioKeys } from '../../api/_lib/morning-note.js'
+import {
+  listMorningNotePortfolioKeys,
+  MORNING_NOTE_PORTFOLIOS,
+} from '../../api/_lib/morning-note.js'
 import { writeNewsFeed } from '../../api/_lib/news-feed-store.js'
 import { writeValuationSnapshot } from '../../api/_lib/valuation-store.js'
 import { buildFixedMarketNote } from '../../src/lib/fixedMarketNote.js'
@@ -368,5 +371,104 @@ describe('api/_lib/fixed-market-note-data', () => {
     expect(missing).toContain('事件資料停在 12/10，這幾天有沒有事件不知道。')
     expect(missing).toContain('1 檔持股缺少可用估值，未納入區間比對。')
     expect(missing).toContain('美股和台指期夜盤還沒接，所以這份只講到 12/22 收盤。')
+  })
+
+  it('rejects unknown portfolios, excludes news rows and closing-day events, reads policyId first, and flags corrupt or degraded files', async () => {
+    await portfolioHoldingsStore.write(LEGACY_HOLDINGS_KEY, [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
+    ])
+    await writeClosePrices(
+      '2026-12-22',
+      buildClosePayload('2026-12-22', {
+        2330: { close: 1020, previousClose: 1000 },
+        2317: { close: 195, previousClose: 200 },
+      })
+    )
+
+    // Unknown/empty portfolio keys must never fall back to owner holdings
+    for (const badKey of ['p-other', '']) {
+      const res = await loadFixedMarketNoteData({
+        portfolioKey: badKey,
+        targetDate: '2026-12-23',
+        kind: 'morning',
+      })
+      expect(res).toMatchObject({ ok: false, failureCode: 'unknown_portfolio' })
+      expect(res.holdings).toBeUndefined()
+    }
+
+    // News rows filtered out and closing excludes targetDate itself
+    await writeDailyEventsSnapshot({
+      generatedAt: '2026-12-22T08:10:00Z',
+      events: [
+        {
+          date: '2026-12-22',
+          title: '台積電 今天的新聞',
+          type: 'news',
+          recordType: 'news',
+          impact: 'medium',
+          stocks: ['2330'],
+        },
+        {
+          date: '2026-12-22',
+          title: '當天的法說',
+          type: 'conference',
+          impact: 'high',
+          stocks: ['2330'],
+        },
+        {
+          date: '2026-12-24',
+          title: '鴻海法說',
+          type: 'conference',
+          impact: 'high',
+          stocks: ['2317'],
+        },
+      ],
+    })
+    const closingLoaded = await loadFixedMarketNoteData({
+      portfolioKey: 'me',
+      targetDate: '2026-12-22',
+      kind: 'closing',
+    })
+    expect(closingLoaded.events.map((e) => e.title)).toEqual(['鴻海法說'])
+
+    // Non-owner reads policyId path first, then flags corrupt JSON or degraded payloads
+    const otherKey = listMorningNotePortfolioKeys().find((key) => key !== 'me')
+    const policyId = MORNING_NOTE_PORTFOLIOS[otherKey].policyId
+    const policyDir = path.join(dataDir, 'portfolios', policyId, 'holdings')
+    fs.mkdirSync(policyDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(policyDir, 'latest.json'),
+      JSON.stringify({
+        holdings: [{ code: '2317', name: '鴻海', qty: 100, cost: 180, type: '股票' }],
+      }),
+      'utf8'
+    )
+    const fromPolicy = await loadFixedMarketNoteData({
+      portfolioKey: otherKey,
+      targetDate: '2026-12-23',
+      kind: 'morning',
+    })
+    expect(fromPolicy.ok).toBe(true)
+    expect(fromPolicy.holdings.map((row) => row.code)).toEqual(['2317'])
+
+    fs.writeFileSync(path.join(policyDir, 'latest.json'), '{broken', 'utf8')
+    const broken = await loadFixedMarketNoteData({
+      portfolioKey: otherKey,
+      targetDate: '2026-12-23',
+      kind: 'morning',
+    })
+    expect(broken).toMatchObject({ ok: false, failureCode: 'holdings_unreadable' })
+
+    fs.writeFileSync(
+      path.join(policyDir, 'latest.json'),
+      JSON.stringify({ degraded: true, holdings: [] }),
+      'utf8'
+    )
+    const degraded = await loadFixedMarketNoteData({
+      portfolioKey: otherKey,
+      targetDate: '2026-12-23',
+      kind: 'morning',
+    })
+    expect(degraded).toMatchObject({ ok: false, failureCode: 'holdings_unreadable' })
   })
 })

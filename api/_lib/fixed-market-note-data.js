@@ -22,7 +22,7 @@ import {
   createNestedDataPathResolver,
   readTextFileWithVersion,
 } from './local-json-store.js'
-import { MORNING_NOTE_PORTFOLIOS, resolveMorningNotePortfolioMeta } from './morning-note.js'
+import { MORNING_NOTE_PORTFOLIOS } from './morning-note.js'
 import { readNewsFeed } from './news-feed-store.js'
 import { readLatestAvailableSnapshot } from './snapshot-walkback.js'
 import { readTrackedStocks } from './tracked-stocks-store.js'
@@ -42,6 +42,8 @@ const DEFAULT_MAX_BACK = 16
 const DEFAULT_EVENT_RANGE_DAYS = 5
 const HOLDINGS_BACKUP_SCAN_LIMIT = 200
 const WARRANT_TYPE_RE = /權證|warrant/i
+const ETF_TYPE_RE = /\betf\b|指數型基金/iu
+const ETF_CODE_RE = /^00\d{2,4}[A-Z]?$/iu
 const FLAT_HOLDINGS_BACKUP_RE =
   /^holdings-backup__(\d{4}-\d{2})__(\d{4}-\d{2}-\d{2}-\d{6}-[^/]+\.json)$/
 
@@ -156,6 +158,46 @@ function isWarrantRow(value) {
 }
 
 /**
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+function isEtfRow(value) {
+  if (!value || typeof value !== 'object') return false
+  const row = /** @type {Record<string, any>} */ (value)
+  const typeText = [row.type, row.kind, row.assetType, row.instrumentType, row.category]
+    .map((v) => String(v || '').trim())
+    .filter(Boolean)
+    .join(' ')
+  if (ETF_TYPE_RE.test(typeText)) return true
+  const code = String(row.code || '').trim()
+  return ETF_CODE_RE.test(code)
+}
+
+/**
+ * Strictly resolve a portfolio key without falling back to the owner portfolio.
+ *
+ * @param {unknown} portfolioKey
+ * @returns {typeof MORNING_NOTE_PORTFOLIOS[keyof typeof MORNING_NOTE_PORTFOLIOS] | null}
+ */
+function resolveStrictPortfolioMeta(portfolioKey) {
+  const normalized = String(portfolioKey || '')
+    .trim()
+    .toLowerCase()
+  if (!normalized) return null
+  return (
+    Object.values(MORNING_NOTE_PORTFOLIOS).find((meta) => {
+      const candidates = [meta.snapshotKey, meta.policyId, ...(meta.aliases || [])]
+      return candidates.some(
+        (alias) =>
+          String(alias || '')
+            .trim()
+            .toLowerCase() === normalized
+      )
+    }) || null
+  )
+}
+
+/**
  * List holdings backup logical keys for `portfolioKey` without recursively
  * traversing unrelated large directories like `finmind-cache/` in SSD mode.
  *
@@ -247,55 +289,76 @@ export async function resolveHoldingsLastChangedDate(portfolioKey, currentHoldin
  * importing `api/cron/snapshot-portfolios.js` (keeping its HTTP-outcome audit
  * inventory clean).
  *
- * @param {string} portfolioKey
- * @returns {Promise<Array<Record<string, any>>>}
+ * Checks `meta.policyId` first (matching `DEPLOY.md` and `snapshot-portfolios.js`),
+ * then falls back to `meta.snapshotKey`. A present file that fails to parse,
+ * fails to read, or carries `degraded: true` returns `status: 'unreadable'`
+ * instead of masquerading as missing.
+ *
+ * @param {typeof MORNING_NOTE_PORTFOLIOS[keyof typeof MORNING_NOTE_PORTFOLIOS]} meta
+ * @returns {Promise<{ status: 'ok' | 'missing' | 'unreadable', holdings: Array<Record<string, any>> }>}
  */
-async function readScopedNonOwnerHoldings(portfolioKey) {
-  if (!localOnly()) return []
+async function readScopedNonOwnerHoldings(meta) {
+  if (!localOnly()) return { status: 'missing', holdings: [] }
   const dataDir = resolveStorageLocalDataDir()
-  const key = `portfolios/${portfolioKey}/holdings/latest.json`
-  const nestedPath = createNestedDataPathResolver(dataDir)(key)
-  let result = await readTextFileWithVersion(nestedPath, {
-    loggerPrefix: 'fixed-market-note-data',
-  })
-  if (!result) {
-    const flatPath = createFlatDataPathResolver(dataDir)(key)
-    result = await readTextFileWithVersion(flatPath, {
-      loggerPrefix: 'fixed-market-note-data',
-    })
+  const nestedResolver = createNestedDataPathResolver(dataDir)
+  const flatResolver = createFlatDataPathResolver(dataDir)
+  const candidateKeys = Array.from(new Set([meta.policyId, meta.snapshotKey].filter(Boolean)))
+
+  for (const candidateKey of candidateKeys) {
+    const key = `portfolios/${candidateKey}/holdings/latest.json`
+    let result = null
+    try {
+      result = await readTextFileWithVersion(nestedResolver(key), {
+        loggerPrefix: 'fixed-market-note-data',
+      })
+      if (!result) {
+        result = await readTextFileWithVersion(flatResolver(key), {
+          loggerPrefix: 'fixed-market-note-data',
+        })
+      }
+    } catch {
+      return { status: 'unreadable', holdings: [] }
+    }
+    if (!result) continue
+    try {
+      const parsed = JSON.parse(result.rawBody)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return { status: 'unreadable', holdings: [] }
+      }
+      if (parsed.degraded === true || !Array.isArray(parsed.holdings)) {
+        return { status: 'unreadable', holdings: [] }
+      }
+      return { status: 'ok', holdings: parsed.holdings }
+    } catch {
+      return { status: 'unreadable', holdings: [] }
+    }
   }
-  if (!result) return []
-  try {
-    const parsed = JSON.parse(result.rawBody)
-    if (parsed?.degraded === true || !Array.isArray(parsed?.holdings)) return []
-    return parsed.holdings
-  } catch {
-    return []
-  }
+  return { status: 'missing', holdings: [] }
 }
 
 /**
  * Load holdings for a portfolio without HTTP self-calls.
  * Never mixes the owner portfolio's holdings with another portfolio.
  *
- * @param {string} portfolioKey
- * @returns {Promise<{ holdings: Array<Record<string, any>>, source: string, lastChangedDate: string | null, lastChangedExact: boolean }>}
+ * @param {typeof MORNING_NOTE_PORTFOLIOS[keyof typeof MORNING_NOTE_PORTFOLIOS]} meta
+ * @returns {Promise<{ status: 'ok' | 'missing' | 'unreadable', holdings: Array<Record<string, any>>, source: string, lastChangedDate: string | null, lastChangedExact: boolean }>}
  */
-async function loadHoldingsForPortfolio(portfolioKey) {
-  const meta = resolveMorningNotePortfolioMeta(portfolioKey)
+async function loadHoldingsForPortfolio(meta) {
   if (meta.policyId === MORNING_NOTE_PORTFOLIOS.me.policyId) {
     const raw = await portfolioHoldingsStore.read(LEGACY_HOLDINGS_KEY).catch(() => null)
     const holdings = normalizeHoldingsList(raw)
     if (holdings.length === 0) {
       return {
+        status: 'missing',
         holdings: [],
         source: 'local-holdings',
         lastChangedDate: null,
         lastChangedExact: false,
       }
     }
-    const lastChanged = await resolveHoldingsLastChangedDate(portfolioKey, holdings)
+    const lastChanged = await resolveHoldingsLastChangedDate(meta.snapshotKey, holdings)
     return {
+      status: 'ok',
       holdings,
       source: 'local-holdings',
       lastChangedDate: lastChanged.date,
@@ -304,10 +367,20 @@ async function loadHoldingsForPortfolio(portfolioKey) {
   }
 
   // Non-owner portfolios read only their own scoped holdings key (no HTTP fetch,
-  // no sample fallback — absence returns holdings_missing).
-  const scopedRows = await readScopedNonOwnerHoldings(portfolioKey).catch(() => [])
-  const normalized = normalizeHoldingsList(scopedRows)
+  // no sample fallback — absence returns missing; corrupt/degraded returns unreadable).
+  const scoped = await readScopedNonOwnerHoldings(meta)
+  if (scoped.status === 'unreadable') {
+    return {
+      status: 'unreadable',
+      holdings: [],
+      source: 'portfolio-holdings',
+      lastChangedDate: null,
+      lastChangedExact: false,
+    }
+  }
+  const normalized = normalizeHoldingsList(scoped.holdings)
   return {
+    status: normalized.length > 0 ? 'ok' : 'missing',
     holdings: normalized,
     source: 'portfolio-holdings',
     lastChangedDate: null,
@@ -316,21 +389,36 @@ async function loadHoldingsForPortfolio(portfolioKey) {
 }
 
 /**
- * Filter daily events to `[targetDate, targetDate + rangeDays]`.
+ * Filter daily events to upcoming window, excluding news rows.
+ * Morning includes `targetDate` (pre-open); closing excludes `targetDate`.
  *
  * @param {unknown} rawEvents
  * @param {string} targetDate
  * @param {number} rangeDays
+ * @param {{ excludeTargetDate?: boolean }} [options]
  * @returns {Array<Record<string, any>>}
  */
-function filterUpcomingEvents(rawEvents, targetDate, rangeDays = DEFAULT_EVENT_RANGE_DAYS) {
+function filterUpcomingEvents(
+  rawEvents,
+  targetDate,
+  rangeDays = DEFAULT_EVENT_RANGE_DAYS,
+  { excludeTargetDate = false } = {}
+) {
   if (!Array.isArray(rawEvents)) return []
   const endDate = shiftCalendarDay(targetDate, rangeDays)
   return rawEvents.filter((event) => {
     if (!event || typeof event !== 'object') return false
+    const eventType = String(event.type || '')
+      .trim()
+      .toLowerCase()
+    const recordType = String(event.recordType || '')
+      .trim()
+      .toLowerCase()
+    if (eventType === 'news' || recordType === 'news') return false
     const eventDate = normalizeTradingDayKey(event.date || event.eventDate || event.trackingStart)
     if (!eventDate) return false
-    return eventDate >= targetDate && (!endDate || eventDate <= endDate)
+    const afterStart = excludeTargetDate ? eventDate > targetDate : eventDate >= targetDate
+    return afterStart && (!endDate || eventDate <= endDate)
   })
 }
 
@@ -369,8 +457,25 @@ export async function loadFixedMarketNoteData({
     }
   }
 
-  const meta = resolveMorningNotePortfolioMeta(portfolioKey)
-  const holdingState = await loadHoldingsForPortfolio(portfolioKey)
+  const meta = resolveStrictPortfolioMeta(portfolioKey)
+  if (!meta) {
+    return {
+      ok: false,
+      failureCode: 'unknown_portfolio',
+      targetDate: normalizedTargetDate,
+      portfolioKey: String(portfolioKey || '').trim(),
+    }
+  }
+  const holdingState = await loadHoldingsForPortfolio(meta)
+  if (holdingState.status === 'unreadable') {
+    return {
+      ok: false,
+      failureCode: 'holdings_unreadable',
+      targetDate: normalizedTargetDate,
+      portfolioKey: meta.snapshotKey,
+      complianceMode: meta.complianceMode,
+    }
+  }
   if (holdingState.holdings.length === 0) {
     return {
       ok: false,
@@ -428,7 +533,7 @@ export async function loadFixedMarketNoteData({
         const snap = await readChipsSnapshot(date)
         return hasUsableChipsSnapshot(snap) ? snap : null
       },
-      dataDate,
+      closeSeedDate || dataDate,
       { maxBack }
     )
     if (
@@ -466,7 +571,9 @@ export async function loadFixedMarketNoteData({
   const equityCodes = Array.from(
     new Set(
       holdingState.holdings
-        .filter((row) => !isWarrantRow(row) && (toNullableNumber(row.qty) ?? 0) > 0)
+        .filter(
+          (row) => !isWarrantRow(row) && !isEtfRow(row) && (toNullableNumber(row.qty) ?? 0) > 0
+        )
         .map((row) => String(row.code || '').trim())
         .filter(Boolean)
     )
@@ -514,8 +621,11 @@ export async function loadFixedMarketNoteData({
   let eventsGeneratedDate = null
   /** @type {'ok' | 'empty' | 'unavailable'} */
   let eventsStatus = 'empty'
+  const excludeTargetDate = kind === 'closing'
   if (Array.isArray(events)) {
-    resolvedEvents = filterUpcomingEvents(events, normalizedTargetDate, eventRangeDays)
+    resolvedEvents = filterUpcomingEvents(events, normalizedTargetDate, eventRangeDays, {
+      excludeTargetDate,
+    })
     eventsStatus = resolvedEvents.length > 0 ? 'ok' : 'empty'
   } else {
     try {
@@ -527,7 +637,8 @@ export async function loadFixedMarketNoteData({
         resolvedEvents = filterUpcomingEvents(
           eventSnap.events,
           normalizedTargetDate,
-          eventRangeDays
+          eventRangeDays,
+          { excludeTargetDate }
         )
         eventsStatus = resolvedEvents.length > 0 ? 'ok' : 'empty'
       }

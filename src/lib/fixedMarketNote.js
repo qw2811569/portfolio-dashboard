@@ -84,6 +84,13 @@ export const NEWS_ITEMS_LIMIT = 5
 
 const MS_PER_DAY = 86_400_000
 const LOW_CONFIDENCE_LEVELS = new Set(['low', 'none', 'insufficient'])
+const UNUSABLE_CHIP_STATUSES = new Set(['fetch_failed', 'failed', 'error'])
+const MACRO_EVENT_CATALYSTS = new Set(['macro', 'market'])
+const STOCK_NAME_SUFFIX_RE = /(?:-KY|-DR|\*)+$/iu
+const CALENDAR_YEAR_RE = /(?:19|20)\d{2}(?:\s*年|[-/]\d{1,2})/gu
+const STOCK_CODE_IN_TITLE_RE = /(?<!\d)\d{4,6}[A-Z]?(?!\d)/u
+const ETF_TYPE_RE = /\betf\b|指數型基金/iu
+const ETF_CODE_RE = /^00\d{2,4}[A-Z]?$/iu
 const WARRANT_TYPE_RE = /權證|warrant/i
 const WARRANT_CODE_RE = /^[0-9]{5,6}[A-Z0-9]?$/i
 
@@ -166,6 +173,71 @@ function isWarrantHolding(holding) {
   if (WARRANT_TYPE_RE.test(typeText)) return true
   const code = String(row.code || '').trim()
   return WARRANT_CODE_RE.test(code) && code.length >= 6 && /^0[3-8]/.test(code)
+}
+
+/**
+ * @param {unknown} holding
+ * @returns {boolean}
+ */
+function isEtfHolding(holding) {
+  if (!holding || typeof holding !== 'object') return false
+  const row = /** @type {Record<string, unknown>} */ (holding)
+  const typeText = [row.type, row.kind, row.assetType, row.instrumentType, row.category]
+    .map((v) => String(v || '').trim())
+    .filter(Boolean)
+    .join(' ')
+  if (ETF_TYPE_RE.test(typeText)) return true
+  const code = String(row.code || '').trim()
+  return ETF_CODE_RE.test(code)
+}
+
+/**
+ * Return false for failed or incomplete chip rows so missing upstream data is
+ * never misreported as a chip verdict flip.
+ *
+ * @param {unknown} entry
+ * @returns {boolean}
+ */
+function isUsableChipEntry(entry) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false
+  const row = /** @type {Record<string, unknown>} */ (entry)
+  const status = String(row.status || '')
+    .trim()
+    .toLowerCase()
+  if (status && UNUSABLE_CHIP_STATUSES.has(status)) return false
+  if ('inst' in row && row.inst === null) return false
+  if ('margin' in row && row.margin === null) return false
+  return Boolean(String(row.verdict || '').trim())
+}
+
+/**
+ * Derive a stock-name substring token for matching news headlines without
+ * colliding on common 2-character prefixes (e.g. 第一金 vs 第一季).
+ *
+ * @param {unknown} rawName
+ * @returns {string}
+ */
+function resolveNewsMatchToken(rawName) {
+  const cleaned = String(rawName || '')
+    .trim()
+    .replace(STOCK_NAME_SUFFIX_RE, '')
+    .trim()
+  if (!cleaned) return ''
+  return cleaned.length <= 3 ? cleaned : cleaned.slice(0, 3)
+}
+
+/**
+ * @param {Record<string, any>} event
+ * @returns {boolean}
+ */
+function isNewsLikeEvent(event) {
+  const eventType = String(event?.type || '')
+    .trim()
+    .toLowerCase()
+  const recordType = String(event?.recordType || '')
+    .trim()
+    .toLowerCase()
+  return eventType === 'news' || recordType === 'news'
 }
 
 /**
@@ -359,13 +431,19 @@ function parseNewsTimestamp(item) {
  * @returns {boolean}
  */
 function isMacroEvent(event) {
-  const catalyst = String(event?.catalystType || event?.type || '')
-    .trim()
-    .toLowerCase()
-  if (catalyst === 'macro') return true
+  const labels = [event?.catalystType, event?.type, event?.eventType]
+    .map((v) =>
+      String(v || '')
+        .trim()
+        .toLowerCase()
+    )
+    .filter(Boolean)
+  if (!labels.some((label) => MACRO_EVENT_CATALYSTS.has(label))) return false
   const stocks = Array.isArray(event?.stocks) ? event.stocks : []
   const codes = Array.isArray(event?.codes) ? event.codes : []
-  return stocks.length === 0 && codes.length === 0
+  if (stocks.length > 0 || codes.length > 0) return false
+  const titleWithoutYears = String(event?.title || '').replace(CALENDAR_YEAR_RE, '')
+  return !STOCK_CODE_IN_TITLE_RE.test(titleWithoutYears)
 }
 
 /**
@@ -406,6 +484,8 @@ function formatEventLine(event) {
  *   kind: FixedMarketNoteKind,
  *   dataDate: string,
  *   closeDate?: string | null,
+ *   expectedDataDate?: string | null,
+ *   expectedCloseDate?: string | null,
  *   complianceMode?: FixedMarketNoteComplianceMode,
  *   holdings?: Array<Record<string, any>>,
  *   holdingsLastChangedDate?: string | null,
@@ -431,8 +511,11 @@ export function buildFixedMarketNote(input) {
   const isInsider = complianceMode === 'insider'
   const dataDate = normalizeTradingDayKey(input?.dataDate) || ''
   const closeDate = normalizeTradingDayKey(input?.closeDate) || dataDate
+  const expectedCloseDate =
+    normalizeTradingDayKey(input?.expectedCloseDate || input?.expectedDataDate) || ''
   const dataMd = formatAsOfMonthDay(dataDate) || dataDate || '日期不明'
   const closeMd = formatAsOfMonthDay(closeDate) || dataMd
+  const expectedCloseMd = formatAsOfMonthDay(expectedCloseDate) || expectedCloseDate
 
   const rawHoldings = Array.isArray(input?.holdings) ? input.holdings : []
   const heldHoldings = rawHoldings.filter((row) => {
@@ -448,6 +531,9 @@ export function buildFixedMarketNote(input) {
     Object.keys(input.closePrices).length > 0
   )
   const priceCache = buildPriceCache(input?.closePrices, closeDate)
+  const closeIsWalkback = Boolean(
+    hasCloseMap && expectedCloseDate && closeDate && closeDate < expectedCloseDate
+  )
   const taggedRows = tagDayQuotes(heldHoldings, priceCache)
   const valuation = summarizeDayValuation(taggedRows)
 
@@ -507,7 +593,16 @@ export function buildFixedMarketNote(input) {
     newsLagDays >= SOURCE_STALE_TRADING_DAYS
   )
 
-  const eventsList = Array.isArray(input?.events) ? input.events : []
+  const rawEventsList = Array.isArray(input?.events) ? input.events : []
+  const eventsList = rawEventsList.filter((event) => {
+    if (!event || typeof event !== 'object') return false
+    if (isNewsLikeEvent(event)) return false
+    if (kind === 'closing' && dataDate) {
+      const eventDate = normalizeTradingDayKey(event.date || event.eventDate || event.trackingStart)
+      if (eventDate && eventDate <= dataDate) return false
+    }
+    return true
+  })
   const eventsStatus = input?.eventsStatus || (eventsList.length > 0 ? 'ok' : 'empty')
   const eventsGeneratedDate = normalizeTradingDayKey(input?.eventsGeneratedDate)
   const eventsGeneratedMd = formatAsOfMonthDay(eventsGeneratedDate) || eventsGeneratedDate
@@ -530,7 +625,11 @@ export function buildFixedMarketNote(input) {
   if (hasCloseMap) sourceParts.push(`${closeMd} 收盤`)
   if (hasChips) {
     const sameDayChipsLabel = kind === 'closing' ? '盤後籌碼' : '當晚籌碼'
-    sourceParts.push(chipsDate && chipsDate !== closeDate ? `${chipsMd} 籌碼` : sameDayChipsLabel)
+    sourceParts.push(
+      chipsDate && (chipsDate !== closeDate || closeIsWalkback)
+        ? `${chipsMd} 籌碼`
+        : sameDayChipsLabel
+    )
   }
   if (hasNews) sourceParts.push(newsIsStale ? `${newsCollectedMd} 新聞` : '新聞')
 
@@ -610,7 +709,8 @@ export function buildFixedMarketNote(input) {
       const previousClose = close - change
       const changePct = previousClose > 0 ? (change / previousClose) * 100 : null
       const dayPnl = change * qty
-      const chip = chipsMap?.[code] || null
+      const rawChip = chipsMap?.[code]
+      const chip = isUsableChipEntry(rawChip) ? rawChip : null
       return {
         code,
         name,
@@ -676,9 +776,10 @@ export function buildFixedMarketNote(input) {
         const name = String(row.name || code).trim()
         const cur = chipsMap?.[code]
         const prev = prevChipsMap?.[code]
-        const curVerdict = String(cur?.verdict || '').trim()
-        const prevVerdict = String(prev?.verdict || '').trim()
-        if (!curVerdict || !prevVerdict || curVerdict === prevVerdict) return null
+        if (!isUsableChipEntry(cur) || !isUsableChipEntry(prev)) return null
+        const curVerdict = String(cur.verdict).trim()
+        const prevVerdict = String(prev.verdict).trim()
+        if (curVerdict === prevVerdict) return null
         return [
           name,
           prevVerdict,
@@ -709,7 +810,7 @@ export function buildFixedMarketNote(input) {
     const above = []
     const below = []
     for (const row of quotedRows) {
-      if (isWarrantHolding(row)) continue
+      if (isWarrantHolding(row) || isEtfHolding(row)) continue
       const code = String(row.code || '').trim()
       const name = String(row.name || code).trim()
       const close = row.dayQuote?.price
@@ -730,22 +831,28 @@ export function buildFixedMarketNote(input) {
     above.sort((a, b) => b.ratio - a.ratio || a.code.localeCompare(b.code))
     below.sort((a, b) => a.ratio - b.ratio || a.code.localeCompare(b.code))
     const outlierRows = [
-      ...above.map((r) => [
-        r.name,
-        formatPrice(r.close),
-        r.lower != null
-          ? `${formatPrice(r.lower)} 到 ${formatPrice(r.upper)}`
-          : `上緣 ${formatPrice(r.upper)}`,
-        `高於上緣 ${Math.round((r.ratio - 1) * 100)}%`,
-      ]),
-      ...below.map((r) => [
-        r.name,
-        formatPrice(r.close),
-        r.upper != null
-          ? `${formatPrice(r.lower)} 到 ${formatPrice(r.upper)}`
-          : `下緣 ${formatPrice(r.lower)}`,
-        `低於下緣 ${Math.round((1 - r.ratio) * 100)}%`,
-      ]),
+      ...above.map((r) => {
+        const pct = Math.round((r.ratio - 1) * 100)
+        return [
+          r.name,
+          formatPrice(r.close),
+          r.lower != null
+            ? `${formatPrice(r.lower)} 到 ${formatPrice(r.upper)}`
+            : `上緣 ${formatPrice(r.upper)}`,
+          pct < 1 ? '高於上緣不到 1%' : `高於上緣 ${pct}%`,
+        ]
+      }),
+      ...below.map((r) => {
+        const pct = Math.round((1 - r.ratio) * 100)
+        return [
+          r.name,
+          formatPrice(r.close),
+          r.upper != null
+            ? `${formatPrice(r.lower)} 到 ${formatPrice(r.upper)}`
+            : `下緣 ${formatPrice(r.lower)}`,
+          pct < 1 ? '低於下緣不到 1%' : `低於下緣 ${pct}%`,
+        ]
+      }),
     ]
     blocks.push({
       id: 'valuation-outliers',
@@ -791,7 +898,7 @@ export function buildFixedMarketNote(input) {
         if (triedCodes.has(code)) continue
         triedCodes.add(code)
         const stockName = nameByCode.get(code) || ''
-        const matchToken = stockName.length >= 2 ? stockName.slice(0, 2) : stockName
+        const matchToken = resolveNewsMatchToken(stockName)
         if (!matchToken) continue
 
         for (const item of newsItems) {
@@ -855,6 +962,9 @@ export function buildFixedMarketNote(input) {
   // Block 9: explicit missing items
   /** @type {string[]} */
   const missingItems = []
+  if (closeIsWalkback) {
+    missingItems.push(`缺少 ${expectedCloseMd} 收盤價，改用 ${closeMd} 收盤。`)
+  }
   if (heldHoldings.length === 0) {
     missingItems.push('目前沒有持倉部位。')
   } else if (!hasCloseMap) {
@@ -877,7 +987,7 @@ export function buildFixedMarketNote(input) {
         missingItems.push(`缺少 ${closeMd} 籌碼資料，改用 ${chipsMd} 籌碼。`)
       }
       const missingChipsCount = equityRows.filter(
-        (row) => !chipsMap?.[String(row.code || '').trim()]
+        (row) => !isUsableChipEntry(chipsMap?.[String(row.code || '').trim()])
       ).length
       if (missingChipsCount > 0) {
         missingItems.push(`${missingChipsCount} 檔持股缺少 ${chipsMd} 籌碼資料。`)
@@ -891,19 +1001,22 @@ export function buildFixedMarketNote(input) {
       }
     }
 
-    if (!hasValuations) {
-      missingItems.push('缺少歷史本益比估值資料。')
-    } else {
-      const usableValMissingCount = equityRows.filter((row) => {
-        const val = valuationsMap?.[String(row.code || '').trim()]
-        if (!val || typeof val !== 'object') return true
-        const confidence = String(val.confidence || '')
-          .trim()
-          .toLowerCase()
-        return !confidence || LOW_CONFIDENCE_LEVELS.has(confidence)
-      }).length
-      if (usableValMissingCount > 0) {
-        missingItems.push(`${usableValMissingCount} 檔持股缺少可用估值，未納入區間比對。`)
+    const valuationEquityRows = equityRows.filter((row) => !isEtfHolding(row))
+    if (valuationEquityRows.length > 0) {
+      if (!hasValuations) {
+        missingItems.push('缺少歷史本益比估值資料。')
+      } else {
+        const usableValMissingCount = valuationEquityRows.filter((row) => {
+          const val = valuationsMap?.[String(row.code || '').trim()]
+          if (!val || typeof val !== 'object') return true
+          const confidence = String(val.confidence || '')
+            .trim()
+            .toLowerCase()
+          return !confidence || LOW_CONFIDENCE_LEVELS.has(confidence)
+        }).length
+        if (usableValMissingCount > 0) {
+          missingItems.push(`${usableValMissingCount} 檔持股缺少可用估值，未納入區間比對。`)
+        }
       }
     }
   }

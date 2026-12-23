@@ -422,6 +422,8 @@ export function HoldingsGlanceViews({
     [dailyReport, dossierByCode, holdings, metricMode, portfolioTotalValue]
   )
 
+  const isIntraday = useMemo(() => summarizeDayValuation(holdings).isIntraday, [holdings])
+
   if (rows.length === 0) {
     return (
       <div className="holdings-glance-empty" data-testid="holdings-glance-empty">
@@ -439,6 +441,7 @@ export function HoldingsGlanceViews({
             isFallback={isFallback}
             fallbackLag={fallbackLag}
           />
+          {isIntraday ? ' 盤中' : null}
         </div>
         {content}
       </>

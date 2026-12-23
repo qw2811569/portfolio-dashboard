@@ -472,6 +472,7 @@ export function useAppRuntimeWorkflows({
       morningNote,
       dailySnapshotStatus,
       dailyReport,
+      todayMarketClock,
       todayTradingDay: todayMarketClock?.marketDate || todayRefreshKey || null,
       analysisHistory,
       analysisHistoryStatus,

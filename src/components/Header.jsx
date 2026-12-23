@@ -419,7 +419,7 @@ export default function Header(props) {
               isFallback: headline.fallback === true,
               fallbackLag: headline.fallbackLag,
             }),
-            ' 收盤'
+            headline.isIntraday ? ' 盤中' : ' 收盤'
           )
         : null,
       hasNumber && leftOutCount > 0

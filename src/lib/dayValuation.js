@@ -163,9 +163,20 @@ export function isQuoteProvenClose(quote, day, cache = null, { strict = false } 
   return Number.isFinite(readAt) && Number.isFinite(closeAt) && readAt >= closeAt
 }
 
-function isLiveIntradayForDay(day, now = new Date()) {
+function isLiveIntradayForDay(day, clock = null) {
   const normalizedDay = normalizeTradingDayKey(day)
   if (!normalizedDay) return false
+  if (
+    clock &&
+    typeof clock === 'object' &&
+    typeof clock.marketDate === 'string' &&
+    typeof clock.minutes === 'number'
+  ) {
+    return (
+      normalizeTradingDayKey(clock.marketDate) === normalizedDay && clock.minutes < 13 * 60 + 30
+    )
+  }
+  const now = clock instanceof Date ? clock : new Date()
   const closeAt = Date.parse(`${normalizedDay}${SESSION_CLOSE_TIME}`)
   return (
     formatTaipeiDate(now) === normalizedDay && Number.isFinite(closeAt) && now.getTime() < closeAt
@@ -266,9 +277,10 @@ export function readHoldingPriceDays(holdings, cache, sync = null) {
  * @param {unknown} holdings
  * @param {any} cache saved quote package (`marketPriceCache`)
  * @param {any} [sync] outcome of the last sync (`marketPriceSync`)
+ * @param {{ marketDate?: string, minutes?: number } | Date | null} [clock]
  * @returns {any[]}
  */
-export function tagDayQuotes(holdings, cache, sync = null) {
+export function tagDayQuotes(holdings, cache, sync = null, clock = null) {
   const hydrated = hydrateLegacyPriceCache(cache, sync)
   const rows = Array.isArray(holdings) ? holdings : []
   const prices = hydrated?.prices && typeof hydrated.prices === 'object' ? hydrated.prices : {}
@@ -292,7 +304,8 @@ export function tagDayQuotes(holdings, cache, sync = null) {
     const isUnconfirmed = quote?.unconfirmed === true
     const quoteDay = isUnconfirmed ? null : dayOf(code)
     const provenClose = !day || isQuoteProvenClose(quote, day, hydrated)
-    const liveIntraday = Boolean(day) && !isUnconfirmed && !provenClose && isLiveIntradayForDay(day)
+    const liveIntraday =
+      Boolean(day) && !isUnconfirmed && !provenClose && isLiveIntradayForDay(day, clock)
     const current =
       !isUnconfirmed &&
       price != null &&
@@ -418,8 +431,8 @@ export function summarizeDayValuation(rows) {
 }
 
 /** Tag and total in one step, for callers that do not need the rows. */
-export function readDayValuation(holdings, cache, sync = null) {
-  return summarizeDayValuation(tagDayQuotes(holdings, cache, sync))
+export function readDayValuation(holdings, cache, sync = null, clock = null) {
+  return summarizeDayValuation(tagDayQuotes(holdings, cache, sync, clock))
 }
 
 /** False only for a tagged row whose own price is from an earlier session. */

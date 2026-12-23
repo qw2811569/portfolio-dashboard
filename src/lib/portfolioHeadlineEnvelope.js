@@ -56,6 +56,7 @@ export function buildPortfolioHeadlineEnvelope({
   marketPriceCache = null,
   marketPriceSync = null,
   targetSession,
+  valuationClock = null,
 }) {
   const field = portfolio?.fields?.holdings
   const selected = field?.selected
@@ -114,7 +115,7 @@ export function buildPortfolioHeadlineEnvelope({
     return finish({ ...result, state: 'empty', priceComplete: true }, targetSession)
   // First choice: the valuation the dashboard, overview and holdings page also print.
   const codes = holdings.map((row) => String(row.code || '').trim())
-  const valuation = readDayValuation(holdings, marketPriceCache, marketPriceSync)
+  const valuation = readDayValuation(holdings, marketPriceCache, marketPriceSync, valuationClock)
   const dayQuotesUsable =
     codes.every(Boolean) &&
     isClosedSession(valuation.day, marketPriceCache?.syncedAt, targetSession)
@@ -131,6 +132,7 @@ export function buildPortfolioHeadlineEnvelope({
           // means these quotes are older than the last attempt.
           updateFailure: priceOutcome?.status === 'failed',
           quoteCoverage,
+          isIntraday: Boolean(valuation.isIntraday),
         },
         // A left-out holding is already counted there; its cost cannot block the quoted ones.
         {
@@ -226,6 +228,7 @@ export function buildPortfolioHeadlineDisplay({
   marketPriceCache = null,
   marketPriceSync = null,
   targetSession,
+  valuationClock = null,
 }) {
   const component = (portfolioId) =>
     buildPortfolioHeadlineEnvelope({
@@ -236,6 +239,7 @@ export function buildPortfolioHeadlineDisplay({
       marketPriceCache,
       marketPriceSync,
       targetSession,
+      valuationClock,
     })
   if (!overview) {
     const readingsActivePortfolioId = readings?.activePortfolioId ?? activePortfolioId

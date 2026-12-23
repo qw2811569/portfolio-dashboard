@@ -149,6 +149,7 @@ export function usePortfolioPanelsContextComposer({
   morningNote,
   dailySnapshotStatus,
   dailyReport,
+  todayMarketClock = null,
   todayTradingDay = null,
   holdingsPriceIndexState = null,
   analysisHistory,
@@ -239,10 +240,20 @@ export function usePortfolioPanelsContextComposer({
     () => backfillHoldingNamesFromQuotes(rawHoldings, quotePrices),
     [rawHoldings, quotePrices]
   )
+  const valuationClockDay = todayMarketClock?.marketDate || todayTradingDay || null
+  const valuationClockAfterClose =
+    typeof todayMarketClock?.minutes === 'number' ? todayMarketClock.minutes >= 13 * 60 + 30 : null
+  const valuationClock = useMemo(
+    () =>
+      valuationClockDay && valuationClockAfterClose != null
+        ? { marketDate: valuationClockDay, minutes: valuationClockAfterClose ? 810 : 0 }
+        : null,
+    [valuationClockDay, valuationClockAfterClose]
+  )
   // The pages that print totals get rows that say whether they have a quote for the day.
   const dayQuoteHoldings = useMemo(
-    () => tagDayQuotes(safeHoldings, marketPriceCache, marketPriceSync),
-    [safeHoldings, marketPriceCache, marketPriceSync]
+    () => tagDayQuotes(safeHoldings, marketPriceCache, marketPriceSync, valuationClock),
+    [safeHoldings, marketPriceCache, marketPriceSync, valuationClock]
   )
   const safeWatchlist = Array.isArray(watchlist) ? watchlist : EMPTY_LIST
   const safeHoldingDossiers = Array.isArray(holdingDossiers) ? holdingDossiers : EMPTY_LIST
@@ -318,7 +329,8 @@ export function usePortfolioPanelsContextComposer({
       tagDayQuotes(
         metricHoldingsFromSelection(selected, safeHoldings),
         marketPriceCache,
-        marketPriceSync
+        marketPriceSync,
+        valuationClock
       )
     )
     return {
@@ -330,7 +342,14 @@ export function usePortfolioPanelsContextComposer({
       daily: valuation.today,
       resolvedTradingDay: valuation.day || marketPriceSync?.marketDate || null,
     }
-  }, [portfolioReadings, activePortfolioId, safeHoldings, marketPriceCache, marketPriceSync])
+  }, [
+    portfolioReadings,
+    activePortfolioId,
+    safeHoldings,
+    marketPriceCache,
+    marketPriceSync,
+    valuationClock,
+  ])
   const portfolioFloatPct = useMemo(() => {
     const explicit = toNullableNumber(dailyReport?.totalTodayPnlPct)
     if (explicit != null) return explicit

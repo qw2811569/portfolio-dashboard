@@ -802,12 +802,16 @@ function TodayPnlHero({
           'div',
           { className: 'caps' },
           showAsOfLabel
-            ? h(AsOfLabel, {
-                resolvedTradingDay,
-                isFallback: asOfIsFallback,
-                label: '持倉看板 ·',
-                updateAvailability: asOfUpdateAvailability,
-              })
+            ? [
+                h(AsOfLabel, {
+                  key: 'as-of-top',
+                  resolvedTradingDay,
+                  isFallback: asOfIsFallback,
+                  label: '持倉看板 ·',
+                  updateAvailability: asOfUpdateAvailability,
+                }),
+                cumulativeAggregate.isIntraday ? ' 盤中' : null,
+              ]
             : '持倉看板'
         ),
         h(
@@ -835,7 +839,7 @@ function TodayPnlHero({
                   isFallback: asOfIsFallback,
                   updateAvailability: asOfUpdateAvailability,
                 }),
-                ' 收盤',
+                cumulativeAggregate.isIntraday ? ' 盤中' : ' 收盤',
               ]
             : null
         )

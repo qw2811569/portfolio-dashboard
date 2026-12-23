@@ -124,8 +124,25 @@ export function useAppRuntime() {
         isSameRuntimeTaipeiClock(currentClock, nextClock) ? currentClock : nextClock
       )
     }
+    const handleVisibilityChange = () => {
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') refreshClock()
+    }
     const intervalId = setInterval(refreshClock, RUNTIME_MARKET_CLOCK_TICK_MS)
-    return () => clearInterval(intervalId)
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange)
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', refreshClock)
+    }
+    return () => {
+      clearInterval(intervalId)
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange)
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', refreshClock)
+      }
+    }
   }, [])
 
   const {
@@ -317,6 +334,7 @@ export function useAppRuntime() {
     portfolioViewMode: PORTFOLIO_VIEW_MODE,
     activePortfolioId,
     syncPostClosePrices,
+    marketDate: runtimeTaipeiClock?.marketDate,
   })
 
   const {

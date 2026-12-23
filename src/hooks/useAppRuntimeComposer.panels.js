@@ -50,6 +50,7 @@ export function composePortfolioPanelsContextInput({
     morningNote: data.morningNote,
     dailySnapshotStatus: data.dailySnapshotStatus,
     dailyReport: data.dailyReport,
+    todayMarketClock: data.todayMarketClock,
     todayTradingDay: data.todayTradingDay,
     holdingsPriceIndexState: data.holdingsPriceIndexState,
     analysisHistory: data.analysisHistory,

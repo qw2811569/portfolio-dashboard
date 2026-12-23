@@ -3060,3 +3060,51 @@ describe('DashboardPanel · legacy return numbers never reach the hero without a
     expect(screen.getByTestId('dashboard-hero-comparison-basis')).toHaveTextContent('截至 6/20')
   })
 })
+
+describe('DashboardPanel intraday vs close label (PD-62 supp6 M4)', () => {
+  afterEach(() => cleanup())
+
+  it('labels intraday quotes as 盤中 and close quotes as 收盤', () => {
+    const intradayHoldings = [
+      {
+        code: '2330',
+        name: '甲公司',
+        qty: 1000,
+        cost: 500,
+        price: 980,
+        dayQuote: { day: '2026-12-29', current: true, intraday: true, price: 980, change: 20 },
+      },
+    ]
+    const closeHoldings = [
+      {
+        code: '2330',
+        name: '甲公司',
+        qty: 1000,
+        cost: 500,
+        price: 980,
+        dayQuote: { day: '2026-12-29', current: true, price: 980, change: 20 },
+      },
+    ]
+    const { rerender } = render(
+      <DashboardPanel
+        {...buildProps({
+          holdings: intradayHoldings,
+          resolvedTradingDay: '2026-12-29',
+        })}
+      />
+    )
+    expect(screen.getByTestId('dashboard-hero-status')).toHaveTextContent('截至 12/29 盤中')
+    expect(screen.getByTestId('dashboard-hero-status')).not.toHaveTextContent('截至 12/29 收盤')
+
+    rerender(
+      <DashboardPanel
+        {...buildProps({
+          holdings: closeHoldings,
+          resolvedTradingDay: '2026-12-29',
+        })}
+      />
+    )
+    expect(screen.getByTestId('dashboard-hero-status')).toHaveTextContent('截至 12/29 收盤')
+    expect(screen.getByTestId('dashboard-hero-status')).not.toHaveTextContent('截至 12/29 盤中')
+  })
+})

@@ -314,6 +314,33 @@ describe('isQuoteProvenClose', () => {
     expect(isQuoteProvenClose({ price: 2 }, DAY, { syncedAt: `${DAY}T10:00:00+08:00` })).toBe(false)
     expect(isQuoteProvenClose({ price: 2 }, DAY, { syncedAt: `${DAY}T13:30:00+08:00` })).toBe(true)
   })
+
+  it('uses explicit market clock to mark intraday before 13:30 and expire it after close or next day', () => {
+    const cache = {
+      marketDate: '2026-12-28',
+      syncedAt: '2026-12-28T10:00:00+08:00',
+      prices: {
+        2330: {
+          price: 980,
+          yesterday: 960,
+          change: 20,
+          asOf: '2026-12-28',
+          fetchedAt: '2026-12-28T10:00:00+08:00',
+          source: 'twse',
+        },
+      },
+    }
+    const row = [{ code: '2330', qty: 1000, cost: 500, price: 980 }]
+    expect(
+      readDayValuation(row, cache, null, { marketDate: '2026-12-28', minutes: 600 })
+    ).toMatchObject({ day: '2026-12-28', quotedCount: 1, isIntraday: true, totalValue: 980000 })
+    expect(
+      readDayValuation(row, cache, null, { marketDate: '2026-12-28', minutes: 810 })
+    ).toMatchObject({ day: '2026-12-28', quotedCount: 0, isIntraday: false, totalValue: null })
+    expect(
+      readDayValuation(row, cache, null, { marketDate: '2026-12-29', minutes: 527 })
+    ).toMatchObject({ day: '2026-12-28', quotedCount: 0, isIntraday: false, totalValue: null })
+  })
 })
 
 describe('quoteDayWord', () => {

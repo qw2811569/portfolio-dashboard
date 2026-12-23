@@ -15,7 +15,7 @@ import { useUpstreamHealth } from '../../hooks/useUpstreamHealth.js'
 import { AccuracyGateBlock, DataError, QuoteCoverageLine, UpstreamHealthBanner } from '../common'
 import { AsOfLabel, formatAsOfMonthDay } from '../common/AsOfLabel.jsx'
 import { HoldingsIntegrityWarning } from './HoldingsIntegrityWarning.jsx'
-import { hasDayQuote, quoteDayWord } from '../../lib/dayValuation.js'
+import { hasDayQuote, quoteDayWord, summarizeDayValuation } from '../../lib/dayValuation.js'
 import { toNullableNumber } from '../../lib/numericUtils.js'
 import { getDailyReportEmptyReasonCopy } from '../../lib/dailyReportEmptyReasonCopy.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
@@ -316,6 +316,7 @@ export function HoldingsPanel({
           ? 'neg'
           : 'flat-c'
   const quoteCoverage = summary.quoteCoverage || null
+  const isIntradayHoldings = summarizeDayValuation(holdings).isIntraday
   const leftOutNames = isViewModeEnabled('showHoldingsRows', viewMode)
     ? holdings
         .filter((row) => !hasDayQuote(row))
@@ -403,6 +404,7 @@ export function HoldingsPanel({
                     isFallback: headerIsFallback,
                     fallbackLag: headerTradingDayLag,
                   }),
+                  isIntradayHoldings ? ' 盤中' : null,
                 ]
               : kickerTail
                 ? ` · ${kickerTail}`

@@ -1305,11 +1305,21 @@ export function usePortfolioDerivedData({
     () => new Map(dossiersToUse.map((item) => [item.code, item])),
     [dossiersToUse]
   )
+  const todayMarketClock =
+    runtimeTaipeiClock && typeof runtimeTaipeiClock === 'object'
+      ? runtimeTaipeiClock
+      : getTaipeiClock(new Date())
+  const valuationClockDay = todayMarketClock.marketDate
+  const valuationClockAfterClose = todayMarketClock.minutes >= 13 * 60 + 30
+  const valuationClock = useMemo(
+    () => ({ marketDate: valuationClockDay, minutes: valuationClockAfterClose ? 810 : 0 }),
+    [valuationClockDay, valuationClockAfterClose]
+  )
   // Every total on this page set comes from one valuation (`dayValuation.js`): only holdings with a
   // quote for the package day count, the rest are listed in `unpricedHoldings`.
   const aggregate = useMemo(
-    () => readDayValuation(H, marketPriceCache, marketPriceSync),
-    [H, marketPriceCache, marketPriceSync]
+    () => readDayValuation(H, marketPriceCache, marketPriceSync, valuationClock),
+    [H, marketPriceCache, marketPriceSync, valuationClock]
   )
   const totalVal = aggregate.totalValue
   const totalCost = aggregate.costBasis
@@ -1324,10 +1334,6 @@ export function usePortfolioDerivedData({
   const hasIncompleteMetrics = aggregate.hasIncompleteMetrics
   const todayMetrics = aggregate.today
   const todayTotalPnl = todayMetrics.todayTotalPnl
-  const todayMarketClock =
-    runtimeTaipeiClock && typeof runtimeTaipeiClock === 'object'
-      ? runtimeTaipeiClock
-      : getTaipeiClock(new Date())
   const activeMarketDate = marketPriceSync?.marketDate || marketPriceCache?.marketDate || null
   // Legacy date comparison remains for the self-heal decision, never presentation.
   const isActiveMarketDateToday = isMarketDateForClock(activeMarketDate, todayMarketClock)
@@ -1378,7 +1384,12 @@ export function usePortfolioDerivedData({
     return (portfolioSummaries || []).map((portfolio) => {
       const snapshot = getPortfolioSnapshot(portfolio.id)
       const pendingEvents = (snapshot.newsEvents || []).filter((event) => !isClosedEvent(event))
-      const valuation = readDayValuation(snapshot.holdings, marketPriceCache, marketPriceSync)
+      const valuation = readDayValuation(
+        snapshot.holdings,
+        marketPriceCache,
+        marketPriceSync,
+        valuationClock
+      )
       const todayMetrics = valuation.today
       return {
         ...portfolio,
@@ -1390,6 +1401,7 @@ export function usePortfolioDerivedData({
         totalValue: valuation.totalValue,
         totalCost: valuation.costBasis,
         totalPnl: valuation.totalPnl,
+        isIntraday: Boolean(valuation.isIntraday),
         // SWEEP-44: costed-subset P&L (matches totalCost) so the overview can aggregate return with
         // matched scope instead of re-deriving it from the zero-cost-inflated total pnl.
         costedPnl: valuation.costedPnl,
@@ -1424,6 +1436,7 @@ export function usePortfolioDerivedData({
     portfolioNotes,
     marketPriceCache,
     marketPriceSync,
+    valuationClock,
     applyMarketQuotesToHoldings,
     normalizeNewsEvents,
     clonePortfolioNotes,
@@ -1515,6 +1528,7 @@ export function usePortfolioDerivedData({
           marketPriceSync?.serverToday,
           POST_CLOSE_SYNC_MINUTES
         ),
+        valuationClock,
       }),
     [
       portfolioReadings,
@@ -1526,6 +1540,7 @@ export function usePortfolioDerivedData({
       marketPriceCache,
       marketPriceSync,
       POST_CLOSE_SYNC_MINUTES,
+      valuationClock,
     ]
   )
   const displayedTotalPnl = appViewMode === OVERVIEW_VIEW_MODE ? overviewTotalPnl : totalPnl

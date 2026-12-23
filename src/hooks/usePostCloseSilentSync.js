@@ -18,6 +18,7 @@ export function usePostCloseSilentSync({
   activePortfolioId,
   syncPostClosePrices,
   ritualMode = 'post-close',
+  marketDate = null,
 }) {
   const ritualSyncRef = useRef({})
   const [retryWake, setRetryWake] = useState(0)
@@ -48,7 +49,15 @@ export function usePostCloseSilentSync({
         const decision = syncRef.current?.getPriceRetryDecision?.()
         if (decision?.allowed || decision?.reason === 'backoff') setRetryWake((value) => value + 1)
       })
-  }, [ready, viewMode, portfolioViewMode, activePortfolioId, ritualMode, syncPostClosePrices])
+  }, [
+    ready,
+    viewMode,
+    portfolioViewMode,
+    activePortfolioId,
+    ritualMode,
+    syncPostClosePrices,
+    marketDate,
+  ])
 
   // The producer stops after ordinary success, or certified completion when
   // evidence retry is enabled; incomplete attempts retain natural recovery.

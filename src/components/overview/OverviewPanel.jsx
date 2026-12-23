@@ -144,6 +144,7 @@ export function OverviewHeader({
   dashboardHeadline = null,
   resolvedTradingDay = null,
   asOfIsFallback = false,
+  isIntraday = false,
   asOfUpdateAvailability = 'available',
   onExit,
 }) {
@@ -242,7 +243,8 @@ export function OverviewHeader({
                     resolvedTradingDay,
                     isFallback: asOfIsFallback,
                     updateAvailability: asOfUpdateAvailability,
-                  })
+                  }),
+                  isIntraday ? ' 盤中' : null
                 )
               : null,
             h(StaleBadge, { status: staleStatus, title: 'overview panel freshness' }),
@@ -802,6 +804,7 @@ export function OverviewPanel({
       dashboardHeadline,
       resolvedTradingDay,
       asOfIsFallback,
+      isIntraday: portfolioList.some((p) => p?.isIntraday),
       asOfUpdateAvailability,
       onExit,
     }),

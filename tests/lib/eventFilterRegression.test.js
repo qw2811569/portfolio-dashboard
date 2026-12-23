@@ -134,5 +134,49 @@ describe('P0-03: Events filter type regression', () => {
       })
       expect(result).toHaveLength(0)
     })
+
+    it('C-fix-14 item 4: earnings filter returns closed quarterly earnings together with conference and revenue events', () => {
+      const events = [
+        {
+          id: 'q3',
+          title: '11/14 季報截止',
+          date: '2026-11-14',
+          type: 'earnings',
+          eventType: 'earnings',
+          status: 'closed',
+        },
+        {
+          id: 'conf',
+          title: '台積電法說會',
+          date: '2026-12-28',
+          type: 'conference',
+          eventType: 'earnings',
+          status: 'pending',
+        },
+        {
+          id: 'rev',
+          title: '1/11 月營收截止',
+          date: '2027-01-11',
+          type: 'revenue',
+          eventType: 'earnings',
+          status: 'pending',
+        },
+        {
+          id: 'div',
+          title: '台積電除息',
+          date: '2026-12-29',
+          type: 'ex-dividend',
+          eventType: 'ex-dividend',
+          status: 'pending',
+        },
+      ]
+      expect(
+        filterEventsByType({
+          newsEvents: events,
+          filterType: 'earnings',
+          allFilterLabel: '全部',
+        }).map((item) => item.id)
+      ).toEqual(['q3', 'conf', 'rev'])
+    })
   })
 })

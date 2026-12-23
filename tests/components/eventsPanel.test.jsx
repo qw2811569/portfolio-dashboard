@@ -783,7 +783,10 @@ describe('components/EventsPanel', () => {
     expect(screen.getByText('清單裡沒有接下來 30 天的事件')).toBeInTheDocument()
     expect(screen.getByText('時間軸只顯示今天前後 30 天內的事件。')).toBeInTheDocument()
     expect(screen.queryByText('事件清單仍有 12 件待查看')).toBeNull()
-    expect(screen.getByText('清單裡沒有事件')).toBeInTheDocument()
+    expect(screen.getByText('這個分類沒有事件。')).toBeInTheDocument()
+    expect(screen.queryByText('清單裡沒有事件')).toBeNull()
+    expect(screen.queryByText('產業')).toBeNull()
+    expect(screen.queryByText('技術')).toBeNull()
     expect(container.textContent).not.toContain('無重大事件')
   })
 

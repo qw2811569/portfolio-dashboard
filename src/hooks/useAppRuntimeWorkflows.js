@@ -255,7 +255,7 @@ export function useAppRuntimeWorkflows({
     fallbackEvents: defaultNewsEvents,
     filterType,
     allFilterLabel: APP_LABELS.allFilter,
-  }).filter((event) => catalystFilter === '全部' || event.catalystType === catalystFilter)
+  })
 
   const panelHoldingDossiers = useMemo(() => Array.from(dossierByCode.values()), [dossierByCode])
 

@@ -189,10 +189,12 @@ function renderIllustration(resource) {
 }
 
 /**
- * @param {{ resource?: any, onAction?: any }} props
+ * @param {{ resource?: any, onAction?: any, title?: string, description?: string }} props
  */
-export function EmptyState({ resource = 'holdings', onAction }) {
+export function EmptyState({ resource = 'holdings', onAction, title, description }) {
   const meta = RESOURCE_META[resource] || RESOURCE_META.holdings
+  const resolvedTitle = title ?? meta.title
+  const resolvedDescription = description ?? meta.description
   const showAction = typeof onAction === 'function' && meta.actionLabel
 
   return h(
@@ -264,22 +266,23 @@ export function EmptyState({ resource = 'holdings', onAction }) {
             fontFamily: 'var(--font-headline)',
           },
         },
-        meta.title
+        resolvedTitle
       ),
-      h(
-        'div',
-        {
-          style: {
-            maxWidth: 420,
-            // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
-            fontSize: 12,
-            color: C.textSec,
-            // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
-            lineHeight: 1.8,
+      resolvedDescription &&
+        h(
+          'div',
+          {
+            style: {
+              maxWidth: 420,
+              // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+              fontSize: 12,
+              color: C.textSec,
+              // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+              lineHeight: 1.8,
+            },
           },
-        },
-        meta.description
-      ),
+          resolvedDescription
+        ),
       showAction &&
         h(
           Button,

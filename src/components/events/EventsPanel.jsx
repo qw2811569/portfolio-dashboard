@@ -7,7 +7,7 @@ import { EmptyState } from '../common/EmptyState.jsx'
 import { EventsTimeline } from './EventsTimeline.jsx'
 import { EventCard } from './EventCard.jsx'
 import { EventsGroupSection } from './EventsGroupSection.jsx'
-import { EventsFilter, CatalystFilter } from './EventsFilters.jsx'
+import { EventsFilter } from './EventsFilters.jsx'
 import { groupEventCardsByWindow } from '../../lib/eventWindows.js'
 import { ALL_EVENTS_FILTER_LABEL, shouldCollapseEventByDefault } from '../../lib/eventTypeMeta.js'
 import {
@@ -26,8 +26,8 @@ export function EventsPanel({
   filterType,
   setFilterType,
   filteredEvents,
-  catalystFilter,
-  setCatalystFilter,
+  catalystFilter: _catalystFilter,
+  setCatalystFilter: _setCatalystFilter,
   eventSourceEvents = null,
   operatingContext = null,
   viewMode = 'retail',
@@ -185,9 +185,6 @@ export function EventsPanel({
     // Filter buttons
     h(EventsFilter, { filterType, setFilterType }),
 
-    // Catalyst type filter buttons (only shown if props provided)
-    setCatalystFilter && h(CatalystFilter, { catalystFilter, setCatalystFilter }),
-
     h(EventsTimeline, {
       events: eventCards,
       summaryCount: eventCards.length,
@@ -199,7 +196,13 @@ export function EventsPanel({
     !isLoading &&
       primaryCards.length === 0 &&
       informationalCards.length === 0 &&
-      h(EmptyState, { resource: 'events' }),
+      (filterType && filterType !== ALL_EVENTS_FILTER_LABEL
+        ? h(EmptyState, {
+            resource: 'events',
+            title: '這個分類沒有事件。',
+            description: '',
+          })
+        : h(EmptyState, { resource: 'events' })),
 
     filterType === ALL_EVENTS_FILTER_LABEL &&
       informationalCards.length > 0 &&

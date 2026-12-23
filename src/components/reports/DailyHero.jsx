@@ -3,7 +3,8 @@ import { C, alpha } from '../../theme.js'
 import { Button, Card } from '../common'
 import StreamingText from '../common/StreamingText.jsx'
 
-export default function DailyHero({ hero, copyText, streaming = false }) {
+export default function DailyHero({ hero, copyText, streaming = false, reportDay = null }) {
+  const summaryLabel = reportDay ? `${reportDay} 摘要` : '今日摘要'
   const handleCopy = async () => {
     // eslint-disable-next-line codebase-rules/no-component-trycatch -- reason: clipboard API graceful fallback for embedded browsers (best-effort UX, no error surface needed)
     try {
@@ -17,13 +18,13 @@ export default function DailyHero({ hero, copyText, streaming = false }) {
     <Card data-testid="daily-ritual-hero" variant="hero">
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
         <div>
-          <div className="caps">今日盤後</div>
+          <div className="caps">{reportDay ? `${reportDay} 盤後` : '今日盤後'}</div>
           <div className="display-md" style={{ color: C.text, marginTop: 8 }}>
-            {hero?.waiting ? '沒有可用摘要' : streaming ? '即時摘要' : '今日摘要'}
+            {hero?.waiting ? '沒有可用摘要' : streaming ? '即時摘要' : summaryLabel}
           </div>
         </div>
         <Button data-testid="daily-copy-summary" onClick={handleCopy}>
-          複製今日摘要
+          複製{reportDay ? ` ${summaryLabel}` : summaryLabel}
         </Button>
       </div>
       <div

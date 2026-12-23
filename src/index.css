@@ -1889,6 +1889,26 @@ p {
   border-radius: var(--r-md, 8px);
 }
 
+.daily-outdated-report {
+  margin: 0 0 32px;
+  padding: 14px 18px;
+  border-left: 4px solid var(--cta, #ec662d);
+  background: var(--bone-soft, #fafafa);
+  color: var(--ink-soft, #2a312e);
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.daily-outdated-report p {
+  margin: 0;
+}
+
+.daily-outdated-report .daily-outdated-report-title {
+  color: var(--ink, #0b120e);
+  font-size: 22px;
+  font-weight: 900;
+}
+
 .daily-ritual-section-title {
   padding: 0 0 34px;
 }

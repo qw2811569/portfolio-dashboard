@@ -492,6 +492,7 @@ export function HoldingsPerfBars({ holdings = [], dailyReport = null }) {
  *   holdings?: Array<unknown>,
  *   analysisHistory?: Array<unknown>,
  *   viewMode?: string,
+ *   reportDay?: string | null,
  *   analyzing?: boolean,
  *   analyzeStep?: string,
  *   historyAction?: any,
@@ -515,6 +516,8 @@ export function HoldingsPerfBars({ holdings = [], dailyReport = null }) {
  */
 export function DailyReadyState({
   dailyReport = null,
+  // M/D of a report older than the last trading day; null for the current one.
+  reportDay = null,
   holdings = [],
   analysisHistory = [],
   viewMode = 'retail',
@@ -609,7 +612,9 @@ export function DailyReadyState({
           ? '大盤比較載入中…'
           : pdfExportStatus === 'writing'
             ? '輸出中…'
-            : '輸出今日 PDF →'
+            : reportDay
+              ? `輸出 ${reportDay} PDF →`
+              : '輸出今日 PDF →'
 
   return (
     <section
@@ -746,6 +751,7 @@ export function DailyReadyState({
         <StockBreakdownSection
           holdings={holdings}
           dailyReport={report}
+          reportDay={reportDay}
           viewMode={viewMode}
           focusedStockCode={focusedStockCode}
           acceptedRowKinds={READY_ACCEPTED_ROW_KINDS}
@@ -773,8 +779,10 @@ export function DailyReadyState({
         aria-busy={analyzing ? 'true' : 'false'}
       >
         <div>
-          <div className="caps">今日儀式 · 完成</div>
-          <div className="serif daily-ready-action-copy">帶一份今日報告走。</div>
+          <div className="caps">{reportDay ? `${reportDay} 儀式` : '今日儀式'} · 完成</div>
+          <div className="serif daily-ready-action-copy">
+            {reportDay ? `帶一份 ${reportDay} 的報告走。` : '帶一份今日報告走。'}
+          </div>
         </div>
         <div className="daily-ready-action-buttons">
           {historyAction}

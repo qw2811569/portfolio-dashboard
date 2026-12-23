@@ -16,7 +16,10 @@ import {
   isFullUsableDailyReport,
   isExportableDailyReport,
 } from '../../lib/dailyReportContract.js'
-import { resolveRuntimeDailyReport } from '../../lib/dailyReportRuntimeSelection.js'
+import {
+  resolveOutdatedReportDay,
+  resolveRuntimeDailyReport,
+} from '../../lib/dailyReportRuntimeSelection.js'
 import {
   DAILY_SURFACE_INTENT,
   selectDailyReportForSurface,
@@ -343,6 +346,7 @@ export function DailyReportPanel({
   analysisHistory = [],
   historyReadings = null,
   historyServerToday = null,
+  lastClosedTradingDay = null,
   analyzing,
   analyzeStep,
   dailyExpanded,
@@ -1257,6 +1261,9 @@ export function DailyReportPanel({
       researchAuthWarning,
       staleStatus: dailyPanelStaleStatus,
       focusedStockCode: expandedStock,
+      lastClosedTradingDay,
+      newestOutdatedDay: resolveOutdatedReportDay(panelDailyReport, lastClosedTradingDay),
+      reportDay: resolveOutdatedReportDay(visibleRitualReport, lastClosedTradingDay),
     },
     reports: {
       stateSurfaceReport,

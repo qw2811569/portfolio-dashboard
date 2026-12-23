@@ -273,7 +273,7 @@ describe('components/TradeWizard', () => {
     expect(screen.getByLabelText('第 1 筆股數')).toHaveValue(1000)
     expect(screen.getByLabelText('第 1 筆成交價')).toHaveValue(950)
     expect(screen.getByTestId('trade-parse-notice')).toHaveTextContent(
-      '第 2 行讀不出來，沒有列入：「買進 聯發科 1張 1200」（看不出哪個數字是股票代號）'
+      '第 2 行讀不出來，沒有列入：「買進 聯發科 1張 1200」（看不出哪個數字是股票代號，請把代號寫在最前面，例如 2330 買進 1000股 950元）'
     )
   })
 

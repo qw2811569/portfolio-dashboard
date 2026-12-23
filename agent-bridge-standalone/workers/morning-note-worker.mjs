@@ -29,7 +29,7 @@ import { withMorningNoteQualityWarnings } from '../../src/lib/morningNoteRuntime
 import { toNullableNumber } from '../../src/lib/numericUtils.js'
 import { applyAccuracyGatePrompt } from '../../src/lib/accuracyGate.js'
 import { extractTradeParseJsonText } from '../../src/lib/tradeAiResponse.js'
-import { INIT_HOLDINGS, INIT_WATCHLIST } from '../../src/seedData.js'
+import { INIT_HOLDINGS } from '../../src/seedData.js'
 import { INIT_HOLDINGS_DEMOINSIDER } from '../../src/seedDataDemoinsider.js'
 
 const DEFAULT_API_ORIGIN = 'http://127.0.0.1:3000'
@@ -566,11 +566,6 @@ async function loadPortfolioHoldings(portfolioKey, { repoRoot }) {
   return loadOwnerHoldings(repoRoot)
 }
 
-function loadPortfolioWatchlist(portfolioKey) {
-  if (portfolioKey === 'me') return Array.isArray(INIT_WATCHLIST) ? INIT_WATCHLIST : []
-  return []
-}
-
 function resolveApiOrigin() {
   return (
     String(process.env.MORNING_NOTE_API_ORIGIN || '').trim() ||
@@ -638,7 +633,6 @@ export async function buildMorningNotePortfolioArtifact(
   const date = formatMorningNoteDisplayDate(new Date(`${marketDate}T00:30:00.000Z`), MORNING_NOTE_TIMEZONE)
   const holdingState = await loadPortfolioHoldings(portfolioKey, { repoRoot })
   const holdings = holdingState.holdings
-  const watchlist = loadPortfolioWatchlist(portfolioKey)
   const staleReasons = holdingState.staleReason ? [holdingState.staleReason] : []
 
   if (!Array.isArray(holdings) || holdings.length === 0) {
@@ -658,7 +652,7 @@ export async function buildMorningNotePortfolioArtifact(
     holdings,
     theses: [],
     events: portfolioEvents,
-    watchlist,
+    watchlist: [],
     institutional: null,
     announcements: [],
     today: marketDate,

@@ -2,10 +2,7 @@ import { useCallback, useEffect, useRef } from 'react'
 import { API_ENDPOINTS } from '../lib/apiEndpoints.js'
 import { normalizeEventRecord } from '../lib/events.js'
 import { isClosedEvent } from '../lib/eventUtils.js'
-import {
-  buildCanonicalEventSemanticKey,
-  isDerivedConferenceEvent,
-} from '../lib/eventSemanticKey.js'
+import { buildCanonicalEventSemanticKey, isDerivedMeetingEvent } from '../lib/eventSemanticKey.js'
 import {
   beginEventCalendarSourceStatusCycle,
   finishEventCalendarSourceStatusCycle,
@@ -69,7 +66,7 @@ function dedupeNormalizedEvents(events = []) {
 }
 
 function isNewsLikeEvent(event, semanticKey = '') {
-  if (isDerivedConferenceEvent(event)) return false
+  if (isDerivedMeetingEvent(event)) return false
   if (String(semanticKey || '').startsWith('news:')) return true
   const id = String(event?.id || '').trim()
   const recordType = String(event?.recordType || '')
@@ -349,7 +346,7 @@ export function mergeCalendarEvents(prev, normalized, { replaceBatchStocks = fal
  */
 export function keepCalendarEvents(storedEvents, prev) {
   const calendarRows = (Array.isArray(prev) ? prev : []).filter(isAutoCalendarManagedEvent)
-  return mergeCalendarEvents(storedEvents, calendarRows)
+  return mergeCalendarEvents(storedEvents, calendarRows, { replaceBatchStocks: true })
 }
 
 function mergeNewsEvents(setNewsEvents, normalized, options) {
@@ -458,6 +455,7 @@ export function useAutoEventCalendar({
   const activePortfolioIdRef = useRef(activePortfolioId)
   // eslint-disable-next-line react-hooks/refs -- ticket=SCAN-R5 reason=latest-ref pattern; render-time write closes the commit→effect stale window so a mid-flight portfolio switch is detected the instant it commits (mirrors useReportRefreshWorkflow)
   activePortfolioIdRef.current = activePortfolioId
+  const latestRoundRef = useRef(0)
   const prevPortfolioIdRef = useRef(activePortfolioId)
   useEffect(() => {
     if (prevPortfolioIdRef.current !== activePortfolioId) {
@@ -469,7 +467,11 @@ export function useAutoEventCalendar({
   const fetchAutoEvents = useCallback(
     async (stockCodes = []) => {
       const startedPortfolioId = activePortfolioIdRef.current
-      const isCurrentPortfolio = () => activePortfolioIdRef.current === startedPortfolioId
+      const round = latestRoundRef.current + 1
+      latestRoundRef.current = round
+      // A newer round means the holdings changed: this one still names a stock that was sold.
+      const isCurrentPortfolio = () =>
+        activePortfolioIdRef.current === startedPortfolioId && latestRoundRef.current === round
       // Drop every post-await merge if the user switched portfolios while this fan-out was in flight.
       const guardedSetNewsEvents = (updater) => {
         if (!isCurrentPortfolio()) return

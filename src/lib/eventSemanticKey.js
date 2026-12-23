@@ -70,18 +70,21 @@ const SCHEDULED_EVENT_ID_PREFIX_RE =
   /^(?:rev|earnings|div-season|dgbas|market-holiday|fomc|cbc-board|cbc-fx|mof-export|twse-ex-rights|finmind-dividend|preann|mops-conf)-/i
 
 /**
- * A conference date we derived from headlines is a calendar event, not an article: several
- * headlines describe the same meeting, so it is keyed by day and stock (`conf:`), not by id.
+ * A conference or shareholder-meeting date we derived from headlines is a calendar event, not an
+ * article: several headlines describe the same meeting, so it is keyed by day and stock
+ * (`conf:` / `agm:`), not by id.
  * @param {any} event
  * @returns {boolean}
  */
-export function isDerivedConferenceEvent(event) {
+export function isDerivedMeetingEvent(event) {
   return (
     String(event?.source || '')
       .trim()
       .toLowerCase() === 'finmind-news' &&
-    /^finmind-news-[0-9A-Z]+-earnings-/i.test(String(event?.id || '').trim()) &&
-    /法說會|法人說明會/.test(String(event?.title || ''))
+    /^finmind-news-[0-9A-Z]+-(?:earnings|shareholding-meeting)-/i.test(
+      String(event?.id || '').trim()
+    ) &&
+    /法說會|法人說明會|股東(?:常|臨時)?會/.test(String(event?.title || ''))
   )
 }
 
@@ -104,7 +107,7 @@ export function isNewsRecord(event) {
     .trim()
     .toLowerCase()
   if (type === 'news') return true
-  if (isDerivedConferenceEvent(event)) return false
+  if (isDerivedMeetingEvent(event)) return false
   if (source === 'rss' || source.startsWith('rss-')) return true
   if (NEWS_SOURCE_SET.has(source)) return true
   // Scheduled calendar records may carry defaulted recordType='news' when legacy pred is absent.

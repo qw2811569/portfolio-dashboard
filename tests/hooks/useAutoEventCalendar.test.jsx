@@ -1502,4 +1502,156 @@ describe('hooks/useAutoEventCalendar.js', () => {
       })
     )
   })
+
+  it('drops stale same-portfolio round after selling a holding and dedupes 4 shareholder meeting headlines into 1 event', async () => {
+    let resolveRound1
+    let resolveRound2
+    const round1Events = [
+      {
+        id: 'rev-2027-01-11',
+        date: '2027-01-11',
+        eventDate: '2027-01-11',
+        type: 'revenue',
+        eventType: 'earnings',
+        source: 'auto-calendar',
+        title: '1/11 公布截止｜2026/12 月營收（遇假日順延）',
+        detail: '原定 1/10，遇假日順延至 1/11 公布截止 · 關注：鴻海(2317)、台積電(2330)',
+        stocks: ['2317', '2330'],
+        status: 'pending',
+        pred: 'neutral',
+      },
+      {
+        id: 'twse-ex-rights-2317-2027-01-15',
+        date: '2027-01-15',
+        eventDate: '2027-01-15',
+        type: 'dividend',
+        eventType: 'ex-dividend',
+        source: 'twse-ex-rights',
+        title: '鴻海(2317) 除息',
+        stocks: ['2317'],
+        status: 'pending',
+        pred: 'neutral',
+      },
+    ]
+    const round2Events = [
+      {
+        id: 'rev-2027-01-11',
+        date: '2027-01-11',
+        eventDate: '2027-01-11',
+        type: 'revenue',
+        eventType: 'earnings',
+        source: 'auto-calendar',
+        title: '1/11 公布截止｜2026/12 月營收（遇假日順延）',
+        detail: '原定 1/10，遇假日順延至 1/11 公布截止 · 關注：台積電(2330)',
+        stocks: ['2330'],
+        status: 'pending',
+        pred: 'neutral',
+      },
+    ]
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url) => {
+        const str = String(url)
+        if (!str.includes('/api/event-calendar')) {
+          return Promise.resolve({ ok: true, json: async () => ({ items: [] }) })
+        }
+        if (str.includes('2317')) {
+          return new Promise((resolve) => {
+            resolveRound1 = () =>
+              resolve({
+                ok: true,
+                json: async () => ({
+                  sourceStatus: { 'mof-calendar': { status: 'failed', label: '財政部' } },
+                  events: round1Events,
+                }),
+              })
+          })
+        }
+        return new Promise((resolve) => {
+          resolveRound2 = () =>
+            resolve({
+              ok: true,
+              json: async () => ({
+                sourceStatus: { 'mof-calendar': { status: 'ok', label: '財政部', count: 1 } },
+                events: round2Events,
+              }),
+            })
+        })
+      })
+    )
+
+    let state = []
+    const { result } = renderHook(() =>
+      useAutoEventCalendar({
+        activePortfolioId: 'me',
+        setNewsEvents: (updater) => {
+          state = typeof updater === 'function' ? updater(state) : updater
+        },
+      })
+    )
+
+    let p1
+    let p2
+    act(() => {
+      p1 = result.current.fetchAutoEvents(['2317', '2330'])
+    })
+    act(() => {
+      p2 = result.current.fetchAutoEvents(['2330'])
+    })
+
+    // Round 2 finishes first
+    await act(async () => {
+      resolveRound2()
+      await p2
+    })
+    expect(readEventCalendarSourceStatus().loading).toBe(false)
+    expect(readEventCalendarSourceStatus().sourceStatus['mof-calendar'].status).toBe('ok')
+
+    // Round 1 finishes late -> must NOT reintroduce 2317 or overwrite round 2 sourceStatus
+    await act(async () => {
+      resolveRound1()
+      await p1
+    })
+    const rev = state.find((e) => e.id === 'rev-2027-01-11')
+    expect(rev.stocks.map((s) => String(s).match(/\d{4}/)?.[0])).toEqual(['2330'])
+    expect(rev.detail).not.toContain('2317')
+    expect(state.some((e) => e.id === 'twse-ex-rights-2317-2027-01-15')).toBe(false)
+    expect(readEventCalendarSourceStatus().sourceStatus['mof-calendar'].status).toBe('ok')
+    expect(readEventCalendarSourceStatus().loading).toBe(false)
+
+    // 4 shareholder meeting headlines for the same stock/day collapse into 1 row
+    const agmHeadlines = [
+      '台積電股東會（6/4）改選董事',
+      '台積電6/4(五)股東會 配息案受矚目',
+      '台積電股東會改選董事，6/4登場',
+      '外資聚焦台積電6/4股東會',
+    ].map((title, idx) => ({
+      id: `finmind-news-2330-shareholding-meeting-2027-06-04-${title}`.slice(0, 62) + idx,
+      date: '2027-06-04',
+      eventDate: '2027-06-04',
+      type: 'shareholding-meeting',
+      eventType: 'shareholding-meeting',
+      catalystType: 'corporate',
+      source: 'finmind-news',
+      title: `台積電(2330) ${title}`,
+      stocks: ['2330'],
+      status: 'pending',
+      pred: 'neutral',
+    }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => ({
+        ok: true,
+        json: async () =>
+          String(url).includes('/api/event-calendar')
+            ? { sourceStatus: {}, events: agmHeadlines }
+            : { items: [] },
+      }))
+    )
+    await act(async () => {
+      await result.current.fetchAutoEvents(['2330'])
+    })
+    expect(state.filter((e) => e.eventType === 'shareholding-meeting')).toHaveLength(1)
+  })
 })

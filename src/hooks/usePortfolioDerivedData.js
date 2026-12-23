@@ -35,7 +35,7 @@ import {
   normalizeFundamentalsEntry,
 } from '../lib/dossierUtils.js'
 import { isMarketDateForClock, normalizeTradingDayKey } from '../lib/datetime.js'
-import { isMarketDateFallback } from '../lib/market.js'
+import { isMarketDateFallback, isTradingDay } from '../lib/market.js'
 import { publicErrorMessage } from '../lib/safeErrorMessage.js'
 import { formatStaleBadgeRelativeLabel } from '../lib/staleBadge.js'
 import { resolveViewMode } from '../lib/viewModeContract.js'
@@ -541,16 +541,17 @@ export function usePortfolioDerivedData({
     // without its own marketDate cannot borrow the sync record's date and pose
     // as a dated close.
     const marketAsOf = normalizeTradingDayKey(marketPriceCache?.marketDate)
-    const asOfIsFallback = isMarketDateFallback(marketAsOf, marketPriceSync?.serverToday)
 
     return watchlistRows
-      .map((item) =>
-        projectWatchlistQuote(item, {
-          quote: marketPriceCache?.prices?.[item.code] || null,
-          asOf: marketAsOf,
-          asOfIsFallback,
+      .map((item) => {
+        const quote = marketPriceCache?.prices?.[item.code] || null
+        const quoteAsOf = normalizeTradingDayKey(quote?.asOf) || marketAsOf
+        return projectWatchlistQuote(item, {
+          quote,
+          asOf: quoteAsOf,
+          asOfIsFallback: isMarketDateFallback(quoteAsOf, marketPriceSync?.serverToday),
         })
-      )
+      })
       .filter(Boolean)
   }, [watchlist, marketPriceCache, marketPriceSync])
 
@@ -1340,7 +1341,7 @@ export function usePortfolioDerivedData({
   )
 
   const shouldTriggerPostCloseSelfHeal =
-    !todayMarketClock.isWeekend &&
+    isTradingDay(todayMarketClock.marketDate) &&
     todayMarketClock.minutes >= POST_CLOSE_SYNC_MINUTES &&
     H.length > 0 &&
     (!(Number(totalVal) > 0) ||

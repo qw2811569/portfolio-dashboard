@@ -16,6 +16,7 @@ import { firstFiniteNumber, sanitizeTargetForRoundedBar } from '../../lib/number
 import { roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.js'
 import { sanitizeHref } from '../../lib/safeHref.js'
 import { isMissingPriceLike } from '../../lib/holdingDisplayMetrics.js'
+import { hasDayQuote } from '../../lib/dayValuation.js'
 import { AccuracyGateBlock } from '../common'
 import { AsOfLabel } from '../common/AsOfLabel.jsx'
 import { lockBodyScroll, unlockBodyScroll } from '../common/AppOverlay.jsx'
@@ -130,6 +131,7 @@ import { parseFlexibleDate, calendarDaysBetween } from '../../lib/datetime.js'
  * @property {boolean} [open]
  * @property {HoldingDetail | null} [detail]
  * @property {number | string | null | undefined} [portfolioTotalValue]
+ * @property {boolean} [hasUnquotedHoldings]
  * @property {() => void} [onClose]
  * @property {boolean} [hiddenByFilters]
  * @property {() => void} [onClearFilters]
@@ -426,9 +428,19 @@ function resolveDrawerPositionMetrics(detail, portfolioTotalValue, freshValuatio
     detail?.portfolioTotalValue,
     position.portfolioTotalValue,
   ])
-  const weightPct =
-    marketValue != null && totalValue != null && totalValue > 0
-      ? (marketValue / totalValue) * 100
+  const dayQuoteMissing = !hasDayQuote(position)
+  const dayQuote = /** @type {{ current?: boolean, price?: number | null } | undefined} */ (
+    position?.dayQuote
+  )
+  const weightMarketValue = dayQuoteMissing
+    ? null
+    : dayQuote?.current && dayQuote.price != null && quantity != null
+      ? quantity * dayQuote.price
+      : marketValue
+  const weightPct = dayQuoteMissing
+    ? null
+    : weightMarketValue != null && totalValue != null && totalValue > 0
+      ? (weightMarketValue / totalValue) * 100
       : normalizeWeightPercent(
           firstFiniteNumber([position.weightPct, position.portfolioWeight, position.weight])
         )
@@ -1639,6 +1651,7 @@ export default function HoldingDetailPane(props) {
     open = false,
     detail = null,
     portfolioTotalValue = null,
+    hasUnquotedHoldings = false,
     onClose = () => {},
     hiddenByFilters = false,
     onClearFilters = null,
@@ -2026,7 +2039,10 @@ export default function HoldingDetailPane(props) {
               className="holding-drawer-canonical-weight"
               data-testid="holding-drawer-canonical-weight"
             >
-              佔總部位 {metrics.weightPct == null ? '—' : `${metrics.weightPct.toFixed(1)}%`}
+              佔總部位{' '}
+              {metrics.weightPct == null
+                ? '—'
+                : `${metrics.weightPct.toFixed(1)}%${hasUnquotedHoldings ? '（只算有報價的）' : ''}`}
             </div>
             <div
               className="holding-drawer-canonical-price-position"

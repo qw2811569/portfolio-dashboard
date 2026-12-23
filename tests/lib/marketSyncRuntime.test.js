@@ -5,6 +5,8 @@ import {
   extractQuotesFromTwsePayload,
   normalizeTrackedCodes,
 } from '../../src/lib/marketSyncRuntime.js'
+import { extractBestPrice, extractYesterday } from '../../src/lib/market.js'
+import { readDayValuation } from '../../src/lib/dayValuation.js'
 
 describe('lib/marketSyncRuntime', () => {
   it('normalizes tracked codes and collects them from holdings watchlist and events', () => {
@@ -59,7 +61,13 @@ describe('lib/marketSyncRuntime', () => {
     expect(extracted.marketDate).toBe('20260328')
     expect(extracted.quotes).toEqual({
       2330: expect.objectContaining({ price: 952, yesterday: 948, change: 4 }),
-      2454: expect.objectContaining({ price: 1182, yesterday: 1190, change: -8 }),
+      // B-2: h-only row has no executed trade (z), so daily delta stays unknown (null).
+      2454: expect.objectContaining({
+        price: 1182,
+        yesterday: 1190,
+        change: null,
+        changePct: null,
+      }),
     })
   })
 
@@ -155,5 +163,34 @@ describe('lib/marketSyncRuntime', () => {
 
     expect(Object.keys(extracted.quotes)).toEqual(['2454'])
     expect(extracted.marketDate).toBe('20260328')
+  })
+
+  it('B-2: does not treat intraday high (h) or open (o) as traded price or daily PnL', () => {
+    const extracted = extractQuotesFromTwsePayload(
+      {
+        msgArray: [{ c: '2330', d: '20261228', z: '-', h: '1050', o: '1005', y: '1000' }],
+      },
+      { extractBestPrice, extractYesterday, includeEvidence: true }
+    )
+    expect(extracted.quotes['2330']).toMatchObject({
+      price: 1000,
+      yesterday: 1000,
+      change: null,
+      changePct: null,
+    })
+    expect(extracted.priceRows['2330']).toMatchObject({
+      price: 1000,
+      priceKind: 'reference',
+      asOf: null,
+    })
+    const valuation = readDayValuation(
+      [{ code: '2330', name: '甲', qty: 1000, cost: 500, price: 1000 }],
+      {
+        marketDate: '2026-12-28',
+        prices: { 2330: { ...extracted.quotes['2330'], asOf: '2026-12-28' } },
+      }
+    )
+    expect(valuation.quotedCount).toBe(0)
+    expect(valuation.today.todayTotalPnl).toBeNull()
   })
 })

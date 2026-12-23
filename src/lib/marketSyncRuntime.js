@@ -179,20 +179,19 @@ export function extractQuotesFromTwsePayload(
     // without a 名稱 column (name === code, e.g. 6239 力成) can be backfilled to
     // its real name downstream — the app has no other code→name source.
     const name = String(item?.n || '').trim()
-    const hasSessionTradePrice = [item?.z, item?.h, item?.o].some((raw) => {
-      const value = Number.parseFloat(String(raw ?? ''))
-      return Number.isFinite(value) && value > 0
-    })
+    const tradePrice = Number.parseFloat(String(item?.z ?? ''))
+    const hasSessionTradePrice = Number.isFinite(tradePrice) && tradePrice > 0
     const hasDailyDelta = yesterday != null && hasSessionTradePrice
     if (includeEvidence) {
-      const field = ['z', 'h', 'o', 'y'].find((key) => {
+      const field = ['z', 'y'].find((key) => {
         const value = Number.parseFloat(String(item[key] ?? ''))
         return Number.isFinite(value) && value > 0 && value === price
       })
       priceRows[code] = {
         code,
         price,
-        asOf: normalizeTradingDayKey(item.d),
+        // A y-only no-trade row carries yesterday's close; its session day is not a price day.
+        asOf: hasSessionTradePrice ? normalizeTradingDayKey(item.d) : null,
         source: 'twse-mis',
         priceKind: field === 'z' ? 'intraday' : 'reference',
         evidenceVersion: 'mis:1',

@@ -37,4 +37,52 @@ describe('loadMarketQuotesViaApi · exchange fan-out (OTC 上櫃 quotes)', () =>
     expect(quotes['6274'].price).toBeCloseTo(1835, 2)
     expect(quotes['6274'].change).toBeCloseTo(165, 2) // 1835 - 1670
   })
+
+  it('B-2: ignores intraday h/o when z is missing, and still allows same-day Shioaji Tier-1 override', async () => {
+    const fetchImpl = vi.fn(async (url) => {
+      if (String(url).includes('/api/twse')) {
+        return {
+          ok: true,
+          json: async () => ({
+            msgArray: [{ c: '2330', d: '20261228', z: '-', h: '1050', o: '1005', y: '1000' }],
+          }),
+        }
+      }
+      return { ok: true, json: async () => ({ status: 'unavailable' }) }
+    })
+    const result = await loadMarketQuotesViaApi(['2330'], { fetchImpl })
+    expect(result.quotes['2330']).toMatchObject({
+      price: 1000,
+      yesterday: 1000,
+      change: null,
+      changePct: null,
+    })
+    expect(result.priceRows['2330'].asOf).toBeNull()
+
+    const fetchWithOfficial = vi.fn(async (url) => {
+      if (String(url).includes('/api/twse')) {
+        return {
+          ok: true,
+          json: async () => ({
+            msgArray: [{ c: '2330', d: '20261228', z: '-', h: '1050', o: '1005', y: '1000' }],
+          }),
+        }
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          status: 'resolved',
+          asOf: '2026-12-28',
+          prices: { 2330: { close: 1010, previousClose: 1000 } },
+        }),
+      }
+    })
+    const overridden = await loadMarketQuotesViaApi(['2330'], { fetchImpl: fetchWithOfficial })
+    expect(overridden.quotes['2330']).toMatchObject({
+      price: 1010,
+      yesterday: 1000,
+      change: 10,
+      officialClose: true,
+    })
+  })
 })

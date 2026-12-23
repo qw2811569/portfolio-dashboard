@@ -180,6 +180,30 @@ describe('stampQuoteDays', () => {
       2454: { price: 70 },
     })
   })
+
+  it('does not stamp a session day onto a y-only reference quote', () => {
+    const quotes = {
+      2330: { price: 100, yesterday: 95, change: 5 },
+      2317: { price: 50, yesterday: 50, change: null },
+      2454: { price: 70, yesterday: 70, change: null },
+    }
+    expect(
+      stampQuoteDays(
+        quotes,
+        [
+          {
+            2330: { price: 100, asOf: DAY, priceKind: 'intraday' },
+            2317: { price: 50, asOf: DAY, priceKind: 'reference' },
+          },
+        ],
+        DAY
+      )
+    ).toEqual({
+      2330: { price: 100, yesterday: 95, change: 5, asOf: DAY },
+      2317: { price: 50, yesterday: 50, change: null },
+      2454: { price: 70, yesterday: 70, change: null },
+    })
+  })
 })
 
 describe('readHoldingPriceDays', () => {

@@ -20,6 +20,8 @@ import {
   summarizeHoldingsGlance,
 } from '../../lib/holdingsGlanceMetrics.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
+import { hasDayQuote } from '../../lib/dayValuation.js'
+import { isMissingPriceLike } from '../../lib/holdingDisplayMetrics.js'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { useHoldingsThesisFormState } from '../../hooks/useHoldingsThesisFormState.js'
 import { HoldingsPanel, HoldingsTable } from './index.js'
@@ -779,6 +781,10 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
           : sourceHoldings,
     [complianceViewMode, isListView, sourceHoldings, tableHoldings, visibleHoldings]
   )
+  const hasUnquotedHoldings = useMemo(
+    () => sourceHoldings.some((item) => isMissingPriceLike(item) || !hasDayQuote(item)),
+    [sourceHoldings]
+  )
   const shouldRenderGlanceView = showHoldingsRows && contentHoldings.length > 0 && !isListView
   const glanceSummary = useMemo(
     () => summarizeHoldingsGlance(contentHoldings, glanceReport, metricMode),
@@ -1003,6 +1009,7 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
               dailyReport={glanceReport}
               metricMode={metricMode}
               portfolioTotalValue={panelProps?.totalVal || 0}
+              hasUnquotedHoldings={hasUnquotedHoldings}
               totalHoldingsCount={filterModel.rows.length}
               hasActiveFilters={hasActiveFilters}
               onClearFilters={handleClearAll}
@@ -1016,6 +1023,7 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
           open={showHoldingsRows && Boolean(normalizedDetailStockCode && detailDossier)}
           detail={detailDossier}
           portfolioTotalValue={panelProps?.totalVal || 0}
+          hasUnquotedHoldings={hasUnquotedHoldings}
           onClose={handleCloseDetail}
           returnFocus={() =>
             completionDetailTrigger.current?.code === normalizedDetailStockCode

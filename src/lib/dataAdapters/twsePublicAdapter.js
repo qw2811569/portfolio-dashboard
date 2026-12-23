@@ -46,10 +46,8 @@ export async function fetchQuotes(codes) {
     if (!price || result[code]) continue
     // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
     const yesterday = parseFloat(item.y) || 0
-    const hasSessionTradePrice = [item.z, item.h, item.o].some((raw) => {
-      const value = Number.parseFloat(String(raw ?? ''))
-      return Number.isFinite(value) && value > 0
-    })
+    const tradePrice = Number.parseFloat(String(item.z ?? ''))
+    const hasSessionTradePrice = Number.isFinite(tradePrice) && tradePrice > 0
     // A y-only halted/no-trade row has a valid reference price but no observable daily movement.
     // Keep both change fields null; only a genuine 0/0 from a traded row means flat.
     const hasDailyDelta = yesterday > 0 && hasSessionTradePrice

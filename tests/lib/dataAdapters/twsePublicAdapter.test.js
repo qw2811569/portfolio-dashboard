@@ -157,4 +157,19 @@ describe('twsePublicAdapter', () => {
     expect(result.source).toBe('mops')
     expect(result.source).not.toBe('MOPS')
   })
+
+  it('B-2: ignores intraday high (h) and open (o) when z is missing so no fake daily change is emitted', async () => {
+    vi.stubGlobal('fetch', async () => ({
+      ok: true,
+      async json() {
+        return { msgArray: [{ c: '2330', z: '-', h: '1050', o: '1005', y: '1000', v: '100' }] }
+      },
+    }))
+    const quotes = await fetchQuotes(['2330'])
+    expect(quotes['2330']).toMatchObject({
+      price: 1000,
+      change: null,
+      changePct: null,
+    })
+  })
 })

@@ -413,7 +413,7 @@ export function usePortfolioPanelsContextComposer({
     () =>
       buildHoldingDetailDossier({
         code: detailStockCode,
-        holdings: safeHoldings,
+        holdings: dayQuoteHoldings,
         holdingDossiers: safeHoldingDossiers,
         dailyReport: holdingsDailyReport,
         analysisHistory: safeAnalysisHistory,
@@ -425,7 +425,7 @@ export function usePortfolioPanelsContextComposer({
       detailStockCode,
       holdingsDailyReport,
       safeAnalysisHistory,
-      safeHoldings,
+      dayQuoteHoldings,
       safeHoldingDossiers,
       safeNewsEvents,
       safeResearchHistory,
@@ -734,7 +734,7 @@ export function usePortfolioPanelsContextComposer({
         // so the export button can hand a populated payload to the print
         // page (without these the schema's groupedHoldings / totalVal
         // would silently be empty — Codex §3.7 R0 flagged this gap).
-        holdings: safeHoldings,
+        holdings: dayQuoteHoldings,
         totalVal,
         weeklyHitRate,
         weeklyHitRateBreakdown: {

@@ -353,7 +353,10 @@ function buildDashboardRiskLine(allHoldings = []) {
 
   const largestHolding = holdings
     .map((holding) => {
-      const metric = getHoldingDisplayMetric(holding)
+      const metric =
+        holding?.dayQuote?.current && holding.dayQuote.price != null
+          ? getHoldingDisplayMetric(holding, { overridePrice: holding.dayQuote.price })
+          : getHoldingDisplayMetric(holding)
       return {
         name: holding.name || holding.displayName || holding.code || '最大部位',
         value: Number.isFinite(metric.value) ? Math.max(0, metric.value) : null,
@@ -363,7 +366,10 @@ function buildDashboardRiskLine(allHoldings = []) {
     .sort((a, b) => b.value - a.value)[0]
 
   if (largestHolding) {
-    return `${largestHolding.name} 是目前最大部位；今晚先確認論述與資料是否完整。`
+    const hasUnquoted = holdings.length < allHoldings.length || allHoldings.some(isMissingPriceLike)
+    return hasUnquoted
+      ? `有報價的持股裡，${largestHolding.name} 部位最大；今晚先確認論述與資料是否完整。`
+      : `${largestHolding.name} 是目前最大部位；今晚先確認論述與資料是否完整。`
   }
 
   return allHoldings.length

@@ -1,7 +1,7 @@
 // @ts-check
 import { createElement as h } from 'react'
 import { TOKENS, alpha } from '../../theme.js'
-import { getDailyPromptEventId } from '../../lib/dailyPromptEventSelector.js'
+import { getDailyPromptNewsKey } from '../../lib/dailyPromptEventSelector.js'
 import { booleanSortKey, toNullableNumber } from '../../lib/numericUtils.js'
 import {
   CANONICAL_INFORMATION_TIMELINE_LANES,
@@ -91,14 +91,14 @@ function buildEventCellIndex(events = []) {
 
 /**
  * Desktop timeline view (windowed day grid · lane rows · now-line indicator)
- * @param {{ events: any[], activeLane: string, timelineRange?: { past: number | null, future: number | null }, timelineWindow?: string, promptIncludedEventIds?: Set<string>, onOpenEvent: (event: any, trigger?: HTMLElement) => void }} props
+ * @param {{ events: any[], activeLane: string, timelineRange?: { past: number | null, future: number | null }, timelineWindow?: string, reportedNewsKeys?: Set<string>, onOpenEvent: (event: any, trigger?: HTMLElement) => void }} props
  */
 export function InformationTimelineDesktop({
   events,
   activeLane,
   timelineRange = TIMELINE_RANGE,
   timelineWindow = DEFAULT_TIMELINE_WINDOW,
-  promptIncludedEventIds = new Set(),
+  reportedNewsKeys = new Set(),
   onOpenEvent,
 }) {
   const baseDate = getTimelineBaseDate()
@@ -328,7 +328,7 @@ export function InformationTimelineDesktop({
                   h(TimelineEventCard, {
                     key: event.id,
                     event,
-                    promptIncludedEventIds,
+                    reportedNewsKeys,
                     onOpen: onOpenEvent,
                   })
                 )
@@ -343,14 +343,14 @@ export function InformationTimelineDesktop({
 
 /**
  * Mobile timeline view (vertical scroll · per-day sections)
- * @param {{ events: any[], activeLane: string, timelineRange?: { past: number | null, future: number | null }, timelineWindow?: string, promptIncludedEventIds?: Set<string>, onOpenEvent: (event: any, trigger?: HTMLElement) => void }} props
+ * @param {{ events: any[], activeLane: string, timelineRange?: { past: number | null, future: number | null }, timelineWindow?: string, reportedNewsKeys?: Set<string>, onOpenEvent: (event: any, trigger?: HTMLElement) => void }} props
  */
 export function InformationTimelineMobile({
   events,
   activeLane,
   timelineRange = TIMELINE_RANGE,
   timelineWindow = DEFAULT_TIMELINE_WINDOW,
-  promptIncludedEventIds = new Set(),
+  reportedNewsKeys = new Set(),
   onOpenEvent,
 }) {
   const baseDate = getTimelineBaseDate()
@@ -563,7 +563,7 @@ export function InformationTimelineMobile({
                 ),
                 event.genericSystemEvent === true &&
                   h('span', { className: 'generic-chip' }, '系統提醒'),
-                promptIncludedEventIds.has(getDailyPromptEventId(event.raw || event)) &&
+                reportedNewsKeys.has(getDailyPromptNewsKey(event.raw || event)) &&
                   h('span', { className: 'news-canonical-auto-label' }, '✓ 已納入收盤分析'),
                 h(
                   'div',

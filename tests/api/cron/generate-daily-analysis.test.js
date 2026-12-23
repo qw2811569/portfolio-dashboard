@@ -2,6 +2,7 @@ import fsPromises from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { getDailyPromptNewsKey } from '../../../src/lib/dailyPromptEventSelector.js'
 
 // Portfolio tests exercise orchestration, not live MOPS/FinMind or target-price
 // storage. Dedicated hydration tests inject their own source/reader doubles.
@@ -1484,6 +1485,30 @@ describe('api/cron/generate-daily-analysis', () => {
       uploadedAt,
       storage,
     })
+  })
+
+  it('lists the events that went into the prompt on the saved report', async () => {
+    const { generateDailyAnalysisForPortfolio } =
+      await import('../../../api/cron/generate-daily-analysis.js')
+    const events = [
+      { id: 'evt-open', date: '2026/06/05', title: '測試法說會', status: 'pending' },
+      { id: 'evt-closed', date: '2026/06/01', title: '測試結案', status: 'closed' },
+    ]
+    const saveReport = vi.fn()
+
+    await generateDailyAnalysisForPortfolio('me', {
+      now: RUN_AT_1430_TPE,
+      storage: createStorage({ 'pf-me-news-events-v1': events }),
+      history: [],
+      loadMarketQuotes: createQuoteLoader(),
+      loadMarketContext: vi.fn(async () => ''),
+      requestAnalyze: vi.fn(async () => ({ rawText: createAiText(), mode: 'non-stream' })),
+      saveReport,
+      fetchDossierData: createFinMindDossierLoader(),
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    })
+
+    expect(saveReport.mock.calls[0][0].promptNewsKeys).toEqual([getDailyPromptNewsKey(events[0])])
   })
 
   it('skips an already-generated same-day report', async () => {

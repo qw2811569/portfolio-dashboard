@@ -6,11 +6,8 @@ import { C, TOKENS, alpha } from '../../theme.js'
 import { Button } from '../common'
 import { lockBodyScroll, unlockBodyScroll } from '../common/AppOverlay.jsx'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
-import {
-  formatTimelineTime,
-  getTimelineDayLabel,
-  isGenericSystemEvent,
-} from '../../lib/newsTimelineHelpers.js'
+import { formatTimelineTime, getTimelineDayLabel } from '../../lib/newsTimelineHelpers.js'
+import { getDailyPromptNewsKey } from '../../lib/dailyPromptEventSelector.js'
 import { sanitizeHref } from '../../lib/safeHref.js'
 import { renderChip } from './NewsChip.jsx'
 
@@ -67,6 +64,7 @@ const VERDICT_TONE_STYLES = {
  *   event?: any,
  *   onClose?: () => void,
  *   onNavigateDaily?: (event: any) => void,
+ *   reportedNewsKeys?: Set<string>,
  *   viewMode?: string,
  * }} props
  */
@@ -74,6 +72,7 @@ export function InformationEventDrawer({
   event = null,
   onClose = () => {},
   onNavigateDaily = () => {},
+  reportedNewsKeys = undefined,
   viewMode = 'retail',
   returnFocus,
 }) {
@@ -107,7 +106,7 @@ export function InformationEventDrawer({
   // fall through to body, breaking the CTA. Portal to document.body matches
   // HoldingDetailPane and is what the CSS comment already assumed.
   const dayLabel = getTimelineDayLabel(event.dayOffset)
-  const genericSystemEvent = isGenericSystemEvent(event)
+  const isReported = Boolean(reportedNewsKeys?.has(getDailyPromptNewsKey(event.raw || event)))
   const detail =
     event.detail ||
     (viewMode === 'insider-compressed'
@@ -396,7 +395,7 @@ export function InformationEventDrawer({
                 textTransform: 'none',
               },
             },
-            genericSystemEvent ? '查看收盤分析' : '查看收盤分析中的影響'
+            isReported ? '查看收盤分析中的影響' : '查看收盤分析'
           )
         )
       )

@@ -21,6 +21,7 @@ import { sharesToLots, sumInstitutionalNetShares } from './institutionalUnits.js
 import { MAX_AUTO_RETRY_COUNT, clampRetryCount } from './analysisRetry.js'
 import { inferAnalysisStatus, normalizeAnalysisStatus } from './analysisStatus.js'
 import { LEADER_DIMENSION_KEYS, summarizeLeaderDimensions } from './analysisFramework.js'
+import { getDailyPromptNewsKey } from './dailyPromptEventSelector.js'
 import { inferRowKind } from './dailyReportContract.js'
 import { normalizeEventType } from './eventTypeMeta.js'
 import { buildValuationSlice } from './holdingDetailDossier.js'
@@ -3220,6 +3221,7 @@ export function buildDailyReport({
   brainAudit = null,
   injectedKnowledgeIds = [],
   injectedKnowledgeItems = [],
+  promptEvents = [],
   crossPortfolioEvents = [],
   finmindDataCount = 0,
   analysisStage = 't0-preliminary',
@@ -3280,6 +3282,8 @@ export function buildDailyReport({
       ? Array.from(new Set(injectedKnowledgeIds.filter(Boolean)))
       : [],
     injectedKnowledgeItems: normalizeInjectedKnowledgeItemsForReport(injectedKnowledgeItems),
+    // What the news page may call "used": the events in the prompt, only when the AI answered it.
+    promptNewsKeys: aiInsight ? Array.from(new Set(promptEvents.map(getDailyPromptNewsKey))) : [],
     crossPortfolioEvents: normalizeCrossPortfolioEventsForReport(crossPortfolioEvents),
     finmindDataCount,
     analysisStage,

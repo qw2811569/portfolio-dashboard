@@ -38,6 +38,7 @@ import {
   getHoldingUnrealizedPnl,
   resolveHoldingPrice,
 } from '../../src/lib/holdings.js'
+import { getDailyPromptNewsKey } from '../../src/lib/dailyPromptEventSelector.js'
 import {
   STOCK_SIGNAL_CONVICTION_HIGH_LIMIT,
   STOCK_SIGNAL_LABELS,
@@ -556,6 +557,18 @@ describe('lib/dailyAnalysisRuntime', () => {
     expect(scores.details).toEqual([
       expect.objectContaining({ code: '2454', actual: 'up', correct: true }),
     ])
+  })
+
+  it('buildDailyReport lists the news it used, and none when the AI gave no answer', () => {
+    const promptEvents = [{ id: 'news-a' }, { id: 'news-b' }, { id: 'news-a' }]
+    const used = buildDailyReport({ today: '2026/12/23', aiInsight: '測試結論', promptEvents })
+    const failed = buildDailyReport({ today: '2026/12/23', aiInsight: null, promptEvents })
+
+    expect(used.promptNewsKeys).toEqual([
+      getDailyPromptNewsKey({ id: 'news-a' }),
+      getDailyPromptNewsKey({ id: 'news-b' }),
+    ])
+    expect(failed.promptNewsKeys).toEqual([])
   })
 
   it('builds prompt payloads and strips embedded json blocks from insight text', () => {

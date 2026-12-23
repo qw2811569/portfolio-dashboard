@@ -275,6 +275,20 @@ describe('hooks/usePortfolioPanelsContextComposer.js', () => {
     expect(synced.result.current.portfolioPanelsData.news.resolvedTradingDay).toBe('2026-06-12')
   })
 
+  it('hands the news page the items that saved reports really used', () => {
+    const { result } = renderComposer({
+      dailyReport: { date: '2026/12/23', promptNewsKeys: ['k-today'] },
+      analysisHistory: [
+        { date: '2026/12/22', promptNewsKeys: ['k-before'] },
+        { date: '2026/11/26' },
+      ],
+    })
+    expect([...result.current.portfolioPanelsData.news.reportedNewsKeys]).toEqual([
+      'k-today',
+      'k-before',
+    ])
+  })
+
   it('self-heals live overview/news panel kickers from close-price asOf when market dates are cold-start null', async () => {
     // Weekday walk-back: asOf=Fri 6/12, serverToday=Mon 6/15 (a trading day) → genuine
     // 停在前一交易日. The hook computes the marker trading-day-aware via isMarketDateFallback,

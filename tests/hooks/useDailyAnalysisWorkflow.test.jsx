@@ -10,6 +10,7 @@ import {
 } from '../../src/hooks/useDailyAnalysisWorkflow.js'
 import { ANALYZE_EMPTY_TEXT_MESSAGE } from '../../src/lib/analyzeRequest.js'
 import { FINMIND_PROMPT_DATASET_KEYS } from '../../src/lib/finmindPromptRuntime.js'
+import { getDailyPromptNewsKey } from '../../src/lib/dailyPromptEventSelector.js'
 import { inferAnalysisStatus } from '../../src/lib/analysisStatus.js'
 import { DAILY_REPORT_USABLE_TIER, getReportUsableTier } from '../../src/lib/dailyReportContract.js'
 import { normalizeDailyReportEntry } from '../../src/lib/reportUtils.js'
@@ -2202,6 +2203,7 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
         },
         ...cleanEvents,
       ],
+      setDailyReport: vi.fn(),
     })
 
     const { result } = renderHook(() => useDailyAnalysisWorkflow(options))
@@ -2216,6 +2218,10 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
     const payloadText = JSON.stringify(analyzePayloads)
     expect(payloadText).not.toContain('股市爆料同學會')
     expect(payloadText).toContain('乾淨新聞 10')
+
+    // The saved report lists what went into the prompt, so the news page can check it.
+    const report = options.setDailyReport.mock.calls.map(([value]) => value).findLast(Boolean)
+    expect(report.promptNewsKeys).toEqual(cleanEvents.map(getDailyPromptNewsKey))
   })
 
   it('derives the latest FinMind market date on non-trading days when no sync cache exists', async () => {

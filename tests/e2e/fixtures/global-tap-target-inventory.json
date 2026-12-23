@@ -1020,13 +1020,13 @@
       "scenarios": ["route.news", "news.empty", "news.populated"]
     },
     {
-      "fingerprint": "src/components/news/CanonicalNewsSurface.jsx::CanonicalNewsStream::Button::content={item.genericSystemEvent ? '查看收盤分析' : '查看收盤分析中的影響'}",
+      "fingerprint": "src/components/news/CanonicalNewsSurface.jsx::CanonicalNewsStream::Button::content={isReported ? '查看收盤分析中的影響' : '查看收盤分析'}",
       "file": "src/components/news/CanonicalNewsSurface.jsx",
       "component": "CanonicalNewsStream",
       "tag": "Button",
       "syntax": "jsx",
       "testId": null,
-      "identity": "content={item.genericSystemEvent ? '查看收盤分析' : '查看收盤分析中的影響'}",
+      "identity": "content={isReported ? '查看收盤分析中的影響' : '查看收盤分析'}",
       "scenarios": ["route.news", "news.empty", "news.populated"]
     },
     {
@@ -1070,13 +1070,13 @@
       "scenarios": ["news.event-drawer"]
     },
     {
-      "fingerprint": "src/components/news/InformationEventDrawer.jsx::InformationEventDrawer::Button::content={genericSystemEvent ? '查看收盤分析' : '查看收盤分析中的影響'}",
+      "fingerprint": "src/components/news/InformationEventDrawer.jsx::InformationEventDrawer::Button::content={isReported ? '查看收盤分析中的影響' : '查看收盤分析'}",
       "file": "src/components/news/InformationEventDrawer.jsx",
       "component": "InformationEventDrawer",
       "tag": "Button",
       "syntax": "createElement",
       "testId": null,
-      "identity": "content={genericSystemEvent ? '查看收盤分析' : '查看收盤分析中的影響'}",
+      "identity": "content={isReported ? '查看收盤分析中的影響' : '查看收盤分析'}",
       "scenarios": ["news.event-drawer"]
     },
     {

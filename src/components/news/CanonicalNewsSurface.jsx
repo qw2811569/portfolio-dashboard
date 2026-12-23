@@ -3,10 +3,7 @@ import { useMemo, useState } from 'react'
 import { InformationTimelineSection } from './InformationTimelineSection.jsx'
 import { InformationSegmentedControl, TimelineWindowPills } from './NewsTimelineControls.jsx'
 import { TOKENS, alpha } from '../../theme.js'
-import {
-  getDailyPromptEventId,
-  selectDailyPromptEventIds,
-} from '../../lib/dailyPromptEventSelector.js'
+import { getDailyPromptNewsKey } from '../../lib/dailyPromptEventSelector.js'
 import {
   buildTimelineEvents,
   DEFAULT_TIMELINE_WINDOW,
@@ -31,8 +28,7 @@ import {
 } from '../../lib/newsItemContract.js'
 
 const INFO_CTA_BANNER_STORAGE_KEY = 'info-cta-banner-dismissed'
-const INFO_CTA_BANNER_COPY =
-  'ℹ️ 「查看收盤分析中的影響」會帶你到收盤分析頁面，並自動聚焦個股。AI 已自動追蹤所有情報，無需手動標記。'
+const INFO_CTA_BANNER_COPY = 'ℹ️ 「查看收盤分析」會帶你到收盤分析頁面，並自動聚焦個股。'
 
 function readInfoCtaBannerDismissed() {
   if (typeof window === 'undefined') return false
@@ -455,6 +451,7 @@ function buildStreamItems({
  *   activeIndustry?: string,
  *   onClearIndustryScope?: () => void,
  *   onNavigateDaily?: (item: any) => void,
+ *   reportedNewsKeys?: Set<string>,
  *   resolvedTradingDay?: string | null,
  *   asOfIsFallback?: boolean,
  *   asOfUpdateAvailability?: 'available' | 'temporarily-unavailable',
@@ -485,6 +482,8 @@ export function CanonicalNewsSurface({
   activeIndustry = '',
   onClearIndustryScope = () => {},
   onNavigateDaily = () => {},
+  // Items a saved closing analysis really used (see collectReportedNewsKeys).
+  reportedNewsKeys = new Set(),
   resolvedTradingDay = null,
   asOfIsFallback = false,
   asOfUpdateAvailability = 'available',
@@ -518,16 +517,6 @@ export function CanonicalNewsSurface({
     activeHoldingCode,
     priceChangePctByCode: safePriceChangePctByCode,
   })
-  const promptIncludedEventIds = useMemo(
-    () =>
-      selectDailyPromptEventIds({
-        newsEvents:
-          scopedSources.filteredEvents.length > 0
-            ? scopedSources.filteredEvents
-            : scopedSources.newsEvents,
-      }),
-    [scopedSources.filteredEvents, scopedSources.newsEvents]
-  )
   const streamHoldingCodes = Array.from(normalizeTimelineHoldingCodeSet(holdingCodes))
   const emptyCopyCode =
     normalizeTimelineHoldingCode(activeHoldingCode) || streamHoldingCodes[0] || ''
@@ -560,7 +549,6 @@ export function CanonicalNewsSurface({
         {informationView === 'timeline' ? (
           <TimelineWindowPills value={timelineWindow} onChange={setTimelineWindow} />
         ) : null}
-        <div className="news-canonical-auto-note">收盤分析會自動帶入前 10 則重要情報</div>
         {!ctaBannerDismissed ? (
           <div className="info-cta-banner" data-testid="info-cta-banner">
             <span>{INFO_CTA_BANNER_COPY}</span>
@@ -589,7 +577,7 @@ export function CanonicalNewsSurface({
             holdingCodes={streamHoldingCodes}
             priceChangePctByCode={safePriceChangePctByCode}
             emptyCopy={streamEmptyCopy}
-            promptIncludedEventIds={promptIncludedEventIds}
+            reportedNewsKeys={reportedNewsKeys}
             ctaBannerDismissed={ctaBannerDismissed}
             onNavigateDaily={onNavigateDaily}
           />
@@ -600,7 +588,7 @@ export function CanonicalNewsSurface({
             activeLane={timelineLane}
             setActiveLane={setTimelineLane}
             timelineWindow={timelineWindow}
-            promptIncludedEventIds={promptIncludedEventIds}
+            reportedNewsKeys={reportedNewsKeys}
             onOpenEvent={onOpenEvent}
             holdingCodes={holdingCodes}
             activeHoldingCode={activeHoldingCode}
@@ -617,7 +605,7 @@ export function CanonicalNewsSurface({
  *   holdingCodes?: string[],
  *   priceChangePctByCode?: Record<string, number>,
  *   emptyCopy?: string | null,
- *   promptIncludedEventIds?: Set<string>,
+ *   reportedNewsKeys?: Set<string>,
  *   ctaBannerDismissed?: boolean,
  *   onNavigateDaily?: (item: any) => void,
  * }} props
@@ -627,7 +615,7 @@ function CanonicalNewsStream({
   holdingCodes = [],
   priceChangePctByCode = {},
   emptyCopy = null,
-  promptIncludedEventIds = new Set(),
+  reportedNewsKeys = new Set(),
   ctaBannerDismissed = false,
   onNavigateDaily = () => {},
 }) {
@@ -649,6 +637,7 @@ function CanonicalNewsStream({
     const priorityTier = classifyNewsPriority(itemForClassifier, itemImpact, holdingCodes)
     // The link is an untrusted feed value: only a script-safe scheme becomes an anchor.
     const safeLink = sanitizeHref(item.link || item.raw?.link)
+    const isReported = reportedNewsKeys.has(getDailyPromptNewsKey(item.raw || item))
     return (
       <article
         className="news-canonical-stream-item news-stream-fade-up"
@@ -672,9 +661,7 @@ function CanonicalNewsStream({
               {[code, pct].filter(Boolean).join(' ')}
             </span>
           ))}
-          {promptIncludedEventIds.has(getDailyPromptEventId(item.raw || item)) ? (
-            <span className="news-canonical-auto-label">✓ 已納入收盤分析</span>
-          ) : null}
+          {isReported ? <span className="news-canonical-auto-label">✓ 已納入收盤分析</span> : null}
           <span className="news-canonical-time">{item.time}</span>
         </div>
         <h2 className="news-canonical-stream-title">
@@ -705,7 +692,7 @@ function CanonicalNewsStream({
               textTransform: 'none',
             }}
           >
-            {item.genericSystemEvent ? '查看收盤分析' : '查看收盤分析中的影響'}
+            {isReported ? '查看收盤分析中的影響' : '查看收盤分析'}
           </Button>
           {isMobile && ctaBannerDismissed ? (
             <span className="info-cta-tooltip-wrap">

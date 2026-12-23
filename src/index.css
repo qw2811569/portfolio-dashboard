@@ -1223,14 +1223,6 @@ p {
   line-height: 1;
 }
 
-.news-canonical-auto-note {
-  margin-top: 12px;
-  color: var(--iron, #6b7672);
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1.5;
-}
-
 .news-canonical-auto-label {
   display: inline-flex;
   align-items: center;

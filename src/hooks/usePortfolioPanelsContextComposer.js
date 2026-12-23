@@ -8,6 +8,7 @@ import {
   resolveRuntimeDailyReportFreshness,
   resolveRuntimeDailyReportOutcome,
 } from '../lib/dailyReportRuntimeSelection.js'
+import { collectReportedNewsKeys } from '../lib/dailyPromptEventSelector.js'
 import { extractEventPrimaryStockCode } from '../lib/eventUtils.js'
 import { buildHoldingDetailDossier } from '../lib/holdingDetailDossier.js'
 import { useRouteMarketAsOf } from './useRouteMarketAsOf.js'
@@ -242,6 +243,10 @@ export function usePortfolioPanelsContextComposer({
   const safeDataRefreshRows = Array.isArray(dataRefreshRows) ? dataRefreshRows : EMPTY_LIST
   const holdingsFreshnessServerToday =
     String(marketPriceSync?.serverToday || todayTradingDay || '').trim() || null
+  const reportedNewsKeys = useMemo(
+    () => collectReportedNewsKeys([dailyReport, ...safeAnalysisHistory]),
+    [dailyReport, safeAnalysisHistory]
+  )
   const holdingsDailyReportFreshness = useMemo(
     () =>
       resolveRuntimeDailyReportFreshness({
@@ -745,6 +750,7 @@ export function usePortfolioPanelsContextComposer({
         operatingContext,
         holdingCodes: safeHoldings.map((h) => h.code).filter(Boolean),
         priceChangePctByCode: newsPriceChangePctByCode,
+        reportedNewsKeys,
         resolvedTradingDay: dashboardResolvedTradingDay,
         asOfIsFallback: dashboardAsOfIsFallback,
         asOfUpdateAvailability: dashboardAsOfUpdateAvailability,
@@ -783,6 +789,7 @@ export function usePortfolioPanelsContextComposer({
       morningNote,
       marketSnapshot,
       newsPriceChangePctByCode,
+      reportedNewsKeys,
       dailySnapshotStatus,
       dashboardAsOfIsFallback,
       dashboardAsOfUpdateAvailability,

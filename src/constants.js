@@ -1,4 +1,4 @@
-import { INIT_HOLDINGS, INIT_TARGETS, NEWS_EVENTS } from './seedData.js'
+import { INIT_HOLDINGS, INIT_TARGETS } from './seedData.js'
 
 export const MEMO_Q = {
   買進: ['為什麼選這檔？核心邏輯是什麼？', '進場的技術或籌碼依據？', '出場計畫：目標價？停損價？'],
@@ -212,7 +212,7 @@ export const PORTFOLIO_STORAGE_FIELDS = [
   {
     suffix: 'news-events-v1',
     alias: 'newsEvents',
-    ownerFallback: () => NEWS_EVENTS,
+    ownerFallback: () => [],
     emptyFallback: () => [],
   },
   {

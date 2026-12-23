@@ -412,7 +412,7 @@ export function buildWeeklyReportTemplate({
 組合：${portfolioName}
 生成日期：${today}
 ${portfolioTotalsLine}
-持股數：${holdings.length} 檔 | 事件預測命中率：${total > 0 ? `${Math.round((hits / total) * 100)}%（${hits}/${total}）` : '尚無數據'}
+持股數：${holdings.length} 檔 | 事件預測命中率：${total > 0 ? `${Math.round((hits / total) * 100)}%（${hits}/${total}）` : '還沒有可以計分的預測'}
 
 ## Weekly Narrative
 ${narrativeLines.map((line, index) => `${index + 1}. ${line}`).join('\n')}

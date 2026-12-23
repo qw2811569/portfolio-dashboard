@@ -1627,7 +1627,7 @@ ${losers
             eventSummary,
             crossPortfolioEvents: crossPortfolioEventSummary,
             blindPredictions,
-            predictionHitRate: `${hits}/${total}`,
+            predictionHitRate: total > 0 ? `${hits}/${total}` : '',
             taiwanMarketSignals: formattedTaiwanMarketSignals,
             historicalAnalogs: formatHistoricalAnalogsForPrompt(historicalAnalogs, {
               orderedCodes: historicalAnalogOrderedCodes,

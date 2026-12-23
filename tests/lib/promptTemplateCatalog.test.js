@@ -4,6 +4,12 @@ import {
   buildEventReviewBrainUserPrompt,
   buildWeeklyReportTemplate,
 } from '../../src/lib/promptTemplateCatalog.js'
+import { NEWS_EVENTS } from '../../src/seedDataEvents.js'
+import { filterOutBuiltInSeedEvents, normalizeNewsEvents } from '../../src/lib/eventUtils.js'
+import {
+  buildDailyAnalysisRequest,
+  buildFallbackBrainUpdateRequest,
+} from '../../src/lib/dailyAnalysisRuntime.js'
 
 describe('SWEEP-45 · weekly-report 觀察股 keeps manual/missing price provenance explicit', () => {
   it('never promotes a missing or manual watchlist price to 現價', () => {
@@ -334,5 +340,41 @@ describe('buildWeeklyReportTemplate · SWEEP-9 (#23) unresolved event verdict', 
     expect(report).toContain('尚未驗證')
     // Hit-rate denominator excludes correct:null → 1/1, matching the detail rows (no fabricated miss).
     expect(report).toContain('事件預測命中率：100%（1/1）')
+  })
+
+  it('C-fix-14 item 3: strips built-in 12 seed events and omits hit rate when no predictions are scored', () => {
+    const userEvent = {
+      id: 1,
+      title: '我自己記的事件',
+      date: '2026/12/28',
+      status: 'pending',
+      pred: 'up',
+      stocks: ['台積電 2330'],
+    }
+    const filtered = filterOutBuiltInSeedEvents([...NEWS_EVENTS, userEvent])
+    expect(filtered).toEqual([userEvent])
+
+    const normalized = normalizeNewsEvents([...NEWS_EVENTS, userEvent])
+    expect(normalized).toHaveLength(1)
+    expect(normalized[0].title).toBe('我自己記的事件')
+
+    const report = buildWeeklyReportTemplate({
+      portfolioName: '主組合',
+      complianceMode: 'retail',
+      today: '2026/12/24',
+      holdings: [{ code: '2330', name: '台積電', cost: 900, qty: 1000, type: '股票', price: 950 }],
+      newsEvents: normalized,
+      isClosedEvent: (event) => event.status === 'closed',
+    })
+    expect(report).toContain('還沒有可以計分的預測')
+    expect(report).not.toContain('100%')
+
+    const dailyEmpty = buildDailyAnalysisRequest({ predictionHitRate: '' })
+    const dailyZero = buildDailyAnalysisRequest({ predictionHitRate: '0/0' })
+    expect(dailyEmpty.userPrompt).not.toContain('prediction_hit_rate')
+    expect(dailyZero.userPrompt).not.toContain('prediction_hit_rate')
+
+    const brainZero = buildFallbackBrainUpdateRequest({ hits: 0, total: 0 })
+    expect(brainZero.userPrompt).not.toContain('預測命中率：')
   })
 })

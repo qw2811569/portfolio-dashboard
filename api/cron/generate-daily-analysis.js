@@ -92,7 +92,7 @@ import {
 } from '../../src/lib/fixedClosingReport.js'
 import { formatTaipeiClockHHMM, formatTaipeiDate, getTaipeiClock } from '../../src/lib/datetime.js'
 import { buildOfficialCloseQuotes } from '../../src/lib/officialCloseOverlay.js'
-import { isClosedEvent } from '../../src/lib/eventUtils.js'
+import { filterOutBuiltInSeedEvents, isClosedEvent } from '../../src/lib/eventUtils.js'
 import {
   FINMIND_DAILY_CONFIRMATION_DATASET_KEYS,
   FINMIND_MONTHLY_AVAILABILITY_DATASET_KEYS,
@@ -1769,7 +1769,9 @@ function normalizeStoragePortfolioState({
   const holdingDossiers = readPortfolioField(storage, portfolioId, 'holding-dossiers-v1') || []
   const targets = readPortfolioField(storage, portfolioId, 'targets-v1') || {}
   const fundamentals = readPortfolioField(storage, portfolioId, 'fundamentals-v1') || {}
-  const newsEvents = readPortfolioField(storage, portfolioId, 'news-events-v1') || []
+  const newsEvents = filterOutBuiltInSeedEvents(
+    readPortfolioField(storage, portfolioId, 'news-events-v1') || []
+  )
   const reversalConditions = readPortfolioField(storage, portfolioId, 'reversal-v1') || {}
   const strategyBrain = normalizeStrategyBrain(
     readPortfolioField(storage, portfolioId, 'brain-v1'),
@@ -1781,7 +1783,9 @@ function normalizeStoragePortfolioState({
   const allPortfolios = portfolios.map((portfolio) => ({
     ...portfolio,
     holdings: readPortfolioField(storage, portfolio.id, 'holdings-v2') || [],
-    newsEvents: readPortfolioField(storage, portfolio.id, 'news-events-v1') || [],
+    newsEvents: filterOutBuiltInSeedEvents(
+      readPortfolioField(storage, portfolio.id, 'news-events-v1') || []
+    ),
   }))
   return {
     portfolioId,
@@ -2878,7 +2882,7 @@ export async function generateDailyAnalysisForPortfolio(
       .join('\n'),
     crossPortfolioEvents: formatCrossPortfolioEventsForPrompt(crossPortfolioEvents),
     blindPredictions: [],
-    predictionHitRate: `${hits}/${total}`,
+    predictionHitRate: total > 0 ? `${hits}/${total}` : '',
     taiwanMarketSignals: formattedTaiwanMarketSignals,
     historicalAnalogs: formatHistoricalAnalogsForPrompt(historicalAnalogs, { orderedCodes }),
     riskStatusContext: formatRiskStatusForPrompt(dailyDossiers),

@@ -1,5 +1,6 @@
 import { CLOSED_EVENT_STATUSES, DEFAULT_REVIEW_FORM, EVENT_HISTORY_LIMIT } from '../constants.js'
 import { STOCK_META } from '../seedData.js'
+import { NEWS_EVENTS } from '../seedDataEvents.js'
 import { APP_LABELS } from './appMessages.js'
 import { normalizeBrainEvidenceRefs } from './brainEvidenceRefs.js'
 import { matchesTaipeiCalendarDay, todayStorageDate } from './datetime.js'
@@ -668,8 +669,23 @@ export function normalizeEventRecord(event) {
   }
 }
 
+const BUILT_IN_SEED_EVENT_TITLES = new Map(
+  NEWS_EVENTS.map((ev) => [ev.id, String(ev.title || '').trim()])
+)
+
+export function isBuiltInSeedEvent(event) {
+  if (!event || typeof event !== 'object') return false
+  if (typeof event.id !== 'number' || !Number.isInteger(event.id)) return false
+  if (!BUILT_IN_SEED_EVENT_TITLES.has(event.id)) return false
+  return String(event.title || '').trim() === BUILT_IN_SEED_EVENT_TITLES.get(event.id)
+}
+
+export function filterOutBuiltInSeedEvents(items) {
+  return (Array.isArray(items) ? items : []).filter((item) => !isBuiltInSeedEvent(item))
+}
+
 export function normalizeNewsEvents(items) {
-  return (Array.isArray(items) ? items : []).map(normalizeEventRecord).filter(Boolean)
+  return filterOutBuiltInSeedEvents(items).map(normalizeEventRecord).filter(Boolean)
 }
 
 export function buildEventReviewEvidenceRefs(event, reviewDate = toSlashDate()) {

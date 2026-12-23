@@ -248,7 +248,7 @@ export function usePortfolioBootstrap({
         const refreshedSnapshot = await loadPortfolioSnapshot(pid, { readToken: backfillToken })
         if (isStillActivePortfolio(pid) && refreshedSnapshot) {
           snapshot = refreshedSnapshot
-          applyPortfolioSnapshot({ ...snapshot, portfolioId: pid, preserveCalendarEvents: true })
+          applyPortfolioSnapshot({ ...snapshot, preserveCalendarEvents: true, portfolioId: pid })
         }
       }
 

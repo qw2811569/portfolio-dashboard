@@ -7542,3 +7542,129 @@ textarea {
   font-size: 12px;
   line-height: 1.6;
 }
+
+/* Fixed-format market note blocks (morning & closing). */
+.fixed-note-blocks {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.fixed-note-summary {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.65;
+}
+.fixed-note-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (max-width: 520px) {
+  .fixed-note-stats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.fixed-note-stat-card {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  min-width: 0;
+}
+.fixed-note-stat-label {
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.fixed-note-stat-value {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.fixed-note-stat-note {
+  font-size: 12px;
+  margin-top: 2px;
+}
+.fixed-note-callout {
+  border-left: 3px solid var(--cta-soft);
+  border-radius: 4px;
+  padding: 10px 12px;
+}
+.fixed-note-callout-title {
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+.fixed-note-callout-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.fixed-note-section {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.fixed-note-heading {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+.fixed-note-empty {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.fixed-note-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.fixed-note-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.fixed-note-table th,
+.fixed-note-table td {
+  padding: 6px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--border-soft);
+  vertical-align: top;
+}
+.fixed-note-table th {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.fixed-note-table th.is-right,
+.fixed-note-table td.is-right {
+  text-align: right;
+  white-space: nowrap;
+}
+.fixed-note-emphasis {
+  font-weight: 700;
+}
+.fixed-note-list {
+  margin: 0;
+  padding-inline-start: 18px;
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.fixed-note-link {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+@media print {
+  .fixed-note-blocks {
+    gap: 10px;
+  }
+  .fixed-note-stat-card {
+    break-inside: avoid;
+  }
+  .fixed-note-table-wrap {
+    overflow: visible;
+  }
+}

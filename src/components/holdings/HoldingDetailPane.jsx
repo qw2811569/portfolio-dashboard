@@ -162,6 +162,8 @@ const EMPTY_THESIS_COPY = '尚未記下買進論述。系統會在收盤分析�
 const EMPTY_PILLARS_COPY = '論述支柱待補。系統仍會在收盤分析自動驗證，不影響觀察。'
 const EMPTY_MENTION_COPY = '近 7 日收盤分析還沒提到這檔。等資料補齊就會把這檔放進觀察。'
 const EMPTY_FLOW_COPY = '法人動向還在補，等齊了再給你看 5 日進出。'
+const LOADING_SHAREHOLDING_COPY = '正在讀外資持股'
+const ERROR_SHAREHOLDING_COPY = '外資持股沒讀到，關掉再開一次會重讀'
 const EMPTY_SHAREHOLDING_COPY = '這一檔沒有外資持股資料'
 const EMPTY_VALUATION_COPY =
   '估值資料尚待券商更新（衍生性商品或冷門標的常見），目前暫無券商目標 / PER 分位 / 殖利率可呈現。'
@@ -2481,6 +2483,22 @@ export default function HoldingDetailPane(props) {
                 flow={effectiveShareholdingFlow}
                 series={shareholdingSeries}
               />
+            ) : !hasDossierShareholding && liveShareholding.status === 'loading' ? (
+              <p
+                className="holding-drawer-empty-copy"
+                data-testid="holding-drawer-shareholding-loading"
+                data-state="loading"
+              >
+                {LOADING_SHAREHOLDING_COPY}
+              </p>
+            ) : !hasDossierShareholding && liveShareholding.status === 'error' ? (
+              <p
+                className="holding-drawer-empty-copy"
+                data-testid="holding-drawer-shareholding-error"
+                data-state="error"
+              >
+                {ERROR_SHAREHOLDING_COPY}
+              </p>
             ) : (
               <p
                 className="holding-drawer-empty-copy"

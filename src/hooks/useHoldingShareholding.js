@@ -6,6 +6,12 @@ import { API_ENDPOINTS } from '../lib/apiEndpoints.js'
  * @typedef {{ status: 'idle' | 'loading' | 'ready' | 'empty' | 'error', code: string, rows: any[] }} ShareholdingEntry
  */
 
+/** @type {{ cacheKey: string, entry: ShareholdingEntry }} */
+const IDLE_RESOLVED = {
+  cacheKey: '',
+  entry: { status: 'idle', code: '', rows: [] },
+}
+
 /** @type {Map<string, ShareholdingEntry>} */
 const shareholdingCache = new Map()
 /** @type {Map<string, Promise<ShareholdingEntry>>} */
@@ -47,12 +53,7 @@ export function useHoldingShareholding(code) {
   const day = todayIsoTPE()
   const cacheKey = normalizedCode ? `${normalizedCode}:${day}` : ''
   const cached = cacheKey ? shareholdingCache.get(cacheKey) || null : null
-  const [resolved, setResolved] = useState(
-    /** @type {{ cacheKey: string, entry: ShareholdingEntry }} */ ({
-      cacheKey: '',
-      entry: { status: 'idle', code: '', rows: [] },
-    })
-  )
+  const [resolved, setResolved] = useState(IDLE_RESOLVED)
 
   useEffect(() => {
     if (!normalizedCode || !cacheKey || cached) return undefined
@@ -121,6 +122,7 @@ export function useHoldingShareholding(code) {
 
     return () => {
       active = false
+      setResolved((prev) => (prev.entry.status === 'error' ? IDLE_RESOLVED : prev))
     }
   }, [cacheKey, cached, day, normalizedCode])
 

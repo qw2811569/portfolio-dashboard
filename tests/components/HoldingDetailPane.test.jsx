@@ -10,6 +10,7 @@ import {
   OverlayProvider,
 } from '../../src/components/common/AppOverlay.jsx'
 import { buildHoldingDetailDossier } from '../../src/lib/holdingDetailDossier.js'
+import { __resetHoldingShareholdingCacheForTests } from '../../src/hooks/useHoldingShareholding.js'
 import { __resetHoldingValuationCacheForTests } from '../../src/hooks/useHoldingValuation.js'
 
 const cssSource = readFileSync('src/index.css', 'utf8')
@@ -221,6 +222,7 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
     cleanup()
     vi.useRealTimers()
     __resetBodyLockForTests()
+    __resetHoldingShareholdingCacheForTests()
     Object.defineProperty(window, 'matchMedia', {
       configurable: true,
       writable: true,
@@ -775,25 +777,149 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
     expect(document.querySelector('.holding-drawer-flow-bar-cell')).toBeNull()
   })
 
-  it('renders 外資持股 section with empty placeholder when shareholdingFlow is missing', () => {
-    const detailWithoutShareholding = { ...canonicalDetail, shareholdingFlow: null }
-    render(
-      <HoldingDetailPane
-        open
-        detail={detailWithoutShareholding}
-        portfolioTotalValue={93706.29}
-        onClose={() => {}}
-      />
-    )
-    expect(screen.getByText('外資持股 · 5 日')).toBeInTheDocument()
-    expect(screen.getByTestId('holding-drawer-shareholding-empty')).toHaveTextContent(
-      '這一檔沒有外資持股資料'
-    )
-    expect(screen.getByTestId('holding-drawer-shareholding-empty')).toHaveAttribute(
-      'data-state',
-      'empty'
-    )
-    expect(screen.queryByTestId('holding-drawer-shareholding-flow')).not.toBeInTheDocument()
+  it('renders 外資持股 section with empty placeholder when shareholdingFlow is missing', async () => {
+    __resetHoldingShareholdingCacheForTests()
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = vi.fn().mockImplementation(async (url) => {
+      if (String(url).includes('dataset=shareholding')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ success: true, data: [] }),
+        }
+      }
+      return { ok: true, status: 304, json: async () => ({}) }
+    })
+
+    try {
+      const detailWithoutShareholding = { ...canonicalDetail, shareholdingFlow: null }
+      render(
+        <HoldingDetailPane
+          open
+          detail={detailWithoutShareholding}
+          portfolioTotalValue={93706.29}
+          onClose={() => {}}
+        />
+      )
+      expect(screen.getByText('外資持股 · 5 日')).toBeInTheDocument()
+      await waitFor(() => {
+        expect(screen.getByTestId('holding-drawer-shareholding-empty')).toHaveTextContent(
+          '這一檔沒有外資持股資料'
+        )
+      })
+      expect(screen.getByTestId('holding-drawer-shareholding-empty')).toHaveAttribute(
+        'data-state',
+        'empty'
+      )
+      expect(screen.queryByTestId('holding-drawer-shareholding-flow')).not.toBeInTheDocument()
+    } finally {
+      globalThis.fetch = originalFetch
+      __resetHoldingShareholdingCacheForTests()
+    }
+  })
+
+  it('renders loading copy while 外資持股 fetch is in flight and never claims empty', () => {
+    __resetHoldingShareholdingCacheForTests()
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = vi.fn().mockImplementation((url) => {
+      if (String(url).includes('dataset=shareholding')) {
+        return new Promise(() => {})
+      }
+      return Promise.resolve({ ok: true, status: 304, json: async () => ({}) })
+    })
+
+    try {
+      const detailWithoutShareholding = { ...canonicalDetail, shareholdingFlow: null }
+      render(
+        <HoldingDetailPane
+          open
+          detail={detailWithoutShareholding}
+          portfolioTotalValue={93706.29}
+          onClose={() => {}}
+        />
+      )
+      const loading = screen.getByTestId('holding-drawer-shareholding-loading')
+      expect(loading).toHaveTextContent('正在讀外資持股')
+      expect(loading).toHaveAttribute('data-state', 'loading')
+      expect(screen.queryByTestId('holding-drawer-shareholding-empty')).toBeNull()
+      expect(document.body.textContent || '').not.toContain('這一檔沒有外資持股資料')
+    } finally {
+      globalThis.fetch = originalFetch
+      __resetHoldingShareholdingCacheForTests()
+    }
+  })
+
+  it('renders error copy when 外資持股 fetch fails, never caches failure, and retries on reopen', async () => {
+    __resetHoldingShareholdingCacheForTests()
+    const originalFetch = globalThis.fetch
+    let shareholdingCalls = 0
+    globalThis.fetch = vi.fn().mockImplementation(async (url) => {
+      if (String(url).includes('dataset=shareholding')) {
+        shareholdingCalls += 1
+        if (shareholdingCalls === 1) {
+          return { ok: false, status: 500, json: async () => ({ error: 'upstream down' }) }
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            data: [
+              { date: '2026-05-05', foreignShareRatio: 61.3, foreignUpperLimitRatio: 100 },
+              { date: '2026-05-09', foreignShareRatio: 61.85, foreignUpperLimitRatio: 100 },
+            ],
+          }),
+        }
+      }
+      return { ok: true, status: 304, json: async () => ({}) }
+    })
+
+    try {
+      const detailWithoutShareholding = { ...canonicalDetail, shareholdingFlow: null }
+      const { rerender } = render(
+        <HoldingDetailPane
+          open
+          detail={detailWithoutShareholding}
+          portfolioTotalValue={93706.29}
+          onClose={() => {}}
+        />
+      )
+      await waitFor(() => {
+        expect(screen.getByTestId('holding-drawer-shareholding-error')).toHaveTextContent(
+          '外資持股沒讀到，關掉再開一次會重讀'
+        )
+      })
+      expect(screen.getByTestId('holding-drawer-shareholding-error')).toHaveAttribute(
+        'data-state',
+        'error'
+      )
+      expect(document.body.textContent || '').not.toContain('這一檔沒有外資持股資料')
+
+      rerender(
+        <HoldingDetailPane
+          open={false}
+          detail={detailWithoutShareholding}
+          portfolioTotalValue={93706.29}
+          onClose={() => {}}
+        />
+      )
+      rerender(
+        <HoldingDetailPane
+          open
+          detail={detailWithoutShareholding}
+          portfolioTotalValue={93706.29}
+          onClose={() => {}}
+        />
+      )
+
+      await waitFor(() => {
+        expect(screen.getByTestId('holding-drawer-shareholding-flow')).toHaveTextContent('61.85%')
+      })
+      expect(shareholdingCalls).toBe(2)
+    } finally {
+      globalThis.fetch = originalFetch
+      __resetHoldingShareholdingCacheForTests()
+    }
   })
 
   it('locks the background scroll with body.drawer-open while mounted and restores it on close', () => {

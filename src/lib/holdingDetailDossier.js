@@ -836,7 +836,7 @@ function normalizeShareholdingFlowRow(row = null) {
   }
 }
 
-function buildShareholdingFlow(dossier = null) {
+export function buildShareholdingFlow(dossier = null) {
   const rows = resolveShareholdingRows(dossier)
   if (rows.length === 0) return null
 

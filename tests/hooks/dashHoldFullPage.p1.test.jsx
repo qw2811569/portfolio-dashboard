@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useAppRuntime } from '../../src/hooks/useAppRuntime.js'
+import { __resetHoldingShareholdingCacheForTests } from '../../src/hooks/useHoldingShareholding.js'
 import { DashboardPanel } from '../../src/components/overview/DashboardPanel.jsx'
 import HoldingsPanelChunk from '../../src/components/holdings/HoldingsPanelChunk.jsx'
 import {
@@ -51,6 +52,7 @@ vi.mock('../../src/hooks/useAppRuntimeHelperCatalog.js', async (original) => {
 })
 
 afterEach(() => {
+  __resetHoldingShareholdingCacheForTests()
   cleanup()
   document.body.replaceChildren()
   vi.restoreAllMocks()
@@ -519,5 +521,72 @@ describe('B-fix-13 Batch 1A full-page checks (P-5, P-19)', () => {
 
     expect(within(hold()).queryByTestId('holdings-seed-fallback-guard')).toBeNull()
     expect(within(hold()).getByTestId('holdings-glance-spectrum-bar-9901')).toBeInTheDocument()
+  })
+
+  it('W1 & P-4: fetches shareholding lazily on drawer open, renders percentage points, and caches empty responses per day', async () => {
+    let shareholdingCalls = []
+    await openPages({
+      holdings: STOCKS.slice(0, 1),
+      twse: makeQuotes({ 9901: [112, 110] }),
+      routes: async (u) => {
+        if (u.includes('dataset=shareholding')) shareholdingCalls.push(u)
+        return undefined
+      },
+    })
+    expect(shareholdingCalls).toHaveLength(0)
+
+    await openDrawer('9901')
+    expect(shareholdingCalls).toHaveLength(1)
+    expect(getPane()).toHaveTextContent('30.00%')
+    expect(getPane()).toHaveTextContent('+0.40 個百分點')
+
+    cleanup()
+    __resetHoldingShareholdingCacheForTests()
+    shareholdingCalls = []
+    const warrant = {
+      code: '099001',
+      name: '權證一',
+      type: '權證',
+      qty: 10000,
+      cost: 2,
+      price: 0.85,
+    }
+    const openWarrant = () =>
+      openPages({
+        holdings: [warrant],
+        twse: [],
+        prices: {
+          '099001': {
+            price: 0.85,
+            yesterday: 0.9,
+            change: -0.05,
+            asOf: '2026-12-24',
+            source: 'twse-close',
+          },
+        },
+        over: { shareholding: [] },
+        routes: async (u) => {
+          if (u.includes('dataset=shareholding')) shareholdingCalls.push(u)
+          return undefined
+        },
+      })
+
+    await openWarrant()
+    expect(shareholdingCalls).toHaveLength(0)
+    await openDrawer('099001')
+    expect(shareholdingCalls).toHaveLength(1)
+    expect(getPane()).toHaveTextContent('這一檔沒有外資持股資料')
+
+    // Close and reopen drawer — cached empty response prevents re-fetch.
+    await tap(within(getPane()).getByRole('button', { name: /關閉/ }))
+    await openDrawer('099001')
+    expect(shareholdingCalls).toHaveLength(1)
+
+    // Simulate leaving page and coming back (unmount/remount without resetting module cache).
+    cleanup()
+    await openWarrant()
+    await openDrawer('099001')
+    expect(shareholdingCalls).toHaveLength(1)
+    expect(getPane()).toHaveTextContent('這一檔沒有外資持股資料')
   })
 })

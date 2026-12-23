@@ -425,10 +425,12 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
       'ready'
     )
     expect(screen.getByTestId('holding-drawer-shareholding-flow')).toHaveTextContent('61.85%')
-    expect(screen.getByTestId('holding-drawer-shareholding-delta')).toHaveTextContent('↑+0.55%')
+    expect(screen.getByTestId('holding-drawer-shareholding-delta')).toHaveTextContent(
+      '↑+0.55 個百分點'
+    )
     expect(screen.getByTestId('holding-drawer-shareholding-delta')).toHaveAttribute(
       'aria-label',
-      '外資持股 5 日上升 +0.55%'
+      '外資持股 5 日上升 +0.55 個百分點'
     )
     expect(screen.getByRole('img', { name: /外資持股 5 日走勢/ })).toBeInTheDocument()
     expect(screen.getByTestId('holding-drawer-shareholding-meta')).toHaveTextContent(
@@ -785,7 +787,7 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
     )
     expect(screen.getByText('外資持股 · 5 日')).toBeInTheDocument()
     expect(screen.getByTestId('holding-drawer-shareholding-empty')).toHaveTextContent(
-      '尚無外資持股資料'
+      '這一檔沒有外資持股資料'
     )
     expect(screen.getByTestId('holding-drawer-shareholding-empty')).toHaveAttribute(
       'data-state',

@@ -8,11 +8,15 @@ import { createPortal } from 'react-dom'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { useHoldingValuation } from '../../hooks/useHoldingValuation.js'
 import { useHolding52wRange } from '../../hooks/useHolding52wRange.js'
+import { useHoldingShareholding } from '../../hooks/useHoldingShareholding.js'
 import { IndustryNewsCard } from './IndustryNewsCard.jsx'
 import { PricePositionBar } from './PricePositionBar.jsx'
 import ValuationNumberLine from './ValuationNumberLine.jsx'
 import { buildIndustryNewsItemsFromNewsEvents } from '../../lib/holdingIndustryNews.js'
-import { buildAnchoredValuationBands } from '../../lib/holdingDetailDossier.js'
+import {
+  buildAnchoredValuationBands,
+  buildShareholdingFlow,
+} from '../../lib/holdingDetailDossier.js'
 import { firstFiniteNumber, sanitizeTargetForRoundedBar } from '../../lib/numberSelection.js'
 import { roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.js'
 import { sanitizeHref } from '../../lib/safeHref.js'
@@ -158,7 +162,7 @@ const EMPTY_THESIS_COPY = '尚未記下買進論述。系統會在收盤分析�
 const EMPTY_PILLARS_COPY = '論述支柱待補。系統仍會在收盤分析自動驗證，不影響觀察。'
 const EMPTY_MENTION_COPY = '近 7 日收盤分析還沒提到這檔。等資料補齊就會把這檔放進觀察。'
 const EMPTY_FLOW_COPY = '法人動向還在補，等齊了再給你看 5 日進出。'
-const EMPTY_SHAREHOLDING_COPY = '尚無外資持股資料'
+const EMPTY_SHAREHOLDING_COPY = '這一檔沒有外資持股資料'
 const EMPTY_VALUATION_COPY =
   '估值資料尚待券商更新（衍生性商品或冷門標的常見），目前暫無券商目標 / PER 分位 / 殖利率可呈現。'
 const PILLAR_LABEL_DEFAULT = '論述支柱'
@@ -215,6 +219,13 @@ function formatDrawerSignedPercent(value, digits = 2) {
   // never a misleading "−0.00%" (SCAN-R4 signed-zero root cause).
   const signed = roundForSignedDisplay(number, digits) ?? 0
   return `${signed >= 0 ? '+' : '−'}${Math.abs(signed).toFixed(digits)}%`
+}
+
+function formatDrawerSignedPercentagePoints(value, digits = 2) {
+  const number = toNullableNumber(value)
+  if (number == null) return '—'
+  const signed = roundForSignedDisplay(number, digits) ?? 0
+  return `${signed >= 0 ? '+' : '−'}${Math.abs(signed).toFixed(digits)} 個百分點`
 }
 
 /**
@@ -1642,7 +1653,7 @@ function ShareholdingRatioTrend({ flow, series }) {
   const deltaAriaLabel =
     deltaForeignRatio5d == null
       ? '外資持股 5 日變化資料不足'
-      : `外資持股 5 日${deltaDirectionText} ${formatDrawerSignedPercent(deltaForeignRatio5d)}`
+      : `外資持股 5 日${deltaDirectionText} ${formatDrawerSignedPercentagePoints(deltaForeignRatio5d)}`
   const trendLabel = `外資持股 5 日走勢：${series
     .map((row) => `${formatDateLabel(row.date) || row.date} ${formatDrawerPercent(row.value)}`)
     .join('，')}`
@@ -1673,7 +1684,7 @@ function ShareholdingRatioTrend({ flow, series }) {
           <span>
             {deltaForeignRatio5d == null
               ? '5 日變化 —'
-              : formatDrawerSignedPercent(deltaForeignRatio5d)}
+              : formatDrawerSignedPercentagePoints(deltaForeignRatio5d)}
           </span>
         </div>
       </div>
@@ -1825,6 +1836,11 @@ export default function HoldingDetailPane(props) {
   // count stays stable across `open` / `!open` toggles. The hook itself
   // gates on a non-empty code string.
   const valuationState = useHoldingValuation(detail?.code)
+  const hasDossierShareholding =
+    resolveShareholdingRatioSeries(detail?.shareholdingFlow?.series).length > 0
+  const liveShareholding = useHoldingShareholding(
+    open && !hasDossierShareholding ? detail?.code : null
+  )
   // newsEvents is a plain array reference whose identity changes when the
   // canonical panels context rebuilds the upstream stream, so plain
   // dependency tracking is sufficient — no per-field signal needed.
@@ -1893,7 +1909,12 @@ export default function HoldingDetailPane(props) {
   const riskChips = resolveRiskChips(detail)
   const flowValues = resolveFlowSeries(detail.institutionalFlow?.series)
   const hasFlowData = flowValues.length > 0
-  const shareholdingSeries = resolveShareholdingRatioSeries(detail.shareholdingFlow?.series)
+  const effectiveShareholdingFlow = hasDossierShareholding
+    ? detail.shareholdingFlow
+    : liveShareholding.rows.length > 0
+      ? buildShareholdingFlow({ finmind: { shareholding: liveShareholding.rows } })
+      : null
+  const shareholdingSeries = resolveShareholdingRatioSeries(effectiveShareholdingFlow?.series)
   const hasShareholdingData = shareholdingSeries.length > 0
   // Phase 6.4 R11/R12: removed unused `industryNewsParams`, `industryNewsUrl`,
   // and `handleIndustryNews` block. Never wired into any JSX —
@@ -2416,7 +2437,10 @@ export default function HoldingDetailPane(props) {
 
           <DSection caps="外資持股 · 5 日">
             {hasShareholdingData ? (
-              <ShareholdingRatioTrend flow={detail.shareholdingFlow} series={shareholdingSeries} />
+              <ShareholdingRatioTrend
+                flow={effectiveShareholdingFlow}
+                series={shareholdingSeries}
+              />
             ) : (
               <p
                 className="holding-drawer-empty-copy"

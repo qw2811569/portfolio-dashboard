@@ -45,6 +45,7 @@ import {
   StaleBadge,
   UpstreamHealthBanner,
 } from '../common'
+import { isFixedMarketNote } from '../../lib/fixedMarketNote.js'
 import { MorningNoteSection } from '../reports/MorningNoteSection.jsx'
 import { EmptyState } from '../common/EmptyState.jsx'
 import { TodayPriorityList } from './TodayPriorityList.jsx'
@@ -1997,6 +1998,8 @@ export function DashboardPanel({
   const morningNoteDay = toMarketDateString(
     morningNote?.resolvedTradingDay || morningNote?.marketDate || morningNote?.date
   )
+  const morningNoteDisplayDay =
+    (isFixedMarketNote(morningNote) && toMarketDateString(morningNote?.dataDate)) || morningNoteDay
   const morningNoteIsOld = morningNoteDay
     ? isOlderThanTradingDay(morningNoteDay, lastTradingDay)
     : hasMorningNoteText(morningNote)
@@ -2229,7 +2232,7 @@ export function DashboardPanel({
         hasMorningNoteText(morningNote) &&
         h(
           OldGeneratedText,
-          { testId: 'dashboard-morning-note-old', label: '晨報', day: morningNoteDay },
+          { testId: 'dashboard-morning-note-old', label: '晨報', day: morningNoteDisplayDay },
           h(MorningNoteSection, { morningNote, viewMode })
         )
     )

@@ -36,9 +36,11 @@ export function buildMorningNoteDateLabel(note) {
 
   const resolvedLabel = formatShortSlashDate(note.resolvedTradingDay)
   if (resolvedLabel) {
-    return note.isFallback === true
-      ? `每日交易備忘 — 截至 ${resolvedLabel}`
-      : `每日交易備忘 — ${resolvedLabel}`
+    if (note.isFallback === true) {
+      const dataLabel = isFixedMarketNote(note) ? formatShortSlashDate(note.dataDate) : ''
+      return `每日交易備忘 — 截至 ${dataLabel || resolvedLabel}`
+    }
+    return `每日交易備忘 — ${resolvedLabel}`
   }
 
   return note.date ? `每日交易備忘 — ${note.date}` : '每日交易備忘'

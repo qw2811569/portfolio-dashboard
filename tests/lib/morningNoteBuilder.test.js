@@ -300,6 +300,19 @@ describe('buildMorningNoteDateLabel', () => {
 
     expect(label).toBe('每日交易備忘 — 6/12')
   })
+
+  it('uses dataDate for fixed-format fallback label while keeping resolvedTradingDay for legacy notes', () => {
+    expect(
+      buildMorningNoteDateLabel({
+        schemaVersion: 1,
+        kind: 'morning',
+        dataDate: '2026-12-18',
+        resolvedTradingDay: '2026-12-21',
+        isFallback: true,
+        blocks: [{ id: 'summary', type: 'summary', text: '2/2 檔有報價。' }],
+      })
+    ).toBe('每日交易備忘 — 截至 12/18')
+  })
 })
 
 describe('renderMorningNotePlainText', () => {

@@ -350,7 +350,7 @@ describe('fixedMarketNote', () => {
       '—',
     ])
     expect(allWarrants.blocks.find((b) => b.id === 'missing').items).toContain(
-      '1 檔權證沒有 12/22 收盤價，沒算進損益。'
+      '1 檔權證沒有 12/22 收盤價，沒算進損益和市值。'
     )
   })
 
@@ -383,7 +383,7 @@ describe('fixedMarketNote', () => {
 
     const text = renderFixedMarketNotePlainText(note)
     expect(text).toContain('晨報 — 截至 12/22')
-    expect(text).toContain('當日損益：')
+    expect(text).toContain('12/22 損益：')
     expect(text).toContain('影響最大的六檔')
     expect(text).toContain('台積電擴產消息')
     expect(text).toContain('這份缺什麼')
@@ -885,8 +885,8 @@ describe('fixedMarketNote', () => {
     })
     expect(closingNote.blocks.find((b) => b.id === 'events').items).toEqual([
       '12/24 2026 年央行紀要',
-      '11/14 2027 Q3 季報公布截止（高影響）',
-      '8/14 2027 H1 半年報公布截止（高影響）',
+      '11/15 2027 Q3 季報公布截止（高影響）',
+      '8/16 2027 H1 半年報公布截止（高影響）',
       '12/24 美國 2026Q4 GDP 初值',
       '12/24 2027 Q1 央行理監事會',
       '12/24 台灣 2026/12 CPI',
@@ -1410,5 +1410,183 @@ describe('fixedMarketNote', () => {
         '12/25 休市日',
       ])
     }
+  })
+
+  it('covers A-fix-final-notes items 1-11: dated morning label, stats footnote, exclusions, news cutoff/date, built-in events, chips incomplete, flat count, cash exclusion, and corporate actions', () => {
+    // 1. Morning uses "{M/D} 損益", closing uses "當日損益"
+    const morning = buildFixedMarketNote(buildSampleInput({ kind: 'morning' }))
+    expect(morning.blocks.find((b) => b.id === 'stats').items[0].label).toBe('12/22 損益')
+    const closing = buildFixedMarketNote(buildSampleInput({ kind: 'closing' }))
+    expect(closing.blocks.find((b) => b.id === 'stats').items[0].label).toBe('當日損益')
+
+    // 2. Stats footnote: all warrants vs non-warrants vs omitted when 0 left out
+    expect(morning.blocks.find((b) => b.id === 'stats').footnote).toBe(
+      '三個數字不含 1 檔權證，收盤檔沒有收權證，所以會跟首頁不同。'
+    )
+    const nonWarrantMissing = buildFixedMarketNote(
+      buildSampleInput({
+        holdings: [
+          { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
+          { code: '2317', name: '鴻海', qty: 1000, cost: 180, type: '股票' },
+        ],
+        closePrices: { 2330: { close: 1000, previousClose: 990 } },
+      })
+    )
+    expect(nonWarrantMissing.blocks.find((b) => b.id === 'stats').footnote).toBe(
+      '三個數字不含 1 檔沒有 12/22 收盤價的持股，所以會跟首頁不同。'
+    )
+    const fullQuoted = buildFixedMarketNote(
+      buildSampleInput({
+        holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' }],
+        closePrices: { 2330: { close: 1000, previousClose: 990 } },
+      })
+    )
+    expect(fullQuoted.blocks.find((b) => b.id === 'stats').footnote).toBeUndefined()
+
+    // 3, 4, 5, 6. Zero cost, missing cost, missing prev close, exact same-day holdings edit, same-day corporate actions
+    const edgeHoldings = [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
+      { code: '2317', name: '鴻海', qty: 1000, cost: 0, type: '股票' },
+      { code: '2454', name: '聯發科', qty: 1000, cost: null, type: '股票' },
+      { code: '9901', name: '示範新股', qty: 1000, cost: 100, type: '股票' },
+      { code: '9902', name: '示範權證乙', qty: 1000, cost: 10, type: '股票' },
+      { code: 'CASH', name: '現金', qty: 50000, cost: 1, type: '現金' },
+    ]
+    const edgeCloses = {
+      2330: { close: 1000, previousClose: 990 },
+      2317: { close: 190, previousClose: 190 }, // flat!
+      2454: { close: 1200, previousClose: 1180 },
+      9901: { close: 105, previousClose: null }, // no prev close
+      9902: { close: 10, previousClose: 10 }, // flat!
+    }
+    const edgeNote = buildFixedMarketNote({
+      kind: 'closing',
+      dataDate: '2026-12-22',
+      holdings: edgeHoldings,
+      holdingsLastChangedDate: '2026-12-22',
+      holdingsLastChangedExact: true,
+      closePrices: edgeCloses,
+      chips: { 2330: { verdict: '觀察', reason: '平' } },
+      chipsDate: '2026-12-22',
+      previousChips: { 2330: { verdict: '觀察', reason: '平' } },
+      previousChipsDate: '2026-12-21',
+      newsItems: [],
+      newsCollectedDate: '2026-12-22',
+      newsCollectedAt: '2026-12-22T18:05:00+08:00',
+      sameDayCorporateActions: [
+        { date: '2026-12-22', title: '台積電(2330) 除息', type: 'ex-dividend', stocks: ['2330'] },
+        {
+          date: '2026-12-22',
+          title: '鴻海(2317) 減資恢復買賣',
+          type: 'capital-reduction',
+          stocks: ['2317'],
+        },
+      ],
+      events: [],
+      eventsStatus: 'empty',
+      eventsGeneratedDate: '2026-12-22',
+      eventsCoverage: { failedSources: [], officialMissing: true, conferencesChecked: false },
+    })
+    // 11a. Summary flat count
+    expect(edgeNote.blocks.find((b) => b.id === 'summary').text).toContain(
+      '2 檔漲、0 檔跌、2 檔平盤'
+    )
+    // 7. News timestamp cutoff (title + emptyText)
+    expect(edgeNote.blocks.find((b) => b.id === 'news').title).toBe(
+      '跟你持股有關的新聞（收到 12/22 18:05 為止）'
+    )
+    expect(edgeNote.blocks.find((b) => b.id === 'news').emptyText).toBe('到 12/22 18:05 為止沒有。')
+    // 8. Built-in calendar events shown when officialMissing is true (2026-12-25 行憲紀念日)
+    expect(
+      edgeNote.blocks
+        .find((b) => b.id === 'events')
+        .items.some((line) => line.includes('12/25') && line.includes('休市'))
+    ).toBe(true)
+    // 10. Chips flips incomplete count when 0 flips
+    expect(edgeNote.blocks.find((b) => b.id === 'chips-flips').emptyText).toBe(
+      '有資料的沒有變化，4 檔沒有前後兩天的籌碼可以比。'
+    )
+    // Block 9 disclosures
+    const edgeMissing = edgeNote.blocks.find((b) => b.id === 'missing').items
+    expect(edgeMissing).toContain('報酬率不含 1 檔零成本持股。')
+    expect(edgeMissing).toContain('報酬率不含 1 檔成本未確認持股。')
+    expect(edgeMissing).toContain('1 檔沒有前一天收盤價，市值有算，當日損益沒算到。')
+    expect(edgeMissing).toContain(
+      '持股清單 12/22 改過，當日損益是用改過的股數、從前一天收盤價算起，不是從你的買價。'
+    )
+    expect(edgeMissing).toContain('台積電12/22 除息，漲跌和損益是跟除息前比的，股息沒有加回。')
+    expect(edgeMissing).toContain(
+      '鴻海12/22 減資，漲跌和損益是跟減資前比的，沒有用減資參考價重算。'
+    )
+    expect(edgeMissing).toContain(
+      '官方事件（除權息、CPI、央行、財政部）還沒收到，事件只有固定行事曆。'
+    )
+
+    // 5b. exact: false must NOT emit same-day holdings edit note
+    const nonExactNote = buildFixedMarketNote({
+      kind: 'closing',
+      dataDate: '2026-12-22',
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' }],
+      holdingsLastChangedDate: '2026-12-22',
+      holdingsLastChangedExact: false,
+      closePrices: { 2330: { close: 1000, previousClose: 990 } },
+    })
+    expect(
+      nonExactNote.blocks
+        .find((b) => b.id === 'missing')
+        .items.some((line) => line.includes('持股清單 12/22 改過'))
+    ).toBe(false)
+
+    // 6b. Insider corporate action note hides stock names/codes
+    const insiderCorp = buildFixedMarketNote({
+      kind: 'closing',
+      complianceMode: 'insider',
+      dataDate: '2026-12-22',
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' }],
+      closePrices: { 2330: { close: 1000, previousClose: 990 } },
+      sameDayCorporateActions: [
+        { date: '2026-12-22', title: '台積電(2330) 除息', type: 'ex-dividend', stocks: ['2330'] },
+      ],
+    })
+    expect(insiderCorp.blocks.find((b) => b.id === 'missing').items).toContain(
+      '有持股今天除權息，漲跌和損益是跟除息前比的，股息沒有加回。'
+    )
+    expect(JSON.stringify(insiderCorp)).not.toContain('台積電')
+    expect(JSON.stringify(insiderCorp)).not.toContain('2330')
+
+    // 7b. Per-item M/D on matched news + plain text output
+    const withNews = buildFixedMarketNote(
+      buildSampleInput({ newsCollectedAt: '2026-12-22T18:00:00+08:00' })
+    )
+    const newsItems = withNews.blocks.find((b) => b.id === 'news').items
+    expect(newsItems.length).toBeGreaterThan(0)
+    expect(newsItems[0].dateMd).toMatch(/^\d{1,2}\/\d{1,2}$/)
+    expect(renderFixedMarketNotePlainText(withNews)).toContain(newsItems[0].dateMd)
+
+    // 7c. Date-only news title when newsCollectedAt omitted
+    const dateOnlyNews = buildFixedMarketNote(
+      buildSampleInput({ newsItems: [], newsCollectedDate: '2026-12-22', newsCollectedAt: null })
+    )
+    expect(dateOnlyNews.blocks.find((b) => b.id === 'news').title).toBe(
+      '跟你持股有關的新聞（收到 12/22 為止）'
+    )
+    expect(dateOnlyNews.blocks.find((b) => b.id === 'news').emptyText).toBe('到 12/22 為止沒有。')
+
+    // 11b. Stale holdings count excludes cash rows
+    const staleWithCash = buildFixedMarketNote({
+      kind: 'morning',
+      dataDate: '2026-12-22',
+      holdings: [
+        { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
+        { code: 'CASH', name: '現金', qty: 100000, cost: 1, type: '現金' },
+      ],
+      holdingsLastChangedDate: '2026-12-01',
+      holdingsLastChangedExact: true,
+      closePrices: { 2330: { close: 1000, previousClose: 990 } },
+    })
+    expect(staleWithCash.blocks.find((b) => b.id === 'holdings-stale').text).toContain('那 1 檔')
+    expect(staleWithCash.blocks.find((b) => b.id === 'holdings-stale').text).not.toContain(
+      '那 2 檔'
+    )
   })
 })

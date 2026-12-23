@@ -74,47 +74,63 @@ export function FixedMarketNoteBlocks({
       if (!Array.isArray(block.items)) return null
       const items = block.items.filter(isPlainObject)
       if (items.length === 0) return null
+      const footnote = toSafeText(block.footnote)
       return h(
         'div',
         {
           key: block.id,
           'data-testid': `${testId}-${block.id}`,
-          className: 'fixed-note-stats',
+          className: 'fixed-note-stats-wrap',
         },
-        items.map((item, idx) => {
-          const label = toSafeText(item.label)
-          const value = toSafeText(item.value)
-          const noteText = toSafeText(item.note)
-          const valueColor =
-            item.tone === 'positive' ? C.cta : item.tone === 'negative' ? C.down : C.text
-          return h(
-            'div',
-            {
-              key: toSafeText(item.key) || label || idx,
-              className: 'fixed-note-stat-card',
-              style: {
-                borderColor: alpha(C.ink, '14'),
-                background: C.boneSoft || 'var(--bone-soft)',
-              },
-            },
-            h('div', { className: 'fixed-note-stat-label', style: { color: C.textMute } }, label),
-            h(
+        h(
+          'div',
+          { className: 'fixed-note-stats' },
+          items.map((item, idx) => {
+            const label = toSafeText(item.label)
+            const value = toSafeText(item.value)
+            const noteText = toSafeText(item.note)
+            const valueColor =
+              item.tone === 'positive' ? C.cta : item.tone === 'negative' ? C.down : C.text
+            return h(
               'div',
               {
-                className: 'num fixed-note-stat-value',
-                style: { color: valueColor },
+                key: toSafeText(item.key) || label || idx,
+                className: 'fixed-note-stat-card',
+                style: {
+                  borderColor: alpha(C.ink, '14'),
+                  background: C.boneSoft || 'var(--bone-soft)',
+                },
               },
-              value
-            ),
-            noteText
-              ? h(
-                  'div',
-                  { className: 'num fixed-note-stat-note', style: { color: C.textSec } },
-                  noteText
-                )
-              : null
-          )
-        })
+              h('div', { className: 'fixed-note-stat-label', style: { color: C.textMute } }, label),
+              h(
+                'div',
+                {
+                  className: 'num fixed-note-stat-value',
+                  style: { color: valueColor },
+                },
+                value
+              ),
+              noteText
+                ? h(
+                    'div',
+                    { className: 'num fixed-note-stat-note', style: { color: C.textSec } },
+                    noteText
+                  )
+                : null
+            )
+          })
+        ),
+        footnote
+          ? h(
+              'p',
+              {
+                'data-testid': `${testId}-${block.id}-footnote`,
+                className: 'fixed-note-stats-footnote',
+                style: { color: C.textMute },
+              },
+              footnote
+            )
+          : null
       )
     }
 
@@ -298,6 +314,7 @@ export function FixedMarketNoteBlocks({
                 const stockName = toSafeText(item.stockName)
                 const itemTitle = toSafeText(item.title)
                 const source = toSafeText(item.source)
+                const dateMd = toSafeText(item.dateMd)
                 return h(
                   'li',
                   { key: `${toSafeText(item.code) || idx}-${idx}`, style: { color: C.text } },
@@ -315,7 +332,14 @@ export function FixedMarketNoteBlocks({
                         itemTitle
                       )
                     : itemTitle,
-                  source ? h('span', { style: { color: C.textMute } }, `（${source}）`) : null
+                  source ? h('span', { style: { color: C.textMute } }, `（${source}）`) : null,
+                  dateMd
+                    ? h(
+                        'span',
+                        { className: 'fixed-note-news-date', style: { color: C.textMute } },
+                        ` ${dateMd}`
+                      )
+                    : null
                 )
               })
             )

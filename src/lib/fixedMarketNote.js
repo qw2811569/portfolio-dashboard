@@ -31,7 +31,9 @@
  * - `newsItems?`: `Array<{ title, link, qualityTier, publishedAt|pubDate, relatedStocks, source?, normalizedLink? }> | null`
  *   (null → 「缺少新聞資料。」; [] → 「沒有。」)
  * - `newsCollectedDate?`: `YYYY-MM-DD | null` (if >= `SOURCE_STALE_TRADING_DAYS` trading days behind `expectedDataDate || dataDate`, discloses 「新聞只到 M/D。」)
+ * - `newsCollectedAt?`: `string | null` (ISO timestamp used for 「收到 M/D HH:MM 為止」 news cutoff label)
  * - `events?`: `Array<{ date|eventDate?, title, impact?, catalystType?, type?, stocks?, codes? }> | null`
+ * - `sameDayCorporateActions?`: `Array<Record<string, any>> | null` (corporate actions on `dataDate` kept separate from closing's upcoming filter)
  * - `eventsGeneratedDate?`: `YYYY-MM-DD | null` (if >= `SOURCE_STALE_TRADING_DAYS` trading days behind `expectedDataDate || dataDate`, discloses stale events wording)
  * - `eventsStatus?`: `'ok' | 'empty' | 'unavailable'`
  * - `extraMissingNotes?`: `string[]` (appended deduplicated to Block 9)
@@ -50,7 +52,8 @@
  *   9. `missing` (`type: 'list'`)
  */
 import { formatAsOfMonthDay } from './asOfPresentation.js'
-import { normalizeTradingDayKey } from './datetime.js'
+import { buildFixedCalendarEvents } from './calendarFixedEvents.js'
+import { formatTaipeiDate, formatTaipeiMonthDayClock, normalizeTradingDayKey } from './datetime.js'
 import {
   formatQuoteCoverage,
   isCashHolding,
@@ -116,10 +119,10 @@ const WARRANT_CODE_RE = /^[0-9]{5,6}[A-Z0-9]?$/i
  *   rawPct: number | null,
  *   tone: 'positive' | 'negative' | 'neutral',
  * }} FixedStatItem
- * @typedef {{ code: string, stockName: string, title: string, url: string, source: string }} FixedNewsLinkItem
+ * @typedef {{ code: string, stockName: string, title: string, url: string, source: string, dateMd?: string }} FixedNewsLinkItem
  * @typedef {
  *   | { id: string, type: 'summary', text: string }
- *   | { id: string, type: 'stats', coverage: string, items: FixedStatItem[] }
+ *   | { id: string, type: 'stats', coverage: string, items: FixedStatItem[], footnote?: string }
  *   | { id: string, type: 'callout', tone: 'warn' | 'info', title: string, text: string, lastChangedDate: string, thresholdDays: number }
  *   | { id: string, type: 'notice', title: string, text: string }
  *   | { id: string, type: 'table', title: string, columns: Array<string | FixedTableColumn>, rows: FixedTableCell[][], emptyText: string }
@@ -564,6 +567,145 @@ function formatEventLine(event) {
   return `${prefix}${title}${suffix}`
 }
 
+const CORPORATE_ACTION_TYPES = new Set([
+  'ex-dividend',
+  'ex_dividend',
+  'dividend',
+  'capital-reduction',
+  'capital_reduction',
+  'split',
+  'reverse-split',
+])
+
+/**
+ * Resolve the corporate action label for an event, or null if it is not a price-resetting action.
+ * @param {Record<string, any>} event
+ * @returns {'除權息' | '除息' | '除權' | '減資' | '反分割' | '分割' | null}
+ */
+function resolveCorporateActionKind(event) {
+  const title = String(event?.title || '').trim()
+  if (title.includes('旺季')) return null
+  if (title.includes('除權息')) return '除權息'
+  if (title.includes('除息')) return '除息'
+  if (title.includes('除權')) return '除權'
+  if (title.includes('減資')) return '減資'
+  if (title.includes('反分割')) return '反分割'
+  if (title.includes('分割')) return '分割'
+  const typeTokens = [event?.type, event?.eventType, event?.catalystType]
+    .map((v) =>
+      String(v || '')
+        .trim()
+        .toLowerCase()
+    )
+    .filter(Boolean)
+  if (typeTokens.some((t) => t === 'capital-reduction' || t === 'capital_reduction')) return '減資'
+  if (typeTokens.some((t) => t === 'reverse-split')) return '反分割'
+  if (typeTokens.some((t) => t === 'split')) return '分割'
+  if (typeTokens.some((t) => CORPORATE_ACTION_TYPES.has(t))) return '除權息'
+  return null
+}
+
+/**
+ * Build Block 9 notes for held stocks with corporate actions on `dataDate`.
+ * Kept as a small standalone helper so a future task can replace it with
+ * reference-price-adjusted PnL math cleanly.
+ *
+ * @param {{
+ *   events?: Array<Record<string, any>> | null,
+ *   holdings?: Array<Record<string, any>> | null,
+ *   dataDate?: string | null,
+ *   isInsider?: boolean,
+ * }} params
+ * @returns {string[]}
+ */
+export function buildSameDayCorporateActionNotes({
+  events = [],
+  holdings = [],
+  dataDate = '',
+  isInsider = false,
+} = {}) {
+  const normalizedDataDate = normalizeTradingDayKey(dataDate)
+  if (!normalizedDataDate || !Array.isArray(events) || events.length === 0) return []
+  const dataMd = formatAsOfMonthDay(normalizedDataDate) || normalizedDataDate
+  /** @type {Map<string, string>} */
+  const heldNameByCode = new Map()
+  for (const row of Array.isArray(holdings) ? holdings : []) {
+    if (!row || typeof row !== 'object') continue
+    const qty = toNullableNumber(row.qty)
+    if (qty == null || qty <= 0 || isCashHolding(row)) continue
+    const code = String(row.code || '')
+      .trim()
+      .toUpperCase()
+    if (!code) continue
+    const name = String(row.name || code).trim() || code
+    if (!heldNameByCode.has(code)) heldNameByCode.set(code, name)
+  }
+  if (heldNameByCode.size === 0) return []
+
+  /** @type {Set<string>} */
+  const seenKeys = new Set()
+  /** @type {Array<{ code: string, name: string, kind: '除權息' | '除息' | '除權' | '減資' | '反分割' | '分割' }>} */
+  const matched = []
+  for (const event of events) {
+    if (!event || typeof event !== 'object') continue
+    if (isNewsLikeEvent(event)) continue
+    const eventDate = normalizeTradingDayKey(event.date || event.eventDate || event.trackingStart)
+    if (eventDate !== normalizedDataDate) continue
+    const actionKind = resolveCorporateActionKind(event)
+    if (!actionKind) continue
+    const eventCodes = extractEventStockCodes(event)
+    for (const code of eventCodes) {
+      const name = heldNameByCode.get(code)
+      if (!name) continue
+      const key = `${code}|${actionKind}`
+      if (seenKeys.has(key)) continue
+      seenKeys.add(key)
+      matched.push({ code, name, kind: actionKind })
+    }
+  }
+  if (matched.length === 0) return []
+
+  if (isInsider) {
+    /** @type {string[]} */
+    const insiderNotes = []
+    const kinds = new Set(matched.map((item) => item.kind))
+    const hasDiv = kinds.has('除息')
+    const hasRight = kinds.has('除權')
+    const hasBoth = kinds.has('除權息') || (hasDiv && hasRight)
+    if (hasBoth) {
+      insiderNotes.push('有持股今天除權息，漲跌和損益是跟除權息前比的，股息和配股沒有加回。')
+    } else if (hasDiv) {
+      insiderNotes.push('有持股今天除權息，漲跌和損益是跟除息前比的，股息沒有加回。')
+    } else if (hasRight) {
+      insiderNotes.push('有持股今天除權息，漲跌和損益是跟除權前比的，配股沒有加回。')
+    }
+    if (kinds.has('減資')) {
+      insiderNotes.push('有持股今天減資，漲跌和損益是跟減資前比的，沒有用減資參考價重算。')
+    }
+    if (kinds.has('反分割')) {
+      insiderNotes.push('有持股今天反分割，漲跌和損益是跟反分割前比的，沒有用反分割參考價重算。')
+    }
+    if (kinds.has('分割')) {
+      insiderNotes.push('有持股今天分割，漲跌和損益是跟分割前比的，沒有用分割參考價重算。')
+    }
+    return insiderNotes
+  }
+
+  matched.sort((a, b) => a.code.localeCompare(b.code) || a.kind.localeCompare(b.kind))
+  return matched.map(({ name, kind }) => {
+    if (kind === '除息') {
+      return `${name}${dataMd} 除息，漲跌和損益是跟除息前比的，股息沒有加回。`
+    }
+    if (kind === '除權') {
+      return `${name}${dataMd} 除權，漲跌和損益是跟除權前比的，配股沒有加回。`
+    }
+    if (kind === '除權息') {
+      return `${name}${dataMd} 除權息，漲跌和損益是跟除權息前比的，股息和配股沒有加回。`
+    }
+    return `${name}${dataMd} ${kind}，漲跌和損益是跟${kind}前比的，沒有用${kind}參考價重算。`
+  })
+}
+
 /**
  * Build a deterministic, fixed-format market note from pre-loaded data.
  *
@@ -586,7 +728,9 @@ function formatEventLine(event) {
  *   valuations?: Record<string, any> | null,
  *   newsItems?: Array<Record<string, any>> | null,
  *   newsCollectedDate?: string | null,
+ *   newsCollectedAt?: string | null,
  *   events?: Array<Record<string, any>> | null,
+ *   sameDayCorporateActions?: Array<Record<string, any>> | null,
  *   eventsGeneratedDate?: string | null,
  *   eventsStatus?: 'ok' | 'empty' | 'unavailable',
  *   eventsCoverage?: { failedSources?: string[], officialMissing?: boolean, conferencesChecked?: boolean } | null,
@@ -634,6 +778,7 @@ export function buildFixedMarketNote(input) {
   const quotedRows = quotableRows.filter((row) => row.dayQuote?.current === true)
   const upCount = quotedRows.filter((row) => (row.dayQuote?.change ?? 0) > 0).length
   const downCount = quotedRows.filter((row) => (row.dayQuote?.change ?? 0) < 0).length
+  const flatCount = quotedRows.filter((row) => row.dayQuote?.change === 0).length
 
   const hasChips = Boolean(
     input?.chips &&
@@ -680,9 +825,21 @@ export function buildFixedMarketNote(input) {
   const hasNewsCollectedField = Boolean(
     input && 'newsCollectedDate' in input && input.newsCollectedDate !== undefined
   )
-  const newsCollectedDate = normalizeTradingDayKey(input?.newsCollectedDate) || null
+  const rawNewsCollectedAt =
+    typeof input?.newsCollectedAt === 'string' ? input.newsCollectedAt.trim() : ''
+  const parsedNewsCollectedAtMs = rawNewsCollectedAt ? Date.parse(rawNewsCollectedAt) : Number.NaN
+  const newsCollectedClock = Number.isFinite(parsedNewsCollectedAtMs)
+    ? formatTaipeiMonthDayClock(rawNewsCollectedAt)
+    : ''
+  const newsCollectedDate =
+    normalizeTradingDayKey(input?.newsCollectedDate) ||
+    (Number.isFinite(parsedNewsCollectedAtMs)
+      ? formatTaipeiDate(new Date(parsedNewsCollectedAtMs))
+      : null) ||
+    null
   const newsDateUnknown = Boolean(newsItems && hasNewsCollectedField && !newsCollectedDate)
   const newsCollectedMd = formatAsOfMonthDay(newsCollectedDate) || newsCollectedDate
+  const newsCutoffLabel = newsCollectedClock || newsCollectedMd || ''
   const newsLagDays =
     newsCollectedDate && stalenessRefDate
       ? countTradingDaysBetween(newsCollectedDate, stalenessRefDate)
@@ -740,6 +897,22 @@ export function buildFixedMarketNote(input) {
       ? /** @type {Record<string, any>} */ (input.eventsCoverage)
       : null
   const eventsOfficialMissing = rawEventsCoverage?.officialMissing === true
+  if (eventsOfficialMissing && eventsStatus !== 'unavailable' && eventsList.length === 0) {
+    const eventAnchor = normalizeTradingDayKey(input?.targetDate) || dataDate
+    if (eventAnchor) {
+      const rangeDays = 5
+      const endDate = shiftIsoCalendarDay(eventAnchor, rangeDays)
+      const builtIn = buildFixedCalendarEvents(eventAnchor, rangeDays).filter((event) => {
+        const eventDate = normalizeTradingDayKey(
+          event?.date || event?.eventDate || event?.trackingStart
+        )
+        if (!eventDate) return false
+        const afterStart = kind === 'closing' ? eventDate > dataDate : eventDate >= eventAnchor
+        return afterStart && (!endDate || eventDate <= endDate)
+      })
+      eventsList.push(...builtIn)
+    }
+  }
   const eventsFailedSources = Array.isArray(rawEventsCoverage?.failedSources)
     ? rawEventsCoverage.failedSources.map((s) => String(s || '').trim()).filter(Boolean)
     : []
@@ -826,6 +999,7 @@ export function buildFixedMarketNote(input) {
         if (!rawTitle.includes(matchToken)) continue
 
         const cleanedTitle = cleanNewsTitle(rawTitle, item.source) || rawTitle.trim()
+        const dateMd = formatAsOfMonthDay(formatTaipeiDate(new Date(publishedMs))) || ''
         seenLinks.add(dedupeKey)
         selectedNews.push({
           code,
@@ -833,6 +1007,7 @@ export function buildFixedMarketNote(input) {
           title: cleanedTitle,
           url: item.link.trim(),
           source: cleanNewsSource(item.source),
+          ...(dateMd ? { dateMd } : {}),
         })
         break
       }
@@ -864,19 +1039,30 @@ export function buildFixedMarketNote(input) {
     summaryText = `0/${valuation.quotableCount} 檔有報價。沒有用 AI。`
   } else {
     const sourceSentence = sourceParts.length > 0 ? `用 ${sourceParts.join('、')}排出來的，` : ''
-    summaryText = `${coverage}，${upCount} 檔漲、${downCount} 檔跌。${sourceSentence}沒有用 AI。`
+    const flatPart = flatCount > 0 ? `、${flatCount} 檔平盤` : ''
+    summaryText = `${coverage}，${upCount} 檔漲、${downCount} 檔跌${flatPart}。${sourceSentence}沒有用 AI。`
   }
   blocks.push({ id: 'summary', type: 'summary', text: summaryText })
 
   // Block 2: three headline numbers matching Dashboard dayValuation.js
+  const allLeftOutAreWarrants =
+    valuation.leftOutCount > 0 && valuation.leftOut.every(isWarrantHolding)
+  const statsFootnote =
+    hasCloseMap && valuation.leftOutCount > 0
+      ? allLeftOutAreWarrants
+        ? `三個數字不含 ${valuation.leftOutCount} 檔權證，收盤檔沒有收權證，所以會跟首頁不同。`
+        : `三個數字不含 ${valuation.leftOutCount} 檔沒有 ${closeMd} 收盤價的持股，所以會跟首頁不同。`
+      : ''
+  const dayPnlLabel = kind === 'morning' && closeMd ? `${closeMd} 損益` : '當日損益'
   blocks.push({
     id: 'stats',
     type: 'stats',
     coverage,
+    ...(statsFootnote ? { footnote: statsFootnote } : {}),
     items: [
       {
         key: 'dayPnl',
-        label: '當日損益',
+        label: dayPnlLabel,
         value: formatSignedInt(valuation.today.todayTotalPnl),
         rawValue: valuation.today.todayTotalPnl,
         note: formatSignedPct(valuation.today.todayRetPct, 2),
@@ -915,7 +1101,7 @@ export function buildFixedMarketNote(input) {
       type: 'callout',
       tone: 'warn',
       title: exact ? `持股清單停在 ${lastChangedMd}` : `持股清單至少自 ${lastChangedMd} 起未變動`,
-      text: `上面的數字用的是 ${lastChangedMd} 之後就沒再變過的那 ${heldHoldings.length} 檔。這段期間有進出的話，這頁數字會和實際持倉不同。`,
+      text: `上面的數字用的是 ${lastChangedMd} 之後就沒再變過的那 ${quotableRows.length} 檔。這段期間有進出的話，這頁數字會和實際持倉不同。`,
       lastChangedDate,
       thresholdDays: HOLDINGS_STALE_CALENDAR_DAYS,
     })
@@ -984,6 +1170,10 @@ export function buildFixedMarketNote(input) {
     const prevColLabel =
       (prevChipsIsStale || chipsDateIsStale) && previousChipsMd ? previousChipsMd : '前一天'
     const curColLabel = chipsDateIsStale && chipsMd ? chipsMd : '現在'
+    const incompleteChipsCount = chipsEligibleRows.filter((row) => {
+      const code = String(row.code || '').trim()
+      return !isUsableChipEntry(chipsMap?.[code]) || !isUsableChipEntry(prevChipsMap?.[code])
+    }).length
     blocks.push({
       id: 'chips-flips',
       type: 'table',
@@ -995,7 +1185,9 @@ export function buildFixedMarketNote(input) {
           ? '沒有。'
           : !chipsMap || !prevChipsMap
             ? '缺少籌碼資料，無法比對。'
-            : '沒有。',
+            : incompleteChipsCount > 0
+              ? `有資料的沒有變化，${incompleteChipsCount} 檔沒有前後兩天的籌碼可以比。`
+              : '沒有。',
     })
   }
 
@@ -1066,6 +1258,9 @@ export function buildFixedMarketNote(input) {
   }
 
   // Block 7: holdings-related news (max 5, clean tier, recent, deduped, http(s) only)
+  const newsBlockTitle = newsCutoffLabel
+    ? `跟你持股有關的新聞（收到 ${newsCutoffLabel} 為止）`
+    : '跟你持股有關的新聞'
   if (isInsider) {
     blocks.push({
       id: 'news',
@@ -1077,7 +1272,7 @@ export function buildFixedMarketNote(input) {
     blocks.push({
       id: 'news',
       type: 'links',
-      title: '跟你持股有關的新聞',
+      title: newsBlockTitle,
       items: selectedNews,
       emptyText: !newsItems
         ? '缺少新聞資料。'
@@ -1085,7 +1280,9 @@ export function buildFixedMarketNote(input) {
           ? '新聞檔沒有收集日期，不確定是哪天的。'
           : newsIsStale
             ? `新聞只到 ${newsCollectedMd}。`
-            : '沒有。',
+            : newsCutoffLabel
+              ? `到 ${newsCutoffLabel} 為止沒有。`
+              : '沒有。',
     })
   }
 
@@ -1127,10 +1324,49 @@ export function buildFixedMarketNote(input) {
   } else if (valuation.leftOutCount > 0) {
     const allWarrants = valuation.leftOut.every(isWarrantHolding)
     if (allWarrants) {
-      missingItems.push(`${valuation.leftOutCount} 檔權證沒有 ${closeMd} 收盤價，沒算進損益。`)
+      missingItems.push(
+        `${valuation.leftOutCount} 檔權證沒有 ${closeMd} 收盤價，沒算進損益和市值。`
+      )
     } else {
-      missingItems.push(`${valuation.leftOutCount} 檔持股沒有 ${closeMd} 收盤價，沒算進損益。`)
+      missingItems.push(
+        `${valuation.leftOutCount} 檔持股沒有 ${closeMd} 收盤價，沒算進損益和市值。`
+      )
     }
+  }
+  if (valuation.zeroCostCount > 0) {
+    missingItems.push(`報酬率不含 ${valuation.zeroCostCount} 檔零成本持股。`)
+  }
+  if (valuation.missingCostCount > 0) {
+    missingItems.push(`報酬率不含 ${valuation.missingCostCount} 檔成本未確認持股。`)
+  }
+  const missingPrevCloseCount = Math.max(
+    0,
+    (valuation.quotedCount ?? 0) - (valuation.today?.coveredCount ?? 0)
+  )
+  if (hasCloseMap && missingPrevCloseCount > 0) {
+    missingItems.push(`${missingPrevCloseCount} 檔沒有前一天收盤價，市值有算，當日損益沒算到。`)
+  }
+  if (
+    input?.holdingsLastChangedExact === true &&
+    lastChangedDate &&
+    dataDate &&
+    lastChangedDate === dataDate
+  ) {
+    missingItems.push(
+      `持股清單 ${dataMd} 改過，當日損益是用改過的股數、從前一天收盤價算起，不是從你的買價。`
+    )
+  }
+  const corporateActionNotes = buildSameDayCorporateActionNotes({
+    events: [
+      ...(Array.isArray(input?.sameDayCorporateActions) ? input.sameDayCorporateActions : []),
+      ...rawEventsList,
+    ],
+    holdings: heldHoldings,
+    dataDate,
+    isInsider,
+  })
+  for (const noteText of corporateActionNotes) {
+    if (!missingItems.includes(noteText)) missingItems.push(noteText)
   }
 
   if (chipsEligibleRows.length > 0) {
@@ -1301,6 +1537,9 @@ export function renderFixedMarketNotePlainText(note, options = {}) {
         const noteText = item.note && item.note !== '—' ? `（${item.note}）` : ''
         lines.push(`${item.label}：${item.value}${noteText}`)
       }
+      if (block.footnote) {
+        lines.push(block.footnote)
+      }
       lines.push('')
       continue
     }
@@ -1333,8 +1572,9 @@ export function renderFixedMarketNotePlainText(note, options = {}) {
       } else {
         for (const item of block.items) {
           const sourceLabel = item.source ? `（${item.source}）` : ''
+          const datePart = item.dateMd ? ` ${item.dateMd}` : ''
           const urlPart = isSafeHttpUrl(item.url) ? ` ${item.url}` : ''
-          lines.push(`- ${item.stockName}：${item.title}${sourceLabel}${urlPart}`)
+          lines.push(`- ${item.stockName}：${item.title}${sourceLabel}${datePart}${urlPart}`)
         }
       }
       lines.push('')

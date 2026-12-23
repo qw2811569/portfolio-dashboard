@@ -412,6 +412,7 @@ describe('components/MorningNoteSection · F8 null-guard', () => {
       />
     )
 
+    expect(screen.getByText('每日交易備忘 — 截至 12/18')).toBeInTheDocument()
     expect(screen.getByTestId('morning-note-outdated-notice')).toHaveTextContent(
       '這份是 12/21 的晨報（資料日 12/18），12/22 的還沒產生。'
     )

@@ -753,4 +753,53 @@ describe('api/_lib/fixed-market-note-data', () => {
     expect(missingFile.eventsStatus).toBe('unavailable')
     expect(missingFile.eventsCoverage).toBeUndefined()
   })
+
+  it('extracts newsCollectedAt, sameDayCorporateActions (without changing closing filter), partial_failed sources, and built-in calendar events when officialMissing', async () => {
+    await portfolioHoldingsStore.write(LEGACY_HOLDINGS_KEY, [
+      { code: '2330', name: '台積電', qty: 100, cost: 900, type: '股票' },
+    ])
+    await writeClosePrices(
+      '2026-12-22',
+      buildClosePayload('2026-12-22', { 2330: { close: 1020, previousClose: 1000 } })
+    )
+    await writeNewsFeed({
+      collectedAt: '2026-12-22T18:00:00+08:00',
+      items: [],
+    })
+    await writeDailyEventsSnapshot({
+      generatedAt: '2026-12-22T16:10:00+08:00',
+      events: [
+        { date: '2026-12-22', title: '台積電(2330) 除息', type: 'ex-dividend', stocks: ['2330'] },
+        { date: '2026-12-24', title: '鴻海(2317) 法說', type: 'conference', stocks: ['2317'] },
+      ],
+      sourceStatus: {
+        cbc: { status: 'ok', reason: 'partial_failed:1', label: '央行理監事會' },
+      },
+    })
+    const closingLoaded = await loadFixedMarketNoteData({
+      portfolioKey: 'me',
+      targetDate: '2026-12-22',
+      kind: 'closing',
+    })
+    expect(closingLoaded.newsCollectedAt).toBe('2026-12-22T18:00:00+08:00')
+    expect(closingLoaded.sameDayCorporateActions).toHaveLength(1)
+    expect(closingLoaded.sameDayCorporateActions[0].title).toContain('除息')
+    // Closing upcoming filter still excludes targetDate (2026-12-22)
+    expect(closingLoaded.events.every((e) => e.date > '2026-12-22')).toBe(true)
+    expect(closingLoaded.eventsCoverage.failedSources).toContain('央行理監事會')
+
+    // Old events file without sourceStatus -> officialMissing: true merges built-in calendar events (12/25 holiday)
+    await writeDailyEventsSnapshot({
+      generatedAt: '2026-12-22T16:10:00+08:00',
+      events: [],
+    })
+    const legacyEventsLoaded = await loadFixedMarketNoteData({
+      portfolioKey: 'me',
+      targetDate: '2026-12-23',
+      kind: 'morning',
+    })
+    expect(legacyEventsLoaded.eventsCoverage.officialMissing).toBe(true)
+    expect(legacyEventsLoaded.eventsStatus).toBe('ok')
+    expect(legacyEventsLoaded.events.some((e) => e.date === '2026-12-25')).toBe(true)
+  })
 })

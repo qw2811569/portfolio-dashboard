@@ -27,6 +27,7 @@ import { readNewsFeed } from './news-feed-store.js'
 import { readLatestAvailableSnapshot } from './snapshot-walkback.js'
 import { readTrackedStocks } from './tracked-stocks-store.js'
 import { readValuationSnapshot } from './valuation-store.js'
+import { buildFixedCalendarEvents } from '../../src/lib/calendarFixedEvents.js'
 import { formatTaipeiDate, normalizeTradingDayKey } from '../../src/lib/datetime.js'
 import { countTradingDaysBetween, resolveLastTradingDayKey } from '../../src/lib/market.js'
 import { toNullableNumber } from '../../src/lib/numericUtils.js'
@@ -437,6 +438,87 @@ function filterUpcomingEvents(
 }
 
 const IGNORED_EVENT_FAILURE_KEYS = new Set(['finmind-news', 'cbc-news', 'fsc-rss', 'mops'])
+const CORPORATE_ACTION_TYPES = new Set([
+  'ex-dividend',
+  'ex_dividend',
+  'dividend',
+  'capital-reduction',
+  'capital_reduction',
+  'split',
+  'reverse-split',
+])
+const CORPORATE_ACTION_TITLE_RE = /(除權息|除息|除權|減資|反分割|分割)/u
+
+/**
+ * Extract same-day corporate action events (ex-dividend / ex-right / capital reduction / split)
+ * for `dataDate` without altering `filterUpcomingEvents`'s closing exclusion.
+ *
+ * @param {unknown} rawEvents
+ * @param {string} dataDate
+ * @returns {Array<Record<string, any>>}
+ */
+export function extractSameDayCorporateActions(rawEvents, dataDate) {
+  const normalizedDataDate = normalizeTradingDayKey(dataDate)
+  if (!Array.isArray(rawEvents) || !normalizedDataDate) return []
+  return rawEvents.filter((event) => {
+    if (!event || typeof event !== 'object') return false
+    const eventType = String(event.type || event.eventType || '')
+      .trim()
+      .toLowerCase()
+    const recordType = String(event.recordType || '')
+      .trim()
+      .toLowerCase()
+    if (eventType === 'news' || recordType === 'news') return false
+    const title = String(event.title || '').trim()
+    if (title.includes('旺季')) return false
+    const eventDate = normalizeTradingDayKey(event.date || event.eventDate || event.trackingStart)
+    if (eventDate !== normalizedDataDate) return false
+    const catalystType = String(event.catalystType || '')
+      .trim()
+      .toLowerCase()
+    return (
+      CORPORATE_ACTION_TYPES.has(eventType) ||
+      CORPORATE_ACTION_TYPES.has(catalystType) ||
+      CORPORATE_ACTION_TITLE_RE.test(title)
+    )
+  })
+}
+
+/**
+ * Merge built-in fixed calendar events into `events` when official events are missing.
+ * @param {Array<Record<string, any>>} events
+ * @param {string} targetDate
+ * @param {number} rangeDays
+ * @param {{ excludeTargetDate?: boolean }} [options]
+ * @returns {Array<Record<string, any>>}
+ */
+function mergeBuiltInCalendarEvents(
+  events,
+  targetDate,
+  rangeDays = DEFAULT_EVENT_RANGE_DAYS,
+  { excludeTargetDate = false } = {}
+) {
+  const builtIn = filterUpcomingEvents(
+    buildFixedCalendarEvents(targetDate, rangeDays),
+    targetDate,
+    rangeDays,
+    { excludeTargetDate }
+  )
+  const seen = new Set()
+  const merged = []
+  for (const event of [...(Array.isArray(events) ? events : []), ...builtIn]) {
+    if (!event || typeof event !== 'object') continue
+    const key = `${normalizeTradingDayKey(event.date || event.eventDate || event.trackingStart)}|${String(event.title || '').trim()}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    merged.push(event)
+  }
+  return merged.sort((a, b) =>
+    String(normalizeTradingDayKey(a.date || a.eventDate || a.trackingStart)).localeCompare(
+      String(normalizeTradingDayKey(b.date || b.eventDate || b.trackingStart))
+    )
+  )
+}
 
 /**
  * Extract honest event-source coverage from `daily-events/latest.json`'s `sourceStatus`.
@@ -464,11 +546,13 @@ function extractEventsCoverage(sourceStatus) {
   for (const [key, entry] of Object.entries(sourceStatus)) {
     if (IGNORED_EVENT_FAILURE_KEYS.has(key)) continue
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
-    if (
-      String(entry.status || '')
-        .trim()
-        .toLowerCase() !== 'failed'
-    ) {
+    const status = String(entry.status || '')
+      .trim()
+      .toLowerCase()
+    const reason = String(entry.reason || '')
+      .trim()
+      .toLowerCase()
+    if (status !== 'failed' && !reason.startsWith('partial_failed')) {
       continue
     }
     const label = String(entry.label || '').trim() || '其他來源'
@@ -673,11 +757,19 @@ export async function loadFixedMarketNoteData({
   let newsItems = null
   /** @type {string | null} */
   let newsCollectedDate = null
+  /** @type {string | null} */
+  let newsCollectedAt = null
   try {
     const feed = await readNewsFeed()
     if (feed && Array.isArray(feed.items)) {
       newsItems = feed.items
       newsCollectedDate = toTaipeiDateKey(feed.collectedAt)
+      if (
+        typeof feed.collectedAt === 'string' &&
+        Number.isFinite(Date.parse(feed.collectedAt.trim()))
+      ) {
+        newsCollectedAt = feed.collectedAt.trim()
+      }
     }
   } catch {
     logger.warn?.('[fixed-market-note-data] news feed read unavailable')
@@ -685,6 +777,8 @@ export async function loadFixedMarketNoteData({
 
   // Events (caller-supplied or daily-events snapshot)
   let resolvedEvents = []
+  /** @type {Array<Record<string, any>>} */
+  let sameDayCorporateActions = []
   /** @type {string | null | undefined} */
   let eventsGeneratedDate = null
   /** @type {'ok' | 'empty' | 'unavailable'} */
@@ -694,6 +788,7 @@ export async function loadFixedMarketNoteData({
   const excludeTargetDate = kind === 'closing'
   if (Array.isArray(events)) {
     eventsGeneratedDate = undefined
+    sameDayCorporateActions = extractSameDayCorporateActions(events, dataDate)
     resolvedEvents = filterUpcomingEvents(events, normalizedTargetDate, eventRangeDays, {
       excludeTargetDate,
     })
@@ -706,12 +801,21 @@ export async function loadFixedMarketNoteData({
       } else {
         eventsGeneratedDate = toTaipeiDateKey(eventSnap.generatedAt)
         eventsCoverage = extractEventsCoverage(eventSnap.sourceStatus)
+        sameDayCorporateActions = extractSameDayCorporateActions(eventSnap.events, dataDate)
         resolvedEvents = filterUpcomingEvents(
           eventSnap.events,
           normalizedTargetDate,
           eventRangeDays,
           { excludeTargetDate }
         )
+        if (eventsCoverage.officialMissing) {
+          resolvedEvents = mergeBuiltInCalendarEvents(
+            resolvedEvents,
+            normalizedTargetDate,
+            eventRangeDays,
+            { excludeTargetDate }
+          )
+        }
         eventsStatus = resolvedEvents.length > 0 ? 'ok' : 'empty'
       }
     } catch {
@@ -740,7 +844,9 @@ export async function loadFixedMarketNoteData({
     valuations,
     newsItems,
     newsCollectedDate,
+    newsCollectedAt,
     events: resolvedEvents,
+    sameDayCorporateActions,
     eventsGeneratedDate,
     eventsStatus,
     eventsCoverage,

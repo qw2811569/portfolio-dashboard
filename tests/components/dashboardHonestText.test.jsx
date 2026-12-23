@@ -279,6 +279,24 @@ describe('generated text carries its own date', () => {
     expect(old.querySelector('summary')).toHaveTextContent('舊的晨報 · 截至 6/15')
   })
 
+  it('uses dataDate on the collapsed label while still judging oldness by resolvedTradingDay', () => {
+    board({
+      morningNote: {
+        format: 'fixed-blocks',
+        schemaVersion: 1,
+        kind: 'morning',
+        dataDate: '2026-12-18',
+        marketDate: '2026-12-21',
+        resolvedTradingDay: '2026-12-21',
+        staleStatus: 'fresh',
+        blocks: [{ id: 'summary', type: 'summary', text: '2/2 檔有報價，沒有用 AI。' }],
+      },
+    })
+    const old = screen.getByTestId('dashboard-morning-note-old')
+    expect(old.open).toBe(false)
+    expect(old.querySelector('summary')).toHaveTextContent('舊的晨報 · 截至 12/18')
+  })
+
   it('does not let an old report speak in the headline block', () => {
     const holdingsPriceIndexState = {
       status: 'ready',

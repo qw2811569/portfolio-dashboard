@@ -397,7 +397,9 @@ export function compareFixedClosingReports(existing, candidate) {
  *   valuations?: Record<string, any> | null,
  *   newsItems?: Array<Record<string, any>> | null,
  *   newsCollectedDate?: string | null,
+ *   newsCollectedAt?: string | null,
  *   events?: Array<Record<string, any>> | null,
+ *   sameDayCorporateActions?: Array<Record<string, any>> | null,
  *   eventsGeneratedDate?: string | null,
  *   eventsStatus?: 'ok' | 'empty' | 'unavailable',
  *   eventsCoverage?: { failedSources?: string[], officialMissing?: boolean, conferencesChecked?: boolean } | null,
@@ -477,11 +479,17 @@ export function buildFixedClosingReport(input) {
     valuations: input?.valuations ?? null,
     newsItems: input?.newsItems ?? null,
     events: input?.events ?? null,
+    sameDayCorporateActions: Array.isArray(input?.sameDayCorporateActions)
+      ? input.sameDayCorporateActions
+      : [],
     eventsStatus,
     extraMissingNotes,
   }
   if (input && 'newsCollectedDate' in input && input.newsCollectedDate !== undefined) {
     noteInput.newsCollectedDate = newsCollectedDate
+  }
+  if (input && 'newsCollectedAt' in input && input.newsCollectedAt !== undefined) {
+    noteInput.newsCollectedAt = input.newsCollectedAt
   }
   if (input && 'eventsGeneratedDate' in input && input.eventsGeneratedDate !== undefined) {
     noteInput.eventsGeneratedDate = eventsGeneratedDate

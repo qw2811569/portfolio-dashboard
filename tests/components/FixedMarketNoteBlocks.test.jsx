@@ -57,7 +57,10 @@ describe('FixedMarketNoteBlocks', () => {
   it('renders all block types in order with safe links and no red colors', () => {
     const { container } = render(h(FixedMarketNoteBlocks, { note: makeNote() }))
     expect(screen.getByTestId('fixed-market-note-blocks-summary')).toHaveTextContent('2/2 檔有報價')
-    expect(screen.getByTestId('fixed-market-note-blocks-stats')).toHaveTextContent('當日損益')
+    expect(screen.getByTestId('fixed-market-note-blocks-stats')).toHaveTextContent('12/22 損益')
+    expect(screen.getByTestId('fixed-market-note-blocks-stats-footnote')).toHaveTextContent(
+      '三個數字不含 1 檔權證，收盤檔沒有收權證，所以會跟首頁不同。'
+    )
     expect(screen.getByTestId('fixed-market-note-blocks-holdings-stale')).toHaveTextContent(
       '持股清單停在 12/1'
     )
@@ -133,7 +136,13 @@ describe('FixedMarketNoteBlocks', () => {
           type: 'stats',
           items: [null, { key: 'pnl', label: '當日損益', value: '+1,000', tone: 'positive' }],
         },
-        { id: 'table-bad', type: 'table', title: '壞表', columns: [null, '個股'], rows: [['x', 'y']] },
+        {
+          id: 'table-bad',
+          type: 'table',
+          title: '壞表',
+          columns: [null, '個股'],
+          rows: [['x', 'y']],
+        },
       ],
     }
 
@@ -146,5 +155,38 @@ describe('FixedMarketNoteBlocks', () => {
     expect(screen.queryByTestId('fixed-market-note-blocks-stats-bad')).toBeNull()
     expect(screen.getByTestId('fixed-market-note-blocks-stats-mixed')).toHaveTextContent('當日損益')
     expect(screen.queryByTestId('fixed-market-note-blocks-table-bad')).toBeNull()
+  })
+
+  it('renders news item dateMd after source label', () => {
+    const note = {
+      schemaVersion: 1,
+      kind: 'morning',
+      dataDate: '2026-12-22',
+      blocks: [
+        {
+          id: 'news',
+          type: 'links',
+          title: '跟你持股有關的新聞（收到 12/22 18:00 為止）',
+          items: [
+            {
+              code: '2330',
+              stockName: '台積電',
+              title: '台積電擴產消息',
+              url: 'https://example.com/2330',
+              source: '中央社',
+              dateMd: '12/21',
+            },
+          ],
+          emptyText: '到 12/22 18:00 為止沒有。',
+        },
+      ],
+    }
+    render(h(FixedMarketNoteBlocks, { note }))
+    expect(screen.getByTestId('fixed-market-note-blocks-news')).toHaveTextContent(
+      '跟你持股有關的新聞（收到 12/22 18:00 為止）'
+    )
+    expect(screen.getByTestId('fixed-market-note-blocks-news')).toHaveTextContent(
+      '（中央社） 12/21'
+    )
   })
 })

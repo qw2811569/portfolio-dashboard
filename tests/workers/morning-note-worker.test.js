@@ -514,4 +514,29 @@ describe('morning-note-worker (fixed format, no AI)', () => {
     )
     expect(plainText).not.toContain('天沒有事件')
   })
+
+  it('forwards newsCollectedAt and sameDayCorporateActions into fixed morning note snapshot', async () => {
+    await seedCompleteStore()
+    await writeDailyEventsSnapshot({
+      generatedAt: '2026-12-22T16:10:00+08:00',
+      events: [
+        {
+          date: PREV_TRADING_DAY,
+          title: '台積電(2330) 除息',
+          type: 'ex-dividend',
+          stocks: ['2330'],
+        },
+      ],
+      sourceStatus: { cbc: { status: 'ok', label: '央行' } },
+    })
+    const snap = await runMorningNoteWorker({
+      now: RUN_NOW,
+      logger: { info: vi.fn(), warn: vi.fn() },
+    })
+    expect(snap.status).toBe('fresh')
+    const newsBlock = snap.portfolios.me.blocks.find((b) => b.id === 'news')
+    expect(newsBlock.title).toContain('收到 ')
+    const missingItems = snap.portfolios.me.blocks.find((b) => b.id === 'missing').items
+    expect(missingItems.some((line) => line.includes('除息，漲跌和損益是跟除息前比的'))).toBe(true)
+  })
 })

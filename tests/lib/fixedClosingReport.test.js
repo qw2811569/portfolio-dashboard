@@ -191,7 +191,9 @@ describe('fixedClosingReport contract', () => {
     const confirmed = makeFixedReport({ analysisStage: 't1-confirmed' })
 
     expect(resolveDailyAccuracyGate({ report: prelim, staleStatus: 'stale' })).toBeNull()
-    expect(resolveDailyAccuracyGate({ report: confirmed, viewMode: 'insider-compressed' })).toBeNull()
+    expect(
+      resolveDailyAccuracyGate({ report: confirmed, viewMode: 'insider-compressed' })
+    ).toBeNull()
     expect(buildDailyStageMeta(prelim).summary).toBe('2026/12/23 收盤版')
     expect(buildDailyStageMeta(confirmed).summary).toContain('2026/12/23 盤後籌碼')
     expect(buildInlineConfirmationStatus(prelim)).toBe('收盤版')
@@ -246,11 +248,61 @@ describe('fixedClosingReport contract', () => {
 
     // 6 July AI reports + 5 December fixed reports must still keep July hit rate & 7/15 date
     const julyHistory = [
-      { id: 10, date: '2026/07/15', marketDate: '2026-07-15', analysisStage: 't1-confirmed', analysisStatus: 'succeeded', aiInsight: 'a', finmindConfirmation: { status: 'confirmed', coreConfirmed: true }, changes: [{ code: '2330', changePct: 1 }], eventAssessments: [{ correct: true }] },
-      { id: 9, date: '2026/07/14', marketDate: '2026-07-14', analysisStage: 't1-confirmed', analysisStatus: 'succeeded', aiInsight: 'a', finmindConfirmation: { status: 'confirmed', coreConfirmed: true }, changes: [{ code: '2330', changePct: 1 }], eventAssessments: [{ correct: false }] },
-      { id: 8, date: '2026/07/13', marketDate: '2026-07-13', analysisStage: 't1-confirmed', analysisStatus: 'succeeded', aiInsight: 'a', finmindConfirmation: { status: 'confirmed', coreConfirmed: true }, changes: [{ code: '2330', changePct: 1 }], eventAssessments: [{ correct: true }] },
-      { id: 7, date: '2026/07/10', marketDate: '2026-07-10', analysisStage: 't1-confirmed', analysisStatus: 'succeeded', aiInsight: 'a', finmindConfirmation: { status: 'confirmed', coreConfirmed: true }, changes: [{ code: '2330', changePct: 1 }], eventAssessments: [{ correct: true }] },
-      { id: 6, date: '2026/07/09', marketDate: '2026-07-09', analysisStage: 't1-confirmed', analysisStatus: 'succeeded', aiInsight: 'a', finmindConfirmation: { status: 'confirmed', coreConfirmed: true }, changes: [{ code: '2330', changePct: 1 }], eventAssessments: [{ correct: false }] },
+      {
+        id: 10,
+        date: '2026/07/15',
+        marketDate: '2026-07-15',
+        analysisStage: 't1-confirmed',
+        analysisStatus: 'succeeded',
+        aiInsight: 'a',
+        finmindConfirmation: { status: 'confirmed', coreConfirmed: true },
+        changes: [{ code: '2330', changePct: 1 }],
+        eventAssessments: [{ correct: true }],
+      },
+      {
+        id: 9,
+        date: '2026/07/14',
+        marketDate: '2026-07-14',
+        analysisStage: 't1-confirmed',
+        analysisStatus: 'succeeded',
+        aiInsight: 'a',
+        finmindConfirmation: { status: 'confirmed', coreConfirmed: true },
+        changes: [{ code: '2330', changePct: 1 }],
+        eventAssessments: [{ correct: false }],
+      },
+      {
+        id: 8,
+        date: '2026/07/13',
+        marketDate: '2026-07-13',
+        analysisStage: 't1-confirmed',
+        analysisStatus: 'succeeded',
+        aiInsight: 'a',
+        finmindConfirmation: { status: 'confirmed', coreConfirmed: true },
+        changes: [{ code: '2330', changePct: 1 }],
+        eventAssessments: [{ correct: true }],
+      },
+      {
+        id: 7,
+        date: '2026/07/10',
+        marketDate: '2026-07-10',
+        analysisStage: 't1-confirmed',
+        analysisStatus: 'succeeded',
+        aiInsight: 'a',
+        finmindConfirmation: { status: 'confirmed', coreConfirmed: true },
+        changes: [{ code: '2330', changePct: 1 }],
+        eventAssessments: [{ correct: true }],
+      },
+      {
+        id: 6,
+        date: '2026/07/09',
+        marketDate: '2026-07-09',
+        analysisStage: 't1-confirmed',
+        analysisStatus: 'succeeded',
+        aiInsight: 'a',
+        finmindConfirmation: { status: 'confirmed', coreConfirmed: true },
+        changes: [{ code: '2330', changePct: 1 }],
+        eventAssessments: [{ correct: false }],
+      },
     ]
     const decFixed = ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-28'].map(
       (d, idx) => makeFixedReport({ id: 100 + idx, dataDate: d, chipsDate: d })
@@ -397,7 +449,9 @@ describe('fixedClosingReport contract', () => {
       chipsDate: d,
     })
     expect(fetchFailedReport.analysisStage).toBe('t0-preliminary')
-    expect(buildDailyStageMeta(fetchFailedReport).summary).toBe('已含 2026/12/24 盤後籌碼（1/2 檔）')
+    expect(buildDailyStageMeta(fetchFailedReport).summary).toBe(
+      '已含 2026/12/24 盤後籌碼（1/2 檔）'
+    )
 
     const emptyObjCoverage = evaluateFixedClosingCoverage({
       holdings: withEtf.slice(0, 2),
@@ -587,5 +641,35 @@ describe('fixedClosingReport contract', () => {
       (b) => b.id === 'missing'
     ).items
     expect(etfOnlyMissing.some((line) => line.includes('籌碼'))).toBe(false)
+  })
+
+  it('forwards holdingsLastChangedExact, newsCollectedAt, and sameDayCorporateActions into fixedMarketNote', () => {
+    const d = '2026-12-22'
+    const report = buildFixedClosingReport({
+      dataDate: d,
+      targetDate: d,
+      expectedDataDate: d,
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' }],
+      holdingsLastChangedDate: d,
+      holdingsLastChangedExact: true,
+      closePrices: { 2330: { close: 1000, previousClose: 990, asOf: d } },
+      newsItems: [],
+      newsCollectedDate: d,
+      newsCollectedAt: '2026-12-22T18:00:00+08:00',
+      events: [],
+      sameDayCorporateActions: [
+        { date: d, title: '台積電(2330) 除息', type: 'ex-dividend', stocks: ['2330'] },
+      ],
+      eventsGeneratedDate: d,
+      eventsStatus: 'empty',
+    })
+    expect(report.fixedMarketNote.blocks.find((b) => b.id === 'news').title).toBe(
+      '跟你持股有關的新聞（收到 12/22 18:00 為止）'
+    )
+    const missing = report.fixedMarketNote.blocks.find((b) => b.id === 'missing').items
+    expect(missing).toContain(
+      '持股清單 12/22 改過，當日損益是用改過的股數、從前一天收盤價算起，不是從你的買價。'
+    )
+    expect(missing).toContain('台積電12/22 除息，漲跌和損益是跟除息前比的，股息沒有加回。')
   })
 })

@@ -50,7 +50,7 @@ describe('components/MorningNoteSection · F8 null-guard', () => {
     expect(container.textContent).toBe('')
   })
 
-  it('renders quiet day card (headline once + supporting line) when sections empty but headline exists', () => {
+  it('renders quiet day headline without claiming no events when events were not verified empty', () => {
     const { container } = render(
       <MorningNoteSection
         morningNote={{
@@ -64,14 +64,61 @@ describe('components/MorningNoteSection · F8 null-guard', () => {
         }}
       />
     )
-    // Freshness contract R4: a quiet-day note (valid note, no section rows) must render,
-    // NOT a blank — returning null here regressed the #482 API walk-back at the UI layer.
     expect(container.textContent).not.toBe('')
     expect(container.textContent).toContain('今天市場平靜')
-    // headline appears exactly once (title), never duplicated into the message line.
     expect(container.textContent.match(/今天市場平靜/g)).toHaveLength(1)
-    // a calm supporting line is shown when there is no summary/lead/fallback body.
-    expect(container.textContent).toContain('今天沒有需要特別留意的事件')
+    expect(container.textContent).not.toContain('今天沒有需要特別留意的事件')
+  })
+
+  it('D-17: never claims no events when summary exists or events are missing, and shows it only when verified empty', () => {
+    const { container, rerender } = render(
+      <MorningNoteSection
+        morningNote={{
+          headline: '甲股法說在即，乙股先看停損',
+          summary: '甲股下午兩點法說，看毛利率。',
+          sections: {
+            todayEvents: [],
+            holdingStatus: [],
+            watchlistAlerts: [],
+            announcements: [],
+          },
+        }}
+      />
+    )
+    expect(container.textContent).toContain('甲股下午兩點法說，看毛利率。')
+    expect(container.textContent).not.toContain('今天沒有需要特別留意的事件')
+
+    rerender(
+      <MorningNoteSection
+        morningNote={{
+          headline: '甲股法說在即',
+          eventsStatus: 'missing',
+          sections: {
+            todayEvents: [],
+            holdingStatus: [],
+            watchlistAlerts: [],
+            announcements: [],
+          },
+        }}
+      />
+    )
+    expect(container.textContent).not.toContain('今天沒有需要特別留意的事件')
+
+    rerender(
+      <MorningNoteSection
+        morningNote={{
+          headline: '今天市場平靜',
+          eventsStatus: 'available',
+          sections: {
+            todayEvents: [],
+            holdingStatus: [],
+            watchlistAlerts: [],
+            announcements: [],
+          },
+        }}
+      />
+    )
+    expect(container.textContent).toContain('今天沒有需要特別留意的事件，先看持倉與觀察清單即可。')
   })
 
   it('renders markdown-stripped summary cleanly when headline is absent', () => {

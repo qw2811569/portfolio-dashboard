@@ -284,8 +284,21 @@ export function MorningNoteSection({
     )
   }
 
-  const showQuietDayMessage =
-    !hasContent && !legacySummary && legacyFocusPoints.length === 0 && Boolean(legacyHeadline)
+  const eventsStatus =
+    typeof morningNote.eventsStatus === 'string'
+      ? morningNote.eventsStatus.trim().toLowerCase()
+      : ''
+  const eventsVerifiedEmpty =
+    Array.isArray(sections.todayEvents) &&
+    todayEvents.length === 0 &&
+    (morningNote.eventsChecked === true ||
+      eventsStatus === 'available' ||
+      eventsStatus === 'checked' ||
+      eventsStatus === 'ok' ||
+      (hasText(morningNote.eventsGeneratedDate) &&
+        !['missing', 'stale', 'unavailable', 'error', 'failed'].includes(eventsStatus)))
+  const showVerifiedNoEventsLine =
+    !hasContent && !legacySummary && legacyFocusPoints.length === 0 && eventsVerifiedEmpty
   const quietDayMessage = '今天沒有需要特別留意的事件，先看持倉與觀察清單即可。'
 
   // SA §6.12 handoff resolver — today events.
@@ -404,7 +417,7 @@ export function MorningNoteSection({
               legacyFocusPoints.map((point, idx) => h('li', { key: idx }, point))
             )
           ),
-        showQuietDayMessage && h('div', { style: quietDayBodyStyle }, quietDayMessage)
+        showVerifiedNoEventsLine && h('div', { style: quietDayBodyStyle }, quietDayMessage)
       ),
 
     // Today events — clickable when onHandoff is provided.

@@ -455,6 +455,26 @@ describe('generated text carries its own date', () => {
     expect(shell.textContent).not.toContain('https://example.com')
   })
 
+  it('D-17: dashboard morning note does not claim no events when events were not verified empty', () => {
+    board({
+      morningNote: {
+        date: '2026/12/22',
+        resolvedTradingDay: DAY,
+        headline: '甲股法說在即，乙股先看停損',
+        summary: '甲股下午兩點法說，看毛利率。',
+        sections: {
+          todayEvents: [],
+          holdingStatus: [],
+          watchlistAlerts: [],
+          announcements: [],
+        },
+      },
+    })
+    const shell = screen.getByTestId('dashboard-morning-note-shell')
+    expect(shell).toHaveTextContent('甲股下午兩點法說，看毛利率。')
+    expect(shell).not.toHaveTextContent('今天沒有需要特別留意的事件')
+  })
+
   it('does not let an old report speak in the headline block', () => {
     const holdingsPriceIndexState = {
       status: 'ready',

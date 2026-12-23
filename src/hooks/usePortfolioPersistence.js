@@ -1213,6 +1213,5 @@ export function usePortfolioPersistence({
     persistTargetTransaction,
     adoptCloudHoldings,
     overwriteCloudWithLocal,
-    saveManuallyMergedHoldings: overwriteCloudWithLocal,
   }
 }

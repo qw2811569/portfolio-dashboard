@@ -721,7 +721,6 @@ describe('hooks/usePortfolioPersistence.js', () => {
       dirty: false,
       conflict: null,
     })
-    expect(result.current.saveManuallyMergedHoldings).toBe(result.current.overwriteCloudWithLocal)
   })
 
   it('5xx save response keeps the old base token dirty', async () => {
@@ -1900,10 +1899,6 @@ describe('PD-33 manual conflict ownership', () => {
     ['overwriteCloudWithLocal', 'conflict', false],
     ['overwriteCloudWithLocal', 'saved', true],
     ['overwriteCloudWithLocal', 'conflict', true],
-    ['saveManuallyMergedHoldings', 'saved', false],
-    ['saveManuallyMergedHoldings', 'conflict', false],
-    ['saveManuallyMergedHoldings', 'saved', true],
-    ['saveManuallyMergedHoldings', 'conflict', true],
   ])(
     '%s %s preserves current conflict (pending render: %s)',
     async (actionName, outcome, pendingRender) => {

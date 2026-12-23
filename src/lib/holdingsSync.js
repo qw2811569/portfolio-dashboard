@@ -79,6 +79,107 @@ function resolveStorage(storage) {
   return typeof localStorage === 'undefined' ? null : localStorage
 }
 
+/**
+ * Summarize concrete per-stock differences between local and cloud holdings for the conflict banner.
+ * Caps each bucket at `limit` entries and records overflow counts.
+ * @param {unknown} localHoldings
+ * @param {unknown} cloudHoldings
+ * @param {{ limit?: number }} [options]
+ */
+export function summarizeHoldingsConflictDiff(localHoldings, cloudHoldings, { limit = 5 } = {}) {
+  const cap = Number.isInteger(limit) && limit > 0 ? limit : 5
+  /** @param {unknown} rows */
+  const toMap = (rows) => {
+    /** @type {Map<string, { code: string, name: string, qty: number | null }>} */
+    const map = new Map()
+    for (const row of Array.isArray(rows) ? rows : []) {
+      if (!isRecord(row)) continue
+      const code = String(row.code || '')
+        .trim()
+        .toUpperCase()
+      if (!code) continue
+      const name = String(row.name || code).trim() || code
+      const qty = toNullableNumber(row.qty)
+      const prev = map.get(code)
+      if (!prev) {
+        map.set(code, { code, name, qty })
+      } else {
+        const nextQty =
+          prev.qty != null && qty != null ? prev.qty + qty : (qty ?? prev.qty ?? null)
+        map.set(code, { code, name: prev.name || name, qty: nextQty })
+      }
+    }
+    return map
+  }
+  const localMap = toMap(localHoldings)
+  const cloudMap = toMap(cloudHoldings)
+  const allLocalOnly = []
+  const allCloudOnly = []
+  const allQtyChanged = []
+  for (const [code, localRow] of localMap) {
+    const cloudRow = cloudMap.get(code)
+    if (!cloudRow) {
+      allLocalOnly.push(localRow)
+    } else if (localRow.qty !== cloudRow.qty) {
+      allQtyChanged.push({
+        code,
+        name: localRow.name || cloudRow.name || code,
+        localQty: localRow.qty,
+        cloudQty: cloudRow.qty,
+      })
+    }
+  }
+  for (const [code, cloudRow] of cloudMap) {
+    if (!localMap.has(code)) allCloudOnly.push(cloudRow)
+  }
+  return {
+    localOnly: allLocalOnly.slice(0, cap),
+    localOnlyMore: Math.max(0, allLocalOnly.length - cap),
+    cloudOnly: allCloudOnly.slice(0, cap),
+    cloudOnlyMore: Math.max(0, allCloudOnly.length - cap),
+    qtyChanged: allQtyChanged.slice(0, cap),
+    qtyChangedMore: Math.max(0, allQtyChanged.length - cap),
+  }
+}
+
+/** @param {unknown} value */
+function normalizeConflictDiff(value) {
+  if (!isRecord(value)) return null
+  /** @param {unknown} list */
+  const cleanList = (list) =>
+    (Array.isArray(list) ? list : [])
+      .filter(isRecord)
+      .map((item) => {
+        const code = String(item.code || '').trim()
+        if (!code) return null
+        const name = String(item.name || code).trim() || code
+        if ('localQty' in item || 'cloudQty' in item) {
+          return {
+            code,
+            name,
+            localQty: toNullableNumber(item.localQty),
+            cloudQty: toNullableNumber(item.cloudQty),
+          }
+        }
+        return { code, name, qty: toNullableNumber(item.qty) }
+      })
+      .filter(Boolean)
+  const localOnly = cleanList(value.localOnly)
+  const cloudOnly = cleanList(value.cloudOnly)
+  const qtyChanged = cleanList(value.qtyChanged)
+  const localOnlyMore = Math.max(0, toNullableNumber(value.localOnlyMore) ?? 0)
+  const cloudOnlyMore = Math.max(0, toNullableNumber(value.cloudOnlyMore) ?? 0)
+  const qtyChangedMore = Math.max(0, toNullableNumber(value.qtyChangedMore) ?? 0)
+  return {
+    localOnly,
+    localOnlyMore,
+    cloudOnly,
+    cloudOnlyMore,
+    qtyChanged,
+    qtyChangedMore,
+  }
+}
+
 /** @param {unknown} value */
 function normalizeConflict(value) {
   if (!isRecord(value)) return null
@@ -87,6 +188,7 @@ function normalizeConflict(value) {
   }
   const cloudCount = toNullableNumber(value.cloudCount)
   const localCount = toNullableNumber(value.localCount)
+  const diff = normalizeConflictDiff(value.diff)
   return {
     kind: value.kind,
     cloudVersion: toOpaqueVersion(value.cloudVersion),
@@ -94,6 +196,7 @@ function normalizeConflict(value) {
     detectedAt: String(value.detectedAt || ''),
     ...(cloudCount != null ? { cloudCount } : {}),
     ...(localCount != null ? { localCount } : {}),
+    ...(diff ? { diff } : {}),
   }
 }
 
@@ -217,9 +320,15 @@ function createConflictMeta({
   now,
   cloudCount = null,
   localCount = null,
+  localHoldings = null,
+  cloudHoldings = null,
 }) {
   const normalizedCloudCount = toNullableNumber(cloudCount)
   const normalizedLocalCount = toNullableNumber(localCount)
+  const diff =
+    Array.isArray(localHoldings) && Array.isArray(cloudHoldings)
+      ? summarizeHoldingsConflictDiff(localHoldings, cloudHoldings)
+      : null
   return {
     schemaVersion: HOLDINGS_SYNC_SCHEMA_VERSION,
     baseVersion: syncMeta?.baseVersion ?? toOpaqueVersion(cloudVersion),
@@ -232,6 +341,7 @@ function createConflictMeta({
       detectedAt: String(now || ''),
       ...(normalizedCloudCount != null ? { cloudCount: normalizedCloudCount } : {}),
       ...(normalizedLocalCount != null ? { localCount: normalizedLocalCount } : {}),
+      ...(diff ? { diff } : {}),
     },
   }
 }
@@ -313,6 +423,8 @@ export function arbitrateHoldingsBootstrap({
       cloudFingerprint,
       kind: 'migration',
       now,
+      localHoldings,
+      cloudHoldings,
     })
     return {
       decision: 'conflict',
@@ -391,6 +503,8 @@ export function arbitrateHoldingsBootstrap({
     cloudFingerprint,
     kind: 'concurrent',
     now,
+    localHoldings,
+    cloudHoldings,
   })
   return {
     decision: 'conflict',
@@ -500,6 +614,8 @@ async function reconcileHoldingsVersionConflict({
     cloudFingerprint,
     kind: sameVersion ? 'shrink' : 'concurrent',
     now,
+    localHoldings: holdings,
+    cloudHoldings: cloud.holdings,
     ...(sameVersion ? { cloudCount: cloud.holdings.length, localCount: holdings.length } : {}),
   })
   writeHoldingsSyncMeta(portfolioId, conflictMeta, storage)

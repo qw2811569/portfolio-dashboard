@@ -8,6 +8,7 @@ import {
   overwriteCloudHoldingsWithLocal,
   saveVersionedHoldings,
   stableHashHoldingsForCloudSync,
+  summarizeHoldingsConflictDiff,
   writeHoldingsPreMigrationBackup,
 } from '../../src/lib/holdingsSync.js'
 
@@ -483,5 +484,30 @@ describe('lib/holdingsSync.js same-version 409 shrink & post-empty buy (C-fix-11
       status: 'conflict',
       meta: { conflict: { kind: 'concurrent' } },
     })
+  })
+
+  it('summarizes local-only, cloud-only, and qty-changed rows capped at 5 per bucket', () => {
+    const local = [
+      ...['9901', '9902', '9903', '9904', '9905', '9906', '9907'].map((code) => ({
+        code,
+        name: `本${code}`,
+        qty: 1000,
+      })),
+      { code: '2330', name: '台積電', qty: 2000 },
+    ]
+    const cloud = [
+      { code: '9910', name: '雲9910', qty: 500 },
+      { code: '2330', name: '台積電', qty: 1000 },
+    ]
+    const diff = summarizeHoldingsConflictDiff(local, cloud)
+    expect(diff.localOnly).toHaveLength(5)
+    expect(diff.localOnlyMore).toBe(2)
+    expect(diff.cloudOnly).toEqual([{ code: '9910', name: '雲9910', qty: 500 }])
+    expect(diff.qtyChanged).toEqual([
+      { code: '2330', name: '台積電', localQty: 2000, cloudQty: 1000 },
+    ])
+
+    const arb = arbitrate({ cloudVersion: 'cloud-v2', localHoldings: local, cloudHoldings: cloud, syncMeta: syncedMeta({ dirty: true }) })
+    expect(arb.nextMeta.conflict.diff).toEqual(diff)
   })
 })

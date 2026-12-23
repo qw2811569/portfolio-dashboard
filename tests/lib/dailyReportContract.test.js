@@ -12,6 +12,8 @@ import {
   isDiagnosticDailyReport,
   isExportableDailyReport,
   isFullUsableDailyReport,
+  isNewerVersionOfSameReport,
+  isSameDailyReportVersion,
   isSummaryUsableDailyReport,
   isUsableDailyReport,
   selectLatestDailyReport,
@@ -799,6 +801,69 @@ describe('lib/dailyReportContract.js', () => {
         },
       }
       expect(getReportUsableTier(splitBatch)).toBe(DAILY_REPORT_USABLE_TIER.FULL)
+    })
+
+    it('compares stage and generatedAt for same-id reports in either order', () => {
+      const prelim = {
+        id: 501,
+        marketDate: '2026-12-23',
+        analysisStage: 't0-preliminary',
+        analysisStatus: 'partial',
+        reportFormat: 'fixed',
+        fixedMarketNote: { schemaVersion: 1, kind: 'closing', dataDate: '2026-12-23', blocks: [{}] },
+        generatedAt: '2026-12-23T14:35:00.000Z',
+      }
+      const prelimNewer = {
+        ...prelim,
+        generatedAt: '2026-12-23T14:50:00.000Z',
+      }
+      const confirmed = {
+        ...prelim,
+        analysisStage: 't1-confirmed',
+        analysisStatus: 'succeeded',
+        generatedAt: '2026-12-23T14:55:00.000Z',
+      }
+
+      expect(isNewerVersionOfSameReport(confirmed, prelim)).toBe(true)
+      expect(isNewerVersionOfSameReport(prelim, confirmed)).toBe(false)
+      expect(isNewerVersionOfSameReport(prelimNewer, prelim)).toBe(true)
+      expect(isNewerVersionOfSameReport(prelim, prelimNewer)).toBe(false)
+      expect(isNewerVersionOfSameReport({ ...confirmed, id: 502 }, prelim)).toBe(false)
+
+      expect(isSameDailyReportVersion(confirmed, { ...confirmed })).toBe(true)
+      expect(isSameDailyReportVersion(confirmed, prelim)).toBe(false)
+      expect(isSameDailyReportVersion(prelimNewer, prelim)).toBe(false)
+      expect(isSameDailyReportVersion(confirmed, { ...confirmed, id: 502 })).toBe(false)
+
+      // selectLatestDailyReport keeps newer version regardless of input order
+      expect(
+        selectLatestDailyReport({
+          dailyReport: prelim,
+          history: [confirmed],
+          requiredLevel: 'summary',
+        })?.analysisStage
+      ).toBe('t1-confirmed')
+      expect(
+        selectLatestDailyReport({
+          dailyReport: confirmed,
+          history: [prelim],
+          requiredLevel: 'summary',
+        })?.analysisStage
+      ).toBe('t1-confirmed')
+      expect(
+        selectLatestDailyReport({
+          dailyReport: prelim,
+          history: [prelimNewer],
+          requiredLevel: 'summary',
+        })?.generatedAt
+      ).toBe('2026-12-23T14:50:00.000Z')
+      expect(
+        selectLatestDailyReport({
+          dailyReport: prelimNewer,
+          history: [prelim],
+          requiredLevel: 'summary',
+        })?.generatedAt
+      ).toBe('2026-12-23T14:50:00.000Z')
     })
   })
 })

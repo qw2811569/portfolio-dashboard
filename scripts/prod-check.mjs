@@ -64,6 +64,13 @@ function expectedDate(now, job) {
   return day(ms)
 }
 
+function confirmExpectedDate(now) {
+  let ms = now - (23 * 60 + 10) * 60000
+  const weekday = () => new Date(day(ms)).getUTCDay()
+  while ([0, 6].includes(weekday()) || isMarketHoliday(day(ms))) ms -= dayMs
+  return day(ms)
+}
+
 // A single CLI budget includes module startup. Reserve one second for reporting.
 const deadline = 14000
 const remaining = () => Math.max(0, Math.ceil(deadline - performance.now()))
@@ -850,6 +857,26 @@ async function warmCoverage(data, today, now) {
   }
 }
 
+function isNonNegativeFiniteNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+function formatStuckPreliminaryDetail(rows) {
+  const rowWithCoverage = (Array.isArray(rows) ? rows : []).find((row) => {
+    const cov = row?.dataCoverage
+    return (
+      cov &&
+      isNonNegativeFiniteNumber(cov.closeCoveredCount) &&
+      isNonNegativeFiniteNumber(cov.closeExpectedCount) &&
+      isNonNegativeFiniteNumber(cov.chipsCoveredCount) &&
+      isNonNegativeFiniteNumber(cov.chipsExpectedCount)
+    )
+  })
+  if (!rowWithCoverage) return '收盤分析停在收盤版，22:55 沒有補成確認版'
+  const cov = rowWithCoverage.dataCoverage
+  return `收盤分析停在收盤版（收盤 ${cov.closeCoveredCount}/${cov.closeExpectedCount} 檔、籌碼 ${cov.chipsCoveredCount}/${cov.chipsExpectedCount} 檔），22:55 沒有補成確認版`
+}
+
 // Start local reads alongside the health, log and isolated store probes. Publish
 // a value only after the entire item is known (null means completed but empty).
 async function readData(data, today, values, now) {
@@ -873,11 +900,38 @@ async function readData(data, today, values, now) {
     'page-daily': async () => {
       const rows = (await json(file('analysis-history-index.json')))?.reports
       if (!Array.isArray(rows)) return null
-      return maxDate(
-        rows.map((row) =>
-          dateOf(row?.finmindConfirmation?.expectedMarketDate ?? row?.expectedMarketDate, today)
+      const dated = rows
+        .filter(
+          (row) =>
+            row &&
+            row._diagnosticOnly !== true &&
+            !['failed', 'pending', 'running'].includes(row.analysisStatus)
         )
-      )
+        .map((row) => ({
+          row,
+          date: dateOf(
+            row?.finmindConfirmation?.expectedMarketDate ??
+              row?.fixedMarketNote?.dataDate ??
+              row?.expectedMarketDate ??
+              row?.marketDate ??
+              (typeof row?.date === 'string' ? row.date.replaceAll('/', '-') : undefined),
+            today
+          ),
+        }))
+        .filter((item) => Boolean(item.date))
+      const latest = maxDate(dated.map((item) => item.date))
+      if (!latest) return { latest: null, stuckPreliminary: false }
+      const confirmDue = confirmExpectedDate(now)
+      const latestRows = dated.filter((item) => item.date === latest).map((item) => item.row)
+      const stuckPreliminary =
+        latest === confirmDue &&
+        latestRows.length > 0 &&
+        latestRows.every((row) => row.analysisStage === 't0-preliminary')
+      return {
+        latest,
+        stuckPreliminary,
+        stuckDetail: stuckPreliminary ? formatStuckPreliminaryDetail(latestRows) : '',
+      }
     },
     'page-chips': () => newest('chips-snapshot'),
     tdcc: async () => {
@@ -888,7 +942,41 @@ async function readData(data, today, values, now) {
       }
     },
     'page-news': () => field('news-feed/latest.json', 'collectedAt'),
-    'morning-note': () => newest('snapshot/morning-note'),
+    'morning-note': async () => {
+      const latest = await newest('snapshot/morning-note')
+      if (!latest) return null
+      const saved = await json(file(`snapshot/morning-note/${latest}.json`))
+      if (!saved || typeof saved !== 'object' || Array.isArray(saved))
+        return { latest, status: 'empty', detail: '晨報檔無法讀取' }
+      if (saved.status === 'failed') return { latest, status: 'empty', detail: '最新晨報產出失敗' }
+      const portfolios = saved.portfolios
+      if (!portfolios || typeof portfolios !== 'object' || Array.isArray(portfolios))
+        return { latest, status: 'empty', detail: '最新晨報沒有可用內容' }
+      const ownerNote = portfolios.me
+      const hasUsableOwner = (() => {
+        if (!ownerNote || typeof ownerNote !== 'object' || Array.isArray(ownerNote)) return false
+        if (['failed', 'missing'].includes(String(ownerNote.staleStatus || '').trim())) return false
+        if (Array.isArray(ownerNote.blocks) && ownerNote.blocks.length > 0) return true
+        if (
+          [ownerNote.headline, ownerNote.summary, ownerNote.lead].some(
+            (t) => typeof t === 'string' && t.trim()
+          )
+        )
+          return true
+        return Boolean(
+          ownerNote.sections &&
+          typeof ownerNote.sections === 'object' &&
+          !Array.isArray(ownerNote.sections) &&
+          Object.values(ownerNote.sections).some((v) =>
+            Array.isArray(v)
+              ? v.length > 0
+              : Boolean(v && typeof v === 'object' && Object.keys(v).length > 0)
+          )
+        )
+      })()
+      if (!hasUsableOwner) return { latest, status: 'empty', detail: '最新晨報沒有可用內容' }
+      return { latest, status: null, detail: '' }
+    },
     'daily-events': async () => {
       const saved = await json(file('daily-events/latest.json'))
       return {
@@ -1037,7 +1125,24 @@ async function check(data, logs, now) {
   const benchmark = due('daily-snapshot', 'benchmark-lane-verify')
   add('benchmark', '大盤比較快照與驗證', values.benchmark, benchmark)
   const analysis = due('generate-daily-analysis', 'confirm-daily-report')
-  add('page-daily', '收盤分析', values['page-daily'], analysis)
+  const dailyValue = values['page-daily']
+  if (dailyValue?.stuckPreliminary) {
+    add(
+      'page-daily',
+      '收盤分析',
+      dailyValue.latest,
+      analysis,
+      dailyValue.stuckDetail || '收盤分析停在收盤版，22:55 沒有補成確認版',
+      'stale'
+    )
+  } else {
+    add(
+      'page-daily',
+      '收盤分析',
+      dailyValue && typeof dailyValue === 'object' ? dailyValue.latest : dailyValue,
+      analysis
+    )
+  }
   add('page-chips', '籌碼頁', values['page-chips'], due('collect-chips'))
   // Chips collection and on-demand reads can reuse the TDCC cache for 24 h.
   // No weekly deadline, but degraded reads reject data past the weekly age limit.
@@ -1053,7 +1158,15 @@ async function check(data, logs, now) {
   )
   add('page-news', '持倉新聞', values['page-news'], due('collect-news'))
   page('news-live', '即時公告與事件日曆', 'news-live')
-  add('morning-note', '晨報', values['morning-note'], due('morning-note'))
+  const morningNote = values['morning-note']
+  add(
+    'morning-note',
+    '晨報',
+    morningNote ? morningNote.latest ?? null : morningNote,
+    due('morning-note'),
+    morningNote?.detail ?? '',
+    morningNote?.status ?? null
+  )
   // A fresh file can still cover nobody. Judge the roster and the fetches, never the timestamp alone.
   const events = values['daily-events']
   const eventGap = !events?.latest

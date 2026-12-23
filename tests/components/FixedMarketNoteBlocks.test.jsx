@@ -1,0 +1,150 @@
+// @vitest-environment jsdom
+import { createElement as h } from 'react'
+import { cleanup, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
+import { buildFixedMarketNote } from '../../src/lib/fixedMarketNote.js'
+import { FixedMarketNoteBlocks } from '../../src/components/reports/FixedMarketNoteBlocks.jsx'
+
+afterEach(() => cleanup())
+
+function makeNote(overrides = {}) {
+  return buildFixedMarketNote({
+    kind: 'morning',
+    dataDate: '2026-12-22',
+    complianceMode: 'retail',
+    holdings: [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
+      { code: '2317', name: '鴻海', qty: 1000, cost: 200, type: '股票' },
+    ],
+    holdingsLastChangedDate: '2026-12-01',
+    closePrices: {
+      2330: { close: 1020, previousClose: 1000 },
+      2317: { close: 190, previousClose: 200 },
+    },
+    chips: {
+      2330: { verdict: '偏多', reason: '外資買超' },
+      2317: { verdict: '偏空', reason: '外資賣超' },
+    },
+    previousChips: {
+      2330: { verdict: '偏多', reason: '外資買超' },
+      2317: { verdict: '偏多', reason: '外資買超' },
+    },
+    valuations: {
+      2330: { lowerBound: 700, upperBound: 1000, confidence: 'high' },
+    },
+    newsItems: [
+      {
+        title: '台積電新聞標題 - 經濟日報',
+        link: 'https://example.com/2330',
+        qualityTier: 'clean',
+        publishedAt: '2026-12-22T09:00:00+08:00',
+        relatedStocks: ['2330'],
+        source: 'rss-udn',
+      },
+    ],
+    events: [{ date: '2026-12-23', title: '重要總經公告', impact: 'high', catalystType: 'macro' }],
+    eventsStatus: 'ok',
+    ...overrides,
+  })
+}
+
+describe('FixedMarketNoteBlocks', () => {
+  it('renders null for invalid payloads', () => {
+    const { container } = render(h(FixedMarketNoteBlocks, { note: null }))
+    expect(container.textContent).toBe('')
+  })
+
+  it('renders all block types in order with safe links and no red colors', () => {
+    const { container } = render(h(FixedMarketNoteBlocks, { note: makeNote() }))
+    expect(screen.getByTestId('fixed-market-note-blocks-summary')).toHaveTextContent('2/2 檔有報價')
+    expect(screen.getByTestId('fixed-market-note-blocks-stats')).toHaveTextContent('當日損益')
+    expect(screen.getByTestId('fixed-market-note-blocks-holdings-stale')).toHaveTextContent(
+      '持股清單停在 12/1'
+    )
+    expect(screen.getByTestId('fixed-market-note-blocks-top-movers')).toHaveTextContent('台積電')
+    expect(screen.getByTestId('fixed-market-note-blocks-chips-flips')).toHaveTextContent('鴻海')
+    expect(screen.getByTestId('fixed-market-note-blocks-valuation-outliers')).toHaveTextContent(
+      '高於上緣 2%'
+    )
+    const link = screen.getByRole('link', { name: '台積電新聞標題' })
+    expect(link).toHaveAttribute('href', 'https://example.com/2330')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(screen.getByTestId('fixed-market-note-blocks-events')).toHaveTextContent('重要總經公告')
+    expect(screen.getByTestId('fixed-market-note-blocks-missing')).toHaveTextContent('這份缺什麼')
+    expect(container.innerHTML).not.toMatch(/#ff0000|rgb\(255,\s*0,\s*0\)|var\(--danger\)/i)
+  })
+
+  it('suppresses tables and links when viewMode is insider-compressed', () => {
+    const { container } = render(
+      h(FixedMarketNoteBlocks, { note: makeNote(), viewMode: 'insider-compressed' })
+    )
+    expect(container.textContent).not.toContain('台積電')
+    expect(container.textContent).not.toContain('鴻海')
+    expect(container.textContent).toContain('這個組合只看合計，不列個股明細。')
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(screen.queryByRole('link')).toBeNull()
+  })
+
+  it('never renders unsafe href even if handed a tampered block', () => {
+    const note = makeNote()
+    note.blocks
+      .find((b) => b.id === 'news')
+      .items.push({
+        code: '2330',
+        stockName: '台積電',
+        title: '壞連結',
+        url: 'javascript:alert(1)',
+        source: 'bad',
+      })
+    render(h(FixedMarketNoteBlocks, { note }))
+    expect(screen.queryByRole('link', { name: '壞連結' })).toBeNull()
+    expect(screen.getByTestId('fixed-market-note-blocks-news')).toHaveTextContent('壞連結')
+  })
+
+  it('adds explicit column-count class names so only 5-column tables stack chips on mobile', () => {
+    render(h(FixedMarketNoteBlocks, { note: makeNote() }))
+    const topTable = screen
+      .getByTestId('fixed-market-note-blocks-top-movers')
+      .querySelector('table')
+    const flipsTable = screen
+      .getByTestId('fixed-market-note-blocks-chips-flips')
+      .querySelector('table')
+    const valTable = screen
+      .getByTestId('fixed-market-note-blocks-valuation-outliers')
+      .querySelector('table')
+
+    expect(topTable).toHaveClass('fixed-note-table', 'is-cols-5')
+    expect(flipsTable).toHaveClass('fixed-note-table', 'is-cols-4')
+    expect(flipsTable).not.toHaveClass('is-cols-5')
+    expect(valTable).toHaveClass('fixed-note-table', 'is-cols-4')
+    expect(valTable).not.toHaveClass('is-cols-5')
+  })
+
+  it('drops malformed stats or table blocks and tolerates numeric dataDate without crashing', () => {
+    const note = {
+      schemaVersion: 1,
+      kind: 'closing',
+      dataDate: 20261224,
+      blocks: [
+        { id: 'summary', type: 'summary', text: '正常摘要仍在' },
+        { id: 'stats-bad', type: 'stats', items: [null] },
+        {
+          id: 'stats-mixed',
+          type: 'stats',
+          items: [null, { key: 'pnl', label: '當日損益', value: '+1,000', tone: 'positive' }],
+        },
+        { id: 'table-bad', type: 'table', title: '壞表', columns: [null, '個股'], rows: [['x', 'y']] },
+      ],
+    }
+
+    render(h(FixedMarketNoteBlocks, { note }))
+    expect(screen.getByTestId('fixed-market-note-blocks')).toHaveAttribute(
+      'data-note-date',
+      '20261224'
+    )
+    expect(screen.getByTestId('fixed-market-note-blocks-summary')).toHaveTextContent('正常摘要仍在')
+    expect(screen.queryByTestId('fixed-market-note-blocks-stats-bad')).toBeNull()
+    expect(screen.getByTestId('fixed-market-note-blocks-stats-mixed')).toHaveTextContent('當日損益')
+    expect(screen.queryByTestId('fixed-market-note-blocks-table-bad')).toBeNull()
+  })
+})

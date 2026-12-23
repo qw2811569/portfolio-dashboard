@@ -319,6 +319,57 @@ describe('lib/dailyReportRuntimeSelection.js', () => {
     expect(result?.id).toBe(59)
     expect(result?.marketDate).toBe('2026-05-14')
   })
+
+  it('prefers the newer stage or generatedAt when dailyReport and history share the same id', () => {
+    const prelim = {
+      id: 501,
+      marketDate: '2026-12-23',
+      reportFormat: 'fixed',
+      fixedMarketNote: { schemaVersion: 1, kind: 'closing', dataDate: '2026-12-23', blocks: [{}] },
+      analysisStage: 't0-preliminary',
+      analysisStatus: 'partial',
+      generatedAt: '2026-12-23T14:35:00.000Z',
+    }
+    const prelimRefreshed = {
+      ...prelim,
+      generatedAt: '2026-12-23T14:50:00.000Z',
+    }
+    const confirmed = {
+      ...prelim,
+      analysisStage: 't1-confirmed',
+      analysisStatus: 'succeeded',
+      generatedAt: '2026-12-23T14:55:00.000Z',
+    }
+
+    expect(
+      resolveRuntimeDailyReport({
+        dailyReport: prelim,
+        history: [confirmed],
+        normalizeDailyReportEntry: (value) => value,
+      })?.analysisStage
+    ).toBe('t1-confirmed')
+    expect(
+      resolveRuntimeDailyReport({
+        dailyReport: confirmed,
+        history: [prelim],
+        normalizeDailyReportEntry: (value) => value,
+      })?.analysisStage
+    ).toBe('t1-confirmed')
+    expect(
+      resolveRuntimeDailyReport({
+        dailyReport: prelim,
+        history: [prelimRefreshed],
+        normalizeDailyReportEntry: (value) => value,
+      })?.generatedAt
+    ).toBe('2026-12-23T14:50:00.000Z')
+    expect(
+      resolveRuntimeDailyReport({
+        dailyReport: prelimRefreshed,
+        history: [prelim],
+        normalizeDailyReportEntry: (value) => value,
+      })?.generatedAt
+    ).toBe('2026-12-23T14:50:00.000Z')
+  })
 })
 
 describe('resolveLastClosedTradingDay', () => {

@@ -389,4 +389,23 @@ describe('renderMorningNotePlainText', () => {
     const result = buildTodayEvents(events, [], '2026/03/29')
     expect(result.map((e) => e.title)).toEqual(['ISO event', 'slash event'])
   })
+
+  it('delegates renderMorningNotePlainText to fixed-format blocks when schemaVersion and blocks exist', () => {
+    const text = renderMorningNotePlainText({
+      resolvedTradingDay: '2026-12-23',
+      isFallback: false,
+      schemaVersion: 1,
+      kind: 'morning',
+      dataDate: '2026-12-22',
+      blocks: [
+        { id: 'summary', type: 'summary', text: '2/2 檔有報價，沒有用 AI。' },
+        { id: 'missing', type: 'list', title: '這份缺什麼', items: ['缺少新聞資料。'] },
+      ],
+    })
+
+    expect(text).toContain('每日交易備忘 — 12/23')
+    expect(text).toContain('2/2 檔有報價，沒有用 AI。')
+    expect(text).toContain('── 這份缺什麼 ──')
+    expect(text).toContain('- 缺少新聞資料。')
+  })
 })

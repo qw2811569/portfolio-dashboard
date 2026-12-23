@@ -224,6 +224,7 @@ export async function executeJob(job, ctx) {
         const result = await generateDailyAnalyses({
           now,
           logger,
+          mode: 'fixed',
           fetchImpl: internalFetch,
           loadLatestSnapshot: async (opts) => {
             const snapshot = await loadLatestLocalStorageSnapshot(opts)
@@ -236,6 +237,7 @@ export async function executeJob(job, ctx) {
           result.results.some(
             (row) =>
               row.reason === 'already_generated' ||
+              row.reason === 'existing_report_better' ||
               (['generated', 'retried'].includes(row.status) &&
                 ['succeeded', 'partial'].includes(row.analysisStatus))
           )

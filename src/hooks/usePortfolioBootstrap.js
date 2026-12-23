@@ -7,6 +7,7 @@ import { useEffect } from 'react'
 import { CLOUD_SYNC_TTL, OWNER_PORTFOLIO_ID } from '../constants.js'
 import { APP_BOOTSTRAP_PHASE_COPY } from '../lib/appMessages.js'
 import { API_ENDPOINTS } from '../lib/apiEndpoints.js'
+import { isSameDailyReportVersion } from '../lib/dailyReportContract.js'
 import { resolveRuntimeDailyReport } from '../lib/dailyReportRuntimeSelection.js'
 import {
   arbitrateHoldingsBootstrap,
@@ -547,7 +548,7 @@ export function usePortfolioBootstrap({
           })
           if (
             nextDailyReport &&
-            (!snapshot.dailyReport || nextDailyReport.id !== snapshot.dailyReport?.id)
+            !isSameDailyReportVersion(nextDailyReport, snapshot.dailyReport)
           ) {
             savePortfolioData(pid, 'daily-report-v1', nextDailyReport)
             if (isStillActivePortfolio(pid)) {

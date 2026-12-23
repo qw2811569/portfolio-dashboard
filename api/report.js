@@ -29,6 +29,8 @@ import { valueHoldingsFromCloseSnapshot } from '../src/lib/closeSnapshotValuatio
 import { isSkippedClosePriceInstrument } from '../src/lib/instrumentTypes.js'
 import { resolveLastTradingDayKey } from '../src/lib/market.js'
 import { toNullableNumber } from '../src/lib/numericUtils.js'
+import { FIXED_NO_AI_COPY, isFixedFormatDailyReport } from '../src/lib/fixedClosingReport.js'
+import { renderFixedMarketNotePlainText } from '../src/lib/fixedMarketNote.js'
 import {
   formatUnitCostForText,
   getHoldingDisplayMetric,
@@ -540,7 +542,16 @@ async function handler(req, res) {
         const reportPnlText =
           reportPnl == null ? '—（資料缺失）' : `${reportPnl >= 0 ? '+' : ''}${reportPnl}`
         html += `<h3>【${esc(report.date)} ${esc(report.time)}】損益${reportPnlText}</h3>`
-        if (report.aiInsight) html += `<p>${esc(report.aiInsight)}</p>`
+        if (isFixedFormatDailyReport(report)) {
+          const fixedText =
+            String(report.plainText || '').trim() ||
+            renderFixedMarketNotePlainText(report.fixedMarketNote) ||
+            String(report.summary || '').trim()
+          html += `<p><strong>${esc(FIXED_NO_AI_COPY)}</strong></p>`
+          if (fixedText) html += `<pre>${esc(fixedText)}</pre>`
+        } else if (report.aiInsight) {
+          html += `<p>${esc(report.aiInsight)}</p>`
+        }
         html += '<hr>'
       })
     }

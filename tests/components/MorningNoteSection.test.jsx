@@ -375,4 +375,130 @@ describe('components/MorningNoteSection · F8 null-guard', () => {
     expect(screen.getByText('每日交易備忘 — 截至 6/12')).toBeInTheDocument()
     expect(screen.queryByText(/2026\/06\/14/)).not.toBeInTheDocument()
   })
+
+  it('renders fixed-format blocks and flags outdated fallback dates explicitly', () => {
+    render(
+      <MorningNoteSection
+        morningNote={{
+          format: 'fixed-blocks',
+          schemaVersion: 1,
+          kind: 'morning',
+          dataDate: '2026-12-18',
+          marketDate: '2026-12-21',
+          requestedTradingDay: '2026-12-22',
+          resolvedTradingDay: '2026-12-21',
+          isFallback: true,
+          staleStatus: 'fresh',
+          blocks: [
+            { id: 'summary', type: 'summary', text: '2/2 檔有報價，沒有用 AI。' },
+            {
+              id: 'stats',
+              type: 'stats',
+              coverage: '2/2 檔有報價',
+              items: [
+                {
+                  key: 'dayPnl',
+                  label: '當日損益',
+                  value: '+1,000',
+                  rawValue: 1000,
+                  note: '+1.00%',
+                  rawPct: 1,
+                  tone: 'positive',
+                },
+              ],
+            },
+          ],
+        }}
+      />
+    )
+
+    expect(screen.getByTestId('morning-note-outdated-notice')).toHaveTextContent(
+      '這份是 12/21 的晨報（資料日 12/18），12/22 的還沒產生。'
+    )
+    expect(screen.getByTestId('fixed-market-note-blocks-summary')).toHaveTextContent(
+      '2/2 檔有報價，沒有用 AI。'
+    )
+    expect(screen.getByTestId('fixed-market-note-blocks-stats')).toHaveTextContent('+1,000')
+  })
+
+  it('shows exact missing day before 08:30 and hides outdated notice on holidays, missing requestedTradingDay, or temporary load errors', () => {
+    const baseFixed = {
+      format: 'fixed-blocks',
+      schemaVersion: 1,
+      kind: 'morning',
+      dataDate: '2026-12-22',
+      marketDate: '2026-12-23',
+      resolvedTradingDay: '2026-12-23',
+      isFallback: true,
+      staleStatus: 'fresh',
+      blocks: [{ id: 'summary', type: 'summary', text: '2/2 檔有報價，沒有用 AI。' }],
+    }
+
+    const { rerender } = render(
+      <MorningNoteSection morningNote={{ ...baseFixed, requestedTradingDay: '2026-12-24' }} />
+    )
+    expect(screen.getByTestId('morning-note-outdated-notice')).toHaveTextContent(
+      '這份是 12/23 的晨報（資料日 12/22），12/24 的還沒產生。'
+    )
+
+    // Holiday 12/25: expected trading day is 12/24 -> viewing 12/24 note is NOT outdated
+    rerender(
+      <MorningNoteSection
+        morningNote={{
+          ...baseFixed,
+          dataDate: '2026-12-23',
+          marketDate: '2026-12-24',
+          resolvedTradingDay: '2026-12-24',
+          requestedTradingDay: '2026-12-25',
+        }}
+      />
+    )
+    expect(screen.queryByTestId('morning-note-outdated-notice')).not.toBeInTheDocument()
+
+    // Missing requestedTradingDay -> hide notice
+    rerender(<MorningNoteSection morningNote={{ ...baseFixed, requestedTradingDay: undefined }} />)
+    expect(screen.queryByTestId('morning-note-outdated-notice')).not.toBeInTheDocument()
+
+    // Temporary load error -> hide notice
+    rerender(
+      <MorningNoteSection
+        morningNote={{
+          ...baseFixed,
+          requestedTradingDay: '2026-12-24',
+          loadAvailability: 'temporarily-unavailable',
+        }}
+      />
+    )
+    expect(screen.queryByTestId('morning-note-outdated-notice')).not.toBeInTheDocument()
+  })
+
+  it('suppresses per-stock fixed blocks in insider-compressed mode', () => {
+    const { container } = render(
+      <MorningNoteSection
+        viewMode="insider-compressed"
+        morningNote={{
+          format: 'fixed-blocks',
+          schemaVersion: 1,
+          kind: 'morning',
+          dataDate: '2026-12-22',
+          resolvedTradingDay: '2026-12-23',
+          staleStatus: 'fresh',
+          blocks: [
+            { id: 'summary', type: 'summary', text: '2/2 檔有報價，沒有用 AI。' },
+            {
+              id: 'top-movers',
+              type: 'table',
+              title: '影響最大的六檔',
+              columns: ['股票'],
+              rows: [['台積電']],
+              emptyText: '沒有。',
+            },
+          ],
+        }}
+      />
+    )
+
+    expect(container.textContent).not.toContain('台積電')
+    expect(container.textContent).toContain('這個組合只看合計，不列個股明細。')
+  })
 })

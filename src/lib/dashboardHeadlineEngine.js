@@ -5,6 +5,7 @@
 // See docs/decisions/2026-06-03-daily-surface-selector.md §7 + Section 1.
 import { quoteDayWord } from './dayValuation.js'
 import { selectLatestDailyReport } from './dailyReportContract.js'
+import { isFixedFormatDailyReport } from './fixedClosingReport.js'
 import { parseNullablePercent, roundForSignedDisplay } from './numericUtils.js'
 import { admitHoldingsPriceIndex } from './holdingsPriceIndexAdmission.js'
 import {
@@ -337,8 +338,10 @@ function resolveReturns({ holdingsPriceIndex = null } = {}) {
 function resolveRecentClaim({ dailyReport = null, analysisHistory = [] } = {}) {
   const report = asRecord(
     selectLatestDailyReport({
-      dailyReport,
-      history: analysisHistory,
+      dailyReport: isFixedFormatDailyReport(dailyReport) ? null : dailyReport,
+      history: (Array.isArray(analysisHistory) ? analysisHistory : []).filter(
+        (entry) => !isFixedFormatDailyReport(entry)
+      ),
       requiredLevel: 'summary',
     })
   )

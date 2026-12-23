@@ -324,7 +324,17 @@ it.each(['deep-scan', 'server-health'])(
     const date = '2026-12-11'
     put('close-price/' + date + '.json', { date })
     put('snapshot/daily-manifest/2026-12-13.json', { snapshotDate: '2026-12-13' })
-    put('snapshot/morning-note/' + date + '.json', { marketDate: date, status: 'fresh' })
+    put('snapshot/morning-note/' + date + '.json', {
+      marketDate: date,
+      status: 'fresh',
+      portfolios: {
+        me: {
+          format: 'fixed-blocks',
+          staleStatus: 'fresh',
+          blocks: [{ id: 'summary', type: 'summary', text: '1/1 檔有報價。' }],
+        },
+      },
+    })
     put('analysis-history-index.json', {
       reports: [{ expectedMarketDate: date, analysisStatus: 'succeeded' }],
     })
@@ -338,6 +348,28 @@ it.each(['deep-scan', 'server-health'])(
     expect(fetch).not.toHaveBeenCalled()
   }
 )
+it.each([
+  ['missing portfolios', { status: 'fresh' }],
+  [
+    'owner failed while second portfolio is fresh',
+    {
+      status: 'fresh',
+      portfolios: {
+        me: { staleStatus: 'failed', blocks: [] },
+        second: {
+          staleStatus: 'fresh',
+          blocks: [{ id: 'summary', type: 'summary', text: '1/1 檔有報價。' }],
+        },
+      },
+    },
+  ],
+])('server-health fails morning-note when %s', async (_, saved) => {
+  const date = '2026-12-11'
+  put('snapshot/morning-note/' + date + '.json', { marketDate: date, ...saved })
+  await executeJob('server-health', { now, root, day })
+  const { checks } = JSON.parse(read('server-health/' + day + '.json'))
+  expect(checks.find((item) => item.id === 'morning-note').status).toBe('fail')
+})
 it.each([
   ['no roster', { stockCodes: [] }],
   ['no usable fetch', { stockCodes: [code], stats: { finmindAttempted: 1, finmindFailed: 1 } }],
@@ -427,6 +459,30 @@ vi.mock('../../api/_lib/ai-provider.js', async (original) => ({
   }),
 }))
 it('writes a morning note without Blob or HTTP self calls', async () => {
+  const prevDay = '2026-12-11'
+  const ts = `${prevDay}T13:30:00+08:00`
+  put(`close-price/${prevDay}.json`, {
+    date: prevDay,
+    asOf: ts,
+    basis: 'shioaji-raw',
+    prices: { [code]: { close: 100, previousClose: 98, ts, exchange: 'TSE' } },
+    errors: [],
+    meta: {
+      source: 'shioaji',
+      sourceUniverse: 'active',
+      collector: 'fixture',
+      collectedAt: `${prevDay}T14:00:00.000Z`,
+      universeCount: 1,
+      trackedTotal: 1,
+      skippedNonEquity: 0,
+      noDataSkips: 0,
+      noDataSkipCodes: [],
+      diagnostics: 0,
+      priceCount: 1,
+      errorCount: 0,
+      readOnly: { SHIOAJI_READONLY: 'true', SHIOAJI_ALLOW_ORDER: 'false' },
+    },
+  })
   await twice('morning-note', 'snapshot/morning-note/' + day + '.json')
 }, 20000)
 it('checks the latest chips snapshot', async () => {
@@ -451,23 +507,46 @@ it('checks the latest chips snapshot', async () => {
     })
   await twice('chips-correctness-gate', 'chips-correctness/latest.json')
 })
-it('generates an analysis through the snapshot reader and the local AI handler', async () => {
-  await snapshot()
-  vi.stubEnv('NODE_ENV', 'production')
-  vi.stubEnv('PORTFOLIO_AUTH_SECRET', 'fixture-only-fixture-only-fixture-only')
-  fetch.mockImplementation(async (url) =>
-    String(url).includes('getStockInfo')
-      ? Response.json({
-          msgArray: [
-            { c: code, z: '100', y: '99', d: '20261214', n: '測試', ex: 'tse', t: '13:30:00' },
-          ],
-        })
-      : new Response('{}', { status: 503 })
-  )
+it('generates a fixed-format closing analysis without AI keys, snapshot, or network', async () => {
+  await close()
   await twice('generate-daily-analysis', 'analysis-history-index.json')
-  expect(JSON.parse(read('analysis-history-index.json')).reports[0].analysisStatus).toMatch(
-    /succeeded|partial/
-  )
+  const report = JSON.parse(read('analysis-history-index.json')).reports[0]
+  expect(report.reportFormat).toBe('fixed')
+  expect(report.analysisStatus).toMatch(/succeeded|partial/)
+  expect(report.aiInsight).toBe('')
+  expect(report).not.toHaveProperty('snapshotAvailable')
+}, 30000)
+it('confirms a preliminary fixed-format closing report offline', async () => {
+  await close()
+  put('chips-snapshot/' + day + '.json', {
+    date: day,
+    generatedAt: day + 'T14:50:00Z',
+    holdings: { [code]: { verdict: '偏多', reason: '外資買超' } },
+  })
+  await twice('generate-daily-analysis', 'analysis-history-index.json')
+  const generated = JSON.parse(read('analysis-history-index.json')).reports[0]
+  put('analysis-history-index.json', {
+    syncedAt: now.toISOString(),
+    schemaVersion: 1,
+    reports: [
+      {
+        ...generated,
+        analysisStage: 't0-preliminary',
+        analysisStatus: 'partial',
+        finmindConfirmation: {
+          ...generated.finmindConfirmation,
+          status: 'preliminary',
+          coreConfirmed: false,
+          fullConfirmed: false,
+        },
+      },
+    ],
+  })
+  await twice('confirm-daily-report', 'analysis-history-index.json')
+  const confirmed = JSON.parse(read('analysis-history-index.json')).reports[0]
+  expect(confirmed.reportFormat).toBe('fixed')
+  expect(confirmed.analysisStage).toBe('t1-confirmed')
+  expect(confirmed.id).toBe(generated.id)
 }, 30000)
 it('confirms a preliminary report', async () => {
   put('analysis-history-index.json', {

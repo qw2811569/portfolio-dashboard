@@ -37,6 +37,12 @@ import {
 import { resolvePartialPreviewRows } from './DailyPartialState.jsx'
 import { toNullableNumber } from '../../lib/numericUtils.js'
 import { normalizeDailyHoldingsPriceIndex } from '../../lib/dailyHoldingsPriceIndex.js'
+import { isFixedFormatDailyReport } from '../../lib/fixedClosingReport.js'
+import {
+  AI_NOT_CONFIGURED_CODE,
+  AI_NOT_CONFIGURED_MESSAGE,
+  isAiNotConfiguredError,
+} from '../../lib/safeErrorMessage.js'
 
 export { HoldingsChanges, AnomaliesSection, EventCorrelations } from './DailyReportSections.jsx'
 export {
@@ -86,6 +92,10 @@ export function buildDailyLiveRegionMessage({
   if (isErrorCardVisible) return ''
   if (analyzing) return `AI 正在整理收盤資料：${analyzeStep || '準備中'}。`
   if (ritualState === 'waiting') return '目前沒有可顯示的最新收盤分析。'
+  if (isFixedFormatDailyReport(report)) {
+    const reportDate = report?.date || report?.displayDate
+    return reportDate ? `已有收盤分析：${reportDate}。` : '已有收盤分析。'
+  }
   if (String(report?.aiInsight || report?.insight || '').trim()) {
     const reportDate = report?.date || report?.displayDate
     return reportDate ? `已有收盤分析：${reportDate}。` : '已有收盤分析。'
@@ -181,6 +191,7 @@ function buildSourceCompleteness(report) {
 
 function upgradeLegacyT1ReportContract(report) {
   if (!report || typeof report !== 'object' || Array.isArray(report)) return report
+  if (isFixedFormatDailyReport(report)) return report
   const signalMeta =
     report.stockSignalMeta && typeof report.stockSignalMeta === 'object'
       ? report.stockSignalMeta
@@ -286,8 +297,7 @@ export function getInitialSelectedArchiveDate() {
 
 function resolvePortfolioFloatPct(dailyReport) {
   const report = dailyReport && typeof dailyReport === 'object' ? dailyReport : {}
-  const explicit = toNullableNumber(report.totalTodayPnlPct ?? report.todayTotalPnlPct)
-  return explicit != null ? explicit : null
+  return toNullableNumber(report.totalTodayPnlPct ?? report.todayTotalPnlPct)
 }
 
 function resolvePersistedAnalysisHistory(portfolioId) {
@@ -341,6 +351,7 @@ export function DailyReportPanel({
   historyReadings = null,
   historyServerToday = null,
   lastClosedTradingDay = null,
+  todayTradingDay = null,
   analyzing,
   analyzeStep,
   dailyExpanded,
@@ -403,6 +414,7 @@ export function DailyReportPanel({
   const [pdfExportStatus, setPdfExportStatus] = useState('idle')
   const [pdfExportReason, setPdfExportReason] = useState(null)
   const [pdfCoverVariant, setPdfCoverVariant] = useState('C')
+  const [manualAiNotice, setManualAiNotice] = useState('')
 
   // Audit Phase 2B R3 (Codex R2 P2 #1) — the benchmark gate state +
   // derivation moved below `exportDailyReport` so the effect can key
@@ -779,7 +791,8 @@ export function DailyReportPanel({
   //
   // Decision doc: docs/decisions/2026-06-03-daily-surface-selector.md
   const exportSurfaceTodayKey = String(
-    panelDailyReport?.marketDate ||
+    (isFixedFormatDailyReport(exportDailyReport) && todayTradingDay) ||
+      panelDailyReport?.marketDate ||
       panelDailyReport?.displayDate ||
       panelDailyReport?.date ||
       dailyReport?.marketDate ||
@@ -1154,6 +1167,7 @@ export function DailyReportPanel({
       (isCanonicalCaptureMode && effectiveDailyState === 'partial') ||
       isExplicitPartialOverride ||
       !dailyReport ||
+      isFixedFormatDailyReport(dailyReport) ||
       dailyReport.analysisStage !== 't0-preliminary' ||
       typeof maybeAutoConfirmDailyReport !== 'function'
     ) {
@@ -1200,6 +1214,30 @@ export function DailyReportPanel({
 
   const effectiveCanRunAnalysis = manualAnalysisEnabled !== false && canRunAnalysis !== false
 
+  const handleRunDailyAnalysis =
+    typeof runDailyAnalysis === 'function'
+      ? async (...args) => {
+          setManualAiNotice('')
+          // eslint-disable-next-line codebase-rules/no-component-trycatch -- surface missing AI key clearly without crashing the panel
+          try {
+            const result = await runDailyAnalysis(...args)
+            if (
+              result?.reason === AI_NOT_CONFIGURED_CODE ||
+              isAiNotConfiguredError(result?.error)
+            ) {
+              setManualAiNotice(AI_NOT_CONFIGURED_MESSAGE)
+            }
+            return result
+          } catch (error) {
+            if (isAiNotConfiguredError(error)) {
+              setManualAiNotice(AI_NOT_CONFIGURED_MESSAGE)
+              return { ok: false, reason: AI_NOT_CONFIGURED_CODE }
+            }
+            throw error
+          }
+        }
+      : undefined
+
   const retryDailyAccuracyGate = () => {
     if (isPreliminaryReport && typeof maybeAutoConfirmDailyReport === 'function' && dailyReport) {
       Promise.resolve(maybeAutoConfirmDailyReport(dailyReport))
@@ -1241,6 +1279,7 @@ export function DailyReportPanel({
       isPreliminaryReport,
       analyzing,
       analyzeStep,
+      manualAiNotice,
       hasPendingReview,
       viewMode,
       morningNote,
@@ -1330,7 +1369,7 @@ export function DailyReportPanel({
       onSelectWaitingArchiveDate: handleSelectWaitingArchiveDate,
       onReviewHoldings: handleReviewHoldings,
       onDelayAnalysis: handleDelayAnalysis,
-      onRunAnalysis: runDailyAnalysis,
+      onRunAnalysis: handleRunDailyAnalysis,
       onPreviewReport: handlePreviewReport,
       onNavigateNeedsReview: navigateToNeedsReview,
       onFeedback: handleFeedback,

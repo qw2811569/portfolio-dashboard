@@ -1,4 +1,6 @@
 // @ts-check
+import { FIXED_NO_AI_COPY, isFixedFormatDailyReport } from './fixedClosingReport.js'
+import { summarizeFixedMarketNote } from './fixedMarketNote.js'
 import { toNullableNumber } from './numericUtils.js'
 
 /**
@@ -54,6 +56,12 @@ export function buildResearchHistoryPromptSummary(history = [], { limit = 5 } = 
     .map((report) => {
       const date = String(report?.date || '').trim() || '日期未知'
       const pnl = formatResearchHistoryPnl(report?.totalTodayPnl ?? report?.pnl)
+      if (isFixedFormatDailyReport(report)) {
+        const fixedSummary =
+          String(report?.summary || '').trim() ||
+          summarizeFixedMarketNote(report?.fixedMarketNote).summary
+        return `${date}（${FIXED_NO_AI_COPY}） ${pnl}${fixedSummary ? ` ${fixedSummary.slice(0, 200)}` : ''}`
+      }
       const insight = report?.aiInsight ? `${String(report.aiInsight).slice(0, 200)}...` : ''
       return `${date} ${pnl}${insight ? ` ${insight}` : ''}`
     })

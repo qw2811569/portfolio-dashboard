@@ -80,6 +80,7 @@ function hasUsableMorningNotePayload(note) {
   // today's valid quiet-day note. A truly malformed stub with no headline and no
   // section content is still skipped by the hasSectionContent fall-through below.
   if ([note.headline, note.summary, note.lead, note.fallbackMessage].some(hasText)) return true
+  if (Array.isArray(note.blocks) && note.blocks.length > 0) return true
   if (Array.isArray(note.focusPoints) && note.focusPoints.length > 0) return true
   return hasSectionContent(note.sections)
 }
@@ -198,6 +199,24 @@ async function handler(req, res) {
       } else {
         throw error
       }
+    }
+
+    if (!snapshotKey) {
+      res.setHeader('Cache-Control', 'no-store, max-age=0')
+      return res.status(200).json({
+        ok: true,
+        status: 'unknown-portfolio',
+        marketDate: requestedTradingDay,
+        requestedTradingDay,
+        resolvedTradingDay: null,
+        isFallback: false,
+        scannedDates: [],
+        portfolioId: requestedPortfolioId,
+        snapshotStatus: 'missing',
+        historyStatus: 'zero-history',
+        loadAvailability: 'zero-history',
+        note: null,
+      })
     }
 
     const walkback = await readLatestAvailableSnapshot(

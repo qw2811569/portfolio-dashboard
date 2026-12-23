@@ -547,4 +547,33 @@ describe('components/DailyWaitingState', () => {
     expect(rule).toContain('min-height: 44px')
     expect(rule).not.toContain('min-height: 36px')
   })
+
+  it('does not mix waiting report float amount or weekly hit rate with live fallback props', () => {
+    render(
+      <DailyWaitingState
+        dailyReport={{
+          ...dailyReport,
+          analysisStage: 'waiting',
+          totalTodayPnl: 10000,
+          weeklyHitRate: 80,
+        }}
+        yesterdayReport={null}
+        holdings={[{ code: '2330' }]}
+        portfolioFloat={-2000}
+        portfolioFloatPct={-0.35}
+        weeklyHitRate={40}
+        weeklyHitRateBreakdown={{ hits: 2, total: 5 }}
+      />
+    )
+
+    const heroCard = screen.getByTestId('daily-waiting-countdown-card')
+    const floatLabel = within(heroCard).getByText('持倉浮動')
+    expect(floatLabel.nextSibling?.textContent).toBe('+10,000')
+    expect(screen.getByTestId('daily-waiting-portfolio-float-pct')).toHaveTextContent('—')
+    expect(screen.getByTestId('daily-waiting-portfolio-float-pct')).not.toHaveTextContent('-0.35%')
+    expect(screen.getByTestId('daily-waiting-weekly-hit-rate')).toHaveTextContent('80%')
+    expect(
+      screen.queryByTestId('daily-waiting-weekly-hit-rate-breakdown')?.textContent || ''
+    ).not.toContain('2/5 天')
+  })
 })

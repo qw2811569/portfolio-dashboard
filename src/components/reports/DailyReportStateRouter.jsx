@@ -20,6 +20,8 @@ import DailyReadyMetaDisclosure, { DailyReadyMetaStack } from './DailyReadyMetaD
 import SourceCompletenessBadge from './SourceCompletenessBadge.jsx'
 import { DatasetTimelineStrip } from './DatasetTimelineStrip.jsx'
 import { MorningNoteSection } from './MorningNoteSection.jsx'
+import { FixedClosingReportView } from './FixedClosingReportView.jsx'
+import { isFixedFormatDailyReport } from '../../lib/fixedClosingReport.js'
 
 const READY_STOCK_BREAKDOWN_ROW_KINDS = Object.freeze(['ai'])
 const PARTIAL_STOCK_BREAKDOWN_ROW_KINDS = Object.freeze(['ai', 'fallback'])
@@ -85,7 +87,7 @@ export function DailyReportStateRouter({
   canRunAnalysis = true,
 }) {
   // prettier-ignore
-  const { routedDailyState = 'legacy', isDailyWaiting = false, isDailyPartial = false, isDailyReady = false, isAccuracyBlockedPartialSurface = false, isInsiderCompressed = false, isCanonicalCaptureMode = false, isPreliminaryReport = false, analyzing = false, analyzeStep = '', hasPendingReview = false, viewMode = 'retail', morningNote = null, dailyExpanded = false, autoConfirmState = null, demoStateOverride = null, selectedRitualDate = '', showDiagnosticArchive = false, diagnosticArchiveCount = 0, researchAuthWarning = '', staleStatus = 'fresh', lastClosedTradingDay = null, newestOutdatedDay = null, reportDay = null } = state
+  const { routedDailyState = 'legacy', isDailyWaiting = false, isDailyPartial = false, isDailyReady = false, isAccuracyBlockedPartialSurface = false, isInsiderCompressed = false, isCanonicalCaptureMode = false, isPreliminaryReport = false, analyzing = false, analyzeStep = '', manualAiNotice = '', hasPendingReview = false, viewMode = 'retail', morningNote = null, dailyExpanded = false, autoConfirmState = null, demoStateOverride = null, selectedRitualDate = '', showDiagnosticArchive = false, diagnosticArchiveCount = 0, researchAuthWarning = '', staleStatus = 'fresh', lastClosedTradingDay = null, newestOutdatedDay = null, reportDay = null } = state
   // prettier-ignore
   const { stateSurfaceReport = null, dataSectionReport = null, visibleRitualReport = null, dailyAnalysisErrorReport = null, panelDailyReport = null, inferredYesterdayReport = null, analysisHistory = [] } = reports
   // prettier-ignore
@@ -108,13 +110,15 @@ export function DailyReportStateRouter({
       ? variant
       : isDailyWaiting
         ? 'waiting'
-        : isDailyPartial && !analyzing && isAccuracyBlockedPartialSurface && !isInsiderCompressed
-          ? 'partial-gate'
-          : isDailyPartial && !analyzing
-            ? 'partial'
-            : isDailyReady && !isInsiderCompressed
-              ? 'ready'
-              : 'legacy'
+        : isFixedFormatDailyReport(visibleRitualReport)
+          ? 'fixed'
+          : isDailyPartial && !analyzing && isAccuracyBlockedPartialSurface && !isInsiderCompressed
+            ? 'partial-gate'
+            : isDailyPartial && !analyzing
+              ? 'partial'
+              : isDailyReady && !isInsiderCompressed
+                ? 'ready'
+                : 'legacy'
 
   const historyId = `daily-hit-history-${useId()}`
   const focusOnOpenRef = useRef(false)
@@ -298,6 +302,34 @@ export function DailyReportStateRouter({
       },
       ...evidenceMeta,
     }
+  }
+
+  if (resolvedVariant === 'fixed') {
+    return renderPanelShell(
+      'fixed',
+      [
+        topComplianceNote,
+        h(FixedClosingReportView, {
+          report: visibleRitualReport,
+          viewMode,
+          archive: isInsiderCompressed ? [] : archive,
+          selectedArchiveDate: selectedRitualDate,
+          onSelectArchiveDate,
+          historyAction: historyShell.historyAction,
+          onExportPdf,
+          canExportPdf: canExportDailyPdf,
+          pdfExportStatus,
+          pdfExportReason,
+          onRunAnalysis: effectiveCanRunAnalysis ? onRunAnalysis : undefined,
+          canRunAnalysis: effectiveCanRunAnalysis,
+          analyzing,
+          manualAiNotice,
+          stateToggle: dailyDemoStateToggle,
+        }),
+        bottomComplianceNote,
+      ],
+      { ...historyShell, historyAction: null }
+    )
   }
 
   if (resolvedVariant === 'waiting') {

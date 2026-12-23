@@ -364,26 +364,31 @@ export function DailyWaitingState({
   // B6b-followup: the report.totalTodayPnl fallbacks below feed the "持倉浮動" KPI without surfacing
   // report.missingTodayPnlCount, so a partial-coverage total renders without a "（N 檔未計入）" note.
   // Deferred from B6a (different metric label; fallback-only path). See B6b batch in fix-roadmap.
+  const reportPortfolioFloat =
+    report.portfolioFloat ?? report.totalTodayPnl ?? report.todayTotalPnl ?? null
+  const usesReportPortfolioFloat = isWaitingReport && reportPortfolioFloat != null
   const resolvedPortfolioFloat = isWaitingReport
-    ? (report.portfolioFloat ??
-      report.totalTodayPnl ??
-      report.todayTotalPnl ??
-      portfolioFloat ??
-      null)
-    : (portfolioFloat ??
-      report.portfolioFloat ??
-      report.totalTodayPnl ??
-      report.todayTotalPnl ??
-      null)
+    ? (reportPortfolioFloat ?? portfolioFloat ?? null)
+    : (portfolioFloat ?? reportPortfolioFloat ?? null)
   const resolvedPortfolioFloatPct = isWaitingReport
-    ? (report.portfolioFloatPct ?? report.totalTodayPnlPct ?? portfolioFloatPct ?? null)
+    ? usesReportPortfolioFloat
+      ? (report.portfolioFloatPct ?? report.totalTodayPnlPct ?? null)
+      : portfolioFloat != null
+        ? (portfolioFloatPct ?? null)
+        : (report.portfolioFloatPct ?? report.totalTodayPnlPct ?? portfolioFloatPct ?? null)
     : (portfolioFloatPct ?? report.portfolioFloatPct ?? report.totalTodayPnlPct ?? null)
+  const usesReportWeeklyHitRate =
+    isWaitingReport && (report.weeklyHitRate != null || report.weeklyHitRateBreakdown != null)
   const resolvedWeeklyHitRate = isWaitingReport
-    ? (report.weeklyHitRate ?? weeklyHitRate ?? null)
+    ? usesReportWeeklyHitRate
+      ? (report.weeklyHitRate ?? null)
+      : (weeklyHitRate ?? null)
     : (weeklyHitRate ?? report.weeklyHitRate ?? null)
   const resolvedWeeklyHitRateBreakdown =
     (isWaitingReport
-      ? (report.weeklyHitRateBreakdown ?? weeklyHitRateBreakdown)
+      ? usesReportWeeklyHitRate
+        ? (report.weeklyHitRateBreakdown ?? null)
+        : (weeklyHitRateBreakdown ?? null)
       : (weeklyHitRateBreakdown ?? report.weeklyHitRateBreakdown)) ?? null
   const portfolioFloatLabel = hasHoldings ? formatSignedNumber(resolvedPortfolioFloat) : '—'
   const portfolioFloatTone = toNullableNumber(

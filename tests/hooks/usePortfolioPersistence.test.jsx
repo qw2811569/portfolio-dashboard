@@ -851,6 +851,87 @@ describe('hooks/usePortfolioPersistence.js', () => {
     )
   })
 
+  it('upgrades a same-id t0 report from cloud history and skips re-writing an identical version', async () => {
+    const localT0 = {
+      id: 501,
+      date: '2026/12/23',
+      marketDate: '2026-12-23',
+      reportFormat: 'fixed',
+      fixedMarketNote: { schemaVersion: 1, kind: 'closing', dataDate: '2026-12-23', blocks: [{}] },
+      analysisStage: 't0-preliminary',
+      analysisStatus: 'partial',
+      generatedAt: '2026-12-23T14:35:00.000Z',
+    }
+    const cloudT1 = {
+      ...localT0,
+      analysisStage: 't1-confirmed',
+      analysisStatus: 'succeeded',
+      generatedAt: '2026-12-23T14:55:00.000Z',
+    }
+    const props = createPersistenceProps({
+      canPersistPortfolioData: false,
+      canUseCloud: true,
+      tab: 'daily',
+      dailyReport: localT0,
+      analysisHistory: [localT0],
+      setAnalysisHistory: vi.fn((updater) => {
+        if (typeof updater === 'function') updater([localT0])
+      }),
+      normalizeAnalysisHistoryEntries: vi.fn((rows) => rows),
+    })
+
+    global.fetch = vi.fn(async (input) => {
+      if (String(input) === '/api/brain?action=history') {
+        return {
+          ok: true,
+          json: async () => ({ history: [cloudT1] }),
+        }
+      }
+      throw new Error(`unexpected fetch: ${String(input)}`)
+    })
+
+    renderHook(() => usePortfolioPersistence(props))
+
+    await waitFor(() => {
+      expect(props.setDailyReport).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 501,
+          analysisStage: 't1-confirmed',
+          generatedAt: '2026-12-23T14:55:00.000Z',
+        })
+      )
+    })
+    expect(props.savePortfolioData).toHaveBeenCalledWith(
+      'me',
+      'daily-report-v1',
+      expect.objectContaining({
+        id: 501,
+        analysisStage: 't1-confirmed',
+        generatedAt: '2026-12-23T14:55:00.000Z',
+      })
+    )
+
+    // Re-receiving the exact same confirmed version must NOT call setDailyReport again.
+    const sameProps = createPersistenceProps({
+      canPersistPortfolioData: false,
+      canUseCloud: true,
+      tab: 'daily',
+      dailyReport: cloudT1,
+      analysisHistory: [cloudT1],
+      setAnalysisHistory: vi.fn((updater) => {
+        if (typeof updater === 'function') updater([cloudT1])
+      }),
+      normalizeAnalysisHistoryEntries: vi.fn((rows) => rows),
+    })
+
+    renderHook(() => usePortfolioPersistence(sameProps))
+
+    await waitFor(() => {
+      expect(sameProps.setAnalysisHistory).toHaveBeenCalled()
+    })
+    expect(sameProps.setDailyReport).not.toHaveBeenCalled()
+  })
+
   it('pulls research history from cloud with dedupe and recency ordering', async () => {
     const props = createPersistenceProps({
       canPersistPortfolioData: false,
@@ -1242,6 +1323,83 @@ describe('hooks/usePortfolioPersistence.js', () => {
         { id: 'h-1', date: '2026/04/25', normalized: true },
       ])
     })
+  })
+
+  it('upgrades a same-id t0 report from cross-tab analysis-history sync and ignores an identical version', async () => {
+    const localT0 = {
+      id: 501,
+      date: '2026/12/23',
+      marketDate: '2026-12-23',
+      reportFormat: 'fixed',
+      fixedMarketNote: { schemaVersion: 1, kind: 'closing', dataDate: '2026-12-23', blocks: [{}] },
+      analysisStage: 't0-preliminary',
+      analysisStatus: 'partial',
+      generatedAt: '2026-12-23T14:35:00.000Z',
+    }
+    const tabT1 = {
+      ...localT0,
+      analysisStage: 't1-confirmed',
+      analysisStatus: 'succeeded',
+      generatedAt: '2026-12-23T14:55:00.000Z',
+    }
+
+    const props = createPersistenceProps({
+      activePortfolioId: 'me',
+      dailyReport: localT0,
+      analysisHistory: [localT0],
+      normalizeAnalysisHistoryEntries: vi.fn((rows) => rows),
+      normalizeDailyReportEntry: vi.fn((row) => row),
+    })
+
+    const first = renderHook(() => usePortfolioPersistence(props))
+    await waitFor(() => {
+      expect(FakeBroadcastChannel.instances).toHaveLength(1)
+    })
+
+    FakeBroadcastChannel.instances[0].postMessage({
+      type: 'portfolio-field',
+      portfolioId: 'me',
+      suffix: 'analysis-history-v1',
+      value: [tabT1],
+    })
+
+    await waitFor(() => {
+      expect(props.setDailyReport).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 501,
+          analysisStage: 't1-confirmed',
+          generatedAt: '2026-12-23T14:55:00.000Z',
+        })
+      )
+    })
+    first.unmount()
+    __resetPortfolioRealtimeSyncForTests()
+
+    const sameProps = createPersistenceProps({
+      activePortfolioId: 'me',
+      dailyReport: tabT1,
+      analysisHistory: [tabT1],
+      normalizeAnalysisHistoryEntries: vi.fn((rows) => rows),
+      normalizeDailyReportEntry: vi.fn((row) => row),
+    })
+
+    renderHook(() => usePortfolioPersistence(sameProps))
+    await waitFor(() => {
+      expect(FakeBroadcastChannel.instances.length).toBeGreaterThanOrEqual(2)
+    })
+
+    const activeChannel = FakeBroadcastChannel.instances.at(-1)
+    activeChannel.postMessage({
+      type: 'portfolio-field',
+      portfolioId: 'me',
+      suffix: 'analysis-history-v1',
+      value: [{ ...tabT1 }],
+    })
+
+    await waitFor(() => {
+      expect(sameProps.setAnalysisHistory).toHaveBeenCalled()
+    })
+    expect(sameProps.setDailyReport).not.toHaveBeenCalled()
   })
 
   it('imports new plaintext notes after removing a stale encrypted-first sidecar', async () => {

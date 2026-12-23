@@ -254,6 +254,31 @@ describe('generated text carries its own date', () => {
     expect(screen.queryByTestId('dashboard-morning-note-old')).toBeNull()
   })
 
+  it('renders current fixed-format morning notes and folds older ones with their date', () => {
+    const fixedNote = (day) => ({
+      format: 'fixed-blocks',
+      schemaVersion: 1,
+      kind: 'morning',
+      dataDate: day,
+      marketDate: day,
+      resolvedTradingDay: day,
+      staleStatus: 'fresh',
+      blocks: [{ id: 'summary', type: 'summary', text: '2/2 檔有報價，沒有用 AI。' }],
+    })
+    const { unmount } = board({ morningNote: fixedNote(DAY) })
+    expect(screen.getByTestId('dashboard-morning-note-shell')).toHaveTextContent(
+      '2/2 檔有報價，沒有用 AI。'
+    )
+    expect(screen.queryByTestId('dashboard-morning-note-old')).toBeNull()
+    unmount()
+
+    board({ morningNote: fixedNote('2026-06-15') })
+    expect(screen.queryByTestId('dashboard-morning-note-shell')).toBeNull()
+    const old = screen.getByTestId('dashboard-morning-note-old')
+    expect(old.open).toBe(false)
+    expect(old.querySelector('summary')).toHaveTextContent('舊的晨報 · 截至 6/15')
+  })
+
   it('does not let an old report speak in the headline block', () => {
     const holdingsPriceIndexState = {
       status: 'ready',

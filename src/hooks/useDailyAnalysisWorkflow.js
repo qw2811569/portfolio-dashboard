@@ -24,6 +24,11 @@ import {
   requestAnalyzeWithFallback,
 } from '../lib/analyzeRequest.js'
 import {
+  AI_NOT_CONFIGURED_CODE,
+  AI_NOT_CONFIGURED_MESSAGE,
+  isAiNotConfiguredError,
+} from '../lib/safeErrorMessage.js'
+import {
   STOCK_SIGNALS_PRIMARY_BATCH_SIZE,
   buildBatchTargetContextLines,
   chunkStockSignalTargets,
@@ -2102,6 +2107,16 @@ ${losers
           }
         } catch (analysisError) {
           aiError = normalizeDailyAiErrorState(analysisError)
+          if (isAiNotConfiguredError(analysisError)) {
+            applyIfRunAlive(() => setAnalyzing(false))
+            applyIfRunAlive(() => setAnalyzeStep(''))
+            applyIfCurrent(() => emitSaved(AI_NOT_CONFIGURED_MESSAGE, 5000))
+            return {
+              ok: false,
+              reason: AI_NOT_CONFIGURED_CODE,
+              error: aiError,
+            }
+          }
           if (
             mainAiAttempted &&
             !mainAiCompleted &&

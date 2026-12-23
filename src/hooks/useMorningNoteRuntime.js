@@ -18,6 +18,9 @@ function hasUsableMorningNote(note) {
   if ([note.headline, note.summary, note.lead].some((value) => String(value || '').trim())) {
     return true
   }
+  if (Array.isArray(note.blocks) && note.blocks.length > 0) {
+    return true
+  }
   const sections = note.sections
   if (!sections || typeof sections !== 'object' || Array.isArray(sections)) return false
   return Object.values(sections).some((value) =>
@@ -94,6 +97,37 @@ function persistMorningNoteLkg(cacheIdentity, note) {
     entries,
   }).catch((error) => {
     console.warn('[morning-note-lkg] persist failed', error)
+  })
+}
+
+function clearMorningNoteLkg(cacheIdentity) {
+  if (!cacheIdentity || typeof localStorage === 'undefined') return
+  let previous = null
+  // eslint-disable-next-line codebase-rules/no-component-trycatch -- corrupt/unavailable localStorage must not break empty rendering for unknown portfolios.
+  try {
+    previous = readStorageValue(MORNING_NOTE_LKG_CACHE_KEY)
+  } catch {
+    return
+  }
+  if (
+    !previous ||
+    typeof previous !== 'object' ||
+    Array.isArray(previous) ||
+    previous.schemaVersion !== MORNING_NOTE_LKG_SCHEMA_VERSION ||
+    !previous.entries ||
+    typeof previous.entries !== 'object' ||
+    Array.isArray(previous.entries) ||
+    !(cacheIdentity in previous.entries)
+  ) {
+    return
+  }
+  const nextEntries = { ...previous.entries }
+  delete nextEntries[cacheIdentity]
+  save(MORNING_NOTE_LKG_CACHE_KEY, {
+    schemaVersion: MORNING_NOTE_LKG_SCHEMA_VERSION,
+    entries: nextEntries,
+  }).catch((error) => {
+    console.warn('[morning-note-lkg] clear failed', error)
   })
 }
 
@@ -202,6 +236,17 @@ export function useMorningNoteRuntime({
 
         if (!response.ok) {
           throw new Error(payload?.error || `morning note fetch failed (${response.status})`)
+        }
+
+        if (payload?.status === 'unknown-portfolio') {
+          clearMorningNoteLkg(requestKey)
+          setRemoteState({
+            requestKey,
+            status: 'empty',
+            note: null,
+            lastGoodNote: null,
+          })
+          return
         }
 
         const remoteNote = payload?.note || null

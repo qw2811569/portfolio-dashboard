@@ -571,6 +571,32 @@ describe('hooks/usePortfolioPanelsContextComposer.js', () => {
     expect(result.current.portfolioPanelsData.daily.marketSnapshot.portfolioFloatPct).toBe(0)
   })
 
+  it('uses todayRetPct or null (never pnl/totalVal) before holdings are confirmed', () => {
+    const withoutPct = renderComposer({
+      portfolioReadings: null,
+      dailyReport: { id: 'daily-2026-12-28', totalTodayPnlPct: null },
+      todayTotalPnl: 500,
+      todayRetPct: null,
+      totalVal: 20000,
+    })
+    expect(withoutPct.result.current.portfolioPanelsData.daily.portfolioFloatPct).toBeNull()
+    expect(
+      withoutPct.result.current.portfolioPanelsData.daily.marketSnapshot.portfolioFloatPct
+    ).toBe('—')
+
+    const withPct = renderComposer({
+      portfolioReadings: null,
+      dailyReport: { id: 'daily-2026-12-28', totalTodayPnlPct: null },
+      todayTotalPnl: 500,
+      todayRetPct: 2.12,
+      totalVal: 20000,
+    })
+    expect(withPct.result.current.portfolioPanelsData.daily.portfolioFloatPct).toBe(2.12)
+    expect(withPct.result.current.portfolioPanelsData.daily.marketSnapshot.portfolioFloatPct).toBe(
+      2.12
+    )
+  })
+
   it('marks shared dossier freshness as holdings-scoped on the daily panel contract', () => {
     const { result } = renderComposer({
       dailyReport: {

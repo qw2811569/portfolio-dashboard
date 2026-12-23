@@ -11,7 +11,10 @@ import { useAutoEventCalendar } from '../../src/hooks/useAutoEventCalendar.js'
 import { useEventCalendarSourceStatus } from '../../src/hooks/useEventCalendarSourceStatus.js'
 import { __resetEventCalendarSourceStatusForTests } from '../../src/lib/eventCalendarSourceStatus.js'
 import { __resetNewsFeedRequestCacheForTests } from '../../src/lib/newsPanelHelpers.js'
-import { markSeedFallbackHoldings } from '../../src/lib/portfolioUtils.js'
+import { OWNER_PORTFOLIO_ID } from '../../src/constants.js'
+import { normalizeHoldings } from '../../src/lib/holdings.js'
+import { writeHoldingsSyncMeta } from '../../src/lib/holdingsSync.js'
+import { getPortfolioFallback, markSeedFallbackHoldings } from '../../src/lib/portfolioUtils.js'
 
 describe('useDeferredAutoEventsFetch · Item 5 (Codex R1 + Qwen R3 reconciled)', () => {
   let idleSpy
@@ -584,5 +587,36 @@ describe('portfolio switch integration (useAutoEventCalendar + useDeferredAutoEv
     })
     expect(normalFetch).toHaveBeenCalledTimes(1)
     expect(normalFetch).toHaveBeenCalledWith(['2330'])
+  })
+
+  it('fetches market-wide only when syncMeta marks an unverified dirty built-in list even if cloudSettled is true', () => {
+    const builtIn = normalizeHoldings(getPortfolioFallback(OWNER_PORTFOLIO_ID, 'holdings-v2'), {})
+    localStorage.clear()
+    writeHoldingsSyncMeta(OWNER_PORTFOLIO_ID, {
+      schemaVersion: 1,
+      baseVersion: null,
+      baseFingerprint: null,
+      dirty: true,
+      conflict: null,
+    })
+    try {
+      const fetchAutoEvents = vi.fn()
+      renderHook(() =>
+        useDeferredAutoEventsFetch({
+          ready: true,
+          holdings: builtIn,
+          fetchAutoEvents,
+          activePortfolioId: OWNER_PORTFOLIO_ID,
+          cloudSettled: true,
+        })
+      )
+      act(() => {
+        vi.advanceTimersByTime(FETCH_AUTO_EVENTS_GUARANTEED_FALLBACK_MS)
+      })
+      expect(fetchAutoEvents).toHaveBeenCalledTimes(1)
+      expect(fetchAutoEvents).toHaveBeenLastCalledWith([])
+    } finally {
+      localStorage.clear()
+    }
   })
 })

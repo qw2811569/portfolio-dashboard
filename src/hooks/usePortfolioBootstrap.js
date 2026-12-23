@@ -16,9 +16,8 @@ import {
   readHoldingsSyncMeta,
   saveVersionedHoldings,
   writeHoldingsSyncMeta,
-  stableHashHoldingsForCloudSync,
 } from '../lib/holdingsSync.js'
-import { isSeedFallbackHoldings } from '../lib/portfolioUtils.js'
+import { isSeedFallbackHoldings, isUnverifiedBuiltInHoldings } from '../lib/portfolioUtils.js'
 import { captureClientDiagnostic } from '../lib/runtimeLogger.js'
 import { keepCalendarEvents } from '../lib/calendarEventMerge.js'
 import { createImportEpochFetch } from './useBackupImportPause.js'
@@ -227,9 +226,6 @@ export function usePortfolioBootstrap({
         activatePortfolio: false,
         reason: 'backfill',
       })
-      // Nothing was ever stored in this browser: the holdings on screen are the built-in list, and the
-      // backfill is about to store it. A cloud copy must win over it, not raise a false conflict.
-      const startedWithoutHoldings = pid === OWNER_PORTFOLIO_ID && !hasStoredHoldingsKey(pid)
       const postReadyBackfillStartedAt = getNow()
       const postReadyBackfillChanges = await applyTradeBackfillPatchesIfNeeded({
         fetchImpl: importFetch,
@@ -364,11 +360,10 @@ export function usePortfolioBootstrap({
         const liveLocalHoldings = Array.isArray(currentHoldings)
           ? currentHoldings
           : snapshot.holdings
+        const currentSyncMeta = readHoldingsSyncMeta(pid)
         const isUntouchedBuiltInList =
-          startedWithoutHoldings &&
           normalizedCloudHoldings.length > 0 &&
-          stableHashHoldingsForCloudSync(liveLocalHoldings) ===
-            stableHashHoldingsForCloudSync(snapshot.holdings)
+          isUnverifiedBuiltInHoldings(pid, liveLocalHoldings, currentSyncMeta)
         const arbitration = arbitrateHoldingsBootstrap({
           localHoldings: liveLocalHoldings,
           cloudHoldings: normalizedCloudHoldings,
@@ -376,7 +371,7 @@ export function usePortfolioBootstrap({
           cloudAvailable,
           localKeyExists: !isUntouchedBuiltInList && hasStoredHoldingsKey(pid),
           localIsSeedFallback: isSeedFallbackHoldings(liveLocalHoldings),
-          syncMeta: isUntouchedBuiltInList ? null : readHoldingsSyncMeta(pid),
+          syncMeta: isUntouchedBuiltInList ? null : currentSyncMeta,
           now: new Date().toISOString(),
         })
 

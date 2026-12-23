@@ -9,7 +9,12 @@ import {
 } from '../support/backupImportRaceTools.js'
 import { writeEncryptedPortfolioField } from '../../src/lib/localStorageCrypto.js'
 import { readClientDiagnostics } from '../../src/lib/runtimeLogger.js'
-import { savePortfolioData, loadPortfolioData } from '../../src/lib/portfolioUtils.js'
+import {
+  getPortfolioFallback,
+  savePortfolioData,
+  loadPortfolioData,
+} from '../../src/lib/portfolioUtils.js'
+import { normalizeHoldings } from '../../src/lib/holdings.js'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OWNER_PORTFOLIO_ID, PORTFOLIO_VIEW_MODE } from '../../src/constants.js'
@@ -1320,15 +1325,16 @@ describe('PD-33 bootstrap conflict ownership', () => {
 })
 
 describe('fresh browser holdings adoption (real arbitrateHoldingsBootstrap)', () => {
-  const builtInRows = [{ code: '2330', name: '台積電', qty: 1, cost: 900 }]
+  const builtInRows = normalizeHoldings(getPortfolioFallback(OWNER_PORTFOLIO_ID, 'holdings-v2'), {})
+  const userOneRow = [{ code: '2330', name: '台積電', qty: 1, cost: 900 }]
   const cloudTwoRows = [
     { code: '2317', name: '鴻海', qty: 2, cost: 150 },
     { code: '2454', name: '聯發科', qty: 1, cost: 1200 },
   ]
-  const editedRows = [
-    { code: '2330', name: '台積電', qty: 1, cost: 900 },
-    { code: '2308', name: '台達電', qty: 3, cost: 350 },
-  ]
+  const editedOneQtyRows = builtInRows.map((row, index) =>
+    index === 0 ? { ...row, qty: typeof row.qty === 'number' ? row.qty + 1 : 1 } : row
+  )
+  const editedExtraRows = [...builtInRows, { code: '2308', name: '台達電', qty: 3, cost: 350 }]
 
   beforeEach(() => {
     vi.stubGlobal('localStorage', createReportStorage())
@@ -1340,8 +1346,9 @@ describe('fresh browser holdings adoption (real arbitrateHoldingsBootstrap)', ()
     vi.unstubAllGlobals()
   })
 
-  function setupBrainFetch({ holdings, version }) {
+  function setupBrainFetch({ holdings, version, holdHoldingsPromise = null }) {
     const requests = []
+    const saveBodies = []
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input, init = {}) => {
@@ -1349,9 +1356,11 @@ describe('fresh browser holdings adoption (real arbitrateHoldingsBootstrap)', ()
         const action = body.action || String(input)
         requests.push(action)
         if (action === 'load-holdings') {
+          if (holdHoldingsPromise) await holdHoldingsPromise
           return jsonResponse({ holdings, version })
         }
         if (action === 'save-holdings') {
+          saveBodies.push(body)
           return jsonResponse({ ok: true, version: 'saved-v1' })
         }
         if (action === 'load-events') return jsonResponse({ events: [] })
@@ -1360,7 +1369,7 @@ describe('fresh browser holdings adoption (real arbitrateHoldingsBootstrap)', ()
         return jsonResponse({ brain: null, ok: true })
       })
     )
-    return requests
+    return { requests, saveBodies }
   }
 
   it('adopts cloud holdings without conflict when browser had no stored holdings and backfill saved the built-in list', async () => {
@@ -1392,13 +1401,115 @@ describe('fresh browser holdings adoption (real arbitrateHoldingsBootstrap)', ()
       'holdings-v2',
       cloudTwoRows
     )
-    expect(props.setHoldingsSyncConflict).toHaveBeenCalledWith(null)
+    expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(null)
+  })
+
+  it('adopts cloud holdings cleanly after a prior failed boot left dirty unreconciled built-in holdings', async () => {
+    localStorage.setItem('pf-me-holdings-v2', JSON.stringify(builtInRows))
+    writeHoldingsSyncMeta(OWNER_PORTFOLIO_ID, {
+      schemaVersion: 1,
+      baseVersion: null,
+      baseFingerprint: null,
+      dirty: true,
+      conflict: null,
+    })
+    setupBrainFetch({ holdings: cloudTwoRows, version: 'v2' })
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: builtInRows,
+        analysisHistory: [],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: null,
+      }),
+      getCurrentHoldings: vi.fn(() => builtInRows),
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(props.setHoldings).toHaveBeenCalledWith(cloudTwoRows)
+    expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(null)
+  })
+
+  it('adopts cloud holdings cleanly when stored built-in list carries a migration conflict meta', async () => {
+    localStorage.setItem('pf-me-holdings-v2', JSON.stringify(builtInRows))
+    const cloudFingerprint = holdingsSync.stableHashHoldingsForCloudSync(cloudTwoRows)
+    writeHoldingsSyncMeta(OWNER_PORTFOLIO_ID, {
+      schemaVersion: 1,
+      baseVersion: 'v2',
+      baseFingerprint: cloudFingerprint,
+      dirty: true,
+      conflict: {
+        kind: 'migration',
+        cloudVersion: 'v2',
+        cloudFingerprint,
+        detectedAt: '2026-12-23T12:00:00.000Z',
+      },
+    })
+    setupBrainFetch({ holdings: cloudTwoRows, version: 'v2' })
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: builtInRows,
+        analysisHistory: [],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: null,
+      }),
+      getCurrentHoldings: vi.fn(() => builtInRows),
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(props.setHoldings).toHaveBeenCalledWith(cloudTwoRows)
+    expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(null)
+  })
+
+  it('keeps local built-in holdings and saves when browser previously reconciled at v5, edited back to built-in, and cloud is still v5', async () => {
+    localStorage.setItem('pf-me-holdings-v2', JSON.stringify(builtInRows))
+    const cloudFingerprint = holdingsSync.stableHashHoldingsForCloudSync(cloudTwoRows)
+    writeHoldingsSyncMeta(OWNER_PORTFOLIO_ID, {
+      schemaVersion: 1,
+      baseVersion: 'v5',
+      baseFingerprint: cloudFingerprint,
+      dirty: true,
+      conflict: null,
+    })
+    const { requests, saveBodies } = setupBrainFetch({ holdings: cloudTwoRows, version: 'v5' })
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: builtInRows,
+        analysisHistory: [],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: null,
+      }),
+      getCurrentHoldings: vi.fn(() => builtInRows),
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(props.setHoldings).not.toHaveBeenCalledWith(cloudTwoRows)
+    expect(requests).toContain('save-holdings')
+    expect(saveBodies[0]?.expectedVersion).toBe('v5')
+    expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(null)
   })
 
   it.each([null, 'v1'])(
     'preserves existing behavior when browser had no stored holdings and cloud is empty (version: %s)',
     async (version) => {
-      const requests = setupBrainFetch({ holdings: [], version })
+      const { requests } = setupBrainFetch({ holdings: [], version })
       const props = createBootstrapProps({
         loadPortfolioSnapshot: vi.fn().mockResolvedValue({
           holdings: builtInRows,
@@ -1423,10 +1534,10 @@ describe('fresh browser holdings adoption (real arbitrateHoldingsBootstrap)', ()
       expect(props.setHoldings).not.toHaveBeenCalledWith([])
       if (version == null) {
         expect(requests).toContain('save-holdings')
-        expect(props.setHoldingsSyncConflict).toHaveBeenCalledWith(null)
+        expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(null)
       } else {
         expect(requests).not.toContain('save-holdings')
-        expect(props.setHoldingsSyncConflict).toHaveBeenCalledWith(
+        expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(
           expect.objectContaining({ kind: 'migration' })
         )
       }
@@ -1434,18 +1545,18 @@ describe('fresh browser holdings adoption (real arbitrateHoldingsBootstrap)', ()
   )
 
   it('still raises a conflict when localStorage already had user holdings differing from cloud', async () => {
-    localStorage.setItem('pf-me-holdings-v2', JSON.stringify(builtInRows))
+    localStorage.setItem('pf-me-holdings-v2', JSON.stringify(userOneRow))
     setupBrainFetch({ holdings: cloudTwoRows, version: 'v2' })
     const props = createBootstrapProps({
       loadPortfolioSnapshot: vi.fn().mockResolvedValue({
-        holdings: builtInRows,
+        holdings: userOneRow,
         analysisHistory: [],
         researchHistory: [],
         newsEvents: [],
         strategyBrain: null,
         dailyReport: null,
       }),
-      getCurrentHoldings: vi.fn(() => builtInRows),
+      getCurrentHoldings: vi.fn(() => userOneRow),
     })
 
     renderHook(() => usePortfolioBootstrap(props))
@@ -1454,13 +1565,45 @@ describe('fresh browser holdings adoption (real arbitrateHoldingsBootstrap)', ()
     })
 
     expect(props.setHoldings).not.toHaveBeenCalledWith(cloudTwoRows)
-    expect(props.setHoldingsSyncConflict).toHaveBeenCalledWith(
+    expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(
       expect.objectContaining({ kind: 'migration' })
     )
   })
 
-  it('does not overwrite a trade recorded before cloud returned on a fresh browser', async () => {
+  it('raises a conflict instead of overwriting when user changed a single holding qty on the built-in list', async () => {
+    localStorage.setItem('pf-me-holdings-v2', JSON.stringify(editedOneQtyRows))
     setupBrainFetch({ holdings: cloudTwoRows, version: 'v2' })
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: editedOneQtyRows,
+        analysisHistory: [],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: null,
+      }),
+      getCurrentHoldings: vi.fn(() => editedOneQtyRows),
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(props.setHoldings).not.toHaveBeenCalledWith(cloudTwoRows)
+    expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: 'migration' })
+    )
+  })
+
+  it('does not overwrite a trade recorded while load-holdings is in flight on a fresh browser', async () => {
+    const pendingHoldings = deferred()
+    let currentRows = builtInRows
+    setupBrainFetch({
+      holdings: cloudTwoRows,
+      version: 'v2',
+      holdHoldingsPromise: pendingHoldings.promise,
+    })
     const props = createBootstrapProps({
       loadPortfolioSnapshot: vi.fn().mockResolvedValue({
         holdings: builtInRows,
@@ -1471,19 +1614,31 @@ describe('fresh browser holdings adoption (real arbitrateHoldingsBootstrap)', ()
         dailyReport: null,
       }),
       applyTradeBackfillPatchesIfNeeded: vi.fn(async () => {
-        localStorage.setItem('pf-me-holdings-v2', JSON.stringify(editedRows))
+        localStorage.setItem('pf-me-holdings-v2', JSON.stringify(builtInRows))
         return 0
       }),
-      getCurrentHoldings: vi.fn(() => editedRows),
+      getCurrentHoldings: vi.fn(() => currentRows),
     })
 
     renderHook(() => usePortfolioBootstrap(props))
+    await waitFor(() => {
+      expect(global.fetch).toHaveBeenCalledWith(
+        '/api/brain',
+        expect.objectContaining({ body: JSON.stringify({ action: 'load-holdings' }) })
+      )
+    })
+
+    // User records a trade before load-holdings resolves.
+    currentRows = editedExtraRows
+    localStorage.setItem('pf-me-holdings-v2', JSON.stringify(editedExtraRows))
+    pendingHoldings.resolve()
+
     await waitFor(() => {
       expect(props.setCloudSync).toHaveBeenCalledWith(true)
     })
 
     expect(props.setHoldings).not.toHaveBeenCalledWith(cloudTwoRows)
-    expect(props.setHoldingsSyncConflict).toHaveBeenCalledWith(
+    expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(
       expect.objectContaining({ kind: 'migration' })
     )
   })

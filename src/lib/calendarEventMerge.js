@@ -254,12 +254,16 @@ export function mergeCalendarEvents(prev, normalized, { replaceBatchStocks = fal
 
     const preserveUserPred = existing?.pred && existing.pred !== 'neutral'
     const hasStartedTracking = Boolean(existing?.status) && existing.status !== 'pending'
-    const shouldReplaceBatchStocks =
-      Boolean(replaceBatchStocks) && !preserveUserPred && !hasStartedTracking
     const batchUnion = !nextIsNews && isBatchUnionSemanticKey(semanticKey)
+    const nextBatchStocks = batchUnion ? unionEventStocks([], nextEvent?.stocks) : []
+    const shouldReplaceBatchStocks =
+      Boolean(replaceBatchStocks) &&
+      !preserveUserPred &&
+      !hasStartedTracking &&
+      nextBatchStocks.length > 0
     const mergedStocks = batchUnion
       ? shouldReplaceBatchStocks
-        ? unionEventStocks([], nextEvent?.stocks)
+        ? nextBatchStocks
         : unionEventStocks(existing?.stocks, nextEvent?.stocks)
       : nextEvent.stocks
     const mergedDetail = batchUnion

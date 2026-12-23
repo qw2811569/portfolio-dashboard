@@ -37,7 +37,12 @@ import {
   isReadableDailyReportStorageValue,
 } from './localStorageCrypto.js'
 import { projectStoredPortfolioTargetDates, validationError } from './portfolioReadings.js'
-import { markHoldingsSyncDirty, saveVersionedHoldings } from './holdingsSync.js'
+import {
+  markHoldingsSyncDirty,
+  normalizeHoldingsSyncMeta,
+  saveVersionedHoldings,
+  stableHashHoldingsForCloudSync,
+} from './holdingsSync.js'
 
 export {
   projectHydratedDossierConflicts,
@@ -108,6 +113,33 @@ export function isSeedFallbackHoldings(rows) {
   if (rows?.[SEED_FALLBACK_FLAG] === true) return true
   if (!Array.isArray(rows) || rows.length === 0) return false
   return rows.every((row) => row?.[SEED_FALLBACK_FLAG] === true)
+}
+
+let cachedBuiltInHoldingsFingerprint = null
+function getBuiltInHoldingsFingerprint() {
+  if (cachedBuiltInHoldingsFingerprint == null) {
+    const builtIn = getPortfolioFallback(OWNER_PORTFOLIO_ID, 'holdings-v2')
+    cachedBuiltInHoldingsFingerprint = stableHashHoldingsForCloudSync(
+      normalizeHoldings(builtIn, {})
+    )
+  }
+  return cachedBuiltInHoldingsFingerprint
+}
+
+/**
+ * Returns true when `holdings` for the owner portfolio matches the built-in seed list
+ * verbatim and has not yet been reconciled against a non-empty or confirmed-empty cloud copy.
+ */
+export function isUnverifiedBuiltInHoldings(portfolioId, holdings, syncMeta = null) {
+  if (portfolioId !== OWNER_PORTFOLIO_ID) return false
+  if (!Array.isArray(holdings) || holdings.length === 0) return false
+  const meta = normalizeHoldingsSyncMeta(syncMeta)
+  if (meta) {
+    if (!meta.dirty && !meta.conflict) return false
+    if (meta.baseVersion && !meta.conflict) return false
+    if (meta.baseFingerprint === '[]' || meta.conflict?.cloudFingerprint === '[]') return false
+  }
+  return stableHashHoldingsForCloudSync(holdings) === getBuiltInHoldingsFingerprint()
 }
 
 export function getPortfolioFallback(pid, suffix, { tagSeedFallback = false } = {}) {

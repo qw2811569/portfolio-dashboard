@@ -1,6 +1,7 @@
 // @ts-check
 import { useEffect, useRef } from 'react'
-import { isSeedFallbackHoldings } from '../lib/portfolioUtils.js'
+import { readHoldingsSyncMeta } from '../lib/holdingsSync.js'
+import { isSeedFallbackHoldings, isUnverifiedBuiltInHoldings } from '../lib/portfolioUtils.js'
 
 // Holdings perf Item 5 (Codex R1 + Qwen R3 reconciled): defer the auto-events
 // fan-out so dashboard first paint gets a clean tick before the network slots
@@ -42,7 +43,12 @@ export function useDeferredAutoEventsFetch({
     // not be the user's any more, so ask for market-wide events only: their dividends and news would
     // otherwise be merged into the saved events and stay.
     if (isSeedFallbackHoldings(holdings)) sawBuiltInListRef.current = true
-    const waitingForCloud = sawBuiltInListRef.current && !cloudSettled
+    const unverifiedBuiltIn = isUnverifiedBuiltInHoldings(
+      activePortfolioId,
+      holdings,
+      activePortfolioId ? readHoldingsSyncMeta(activePortfolioId) : null
+    )
+    const waitingForCloud = unverifiedBuiltIn || (sawBuiltInListRef.current && !cloudSettled)
     const codes = (Array.isArray(holdings) && !waitingForCloud ? holdings : [])
       .map((h) => h?.code)
       .filter(Boolean)

@@ -133,4 +133,45 @@ describe('lib/calendarEventMerge.js', () => {
     )
     expect(agmDeduped).toHaveLength(1)
   })
+
+  it('never wipes stored monthly revenue stocks to empty when incoming batch event has no codes', () => {
+    const stored = [
+      normalizeEventRecord({
+        id: 'rev-2027-01-11',
+        date: '2027-01-11',
+        eventDate: '2027-01-11',
+        type: 'revenue',
+        eventType: 'earnings',
+        source: 'auto-calendar',
+        title: '1/11 公布截止｜2026/12 月營收（遇假日順延）',
+        detail: '原定 1/10，遇假日順延至 1/11 公布截止 · 關注：台積電(2330)、聯發科(2454)',
+        stocks: ['2330', '2454'],
+        status: 'pending',
+        pred: 'neutral',
+      }),
+    ]
+    const incomingEmpty = [
+      normalizeEventRecord({
+        id: 'rev-2027-01-11',
+        date: '2027-01-11',
+        eventDate: '2027-01-11',
+        type: 'revenue',
+        eventType: 'earnings',
+        source: 'auto-calendar',
+        title: '1/11 公布截止｜2026/12 月營收（遇假日順延）',
+        detail: '原定 1/10，遇假日順延至 1/11 公布截止',
+        stocks: [],
+        status: 'pending',
+        pred: 'neutral',
+      }),
+    ]
+
+    const viaMerge = mergeCalendarEvents(stored, incomingEmpty, { replaceBatchStocks: true })
+    expect(codesOf(viaMerge[0].stocks)).toEqual(['2330', '2454'])
+    expect(viaMerge[0].detail).toContain('2330')
+    expect(viaMerge[0].detail).toContain('2454')
+
+    const viaKeep = keepCalendarEvents(stored, incomingEmpty)
+    expect(codesOf(viaKeep[0].stocks)).toEqual(['2330', '2454'])
+  })
 })

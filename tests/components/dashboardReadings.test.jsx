@@ -848,3 +848,164 @@ describe('#1419 real usePortfolioBootstrap witnesses', () => {
     }
   }
 })
+
+describe('fresh browser calendar fetch wiring', () => {
+  let dom
+  beforeEach(() => {
+    vi.useFakeTimers()
+    dom = new JSDOM('', { url: 'http://127.0.0.1:3002' })
+    vi.stubGlobal('localStorage', dom.window.localStorage)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    cleanup()
+    __resetPortfolioRealtimeSyncForTests()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+    dom.window.close()
+  })
+
+  it('sends no stock codes to /api/event-calendar while cloud holdings are still pending, even after a local edit', async () => {
+    /** @type {string[]} */
+    const calendarUrls = []
+    /** @type {((value: Response) => void) | null} */
+    let resolveLoadHoldings = null
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (url.startsWith('/api/event-calendar')) {
+        calendarUrls.push(url)
+        return /** @type {Response} */ ({
+          ok: true,
+          status: 200,
+          json: async () => ({ events: [], sourceStatus: {} }),
+        })
+      }
+      const body = init?.body ? JSON.parse(String(init.body)) : {}
+      if (body.action === 'load-holdings') {
+        return new Promise((resolve) => {
+          resolveLoadHoldings = resolve
+        })
+      }
+      return /** @type {Response} */ ({
+        ok: true,
+        status: 200,
+        json: async () => ({ events: [], history: [], reports: [], brain: null }),
+      })
+    })
+
+    let core
+    function Harness() {
+      const [state, setState] = useState(() => ({
+        ...Object.fromEntries(
+          portfolioConstants.PORTFOLIO_STORAGE_FIELDS.map((field) => [
+            field.alias,
+            field.emptyFallback(),
+          ])
+        ),
+        ready: false,
+        cloudSync: false,
+        tab: 'holdings',
+        brainValidation: {},
+        analysisHistoryStatus: { status: 'idle' },
+        researchHistoryStatus: { status: 'idle' },
+      }))
+      const setters = useMemo(
+        () =>
+          Object.fromEntries(
+            [...Object.keys(state), 'bootstrapState', 'cloudSync', 'holdingsSyncConflict'].map(
+              (field) => [
+                `set${field[0].toUpperCase()}${field.slice(1)}`,
+                (value) =>
+                  setState((previous) => ({
+                    ...previous,
+                    [field]: typeof value === 'function' ? value(previous[field]) : value,
+                  })),
+              ]
+            )
+          ),
+        []
+      )
+      const refs = {
+        activePortfolioIdRef: useRef('me'),
+        viewModeRef: useRef('portfolio'),
+        portfoliosRef: useRef([]),
+        portfolioSetterRef: useRef({}),
+        bootRuntimeRef: useRef(null),
+        cloudSyncStateRef: useRef({ enabled: false, syncedAt: 0 }),
+        cloudSaveTimersRef: useRef({}),
+      }
+      const bounded = useMemo(
+        () => ({
+          helpers: {
+            ...helpers,
+            migrateLegacyPortfolioStorageIfNeeded: async () => {},
+            seedDemoinsiderIfNeeded: async () => {},
+            applyTradeBackfillPatchesIfNeeded: async () => 0,
+            ensurePortfolioRegistry: async () => ({
+              portfolios: [{ id: 'me', name: '我' }],
+              activePortfolioId: 'me',
+              viewMode: 'portfolio',
+            }),
+          },
+          ui: {
+            restoreTabForPortfolio: () => {},
+            resetTransientUiState: () => {},
+            setReviewingEvent: () => {},
+            setReviewForm: () => {},
+          },
+          runtime: { flashSaved: () => {}, requestAppConfirmation: () => {} },
+        }),
+        []
+      )
+      core = useAppRuntimeCoreLifecycle({ state, setters, refs, ...bounded })
+      return null
+    }
+
+    render(h(Harness))
+    await act(async () => {
+      for (let i = 0; i < 50 && !resolveLoadHoldings; i += 1) {
+        await Promise.resolve()
+      }
+    })
+    expect(resolveLoadHoldings).not.toBeNull()
+
+    // Edit one row while cloud is still unsettled so isUnverifiedBuiltInHoldings turns false;
+    // only the cloudSettled: cloudSync wiring keeps /api/event-calendar market-wide.
+    act(() => {
+      core.fieldSetters.setHoldings((rows) =>
+        (Array.isArray(rows) ? rows : []).map((row, index) =>
+          index === 0 ? { ...row, qty: typeof row?.qty === 'number' ? row.qty + 1 : 1 } : row
+        )
+      )
+    })
+
+    await act(async () => {
+      vi.advanceTimersByTime(5500)
+      await Promise.resolve()
+    })
+
+    expect(calendarUrls.length).toBeGreaterThan(0)
+    for (const reqUrl of calendarUrls) {
+      const codes = new URL(reqUrl, 'http://127.0.0.1:3002').searchParams.get('codes')
+      expect(codes || '').toBe('')
+    }
+
+    // Finish pending cloud fetch cleanly so nothing leaks across tests.
+    const settleHoldings = resolveLoadHoldings
+    if (settleHoldings) {
+      await act(async () => {
+        settleHoldings(
+          /** @type {Response} */ ({
+            ok: true,
+            status: 200,
+            json: async () => ({
+              holdings: [{ code: '2330', name: '台積電', qty: 1, cost: 900 }],
+              version: 'v1',
+            }),
+          })
+        )
+        await Promise.resolve()
+      })
+    }
+  })
+})

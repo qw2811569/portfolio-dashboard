@@ -8,6 +8,8 @@ import {
   backupHoldingsBeforeWrite,
   backupPersistentStateBeforeWrite,
   buildHoldingsBackupKey,
+  DEFAULT_HOLDINGS_BACKUP_RETENTION_DAYS,
+  DEFAULT_PERSISTENT_STATE_BACKUP_RETENTION_DAYS,
   isHoldingsRemoteAuthorityMisconfigured,
   LEGACY_EVENTS_KEY,
   LEGACY_HOLDINGS_KEY,
@@ -43,6 +45,7 @@ describe('api/_lib/brain-store.js', () => {
     delete process.env.STORAGE_SHADOW_READ_PORTFOLIO_HOLDINGS
     delete process.env.STORAGE_SHADOW_WRITE_PORTFOLIO_HOLDINGS
     delete process.env.HOLDINGS_BACKUP_RETENTION_DAYS
+    delete process.env.PERSISTENT_STATE_BACKUP_RETENTION_DAYS
   })
 
   it('routes strategy-brain reads and writes through the brain env prefix', async () => {
@@ -325,11 +328,64 @@ describe('api/_lib/brain-store.js', () => {
         type: 'persistent-state-prewrite-backup',
         sourceKey: LEGACY_EVENTS_KEY,
         createdAt: now.toISOString(),
-        retentionDays: 90,
+        retentionDays: DEFAULT_PERSISTENT_STATE_BACKUP_RETENTION_DAYS,
         previousPayload,
       },
       expect.any(Object)
     )
     expect(result.payload).not.toHaveProperty('nextPayload')
+  })
+
+  it('keeps 200-day-old holdings backups by default and still purges them when HOLDINGS_BACKUP_RETENTION_DAYS is 90', async () => {
+    const oldBackupKey = 'holdings-backup/2026-06/2026-06-07-100000-me.json'
+    const objects = new Map([[oldBackupKey, { type: 'holdings-prewrite-backup' }]])
+    const store = {
+      write: vi.fn(async (key, payload) => {
+        objects.set(key, payload)
+        return { ok: true }
+      }),
+      list: vi.fn(async (prefix = '') =>
+        Array.from(objects.keys())
+          .filter((key) => key.startsWith(prefix))
+          .map((key) => ({ key }))
+      ),
+      delete: vi.fn(async (key) => {
+        objects.delete(key)
+        return { ok: true }
+      }),
+    }
+    const logger = { warn: vi.fn() }
+    delete process.env.HOLDINGS_BACKUP_RETENTION_DAYS
+
+    const defaultResult = await backupHoldingsBeforeWrite({
+      portfolioId: 'me',
+      previousHoldings: [{ code: '2330', qty: 1 }],
+      nextHoldings: [{ code: '2330', qty: 2 }],
+      now: new Date('2026-12-24T22:10:00+08:00'),
+      store,
+      logger,
+    })
+
+    expect(defaultResult.ok).toBe(true)
+    expect(store.delete).not.toHaveBeenCalled()
+    expect(objects.has(oldBackupKey)).toBe(true)
+    expect(DEFAULT_HOLDINGS_BACKUP_RETENTION_DAYS).toBe(3650)
+    expect(DEFAULT_PERSISTENT_STATE_BACKUP_RETENTION_DAYS).toBe(3650)
+
+    process.env.HOLDINGS_BACKUP_RETENTION_DAYS = '90'
+    const envResult = await backupHoldingsBeforeWrite({
+      portfolioId: 'me',
+      previousHoldings: [{ code: '2330', qty: 2 }],
+      nextHoldings: [{ code: '2330', qty: 3 }],
+      now: new Date('2026-12-24T22:11:00+08:00'),
+      store,
+      logger,
+    })
+
+    expect(envResult.ok).toBe(true)
+    expect(store.delete).toHaveBeenCalledWith(oldBackupKey, expect.any(Object))
+    expect(objects.has(oldBackupKey)).toBe(false)
+    expect(objects.has(defaultResult.key)).toBe(true)
+    expect(objects.has(envResult.key)).toBe(true)
   })
 })

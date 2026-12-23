@@ -548,6 +548,7 @@ function formatEventLine(event) {
  *   events?: Array<Record<string, any>> | null,
  *   eventsGeneratedDate?: string | null,
  *   eventsStatus?: 'ok' | 'empty' | 'unavailable',
+ *   eventsCoverage?: { failedSources?: string[], officialMissing?: boolean, conferencesChecked?: boolean } | null,
  *   extraMissingNotes?: string[],
  * }} input
  * @returns {FixedMarketNote}
@@ -677,6 +678,20 @@ export function buildFixedMarketNote(input) {
     eventsGeneratedDate &&
     eventsLagDays != null &&
     eventsLagDays >= sourceStaleThreshold
+  )
+  const rawEventsCoverage =
+    input?.eventsCoverage &&
+    typeof input.eventsCoverage === 'object' &&
+    !Array.isArray(input.eventsCoverage)
+      ? /** @type {Record<string, any>} */ (input.eventsCoverage)
+      : null
+  const eventsOfficialMissing = rawEventsCoverage?.officialMissing === true
+  const eventsFailedSources = Array.isArray(rawEventsCoverage?.failedSources)
+    ? rawEventsCoverage.failedSources.map((s) => String(s || '').trim()).filter(Boolean)
+    : []
+  const eventsHasFailedSources = eventsFailedSources.length > 0
+  const eventsConferencesUnchecked = Boolean(
+    rawEventsCoverage && rawEventsCoverage.conferencesChecked === false
   )
 
   const coverage = formatQuoteCoverage(valuation.quotedCount, valuation.quotableCount)
@@ -1036,7 +1051,13 @@ export function buildFixedMarketNote(input) {
           ? '事件檔沒有產生日期，這幾天有沒有事件不知道。'
           : eventsIsStale
             ? `事件資料停在 ${eventsGeneratedMd}，這幾天有沒有事件不知道。`
-            : '沒有。',
+            : eventsOfficialMissing
+              ? '官方事件還沒收到，這幾天有沒有事件不知道。'
+              : eventsHasFailedSources
+                ? '有來源沒抓到，這幾天有沒有事件不知道。'
+                : isInsider
+                  ? '沒有總經事件。'
+                  : '沒有。',
   })
 
   // Block 9: explicit missing items
@@ -1119,8 +1140,30 @@ export function buildFixedMarketNote(input) {
         ? `事件資料停在 ${eventsGeneratedMd}，之後新增的可能沒列到。`
         : `事件資料停在 ${eventsGeneratedMd}，這幾天有沒有事件不知道。`
     )
-  } else if (eventLines.length === 0) {
-    missingItems.push(kind === 'closing' ? '接下來幾天沒有事件。' : '今天和接下來幾天沒有事件。')
+  } else if (eventLines.length === 0 && !eventsOfficialMissing && !eventsHasFailedSources) {
+    if (isInsider) {
+      missingItems.push(
+        kind === 'closing' ? '接下來幾天沒有總經事件。' : '今天和接下來幾天沒有總經事件。'
+      )
+    } else {
+      missingItems.push(kind === 'closing' ? '接下來幾天沒有事件。' : '今天和接下來幾天沒有事件。')
+    }
+  }
+
+  if (eventsStatus !== 'unavailable') {
+    if (eventsOfficialMissing) {
+      missingItems.push('官方事件（除權息、CPI、央行、財政部）還沒收到，事件只有固定行事曆。')
+    }
+    if (eventsHasFailedSources) {
+      missingItems.push(`事件有來源沒抓到：${eventsFailedSources.join('、')}，可能有漏。`)
+    }
+    if (eventsConferencesUnchecked) {
+      missingItems.push('法說會沒有自動查，這裡不會列。')
+    }
+  }
+
+  if (isInsider) {
+    missingItems.push('這個組合只看合計，不列個股事件。')
   }
 
   if (kind === 'morning' && closeMd) {

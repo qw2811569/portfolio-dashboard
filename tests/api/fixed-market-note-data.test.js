@@ -22,6 +22,11 @@ import {
 import { writeNewsFeed } from '../../api/_lib/news-feed-store.js'
 import { writeValuationSnapshot } from '../../api/_lib/valuation-store.js'
 import { buildFixedMarketNote } from '../../src/lib/fixedMarketNote.js'
+import {
+  makeDailyEventsAllOkFixture,
+  makeDailyEventsOldFormatFixture,
+  makeDailyEventsSourcesFailedFixture,
+} from '../fixtures/dailyEventsCoverageFixtures.js'
 
 const TMP_PREFIX = 'pd-60-data-loader-'
 let dataDir
@@ -599,5 +604,153 @@ describe('api/_lib/fixed-market-note-data', () => {
     })
     expect(loaded.ok).toBe(true)
     expect(loaded.valuations).toBeNull()
+  })
+
+  it('extracts eventsCoverage honestly from all-ok, old-format, failed-source, and ignored-key event snapshots', async () => {
+    await portfolioHoldingsStore.write(LEGACY_HOLDINGS_KEY, [
+      { code: '2330', name: '台積電', qty: 100, cost: 900, type: '股票' },
+    ])
+    await writeClosePrices(
+      '2026-12-22',
+      buildClosePayload('2026-12-22', { 2330: { close: 1020, previousClose: 1000 } })
+    )
+
+    // 1. All official sources ok/empty, mops not_checked
+    await writeDailyEventsSnapshot(makeDailyEventsAllOkFixture('2026-12-22'))
+    const allOk = await loadFixedMarketNoteData({
+      portfolioKey: 'me',
+      targetDate: '2026-12-23',
+      kind: 'morning',
+    })
+    expect(allOk.eventsCoverage).toEqual({
+      failedSources: [],
+      officialMissing: false,
+      conferencesChecked: false,
+    })
+
+    // 2. Old format (no sourceStatus) and empty sourceStatus object
+    await writeDailyEventsSnapshot(makeDailyEventsOldFormatFixture('2026-12-22'))
+    const oldFmt = await loadFixedMarketNoteData({
+      portfolioKey: 'me',
+      targetDate: '2026-12-23',
+      kind: 'morning',
+    })
+    expect(oldFmt.eventsCoverage).toEqual({
+      failedSources: [],
+      officialMissing: true,
+      conferencesChecked: false,
+    })
+
+    await writeDailyEventsSnapshot({
+      ...makeDailyEventsOldFormatFixture('2026-12-22'),
+      sourceStatus: {},
+    })
+    const emptyStatus = await loadFixedMarketNoteData({
+      portfolioKey: 'me',
+      targetDate: '2026-12-23',
+      kind: 'morning',
+    })
+    expect(emptyStatus.eventsCoverage).toEqual({
+      failedSources: [],
+      officialMissing: true,
+      conferencesChecked: false,
+    })
+
+    // 3. Sources failed fixture (excludes fsc-rss and finmind-news)
+    await writeDailyEventsSnapshot(makeDailyEventsSourcesFailedFixture('2026-12-22'))
+    const failed = await loadFixedMarketNoteData({
+      portfolioKey: 'me',
+      targetDate: '2026-12-23',
+      kind: 'morning',
+    })
+    expect(failed.eventsCoverage).toEqual({
+      failedSources: ['主計總處', '央行外匯存底', '證交所除權息', '財政部'],
+      officialMissing: false,
+      conferencesChecked: false,
+    })
+
+    // 4. All 4 ignored keys failing -> failedSources is empty; mops ok/empty -> conferencesChecked true
+    for (const mopsStatus of ['ok', 'empty']) {
+      await writeDailyEventsSnapshot({
+        ...makeDailyEventsAllOkFixture('2026-12-22'),
+        sourceStatus: {
+          'finmind-news': { status: 'failed', label: 'FinMind 新聞' },
+          'cbc-news': { status: 'failed', label: '央行新聞' },
+          'fsc-rss': { status: 'failed', label: '金管會' },
+          mops: { status: mopsStatus, label: 'MOPS 公告' },
+        },
+      })
+      const checked = await loadFixedMarketNoteData({
+        portfolioKey: 'me',
+        targetDate: '2026-12-23',
+        kind: 'morning',
+      })
+      expect(checked.eventsCoverage).toEqual({
+        failedSources: [],
+        officialMissing: false,
+        conferencesChecked: true,
+      })
+    }
+
+    await writeDailyEventsSnapshot({
+      ...makeDailyEventsAllOkFixture('2026-12-22'),
+      sourceStatus: {
+        'finmind-news': { status: 'failed', label: 'FinMind 新聞' },
+        'cbc-news': { status: 'failed', label: '央行新聞' },
+        'fsc-rss': { status: 'failed', label: '金管會' },
+        mops: { status: 'failed', label: 'MOPS 公告' },
+      },
+    })
+    const allIgnoredFailed = await loadFixedMarketNoteData({
+      portfolioKey: 'me',
+      targetDate: '2026-12-23',
+      kind: 'morning',
+    })
+    expect(allIgnoredFailed.eventsCoverage).toEqual({
+      failedSources: [],
+      officialMissing: false,
+      conferencesChecked: false,
+    })
+
+    // 5. Failed non-ignored source without label -> '其他來源' (deduped)
+    await writeDailyEventsSnapshot({
+      ...makeDailyEventsAllOkFixture('2026-12-22'),
+      sourceStatus: {
+        'custom-a': { status: 'failed' },
+        'custom-b': { status: 'failed', label: '  ' },
+        'twse-a': { status: 'failed', label: '證交所除權息' },
+        'twse-b': { status: 'failed', label: '證交所除權息' },
+        mops: { status: 'not_checked', label: 'MOPS 公告' },
+      },
+    })
+    const unlabeled = await loadFixedMarketNoteData({
+      portfolioKey: 'me',
+      targetDate: '2026-12-23',
+      kind: 'morning',
+    })
+    expect(unlabeled.eventsCoverage).toEqual({
+      failedSources: ['其他來源', '證交所除權息'],
+      officialMissing: false,
+      conferencesChecked: false,
+    })
+
+    // 6. Caller-supplied events -> undefined
+    const callerSupplied = await loadFixedMarketNoteData({
+      portfolioKey: 'me',
+      targetDate: '2026-12-23',
+      kind: 'morning',
+      events: [],
+    })
+    expect(callerSupplied.eventsCoverage).toBeUndefined()
+
+    // 7. Missing events file -> undefined
+    fs.rmSync(path.join(dataDir, 'daily-events', 'latest.json'), { force: true })
+    const missingFile = await loadFixedMarketNoteData({
+      portfolioKey: 'me',
+      targetDate: '2026-12-23',
+      kind: 'morning',
+    })
+    expect(missingFile.eventsStatus).toBe('unavailable')
+    expect(missingFile.eventsCoverage).toBeUndefined()
   })
 })

@@ -1142,4 +1142,170 @@ describe('fixedMarketNote', () => {
       }
     }
   })
+
+  it('reports honest event coverage across morning and closing notes without claiming no events when unknown', () => {
+    const macroEvent = {
+      date: '2026-12-24',
+      title: '央行理監事會紀錄',
+      impact: 'medium',
+      catalystType: 'macro',
+    }
+    const stockEvent = {
+      date: '2026-12-24',
+      title: '台積電法說會',
+      impact: 'high',
+      stocks: ['2330'],
+    }
+    const failedCov = {
+      failedSources: ['證交所除權息', '財政部'],
+      officialMissing: false,
+      conferencesChecked: false,
+    }
+    const oldCov = {
+      failedSources: [],
+      officialMissing: true,
+      conferencesChecked: false,
+    }
+    const allOkCheckedCov = {
+      failedSources: [],
+      officialMissing: false,
+      conferencesChecked: true,
+    }
+    const allOkUncheckedCov = {
+      failedSources: [],
+      officialMissing: false,
+      conferencesChecked: false,
+    }
+
+    for (const kind of ['morning', 'closing']) {
+      const noEventsLabel =
+        kind === 'closing' ? '接下來幾天沒有事件。' : '今天和接下來幾天沒有事件。'
+      const noMacroLabel =
+        kind === 'closing' ? '接下來幾天沒有總經事件。' : '今天和接下來幾天沒有總經事件。'
+      const make = (overrides) =>
+        buildFixedMarketNote(
+          buildSampleInput({
+            kind,
+            eventsGeneratedDate: '2026-12-22',
+            ...overrides,
+          })
+        )
+
+      // 1. 來源失敗 + 有事件
+      const failedWithEvents = make({
+        events: [macroEvent],
+        eventsStatus: 'ok',
+        eventsCoverage: failedCov,
+      })
+      const failedWithMissing = failedWithEvents.blocks.find((b) => b.id === 'missing').items
+      expect(failedWithEvents.blocks.find((b) => b.id === 'events').items).toHaveLength(1)
+      expect(failedWithMissing).toContain('事件有來源沒抓到：證交所除權息、財政部，可能有漏。')
+      expect(failedWithMissing).toContain('法說會沒有自動查，這裡不會列。')
+      expect(renderFixedMarketNotePlainText(failedWithEvents)).not.toContain('天沒有事件')
+
+      // 2. 來源失敗 + 沒事件
+      const failedNoEvents = make({
+        events: [],
+        eventsStatus: 'empty',
+        eventsCoverage: failedCov,
+      })
+      expect(failedNoEvents.blocks.find((b) => b.id === 'events').emptyText).toBe(
+        '有來源沒抓到，這幾天有沒有事件不知道。'
+      )
+      expect(failedNoEvents.blocks.find((b) => b.id === 'missing').items).toContain(
+        '事件有來源沒抓到：證交所除權息、財政部，可能有漏。'
+      )
+      expect(renderFixedMarketNotePlainText(failedNoEvents)).not.toContain('天沒有事件')
+
+      // 3. 舊格式 + 有事件
+      const oldWithEvents = make({
+        events: [macroEvent],
+        eventsStatus: 'ok',
+        eventsCoverage: oldCov,
+      })
+      const oldWithMissing = oldWithEvents.blocks.find((b) => b.id === 'missing').items
+      expect(oldWithEvents.blocks.find((b) => b.id === 'events').items).toHaveLength(1)
+      expect(oldWithMissing).toContain(
+        '官方事件（除權息、CPI、央行、財政部）還沒收到，事件只有固定行事曆。'
+      )
+      expect(oldWithMissing).toContain('法說會沒有自動查，這裡不會列。')
+      expect(renderFixedMarketNotePlainText(oldWithEvents)).not.toContain('天沒有事件')
+
+      // 4. 舊格式 + 沒事件
+      const oldNoEvents = make({
+        events: [],
+        eventsStatus: 'empty',
+        eventsCoverage: oldCov,
+      })
+      expect(oldNoEvents.blocks.find((b) => b.id === 'events').emptyText).toBe(
+        '官方事件還沒收到，這幾天有沒有事件不知道。'
+      )
+      expect(oldNoEvents.blocks.find((b) => b.id === 'missing').items).toContain(
+        '官方事件（除權息、CPI、央行、財政部）還沒收到，事件只有固定行事曆。'
+      )
+      expect(renderFixedMarketNotePlainText(oldNoEvents)).not.toContain('天沒有事件')
+
+      // 5. 全部正常 + 沒事件 (checked vs unchecked)
+      const okChecked = make({
+        events: [],
+        eventsStatus: 'empty',
+        eventsCoverage: allOkCheckedCov,
+      })
+      expect(okChecked.blocks.find((b) => b.id === 'events').emptyText).toBe('沒有。')
+      expect(okChecked.blocks.find((b) => b.id === 'missing').items).toContain(noEventsLabel)
+      expect(okChecked.blocks.find((b) => b.id === 'missing').items).not.toContain(
+        '法說會沒有自動查，這裡不會列。'
+      )
+
+      const okUnchecked = make({
+        events: [],
+        eventsStatus: 'empty',
+        eventsCoverage: allOkUncheckedCov,
+      })
+      expect(okUnchecked.blocks.find((b) => b.id === 'missing').items).toContain(noEventsLabel)
+      expect(okUnchecked.blocks.find((b) => b.id === 'missing').items).toContain(
+        '法說會沒有自動查，這裡不會列。'
+      )
+
+      // 6. 只看合計 + 只有個股事件
+      const insiderStockOnly = make({
+        complianceMode: 'insider',
+        events: [stockEvent],
+        eventsStatus: 'ok',
+        eventsCoverage: allOkCheckedCov,
+      })
+      expect(insiderStockOnly.blocks.find((b) => b.id === 'events').items).toEqual([])
+      expect(insiderStockOnly.blocks.find((b) => b.id === 'events').emptyText).toBe('沒有總經事件。')
+      expect(insiderStockOnly.blocks.find((b) => b.id === 'missing').items).toContain(noMacroLabel)
+      expect(insiderStockOnly.blocks.find((b) => b.id === 'missing').items).toContain(
+        '這個組合只看合計，不列個股事件。'
+      )
+      expect(renderFixedMarketNotePlainText(insiderStockOnly)).not.toContain('天沒有事件')
+
+      // 7. 只看合計 + 總經事件
+      const insiderMacro = make({
+        complianceMode: 'insider',
+        events: [macroEvent],
+        eventsStatus: 'ok',
+        eventsCoverage: allOkCheckedCov,
+      })
+      expect(insiderMacro.blocks.find((b) => b.id === 'events').items).toHaveLength(1)
+      expect(insiderMacro.blocks.find((b) => b.id === 'missing').items).toContain(
+        '這個組合只看合計，不列個股事件。'
+      )
+      expect(renderFixedMarketNotePlainText(insiderMacro)).not.toContain('天沒有事件')
+
+      // 8. 沒給 eventsCoverage (retail) -> exact pre-change wording
+      const omittedCov = make({
+        events: [],
+        eventsStatus: 'empty',
+      })
+      expect(omittedCov.blocks.find((b) => b.id === 'events').emptyText).toBe('沒有。')
+      const omittedMissing = omittedCov.blocks.find((b) => b.id === 'missing').items
+      expect(omittedMissing).toContain(noEventsLabel)
+      expect(omittedMissing.some((line) => line.includes('官方事件'))).toBe(false)
+      expect(omittedMissing.some((line) => line.includes('事件有來源沒抓到'))).toBe(false)
+      expect(omittedMissing.some((line) => line.includes('法說會沒有自動查'))).toBe(false)
+    }
+  })
 })

@@ -436,6 +436,60 @@ function filterUpcomingEvents(
   })
 }
 
+const IGNORED_EVENT_FAILURE_KEYS = new Set(['finmind-news', 'cbc-news', 'fsc-rss', 'mops'])
+
+/**
+ * Extract honest event-source coverage from `daily-events/latest.json`'s `sourceStatus`.
+ *
+ * @param {unknown} sourceStatus
+ * @returns {{ failedSources: string[], officialMissing: boolean, conferencesChecked: boolean }}
+ */
+function extractEventsCoverage(sourceStatus) {
+  if (
+    !sourceStatus ||
+    typeof sourceStatus !== 'object' ||
+    Array.isArray(sourceStatus) ||
+    Object.keys(sourceStatus).length === 0
+  ) {
+    return {
+      failedSources: [],
+      officialMissing: true,
+      conferencesChecked: false,
+    }
+  }
+  /** @type {string[]} */
+  const failedSources = []
+  /** @type {Set<string>} */
+  const seenLabels = new Set()
+  for (const [key, entry] of Object.entries(sourceStatus)) {
+    if (IGNORED_EVENT_FAILURE_KEYS.has(key)) continue
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+    if (
+      String(entry.status || '')
+        .trim()
+        .toLowerCase() !== 'failed'
+    ) {
+      continue
+    }
+    const label = String(entry.label || '').trim() || '其他來源'
+    if (!seenLabels.has(label)) {
+      seenLabels.add(label)
+      failedSources.push(label)
+    }
+  }
+  const mopsEntry = /** @type {Record<string, any> | undefined} */ (
+    /** @type {Record<string, any>} */ (sourceStatus).mops
+  )
+  const mopsStatus = String(mopsEntry?.status || '')
+    .trim()
+    .toLowerCase()
+  return {
+    failedSources,
+    officialMissing: false,
+    conferencesChecked: mopsStatus === 'ok' || mopsStatus === 'empty',
+  }
+}
+
 /**
  * Load all inputs needed by `buildFixedMarketNote` for a single portfolio.
  *
@@ -635,6 +689,8 @@ export async function loadFixedMarketNoteData({
   let eventsGeneratedDate = null
   /** @type {'ok' | 'empty' | 'unavailable'} */
   let eventsStatus = 'empty'
+  /** @type {{ failedSources: string[], officialMissing: boolean, conferencesChecked: boolean } | undefined} */
+  let eventsCoverage = undefined
   const excludeTargetDate = kind === 'closing'
   if (Array.isArray(events)) {
     eventsGeneratedDate = undefined
@@ -649,6 +705,7 @@ export async function loadFixedMarketNoteData({
         eventsStatus = 'unavailable'
       } else {
         eventsGeneratedDate = toTaipeiDateKey(eventSnap.generatedAt)
+        eventsCoverage = extractEventsCoverage(eventSnap.sourceStatus)
         resolvedEvents = filterUpcomingEvents(
           eventSnap.events,
           normalizedTargetDate,
@@ -686,5 +743,6 @@ export async function loadFixedMarketNoteData({
     events: resolvedEvents,
     eventsGeneratedDate,
     eventsStatus,
+    eventsCoverage,
   }
 }

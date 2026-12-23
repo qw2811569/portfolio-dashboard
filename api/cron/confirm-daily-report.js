@@ -590,6 +590,7 @@ async function confirmDailyReportForPortfolio(
       events: loadedFixed.events ?? null,
       eventsGeneratedDate: loadedFixedAny.eventsGeneratedDate ?? null,
       eventsStatus: loadedFixed.eventsStatus,
+      eventsCoverage: loadedFixedAny.eventsCoverage ?? null,
       analysisStage: nextStage,
       analysisStatus: nextStatus,
       // Reuse the preliminary report's id so one trading day keeps one entry in analysis-history.

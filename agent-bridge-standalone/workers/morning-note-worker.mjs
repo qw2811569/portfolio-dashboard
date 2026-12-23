@@ -700,6 +700,7 @@ export async function buildMorningNotePortfolioArtifact(
     events: loaded.events,
     eventsGeneratedDate: loaded.eventsGeneratedDate,
     eventsStatus: loaded.eventsStatus,
+    eventsCoverage: loaded.eventsCoverage,
   })
   const { headline, summary } = summarizeFixedMarketNote(fixedNote)
   const staleReasons = loaded.closeIsStale ? ['close_price_walkback'] : []

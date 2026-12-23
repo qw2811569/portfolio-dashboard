@@ -29,6 +29,7 @@ import { buildFixedMarketNote } from '../../../src/lib/fixedMarketNote.js'
 import { normalizeDailyReportEntry } from '../../../src/lib/reportUtils.js'
 import { composeDailyReportRitual } from '../../../src/lib/dailyReportComposer.js'
 import { isFixedFormatDailyReport } from '../../../src/lib/fixedClosingReport.js'
+import { makeDailyEventsSourcesFailedFixture } from '../../fixtures/dailyEventsCoverageFixtures.js'
 
 let dataDir
 let origHome
@@ -559,5 +560,56 @@ describe('fixed-format closing analysis end-to-end (offline, no AI key)', () => 
     expect(report.analysisStage).toBe('t0-preliminary')
     const missingBlock = report.fixedMarketNote.blocks.find((b) => b.id === 'missing')
     expect(missingBlock.items.join('\n')).toContain('缺少 12/23 籌碼資料，改用 12/22 籌碼')
+  })
+
+  it('persists honest event-source failure copy on 22:35 generation and 22:55 confirmation', async () => {
+    const expectedCoverage = {
+      failedSources: ['主計總處', '央行外匯存底', '證交所除權息', '財政部'],
+      officialMissing: false,
+      conferencesChecked: false,
+    }
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+
+    // 1. 22:35 generate-daily-analysis with failed event sources -> preliminary closing report
+    await seedFullDay('2026-12-23', '2026-12-22', { includeTodayChips: false })
+    await writeDailyEventsSnapshot(makeDailyEventsSourcesFailedFixture('2026-12-23'))
+
+    const gen = await generateDailyAnalyses({
+      now: new Date('2026-12-23T22:35:00+08:00'),
+      token: '',
+      loadActivePortfolioIdsFn: async () => ['me'],
+      logger,
+    })
+    expect(gen.generated).toBe(1)
+
+    const [prelim] = await readRecentAnalysisHistory()
+    expect(prelim.analysisStage).toBe('t0-preliminary')
+    expect(prelim.dataCoverage.eventsCoverage).toEqual(expectedCoverage)
+    expect(prelim.plainText).toContain('事件有來源沒抓到')
+    expect(prelim.plainText).not.toContain('天沒有事件')
+
+    // 2. 22:55 confirm-daily-report after today chips arrive -> confirmed closing report preserves copy
+    await writeChipsSnapshot('2026-12-23', {
+      date: '2026-12-23',
+      generatedAt: '2026-12-23T14:50:00Z',
+      holdings: {
+        2330: { verdict: '外資買超', reason: '連 3 買' },
+        2317: { verdict: '偏多', reason: '續抱' },
+        2454: { verdict: '中性', reason: '量縮' },
+      },
+    })
+    const confirmed = await confirmDailyReports({
+      now: new Date('2026-12-23T22:55:00+08:00'),
+      token: '',
+      loadActivePortfolioIdsFn: async () => ['me'],
+      logger,
+    })
+    expect(confirmed.results[0]).toMatchObject({ status: 'upgraded', reason: 'confirmed' })
+
+    const [upgraded] = await readRecentAnalysisHistory()
+    expect(upgraded.analysisStage).toBe('t1-confirmed')
+    expect(upgraded.dataCoverage.eventsCoverage).toEqual(expectedCoverage)
+    expect(upgraded.plainText).toContain('事件有來源沒抓到')
+    expect(upgraded.plainText).not.toContain('天沒有事件')
   })
 })

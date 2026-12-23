@@ -1940,6 +1940,7 @@ export async function generateFixedDailyAnalysisForPortfolio(
     events: loaded.events ?? null,
     eventsGeneratedDate: loadedAny.eventsGeneratedDate ?? null,
     eventsStatus: loaded.eventsStatus,
+    eventsCoverage: loadedAny.eventsCoverage ?? null,
     analysisStage: coverage.isConfirmed ? 't1-confirmed' : 't0-preliminary',
     analysisStatus: coverage.isConfirmed ? 'succeeded' : 'partial',
     id: reportId,

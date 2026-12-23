@@ -402,6 +402,7 @@ export function compareFixedClosingReports(existing, candidate) {
  *   events?: Array<Record<string, any>> | null,
  *   eventsGeneratedDate?: string | null,
  *   eventsStatus?: 'ok' | 'empty' | 'unavailable',
+ *   eventsCoverage?: { failedSources?: string[], officialMissing?: boolean, conferencesChecked?: boolean } | null,
  *   extraMissingNotes?: string[],
  *   analysisStage?: 't0-preliminary' | 't1-confirmed',
  *   analysisStatus?: 'succeeded' | 'partial',
@@ -486,6 +487,15 @@ export function buildFixedClosingReport(input) {
   }
   if (input && 'eventsGeneratedDate' in input && input.eventsGeneratedDate !== undefined) {
     noteInput.eventsGeneratedDate = eventsGeneratedDate
+  }
+  const eventsCoverage =
+    input?.eventsCoverage &&
+    typeof input.eventsCoverage === 'object' &&
+    !Array.isArray(input.eventsCoverage)
+      ? input.eventsCoverage
+      : null
+  if (eventsCoverage) {
+    noteInput.eventsCoverage = eventsCoverage
   }
   const fixedMarketNote = buildFixedMarketNote(noteInput)
   const { headline, summary } = summarizeFixedMarketNote(fixedMarketNote)
@@ -590,6 +600,7 @@ export function buildFixedClosingReport(input) {
       newsCollectedDate,
       eventsStatus,
       eventsGeneratedDate,
+      eventsCoverage,
     },
   }
 

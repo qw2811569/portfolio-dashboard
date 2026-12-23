@@ -20,6 +20,8 @@ import {
 import { writeNewsFeed } from '../../api/_lib/news-feed-store.js'
 import { writeValuationSnapshot } from '../../api/_lib/valuation-store.js'
 import { readDayValuation } from '../../src/lib/dayValuation.js'
+import { renderFixedMarketNotePlainText } from '../../src/lib/fixedMarketNote.js'
+import { makeDailyEventsSourcesFailedFixture } from '../fixtures/dailyEventsCoverageFixtures.js'
 import {
   generateMorningNoteSnapshot,
   runMorningNoteWorker,
@@ -493,5 +495,21 @@ describe('morning-note-worker (fixed format, no AI)', () => {
     const savedAfterInvalid = await readMorningNoteSnapshot(MARKET_DATE)
     expect(savedAfterInvalid.portfolios.me.blocks.length).toBeGreaterThan(0)
     expect(savedAfterInvalid.portfolios[otherKey].staleStatus).toBe('failed')
+  })
+
+  it('persists honest event-source failure copy in morning note snapshot without claiming no events', async () => {
+    await seedCompleteStore()
+    await writeDailyEventsSnapshot(makeDailyEventsSourcesFailedFixture(PREV_TRADING_DAY))
+
+    const snap = await runMorningNoteWorker({
+      now: RUN_NOW,
+      logger: { info: vi.fn(), warn: vi.fn() },
+    })
+    expect(snap.status).toBe('fresh')
+
+    const saved = await readMorningNoteSnapshot(MARKET_DATE)
+    const plainText = renderFixedMarketNotePlainText(saved.portfolios.me)
+    expect(plainText).toContain('事件有來源沒抓到：主計總處、央行外匯存底、證交所除權息、財政部，可能有漏。')
+    expect(plainText).not.toContain('天沒有事件')
   })
 })

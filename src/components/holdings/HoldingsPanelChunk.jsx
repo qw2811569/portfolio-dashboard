@@ -20,6 +20,8 @@ import {
   summarizeHoldingsGlance,
 } from '../../lib/holdingsGlanceMetrics.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
+import { hasDayQuote } from '../../lib/dayValuation.js'
+import { isMissingPriceLike } from '../../lib/holdingDisplayMetrics.js'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { useHoldingsThesisFormState } from '../../hooks/useHoldingsThesisFormState.js'
 import { HoldingsPanel, HoldingsTable } from './index.js'
@@ -344,19 +346,24 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
   const panelHoldingDossiers = panelProps?.holdingDossiers
   const panelNewsEvents = panelProps?.newsEvents
   const panelDailyReport = panelProps?.dailyReport
-  const panelDailyReportFreshness = panelProps?.dailyReportFreshness || null
+  // 「本日」 numbers come from the day's quotes when they are as new as the daily report. The report
+  // itself still feeds the filters.
+  const quoteDay = panelProps?.quoteDay || null
+  const glanceReport = quoteDay?.report || panelDailyReport
+  const panelDailyReportFreshness = quoteDay ? null : panelProps?.dailyReportFreshness || null
   const panelResolvedTradingDay =
     String(
-      panelProps?.resolvedTradingDay ||
+      quoteDay?.resolvedTradingDay ||
+        panelProps?.resolvedTradingDay ||
         panelDailyReportFreshness?.resolvedTradingDay ||
         panelDailyReport?.date ||
         panelDailyReport?.marketDate ||
         panelDailyReport?.displayDate ||
         ''
     ).trim() || null
-  const panelDailyReportIsFallback = Boolean(
-    panelProps?.dailyReportIsFallback || panelDailyReportFreshness?.isFallback
-  )
+  const panelDailyReportIsFallback = quoteDay
+    ? quoteDay.isFallback
+    : Boolean(panelProps?.dailyReportIsFallback || panelDailyReportFreshness?.isFallback)
   // G3 (F3/F8): honest staleness degree for the glance as-of; null when only the legacy boolean
   // is available → the AsOfLabel keeps the canonical 前一交易日 suffix.
   const panelDailyReportTradingDayLag = panelDailyReportFreshness?.tradingDayLag ?? null
@@ -774,10 +781,14 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
           : sourceHoldings,
     [complianceViewMode, isListView, sourceHoldings, tableHoldings, visibleHoldings]
   )
+  const hasUnquotedHoldings = useMemo(
+    () => sourceHoldings.some((item) => isMissingPriceLike(item) || !hasDayQuote(item)),
+    [sourceHoldings]
+  )
   const shouldRenderGlanceView = showHoldingsRows && contentHoldings.length > 0 && !isListView
   const glanceSummary = useMemo(
-    () => summarizeHoldingsGlance(contentHoldings, panelDailyReport, metricMode),
-    [contentHoldings, metricMode, panelDailyReport]
+    () => summarizeHoldingsGlance(contentHoldings, glanceReport, metricMode),
+    [contentHoldings, metricMode, glanceReport]
   )
   const normalizedDetailStockCode = normalizeHoldingCode(tableProps?.detailStockCode)
   useEffect(() => {
@@ -941,6 +952,8 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
       <div style={{ minWidth: 0 }}>
         <HoldingsPanel
           {...panelProps}
+          dailyReport={glanceReport}
+          dailyReportFreshness={panelDailyReportFreshness}
           onOpenCompletionDetail={(code, trigger) => {
             completionDetailTrigger.current = { code, trigger }
             setDetailTriggerCode(code)
@@ -974,7 +987,7 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
             <HoldingsGlanceViews
               viewMode={glanceViewMode}
               holdings={contentHoldings}
-              dailyReport={panelDailyReport}
+              dailyReport={glanceReport}
               metricMode={metricMode}
               resolvedTradingDay={panelResolvedTradingDay}
               isFallback={panelDailyReportIsFallback}
@@ -993,9 +1006,10 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
               holdings={contentHoldings}
               sortBy={sortState.sortBy}
               sortDir={sortState.sortDir}
-              dailyReport={panelDailyReport}
+              dailyReport={glanceReport}
               metricMode={metricMode}
               portfolioTotalValue={panelProps?.totalVal || 0}
+              hasUnquotedHoldings={hasUnquotedHoldings}
               totalHoldingsCount={filterModel.rows.length}
               hasActiveFilters={hasActiveFilters}
               onClearFilters={handleClearAll}
@@ -1009,6 +1023,7 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
           open={showHoldingsRows && Boolean(normalizedDetailStockCode && detailDossier)}
           detail={detailDossier}
           portfolioTotalValue={panelProps?.totalVal || 0}
+          hasUnquotedHoldings={hasUnquotedHoldings}
           onClose={handleCloseDetail}
           returnFocus={() =>
             completionDetailTrigger.current?.code === normalizedDetailStockCode

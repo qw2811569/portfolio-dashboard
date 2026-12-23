@@ -28,6 +28,28 @@ describe('lib HoldingsAggregateOnlyPanel · computeHoldingsAggregate', () => {
     })
   })
 
+  it('counts a holding priced on an earlier day but keeps it out of value and P&L', () => {
+    const aggregate = computeHoldingsAggregate([
+      { qty: 10, cost: 900, price: 950, value: 9500, dayQuote: { current: true } },
+      { qty: 1000, cost: 2, price: 5, value: 5000, dayQuote: { current: false } },
+    ])
+    expect(aggregate).toMatchObject({
+      holdingCount: 2,
+      totalValue: 9500,
+      totalPnl: 500,
+      missingPriceCount: 1,
+      profitableCount: 1,
+    })
+  })
+
+  it('knows no P&L or return when cash is the only row with a price', () => {
+    const aggregate = computeHoldingsAggregate([
+      { code: 'CASH', type: '現金', qty: 1, cost: 5000, price: 5000, dayQuote: { current: true } },
+      { code: '2330', qty: 10, cost: 900, price: 950, dayQuote: { current: false } },
+    ])
+    expect(aggregate).toMatchObject({ totalValue: 5000, totalPnl: null, totalReturnPct: null })
+  })
+
   it('C1: excludes a missing-price holding fabricated pnl from the aggregate tally', () => {
     const aggregate = computeHoldingsAggregate([
       { qty: 10, cost: 900, price: 950, value: 9500, pnl: 500 },
@@ -188,7 +210,7 @@ describe('components/HoldingsAggregateOnlyPanel · render contract', () => {
     expect(screen.getByTestId('aggregate-total-value').textContent).toBe('—')
     expect(screen.getByTestId('aggregate-total-pnl').textContent).toBe('—')
     expect(screen.getByTestId('aggregate-return-pct').textContent).toBe('—')
-    expect(screen.getByTestId('aggregate-tally').textContent).toContain('全數無收盤價')
+    expect(screen.getByTestId('aggregate-tally').textContent).toContain('全部沒有當天報價')
   })
 
   it('SWEEP-45: a PARTIAL-missing portfolio does not count the missing holding as 持平', () => {
@@ -204,7 +226,7 @@ describe('components/HoldingsAggregateOnlyPanel · render contract', () => {
     // the missing holding must NOT inflate 持平 — it is disclosed separately.
     expect(tally).toContain('1 檔賺')
     expect(tally).toContain('0 檔持平')
-    expect(tally).toContain('1 檔無收盤價')
+    expect(tally).toContain('1 檔沒有當天報價')
     expect(tally).not.toContain('1 檔持平')
   })
 
@@ -222,7 +244,7 @@ describe('components/HoldingsAggregateOnlyPanel · render contract', () => {
     const tally = screen.getByTestId('aggregate-tally').textContent || ''
     expect(tally).toContain('1 檔賺')
     expect(tally).toContain('1 檔持平')
-    expect(tally).toContain('1 檔無收盤價')
+    expect(tally).toContain('1 檔沒有當天報價')
     expect(tally).toContain('1 檔缺成本')
   })
 

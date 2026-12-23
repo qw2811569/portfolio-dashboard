@@ -3,6 +3,7 @@ import { normalizeTradingDayKey, canRunPostClosePriceSync as sessionSyncGate } f
 import { toNullableNumber } from './numericUtils.js'
 import { classifyMarketDateFor, isMarketHoliday } from './twse-holidays.js'
 import { normalizeEventQuoteHistory } from './eventQuoteHistory.js'
+import { hydrateLegacyPriceCache } from './dayValuation.js'
 
 export { normalizeTradingDayKey } from './datetime.js'
 
@@ -46,6 +47,17 @@ export function normalizeMarketPriceCache(value) {
         // code instead of 力成. (Deep-scan R1: the #551 unit test built prices directly, never
         // passing through normalize, so it falsely passed.)
         const name = typeof quote.name === 'string' ? quote.name.trim() : ''
+        // The session this one quote belongs to. A partial sync keeps older quotes under the new
+        // package date; without this field they pass as today's (dayValuation.js).
+        const isUnconfirmed = quote.unconfirmed === true
+        const asOf = isUnconfirmed ? null : normalizeTradingDayKey(quote.asOf)
+        const fetchedAt =
+          !isUnconfirmed &&
+          typeof quote.fetchedAt === 'string' &&
+          Number.isFinite(Date.parse(quote.fetchedAt))
+            ? quote.fetchedAt
+            : ''
+        const source = !isUnconfirmed && typeof quote.source === 'string' ? quote.source.trim() : ''
         return [
           code,
           {
@@ -60,6 +72,10 @@ export function normalizeMarketPriceCache(value) {
             changePct:
               normalizedChange == null ? null : Number.isFinite(changePct) ? changePct : null,
             ...(name ? { name } : {}),
+            ...(asOf ? { asOf } : {}),
+            ...(fetchedAt ? { fetchedAt } : {}),
+            ...(source ? { source } : {}),
+            ...(isUnconfirmed ? { unconfirmed: true } : {}),
           },
         ]
       })
@@ -275,12 +291,13 @@ export function normalizeMarketPriceSync(value) {
  * @param {string[]} [params.failedCodes]
  * @param {string|null} [params.observedMarketDate] date of accepted quotes (null when none accepted)
  * @param {string|null} [params.observedServerToday]
- * @param {{marketDate?: string|null, prices?: Record<string, unknown>}|null} [params.cachedPrice]
- * @param {{marketDate?: string|null, serverToday?: string|null}|null} [params.cachedSync]
+ * @param {{marketDate?: string|null, syncedAt?: string|null, source?: string|null, status?: string|null, prices?: Record<string, any>}|null} [params.cachedPrice]
+ * @param {{marketDate?: string|null, serverToday?: string|null, status?: string|null, codes?: string[], failedCodes?: string[], unquotedCodes?: string[], officialClose?: any}|null} [params.cachedSync]
  * @param {string|null} [params.syncedAt]
  * @param {string[]} [params.trackedCodes]
  * @param {string|null} [params.coldStartDay] Taipei day a cold-start fetch ran (durable guard)
  * @param {{status?: string, asOf?: string|null, errorCode?: string|null, retryable?: boolean}|null} [params.officialCloseResult]
+ * @param {boolean} [params.preserveExisting] keep existing complete-session quotes and backfill only missing codes
  * @returns {{ isFailure: boolean, cache: object, sync: object }}
  */
 export function buildPostCloseSyncMeta({
@@ -294,6 +311,7 @@ export function buildPostCloseSyncMeta({
   trackedCodes = [],
   coldStartDay = null,
   officialCloseResult = null,
+  preserveExisting = false,
 } = {}) {
   // Preserve a previously-known serverToday on total failure (all batches threw → observed null);
   // otherwise the freshness baseline is wiped and the fallback marker is suppressed (PR #487 P2).
@@ -307,6 +325,72 @@ export function buildPostCloseSyncMeta({
         retryable: officialCloseResult.retryable,
       })
     : normalizeOfficialCloseAvailability(cachedSync?.officialClose)
+
+  const hydratedCachedPrice = hydrateLegacyPriceCache(cachedPrice, cachedSync)
+  const existingPricesRaw =
+    hydratedCachedPrice?.prices && typeof hydratedCachedPrice.prices === 'object'
+      ? hydratedCachedPrice.prices
+      : {}
+  const hasExistingQuotes = Object.values(existingPricesRaw).some((quote) => {
+    const p = toNullableNumber(quote?.price)
+    return p != null && p > 0
+  })
+
+  if (preserveExisting && hasExistingQuotes) {
+    // Hydration already stamped each legacy quote's own `asOf` / `fetchedAt` (or `unconfirmed: true`)
+    // once at read time; never re-stamp package date/time onto preserved rows during a merge.
+    const preservedPrices = existingPricesRaw
+    const backfilledQuotes = Object.fromEntries(
+      Object.entries(quotes || {}).filter(([code]) => {
+        const existingPrice = toNullableNumber(preservedPrices[code]?.price)
+        return !(existingPrice != null && existingPrice > 0)
+      })
+    )
+    const mergedPrices = { ...backfilledQuotes, ...preservedPrices }
+    const resolvedMarketDate =
+      cachedPrice?.marketDate || cachedSync?.marketDate || observedMarketDate || null
+    const failedSet = new Set(failedCodes.map(String))
+    const newlyUnquoted = trackedCodes
+      .map(String)
+      .filter((code) => !backfilledQuotes[code] && !failedSet.has(code))
+    const mergedUnquoted = Array.from(
+      new Set([...(cachedSync?.unquotedCodes || []).map(String), ...newlyUnquoted])
+    ).filter((code) => {
+      const p = toNullableNumber(mergedPrices[code]?.price)
+      return !(p != null && p > 0)
+    })
+    const mergedFailed = Array.from(
+      new Set([
+        ...(cachedSync?.failedCodes || []).map(String).filter((code) => !backfilledQuotes[code]),
+        ...failedCodes.map(String),
+      ])
+    )
+    const mergedCodes = Array.from(
+      new Set([...(cachedSync?.codes || []).map(String), ...trackedCodes.map(String)])
+    )
+    return {
+      isFailure: false,
+      cache: {
+        ...(cachedPrice || createEmptyMarketPriceCache()),
+        marketDate: resolvedMarketDate,
+        syncedAt: cachedPrice?.syncedAt || syncedAt,
+        source: cachedPrice?.source || 'twse',
+        status: cachedPrice?.status || 'fresh',
+        prices: mergedPrices,
+      },
+      sync: {
+        marketDate: resolvedMarketDate,
+        serverToday,
+        syncedAt,
+        status: cachedSync?.status || 'success',
+        codes: mergedCodes,
+        failedCodes: mergedFailed,
+        ...(mergedUnquoted.length ? { unquotedCodes: mergedUnquoted } : {}),
+        coldStartDay,
+        ...(officialClose ? { officialClose } : {}),
+      },
+    }
+  }
 
   if (Object.keys(quotes).length === 0) {
     return {
@@ -424,7 +508,7 @@ export function extractBestPrice(item) {
     const parsed = parseFloat(value)
     return Number.isFinite(parsed) && parsed > 0 ? parsed : null
   }
-  return tryParse(item?.z) || tryParse(item?.h) || tryParse(item?.o) || tryParse(item?.y) || null
+  return tryParse(item?.z) || tryParse(item?.y) || null
 }
 
 export function extractYesterday(item) {

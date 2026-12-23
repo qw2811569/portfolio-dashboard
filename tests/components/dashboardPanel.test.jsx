@@ -4,6 +4,7 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createPortfolioReadingsOwner } from '../../src/hooks/usePortfolioReadingsRuntime.js'
+import { todayStorageDate } from '../../src/lib/datetime.js'
 import {
   DashboardPanel,
   buildTodayInMarketsItems,
@@ -185,12 +186,12 @@ describe('components/DashboardPanel', () => {
     expect(container.textContent).toContain('1,234')
   })
 
-  // #46: the hero prints this percentage under the caption 較昨日收盤, but it was computed as
+  // #46: the hero prints this percentage under the caption 較前一交易日收盤, but it was computed as
   // todayPnl / totalCost — today's move over the COST basis, which answers a different question and
   // inflates by the whole unrealized gain. The canonical prior-close denominator already exists
   // upstream (usePortfolioDerivedData's todayRetPct, which also gates the denominator to holdings
   // that actually have a usable today delta); the hero just wasn't given it.
-  it('#46: 較昨日收盤 % uses the prior-close value, not the cost basis', () => {
+  it('#46: 較前一交易日收盤 % uses the prior-close value, not the cost basis', () => {
     // qty 10, cost 50, prior close 100, now 110 → today +100 on a 1,000 prior-close book = +10.00%.
     // Over cost (500) the same move reads +20.00%.
     const { container } = render(
@@ -202,6 +203,7 @@ describe('components/DashboardPanel', () => {
           todayTotalPnl: 100,
           todayPnlHasPriceData: true,
           todayRetPct: 10,
+          resolvedTradingDay: todayStorageDate(),
         })}
       />
     )
@@ -210,11 +212,11 @@ describe('components/DashboardPanel', () => {
     // any unrelated card that legitimately shows 20% — an assertion that broad reports the wrong
     // thing when it breaks.
     const heroPct = [...container.querySelectorAll('div')]
-      .filter((node) => /較昨日收盤$/.test(node.textContent || ''))
+      .filter((node) => /較前一交易日收盤$/.test(node.textContent || ''))
       // Ancestors match the same suffix; the innermost node is the caption itself.
       .sort((a, b) => (a.textContent || '').length - (b.textContent || '').length)[0]
     expect(heroPct).toBeTruthy()
-    expect(heroPct.textContent).toBe('+10.00% · 較昨日收盤')
+    expect(heroPct.textContent).toBe('+10.00% · 較前一交易日收盤')
   })
 
   it('falls back to cumulative pnl and explains when today price data is incomplete', () => {
@@ -234,7 +236,7 @@ describe('components/DashboardPanel', () => {
     expect(screen.getByTestId('dashboard-today-pnl-value')).toHaveTextContent('+$50')
     expect(screen.getAllByText('累積 P&L').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('+5.56% · 累積報酬')).toBeInTheDocument()
-    expect(screen.queryByText('+5.56% · 較昨日收盤')).not.toBeInTheDocument()
+    expect(screen.queryByText('+5.56% · 較前一交易日收盤')).not.toBeInTheDocument()
     expect(screen.getByText('上方是累積損益，不能當成單日變動。')).toBeInTheDocument()
   })
 
@@ -545,6 +547,7 @@ describe('components/DashboardPanel', () => {
             scoredEntries: 4,
             consideredEntries: 4,
           },
+          resolvedTradingDay: todayStorageDate(),
           attentionCount: 3,
         })}
       />
@@ -1247,8 +1250,7 @@ describe('components/DashboardPanel', () => {
     )
 
     expect(screen.queryByTestId('anxiety-metrics-panel')).not.toBeInTheDocument()
-    expect(screen.getByText('本週 · 你做對了什麼')).toBeInTheDocument()
-    expect(screen.getByText('三件事，一句話。')).toBeInTheDocument()
+    expect(screen.getByText(/^帳上金額最大的 \d 檔：/)).toBeInTheDocument()
   })
 
   it('keeps the overview pending-event summary off the dashboard', () => {
@@ -2424,8 +2426,7 @@ describe('components/DashboardPanel', () => {
   })
 
   // Audit Phase 2C R3 (Codex R2 P1) — pre-fix the sentence always said
-  // `三檔權值補漲` regardless of contributor count. Now count-aware:
-  // 3+ → "三檔權值補漲", 1-2 → "撐住組合" (no fake count).
+  // `三檔權值補漲` regardless of contributor count. Now it only names them.
   it('does not fabricate 三檔 count when fewer than 3 positive contributors exist (Phase 2C R3)', () => {
     render(
       <DashboardPanel
@@ -2449,7 +2450,7 @@ describe('components/DashboardPanel', () => {
     expect(text).toContain('國泰金')
   })
 
-  it('renders 三檔 count only when exactly 3 positive contributors exist (Phase 2C R3)', () => {
+  it('names all three when exactly 3 positive contributors exist (Phase 2C R3)', () => {
     render(
       <DashboardPanel
         {...buildProps({
@@ -2476,7 +2477,7 @@ describe('components/DashboardPanel', () => {
 
     const surface = screen.getByTestId('dashboard-today-pnl-value').parentElement?.parentElement
     const text = surface?.textContent || ''
-    expect(text).toContain('三檔權值補漲')
+    expect(text).toContain('5/22 賺最多的是 國泰金、中信金、統一超。')
   })
 
   it('confirmed empty ignores leftover numeric aggregates instead of inventing a positive pullquote', () => {
@@ -2603,7 +2604,7 @@ describe('components/DashboardPanel', () => {
     expect(screen.queryByTestId('dashboard-portfolio-incomplete-note')).toBeNull()
   })
 
-  it('does not present a partial same-day holdings P&L sum as the complete hero result', () => {
+  it('shows a partial same-day P&L with its coverage instead of blanking it', () => {
     render(
       <DashboardPanel
         {...buildProps({
@@ -2631,13 +2632,17 @@ describe('components/DashboardPanel', () => {
     )
 
     const hero = screen.getByTestId('dashboard-poster-hero')
-    expect(hero).toHaveTextContent('累積 P&L')
-    expect(screen.getByTestId('dashboard-today-pnl-value')).not.toHaveTextContent('108')
+    expect(hero).toHaveTextContent('7/14 P&L')
     expect(screen.getByTestId('dashboard-today-pnl-value')).not.toHaveTextContent('9,999')
-    expect(screen.getByTestId('dashboard-hero-status')).toHaveTextContent('資料待補 1 檔')
-    expect(screen.getByTestId('dashboard-portfolio-incomplete-note')).toHaveTextContent(
-      '今日報酬資料不全（1/2 檔取得收盤價，1 檔未取得），暫不計算整組今日報酬。'
+    expect(screen.getByTestId('dashboard-today-pnl-metric')).toHaveTextContent('+$108')
+    expect(screen.getByTestId('dashboard-today-pnl-metric-helper')).toHaveTextContent(
+      '1 檔沒有當天報價，沒算在裡面'
     )
+    expect(screen.getByTestId('dashboard-pnl-coverage')).toHaveTextContent(
+      '1/2 檔有報價 · 截至 7/14 · 1 檔沒有當天報價，沒算在裡面'
+    )
+    expect(screen.getByTestId('dashboard-hero-status')).toHaveTextContent('資料待補 1 檔')
+    expect(screen.queryByTestId('dashboard-portfolio-incomplete-note')).not.toBeInTheDocument()
   })
 
   it('uses FinMind degraded reason for the dashboard headline gate when fallback data is active', () => {
@@ -3053,5 +3058,53 @@ describe('DashboardPanel · legacy return numbers never reach the hero without a
       '今天先不跟大盤比'
     )
     expect(screen.getByTestId('dashboard-hero-comparison-basis')).toHaveTextContent('截至 6/20')
+  })
+})
+
+describe('DashboardPanel intraday vs close label (PD-62 supp6 M4)', () => {
+  afterEach(() => cleanup())
+
+  it('labels intraday quotes as 盤中 and close quotes as 收盤', () => {
+    const intradayHoldings = [
+      {
+        code: '2330',
+        name: '甲公司',
+        qty: 1000,
+        cost: 500,
+        price: 980,
+        dayQuote: { day: '2026-12-29', current: true, intraday: true, price: 980, change: 20 },
+      },
+    ]
+    const closeHoldings = [
+      {
+        code: '2330',
+        name: '甲公司',
+        qty: 1000,
+        cost: 500,
+        price: 980,
+        dayQuote: { day: '2026-12-29', current: true, price: 980, change: 20 },
+      },
+    ]
+    const { rerender } = render(
+      <DashboardPanel
+        {...buildProps({
+          holdings: intradayHoldings,
+          resolvedTradingDay: '2026-12-29',
+        })}
+      />
+    )
+    expect(screen.getByTestId('dashboard-hero-status')).toHaveTextContent('截至 12/29 盤中')
+    expect(screen.getByTestId('dashboard-hero-status')).not.toHaveTextContent('截至 12/29 收盤')
+
+    rerender(
+      <DashboardPanel
+        {...buildProps({
+          holdings: closeHoldings,
+          resolvedTradingDay: '2026-12-29',
+        })}
+      />
+    )
+    expect(screen.getByTestId('dashboard-hero-status')).toHaveTextContent('截至 12/29 收盤')
+    expect(screen.getByTestId('dashboard-hero-status')).not.toHaveTextContent('截至 12/29 盤中')
   })
 })

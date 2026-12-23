@@ -667,7 +667,7 @@ it('reports a fully backfilled chips day without claiming the skipped gate ran',
   })
   write('data/snapshot/morning-note/' + date + '.json', { marketDate: date })
   write('data/news-feed/latest.json', { collectedAt: date })
-  write('data/daily-events/latest.json', { generatedAt: date })
+  write('data/daily-events/latest.json', { generatedAt: date, stockCodes: ['9999'] })
   write('data/finmind-health/finmind-tier-health.json', { updatedAt: date })
   for (const dataset of warmKeys)
     write('data/last-success-warm-finmind-' + dataset + '.json', { lastSuccessAt: date + 'T12:00:00Z' })
@@ -790,7 +790,7 @@ it('runs read-only from / with minimal env, checks every item and prioritizes em
   write('data/target-prices/a.json', { collectedAt: '2026-12-11' })
   write('data/target-prices/b.json', { collectedAt: '2026-10-01' })
   write('data/analyst-reports/a.json', { fetchedAt: '2026-12-11' })
-  write('data/daily-events/latest.json', { generatedAt: '2026-12-11' })
+  write('data/daily-events/latest.json', { generatedAt: '2026-12-11', stockCodes: ['9999'] })
   write('data/finmind-health/finmind-tier-health.json', { updatedAt: '2026-12-13' })
   write('data/tracked-stocks__PRIVATE_MARKER__latest.json', { updatedAt: '2024-01-03' })
   write('data/telemetry-events.json', { entries: [{ receivedAt: '2024-01-02' }] })
@@ -848,6 +848,24 @@ it('runs read-only from / with minimal env, checks every item and prioritizes em
     'podcast-snapshot',
   ])
     expect(items[id].status, id).toBe('ok')
+})
+
+it('judges daily events by the roster and the fetches, not by a fresh file', () => {
+  const saved = (value) => {
+    write('data/daily-events/latest.json', { generatedAt: '2026-12-11', ...value })
+    return check()['daily-events']
+  }
+  expect(saved({ stockCodes: [] })).toMatchObject({
+    status: 'empty',
+    latest: '2026-12-11',
+    detail: '收集 0 檔，追蹤清單沒有讀到',
+  })
+  expect(
+    saved({ stockCodes: ['9999'], stats: { finmindAttempted: 1, finmindFailed: 1 } })
+  ).toMatchObject({ status: 'empty', detail: '個股新聞全數抓取失敗' })
+  expect(
+    saved({ stockCodes: ['9999'], stats: { finmindAttempted: 1, finmindFailed: 0 } })
+  ).toMatchObject({ status: 'ok', detail: '' })
 })
 
 it('uses Taipei cutoffs, the weekend and annual holidays', () => {
@@ -1395,11 +1413,11 @@ it('bounds directory entries, stats and reads on a large synthetic data tree', (
     'target-prices/a': 'collectedAt',
     'analyst-reports/a': 'fetchedAt',
     'news-feed/latest': 'collectedAt',
-    'daily-events/latest': 'generatedAt',
     'finmind-health/finmind-tier-health': 'updatedAt',
     'tracked-stocks__sample__latest': 'updatedAt',
   }))
     write('data/' + file + '.json', { [key]: date(0) })
+  write('data/daily-events/latest.json', { generatedAt: date(0), stockCodes: ['x'] })
   write('data/analysis-history-index.json', { reports: [{ expectedMarketDate: date(0) }] })
   write('data/telemetry-events.json', [{ receivedAt: date(0) }])
   write('data/tdcc-large-holder/tdcc-large-holder-snapshot.json', {

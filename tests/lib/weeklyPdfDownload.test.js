@@ -22,7 +22,6 @@ import {
   buildWeeklyExportViewModel,
   certifyClosePriceResponse,
 } from '../../src/lib/weeklyExportViewModel.js'
-import { INIT_WATCHLIST } from '../../src/seedData.js'
 import { ROOT, checkItems, literalFaceCounts, pdfBuffer, pdfItems } from './weeklyPdfTestSupport.js'
 
 const pdfMake = pdfMakeModule.default || pdfMakeModule
@@ -205,8 +204,20 @@ describe('真 adapter → production 下載 → PDF（R18 §3、R20：不用手�
             pct: 999,
           },
         ],
-        // seed 的觀察股：`⚡法說追蹤` 從 watchlistLine 進 PDF（R0、R6）
-        watchlist: INIT_WATCHLIST,
+        // 虛構的觀察股：`⚡法說追蹤` 從 watchlistLine 進 PDF（R0、R6）
+        watchlist: [
+          {
+            code: '2454',
+            name: '聯發科',
+            currentPrice: 1000,
+            entryPrice: 900,
+            asOf: null,
+            status: '⚡法說追蹤',
+            catalyst: '法說會',
+            scKey: 'positive',
+            note: '虛構的觀察重點',
+          },
+        ],
         closePrice: certifyClosePriceResponse({
           record: {
             kind: 'response',
@@ -228,7 +239,7 @@ describe('真 adapter → production 下載 → PDF（R18 §3、R20：不用手�
       })
     )
 
-  it('事件標題 `跌幅 −5% ✅`、seed 觀察股 `⚡法說追蹤`：印出 〔勾〕、〔閃電〕，`−` 在 Roboto，沒有 NUL', async () => {
+  it('事件標題 `跌幅 −5% ✅`、觀察股 `⚡法說追蹤`：印出 〔勾〕、〔閃電〕，`−` 在 Roboto，沒有 NUL', async () => {
     const definition = realDefinition()
     expect(JSON.stringify(definition)).toContain('⚡法說追蹤')
     const snapshot = structuredClone(definition)

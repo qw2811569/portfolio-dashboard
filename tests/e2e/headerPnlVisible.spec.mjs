@@ -24,6 +24,10 @@ async function boot(
     asOf = '2026-10-07',
     conflict = false,
     capture = false,
+    twseRows = null,
+    closePricePayload = null,
+    holdings = null,
+    fixedTime = '2026-10-07T14:00:00+08:00',
   } = {}
 ) {
   let release
@@ -33,6 +37,10 @@ async function boot(
       })
     : Promise.resolve()
   const control = { readStarted: false, failed: false, unverified, release: () => release?.() }
+  const defaultHoldings = [
+    { code: '2308', name: '台達電', qty: huge ? 1e12 : 1, cost: 100, price: 999 },
+  ]
+  const activeHoldings = holdings || defaultHoldings
   const context = await browser.newContext({
     viewport,
     deviceScaleFactor: 1,
@@ -48,21 +56,24 @@ async function boot(
     if (url.pathname === '/api/twse') {
       control.readStarted = true
       await gate
-      json = { msgArray: control.failed ? [] : [mis('2308')], serverToday: '2026-10-07' }
+      json = {
+        msgArray: control.failed ? [] : twseRows !== null ? twseRows : [mis('2308')],
+        serverToday: '2026-10-07',
+      }
     } else if (url.pathname === '/api/close-price')
       json = control.failed
         ? { status: 'unavailable' }
-        : control.unverified
-          ? { status: 'resolved', asOf: '2026-10-07', prices: { 2308: { close: 110 } } }
-          : officialFixture({ 2308: 110 }, asOf)
+        : closePricePayload !== null
+          ? closePricePayload
+          : control.unverified
+            ? { status: 'resolved', asOf: '2026-10-07', prices: { 2308: { close: 110 } } }
+            : officialFixture({ 2308: 110 }, asOf)
     else if (url.pathname === '/api/brain') {
       const action = route.request().postDataJSON()?.action
       json =
         action === 'load-holdings'
           ? {
-              holdings: conflict
-                ? []
-                : [{ code: '2308', name: '台達電', qty: huge ? 1e12 : 1, cost: 100, price: 999 }],
+              holdings: conflict ? [] : activeHoldings,
               version: 'fixture-v1',
             }
           : action === 'load-events'
@@ -73,7 +84,7 @@ async function boot(
     return route.fulfill({ json })
   })
   await context.addInitScript(
-    ({ huge, fields }) => {
+    ({ activeHoldings, fields }) => {
       if (location.protocol !== 'http:') return
       localStorage.clear()
       const set = (key, value) => localStorage.setItem(key, JSON.stringify(value))
@@ -87,20 +98,18 @@ async function boot(
         for (const field of fields) set(`pf-${pid}-${field.suffix}`, field.value)
       localStorage.setItem('pf-schema-version', '3')
       localStorage.setItem('pf-onboarding-completed-v1', '2026-10-07T14:00:00Z')
-      set('pf-me-holdings-v2', [
-        { code: '2308', name: '台達電', qty: huge ? 1e12 : 1, cost: 100, price: 999 },
-      ])
+      set('pf-me-holdings-v2', activeHoldings)
       set('pf-jin-test-holdings-v2', [
         { code: '2308', name: '台達電', qty: 2, cost: 120, price: 999 },
       ])
     },
     {
-      huge,
+      activeHoldings,
       fields: PORTFOLIO_STORAGE_FIELDS.map((f) => ({ suffix: f.suffix, value: f.emptyFallback() })),
     }
   )
   const page = await context.newPage()
-  await page.clock.setFixedTime(new Date('2026-10-07T14:00:00+08:00'))
+  await page.clock.setFixedTime(new Date(fixedTime))
   await page.goto(base + '/portfolio/me/holdings' + (capture ? '?capture=canonical' : ''), {
     waitUntil: 'domcontentloaded',
   })
@@ -246,7 +255,11 @@ test('375 full long amount wraps without clipping (synthetic 2026-10-07(Wed))', 
 test('natural App refuses unverified close and does not date a partial sum', async ({
   browser,
 }) => {
-  const { context, page } = await boot(browser, { width: 375, height: 812 }, { unverified: true })
+  const { context, page } = await boot(
+    browser,
+    { width: 375, height: 812 },
+    { unverified: true, twseRows: [] }
+  )
   await expect(page.getByTestId('header-portfolio-pnl-state')).toHaveText(
     '持股收盤價尚未完整確認，暫不合計',
     { timeout: 60000 }
@@ -262,7 +275,7 @@ test('natural delayed read, stale complete fallback and a failed retry remain ho
   const { context, page, control } = await boot(
     browser,
     { width: 375, height: 812 },
-    { delayed: true, asOf: '2026-10-05' }
+    { delayed: true, asOf: '2026-10-05', twseRows: [] }
   )
   await expect.poll(() => control.readStarted, { timeout: 60000 }).toBe(true)
   await expect(page.getByTestId('header-portfolio-pnl-state')).toHaveText('正在讀取組合資料', {
@@ -279,7 +292,7 @@ test('natural delayed read, stale complete fallback and a failed retry remain ho
   const mobileActions = page.getByTestId('header-mobile-actions-drawer')
   await expect(mobileActions).toBeVisible()
   await mobileActions.getByRole('button', { name: '同步收盤價', exact: true }).click()
-  await page.getByRole('button', { name: '強制重抓', exact: true }).click()
+  // Without any 10/7 TWSE quote cached (alreadySyncedToday === false), retry runs directly without the already-synced dialog.
   await expect(page.getByTestId('header-portfolio-pnl')).toContainText('本次價格更新未完成')
   await expect(page.getByTestId('header-portfolio-pnl-money')).toHaveText('+$10')
   await expect(page.getByTestId('header-portfolio-pnl-asof')).toHaveText(
@@ -302,6 +315,50 @@ test('confirmed local holdings remain explicit under an unresolved cloud conflic
   })
   await expect(page.getByTestId('header-portfolio-pnl-money')).toHaveText('+$10')
   await expect(page.getByTestId('header-portfolio-pnl-asof')).toHaveText('截至 10/7 收盤')
+  await context.close()
+})
+
+test('natural App prints quoted subset and coverage count when only one of two holdings has a 10/7 quote', async ({
+  browser,
+}) => {
+  const { context, page } = await boot(
+    browser,
+    { width: 375, height: 812 },
+    {
+      holdings: [
+        { code: '2308', name: '測試甲', qty: 1, cost: 100, price: 999 },
+        { code: '2317', name: '測試乙', qty: 1, cost: 100, price: 999 },
+      ],
+      twseRows: [mis('2308', '20261007')],
+      closePricePayload: { status: 'unavailable' },
+    }
+  )
+  await expect(page.getByTestId('header-portfolio-pnl-money')).toHaveText('+$10', {
+    timeout: 60000,
+  })
+  await expect(page.getByTestId('header-portfolio-pnl-asof')).toHaveText('截至 10/7 收盤')
+  await expect(page.getByTestId('header-portfolio-pnl-coverage')).toHaveText(
+    '1/2 檔有報價，1 檔沒算在裡面'
+  )
+  await context.close()
+})
+
+test('natural App keeps pre-13:30 quotes out of the header', async ({ browser }) => {
+  const { context, page } = await boot(
+    browser,
+    { width: 375, height: 812 },
+    {
+      fixedTime: '2026-10-07T10:00:00+08:00',
+      twseRows: [mis('2308', '20261007', { t: '10:00:00', z: '110', y: '100' })],
+      closePricePayload: { status: 'unavailable' },
+    }
+  )
+  await expect(page.getByTestId('header-portfolio-pnl-state')).toHaveText(
+    '持股收盤價尚未完整確認，暫不合計',
+    { timeout: 60000 }
+  )
+  await expect(page.getByTestId('header-portfolio-pnl-money')).toHaveCount(0)
+  await expect(page.getByTestId('header-portfolio-pnl-asof')).toHaveCount(0)
   await context.close()
 })
 

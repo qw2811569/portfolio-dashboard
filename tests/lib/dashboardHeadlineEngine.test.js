@@ -56,6 +56,33 @@ const baseHistory = [
 ]
 
 describe('dashboardHeadlineEngine', () => {
+  // Small, large, opposite: between them every headline that says 今天 comes up.
+  it.each([
+    [1.5, 0.5],
+    [0.6, 0.6],
+    [-0.5, 1],
+    [-2, -1.5],
+    [-0.4, -1.5],
+    [0.1, 0.1],
+  ])('never says 今天 about an earlier session (%s vs %s)', (portfolio, benchmark) => {
+    const build = (date, today) => {
+      const { headline, subcopy } = buildDashboardHeroHeadline({
+        holdings: [{ code: '2330', name: '測試股', qty: 10, cost: 100, price: 110 }],
+        analysisHistory: baseHistory,
+        holdingsPriceIndex: buildHpi({ portfolio, benchmark, date }),
+        today,
+      })
+      return `${headline}\n${subcopy}`
+    }
+    for (const date of ['2026-05-12', '2026-05-13', '2026-05-14', '2026-05-15']) {
+      const sameDay = build(date, date)
+      const holiday = build(date, '2026-05-18')
+      expect(sameDay).toContain('今天')
+      expect(holiday).not.toContain('今天')
+      expect(holiday).toContain(`5/${date.slice(-2)} `)
+    }
+  })
+
   // DASHBOARD 契約 5: anything short of an admitted pair with valid disclosures leaves both sides null.
   it.each([
     ['hook unavailable', { ...buildHpi({ portfolio: -50, benchmark: 0 }), status: 'unavailable' }],

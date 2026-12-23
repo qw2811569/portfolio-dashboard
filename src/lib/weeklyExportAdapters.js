@@ -7,7 +7,11 @@ import {
 } from './weeklyPdfBuilder.js'
 import { formatAsOfMonthDay } from '../components/common/AsOfLabel.jsx'
 import { AS_OF_FALLBACK_SUFFIX } from '../components/common/AsOfLabel.jsx'
-import { getHoldingDisplayMetric, hasMissingHoldingCost } from './holdingDisplayMetrics.js'
+import {
+  formatUnitCostForText,
+  getHoldingDisplayMetric,
+  hasMissingHoldingCost,
+} from './holdingDisplayMetrics.js'
 import { toNullableNumber } from './numericUtils.js'
 
 const money = (value) => toNullableNumber(value)?.toLocaleString('zh-TW') ?? '資料缺失'
@@ -62,7 +66,7 @@ function valuationNotes(model) {
 }
 
 function holdingLine(row, model) {
-  const cost = hasMissingHoldingCost(row) ? '資料缺失' : row.cost
+  const cost = hasMissingHoldingCost(row) ? '資料缺失' : formatUnitCostForText(row.cost)
   const prefix = `${row.name}(${row.code}) | 股數${row.qty} | 成本${cost}`
   // A row the shared valuation classified as outside close-price coverage (warrants and other
   // skipped instrument types) says the close does not apply, not that it is missing.

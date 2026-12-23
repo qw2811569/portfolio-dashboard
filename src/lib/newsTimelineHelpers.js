@@ -10,6 +10,7 @@
 import { TOKENS } from '../theme.js'
 import { formatTaipeiDate, getTaipeiClock } from './datetime.js'
 import { getEventTypeLabel, inferEventType } from './eventTypeMeta.js'
+import { readNewsSummary } from './newsItemContract.js'
 import { toNullableNumber } from './numericUtils.js'
 
 export const INFORMATION_TIMELINE_LANES = [
@@ -430,14 +431,21 @@ export function normalizeTimelineEvent(event = {}, index = 0, baseDate = getTime
   const laneCode = resolveTimelineLaneCode(event)
   const lane = getLaneMeta(laneCode)
   const stockCodes = normalizeTimelineStockCodes(event)
+  const title = event.title || event.label || '未命名事件'
+  const source = event.source || event.provider || '事件資料'
+  // Only text that adds something counts: not a generated sentence, not the source name, and not the
+  // title once more.
   const detail =
-    event.detail ||
-    event.description ||
-    event.sub ||
-    event.context ||
-    event.predReason ||
-    event.summary ||
-    ''
+    [
+      event.detail,
+      event.description,
+      event.sub,
+      event.context,
+      event.predReason === source ? '' : event.predReason,
+      event.summary,
+    ]
+      .map(readNewsSummary)
+      .find((text) => text && !String(title).trim().endsWith(text)) || ''
 
   return {
     id: event.id || `${laneCode}-${event.title || event.label || index}-${dayOffset}`,
@@ -447,8 +455,8 @@ export function normalizeTimelineEvent(event = {}, index = 0, baseDate = getTime
     dayOffset,
     time: parseTimelineTime(event, eventDate, index),
     date: eventDate,
-    title: event.title || event.label || '未命名事件',
-    source: event.source || event.provider || '事件資料',
+    title,
+    source,
     detail,
     stockCodes,
     marketContext: event.marketContext === true,

@@ -142,9 +142,10 @@ it('exits after writing a fixed calendar even with the API cache loaded', () => 
   fs.writeFileSync(
     preload,
     `
+    // The day before a fixed event, so there is a calendar to write while FinMind is offline.
     const RealDate = Date
     globalThis.Date = class extends RealDate {
-      constructor(...args) { super(...(args.length ? args : ['2026-12-14T16:10:00+08:00'])) }
+      constructor(...args) { super(...(args.length ? args : ['2026-12-08T16:10:00+08:00'])) }
     }
     globalThis.fetch = () => { throw new Error('offline') }
     // A dependency can leave a referenced handle even after all writes resolve.
@@ -156,7 +157,11 @@ it('exits after writing a fixed calendar even with the API cache loaded', () => 
       process.execPath,
       ['--import', preload, 'scripts/cron/run-cron.mjs', 'collect-daily-events'],
       {
-        env: { PD_STORAGE_LOCAL_ONLY: '1', STORAGE_LOCAL_DATA_DIR: root },
+        env: {
+          PD_STORAGE_LOCAL_ONLY: '1',
+          STORAGE_LOCAL_DATA_DIR: root,
+          EVENT_COLLECTION_CODES: '2330',
+        },
         encoding: 'utf8',
         timeout: 5000,
       }

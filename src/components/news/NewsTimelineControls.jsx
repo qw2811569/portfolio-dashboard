@@ -1,7 +1,7 @@
 // @ts-check
 import { createElement as h } from 'react'
 import { TOKENS, alpha } from '../../theme.js'
-import { getDailyPromptEventId } from '../../lib/dailyPromptEventSelector.js'
+import { getDailyPromptNewsKey } from '../../lib/dailyPromptEventSelector.js'
 import {
   CANONICAL_INFORMATION_TIMELINE_LANES,
   TIMELINE_WINDOW_OPTIONS,
@@ -186,12 +186,12 @@ export function TimelineWindowPills({ value, onChange }) {
 }
 
 /**
- * @param {{ event: any, onOpen: (event: any, trigger?: HTMLElement) => void, promptIncludedEventIds?: Set<string> }} props
+ * @param {{ event: any, onOpen: (event: any, trigger?: HTMLElement) => void, reportedNewsKeys?: Set<string> }} props
  */
-export function TimelineEventCard({ event, onOpen, promptIncludedEventIds = new Set() }) {
+export function TimelineEventCard({ event, onOpen, reportedNewsKeys = new Set() }) {
   const isPast =
     event.dayOffset < 0 || (event.dayOffset === 0 && event.time < getTaipeiTimelineNowTime())
-  const isPromptIncluded = promptIncludedEventIds.has(getDailyPromptEventId(event.raw || event))
+  const isPromptIncluded = reportedNewsKeys.has(getDailyPromptNewsKey(event.raw || event))
   const isGeneric = event.genericSystemEvent === true
   return h(
     'button',

@@ -5,6 +5,8 @@ import { Card } from '../common'
 import { EventCountdownBadge } from './EventCountdownBadge.jsx'
 import { EventContextBlock } from './EventContextBlock.jsx'
 import { calculateEventCountdown } from '../../lib/eventCountdown.js'
+import { isClosedEvent, needsStockCodeForPrediction } from '../../lib/eventUtils.js'
+import { APP_LABELS } from '../../lib/appMessages.js'
 import {
   IMPACT_META,
   formatEventSource,
@@ -36,6 +38,16 @@ export function NewsEventCard({
   const subtitle = event.sub || event.detail || ''
   const reviewSummary = [event.actualNote, event.lessons].filter(Boolean).join('｜')
   const displayDate = formatEventDisplayDate(event)
+  const isScored = typeof event.correct === 'boolean'
+  const statusNote = [
+    isClosedEvent(event) ? event.autoClosedReason : null,
+    isScored ? null : event.unscoredReason,
+    event.status === 'pending' && countdown.daysUntil < 0 && needsStockCodeForPrediction(event)
+      ? APP_LABELS.eventNeedsStockCode
+      : null,
+  ]
+    .filter(Boolean)
+    .join('｜')
 
   return h(
     Card,
@@ -264,6 +276,12 @@ export function NewsEventCard({
               },
             },
             `驗證：${reviewSummary}`
+          ),
+        statusNote &&
+          h(
+            'div',
+            { className: 'event-card-status-note', 'data-testid': 'event-status-note' },
+            statusNote
           )
       )
     )

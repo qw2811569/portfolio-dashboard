@@ -420,7 +420,6 @@ describe('Batch 17 · mobile a11y CSS uses live consumers and computed cascade',
           onParseText={() => {}}
           onParseFile={() => {}}
           onManualTrade={() => {}}
-          onDemoNext={() => {}}
           parsing={false}
           defaultTradeDate="2026/07/26"
         />

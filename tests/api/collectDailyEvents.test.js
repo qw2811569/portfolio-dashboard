@@ -1,13 +1,17 @@
 // @ts-check
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { queryFinMindDataset, writeDailyEventsSnapshotMock, markCronOutcomeMock } = vi.hoisted(
-  () => ({
-    queryFinMindDataset: vi.fn(),
-    writeDailyEventsSnapshotMock: vi.fn(),
-    markCronOutcomeMock: vi.fn().mockResolvedValue(undefined),
-  })
-)
+const {
+  queryFinMindDataset,
+  writeDailyEventsSnapshotMock,
+  markCronOutcomeMock,
+  loadTrackedStocksWithFallback,
+} = vi.hoisted(() => ({
+  queryFinMindDataset: vi.fn(),
+  writeDailyEventsSnapshotMock: vi.fn(),
+  markCronOutcomeMock: vi.fn().mockResolvedValue(undefined),
+  loadTrackedStocksWithFallback: vi.fn(),
+}))
 
 vi.mock('../../api/_lib/finmind-governor.js', () => ({
   queryFinMindDataset,
@@ -19,6 +23,11 @@ vi.mock('../../api/_lib/daily-events-store.js', () => ({
 
 vi.mock('../../src/lib/cronLastSuccess.js', () => ({
   markCronOutcome: markCronOutcomeMock,
+}))
+
+vi.mock('../../api/_lib/tracked-stocks.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  loadTrackedStocksWithFallback,
 }))
 
 vi.mock('../../api/_lib/cron-lock.js', async (importOriginal) => ({
@@ -152,7 +161,8 @@ describe('api/cron/collect-daily-events', () => {
     const savedCodes = process.env.EVENT_COLLECTION_CODES
     process.env[BLOB_ENV] = 'test-blob-token'
     process.env.CRON_SECRET = TEST_CRON_SECRET
-    delete process.env.EVENT_COLLECTION_CODES // stockCodes=[] → finmind fetch is a no-op
+    process.env.EVENT_COLLECTION_CODES = '2330'
+    queryFinMindDataset.mockResolvedValue([])
     try {
       writeDailyEventsSnapshotMock.mockResolvedValueOnce(undefined)
       markCronOutcomeMock.mockResolvedValue(undefined)
@@ -188,7 +198,8 @@ describe('api/cron/collect-daily-events', () => {
     const savedCodes = process.env.EVENT_COLLECTION_CODES
     process.env[BLOB_ENV] = 'test-blob-token'
     process.env.CRON_SECRET = TEST_CRON_SECRET
-    delete process.env.EVENT_COLLECTION_CODES
+    process.env.EVENT_COLLECTION_CODES = '2330'
+    queryFinMindDataset.mockResolvedValue([])
     try {
       writeDailyEventsSnapshotMock.mockRejectedValueOnce(new Error('blob write exploded'))
       markCronOutcomeMock.mockResolvedValue(undefined)
@@ -245,6 +256,72 @@ describe('api/cron/collect-daily-events', () => {
       })
       expect(outcome.produced).toBe(false)
       expect(outcome.error).toBeInstanceOf(Error)
+    })
+  })
+
+  describe('stock roster', () => {
+    const saved = { cron: process.env.CRON_SECRET, codes: process.env.EVENT_COLLECTION_CODES }
+
+    beforeEach(() => {
+      process.env.CRON_SECRET = TEST_CRON_SECRET
+      delete process.env.EVENT_COLLECTION_CODES
+      queryFinMindDataset.mockResolvedValue([
+        { date: '2026-12-22', title: '測試公司公告', link: 'https://example.com/a' },
+      ])
+    })
+
+    afterEach(() => {
+      restoreEnv('CRON_SECRET', saved.cron)
+      restoreEnv('EVENT_COLLECTION_CODES', saved.codes)
+    })
+
+    it('collects for the tracked-stock roster the other jobs use, without ETFs or seed data', async () => {
+      loadTrackedStocksWithFallback.mockResolvedValue({
+        source: 'local-live-sync',
+        trackedStocks: [
+          { code: '2330', name: '台積電', type: '股票' },
+          { code: '2454', name: '聯發科', type: '股票' },
+          { code: '0050', name: '元大台灣50', type: 'ETF' },
+        ],
+      })
+      const handler = await importFreshHandler()
+      const { req, res } = makeReqRes()
+      await handler(req, res)
+
+      expect(loadTrackedStocksWithFallback).toHaveBeenCalledWith(
+        expect.objectContaining({ allowSeedDataFallback: false })
+      )
+      expect(queryFinMindDataset.mock.calls.map(([, { code }]) => code)).toEqual(['2330', '2454'])
+      expect(res.statusCode).toBe(200)
+      expect(res.body).toMatchObject({ ok: true, stockCount: 2, finmindCount: 2 })
+      expect(writeDailyEventsSnapshotMock.mock.calls[0][0].stockCodes).toEqual(['2330', '2454'])
+    })
+
+    it('fails with a clear reason on 0 stocks and keeps the last good snapshot', async () => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      loadTrackedStocksWithFallback.mockResolvedValue({
+        source: 'local-live-sync',
+        trackedStocks: [],
+      })
+      const handler = await importFreshHandler()
+      const { req, res } = makeReqRes()
+      await handler(req, res)
+
+      expect(res.statusCode).toBe(500)
+      expect(res.body).toMatchObject({ ok: false, reason: 'no_tracked_stocks', stockCount: 0 })
+      expect(writeDailyEventsSnapshotMock).not.toHaveBeenCalled()
+      expect(markCronOutcomeMock).toHaveBeenCalledExactlyOnceWith(
+        'collect-daily-events',
+        expect.objectContaining({
+          produced: false,
+          error: expect.objectContaining({
+            message: 'missing tracked stocks',
+            reason: 'no_tracked_stocks',
+          }),
+        })
+      )
+      expect(logged).toHaveBeenCalled()
+      logged.mockRestore()
     })
   })
 

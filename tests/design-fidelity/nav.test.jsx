@@ -383,6 +383,35 @@ describe('Nav · 契約 4 · 品牌列印同源收盤損益', () => {
     ...overrides,
   })
   it.each([false, true])(
+    'prints the quoted part with its coverage, and nothing extra when all are quoted (mobile=%s)',
+    (mobile) => {
+      mockMatchMedia(mobile)
+      const show = (quoteCoverage) => (
+        <Header
+          {...buildProps({
+            portfolioHeadlineEnvelope: certified({
+              money: 3400,
+              percent: 20,
+              priceComplete: quoteCoverage.quotedCount === quoteCoverage.quotableCount,
+              quoteCoverage,
+            }),
+          })}
+        />
+      )
+      const { rerender } = render(show({ quotedCount: 17, quotableCount: 20 }))
+      expect(screen.getByTestId('header-portfolio-pnl-money')).toHaveTextContent('+$3,400')
+      expect(screen.getByTestId('header-portfolio-pnl-asof')).toHaveTextContent('截至 10/7 收盤')
+      expect(screen.getByTestId('header-portfolio-pnl-coverage')).toHaveTextContent(
+        /^17\/20 檔有報價，3 檔沒算在裡面$/
+      )
+      rerender(show({ quotedCount: 20, quotableCount: 20 }))
+      expect(screen.getByTestId('header-portfolio-pnl-money')).toHaveTextContent('+$3,400')
+      expect(screen.queryByTestId('header-portfolio-pnl-coverage')).toBeNull()
+      rerender(show({ quotedCount: 0, quotableCount: 20 }))
+      expect(screen.queryByTestId('header-portfolio-pnl-money')).toBeNull()
+    }
+  )
+  it.each([false, true])(
     'keeps rounding, coverage, failure and fallback honest (mobile=%s)',
     (mobile) => {
       mockMatchMedia(mobile)

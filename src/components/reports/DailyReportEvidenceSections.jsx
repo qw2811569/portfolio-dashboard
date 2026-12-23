@@ -298,6 +298,7 @@ function renderArchiveSection({
 export function DailyReportEvidenceSections({
   variant,
   report,
+  reportDay = null,
   holdings = [],
   viewMode = 'retail',
   focusedStockCode = null,
@@ -345,6 +346,7 @@ export function DailyReportEvidenceSections({
     },
     !hideStockBreakdownWhenCompressed &&
       h(StockBreakdownSection, {
+        reportDay,
         key: `${variant}-stock-breakdown`,
         holdings,
         dailyReport: report,
@@ -380,7 +382,9 @@ export function DailyReportEvidenceSections({
             ? '大盤比較載入中…'
             : isQuickPdf
               ? '輸出快版 PDF →'
-              : '輸出今日 PDF →'
+              : reportDay
+                ? `輸出 ${reportDay} PDF →`
+                : '輸出今日 PDF →'
         return h(
           Button,
           {

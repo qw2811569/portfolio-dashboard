@@ -1389,6 +1389,7 @@ function orderRowsForMobilePriority(rows) {
  * @param {{
  *   holdings?: Array<unknown>,
  *   dailyReport?: Record<string, any> | null,
+ *   reportDay?: string | null,
  *   viewMode?: string,
  *   acceptedRowKinds?: Array<string>,
  * }} props
@@ -1396,6 +1397,8 @@ function orderRowsForMobilePriority(rows) {
 export function StockBreakdownSection({
   holdings = [],
   dailyReport = null,
+  // M/D of a report older than the last trading day; null for the current one.
+  reportDay = null,
   viewMode = 'retail',
   focusedStockCode = null,
   acceptedRowKinds = DEFAULT_ACCEPTED_ROW_KINDS,
@@ -1526,7 +1529,7 @@ export function StockBreakdownSection({
         <div>
           <div className="caps stock-breakdown-kicker">個股拆解</div>
           <h3 id="stock-breakdown-title" className="serif stock-breakdown-title">
-            今天真正需要看的股票
+            {reportDay ? `${reportDay} 真正需要看的股票` : '今天真正需要看的股票'}
           </h3>
           {validCount === 0 ? (
             // Data for the resolved trading day is present; only the AI scoring is

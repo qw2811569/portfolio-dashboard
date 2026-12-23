@@ -11,6 +11,7 @@
 import { API_ENDPOINTS } from './apiEndpoints.js'
 import { normalizeDataError } from './dataError.js'
 import { getTaipeiClock } from './datetime.js'
+import { readNewsSummary } from './newsItemContract.js'
 import { normalizeNewsSourceQualityMode } from './newsSourceQuality.js'
 
 const PREVIEW_NEWS = [
@@ -266,10 +267,7 @@ export function normalizeInsiderNewsItem(item = {}, insiderCodes = []) {
  * @param {{ description?: string, source?: string, relatedStocks?: any[] }} item
  */
 export function summarizeItem(item) {
-  return (
-    item.description ||
-    `${normalizeSourceLabel(item.source)} 聚焦 ${item.relatedStocks?.[0]?.name || '持股'}，適合交給 Daily 做下一步影響判讀。`
-  )
+  return readNewsSummary(item.description)
 }
 
 /**

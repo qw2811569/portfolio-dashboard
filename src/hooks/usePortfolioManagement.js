@@ -21,7 +21,7 @@ import {
   normalizeNewsEvents,
 } from '../utils.js'
 import { displayPortfolioName } from '../lib/portfolioDisplay.js'
-import { aggregateHoldingMetrics, isUnpricedAggregate } from '../lib/holdingDisplayMetrics.js'
+import { readDayValuation } from '../lib/dayValuation.js'
 import { removePersistedTabForPortfolio } from '../lib/tabPersistence.js'
 import {
   broadcastActivePortfolioSync,
@@ -78,6 +78,7 @@ function createPortfolioDeleteState() {
  *   activeNewsEvents?: any[],
  *   activePortfolioNotes?: Record<string, any>,
  *   marketPriceCache?: any,
+ *   marketPriceSync?: any,
  *   flushCurrentPortfolio?: (portfolioId?: string) => Promise<any>,
  *   restoreTabForPortfolio?: (portfolioId: string) => void,
  *   resetTransientUiState?: (opts?: { resetTab?: boolean }) => void,
@@ -98,6 +99,7 @@ export const usePortfolioManagement = ({
   activeNewsEvents = [],
   activePortfolioNotes = {},
   marketPriceCache = null,
+  marketPriceSync = null,
   flushCurrentPortfolio = async () => {},
   restoreTabForPortfolio = () => {},
   resetTransientUiState = () => {},
@@ -186,14 +188,13 @@ export const usePortfolioManagement = ({
       const snapshot = getPortfolioSnapshot(portfolio.id)
       const rows = snapshot.holdings
       const holdingCount = Array.isArray(rows) ? rows.length : 0
-      const aggregate = aggregateHoldingMetrics(rows || [])
-      const allUnpriced = isUnpricedAggregate(aggregate)
+      const aggregate = readDayValuation(rows, marketPriceCache, marketPriceSync)
       return {
         ...portfolio,
         holdingCount,
-        totalValue: allUnpriced ? null : aggregate.pricedValue,
-        totalPnl: allUnpriced ? null : aggregate.pnl,
-        retPct: allUnpriced ? null : aggregate.retPct,
+        totalValue: aggregate.totalValue,
+        totalPnl: aggregate.totalPnl,
+        retPct: aggregate.totalRetPct,
         missingPriceCount: aggregate.missingPriceCount,
         unpricedHoldings: aggregate.unpricedHoldings,
         missingCostCount: aggregate.missingCostCount,
@@ -202,7 +203,7 @@ export const usePortfolioManagement = ({
         hasIncompleteMetrics: aggregate.hasIncompleteMetrics,
       }
     })
-  }, [portfolios, getPortfolioSnapshot])
+  }, [portfolios, getPortfolioSnapshot, marketPriceCache, marketPriceSync])
 
   /**
    * Switch to a different portfolio

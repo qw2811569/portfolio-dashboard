@@ -132,14 +132,16 @@ function formatShortDate(value = '') {
 function formatTime(value = '') {
   const raw = String(value || '').trim()
   if (!raw) return ''
-  const localizedMatch = raw.match(/^(上午|下午)?\s*(\d{1,2}):(\d{2})$/u)
+  const localizedMatch = raw.match(/^(上午|下午)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?$/u)
   if (!localizedMatch) return raw
 
   let hours = Number(localizedMatch[2])
   const minutes = localizedMatch[3]
+  const seconds = localizedMatch[4]
   if (localizedMatch[1] === '下午' && hours < 12) hours += 12
   if (localizedMatch[1] === '上午' && hours === 12) hours = 0
-  return `${String(hours).padStart(2, '0')}:${minutes}`
+  const hhmm = `${String(hours).padStart(2, '0')}:${minutes}`
+  return seconds != null ? `${hhmm}:${seconds}` : hhmm
 }
 
 // A year-less `MM/DD` has no year, and nothing on the record can supply one:
@@ -193,23 +195,42 @@ function parseStrictCalendarDate(value = '') {
 function parseStrictClock(value = '') {
   const match = String(value || '')
     .trim()
-    .match(/^(\d{1,2}):(\d{2})$/u)
+    .match(/^(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/u)
   if (!match) return null
   const hours = Number.parseInt(match[1], 10)
   const minutes = Number.parseInt(match[2], 10)
-  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null
-  return { hours, minutes }
+  const seconds = match[3] == null ? 0 : toNullableNumber(match[3])
+  const ms = match[4] ? (toNullableNumber(match[4].slice(0, 3).padEnd(3, '0')) ?? 0) : 0
+  if (
+    hours < 0 ||
+    hours > 23 ||
+    minutes < 0 ||
+    minutes > 59 ||
+    seconds == null ||
+    seconds < 0 ||
+    seconds > 59
+  ) {
+    return null
+  }
+  if (match[3] == null) return { hours, minutes }
+  if (ms > 0) return { hours, minutes, seconds, ms }
+  return { hours, minutes, seconds }
 }
 
 // The ONE sortable key for every row: the Taipei wall-clock fields laid on the UTC
-// axis (`Date.UTC(y, m, d, HH, mm)`). It is host-timezone independent (a browser in
+// axis (`Date.UTC(y, m, d, HH, mm, ss, ms)`). It is host-timezone independent (a browser in
 // Los Angeles used to normalise the DST spring-gap `02:30` past `03:15`) and it is
 // the same axis an audit event's `ts` is mapped onto below, so a trade and an audit
 // event never compare a local epoch against an absolute one (Codex R6 on #1106).
 export function taipeiWallClockOrdinal(calendar, clock) {
   const ordinal = new Date(0)
   ordinal.setUTCFullYear(calendar.year, calendar.monthIndex, calendar.day)
-  ordinal.setUTCHours(clock ? clock.hours : 0, clock ? clock.minutes : 0, 0, 0)
+  ordinal.setUTCHours(
+    clock ? clock.hours : 0,
+    clock ? clock.minutes : 0,
+    clock ? clock.seconds || 0 : 0,
+    clock ? clock.ms || 0 : 0
+  )
   return ordinal.getTime()
 }
 
@@ -304,6 +325,7 @@ function normalizeLogItem({
   index = 0,
   auditIndex = null,
   mergeIndex = 0,
+  auditOnly = false,
 }) {
   const safeTrade = trade && typeof trade === 'object' ? trade : {}
   const action = normalizeActionKey(safeTrade.action)
@@ -335,6 +357,8 @@ function normalizeLogItem({
     price,
     amount,
     realized: normalizeOptionalNumeric(safeTrade.realized),
+    realizedCost: normalizeOptionalNumeric(safeTrade.realizedCost),
+    realizedNote: String(safeTrade.realizedNote || '').trim(),
     date,
     dateFull,
     time,
@@ -343,6 +367,7 @@ function normalizeLogItem({
     sourceLabel: sourceChip.label,
     sourceDetailLabel: sourceChip.detailLabel,
     dataSource: audit ? 'trade-audit' : sourceChip.key,
+    auditOnly,
     audit,
     sourceFile: audit?.sourceFile || 'trade-audit',
     disclaimerAckedAt: audit?.disclaimerAckedAt || '',
@@ -358,12 +383,17 @@ function normalizeLogItem({
   }
 }
 
-function normalizeAuditEvent(audit = {}, index = 0, mergeIndex = 0) {
+function normalizeAuditEvent(audit = {}, index = 0, mergeIndex = 0, unreadableTradeCount = 0) {
   const auditDateTime = resolveAuditDateTime(audit)
   const date = formatShortDate(auditDateTime.dateFull)
   const auditAction = String(audit?.action || '').trim()
   const sourceChip = resolveLogSourceChip('audit')
-  const memo = auditAction ? `稽核動作：${auditAction}` : '後台稽核紀錄已接入。'
+  const memo =
+    unreadableTradeCount > 0
+      ? `有 ${unreadableTradeCount} 筆成交內容讀不出來。`
+      : auditAction
+        ? `稽核動作：${auditAction}`
+        : '後台稽核紀錄已接入。'
 
   return {
     id: `audit-event-${String(audit?.ts || audit?.sourceFile || 'undated')}-${index}`,
@@ -396,25 +426,74 @@ function normalizeAuditEvent(audit = {}, index = 0, mergeIndex = 0) {
   }
 }
 
-export function mergeLogItems({ tradeLog = [], auditEntries = [] }) {
+// `normalizeActionKey` reads anything it does not know as a purchase. That is safe
+// for the local log, which this app writes itself, but a row projected from a
+// server record must hold its own side and stock.
+function isReadableAuditTrade(entry) {
+  if (!entry || typeof entry !== 'object') return false
+  const action = String(entry.action || '')
+    .trim()
+    .toUpperCase()
+  return (
+    ['BUY', 'SELL', '買進', '賣出'].includes(action) &&
+    Boolean(String(entry.code || entry.name || '').trim())
+  )
+}
+
+// `unlistedAuditTradeCount`: trades in the server records that a non-empty local
+// log does not hold. They stay out of the list (the local log is this device's
+// source of truth) and the page says how many there are.
+function collectLogItems({ tradeLog = [], auditEntries = [] }) {
   const normalizedTradeLog = Array.isArray(tradeLog) ? tradeLog : []
-  const hasLocalTradeLog = normalizedTradeLog.length > 0
+  // Entries with a `patchId` are corrections the app inserts itself on start, also
+  // on a new device, so on their own they are not a log kept on this device.
+  const hasLocalTradeLog = normalizedTradeLog.some((entry) => !entry?.patchId)
   const tradeLogBuckets = buildTradeLogBuckets(normalizedTradeLog)
   const items = []
+  let unlistedAuditTradeCount = 0
 
   ;(Array.isArray(auditEntries) ? auditEntries : []).forEach((auditEntry, auditIndex) => {
     const appendedEntries = Array.isArray(auditEntry?.after?.appendedTradeLogEntries)
       ? auditEntry.after.appendedTradeLogEntries
       : []
 
-    if (appendedEntries.length === 0 || !hasLocalTradeLog) {
+    if (appendedEntries.length === 0) {
       items.push(normalizeAuditEvent(auditEntry, auditIndex, items.length))
       return
     }
 
+    if (!hasLocalTradeLog) {
+      const readableEntries = appendedEntries.filter(isReadableAuditTrade)
+      readableEntries.forEach((entry, entryIndex) => {
+        items.push(
+          normalizeLogItem({
+            trade: {
+              ...entry,
+              id: `audit-only-${auditIndex}-${entryIndex}`,
+              source: 'audit',
+            },
+            audit: auditEntry,
+            source: 'trade-audit',
+            index: entryIndex,
+            auditIndex,
+            mergeIndex: items.length,
+            auditOnly: true,
+          })
+        )
+      })
+      const unreadableCount = appendedEntries.length - readableEntries.length
+      if (unreadableCount > 0) {
+        items.push(normalizeAuditEvent(auditEntry, auditIndex, items.length, unreadableCount))
+      }
+      return
+    }
+
     appendedEntries.forEach((entry) => {
-      const matched = takeMatchedTradeLogEntry(tradeLogBuckets, entry)
-      if (!matched) return
+      const matched = takeMatchedTradeLogEntry(tradeLogBuckets, entry || {})
+      if (!matched) {
+        unlistedAuditTradeCount += 1
+        return
+      }
       const matchedTradeLogEntry = matched.entry
 
       items.push(
@@ -450,7 +529,11 @@ export function mergeLogItems({ tradeLog = [], auditEntries = [] }) {
     })
   }
 
-  return items.sort(compareLogItems)
+  return { items: items.sort(compareLogItems), unlistedAuditTradeCount }
+}
+
+export function mergeLogItems(input) {
+  return collectLogItems(input).items
 }
 
 // Newest first, then ONE transitive tuple (Codex R6 on #1106: picking the index
@@ -745,8 +828,36 @@ function LogRow({ item, active, onSelect }) {
   )
 }
 
+const SALE_COST_NOTE = '沒扣賣出的手續費和交易稅'
+
+// Entries written before the figure existed have no value. They stay out of the
+// total and are counted, so a missing value never reads as a result of 0.
+function summarizeRealized(items = []) {
+  const sales = items.filter((item) => item.action === 'SELL')
+  const known = sales.filter((item) => item.realized != null)
+  const missingCount = sales.length - known.length
+  if (sales.length === 0) return { value: '$0', sub: '還沒有賣出紀錄', tone: '' }
+  if (known.length === 0) {
+    return { value: '沒有紀錄', sub: `${missingCount} 筆賣出都沒有損益紀錄`, tone: '' }
+  }
+  const total = Math.round(known.reduce((sum, item) => sum + item.realized, 0) * 100) / 100
+  return {
+    value: formatMoney(total, { signed: true }),
+    sub: [SALE_COST_NOTE, missingCount > 0 ? `另有 ${missingCount} 筆賣出沒有紀錄，沒算進去` : '']
+      .filter(Boolean)
+      .join('。'),
+    tone: total < 0 ? 'neg' : '',
+  }
+}
+
+function formatRealizedDetail(item) {
+  if (item.realized != null) return formatMoney(item.realized, { signed: true })
+  return item.realizedNote === 'cost-unknown' ? '成本不明' : '沒有紀錄'
+}
+
 function LogDetail({ item }) {
   const isAuditEvent = item.kind === 'audit-event'
+  const isSale = item.action === 'SELL'
   const realizedTone = item.realized != null && item.realized < 0 ? 'neg' : ''
 
   return (
@@ -766,15 +877,22 @@ function LogDetail({ item }) {
           <DetailCell label="股數" value={formatQty(item.qty)} />
           <DetailCell label="價格" value={formatPriceWithCurrency(item.price)} />
           <DetailCell label="金額" value={formatMoney(item.amount)} small />
-          {item.realized != null ? (
+          {isSale ? (
             <DetailCell
               label="實現損益"
-              value={formatMoney(item.realized, { signed: true })}
+              value={formatRealizedDetail(item)}
               tone={realizedTone}
               small
             />
           ) : null}
         </div>
+      ) : null}
+      {isSale && item.realized != null ? (
+        <p className="trade-log-realized-note">
+          {item.realizedCost != null
+            ? `當時均價 ${formatPriceWithCurrency(item.realizedCost)}，${SALE_COST_NOTE}。`
+            : `${SALE_COST_NOTE}。`}
+        </p>
       ) : null}
 
       <div className="trade-log-detail-block">
@@ -792,6 +910,9 @@ function LogDetail({ item }) {
       {item.audit ? (
         <div className="trade-log-audit-block" data-testid="trade-log-audit-detail">
           <div className="caps">Trade Audit</div>
+          {item.auditOnly ? (
+            <div className="trade-log-audit-line">這台裝置沒有這筆紀錄，內容來自後台稽核。</div>
+          ) : null}
           <div className="trade-log-audit-line">免責聲明確認</div>
           <div className="trade-log-audit-line">{item.disclaimerAckedAt || '尚未記錄'}</div>
           <div className="trade-log-audit-line">{item.sourceFile}</div>
@@ -916,9 +1037,9 @@ export function LogPanel({ tradeLog = null, portfolioId = '' }) {
       ? auditPayload.status
       : 'loading'
 
-  const items = useMemo(
+  const { items, unlistedAuditTradeCount } = useMemo(
     () =>
-      mergeLogItems({
+      collectLogItems({
         tradeLog: Array.isArray(tradeLog) ? tradeLog : [],
         auditEntries: activeAuditEntries,
       }),
@@ -927,7 +1048,6 @@ export function LogPanel({ tradeLog = null, portfolioId = '' }) {
 
   const buyCount = items.filter((item) => item.action === 'BUY').length
   const sellCount = items.filter((item) => item.action === 'SELL').length
-  const realized = items.reduce((sum, item) => sum + (item.realized || 0), 0)
   const auditDataDegraded = auditPayloadMatchesPortfolio && auditPayload.degraded
   const auditHasMore = auditPayloadMatchesPortfolio && auditPayload.hasMore
   const {
@@ -972,11 +1092,7 @@ export function LogPanel({ tradeLog = null, portfolioId = '' }) {
         sub: '資料不完整，暫不加總',
         tone: '',
       }
-    : {
-        value: formatMoney(realized, { signed: true }),
-        sub: '',
-        tone: realized < 0 ? 'neg' : '',
-      }
+    : summarizeRealized(items)
   const buyCountLabel = auditDataDegraded ? `買 至少 ${buyCount}` : `買 ${buyCount}`
   const sellCountLabel = auditDataDegraded ? `賣 至少 ${sellCount}` : `賣 ${sellCount}`
   const normalizedQuery = query.trim().toLowerCase()
@@ -1064,6 +1180,12 @@ export function LogPanel({ tradeLog = null, portfolioId = '' }) {
         {hasUndatedRecords ? (
           <SoftStateMessage state="degraded" testId="trade-log-date-warning">
             {`有 ${undatedCount} 筆成交日期不明，暫未計入年度與月份統計。`}
+          </SoftStateMessage>
+        ) : null}
+
+        {unlistedAuditTradeCount > 0 ? (
+          <SoftStateMessage state="degraded" testId="trade-log-unlisted-audit">
+            {`後台另有 ${auditDataDegraded ? '至少 ' : ''}${unlistedAuditTradeCount} 筆成交不在這台裝置的日誌裡，沒有列出，也沒算進累積損益。`}
           </SoftStateMessage>
         ) : null}
 

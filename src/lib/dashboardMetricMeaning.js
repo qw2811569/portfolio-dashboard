@@ -1,6 +1,6 @@
 // @ts-check
 import { normalizeHoldings } from './holdings.js'
-import { aggregateHoldingMetrics } from './holdingDisplayMetrics.js'
+import { formatLeftOutNote, summarizeDayValuation } from './dayValuation.js'
 import { getInstrumentTypeLabel } from './instrumentTypes.js'
 import { PORTFOLIO_CLOUD_FAILURE_REASONS } from '../hooks/usePortfolioReadingsRuntime.js'
 
@@ -69,13 +69,11 @@ export function holdingValueMeaning(holdings, confirmed, trades) {
             ? '目前沒有持倉部位，這格沒有市場曝險。'
             : '這裡沒有部位，先上傳成交單',
         }
-  const metrics = aggregateHoldingMetrics(rows)
-  const missing = metrics.missingPriceCount
-  const value = metrics.pricedValue
+  const { leftOutCount: missing, totalValue: value } = summarizeDayValuation(rows)
   if (missing > 0)
-    return value > 0
-      ? { value, helper: `${missing} 檔未計價，沒算在裡面` }
-      : { value: null, helper: `${missing} 檔未計價，不能用這格判斷完整曝險` }
+    return value != null
+      ? { value, helper: formatLeftOutNote(missing) }
+      : { value: null, helper: `${missing} 檔沒有當天報價，不能用這格判斷完整曝險` }
   return { value, helper: '這些錢還在市場裡，會跟著漲跌' }
 }
 

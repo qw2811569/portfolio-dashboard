@@ -10,6 +10,8 @@ import {
   resolveDangerHolding,
 } from '../../lib/holdingsGlanceMetrics.js'
 import { isMissingPriceLike, MISSING_METRIC_LABEL } from '../../lib/holdingDisplayMetrics.js'
+import { hasDayQuote, summarizeDayValuation } from '../../lib/dayValuation.js'
+import { formatAsOfMonthDay } from '../../lib/asOfPresentation.js'
 import { roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.js'
 
 const SPECTRUM_TAP_TARGET_SIZE_PX = 44
@@ -254,6 +256,7 @@ function AgateRow({ row, dangerCode = '', onOpenDetail, registerDetailTriggerRef
   const positive = pnl != null && pnl > 0
   const danger = row.code === dangerCode
   const tone = danger ? 'danger' : pnl == null || pnl === 0 ? 'flat' : positive ? 'pos' : 'neg'
+  const staleAsOf = !hasDayQuote(row.holding) ? formatAsOfMonthDay(row.holding?.asOf) : null
 
   return (
     <button
@@ -270,6 +273,11 @@ function AgateRow({ row, dangerCode = '', onOpenDetail, registerDetailTriggerRef
       <span className="serif holdings-glance-agate-name">
         {row.name}
         {danger && <span className="caps holdings-glance-danger-chip">停損</span>}
+        {staleAsOf && (
+          <span className="caps" style={{ marginLeft: 6, color: 'var(--iron, #6b7672)' }}>
+            {`截至 ${staleAsOf}`}
+          </span>
+        )}
       </span>
       <span className="num holdings-glance-agate-market">
         {row.marketValue == null ? '—' : formatPlainNumber(row.marketValue)}
@@ -283,6 +291,7 @@ function AgateRow({ row, dangerCode = '', onOpenDetail, registerDetailTriggerRef
 function AgateView({
   rows = [],
   holdings = [],
+  metricMode = 'cumulative',
   onOpenDetail = () => {},
   registerDetailTriggerRef = () => () => {},
 }) {
@@ -290,22 +299,42 @@ function AgateView({
   const half = Math.ceil(sortedRows.length / 2)
   const columns = [sortedRows.slice(0, half), sortedRows.slice(half)]
   const dangerCode = normalizeHoldingCode(resolveDangerHolding(holdings)?.code)
-  const pricedRows = sortedRows.filter((row) => !isMissingPriceLike(row.holding))
-  const pricedCount = pricedRows.length
-  const marketTotal =
-    pricedCount > 0
-      ? pricedRows.reduce((sum, row) => sum + (toNullableNumber(row.marketValue) ?? 0), 0)
+  const valuation = summarizeDayValuation(holdings)
+  const quotedRows = sortedRows.filter(
+    (row) => !isMissingPriceLike(row.holding) && hasDayQuote(row.holding)
+  )
+  const pricedCount = quotedRows.length
+  const marketTotal = sortedRows.length > 0 ? valuation.totalValue : null
+  const todayMode = isTodayMode(metricMode)
+  const todayQuotedPnlValues = sortedRows
+    .filter((row) => hasDayQuote(row.holding))
+    .map(getNullableMetricPnl)
+    .filter((pnl) => pnl != null)
+  const pnlTotal = todayMode
+    ? todayQuotedPnlValues.length > 0
+      ? todayQuotedPnlValues.reduce((sum, pnl) => sum + pnl, 0)
       : null
-  const pnlValues = sortedRows.map(getNullableMetricPnl).filter((pnl) => pnl != null)
-  const hasPnlTotal = pnlValues.length > 0
-  const pnlTotal = hasPnlTotal ? pnlValues.reduce((sum, pnl) => sum + pnl, 0) : null
-  const hasIncompletePriceCoverage = pricedCount < sortedRows.length
-  const hasIncompletePnlCoverage = pnlValues.length < sortedRows.length
+    : sortedRows.length > 0
+      ? valuation.totalPnl
+      : null
+  const hasPnlTotal = pnlTotal != null
+  const hasIncompletePriceCoverage = valuation.leftOutCount > 0 || pricedCount < sortedRows.length
+  const hasIncompletePnlCoverage = todayMode
+    ? todayQuotedPnlValues.length < sortedRows.length
+    : hasIncompletePriceCoverage || valuation.hasIncompletePnl
+  const missingCostQuotedCount = valuation.missingCostHoldings.filter(
+    (row) => !isMissingPriceLike(row) && hasDayQuote(row)
+  ).length
+  const cumulativePnlCount = Math.max(0, pricedCount - missingCostQuotedCount)
   const coverageParts = [
-    hasIncompletePriceCoverage ? `已定價 ${pricedCount}/${sortedRows.length} 檔` : null,
-    pnlValues.length !== pricedCount
-      ? `損益可計 ${pnlValues.length}/${sortedRows.length} 檔`
+    hasIncompletePriceCoverage
+      ? `已定價 ${pricedCount}/${sortedRows.length} 檔 · 只算有報價的`
       : null,
+    todayMode && todayQuotedPnlValues.length !== pricedCount
+      ? `損益可計 ${todayQuotedPnlValues.length}/${sortedRows.length} 檔`
+      : !todayMode && cumulativePnlCount !== pricedCount
+        ? `損益可計 ${cumulativePnlCount}/${sortedRows.length} 檔`
+        : null,
   ].filter(Boolean)
 
   return (
@@ -393,6 +422,8 @@ export function HoldingsGlanceViews({
     [dailyReport, dossierByCode, holdings, metricMode, portfolioTotalValue]
   )
 
+  const isIntraday = useMemo(() => summarizeDayValuation(holdings).isIntraday, [holdings])
+
   if (rows.length === 0) {
     return (
       <div className="holdings-glance-empty" data-testid="holdings-glance-empty">
@@ -410,6 +441,7 @@ export function HoldingsGlanceViews({
             isFallback={isFallback}
             fallbackLag={fallbackLag}
           />
+          {isIntraday ? ' 盤中' : null}
         </div>
         {content}
       </>
@@ -422,6 +454,7 @@ export function HoldingsGlanceViews({
       <AgateView
         rows={rows}
         holdings={holdings}
+        metricMode={metricMode}
         onOpenDetail={onOpenDetail}
         registerDetailTriggerRef={registerDetailTriggerRef}
       />

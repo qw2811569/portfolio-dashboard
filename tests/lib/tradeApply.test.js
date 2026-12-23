@@ -527,3 +527,495 @@ describe('lib/tradeApply', () => {
     expect(capturedAuditBody?.after?.memoAnswers).toEqual([])
   })
 })
+
+// A4: realised profit and loss was read by the preview and the log page, but no
+// code ever produced it, so the log total was always 0.
+describe('A4: realised profit and loss of a sale', () => {
+  const HOLDINGS = [{ code: '2330', name: '台積電', qty: 2000, cost: 500, price: 600 }]
+  const sell = (overrides = {}) => ({
+    code: '2330',
+    name: '台積電',
+    action: '賣出',
+    qty: 1000,
+    price: 612.5,
+    date: '2026/12/01',
+    ...overrides,
+  })
+
+  beforeEach(() => {
+    installLocalStorageMap()
+    global.fetch = vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }))
+  })
+
+  it('is the quantity sold times price minus average cost', () => {
+    const preview = previewTradeApply({ holdings: HOLDINGS, trades: [sell()] })
+    expect(preview.trades[0]).toMatchObject({ realized: 112500, realizedCost: 500 })
+    expect(preview.realizedPnl).toBe(112500)
+    expect(preview.realizedUnknownCount).toBe(0)
+  })
+
+  it('uses the average cost at that moment, after an earlier purchase in the same batch', () => {
+    const preview = previewTradeApply({
+      holdings: HOLDINGS,
+      trades: [
+        sell({ qty: 1000, price: 700, date: '2026/12/02' }),
+        { ...sell(), action: '買進', qty: 2000, price: 600, date: '2026/12/01' },
+      ],
+    })
+    // (2000 × 500 + 2000 × 600) / 4000 = 550
+    expect(preview.trades[1]).toMatchObject({ action: '賣出', realizedCost: 550, realized: 150000 })
+  })
+
+  it('keeps an unknown cost unknown instead of counting the whole sale as profit', () => {
+    const preview = previewTradeApply({
+      holdings: [
+        { code: '2330', name: '台積電', qty: 2000, cost: null, price: 600 },
+        { code: '2317', name: '鴻海', qty: 1000, cost: 100, price: 120 },
+      ],
+      trades: [sell(), sell({ code: '2317', name: '鴻海', price: 90 })],
+    })
+    expect(preview.trades[0]).toMatchObject({ realized: null, realizedNote: 'cost-unknown' })
+    expect(preview.realizedPnl).toBe(-10000)
+    expect(preview.realizedUnknownCount).toBe(1)
+  })
+
+  it('has no total when no sale has a known cost, and 0 when nothing was sold', () => {
+    const unknown = previewTradeApply({
+      holdings: [{ code: '2330', name: '台積電', qty: 2000, cost: null, price: 600 }],
+      trades: [sell()],
+    })
+    expect(unknown.realizedPnl).toBeNull()
+    const buyOnly = previewTradeApply({
+      holdings: HOLDINGS,
+      trades: [{ ...sell(), action: '買進' }],
+    })
+    expect(buyOnly.realizedPnl).toBe(0)
+    expect(buyOnly.trades[0]).not.toHaveProperty('realized')
+  })
+
+  it('does not put a figure on a sale larger than the position', () => {
+    const preview = previewTradeApply({ holdings: HOLDINGS, trades: [sell({ qty: 3000 })] })
+    expect(preview.blockReasons).toHaveLength(1)
+    expect(preview.realizedPnl).toBeNull()
+  })
+
+  it('ignores a figure that arrives with the pasted or parsed row', () => {
+    const preview = previewTradeApply({
+      holdings: HOLDINGS,
+      trades: [
+        sell({ realized: 999, realizedCost: 1, realizedNote: 'x' }),
+        { ...sell({ realized: 999 }), action: '買進' },
+      ],
+    })
+    const sold = preview.trades.find((trade) => trade.action === '賣出')
+    const bought = preview.trades.find((trade) => trade.action === '買進')
+    expect(sold).toMatchObject({ realized: 112500, realizedCost: 500 })
+    expect(sold).not.toHaveProperty('realizedNote')
+    expect(bought).not.toHaveProperty('realized')
+  })
+
+  it('is stored on the log entry, on this device and in the audit record', async () => {
+    const storage = installLocalStorageMap()
+    const result = await persistTradeApply({
+      portfolioId: 'me',
+      holdings: HOLDINGS,
+      tradeLog: [],
+      trades: [sell(), { ...sell({ code: '2317', name: '鴻海' }), action: '買進' }],
+      now: new Date('2026-12-01T05:00:00.000Z'),
+      disclaimerAckedAt: '2026-12-01T04:59:00.000Z',
+    })
+    const stored = JSON.parse(storage.get('pf-me-log-v2'))
+    const sold = stored.find((entry) => entry.action === '賣出')
+    const bought = stored.find((entry) => entry.action === '買進')
+    expect(sold).toMatchObject({ code: '2330', realized: 112500, realizedCost: 500 })
+    expect(bought).not.toHaveProperty('realized')
+    const posted = JSON.parse(global.fetch.mock.calls[0][1].body)
+    expect(posted.after.appendedTradeLogEntries).toEqual(result.entries)
+    expect(posted.after.appendedTradeLogEntries).toContainEqual(
+      expect.objectContaining({ code: '2330', realized: 112500 })
+    )
+  })
+})
+
+describe('PD-63: A-1 audit timeout, A-2 same-day ordering, A-3 warrant precision, and minors', () => {
+  beforeEach(() => {
+    installLocalStorageMap()
+    global.fetch = vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }))
+  })
+
+  it('A-1: times out a hanging audit POST after 10s while keeping holdings and tradeLog saved', async () => {
+    vi.useFakeTimers()
+    try {
+      const storage = installLocalStorageMap()
+      const setHoldings = vi.fn()
+      const setTradeLog = vi.fn()
+      let capturedSignal = null
+      global.fetch = vi.fn((_url, init) => {
+        capturedSignal = init?.signal ?? null
+        return new Promise(() => {})
+      })
+
+      const applyPromise = persistTradeApply({
+        portfolioId: 'me',
+        holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 100, price: 110 }],
+        tradeLog: [],
+        setHoldings,
+        setTradeLog,
+        trades: [{ code: '2330', name: '台積電', action: '買進', qty: 1000, price: 110 }],
+        tradeDate: '2026/12/23',
+        now: new Date('2026-12-23T05:00:00.000Z'),
+        disclaimerAckedAt: '2026-12-23T00:00:00.000Z',
+      })
+
+      await vi.advanceTimersByTimeAsync(10_000)
+      const result = await applyPromise
+
+      expect(result).toMatchObject({
+        applied: true,
+        auditSaved: false,
+        retryable: true,
+      })
+      expect(capturedSignal?.aborted).toBe(true)
+      const storedHoldings = JSON.parse(storage.get('pf-me-holdings-v2'))
+      const storedLog = JSON.parse(storage.get('pf-me-log-v2'))
+      expect(storedHoldings[0]).toMatchObject({ code: '2330', qty: 2000, cost: 105 })
+      expect(storedLog).toHaveLength(1)
+      expect(setHoldings).toHaveBeenCalledTimes(1)
+      expect(setTradeLog).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('A-2: sorts same-day trades by trade time when all trades have timestamps', () => {
+    const preview = previewTradeApply({
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 100, price: 120 }],
+      trades: [
+        {
+          sourceRowId: 'buy-later',
+          sourceIndex: 0,
+          date: '2026/12/23',
+          time: '13:00:05',
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1000,
+          price: 110,
+        },
+        {
+          sourceRowId: 'sell-earlier',
+          sourceIndex: 1,
+          date: '2026/12/23',
+          time: '09:05:01',
+          code: '2330',
+          name: '台積電',
+          action: '賣出',
+          qty: 1000,
+          price: 120,
+        },
+      ],
+    })
+
+    expect(preview.sameDayOrderAssumed).toBe(false)
+    expect(preview.sameDayOrderNote).toBe('')
+    expect(preview.trades.map((t) => t.sourceRowId)).toEqual(['sell-earlier', 'buy-later'])
+    expect(preview.after[0]).toMatchObject({ code: '2330', qty: 1000, cost: 110 })
+    expect(preview.realizedPnl).toBe(20000)
+  })
+
+  it('A-2: breaks same-minute ties using seconds', () => {
+    const preview = previewTradeApply({
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 100, price: 120 }],
+      trades: [
+        {
+          sourceRowId: 'later-sec',
+          sourceIndex: 0,
+          date: '2026/12/23',
+          time: '09:05:45',
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1000,
+          price: 110,
+        },
+        {
+          sourceRowId: 'earlier-sec',
+          sourceIndex: 1,
+          date: '2026/12/23',
+          time: '09:05:01',
+          code: '2330',
+          name: '台積電',
+          action: '賣出',
+          qty: 1000,
+          price: 120,
+        },
+      ],
+    })
+
+    expect(preview.trades.map((t) => t.sourceRowId)).toEqual(['earlier-sec', 'later-sec'])
+    expect(preview.after[0]).toMatchObject({ code: '2330', qty: 1000, cost: 110 })
+    expect(preview.realizedPnl).toBe(20000)
+  })
+
+  it('A-2: falls back to pasted order and flags sameDayOrderAssumed when any trade lacks time', () => {
+    const preview = previewTradeApply({
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 100, price: 120 }],
+      trades: [
+        {
+          sourceRowId: 'buy-first',
+          sourceIndex: 0,
+          date: '2026/12/23',
+          time: '13:00:05',
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1000,
+          price: 110,
+        },
+        {
+          sourceRowId: 'sell-second-no-time',
+          sourceIndex: 1,
+          date: '2026/12/23',
+          time: '',
+          code: '2330',
+          name: '台積電',
+          action: '賣出',
+          qty: 1000,
+          price: 120,
+        },
+      ],
+    })
+
+    expect(preview.sameDayOrderAssumed).toBe(true)
+    expect(preview.sameDayOrderNote).toContain('照貼上的順序算')
+    expect(preview.trades.map((t) => t.sourceRowId)).toEqual(['buy-first', 'sell-second-no-time'])
+    expect(preview.after[0]).toMatchObject({ code: '2330', qty: 1000, cost: 105 })
+    expect(preview.realizedPnl).toBe(15000)
+  })
+
+  it('A-2: explains ordering suspicion when day-trade sell precedes buy with 0 held', () => {
+    const preview = previewTradeApply({
+      holdings: [],
+      trades: [
+        {
+          sourceRowId: 'sell-row',
+          sourceIndex: 0,
+          date: '2026/12/23',
+          code: '2330',
+          name: '台積電',
+          action: '賣出',
+          qty: 1000,
+          price: 120,
+        },
+        {
+          sourceRowId: 'buy-row',
+          sourceIndex: 1,
+          date: '2026/12/23',
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1000,
+          price: 110,
+        },
+      ],
+    })
+
+    expect(preview.warnings[0]).toMatchObject({
+      type: 'sell-overshoot',
+      orderSuspected: true,
+    })
+    expect(preview.blockReasons[0]).toContain('持有 0 股')
+    expect(preview.blockReasons[0]).toContain('順序')
+    expect(preview.blockReasons[0]).toContain('不要直接排除賣出')
+  })
+
+  it('A-3: keeps 4 decimal places on warrant avg cost and computes realized P&L from unrounded avg cost', () => {
+    const exactHalf = previewTradeApply({
+      holdings: [],
+      trades: [
+        {
+          date: '2026/12/21',
+          code: '053848',
+          name: '測試權證',
+          action: '買進',
+          qty: 100000,
+          price: 0.33,
+        },
+        {
+          date: '2026/12/22',
+          code: '053848',
+          name: '測試權證',
+          action: '買進',
+          qty: 100000,
+          price: 0.34,
+        },
+        {
+          date: '2026/12/23',
+          code: '053848',
+          name: '測試權證',
+          action: '賣出',
+          qty: 200000,
+          price: 0.34,
+        },
+      ],
+    })
+    expect(exactHalf.trades[2]).toMatchObject({ realizedCost: 0.335, realized: 1000 })
+    expect(exactHalf.realizedPnl).toBe(1000)
+
+    const repeating = previewTradeApply({
+      holdings: [],
+      trades: [
+        {
+          date: '2026/12/20',
+          code: '053848',
+          name: '測試權證',
+          action: '買進',
+          qty: 100000,
+          price: 0.33,
+        },
+        {
+          date: '2026/12/21',
+          code: '053848',
+          name: '測試權證',
+          action: '買進',
+          qty: 100000,
+          price: 0.33,
+        },
+        {
+          date: '2026/12/22',
+          code: '053848',
+          name: '測試權證',
+          action: '買進',
+          qty: 100000,
+          price: 0.34,
+        },
+        {
+          date: '2026/12/23',
+          code: '053848',
+          name: '測試權證',
+          action: '賣出',
+          qty: 300000,
+          price: 0.34,
+        },
+      ],
+    })
+    // Unrounded avg cost is (0.33*100k + 0.33*100k + 0.34*100k) / 300k = 100000 / 300000 = 1/3.
+    // Realized = 300000 * (0.34 - 1/3) = 102000 - 100000 = 2000 (not 2010 from 0.3333).
+    expect(repeating.trades[3]).toMatchObject({ realizedCost: 0.3333, realized: 2000 })
+    expect(repeating.realizedPnl).toBe(2000)
+  })
+
+  it('A-3: reads legacy 2-decimal holdings cleanly without rewriting them', () => {
+    const legacy = { code: '2330', name: '台積電', qty: 1000, cost: 106.67, price: 110 }
+    const preview = previewTradeApply({
+      holdings: [legacy],
+      trades: [
+        { date: '2026/12/23', code: '2330', name: '台積電', action: '賣出', qty: 500, price: 110 },
+      ],
+    })
+    expect(preview.trades[0]).toMatchObject({ realizedCost: 106.67, realized: 1665 })
+    expect(preview.after[0].cost).toBe(106.67)
+    expect(legacy.cost).toBe(106.67)
+  })
+
+  it('Minor 1: skips negative qty instead of turning a buy into a sell', () => {
+    const preview = previewTradeApply({
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 100, price: 110 }],
+      trades: [{ code: '2330', name: '台積電', action: '買進', qty: -1000, price: 110 }],
+    })
+    expect(preview.trades).toEqual([])
+    expect(preview.changes).toEqual([])
+    expect(preview.after[0]).toMatchObject({ code: '2330', qty: 1000 })
+  })
+
+  it('Minor 4: blocks AD 0115 dates instead of persisting them', () => {
+    const preview = previewTradeApply({
+      holdings: [],
+      trades: [
+        { date: '0115/12/23', code: '2330', name: '台積電', action: '買進', qty: 1000, price: 110 },
+      ],
+    })
+    expect(preview.blockReasons[0]).toContain('0115/12/23')
+    expect(preview.blockReasons[0]).toContain('2026')
+    expect(preview.errors[0]).toMatchObject({ type: 'invalid-date', selectable: true })
+  })
+
+  it('minor 5 (補充二): timed day-trade sell-before-buy gives actionable advice without saying to reorder paste', () => {
+    const preview = previewTradeApply({
+      holdings: [],
+      trades: [
+        {
+          sourceRowId: 'sell-row',
+          sourceIndex: 0,
+          date: '2026/12/23',
+          time: '09:05',
+          code: '2330',
+          name: '台積電',
+          action: '賣出',
+          qty: 1000,
+          price: 120,
+        },
+        {
+          sourceRowId: 'buy-row',
+          sourceIndex: 1,
+          date: '2026/12/23',
+          time: '13:00',
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1000,
+          price: 110,
+        },
+      ],
+    })
+    expect(preview.blockReasons[0]).toContain('排除這筆賣出並套用買進')
+    expect(preview.blockReasons[0]).not.toContain('把買進排在前面')
+    expect(preview.blockReasons[0]).not.toContain('補上成交時間')
+  })
+
+  it('minor 7 (補充二): reports auditTimedOut true on timeout and false on HTTP 500', async () => {
+    vi.useFakeTimers()
+    try {
+      global.fetch = vi.fn(() => new Promise(() => {}))
+      const pending = persistTradeApply({
+        holdings: [],
+        tradeLog: [],
+        trades: [
+          {
+            date: '2026/12/23',
+            code: '2330',
+            name: '台積電',
+            action: '買進',
+            qty: 1000,
+            price: 110,
+          },
+        ],
+        disclaimerAckedAt: '2026-12-23T01:00:00.000Z',
+        auditTimeoutMs: 50,
+      })
+      await vi.advanceTimersByTimeAsync(50)
+      const timedOut = await pending
+      expect(timedOut).toMatchObject({ auditSaved: false, auditTimedOut: true })
+
+      global.fetch = vi.fn(async () => ({ ok: false, status: 500 }))
+      const failed = await persistTradeApply({
+        holdings: [],
+        tradeLog: [],
+        trades: [
+          {
+            date: '2026/12/23',
+            code: '2330',
+            name: '台積電',
+            action: '買進',
+            qty: 1000,
+            price: 110,
+          },
+        ],
+        disclaimerAckedAt: '2026-12-23T01:00:00.000Z',
+      })
+      expect(failed).toMatchObject({ auditSaved: false, auditTimedOut: false })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

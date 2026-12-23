@@ -4,10 +4,13 @@ import {
   applyParsedTradesToHoldings,
   buildTradeLogEntries,
   classifyTradeAction,
+  findSameDayOrderAssumptions,
+  formatSameDayOrderNote,
   getTradeBatchMode,
   normalizeTradeAction,
   normalizeTradeDate,
   normalizeTradeParseResult,
+  parseTradeTimeSortKey,
   resolveTradeSourceRowId,
   summarizeLastUpload,
   summarizeTradeBatch,
@@ -132,6 +135,49 @@ describe('lib/tradeParseUtils', () => {
     }
   })
 
+  it('A2: an unreadable screenshot quantity or price is missing, never 0', () => {
+    const { trades } = normalizeTradeParseResult({
+      trades: [
+        { action: '買進', code: '2330', name: '台積電', qty: null, price: 950 },
+        { action: '買進', code: '2454', name: '聯發科', qty: 1000, price: '看不清楚' },
+        { action: '買進', code: '3017', name: '奇鋐', qty: 0, price: 0 },
+      ],
+    })
+    expect(trades.map((trade) => [trade.qty, trade.price])).toEqual([
+      [null, 950],
+      [1000, null],
+      [null, null],
+    ])
+  })
+
+  it('A2: a screenshot quantity written as 1張 is 1000 shares even without a unit field', () => {
+    const { trades } = normalizeTradeParseResult({
+      trades: [
+        { action: '買進', code: '2330', name: '台積電', qty: '1張', price: 950 },
+        { action: '賣出', code: '2454', name: '聯發科', qty: '500股', price: 1200 },
+      ],
+    })
+    expect(trades.map((trade) => [trade.qty, trade.qtyUnit])).toEqual([
+      [1000, 'shares'],
+      [500, 'shares'],
+    ])
+  })
+
+  it('A2: reads the ordinary trade kinds, and leaves a short sale for the owner to confirm', () => {
+    for (const word of ['零股買進', '買入', '現股買進', '融資買進', '盤後買進']) {
+      expect(classifyTradeAction(word).action, word).toBe('買進')
+    }
+    for (const word of ['零股賣出', '現股賣出', '沖賣', '融資賣出']) {
+      expect(classifyTradeAction(word).action, word).toBe('賣出')
+    }
+    for (const word of ['融券賣出', '融券買進', '借券賣出', '券賣']) {
+      expect(classifyTradeAction(word), word).toMatchObject({
+        action: '',
+        needsActionConfirmation: true,
+      })
+    }
+  })
+
   it('preserves explicit zero confidence instead of treating it as missing', () => {
     const normalized = normalizeTradeParseResult(
       {
@@ -206,7 +252,9 @@ describe('lib/tradeParseUtils', () => {
     expect(normalizeTradeDate('115/06/13', '2026/01/02')).toBe('2026/06/13')
     expect(normalizeTradeDate('1150613', '2026/01/02')).toBe('2026/06/13')
     expect(normalizeTradeDate('20260613', '2026/01/02')).toBe('2026/06/13')
-    expect(normalizeTradeDate('06/13', '2026/01/02')).toBe('2026/06/13')
+    // Without a year it is the latest such day that has already come (PR #45 M-4).
+    expect(normalizeTradeDate('06/13', '2026/01/02')).toBe('2025/06/13')
+    expect(normalizeTradeDate('06/13', '2026/06/13')).toBe('2026/06/13')
 
     const normalized = normalizeTradeParseResult(
       {
@@ -520,13 +568,17 @@ describe('lib/tradeParseUtils', () => {
   // surface it: top-level low confidence AND a concrete manual-review rowWarning (not just the generic
   // low-confidence note), so the wizard shows why the row needs checking.
   it('surfaces unconsumed trailing content as a manual-review rowWarning (SWEEP-33 R3)', () => {
-    const parsed = parseTradesFromText('買 2330 100 950 買 2454 10 1200', {
+    const parsed = parseTradesFromText('買 2330 100股 950元 買 2454 10 1200', {
       fallbackDate: '2026-04-26',
     })
     const quality = assessTradeParseQuality(parsed)
     expect(quality.confidence).toBe('low')
     expect(quality.needsManualReview).toBe(true)
     expect(quality.rowWarnings).toEqual([
+      expect.objectContaining({
+        code: '2330',
+        issues: ['這行還有沒讀到的數字，請確認有沒有漏掉成交'],
+      }),
       expect.objectContaining({ code: '2330', issues: ['可能含未解析內容，請人工確認'] }),
     ])
   })
@@ -783,5 +835,46 @@ describe('PR3b OCR report day and provenance', () => {
     expect(parsed.tradeDate).toBe('2026/10/12')
     expect(parsed.trades[0].date).toBe('2026/10/12')
     expect(parsed.targetPriceUpdates[0].date).toBeNull()
+  })
+})
+
+describe('補充二: M-2 meridiem parsing and minor 2 tied-time assumptions', () => {
+  it('M-2: parseTradeTimeSortKey handles 上午/下午/AM/PM including 12:xx and rejects invalid forms', () => {
+    expect(parseTradeTimeSortKey('上午 12:05')).toBe('00:05:00.000')
+    expect(parseTradeTimeSortKey('下午 12:30')).toBe('12:30:00.000')
+    expect(parseTradeTimeSortKey('下午 01:00')).toBe('13:00:00.000')
+    expect(parseTradeTimeSortKey('01:00 PM')).toBe('13:00:00.000')
+    expect(parseTradeTimeSortKey('下午 13:00')).toBeNull()
+    expect(parseTradeTimeSortKey('13:00 PM')).toBeNull()
+    expect(parseTradeTimeSortKey('午後 01:00')).toBeNull()
+  })
+
+  it('minor 2: discloses pasted-order assumption when same-day buy and sell share the exact timestamp', () => {
+    for (const time of ['09:05', '09:05:12']) {
+      const assumptions = findSameDayOrderAssumptions([
+        {
+          date: '2026/12/23',
+          time,
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1000,
+          price: 110,
+        },
+        {
+          date: '2026/12/23',
+          time,
+          code: '2330',
+          name: '台積電',
+          action: '賣出',
+          qty: 1000,
+          price: 120,
+        },
+      ])
+      expect(assumptions, time).toHaveLength(1)
+      const note = formatSameDayOrderNote(assumptions)
+      expect(note, time).toContain('照貼上的順序算')
+      expect(note, time).not.toContain('缺少成交時間')
+    }
   })
 })

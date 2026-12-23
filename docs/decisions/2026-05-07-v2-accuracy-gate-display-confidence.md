@@ -1,7 +1,9 @@
 # Decision · AccuracyGate display-confidence vs raw model confidence
 
 **Date**: 2026-05-07
-**Status**: ✅ ship
+**Status**: superseded 2026-12-23. The chip and its module are removed: 78 / 86 / 92 were
+constants that no measurement produced, so the page showed a confidence it did not have. The quote
+coverage line (`17/20 檔有報價`) now states the data quality. See DASHBOARD LOCK 契約 11.
 **Affected**: PR #16 · `src/lib/accuracyGateDisplayConfidence.js` ·
 `src/components/overview/DashboardPanel.jsx`
 

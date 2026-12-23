@@ -5,7 +5,7 @@
 - `holdings.jsx` (canonical render) at `docs/design-handoff/2026-06-09設計交接檔/project/v2/holdings.jsx`
 - `HOLDINGS-PAGE-SPEC.md` §0-7
 
-**Last reconciled**: 2026-10-24(Sat) by Codex（#881：新增契約 13 持倉補齊細節；LOCK 先行，code 待本 LOCK 合併後另 PR）；2026-10-24(Sat)（#1128：契約 10 補歷史事件的 coverage 適用界線；LOCK 先行，code 等本 LOCK 合併）； 2026-10-17(Sat)（#1478 R1：FinMind degraded 誠實文案契約候選；LOCK 先行，UI 另案且尚未驗收）； 2026-10-15(Thu)（PR-C 前置：契約 11 第 4 點補壓力測試原因文字與 selector；LOCK 先行，UI 由 PR-C 落地）； 2026-10-14(Wed)（估值三把尺 STANDARD-v1：新增契約 11 估值數線，契約 9 補「數線不畫券商 marker」；LOCK 先行，引擎與 UI 依 `docs/decisions/2026-10-14-valuation-rulers-v1.md` 後續 PR 落地）； 2026-10-12(Mon)（#1128：新增契約 10 詳情新聞空態；LOCK 先行，UI 另案）； 2026-10-10(Sat)（#1170 目標日期／來源目標契約，後續 PR 落地）； 2026-10-05（owner D3：新增契約 8 持倉頁頂部的類別分佈，依 Codex LOCK 複審 R2 改成實際可達的掛載位置；UI 由後續 PR 跟 DASHBOARD 契約 6 一起落地）；2026-06-11 by Claude against the chips-v2.1 bundle (`MLQPq0Mb9HAaqEtvljhmGA`) — same handoff bundle, holdings.jsx unchanged from prior version.
+**Last reconciled**: 2026-12-23(Wed) by Claude（新增契約 14 頁首摘要的涵蓋檔數與標題句）；2026-10-24(Sat) by Codex（#881：新增契約 13 持倉補齊細節；LOCK 先行，code 待本 LOCK 合併後另 PR）；2026-10-24(Sat)（#1128：契約 10 補歷史事件的 coverage 適用界線；LOCK 先行，code 等本 LOCK 合併）； 2026-10-17(Sat)（#1478 R1：FinMind degraded 誠實文案契約候選；LOCK 先行，UI 另案且尚未驗收）； 2026-10-15(Thu)（PR-C 前置：契約 11 第 4 點補壓力測試原因文字與 selector；LOCK 先行，UI 由 PR-C 落地）； 2026-10-14(Wed)（估值三把尺 STANDARD-v1：新增契約 11 估值數線，契約 9 補「數線不畫券商 marker」；LOCK 先行，引擎與 UI 依 `docs/decisions/2026-10-14-valuation-rulers-v1.md` 後續 PR 落地）； 2026-10-12(Mon)（#1128：新增契約 10 詳情新聞空態；LOCK 先行，UI 另案）； 2026-10-10(Sat)（#1170 目標日期／來源目標契約，後續 PR 落地）； 2026-10-05（owner D3：新增契約 8 持倉頁頂部的類別分佈，依 Codex LOCK 複審 R2 改成實際可達的掛載位置；UI 由後續 PR 跟 DASHBOARD 契約 6 一起落地）；2026-06-11 by Claude against the chips-v2.1 bundle (`MLQPq0Mb9HAaqEtvljhmGA`) — same handoff bundle, holdings.jsx unchanged from prior version.
 **Test**: `tests/design-fidelity/holdings.test.jsx`
 **Trigger**: BG drift-audit `wf_9535e63d` (2026-06-11) surfaced 1 surviving HIGH drift (signal pill faded vs solid) plus 8 false-positives that need spec-anchoring for future audits.
 
@@ -135,6 +135,18 @@
 **時序**：這一格必須跟 DASHBOARD 契約 6 **同一支 UI PR** 落地——首頁拿掉組成的那一刻，持倉頁就要已經看得到。
 
 **Selector 與 witness**：從持倉頁的真入口進入（「我」＝owner、示範乙＝insider-compressed 各一次），斷言 `holdings-glance-type-breakdown` **可見**（不是只在隱藏 DOM），文字逐字符合：多類別（含同數量排序）、單一類別、含「未分類」、含 `qty = 0` 列（不計入）、含缺價持倉（計入）、已確認零持倉（不存在）。只斷言 helper 或原始碼用了 canonical resolver 不算搬遷驗收。
+
+---
+
+### 契約 14 · 頁首摘要的涵蓋檔數與標題句（2026-12-23）
+
+**涵蓋檔數**：「累積」與「本日」兩個口徑的合計都用四頁共用的 `src/lib/dayValuation.js`（規則見 NAV／HEADER 契約 4「當天報價的共用算法」）。`[data-testid="holdings-glance-coverage"]` 逐字「17/20 檔有報價 · 截至 12/22 · 3 檔沒有當天報價，沒算在裡面」；有排除時 `[data-testid="holdings-glance-left-out"]` 列出是哪幾檔（「沒有當天報價：名稱、名稱」）。insider-compressed 組合不列名稱。
+
+**標題句**：`holdings-glance-headline` 是「{累積／本日}{順風／逆風／持平}，{N} 檔觸發停損。」，N 是停損規則實際算出的檔數；0 檔時寫「沒有一檔觸發停損。」。「本日」只給當天的報價；數字來自較早的交易日時改印日期，例：「12/24 順風」「12/24 損益」。不得寫死檔數，也不得寫「該收手」這類叫人買賣的句子。
+
+**列上的標籤與展開列第三欄**：標籤只由停損規則（停損／驗證）或報酬率門檻（順風）決定；「本週主力」退役，因為它只看累積報酬率與排在第一列，沒有任何本週或主力的資料。第三欄印使用者自己寫的買進理由，kicker 是「買進理由」，不掛「AI 觀察 · 收盤分析提取」；沒寫時印「{名稱} 還沒寫買進理由。從買進到現在 {報酬率}。」，沒有當天報價時後半句改成「沒有當天報價，損益先不算。」。
+
+**Test**：`tests/components/holdingsPanel.test.jsx`、`tests/components/HoldingsTable.test.jsx`、`tests/components/holdingsAggregateOnlyPanel.test.jsx`、`tests/hooks/dayValuationFourPlaces.test.jsx`。
 
 ---
 

@@ -444,6 +444,7 @@ function scenarioSuggestions(candidate) {
 
   if (file.includes('/trade/')) {
     if (/TradeDisclaimerModal\.jsx$/u.test(file)) return ['trade.disclaimer']
+    if (/TradeScreenshotPreview\.jsx$/u.test(file)) return ['trade.step1.screenshot-unavailable']
     if (/Step1/u.test(file) || /TradePanel\.jsx$/u.test(file)) {
       return ['route.trade', 'trade.step1.file', 'trade.step1.text', 'trade.step1.manual']
     }

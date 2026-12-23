@@ -21,6 +21,7 @@ import {
   openGlobalTapTargetApp,
   openGlobalTapTargetHarness,
 } from './helpers/globalTapTargetFixtures.mjs'
+import { TRADE_WIZARD_LATER_STEPS, advanceTradeWizardTo } from './support/tradeWizardSteps.mjs'
 
 test.use({
   trace: 'on-first-retry',
@@ -434,7 +435,7 @@ const fixtureHandlers = {
       await openGlobalTapTargetApp(disclaimerPage, {
         pathname: '/portfolio/me/trade',
         marker: '[data-testid="trade-disclaimer-modal"]',
-        captureState: { tab: 'trade', tradeStep: 'upload' },
+        captureState: { tab: 'trade' },
         removeStorage: [DISCLAIMER_STORAGE_KEY],
       })
       await audit(disclaimerPage, 'trade.disclaimer')
@@ -443,9 +444,9 @@ const fixtureHandlers = {
     }
 
     await openGlobalTapTargetApp(page, {
-      pathname: '/portfolio/me/trade?tradeStep=upload',
+      pathname: '/portfolio/me/trade',
       marker: '[data-testid="trade-wizard-upload-zone"]',
-      captureState: { tab: 'trade', tradeStep: 'upload' },
+      captureState: { tab: 'trade' },
     })
     await audit(page, 'trade.step1.file')
     await page.getByTestId('trade-wizard-text-input').focus()
@@ -453,17 +454,31 @@ const fixtureHandlers = {
     await page.getByTestId('manual-trade-entry').scrollIntoViewIfNeeded()
     await audit(page, 'trade.step1.manual')
 
-    const steps = [
-      ['parse', '[data-testid="trade-parse-results"]', 'trade.step2'],
-      ['preview', '[data-testid="trade-preview-panel"]', 'trade.step3'],
-      ['done', '[data-testid="trade-wizard-applied"]', 'trade.step4'],
-    ]
-    for (const [step, marker, scenarioId] of steps) {
-      const url = new URL('/portfolio/me/trade', page.url())
-      url.searchParams.set('tradeStep', step)
-      await page.goto(url.toString(), { waitUntil: 'domcontentloaded' })
-      await page.locator(marker).waitFor({ state: 'visible' })
-      await audit(page, scenarioId)
+    // No AI key: the notice, its two buttons and the kept picture only exist after a failed read.
+    await page.route('**/api/parse', (route) =>
+      route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({ code: 'screenshot_reading_unavailable', error: '' }),
+      })
+    )
+    await page.getByTestId('trade-wizard-file-input').setInputFiles({
+      name: 'made-up.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+        'base64'
+      ),
+    })
+    await page.getByRole('button', { name: '解析截圖' }).click()
+    await page.getByTestId('trade-screenshot-unavailable').waitFor({ state: 'visible' })
+    await expect(page.getByRole('img', { name: '上傳的截圖 made-up.png' })).toBeVisible()
+    await audit(page, 'trade.step1.screenshot-unavailable')
+
+    const scenarioIds = { parse: 'trade.step2', preview: 'trade.step3', done: 'trade.step4' }
+    for (const step of TRADE_WIZARD_LATER_STEPS) {
+      await advanceTradeWizardTo(page, step)
+      await audit(page, scenarioIds[step])
     }
   },
 

@@ -4,6 +4,7 @@ import { C, alpha } from '../../theme.js'
 import { roundForSignedDisplay } from '../../lib/numericUtils.js'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { AsOfLabel } from '../common'
+import { formatLeftOutNote, quoteDayWord } from '../../lib/dayValuation.js'
 import { holdingValueMeaning, recentHitMeaning } from '../../lib/dashboardMetricMeaning.js'
 
 /** Contract 6: render a value and its limitation from one resolved state, without transitional zeroes. */
@@ -16,6 +17,8 @@ export function DashboardHeroMetrics({
   attentionCount,
   todayTotalPnl,
   todayPnlHasUsableNumber,
+  todayPnlDay = null,
+  todayPnlLeftOutCount = 0,
 }) {
   const isMobileFold = useIsMobile('(max-width: 600px)')
   const total = holdingValueMeaning(holdings, holdingsReadConfirmed, tradeLog)
@@ -66,7 +69,7 @@ export function DashboardHeroMetrics({
       : null
   const heroMetrics = [
     metric(
-      '今日損益',
+      pnl == null ? '今日損益' : `${quoteDayWord(todayPnlDay, '今日')}損益`,
       pnl == null
         ? '—'
         : `${pnl > 0 ? '+' : pnl < 0 ? '−' : ''}$${Math.abs(Math.round(pnl)).toLocaleString()}`,
@@ -74,7 +77,7 @@ export function DashboardHeroMetrics({
         ? todayPnlReadConfirmed
           ? '沒有數字，不代表沒有變動'
           : '目前無法確認這格的數字，先別據此判斷。'
-        : '沒賣掉的也算，數字是估的',
+        : formatLeftOutNote(todayPnlLeftOutCount) || '沒賣掉的也算，數字是估的',
       'dashboard-today-pnl-metric',
       pnl == null ? C.textMute : pnl > 0 ? C.cta : pnl < 0 ? C.down : C.text
     ),

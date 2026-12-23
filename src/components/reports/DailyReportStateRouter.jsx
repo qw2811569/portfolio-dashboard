@@ -2,6 +2,7 @@
 import { createElement as h, useEffect, useId, useRef, useState } from 'react'
 import { C } from '../../theme.js'
 import { StaleBadge, AccuracyGateBlock } from '../common'
+import { formatAsOfMonthDay } from '../../lib/asOfPresentation.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 import { resolveDailyPanelFreshnessLabel } from '../../lib/dailyReportHelpers.js'
 import DailyHero from './DailyHero.jsx'
@@ -42,7 +43,25 @@ function renderDisabledPreliminaryPdfSlot(report, canExportPdf = false, options 
   )
 }
 
-function renderPanelShell(routedDailyState, children, options = {}) {
+// First thing on the page when the newest report is not the last trading day's.
+function OutdatedReportNotice({ newestDay, lastDay, reportDay }) {
+  return h(
+    'div',
+    {
+      className: 'daily-outdated-report',
+      'data-testid': 'daily-outdated-report',
+      role: 'note',
+    },
+    h('p', { className: 'serif daily-outdated-report-title' }, `最新一份是 ${newestDay}`),
+    h(
+      'p',
+      null,
+      `最近一個交易日 ${lastDay} 沒有可顯示的收盤分析${reportDay ? `，下面是 ${reportDay} 的報告` : ''}。`
+    )
+  )
+}
+
+function renderDailyShell(routedDailyState, children, options = {}) {
   const props = {
     'data-testid': 'daily-panel',
     'data-daily-state': routedDailyState,
@@ -66,7 +85,7 @@ export function DailyReportStateRouter({
   canRunAnalysis = true,
 }) {
   // prettier-ignore
-  const { routedDailyState = 'legacy', isDailyWaiting = false, isDailyPartial = false, isDailyReady = false, isAccuracyBlockedPartialSurface = false, isInsiderCompressed = false, isCanonicalCaptureMode = false, isPreliminaryReport = false, analyzing = false, analyzeStep = '', hasPendingReview = false, viewMode = 'retail', morningNote = null, dailyExpanded = false, autoConfirmState = null, demoStateOverride = null, selectedRitualDate = '', showDiagnosticArchive = false, diagnosticArchiveCount = 0, researchAuthWarning = '', staleStatus = 'fresh' } = state
+  const { routedDailyState = 'legacy', isDailyWaiting = false, isDailyPartial = false, isDailyReady = false, isAccuracyBlockedPartialSurface = false, isInsiderCompressed = false, isCanonicalCaptureMode = false, isPreliminaryReport = false, analyzing = false, analyzeStep = '', hasPendingReview = false, viewMode = 'retail', morningNote = null, dailyExpanded = false, autoConfirmState = null, demoStateOverride = null, selectedRitualDate = '', showDiagnosticArchive = false, diagnosticArchiveCount = 0, researchAuthWarning = '', staleStatus = 'fresh', lastClosedTradingDay = null, newestOutdatedDay = null, reportDay = null } = state
   // prettier-ignore
   const { stateSurfaceReport = null, dataSectionReport = null, visibleRitualReport = null, dailyAnalysisErrorReport = null, panelDailyReport = null, inferredYesterdayReport = null, analysisHistory = [] } = reports
   // prettier-ignore
@@ -141,6 +160,23 @@ export function DailyReportStateRouter({
     }),
   }
 
+  const renderPanelShell = (shellState, children, options) =>
+    renderDailyShell(
+      shellState,
+      [
+        newestOutdatedDay &&
+          h(OutdatedReportNotice, {
+            key: 'outdated-report',
+            newestDay: newestOutdatedDay,
+            lastDay: formatAsOfMonthDay(lastClosedTradingDay),
+            // The waiting page shows no report, so it cannot point at one.
+            reportDay: resolvedVariant === 'waiting' ? null : reportDay,
+          }),
+        ...children,
+      ],
+      options
+    )
+
   const dismissDailyAccuracyGate = () => onDismissDailyAccuracyGate(dailyAccuracyGateKey)
   const topComplianceNote =
     isInsiderCompressed && h(ComplianceNoteCard, { note: complianceNote, role: 'top-banner' })
@@ -186,6 +222,7 @@ export function DailyReportStateRouter({
       : null
 
   const sharedEvidenceProps = {
+    reportDay,
     dailyExpanded,
     onToggleDailyExpanded,
     newsEvents,
@@ -300,6 +337,7 @@ export function DailyReportStateRouter({
         renderSourceBadgeRow('partial-gate-source-badge'),
         h(DailyPartialState, {
           dailyReport: stateSurfaceReport,
+          reportDay,
           weeklyAccountability,
           analysisHistory,
           weeklyHitRate,
@@ -360,6 +398,7 @@ export function DailyReportStateRouter({
         renderSourceBadgeRow('partial-source-badge'),
         h(DailyPartialState, {
           dailyReport: stateSurfaceReport,
+          reportDay,
           weeklyAccountability: isInsiderCompressed ? [] : weeklyAccountability,
           analysisHistory: isInsiderCompressed ? [] : analysisHistory,
           weeklyHitRate: isInsiderCompressed ? null : weeklyHitRate,
@@ -430,6 +469,7 @@ export function DailyReportStateRouter({
           }),
         h(DailyReadyState, {
           dailyReport: stateSurfaceReport,
+          reportDay,
           holdings: portfolioHoldings,
           analysisHistory,
           viewMode,
@@ -572,6 +612,7 @@ export function DailyReportStateRouter({
         },
         h(DailyHero, {
           hero,
+          reportDay,
           copyText,
           streaming: isStreaming && routedDailyState === 'ready',
         }),

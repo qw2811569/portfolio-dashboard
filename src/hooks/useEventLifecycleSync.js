@@ -3,10 +3,16 @@ import { captureClientDiagnostic } from '../lib/runtimeLogger.js'
 import { useEffect, useRef } from 'react'
 import { PORTFOLIO_VIEW_MODE } from '../constants.js'
 import { APP_LABELS } from '../lib/appMessages.js'
+import { formatAsOfMonthDay } from '../lib/asOfPresentation.js'
 import { calendarDaysBetween, normalizeTradingDayKey } from '../lib/datetime.js'
+import {
+  readEventClose as readEventCloseImpl,
+  resolveEventBaselineDate,
+} from '../lib/eventBaselinePrice.js'
 import { selectEventLifecycleState } from '../lib/eventCountdown.js'
 import {
   autoReviewEvent,
+  needsStockCodeForPrediction,
   parseStoredEventDate as parseStoredEventDateImpl,
 } from '../lib/eventUtils.js'
 import { isTradingDay } from '../lib/market.js'
@@ -28,6 +34,7 @@ import { isTradingDay } from '../lib/market.js'
  *   parseStoredEventDate?: (value: string) => Date | null,
  *   toSlashDate?: (date?: Date) => string,
  *   appendPriceHistory?: (history: any, date: string, price: any) => any,
+ *   readEventClose?: (code: string, dateKey: string) => Promise<number | null>,
  * }} UseEventLifecycleSyncOptions
  *
  * @param {UseEventLifecycleSyncOptions} options
@@ -56,9 +63,12 @@ export function useEventLifecycleSync({
   parseStoredEventDate = parseStoredEventDateImpl,
   toSlashDate = () => new Date().toLocaleDateString('zh-TW', { timeZone: 'Asia/Taipei' }),
   appendPriceHistory = (history) => history,
+  readEventClose = readEventCloseImpl,
 }) {
   const quoteReaderRef = useRef(getMarketQuotesForCodes)
   quoteReaderRef.current = getMarketQuotesForCodes
+  const closeReaderRef = useRef(readEventClose)
+  closeReaderRef.current = readEventClose
   const eventsRef = useRef(newsEvents)
   eventsRef.current = newsEvents
   const eventVersion = JSON.stringify(newsEvents)
@@ -128,7 +138,7 @@ export function useEventLifecycleSync({
     }
 
     const syncEventLifecycle = async (events = newsEvents) => {
-      const normalizedEvents = normalizeNewsEvents(events)
+      let normalizedEvents = normalizeNewsEvents(events)
       if (normalizedEvents.length === 0) return normalizedEvents
 
       let today
@@ -148,6 +158,25 @@ export function useEventLifecycleSync({
         if (!parseStoredEventDate(value)) return null
         return normalizeTradingDayKey(value)
       }
+
+      // A dated event without a stock code (FOMC, filing deadlines) has no price to observe, so the
+      // price path below can never move it on. It ends with its date and is never a hit or a miss.
+      // With a prediction of its own it stays open: the card asks for the code instead.
+      normalizedEvents = normalizedEvents.map((event) => {
+        if (event.status !== 'pending' || event.recordType === 'news') return event
+        if (getEventStockCodes(event).length > 0 || needsStockCodeForPrediction(event)) return event
+        const scheduled = parseStoredDateKey(event.date)
+        if (!scheduled || scheduled >= todayKey) return event
+        return {
+          ...event,
+          status: 'closed',
+          exitDate: event.date,
+          correct: null,
+          autoClosed: true,
+          autoClosedReason: APP_LABELS.eventClosedWithoutStock,
+          verificationStatus: 'not-applicable',
+        }
+      })
 
       const autoCloseCandidates = normalizedEvents.filter((event) => {
         if (event.status !== 'tracking') return false
@@ -203,34 +232,101 @@ export function useEventLifecycleSync({
       }
       const eventBankDate = (event) => eventSourceDate(event)?.replace(/-/g, '/') || null
 
+      // The starting price is the close of the event date (or the next trading day). The latest quote
+      // is that close only when the page happens to be open on that day, so any other day has to come
+      // from the banked history or the price history. No close for that day means no score.
+      const baselineDateOf = (event) =>
+        resolveEventBaselineDate(
+          parseStoredDateKey(event.date) || parseStoredDateKey(event.trackingStart)
+        )
+      const hasBaseline = (event) =>
+        Boolean(event.priceAtEventDate) &&
+        event.priceAtEventDate === baselineDateOf(event) &&
+        getEventStockCodes(event).every((code) => event.priceAtEvent?.[code] > 0)
+      const hasStoredPrice = (event) => Object.keys(event.priceAtEvent || {}).length > 0
+      // Without a prediction there is nothing to score, so a stored price is never replaced. An
+      // empty one is filled only when tracking starts.
+      const keepsEventPrice = (event) =>
+        hasBaseline(event) || (!event.pred && (event.status !== 'pending' || hasStoredPrice(event)))
+      const knownClose = (event, code, date) =>
+        (Array.isArray(event.priceHistory) ? event.priceHistory : []).find(
+          (entry) => normalizeTradingDayKey(entry?.date) === date
+        )?.prices?.[code] ??
+        (eventSourceDate(event) === date
+          ? quoteScopes.get(scopeKey(event))?.prices?.[code]
+          : undefined)
+      const baselinePrices = new Map()
+      await Promise.all(
+        [...duePending, ...trackingEvents, ...autoCloseCandidates].map(async (event) => {
+          const codes = getEventStockCodes(event)
+          const date = baselineDateOf(event)
+          if (!date || !buildEventPriceRecord(event, priceMap) || keepsEventPrice(event)) return
+          const entries = await Promise.all(
+            codes.map(async (code) => {
+              const known = knownClose(event, code, date)
+              // Only a prediction is ever scored, so only a prediction is worth a request.
+              if (known > 0 || !event.pred || date >= todayKey) return [code, known]
+              return [code, await closeReaderRef.current(code, date)]
+            })
+          )
+          if (entries.every(([, price]) => typeof price === 'number' && price > 0))
+            baselinePrices.set(event, Object.fromEntries(entries))
+        })
+      )
+      const withBaseline = (event) => {
+        const date = baselineDateOf(event)
+        if (!date || getEventStockCodes(event).length === 0 || keepsEventPrice(event)) return event
+        const next = { ...event }
+        const prices = baselinePrices.get(event)
+        if (prices) {
+          delete next.unscoredReason
+          // The first price ever stored stays in the record, so the replacement can be undone.
+          if (hasStoredPrice(event) && !event.priceAtEventBefore)
+            next.priceAtEventBefore = event.priceAtEvent
+          return { ...next, priceAtEvent: prices, priceAtEventDate: date }
+        }
+        // No close to replace it with (often only an outage): leave the stored price alone.
+        if (event.pred && date < todayKey)
+          next.unscoredReason = APP_LABELS.eventUnscoredNoStartClose(formatAsOfMonthDay(date))
+        else delete next.unscoredReason
+        return next
+      }
+
       // Auto-review: tracking events with valid priceAtEvent get automatic
       // correctness evaluation (pred vs actual price direction) AFTER a
       // minimum observation window. Stock market events need time to digest —
       // a 3-day observation period lets the market fully react before we
       // judge whether the prediction was correct.
-      let result = normalizedEvents.map((event) => {
-        if (event.status !== 'tracking') return event
+      let result = normalizedEvents.map((storedEvent) => {
+        if (storedEvent.status !== 'tracking') return storedEvent
+        const latestPrices = buildEventPriceRecord(storedEvent, priceMap)
+        if (!latestPrices) return storedEvent
+        const event = withBaseline(storedEvent)
         const acceptedDate = eventSourceDate(event)
         const bankedCloseDate = eventBankDate(event)
-        const latestPrices = buildEventPriceRecord(event, priceMap)
-        if (!latestPrices) return event
 
         // Enforce the minimum BANKED-close window before auto-review. Use the cache's canonical
         // marketDate, not the server calendar day: before Wednesday's post-close sync, a Tuesday
         // cache must replace Tuesday's bank entry rather than fabricate a third Wednesday close.
-        const trackingStart = parseStoredDateKey(event.trackingStart)
+        // Observed days are the closes after the starting close, never the starting close itself.
+        const trackingStart =
+          [parseStoredDateKey(event.trackingStart), event.priceAtEventDate]
+            .filter(Boolean)
+            .sort()
+            .at(-1) || null
         const bankedPriceHistory = bankedCloseDate
           ? appendPriceHistory(event.priceHistory, bankedCloseDate, latestPrices)
           : event.priceHistory
         const lifecycle = selectEventLifecycleState(
           {
             ...event,
-            trackingStart: trackingStart || null,
+            trackingStart,
             priceHistory: bankedPriceHistory,
           },
           acceptedDate || todayKey
         )
-        if (lifecycle.reviewReady) {
+        // A price that is not the event-date close may be shown, but it never decides a score.
+        if (lifecycle.reviewReady && hasBaseline(event)) {
           const reviewed = autoReviewEvent(
             { ...event, priceHistory: bankedPriceHistory },
             latestPrices,
@@ -239,8 +335,12 @@ export function useEventLifecycleSync({
           if (reviewed) return reviewed
         }
 
-        // Fallback: 90-day auto-close without correctness (no pred or no priceAtEvent)
-        if (autoCloseCandidates.some((item) => item.id === event.id)) {
+        // Fallback: 90-day auto-close without correctness. A prediction that still lacks its
+        // starting close stays open: closing it would end the lookup because of one bad load.
+        if (
+          autoCloseCandidates.some((item) => item.id === event.id) &&
+          (!event.pred || hasBaseline(event))
+        ) {
           return {
             ...event,
             priceHistory: bankedPriceHistory,
@@ -258,19 +358,19 @@ export function useEventLifecycleSync({
       result = result.map((event) => {
         if (event.status === 'pending') {
           const bankedCloseDate = eventBankDate(event)
-          const scheduled = parseStoredDateKey(event.date)
-          const elapsedDays = scheduled ? calendarDaysBetween(scheduled, todayKey) : null
-          if (elapsedDays == null || elapsedDays < 0) return event
-          const priceAtEvent = buildEventPriceRecord(event, priceMap)
-          if (!priceAtEvent) return event
+          const latestPrices = buildEventPriceRecord(event, priceMap)
+          if (!duePending.includes(event) || !latestPrices) return event
+          const baselineDate = baselineDateOf(event)
+          // The close this event starts from does not exist yet.
+          if (!baselineDate || (baselineDate >= todayKey && !baselinePrices.has(event)))
+            return event
           return {
-            ...event,
+            ...withBaseline(event),
             status: 'tracking',
-            eventDate: today,
-            trackingStart: today,
-            priceAtEvent,
+            eventDate: event.eventDate || event.date,
+            trackingStart: baselineDate.replace(/-/g, '/'),
             priceHistory: bankedCloseDate
-              ? appendPriceHistory(event.priceHistory, bankedCloseDate, priceAtEvent)
+              ? appendPriceHistory(event.priceHistory, bankedCloseDate, latestPrices)
               : event.priceHistory,
           }
         }

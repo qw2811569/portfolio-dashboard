@@ -50,6 +50,7 @@ import {
   NewsAnalysisPanel,
 } from '../../src/components/news/NewsPanel.jsx'
 import { NewsFeedSection } from '../../src/components/news/NewsFeedSection.jsx'
+import { getDailyPromptNewsKey } from '../../src/lib/dailyPromptEventSelector.js'
 import { InformationEventDrawer } from '../../src/components/news/InformationEventDrawer.jsx'
 import {
   __resetBodyLockForTests,
@@ -1043,7 +1044,7 @@ describe('components/NewsAnalysisPanel', () => {
   })
 
   // A7 deep-link CTA path (Codex Round 6 hardening, 2026-05-10 audit)
-  it('event drawer 「查看收盤分析中的影響」 CTA fires onNavigateDaily with the event payload', () => {
+  it('event drawer CTA fires onNavigateDaily with the event payload', () => {
     mockMatchMedia(false)
     const onNavigateDaily = vi.fn()
     const onClose = vi.fn()
@@ -1066,7 +1067,7 @@ describe('components/NewsAnalysisPanel', () => {
       />
     )
 
-    fireEvent.click(screen.getByRole('button', { name: '查看收盤分析中的影響' }))
+    fireEvent.click(screen.getByRole('button', { name: '查看收盤分析' }))
 
     expect(onClose).toHaveBeenCalled()
     expect(onNavigateDaily).toHaveBeenCalledWith(expect.objectContaining({ id: 'evt-fomc' }))
@@ -1095,6 +1096,7 @@ describe('components/NewsAnalysisPanel', () => {
           raw: rawEvent,
         }}
         onNavigateDaily={onNavigateDaily}
+        reportedNewsKeys={new Set([getDailyPromptNewsKey(rawEvent)])}
       />
     )
 
@@ -1199,7 +1201,7 @@ describe('components/NewsAnalysisPanel', () => {
     expect(document.querySelectorAll('.news-canonical-stream-item')).toHaveLength(1)
   })
 
-  it('renders a 「查看收盤分析中的影響」 CTA for each canonical stream item and passes the item', () => {
+  it('renders a 「查看收盤分析」 CTA for each canonical stream item and passes the item', () => {
     const onNavigateDaily = vi.fn()
     render(
       <NewsAnalysisPanel
@@ -1229,7 +1231,7 @@ describe('components/NewsAnalysisPanel', () => {
     )
 
     const articles = document.querySelectorAll('.news-canonical-stream-item')
-    const buttons = screen.getAllByRole('button', { name: '查看收盤分析中的影響' })
+    const buttons = screen.getAllByRole('button', { name: '查看收盤分析' })
 
     expect(articles).toHaveLength(2)
     expect(buttons).toHaveLength(2)
@@ -1245,35 +1247,39 @@ describe('components/NewsAnalysisPanel', () => {
     )
   })
 
-  it('labels only the top ten prompt-included stream items', () => {
-    render(
+  it('labels an item as used only when a saved report lists it', () => {
+    const newsEvents = Array.from({ length: 3 }, (_item, index) => ({
+      id: `prompt-news-${index + 1}`,
+      dayOffset: 0,
+      time: 9 + index * 0.1,
+      ticker: '2330',
+      title: `台積電重要情報 ${index + 1}`,
+      source: '經濟日報',
+    }))
+    const props = buildProps({ holdingCodes: ['2330'], newsEvents })
+    const { rerender } = render(<NewsAnalysisPanel {...props} />)
+
+    // No report yet: nothing on the page may claim otherwise.
+    expect(screen.queryByText('✓ 已納入收盤分析')).toBeNull()
+    expect(screen.queryByRole('button', { name: '查看收盤分析中的影響' })).toBeNull()
+    expect(document.body.textContent).not.toMatch(/自動帶入前 10 則|AI 已自動追蹤所有情報/)
+
+    rerender(
       <NewsAnalysisPanel
-        {...buildProps({
-          holdingCodes: ['2330'],
-          newsEvents: Array.from({ length: 11 }, (_item, index) => ({
-            id: `prompt-news-${index + 1}`,
-            dayOffset: 0,
-            time: 9 + index * 0.1,
-            ticker: '2330',
-            title: `台積電重要情報 ${index + 1}`,
-            source: '經濟日報',
-          })),
-        })}
+        {...props}
+        reportedNewsKeys={new Set([getDailyPromptNewsKey(newsEvents[1])])}
       />
     )
-
-    expect(screen.getByText('收盤分析會自動帶入前 10 則重要情報')).toBeInTheDocument()
-    expect(screen.getAllByText('✓ 已納入收盤分析')).toHaveLength(10)
-    expect(screen.getByText('台積電重要情報 11').closest('article')).not.toHaveTextContent(
-      '✓ 已納入收盤分析'
-    )
+    const label = screen.getByText('✓ 已納入收盤分析')
+    expect(label.closest('article')).toHaveTextContent('台積電重要情報 2')
+    expect(screen.getAllByRole('button', { name: '查看收盤分析中的影響' })).toHaveLength(1)
   })
 
   it('shows the one-time CTA info banner and stores dismissal', () => {
     render(<NewsAnalysisPanel {...buildProps({ holdingCodes: ['2330'], newsEvents: [] })} />)
 
     expect(screen.getByTestId('info-cta-banner')).toHaveTextContent(
-      '「查看收盤分析中的影響」會帶你到收盤分析頁面'
+      '「查看收盤分析」會帶你到收盤分析頁面，並自動聚焦個股。'
     )
 
     fireEvent.click(screen.getByRole('button', { name: '× 知道了' }))
@@ -1305,7 +1311,7 @@ describe('components/NewsAnalysisPanel', () => {
 
     expect(screen.queryByTestId('info-cta-banner')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '查看說明' }))
-    expect(screen.getByText(/AI 已自動追蹤所有情報/)).toBeInTheDocument()
+    expect(screen.getByText(/會帶你到收盤分析頁面，並自動聚焦個股。/)).toBeInTheDocument()
   })
 
   it('renders the canonical empty-state sentence handed in per code (the boundary adapter, not the panel, maps the stamped reason)', () => {
@@ -1825,7 +1831,7 @@ describe('components/NewsAnalysisPanel', () => {
       />
     )
 
-    fireEvent.click(screen.getByRole('button', { name: '查看收盤分析中的影響' }))
+    fireEvent.click(screen.getByRole('button', { name: '查看收盤分析' }))
 
     const payload = onNavigateDaily.mock.calls[0][0]
     expect(payload.raw).toEqual(

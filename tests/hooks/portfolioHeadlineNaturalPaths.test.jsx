@@ -278,8 +278,19 @@ describe('QD R2 bootstrap + real QP fetch + derived/header natural path (synthet
         { code: '2317', qty: 1, cost: 10, price: 500 },
       ])
     )
-    await waitFor(() => expect(result.current.header.portfolioHeadlineEnvelope.money).toBeNull())
-    expect(result.current.header.portfolioHeadlineEnvelope.asOf).toBeNull()
+    // A holding added without a quote is left out and counted; it does not blank the header.
+    await waitFor(() =>
+      expect(result.current.header.portfolioHeadlineEnvelope.quoteCoverage).toEqual({
+        quotedCount: 1,
+        quotableCount: 2,
+      })
+    )
+    expect(result.current.header.portfolioHeadlineEnvelope).toMatchObject({
+      money: -30,
+      priceComplete: false,
+      asOf: '2026-10-07',
+    })
+    expect(result.current.derived).toMatchObject({ totalPnl: -30, missingPriceCount: 1 })
     expect(result.current.header.displayedTotalPnl).toBe(result.current.derived.displayedTotalPnl)
   })
   it('real delayed portfolio switch hides old numbers and overview preserves a component read lifecycle', async () => {

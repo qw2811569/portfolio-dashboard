@@ -1,3 +1,21 @@
+// Why POST /api/parse could not read a screenshot, sent as `code` next to a plain-language `error`.
+//   screenshot_reading_unavailable (503): no AI key, a rejected key, or an account with no credit.
+//     Trying again does not help until the owner fixes it, so the page offers the other ways in.
+//   screenshot_reading_busy (502): rate limit, overload or timeout. Trying again later can help.
+//   screenshot_unreadable (422): the picture was read but holds no trade that can be made out.
+export const SCREENSHOT_PARSE_CODES = Object.freeze({
+  UNAVAILABLE: 'screenshot_reading_unavailable',
+  BUSY: 'screenshot_reading_busy',
+  UNREADABLE: 'screenshot_unreadable',
+})
+
+export const SCREENSHOT_PARSE_MESSAGES = Object.freeze({
+  [SCREENSHOT_PARSE_CODES.UNAVAILABLE]: '截圖辨識目前不能用，請改用貼文字或手動填單。',
+  [SCREENSHOT_PARSE_CODES.BUSY]: '截圖辨識現在忙不過來，請晚點再試，或改用貼文字或手動填單。',
+  [SCREENSHOT_PARSE_CODES.UNREADABLE]:
+    '這張圖片讀不出成交內容，請換一張清楚的截圖，或改用貼文字或手動填單。',
+})
+
 export function extractTradeParseJsonText(rawText) {
   const text = String(rawText || '')
     .replace(/```json/gi, '```')

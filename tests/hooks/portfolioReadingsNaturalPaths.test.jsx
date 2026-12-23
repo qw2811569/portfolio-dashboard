@@ -483,13 +483,16 @@ describe('R2 natural bootstrap/switch/persistence paths', () => {
     )
   })
 
-  it('legacy active header keeps derived quotes without feeding them into typed authority', async () => {
+  it('legacy active header never values a holding at a price that no quote backs', async () => {
     const { result } = renderHook(() => useHarness(helpers))
     await waitFor(() => expect(result.current.state.ready).toBe(true))
     act(() =>
       result.current.rawSetters.setHoldings((rows) => rows.map((row) => ({ ...row, price: 777 })))
     )
-    expect(result.current.portfolioSummaries.find((p) => p.id === 'me').totalValue).toBe(777)
+    expect(result.current.portfolioSummaries.find((p) => p.id === 'me')).toMatchObject({
+      totalValue: null,
+      missingPriceCount: 1,
+    })
     expect(result.current.portfolioReadings.fields.holdings.selected.value[0].price).toBe(150)
     expect(result.current.portfolioReadings.priceEvidence).toBeNull()
     expect(result.current.readingsOwner.getPortfolio('me').revision).toBe(0)

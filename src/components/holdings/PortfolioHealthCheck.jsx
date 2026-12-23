@@ -19,7 +19,10 @@ const lbl = {
 export function PortfolioHealthCheck({ holdings }) {
   if (!holdings || holdings.length === 0) return null
   const metricByCode = new Map(
-    holdings.map((holding) => [String(holding?.code || '').trim(), getHoldingDisplayMetric(holding)])
+    holdings.map((holding) => [
+      String(holding?.code || '').trim(),
+      getHoldingDisplayMetric(holding),
+    ])
   )
   const getPricedValue = (holding) => {
     const metric = metricByCode.get(String(holding?.code || '').trim())
@@ -174,8 +177,7 @@ export function PortfolioHealthCheck({ holdings }) {
             const count = holdings.filter((h) => STOCK_META[h.code]?.industry === ind).length
             return `${ind}(${count}檔)`
           })
-          .join('、'),
-        warnings.some(([, val]) => val / indTotal > 0.3) && ' — 建議分散風險'
+          .join('、')
       ),
 
     // Three column distributions

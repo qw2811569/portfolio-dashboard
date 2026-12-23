@@ -238,6 +238,12 @@ p {
   color: var(--iron, #6b7672);
 }
 
+/* Small supporting text. Component files may not set a font size inline. */
+.text-xs {
+  font-size: 12px;
+  line-height: 1.6;
+}
+
 .pos {
   color: var(--cta, #ec662d);
 }
@@ -1223,14 +1229,6 @@ p {
   line-height: 1;
 }
 
-.news-canonical-auto-note {
-  margin-top: 12px;
-  color: var(--iron, #6b7672);
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1.5;
-}
-
 .news-canonical-auto-label {
   display: inline-flex;
   align-items: center;
@@ -1378,6 +1376,37 @@ p {
   font-weight: 900;
   letter-spacing: 0;
   line-height: 1.35;
+}
+
+.news-canonical-stream-title a,
+.news-original-link {
+  display: inline-block;
+  min-width: 44px;
+  margin: -10px 0;
+  padding: 10px 0;
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: rgba(11, 18, 14, 0.24);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+
+.news-canonical-stream-title a:hover,
+.news-original-link:hover {
+  text-decoration-color: currentColor;
+}
+
+.news-canonical-older {
+  border-top: 1px solid rgba(11, 18, 14, 0.08);
+}
+
+.news-canonical-older > summary {
+  padding: 12px 0;
+  color: var(--iron, #6b7672);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 20px;
 }
 
 .news-canonical-stream-body {
@@ -1864,6 +1893,26 @@ p {
 
 .surface-card {
   border-radius: var(--r-md, 8px);
+}
+
+.daily-outdated-report {
+  margin: 0 0 32px;
+  padding: 14px 18px;
+  border-left: 4px solid var(--cta, #ec662d);
+  background: var(--bone-soft, #fafafa);
+  color: var(--ink-soft, #2a312e);
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.daily-outdated-report p {
+  margin: 0;
+}
+
+.daily-outdated-report .daily-outdated-report-title {
+  color: var(--ink, #0b120e);
+  font-size: 22px;
+  font-weight: 900;
 }
 
 .daily-ritual-section-title {
@@ -5620,60 +5669,9 @@ textarea {
   line-height: 1.7;
 }
 
-.trade-demo-kicker {
-  margin-top: 8px;
-}
-
-.trade-demo-panel {
-  padding: 24px;
-  border-radius: 12px;
-  border: 1px dashed rgba(11, 18, 14, 0.2);
-  background: rgba(236, 102, 45, 0.04);
-}
-
-.trade-demo-received {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--cta, #ec662d);
-  font-family: var(--font-mono, monospace);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1.35;
-  text-transform: uppercase;
-}
-
-.trade-demo-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 999px;
-  background: var(--cta, #ec662d);
-}
-
-.trade-demo-title {
-  margin-top: 14px;
-  color: var(--ink, #0b120e);
-  font-family: 'Noto Sans TC', 'PingFang TC', 'Source Han Sans TC', sans-serif;
-  font-size: 24px;
-  font-weight: 900;
-  line-height: 1.35;
-  letter-spacing: 0;
-}
-
-.trade-demo-copy {
-  margin: 8px 0 0;
-  color: var(--iron, #6b7672);
-  font-size: 13px;
-  line-height: 1.65;
-}
-
 .trade-action-row {
   display: flex;
   gap: 8px;
-}
-
-.trade-action-row-end {
-  justify-content: flex-end;
 }
 
 .trade-action-row-between {
@@ -5701,6 +5699,33 @@ textarea {
 .trade-upload-queue {
   color: var(--iron, #6b7672);
   font-size: 12px;
+}
+
+.trade-screenshot-preview {
+  display: grid;
+  gap: 10px;
+}
+
+.trade-stage > .trade-screenshot-preview {
+  margin-bottom: 18px;
+}
+
+.trade-screenshot-frame {
+  max-height: min(40vh, 360px);
+  overflow: auto;
+  border-radius: 8px;
+  border: 1px solid rgba(11, 18, 14, 0.12);
+}
+
+.trade-screenshot-frame img {
+  display: block;
+  width: 100%;
+  max-width: 720px;
+  height: auto;
+}
+
+.trade-screenshot-unavailable p {
+  margin: 0 0 10px;
 }
 
 .trade-functional-panel textarea,
@@ -5893,8 +5918,17 @@ textarea {
 }
 
 .trade-parse-code {
-  color: var(--iron, #6b7672);
+  width: 100%;
+  max-width: 120px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 8px;
+  border: 1px solid rgba(11, 18, 14, 0.14);
+  border-radius: 6px;
+  background: var(--bone-soft, #fafafa);
+  color: var(--ink, #0b120e);
   font-size: 12px;
+  font-weight: 700;
   line-height: 1.2;
 }
 
@@ -5919,8 +5953,66 @@ textarea {
   font-size: 11px;
 }
 
-.trade-action-warning {
+.trade-action-warning,
+.trade-parse-readback {
   grid-column: 1 / -1;
+}
+
+.trade-parse-readback {
+  margin: 0;
+  color: var(--ink, #0b120e);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.trade-row-problems {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trade-batch-date {
+  padding: 16px 0;
+  color: var(--ink, #0b120e);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.trade-batch-date-field {
+  display: grid;
+  gap: 4px;
+  max-width: 200px;
+  margin-top: 8px;
+}
+
+/* The whole line is the tap target, not the small box in it. */
+.trade-row-check {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  margin-top: 8px;
+  color: var(--ink, #0b120e);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.trade-row-check input {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--cta, #ec662d);
+}
+
+.trade-check-block-reason {
+  margin: 0;
+  color: var(--ink, #0b120e);
+  font-size: 14px;
+  line-height: 1.6;
 }
 
 .trade-note-panel {
@@ -6233,13 +6325,8 @@ textarea {
     min-height: 148px;
   }
 
-  .trade-demo-panel {
-    padding: 24px;
-  }
-
   .trade-action-row,
-  .trade-action-row-between,
-  .trade-action-row-end {
+  .trade-action-row-between {
     justify-content: flex-start;
     flex-wrap: wrap;
   }
@@ -6259,15 +6346,15 @@ textarea {
     grid-column: 1 / -1;
   }
 
+  /* Date and side, then the stock, then quantity and price: half a line each shows a whole price. */
   .trade-parse-row {
-    grid-template-columns: minmax(124px, 1fr) 64px minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
   }
 
-  .trade-parse-qty,
-  .trade-parse-price,
+  .trade-parse-name-cell,
   .trade-parse-confidence {
-    grid-column: span 1;
+    grid-column: 1 / -1;
   }
 
   .trade-done-panel {
@@ -6683,6 +6770,13 @@ textarea {
 
 .trade-log-detail-value.is-neg {
   color: var(--negative, #3c3c3c);
+}
+
+.trade-log-realized-note {
+  margin: 12px 0 0;
+  color: var(--iron, #6b7672);
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 .trade-log-detail-block {
@@ -7462,4 +7556,12 @@ textarea {
   overflow-wrap: anywhere;
   color: var(--text-muted);
   font-size: 12px;
+}
+
+/* Event card: why an event ended or was not scored. */
+.event-card-status-note {
+  margin-block-start: 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.6;
 }

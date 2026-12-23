@@ -1,10 +1,19 @@
 import { createElement as h } from 'react'
 import { displayPortfolioName } from '../../lib/portfolioDisplay.js'
 import { formatPortfolioReturnPct, isUnpricedAggregate } from '../../lib/holdingDisplayMetrics.js'
+import { formatLeftOutNote } from '../../lib/dayValuation.js'
 import { roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.js'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { C, alpha } from '../../theme.js'
-import { Card, Button, MetricCard, Skeleton, SoftStateMessage, StaleBadge } from '../common'
+import {
+  Card,
+  Button,
+  MetricCard,
+  QuoteCoverageLine,
+  Skeleton,
+  SoftStateMessage,
+  StaleBadge,
+} from '../common'
 import { EmptyState } from '../common/EmptyState.jsx'
 import { STOCK_META } from '../../seedData.js'
 import { ConcentrationDashboard } from './ConcentrationDashboard.jsx'
@@ -68,6 +77,22 @@ function flattenPortfolioHoldings(portfolios = []) {
   )
 }
 
+function formatTotalValue(value) {
+  const number = toNullableNumber(value)
+  return number == null ? '—' : Math.round(number).toLocaleString()
+}
+
+/** Coverage behind the cross-portfolio totals; null when a caller does not supply it. */
+function sumQuoteCoverage(portfolios) {
+  const rows = portfolios.filter((portfolio) => Number.isFinite(portfolio?.quotableCount))
+  if (rows.length === 0) return null
+  return {
+    coveredCount: rows.reduce((sum, portfolio) => sum + (portfolio.quotedCount || 0), 0),
+    expectedCount: rows.reduce((sum, portfolio) => sum + portfolio.quotableCount, 0),
+    day: rows.find((portfolio) => portfolio.quoteDay)?.quoteDay || null,
+  }
+}
+
 function OverviewPanelSkeleton() {
   // B-020 split A (full-sweep 2026-05-25): loading copy migrated to
   // the shared `SoftStateMessage` primitive backed by `copyTokens`.
@@ -112,12 +137,14 @@ export function OverviewHeader({
   totalPnl,
   // SWEEP-41: true when no portfolio has any priced value — overview total P&L is unknown, not 0.
   allUnpriced = false,
+  quoteCoverage = null,
   watchlistCount = 0,
   missingTargetCount = 0,
   staleStatus = 'fresh',
   dashboardHeadline = null,
   resolvedTradingDay = null,
   asOfIsFallback = false,
+  isIntraday = false,
   asOfUpdateAvailability = 'available',
   onExit,
 }) {
@@ -131,9 +158,9 @@ export function OverviewHeader({
     .toLowerCase()
   const headlineColor =
     headlineTone === 'alert' ? C.text : headlineTone === 'watch' ? C.textSec : C.text
+  // Week and month P&L need a daily series per portfolio (value, day P&L, cash flow). The client
+  // has none, so there are no cells for them.
   const heroMetrics = [
-    { label: '本週損益', value: '未提供' },
-    { label: '本月損益', value: '未提供' },
     { label: '追蹤中', value: `${watchlistCount}` },
     { label: '需要補充', value: `${missingTargetCount}`, testId: 'overview-target-backlog-count' },
   ]
@@ -216,7 +243,8 @@ export function OverviewHeader({
                     resolvedTradingDay,
                     isFallback: asOfIsFallback,
                     updateAvailability: asOfUpdateAvailability,
-                  })
+                  }),
+                  isIntraday ? ' 盤中' : null
                 )
               : null,
             h(StaleBadge, { status: staleStatus, title: 'overview panel freshness' }),
@@ -290,8 +318,15 @@ export function OverviewHeader({
               lineHeight: 1.02,
             },
           },
-          Math.round(totalValue).toLocaleString()
+          formatTotalValue(totalValue)
         ),
+        h(QuoteCoverageLine, {
+          testId: 'overview-quote-coverage',
+          coveredCount: quoteCoverage?.coveredCount,
+          expectedCount: quoteCoverage?.expectedCount,
+          resolvedTradingDay: quoteCoverage?.day,
+          isFallback: asOfIsFallback,
+        }),
         h(
           'div',
           {
@@ -332,7 +367,7 @@ export function OverviewHeader({
           }),
           h(MetricCard, {
             label: '總市值',
-            value: Math.round(totalValue).toLocaleString(),
+            value: formatTotalValue(totalValue),
             tone: 'info',
           }),
           h(MetricCard, {
@@ -374,6 +409,7 @@ export function PortfolioSummaryList({ portfolios, activePortfolioId, onSwitch }
         // SWEEP-41: all-unpriced portfolio P&L is unknown — render — and muted, not a fake +0.
         const rowUnpriced = isUnpricedAggregate(portfolio)
         const rowPnlUnknown = rowUnpriced || portfolio.totalPnl == null
+        const leftOutNote = formatLeftOutNote(portfolio.missingPriceCount)
         const rowPnlColor = rowPnlUnknown ? C.textMute : pc(portfolio.totalPnl)
 
         return h(
@@ -417,6 +453,16 @@ export function PortfolioSummaryList({ portfolios, activePortfolioId, onSwitch }
                 { style: { fontSize: 12, color: C.textMute, marginTop: 4 } },
                 `${portfolio.holdingCount} 檔 · 待處理事件 ${resolvePendingEventsCount(portfolio)} 件 · 報酬 ${formatPortfolioReturnPct(portfolio)}`
               ),
+              leftOutNote &&
+                h(
+                  'div',
+                  {
+                    'data-testid': `overview-left-out-${portfolio.id}`,
+                    className: 'text-xs',
+                    style: { color: C.textMute, marginTop: 4 },
+                  },
+                  leftOutNote
+                ),
               noteSummary &&
                 h(
                   'div',
@@ -749,6 +795,7 @@ export function OverviewPanel({
       totalValue,
       totalPnl,
       allUnpriced: overviewAllUnpriced,
+      quoteCoverage: sumQuoteCoverage(portfolioList),
       watchlistCount,
       staleStatus,
       missingTargetCount,
@@ -757,6 +804,7 @@ export function OverviewPanel({
       dashboardHeadline,
       resolvedTradingDay,
       asOfIsFallback,
+      isIntraday: portfolioList.some((p) => p?.isIntraday),
       asOfUpdateAvailability,
       onExit,
     }),

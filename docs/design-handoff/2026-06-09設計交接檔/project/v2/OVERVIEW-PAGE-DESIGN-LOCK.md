@@ -8,7 +8,7 @@
 - `docs/decisions/2026-10-01-overview-cross-portfolio-today-verdict-withheld.md`（契約 5）
 - `docs/decisions/2026-08-29-redesign-owner-decisions.md` D8（契約 5 的填位句禁令）
 
-**Last reconciled**: 2026-10-10(Sat)（#1170 目標日期／來源目標契約，後續 PR 落地）； 2026-10-01（#1099 PR-b：契約 5 生效，compare strip 退役）；2026-09-30（PR-HPI-6a：契約 4 生效，依其生效範圍刪除舊 `最大回撤` 卡的契約 1–3 與紅線 1–3）
+**Last reconciled**: 2026-12-23(Wed)（新增契約 7 合計的涵蓋檔數）； 2026-10-10(Sat)（#1170 目標日期／來源目標契約，後續 PR 落地）； 2026-10-01（#1099 PR-b：契約 5 生效，compare strip 退役）；2026-09-30（PR-HPI-6a：契約 4 生效，依其生效範圍刪除舊 `最大回撤` 卡的契約 1–3 與紅線 1–3）
 **Test**: `tests/design-fidelity/overview.test.jsx`
 **Trigger**（歷史）：舊 MDD 只以 `totalValue` 跨越減倉邊界，會把 100k/100k 平價減倉為 50k/50k 顯示成「最大回撤 -50.0%」；2026-08-21 起 fail closed，PR-HPI-6a 以持股價格指數取代。
 
@@ -109,6 +109,19 @@
 總覽沒有 OperatingContextCard，也沒有 holdings action rail；實際出口是 `OverviewPanel` 的「需要補充」格（missingTargetCount＝actionableRefreshRows.length）及 overview-dashboard-headline。reference-only不列目標missing計數、不叫尚未取得／待補齊；none與真正抓取失敗依既有明確原因分列，不用採集時間字串當 freshness 等級。headline仍只由契約5指定來源決定，不新增target或跨組合判斷。
 
 **Selector／oracle**：`overview-summary-metrics-grid` 的「需要補充」格與 `overview-dashboard-headline` 真 DOM；後續可給原數字加 overview-target-backlog-count，不新建卡。unknown-only不增缺口數；混合fixture只改未知值、date或isNew，該格不變；none與獨立缺基本面／缺價按各自原來源檢查，不把所有未知資料視為沒有資料。owner／示範乙、桌面／375px皆驗。
+
+---
+
+### 契約 7 · 合計只算有當天報價的持股，並說出少了幾檔（2026-12-23）
+
+總資產、總市值、總損益與每個組合列都用四頁共用的 `src/lib/dayValuation.js`（規則見 NAV／HEADER 契約 4「當天報價的共用算法」）。
+
+- 合計旁必有 `[data-testid="overview-quote-coverage"]`：「17/20 檔有報價 · 截至 12/22 · 3 檔沒有當天報價，沒算在裡面」。
+- 組合列有排除時附 `[data-testid="overview-left-out-<portfolioId>"]`：「3 檔沒有當天報價，沒算在裡面」。
+- 沒有任何報價時合計印「—」，不印 0。
+- 不放「本週損益」「本月損益」兩格：前端沒有算得出來的資料，永遠印「未提供」等於沒有內容。要放回來，得先有每個組合逐日的總市值、當日損益與進出金額，至少涵蓋一個月。
+
+**Test**：`tests/hooks/dayValuationFourPlaces.test.jsx`、`tests/components/overviewPanel.test.jsx`。
 
 ---
 

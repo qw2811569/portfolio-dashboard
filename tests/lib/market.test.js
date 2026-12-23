@@ -5,6 +5,7 @@ import {
   buildPostCloseSyncMeta,
   countTradingDaysBetween,
   computeTradingDayLag,
+  extractBestPrice,
   isMarketDateFallback,
   isTradingDay,
   normalizeMarketPriceCache,
@@ -59,6 +60,22 @@ describe('lib/market normalizeMarketPriceCache — stock name survives normalize
     expect(once.prices.OMIT.change).toBeNull()
     expect(twice.prices.OMIT.change).toBeNull()
     expect(twice.prices.REAL.change).toBe(5)
+  })
+
+  it('keeps the day each quote belongs to, and adds none when the source has none', () => {
+    const out = normalizeMarketPriceCache(
+      normalizeMarketPriceCache({
+        marketDate: '2026-06-19',
+        prices: {
+          2330: { price: 100, change: 1, asOf: '2026-06-19' },
+          '030001': { price: 5, change: 1, asOf: '2026-06-18' },
+          2317: { price: 50, change: 1 },
+        },
+      })
+    )
+    expect(out.prices['2330'].asOf).toBe('2026-06-19')
+    expect(out.prices['030001'].asOf).toBe('2026-06-18')
+    expect(out.prices['2317'].asOf).toBeUndefined()
   })
 
   it('preserves a valid reference price while keeping unavailable daily change and pct null', () => {
@@ -421,5 +438,19 @@ describe('lib/market buildPostCloseSyncMeta (shared post-close writer brain, PR 
       retryable: false,
     })
     expect(twice.officialClose).not.toHaveProperty('rawCause')
+  })
+})
+
+describe('B-2 extractBestPrice never promotes intraday high (h) or open (o) to current price', () => {
+  it('falls back from z directly to y when z is missing, ignoring h and o', () => {
+    expect(
+      extractBestPrice({ c: '2330', d: '20261228', z: '-', h: '1050', o: '1005', y: '1000' })
+    ).toBe(1000)
+    expect(
+      extractBestPrice({ c: '2330', d: '20261228', z: '-', h: '1050', o: '1005', y: '-' })
+    ).toBeNull()
+    expect(
+      extractBestPrice({ c: '2330', d: '20261228', z: '1012', h: '1050', o: '1005', y: '1000' })
+    ).toBe(1012)
   })
 })

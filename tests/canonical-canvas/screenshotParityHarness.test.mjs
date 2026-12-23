@@ -24,7 +24,6 @@ import {
   CANONICAL_HOLDINGS,
   CANONICAL_LOG_ROWS,
   CANONICAL_NEWS_EVENTS,
-  CANONICAL_TRADE_ROWS,
   getScreenshotParitySurface,
   listScreenshotParitySurfaceIds,
 } from '../visual/screenshot-parity/fixtures.mjs'
@@ -251,7 +250,7 @@ describe('screenshot parity harness', () => {
     expect(source).toContain('cmd-k-fab')
   })
 
-  it('turns the T0 matrix into the 24 active screenshot targets', async () => {
+  it('turns the T0 matrix into the 18 active screenshot targets', async () => {
     const matrix = await loadMatrix(DEFAULT_MATRIX_PATH)
     const rows = normalizeScreenshotRows(matrix)
     const viewports = normalizeBrowserMatrix(matrix.browser_matrix)
@@ -266,16 +265,13 @@ describe('screenshot parity harness', () => {
       '/news-stream',
       '/news-timeline',
       '/trade-upload',
-      '/trade-parse',
-      '/trade-preview',
-      '/trade-done',
       '/trade-log',
     ])
     expect(viewports.map((viewport) => `${viewport.browser}/${viewport.viewportLabel}`)).toEqual([
       'chromium/desktop-1280x800',
       'webkit/mobile-390x844',
     ])
-    expect(targets).toHaveLength(24)
+    expect(targets).toHaveLength(18)
     expect(targets[0].printedOutputPath).toBe(
       '.tmp/test-screenshot-parity/chromium/holdings-list--chromium--desktop-1280x800.png'
     )
@@ -289,7 +285,7 @@ describe('screenshot parity harness', () => {
     const blockingRows = normalizeScreenshotRows(matrix)
     const allRows = normalizeScreenshotRows(matrix, { includeNonBlocking: true })
 
-    expect(blockingRows).toHaveLength(12)
+    expect(blockingRows).toHaveLength(9)
     expect(allRows.map((row) => row.surfaceId)).toContain('/dashboard-overview')
     expect(allRows.map((row) => row.surfaceId)).toContain('/research-overview')
     expect(allRows.map((row) => row.surfaceId)).toContain('/news-event-drawer')
@@ -301,7 +297,7 @@ describe('screenshot parity harness', () => {
     const rows = normalizeScreenshotRows(matrix)
     const fixtureIds = listScreenshotParitySurfaceIds()
 
-    expect(fixtureIds).toHaveLength(12)
+    expect(fixtureIds).toHaveLength(9)
     for (const row of rows) {
       const fixture = getScreenshotParitySurface(row.surfaceId)
       expect(fixture, row.surfaceId).toBeTruthy()
@@ -316,7 +312,7 @@ describe('screenshot parity harness', () => {
     }
   })
 
-  it('centralizes canonical data for holdings, drawer, news, trade wizard, and log states', () => {
+  it('centralizes canonical data for holdings, drawer, news, and log states', () => {
     const kindCounts = CANONICAL_HOLDINGS.reduce((acc, holding) => {
       acc[holding.kind] = (acc[holding.kind] || 0) + 1
       return acc
@@ -349,7 +345,6 @@ describe('screenshot parity harness', () => {
       'e05',
       'e06',
     ])
-    expect(CANONICAL_TRADE_ROWS).toHaveLength(2)
     expect(CANONICAL_LOG_ROWS.map((row) => row.id)).toEqual(['l1', 'l2', 'l3', 'l4', 'l5', 'l6'])
   })
 
@@ -357,13 +352,13 @@ describe('screenshot parity harness', () => {
     const matrix = await loadMatrix(DEFAULT_MATRIX_PATH)
     const rows = normalizeScreenshotRows(matrix)
     const timeline = rows.find((row) => row.surfaceId === '/news-timeline')
-    const tradeParse = rows.find((row) => row.surfaceId === '/trade-parse')
+    const tradeUpload = rows.find((row) => row.surfaceId === '/trade-upload')
 
     expect(buildTargetUrl('http://127.0.0.1:3002', timeline)).toBe(
       'http://127.0.0.1:3002/portfolio/me/news?capture=canonical&newsView=timeline'
     )
-    expect(buildTargetUrl('http://127.0.0.1:3002/', tradeParse)).toBe(
-      'http://127.0.0.1:3002/portfolio/me/trade?capture=canonical&tradeStep=parse'
+    expect(buildTargetUrl('http://127.0.0.1:3002/', tradeUpload)).toBe(
+      'http://127.0.0.1:3002/portfolio/me/trade?capture=canonical'
     )
   })
 
@@ -379,9 +374,9 @@ describe('screenshot parity harness', () => {
       const written = JSON.parse(await readFile(reportPath, 'utf8'))
 
       expect(report.status).toBe('dry-run')
-      expect(report.targets).toHaveLength(24)
+      expect(report.targets).toHaveLength(18)
       expect(written.status).toBe('dry-run')
-      expect(written.surfaces).toHaveLength(12)
+      expect(written.surfaces).toHaveLength(9)
       expect(written.targets.every((target) => target.status === 'dry-run')).toBe(true)
     } finally {
       await rm(tempDir, { recursive: true, force: true })

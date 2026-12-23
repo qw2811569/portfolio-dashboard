@@ -1,13 +1,13 @@
 # WATCHLIST · 共用摘要來源界線 · LOCK
 
 **Authority**：契約 1：本人 2026-10-10(Sat) 券商日期裁決；HOLDINGS LOCK 契約 9。契約 2：issue #1189 的類型權威設計，Claude／Codex 雙方明文簽字（A/B 級，鐵律 14；簽字原文貼在本修訂 PR 的 body）。
-**Last reconciled**：契約 2：2026-10-15(Thu) by Claude against frozen main `2fbf913f`（新增；UI 由 #1189 的 UI PR 落地）。契約 1：2026-10-10(Sat) by Codex against frozen main `31c1fa3a`。
+**Last reconciled**：契約 3：2026-12-23(Wed)（新增）。契約 2：2026-10-15(Thu) by Claude against frozen main `2fbf913f`（新增；UI 由 #1189 的 UI PR 落地）。契約 1：2026-10-10(Sat) by Codex against frozen main `31c1fa3a`。
 **Test**：契約 1：後續 `tests/components/operatingContextCard.targetPresence.test.jsx`；沒有本頁 target-distance 新測試。契約 2：後續 `tests/design-fidelity/watchlist.test.jsx`（UI PR 新增，檔頭 Authority 指本檔），真瀏覽器 witness 是 `tests/e2e/watchlistInstrumentType.spec.mjs`（同樣由 UI PR 新增）。
 **生效範圍**：契約 1：後續讀側 PR；保留原頁互動與清單，不新增目標區塊。契約 2：#1189 的 UI PR；只在編輯框加一個欄位，清單、焦點卡與 OperatingContextCard 不變。
 
 ## 契約 1 · 距進場與券商目標分開
 
-`WatchlistRow`、`WatchlistFocus`、`watchlistPanelHelpers` 的百分比是以本人 `entryPrice` 算「距進場」，不是券商目標，不套 broker 日期資格，不改此數值、排序與文案。shared OperatingContextCard 的 focus.upsideLabel 亦為距進場。
+`WatchlistRow`、`WatchlistFocus`、`watchlistPanelHelpers` 的百分比是以本人 `entryPrice` 算「距進場」，不是券商目標，不套 broker 日期資格，不改此數值與排序；清單列的顯示方式見契約 3。shared OperatingContextCard 的 focus.upsideLabel 亦為距進場。
 
 本頁唯一受 #1170 影響的 shared summary 是 OperatingContextCard 的注意數與目標刷新摘要：unknown／conflict target 不因 isNew 增加目標注意數；reference-only 不列「尚未取得目標價」計數、不承諾「資料到位後」。其他 alert／事件／虧損注意數照原規則。原數據不回寫。
 
@@ -24,3 +24,15 @@
 本頁其他部分不因類型而改變：`WatchlistRow`、`WatchlistFocus` 的價格標籤（收盤價／手動參考價／報價未取得）、距進場值、排序與文案，搜尋框的篩選結果（`type` 不是可搜尋欄位），以及 OperatingContextCard（契約 1）都完全不變；本頁不新增顯示類型的 chip 或欄位。編輯框的 overlay 行為照 OVERLAY LOCK，焦點仍留在框內。類型目前唯一的讀者是週報匯出的觀察股段（不是本頁 UI），規則寫在 `docs/decisions/2026-10-01-weekly-export-cumulative-labels.md` §1c。
 
 **Selector／oracle**：`tests/design-fidelity/watchlist.test.jsx`（Authority 指向本檔；UI PR 新增。以下是 UI PR 要交的測試規格，本 PR 不宣稱任何一項已通過）。(1) render 新增狀態的 `WatchlistEditor`：`watchlist-type-select` 存在；DOM 順序上排在「名稱」input（placeholder `台積電`）之後、「手動參考價」input 之前；所在 label 的文字含「商品類型」；`[...select.options].map((o) => [o.textContent, o.value])` 必須完全等於 `[['未指定',''],['股票','股票'],['ETF','ETF'],['權證','權證'],['指數','指數'],['債券','債券']]`；初始值是 `''`。(2) 開編輯時的預選：存了 `type: '指數'` 的列，值是 `指數`；存了 `type: ' 權証 '` 的列，值是 `權證`；沒有 `type`，以及 `type` 為 `'不明'`、`'index'`、`['指數']`、`true` 的列，值都是 `''`。`'不明'`、`'index'` 這兩項只看畫面沒有鑑別力（值不在選項裡時，畫面一律退回第一個選項 `未指定`），它們的鑑別力在 (3)(c) 的存檔。(3) 以 harness 把 `WatchlistPanel` 的 `onUpsertItem` 接到真的 `useWatchlistActions({ setWatchlist })`，斷言 `setWatchlist` 之後 state 裡實際存入的那一列，再經真的 `normalizeWatchlist` 與 `projectWatchlistQuote` 讀回、重新開編輯框；這三者不得 mock，也不能只驗 `onUpsertItem` 收到的 form。要驗：(a) 新增時選 `指數`，存入與讀回都是 `type === '指數'`；(b) 新增時維持 `未指定`，以及原值 `'指數'` 的列改選 `未指定`，存入與讀回都是 `'type' in row === false`；(c) 原值 `'不明'`、`'index'`、`['指數']`、`true` 的列開編輯、不動類型選單直接存檔，存入與讀回都沒有 `type`；(d) 原值 `'指數'`、`' 權証 '` 的列不動類型選單直接存檔，存入分別是 `'指數'`、`'權證'`；(e) 改代碼撞到既有的一列（目的列 `type: '權證'`），編輯中選 `指數` 時存入 `'指數'`，選 `未指定` 時存入的列沒有 `type`；(f) 每一項重新開編輯框時，預選與存入值一致。(4) 搜尋：名稱、note、summary 等既有可搜尋欄位都相同、只差有沒有 `type`（`'指數'`、`'權證'`）的兩列，`filterWatchlistRows` 以「指數」「權證」查詢的結果必須相同；另放一列既有欄位含該關鍵字的陽性對照，它必須被查到，避免兩邊恰好都是空集合而讓測試無效。(5) 同一列分別帶與不帶 `type: '指數'`、`type: '權證'`，`WatchlistRow` 與 `WatchlistFocus` render 出的完整 `textContent` 必須完全相同。(6) 真瀏覽器在 375px 與 desktop 各跑一次：開編輯框、選類型、存檔，重新整理後再開編輯框，仍預選同一類型。這一項由 UI PR 交 log。編輯框與存檔路徑不分組合，所以本契約不要求「我」與示範乙各驗一次。
+
+## 契約 3 · 距進場只印一次，空清單就說空的（2026-12-23）
+
+**距進場**：`WatchlistRow` 每列只有一個百分比，`[data-testid="watchlist-entry-distance-<code>"]`，標籤「距進場價」，帶正負號：正數是現價高於進場價，負數是低於。原本橫條下方重複的「距進場 {百分比}」退役。
+
+**橫條**：`[data-testid="watchlist-entry-bar-<code>"]`，正中央的刻度是進場價，高於往右長、低於往左長，兩端是 ±30%，超過就停在端點（真正的數字看百分比）。橫條下方逐字「中線是進場價，兩端是 ±30%」。缺現價或進場價時沒有橫條，百分比印「—」。舊橫條用「現價 ÷ 進場價」封頂 100%，高於進場價多少看起來都一樣。
+
+**空清單**：新裝置從空清單開始，不放範例股票；空狀態逐字「還沒有觀察股」。已經存在裝置上的清單原樣讀出，不刪也不改。
+
+**焦點卡的說明**：只印事件件數（「1 件事件追蹤中，1 件事件待驗證」）、使用者自己的觀察重點，或「還沒寫觀察重點」。不寫加碼、續抱、停損這類叫人買賣的句子。
+
+**Test**：`tests/components/watchlistHonestDistance.test.jsx`、`tests/hooks/usePortfolioDerivedData.test.jsx`。

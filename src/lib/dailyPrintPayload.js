@@ -11,6 +11,7 @@ import {
   isMissingPriceLike,
   isUnpricedAggregate,
 } from './holdingDisplayMetrics.js'
+import { hasDayQuote, summarizeDayValuation } from './dayValuation.js'
 import { getHoldingUnrealizedPnl } from './holdings.js'
 import { STOCK_META } from '../seedData.js'
 import { toNullableNumber } from './numericUtils.js'
@@ -638,6 +639,15 @@ function groupByIndustry(holdings) {
   return Array.from(map.entries()).map(([industry, codes]) => ({ industry, codes }))
 }
 
+function quotedHoldingMarketValue(holding) {
+  if (isMissingPriceLike(holding) || !hasDayQuote(holding)) return 0
+  if (holding?.dayQuote?.current && holding.dayQuote.price != null) {
+    const qty = toNullableNumber(holding?.qty) ?? 0
+    return qty > 0 ? holding.dayQuote.price * qty : 0
+  }
+  return holdingMarketValue(holding)
+}
+
 /**
  * Top single-holding by market value. Returns `null` if no holding has
  * a usable market value, so the print page can render `--`.
@@ -651,7 +661,8 @@ export function pickTopHolding(holdings, portfolioTotal) {
   let best = null
   let bestValue = 0
   for (const h of safeArray(holdings)) {
-    const value = holdingMarketValue(h)
+    if (!hasDayQuote(h)) continue
+    const value = quotedHoldingMarketValue(h)
     if (value > bestValue) {
       best = h
       bestValue = value
@@ -684,7 +695,7 @@ export function buildIndustryAllocation(holdings, changes, portfolioTotal) {
   const missingPriceCodes = new Set()
   for (const h of safeArray(holdings)) {
     const industry = holdingIndustry(h)
-    const missingPrice = isMissingPriceLike(h)
+    const missingPrice = isMissingPriceLike(h) || !hasDayQuote(h)
     const code = String(h?.code || '').trim()
     if (missingPrice && code) missingPriceCodes.add(code)
     const bucket = buckets.get(industry) || {
@@ -697,7 +708,7 @@ export function buildIndustryAllocation(holdings, changes, portfolioTotal) {
     }
     bucket.count += 1
     if (!missingPrice) {
-      bucket.value += holdingMarketValue(h)
+      bucket.value += quotedHoldingMarketValue(h)
       bucket.pricedCount += 1
     }
     buckets.set(industry, bucket)
@@ -769,19 +780,21 @@ export function summarizeChangeCounts(changes) {
 
 function enrichChangeRows(changes, holdings, portfolioTotal) {
   const safeTotal = Number.isFinite(portfolioTotal) && portfolioTotal > 0 ? portfolioTotal : 0
-  /** @type {Map<string, { value: number, industry: string }>} */
+  /** @type {Map<string, { value: number, industry: string, hasQuote: boolean }>} */
   const byCode = new Map()
   for (const h of safeArray(holdings)) {
     const code = String(h?.code || '').trim()
     if (!code) continue
+    const hasQuote = !isMissingPriceLike(h) && hasDayQuote(h)
     byCode.set(code, {
-      value: holdingMarketValue(h),
+      value: hasQuote ? quotedHoldingMarketValue(h) : holdingMarketValue(h),
       industry: holdingIndustry(h),
+      hasQuote,
     })
   }
   return safeArray(changes).map((c) => {
     const code = String(c?.code || '')
-    const meta = byCode.get(code) || { value: 0, industry: '其他' }
+    const meta = byCode.get(code) || { value: 0, industry: '其他', hasQuote: true }
     return {
       code,
       name: String(c?.name || ''),
@@ -795,7 +808,11 @@ function enrichChangeRows(changes, holdings, portfolioTotal) {
       type: c?.type ? String(c.type) : '股票',
       industry: meta.industry,
       value: meta.value,
-      weightPct: safeTotal > 0 && meta.value > 0 ? (meta.value / safeTotal) * 100 : 0,
+      weightPct: !meta.hasQuote
+        ? null
+        : safeTotal > 0 && meta.value > 0
+          ? (meta.value / safeTotal) * 100
+          : 0,
     }
   })
 }
@@ -917,7 +934,10 @@ export function normalizeDailyPrintPayload(ctx) {
   // finmindConfirmation), enough for the print page to render the P1
   // cover + P2 aggregate today-in-brief.
   const isCompressed = viewMode === 'insider-compressed'
-  const holdingAggregate = aggregateHoldingMetrics(safeCtx.holdings)
+  const hasDayQuoteTags = safeArray(safeCtx.holdings).some((h) => Boolean(h?.dayQuote))
+  const holdingAggregate = hasDayQuoteTags
+    ? summarizeDayValuation(safeCtx.holdings)
+    : aggregateHoldingMetrics(safeCtx.holdings)
   const providedTotalVal = isFiniteNumber(safeCtx.totalVal) ? Number(safeCtx.totalVal) : null
   const totalVal = isUnpricedAggregate(holdingAggregate)
     ? null

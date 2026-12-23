@@ -6,6 +6,7 @@ import { applyAccuracyGatePrompt } from './accuracyGate.js'
 import { selectLatestDailyReport } from './dailyReportContract.js'
 import { roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
 import {
+  formatUnitCostForText,
   hasMissingHoldingCost,
   isMissingPriceLike,
   isZeroCostHolding,
@@ -44,7 +45,7 @@ function formatHoldingLine({
   // -cost / -100%; emit an honest line and never call them for an unpriced holding.
   if (isMissingPriceLike({ ...holding, price })) {
     const missingCost = hasMissingHoldingCost(holding)
-    return `${holding.name}(${holding.code}) | 現價無收盤價 | 成本${missingCost ? '資料缺失' : holding.cost} | ${MISSING_PRICE_PROMPT_NOTE}${missingCost ? ` | ${MISSING_COST_PROMPT_NOTE}` : ''} | ${holding.type}`
+    return `${holding.name}(${holding.code}) | 現價無收盤價 | 成本${missingCost ? '資料缺失' : formatUnitCostForText(holding.cost)} | ${MISSING_PRICE_PROMPT_NOTE}${missingCost ? ` | ${MISSING_COST_PROMPT_NOTE}` : ''} | ${holding.type}`
   }
   if (hasMissingHoldingCost({ ...holding, price })) {
     return `${holding.name}(${holding.code}) | 現價${price} | 成本資料缺失 | 未實現損益資料缺失 | ${MISSING_COST_PROMPT_NOTE} | ${holding.type}`
@@ -53,10 +54,10 @@ function formatHoldingLine({
   // SWEEP-44: explicit zero cost basis — return % is undefined; getHoldingReturnPct returns null and
   // Math.round(null*100) would silently coerce it back to 0 → a fabricated `(+0%)`. Guard it.
   if (isZeroCostHolding({ ...holding, price })) {
-    return `${holding.name}(${holding.code}) | 現價${price} | 成本${holding.cost} | 未實現損益${formatSignedPrefix(pnl)}${pnl} | ${ZERO_COST_PROMPT_NOTE} | ${holding.type}`
+    return `${holding.name}(${holding.code}) | 現價${price} | 成本${formatUnitCostForText(holding.cost)} | 未實現損益${formatSignedPrefix(pnl)}${pnl} | ${ZERO_COST_PROMPT_NOTE} | ${holding.type}`
   }
   const pct = Math.round(getHoldingReturnPct(holding) * 100) / 100
-  return `${holding.name}(${holding.code}) | 現價${price} | 成本${holding.cost} | 未實現損益${formatSignedPrefix(pnl)}${pnl}(${formatSignedPrefix(pct)}${pct}%) | ${holding.type}`
+  return `${holding.name}(${holding.code}) | 現價${price} | 成本${formatUnitCostForText(holding.cost)} | 未實現損益${formatSignedPrefix(pnl)}${pnl}(${formatSignedPrefix(pct)}${pct}%) | ${holding.type}`
 }
 
 function formatRecentAnalysisLine(entry) {

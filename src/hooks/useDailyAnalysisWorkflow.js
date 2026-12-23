@@ -8,7 +8,7 @@ import { API_ENDPOINTS } from '../lib/apiEndpoints.js'
 import { summarizeTodayPnlCoverage } from '../lib/dailyPnlAggregate.js'
 import { formatHoldingDisplayValue, getHoldingDisplayMetric } from '../lib/holdingDisplayMetrics.js'
 import { roundForSignedDisplay, toNullableNumber } from '../lib/numericUtils.js'
-import { formatTaipeiClockHHMM } from '../lib/datetime.js'
+import { formatTaipeiClockHHMM, normalizeTradingDayKey } from '../lib/datetime.js'
 import { APP_STATUS_MESSAGES } from '../lib/appMessages.js'
 import {
   MAX_AUTO_RETRY_COUNT,
@@ -623,6 +623,35 @@ function buildAnalysisTraceSnapshot({
 }
 
 /**
+ * Strip daily change fields from quotes outside the package's trading day, so manual daily
+ * analysis never folds a stale or pre-close backfilled session's move into today's P&L.
+ * Undated legacy maps pass through.
+ */
+export function maskStaleQuoteChanges(priceMap, packageDay = null) {
+  if (!priceMap || typeof priceMap !== 'object') return priceMap
+  const entries = Object.entries(priceMap)
+  const datedDays = entries.map(([, quote]) => normalizeTradingDayKey(quote?.asOf)).filter(Boolean)
+  if (datedDays.length === 0) return priceMap
+  const normalizedPackageDay = normalizeTradingDayKey(packageDay)
+  const targetDay =
+    normalizedPackageDay &&
+    (datedDays.includes(normalizedPackageDay) ||
+      datedDays.every((day) => day < normalizedPackageDay))
+      ? normalizedPackageDay
+      : [...datedDays].sort().at(-1)
+  return Object.fromEntries(
+    entries.map(([code, quote]) => {
+      if (!quote || typeof quote !== 'object') return [code, quote]
+      const ownDay = normalizeTradingDayKey(quote.asOf)
+      if (!ownDay || (targetDay && ownDay !== targetDay)) {
+        return [code, { ...quote, change: null, changePct: null }]
+      }
+      return [code, quote]
+    })
+  )
+}
+
+/**
  * @param {Record<string, any>} options - 50+ injected dependencies; typed as any
  *   intentionally so default `() => {}` placeholders don't fight call sites that
  *   pass actual setters/data. Runtime has duck-typing guards (typeof checks).
@@ -808,7 +837,7 @@ export function useDailyAnalysisWorkflow({
         recordTimedStep(traceSteps, 'quoteSync', runStartMs, quoteSyncStartMs)
         const changes = buildDailyChanges({
           holdings,
-          priceMap,
+          priceMap: maskStaleQuoteChanges(priceMap, dailyConfirmationMarketDate),
           resolveHoldingPrice,
           getHoldingUnrealizedPnl,
           getHoldingReturnPct,
@@ -879,6 +908,7 @@ export function useDailyAnalysisWorkflow({
         finalBrainForValidation = normalizeStrategyBrain(strategyBrain, { allowEmpty: true })
         let injectedKnowledgeIds = []
         let injectedKnowledgeItems = []
+        let promptEvents = []
         let crossPortfolioEvents = []
         let blindPredictions = []
         let finmindDataCount = 0
@@ -1270,15 +1300,18 @@ export function useDailyAnalysisWorkflow({
               : ''
 
           // 合併手動事件 + 自動事件，注入知識引擎預測
+          const promptPendingEvents = pendingEvents.filter(shouldIncludePromptPendingEvent)
+          const promptNewsEvents = selectDailyPromptNewsEvents({ newsEvents, defaultNewsEvents })
+          promptEvents = [...promptPendingEvents, ...promptNewsEvents]
           const allEvents = [
-            ...pendingEvents.filter(shouldIncludePromptPendingEvent).map((event) => {
+            ...promptPendingEvents.map((event) => {
               const predLabel =
                 event.pred === 'up' ? '看漲' : event.pred === 'down' ? '看跌' : '中性'
               const predSource = event.predSource === 'knowledge-engine' ? '（知識引擎）' : ''
               const predReasons = (event.predReasons || []).join('、')
               return `[eventId:${event.id}] [${event.date}] ${event.title} — 預測:${predLabel}${predSource} ${predReasons ? '因為:' + predReasons : ''} — 狀態:${event.status}`
             }),
-            ...selectDailyPromptNewsEvents({ newsEvents, defaultNewsEvents }).map((event) => {
+            ...promptNewsEvents.map((event) => {
               const predLabel =
                 event.pred === 'up'
                   ? '看漲'
@@ -2154,6 +2187,7 @@ ${losers
           brainAudit,
           injectedKnowledgeIds,
           injectedKnowledgeItems,
+          promptEvents,
           crossPortfolioEvents,
           finmindDataCount,
           analysisStage,

@@ -211,7 +211,7 @@ function buildLiveHeroHeadline(hero) {
  *
  * Section order is part of the editorial DNA (chats/chat5.md):
  *   §1 錢往哪裡跑 — 資金光譜 + ink hero 4/4
- *   §2 誰在悄悄買 — radar cards (histogram + 4 stats)
+ *   §2 誰在悄悄買 — radar cards (histogram + 4 stats); hidden until it has a producer
  *   §3 你的股票，誰在買賣 — focus cards (雙線圖) + holdings table
  *
  * Downstream tickets MUST NOT reorder these.
@@ -690,16 +690,17 @@ export function ChipsPanel({
       h('div', { className: 'divider chips-section-divider' }),
 
       // ── §2 悄悄佈局雷達 ──
-      h(DailyRitualSectionTitle, {
-        kicker: '悄悄佈局雷達 · 量價未動 · 籌碼先行',
-        title: '誰在悄悄買。',
-        lead: '量還沒爆、價還沒動，但籌碼已經在集中的標的。每檔都標注它跟你持倉的關係——這是觀察名單，不是買進建議。',
-      }),
-      // HONESTY: §2 has no production live producer yet. Named radar mocks stay
-      // behind explicit demo/design mode; sellable production shows a no-named
-      // backtesting state until the replay-gated detector is wired.
+      // HONESTY: §2 has no production producer yet, so production hides the whole
+      // block, title included. Named radar mocks stay behind explicit demo/design
+      // mode. Bring the block back together with a real producer.
       demoRadarCards
         ? [
+            h(DailyRitualSectionTitle, {
+              key: 'radar-title',
+              kicker: '悄悄佈局雷達 · 量價未動 · 籌碼先行',
+              title: '誰在悄悄買。',
+              lead: '量還沒爆、價還沒動，但籌碼已經在集中的標的。每檔都標注它跟你持倉的關係——這是觀察名單，不是買進建議。',
+            }),
             h(
               'span',
               {
@@ -724,33 +725,9 @@ export function ChipsPanel({
               },
               demoRadarCards.map((item, i) => h(ChipRadarCard, { key: item.code, item, idx: i }))
             ),
+            h('div', { key: 'radar-divider', className: 'divider chips-section-divider' }),
           ]
-        : h(
-            'div',
-            {
-              'data-testid': 'chips-radar-unavailable',
-              'data-radar-source': 'backtesting',
-              className: 'chips-radar-unavailable chips-holdings-footnote-text',
-              style: {
-                marginTop: 40,
-                padding: '18px 0',
-                borderTop: '1px solid rgba(11,18,14,0.08)',
-                color: 'var(--iron)',
-              },
-            },
-            h(
-              'span',
-              {
-                className: 'caps',
-                'data-testid': 'chips-radar-unavailable-kicker',
-                style: { display: 'inline-block', marginBottom: 8, color: 'var(--iron)' },
-              },
-              '偵測演算法回測中'
-            ),
-            h('p', { style: { margin: 0 } }, '即將推出；功能完成前不顯示個股訊號。')
-          ),
-
-      h('div', { className: 'divider chips-section-divider' }),
+        : null,
 
       // ── §3 你的股票，誰在買賣 ──
       h(DailyRitualSectionTitle, {

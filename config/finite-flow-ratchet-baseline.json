@@ -5,8 +5,8 @@
     "directories": ["src", "api"],
     "rule": "codebase-rules/no-isfinite-number-coercion"
   },
-  "total": 235,
-  "fileCount": 98,
+  "total": 232,
+  "fileCount": 97,
   "flows": [
     {
       "file": "api/_lib/ai-provider.js",
@@ -804,24 +804,6 @@
       "file": "src/components/reports/DailyV3RitualSurface.jsx",
       "sourceAnchor": "const valid = Number(meta?.validCount)",
       "guardAnchor": "Number.isFinite(target) && target > 0 && Number.isFinite(valid) && valid >= 0",
-      "count": 1
-    },
-    {
-      "file": "src/components/trade/TradeWizard.jsx",
-      "sourceAnchor": "const price = Number(row?.price ?? row?.close ?? row?.currentPrice)",
-      "guardAnchor": "!code || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(price) || price <= 0",
-      "count": 1
-    },
-    {
-      "file": "src/components/trade/TradeWizard.jsx",
-      "sourceAnchor": "const qty = Number(row?.qty ?? row?.quantity ?? row?.shares)",
-      "guardAnchor": "!code || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(price) || price <= 0",
-      "count": 1
-    },
-    {
-      "file": "src/components/trade/TradeWizard.jsx",
-      "sourceAnchor": "const rawConfidence = Number(row?.confidence ?? row?.conf)",
-      "guardAnchor": "Number.isFinite(rawConfidence) && rawConfidence > 0",
       "count": 1
     },
     {

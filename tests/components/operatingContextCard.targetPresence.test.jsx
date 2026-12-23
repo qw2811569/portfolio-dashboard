@@ -197,7 +197,7 @@ it('real derived-data hook keeps raw recent observations out of attention, fresh
     newsEvents: [],
     researchHistory: [],
     strategyBrain: null,
-    marketPriceCache: null,
+    marketPriceCache: { marketDate: '2026-10-09', prices: { SYNTH: { price: 100 } } },
     marketPriceSync: null,
     activePortfolioId: 'me',
     portfolioSummaries: [],

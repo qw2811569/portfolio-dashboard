@@ -16,7 +16,10 @@ import {
   isFullUsableDailyReport,
   isExportableDailyReport,
 } from '../../lib/dailyReportContract.js'
-import { resolveRuntimeDailyReport } from '../../lib/dailyReportRuntimeSelection.js'
+import {
+  resolveOutdatedReportDay,
+  resolveRuntimeDailyReport,
+} from '../../lib/dailyReportRuntimeSelection.js'
 import {
   DAILY_SURFACE_INTENT,
   selectDailyReportForSurface,
@@ -281,16 +284,10 @@ export function getInitialSelectedArchiveDate() {
   return `${yearStr}/${String(month).padStart(2, '0')}/${String(day).padStart(2, '0')}`
 }
 
-function resolvePortfolioFloatPct(dailyReport, portfolioFloat, totalVal) {
+function resolvePortfolioFloatPct(dailyReport) {
   const report = dailyReport && typeof dailyReport === 'object' ? dailyReport : {}
   const explicit = toNullableNumber(report.totalTodayPnlPct ?? report.todayTotalPnlPct)
-  if (explicit != null) return explicit
-  const pnl = toNullableNumber(
-    portfolioFloat && typeof portfolioFloat === 'object' ? portfolioFloat.value : portfolioFloat
-  )
-  const value = toNullableNumber(totalVal)
-  if (pnl != null && value != null && value > 0) return (pnl / value) * 100
-  return null
+  return explicit != null ? explicit : null
 }
 
 function resolvePersistedAnalysisHistory(portfolioId) {
@@ -343,6 +340,7 @@ export function DailyReportPanel({
   analysisHistory = [],
   historyReadings = null,
   historyServerToday = null,
+  lastClosedTradingDay = null,
   analyzing,
   analyzeStep,
   dailyExpanded,
@@ -919,9 +917,7 @@ export function DailyReportPanel({
   // report.missingTodayPnlCount, so a partial-coverage total shows without a "（N 檔未計入）" note.
   // Deferred from B6a (different metric label; fallback-only path). See B6b batch in fix-roadmap.
   const resolvedPortfolioFloat = portfolioFloat ?? panelDailyReport?.totalTodayPnl ?? null
-  const resolvedPortfolioFloatPct =
-    portfolioFloatPct ??
-    resolvePortfolioFloatPct(panelDailyReport, resolvedPortfolioFloat, totalVal)
+  const resolvedPortfolioFloatPct = portfolioFloatPct ?? resolvePortfolioFloatPct(panelDailyReport)
   const resolvedWeeklyHitRateBreakdown =
     weeklyHitRateBreakdown && typeof weeklyHitRateBreakdown === 'object'
       ? weeklyHitRateBreakdown
@@ -1257,6 +1253,9 @@ export function DailyReportPanel({
       researchAuthWarning,
       staleStatus: dailyPanelStaleStatus,
       focusedStockCode: expandedStock,
+      lastClosedTradingDay,
+      newestOutdatedDay: resolveOutdatedReportDay(panelDailyReport, lastClosedTradingDay),
+      reportDay: resolveOutdatedReportDay(visibleRitualReport, lastClosedTradingDay),
     },
     reports: {
       stateSurfaceReport,

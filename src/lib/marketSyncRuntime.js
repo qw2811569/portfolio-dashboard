@@ -1,4 +1,6 @@
 import { normalizeTradingDayKey } from './datetime.js'
+import { computeTradingDayLag } from './market.js'
+import { toNullableNumber } from './numericUtils.js'
 
 /**
  * @typedef {{ [key: string]: unknown, code?: unknown }} UnknownRecord
@@ -179,20 +181,19 @@ export function extractQuotesFromTwsePayload(
     // without a 名稱 column (name === code, e.g. 6239 力成) can be backfilled to
     // its real name downstream — the app has no other code→name source.
     const name = String(item?.n || '').trim()
-    const hasSessionTradePrice = [item?.z, item?.h, item?.o].some((raw) => {
-      const value = Number.parseFloat(String(raw ?? ''))
-      return Number.isFinite(value) && value > 0
-    })
+    const tradePrice = Number.parseFloat(String(item?.z ?? ''))
+    const hasSessionTradePrice = Number.isFinite(tradePrice) && tradePrice > 0
     const hasDailyDelta = yesterday != null && hasSessionTradePrice
     if (includeEvidence) {
-      const field = ['z', 'h', 'o', 'y'].find((key) => {
+      const field = ['z', 'y'].find((key) => {
         const value = Number.parseFloat(String(item[key] ?? ''))
         return Number.isFinite(value) && value > 0 && value === price
       })
       priceRows[code] = {
         code,
         price,
-        asOf: normalizeTradingDayKey(item.d),
+        // A y-only no-trade row carries yesterday's close; its session day is not a price day.
+        asOf: hasSessionTradePrice ? normalizeTradingDayKey(item.d) : null,
         source: 'twse-mis',
         priceKind: field === 'z' ? 'intraday' : 'reference',
         evidenceVersion: 'mis:1',
@@ -217,4 +218,64 @@ export function extractQuotesFromTwsePayload(
     marketDate: Array.from(observedMarketDates).sort().slice(-1)[0] || null,
     ...(includeEvidence ? { priceRows } : {}),
   }
+}
+
+/**
+ * Extract closes for a prior completed trading session (e.g. warrants omitted by the
+ * official close snapshot) using TWSE's 3-case trading-day calendar rule:
+ * 1. `d > targetSession`: accept ONLY when `d` is the very next trading day (lag === 1),
+ *    using ONLY `y` (previous close); never `z`, `h`, or `o`.
+ * 2. `d === targetSession`: the session already ended, so use `z` (never fall back to
+ *    `y`, `h`, or `o`). When `y > 0`, compute `change = z - y` and `changePct`; otherwise
+ *    leave daily delta fields null.
+ * 3. `d < targetSession` or unparseable: ignore.
+ * Case 1 daily delta fields stay null because `d` is the next session.
+ *
+ * @param {any} payload
+ * @param {{ codes?: string[], targetSession?: string | null }} [options]
+ * @returns {Record<string, { price: number, yesterday: number | null, change: number | null, changePct: number | null, asOf: string, name?: string }>}
+ */
+export function extractPreviousSessionCloseFromTwsePayload(
+  payload,
+  { codes = [], targetSession = null } = {}
+) {
+  const targetDay = normalizeTradingDayKey(targetSession)
+  const wanted = new Set(
+    (Array.isArray(codes) ? codes : []).map((code) => String(code || '').trim()).filter(Boolean)
+  )
+  const msgArray = Array.isArray(payload?.msgArray) ? payload.msgArray : []
+  if (!targetDay || wanted.size === 0 || msgArray.length === 0) return {}
+
+  const quotes = {}
+  for (const item of msgArray) {
+    const code = String(item?.c || '').trim()
+    if (!code || !wanted.has(code) || quotes[code]) continue
+    const itemDay = normalizeTradingDayKey(item?.d)
+    if (!itemDay || itemDay < targetDay) continue
+
+    const y = toNullableNumber(item?.y)
+    let price = null
+    let yesterday = null
+    if (itemDay > targetDay) {
+      if (computeTradingDayLag(targetDay, itemDay) !== 1) continue
+      price = y != null && y > 0 ? y : null
+    } else {
+      const z = toNullableNumber(item?.z)
+      price = z != null && z > 0 ? z : null
+      // The row is the target day's own, so `y` is the close right before it.
+      yesterday = price != null && y != null && y > 0 ? y : null
+    }
+    if (price == null) continue
+
+    const name = String(item?.n || '').trim()
+    quotes[code] = {
+      price,
+      yesterday,
+      change: yesterday == null ? null : price - yesterday,
+      changePct: yesterday == null ? null : (price / yesterday - 1) * 100,
+      asOf: targetDay,
+      ...(name ? { name } : {}),
+    }
+  }
+  return quotes
 }

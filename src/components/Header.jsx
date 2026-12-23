@@ -8,6 +8,7 @@ import { captureOverlayTrigger } from '../lib/overlayIsolation.js'
 import { useIsMobile } from '../hooks/useIsMobile.js'
 import { readCanonicalCaptureModeFromWindow } from '../hooks/useAppShellUiState.js'
 import { displayPortfolioName } from '../lib/portfolioDisplay.js'
+import { formatLeftOutNote, formatQuoteCoverage } from '../lib/dayValuation.js'
 import { formatPortfolioReturnPct, isUnpricedAggregate } from '../lib/holdingDisplayMetrics.js'
 import { formatSignedMoney, formatSignedPct } from '../lib/holdingsGlanceMetrics.js'
 import { getSoftStateMessage } from '../lib/copyTokens.js'
@@ -179,6 +180,11 @@ export default function Header(props) {
   const activePortfolioLabel = displayPortfolioName(
     activePortfolioSummary || { id: activePortfolioId }
   )
+  const contextLeftOutNote = formatLeftOutNote(
+    viewMode === OVERVIEW_VIEW_MODE
+      ? safePortfolioSummaries.reduce((sum, item) => sum + (item.missingPriceCount || 0), 0)
+      : activePortfolioSummary?.missingPriceCount
+  )
   const navigateToTab = (nextTab) => {
     if (!nextTab) return
     if (nextTab === 'overview' && typeof openOverview === 'function') {
@@ -325,7 +331,7 @@ export default function Header(props) {
   const headlineReady =
     headlineScopeMatches &&
     headline.state === 'available' &&
-    headline.priceComplete &&
+    (headline.priceComplete || headline.quoteCoverage?.quotedCount > 0) &&
     normalizeTradingDayKey(headline.asOf) === headline.asOf &&
     Boolean(headline.asOf)
   const money =
@@ -336,6 +342,9 @@ export default function Header(props) {
     headlineReady && headline.percentCoverage?.complete && Number.isFinite(headline.percent)
       ? headline.percent
       : null
+  const leftOutCount = headline?.quoteCoverage
+    ? headline.quoteCoverage.quotableCount - headline.quoteCoverage.quotedCount
+    : 0
   const headlineStatus =
     !ready || portfolioSwitching || (headlineScopeMatches && headline.state === 'loading')
       ? getSoftStateMessage({ surface: 'overview', state: 'loading' }).label
@@ -347,7 +356,7 @@ export default function Header(props) {
             ? '無法讀取組合損益'
             : headline.state === 'different-dates'
               ? '各組合資料日期不一，無法合計'
-              : headline.scope === 'overview' && !headline.priceComplete
+              : headline.scope === 'overview' && !headline.priceComplete && !headline.quoteCoverage
                 ? '有組合資料不完整，無法合計'
                 : headline.state === 'incomplete'
                   ? '持股收盤價尚未完整確認，暫不合計'
@@ -410,7 +419,17 @@ export default function Header(props) {
               isFallback: headline.fallback === true,
               fallbackLag: headline.fallbackLag,
             }),
-            ' 收盤'
+            headline.isIntraday ? ' 盤中' : ' 收盤'
+          )
+        : null,
+      hasNumber && leftOutCount > 0
+        ? h(
+            'span',
+            { className: 'header-headline-meta', 'data-testid': 'header-portfolio-pnl-coverage' },
+            `${formatQuoteCoverage(
+              headline.quoteCoverage.quotedCount,
+              headline.quoteCoverage.quotableCount
+            )}，${leftOutCount} 檔沒算在裡面`
           )
         : null,
       hasNumber && !moneyOnly && money === null
@@ -434,7 +453,13 @@ export default function Header(props) {
           )
         : null,
       hasNumber && headline.updateFailure
-        ? h('span', { className: 'header-headline-meta' }, '本次價格更新未完成，沿用已確認收盤價')
+        ? h(
+            'span',
+            { className: 'header-headline-meta' },
+            headline.quoteCoverage
+              ? '本次價格更新失敗，沿用上次的報價'
+              : '本次價格更新未完成，沿用已確認收盤價'
+          )
         : null,
       hasNumber && headline.holdingsFailure
         ? h('span', { className: 'header-headline-meta' }, '本次持倉讀取失敗，沿用已確認持倉')
@@ -1363,7 +1388,8 @@ export default function Header(props) {
               activePortfolioSummary?.totalPnl == null
                 ? '—'
                 : formatSignedRoundedLocale(activePortfolioSummary.totalPnl)
-            }`
+            }`,
+        contextLeftOutNote ? `（${contextLeftOutNote}）` : null
       )
   )
   const portfolioManagerBlock =
@@ -1459,7 +1485,10 @@ export default function Header(props) {
                   'div',
                   // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
                   { style: { fontSize: 12, color: C.textMute, marginTop: 4 } },
-                  `${portfolio.holdingCount} 檔 · 近期事件 ${portfolio.pendingEvents?.length || 0} 件 · 報酬 ${formatPortfolioReturnPct(portfolio)}`
+                  `${portfolio.holdingCount} 檔 · 近期事件 ${portfolio.pendingEvents?.length || 0} 件 · 報酬 ${formatPortfolioReturnPct(portfolio)}`,
+                  portfolio.missingPriceCount > 0
+                    ? `（${formatLeftOutNote(portfolio.missingPriceCount)}）`
+                    : null
                 )
               ),
               h(

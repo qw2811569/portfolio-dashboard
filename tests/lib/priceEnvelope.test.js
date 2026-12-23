@@ -64,10 +64,15 @@ describe('QP fixed counterexamples (synthetic 2026-10-07(Wed))', () => {
     expect(result.priceRows['2317'].asOf).toBe('2026-10-06')
     expect(result.priceRows['2454'].asOf).toBe(null)
   })
-  it.each(['h', 'o', 'y'])('P02 %s at 13:31 remains reference; MIS z is intraday', (field) => {
+  it.each(['h', 'o'])('P02 %s alone is ignored under B-2; MIS z is intraday', (field) => {
     const result = extract([
       mis('2330', '20261007', { z: '-', h: '-', o: '-', y: '-', [field]: '120' }),
     ])
+    expect(result.priceRows['2330']).toBeUndefined()
+    expect(extract([mis()]).priceRows['2330'].priceKind).toBe('intraday')
+  })
+  it('P02 y alone at 13:31 remains reference; MIS z is intraday', () => {
+    const result = extract([mis('2330', '20261007', { z: '-', h: '-', o: '-', y: '120' })])
     expect(result.priceRows['2330']).toMatchObject({ price: 120, priceKind: 'reference' })
     expect(extract([mis()]).priceRows['2330'].priceKind).toBe('intraday')
   })

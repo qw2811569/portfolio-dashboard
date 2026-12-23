@@ -2,10 +2,10 @@
   "schemaVersion": 2,
   "entry": "src/main.jsx",
   "baseline": {
-    "reachableFiles": 442,
-    "candidates": 247,
-    "jsxCandidates": 68,
-    "createElementCandidates": 179
+    "reachableFiles": 450,
+    "candidates": 257,
+    "jsxCandidates": 75,
+    "createElementCandidates": 182
   },
   "entries": [
     {
@@ -1000,6 +1000,16 @@
       "scenarios": ["shell.base"]
     },
     {
+      "fingerprint": "src/components/news/CanonicalNewsSurface.jsx::CanonicalNewsStream::a::href=safeLink",
+      "file": "src/components/news/CanonicalNewsSurface.jsx",
+      "component": "CanonicalNewsStream",
+      "tag": "a",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "href=safeLink",
+      "scenarios": ["route.news", "news.empty", "news.populated"]
+    },
+    {
       "fingerprint": "src/components/news/CanonicalNewsSurface.jsx::CanonicalNewsStream::button::aria-label=查看說明",
       "file": "src/components/news/CanonicalNewsSurface.jsx",
       "component": "CanonicalNewsStream",
@@ -1010,13 +1020,23 @@
       "scenarios": ["route.news", "news.empty", "news.populated"]
     },
     {
-      "fingerprint": "src/components/news/CanonicalNewsSurface.jsx::CanonicalNewsStream::Button::content={item.genericSystemEvent ? '查看收盤分析' : '查看收盤分析中的影響'}",
+      "fingerprint": "src/components/news/CanonicalNewsSurface.jsx::CanonicalNewsStream::Button::content={isReported ? '查看收盤分析中的影響' : '查看收盤分析'}",
       "file": "src/components/news/CanonicalNewsSurface.jsx",
       "component": "CanonicalNewsStream",
       "tag": "Button",
       "syntax": "jsx",
       "testId": null,
-      "identity": "content={item.genericSystemEvent ? '查看收盤分析' : '查看收盤分析中的影響'}",
+      "identity": "content={isReported ? '查看收盤分析中的影響' : '查看收盤分析'}",
+      "scenarios": ["route.news", "news.empty", "news.populated"]
+    },
+    {
+      "fingerprint": "src/components/news/CanonicalNewsSurface.jsx::CanonicalNewsStream::summary::content=較早 {older.length} 則",
+      "file": "src/components/news/CanonicalNewsSurface.jsx",
+      "component": "CanonicalNewsStream",
+      "tag": "summary",
+      "syntax": "jsx",
+      "testId": null,
+      "identity": "content=較早 {older.length} 則",
       "scenarios": ["route.news", "news.empty", "news.populated"]
     },
     {
@@ -1040,13 +1060,23 @@
       "scenarios": ["route.news", "news.empty", "news.populated"]
     },
     {
-      "fingerprint": "src/components/news/InformationEventDrawer.jsx::InformationEventDrawer::Button::content={genericSystemEvent ? '查看收盤分析' : '查看收盤分析中的影響'}",
+      "fingerprint": "src/components/news/InformationEventDrawer.jsx::InformationEventDrawer::a::href=safeLink",
+      "file": "src/components/news/InformationEventDrawer.jsx",
+      "component": "InformationEventDrawer",
+      "tag": "a",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "href=safeLink",
+      "scenarios": ["news.event-drawer"]
+    },
+    {
+      "fingerprint": "src/components/news/InformationEventDrawer.jsx::InformationEventDrawer::Button::content={isReported ? '查看收盤分析中的影響' : '查看收盤分析'}",
       "file": "src/components/news/InformationEventDrawer.jsx",
       "component": "InformationEventDrawer",
       "tag": "Button",
       "syntax": "createElement",
       "testId": null,
-      "identity": "content={genericSystemEvent ? '查看收盤分析' : '查看收盤分析中的影響'}",
+      "identity": "content={isReported ? '查看收盤分析中的影響' : '查看收盤分析'}",
       "scenarios": ["news.event-drawer"]
     },
     {
@@ -1185,6 +1215,16 @@
       "syntax": "createElement",
       "testId": null,
       "identity": "type=button",
+      "scenarios": ["route.dashboard"]
+    },
+    {
+      "fingerprint": "src/components/overview/DashboardPanel.jsx::OldGeneratedText::summary::data-testid=dashboard-old-text-toggle",
+      "file": "src/components/overview/DashboardPanel.jsx",
+      "component": "OldGeneratedText",
+      "tag": "summary",
+      "syntax": "createElement",
+      "testId": "dashboard-old-text-toggle",
+      "identity": "data-testid=dashboard-old-text-toggle",
       "scenarios": ["route.dashboard"]
     },
     {
@@ -2213,6 +2253,16 @@
       "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
     },
     {
+      "fingerprint": "src/components/trade/TradeScreenshotPreview.jsx::TradeScreenshotPreview::button::data-testid=trade-screenshot-remove",
+      "file": "src/components/trade/TradeScreenshotPreview.jsx",
+      "component": "TradeScreenshotPreview",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "trade-screenshot-remove",
+      "identity": "data-testid=trade-screenshot-remove",
+      "scenarios": ["trade.step1.screenshot-unavailable"]
+    },
+    {
       "fingerprint": "src/components/trade/TradeWizard.jsx::TradeWizard::button::type=button",
       "file": "src/components/trade/TradeWizard.jsx",
       "component": "TradeWizard",
@@ -2233,6 +2283,26 @@
       "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
     },
     {
+      "fingerprint": "src/components/trade/TradeWizardStep1Upload.jsx::TradeWizardStep1Upload::button::data-testid=trade-screenshot-use-manual",
+      "file": "src/components/trade/TradeWizardStep1Upload.jsx",
+      "component": "TradeWizardStep1Upload",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "trade-screenshot-use-manual",
+      "identity": "data-testid=trade-screenshot-use-manual",
+      "scenarios": ["trade.step1.screenshot-unavailable"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep1Upload.jsx::TradeWizardStep1Upload::button::data-testid=trade-screenshot-use-text",
+      "file": "src/components/trade/TradeWizardStep1Upload.jsx",
+      "component": "TradeWizardStep1Upload",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "trade-screenshot-use-text",
+      "identity": "data-testid=trade-screenshot-use-text",
+      "scenarios": ["trade.step1.screenshot-unavailable"]
+    },
+    {
       "fingerprint": "src/components/trade/TradeWizardStep1Upload.jsx::TradeWizardStep1Upload::button::data-testid=trade-wizard-parse-text-btn",
       "file": "src/components/trade/TradeWizardStep1Upload.jsx",
       "component": "TradeWizardStep1Upload",
@@ -2243,17 +2313,7 @@
       "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
     },
     {
-      "fingerprint": "src/components/trade/TradeWizardStep1Upload.jsx::TradeWizardStep1Upload::button::type=button::variant=0d147ff60d",
-      "file": "src/components/trade/TradeWizardStep1Upload.jsx",
-      "component": "TradeWizardStep1Upload",
-      "tag": "button",
-      "syntax": "jsx",
-      "testId": null,
-      "identity": "type=button",
-      "scenarios": ["route.trade", "trade.step1.file", "trade.step1.text", "trade.step1.manual"]
-    },
-    {
-      "fingerprint": "src/components/trade/TradeWizardStep1Upload.jsx::TradeWizardStep1Upload::button::type=button::variant=3c5ebc056b",
+      "fingerprint": "src/components/trade/TradeWizardStep1Upload.jsx::TradeWizardStep1Upload::button::type=button",
       "file": "src/components/trade/TradeWizardStep1Upload.jsx",
       "component": "TradeWizardStep1Upload",
       "tag": "button",
@@ -2373,6 +2433,46 @@
       "syntax": "jsx",
       "testId": null,
       "identity": "type=button",
+      "scenarios": ["trade.step2"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep2Parse.jsx::TradeWizardStep2Parse::input::data-testid=trade-batch-date-check",
+      "file": "src/components/trade/TradeWizardStep2Parse.jsx",
+      "component": "TradeWizardStep2Parse",
+      "tag": "input",
+      "syntax": "jsx",
+      "testId": "trade-batch-date-check",
+      "identity": "data-testid=trade-batch-date-check",
+      "scenarios": ["trade.step2"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep2Parse.jsx::TradeWizardStep2Parse::input::data-testid=trade-batch-date-input",
+      "file": "src/components/trade/TradeWizardStep2Parse.jsx",
+      "component": "TradeWizardStep2Parse",
+      "tag": "input",
+      "syntax": "jsx",
+      "testId": "trade-batch-date-input",
+      "identity": "data-testid=trade-batch-date-input",
+      "scenarios": ["trade.step2"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep2Parse.jsx::TradeWizardStep2Parse::input::data-testid=trade-row-check",
+      "file": "src/components/trade/TradeWizardStep2Parse.jsx",
+      "component": "TradeWizardStep2Parse",
+      "tag": "input",
+      "syntax": "jsx",
+      "testId": "trade-row-check",
+      "identity": "data-testid=trade-row-check",
+      "scenarios": ["trade.step2"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep2Parse.jsx::TradeWizardStep2Parse::input::data-testid=trade-row-code-input",
+      "file": "src/components/trade/TradeWizardStep2Parse.jsx",
+      "component": "TradeWizardStep2Parse",
+      "tag": "input",
+      "syntax": "jsx",
+      "testId": "trade-row-code-input",
+      "identity": "data-testid=trade-row-code-input",
       "scenarios": ["trade.step2"]
     },
     {

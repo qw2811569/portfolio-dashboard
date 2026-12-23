@@ -73,6 +73,10 @@ export const APP_LABELS = {
   manualEntryFirm: '手動輸入',
   publicReportSource: '公開報告',
   eventAutoClosedAfter90Days: '追蹤已滿 90 天',
+  eventClosedWithoutStock: '日期已過，沒有對應個股，不計命中',
+  eventNeedsStockCode: '日期已過，還沒有股票代號，沒辦法計分。請補上代號',
+  /** @param {string} monthDay */
+  eventUnscoredNoStartClose: (monthDay) => `未計分：還查不到 ${monthDay} 的收盤價`,
 }
 
 export const APP_DIALOG_MESSAGES = {
@@ -166,7 +170,30 @@ export const APP_DIALOG_MESSAGES = {
 
 export const APP_TOAST_MESSAGES = {
   priceSyncBeforeClose: '⚠️ 收盤價僅在台北時間 13:35 後同步',
+  priceSyncBeforeCloseWithDate(dateLabel) {
+    return `⚠️ 收盤後才更新，現在顯示 ${dateLabel} 收盤`
+  },
+  priceSyncBeforeCloseWithIntradayDate(dateLabel) {
+    return `⚠️ 收盤後才更新，現在顯示 ${dateLabel} 盤中價`
+  },
   priceSyncMarketClosed: '⚠️ 非交易日，本次未重新抓取',
+  priceSyncMarketClosedWithDate(dateLabel) {
+    return `⚠️ 非交易日，收盤後才更新，現在顯示 ${dateLabel} 收盤`
+  },
+  priceSyncPreviousCloseUnavailable(targetDateLabel, cachedDateLabel = null) {
+    return cachedDateLabel
+      ? `⚠️ ${targetDateLabel} 收盤還沒拿到，現在顯示 ${cachedDateLabel} 收盤`
+      : `⚠️ ${targetDateLabel} 收盤還沒拿到`
+  },
+  priceSyncCaughtUpAll(dateLabel, totalCount) {
+    return `✅ 已更新到 ${dateLabel} 收盤（${totalCount} 檔）`
+  },
+  priceSyncCaughtUpPartial(dateLabel, successCount, totalCount) {
+    return `⚠️ 已更新到 ${dateLabel} 收盤（${successCount}/${totalCount} 檔）`
+  },
+  priceSyncMissingCloseStillUnavailable(dateLabel, missingCount, totalCount) {
+    return `⚠️ 還有 ${missingCount} 檔沒拿到 ${dateLabel} 收盤（${totalCount - missingCount}/${totalCount} 檔）`
+  },
   priceSyncAlreadyAttempted: '⚠️ 今日已嘗試同步收盤價，本次未重新抓取',
   priceSyncAlreadyDone: 'ℹ️ 今天已執行過同步，本次未重新抓取',
   priceSyncNotRefetched: 'ℹ️ 本次未重新抓取',

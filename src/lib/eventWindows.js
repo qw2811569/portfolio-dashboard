@@ -81,14 +81,19 @@ export function selectUpcomingEventWindow(events = [], { now = new Date(), maxDa
     .sort((left, right) => left.daysUntil - right.daysUntil)
 }
 
+/**
+ * Group event cards by time window. Upcoming windows come first, nearest date on top. Expired
+ * events come last, most recent on top.
+ */
 export function groupEventCardsByWindow(cards = [], now = new Date()) {
   const groups = [
-    { key: 'expired', label: '已過期', items: [] },
     { key: 'this-week', label: '本週', items: [] },
     { key: 'next-week', label: '下週', items: [] },
     { key: 'later', label: '兩週後', items: [] },
     { key: 'undated', label: '日期未定', items: [] },
+    { key: 'expired', label: '已過期', items: [] },
   ]
+  const byDate = (left, right) => getEventDateValue(left).localeCompare(getEventDateValue(right))
 
   ;(Array.isArray(cards) ? cards : []).forEach((event) => {
     // SWEEP-23 (#38): a dateless event has no resolvable date, so getEventDayDistance falls back to 14
@@ -97,15 +102,18 @@ export function groupEventCardsByWindow(cards = [], now = new Date()) {
     // distance, so they are never given a fake two-weeks-out position.
     const dateValue = getEventDateValue(event)
     if (dateValue == null) {
-      groups[4].items.push(event)
+      groups[3].items.push(event)
       return
     }
     const days = getEventDayDistance(dateValue, now)
-    if (days < 0) groups[0].items.push(event)
-    else if (days <= 6) groups[1].items.push(event)
-    else if (days <= 13) groups[2].items.push(event)
-    else groups[3].items.push(event)
+    if (days < 0) groups[4].items.push(event)
+    else if (days <= 6) groups[0].items.push(event)
+    else if (days <= 13) groups[1].items.push(event)
+    else groups[2].items.push(event)
   })
+
+  for (const index of [0, 1, 2]) groups[index].items.sort(byDate)
+  groups[4].items.sort((left, right) => byDate(right, left))
 
   return groups.filter((group) => group.items.length > 0)
 }

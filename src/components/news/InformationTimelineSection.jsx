@@ -24,7 +24,7 @@ function getTimelineEmptyTitle(timelineWindow) {
  *   activeLane?: string,
  *   setActiveLane?: (code: string) => void,
  *   timelineWindow?: string,
- *   promptIncludedEventIds?: Set<string>,
+ *   reportedNewsKeys?: Set<string>,
  *   onOpenEvent?: (event: any, trigger?: HTMLElement) => void,
  *   holdingCodes?: unknown[],
  *   activeHoldingCode?: string,
@@ -36,7 +36,7 @@ export function InformationTimelineSection({
   activeLane = 'all',
   setActiveLane = () => {},
   timelineWindow = DEFAULT_TIMELINE_WINDOW,
-  promptIncludedEventIds = new Set(),
+  reportedNewsKeys = new Set(),
   onOpenEvent = () => {},
   holdingCodes = [],
   activeHoldingCode = '',
@@ -83,7 +83,7 @@ export function InformationTimelineSection({
           activeLane={activeLane}
           timelineWindow={timelineWindowMeta.key}
           timelineRange={timelineWindowMeta}
-          promptIncludedEventIds={promptIncludedEventIds}
+          reportedNewsKeys={reportedNewsKeys}
           onOpenEvent={onOpenEvent}
         />
       ) : (
@@ -92,7 +92,7 @@ export function InformationTimelineSection({
           activeLane={activeLane}
           timelineWindow={timelineWindowMeta.key}
           timelineRange={timelineWindowMeta}
-          promptIncludedEventIds={promptIncludedEventIds}
+          reportedNewsKeys={reportedNewsKeys}
           onOpenEvent={onOpenEvent}
         />
       )}

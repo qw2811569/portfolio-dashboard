@@ -53,7 +53,10 @@ export function EventsPanel({
   const eventFeedMeta = resolveEventFeedMeta(
     Array.isArray(eventSourceEvents) ? eventSourceEvents : eventCards
   )
-  const informationalCards = eventCards.filter((event) => shouldCollapseEventByDefault(event))
+  // Same order as the grouped list: upcoming first, expired last.
+  const informationalCards = groupEventCardsByWindow(
+    eventCards.filter((event) => shouldCollapseEventByDefault(event))
+  ).flatMap((group) => group.items)
   const primaryCards =
     filterType === ALL_EVENTS_FILTER_LABEL
       ? eventCards.filter((event) => !shouldCollapseEventByDefault(event))

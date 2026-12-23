@@ -22,6 +22,7 @@ import {
 import { buildKnowledgeDataAvailability } from './knowledgeAvailability.js'
 import { buildValuationSlice } from './holdingDetailDossier.js'
 import {
+  formatUnitCostForText,
   hasMissingHoldingCost,
   isMissingPriceLike,
   isZeroCostHolding,
@@ -49,7 +50,7 @@ function formatSignedNumber(value, digits = 0, fallback = '無資料') {
 }
 
 function formatHoldingCostForPrompt(position) {
-  return hasMissingHoldingCost(position) ? '資料缺失' : position?.cost
+  return hasMissingHoldingCost(position) ? '資料缺失' : formatUnitCostForText(position?.cost)
 }
 
 function formatHoldingPnlForPrompt(position, separator = ' ') {

@@ -134,13 +134,31 @@ it('natural runtime forwards settled date and actual silent-read loading through
   expect(screen.getByTestId('header-price-sync-meta').textContent).toBe(
     '已同步 10/11 10:00 · 收盤價截至 10/8'
   )
+  // Simulate a cached close lagging one trading day behind 10/8 so pre-close catchup fetches /api/close-price.
+  localStorage.setItem(
+    MARKET_PRICE_CACHE_KEY,
+    JSON.stringify({ marketDate: '2026-10-07', prices: { 2330: { price: 100, yesterday: 99 } } })
+  )
+  localStorage.setItem(
+    MARKET_PRICE_SYNC_KEY,
+    JSON.stringify({
+      marketDate: '2026-10-07',
+      status: 'success',
+      syncedAt: '2026-10-11T10:00:00+08:00',
+    })
+  )
   let release
   const hold = new Promise((resolve) => {
       release = resolve
     }),
     normal = fetch.getMockImplementation()
   fetch.mockImplementation(async (...args) => {
-    if (String(args[0]).includes('/api/twse')) await hold
+    if (String(args[0]).includes('/api/close-price')) {
+      await hold
+      const fixture = officialFixture({ 2330: 110 }, '2026-10-08')
+      fixture.prices['2330'].previousClose = 100
+      return response(fixture)
+    }
     return normal(...args)
   })
   // Use the natural Header action; the operation sets refreshing independently of the read lifecycle.
@@ -161,7 +179,9 @@ it('natural runtime forwards settled date and actual silent-read loading through
   expect(screen.getByTestId('header-price-sync-meta').textContent).toBe(
     '已同步 10/12 10:00 · 收盤價截至 10/8'
   )
-  expect(screen.getByTestId('header-saved-status').textContent).toBe('✅ 收盤價已同步（1 檔）')
+  expect(screen.getByTestId('header-saved-status').textContent).toBe(
+    '✅ 已更新到 10/8 收盤（1 檔）'
+  )
 })
 it('natural silent ritual keeps refreshing false while real price-read loading reaches Header', async () => {
   vi.setSystemTime(new Date('2026-10-12T14:00:00+08:00'))

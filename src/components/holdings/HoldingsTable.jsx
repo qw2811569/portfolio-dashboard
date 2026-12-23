@@ -20,8 +20,11 @@ import {
   getHoldingDisplayMetric,
   isMissingPriceLike,
 } from '../../lib/holdingDisplayMetrics.js'
+import { hasDayQuote } from '../../lib/dayValuation.js'
+import { formatAsOfMonthDay } from '../../lib/asOfPresentation.js'
 import { resolveStopLossState } from '../../lib/stopLossState.js'
 import {
+  formatSignedPct,
   normalizeHoldingCode,
   resolveHoldingGlanceMetric,
 } from '../../lib/holdingsGlanceMetrics.js'
@@ -129,7 +132,7 @@ function resolveSafeHoldingGlanceMetric(
   )
 }
 
-function getHoldingSignalTag(holding = {}, rowIndex = 0) {
+function getHoldingSignalTag(holding = {}) {
   const explicitTag = String(holding?.tag || holding?.signalTag || '').trim()
   if (explicitTag) return explicitTag
 
@@ -143,7 +146,6 @@ function getHoldingSignalTag(holding = {}, rowIndex = 0) {
   if (level === 'triggered') return '停損'
   if (level === 'near' || level === 'watch') return '驗證'
   if (pct == null || !Number.isFinite(pct)) return ''
-  if (pct >= 40 || (rowIndex === 0 && pct > 0)) return '本週主力'
   if (pct >= 12) return '順風'
   return ''
 }
@@ -265,20 +267,14 @@ function buildEditorialInsight(holding = {}, dossier = null) {
     ''
   if (thesis) return String(thesis).replace(/\s+/g, ' ').trim()
 
-  // C1: a missing-price holding's fabricated pct=-100 would otherwise generate a false
-  // 「需要驗證」alarm. The price is unknown, so make the insight honest about that.
-  if (isMissingPriceLike(holding)) {
-    return `標的 ${holding.name} 今天缺收盤價，先補上報價再評估表現；目前的損益數字尚不可信。`
-  }
-
+  // Without a thesis, state the plain result. C1: a missing-price holding has no result to state.
   const pct = getHoldingDisplayMetric(holding).pct
-  if (pct >= 12) {
-    return `標的 ${holding.name} 目前是順風部位。先確認原始買進理由是否仍成立，再決定是否交給收盤分析追蹤。`
-  }
-  if (pct <= -8) {
-    return `標的 ${holding.name} 已進入需要驗證的區間。今晚收盤分析會比對買進論述、事件與風險條件。`
-  }
-  return `標的 ${holding.name} 目前沒有需要立即放大的異常。展開完整詳情可看論述、估值、資料新鮮度與事件脈絡。`
+  const result = isMissingPriceLike(holding)
+    ? '沒有當天報價，損益先不算。'
+    : Number.isFinite(pct)
+      ? `從買進到現在 ${formatSignedPct(pct)}。`
+      : ''
+  return `${holding.name} 還沒寫買進理由。${result}`
 }
 
 const badgeToneStyles = {
@@ -408,6 +404,7 @@ function HoldingsFilteredEmptyState({ hasActiveFilters = false, onClearFilters =
  *   holding: any,
  *   dossier?: any,
  *   portfolioTotalValue?: number,
+ *   hasUnquotedHoldings?: boolean,
  *   onOpenDetail?: (holding: any) => void,
  *   onUpdateTarget?: (code: string, target: number | null) => void,
  *   onUpdateAlert?: (code: string, alert: string) => void,
@@ -420,6 +417,7 @@ function HoldingExpandedDetails({
   holding,
   dossier = null,
   portfolioTotalValue = 0,
+  hasUnquotedHoldings = false,
   onOpenDetail = () => {},
   onUpdateTarget = () => {},
   onUpdateAlert = () => {},
@@ -438,6 +436,7 @@ function HoldingExpandedDetails({
       holding,
       dossier,
       portfolioTotalValue,
+      hasUnquotedHoldings,
       onOpenDetail,
       showPerStockDiff,
       detailButtonRef,
@@ -519,6 +518,7 @@ function HoldingEditorialExpandedDetails({
   holding,
   dossier = null,
   portfolioTotalValue = 0,
+  hasUnquotedHoldings = false,
   onOpenDetail = () => {},
   showPerStockDiff = true,
   detailButtonRef = null,
@@ -531,11 +531,18 @@ function HoldingEditorialExpandedDetails({
   // C1: a missing-price holding has no knowable market value (price=0) — surface — for
   // value/weight rather than $0 / 0.0%.
   const priceMissing = isMissingPriceLike(holding)
-  const displayMetric = getHoldingDisplayMetric(holding)
+  const dayQuoteMissing = !hasDayQuote(holding)
+  const staleAsOfLabel = dayQuoteMissing && !priceMissing ? formatAsOfMonthDay(holding?.asOf) : null
+  const displayMetric =
+    holding?.dayQuote?.current && holding.dayQuote.price != null
+      ? getHoldingDisplayMetric(holding, { overridePrice: holding.dayQuote.price })
+      : getHoldingDisplayMetric(holding)
   const value = priceMissing ? null : displayMetric.value
   const totalValue = Number(portfolioTotalValue)
   const weight =
-    priceMissing || !(totalValue > 0) || value == null ? null : (value / totalValue) * 100
+    priceMissing || dayQuoteMissing || !(totalValue > 0) || value == null
+      ? null
+      : (value / totalValue) * 100
   // Phase 6.4 R6 / R8 (Codex R7 F4 wording fix): target priority — user
   // manual target FIRST (`holding.targetPrice`), then dossier broker target,
   // then consensus. R5 incorrectly put consensus ahead of holding manual,
@@ -645,14 +652,30 @@ function HoldingEditorialExpandedDetails({
             fontSize: 12,
           },
         },
-        `市值 ${formatHoldingDisplayValue(value, formatPlainMoney)}`
-      )
+        `市值 ${formatHoldingDisplayValue(value, formatPlainMoney)}${
+          staleAsOfLabel ? `（截至 ${staleAsOfLabel}）` : ''
+        }`
+      ),
+      weight != null && hasUnquotedHoldings
+        ? h(
+            'div',
+            {
+              className: 'text-xs holdings-canonical-market-weight-note',
+              'data-testid': 'holding-weight-quoted-only-note',
+              style: {
+                marginTop: 4,
+                color: 'var(--iron, #6b7672)',
+              },
+            },
+            '只算有報價的'
+          )
+        : null
     ),
     h(
       'div',
       {
         className: 'holdings-canonical-insight',
-        // HOLDINGS-PAGE-DESIGN-LOCK §「契約 4」 slot 3 of 3 — AI 觀察 (spans
+        // HOLDINGS-PAGE-DESIGN-LOCK §「契約 4」 slot 3 of 3 — 買進理由 (spans
         // full width of the auto-fit grid per §5.4).
         'data-expanded-slot': 'ai-observation',
         style: {
@@ -671,7 +694,7 @@ function HoldingEditorialExpandedDetails({
           // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
           style: { marginBottom: 16, letterSpacing: '0.16em' },
         },
-        showPerStockDiff ? 'AI 觀察 · 收盤分析提取' : '組合層級觀察'
+        showPerStockDiff ? '買進理由' : '組合層級觀察'
       ),
       h(
         'p',
@@ -763,6 +786,7 @@ function HoldingEditorialExpandedDetails({
  *   onUpdateTarget?: (code: string, target: number | null) => void,
  *   onUpdateAlert?: (code: string, alert: string) => void,
  *   portfolioTotalValue?: number,
+ *   hasUnquotedHoldings?: boolean,
  *   viewMode?: string,
  *   readOnly?: boolean,
  *   detailButtonRef?: any,
@@ -780,6 +804,7 @@ export function HoldingRow({
   onUpdateTarget = () => {},
   onUpdateAlert = () => {},
   portfolioTotalValue = 0,
+  hasUnquotedHoldings = false,
   viewMode = 'retail',
   readOnly = false,
   detailButtonRef = null,
@@ -818,7 +843,7 @@ export function HoldingRow({
   const badgeTone = badgeToneStyles[deviationBadge?.tone || 'muted']
   const kindBadge = getHoldingKindLabel(holding)
   const industryLabel = getHoldingIndustryLabel(holding, dossier)
-  const signalTag = getHoldingSignalTag(holding, rowIndex)
+  const signalTag = getHoldingSignalTag(holding)
   const sparklineHistory = Array.isArray(priceHistory) ? priceHistory : []
   const rowTone = getHoldingRowTone(holding, signalTag, resolvedMetric)
   const signalTone = isCutSignal(holding, signalTag) ? 'cut' : 'default'
@@ -1022,9 +1047,17 @@ export function HoldingRow({
                 textOverflow: isCompact ? 'clip' : 'ellipsis',
               },
             },
-            isCompact
-              ? `${holding.code} · ${holding.qty.toLocaleString('zh-TW')} 股 · 成本 ${formatMetaMoney(holding.cost)} · 現價 ${isMissingPriceLike(holding) ? '—' : formatMetaMoney(holding.price)}`
-              : `${holding.qty.toLocaleString('zh-TW')} 股 · 成本 ${formatMetaMoney(holding.cost)} · 現價 ${isMissingPriceLike(holding) ? '—' : formatMetaMoney(holding.price)}`
+            (() => {
+              const missingPrice = isMissingPriceLike(holding)
+              const staleAsOf =
+                !missingPrice && !hasDayQuote(holding) ? formatAsOfMonthDay(holding?.asOf) : null
+              const priceText = missingPrice
+                ? '—'
+                : `${formatMetaMoney(holding.price)}${staleAsOf ? `（截至 ${staleAsOf}）` : ''}`
+              return isCompact
+                ? `${holding.code} · ${holding.qty.toLocaleString('zh-TW')} 股 · 成本 ${formatMetaMoney(holding.cost)} · 現價 ${priceText}`
+                : `${holding.qty.toLocaleString('zh-TW')} 股 · 成本 ${formatMetaMoney(holding.cost)} · 現價 ${priceText}`
+            })()
           ),
           deviationBadge &&
             h(
@@ -1283,6 +1316,7 @@ export function HoldingRow({
                 holding,
                 dossier,
                 portfolioTotalValue,
+                hasUnquotedHoldings,
                 onOpenDetail,
                 detailButtonRef,
                 onUpdateTarget,
@@ -1323,6 +1357,7 @@ export function resolveDefaultExpandedCode(sortedHoldings = []) {
  *   metricMode?: string,
  *   portfolioId?: string,
  *   portfolioTotalValue?: number,
+ *   hasUnquotedHoldings?: boolean,
  *   viewMode?: string,
  *   readOnly?: boolean,
  *   onAddHoldings?: ((holdings: any[]) => void) | null,
@@ -1348,12 +1383,17 @@ export function HoldingsTable({
   metricMode = 'cumulative',
   portfolioId: _portfolioId = 'me',
   portfolioTotalValue = 0,
+  hasUnquotedHoldings = undefined,
   viewMode = 'retail',
   readOnly = false,
   onAddHoldings = null,
   registerDetailTriggerRef = () => () => {},
 }) {
   const isMobile = useIsMobile()
+  const resolvedHasUnquotedHoldings =
+    hasUnquotedHoldings ??
+    (Array.isArray(holdings) &&
+      holdings.some((item) => isMissingPriceLike(item) || !hasDayQuote(item)))
   const [expansionTouched, setExpansionTouched] = useState(false)
   const priceHistoryRequestRef = useRef(new Set())
   const mountedRef = useRef(true)
@@ -1586,6 +1626,7 @@ export function HoldingsTable({
         onUpdateTarget,
         onUpdateAlert,
         portfolioTotalValue,
+        hasUnquotedHoldings: resolvedHasUnquotedHoldings,
         viewMode,
         readOnly,
         detailButtonRef: registerDetailTriggerRef(holding.code),
@@ -1686,6 +1727,7 @@ export function HoldingsTable({
               onUpdateTarget,
               onUpdateAlert,
               portfolioTotalValue,
+              hasUnquotedHoldings: resolvedHasUnquotedHoldings,
               viewMode,
               readOnly,
               detailButtonRef: registerDetailTriggerRef(holding.code),

@@ -68,28 +68,40 @@ export default function TradeWizardStep3Preview({
   const selectableRowErrors = (Array.isArray(rowErrors) ? rowErrors : []).filter(
     (rowError) => rowError?.selectable && String(rowError?.sourceRowId || '').trim()
   )
+  const groupedRowErrors = Array.from(
+    selectableRowErrors
+      .reduce((map, rowError) => {
+        const sourceRowId = String(rowError.sourceRowId).trim()
+        const existing = map.get(sourceRowId)
+        // safe-error-render: message is curated locally by tradeApply.js warnings from normalized trade fields
+        const message = String(rowError?.message || '').trim()
+        if (!existing) {
+          map.set(sourceRowId, {
+            sourceRowId,
+            sourceIndex: rowError.sourceIndex,
+            code: rowError.code,
+            name: rowError.name,
+            messages: message ? [message] : [],
+          })
+        } else if (message && !existing.messages.includes(message)) {
+          existing.messages.push(message)
+        }
+        return map
+      }, new Map())
+      .values()
+  )
   const selectedRowIdSet = new Set(
     (Array.isArray(selectedErrorRowIds) ? selectedErrorRowIds : [])
       .map((sourceRowId) => String(sourceRowId || '').trim())
       .filter(Boolean)
   )
-  const selectedErrorCount = selectableRowErrors.filter((rowError) =>
-    selectedRowIdSet.has(String(rowError.sourceRowId))
+  const selectedErrorCount = groupedRowErrors.filter((rowError) =>
+    selectedRowIdSet.has(rowError.sourceRowId)
   ).length
-  // R3 fix #3 + R4 fix (Codex R3 PR #214 P1): the upstream trade-capture
-  // pipeline does NOT currently compute `realizedPnl` anywhere in
-  // `src/lib/` or `src/hooks/` (verified via grep — zero production matches
-  // outside this file). Reading `preview?.realizedPnl` was always
-  // undefined → coerced to 0 → user saw `$0 / 無實現損益` regardless of
-  // whether the trade was a real sell with non-zero realized P&L. That
-  // was a different kind of fabrication than the 3017/3013 hardcode but
-  // user-visible all the same.
-  //
-  // Until the realized-pnl computation is wired by a future feature PR,
-  // display a `—` sentinel + `計算規劃中` sub-label so the cell doesn't
-  // lie. Same logic for `totalValue`: `preview.after` only exists when
-  // the apply path (`src/lib/tradeApply.js`) computed a new holdings
-  // snapshot; if missing, show `—` instead of fabricating `$0`.
+  // `realizedPnl` comes from `previewTradeApply`: the sum over the sales whose
+  // average cost is known, null when none is, 0 when nothing is sold. A missing
+  // value shows `—`, never `$0` (R4, Codex R3 PR #214 P1). Same for `totalValue`:
+  // `preview.after` only exists when the apply path computed a new snapshot.
   const realizedField = preview?.realizedPnl
   const realizedRaw = realizedField == null ? null : Number(realizedField)
   const realizedValue =
@@ -98,12 +110,21 @@ export default function TradeWizardStep3Preview({
       : realizedRaw === 0
         ? '$0'
         : `${realizedRaw < 0 ? '−' : '+'}$${Math.abs(realizedRaw).toLocaleString()}`
+  const realizedUnknownCount = toNullableNumber(preview?.realizedUnknownCount)
+  const hasSale = (preview?.trades || []).some((trade) => trade?.action === '賣出')
   const realizedSub =
     realizedRaw == null || Number.isNaN(realizedRaw)
-      ? '計算規劃中'
-      : realizedRaw === 0
-        ? '無實現損益'
-        : '套用後實現損益'
+      ? preview?.blockReasons?.length
+        ? '賣出超過持有，先不算'
+        : '成本不明，算不出來'
+      : realizedRaw === 0 && !hasSale
+        ? '這次沒有賣出'
+        : [
+            '沒扣賣出的手續費和交易稅',
+            realizedUnknownCount ? `另有 ${realizedUnknownCount} 筆成本不明，沒算進去` : '',
+          ]
+            .filter(Boolean)
+            .join('。')
   const realizedTone =
     realizedRaw == null || Number.isNaN(realizedRaw) || realizedRaw === 0
       ? ''
@@ -132,6 +153,12 @@ export default function TradeWizardStep3Preview({
   return (
     <div data-testid="trade-preview-panel" className="trade-preview-step">
       <div className="caps trade-preview-kicker">部位變動預覽 · 套用後生效</div>
+
+      {preview?.sameDayOrderNote ? (
+        <div data-testid="trade-preview-same-day-order-note" className="trade-action-warning">
+          {preview.sameDayOrderNote}
+        </div>
+      ) : null}
 
       <div className="trade-diff-grid">
         {cards.length ? (
@@ -207,20 +234,20 @@ export default function TradeWizardStep3Preview({
         ) : null}
       </div>
 
-      {blockReason ? (
+      {!applying && blockReason ? (
         <div data-testid="trade-preview-block-reason" className="trade-preview-block-reason">
           {/* safe-error-render: blockReason is curated local Chinese copy, not an Error.message */}
           {blockReason}
         </div>
       ) : null}
 
-      {selectableRowErrors.length ? (
+      {!applying && groupedRowErrors.length ? (
         <fieldset data-testid="trade-apply-row-errors" className="trade-apply-row-errors">
           <legend className="caps">整批尚未套用</legend>
           <p>勾選要排除的錯誤列，確認後會先重新預覽；其餘交易不會在這一步自動套用。</p>
           <div className="trade-apply-row-error-list">
-            {selectableRowErrors.map((rowError) => {
-              const sourceRowId = String(rowError.sourceRowId)
+            {groupedRowErrors.map((rowError) => {
+              const sourceRowId = rowError.sourceRowId
               const rowNumber =
                 Number.isInteger(rowError.sourceIndex) && rowError.sourceIndex >= 0
                   ? rowError.sourceIndex + 1
@@ -241,7 +268,7 @@ export default function TradeWizardStep3Preview({
                       {label || sourceRowId}
                     </strong>
                     {/* safe-error-render: message is curated locally by buildSellOvershootWarning from normalized trade quantities */}
-                    <span>{rowError.message}</span>
+                    <span>{rowError.messages.join('；')}</span>
                   </span>
                 </label>
               )

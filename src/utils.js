@@ -104,7 +104,7 @@ import {
   LEGACY_STORAGE_KEYS,
   CLOSED_EVENT_STATUSES,
 } from './constants.js'
-import { INIT_HOLDINGS, INIT_TARGETS, INIT_WATCHLIST, NEWS_EVENTS } from './seedData.js'
+import { INIT_HOLDINGS, INIT_TARGETS, NEWS_EVENTS } from './seedData.js'
 import {
   normalizeHoldings,
   getPersistedMarketQuotes,
@@ -364,7 +364,6 @@ export {
   DEFAULT_REVIEW_FORM,
   INIT_HOLDINGS,
   INIT_TARGETS,
-  INIT_WATCHLIST,
   NEWS_EVENTS,
   OWNER_PORTFOLIO_ID,
   PORTFOLIO_SUFFIX_TO_FIELD,

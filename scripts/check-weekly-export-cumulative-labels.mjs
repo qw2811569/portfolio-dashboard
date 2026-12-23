@@ -10,7 +10,7 @@
  * 不會被掃到，所以歷史說明可以照寫）。模板裡的 `${…}` 以 `${}` 代入後再比對句型。
  *
  * ❌ 只擋已知字面與句型；換一種說法（例如「這週市值」）擋不住，那要靠輸出測試。
- * ❌ 不掃其他畫面：總覽頁自己的「本週損益」（OverviewPanel）是另一個口徑，不在這裡。
+ * ❌ 不掃其他畫面，只管週報匯出。
  *
  * Run: node scripts/check-weekly-export-cumulative-labels.mjs   (exit 0 = 乾淨, 1 = 有違規)
  */
@@ -60,7 +60,8 @@ export function scanSource(text, file) {
     } else if (ts.isTemplateExpression(node)) {
       literals.push({
         node,
-        text: node.head.text + node.templateSpans.map((span) => `\${}${span.literal.text}`).join(''),
+        text:
+          node.head.text + node.templateSpans.map((span) => `\${}${span.literal.text}`).join(''),
       })
     }
     ts.forEachChild(node, visit)
@@ -84,14 +85,17 @@ export function runCheck(repoRoot, deps = {}) {
   return { ok: violations.length === 0, violations }
 }
 
-const isMain = process.argv[1] && process.argv[1].endsWith('check-weekly-export-cumulative-labels.mjs')
+const isMain =
+  process.argv[1] && process.argv[1].endsWith('check-weekly-export-cumulative-labels.mjs')
 if (isMain) {
   const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
   const { ok, violations } = runCheck(repoRoot)
   if (!ok) {
     console.error(
       `[check-weekly-export-cumulative-labels] ${violations.length} 處把累計數字標成「本週」或沿用舊排名標題：\n` +
-        violations.map((v) => `  ${v.file}:${v.line}  [${v.id}] ${v.why}\n    「${v.text}」`).join('\n')
+        violations
+          .map((v) => `  ${v.file}:${v.line}  [${v.id}] ${v.why}\n    「${v.text}」`)
+          .join('\n')
     )
     process.exit(1)
   }

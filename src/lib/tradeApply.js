@@ -5,13 +5,32 @@ import { toNullableNumber } from './numericUtils.js'
 import { pfKey } from './portfolioUtils.js'
 import {
   buildTradeLogEntries,
+  findSameDayOrderAssumptions,
+  formatSameDayOrderNote,
   normalizeTradeAction,
   normalizeTradeDate,
   normalizeTradeNumber,
   normalizeTradeNumericText,
+  parseTradeTimeSortKey,
   sortTradeDraftsChronologically,
 } from './tradeParseUtils.js'
 import { todayStorageDate } from './datetime.js'
+
+export const TRADE_AUDIT_TIMEOUT_MS = 10_000
+
+// What the reader and the row check note about a row on its way in. None of it is part of the trade.
+const CHECK_NOTES = [
+  'checkedProblems',
+  'dateAssumed',
+  'otherCodes',
+  'qtyUnitAssumed',
+  'statedAmount',
+  'rawInvalidDate',
+]
+
+function withoutCheckNotes(trade) {
+  return Object.fromEntries(Object.entries(trade).filter(([key]) => !CHECK_NOTES.includes(key)))
+}
 
 function normalizeTrades(trades = []) {
   // Audit Phase 3A R2 (Codex R1 P1 incomplete) — pre-R2 the filter
@@ -24,17 +43,24 @@ function normalizeTrades(trades = []) {
     const rawQtyUnit = normalizeTradeNumericText(trade?.qtyUnit).trim().toLowerCase()
     const qtyMultiplier = /^(?:張|lots?)$/.test(rawQtyUnit) ? 1000 : 1
     const signedQty = normalizeTradeNumber(trade?.qty) * qtyMultiplier
-    const qty = Math.abs(signedQty)
+    const qty = signedQty > 0 ? signedQty : null
     const price = normalizeTradeNumber(trade?.price)
-    const action = signedQty < 0 ? '賣出' : normalizeTradeAction(trade?.action)
-    if (qty == null || qty <= 0 || price == null || price <= 0 || !action) return acc
+    const action = normalizeTradeAction(trade?.action)
+    if (qty == null || price == null || price <= 0 || !action) return acc
     const sourceIndex =
       Number.isInteger(trade?.sourceIndex) && trade.sourceIndex >= 0
         ? trade.sourceIndex
         : inputIndex
     const sourceRowId = String(trade?.sourceRowId || '').trim() || `source-row-${sourceIndex + 1}`
+    const rawDateText = String(trade?.date ?? '').trim()
+    const rawYearMatch = rawDateText.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/)
+    const rawYear = rawYearMatch ? toNullableNumber(rawYearMatch[1]) : null
+    const rawInvalidDate =
+      rawYearMatch && rawYear != null && rawYear < 1900
+        ? `${rawYearMatch[1]}/${rawYearMatch[2].padStart(2, '0')}/${rawYearMatch[3].padStart(2, '0')}`
+        : ''
     acc.push({
-      ...trade,
+      ...withoutCheckNotes(trade),
       sourceRowId,
       sourceIndex,
       code: String(trade.code || '').trim(),
@@ -44,6 +70,7 @@ function normalizeTrades(trades = []) {
       qtyUnit: 'shares',
       price,
       date: normalizeTradeDate(trade?.date, todayStorageDate()),
+      ...(rawInvalidDate ? { rawInvalidDate } : {}),
     })
     return acc
   }, [])
@@ -72,10 +99,23 @@ function normalizeAppliedAt(now) {
   return parsed.toISOString()
 }
 
-function buildSellOvershootWarning({ trade, index, availableQty, requestedQty }) {
+function buildSellOvershootWarning({
+  trade,
+  index,
+  availableQty,
+  requestedQty,
+  laterSameDayBuyQty = 0,
+  hasExplicitLaterBuyTime = false,
+}) {
   const code = String(trade?.code || '').trim()
   const name = String(trade?.name || code).trim()
   const label = name && name !== code ? `${code} ${name}` : code
+  const orderSuspected = laterSameDayBuyQty > 0 && availableQty + laterSameDayBuyQty >= requestedQty
+  const orderNote = orderSuspected
+    ? hasExplicitLaterBuyTime
+      ? `同日較晚有 ${label} 買進 ${laterSameDayBuyQty.toLocaleString()} 股（成交時間在賣出之後）。系統不支援盤中先賣後買的負庫存；若是先賣後買當沖，請先勾選排除這筆賣出並套用買進，完成後再單獨補記這筆賣出（或確認成交時間是否填錯）。`
+      : `同日後面有 ${label} 買進 ${laterSameDayBuyQty.toLocaleString()} 股，可能是順序把賣出排在買進前面；若實際是先買後賣，請返回重貼把買進排在前面或補上成交時間，不要直接排除賣出；若是先賣後買當沖，請先套用買進再補記賣出。`
+    : ''
   return {
     type: 'sell-overshoot',
     index,
@@ -85,14 +125,39 @@ function buildSellOvershootWarning({ trade, index, availableQty, requestedQty })
     name,
     requestedQty,
     availableQty,
-    message: `${label} 賣出 ${requestedQty.toLocaleString()} 股，但目前持有 ${availableQty.toLocaleString()} 股。`,
+    ...(orderSuspected ? { orderSuspected: true } : {}),
+    message: `${label} 賣出 ${requestedQty.toLocaleString()} 股，但目前持有 ${availableQty.toLocaleString()} 股。${orderNote}`,
+  }
+}
+
+function buildInvalidDateWarning({ trade, index }) {
+  const code = String(trade?.code || '').trim()
+  const name = String(trade?.name || code).trim()
+  const label = name && name !== code ? `${code} ${name}` : code
+  const rawDate = String(trade?.rawInvalidDate || '').trim()
+  const year = toNullableNumber(rawDate.slice(0, 4)) ?? 0
+  const hint =
+    year >= 1 && year <= 300 ? `（民國 ${year} 年請改填 ${year + 1911}）` : '（請改填有效的西元年）'
+  return {
+    type: 'invalid-date',
+    index,
+    sourceIndex: Number.isInteger(trade?.sourceIndex) ? trade.sourceIndex : index,
+    sourceRowId: String(trade?.sourceRowId || '').trim() || `source-row-${index + 1}`,
+    code,
+    name,
+    message: `${label} 成交日 ${rawDate} 不是西元年${hint}。`,
   }
 }
 
 function buildTradeApplyRowError(warning) {
   return {
     ...warning,
-    errorCode: warning?.type === 'sell-overshoot' ? 'sell_overshoot' : 'trade_row_invalid',
+    errorCode:
+      warning?.type === 'sell-overshoot'
+        ? 'sell_overshoot'
+        : warning?.type === 'invalid-date'
+          ? 'trade_date_invalid'
+          : 'trade_row_invalid',
     selectable: true,
   }
 }
@@ -109,6 +174,9 @@ function detectTradeApplyWarnings({ holdings = [], trades = [] } = {}) {
   trades.forEach((trade, index) => {
     const code = String(trade?.code || '').trim()
     if (!code) return
+    if (trade?.rawInvalidDate) {
+      warnings.push(buildInvalidDateWarning({ trade, index }))
+    }
     const currentQty = qtyByCode.get(code) ?? 0
     const qty = toNullableNumber(trade?.qty) ?? 0
 
@@ -119,12 +187,34 @@ function detectTradeApplyWarnings({ holdings = [], trades = [] } = {}) {
 
     if (trade.action === '賣出') {
       if (qty > currentQty) {
+        const sellTimeKey = parseTradeTimeSortKey(trade?.time)
+        const laterSameDayBuys = trades
+          .slice(index + 1)
+          .filter(
+            (later) =>
+              String(later?.code || '').trim() === code &&
+              String(later?.date || '').trim() === String(trade?.date || '').trim() &&
+              later?.action === '買進'
+          )
+        const laterSameDayBuyQty = laterSameDayBuys.reduce(
+          (sum, later) => sum + (toNullableNumber(later?.qty) ?? 0),
+          0
+        )
+        const hasExplicitLaterBuyTime =
+          sellTimeKey != null &&
+          laterSameDayBuys.length > 0 &&
+          laterSameDayBuys.every((later) => {
+            const buyKey = parseTradeTimeSortKey(later?.time)
+            return buyKey != null && sellTimeKey < buyKey
+          })
         warnings.push(
           buildSellOvershootWarning({
             trade,
             index,
             availableQty: currentQty,
             requestedQty: qty,
+            laterSameDayBuyQty,
+            hasExplicitLaterBuyTime,
           })
         )
         return
@@ -199,16 +289,86 @@ function persistTradeApplyStorage({ portfolioId, holdings, tradeLog }) {
   }
 }
 
+/**
+ * Realised profit and loss of one sale: quantity × (price − average cost held at
+ * that moment). The fee and tax of the sale are not deducted, and the pages that
+ * show the figure say so. An unknown average cost gives `realized: null` with a
+ * note, never a figure that treats the missing cost as 0.
+ *
+ * @param {any[]} rows holdings right before this trade
+ * @param {any} trade normalised trade
+ */
+function withSaleResult(rows, trade, exactAverageCost) {
+  // A parsed row can carry fields of the same name; only this function may set them.
+  const rest = { ...trade }
+  delete rest.realized
+  delete rest.realizedCost
+  delete rest.realizedNote
+  if (rest.action !== '賣出') return rest
+  const held = rows.find((row) => String(row?.code || '').trim() === rest.code)
+  const averageCost =
+    exactAverageCost !== undefined ? exactAverageCost : toNullableNumber(held?.cost)
+  if (averageCost == null) return { ...rest, realized: null, realizedNote: 'cost-unknown' }
+  return {
+    ...rest,
+    realized: Math.round(rest.qty * (rest.price - averageCost) * 100) / 100,
+    realizedCost: Math.round(averageCost * 10000) / 10000,
+  }
+}
+
+function summarizeSaleResults(trades) {
+  const sales = trades.filter((trade) => trade.action === '賣出')
+  const known = sales.filter((trade) => trade.realized != null)
+  const total = known.reduce((sum, trade) => sum + trade.realized, 0)
+  return {
+    realizedPnl: sales.length > 0 && known.length === 0 ? null : Math.round(total * 100) / 100,
+    realizedUnknownCount: sales.length - known.length,
+  }
+}
+
 export function previewTradeApply({ holdings = [], trades = [], marketQuotes = null } = {}) {
-  const parsed = { trades: normalizeTrades(trades) }
+  const normalizedTrades = normalizeTrades(trades)
   const before = Array.isArray(holdings) ? holdings : []
-  const warnings = detectTradeApplyWarnings({ holdings: before, trades: parsed.trades })
+  const sameDayOrderAssumptions = findSameDayOrderAssumptions(normalizedTrades)
+  const sameDayOrderNote = formatSameDayOrderNote(sameDayOrderAssumptions)
+  const warnings = detectTradeApplyWarnings({ holdings: before, trades: normalizedTrades })
   const errors = warnings.map(buildTradeApplyRowError)
   const blockReasons = warnings.map((warning) => warning.message)
-  const after = parsed.trades.reduce(
-    (rows, trade) => applyTradeEntryToHoldings(rows, trade, marketQuotes),
-    before
+  const exactBook = new Map(
+    before.map((holding) => [
+      String(holding?.code || '').trim(),
+      {
+        qty: toNullableNumber(holding?.qty) ?? 0,
+        cost: toNullableNumber(holding?.cost),
+      },
+    ])
   )
+  const appliedTrades = []
+  const after = normalizedTrades.reduce((rows, trade) => {
+    const code = String(trade?.code || '').trim()
+    const current = exactBook.get(code) ?? { qty: 0, cost: null }
+    const qty = toNullableNumber(trade?.qty) ?? 0
+    const price = toNullableNumber(trade?.price) ?? 0
+    const fee = Math.max(0, toNullableNumber(trade?.fee) ?? 0)
+    const tax = Math.max(0, toNullableNumber(trade?.tax) ?? 0)
+    if (trade.action === '賣出') {
+      appliedTrades.push(withSaleResult(rows, trade, current.cost))
+      const nextQty = Math.max(0, current.qty - qty)
+      if (nextQty === 0) exactBook.delete(code)
+      else exactBook.set(code, { qty: nextQty, cost: current.cost })
+    } else {
+      appliedTrades.push(withSaleResult(rows, trade, undefined))
+      const nextQty = current.qty + qty
+      const hasUnknownExistingCost = current.qty > 0 && current.cost == null
+      const nextCost =
+        nextQty <= 0 || hasUnknownExistingCost
+          ? null
+          : ((current.cost ?? 0) * current.qty + price * qty + fee + tax) / nextQty
+      exactBook.set(code, { qty: nextQty, cost: nextCost })
+    }
+    return applyTradeEntryToHoldings(rows, trade, marketQuotes)
+  }, before)
+  const saleSummary = summarizeSaleResults(appliedTrades)
   const beforeByCode = new Map(before.map((holding) => [String(holding.code), holding]))
   const afterByCode = new Map(after.map((holding) => [String(holding.code), holding]))
   const codes = Array.from(new Set([...beforeByCode.keys(), ...afterByCode.keys()])).sort()
@@ -216,7 +376,13 @@ export function previewTradeApply({ holdings = [], trades = [], marketQuotes = n
   return {
     before,
     after,
-    trades: parsed.trades,
+    trades: appliedTrades,
+    sameDayOrderAssumptions,
+    sameDayOrderAssumed: sameDayOrderAssumptions.length > 0,
+    sameDayOrderNote,
+    // A blocked batch sells more than is held, so no part of it has a result yet.
+    realizedPnl: blockReasons.length > 0 ? null : saleSummary.realizedPnl,
+    realizedUnknownCount: saleSummary.realizedUnknownCount,
     warnings,
     errors,
     blockReasons,
@@ -287,6 +453,7 @@ export async function persistTradeApply({
   // see the note alongside the trade. Pre-B-NEW-001 the textarea was
   // disabled and any typing was silently discarded.
   tradeNote = '',
+  auditTimeoutMs = TRADE_AUDIT_TIMEOUT_MS,
 } = {}) {
   const normalizedDisclaimerAckedAt = normalizeDisclaimerAckedAt(disclaimerAckedAt)
   const appliedAt = normalizeAppliedAt(now)
@@ -317,12 +484,16 @@ export async function persistTradeApply({
   setTradeLog?.(nextTradeLog)
 
   let auditSaved = false
+  let auditTimedOut = false
   let auditResponse = null
   if (typeof fetch === 'function') {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null
+    let timeoutId = null
     try {
-      auditResponse = await fetch(API_ENDPOINTS.TRADE_AUDIT, {
+      const fetchPromise = fetch(API_ENDPOINTS.TRADE_AUDIT, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        ...(controller ? { signal: controller.signal } : {}),
         body: JSON.stringify({
           portfolioId,
           action: 'trade.confirm',
@@ -344,13 +515,22 @@ export async function persistTradeApply({
           },
         }),
       })
+      const timeoutPromise = new Promise((_, reject) => {
+        timeoutId = setTimeout(() => {
+          auditTimedOut = true
+          controller?.abort()
+          reject(new Error('trade audit timeout'))
+        }, auditTimeoutMs)
+      })
+      auditResponse = await Promise.race([fetchPromise, timeoutPromise])
       auditSaved = auditResponse?.ok === true
     } catch {
       // Local holdings + trade log are already durably applied. Report the
-      // split outcome below so callers can retry the audit write specifically;
-      // throwing here would falsely label the whole apply as failed and invite
-      // a duplicate batch resubmission.
+      // split outcome below so callers never label the whole apply as failed or
+      // invite a duplicate batch resubmission.
       auditSaved = false
+    } finally {
+      if (timeoutId != null) clearTimeout(timeoutId)
     }
   }
 
@@ -361,6 +541,7 @@ export async function persistTradeApply({
     appliedAt,
     applied: true,
     auditSaved,
+    auditTimedOut,
     retryable: auditResponse ? auditResponse.status >= 500 : true,
   }
 }

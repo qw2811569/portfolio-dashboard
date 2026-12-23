@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import {
   buildManualTrade,
   parseTradeCsvFile,
@@ -6,14 +6,30 @@ import {
   parseTradesFromText,
 } from '../../lib/tradeParser.js'
 import { persistTradeApply, previewTradeApply } from '../../lib/tradeApply.js'
-import { normalizeTradeAction, resolveTradeSourceRowId } from '../../lib/tradeParseUtils.js'
+import { resolveTradeSourceRowId } from '../../lib/tradeParseUtils.js'
+import {
+  areProblemsChecked,
+  buildTradeKnowledge,
+  checkAssumedDate,
+  checkTradeRows,
+  describeTradeRow,
+  isKnownTradeCode,
+  isTradeRowSettled,
+  resolveKnownTradeName,
+} from '../../lib/tradeRowCheck.js'
 import { publicErrorMessage } from '../../lib/safeErrorMessage.js'
+import { SCREENSHOT_PARSE_CODES } from '../../lib/tradeAiResponse.js'
+import TradeScreenshotPreview from './TradeScreenshotPreview.jsx'
 import TradeWizardStep1Upload from './TradeWizardStep1Upload.jsx'
 import TradeWizardStep2Parse from './TradeWizardStep2Parse.jsx'
 import TradeWizardStep3Preview from './TradeWizardStep3Preview.jsx'
 import TradeWizardStep4Apply from './TradeWizardStep4Apply.jsx'
 import { TradeDisclaimerModal } from './TradeDisclaimerModal.jsx'
-import { formatTradeBlockReasonHuman } from './tradeMessages.js'
+import {
+  TRADE_DATE_BLOCK_REASON,
+  formatTradeBlockReasonHuman,
+  formatTradeCheckBlockReason,
+} from './tradeMessages.js'
 import { todayStorageDate } from '../../lib/datetime.js'
 import {
   readTradeDisclaimerAckAt,
@@ -22,143 +38,40 @@ import {
 } from '../../lib/tradeCompliance.js'
 
 const TRADE_STEP_KEYS = ['upload', 'parse', 'preview', 'done']
-const TRADE_STEP_INDEX = Object.freeze({
-  upload: 1,
-  parse: 2,
-  preview: 3,
-  done: 4,
-})
 const steps = [
   ['upload', '1 · 上傳'],
   ['parse', '2 · 解析'],
   ['preview', '3 · 預覽'],
   ['done', '4 · 完成'],
 ]
+const NO_WATCHLIST = []
+const DAY_CHECK_MS = 60_000
 const TRADE_PARSE_ERROR = '成交單解析失敗，請改用文字或手動填單。'
 const TRADE_APPLY_ERROR = '交易寫入失敗，請稍後再試。'
-const CANONICAL_TRADE_STORAGE_KEY = 'screenshot-parity-trade-rows-v1'
+// Say which row a warning is about. Lines that gave no stock quote their own text instead.
+function formatRowWarning(warning) {
+  const issues = (warning?.issues || []).filter(Boolean).join('、')
+  if (!issues) return ''
+  const code = String(warning.code || '').trim()
+  const name = String(warning.name || '').trim()
+  const stock = [code, name === code ? '' : name].filter(Boolean).join(' ')
+  return stock ? `${stock}：${issues}` : issues
+}
 
-// Audit Phase 2C R4 (Codex R3 P1) — pre-fix the demo CTA path read
-// these seed rows with hardcoded `tradeDate: '2026/04/28'` and
-// `confidence: 99/96`, so clicking "進入解析確認" rendered fake
-// 04/28/96% rows on a non-04/28 day. Now the dates use sentinels so
-// the demo seeds are anchored to whatever `fallbackDate` is passed by
-// the consumer (typically today via `toSlashDate`), and confidence
-// fields are omitted so the Step 2 cells render `—` instead of a
-// fabricated 96%.
-export const CANONICAL_TRADE_WIZARD_ROWS = Object.freeze([
-  {
-    id: 'trade-demo-3017-buy',
-    code: '3017',
-    name: '奇鋐',
-    action: 'BUY',
-    qty: 1,
-    price: 1905,
-    source: 'broker-screenshot-demo',
-  },
-  {
-    id: 'trade-demo-3013-sell',
-    code: '3013',
-    name: '晟銘電',
-    action: 'SELL',
-    qty: 10,
-    price: 99,
-    source: 'broker-screenshot-demo',
-  },
-])
-
-function normalizeTradeStep(value) {
-  const normalized = String(value || '')
-    .trim()
+function isImageFile(file) {
+  return String(file?.type || '')
     .toLowerCase()
-  return TRADE_STEP_KEYS.includes(normalized) ? normalized : 'upload'
+    .startsWith('image/')
 }
 
-function normalizeSeedTrade(row, fallbackDate) {
-  const code = String(row?.code || '').trim()
-  const qty = Number(row?.qty ?? row?.quantity ?? row?.shares)
-  const price = Number(row?.price ?? row?.close ?? row?.currentPrice)
-  if (!code || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(price) || price <= 0) {
-    return null
-  }
-
-  // Audit Phase 2C R4 (Codex R3 P1) — `Number(row?.confidence ?? 96)`
-  // minted a fabricated 96 when the seed row lacked confidence. Now
-  // null when not provided so Step 2 cell renders `—` instead of a
-  // fake percentage.
-  const rawConfidence = Number(row?.confidence ?? row?.conf)
-  return {
-    id: String(row?.id || `trade-${code}`).trim(),
-    code,
-    name: String(row?.name || code).trim(),
-    action: normalizeTradeAction(row?.action || row?.side || row?.direction),
-    qty,
-    price,
-    date: String(row?.date || row?.tradeDate || fallbackDate).trim(),
-    confidence: Number.isFinite(rawConfidence) && rawConfidence > 0 ? rawConfidence : null,
-    source: String(row?.source || 'broker-screenshot').trim(),
-  }
+function createPreviewUrl(file) {
+  return isImageFile(file) && typeof URL.createObjectURL === 'function'
+    ? URL.createObjectURL(file)
+    : ''
 }
 
-// Audit Phase 2C R5 (Codex R4 P1) — strip retired date / confidence
-// from stored rows BEFORE normalization so stale localStorage from
-// older fixture versions (e.g. `screenshot-parity-trade-rows-v1` with
-// `tradeDate: '2026/04/28'` + `confidence: 99/96`) cannot reintroduce
-// fabricated values via the demo CTA path. Stored rows now contribute
-// only structural fields (code/name/qty/price/action); date is forced
-// to `fallbackDate` and confidence is dropped.
-function sanitizeStoredDemoRow(row) {
-  if (!row || typeof row !== 'object') return row
-  // eslint-disable-next-line no-unused-vars -- reason: explicitly drop date/tradeDate/confidence/conf from stored seed
-  const { date, tradeDate, confidence, conf, ...rest } = row
-  return rest
-}
-
-function readCanonicalTradeRows(fallbackDate) {
-  const fallbackRows = CANONICAL_TRADE_WIZARD_ROWS.map((row) =>
-    normalizeSeedTrade(row, fallbackDate)
-  ).filter(Boolean)
-
-  if (typeof window === 'undefined') return fallbackRows
-
-  // eslint-disable-next-line codebase-rules/no-component-trycatch -- reason: localStorage JSON may be malformed; fallback keeps capture deterministic
-  try {
-    const stored = window.localStorage?.getItem(CANONICAL_TRADE_STORAGE_KEY)
-    const parsed = stored ? JSON.parse(stored) : null
-    const rows = Array.isArray(parsed)
-      ? parsed
-          .map((row) => normalizeSeedTrade(sanitizeStoredDemoRow(row), fallbackDate))
-          .filter(Boolean)
-      : []
-    return rows.length ? rows : fallbackRows
-  } catch {
-    return fallbackRows
-  }
-}
-
-function readCaptureTradeStep() {
-  if (!isTradeSeedCaptureEnabled()) return 'upload'
-  if (typeof window === 'undefined') return 'upload'
-  const params = new URLSearchParams(window.location.search)
-  const screenshotState =
-    window.__screenshotParityState && typeof window.__screenshotParityState === 'object'
-      ? window.__screenshotParityState.captureState
-      : null
-  const designState =
-    window.__designState && typeof window.__designState === 'object' ? window.__designState : null
-  const injectedState =
-    screenshotState && typeof screenshotState === 'object' ? screenshotState : designState || {}
-
-  return normalizeTradeStep(params.get('tradeStep') || injectedState.tradeStep)
-}
-
-function isTradeSeedCaptureEnabled() {
-  if (typeof window !== 'undefined' && window.__TRADE_WIZARD_SEED_ENV__ === 'production') {
-    return false
-  }
-
-  const env = import.meta.env || {}
-  return Boolean(env.DEV || env.MODE === 'test' || env.VITEST)
+function revokePreviewUrl(url) {
+  if (url && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url)
 }
 
 function isTextTradeFile(file) {
@@ -167,30 +80,6 @@ function isTextTradeFile(file) {
   return (
     type === 'text/csv' || type === 'text/plain' || name.endsWith('.csv') || name.endsWith('.txt')
   )
-}
-
-function buildInitialState(toSlashDate) {
-  const fallbackDate = toSlashDate()
-  const stepKey = readCaptureTradeStep()
-  const step = TRADE_STEP_INDEX[stepKey] || 1
-  const seededTrades = step > 1 ? readCanonicalTradeRows(fallbackDate) : []
-  const tradeDate = seededTrades[0]?.date || fallbackDate
-
-  return {
-    step,
-    trades: seededTrades,
-    tradeDate,
-    applyResult:
-      step === 4
-        ? {
-            entries: seededTrades.map((trade) => ({
-              ...trade,
-              tradeDate,
-            })),
-            appliedAt: new Date().toISOString(),
-          }
-        : null,
-  }
 }
 
 /**
@@ -202,6 +91,7 @@ function buildInitialState(toSlashDate) {
  *   setHoldings?: AnyFn,
  *   setTradeLog?: AnyFn,
  *   marketQuotes?: any,
+ *   watchlist?: any[],
  *   toSlashDate?: AnyFn,
  *   flashSaved?: AnyFn,
  *   disclaimerAckedAt?: string,
@@ -214,19 +104,25 @@ export default function TradeWizard({
   setHoldings = () => {},
   setTradeLog = () => {},
   marketQuotes = null,
+  watchlist = NO_WATCHLIST,
   toSlashDate = () => todayStorageDate(),
   flashSaved = () => {},
   disclaimerAckedAt = '',
 }) {
-  const [initialState] = useState(() => buildInitialState(toSlashDate))
-  const [step, setStep] = useState(initialState.step)
-  const [trades, setTrades] = useState(initialState.trades)
-  const [tradeDate, setTradeDate] = useState(initialState.tradeDate)
+  // The wizard always opens empty on step 1. Trades only ever enter it through the three inputs on
+  // that step (file or screenshot, pasted text, manual entry): nothing here may seed rows, because
+  // whatever is on step 2 can be confirmed into the real holdings.
+  const [step, setStep] = useState(1)
+  const [trades, setTrades] = useState([])
+  const [tradeDate, setTradeDate] = useState(() => toSlashDate())
   const [parsing, setParsing] = useState(false)
   const [applying, setApplying] = useState(false)
   const [error, setError] = useState('')
   const [parseNotice, setParseNotice] = useState('')
-  const [applyResult, setApplyResult] = useState(initialState.applyResult)
+  const [rowWarnings, setRowWarnings] = useState([])
+  // What was on screen about the shared date when the owner ticked it.
+  const [checkedDateProblems, setCheckedDateProblems] = useState([])
+  const [applyResult, setApplyResult] = useState(null)
   const [selectedErrorRowIds, setSelectedErrorRowIds] = useState([])
   const [localDisclaimerAckedAt, setLocalDisclaimerAckedAt] = useState(
     () => disclaimerAckedAt || readTradeDisclaimerAckAt()
@@ -234,10 +130,32 @@ export default function TradeWizard({
   const [disclaimerModalOpen, setDisclaimerModalOpen] = useState(false)
   const [disclaimerChecked, setDisclaimerChecked] = useState(false)
   const applyingRef = useRef(false)
+  const [frozenPreview, setFrozenPreview] = useState(null)
   // B-NEW-001 (full-sweep 2026-05-25): Step 2 free-text note. Lives
   // here so the value survives back/next navigation between steps
   // and is forwarded to `persistTradeApply` at apply time.
   const [tradeNote, setTradeNote] = useState('')
+  // The chosen file lives here, not in step 1, so the picture survives moving between steps. `wasRead`
+  // tells reset() whether the owner still needs it for the next trade on the same picture.
+  const [upload, setUpload] = useState({ file: null, url: '', wasRead: false })
+  const [screenshotUnavailable, setScreenshotUnavailable] = useState(false)
+  const uploadUrlRef = useRef('')
+
+  useEffect(() => () => revokePreviewUrl(uploadUrlRef.current), [])
+
+  // The page may stay open past midnight, so today is asked for again every minute.
+  const [, readDayAgain] = useReducer((count) => count + 1, 0)
+  useEffect(() => {
+    const timer = setInterval(readDayAgain, DAY_CHECK_MS)
+    return () => clearInterval(timer)
+  }, [])
+
+  const selectFile = (file) => {
+    revokePreviewUrl(uploadUrlRef.current)
+    uploadUrlRef.current = createPreviewUrl(file)
+    setUpload({ file: file || null, url: uploadUrlRef.current, wasRead: false })
+    setScreenshotUnavailable(false)
+  }
 
   useEffect(() => {
     const nextAckedAt = String(disclaimerAckedAt || '').trim()
@@ -260,19 +178,41 @@ export default function TradeWizard({
     () => trades.filter((trade) => trade?.needsActionConfirmation).length,
     [trades]
   )
+  // Every row is checked again whenever a value, the holdings or the quotes change, whichever way it
+  // was typed in. A tick only covers the words it was given for.
+  const today = toSlashDate()
+  const known = useMemo(
+    () => buildTradeKnowledge({ today, holdings, watchlist, marketQuotes, tradeLog }),
+    [holdings, marketQuotes, today, tradeLog, watchlist]
+  )
+  const rowProblems = useMemo(
+    () => checkTradeRows(trades, known, rowWarnings),
+    [known, rowWarnings, trades]
+  )
+  const uncheckedCount = trades.filter(
+    (trade, index) => !isTradeRowSettled(trade, rowProblems[index])
+  ).length
+  // Rows without a date of their own share one date field and one tick.
+  const assumedDate = useMemo(() => checkAssumedDate(trades, known), [known, trades])
+  const isDateChecked =
+    !assumedDate || areProblemsChecked(assumedDate.problems, checkedDateProblems)
+  const checkBlockReason = [
+    isDateChecked ? '' : TRADE_DATE_BLOCK_REASON,
+    uncheckedCount > 0 ? formatTradeCheckBlockReason(uncheckedCount) : '',
+  ]
+    .filter(Boolean)
+    .join('。')
   const applyBlockReason = Array.isArray(preview?.blockReasons)
     ? preview.blockReasons.join('；')
     : ''
   const actionBlockReason = hasUnconfirmedActions
     ? formatTradeBlockReasonHuman(unconfirmedActionCount)
-    : applyBlockReason
+    : checkBlockReason || applyBlockReason
 
   const acceptParsed = (parsed) => {
     const nextTrades = Array.isArray(parsed?.trades) ? parsed.trades : []
-    const rowWarningText = (Array.isArray(parsed?.rowWarnings) ? parsed.rowWarnings : [])
-      .flatMap((warning) => warning?.issues || [])
-      .filter(Boolean)
-      .join('；')
+    const nextRowWarnings = Array.isArray(parsed?.rowWarnings) ? parsed.rowWarnings : []
+    const rowWarningText = nextRowWarnings.map(formatRowWarning).filter(Boolean).join('；')
     const nextParseNotice = [String(parsed?.note || '').trim(), rowWarningText]
       .filter(Boolean)
       .join('；')
@@ -288,6 +228,8 @@ export default function TradeWizard({
     setTradeDate(parsed.tradeDate || nextTrades[0]?.date || toSlashDate())
     setTrades(nextTrades)
     setParseNotice(nextParseNotice)
+    setRowWarnings(nextRowWarnings)
+    setCheckedDateProblems([])
     setSelectedErrorRowIds([])
     setError('')
     setStep(2)
@@ -297,7 +239,12 @@ export default function TradeWizard({
     setError('')
     // eslint-disable-next-line codebase-rules/no-component-trycatch -- reason: CSV/table paste validation should surface inline instead of silently returning 0 rows
     try {
-      acceptParsed(parseTradesFromText(text, { fallbackDate: toSlashDate() }))
+      acceptParsed(
+        parseTradesFromText(text, {
+          fallbackDate: toSlashDate(),
+          isKnownCode: (code) => isKnownTradeCode(code, known),
+        })
+      )
     } catch (err) {
       setError(publicErrorMessage(err, TRADE_PARSE_ERROR))
     }
@@ -307,16 +254,19 @@ export default function TradeWizard({
     if (!file) return
     setParsing(true)
     setError('')
+    setScreenshotUnavailable(false)
     // eslint-disable-next-line codebase-rules/no-component-trycatch -- reason: user-facing inline error pattern; ErrorBoundary would over-disrupt for file-parse failure
     try {
       const options = { fallbackDate: toSlashDate() }
-      acceptParsed(
-        await (isTextTradeFile(file)
-          ? parseTradeCsvFile(file, options)
-          : parseTradeScreenshot(file, options))
-      )
+      const parsed = await (isTextTradeFile(file)
+        ? parseTradeCsvFile(file, options)
+        : parseTradeScreenshot(file, options))
+      if (parsed?.trades?.length) setUpload((current) => ({ ...current, wasRead: true }))
+      acceptParsed(parsed)
     } catch (err) {
-      setError(publicErrorMessage(err, TRADE_PARSE_ERROR))
+      // Not a failure of this picture: say so in step 1 next to it, with the other two ways in.
+      if (err?.code === SCREENSHOT_PARSE_CODES.UNAVAILABLE) setScreenshotUnavailable(true)
+      else setError(publicErrorMessage(err, TRADE_PARSE_ERROR))
     } finally {
       setParsing(false)
     }
@@ -326,24 +276,30 @@ export default function TradeWizard({
     acceptParsed(buildManualTrade({ ...manual, tradeDate: manual?.date || toSlashDate() }))
   }
 
-  const handleDemoTrade = () => {
-    const fallbackDate = toSlashDate()
-    const seededTrades = readCanonicalTradeRows(fallbackDate)
-    acceptParsed({
-      tradeDate: seededTrades[0]?.date || fallbackDate,
-      trades: seededTrades,
-    })
-  }
-
   const updateTrade = (index, patch) => {
     setTrades((current) =>
-      current.map((trade, tradeIndex) => (tradeIndex === index ? { ...trade, ...patch } : trade))
+      current.map((trade, tradeIndex) =>
+        // An edited row has to be looked at again.
+        tradeIndex === index ? { ...trade, checkedProblems: [], ...patch } : trade
+      )
     )
+  }
+
+  const checkTrade = (index, checked) =>
+    updateTrade(index, { checkedProblems: checked ? rowProblems[index] : [] })
+
+  const changeAssumedDate = (date) => {
+    setTrades((current) => current.map((trade) => (trade.dateAssumed ? { ...trade, date } : trade)))
+    setCheckedDateProblems([])
   }
 
   const goToPreview = () => {
     if (hasUnconfirmedActions) {
       setError(`${formatTradeBlockReasonHuman(unconfirmedActionCount)}。`)
+      return
+    }
+    if (checkBlockReason) {
+      setError(`${checkBlockReason}。`)
       return
     }
     setSelectedErrorRowIds([])
@@ -390,6 +346,7 @@ export default function TradeWizard({
       applyingRef.current ||
       applying ||
       hasUnconfirmedActions ||
+      checkBlockReason ||
       applyBlockReason ||
       !preview?.trades?.length
     )
@@ -398,7 +355,7 @@ export default function TradeWizard({
   }
 
   const applyTrades = async ({ ackedAt = '' } = {}) => {
-    if (applyingRef.current) return
+    if (applyingRef.current || applyResult) return
     applyingRef.current = true
     let startedApplying = false
 
@@ -408,8 +365,8 @@ export default function TradeWizard({
         setError(`${formatTradeBlockReasonHuman(unconfirmedActionCount)}。`)
         return
       }
-      if (applyBlockReason) {
-        setError(applyBlockReason)
+      if (checkBlockReason || applyBlockReason) {
+        setError(checkBlockReason || applyBlockReason)
         return
       }
       const nextDisclaimerAckedAt = String(ackedAt || effectiveDisclaimerAckedAt || '').trim()
@@ -419,6 +376,7 @@ export default function TradeWizard({
       }
 
       startedApplying = true
+      setFrozenPreview(preview)
       setApplying(true)
       setError('')
       const appliedAt = new Date()
@@ -444,7 +402,9 @@ export default function TradeWizard({
       // there rather than contradict it.
       flashSaved?.(
         result.auditSaved === false
-          ? `已寫入 ${result.entries.length} 筆成交（稽核紀錄未寫入，見下方說明）`
+          ? result.auditTimedOut === true
+            ? `已寫入 ${result.entries.length} 筆成交（稽核紀錄尚未收到伺服器確認，見下方說明）`
+            : `已寫入 ${result.entries.length} 筆成交（稽核紀錄未寫入，見下方說明）`
           : `已寫入 ${result.entries.length} 筆成交`,
         3000
       )
@@ -452,6 +412,7 @@ export default function TradeWizard({
       setError(publicErrorMessage(err, TRADE_APPLY_ERROR))
     } finally {
       applyingRef.current = false
+      setFrozenPreview(null)
       if (startedApplying) setApplying(false)
     }
   }
@@ -470,6 +431,8 @@ export default function TradeWizard({
     setTradeDate(toSlashDate())
     setError('')
     setParseNotice('')
+    setRowWarnings([])
+    setCheckedDateProblems([])
     setApplyResult(null)
     setSelectedErrorRowIds([])
     // B-NEW-001 R2 (Codex R1 finding 1 · 2026-05-25): clear `tradeNote`
@@ -477,6 +440,7 @@ export default function TradeWizard({
     // to the next "再上傳一筆" trade because state survives across the
     // reset() path. Real data-contamination class.
     setTradeNote('')
+    if (upload.wasRead) selectFile(null)
   }
 
   return (
@@ -486,6 +450,9 @@ export default function TradeWizard({
           const stepNumber = index + 1
           const active = step === stepNumber
           const done = step > stepNumber
+          // Once a batch is written, going back would let it be confirmed and written again. Only a
+          // new upload (reset) opens the earlier steps.
+          const canOpen = active || (done && !applyResult)
 
           return (
             <div key={key} className="trade-step-item">
@@ -494,10 +461,8 @@ export default function TradeWizard({
                 className={['trade-step-chip', active ? 'is-active' : '', done ? 'is-done' : '']
                   .filter(Boolean)
                   .join(' ')}
-                disabled={!done && !active}
-                onClick={() => {
-                  if (done || active) setStep(stepNumber)
-                }}
+                disabled={!canOpen}
+                onClick={() => setStep(stepNumber)}
               >
                 {label}
               </button>
@@ -521,10 +486,14 @@ export default function TradeWizard({
             onParseText={handleParseText}
             onParseFile={handleParseFile}
             onManualTrade={handleManualTrade}
-            onDemoNext={handleDemoTrade}
+            file={upload.file}
+            fileUrl={upload.url}
+            onSelectFile={selectFile}
+            screenshotUnavailable={screenshotUnavailable}
             defaultTradeDate={toSlashDate()}
           />
         ) : null}
+        {step === 2 ? <TradeScreenshotPreview url={upload.url} name={upload.file?.name} /> : null}
         {step === 2 ? (
           <TradeWizardStep2Parse
             trades={trades}
@@ -533,25 +502,38 @@ export default function TradeWizard({
             onNext={goToPreview}
             hasUnconfirmedActions={hasUnconfirmedActions}
             notice={parseNotice}
+            rowWarnings={rowWarnings}
+            rowProblems={rowProblems}
+            readbacks={trades.map((trade) => describeTradeRow(trade, known))}
+            onCheckTrade={checkTrade}
+            assumedDate={assumedDate}
+            isAssumedDateChecked={isDateChecked}
+            onChangeAssumedDate={changeAssumedDate}
+            onCheckAssumedDate={(checked) =>
+              setCheckedDateProblems(checked ? assumedDate.problems : [])
+            }
+            checkBlockReason={checkBlockReason}
+            sameDayOrderNote={preview?.sameDayOrderNote || ''}
+            resolveCodeName={(code) => resolveKnownTradeName(code, known)}
             tradeNote={tradeNote}
             onChangeTradeNote={setTradeNote}
           />
         ) : null}
         {step === 3 ? (
           <TradeWizardStep3Preview
-            preview={preview}
+            preview={applying && frozenPreview ? frozenPreview : preview}
             onBack={() => {
               setSelectedErrorRowIds([])
               setStep(2)
             }}
             onApply={applyTrades}
             onRequestDisclaimer={requestDisclaimerBeforeApply}
-            rowErrors={preview?.errors}
+            rowErrors={applying ? [] : preview?.errors}
             selectedErrorRowIds={selectedErrorRowIds}
             onToggleErrorRow={toggleErrorRowSelection}
             onConfirmFiltered={confirmFilteredBatch}
             applying={applying}
-            blockReason={actionBlockReason}
+            blockReason={applying ? '' : actionBlockReason}
             disclaimerAcked={disclaimerAcked}
           />
         ) : null}

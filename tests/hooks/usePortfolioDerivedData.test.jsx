@@ -287,7 +287,13 @@ describe('usePortfolioDerivedData', () => {
 
   describe('PnL computations', () => {
     it('computes totalVal, totalCost, totalPnl, retPct from holdings', () => {
-      const { result } = renderHook(() => usePortfolioDerivedData(defaultProps()))
+      const { result } = renderHook(() =>
+        usePortfolioDerivedData(
+          defaultProps({
+            marketPriceCache: { prices: { 2330: { price: 600 }, 2382: { price: 1500 } } },
+          })
+        )
+      )
       // 2330: 600*1000=600000, 2382: 1500*500=750000
       expect(result.current.totalVal).toBe(600000 + 750000)
       // 2330: 550*1000=550000, 2382: 1400*500=700000
@@ -315,6 +321,7 @@ describe('usePortfolioDerivedData', () => {
               { code: '2317', name: '鴻海', qty: 10, cost: 100, price: 120 },
               { code: '6488', name: '環球晶', qty: 100, cost: 600, price: null },
             ],
+            marketPriceCache: { prices: { 2317: { price: 120, change: 1 } } },
           })
         )
       ).result
@@ -405,6 +412,34 @@ describe('usePortfolioDerivedData', () => {
         priceSource: 'market',
         change: null,
         changePct: null,
+      })
+    })
+
+    it('does not lend the package day to an unconfirmed watchlist quote', () => {
+      const { result } = renderHook(() =>
+        usePortfolioDerivedData(
+          defaultProps({
+            watchlist: [
+              {
+                code: '2454',
+                name: '聯發科',
+                currentPrice: 1200,
+                target: 1150,
+                asOf: '2026-04-01',
+              },
+            ],
+            marketPriceCache: {
+              marketDate: '2026-04-04',
+              prices: { 2454: { price: 1300, yesterday: 1200, unconfirmed: true } },
+            },
+          })
+        )
+      )
+
+      expect(result.current.W[0]).toMatchObject({
+        currentPrice: 1200,
+        asOf: '2026-04-01',
+        priceSource: 'manual',
       })
     })
 
@@ -549,6 +584,20 @@ describe('usePortfolioDerivedData', () => {
   })
 
   describe('watchlistRows', () => {
+    it('describes a watched stock with counts or the saved note, never with trading advice', () => {
+      const actionFor = (item, newsEvents) =>
+        renderHook(() => usePortfolioDerivedData(defaultProps({ watchlist: [item], newsEvents })))
+          .result.current.watchlistRows[0].action
+      const stock = { code: '2454', name: '聯發科', status: '⚡', note: '等法說' }
+      const event = (id, status) => ({ id, status, stocks: ['聯發科 2454'], title: '虛構事件' })
+
+      expect(actionFor(stock, [event('a', 'tracking'), event('b', 'pending')])).toBe(
+        '1 件事件追蹤中，1 件事件待驗證'
+      )
+      expect(actionFor(stock, [])).toBe('等法說')
+      expect(actionFor({ ...stock, note: '' }, [])).toBe('還沒寫觀察重點')
+    })
+
     it('produces watchlistRows from watchlist items', () => {
       const { result } = renderHook(() => usePortfolioDerivedData(defaultProps()))
       expect(result.current.watchlistRows).toHaveLength(1)
@@ -632,6 +681,7 @@ describe('usePortfolioDerivedData', () => {
               { code: '2330', name: '台積電', qty: 1, cost: 100, price: 120 },
               { code: 'GIFT', name: '贈股', qty: 1, cost: 0, price: 1000 },
             ],
+            marketPriceCache: { prices: { 2330: { price: 120 }, GIFT: { price: 1000 } } },
             portfolioSummaries: [{ id: 'me', name: '我', totalValue: 1120, totalPnl: 1020 }],
           })
         )

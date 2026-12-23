@@ -458,13 +458,11 @@ describe('Chips · 契約 2 §1 provenance-gated held-sector stat', () => {
 })
 
 describe('Chips · 契約 3 §2 radar card v2 (watermark + histogram + 4 stat rows)', () => {
-  it('production §2 shows an honest backtesting state with no named mock radar stocks', () => {
+  it('production hides §2 while it has no producer, with no named mock radar stocks', () => {
     renderWithQuery(<ChipsPanel holdings={[]} />)
 
-    const state = screen.getByTestId('chips-radar-unavailable')
-    expect(state.dataset.radarSource).toBe('backtesting')
-    expect(state.textContent).toContain('偵測演算法回測中')
-    expect(state.textContent).toContain('即將推出')
+    expect(document.body.textContent).not.toMatch(/誰在悄悄買|回測中|即將推出/)
+    expect(screen.queryByTestId('chips-radar-unavailable')).toBeNull()
     expect(screen.queryByTestId('chips-radar-grid')).toBeNull()
     expect(screen.queryByTestId('chips-radar-source-mock')).toBeNull()
 
@@ -792,7 +790,7 @@ describe('Chips · 契約 6 section narrative order (§1 → §2 → §3)', () =
   })
 
   it('section titles render in the locked order', () => {
-    renderWithQuery(<ChipsPanel holdings={makeHoldings()} />)
+    renderDemoChipsPanel()
     const headings = screen.getAllByRole('heading', { level: 2 })
     const titles = headings.map((h) => h.textContent || '')
     // First H2 is §1, second is §2, third is §3.

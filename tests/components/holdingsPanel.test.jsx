@@ -3,6 +3,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HoldingsPanel } from '../../src/components/holdings/HoldingsPanel.jsx'
+import { todayStorageDate } from '../../src/lib/datetime.js'
 
 function buildProps(overrides = {}) {
   return {
@@ -118,7 +119,7 @@ describe('components/HoldingsPanel', () => {
 
   it('SCAN-R4: the headline tells the honest 待估 truth when net P&L is unknown, and only claims 順風/逆風 when it is known', () => {
     // Unknown net P&L (all-unpriced / report doesn't cover holdings): summary.netPnl is null. The old code
-    // coerced it to 0 → "累積順風，一檔該收手。" beside a "—" figure. Now it must not fabricate a verdict.
+    // coerced it to 0 → a 順風 verdict beside a "—" figure. Now it must not fabricate a verdict.
     const { rerender } = render(
       <HoldingsPanel {...buildProps({ glanceSummary: { netPnl: null, totalCount: 3 } })} />
     )
@@ -138,7 +139,7 @@ describe('components/HoldingsPanel', () => {
       />
     )
     expect(screen.getByTestId('holdings-glance-headline')).toHaveTextContent(
-      '累積順風，一檔該收手。'
+      '累積順風，沒有一檔觸發停損。'
     )
 
     // A KNOWN negative net P&L reads 逆風.
@@ -148,7 +149,7 @@ describe('components/HoldingsPanel', () => {
       />
     )
     expect(screen.getByTestId('holdings-glance-headline')).toHaveTextContent(
-      '累積逆風，一檔該收手。'
+      '累積逆風，沒有一檔觸發停損。'
     )
   })
 
@@ -170,12 +171,33 @@ describe('components/HoldingsPanel', () => {
 
     expect(screen.getByTestId('holdings-glance-net-value')).toHaveTextContent('+$500')
     expect(screen.getByTestId('holdings-glance-headline')).toHaveTextContent(
-      '累積順風，一檔該收手。'
+      '累積順風，沒有一檔觸發停損。'
     )
     expect(screen.getByTestId('holdings-glance-header-summary')).toHaveTextContent(
       '0 紅 0 綠 · 還沒有觸發停損'
     )
     expect(screen.queryByText(/預設只展開最該看的一檔/)).not.toBeInTheDocument()
+  })
+
+  it('names the quote date instead of 本日 when the quotes are not from today', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-25T10:00:00+08:00'))
+    const props = buildProps({
+      metricMode: 'today',
+      holdings: [{ code: '2330', name: '測試股' }],
+      glanceSummary: { netPnl: 1200, totalCount: 1, wins: 1, losses: 0 },
+    })
+    const { rerender } = render(<HoldingsPanel {...props} resolvedTradingDay="2026-12-24" />)
+    const headline = screen.getByTestId('holdings-glance-headline')
+    expect(headline).toHaveTextContent('12/24 順風，沒有一檔觸發停損。')
+    expect(screen.getByText('12/24 損益')).toBeInTheDocument()
+    expect(screen.queryByText('本日損益')).toBeNull()
+
+    rerender(<HoldingsPanel {...props} resolvedTradingDay="2026-12-25" />)
+    expect(headline).toHaveTextContent('本日順風，沒有一檔觸發停損。')
+
+    rerender(<HoldingsPanel {...props} resolvedTradingDay={null} />)
+    expect(headline).toHaveTextContent('當天順風，沒有一檔觸發停損。')
   })
 
   it('renders canonical glance header copy for today and cumulative metrics', () => {
@@ -184,6 +206,7 @@ describe('components/HoldingsPanel', () => {
       <HoldingsPanel
         {...buildProps({
           metricMode: 'today',
+          resolvedTradingDay: todayStorageDate(),
           holdings: [dangerHolding],
           glanceSummary: {
             netPnl: 1200,
@@ -197,7 +220,7 @@ describe('components/HoldingsPanel', () => {
     )
 
     expect(screen.getByTestId('holdings-glance-headline')).toHaveTextContent(
-      '本日順風，一檔該收手。'
+      '本日順風，1 檔觸發停損。'
     )
     expect(screen.getByTestId('holdings-glance-header-summary')).toHaveTextContent(
       '2 紅 1 綠 · 只有 晟銘電 觸發停損'
@@ -221,9 +244,56 @@ describe('components/HoldingsPanel', () => {
     )
 
     expect(screen.getByTestId('holdings-glance-headline')).toHaveTextContent(
-      '累積順風，一檔該收手。'
+      '累積順風，1 檔觸發停損。'
     )
     expect(screen.getByText('未實現累積')).toBeInTheDocument()
+  })
+
+  it('the headline states the real number of stop-loss holdings, not a fixed 「一檔」', () => {
+    const triggered = Array.from({ length: 9 }, (_, index) => ({
+      code: String(1101 + index),
+      name: `測試股${index + 1}`,
+      qty: 1,
+      cost: 100,
+      price: 80,
+    }))
+    render(
+      <HoldingsPanel
+        {...buildProps({
+          holdings: triggered,
+          glanceSummary: { netPnl: 500, totalCount: 9, wins: 0, losses: 9 },
+        })}
+      />
+    )
+    expect(screen.getByTestId('holdings-glance-headline')).toHaveTextContent(
+      '累積順風，9 檔觸發停損。'
+    )
+    expect(screen.getByTestId('holdings-panel')).not.toHaveTextContent('收手')
+  })
+
+  it('shows how many holdings the total covers, its day, and which ones were left out', () => {
+    const held = { qty: 1, cost: 100, price: 110 }
+    render(
+      <HoldingsPanel
+        {...buildProps({
+          holdings: [
+            { ...held, code: '1101', name: '測試股1', dayQuote: { current: true } },
+            { ...held, code: '030001', name: '測試權證1', dayQuote: { current: false } },
+          ],
+          glanceSummary: {
+            netPnl: 10,
+            totalCount: 2,
+            quoteCoverage: { coveredCount: 1, expectedCount: 2, day: '2026-12-22' },
+          },
+        })}
+      />
+    )
+    expect(screen.getByTestId('holdings-glance-coverage')).toHaveTextContent(
+      '1/2 檔有報價 · 截至 12/22 · 1 檔沒有當天報價，沒算在裡面'
+    )
+    expect(screen.getByTestId('holdings-glance-left-out')).toHaveTextContent(
+      '沒有當天報價：測試權證1'
+    )
   })
 
   it('G2: header counts every triggered holding so 只有 X never lies when 2+ are cut', () => {

@@ -152,6 +152,8 @@
 
 **法人動向日期（2026-12-24 補 · P-7）**：抽屜「法人動向 · 5 日」的 `三大法人 5 日累計` 在 `institutionalFlow.lastUpdated`（或 `series` 最後一筆日期）已知時，緊接顯示 `（截至 M/D）`（`[data-testid="holding-drawer-flow-as-of"]`）。
 
+**抽屜產業新聞排序、日期與連結（2026-12-24 補 · P-16）**：抽屜「產業新聞」改為新到舊排序（`dayDelta` 降冪，同日再依 `date`、`time` 降冪）；日期欄顯示 `今天`／`昨日`／`明天` 或實際日曆 `M/D`（僅無有效 `date` 時退回 `+Nd`／`-Nd`）；標題具備安全連結（經 `sanitizeHref` 驗證）時渲染 `<a target="_blank" rel="noopener noreferrer">` 供點擊開原文。
+
 **列上的標籤與展開列第三欄**：標籤只由停損規則（停損／驗證）或報酬率門檻（順風）決定；「本週主力」退役，因為它只看累積報酬率與排在第一列，沒有任何本週或主力的資料。第三欄印使用者自己寫的買進理由，kicker 是「買進理由」，不掛「AI 觀察 · 收盤分析提取」；沒寫時印「{名稱} 還沒寫買進理由。從買進到現在 {報酬率}。」，沒有當天報價時後半句改成「沒有當天報價，損益先不算。」。
 
 **Test**：`tests/components/holdingsPanel.test.jsx`、`tests/components/HoldingsTable.test.jsx`、`tests/components/holdingsAggregateOnlyPanel.test.jsx`、`tests/hooks/dayValuationFourPlaces.test.jsx`。

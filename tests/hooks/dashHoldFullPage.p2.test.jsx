@@ -367,4 +367,40 @@ describe('B-fix-13 Section 2 full-page checks (H-17, H-2, P-7, P-16, P-17)', () 
       '（截至 12/10）'
     )
   })
+
+  it('P-16: sorts drawer industry news newest-first, shows M/D dates instead of -7d, and makes links clickable', async () => {
+    const makeNews = (n) => ({
+      id: `p16-${n}`,
+      title: `${n} 天前的消息`,
+      detail: 'x',
+      date: day(n).replaceAll('-', '/'),
+      pubDate: `${day(n)}T09:00:00+08:00`,
+      source: '測試報',
+      link: `https://example.com/news/${n}`,
+      stocks: ['測試甲 9901'],
+      recordType: 'news',
+      status: 'tracking',
+    })
+    await openPages({
+      store: { 'news-events-v1': [7, 5, 3, 1, 0].map(makeNews) },
+    })
+
+    await tap(within(hold()).getByTestId('holdings-glance-spectrum-bar-9901'), 160)
+    const pane = document.querySelector('[data-testid^="holding-detail-pane"]')
+    const card = within(pane).getByTestId('industry-news-card')
+    const initialTitles = within(card).getAllByTestId('industry-news-title')
+    expect(initialTitles.map((el) => el.textContent)).toEqual([
+      '0 天前的消息',
+      '1 天前的消息',
+      '3 天前的消息',
+    ])
+    expect(initialTitles[0].tagName).toBe('A')
+    expect(initialTitles[0]).toHaveAttribute('href', 'https://example.com/news/0')
+    expect(initialTitles[0]).toHaveAttribute('target', '_blank')
+    expect(initialTitles[0]).toHaveAttribute('rel', 'noopener noreferrer')
+
+    await tap(within(card).getByTestId('industry-news-expand'), 20)
+    expect(card.textContent).toContain('12/17')
+    expect(card.textContent).not.toContain('-7d')
+  })
 })

@@ -1,0 +1,530 @@
+// @ts-check
+/**
+ * Read-only data loader for fixed-format market notes (morning & closing).
+ *
+ * Uses existing stores directly (no HTTP self-calls, no AI calls, no hardcoded
+ * second-portfolio identifiers).
+ */
+import fsPromises from 'node:fs/promises'
+import {
+  HOLDINGS_BACKUP_PREFIX,
+  LEGACY_HOLDINGS_KEY,
+  parseHoldingsBackupTime,
+  portfolioHoldingsStore,
+} from './brain-store.js'
+import { readChipsSnapshot } from './chips-snapshot-store.js'
+import { readClosePrices } from './close-price-store.js'
+import { readDailyEventsSnapshot } from './daily-events-store.js'
+import { localOnly } from './local-authority.js'
+import { resolveStorageLocalDataDir } from './local-data-root.js'
+import {
+  createFlatDataPathResolver,
+  createNestedDataPathResolver,
+  readTextFileWithVersion,
+} from './local-json-store.js'
+import { MORNING_NOTE_PORTFOLIOS, resolveMorningNotePortfolioMeta } from './morning-note.js'
+import { readNewsFeed } from './news-feed-store.js'
+import { readLatestAvailableSnapshot } from './snapshot-walkback.js'
+import { readTrackedStocks } from './tracked-stocks-store.js'
+import { readValuationSnapshot } from './valuation-store.js'
+import { formatTaipeiDate, normalizeTradingDayKey } from '../../src/lib/datetime.js'
+import { resolveLastTradingDayKey } from '../../src/lib/market.js'
+import { toNullableNumber } from '../../src/lib/numericUtils.js'
+
+const DEFAULT_MAX_BACK = 16
+const DEFAULT_EVENT_RANGE_DAYS = 5
+const HOLDINGS_BACKUP_SCAN_LIMIT = 200
+const WARRANT_TYPE_RE = /權證|warrant/i
+const FLAT_HOLDINGS_BACKUP_RE =
+  /^holdings-backup__(\d{4}-\d{2})__(\d{4}-\d{2}-\d{2}-\d{6}-[^/]+\.json)$/
+
+/**
+ * @param {string} dateKey YYYY-MM-DD
+ * @param {number} offsetDays
+ * @returns {string}
+ */
+export function shiftCalendarDay(dateKey, offsetDays) {
+  const normalized = normalizeTradingDayKey(dateKey)
+  if (!normalized) return ''
+  const [y, m, d] = normalized.split('-').map(toNullableNumber)
+  if (y == null || m == null || d == null) return ''
+  const shifted = new Date(Date.UTC(y, m - 1, d + offsetDays))
+  return shifted.toISOString().slice(0, 10)
+}
+
+/**
+ * @param {unknown} snapshot
+ * @returns {boolean}
+ */
+function hasUsableClosePrices(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return false
+  const prices = /** @type {Record<string, any>} */ (snapshot).prices
+  if (!prices || typeof prices !== 'object' || Array.isArray(prices)) return false
+  return Object.values(prices).some((row) => {
+    const close = toNullableNumber(row?.close)
+    return close != null && close > 0
+  })
+}
+
+/**
+ * @param {unknown} snapshot
+ * @returns {boolean}
+ */
+function hasUsableChipsSnapshot(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return false
+  const holdings = /** @type {Record<string, any>} */ (snapshot).holdings
+  if (!holdings || typeof holdings !== 'object' || Array.isArray(holdings)) return false
+  return Object.keys(holdings).length > 0
+}
+
+/**
+ * @param {unknown} rows
+ * @returns {Array<Record<string, any>>}
+ */
+function normalizeHoldingsList(rows) {
+  if (!Array.isArray(rows)) return []
+  return rows
+    .filter((row) => row && typeof row === 'object')
+    .map((row) => {
+      const code = String(row.code || '').trim()
+      const name = String(row.name || code).trim()
+      const qty = toNullableNumber(row.qty)
+      if (!code || qty == null) return null
+      return {
+        ...row,
+        code,
+        name,
+        qty,
+        cost: toNullableNumber(row.cost),
+        price: toNullableNumber(row.price),
+        type: String(row.type || '').trim() || '股票',
+      }
+    })
+    .filter((row) => row !== null)
+}
+
+/**
+ * @param {Array<Record<string, any>>} rows
+ * @returns {string}
+ */
+function holdingsSignature(rows) {
+  const normalized = rows
+    .filter((row) => {
+      const qty = toNullableNumber(row?.qty)
+      return row && typeof row === 'object' && qty != null && qty > 0
+    })
+    .map((row) => ({
+      code: String(row.code || '').trim(),
+      qty: toNullableNumber(row.qty),
+      cost: toNullableNumber(row.cost),
+    }))
+    .sort((a, b) => a.code.localeCompare(b.code))
+  return JSON.stringify(normalized)
+}
+
+/**
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+function isWarrantRow(value) {
+  if (!value || typeof value !== 'object') return false
+  const row = /** @type {Record<string, any>} */ (value)
+  const typeText = [row.type, row.kind, row.assetType, row.instrumentType, row.category]
+    .map((v) => String(v || '').trim())
+    .filter(Boolean)
+    .join(' ')
+  return WARRANT_TYPE_RE.test(typeText)
+}
+
+/**
+ * List holdings backup logical keys for `portfolioKey` without recursively
+ * traversing unrelated large directories like `finmind-cache/` in SSD mode.
+ *
+ * @param {string} portfolioKey
+ * @returns {Promise<string[]>}
+ */
+async function listHoldingsBackupKeysForPortfolio(portfolioKey) {
+  const suffix = `-${portfolioKey}.json`
+  if (localOnly()) {
+    const dir = resolveStorageLocalDataDir()
+    const entries = await fsPromises.readdir(dir).catch((error) => {
+      if (error?.code === 'ENOENT') return []
+      throw error
+    })
+    return entries
+      .map((name) => {
+        const match = String(name).match(FLAT_HOLDINGS_BACKUP_RE)
+        if (!match) return ''
+        return `${HOLDINGS_BACKUP_PREFIX}${match[1]}/${match[2]}`
+      })
+      .filter((key) => key && key.endsWith(suffix))
+      .sort()
+      .reverse()
+  }
+  const listed = await portfolioHoldingsStore.list(HOLDINGS_BACKUP_PREFIX)
+  return (Array.isArray(listed) ? listed : [])
+    .map((item) => String(item?.key || item?.pathname || '').trim())
+    .filter((key) => key && key.endsWith(suffix))
+    .sort()
+    .reverse()
+}
+
+/**
+ * Determine when the current holdings composition last changed.
+ * Scans backup keys newest -> oldest; the first backup whose `previousHoldings`
+ * differs from current holdings marks the exact save date that produced the
+ * current book.
+ *
+ * @param {string} portfolioKey
+ * @param {Array<Record<string, any>>} currentHoldings
+ * @returns {Promise<{ date: string | null, exact: boolean }>}
+ */
+export async function resolveHoldingsLastChangedDate(portfolioKey, currentHoldings) {
+  const currentSig = holdingsSignature(currentHoldings)
+  try {
+    const keys = (await listHoldingsBackupKeysForPortfolio(portfolioKey)).slice(
+      0,
+      HOLDINGS_BACKUP_SCAN_LIMIT
+    )
+    let earliestDate = null
+    for (const key of keys) {
+      const backup = await portfolioHoldingsStore.read(key).catch(() => null)
+      if (!backup || typeof backup !== 'object') continue
+      const tsMs = backup.createdAt
+        ? Date.parse(String(backup.createdAt))
+        : parseHoldingsBackupTime(key)
+      const dateStr =
+        tsMs != null && Number.isFinite(tsMs) ? formatTaipeiDate(new Date(tsMs)) : null
+      if (dateStr && (!earliestDate || dateStr < earliestDate)) {
+        earliestDate = dateStr
+      }
+      const prevRows = Array.isArray(backup.previousHoldings) ? backup.previousHoldings : null
+      if (prevRows && holdingsSignature(prevRows) !== currentSig) {
+        return { date: dateStr, exact: Boolean(dateStr) }
+      }
+    }
+    if (earliestDate) {
+      return { date: earliestDate, exact: false }
+    }
+  } catch {
+    // Fall through to tracked-stocks metadata if backup listing fails.
+  }
+
+  try {
+    const tracked = await readTrackedStocks(portfolioKey)
+    const rawTs = tracked?.payload?.updatedAt || tracked?.payload?.lastSyncedAt || ''
+    const ms = rawTs ? Date.parse(String(rawTs)) : Number.NaN
+    if (Number.isFinite(ms)) {
+      return { date: formatTaipeiDate(new Date(ms)), exact: false }
+    }
+  } catch {
+    // Non-fatal: stale callout is simply omitted when change date is unknown.
+  }
+  return { date: null, exact: false }
+}
+
+/**
+ * Read a non-owner portfolio's holdings JSON from the local SSD store without
+ * importing `api/cron/snapshot-portfolios.js` (keeping its HTTP-outcome audit
+ * inventory clean).
+ *
+ * @param {string} portfolioKey
+ * @returns {Promise<Array<Record<string, any>>>}
+ */
+async function readScopedNonOwnerHoldings(portfolioKey) {
+  if (!localOnly()) return []
+  const dataDir = resolveStorageLocalDataDir()
+  const key = `portfolios/${portfolioKey}/holdings/latest.json`
+  const nestedPath = createNestedDataPathResolver(dataDir)(key)
+  let result = await readTextFileWithVersion(nestedPath, {
+    loggerPrefix: 'fixed-market-note-data',
+  })
+  if (!result) {
+    const flatPath = createFlatDataPathResolver(dataDir)(key)
+    result = await readTextFileWithVersion(flatPath, {
+      loggerPrefix: 'fixed-market-note-data',
+    })
+  }
+  if (!result) return []
+  try {
+    const parsed = JSON.parse(result.rawBody)
+    if (parsed?.degraded === true || !Array.isArray(parsed?.holdings)) return []
+    return parsed.holdings
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Load holdings for a portfolio without HTTP self-calls.
+ * Never mixes the owner portfolio's holdings with another portfolio.
+ *
+ * @param {string} portfolioKey
+ * @returns {Promise<{ holdings: Array<Record<string, any>>, source: string, lastChangedDate: string | null, lastChangedExact: boolean }>}
+ */
+async function loadHoldingsForPortfolio(portfolioKey) {
+  const meta = resolveMorningNotePortfolioMeta(portfolioKey)
+  if (meta.policyId === MORNING_NOTE_PORTFOLIOS.me.policyId) {
+    const raw = await portfolioHoldingsStore.read(LEGACY_HOLDINGS_KEY).catch(() => null)
+    const holdings = normalizeHoldingsList(raw)
+    if (holdings.length === 0) {
+      return {
+        holdings: [],
+        source: 'local-holdings',
+        lastChangedDate: null,
+        lastChangedExact: false,
+      }
+    }
+    const lastChanged = await resolveHoldingsLastChangedDate(portfolioKey, holdings)
+    return {
+      holdings,
+      source: 'local-holdings',
+      lastChangedDate: lastChanged.date,
+      lastChangedExact: lastChanged.exact,
+    }
+  }
+
+  // Non-owner portfolios read only their own scoped holdings key (no HTTP fetch,
+  // no sample fallback — absence returns holdings_missing).
+  const scopedRows = await readScopedNonOwnerHoldings(portfolioKey).catch(() => [])
+  const normalized = normalizeHoldingsList(scopedRows)
+  return {
+    holdings: normalized,
+    source: 'portfolio-holdings',
+    lastChangedDate: null,
+    lastChangedExact: false,
+  }
+}
+
+/**
+ * Filter daily events to `[targetDate, targetDate + rangeDays]`.
+ *
+ * @param {unknown} rawEvents
+ * @param {string} targetDate
+ * @param {number} rangeDays
+ * @returns {Array<Record<string, any>>}
+ */
+function filterUpcomingEvents(rawEvents, targetDate, rangeDays = DEFAULT_EVENT_RANGE_DAYS) {
+  if (!Array.isArray(rawEvents)) return []
+  const endDate = shiftCalendarDay(targetDate, rangeDays)
+  return rawEvents.filter((event) => {
+    if (!event || typeof event !== 'object') return false
+    const eventDate = normalizeTradingDayKey(event.date || event.eventDate || event.trackingStart)
+    if (!eventDate) return false
+    return eventDate >= targetDate && (!endDate || eventDate <= endDate)
+  })
+}
+
+/**
+ * Load all inputs needed by `buildFixedMarketNote` for a single portfolio.
+ *
+ * Returns `{ ok: false, failureCode }` ONLY when holdings or close prices are
+ * completely unavailable. Missing chips, valuations, news, or events degrade
+ * gracefully and are disclosed in the note's "這份缺什麼" block.
+ *
+ * @param {{
+ *   portfolioKey: string,
+ *   targetDate: string,
+ *   kind?: 'morning' | 'closing',
+ *   events?: Array<Record<string, any>> | null,
+ *   eventRangeDays?: number,
+ *   maxBack?: number,
+ *   logger?: { warn?: (...args: any[]) => void, info?: (...args: any[]) => void },
+ * }} params
+ */
+export async function loadFixedMarketNoteData({
+  portfolioKey,
+  targetDate,
+  kind = 'morning',
+  events = null,
+  eventRangeDays = DEFAULT_EVENT_RANGE_DAYS,
+  maxBack = DEFAULT_MAX_BACK,
+  logger = console,
+}) {
+  const normalizedTargetDate = normalizeTradingDayKey(targetDate)
+  if (!normalizedTargetDate) {
+    return {
+      ok: false,
+      failureCode: 'invalid_target_date',
+      targetDate: String(targetDate || ''),
+    }
+  }
+
+  const meta = resolveMorningNotePortfolioMeta(portfolioKey)
+  const holdingState = await loadHoldingsForPortfolio(portfolioKey)
+  if (holdingState.holdings.length === 0) {
+    return {
+      ok: false,
+      failureCode: 'holdings_missing',
+      targetDate: normalizedTargetDate,
+      portfolioKey: meta.snapshotKey,
+      complianceMode: meta.complianceMode,
+    }
+  }
+
+  const closeSeedDate =
+    kind === 'morning'
+      ? resolveLastTradingDayKey(shiftCalendarDay(normalizedTargetDate, -1))
+      : resolveLastTradingDayKey(normalizedTargetDate)
+
+  const closeWalk = await readLatestAvailableSnapshot(
+    async (date) => {
+      const snap = await readClosePrices(date)
+      return hasUsableClosePrices(snap) ? snap : null
+    },
+    closeSeedDate || normalizedTargetDate,
+    { maxBack }
+  )
+
+  if (
+    (closeWalk.status !== 'resolved' && closeWalk.status !== 'walkback-resolved') ||
+    !closeWalk.snapshot ||
+    !closeWalk.resolvedDate
+  ) {
+    logger.warn?.(
+      `[fixed-market-note-data] close_prices_missing portfolio=${meta.snapshotKey} seed=${closeSeedDate} status=${closeWalk.status}`
+    )
+    return {
+      ok: false,
+      failureCode: 'close_prices_missing',
+      targetDate: normalizedTargetDate,
+      expectedDataDate: closeSeedDate || normalizedTargetDate,
+      portfolioKey: meta.snapshotKey,
+      complianceMode: meta.complianceMode,
+    }
+  }
+
+  const dataDate = closeWalk.resolvedDate
+  const closePrices = closeWalk.snapshot.prices || {}
+  const closeIsStale = Boolean(closeSeedDate && dataDate < closeSeedDate)
+
+  // Chips snapshot: walk back from dataDate, then previous trading day before chipsDate.
+  let chips = null
+  let chipsDate = null
+  let previousChips = null
+  let previousChipsDate = null
+  try {
+    const chipsWalk = await readLatestAvailableSnapshot(
+      async (date) => {
+        const snap = await readChipsSnapshot(date)
+        return hasUsableChipsSnapshot(snap) ? snap : null
+      },
+      dataDate,
+      { maxBack }
+    )
+    if (
+      (chipsWalk.status === 'resolved' || chipsWalk.status === 'walkback-resolved') &&
+      chipsWalk.snapshot
+    ) {
+      chips = chipsWalk.snapshot.holdings || null
+      chipsDate = chipsWalk.resolvedDate
+      const prevSeed = shiftCalendarDay(chipsDate, -1)
+      if (prevSeed) {
+        const prevWalk = await readLatestAvailableSnapshot(
+          async (date) => {
+            const snap = await readChipsSnapshot(date)
+            return hasUsableChipsSnapshot(snap) ? snap : null
+          },
+          prevSeed,
+          { maxBack }
+        )
+        if (
+          (prevWalk.status === 'resolved' || prevWalk.status === 'walkback-resolved') &&
+          prevWalk.snapshot
+        ) {
+          previousChips = prevWalk.snapshot.holdings || null
+          previousChipsDate = prevWalk.resolvedDate
+        }
+      }
+    }
+  } catch {
+    logger.warn?.(`[fixed-market-note-data] chips read unavailable for ${dataDate}`)
+  }
+
+  // Valuations: read only for non-warrant held codes (computed daily at 07:15).
+  const equityCodes = Array.from(
+    new Set(
+      holdingState.holdings
+        .filter((row) => !isWarrantRow(row) && (toNullableNumber(row.qty) ?? 0) > 0)
+        .map((row) => String(row.code || '').trim())
+        .filter(Boolean)
+    )
+  )
+  /** @type {Record<string, any> | null} */
+  let valuations = null
+  if (equityCodes.length > 0) {
+    /** @type {Record<string, any>} */
+    const collected = {}
+    await Promise.all(
+      equityCodes.map(async (code) => {
+        try {
+          const snap = await readValuationSnapshot(code)
+          if (snap && typeof snap === 'object') collected[code] = snap
+        } catch {
+          // Single-stock valuation absence is disclosed in Block 9.
+        }
+      })
+    )
+    if (Object.keys(collected).length > 0) valuations = collected
+  }
+
+  // News feed
+  let newsItems = null
+  try {
+    const feed = await readNewsFeed()
+    if (feed && Array.isArray(feed.items)) {
+      newsItems = feed.items
+    }
+  } catch {
+    logger.warn?.('[fixed-market-note-data] news feed read unavailable')
+  }
+
+  // Events (caller-supplied or daily-events snapshot)
+  let resolvedEvents = []
+  /** @type {'ok' | 'empty' | 'unavailable'} */
+  let eventsStatus = 'empty'
+  if (Array.isArray(events)) {
+    resolvedEvents = filterUpcomingEvents(events, normalizedTargetDate, eventRangeDays)
+    eventsStatus = resolvedEvents.length > 0 ? 'ok' : 'empty'
+  } else {
+    try {
+      const eventSnap = await readDailyEventsSnapshot()
+      if (!eventSnap || !Array.isArray(eventSnap.events)) {
+        eventsStatus = 'unavailable'
+      } else {
+        resolvedEvents = filterUpcomingEvents(
+          eventSnap.events,
+          normalizedTargetDate,
+          eventRangeDays
+        )
+        eventsStatus = resolvedEvents.length > 0 ? 'ok' : 'empty'
+      }
+    } catch {
+      eventsStatus = 'unavailable'
+    }
+  }
+
+  return {
+    ok: true,
+    portfolioKey: meta.snapshotKey,
+    complianceMode: meta.complianceMode,
+    targetDate: normalizedTargetDate,
+    expectedDataDate: closeSeedDate || normalizedTargetDate,
+    dataDate,
+    closeDate: dataDate,
+    closeIsStale,
+    holdings: holdingState.holdings,
+    holdingsSource: holdingState.source,
+    holdingsLastChangedDate: holdingState.lastChangedDate,
+    holdingsLastChangedExact: holdingState.lastChangedExact,
+    closePrices,
+    chips,
+    chipsDate,
+    previousChips,
+    previousChipsDate,
+    valuations,
+    newsItems,
+    events: resolvedEvents,
+    eventsStatus,
+  }
+}

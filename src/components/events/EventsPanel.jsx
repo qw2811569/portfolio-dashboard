@@ -37,6 +37,7 @@ export function EventsPanel({
   calendarSourceStatus = null,
   calendarDailySnapshot = null,
   calendarAsOfDate = null,
+  calendarUncheckedDividendCodes = null,
   calendarLoading = null,
 }) {
   const subscribedSourceStatus = useEventCalendarSourceStatus()
@@ -54,6 +55,11 @@ export function EventsPanel({
   const activeUncoveredHolidayYears = hasExplicitStatus
     ? []
     : subscribedSourceStatus.uncoveredHolidayYears
+  const activeUncheckedDividendCodes = Array.isArray(calendarUncheckedDividendCodes)
+    ? calendarUncheckedDividendCodes
+    : hasExplicitStatus
+      ? []
+      : subscribedSourceStatus.uncheckedDividendCodes
   const insiderViewMode = viewMode === 'insider-compressed' || viewMode === 'insider'
   const normalizedInsiderCodes = (Array.isArray(insiderStockCodes) ? insiderStockCodes : [])
     .map((code) => String(code || '').trim())
@@ -91,6 +97,7 @@ export function EventsPanel({
     dailySnapshot: activeDailySnapshot,
     asOfDate: activeAsOfDate,
     uncoveredHolidayYears: activeUncoveredHolidayYears,
+    uncheckedDividendCodes: activeUncheckedDividendCodes,
     latestOfficialEventDate,
   })
   // Same order as the grouped list: upcoming first, expired last.

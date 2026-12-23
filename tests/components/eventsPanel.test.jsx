@@ -592,7 +592,7 @@ describe('components/EventsPanel', () => {
     expect(notice).toHaveTextContent(
       '12/25 有來源沒抓到：財政部、FinMind 除權息（3 檔有 1 檔沒抓到），其餘事件照常顯示。'
     )
-    expect(notice).toHaveTextContent('法說會沒有自動查，請看公開資訊觀測站。')
+    expect(notice).toHaveTextContent('法說會、股東會沒有自動查，請看公開資訊觀測站。')
     expect(notice).toHaveTextContent('2028 年的休市日還沒公布。')
     expect(screen.getByRole('link', { name: '公開資訊觀測站' })).toHaveAttribute(
       'href',
@@ -814,5 +814,29 @@ describe('components/EventsPanel', () => {
     const notice = screen.getByTestId('events-source-status-notice')
     expect(notice).toHaveTextContent('有來源沒抓到：FinMind 新聞。')
     expect(notice.textContent).not.toContain('其餘事件照常顯示')
+  })
+
+  it('C-fix-14 item 5: renders unchecked dividend holdings notice when N > 0 and omits it when N === 0', () => {
+    const { rerender } = render(
+      <EventsPanel
+        {...buildProps({
+          filteredEvents: [],
+          calendarUncheckedDividendCodes: ['0050', '9901'],
+        })}
+      />
+    )
+    expect(screen.getByTestId('events-source-status-notice')).toHaveTextContent(
+      '有 2 檔還沒查除權息（含 ETF）。'
+    )
+
+    rerender(
+      <EventsPanel
+        {...buildProps({
+          filteredEvents: [],
+          calendarUncheckedDividendCodes: [],
+        })}
+      />
+    )
+    expect(screen.queryByTestId('events-source-status-notice')).toBeNull()
   })
 })

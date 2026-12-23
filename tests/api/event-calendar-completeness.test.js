@@ -1082,6 +1082,69 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
     expect(resLny.payload.dailySnapshot.status).toBe('fresh')
   })
 
+  it('C-fix-14 item 5: merges uncheckedDividendCodes across batches, excludes warrants, and resets on a new cycle', async () => {
+    vi.setSystemTime(new Date('2026-12-24T19:00:00+08:00'))
+    globalThis.fetch = createFixtureFetch({ modeBySource: {}, fixtures })
+    await writeDailyEventsSnapshot({
+      generatedAt: '2026-12-24T08:10:00.000Z',
+      stockCodes: ['2330', '2317', '2454', '2308', '2881'],
+      events: [],
+      sourceStatus: { 'dgbas-calendar': { status: 'ok', count: 1 } },
+    })
+
+    const statusMod = await import('../../src/lib/eventCalendarSourceStatus.js')
+    statusMod.beginEventCalendarSourceStatusCycle()
+
+    const batch1 = createMockRes()
+    await eventCalendarHandler(
+      createMockReq({ codes: '2330,2317,2454,0050', range: '30', fast: '1' }),
+      batch1
+    )
+    const batch2 = createMockRes()
+    await eventCalendarHandler(
+      createMockReq({ codes: '2308,2881,9901,031234', range: '30', fast: '1' }),
+      batch2
+    )
+    expect(batch1.payload.uncheckedDividendCodes).toEqual(['0050'])
+    expect(batch2.payload.uncheckedDividendCodes).toEqual(['9901'])
+
+    statusMod.recordEventCalendarSourceStatus(batch1.payload)
+    statusMod.recordEventCalendarSourceStatus(batch2.payload)
+    expect(statusMod.readEventCalendarSourceStatus().uncheckedDividendCodes).toEqual([
+      '0050',
+      '9901',
+    ])
+    expect(
+      statusMod
+        .buildEventCalendarNotices(statusMod.readEventCalendarSourceStatus())
+        .some((item) => item.text === '有 2 檔還沒查除權息（含 ETF）。')
+    ).toBe(true)
+
+    // Re-running a new cycle resets before merging, so count stays 2 (never 4).
+    statusMod.beginEventCalendarSourceStatusCycle()
+    statusMod.recordEventCalendarSourceStatus(batch1.payload)
+    statusMod.recordEventCalendarSourceStatus(batch2.payload)
+    expect(statusMod.readEventCalendarSourceStatus().uncheckedDividendCodes).toEqual([
+      '0050',
+      '9901',
+    ])
+
+    // When all non-warrant holdings are covered (N === 0), no notice is shown.
+    statusMod.beginEventCalendarSourceStatusCycle()
+    const fullBatch = createMockRes()
+    await eventCalendarHandler(
+      createMockReq({ codes: '2330,2317,031234', range: '30', fast: '1' }),
+      fullBatch
+    )
+    expect(fullBatch.payload.uncheckedDividendCodes).toEqual([])
+    statusMod.recordEventCalendarSourceStatus(fullBatch.payload)
+    expect(
+      statusMod
+        .buildEventCalendarNotices(statusMod.readEventCalendarSourceStatus())
+        .some((item) => item.text.includes('還沒查除權息'))
+    ).toBe(false)
+  })
+
   it('preserves failedCount/totalCount from collectFullCalendarEvents through notice copy and cron outcome for all 3 FinMind sources', async () => {
     vi.setSystemTime(new Date('2026-12-23T20:00:00+08:00'))
     globalThis.fetch = vi.fn(async (url) => {

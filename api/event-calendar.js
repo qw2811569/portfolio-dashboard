@@ -2515,6 +2515,10 @@ export function parseRequestedCodes(codes) {
   return result
 }
 
+function isWarrantCode(code) {
+  return /^(?:0[3-8]|7[0-3])\d{4}[A-Z]?$/i.test(String(code || '').trim())
+}
+
 export async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' })
 
@@ -2611,6 +2615,27 @@ export async function handler(req, res) {
                 link: MOPS_CONFERENCE_PAGE_URL,
               },
       }
+      const snapshotCodeSet = Array.isArray(snapshot?.stockCodes)
+        ? new Set(
+            snapshot.stockCodes
+              .map((c) =>
+                String(c || '')
+                  .trim()
+                  .toUpperCase()
+              )
+              .filter(Boolean)
+          )
+        : null
+      const uncheckedDividendCodes = snapshotCodeSet
+        ? stockCodes
+            .map((c) =>
+              String(c || '')
+                .trim()
+                .toUpperCase()
+            )
+            .filter((c) => c && !isWarrantCode(c) && !snapshotCodeSet.has(c))
+        : []
+
       const dedupedEvents = addGeneratedMetadata(
         [
           ...revenueEvents,
@@ -2631,6 +2656,7 @@ export async function handler(req, res) {
         sourceStatus,
         dailySnapshot,
         snapshotDate: dailySnapshot.snapshotDate,
+        uncheckedDividendCodes,
         ...maintenanceFlags,
         generatedAt,
       })

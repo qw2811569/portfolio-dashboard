@@ -48,6 +48,8 @@ let currentDailySnapshot = null
 let currentAsOfDate = null
 /** @type {number[]} */
 let currentUncoveredHolidayYears = []
+/** @type {string[]} */
+let currentUncheckedDividendCodes = []
 /** @type {boolean} */
 let currentLoading = false
 /** @type {boolean} */
@@ -182,6 +184,7 @@ export function beginEventCalendarSourceStatusCycle() {
   currentDailySnapshot = null
   currentAsOfDate = null
   currentUncoveredHolidayYears = []
+  currentUncheckedDividendCodes = []
   currentLoading = true
   emit()
   return activeCycleToken
@@ -211,6 +214,7 @@ export function resetEventCalendarSourceStatusForPortfolio() {
   currentDailySnapshot = null
   currentAsOfDate = null
   currentUncoveredHolidayYears = []
+  currentUncheckedDividendCodes = []
   currentLoading = false
   currentHasFetched = false
   emit()
@@ -276,18 +280,33 @@ export function recordEventCalendarSourceStatus(payload) {
     )
   ).sort((a, b) => a - b)
 
+  const incomingUnchecked = Array.isArray(data.uncheckedDividendCodes)
+    ? data.uncheckedDividendCodes
+        .map((code) =>
+          String(code || '')
+            .trim()
+            .toUpperCase()
+        )
+        .filter(Boolean)
+    : []
+  const nextUncheckedDividendCodes = Array.from(
+    new Set([...currentUncheckedDividendCodes, ...incomingUnchecked])
+  ).sort()
+
   const changed =
     JSON.stringify(next) !== JSON.stringify(currentSourceStatus) ||
     maintenance !== currentFinMindMaintenance ||
     JSON.stringify(nextDailySnapshot) !== JSON.stringify(currentDailySnapshot) ||
     nextAsOfDate !== currentAsOfDate ||
-    JSON.stringify(nextUncovered) !== JSON.stringify(currentUncoveredHolidayYears)
+    JSON.stringify(nextUncovered) !== JSON.stringify(currentUncoveredHolidayYears) ||
+    JSON.stringify(nextUncheckedDividendCodes) !== JSON.stringify(currentUncheckedDividendCodes)
   if (!changed) return
   currentSourceStatus = next
   currentFinMindMaintenance = maintenance
   currentDailySnapshot = nextDailySnapshot
   currentAsOfDate = nextAsOfDate
   currentUncoveredHolidayYears = nextUncovered
+  currentUncheckedDividendCodes = nextUncheckedDividendCodes
   emit()
 }
 
@@ -298,6 +317,7 @@ export function recordEventCalendarSourceStatus(payload) {
  *   dailySnapshot: { status: string, snapshotDate: string | null, expectedTradingDay: string | null } | null,
  *   asOfDate: string | null,
  *   uncoveredHolidayYears: number[],
+ *   uncheckedDividendCodes: string[],
  *   loading: boolean,
  *   hasFetched: boolean,
  * }}
@@ -309,6 +329,7 @@ export function readEventCalendarSourceStatus() {
     dailySnapshot: currentDailySnapshot,
     asOfDate: currentAsOfDate,
     uncoveredHolidayYears: currentUncoveredHolidayYears,
+    uncheckedDividendCodes: currentUncheckedDividendCodes,
     loading: currentLoading,
     hasFetched: currentHasFetched,
   }
@@ -322,6 +343,7 @@ export function readEventCalendarSourceStatus() {
  *   dailySnapshot?: { status?: string, snapshotDate?: string | null } | null,
  *   asOfDate?: string | null,
  *   uncoveredHolidayYears?: number[],
+ *   uncheckedDividendCodes?: string[],
  *   latestOfficialEventDate?: string | null,
  * }} input
  * @returns {Array<{ key: string, text: string, linkText?: string, linkHref?: string, suffix?: string }>}
@@ -332,6 +354,7 @@ export function buildEventCalendarNotices({
   dailySnapshot = null,
   asOfDate = null,
   uncoveredHolidayYears = [],
+  uncheckedDividendCodes = [],
   latestOfficialEventDate = null,
 } = {}) {
   const notices = []
@@ -405,12 +428,30 @@ export function buildEventCalendarNotices({
       const safeHref = /^https?:\/\//i.test(mopsHref) ? mopsHref : MOPS_CONFERENCE_URL
       notices.push({
         key: 'mops-not-checked',
-        text: '法說會沒有自動查，請看',
+        text: '法說會、股東會沒有自動查，請看',
         linkText: '公開資訊觀測站',
         linkHref: safeHref,
         suffix: '。',
       })
     }
+  }
+
+  const uncheckedCodes = Array.from(
+    new Set(
+      (Array.isArray(uncheckedDividendCodes) ? uncheckedDividendCodes : [])
+        .map((code) =>
+          String(code || '')
+            .trim()
+            .toUpperCase()
+        )
+        .filter(Boolean)
+    )
+  )
+  if (uncheckedCodes.length > 0) {
+    notices.push({
+      key: 'dividend-unchecked',
+      text: `有 ${uncheckedCodes.length} 檔還沒查除權息（含 ETF）。`,
+    })
   }
 
   const holidayYearsFromStatus = Array.isArray(sourceStatus?.['market-holidays']?.uncoveredYears)
@@ -453,6 +494,7 @@ export function formatFailedEventSourcesNotice(
     dailySnapshot = null,
     asOfDate = null,
     uncoveredHolidayYears = [],
+    uncheckedDividendCodes = [],
     latestOfficialEventDate = null,
   } = {}
 ) {
@@ -462,6 +504,7 @@ export function formatFailedEventSourcesNotice(
     dailySnapshot,
     asOfDate,
     uncoveredHolidayYears,
+    uncheckedDividendCodes,
     latestOfficialEventDate,
   })
     .map((item) => `${item.text}${item.linkText || ''}${item.suffix || ''}`)
@@ -480,6 +523,7 @@ export function __resetEventCalendarSourceStatusForTests() {
   currentDailySnapshot = null
   currentAsOfDate = null
   currentUncoveredHolidayYears = []
+  currentUncheckedDividendCodes = []
   currentLoading = false
   currentHasFetched = false
   activeCycleToken = 0

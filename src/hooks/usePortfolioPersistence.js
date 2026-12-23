@@ -293,12 +293,12 @@ export function usePortfolioPersistence({
           canCommit: () => isImportEpochCurrent(epoch),
         })
         if (!isImportEpochCurrent(epoch)) return
-        if (result.status === 'saved' || result.status === 'clean') {
+        if (result?.status === 'saved' || result?.status === 'clean') {
           publishHoldingsCloudSyncStatus(activePortfolioId, 'saved')
           if (isCurrentHoldingsSyncPortfolio()) markCloudSyncCompleted()
-        } else if (result.status === 'conflict') {
+        } else if (result?.status === 'conflict') {
           publishHoldingsCloudSyncStatus(activePortfolioId, 'blocked')
-        } else if (result.status === 'deferred') {
+        } else if (result?.status !== 'superseded') {
           publishHoldingsCloudSyncStatus(activePortfolioId, 'failed')
         }
       }
@@ -353,6 +353,7 @@ export function usePortfolioPersistence({
     const currentHash = stableHashHoldingsForCloudSync(holdings)
     const syncMeta = readHoldingsSyncMeta(activePortfolioId)
     const baseline = baselineMap.get(activePortfolioId)
+    const immediate = consumeImmediateHoldingsCloudSave(activePortfolioId)
 
     if (syncMeta?.conflict) setHoldingsSyncConflict(syncMeta.conflict)
 
@@ -365,39 +366,41 @@ export function usePortfolioPersistence({
       baselineMap.set(activePortfolioId, currentHash)
       setHoldingsSyncConflict(null)
       savePortfolioData(activePortfolioId, PORTFOLIO_ALIAS_TO_SUFFIX.holdings, holdings)
+      if (immediate) publishHoldingsCloudSyncStatus(activePortfolioId, 'saved')
       return
     }
 
-    if (Array.isArray(holdings) && holdings.length === 0) {
-      // Capture empty baseline so that the user adding their first holding from
-      // an empty portfolio is recognized as a mutation (not first hydration).
+    if (!immediate) {
+      if (Array.isArray(holdings) && holdings.length === 0) {
+        // Capture empty baseline so that the user adding their first holding from
+        // an empty portfolio is recognized as a mutation (not first hydration).
+        if (baseline === undefined) {
+          baselineMap.set(activePortfolioId, currentHash)
+          savePortfolioData(activePortfolioId, PORTFOLIO_ALIAS_TO_SUFFIX.holdings, holdings)
+          if (syncMeta?.dirty && !syncMeta.conflict) scheduleHoldingsCloudSave(holdings)
+          return
+        }
+      }
+
       if (baseline === undefined) {
+        // First holdings observed for this portfolio in this session → capture
+        // baseline and skip cloud save. Real user mutations will diverge from
+        // this hash and trigger save below.
         baselineMap.set(activePortfolioId, currentHash)
         savePortfolioData(activePortfolioId, PORTFOLIO_ALIAS_TO_SUFFIX.holdings, holdings)
         if (syncMeta?.dirty && !syncMeta.conflict) scheduleHoldingsCloudSave(holdings)
         return
       }
-    }
-
-    if (baseline === undefined) {
-      // First holdings observed for this portfolio in this session → capture
-      // baseline and skip cloud save. Real user mutations will diverge from
-      // this hash and trigger save below.
-      baselineMap.set(activePortfolioId, currentHash)
-      savePortfolioData(activePortfolioId, PORTFOLIO_ALIAS_TO_SUFFIX.holdings, holdings)
-      if (syncMeta?.dirty && !syncMeta.conflict) scheduleHoldingsCloudSave(holdings)
-      return
-    }
-    if (baseline === currentHash) {
-      savePortfolioData(activePortfolioId, PORTFOLIO_ALIAS_TO_SUFFIX.holdings, holdings)
-      return
+      if (baseline === currentHash) {
+        savePortfolioData(activePortfolioId, PORTFOLIO_ALIAS_TO_SUFFIX.holdings, holdings)
+        return
+      }
     }
 
     baselineMap.set(activePortfolioId, currentHash)
     const dirtyMeta = markHoldingsSyncDirty(activePortfolioId, holdings)
     setHoldingsSyncConflict(dirtyMeta.conflict)
     savePortfolioData(activePortfolioId, PORTFOLIO_ALIAS_TO_SUFFIX.holdings, holdings)
-    const immediate = consumeImmediateHoldingsCloudSave(activePortfolioId)
     if (!dirtyMeta.conflict) scheduleHoldingsCloudSave(holdings, { immediate })
     else if (immediate) publishHoldingsCloudSyncStatus(activePortfolioId, 'blocked')
   }, [

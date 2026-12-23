@@ -802,6 +802,145 @@ describe('hooks/usePortfolioPersistence.js', () => {
     }
   })
 
+  it('C-fix-12 item 2: trade apply when baseline is undefined sends within 1s and resolves to saved', async () => {
+    vi.useFakeTimers()
+    __resetHoldingsCloudSyncRuntimeForTests()
+    try {
+      const props = createPersistenceProps({
+        holdings: markSeedFallbackHoldings([
+          { code: '2330', name: '台積電', qty: 1000, cost: 900 },
+        ]),
+        cloudSyncStateRef: { current: { enabled: true, syncedAt: 0 } },
+      })
+      global.fetch = vi.fn(async (input, init) => {
+        if (String(input) === '/api/brain') {
+          const body = JSON.parse(init.body)
+          if (body.action === 'load-holdings') {
+            return { ok: true, status: 200, json: async () => ({ holdings: [], version: null }) }
+          }
+          if (body.action === 'save-holdings') {
+            return { ok: true, status: 200, json: async () => ({ ok: true, version: 'cloud-v1' }) }
+          }
+        }
+        return { ok: true, json: async () => ({ ok: true }) }
+      })
+
+      const { rerender } = renderHook((p) => usePortfolioPersistence(p), { initialProps: props })
+      requestImmediateHoldingsCloudSave('me')
+      expect(getHoldingsCloudSyncStatus('me')).toBe('saving')
+      rerender({ ...props, holdings: [{ code: '2330', name: '台積電', qty: 1500, cost: 920 }] })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500)
+      })
+
+      const saveCalls = global.fetch.mock.calls.filter(([url, init]) => {
+        if (String(url) !== '/api/brain') return false
+        return JSON.parse(init.body).action === 'save-holdings'
+      })
+      expect(saveCalls).toHaveLength(1)
+      expect(getHoldingsCloudSyncStatus('me')).toBe('saved')
+    } finally {
+      __resetHoldingsCloudSyncRuntimeForTests()
+    }
+  })
+
+  it('C-fix-12 item 2: trade apply with unchanged holdings does not send and resolves to saved', async () => {
+    vi.useFakeTimers()
+    __resetHoldingsCloudSyncRuntimeForTests()
+    try {
+      const initialHoldings = [{ code: '2330', name: '台積電', qty: 1000, cost: 900 }]
+      const props = createPersistenceProps({
+        holdings: initialHoldings,
+        cloudSyncStateRef: { current: { enabled: true, syncedAt: 0 } },
+      })
+      seedHoldingsSyncMeta(initialHoldings)
+      global.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ ok: true }) }))
+
+      const { rerender } = renderHook((p) => usePortfolioPersistence(p), { initialProps: props })
+      requestImmediateHoldingsCloudSave('me')
+      expect(getHoldingsCloudSyncStatus('me')).toBe('saving')
+      rerender({ ...props, holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900 }] })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500)
+      })
+
+      expect(global.fetch.mock.calls.filter(([url]) => String(url) === '/api/brain')).toHaveLength(
+        0
+      )
+      expect(getHoldingsCloudSyncStatus('me')).toBe('saved')
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20000)
+      })
+      expect(global.fetch.mock.calls.filter(([url]) => String(url) === '/api/brain')).toHaveLength(
+        0
+      )
+    } finally {
+      __resetHoldingsCloudSyncRuntimeForTests()
+    }
+  })
+
+  it('C-fix-12 item 2: non-trade first read does not send save-holdings', async () => {
+    vi.useFakeTimers()
+    __resetHoldingsCloudSyncRuntimeForTests()
+    try {
+      const props = createPersistenceProps({
+        holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900 }],
+        cloudSyncStateRef: { current: { enabled: true, syncedAt: 0 } },
+      })
+      global.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ ok: true }) }))
+
+      renderHook(() => usePortfolioPersistence(props))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(25000)
+      })
+
+      expect(global.fetch.mock.calls.filter(([url]) => String(url) === '/api/brain')).toHaveLength(
+        0
+      )
+    } finally {
+      __resetHoldingsCloudSyncRuntimeForTests()
+    }
+  })
+
+  it('C-fix-12 item 2: trade apply with existing conflict and unchanged hash resolves to blocked', async () => {
+    vi.useFakeTimers()
+    __resetHoldingsCloudSyncRuntimeForTests()
+    try {
+      const initialHoldings = [{ code: '2330', name: '台積電', qty: 1000, cost: 900 }]
+      const props = createPersistenceProps({
+        holdings: initialHoldings,
+        cloudSyncStateRef: { current: { enabled: true, syncedAt: 0 } },
+      })
+      writeHoldingsSyncMeta('me', {
+        ...createCleanHoldingsSyncMeta('cloud-v1', initialHoldings),
+        dirty: true,
+        conflict: {
+          kind: 'concurrent',
+          cloudVersion: 'cloud-v2',
+          cloudFingerprint: 'other-cloud',
+          detectedAt: '2026-12-24T01:00:00.000Z',
+        },
+      })
+      global.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ ok: true }) }))
+
+      const { rerender } = renderHook((p) => usePortfolioPersistence(p), { initialProps: props })
+      requestImmediateHoldingsCloudSave('me')
+      expect(getHoldingsCloudSyncStatus('me')).toBe('saving')
+      rerender({ ...props, holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900 }] })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500)
+      })
+
+      expect(global.fetch.mock.calls.filter(([url]) => String(url) === '/api/brain')).toHaveLength(
+        0
+      )
+      expect(getHoldingsCloudSyncStatus('me')).toBe('blocked')
+    } finally {
+      __resetHoldingsCloudSyncRuntimeForTests()
+    }
+  })
+
   it('does not persist seed fallback holdings to local storage or cloud', async () => {
     vi.useFakeTimers()
 

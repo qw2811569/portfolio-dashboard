@@ -4,6 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { snapshotPortfolioStateStore } from '../../api/_lib/snapshot-portfolio-state-store.js'
+import { DAILY_SNAPSHOT_COLD_RETENTION_DAYS } from '../../api/_lib/daily-snapshot.js'
 import {
   readBenchmarkSnapshot,
   writeBenchmarkSnapshotStore,
@@ -1512,6 +1513,65 @@ describe('snapshot-worker', () => {
     expect(logger.info).toHaveBeenCalledWith(
       '[snapshot-worker] purged 0 daily snapshot artifact(s) older than 30 days; 1 failed'
     )
+  })
+
+  it('keeps 200-day-old daily snapshots by default when keepDays is omitted and still purges them when keepDays is 90', async () => {
+    const oldKey = 'snapshot/localStorage-checkpoint/2026-06-07.json'
+    const todayKey = 'snapshot/localStorage-checkpoint/2026-12-24.json'
+    const blobs = new Map([
+      [oldKey, '{}'],
+      [todayKey, '{}'],
+    ])
+    const listImpl = vi.fn(async ({ prefix = '' }) => ({
+      blobs: Array.from(blobs.keys())
+        .filter((pathname) => pathname.startsWith(prefix))
+        .map((pathname) => ({ pathname })),
+      cursor: null,
+    }))
+    const delImpl = vi.fn(async (target) => {
+      const keys = Array.isArray(target) ? target : [target]
+      for (const key of keys) blobs.delete(key)
+    })
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+    const now = new Date('2026-12-24T22:10:00+08:00')
+
+    const defaultResult = await purgeExpiredDailySnapshots({
+      now,
+      token: 'blob-token',
+      listImpl,
+      delImpl,
+      logger,
+    })
+
+    expect(defaultResult).toMatchObject({
+      dryRun: false,
+      keepDays: DAILY_SNAPSHOT_COLD_RETENTION_DAYS,
+      deletedCount: 0,
+      deletedPathnames: [],
+    })
+    expect(delImpl).toHaveBeenCalledTimes(0)
+    expect(blobs.has(oldKey)).toBe(true)
+    expect(blobs.has(todayKey)).toBe(true)
+    expect(DAILY_SNAPSHOT_COLD_RETENTION_DAYS).toBe(3650)
+
+    const explicitResult = await purgeExpiredDailySnapshots({
+      now,
+      token: 'blob-token',
+      keepDays: 90,
+      listImpl,
+      delImpl,
+      logger,
+    })
+
+    expect(explicitResult).toMatchObject({
+      dryRun: false,
+      keepDays: 90,
+      deletedCount: 1,
+      deletedPathnames: [oldKey],
+    })
+    expect(delImpl).toHaveBeenCalledTimes(1)
+    expect(blobs.has(oldKey)).toBe(false)
+    expect(blobs.has(todayKey)).toBe(true)
   })
 
   // Codex review R2 blocker #3. The previous attempt tested writeCanonicalPortfolioSnapshots' own

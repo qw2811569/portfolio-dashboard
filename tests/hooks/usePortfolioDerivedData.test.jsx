@@ -415,6 +415,34 @@ describe('usePortfolioDerivedData', () => {
       })
     })
 
+    it('does not lend the package day to an unconfirmed watchlist quote', () => {
+      const { result } = renderHook(() =>
+        usePortfolioDerivedData(
+          defaultProps({
+            watchlist: [
+              {
+                code: '2454',
+                name: '聯發科',
+                currentPrice: 1200,
+                target: 1150,
+                asOf: '2026-04-01',
+              },
+            ],
+            marketPriceCache: {
+              marketDate: '2026-04-04',
+              prices: { 2454: { price: 1300, yesterday: 1200, unconfirmed: true } },
+            },
+          })
+        )
+      )
+
+      expect(result.current.W[0]).toMatchObject({
+        currentPrice: 1200,
+        asOf: '2026-04-01',
+        priceSource: 'manual',
+      })
+    })
+
     it('F-#92: a no-quote watchlist row stays canonical and marks its saved price as manual/stale', () => {
       const { result } = renderHook(() =>
         usePortfolioDerivedData(

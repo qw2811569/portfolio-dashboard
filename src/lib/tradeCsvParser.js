@@ -1,10 +1,12 @@
 // @ts-check
 
 import { todayStorageDate } from './datetime.js'
+import { toNullableNumber } from './numericUtils.js'
 import {
   normalizeTradeDate,
   normalizeTradeNumber,
   normalizeTradeParseResult,
+  parseOptionalTradeNumber,
   readTradeDirection,
 } from './tradeParseUtils.js'
 import { describeNotFilled, isNotFilledNote, saysNotFilled } from './tradeFillStatus.js'
@@ -199,7 +201,7 @@ export function parseDelimitedRows(text) {
  * a time only, and 張數 may stand next to 零股股數.
  *
  * @param {string[]} headerRow
- * @returns {Record<string, number> & { dates?: number[], quantities?: number[] }}
+ * @returns {Record<string, number> & { dates?: number[], times?: number[], quantities?: number[] }}
  */
 export function buildTradeColumns(headerRow) {
   const found = headerRow
@@ -212,6 +214,7 @@ export function buildTradeColumns(headerRow) {
   return {
     ...columns,
     ...(columns.date == null ? {} : { dates: all('date') }),
+    ...(columns.time == null ? {} : { times: all('time') }),
     ...(columns.qty == null ? {} : { quantities: all('qty') }),
   }
 }
@@ -358,6 +361,45 @@ function readRowDate(row, columns) {
   return cells.find((cell) => !/^\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(cell)) ?? ''
 }
 
+function extractTimeText(cell) {
+  const match = normalizeText(cell).match(
+    /(?<![\d:])(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(?![\d:])/
+  )
+  if (!match) return ''
+  const hour = toNullableNumber(match[1])
+  const minute = toNullableNumber(match[2])
+  const second = match[3] == null ? 0 : toNullableNumber(match[3])
+  if (
+    hour == null ||
+    minute == null ||
+    second == null ||
+    hour < 0 ||
+    hour > 23 ||
+    minute < 0 ||
+    minute > 59 ||
+    second < 0 ||
+    second > 59
+  ) {
+    return ''
+  }
+  const hhmm = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+  if (match[3] == null) return hhmm
+  const ss = String(second).padStart(2, '0')
+  return match[4] ? `${hhmm}:${ss}.${match[4]}` : `${hhmm}:${ss}`
+}
+
+function readRowTime(row, columns, headerRow) {
+  const candidateIndexes = [
+    ...(columns.times ?? []),
+    ...(columns.dates ?? []).filter((index) => !/委託/.test(normalizeText(headerRow[index]))),
+  ]
+  for (const index of candidateIndexes) {
+    const time = extractTimeText(row[index])
+    if (time) return time
+  }
+  return ''
+}
+
 function pushWarning(
   rowWarnings,
   { sourceIndex, sourceRowId, code, name, issues, errorCode = '' }
@@ -430,15 +472,16 @@ export function parseTradeTableRow({ record, sourceIndex, columns, headerRow, ro
     qtyUnit: quantity.unit ? 'shares' : '',
     price,
     date: readRowDate(row, columns),
+    time: readRowTime(row, columns, headerRow),
     confidence: direction.needsActionConfirmation ? 'low' : 'high',
     needsActionConfirmation: direction.needsActionConfirmation,
   }
-  const fee = readCell(row, columns, 'fee')
-  const tax = readCell(row, columns, 'tax')
-  const amount = readCell(row, columns, 'amount')
-  if (fee) trade.fee = normalizeTradeNumber(fee)
-  if (tax) trade.tax = normalizeTradeNumber(tax)
-  if (amount) trade.amount = normalizeTradeNumber(amount)
+  const fee = parseOptionalTradeNumber(readCell(row, columns, 'fee'))
+  const tax = parseOptionalTradeNumber(readCell(row, columns, 'tax'))
+  const amount = parseOptionalTradeNumber(readCell(row, columns, 'amount'))
+  if (fee != null) trade.fee = fee
+  if (tax != null) trade.tax = tax
+  if (amount != null) trade.amount = amount
   return trade
 }
 

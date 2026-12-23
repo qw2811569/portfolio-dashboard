@@ -129,6 +129,42 @@ function label(code, known) {
   return [code, nameOf(code, known)].filter(Boolean).join(' ')
 }
 
+/** @param {string} code @param {TradeKnowledge} known */
+export function resolveKnownTradeName(code, known) {
+  return nameOf(text(code).toUpperCase(), known)
+}
+
+/**
+ * Parse a YYYY-MM-DD / YYYY/MM/DD / YYYYMMDD date including years 1..1899 so
+ * keyboard-typed partial years (0002-12-23) and ROC years typed in a 4-digit
+ * input (0115-12-23) are preserved honestly instead of silently collapsing to
+ * missing / today.
+ *
+ * @param {unknown} value
+ * @returns {string | null}
+ */
+function parseRawCalendarDate(value) {
+  const raw = text(value)
+  if (!raw) return null
+  const match = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/) ?? raw.match(/^(\d{4})(\d{2})(\d{2})$/)
+  if (!match) return null
+  const year = toNullableNumber(match[1])
+  const month = toNullableNumber(match[2])
+  const day = toNullableNumber(match[3])
+  if (year == null || month == null || day == null) return null
+  if (year < 1 || month < 1 || month > 12 || day < 1 || day > 31) return null
+  const probe = new Date(0)
+  probe.setUTCFullYear(year, month - 1, day)
+  if (
+    probe.getUTCFullYear() !== year ||
+    probe.getUTCMonth() !== month - 1 ||
+    probe.getUTCDate() !== day
+  ) {
+    return null
+  }
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+}
+
 /** @param {any} row @param {TradeKnowledge} known */
 function checkCode(row, known) {
   const code = text(row.code).toUpperCase()
@@ -208,8 +244,8 @@ function isSurelyShares(row, qty, heldQty) {
   return row.action === '賣出' && qty <= heldQty && qty * 1000 > heldQty
 }
 
-/** @param {any} row @param {number} heldQty */
-function checkQuantity(row, heldQty) {
+/** @param {any} row @param {number} heldQty @param {number} [laterSameDayBuyQty] */
+function checkQuantity(row, heldQty, laterSameDayBuyQty = 0) {
   const qty = positive(row.qty)
   if (qty == null) return []
   const problems = []
@@ -218,7 +254,11 @@ function checkQuantity(row, heldQty) {
   }
   if (!Number.isInteger(qty)) problems.push(`股數 ${figure(qty)} 不是整數`)
   if (row.action === '賣出' && qty > heldQty) {
-    problems.push(`賣出 ${figure(qty)} 股，比持有的 ${figure(heldQty)} 股多，${REFUSED_LATER}`)
+    const orderHint =
+      laterSameDayBuyQty > 0 && heldQty + laterSameDayBuyQty >= qty
+        ? `（同日後面有買進 ${figure(laterSameDayBuyQty)} 股，可能是順序把賣出排在買進前面，若實際是先買後賣請把買進排在前面或補上成交時間）`
+        : ''
+    problems.push(`賣出 ${figure(qty)} 股，比持有的 ${figure(heldQty)} 股多${orderHint}，${REFUSED_LATER}`)
   }
   return problems
 }
@@ -226,6 +266,13 @@ function checkQuantity(row, heldQty) {
 /** @param {string} day @param {TradeKnowledge} known */
 function checkDay(day, known) {
   const shown = day.replaceAll('-', '/')
+  const year = toNullableNumber(day.slice(0, 4)) ?? 0
+  if (year < 1900) {
+    if (year >= 1 && year <= 300) {
+      return [`成交日 ${shown} 不是西元年（民國 ${year} 年請改填 ${year + 1911}），${REFUSED_LATER}`]
+    }
+    return [`成交日 ${shown} 年份無效，請填西元年，${REFUSED_LATER}`]
+  }
   if (day > known.today) return [`成交日 ${shown} 還沒到`]
   if (day < EARLIEST_DAY) return [`成交日 ${shown} 太早，請核對年份`]
   if (isTradingDay(day)) return []
@@ -253,7 +300,14 @@ function checkDate(row, day, known) {
 export function checkAssumedDate(rows, known) {
   const undated = rows.filter((row) => row?.dateAssumed && isApplicableTradeRow(row))
   if (undated.length === 0) return null
-  const day = normalizeTradingDayKey(undated[0].date) ?? known.today
+  const rawDate = text(undated[0].date)
+  const day = parseRawCalendarDate(rawDate)
+  if (!day) {
+    return {
+      date: rawDate,
+      problems: [`有 ${undated.length} 筆沒寫成交日，空白會先當成今天 ${known.today.replaceAll('-', '/')}`],
+    }
+  }
   const shown = `${day === known.today ? '今天 ' : ' '}${day.replaceAll('-', '/')}`
   return {
     date: day,
@@ -274,18 +328,23 @@ function checkAmount(row) {
  *
  * @param {any} row
  * @param {TradeKnowledge} known
- * @param {{ heldQty?: number, readerIssues?: string[] }} [context] shares held right before this trade,
+ * @param {{ heldQty?: number, laterSameDayBuyQty?: number, readerIssues?: string[] }} [context] shares held right before this trade,
  *   and what the reader itself said about the row
  * @returns {string[]}
  */
-export function checkTradeRow(row, known, { heldQty, readerIssues = [] } = {}) {
-  const day = normalizeTradingDayKey(row?.date)
+export function checkTradeRow(
+  row,
+  known,
+  { heldQty, laterSameDayBuyQty = 0, readerIssues = [] } = {}
+) {
+  const day = parseRawCalendarDate(row?.date)
+  const comparableDay = normalizeTradingDayKey(row?.date)
   const held = heldQty ?? known.heldQty.get(text(row?.code)) ?? 0
   const problems = [
     ...readerIssues.filter((issue) => !SETTLED_HERE.has(issue)),
     ...checkCode(row, known),
-    ...checkQuantity(row, held),
-    ...checkPrice(row, day, known),
+    ...checkQuantity(row, held, laterSameDayBuyQty),
+    ...checkPrice(row, comparableDay, known),
     ...checkAmount(row),
     ...checkDate(row, day, known),
   ]
@@ -310,13 +369,29 @@ export function checkTradeRows(rows, known, rowWarnings = []) {
   const running = new Map(known.heldQty)
   /** @type {Map<any, string[]>} */
   const found = new Map()
-  for (const row of /** @type {any[]} */ (sortTradeDraftsChronologically(rows))) {
+  const ordered = /** @type {any[]} */ (sortTradeDraftsChronologically(rows))
+  for (let orderIndex = 0; orderIndex < ordered.length; orderIndex += 1) {
+    const row = ordered[orderIndex]
     const code = text(row?.code)
+    const rowDay = parseRawCalendarDate(row?.date)
     const heldQty = running.get(code) ?? 0
+    const laterSameDayBuyQty =
+      row?.action === '賣出' && rowDay
+        ? ordered
+            .slice(orderIndex + 1)
+            .filter(
+              (later) =>
+                text(later?.code) === code &&
+                parseRawCalendarDate(later?.date) === rowDay &&
+                later?.action === '買進' &&
+                isApplicableTradeRow(later)
+            )
+            .reduce((sum, later) => sum + (positive(later?.qty) ?? 0), 0)
+        : 0
     const readerIssues = rowWarnings
       .filter((warning) => warning?.sourceRowId && warning.sourceRowId === row?.sourceRowId)
       .flatMap((warning) => warning.issues ?? [])
-    found.set(row, checkTradeRow(row, known, { heldQty, readerIssues }))
+    found.set(row, checkTradeRow(row, known, { heldQty, laterSameDayBuyQty, readerIssues }))
     const qty = isApplicableTradeRow(row) ? (positive(row.qty) ?? 0) : 0
     if (row?.action === '買進') running.set(code, heldQty + qty)
     if (row?.action === '賣出' && qty <= heldQty) running.set(code, heldQty - qty)
@@ -359,7 +434,7 @@ export function isTradeRowSettled(row, problems) {
  * @param {TradeKnowledge} known
  */
 export function describeTradeRow(row, known) {
-  const day = normalizeTradingDayKey(row?.date) ?? known.today
+  const day = parseRawCalendarDate(row?.date) ?? known.today
   const isThisYear = day.slice(0, 4) === known.today.slice(0, 4)
   const shownDay = day.slice(isThisYear ? 5 : 0).replaceAll('-', '/')
   const code = text(row?.code)

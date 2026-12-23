@@ -224,7 +224,7 @@ describe('lib/tradeParser', () => {
         ).trades[0]
       ).toMatchObject({
         date: '2026/12/18',
-        time: '09:05',
+        time: '09:05:12',
         action: '賣出',
         qty: 1000,
         price: 950,
@@ -826,6 +826,59 @@ describe('lib/tradeParser', () => {
       qty: 2,
       price: 1250,
       date: '2026/06/13',
+    })
+  })
+
+  it('A-2: retains full HH:MM:SS timestamps from pasted text, CSV, and Tab tables', () => {
+    const textParsed = parseTradesFromText(
+      [
+        '2026/12/23 13:00:05 買進 2330 台積電 1000股 110元',
+        '2026/12/23 09:05:01 賣出 2330 台積電 1000股 120元',
+      ].join('\n'),
+      { fallbackDate: '2026/12/23' }
+    )
+    expect(textParsed.trades.map((t) => t.time)).toEqual(['13:00:05', '09:05:01'])
+
+    const csvParsed = parseTradeCsv(
+      [
+        '成交日期,成交時間,代號,名稱,買賣,股數,成交價',
+        '2026/12/23,13:00:05,2330,台積電,買進,1000,110',
+        '2026/12/23,09:05:01,2330,台積電,賣出,1000,120',
+      ].join('\n'),
+      { fallbackDate: '2026/12/23' }
+    )
+    expect(csvParsed.trades.map((t) => ({ date: t.date, time: t.time }))).toEqual([
+      { date: '2026/12/23', time: '13:00:05' },
+      { date: '2026/12/23', time: '09:05:01' },
+    ])
+
+    const tabParsed = parseTradesFromText(
+      [
+        '成交日期\t時間\t代號\t名稱\t買賣\t股數\t成交價',
+        '2026/12/23\t13:00:05\t2330\t台積電\t買進\t1000\t110',
+        '2026/12/23\t09:05:01\t2330\t台積電\t賣出\t1000\t120',
+      ].join('\n'),
+      { fallbackDate: '2026/12/23' }
+    )
+    expect(tabParsed.trades.map((t) => ({ date: t.date, time: t.time }))).toEqual([
+      { date: '2026/12/23', time: '13:00:05' },
+      { date: '2026/12/23', time: '09:05:01' },
+    ])
+  })
+
+  it('Minor 6: keeps placeholder dashes in CSV amount/fee/tax columns as null, not 0', () => {
+    const parsed = parseTradeCsv(
+      [
+        '成交日期,代號,名稱,買賣,股數,成交價,手續費,交易稅,成交金額',
+        '2026/12/23,2330,台積電,買進,1000,110,--,-,--',
+      ].join('\n'),
+      { fallbackDate: '2026/12/23' }
+    )
+    expect(parsed.trades[0]).toMatchObject({
+      code: '2330',
+      amount: null,
+      fee: null,
+      tax: null,
     })
   })
 })

@@ -1839,4 +1839,188 @@ describe('components/TradeWizard', () => {
 
     expect(screen.getByTestId('location-path')).toHaveTextContent('/portfolio/me/log')
   })
+
+  describe('PD-63: A-1 audit split outcome & timeout, A-2 same-day order, and minors 1-5', () => {
+    const parseText = (value) => {
+      fireEvent.change(screen.getByTestId('trade-wizard-text-input'), { target: { value } })
+      fireEvent.click(screen.getByTestId('trade-wizard-parse-text-btn'))
+    }
+
+    function PD63Host({
+      onChange = vi.fn(),
+      held = [{ code: '2330', name: '台積電', qty: 1000, cost: 100, price: 115 }],
+      toSlashDate = () => '2026/12/23',
+      marketQuotes = { 2330: { price: 115, name: '台積電' }, 2303: { price: 50, name: '聯電' } },
+    }) {
+      const [holdings, setHoldings] = useState(held)
+      const [tradeLog, setTradeLog] = useState([])
+      useEffect(() => onChange({ holdings, tradeLog }), [holdings, onChange, tradeLog])
+      return (
+        <TradeWizard
+          portfolioId="me"
+          holdings={holdings}
+          tradeLog={tradeLog}
+          setHoldings={setHoldings}
+          setTradeLog={setTradeLog}
+          marketQuotes={marketQuotes}
+          toSlashDate={toSlashDate}
+          disclaimerAckedAt={ACKED_AT}
+        />
+      )
+    }
+
+    it('A-1: Step 4 warns not to re-upload when audit save fails', () => {
+      render(
+        <TradeWizardStep4Apply
+          portfolioId="me"
+          result={{ entries: [{ code: '2330' }], applied: true, auditSaved: false, retryable: true }}
+          onReset={vi.fn()}
+        />
+      )
+
+      const auditWarning = screen.getByTestId('trade-audit-unsaved')
+      expect(auditWarning).toHaveTextContent('部位和日誌已經存好，不用再上傳；再上傳會重複計算')
+      expect(auditWarning).not.toHaveTextContent('再上傳一次')
+    })
+
+    it('A-1: leaves 套用中 after 10s audit timeout without ever claiming 整批尚未套用', async () => {
+      vi.useFakeTimers()
+      const onChange = vi.fn()
+      global.fetch = vi.fn(() => new Promise(() => {}))
+
+      render(<PD63Host onChange={onChange} />)
+      parseText('2026/12/23 買進 2330 台積電 1000股 110元')
+      checkRowsAndPreview()
+      fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+
+      expect(screen.getByTestId('trade-confirm-btn')).toHaveTextContent('套用中...')
+      expect(screen.queryByTestId('trade-apply-row-errors')).not.toBeInTheDocument()
+      expect(document.body.textContent).not.toContain('整批尚未套用')
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000)
+      })
+
+      expect(screen.getByTestId('trade-wizard-applied')).toBeInTheDocument()
+      const auditWarning = screen.getByTestId('trade-audit-unsaved')
+      expect(auditWarning).toHaveTextContent('部位和日誌已經存好，不用再上傳；再上傳會重複計算')
+      expect(auditWarning).not.toHaveTextContent('再上傳一次')
+      expect(onChange.mock.lastCall[0].holdings[0]).toMatchObject({
+        code: '2330',
+        qty: 2000,
+        cost: 105,
+      })
+      expect(onChange.mock.lastCall[0].tradeLog).toHaveLength(1)
+    })
+
+    it('A-2: shows pasted-order notice when same-day buy/sell lacks time, and hides it when both have time', async () => {
+      const onChange = vi.fn()
+      const { unmount } = render(<PD63Host onChange={onChange} />)
+      parseText(
+        [
+          '2026/12/23 買進 2330 台積電 1000股 110元',
+          '2026/12/23 賣出 2330 台積電 1000股 120元',
+        ].join('\n')
+      )
+      expect(screen.getByTestId('trade-same-day-order-note')).toHaveTextContent('照貼上的順序算')
+      checkRowsAndPreview()
+      expect(screen.getByTestId('trade-preview-same-day-order-note')).toHaveTextContent(
+        '照貼上的順序算'
+      )
+      unmount()
+
+      const onChangeTimed = vi.fn()
+      render(<PD63Host onChange={onChangeTimed} />)
+      parseText(
+        [
+          '2026/12/23 13:00:05 買進 2330 台積電 1000股 110元',
+          '2026/12/23 09:05:01 賣出 2330 台積電 1000股 120元',
+        ].join('\n')
+      )
+      expect(screen.queryByTestId('trade-same-day-order-note')).not.toBeInTheDocument()
+      checkRowsAndPreview()
+      expect(screen.queryByTestId('trade-preview-same-day-order-note')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+      await screen.findByTestId('trade-wizard-applied')
+
+      expect(onChangeTimed.mock.lastCall[0].holdings[0]).toMatchObject({
+        code: '2330',
+        qty: 1000,
+        cost: 110,
+      })
+      const sellEntry = onChangeTimed.mock.lastCall[0].tradeLog.find((e) => e.action === '賣出')
+      expect(sellEntry).toMatchObject({ realized: 20000, time: '09:05:01' })
+    })
+
+    it('Minor 1: negative qty typed in Step 2 warns and is skipped instead of applied as a sell', async () => {
+      const onChange = vi.fn()
+      render(<PD63Host onChange={onChange} />)
+      parseText(
+        [
+          '2026/12/23 買進 2330 台積電 1000股 110元',
+          '2026/12/23 買進 2330 台積電 1000股 115元',
+        ].join('\n')
+      )
+      const [, secondRow] = screen.getAllByTestId('trade-wizard-trade-row')
+      fireEvent.change(within(secondRow).getByTestId('trade-row-qty-input'), {
+        target: { value: '-1000' },
+      })
+      expect(within(secondRow).getByTestId('trade-row-warning')).toHaveTextContent(
+        '股數/價格無效，將略過'
+      )
+
+      checkRowsAndPreview()
+      fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+      await screen.findByTestId('trade-wizard-applied')
+
+      expect(onChange.mock.lastCall[0].holdings[0]).toMatchObject({ code: '2330', qty: 2000 })
+      expect(onChange.mock.lastCall[0].tradeLog).toHaveLength(1)
+    })
+
+    it('Minor 2: changing action back to 選擇 warns and disables next step', () => {
+      render(<PD63Host />)
+      parseText('2026/12/23 買進 2330 台積電 1000股 110元')
+      fireEvent.change(screen.getByLabelText('第 1 筆方向'), { target: { value: '' } })
+      expect(screen.getByTestId('trade-action-warning')).toHaveTextContent('未指定動作')
+      expect(screen.getByTestId('trade-wizard-to-preview')).toBeDisabled()
+    })
+
+    it('Minor 3: typing a partial year or clearing the shared batch date does not jump back to today', () => {
+      render(<PD63Host />)
+      parseText('買進 2330 台積電 1000股 110元')
+      const input = screen.getByTestId('trade-batch-date-input')
+      fireEvent.change(input, { target: { value: '0002-12-23' } })
+      expect(input).toHaveValue('0002-12-23')
+      fireEvent.change(input, { target: { value: '' } })
+      expect(input).toHaveValue('')
+    })
+
+    it('Minor 4: entering ROC year 0115-12-23 warns it is not a Western year and blocks apply', () => {
+      render(<PD63Host />)
+      parseText('2026/12/23 買進 2330 台積電 1000股 110元')
+      fireEvent.change(screen.getByTestId('trade-row-date-input'), {
+        target: { value: '0115-12-23' },
+      })
+      const warning = screen.getByTestId('trade-row-read-warning')
+      expect(warning).toHaveTextContent('0115/12/23')
+      expect(warning).toHaveTextContent('2026')
+      expect(warning).not.toHaveTextContent('會當成今天')
+      fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+      expect(screen.getByTestId('trade-confirm-btn')).toBeDisabled()
+    })
+
+    it('Minor 5: changing code from 2330 to 2303 updates displayed and saved name', async () => {
+      const onChange = vi.fn()
+      render(<PD63Host onChange={onChange} />)
+      parseText('2026/12/23 買進 2330 台積電 1000股 50元')
+      fireEvent.change(screen.getByTestId('trade-row-code-input'), { target: { value: '2303' } })
+      const row = screen.getByTestId('trade-wizard-trade-row')
+      expect(row.querySelector('.trade-parse-name')?.textContent).toBe('聯電')
+      expect(row.textContent).not.toContain('台積電')
+      checkRowsAndPreview()
+      fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+      await screen.findByTestId('trade-wizard-applied')
+      expect(onChange.mock.lastCall[0].holdings.find((h) => h.code === '2303')?.name).toBe('聯電')
+    })
+  })
 })

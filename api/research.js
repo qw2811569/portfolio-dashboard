@@ -46,6 +46,7 @@ import {
 import { applyAccuracyGatePrompt } from '../src/lib/accuracyGate.js'
 import { findPromptInjectionInSlices } from '../src/lib/promptInjectionGuard.js'
 import {
+  formatUnitCostForText,
   hasMissingHoldingCost,
   isMissingPriceLike,
   isZeroCostHolding,
@@ -206,15 +207,15 @@ const PRICE_BASIS_PROMPT_NOTE = '【部位價格由請求端提供·截至日未
 function formatStockPnlSummary(s) {
   const missingCost = hasMissingHoldingCost(s)
   if (isMissingPriceLike(s)) {
-    return `現價：無收盤價 | 成本：${missingCost ? '資料缺失' : s.cost} | ${MISSING_PRICE_PROMPT_NOTE}${missingCost ? ` | ${MISSING_COST_PROMPT_NOTE}` : ''}`
+    return `現價：無收盤價 | 成本：${missingCost ? '資料缺失' : formatUnitCostForText(s.cost)} | ${MISSING_PRICE_PROMPT_NOTE}${missingCost ? ` | ${MISSING_COST_PROMPT_NOTE}` : ''}`
   }
   if (missingCost)
     return `現價：${s.price} | 成本：資料缺失 | 損益：資料缺失 | ${MISSING_COST_PROMPT_NOTE} | ${PRICE_BASIS_PROMPT_NOTE}`
   // SWEEP-44: explicit zero cost basis — 損益 is known, but the return % is undefined; don't
   // emit `(0%)`/`(null%)` which reads as breakeven for a pure-profit gifted holding.
   if (isZeroCostHolding(s))
-    return `現價：${s.price} | 成本：${s.cost} | 損益：${s.pnl >= 0 ? '+' : ''}${s.pnl} | ${ZERO_COST_PROMPT_NOTE} | ${PRICE_BASIS_PROMPT_NOTE}`
-  return `現價：${s.price} | 成本：${s.cost} | 損益：${s.pnl >= 0 ? '+' : ''}${s.pnl}(${s.pct}%) | ${PRICE_BASIS_PROMPT_NOTE}`
+    return `現價：${s.price} | 成本：${formatUnitCostForText(s.cost)} | 損益：${s.pnl >= 0 ? '+' : ''}${s.pnl} | ${ZERO_COST_PROMPT_NOTE} | ${PRICE_BASIS_PROMPT_NOTE}`
+  return `現價：${s.price} | 成本：${formatUnitCostForText(s.cost)} | 損益：${s.pnl >= 0 ? '+' : ''}${s.pnl}(${s.pct}%) | ${PRICE_BASIS_PROMPT_NOTE}`
 }
 
 function formatFreshnessLabel(status) {

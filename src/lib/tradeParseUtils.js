@@ -60,6 +60,15 @@ export function normalizeTradeNumericText(value) {
   )
 }
 
+export function parseOptionalTradeNumber(value) {
+  const stripped = normalizeTradeNumericText(value)
+    .replace(/,/g, '')
+    .replace(/[股張元$]/g, '')
+    .replace(/\s/g, '')
+    .trim()
+  return toNullableNumber(stripped)
+}
+
 /**
  * Parse a strict scalar trade number after Unicode/unit normalization.
  * Invalid or non-scalar values use the existing numeric sentinel `0`.
@@ -68,12 +77,7 @@ export function normalizeTradeNumericText(value) {
  * @returns {number}
  */
 export function normalizeTradeNumber(value) {
-  const stripped = normalizeTradeNumericText(value)
-    .replace(/,/g, '')
-    .replace(/[股張元$]/g, '')
-    .replace(/\s/g, '')
-    .trim()
-  const normalized = toNullableNumber(stripped)
+  const normalized = parseOptionalTradeNumber(value)
   return normalized != null ? normalized : 0
 }
 
@@ -149,11 +153,9 @@ function normalizeDateCandidate(value, today) {
 
   const fullYearMatch = raw.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/)
   if (fullYearMatch) {
-    return normalizeDateParts(
-      Number(fullYearMatch[1]),
-      Number(fullYearMatch[2]),
-      Number(fullYearMatch[3])
-    )
+    const year = Number(fullYearMatch[1])
+    if (year < 1900) return null
+    return normalizeDateParts(year, Number(fullYearMatch[2]), Number(fullYearMatch[3]))
   }
 
   // SWEEP-40: Western "D/M/YYYY" or "M/D/YYYY" (4-digit year LAST). M/D vs D/M is ambiguous, so only parse
@@ -420,11 +422,11 @@ function normalizeTradeRow(
     qty: normalizePositiveTradeNumber(Math.abs(signedQty)),
     qtyUnit: CANONICAL_QTY_UNIT,
     price: normalizePositiveTradeNumber(row.price || row.close || row.currentPrice),
-    amount: amount == null ? null : normalizeTradeNumeric(amount),
-    fee: fee == null ? null : normalizeTradeNumeric(fee),
-    tax: tax == null ? null : normalizeTradeNumeric(tax),
+    amount: amount == null ? null : parseOptionalTradeNumber(amount),
+    fee: fee == null ? null : parseOptionalTradeNumber(fee),
+    tax: tax == null ? null : parseOptionalTradeNumber(tax),
     date: dateInfo.date,
-    time: String(row.time || '').trim(),
+    time: String(row.time ?? row.tradeTime ?? '').trim(),
     cost: row.cost != null ? normalizeTradeNumeric(row.cost ?? row.avgCost) : null,
     confidence: normalizeConfidence(row.confidence ?? row.conf),
     needsActionConfirmation:
@@ -446,26 +448,173 @@ function tradeDateSortKey(trade) {
 }
 
 /**
- * Stable chronological order for preview and apply. Same-date rows keep their
- * source order even when an OCR provider returns its array out of order.
+ * Parse a wall-clock trade timestamp (HH:MM or HH:MM:SS[.fff]) into a
+ * lexicographically sortable key, or null when missing or invalid.
+ *
+ * @param {unknown} value
+ * @returns {string | null}
+ */
+export function parseTradeTimeSortKey(value) {
+  const raw = normalizeTradeNumericText(value).trim()
+  const match = raw.match(/^(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/)
+  if (!match) return null
+  const hour = toNullableNumber(match[1])
+  const minute = toNullableNumber(match[2])
+  const second = match[3] == null ? 0 : toNullableNumber(match[3])
+  if (
+    hour == null ||
+    minute == null ||
+    second == null ||
+    hour < 0 ||
+    hour > 23 ||
+    minute < 0 ||
+    minute > 59 ||
+    second < 0 ||
+    second > 59
+  ) {
+    return null
+  }
+  const ms = (match[4] || '').slice(0, 3).padEnd(3, '0')
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}.${ms}`
+}
+
+function compareBySourceOrder(left, right) {
+  if (left.sourceIndex !== right.sourceIndex) return left.sourceIndex - right.sourceIndex
+  return left.inputIndex - right.inputIndex
+}
+
+function compareByTimeThenSource(left, right) {
+  if (left.timeKey !== right.timeKey) return left.timeKey < right.timeKey ? -1 : 1
+  return compareBySourceOrder(left, right)
+}
+
+/**
+ * Stable chronological order for preview and apply. Within a date, rows are
+ * sorted by time whenever every trade on that date (or every trade of the same
+ * stock on that date) has a valid timestamp. Otherwise, source/paste order is
+ * preserved so partial timestamps never invent an order.
  *
  * @param {unknown[]} trades
  * @returns {unknown[]}
  */
 export function sortTradeDraftsChronologically(trades = []) {
-  return (Array.isArray(trades) ? trades : [])
-    .map((trade, inputIndex) => ({
-      trade,
-      inputIndex,
-      date: tradeDateSortKey(trade),
-      sourceIndex: resolveSourceIndex(trade, inputIndex),
-    }))
-    .sort((left, right) => {
-      if (left.date !== right.date) return left.date < right.date ? -1 : 1
-      if (left.sourceIndex !== right.sourceIndex) return left.sourceIndex - right.sourceIndex
-      return left.inputIndex - right.inputIndex
+  const annotated = (Array.isArray(trades) ? trades : []).map((trade, inputIndex) => ({
+    trade,
+    inputIndex,
+    date: tradeDateSortKey(trade),
+    timeKey: parseTradeTimeSortKey(trade?.time),
+    code: String(trade?.code || '')
+      .trim()
+      .toUpperCase(),
+    sourceIndex: resolveSourceIndex(trade, inputIndex),
+  }))
+
+  /** @type {Map<string, typeof annotated>} */
+  const byDate = new Map()
+  for (const item of annotated) {
+    const group = byDate.get(item.date) ?? []
+    group.push(item)
+    byDate.set(item.date, group)
+  }
+
+  const sortedDates = Array.from(byDate.keys()).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  const ordered = []
+
+  for (const date of sortedDates) {
+    const dayItems = byDate.get(date) ?? []
+    if (dayItems.every((item) => item.timeKey != null)) {
+      dayItems.sort(compareByTimeThenSource)
+      ordered.push(...dayItems)
+      continue
+    }
+
+    dayItems.sort(compareBySourceOrder)
+    /** @type {Map<string, number[]>} */
+    const codePositions = new Map()
+    dayItems.forEach((item, idx) => {
+      if (!item.code) return
+      const positions = codePositions.get(item.code) ?? []
+      positions.push(idx)
+      codePositions.set(item.code, positions)
     })
-    .map(({ trade }) => trade)
+
+    for (const positions of codePositions.values()) {
+      if (positions.length < 2) continue
+      const group = positions.map((pos) => dayItems[pos])
+      if (group.every((item) => item.timeKey != null)) {
+        group.sort(compareByTimeThenSource)
+        positions.forEach((pos, idx) => {
+          dayItems[pos] = group[idx]
+        })
+      }
+    }
+
+    ordered.push(...dayItems)
+  }
+
+  return ordered.map(({ trade }) => trade)
+}
+
+/**
+ * Identify (date, code) groups that contain both buy and sell trades where at
+ * least one trade lacks a valid timestamp, meaning pasted order determines the
+ * running average cost and realized P&L.
+ *
+ * @param {unknown[]} trades
+ * @returns {Array<{ date: string, code: string, name: string }>}
+ */
+export function findSameDayOrderAssumptions(trades = []) {
+  /** @type {Map<string, { date: string, code: string, name: string, hasBuy: boolean, hasSell: boolean, hasMissingTime: boolean }>} */
+  const groups = new Map()
+  for (const trade of Array.isArray(trades) ? trades : []) {
+    const code = String(trade?.code || '')
+      .trim()
+      .toUpperCase()
+    const action = normalizeTradeAction(trade?.action)
+    const qty = parseOptionalTradeNumber(trade?.qty)
+    const price = parseOptionalTradeNumber(trade?.price)
+    if (!code || (action !== '買進' && action !== '賣出')) continue
+    if (qty == null || qty <= 0 || price == null || price <= 0) continue
+    const date = tradeDateSortKey(trade)
+    const key = `${date}|${code}`
+    const current = groups.get(key) ?? {
+      date,
+      code,
+      name: String(trade?.name || '').trim(),
+      hasBuy: false,
+      hasSell: false,
+      hasMissingTime: false,
+    }
+    if (!current.name && trade?.name) current.name = String(trade.name).trim()
+    if (action === '買進') current.hasBuy = true
+    if (action === '賣出') current.hasSell = true
+    if (parseTradeTimeSortKey(trade?.time) == null) current.hasMissingTime = true
+    groups.set(key, current)
+  }
+
+  return Array.from(groups.values())
+    .filter((group) => group.hasBuy && group.hasSell && group.hasMissingTime)
+    .sort((a, b) =>
+      a.date !== b.date ? (a.date < b.date ? -1 : 1) : a.code < b.code ? -1 : a.code > b.code ? 1 : 0
+    )
+    .map(({ date, code, name }) => ({ date, code, name }))
+}
+
+/**
+ * Format a plain-language disclosure when same-day buy/sell order follows the
+ * pasted order because timestamps are missing.
+ *
+ * @param {Array<{ date: string, code: string, name?: string }>} assumptions
+ * @returns {string}
+ */
+export function formatSameDayOrderNote(assumptions = []) {
+  const list = Array.isArray(assumptions) ? assumptions : []
+  if (list.length === 0) return ''
+  const labels = list.map((item) => {
+    const stock = item.name && item.name !== item.code ? `${item.code} ${item.name}` : item.code
+    return `${stock} ${item.date}`
+  })
+  return `同一天有買也有賣（${labels.join('、')}），因缺少成交時間，這批照貼上的順序算。`
 }
 
 function normalizeTargetPriceUpdate(update, invalidWarnings) {

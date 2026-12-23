@@ -17,6 +17,7 @@ import {
   aggregateHoldingMetrics,
   formatHoldingDisplayValue,
   formatPortfolioReturnPct,
+  formatUnitCostForText,
   getHoldingDisplayMetric,
 } from '../../src/lib/holdingDisplayMetrics.js'
 
@@ -227,5 +228,16 @@ describe('formatPortfolioReturnPct — no fabricated +0.0% for all-unpriced (#15
     expect(
       formatPortfolioReturnPct({ totalValue: 200000, missingPriceCount: 0, retPct: -0.08 })
     ).toBe('-0.1%')
+  })
+})
+
+describe('formatUnitCostForText — A-3 prompt/export cost precision', () => {
+  it('keeps up to 4 decimals for prices below 10 and 2 decimals for 10 and above', () => {
+    expect(formatUnitCostForText(0.335)).toBe('0.335')
+    expect(formatUnitCostForText(0.3325)).toBe('0.3325')
+    expect(formatUnitCostForText(106.6667)).toBe('106.67')
+    expect(formatUnitCostForText(106.67)).toBe('106.67')
+    expect(formatUnitCostForText(500)).toBe('500')
+    expect(formatUnitCostForText(null)).toBe('資料缺失')
   })
 })

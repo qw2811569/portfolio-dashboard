@@ -250,3 +250,37 @@ describe('describeTradeRow', () => {
     expect(describeTradeRow({ ...GOOD, ...patch }, known)).toBe(sentence)
   })
 })
+
+describe('PD-63: A-2 order suspicion, Minor 3 partial date, Minor 4 ROC year 0115', () => {
+  it('A-2: flags ordering suspicion when same-day sell precedes buy with 0 held and no time', () => {
+    const emptyKnown = buildTradeKnowledge({
+      today: TODAY,
+      holdings: [],
+      marketQuotes: { 2330: { price: 115, name: '台積電' } },
+    })
+    const rows = [
+      { ...GOOD, action: '賣出', qty: 1000, price: 120, date: '2026/12/23' },
+      { ...GOOD, action: '買進', qty: 1000, price: 110, date: '2026/12/23' },
+    ]
+    const problems = checkTradeRows(rows, emptyKnown)
+    expect(problems[0][0]).toContain('賣出 1,000 股，比持有的 0 股多')
+    expect(problems[0][0]).toContain('順序')
+    expect(problems[0][0]).toMatch(/套用時會被擋下$/)
+  })
+
+  it('Minor 3: keeps partial or empty assumed batch date instead of jumping back to today', () => {
+    const partial = checkAssumedDate([{ ...GOOD, date: '0002/12/23', dateAssumed: true }], known)
+    expect(partial?.date).toBe('0002-12-23')
+
+    const empty = checkAssumedDate([{ ...GOOD, date: '', dateAssumed: true }], known)
+    expect(empty?.date).toBe('')
+  })
+
+  it('Minor 4: warns that 0115-12-23 is not a Western year and hints 2026', () => {
+    const problems = checkTradeRow({ ...GOOD, date: '0115-12-23' }, known)
+    expect(problems.join(' ')).not.toContain('沒有成交日，會當成今天')
+    expect(problems.join(' ')).toContain('0115/12/23')
+    expect(problems.join(' ')).toContain('2026')
+    expect(problems.join(' ')).toContain('套用時會被擋下')
+  })
+})

@@ -78,8 +78,8 @@ export default function TradeWizardStep4Apply({ portfolioId = 'me', result, onRe
         {auditUnsaved && (
           <p data-testid="trade-audit-unsaved" role="alert" className="trade-done-copy">
             這批交易的稽核紀錄沒有寫進伺服器
-            {result?.retryable === false ? '，且這次不會自動重試' : '（稍後可再上傳一次補寫）'}
-            。部位與日誌不受影響，已經是最新的。
+            {result?.retryable === false ? '，且這次不會自動重試' : ''}
+            。部位和日誌已經存好，不用再上傳；再上傳會重複計算。
           </p>
         )}
         <p className="trade-done-copy">

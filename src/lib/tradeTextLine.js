@@ -425,9 +425,37 @@ export function readTradeTextLine(
   text = take(text, /第?\s*\d+\s*[筆次]/g)
   text = take(text, /[-+]?(?:\d+(?:\.\d+)?|\.\d+)\s*%/g)
   let time = ''
-  text = take(text, /(?<![\d:])(\d{1,2}:\d{2})(?::\d{2}(?:\.\d+)?)?(?![\d:])/g, (match) => {
-    if (!time) time = match[1].padStart(5, '0')
-  })
+  text = take(
+    text,
+    /(?<![\d:])(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(?![\d:])/g,
+    (match) => {
+      const hour = toNullableNumber(match[1])
+      const minute = toNullableNumber(match[2])
+      const second = match[3] == null ? 0 : toNullableNumber(match[3])
+      if (
+        hour == null ||
+        minute == null ||
+        second == null ||
+        hour < 0 ||
+        hour > 23 ||
+        minute < 0 ||
+        minute > 59 ||
+        second < 0 ||
+        second > 59
+      ) {
+        return false
+      }
+      if (!time) {
+        const hhmm = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+        if (match[3] != null) {
+          const ss = String(second).padStart(2, '0')
+          time = match[4] ? `${hhmm}:${ss}.${match[4]}` : `${hhmm}:${ss}`
+        } else {
+          time = hhmm
+        }
+      }
+    }
+  )
   text = take(
     text,
     /(?:委託書號|委託單號|委託編號|成交編號|成交序號|交易序號|書號|單號|序號|帳號|客戶)\s*[:#]?\s*[a-z0-9*-]+/gi

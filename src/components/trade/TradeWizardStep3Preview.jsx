@@ -132,6 +132,12 @@ export default function TradeWizardStep3Preview({
     <div data-testid="trade-preview-panel" className="trade-preview-step">
       <div className="caps trade-preview-kicker">部位變動預覽 · 套用後生效</div>
 
+      {preview?.sameDayOrderNote ? (
+        <div data-testid="trade-preview-same-day-order-note" className="trade-action-warning">
+          {preview.sameDayOrderNote}
+        </div>
+      ) : null}
+
       <div className="trade-diff-grid">
         {cards.length ? (
           cards.map((card) => (
@@ -206,14 +212,14 @@ export default function TradeWizardStep3Preview({
         ) : null}
       </div>
 
-      {blockReason ? (
+      {!applying && blockReason ? (
         <div data-testid="trade-preview-block-reason" className="trade-preview-block-reason">
           {/* safe-error-render: blockReason is curated local Chinese copy, not an Error.message */}
           {blockReason}
         </div>
       ) : null}
 
-      {selectableRowErrors.length ? (
+      {!applying && selectableRowErrors.length ? (
         <fieldset data-testid="trade-apply-row-errors" className="trade-apply-row-errors">
           <legend className="caps">整批尚未套用</legend>
           <p>勾選要排除的錯誤列，確認後會先重新預覽；其餘交易不會在這一步自動套用。</p>

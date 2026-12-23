@@ -5,7 +5,7 @@
 const NOT_THE_FILL =
   /委託|限價|未成交|取消|剩餘|庫存|餘額|結餘|持有|可用|可賣|在庫|現價|市價|昨收|收盤|開盤|參考|成本|損益|目標|停損/
 
-/** @typedef {'date' | 'action' | 'code' | 'name' | 'qty' | 'unit' | 'price' | 'fee' | 'tax' | 'amount'} TradeField */
+/** @typedef {'date' | 'time' | 'action' | 'code' | 'name' | 'qty' | 'unit' | 'price' | 'fee' | 'tax' | 'amount'} TradeField */
 
 /** @param {unknown} value */
 export function normalizeTradeHeader(value) {
@@ -21,6 +21,7 @@ export function normalizeTradeHeader(value) {
 const HEADER_FIELDS = [
   [/^(?:date|成交日期?|交易日期?)$/, 'date', 300],
   [/^(?:成交|交易)(?:日期?)?時間$/, 'date', 250],
+  [/^(?:time|時間)$/, 'time', 250],
   [/^日期$/, 'date', 200],
   [/^委託(?:日期?|(?:日期?)?時間)$/, 'date', 50],
   [/^(?:side|交易別|買賣別?|別|動作)$/, 'action', 300],

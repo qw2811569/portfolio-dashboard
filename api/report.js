@@ -30,6 +30,7 @@ import { isSkippedClosePriceInstrument } from '../src/lib/instrumentTypes.js'
 import { resolveLastTradingDayKey } from '../src/lib/market.js'
 import { toNullableNumber } from '../src/lib/numericUtils.js'
 import {
+  formatUnitCostForText,
   getHoldingDisplayMetric,
   formatHoldingDisplayValue,
   isUnpricedAggregate,
@@ -436,7 +437,7 @@ async function handler(req, res) {
             : m.hasMissingPrice
               ? '無收盤價'
               : holding.price
-        const costCell = m.hasMissingCost ? '資料缺失' : holding.cost
+        const costCell = m.hasMissingCost ? '資料缺失' : formatUnitCostForText(holding.cost)
         html += `<tr><td>${esc(holding.name)}(${esc(holding.code)})</td><td>${esc(holding.type)}</td><td>${holding.qty}股</td><td>${costCell}</td><td>${priceCell}</td><td>${money(m.value)}</td><td>${signed(m.pnl)}</td><td>${signed(m.pct, '%')}</td></tr>`
       })
       html += '</table>'
@@ -469,7 +470,7 @@ async function handler(req, res) {
           ? '此來源不涵蓋；市場日期未知'
           : '無法證明資料截至日'
         const cost = toNullableNumber(item?.cost)
-        html += `<tr><td>${describeHoldingIdentity(item)}</td><td>${esc(item?.type)}</td><td>${toNullableNumber(item?.qty) ?? '—'}股</td><td>${cost == null ? '資料缺失' : cost}</td><td>${reasonCell}</td></tr>`
+        html += `<tr><td>${describeHoldingIdentity(item)}</td><td>${esc(item?.type)}</td><td>${toNullableNumber(item?.qty) ?? '—'}股</td><td>${cost == null ? '資料缺失' : formatUnitCostForText(cost)}</td><td>${reasonCell}</td></tr>`
       })
       html += '</table>'
     } else {

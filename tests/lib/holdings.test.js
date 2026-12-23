@@ -299,7 +299,7 @@ describe('lib/holdings.js', () => {
       )
 
       expect(after[0].qty).toBe(2000)
-      expect(after[0].cost).toBeCloseTo(930.02, 2)
+      expect(after[0].cost).toBe(930.015)
     })
 
     it('does not let sell-side fee or tax mutate the remaining holding cost', () => {
@@ -318,6 +318,42 @@ describe('lib/holdings.js', () => {
 
       expect(after[0].qty).toBe(900)
       expect(after[0].cost).toBe(900)
+    })
+
+    it('A-3: stores up to 4 decimal places on warrant average cost and preserves legacy 2dp rows', () => {
+      const bought1 = applyTradeEntryToHoldings([], {
+        action: '買進',
+        code: '053848',
+        name: '測試權證',
+        qty: 100000,
+        price: 0.33,
+      })
+      const bought2 = applyTradeEntryToHoldings(bought1, {
+        action: '買進',
+        code: '053848',
+        name: '測試權證',
+        qty: 100000,
+        price: 0.34,
+      })
+      expect(bought2[0].cost).toBe(0.335)
+
+      const bought3 = applyTradeEntryToHoldings(bought2, {
+        action: '買進',
+        code: '053848',
+        name: '測試權證',
+        qty: 100000,
+        price: 0.33,
+      })
+      expect(bought3[0].cost).toBe(0.3333)
+
+      const legacy = normalizeHoldingRow({
+        code: '2330',
+        name: '台積電',
+        qty: 1000,
+        cost: 106.67,
+        price: 110,
+      })
+      expect(legacy.cost).toBe(106.67)
     })
   })
 

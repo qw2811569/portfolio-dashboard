@@ -1,7 +1,7 @@
 // @ts-check
 // Words that say an order was not filled. One list for pasted lines, tables and screenshots.
 
-const NOT_FILLED = /未成交|取消|刪單|退單|失敗|駁回|作廢|預約/
+const NOT_FILLED = /未成交|待成交|排隊|取消|刪單|退單|失敗|駁回|作廢|預約/
 // 部分成交 is a fill, whatever became of the rest of the order.
 const PARTLY_FILLED = /部[分份]成交/
 const ORDER_ONLY = /委託|掛單|[掛委][買賣]/

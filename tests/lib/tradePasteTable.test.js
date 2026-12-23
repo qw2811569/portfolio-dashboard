@@ -1076,3 +1076,126 @@ describe('screenshots', () => {
     expect(problems[0]).toEqual([])
   })
 })
+
+describe('PD-63: P-1, P-2, P-5 and 2 extras (with do-not-break cases)', () => {
+  describe('P-1: name trailing digits glued to comma quantity', () => {
+    it.each([
+      '12/22 買進 0050 元大台灣50，100股，195元',
+      '12/22 買進 00637L 元大滬深300正2，200股，18.5元',
+      '12/22 買進 2330 台積電1,500股 950元',
+    ])('asks to check qty for %s', (line) => {
+      const { problems } = read(line)
+      expect(problems[0].join(' ')).toContain('數字緊貼在名稱後面，請核對股數')
+    })
+
+    it.each([
+      ['12/22 2330 買進1,000股 950元', 1000],
+      ['12/22 買進 2330 台積電1,000股 950元', 1000],
+      ['12/22 買進 2330 台積電 1，000股 950元', 1000],
+      ['12/22 買進 0050 元大台灣50 100股 195元', 100],
+      ['12/22 買進 0050 元大台灣50、100股、195元', 100],
+    ])('keeps %s passing cleanly as %i shares without glued warning', (line, expectedQty) => {
+      const { trades, problems } = read(line)
+      expect(trades).toHaveLength(1)
+      expect(trades[0].qty).toBe(expectedQty)
+      expect(problems[0]).toEqual([])
+    })
+  })
+
+  describe('P-2: status column reverse allowlist (note column excluded)', () => {
+    it.each(['已失效', '已撤單', '失效', '已拒絕', '等待中', '洗價中', 'Cancelled', 'Pending'])(
+      'asks to confirm fill when 狀態 column says %s',
+      (status) => {
+        const { trades, problems } = read(
+          `日期\t代號\t名稱\t買賣\t股數\t成交價\t狀態\n2026/12/22\t2330\t台積電\t買進\t1000\t950\t${status}`
+        )
+        expect(trades).toHaveLength(1)
+        expect(problems[0].join(' ')).toContain(`狀態寫著「${status}」，請確認已經成交`)
+      }
+    )
+
+    it.each(['全部成交', '部分成交', '已成交', 'Filled', 'Partially Filled', ''])(
+      'does not warn when 狀態 column says %s',
+      (status) => {
+        const { trades, problems } = read(
+          `日期\t代號\t名稱\t買賣\t股數\t成交價\t狀態\n2026/12/22\t2330\t台積電\t買進\t1000\t950\t${status}`
+        )
+        expect(trades).toHaveLength(1)
+        expect(problems[0]).toEqual([])
+      }
+    )
+
+    it.each(['零股', '委託書號 A0001'])(
+      'does not apply reverse status check to 備註 column (%s)',
+      (note) => {
+        const { trades, problems } = read(
+          `日期\t代號\t名稱\t買賣\t股數\t成交價\t備註\n2026/12/22\t2330\t台積電\t買進\t1000\t950\t${note}`
+        )
+        expect(trades).toHaveLength(1)
+        expect(problems[0]).toEqual([])
+      }
+    )
+
+    it('keeps dropping known non-filled statuses and notes', () => {
+      for (const status of ['已取消', '委託失敗', '未成交', '委託中']) {
+        const { trades, refusals } = read(
+          `日期\t代號\t名稱\t買賣\t股數\t成交價\t狀態\n2026/12/22\t2330\t台積電\t買進\t1000\t950\t${status}`
+        )
+        expect(trades).toHaveLength(0)
+        expect(refusals.join(' ')).toContain('不是成交，沒有列入')
+      }
+    })
+  })
+
+  describe('P-5: 整股 / 零股 mismatch with unit', () => {
+    it('asks to check when 整股 quantity is not a multiple of 1000', () => {
+      const { trades, problems } = read(
+        '日期\t代號\t名稱\t買賣\t數量\t單位\t成交價\n2026/12/22\t2330\t台積電\t買進\t2\t整股\t950'
+      )
+      expect(trades).toHaveLength(1)
+      expect(problems[0].join(' ')).toContain('零股／整股和數量的單位對不上，請核對股數')
+    })
+
+    it('asks to check when 零股 trade uses lots column (張數)', () => {
+      const { trades, problems } = read(
+        '日期\t代號\t名稱\t買賣\t張數\t成交價\n2026/12/22\t2317\t鴻海\t零股買進\t37\t230'
+      )
+      expect(trades).toHaveLength(1)
+      expect(problems[0].join(' ')).toContain('零股／整股和數量的單位對不上，請核對股數')
+    })
+
+    it('does not warn when 零股 uses shares or 整股 is a multiple of 1000', () => {
+      const odd = read('日期\t代號\t名稱\t買賣\t股數\t成交價\n2026/12/22\t2317\t鴻海\t零股買進\t37\t230')
+      expect(odd.trades[0].qty).toBe(37)
+      expect(odd.problems[0]).toEqual([])
+
+      const whole = read(
+        '日期\t代號\t名稱\t買賣\t數量\t單位\t成交價\n2026/12/22\t2330\t台積電\t買進\t1000\t整股\t950'
+      )
+      expect(whole.trades[0].qty).toBe(1000)
+      expect(whole.problems[0]).toEqual([])
+    })
+  })
+
+  describe('2 extras: short-sale word in any column & 張數 + 零股 sum', () => {
+    it.each(['融券', '借券', '券賣', '券買'])(
+      'clears direction and asks confirmation when 類別 column contains %s',
+      (kind) => {
+        const { trades } = read(
+          `日期\t代號\t名稱\t類別\t買賣\t股數\t成交價\n2026/12/22\t2330\t台積電\t${kind}\t賣出\t1000\t950`
+        )
+        expect(trades).toHaveLength(1)
+        expect(trades[0]).toMatchObject({ action: '', needsActionConfirmation: true })
+      }
+    )
+
+    it('sums 張數 and 零股 columns together', () => {
+      const { trades, problems } = read(
+        '日期\t代號\t名稱\t買賣\t張數\t零股\t成交價\n2026/12/22\t2330\t台積電\t買進\t1\t500\t950'
+      )
+      expect(trades).toHaveLength(1)
+      expect(trades[0].qty).toBe(1500)
+      expect(problems[0]).toEqual([])
+    })
+  })
+})

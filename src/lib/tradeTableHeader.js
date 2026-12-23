@@ -42,7 +42,7 @@ const FILL_FIELDS = [
   [/^(?:shares|成交(?:股數|數量|張數))$/, 'qty', 400],
   [/^(?:股數|數量|張數|qty|quantity|lots?)$/, 'qty', 300],
   [/成交(?:股數|張數|數量)/, 'qty', 200],
-  [/股數|張數|^數量/, 'qty', 100],
+  [/股數|張數|^數量|^(?:成交)?零股$/, 'qty', 100],
   [/^成交(?:均價|價格?|單價)$/, 'price', 400],
   [/^(?:price|價格?|單價|均價|價位|股價)$/, 'price', 300],
   [/^(?!.*金額).*(?:成交價|單價|均價|價格)/, 'price', 100],
@@ -58,6 +58,11 @@ export function classifyTradeHeader(value) {
   const fields = NOT_THE_FILL.test(header) ? HEADER_FIELDS : [...HEADER_FIELDS, ...FILL_FIELDS]
   const found = fields.find(([pattern]) => pattern.test(header))
   return found ? { field: found[1], priority: found[2] } : null
+}
+
+/** Status-only columns (not note/remark columns): 狀態, 委託狀態, 成交狀態, 狀況, 結果, status. */
+export function isFillStatusColumnHeader(/** @type {unknown} */ value) {
+  return /狀態|狀況|結果|status/.test(normalizeTradeHeader(value))
 }
 
 /** 狀態, 委託結果, 備註: a cell here can say that the row is not a fill. */

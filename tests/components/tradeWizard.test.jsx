@@ -2048,5 +2048,32 @@ describe('components/TradeWizard', () => {
       await screen.findByTestId('trade-wizard-applied')
       expect(onChange.mock.lastCall[0].holdings.find((h) => h.code === '2303')?.name).toBe('聯電')
     })
+
+    it('P-3: flags an already-logged duplicate trade when pasted again and blocks until ticked', async () => {
+      const onChange = vi.fn()
+      const table =
+        '日期\t代號\t名稱\t買賣\t股數\t成交價\n2026/12/22\t2330\t台積電\t買進\t1000\t115'
+      render(<PD63Host onChange={onChange} />)
+
+      parseText(table)
+      checkRowsAndPreview()
+      fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+      await screen.findByTestId('trade-wizard-applied')
+      expect(onChange.mock.lastCall[0].tradeLog).toHaveLength(1)
+
+      fireEvent.click(screen.getByRole('button', { name: /再上傳一筆/ }))
+      parseText(table)
+      expect(screen.getByTestId('trade-row-read-warning')).toHaveTextContent(
+        '日誌已經有一筆一樣的，請確認不是重複上傳'
+      )
+      expect(screen.getByTestId('trade-wizard-to-preview')).toBeDisabled()
+
+      fireEvent.click(screen.getByTestId('trade-row-check'))
+      expect(screen.getByTestId('trade-wizard-to-preview')).toBeEnabled()
+      fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+      fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+      await screen.findByTestId('trade-wizard-applied')
+      expect(onChange.mock.lastCall[0].tradeLog).toHaveLength(2)
+    })
   })
 })

@@ -136,7 +136,7 @@ function take(text, pattern, onMatch) {
  * where the figures written with thousands separators begin: such a figure is never a stock code.
  *
  * @param {string} line
- * @returns {{ text: string, groupedStarts: Set<number> } | null}
+ * @returns {{ text: string, groupedStarts: Set<number>, isGlued: boolean } | null}
  */
 function resolveCommas(line) {
   const isCommaDelimited = /[^\d\s],\S|\S,[^\d\s]|\d{4,},/.test(line)
@@ -146,6 +146,7 @@ function resolveCommas(line) {
     .replace(/,(?!\d)|(?<!\d),/g, SEPARATOR)
 
   let ambiguous = false
+  let isGlued = false
   let removed = 0
   /** @type {Set<number>} */
   const groupedStarts = new Set()
@@ -162,12 +163,21 @@ function resolveCommas(line) {
       ambiguous = true
       return figure
     }
+    // 元大台灣50,100股: digits immediately following a stock name before a comma
+    // followed by 1-9 may be the name's trailing digits glued to the quantity.
+    if (
+      /\p{L}$/u.test(before) &&
+      !/[買賣進出入價額費稅共數交股張元]$/.test(before) &&
+      /^\d+,[1-9]/.test(figure)
+    ) {
+      isGlued = true
+    }
     const digits = figure.replace(/,/g, '')
     groupedStarts.add(offset - removed)
     removed += figure.length - digits.length
     return digits
   })
-  return ambiguous ? null : { text: text.replaceAll(SEPARATOR, ' '), groupedStarts }
+  return ambiguous ? null : { text: text.replaceAll(SEPARATOR, ' '), groupedStarts, isGlued }
 }
 
 /**
@@ -640,7 +650,7 @@ export function readTradeTextLine(
   /** @type {number | null} */
   let price = null
   /** @type {string[]} */
-  const notes = []
+  const notes = withoutCommas.isGlued ? ['數字緊貼在名稱後面，請核對股數'] : []
   const allBare = readBareNumbers(text)
   let bare = allBare
 

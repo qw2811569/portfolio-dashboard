@@ -7,7 +7,7 @@ import { formatTaipeiClockHHMM } from './datetime.js'
 // the dossier via `useTradeCaptureRuntime → upsertTargetReport`.
 import { toNullableNumber } from './numericUtils.js'
 import { parseTargetReportDay } from './targetEligibility.js'
-import { describeNotFilled, isNotFilledNote } from './tradeFillStatus.js'
+import { describeNotFilled, isNotFilledNote, isUnsureStatus } from './tradeFillStatus.js'
 import { readHeaderUnit, readQuantityUnit } from './tradeTableHeader.js'
 
 const DATE_FALLBACK_WARNING = '日期無法解析，已用今天'
@@ -382,6 +382,26 @@ function normalizeTradeRow(
     pushRowWarning(rowWarnings, row, index, describeNotFilled(notFilled))
     return null
   }
+  if (isUnsureStatus(row.status)) {
+    pushRowWarning(
+      rowWarnings,
+      row,
+      index,
+      `狀態寫著「${String(row.status).trim()}」，請確認已經成交`
+    )
+  }
+  const shortContext = [
+    row.action,
+    row.side,
+    row.direction,
+    row.type,
+    row.category,
+    row.tradeType,
+    row.note,
+  ]
+    .filter(Boolean)
+    .join(' ')
+  const isShort = /融券|借券|券賣|券買/.test(shortContext)
   const rawAction = row.action ?? row.side ?? row.direction
   if (options.missingActionIsHolding && !String(rawAction || '').trim()) {
     pushRowWarning(rowWarnings, row, index, HOLDING_SKIPPED_WARNING)
@@ -416,7 +436,7 @@ function normalizeTradeRow(
   return {
     sourceRowId,
     sourceIndex,
-    action: actionInfo.action,
+    action: isShort ? '' : actionInfo.action,
     code,
     name,
     qty: normalizePositiveTradeNumber(Math.abs(signedQty)),
@@ -430,7 +450,7 @@ function normalizeTradeRow(
     cost: row.cost != null ? normalizeTradeNumeric(row.cost ?? row.avgCost) : null,
     confidence: normalizeConfidence(row.confidence ?? row.conf),
     needsActionConfirmation:
-      actionInfo.needsActionConfirmation || Boolean(row.needsActionConfirmation),
+      isShort || actionInfo.needsActionConfirmation || Boolean(row.needsActionConfirmation),
     ...(writtenUnit && !row.qtyUnitAssumed ? {} : { qtyUnitAssumed: true }),
     ...(isDateAssumed ? { dateAssumed: true } : {}),
     ...(toNullableNumber(row.statedAmount) != null ? { statedAmount: row.statedAmount } : {}),

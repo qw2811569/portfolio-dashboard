@@ -9,7 +9,11 @@ import { getCurrentPrice, isTradingDay } from './market.js'
 import { toNullableNumber } from './numericUtils.js'
 import { OFFICIAL_SECURITY_NAMES } from './securityNames.js'
 import { LOT_ISSUES, MISSING_PRICE_ISSUE, MISSING_QTY_ISSUE } from './tradeParser.js'
-import { normalizeTradeNumber, sortTradeDraftsChronologically } from './tradeParseUtils.js'
+import {
+  normalizeTradeAction,
+  normalizeTradeNumber,
+  sortTradeDraftsChronologically,
+} from './tradeParseUtils.js'
 import { AMOUNT_ISSUE } from './tradeTextLine.js'
 
 const MAX_PRICE_GAP = 0.25
@@ -33,6 +37,7 @@ const REFUSED_LATER = '套用時會被擋下'
  *   codesByName: Map<string, Set<string>>,
  *   priceOf: (code: string) => number | null,
  *   heldQty: Map<string, number>,
+ *   loggedTradeKeys: Set<string>,
  * }} TradeKnowledge
  */
 
@@ -61,6 +66,23 @@ function positive(value) {
 }
 
 /**
+ * Canonical duplicate key over the five trade facts. Empty when any fact is
+ * missing so incomplete rows are never flagged as duplicates of each other.
+ *
+ * @param {any} entry
+ * @returns {string}
+ */
+function tradeDuplicateKey(entry) {
+  const day = parseRawCalendarDate(entry?.date)
+  const code = text(entry?.code).toUpperCase()
+  const action = normalizeTradeAction(entry?.action)
+  const qty = positive(entry?.qty)
+  const price = positive(entry?.price)
+  if (!day || !code || !action || qty == null || price == null) return ''
+  return `${day}|${code}|${action}|${qty}|${price}`
+}
+
+/**
  * Everything the app knows about securities, gathered once per screen.
  *
  * @param {{
@@ -68,6 +90,7 @@ function positive(value) {
  *   holdings?: any[],
  *   watchlist?: any[],
  *   marketQuotes?: Record<string, any> | null,
+ *   tradeLog?: any[],
  *   officialNames?: ReadonlyMap<string, string>,
  * }} sources
  * @returns {TradeKnowledge}
@@ -77,6 +100,7 @@ export function buildTradeKnowledge({
   holdings = [],
   watchlist = [],
   marketQuotes = null,
+  tradeLog = [],
   officialNames = OFFICIAL_SECURITY_NAMES,
 }) {
   /** @type {Map<string, Set<string>>} */
@@ -111,6 +135,7 @@ export function buildTradeKnowledge({
     heldQty: new Map(
       (holdings ?? []).map((item) => [text(item?.code), toNullableNumber(item?.qty) ?? 0])
     ),
+    loggedTradeKeys: new Set((tradeLog ?? []).map(tradeDuplicateKey).filter(Boolean)),
   }
 }
 
@@ -231,25 +256,31 @@ function compareAmount(row) {
   return { stated, total, isSame }
 }
 
+/** @param {any} row @param {TradeKnowledge} known */
+function checkDuplicateInLog(row, known) {
+  const key = tradeDuplicateKey(row)
+  if (!key || !known.loggedTradeKeys?.has(key)) return []
+  return ['日誌已經有一筆一樣的，請確認不是重複上傳']
+}
+
 /**
  * Whether the figure can only be a number of shares, though no unit was written. Either rule is enough:
  *   1. The stated total equals quantity times price.
- *   2. It is a sale, and what is held covers that many shares but not that many lots. Nothing the app
- *      knows limits a purchase, so a purchase has rule 1 only.
+ *   2. It is a sale, and what is held (plus same-batch buys) leaves 10x headroom below lots.
  *
- * @param {any} row @param {number} qty @param {number} heldQty
+ * @param {any} row @param {number} qty @param {number} heldQty @param {number} [boughtInBatch]
  */
-function isSurelyShares(row, qty, heldQty) {
+function isSurelyShares(row, qty, heldQty, boughtInBatch = 0) {
   if (compareAmount(row)?.isSame) return true
-  return row.action === '賣出' && qty <= heldQty && qty * 1000 > heldQty
+  return row.action === '賣出' && qty <= heldQty && qty * 1000 > 10 * (heldQty + boughtInBatch)
 }
 
-/** @param {any} row @param {number} heldQty @param {number} [laterSameDayBuyQty] */
-function checkQuantity(row, heldQty, laterSameDayBuyQty = 0) {
+/** @param {any} row @param {number} heldQty @param {number} [laterSameDayBuyQty] @param {number} [boughtInBatch] */
+function checkQuantity(row, heldQty, laterSameDayBuyQty = 0, boughtInBatch = 0) {
   const qty = positive(row.qty)
   if (qty == null) return []
   const problems = []
-  if (row.qtyUnitAssumed && !isSurelyShares(row, qty, heldQty)) {
+  if (row.qtyUnitAssumed && !isSurelyShares(row, qty, heldQty, boughtInBatch)) {
     problems.push(`數量沒寫張或股，先當成 ${figure(qty)} 股（1 張是 1,000 股）`)
   }
   if (!Number.isInteger(qty)) problems.push(`股數 ${figure(qty)} 不是整數`)
@@ -328,14 +359,14 @@ function checkAmount(row) {
  *
  * @param {any} row
  * @param {TradeKnowledge} known
- * @param {{ heldQty?: number, laterSameDayBuyQty?: number, readerIssues?: string[] }} [context] shares held right before this trade,
+ * @param {{ heldQty?: number, laterSameDayBuyQty?: number, boughtInBatch?: number, readerIssues?: string[] }} [context] shares held right before this trade,
  *   and what the reader itself said about the row
  * @returns {string[]}
  */
 export function checkTradeRow(
   row,
   known,
-  { heldQty, laterSameDayBuyQty = 0, readerIssues = [] } = {}
+  { heldQty, laterSameDayBuyQty = 0, boughtInBatch = 0, readerIssues = [] } = {}
 ) {
   const day = parseRawCalendarDate(row?.date)
   const comparableDay = normalizeTradingDayKey(row?.date)
@@ -343,10 +374,11 @@ export function checkTradeRow(
   const problems = [
     ...readerIssues.filter((issue) => !SETTLED_HERE.has(issue)),
     ...checkCode(row, known),
-    ...checkQuantity(row, held, laterSameDayBuyQty),
+    ...checkQuantity(row, held, laterSameDayBuyQty, boughtInBatch),
     ...checkPrice(row, comparableDay, known),
     ...checkAmount(row),
     ...checkDate(row, day, known),
+    ...checkDuplicateInLog(row, known),
   ]
   return [...new Set(problems)]
 }
@@ -388,10 +420,22 @@ export function checkTradeRows(rows, known, rowWarnings = []) {
             )
             .reduce((sum, later) => sum + (positive(later?.qty) ?? 0), 0)
         : 0
+    const boughtInBatch = ordered
+      .filter(
+        (other) =>
+          other?.action === '買進' && text(other?.code) === code && isApplicableTradeRow(other)
+      )
+      .reduce(
+        (sum, other) => sum + (positive(other?.qty) ?? 0) * (other?.qtyUnitAssumed ? 1000 : 1),
+        0
+      )
     const readerIssues = rowWarnings
       .filter((warning) => warning?.sourceRowId && warning.sourceRowId === row?.sourceRowId)
       .flatMap((warning) => warning.issues ?? [])
-    found.set(row, checkTradeRow(row, known, { heldQty, laterSameDayBuyQty, readerIssues }))
+    found.set(
+      row,
+      checkTradeRow(row, known, { heldQty, laterSameDayBuyQty, boughtInBatch, readerIssues })
+    )
     const qty = isApplicableTradeRow(row) ? (positive(row.qty) ?? 0) : 0
     if (row?.action === '買進') running.set(code, heldQty + qty)
     if (row?.action === '賣出' && qty <= heldQty) running.set(code, heldQty - qty)

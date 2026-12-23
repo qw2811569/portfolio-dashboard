@@ -182,8 +182,8 @@ export default function TradeWizard({
   // was typed in. A tick only covers the words it was given for.
   const today = toSlashDate()
   const known = useMemo(
-    () => buildTradeKnowledge({ today, holdings, watchlist, marketQuotes }),
-    [holdings, marketQuotes, today, watchlist]
+    () => buildTradeKnowledge({ today, holdings, watchlist, marketQuotes, tradeLog }),
+    [holdings, marketQuotes, today, tradeLog, watchlist]
   )
   const rowProblems = useMemo(
     () => checkTradeRows(trades, known, rowWarnings),

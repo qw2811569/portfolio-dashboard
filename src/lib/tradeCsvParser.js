@@ -9,9 +9,15 @@ import {
   parseOptionalTradeNumber,
   readTradeDirection,
 } from './tradeParseUtils.js'
-import { describeNotFilled, isNotFilledNote, saysNotFilled } from './tradeFillStatus.js'
+import {
+  describeNotFilled,
+  isNotFilledNote,
+  isUnsureStatus,
+  saysNotFilled,
+} from './tradeFillStatus.js'
 import {
   classifyTradeHeader,
+  isFillStatusColumnHeader,
   isOrderFigureHeader,
   isStatusHeader,
   readHeaderUnit,
@@ -458,13 +464,28 @@ export function parseTradeTableRow({ record, sourceIndex, columns, headerRow, ro
     warn(FRACTION_WARNING)
     return null
   }
-  const notes = [quantity.lotNote, quantity.conflict].filter(Boolean)
+  const rowWords = row
+    .filter((_, index) => index !== columns.code && index !== columns.name)
+    .join(' ')
+  const kindConflict =
+    (/零股/.test(rowWords) && quantity.unit === 'lots') ||
+    (/整股/.test(rowWords) && qty % 1000 !== 0)
+      ? '零股／整股和數量的單位對不上，請核對股數'
+      : ''
+  const unsureStatus = row.find(
+    (cell, index) => isFillStatusColumnHeader(headerRow[index]) && isUnsureStatus(cell)
+  )
+  const statusNote = unsureStatus
+    ? `狀態寫著「${normalizeText(unsureStatus)}」，請確認已經成交`
+    : ''
+  const isShort = /融券|借券|券賣|券買/.test(rowWords)
+  const notes = [quantity.lotNote, quantity.conflict, kindConflict, statusNote].filter(Boolean)
   if (notes.length > 0) warn(...notes)
 
   const trade = {
     sourceRowId,
     sourceIndex,
-    action: direction.action,
+    action: isShort ? '' : direction.action,
     code,
     name,
     qty,
@@ -473,8 +494,8 @@ export function parseTradeTableRow({ record, sourceIndex, columns, headerRow, ro
     price,
     date: readRowDate(row, columns),
     time: readRowTime(row, columns, headerRow),
-    confidence: direction.needsActionConfirmation ? 'low' : 'high',
-    needsActionConfirmation: direction.needsActionConfirmation,
+    confidence: direction.needsActionConfirmation || isShort ? 'low' : 'high',
+    needsActionConfirmation: direction.needsActionConfirmation || isShort,
   }
   const fee = parseOptionalTradeNumber(readCell(row, columns, 'fee'))
   const tax = parseOptionalTradeNumber(readCell(row, columns, 'tax'))

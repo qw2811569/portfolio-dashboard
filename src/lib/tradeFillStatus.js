@@ -23,6 +23,14 @@ export function saysOrderOnly(text) {
   return ORDER_ONLY.test(text) && !isFillStated(text)
 }
 
+/** A status that does not say the order was filled: 已失效, 洗價中, Pending. @param {unknown} value */
+export function isUnsureStatus(value) {
+  const text = String(value ?? '')
+    .normalize('NFKC')
+    .trim()
+  return /[\p{L}]/u.test(text) && !isFillStated(text) && !/\bfilled\b/i.test(text)
+}
+
 /** A status or a note, from a table cell or from the AI. @param {unknown} value */
 export function isNotFilledNote(value) {
   const text = String(value ?? '').normalize('NFKC')

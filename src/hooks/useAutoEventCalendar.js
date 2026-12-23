@@ -1,6 +1,9 @@
 import { useCallback, useRef } from 'react'
 import { API_ENDPOINTS } from '../lib/apiEndpoints.js'
 import { normalizeEventRecord } from '../lib/events.js'
+import { isClosedEvent } from '../lib/eventUtils.js'
+import { buildCanonicalEventSemanticKey } from '../lib/eventSemanticKey.js'
+import { recordEventCalendarSourceStatus } from '../lib/eventCalendarSourceStatus.js'
 import { requestSharedNewsFeed } from '../lib/sharedNewsFeed.js'
 import { recordEventCalendarMaintenance } from '../lib/finmindMaintenanceNotice.js'
 
@@ -41,13 +44,7 @@ function dedupeNormalizedEvents(events = []) {
   const rows = []
 
   for (const event of events) {
-    const key = [
-      event?.id || '',
-      event?.eventDate || event?.date || '',
-      event?.eventType || event?.type || '',
-      event?.title || '',
-      Array.isArray(event?.stocks) ? event.stocks.join(',') : '',
-    ].join('|')
+    const key = buildCanonicalEventSemanticKey(event) || event?.id || ''
     if (!key || seen.has(key)) continue
     seen.add(key)
     rows.push(event)
@@ -56,32 +53,73 @@ function dedupeNormalizedEvents(events = []) {
   return rows
 }
 
+function isAutoCalendarManagedEvent(event) {
+  const source = String(event?.source || '')
+    .trim()
+    .toLowerCase()
+  return Boolean(source && source !== 'manual' && source !== 'user')
+}
+
 function mergeNewsEvents(setNewsEvents, normalized) {
   if (normalized.length === 0) return
 
   setNewsEvents((prev) => {
     const current = Array.isArray(prev) ? [...prev] : []
     const indexById = new Map(current.map((event, index) => [event?.id, index]))
+    const indexBySemanticKey = new Map()
+    current.forEach((event, index) => {
+      // Never match or overwrite manually created user events by semantic key.
+      if (!isAutoCalendarManagedEvent(event)) return
+      const semanticKey = buildCanonicalEventSemanticKey(event)
+      if (semanticKey && !indexBySemanticKey.has(semanticKey)) {
+        indexBySemanticKey.set(semanticKey, index)
+      }
+    })
     let changed = false
 
     for (const nextEvent of normalized) {
-      const existingIndex = indexById.get(nextEvent.id)
+      const semanticKey = buildCanonicalEventSemanticKey(nextEvent)
+      let existingIndex = indexById.get(nextEvent.id)
+      if (existingIndex == null && semanticKey) {
+        existingIndex = indexBySemanticKey.get(semanticKey)
+      }
       if (existingIndex == null) {
         current.push(nextEvent)
-        indexById.set(nextEvent.id, current.length - 1)
+        const insertedIndex = current.length - 1
+        indexById.set(nextEvent.id, insertedIndex)
+        if (semanticKey && isAutoCalendarManagedEvent(nextEvent)) {
+          indexBySemanticKey.set(semanticKey, insertedIndex)
+        }
         changed = true
         continue
       }
 
       const existing = current[existingIndex]
+      // Closed events are historical facts — never rewrite them on refresh.
+      if (isClosedEvent(existing)) continue
+      // Never downgrade an official dated event back to an estimated fallback record.
+      const existingEstimated =
+        Boolean(existing?.estimated) || String(existing?.title || '').includes('（預估）')
+      const nextEstimated =
+        Boolean(nextEvent?.estimated) || String(nextEvent?.title || '').includes('（預估）')
+      if (!existingEstimated && nextEstimated) continue
+
+      const preserveUserPred = existing?.pred && existing.pred !== 'neutral'
       const merged = normalizeEventRecord({
         ...existing,
         ...nextEvent,
+        id: existing?.id || nextEvent.id,
+        pred: preserveUserPred ? existing.pred : (nextEvent.pred ?? existing?.pred),
+        predReason: preserveUserPred
+          ? existing?.predReason || nextEvent.predReason
+          : existing?.predReason || nextEvent.predReason,
         status: existing?.status || nextEvent.status,
         trackingStart: existing?.trackingStart || nextEvent.trackingStart,
         // Prices are observed on this side. The calendar never carries them, so a refresh must not
-        // blank the starting price or restart the observation window.
+        // blank the starting price, replacement trail or restart the observation window.
         priceAtEvent: existing?.priceAtEvent || nextEvent.priceAtEvent,
+        priceAtEventDate: existing?.priceAtEventDate || nextEvent.priceAtEventDate,
+        priceAtEventBefore: existing?.priceAtEventBefore || nextEvent.priceAtEventBefore,
         priceAtExit: existing?.priceAtExit || nextEvent.priceAtExit,
         priceHistory:
           Array.isArray(existing?.priceHistory) && existing.priceHistory.length > 0
@@ -93,6 +131,7 @@ function mergeNewsEvents(setNewsEvents, normalized) {
         actualNote: existing?.actualNote || nextEvent.actualNote,
         lessons: existing?.lessons || nextEvent.lessons,
         correct: typeof existing?.correct === 'boolean' ? existing.correct : nextEvent.correct,
+        unscoredReason: existing?.unscoredReason || nextEvent.unscoredReason,
         stockOutcomes:
           Array.isArray(existing?.stockOutcomes) && existing.stockOutcomes.length > 0
             ? existing.stockOutcomes
@@ -116,11 +155,17 @@ async function fetchCalendarBatch({ stockCodes, timeoutMs }) {
   const res = await fetch(`${API_ENDPOINTS.EVENT_CALENDAR}?${params}`, {
     signal: AbortSignal.timeout(timeoutMs),
   })
-  if (!res.ok) return []
+  if (!res.ok) {
+    recordEventCalendarSourceStatus({
+      sourceStatus: { 'event-calendar': { status: 'failed', label: '事件行事曆' } },
+    })
+    return []
+  }
 
   const data = await res.json()
   // PD-8: this response is what carries FinMind news events into the news page; keep its maintenance state
   recordEventCalendarMaintenance(data)
+  recordEventCalendarSourceStatus(data)
   const sourceUpdatedAt = String(data.generatedAt || '').trim() || new Date().toISOString()
   return (Array.isArray(data.events) ? data.events : [])
     .map((event) =>
@@ -225,6 +270,9 @@ export function useAutoEventCalendar({
           collected.push(...batchEvents)
           mergeNewsEvents(guardedSetNewsEvents, batchEvents)
         } catch (error) {
+          recordEventCalendarSourceStatus({
+            sourceStatus: { 'event-calendar': { status: 'failed', label: '事件行事曆' } },
+          })
           if (logFailures) {
             console.warn('自動事件行事曆載入失敗:', error)
           }

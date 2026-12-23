@@ -559,4 +559,37 @@ describe('components/EventsPanel', () => {
     expect(screen.getByText('台積電紀念品領取提醒')).toBeInTheDocument()
     expect(screen.getByText('資訊備查')).toBeInTheDocument()
   })
+
+  it('renders a single-line neutral notice only when one or more sources failed today', () => {
+    const { rerender } = render(
+      <EventsPanel
+        {...buildProps({
+          calendarSourceStatus: {
+            'dgbas-calendar': { status: 'ok', label: '主計總處' },
+            'mof-calendar': { status: 'failed', label: '財政部', reason: 'http_503' },
+            mops: { status: 'failed', label: 'MOPS 公告', reason: 'timeout' },
+            'fsc-rss': { status: 'empty', label: '金管會' },
+          },
+        })}
+      />
+    )
+
+    const notice = screen.getByTestId('events-source-status-notice')
+    expect(notice).toHaveAttribute('role', 'status')
+    expect(notice).toHaveTextContent('今日部分來源抓不到：財政部、MOPS 公告，其餘事件照常顯示。')
+    expect(notice.textContent).not.toMatch(/http_503|timeout|金管會|主計總處/)
+
+    rerender(
+      <EventsPanel
+        {...buildProps({
+          calendarSourceStatus: {
+            'dgbas-calendar': { status: 'ok', label: '主計總處' },
+            'fsc-rss': { status: 'empty', label: '金管會' },
+          },
+        })}
+      />
+    )
+
+    expect(screen.queryByTestId('events-source-status-notice')).toBeNull()
+  })
 })

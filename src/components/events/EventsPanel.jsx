@@ -12,6 +12,8 @@ import { groupEventCardsByWindow } from '../../lib/eventWindows.js'
 import { ALL_EVENTS_FILTER_LABEL, shouldCollapseEventByDefault } from '../../lib/eventTypeMeta.js'
 import { buildEventKey, resolveEventFeedMeta } from '../../lib/eventsPanelHelpers.js'
 import { getEventStockCodes } from '../../lib/eventUtils.js'
+import { formatFailedEventSourcesNotice } from '../../lib/eventCalendarSourceStatus.js'
+import { useEventCalendarSourceStatus } from '../../hooks/useEventCalendarSourceStatus.js'
 
 /**
  * Main Events Panel
@@ -28,7 +30,12 @@ export function EventsPanel({
   insiderStockCodes = [],
   holdingCodes = [],
   holdings = [],
+  calendarSourceStatus = null,
 }) {
+  const subscribedSourceStatus = useEventCalendarSourceStatus()
+  const failedSourceNotice = calendarSourceStatus
+    ? formatFailedEventSourcesNotice(calendarSourceStatus)
+    : subscribedSourceStatus.failedNotice
   const insiderViewMode = viewMode === 'insider-compressed' || viewMode === 'insider'
   const normalizedInsiderCodes = (Array.isArray(insiderStockCodes) ? insiderStockCodes : [])
     .map((code) => String(code || '').trim())
@@ -112,6 +119,16 @@ export function EventsPanel({
         updateAvailability: eventFeedMeta.updateAvailability,
       })
     ),
+    failedSourceNotice &&
+      h(
+        'div',
+        {
+          className: 'events-source-status-notice',
+          'data-testid': 'events-source-status-notice',
+          role: 'status',
+        },
+        failedSourceNotice
+      ),
     // Filter buttons
     h(EventsFilter, { filterType, setFilterType }),
 

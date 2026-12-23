@@ -1,11 +1,16 @@
 import { renderHook, act } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { __resetNewsFeedRequestCacheForTests } from '../../src/lib/newsPanelHelpers.js'
+import {
+  __resetEventCalendarSourceStatusForTests,
+  readEventCalendarSourceStatus,
+} from '../../src/lib/eventCalendarSourceStatus.js'
 import { useAutoEventCalendar } from '../../src/hooks/useAutoEventCalendar.js'
 
 describe('hooks/useAutoEventCalendar.js', () => {
   afterEach(() => {
     __resetNewsFeedRequestCacheForTests()
+    __resetEventCalendarSourceStatusForTests()
     vi.restoreAllMocks()
     global.fetch = vi.fn()
   })
@@ -351,5 +356,179 @@ describe('hooks/useAutoEventCalendar.js', () => {
 
     // A's events must never merge into B's live newsEvents (would be persisted to A on switch-back).
     expect(setNewsEvents).not.toHaveBeenCalled()
+  })
+
+  it('merges same event across changed source IDs without duplicating or losing user predictions and observed prices', async () => {
+    const existing = {
+      id: 'finmind-dividend-2330-ex-dividend-2027-01-04',
+      date: '2027-01-04',
+      eventDate: '2027-01-04',
+      title: '台積電(2330) 除息',
+      source: 'finmind-dividend',
+      eventType: 'ex-dividend',
+      stocks: ['台積電 2330'],
+      status: 'tracking',
+      pred: 'up',
+      predReason: '看好填息',
+      trackingStart: '2027/01/04',
+      priceAtEvent: { 2330: 1000 },
+      priceAtEventDate: '2027-01-04',
+      priceAtEventBefore: { 2330: 995 },
+      priceHistory: [{ date: '2027/01/05', prices: { 2330: 1010 } }],
+    }
+    const manualEvent = {
+      id: 'user-custom-1',
+      date: '2027-01-04',
+      eventDate: '2027-01-04',
+      title: '台積電(2330) 除息',
+      eventType: 'ex-dividend',
+      stocks: ['台積電 2330'],
+      status: 'pending',
+      pred: 'down',
+      predReason: '使用者筆記',
+    }
+    const closedEvent = {
+      id: 'rev-2027-01-10',
+      date: '2027-01-10',
+      eventDate: '2027-01-10',
+      title: '1/10 公布｜2026/12 月營收',
+      source: 'auto-calendar',
+      eventType: 'earnings',
+      status: 'closed',
+      exitDate: '2027-01-10',
+      correct: null,
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => ({
+        ok: true,
+        json: async () =>
+          String(url).includes('/api/event-calendar')
+            ? {
+                sourceStatus: {
+                  'mof-calendar': { status: 'failed', count: 0, label: '財政部' },
+                },
+                events: [
+                  {
+                    id: 'twse-ex-rights-2330-2027-01-04',
+                    date: '2027-01-04',
+                    eventDate: '2027-01-04',
+                    title: '台積電(2330) 除息',
+                    source: 'twse-ex-rights',
+                    eventType: 'ex-dividend',
+                    stocks: ['2330'],
+                    status: 'pending',
+                    pred: 'neutral',
+                  },
+                  {
+                    id: 'rev-2027-01-11',
+                    date: '2027-01-11',
+                    eventDate: '2027-01-11',
+                    title: '1/11 公布截止｜2026/12 月營收（遇假日順延）',
+                    source: 'auto-calendar',
+                    eventType: 'earnings',
+                    status: 'pending',
+                    pred: 'neutral',
+                  },
+                ],
+              }
+            : { items: [] },
+      }))
+    )
+
+    let state = [existing, manualEvent, closedEvent]
+    const setNewsEvents = vi.fn((updater) => {
+      state = typeof updater === 'function' ? updater(state) : updater
+    })
+    const { result } = renderHook(() => useAutoEventCalendar({ setNewsEvents }))
+    await act(async () => {
+      await result.current.fetchAutoEvents(['2330'])
+    })
+
+    // Still exactly 3 records: no duplicate for 2330 dividend, no duplicate for rolled monthly revenue!
+    expect(state).toHaveLength(3)
+    expect(state[0]).toMatchObject({
+      id: 'finmind-dividend-2330-ex-dividend-2027-01-04',
+      source: 'twse-ex-rights',
+      status: 'tracking',
+      pred: 'up',
+      predReason: '看好填息',
+      priceAtEvent: { 2330: 1000 },
+      priceAtEventDate: '2027-01-04',
+      priceAtEventBefore: { 2330: 995 },
+    })
+    // Manual event untouched
+    expect(state[1]).toEqual(manualEvent)
+    // Closed event untouched
+    expect(state[2]).toEqual(closedEvent)
+    // Source status recorded
+    expect(readEventCalendarSourceStatus().sourceStatus['mof-calendar']).toMatchObject({
+      status: 'failed',
+      label: '財政部',
+    })
+  })
+
+  it('merges an estimated CPI event with the official CPI date without duplicating or losing prediction', async () => {
+    const estimatedCpi = {
+      id: 'dgbas-cpi-2026-11-06',
+      date: '2026-11-06',
+      eventDate: '2026-11-06',
+      title: '2026/10 CPI / PPI 公布（預估）',
+      detail: '官方日期還沒公布，暫依主計總處慣例次月第 5 個工作日推算。',
+      source: 'dgbas-calendar',
+      eventType: 'macro',
+      type: 'macro',
+      stocks: [],
+      status: 'pending',
+      pred: 'down',
+      predReason: '擔心通膨偏高',
+      estimated: true,
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => ({
+        ok: true,
+        json: async () =>
+          String(url).includes('/api/event-calendar')
+            ? {
+                sourceStatus: {},
+                events: [
+                  {
+                    id: 'dgbas-cpi-2026-11-05',
+                    date: '2026-11-05',
+                    eventDate: '2026-11-05',
+                    title: '2026/10 CPI / PPI 公布',
+                    detail: '行政院主計總處預告日曆公布之物價指數（CPI / PPI）發布時點。',
+                    source: 'dgbas-calendar',
+                    eventType: 'macro',
+                    type: 'macro',
+                    stocks: [],
+                    status: 'pending',
+                    pred: 'neutral',
+                    estimated: false,
+                  },
+                ],
+              }
+            : { items: [] },
+      }))
+    )
+
+    let state = [estimatedCpi]
+    const setNewsEvents = vi.fn((updater) => {
+      state = typeof updater === 'function' ? updater(state) : updater
+    })
+    const { result } = renderHook(() => useAutoEventCalendar({ setNewsEvents }))
+    await act(async () => {
+      await result.current.fetchAutoEvents(['2330'])
+    })
+
+    expect(state).toHaveLength(1)
+    expect(state[0]).toMatchObject({
+      date: '2026-11-05',
+      title: '2026/10 CPI / PPI 公布',
+      pred: 'down',
+      predReason: '擔心通膨偏高',
+      estimated: false,
+    })
   })
 })

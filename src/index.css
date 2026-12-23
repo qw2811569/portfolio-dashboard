@@ -7542,3 +7542,13 @@ textarea {
   font-size: 12px;
   line-height: 1.6;
 }
+
+/* Events panel: single-line notice when one or more calendar sources failed today. */
+.events-source-status-notice {
+  margin: 0 0 10px;
+  padding: 6px 10px;
+  border-inline-start: 2px solid var(--border-subtle, var(--border));
+  color: var(--text-secondary, var(--text-muted));
+  font-size: 12px;
+  line-height: 1.5;
+}

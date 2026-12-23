@@ -514,7 +514,8 @@ export async function composeDailyHitRateHistory({ history = [], serverToday = n
     ? Math.round(known.reduce((sum, row) => sum + row.rate, 0) / known.length)
     : null
   // Pick the latest admitted complete source date regardless of whether that entry is scorable.
-  const byDate = new Map(rows.map((row) => [row.date, row]))
+  const predictionRows = rows.filter((row) => row.source !== 'fixed-no-prediction')
+  const byDate = new Map(predictionRows.map((row) => [row.date, row]))
   const earliest = [...byDate.keys()].sort()[0]
   const endDate = today ? resolveLastTradingDayKey(today) : ''
   const maxBack = earliest && endDate ? calendarDaysBetween(earliest, endDate) : 0

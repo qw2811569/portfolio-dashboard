@@ -137,12 +137,10 @@ export function buildPriceSyncResultToast({
   }
 
   const clockObj = clock && typeof clock === 'object' && !(clock instanceof Date) ? clock : null
-  const isPreCloseTrading = Boolean(
-    clockObj?.marketDate &&
-    isTradingDay(clockObj.marketDate) &&
-    typeof clockObj.minutes === 'number' &&
-    clockObj.minutes < POST_CLOSE_SYNC_MINUTES
-  )
+  const hasValidClock = Boolean(clockObj?.marketDate && typeof clockObj.minutes === 'number')
+  const isPreCloseTrading = hasValidClock
+    ? Boolean(isTradingDay(clockObj.marketDate) && clockObj.minutes < POST_CLOSE_SYNC_MINUTES)
+    : gateReason === 'before-close'
   const normalizedTarget = normalizeTradingDayKey(targetSession)
   const targetMd = formatAsOfMonthDay(normalizedTarget)
   const dayMd = formatAsOfMonthDay(valuation.day)

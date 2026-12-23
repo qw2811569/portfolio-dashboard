@@ -3054,3 +3054,37 @@ it('#1478 enrichment protects derived quarterly EPS before the overlay can repai
   )
   expect(result.current.dossierByCode.get('2330').finmind.financials[0].EPS).toBe(3)
 })
+
+it('D4: expires 10:00 intraday quotes at 20:00 using POST_CLOSE_SYNC_MINUTES (815), never stuck as intraday 4/4', () => {
+  const holdings = [
+    { code: '2330', name: '台積電', qty: 1000, cost: 500, price: 980 },
+    { code: '2317', name: '鴻海', qty: 1000, cost: 180, price: 205 },
+    { code: '2454', name: '聯發科', qty: 1000, cost: 900, price: 1010 },
+    { code: '9901', name: '示範乙', qty: 1000, cost: 100, price: 105 },
+  ]
+  const quote = (price, yesterday) => ({
+    price,
+    yesterday,
+    change: price - yesterday,
+    asOf: '2026-12-29',
+    fetchedAt: '2026-12-29T10:00:00+08:00',
+    source: 'twse',
+  })
+  const props = defaultProps({
+    holdings,
+    marketPriceCache: {
+      marketDate: '2026-12-29',
+      syncedAt: '2026-12-29T10:00:00+08:00',
+      prices: {
+        2330: quote(980, 960),
+        2317: quote(205, 200),
+        2454: quote(1010, 1000),
+        9901: quote(105, 100),
+      },
+    },
+    runtimeTaipeiClock: { marketDate: '2026-12-29', minutes: 1200, isWeekend: false },
+  })
+  const { result } = renderHook(() => usePortfolioDerivedData(props))
+  expect(result.current.totalVal).toBeNull()
+  expect(result.current.missingPriceCount).toBe(4)
+})

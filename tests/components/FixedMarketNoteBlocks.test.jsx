@@ -55,8 +55,15 @@ describe('FixedMarketNoteBlocks', () => {
   })
 
   it('renders all block types in order with safe links and no red colors', () => {
-    const { container } = render(h(FixedMarketNoteBlocks, { note: makeNote() }))
-    expect(screen.getByTestId('fixed-market-note-blocks-summary')).toHaveTextContent('2/2 檔有報價')
+    const noteWithWarrant = makeNote({
+      holdings: [
+        { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
+        { code: '2317', name: '鴻海', qty: 1000, cost: 200, type: '股票' },
+        { code: '030001', name: '測試權證', qty: 1000, cost: 2, type: '權證' },
+      ],
+    })
+    const { container } = render(h(FixedMarketNoteBlocks, { note: noteWithWarrant }))
+    expect(screen.getByTestId('fixed-market-note-blocks-summary')).toHaveTextContent('2/3 檔有報價')
     expect(screen.getByTestId('fixed-market-note-blocks-stats')).toHaveTextContent('12/22 損益')
     expect(screen.getByTestId('fixed-market-note-blocks-stats-footnote')).toHaveTextContent(
       '三個數字不含 1 檔權證，收盤檔沒有收權證，所以會跟首頁不同。'

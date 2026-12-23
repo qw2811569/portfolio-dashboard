@@ -227,7 +227,12 @@ describe('fixed-format closing analysis end-to-end (offline, no AI key)', () => 
 
     const closingStats = closingNote.blocks.find((b) => b.id === 'stats')
     const morningStats = morningNote.blocks.find((b) => b.id === 'stats')
-    expect(closingStats).toEqual(morningStats)
+    expect(closingStats.items[0].label).toBe('當日損益')
+    expect(morningStats.items[0].label).toBe('12/23 損益')
+    expect({
+      ...closingStats,
+      items: [{ ...closingStats.items[0], label: '12/23 損益' }, ...closingStats.items.slice(1)],
+    }).toEqual(morningStats)
 
     const closingTop = closingNote.blocks.find((b) => b.id === 'top-movers')
     const morningTop = morningNote.blocks.find((b) => b.id === 'top-movers')

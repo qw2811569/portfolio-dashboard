@@ -174,7 +174,7 @@ describe('api/_lib/fixed-market-note-data', () => {
     expect(loaded.previousChipsDate).toBe('2026-12-21')
     expect(loaded.valuations['2330'].upperBound).toBe(1000)
     expect(loaded.newsItems).toHaveLength(1)
-    expect(loaded.events.map((e) => e.title)).toEqual(['央行紀錄'])
+    expect(loaded.events.map((e) => e.title)).toEqual(['央行紀錄', '台股休市｜行憲紀念日'])
     expect(globalThis.fetch).not.toHaveBeenCalled()
   })
 
@@ -434,7 +434,8 @@ describe('api/_lib/fixed-market-note-data', () => {
       targetDate: '2026-12-22',
       kind: 'closing',
     })
-    expect(closingLoaded.events.map((e) => e.title)).toEqual(['鴻海法說'])
+    expect(closingLoaded.events.map((e) => e.title)).toEqual(['鴻海法說', '台股休市｜行憲紀念日'])
+    expect(closingLoaded.events.map((e) => e.title)).not.toContain('當天的法說')
 
     // Non-owner reads policyId path first, then flags corrupt JSON or degraded payloads
     const otherKey = listMorningNotePortfolioKeys().find((key) => key !== 'me')

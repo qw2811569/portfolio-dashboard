@@ -576,11 +576,11 @@ describe('fixedMarketNote', () => {
     )
 
     // Four normal morning dates: previous trading day collected completely -> zero stale warnings.
-    for (const [target, expectedData, prevData] of [
-      ['2026-12-21', '2026-12-18', '2026-12-17'],
-      ['2026-12-23', '2026-12-22', '2026-12-21'],
-      ['2026-12-28', '2026-12-24', '2026-12-23'],
-      ['2027-01-04', '2026-12-31', '2026-12-30'],
+    for (const [target, expectedData, prevData, expectedMd] of [
+      ['2026-12-21', '2026-12-18', '2026-12-17', '12/18'],
+      ['2026-12-23', '2026-12-22', '2026-12-21', '12/22'],
+      ['2026-12-28', '2026-12-24', '2026-12-23', '12/24'],
+      ['2027-01-04', '2026-12-31', '2026-12-30', '12/31'],
     ]) {
       const okMorning = buildFixedMarketNote(
         buildSampleInput({
@@ -604,7 +604,9 @@ describe('fixedMarketNote', () => {
         '現在',
         '原因',
       ])
-      expect(okMorning.blocks.find((b) => b.id === 'news').emptyText).toBe('沒有。')
+      expect(okMorning.blocks.find((b) => b.id === 'news').emptyText).toBe(
+        `到 ${expectedMd} 為止沒有。`
+      )
       expect(okMorning.blocks.find((b) => b.id === 'events').emptyText).toBe('沒有。')
       expect(
         okMorning.blocks
@@ -712,7 +714,9 @@ describe('fixedMarketNote', () => {
         eventsGeneratedDate: '2026-12-24',
       })
     )
-    expect(backfillNewerFiles.blocks.find((b) => b.id === 'news').emptyText).toBe('沒有。')
+    expect(backfillNewerFiles.blocks.find((b) => b.id === 'news').emptyText).toBe(
+      '到 12/24 為止沒有。'
+    )
     expect(backfillNewerFiles.blocks.find((b) => b.id === 'events').emptyText).toBe('沒有。')
   })
 
@@ -1503,9 +1507,9 @@ describe('fixedMarketNote', () => {
         .find((b) => b.id === 'events')
         .items.some((line) => line.includes('12/25') && line.includes('休市'))
     ).toBe(true)
-    // 10. Chips flips incomplete count when 0 flips
+    // 10. Chips flips incomplete count when 0 flips (9902「示範權證乙」is excluded as a warrant by isSkippedClosePriceInstrument, leaving 2317/2454/9901 = 3 eligible without both days)
     expect(edgeNote.blocks.find((b) => b.id === 'chips-flips').emptyText).toBe(
-      '有資料的沒有變化，4 檔沒有前後兩天的籌碼可以比。'
+      '有資料的沒有變化，3 檔沒有前後兩天的籌碼可以比。'
     )
     // Block 9 disclosures
     const edgeMissing = edgeNote.blocks.find((b) => b.id === 'missing').items

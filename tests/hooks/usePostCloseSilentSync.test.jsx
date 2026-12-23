@@ -135,4 +135,36 @@ describe('hooks/usePostCloseSilentSync.js', () => {
     expect(syncPostClosePrices).toHaveBeenCalledTimes(2)
     expect(warnSpy).not.toHaveBeenCalled()
   })
+
+  it('triggers a new silent sync when only marketDate rolls over to the next trading day', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-29T14:00:00+08:00'))
+    try {
+      const syncPostClosePrices = vi.fn().mockResolvedValue(undefined)
+      const baseProps = {
+        ready: true,
+        viewMode: 'portfolio',
+        portfolioViewMode: 'portfolio',
+        activePortfolioId: 'me',
+        syncPostClosePrices,
+        marketDate: '2026-12-29',
+      }
+      const { rerender } = renderHook((props) => usePostCloseSilentSync(props), {
+        initialProps: baseProps,
+      })
+
+      await waitFor(() => {
+        expect(syncPostClosePrices).toHaveBeenCalledTimes(1)
+      })
+
+      vi.setSystemTime(new Date('2026-12-30T14:00:00+08:00'))
+      rerender({ ...baseProps, marketDate: '2026-12-30' })
+
+      await waitFor(() => {
+        expect(syncPostClosePrices).toHaveBeenCalledTimes(2)
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

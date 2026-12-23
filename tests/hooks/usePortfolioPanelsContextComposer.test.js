@@ -1003,3 +1003,57 @@ it('an insight older than the last market day may not become the next action', (
   expect(nextAction('2026-12-22')).toBe('先延續最近一次收盤分析的結論')
   expect(nextAction('2026-11-26')).not.toBe('先延續最近一次收盤分析的結論')
 })
+
+it('threads todayMarketClock into dayQuoteHoldings and dashboardMetricRead valuation', () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-12-29T14:00:00+08:00'))
+  try {
+    const owner = createPortfolioReadingsOwner()
+    const token = owner.begin('me', ['holdings'], { foreground: true })
+    const holdings = [{ code: '9901', name: '測試甲', qty: 100, cost: 90, price: 100 }]
+    owner.acceptEvent(token, 'holdings', holdings)
+    owner.acceptEvent(owner.begin('me', ['analysisHistory']), 'analysisHistory', [])
+    const portfolioReadings = { activePortfolioId: 'me', fields: owner.getPortfolio('me').fields }
+    const marketPriceCache = {
+      marketDate: '2026-12-29',
+      prices: {
+        9901: {
+          price: 104,
+          change: 2,
+          asOf: '2026-12-29',
+          fetchedAt: '2026-12-29T10:00:00+08:00',
+        },
+      },
+    }
+
+    const { result, rerender } = renderComposer({
+      holdings,
+      portfolioReadings,
+      marketPriceCache,
+      todayMarketClock: { marketDate: '2026-12-29', minutes: 600, isWeekend: false },
+    })
+
+    expect(result.current.portfolioPanelsData.holdings.holdings[0]?.dayQuote).toMatchObject({
+      current: true,
+      intraday: true,
+    })
+    expect(
+      result.current.portfolioPanelsData.dashboard.dashboardMetricRead?.valuation?.isIntraday
+    ).toBe(true)
+
+    rerender({
+      holdings,
+      portfolioReadings,
+      marketPriceCache,
+      todayMarketClock: { marketDate: '2026-12-29', minutes: 810, isWeekend: false },
+    })
+
+    expect(result.current.portfolioPanelsData.holdings.holdings[0]?.dayQuote?.current).toBe(false)
+    expect(result.current.portfolioPanelsData.holdings.holdings[0]?.dayQuote?.intraday).toBeFalsy()
+    expect(
+      result.current.portfolioPanelsData.dashboard.dashboardMetricRead?.valuation?.isIntraday
+    ).toBe(false)
+  } finally {
+    vi.useRealTimers()
+  }
+})

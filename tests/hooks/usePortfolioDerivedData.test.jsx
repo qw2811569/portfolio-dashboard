@@ -3082,3 +3082,65 @@ it('#1478 enrichment protects derived quarterly EPS before the overlay can repai
   )
   expect(result.current.dossierByCode.get('2330').finmind.financials[0].EPS).toBe(3)
 })
+
+describe('wave-1 wiring: runtimeTaipeiClock threads valuationClock into totals, overview, and headline envelope', () => {
+  it('switches intraday valuation across 10:00 vs 13:30 using runtimeTaipeiClock even when system Date is after close', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-29T14:00:00+08:00'))
+    const holdings = [{ code: '9901', name: '測試甲', qty: 100, cost: 90, price: 100 }]
+    const marketPriceCache = {
+      marketDate: '2026-12-29',
+      syncedAt: '2026-12-29T14:00:00+08:00',
+      prices: {
+        9901: {
+          price: 104,
+          change: 2,
+          asOf: '2026-12-29',
+          fetchedAt: '2026-12-29T10:00:00+08:00',
+        },
+      },
+    }
+    const marketPriceSync = { marketDate: '2026-12-29', serverToday: '2026-12-30' }
+    const portfolioReadings = {
+      activePortfolioId: 'me',
+      byPortfolio: {
+        me: {
+          portfolioId: 'me',
+          revision: 1,
+          effectiveHoldings: holdings,
+          fields: {
+            holdings: {
+              selected: { status: 'confirmed', portfolioId: 'me', dataVersion: 1, value: holdings },
+            },
+          },
+        },
+      },
+    }
+    const makeProps = (runtimeTaipeiClock) =>
+      defaultProps({
+        holdings,
+        watchlist: [],
+        marketPriceCache,
+        marketPriceSync,
+        portfolioReadings,
+        portfolioSummaries: [{ id: 'me', name: '測試投組' }],
+        runtimeTaipeiClock,
+      })
+
+    const { result, rerender } = renderHook((props) => usePortfolioDerivedData(props), {
+      initialProps: makeProps({ marketDate: '2026-12-29', minutes: 600, isWeekend: false }),
+    })
+
+    expect(result.current.totalVal).toBe(10400)
+    expect(result.current.todayTotalPnl).toBe(200)
+    expect(result.current.overviewPortfolios[0]?.isIntraday).toBe(true)
+    expect(result.current.portfolioHeadlineEnvelope?.isIntraday).toBe(true)
+
+    rerender(makeProps({ marketDate: '2026-12-29', minutes: 810, isWeekend: false }))
+
+    expect(result.current.totalVal).toBeNull()
+    expect(result.current.todayTotalPnl).toBeNull()
+    expect(result.current.overviewPortfolios[0]?.isIntraday).toBe(false)
+    expect(result.current.portfolioHeadlineEnvelope?.isIntraday).toBeFalsy()
+  })
+})

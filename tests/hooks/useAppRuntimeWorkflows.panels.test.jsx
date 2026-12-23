@@ -331,4 +331,19 @@ describe('hooks/useAppRuntimeWorkflows panels data', () => {
 
     expect(captured.dailyArgs.at(-1)?.activePortfolioIdRef).toBe(props.refs.activePortfolioIdRef)
   })
+
+  it('forwards todayMarketClock and todayRetPct from derived into useAppPanelsRuntime data', async () => {
+    captured.panelsArgs.length = 0
+    const { useAppRuntimeWorkflows } = await import('../../src/hooks/useAppRuntimeWorkflows.js')
+    const clock = { marketDate: '2026-12-29', minutes: 600, isWeekend: false }
+    const props = makeWorkflowProps()
+    props.derived.todayMarketClock = clock
+    props.derived.todayRetPct = 1.96
+
+    renderHook(() => useAppRuntimeWorkflows(props))
+
+    const latestData = captured.panelsArgs.at(-1)?.data
+    expect(latestData?.todayMarketClock).toBe(clock)
+    expect(latestData?.todayRetPct).toBe(1.96)
+  })
 })

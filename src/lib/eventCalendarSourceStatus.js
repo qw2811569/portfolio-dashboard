@@ -8,7 +8,7 @@
 import { formatTaipeiDate } from './datetime.js'
 import { toNullableNumber } from './numericUtils.js'
 
-const MOPS_CONFERENCE_URL = 'https://mops.twse.com.tw/mops/web/t100sb07_1'
+const MOPS_CONFERENCE_URL = 'https://mops.twse.com.tw/mops/#/web/t100sb02_1'
 
 export const EVENT_SOURCE_LABELS = Object.freeze({
   'revenue-calendar': '月營收行事曆',
@@ -35,6 +35,8 @@ const FINMIND_SOURCE_KEYS = new Set([
   'finmind-capital-reduction',
   'finmind-news',
 ])
+const LIVE_ADDITIVE_SOURCE_KEYS = new Set(['finmind-news'])
+const LIVE_FETCHED_SOURCE_KEYS = new Set(['finmind-news', 'event-calendar'])
 
 /** @type {Record<string, any>} */
 let currentSourceStatus = {}
@@ -48,6 +50,10 @@ let currentAsOfDate = null
 let currentUncoveredHolidayYears = []
 /** @type {boolean} */
 let currentLoading = false
+/** @type {boolean} */
+let currentHasFetched = false
+/** @type {number} */
+let activeCycleToken = 0
 /** @type {Set<() => void>} */
 const listeners = new Set()
 
@@ -69,11 +75,41 @@ function statusSeverity(entry) {
   return STATUS_SEVERITY[/** @type {keyof typeof STATUS_SEVERITY} */ (status)] ?? 0
 }
 
-function mergeSourceStatusEntry(prevEntry, nextEntry) {
+function mergeSourceStatusEntry(prevEntry, nextEntry, sourceKey = '') {
   if (!prevEntry || typeof prevEntry !== 'object') return nextEntry
   if (!nextEntry || typeof nextEntry !== 'object') return prevEntry
   const prevRank = statusSeverity(prevEntry)
   const nextRank = statusSeverity(nextEntry)
+  if (LIVE_ADDITIVE_SOURCE_KEYS.has(sourceKey)) {
+    const winner = nextRank > prevRank ? nextEntry : prevEntry
+    const count =
+      (toNullableNumber(prevEntry.count) ?? 0) + (toNullableNumber(nextEntry.count) ?? 0)
+    const failedCount =
+      (toNullableNumber(prevEntry.failedCount) ?? 0) +
+      (toNullableNumber(nextEntry.failedCount) ?? 0)
+    const totalCount =
+      (toNullableNumber(prevEntry.totalCount) ?? 0) + (toNullableNumber(nextEntry.totalCount) ?? 0)
+    const failedSource =
+      nextEntry.status === 'failed' ? nextEntry : prevEntry.status === 'failed' ? prevEntry : null
+    const mergedReason = failedSource
+      ? failedCount > 0 && totalCount > 0
+        ? `failed:${failedCount}/${totalCount}`
+        : failedSource.reason || ''
+      : ''
+    const {
+      reason: _dropReason,
+      failedCount: _dropFailed,
+      totalCount: _dropTotal,
+      ...base
+    } = winner
+    return {
+      ...base,
+      count,
+      ...(mergedReason ? { reason: mergedReason } : {}),
+      ...(failedCount > 0 ? { failedCount } : {}),
+      ...(totalCount > 0 ? { totalCount } : {}),
+    }
+  }
   if (prevRank > nextRank) return prevEntry
   if (nextRank > prevRank) return nextEntry
   const prevCount = toNullableNumber(prevEntry.count)
@@ -127,28 +163,56 @@ function resolveSnapshotDateFromPayload(payload) {
  */
 export function setEventCalendarLoading(loading) {
   const next = Boolean(loading)
-  if (next === currentLoading) return
+  const nextHasFetched = next ? currentHasFetched : true
+  if (next === currentLoading && nextHasFetched === currentHasFetched) return
   currentLoading = next
+  currentHasFetched = nextHasFetched
   emit()
 }
 
 /**
  * Reset accumulated source health at the start of a new multi-batch refresh cycle.
  * Within a cycle, `recordEventCalendarSourceStatus` keeps the worst status per source.
+ * @returns {number} cycle token for `finishEventCalendarSourceStatusCycle`
  */
 export function beginEventCalendarSourceStatusCycle() {
-  const changed =
-    Object.keys(currentSourceStatus).length > 0 ||
-    currentFinMindMaintenance ||
-    currentDailySnapshot !== null ||
-    currentAsOfDate !== null ||
-    currentUncoveredHolidayYears.length > 0
-  if (!changed) return
+  activeCycleToken += 1
   currentSourceStatus = {}
   currentFinMindMaintenance = false
   currentDailySnapshot = null
   currentAsOfDate = null
   currentUncoveredHolidayYears = []
+  currentLoading = true
+  emit()
+  return activeCycleToken
+}
+
+/**
+ * Mark a refresh cycle finished only if its token is still the active cycle.
+ * Prevents a slow request from an earlier portfolio from clearing the next portfolio's loading state.
+ * @param {number | null} [token]
+ */
+export function finishEventCalendarSourceStatusCycle(token = null) {
+  if (token != null && token !== activeCycleToken) return
+  if (!currentLoading && currentHasFetched) return
+  currentLoading = false
+  currentHasFetched = true
+  emit()
+}
+
+/**
+ * Clear status and reset `hasFetched` when switching portfolios so the incoming portfolio shows
+ * loading until its own fetch completes (never reusing the previous portfolio's status or loading).
+ */
+export function resetEventCalendarSourceStatusForPortfolio() {
+  activeCycleToken += 1
+  currentSourceStatus = {}
+  currentFinMindMaintenance = false
+  currentDailySnapshot = null
+  currentAsOfDate = null
+  currentUncoveredHolidayYears = []
+  currentLoading = false
+  currentHasFetched = false
   emit()
 }
 
@@ -170,7 +234,7 @@ export function recordEventCalendarSourceStatus(payload) {
   if (hasSourceStatus) {
     for (const [key, entry] of Object.entries(incoming)) {
       if (!entry || typeof entry !== 'object') continue
-      next[key] = mergeSourceStatusEntry(next[key], entry)
+      next[key] = mergeSourceStatusEntry(next[key], entry, key)
     }
   }
 
@@ -235,6 +299,7 @@ export function recordEventCalendarSourceStatus(payload) {
  *   asOfDate: string | null,
  *   uncoveredHolidayYears: number[],
  *   loading: boolean,
+ *   hasFetched: boolean,
  * }}
  */
 export function readEventCalendarSourceStatus() {
@@ -245,6 +310,7 @@ export function readEventCalendarSourceStatus() {
     asOfDate: currentAsOfDate,
     uncoveredHolidayYears: currentUncoveredHolidayYears,
     loading: currentLoading,
+    hasFetched: currentHasFetched,
   }
 }
 
@@ -292,6 +358,7 @@ export function buildEventCalendarNotices({
   if (sourceStatus && typeof sourceStatus === 'object' && !Array.isArray(sourceStatus)) {
     const labels = []
     const seen = new Set()
+    let hasLiveFetchedFailure = false
     for (const [key, entry] of Object.entries(sourceStatus)) {
       if (!entry || typeof entry !== 'object') continue
       if (entry.status !== 'failed') continue
@@ -307,6 +374,7 @@ export function buildEventCalendarNotices({
           ? entry.label.trim()
           : EVENT_SOURCE_LABELS[/** @type {keyof typeof EVENT_SOURCE_LABELS} */ (key)] || ''
       if (!baseLabel) continue
+      if (LIVE_FETCHED_SOURCE_KEYS.has(key)) hasLiveFetchedFailure = true
       const failedCount = toNullableNumber(entry.failedCount)
       const totalCount = toNullableNumber(entry.totalCount)
       const label =
@@ -323,7 +391,7 @@ export function buildEventCalendarNotices({
     }
 
     if (labels.length > 0) {
-      const dateShort = snapshotShort || fallbackShort
+      const dateShort = hasLiveFetchedFailure ? '' : snapshotShort || fallbackShort
       const prefix = dateShort ? `${dateShort} ` : ''
       notices.push({
         key: 'sources-failed',
@@ -412,5 +480,7 @@ export function __resetEventCalendarSourceStatusForTests() {
   currentAsOfDate = null
   currentUncoveredHolidayYears = []
   currentLoading = false
+  currentHasFetched = false
+  activeCycleToken = 0
   emit()
 }

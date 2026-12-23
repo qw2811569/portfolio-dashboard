@@ -62,7 +62,7 @@ function generateFixedEvents(today, rangeDays) {
   return buildFixedCalendarEvents(today, rangeDays)
 }
 
-const MOPS_CONFERENCE_PAGE_URL = 'https://mops.twse.com.tw/mops/web/t100sb07_1'
+const MOPS_CONFERENCE_PAGE_URL = 'https://mops.twse.com.tw/mops/#/web/t100sb02_1'
 
 const LOCAL_CALENDAR_SOURCE_KEYS = new Set([
   'revenue-calendar',

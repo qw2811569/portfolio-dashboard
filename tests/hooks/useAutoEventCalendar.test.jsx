@@ -4,10 +4,12 @@ import { __resetNewsFeedRequestCacheForTests } from '../../src/lib/newsPanelHelp
 import {
   __resetEventCalendarSourceStatusForTests,
   beginEventCalendarSourceStatusCycle,
+  buildEventCalendarNotices,
   formatFailedEventSourcesNotice,
   readEventCalendarSourceStatus,
   recordEventCalendarSourceStatus,
 } from '../../src/lib/eventCalendarSourceStatus.js'
+import { buildCanonicalEventSemanticKey } from '../../src/lib/eventSemanticKey.js'
 import {
   dedupeNormalizedEvents,
   mergeNewsEvents,
@@ -593,7 +595,7 @@ describe('hooks/useAutoEventCalendar.js', () => {
       eventType: 'conference',
       source: 'mops',
       title: '台積電(2330) 法說會',
-      link: 'https://mops.twse.com.tw/mops/web/t100sb07_1',
+      link: 'https://mops.twse.com.tw/mops/#/web/t100sb02_1',
       stocks: ['2330'],
       pred: 'up',
       status: 'pending',
@@ -607,7 +609,7 @@ describe('hooks/useAutoEventCalendar.js', () => {
       id: 'mops-conf-2330-20270114',
       source: 'mops',
       title: '台積電(2330) 法說會',
-      link: 'https://mops.twse.com.tw/mops/web/t100sb07_1',
+      link: 'https://mops.twse.com.tw/mops/#/web/t100sb02_1',
       pred: 'up',
     })
     expect(confAndNews[1]).toMatchObject({
@@ -1330,5 +1332,174 @@ describe('hooks/useAutoEventCalendar.js', () => {
       priceAtEvent: { 2330: 1000 },
     })
     expect(state.filter((e) => e.type === 'news')).toHaveLength(2)
+  })
+
+  it('sums live finmind-news batch counts, omits stale snapshot date on live failures, and isolates loading across portfolio switch', async () => {
+    const runCycle = (batches) => {
+      beginEventCalendarSourceStatusCycle()
+      for (const s of batches) {
+        recordEventCalendarSourceStatus({
+          generatedAt: '2026-12-27T04:00:00Z',
+          dailySnapshot: { status: 'fresh', snapshotDate: '2026-12-24' },
+          sourceStatus: s,
+        })
+      }
+      return readEventCalendarSourceStatus()
+    }
+    const fmNews = (failed, total, count = 3) => ({
+      'finmind-news': failed
+        ? { status: 'failed', count, label: 'FinMind 新聞', failedCount: failed, totalCount: total }
+        : { status: 'ok', count, label: 'FinMind 新聞', totalCount: total },
+    })
+
+    const c1 = runCycle([fmNews(1, 5), fmNews(1, 5), fmNews(1, 2)])
+    expect(c1.sourceStatus['finmind-news']).toMatchObject({
+      status: 'failed',
+      failedCount: 3,
+      totalCount: 12,
+    })
+    const n1 = buildEventCalendarNotices(c1)
+      .map((n) => n.text)
+      .join(' ')
+    expect(n1).toContain('FinMind 新聞（12 檔有 3 檔沒抓到）')
+    expect(n1).not.toContain('12/24 有來源沒抓到')
+
+    const c2 = runCycle([fmNews(0, 5), fmNews(0, 5), fmNews(1, 2)])
+    expect(c2.sourceStatus['finmind-news']).toMatchObject({
+      failedCount: 1,
+      totalCount: 12,
+    })
+    const c3 = runCycle([fmNews(5, 5, 0), fmNews(0, 5), fmNews(0, 2)])
+    expect(c3.sourceStatus['finmind-news']).toMatchObject({
+      failedCount: 5,
+      totalCount: 12,
+    })
+
+    // Snapshot-backed source stays non-additive and retains snapshot date prefix
+    const snap = runCycle([
+      {
+        'finmind-dividend': {
+          status: 'failed',
+          count: 2,
+          label: 'FinMind 除權息',
+          failedCount: 1,
+          totalCount: 3,
+        },
+      },
+      {
+        'finmind-dividend': {
+          status: 'failed',
+          count: 2,
+          label: 'FinMind 除權息',
+          failedCount: 1,
+          totalCount: 3,
+        },
+      },
+    ])
+    expect(snap.sourceStatus['finmind-dividend']).toMatchObject({
+      failedCount: 1,
+      totalCount: 3,
+    })
+    expect(
+      buildEventCalendarNotices(snap)
+        .map((n) => n.text)
+        .join(' ')
+    ).toContain('12/24 有來源沒抓到：FinMind 除權息（3 檔有 1 檔沒抓到）')
+
+    // Portfolio A finishing late must not turn off portfolio B's loading flag
+    let resolveA
+    let resolveB
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url) => {
+        const str = String(url)
+        if (!str.includes('/api/event-calendar')) {
+          return Promise.resolve({ ok: true, json: async () => ({ items: [] }) })
+        }
+        if (str.includes('2330')) {
+          return new Promise((r) => {
+            resolveA = () => r({ ok: true, json: async () => ({ sourceStatus: {}, events: [] }) })
+          })
+        }
+        return new Promise((r) => {
+          resolveB = () => r({ ok: true, json: async () => ({ sourceStatus: {}, events: [] }) })
+        })
+      })
+    )
+    const { result, rerender } = renderHook(
+      ({ pid }) => useAutoEventCalendar({ setNewsEvents: vi.fn(), activePortfolioId: pid }),
+      { initialProps: { pid: 'a' } }
+    )
+    let pA
+    act(() => {
+      pA = result.current.fetchAutoEvents(['2330'])
+    })
+    expect(readEventCalendarSourceStatus().loading).toBe(true)
+
+    rerender({ pid: 'b' })
+    let pB
+    act(() => {
+      pB = result.current.fetchAutoEvents(['2454'])
+    })
+    expect(readEventCalendarSourceStatus().loading).toBe(true)
+
+    await act(async () => {
+      resolveA()
+      await pA
+    })
+    expect(readEventCalendarSourceStatus().loading).toBe(true)
+
+    await act(async () => {
+      resolveB()
+      await pB
+    })
+    expect(readEventCalendarSourceStatus().loading).toBe(false)
+
+    // ROC quarter normalization in GDP semantic keys
+    expect(
+      buildCanonicalEventSemanticKey({
+        id: 'dgbas-gdp-advance-115年第1季',
+        source: 'dgbas-calendar',
+        date: '2026-04-30',
+        title: '115年第1季 GDP 概估',
+      })
+    ).toBe(
+      buildCanonicalEventSemanticKey({
+        id: 'dgbas-gdp-advance-115Q1',
+        source: 'dgbas-calendar',
+        date: '2026-04-30',
+        title: '115Q1 GDP 概估',
+      })
+    )
+    expect(
+      buildCanonicalEventSemanticKey({
+        id: 'dgbas-gdp-final-115年第1季',
+        source: 'dgbas-calendar',
+        date: '2026-05-29',
+        title: 'GDP 115年第1季 更新',
+      })
+    ).toBe(
+      buildCanonicalEventSemanticKey({
+        id: 'dgbas-gdp-final-115Q1',
+        source: 'dgbas-calendar',
+        date: '2026-05-29',
+        title: 'GDP 115Q1 更新',
+      })
+    )
+    expect(
+      buildCanonicalEventSemanticKey({
+        id: 'dgbas-gdp-advance-115年第1季',
+        source: 'dgbas-calendar',
+        date: '2026-04-30',
+        title: '115年第1季 GDP 概估',
+      })
+    ).not.toBe(
+      buildCanonicalEventSemanticKey({
+        id: 'dgbas-gdp-advance-115年第2季',
+        source: 'dgbas-calendar',
+        date: '2026-07-31',
+        title: '115年第2季 GDP 概估',
+      })
+    )
   })
 })

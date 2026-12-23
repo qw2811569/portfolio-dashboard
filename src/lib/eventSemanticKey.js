@@ -113,6 +113,12 @@ export function isNewsRecord(event) {
   return false
 }
 
+function normalizeRocQuarterText(value) {
+  return String(value || '')
+    .replace(/～/g, '~')
+    .replace(/(\d{3})\s*年\s*第\s*([1-4])\s*季/g, '$1Q$2')
+}
+
 /**
  * @param {any} event
  * @returns {string}
@@ -165,14 +171,15 @@ export function buildCanonicalEventSemanticKey(event) {
 
   // DGBAS GDP: keyed by quarter/range token so date shifts (e.g. 2/26 -> 2/12) never duplicate.
   if (id.startsWith('dgbas-gdp-advance-')) {
+    const normalizedTitle = normalizeRocQuarterText(title)
+    const normalizedId = normalizeRocQuarterText(id.replace(/^dgbas-gdp-advance-/i, ''))
     const tokenMatch =
-      title.match(/(\d{3}Q[1-4])/i) ||
-      id.replace(/^dgbas-gdp-advance-/i, '').match(/(\d{3}Q[1-4])/i)
+      normalizedTitle.match(/(\d{3}Q[1-4])/i) || normalizedId.match(/(\d{3}Q[1-4])/i)
     if (tokenMatch) return `gdp-advance:${tokenMatch[1].toUpperCase()}`
   }
   if (id.startsWith('dgbas-gdp-final-')) {
-    const normalizedTitle = title.replace(/～/g, '~')
-    const normalizedId = id.replace(/^dgbas-gdp-final-/i, '').replace(/～/g, '~')
+    const normalizedTitle = normalizeRocQuarterText(title)
+    const normalizedId = normalizeRocQuarterText(id.replace(/^dgbas-gdp-final-/i, ''))
     const tokenMatch =
       normalizedTitle.match(/(\d{3}(?:Q[1-4]|年)?(?:~\d{3}(?:Q[1-4]|年))?)/i) ||
       normalizedId.match(/(\d{3}(?:Q[1-4]|年)?(?:~\d{3}(?:Q[1-4]|年))?)/i)

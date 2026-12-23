@@ -280,7 +280,7 @@ function createFixtureFetch({ modeBySource = {}, fixtures = {} } = {}) {
                   name: '台積電',
                   title: '本公司將於 116 年 1 月 14 日召開法人說明會',
                   type: 'conference',
-                  link: 'https://mops.twse.com.tw/mops/web/t100sb07_1',
+                  link: 'https://mops.twse.com.tw/mops/#/web/t100sb02_1',
                 },
               ]
             : [],
@@ -1348,5 +1348,63 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
       dataDir: tempDir,
     })
     expect(withoutReq.sourceStatus.mops.status).toBe('not_checked')
+  })
+
+  it('uses #/web/ MOPS links (t100sb02_1 for conferences), tightens slash dates, and trims cash dividend decimals to match expanded summary', async () => {
+    const resNoReq = await collectFullCalendarEvents({
+      today: new Date('2026-12-23T19:00:00+08:00'),
+      rangeDays: 10,
+      stockCodes: ['2330'],
+      req: null,
+      dataDir: tempDir,
+    })
+    expect(resNoReq.sourceStatus.mops.link).toBe('https://mops.twse.com.tw/mops/#/web/t100sb02_1')
+    const rev = resNoReq.events.find((e) => e.id === 'rev-2027-01-11')
+    expect(rev?.link).toBe('https://mops.twse.com.tw/mops/#/web/t21sc04_ifrs')
+    const earnings = resNoReq.events.find((e) => String(e.id || '').startsWith('earnings-'))
+    if (earnings) {
+      expect(earnings.link).toBe('https://mops.twse.com.tw/mops/#/web/t163sb01')
+    }
+
+    const divRows = buildTwseExRightsEventsFromResponse(
+      {
+        stat: 'OK',
+        fields: [
+          '除權除息日期',
+          '股票代號',
+          '名稱',
+          '除權息',
+          '無償配股率',
+          '現金增資配股率',
+          '現金增資認購價',
+          '現金股利',
+        ],
+        data: [['116年01月08日', '2330', '台積電', '息', '0', '0', '', '1.9866']],
+      },
+      { today: '2026-12-23', rangeDays: 30, stockCodes: ['2330'] }
+    )
+    expect(divRows[0].detail).toContain('現金股利 1.9866 元')
+    expect(formatDividendSummary(divRows[0])).toContain('預計配息 1.9866 元 / 股')
+
+    const req = createMockReq()
+    const runNews = async (title) => {
+      globalThis.fetch = vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        text: async () => '',
+        json: async () => ({
+          status: 200,
+          data: [
+            { date: '2027-01-11 09:00:00', title, description: '', link: 'https://example.com/n' },
+          ],
+        }),
+      }))
+      return fetchFinMindNewsEvents(new Date('2027-01-11T18:00:00+08:00'), 60, ['2330'], req)
+    }
+    expect(await runNews('台積電3/5奈米產能滿載，法說會前市場關注')).toEqual([])
+    expect(await runNews('台積電傳將於3/5公告新廠進度，外界預期法說會釋利多')).toEqual([])
+    expect((await runNews('台積電1/14法說會登場'))[0]?.date).toBe('2027-01-14')
+    expect((await runNews('台積電法說會改到1/21'))[0]?.date).toBe('2027-01-21')
+    expect((await runNews('台積電法說會1/14登場'))[0]?.date).toBe('2027-01-14')
   })
 })

@@ -28,6 +28,7 @@ export function useEventCalendarSourceStatus() {
     asOfDate: state.asOfDate,
     uncoveredHolidayYears: state.uncoveredHolidayYears,
     loading: state.loading,
+    hasFetched: state.hasFetched,
     notices: buildEventCalendarNotices(state),
     failedNotice: formatFailedEventSourcesNotice(state.sourceStatus, {
       finmindMaintenance: state.finmindMaintenance,

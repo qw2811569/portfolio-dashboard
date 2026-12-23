@@ -577,7 +577,7 @@ describe('components/EventsPanel', () => {
             mops: {
               status: 'not_checked',
               label: 'MOPS 公告',
-              link: 'https://mops.twse.com.tw/mops/web/t100sb07_1',
+              link: 'https://mops.twse.com.tw/mops/#/web/t100sb02_1',
             },
             'market-holidays': { status: 'ok', count: 2, uncoveredYears: [2028] },
             'fsc-rss': { status: 'empty', label: '金管會' },
@@ -596,7 +596,7 @@ describe('components/EventsPanel', () => {
     expect(notice).toHaveTextContent('2028 年的休市日還沒公布。')
     expect(screen.getByRole('link', { name: '公開資訊觀測站' })).toHaveAttribute(
       'href',
-      'https://mops.twse.com.tw/mops/web/t100sb07_1'
+      'https://mops.twse.com.tw/mops/#/web/t100sb02_1'
     )
     expect(notice.textContent).not.toMatch(/http_503|failed:1\/3|金管會|主計總處|今日部分來源/)
 
@@ -735,5 +735,17 @@ describe('components/EventsPanel', () => {
     expect(screen.getByTestId('events-source-status-notice')).toHaveTextContent(
       '官方事件這次沒收到，清單上的是 12/24 收到的。'
     )
+  })
+
+  it('shows 事件載入中 before first fetch when holdings exist and never sticks on loading when holdings are empty', () => {
+    const { rerender } = render(
+      <EventsPanel {...buildProps({ holdingCodes: ['2330'], filteredEvents: [] })} />
+    )
+    expect(screen.getByText('事件載入中')).toBeInTheDocument()
+    expect(screen.queryByText('接下來 30 天無重大事件')).toBeNull()
+
+    rerender(<EventsPanel {...buildProps({ holdingCodes: [], filteredEvents: [] })} />)
+    expect(screen.queryByText('事件載入中')).toBeNull()
+    expect(screen.getByText('接下來 30 天無重大事件')).toBeInTheDocument()
   })
 })

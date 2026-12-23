@@ -9,7 +9,7 @@ import {
 const DAY_MS = 24 * 60 * 60 * 1000
 const TWSE_HOLIDAY_URL = 'https://www.twse.com.tw/zh/trading/holiday.html'
 const FOMC_CALENDARS_URL = 'https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm'
-const MOPS_FINANCIALS_URL = 'https://mops.twse.com.tw/mops/web/t163sb01'
+const MOPS_FINANCIALS_URL = 'https://mops.twse.com.tw/mops/#/web/t163sb01'
 
 // Official holiday names copied from config/market-calendar/raw/twse-{2026,2027}.body.
 // Dates themselves always come strictly from MARKET_CALENDAR_RECORDS / EMERGENCY_MARKET_CLOSURES.

@@ -220,7 +220,7 @@ describe('event-calendar.js - TW official calendar helpers', () => {
     }
     // The announced row must keep printing its real value — the guard must not swallow 0-like input
     // that TWSE actually published.
-    expect(detailOf('1301')).toContain('現金股利 4.50 元')
+    expect(detailOf('1301')).toContain('現金股利 4.5 元')
   })
 
   it('still prints a genuinely announced zero dividend rather than hiding it', () => {
@@ -229,7 +229,7 @@ describe('event-calendar.js - TW official calendar helpers', () => {
       { today: new Date('2026-04-24T00:00:00.000Z'), rangeDays: 45 }
     )
 
-    expect(events[0]?.detail).toContain('現金股利 0.00 元')
+    expect(events[0]?.detail).toContain('現金股利 0 元')
   })
 
   it('builds FinMind dividend and capital reduction schedules as canonical TW event records', () => {

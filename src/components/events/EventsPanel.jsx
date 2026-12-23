@@ -40,8 +40,6 @@ export function EventsPanel({
   calendarLoading = null,
 }) {
   const subscribedSourceStatus = useEventCalendarSourceStatus()
-  const isLoading =
-    typeof calendarLoading === 'boolean' ? calendarLoading : subscribedSourceStatus.loading
   const hasExplicitStatus = Boolean(calendarSourceStatus || calendarDailySnapshot)
   const activeSourceStatus = hasExplicitStatus
     ? calendarSourceStatus
@@ -74,6 +72,11 @@ export function EventsPanel({
     if (Array.isArray(holdingCodes) && holdingCodes.length > 0) return holdingCodes
     return (Array.isArray(holdings) ? holdings : []).map((holding) => holding?.code).filter(Boolean)
   }, [holdingCodes, holdings])
+  const isLoading =
+    typeof calendarLoading === 'boolean'
+      ? calendarLoading
+      : subscribedSourceStatus.loading ||
+        (resolvedHoldingCodes.length > 0 && !subscribedSourceStatus.hasFetched)
   const eventCards = (Array.isArray(filteredEvents) ? filteredEvents : []).filter(
     (event) => event?.recordType !== 'news'
   )

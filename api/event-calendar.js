@@ -48,10 +48,10 @@ const DGBAS_RELEASE_CALENDAR_URL =
   'https://www.stat.gov.tw/News_NoticeCalendar.aspx?n=3717&page=1&PageSize=50'
 const TWSE_EX_RIGHTS_PAGE_URL = 'https://www.twse.com.tw/zh/page/trading/exchange/TWT48U.html'
 const DGBAS_GDP_NEWS_URL = 'https://www.stat.gov.tw/News.aspx?n=3703&sms=10980'
-const MOPS_REVENUE_PAGE_URL = 'https://mops.twse.com.tw/mops/web/t21sc04_ifrs'
-const MOPS_CONFERENCE_PAGE_URL = 'https://mops.twse.com.tw/mops/web/t100sb07_1'
-const MOPS_DIVIDEND_PAGE_URL = 'https://mops.twse.com.tw/mops/web/t05st09_2'
-const MOPS_CAPITAL_REDUCTION_PAGE_URL = 'https://mops.twse.com.tw/mops/web/t05st01'
+const MOPS_REVENUE_PAGE_URL = 'https://mops.twse.com.tw/mops/#/web/t21sc04_ifrs'
+const MOPS_CONFERENCE_PAGE_URL = 'https://mops.twse.com.tw/mops/#/web/t100sb02_1'
+const MOPS_DIVIDEND_PAGE_URL = 'https://mops.twse.com.tw/mops/#/web/t05st09_2'
+const MOPS_CAPITAL_REDUCTION_PAGE_URL = 'https://mops.twse.com.tw/mops/#/web/t05st01'
 const DETAIL_CACHE_TTL_SECONDS = 300
 const DETAIL_CONCURRENCY_LIMIT = 2
 const MARKET_CONTEXT_SOURCES = new Set([
@@ -490,10 +490,23 @@ function extractIsoDateFromText(text = '', baseDate = new Date()) {
     return coerceMonthDayToIso(Number(monthDayMatch[1]), Number(monthDayMatch[2]), baseDate)
   }
 
-  const shortSlashMatch = raw.match(/(?<!\d)(\d{1,2})\/(\d{1,2})(?!\d|\/)/)
-  if (shortSlashMatch) {
-    const month = Number.parseInt(shortSlashMatch[1], 10)
-    const day = Number.parseInt(shortSlashMatch[2], 10)
+  const shortSlashBeforeMatch = raw.match(
+    /(?<!\d)(\d{1,2})\/(\d{1,2})(?!\d|\/|\s*(?:奈米|nm|%|倍|成))[^，。、；：！？,.;:!?()（）「」【】『』\n]{0,6}(?:法說會|法人說明會|股東(?:常|臨時)?會|登場|召開|舉行)/i
+  )
+  if (shortSlashBeforeMatch) {
+    const month = Number.parseInt(shortSlashBeforeMatch[1], 10)
+    const day = Number.parseInt(shortSlashBeforeMatch[2], 10)
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return coerceMonthDayToIso(month, day, baseDate)
+    }
+  }
+
+  const shortSlashAfterMatch = raw.match(
+    /(?:法說會|法人說明會|股東(?:常|臨時)?會|登場|召開|舉行)[^，。、；：！？,.;:!?()（）「」【】『』\n]{0,6}(?<!\d)(\d{1,2})\/(\d{1,2})(?!\d|\/|\s*(?:奈米|nm|%|倍|成))/i
+  )
+  if (shortSlashAfterMatch) {
+    const month = Number.parseInt(shortSlashAfterMatch[1], 10)
+    const day = Number.parseInt(shortSlashAfterMatch[2], 10)
     if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
       return coerceMonthDayToIso(month, day, baseDate)
     }
@@ -924,7 +937,7 @@ export function buildTwseExRightsEventsFromResponse(
         (dividendType.includes('權') && !dividendType.includes('息') && cashDividendRaw === '')
           ? ''
           : cashDividend != null
-            ? `現金股利 ${cashDividend.toFixed(2)} 元`
+            ? `現金股利 ${formatTrimmedDecimal(cashDividend, 4)} 元`
             : cashDividendRaw || '現金股利待公告'
       // TWSE reports free stock dividend as shares per share (0.10 = 100 shares / 1,000);
       // convert × 10 into TWD per share so it matches FinMind and formatDividendSummary.
@@ -1853,11 +1866,11 @@ async function fetchFinMindDerivedEvents(
       sourceStatusEntry('finmind-news', {
         status: failed > 0 ? 'failed' : events.length > 0 ? 'ok' : 'empty',
         count: events.length,
+        totalCount: stockCodes.length,
         ...(failed > 0
           ? {
               reason: `failed:${failed}/${stockCodes.length}`,
               failedCount: failed,
-              totalCount: stockCodes.length,
             }
           : maint > 0
             ? { reason: 'finmind-maintenance' }

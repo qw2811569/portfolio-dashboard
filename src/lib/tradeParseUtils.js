@@ -175,15 +175,17 @@ function normalizeDateCandidate(value, today) {
 
   const rocYearMatch = raw.match(/^(\d{1,3})[/-](\d{1,2})[/-](\d{1,2})$/)
   if (rocYearMatch) {
-    const rocYear = Number(rocYearMatch[1])
+    const [rocYear, rocMonth, rocDay] = rocYearMatch
+      .slice(1, 4)
+      .map((part) => toNullableNumber(part) ?? 0)
     if (rocYearMatch[1].length < 3) {
       // One digit is a month or a day in some other order, never a year.
       return rocYearMatch[1].length === 2
-        ? resolveShortYear(rocYear, Number(rocYearMatch[2]), Number(rocYearMatch[3]), today)
+        ? resolveShortYear(rocYear, rocMonth, rocDay, today)
         : null
     }
     if (rocYear >= 1 && rocYear <= 300) {
-      return normalizeDateParts(rocYear + 1911, Number(rocYearMatch[2]), Number(rocYearMatch[3]))
+      return normalizeDateParts(rocYear + 1911, rocMonth, rocDay)
     }
   }
 

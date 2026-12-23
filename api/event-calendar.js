@@ -47,6 +47,8 @@ const MOF_TRADE_NEWS_URL = 'https://www.mof.gov.tw/singlehtml/121?cntId=1201'
 const DGBAS_RELEASE_CALENDAR_URL =
   'https://www.stat.gov.tw/News_NoticeCalendar.aspx?n=3717&page=1&PageSize=50'
 const TWSE_EX_RIGHTS_PAGE_URL = 'https://www.twse.com.tw/zh/page/trading/exchange/TWT48U.html'
+const DGBAS_GDP_ADVANCE_TABLE = '國民所得概估統計'
+const DGBAS_GDP_FINAL_TABLE = '國內生產毛額、國民所得、經濟成長率及平減指數'
 const DGBAS_GDP_NEWS_URL = 'https://www.stat.gov.tw/News.aspx?n=3703&sms=10980'
 const MOPS_REVENUE_PAGE_URL = 'https://mops.twse.com.tw/mops/#/web/t21sc04_ifrs'
 const MOPS_CONFERENCE_PAGE_URL = 'https://mops.twse.com.tw/mops/#/web/t100sb02_1'
@@ -453,10 +455,7 @@ function coerceMonthDayToIso(month, day, baseDate = new Date()) {
   return candidate
 }
 
-function extractIsoDateFromText(text = '', baseDate = new Date()) {
-  const raw = normalizeText(text)
-  if (!raw) return null
-
+function extractFullDate(raw) {
   const isoMatch = raw.match(/(20\d{2})[\/-](\d{1,2})[\/-](\d{1,2})/)
   if (isoMatch) {
     return formatIsoDate(Number(isoMatch[1]), Number(isoMatch[2]), Number(isoMatch[3]))
@@ -485,33 +484,87 @@ function extractIsoDateFromText(text = '', baseDate = new Date()) {
     )
   }
 
+  return null
+}
+
+function extractIsoDateFromText(text = '', baseDate = new Date()) {
+  const raw = normalizeText(text)
+  if (!raw) return null
+  const withYear = extractFullDate(raw)
+  if (withYear) return withYear
+
   const monthDayMatch = raw.match(/(\d{1,2})\s*月\s*(\d{1,2})\s*日/)
   if (monthDayMatch) {
     return coerceMonthDayToIso(Number(monthDayMatch[1]), Number(monthDayMatch[2]), baseDate)
   }
 
-  const shortSlashBeforeMatch = raw.match(
-    /(?<!\d)(\d{1,2})\/(\d{1,2})(?!\d|\/|\s*(?:奈米|nm|%|倍|成))[^，。、；：！？,.;:!?()（）「」【】『』\n]{0,6}(?:法說會|法人說明會|股東(?:常|臨時)?會|登場|召開|舉行)/i
-  )
-  if (shortSlashBeforeMatch) {
-    const month = Number.parseInt(shortSlashBeforeMatch[1], 10)
-    const day = Number.parseInt(shortSlashBeforeMatch[2], 10)
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+  return null
+}
+
+function namesAnotherCompany(text, companyName) {
+  if (!companyName) return false
+  const rest = text.replaceAll(companyName, '')
+  for (const name of OFFICIAL_SECURITY_NAMES.values()) {
+    if (name.length >= 2 && rest.includes(name)) return true
+  }
+  return false
+}
+
+const MEETING_KEYWORD = /法說會|法人說明會|股東(?:常|臨時)?會/u
+// 「1/14登場」 on its own; 「1/10召開記者會」 is some other event.
+const MEETING_VERB = /(?:登場|召開|舉行|舉辦)$/u
+const MONTH_DAY_SOURCE =
+  '(?:(?<!\\d)(\\d{1,2})\\/(\\d{1,2})(?!\\d|\\/|\\s*(?:奈米|nm|%|倍|成))|(?<!\\d)(\\d{1,2})月(\\d{1,2})日)'
+
+/**
+ * Month/day of a shareholder meeting or earnings conference in a news text. The date counts only
+ * when it stands in the same phrase as the meeting itself (or its verb): a revenue date, a process
+ * node such as 3/5奈米 or a souvenir deadline elsewhere in the headline is not the meeting date.
+ */
+function extractMeetingDate(text = '', baseDate = new Date(), companyName = '') {
+  const raw = normalizeText(text)
+  if (!raw) return null
+  const withYear = extractFullDate(raw)
+  if (withYear) return withYear
+
+  const joined = raw
+    .replace(/(\d{1,2})\s*月\s*(\d{1,2})\s*日/gu, '$1月$2日')
+    // 1/14(四)、1/14（週四）
+    .replace(
+      /(\d{1,2}\/\d{1,2}|\d{1,2}月\d{1,2}日)\s*[(（](?:週|周|星期)?[一二三四五六日][)）]/gu,
+      '$1'
+    )
+    // 1/14 14:00
+    .replace(/(\d{1,2}\/\d{1,2}|\d{1,2}月\d{1,2}日)\s*\d{1,2}[:：]\d{2}/gu, '$1')
+    // （1/14）
+    .replace(/\s*[(（]\s*(\d{1,2}\/\d{1,2}|\d{1,2}月\d{1,2}日)\s*[)）]\s*/gu, '$1')
+    // 台積電 1/14 法說會
+    .replace(/(\d{1,2}\/\d{1,2}|\d日)\s+(?=法說會|法人說明會|股東)/gu, '$1')
+    .replace(/(法說會|法人說明會|股東(?:常|臨時)?會)\s+(?=\d{1,2}(?:\/|月))/gu, '$1')
+  const phrases = joined.split(/[\s，。、；：！？,.;:!?()（）「」【】『』]+/u)
+
+  for (const anchor of [MEETING_KEYWORD, MEETING_VERB]) {
+    for (const phrase of phrases) {
+      if (!anchor.test(phrase)) continue
+      const match = phrase.match(new RegExp(MONTH_DAY_SOURCE, 'iu'))
+      const month = Number.parseInt(match?.[1] ?? match?.[3] ?? '', 10)
+      const day = Number.parseInt(match?.[2] ?? match?.[4] ?? '', 10)
+      if (
+        !match ||
+        !Number.isFinite(month) ||
+        !Number.isFinite(day) ||
+        month < 1 ||
+        month > 12 ||
+        day < 1 ||
+        day > 31
+      ) {
+        continue
+      }
+      // 「台積電1/14、聯發科1/28法說會」：1/28 is the other company's meeting.
+      if (!phrase.includes(companyName) && namesAnotherCompany(raw, companyName)) continue
       return coerceMonthDayToIso(month, day, baseDate)
     }
   }
-
-  const shortSlashAfterMatch = raw.match(
-    /(?:法說會|法人說明會|股東(?:常|臨時)?會|登場|召開|舉行)[^，。、；：！？,.;:!?()（）「」【】『』\n]{0,6}(?<!\d)(\d{1,2})\/(\d{1,2})(?!\d|\/|\s*(?:奈米|nm|%|倍|成))/i
-  )
-  if (shortSlashAfterMatch) {
-    const month = Number.parseInt(shortSlashAfterMatch[1], 10)
-    const day = Number.parseInt(shortSlashAfterMatch[2], 10)
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-      return coerceMonthDayToIso(month, day, baseDate)
-    }
-  }
-
   return null
 }
 
@@ -684,7 +737,7 @@ export function buildDgbasMacroCalendarEvents(
   const baseYear = vueMeta ? vueMeta.baseYear : todayYear
   const baseMonth = vueMeta ? vueMeta.baseMonth : 1
 
-  const gdpAdvanceTimedatas = extractStatCalendarTimedatas(html, '國民所得概估統計')
+  const gdpAdvanceTimedatas = extractStatCalendarTimedatas(html, DGBAS_GDP_ADVANCE_TABLE)
   for (let monthIndex = 0; monthIndex < gdpAdvanceTimedatas.length; monthIndex += 1) {
     for (const item of gdpAdvanceTimedatas[monthIndex] || []) {
       const date = buildStatCalendarDate(baseYear, baseMonth, monthIndex, item)
@@ -710,10 +763,7 @@ export function buildDgbasMacroCalendarEvents(
     }
   }
 
-  const gdpTimedatas = extractStatCalendarTimedatas(
-    html,
-    '國內生產毛額、國民所得、經濟成長率及平減指數'
-  )
+  const gdpTimedatas = extractStatCalendarTimedatas(html, DGBAS_GDP_FINAL_TABLE)
   const forecastTimedatas = extractStatCalendarTimedatas(html, '經濟預測')
   for (let monthIndex = 0; monthIndex < 12; monthIndex += 1) {
     const gdpEntry = (gdpTimedatas[monthIndex] || [])[0] || null
@@ -1712,7 +1762,7 @@ function deriveEventsFromNewsRows(
       companyName && !title.includes(companyName) ? `${companyName}(${code})` : code
 
     if (hasConferenceKeyword && !hasShareholderKeyword) {
-      const eventDate = extractedEventDate
+      const eventDate = extractMeetingDate(combinedText, today, companyName)
       if (eventDate && isIsoDateInWindow(eventDate, today, endDate)) {
         events.push(
           buildDerivedFinMindEvent({
@@ -1734,8 +1784,8 @@ function deriveEventsFromNewsRows(
     }
 
     if (hasShareholderKeyword) {
-      const eventDate = extractedEventDate || newsDate
-      if (isIsoDateInWindow(eventDate, today, endDate)) {
+      const eventDate = extractMeetingDate(combinedText, today, companyName)
+      if (eventDate && isIsoDateInWindow(eventDate, today, endDate)) {
         events.push(
           buildDerivedFinMindEvent({
             code,
@@ -1957,8 +2007,11 @@ export async function fetchMopsDerivedEvents(
         }
 
         if (announcement?.type === 'shareholder') {
-          const eventDate = extractIsoDateFromText(title, today) || dateKey
-          if (!isIsoDateInWindow(eventDate, today, shiftDate(today, rangeDays))) continue
+          // The announcement day is not the meeting day: without a date in the title there is no event.
+          const eventDate = extractIsoDateFromText(title, today)
+          if (!eventDate || !isIsoDateInWindow(eventDate, today, shiftDate(today, rangeDays))) {
+            continue
+          }
           dayEvents.push(
             buildDerivedFinMindEvent({
               code,
@@ -2093,10 +2146,14 @@ async function fetchDgbasMacroSource(today, rangeDays, { signal = null } = {}) {
       throw new Error('unexpected_page')
     }
     const events = buildDgbasMacroCalendarEvents(html, { today, rangeDays })
+    const missingGdpTable = [DGBAS_GDP_ADVANCE_TABLE, DGBAS_GDP_FINAL_TABLE].some(
+      (name) => extractStatCalendarTimedatas(html, name).length === 0
+    )
     return {
       events,
-      status: events.length > 0 ? 'ok' : 'empty',
+      status: missingGdpTable ? 'failed' : events.length > 0 ? 'ok' : 'empty',
       count: events.length,
+      ...(missingGdpTable ? { reason: 'fetch_failed' } : {}),
     }
   } catch (error) {
     if (isAbortError(error)) throw error

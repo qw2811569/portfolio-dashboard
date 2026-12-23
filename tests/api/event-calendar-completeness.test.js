@@ -1407,4 +1407,141 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
     expect((await runNews('台積電法說會改到1/21'))[0]?.date).toBe('2027-01-21')
     expect((await runNews('台積電法說會1/14登場'))[0]?.date).toBe('2027-01-14')
   })
+
+  it('extracts meeting dates accurately across conference, shareholder, MOPS, and flags missing DGBAS GDP tables', async () => {
+    const req = createMockReq()
+    const runNewsAt = async (todayIso, title) => {
+      globalThis.fetch = vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        text: async () => '',
+        json: async () => ({
+          status: 200,
+          data: [
+            {
+              date: `${todayIso} 09:00:00`,
+              title,
+              description: '',
+              link: 'https://example.com/n',
+            },
+          ],
+        }),
+      }))
+      return fetchFinMindNewsEvents(new Date(`${todayIso}T18:00:00+08:00`), 60, ['2330'], req)
+    }
+
+    // Conferences that MUST resolve to 2027-01-14
+    const validConferences = [
+      '台積電1/14法說會登場',
+      '台積電1/14(四)法說會 三大看點',
+      '台積電1/14（四）召開法說會',
+      '台積電法說會（1/14）聚焦三大重點',
+      '台積電1/14 14:00法說會',
+      '台積電1/14公布去年第4季財報並召開法說會',
+      '台積電法說會時程出爐，1/14登場',
+      '台積電 1 月 14 日 法說會',
+      '聯發科1/28、台積電1/14法說會',
+    ]
+    for (const title of validConferences) {
+      const events = await runNewsAt('2027-01-04', title)
+      expect(events, `expected conference event for: ${title}`).toHaveLength(1)
+      expect(events[0].date, `expected 2027-01-14 for: ${title}`).toBe('2027-01-14')
+      expect(events[0].catalystType).toBe('conference')
+    }
+
+    // Conferences that MUST produce NO conference event
+    const invalidConferences = [
+      '台積電3/5奈米產能滿載，法說會前市場關注',
+      '台積電1/10公布12月營收，法說會前市場關注',
+      '台積電1月10日公布12月營收，法說會前市場關注',
+      '台積電1/10召開記者會，法說會前市場關注',
+      '台積電1/14、聯發科1/28法說會',
+    ]
+    for (const title of invalidConferences) {
+      const events = await runNewsAt('2027-01-04', title)
+      expect(
+        events.filter((e) => e.catalystType === 'conference'),
+        `expected NO conference event for: ${title}`
+      ).toEqual([])
+    }
+
+    // Shareholder meetings that MUST resolve to 2027-06-04
+    const validShareholder = [
+      '台積電股東會（6/4）改選董事',
+      '台積電6/4(五)股東會 配息案受矚目',
+      '台積電股東會改選董事，6/4登場',
+    ]
+    for (const title of validShareholder) {
+      const events = await runNewsAt('2027-04-20', title)
+      const agm = events.filter((e) => e.eventType === 'shareholding-meeting')
+      expect(agm, `expected shareholder meeting for: ${title}`).toHaveLength(1)
+      expect(agm[0].date, `expected 2027-06-04 for: ${title}`).toBe('2027-06-04')
+    }
+
+    // Shareholder headlines that MUST produce NO shareholding-meeting event
+    const invalidShareholder = [
+      '台積電股東會通過配息案，除息日6/17',
+      '台積電股東會前瞻：外資估配息',
+    ]
+    for (const title of invalidShareholder) {
+      const events = await runNewsAt('2027-04-20', title)
+      expect(
+        events.filter((e) => e.eventType === 'shareholding-meeting'),
+        `expected NO shareholder meeting for: ${title}`
+      ).toEqual([])
+    }
+
+    // Souvenir deadline headline is informational ONLY, never a shareholder meeting
+    const souvenir = await runNewsAt('2027-04-20', '台積電股東會紀念品出爐！6/3前要領取')
+    expect(souvenir.filter((e) => e.eventType === 'shareholding-meeting')).toEqual([])
+    expect(souvenir.some((e) => e.eventType === 'informational')).toBe(true)
+
+    // MOPS shareholder announcement requires an explicit date in the title
+    const makeMopsReq = (title) => ({
+      headers: { host: '127.0.0.1:3002' },
+      internalFetch: async () => ({
+        ok: true,
+        json: async () => ({
+          announcements: [{ code: '2330', name: '台積電', type: 'shareholder', title, link: '' }],
+        }),
+      }),
+    })
+    expect(
+      await fetchMopsDerivedEvents(
+        new Date('2027-04-20T18:00:00+08:00'),
+        60,
+        ['2330'],
+        makeMopsReq('公告本公司召開股東常會相關事宜')
+      )
+    ).toEqual([])
+    const datedMops = await fetchMopsDerivedEvents(
+      new Date('2027-04-20T18:00:00+08:00'),
+      60,
+      ['2330'],
+      makeMopsReq('公告本公司將於116年6月4日召開股東常會')
+    )
+    expect(
+      datedMops.some((e) => e.eventType === 'shareholding-meeting' && e.date === '2027-06-04')
+    ).toBe(true)
+
+    // DGBAS missing either GDP table -> status: 'failed' while keeping CPI events
+    for (const tableName of ['國民所得概估統計', '國內生產毛額、國民所得、經濟成長率及平減指數']) {
+      const brokenHtml = fixtures.dgbas.replace(tableName, `${tableName}已改名`)
+      globalThis.fetch = vi.fn(async (url) => {
+        if (String(url).includes('stat.gov.tw/News_NoticeCalendar')) {
+          return { ok: true, status: 200, text: async () => brokenHtml }
+        }
+        return { ok: true, status: 200, text: async () => '', json: async () => ({ data: [] }) }
+      })
+      const bundle = await collectFullCalendarEvents({
+        today: new Date('2026-12-23T19:00:00+08:00'),
+        rangeDays: 45,
+        stockCodes: ['2330'],
+        req: null,
+        dataDir: tempDir,
+      })
+      expect(bundle.sourceStatus['dgbas-calendar'].status, `missing ${tableName}`).toBe('failed')
+      expect(bundle.events.some((e) => e.id === 'dgbas-cpi-2027-01-08')).toBe(true)
+    }
+  })
 })

@@ -1997,3 +1997,102 @@ describe('PD-33 manual conflict ownership', () => {
     }
   )
 })
+
+describe('hooks/usePortfolioPersistence · post-22:35 closing report refresh', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('bypasses the 30-minute TTL after 22:35 when latest report is older than the last trading day, throttled to once per minute', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const oldReport = { id: 'r-1224', date: '2026/12/24', marketDate: '2026-12-24' }
+    const todayReport = { id: 'r-1228', date: '2026/12/28', marketDate: '2026-12-28' }
+    const fetchMock = vi.fn(async () => jsonResponse({ history: [] }))
+    global.fetch = fetchMock
+
+    // 22:40 after a 22:30 sync (10 min < 30 min TTL) -> must fetch while waiting for 12/28 report
+    vi.setSystemTime(new Date('2026-12-28T22:40:00+08:00'))
+    const readSyncAt = vi.fn(() => Date.parse('2026-12-28T22:30:00+08:00'))
+    const first = renderHook(() =>
+      usePortfolioPersistence(
+        createPersistenceProps({
+          canUseCloud: true,
+          tab: 'daily',
+          dailyReport: oldReport,
+          analysisHistory: [oldReport],
+          readSyncAt,
+        })
+      )
+    )
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/brain?action=history',
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    )
+    first.unmount()
+
+    // 22:40:30 after a 22:40:00 sync (30s <= 60s throttle) -> must NOT fetch
+    fetchMock.mockClear()
+    vi.setSystemTime(new Date('2026-12-28T22:40:30+08:00'))
+    readSyncAt.mockReturnValue(Date.parse('2026-12-28T22:40:00+08:00'))
+    const throttled = renderHook(() =>
+      usePortfolioPersistence(
+        createPersistenceProps({
+          canUseCloud: true,
+          tab: 'daily',
+          dailyReport: oldReport,
+          analysisHistory: [oldReport],
+          readSyncAt,
+        })
+      )
+    )
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+    throttled.unmount()
+
+    // 22:41:05 after a 22:40:00 sync (65s > 60s throttle) -> fetches again
+    fetchMock.mockClear()
+    vi.setSystemTime(new Date('2026-12-28T22:41:05+08:00'))
+    const retry = renderHook(() =>
+      usePortfolioPersistence(
+        createPersistenceProps({
+          canUseCloud: true,
+          tab: 'daily',
+          dailyReport: oldReport,
+          analysisHistory: [oldReport],
+          readSyncAt,
+        })
+      )
+    )
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    retry.unmount()
+
+    // Once today's 12/28 report is on hand, normal 30-minute TTL applies again
+    fetchMock.mockClear()
+    vi.setSystemTime(new Date('2026-12-28T22:45:00+08:00'))
+    const fresh = renderHook(() =>
+      usePortfolioPersistence(
+        createPersistenceProps({
+          canUseCloud: true,
+          tab: 'daily',
+          dailyReport: todayReport,
+          analysisHistory: [todayReport],
+          readSyncAt,
+        })
+      )
+    )
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+    fresh.unmount()
+  })
+})

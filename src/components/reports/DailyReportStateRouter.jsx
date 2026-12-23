@@ -3,6 +3,7 @@ import { createElement as h, useEffect, useId, useRef, useState } from 'react'
 import { C } from '../../theme.js'
 import { StaleBadge, AccuracyGateBlock } from '../common'
 import { formatAsOfMonthDay } from '../../lib/asOfPresentation.js'
+import { getTaipeiClock } from '../../lib/datetime.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 import { resolveDailyPanelFreshnessLabel } from '../../lib/dailyReportHelpers.js'
 import DailyHero from './DailyHero.jsx'
@@ -46,7 +47,15 @@ function renderDisabledPreliminaryPdfSlot(report, canExportPdf = false, options 
 }
 
 // First thing on the page when the newest report is not the last trading day's.
-function OutdatedReportNotice({ newestDay, lastDay, reportDay }) {
+function OutdatedReportNotice({ newestDay, lastDay, lastClosedTradingDay, reportDay }) {
+  const clock = getTaipeiClock(new Date())
+  const waitingForTonight =
+    Boolean(lastClosedTradingDay) &&
+    lastClosedTradingDay === clock.marketDate &&
+    clock.minutes < 22 * 60 + 55
+  const message = waitingForTonight
+    ? `${lastDay} 的收盤分析晚上 22:35 出${reportDay ? `，下面是 ${reportDay} 的` : ''}。`
+    : `最近一個交易日 ${lastDay} 沒有可顯示的收盤分析${reportDay ? `，下面是 ${reportDay} 的報告` : ''}。`
   return h(
     'div',
     {
@@ -55,11 +64,7 @@ function OutdatedReportNotice({ newestDay, lastDay, reportDay }) {
       role: 'note',
     },
     h('p', { className: 'serif daily-outdated-report-title' }, `最新一份是 ${newestDay}`),
-    h(
-      'p',
-      null,
-      `最近一個交易日 ${lastDay} 沒有可顯示的收盤分析${reportDay ? `，下面是 ${reportDay} 的報告` : ''}。`
-    )
+    h('p', null, message)
   )
 }
 
@@ -173,6 +178,7 @@ export function DailyReportStateRouter({
             key: 'outdated-report',
             newestDay: newestOutdatedDay,
             lastDay: formatAsOfMonthDay(lastClosedTradingDay),
+            lastClosedTradingDay,
             // The waiting page shows no report, so it cannot point at one.
             reportDay: resolvedVariant === 'waiting' ? null : reportDay,
           }),

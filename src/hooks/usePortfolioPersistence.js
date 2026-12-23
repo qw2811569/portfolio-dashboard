@@ -13,6 +13,8 @@ import {
 } from '../constants.js'
 import { API_ENDPOINTS } from '../lib/apiEndpoints.js'
 import { APP_TOAST_MESSAGES } from '../lib/appMessages.js'
+import { getTaipeiClock, normalizeTradingDayKey } from '../lib/datetime.js'
+import { resolveLastTradingDayKey } from '../lib/market.js'
 import { createDataError, normalizeDataError } from '../lib/dataError.js'
 import { INIT_HOLDINGS, STOCK_META } from '../seedData.js'
 import { isSeedFallbackHoldings } from '../lib/portfolioUtils.js'
@@ -40,6 +42,9 @@ import {
 } from '../lib/localStorageCrypto.js'
 import { useTrackedStocksSync } from './useTrackedStocksSync.js'
 import { createImportEpochFetch } from './useBackupImportPause.js'
+
+const POST_CLOSING_REPORT_MINUTES = 22 * 60 + 35
+const POST_CLOSING_ANALYSIS_SYNC_TTL = 1000 * 60
 
 function mergeResearchHistory(existingReports, incomingReports) {
   return [...(existingReports || []), ...(incomingReports || [])]
@@ -147,6 +152,7 @@ export function usePortfolioPersistence({
 }) {
   const activePortfolioIdRef = useRef(activePortfolioId)
   activePortfolioIdRef.current = activePortfolioId
+  const lastAnalysisAttemptAtRef = useRef(0)
 
   useTrackedStocksSync({
     activePortfolioId,
@@ -812,11 +818,34 @@ export function usePortfolioPersistence({
 
   useEffect(() => {
     const lastAnalysisSyncAt = readSyncAt('pf-analysis-cloud-sync-at')
+    const nowMs = Date.now()
+    const reportEntries = [dailyReport, ...(Array.isArray(analysisHistory) ? analysisHistory : [])]
+    const latestReportDay = reportEntries
+      .map((entry) =>
+        normalizeTradingDayKey(entry?.marketDate || entry?.displayDate || entry?.date)
+      )
+      .filter(Boolean)
+      .sort()
+      .at(-1)
+    const clock = getTaipeiClock(new Date(nowMs))
+    const lastTradingDay = resolveLastTradingDayKey(clock.marketDate)
+    const waitingForClosingReport = Boolean(
+      lastTradingDay &&
+      latestReportDay !== lastTradingDay &&
+      clock.minutes >= POST_CLOSING_REPORT_MINUTES
+    )
+    const lastCheckAt = waitingForClosingReport
+      ? Math.max(lastAnalysisSyncAt || 0, lastAnalysisAttemptAtRef.current || 0)
+      : lastAnalysisSyncAt || 0
+    const analysisSyncTtl = waitingForClosingReport
+      ? POST_CLOSING_ANALYSIS_SYNC_TTL
+      : CLOUD_SYNC_TTL
     const shouldFetchAnalysis =
       canUseCloud &&
       (tab === 'daily' || tab === 'log') &&
-      (!lastAnalysisSyncAt || Date.now() - lastAnalysisSyncAt > CLOUD_SYNC_TTL)
+      (!lastCheckAt || nowMs - lastCheckAt > analysisSyncTtl)
     if (!shouldFetchAnalysis) return undefined
+    lastAnalysisAttemptAtRef.current = nowMs
 
     let active = true
     const controller = typeof AbortController === 'function' ? new AbortController() : null

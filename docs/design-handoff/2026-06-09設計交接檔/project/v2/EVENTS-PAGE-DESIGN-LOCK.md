@@ -12,3 +12,9 @@
 focus.upsideLabel 是距進場，使用entryPrice，沿用原語意，不套報告日資格。
 
 **Selector／oracle**：從 `events-panel` 真入口驗共享卡片的「需注意 N 檔」及刷新摘要全文，後續可在既有數字加 `operating-attention-count`／`operating-target-backlog-count`。unknown-only且無其他注意原因時兩數不增加；含獨立事件仍正常計數。none／reference-only／eligible／fetch-error各一，owner／示範乙、375px／桌面驗。不只驗 helper，也不把未知說成尚無目標。
+
+## 契約 2 · 事件來源抓不到提示行
+
+當 `/api/event-calendar` 回傳的 `sourceStatus` 中有一個或多個來源 `status === 'failed'`（排除 FinMind 週日排程維護時段）時，`EventsPanel` 在 `資料狀態` 列正下方顯示一行中性狀態提示（`data-testid="events-source-status-notice"`、`role="status"`），沿用既有中性次要文字與邊框樣式（`.events-source-status-notice`）。
+
+文案格式固定為：`今日部分來源抓不到：{來源名稱列表}，其餘事件照常顯示。` 僅列出使用者看得懂的來源名稱，不顯示原始錯誤訊息、HTTP 狀態碼或堆疊資訊。當所有來源皆為 `ok` 或 `empty`（或無失敗來源）時，不顯示此行。

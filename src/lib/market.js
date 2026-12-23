@@ -46,6 +46,9 @@ export function normalizeMarketPriceCache(value) {
         // code instead of 力成. (Deep-scan R1: the #551 unit test built prices directly, never
         // passing through normalize, so it falsely passed.)
         const name = typeof quote.name === 'string' ? quote.name.trim() : ''
+        // The session this one quote belongs to. A partial sync keeps older quotes under the new
+        // package date; without this field they pass as today's (dayValuation.js).
+        const asOf = normalizeTradingDayKey(quote.asOf)
         return [
           code,
           {
@@ -60,6 +63,7 @@ export function normalizeMarketPriceCache(value) {
             changePct:
               normalizedChange == null ? null : Number.isFinite(changePct) ? changePct : null,
             ...(name ? { name } : {}),
+            ...(asOf ? { asOf } : {}),
           },
         ]
       })

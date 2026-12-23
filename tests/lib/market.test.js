@@ -61,6 +61,22 @@ describe('lib/market normalizeMarketPriceCache — stock name survives normalize
     expect(twice.prices.REAL.change).toBe(5)
   })
 
+  it('keeps the day each quote belongs to, and adds none when the source has none', () => {
+    const out = normalizeMarketPriceCache(
+      normalizeMarketPriceCache({
+        marketDate: '2026-06-19',
+        prices: {
+          2330: { price: 100, change: 1, asOf: '2026-06-19' },
+          '030001': { price: 5, change: 1, asOf: '2026-06-18' },
+          2317: { price: 50, change: 1 },
+        },
+      })
+    )
+    expect(out.prices['2330'].asOf).toBe('2026-06-19')
+    expect(out.prices['030001'].asOf).toBe('2026-06-18')
+    expect(out.prices['2317'].asOf).toBeUndefined()
+  })
+
   it('preserves a valid reference price while keeping unavailable daily change and pct null', () => {
     const once = normalizeMarketPriceCache({
       marketDate: '2026-06-19',

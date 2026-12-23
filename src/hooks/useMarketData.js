@@ -36,6 +36,7 @@ import {
   isTradingDay,
   resolveLastTradingDayKey,
 } from '../lib/market.js'
+import { stampQuoteDays } from '../lib/dayValuation.js'
 import { mergeEventQuoteHistory, selectEventQuotePacket } from '../lib/eventQuoteHistory.js'
 import {
   marketSyncBudgetDecision,
@@ -384,7 +385,7 @@ export function useMarketData({
         })
       )
       return {
-        quotes,
+        quotes: stampQuoteDays(quotes, [priceRows, officialRows], observedMarketDate),
         attempt,
         eventRows,
         // ROOT-B: the overlay reconciles failedCodes (rescued codes drop out), so a

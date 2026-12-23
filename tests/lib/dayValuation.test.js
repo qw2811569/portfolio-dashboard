@@ -1,0 +1,195 @@
+import { describe, expect, it } from 'vitest'
+import {
+  formatLeftOutNote,
+  formatQuoteCoverage,
+  readDayValuation,
+  readHoldingPriceDays,
+  stampQuoteDays,
+} from '../../src/lib/dayValuation.js'
+
+const DAY = '2026-12-22'
+const EARLIER = '2026-12-19'
+
+// Twenty made-up rows: 17 stocks quoted today, 3 warrants without a quote for the day.
+const stocks = Array.from({ length: 17 }, (_, index) => ({
+  code: String(1101 + index),
+  name: `測試股${index + 1}`,
+  qty: 100,
+  cost: 10,
+  price: 12,
+}))
+const warrants = ['030001', '030002', '030003'].map((code) => ({
+  code,
+  name: `測試權證${code}`,
+  type: '權證',
+  qty: 1000,
+  cost: 2,
+  price: 5,
+}))
+const holdings = [...stocks, ...warrants]
+const freshQuotes = (asOf) =>
+  Object.fromEntries(
+    stocks.map((row) => [
+      row.code,
+      { price: 12, yesterday: 11, change: 1, changePct: 9.09, ...(asOf ? { asOf } : {}) },
+    ])
+  )
+
+describe('readDayValuation', () => {
+  it('totals only the holdings quoted for the day and counts the three left out', () => {
+    const result = readDayValuation(holdings, { marketDate: DAY, prices: freshQuotes(DAY) })
+
+    expect(result).toMatchObject({
+      day: DAY,
+      quotableCount: 20,
+      quotedCount: 17,
+      leftOutCount: 3,
+      missingPriceCount: 3,
+      // 17 x 100 shares x 12, not the extra 15,000 from the stored warrant prices
+      totalValue: 20400,
+      totalPnl: 3400,
+    })
+    expect(result.costBasis).toBe(17000)
+    expect(result.totalRetPct).toBeCloseTo(20, 5)
+    expect(result.leftOut.map((row) => row.code)).toEqual(['030001', '030002', '030003'])
+    expect(result.today).toMatchObject({
+      expectedCount: 20,
+      coveredCount: 17,
+      isFullyCovered: false,
+      todayTotalPnl: 1700,
+    })
+    expect(result.today.todayRetPct).toBeCloseTo(9.0909, 3)
+  })
+
+  it('leaves out a quote carried over from an earlier session under the new package date', () => {
+    const carried = Object.fromEntries(
+      warrants.map((row) => [row.code, { price: 5, yesterday: 4, change: 1, asOf: EARLIER }])
+    )
+    const result = readDayValuation(holdings, {
+      marketDate: DAY,
+      prices: { ...carried, ...freshQuotes(DAY) },
+    })
+    expect(result).toMatchObject({ quotedCount: 17, leftOutCount: 3, totalValue: 20400 })
+    expect(result.today.todayTotalPnl).toBe(1700)
+  })
+
+  it('treats an undated quote as carried over once the package carries days', () => {
+    const undated = { [warrants[0].code]: { price: 5, yesterday: 4, change: 1 } }
+    const result = readDayValuation(holdings, {
+      marketDate: DAY,
+      prices: { ...undated, ...freshQuotes(DAY) },
+    })
+    expect(result.leftOutCount).toBe(3)
+  })
+
+  it('reads packages saved before quotes carried a day', () => {
+    const quotes = Object.fromEntries(
+      holdings.map((row) => [row.code, { price: row.price, yesterday: 4, change: 1 }])
+    )
+    const cache = {
+      marketDate: DAY,
+      prices: quotes,
+      eventQuotes: { [warrants[0].code]: [{ price: 5, asOf: EARLIER }] },
+    }
+    const sync = { status: 'partial', failedCodes: ['030002'], unquotedCodes: ['030003'] }
+    expect(readDayValuation(holdings, cache, sync).leftOut.map((row) => row.code)).toEqual([
+      '030001',
+      '030002',
+      '030003',
+    ])
+    // A whole failed sync says nothing new about the package that was kept.
+    const failed = { status: 'failed', failedCodes: holdings.map((row) => row.code) }
+    expect(readDayValuation(stocks, cache, failed).leftOutCount).toBe(0)
+  })
+
+  it("does not take yesterday's reference price of an untraded warrant as today's quote", () => {
+    const reference = { price: 5, yesterday: 5, change: null, changePct: null, asOf: DAY }
+    const result = readDayValuation(holdings, {
+      marketDate: DAY,
+      prices: { ...freshQuotes(DAY), [warrants[0].code]: reference },
+    })
+    expect(result).toMatchObject({ quotedCount: 17, leftOutCount: 3, totalValue: 20400 })
+  })
+
+  it('counts a day quote without a previous close in the value but not in the day P&L', () => {
+    const prices = {
+      ...freshQuotes(DAY),
+      [warrants[0].code]: { price: 5, yesterday: null, change: null, asOf: DAY },
+    }
+    const result = readDayValuation(holdings, { marketDate: DAY, prices })
+    expect(result).toMatchObject({ quotedCount: 18, leftOutCount: 2, totalValue: 25400 })
+    expect(result.today).toMatchObject({ coveredCount: 17, todayTotalPnl: 1700 })
+  })
+
+  it('returns unknown totals, not zero and not stored prices, when nothing is quoted', () => {
+    const result = readDayValuation(holdings, null)
+    expect(result).toMatchObject({
+      quotedCount: 0,
+      leftOutCount: 20,
+      totalValue: null,
+      totalPnl: null,
+      totalRetPct: null,
+    })
+    expect(result.today).toMatchObject({ todayTotalPnl: null, todayRetPct: null, isStale: true })
+  })
+
+  it('keeps cash in the value and out of the quote count, and ignores closed rows', () => {
+    const cash = { code: 'CASH', name: '現金', type: '現金', qty: 1, cost: 5000, price: 5000 }
+    const closed = { code: '1201', qty: 0, cost: 10, price: 12 }
+    const result = readDayValuation([...stocks, cash, closed], {
+      marketDate: DAY,
+      prices: freshQuotes(DAY),
+    })
+    expect(result).toMatchObject({ quotableCount: 17, quotedCount: 17, totalValue: 25400 })
+    expect(result.today.isFullyCovered).toBe(true)
+  })
+
+  it('returns an honest empty result for an empty portfolio', () => {
+    const result = readDayValuation([], { marketDate: DAY, prices: freshQuotes(DAY) })
+    expect(result).toMatchObject({ quotableCount: 0, totalValue: 0, totalRetPct: null })
+    expect(result.today).toMatchObject({ todayTotalPnl: null, isStale: false })
+  })
+})
+
+describe('stampQuoteDays', () => {
+  it('writes the day of the row that supplied the price', () => {
+    const quotes = { 2330: { price: 100 }, 2317: { price: 50 }, 2454: { price: 70 } }
+    expect(
+      stampQuoteDays(
+        quotes,
+        [{ 2330: { price: 100, asOf: DAY }, 2454: { price: 70, asOf: null } }, {}],
+        EARLIER
+      )
+    ).toEqual({
+      2330: { price: 100, asOf: DAY },
+      2317: { price: 50, asOf: EARLIER },
+      2454: { price: 70 },
+    })
+  })
+})
+
+describe('readHoldingPriceDays', () => {
+  it('gives a stale row its own day and never the package day', () => {
+    const cache = {
+      marketDate: DAY,
+      prices: {
+        1101: { price: 12, asOf: DAY },
+        '030001': { price: 5, asOf: EARLIER },
+        1102: { price: 99, asOf: DAY },
+      },
+    }
+    const days = readHoldingPriceDays(holdings, cache)
+    expect(days.get('1101')).toBe(DAY)
+    expect(days.get('030001')).toBe(EARLIER)
+    expect(days.get('1102')).toBe(null)
+  })
+})
+
+describe('copy', () => {
+  it('states coverage and the left-out count, or nothing', () => {
+    expect(formatQuoteCoverage(17, 20)).toBe('17/20 檔有報價')
+    expect(formatQuoteCoverage(0, 0)).toBe('')
+    expect(formatLeftOutNote(3)).toBe('3 檔沒有當天報價，沒算在裡面')
+    expect(formatLeftOutNote(0)).toBe('')
+  })
+})

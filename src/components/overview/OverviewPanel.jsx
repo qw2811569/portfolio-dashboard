@@ -157,9 +157,9 @@ export function OverviewHeader({
     .toLowerCase()
   const headlineColor =
     headlineTone === 'alert' ? C.text : headlineTone === 'watch' ? C.textSec : C.text
+  // Week and month P&L need a daily series per portfolio (value, day P&L, cash flow). The client
+  // has none, so there are no cells for them.
   const heroMetrics = [
-    { label: '本週損益', value: '未提供' },
-    { label: '本月損益', value: '未提供' },
     { label: '追蹤中', value: `${watchlistCount}` },
     { label: '需要補充', value: `${missingTargetCount}`, testId: 'overview-target-backlog-count' },
   ]

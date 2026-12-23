@@ -119,6 +119,7 @@
 - 合計旁必有 `[data-testid="overview-quote-coverage"]`：「17/20 檔有報價 · 截至 12/22 · 3 檔沒有當天報價，沒算在裡面」。
 - 組合列有排除時附 `[data-testid="overview-left-out-<portfolioId>"]`：「3 檔沒有當天報價，沒算在裡面」。
 - 沒有任何報價時合計印「—」，不印 0。
+- 不放「本週損益」「本月損益」兩格：前端沒有算得出來的資料，永遠印「未提供」等於沒有內容。要放回來，得先有每個組合逐日的總市值、當日損益與進出金額，至少涵蓋一個月。
 
 **Test**：`tests/hooks/dayValuationFourPlaces.test.jsx`、`tests/components/overviewPanel.test.jsx`。
 

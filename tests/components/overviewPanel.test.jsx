@@ -82,12 +82,35 @@ describe('components/OverviewPanel', () => {
     expect(screen.getByText('待處理事件 2 件', { exact: false })).toBeInTheDocument()
   })
 
-  it('B7c G-64: labels unavailable weekly/monthly P&L honestly instead of permanent dashes', () => {
+  it('has no weekly or monthly P&L cell while the client has no data to compute one', () => {
     render(<OverviewPanel {...buildProps()} />)
 
-    expect(screen.getByText('本週損益')).toBeInTheDocument()
-    expect(screen.getByText('本月損益')).toBeInTheDocument()
-    expect(screen.getAllByText('未提供')).toHaveLength(2)
+    expect(screen.queryByText('本週損益')).toBeNull()
+    expect(screen.queryByText('本月損益')).toBeNull()
+    expect(screen.queryByText('未提供')).toBeNull()
+    expect(screen.getByText('追蹤中')).toBeInTheDocument()
+  })
+
+  it('says next to the total how many holdings have a quote and how many are left out', () => {
+    const props = buildProps()
+    props.portfolios = [
+      {
+        ...props.portfolios[0],
+        holdingCount: 20,
+        missingPriceCount: 3,
+        quotableCount: 20,
+        quotedCount: 17,
+        quoteDay: '2026-12-22',
+      },
+    ]
+    render(<OverviewPanel {...props} />)
+
+    expect(screen.getByTestId('overview-quote-coverage')).toHaveTextContent(
+      '17/20 檔有報價 · 截至 12/22 · 3 檔沒有當天報價，沒算在裡面'
+    )
+    expect(screen.getByTestId(`overview-left-out-${props.portfolios[0].id}`)).toHaveTextContent(
+      '3 檔沒有當天報價，沒算在裡面'
+    )
   })
 
   it('SWEEP-41: an all-unpriced overview shows 總損益 — and row P&L —, not a fabricated +0', () => {

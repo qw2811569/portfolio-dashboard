@@ -167,7 +167,7 @@ export function isQuoteProvenClose(quote, day, cache = null, { strict = false } 
   return Number.isFinite(readAt) && Number.isFinite(closeAt) && readAt >= closeAt
 }
 
-function isLiveIntradayForDay(day, clock = null) {
+export function isLiveIntradayForDay(day, clock = null) {
   const normalizedDay = normalizeTradingDayKey(day)
   if (!normalizedDay) return false
   if (

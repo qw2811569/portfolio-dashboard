@@ -3169,3 +3169,82 @@ it('D4: expires 10:00 intraday quotes at 20:00 using POST_CLOSE_SYNC_MINUTES (81
   expect(result.current.totalVal).toBeNull()
   expect(result.current.missingPriceCount).toBe(4)
 })
+
+it('labels intraday watchlist quotes as intraday before close and expires them after close', () => {
+  const watchlist = [{ code: '9901', name: '盤中觀察股', entryPrice: 110, currentPrice: 0 }]
+  const intradayCache = {
+    marketDate: '2026-12-29',
+    syncedAt: '2026-12-29T10:00:00+08:00',
+    prices: {
+      9901: {
+        price: 113.4,
+        yesterday: 110,
+        change: 3.4,
+        asOf: '2026-12-29',
+        fetchedAt: '2026-12-29T10:00:00+08:00',
+        source: 'twse',
+      },
+    },
+  }
+  const closeCache = {
+    marketDate: '2026-12-29',
+    syncedAt: '2026-12-29T14:00:00+08:00',
+    prices: {
+      9901: {
+        price: 115,
+        yesterday: 110,
+        change: 5,
+        asOf: '2026-12-29',
+        fetchedAt: '2026-12-29T14:00:00+08:00',
+        source: 'twse',
+      },
+    },
+  }
+
+  const intraday = renderHook(() =>
+    usePortfolioDerivedData(
+      defaultProps({
+        watchlist,
+        marketPriceCache: intradayCache,
+        runtimeTaipeiClock: { marketDate: '2026-12-29', minutes: 600, isWeekend: false },
+      })
+    )
+  )
+  expect(intraday.result.current.W[0]).toMatchObject({
+    currentPrice: 113.4,
+    asOf: '2026-12-29',
+    priceSource: 'intraday',
+    isIntraday: true,
+  })
+
+  const expired = renderHook(() =>
+    usePortfolioDerivedData(
+      defaultProps({
+        watchlist,
+        marketPriceCache: intradayCache,
+        runtimeTaipeiClock: { marketDate: '2026-12-29', minutes: 840, isWeekend: false },
+      })
+    )
+  )
+  expect(expired.result.current.W[0]).toMatchObject({
+    currentPrice: 0,
+    priceSource: 'missing',
+    isIntraday: false,
+  })
+
+  const closed = renderHook(() =>
+    usePortfolioDerivedData(
+      defaultProps({
+        watchlist,
+        marketPriceCache: closeCache,
+        runtimeTaipeiClock: { marketDate: '2026-12-29', minutes: 840, isWeekend: false },
+      })
+    )
+  )
+  expect(closed.result.current.W[0]).toMatchObject({
+    currentPrice: 115,
+    asOf: '2026-12-29',
+    priceSource: 'market',
+    isIntraday: false,
+  })
+})

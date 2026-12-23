@@ -44,6 +44,8 @@ import { normalizeWatchlist, projectWatchlistQuote } from '../lib/watchlistUtils
 import { getHoldingDisplayMetric } from '../lib/holdingDisplayMetrics.js'
 import {
   hydrateLegacyPriceCache,
+  isLiveIntradayForDay,
+  isQuoteProvenClose,
   readDayValuation,
   readHoldingPriceDays,
 } from '../lib/dayValuation.js'
@@ -534,6 +536,20 @@ export function usePortfolioDerivedData({
     [newsEvents]
   )
 
+  const todayMarketClock =
+    runtimeTaipeiClock && typeof runtimeTaipeiClock === 'object'
+      ? runtimeTaipeiClock
+      : getTaipeiClock(new Date())
+  const valuationClockDay = todayMarketClock.marketDate
+  const valuationClockAfterClose = todayMarketClock.minutes >= POST_CLOSE_SYNC_MINUTES
+  const valuationClock = useMemo(
+    () => ({
+      marketDate: valuationClockDay,
+      minutes: valuationClockAfterClose ? POST_CLOSE_SYNC_MINUTES : 0,
+    }),
+    [valuationClockDay, valuationClockAfterClose]
+  )
+
   const W = useMemo(() => {
     const watchlistRows = normalizeWatchlist(watchlist)
     // Hydrate with the same entry point as holdings/dayValuation so unconfirmed
@@ -549,14 +565,35 @@ export function usePortfolioDerivedData({
         const quote = hydratedCache?.prices?.[item.code] || null
         const quoteAsOf =
           normalizeTradingDayKey(quote?.asOf) || (quote?.unconfirmed ? null : marketAsOf)
+        const provenClose = Boolean(
+          quote &&
+          !quote.unconfirmed &&
+          quoteAsOf &&
+          isQuoteProvenClose(quote, quoteAsOf, hydratedCache)
+        )
+        const liveIntraday = Boolean(
+          quote &&
+          !quote.unconfirmed &&
+          quoteAsOf &&
+          !provenClose &&
+          isLiveIntradayForDay(quoteAsOf, valuationClock)
+        )
+        if (!provenClose && !liveIntraday) {
+          return projectWatchlistQuote(item, {
+            quote: null,
+            asOf: null,
+            asOfIsFallback: false,
+          })
+        }
         return projectWatchlistQuote(item, {
           quote,
           asOf: quoteAsOf,
+          isIntraday: liveIntraday,
           asOfIsFallback: isMarketDateFallback(quoteAsOf, marketPriceSync?.serverToday),
         })
       })
       .filter(Boolean)
-  }, [watchlist, marketPriceCache, marketPriceSync])
+  }, [watchlist, marketPriceCache, marketPriceSync, valuationClock])
 
   const D = useMemo(() => {
     const normalized = normalizeHoldingDossiers(holdingDossiers)
@@ -1307,19 +1344,6 @@ export function usePortfolioDerivedData({
   const dossierByCode = useMemo(
     () => new Map(dossiersToUse.map((item) => [item.code, item])),
     [dossiersToUse]
-  )
-  const todayMarketClock =
-    runtimeTaipeiClock && typeof runtimeTaipeiClock === 'object'
-      ? runtimeTaipeiClock
-      : getTaipeiClock(new Date())
-  const valuationClockDay = todayMarketClock.marketDate
-  const valuationClockAfterClose = todayMarketClock.minutes >= POST_CLOSE_SYNC_MINUTES
-  const valuationClock = useMemo(
-    () => ({
-      marketDate: valuationClockDay,
-      minutes: valuationClockAfterClose ? POST_CLOSE_SYNC_MINUTES : 0,
-    }),
-    [valuationClockDay, valuationClockAfterClose]
   )
   // Every total on this page set comes from one valuation (`dayValuation.js`): only holdings with a
   // quote for the package day count, the rest are listed in `unpricedHoldings`.

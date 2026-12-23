@@ -626,7 +626,7 @@ function TodayPnlHero({
   // With a partial number on screen, the coverage line beside it says what is missing.
   const portfolioIncompleteNote =
     todayPnlCoverageIncomplete && !todayPnlHasUsableNumber
-      ? `${quoteDayWord(todayPnlDay, '今日')}報酬資料不全（${todayPnlCoverageCoveredCount}/${todayPnlCoverageExpectedCount} 檔取得收盤價，${todayPnlCoverageMissingCount} 檔未取得），暫不計算整組${quoteDayWord(todayPnlDay, '今日')}報酬。`
+      ? `${quoteDayWord(todayPnlDay, '今日')}報酬資料不全（${todayPnlCoverageCoveredCount}/${todayPnlCoverageExpectedCount} 檔取得${cumulativeAggregate.isIntraday ? '盤中報價' : '收盤價'}，${todayPnlCoverageMissingCount} 檔未取得），暫不計算整組${quoteDayWord(todayPnlDay, '今日')}報酬。`
       : ''
   const engineHeadline = useMemo(
     () =>

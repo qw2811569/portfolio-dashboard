@@ -88,6 +88,7 @@ function formatWatchlistLine(item) {
   const priceSegment = formatWatchlistReferenceSegment({
     ...canonical,
     priceSource: item?.priceSource,
+    isIntraday: item?.isIntraday,
   })
   return `${canonical.name}(${canonical.code}) | ${priceSegment} | 進場${canonical.entryPrice || '未設定'} | 狀態：${canonical.status || '觀察中'}`
 }

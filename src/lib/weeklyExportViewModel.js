@@ -93,9 +93,10 @@ export function buildWeeklyExportViewModel({
       const canonical = normalizeWatchlistItem(item)
       if (!canonical) return null
       // Only an explicit, normalized declaration can classify a watchlist row.
+      const isLiveQuote = item?.priceSource === 'market' || item?.priceSource === 'intraday'
       const notApplicable = isSkippedClosePriceInstrumentType(canonical.type)
       if (notApplicable) {
-        if (item?.priceSource === 'market' || canonical.currentPrice <= 0) {
+        if (isLiveQuote || canonical.currentPrice <= 0) {
           return {
             ...canonical,
             currentPrice: null,
@@ -133,9 +134,9 @@ export function buildWeeklyExportViewModel({
           }),
         }
       }
-      // Next, use a persisted manual price (never treating a live market price
-      // as manual when the snapshot lacks this code).
-      if (item?.priceSource !== 'market' && canonical.currentPrice > 0) {
+      // Next, use a persisted manual price (never treating a live market or
+      // intraday price as manual when the snapshot lacks this code).
+      if (!isLiveQuote && canonical.currentPrice > 0) {
         return {
           ...canonical,
           priceSource: 'manual',
@@ -145,7 +146,7 @@ export function buildWeeklyExportViewModel({
           }),
         }
       }
-      if (item?.priceSource === 'market') {
+      if (isLiveQuote) {
         const savedManualPrice = toNullableNumber(item?.manualCurrentPrice)
         if (savedManualPrice != null && savedManualPrice > 0) {
           const savedManualAsOf =

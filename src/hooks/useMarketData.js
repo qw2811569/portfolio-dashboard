@@ -795,16 +795,12 @@ export function useMarketData({
             (gate.reason === 'market-closed' || gate.reason === 'before-close')
               ? findColdStartMissingCodes(cachedPrice, cachedSync, trackedCodes, gate.clock)
               : []
-          const isStaleSessionCatchup = needsStaleSessionCatchup(
-            cachedPrice,
-            cachedSync,
-            trackedCodes,
-            gate.clock,
-            {
+          const isStaleSessionCatchup =
+            (gate.reason === 'before-close' || gate.reason === 'market-closed') &&
+            needsStaleSessionCatchup(cachedPrice, cachedSync, trackedCodes, gate.clock, {
               isTrading: gate.reason === 'before-close',
               missingCodesCount: missingCodes.length,
-            }
-          )
+            })
 
           if (isStaleSessionCatchup) {
             const budgetOptions = { session: lastCompleteSession }
@@ -1437,11 +1433,13 @@ export function useMarketData({
         confirmationOutcome?.requestedCodes ?? []
       )
       const confirmationDate = formatAsOfMonthDay(confirmationPackage?.asOf)
+      const hasPartialTodayClose =
+        hasUncoveredTodayClose && hasProvenCloseForDay(latestCache, trackedCodes, clock.marketDate)
       if (
         isCompletedSession &&
         alreadySyncedToday &&
         !hasMissingTrackedQuotes &&
-        !hasUncoveredTodayClose
+        !hasPartialTodayClose
       ) {
         const confirmed = await requestConfirmation(
           APP_DIALOG_MESSAGES.priceSyncAlreadySynced(confirmationDate)

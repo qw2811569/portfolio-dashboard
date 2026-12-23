@@ -131,6 +131,10 @@ export function buildPriceSyncResultToast({
     return fallbackMessage || APP_TOAST_MESSAGES.priceSyncNoTrackedCodes
   }
 
+  if (!didFetch && gateReason === 'already-synced') {
+    return fallbackMessage || APP_TOAST_MESSAGES.priceSyncAlreadyDone
+  }
+
   const valuation = readDayValuation(activeHoldings, cache, sync, clock)
   if (valuation.quotableCount === 0) {
     return fallbackMessage || APP_TOAST_MESSAGES.priceSyncNoTrackedCodes
@@ -148,6 +152,7 @@ export function buildPriceSyncResultToast({
     activeHoldings.map((row) => String(row?.code || '').trim()).filter(Boolean)
   )
   const activeAttemptHasIntraday = Boolean(
+    isPreCloseTrading &&
     didFetch &&
     attemptRows &&
     typeof attemptRows === 'object' &&
@@ -197,7 +202,5 @@ export function buildPriceSyncResultToast({
   if (targetMd && dayMd && valuation.day !== normalizedTarget) {
     return APP_TOAST_MESSAGES.priceSyncPreviousCloseUnavailable(targetMd, dayMd)
   }
-  return dayMd
-    ? APP_TOAST_MESSAGES.priceSyncBeforeCloseWithDate(dayMd)
-    : fallbackMessage || APP_TOAST_MESSAGES.priceSyncNotRefetched
+  return fallbackMessage || APP_TOAST_MESSAGES.priceSyncNotRefetched
 }

@@ -1,5 +1,7 @@
 // @ts-check
+import { hasDayQuote, isCashHolding } from './dayValuation.js'
 import { getHoldingDisplayMetric, isMissingPriceLike } from './holdingDisplayMetrics.js'
+import { toNullableNumber } from './numericUtils.js'
 
 /**
  * Stop-loss severity ladder — the single source of truth so the glance header sentence,
@@ -46,7 +48,7 @@ function normalizeSignal(holding) {
 export function resolveStopLossState(holding = {}, options = {}) {
   // C1: a missing-price holding carries a fabricated pct (-100); its price is unknown, not
   // crashing — never derive a stop-loss from it. See project_c1_missing_price_consumer_honesty.
-  if (isMissingPriceLike(holding)) {
+  if (isMissingPriceLike(holding) || !hasDayQuote(holding)) {
     return { level: STOP_LOSS_LEVELS.none, pct: null, reasons: [] }
   }
 
@@ -62,9 +64,11 @@ export function resolveStopLossState(holding = {}, options = {}) {
 
   if (signal === 'cut' || signal === 'danger') bump(STOP_LOSS_LEVELS.triggered, 'signal')
   if (pct != null) {
-    if (pct <= TRIGGERED_DRAWDOWN_PCT) bump(STOP_LOSS_LEVELS.triggered, `drawdown<=${TRIGGERED_DRAWDOWN_PCT}`)
+    if (pct <= TRIGGERED_DRAWDOWN_PCT)
+      bump(STOP_LOSS_LEVELS.triggered, `drawdown<=${TRIGGERED_DRAWDOWN_PCT}`)
     else if (pct <= NEAR_DRAWDOWN_PCT) bump(STOP_LOSS_LEVELS.near, `drawdown<=${NEAR_DRAWDOWN_PCT}`)
-    else if (pct <= WATCH_DRAWDOWN_PCT) bump(STOP_LOSS_LEVELS.watch, `drawdown<=${WATCH_DRAWDOWN_PCT}`)
+    else if (pct <= WATCH_DRAWDOWN_PCT)
+      bump(STOP_LOSS_LEVELS.watch, `drawdown<=${WATCH_DRAWDOWN_PCT}`)
   }
 
   return { level, pct, reasons }
@@ -83,4 +87,34 @@ export function isStopLossTriggered(holding, options) {
  */
 export function collectStopLossTriggered(holdings = []) {
   return (Array.isArray(holdings) ? holdings : []).filter((holding) => isStopLossTriggered(holding))
+}
+
+/**
+ * Partition held non-cash rows into evaluated (today's quote), stale-price, and missing-price so
+ * headers never count stale or unpriced positions as triggered or safe.
+ * @param {any[]} [holdings]
+ * @returns {{ triggered: any[], evaluatedCount: number, stalePriceCount: number, missingPriceCount: number }}
+ */
+export function summarizeStopLossCoverage(holdings = []) {
+  const triggered = []
+  let evaluatedCount = 0
+  let stalePriceCount = 0
+  let missingPriceCount = 0
+
+  for (const holding of Array.isArray(holdings) ? holdings : []) {
+    const qty = toNullableNumber(holding?.qty)
+    if (qty == null || qty <= 0 || isCashHolding(holding)) continue
+    if (isMissingPriceLike(holding)) {
+      missingPriceCount += 1
+      continue
+    }
+    if (!hasDayQuote(holding)) {
+      stalePriceCount += 1
+      continue
+    }
+    evaluatedCount += 1
+    if (isStopLossTriggered(holding)) triggered.push(holding)
+  }
+
+  return { triggered, evaluatedCount, stalePriceCount, missingPriceCount }
 }

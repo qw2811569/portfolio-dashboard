@@ -23,11 +23,8 @@ import { HoldingsSummary } from './HoldingsSummary.jsx'
 import { Top5Holdings, WinLossSummary } from './HoldingsTopWinLoss.jsx'
 import { HoldingsFilterChipBar } from './HoldingsFilterChipBar.jsx'
 import { PortfolioHealthCheck } from './PortfolioHealthCheck.jsx'
-import {
-  collectDangerHoldings,
-  countWinsLosses,
-  formatSignedMoney,
-} from '../../lib/holdingsGlanceMetrics.js'
+import { countWinsLosses, formatSignedMoney } from '../../lib/holdingsGlanceMetrics.js'
+import { summarizeStopLossCoverage } from '../../lib/stopLossState.js'
 
 const trackedSyncTone = {
   fresh: {
@@ -294,16 +291,34 @@ export function HoldingsPanel({
       ? { wins: summary.wins, losses: summary.losses }
       : countWinsLosses(holdings, metricMode, dailyReport)
   // G2: base the header sentence on the SAME stop-loss contract the cards use, and count
-  // every triggered holding so "只有 X" never lies when 2+ are actually cut (dogfood F2).
-  const dangerHoldings = collectDangerHoldings(holdings)
+  // only holdings with today's quote while naming stale/missing-price rows explicitly.
+  const stopLossSummary = summarizeStopLossCoverage(holdings)
+  const dangerHoldings = stopLossSummary.triggered
   const dangerNames = dangerHoldings.map((h) => String(h?.name || '').trim()).filter(Boolean)
   const dangerCount = dangerHoldings.length
+  const unjudgedParts = [
+    stopLossSummary.stalePriceCount > 0
+      ? `另有 ${stopLossSummary.stalePriceCount} 檔用舊價，沒判`
+      : '',
+    stopLossSummary.missingPriceCount > 0
+      ? `${stopLossSummary.missingPriceCount} 檔沒有價格，沒判`
+      : '',
+  ].filter(Boolean)
   const stopLossPhrase =
-    dangerCount === 0
-      ? '還沒有觸發停損'
-      : dangerCount === 1
-        ? `只有 ${dangerNames[0] || '1 檔'} 觸發停損`
-        : `${dangerCount} 檔觸發停損（${dangerNames.slice(0, 2).join('、')}${dangerCount > 2 ? ' 等' : ''}）`
+    stopLossSummary.evaluatedCount === 0
+      ? unjudgedParts.length > 0
+        ? unjudgedParts.join('，')
+        : '還沒有觸發停損'
+      : dangerCount === 0
+        ? unjudgedParts.length > 0
+          ? `有報價的 ${stopLossSummary.evaluatedCount} 檔沒有觸發，${unjudgedParts.join('，')}`
+          : '還沒有觸發停損'
+        : dangerCount === 1
+          ? [`只有 ${dangerNames[0] || '1 檔'} 觸發停損`, ...unjudgedParts].join('，')
+          : [
+              `${dangerCount} 檔觸發停損（${dangerNames.slice(0, 2).join('、')}${dangerCount > 2 ? ' 等' : ''}）`,
+              ...unjudgedParts,
+            ].join('，')
   const kickerTail = String(
     portfolioName || reportRefreshMeta?.date || activePortfolioId || ''
   ).trim()
@@ -430,10 +445,22 @@ export function HoldingsPanel({
             h(
               'span',
               { className: 'holdings-glance-headline-accent' },
-              reportPresentation?.accent ??
-                (!hasNetPnl ? '待估' : dangerCount > 0 ? `${dangerCount} 檔` : '沒有一檔')
+              reportPresentation?.prefix != null
+                ? reportPresentation.accent
+                : !hasNetPnl
+                  ? '待估'
+                  : dangerCount > 0
+                    ? `${dangerCount} 檔`
+                    : unjudgedParts.length > 0
+                      ? `有報價的 ${stopLossSummary.evaluatedCount} 檔`
+                      : '沒有一檔'
             ),
-            reportPresentation?.suffix ?? (!hasNetPnl ? '暫不判斷。' : '觸發停損。')
+            reportPresentation?.suffix ??
+              (!hasNetPnl
+                ? '暫不判斷。'
+                : dangerCount === 0 && unjudgedParts.length > 0
+                  ? `沒有觸發（${unjudgedParts.join('，')}）。`
+                  : '觸發停損。')
           ),
           h(
             'div',

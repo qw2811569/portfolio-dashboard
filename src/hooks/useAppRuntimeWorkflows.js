@@ -453,7 +453,7 @@ export function useAppRuntimeWorkflows({
       overviewTotalPnl,
       overviewDuplicateHoldings,
       overviewPendingItems,
-      holdings,
+      holdings: H,
       watchlist: W,
       holdingDossiers: panelHoldingDossiers,
       totalVal,

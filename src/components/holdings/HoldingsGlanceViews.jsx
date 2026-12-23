@@ -177,6 +177,8 @@ export function SpectrumView({
             : Math.min(half * 2 + 30, half + len + 12)
           const formattedPnl = formatSignedMoney(row.metric.pnl)
           const formattedPct = formatSignedPct(row.metric.pct)
+          const staleAsOf = !hasDayQuote(row.holding) ? formatAsOfMonthDay(row.holding?.asOf) : null
+          const staleLabel = staleAsOf ? `（截至 ${staleAsOf}）` : ''
 
           return (
             <button
@@ -187,7 +189,7 @@ export function SpectrumView({
               data-code={row.code}
               data-tone={tone}
               data-missing={hasData ? undefined : 'true'}
-              aria-label={`${row.name} ${row.code} · ${formattedPnl} · ${formattedPct}`}
+              aria-label={`${row.name} ${row.code} · ${formattedPnl} · ${formattedPct}${staleLabel}`}
               ref={registerDetailTriggerRef(row.code)}
               onMouseEnter={() => setHoveredCode(row.code)}
               onMouseLeave={() => setHoveredCode('')}
@@ -228,6 +230,7 @@ export function SpectrumView({
                 </span>
                 <span className="num holdings-glance-spectrum-callout-pct">
                   {hasData ? `${signedPctCompact(pct)} ${pnl >= 0 ? '↑賺' : '↓賠'}` : '—'}
+                  {staleLabel}
                 </span>
               </span>
             </button>
@@ -275,7 +278,7 @@ function AgateRow({ row, dangerCode = '', onOpenDetail, registerDetailTriggerRef
         {danger && <span className="caps holdings-glance-danger-chip">停損</span>}
         {staleAsOf && (
           <span className="caps" style={{ marginLeft: 6, color: 'var(--iron, #6b7672)' }}>
-            {`截至 ${staleAsOf}`}
+            {`（截至 ${staleAsOf}）`}
           </span>
         )}
       </span>

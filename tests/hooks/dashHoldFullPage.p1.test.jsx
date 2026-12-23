@@ -328,4 +328,123 @@ describe('B-fix-13 Batch 1A full-page checks (P-5, P-19)', () => {
     await openDrawer('9901')
     expect(getPane()?.textContent || '').not.toContain('三法中位')
   })
+
+  it('H-12 & H-4: propagates dated holdings to list/agate/spectrum/drawer and excludes stale quotes from stop-loss counts', async () => {
+    const warrant = {
+      code: '099001',
+      name: '權證一',
+      type: '權證',
+      qty: 10000,
+      cost: 2,
+      price: 0.85,
+    }
+    await openPages({
+      holdings: [...STOCKS, warrant],
+      prices: {
+        '099001': {
+          price: 0.85,
+          yesterday: 0.9,
+          change: -0.05,
+          changePct: -5.56,
+          asOf: '2026-12-10',
+          source: 'twse-close',
+        },
+      },
+    })
+
+    // Only 9902 (-21%) and 9903 (-19%) have today quotes; stale warrant is excluded and noted.
+    expect(within(hold()).getByTestId('holdings-glance-header-summary')).toHaveTextContent(
+      '2 檔觸發停損'
+    )
+    expect(within(hold()).getByTestId('holdings-glance-header-summary')).toHaveTextContent(
+      '另有 1 檔用舊價，沒判'
+    )
+    expect(within(hold()).getByTestId('holdings-glance-spectrum-bar-099001')).toHaveTextContent(
+      '（截至 12/10）'
+    )
+
+    await tap(within(hold()).getByTestId('holdings-glance-view-switcher-agate'))
+    expect(within(hold()).getByTestId('holdings-glance-agate-row-099001')).toHaveTextContent(
+      '（截至 12/10）'
+    )
+
+    await tap(within(hold()).getByTestId('holdings-glance-view-switcher-list'))
+    expect(within(hold()).getByTestId('holding-row-099001')).toHaveTextContent('（截至 12/10）')
+
+    await tap(within(hold()).getByTestId('holding-row-099001'), 80)
+    await tap(within(hold()).getByRole('button', { name: /展開完整詳情/ }), 120)
+    expect(getPane()).toHaveTextContent('（截至 12/10）')
+  })
+
+  it('H-4 (all stale) & H-20 (missing price): never counts stale or missing-price holdings as stop-loss triggered', async () => {
+    await openPages({
+      holdings: [
+        { code: '9901', name: '測試甲', qty: 1000, cost: 100, price: 112 },
+        { code: '9902', name: '測試乙', qty: 1000, cost: 100, price: null },
+      ],
+      twse: makeQuotes({ 9901: [112, 110] }),
+    })
+
+    expect(within(hold()).getByTestId('holdings-glance-headline')).toHaveTextContent(
+      '有報價的 1 檔'
+    )
+    expect(within(hold()).getByTestId('holdings-glance-header-summary')).toHaveTextContent(
+      '1 檔沒有價格，沒判'
+    )
+
+    cleanup()
+    await openPages({
+      holdings: STOCKS,
+      twse: [],
+      prices: {
+        9902: {
+          price: 79,
+          yesterday: 80,
+          change: -1,
+          changePct: -1.25,
+          asOf: '2026-12-23',
+          source: 'twse-close',
+        },
+      },
+    })
+    expect(within(hold()).getByTestId('holdings-glance-header-summary')).not.toHaveTextContent(
+      '觸發停損'
+    )
+    expect(within(hold()).getByTestId('holdings-glance-header-summary')).toHaveTextContent(
+      '用舊價，沒判'
+    )
+  })
+
+  it('D-2: does not emit personal target breach alert on dashboard when holding only has a stale price', async () => {
+    await openPages({
+      holdings: [
+        ...STOCKS,
+        {
+          code: '9906',
+          name: '測試己',
+          qty: 1000,
+          cost: 100,
+          price: 130,
+          targetPrice: 120,
+          targetOrigin: {
+            kind: 'owner-personal',
+            code: '9906',
+            value: 120,
+            entryPoint: 'personal-target-field',
+          },
+        },
+      ],
+      prices: {
+        9906: {
+          price: 130,
+          yesterday: 129,
+          change: 1,
+          asOf: '2026-12-10',
+          source: 'twse-close',
+        },
+      },
+    })
+
+    expect(dash().textContent || '').not.toContain('已超過個人目標')
+  })
 })

@@ -18,6 +18,7 @@ import { roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.
 import { sanitizeHref } from '../../lib/safeHref.js'
 import { isMissingPriceLike } from '../../lib/holdingDisplayMetrics.js'
 import { hasDayQuote } from '../../lib/dayValuation.js'
+import { formatAsOfMonthDay } from '../../lib/asOfPresentation.js'
 import { AccuracyGateBlock } from '../common'
 import { AsOfLabel } from '../common/AsOfLabel.jsx'
 import { lockBodyScroll, unlockBodyScroll } from '../common/AppOverlay.jsx'
@@ -1847,11 +1848,17 @@ export default function HoldingDetailPane(props) {
   const pnlMetaDate = resolveDrawerMetaDate(detail)
   const pnlIndustryLabel = industryLabel || resolveInstrumentTypeLabel(detail)
   const pnlMetaText = [pnlMetaDate || '資料日期待補', pnlIndustryLabel].filter(Boolean).join(' · ')
+  const effectivePrice = resolveDrawerEffectivePrice(detail, valuationState)
+  const staleAsOf =
+    !hasDayQuote(detail.position) && effectivePrice.price != null
+      ? formatAsOfMonthDay(effectivePrice.asOf || detail.position?.asOf)
+      : null
+  const stalePriceSuffix = staleAsOf ? `（截至 ${staleAsOf}）` : ''
   const positionCells = [
     ['shares', '持有股數', formatDrawerQuantity(metrics.quantity)],
-    ['market', '市值', formatDrawerMoney(metrics.marketValue)],
+    ['market', '市值', `${formatDrawerMoney(metrics.marketValue)}${stalePriceSuffix}`],
     ['cost', '成本', formatDrawerPrice(metrics.cost)],
-    ['price', '現價', formatDrawerPrice(metrics.price)],
+    ['price', '現價', `${formatDrawerPrice(metrics.price)}${stalePriceSuffix}`],
   ]
   // valuationState was fetched above the early-return so hook order is stable.
   const valuationCells = resolveValuationCells(detail, valuationState)

@@ -3,7 +3,7 @@ import { usePortfolioPersistence } from '../../src/hooks/usePortfolioPersistence
 import { savePortfolioData, loadPortfolioData } from '../../src/lib/portfolioUtils.js'
 import { act, renderHook } from '@testing-library/react'
 import { useState } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   mergeDailyQuoteIntoHolding,
   useDailyAnalysisWorkflow,
@@ -70,7 +70,16 @@ function createMinimalDailyWorkflowOptions(overrides = {}) {
       ],
     ]),
     fetchStockDossierData: vi.fn(async () => ({})),
-    getMarketQuotesForCodes: async () => ({}),
+    getMarketQuotesForCodes: async () => ({
+      2330: {
+        price: 905,
+        yesterday: 900,
+        change: 5,
+        changePct: 0.56,
+        asOf: '2026-04-02',
+        fetchedAt: '2026-04-02T13:40:00+08:00',
+      },
+    }),
     resolveHoldingPrice: (holding) => holding.price,
     getHoldingUnrealizedPnl: (holding) => holding.pnl,
     getHoldingReturnPct: (holding) => holding.pct,
@@ -321,6 +330,11 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
       pnl: null,
       pct: null,
     })
+  })
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-04-02T14:00:00+08:00'))
   })
 
   afterEach(() => {
@@ -2271,17 +2285,25 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
     const { result } = renderHook(() =>
       useDailyAnalysisWorkflow(
         createMinimalDailyWorkflowOptions({
-          todayRefreshKey: '2026-05-02',
-          toSlashDate: () => '2026/05/02',
+          todayRefreshKey: '2026-04-30',
+          toSlashDate: () => '2026/04/30',
           fetchStockDossierData,
           getMarketQuotesForCodes: async () => ({
-            2330: { price: 950, yesterday: 940, change: 10, changePct: 1.06 },
+            2330: {
+              price: 950,
+              yesterday: 940,
+              change: 10,
+              changePct: 1.06,
+              asOf: '2026-04-30',
+              fetchedAt: '2026-04-30T13:40:00+08:00',
+            },
           }),
           setDailyReport,
         })
       )
     )
 
+    vi.setSystemTime(new Date('2026-04-30T14:00:00+08:00'))
     await act(async () => {
       await result.current.runDailyAnalysis({ triggerSource: 'auto-confirm' })
     })
@@ -2587,7 +2609,16 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
           ],
         ]),
         fetchStockDossierData: vi.fn(async () => ({})),
-        getMarketQuotesForCodes: async () => ({}),
+        getMarketQuotesForCodes: async () => ({
+          9999: {
+            price: 100,
+            yesterday: null,
+            change: null,
+            changePct: null,
+            asOf: '2026-04-02',
+            fetchedAt: '2026-04-02T13:40:00+08:00',
+          },
+        }),
         resolveHoldingPrice: (holding) => holding.price,
         getHoldingUnrealizedPnl: (holding) => holding.pnl,
         getHoldingReturnPct: (holding) => holding.pct,
@@ -2713,7 +2744,16 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
           ],
         ]),
         fetchStockDossierData: vi.fn(async () => ({})),
-        getMarketQuotesForCodes: async () => ({}),
+        getMarketQuotesForCodes: async () => ({
+          2330: {
+            price: 905,
+            yesterday: 900,
+            change: 5,
+            changePct: 0.56,
+            asOf: '2026-04-02',
+            fetchedAt: '2026-04-02T13:40:00+08:00',
+          },
+        }),
         resolveHoldingPrice: (holding) => holding.price,
         getHoldingUnrealizedPnl: (holding) => holding.pnl,
         getHoldingReturnPct: (holding) => holding.pct,
@@ -3040,7 +3080,7 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
 
   it('keeps a simple stock report preliminary before the margin publish window', async () => {
     vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-04-11T09:00:00.000Z'))
+    vi.setSystemTime(new Date('2026-04-10T09:00:00.000Z'))
     vi.stubGlobal('location', { hostname: 'localhost' })
     const fetchMock = vi
       .fn()
@@ -3064,21 +3104,28 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
 
     const setDailyReport = vi.fn()
     const fetchStockDossierData = vi.fn(async () => ({
-      institutional: [{ date: '2026-04-11', foreign: 120, investment: 10 }],
-      valuation: [{ date: '2026-04-11', per: 18.2, pbr: 3.1 }],
+      institutional: [{ date: '2026-04-10', foreign: 120, investment: 10 }],
+      valuation: [{ date: '2026-04-10', per: 18.2, pbr: 3.1 }],
       margin: [],
-      shareholding: [{ date: '2026-04-11', foreignShareRatio: 61.5 }],
+      shareholding: [{ date: '2026-04-10', foreignShareRatio: 61.5 }],
     }))
 
     const { result } = renderHook(() =>
       useDailyAnalysisWorkflow(
         createMinimalDailyWorkflowOptions({
-          todayRefreshKey: '2026-04-11',
-          toSlashDate: () => '2026/04/11',
+          todayRefreshKey: '2026-04-10',
+          toSlashDate: () => '2026/04/10',
           fetchStockDossierData,
           setDailyReport,
           getMarketQuotesForCodes: async () => ({
-            2330: { price: 950, yesterday: 940, change: 10, changePct: 1.06 },
+            2330: {
+              price: 950,
+              yesterday: 940,
+              change: 10,
+              changePct: 1.06,
+              asOf: '2026-04-10',
+              fetchedAt: '2026-04-10T13:40:00+08:00',
+            },
           }),
         })
       )
@@ -3110,13 +3157,13 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
 
   it('confirms an ETF-only report immediately when only institutional data applies', async () => {
     vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-04-11T09:00:00.000Z'))
+    vi.setSystemTime(new Date('2026-04-10T09:00:00.000Z'))
     vi.stubGlobal('location', { hostname: 'localhost' })
     stubDailyAnalysisFetch()
 
     const setDailyReport = vi.fn()
     const fetchStockDossierData = vi.fn(async () => ({
-      institutional: [{ date: '2026-04-11', foreign: 120, investment: 10 }],
+      institutional: [{ date: '2026-04-10', foreign: 120, investment: 10 }],
       valuation: [],
       margin: [],
       shareholding: [],
@@ -3138,8 +3185,8 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
               type: 'ETF',
             },
           ],
-          todayRefreshKey: '2026-04-11',
-          toSlashDate: () => '2026/04/11',
+          todayRefreshKey: '2026-04-10',
+          toSlashDate: () => '2026/04/10',
           dossierByCode: new Map([
             [
               '00637L',
@@ -3162,7 +3209,14 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
           fetchStockDossierData,
           setDailyReport,
           getMarketQuotesForCodes: async () => ({
-            '00637L': { price: 20, yesterday: 19.8, change: 0.2, changePct: 1.01 },
+            '00637L': {
+              price: 20,
+              yesterday: 19.8,
+              change: 0.2,
+              changePct: 1.01,
+              asOf: '2026-04-10',
+              fetchedAt: '2026-04-10T13:40:00+08:00',
+            },
           }),
         })
       )
@@ -3193,27 +3247,34 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
 
   it('confirms a simple stock report after all daily datasets are current at 22:00', async () => {
     vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-04-11T14:00:00.000Z'))
+    vi.setSystemTime(new Date('2026-04-10T14:00:00.000Z'))
     vi.stubGlobal('location', { hostname: 'localhost' })
     stubDailyAnalysisFetch()
 
     const setDailyReport = vi.fn()
     const fetchStockDossierData = vi.fn(async () => ({
-      institutional: [{ date: '2026-04-11', foreign: 120, investment: 10 }],
-      valuation: [{ date: '2026-04-11', per: 18.2, pbr: 3.1 }],
-      margin: [{ date: '2026-04-11', marginBalance: 1200 }],
-      shareholding: [{ date: '2026-04-11', foreignShareRatio: 61.5 }],
+      institutional: [{ date: '2026-04-10', foreign: 120, investment: 10 }],
+      valuation: [{ date: '2026-04-10', per: 18.2, pbr: 3.1 }],
+      margin: [{ date: '2026-04-10', marginBalance: 1200 }],
+      shareholding: [{ date: '2026-04-10', foreignShareRatio: 61.5 }],
     }))
 
     const { result } = renderHook(() =>
       useDailyAnalysisWorkflow(
         createMinimalDailyWorkflowOptions({
-          todayRefreshKey: '2026-04-11',
-          toSlashDate: () => '2026/04/11',
+          todayRefreshKey: '2026-04-10',
+          toSlashDate: () => '2026/04/10',
           fetchStockDossierData,
           setDailyReport,
           getMarketQuotesForCodes: async () => ({
-            2330: { price: 950, yesterday: 940, change: 10, changePct: 1.06 },
+            2330: {
+              price: 950,
+              yesterday: 940,
+              change: 10,
+              changePct: 1.06,
+              asOf: '2026-04-10',
+              fetchedAt: '2026-04-10T13:40:00+08:00',
+            },
           }),
         })
       )
@@ -3240,27 +3301,34 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
 
   it('confirms a simple stock report when shareholding is missing but required datasets are current', async () => {
     vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-04-11T14:00:00.000Z'))
+    vi.setSystemTime(new Date('2026-04-10T14:00:00.000Z'))
     vi.stubGlobal('location', { hostname: 'localhost' })
     stubDailyAnalysisFetch()
 
     const setDailyReport = vi.fn()
     const fetchStockDossierData = vi.fn(async () => ({
-      institutional: [{ date: '2026-04-11', foreign: 120, investment: 10 }],
-      valuation: [{ date: '2026-04-11', per: 18.2, pbr: 3.1 }],
-      margin: [{ date: '2026-04-11', marginBalance: 1200 }],
+      institutional: [{ date: '2026-04-10', foreign: 120, investment: 10 }],
+      valuation: [{ date: '2026-04-10', per: 18.2, pbr: 3.1 }],
+      margin: [{ date: '2026-04-10', marginBalance: 1200 }],
       shareholding: [],
     }))
 
     const { result } = renderHook(() =>
       useDailyAnalysisWorkflow(
         createMinimalDailyWorkflowOptions({
-          todayRefreshKey: '2026-04-11',
-          toSlashDate: () => '2026/04/11',
+          todayRefreshKey: '2026-04-10',
+          toSlashDate: () => '2026/04/10',
           fetchStockDossierData,
           setDailyReport,
           getMarketQuotesForCodes: async () => ({
-            2330: { price: 950, yesterday: 940, change: 10, changePct: 1.06 },
+            2330: {
+              price: 950,
+              yesterday: 940,
+              change: 10,
+              changePct: 1.06,
+              asOf: '2026-04-10',
+              fetchedAt: '2026-04-10T13:40:00+08:00',
+            },
           }),
         })
       )
@@ -3289,6 +3357,7 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
   })
 
   it('upgrades a same-day preliminary report into a confirmed rerun with cache-stale-only FinMind hydration', async () => {
+    vi.setSystemTime(new Date('2026-04-10T14:00:00+08:00'))
     vi.stubGlobal('location', { hostname: 'localhost' })
 
     const fetchMock = vi
@@ -3316,11 +3385,11 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     const fetchStockDossierData = vi.fn(async () => ({
-      institutional: [{ date: '2026-04-11', foreign: 120, investment: 10 }],
-      valuation: [{ date: '2026-04-11', per: 18.2, pbr: 3.1 }],
+      institutional: [{ date: '2026-04-10', foreign: 120, investment: 10 }],
+      valuation: [{ date: '2026-04-10', per: 18.2, pbr: 3.1 }],
       margin: [
-        { date: '2026-04-11', marginBalance: 1200 },
-        { date: '2026-04-10', marginBalance: 1180 },
+        { date: '2026-04-10', marginBalance: 1200 },
+        { date: '2026-04-09', marginBalance: 1180 },
       ],
       revenue: [{ revenueMonth: '2026/03', revenueYoY: 12, revenueMoM: 3 }],
       balanceSheet: [{ date: '2025-12-31', totalAssets: 120000, totalLiabilities: 52000 }],
@@ -3328,20 +3397,20 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
         { date: '2025-12-31', operatingCF: 18000, investingCF: -3200, financingCF: -1400 },
       ],
       shareholding: [
-        { date: '2026-04-11', foreignShareRatio: 61.5 },
-        { date: '2026-04-10', foreignShareRatio: 61.1 },
+        { date: '2026-04-10', foreignShareRatio: 61.5 },
+        { date: '2026-04-09', foreignShareRatio: 61.1 },
       ],
     }))
 
     const existingTodayReport = {
       id: 101,
-      date: '2026/04/11',
+      date: '2026/04/10',
       time: '14:02',
       analysisStage: 't0-preliminary',
       analysisStageLabel: '收盤快版',
       analysisVersion: 1,
       finmindConfirmation: {
-        expectedMarketDate: '2026-04-11',
+        expectedMarketDate: '2026-04-10',
         status: 'preliminary',
         pendingCodes: ['2330'],
       },
@@ -3381,7 +3450,7 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
         portfolioNotes: {},
         reversalConditions: {},
         reportRefreshMeta: {},
-        todayRefreshKey: '2026-04-11',
+        todayRefreshKey: '2026-04-10',
         dossierByCode: new Map([
           [
             '2330',
@@ -3403,7 +3472,14 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
         ]),
         fetchStockDossierData,
         getMarketQuotesForCodes: async () => ({
-          2330: { price: 950, yesterday: 940, change: 10, changePct: 1.06 },
+          2330: {
+            price: 950,
+            yesterday: 940,
+            change: 10,
+            changePct: 1.06,
+            asOf: '2026-04-10',
+            fetchedAt: '2026-04-10T13:40:00+08:00',
+          },
         }),
         resolveHoldingPrice: (holding) => holding.price,
         getHoldingUnrealizedPnl: (holding) => holding.pnl,
@@ -3421,7 +3497,7 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
         appendBrainValidationCases: (prev) => prev,
         normalizeHoldings: (rows) => rows,
         isClosedEvent: () => false,
-        toSlashDate: () => '2026/04/11',
+        toSlashDate: () => '2026/04/10',
         setDailyReport,
         setAnalysisHistory,
         setStrategyBrain: vi.fn(),
@@ -3466,7 +3542,7 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
         status: 'confirmed-rerun',
       }),
       finmindConfirmation: expect.objectContaining({
-        expectedMarketDate: '2026-04-11',
+        expectedMarketDate: '2026-04-10',
         status: 'confirmed',
         pendingCodes: [],
       }),
@@ -3600,17 +3676,24 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
 
   it('upgrades a non-owner preliminary report to t1-confirmed when the scheduled retry succeeds', async () => {
     vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-04-11T14:00:00.000Z'))
+    vi.setSystemTime(new Date('2026-04-10T14:00:00.000Z'))
     vi.stubGlobal('location', { hostname: 'localhost' })
     stubDailyAnalysisFetch('## 今日總結\n已自動補跑資料確認版。')
 
-    const existingTodayReport = createTodayPreliminaryReport()
+    const existingTodayReport = createTodayPreliminaryReport({
+      date: '2026/04/10',
+      finmindConfirmation: {
+        expectedMarketDate: '2026-04-10',
+        status: 'preliminary',
+        pendingCodes: ['2330'],
+      },
+    })
     const setDailyReport = vi.fn()
     const fetchStockDossierData = vi.fn(async () => ({
-      institutional: [{ date: '2026-04-11', foreign: 120, investment: 10 }],
-      valuation: [{ date: '2026-04-11', per: 18.2, pbr: 3.1 }],
-      margin: [{ date: '2026-04-11', marginBalance: 1200 }],
-      shareholding: [{ date: '2026-04-11', foreignShareRatio: 61.5 }],
+      institutional: [{ date: '2026-04-10', foreign: 120, investment: 10 }],
+      valuation: [{ date: '2026-04-10', per: 18.2, pbr: 3.1 }],
+      margin: [{ date: '2026-04-10', marginBalance: 1200 }],
+      shareholding: [{ date: '2026-04-10', foreignShareRatio: 61.5 }],
       revenue: [{ revenueMonth: '2026/03', revenueYoY: 12, revenueMoM: 3 }],
       balanceSheet: [{ date: '2025-12-31', totalAssets: 120000 }],
       cashFlow: [{ date: '2025-12-31', operatingCF: 18000 }],
@@ -3622,12 +3705,19 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
           activePortfolioId: 'family',
           dailyReport: existingTodayReport,
           analysisHistory: [existingTodayReport],
-          todayRefreshKey: '2026-04-11',
-          toSlashDate: () => '2026/04/11',
+          todayRefreshKey: '2026-04-10',
+          toSlashDate: () => '2026/04/10',
           fetchStockDossierData,
           setDailyReport,
           getMarketQuotesForCodes: async () => ({
-            2330: { price: 950, yesterday: 940, change: 10, changePct: 1.06 },
+            2330: {
+              price: 950,
+              yesterday: 940,
+              change: 10,
+              changePct: 1.06,
+              asOf: '2026-04-10',
+              fetchedAt: '2026-04-10T13:40:00+08:00',
+            },
           }),
           buildDailyHoldingDossierContext: () => 'finmind=ready',
         })
@@ -3821,6 +3911,7 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
   })
 
   it('auto-confirms a same-day preliminary report after a successful probe and marks the rerun source', async () => {
+    vi.setSystemTime(new Date('2026-04-10T14:00:00+08:00'))
     vi.stubGlobal('location', { hostname: 'localhost' })
 
     const fetchMock = vi
@@ -3848,9 +3939,9 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     const fetchStockDossierData = vi.fn().mockResolvedValue({
-      institutional: [{ date: '2026-04-11', foreign: 120, investment: 10 }],
-      valuation: [{ date: '2026-04-11', per: 18.2, pbr: 3.1 }],
-      margin: [{ date: '2026-04-11', marginBalance: 1200 }],
+      institutional: [{ date: '2026-04-10', foreign: 120, investment: 10 }],
+      valuation: [{ date: '2026-04-10', per: 18.2, pbr: 3.1 }],
+      margin: [{ date: '2026-04-10', marginBalance: 1200 }],
       shareholding: [],
       revenue: [{ revenueMonth: '2026/03', revenueYoY: 12, revenueMoM: 3 }],
       balanceSheet: [{ date: '2025-12-31', totalAssets: 120000 }],
@@ -3859,7 +3950,7 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
 
     const existingTodayReport = {
       id: 101,
-      date: '2026/04/11',
+      date: '2026/04/10',
       time: '14:02',
       totalTodayPnl: 18,
       changes: [{ code: '2330', name: '台積電', price: 950, totalPnl: 50, totalPct: 5 }],
@@ -3867,7 +3958,7 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
       analysisStageLabel: '收盤快版',
       analysisVersion: 1,
       finmindConfirmation: {
-        expectedMarketDate: '2026-04-11',
+        expectedMarketDate: '2026-04-10',
         status: 'preliminary',
         pendingCodes: ['2330'],
       },
@@ -3906,7 +3997,7 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
         portfolioNotes: {},
         reversalConditions: {},
         reportRefreshMeta: {},
-        todayRefreshKey: '2026-04-11',
+        todayRefreshKey: '2026-04-10',
         dossierByCode: new Map([
           [
             '2330',
@@ -3928,7 +4019,14 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
         ]),
         fetchStockDossierData,
         getMarketQuotesForCodes: async () => ({
-          2330: { price: 950, yesterday: 940, change: 10, changePct: 1.06 },
+          2330: {
+            price: 950,
+            yesterday: 940,
+            change: 10,
+            changePct: 1.06,
+            asOf: '2026-04-10',
+            fetchedAt: '2026-04-10T13:40:00+08:00',
+          },
         }),
         resolveHoldingPrice: (holding) => holding.price,
         getHoldingUnrealizedPnl: (holding) => holding.pnl,
@@ -3946,7 +4044,7 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
         appendBrainValidationCases: (prev) => prev,
         normalizeHoldings: (rows) => rows,
         isClosedEvent: () => false,
-        toSlashDate: () => '2026/04/11',
+        toSlashDate: () => '2026/04/10',
         setDailyReport,
         setAnalysisHistory: vi.fn(),
         setStrategyBrain: vi.fn(),
@@ -4109,7 +4207,14 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
       useDailyAnalysisWorkflow(
         createMinimalDailyWorkflowOptions({
           getMarketQuotesForCodes: async () => ({
-            2330: { price: 905, yesterday: 900, change: 5, changePct: 0.56 },
+            2330: {
+              price: 905,
+              yesterday: 900,
+              change: 5,
+              changePct: 0.56,
+              asOf: '2026-04-02',
+              fetchedAt: '2026-04-02T13:40:00+08:00',
+            },
           }),
           canUseCloud: true,
           setDailyReport,

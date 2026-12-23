@@ -3,12 +3,15 @@ import { captureClientDiagnostic } from '../lib/runtimeLogger.js'
 // @arch-decisions: 2026-04-11-staged-daily-analysis · 2026-05-13-daily-analysis-state-contract · 2026-05-29-row-kind-required · 2026-05-29-failed-report-tag-not-drop · 2026-05-20-conviction-tier-three-state-contract · 2026-04-18-appshell-state-ownership
 // HIGH-RISK SURFACE: this hook owns runDailyAnalysis · 4 serial AI call topology (blind / main streaming / signals repair / fallback brain) · auto-confirm probe · auto-retry · _diagnosticOnly tag write. Changes to trigger sources, fallback async-ness, or stock signal repair flow directly affect staged T0/T1 contract and rowKind enforcement. Read decisions before any control-flow change.
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
-import { OWNER_PORTFOLIO_ID, REPORT_REFRESH_DAILY_LIMIT } from '../constants.js'
+import { OWNER_PORTFOLIO_ID, POST_CLOSE_SYNC_MINUTES, REPORT_REFRESH_DAILY_LIMIT } from '../constants.js'
+import { selectDayCloses } from '../lib/dayValuation.js'
+import { headlineTargetSession } from '../lib/portfolioHeadlineEnvelope.js'
+import { isTradingDay } from '../lib/market.js'
 import { API_ENDPOINTS } from '../lib/apiEndpoints.js'
 import { summarizeTodayPnlCoverage } from '../lib/dailyPnlAggregate.js'
 import { formatHoldingDisplayValue, getHoldingDisplayMetric } from '../lib/holdingDisplayMetrics.js'
 import { roundForSignedDisplay, toNullableNumber } from '../lib/numericUtils.js'
-import { formatTaipeiClockHHMM, normalizeTradingDayKey } from '../lib/datetime.js'
+import { formatTaipeiClockHHMM, getTaipeiClock } from '../lib/datetime.js'
 import { APP_STATUS_MESSAGES } from '../lib/appMessages.js'
 import {
   MAX_AUTO_RETRY_COUNT,
@@ -628,35 +631,6 @@ function buildAnalysisTraceSnapshot({
 }
 
 /**
- * Strip daily change fields from quotes outside the package's trading day, so manual daily
- * analysis never folds a stale or pre-close backfilled session's move into today's P&L.
- * Undated legacy maps pass through.
- */
-export function maskStaleQuoteChanges(priceMap, packageDay = null) {
-  if (!priceMap || typeof priceMap !== 'object') return priceMap
-  const entries = Object.entries(priceMap)
-  const datedDays = entries.map(([, quote]) => normalizeTradingDayKey(quote?.asOf)).filter(Boolean)
-  if (datedDays.length === 0) return priceMap
-  const normalizedPackageDay = normalizeTradingDayKey(packageDay)
-  const targetDay =
-    normalizedPackageDay &&
-    (datedDays.includes(normalizedPackageDay) ||
-      datedDays.every((day) => day < normalizedPackageDay))
-      ? normalizedPackageDay
-      : [...datedDays].sort().at(-1)
-  return Object.fromEntries(
-    entries.map(([code, quote]) => {
-      if (!quote || typeof quote !== 'object') return [code, quote]
-      const ownDay = normalizeTradingDayKey(quote.asOf)
-      if (!ownDay || (targetDay && ownDay !== targetDay)) {
-        return [code, { ...quote, change: null, changePct: null }]
-      }
-      return [code, quote]
-    })
-  )
-}
-
-/**
  * @param {Record<string, any>} options - 50+ injected dependencies; typed as any
  *   intentionally so default `() => {}` placeholders don't fight call sites that
  *   pass actual setters/data. Runtime has duck-typing guards (typeof checks).
@@ -665,8 +639,8 @@ export function useDailyAnalysisWorkflow({
   analyzing = false,
   setAnalyzing = () => {},
   setAnalyzeStep = () => {},
-  holdings = [],
-  losers = [],
+  holdings: allHoldings = [],
+  losers: allLosers = [],
   newsEvents = [],
   defaultNewsEvents = [],
   portfolios = [],
@@ -758,9 +732,23 @@ export function useDailyAnalysisWorkflow({
     [notifySaved, setSaved]
   )
 
+  const autoRefusedDayRef = useRef(null)
   const runDailyAnalysis = useCallback(
     async ({ triggerSource = 'manual' } = {}) => {
       if (analyzing) return
+      const closeClock = getTaipeiClock(new Date())
+      const closeDay = headlineTargetSession(closeClock, null, POST_CLOSE_SYNC_MINUTES)
+      if (closeDay !== closeClock.marketDate) {
+        if (String(triggerSource).startsWith('manual')) {
+          emitSaved(
+            isTradingDay(closeClock.marketDate)
+              ? '今天還沒收盤，13:35 以後再按分析'
+              : '今天沒有開市，沒有新的收盤可以分析',
+            5000
+          )
+        }
+        return { ok: false, reason: 'session-not-closed' }
+      }
       dailyAnalysisRunRef.current.controller?.abort?.(
         createDailyAnalysisAbortError('Superseded daily analysis run')
       )
@@ -830,19 +818,39 @@ export function useDailyAnalysisWorkflow({
           finishedNowMs,
         })
       setAnalyzeStepForRun(APP_STATUS_MESSAGES.dailyLoadingMarketCache)
-      setDailyReportForRun((prev) =>
-        prev && typeof prev === 'object' && prev.aiError ? { ...prev, aiError: null } : prev
-      )
+      let clearedStaleAiError = false
+      const clearStaleAiErrorOnce = () => {
+        if (clearedStaleAiError) return
+        clearedStaleAiError = true
+        setDailyReportForRun((prev) =>
+          prev && typeof prev === 'object' && prev.aiError ? { ...prev, aiError: null } : prev
+        )
+      }
 
       // eslint-disable-next-line codebase-rules/no-component-trycatch -- legacy/2026-05-03
       try {
-        const codes = holdings.map((holding) => holding.code)
+        const codes = allHoldings.map((holding) => holding.code)
         const quoteSyncStartMs = getAnalysisNowMs()
-        const priceMap = await getMarketQuotesForCodes(codes)
+        const rawPriceMap = await getMarketQuotesForCodes(codes)
         recordTimedStep(traceSteps, 'quoteSync', runStartMs, quoteSyncStartMs)
+        const closes = selectDayCloses(allHoldings, rawPriceMap, closeDay)
+        if (closes.stockCount > 0 && closes.closeCount === 0) {
+          applyIfRunAlive(() => setAnalyzing(false))
+          applyIfRunAlive(() => setAnalyzeStep(''))
+          if (String(triggerSource).startsWith('manual')) {
+            emitSaved('今天的收盤價還沒抓到，先按更新再分析', 5000)
+          } else {
+            autoRefusedDayRef.current = closeDay
+          }
+          return { ok: false, reason: 'no-session-close' }
+        }
+        const { priceMap, holdings } = closes
+        const losers = allLosers.filter((row) =>
+          holdings.some((h) => h.code === row.code && h.price != null)
+        )
         const changes = buildDailyChanges({
           holdings,
-          priceMap: maskStaleQuoteChanges(priceMap, dailyConfirmationMarketDate),
+          priceMap,
           resolveHoldingPrice,
           getHoldingUnrealizedPnl,
           getHoldingReturnPct,
@@ -886,7 +894,7 @@ export function useDailyAnalysisWorkflow({
         today = toSlashDate()
         const analysisNow = new Date()
         const todayMarketDate = String(today || '').replace(/\//g, '-')
-        const preferredConfirmationMarketDate = normalizeMarketDateKey(dailyConfirmationMarketDate)
+        const preferredConfirmationMarketDate = normalizeMarketDateKey(closeDay)
         const existingTodayReport = (Array.isArray(analysisHistory) ? analysisHistory : []).find(
           (entry) => normalizeReportDateKey(entry?.date) === normalizeReportDateKey(today)
         )
@@ -1467,6 +1475,20 @@ ${losers
                 }),
               })
               const blindData = await blindResponse.json()
+              if (blindResponse.ok === false) {
+                const blindError = Object.assign(
+                  new Error(String(blindData?.error || `HTTP ${blindResponse.status}`)),
+                  {
+                    status: blindResponse.status,
+                    code: blindData?.code || null,
+                  }
+                )
+                if (isAiNotConfiguredError(blindError)) {
+                  throw blindError
+                }
+              } else {
+                clearStaleAiErrorOnce()
+              }
               const blindText = blindData.content?.[0]?.text || ''
               const jsonMatch =
                 blindText.match(/```json\s*([\s\S]*?)```/) || blindText.match(/\[[\s\S]*\]/)
@@ -1475,6 +1497,7 @@ ${losers
                 if (Array.isArray(parsed)) blindPredictions = parsed
               }
             } catch (blindError) {
+              if (isAiNotConfiguredError(blindError)) throw blindError
               console.warn('盲測預測失敗（不影響主分析）:', blindError)
             } finally {
               recordTimedStep(traceSteps, 'aiBlind', runStartMs, blindAiStartMs, {
@@ -1967,10 +1990,12 @@ ${losers
               signal: runController.signal,
               consumeStream: consumeStreamingAnalyzeResponse,
               onMeta: () => {
+                clearStaleAiErrorOnce()
                 dispatchProactiveStockSignals()
                 setAnalyzeStepForRun(APP_STATUS_MESSAGES.dailyAiStreaming)
               },
               onDelta: (fullText) => {
+                clearStaleAiErrorOnce()
                 dispatchProactiveStockSignals()
                 if (aiMainFirstDeltaMs == null) {
                   aiMainFirstDeltaMs = Math.max(0, Math.round(getAnalysisNowMs() - aiMainStartMs))
@@ -2444,7 +2469,6 @@ ${losers
       createEmptyBrainAudit,
       defaultNewsEvents,
       dossierByCode,
-      dailyConfirmationMarketDate,
       fetchStockDossierForFinMindState,
       finmindHydrationTimeoutMs,
       enforceTaiwanHardGatesOnBrainAudit,
@@ -2454,9 +2478,9 @@ ${losers
       getHoldingReturnPct,
       getHoldingUnrealizedPnl,
       getMarketQuotesForCodes,
-      holdings,
+      allHoldings,
       isClosedEvent,
-      losers,
+      allLosers,
       mergeBrainWithAuditLifecycle,
       newsEvents,
       normalizeHoldings,
@@ -2636,7 +2660,6 @@ ${losers
       analysisHistory,
       analyzing,
       dossierByCode,
-      dailyConfirmationMarketDate,
       fetchStockDossierForFinMindState,
       runDailyAnalysis,
       toSlashDate,
@@ -2648,6 +2671,9 @@ ${losers
       const normalizedReport = normalizeDailyReportEntry(currentReport)
       if (!normalizedReport) return { status: 'skipped', reason: 'no-report' }
       if (analyzing) return { status: 'skipped', reason: 'analyzing' }
+      if (autoRefusedDayRef.current === getTaipeiClock(new Date()).marketDate) {
+        return { status: 'skipped', reason: 'no-session-close' }
+      }
       const todayKey = normalizeReportDateKey(toSlashDate())
       const reportDateKey = normalizeReportDateKey(normalizedReport.date)
       if (reportDateKey !== todayKey) return { status: 'skipped', reason: 'not-today' }

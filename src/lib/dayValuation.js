@@ -504,3 +504,27 @@ export function formatLeftOutNote(leftOutCount) {
   const count = toNullableNumber(leftOutCount)
   return count != null && count > 0 ? `${count} 檔沒有當天報價，沒算在裡面` : ''
 }
+
+/**
+ * 給分析用：只留 day 那天真的收盤的價，其他檔的價格、市值、漲跌都拿掉。跟畫面同一個 tagDayQuotes。
+ */
+export function selectDayCloses(holdings, priceMap, day) {
+  const rows = tagDayQuotes(holdings, { marketDate: day, prices: priceMap || {} })
+  const stocks = rows.filter((row) => isHeld(row) && !row.dayQuote?.exempt)
+  const closed = new Set(
+    stocks.filter((row) => row.dayQuote.current && !row.dayQuote.intraday).map((row) => row.code)
+  )
+  return {
+    day,
+    closeCount: closed.size,
+    stockCount: stocks.length,
+    priceMap: Object.fromEntries(
+      Object.entries(priceMap || {}).filter(([code]) => closed.has(code))
+    ),
+    holdings: (Array.isArray(holdings) ? holdings : []).map((row) =>
+      closed.has(row.code) || isCashHolding(row)
+        ? row
+        : { ...row, price: null, value: null, pnl: null, pct: null }
+    ),
+  }
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { maskStaleQuoteChanges } from '../../src/hooks/useDailyAnalysisWorkflow.js'
+import { selectDayCloses } from '../../src/lib/dayValuation.js'
 import { buildDailyChanges } from '../../src/lib/dailyAnalysisRuntime.js'
 import { summarizeTodayPnlCoverage } from '../../src/lib/dailyPnlAggregate.js'
 import {
@@ -8,27 +8,45 @@ import {
   resolveHoldingPrice,
 } from '../../src/lib/holdings.js'
 
-describe('useDailyAnalysisWorkflow B-3 minor 2 · stale quote daily change masking', () => {
-  it('masks change and changePct for quotes older than the package day while keeping price and asOf', () => {
+describe('dayValuation · selectDayCloses for daily analysis', () => {
+  it('keeps only day-closed quotes and clears price/value/pnl/pct for older-session holdings', () => {
+    const holdings = [
+      { code: '2330', name: '甲', qty: 100, cost: 80, price: 100, value: 10000, pnl: 2000, pct: 25 },
+      { code: '2317', name: '乙', qty: 100, cost: 80, price: 150, value: 15000, pnl: 7000, pct: 87.5 },
+    ]
     const priceMap = {
-      2330: { price: 100, change: 5, changePct: 5.26, asOf: '2026-12-23' },
-      2317: { price: 150, change: 10, changePct: 7.14, asOf: '2026-12-18' },
+      2330: {
+        price: 100,
+        change: 5,
+        changePct: 5.26,
+        asOf: '2026-12-23',
+        fetchedAt: '2026-12-23T13:40:00+08:00',
+      },
+      2317: {
+        price: 150,
+        change: 10,
+        changePct: 7.14,
+        asOf: '2026-12-18',
+        fetchedAt: '2026-12-18T13:40:00+08:00',
+      },
     }
-    const masked = maskStaleQuoteChanges(priceMap, '2026-12-23')
-    expect(masked['2330']).toEqual(priceMap['2330'])
-    expect(masked['2317']).toMatchObject({
-      price: 150,
-      asOf: '2026-12-18',
-      change: null,
-      changePct: null,
+    const closes = selectDayCloses(holdings, priceMap, '2026-12-23')
+    expect(closes.day).toBe('2026-12-23')
+    expect(closes.closeCount).toBe(1)
+    expect(closes.stockCount).toBe(2)
+    expect(closes.priceMap).toEqual({ 2330: priceMap['2330'] })
+    expect(closes.holdings[0]).toEqual(holdings[0])
+    expect(closes.holdings[1]).toMatchObject({
+      code: '2317',
+      price: null,
+      value: null,
+      pnl: null,
+      pct: null,
     })
 
     const changes = buildDailyChanges({
-      holdings: [
-        { code: '2330', name: '甲', qty: 100, cost: 80, price: 100 },
-        { code: '2317', name: '乙', qty: 100, cost: 80, price: 150 },
-      ],
-      priceMap: masked,
+      holdings: closes.holdings,
+      priceMap: closes.priceMap,
       resolveHoldingPrice,
       getHoldingUnrealizedPnl,
       getHoldingReturnPct,
@@ -39,26 +57,50 @@ describe('useDailyAnalysisWorkflow B-3 minor 2 · stale quote daily change maski
     expect(summary.missingTodayPnlCount).toBe(1)
   })
 
-  it('masks a pre-close backfilled newer-day quote while keeping the package day change', () => {
+  it('drops a newer-day quote and intraday quote outside the target close session', () => {
+    const holdings = [
+      { code: '2330', name: '甲', qty: 100, cost: 80, price: 960, value: 96000 },
+      { code: '2308', name: '乙', qty: 100, cost: 300, price: 410, value: 41000 },
+    ]
     const priceMap = {
-      2330: { price: 960, change: 4, changePct: 0.42, asOf: '2026-12-22' },
-      2308: { price: 410, change: 5, changePct: 1.23, asOf: '2026-12-23' },
+      2330: {
+        price: 960,
+        change: 4,
+        changePct: 0.42,
+        asOf: '2026-12-22',
+        fetchedAt: '2026-12-22T13:40:00+08:00',
+      },
+      2308: {
+        price: 410,
+        change: 5,
+        changePct: 1.23,
+        asOf: '2026-12-23',
+        fetchedAt: '2026-12-23T10:00:00+08:00',
+      },
     }
-    const masked = maskStaleQuoteChanges(priceMap, '2026-12-22')
-    expect(masked['2330']).toEqual(priceMap['2330'])
-    expect(masked['2308']).toMatchObject({
-      price: 410,
-      asOf: '2026-12-23',
-      change: null,
-      changePct: null,
+    const closes = selectDayCloses(holdings, priceMap, '2026-12-22')
+    expect(closes.closeCount).toBe(1)
+    expect(closes.priceMap).toEqual({ 2330: priceMap['2330'] })
+    expect(closes.holdings[1]).toMatchObject({
+      code: '2308',
+      price: null,
+      value: null,
+      pnl: null,
+      pct: null,
     })
   })
 
-  it('leaves a legacy undated priceMap unchanged', () => {
+  it('treats a legacy undated and untimestamped priceMap as closed', () => {
+    const holdings = [
+      { code: '2330', name: '甲', qty: 100, cost: 80, price: 100 },
+      { code: '2317', name: '乙', qty: 100, cost: 80, price: 150 },
+    ]
     const priceMap = {
       2330: { price: 100, change: 5, changePct: 5.26 },
       2317: { price: 150, change: 10, changePct: 7.14 },
     }
-    expect(maskStaleQuoteChanges(priceMap, '2026-12-23')).toEqual(priceMap)
+    const closes = selectDayCloses(holdings, priceMap, '2026-12-23')
+    expect(closes.closeCount).toBe(2)
+    expect(closes.priceMap).toEqual(priceMap)
   })
 })

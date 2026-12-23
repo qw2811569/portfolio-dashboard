@@ -8,10 +8,10 @@
  */
 import { normalizeTradingDayKey } from './datetime.js'
 import { isCashHolding, summarizeDayValuation, tagDayQuotes } from './dayValuation.js'
-import { isSkippedClosePriceInstrument } from './instrumentTypes.js'
 import {
   buildFixedMarketNote,
-  isEtfHolding,
+  isChipsEligibleHolding,
+  isCloseEligibleHolding,
   isFixedMarketNote,
   isUsableChipEntry,
   renderFixedMarketNotePlainText,
@@ -22,8 +22,6 @@ import { toNullableNumber } from './numericUtils.js'
 export const FIXED_DAILY_REPORT_FORMAT = 'fixed'
 export const FIXED_NO_PREDICTION_COPY = '這份沒有預測'
 export const FIXED_NO_AI_COPY = '固定格式（無 AI，無預測）'
-
-const WARRANT_CODE_RE = /^0[3-8]\d{4}[A-Z0-9]?$/i
 
 /**
  * Evaluate whether every eligible held position (excluding cash, warrants, index, bonds)
@@ -63,15 +61,10 @@ export function evaluateFixedClosingCoverage({
   /** @type {Set<string>} */
   const chipsEligibleCodes = new Set()
   for (const row of Array.isArray(holdings) ? holdings : []) {
-    if (!row || typeof row !== 'object') continue
-    const qty = toNullableNumber(row.qty)
-    if (qty == null || qty <= 0) continue
-    if (isCashHolding(row)) continue
-    if (isSkippedClosePriceInstrument(row)) continue
+    if (!isCloseEligibleHolding(row)) continue
     const code = String(row.code || '').trim()
-    if (!code || WARRANT_CODE_RE.test(code)) continue
     eligibleCodes.add(code)
-    if (!isEtfHolding(row)) {
+    if (isChipsEligibleHolding(row)) {
       chipsEligibleCodes.add(code)
     }
   }

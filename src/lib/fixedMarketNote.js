@@ -58,6 +58,7 @@ import {
   tagDayQuotes,
 } from './dayValuation.js'
 import { countTradingDaysBetween, resolveLastTradingDayKey } from './market.js'
+import { isSkippedClosePriceInstrument } from './instrumentTypes.js'
 import { getRelatedStockCode, normalizeNewsDedupeLink } from './newsItemContract.js'
 import { roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
 
@@ -195,6 +196,38 @@ export function isEtfHolding(holding) {
   if (ETF_TYPE_RE.test(typeText)) return true
   const code = String(row.code || '').trim()
   return ETF_CODE_RE.test(code)
+}
+
+/**
+ * Whether a held position is expected to have a nightly close price (excludes
+ * cash, warrants, index, bonds; includes stocks and ETFs).
+ *
+ * @param {unknown} holding
+ * @returns {boolean}
+ */
+export function isCloseEligibleHolding(holding) {
+  if (!holding || typeof holding !== 'object') return false
+  const row = /** @type {Record<string, unknown>} */ (holding)
+  const qty = toNullableNumber(row.qty)
+  if (qty == null || qty <= 0) return false
+  if (isCashHolding(row)) return false
+  if (isSkippedClosePriceInstrument(row)) return false
+  const code = String(row.code || '').trim()
+  if (!code || isWarrantHolding(row)) return false
+  return true
+}
+
+/**
+ * Whether a held position is expected to have nightly chips data (same as
+ * `isCloseEligibleHolding`, minus ETFs since the chips collector skips ETFs).
+ * Single source of truth shared by `buildFixedMarketNote` and
+ * `evaluateFixedClosingCoverage`.
+ *
+ * @param {unknown} holding
+ * @returns {boolean}
+ */
+export function isChipsEligibleHolding(holding) {
+  return isCloseEligibleHolding(holding) && !isEtfHolding(holding)
 }
 
 /**
@@ -555,6 +588,7 @@ export function buildFixedMarketNote(input) {
   const valuation = summarizeDayValuation(taggedRows)
 
   const quotableRows = taggedRows.filter((row) => !isCashHolding(row))
+  const chipsEligibleRows = quotableRows.filter(isChipsEligibleHolding)
   const quotedRows = quotableRows.filter((row) => row.dayQuote?.current === true)
   const upCount = quotedRows.filter((row) => (row.dayQuote?.change ?? 0) > 0).length
   const downCount = quotedRows.filter((row) => (row.dayQuote?.change ?? 0) < 0).length
@@ -742,7 +776,7 @@ export function buildFixedMarketNote(input) {
   // Block 1: one-sentence summary
   const sourceParts = []
   if (hasCloseMap) sourceParts.push(`${closeMd} 收盤`)
-  if (hasChips) {
+  if (hasChips && chipsEligibleRows.length > 0) {
     const sameDayChipsLabel = kind === 'closing' ? '盤後籌碼' : '當晚籌碼'
     sourceParts.push(
       chipsDate && (chipsDate !== closeDate || closeIsWalkback || chipsDateIsStale)
@@ -859,7 +893,7 @@ export function buildFixedMarketNote(input) {
     })
   } else {
     const flips = [...quotableRows]
-      .filter((row) => !isWarrantHolding(row))
+      .filter(isChipsEligibleHolding)
       .sort((a, b) => String(a.code || '').localeCompare(String(b.code || '')))
       .map((row) => {
         const code = String(row.code || '').trim()
@@ -887,7 +921,12 @@ export function buildFixedMarketNote(input) {
       title: '籌碼跟前一天不一樣的',
       columns: ['股票', prevColLabel, curColLabel, '原因'],
       rows: /** @type {FixedTableCell[][]} */ (flips),
-      emptyText: !chipsMap || !prevChipsMap ? '缺少籌碼資料，無法比對。' : '沒有。',
+      emptyText:
+        chipsEligibleRows.length === 0
+          ? '沒有。'
+          : !chipsMap || !prevChipsMap
+            ? '缺少籌碼資料，無法比對。'
+            : '沒有。',
     })
   }
 
@@ -1019,15 +1058,14 @@ export function buildFixedMarketNote(input) {
     }
   }
 
-  const equityRows = quotableRows.filter((row) => !isWarrantHolding(row))
-  if (equityRows.length > 0) {
+  if (chipsEligibleRows.length > 0) {
     if (!hasChips) {
       missingItems.push(`缺少 ${dataMd} 籌碼資料。`)
     } else {
       if (chipsDateIsStale) {
         missingItems.push(`缺少 ${stalenessRefMd} 籌碼資料，改用 ${chipsMd} 籌碼。`)
       }
-      const missingChipsCount = equityRows.filter(
+      const missingChipsCount = chipsEligibleRows.filter(
         (row) => !isUsableChipEntry(chipsMap?.[String(row.code || '').trim()])
       ).length
       if (missingChipsCount > 0) {
@@ -1042,22 +1080,19 @@ export function buildFixedMarketNote(input) {
       }
     }
 
-    const valuationEquityRows = equityRows.filter((row) => !isEtfHolding(row))
-    if (valuationEquityRows.length > 0) {
-      if (!hasValuations) {
-        missingItems.push('缺少歷史本益比估值資料。')
-      } else {
-        const usableValMissingCount = valuationEquityRows.filter((row) => {
-          const val = valuationsMap?.[String(row.code || '').trim()]
-          if (!val || typeof val !== 'object') return true
-          const confidence = String(val.confidence || '')
-            .trim()
-            .toLowerCase()
-          return !confidence || LOW_CONFIDENCE_LEVELS.has(confidence)
-        }).length
-        if (usableValMissingCount > 0) {
-          missingItems.push(`${usableValMissingCount} 檔持股缺少可用估值，未納入區間比對。`)
-        }
+    if (!hasValuations) {
+      missingItems.push('缺少歷史本益比估值資料。')
+    } else {
+      const usableValMissingCount = chipsEligibleRows.filter((row) => {
+        const val = valuationsMap?.[String(row.code || '').trim()]
+        if (!val || typeof val !== 'object') return true
+        const confidence = String(val.confidence || '')
+          .trim()
+          .toLowerCase()
+        return !confidence || LOW_CONFIDENCE_LEVELS.has(confidence)
+      }).length
+      if (usableValMissingCount > 0) {
+        missingItems.push(`${usableValMissingCount} 檔持股缺少可用估值，未納入區間比對。`)
       }
     }
   }

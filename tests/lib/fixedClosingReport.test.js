@@ -486,4 +486,106 @@ describe('fixedClosingReport contract', () => {
     expect(missingItems).toContain('新聞檔沒有收集日期，不確定是哪天的。')
     expect(missingItems).toContain('事件檔沒有產生日期，這幾天有沒有事件不知道。')
   })
+
+  it('omits ETF from missing-chips copy in closing report while matching chipsExpectedCount', () => {
+    const d = '2026-12-24'
+    const sevenStocks = [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
+      { code: '2317', name: '鴻海', qty: 1000, cost: 180, type: '股票' },
+      { code: '2454', name: '聯發科', qty: 500, cost: 1200, type: '股票' },
+      { code: '2308', name: '台達電', qty: 1000, cost: 350, type: '股票' },
+      { code: '2881', name: '富邦金', qty: 2000, cost: 80, type: '股票' },
+      { code: '2382', name: '廣達', qty: 1000, cost: 260, type: '股票' },
+      { code: '2892', name: '第一金', qty: 3000, cost: 25, type: '股票' },
+    ]
+    const etf = { code: '0050', name: '元大台灣50', qty: 1000, cost: 180, type: 'ETF' }
+    const allHoldings = [...sevenStocks, etf]
+    const allClose = Object.fromEntries(
+      allHoldings.map((row) => [row.code, { close: 100, previousClose: 99, asOf: d }])
+    )
+    const okChip = { verdict: '集中', reason: 'ok', status: 'ok', inst: {}, margin: {} }
+    const fullChips = Object.fromEntries(sevenStocks.map((row) => [row.code, okChip]))
+    const sixChips = Object.fromEntries(sevenStocks.slice(0, 6).map((row) => [row.code, okChip]))
+
+    // 7/7 stocks with chips + 1 ETF without chips -> confirmed, no missing-chips line
+    const fullReport = buildFixedClosingReport({
+      dataDate: d,
+      targetDate: d,
+      expectedDataDate: d,
+      holdings: allHoldings,
+      closePrices: allClose,
+      chips: fullChips,
+      chipsDate: d,
+      previousChips: fullChips,
+      previousChipsDate: '2026-12-23',
+      valuations: {},
+      newsItems: [],
+      newsCollectedDate: d,
+      events: [],
+      eventsGeneratedDate: d,
+      eventsStatus: 'empty',
+    })
+    expect(fullReport.analysisStage).toBe('t1-confirmed')
+    expect(fullReport.dataCoverage.chipsExpectedCount).toBe(7)
+    const fullMissing = fullReport.fixedMarketNote.blocks.find((b) => b.id === 'missing').items
+    expect(fullMissing.some((line) => line.includes('籌碼'))).toBe(false)
+
+    // 6/7 stocks with chips + 1 ETF without chips -> preliminary, says 1 檔 (not 2 檔)
+    const oneMissingReport = buildFixedClosingReport({
+      dataDate: d,
+      targetDate: d,
+      expectedDataDate: d,
+      holdings: allHoldings,
+      closePrices: allClose,
+      chips: sixChips,
+      chipsDate: d,
+      previousChips: fullChips,
+      previousChipsDate: '2026-12-23',
+      valuations: {},
+      newsItems: [],
+      newsCollectedDate: d,
+      events: [],
+      eventsGeneratedDate: d,
+      eventsStatus: 'empty',
+    })
+    expect(oneMissingReport.analysisStage).toBe('t0-preliminary')
+    expect(oneMissingReport.dataCoverage.chipsCoveredCount).toBe(6)
+    expect(oneMissingReport.dataCoverage.chipsExpectedCount).toBe(7)
+    const oneMissingItems = oneMissingReport.fixedMarketNote.blocks.find(
+      (b) => b.id === 'missing'
+    ).items
+    expect(oneMissingItems).toContain('1 檔持股缺少 12/24 籌碼資料。')
+    expect(oneMissingItems.some((line) => line.includes('2 檔持股缺少'))).toBe(false)
+
+    // ETF-only portfolio with chips: null -> confirmed, chipsExpectedCount 0, zero chips copy
+    const etfOnlyReport = buildFixedClosingReport({
+      dataDate: d,
+      targetDate: d,
+      expectedDataDate: d,
+      holdings: [etf],
+      closePrices: { '0050': { close: 185, previousClose: 184, asOf: d } },
+      chips: null,
+      chipsDate: null,
+      previousChips: null,
+      previousChipsDate: null,
+      valuations: {},
+      newsItems: [],
+      newsCollectedDate: d,
+      events: [],
+      eventsGeneratedDate: d,
+      eventsStatus: 'empty',
+    })
+    expect(etfOnlyReport.analysisStage).toBe('t1-confirmed')
+    expect(etfOnlyReport.dataCoverage.chipsExpectedCount).toBe(0)
+    expect(etfOnlyReport.fixedMarketNote.blocks.find((b) => b.id === 'summary').text).not.toContain(
+      '籌碼'
+    )
+    expect(etfOnlyReport.fixedMarketNote.blocks.find((b) => b.id === 'chips-flips').emptyText).toBe(
+      '沒有。'
+    )
+    const etfOnlyMissing = etfOnlyReport.fixedMarketNote.blocks.find(
+      (b) => b.id === 'missing'
+    ).items
+    expect(etfOnlyMissing.some((line) => line.includes('籌碼'))).toBe(false)
+  })
 })

@@ -798,8 +798,8 @@ describe('fixedMarketNote', () => {
     expect(note.blocks[0].text).toContain('12/21 收盤、12/22 籌碼')
     const missing = note.blocks.find((b) => b.id === 'missing').items
     expect(missing[0]).toBe('缺少 12/22 收盤價，改用 12/21 收盤。')
-    // 2317 (inst: null), 2892 (fetch_failed), and 0050 (no chip entry) -> 3 missing
-    expect(missing).toContain('3 檔持股缺少 12/22 籌碼資料。')
+    // 2317 (inst: null) and 2892 (fetch_failed) -> 2 missing (0050 ETF excluded)
+    expect(missing).toContain('2 檔持股缺少 12/22 籌碼資料。')
     // ETF (0050) excluded from missing valuation count
     expect(missing.some((line) => line.includes('缺少可用估值'))).toBe(false)
 
@@ -1042,5 +1042,104 @@ describe('fixedMarketNote', () => {
     )
     // Summary includes stale news date when stale news matched articles
     expect(detailNote.blocks[0].text).toContain('12/21 新聞')
+  })
+
+  it('excludes ETFs from missing/stale chips notices for both morning and closing notes', () => {
+    const sevenStocks = [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
+      { code: '2317', name: '鴻海', qty: 1000, cost: 180, type: '股票' },
+      { code: '2454', name: '聯發科', qty: 500, cost: 1200, type: '股票' },
+      { code: '2308', name: '台達電', qty: 1000, cost: 350, type: '股票' },
+      { code: '2881', name: '富邦金', qty: 2000, cost: 80, type: '股票' },
+      { code: '2382', name: '廣達', qty: 1000, cost: 260, type: '股票' },
+      { code: '2892', name: '第一金', qty: 3000, cost: 25, type: '股票' },
+    ]
+    const etf = { code: '0050', name: '元大台灣50', qty: 1000, cost: 180, type: 'ETF' }
+    const allHoldings = [...sevenStocks, etf]
+    const allClose = Object.fromEntries(
+      allHoldings.map((row) => [row.code, { close: 100, previousClose: 99 }])
+    )
+    const okChip = { verdict: '集中', reason: 'ok', status: 'ok', inst: {}, margin: {} }
+    const fullChips = Object.fromEntries(sevenStocks.map((row) => [row.code, okChip]))
+    const sixChips = Object.fromEntries(sevenStocks.slice(0, 6).map((row) => [row.code, okChip]))
+
+    for (const kind of ['morning', 'closing']) {
+      // 1. 7 stocks + 1 ETF, chips 7/7 -> no missing-chips line
+      const complete = buildFixedMarketNote({
+        kind,
+        dataDate: '2026-12-22',
+        closeDate: '2026-12-22',
+        expectedDataDate: '2026-12-22',
+        holdings: allHoldings,
+        closePrices: allClose,
+        chips: fullChips,
+        chipsDate: '2026-12-22',
+        previousChips: fullChips,
+        previousChipsDate: '2026-12-21',
+        valuations: {},
+        newsItems: [],
+        newsCollectedDate: '2026-12-22',
+        events: [],
+        eventsGeneratedDate: '2026-12-22',
+        eventsStatus: 'empty',
+      })
+      const completeMissing = complete.blocks.find((b) => b.id === 'missing').items
+      expect(completeMissing.some((line) => line.includes('籌碼'))).toBe(false)
+
+      // 2. 7 stocks + 1 ETF, 1 stock really missing chips -> "1 檔", not "2 檔"
+      const oneMissing = buildFixedMarketNote({
+        kind,
+        dataDate: '2026-12-22',
+        closeDate: '2026-12-22',
+        expectedDataDate: '2026-12-22',
+        holdings: allHoldings,
+        closePrices: allClose,
+        chips: sixChips,
+        chipsDate: '2026-12-22',
+        previousChips: fullChips,
+        previousChipsDate: '2026-12-21',
+        valuations: {},
+        newsItems: [],
+        newsCollectedDate: '2026-12-22',
+        events: [],
+        eventsGeneratedDate: '2026-12-22',
+        eventsStatus: 'empty',
+      })
+      const oneMissingItems = oneMissing.blocks.find((b) => b.id === 'missing').items
+      expect(oneMissingItems).toContain('1 檔持股缺少 12/22 籌碼資料。')
+      expect(oneMissingItems.some((line) => line.includes('2 檔持股缺少'))).toBe(false)
+
+      // 3. ETF-only with missing chips and with stale chips -> zero chips copy anywhere
+      for (const chipOpts of [
+        { chips: null, chipsDate: null, previousChips: null, previousChipsDate: null },
+        {
+          chips: { '0050': okChip },
+          chipsDate: '2026-12-18',
+          previousChips: null,
+          previousChipsDate: null,
+        },
+      ]) {
+        const etfOnly = buildFixedMarketNote({
+          kind,
+          dataDate: '2026-12-22',
+          closeDate: '2026-12-22',
+          expectedDataDate: '2026-12-22',
+          holdings: [etf],
+          closePrices: { '0050': { close: 185, previousClose: 184 } },
+          ...chipOpts,
+          valuations: {},
+          newsItems: [],
+          newsCollectedDate: '2026-12-22',
+          events: [],
+          eventsGeneratedDate: '2026-12-22',
+          eventsStatus: 'empty',
+        })
+        expect(etfOnly.blocks.find((b) => b.id === 'summary').text).not.toContain('籌碼')
+        const flips = etfOnly.blocks.find((b) => b.id === 'chips-flips')
+        expect(flips.emptyText).toBe('沒有。')
+        const etfMissing = etfOnly.blocks.find((b) => b.id === 'missing').items
+        expect(etfMissing.some((line) => line.includes('籌碼'))).toBe(false)
+      }
+    }
   })
 })

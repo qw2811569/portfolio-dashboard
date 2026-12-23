@@ -1047,6 +1047,7 @@ function TodayPnlHero({
               : cumulativeAggregate.quotableCount,
             resolvedTradingDay,
             isFallback: asOfIsFallback,
+            isIntraday: cumulativeAggregate.isIntraday,
           })
       ),
       pullquoteText &&

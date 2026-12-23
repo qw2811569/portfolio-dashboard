@@ -383,6 +383,7 @@ export function DailyReportPanel({
   weeklyHitRateBreakdown = null,
   portfolioFloat = null,
   portfolioFloatPct = null,
+  portfolioFloatIsIntraday = false,
   marketSnapshot = null,
   previewEvents = [],
   weeklyAccountability = null,
@@ -931,6 +932,9 @@ export function DailyReportPanel({
   // Deferred from B6a (different metric label; fallback-only path). See B6b batch in fix-roadmap.
   const resolvedPortfolioFloat = portfolioFloat ?? panelDailyReport?.totalTodayPnl ?? null
   const resolvedPortfolioFloatPct = portfolioFloatPct ?? resolvePortfolioFloatPct(panelDailyReport)
+  const resolvedPortfolioFloatIsIntraday = Boolean(
+    portfolioFloat != null && portfolioFloatIsIntraday
+  )
   const resolvedWeeklyHitRateBreakdown =
     weeklyHitRateBreakdown && typeof weeklyHitRateBreakdown === 'object'
       ? weeklyHitRateBreakdown
@@ -1329,6 +1333,7 @@ export function DailyReportPanel({
       previewEvents,
       portfolioFloat: resolvedPortfolioFloat,
       portfolioFloatPct: resolvedPortfolioFloatPct,
+      portfolioFloatIsIntraday: resolvedPortfolioFloatIsIntraday,
       countdownToOpenMs,
     },
     cards: {

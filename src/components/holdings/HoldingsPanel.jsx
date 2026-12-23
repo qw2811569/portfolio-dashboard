@@ -482,6 +482,7 @@ export function HoldingsPanel({
                 ? headerResolvedTradingDay
                 : quoteCoverage?.day,
               isFallback: isTodayMode(metricMode) ? headerIsFallback : quoteDayIsFallback,
+              isIntraday: isIntradayHoldings,
             }),
           !reportPresentation && leftOutNames.length > 0
             ? h(

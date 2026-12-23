@@ -21,6 +21,7 @@ import DailyRitualStep from './DailyRitualStep.jsx'
 import { formatSignedPct } from '../../lib/dailyReportHelpers.js'
 import { parseFlexibleDate } from '../../lib/datetime.js'
 import { MorningNoteSection } from './MorningNoteSection.jsx'
+import { summarizeDayValuation } from '../../lib/dayValuation.js'
 import { roundForSignedDisplay } from '../../lib/numericUtils.js'
 
 const WEEKDAY_LABELS = ['日', '一', '二', '三', '四', '五', '六']
@@ -279,6 +280,7 @@ function resolveTeasers(dailyReport) {
  *   weeklyHitRateBreakdown?: { hits?: number | null, total?: number | null, hitDays?: number | null, totalDays?: number | null } | null,
  *   portfolioFloat?: number | { value?: number | null } | null,
  *   portfolioFloatPct?: number | null,
+ *   portfolioFloatIsIntraday?: boolean | null,
  *   countdownToOpenMs?: number | null,
  *   onAddTradeClick?: () => void,
  *   onViewYesterday?: () => void,
@@ -301,6 +303,7 @@ export function DailyWaitingState({
   weeklyHitRateBreakdown = null,
   portfolioFloat = null,
   portfolioFloatPct = null,
+  portfolioFloatIsIntraday = null,
   countdownToOpenMs = null,
   onAddTradeClick,
   onViewYesterday,
@@ -397,6 +400,12 @@ export function DailyWaitingState({
       : resolvedPortfolioFloat
   )
   const hasPositiveFloat = portfolioFloatTone != null && portfolioFloatTone >= 0
+  const isPortfolioFloatIntraday = Boolean(
+    hasHoldings &&
+    resolvedPortfolioFloat != null &&
+    !usesReportPortfolioFloat &&
+    (portfolioFloatIsIntraday ?? summarizeDayValuation(holdings).isIntraday)
+  )
   const portfolioFloatPctLabel = formatPct(resolvedPortfolioFloatPct)
   const weeklyHitRateBreakdownLabel = formatHitRateBreakdown(resolvedWeeklyHitRateBreakdown)
 
@@ -492,7 +501,7 @@ export function DailyWaitingState({
           h(
             'div',
             null,
-            h('div', { className: 'caps' }, '持倉浮動'),
+            h('div', { className: 'caps' }, '持倉浮動', isPortfolioFloatIntraday ? ' 盤中' : null),
             h(
               'div',
               {

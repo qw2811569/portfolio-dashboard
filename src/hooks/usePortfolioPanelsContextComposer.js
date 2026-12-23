@@ -368,13 +368,26 @@ export function usePortfolioPanelsContextComposer({
     dashboardMetricRead.daily?.todayRetPct,
     todayRetPct,
   ])
+  const portfolioFloatIsIntraday = useMemo(() => {
+    if (dailyReport?.totalTodayPnl != null) return false
+    if (dashboardMetricRead.status === 'confirmed') {
+      return Boolean(dashboardMetricRead.valuation?.isIntraday)
+    }
+    return summarizeDayValuation(dayQuoteHoldings).isIntraday
+  }, [
+    dailyReport?.totalTodayPnl,
+    dashboardMetricRead.status,
+    dashboardMetricRead.valuation?.isIntraday,
+    dayQuoteHoldings,
+  ])
   const marketSnapshot = useMemo(
     () =>
       buildDailyPartialMarketSnapshot(dailyReport, {
         portfolioFloat: todayTotalPnl,
         portfolioFloatPct,
+        portfolioFloatIsIntraday,
       }),
-    [dailyReport, portfolioFloatPct, todayTotalPnl]
+    [dailyReport, portfolioFloatIsIntraday, portfolioFloatPct, todayTotalPnl]
   )
   const previewEvents = useMemo(() => resolveDailyPartialPreviewEvents(dailyReport), [dailyReport])
   const newsPriceChangePctByCode = useMemo(
@@ -774,6 +787,7 @@ export function usePortfolioPanelsContextComposer({
         },
         portfolioFloat: todayTotalPnl,
         portfolioFloatPct,
+        portfolioFloatIsIntraday,
         marketSnapshot,
         previewEvents,
         portfolioName: activePortfolio?.displayName || activePortfolio?.name || '',
@@ -943,6 +957,7 @@ export function usePortfolioPanelsContextComposer({
       dashboardMetricRead,
       dashboardDailyOutcome,
       portfolioFloatPct,
+      portfolioFloatIsIntraday,
       holdingsPriceIndexState,
     ]
   )

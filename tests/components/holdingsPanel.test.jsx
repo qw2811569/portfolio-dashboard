@@ -296,6 +296,48 @@ describe('components/HoldingsPanel', () => {
     )
   })
 
+  it('appends 盤中 to the default cumulative coverage line only when quotes are intraday', () => {
+    const held = { qty: 1, cost: 100, price: 110 }
+    const { rerender } = render(
+      <HoldingsPanel
+        {...buildProps({
+          metricMode: 'cumulative',
+          holdings: [
+            { ...held, code: '9901', name: '盤中股', dayQuote: { current: true, intraday: true } },
+          ],
+          glanceSummary: {
+            netPnl: 10,
+            totalCount: 1,
+            quoteCoverage: { coveredCount: 1, expectedCount: 1, day: '2026-12-29' },
+          },
+        })}
+      />
+    )
+    expect(screen.getByTestId('holdings-glance-coverage')).toHaveTextContent(
+      '1/1 檔有報價 · 截至 12/29 盤中'
+    )
+
+    rerender(
+      <HoldingsPanel
+        {...buildProps({
+          metricMode: 'cumulative',
+          holdings: [
+            { ...held, code: '9901', name: '收盤股', dayQuote: { current: true, intraday: false } },
+          ],
+          glanceSummary: {
+            netPnl: 10,
+            totalCount: 1,
+            quoteCoverage: { coveredCount: 1, expectedCount: 1, day: '2026-12-29' },
+          },
+        })}
+      />
+    )
+    expect(screen.getByTestId('holdings-glance-coverage')).toHaveTextContent(
+      '1/1 檔有報價 · 截至 12/29'
+    )
+    expect(screen.getByTestId('holdings-glance-coverage')).not.toHaveTextContent('盤中')
+  })
+
   it('G2: header counts every triggered holding so 只有 X never lies when 2+ are cut', () => {
     const byPct = {
       code: '2002',

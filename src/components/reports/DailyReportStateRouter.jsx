@@ -93,7 +93,7 @@ export function DailyReportStateRouter({
   // prettier-ignore
   const { archive = [], hero = {}, copyText = '', pillars = [], holdingActions = [], hitRows = [], hitHistory = null, canShowActions = false, canShowArchive = false, canShowDataSections = false, canShowHitRate = false, isStreaming = false, report: ritualReport = null } = ritual
   // prettier-ignore
-  const { holdings: portfolioHoldings = [], weeklyHitRate = null, weeklyHitRateBreakdown = null, weeklyAccountability = null, marketSnapshot = null, previewEvents = [], portfolioFloat = null, portfolioFloatPct = null, countdownToOpenMs = null } = holdings
+  const { holdings: portfolioHoldings = [], weeklyHitRate = null, weeklyHitRateBreakdown = null, weeklyAccountability = null, marketSnapshot = null, previewEvents = [], portfolioFloat = null, portfolioFloatPct = null, portfolioFloatIsIntraday = false, countdownToOpenMs = null } = holdings
   // prettier-ignore
   const { complianceNote = '', sourceCompleteness = null, datasetStatus = null, dataSectionCrossPortfolioEvents = [], liveNeedsReview = [], dailyDemoStateToggle = null, newsEvents = [] } = cards
   // prettier-ignore
@@ -347,6 +347,7 @@ export function DailyReportStateRouter({
           weeklyHitRateBreakdown,
           portfolioFloat,
           portfolioFloatPct,
+          portfolioFloatIsIntraday,
           countdownToOpenMs,
           onAddTradeClick,
           onViewYesterday,

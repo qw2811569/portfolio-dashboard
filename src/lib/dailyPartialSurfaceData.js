@@ -9,6 +9,7 @@ const EMPTY_MARKET_SNAPSHOT = Object.freeze({
   foreignNetBuyChange: '',
   portfolioFloat: DASH,
   portfolioFloatPct: DASH,
+  portfolioFloatIsIntraday: false,
   anomalyCount: DASH,
   anomalySummary: '',
 })
@@ -98,12 +99,12 @@ function resolveAnomalySummary(report, snapshot) {
 
 /**
  * @param {unknown} dailyReport
- * @param {{ portfolioFloat?: unknown, portfolioFloatPct?: unknown }} [options]
- * @returns {{ taiexValue: unknown, taiexPct: unknown, foreignNetBuy: unknown, foreignNetBuyChange: unknown, portfolioFloat: unknown, portfolioFloatPct: unknown, anomalyCount: unknown, anomalySummary: string }}
+ * @param {{ portfolioFloat?: unknown, portfolioFloatPct?: unknown, portfolioFloatIsIntraday?: boolean }} [options]
+ * @returns {{ taiexValue: unknown, taiexPct: unknown, foreignNetBuy: unknown, foreignNetBuyChange: unknown, portfolioFloat: unknown, portfolioFloatPct: unknown, portfolioFloatIsIntraday: boolean, anomalyCount: unknown, anomalySummary: string }}
  */
 export function buildDailyPartialMarketSnapshot(
   dailyReport,
-  { portfolioFloat = null, portfolioFloatPct = null } = {}
+  { portfolioFloat = null, portfolioFloatPct = null, portfolioFloatIsIntraday = false } = {}
 ) {
   const report = asRecord(dailyReport)
   if (!Object.keys(report).length) return { ...EMPTY_MARKET_SNAPSHOT }
@@ -159,6 +160,14 @@ export function buildDailyPartialMarketSnapshot(
       report.totalTodayPnlPct,
       report.todayTotalPnlPct,
       report.todayRetPct
+    ),
+    portfolioFloatIsIntraday: Boolean(
+      portfolioFloatIsIntraday &&
+      snapshot.portfolioFloat == null &&
+      snapshot.portfolioTodayPnl == null &&
+      portfolioFloat != null &&
+      report.totalTodayPnl == null &&
+      report.todayTotalPnl == null
     ),
     anomalyCount: firstPresent(
       snapshot.anomalyCount,

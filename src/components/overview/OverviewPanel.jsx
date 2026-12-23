@@ -326,6 +326,7 @@ export function OverviewHeader({
           expectedCount: quoteCoverage?.expectedCount,
           resolvedTradingDay: quoteCoverage?.day,
           isFallback: asOfIsFallback,
+          isIntraday,
         }),
         h(
           'div',

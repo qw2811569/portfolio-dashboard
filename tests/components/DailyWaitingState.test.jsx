@@ -364,6 +364,48 @@ describe('components/DailyWaitingState', () => {
     expect(floatValue).toHaveTextContent('-42')
   })
 
+  it('labels 持倉浮動 as 盤中 only when live holdings float is intraday', () => {
+    render(
+      <DailyWaitingState
+        dailyReport={dailyReport}
+        yesterdayReport={yesterdayReport}
+        holdings={[{ code: '9901', qty: 10, dayQuote: { current: true, intraday: true } }]}
+        portfolioFloat={1200}
+        portfolioFloatPct={0.5}
+        portfolioFloatIsIntraday
+      />
+    )
+    expect(screen.getByText('持倉浮動 盤中')).toBeInTheDocument()
+
+    cleanup()
+    render(
+      <DailyWaitingState
+        dailyReport={{ ...dailyReport, totalTodayPnl: 500 }}
+        yesterdayReport={yesterdayReport}
+        holdings={[{ code: '9901', qty: 10, dayQuote: { current: true, intraday: true } }]}
+        portfolioFloat={1200}
+        portfolioFloatPct={0.5}
+        portfolioFloatIsIntraday
+      />
+    )
+    expect(screen.getByText('持倉浮動')).toBeInTheDocument()
+    expect(screen.queryByText('持倉浮動 盤中')).not.toBeInTheDocument()
+
+    cleanup()
+    render(
+      <DailyWaitingState
+        dailyReport={dailyReport}
+        yesterdayReport={yesterdayReport}
+        holdings={[{ code: '9901', qty: 10, dayQuote: { current: true, intraday: false } }]}
+        portfolioFloat={1200}
+        portfolioFloatPct={0.5}
+        portfolioFloatIsIntraday={false}
+      />
+    )
+    expect(screen.getByText('持倉浮動')).toBeInTheDocument()
+    expect(screen.queryByText('持倉浮動 盤中')).not.toBeInTheDocument()
+  })
+
   it('uses dailyReport waiting fields when yesterday and metric props are not supplied', () => {
     render(
       <DailyWaitingState

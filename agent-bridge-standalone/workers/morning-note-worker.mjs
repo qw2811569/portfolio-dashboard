@@ -42,9 +42,6 @@ const MORNING_NOTE_RETRY_LIMIT = 3
 const MORNING_NOTE_CONFIDENCE_THRESHOLD = 0.7
 const INSIDER_BUY_SELL_RE =
   /(操作建議|買進|買入|賣出|加碼|減碼|停損|出場|布局|進場|調節|續抱|buy|sell|trim|rebalance|exit|action)/iu
-const MORNING_NOTE_EXTRA_MISSING_NOTES = Object.freeze([
-  '未含美股與台指期夜盤，這份只涵蓋到前一個交易日收盤。',
-])
 const KNOWN_FAILURE_REASONS = Object.freeze([
   'holdings_missing',
   'close_prices_missing',
@@ -690,9 +687,10 @@ export async function buildMorningNotePortfolioArtifact(
     previousChipsDate: loaded.previousChipsDate,
     valuations: loaded.valuations,
     newsItems: loaded.newsItems,
+    newsCollectedDate: loaded.newsCollectedDate,
     events: loaded.events,
+    eventsGeneratedDate: loaded.eventsGeneratedDate,
     eventsStatus: loaded.eventsStatus,
-    extraMissingNotes: [...MORNING_NOTE_EXTRA_MISSING_NOTES],
   })
   const { headline, summary } = summarizeFixedMarketNote(fixedNote)
   const staleReasons = loaded.closeIsStale ? ['close_price_walkback'] : []

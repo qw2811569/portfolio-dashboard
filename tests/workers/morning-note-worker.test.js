@@ -222,6 +222,12 @@ describe('morning-note-worker (fixed format, no AI)', () => {
     expect(stats.items[0].rawValue).toBe(expectedVal.today.todayTotalPnl)
     expect(stats.items[1].rawValue).toBe(expectedVal.totalPnl)
     expect(stats.items[2].rawValue).toBe(expectedVal.totalValue)
+    expect(me.blocks.find((b) => b.id === 'events').items).toContain(
+      '12/23 央行理監事會議紀要（中影響）'
+    )
+    expect(me.blocks.find((b) => b.id === 'missing').items).toContain(
+      '美股和台指期夜盤還沒接，所以這份只講到 12/22 收盤。'
+    )
 
     // Second portfolio has no stored holdings yet: marked missing (no sample data),
     // and must not fail or block the owner's morning note.

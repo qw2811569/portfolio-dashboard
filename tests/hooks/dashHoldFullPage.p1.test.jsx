@@ -630,4 +630,18 @@ describe('B-fix-13 Batch 1A full-page checks (P-5, P-19)', () => {
     await clickEdit()
     expect(getValues()).toEqual(['毛利回升改', '營收年增', '連兩月衰退'])
   })
+
+  it('D-1: clicking 看持倉 in dashboard priority list opens that holding drawer', async () => {
+    await openPages({ holdings: STOCKS })
+
+    const actionButton = within(dash()).getByTestId('today-priority-action-0')
+    const ariaLabel = actionButton.getAttribute('aria-label') || ''
+    const targetName = ariaLabel.replace(/^查看\s*/, '').trim()
+    expect(targetName).toBeTruthy()
+
+    await tap(actionButton, 120)
+    const pane = getPane()
+    expect(pane).not.toBeNull()
+    expect(pane).toHaveTextContent(targetName)
+  })
 })

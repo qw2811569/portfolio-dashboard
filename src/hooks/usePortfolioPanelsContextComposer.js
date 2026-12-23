@@ -955,7 +955,11 @@ export function usePortfolioPanelsContextComposer({
         onSwitch: switchPortfolio,
       },
       dashboard: {
-        onNavigate: setTab,
+        onNavigate: (target, options = {}) => {
+          const code = String(options?.code || '').trim()
+          if (code && typeof setDetailStockCode === 'function') setDetailStockCode(code)
+          if (target && typeof setTab === 'function') setTab(target)
+        },
         onMorningNoteHandoff: ({ target = 'daily', code = '' } = {}) => {
           if (code && typeof setDetailStockCode === 'function') setDetailStockCode(code)
           if (target && typeof setTab === 'function') setTab(target)

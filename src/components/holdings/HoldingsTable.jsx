@@ -1049,7 +1049,8 @@ export function HoldingRow({
             },
             (() => {
               const missingPrice = isMissingPriceLike(holding)
-              const staleAsOf = !missingPrice && !hasDayQuote(holding) ? formatAsOfMonthDay(holding?.asOf) : null
+              const staleAsOf =
+                !missingPrice && !hasDayQuote(holding) ? formatAsOfMonthDay(holding?.asOf) : null
               const priceText = missingPrice
                 ? '—'
                 : `${formatMetaMoney(holding.price)}${staleAsOf ? `（截至 ${staleAsOf}）` : ''}`

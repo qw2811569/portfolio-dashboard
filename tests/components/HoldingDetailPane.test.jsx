@@ -2285,7 +2285,9 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
         { portfolioTotalValue: 95_400, hasUnquotedHoldings: true }
       )
       expect(screen.getByTestId('holding-drawer-canonical-weight')).toHaveTextContent('佔總部位 —')
-      expect(screen.getByTestId('holding-drawer-canonical-weight').textContent).not.toContain('209.6')
+      expect(screen.getByTestId('holding-drawer-canonical-weight').textContent).not.toContain(
+        '209.6'
+      )
     })
 
     it('appends 只算有報價的 for a quoted holding when portfolio has unquoted holdings', () => {

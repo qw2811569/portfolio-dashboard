@@ -443,8 +443,14 @@ describe('lib/market buildPostCloseSyncMeta (shared post-close writer brain, PR 
 
 describe('B-2 extractBestPrice never promotes intraday high (h) or open (o) to current price', () => {
   it('falls back from z directly to y when z is missing, ignoring h and o', () => {
-    expect(extractBestPrice({ c: '2330', d: '20261228', z: '-', h: '1050', o: '1005', y: '1000' })).toBe(1000)
-    expect(extractBestPrice({ c: '2330', d: '20261228', z: '-', h: '1050', o: '1005', y: '-' })).toBeNull()
-    expect(extractBestPrice({ c: '2330', d: '20261228', z: '1012', h: '1050', o: '1005', y: '1000' })).toBe(1012)
+    expect(
+      extractBestPrice({ c: '2330', d: '20261228', z: '-', h: '1050', o: '1005', y: '1000' })
+    ).toBe(1000)
+    expect(
+      extractBestPrice({ c: '2330', d: '20261228', z: '-', h: '1050', o: '1005', y: '-' })
+    ).toBeNull()
+    expect(
+      extractBestPrice({ c: '2330', d: '20261228', z: '1012', h: '1050', o: '1005', y: '1000' })
+    ).toBe(1012)
   })
 })

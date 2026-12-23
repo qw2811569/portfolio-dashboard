@@ -274,10 +274,7 @@ function AgateRow({ row, dangerCode = '', onOpenDetail, registerDetailTriggerRef
         {row.name}
         {danger && <span className="caps holdings-glance-danger-chip">停損</span>}
         {staleAsOf && (
-          <span
-            className="caps"
-            style={{ marginLeft: 6, color: 'var(--iron, #6b7672)' }}
-          >
+          <span className="caps" style={{ marginLeft: 6, color: 'var(--iron, #6b7672)' }}>
             {`截至 ${staleAsOf}`}
           </span>
         )}
@@ -321,18 +318,23 @@ function AgateView({
       ? valuation.totalPnl
       : null
   const hasPnlTotal = pnlTotal != null
-  const hasIncompletePriceCoverage =
-    valuation.leftOutCount > 0 || pricedCount < sortedRows.length
+  const hasIncompletePriceCoverage = valuation.leftOutCount > 0 || pricedCount < sortedRows.length
   const hasIncompletePnlCoverage = todayMode
     ? todayQuotedPnlValues.length < sortedRows.length
     : hasIncompletePriceCoverage || valuation.hasIncompletePnl
+  const missingCostQuotedCount = valuation.missingCostHoldings.filter(
+    (row) => !isMissingPriceLike(row) && hasDayQuote(row)
+  ).length
+  const cumulativePnlCount = Math.max(0, pricedCount - missingCostQuotedCount)
   const coverageParts = [
     hasIncompletePriceCoverage
       ? `已定價 ${pricedCount}/${sortedRows.length} 檔 · 只算有報價的`
       : null,
     todayMode && todayQuotedPnlValues.length !== pricedCount
       ? `損益可計 ${todayQuotedPnlValues.length}/${sortedRows.length} 檔`
-      : null,
+      : !todayMode && cumulativePnlCount !== pricedCount
+        ? `損益可計 ${cumulativePnlCount}/${sortedRows.length} 檔`
+        : null,
   ].filter(Boolean)
 
   return (

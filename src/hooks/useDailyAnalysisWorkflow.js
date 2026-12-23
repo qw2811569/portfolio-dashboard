@@ -623,30 +623,27 @@ function buildAnalysisTraceSnapshot({
 }
 
 /**
- * @param {Record<string, any>} options - 50+ injected dependencies; typed as any
- *   intentionally so default `() => {}` placeholders don't fight call sites that
- *   pass actual setters/data. Runtime has duck-typing guards (typeof checks).
- */
-/**
- * Strip daily change fields from quotes older than the package's trading day, so manual daily
- * analysis never folds a stale session's move into today's P&L. Undated legacy maps pass through.
+ * Strip daily change fields from quotes outside the package's trading day, so manual daily
+ * analysis never folds a stale or pre-close backfilled session's move into today's P&L.
+ * Undated legacy maps pass through.
  */
 export function maskStaleQuoteChanges(priceMap, packageDay = null) {
   if (!priceMap || typeof priceMap !== 'object') return priceMap
   const entries = Object.entries(priceMap)
-  const datedDays = entries
-    .map(([, quote]) => normalizeTradingDayKey(quote?.asOf))
-    .filter(Boolean)
+  const datedDays = entries.map(([, quote]) => normalizeTradingDayKey(quote?.asOf)).filter(Boolean)
   if (datedDays.length === 0) return priceMap
-  const targetDay = [normalizeTradingDayKey(packageDay), ...datedDays]
-    .filter(Boolean)
-    .sort()
-    .at(-1)
+  const normalizedPackageDay = normalizeTradingDayKey(packageDay)
+  const targetDay =
+    normalizedPackageDay &&
+    (datedDays.includes(normalizedPackageDay) ||
+      datedDays.every((day) => day < normalizedPackageDay))
+      ? normalizedPackageDay
+      : [...datedDays].sort().at(-1)
   return Object.fromEntries(
     entries.map(([code, quote]) => {
       if (!quote || typeof quote !== 'object') return [code, quote]
       const ownDay = normalizeTradingDayKey(quote.asOf)
-      if (!ownDay || (targetDay && ownDay < targetDay)) {
+      if (!ownDay || (targetDay && ownDay !== targetDay)) {
         return [code, { ...quote, change: null, changePct: null }]
       }
       return [code, quote]
@@ -654,6 +651,11 @@ export function maskStaleQuoteChanges(priceMap, packageDay = null) {
   )
 }
 
+/**
+ * @param {Record<string, any>} options - 50+ injected dependencies; typed as any
+ *   intentionally so default `() => {}` placeholders don't fight call sites that
+ *   pass actual setters/data. Runtime has duck-typing guards (typeof checks).
+ */
 export function useDailyAnalysisWorkflow({
   analyzing = false,
   setAnalyzing = () => {},

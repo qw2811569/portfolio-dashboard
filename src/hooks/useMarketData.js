@@ -465,8 +465,13 @@ export function useMarketData({
           trackedCodes,
           getTaipeiClock()
         )
+        const isSessionGateBlocked =
+          gate.reason === 'before-close' || gate.reason === 'market-closed'
         const allowForcedRetry =
-          (force || (evidenceRetry && (priceRetryPolicy.enabled || !hasCurrentPrices))) &&
+          (force ||
+            (!isSessionGateBlocked &&
+              evidenceRetry &&
+              (priceRetryPolicy.enabled || !hasCurrentPrices))) &&
           trackedCodes.length > 0
         const cachedMarketDate =
           normalizeTradingDayKey(cachedPrice?.marketDate) ||
@@ -515,7 +520,13 @@ export function useMarketData({
           }
           // Keep the legacy stamp for compatibility, not as a retry veto.
           attemptedColdStart = true
-          if (hasExistingPrices) {
+          const lastCompleteSession = eventQuoteHorizon(gate.clock)
+          const isClosedDayCatchup =
+            gate.reason === 'market-closed' &&
+            Boolean(
+              cachedMarketDate && lastCompleteSession && cachedMarketDate < lastCompleteSession
+            )
+          if (hasExistingPrices && !isClosedDayCatchup) {
             isBackfillOnly = true
             codesToFetch = missingCodes
           }

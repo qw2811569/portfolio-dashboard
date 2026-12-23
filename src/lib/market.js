@@ -362,9 +362,7 @@ export function buildPostCloseSyncMeta({
     })
     const mergedFailed = Array.from(
       new Set([
-        ...(cachedSync?.failedCodes || [])
-          .map(String)
-          .filter((code) => !backfilledQuotes[code]),
+        ...(cachedSync?.failedCodes || []).map(String).filter((code) => !backfilledQuotes[code]),
         ...failedCodes.map(String),
       ])
     )

@@ -72,6 +72,11 @@ export function stampQuoteDays(quotes, rowSources, fallbackDay = null) {
   return Object.fromEntries(
     Object.entries(quotes || {}).map(([code, quote]) => {
       const row = rowSources.map((rows) => rows?.[code]).find((item) => item?.price === quote.price)
+      const price = toNullableNumber(quote?.price)
+      const referenceOnly =
+        row?.priceKind === 'reference' ||
+        (toNullableNumber(quote?.change) == null && toNullableNumber(quote?.yesterday) === price)
+      if (referenceOnly) return [code, quote]
       const asOf = normalizeTradingDayKey(row ? row.asOf : fallbackDay)
       return [code, asOf ? { ...quote, asOf } : quote]
     })

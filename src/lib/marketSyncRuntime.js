@@ -190,7 +190,8 @@ export function extractQuotesFromTwsePayload(
       priceRows[code] = {
         code,
         price,
-        asOf: normalizeTradingDayKey(item.d),
+        // A y-only no-trade row carries yesterday's close; its session day is not a price day.
+        asOf: hasSessionTradePrice ? normalizeTradingDayKey(item.d) : null,
         source: 'twse-mis',
         priceKind: field === 'z' ? 'intraday' : 'reference',
         evidenceVersion: 'mis:1',

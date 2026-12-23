@@ -366,8 +366,7 @@ function buildDashboardRiskLine(allHoldings = []) {
     .sort((a, b) => b.value - a.value)[0]
 
   if (largestHolding) {
-    const hasUnquoted =
-      holdings.length < allHoldings.length || allHoldings.some(isMissingPriceLike)
+    const hasUnquoted = holdings.length < allHoldings.length || allHoldings.some(isMissingPriceLike)
     return hasUnquoted
       ? `有報價的持股裡，${largestHolding.name} 部位最大；今晚先確認論述與資料是否完整。`
       : `${largestHolding.name} 是目前最大部位；今晚先確認論述與資料是否完整。`

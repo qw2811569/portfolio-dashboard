@@ -39,6 +39,21 @@ describe('useDailyAnalysisWorkflow B-3 minor 2 · stale quote daily change maski
     expect(summary.missingTodayPnlCount).toBe(1)
   })
 
+  it('masks a pre-close backfilled newer-day quote while keeping the package day change', () => {
+    const priceMap = {
+      2330: { price: 960, change: 4, changePct: 0.42, asOf: '2026-12-22' },
+      2308: { price: 410, change: 5, changePct: 1.23, asOf: '2026-12-23' },
+    }
+    const masked = maskStaleQuoteChanges(priceMap, '2026-12-22')
+    expect(masked['2330']).toEqual(priceMap['2330'])
+    expect(masked['2308']).toMatchObject({
+      price: 410,
+      asOf: '2026-12-23',
+      change: null,
+      changePct: null,
+    })
+  })
+
   it('leaves a legacy undated priceMap unchanged', () => {
     const priceMap = {
       2330: { price: 100, change: 5, changePct: 5.26 },

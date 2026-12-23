@@ -62,7 +62,12 @@ describe('lib/marketSyncRuntime', () => {
     expect(extracted.quotes).toEqual({
       2330: expect.objectContaining({ price: 952, yesterday: 948, change: 4 }),
       // B-2: h-only row has no executed trade (z), so daily delta stays unknown (null).
-      2454: expect.objectContaining({ price: 1182, yesterday: 1190, change: null, changePct: null }),
+      2454: expect.objectContaining({
+        price: 1182,
+        yesterday: 1190,
+        change: null,
+        changePct: null,
+      }),
     })
   })
 
@@ -176,10 +181,14 @@ describe('lib/marketSyncRuntime', () => {
     expect(extracted.priceRows['2330']).toMatchObject({
       price: 1000,
       priceKind: 'reference',
+      asOf: null,
     })
     const valuation = readDayValuation(
       [{ code: '2330', name: '甲', qty: 1000, cost: 500, price: 1000 }],
-      { marketDate: '2026-12-28', prices: { 2330: { ...extracted.quotes['2330'], asOf: '2026-12-28' } } }
+      {
+        marketDate: '2026-12-28',
+        prices: { 2330: { ...extracted.quotes['2330'], asOf: '2026-12-28' } },
+      }
     )
     expect(valuation.quotedCount).toBe(0)
     expect(valuation.today.todayTotalPnl).toBeNull()

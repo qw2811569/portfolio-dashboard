@@ -639,14 +639,6 @@ function groupByIndustry(holdings) {
   return Array.from(map.entries()).map(([industry, codes]) => ({ industry, codes }))
 }
 
-/**
- * Top single-holding by market value. Returns `null` if no holding has
- * a usable market value, so the print page can render `--`.
- *
- * @param {Array<Record<string, any>> | null | undefined} holdings
- * @param {number} portfolioTotal
- * @returns {{ code: string, name: string, value: number, weightPct: number, industry: string } | null}
- */
 function quotedHoldingMarketValue(holding) {
   if (isMissingPriceLike(holding) || !hasDayQuote(holding)) return 0
   if (holding?.dayQuote?.current && holding.dayQuote.price != null) {
@@ -656,6 +648,14 @@ function quotedHoldingMarketValue(holding) {
   return holdingMarketValue(holding)
 }
 
+/**
+ * Top single-holding by market value. Returns `null` if no holding has
+ * a usable market value, so the print page can render `--`.
+ *
+ * @param {Array<Record<string, any>> | null | undefined} holdings
+ * @param {number} portfolioTotal
+ * @returns {{ code: string, name: string, value: number, weightPct: number, industry: string } | null}
+ */
 export function pickTopHolding(holdings, portfolioTotal) {
   const safeTotal = Number.isFinite(portfolioTotal) && portfolioTotal > 0 ? portfolioTotal : 0
   let best = null

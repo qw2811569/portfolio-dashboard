@@ -293,6 +293,52 @@ describe('B-1 pre-close and closed-day sync protection', () => {
     }
   )
 
+  it('auto-sync evidenceRetry before close (e.g. adding a holding via usePostCloseSilentSync) only backfills missing code and preserves 12/24', async () => {
+    vi.setSystemTime(new Date('2026-12-28T10:00:00+08:00'))
+    seedDec24()
+    const requestedExCh = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => {
+        const text = String(url)
+        if (text.includes('/api/twse')) {
+          requestedExCh.push(new URL(text, 'http://localhost').searchParams.get('ex_ch') || '')
+          return response({
+            serverToday: '2026-12-28',
+            msgArray: [
+              { c: '2330', d: '20261228', z: '999', h: '1005', o: '990', y: '960' },
+              { c: '2308', d: '20261228', z: '410', h: '412', o: '408', y: '405' },
+            ],
+          })
+        }
+        return response({ status: 'window-exhausted' })
+      })
+    )
+    const holdingsWithNew = [
+      ...HOLDINGS,
+      { code: '2308', name: '丁', qty: 100, cost: 400, price: 410 },
+    ]
+    const { result } = renderHook(() => useMarketData(makeArgs({ holdings: holdingsWithNew })))
+    await act(async () => {
+      await result.current.syncPostClosePrices({ silent: true, evidenceRetry: true })
+    })
+
+    expect(requestedExCh.length).toBeGreaterThan(0)
+    for (const exCh of requestedExCh) {
+      expect(exCh).toContain('2308')
+      expect(exCh).not.toContain('2330')
+      expect(exCh).not.toContain('2317')
+      expect(exCh).not.toContain('2454')
+    }
+
+    const savedCache = JSON.parse(localStorage.getItem(MARKET_PRICE_CACHE_KEY))
+    const savedSync = JSON.parse(localStorage.getItem(MARKET_PRICE_SYNC_KEY))
+    expect(savedCache.marketDate).toBe('2026-12-24')
+    expect(savedCache.prices['2330']).toMatchObject({ price: 960, asOf: '2026-12-24' })
+    expect(savedCache.prices['2308']).toMatchObject({ price: 410, asOf: '2026-12-28' })
+    expectDec24TotalsPreserved(savedCache, savedSync, holdingsWithNew)
+  })
+
   it('after close on 2026-12-28 updates all tracked codes normally to 2026-12-28', async () => {
     vi.setSystemTime(new Date('2026-12-28T14:00:00+08:00'))
     seedDec24()

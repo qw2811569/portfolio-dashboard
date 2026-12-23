@@ -390,4 +390,38 @@ describe('components/holdings/HoldingsGlanceViews', () => {
     expect(footer).toHaveTextContent('已知損益+$500')
     expect(footer.textContent || '').not.toContain('1,400')
   })
+
+  it('keeps 損益可計 x/y 檔 in cumulative mode when a quoted row is missing cost', () => {
+    render(
+      <HoldingsGlanceViews
+        viewMode="agate"
+        holdings={[
+          {
+            code: '2330',
+            name: '測試甲',
+            qty: 100,
+            cost: 80,
+            price: 100,
+            asOf: '2026-12-23',
+            type: '股票',
+            dayQuote: { day: '2026-12-23', current: true, price: 100, change: 5 },
+          },
+          {
+            code: '2317',
+            name: '測試乙',
+            qty: 100,
+            cost: null,
+            price: 150,
+            asOf: '2026-12-23',
+            type: '股票',
+            dayQuote: { day: '2026-12-23', current: true, price: 150, change: 2 },
+          },
+        ]}
+        metricMode="cumulative"
+      />
+    )
+
+    const footer = screen.getByTestId('holdings-glance-agate-footer')
+    expect(footer).toHaveTextContent('損益可計 1/2 檔')
+  })
 })

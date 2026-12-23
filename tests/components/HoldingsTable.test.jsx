@@ -1995,18 +1995,26 @@ describe('components/HoldingsTable', () => {
       })
 
       render(
-        <HoldingsTableHarness holdings={twenty} portfolioTotalValue={1_700_000} dossierByCode={new Map()} />
+        <HoldingsTableHarness
+          holdings={twenty}
+          portfolioTotalValue={1_700_000}
+          dossierByCode={new Map()}
+        />
       )
 
       // Expand a quoted holding (2001)
       const quotedExpanded = screen.getByTestId('holding-editorial-expanded-2001')
-      expect(quotedExpanded.querySelector('.holdings-canonical-market-weight')?.textContent).toBe('5.9%')
+      expect(quotedExpanded.querySelector('.holdings-canonical-market-weight')?.textContent).toBe(
+        '5.9%'
+      )
       expect(quotedExpanded.textContent).toContain('只算有報價的')
 
       // Expand an unquoted holding (2018)
       fireEvent.click(screen.getByTestId('holding-row-2018'))
       const unquotedExpanded = screen.getByTestId('holding-editorial-expanded-2018')
-      expect(unquotedExpanded.querySelector('.holdings-canonical-market-weight')?.textContent).toBe('—')
+      expect(unquotedExpanded.querySelector('.holdings-canonical-market-weight')?.textContent).toBe(
+        '—'
+      )
       expect(unquotedExpanded.textContent).not.toContain('只算有報價的')
 
       // Exact weights across the 17 quoted rows sum to 100%
@@ -2049,17 +2057,25 @@ describe('components/HoldingsTable', () => {
       ]
 
       render(
-        <HoldingsTableHarness holdings={three} portfolioTotalValue={95_400} dossierByCode={new Map()} />
+        <HoldingsTableHarness
+          holdings={three}
+          portfolioTotalValue={95_400}
+          dossierByCode={new Map()}
+        />
       )
 
       fireEvent.click(screen.getByTestId('holding-row-2330'))
       const unquotedExpanded = screen.getByTestId('holding-editorial-expanded-2330')
-      expect(unquotedExpanded.querySelector('.holdings-canonical-market-weight')?.textContent).toBe('—')
+      expect(unquotedExpanded.querySelector('.holdings-canonical-market-weight')?.textContent).toBe(
+        '—'
+      )
       expect(unquotedExpanded.textContent).not.toContain('209.6')
 
       // 2317 sorts first by code and is expanded by default
       const quotedExpanded = screen.getByTestId('holding-editorial-expanded-2317')
-      expect(quotedExpanded.querySelector('.holdings-canonical-market-weight')?.textContent).toBe('50.0%')
+      expect(quotedExpanded.querySelector('.holdings-canonical-market-weight')?.textContent).toBe(
+        '50.0%'
+      )
       expect(quotedExpanded.textContent).toContain('只算有報價的')
     })
 
@@ -2083,7 +2099,9 @@ describe('components/HoldingsTable', () => {
         />
       )
       const expanded = screen.getByTestId('holding-editorial-expanded-2330')
-      expect(expanded.querySelector('.holdings-canonical-market-weight')?.textContent).toBe('100.0%')
+      expect(expanded.querySelector('.holdings-canonical-market-weight')?.textContent).toBe(
+        '100.0%'
+      )
       expect(expanded.textContent).not.toContain('只算有報價的')
     })
 

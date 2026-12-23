@@ -30,9 +30,14 @@ import {
   resolveDailyPartialPreviewEvents,
 } from '../lib/dailyPartialSurfaceData.js'
 import { toNullableNumber, roundForSignedDisplay } from '../lib/numericUtils.js'
-import { normalizeTradingDayKey } from '../lib/datetime.js'
+import { normalizeTradingDayKey, todayStorageDate } from '../lib/datetime.js'
 
 const EMPTY_LIST = []
+
+/** Trades are dated by the Taipei calendar, wherever the device is. */
+function todayInTaipei() {
+  return todayStorageDate().replaceAll('-', '/')
+}
 
 /**
  * Backfill a holding's display name from the market quote when it's missing or
@@ -781,6 +786,7 @@ export function usePortfolioPanelsContextComposer({
       trade: {
         ...tradeCapture,
         targetDossiers: safeHoldingDossiers,
+        watchlist: safeWatchlist,
       },
       log: {
         portfolioId: activePortfolioId,
@@ -1023,7 +1029,7 @@ export function usePortfolioPanelsContextComposer({
         upsertTargetReport: tradeCapture.upsertTargetReport,
         upsertFundamentalsEntry: tradeCapture.upsertFundamentalsEntry,
         createDefaultFundamentalDraft: tradeCapture.createDefaultFundamentalDraft,
-        toSlashDate: tradeCapture.toSlashDate,
+        toSlashDate: todayInTaipei,
       },
       news: {
         setReviewForm,

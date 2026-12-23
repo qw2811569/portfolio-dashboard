@@ -12,6 +12,16 @@ export const TRADE_WIZARD_STEP_MARKERS = Object.freeze({
 export const TRADE_WIZARD_LATER_STEPS = Object.freeze(['parse', 'preview', 'done'])
 
 /**
+ * Tick 「我核對過這筆」 on every row that asks for it. Made-up trades are unknown to the app, so they do.
+ *
+ * @param {import('playwright').Page} page
+ */
+export async function tickCheckedTradeRows(page) {
+  await page.getByTestId('trade-parse-results').waitFor({ state: 'visible', timeout: 30000 })
+  for (const box of await page.getByTestId('trade-row-check').all()) await box.check()
+}
+
+/**
  * Move the wizard from the step before `step` onto `step`, the way a person does. Expects a page that
  * is on step 1 (for `parse`), step 2 (for `preview`) or step 3 with the disclaimer acknowledged
  * (for `done`).
@@ -27,7 +37,10 @@ export async function advanceTradeWizardTo(page, step) {
     await page.getByTestId('manual-trade-price-input').fill('100')
     await page.getByTestId('manual-trade-submit-btn').click()
   }
-  if (step === 'preview') await page.getByTestId('trade-wizard-to-preview').click()
+  if (step === 'preview') {
+    await tickCheckedTradeRows(page)
+    await page.getByTestId('trade-wizard-to-preview').click()
+  }
   if (step === 'done') await page.getByTestId('trade-confirm-btn').click()
   await page.locator(TRADE_WIZARD_STEP_MARKERS[step]).waitFor({ state: 'visible', timeout: 30000 })
 }

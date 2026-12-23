@@ -7,6 +7,13 @@ import {
 } from '../../lib/tradeParser.js'
 import { persistTradeApply, previewTradeApply } from '../../lib/tradeApply.js'
 import { resolveTradeSourceRowId } from '../../lib/tradeParseUtils.js'
+import {
+  buildTradeKnowledge,
+  checkTradeRows,
+  describeTradeRow,
+  isKnownTradeCode,
+  isTradeRowSettled,
+} from '../../lib/tradeRowCheck.js'
 import { publicErrorMessage } from '../../lib/safeErrorMessage.js'
 import { SCREENSHOT_PARSE_CODES } from '../../lib/tradeAiResponse.js'
 import TradeScreenshotPreview from './TradeScreenshotPreview.jsx'
@@ -15,7 +22,7 @@ import TradeWizardStep2Parse from './TradeWizardStep2Parse.jsx'
 import TradeWizardStep3Preview from './TradeWizardStep3Preview.jsx'
 import TradeWizardStep4Apply from './TradeWizardStep4Apply.jsx'
 import { TradeDisclaimerModal } from './TradeDisclaimerModal.jsx'
-import { formatTradeBlockReasonHuman } from './tradeMessages.js'
+import { formatTradeBlockReasonHuman, formatTradeCheckBlockReason } from './tradeMessages.js'
 import { todayStorageDate } from '../../lib/datetime.js'
 import {
   readTradeDisclaimerAckAt,
@@ -30,6 +37,7 @@ const steps = [
   ['preview', '3 · 預覽'],
   ['done', '4 · 完成'],
 ]
+const NO_WATCHLIST = []
 const TRADE_PARSE_ERROR = '成交單解析失敗，請改用文字或手動填單。'
 const TRADE_APPLY_ERROR = '交易寫入失敗，請稍後再試。'
 // Say which row a warning is about. Lines that gave no stock quote their own text instead.
@@ -75,6 +83,7 @@ function isTextTradeFile(file) {
  *   setHoldings?: AnyFn,
  *   setTradeLog?: AnyFn,
  *   marketQuotes?: any,
+ *   watchlist?: any[],
  *   toSlashDate?: AnyFn,
  *   flashSaved?: AnyFn,
  *   disclaimerAckedAt?: string,
@@ -87,6 +96,7 @@ export default function TradeWizard({
   setHoldings = () => {},
   setTradeLog = () => {},
   marketQuotes = null,
+  watchlist = NO_WATCHLIST,
   toSlashDate = () => todayStorageDate(),
   flashSaved = () => {},
   disclaimerAckedAt = '',
@@ -150,12 +160,27 @@ export default function TradeWizard({
     () => trades.filter((trade) => trade?.needsActionConfirmation).length,
     [trades]
   )
+  // Every row is checked again whenever a value, the holdings or the quotes change, whichever way it
+  // was typed in. A tick only covers the words it was given for.
+  const today = toSlashDate()
+  const known = useMemo(
+    () => buildTradeKnowledge({ today, holdings, watchlist, marketQuotes }),
+    [holdings, marketQuotes, today, watchlist]
+  )
+  const rowProblems = useMemo(
+    () => checkTradeRows(trades, known, rowWarnings),
+    [known, rowWarnings, trades]
+  )
+  const uncheckedCount = trades.filter(
+    (trade, index) => !isTradeRowSettled(trade, rowProblems[index])
+  ).length
+  const checkBlockReason = uncheckedCount > 0 ? formatTradeCheckBlockReason(uncheckedCount) : ''
   const applyBlockReason = Array.isArray(preview?.blockReasons)
     ? preview.blockReasons.join('；')
     : ''
   const actionBlockReason = hasUnconfirmedActions
     ? formatTradeBlockReasonHuman(unconfirmedActionCount)
-    : applyBlockReason
+    : checkBlockReason || applyBlockReason
 
   const acceptParsed = (parsed) => {
     const nextTrades = Array.isArray(parsed?.trades) ? parsed.trades : []
@@ -186,7 +211,12 @@ export default function TradeWizard({
     setError('')
     // eslint-disable-next-line codebase-rules/no-component-trycatch -- reason: CSV/table paste validation should surface inline instead of silently returning 0 rows
     try {
-      acceptParsed(parseTradesFromText(text, { fallbackDate: toSlashDate() }))
+      acceptParsed(
+        parseTradesFromText(text, {
+          fallbackDate: today,
+          isKnownCode: (code) => isKnownTradeCode(code, known),
+        })
+      )
     } catch (err) {
       setError(publicErrorMessage(err, TRADE_PARSE_ERROR))
     }
@@ -220,13 +250,23 @@ export default function TradeWizard({
 
   const updateTrade = (index, patch) => {
     setTrades((current) =>
-      current.map((trade, tradeIndex) => (tradeIndex === index ? { ...trade, ...patch } : trade))
+      current.map((trade, tradeIndex) =>
+        // An edited row has to be looked at again.
+        tradeIndex === index ? { ...trade, checkedProblems: [], ...patch } : trade
+      )
     )
   }
+
+  const checkTrade = (index, checked) =>
+    updateTrade(index, { checkedProblems: checked ? rowProblems[index] : [] })
 
   const goToPreview = () => {
     if (hasUnconfirmedActions) {
       setError(`${formatTradeBlockReasonHuman(unconfirmedActionCount)}。`)
+      return
+    }
+    if (checkBlockReason) {
+      setError(`${checkBlockReason}。`)
       return
     }
     setSelectedErrorRowIds([])
@@ -273,6 +313,7 @@ export default function TradeWizard({
       applyingRef.current ||
       applying ||
       hasUnconfirmedActions ||
+      checkBlockReason ||
       applyBlockReason ||
       !preview?.trades?.length
     )
@@ -291,8 +332,8 @@ export default function TradeWizard({
         setError(`${formatTradeBlockReasonHuman(unconfirmedActionCount)}。`)
         return
       }
-      if (applyBlockReason) {
-        setError(applyBlockReason)
+      if (checkBlockReason || applyBlockReason) {
+        setError(checkBlockReason || applyBlockReason)
         return
       }
       const nextDisclaimerAckedAt = String(ackedAt || effectiveDisclaimerAckedAt || '').trim()
@@ -424,6 +465,10 @@ export default function TradeWizard({
             hasUnconfirmedActions={hasUnconfirmedActions}
             notice={parseNotice}
             rowWarnings={rowWarnings}
+            rowProblems={rowProblems}
+            readbacks={trades.map((trade) => describeTradeRow(trade, known))}
+            onCheckTrade={checkTrade}
+            checkBlockReason={checkBlockReason}
             tradeNote={tradeNote}
             onChangeTradeNote={setTradeNote}
           />

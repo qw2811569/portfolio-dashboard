@@ -13,6 +13,19 @@ import {
 } from './tradeParseUtils.js'
 import { todayStorageDate } from './datetime.js'
 
+// What the reader and the row check note about a row on its way in. None of it is part of the trade.
+const CHECK_NOTES = [
+  'checkedProblems',
+  'dateAssumed',
+  'otherCodes',
+  'qtyUnitAssumed',
+  'statedAmount',
+]
+
+function withoutCheckNotes(trade) {
+  return Object.fromEntries(Object.entries(trade).filter(([key]) => !CHECK_NOTES.includes(key)))
+}
+
 function normalizeTrades(trades = []) {
   // Audit Phase 3A R2 (Codex R1 P1 incomplete) — pre-R2 the filter
   // used `Number(trade.qty) || 0 > 0`, accepting boolean `true` as
@@ -34,7 +47,7 @@ function normalizeTrades(trades = []) {
         : inputIndex
     const sourceRowId = String(trade?.sourceRowId || '').trim() || `source-row-${sourceIndex + 1}`
     acc.push({
-      ...trade,
+      ...withoutCheckNotes(trade),
       sourceRowId,
       sourceIndex,
       code: String(trade.code || '').trim(),

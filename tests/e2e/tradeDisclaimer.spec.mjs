@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { maybeAcceptTradeDisclaimer } from './support/tradeHelpers.mjs'
+import { tickCheckedTradeRows } from './support/tradeWizardSteps.mjs'
 
 const BASE_URL = String(process.env.PORTFOLIO_BASE_URL || 'http://127.0.0.1:3002/').trim()
 const BASE_HOSTNAME = new URL(BASE_URL).hostname
@@ -172,6 +173,7 @@ test('trade preview-confirm flow appends an audit entry after disclaimer ack', a
   await page.getByTestId('manual-trade-submit-btn').click()
 
   await expect(page.getByTestId('trade-parse-results')).toBeVisible()
+  await tickCheckedTradeRows(page)
   await page.getByRole('button', { name: '跳過備忘，先看預覽' }).click()
   await expect(page.getByTestId('trade-preview-panel')).toBeVisible()
   await expect(page.getByTestId('trade-preview-panel')).toContainText(tradeName)

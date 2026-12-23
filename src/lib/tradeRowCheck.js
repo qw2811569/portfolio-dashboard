@@ -1,0 +1,322 @@
+// @ts-check
+// The last look at a trade before it can reach the real holdings. It does not care how the line was
+// written or which reader read it: it compares the row with what the app already knows, and says in
+// plain words what does not fit or cannot be confirmed. The wizard shows those words in the row and
+// waits for the owner to tick 「我核對過這筆」.
+
+import { normalizeTradingDayKey } from './datetime.js'
+import { getCurrentPrice, isTradingDay } from './market.js'
+import { toNullableNumber } from './numericUtils.js'
+import { OFFICIAL_SECURITY_NAMES } from './securityNames.js'
+import { LOT_ISSUE, MISSING_PRICE_ISSUE, MISSING_QTY_ISSUE } from './tradeParser.js'
+import { normalizeTradeNumber, sortTradeDraftsChronologically } from './tradeParseUtils.js'
+import { AMOUNT_ISSUE } from './tradeTextLine.js'
+
+const MAX_PRICE_GAP = 0.25
+const PRICE_COMPARABLE_DAYS = 30
+const EARLIEST_DAY = '2000-01-01'
+const DAY_MS = 86_400_000
+const WEEKDAYS = '日一二三四五六'
+// A stated total may carry the fee and the tax: 1 percent, or the minimum fee on a small trade.
+const AMOUNT_TOLERANCE = 0.01
+const MINIMUM_FEE = 25
+
+// What a reader says that this check works out again from the row as it stands now.
+const SETTLED_HERE = new Set([LOT_ISSUE, MISSING_QTY_ISSUE, MISSING_PRICE_ISSUE, AMOUNT_ISSUE])
+
+/**
+ * @typedef {{
+ *   today: string,
+ *   names: Map<string, Set<string>>,
+ *   codesByName: Map<string, Set<string>>,
+ *   priceOf: (code: string) => number | null,
+ *   heldQty: Map<string, number>,
+ * }} TradeKnowledge
+ */
+
+/** @param {unknown} value */
+function text(value) {
+  return String(value ?? '').trim()
+}
+
+/** 台積電, 台積電*, 台 積 電 and 某某-KY are the same name written differently. @param {unknown} value */
+function nameKey(value) {
+  return text(value)
+    .normalize('NFKC')
+    .toUpperCase()
+    .replace(/-?KY$|[\s*()-]/g, '')
+}
+
+/** @param {number} value */
+function figure(value) {
+  return value.toLocaleString('en-US', { maximumFractionDigits: 4 })
+}
+
+/** @param {unknown} value */
+function positive(value) {
+  const number = normalizeTradeNumber(value)
+  return number > 0 ? number : null
+}
+
+/**
+ * Everything the app knows about securities, gathered once per screen.
+ *
+ * @param {{
+ *   today: string,
+ *   holdings?: any[],
+ *   watchlist?: any[],
+ *   marketQuotes?: Record<string, any> | null,
+ *   officialNames?: ReadonlyMap<string, string>,
+ * }} sources
+ * @returns {TradeKnowledge}
+ */
+export function buildTradeKnowledge({
+  today,
+  holdings = [],
+  watchlist = [],
+  marketQuotes = null,
+  officialNames = OFFICIAL_SECURITY_NAMES,
+}) {
+  /** @type {Map<string, Set<string>>} */
+  const names = new Map()
+  /** @type {Map<string, Set<string>>} */
+  const codesByName = new Map()
+  /** @param {unknown} rawCode @param {unknown} rawName */
+  const learn = (rawCode, rawName) => {
+    const code = text(rawCode).toUpperCase()
+    if (!code) return
+    const known = names.get(code) ?? new Set()
+    names.set(code, known)
+    const name = text(rawName)
+    // A holding saved without a name carries its code there.
+    if (!name || name.toUpperCase() === code) return
+    known.add(name)
+    codesByName.set(nameKey(name), (codesByName.get(nameKey(name)) ?? new Set()).add(code))
+  }
+  const own = [...(holdings ?? []), ...(watchlist ?? [])].filter(Boolean)
+  for (const item of own) learn(item.code, item.name)
+  for (const [code, quote] of Object.entries(marketQuotes ?? {})) learn(code, quote?.name)
+  for (const [code, name] of officialNames) learn(code, name)
+
+  return {
+    today: normalizeTradingDayKey(today) ?? '',
+    names,
+    codesByName,
+    priceOf: (code) => {
+      const saved = own.find((item) => text(item.code).toUpperCase() === code && item.price)
+      return positive(getCurrentPrice(code, marketQuotes, saved?.price))
+    },
+    heldQty: new Map(
+      (holdings ?? []).map((item) => [text(item?.code), toNullableNumber(item?.qty) ?? 0])
+    ),
+  }
+}
+
+/** @param {string} code @param {TradeKnowledge} known */
+export function isKnownTradeCode(code, known) {
+  return known.names.has(code)
+}
+
+/** @param {string} code @param {TradeKnowledge} known */
+function nameOf(code, known) {
+  return [...(known.names.get(code) ?? [])][0] ?? ''
+}
+
+/** @param {string} code @param {TradeKnowledge} known */
+function label(code, known) {
+  return [code, nameOf(code, known)].filter(Boolean).join(' ')
+}
+
+/** @param {any} row @param {TradeKnowledge} known */
+function checkCode(row, known) {
+  const code = text(row.code).toUpperCase()
+  const name = text(row.name)
+  const problems = []
+  if (!known.names.has(code)) {
+    problems.push(
+      `查不到代號 ${code || '（空白）'}，請核對。第一次買的 ETF 或權證也會這樣，核對過就可以`
+    )
+  }
+  const written = nameKey(name)
+  if (written && written !== nameKey(code)) {
+    const owners = [...(known.codesByName.get(written) ?? [])]
+    const ownNames = [...(known.names.get(code) ?? [])].map(nameKey)
+    const isSame = ownNames.some((own) => own.includes(written) || written.includes(own))
+    if (owners.length > 0 && !owners.includes(code)) {
+      problems.push(`${name} 的代號是 ${owners.join('、')}，這筆寫的是 ${code}`)
+    } else if (owners.length === 0 && ownNames.length > 0 && !isSame) {
+      problems.push(`${code} 是 ${nameOf(code, known)}，這筆寫的是「${name}」`)
+    }
+  }
+  const others = (row.otherCodes ?? []).filter(
+    (/** @type {string} */ other) => other !== code && known.names.has(other)
+  )
+  if (others.length > 0) {
+    const list = others.map((/** @type {string} */ other) => label(other, known)).join('、')
+    problems.push(`這行還有 ${list}，請核對哪一個才是代號`)
+  }
+  return problems
+}
+
+/** @param {string} from @param {string} to */
+function daysBetween(from, to) {
+  return (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS
+}
+
+/** @param {any} row @param {string | null} day @param {TradeKnowledge} known */
+function checkPrice(row, day, known) {
+  const price = positive(row.price)
+  if (price == null) return []
+  const last = known.priceOf(text(row.code).toUpperCase())
+  if (last == null) return [`沒有這檔的價格可以比，請核對每股 ${figure(price)} 元`]
+  if (day && daysBetween(day, known.today) > PRICE_COMPARABLE_DAYS) {
+    return [
+      `成交日超過 ${PRICE_COMPARABLE_DAYS} 天，沒辦法核對每股 ${figure(price)} 元（最近的價格是 ${figure(last)} 元）`,
+    ]
+  }
+  if (Math.abs(price - last) <= last * MAX_PRICE_GAP) return []
+  return [`每股 ${figure(price)} 元，和最近的價格 ${figure(last)} 元差超過 25%`]
+}
+
+/** @param {any} row @param {number} heldQty */
+function checkQuantity(row, heldQty) {
+  const qty = positive(row.qty)
+  if (qty == null) return []
+  const problems = []
+  if (row.qtyUnitAssumed) {
+    problems.push(`數量沒寫張或股，先當成 ${figure(qty)} 股（1 張是 1,000 股）`)
+  }
+  if (!Number.isInteger(qty)) problems.push(`股數 ${figure(qty)} 不是整數`)
+  if (row.action === '賣出' && qty > heldQty) {
+    problems.push(`賣出 ${figure(qty)} 股，比持有的 ${figure(heldQty)} 股多，套用時會被擋下`)
+  }
+  return problems
+}
+
+/** @param {any} row @param {string | null} day @param {TradeKnowledge} known */
+function checkDate(row, day, known) {
+  if (!day) return [`沒有成交日，會當成今天 ${known.today.replaceAll('-', '/')}`]
+  const problems = []
+  const shown = day.replaceAll('-', '/')
+  if (row.dateAssumed) problems.push(`沒寫成交日，先當成今天 ${shown}`)
+  if (day > known.today) return [...problems, `成交日 ${shown} 還沒到`]
+  if (day < EARLIEST_DAY) return [...problems, `成交日 ${shown} 太早，請核對年份`]
+  if (!isTradingDay(day)) {
+    const weekday = new Date(`${day}T00:00:00Z`).getUTCDay()
+    const reason = weekday === 0 || weekday === 6 ? `星期${WEEKDAYS[weekday]}` : '休市日'
+    problems.push(`${shown} 是${reason}，股市沒開`)
+  }
+  return problems
+}
+
+/** @param {any} row */
+function checkAmount(row) {
+  const stated = positive(row.statedAmount ?? row.amount)
+  const qty = positive(row.qty)
+  const price = positive(row.price)
+  if (stated == null || qty == null || price == null) return []
+  const total = qty * price
+  if (Math.abs(stated - total) <= Math.max(total * AMOUNT_TOLERANCE, MINIMUM_FEE)) return []
+  return [`寫的金額是 ${figure(stated)} 元，但股數乘價格是 ${figure(total)} 元`]
+}
+
+/**
+ * What does not fit, or cannot be confirmed, about one parsed row. An empty list means every part of
+ * it agrees with something the app knows.
+ *
+ * @param {any} row
+ * @param {TradeKnowledge} known
+ * @param {{ heldQty?: number, readerIssues?: string[] }} [context] shares held right before this trade,
+ *   and what the reader itself said about the row
+ * @returns {string[]}
+ */
+export function checkTradeRow(row, known, { heldQty, readerIssues = [] } = {}) {
+  const day = normalizeTradingDayKey(row?.date)
+  const held = heldQty ?? known.heldQty.get(text(row?.code)) ?? 0
+  const problems = [
+    ...readerIssues.filter((issue) => !SETTLED_HERE.has(issue)),
+    ...checkCode(row, known),
+    ...checkQuantity(row, held),
+    ...checkPrice(row, day, known),
+    ...checkAmount(row),
+    ...checkDate(row, day, known),
+  ]
+  return [...new Set(problems)]
+}
+
+/** Rows without a quantity or a price are never applied. @param {any} row */
+export function isApplicableTradeRow(row) {
+  return positive(row?.qty) != null && positive(row?.price) != null
+}
+
+/**
+ * Check a whole batch, in the order given. Sales are compared with the shares held at that point:
+ * what is held now, plus the earlier trades of the batch.
+ *
+ * @param {any[]} rows
+ * @param {TradeKnowledge} known
+ * @param {any[]} [rowWarnings] what the reader said, by `sourceRowId`
+ * @returns {string[][]}
+ */
+export function checkTradeRows(rows, known, rowWarnings = []) {
+  const running = new Map(known.heldQty)
+  /** @type {Map<any, string[]>} */
+  const found = new Map()
+  for (const row of /** @type {any[]} */ (sortTradeDraftsChronologically(rows))) {
+    const code = text(row?.code)
+    const heldQty = running.get(code) ?? 0
+    const readerIssues = rowWarnings
+      .filter((warning) => warning?.sourceRowId && warning.sourceRowId === row?.sourceRowId)
+      .flatMap((warning) => warning.issues ?? [])
+    found.set(row, checkTradeRow(row, known, { heldQty, readerIssues }))
+    const qty = isApplicableTradeRow(row) ? (positive(row.qty) ?? 0) : 0
+    if (row?.action === '買進') running.set(code, heldQty + qty)
+    if (row?.action === '賣出' && qty <= heldQty) running.set(code, heldQty - qty)
+  }
+  return rows.map((row) => found.get(row) ?? [])
+}
+
+/** @param {string} problem */
+function withoutFigures(problem) {
+  return problem.replace(/\d[\d,.]*/g, '')
+}
+
+/**
+ * The owner's tick covers the problems that were on screen when it was given. Another problem needs
+ * another tick; the same one with a fresher quote in it does not. An edit clears the tick, so a figure
+ * of the row itself never changes under it.
+ *
+ * @param {any} row
+ * @param {string[]} problems
+ */
+export function isTradeRowSettled(row, problems) {
+  const seen = (Array.isArray(row?.checkedProblems) ? row.checkedProblems : []).map(withoutFigures)
+  return (
+    !isApplicableTradeRow(row) ||
+    problems.every((problem) => seen.includes(withoutFigures(problem)))
+  )
+}
+
+/**
+ * The row read back as one sentence: 12/23 買進 台積電 2330，1,000 股，每股 950 元，共 950,000 元.
+ *
+ * @param {any} row
+ * @param {TradeKnowledge} known
+ */
+export function describeTradeRow(row, known) {
+  const day = normalizeTradingDayKey(row?.date) ?? known.today
+  const isThisYear = day.slice(0, 4) === known.today.slice(0, 4)
+  const shownDay = day.slice(isThisYear ? 5 : 0).replaceAll('-', '/')
+  const code = text(row?.code)
+  const written = text(row?.name)
+  const name = written && written !== code ? written : nameOf(code.toUpperCase(), known)
+  const qty = positive(row?.qty)
+  const price = positive(row?.price)
+  const stock = [name, code].filter(Boolean).join(' ')
+  return [
+    `${shownDay} ${text(row?.action) || '（還沒選買賣）'} ${stock}`,
+    qty == null ? '（還沒有股數）' : `${figure(qty)} 股`,
+    price == null ? '（還沒有價格）' : `每股 ${figure(price)} 元`,
+    ...(qty != null && price != null ? [`共 ${figure(qty * price)} 元`] : []),
+  ].join('，')
+}

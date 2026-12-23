@@ -1578,7 +1578,7 @@ describe('components/AppPanels context wiring', () => {
       }
     )
 
-    expect(await screen.findByText('未來 30 天無重大事件')).toBeInTheDocument()
+    expect(await screen.findByText('清單裡沒有事件')).toBeInTheDocument()
     expect(document.querySelector('[data-empty-state="events"]')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /前往收盤分析/i })).not.toBeInTheDocument()
     expect(setTab).not.toHaveBeenCalled()

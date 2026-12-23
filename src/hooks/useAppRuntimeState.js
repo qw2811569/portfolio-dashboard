@@ -82,6 +82,7 @@ export function useAppRuntimeState() {
     researchHistory,
     researchHistoryStatus,
     portfolioNotes,
+    cloudSync,
     holdingsSyncConflict,
   }
 

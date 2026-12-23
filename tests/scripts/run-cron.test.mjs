@@ -147,7 +147,8 @@ it('exits after writing a fixed calendar even with the API cache loaded', () => 
     globalThis.Date = class extends RealDate {
       constructor(...args) { super(...(args.length ? args : ['2026-12-08T16:10:00+08:00'])) }
     }
-    globalThis.fetch = () => { throw new Error('offline') }
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({ status: 200, msg: 'success', data: [] }), { status: 200 })
     // A dependency can leave a referenced handle even after all writes resolve.
     setInterval(() => {}, 60000)
   `

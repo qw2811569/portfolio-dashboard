@@ -1,5 +1,7 @@
 // @ts-check
 import { useEffect, useRef } from 'react'
+import { readHoldingsSyncMeta } from '../lib/holdingsSync.js'
+import { isSeedFallbackHoldings, isUnverifiedBuiltInHoldings } from '../lib/portfolioUtils.js'
 
 // Holdings perf Item 5 (Codex R1 + Qwen R3 reconciled): defer the auto-events
 // fan-out so dashboard first paint gets a clean tick before the network slots
@@ -16,18 +18,45 @@ export const FETCH_AUTO_EVENTS_GUARANTEED_FALLBACK_MS = 5000
  *   ready: boolean,
  *   holdings: Array<{ code?: string | null }> | null | undefined,
  *   fetchAutoEvents: (codes: string[]) => any,
+ *   activePortfolioId?: string | null,
+ *   cloudSettled?: boolean,
  * }} args
  */
-export function useDeferredAutoEventsFetch({ ready, holdings, fetchAutoEvents }) {
+export function useDeferredAutoEventsFetch({
+  ready,
+  holdings,
+  fetchAutoEvents,
+  activePortfolioId = '',
+  cloudSettled = true,
+}) {
   const autoEventsFetchedKeyRef = useRef('')
+  const prevPortfolioIdRef = useRef(activePortfolioId)
+  const sawBuiltInListRef = useRef(false)
 
   useEffect(() => {
-    const codes = (Array.isArray(holdings) ? holdings : [])
+    if (prevPortfolioIdRef.current !== activePortfolioId) {
+      prevPortfolioIdRef.current = activePortfolioId
+      autoEventsFetchedKeyRef.current = ''
+      sawBuiltInListRef.current = false
+    }
+    // A browser with nothing stored shows the built-in list until the cloud answers. Those stocks may
+    // not be the user's any more, so ask for market-wide events only: their dividends and news would
+    // otherwise be merged into the saved events and stay.
+    if (isSeedFallbackHoldings(holdings)) sawBuiltInListRef.current = true
+    const unverifiedBuiltIn = isUnverifiedBuiltInHoldings(
+      activePortfolioId,
+      holdings,
+      activePortfolioId ? readHoldingsSyncMeta(activePortfolioId) : null
+    )
+    const waitingForCloud = unverifiedBuiltIn || (sawBuiltInListRef.current && !cloudSettled)
+    const codes = (Array.isArray(holdings) && !waitingForCloud ? holdings : [])
       .map((h) => h?.code)
       .filter(Boolean)
       .sort()
-    const holdingsKey = codes.join(',')
-    if (!ready || !holdingsKey || autoEventsFetchedKeyRef.current === holdingsKey) {
+    const holdingsKey = waitingForCloud ? 'market-wide' : codes.join(',')
+    const portfolioKey = String(activePortfolioId ?? '')
+    const fetchKey = holdingsKey ? `${portfolioKey}::${holdingsKey}` : ''
+    if (!ready || !fetchKey || autoEventsFetchedKeyRef.current === fetchKey) {
       return undefined
     }
 
@@ -40,7 +69,7 @@ export function useDeferredAutoEventsFetch({ ready, holdings, fetchAutoEvents })
     const runFetch = () => {
       if (cancelled || scheduleState.fired) return
       scheduleState.fired = true
-      autoEventsFetchedKeyRef.current = holdingsKey
+      autoEventsFetchedKeyRef.current = fetchKey
       fetchAutoEvents(codes)
     }
 
@@ -65,5 +94,5 @@ export function useDeferredAutoEventsFetch({ ready, holdings, fetchAutoEvents })
       }
       clearTimeout(guaranteedTimer)
     }
-  }, [ready, holdings, fetchAutoEvents])
+  }, [ready, holdings, fetchAutoEvents, activePortfolioId, cloudSettled])
 }

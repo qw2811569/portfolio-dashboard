@@ -18,8 +18,9 @@ import {
   saveVersionedHoldings,
   writeHoldingsSyncMeta,
 } from '../lib/holdingsSync.js'
-import { isSeedFallbackHoldings } from '../lib/portfolioUtils.js'
+import { isSeedFallbackHoldings, isUnverifiedBuiltInHoldings } from '../lib/portfolioUtils.js'
 import { captureClientDiagnostic } from '../lib/runtimeLogger.js'
+import { keepCalendarEvents } from '../lib/calendarEventMerge.js'
 import { createImportEpochFetch } from './useBackupImportPause.js'
 
 const BOOTSTRAP_RUN_COUNTER_KEY = '__PORTFOLIO_BOOTSTRAP_RUN_COUNTER__'
@@ -247,7 +248,7 @@ export function usePortfolioBootstrap({
         const refreshedSnapshot = await loadPortfolioSnapshot(pid, { readToken: backfillToken })
         if (isStillActivePortfolio(pid) && refreshedSnapshot) {
           snapshot = refreshedSnapshot
-          applyPortfolioSnapshot({ ...snapshot, portfolioId: pid })
+          applyPortfolioSnapshot({ ...snapshot, portfolioId: pid, preserveCalendarEvents: true })
         }
       }
 
@@ -360,14 +361,18 @@ export function usePortfolioBootstrap({
         const liveLocalHoldings = Array.isArray(currentHoldings)
           ? currentHoldings
           : snapshot.holdings
+        const currentSyncMeta = readHoldingsSyncMeta(pid)
+        const isUntouchedBuiltInList =
+          normalizedCloudHoldings.length > 0 &&
+          isUnverifiedBuiltInHoldings(pid, liveLocalHoldings, currentSyncMeta)
         const arbitration = arbitrateHoldingsBootstrap({
           localHoldings: liveLocalHoldings,
           cloudHoldings: normalizedCloudHoldings,
           cloudVersion: cloudResponse.version,
           cloudAvailable,
-          localKeyExists: hasStoredHoldingsKey(pid),
+          localKeyExists: !isUntouchedBuiltInList && hasStoredHoldingsKey(pid),
           localIsSeedFallback: isSeedFallbackHoldings(liveLocalHoldings),
-          syncMeta: readHoldingsSyncMeta(pid),
+          syncMeta: isUntouchedBuiltInList ? null : currentSyncMeta,
           now: new Date().toISOString(),
         })
 
@@ -514,7 +519,7 @@ export function usePortfolioBootstrap({
           const normalizedEvents = normalizeNewsEvents(cloudEventRows)
           savePortfolioData(pid, 'news-events-v1', normalizedEvents)
           if (isStillActivePortfolio(pid)) {
-            setNewsEvents(normalizedEvents)
+            setNewsEvents((prev) => keepCalendarEvents(normalizedEvents, prev))
           }
         }
 

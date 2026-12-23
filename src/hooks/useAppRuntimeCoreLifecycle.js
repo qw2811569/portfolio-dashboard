@@ -61,6 +61,7 @@ export function useAppRuntimeCoreLifecycle({ state, setters, ui, runtime, refs, 
     brainValidation,
     researchHistory,
     portfolioNotes,
+    cloudSync,
     tab,
   } = state
 
@@ -499,7 +500,13 @@ export function useAppRuntimeCoreLifecycle({ state, setters, ui, runtime, refs, 
   // scheduling contract (idle + guaranteed fallback + idempotence) can be
   // unit-tested in isolation.
   const { fetchAutoEvents } = useAutoEventCalendar({ setNewsEvents, activePortfolioId })
-  useDeferredAutoEventsFetch({ ready, holdings, fetchAutoEvents })
+  useDeferredAutoEventsFetch({
+    ready,
+    holdings,
+    fetchAutoEvents,
+    activePortfolioId,
+    cloudSettled: cloudSync,
+  })
 
   const { updateTargetPrice, updateAlert, upsertTargetReport, upsertFundamentalsEntry } =
     usePortfolioDossierActions({

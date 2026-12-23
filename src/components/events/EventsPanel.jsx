@@ -10,8 +10,14 @@ import { EventsGroupSection } from './EventsGroupSection.jsx'
 import { EventsFilter, CatalystFilter } from './EventsFilters.jsx'
 import { groupEventCardsByWindow } from '../../lib/eventWindows.js'
 import { ALL_EVENTS_FILTER_LABEL, shouldCollapseEventByDefault } from '../../lib/eventTypeMeta.js'
-import { buildEventKey, resolveEventFeedMeta } from '../../lib/eventsPanelHelpers.js'
+import {
+  buildEventKey,
+  resolveEventFeedMeta,
+  resolveLatestOfficialEventDate,
+} from '../../lib/eventsPanelHelpers.js'
 import { getEventStockCodes } from '../../lib/eventUtils.js'
+import { buildEventCalendarNotices } from '../../lib/eventCalendarSourceStatus.js'
+import { useEventCalendarSourceStatus } from '../../hooks/useEventCalendarSourceStatus.js'
 
 /**
  * Main Events Panel
@@ -28,7 +34,26 @@ export function EventsPanel({
   insiderStockCodes = [],
   holdingCodes = [],
   holdings = [],
+  calendarSourceStatus = null,
+  calendarDailySnapshot = null,
+  calendarAsOfDate = null,
+  calendarLoading = null,
 }) {
+  const subscribedSourceStatus = useEventCalendarSourceStatus()
+  const hasExplicitStatus = Boolean(calendarSourceStatus || calendarDailySnapshot)
+  const activeSourceStatus = hasExplicitStatus
+    ? calendarSourceStatus
+    : subscribedSourceStatus.sourceStatus
+  const activeDailySnapshot = hasExplicitStatus
+    ? calendarDailySnapshot
+    : subscribedSourceStatus.dailySnapshot
+  const activeAsOfDate = hasExplicitStatus ? calendarAsOfDate : subscribedSourceStatus.asOfDate
+  const activeFinMindMaintenance = hasExplicitStatus
+    ? false
+    : subscribedSourceStatus.finmindMaintenance
+  const activeUncoveredHolidayYears = hasExplicitStatus
+    ? []
+    : subscribedSourceStatus.uncoveredHolidayYears
   const insiderViewMode = viewMode === 'insider-compressed' || viewMode === 'insider'
   const normalizedInsiderCodes = (Array.isArray(insiderStockCodes) ? insiderStockCodes : [])
     .map((code) => String(code || '').trim())
@@ -47,12 +72,27 @@ export function EventsPanel({
     if (Array.isArray(holdingCodes) && holdingCodes.length > 0) return holdingCodes
     return (Array.isArray(holdings) ? holdings : []).map((holding) => holding?.code).filter(Boolean)
   }, [holdingCodes, holdings])
+  const isLoading =
+    typeof calendarLoading === 'boolean'
+      ? calendarLoading
+      : subscribedSourceStatus.loading ||
+        (resolvedHoldingCodes.length > 0 && !subscribedSourceStatus.hasFetched)
   const eventCards = (Array.isArray(filteredEvents) ? filteredEvents : []).filter(
     (event) => event?.recordType !== 'news'
   )
-  const eventFeedMeta = resolveEventFeedMeta(
-    Array.isArray(eventSourceEvents) ? eventSourceEvents : eventCards
-  )
+  const sourceEvents = Array.isArray(eventSourceEvents) ? eventSourceEvents : eventCards
+  const eventFeedMeta = resolveEventFeedMeta(sourceEvents, new Date(), {
+    dailySnapshot: activeDailySnapshot,
+  })
+  const latestOfficialEventDate = resolveLatestOfficialEventDate(sourceEvents)
+  const statusNotices = buildEventCalendarNotices({
+    sourceStatus: activeSourceStatus,
+    finmindMaintenance: activeFinMindMaintenance,
+    dailySnapshot: activeDailySnapshot,
+    asOfDate: activeAsOfDate,
+    uncoveredHolidayYears: activeUncoveredHolidayYears,
+    latestOfficialEventDate,
+  })
   // Same order as the grouped list: upcoming first, expired last.
   const informationalCards = groupEventCardsByWindow(
     eventCards.filter((event) => shouldCollapseEventByDefault(event))
@@ -112,6 +152,36 @@ export function EventsPanel({
         updateAvailability: eventFeedMeta.updateAvailability,
       })
     ),
+    statusNotices.length > 0 &&
+      h(
+        'div',
+        {
+          className: 'events-source-status-notice',
+          'data-testid': 'events-source-status-notice',
+          role: 'status',
+        },
+        statusNotices.map((item, idx) =>
+          h(
+            'span',
+            { key: item.key || idx },
+            idx > 0 ? ' ' : '',
+            item.text,
+            item.linkText && item.linkHref
+              ? h(
+                  'a',
+                  {
+                    href: item.linkHref,
+                    target: '_blank',
+                    rel: 'noopener noreferrer',
+                    style: { color: 'inherit', textDecoration: 'underline' },
+                  },
+                  item.linkText
+                )
+              : null,
+            item.suffix || ''
+          )
+        )
+      ),
     // Filter buttons
     h(EventsFilter, { filterType, setFilterType }),
 
@@ -122,10 +192,12 @@ export function EventsPanel({
       events: eventCards,
       summaryCount: operatingContext?.activeEventCount || eventCards.length,
       holdingCodes: resolvedHoldingCodes,
+      loading: isLoading,
     }),
 
-    // Events list — empty state
-    primaryCards.length === 0 &&
+    // Events list — empty state (suppress while initial calendar fetch is still in flight)
+    !isLoading &&
+      primaryCards.length === 0 &&
       informationalCards.length === 0 &&
       h(EmptyState, { resource: 'events' }),
 

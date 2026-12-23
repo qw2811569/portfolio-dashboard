@@ -560,6 +560,13 @@ export function buildTradeLogEntries({
     if (trade.fee != null) entry.fee = normalizeTradeNumeric(trade.fee)
     if (trade.tax != null) entry.tax = normalizeTradeNumeric(trade.tax)
     if (trade.amount != null) entry.amount = normalizeTradeNumeric(trade.amount)
+    // Set by `previewTradeApply` on every sale it applies. An entry without the key
+    // predates the figure, and the log page reads that as 「沒有紀錄」.
+    if (entry.action === '賣出' && trade.realized !== undefined) {
+      entry.realized = toNullableNumber(trade.realized)
+      if (trade.realizedCost != null) entry.realizedCost = toNullableNumber(trade.realizedCost)
+      if (trade.realizedNote) entry.realizedNote = trade.realizedNote
+    }
     return entry
   })
 }

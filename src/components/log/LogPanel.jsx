@@ -335,6 +335,8 @@ function normalizeLogItem({
     price,
     amount,
     realized: normalizeOptionalNumeric(safeTrade.realized),
+    realizedCost: normalizeOptionalNumeric(safeTrade.realizedCost),
+    realizedNote: String(safeTrade.realizedNote || '').trim(),
     date,
     dateFull,
     time,
@@ -745,8 +747,36 @@ function LogRow({ item, active, onSelect }) {
   )
 }
 
+const SALE_COST_NOTE = '沒扣賣出的手續費和交易稅'
+
+// Entries written before the figure existed have no value. They stay out of the
+// total and are counted, so a missing value never reads as a result of 0.
+function summarizeRealized(items = []) {
+  const sales = items.filter((item) => item.action === 'SELL')
+  const known = sales.filter((item) => item.realized != null)
+  const missingCount = sales.length - known.length
+  if (sales.length === 0) return { value: '$0', sub: '還沒有賣出紀錄', tone: '' }
+  if (known.length === 0) {
+    return { value: '沒有紀錄', sub: `${missingCount} 筆賣出都沒有損益紀錄`, tone: '' }
+  }
+  const total = Math.round(known.reduce((sum, item) => sum + item.realized, 0) * 100) / 100
+  return {
+    value: formatMoney(total, { signed: true }),
+    sub: [SALE_COST_NOTE, missingCount > 0 ? `另有 ${missingCount} 筆賣出沒有紀錄，沒算進去` : '']
+      .filter(Boolean)
+      .join('。'),
+    tone: total < 0 ? 'neg' : '',
+  }
+}
+
+function formatRealizedDetail(item) {
+  if (item.realized != null) return formatMoney(item.realized, { signed: true })
+  return item.realizedNote === 'cost-unknown' ? '成本不明' : '沒有紀錄'
+}
+
 function LogDetail({ item }) {
   const isAuditEvent = item.kind === 'audit-event'
+  const isSale = item.action === 'SELL'
   const realizedTone = item.realized != null && item.realized < 0 ? 'neg' : ''
 
   return (
@@ -766,15 +796,22 @@ function LogDetail({ item }) {
           <DetailCell label="股數" value={formatQty(item.qty)} />
           <DetailCell label="價格" value={formatPriceWithCurrency(item.price)} />
           <DetailCell label="金額" value={formatMoney(item.amount)} small />
-          {item.realized != null ? (
+          {isSale ? (
             <DetailCell
               label="實現損益"
-              value={formatMoney(item.realized, { signed: true })}
+              value={formatRealizedDetail(item)}
               tone={realizedTone}
               small
             />
           ) : null}
         </div>
+      ) : null}
+      {isSale && item.realized != null ? (
+        <p className="trade-log-realized-note">
+          {item.realizedCost != null
+            ? `當時均價 ${formatPriceWithCurrency(item.realizedCost)}，${SALE_COST_NOTE}。`
+            : `${SALE_COST_NOTE}。`}
+        </p>
       ) : null}
 
       <div className="trade-log-detail-block">
@@ -927,7 +964,6 @@ export function LogPanel({ tradeLog = null, portfolioId = '' }) {
 
   const buyCount = items.filter((item) => item.action === 'BUY').length
   const sellCount = items.filter((item) => item.action === 'SELL').length
-  const realized = items.reduce((sum, item) => sum + (item.realized || 0), 0)
   const auditDataDegraded = auditPayloadMatchesPortfolio && auditPayload.degraded
   const auditHasMore = auditPayloadMatchesPortfolio && auditPayload.hasMore
   const {
@@ -972,11 +1008,7 @@ export function LogPanel({ tradeLog = null, portfolioId = '' }) {
         sub: '資料不完整，暫不加總',
         tone: '',
       }
-    : {
-        value: formatMoney(realized, { signed: true }),
-        sub: '',
-        tone: realized < 0 ? 'neg' : '',
-      }
+    : summarizeRealized(items)
   const buyCountLabel = auditDataDegraded ? `買 至少 ${buyCount}` : `買 ${buyCount}`
   const sellCountLabel = auditDataDegraded ? `賣 至少 ${sellCount}` : `賣 ${sellCount}`
   const normalizedQuery = query.trim().toLowerCase()

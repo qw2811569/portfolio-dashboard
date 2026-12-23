@@ -76,20 +76,10 @@ export default function TradeWizardStep3Preview({
   const selectedErrorCount = selectableRowErrors.filter((rowError) =>
     selectedRowIdSet.has(String(rowError.sourceRowId))
   ).length
-  // R3 fix #3 + R4 fix (Codex R3 PR #214 P1): the upstream trade-capture
-  // pipeline does NOT currently compute `realizedPnl` anywhere in
-  // `src/lib/` or `src/hooks/` (verified via grep — zero production matches
-  // outside this file). Reading `preview?.realizedPnl` was always
-  // undefined → coerced to 0 → user saw `$0 / 無實現損益` regardless of
-  // whether the trade was a real sell with non-zero realized P&L. That
-  // was a different kind of fabrication than the 3017/3013 hardcode but
-  // user-visible all the same.
-  //
-  // Until the realized-pnl computation is wired by a future feature PR,
-  // display a `—` sentinel + `計算規劃中` sub-label so the cell doesn't
-  // lie. Same logic for `totalValue`: `preview.after` only exists when
-  // the apply path (`src/lib/tradeApply.js`) computed a new holdings
-  // snapshot; if missing, show `—` instead of fabricating `$0`.
+  // `realizedPnl` comes from `previewTradeApply`: the sum over the sales whose
+  // average cost is known, null when none is, 0 when nothing is sold. A missing
+  // value shows `—`, never `$0` (R4, Codex R3 PR #214 P1). Same for `totalValue`:
+  // `preview.after` only exists when the apply path computed a new snapshot.
   const realizedField = preview?.realizedPnl
   const realizedRaw = realizedField == null ? null : Number(realizedField)
   const realizedValue =
@@ -98,12 +88,21 @@ export default function TradeWizardStep3Preview({
       : realizedRaw === 0
         ? '$0'
         : `${realizedRaw < 0 ? '−' : '+'}$${Math.abs(realizedRaw).toLocaleString()}`
+  const realizedUnknownCount = toNullableNumber(preview?.realizedUnknownCount)
+  const hasSale = (preview?.trades || []).some((trade) => trade?.action === '賣出')
   const realizedSub =
     realizedRaw == null || Number.isNaN(realizedRaw)
-      ? '計算規劃中'
-      : realizedRaw === 0
-        ? '無實現損益'
-        : '套用後實現損益'
+      ? preview?.blockReasons?.length
+        ? '賣出超過持有，先不算'
+        : '成本不明，算不出來'
+      : realizedRaw === 0 && !hasSale
+        ? '這次沒有賣出'
+        : [
+            '沒扣賣出的手續費和交易稅',
+            realizedUnknownCount ? `另有 ${realizedUnknownCount} 筆成本不明，沒算進去` : '',
+          ]
+            .filter(Boolean)
+            .join('。')
   const realizedTone =
     realizedRaw == null || Number.isNaN(realizedRaw) || realizedRaw === 0
       ? ''

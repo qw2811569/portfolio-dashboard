@@ -811,10 +811,10 @@ describe('components/TradeWizard', () => {
   // realized-P&L + total-value sentinel display. Pre-R3.1 the code did
   // `Number(preview?.realizedPnl || 0)`, which silently coerced missing
   // field to 0 and fabricated `$0 / 無實現損益` regardless of real trade.
-  // R3.1 switched to sentinel `—` / `計算規劃中` when the field is missing.
+  // R3.1 switched to a `—` sentinel when the field is missing.
   // This test locks the sentinel so any regression back to fabrication
   // (e.g., someone "simplifies" to `|| 0`) is caught by CI.
-  it('renders sentinel — / 計算規劃中 when preview.realizedPnl is undefined (R3.1 regression lock)', () => {
+  it('renders sentinel — / 算不出來 when preview.realizedPnl is undefined (R3.1 regression lock)', () => {
     render(
       <TradeWizardStep3Preview
         preview={{
@@ -836,7 +836,7 @@ describe('components/TradeWizard', () => {
         onApply={vi.fn()}
       />
     )
-    expect(screen.getByText('計算規劃中')).toBeInTheDocument()
+    expect(screen.getByText('成本不明，算不出來')).toBeInTheDocument()
     expect(screen.getByText('待計算')).toBeInTheDocument()
     // Sentinel `—` rendered for both realized + total cells. Both should
     // appear in the rendered output (we don't tie to specific cell because
@@ -869,8 +869,8 @@ describe('components/TradeWizard', () => {
       />
     )
     expect(screen.getByText('−$2,500')).toBeInTheDocument()
-    expect(screen.getByText('套用後實現損益')).toBeInTheDocument()
-    expect(screen.queryByText('計算規劃中')).not.toBeInTheDocument()
+    expect(screen.getByText('沒扣賣出的手續費和交易稅')).toBeInTheDocument()
+    expect(screen.queryByText('成本不明，算不出來')).not.toBeInTheDocument()
   })
 
   it('flags a brand-new position (前 0 股) as 新標的, not an existing one', () => {

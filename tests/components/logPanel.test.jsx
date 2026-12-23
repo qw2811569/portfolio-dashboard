@@ -424,6 +424,80 @@ describe('components/LogPanel', () => {
     expect(within(list).queryByText('聯發科')).not.toBeInTheDocument()
   })
 
+  // A4: the total was the sum of a field nothing ever wrote, with a missing value
+  // counted as 0, so the page always claimed $0.
+  describe('A4: realised profit and loss on the log page', () => {
+    const realizedStat = () => screen.getByText('累積實現損益').closest('.trade-log-stat')
+    // An entry written before the figure existed has no `realized` key at all.
+    const oldSale = (id, overrides = {}) => {
+      const entry = buildTradeLogEntry({ id, ...overrides })
+      delete entry.realized
+      return entry
+    }
+
+    it('says there is no record when every sale predates the figure, never $0', () => {
+      render(<LogPanel tradeLog={[oldSale('old-1'), oldSale('old-2')]} portfolioId="" />)
+      expect(realizedStat()).toHaveTextContent('沒有紀錄')
+      expect(realizedStat()).toHaveTextContent('2 筆賣出都沒有損益紀錄')
+      expect(realizedStat()).not.toHaveTextContent('$0')
+
+      const detail = screen.getByTestId('trade-log-detail')
+      expect(detail).toHaveTextContent('實現損益沒有紀錄')
+    })
+
+    it('totals the sales that have a figure and says how many do not', () => {
+      render(
+        <LogPanel
+          tradeLog={[
+            buildTradeLogEntry({ id: 'new-1', realized: 1200.5, realizedCost: 80 }),
+            buildTradeLogEntry({ id: 'new-2', realized: -200.25, realizedCost: 120 }),
+            oldSale('old-1'),
+          ]}
+          portfolioId=""
+        />
+      )
+      expect(realizedStat()).toHaveTextContent('+$1,000.25')
+      expect(realizedStat()).toHaveTextContent('另有 1 筆賣出沒有紀錄，沒算進去')
+      expect(realizedStat()).toHaveTextContent('沒扣賣出的手續費和交易稅')
+    })
+
+    it('does not call it a record gap when nothing has been sold', () => {
+      render(
+        <LogPanel
+          tradeLog={[buildTradeLogEntry({ id: 'buy', action: 'BUY', realized: null })]}
+          portfolioId=""
+        />
+      )
+      expect(realizedStat()).toHaveTextContent('$0')
+      expect(realizedStat()).toHaveTextContent('還沒有賣出紀錄')
+      expect(screen.getByTestId('trade-log-detail')).not.toHaveTextContent('實現損益')
+    })
+
+    it('shows the figure, the average cost behind it and what is left out in the detail', () => {
+      render(
+        <LogPanel
+          tradeLog={[buildTradeLogEntry({ id: 'new-1', realized: 190, realizedCost: 80 })]}
+          portfolioId=""
+        />
+      )
+      const detail = screen.getByTestId('trade-log-detail')
+      expect(detail).toHaveTextContent('+$190')
+      expect(detail).toHaveTextContent('當時均價 $80')
+      expect(detail).toHaveTextContent('沒扣賣出的手續費和交易稅')
+    })
+
+    it('tells an unknown cost apart from an old entry', () => {
+      render(
+        <LogPanel
+          tradeLog={[buildTradeLogEntry({ id: 'x', realized: null, realizedNote: 'cost-unknown' })]}
+          portfolioId=""
+        />
+      )
+      expect(screen.getByTestId('trade-log-detail')).toHaveTextContent('實現損益成本不明')
+      expect(realizedStat()).toHaveTextContent('沒有紀錄')
+    })
+  })
+
   it('resolves canonical log source chip tones with unknowns falling back to manual', () => {
     expect(resolveLogSourceChip('audit')).toMatchObject({
       key: 'audit',

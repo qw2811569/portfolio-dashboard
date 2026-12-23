@@ -86,6 +86,39 @@ describe('TradeWizardStep3Preview · realized P&L sign tone', () => {
   })
 })
 
+// A4: the wizard computes the figure when it previews a sale; the cell has to say
+// what is not in it.
+describe('TradeWizardStep3Preview · A4 realised profit and loss wording', () => {
+  const cell = (preview) => {
+    const { container } = render(
+      createElement(TradeWizardStep3Preview, {
+        preview: { trades: [{}], changes: [], after: [], ...preview },
+      })
+    )
+    return [...container.querySelectorAll('.trade-preview-summary > div')].find(
+      (candidate) => candidate.querySelector('.caps')?.textContent === '實現損益'
+    )?.textContent
+  }
+
+  it('states that fee and tax are not deducted', () => {
+    expect(cell({ realizedPnl: 2500 })).toContain('+$2,500')
+    expect(cell({ realizedPnl: 2500 })).toContain('沒扣賣出的手續費和交易稅')
+  })
+
+  it('says how many sales are missing from the figure', () => {
+    const text = cell({ realizedPnl: 2500, realizedUnknownCount: 2 })
+    expect(text).toContain('+$2,500')
+    expect(text).toContain('另有 2 筆成本不明，沒算進去')
+  })
+
+  it('says the cost is unknown instead of promising the figure for later', () => {
+    const text = cell({ realizedPnl: null, realizedUnknownCount: 1 })
+    expect(text).toContain('—')
+    expect(text).toContain('成本不明，算不出來')
+    expect(text).not.toContain('規劃中')
+  })
+})
+
 // Per-card 市值 honesty (same ROOT-A root as the total): a missing-price holding card must show
 // 「市值 —」, not a fabricated 「市值 0」, so the card and the 新總部位 total tell one consistent story.
 describe('TradeWizardStep3Preview · ROOT-A per-card 市值 honesty', () => {

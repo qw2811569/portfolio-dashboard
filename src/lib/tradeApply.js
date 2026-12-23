@@ -199,16 +199,54 @@ function persistTradeApplyStorage({ portfolioId, holdings, tradeLog }) {
   }
 }
 
+/**
+ * Realised profit and loss of one sale: quantity × (price − average cost held at
+ * that moment). The fee and tax of the sale are not deducted, and the pages that
+ * show the figure say so. An unknown average cost gives `realized: null` with a
+ * note, never a figure that treats the missing cost as 0.
+ *
+ * @param {any[]} rows holdings right before this trade
+ * @param {any} trade normalised trade
+ */
+function withSaleResult(rows, trade) {
+  // A parsed row can carry fields of the same name; only this function may set them.
+  const rest = { ...trade }
+  delete rest.realized
+  delete rest.realizedCost
+  delete rest.realizedNote
+  if (rest.action !== '賣出') return rest
+  const held = rows.find((row) => String(row?.code || '').trim() === rest.code)
+  const averageCost = toNullableNumber(held?.cost)
+  if (averageCost == null) return { ...rest, realized: null, realizedNote: 'cost-unknown' }
+  return {
+    ...rest,
+    realized: Math.round(rest.qty * (rest.price - averageCost) * 100) / 100,
+    realizedCost: averageCost,
+  }
+}
+
+function summarizeSaleResults(trades) {
+  const sales = trades.filter((trade) => trade.action === '賣出')
+  const known = sales.filter((trade) => trade.realized != null)
+  const total = known.reduce((sum, trade) => sum + trade.realized, 0)
+  return {
+    realizedPnl: sales.length > 0 && known.length === 0 ? null : Math.round(total * 100) / 100,
+    realizedUnknownCount: sales.length - known.length,
+  }
+}
+
 export function previewTradeApply({ holdings = [], trades = [], marketQuotes = null } = {}) {
-  const parsed = { trades: normalizeTrades(trades) }
+  const normalizedTrades = normalizeTrades(trades)
   const before = Array.isArray(holdings) ? holdings : []
-  const warnings = detectTradeApplyWarnings({ holdings: before, trades: parsed.trades })
+  const warnings = detectTradeApplyWarnings({ holdings: before, trades: normalizedTrades })
   const errors = warnings.map(buildTradeApplyRowError)
   const blockReasons = warnings.map((warning) => warning.message)
-  const after = parsed.trades.reduce(
-    (rows, trade) => applyTradeEntryToHoldings(rows, trade, marketQuotes),
-    before
-  )
+  const appliedTrades = []
+  const after = normalizedTrades.reduce((rows, trade) => {
+    appliedTrades.push(withSaleResult(rows, trade))
+    return applyTradeEntryToHoldings(rows, trade, marketQuotes)
+  }, before)
+  const saleSummary = summarizeSaleResults(appliedTrades)
   const beforeByCode = new Map(before.map((holding) => [String(holding.code), holding]))
   const afterByCode = new Map(after.map((holding) => [String(holding.code), holding]))
   const codes = Array.from(new Set([...beforeByCode.keys(), ...afterByCode.keys()])).sort()
@@ -216,7 +254,10 @@ export function previewTradeApply({ holdings = [], trades = [], marketQuotes = n
   return {
     before,
     after,
-    trades: parsed.trades,
+    trades: appliedTrades,
+    // A blocked batch sells more than is held, so no part of it has a result yet.
+    realizedPnl: blockReasons.length > 0 ? null : saleSummary.realizedPnl,
+    realizedUnknownCount: saleSummary.realizedUnknownCount,
     warnings,
     errors,
     blockReasons,

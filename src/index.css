@@ -6656,6 +6656,13 @@ textarea {
   color: var(--negative, #3c3c3c);
 }
 
+.trade-log-realized-note {
+  margin: 12px 0 0;
+  color: var(--iron, #6b7672);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 .trade-log-detail-block {
   margin-top: 24px;
   padding-top: 18px;

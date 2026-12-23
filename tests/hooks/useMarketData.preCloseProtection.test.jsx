@@ -2084,4 +2084,255 @@ describe('補充五 #2 retry only missing close codes on manual refresh', () => 
       totalValue: 1744500,
     })
   })
+
+  it('D1: same-session gap-fill rescues warrants when official close is unavailable without touching :767 full-day switch', async () => {
+    // 1. Same-session gap-fill (:879): 3 stocks already on 12/24, warrant missing; official close down -> warrant rescued via TWSE
+    vi.setSystemTime(new Date('2026-12-28T08:45:00+08:00'))
+    localStorage.setItem(
+      MARKET_PRICE_CACHE_KEY,
+      JSON.stringify({
+        marketDate: '2026-12-24',
+        syncedAt: '2026-12-24T13:41:00+08:00',
+        prices: {
+          2330: { price: 980, yesterday: 970, change: 10, asOf: '2026-12-24', source: 'official' },
+          2317: { price: 205, yesterday: 200, change: 5, asOf: '2026-12-24', source: 'official' },
+          2454: {
+            price: 1010,
+            yesterday: 1000,
+            change: 10,
+            asOf: '2026-12-24',
+            source: 'official',
+          },
+        },
+      })
+    )
+    localStorage.setItem(
+      MARKET_PRICE_SYNC_KEY,
+      JSON.stringify({
+        marketDate: '2026-12-24',
+        syncedAt: '2026-12-24T13:41:00+08:00',
+        status: 'partial',
+        failedCodes: ['039999'],
+      })
+    )
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => {
+        const text = String(url)
+        if (text.includes('/api/close-price')) return response({ status: 'unavailable' }, false)
+        if (text.includes('/api/twse')) {
+          return response({
+            serverToday: '2026-12-28',
+            msgArray: [{ c: '039999', d: '20261224', z: '2.2', y: '2.0' }],
+          })
+        }
+        return response({ status: 'unexpected' }, false)
+      })
+    )
+    const { result, unmount } = renderHook(() =>
+      useMarketData(makeArgs({ holdings: HOLDINGS_WITH_WARRANT }))
+    )
+    await act(async () => {
+      await result.current.syncPostClosePrices({ silent: false })
+    })
+    const cacheAfterGapFill = JSON.parse(localStorage.getItem(MARKET_PRICE_CACHE_KEY))
+    const syncAfterGapFill = JSON.parse(localStorage.getItem(MARKET_PRICE_SYNC_KEY))
+    expect(
+      readDayValuation(HOLDINGS_WITH_WARRANT, cacheAfterGapFill, syncAfterGapFill)
+    ).toMatchObject({
+      day: '2026-12-24',
+      quotedCount: 4,
+    })
+    unmount()
+
+    // 2. Full-day switch (:767): 12/24 4/4 saved, 12/29 08:45 official close down -> stays on 12/24 4/4
+    vi.setSystemTime(new Date('2026-12-29T08:45:00+08:00'))
+    localStorage.setItem(
+      MARKET_PRICE_CACHE_KEY,
+      JSON.stringify({
+        marketDate: '2026-12-24',
+        syncedAt: '2026-12-24T13:41:00+08:00',
+        prices: {
+          2330: { price: 980, yesterday: 970, change: 10, asOf: '2026-12-24', source: 'official' },
+          2317: { price: 205, yesterday: 200, change: 5, asOf: '2026-12-24', source: 'official' },
+          2454: {
+            price: 1010,
+            yesterday: 1000,
+            change: 10,
+            asOf: '2026-12-24',
+            source: 'official',
+          },
+          '039999': {
+            price: 2.2,
+            yesterday: 2.0,
+            change: 0.2,
+            asOf: '2026-12-24',
+            source: 'twse-close',
+          },
+        },
+      })
+    )
+    localStorage.setItem(
+      MARKET_PRICE_SYNC_KEY,
+      JSON.stringify({
+        marketDate: '2026-12-24',
+        syncedAt: '2026-12-24T13:41:00+08:00',
+        status: 'success',
+      })
+    )
+    const fetchCalls = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => {
+        const text = String(url)
+        fetchCalls.push(text)
+        if (text.includes('/api/close-price')) return response({ status: 'unavailable' }, false)
+        return response({
+          serverToday: '2026-12-29',
+          msgArray: [{ c: '039999', d: '20261228', z: '2.5', y: '2.2' }],
+        })
+      })
+    )
+    const secondHook = renderHook(() =>
+      useMarketData(makeArgs({ holdings: HOLDINGS_WITH_WARRANT }))
+    )
+    await act(async () => {
+      await secondHook.result.current.syncPostClosePrices({ silent: false })
+    })
+    const cacheAfterSwitch = JSON.parse(localStorage.getItem(MARKET_PRICE_CACHE_KEY))
+    const syncAfterSwitch = JSON.parse(localStorage.getItem(MARKET_PRICE_SYNC_KEY))
+    expect(fetchCalls.some((u) => u.includes('/api/twse'))).toBe(false)
+    expect(
+      readDayValuation(HOLDINGS_WITH_WARRANT, cacheAfterSwitch, syncAfterSwitch)
+    ).toMatchObject({
+      day: '2026-12-24',
+      quotedCount: 4,
+    })
+  })
+
+  it('D3: toast uses active non-cash holdings denominator, never mentions CASH or watchlist, and never claims updated on failure', async () => {
+    const holdingsWithCash = [
+      ...HOLDINGS_WITH_WARRANT,
+      { code: 'CASH', name: '現金', qty: 50000, cost: 1, type: '現金' },
+    ]
+    const notifySaved = vi.fn()
+    const d3Urls = []
+    vi.setSystemTime(new Date('2026-12-29T13:36:00+08:00'))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => {
+        const text = String(url)
+        d3Urls.push(text)
+        if (text.includes('/api/twse')) {
+          return response({
+            serverToday: '2026-12-29',
+            msgArray: [
+              { c: '2330', d: '20261229', z: '990', y: '980' },
+              { c: '2317', d: '20261229', z: '207', y: '205' },
+              { c: '2454', d: '20261229', z: '1005', y: '1010' },
+              { c: '039999', d: '20261229', z: '2.4', y: '2.2' },
+            ],
+          })
+        }
+        return response({ status: 'window-exhausted' })
+      })
+    )
+    const { result } = renderHook(() =>
+      useMarketData(
+        makeArgs({
+          holdings: holdingsWithCash,
+          watchlist: [
+            { code: '2308', name: '台達電' },
+            { code: '2881', name: '富邦金' },
+          ],
+          notifySaved,
+        })
+      )
+    )
+    await act(async () => {
+      await result.current.refreshPrices()
+    })
+    expect(d3Urls.some((u) => u.includes('CASH'))).toBe(false)
+    expect(notifySaved.mock.calls.at(-1)?.[0]).toBe('✅ 已更新到 12/29 收盤（4 檔）')
+
+    // Total failure must never say 已更新到
+    vi.setSystemTime(new Date('2026-12-29T14:00:00+08:00'))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => response({ status: 'down' }, false))
+    )
+    await act(async () => {
+      await result.current.syncPostClosePrices({ silent: false, force: true })
+    })
+    expect(notifySaved.mock.calls.at(-1)?.[0] || '').not.toContain('已更新到')
+  })
+
+  it('D3: 0/4 pre-close says no prices yet (never intraday)', async () => {
+    const { buildPriceSyncResultToast } = await import('../../src/lib/priceSyncPresentation.js')
+    expect(
+      buildPriceSyncResultToast({
+        holdings: HOLDINGS_WITH_WARRANT,
+        cache: { marketDate: '2026-12-29', prices: {} },
+        sync: { marketDate: '2026-12-29', status: 'idle' },
+        clock: { marketDate: '2026-12-29', minutes: 812 },
+        targetSession: '2026-12-28',
+        didFetch: false,
+        gateReason: 'before-close',
+      })
+    ).toBe('⚠️ 收盤後才更新，現在還沒有價格可以顯示')
+    expect(
+      buildPriceSyncResultToast({
+        holdings: HOLDINGS_WITH_WARRANT,
+        cache: { marketDate: '2026-12-29', prices: {} },
+        sync: { marketDate: '2026-12-29', status: 'idle' },
+        clock: { marketDate: '2026-12-29', minutes: 840 },
+        targetSession: '2026-12-29',
+        didFetch: false,
+        gateReason: 'ready',
+      })
+    ).toBe('⚠️ 12/29 收盤還沒拿到，現在還沒有價格可以顯示')
+  })
+
+  it('D2: 4 attempts for 12/28 at 13:25-13:34 do not block 12/29 auto-sync at 13:35', async () => {
+    vi.setSystemTime(new Date('2026-12-29T13:35:00+08:00'))
+    localStorage.setItem(
+      'pf-market-auto-attempts-v1',
+      JSON.stringify({
+        windowStartedAt: '2026-12-29T13:25:00+08:00',
+        lastAttemptAt: '2026-12-29T13:34:00+08:00',
+        attempts: 4,
+        session: '2026-12-28',
+      })
+    )
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => {
+        if (String(url).includes('/api/twse')) {
+          return response({
+            serverToday: '2026-12-29',
+            msgArray: [
+              { c: '2330', d: '20261229', z: '990', y: '980' },
+              { c: '2317', d: '20261229', z: '207', y: '205' },
+              { c: '2454', d: '20261229', z: '1005', y: '1010' },
+              { c: '039999', d: '20261229', z: '2.4', y: '2.2' },
+            ],
+          })
+        }
+        return response({ status: 'window-exhausted' })
+      })
+    )
+    const { result } = renderHook(() =>
+      useMarketData(makeArgs({ holdings: HOLDINGS_WITH_WARRANT }))
+    )
+    await act(async () => {
+      await result.current.syncPostClosePrices({ silent: true })
+    })
+    const savedCache = JSON.parse(localStorage.getItem(MARKET_PRICE_CACHE_KEY))
+    const savedSync = JSON.parse(localStorage.getItem(MARKET_PRICE_SYNC_KEY))
+    expect(readDayValuation(HOLDINGS_WITH_WARRANT, savedCache, savedSync)).toMatchObject({
+      day: '2026-12-29',
+      quotedCount: 4,
+      totalValue: 1744500,
+    })
+  })
 })

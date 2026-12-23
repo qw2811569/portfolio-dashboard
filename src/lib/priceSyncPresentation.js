@@ -1,7 +1,9 @@
 // @ts-check
+import { POST_CLOSE_SYNC_MINUTES } from '../constants.js'
 import { formatAsOfMonthDay, formatFallbackSuffix } from './asOfPresentation.js'
 import { formatTaipeiMonthDayClock, normalizeTradingDayKey } from './datetime.js'
-import { computeTradingDayLag } from './market.js'
+import { isCashHolding, readDayValuation } from './dayValuation.js'
+import { computeTradingDayLag, isTradingDay } from './market.js'
 import { selectCompletePrices } from './priceEnvelope.js'
 import { APP_TOAST_MESSAGES } from './appMessages.js'
 
@@ -90,4 +92,114 @@ export function priceSyncGateMessage(
       ? APP_TOAST_MESSAGES.priceSyncAlreadyAttempted
       : APP_TOAST_MESSAGES.priceSyncAlreadyDone
   return APP_TOAST_MESSAGES.priceSyncNotRefetched
+}
+
+/**
+ * Single valuation-backed post-sync toast (NAV-HEADER Contract 10 · D3).
+ *
+ * Callers handle Step 1 (errors, 0 fetched, no holdings, budget / already-synced blocks)
+ * before calling this helper. Steps 2-6 always count active portfolio non-cash holdings
+ * via `readDayValuation`, never `trackedCodes.length`.
+ *
+ * @param {{
+ *   holdings?: Array<Record<string, any>>,
+ *   cache?: any,
+ *   sync?: any,
+ *   clock?: { marketDate?: string, minutes?: number } | Date | null,
+ *   targetSession?: string | null,
+ *   didFetch?: boolean,
+ *   gateReason?: string | null,
+ *   fallbackMessage?: string | null,
+ * }} params
+ * @returns {string}
+ */
+export function buildPriceSyncResultToast({
+  holdings = [],
+  cache = null,
+  sync = null,
+  clock = null,
+  targetSession = null,
+  didFetch = false,
+  gateReason = null,
+  fallbackMessage = null,
+  attemptRows = null,
+} = {}) {
+  const activeHoldings = Array.isArray(holdings)
+    ? holdings.filter((row) => row && typeof row === 'object' && !isCashHolding(row))
+    : []
+  if (activeHoldings.length === 0) {
+    return fallbackMessage || APP_TOAST_MESSAGES.priceSyncNoTrackedCodes
+  }
+
+  const valuation = readDayValuation(activeHoldings, cache, sync, clock)
+  if (valuation.quotableCount === 0) {
+    return fallbackMessage || APP_TOAST_MESSAGES.priceSyncNoTrackedCodes
+  }
+
+  const clockObj = clock && typeof clock === 'object' && !(clock instanceof Date) ? clock : null
+  const isPreCloseTrading = Boolean(
+    clockObj?.marketDate &&
+    isTradingDay(clockObj.marketDate) &&
+    typeof clockObj.minutes === 'number' &&
+    clockObj.minutes < POST_CLOSE_SYNC_MINUTES
+  )
+  const normalizedTarget = normalizeTradingDayKey(targetSession)
+  const targetMd = formatAsOfMonthDay(normalizedTarget)
+  const dayMd = formatAsOfMonthDay(valuation.day)
+  const activeCodes = new Set(
+    activeHoldings.map((row) => String(row?.code || '').trim()).filter(Boolean)
+  )
+  const activeAttemptHasIntraday = Boolean(
+    didFetch &&
+    attemptRows &&
+    typeof attemptRows === 'object' &&
+    Object.entries(attemptRows).some(
+      ([code, row]) => activeCodes.has(String(code || '').trim()) && row?.priceKind === 'intraday'
+    )
+  )
+
+  // Step 2: 0 quoted holdings
+  if (valuation.quotedCount === 0) {
+    if (isPreCloseTrading) return APP_TOAST_MESSAGES.priceSyncBeforeCloseNoPrices
+    return targetMd
+      ? APP_TOAST_MESSAGES.priceSyncCloseUnavailableNoPrices(targetMd)
+      : APP_TOAST_MESSAGES.priceSyncFailedKeepCache
+  }
+
+  // Step 3: intraday
+  if (valuation.isIntraday || activeAttemptHasIntraday) {
+    return APP_TOAST_MESSAGES.priceSyncBeforeCloseWithIntradayDate(dayMd || targetMd)
+  }
+
+  // Step 4: missing some holdings
+  if (valuation.leftOutCount > 0) {
+    return APP_TOAST_MESSAGES.priceSyncMissingCloseStillUnavailable(
+      dayMd || targetMd,
+      valuation.leftOutCount,
+      valuation.quotableCount
+    )
+  }
+
+  // Step 5: full coverage, fetched now, and matches target session
+  if (didFetch && valuation.day && normalizedTarget && valuation.day === normalizedTarget) {
+    return APP_TOAST_MESSAGES.priceSyncCaughtUpAll(dayMd, valuation.quotableCount)
+  }
+
+  // Step 6: remaining (e.g. pre-close/holiday not fetched, or post-close still showing prior day)
+  if (gateReason === 'market-closed' && !didFetch) {
+    return dayMd
+      ? APP_TOAST_MESSAGES.priceSyncMarketClosedWithDate(dayMd)
+      : APP_TOAST_MESSAGES.priceSyncMarketClosed
+  }
+  if (isPreCloseTrading) {
+    return dayMd
+      ? APP_TOAST_MESSAGES.priceSyncBeforeCloseWithDate(dayMd)
+      : APP_TOAST_MESSAGES.priceSyncBeforeClose
+  }
+  if (targetMd && dayMd && valuation.day !== normalizedTarget) {
+    return APP_TOAST_MESSAGES.priceSyncPreviousCloseUnavailable(targetMd, dayMd)
+  }
+  return dayMd
+    ? APP_TOAST_MESSAGES.priceSyncBeforeCloseWithDate(dayMd)
+    : fallbackMessage || APP_TOAST_MESSAGES.priceSyncNotRefetched
 }

@@ -7,12 +7,16 @@
  * how many are missing. They are never valued with the stored price: a price from an earlier
  * session would pass as current.
  */
+import { POST_CLOSE_SYNC_MINUTES } from '../constants.js'
 import { aggregateHoldingMetrics, isMissingPriceLike } from './holdingDisplayMetrics.js'
 import { formatAsOfMonthDay } from './asOfPresentation.js'
-import { formatTaipeiDate, normalizeTradingDayKey, todayStorageDate } from './datetime.js'
+import {
+  formatTaipeiDate,
+  getSessionCloseTimestampMs,
+  normalizeTradingDayKey,
+  todayStorageDate,
+} from './datetime.js'
 import { toNullableNumber } from './numericUtils.js'
-
-const SESSION_CLOSE_TIME = 'T13:30:00+08:00'
 
 function validTimestamp(value) {
   return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : ''
@@ -145,7 +149,7 @@ export function hydrateLegacyPriceCache(cache, sync = null) {
 
 /**
  * True only when a quote is proven to come from after the session close (or official close file).
- * Intraday reads saved before 13:30 Taipei cannot stand in as a session close later.
+ * Intraday reads saved before 13:35 Taipei cannot stand in as a session close later.
  *
  * @param {any} quote
  * @param {string | null} day
@@ -159,7 +163,7 @@ export function isQuoteProvenClose(quote, day, cache = null, { strict = false } 
   const rawTimestamp = quote.fetchedAt || cache?.syncedAt || null
   if (!rawTimestamp) return !strict
   const readAt = Date.parse(String(rawTimestamp))
-  const closeAt = Date.parse(`${normalizedDay}${SESSION_CLOSE_TIME}`)
+  const closeAt = getSessionCloseTimestampMs(normalizedDay)
   return Number.isFinite(readAt) && Number.isFinite(closeAt) && readAt >= closeAt
 }
 
@@ -173,11 +177,12 @@ function isLiveIntradayForDay(day, clock = null) {
     typeof clock.minutes === 'number'
   ) {
     return (
-      normalizeTradingDayKey(clock.marketDate) === normalizedDay && clock.minutes < 13 * 60 + 30
+      normalizeTradingDayKey(clock.marketDate) === normalizedDay &&
+      clock.minutes < POST_CLOSE_SYNC_MINUTES
     )
   }
   const now = clock instanceof Date ? clock : new Date()
-  const closeAt = Date.parse(`${normalizedDay}${SESSION_CLOSE_TIME}`)
+  const closeAt = getSessionCloseTimestampMs(normalizedDay)
   return (
     formatTaipeiDate(now) === normalizedDay && Number.isFinite(closeAt) && now.getTime() < closeAt
   )

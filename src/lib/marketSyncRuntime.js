@@ -1,3 +1,5 @@
+import { isCashHolding } from './dayValuation.js'
+import { getInstrumentTypeKey, isLikelyWarrantByName } from './instrumentTypes.js'
 import { normalizeTradingDayKey } from './datetime.js'
 import { computeTradingDayLag } from './market.js'
 import { toNullableNumber } from './numericUtils.js'
@@ -104,7 +106,7 @@ export function collectTrackedCodes({
   const addRows = (rows) => {
     if (!Array.isArray(rows)) return
     rows.forEach((item) => {
-      if (isUnknownRecord(item) && 'code' in item) {
+      if (isUnknownRecord(item) && 'code' in item && !isCashHolding(item)) {
         addCode(/** @type {UnknownRecord} */ (item)?.code)
       }
     })
@@ -136,6 +138,60 @@ export function collectTrackedCodes({
   })
 
   return Array.from(codeSet)
+}
+
+/**
+ * Collect warrant codes from holdings and watchlist rows across portfolios.
+ * Uses `getInstrumentTypeKey(row) === 'warrant' || isLikelyWarrantByName(row)`.
+ * Never guesses by ticker prefix; missing rows default to stock.
+ */
+export function collectWarrantCodes({
+  portfolios = [],
+  currentActivePortfolioId = '',
+  currentViewMode = '',
+  liveState = null,
+  readStorageValue = () => null,
+  pfKey = (pid, suffix) => `${pid}-${suffix}`,
+  portfolioAliasToSuffix = null,
+  portfolioViewMode = '',
+} = {}) {
+  const warrantSet = new Set()
+  const safePortfolios = Array.isArray(portfolios) ? portfolios : []
+  const livePortfolioRows = isUnknownRecord(liveState)
+    ? {
+        holdings: Array.isArray(liveState.holdings) ? liveState.holdings : null,
+        watchlist: Array.isArray(liveState.watchlist) ? liveState.watchlist : null,
+      }
+    : { holdings: null, watchlist: null }
+  const safeAlias = {
+    holdings: portfolioAliasToSuffix?.holdings || '',
+    watchlist: portfolioAliasToSuffix?.watchlist || '',
+  }
+  const addWarrantsFromRows = (rows) => {
+    if (!Array.isArray(rows)) return
+    rows.forEach((item) => {
+      if (!isUnknownRecord(item) || !('code' in item)) return
+      const code = String(/** @type {UnknownRecord} */ (item)?.code || '').trim()
+      if (!code) return
+      if (getInstrumentTypeKey(item) === 'warrant' || isLikelyWarrantByName(item)) {
+        warrantSet.add(code)
+      }
+    })
+  }
+  safePortfolios.forEach((portfolio) => {
+    const portfolioId = String(portfolio?.id || '').trim()
+    const useLiveState =
+      currentViewMode === portfolioViewMode && portfolioId === currentActivePortfolioId
+    const holdingRows = useLiveState
+      ? livePortfolioRows.holdings
+      : readStorageValue(pfKey(portfolioId, safeAlias.holdings))
+    const watchlistRows = useLiveState
+      ? livePortfolioRows.watchlist
+      : readStorageValue(pfKey(portfolioId, safeAlias.watchlist))
+    addWarrantsFromRows(holdingRows)
+    addWarrantsFromRows(watchlistRows)
+  })
+  return Array.from(warrantSet)
 }
 
 /**

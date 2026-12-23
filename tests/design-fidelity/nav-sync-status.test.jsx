@@ -275,7 +275,7 @@ describe('NAV-HEADER contract 10 · 18 main rows, synthetic 2026 dates', () => {
       null,
       { prices: { 2330: 110, 2317: 120 }, day: '2026-10-08' },
       '已同步 10/11 10:00 · 收盤價截至 10/8',
-      '✅ 收盤價已同步（2 檔）',
+      '✅ 已更新到 10/8 收盤（2 檔）',
       'success',
     ],
     [
@@ -284,7 +284,7 @@ describe('NAV-HEADER contract 10 · 18 main rows, synthetic 2026 dates', () => {
       {},
       { prices: { 2330: 110, 2317: 120 }, day: '2026-10-08' },
       '已同步 10/12 14:00 · 收盤價截至 10/8 · 停在前一交易日',
-      '✅ 收盤價已同步（2 檔）',
+      '⚠️ 10/12 收盤還沒拿到，現在顯示 10/8 收盤',
       'success',
     ],
     [
@@ -293,7 +293,7 @@ describe('NAV-HEADER contract 10 · 18 main rows, synthetic 2026 dates', () => {
       { day: '2026-10-07', at: '2026-10-07T14:00:00+08:00' },
       { prices: { 2330: 110, 2317: 120 }, day: '2026-10-08' },
       '已同步 10/9 14:00 · 收盤價截至 10/8',
-      '✅ 收盤價已同步（2 檔）',
+      '✅ 已更新到 10/8 收盤（2 檔）',
       'success',
     ],
     [
@@ -311,7 +311,7 @@ describe('NAV-HEADER contract 10 · 18 main rows, synthetic 2026 dates', () => {
       {},
       { prices: { 2330: 110 }, day: '2026-10-12' },
       '部分成功 10/12 14:00 · 收盤價截至 10/8 · 停在前一交易日 · 部分價格較新',
-      '⚠️ 收盤價部分同步（1/2 檔）',
+      '⚠️ 還有 1 檔沒拿到 10/12 收盤（1/2 檔）',
       'partial',
     ],
     [
@@ -320,7 +320,7 @@ describe('NAV-HEADER contract 10 · 18 main rows, synthetic 2026 dates', () => {
       {},
       { prices: { 2330: 110, 2317: 120 }, day: '2026-10-12', mixed: true },
       '已同步 10/12 14:00 · 收盤價截至 10/8 · 停在前一交易日 · 部分價格較新',
-      '⚠️ 已取得 2 檔價格，但還不是同一天的完整收盤價',
+      '⚠️ 還有 1 檔沒拿到 10/12 收盤（1/2 檔）',
       'success',
     ],
     [
@@ -329,7 +329,7 @@ describe('NAV-HEADER contract 10 · 18 main rows, synthetic 2026 dates', () => {
       {},
       { prices: { 2330: 110, 2317: 120 }, day: '2026-10-12', intraday: true },
       '已同步 10/12 14:00 · 收盤價截至 10/8 · 停在前一交易日 · 部分價格較新',
-      '⚠️ 已取得 2 檔價格，但還不是同一天的完整收盤價',
+      '⚠️ 收盤後才更新，現在顯示 10/12 盤中價',
       'success',
     ],
     [
@@ -400,7 +400,7 @@ describe('NAV-HEADER contract 10 · 18 main rows, synthetic 2026 dates', () => {
     })
     assertStatus(
       accepted ? '已同步 10/12 14:30 · 收盤價截至 10/12' : '已同步 10/12 14:00 · 收盤價截至 10/12',
-      accepted ? '✅ 收盤價已同步（2 檔）' : '✅ 使用既有收盤價快取'
+      accepted ? '✅ 已更新到 10/12 收盤（2 檔）' : '✅ 使用既有收盤價快取'
     )
     expect(fallback.fetchMarketQuotesWithDegradedFallback).toHaveBeenCalledTimes(accepted ? 1 : 0)
     if (accepted) identity('success')
@@ -455,9 +455,9 @@ describe('NAV-HEADER contract 10 · 18 main rows, synthetic 2026 dates', () => {
             : '同步失敗 10/12 14:00 · 收盤價截至 10/8 · 停在前一交易日'
       const message =
         kind === 'success'
-          ? '✅ 收盤價已同步（2 檔）'
+          ? '✅ 已更新到 10/12 收盤（2 檔）'
           : kind === 'partial'
-            ? '⚠️ 收盤價部分同步（1/2 檔）'
+            ? '⚠️ 還有 1 檔沒拿到 10/12 收盤（1/2 檔）'
             : kind === 'reject'
               ? '❌ 收盤價同步失敗，請稍後再試'
               : '⚠️ 收盤價同步失敗'

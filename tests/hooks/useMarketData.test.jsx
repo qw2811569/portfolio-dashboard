@@ -31,6 +31,7 @@ vi.mock('../../src/lib/market.js', async (importOriginal) => {
 vi.mock('../../src/lib/marketSyncRuntime.js', () => ({
   buildTwseBatchQueries: vi.fn((codes) => (codes && codes.length > 0 ? [codes] : [])),
   collectTrackedCodes: vi.fn(() => []),
+  collectWarrantCodes: vi.fn(() => []),
   extractQuotesFromTwsePayload: vi.fn(() => ({ quotes: {}, marketDate: null })),
 }))
 
@@ -88,6 +89,8 @@ vi.mock('../../src/lib/appMessages.js', async (original) => ({
   },
   APP_TOAST_MESSAGES: {
     priceSyncBeforeClose: 'before close',
+    priceSyncBeforeCloseNoPrices: 'before close no prices',
+    priceSyncCloseUnavailableNoPrices: vi.fn(() => 'close unavailable no prices'),
     priceSyncMarketClosed: 'market closed',
     priceSyncAlreadyAttempted: 'already attempted',
     priceSyncAlreadyDone: 'already done',
@@ -655,13 +658,13 @@ describe('useMarketData', () => {
       getTaipeiClock.mockReturnValue({ marketDate: '2026-04-04', minutes: 900, isWeekend: false })
       readStorageValue.mockImplementation((key) => {
         if (key === 'pf-market-price-sync-v1') {
-          return { marketDate: '20260404', status: 'ok', syncedAt: '2026-04-04T13:30:00+08:00' }
+          return { marketDate: '20260404', status: 'ok', syncedAt: '2026-04-04T13:35:00+08:00' }
         }
         if (key === 'pf-market-price-cache-v1') {
           return {
             marketDate: '20260404',
             prices: { 2330: { price: 600 } },
-            syncedAt: '2026-04-04T13:30:00+08:00',
+            syncedAt: '2026-04-04T13:35:00+08:00',
           }
         }
         return null
@@ -685,11 +688,11 @@ describe('useMarketData', () => {
       getTaipeiClock.mockReturnValue({ marketDate: '2026-04-04', minutes: 900, isWeekend: false })
       readStorageValue.mockImplementation((key) => {
         if (key === 'pf-market-price-sync-v1') {
-          return { marketDate: '20260404', status: 'ok', syncedAt: '2026-04-04T13:30:00+08:00' }
+          return { marketDate: '20260404', status: 'ok', syncedAt: '2026-04-04T13:35:00+08:00' }
         }
         if (key === 'pf-market-price-cache-v1') {
           // same trading day, but NO cached quote for the tracked 2330 holding
-          return { marketDate: '20260404', prices: {}, syncedAt: '2026-04-04T13:30:00+08:00' }
+          return { marketDate: '20260404', prices: {}, syncedAt: '2026-04-04T13:35:00+08:00' }
         }
         return null
       })

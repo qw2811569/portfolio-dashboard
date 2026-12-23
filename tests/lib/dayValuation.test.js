@@ -312,10 +312,25 @@ describe('isQuoteProvenClose', () => {
       isQuoteProvenClose({ price: 2, source: 'twse', fetchedAt: `${DAY}T10:00:00+08:00` }, DAY)
     ).toBe(false)
     expect(isQuoteProvenClose({ price: 2 }, DAY, { syncedAt: `${DAY}T10:00:00+08:00` })).toBe(false)
-    expect(isQuoteProvenClose({ price: 2 }, DAY, { syncedAt: `${DAY}T13:30:00+08:00` })).toBe(true)
+    expect(isQuoteProvenClose({ price: 2 }, DAY, { syncedAt: `${DAY}T13:35:00+08:00` })).toBe(true)
   })
 
-  it('uses explicit market clock to mark intraday before 13:30 and expire it after close or next day', () => {
+  it('uses explicit 13:35 cutoff across 13:29:59, 13:30:00, 13:34:59, and 13:35:00 (D4)', () => {
+    expect(
+      isQuoteProvenClose({ price: 2, source: 'twse', fetchedAt: `${DAY}T13:29:59+08:00` }, DAY)
+    ).toBe(false)
+    expect(
+      isQuoteProvenClose({ price: 2, source: 'twse', fetchedAt: `${DAY}T13:30:00+08:00` }, DAY)
+    ).toBe(false)
+    expect(
+      isQuoteProvenClose({ price: 2, source: 'twse', fetchedAt: `${DAY}T13:34:59+08:00` }, DAY)
+    ).toBe(false)
+    expect(
+      isQuoteProvenClose({ price: 2, source: 'twse', fetchedAt: `${DAY}T13:35:00+08:00` }, DAY)
+    ).toBe(true)
+  })
+
+  it('uses explicit market clock to mark intraday before 13:35 and expire it after close or next day', () => {
     const cache = {
       marketDate: '2026-12-28',
       syncedAt: '2026-12-28T10:00:00+08:00',
@@ -335,7 +350,10 @@ describe('isQuoteProvenClose', () => {
       readDayValuation(row, cache, null, { marketDate: '2026-12-28', minutes: 600 })
     ).toMatchObject({ day: '2026-12-28', quotedCount: 1, isIntraday: true, totalValue: 980000 })
     expect(
-      readDayValuation(row, cache, null, { marketDate: '2026-12-28', minutes: 810 })
+      readDayValuation(row, cache, null, { marketDate: '2026-12-28', minutes: 814 })
+    ).toMatchObject({ day: '2026-12-28', quotedCount: 1, isIntraday: true, totalValue: 980000 })
+    expect(
+      readDayValuation(row, cache, null, { marketDate: '2026-12-28', minutes: 815 })
     ).toMatchObject({ day: '2026-12-28', quotedCount: 0, isIntraday: false, totalValue: null })
     expect(
       readDayValuation(row, cache, null, { marketDate: '2026-12-29', minutes: 527 })

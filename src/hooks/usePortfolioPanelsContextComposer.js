@@ -1,4 +1,5 @@
 // @ts-check
+import { POST_CLOSE_SYNC_MINUTES } from '../constants.js'
 import { readTargetEligibility } from '../lib/targetEligibility.js'
 import { useMemo } from 'react'
 import {
@@ -242,11 +243,16 @@ export function usePortfolioPanelsContextComposer({
   )
   const valuationClockDay = todayMarketClock?.marketDate || todayTradingDay || null
   const valuationClockAfterClose =
-    typeof todayMarketClock?.minutes === 'number' ? todayMarketClock.minutes >= 13 * 60 + 30 : null
+    typeof todayMarketClock?.minutes === 'number'
+      ? todayMarketClock.minutes >= POST_CLOSE_SYNC_MINUTES
+      : null
   const valuationClock = useMemo(
     () =>
       valuationClockDay && valuationClockAfterClose != null
-        ? { marketDate: valuationClockDay, minutes: valuationClockAfterClose ? 810 : 0 }
+        ? {
+            marketDate: valuationClockDay,
+            minutes: valuationClockAfterClose ? POST_CLOSE_SYNC_MINUTES : 0,
+          }
         : null,
     [valuationClockDay, valuationClockAfterClose]
   )

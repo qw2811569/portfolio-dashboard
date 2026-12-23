@@ -942,3 +942,27 @@ it('an insight older than the last market day may not become the next action', (
   expect(nextAction('2026-12-22')).toBe('先延續最近一次收盤分析的結論')
   expect(nextAction('2026-11-26')).not.toBe('先延續最近一次收盤分析的結論')
 })
+
+it('D4: intraday 10:00 quote expires at 20:00 after POST_CLOSE_SYNC_MINUTES (815), never stuck as intraday', () => {
+  const { result } = renderComposer({
+    holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 500, price: 980 }],
+    marketPriceCache: {
+      marketDate: '2026-12-29',
+      syncedAt: '2026-12-29T10:00:00+08:00',
+      prices: {
+        2330: {
+          price: 980,
+          yesterday: 960,
+          change: 20,
+          asOf: '2026-12-29',
+          fetchedAt: '2026-12-29T10:00:00+08:00',
+          source: 'twse',
+        },
+      },
+    },
+    todayMarketClock: { marketDate: '2026-12-29', minutes: 1200, isWeekend: false },
+    todayTradingDay: '2026-12-29',
+  })
+  const rows = result.current.portfolioPanelsData.holdings.holdings
+  expect(rows[0].dayQuote.current).toBe(false)
+})

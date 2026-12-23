@@ -170,6 +170,10 @@ export const APP_DIALOG_MESSAGES = {
 
 export const APP_TOAST_MESSAGES = {
   priceSyncBeforeClose: '⚠️ 收盤價僅在台北時間 13:35 後同步',
+  priceSyncBeforeCloseNoPrices: '⚠️ 收盤後才更新，現在還沒有價格可以顯示',
+  priceSyncCloseUnavailableNoPrices(targetDateLabel) {
+    return `⚠️ ${targetDateLabel} 收盤還沒拿到，現在還沒有價格可以顯示`
+  },
   priceSyncBeforeCloseWithDate(dateLabel) {
     return `⚠️ 收盤後才更新，現在顯示 ${dateLabel} 收盤`
   },

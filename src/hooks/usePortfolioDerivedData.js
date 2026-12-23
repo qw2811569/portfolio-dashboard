@@ -1,3 +1,4 @@
+import { POST_CLOSE_SYNC_MINUTES } from '../constants.js'
 import { completionBook, readCompletionFinancialErrors } from '../lib/holdingCompletion.js'
 import { useHoldingCompletion } from './useHoldingCompletion.js'
 import { mergeFinmindHistory } from '../lib/finmindHistory.js'
@@ -1310,9 +1311,12 @@ export function usePortfolioDerivedData({
       ? runtimeTaipeiClock
       : getTaipeiClock(new Date())
   const valuationClockDay = todayMarketClock.marketDate
-  const valuationClockAfterClose = todayMarketClock.minutes >= 13 * 60 + 30
+  const valuationClockAfterClose = todayMarketClock.minutes >= POST_CLOSE_SYNC_MINUTES
   const valuationClock = useMemo(
-    () => ({ marketDate: valuationClockDay, minutes: valuationClockAfterClose ? 810 : 0 }),
+    () => ({
+      marketDate: valuationClockDay,
+      minutes: valuationClockAfterClose ? POST_CLOSE_SYNC_MINUTES : 0,
+    }),
     [valuationClockDay, valuationClockAfterClose]
   )
   // Every total on this page set comes from one valuation (`dayValuation.js`): only holdings with a

@@ -471,4 +471,55 @@ describe('api/_lib/fixed-market-note-data', () => {
     })
     expect(degraded).toMatchObject({ ok: false, failureCode: 'holdings_unreadable' })
   })
+
+  it('returns null for missing, corrupt, numeric, or future news/events timestamps', async () => {
+    await portfolioHoldingsStore.write(LEGACY_HOLDINGS_KEY, [
+      { code: '2330', name: '台積電', qty: 100, cost: 900, type: '股票' },
+    ])
+    await writeClosePrices(
+      '2026-12-22',
+      buildClosePayload('2026-12-22', { 2330: { close: 1020, previousClose: 1000 } })
+    )
+
+    for (const badValue of [
+      '',
+      undefined,
+      null,
+      'not-a-date',
+      1766400000000,
+      '2027-03-01T18:00:00+08:00',
+    ]) {
+      await writeNewsFeed({ items: [], collectedAt: badValue })
+      await writeDailyEventsSnapshot({ generatedAt: badValue, events: [] })
+      const loaded = await loadFixedMarketNoteData({
+        portfolioKey: 'me',
+        targetDate: '2026-12-23',
+        kind: 'morning',
+      })
+      expect(loaded.ok).toBe(true)
+      expect(loaded.newsCollectedDate).toBeNull()
+      expect(loaded.eventsGeneratedDate).toBeNull()
+
+      const note = buildFixedMarketNote({
+        kind: 'morning',
+        targetDate: loaded.targetDate,
+        expectedDataDate: loaded.expectedDataDate,
+        dataDate: loaded.dataDate,
+        closeDate: loaded.closeDate,
+        holdings: loaded.holdings,
+        closePrices: loaded.closePrices,
+        newsItems: loaded.newsItems,
+        newsCollectedDate: loaded.newsCollectedDate,
+        events: loaded.events,
+        eventsGeneratedDate: loaded.eventsGeneratedDate,
+        eventsStatus: loaded.eventsStatus,
+      })
+      expect(note.blocks.find((b) => b.id === 'news').emptyText).toBe(
+        '新聞檔沒有收集日期，不確定是哪天的。'
+      )
+      expect(note.blocks.find((b) => b.id === 'events').emptyText).toBe(
+        '事件檔沒有產生日期，這幾天有沒有事件不知道。'
+      )
+    }
+  })
 })

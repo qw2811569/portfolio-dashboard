@@ -507,18 +507,26 @@ describe('fixedMarketNote', () => {
 
     const oldChipsNote = buildFixedMarketNote(
       buildSampleInput({
+        expectedDataDate: '2026-12-22',
         closeDate: '2026-12-22',
         chipsDate: '2026-12-18',
         previousChipsDate: '2026-12-17',
       })
     )
+    expect(oldChipsNote.blocks.find((b) => b.id === 'chips-flips').columns).toEqual([
+      '股票',
+      '12/17',
+      '12/18',
+      '原因',
+    ])
     expect(oldChipsNote.blocks.find((b) => b.id === 'missing').items).toContain(
       '缺少 12/22 籌碼資料，改用 12/18 籌碼。'
     )
 
-    // Across 2026-12-25 holiday + weekend: 12/24 is the previous trading day before 12/28.
-    const holidayNote = buildFixedMarketNote(
+    // Closing keeps 2-trading-day staleness threshold across 2026-12-25 holiday + weekend (12/24 -> 12/28 = 1 trading day).
+    const closingHolidayNote = buildFixedMarketNote(
       buildSampleInput({
+        kind: 'closing',
         dataDate: '2026-12-28',
         closeDate: '2026-12-28',
         chipsDate: '2026-12-28',
@@ -530,9 +538,137 @@ describe('fixedMarketNote', () => {
         eventsGeneratedDate: '2026-12-24',
       })
     )
-    expect(holidayNote.blocks.find((b) => b.id === 'chips-flips').columns[1]).toBe('前一天')
-    expect(holidayNote.blocks.find((b) => b.id === 'news').emptyText).toBe('沒有。')
-    expect(holidayNote.blocks.find((b) => b.id === 'events').emptyText).toBe('沒有。')
+    expect(closingHolidayNote.blocks.find((b) => b.id === 'chips-flips').columns).toEqual([
+      '股票',
+      '前一天',
+      '現在',
+      '原因',
+    ])
+    expect(closingHolidayNote.blocks.find((b) => b.id === 'news').emptyText).toBe('沒有。')
+    expect(closingHolidayNote.blocks.find((b) => b.id === 'events').emptyText).toBe('沒有。')
+
+    // Four normal morning dates: previous trading day collected completely -> zero stale warnings.
+    for (const [target, expectedData, prevData] of [
+      ['2026-12-21', '2026-12-18', '2026-12-17'],
+      ['2026-12-23', '2026-12-22', '2026-12-21'],
+      ['2026-12-28', '2026-12-24', '2026-12-23'],
+      ['2027-01-04', '2026-12-31', '2026-12-30'],
+    ]) {
+      const okMorning = buildFixedMarketNote(
+        buildSampleInput({
+          kind: 'morning',
+          targetDate: target,
+          expectedDataDate: expectedData,
+          dataDate: expectedData,
+          closeDate: expectedData,
+          chipsDate: expectedData,
+          previousChipsDate: prevData,
+          newsItems: [],
+          newsCollectedDate: expectedData,
+          events: [],
+          eventsStatus: 'empty',
+          eventsGeneratedDate: expectedData,
+        })
+      )
+      expect(okMorning.blocks.find((b) => b.id === 'chips-flips').columns).toEqual([
+        '股票',
+        '前一天',
+        '現在',
+        '原因',
+      ])
+      expect(okMorning.blocks.find((b) => b.id === 'news').emptyText).toBe('沒有。')
+      expect(okMorning.blocks.find((b) => b.id === 'events').emptyText).toBe('沒有。')
+      expect(
+        okMorning.blocks
+          .find((b) => b.id === 'missing')
+          .items.some((line) => /停在|只到/.test(line))
+      ).toBe(false)
+    }
+  })
+
+  it('compares news/events/chips against expectedDataDate, uses 1-trading-day threshold for morning, omits unused news in summary, and flags missing timestamps', () => {
+    // 12/24 morning: all collectors stopped at 12/16
+    const allStopped = buildFixedMarketNote(
+      buildSampleInput({
+        kind: 'morning',
+        targetDate: '2026-12-24',
+        expectedDataDate: '2026-12-23',
+        dataDate: '2026-12-16',
+        closeDate: '2026-12-16',
+        chipsDate: '2026-12-16',
+        previousChipsDate: '2026-12-15',
+        newsItems: [],
+        newsCollectedDate: '2026-12-16',
+        events: [],
+        eventsStatus: 'empty',
+        eventsGeneratedDate: '2026-12-16',
+      })
+    )
+    expect(allStopped.blocks[0].text).not.toContain('新聞')
+    expect(allStopped.blocks.find((b) => b.id === 'chips-flips').columns).toEqual([
+      '股票',
+      '12/15',
+      '12/16',
+      '原因',
+    ])
+    expect(allStopped.blocks.find((b) => b.id === 'news').emptyText).toBe('新聞只到 12/16。')
+    expect(allStopped.blocks.find((b) => b.id === 'events').emptyText).toBe(
+      '事件資料停在 12/16，這幾天有沒有事件不知道。'
+    )
+    const stoppedMissing = allStopped.blocks.find((b) => b.id === 'missing').items
+    expect(stoppedMissing).toContain('缺少 12/23 籌碼資料，改用 12/16 籌碼。')
+    expect(stoppedMissing).toContain('新聞只到 12/16。')
+    expect(stoppedMissing).toContain('事件資料停在 12/16，這幾天有沒有事件不知道。')
+
+    // 12/22 morning: Monday (12/21) news/events missing, last collected 12/18 -> 1 trading day lag = stale
+    const oneDayStale = buildFixedMarketNote(
+      buildSampleInput({
+        kind: 'morning',
+        targetDate: '2026-12-22',
+        expectedDataDate: '2026-12-21',
+        dataDate: '2026-12-21',
+        closeDate: '2026-12-21',
+        chipsDate: '2026-12-21',
+        previousChipsDate: '2026-12-18',
+        newsItems: [],
+        newsCollectedDate: '2026-12-18',
+        events: [],
+        eventsStatus: 'empty',
+        eventsGeneratedDate: '2026-12-18',
+      })
+    )
+    expect(oneDayStale.blocks.find((b) => b.id === 'news').emptyText).toBe('新聞只到 12/18。')
+    expect(oneDayStale.blocks.find((b) => b.id === 'events').emptyText).toBe(
+      '事件資料停在 12/18，這幾天有沒有事件不知道。'
+    )
+
+    // Missing/future timestamps are disclosed explicitly instead of pretending fresh
+    const badTimestamps = buildFixedMarketNote(
+      buildSampleInput({
+        kind: 'morning',
+        targetDate: '2026-12-23',
+        expectedDataDate: '2026-12-22',
+        dataDate: '2026-12-22',
+        closeDate: '2026-12-22',
+        newsItems: [],
+        newsCollectedDate: null,
+        events: [],
+        eventsStatus: 'empty',
+        eventsGeneratedDate: '2027-03-01',
+      })
+    )
+    expect(badTimestamps.blocks.find((b) => b.id === 'news').emptyText).toBe(
+      '新聞檔沒有收集日期，不確定是哪天的。'
+    )
+    expect(badTimestamps.blocks.find((b) => b.id === 'events').emptyText).toBe(
+      '事件檔沒有產生日期，這幾天有沒有事件不知道。'
+    )
+    expect(badTimestamps.blocks.find((b) => b.id === 'missing').items).toContain(
+      '新聞檔沒有收集日期，不確定是哪天的。'
+    )
+    expect(badTimestamps.blocks.find((b) => b.id === 'missing').items).toContain(
+      '事件檔沒有產生日期，這幾天有沒有事件不知道。'
+    )
   })
 
   it('handles review batch 1 regressions: unusable chips, news prefix matching, walkback close, ETFs, closing events, and strict macro filtering', () => {

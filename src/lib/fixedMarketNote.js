@@ -66,11 +66,11 @@ export const HOLDINGS_STALE_CALENDAR_DAYS = 14
 
 /**
  * `collect-news` (18:00) and `collect-daily-events` (16:10) run on trading days
- * (`scripts/cron/schedule.mjs`). Counting TWSE trading days behind `dataDate`
- * flags jobs stopped for 2+ trading sessions (e.g. 12/17 vs 12/22 = 3 trading
- * days; 12/10 vs 12/22 = 8 trading days) without false alarms on normal 1-day
- * pre-18:00 closing runs or across weekends, 3-day holidays, or Lunar New Year.
+ * (`scripts/cron/schedule.mjs`). Morning runs at 08:30 after the previous
+ * trading day's collectors have finished, so 1 trading day behind
+ * `expectedDataDate` is already stale. Closing keeps 2 trading days.
  */
+export const MORNING_SOURCE_STALE_TRADING_DAYS = 1
 export const SOURCE_STALE_TRADING_DAYS = 2
 
 const EVENT_IMPACT_LABELS = Object.freeze({
@@ -483,6 +483,7 @@ function formatEventLine(event) {
  * @param {{
  *   kind: FixedMarketNoteKind,
  *   dataDate: string,
+ *   targetDate?: string | null,
  *   closeDate?: string | null,
  *   expectedDataDate?: string | null,
  *   expectedCloseDate?: string | null,
@@ -510,9 +511,14 @@ export function buildFixedMarketNote(input) {
   const complianceMode = input?.complianceMode === 'insider' ? 'insider' : 'retail'
   const isInsider = complianceMode === 'insider'
   const dataDate = normalizeTradingDayKey(input?.dataDate) || ''
+  const targetDate = normalizeTradingDayKey(input?.targetDate) || ''
   const closeDate = normalizeTradingDayKey(input?.closeDate) || dataDate
   const expectedCloseDate =
     normalizeTradingDayKey(input?.expectedCloseDate || input?.expectedDataDate) || ''
+  const stalenessRefDate = expectedCloseDate || dataDate
+  const stalenessRefMd = formatAsOfMonthDay(stalenessRefDate) || stalenessRefDate
+  const sourceStaleThreshold =
+    kind === 'morning' ? MORNING_SOURCE_STALE_TRADING_DAYS : SOURCE_STALE_TRADING_DAYS
   const dataMd = formatAsOfMonthDay(dataDate) || dataDate || '日期不明'
   const closeMd = formatAsOfMonthDay(closeDate) || dataMd
   const expectedCloseMd = formatAsOfMonthDay(expectedCloseDate) || expectedCloseDate
@@ -573,6 +579,9 @@ export function buildFixedMarketNote(input) {
     previousChipsDate < expectedPrevChipsDate
   )
 
+  const chipsDateIsStale = Boolean(
+    hasChips && chipsDate && stalenessRefDate && chipsDate < stalenessRefDate
+  )
   const hasValuations = Boolean(
     input?.valuations &&
     typeof input.valuations === 'object' &&
@@ -580,17 +589,23 @@ export function buildFixedMarketNote(input) {
     Object.keys(input.valuations).length > 0
   )
   const valuationsMap = hasValuations ? /** @type {Record<string, any>} */ (input.valuations) : null
-  const hasNews = Array.isArray(input?.newsItems) && input.newsItems.length > 0
   const newsItems = Array.isArray(input?.newsItems) ? input.newsItems : null
-  const newsCollectedDate = normalizeTradingDayKey(input?.newsCollectedDate)
+  const hasNewsCollectedField = Boolean(
+    input && 'newsCollectedDate' in input && input.newsCollectedDate !== undefined
+  )
+  const rawNewsCollectedDate = normalizeTradingDayKey(input?.newsCollectedDate)
+  const newsCollectedDate =
+    rawNewsCollectedDate && (!targetDate || rawNewsCollectedDate <= targetDate)
+      ? rawNewsCollectedDate
+      : null
+  const newsDateUnknown = Boolean(newsItems && hasNewsCollectedField && !newsCollectedDate)
   const newsCollectedMd = formatAsOfMonthDay(newsCollectedDate) || newsCollectedDate
   const newsLagDays =
-    newsCollectedDate && dataDate ? countTradingDaysBetween(newsCollectedDate, dataDate) : null
+    newsCollectedDate && stalenessRefDate
+      ? countTradingDaysBetween(newsCollectedDate, stalenessRefDate)
+      : null
   const newsIsStale = Boolean(
-    newsItems &&
-    newsCollectedDate &&
-    newsLagDays != null &&
-    newsLagDays >= SOURCE_STALE_TRADING_DAYS
+    newsItems && newsCollectedDate && newsLagDays != null && newsLagDays >= sourceStaleThreshold
   )
 
   const rawEventsList = Array.isArray(input?.events) ? input.events : []
@@ -604,18 +619,119 @@ export function buildFixedMarketNote(input) {
     return true
   })
   const eventsStatus = input?.eventsStatus || (eventsList.length > 0 ? 'ok' : 'empty')
-  const eventsGeneratedDate = normalizeTradingDayKey(input?.eventsGeneratedDate)
+  const hasEventsGeneratedField = Boolean(
+    input && 'eventsGeneratedDate' in input && input.eventsGeneratedDate !== undefined
+  )
+  const rawEventsGeneratedDate = normalizeTradingDayKey(input?.eventsGeneratedDate)
+  const eventsGeneratedDate =
+    rawEventsGeneratedDate && (!targetDate || rawEventsGeneratedDate <= targetDate)
+      ? rawEventsGeneratedDate
+      : null
+  const eventsDateUnknown = Boolean(
+    eventsStatus !== 'unavailable' && hasEventsGeneratedField && !eventsGeneratedDate
+  )
   const eventsGeneratedMd = formatAsOfMonthDay(eventsGeneratedDate) || eventsGeneratedDate
   const eventsLagDays =
-    eventsGeneratedDate && dataDate ? countTradingDaysBetween(eventsGeneratedDate, dataDate) : null
+    eventsGeneratedDate && stalenessRefDate
+      ? countTradingDaysBetween(eventsGeneratedDate, stalenessRefDate)
+      : null
   const eventsIsStale = Boolean(
     eventsStatus !== 'unavailable' &&
     eventsGeneratedDate &&
     eventsLagDays != null &&
-    eventsLagDays >= SOURCE_STALE_TRADING_DAYS
+    eventsLagDays >= sourceStaleThreshold
   )
 
   const coverage = formatQuoteCoverage(valuation.quotedCount, valuation.quotableCount)
+
+  // Prepare top movers and matched news BEFORE Block 1 so summary only cites
+  // news when at least one article was actually included.
+  const movers = quotedRows
+    .filter((row) => row.dayQuote?.change != null && row.dayQuote?.price != null)
+    .map((row) => {
+      const code = String(row.code || '').trim()
+      const name = String(row.name || code).trim()
+      const qty = toNullableNumber(row.qty) ?? 0
+      const close = row.dayQuote.price
+      const change = row.dayQuote.change
+      const previousClose = close - change
+      const changePct = previousClose > 0 ? (change / previousClose) * 100 : null
+      const dayPnl = change * qty
+      const rawChip = chipsMap?.[code]
+      const chip = isUsableChipEntry(rawChip) ? rawChip : null
+      return {
+        code,
+        name,
+        close,
+        changePct,
+        dayPnl,
+        verdict: String(chip?.verdict || '').trim() || null,
+        reason: String(chip?.reason || '').trim() || '',
+      }
+    })
+    .sort((left, right) => {
+      const diff = Math.abs(right.dayPnl) - Math.abs(left.dayPnl)
+      if (diff !== 0) return diff
+      return left.code.localeCompare(right.code)
+    })
+    .slice(0, TOP_MOVERS_LIMIT)
+
+  /** @type {FixedNewsLinkItem[]} */
+  const selectedNews = []
+  if (!isInsider && newsItems && dataDate) {
+    const cutoffMs = Date.parse(`${dataDate}T00:00:00+08:00`) - MS_PER_DAY
+    const seenLinks = new Set()
+    /** @type {Map<string, string>} */
+    const nameByCode = new Map()
+    for (const row of quotableRows) {
+      const code = String(row.code || '').trim()
+      const name = String(row.name || '').trim()
+      if (code && name && !nameByCode.has(code)) nameByCode.set(code, name)
+    }
+    const orderedCodes = [
+      ...movers.map((m) => m.code),
+      ...quotableRows
+        .map((row) => String(row.code || '').trim())
+        .filter(Boolean)
+        .sort((a, b) => a.localeCompare(b)),
+    ]
+    const triedCodes = new Set()
+    for (const code of orderedCodes) {
+      if (selectedNews.length >= NEWS_ITEMS_LIMIT) break
+      if (triedCodes.has(code)) continue
+      triedCodes.add(code)
+      const stockName = nameByCode.get(code) || ''
+      const matchToken = resolveNewsMatchToken(stockName)
+      if (!matchToken) continue
+
+      for (const item of newsItems) {
+        if (!item || typeof item !== 'object') continue
+        if (item.qualityTier !== 'clean') continue
+        const publishedMs = parseNewsTimestamp(item)
+        if (!Number.isFinite(publishedMs) || publishedMs < cutoffMs) continue
+        if (!isSafeHttpUrl(item.link)) continue
+        const dedupeKey = normalizeNewsDedupeLink(item.normalizedLink || item.link)
+        if (!dedupeKey || seenLinks.has(dedupeKey)) continue
+        const related = Array.isArray(item.relatedStocks)
+          ? item.relatedStocks.map(getRelatedStockCode)
+          : []
+        if (!related.includes(code.toUpperCase())) continue
+        const rawTitle = String(item.title || '')
+        if (!rawTitle.includes(matchToken)) continue
+
+        const cleanedTitle = cleanNewsTitle(rawTitle, item.source) || rawTitle.trim()
+        seenLinks.add(dedupeKey)
+        selectedNews.push({
+          code,
+          stockName,
+          title: cleanedTitle,
+          url: item.link.trim(),
+          source: cleanNewsSource(item.source),
+        })
+        break
+      }
+    }
+  }
 
   /** @type {FixedMarketNoteBlock[]} */
   const blocks = []
@@ -626,12 +742,14 @@ export function buildFixedMarketNote(input) {
   if (hasChips) {
     const sameDayChipsLabel = kind === 'closing' ? '盤後籌碼' : '當晚籌碼'
     sourceParts.push(
-      chipsDate && (chipsDate !== closeDate || closeIsWalkback)
+      chipsDate && (chipsDate !== closeDate || closeIsWalkback || chipsDateIsStale)
         ? `${chipsMd} 籌碼`
         : sameDayChipsLabel
     )
   }
-  if (hasNews) sourceParts.push(newsIsStale ? `${newsCollectedMd} 新聞` : '新聞')
+  if (!isInsider && selectedNews.length > 0) {
+    sourceParts.push(newsIsStale ? `${newsCollectedMd} 新聞` : '新聞')
+  }
 
   let summaryText = ''
   if (valuation.quotableCount === 0) {
@@ -697,37 +815,6 @@ export function buildFixedMarketNote(input) {
     })
   }
 
-  // Prepare top movers (also used to order news selection)
-  const movers = quotedRows
-    .filter((row) => row.dayQuote?.change != null && row.dayQuote?.price != null)
-    .map((row) => {
-      const code = String(row.code || '').trim()
-      const name = String(row.name || code).trim()
-      const qty = toNullableNumber(row.qty) ?? 0
-      const close = row.dayQuote.price
-      const change = row.dayQuote.change
-      const previousClose = close - change
-      const changePct = previousClose > 0 ? (change / previousClose) * 100 : null
-      const dayPnl = change * qty
-      const rawChip = chipsMap?.[code]
-      const chip = isUsableChipEntry(rawChip) ? rawChip : null
-      return {
-        code,
-        name,
-        close,
-        changePct,
-        dayPnl,
-        verdict: String(chip?.verdict || '').trim() || null,
-        reason: String(chip?.reason || '').trim() || '',
-      }
-    })
-    .sort((left, right) => {
-      const diff = Math.abs(right.dayPnl) - Math.abs(left.dayPnl)
-      if (diff !== 0) return diff
-      return left.code.localeCompare(right.code)
-    })
-    .slice(0, TOP_MOVERS_LIMIT)
-
   // Block 4: top 6 movers
   if (isInsider) {
     blocks.push({
@@ -788,11 +875,14 @@ export function buildFixedMarketNote(input) {
         ]
       })
       .filter((row) => row !== null)
+    const prevColLabel =
+      (prevChipsIsStale || chipsDateIsStale) && previousChipsMd ? previousChipsMd : '前一天'
+    const curColLabel = chipsDateIsStale && chipsMd ? chipsMd : '現在'
     blocks.push({
       id: 'chips-flips',
       type: 'table',
       title: '籌碼跟前一天不一樣的',
-      columns: ['股票', prevChipsIsStale ? previousChipsMd : '前一天', '現在', '原因'],
+      columns: ['股票', prevColLabel, curColLabel, '原因'],
       rows: /** @type {FixedTableCell[][]} */ (flips),
       emptyText: !chipsMap || !prevChipsMap ? '缺少籌碼資料，無法比對。' : '沒有。',
     })
@@ -873,62 +963,6 @@ export function buildFixedMarketNote(input) {
       text: '這個組合只看合計，不列個股新聞。',
     })
   } else {
-    /** @type {FixedNewsLinkItem[]} */
-    const selectedNews = []
-    if (newsItems && dataDate) {
-      const cutoffMs = Date.parse(`${dataDate}T00:00:00+08:00`) - MS_PER_DAY
-      const seenLinks = new Set()
-      /** @type {Map<string, string>} */
-      const nameByCode = new Map()
-      for (const row of quotableRows) {
-        const code = String(row.code || '').trim()
-        const name = String(row.name || '').trim()
-        if (code && name && !nameByCode.has(code)) nameByCode.set(code, name)
-      }
-      const orderedCodes = [
-        ...movers.map((m) => m.code),
-        ...quotableRows
-          .map((row) => String(row.code || '').trim())
-          .filter(Boolean)
-          .sort((a, b) => a.localeCompare(b)),
-      ]
-      const triedCodes = new Set()
-      for (const code of orderedCodes) {
-        if (selectedNews.length >= NEWS_ITEMS_LIMIT) break
-        if (triedCodes.has(code)) continue
-        triedCodes.add(code)
-        const stockName = nameByCode.get(code) || ''
-        const matchToken = resolveNewsMatchToken(stockName)
-        if (!matchToken) continue
-
-        for (const item of newsItems) {
-          if (!item || typeof item !== 'object') continue
-          if (item.qualityTier !== 'clean') continue
-          const publishedMs = parseNewsTimestamp(item)
-          if (!Number.isFinite(publishedMs) || publishedMs < cutoffMs) continue
-          if (!isSafeHttpUrl(item.link)) continue
-          const dedupeKey = normalizeNewsDedupeLink(item.normalizedLink || item.link)
-          if (!dedupeKey || seenLinks.has(dedupeKey)) continue
-          const related = Array.isArray(item.relatedStocks)
-            ? item.relatedStocks.map(getRelatedStockCode)
-            : []
-          if (!related.includes(code.toUpperCase())) continue
-          const rawTitle = String(item.title || '')
-          if (!rawTitle.includes(matchToken)) continue
-
-          const cleanedTitle = cleanNewsTitle(rawTitle, item.source) || rawTitle.trim()
-          seenLinks.add(dedupeKey)
-          selectedNews.push({
-            code,
-            stockName,
-            title: cleanedTitle,
-            url: item.link.trim(),
-            source: cleanNewsSource(item.source),
-          })
-          break
-        }
-      }
-    }
     blocks.push({
       id: 'news',
       type: 'links',
@@ -936,9 +970,11 @@ export function buildFixedMarketNote(input) {
       items: selectedNews,
       emptyText: !newsItems
         ? '缺少新聞資料。'
-        : newsIsStale
-          ? `新聞只到 ${newsCollectedMd}。`
-          : '沒有。',
+        : newsDateUnknown
+          ? '新聞檔沒有收集日期，不確定是哪天的。'
+          : newsIsStale
+            ? `新聞只到 ${newsCollectedMd}。`
+            : '沒有。',
     })
   }
 
@@ -954,9 +990,11 @@ export function buildFixedMarketNote(input) {
     emptyText:
       eventsStatus === 'unavailable'
         ? '無法取得事件資料。'
-        : eventsIsStale
-          ? `事件資料停在 ${eventsGeneratedMd}，這幾天有沒有事件不知道。`
-          : '沒有。',
+        : eventsDateUnknown
+          ? '事件檔沒有產生日期，這幾天有沒有事件不知道。'
+          : eventsIsStale
+            ? `事件資料停在 ${eventsGeneratedMd}，這幾天有沒有事件不知道。`
+            : '沒有。',
   })
 
   // Block 9: explicit missing items
@@ -983,8 +1021,8 @@ export function buildFixedMarketNote(input) {
     if (!hasChips) {
       missingItems.push(`缺少 ${dataMd} 籌碼資料。`)
     } else {
-      if (chipsDate && closeDate && chipsDate < closeDate) {
-        missingItems.push(`缺少 ${closeMd} 籌碼資料，改用 ${chipsMd} 籌碼。`)
+      if (chipsDateIsStale) {
+        missingItems.push(`缺少 ${stalenessRefMd} 籌碼資料，改用 ${chipsMd} 籌碼。`)
       }
       const missingChipsCount = equityRows.filter(
         (row) => !isUsableChipEntry(chipsMap?.[String(row.code || '').trim()])
@@ -1023,12 +1061,16 @@ export function buildFixedMarketNote(input) {
 
   if (!newsItems) {
     missingItems.push('缺少新聞資料。')
+  } else if (newsDateUnknown) {
+    missingItems.push('新聞檔沒有收集日期，不確定是哪天的。')
   } else if (newsIsStale) {
     missingItems.push(`新聞只到 ${newsCollectedMd}。`)
   }
 
   if (eventsStatus === 'unavailable') {
     missingItems.push('無法取得事件資料。')
+  } else if (eventsDateUnknown) {
+    missingItems.push('事件檔沒有產生日期，這幾天有沒有事件不知道。')
   } else if (eventsIsStale) {
     missingItems.push(`事件資料停在 ${eventsGeneratedMd}，這幾天有沒有事件不知道。`)
   } else if (eventLines.length === 0) {

@@ -63,14 +63,19 @@ export function shiftCalendarDay(dateKey, offsetDays) {
 
 /**
  * Convert an ISO timestamp string to an Asia/Taipei YYYY-MM-DD key.
+ * Rejects non-strings, unparseable strings, and dates after `maxDate`.
  * @param {unknown} rawTimestamp
+ * @param {string} [maxDate='']
  * @returns {string | null}
  */
-function toTaipeiDateKey(rawTimestamp) {
+function toTaipeiDateKey(rawTimestamp, maxDate = '') {
   if (typeof rawTimestamp !== 'string' || !rawTimestamp.trim()) return null
   const ms = Date.parse(rawTimestamp.trim())
   if (!Number.isFinite(ms)) return null
-  return formatTaipeiDate(new Date(ms))
+  const dateKey = formatTaipeiDate(new Date(ms))
+  if (!dateKey) return null
+  if (maxDate && dateKey > maxDate) return null
+  return dateKey
 }
 
 /**
@@ -588,7 +593,7 @@ export async function loadFixedMarketNoteData({
         try {
           const snap = await readValuationSnapshot(code)
           if (!snap || typeof snap !== 'object') return
-          const computedDate = toTaipeiDateKey(snap.computedAt)
+          const computedDate = toTaipeiDateKey(snap.computedAt, normalizedTargetDate)
           if (!computedDate) return
           const lagDays = countTradingDaysBetween(computedDate, dataDate) ?? 0
           if (lagDays >= VALUATION_STALE_TRADING_DAYS) return
@@ -609,7 +614,7 @@ export async function loadFixedMarketNoteData({
     const feed = await readNewsFeed()
     if (feed && Array.isArray(feed.items)) {
       newsItems = feed.items
-      newsCollectedDate = toTaipeiDateKey(feed.collectedAt)
+      newsCollectedDate = toTaipeiDateKey(feed.collectedAt, normalizedTargetDate)
     }
   } catch {
     logger.warn?.('[fixed-market-note-data] news feed read unavailable')
@@ -617,12 +622,13 @@ export async function loadFixedMarketNoteData({
 
   // Events (caller-supplied or daily-events snapshot)
   let resolvedEvents = []
-  /** @type {string | null} */
+  /** @type {string | null | undefined} */
   let eventsGeneratedDate = null
   /** @type {'ok' | 'empty' | 'unavailable'} */
   let eventsStatus = 'empty'
   const excludeTargetDate = kind === 'closing'
   if (Array.isArray(events)) {
+    eventsGeneratedDate = undefined
     resolvedEvents = filterUpcomingEvents(events, normalizedTargetDate, eventRangeDays, {
       excludeTargetDate,
     })
@@ -633,7 +639,7 @@ export async function loadFixedMarketNoteData({
       if (!eventSnap || !Array.isArray(eventSnap.events)) {
         eventsStatus = 'unavailable'
       } else {
-        eventsGeneratedDate = toTaipeiDateKey(eventSnap.generatedAt)
+        eventsGeneratedDate = toTaipeiDateKey(eventSnap.generatedAt, normalizedTargetDate)
         resolvedEvents = filterUpcomingEvents(
           eventSnap.events,
           normalizedTargetDate,

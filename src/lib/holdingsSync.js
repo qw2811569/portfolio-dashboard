@@ -347,7 +347,14 @@ export function arbitrateHoldingsBootstrap({
     }
   }
 
-  if (!effectiveDirty) {
+  // 主機檔案不在時 api/brain.js 也回 200、空清單、沒有版本號。這台同步過而且有持股，就要問，不可以跟著清空。
+  const cloudVanished =
+    cloudHoldings.length === 0 &&
+    normalizedVersion == null &&
+    normalizedMeta.baseVersion != null &&
+    Array.isArray(localHoldings) &&
+    localHoldings.length > 0
+  if (!effectiveDirty && !cloudVanished) {
     return {
       decision: 'adopt-cloud',
       quadrant: 'changed-clean',

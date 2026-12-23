@@ -24,6 +24,11 @@ import {
 } from '../lib/backupImportPlan.js'
 import { PORTFOLIO_READING_FIELDS } from './usePortfolioReadingsRuntime.js'
 import { normalizeHoldings } from '../lib/holdings.js'
+import {
+  HOLDINGS_SYNC_SCHEMA_VERSION,
+  readHoldingsSyncMeta,
+  writeHoldingsSyncMeta,
+} from '../lib/holdingsSync.js'
 import { createTrustedPublicError, publicErrorMessage } from '../lib/safeErrorMessage.js'
 import { todayStorageDate } from '../lib/datetime.js'
 import {
@@ -368,6 +373,17 @@ export function useLocalBackupWorkflow({
           return
         }
         phase = 'written'
+        const ownerHoldingsKey = pfKey(OWNER_PORTFOLIO_ID, PORTFOLIO_ALIAS_TO_SUFFIX.holdings)
+        if (Array.isArray(plan[ownerHoldingsKey])) {
+          const before = readHoldingsSyncMeta(OWNER_PORTFOLIO_ID)
+          writeHoldingsSyncMeta(OWNER_PORTFOLIO_ID, {
+            schemaVersion: HOLDINGS_SYNC_SCHEMA_VERSION,
+            baseVersion: before?.baseVersion ?? null,
+            baseFingerprint: before?.baseFingerprint ?? '[]',
+            dirty: true,
+            conflict: before?.conflict ?? null,
+          })
+        }
 
         const registry = await ensurePortfolioRegistry()
         nextPid = registry.activePortfolioId

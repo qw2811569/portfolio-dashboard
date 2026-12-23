@@ -51,6 +51,23 @@ describe('isUnverifiedBuiltInHoldings', () => {
     ).toBe(true)
   })
 
+  it('returns false when syncMeta carries a concurrent conflict even if holdings match built-in', () => {
+    expect(
+      isUnverifiedBuiltInHoldings(OWNER_PORTFOLIO_ID, builtIn, {
+        schemaVersion: 1,
+        baseVersion: 'v5',
+        baseFingerprint: cloudSampleFingerprint,
+        dirty: true,
+        conflict: {
+          kind: 'concurrent',
+          cloudVersion: 'v6',
+          cloudFingerprint: cloudSampleFingerprint,
+          detectedAt: '2026-12-24T00:30:00.000Z',
+        },
+      })
+    ).toBe(false)
+  })
+
   it('returns false when syncMeta is clean (already reconciled with cloud, including matching built-in)', () => {
     expect(
       isUnverifiedBuiltInHoldings(

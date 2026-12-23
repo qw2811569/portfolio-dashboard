@@ -8,7 +8,12 @@ import { act, cleanup, renderHook } from '@testing-library/react'
 import { webcrypto } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TRADE_BACKFILL_PATCHES } from '../../src/constants.js'
-import { applyTradeBackfillPatchesIfNeeded } from '../../src/lib/portfolioUtils.js'
+import {
+  applyTradeBackfillPatchesIfNeeded,
+  getPortfolioFallback,
+} from '../../src/lib/portfolioUtils.js'
+import { normalizeHoldings } from '../../src/lib/holdings.js'
+import { readHoldingsSyncMeta } from '../../src/lib/holdingsSync.js'
 import { readEncryptedPortfolioField } from '../../src/lib/localStorageCrypto.js'
 import { readClientDiagnostics } from '../../src/lib/runtimeLogger.js'
 import { HARNESS_PORTFOLIOS, useBackupImportBootHarness } from '../support/backupImportHarness.js'
@@ -546,5 +551,70 @@ describe('#1387 K3 W-AW: the adopt-cloud branch without the await at :353', () =
     expect(order.indexOf('pf-me-holdings-v2')).toBeLessThan(order.indexOf('pf-me-holdings-sync-v1'))
     expect(JSON.parse(localStorage.getItem('pf-me-holdings-sync-v1')).baseVersion).toBe('V5')
     expect(result.current.holdings.map((row) => row.code)).toEqual(['2317'])
+  })
+})
+
+describe('C-fix-9 Item 2: offline backup import marks owner holdings dirty', () => {
+  it('writes dirty syncMeta on owner-holdings backup import while host returns 500, and next boot keeps imported rows with conflict banner', async () => {
+    const builtInRows = normalizeHoldings(getPortfolioFallback('me', 'holdings-v2'), {})
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse({ error: 'down' }, 500))
+    )
+    seedDevice({ holdings: null, synced: false })
+    const { result, unmount } = await mountBoot({ applyTradeBackfillPatchesIfNeeded: async () => 0 })
+    await act(async () => {
+      await vi.waitFor(() => expect(terminalPhases().length).toBeGreaterThan(0))
+    })
+
+    const offlineBackup = backupFile({
+      'pf-portfolios-v1': HARNESS_PORTFOLIOS,
+      'pf-active-portfolio-v1': 'me',
+      'pf-view-mode-v1': 'portfolio',
+      'pf-schema-version': 3,
+      'pf-me-holdings-v2': builtInRows,
+    })
+    await runImport(result, offlineBackup)
+    expect(flashes.at(-1)).toMatch(/^✅ 已匯入 /)
+    expect(readHoldingsSyncMeta('me')).toMatchObject({
+      schemaVersion: 1,
+      baseFingerprint: '[]',
+      dirty: true,
+    })
+    unmount()
+
+    // Reopen with host healthy and a different cloud holdings list: must ask instead of overwriting.
+    net = createFetchRecorder(cloudRoute())
+    vi.stubGlobal('fetch', net.fetchImpl)
+    localStorage.removeItem('pf-cloud-sync-at')
+    const reopened = await mountBoot({ applyTradeBackfillPatchesIfNeeded: async () => 0 })
+    await act(async () => {
+      await vi.waitFor(() => expect(reopened.result.current.holdingsSyncConflict).not.toBeNull())
+    })
+    expect(reopened.result.current.holdingsSyncConflict).toMatchObject({ kind: 'concurrent' })
+    expect(reopened.result.current.holdings.length).toBe(builtInRows.length)
+  })
+
+  it('does not write holdings syncMeta when imported backup omits owner holdings', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse({ error: 'down' }, 500))
+    )
+    seedDevice({ holdings: null, synced: false })
+    const { result } = await mountBoot({ applyTradeBackfillPatchesIfNeeded: async () => 0 })
+    await act(async () => {
+      await vi.waitFor(() => expect(terminalPhases().length).toBeGreaterThan(0))
+    })
+    localStorage.removeItem('pf-me-holdings-sync-v1')
+
+    const notesOnlyBackup = backupFile({
+      'pf-portfolios-v1': HARNESS_PORTFOLIOS,
+      'pf-active-portfolio-v1': 'me',
+      'pf-view-mode-v1': 'portfolio',
+      'pf-schema-version': 3,
+      ...NOTES,
+    })
+    await runImport(result, notesOnlyBackup)
+    expect(readHoldingsSyncMeta('me')).toBeNull()
   })
 })

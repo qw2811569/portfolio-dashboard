@@ -314,3 +314,68 @@ describe('lib/holdingsSync.js pre-migration backup (F6 / design §6)', () => {
     expect(writeHoldingsPreMigrationBackup('me', LOCAL, 'ts', storage)).toBe(false)
   })
 })
+
+describe('lib/holdingsSync.js vanished cloud file guard (C-fix-9 Item 3)', () => {
+  it('raises a conflict instead of wiping a synced non-empty local book when cloud returns empty with null version', () => {
+    const result = arbitrate({
+      syncMeta: createCleanHoldingsSyncMeta('v5', LOCAL),
+      localHoldings: LOCAL,
+      cloudHoldings: [],
+      cloudVersion: null,
+      localKeyExists: true,
+    })
+
+    expect(result).toMatchObject({
+      decision: 'conflict',
+      shouldAdoptCloud: false,
+      canAutoSave: false,
+      nextMeta: {
+        dirty: true,
+        conflict: { kind: 'concurrent', cloudVersion: null },
+      },
+    })
+
+    // Once the host file returns, the conflict clears automatically.
+    const recovered = arbitrate({
+      syncMeta: result.nextMeta,
+      localHoldings: LOCAL,
+      cloudHoldings: LOCAL,
+      cloudVersion: 'v5',
+      localKeyExists: true,
+    })
+    expect(recovered).toMatchObject({
+      decision: 'metadata-only',
+      nextMeta: { dirty: false, conflict: null, baseVersion: 'v5' },
+    })
+  })
+
+  it('still adopts an intentional empty cloud list when cloud carries a version token', () => {
+    const result = arbitrate({
+      syncMeta: createCleanHoldingsSyncMeta('v5', LOCAL),
+      localHoldings: LOCAL,
+      cloudHoldings: [],
+      cloudVersion: 'v6',
+      localKeyExists: true,
+    })
+
+    expect(result).toMatchObject({
+      decision: 'adopt-cloud',
+      shouldAdoptCloud: true,
+      nextMeta: { baseVersion: 'v6', dirty: false, conflict: null },
+    })
+  })
+
+  it('preserves fresh-browser behavior when syncMeta is null and cloud is empty', () => {
+    const result = arbitrate({
+      syncMeta: null,
+      localHoldings: LOCAL,
+      cloudHoldings: [],
+      cloudVersion: null,
+      localKeyExists: false,
+    })
+    expect(result).toMatchObject({
+      decision: 'adopt-cloud',
+      shouldAdoptCloud: true,
+    })
+  })
+})

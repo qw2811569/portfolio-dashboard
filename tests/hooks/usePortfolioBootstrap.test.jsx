@@ -1754,4 +1754,43 @@ describe('fresh browser holdings adoption (real arbitrateHoldingsBootstrap)', ()
       expect.objectContaining({ kind: 'migration' })
     )
   })
+
+  it('keeps local built-in holdings and preserves a concurrent conflict banner on reopen', async () => {
+    localStorage.setItem('pf-me-holdings-v2', JSON.stringify(builtInRows))
+    const cloudFingerprint = holdingsSync.stableHashHoldingsForCloudSync(cloudTwoRows)
+    writeHoldingsSyncMeta(OWNER_PORTFOLIO_ID, {
+      schemaVersion: 1,
+      baseVersion: 'v5',
+      baseFingerprint: cloudFingerprint,
+      dirty: true,
+      conflict: {
+        kind: 'concurrent',
+        cloudVersion: 'v6',
+        cloudFingerprint,
+        detectedAt: '2026-12-24T00:30:00.000Z',
+      },
+    })
+    setupBrainFetch({ holdings: cloudTwoRows, version: 'v6' })
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: builtInRows,
+        analysisHistory: [],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: null,
+      }),
+      getCurrentHoldings: vi.fn(() => builtInRows),
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(props.setHoldings).not.toHaveBeenCalledWith(cloudTwoRows)
+    expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: 'concurrent' })
+    )
+  })
 })

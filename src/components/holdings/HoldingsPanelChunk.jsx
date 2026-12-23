@@ -995,6 +995,7 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
               resolvedTradingDay={panelResolvedTradingDay}
               isFallback={panelDailyReportIsFallback}
               fallbackLag={panelDailyReportTradingDayLag}
+              allQuotesStale={Boolean(panelProps?.quoteDayIsFallback)}
               portfolioTotalValue={panelProps?.totalVal || 0}
               dossierByCode={tableProps?.dossierByCode || new Map()}
               onOpenDetail={handleOpenDetail}

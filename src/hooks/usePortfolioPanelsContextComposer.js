@@ -31,6 +31,7 @@ import {
 } from '../lib/dailyPartialSurfaceData.js'
 import { toNullableNumber, roundForSignedDisplay } from '../lib/numericUtils.js'
 import { normalizeTradingDayKey, todayStorageDate } from '../lib/datetime.js'
+import { isMarketDateFallback } from '../lib/market.js'
 
 const EMPTY_LIST = []
 
@@ -602,6 +603,13 @@ export function usePortfolioPanelsContextComposer({
     () => buildNewsPriceChangePctByCode(dayQuoteHoldings, holdingsQuoteDay?.report || null),
     [dayQuoteHoldings, holdingsQuoteDay?.report]
   )
+  const holdingsQuoteDayIsFallback = Boolean(
+    dashboardAsOfIsFallback ||
+    isMarketDateFallback(
+      holdingsQuoteDay?.resolvedTradingDay || dashboardResolvedTradingDay,
+      holdingsFreshnessServerToday
+    )
+  )
 
   const portfolioPanelsData = useMemo(
     () => ({
@@ -679,7 +687,7 @@ export function usePortfolioPanelsContextComposer({
         todayPnlIsStale,
         dailyReport: holdingsDailyReport,
         quoteDay: holdingsQuoteDay,
-        quoteDayIsFallback: Boolean(dashboardAsOfIsFallback),
+        quoteDayIsFallback: holdingsQuoteDayIsFallback,
         dailyReportFreshness: holdingsDailyReportFreshness,
         resolvedTradingDay: holdingsDailyReportFreshness.resolvedTradingDay,
         dailyReportIsFallback: holdingsDailyReportFreshness.isFallback,
@@ -867,6 +875,7 @@ export function usePortfolioPanelsContextComposer({
       safeHoldings,
       dayQuoteHoldings,
       holdingsQuoteDay,
+      holdingsQuoteDayIsFallback,
       safeHoldingDossiers,
       holdingsDailyReport,
       holdingsDailyReportFreshness,

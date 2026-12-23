@@ -293,13 +293,17 @@ export function HoldingsPanel({
       : countWinsLosses(holdings, metricMode, dailyReport)
   // G2: base the header sentence on the SAME stop-loss contract the cards use, and count
   // only holdings with today's quote while naming stale/missing-price rows explicitly.
-  const stopLossSummary = summarizeStopLossCoverage(holdings)
+  const stopLossSummary = summarizeStopLossCoverage(holdings, {
+    allQuotesStale: Boolean(quoteDayIsFallback),
+  })
   const dangerHoldings = stopLossSummary.triggered
   const dangerNames = dangerHoldings.map((h) => String(h?.name || '').trim()).filter(Boolean)
   const dangerCount = dangerHoldings.length
   const unjudgedParts = [
     stopLossSummary.stalePriceCount > 0
-      ? `另有 ${stopLossSummary.stalePriceCount} 檔用舊價，沒判`
+      ? stopLossSummary.evaluatedCount > 0
+        ? `另有 ${stopLossSummary.stalePriceCount} 檔用舊價，沒判`
+        : `${stopLossSummary.stalePriceCount} 檔用舊價，沒判`
       : '',
     stopLossSummary.missingPriceCount > 0
       ? `${stopLossSummary.missingPriceCount} 檔沒有價格，沒判`
@@ -490,16 +494,22 @@ export function HoldingsPanel({
                   ? '待估'
                   : dangerCount > 0
                     ? `${dangerCount} 檔`
-                    : unjudgedParts.length > 0
-                      ? `有報價的 ${stopLossSummary.evaluatedCount} 檔`
-                      : '沒有一檔'
+                    : stopLossSummary.evaluatedCount === 0 && unjudgedParts.length > 0
+                      ? '暫不判斷'
+                      : unjudgedParts.length > 0
+                        ? `有報價的 ${stopLossSummary.evaluatedCount} 檔`
+                        : '沒有一檔'
             ),
             reportPresentation?.suffix ??
               (!hasNetPnl
                 ? '暫不判斷。'
-                : dangerCount === 0 && unjudgedParts.length > 0
-                  ? `沒有觸發（${unjudgedParts.join('，')}）。`
-                  : '觸發停損。')
+                : dangerCount === 0 &&
+                    stopLossSummary.evaluatedCount === 0 &&
+                    unjudgedParts.length > 0
+                  ? `停損（${unjudgedParts.join('，')}）。`
+                  : dangerCount === 0 && unjudgedParts.length > 0
+                    ? `沒有觸發（${unjudgedParts.join('，')}）。`
+                    : '觸發停損。')
           ),
           h(
             'div',

@@ -85,7 +85,8 @@ export function isStopLossTriggered(holding, options) {
  * @param {any[]} holdings
  * @returns {any[]} the holdings whose stop-loss is triggered, preserving input order.
  */
-export function collectStopLossTriggered(holdings = []) {
+export function collectStopLossTriggered(holdings = [], { allQuotesStale = false } = {}) {
+  if (allQuotesStale) return []
   return (Array.isArray(holdings) ? holdings : []).filter((holding) => isStopLossTriggered(holding))
 }
 
@@ -93,9 +94,10 @@ export function collectStopLossTriggered(holdings = []) {
  * Partition held non-cash rows into evaluated (today's quote), stale-price, and missing-price so
  * headers never count stale or unpriced positions as triggered or safe.
  * @param {any[]} [holdings]
+ * @param {{ allQuotesStale?: boolean }} [options]
  * @returns {{ triggered: any[], evaluatedCount: number, stalePriceCount: number, missingPriceCount: number }}
  */
-export function summarizeStopLossCoverage(holdings = []) {
+export function summarizeStopLossCoverage(holdings = [], { allQuotesStale = false } = {}) {
   const triggered = []
   let evaluatedCount = 0
   let stalePriceCount = 0
@@ -103,12 +105,12 @@ export function summarizeStopLossCoverage(holdings = []) {
 
   for (const holding of Array.isArray(holdings) ? holdings : []) {
     const qty = toNullableNumber(holding?.qty)
-    if (qty == null || qty <= 0 || isCashHolding(holding)) continue
+    if ((qty != null && qty <= 0) || isCashHolding(holding)) continue
     if (isMissingPriceLike(holding)) {
       missingPriceCount += 1
       continue
     }
-    if (!hasDayQuote(holding)) {
+    if (allQuotesStale || !hasDayQuote(holding)) {
       stalePriceCount += 1
       continue
     }

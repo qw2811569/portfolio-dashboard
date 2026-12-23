@@ -116,17 +116,20 @@ export function SpectrumView({
   holdings = [],
   dailyReport = null,
   metricMode = 'cumulative',
+  allQuotesStale = false,
   onOpenDetail = () => {},
   registerDetailTriggerRef = () => () => {},
 }) {
   const [hoveredCode, setHoveredCode] = useState('')
   const sortedRows = useMemo(() => [...rows].sort(comparePctAsc), [rows])
   const champion = resolveChampionHolding(holdings, metricMode, dailyReport)
-  const dangerCodes = new Set(
-    collectDangerHoldings(holdings)
-      .map((item) => normalizeHoldingCode(item?.code))
-      .filter(Boolean)
-  )
+  const dangerCodes = allQuotesStale
+    ? new Set()
+    : new Set(
+        collectDangerHoldings(holdings)
+          .map((item) => normalizeHoldingCode(item?.code))
+          .filter(Boolean)
+      )
   const championCode = normalizeHoldingCode(champion?.code)
   const maxMarket = Math.max(0, ...sortedRows.map((row) => toNullableNumber(row.marketValue) ?? 0))
   const maxDailyPct = Math.max(0, ...sortedRows.map((row) => Math.abs(getMetricPct(row))))
@@ -298,17 +301,20 @@ function AgateView({
   rows = [],
   holdings = [],
   metricMode = 'cumulative',
+  allQuotesStale = false,
   onOpenDetail = () => {},
   registerDetailTriggerRef = () => () => {},
 }) {
   const sortedRows = useMemo(() => [...rows].sort(comparePnlDesc), [rows])
   const half = Math.ceil(sortedRows.length / 2)
   const columns = [sortedRows.slice(0, half), sortedRows.slice(half)]
-  const dangerCodes = new Set(
-    collectDangerHoldings(holdings)
-      .map((item) => normalizeHoldingCode(item?.code))
-      .filter(Boolean)
-  )
+  const dangerCodes = allQuotesStale
+    ? new Set()
+    : new Set(
+        collectDangerHoldings(holdings)
+          .map((item) => normalizeHoldingCode(item?.code))
+          .filter(Boolean)
+      )
   const valuation = summarizeDayValuation(holdings)
   const quotedRows = sortedRows.filter(
     (row) => !isMissingPriceLike(row.holding) && hasDayQuote(row.holding)
@@ -417,6 +423,7 @@ export function HoldingsGlanceViews({
   resolvedTradingDay = null,
   isFallback = false,
   fallbackLag = null,
+  allQuotesStale = false,
   onOpenDetail = () => {},
   registerDetailTriggerRef = () => () => {},
 }) {
@@ -465,6 +472,7 @@ export function HoldingsGlanceViews({
         rows={rows}
         holdings={holdings}
         metricMode={metricMode}
+        allQuotesStale={allQuotesStale}
         onOpenDetail={onOpenDetail}
         registerDetailTriggerRef={registerDetailTriggerRef}
       />
@@ -477,6 +485,7 @@ export function HoldingsGlanceViews({
       holdings={holdings}
       dailyReport={dailyReport}
       metricMode={metricMode}
+      allQuotesStale={allQuotesStale}
       onOpenDetail={onOpenDetail}
       registerDetailTriggerRef={registerDetailTriggerRef}
     />

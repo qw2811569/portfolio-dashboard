@@ -9,13 +9,17 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { queryFinMindDataset, writeDailyEventsSnapshotMock, markCronOutcomeMock } = vi.hoisted(
-  () => ({
-    queryFinMindDataset: vi.fn(),
-    writeDailyEventsSnapshotMock: vi.fn().mockResolvedValue(undefined),
-    markCronOutcomeMock: vi.fn().mockResolvedValue(undefined),
-  })
-)
+const {
+  queryFinMindDataset,
+  collectFullCalendarEventsMock,
+  writeDailyEventsSnapshotMock,
+  markCronOutcomeMock,
+} = vi.hoisted(() => ({
+  queryFinMindDataset: vi.fn(),
+  collectFullCalendarEventsMock: vi.fn(),
+  writeDailyEventsSnapshotMock: vi.fn().mockResolvedValue(undefined),
+  markCronOutcomeMock: vi.fn().mockResolvedValue(undefined),
+}))
 
 vi.mock('../../../api/_lib/finmind-governor.js', () => ({ queryFinMindDataset }))
 vi.mock('../../../api/_lib/daily-events-store.js', () => ({
@@ -27,13 +31,7 @@ vi.mock('../../../src/lib/calendarFixedEvents.js', () => ({ buildFixedCalendarEv
 vi.mock('../../../api/event-calendar.js', () => ({
   loadGeminiCalendarEvents: async () => [],
   dedupeCalendarEvents: (events) => events,
-  collectFullCalendarEvents: async () => ({
-    events: [],
-    sourceStatus: {
-      'dgbas-calendar': { status: 'failed', count: 0, label: '主計總處' },
-    },
-    sources: [],
-  }),
+  collectFullCalendarEvents: collectFullCalendarEventsMock,
 }))
 
 const BLOB_ENV = 'PUB_BLOB_READ_WRITE_TOKEN'
@@ -76,6 +74,13 @@ describe('collect-daily-events preserves last-good on a total FinMind outage (N-
   const originalFetch = globalThis.fetch
   beforeEach(async () => {
     vi.clearAllMocks()
+    collectFullCalendarEventsMock.mockResolvedValue({
+      events: [],
+      sourceStatus: {
+        'twse-ex-rights': { status: 'empty', count: 0, label: '證交所除權息' },
+      },
+      sources: [],
+    })
     lockTempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-daily-events-lock-'))
     globalThis.fetch = vi.fn(async () => {
       throw new Error('offline fixture')
@@ -110,6 +115,13 @@ describe('collect-daily-events preserves last-good on a total FinMind outage (N-
 
   it('does NOT write the empty snapshot when zero events + every FinMind fetch failed (preserve last-good)', async () => {
     queryFinMindDataset.mockRejectedValue(new Error('FinMind upstream 503')) // every code fails → total outage
+    collectFullCalendarEventsMock.mockResolvedValue({
+      events: [],
+      sourceStatus: {
+        'dgbas-calendar': { status: 'failed', count: 0, label: '主計總處' },
+      },
+      sources: [],
+    })
     const handler = await importFreshHandler()
     const { req, res } = makeReqRes()
     await handler(req, res)
@@ -169,6 +181,29 @@ describe('collect-daily-events preserves last-good on a total FinMind outage (N-
     expect(markCronOutcomeMock).toHaveBeenCalledWith(
       'collect-daily-events',
       expect.objectContaining({ produced: true })
+    )
+  })
+
+  it('does NOT write when FinMind returns news but every official source failed (preserve last-good)', async () => {
+    queryFinMindDataset.mockResolvedValue([
+      { title: '台積電法說會', date: '2026-05-20', link: 'https://example.com/a' },
+    ])
+    collectFullCalendarEventsMock.mockResolvedValue({
+      events: [],
+      sourceStatus: {
+        'dgbas-calendar': { status: 'failed', count: 0, label: '主計總處' },
+      },
+      sources: [],
+    })
+    const handler = await importFreshHandler()
+    const { req, res } = makeReqRes()
+    await handler(req, res)
+
+    expect(writeDailyEventsSnapshotMock).not.toHaveBeenCalled()
+    expect(res.statusCode).toBe(500)
+    expect(markCronOutcomeMock).toHaveBeenCalledWith(
+      'collect-daily-events',
+      expect.objectContaining({ produced: false, error: expect.any(Error) })
     )
   })
 })

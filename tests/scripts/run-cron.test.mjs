@@ -138,6 +138,10 @@ it('rejects premature close and never converts a failed receipt into success', a
 })
 
 it('exits after writing a fixed calendar even with the API cache loaded', () => {
+  const twt48uJson = fs.readFileSync(
+    path.resolve(process.cwd(), 'tests/fixtures/event-calendar/twt48u-20261223.json'),
+    'utf8'
+  )
   const preload = path.join(root, 'offline.mjs')
   fs.writeFileSync(
     preload,
@@ -147,8 +151,16 @@ it('exits after writing a fixed calendar even with the API cache loaded', () => 
     globalThis.Date = class extends RealDate {
       constructor(...args) { super(...(args.length ? args : ['2026-12-08T16:10:00+08:00'])) }
     }
-    globalThis.fetch = async () =>
-      new Response(JSON.stringify({ status: 200, msg: 'success', data: [] }), { status: 200 })
+    const twt48uBody = ${JSON.stringify(twt48uJson)}
+    globalThis.fetch = async (url) => {
+      if (String(url || '').includes('twse.com.tw')) {
+        return new Response(twt48uBody, {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      return new Response(JSON.stringify({ status: 200, msg: 'success', data: [] }), { status: 200 })
+    }
     // A dependency can leave a referenced handle even after all writes resolve.
     setInterval(() => {}, 60000)
   `

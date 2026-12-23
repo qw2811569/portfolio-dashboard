@@ -169,11 +169,23 @@ describe('W2-4 production isolation (no BLOB_READ_WRITE_TOKEN, no GITHUB_TOKEN, 
       { title: '台積電營收公告', date: '2026-12-08', link: 'https://example.com/2330' },
     ])
 
+    const twt48uRaw = await readFile(
+      path.resolve(process.cwd(), 'tests/fixtures/event-calendar/twt48u-20261223.json'),
+      'utf8'
+    )
     const origFetch = globalThis.fetch
     globalThis.fetch = vi.fn(async (url, init) => {
       const href = String(url || '')
       if (/^https?:\/\/(127\.0\.0\.1|localhost)(:|\/)/i.test(href)) {
         return origFetch(url, init)
+      }
+      if (href.includes('twse.com.tw')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => twt48uRaw,
+          json: async () => JSON.parse(twt48uRaw),
+        }
       }
       return {
         ok: true,

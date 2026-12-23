@@ -7,6 +7,7 @@ import { useAppRuntime } from '../../src/hooks/useAppRuntime.js'
 import { __resetHoldingShareholdingCacheForTests } from '../../src/hooks/useHoldingShareholding.js'
 import { DashboardPanel } from '../../src/components/overview/DashboardPanel.jsx'
 import HoldingsPanelChunk from '../../src/components/holdings/HoldingsPanelChunk.jsx'
+import Header from '../../src/components/Header.jsx'
 import {
   MARKET_PRICE_CACHE_KEY,
   MARKET_PRICE_SYNC_KEY,
@@ -60,7 +61,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-function Pages() {
+function Pages({ withHeader = false }) {
   const r = useAppRuntime()
   if (!r.ready) return null
   const A = r.panelsActions || {}
@@ -68,6 +69,7 @@ function Pages() {
   return h(
     MemoryRouter,
     null,
+    withHeader ? h('div', { 'data-testid': 'p-header' }, h(Header, r.headerProps)) : null,
     h('div', { 'data-testid': 'p-dash' }, h(DashboardPanel, { ...D.dashboard, ...A.dashboard })),
     h(
       'div',
@@ -178,6 +180,7 @@ async function openPages({
   over = {},
   routes = null,
   noBook = false,
+  withHeader = false,
 } = {}) {
   window.history.replaceState(null, '', '/')
   vi.useFakeTimers()
@@ -248,7 +251,7 @@ async function openPages({
       return response({ brain: null, ok: true, version: 'v2', data: [] })
     })
   )
-  render(h(Pages))
+  render(h(Pages, { withHeader }))
   await tick(80)
 }
 
@@ -722,5 +725,15 @@ describe('B-fix-13 Batch 1A full-page checks (P-5, P-19)', () => {
       el.textContent?.includes('52W 高')
     )
     expect(highLabel?.style.transform).toBe('none')
+  })
+
+  it('D-18: prefixes the top-left header unrealized PnL amount with 帳面累積損益', async () => {
+    await openPages({ holdings: STOCKS, withHeader: true })
+
+    const headerPnl = screen.getByTestId('header-portfolio-pnl')
+    expect(within(headerPnl).getByTestId('header-portfolio-pnl-label')).toHaveTextContent(
+      '帳面累積損益'
+    )
+    expect(within(headerPnl).getByTestId('header-portfolio-pnl-money')).toBeInTheDocument()
   })
 })

@@ -385,6 +385,14 @@ export default function Header(props) {
             h(
               'span',
               {
+                className: 'header-headline-meta',
+                'data-testid': 'header-portfolio-pnl-label',
+              },
+              '帳面累積損益'
+            ),
+            h(
+              'span',
+              {
                 'data-testid': 'header-portfolio-pnl-money',
                 className: 'header-headline-number',
                 style: { color: headlineColor(money, 2) },

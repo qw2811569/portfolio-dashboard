@@ -443,7 +443,7 @@ function resolveDrawerEffectivePrice(detail, freshValuation = null) {
     freshPrice != null &&
     freshPrice > 0 &&
     freshAsOf != null &&
-    (comparisonDay == null ? basePrice == null : freshAsOf > comparisonDay)
+    (comparisonDay == null || freshAsOf > comparisonDay)
   ) {
     return { price: freshPrice, asOf: freshAsOf, source: 'fresh-valuation' }
   }
@@ -463,7 +463,8 @@ function resolveDrawerPositionMetrics(detail, portfolioTotalValue, freshValuatio
   const position = detail?.position || {}
   const quantity = firstFiniteNumber([position.qty, position.shares, position.quantity])
   const cost = firstFiniteNumber([position.cost, position.avgCost, position.averageCost])
-  const { price } = resolveDrawerEffectivePrice(detail, freshValuation)
+  const effectivePrice = resolveDrawerEffectivePrice(detail, freshValuation)
+  const { price } = effectivePrice
   // C1 (ROOT-A consumer honesty): a missing-price holding is normalized to
   // price=0 / value=0 / pnl=-cost / pct=-100. A real quote is always > 0, so a
   // non-positive resolved price means the price is unknown — surface
@@ -480,27 +481,51 @@ function resolveDrawerPositionMetrics(detail, portfolioTotalValue, freshValuatio
       weightPct: null,
     }
   }
-  const marketValue =
-    quantity != null
-      ? quantity * price
-      : firstFiniteNumber([
-          position.value,
-          position.marketValue,
-          position.market,
-          position.totalValue,
-        ])
+  const rawPositionPrice = firstFiniteNumber([
+    position.price,
+    position.currentPrice,
+    position.lastPrice,
+  ])
+  const priceOverridden =
+    effectivePrice.source === 'fresh-valuation' ||
+    (effectivePrice.source === 'day-quote' &&
+      (rawPositionPrice == null || Math.abs(price - rawPositionPrice) > 1e-9))
   const costBasis =
     quantity != null && cost != null
       ? quantity * cost
       : firstFiniteNumber([position.totalCost, position.costBasis, position.bookValue])
-  const pnl =
-    marketValue != null && costBasis != null
-      ? marketValue - costBasis
-      : firstFiniteNumber([position.pnl, position.unrealizedPnl, position.totalPnl])
-  const pnlPct =
-    pnl != null && costBasis != null && costBasis > 0
-      ? (pnl / costBasis) * 100
-      : firstFiniteNumber([position.pct, position.pnlPct, position.returnPct, position.retPct])
+  const computedMarketValue = quantity != null ? quantity * price : null
+  const marketValue = priceOverridden
+    ? (computedMarketValue ??
+      firstFiniteNumber([
+        position.value,
+        position.marketValue,
+        position.market,
+        position.totalValue,
+      ]))
+    : firstFiniteNumber([
+        position.value,
+        position.marketValue,
+        position.market,
+        position.totalValue,
+        computedMarketValue,
+      ])
+  const computedPnl = marketValue != null && costBasis != null ? marketValue - costBasis : null
+  const pnl = priceOverridden
+    ? (computedPnl ?? firstFiniteNumber([position.pnl, position.unrealizedPnl, position.totalPnl]))
+    : firstFiniteNumber([position.pnl, position.unrealizedPnl, position.totalPnl, computedPnl])
+  const computedPnlPct =
+    pnl != null && costBasis != null && costBasis > 0 ? (pnl / costBasis) * 100 : null
+  const pnlPct = priceOverridden
+    ? (computedPnlPct ??
+      firstFiniteNumber([position.pct, position.pnlPct, position.returnPct, position.retPct]))
+    : firstFiniteNumber([
+        position.pct,
+        position.pnlPct,
+        position.returnPct,
+        position.retPct,
+        computedPnlPct,
+      ])
   const totalValue = firstFiniteNumber([
     portfolioTotalValue,
     detail?.portfolioTotalValue,
@@ -803,7 +828,19 @@ function resolveValuationCells(detail, freshValuation = null) {
  */
 function resolveValuationNumberLineProps(detail, freshValuation = null, closeByDate = null) {
   const dossierValuation = detail?.valuation || {}
-  const currentPrice = resolveDrawerEffectivePrice(detail, freshValuation).price
+  const hasDayQuoteTag = detail?.position?.dayQuote && typeof detail.position.dayQuote === 'object'
+  const effectivePrice = hasDayQuoteTag ? resolveDrawerEffectivePrice(detail, freshValuation) : null
+  const currentPrice = hasDayQuoteTag
+    ? effectivePrice.source !== 'position' ||
+      firstFiniteNumber([detail?.position?.price, detail?.position?.currentPrice]) != null
+      ? effectivePrice.price
+      : null
+    : firstFiniteNumber([
+        dossierValuation.currentPrice,
+        detail?.position?.price,
+        detail?.position?.currentPrice,
+        detail?.currentPrice,
+      ])
   // R3 (Codex R2 §P1a): source-aware target label matches resolveValuationCells.
   const {
     value: targetPrice,

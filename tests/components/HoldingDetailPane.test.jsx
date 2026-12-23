@@ -1480,6 +1480,7 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
       status: 200,
       json: async () => ({
         currentPrice: 4.12,
+        currentPriceAsOf: TARGET_REPORT_DAY,
       }),
     })
 
@@ -1501,6 +1502,47 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
         expect(within(grid).getByText('$4.12')).toBeInTheDocument()
       })
       expect(within(grid).queryByText('$3.35')).not.toBeInTheDocument()
+    } finally {
+      globalThis.fetch = originalFetch
+      __resetHoldingValuationCacheForTests()
+    }
+  })
+
+  it('ignores fresh currentPrice from valuationState when it lacks its own price date', async () => {
+    __resetHoldingValuationCacheForTests()
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        currentPrice: 4.12,
+        dividendYield: 3.21,
+        updatedAt: '2026-06-14T07:15:00+08:00',
+      }),
+    })
+
+    try {
+      renderPane({
+        ...canonicalDetail,
+        position: {
+          ...canonicalDetail.position,
+          price: 3.35,
+        },
+        valuation: {
+          ...canonicalDetail.valuation,
+          currentPrice: 3.35,
+          dividendYield: null,
+        },
+      })
+
+      await waitFor(() => {
+        expect(
+          within(screen.getByTestId('holding-drawer-valuation-grid')).getByText('3.21%')
+        ).toBeInTheDocument()
+      })
+      const grid = screen.getByTestId('holding-drawer-canonical-position-grid')
+      expect(within(grid).getByText('$3.35')).toBeInTheDocument()
+      expect(within(grid).queryByText('$4.12')).not.toBeInTheDocument()
     } finally {
       globalThis.fetch = originalFetch
       __resetHoldingValuationCacheForTests()
@@ -2019,23 +2061,66 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
       useLegalTargetClock()
       __resetHoldingValuationCacheForTests()
       const originalFetch = globalThis.fetch
-      globalThis.fetch = vi
-        .fn()
-        .mockResolvedValue({ ok: true, status: 200, json: async () => ({ currentPrice: 140 }) })
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ currentPrice: 140, dividendYield: 3.21 }),
+      })
       try {
         const detail = makeDetail(['per', 'pbr'], 120)
         detail.position = { ...detail.position, asOf: TARGET_REPORT_DAY }
+        detail.valuation.dividendYield = null
+        detail.valuation.dividendYieldPercentile = null
         detail.targetDossier = {
           code: canonicalDetail.code,
           position: { ...detail.position, asOf: TARGET_REPORT_DAY },
           targets: [attestedTargetRow(120)],
         }
-        renderPane(detail)
+        const { rerender } = renderPane(detail)
         await waitFor(() =>
           expect(
-            within(screen.getByTestId('holding-drawer-canonical-position-grid')).getByText('$140')
+            within(screen.getByTestId('holding-drawer-valuation-grid')).getByText('3.21%')
           ).toBeInTheDocument()
         )
+        const grid = screen.getByTestId('holding-drawer-canonical-position-grid')
+        expect(within(grid).getByText('$3.35')).toBeInTheDocument()
+        expect(within(grid).queryByText('$140')).not.toBeInTheDocument()
+
+        const missingPriceDetail = {
+          ...detail,
+          position: {
+            ...detail.position,
+            price: null,
+            currentPrice: null,
+            asOf: TARGET_REPORT_DAY,
+          },
+          targetDossier: {
+            code: canonicalDetail.code,
+            position: {
+              ...detail.position,
+              price: null,
+              currentPrice: null,
+              asOf: TARGET_REPORT_DAY,
+            },
+            targets: [attestedTargetRow(120)],
+          },
+        }
+        rerender(
+          <HoldingDetailPane
+            open
+            detail={missingPriceDetail}
+            portfolioTotalValue={93706.29}
+            onClose={() => {}}
+          />
+        )
+        await waitFor(() =>
+          expect(
+            within(screen.getByTestId('holding-drawer-valuation-grid')).getByText('3.21%')
+          ).toBeInTheDocument()
+        )
+        expect(
+          within(screen.getByTestId('holding-drawer-canonical-position-grid')).queryByText('$140')
+        ).not.toBeInTheDocument()
         expect(screen.queryAllByTestId('holding-target-distance')).toHaveLength(0)
         expect(document.body.textContent).not.toContain('距目標價')
       } finally {

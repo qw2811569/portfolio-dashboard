@@ -141,6 +141,58 @@ describe('lib HoldingsAggregateOnlyPanel · computeHoldingsAggregate', () => {
     expect(aggregate.totalReturnPct).toBeNull()
   })
 
+  it('uses prior-close denominator for today-mode return instead of today-value weighting', () => {
+    // 9901: 1000 shares 100 -> 110 (+10,000, +10%); 9902: 1020 shares 100 -> 90 (-10,200, -10%).
+    // Net today P&L = -200 over prior close 202,000 => -0.09901% (-0.10%), NOT +0.90%.
+    const tagged = [
+      {
+        code: '9901',
+        qty: 1000,
+        cost: 100,
+        price: 110,
+        value: 110000,
+        dayQuote: { day: '2026-12-29', current: true, price: 110, change: 10 },
+      },
+      {
+        code: '9902',
+        qty: 1020,
+        cost: 100,
+        price: 90,
+        value: 91800,
+        dayQuote: { day: '2026-12-29', current: true, price: 90, change: -10 },
+      },
+    ]
+    const fromQuotes = computeHoldingsAggregate(tagged, {
+      metricMode: 'today',
+      dailyReport: {
+        changes: [
+          { code: '9901', todayPnl: 10000, changePct: 10 },
+          { code: '9902', todayPnl: -10200, changePct: -10 },
+        ],
+      },
+    })
+    expect(fromQuotes.totalPnl).toBe(-200)
+    expect(fromQuotes.totalReturnPct).toBeCloseTo((-200 / 202000) * 100, 4)
+
+    const fromReportOnly = computeHoldingsAggregate(
+      [
+        { code: '9901', qty: 1000, cost: 100, price: 110, value: 110000 },
+        { code: '9902', qty: 1020, cost: 100, price: 90, value: 91800 },
+      ],
+      {
+        metricMode: 'today',
+        dailyReport: {
+          changes: [
+            { code: '9901', todayPnl: 10000, changePct: 10 },
+            { code: '9902', todayPnl: -10200, changePct: -10 },
+          ],
+        },
+      }
+    )
+    expect(fromReportOnly.totalPnl).toBe(-200)
+    expect(fromReportOnly.totalReturnPct).toBeCloseTo((-200 / 202000) * 100, 4)
+  })
+
   it('skips holdings with garbage numeric fields without throwing', () => {
     const aggregate = computeHoldingsAggregate([
       /** @type {any} */ ({ qty: 'foo', cost: 'bar' }),

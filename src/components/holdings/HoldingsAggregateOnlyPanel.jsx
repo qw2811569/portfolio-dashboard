@@ -3,7 +3,12 @@ import { createElement as h } from 'react'
 import { C, alpha } from '../../theme.js'
 import { Card } from '../common'
 import { toNullableNumber, roundForSignedDisplay } from '../../lib/numericUtils.js'
-import { hasDayQuote, isCashHolding, quoteDayWord } from '../../lib/dayValuation.js'
+import {
+  hasDayQuote,
+  isCashHolding,
+  quoteDayWord,
+  summarizeDayValuation,
+} from '../../lib/dayValuation.js'
 import { resolveHoldingGlanceMetric } from '../../lib/holdingsGlanceMetrics.js'
 import {
   hasMissingHoldingCost,
@@ -62,8 +67,8 @@ export function computeHoldingsAggregate(holdings, options = {}) {
   let missingCostCount = 0
   let dualMissingCount = 0
   let zeroCostCount = 0
-  let weightedPctSum = 0
-  let weightedPctValue = 0
+  let todayRetPnlSum = 0
+  let todayPriorValueSum = 0
   let hasAnyPnl = false
   let profitableCount = 0
   let losingCount = 0
@@ -138,20 +143,24 @@ export function computeHoldingsAggregate(holdings, options = {}) {
       // exclude a zero-cost holding's P&L from the cumulative-return numerator (see costedPnl decl)
       if (!zeroCost) costedPnl += resolvedPnl
     }
-    if (useTodayMetrics && metricPct != null && resolvedValue > 0) {
-      weightedPctSum += metricPct * resolvedValue
-      weightedPctValue += resolvedValue
+    if (useTodayMetrics && metricPnl != null && metricPct != null && resolvedValue > 0) {
+      todayRetPnlSum += metricPnl
+      todayPriorValueSum += resolvedValue - metricPnl
     }
   }
   // Same rule as dayValuation.js: cash alone does not make an unknown P&L 0.
   const nothingQuoted = missingPriceCount > 0 && quotedCount === 0
+  const hasDayQuoteRows = safeHoldings.some((row) => Boolean(row?.dayQuote))
+  const dayValuationRetPct =
+    useTodayMetrics && hasDayQuoteRows ? summarizeDayValuation(safeHoldings).today.todayRetPct : null
   const totalReturnPct = useTodayMetrics
-    ? weightedPctValue > 0
-      ? weightedPctSum / weightedPctValue
-      : // SWEEP-45: when no row carries a today % (metricPct), the value-weighted today return is
-        // UNKNOWN → null. The old `totalPnl / totalValue` fallback was scope-mismatched (totalPnl only
-        // summed rows with a today P&L, totalValue summed ALL priced rows) → a diluted fake today %.
-        null
+    ? (dayValuationRetPct ??
+      (todayPriorValueSum > 0
+        ? (todayRetPnlSum / todayPriorValueSum) * 100
+        : // SWEEP-45: when no row carries a today % (metricPct), the today return is
+          // UNKNOWN → null. The old `totalPnl / totalValue` fallback was scope-mismatched (totalPnl only
+          // summed rows with a today P&L, totalValue summed ALL priced rows) → a diluted fake today %.
+          null))
     : // SWEEP-44: cumulative return over the costed subset (costedPnl), NOT totalPnl — a zero-cost
       // holding's full P&L in the numerator over a denominator that excludes its 0 cost inflated the
       // return (e.g. a costed +20% book with one gifted holding read +1020%). null when no costed cost.

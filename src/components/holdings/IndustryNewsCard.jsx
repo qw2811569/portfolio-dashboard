@@ -105,6 +105,15 @@ export function IndustryNewsCard({
   const opinionChipRef = useRef(null)
   const tooltipRef = useRef(null)
   const total = items.length
+  const latestStaleDate = (() => {
+    if (total === 0 || items.some((item) => item.dayDelta >= 0)) return null
+    let newestIso = ''
+    for (const item of items) {
+      const candidate = String(item?.date || '').trim()
+      if (candidate && candidate > newestIso) newestIso = candidate
+    }
+    return formatAsOfMonthDay(newestIso)
+  })()
   // Audit Phase 3B (Qwen Phase 3 P1 R5) — pre-fix the chain
   // `Math.max(0, Number(droppedCount) || 0)` silently coerced
   // `NaN` (from a corrupt non-numeric `droppedCount`) into `0`,
@@ -197,7 +206,7 @@ export function IndustryNewsCard({
           marginBottom: 12,
         }}
       >
-        產業新聞 · {total} 則相關
+        產業新聞 · {total} 則相關{latestStaleDate ? ` · 新聞更新到 ${latestStaleDate}` : ''}
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>

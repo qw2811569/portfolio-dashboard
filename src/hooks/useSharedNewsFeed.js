@@ -1,5 +1,5 @@
 // @ts-check
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getHoldingDetailDisplayName } from '../lib/holdingDetailDossier.js'
 import { getRelatedStockCode } from '../lib/newsItemContract.js'
 import { buildIndustryNewsItemsFromNewsEvents } from '../lib/holdingIndustryNews.js'
@@ -33,6 +33,8 @@ export function useSharedNewsFeed({
   )
   const [adopted, setAdopted] = useState(null)
   const snapshot = adopted?.identity === identity.key ? adopted : null
+  const snapshotRef = useRef(snapshot)
+  snapshotRef.current = snapshot
   const events = useMemo(
     () => mergeSharedNewsEvents(newsEvents || EMPTY, snapshot),
     [newsEvents, snapshot]
@@ -62,7 +64,8 @@ export function useSharedNewsFeed({
       stockName: getHoldingDetailDisplayName({ holding, dossier, code: detailStockCode }),
       newsEvents: events,
     })
-    if (items.length === 0) void load()
+    const hasCurrentDayItem = items.some((item) => item.dayDelta >= 0)
+    if (items.length === 0 || (!snapshotRef.current && !hasCurrentDayItem)) void load()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- ticket=1128 reason=only drawer entry or request identity creates an extra demand, not event resolution or rerender
   }, [detailStockCode, identity, load])
   const displayNameByCode = useMemo(

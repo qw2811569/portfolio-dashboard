@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useAppRuntime } from '../../src/hooks/useAppRuntime.js'
 import { __resetHolding52wRangeCacheForTests } from '../../src/hooks/useHolding52wRange.js'
 import { __resetHoldingShareholdingCacheForTests } from '../../src/hooks/useHoldingShareholding.js'
+import { __resetNewsFeedRequestCacheForTests } from '../../src/lib/newsPanelHelpers.js'
 import HoldingsPanelChunk from '../../src/components/holdings/HoldingsPanelChunk.jsx'
 import {
   MARKET_PRICE_CACHE_KEY,
@@ -55,6 +56,7 @@ vi.mock('../../src/hooks/useAppRuntimeHelperCatalog.js', async (original) => {
 afterEach(() => {
   __resetHolding52wRangeCacheForTests()
   __resetHoldingShareholdingCacheForTests()
+  __resetNewsFeedRequestCacheForTests()
   cleanup()
   document.body.replaceChildren()
   vi.restoreAllMocks()
@@ -402,5 +404,88 @@ describe('B-fix-13 Section 2 full-page checks (H-17, H-2, P-7, P-16, P-17)', () 
     await tap(within(card).getByTestId('industry-news-expand'), 20)
     expect(card.textContent).toContain('12/17')
     expect(card.textContent).not.toContain('-7d')
+  })
+
+  it('P-17: fetches /api/news-feed on drawer open when localStorage only has a 7-day-old item and renders fresh news', async () => {
+    let feedCalls = 0
+    const staleItem = {
+      id: 'p17-stale',
+      title: '7 天前的舊聞',
+      detail: 'x',
+      date: '2026/12/17',
+      pubDate: '2026-12-17T09:00:00+08:00',
+      source: '測試報',
+      link: 'https://example.com/news/stale',
+      stocks: ['測試甲 9901'],
+      recordType: 'news',
+      status: 'tracking',
+    }
+    await openPages({
+      store: { 'news-events-v1': [staleItem] },
+      routes: async (u) => {
+        if (u.includes('/api/news-feed')) {
+          feedCalls += 1
+          return {
+            items: [
+              {
+                title: '測試甲 今日新消息',
+                link: 'https://example.com/news/today',
+                pubDate: '2026-12-24T09:00:00+08:00',
+                relatedStocks: [{ code: '9901', name: '測試甲' }],
+                source: '測試報',
+              },
+            ],
+            qualityPolicyMode: 'off',
+            coverage: { byStock: {} },
+            collectedAt: '2026-12-24T14:30:00Z',
+          }
+        }
+        return undefined
+      },
+    })
+
+    await tap(within(hold()).getByTestId('holdings-glance-spectrum-bar-9901'), 160)
+    const pane = document.querySelector('[data-testid^="holding-detail-pane"]')
+    const card = within(pane).getByTestId('industry-news-card')
+    expect(feedCalls).toBe(1)
+    expect(card.textContent).toContain('測試甲 今日新消息')
+    expect(card.textContent).not.toContain('新聞更新到 12/17')
+  })
+
+  it('P-17: shows latest stale date in header after fetching empty /api/news-feed when only 7-day-old news exists', async () => {
+    let feedCalls = 0
+    const staleItem = {
+      id: 'p17-stale-empty',
+      title: '7 天前的舊聞',
+      detail: 'x',
+      date: '2026/12/17',
+      pubDate: '2026-12-17T09:00:00+08:00',
+      source: '測試報',
+      link: 'https://example.com/news/stale',
+      stocks: ['測試甲 9901'],
+      recordType: 'news',
+      status: 'tracking',
+    }
+    await openPages({
+      store: { 'news-events-v1': [staleItem] },
+      routes: async (u) => {
+        if (u.includes('/api/news-feed')) {
+          feedCalls += 1
+          return {
+            items: [],
+            qualityPolicyMode: 'off',
+            coverage: { byStock: {} },
+            collectedAt: '2026-12-24T14:30:00Z',
+          }
+        }
+        return undefined
+      },
+    })
+
+    await tap(within(hold()).getByTestId('holdings-glance-spectrum-bar-9901'), 160)
+    const pane = document.querySelector('[data-testid^="holding-detail-pane"]')
+    const card = within(pane).getByTestId('industry-news-card')
+    expect(feedCalls).toBe(1)
+    expect(card.textContent).toContain('產業新聞 · 1 則相關 · 新聞更新到 12/17')
   })
 })

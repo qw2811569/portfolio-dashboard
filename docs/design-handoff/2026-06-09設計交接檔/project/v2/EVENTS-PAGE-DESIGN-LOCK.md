@@ -15,6 +15,13 @@ focus.upsideLabel 是距進場，使用entryPrice，沿用原語意，不套報�
 
 ## 契約 2 · 事件來源抓不到提示行
 
-當 `/api/event-calendar` 回傳的 `sourceStatus` 中有一個或多個來源 `status === 'failed'`（排除 FinMind 週日排程維護時段）時，`EventsPanel` 在 `資料狀態` 列正下方顯示一行中性狀態提示（`data-testid="events-source-status-notice"`、`role="status"`），沿用既有中性次要文字與邊框樣式（`.events-source-status-notice`）。
+當 `/api/event-calendar` 回傳每日快照缺漏／過期、`sourceStatus` 含 `failed` 或 `mops` 為 `not_checked`、或查詢視窗跨到尚未公布休市日的年份時，`EventsPanel` 在 `資料狀態` 列正下方顯示中性狀態提示（`data-testid="events-source-status-notice"`、`role="status"`），沿用既有中性次要文字與邊框樣式（`.events-source-status-notice`）。
 
-文案格式固定為：`今日部分來源抓不到：{來源名稱列表}，其餘事件照常顯示。` 僅列出使用者看得懂的來源名稱，不顯示原始錯誤訊息、HTTP 狀態碼或堆疊資訊。當所有來源皆為 `ok` 或 `empty`（或無失敗來源）時，不顯示此行。
+文案格式固定為：
+- 每日快照缺檔／壞檔／舊格式：`官方事件（除權息、CPI、央行、財政部）還沒收到，這裡只有固定行事曆。`
+- 每日快照過期（早於最近一個已過 16:30 的交易日）：`官方事件只更新到 {M/D}。`
+- 來源失敗（含部分失敗，例如 `FinMind 除權息（3 檔有 1 檔沒抓到）`；排除 FinMind 週日排程維護時段）：`{M/D} 有來源沒抓到：{來源名稱列表}，其餘事件照常顯示。`（日期取自快照或回應的台北日期，不寫死「今日」）
+- `mops` 為 `not_checked`：`法說會沒有自動查，請看公開資訊觀測站。`（附 `公開資訊觀測站` 外部連結）
+- 休市日曆未涵蓋年份：`{YYYY} 年的休市日還沒公布。`
+
+僅列出使用者看得懂的來源名稱，不顯示原始錯誤訊息、HTTP 狀態碼或堆疊資訊。當無缺漏、無過期、無失敗來源且無未涵蓋休市年份時，不顯示此行。

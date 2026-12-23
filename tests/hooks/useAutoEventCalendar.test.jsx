@@ -876,4 +876,88 @@ describe('hooks/useAutoEventCalendar.js', () => {
     })
     expect(JSON.stringify(state[1])).toBe(closedSnapshot)
   })
+
+  it('drops sold holdings from auto monthly-revenue events when a new refresh cycle replaces batch 0', () => {
+    let state = [
+      normalizeEventRecord({
+        id: 'rev-2027-01-11',
+        date: '2027-01-11',
+        eventDate: '2027-01-11',
+        type: 'revenue',
+        eventType: 'earnings',
+        source: 'auto-calendar',
+        title: '1/11 公布截止｜2026/12 月營收（遇假日順延）',
+        detail: '原定 1/10，遇假日順延至 1/11 公布截止 · 關注：台積電(2330)、鴻海(2317)',
+        stocks: ['2330', '2317'],
+        status: 'pending',
+        pred: 'up',
+        predReason: '看好營收',
+      }),
+    ]
+    const setNewsEvents = (updater) => {
+      state = typeof updater === 'function' ? updater(state) : updater
+    }
+
+    // 2317 was sold; new cycle batch 0 returns only 2330
+    mergeNewsEvents(
+      setNewsEvents,
+      [
+        normalizeEventRecord({
+          id: 'rev-2027-01-11',
+          date: '2027-01-11',
+          eventDate: '2027-01-11',
+          type: 'revenue',
+          eventType: 'earnings',
+          source: 'auto-calendar',
+          title: '1/11 公布截止｜2026/12 月營收（遇假日順延）',
+          detail: '原定 1/10，遇假日順延至 1/11 公布截止 · 關注：台積電(2330)',
+          stocks: ['2330'],
+          status: 'pending',
+          pred: 'neutral',
+        }),
+      ],
+      { replaceBatchStocks: true }
+    )
+
+    expect(state).toHaveLength(1)
+    expect(state[0].stocks.map((s) => String(s).match(/\d{4}/)?.[0])).toEqual(['2330'])
+    expect(state[0].detail).toContain('關注：台積電(2330)')
+    expect(state[0].detail).not.toContain('2317')
+    // User prediction still preserved
+    expect(state[0].pred).toBe('up')
+    expect(state[0].predReason).toBe('看好營收')
+  })
+
+  it('toggles loading state during fetchAutoEvents and records dailySnapshot metadata', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => ({
+        ok: true,
+        json: async () =>
+          String(url).includes('/api/event-calendar')
+            ? {
+                dailySnapshot: {
+                  status: 'stale',
+                  snapshotDate: '2026-12-16',
+                  expectedTradingDay: '2026-12-23',
+                },
+                sourceStatus: {
+                  mops: { status: 'not_checked', count: 0, label: 'MOPS 公告' },
+                },
+                events: [],
+              }
+            : { items: [] },
+      }))
+    )
+
+    const { result } = renderHook(() => useAutoEventCalendar({ setNewsEvents: vi.fn() }))
+    await act(async () => {
+      await result.current.fetchAutoEvents(['2330'])
+    })
+
+    const status = readEventCalendarSourceStatus()
+    expect(status.loading).toBe(false)
+    expect(status.dailySnapshot).toMatchObject({ status: 'stale', snapshotDate: '2026-12-16' })
+    expect(status.sourceStatus.mops.status).toBe('not_checked')
+  })
 })

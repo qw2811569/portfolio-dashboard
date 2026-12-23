@@ -1,5 +1,10 @@
 // @ts-check
-import { EMERGENCY_MARKET_CLOSURES, MARKET_CALENDAR_RECORDS } from './twse-holidays.js'
+import {
+  EMERGENCY_MARKET_CLOSURES,
+  MARKET_CALENDAR_RECORDS,
+  MARKET_CALENDAR_YEARS,
+  isMarketHoliday,
+} from './twse-holidays.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const TWSE_HOLIDAY_URL = 'https://www.twse.com.tw/zh/trading/holiday.html'
@@ -127,9 +132,80 @@ export function resolveNextTaiwanBusinessDay(
   return start
 }
 
+/**
+ * Return sorted years within `[today, today + lookaheadDays]` that are not yet
+ * covered by `MARKET_CALENDAR_YEARS` (e.g. querying into 2028 before TWSE publishes it).
+ * @param {Date | string} today
+ * @param {number} lookaheadDays
+ * @returns {number[]}
+ */
+export function findUncoveredHolidayYears(today, lookaheadDays) {
+  const { start, end } = getWindow(today, lookaheadDays)
+  if (!start || !end) return []
+  const covered = new Set(MARKET_CALENDAR_YEARS)
+  const startYear = Number.parseInt(start.slice(0, 4), 10)
+  const endYear = Number.parseInt(end.slice(0, 4), 10)
+  if (!Number.isFinite(startYear) || !Number.isFinite(endYear)) return []
+  const missing = []
+  for (let year = startYear; year <= endYear; year += 1) {
+    if (!covered.has(year)) missing.push(year)
+  }
+  return missing
+}
+
+function getTaipeiDateAndMinutes(now = new Date()) {
+  const date = now instanceof Date ? now : new Date(now)
+  if (Number.isNaN(date.getTime())) return { dateKey: '', minutes: -1 }
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Taipei',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(date)
+  const read = (type) => parts.find((part) => part.type === type)?.value || ''
+  const year = read('year')
+  const month = read('month')
+  const day = read('day')
+  const hourRaw = Number.parseInt(read('hour'), 10)
+  const hour = hourRaw === 24 ? 0 : hourRaw
+  const minute = Number.parseInt(read('minute'), 10)
+  if (!year || !month || !day || !Number.isFinite(hour) || !Number.isFinite(minute)) {
+    return { dateKey: '', minutes: -1 }
+  }
+  return { dateKey: `${year}-${month}-${day}`, minutes: hour * 60 + minute }
+}
+
+/**
+ * Latest TWSE trading day whose post-close window (16:30 Asia/Taipei) has passed.
+ * Used to judge whether a daily snapshot is stale without false alarms on weekends,
+ * national holidays, or the Lunar New Year closure.
+ * @param {Date | string} [now]
+ * @returns {string}
+ */
+export function resolveLatestCompletedTradingDayKey(now = new Date()) {
+  const { dateKey, minutes } = getTaipeiDateAndMinutes(now)
+  if (!dateKey) return ''
+  const isCompletedToday =
+    !isWeekendIso(dateKey) && !isMarketHoliday(dateKey) && minutes >= 16 * 60 + 30
+  if (isCompletedToday) return dateKey
+
+  let cursor = dateKey
+  for (let step = 0; step < 21; step += 1) {
+    const dt = new Date(`${cursor}T00:00:00.000Z`)
+    dt.setUTCDate(dt.getUTCDate() - 1)
+    cursor = dt.toISOString().slice(0, 10)
+    if (!isWeekendIso(cursor) && !isMarketHoliday(cursor)) return cursor
+  }
+  return dateKey
+}
+
 // Fed FOMC schedules, keyed by policy decision date (final day of meeting).
-// Source checked 2026-05-11:
-// https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+// 2027 schedule updated by the Federal Reserve on 2026-12-09 (checked 2026-12-23):
+// 1/26-27, 3/16-17, 4/27-28, 6/8-9, 7/27-28, 9/14-15, 10/26-27 (strategy meeting), 11/16-17.
+// Source: https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
 export const FOMC_ANCHORS_BY_YEAR = Object.freeze({
   2025: Object.freeze([
     { month: 1, day: 29 },
@@ -158,8 +234,7 @@ export const FOMC_ANCHORS_BY_YEAR = Object.freeze({
     { month: 6, day: 9 },
     { month: 7, day: 28 },
     { month: 9, day: 15 },
-    { month: 10, day: 27 },
-    { month: 12, day: 8 },
+    { month: 11, day: 17 },
   ]),
 })
 

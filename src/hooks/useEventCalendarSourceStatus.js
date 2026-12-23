@@ -1,6 +1,7 @@
 // @ts-check
 import { useEffect, useState } from 'react'
 import {
+  buildEventCalendarNotices,
   formatFailedEventSourcesNotice,
   readEventCalendarSourceStatus,
   subscribeEventCalendarSourceStatus,
@@ -8,7 +9,7 @@ import {
 
 /**
  * Subscribes to the latest `/api/event-calendar` source health report and exposes
- * a plain single-line notice when one or more sources failed to load.
+ * plain notices when snapshots are missing/stale, sources failed, or MOPS was unchecked.
  */
 export function useEventCalendarSourceStatus() {
   const [state, setState] = useState(() => readEventCalendarSourceStatus())
@@ -23,8 +24,16 @@ export function useEventCalendarSourceStatus() {
   return {
     sourceStatus: state.sourceStatus,
     finmindMaintenance: state.finmindMaintenance,
+    dailySnapshot: state.dailySnapshot,
+    asOfDate: state.asOfDate,
+    uncoveredHolidayYears: state.uncoveredHolidayYears,
+    loading: state.loading,
+    notices: buildEventCalendarNotices(state),
     failedNotice: formatFailedEventSourcesNotice(state.sourceStatus, {
       finmindMaintenance: state.finmindMaintenance,
+      dailySnapshot: state.dailySnapshot,
+      asOfDate: state.asOfDate,
+      uncoveredHolidayYears: state.uncoveredHolidayYears,
     }),
   }
 }

@@ -567,17 +567,60 @@ describe('components/EventsPanel', () => {
           calendarSourceStatus: {
             'dgbas-calendar': { status: 'ok', label: '主計總處' },
             'mof-calendar': { status: 'failed', label: '財政部', reason: 'http_503' },
-            mops: { status: 'failed', label: 'MOPS 公告', reason: 'timeout' },
+            'finmind-dividend': {
+              status: 'failed',
+              label: 'FinMind 除權息',
+              failedCount: 1,
+              totalCount: 3,
+              reason: 'failed:1/3',
+            },
+            mops: {
+              status: 'not_checked',
+              label: 'MOPS 公告',
+              link: 'https://mops.twse.com.tw/mops/web/t100sb07_1',
+            },
+            'market-holidays': { status: 'ok', count: 2, uncoveredYears: [2028] },
             'fsc-rss': { status: 'empty', label: '金管會' },
           },
+          calendarAsOfDate: '2026-12-25',
         })}
       />
     )
 
     const notice = screen.getByTestId('events-source-status-notice')
     expect(notice).toHaveAttribute('role', 'status')
-    expect(notice).toHaveTextContent('今日部分來源抓不到：財政部、MOPS 公告，其餘事件照常顯示。')
-    expect(notice.textContent).not.toMatch(/http_503|timeout|金管會|主計總處/)
+    expect(notice).toHaveTextContent(
+      '12/25 有來源沒抓到：財政部、FinMind 除權息（3 檔有 1 檔沒抓到），其餘事件照常顯示。'
+    )
+    expect(notice).toHaveTextContent('法說會沒有自動查，請看公開資訊觀測站。')
+    expect(notice).toHaveTextContent('2028 年的休市日還沒公布。')
+    expect(screen.getByRole('link', { name: '公開資訊觀測站' })).toHaveAttribute(
+      'href',
+      'https://mops.twse.com.tw/mops/web/t100sb07_1'
+    )
+    expect(notice.textContent).not.toMatch(/http_503|failed:1\/3|金管會|主計總處|今日部分來源/)
+
+    rerender(
+      <EventsPanel
+        {...buildProps({
+          calendarDailySnapshot: { status: 'missing', snapshotDate: null },
+        })}
+      />
+    )
+    expect(screen.getByTestId('events-source-status-notice')).toHaveTextContent(
+      '官方事件（除權息、CPI、央行、財政部）還沒收到，這裡只有固定行事曆。'
+    )
+
+    rerender(
+      <EventsPanel
+        {...buildProps({
+          calendarDailySnapshot: { status: 'stale', snapshotDate: '2026-12-16' },
+        })}
+      />
+    )
+    expect(screen.getByTestId('events-source-status-notice')).toHaveTextContent(
+      '官方事件只更新到 12/16。'
+    )
 
     rerender(
       <EventsPanel
@@ -591,5 +634,42 @@ describe('components/EventsPanel', () => {
     )
 
     expect(screen.queryByTestId('events-source-status-notice')).toBeNull()
+  })
+
+  it('shows 事件載入中 while loading and renders 月營收公布截止 on monthly revenue context block', () => {
+    const { rerender } = render(
+      <EventsPanel
+        {...buildProps({
+          filteredEvents: [],
+          calendarLoading: true,
+        })}
+      />
+    )
+    expect(screen.getByText('事件載入中')).toBeInTheDocument()
+    expect(screen.queryByText('接下來 30 天無重大事件')).toBeNull()
+
+    rerender(
+      <EventsPanel
+        {...buildProps({
+          calendarLoading: false,
+          filteredEvents: [
+            {
+              id: 'rev-2027-01-11',
+              date: '2027-01-11',
+              eventDate: '2027-01-11',
+              type: 'revenue',
+              eventType: 'earnings',
+              source: 'auto-calendar',
+              title: '1/11 公布截止｜2026/12 月營收（遇假日順延）',
+              stocks: ['2330'],
+              status: 'pending',
+              pred: 'neutral',
+            },
+          ],
+        })}
+      />
+    )
+    expect(screen.getByText(/月營收公布截止/)).toBeInTheDocument()
+    expect(screen.queryByText(/財報 \/ 法說窗口/)).toBeNull()
   })
 })

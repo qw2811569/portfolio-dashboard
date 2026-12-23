@@ -6,6 +6,7 @@ import { buildCanonicalEventSemanticKey } from '../lib/eventSemanticKey.js'
 import {
   beginEventCalendarSourceStatusCycle,
   recordEventCalendarSourceStatus,
+  setEventCalendarLoading,
 } from '../lib/eventCalendarSourceStatus.js'
 import { requestSharedNewsFeed } from '../lib/sharedNewsFeed.js'
 import { recordEventCalendarMaintenance } from '../lib/finmindMaintenanceNotice.js'
@@ -223,7 +224,7 @@ function isAutoCalendarManagedEvent(event) {
   return Boolean(source && source !== 'manual' && source !== 'user')
 }
 
-function mergeNewsEvents(setNewsEvents, normalized) {
+function mergeNewsEvents(setNewsEvents, normalized, { replaceBatchStocks = false } = {}) {
   if (normalized.length === 0) return
 
   setNewsEvents((prev) => {
@@ -273,13 +274,20 @@ function mergeNewsEvents(setNewsEvents, normalized) {
 
       const batchUnion = !nextIsNews && isBatchUnionSemanticKey(semanticKey)
       const mergedStocks = batchUnion
-        ? unionEventStocks(existing?.stocks, nextEvent?.stocks)
+        ? replaceBatchStocks
+          ? unionEventStocks([], nextEvent?.stocks)
+          : unionEventStocks(existing?.stocks, nextEvent?.stocks)
         : nextEvent.stocks
       const mergedDetail = batchUnion
         ? rebuildBatchUnionDetail(
             nextEvent?.detail || existing?.detail || '',
             semanticKey,
-            formatMergedHoldingSummary(extractHoldingLabels([existing, nextEvent], mergedStocks))
+            formatMergedHoldingSummary(
+              extractHoldingLabels(
+                replaceBatchStocks ? [nextEvent] : [existing, nextEvent],
+                mergedStocks
+              )
+            )
           )
         : nextEvent.detail
 
@@ -435,6 +443,7 @@ export function useAutoEventCalendar({
       const batches = codes.length > 0 ? chunkStockCodes(codes, batchSize) : [[]]
       const collected = []
       beginEventCalendarSourceStatusCycle()
+      setEventCalendarLoading(true)
       const feedEventsPromise = startNewsFeedEventsRequest({
         stockCodes: codes,
         scope: startedPortfolioId,
@@ -442,25 +451,34 @@ export function useAutoEventCalendar({
         logFailures,
       })
 
-      for (const batch of batches) {
-        // eslint-disable-next-line codebase-rules/no-component-trycatch -- legacy/2026-05-03
-        try {
-          const batchEvents = dedupeNormalizedEvents(
-            await fetchCalendarBatch({ stockCodes: batch, timeoutMs })
-          )
-          collected.push(...batchEvents)
-          mergeNewsEvents(guardedSetNewsEvents, batchEvents)
-        } catch (error) {
-          recordEventCalendarSourceStatus({
-            sourceStatus: { 'event-calendar': { status: 'failed', label: '事件行事曆' } },
-          })
-          if (logFailures) {
-            console.warn('自動事件行事曆載入失敗:', error)
+      try {
+        let replacedBatchStocks = false
+        for (let batchIndex = 0; batchIndex < batches.length; batchIndex += 1) {
+          const batch = batches[batchIndex]
+          // eslint-disable-next-line codebase-rules/no-component-trycatch -- legacy/2026-05-03
+          try {
+            const batchEvents = dedupeNormalizedEvents(
+              await fetchCalendarBatch({ stockCodes: batch, timeoutMs })
+            )
+            collected.push(...batchEvents)
+            mergeNewsEvents(guardedSetNewsEvents, batchEvents, {
+              replaceBatchStocks: !replacedBatchStocks,
+            })
+            replacedBatchStocks = true
+          } catch (error) {
+            recordEventCalendarSourceStatus({
+              sourceStatus: { 'event-calendar': { status: 'failed', label: '事件行事曆' } },
+            })
+            if (logFailures) {
+              console.warn('自動事件行事曆載入失敗:', error)
+            }
           }
         }
-      }
 
-      collected.push(...(await feedEventsPromise))
+        collected.push(...(await feedEventsPromise))
+      } finally {
+        setEventCalendarLoading(false)
+      }
 
       const normalized = dedupeNormalizedEvents(collected)
       if (normalized.length === 0) {

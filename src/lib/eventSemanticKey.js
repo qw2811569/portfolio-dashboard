@@ -146,6 +146,22 @@ export function buildCanonicalEventSemanticKey(event) {
     if (monthMatch) return `cpi:${monthMatch[1]}/${monthMatch[2]}`
   }
 
+  // DGBAS GDP: keyed by quarter/range token so date shifts (e.g. 2/26 -> 2/12) never duplicate.
+  if (id.startsWith('dgbas-gdp-advance-')) {
+    const tokenMatch =
+      title.match(/(\d{3}Q[1-4])/i) ||
+      id.replace(/^dgbas-gdp-advance-/i, '').match(/(\d{3}Q[1-4])/i)
+    if (tokenMatch) return `gdp-advance:${tokenMatch[1].toUpperCase()}`
+  }
+  if (id.startsWith('dgbas-gdp-final-')) {
+    const normalizedTitle = title.replace(/～/g, '~')
+    const normalizedId = id.replace(/^dgbas-gdp-final-/i, '').replace(/～/g, '~')
+    const tokenMatch =
+      normalizedTitle.match(/(\d{3}(?:Q[1-4]|年)?(?:~\d{3}(?:Q[1-4]|年))?)/i) ||
+      normalizedId.match(/(\d{3}(?:Q[1-4]|年)?(?:~\d{3}(?:Q[1-4]|年))?)/i)
+    if (tokenMatch) return `gdp-final:${tokenMatch[1].toUpperCase()}`
+  }
+
   if (id.startsWith('market-holiday-') || source === 'market-holidays') {
     if (date) return `holiday:${date}`
   }

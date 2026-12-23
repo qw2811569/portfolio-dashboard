@@ -12,7 +12,7 @@ import { groupEventCardsByWindow } from '../../lib/eventWindows.js'
 import { ALL_EVENTS_FILTER_LABEL, shouldCollapseEventByDefault } from '../../lib/eventTypeMeta.js'
 import { buildEventKey, resolveEventFeedMeta } from '../../lib/eventsPanelHelpers.js'
 import { getEventStockCodes } from '../../lib/eventUtils.js'
-import { formatFailedEventSourcesNotice } from '../../lib/eventCalendarSourceStatus.js'
+import { buildEventCalendarNotices } from '../../lib/eventCalendarSourceStatus.js'
 import { useEventCalendarSourceStatus } from '../../hooks/useEventCalendarSourceStatus.js'
 
 /**
@@ -31,11 +31,21 @@ export function EventsPanel({
   holdingCodes = [],
   holdings = [],
   calendarSourceStatus = null,
+  calendarDailySnapshot = null,
+  calendarAsOfDate = null,
+  calendarLoading = null,
 }) {
   const subscribedSourceStatus = useEventCalendarSourceStatus()
-  const failedSourceNotice = calendarSourceStatus
-    ? formatFailedEventSourcesNotice(calendarSourceStatus)
-    : subscribedSourceStatus.failedNotice
+  const isLoading =
+    typeof calendarLoading === 'boolean' ? calendarLoading : subscribedSourceStatus.loading
+  const statusNotices =
+    calendarSourceStatus || calendarDailySnapshot
+      ? buildEventCalendarNotices({
+          sourceStatus: calendarSourceStatus,
+          dailySnapshot: calendarDailySnapshot,
+          asOfDate: calendarAsOfDate,
+        })
+      : subscribedSourceStatus.notices
   const insiderViewMode = viewMode === 'insider-compressed' || viewMode === 'insider'
   const normalizedInsiderCodes = (Array.isArray(insiderStockCodes) ? insiderStockCodes : [])
     .map((code) => String(code || '').trim())
@@ -119,7 +129,7 @@ export function EventsPanel({
         updateAvailability: eventFeedMeta.updateAvailability,
       })
     ),
-    failedSourceNotice &&
+    statusNotices.length > 0 &&
       h(
         'div',
         {
@@ -127,7 +137,27 @@ export function EventsPanel({
           'data-testid': 'events-source-status-notice',
           role: 'status',
         },
-        failedSourceNotice
+        statusNotices.map((item, idx) =>
+          h(
+            'span',
+            { key: item.key || idx },
+            idx > 0 ? ' ' : '',
+            item.text,
+            item.linkText && item.linkHref
+              ? h(
+                  'a',
+                  {
+                    href: item.linkHref,
+                    target: '_blank',
+                    rel: 'noopener noreferrer',
+                    style: { color: 'inherit', textDecoration: 'underline' },
+                  },
+                  item.linkText
+                )
+              : null,
+            item.suffix || ''
+          )
+        )
       ),
     // Filter buttons
     h(EventsFilter, { filterType, setFilterType }),
@@ -139,10 +169,12 @@ export function EventsPanel({
       events: eventCards,
       summaryCount: operatingContext?.activeEventCount || eventCards.length,
       holdingCodes: resolvedHoldingCodes,
+      loading: isLoading,
     }),
 
-    // Events list — empty state
-    primaryCards.length === 0 &&
+    // Events list — empty state (suppress while initial calendar fetch is still in flight)
+    !isLoading &&
+      primaryCards.length === 0 &&
       informationalCards.length === 0 &&
       h(EmptyState, { resource: 'events' }),
 

@@ -7,7 +7,9 @@ import {
   buildFixedCalendarEvents,
   buildFomcEvents,
   buildMarketHolidayEvents,
+  findUncoveredHolidayYears,
   isTaiwanNationalHoliday,
+  resolveLatestCompletedTradingDayKey,
   resolveNextTaiwanBusinessDay,
 } from '../../src/lib/calendarFixedEvents.js'
 
@@ -40,8 +42,7 @@ describe('calendarFixedEvents', () => {
       '6/9',
       '7/28',
       '9/15',
-      '10/27',
-      '12/8',
+      '11/17',
     ])
   })
 
@@ -132,6 +133,19 @@ describe('calendarFixedEvents', () => {
         detail: expect.stringContaining('原定 11/14，遇假日順延至 11/15'),
       }),
     ])
+  })
+
+  it('detects uncovered 2028 holiday year and resolves latest completed trading day across holidays', () => {
+    expect(findUncoveredHolidayYears('2026-12-23', 45)).toEqual([])
+    expect(findUncoveredHolidayYears('2027-12-20', 45)).toEqual([2028])
+    // Before 16:30 on a trading day -> previous trading day
+    expect(resolveLatestCompletedTradingDayKey('2026-12-23T15:00:00+08:00')).toBe('2026-12-22')
+    // After 16:30 on a trading day -> same day
+    expect(resolveLatestCompletedTradingDayKey('2026-12-23T17:00:00+08:00')).toBe('2026-12-23')
+    // Sunday -> Friday
+    expect(resolveLatestCompletedTradingDayKey('2026-12-20T20:00:00+08:00')).toBe('2026-12-18')
+    // During 2027 Lunar New Year closure -> last trading day 2027-02-01
+    expect(resolveLatestCompletedTradingDayKey('2027-02-10T10:00:00+08:00')).toBe('2027-02-01')
   })
 
   // Silent-exhaustion drift guard (mirrors twse-holidays.test.js): FOMC_ANCHORS_COVERED_THROUGH

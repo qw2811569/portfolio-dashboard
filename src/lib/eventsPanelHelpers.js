@@ -10,6 +10,21 @@ import { getEventDateValue, getEventDayDistance } from './eventWindows.js'
 import { getEventStockCodes } from './eventUtils.js'
 import { selectEventLifecycleState } from './eventCountdown.js'
 import { countTradingDaysBetween } from './market.js'
+import { toNullableNumber } from './numericUtils.js'
+
+const OFFICIAL_FEED_SOURCES = new Set([
+  'dgbas-calendar',
+  'cbc-calendar',
+  'cbc-board',
+  'cbc-fx',
+  'cbc-news',
+  'fsc-rss',
+  'mof-calendar',
+  'twse-ex-rights',
+  'finmind-dividend',
+  'finmind-capital-reduction',
+  'preannouncements',
+])
 
 export const EVENT_TYPE_STYLE = Object.freeze({
   earnings: { color: C.textSec, background: alpha(C.charcoal, '08') },
@@ -133,9 +148,16 @@ export function getReviewMeta(event, { now = new Date(), lifecycle = null } = {}
 }
 
 export function resolveEventFeedMeta(events = [], now = new Date()) {
-  const states = (Array.isArray(events) ? events : [])
-    .filter((event) => event?.recordType !== 'news')
-    .map((event) => selectEventLifecycleState(event, now))
+  const nonNewsEvents = (Array.isArray(events) ? events : []).filter(
+    (event) => event?.recordType !== 'news'
+  )
+  const officialEvents = nonNewsEvents.filter((event) =>
+    OFFICIAL_FEED_SOURCES.has(String(event?.source || '').toLowerCase())
+  )
+  // Judge freshness from official snapshot-backed events when present so locally generated
+  // calendar events (FOMC, revenue, holidays) cannot mask a stale daily-events snapshot.
+  const basisEvents = officialEvents.length > 0 ? officialEvents : nonNewsEvents
+  const states = basisEvents.map((event) => selectEventLifecycleState(event, now))
   const resolvedTradingDay =
     states
       .map((state) => state.sourceAsOf)
@@ -232,15 +254,21 @@ export function extractPrimaryCode(event) {
   return getEventStockCodes(event)[0] || ''
 }
 
+function formatTrimmedDecimal(value, maxDecimals = 4) {
+  return value.toFixed(maxDecimals).replace(/\.?0+$/, '')
+}
+
 export function formatDividendSummary(event) {
-  const cashDividend = Number(event?.cashDividend)
-  const stockDividend = Number(event?.stockDividend)
+  const cashDividend = toNullableNumber(event?.cashDividend)
+  const stockDividend = toNullableNumber(event?.stockDividend)
   const labels = []
-  if (Number.isFinite(cashDividend) && cashDividend > 0) {
-    labels.push(`預計配息 ${cashDividend.toFixed(1)} 元 / 股`)
+  if (cashDividend != null && cashDividend > 0) {
+    labels.push(`預計配息 ${formatTrimmedDecimal(cashDividend, 4)} 元 / 股`)
   }
-  if (Number.isFinite(stockDividend) && stockDividend > 0) {
-    labels.push(`預計配股 ${stockDividend.toFixed(2)} 股 / 股`)
+  if (stockDividend != null && stockDividend > 0) {
+    labels.push(
+      `預計配股 ${formatTrimmedDecimal(stockDividend, 4)} 元（每千股配 ${formatTrimmedDecimal(stockDividend * 100, 2)} 股）`
+    )
   }
   if (labels.length > 0) return labels.join(' · ')
   return event?.detail || '持股當日價格會依參考價調整。'

@@ -310,67 +310,117 @@ describe('components/LogPanel', () => {
     ).toBeInTheDocument()
   })
 
-  it('keeps a valid-looking appended SELL as an audit event when local corroboration is empty', async () => {
-    const appendedSell = buildTradeLogEntry({
-      id: 'audit-only-sell',
-      action: 'SELL',
-      code: '3013',
-      name: '晟銘電',
-      qty: 10,
-      price: 99,
-    })
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({
-        entries: [buildAuditEntry(appendedSell)],
-        summary: {
-          portfolioId: 'me',
-          count: 1,
-          lastUpdatedAt: '2026-04-28T06:08:00.000Z',
-        },
-      }),
-    })
+  // A5: a device without a local log used to show only 「稽核事件」 for a record that
+  // holds the whole trade. The endpoint authorises the portfolio on read and write
+  // (api/trade-audit.js), and contract 4 of the page's design lock projects such a
+  // record into a trade row. The row says that it comes from the server record.
+  describe('A5: audit records on a device without a local log', () => {
+    const serveAudit = (entries) =>
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          entries,
+          summary: {
+            portfolioId: 'me',
+            count: entries.length,
+            lastUpdatedAt: '2026-04-28T06:08:00.000Z',
+          },
+        }),
+      })
 
-    render(<LogPanel tradeLog={[]} portfolioId="me" />)
+    it('shows side, quantity, price, stock and result from the audit content', async () => {
+      serveAudit([
+        buildAuditEntry(
+          buildTradeLogEntry({ id: 'audit-only-sell', action: '賣出', memo: '', source: undefined })
+        ),
+      ])
+      render(<LogPanel tradeLog={[]} portfolioId="me" />)
 
-    const row = await screen.findByTestId('trade-log-entry-button')
-    expect(row).toHaveAttribute('data-source', 'trade-audit')
-    expect(row).toHaveTextContent('稽核事件')
-    expect(row).not.toHaveTextContent('SELL')
-    expect(row).not.toHaveTextContent('3013')
-    expect(row).not.toHaveTextContent('晟銘電')
-    expect(row).not.toHaveTextContent('10 × $99')
-  })
+      const row = await screen.findByTestId('trade-log-entry-button')
+      expect(row).toHaveAttribute('data-source', 'trade-audit')
+      expect(row).toHaveTextContent('SELL')
+      expect(row).toHaveTextContent('3013')
+      expect(row).toHaveTextContent('晟銘電')
+      expect(row).toHaveTextContent('10 × $99')
+      expect(row).not.toHaveTextContent('稽核事件')
 
-  it('does not render an attacker-authored BUY from appended audit data without a local trade', async () => {
-    const attackerAuthoredTrade = buildTradeLogEntry({
-      id: 'attacker-authored-row',
-      action: 'BUY',
-      code: 'FAKE',
-      name: '偽造買單',
-      qty: 999,
-      price: 1,
-    })
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({
-        entries: [buildAuditEntry(attackerAuthoredTrade)],
-        summary: {
-          portfolioId: 'me',
-          count: 1,
-          lastUpdatedAt: '2026-04-28T06:08:00.000Z',
-        },
-      }),
+      const detail = screen.getByTestId('trade-log-detail')
+      expect(detail).toHaveTextContent('後台 AUDIT')
+      expect(detail).toHaveTextContent('這台裝置沒有這筆紀錄，內容來自後台稽核。')
+      expect(detail).toHaveTextContent('−$269')
+      expect(screen.getByText('累積實現損益').closest('.trade-log-stat')).toHaveTextContent('−$269')
     })
 
-    render(<LogPanel tradeLog={[]} portfolioId="me" />)
+    it('gives every trade of one record its own row', async () => {
+      const record = buildAuditEntry()
+      record.after.appendedTradeLogEntries = [
+        buildTradeLogEntry({ id: 'same', action: '買進', code: '2330', name: '台積電' }),
+        buildTradeLogEntry({ id: 'same', action: '賣出', code: '2317', name: '鴻海' }),
+      ]
+      serveAudit([record])
+      render(<LogPanel tradeLog={[]} portfolioId="me" />)
 
-    const row = await screen.findByTestId('trade-log-entry-button')
-    expect(row).toHaveTextContent('稽核事件')
-    expect(row).not.toHaveTextContent(/\bBUY\b/u)
-    expect(row).not.toHaveTextContent('FAKE')
-    expect(row).not.toHaveTextContent('偽造買單')
-    expect(row).not.toHaveTextContent('999 × $1')
+      expect(await screen.findAllByTestId('trade-log-entry-button')).toHaveLength(2)
+      expect(screen.getByTestId('trade-log-filter-buy')).toHaveTextContent('買 1')
+      expect(screen.getByTestId('trade-log-filter-sell')).toHaveTextContent('賣 1')
+
+      fireEvent.click(
+        within(screen.getByTestId('trade-log-list')).getByText('鴻海').closest('button')
+      )
+      expect(screen.getByTestId('trade-log-detail')).toHaveTextContent('鴻海')
+      expect(
+        screen
+          .getAllByTestId('trade-log-entry-button')
+          .filter((row) => row.getAttribute('aria-pressed') === 'true')
+      ).toHaveLength(1)
+    })
+
+    it('does not guess a side or a stock that the record does not hold', async () => {
+      const record = buildAuditEntry()
+      record.after.appendedTradeLogEntries = [
+        buildTradeLogEntry({ id: 'no-side', action: '', code: '2330', name: '台積電' }),
+        buildTradeLogEntry({ id: 'no-stock', code: '', name: '' }),
+        null,
+      ]
+      serveAudit([record])
+      render(<LogPanel tradeLog={[]} portfolioId="me" />)
+
+      const row = await screen.findByTestId('trade-log-entry-button')
+      expect(row).toHaveTextContent('稽核事件')
+      expect(row).toHaveTextContent('有 3 筆成交內容讀不出來')
+      expect(row).not.toHaveTextContent(/\bBUY\b/u)
+    })
+
+    // The app inserts a fixed correction into a fresh browser on start
+    // (applyTradeBackfillPatchesIfNeeded), so a new device never has an empty log.
+    it('does not take the correction the app inserts itself for a local log', async () => {
+      const correction = buildTradeLogEntry({ id: 'fix', patchId: 'fix-1', name: '補登' })
+      serveAudit([buildAuditEntry(buildTradeLogEntry({ code: '2317', name: '鴻海' }))])
+      render(<LogPanel tradeLog={[correction]} portfolioId="me" />)
+
+      const list = await screen.findByTestId('trade-log-list')
+      await waitFor(() => expect(within(list).getByText('鴻海')).toBeInTheDocument())
+      expect(within(list).getByText('補登')).toBeInTheDocument()
+      expect(screen.queryByTestId('trade-log-unlisted-audit')).not.toBeInTheDocument()
+    })
+
+    it('counts the server trades that a non-empty local log does not hold', async () => {
+      const localTrade = buildTradeLogEntry({ id: 'local', code: '2330', name: '台積電' })
+      const record = buildAuditEntry(localTrade)
+      record.after.appendedTradeLogEntries = [
+        localTrade,
+        buildTradeLogEntry({ id: 'elsewhere', code: '2317', name: '鴻海' }),
+      ]
+      serveAudit([record])
+      render(<LogPanel tradeLog={[localTrade]} portfolioId="me" />)
+
+      expect(await screen.findByTestId('trade-log-unlisted-audit')).toHaveTextContent(
+        '後台另有 1 筆成交不在這台裝置的日誌裡，沒有列出，也沒算進累積損益。'
+      )
+      expect(
+        within(screen.getByTestId('trade-log-list')).queryByText('鴻海')
+      ).not.toBeInTheDocument()
+    })
   })
 
   it('does not mix stale backend audit entries into the current local trade log', async () => {

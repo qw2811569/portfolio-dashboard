@@ -649,10 +649,16 @@ walk-back 的 window-exhausted／invalid-request／read-error／invalid-snapshot
 ### 契約 13 · 固定格式收盤分析與無金鑰手動 AI 按鈕（PD wave 2 · 2026-12-23 · 候選修訂，待獨立簽）
 
 - 當目前選中或最新可顯示的報告帶有 `reportFormat: 'fixed'`（固定格式，無 AI、無預測）時，`DailyReportStateRouter` 必須切到 `variant = 'fixed'`（`data-daily-state="fixed"`），交由 `FixedClosingReportView` 直接渲染共用的 `FixedMarketNoteBlocks`，**不得**進入 legacy AI 結論卡、**不得**套用 AI 專用準確性閘門、**不得**合成買賣建議（`holdingActions` 維持空陣列）。
-- 固定格式收盤頁固定顯示清楚標籤「固定格式（無 AI，無預測）」與「這份沒有預測」，並保留：資料日與確認階段（`t0-preliminary` 收盤版 / `t1-confirmed` 確認版）、封存日期切換、PDF／列印輸出（當天只有確認版能匯出，過往日報不限），以及手動用 AI 分析按鈕。
+- `fixed` 是第六種 variant。契約 9.1（「歷史命中率」按鈕）、契約 10（不承諾）、契約 11（過期提示）照樣適用。9.3 的「無法評分」在固定格式改寫「這份沒有預測」。9.2 的 FinMind 確認、10.4 的「且須有 AI 內容」不套用在固定格式。`waiting` 優先於 `fixed`。合規壓縮時不列封存日期。
+- 固定格式收盤頁固定顯示清楚標籤「固定格式（無 AI，無預測）」，並保留：資料日與確認階段（`t0-preliminary` 收盤版 / `t1-confirmed` 確認版）、封存日期切換、PDF／列印輸出（當天只有確認版能匯出，過往日報不限），以及手動用 AI 分析按鈕。「收盤版」「確認版」的字用 `--ink-soft`，只用邊框區分，不用綠色。
+- 固定字：
+  - 標題「{M/D} 收盤分析」，下面一行「已含 {日期} 盤後籌碼」（沒到齊加「（{a}/{b} 檔）」）或「{日期} 收盤版」，再一行「產生時間：{時間}」。
+  - 按鈕：「輸出 PDF」「產生 PDF 中…」「手動用 AI 分析」「執行 AI 分析中…」。封存標「分析歷史」，最多 14 份。
+  - 失敗：「目前無法輸出 PDF，請稍後再試。」「這份固定格式報告缺少區塊內容。」
+  - 命中率歷史：狀態「初步 · 固定格式（無預測）」或「已確認 · 固定格式（無預測）」，第二行「固定格式（無 AI），不列入命中率平均」。
 - 手動 AI 分析按鈕按下去若後端回傳 `503` / `code: 'AI_NOT_CONFIGURED'`（未設定 AI 金鑰）：
   - 前端立即停止轉圈，**不得**重試 fallback、**不得**覆寫或清空目前顯示的報告、**不得**寫入 `analysis-history`、**不得**把舊報告當成新結果顯示。
-  - 按鈕下方與提示訊息直接寫明「目前未設定 AI 金鑰，無法執行手動 AI 分析。」。
+  - 固定格式頁在按鈕下方和提示訊息都寫「目前未設定 AI 金鑰，無法執行手動 AI 分析。」；其他畫面只有提示訊息。
 - `DailyHitRateHistory` 與 `DailyHitRateChart` 遇到 `source === 'fixed-no-prediction'` 的紀錄時，顯示「這份沒有預測」，**不得**寫成「0%」、**不得**算進平均分母。
 - PDF／列印（`daily-print-render.js`）遇到 `reportFormat === 'fixed'` 時，P8 顯示固定格式摘要與「這份收盤分析為固定格式，沒有預測與命中率」，**不得**出現「由 AI 補上」或「資料累積中」。列印只印這份報告的數字；沒有資料來源的句子不印。
 - Test lock：`tests/components/reports/fixedClosingReport.test.jsx`。

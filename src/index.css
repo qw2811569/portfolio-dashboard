@@ -7756,12 +7756,12 @@ textarea {
   background: var(--bone-soft, #fafafa);
 }
 .fixed-closing-badge.is-confirmed {
-  border-color: rgba(60, 122, 109, 0.32);
-  color: var(--accent, #2e6b5e);
+  border-color: rgba(11, 18, 14, 0.24);
+  color: var(--ink-soft, #2a312e);
 }
 .fixed-closing-badge.is-preliminary {
   border-color: rgba(200, 136, 74, 0.4);
-  color: var(--cta-soft, #a0662a);
+  color: var(--ink-soft, #2a312e);
 }
 .fixed-closing-title {
   margin: 4px 0 0;

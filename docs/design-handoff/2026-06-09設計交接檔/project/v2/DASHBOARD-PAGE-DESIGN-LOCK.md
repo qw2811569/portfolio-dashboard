@@ -52,7 +52,7 @@ The pct number color follows the same palette (pos → cta, neg → cta-soft).
 > 持倉看板是盤後工具：hero **禁止**用 client 時鐘印「剛剛更新 · HH:MM」假裝即時，必須標 close 資料的 as-of 交易日。週末 / 盤中 / 假日仍顯示「上一個完整交易日」。
 > resolved date 來源 = `marketPriceCache.marketDate || marketPriceSync.marketDate`；server-today freshness 基準來源 = `/api/twse` 回傳的 `marketPriceSync.serverToday`。真零歷史（無 cache）時退化為純「資料已更新」不印日期，**不得退回 today**。
 
-Hard rule: hero status 顯示 `資料已更新 · 截至 M/D 收盤`（resolved 交易日的 `<AsOfLabel>`）；當 normalized `resolvedTradingDay < serverToday`（顯示的收盤日比 server 當天**舊**）且兩者都存在時，`<AsOfLabel isFallback>` 顯示 `· 停在前一交易日`。**禁止**出現 `資料剛剛更新` 或任何 client-clock `HH:MM` 時戳。資料待補時用 `資料待補 N 檔`。
+Hard rule: hero status 顯示 `資料已更新 · 截至 M/D 收盤`（盤中寫「截至 M/D 盤中」）（resolved 交易日的 `<AsOfLabel>`）；當 normalized `resolvedTradingDay < serverToday`（顯示的收盤日比 server 當天**舊**）且兩者都存在時，`<AsOfLabel isFallback>` 顯示 `· 停在前一交易日`。**禁止**出現 `資料剛剛更新` 或任何 client-clock `HH:MM` 時戳。資料待補時用 `資料待補 N 檔`。
 
 **Selector**: `[data-testid="dashboard-hero-status"]` — 斷言 caption 含 `截至 M/D`、fallback fixture 含 `停在前一交易日`，且**不含** `資料剛剛更新`（`tests/design-fidelity/dashboard.test.jsx`）。
 

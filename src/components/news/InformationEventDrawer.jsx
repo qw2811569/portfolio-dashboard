@@ -11,6 +11,7 @@ import {
   getTimelineDayLabel,
   isGenericSystemEvent,
 } from '../../lib/newsTimelineHelpers.js'
+import { sanitizeHref } from '../../lib/safeHref.js'
 import { renderChip } from './NewsChip.jsx'
 
 const lbl = {
@@ -111,7 +112,8 @@ export function InformationEventDrawer({
     event.detail ||
     (viewMode === 'insider-compressed'
       ? '這則事件已壓縮成組合層級資訊，只保留情境脈絡，不提供個股買賣建議。'
-      : '這則事件會交給收盤分析判讀，不在情報頁直接下操作結論。')
+      : '這則沒有摘要。')
+  const safeLink = sanitizeHref(event.raw?.link || event.link)
 
   const pane = h(
     'div',
@@ -278,7 +280,18 @@ export function InformationEventDrawer({
               color: TOKENS.ink,
             },
           },
-          event.title
+          safeLink
+            ? h(
+                'a',
+                {
+                  className: 'news-original-link',
+                  href: safeLink,
+                  target: '_blank',
+                  rel: 'noopener noreferrer',
+                },
+                event.title
+              )
+            : event.title
         ),
         h(
           'div',
@@ -350,23 +363,22 @@ export function InformationEventDrawer({
             },
           },
           h('div', { style: { ...lbl, color: C.textSec, marginBottom: 12 } }, '下一步'),
-          h(
-            'p',
-            {
-              style: {
-                margin: 0,
-                // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
-                fontSize: 14,
-                // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
-                lineHeight: 1.75,
-                color: TOKENS.charcoal,
-                fontFamily: TOKENS.fontBody,
+          viewMode === 'insider-compressed' &&
+            h(
+              'p',
+              {
+                style: {
+                  margin: 0,
+                  // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                  fontSize: 14,
+                  // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                  lineHeight: 1.75,
+                  color: TOKENS.charcoal,
+                  fontFamily: TOKENS.fontBody,
+                },
               },
-            },
-            viewMode === 'insider-compressed'
-              ? '保持組合層級觀察，收盤分析只做合規敘事與資料完整性提醒。'
-              : '先留在情報脈絡，等收盤分析用完整資料判斷是否需要驗證事件或更新論述。'
-          ),
+              '保持組合層級觀察，收盤分析只做合規敘事與資料完整性提醒。'
+            ),
           h(
             Button,
             // eslint-disable-next-line react-hooks/refs -- ticket=#1057 reason=h props carry an event handler; navigation ref is written only on click

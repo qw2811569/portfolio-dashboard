@@ -205,3 +205,18 @@ export function getNewsItemType(item = {}) {
 export function isCountableNewsItem(item) {
   return getNewsItemType(item) !== NEWS_ITEM_TYPE.SYSTEM_REMINDER
 }
+
+// Feed items without a description used to be saved with this generated sentence. Saved events still
+// carry it, so readers drop it; it was never a summary of the article.
+const GENERATED_SUMMARY = /聚焦 .*，適合交給 Daily 做下一步影響判讀。$/u
+
+/**
+ * Real summary text of an item, or '' when there is none.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function readNewsSummary(value) {
+  const text = String(value || '').trim()
+  return GENERATED_SUMMARY.test(text) ? '' : text
+}

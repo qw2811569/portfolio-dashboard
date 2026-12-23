@@ -21,6 +21,7 @@ import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { Button } from '../common'
 import { AsOfLabel, formatAsOfMonthDay } from '../common/AsOfLabel.jsx'
 import { classifyNewsPriority, inferImpact } from '../../lib/newsPanelHelpers.js'
+import { sanitizeHref } from '../../lib/safeHref.js'
 import { booleanSortKey, roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.js'
 import {
   NEWS_ITEM_TYPE,
@@ -294,18 +295,21 @@ function timelineEventToStreamItem(event, priceChangePctByCode = {}) {
       ? [{ code: '市場', pct: '', tone: fallbackTone }]
       : codes.map(tickerForCode)
   const genericSystemEvent = event.genericSystemEvent === true || isGenericSystemEvent(event)
+  const day =
+    event?.date instanceof Date ? `${event.date.getMonth() + 1}/${event.date.getDate()}` : ''
+  const clock = Number.isFinite(event?.time) ? formatTimelineTime(event.time) : ''
   return {
     ...(raw && typeof raw === 'object' ? raw : {}),
     raw,
     stockCodes: codes,
     tickers,
-    time: `${formatTimelineTime(event.time)} · ${event.source || '事件資料'}`,
+    dayOffset: event.dayOffset,
+    clockTime: event.time,
+    time: [[day, clock].filter(Boolean).join(' '), event.source || '事件資料']
+      .filter(Boolean)
+      .join(' · '),
     headline: event?.title || '未命名事件',
-    body:
-      event?.detail ||
-      (marketContext
-        ? '這則市場事件可能影響整體持倉。建議：放進今日儀式確認影響。'
-        : `你持倉 ${codes[0]} 與這則事件相關。建議：放進今日儀式確認影響。`),
+    body: event?.detail || '',
     marketContext,
     genericSystemEvent,
     itemType: getNewsItemType({ ...raw, genericSystemEvent }),
@@ -379,6 +383,28 @@ function dedupeStreamItemsByNormalizedLink(items = []) {
   return output
 }
 
+// Older items stay reachable in a folded group.
+const RECENT_DAYS = 3
+
+/**
+ * Stream order: what already happened, newest first; then upcoming events, nearest first; then system
+ * reminders. The timeline view keeps its own ascending order.
+ */
+function compareStreamItems(left, right) {
+  const reminder =
+    booleanSortKey(left.genericSystemEvent) - booleanSortKey(right.genericSystemEvent)
+  if (reminder !== 0) return reminder
+  const upcoming = booleanSortKey(left.dayOffset > 0) - booleanSortKey(right.dayOffset > 0)
+  if (upcoming !== 0) return upcoming
+  const direction = left.dayOffset > 0 ? 1 : -1
+  if (left.dayOffset !== right.dayOffset) return (left.dayOffset - right.dayOffset) * direction
+  // Items of the same day without a known time go after the timed ones.
+  const leftTimed = Number.isFinite(left.clockTime)
+  const rightTimed = Number.isFinite(right.clockTime)
+  if (leftTimed && rightTimed) return (left.clockTime - right.clockTime) * direction
+  return booleanSortKey(rightTimed) - booleanSortKey(leftTimed)
+}
+
 /**
  * @param {{
  *   filteredEvents?: any[],
@@ -407,10 +433,7 @@ function buildStreamItems({
   })
     .map((event) => timelineEventToStreamItem(event, priceChangePctByCode))
     .filter(Boolean)
-    .sort(
-      (left, right) =>
-        booleanSortKey(left.genericSystemEvent) - booleanSortKey(right.genericSystemEvent)
-    )
+    .sort(compareStreamItems)
 
   return dedupeStreamItemsByNormalizedLink(eventItems)
 }
@@ -615,6 +638,97 @@ function CanonicalNewsStream({
     const rawPct = priceChangePctByCode?.[code]
     return toNullableNumber(rawPct) != null ? deriveTickerTone(rawPct) : 'neutral'
   }
+  const articles = items.map((item, index) => {
+    const itemKey = item.id || item.headline || `${item.time}-${index}`
+    // B-015 R2 (Codex R1 P1): apply the priority tier on the
+    // PRODUCTION canonical stream (not just the legacy
+    // `NewsFeedCard`). Compute per-item from the raw event
+    // payload + current holdingCodes scope.
+    const itemForClassifier = item.raw || item
+    const itemImpact = inferImpact(itemForClassifier)
+    const priorityTier = classifyNewsPriority(itemForClassifier, itemImpact, holdingCodes)
+    // The link is an untrusted feed value: only a script-safe scheme becomes an anchor.
+    const safeLink = sanitizeHref(item.link || item.raw?.link)
+    return (
+      <article
+        className="news-canonical-stream-item news-stream-fade-up"
+        data-delay={index}
+        data-priority-tier={priorityTier}
+        key={`${item.time}-${item.headline}-${index}`}
+        style={{
+          '--fade-delay': `${index * 80}ms`,
+          // B-015 R2: tier-driven visual weight inline so the
+          // production stream gets the same visual contract as
+          // the legacy card path.
+          borderLeft:
+            priorityTier === 'holding' ? `4px solid ${TOKENS.cta}` : '4px solid transparent',
+          paddingLeft: 12,
+          opacity: priorityTier === 'noise' ? 0.65 : 1,
+        }}
+      >
+        <div className="news-canonical-stream-meta">
+          {item.tickers.map(({ code, pct, tone }) => (
+            <span className={`num news-canonical-ticker is-${tone}`} key={code}>
+              {[code, pct].filter(Boolean).join(' ')}
+            </span>
+          ))}
+          {promptIncludedEventIds.has(getDailyPromptEventId(item.raw || item)) ? (
+            <span className="news-canonical-auto-label">✓ 已納入收盤分析</span>
+          ) : null}
+          <span className="news-canonical-time">{item.time}</span>
+        </div>
+        <h2 className="news-canonical-stream-title">
+          {item.genericSystemEvent ? <span className="generic-chip">系統提醒</span> : null}
+          {safeLink ? (
+            <a href={safeLink} target="_blank" rel="noopener noreferrer">
+              {item.headline}
+            </a>
+          ) : (
+            item.headline
+          )}
+        </h2>
+        {item.body ? (
+          <p
+            className={`news-canonical-stream-body${item.genericSystemEvent ? ' is-generic' : ''}`}
+          >
+            {item.body}
+          </p>
+        ) : null}
+        <div className="news-canonical-stream-actions">
+          <Button
+            onClick={() => onNavigateDaily(item)}
+            style={{
+              marginTop: 18,
+              background: TOKENS.cta,
+              border: `1px solid ${alpha(TOKENS.cta, '40')}`,
+              color: TOKENS.bone,
+              textTransform: 'none',
+            }}
+          >
+            {item.genericSystemEvent ? '查看收盤分析' : '查看收盤分析中的影響'}
+          </Button>
+          {isMobile && ctaBannerDismissed ? (
+            <span className="info-cta-tooltip-wrap">
+              <button
+                type="button"
+                className="ui-btn info-cta-help"
+                aria-label="查看說明"
+                onClick={() => setTooltipKey((current) => (current === itemKey ? '' : itemKey))}
+              >
+                ?
+              </button>
+              {tooltipKey === itemKey ? (
+                <span className="info-cta-tooltip">{INFO_CTA_BANNER_COPY}</span>
+              ) : null}
+            </span>
+          ) : null}
+        </div>
+      </article>
+    )
+  })
+  const isOlder = (_article, index) => items[index].dayOffset < -RECENT_DAYS
+  const older = articles.filter(isOlder)
+  const recent = articles.filter((article, index) => !isOlder(article, index))
   return (
     <div className="news-canonical-stream" data-testid="news-layout">
       <div className="news-canonical-count-badge">共 {countableItemCount} 則情報</div>
@@ -638,84 +752,16 @@ function CanonicalNewsStream({
           )}
         </div>
       )}
-      {items.map((item, index) => {
-        const itemKey = item.id || item.headline || `${item.time}-${index}`
-        // B-015 R2 (Codex R1 P1): apply the priority tier on the
-        // PRODUCTION canonical stream (not just the legacy
-        // `NewsFeedCard`). Compute per-item from the raw event
-        // payload + current holdingCodes scope.
-        const itemForClassifier = item.raw || item
-        const itemImpact = inferImpact(itemForClassifier)
-        const priorityTier = classifyNewsPriority(itemForClassifier, itemImpact, holdingCodes)
-        return (
-          <article
-            className="news-canonical-stream-item news-stream-fade-up"
-            data-delay={index}
-            data-priority-tier={priorityTier}
-            key={`${item.time}-${item.headline}-${index}`}
-            style={{
-              '--fade-delay': `${index * 80}ms`,
-              // B-015 R2: tier-driven visual weight inline so the
-              // production stream gets the same visual contract as
-              // the legacy card path.
-              borderLeft:
-                priorityTier === 'holding' ? `4px solid ${TOKENS.cta}` : '4px solid transparent',
-              paddingLeft: 12,
-              opacity: priorityTier === 'noise' ? 0.65 : 1,
-            }}
-          >
-            <div className="news-canonical-stream-meta">
-              {item.tickers.map(({ code, pct, tone }) => (
-                <span className={`num news-canonical-ticker is-${tone}`} key={code}>
-                  {[code, pct].filter(Boolean).join(' ')}
-                </span>
-              ))}
-              {promptIncludedEventIds.has(getDailyPromptEventId(item.raw || item)) ? (
-                <span className="news-canonical-auto-label">✓ 已納入收盤分析</span>
-              ) : null}
-              <span className="news-canonical-time">{item.time}</span>
-            </div>
-            <h2 className="news-canonical-stream-title">
-              {item.genericSystemEvent ? <span className="generic-chip">系統提醒</span> : null}
-              {item.headline}
-            </h2>
-            <p
-              className={`news-canonical-stream-body${item.genericSystemEvent ? ' is-generic' : ''}`}
-            >
-              {item.body}
-            </p>
-            <div className="news-canonical-stream-actions">
-              <Button
-                onClick={() => onNavigateDaily(item)}
-                style={{
-                  marginTop: 18,
-                  background: TOKENS.cta,
-                  border: `1px solid ${alpha(TOKENS.cta, '40')}`,
-                  color: TOKENS.bone,
-                  textTransform: 'none',
-                }}
-              >
-                {item.genericSystemEvent ? '查看收盤分析' : '查看收盤分析中的影響'}
-              </Button>
-              {isMobile && ctaBannerDismissed ? (
-                <span className="info-cta-tooltip-wrap">
-                  <button
-                    type="button"
-                    className="ui-btn info-cta-help"
-                    aria-label="查看說明"
-                    onClick={() => setTooltipKey((current) => (current === itemKey ? '' : itemKey))}
-                  >
-                    ?
-                  </button>
-                  {tooltipKey === itemKey ? (
-                    <span className="info-cta-tooltip">{INFO_CTA_BANNER_COPY}</span>
-                  ) : null}
-                </span>
-              ) : null}
-            </div>
-          </article>
-        )
-      })}
+      {items.length > 0 && recent.length === 0 ? (
+        <p className="news-canonical-stream-body">最近三天沒有持倉相關新聞。</p>
+      ) : null}
+      {recent}
+      {older.length > 0 ? (
+        <details className="news-canonical-older" data-testid="news-older-group">
+          <summary>較早 {older.length} 則</summary>
+          {older}
+        </details>
+      ) : null}
     </div>
   )
 }

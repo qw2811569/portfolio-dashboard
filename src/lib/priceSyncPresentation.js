@@ -65,9 +65,16 @@ export function priceSyncAttemptMessage(attempt) {
     : APP_TOAST_MESSAGES.priceSyncUnconfirmed(attempt.requestedCodes.length)
 }
 
-export function priceSyncGateMessage(reason, outcome) {
-  if (reason === 'before-close') return APP_TOAST_MESSAGES.priceSyncBeforeClose
-  if (reason === 'market-closed') return APP_TOAST_MESSAGES.priceSyncMarketClosed
+export function priceSyncGateMessage(reason, outcome, cachedMarketDate = null) {
+  const dateLabel = formatAsOfMonthDay(cachedMarketDate)
+  if (reason === 'before-close')
+    return dateLabel && typeof APP_TOAST_MESSAGES.priceSyncBeforeCloseWithDate === 'function'
+      ? APP_TOAST_MESSAGES.priceSyncBeforeCloseWithDate(dateLabel)
+      : APP_TOAST_MESSAGES.priceSyncBeforeClose
+  if (reason === 'market-closed')
+    return dateLabel && typeof APP_TOAST_MESSAGES.priceSyncMarketClosedWithDate === 'function'
+      ? APP_TOAST_MESSAGES.priceSyncMarketClosedWithDate(dateLabel)
+      : APP_TOAST_MESSAGES.priceSyncMarketClosed
   if (reason === 'no-tracked-codes') return APP_TOAST_MESSAGES.priceSyncNoTrackedCodes
   if (reason === 'already-synced')
     return outcome?.status === 'failed'

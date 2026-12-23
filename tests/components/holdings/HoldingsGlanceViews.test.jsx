@@ -305,4 +305,89 @@ describe('components/holdings/HoldingsGlanceViews', () => {
     expect(footer).toHaveTextContent('已知損益—')
     expect(footer.textContent || '').not.toMatch(/市值\$0|損益\+0/)
   })
+
+  it('B-3 expanded: agate footer sums only day-quoted holdings, labels 只算有報價的, and keeps stale row price + date', () => {
+    render(
+      <HoldingsGlanceViews
+        viewMode="agate"
+        holdings={[
+          {
+            code: '2330',
+            name: '測試甲',
+            qty: 100,
+            cost: 80,
+            price: 100,
+            asOf: '2026-12-23',
+            type: '股票',
+            dayQuote: { day: '2026-12-23', current: true, price: 100, change: 5 },
+          },
+          {
+            code: '2317',
+            name: '測試乙',
+            qty: 100,
+            cost: 80,
+            price: 150,
+            asOf: '2026-12-18',
+            type: '股票',
+            dayQuote: { day: '2026-12-23', current: false, price: null, change: null },
+          },
+        ]}
+        metricMode="cumulative"
+      />
+    )
+
+    const footer = screen.getByTestId('holdings-glance-agate-footer')
+    expect(footer).toHaveTextContent('已定價 1/2 檔 · 只算有報價的')
+    expect(footer).toHaveTextContent('已知市值$10,000')
+    expect(footer).toHaveTextContent('已知損益+$2,000')
+    expect(footer.textContent || '').not.toContain('25,000')
+    expect(footer.textContent || '').not.toContain('9,000')
+
+    const staleRow = screen.getByTestId('holdings-glance-agate-row-2317')
+    expect(staleRow).toHaveTextContent('15,000')
+    expect(staleRow).toHaveTextContent('12/18')
+  })
+
+  it('B-3 expanded: agate today mode footer sums only day-quoted rows and notes 只算有報價的', () => {
+    render(
+      <HoldingsGlanceViews
+        viewMode="agate"
+        holdings={[
+          {
+            code: '2330',
+            name: '測試甲',
+            qty: 100,
+            cost: 80,
+            price: 100,
+            asOf: '2026-12-23',
+            type: '股票',
+            dayQuote: { day: '2026-12-23', current: true, price: 100, change: 5 },
+          },
+          {
+            code: '2317',
+            name: '測試乙',
+            qty: 100,
+            cost: 80,
+            price: 150,
+            asOf: '2026-12-18',
+            type: '股票',
+            dayQuote: { day: '2026-12-23', current: false, price: null, change: null },
+          },
+        ]}
+        dailyReport={{
+          changes: [
+            { code: '2330', todayPnl: 500, changePct: 5.26 },
+            { code: '2317', todayPnl: 900, changePct: 6.38 },
+          ],
+        }}
+        metricMode="today"
+      />
+    )
+
+    const footer = screen.getByTestId('holdings-glance-agate-footer')
+    expect(footer).toHaveTextContent('已定價 1/2 檔 · 只算有報價的')
+    expect(footer).toHaveTextContent('已知市值$10,000')
+    expect(footer).toHaveTextContent('已知損益+$500')
+    expect(footer.textContent || '').not.toContain('1,400')
+  })
 })

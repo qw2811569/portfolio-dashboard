@@ -2264,4 +2264,77 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
       )
     })
   })
+
+  describe('B-3 drawer weight share with unquoted holdings', () => {
+    it('shows — for an unquoted holding even when stored price > 0 (never 209.6%)', () => {
+      renderPane(
+        {
+          ...canonicalDetail,
+          code: '2330',
+          displayName: '甲',
+          position: {
+            code: '2330',
+            name: '甲',
+            qty: 1000,
+            cost: 150,
+            price: 200,
+            value: 200000,
+            dayQuote: { day: '2026-12-24', current: false, price: null, change: null },
+          },
+        },
+        { portfolioTotalValue: 95_400, hasUnquotedHoldings: true }
+      )
+      expect(screen.getByTestId('holding-drawer-canonical-weight')).toHaveTextContent('佔總部位 —')
+      expect(screen.getByTestId('holding-drawer-canonical-weight').textContent).not.toContain('209.6')
+    })
+
+    it('appends 只算有報價的 for a quoted holding when portfolio has unquoted holdings', () => {
+      renderPane(
+        {
+          ...canonicalDetail,
+          code: '2317',
+          displayName: '乙',
+          position: {
+            code: '2317',
+            name: '乙',
+            qty: 1000,
+            cost: 90,
+            price: 100,
+            value: 100000,
+            dayQuote: { day: '2026-12-24', current: true, price: 100, change: 1 },
+          },
+        },
+        { portfolioTotalValue: 1_700_000, hasUnquotedHoldings: true }
+      )
+      expect(screen.getByTestId('holding-drawer-canonical-weight')).toHaveTextContent(
+        '佔總部位 5.9%（只算有報價的）'
+      )
+    })
+
+    it('omits the note when every holding is quoted', () => {
+      renderPane(
+        {
+          ...canonicalDetail,
+          code: '2317',
+          displayName: '乙',
+          position: {
+            code: '2317',
+            name: '乙',
+            qty: 1000,
+            cost: 90,
+            price: 100,
+            value: 100000,
+            dayQuote: { day: '2026-12-24', current: true, price: 100, change: 1 },
+          },
+        },
+        { portfolioTotalValue: 1_700_000, hasUnquotedHoldings: false }
+      )
+      expect(screen.getByTestId('holding-drawer-canonical-weight')).toHaveTextContent(
+        '佔總部位 5.9%'
+      )
+      expect(screen.getByTestId('holding-drawer-canonical-weight').textContent).not.toContain(
+        '只算有報價的'
+      )
+    })
+  })
 })

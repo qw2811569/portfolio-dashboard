@@ -8,7 +8,7 @@ import { API_ENDPOINTS } from '../lib/apiEndpoints.js'
 import { summarizeTodayPnlCoverage } from '../lib/dailyPnlAggregate.js'
 import { formatHoldingDisplayValue, getHoldingDisplayMetric } from '../lib/holdingDisplayMetrics.js'
 import { roundForSignedDisplay, toNullableNumber } from '../lib/numericUtils.js'
-import { formatTaipeiClockHHMM } from '../lib/datetime.js'
+import { formatTaipeiClockHHMM, normalizeTradingDayKey } from '../lib/datetime.js'
 import { APP_STATUS_MESSAGES } from '../lib/appMessages.js'
 import {
   MAX_AUTO_RETRY_COUNT,
@@ -627,6 +627,33 @@ function buildAnalysisTraceSnapshot({
  *   intentionally so default `() => {}` placeholders don't fight call sites that
  *   pass actual setters/data. Runtime has duck-typing guards (typeof checks).
  */
+/**
+ * Strip daily change fields from quotes older than the package's trading day, so manual daily
+ * analysis never folds a stale session's move into today's P&L. Undated legacy maps pass through.
+ */
+export function maskStaleQuoteChanges(priceMap, packageDay = null) {
+  if (!priceMap || typeof priceMap !== 'object') return priceMap
+  const entries = Object.entries(priceMap)
+  const datedDays = entries
+    .map(([, quote]) => normalizeTradingDayKey(quote?.asOf))
+    .filter(Boolean)
+  if (datedDays.length === 0) return priceMap
+  const targetDay = [normalizeTradingDayKey(packageDay), ...datedDays]
+    .filter(Boolean)
+    .sort()
+    .at(-1)
+  return Object.fromEntries(
+    entries.map(([code, quote]) => {
+      if (!quote || typeof quote !== 'object') return [code, quote]
+      const ownDay = normalizeTradingDayKey(quote.asOf)
+      if (!ownDay || (targetDay && ownDay < targetDay)) {
+        return [code, { ...quote, change: null, changePct: null }]
+      }
+      return [code, quote]
+    })
+  )
+}
+
 export function useDailyAnalysisWorkflow({
   analyzing = false,
   setAnalyzing = () => {},
@@ -808,7 +835,7 @@ export function useDailyAnalysisWorkflow({
         recordTimedStep(traceSteps, 'quoteSync', runStartMs, quoteSyncStartMs)
         const changes = buildDailyChanges({
           holdings,
-          priceMap,
+          priceMap: maskStaleQuoteChanges(priceMap, dailyConfirmationMarketDate),
           resolveHoldingPrice,
           getHoldingUnrealizedPnl,
           getHoldingReturnPct,

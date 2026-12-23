@@ -361,7 +361,7 @@ describe('NAV-HEADER contract 10 · 18 main rows, synthetic 2026 dates', () => {
     identity(outcome)
     if (id === '6') expect(current.marketPriceSync.marketDate.replaceAll('-', '')).toBe('20261012')
   })
-  it('row 2 · load ping, forced read, loading snapshot and new settled date', async () => {
+  it('row 2 · B-1 pre-close Header click keeps cached 10/8 close without overwriting', async () => {
     clock('2026-10-12T10:00:00+08:00')
     seed()
     mount()
@@ -369,23 +369,10 @@ describe('NAV-HEADER contract 10 · 18 main rows, synthetic 2026 dates', () => {
     assertStatus('已同步 10/11 10:00 · 收盤價截至 10/8')
     expect(fallback.fetchMarketQuotesWithDegradedFallback).not.toHaveBeenCalled()
     expect(notices).toHaveLength(0)
-    const hold = deferred(),
-      actual = fallback.fetchMarketQuotesWithDegradedFallback.getMockImplementation()
-    fallback.fetchMarketQuotesWithDegradedFallback.mockImplementation(async (...args) => {
-      await hold.promise
-      return actual(...args)
-    })
-    act(() => {
-      fireEvent.click(screen.getByRole('button', { name: '同步收盤價' }))
-    })
-    assertStatus('已同步 10/11 10:00 · 收盤價截至 10/8', null, true)
-    await act(async () => {
-      hold.resolve()
-      await Promise.resolve()
-    })
-    assertStatus('已同步 10/12 10:00 · 收盤價截至 10/8', '✅ 收盤價已同步（2 檔）')
-    expect(JSON.parse(stored.get(MARKET_SYNC_BUDGET_KEY)).attempts).toBe(1)
-    identity('success', CODES, true)
+    await click()
+    assertStatus('已同步 10/11 10:00 · 收盤價截至 10/8', '⚠️ 收盤後才更新，現在顯示 10/8 收盤')
+    expect(fallback.fetchMarketQuotesWithDegradedFallback).not.toHaveBeenCalled()
+    expect(stored.has(MARKET_SYNC_BUDGET_KEY)).toBe(false)
   })
   it('row 4b · silent weekday holiday only pings', async () => {
     clock('2026-10-09T14:00:00+08:00')
@@ -480,7 +467,7 @@ describe('NAV-HEADER contract 10 · 18 main rows, synthetic 2026 dates', () => {
       identity(kind === 'reject' ? 'failed' : kind, CODES, true)
     }
   )
-  it('row 11b · forced Header waits for real ping then starts exactly one price read', async () => {
+  it('row 11b · B-1 pre-close Header click keeps cached 10/8 close after pending ping with zero price reads', async () => {
     clock('2026-10-12T10:00:00+08:00')
     seed()
     mount()
@@ -496,24 +483,13 @@ describe('NAV-HEADER contract 10 · 18 main rows, synthetic 2026 dates', () => {
     })
     assertStatus('已同步 10/11 10:00 · 收盤價截至 10/8')
     expect(current.priceRead).toBe(before)
-    const hold = deferred(),
-      actual = fallback.fetchMarketQuotesWithDegradedFallback.getMockImplementation()
-    fallback.fetchMarketQuotesWithDegradedFallback.mockImplementation(async (...args) => {
-      await hold.promise
-      return actual(...args)
-    })
     await act(async () => {
       blockedPing.resolve()
       await silent
     })
-    assertStatus('已同步 10/11 10:00 · 收盤價截至 10/8', null, true)
-    await act(async () => {
-      hold.resolve()
-    })
-    assertStatus('已同步 10/12 10:00 · 收盤價截至 10/8', '✅ 收盤價已同步（2 檔）')
-    expect(JSON.parse(stored.get(MARKET_SYNC_BUDGET_KEY)).attempts).toBe(1)
-    expect(fallback.fetchMarketQuotesWithDegradedFallback).toHaveBeenCalledTimes(1)
-    identity('success', CODES, true)
+    assertStatus('已同步 10/11 10:00 · 收盤價截至 10/8', '⚠️ 收盤後才更新，現在顯示 10/8 收盤')
+    expect(stored.has(MARKET_SYNC_BUDGET_KEY)).toBe(false)
+    expect(fallback.fetchMarketQuotesWithDegradedFallback).not.toHaveBeenCalled()
   })
   it.each([
     ['same', CODES, '收盤價截至 10/12'],
@@ -645,12 +621,12 @@ describe('required producer subcases and channels', () => {
   it.each([
     [
       '2026-10-12T10:00:00+08:00',
-      '⚠️ 收盤價僅在台北時間 13:35 後同步',
+      '⚠️ 收盤後才更新，現在顯示 10/8 收盤',
       '已同步 10/11 10:00 · 收盤價截至 10/8',
     ],
     [
       '2026-10-09T14:00:00+08:00',
-      '⚠️ 非交易日，本次未重新抓取',
+      '⚠️ 非交易日，收盤後才更新，現在顯示 10/7 收盤',
       '已同步 10/7 14:00 · 收盤價截至 10/7 · 停在前一交易日',
     ],
   ])('rows 2/4b · nonforced API gate at %s', async (time, message, label) => {

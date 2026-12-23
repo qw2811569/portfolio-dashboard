@@ -1971,4 +1971,158 @@ describe('components/HoldingsTable', () => {
       expect(row.textContent || '').toContain('現價 1,810')
     })
   })
+
+  describe('B-3 market value weight with unquoted holdings', () => {
+    it('shows — for unquoted holdings (even with stored price > 0) and notes 只算有報價的 for quoted holdings summing to 100%', () => {
+      mockMatchMedia(false)
+      // 20 holdings × 100,000 each; 3 unquoted (stored price still > 0), 17 quoted (total = 1,700,000)
+      const twenty = Array.from({ length: 20 }, (_, index) => {
+        const current = index < 17
+        return {
+          code: String(2001 + index),
+          name: `股${index + 1}`,
+          qty: 1000,
+          cost: 90,
+          price: 100,
+          value: 100000,
+          dayQuote: {
+            day: '2026-12-24',
+            current,
+            price: current ? 100 : null,
+            change: current ? 1 : null,
+          },
+        }
+      })
+
+      render(
+        <HoldingsTableHarness holdings={twenty} portfolioTotalValue={1_700_000} dossierByCode={new Map()} />
+      )
+
+      // Expand a quoted holding (2001)
+      const quotedExpanded = screen.getByTestId('holding-editorial-expanded-2001')
+      expect(quotedExpanded.querySelector('.holdings-canonical-market-weight')?.textContent).toBe('5.9%')
+      expect(quotedExpanded.textContent).toContain('只算有報價的')
+
+      // Expand an unquoted holding (2018)
+      fireEvent.click(screen.getByTestId('holding-row-2018'))
+      const unquotedExpanded = screen.getByTestId('holding-editorial-expanded-2018')
+      expect(unquotedExpanded.querySelector('.holdings-canonical-market-weight')?.textContent).toBe('—')
+      expect(unquotedExpanded.textContent).not.toContain('只算有報價的')
+
+      // Exact weights across the 17 quoted rows sum to 100%
+      const sumQuoted = twenty
+        .filter((item) => item.dayQuote.current)
+        .reduce((sum, item) => sum + ((item.qty * item.dayQuote.price) / 1_700_000) * 100, 0)
+      expect(sumQuoted).toBeCloseTo(100, 6)
+    })
+
+    it('shows — instead of 209.6% when the largest of 3 holdings has no day quote', () => {
+      mockMatchMedia(false)
+      const three = [
+        {
+          code: '2330',
+          name: '甲',
+          qty: 1000,
+          cost: 150,
+          price: 200,
+          value: 200000,
+          dayQuote: { day: '2026-12-24', current: false, price: null, change: null },
+        },
+        {
+          code: '2317',
+          name: '乙',
+          qty: 1000,
+          cost: 40,
+          price: 47.7,
+          value: 47700,
+          dayQuote: { day: '2026-12-24', current: true, price: 47.7, change: 0.7 },
+        },
+        {
+          code: '2454',
+          name: '丙',
+          qty: 100,
+          cost: 400,
+          price: 477,
+          value: 47700,
+          dayQuote: { day: '2026-12-24', current: true, price: 477, change: 7 },
+        },
+      ]
+
+      render(
+        <HoldingsTableHarness holdings={three} portfolioTotalValue={95_400} dossierByCode={new Map()} />
+      )
+
+      fireEvent.click(screen.getByTestId('holding-row-2330'))
+      const unquotedExpanded = screen.getByTestId('holding-editorial-expanded-2330')
+      expect(unquotedExpanded.querySelector('.holdings-canonical-market-weight')?.textContent).toBe('—')
+      expect(unquotedExpanded.textContent).not.toContain('209.6')
+
+      // 2317 sorts first by code and is expanded by default
+      const quotedExpanded = screen.getByTestId('holding-editorial-expanded-2317')
+      expect(quotedExpanded.querySelector('.holdings-canonical-market-weight')?.textContent).toBe('50.0%')
+      expect(quotedExpanded.textContent).toContain('只算有報價的')
+    })
+
+    it('omits 只算有報價的 when every holding has a day quote', () => {
+      mockMatchMedia(false)
+      render(
+        <HoldingsTableHarness
+          holdings={[
+            {
+              code: '2330',
+              name: '甲',
+              qty: 1000,
+              cost: 500,
+              price: 960,
+              value: 960000,
+              dayQuote: { day: '2026-12-24', current: true, price: 960, change: 4 },
+            },
+          ]}
+          portfolioTotalValue={960_000}
+          dossierByCode={new Map()}
+        />
+      )
+      const expanded = screen.getByTestId('holding-editorial-expanded-2330')
+      expect(expanded.querySelector('.holdings-canonical-market-weight')?.textContent).toBe('100.0%')
+      expect(expanded.textContent).not.toContain('只算有報價的')
+    })
+
+    it('keeps showing the stale price and date for an unquoted row while weight stays —', () => {
+      mockMatchMedia(false)
+      render(
+        <HoldingsTableHarness
+          holdings={[
+            {
+              code: '2317',
+              name: '乙',
+              qty: 100,
+              cost: 80,
+              price: 150,
+              asOf: '2026-12-18',
+              value: 15000,
+              dayQuote: { day: '2026-12-23', current: false, price: null, change: null },
+            },
+            {
+              code: '2330',
+              name: '甲',
+              qty: 100,
+              cost: 80,
+              price: 100,
+              asOf: '2026-12-23',
+              value: 10000,
+              dayQuote: { day: '2026-12-23', current: true, price: 100, change: 5 },
+            },
+          ]}
+          portfolioTotalValue={10_000}
+          dossierByCode={new Map()}
+        />
+      )
+      const row = screen.getByTestId('holding-row-2317')
+      expect(row.textContent || '').toContain('現價 150')
+      expect(row.textContent || '').toContain('12/18')
+      const expanded = screen.getByTestId('holding-editorial-expanded-2317')
+      expect(expanded.querySelector('.holdings-canonical-market-weight')?.textContent).toBe('—')
+      expect(expanded.textContent || '').toContain('12/18')
+    })
+  })
 })

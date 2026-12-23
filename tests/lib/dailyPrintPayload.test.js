@@ -1440,4 +1440,71 @@ describe('dailyPrintPayload · v2 handoff §3.7 bridge', () => {
       })
     })
   })
+
+  describe('B-3 expanded: day-quoted-only topHolding, industryAllocation, weightPct, and totalVal', () => {
+    const TWO_HOLDINGS = [
+      {
+        code: '2330',
+        name: '測試甲',
+        industry: '半導體',
+        qty: 100,
+        cost: 80,
+        price: 100,
+        value: 10000,
+        dayQuote: { day: '2026-12-23', current: true, price: 100, change: 5 },
+      },
+      {
+        code: '2317',
+        name: '測試乙',
+        industry: '電子',
+        qty: 100,
+        cost: 80,
+        price: 150,
+        value: 15000,
+        dayQuote: { day: '2026-12-23', current: false, price: null, change: null },
+      },
+    ]
+
+    it('pickTopHolding skips unquoted holdings so stale 15,000 never exceeds 10,000 total (150%)', () => {
+      const top = pickTopHolding(TWO_HOLDINGS, 10000)
+      expect(top?.code).toBe('2330')
+      expect(top?.value).toBe(10000)
+      expect(top?.weightPct).toBeCloseTo(100, 5)
+    })
+
+    it('buildIndustryAllocation excludes unquoted holdings from value, pricedCount, and weightPct', () => {
+      const rows = buildIndustryAllocation(
+        TWO_HOLDINGS,
+        [
+          { code: '2330', todayPnl: 500 },
+          { code: '2317', todayPnl: 900 },
+        ],
+        10000
+      )
+      const semi = rows.find((row) => row.industry === '半導體')
+      const elec = rows.find((row) => row.industry === '電子')
+      expect(semi).toMatchObject({ pricedCount: 1, value: 10000, weightPct: 100, todayPnl: 500 })
+      expect(elec).toMatchObject({ pricedCount: 0, value: null, weightPct: null, todayPnl: null })
+    })
+
+    it('normalizeDailyPrintPayload uses only day-quoted totalVal and sets stale row weightPct to null', () => {
+      const payload = normalizeDailyPrintPayload({
+        dailyReport: {
+          id: 'd-b3',
+          date: '2026-12-23',
+          totalTodayPnl: 500,
+          changes: [
+            { code: '2330', name: '測試甲', price: 100, changePct: 5.26, todayPnl: 500 },
+            { code: '2317', name: '測試乙', price: 150, changePct: 6.38, todayPnl: 900 },
+          ],
+        },
+        holdings: TWO_HOLDINGS,
+      })
+      expect(payload.totalVal).toBe(10000)
+      expect(payload.topHolding?.code).toBe('2330')
+      expect(payload.topHolding?.weightPct).toBeCloseTo(100, 5)
+      expect(payload.changes.find((row) => row.code === '2330')?.weightPct).toBeCloseTo(100, 5)
+      expect(payload.changes.find((row) => row.code === '2317')?.weightPct).toBeNull()
+    })
+  })
 })

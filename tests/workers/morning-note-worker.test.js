@@ -12,7 +12,10 @@ import {
 import { writeChipsSnapshot } from '../../api/_lib/chips-snapshot-store.js'
 import { writeClosePrices } from '../../api/_lib/close-price-store.js'
 import { writeDailyEventsSnapshot } from '../../api/_lib/daily-events-store.js'
-import { listMorningNotePortfolioKeys } from '../../api/_lib/morning-note.js'
+import {
+  listMorningNotePortfolioKeys,
+  MORNING_NOTE_PORTFOLIOS,
+} from '../../api/_lib/morning-note.js'
 import { writeNewsFeed } from '../../api/_lib/news-feed-store.js'
 import { writeValuationSnapshot } from '../../api/_lib/valuation-store.js'
 import { readDayValuation } from '../../src/lib/dayValuation.js'
@@ -402,5 +405,51 @@ describe('morning-note-worker (fixed format, no AI)', () => {
     })
     expect(mondayResult.status).toBe('fresh')
     expect(mondayResult.portfolios.me.dataDate).toBe('2026-12-24')
+  })
+
+  it('discloses walked-back close day and fails when non-owner holdings file is corrupt or degraded', async () => {
+    await seedCompleteStore()
+    // Remove 12/22 close so morning note walks back to 12/21
+    await rm(path.join(tempDir, 'close-price', `${PREV_TRADING_DAY}.json`))
+    await writeClosePrices(
+      PREV_PREV_TRADING_DAY,
+      buildClosePayload(PREV_PREV_TRADING_DAY, SAMPLE_CLOSES)
+    )
+    const walked = await generateMorningNoteSnapshot({
+      now: RUN_NOW,
+      logger: { info: vi.fn(), warn: vi.fn() },
+    })
+    expect(walked.status).toBe('stale')
+    const missing = walked.portfolios.me.blocks.find((b) => b.id === 'missing').items
+    expect(missing[0]).toBe('缺少 12/22 收盤價，改用 12/21 收盤。')
+
+    // Restore 12/22 close and test non-owner policyId path + corrupt + degraded
+    await writeClosePrices(PREV_TRADING_DAY, buildClosePayload(PREV_TRADING_DAY, SAMPLE_CLOSES))
+    const otherKey = listMorningNotePortfolioKeys().find((key) => key !== 'me')
+    const policyId = MORNING_NOTE_PORTFOLIOS[otherKey].policyId
+    const policyDir = path.join(tempDir, 'portfolios', policyId, 'holdings')
+    fs.mkdirSync(policyDir, { recursive: true })
+    fs.writeFileSync(path.join(policyDir, 'latest.json'), '{broken', 'utf8')
+
+    const brokenSnap = await runMorningNoteWorker({
+      now: RUN_NOW,
+      logger: { info: vi.fn(), warn: vi.fn() },
+    })
+    expect(brokenSnap.status).toBe('failed')
+    expect(brokenSnap.portfolios[otherKey].staleStatus).toBe('failed')
+    expect(brokenSnap.portfolios[otherKey].staleReasons).toContain('holdings_unreadable')
+
+    fs.writeFileSync(
+      path.join(policyDir, 'latest.json'),
+      JSON.stringify({ degraded: true, holdings: [] }),
+      'utf8'
+    )
+    const degradedSnap = await runMorningNoteWorker({
+      now: RUN_NOW,
+      logger: { info: vi.fn(), warn: vi.fn() },
+    })
+    expect(degradedSnap.status).toBe('failed')
+    expect(degradedSnap.portfolios[otherKey].staleStatus).toBe('failed')
+    expect(degradedSnap.portfolios[otherKey].staleReasons).toContain('holdings_unreadable')
   })
 })

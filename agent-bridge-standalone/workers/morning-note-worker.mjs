@@ -44,6 +44,8 @@ const INSIDER_BUY_SELL_RE =
   /(操作建議|買進|買入|賣出|加碼|減碼|停損|出場|布局|進場|調節|續抱|buy|sell|trim|rebalance|exit|action)/iu
 const KNOWN_FAILURE_REASONS = Object.freeze([
   'holdings_missing',
+  'holdings_unreadable',
+  'unknown_portfolio',
   'close_prices_missing',
   'invalid_target_date',
   'ai_generation_failed',
@@ -657,16 +659,21 @@ export async function buildMorningNotePortfolioArtifact(
   if (!loaded.ok) {
     const isOwner = portfolioKey === MORNING_NOTE_PORTFOLIOS.me.snapshotKey
     const staleStatus = !isOwner && loaded.failureCode === 'holdings_missing' ? 'missing' : 'failed'
+    const message =
+      loaded.failureCode === 'close_prices_missing'
+        ? '缺少收盤價資料，無法產生晨報'
+        : loaded.failureCode === 'holdings_unreadable'
+          ? '持股資料無法讀取或已降級，無法產生晨報'
+          : loaded.failureCode === 'unknown_portfolio'
+            ? '無法辨識投組代號，無法產生晨報'
+            : '缺少持股資料，無法產生晨報'
     return buildMorningNoteFallbackNote({
       portfolioKey,
       marketDate,
       date,
       staleStatus,
       reason: loaded.failureCode,
-      message:
-        loaded.failureCode === 'close_prices_missing'
-          ? '缺少收盤價資料，無法產生晨報'
-          : '缺少持股資料，無法產生晨報',
+      message,
       generatedAt,
       source: 'fixed-morning-note',
     })
@@ -676,6 +683,7 @@ export async function buildMorningNotePortfolioArtifact(
     kind: 'morning',
     dataDate: loaded.dataDate,
     closeDate: loaded.closeDate,
+    expectedDataDate: loaded.expectedDataDate,
     complianceMode: loaded.complianceMode,
     holdings: loaded.holdings,
     holdingsLastChangedDate: loaded.holdingsLastChangedDate,

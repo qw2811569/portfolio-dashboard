@@ -672,4 +672,68 @@ describe('components/EventsPanel', () => {
     expect(screen.getByText(/月營收公布截止/)).toBeInTheDocument()
     expect(screen.queryByText(/財報 \/ 法說窗口/)).toBeNull()
   })
+
+  it('aligns 資料狀態 badge/date with dailySnapshot and adapts missing notice when prior official events remain', () => {
+    const { rerender } = render(
+      <EventsPanel
+        {...buildProps({
+          calendarDailySnapshot: { status: 'fresh', snapshotDate: '2026-12-24' },
+          filteredEvents: [],
+        })}
+      />
+    )
+    expect(screen.getByText('最新')).toBeInTheDocument()
+    expect(screen.getByText('事件來源 截至 12/24')).toBeInTheDocument()
+
+    rerender(
+      <EventsPanel
+        {...buildProps({
+          calendarDailySnapshot: { status: 'stale', snapshotDate: '2026-12-22' },
+          filteredEvents: [],
+        })}
+      />
+    )
+    expect(screen.getByText('偏舊')).toBeInTheDocument()
+    expect(screen.getByText('事件來源 截至 12/22')).toBeInTheDocument()
+
+    rerender(
+      <EventsPanel
+        {...buildProps({
+          calendarDailySnapshot: { status: 'missing', snapshotDate: null },
+          filteredEvents: [],
+        })}
+      />
+    )
+    expect(screen.getByText('待補')).toBeInTheDocument()
+    expect(screen.queryByText(/事件來源 截至/)).toBeNull()
+    expect(screen.getByTestId('events-source-status-notice')).toHaveTextContent(
+      '官方事件（除權息、CPI、央行、財政部）還沒收到，這裡只有固定行事曆。'
+    )
+
+    rerender(
+      <EventsPanel
+        {...buildProps({
+          calendarDailySnapshot: { status: 'missing', snapshotDate: null },
+          filteredEvents: [
+            {
+              id: 'twse-ex-rights-2330-2026-12-28',
+              date: '2026-12-28',
+              eventDate: '2026-12-28',
+              source: 'twse-ex-rights',
+              eventType: 'ex-dividend',
+              recordType: 'event',
+              title: '台積電(2330) 除息',
+              sourceUpdatedAt: '2026-12-24T08:10:00.000Z',
+              stocks: ['2330'],
+            },
+          ],
+        })}
+      />
+    )
+    expect(screen.getByText('待補')).toBeInTheDocument()
+    expect(screen.queryByText(/事件來源 截至/)).toBeNull()
+    expect(screen.getByTestId('events-source-status-notice')).toHaveTextContent(
+      '官方事件這次沒收到，清單上的是 12/24 收到的。'
+    )
+  })
 })

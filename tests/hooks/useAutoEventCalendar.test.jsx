@@ -877,7 +877,7 @@ describe('hooks/useAutoEventCalendar.js', () => {
     expect(JSON.stringify(state[1])).toBe(closedSnapshot)
   })
 
-  it('drops sold holdings from neutral pending auto monthly-revenue events when replacing batch stocks', () => {
+  it('drops sold holdings from neutral pending auto monthly-revenue events via fetchAutoEvents', async () => {
     let state = [
       normalizeEventRecord({
         id: 'rev-2027-01-11',
@@ -896,27 +896,39 @@ describe('hooks/useAutoEventCalendar.js', () => {
     const setNewsEvents = (updater) => {
       state = typeof updater === 'function' ? updater(state) : updater
     }
-
-    // 2317 was sold; full refresh replaces stocks on a neutral pending event
-    mergeNewsEvents(
-      setNewsEvents,
-      [
-        normalizeEventRecord({
-          id: 'rev-2027-01-11',
-          date: '2027-01-11',
-          eventDate: '2027-01-11',
-          type: 'revenue',
-          eventType: 'earnings',
-          source: 'auto-calendar',
-          title: '1/11 公布截止｜2026/12 月營收（遇假日順延）',
-          detail: '原定 1/10，遇假日順延至 1/11 公布截止 · 關注：台積電(2330)',
-          stocks: ['2330'],
-          status: 'pending',
-          pred: 'neutral',
-        }),
-      ],
-      { replaceBatchStocks: true }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => ({
+        ok: true,
+        json: async () =>
+          String(url).includes('/api/event-calendar')
+            ? {
+                sourceStatus: {},
+                events: [
+                  {
+                    id: 'rev-2027-01-11',
+                    date: '2027-01-11',
+                    eventDate: '2027-01-11',
+                    type: 'revenue',
+                    eventType: 'earnings',
+                    source: 'auto-calendar',
+                    title: '1/11 公布截止｜2026/12 月營收（遇假日順延）',
+                    detail: '原定 1/10，遇假日順延至 1/11 公布截止 · 關注：台積電(2330)',
+                    stocks: ['2330'],
+                    status: 'pending',
+                    pred: 'neutral',
+                  },
+                ],
+              }
+            : { items: [] },
+      }))
     )
+
+    // 2317 was sold; full hook refresh replaces stocks on a neutral pending event
+    const { result } = renderHook(() => useAutoEventCalendar({ setNewsEvents }))
+    await act(async () => {
+      await result.current.fetchAutoEvents(['2330'])
+    })
 
     expect(state).toHaveLength(1)
     expect(state[0].stocks.map((s) => String(s).match(/\d{4}/)?.[0])).toEqual(['2330'])
@@ -1187,5 +1199,136 @@ describe('hooks/useAutoEventCalendar.js', () => {
     expect(status.loading).toBe(false)
     expect(status.dailySnapshot).toMatchObject({ status: 'stale', snapshotDate: '2026-12-16' })
     expect(status.sourceStatus.mops.status).toBe('not_checked')
+  })
+
+  it('collapses multiple derived conference headlines for the same stock and day into one event while keeping user prediction and distinct news articles', async () => {
+    const day1Confs = [
+      '台積電1月14日法說會 市場聚焦三大重點',
+      '台積電法說會1月14日登場 法人估毛利率',
+      '外資：台積電1月14日法說會有三大看點',
+      '台積電1月14日法說會前 供應鏈先卡位',
+    ].map((title, idx) => ({
+      id: `finmind-news-2330-earnings-2027-01-14-2330 ${title}`.slice(0, 56) + idx,
+      date: '2027-01-14',
+      eventDate: '2027-01-14',
+      type: 'earnings',
+      eventType: 'earnings',
+      catalystType: 'conference',
+      source: 'finmind-news',
+      title: '台積電(2330) 法說會',
+      detail: title,
+      stocks: ['2330'],
+      status: 'pending',
+      pred: 'neutral',
+      link: `https://example.com/${idx}`,
+    }))
+    const realNews = [
+      {
+        id: 'finmind-news-2330-2027-01-11-1',
+        date: '2027-01-11',
+        type: 'news',
+        source: 'finmind-news',
+        title: '台積電法說會前瞻 A',
+        stocks: ['2330'],
+        link: 'https://example.com/news-a',
+      },
+      {
+        id: 'finmind-news-2330-2027-01-11-2',
+        date: '2027-01-11',
+        type: 'news',
+        source: 'finmind-news',
+        title: '台積電法說會前瞻 B',
+        stocks: ['2330'],
+        link: 'https://example.com/news-b',
+      },
+    ]
+
+    let payloadEvents = [...day1Confs, ...realNews]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => ({
+        ok: true,
+        json: async () =>
+          String(url).includes('/api/event-calendar')
+            ? { sourceStatus: {}, events: payloadEvents }
+            : { items: [] },
+      }))
+    )
+
+    let state = []
+    const setNewsEvents = (updater) => {
+      state = typeof updater === 'function' ? updater(state) : updater
+    }
+    const { result } = renderHook(() => useAutoEventCalendar({ setNewsEvents }))
+    await act(async () => {
+      await result.current.fetchAutoEvents(['2330'])
+    })
+
+    const confDay1 = state.filter((e) => e.title === '台積電(2330) 法說會')
+    const newsDay1 = state.filter((e) => e.type === 'news')
+    expect(confDay1).toHaveLength(1)
+    expect(newsDay1).toHaveLength(2)
+
+    const originalId = confDay1[0].id
+    state = state.map((e) =>
+      e.id === originalId
+        ? {
+            ...e,
+            pred: 'up',
+            predReason: '我看好',
+            status: 'tracking',
+            trackingStart: '2027/01/11',
+            priceAtEvent: { 2330: 1000 },
+          }
+        : e
+    )
+
+    // Day 2: new headlines with different ids for the same 2027-01-14 meeting
+    payloadEvents = [
+      {
+        id: 'finmind-news-2330-earnings-2027-01-14-new-1',
+        date: '2027-01-14',
+        eventDate: '2027-01-14',
+        type: 'earnings',
+        eventType: 'earnings',
+        catalystType: 'conference',
+        source: 'finmind-news',
+        title: '台積電(2330) 法說會',
+        detail: '台積電1/14法說會倒數 資本支出是焦點',
+        stocks: ['2330'],
+        status: 'pending',
+        pred: 'neutral',
+      },
+      {
+        id: 'finmind-news-2330-earnings-2027-01-14-new-2',
+        date: '2027-01-14',
+        eventDate: '2027-01-14',
+        type: 'earnings',
+        eventType: 'earnings',
+        catalystType: 'conference',
+        source: 'finmind-news',
+        title: '台積電(2330) 法說會',
+        detail: '【法說會搶先看】台積電1/14登場',
+        stocks: ['2330'],
+        status: 'pending',
+        pred: 'neutral',
+      },
+      ...realNews,
+    ]
+    await act(async () => {
+      await result.current.fetchAutoEvents(['2330'])
+    })
+
+    const confDay2 = state.filter((e) => e.title === '台積電(2330) 法說會')
+    expect(confDay2).toHaveLength(1)
+    expect(confDay2[0]).toMatchObject({
+      id: originalId,
+      pred: 'up',
+      predReason: '我看好',
+      status: 'tracking',
+      trackingStart: '2027/01/11',
+      priceAtEvent: { 2330: 1000 },
+    })
+    expect(state.filter((e) => e.type === 'news')).toHaveLength(2)
   })
 })

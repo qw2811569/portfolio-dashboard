@@ -5,6 +5,7 @@
  */
 
 import { C, alpha } from '../theme.js'
+import { formatTaipeiDate } from './datetime.js'
 import { EVENT_TYPE_META, inferEventType } from './eventTypeMeta.js'
 import { getEventDateValue, getEventDayDistance } from './eventWindows.js'
 import { getEventStockCodes } from './eventUtils.js'
@@ -147,13 +148,71 @@ export function getReviewMeta(event, { now = new Date(), lifecycle = null } = {}
   return { label: '待觀察', color: C.textSec, bg: alpha(C.amber, '16') }
 }
 
-export function resolveEventFeedMeta(events = [], now = new Date()) {
+export function resolveLatestOfficialEventDate(events = []) {
+  const officialEvents = (Array.isArray(events) ? events : []).filter(
+    (event) =>
+      event?.recordType !== 'news' &&
+      OFFICIAL_FEED_SOURCES.has(String(event?.source || '').toLowerCase())
+  )
+  let latest = null
+  for (const event of officialEvents) {
+    const raw = String(event?.sourceUpdatedAt || '').trim()
+    if (!raw) continue
+    let dateKey = ''
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+      dateKey = raw
+    } else {
+      const parsed = new Date(raw)
+      if (!Number.isNaN(parsed.getTime())) dateKey = formatTaipeiDate(parsed)
+    }
+    if (dateKey && (!latest || dateKey > latest)) latest = dateKey
+  }
+  return latest
+}
+
+export function resolveEventFeedMeta(events = [], now = new Date(), { dailySnapshot = null } = {}) {
   const nonNewsEvents = (Array.isArray(events) ? events : []).filter(
     (event) => event?.recordType !== 'news'
   )
   const officialEvents = nonNewsEvents.filter((event) =>
     OFFICIAL_FEED_SOURCES.has(String(event?.source || '').toLowerCase())
   )
+  const todayMarketDate = selectEventLifecycleState({}, now).todayMarketDate
+
+  if (dailySnapshot && typeof dailySnapshot === 'object' && dailySnapshot.status) {
+    const snapStatus = String(dailySnapshot.status).trim().toLowerCase()
+    const snapDate = String(dailySnapshot.snapshotDate || '').trim() || null
+    if (snapStatus === 'fresh' || snapStatus === 'ok') {
+      return {
+        status: 'fresh',
+        resolvedTradingDay: snapDate,
+        updateAvailability: 'available',
+        isFallback: false,
+        fallbackLag:
+          snapDate && todayMarketDate ? countTradingDaysBetween(snapDate, todayMarketDate) : 0,
+      }
+    }
+    if (snapStatus === 'stale') {
+      return {
+        status: 'stale',
+        resolvedTradingDay: snapDate,
+        updateAvailability: 'available',
+        isFallback: false,
+        fallbackLag:
+          snapDate && todayMarketDate ? countTradingDaysBetween(snapDate, todayMarketDate) : null,
+      }
+    }
+    if (snapStatus === 'missing') {
+      return {
+        status: 'missing',
+        resolvedTradingDay: null,
+        updateAvailability: 'temporarily-unavailable',
+        isFallback: false,
+        fallbackLag: null,
+      }
+    }
+  }
+
   // Judge freshness from official snapshot-backed events when present so locally generated
   // calendar events (FOMC, revenue, holidays) cannot mask a stale daily-events snapshot.
   const basisEvents = officialEvents.length > 0 ? officialEvents : nonNewsEvents
@@ -164,10 +223,9 @@ export function resolveEventFeedMeta(events = [], now = new Date()) {
       .filter(Boolean)
       .sort()
       .at(-1) || null
-  const todayMarketDate =
-    states[0]?.todayMarketDate || selectEventLifecycleState({}, now).todayMarketDate
+  const stateTodayMarketDate = states[0]?.todayMarketDate || todayMarketDate
 
-  if (!resolvedTradingDay || !todayMarketDate) {
+  if (!resolvedTradingDay || !stateTodayMarketDate) {
     return {
       status: 'missing',
       resolvedTradingDay: null,
@@ -177,7 +235,7 @@ export function resolveEventFeedMeta(events = [], now = new Date()) {
     }
   }
 
-  const age = countTradingDaysBetween(resolvedTradingDay, todayMarketDate)
+  const age = countTradingDaysBetween(resolvedTradingDay, stateTodayMarketDate)
   if (age == null) {
     return {
       status: 'missing',

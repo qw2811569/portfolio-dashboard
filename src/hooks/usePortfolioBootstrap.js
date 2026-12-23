@@ -19,6 +19,7 @@ import {
 } from '../lib/holdingsSync.js'
 import { isSeedFallbackHoldings } from '../lib/portfolioUtils.js'
 import { captureClientDiagnostic } from '../lib/runtimeLogger.js'
+import { keepCalendarEvents } from './useAutoEventCalendar.js'
 import { createImportEpochFetch } from './useBackupImportPause.js'
 
 const BOOTSTRAP_RUN_COUNTER_KEY = '__PORTFOLIO_BOOTSTRAP_RUN_COUNTER__'
@@ -246,7 +247,7 @@ export function usePortfolioBootstrap({
         const refreshedSnapshot = await loadPortfolioSnapshot(pid, { readToken: backfillToken })
         if (isStillActivePortfolio(pid) && refreshedSnapshot) {
           snapshot = refreshedSnapshot
-          applyPortfolioSnapshot({ ...snapshot, portfolioId: pid })
+          applyPortfolioSnapshot({ ...snapshot, portfolioId: pid, preserveCalendarEvents: true })
         }
       }
 
@@ -513,7 +514,7 @@ export function usePortfolioBootstrap({
           const normalizedEvents = normalizeNewsEvents(cloudEventRows)
           savePortfolioData(pid, 'news-events-v1', normalizedEvents)
           if (isStillActivePortfolio(pid)) {
-            setNewsEvents(normalizedEvents)
+            setNewsEvents((prev) => keepCalendarEvents(normalizedEvents, prev))
           }
         }
 

@@ -256,6 +256,7 @@ export function readEventCalendarSourceStatus() {
  *   dailySnapshot?: { status?: string, snapshotDate?: string | null } | null,
  *   asOfDate?: string | null,
  *   uncoveredHolidayYears?: number[],
+ *   latestOfficialEventDate?: string | null,
  * }} input
  * @returns {Array<{ key: string, text: string, linkText?: string, linkHref?: string, suffix?: string }>}
  */
@@ -265,17 +266,21 @@ export function buildEventCalendarNotices({
   dailySnapshot = null,
   asOfDate = null,
   uncoveredHolidayYears = [],
+  latestOfficialEventDate = null,
 } = {}) {
   const notices = []
   const snapshotStatus = String(dailySnapshot?.status || '').trim()
   const snapshotDate = String(dailySnapshot?.snapshotDate || '').trim()
   const snapshotShort = formatShortMonthDay(snapshotDate)
   const fallbackShort = formatShortMonthDay(asOfDate)
+  const latestOfficialShort = formatShortMonthDay(latestOfficialEventDate)
 
   if (snapshotStatus === 'missing') {
     notices.push({
       key: 'snapshot-missing',
-      text: '官方事件（除權息、CPI、央行、財政部）還沒收到，這裡只有固定行事曆。',
+      text: latestOfficialShort
+        ? `官方事件這次沒收到，清單上的是 ${latestOfficialShort} 收到的。`
+        : '官方事件（除權息、CPI、央行、財政部）還沒收到，這裡只有固定行事曆。',
     })
   } else if (snapshotStatus === 'stale' && snapshotShort) {
     notices.push({
@@ -368,6 +373,7 @@ export function buildEventCalendarNotices({
  *   dailySnapshot?: { status?: string, snapshotDate?: string | null } | null,
  *   asOfDate?: string | null,
  *   uncoveredHolidayYears?: number[],
+ *   latestOfficialEventDate?: string | null,
  * }} [options]
  * @returns {string}
  */
@@ -378,6 +384,7 @@ export function formatFailedEventSourcesNotice(
     dailySnapshot = null,
     asOfDate = null,
     uncoveredHolidayYears = [],
+    latestOfficialEventDate = null,
   } = {}
 ) {
   return buildEventCalendarNotices({
@@ -386,6 +393,7 @@ export function formatFailedEventSourcesNotice(
     dailySnapshot,
     asOfDate,
     uncoveredHolidayYears,
+    latestOfficialEventDate,
   })
     .map((item) => `${item.text}${item.linkText || ''}${item.suffix || ''}`)
     .join(' ')

@@ -231,9 +231,9 @@ describe('hooks/usePortfolioBootstrap.js', () => {
       rules: [{ text: 'rule' }],
       normalized: true,
     })
-    expect(props.setNewsEvents).toHaveBeenCalledWith([
-      { id: 'e1', title: '法說', normalized: true },
-    ])
+    const newsUpdater = props.setNewsEvents.mock.calls[0][0]
+    expect(typeof newsUpdater).toBe('function')
+    expect(newsUpdater([])).toEqual([{ id: 'e1', title: '法說', normalized: true }])
     expect(props.setHoldings).toHaveBeenCalledWith([{ code: '2330', qty: 2, normalized: true }])
     expect(props.setAnalysisHistory).toHaveBeenCalledWith(
       expect.arrayContaining([
@@ -1235,4 +1235,90 @@ describe('PD-33 bootstrap conflict ownership', () => {
       expect(readHoldingsSyncMeta('me').conflict).toEqual(hook.result.current.holdingsSyncConflict)
     }
   )
+
+  it('keeps calendar events already on screen when cloud sync arrives after the calendar (empty cloud and 3 saved records)', async () => {
+    const calendarEvent = {
+      id: 'fomc-2027-01-27',
+      date: '2027-01-27',
+      eventDate: '2027-01-27',
+      type: 'macro',
+      source: 'auto-calendar',
+      title: 'FOMC 利率決議',
+      stocks: [],
+      status: 'pending',
+      pred: 'neutral',
+    }
+    const savedEvents = [
+      { id: 'manual-1', date: '2026-12-28', source: 'manual', title: '自訂事件 1', stocks: [] },
+      { id: 'manual-2', date: '2026-12-29', source: 'manual', title: '自訂事件 2', stocks: [] },
+      { id: 'manual-3', date: '2026-12-30', source: 'manual', title: '自訂事件 3', stocks: [] },
+    ]
+
+    for (const cloudEvents of [[], savedEvents]) {
+      let state = [calendarEvent]
+      const props = createBootstrapProps({
+        normalizeNewsEvents: vi.fn((rows) => rows),
+        setNewsEvents: vi.fn((updater) => {
+          state = typeof updater === 'function' ? updater(state) : updater
+        }),
+      })
+      global.fetch = vi.fn(async (url) => {
+        if (String(url).includes('/api/events')) {
+          return { ok: true, json: async () => ({ events: cloudEvents }) }
+        }
+        return { ok: true, json: async () => ({}) }
+      })
+
+      renderHook(() => usePortfolioBootstrap(props))
+      await waitFor(() => {
+        expect(props.setCloudSync).toHaveBeenCalledWith(true)
+      })
+
+      // Calendar-first then cloud-second
+      expect(state.some((e) => e.id === calendarEvent.id)).toBe(true)
+      for (const saved of cloudEvents) {
+        expect(state.some((e) => e.id === saved.id)).toBe(true)
+      }
+      expect(state).toHaveLength(cloudEvents.length + 1)
+
+      // Cloud-first then calendar-second produces the same set of ids
+      const cloudFirstIds = [...cloudEvents, calendarEvent].map((e) => e.id).sort()
+      expect(state.map((e) => e.id).sort()).toEqual(cloudFirstIds)
+    }
+  })
+
+  it('passes preserveCalendarEvents: true on same-portfolio post-ready backfill reload', async () => {
+    const applyPortfolioSnapshot = vi.fn()
+    const props = createBootstrapProps({
+      applyTradeBackfillPatchesIfNeeded: vi.fn().mockResolvedValue(2),
+      bootRuntimeRef: {
+        current: {
+          activePortfolioId: OWNER_PORTFOLIO_ID,
+          marketPriceQuotes: { 2330: { price: 950 } },
+          applyPortfolioSnapshot,
+          setPortfolios: vi.fn(),
+          setActivePortfolioId: vi.fn(),
+          setViewMode: vi.fn(),
+          portfolioTransitionRef: {
+            current: {
+              isHydrating: false,
+              fromPid: OWNER_PORTFOLIO_ID,
+              toPid: OWNER_PORTFOLIO_ID,
+            },
+          },
+        },
+      },
+    })
+    global.fetch = vi.fn(async () => ({ ok: true, json: async () => ({}) }))
+
+    renderHook(() => usePortfolioBootstrap(props))
+    await waitFor(() => {
+      expect(applyPortfolioSnapshot).toHaveBeenCalledTimes(2)
+    })
+
+    expect(applyPortfolioSnapshot.mock.calls[1][0]).toMatchObject({
+      portfolioId: OWNER_PORTFOLIO_ID,
+      preserveCalendarEvents: true,
+    })
+  })
 })

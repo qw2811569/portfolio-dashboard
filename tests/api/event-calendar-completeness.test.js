@@ -26,6 +26,7 @@ import {
   resolveDailyEventsCronOutcome,
   runDailyEventsJob,
 } from '../../api/cron/collect-daily-events.js'
+import { formatDividendSummary } from '../../src/lib/eventsPanelHelpers.js'
 import { formatFailedEventSourcesNotice } from '../../src/lib/eventCalendarSourceStatus.js'
 import { clearCache } from '../../api/_lib/cache.js'
 
@@ -369,11 +370,11 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
       source: 'preannouncements',
       title: '鴻海(2317) 減資恢復買賣',
     })
-    // Conference derived from FinMind news (date in title) present; MOPS is explicitly not_checked
+    // Official MOPS conference schedule wins over FinMind news for the same (date, code)
     const confEvents = events.filter((e) => e.date === '2027-01-14' && e.stocks.includes('2330'))
     expect(confEvents).toHaveLength(1)
-    expect(confEvents[0]).toMatchObject({ source: 'finmind-news', title: '台積電(2330) 法說會' })
-    expect(bundle.sourceStatus.mops.status).toBe('not_checked')
+    expect(confEvents[0]).toMatchObject({ source: 'mops', title: '台積電(2330) 法說會' })
+    expect(bundle.sourceStatus.mops.status).toBe('ok')
     // Every event has a safe http/https link
     expect(events.every((e) => /^https?:\/\//i.test(e.link || ''))).toBe(true)
     // CPI link is NOT the broken 404 English URL
@@ -488,7 +489,7 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
       dataDir: tempDir,
     })
     expect(okBundle.sourceStatus.preannouncements.status).toBe('empty') // 2317 not in ['7631','2330']
-    expect(okBundle.sourceStatus.mops.status).toBe('not_checked')
+    expect(okBundle.sourceStatus.mops.status).toBe('ok')
     const okAllBundle = await collectFullCalendarEvents({
       today: new Date('2026-12-23T19:00:00+08:00'),
       rangeDays: 90,
@@ -497,7 +498,7 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
       dataDir: tempDir,
     })
     expect(okAllBundle.sourceStatus.preannouncements.status).toBe('ok')
-    expect(okAllBundle.sourceStatus.mops.status).toBe('not_checked')
+    expect(okAllBundle.sourceStatus.mops.status).toBe('ok')
     for (const key of externalKeys) {
       expect(okAllBundle.sourceStatus[key].status, `expected ${key} ok`).toBe('ok')
     }
@@ -510,7 +511,7 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
       'twse-ex-rights',
     ])
     const baseEmptyFetch = createFixtureFetch({
-      modeBySource: Object.fromEntries(externalKeys.map((k) => [k, 'empty'])),
+      modeBySource: { ...Object.fromEntries(externalKeys.map((k) => [k, 'empty'])), mops: 'empty' },
       fixtures,
     })
     globalThis.fetch = vi.fn(async (input) => {
@@ -570,7 +571,7 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
       ]) {
         expect(emptyBundle.sourceStatus[key].status, `expected ${key} empty`).toBe('empty')
       }
-      expect(emptyBundle.sourceStatus.mops.status).toBe('not_checked')
+      expect(emptyBundle.sourceStatus.mops.status).toBe('empty')
     } finally {
       await fs.rm(emptyDir, { recursive: true, force: true })
     }
@@ -607,7 +608,10 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
     }
 
     // FAILED
-    const failedModes = Object.fromEntries(externalKeys.map((k) => [k, 'failed']))
+    const failedModes = {
+      ...Object.fromEntries(externalKeys.map((k) => [k, 'failed'])),
+      mops: 'failed',
+    }
     globalThis.fetch = createFixtureFetch({ modeBySource: failedModes, fixtures })
     const badDir = await fs.mkdtemp(path.join(os.tmpdir(), 'evcal-bad-'))
     try {
@@ -630,7 +634,7 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
       for (const key of [...externalKeys, 'preannouncements']) {
         expect(failedBundle.sourceStatus[key].status, `expected ${key} failed`).toBe('failed')
       }
-      expect(failedBundle.sourceStatus.mops.status).toBe('not_checked')
+      expect(failedBundle.sourceStatus.mops.status).toBe('failed')
     } finally {
       await fs.rm(badDir, { recursive: true, force: true })
     }
@@ -1195,5 +1199,154 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
         })
       ).toEqual({ produced: true, error: null })
     }
+  })
+
+  it('dedupes 4 same-day conference headlines for one stock in handler output', async () => {
+    vi.setSystemTime(new Date('2027-01-11T20:00:00+08:00'))
+    const four = [
+      '台積電1月14日法說會 市場聚焦三大重點',
+      '台積電法說會1月14日登場 法人估毛利率',
+      '外資：台積電1月14日法說會有三大看點',
+      '台積電1月14日法說會前 供應鏈先卡位',
+    ].map((title) => ({
+      date: '2027-01-11 09:00:00',
+      title,
+      link: 'https://example.com/x',
+      description: '',
+    }))
+    globalThis.fetch = vi.fn(async (url) => {
+      const str = String(url)
+      if (str.includes('TaiwanStockNews')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => '',
+          json: async () => ({ status: 200, data: four }),
+        }
+      }
+      return { ok: true, status: 200, text: async () => '', json: async () => ({ data: [] }) }
+    })
+
+    const res = createMockRes()
+    await eventCalendarHandler(createMockReq({ codes: '2330', range: '60', fast: '1' }), res)
+    const confs = res.payload.events.filter((e) => e.title === '台積電(2330) 法說會')
+    expect(confs).toHaveLength(1)
+    expect(confs[0].date).toBe('2027-01-14')
+  })
+
+  it('converts TWSE 無償配股率 into TWD per share so card and expanded summary match FinMind', () => {
+    const fields = [
+      '除權除息日期',
+      '股票代號',
+      '名稱',
+      '除權息',
+      '無償配股率',
+      '現金增資配股率',
+      '現金增資認購價',
+      '現金股利',
+    ]
+    const payload = {
+      stat: 'OK',
+      fields,
+      data: [
+        ['116年07月15日', '2330', '台積電', '權息', '0.10000000', '0', '', '2.00000000'],
+        ['116年07月16日', '2454', '聯發科', '權', '0.05000000', '0', '', ''],
+      ],
+    }
+    const events = buildTwseExRightsEventsFromResponse(payload, {
+      today: '2027-07-05',
+      rangeDays: 60,
+      stockCodes: ['2330', '2454'],
+    })
+    const tsmc = events.find((e) => e.stocks.includes('2330'))
+    const mtk = events.find((e) => e.stocks.includes('2454'))
+    expect(tsmc.stockDividend).toBe(1)
+    expect(tsmc.detail).toContain('預計配股 1 元（每千股配 100 股）')
+    expect(formatDividendSummary(tsmc)).toContain('預計配股 1 元（每千股配 100 股）')
+    expect(mtk.stockDividend).toBe(0.5)
+    expect(mtk.detail).toContain('預計配股 0.5 元（每千股配 50 股）')
+    expect(mtk.detail).not.toContain('現金股利待公告')
+  })
+
+  it('remaps TWSE columns only once in collectFullCalendarEvents and fails DGBAS when date column is renamed', async () => {
+    const rawTwse = JSON.parse(fixtures.twt48u)
+    const insertCol = (at, name, val) => ({
+      ...rawTwse,
+      fields: [...rawTwse.fields.slice(0, at), name, ...rawTwse.fields.slice(at)],
+      data: rawTwse.data.map((row) => [...row.slice(0, at), val, ...row.slice(at)]),
+    })
+    const variants = [
+      insertCol(0, '序號', '1'),
+      insertCol(2, '市場別', '上市'),
+      {
+        ...rawTwse,
+        fields: rawTwse.fields.map((f, i) =>
+          i === 4 ? rawTwse.fields[5] : i === 5 ? rawTwse.fields[4] : f
+        ),
+        data: rawTwse.data.map((row) =>
+          row.map((cell, i) => (i === 4 ? row[5] : i === 5 ? row[4] : cell))
+        ),
+      },
+    ]
+
+    for (const twsePayload of variants) {
+      globalThis.fetch = vi.fn(async (url) => {
+        const str = String(url)
+        if (str.includes('twse.com.tw/exchangeReport/TWT48U')) {
+          return { ok: true, status: 200, json: async () => twsePayload }
+        }
+        if (str.includes('stat.gov.tw/News_NoticeCalendar')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => fixtures.dgbas.replaceAll('"date":', '"releaseDate":'),
+          }
+        }
+        return { ok: true, status: 200, text: async () => '', json: async () => ({ data: [] }) }
+      })
+
+      const bundle = await collectFullCalendarEvents({
+        today: new Date('2026-12-23T16:10:00+08:00'),
+        rangeDays: 30,
+        stockCodes: ['00907'],
+        req: null,
+        dataDir: tempDir,
+      })
+      expect(bundle.sourceStatus['twse-ex-rights'].status).toBe('ok')
+      const twseEvent = bundle.events.find((e) => e.source === 'twse-ex-rights')
+      expect(twseEvent).toMatchObject({
+        title: '永豐優息存股(00907) 除息',
+      })
+      expect(twseEvent.cashDividend).toBeCloseTo(0.268, 3)
+
+      // DGBAS renamed date column -> failed and NO estimated CPI dates fabricated
+      expect(bundle.sourceStatus['dgbas-calendar'].status).toBe('failed')
+      expect(bundle.events.filter((e) => String(e.id || '').startsWith('dgbas-cpi-'))).toEqual([])
+      // No req -> mops explicitly not_checked
+      expect(bundle.sourceStatus.mops.status).toBe('not_checked')
+    }
+  })
+
+  it('keeps MOPS day/failure telemetry in full mode (with req) while cron/no-req stays not_checked', async () => {
+    globalThis.fetch = createFixtureFetch({ modeBySource: { mops: 'failed' }, fixtures })
+    const withReq = await collectFullCalendarEvents({
+      today: new Date('2026-12-23T19:00:00+08:00'),
+      rangeDays: 10,
+      stockCodes: ['2330'],
+      req: createMockReq(),
+      dataDir: tempDir,
+    })
+    expect(withReq.sourceStatus.mops.days).toBeGreaterThan(0)
+    expect(withReq.sourceStatus.mops.failedDays).toBe(withReq.sourceStatus.mops.days)
+    expect(withReq.sourceStatus.mops.status).toBe('failed')
+
+    const withoutReq = await collectFullCalendarEvents({
+      today: new Date('2026-12-23T19:00:00+08:00'),
+      rangeDays: 10,
+      stockCodes: ['2330'],
+      req: null,
+      dataDir: tempDir,
+    })
+    expect(withoutReq.sourceStatus.mops.status).toBe('not_checked')
   })
 })

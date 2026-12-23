@@ -10,7 +10,11 @@ import { EventsGroupSection } from './EventsGroupSection.jsx'
 import { EventsFilter, CatalystFilter } from './EventsFilters.jsx'
 import { groupEventCardsByWindow } from '../../lib/eventWindows.js'
 import { ALL_EVENTS_FILTER_LABEL, shouldCollapseEventByDefault } from '../../lib/eventTypeMeta.js'
-import { buildEventKey, resolveEventFeedMeta } from '../../lib/eventsPanelHelpers.js'
+import {
+  buildEventKey,
+  resolveEventFeedMeta,
+  resolveLatestOfficialEventDate,
+} from '../../lib/eventsPanelHelpers.js'
 import { getEventStockCodes } from '../../lib/eventUtils.js'
 import { buildEventCalendarNotices } from '../../lib/eventCalendarSourceStatus.js'
 import { useEventCalendarSourceStatus } from '../../hooks/useEventCalendarSourceStatus.js'
@@ -38,14 +42,20 @@ export function EventsPanel({
   const subscribedSourceStatus = useEventCalendarSourceStatus()
   const isLoading =
     typeof calendarLoading === 'boolean' ? calendarLoading : subscribedSourceStatus.loading
-  const statusNotices =
-    calendarSourceStatus || calendarDailySnapshot
-      ? buildEventCalendarNotices({
-          sourceStatus: calendarSourceStatus,
-          dailySnapshot: calendarDailySnapshot,
-          asOfDate: calendarAsOfDate,
-        })
-      : subscribedSourceStatus.notices
+  const hasExplicitStatus = Boolean(calendarSourceStatus || calendarDailySnapshot)
+  const activeSourceStatus = hasExplicitStatus
+    ? calendarSourceStatus
+    : subscribedSourceStatus.sourceStatus
+  const activeDailySnapshot = hasExplicitStatus
+    ? calendarDailySnapshot
+    : subscribedSourceStatus.dailySnapshot
+  const activeAsOfDate = hasExplicitStatus ? calendarAsOfDate : subscribedSourceStatus.asOfDate
+  const activeFinMindMaintenance = hasExplicitStatus
+    ? false
+    : subscribedSourceStatus.finmindMaintenance
+  const activeUncoveredHolidayYears = hasExplicitStatus
+    ? []
+    : subscribedSourceStatus.uncoveredHolidayYears
   const insiderViewMode = viewMode === 'insider-compressed' || viewMode === 'insider'
   const normalizedInsiderCodes = (Array.isArray(insiderStockCodes) ? insiderStockCodes : [])
     .map((code) => String(code || '').trim())
@@ -67,9 +77,19 @@ export function EventsPanel({
   const eventCards = (Array.isArray(filteredEvents) ? filteredEvents : []).filter(
     (event) => event?.recordType !== 'news'
   )
-  const eventFeedMeta = resolveEventFeedMeta(
-    Array.isArray(eventSourceEvents) ? eventSourceEvents : eventCards
-  )
+  const sourceEvents = Array.isArray(eventSourceEvents) ? eventSourceEvents : eventCards
+  const eventFeedMeta = resolveEventFeedMeta(sourceEvents, new Date(), {
+    dailySnapshot: activeDailySnapshot,
+  })
+  const latestOfficialEventDate = resolveLatestOfficialEventDate(sourceEvents)
+  const statusNotices = buildEventCalendarNotices({
+    sourceStatus: activeSourceStatus,
+    finmindMaintenance: activeFinMindMaintenance,
+    dailySnapshot: activeDailySnapshot,
+    asOfDate: activeAsOfDate,
+    uncoveredHolidayYears: activeUncoveredHolidayYears,
+    latestOfficialEventDate,
+  })
   // Same order as the grouped list: upcoming first, expired last.
   const informationalCards = groupEventCardsByWindow(
     eventCards.filter((event) => shouldCollapseEventByDefault(event))

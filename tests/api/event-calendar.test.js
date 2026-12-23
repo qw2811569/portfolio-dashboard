@@ -147,13 +147,13 @@ describe('event-calendar.js - TW official calendar helpers', () => {
     expect(events).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          id: 'dgbas-gdp-advance-2026-04-30',
+          id: 'dgbas-gdp-advance-115年第1季',
           source: 'dgbas-calendar',
           marketSegment: 'macro',
           marketContext: true,
         }),
         expect.objectContaining({
-          id: 'dgbas-gdp-final-2026-05-29',
+          id: 'dgbas-gdp-final-115年第1季',
           source: 'dgbas-calendar',
           marketSegment: 'macro',
           marketContext: true,

@@ -2,7 +2,10 @@ import { useCallback, useRef } from 'react'
 import { API_ENDPOINTS } from '../lib/apiEndpoints.js'
 import { normalizeEventRecord } from '../lib/events.js'
 import { isClosedEvent } from '../lib/eventUtils.js'
-import { buildCanonicalEventSemanticKey } from '../lib/eventSemanticKey.js'
+import {
+  buildCanonicalEventSemanticKey,
+  isDerivedConferenceEvent,
+} from '../lib/eventSemanticKey.js'
 import {
   beginEventCalendarSourceStatusCycle,
   recordEventCalendarSourceStatus,
@@ -65,6 +68,7 @@ function dedupeNormalizedEvents(events = []) {
 }
 
 function isNewsLikeEvent(event, semanticKey = '') {
+  if (isDerivedConferenceEvent(event)) return false
   if (String(semanticKey || '').startsWith('news:')) return true
   const id = String(event?.id || '').trim()
   const recordType = String(event?.recordType || '')
@@ -224,119 +228,132 @@ function isAutoCalendarManagedEvent(event) {
   return Boolean(source && source !== 'manual' && source !== 'user')
 }
 
-function mergeNewsEvents(setNewsEvents, normalized, { replaceBatchStocks = false } = {}) {
-  if (normalized.length === 0) return
+/** Pure merge: calendar rows onto an existing list. Returns `prev` itself when nothing changed. */
+export function mergeCalendarEvents(prev, normalized, { replaceBatchStocks = false } = {}) {
+  if (!Array.isArray(normalized) || normalized.length === 0) return prev
 
-  setNewsEvents((prev) => {
-    const current = Array.isArray(prev) ? [...prev] : []
-    const indexById = new Map(current.map((event, index) => [event?.id, index]))
-    const indexBySemanticKey = new Map()
-    current.forEach((event, index) => {
-      // Never match or overwrite manually created user events or news articles by semantic key.
-      if (!isAutoCalendarManagedEvent(event)) return
-      const semanticKey = buildCanonicalEventSemanticKey(event)
-      if (!semanticKey || isNewsLikeEvent(event, semanticKey)) return
-      if (!indexBySemanticKey.has(semanticKey)) {
-        indexBySemanticKey.set(semanticKey, index)
+  const current = Array.isArray(prev) ? [...prev] : []
+  const indexById = new Map(current.map((event, index) => [event?.id, index]))
+  const indexBySemanticKey = new Map()
+  current.forEach((event, index) => {
+    // Never match or overwrite manually created user events or news articles by semantic key.
+    if (!isAutoCalendarManagedEvent(event)) return
+    const semanticKey = buildCanonicalEventSemanticKey(event)
+    if (!semanticKey || isNewsLikeEvent(event, semanticKey)) return
+    if (!indexBySemanticKey.has(semanticKey)) {
+      indexBySemanticKey.set(semanticKey, index)
+    }
+  })
+  let changed = false
+
+  for (const nextEvent of normalized) {
+    const semanticKey = buildCanonicalEventSemanticKey(nextEvent)
+    const nextIsNews = isNewsLikeEvent(nextEvent, semanticKey)
+    let existingIndex = indexById.get(nextEvent.id)
+    if (existingIndex == null && !nextIsNews && semanticKey) {
+      existingIndex = indexBySemanticKey.get(semanticKey)
+    }
+    if (existingIndex == null) {
+      current.push(nextEvent)
+      const insertedIndex = current.length - 1
+      indexById.set(nextEvent.id, insertedIndex)
+      if (!nextIsNews && semanticKey && isAutoCalendarManagedEvent(nextEvent)) {
+        indexBySemanticKey.set(semanticKey, insertedIndex)
       }
-    })
-    let changed = false
-
-    for (const nextEvent of normalized) {
-      const semanticKey = buildCanonicalEventSemanticKey(nextEvent)
-      const nextIsNews = isNewsLikeEvent(nextEvent, semanticKey)
-      let existingIndex = indexById.get(nextEvent.id)
-      if (existingIndex == null && !nextIsNews && semanticKey) {
-        existingIndex = indexBySemanticKey.get(semanticKey)
-      }
-      if (existingIndex == null) {
-        current.push(nextEvent)
-        const insertedIndex = current.length - 1
-        indexById.set(nextEvent.id, insertedIndex)
-        if (!nextIsNews && semanticKey && isAutoCalendarManagedEvent(nextEvent)) {
-          indexBySemanticKey.set(semanticKey, insertedIndex)
-        }
-        changed = true
-        continue
-      }
-
-      const existing = current[existingIndex]
-      // News articles and scheduled calendar events must never overwrite each other.
-      if (isNewsLikeEvent(existing) !== nextIsNews) continue
-      // Closed events are historical facts — never rewrite them on refresh.
-      if (isClosedEvent(existing)) continue
-      // Never downgrade an official dated event back to an estimated fallback record.
-      const existingEstimated =
-        Boolean(existing?.estimated) || String(existing?.title || '').includes('（預估）')
-      const nextEstimated =
-        Boolean(nextEvent?.estimated) || String(nextEvent?.title || '').includes('（預估）')
-      if (!existingEstimated && nextEstimated) continue
-
-      const preserveUserPred = existing?.pred && existing.pred !== 'neutral'
-      const hasStartedTracking = Boolean(existing?.status) && existing.status !== 'pending'
-      const shouldReplaceBatchStocks =
-        Boolean(replaceBatchStocks) && !preserveUserPred && !hasStartedTracking
-      const batchUnion = !nextIsNews && isBatchUnionSemanticKey(semanticKey)
-      const mergedStocks = batchUnion
-        ? shouldReplaceBatchStocks
-          ? unionEventStocks([], nextEvent?.stocks)
-          : unionEventStocks(existing?.stocks, nextEvent?.stocks)
-        : nextEvent.stocks
-      const mergedDetail = batchUnion
-        ? rebuildBatchUnionDetail(
-            nextEvent?.detail || existing?.detail || '',
-            semanticKey,
-            formatMergedHoldingSummary(
-              extractHoldingLabels(
-                shouldReplaceBatchStocks ? [nextEvent] : [existing, nextEvent],
-                mergedStocks
-              )
-            )
-          )
-        : nextEvent.detail
-
-      const merged = normalizeEventRecord({
-        ...existing,
-        ...nextEvent,
-        id: existing?.id || nextEvent.id,
-        ...(batchUnion ? { stocks: mergedStocks, detail: mergedDetail, sub: mergedDetail } : {}),
-        pred: preserveUserPred ? existing.pred : (nextEvent.pred ?? existing?.pred),
-        predReason: preserveUserPred
-          ? existing?.predReason || nextEvent.predReason
-          : existing?.predReason || nextEvent.predReason,
-        status: existing?.status || nextEvent.status,
-        trackingStart: existing?.trackingStart || nextEvent.trackingStart,
-        // Prices are observed on this side. The calendar never carries them, so a refresh must not
-        // blank the starting price, replacement trail or restart the observation window.
-        priceAtEvent: existing?.priceAtEvent || nextEvent.priceAtEvent,
-        priceAtEventDate: existing?.priceAtEventDate || nextEvent.priceAtEventDate,
-        priceAtEventBefore: existing?.priceAtEventBefore || nextEvent.priceAtEventBefore,
-        priceAtExit: existing?.priceAtExit || nextEvent.priceAtExit,
-        priceHistory:
-          Array.isArray(existing?.priceHistory) && existing.priceHistory.length > 0
-            ? existing.priceHistory
-            : nextEvent.priceHistory,
-        exitDate: existing?.exitDate || nextEvent.exitDate,
-        reviewDate: existing?.reviewDate || nextEvent.reviewDate,
-        actual: existing?.actual || nextEvent.actual,
-        actualNote: existing?.actualNote || nextEvent.actualNote,
-        lessons: existing?.lessons || nextEvent.lessons,
-        correct: typeof existing?.correct === 'boolean' ? existing.correct : nextEvent.correct,
-        unscoredReason: existing?.unscoredReason || nextEvent.unscoredReason,
-        stockOutcomes:
-          Array.isArray(existing?.stockOutcomes) && existing.stockOutcomes.length > 0
-            ? existing.stockOutcomes
-            : nextEvent.stockOutcomes,
-      })
-
-      if (JSON.stringify(existing) !== JSON.stringify(merged)) {
-        current[existingIndex] = merged
-        changed = true
-      }
+      changed = true
+      continue
     }
 
-    return changed ? current : prev
-  })
+    const existing = current[existingIndex]
+    // News articles and scheduled calendar events must never overwrite each other.
+    if (isNewsLikeEvent(existing) !== nextIsNews) continue
+    // Closed events are historical facts — never rewrite them on refresh.
+    if (isClosedEvent(existing)) continue
+    // Never downgrade an official dated event back to an estimated fallback record.
+    const existingEstimated =
+      Boolean(existing?.estimated) || String(existing?.title || '').includes('（預估）')
+    const nextEstimated =
+      Boolean(nextEvent?.estimated) || String(nextEvent?.title || '').includes('（預估）')
+    if (!existingEstimated && nextEstimated) continue
+
+    const preserveUserPred = existing?.pred && existing.pred !== 'neutral'
+    const hasStartedTracking = Boolean(existing?.status) && existing.status !== 'pending'
+    const shouldReplaceBatchStocks =
+      Boolean(replaceBatchStocks) && !preserveUserPred && !hasStartedTracking
+    const batchUnion = !nextIsNews && isBatchUnionSemanticKey(semanticKey)
+    const mergedStocks = batchUnion
+      ? shouldReplaceBatchStocks
+        ? unionEventStocks([], nextEvent?.stocks)
+        : unionEventStocks(existing?.stocks, nextEvent?.stocks)
+      : nextEvent.stocks
+    const mergedDetail = batchUnion
+      ? rebuildBatchUnionDetail(
+          nextEvent?.detail || existing?.detail || '',
+          semanticKey,
+          formatMergedHoldingSummary(
+            extractHoldingLabels(
+              shouldReplaceBatchStocks ? [nextEvent] : [existing, nextEvent],
+              mergedStocks
+            )
+          )
+        )
+      : nextEvent.detail
+
+    const merged = normalizeEventRecord({
+      ...existing,
+      ...nextEvent,
+      id: existing?.id || nextEvent.id,
+      ...(batchUnion ? { stocks: mergedStocks, detail: mergedDetail, sub: mergedDetail } : {}),
+      pred: preserveUserPred ? existing.pred : (nextEvent.pred ?? existing?.pred),
+      predReason: preserveUserPred
+        ? existing?.predReason || nextEvent.predReason
+        : existing?.predReason || nextEvent.predReason,
+      status: existing?.status || nextEvent.status,
+      trackingStart: existing?.trackingStart || nextEvent.trackingStart,
+      // Prices are observed on this side. The calendar never carries them, so a refresh must not
+      // blank the starting price, replacement trail or restart the observation window.
+      priceAtEvent: existing?.priceAtEvent || nextEvent.priceAtEvent,
+      priceAtEventDate: existing?.priceAtEventDate || nextEvent.priceAtEventDate,
+      priceAtEventBefore: existing?.priceAtEventBefore || nextEvent.priceAtEventBefore,
+      priceAtExit: existing?.priceAtExit || nextEvent.priceAtExit,
+      priceHistory:
+        Array.isArray(existing?.priceHistory) && existing.priceHistory.length > 0
+          ? existing.priceHistory
+          : nextEvent.priceHistory,
+      exitDate: existing?.exitDate || nextEvent.exitDate,
+      reviewDate: existing?.reviewDate || nextEvent.reviewDate,
+      actual: existing?.actual || nextEvent.actual,
+      actualNote: existing?.actualNote || nextEvent.actualNote,
+      lessons: existing?.lessons || nextEvent.lessons,
+      correct: typeof existing?.correct === 'boolean' ? existing.correct : nextEvent.correct,
+      unscoredReason: existing?.unscoredReason || nextEvent.unscoredReason,
+      stockOutcomes:
+        Array.isArray(existing?.stockOutcomes) && existing.stockOutcomes.length > 0
+          ? existing.stockOutcomes
+          : nextEvent.stockOutcomes,
+    })
+
+    if (JSON.stringify(existing) !== JSON.stringify(merged)) {
+      current[existingIndex] = merged
+      changed = true
+    }
+  }
+
+  return changed ? current : prev
+}
+
+/**
+ * A stored list (cloud / reloaded snapshot) may arrive after the calendar. Replacing the state with
+ * it would drop the calendar rows already on screen, so carry them onto the stored list.
+ */
+export function keepCalendarEvents(storedEvents, prev) {
+  const calendarRows = (Array.isArray(prev) ? prev : []).filter(isAutoCalendarManagedEvent)
+  return mergeCalendarEvents(storedEvents, calendarRows)
+}
+
+function mergeNewsEvents(setNewsEvents, normalized, options) {
+  if (normalized.length === 0) return
+  setNewsEvents((prev) => mergeCalendarEvents(prev, normalized, options))
 }
 
 async function fetchCalendarBatch({ stockCodes, timeoutMs }) {

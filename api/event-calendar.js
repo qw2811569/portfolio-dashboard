@@ -747,6 +747,7 @@ export function buildDgbasMacroCalendarEvents(
     cpiTimedatas.length > 0
   if (!hasCalendarPayload) return events.filter(Boolean)
 
+  const rawCpiEntryCount = countStatCalendarEntries(cpiTimedatas)
   // Track every stats month present in the official calendar (even outside [today, endDate])
   // so a passed official release (e.g. 2026-11-05) never triggers a guessed fallback the next day.
   const officialCpiStatsMonths = new Set()
@@ -779,9 +780,12 @@ export function buildDgbasMacroCalendarEvents(
     }
   }
 
-  // When VueData is present but the CPI table itself disappeared (e.g. renamed column on stat.gov.tw),
-  // do NOT fabricate estimated CPI dates or claim the official schedule is unpublished.
-  if (vueMeta && cpiTimedatas.length === 0) {
+  // When VueData is present but the CPI table itself disappeared, or rows exist whose date column
+  // could not be parsed (e.g. renamed field on stat.gov.tw), do NOT fabricate estimated CPI dates.
+  if (
+    (vueMeta && cpiTimedatas.length === 0) ||
+    (rawCpiEntryCount > 0 && officialCpiStatsMonths.size === 0)
+  ) {
     return events.filter(Boolean)
   }
 
@@ -843,12 +847,40 @@ const TWSE_REQUIRED_FIELDS = [
   '現金股利',
 ]
 
+function countStatCalendarEntries(timedatas = []) {
+  if (!Array.isArray(timedatas)) return 0
+  let count = 0
+  for (const monthItems of timedatas) {
+    if (Array.isArray(monthItems)) count += monthItems.length
+  }
+  return count
+}
+
+function hasValidStatCalendarEntry(timedatas = [], vueMeta = null) {
+  if (!Array.isArray(timedatas) || !vueMeta) return false
+  for (let monthIndex = 0; monthIndex < timedatas.length; monthIndex += 1) {
+    for (const item of timedatas[monthIndex] || []) {
+      if (buildStatCalendarDate(vueMeta.baseYear, vueMeta.baseMonth, monthIndex, item)) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
 function remapTwseRowsByFields(payload = {}) {
   const rows = Array.isArray(payload?.data) ? payload.data : []
   if (!Array.isArray(payload?.fields)) return rows
   const indices = TWSE_REQUIRED_FIELDS.map((name) => payload.fields.indexOf(name))
   if (indices.includes(-1)) return null
   return rows.map((row) => indices.map((idx) => row?.[idx]))
+}
+
+function hasAllTwseRequiredFields(payload = {}) {
+  return (
+    Array.isArray(payload?.fields) &&
+    TWSE_REQUIRED_FIELDS.every((name) => payload.fields.includes(name))
+  )
 }
 
 export function buildTwseExRightsEventsFromResponse(
@@ -888,14 +920,21 @@ export function buildTwseExRightsEventsFromResponse(
       const hasPositiveCashDividend = cashDividend != null && cashDividend > 0
       const hasPositiveStockDividend = stockRatio != null && stockRatio > 0
       const cashDividendLabel =
-        isRightsIssue && !hasPositiveCashDividend
+        (isRightsIssue && !hasPositiveCashDividend) ||
+        (dividendType.includes('權') && !dividendType.includes('息') && cashDividendRaw === '')
           ? ''
           : cashDividend != null
             ? `現金股利 ${cashDividend.toFixed(2)} 元`
             : cashDividendRaw || '現金股利待公告'
-      const stockDividendLabel = hasPositiveStockDividend
-        ? `無償配股率 ${stockRatio.toFixed(2)}`
-        : ''
+      // TWSE reports free stock dividend as shares per share (0.10 = 100 shares / 1,000);
+      // convert × 10 into TWD per share so it matches FinMind and formatDividendSummary.
+      const stockDividend = hasPositiveStockDividend
+        ? toNullableNumber((stockRatio * 10).toFixed(8))
+        : null
+      const stockDividendLabel =
+        stockDividend != null
+          ? `預計配股 ${formatTrimmedDecimal(stockDividend, 4)} 元（每千股配 ${formatTrimmedDecimal(stockDividend * 100, 2)} 股）`
+          : ''
       const subscribeLabel = isRightsIssue
         ? `現金增資：每千股可認 ${formatTrimmedDecimal(subscribeRatio * 1000, 2)} 股，認購價${subscribePriceLabel}`
         : ''
@@ -927,7 +966,7 @@ export function buildTwseExRightsEventsFromResponse(
           marketSegment: 'calendar',
           stocks: code ? [code] : [],
           cashDividend: isRightsOnly ? null : cashDividend != null ? cashDividend : null,
-          stockDividend: hasPositiveStockDividend ? stockRatio : null,
+          stockDividend: stockDividend != null ? stockDividend : null,
         }),
         sortCashDividend: !isRightsOnly && cashDividend != null ? cashDividend : -1,
       }
@@ -1384,15 +1423,10 @@ async function fetchTwseExRightsEvents(today, rangeDays, stockCodes = [], { sign
     if (String(payload?.stat || '').includes('沒有符合條件的資料')) {
       return { events: [], status: 'empty', count: 0 }
     }
-    if (!Array.isArray(payload?.data) || !Array.isArray(payload?.fields)) {
+    if (!Array.isArray(payload?.data) || !hasAllTwseRequiredFields(payload)) {
       throw new Error('unexpected_page')
     }
-    const remapped = remapTwseRowsByFields(payload)
-    if (!remapped) throw new Error('unexpected_page')
-    const events = buildTwseExRightsEventsFromResponse(
-      { ...payload, data: remapped },
-      { today, rangeDays, stockCodes }
-    )
+    const events = buildTwseExRightsEventsFromResponse(payload, { today, rangeDays, stockCodes })
     return {
       events,
       status: events.length > 0 ? 'ok' : 'empty',
@@ -2035,9 +2069,13 @@ async function fetchMofTradeReleaseEvents(today, rangeDays, { signal = null } = 
 async function fetchDgbasMacroSource(today, rangeDays, { signal = null } = {}) {
   try {
     const html = await fetchText(DGBAS_RELEASE_CALENDAR_URL, 3500, signal)
+    const vueMeta = extractStatCalendarMeta(html)
+    const cpiTimedatas = extractStatCalendarTimedatas(html, '消費者物價指數')
     if (
-      !extractStatCalendarMeta(html) ||
-      extractStatCalendarTimedatas(html, '消費者物價指數').length === 0
+      !vueMeta ||
+      cpiTimedatas.length === 0 ||
+      (countStatCalendarEntries(cpiTimedatas) > 0 &&
+        !hasValidStatCalendarEntry(cpiTimedatas, vueMeta))
     ) {
       throw new Error('unexpected_page')
     }
@@ -2196,6 +2234,9 @@ export async function collectFullCalendarEvents({
           maintenance,
           statusOut: finmindNewsStatus,
         }),
+    req
+      ? fetchMopsDerivedEvents(today, rangeDays, stockCodes, req, { signal, maintenance })
+      : Promise.resolve([]),
   ])
   throwOnSettledAbort(settled)
   throwIfDetailAborted(signal)
@@ -2241,8 +2282,9 @@ export async function collectFullCalendarEvents({
         }
   const mofRes = getSettledSourceResult(settled[7], 'mof-calendar')
   const finmindDerivedEvents = getSettledEvents(settled[8])
-  // MOPS conference scraping is blocked by WAF; report not_checked explicitly instead of calling it.
-  const mopsDerivedEvents = []
+  // In full/detail HTTP mode (with req), still query MOPS and record real day/failure outcomes.
+  // Daily cron (no req) and fast=1 have no HTTP context and explicitly report not_checked.
+  const mopsDerivedEvents = getSettledEvents(settled[9])
   const uncoveredHolidayYears = findUncoveredHolidayYears(today, fixedLookaheadDays)
   // Prefer official MOPS conference schedules when both MOPS and FinMind news saw the same (date, code).
   const mopsConferenceKeys = new Set()
@@ -2299,10 +2341,12 @@ export async function collectFullCalendarEvents({
     'finmind-capital-reduction': fmDivRes.capitalReductionStatus,
     'mof-calendar': sourceStatusEntry('mof-calendar', mofRes),
     ...(skipFinMindNews ? {} : { 'finmind-news': finmindNewsStatus }),
-    mops: {
-      ...sourceStatusEntry('mops', { status: 'not_checked', count: 0 }),
-      link: MOPS_CONFERENCE_PAGE_URL,
-    },
+    mops: req
+      ? buildMopsSourceStatus(maintenancePayload.sourceStatus?.mops, mopsDerivedEvents.length)
+      : {
+          ...sourceStatusEntry('mops', { status: 'not_checked', count: 0 }),
+          link: MOPS_CONFERENCE_PAGE_URL,
+        },
   }
 
   return {

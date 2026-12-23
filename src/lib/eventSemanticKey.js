@@ -70,6 +70,22 @@ const SCHEDULED_EVENT_ID_PREFIX_RE =
   /^(?:rev|earnings|div-season|dgbas|market-holiday|fomc|cbc-board|cbc-fx|mof-export|twse-ex-rights|finmind-dividend|preann|mops-conf)-/i
 
 /**
+ * A conference date we derived from headlines is a calendar event, not an article: several
+ * headlines describe the same meeting, so it is keyed by day and stock (`conf:`), not by id.
+ * @param {any} event
+ * @returns {boolean}
+ */
+export function isDerivedConferenceEvent(event) {
+  return (
+    String(event?.source || '')
+      .trim()
+      .toLowerCase() === 'finmind-news' &&
+    /^finmind-news-[0-9A-Z]+-earnings-/i.test(String(event?.id || '').trim()) &&
+    /法說會|法人說明會/.test(String(event?.title || ''))
+  )
+}
+
+/**
  * News articles (as opposed to scheduled calendar events) must never be merged
  * into another article or overwrite a scheduled event by semantic key.
  * @param {any} event
@@ -88,6 +104,7 @@ export function isNewsRecord(event) {
     .trim()
     .toLowerCase()
   if (type === 'news') return true
+  if (isDerivedConferenceEvent(event)) return false
   if (source === 'rss' || source.startsWith('rss-')) return true
   if (NEWS_SOURCE_SET.has(source)) return true
   // Scheduled calendar records may carry defaulted recordType='news' when legacy pred is absent.

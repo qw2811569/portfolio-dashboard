@@ -930,8 +930,7 @@ export function DailyReportPanel({
   // report.missingTodayPnlCount, so a partial-coverage total shows without a "（N 檔未計入）" note.
   // Deferred from B6a (different metric label; fallback-only path). See B6b batch in fix-roadmap.
   const resolvedPortfolioFloat = portfolioFloat ?? panelDailyReport?.totalTodayPnl ?? null
-  const resolvedPortfolioFloatPct =
-    portfolioFloatPct ?? resolvePortfolioFloatPct(panelDailyReport)
+  const resolvedPortfolioFloatPct = portfolioFloatPct ?? resolvePortfolioFloatPct(panelDailyReport)
   const resolvedWeeklyHitRateBreakdown =
     weeklyHitRateBreakdown && typeof weeklyHitRateBreakdown === 'object'
       ? weeklyHitRateBreakdown

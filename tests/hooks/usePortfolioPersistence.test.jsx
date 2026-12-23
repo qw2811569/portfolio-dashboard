@@ -1373,6 +1373,7 @@ describe('hooks/usePortfolioPersistence.js', () => {
       )
     })
     first.unmount()
+    __resetPortfolioRealtimeSyncForTests()
 
     const sameProps = createPersistenceProps({
       activePortfolioId: 'me',

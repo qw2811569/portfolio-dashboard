@@ -572,6 +572,8 @@ describe('components/DailyWaitingState', () => {
     expect(screen.getByTestId('daily-waiting-portfolio-float-pct')).toHaveTextContent('—')
     expect(screen.getByTestId('daily-waiting-portfolio-float-pct')).not.toHaveTextContent('-0.35%')
     expect(screen.getByTestId('daily-waiting-weekly-hit-rate')).toHaveTextContent('80%')
-    expect(screen.queryByTestId('daily-waiting-weekly-hit-rate-breakdown')?.textContent || '').not.toContain('2/5 天')
+    expect(
+      screen.queryByTestId('daily-waiting-weekly-hit-rate-breakdown')?.textContent || ''
+    ).not.toContain('2/5 天')
   })
 })

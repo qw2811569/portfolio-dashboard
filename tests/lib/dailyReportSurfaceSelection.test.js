@@ -286,6 +286,19 @@ describe('lib/dailyReportSurfaceSelection · export-pdf intent', () => {
     expect(todayPrelim.isExportable).toBe(false)
     expect(todayPrelim.exportBlockReason).toBe('not-printable')
 
+    const todayPrelimSucceeded = selectDailyReportForSurface('export-pdf', {
+      todayDateKey: TODAY,
+      dateKey: TODAY,
+      dailyReport: {
+        ...makeFixed(TODAY, 't0-preliminary'),
+        analysisStatus: 'succeeded',
+      },
+      holdings: [{ code: '2330' }],
+    })
+    expect(todayPrelimSucceeded.isPrintable).toBe(false)
+    expect(todayPrelimSucceeded.isExportable).toBe(false)
+    expect(todayPrelimSucceeded.exportBlockReason).toBe('not-printable')
+
     const todayConfirmed = selectDailyReportForSurface('export-pdf', {
       todayDateKey: TODAY,
       dateKey: TODAY,

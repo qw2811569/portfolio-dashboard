@@ -253,10 +253,7 @@ describe('fixed-format closing analysis UI (DAILY-PAGE-DESIGN-LOCK 契約 13)', 
       },
     }
     render(h(FixedClosingReportView, { report: numericDateReport }))
-    expect(screen.getByTestId('fixed-closing-blocks')).toHaveAttribute(
-      'data-note-date',
-      '20261224'
-    )
+    expect(screen.getByTestId('fixed-closing-blocks')).toHaveAttribute('data-note-date', '20261224')
   })
 
   it('keeps fixed-format view on partial/ready pills and switches to waiting on waiting pill', () => {

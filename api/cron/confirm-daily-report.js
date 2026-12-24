@@ -10,9 +10,20 @@ import { readLastSuccess, writeLastSuccess } from '../_lib/last-success-store.js
 import { loadLocalEnvIfPresent } from '../_lib/local-env.js'
 import { resolveInternalApiOrigin } from '../_lib/signed-url.js'
 import { readRecentAnalysisHistory, saveAnalysisHistoryReport } from '../_lib/analysis-history.js'
+import { loadFixedMarketNoteData } from '../_lib/fixed-market-note-data.js'
 import { loadActivePortfolioIds } from './snapshot-portfolios.js'
 import { markCronOutcome } from '../../src/lib/cronLastSuccess.js'
-import { isDiagnosticDailyReport } from '../../src/lib/dailyReportContract.js'
+import {
+  compareDailyReportsByCanonicalPriority,
+  isDiagnosticDailyReport,
+} from '../../src/lib/dailyReportContract.js'
+import { formatTaipeiClockHHMM } from '../../src/lib/datetime.js'
+import {
+  buildFixedClosingReport,
+  compareFixedClosingReports,
+  evaluateFixedClosingCoverage,
+  isFixedFormatDailyReport,
+} from '../../src/lib/fixedClosingReport.js'
 import {
   FINMIND_DAILY_CONFIRMATION_DATASET_KEYS,
   FINMIND_MONTHLY_AVAILABILITY_DATASET_KEYS,
@@ -418,10 +429,7 @@ export async function loadServerDailyReport(portfolioId, { dateSlash } = {}) {
   )
 
   return {
-    report:
-      // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-      todayReports.sort((left, right) => (Number(right?.id) || 0) - (Number(left?.id) || 0))[0] ||
-      null,
+    report: todayReports.slice().sort(compareDailyReportsByCanonicalPriority)[0] || null,
   }
 }
 
@@ -472,6 +480,7 @@ async function confirmDailyReportForPortfolio(
     loadDailyReport = loadServerDailyReport,
     writeDailyReport = writeServerDailyReport,
     fetchDossierData = fetchDailyConfirmationDossier,
+    loadFixedData = loadFixedMarketNoteData,
     startDeadlineMs = Infinity,
     nowMsFn = () => Date.now(),
     logger = console,
@@ -518,6 +527,131 @@ async function confirmDailyReportForPortfolio(
   const reportDate = normalizeReportDateKey(report.date || report.marketDate || '')
   if (reportDate !== dateSlash) {
     return { portfolioId, status: 'skipped', reason: 'not_today', reportId: report.id || null }
+  }
+
+  if (isFixedFormatDailyReport(report)) {
+    const loadedFixed = await loadFixedData({
+      portfolioKey: portfolioId,
+      targetDate: todayMarketDate,
+      kind: 'closing',
+      logger,
+    })
+    if (!loadedFixed || loadedFixed.ok === false) {
+      const code = String(loadedFixed?.failureCode || 'no_price_data')
+      const reason =
+        code === 'holdings_unreadable'
+          ? 'holdings_unreadable'
+          : code === 'holdings_missing'
+            ? 'no_holdings'
+            : 'no_price_data'
+      return {
+        portfolioId,
+        status: 'still_t0',
+        reason,
+        fetchOutage: false,
+        reportId: report.id || null,
+      }
+    }
+    if (loadedFixed.dataDate !== todayMarketDate || loadedFixed.closeIsStale) {
+      return {
+        portfolioId,
+        status: 'still_t0',
+        reason: 'close_price_not_today',
+        fetchOutage: false,
+        reportId: report.id || null,
+      }
+    }
+    const coverage = evaluateFixedClosingCoverage({
+      holdings: loadedFixed.holdings,
+      closePrices: loadedFixed.closePrices,
+      chips: loadedFixed.chips ?? null,
+      chipsDate: loadedFixed.chipsDate ?? null,
+      dataDate: todayMarketDate,
+    })
+    if (!coverage.hasAnyClose) {
+      return {
+        portfolioId,
+        status: 'still_t0',
+        reason: 'no_price_data',
+        fetchOutage: false,
+        reportId: report.id || null,
+      }
+    }
+    const loadedFixedAny = /** @type {any} */ (loadedFixed)
+    const nextStage = coverage.isConfirmed ? 't1-confirmed' : 't0-preliminary'
+    const nextStatus = coverage.isConfirmed ? 'succeeded' : 'partial'
+    const nextReport = buildFixedClosingReport({
+      dataDate: todayMarketDate,
+      targetDate: loadedFixedAny.targetDate || todayMarketDate,
+      expectedDataDate: loadedFixedAny.expectedDataDate || todayMarketDate,
+      closeDate: loadedFixed.closeDate || todayMarketDate,
+      complianceMode: loadedFixed.complianceMode === 'insider' ? 'insider' : 'retail',
+      holdings: loadedFixed.holdings,
+      holdingsSource: loadedFixed.holdingsSource,
+      holdingsLastChangedDate: loadedFixed.holdingsLastChangedDate ?? null,
+      holdingsLastChangedExact: loadedFixed.holdingsLastChangedExact,
+      closePrices: loadedFixed.closePrices,
+      chips: loadedFixed.chips ?? null,
+      chipsDate: loadedFixed.chipsDate ?? null,
+      previousChips: loadedFixed.previousChips ?? null,
+      previousChipsDate: loadedFixed.previousChipsDate ?? null,
+      valuations: loadedFixed.valuations ?? null,
+      newsItems: loadedFixed.newsItems ?? null,
+      newsCollectedDate: loadedFixedAny.newsCollectedDate ?? null,
+      newsCollectedAt: loadedFixedAny.newsCollectedAt ?? null,
+      events: loadedFixed.events ?? null,
+      sameDayCorporateActions: loadedFixedAny.sameDayCorporateActions ?? [],
+      eventsGeneratedDate: loadedFixedAny.eventsGeneratedDate ?? null,
+      eventsStatus: loadedFixed.eventsStatus,
+      eventsCoverage: loadedFixedAny.eventsCoverage ?? null,
+      analysisStage: nextStage,
+      analysisStatus: nextStatus,
+      // Reuse the preliminary report's id so one trading day keeps one entry in analysis-history.
+      id: report.id ?? now.getTime(),
+      time: formatTaipeiClockHHMM(now),
+      generatedAt: now.toISOString(),
+      triggerSource: 'confirm-cron',
+      rerunReason: coverage.isConfirmed ? 'chips-confirmed' : 'partial-refresh',
+    })
+    const comparison = compareFixedClosingReports(report, nextReport)
+    if (!coverage.isConfirmed) {
+      if (comparison === 'upgraded') {
+        await writeDailyReport(portfolioId, nextReport, {
+          now,
+          previousReport: report,
+          confirmation: nextReport.finmindConfirmation,
+          origin,
+        })
+      }
+      return {
+        portfolioId,
+        status: 'still_t0',
+        reason: 'datasets_not_ready',
+        fetchOutage: false,
+        reportId: nextReport.id || null,
+      }
+    }
+    if (comparison === 'regressed') {
+      return {
+        portfolioId,
+        status: 'skipped',
+        reason: 'existing_report_better',
+        reportId: report.id || null,
+      }
+    }
+    await writeDailyReport(portfolioId, nextReport, {
+      now,
+      previousReport: report,
+      confirmation: nextReport.finmindConfirmation,
+      origin,
+    })
+    return {
+      portfolioId,
+      status: 'upgraded',
+      reason: 'confirmed',
+      reportId: nextReport.id || null,
+      confirmation: nextReport.finmindConfirmation,
+    }
   }
 
   const codes = extractReportCodes(report)
@@ -641,6 +775,7 @@ export async function confirmDailyReports({
   loadDailyReport = loadServerDailyReport,
   writeDailyReport = writeServerDailyReport,
   fetchDossierData = fetchDailyConfirmationDossier,
+  loadFixedData = loadFixedMarketNoteData,
   nowMsFn = () => Date.now(),
   logger = console,
 } = {}) {
@@ -693,6 +828,7 @@ export async function confirmDailyReports({
         loadDailyReport,
         writeDailyReport,
         fetchDossierData,
+        loadFixedData,
         startDeadlineMs,
         nowMsFn,
         logger,

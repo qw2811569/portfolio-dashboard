@@ -153,7 +153,7 @@ it('manual subscribers to a silent in-flight each receive exactly one success/fa
     expect(notifySaved).toHaveBeenCalledTimes(2)
     expect(notifySaved.mock.calls[0][0]).toBe(
       success
-        ? APP_TOAST_MESSAGES.priceSyncSyncedAll(1)
+        ? APP_TOAST_MESSAGES.priceSyncCaughtUpAll('10/14', 1)
         : APP_TOAST_MESSAGES.priceSyncFailedKeepCache
     )
     expect(notifySaved.mock.calls[1][0]).toBe(notifySaved.mock.calls[0][0])
@@ -544,7 +544,7 @@ it('manual force joined to a silent serverToday-only ping performs a real repair
   })
   expect(priceCalls()).toHaveLength(3)
   expect(notifySaved).toHaveBeenCalledTimes(1)
-  expect(notifySaved.mock.calls[0][0]).toBe(APP_TOAST_MESSAGES.priceSyncSyncedAll(1))
+  expect(notifySaved.mock.calls[0][0]).toBe(APP_TOAST_MESSAGES.priceSyncCaughtUpAll('10/14', 1))
   expect(JSON.parse(localStorage.getItem(MARKET_SYNC_BUDGET_KEY)).attempts).toBe(1)
 })
 
@@ -1358,4 +1358,30 @@ it('a tracked set reduced to codes this session already found unlisted stays com
     useMarketData({ ...options(), holdings: [{ code: '9990', qty: 1 }] })
   )
   expect(result.current.syncPostClosePrices.getPriceRetryDecision().reason).toBe('already-synced')
+})
+
+it('allows morning wake-up catchup retry before 13:35 when only yesterday intraday quote exists', () => {
+  vi.setSystemTime(new Date('2026-10-15T08:47:00+08:00'))
+  localStorage.setItem(
+    'pf-market-price-cache-v1',
+    JSON.stringify({
+      marketDate: '2026-10-14',
+      syncedAt: '2026-10-14T10:00:00+08:00',
+      prices: {
+        2330: {
+          price: 100,
+          yesterday: 99,
+          change: 1,
+          asOf: '2026-10-14',
+          fetchedAt: '2026-10-14T10:00:00+08:00',
+          source: 'twse',
+        },
+      },
+    })
+  )
+  const { result } = renderHook(() => useMarketData(options()))
+  expect(result.current.syncPostClosePrices.getPriceRetryDecision()).toMatchObject({
+    allowed: true,
+    reason: 'retry-ready',
+  })
 })

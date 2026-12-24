@@ -27,9 +27,18 @@
 import { useEffect, useRef, useState } from 'react'
 import { C, TOKENS, alpha } from '../../theme.js'
 import { dayLabel } from '../../lib/holdingIndustryNews.js'
+import { formatAsOfMonthDay } from '../../lib/asOfPresentation.js'
+import { sanitizeHref } from '../../lib/safeHref.js'
 
 const DEFAULT_LIMIT = 3
 const CHIP_TOOLTIP_STORAGE_KEY = 'industry-news-chip-tooltip-seen'
+
+function formatNewsDateLabel(item) {
+  if (item?.dayDelta === 0) return '今天'
+  if (item?.dayDelta === -1) return '昨日'
+  if (item?.dayDelta === 1) return '明天'
+  return formatAsOfMonthDay(item?.date) || dayLabel(item?.dayDelta)
+}
 
 function impactGlyph(level) {
   if (level === 'high') return '●'
@@ -75,7 +84,7 @@ function positionOpinionChipTooltip(chip, tooltip) {
 
 /**
  * @param {{
- *   items: Array<{ id: string, date: string, time: string, title: string, source: string, impactLevel: 'high' | 'med' | 'low', dayDelta: number, tags?: string[] }>,
+ *   items: Array<{ id: string, date: string, time: string, title: string, source: string, link?: string | null, impactLevel: 'high' | 'med' | 'low', dayDelta: number, tags?: string[] }>,
  *   stockName?: string,
  *   emptyCopy?: unknown,
  *   defaultLimit?: number,
@@ -96,6 +105,15 @@ export function IndustryNewsCard({
   const opinionChipRef = useRef(null)
   const tooltipRef = useRef(null)
   const total = items.length
+  const latestStaleDate = (() => {
+    if (total === 0 || items.some((item) => item.dayDelta >= 0)) return null
+    let newestIso = ''
+    for (const item of items) {
+      const candidate = String(item?.date || '').trim()
+      if (candidate && candidate > newestIso) newestIso = candidate
+    }
+    return formatAsOfMonthDay(newestIso)
+  })()
   // Audit Phase 3B (Qwen Phase 3 P1 R5) — pre-fix the chain
   // `Math.max(0, Number(droppedCount) || 0)` silently coerced
   // `NaN` (from a corrupt non-numeric `droppedCount`) into `0`,
@@ -188,7 +206,7 @@ export function IndustryNewsCard({
           marginBottom: 12,
         }}
       >
-        產業新聞 · {total} 則相關
+        產業新聞 · {total} 則相關{latestStaleDate ? ` · 新聞更新到 ${latestStaleDate}` : ''}
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -201,9 +219,11 @@ export function IndustryNewsCard({
               : item.impactLevel === 'med'
                 ? '中度影響'
                 : '低度影響'
+          const dateText = formatNewsDateLabel(item)
+          const safeLink = sanitizeHref(item?.link)
           const ariaLabel = [
             impactLabel,
-            dayLabel(item.dayDelta),
+            dateText,
             item.time,
             ...(Array.isArray(item.tags) ? item.tags : []),
             item.title,
@@ -254,7 +274,7 @@ export function IndustryNewsCard({
                   }}
                 >
                   <span style={{ fontWeight: item.impactLevel === 'high' ? 600 : 400 }}>
-                    {dayLabel(item.dayDelta)}
+                    {dateText}
                   </span>
                   {item.time && (
                     <span style={{ color: C.textMute, fontVariantNumeric: 'tabular-nums' }}>
@@ -344,7 +364,23 @@ export function IndustryNewsCard({
                       </span>
                     )
                   })}
-                  <span data-testid="industry-news-title">{item.title}</span>
+                  {safeLink ? (
+                    <a
+                      href={safeLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="industry-news-title"
+                      style={{
+                        color: 'inherit',
+                        textDecoration: 'underline',
+                        textUnderlineOffset: 3,
+                      }}
+                    >
+                      {item.title}
+                    </a>
+                  ) : (
+                    <span data-testid="industry-news-title">{item.title}</span>
+                  )}
                 </div>
                 {item.source && (
                   <div

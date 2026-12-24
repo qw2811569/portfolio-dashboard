@@ -416,6 +416,36 @@ export function buildPostCloseSyncMeta({
   // the batch but lists no row for it (興櫃, expired warrant, non-TW code).
   const failed = new Set(failedCodes)
   const unquotedCodes = trackedCodes.filter((code) => !quotes[code] && !failed.has(code))
+  const reconciledQuotes = Object.fromEntries(
+    Object.entries(quotes || {}).map(([code, quote]) => {
+      const price = toNullableNumber(quote?.price)
+      const isReferenceOnly =
+        quote &&
+        typeof quote === 'object' &&
+        !normalizeTradingDayKey(quote.asOf) &&
+        toNullableNumber(quote.change) == null &&
+        price != null &&
+        toNullableNumber(quote.yesterday) === price
+      if (!isReferenceOnly) return [code, quote]
+      const existing = existingPricesRaw[code]
+      const existingPrice = toNullableNumber(existing?.price)
+      const existingAsOf =
+        existing?.unconfirmed === true ? null : normalizeTradingDayKey(existing?.asOf)
+      if (existingPrice === price && existingAsOf) {
+        const preserved = { ...quote, asOf: existingAsOf }
+        if (typeof existing?.fetchedAt === 'string' && existing.fetchedAt.trim()) {
+          preserved.fetchedAt = existing.fetchedAt
+        } else {
+          delete preserved.fetchedAt
+        }
+        return [code, preserved]
+      }
+      const undated = { ...quote }
+      delete undated.asOf
+      return [code, undated]
+    })
+  )
+
   return {
     isFailure: false,
     cache: {
@@ -424,7 +454,7 @@ export function buildPostCloseSyncMeta({
       syncedAt,
       source: 'twse',
       status: isPartial ? 'partial' : 'fresh',
-      prices: { ...((cachedPrice && cachedPrice.prices) || {}), ...quotes },
+      prices: { ...((cachedPrice && cachedPrice.prices) || {}), ...reconciledQuotes },
     },
     sync: {
       marketDate: resolvedMarketDate,

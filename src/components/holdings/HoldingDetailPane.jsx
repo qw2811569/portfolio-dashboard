@@ -8,20 +8,30 @@ import { createPortal } from 'react-dom'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { useHoldingValuation } from '../../hooks/useHoldingValuation.js'
 import { useHolding52wRange } from '../../hooks/useHolding52wRange.js'
+import { useHoldingShareholding } from '../../hooks/useHoldingShareholding.js'
 import { IndustryNewsCard } from './IndustryNewsCard.jsx'
 import { PricePositionBar } from './PricePositionBar.jsx'
 import ValuationNumberLine from './ValuationNumberLine.jsx'
 import { buildIndustryNewsItemsFromNewsEvents } from '../../lib/holdingIndustryNews.js'
-import { firstFiniteNumber, sanitizeTargetForRoundedBar } from '../../lib/numberSelection.js'
+import {
+  buildAnchoredValuationBands,
+  buildShareholdingFlow,
+} from '../../lib/holdingDetailDossier.js'
+import { firstFiniteNumber } from '../../lib/numberSelection.js'
 import { roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.js'
 import { sanitizeHref } from '../../lib/safeHref.js'
 import { isMissingPriceLike } from '../../lib/holdingDisplayMetrics.js'
 import { hasDayQuote } from '../../lib/dayValuation.js'
+import { formatAsOfMonthDay, formatStalePriceSuffix } from '../../lib/asOfPresentation.js'
 import { AccuracyGateBlock } from '../common'
 import { AsOfLabel } from '../common/AsOfLabel.jsx'
 import { lockBodyScroll, unlockBodyScroll } from '../common/AppOverlay.jsx'
 import { resolveDetailSummaryAccuracyGate } from '../../lib/accuracyGateUi.js'
-import { parseFlexibleDate, calendarDaysBetween } from '../../lib/datetime.js'
+import {
+  parseFlexibleDate,
+  calendarDaysBetween,
+  normalizeTradingDayKey,
+} from '../../lib/datetime.js'
 
 /**
  * @typedef {{ [key: string]: unknown }} UnknownRecord
@@ -152,7 +162,9 @@ const EMPTY_THESIS_COPY = '尚未記下買進論述。系統會在收盤分析�
 const EMPTY_PILLARS_COPY = '論述支柱待補。系統仍會在收盤分析自動驗證，不影響觀察。'
 const EMPTY_MENTION_COPY = '近 7 日收盤分析還沒提到這檔。等資料補齊就會把這檔放進觀察。'
 const EMPTY_FLOW_COPY = '法人動向還在補，等齊了再給你看 5 日進出。'
-const EMPTY_SHAREHOLDING_COPY = '尚無外資持股資料'
+const LOADING_SHAREHOLDING_COPY = '正在讀外資持股'
+const ERROR_SHAREHOLDING_COPY = '外資持股沒讀到，關掉再開一次會重讀'
+const EMPTY_SHAREHOLDING_COPY = '這一檔沒有外資持股資料'
 const EMPTY_VALUATION_COPY =
   '估值資料尚待券商更新（衍生性商品或冷門標的常見），目前暫無券商目標 / PER 分位 / 殖利率可呈現。'
 const PILLAR_LABEL_DEFAULT = '論述支柱'
@@ -209,6 +221,13 @@ function formatDrawerSignedPercent(value, digits = 2) {
   // never a misleading "−0.00%" (SCAN-R4 signed-zero root cause).
   const signed = roundForSignedDisplay(number, digits) ?? 0
   return `${signed >= 0 ? '+' : '−'}${Math.abs(signed).toFixed(digits)}%`
+}
+
+function formatDrawerSignedPercentagePoints(value, digits = 2) {
+  const number = toNullableNumber(value)
+  if (number == null) return '—'
+  const signed = roundForSignedDisplay(number, digits) ?? 0
+  return `${signed >= 0 ? '+' : '−'}${Math.abs(signed).toFixed(digits)} 個百分點`
 }
 
 /**
@@ -377,24 +396,81 @@ function getInstrumentKicker(detail) {
  *   weightPct: number | null,
  * }}
  */
-function resolveDrawerPositionMetrics(detail, portfolioTotalValue, freshValuation = null) {
+function resolveDrawerEffectivePrice(detail, freshValuation = null) {
   const position = detail?.position || {}
-  const valuation = detail?.valuation || {}
+  const dayQuote =
+    position?.dayQuote && typeof position.dayQuote === 'object' ? position.dayQuote : null
   const fresh = resolveFreshValuationData(freshValuation)
-  const quantity = firstFiniteNumber([position.qty, position.shares, position.quantity])
-  const cost = firstFiniteNumber([position.cost, position.avgCost, position.averageCost])
-  const price = firstFiniteNumber([
-    fresh.currentPrice,
+  const freshCodeMatches = !fresh.code || String(fresh.code) === String(detail?.code)
+  const freshPrice = freshCodeMatches ? firstFiniteNumber([fresh.currentPrice]) : null
+  // Valuation file price is usable ONLY when it explicitly states its own price date (never updatedAt).
+  const freshAsOf =
+    freshPrice != null && freshPrice > 0
+      ? normalizeTradingDayKey(
+          fresh.currentPriceAsOf || fresh.asOf || fresh.priceAsOf || fresh.priceDate
+        )
+      : null
+
+  const dayQuotePrice = dayQuote?.current === true ? firstFiniteNumber([dayQuote.price]) : null
+  const dayQuoteAsOf =
+    dayQuotePrice != null && dayQuotePrice > 0
+      ? normalizeTradingDayKey(
+          dayQuote.day || position.asOf || position.priceAsOf || position.priceDate
+        )
+      : null
+
+  const storedPositionPrice = firstFiniteNumber([
     position.price,
     position.currentPrice,
     position.lastPrice,
-    valuation.currentPrice,
-    detail?.currentPrice,
   ])
+  const storedPositionAsOf =
+    storedPositionPrice != null && storedPositionPrice > 0
+      ? normalizeTradingDayKey(position.asOf || position.priceAsOf || position.priceDate)
+      : null
+
+  const basePrice =
+    dayQuotePrice != null && dayQuotePrice > 0
+      ? dayQuotePrice
+      : storedPositionPrice != null && storedPositionPrice > 0
+        ? storedPositionPrice
+        : null
+  const baseAsOf = dayQuotePrice != null && dayQuotePrice > 0 ? dayQuoteAsOf : storedPositionAsOf
+  // Reference session day: if dayQuote tracks today's session (even when current=false), an older
+  // valuation file cannot backfill a missing-price holding with yesterday's price.
+  const comparisonDay =
+    dayQuoteAsOf || normalizeTradingDayKey(dayQuote?.day) || storedPositionAsOf || null
+
+  if (
+    freshPrice != null &&
+    freshPrice > 0 &&
+    freshAsOf != null &&
+    (comparisonDay == null || freshAsOf > comparisonDay)
+  ) {
+    return { price: freshPrice, asOf: freshAsOf, source: 'fresh-valuation' }
+  }
+
+  if (basePrice != null && basePrice > 0) {
+    return {
+      price: basePrice,
+      asOf: baseAsOf,
+      source: dayQuotePrice != null ? 'day-quote' : 'position',
+    }
+  }
+
+  return { price: null, asOf: null, source: 'missing' }
+}
+
+function resolveDrawerPositionMetrics(detail, portfolioTotalValue, freshValuation = null) {
+  const position = detail?.position || {}
+  const quantity = firstFiniteNumber([position.qty, position.shares, position.quantity])
+  const cost = firstFiniteNumber([position.cost, position.avgCost, position.averageCost])
+  const effectivePrice = resolveDrawerEffectivePrice(detail, freshValuation)
+  const { price } = effectivePrice
   // C1 (ROOT-A consumer honesty): a missing-price holding is normalized to
   // price=0 / value=0 / pnl=-cost / pct=-100. A real quote is always > 0, so a
-  // non-positive resolved price (after trying the fresh re-fetch first) means the price
-  // is unknown — surface value/pnl/pct/weight as `—` instead of a fabricated -100% wipeout.
+  // non-positive resolved price means the price is unknown — surface
+  // value/pnl/pct/weight as `—` instead of a fabricated -100% wipeout.
   // qty + cost stay (user-entered, genuinely known).
   if (isMissingPriceLike({ qty: quantity, price }) || price == null || price <= 0) {
     return {
@@ -407,22 +483,51 @@ function resolveDrawerPositionMetrics(detail, portfolioTotalValue, freshValuatio
       weightPct: null,
     }
   }
-  const marketValue =
-    firstFiniteNumber([
-      position.value,
-      position.marketValue,
-      position.market,
-      position.totalValue,
-    ]) ?? (quantity != null && price != null ? quantity * price : null)
+  const rawPositionPrice = firstFiniteNumber([
+    position.price,
+    position.currentPrice,
+    position.lastPrice,
+  ])
+  const priceOverridden =
+    effectivePrice.source === 'fresh-valuation' ||
+    (effectivePrice.source === 'day-quote' &&
+      (rawPositionPrice == null || Math.abs(price - rawPositionPrice) > 1e-9))
   const costBasis =
-    firstFiniteNumber([position.totalCost, position.costBasis, position.bookValue]) ??
-    (quantity != null && cost != null ? quantity * cost : null)
-  const pnl =
-    firstFiniteNumber([position.pnl, position.unrealizedPnl, position.totalPnl]) ??
-    (marketValue != null && costBasis != null ? marketValue - costBasis : null)
-  const pnlPct =
-    firstFiniteNumber([position.pct, position.pnlPct, position.returnPct, position.retPct]) ??
-    (pnl != null && costBasis != null && costBasis > 0 ? (pnl / costBasis) * 100 : null)
+    quantity != null && cost != null
+      ? quantity * cost
+      : firstFiniteNumber([position.totalCost, position.costBasis, position.bookValue])
+  const computedMarketValue = quantity != null ? quantity * price : null
+  const marketValue = priceOverridden
+    ? (computedMarketValue ??
+      firstFiniteNumber([
+        position.value,
+        position.marketValue,
+        position.market,
+        position.totalValue,
+      ]))
+    : firstFiniteNumber([
+        position.value,
+        position.marketValue,
+        position.market,
+        position.totalValue,
+        computedMarketValue,
+      ])
+  const computedPnl = marketValue != null && costBasis != null ? marketValue - costBasis : null
+  const pnl = priceOverridden
+    ? (computedPnl ?? firstFiniteNumber([position.pnl, position.unrealizedPnl, position.totalPnl]))
+    : firstFiniteNumber([position.pnl, position.unrealizedPnl, position.totalPnl, computedPnl])
+  const computedPnlPct =
+    pnl != null && costBasis != null && costBasis > 0 ? (pnl / costBasis) * 100 : null
+  const pnlPct = priceOverridden
+    ? (computedPnlPct ??
+      firstFiniteNumber([position.pct, position.pnlPct, position.returnPct, position.retPct]))
+    : firstFiniteNumber([
+        position.pct,
+        position.pnlPct,
+        position.returnPct,
+        position.retPct,
+        computedPnlPct,
+      ])
   const totalValue = firstFiniteNumber([
     portfolioTotalValue,
     detail?.portfolioTotalValue,
@@ -515,16 +620,16 @@ function formatYieldPercentileLabel(percentile) {
 
 /** Resolve only value-bound personal or qualified broker sources. */
 function resolveDrawerPriceObservation(detail, freshValuation = null) {
-  const fresh = resolveFreshValuationData(freshValuation)
-  const freshPrice = firstFiniteNumber([fresh.currentPrice])
-  if (freshPrice != null && (!fresh.code || String(fresh.code) === String(detail?.code))) {
+  const position = detail?.position || {}
+  const resolved = resolveDrawerEffectivePrice(detail, freshValuation)
+  if (resolved.source === 'fresh-valuation') {
     const observation = {
-      ...fresh,
+      ...resolveFreshValuationData(freshValuation),
       code: detail?.code,
-      price: freshPrice,
-      asOf: fresh.currentPriceAsOf || fresh.asOf || fresh.priceAsOf || fresh.priceDate,
-      targetPrice: detail?.position?.targetPrice,
-      targetOrigin: detail?.position?.targetOrigin,
+      price: resolved.price,
+      asOf: resolved.asOf,
+      targetPrice: position?.targetPrice,
+      targetOrigin: position?.targetOrigin,
     }
     return {
       ...observation,
@@ -533,8 +638,11 @@ function resolveDrawerPriceObservation(detail, freshValuation = null) {
       priceDate: null,
     }
   }
-  const position = detail?.position || {}
-  return { ...position, asOf: resolveTargetPriceAsOf(position, detail?.targetDossier || {}) }
+  return {
+    ...position,
+    price: resolved.price,
+    asOf: resolved.asOf || resolveTargetPriceAsOf(position, detail?.targetDossier || {}),
+  }
 }
 
 function resolveDrawerTargetPriceWithSource(detail, freshValuation = null) {
@@ -573,17 +681,10 @@ function resolveDrawerTargetPrice(detail, freshValuation = null) {
 
 function resolveValuationCells(detail, freshValuation = null) {
   const dossierValuation = detail?.valuation || {}
-  const position = detail?.position || {}
   const fresh = resolveFreshValuationData(freshValuation)
   // R10: removed orphaned `const targetConsensus = ...` that became unused
   // when R9 dropped `consensusUpside` from the upside computation.
-  const currentPrice = firstFiniteNumber([
-    resolveDrawerPriceObservation(detail, freshValuation).price,
-    position.currentPrice,
-    position.lastPrice,
-    dossierValuation.currentPrice,
-    detail?.currentPrice,
-  ])
+  const currentPrice = resolveDrawerEffectivePrice(detail, freshValuation).price
   // Phase 6.4 R8 (Codex R7 F1/F2 + Qwen R7 F1/F2 fix): source-aware target.
   // Resolves through the same priority as `resolveDrawerTargetPrice` so the
   // valuation cell and PricePositionBar always agree about WHICH source's
@@ -727,27 +828,21 @@ function resolveValuationCells(detail, freshValuation = null) {
  *   usableBandCount: number,
  * }}
  */
-function resolveValuationNumberLineProps(detail, freshValuation = null) {
+function resolveValuationNumberLineProps(detail, freshValuation = null, closeByDate = null) {
   const dossierValuation = detail?.valuation || {}
-  const position = detail?.position || {}
-  // R4/R5 fix (Codex R3 §2 + Codex R4 §P1): match `buildValuationSlice`'s
-  // `resolveCurrentPrice` priority EXACTLY so the hairline never sits on a
-  // price that wasn't the band anchor. `resolveCurrentPrice` chain (per
-  // `src/lib/holdingDetailDossier.js:149-156`):
-  //   1. position.price
-  //   2. position.currentPrice
-  //   3. dossier.position.price (not visible at drawer-level → skip)
-  //   4. dossier.currentPrice (already resolved into `dossierValuation.currentPrice`)
-  //
-  // R5 (Codex R4 §P1): `position.lastPrice` was incorrectly included in R4 as
-  // a "closely related positional field" — but it's NOT in resolveCurrentPrice,
-  // so bands are never derived from it. Including it here would mix coord
-  // systems (same class of bug as the R3 `detail.currentPrice` issue).
-  const currentPrice = firstFiniteNumber([
-    dossierValuation.currentPrice,
-    position.price,
-    position.currentPrice,
-  ])
+  const hasDayQuoteTag = detail?.position?.dayQuote && typeof detail.position.dayQuote === 'object'
+  const effectivePrice = hasDayQuoteTag ? resolveDrawerEffectivePrice(detail, freshValuation) : null
+  const currentPrice = hasDayQuoteTag
+    ? effectivePrice.source !== 'position' ||
+      firstFiniteNumber([detail?.position?.price, detail?.position?.currentPrice]) != null
+      ? effectivePrice.price
+      : null
+    : firstFiniteNumber([
+        dossierValuation.currentPrice,
+        detail?.position?.price,
+        detail?.position?.currentPrice,
+        detail?.currentPrice,
+      ])
   // R3 (Codex R2 §P1a): source-aware target label matches resolveValuationCells.
   const {
     value: targetPrice,
@@ -768,8 +863,26 @@ function resolveValuationNumberLineProps(detail, freshValuation = null) {
         ? '論述目標價'
         : brokerLabel
   const perBand = dossierValuation?.historicalPerBand || null
-  const pbrBand = dossierValuation?.pbrBand || null
-  const yieldBand = dossierValuation?.yieldBand || null
+  let pbrBand = dossierValuation?.pbrBand || null
+  let yieldBand = dossierValuation?.yieldBand || null
+  if (
+    dossierValuation?.valuationAnchorClosePrice == null &&
+    dossierValuation?.valuationDate &&
+    Array.isArray(dossierValuation?.valuationHistory) &&
+    closeByDate &&
+    typeof closeByDate === 'object'
+  ) {
+    const sameDayClose = toNullableNumber(closeByDate[dossierValuation.valuationDate])
+    if (sameDayClose != null && sameDayClose > 0) {
+      const anchored = buildAnchoredValuationBands({
+        code: detail?.code,
+        valuationHistory: dossierValuation.valuationHistory,
+        anchorClosePrice: sameDayClose,
+      })
+      pbrBand = anchored.pbrBand
+      yieldBand = anchored.yieldBand
+    }
+  }
   const isUsable = (band) =>
     band &&
     typeof band.lowerBound === 'number' &&
@@ -1511,12 +1624,34 @@ function RiskChip({ chip }) {
   )
 }
 
-function FlowBars({ values, total5d = null }) {
+/**
+ * @param {HoldingFlow | null | undefined} flow
+ * @returns {string | null}
+ */
+function resolveFlowLastUpdated(flow) {
+  const direct = normalizeText(flow?.lastUpdated)
+  if (direct) return direct
+  const series = Array.isArray(flow?.series) ? flow.series : []
+  for (let i = series.length - 1; i >= 0; i -= 1) {
+    const row = series[i]
+    if (row && typeof row === 'object' && 'date' in row) {
+      const candidate = normalizeText(/** @type {UnknownRecord} */ (row).date)
+      if (candidate) return candidate
+    }
+  }
+  return null
+}
+
+/**
+ * @param {{ values: number[], total5d?: number | null, lastUpdated?: string | null }} props
+ */
+function FlowBars({ values, total5d = null, lastUpdated = null }) {
   const fallbackTotal = values.reduce((sum, value) => sum + value, 0)
   const explicitTotal = toNullableNumber(total5d)
   const total = explicitTotal == null ? fallbackTotal : explicitTotal
   const roundedTotal = roundForSignedDisplay(total, 0) ?? 0
   const maxAbs = Math.max(1, ...values.map((value) => Math.abs(value)))
+  const asOfLabel = formatAsOfMonthDay(lastUpdated)
   return (
     <>
       <div className="holding-drawer-flow-bars" aria-hidden="true">
@@ -1540,8 +1675,13 @@ function FlowBars({ values, total5d = null }) {
         })}
       </div>
       <div className="num holding-drawer-flow-summary">
-        三大法人 5 日累計 {roundedTotal >= 0 ? '+' : '−'}
-        {Math.abs(roundedTotal).toLocaleString('zh-TW')} 張
+        <span>
+          三大法人 5 日累計 {roundedTotal >= 0 ? '+' : '−'}
+          {Math.abs(roundedTotal).toLocaleString('zh-TW')} 張
+        </span>
+        {asOfLabel ? (
+          <span data-testid="holding-drawer-flow-as-of">（截至 {asOfLabel}）</span>
+        ) : null}
       </div>
     </>
   )
@@ -1579,7 +1719,7 @@ function ShareholdingRatioTrend({ flow, series }) {
   const deltaAriaLabel =
     deltaForeignRatio5d == null
       ? '外資持股 5 日變化資料不足'
-      : `外資持股 5 日${deltaDirectionText} ${formatDrawerSignedPercent(deltaForeignRatio5d)}`
+      : `外資持股 5 日${deltaDirectionText} ${formatDrawerSignedPercentagePoints(deltaForeignRatio5d)}`
   const trendLabel = `外資持股 5 日走勢：${series
     .map((row) => `${formatDateLabel(row.date) || row.date} ${formatDrawerPercent(row.value)}`)
     .join('，')}`
@@ -1610,7 +1750,7 @@ function ShareholdingRatioTrend({ flow, series }) {
           <span>
             {deltaForeignRatio5d == null
               ? '5 日變化 —'
-              : formatDrawerSignedPercent(deltaForeignRatio5d)}
+              : formatDrawerSignedPercentagePoints(deltaForeignRatio5d)}
           </span>
         </div>
       </div>
@@ -1762,6 +1902,11 @@ export default function HoldingDetailPane(props) {
   // count stays stable across `open` / `!open` toggles. The hook itself
   // gates on a non-empty code string.
   const valuationState = useHoldingValuation(detail?.code)
+  const hasDossierShareholding =
+    resolveShareholdingRatioSeries(detail?.shareholdingFlow?.series).length > 0
+  const liveShareholding = useHoldingShareholding(
+    open && !hasDossierShareholding ? detail?.code : null
+  )
   // newsEvents is a plain array reference whose identity changes when the
   // canonical panels context rebuilds the upstream stream, so plain
   // dependency tracking is sufficient — no per-field signal needed.
@@ -1784,16 +1929,25 @@ export default function HoldingDetailPane(props) {
   const industryLabel = normalizeText(detail.industry || detail.position?.industry)
   const pnlMetaDate = resolveDrawerMetaDate(detail)
   const pnlIndustryLabel = industryLabel || resolveInstrumentTypeLabel(detail)
-  const pnlMetaText = [pnlMetaDate || '資料日期待補', pnlIndustryLabel].filter(Boolean).join(' · ')
+  const pnlMetaText = [pnlMetaDate || '日期不明', pnlIndustryLabel].filter(Boolean).join(' · ')
+  const effectivePrice = resolveDrawerEffectivePrice(detail, valuationState)
+  const stalePriceSuffix =
+    !hasDayQuote(detail.position) && effectivePrice.price != null
+      ? formatStalePriceSuffix(effectivePrice.asOf || detail.position?.asOf)
+      : ''
   const positionCells = [
     ['shares', '持有股數', formatDrawerQuantity(metrics.quantity)],
-    ['market', '市值', formatDrawerMoney(metrics.marketValue)],
+    ['market', '市值', `${formatDrawerMoney(metrics.marketValue)}${stalePriceSuffix}`],
     ['cost', '成本', formatDrawerPrice(metrics.cost)],
-    ['price', '現價', formatDrawerPrice(metrics.price)],
+    ['price', '現價', `${formatDrawerPrice(metrics.price)}${stalePriceSuffix}`],
   ]
   // valuationState was fetched above the early-return so hook order is stable.
   const valuationCells = resolveValuationCells(detail, valuationState)
-  const valuationNumberLineProps = resolveValuationNumberLineProps(detail, valuationState)
+  const valuationNumberLineProps = resolveValuationNumberLineProps(
+    detail,
+    valuationState,
+    fiftyTwoWeek.range?.closeByDate
+  )
   const drawerTargetPrice = resolveDrawerTargetPrice(detail, valuationState)
   const pillars = resolvePillars(detail)
   const completenessChip = resolveCompletenessChip(detail)
@@ -1820,7 +1974,12 @@ export default function HoldingDetailPane(props) {
   const riskChips = resolveRiskChips(detail)
   const flowValues = resolveFlowSeries(detail.institutionalFlow?.series)
   const hasFlowData = flowValues.length > 0
-  const shareholdingSeries = resolveShareholdingRatioSeries(detail.shareholdingFlow?.series)
+  const effectiveShareholdingFlow = hasDossierShareholding
+    ? detail.shareholdingFlow
+    : liveShareholding.rows.length > 0
+      ? buildShareholdingFlow({ finmind: { shareholding: liveShareholding.rows } })
+      : null
+  const shareholdingSeries = resolveShareholdingRatioSeries(effectiveShareholdingFlow?.series)
   const hasShareholdingData = shareholdingSeries.length > 0
   // Phase 6.4 R11/R12: removed unused `industryNewsParams`, `industryNewsUrl`,
   // and `handleIndustryNews` block. Never wired into any JSX —
@@ -2066,8 +2225,11 @@ export default function HoldingDetailPane(props) {
                 // labels (100% display error at the boundary). The valuation
                 // cell uses formatDrawerPrice (2 decimals < 10) so sub-1
                 // targets still surface there with proper precision.
-                targetPrice={sanitizeTargetForRoundedBar(drawerTargetPrice)}
+                targetPrice={
+                  drawerTargetPrice != null && drawerTargetPrice > 0 ? drawerTargetPrice : null
+                }
                 low52w={fiftyTwoWeek.range?.low ?? null}
+                high52w={fiftyTwoWeek.range?.high ?? null}
                 rangeLabel={fiftyTwoWeek.range?.label ?? null}
               />
             </div>
@@ -2333,7 +2495,11 @@ export default function HoldingDetailPane(props) {
 
           <DSection caps="法人動向 · 5 日">
             {hasFlowData ? (
-              <FlowBars values={flowValues} total5d={detail.institutionalFlow?.total5d} />
+              <FlowBars
+                values={flowValues}
+                total5d={detail.institutionalFlow?.total5d}
+                lastUpdated={resolveFlowLastUpdated(detail.institutionalFlow)}
+              />
             ) : (
               <p className="holding-drawer-empty-copy" data-testid="holding-drawer-flow-empty">
                 {EMPTY_FLOW_COPY}
@@ -2343,7 +2509,26 @@ export default function HoldingDetailPane(props) {
 
           <DSection caps="外資持股 · 5 日">
             {hasShareholdingData ? (
-              <ShareholdingRatioTrend flow={detail.shareholdingFlow} series={shareholdingSeries} />
+              <ShareholdingRatioTrend
+                flow={effectiveShareholdingFlow}
+                series={shareholdingSeries}
+              />
+            ) : !hasDossierShareholding && liveShareholding.status === 'loading' ? (
+              <p
+                className="holding-drawer-empty-copy"
+                data-testid="holding-drawer-shareholding-loading"
+                data-state="loading"
+              >
+                {LOADING_SHAREHOLDING_COPY}
+              </p>
+            ) : !hasDossierShareholding && liveShareholding.status === 'error' ? (
+              <p
+                className="holding-drawer-empty-copy"
+                data-testid="holding-drawer-shareholding-error"
+                data-state="error"
+              >
+                {ERROR_SHAREHOLDING_COPY}
+              </p>
             ) : (
               <p
                 className="holding-drawer-empty-copy"

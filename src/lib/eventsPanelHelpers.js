@@ -5,11 +5,26 @@
  */
 
 import { C, alpha } from '../theme.js'
+import { formatTaipeiDate } from './datetime.js'
 import { EVENT_TYPE_META, inferEventType } from './eventTypeMeta.js'
 import { getEventDateValue, getEventDayDistance } from './eventWindows.js'
 import { getEventStockCodes } from './eventUtils.js'
 import { selectEventLifecycleState } from './eventCountdown.js'
 import { countTradingDaysBetween } from './market.js'
+
+const OFFICIAL_FEED_SOURCES = new Set([
+  'dgbas-calendar',
+  'cbc-calendar',
+  'cbc-board',
+  'cbc-fx',
+  'cbc-news',
+  'fsc-rss',
+  'mof-calendar',
+  'twse-ex-rights',
+  'finmind-dividend',
+  'finmind-capital-reduction',
+  'preannouncements',
+])
 
 export const EVENT_TYPE_STYLE = Object.freeze({
   earnings: { color: C.textSec, background: alpha(C.charcoal, '08') },
@@ -46,9 +61,24 @@ export const IMPACT_META = Object.freeze({
 export function formatEventSource(source) {
   if (!source) return '手動'
   if (source === 'auto-calendar') return '行事曆'
+  if (source === 'dgbas-calendar') return '主計總處'
+  if (
+    source === 'cbc-calendar' ||
+    source === 'cbc-board' ||
+    source === 'cbc-fx' ||
+    source === 'cbc-news'
+  ) {
+    return '央行'
+  }
+  if (source === 'fsc-rss') return '金管會'
+  if (source === 'mof-calendar') return '財政部'
+  if (source === 'twse-ex-rights') return '證交所'
+  if (source === 'preannouncements') return '官方預告'
+  if (source === 'market-holidays') return '開休市日曆'
   if (source === 'finmind-news') return 'FinMind'
   if (source === 'finmind-dividend') return 'FinMind'
   if (source === 'finmind-capital-reduction') return 'FinMind'
+  if (source === 'mops') return 'MOPS'
   if (source === 'mops-shareholder') return 'MOPS'
   if (source === 'shareholder-announcement') return 'MOPS'
   if (source === 'tw-events-worker') return 'Worker'
@@ -86,8 +116,10 @@ export function getPredictionMeta(
     return { label: '正向催化', color: C.textSec, bg: alpha(C.charcoal, '08') }
   if (event?.pred === 'down')
     return { label: '負向風險', color: C.textSec, bg: alpha(C.charcoal, '08') }
-  if (event?.pred === 'neutral')
+  if (event?.pred === 'neutral') {
+    if (event?.source) return null
     return { label: '中性記錄', color: C.textSec, bg: alpha(C.charcoal, '08') }
+  }
   return null
 }
 
@@ -117,20 +149,84 @@ export function getReviewMeta(event, { now = new Date(), lifecycle = null } = {}
   return { label: '待觀察', color: C.textSec, bg: alpha(C.amber, '16') }
 }
 
-export function resolveEventFeedMeta(events = [], now = new Date()) {
-  const states = (Array.isArray(events) ? events : [])
-    .filter((event) => event?.recordType !== 'news')
-    .map((event) => selectEventLifecycleState(event, now))
+export function resolveLatestOfficialEventDate(events = []) {
+  const officialEvents = (Array.isArray(events) ? events : []).filter(
+    (event) =>
+      event?.recordType !== 'news' &&
+      OFFICIAL_FEED_SOURCES.has(String(event?.source || '').toLowerCase())
+  )
+  let latest = null
+  for (const event of officialEvents) {
+    const raw = String(event?.sourceUpdatedAt || '').trim()
+    if (!raw) continue
+    let dateKey = ''
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+      dateKey = raw
+    } else {
+      const parsed = new Date(raw)
+      if (!Number.isNaN(parsed.getTime())) dateKey = formatTaipeiDate(parsed)
+    }
+    if (dateKey && (!latest || dateKey > latest)) latest = dateKey
+  }
+  return latest
+}
+
+export function resolveEventFeedMeta(events = [], now = new Date(), { dailySnapshot = null } = {}) {
+  const nonNewsEvents = (Array.isArray(events) ? events : []).filter(
+    (event) => event?.recordType !== 'news'
+  )
+  const officialEvents = nonNewsEvents.filter((event) =>
+    OFFICIAL_FEED_SOURCES.has(String(event?.source || '').toLowerCase())
+  )
+  const todayMarketDate = selectEventLifecycleState({}, now).todayMarketDate
+
+  if (dailySnapshot && typeof dailySnapshot === 'object' && dailySnapshot.status) {
+    const snapStatus = String(dailySnapshot.status).trim().toLowerCase()
+    const snapDate = String(dailySnapshot.snapshotDate || '').trim() || null
+    if (snapStatus === 'fresh' || snapStatus === 'ok') {
+      return {
+        status: 'fresh',
+        resolvedTradingDay: snapDate,
+        updateAvailability: 'available',
+        isFallback: false,
+        fallbackLag:
+          snapDate && todayMarketDate ? countTradingDaysBetween(snapDate, todayMarketDate) : 0,
+      }
+    }
+    if (snapStatus === 'stale') {
+      return {
+        status: 'stale',
+        resolvedTradingDay: snapDate,
+        updateAvailability: 'available',
+        isFallback: false,
+        fallbackLag:
+          snapDate && todayMarketDate ? countTradingDaysBetween(snapDate, todayMarketDate) : null,
+      }
+    }
+    if (snapStatus === 'missing') {
+      return {
+        status: 'missing',
+        resolvedTradingDay: null,
+        updateAvailability: 'temporarily-unavailable',
+        isFallback: false,
+        fallbackLag: null,
+      }
+    }
+  }
+
+  // Judge freshness from official snapshot-backed events when present so locally generated
+  // calendar events (FOMC, revenue, holidays) cannot mask a stale daily-events snapshot.
+  const basisEvents = officialEvents.length > 0 ? officialEvents : nonNewsEvents
+  const states = basisEvents.map((event) => selectEventLifecycleState(event, now))
   const resolvedTradingDay =
     states
       .map((state) => state.sourceAsOf)
       .filter(Boolean)
       .sort()
       .at(-1) || null
-  const todayMarketDate =
-    states[0]?.todayMarketDate || selectEventLifecycleState({}, now).todayMarketDate
+  const stateTodayMarketDate = states[0]?.todayMarketDate || todayMarketDate
 
-  if (!resolvedTradingDay || !todayMarketDate) {
+  if (!resolvedTradingDay || !stateTodayMarketDate) {
     return {
       status: 'missing',
       resolvedTradingDay: null,
@@ -140,7 +236,7 @@ export function resolveEventFeedMeta(events = [], now = new Date()) {
     }
   }
 
-  const age = countTradingDaysBetween(resolvedTradingDay, todayMarketDate)
+  const age = countTradingDaysBetween(resolvedTradingDay, stateTodayMarketDate)
   if (age == null) {
     return {
       status: 'missing',
@@ -217,15 +313,21 @@ export function extractPrimaryCode(event) {
   return getEventStockCodes(event)[0] || ''
 }
 
+function formatTrimmedDecimal(value, maxDecimals = 4) {
+  return value.toFixed(maxDecimals).replace(/\.?0+$/, '')
+}
+
 export function formatDividendSummary(event) {
   const cashDividend = Number(event?.cashDividend)
   const stockDividend = Number(event?.stockDividend)
   const labels = []
   if (Number.isFinite(cashDividend) && cashDividend > 0) {
-    labels.push(`預計配息 ${cashDividend.toFixed(1)} 元 / 股`)
+    labels.push(`預計配息 ${formatTrimmedDecimal(cashDividend, 4)} 元 / 股`)
   }
   if (Number.isFinite(stockDividend) && stockDividend > 0) {
-    labels.push(`預計配股 ${stockDividend.toFixed(2)} 股 / 股`)
+    labels.push(
+      `預計配股 ${formatTrimmedDecimal(stockDividend, 4)} 元（每千股配 ${formatTrimmedDecimal(stockDividend * 100, 2)} 股）`
+    )
   }
   if (labels.length > 0) return labels.join(' · ')
   return event?.detail || '持股當日價格會依參考價調整。'

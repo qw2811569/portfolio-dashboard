@@ -388,4 +388,88 @@ describe('api/_lib/brain-store.js', () => {
     expect(objects.has(defaultResult.key)).toBe(true)
     expect(objects.has(envResult.key)).toBe(true)
   })
+
+  it('deletes zero holdings backups when HOLDINGS_BACKUP_RETENTION_DAYS is blank or whitespace, and still purges on explicit 0', async () => {
+    const oldBackupKey = 'holdings-backup/2026-06/2026-06-07-100000-me.json'
+    const objects = new Map([[oldBackupKey, { type: 'holdings-prewrite-backup' }]])
+    const store = {
+      write: vi.fn(async (key, payload) => {
+        objects.set(key, payload)
+        return { ok: true }
+      }),
+      list: vi.fn(async (prefix = '') =>
+        Array.from(objects.keys())
+          .filter((key) => key.startsWith(prefix))
+          .map((key) => ({ key }))
+      ),
+      delete: vi.fn(async (key) => {
+        objects.delete(key)
+        return { ok: true }
+      }),
+    }
+    const logger = { warn: vi.fn() }
+
+    for (const raw of ['', '   ', 'abc', '-1']) {
+      process.env.HOLDINGS_BACKUP_RETENTION_DAYS = raw
+      const result = await backupHoldingsBeforeWrite({
+        portfolioId: 'me',
+        previousHoldings: [{ code: '9901', qty: 1 }],
+        nextHoldings: [{ code: '9901', qty: 2 }],
+        now: new Date('2026-12-24T22:10:00+08:00'),
+        store,
+        logger,
+      })
+      expect(result.ok).toBe(true)
+      expect(store.delete).not.toHaveBeenCalled()
+      expect(objects.has(oldBackupKey)).toBe(true)
+    }
+
+    process.env.HOLDINGS_BACKUP_RETENTION_DAYS = '0'
+    const zeroResult = await backupHoldingsBeforeWrite({
+      portfolioId: 'me',
+      previousHoldings: [{ code: '9901', qty: 2 }],
+      nextHoldings: [{ code: '9901', qty: 3 }],
+      now: new Date('2026-12-24T22:11:00+08:00'),
+      store,
+      logger,
+    })
+    expect(zeroResult.ok).toBe(true)
+    expect(store.delete).toHaveBeenCalledWith(oldBackupKey, expect.any(Object))
+    expect(objects.has(oldBackupKey)).toBe(false)
+  })
+
+  it('deletes zero persistent-state backups when PERSISTENT_STATE_BACKUP_RETENTION_DAYS is blank', async () => {
+    const oldTs = Date.parse('2026-06-07T02:00:00.000Z')
+    const oldBackupKey = `persistent-state-backup/events/2026-06/2026-06-07-100000-${oldTs}-old.json`
+    const objects = new Map([[oldBackupKey, { type: 'persistent-state-prewrite-backup' }]])
+    const store = {
+      write: vi.fn(async (key, payload) => {
+        objects.set(key, payload)
+        return { ok: true }
+      }),
+      list: vi.fn(async (prefix = '') =>
+        Array.from(objects.keys())
+          .filter((key) => key.startsWith(prefix))
+          .map((key) => ({ key }))
+      ),
+      delete: vi.fn(async (key) => {
+        objects.delete(key)
+        return { ok: true }
+      }),
+    }
+    const logger = { warn: vi.fn() }
+
+    process.env.PERSISTENT_STATE_BACKUP_RETENTION_DAYS = ''
+    const result = await backupPersistentStateBeforeWrite({
+      sourceKey: LEGACY_EVENTS_KEY,
+      previousPayload: [{ id: 'evt-1' }],
+      now: new Date('2026-12-24T22:10:00+08:00'),
+      store,
+      logger,
+    })
+
+    expect(result.ok).toBe(true)
+    expect(store.delete).not.toHaveBeenCalled()
+    expect(objects.has(oldBackupKey)).toBe(true)
+  })
 })

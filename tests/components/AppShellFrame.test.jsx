@@ -194,14 +194,12 @@ describe('components/AppShellFrame.jsx', () => {
   it('keeps holdings conflict actions persistently available until an action resolves it', async () => {
     const adoptCloudHoldings = vi.fn().mockResolvedValue({ status: 'adopted' })
     const overwriteCloudWithLocal = vi.fn().mockResolvedValue({ status: 'saved' })
-    const saveManuallyMergedHoldings = vi.fn().mockResolvedValue({ status: 'saved' })
 
     renderReadyAppShellFrame({
       holdingsSync: {
         conflict: { kind: 'concurrent', cloudVersion: 'cloud-v2' },
         adoptCloudHoldings,
         overwriteCloudWithLocal,
-        saveManuallyMergedHoldings,
       },
     })
 
@@ -209,11 +207,100 @@ describe('components/AppShellFrame.jsx', () => {
     expect(screen.getByText('本機與雲端持倉同時有變更')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '採用雲端' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '以本機覆寫' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '手動合併後儲存' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '手動合併後儲存' })).toBeNull()
+    expect(screen.queryByText(/先在持倉頁整理好內容/)).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: '採用雲端' }))
     await waitFor(() => expect(adoptCloudHoldings).toHaveBeenCalledTimes(1))
     expect(screen.getByTestId('holdings-sync-conflict')).toBeInTheDocument()
+  })
+
+  it('lists concrete conflict diffs capped at 5 per side and tolerates legacy conflicts without diff', () => {
+    const adoptCloudHoldings = vi.fn()
+    const overwriteCloudWithLocal = vi.fn()
+    renderReadyAppShellFrame({
+      holdingsSync: {
+        conflict: {
+          kind: 'concurrent',
+          cloudVersion: 'v2',
+          diff: {
+            localOnly: [
+              { code: '9901', name: '測試甲', qty: 1000 },
+              { code: '9902', name: '測試乙', qty: 2000 },
+              { code: '9903', name: '測試丙', qty: 3000 },
+              { code: '9904', name: '測試丁', qty: 4000 },
+              { code: '9905', name: '測試戊', qty: 5000 },
+            ],
+            localOnlyMore: 2,
+            cloudOnly: [{ code: '9908', name: '雲端甲', qty: 1500 }],
+            cloudOnlyMore: 0,
+            qtyChanged: [{ code: '2330', name: '台積電', localQty: 2000, cloudQty: 1000 }],
+            qtyChangedMore: 0,
+          },
+        },
+        adoptCloudHoldings,
+        overwriteCloudWithLocal,
+      },
+    })
+
+    const diffList = screen.getByTestId('holdings-sync-conflict-diff')
+    expect(diffList).toHaveTextContent('按「採用雲端」，這台的')
+    expect(diffList).toHaveTextContent('測試甲 1,000 股')
+    expect(diffList).toHaveTextContent('還有 2 檔')
+    expect(diffList).toHaveTextContent('按「以本機覆寫」，主機的 雲端甲 1,500 股 會不見。')
+    expect(diffList).toHaveTextContent('兩邊股數不同：台積電（這台 2,000 股／主機 1,000 股）。')
+  })
+
+  it('shows 清單可能不完整 and hides stale diff list when diffIncomplete is true', () => {
+    renderReadyAppShellFrame({
+      holdingsSync: {
+        conflict: {
+          kind: 'concurrent',
+          cloudVersion: 'v2',
+          diffIncomplete: true,
+          diff: {
+            localOnly: [{ code: '9901', name: '測試甲', qty: 1000 }],
+          },
+        },
+        adoptCloudHoldings: vi.fn().mockResolvedValue({ status: 'adopted' }),
+        overwriteCloudWithLocal: vi.fn().mockResolvedValue({ status: 'saved' }),
+      },
+    })
+
+    expect(screen.getByTestId('holdings-sync-conflict-incomplete')).toHaveTextContent(
+      '清單可能不完整'
+    )
+    expect(screen.queryByTestId('holdings-sync-conflict-diff')).toBeNull()
+  })
+
+  it('renders shrink confirmation copy and two buttons for 5->2 and 2->0 guards', () => {
+    const adoptCloudHoldings = vi.fn().mockResolvedValue({ status: 'adopted' })
+    const overwriteCloudWithLocal = vi.fn().mockResolvedValue({ status: 'saved' })
+
+    const view = renderReadyAppShellFrame({
+      holdingsSync: {
+        conflict: { kind: 'shrink', cloudVersion: 'v5', cloudCount: 5, localCount: 2 },
+        adoptCloudHoldings,
+        overwriteCloudWithLocal,
+      },
+    })
+
+    expect(
+      screen.getByText('這次會把主機的持股從 5 檔改成 2 檔，先擋下來等你確認')
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '確定存到主機' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '改回主機的' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '手動合併後儲存' })).toBeNull()
+
+    view.unmount()
+    renderReadyAppShellFrame({
+      holdingsSync: {
+        conflict: { kind: 'shrink', cloudVersion: 'v5', cloudCount: 2, localCount: 0 },
+        adoptCloudHoldings,
+        overwriteCloudWithLocal,
+      },
+    })
+    expect(screen.getByText('這次會把持股清空，先擋下來等你確認')).toBeInTheDocument()
   })
 
   it('suppresses global overlays in canonical capture mode', () => {

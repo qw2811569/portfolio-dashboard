@@ -1,5 +1,10 @@
 // @ts-check
+import { POST_CLOSE_SYNC_MINUTES } from '../constants.js'
+import { normalizeTradingDayKey } from './datetime.js'
+import { hasDayQuote, isCashHolding } from './dayValuation.js'
 import { getHoldingDisplayMetric, isMissingPriceLike } from './holdingDisplayMetrics.js'
+import { isTradingDay } from './market.js'
+import { toNullableNumber } from './numericUtils.js'
 
 /**
  * Stop-loss severity ladder — the single source of truth so the glance header sentence,
@@ -38,15 +43,46 @@ function normalizeSignal(holding) {
 }
 
 /**
+ * Return true ONLY when today is a trading day, the Taipei wall clock is at or past
+ * `POST_CLOSE_SYNC_MINUTES` (13:35), and zero active non-cash holdings carry a quote from today.
+ * Before 13:35, on weekends, and on market holidays stop-loss evaluates against the latest close.
+ *
+ * @param {{ clock?: { marketDate?: string | null, minutes?: number | null } | null, holdings?: any[], quoteDay?: string | null }} [input]
+ * @returns {boolean}
+ */
+export function areAllStopLossQuotesStale({ clock = null, holdings = [], quoteDay = null } = {}) {
+  const clockDay = normalizeTradingDayKey(clock?.marketDate)
+  const clockMinutes = toNullableNumber(clock?.minutes)
+  if (!clockDay || !isTradingDay(clockDay)) return false
+  if (clockMinutes == null || clockMinutes < POST_CLOSE_SYNC_MINUTES) return false
+
+  const activeRows = (Array.isArray(holdings) ? holdings : []).filter((holding) => {
+    const qty = toNullableNumber(holding?.qty)
+    return (qty == null || qty > 0) && !isCashHolding(holding)
+  })
+  if (activeRows.length === 0) {
+    const resolvedDay = normalizeTradingDayKey(quoteDay)
+    return Boolean(resolvedDay && resolvedDay < clockDay)
+  }
+
+  const hasAnyTodayQuote = activeRows.some((holding) => {
+    if (isMissingPriceLike(holding) || !hasDayQuote(holding)) return false
+    const rowDay = normalizeTradingDayKey(holding?.dayQuote?.day || holding?.asOf)
+    return rowDay === clockDay
+  })
+  return !hasAnyTodayQuote
+}
+
+/**
  * Resolve one holding's stop-loss severity from a single, shared rule set.
  * @param {any} holding
- * @param {{ pct?: number | null }} [options] optional pre-computed display pct (else derived)
+ * @param {{ pct?: number | null, allQuotesStale?: boolean }} [options] optional pre-computed display pct (else derived)
  * @returns {{ level: 'none' | 'watch' | 'near' | 'triggered', pct: number | null, reasons: string[] }}
  */
 export function resolveStopLossState(holding = {}, options = {}) {
   // C1: a missing-price holding carries a fabricated pct (-100); its price is unknown, not
   // crashing — never derive a stop-loss from it. See project_c1_missing_price_consumer_honesty.
-  if (isMissingPriceLike(holding)) {
+  if (options?.allQuotesStale || isMissingPriceLike(holding) || !hasDayQuote(holding)) {
     return { level: STOP_LOSS_LEVELS.none, pct: null, reasons: [] }
   }
 
@@ -62,9 +98,11 @@ export function resolveStopLossState(holding = {}, options = {}) {
 
   if (signal === 'cut' || signal === 'danger') bump(STOP_LOSS_LEVELS.triggered, 'signal')
   if (pct != null) {
-    if (pct <= TRIGGERED_DRAWDOWN_PCT) bump(STOP_LOSS_LEVELS.triggered, `drawdown<=${TRIGGERED_DRAWDOWN_PCT}`)
+    if (pct <= TRIGGERED_DRAWDOWN_PCT)
+      bump(STOP_LOSS_LEVELS.triggered, `drawdown<=${TRIGGERED_DRAWDOWN_PCT}`)
     else if (pct <= NEAR_DRAWDOWN_PCT) bump(STOP_LOSS_LEVELS.near, `drawdown<=${NEAR_DRAWDOWN_PCT}`)
-    else if (pct <= WATCH_DRAWDOWN_PCT) bump(STOP_LOSS_LEVELS.watch, `drawdown<=${WATCH_DRAWDOWN_PCT}`)
+    else if (pct <= WATCH_DRAWDOWN_PCT)
+      bump(STOP_LOSS_LEVELS.watch, `drawdown<=${WATCH_DRAWDOWN_PCT}`)
   }
 
   return { level, pct, reasons }
@@ -81,6 +119,38 @@ export function isStopLossTriggered(holding, options) {
  * @param {any[]} holdings
  * @returns {any[]} the holdings whose stop-loss is triggered, preserving input order.
  */
-export function collectStopLossTriggered(holdings = []) {
+export function collectStopLossTriggered(holdings = [], { allQuotesStale = false } = {}) {
+  if (allQuotesStale) return []
   return (Array.isArray(holdings) ? holdings : []).filter((holding) => isStopLossTriggered(holding))
+}
+
+/**
+ * Partition held non-cash rows into evaluated (today's quote), stale-price, and missing-price so
+ * headers never count stale or unpriced positions as triggered or safe.
+ * @param {any[]} [holdings]
+ * @param {{ allQuotesStale?: boolean }} [options]
+ * @returns {{ triggered: any[], evaluatedCount: number, stalePriceCount: number, missingPriceCount: number }}
+ */
+export function summarizeStopLossCoverage(holdings = [], { allQuotesStale = false } = {}) {
+  const triggered = []
+  let evaluatedCount = 0
+  let stalePriceCount = 0
+  let missingPriceCount = 0
+
+  for (const holding of Array.isArray(holdings) ? holdings : []) {
+    const qty = toNullableNumber(holding?.qty)
+    if ((qty != null && qty <= 0) || isCashHolding(holding)) continue
+    if (isMissingPriceLike(holding)) {
+      missingPriceCount += 1
+      continue
+    }
+    if (allQuotesStale || !hasDayQuote(holding)) {
+      stalePriceCount += 1
+      continue
+    }
+    evaluatedCount += 1
+    if (isStopLossTriggered(holding)) triggered.push(holding)
+  }
+
+  return { triggered, evaluatedCount, stalePriceCount, missingPriceCount }
 }

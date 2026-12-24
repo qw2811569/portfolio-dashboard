@@ -20,6 +20,7 @@ import {
   summarizeHoldingsGlance,
 } from '../../lib/holdingsGlanceMetrics.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
+import { isSeedFallbackHoldings } from '../../lib/portfolioUtils.js'
 import { hasDayQuote } from '../../lib/dayValuation.js'
 import { isMissingPriceLike } from '../../lib/holdingDisplayMetrics.js'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
@@ -115,9 +116,6 @@ function findDossierByCode({ tableProps, panelHoldingDossiers, code }) {
   const normalizedCode = normalizeHoldingCode(code)
   if (!normalizedCode) return null
 
-  const detailDossier = tableProps?.detailDossier || null
-  if (normalizeHoldingCode(detailDossier?.code) === normalizedCode) return detailDossier
-
   const dossierByCode = tableProps?.dossierByCode
   if (dossierByCode && typeof dossierByCode.get === 'function') {
     const mapped = dossierByCode.get(normalizedCode)
@@ -125,12 +123,15 @@ function findDossierByCode({ tableProps, panelHoldingDossiers, code }) {
   }
 
   if (Array.isArray(panelHoldingDossiers)) {
-    return (
+    const matched =
       panelHoldingDossiers.find(
         (dossier) => normalizeHoldingCode(dossier?.code) === normalizedCode
       ) || null
-    )
+    if (matched) return matched
   }
+
+  const detailDossier = tableProps?.detailDossier || null
+  if (normalizeHoldingCode(detailDossier?.code) === normalizedCode) return detailDossier
 
   return null
 }
@@ -781,14 +782,19 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
           : sourceHoldings,
     [complianceViewMode, isListView, sourceHoldings, tableHoldings, visibleHoldings]
   )
+  const headerHoldings = useMemo(
+    () =>
+      complianceViewMode === 'insider-compressed' ? tableHoldings || EMPTY_LIST : sourceHoldings,
+    [complianceViewMode, sourceHoldings, tableHoldings]
+  )
   const hasUnquotedHoldings = useMemo(
     () => sourceHoldings.some((item) => isMissingPriceLike(item) || !hasDayQuote(item)),
     [sourceHoldings]
   )
   const shouldRenderGlanceView = showHoldingsRows && contentHoldings.length > 0 && !isListView
   const glanceSummary = useMemo(
-    () => summarizeHoldingsGlance(contentHoldings, glanceReport, metricMode),
-    [contentHoldings, metricMode, glanceReport]
+    () => summarizeHoldingsGlance(headerHoldings, glanceReport, metricMode),
+    [headerHoldings, metricMode, glanceReport]
   )
   const normalizedDetailStockCode = normalizeHoldingCode(tableProps?.detailStockCode)
   useEffect(() => {
@@ -937,6 +943,8 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
     closeThesisFormFn()
   }, [closeThesisFormFn])
 
+  const isSeedFallback = isSeedFallbackHoldings(sourceHoldings)
+
   return (
     <div
       data-testid="holdings-panel-with-rail"
@@ -992,6 +1000,7 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
               resolvedTradingDay={panelResolvedTradingDay}
               isFallback={panelDailyReportIsFallback}
               fallbackLag={panelDailyReportTradingDayLag}
+              allQuotesStale={Boolean(panelProps?.stopLossQuotesStale)}
               portfolioTotalValue={panelProps?.totalVal || 0}
               dossierByCode={tableProps?.dossierByCode || new Map()}
               onOpenDetail={handleOpenDetail}
@@ -1010,6 +1019,7 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
               metricMode={metricMode}
               portfolioTotalValue={panelProps?.totalVal || 0}
               hasUnquotedHoldings={hasUnquotedHoldings}
+              allQuotesStale={Boolean(panelProps?.stopLossQuotesStale)}
               totalHoldingsCount={filterModel.rows.length}
               hasActiveFilters={hasActiveFilters}
               onClearFilters={handleClearAll}
@@ -1020,7 +1030,11 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
           )}
         </HoldingsPanel>
         <HoldingDetailPane
-          open={showHoldingsRows && Boolean(normalizedDetailStockCode && detailDossier)}
+          open={
+            !isSeedFallback &&
+            showHoldingsRows &&
+            Boolean(normalizedDetailStockCode && detailDossier)
+          }
           detail={detailDossier}
           portfolioTotalValue={panelProps?.totalVal || 0}
           hasUnquotedHoldings={hasUnquotedHoldings}

@@ -243,14 +243,17 @@ export function normalizeHoldingRow(item, overridePrice = null) {
 export function normalizeHoldings(rows, quotes = null, priceHints = null) {
   const priceQuotes = quotes && typeof quotes === 'object' ? quotes : null
   const hintMap = priceHints && typeof priceHints === 'object' ? priceHints : null
+  const arraySeedFallback = rows?.__seedFallback === true
 
   return (Array.isArray(rows) ? rows : [])
-    .map((item) =>
-      normalizeHoldingRow(
+    .map((item) => {
+      const normalized = normalizeHoldingRow(
         item,
         priceQuotes?.[item?.code]?.price || hintMap?.[String(item?.code || '').trim()] || null
       )
-    )
+      if (!normalized) return null
+      return arraySeedFallback ? { ...normalized, __seedFallback: true } : normalized
+    })
     .filter(Boolean)
 }
 
@@ -266,8 +269,9 @@ function inferHoldingTypeFromTrade(trade = {}) {
     .trim()
     .toUpperCase()
   const name = String(trade?.name || '').trim()
-  if (/^\d{5}L$/.test(code) || /ETF|指數|正[2二]|反[1一]|槓桿/.test(name)) return 'ETF'
+  if (/^00/.test(code)) return 'ETF'
   if (/^\d{6}$/.test(code) || /權證|購|售|認/.test(name)) return '權證'
+  if (/^\d{5}L$/.test(code) || /ETF|指數|正[2二]|反[1一]|槓桿/.test(name)) return 'ETF'
   return '股票'
 }
 

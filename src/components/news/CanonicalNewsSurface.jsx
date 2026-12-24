@@ -233,30 +233,26 @@ function formatTickerPct(pct) {
 
 /**
  * Derive the chip tone from the price-change sign per NEWS-PAGE-SPEC §2.2:
- *   up   → cta orange (positive)
- *   warn → grey-negative (down; 紅線「不能用紅」)
- * Falls back to `up` when pct is absent (a defensible default — the chip
- * is informational, not alarming).
+ *   up      → cta orange (positive or flat)
+ *   warn    → grey-negative (down; 紅線「不能用紅」)
+ *   neutral → iron grey when price change is absent (never guess from headline)
  *
  * @param {unknown} pct
- * @returns {'up' | 'warn'}
+ * @returns {'up' | 'warn' | 'neutral'}
  */
 function deriveTickerTone(pct) {
   const n = toNullableNumber(pct)
-  if (n == null) return 'up'
+  if (n == null) return 'neutral'
   return n < 0 ? 'warn' : 'up'
 }
 
 /**
- * @param {any} event
- * @returns {'up' | 'warn' | 'neutral'}
+ * Without a numeric price change, ticker chips stay neutral instead of guessing
+ * direction from headline keywords or event impact.
+ *
+ * @returns {'neutral'}
  */
-function deriveFallbackTone(event) {
-  const itemForClassifier = event?.raw || event
-  const sentiment = inferImpact(itemForClassifier)
-  if (sentiment === 'positive') return 'up'
-  if (sentiment === 'negative') return 'warn'
-  if (sentiment === 'neutral' && event?.impact === 'high') return 'warn'
+function deriveFallbackTone() {
   return 'neutral'
 }
 
@@ -266,16 +262,14 @@ function deriveFallbackTone(event) {
  *   keyed by stock code (e.g. { '2330': 3.20, '2454': -2.71 }). When
  *   supplied the chip renders `<code> +3.20%` and the tone is derived
  *   from the sign per NEWS-PAGE-DESIGN-LOCK §「契約 4」. Absent ⇒ pct
- *   string is empty and tone falls back to per-item headline sentiment
- *   (`deriveFallbackTone` → inferImpact), NOT a single flat tone — so a
- *   mixed-sentiment stream never collapses to monochrome.
+ *   string is empty and tone stays `neutral` (never guessed from headline text).
  */
 function timelineEventToStreamItem(event, priceChangePctByCode = {}) {
   const codes = Array.from(normalizeTimelineHoldingCodeSet(event?.stockCodes || []))
   const marketContext = isPublicMarketEvent(event)
   if (codes.length === 0 && !marketContext) return null
   const hasPctMap = priceChangePctByCode && typeof priceChangePctByCode === 'object'
-  const fallbackTone = deriveFallbackTone(event)
+  const fallbackTone = deriveFallbackTone()
   const raw = event?.raw || event
   const tickerForCode = (code) => {
     const pct = hasPctMap ? priceChangePctByCode[code] : undefined
@@ -489,9 +483,8 @@ export function CanonicalNewsSurface({
   asOfUpdateAvailability = 'available',
   // Per NEWS-PAGE-DESIGN-LOCK §「契約 4」 ticker chips render
   // `<code> <pct>` (e.g. `2330 +3.20%`) AND derive tone from the pct sign,
-  // not event.impact severity. Caller supplies a `{ [code]: number }` map;
-  // absent entries fall back to empty pct + per-item headline-sentiment tone
-  // (deriveFallbackTone), so a mixed-sentiment stream never goes monochrome.
+  // not event.impact severity or headline keywords. Caller supplies a
+  // `{ [code]: number }` map; absent entries fall back to empty pct + neutral tone.
   priceChangePctByCode = {},
 }) {
   const [ctaBannerDismissed, setCtaBannerDismissed] = useState(readInfoCtaBannerDismissed)
@@ -505,9 +498,7 @@ export function CanonicalNewsSurface({
   )
   // Pass priceChangePctByCode down so the ticker chip pct + tone derive
   // from the actual price-change sign per LOCK §「契約 4」. Default {}
-  // means no pct → tone falls back to per-item headline sentiment
-  // (deriveFallbackTone), NOT a flat tone, so callers that haven't wired the
-  // prop yet still get per-item colour instead of monochrome.
+  // means no pct → tone stays neutral (never guessed from headline text).
   const safePriceChangePctByCode =
     priceChangePctByCode && typeof priceChangePctByCode === 'object' ? priceChangePctByCode : {}
   const streamItems = buildStreamItems({

@@ -49,9 +49,12 @@ export function filterEventsByType({
 }) {
   const resolvedEvents = resolveRuntimeNewsEvents(newsEvents, fallbackEvents)
   if (filterType === allFilterLabel) return resolvedEvents
-  const exactTypeMatches = resolvedEvents.filter((event) => event?.type === filterType)
-  if (exactTypeMatches.length > 0) return exactTypeMatches
   const normalizedFilterType = normalizeEventType(filterType)
+  // 只有舊的中文分類（法說、營收）才逐字比；earnings 這種新分類一次帶出同一類的全部
+  if (filterType !== normalizedFilterType) {
+    const exactTypeMatches = resolvedEvents.filter((event) => event?.type === filterType)
+    if (exactTypeMatches.length > 0) return exactTypeMatches
+  }
   return resolvedEvents.filter((event) => {
     const eventType = normalizeEventType(event?.eventType || event?.type)
     if (normalizedFilterType) return eventType === normalizedFilterType

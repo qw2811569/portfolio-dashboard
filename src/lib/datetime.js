@@ -400,6 +400,15 @@ export function priceEvidenceRetryDecision({
   return { allowed: delayMs === 0, reason: delayMs ? 'backoff' : 'retry-ready', delayMs }
 }
 
+export function getSessionCloseTimestampMs(day, closeMinutes = POST_CLOSE_SYNC_MINUTES) {
+  const normalizedDay = normalizeTradingDayKey(day)
+  if (!normalizedDay || !Number.isFinite(closeMinutes)) return Number.NaN
+  const totalMinutes = Math.max(0, Math.floor(closeMinutes))
+  const hh = String(Math.floor(totalMinutes / 60)).padStart(2, '0')
+  const mm = String(totalMinutes % 60).padStart(2, '0')
+  return Date.parse(`${normalizedDay}T${hh}:${mm}:00+08:00`)
+}
+
 export function canRunPostClosePriceSync(date = new Date(), syncMeta = null, retry = {}) {
   const clock = getTaipeiClock(date)
   if (clock.isWeekend) return { allowed: false, reason: 'market-closed', clock }
@@ -415,7 +424,7 @@ export function canRunPostClosePriceSync(date = new Date(), syncMeta = null, ret
   if (priceEvidenceRetryDecision({ ...retry, targetDate: clock.marketDate, now: date }).allowed)
     return { allowed: true, reason: 'evidence-retry', clock }
   const syncedAtMs = syncMeta?.syncedAt ? Date.parse(String(syncMeta.syncedAt)) : NaN
-  const closeAtMs = Date.parse(`${clock.marketDate}T13:30:00+08:00`)
+  const closeAtMs = getSessionCloseTimestampMs(clock.marketDate)
   const wasBeforeClose =
     Number.isFinite(syncedAtMs) && Number.isFinite(closeAtMs) && syncedAtMs < closeAtMs
   if (

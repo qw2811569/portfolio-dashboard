@@ -51,7 +51,6 @@ function ScenarioFixture() {
             conflict={{ kind: 'concurrent-edit' }}
             adoptCloudHoldings={noop}
             overwriteCloudWithLocal={noop}
-            saveManuallyMergedHoldings={noop}
           />
         </FixtureShell>
       )

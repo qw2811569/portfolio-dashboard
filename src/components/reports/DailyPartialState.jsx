@@ -459,7 +459,7 @@ function resolveSnapshotRows(marketSnapshot) {
     },
     {
       key: 'portfolio',
-      label: '你的今日浮動',
+      label: snapshot.portfolioFloatIsIntraday ? '你的今日浮動 盤中' : '你的今日浮動',
       value:
         marketSnapshot == null ? DASH : formatNumber(snapshot.portfolioFloat, { signed: true }),
       change: marketSnapshot == null || portfolioFloatPct === DASH ? '' : portfolioFloatPct,

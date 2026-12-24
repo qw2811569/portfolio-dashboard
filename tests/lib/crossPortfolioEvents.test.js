@@ -201,4 +201,24 @@ describe('lib/crossPortfolioEvents', () => {
 
     expect(matrix).toEqual([])
   })
+
+  it('excludes news records from the cross-portfolio event matrix', () => {
+    const newsItems = Array.from({ length: 5 }, (_, index) => ({
+      id: `news-${index + 1}`,
+      recordType: 'news',
+      date: '2026-12-24',
+      eventType: 'conference',
+      title: `新聞 ${index + 1}`,
+      stocks: ['台積電 2330'],
+    }))
+    const matrix = buildCrossPortfolioEventMatrix({
+      activePortfolioId: 'me',
+      portfolios: [
+        { id: 'me', name: '我', events: newsItems },
+        { id: '9990', name: '示範乙', events: newsItems },
+      ],
+    })
+
+    expect(matrix).toEqual([])
+  })
 })

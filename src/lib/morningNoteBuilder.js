@@ -6,6 +6,7 @@
 import { matchesTaipeiCalendarDay, todaySlashDate } from './datetime.js'
 import { resolveLastTradingDayKey, isMarketDateFallback } from './market.js'
 import { formatSignedPct } from './dailyReportHelpers.js'
+import { isFixedMarketNote, renderFixedMarketNotePlainText } from './fixedMarketNote.js'
 import { isMissingPriceLike } from './holdingDisplayMetrics.js'
 import {
   formatWatchlistReferenceSegment,
@@ -30,14 +31,36 @@ function formatShortSlashDate(value) {
   return `${Number(month)}/${Number(day)}`
 }
 
+export function stripMorningNoteMarkdown(value) {
+  return String(value ?? '')
+    .replace(/```[\s\S]*?```/g, (block) => block.replace(/```/g, ' '))
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/`/g, '')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^>\s?/gm, '')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/(\*\*|__)(.+?)\1/g, '$2')
+    .replace(/(\*|_)(.+?)\1/g, '$2')
+    .replace(/\*\*/g, '')
+    .replace(/^\s*[-*+]\s+/gm, '')
+    .replace(/^\s*\d+\.\s+/gm, '')
+    .replace(/^\s*-{3,}\s*$/gm, ' ')
+    .replace(/\|/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 export function buildMorningNoteDateLabel(note) {
   if (!note || typeof note !== 'object') return '每日交易備忘'
 
   const resolvedLabel = formatShortSlashDate(note.resolvedTradingDay)
   if (resolvedLabel) {
-    return note.isFallback === true
-      ? `每日交易備忘 — 截至 ${resolvedLabel}`
-      : `每日交易備忘 — ${resolvedLabel}`
+    if (note.isFallback === true) {
+      const dataLabel = isFixedMarketNote(note) ? formatShortSlashDate(note.dataDate) : ''
+      return `每日交易備忘 — 截至 ${dataLabel || resolvedLabel}`
+    }
+    return `每日交易備忘 — ${resolvedLabel}`
   }
 
   return note.date ? `每日交易備忘 — ${note.date}` : '每日交易備忘'
@@ -230,6 +253,9 @@ export function buildMorningNoteDeepLinks(note) {
  */
 export function renderMorningNotePlainText(note) {
   if (!note) return ''
+  if (isFixedMarketNote(note)) {
+    return renderFixedMarketNotePlainText(note, { title: buildMorningNoteDateLabel(note) })
+  }
   const { date, sections } = note
   const lines = [`每日交易備忘 — ${date}`, '']
 

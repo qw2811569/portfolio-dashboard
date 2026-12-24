@@ -8,6 +8,7 @@ import path from 'node:path'
 import { isMainModule } from './lib/is-main-module.mjs'
 import { fileURLToPath } from 'node:url'
 import { notifyAlert } from './notify-alert.mjs'
+import { parseRetentionDays } from '../api/_lib/retention-days.js'
 import {
   countElapsedCalendarDays,
   countElapsedWeekdays,
@@ -970,7 +971,8 @@ async function checkDailyProducts(checks, { apiOrigin, fetchImpl, headers }) {
       id: 'morning-note-status',
       label: 'morning note has usable snapshot output',
       url: `${apiOrigin}/api/morning-note?portfolioId=me`,
-      ok: (payload) => payload?.ok === true,
+      ok: (payload) =>
+        payload?.ok === true && payload?.snapshotStatus !== 'failed' && payload?.isFallback !== true,
     },
   ]
 
@@ -1461,10 +1463,9 @@ async function writeReports(report, outputDir) {
   const mdPath = path.join(outputDir, 'latest.md')
   await writeFile(jsonPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8')
   await writeFile(mdPath, renderMarkdownReport(report), 'utf8')
-  const retentionDays =
-    Number(process.env.SERVER_HEALTH_RETENTION_DAYS) > 0
-      ? Number(process.env.SERVER_HEALTH_RETENTION_DAYS)
-      : 90
+  const retentionDays = parseRetentionDays(process.env.SERVER_HEALTH_RETENTION_DAYS, 90, {
+    allowZero: false,
+  })
   await pruneOldDatedReports(outputDir, retentionDays, report.generatedAt)
   return { jsonPath, mdPath }
 }
@@ -1620,6 +1621,26 @@ async function backfilledChipsLabel(root, market, gate) {
   return `chips 核心資料已補齊${note}，正確性檢查因當時缺快照而未執行`
 }
 
+function isNonNegativeFiniteNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+function formatStuckPreliminaryDetail(rows) {
+  const rowWithCoverage = (Array.isArray(rows) ? rows : []).find((row) => {
+    const cov = row?.dataCoverage
+    return (
+      cov &&
+      isNonNegativeFiniteNumber(cov.closeCoveredCount) &&
+      isNonNegativeFiniteNumber(cov.closeExpectedCount) &&
+      isNonNegativeFiniteNumber(cov.chipsCoveredCount) &&
+      isNonNegativeFiniteNumber(cov.chipsExpectedCount)
+    )
+  })
+  if (!rowWithCoverage) return '收盤分析停在收盤版，22:55 沒有補成確認版'
+  const cov = rowWithCoverage.dataCoverage
+  return `收盤分析停在收盤版（收盤 ${cov.closeCoveredCount}/${cov.closeExpectedCount} 檔、籌碼 ${cov.chipsCoveredCount}/${cov.chipsExpectedCount} 檔），22:55 沒有補成確認版`
+}
+
 // Local releases have no systemd registry, PM2, journal or VM webhook.
 // The night audit checks the last completed Taipei day, including weekends.
 async function localHealth(root, now, outputDir, writeFiles) {
@@ -1632,8 +1653,39 @@ async function localHealth(root, now, outputDir, writeFiles) {
     ['close-price', 'close-price/' + market + '.json', value => value.date === market],
     ['daily-snapshot', 'snapshot/daily-manifest/' + yesterday + '.json', value => value.snapshotDate === yesterday],
     ['daily-analysis', 'analysis-history-index.json', value => value.reports?.some(row =>
-      (row.finmindConfirmation?.expectedMarketDate ?? row.expectedMarketDate) === market && ['succeeded','partial'].includes(row.analysisStatus))],
-    ['morning-note', 'snapshot/morning-note/' + market + '.json', value => value.marketDate === market && value.status !== 'failed'],
+      row &&
+      row._diagnosticOnly !== true &&
+      (row.finmindConfirmation?.expectedMarketDate ??
+        row.fixedMarketNote?.dataDate ??
+        row.expectedMarketDate ??
+        row.marketDate ??
+        (typeof row.date === 'string' ? row.date.replaceAll('/', '-') : null)) === market &&
+      ['succeeded','partial'].includes(row.analysisStatus))],
+    ['morning-note', 'snapshot/morning-note/' + market + '.json', value => {
+      if (value?.marketDate !== market || value?.status === 'failed') return false
+      if (!value?.portfolios || typeof value.portfolios !== 'object' || Array.isArray(value.portfolios))
+        return false
+      const ownerNote = value.portfolios.me
+      if (!ownerNote || typeof ownerNote !== 'object' || Array.isArray(ownerNote)) return false
+      if (['failed', 'missing'].includes(String(ownerNote.staleStatus || '').trim())) return false
+      if (Array.isArray(ownerNote.blocks) && ownerNote.blocks.length > 0) return true
+      if (
+        [ownerNote.headline, ownerNote.summary, ownerNote.lead].some(
+          text => typeof text === 'string' && text.trim()
+        )
+      )
+        return true
+      return Boolean(
+        ownerNote.sections &&
+        typeof ownerNote.sections === 'object' &&
+        !Array.isArray(ownerNote.sections) &&
+        Object.values(ownerNote.sections).some(rows =>
+          Array.isArray(rows)
+            ? rows.length > 0
+            : Boolean(rows && typeof rows === 'object' && Object.keys(rows).length > 0)
+        )
+      )
+    }],
     ['news', 'news-feed/latest.json', value => isCurrent(value.collectedAt, market)],
     // A fresh snapshot that covers 0 stocks, or whose every fetch failed, is not a healthy product.
     ['events', 'daily-events/latest.json', value => isCurrent(value.generatedAt, market) &&
@@ -1648,20 +1700,39 @@ async function localHealth(root, now, outputDir, writeFiles) {
   }
   for (const [id, key, validate] of expected) {
     let ok = false
+    let label = id
     try {
       const value = JSON.parse(await readFile(path.join(root, key), 'utf8'))
-      ok = Boolean(validate(value))
+      if (id === 'daily-analysis') {
+        const validRows = (Array.isArray(value.reports) ? value.reports : []).filter(
+          (row) =>
+            row &&
+            row._diagnosticOnly !== true &&
+            (row.finmindConfirmation?.expectedMarketDate ??
+              row.fixedMarketNote?.dataDate ??
+              row.expectedMarketDate ??
+              row.marketDate ??
+              (typeof row.date === 'string' ? row.date.replaceAll('/', '-') : null)) === market &&
+            ['succeeded', 'partial'].includes(row.analysisStatus)
+        )
+        const stuckPreliminary =
+          validRows.length > 0 && validRows.every((row) => row.analysisStage === 't0-preliminary')
+        ok = validRows.length > 0 && !stuckPreliminary
+        if (stuckPreliminary) label = formatStuckPreliminaryDetail(validRows)
+      } else {
+        ok = Boolean(validate(value))
+      }
       if (id === 'chips' && !ok) {
-        const label = await backfilledChipsLabel(root, market, value)
-        if (label) {
-          addCheck(checks, { id, label, ok: false, severity: 'warn', details: { market, yesterday } })
+        const backfilledLabel = await backfilledChipsLabel(root, market, value)
+        if (backfilledLabel) {
+          addCheck(checks, { id, label: backfilledLabel, ok: false, severity: 'warn', details: { market, yesterday } })
           continue
         }
       }
     } catch {
       // Missing or unreadable is a failed check. Never copy private payloads to reports.
     }
-    addCheck(checks, {id, label: id, ok, details: {market, yesterday}})
+    addCheck(checks, {id, label, ok, details: {market, yesterday}})
   }
   await checkCronMarkers(checks, {
     now,

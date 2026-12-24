@@ -1121,7 +1121,10 @@ describe('lib/holdingDetailDossier', () => {
           code: '2882',
           name: '國泰金',
           position: { price: 60 },
-          finmind: { valuation: valuationHistory },
+          finmind: {
+            valuation: valuationHistory,
+            price: [{ date: valuationHistory[0].date, close: 60 }],
+          },
         },
       ],
       dailyReports: [],
@@ -1130,13 +1133,66 @@ describe('lib/holdingDetailDossier', () => {
     const pbrBand = result.valuation.pbrBand
     expect(pbrBand).not.toBeNull()
     expect(pbrBand.method).toBe('historical-percentile')
-    // Derived BV = 60 / 1.79 ≈ 33.5 (using last sample). lowerBound = BV * p20.
+    // Derived BV = 60 / 0.8 (same-day close at valuationHistory[0].date). lowerBound = BV * p20.
     // We just lock that all three bounds are finite positive numbers.
     expect(pbrBand.lowerBound).toBeGreaterThan(0)
     expect(pbrBand.midPoint).toBeGreaterThan(0)
     expect(pbrBand.upperBound).toBeGreaterThan(0)
     expect(pbrBand.lowerBound).toBeLessThan(pbrBand.midPoint)
     expect(pbrBand.midPoint).toBeLessThan(pbrBand.upperBound)
+  })
+
+  it('P-19: keeps pbrBand and yieldBand bounds null when same-day close price is missing, and constant across live prices', () => {
+    const valuationHistory = Array.from({ length: 100 }, (_, idx) => ({
+      date: idx === 0 ? '2026-12-23' : '2026-01-01',
+      per: 14 + (idx % 20) * 0.1,
+      pbr: idx === 0 ? 1.6 : 1.2 + (idx % 100) / 100,
+      dividendYield: idx === 0 ? 4 : 3 + (idx % 100) / 50,
+    }))
+    const withoutSameDay = buildHoldingDetailDossier({
+      code: '9901',
+      holdings: [{ code: '9901', name: '測試甲', qty: 1000, cost: 100, price: 99, type: '股票' }],
+      holdingDossiers: [
+        {
+          code: '9901',
+          name: '測試甲',
+          position: { price: 99 },
+          finmind: { valuation: valuationHistory, price: [] },
+        },
+      ],
+      dailyReports: [],
+      researchHistory: [],
+    })
+    expect(withoutSameDay.valuation.pbrBand?.midPoint ?? null).toBeNull()
+    expect(withoutSameDay.valuation.yieldBand?.midPoint ?? null).toBeNull()
+
+    const medians = [110, 99, 121].map((px) => {
+      const result = buildHoldingDetailDossier({
+        code: '9901',
+        holdings: [{ code: '9901', name: '測試甲', qty: 1000, cost: 100, price: px, type: '股票' }],
+        holdingDossiers: [
+          {
+            code: '9901',
+            name: '測試甲',
+            position: { price: px },
+            finmind: {
+              valuation: valuationHistory,
+              price: [{ date: '2026-12-23', close: 110 }],
+            },
+          },
+        ],
+        dailyReports: [],
+        researchHistory: [],
+      })
+      return {
+        pbrMid: result.valuation.pbrBand?.midPoint,
+        yieldMid: result.valuation.yieldBand?.midPoint,
+      }
+    })
+    expect(medians[1]).toEqual(medians[0])
+    expect(medians[2]).toEqual(medians[0])
+    expect(medians[0].pbrMid).toBeGreaterThan(0)
+    expect(medians[0].yieldMid).toBeGreaterThan(0)
   })
 
   it('R3 P4: pbrBand bounds are null when current price or PBR missing (no fabrication)', () => {

@@ -40,6 +40,7 @@ import {
 } from '../lib/market.js'
 import {
   hydrateLegacyPriceCache,
+  isCashHolding,
   isQuoteProvenClose,
   stampQuoteDays,
   tagDayQuotes,
@@ -53,6 +54,7 @@ import {
 import {
   buildTwseBatchQueries,
   collectTrackedCodes as collectTrackedCodesFromPortfolios,
+  collectWarrantCodes as collectWarrantCodesFromPortfolios,
 } from '../lib/marketSyncRuntime.js'
 import {
   fetchMarketQuotesWithDegradedFallback,
@@ -60,9 +62,13 @@ import {
 } from '../lib/marketQuoteFallback.js'
 import { pfKey, readStorageValue, save } from '../lib/portfolioUtils.js'
 import { formatAsOfMonthDay } from '../lib/asOfPresentation.js'
-import { headlineTargetSession } from '../lib/portfolioHeadlineEnvelope.js'
+import {
+  headlineTargetSession,
+  resolveHeadlinePriceAsOf,
+} from '../lib/portfolioHeadlineEnvelope.js'
 import {
   buildPriceSyncPresentation,
+  buildPriceSyncResultToast,
   selectPriceSyncOutcome,
   priceSyncAttemptMessage,
   priceSyncGateMessage,
@@ -183,6 +189,39 @@ function stampQuoteProvenance(quotes, resolveSource, fetchedAt) {
   )
 }
 
+function needsStaleSessionCatchup(
+  cache,
+  sync,
+  codes,
+  clock,
+  { isTrading = isTradingDay(clock.marketDate), missingCodesCount = null } = {}
+) {
+  if (!Array.isArray(codes) || codes.length === 0) return false
+  const hasExistingPrices = Object.values(cache?.prices || {}).some((quote) => {
+    const price = toNullableNumber(quote?.price)
+    return price != null && price > 0
+  })
+  if (!hasExistingPrices) return false
+  const cachedMarketDate =
+    normalizeTradingDayKey(cache?.marketDate) || normalizeTradingDayKey(sync?.marketDate)
+  const provenCachedMarketDate = hasProvenCloseForDay(cache, codes, cachedMarketDate)
+    ? cachedMarketDate
+    : null
+  const isIntradayOnlyCache = Boolean(cachedMarketDate && !provenCachedMarketDate)
+  const lastCompleteSession = eventQuoteHorizon(clock)
+  const isBeforeCloseTrading = isTrading && clock.minutes < POST_CLOSE_SYNC_MINUTES
+  const isTodayLiveIntradayCache =
+    isBeforeCloseTrading && isIntradayOnlyCache && cachedMarketDate === clock.marketDate
+  return (
+    !isTodayLiveIntradayCache &&
+    Boolean(
+      lastCompleteSession &&
+      (!provenCachedMarketDate || provenCachedMarketDate < lastCompleteSession)
+    ) &&
+    (isBeforeCloseTrading || (!isTrading && (missingCodesCount == null || missingCodesCount === 0)))
+  )
+}
+
 function hasSuccessfulCurrentPrices(cache, sync, codes, clock) {
   if (
     sync?.status !== 'success' ||
@@ -287,6 +326,24 @@ export function useMarketData({
         portfolioViewMode: PORTFOLIO_VIEW_MODE,
       }),
     [holdings, newsEvents, watchlist, portfoliosRef, activePortfolioIdRef, viewModeRef]
+  )
+
+  const collectWarrantCodes = useCallback(
+    () =>
+      collectWarrantCodesFromPortfolios({
+        portfolios: portfoliosRef.current,
+        currentActivePortfolioId: activePortfolioIdRef.current,
+        currentViewMode: viewModeRef.current,
+        liveState: {
+          holdings,
+          watchlist,
+        },
+        readStorageValue,
+        pfKey,
+        portfolioAliasToSuffix: PORTFOLIO_ALIAS_TO_SUFFIX,
+        portfolioViewMode: PORTFOLIO_VIEW_MODE,
+      }),
+    [holdings, watchlist, portfoliosRef, activePortfolioIdRef, viewModeRef]
   )
 
   // Bounds the serverToday-only ping to once per Taipei day + blocks concurrent pings
@@ -560,10 +617,25 @@ export function useMarketData({
           : {}
         // Official close snapshots omit warrants; ask TWSE strictly for uncovered codes
         // using the 3-case trading-day calendar rule (never intraday prices; deltas null).
+        // When official close is unavailable/mismatched and `warrantFallbackCodes` is
+        // supplied (same-session gap-fill only), fall back to TWSE strictly for warrants.
         const uncovered = normalizedCodes.filter((code) => !quotes[code])
+        const warrantFallbackSet =
+          options.warrantFallbackCodes != null
+            ? new Set(
+                Array.from(options.warrantFallbackCodes, (code) =>
+                  String(code || '').trim()
+                ).filter(Boolean)
+              )
+            : null
+        const twseFallbackCodes = matchedOfficial
+          ? uncovered
+          : warrantFallbackSet
+            ? uncovered.filter((code) => warrantFallbackSet.has(code))
+            : []
         const uncoveredCloses =
-          matchedOfficial && uncovered.length > 0
-            ? await fetchPreviousSessionCloseForUncovered(uncovered, targetSession, {
+          twseFallbackCodes.length > 0
+            ? await fetchPreviousSessionCloseForUncovered(twseFallbackCodes, targetSession, {
                 timeoutMs,
                 signal: options.signal,
                 fetchImpl: fetch,
@@ -726,30 +798,31 @@ export function useMarketData({
             (gate.reason === 'market-closed' || gate.reason === 'before-close')
               ? findColdStartMissingCodes(cachedPrice, cachedSync, trackedCodes, gate.clock)
               : []
-          const isTodayLiveIntradayCache =
-            gate.reason === 'before-close' &&
-            isIntradayOnlyCache &&
-            cachedMarketDate === gate.clock.marketDate
           const isStaleSessionCatchup =
-            trackedCodes.length > 0 &&
-            hasExistingPrices &&
-            !isTodayLiveIntradayCache &&
-            Boolean(
-              lastCompleteSession &&
-              (!provenCachedMarketDate || provenCachedMarketDate < lastCompleteSession)
-            ) &&
-            (gate.reason === 'before-close' ||
-              (gate.reason === 'market-closed' && missingCodes.length === 0))
+            (gate.reason === 'before-close' || gate.reason === 'market-closed') &&
+            needsStaleSessionCatchup(cachedPrice, cachedSync, trackedCodes, gate.clock, {
+              isTrading: gate.reason === 'before-close',
+              missingCodesCount: missingCodes.length,
+            })
 
           if (isStaleSessionCatchup) {
-            const decision = marketSyncBudgetDecision(readMarketSyncBudget())
+            const budgetOptions = { session: lastCompleteSession }
+            const decision = marketSyncBudgetDecision(
+              readMarketSyncBudget(),
+              new Date(),
+              budgetOptions
+            )
             if (silent && (!decision.allowed || priceRetryBlockedRef.current))
               return {
                 cache: cachedPrice,
                 reason: decision.reason,
                 message: gateMessage(decision.reason),
               }
-            const reservation = reserveMarketSyncAttempt()
+            const reservation = reserveMarketSyncAttempt(
+              new Date(),
+              globalThis.localStorage,
+              budgetOptions
+            )
             if (!reservation.ok) {
               priceRetryBlockedRef.current = true
               if (silent)
@@ -804,15 +877,15 @@ export function useMarketData({
             if (currentViewMode === PORTFOLIO_VIEW_MODE) {
               setHoldings((prev) => applyMarketQuotesToHoldings(prev, nextCache.prices))
             }
-            const targetDateLabel = formatAsOfMonthDay(lastCompleteSession)
-            const message =
-              failedCodes.length === 0
-                ? APP_TOAST_MESSAGES.priceSyncCaughtUpAll(targetDateLabel, trackedCodes.length)
-                : APP_TOAST_MESSAGES.priceSyncCaughtUpPartial(
-                    targetDateLabel,
-                    Object.keys(quotes).length,
-                    trackedCodes.length
-                  )
+            const message = buildPriceSyncResultToast({
+              holdings,
+              cache: eventCache,
+              sync: nextSync,
+              clock: gate.clock,
+              targetSession: lastCompleteSession,
+              didFetch: true,
+              gateReason: gate.reason,
+            })
             return {
               cache: nextCache,
               message,
@@ -838,14 +911,23 @@ export function useMarketData({
               ? rawUncovered.filter((code) => !unquoted.has(code))
               : rawUncovered
             if (codesToRetry.length > 0) {
-              const decision = marketSyncBudgetDecision(readMarketSyncBudget())
+              const budgetOptions = { session: lastCompleteSession }
+              const decision = marketSyncBudgetDecision(
+                readMarketSyncBudget(),
+                new Date(),
+                budgetOptions
+              )
               if (silent && (!decision.allowed || priceRetryBlockedRef.current))
                 return {
                   cache: cachedPrice,
                   reason: decision.reason,
                   message: gateMessage(decision.reason),
                 }
-              const reservation = reserveMarketSyncAttempt()
+              const reservation = reserveMarketSyncAttempt(
+                new Date(),
+                globalThis.localStorage,
+                budgetOptions
+              )
               if (!reservation.ok) {
                 priceRetryBlockedRef.current = true
                 if (silent)
@@ -880,7 +962,7 @@ export function useMarketData({
                   codesToRetry,
                   lastCompleteSession,
                   silent ? 15000 : 8000,
-                  { signal }
+                  { signal, warrantFallbackCodes: collectWarrantCodes() }
                 )
                 rescuedQuotes = catchup.quotes || {}
                 officialCloseResult = catchup.officialCloseResult ?? null
@@ -1006,21 +1088,15 @@ export function useMarketData({
               } else {
                 await persistMarketPriceState(nextCache, nextSync)
               }
-              const targetDateLabel = formatAsOfMonthDay(lastCompleteSession)
-              const message =
-                stillMissingCodes.length === 0
-                  ? APP_TOAST_MESSAGES.priceSyncCaughtUpAll(targetDateLabel, trackedCodes.length)
-                  : rescuedCount > 0
-                    ? APP_TOAST_MESSAGES.priceSyncCaughtUpPartial(
-                        targetDateLabel,
-                        trackedCodes.length - stillMissingCodes.length,
-                        trackedCodes.length
-                      )
-                    : APP_TOAST_MESSAGES.priceSyncMissingCloseStillUnavailable(
-                        targetDateLabel,
-                        stillMissingCodes.length,
-                        trackedCodes.length
-                      )
+              const message = buildPriceSyncResultToast({
+                holdings,
+                cache: nextCache,
+                sync: nextSync,
+                clock: gate.clock,
+                targetSession: lastCompleteSession,
+                didFetch: rescuedCount > 0,
+                gateReason: gate.reason,
+              })
               return {
                 cache: nextCache,
                 message,
@@ -1040,7 +1116,16 @@ export function useMarketData({
               cachedSync,
               timeoutMs: silent ? 5000 : 3000,
             })
-            const message = gateMessage(gate.reason)
+            const message = buildPriceSyncResultToast({
+              holdings,
+              cache: refreshedCachedPrice,
+              sync: cachedSync,
+              clock: gate.clock,
+              targetSession: lastCompleteSession,
+              didFetch: false,
+              gateReason: gate.reason,
+              fallbackMessage: gateMessage(gate.reason),
+            })
             if (refreshedCachedPrice?.prices && currentViewMode === PORTFOLIO_VIEW_MODE) {
               setHoldings((prev) => applyMarketQuotesToHoldings(prev, refreshedCachedPrice.prices))
             }
@@ -1066,14 +1151,19 @@ export function useMarketData({
         // force is a data repair intent, never permission for an automatic
         // caller to bypass backoff. A user may explicitly retry; it still
         // reserves an attempt and joins any existing task.
-        const decision = marketSyncBudgetDecision(readMarketSyncBudget())
+        const budgetOptions = { session: eventQuoteHorizon(gate.clock) }
+        const decision = marketSyncBudgetDecision(readMarketSyncBudget(), new Date(), budgetOptions)
         if (silent && (!decision.allowed || priceRetryBlockedRef.current))
           return {
             cache: cachedPrice,
             reason: decision.reason,
             message: priceSyncGateMessage(decision.reason, priorOutcome, cachedMarketDate),
           }
-        const reservation = reserveMarketSyncAttempt()
+        const reservation = reserveMarketSyncAttempt(
+          new Date(),
+          globalThis.localStorage,
+          budgetOptions
+        )
         if (!reservation.ok) {
           priceRetryBlockedRef.current = true
           if (silent)
@@ -1138,7 +1228,20 @@ export function useMarketData({
           return {
             cache: cachedPrice,
             message: isBackfillOnly
-              ? priceSyncGateMessage(gate.reason, priorOutcome, cachedMarketDate)
+              ? buildPriceSyncResultToast({
+                  holdings,
+                  cache: cachedPrice,
+                  sync: cachedSync,
+                  clock: gate.clock,
+                  targetSession: eventQuoteHorizon(gate.clock),
+                  didFetch: false,
+                  gateReason: gate.reason,
+                  fallbackMessage: priceSyncGateMessage(
+                    gate.reason,
+                    priorOutcome,
+                    cachedMarketDate
+                  ),
+                })
               : priceSyncAttemptMessage(attempt),
             outcome: isBackfillOnly ? priorOutcome : attempt,
             attempted: true,
@@ -1150,9 +1253,29 @@ export function useMarketData({
           setHoldings((prev) => applyMarketQuotesToHoldings(prev, nextCache.prices))
         }
 
+        const fetchedCount = Object.keys(quotes || {}).length
         const message = isBackfillOnly
-          ? priceSyncGateMessage(gate.reason, priorOutcome, cachedMarketDate)
-          : priceSyncAttemptMessage(attempt)
+          ? buildPriceSyncResultToast({
+              holdings,
+              cache: eventCache,
+              sync: nextSync,
+              clock: gate.clock,
+              targetSession: eventQuoteHorizon(gate.clock),
+              didFetch: fetchedCount > 0,
+              gateReason: gate.reason,
+              fallbackMessage: priceSyncGateMessage(gate.reason, priorOutcome, cachedMarketDate),
+            })
+          : fetchedCount === 0 || attempt.status === 'failed'
+            ? priceSyncAttemptMessage(attempt)
+            : buildPriceSyncResultToast({
+                holdings,
+                cache: eventCache,
+                sync: nextSync,
+                clock: gate.clock,
+                targetSession: eventQuoteHorizon(gate.clock),
+                didFetch: true,
+                gateReason: gate.reason,
+              })
         return {
           cache: nextCache,
           message,
@@ -1176,8 +1299,10 @@ export function useMarketData({
     },
     [
       collectTrackedCodes,
+      collectWarrantCodes,
       fetchOfficialCloseCatchup,
       fetchPostCloseQuotes,
+      holdings,
       marketPriceCache,
       marketPriceSync,
       notifySaved,
@@ -1200,9 +1325,11 @@ export function useMarketData({
     const cachedSync = normalizeMarketPriceSync(readStorageValue(MARKET_PRICE_SYNC_KEY))
     const cachedPrice = readHydratedCache(cachedSync)
     const coldStart = hasColdStartGap(cachedPrice, cachedSync, trackedCodes, clock)
+    const budgetOptions = { session: eventQuoteHorizon(clock) }
     if (!isTradingDay(clock.marketDate) || clock.minutes < POST_CLOSE_SYNC_MINUTES) {
-      if (!coldStart) return { allowed: false, reason: 'session-gate' }
-      return marketSyncBudgetDecision(readMarketSyncBudget())
+      const staleCatchup = needsStaleSessionCatchup(cachedPrice, cachedSync, trackedCodes, clock)
+      if (!coldStart && !staleCatchup) return { allowed: false, reason: 'session-gate' }
+      return marketSyncBudgetDecision(readMarketSyncBudget(), new Date(), budgetOptions)
     }
     if (selectCompletePrices(durable, trackedCodes)?.asOf === clock.marketDate)
       return { allowed: false, reason: 'complete' }
@@ -1214,7 +1341,7 @@ export function useMarketData({
       hasSuccessfulCurrentPrices(cachedPrice, cachedSync, trackedCodes, clock)
     )
       return { allowed: false, reason: 'already-synced' }
-    const budget = marketSyncBudgetDecision(readMarketSyncBudget())
+    const budget = marketSyncBudgetDecision(readMarketSyncBudget(), new Date(), budgetOptions)
     if (!priceRetryPolicy.enabled) return budget
     const retry = durable?.retry
     const evidenceDecision = priceEvidenceRetryDecision({
@@ -1278,6 +1405,7 @@ export function useMarketData({
       const hasMissingTrackedQuotes =
         Array.isArray(holdings) &&
         holdings.some((item) => {
+          if (!item || typeof item !== 'object' || isCashHolding(item)) return false
           const code = String(item?.code || '').trim()
           return code && !(marketPriceCache?.prices?.[code]?.price > 0)
         })
@@ -1302,12 +1430,29 @@ export function useMarketData({
         settledPriceReadRef.current,
         priceEvidenceRef.current
       )
-      const confirmationPackage = selectCompletePrices(
-        priceEvidenceRef.current,
-        confirmationOutcome?.requestedCodes ?? []
+      const confirmationTargetSession = headlineTargetSession(
+        clock,
+        latestSync?.serverToday,
+        POST_CLOSE_SYNC_MINUTES
       )
-      const confirmationDate = formatAsOfMonthDay(confirmationPackage?.asOf)
-      if (isCompletedSession && alreadySyncedToday && !hasMissingTrackedQuotes) {
+      const confirmationAsOf = resolveHeadlinePriceAsOf({
+        holdings,
+        priceEvidence: priceEvidenceRef.current,
+        marketPriceCache: latestCache,
+        marketPriceSync: latestSync,
+        targetSession: confirmationTargetSession,
+        valuationClock: clock,
+        fallbackCodes: confirmationOutcome?.requestedCodes ?? [],
+      })
+      const confirmationDate = formatAsOfMonthDay(confirmationAsOf)
+      const hasPartialTodayClose =
+        hasUncoveredTodayClose && hasProvenCloseForDay(latestCache, trackedCodes, clock.marketDate)
+      if (
+        isCompletedSession &&
+        alreadySyncedToday &&
+        !hasMissingTrackedQuotes &&
+        !hasPartialTodayClose
+      ) {
         const confirmed = await requestConfirmation(
           APP_DIALOG_MESSAGES.priceSyncAlreadySynced(confirmationDate)
         )

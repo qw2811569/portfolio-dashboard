@@ -4,7 +4,6 @@ import { composePortfolioPanelsReadingsTransport } from './useAppRuntimeComposer
 import { useCallback, useEffect, useState } from 'react'
 import { C } from '../theme.js'
 import { IND_COLOR, STOCK_META } from '../seedData.js'
-import { NEWS_EVENTS } from '../seedDataEvents.js'
 import { useAppConfirmationDialog } from './useAppConfirmationDialog.js'
 import { useSavedToast } from './useSavedToast.js'
 import { useAppShellUiState } from './useAppShellUiState.js'
@@ -216,6 +215,7 @@ export function useAppRuntime() {
     runtime: {
       flashSaved,
       requestAppConfirmation,
+      runtimeTaipeiClock,
     },
     refs: {
       targetStore,
@@ -521,7 +521,7 @@ export function useAppRuntime() {
       setReviewingEvent: appUiState.setReviewingEvent,
     },
     resources: {
-      defaultNewsEvents: NEWS_EVENTS,
+      defaultNewsEvents: [],
       researchResults: appUiState.researchResults,
       stockMeta: STOCK_META,
       indColor: IND_COLOR,

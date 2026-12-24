@@ -28,6 +28,7 @@ describe('OCR natural confirmation boundary', () => {
     vi.stubGlobal('fetch', fetchMock)
     const { result } = renderHook(() =>
       useTradeCaptureRuntime({
+        portfolioId: 'me',
         holdings: [{ code: 'SYNTH', qty: 1000, cost: 80, price: 100, targetPrice: 120 }],
         updateTargetPrice,
         upsertTargetReport,
@@ -101,7 +102,7 @@ function setupCapture(initial = {}, persistenceStatus = 'saved') {
       persistTargetTransaction: persist,
       flashSaved,
     })
-    return useTradeCaptureRuntime({ ...actions, flashSaved })
+    return useTradeCaptureRuntime({ portfolioId: 'me', ...actions, flashSaved })
   })
   act(() => hook.result.current.acknowledgeTradeDisclaimer())
   return { ...hook, store, flashSaved, persist, fetchMock }
@@ -299,6 +300,7 @@ describe('PR3b parser -> confirmation -> real action/store -> eligibility', () =
     expect(rejected.status).toBe('conflict')
     const hook = renderHook(() =>
       useTradeCaptureRuntime({
+        portfolioId: 'me',
         upsertTargetReport: () => rejected,
         setHoldings: () => {},
         setTradeLog: () => {},

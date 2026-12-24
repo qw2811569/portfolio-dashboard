@@ -13,6 +13,7 @@ import { AsOfLabel } from './AsOfLabel.jsx'
  *   expectedCount?: number | null,
  *   resolvedTradingDay?: unknown,
  *   isFallback?: boolean,
+ *   isIntraday?: boolean,
  *   testId?: string,
  *   style?: import('react').CSSProperties,
  * }} props
@@ -22,6 +23,7 @@ export function QuoteCoverageLine({
   expectedCount,
   resolvedTradingDay = null,
   isFallback = false,
+  isIntraday = false,
   testId = 'quote-coverage',
   style = {},
 }) {
@@ -34,6 +36,7 @@ export function QuoteCoverageLine({
     coverage,
     resolvedTradingDay ? ' · ' : null,
     h(AsOfLabel, { resolvedTradingDay, isFallback }),
+    resolvedTradingDay && isIntraday ? ' 盤中' : null,
     leftOut ? ` · ${leftOut}` : null
   )
 }

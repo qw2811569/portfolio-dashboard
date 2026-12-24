@@ -21,7 +21,7 @@
 - 存檔時選 `未指定`，該列**不寫** `type` 欄位，不可以補成「股票」。開啟時顯示 `未指定` 的列（含存了非法值的舊列），不動類型選單直接存檔，同樣不寫 `type`，不可以把非法值原樣寫回。選其他值，該列的 `type` 存成選項原字。改代碼撞到既有的一列時，比照其他使用者欄位，以編輯中的值為準。
 - 類型只有這一個來源：不從名稱、代碼長相、其他組合的持股或 `STOCK_META` 推論，也不自動回填舊資料。編輯框、存檔與週報共用 §1c 第 10 點同一個正規化。
 
-本頁其他部分不因類型而改變：`WatchlistRow`、`WatchlistFocus` 的價格標籤（收盤價／手動參考價／報價未取得）、距進場值、排序與文案，搜尋框的篩選結果（`type` 不是可搜尋欄位），以及 OperatingContextCard（契約 1）都完全不變；本頁不新增顯示類型的 chip 或欄位。編輯框的 overlay 行為照 OVERLAY LOCK，焦點仍留在框內。類型目前唯一的讀者是週報匯出的觀察股段（不是本頁 UI），規則寫在 `docs/decisions/2026-10-01-weekly-export-cumulative-labels.md` §1c。
+本頁其他部分不因類型而改變：`WatchlistRow`、`WatchlistFocus` 的價格標籤（收盤價／盤中價／手動參考價／報價未取得；2026-12-24 補「盤中價」，原文「收盤價／手動參考價／報價未取得」）、距進場值、排序與文案，搜尋框的篩選結果（`type` 不是可搜尋欄位），以及 OperatingContextCard（契約 1）都完全不變；本頁不新增顯示類型的 chip 或欄位。編輯框的 overlay 行為照 OVERLAY LOCK，焦點仍留在框內。類型目前唯一的讀者是週報匯出的觀察股段（不是本頁 UI），規則寫在 `docs/decisions/2026-10-01-weekly-export-cumulative-labels.md` §1c。
 
 **Selector／oracle**：`tests/design-fidelity/watchlist.test.jsx`（Authority 指向本檔；UI PR 新增。以下是 UI PR 要交的測試規格，本 PR 不宣稱任何一項已通過）。(1) render 新增狀態的 `WatchlistEditor`：`watchlist-type-select` 存在；DOM 順序上排在「名稱」input（placeholder `台積電`）之後、「手動參考價」input 之前；所在 label 的文字含「商品類型」；`[...select.options].map((o) => [o.textContent, o.value])` 必須完全等於 `[['未指定',''],['股票','股票'],['ETF','ETF'],['權證','權證'],['指數','指數'],['債券','債券']]`；初始值是 `''`。(2) 開編輯時的預選：存了 `type: '指數'` 的列，值是 `指數`；存了 `type: ' 權証 '` 的列，值是 `權證`；沒有 `type`，以及 `type` 為 `'不明'`、`'index'`、`['指數']`、`true` 的列，值都是 `''`。`'不明'`、`'index'` 這兩項只看畫面沒有鑑別力（值不在選項裡時，畫面一律退回第一個選項 `未指定`），它們的鑑別力在 (3)(c) 的存檔。(3) 以 harness 把 `WatchlistPanel` 的 `onUpsertItem` 接到真的 `useWatchlistActions({ setWatchlist })`，斷言 `setWatchlist` 之後 state 裡實際存入的那一列，再經真的 `normalizeWatchlist` 與 `projectWatchlistQuote` 讀回、重新開編輯框；這三者不得 mock，也不能只驗 `onUpsertItem` 收到的 form。要驗：(a) 新增時選 `指數`，存入與讀回都是 `type === '指數'`；(b) 新增時維持 `未指定`，以及原值 `'指數'` 的列改選 `未指定`，存入與讀回都是 `'type' in row === false`；(c) 原值 `'不明'`、`'index'`、`['指數']`、`true` 的列開編輯、不動類型選單直接存檔，存入與讀回都沒有 `type`；(d) 原值 `'指數'`、`' 權証 '` 的列不動類型選單直接存檔，存入分別是 `'指數'`、`'權證'`；(e) 改代碼撞到既有的一列（目的列 `type: '權證'`），編輯中選 `指數` 時存入 `'指數'`，選 `未指定` 時存入的列沒有 `type`；(f) 每一項重新開編輯框時，預選與存入值一致。(4) 搜尋：名稱、note、summary 等既有可搜尋欄位都相同、只差有沒有 `type`（`'指數'`、`'權證'`）的兩列，`filterWatchlistRows` 以「指數」「權證」查詢的結果必須相同；另放一列既有欄位含該關鍵字的陽性對照，它必須被查到，避免兩邊恰好都是空集合而讓測試無效。(5) 同一列分別帶與不帶 `type: '指數'`、`type: '權證'`，`WatchlistRow` 與 `WatchlistFocus` render 出的完整 `textContent` 必須完全相同。(6) 真瀏覽器在 375px 與 desktop 各跑一次：開編輯框、選類型、存檔，重新整理後再開編輯框，仍預選同一類型。這一項由 UI PR 交 log。編輯框與存檔路徑不分組合，所以本契約不要求「我」與示範乙各驗一次。
 
@@ -33,6 +33,6 @@
 
 **空清單**：新裝置從空清單開始，不放範例股票；空狀態逐字「還沒有觀察股」。已經存在裝置上的清單原樣讀出，不刪也不改。
 
-**焦點卡的說明**：只印事件件數（「1 件事件追蹤中，1 件事件待驗證」）、使用者自己的觀察重點，或「還沒寫觀察重點」。不寫加碼、續抱、停損這類叫人買賣的句子。
+**焦點卡的說明**：只印事件件數（「1 件事件追蹤中，1 件事件還沒到」）、使用者自己的觀察重點，或「還沒寫觀察重點」。不寫加碼、續抱、停損這類叫人買賣的句子。
 
 **Test**：`tests/components/watchlistHonestDistance.test.jsx`、`tests/hooks/usePortfolioDerivedData.test.jsx`。

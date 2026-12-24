@@ -16,6 +16,22 @@ const day = '2026-12-14'
 const now = new Date(day + 'T22:00:00+08:00')
 const code = '9999'
 let root
+const twt48uFixture = fs.readFileSync(
+  path.resolve(process.cwd(), 'tests/fixtures/event-calendar/twt48u-20261223.json'),
+  'utf8'
+)
+function stubOfficialTwseFetch() {
+  fetch.mockImplementation(async (input) => {
+    const href = String(input || '')
+    if (href.includes('twse.com.tw')) {
+      return new Response(twt48uFixture, {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    throw new Error('offline')
+  })
+}
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8')
 function put(file, value) {
   const full = path.join(root, file)
@@ -168,10 +184,32 @@ it('collect-news writes feed and coverage', async () => {
   expect(JSON.parse(read('news-feed/coverage/latest.json'))).toBeTruthy()
 })
 it('collect-daily-events covers the local tracked roster', async () => {
+  stubOfficialTwseFetch()
   await twice('collect-daily-events', 'daily-events/latest.json')
   const saved = JSON.parse(read('daily-events/latest.json'))
   expect(saved.stockCodes).toEqual([code])
   expect(saved.stats).toMatchObject({ stockCount: 1, finmindAttempted: 1, finmindFailed: 0 })
+})
+it('collect-daily-events preserves last-good and exits non-zero when news succeeds but every official source fails', async () => {
+  const before = {
+    generatedAt: day + 'T00:00:00Z',
+    stockCodes: [code],
+    events: [{ id: 'prev-good' }],
+  }
+  put('daily-events/latest.json', before)
+  const { queryFinMindDataset } = await import('../../api/_lib/finmind-governor.js')
+  queryFinMindDataset.mockResolvedValueOnce([
+    { title: '測試法說會', date: day, link: 'https://example.com/a' },
+  ])
+  const status = await runCron(['collect-daily-events'], { now, execute: executeJob })
+  expect(status).not.toBe(0)
+  expect(JSON.parse(read('daily-events/latest.json'))).toEqual(before)
+  expect(fs.existsSync(path.join(root, 'cron-runs/collect-daily-events', day + '.json'))).toBe(
+    false
+  )
+  expect(JSON.parse(read('last-success-collect-daily-events.json')).lastAttemptStatus).toBe(
+    'failed'
+  )
 })
 it('collect-daily-events does not complete on an empty roster', async () => {
   const before = { generatedAt: day + 'T00:00:00Z', stockCodes: [code] }
@@ -180,8 +218,12 @@ it('collect-daily-events does not complete on an empty roster', async () => {
   put(roster, { ...JSON.parse(read(roster)), stocks: [], count: 0 })
   expect(await runCron(['collect-daily-events'], { now, execute: executeJob })).toBe(3)
   expect(JSON.parse(read('daily-events/latest.json'))).toEqual(before)
-  expect(fs.existsSync(path.join(root, 'cron-runs/collect-daily-events', day + '.json'))).toBe(false)
-  expect(JSON.parse(read('last-success-collect-daily-events.json')).lastAttemptStatus).toBe('failed')
+  expect(fs.existsSync(path.join(root, 'cron-runs/collect-daily-events', day + '.json'))).toBe(
+    false
+  )
+  expect(JSON.parse(read('last-success-collect-daily-events.json')).lastAttemptStatus).toBe(
+    'failed'
+  )
 })
 it('collect-target-prices materializes the accepted analyst snapshot', async () => {
   await twice('collect-target-prices', 'target-prices/' + code + '.json')
@@ -252,21 +294,29 @@ it.each(
 it('warm health accepts the actual five daily warm outputs in prod-check', async () => {
   for (const dataset of warmDatasets) {
     expect(await runCron(['warm-finmind-dataset@' + dataset], { now }), dataset).toBe(0)
-    expect(fs.existsSync(path.join(root, 'finmind-cache/day', dataset, code, day + '.json'))).toBe(true)
+    expect(fs.existsSync(path.join(root, 'finmind-cache/day', dataset, code, day + '.json'))).toBe(
+      true
+    )
   }
   const offline = "globalThis.fetch = async () => { throw new Error('offline') }"
   const { status, stdout, stderr } = spawnSync(
     process.execPath,
     [
-      '--import', 'data:text/javascript,' + encodeURIComponent(offline),
-      'scripts/prod-check.mjs', '--data-dir', root, '--log-dir', path.join(root, 'logs'),
+      '--import',
+      'data:text/javascript,' + encodeURIComponent(offline),
+      'scripts/prod-check.mjs',
+      '--data-dir',
+      root,
+      '--log-dir',
+      path.join(root, 'logs'),
       // After every warm job is due, whatever its start time.
-      '--now', day + 'T23:59:00+08:00',
+      '--now',
+      day + 'T23:59:00+08:00',
     ],
     { env: { HOME: root }, encoding: 'utf8', timeout: 16000 }
   )
   expect(status, stderr).toBe(0)
-  const item = JSON.parse(stdout).items.find(row => row.id === 'finmind-day-cache')
+  const item = JSON.parse(stdout).items.find((row) => row.id === 'finmind-day-cache')
   expect(item).toMatchObject({ status: 'ok', latest: day, expected: day, detail: '' })
 }, 60000)
 
@@ -293,7 +343,7 @@ it('warm health passes anonymous gap counts through a real failure marker into l
     expect(JSON.stringify(marker)).not.toContain('PRIVATE_')
     expect(await runCron(['server-health'], { now })).toBe(3)
     const report = JSON.parse(read('server-health/' + day + '.json'))
-    const check = report.checks.find(row => row.id === 'cron-marker-warm-finmind-shareholding')
+    const check = report.checks.find((row) => row.id === 'cron-marker-warm-finmind-shareholding')
     expect(check.details.gaps).toEqual(marker.reason)
     expect(read('server-health/latest.md')).toContain('coverageGaps')
     expect(JSON.stringify(report)).not.toContain('PRIVATE_')
@@ -306,13 +356,15 @@ it('warm health retains provider-confirmed empties in successful daily receipts'
   const warmer = await import('../../api/cron/warm-finmind-dataset.js')
   const evidence = [{ code, reason: 'provider-reported-empty' }]
   const spy = vi.spyOn(warmer, 'runWarmer').mockResolvedValue({
-    confirmedEmpty: 1, confirmedEmptyEvidence: evidence,
+    confirmedEmpty: 1,
+    confirmedEmptyEvidence: evidence,
   })
   try {
     const job = 'warm-finmind-dataset@institutional'
     expect(await runCron([job], { now })).toBe(0)
-    expect(JSON.parse(read('cron-runs/' + job + '/' + day + '.json')).confirmedEmptyEvidence)
-      .toEqual(evidence)
+    expect(
+      JSON.parse(read('cron-runs/' + job + '/' + day + '.json')).confirmedEmptyEvidence
+    ).toEqual(evidence)
   } finally {
     spy.mockRestore()
   }
@@ -324,7 +376,17 @@ it.each(['deep-scan', 'server-health'])(
     const date = '2026-12-11'
     put('close-price/' + date + '.json', { date })
     put('snapshot/daily-manifest/2026-12-13.json', { snapshotDate: '2026-12-13' })
-    put('snapshot/morning-note/' + date + '.json', { marketDate: date, status: 'fresh' })
+    put('snapshot/morning-note/' + date + '.json', {
+      marketDate: date,
+      status: 'fresh',
+      portfolios: {
+        me: {
+          format: 'fixed-blocks',
+          staleStatus: 'fresh',
+          blocks: [{ id: 'summary', type: 'summary', text: '1/1 檔有報價。' }],
+        },
+      },
+    })
     put('analysis-history-index.json', {
       reports: [{ expectedMarketDate: date, analysisStatus: 'succeeded' }],
     })
@@ -339,15 +401,44 @@ it.each(['deep-scan', 'server-health'])(
   }
 )
 it.each([
-  ['no roster', { stockCodes: [] }],
-  ['no usable fetch', { stockCodes: [code], stats: { finmindAttempted: 1, finmindFailed: 1 } }],
-  ['a covered roster', { stockCodes: [code], stats: { finmindAttempted: 1, finmindFailed: 0 } }, 'pass'],
-])('server-health judges a fresh events file with %s by its content', async (_, saved, status = 'fail') => {
-  put('daily-events/latest.json', { generatedAt: now.toISOString(), ...saved })
+  ['missing portfolios', { status: 'fresh' }],
+  [
+    'owner failed while second portfolio is fresh',
+    {
+      status: 'fresh',
+      portfolios: {
+        me: { staleStatus: 'failed', blocks: [] },
+        second: {
+          staleStatus: 'fresh',
+          blocks: [{ id: 'summary', type: 'summary', text: '1/1 檔有報價。' }],
+        },
+      },
+    },
+  ],
+])('server-health fails morning-note when %s', async (_, saved) => {
+  const date = '2026-12-11'
+  put('snapshot/morning-note/' + date + '.json', { marketDate: date, ...saved })
   await executeJob('server-health', { now, root, day })
   const { checks } = JSON.parse(read('server-health/' + day + '.json'))
-  expect(checks.find((item) => item.id === 'events').status).toBe(status)
+  expect(checks.find((item) => item.id === 'morning-note').status).toBe('fail')
 })
+it.each([
+  ['no roster', { stockCodes: [] }],
+  ['no usable fetch', { stockCodes: [code], stats: { finmindAttempted: 1, finmindFailed: 1 } }],
+  [
+    'a covered roster',
+    { stockCodes: [code], stats: { finmindAttempted: 1, finmindFailed: 0 } },
+    'pass',
+  ],
+])(
+  'server-health judges a fresh events file with %s by its content',
+  async (_, saved, status = 'fail') => {
+    put('daily-events/latest.json', { generatedAt: now.toISOString(), ...saved })
+    await executeJob('server-health', { now, root, day })
+    const { checks } = JSON.parse(read('server-health/' + day + '.json'))
+    expect(checks.find((item) => item.id === 'events').status).toBe(status)
+  }
+)
 async function close() {
   await twice('collect-close', 'close-price/' + day + '.json')
   expect(JSON.parse(read('holdings-evidence/portfolios/me/' + day + '.json')).economicDate).toBe(
@@ -427,6 +518,30 @@ vi.mock('../../api/_lib/ai-provider.js', async (original) => ({
   }),
 }))
 it('writes a morning note without Blob or HTTP self calls', async () => {
+  const prevDay = '2026-12-11'
+  const ts = `${prevDay}T13:30:00+08:00`
+  put(`close-price/${prevDay}.json`, {
+    date: prevDay,
+    asOf: ts,
+    basis: 'shioaji-raw',
+    prices: { [code]: { close: 100, previousClose: 98, ts, exchange: 'TSE' } },
+    errors: [],
+    meta: {
+      source: 'shioaji',
+      sourceUniverse: 'active',
+      collector: 'fixture',
+      collectedAt: `${prevDay}T14:00:00.000Z`,
+      universeCount: 1,
+      trackedTotal: 1,
+      skippedNonEquity: 0,
+      noDataSkips: 0,
+      noDataSkipCodes: [],
+      diagnostics: 0,
+      priceCount: 1,
+      errorCount: 0,
+      readOnly: { SHIOAJI_READONLY: 'true', SHIOAJI_ALLOW_ORDER: 'false' },
+    },
+  })
   await twice('morning-note', 'snapshot/morning-note/' + day + '.json')
 }, 20000)
 it('checks the latest chips snapshot', async () => {
@@ -451,23 +566,46 @@ it('checks the latest chips snapshot', async () => {
     })
   await twice('chips-correctness-gate', 'chips-correctness/latest.json')
 })
-it('generates an analysis through the snapshot reader and the local AI handler', async () => {
-  await snapshot()
-  vi.stubEnv('NODE_ENV', 'production')
-  vi.stubEnv('PORTFOLIO_AUTH_SECRET', 'fixture-only-fixture-only-fixture-only')
-  fetch.mockImplementation(async (url) =>
-    String(url).includes('getStockInfo')
-      ? Response.json({
-          msgArray: [
-            { c: code, z: '100', y: '99', d: '20261214', n: '測試', ex: 'tse', t: '13:30:00' },
-          ],
-        })
-      : new Response('{}', { status: 503 })
-  )
+it('generates a fixed-format closing analysis without AI keys, snapshot, or network', async () => {
+  await close()
   await twice('generate-daily-analysis', 'analysis-history-index.json')
-  expect(JSON.parse(read('analysis-history-index.json')).reports[0].analysisStatus).toMatch(
-    /succeeded|partial/
-  )
+  const report = JSON.parse(read('analysis-history-index.json')).reports[0]
+  expect(report.reportFormat).toBe('fixed')
+  expect(report.analysisStatus).toMatch(/succeeded|partial/)
+  expect(report.aiInsight).toBe('')
+  expect(report).not.toHaveProperty('snapshotAvailable')
+}, 30000)
+it('confirms a preliminary fixed-format closing report offline', async () => {
+  await close()
+  put('chips-snapshot/' + day + '.json', {
+    date: day,
+    generatedAt: day + 'T14:50:00Z',
+    holdings: { [code]: { verdict: '偏多', reason: '外資買超' } },
+  })
+  await twice('generate-daily-analysis', 'analysis-history-index.json')
+  const generated = JSON.parse(read('analysis-history-index.json')).reports[0]
+  put('analysis-history-index.json', {
+    syncedAt: now.toISOString(),
+    schemaVersion: 1,
+    reports: [
+      {
+        ...generated,
+        analysisStage: 't0-preliminary',
+        analysisStatus: 'partial',
+        finmindConfirmation: {
+          ...generated.finmindConfirmation,
+          status: 'preliminary',
+          coreConfirmed: false,
+          fullConfirmed: false,
+        },
+      },
+    ],
+  })
+  await twice('confirm-daily-report', 'analysis-history-index.json')
+  const confirmed = JSON.parse(read('analysis-history-index.json')).reports[0]
+  expect(confirmed.reportFormat).toBe('fixed')
+  expect(confirmed.analysisStage).toBe('t1-confirmed')
+  expect(confirmed.id).toBe(generated.id)
 }, 30000)
 it('confirms a preliminary report', async () => {
   put('analysis-history-index.json', {
@@ -600,6 +738,7 @@ it('purges expired SSD snapshots across prefix, benchmark and raw stores', async
 }, 20000)
 
 it('writes the daily event generation time independently of the calendar date', async () => {
+  stubOfficialTwseFetch()
   const { runDailyEventsJob } = await import('../../api/cron/collect-daily-events.js')
   await runDailyEventsJob({
     today: new Date(day + 'T16:00:00+08:00'),

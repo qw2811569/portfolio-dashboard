@@ -52,7 +52,7 @@ The pct number color follows the same palette (pos → cta, neg → cta-soft).
 > 持倉看板是盤後工具：hero **禁止**用 client 時鐘印「剛剛更新 · HH:MM」假裝即時，必須標 close 資料的 as-of 交易日。週末 / 盤中 / 假日仍顯示「上一個完整交易日」。
 > resolved date 來源 = `marketPriceCache.marketDate || marketPriceSync.marketDate`；server-today freshness 基準來源 = `/api/twse` 回傳的 `marketPriceSync.serverToday`。真零歷史（無 cache）時退化為純「資料已更新」不印日期，**不得退回 today**。
 
-Hard rule: hero status 顯示 `資料已更新 · 截至 M/D 收盤`（resolved 交易日的 `<AsOfLabel>`）；當 normalized `resolvedTradingDay < serverToday`（顯示的收盤日比 server 當天**舊**）且兩者都存在時，`<AsOfLabel isFallback>` 顯示 `· 停在前一交易日`。**禁止**出現 `資料剛剛更新` 或任何 client-clock `HH:MM` 時戳。資料待補時用 `資料待補 N 檔`。
+Hard rule: hero status 顯示 `資料已更新 · 截至 M/D 收盤`（盤中寫「截至 M/D 盤中」）（resolved 交易日的 `<AsOfLabel>`）；當 normalized `resolvedTradingDay < serverToday`（顯示的收盤日比 server 當天**舊**）且兩者都存在時，`<AsOfLabel isFallback>` 顯示 `· 停在前一交易日`。**禁止**出現 `資料剛剛更新` 或任何 client-clock `HH:MM` 時戳。資料待補時用 `資料待補 N 檔`。
 
 **Selector**: `[data-testid="dashboard-hero-status"]` — 斷言 caption 含 `截至 M/D`、fallback fixture 含 `停在前一交易日`，且**不含** `資料剛剛更新`（`tests/design-fidelity/dashboard.test.jsx`）。
 
@@ -177,7 +177,7 @@ Hard rule: hero status 顯示 `資料已更新 · 截至 M/D 收盤`（resolved 
 | > 0                    | 計數  | 今天先看這裡。                                     |
 | = 0                    | `0`   | 零不代表沒有風險；價格或成本不全時，也判不了虧損。 |
 
-（待處理的觸發是 `alert`／新目標價／未結事件／`displayMetric.pnl !== null && pnl < 0`；虧損那條對缺價或缺成本的部位看不見，所以 0 的那句說盲區，不斷言目前一定有缺價。）
+（待處理的觸發是 `alert`／新目標價／正在追蹤的事件／`displayMetric.pnl !== null && pnl < 0`；虧損那條對缺價或缺成本的部位看不見，所以 0 的那句說盲區，不斷言目前一定有缺價。）
 
 **退役文案（出現在可達文案＝紅）**：即時報價推估／先看持倉總值／需今晚補資料的部位（描述一個不存在的系統行為）／今天都已對齊／缺收盤價的部位不會算進來／提醒、目標價、未結事件或虧損／這幾天多半是估的／這個數字整段都是估的／今天先看這裡，其他的可以放著。
 
@@ -290,9 +290,10 @@ Hard rule: hero status 顯示 `資料已更新 · 截至 M/D 收盤`（resolved 
 
 **累積損益三檔**（`.dashboard-recap-section`）：標題逐字「帳上金額最大的 {N} 檔：{a} 檔賺、{b} 檔賠。」（為 0 的那一半不印），kicker「未實現損益，從買進算到現在 · 截至 M/D」。賺的排前面、賠的排後面，各印「帳上賺 {金額} 元」／「帳上賠 {金額} 元」；使用者寫過買進理由才印理由。沒有當天報價的持股不進這一區。不得再稱「本週」：前端沒有逐檔每日齊全的損益，算不出一週。
 
-**產生的文字**（AI 快評、晨報、hero subcopy）：每一段都要印自己的日期。日期早於最後交易日時是舊文字：
+**產生的文字**（AI 快評、晨報、hero subcopy）：每一段都要印自己的日期。固定格式晨報（具非空 `blocks`）與舊格式晨報同樣適用：日期取 `resolvedTradingDay || marketDate || date`。判斷新舊用這個日期；固定格式晨報印出來的「截至」用 `dataDate`。日期早於最後交易日時是舊文字：
 
 - AI 快評與晨報各收成一行預設關閉的 `<details>`，放在頁尾，逐字「舊的 AI 快評 · 截至 M/D」「舊的晨報 · 截至 M/D」；沒有日期時寫「日期不明」。
+- 舊格式晨報印出標題（`headline`）、去除 Markdown 符號後的摘要（`summary`／`lead`）與重點（`focusPoints`）；`holdingStatus` 只含股名／代碼、沒有任何 `conviction`／`pillarSummary`／`stopLossDistance` 的空列一律不印（D-16，2026-12-24 補）。舊格式晨報不可在未確認事件資料時硬寫「今天沒有需要特別留意的事件…」；僅當事件資料已明確查核且為空（且無摘要／重點）時才顯示，否則僅印標題／摘要／重點、不對事件下結論（D-17，2026-12-24 補）。
 - hero subcopy 不印；比較標題與口徑行是當天資料，照契約 5 顯示。
 
 **Selector 與 Test**：`dashboard-day-contributors`、`dashboard-ai-summary[data-old]`、`dashboard-morning-note-old`、`dashboard-old-text-toggle`；`tests/components/dashboardHonestText.test.jsx`。

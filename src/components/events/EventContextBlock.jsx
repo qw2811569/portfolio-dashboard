@@ -31,10 +31,14 @@ export function EventContextBlock({ event }) {
   }
 
   if (eventType === 'earnings') {
+    const isMonthlyRevenue =
+      event?.type === 'revenue' ||
+      String(event?.id || '').startsWith('rev-') ||
+      /月營收/.test(String(event?.title || event?.label || ''))
     return h(
       'div',
       { style: blockStyle },
-      `${code || '全市場'} · ${dateLabel} 財報 / 法說窗口`,
+      `${code || '全市場'} · ${dateLabel} ${isMonthlyRevenue ? '月營收公布截止' : '財報 / 法說窗口'}`,
       h('br'),
       '這類事件通常直接牽動投資論述，結果出來後應該回頭重看。'
     )

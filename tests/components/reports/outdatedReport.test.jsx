@@ -115,4 +115,36 @@ describe('reports page · the newest report is older than the last trading day',
     renderPanel({ dailyReport: report(), lastClosedTradingDay: null })
     expect(screen.queryByTestId('daily-outdated-report')).toBeNull()
   })
+
+  it('tells the user tonight’s closing analysis arrives at 22:35 before 22:55, then falls back after 22:55', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const dec24 = report({
+      id: 'r-1224',
+      date: '2026/12/24',
+      displayDate: '2026/12/24',
+      marketDate: '2026-12-24',
+    })
+
+    vi.setSystemTime(new Date('2026-12-28T14:00:00+08:00'))
+    renderPanel({ dailyReport: dec24, lastClosedTradingDay: '2026-12-28' })
+    expect(screen.getByTestId('daily-outdated-report')).toHaveTextContent(
+      '12/28 的收盤分析晚上 22:35 出，下面是 12/24 的。'
+    )
+
+    cleanup()
+    window.history.replaceState(null, '', '/?dailyDemoState=waiting')
+    renderPanel({ dailyReport: dec24, lastClosedTradingDay: '2026-12-28' })
+    expect(screen.getByTestId('daily-outdated-report')).toHaveTextContent(
+      '12/28 的收盤分析晚上 22:35 出。'
+    )
+
+    cleanup()
+    window.history.replaceState(null, '', '/')
+    vi.setSystemTime(new Date('2026-12-28T22:55:00+08:00'))
+    renderPanel({ dailyReport: dec24, lastClosedTradingDay: '2026-12-28' })
+    expect(screen.getByTestId('daily-outdated-report')).toHaveTextContent(
+      '最近一個交易日 12/28 沒有可顯示的收盤分析，下面是 12/24 的報告。'
+    )
+    vi.useRealTimers()
+  })
 })

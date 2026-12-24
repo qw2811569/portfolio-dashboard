@@ -61,6 +61,7 @@ export function useAppRuntimeCoreLifecycle({ state, setters, ui, runtime, refs, 
     brainValidation,
     researchHistory,
     portfolioNotes,
+    cloudSync,
     tab,
   } = state
 
@@ -90,7 +91,7 @@ export function useAppRuntimeCoreLifecycle({ state, setters, ui, runtime, refs, 
   } = setters
 
   const { restoreTabForPortfolio, resetTransientUiState, setReviewingEvent, setReviewForm } = ui
-  const { flashSaved, requestAppConfirmation } = runtime
+  const { flashSaved, requestAppConfirmation, runtimeTaipeiClock = null } = runtime
   const {
     targetStore,
     activePortfolioIdRef,
@@ -265,6 +266,7 @@ export function useAppRuntimeCoreLifecycle({ state, setters, ui, runtime, refs, 
     portfolioNotes,
     marketPriceCache,
     marketPriceSync,
+    runtimeTaipeiClock,
     flushCurrentPortfolio,
     restoreTabForPortfolio,
     resetTransientUiState,
@@ -499,7 +501,13 @@ export function useAppRuntimeCoreLifecycle({ state, setters, ui, runtime, refs, 
   // scheduling contract (idle + guaranteed fallback + idempotence) can be
   // unit-tested in isolation.
   const { fetchAutoEvents } = useAutoEventCalendar({ setNewsEvents, activePortfolioId })
-  useDeferredAutoEventsFetch({ ready, holdings, fetchAutoEvents })
+  useDeferredAutoEventsFetch({
+    ready,
+    holdings,
+    fetchAutoEvents,
+    activePortfolioId,
+    cloudSettled: cloudSync,
+  })
 
   const { updateTargetPrice, updateAlert, upsertTargetReport, upsertFundamentalsEntry } =
     usePortfolioDossierActions({

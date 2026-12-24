@@ -1,3 +1,4 @@
+import { POST_CLOSE_SYNC_MINUTES } from '../constants.js'
 import { completionBook, readCompletionFinancialErrors } from '../lib/holdingCompletion.js'
 import { useHoldingCompletion } from './useHoldingCompletion.js'
 import { mergeFinmindHistory } from '../lib/finmindHistory.js'
@@ -41,7 +42,13 @@ import { formatStaleBadgeRelativeLabel } from '../lib/staleBadge.js'
 import { resolveViewMode } from '../lib/viewModeContract.js'
 import { normalizeWatchlist, projectWatchlistQuote } from '../lib/watchlistUtils.js'
 import { getHoldingDisplayMetric } from '../lib/holdingDisplayMetrics.js'
-import { readDayValuation, readHoldingPriceDays } from '../lib/dayValuation.js'
+import {
+  hydrateLegacyPriceCache,
+  isLiveIntradayForDay,
+  isQuoteProvenClose,
+  readDayValuation,
+  readHoldingPriceDays,
+} from '../lib/dayValuation.js'
 
 function buildAggregateConsensusTargets(snapshot) {
   const aggregate =
@@ -500,13 +507,7 @@ export function usePortfolioDerivedData({
     formatDateToStorageDate,
     getTaipeiClock,
   } = helpers
-  const {
-    OWNER_PORTFOLIO_ID,
-    PORTFOLIO_VIEW_MODE,
-    OVERVIEW_VIEW_MODE,
-    POST_CLOSE_SYNC_MINUTES,
-    STOCK_META,
-  } = constants
+  const { OWNER_PORTFOLIO_ID, PORTFOLIO_VIEW_MODE, OVERVIEW_VIEW_MODE, STOCK_META } = constants
   const effectiveCurrentUser = currentUser || OWNER_PORTFOLIO_ID
 
   const H = useMemo(() => {
@@ -535,26 +536,64 @@ export function usePortfolioDerivedData({
     [newsEvents]
   )
 
+  const todayMarketClock =
+    runtimeTaipeiClock && typeof runtimeTaipeiClock === 'object'
+      ? runtimeTaipeiClock
+      : getTaipeiClock(new Date())
+  const valuationClockDay = todayMarketClock.marketDate
+  const valuationClockAfterClose = todayMarketClock.minutes >= POST_CLOSE_SYNC_MINUTES
+  const valuationClock = useMemo(
+    () => ({
+      marketDate: valuationClockDay,
+      minutes: valuationClockAfterClose ? POST_CLOSE_SYNC_MINUTES : 0,
+    }),
+    [valuationClockDay, valuationClockAfterClose]
+  )
+
   const W = useMemo(() => {
     const watchlistRows = normalizeWatchlist(watchlist)
+    // Hydrate with the same entry point as holdings/dayValuation so unconfirmed
+    // or unanswered rows match immediately after sync and after a full reload.
+    const hydratedCache = hydrateLegacyPriceCache(marketPriceCache, marketPriceSync)
     // Quote and date must come from the same persisted cache envelope. A price
     // without its own marketDate cannot borrow the sync record's date and pose
     // as a dated close.
-    const marketAsOf = normalizeTradingDayKey(marketPriceCache?.marketDate)
+    const marketAsOf = normalizeTradingDayKey(hydratedCache?.marketDate)
 
     return watchlistRows
       .map((item) => {
-        const quote = marketPriceCache?.prices?.[item.code] || null
+        const quote = hydratedCache?.prices?.[item.code] || null
         const quoteAsOf =
           normalizeTradingDayKey(quote?.asOf) || (quote?.unconfirmed ? null : marketAsOf)
+        const provenClose = Boolean(
+          quote &&
+          !quote.unconfirmed &&
+          quoteAsOf &&
+          isQuoteProvenClose(quote, quoteAsOf, hydratedCache)
+        )
+        const liveIntraday = Boolean(
+          quote &&
+          !quote.unconfirmed &&
+          quoteAsOf &&
+          !provenClose &&
+          isLiveIntradayForDay(quoteAsOf, valuationClock)
+        )
+        if (!provenClose && !liveIntraday) {
+          return projectWatchlistQuote(item, {
+            quote: null,
+            asOf: null,
+            asOfIsFallback: false,
+          })
+        }
         return projectWatchlistQuote(item, {
           quote,
           asOf: quoteAsOf,
+          isIntraday: liveIntraday,
           asOfIsFallback: isMarketDateFallback(quoteAsOf, marketPriceSync?.serverToday),
         })
       })
       .filter(Boolean)
-  }, [watchlist, marketPriceCache, marketPriceSync])
+  }, [watchlist, marketPriceCache, marketPriceSync, valuationClock])
 
   const D = useMemo(() => {
     const normalized = normalizeHoldingDossiers(holdingDossiers)
@@ -1306,16 +1345,6 @@ export function usePortfolioDerivedData({
     () => new Map(dossiersToUse.map((item) => [item.code, item])),
     [dossiersToUse]
   )
-  const todayMarketClock =
-    runtimeTaipeiClock && typeof runtimeTaipeiClock === 'object'
-      ? runtimeTaipeiClock
-      : getTaipeiClock(new Date())
-  const valuationClockDay = todayMarketClock.marketDate
-  const valuationClockAfterClose = todayMarketClock.minutes >= 13 * 60 + 30
-  const valuationClock = useMemo(
-    () => ({ marketDate: valuationClockDay, minutes: valuationClockAfterClose ? 810 : 0 }),
-    [valuationClockDay, valuationClockAfterClose]
-  )
   // Every total on this page set comes from one valuation (`dayValuation.js`): only holdings with a
   // quote for the package day count, the rest are listed in `unpricedHoldings`.
   const aggregate = useMemo(
@@ -1384,7 +1413,9 @@ export function usePortfolioDerivedData({
 
     return (portfolioSummaries || []).map((portfolio) => {
       const snapshot = getPortfolioSnapshot(portfolio.id)
-      const pendingEvents = (snapshot.newsEvents || []).filter((event) => !isClosedEvent(event))
+      const pendingEvents = (snapshot.newsEvents || []).filter(
+        (event) => event?.recordType !== 'news' && !isClosedEvent(event)
+      )
       const valuation = readDayValuation(
         snapshot.holdings,
         marketPriceCache,
@@ -1540,7 +1571,6 @@ export function usePortfolioDerivedData({
       todayMarketClock,
       marketPriceCache,
       marketPriceSync,
-      POST_CLOSE_SYNC_MINUTES,
       valuationClock,
     ]
   )
@@ -1661,8 +1691,9 @@ export function usePortfolioDerivedData({
   const watchlistRows = useMemo(
     () =>
       W.map((item, index) => {
-        const relatedEvents = currentNewsEvents.filter((event) =>
-          event.stocks?.some((stock) => stock.includes(item.code))
+        const relatedEvents = currentNewsEvents.filter(
+          (event) =>
+            event.recordType !== 'news' && getEventStockCodes(event).includes(String(item.code))
         )
         const trackingCount = relatedEvents.filter((event) => event.status === 'tracking').length
         const pendingCount = relatedEvents.filter((event) => event.status === 'pending').length
@@ -1692,7 +1723,7 @@ export function usePortfolioDerivedData({
         const action =
           [
             trackingCount > 0 ? `${trackingCount} 件事件追蹤中` : '',
-            pendingCount > 0 ? `${pendingCount} 件事件待驗證` : '',
+            pendingCount > 0 ? `${pendingCount} 件事件還沒到` : '',
           ]
             .filter(Boolean)
             .join('，') ||
@@ -1718,7 +1749,14 @@ export function usePortfolioDerivedData({
           priority,
         }
       }),
-    [W, currentNewsEvents, parseFlexibleDate, formatDateToStorageDate, todayStorageDate]
+    [
+      W,
+      currentNewsEvents,
+      getEventStockCodes,
+      parseFlexibleDate,
+      formatDateToStorageDate,
+      todayStorageDate,
+    ]
   )
 
   const watchlistFocus = useMemo(
@@ -1747,10 +1785,11 @@ export function usePortfolioDerivedData({
       sorted.map((item) => {
         const meta = STOCK_META[item.code]
         const targetEntry = targets?.[item.code]
-        const relatedEvents = currentNewsEvents.filter((event) =>
-          event.stocks?.some((stock) => stock.includes(item.code))
+        const relatedEvents = currentNewsEvents.filter(
+          (event) =>
+            event.recordType !== 'news' && getEventStockCodes(event).includes(String(item.code))
         )
-        const hasPending = relatedEvents.some((event) => event.correct == null)
+        const hasPending = relatedEvents.some((event) => event.status === 'tracking')
         const displayMetric = getHoldingDisplayMetric(item)
         const priority =
           item.alert ||
@@ -1774,7 +1813,7 @@ export function usePortfolioDerivedData({
           priority,
         }
       }),
-    [sorted, targets, currentNewsEvents, STOCK_META, dossierByCode]
+    [sorted, targets, currentNewsEvents, getEventStockCodes, STOCK_META, dossierByCode]
   )
 
   const top5 = useMemo(
@@ -1805,7 +1844,11 @@ export function usePortfolioDerivedData({
   const attentionCount = scanRows.filter(
     (item) => item.needsAttention && attentionCodes.has(item.h.code)
   ).length
-  const pendingCount = scanRows.filter((item) => item.hasPending).length
+  const pendingCount = new Set(
+    scanRows.flatMap((item) =>
+      item.relatedEvents.filter((event) => event.status === 'tracking').map((event) => event.id)
+    )
+  ).size
   const targetUpdateCount = scanRows.filter(
     (item) =>
       item.T?.isNew &&

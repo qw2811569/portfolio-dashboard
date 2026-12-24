@@ -147,13 +147,13 @@ describe('event-calendar.js - TW official calendar helpers', () => {
     expect(events).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          id: 'dgbas-gdp-advance-2026-04-30',
+          id: 'dgbas-gdp-advance-115年第1季',
           source: 'dgbas-calendar',
           marketSegment: 'macro',
           marketContext: true,
         }),
         expect.objectContaining({
-          id: 'dgbas-gdp-final-2026-05-29',
+          id: 'dgbas-gdp-final-115年第1季',
           source: 'dgbas-calendar',
           marketSegment: 'macro',
           marketContext: true,
@@ -220,7 +220,7 @@ describe('event-calendar.js - TW official calendar helpers', () => {
     }
     // The announced row must keep printing its real value — the guard must not swallow 0-like input
     // that TWSE actually published.
-    expect(detailOf('1301')).toContain('現金股利 4.50 元')
+    expect(detailOf('1301')).toContain('現金股利 4.5 元')
   })
 
   it('still prints a genuinely announced zero dividend rather than hiding it', () => {
@@ -229,7 +229,7 @@ describe('event-calendar.js - TW official calendar helpers', () => {
       { today: new Date('2026-04-24T00:00:00.000Z'), rangeDays: 45 }
     )
 
-    expect(events[0]?.detail).toContain('現金股利 0.00 元')
+    expect(events[0]?.detail).toContain('現金股利 0 元')
   })
 
   it('builds FinMind dividend and capital reduction schedules as canonical TW event records', () => {
@@ -979,9 +979,9 @@ describe('fetchMopsConferenceEvents · backward + forward MOPS conference lookba
 
   it('catches a conference exactly MOPS_CONFERENCE_FORWARD_DAYS - 1 days ahead (boundary upper)', async () => {
     const today = new Date('2026-06-09T00:00:00.000Z')
-    expect(MOPS_CONFERENCE_FORWARD_DAYS).toBe(7)
-    const futureDateStr = '20260615'
-    const futureIso = '2026-06-15'
+    expect(MOPS_CONFERENCE_FORWARD_DAYS).toBe(30)
+    const futureDateStr = '20260708'
+    const futureIso = '2026-07-08'
 
     global.fetch = vi.fn(async (url) => {
       if (String(url).includes(`date=${futureDateStr}`)) {
@@ -1099,7 +1099,7 @@ describe('fetchMopsConferenceEvents · backward + forward MOPS conference lookba
     expect(typeof MOPS_CONFERENCE_BACKWARD_DAYS).toBe('number')
     expect(MOPS_CONFERENCE_BACKWARD_DAYS).toBeGreaterThanOrEqual(30)
     expect(typeof MOPS_CONFERENCE_FORWARD_DAYS).toBe('number')
-    expect(MOPS_CONFERENCE_FORWARD_DAYS).toBeGreaterThanOrEqual(7)
+    expect(MOPS_CONFERENCE_FORWARD_DAYS).toBeGreaterThanOrEqual(30)
   })
 })
 

@@ -1228,6 +1228,7 @@ describe('api/cron/generate-daily-analysis', () => {
     const summary = await generateDailyAnalyses({
       now: RUN_AT_1430_TPE,
       token: 'blob-token',
+      mode: 'ai',
       isTradingDay: () => true,
       loadActivePortfolioIdsFn,
       loadHistory,
@@ -1268,6 +1269,7 @@ describe('api/cron/generate-daily-analysis', () => {
     const summary = await generateDailyAnalyses({
       now: RUN_AT_1430_TPE,
       token: 'blob-token',
+      mode: 'ai',
       isTradingDay: () => true,
       loadActivePortfolioIdsFn: vi.fn(async () => ['me']),
       loadHistory: vi.fn(async () => []),
@@ -1319,6 +1321,7 @@ describe('api/cron/generate-daily-analysis', () => {
     const summary = await generateDailyAnalyses({
       now: RUN_AT_1430_TPE,
       token: 'blob-token',
+      mode: 'ai',
       isTradingDay: () => true,
       loadActivePortfolioIdsFn,
       loadHistory,
@@ -1470,7 +1473,7 @@ describe('api/cron/generate-daily-analysis', () => {
     expect(listImpl).toHaveBeenCalledWith({
       prefix: 'snapshot/localStorage-checkpoint/',
       token: 'blob-token',
-      limit: 100,
+      limit: 1000,
     })
     expect(getImpl).toHaveBeenCalledWith(
       'snapshot/localStorage-checkpoint/2026-06-15.json',
@@ -1485,6 +1488,41 @@ describe('api/cron/generate-daily-analysis', () => {
       uploadedAt,
       storage,
     })
+  })
+
+  it('paginates legacy Blob localStorage checkpoints with limit 1000 and picks the newest across 2,500 entries', async () => {
+    const allBlobs = Array.from({ length: 2500 }, (_, i) => ({
+      pathname: `snapshot/localStorage-checkpoint/2026-${String(i).padStart(4, '0')}.json`,
+      uploadedAt: new Date(Date.UTC(2020, 0, 1) + i * 60_000).toISOString(),
+    }))
+    const listImpl = vi.fn(async ({ cursor, limit }) => {
+      const start = cursor ? Number(cursor) : 0
+      const slice = allBlobs.slice(start, start + limit)
+      const next = start + slice.length
+      return {
+        blobs: slice,
+        cursor: next < allBlobs.length ? String(next) : null,
+      }
+    })
+    const storage = createStorage()
+    const getImpl = vi.fn(async () => ({
+      stream: new Response(JSON.stringify({ storage })).body,
+    }))
+
+    const { loadLatestLocalStorageSnapshot } =
+      await import('../../../api/cron/generate-daily-analysis.js')
+    const snapshot = await loadLatestLocalStorageSnapshot({
+      token: 'blob-token',
+      listImpl,
+      getImpl,
+      now: RUN_AT_2026_06_15_1430_TPE,
+      storagePolicyOverride: { primary: 'vercel' },
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    })
+
+    expect(listImpl).toHaveBeenCalledTimes(3)
+    expect(listImpl.mock.calls.map(([params]) => params.limit)).toEqual([1000, 1000, 1000])
+    expect(snapshot?.pathname).toBe(allBlobs[2499].pathname)
   })
 
   it('lists the events that went into the prompt on the saved report', async () => {
@@ -3358,28 +3396,51 @@ describe('api/cron/generate-daily-analysis', () => {
     }
   }
 
-  it('keeps a local-primary snapshot read-error on the handler exception path (failure marker + 500)', async () => {
+  it('keeps a local holdings.json read-error on the handler exception path (failure marker + 500)', async () => {
     const localDataDir = await fsPromises.mkdtemp(
       path.join(os.tmpdir(), 'daily-analysis-local-read-error-')
     )
     const savedEnv = {
       BLOB_READ_WRITE_TOKEN: process.env.BLOB_READ_WRITE_TOKEN,
       CRON_SECRET: process.env.CRON_SECRET,
-      STORAGE_PRIMARY_SNAPSHOT_PORTFOLIO_STATE:
-        process.env.STORAGE_PRIMARY_SNAPSHOT_PORTFOLIO_STATE,
+      PD_STORAGE_LOCAL_ONLY: process.env.PD_STORAGE_LOCAL_ONLY,
       STORAGE_LOCAL_DATA_DIR: process.env.STORAGE_LOCAL_DATA_DIR,
     }
     process.env.BLOB_READ_WRITE_TOKEN = 'typed-read-error-blob-token'
     process.env.CRON_SECRET = HANDLER_CRON_SECRET
-    process.env.STORAGE_PRIMARY_SNAPSHOT_PORTFOLIO_STATE = 'local'
+    process.env.PD_STORAGE_LOCAL_ONLY = '1'
     process.env.STORAGE_LOCAL_DATA_DIR = localDataDir
 
-    await writeCompleteLocalPortfolioStateSnapshot(localDataDir, '2026-06-15')
     await fsPromises.writeFile(
-      path.join(localDataDir, 'snapshot', 'portfolio-state', '2026-06-15', 'me', 'holdings.json'),
+      path.join(localDataDir, 'holdings.json'),
       '{ definitely-not-json',
       'utf8'
     )
+    const { writeClosePrices } = await import('../../../api/_lib/close-price-store.js')
+    await writeClosePrices('2026-06-15', {
+      date: '2026-06-15',
+      asOf: '2026-06-15T13:30:00+08:00',
+      basis: 'shioaji-raw',
+      prices: {
+        2330: { close: 1000, previousClose: 990, ts: '2026-06-15T13:30:00+08:00', exchange: 'TSE' },
+      },
+      errors: [],
+      meta: {
+        source: 'shioaji',
+        sourceUniverse: 'active',
+        collector: 'fixture',
+        collectedAt: '2026-06-15T14:00:00.000Z',
+        universeCount: 1,
+        trackedTotal: 1,
+        skippedNonEquity: 0,
+        noDataSkips: 0,
+        noDataSkipCodes: [],
+        diagnostics: 0,
+        priceCount: 1,
+        errorCount: 0,
+        readOnly: { SHIOAJI_READONLY: 'true', SHIOAJI_ALLOW_ORDER: 'false' },
+      },
+    })
 
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(RUN_AT_2026_06_15_1430_TPE)
@@ -3393,13 +3454,18 @@ describe('api/cron/generate-daily-analysis', () => {
 
       await handler(createAuthorizedHandlerRequest(), res)
 
-      // loadLatestLocalStorageSnapshot intentionally uses `return loadLatest...`
-      // (not `return await`), so the rejected local read escapes its local catch
-      // and reaches the handler exception path. If it were swallowed to null this
-      // body would instead be a snapshot_unavailable summary.
       expect(res.statusCode).toBe(500)
-      expect(res.body).toMatchObject({ error: expect.stringContaining('local JSON is corrupt') })
-      expect(res.body).not.toHaveProperty('reasons')
+      expect(res.body).toEqual({ error: expect.stringContaining('local JSON is corrupt') })
+      const readErrorLog = consoleError.mock.calls.find(
+        (call) => call[1]?.errorCode === 'SNAPSHOT_READ_ERROR'
+      )
+      expect(readErrorLog?.[1]).toMatchObject({
+        errorCode: 'SNAPSHOT_READ_ERROR',
+        failedDate: '2026-06-15',
+        cause: expect.objectContaining({ code: 'LOCAL_CORRUPT' }),
+      })
+      const { readRecentAnalysisHistory } = await import('../../../api/_lib/analysis-history.js')
+      expect(await readRecentAnalysisHistory()).toEqual([])
       expect(markCronOutcomeMock).toHaveBeenCalledTimes(1)
       expect(markCronOutcomeMock).toHaveBeenCalledWith(
         'generate-daily-analysis',
@@ -3429,24 +3495,24 @@ describe('api/cron/generate-daily-analysis', () => {
   // produce today's analysis. FAIL-ON-OLD: pre-RC2 stale_snapshot went through writeCronSkippedMarker, a
   // SUCCESS marker that never called markCronOutcome (and, with no prior marker, invented lastSuccessAt=now).
   // So the produced:false + call-count assertions can only pass on the new wiring.
-  it('records a FAILED marker (produced:false) when the DEFAULT handler hits a stale_snapshot whole-run skip', async () => {
+  it('records a FAILED marker (produced:false) + HTTP 500 on default fixed close_price_not_today and returns stale_snapshot skip summary in explicit AI mode', async () => {
+    const localDataDir = await fsPromises.mkdtemp(
+      path.join(os.tmpdir(), 'daily-analysis-close-stale-')
+    )
     const savedEnv = {
       BLOB_READ_WRITE_TOKEN: process.env.BLOB_READ_WRITE_TOKEN,
       CRON_SECRET: process.env.CRON_SECRET,
       STORAGE_PRIMARY_SNAPSHOT_PORTFOLIO_STATE:
         process.env.STORAGE_PRIMARY_SNAPSHOT_PORTFOLIO_STATE,
+      PD_STORAGE_LOCAL_ONLY: process.env.PD_STORAGE_LOCAL_ONLY,
+      STORAGE_LOCAL_DATA_DIR: process.env.STORAGE_LOCAL_DATA_DIR,
     }
-    // Truthy blob token → handler enters its `if (token)` marker branch. Authenticate the request so the
-    // handler reaches the stale-snapshot branch under fail-closed cron auth.
     process.env.BLOB_READ_WRITE_TOKEN = 'rc2-test-blob-token'
     process.env.CRON_SECRET = HANDLER_CRON_SECRET
-    // Force the vercel/blob checkpoint path. The LOCAL portfolio-state path stamps
-    // freshnessStatus=SNAPSHOT_DRIVEN and can therefore NEVER be classified stale, so a local primary would
-    // never reach the stale_snapshot branch under test.
     process.env.STORAGE_PRIMARY_SNAPSHOT_PORTFOLIO_STATE = 'vercel'
+    process.env.PD_STORAGE_LOCAL_ONLY = '1'
+    process.env.STORAGE_LOCAL_DATA_DIR = localDataDir
 
-    // 2026-06-05T06:30Z = Fri 14:30 Taipei, a post-close trading slot (price dataset applicable, not a TWSE
-    // holiday) → past the trading-day/holiday/concurrent gates. Fake only Date so real microtasks are intact.
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(RUN_AT_1430_TPE)
 
@@ -3457,46 +3523,54 @@ describe('api/cron/generate-daily-analysis', () => {
     const staleUploadedAt = new Date(RUN_AT_1430_TPE.getTime() - 25 * 60 * 60 * 1000).toISOString()
 
     try {
-      // Import BEFORE installing the snapshot impl: the vercel-blob-store mock factory runs lazily on first
-      // import and would otherwise re-install the benign default over our stale impl.
+      // 1. Default handler (mode: 'fixed') does not read daily-snapshot; stale close price
+      // (only 2026-06-04 on disk while today is 2026-06-05) is the equivalent failure path
+      // and must return HTTP 500 + markCronOutcome({ produced: false }).
+      const { LEGACY_HOLDINGS_KEY, portfolioHoldingsStore } =
+        await import('../../../api/_lib/brain-store.js')
+      const { writeClosePrices } = await import('../../../api/_lib/close-price-store.js')
+      await portfolioHoldingsStore.write(LEGACY_HOLDINGS_KEY, [
+        { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
+      ])
+      await writeClosePrices('2026-06-04', {
+        date: '2026-06-04',
+        asOf: '2026-06-04T13:30:00+08:00',
+        basis: 'shioaji-raw',
+        prices: {
+          2330: {
+            close: 1000,
+            previousClose: 990,
+            ts: '2026-06-04T13:30:00+08:00',
+            exchange: 'TSE',
+          },
+        },
+        errors: [],
+        meta: {
+          source: 'shioaji',
+          sourceUniverse: 'active',
+          collector: 'fixture',
+          collectedAt: '2026-06-04T14:00:00.000Z',
+          universeCount: 1,
+          trackedTotal: 1,
+          skippedNonEquity: 0,
+          noDataSkips: 0,
+          noDataSkipCodes: [],
+          diagnostics: 0,
+          priceCount: 1,
+          errorCount: 0,
+          readOnly: { SHIOAJI_READONLY: 'true', SHIOAJI_ALLOW_ORDER: 'false' },
+        },
+      })
       const handler = (await import('../../../api/cron/generate-daily-analysis.js')).default
-
-      // >24h-old checkpoint → whole-run stale_snapshot skip. blobList/blobGet are keyed by prefix/pathname so
-      // the concurrent analysis-history/last-success reads (same module bindings) stay empty + offline.
-      blobListMock.mockImplementation(async (opts = {}) => {
-        if (String(opts?.prefix ?? '').startsWith('snapshot/localStorage-checkpoint/')) {
-          return {
-            blobs: [
-              {
-                pathname: 'snapshot/localStorage-checkpoint/2026-06-04.json',
-                uploadedAt: staleUploadedAt,
-              },
-            ],
-          }
-        }
-        return { blobs: [] }
-      })
-      blobGetMock.mockImplementation(async (pathname) => {
-        if (String(pathname).startsWith('snapshot/localStorage-checkpoint/')) {
-          return { stream: new Response(JSON.stringify({ storage: createStorage() })).body }
-        }
-        return null
-      })
-
-      const req = createAuthorizedHandlerRequest()
       const res = createResDouble()
-
-      await handler(req, res)
-
-      // Proves we reached the stale-snapshot whole-run skip (not the throw path). RC2 parity: a total outage
-      // returns 500 (systemd curl -f visibility), with the stale summary in the body.
+      await handler(createAuthorizedHandlerRequest(), res)
       expect(res.statusCode).toBe(500)
       expect(res.body).toMatchObject({
-        processed: 0,
+        ok: false,
+        processed: 1,
         skipped: 1,
-        reasons: { stale_snapshot: 1 },
+        reasons: { close_price_not_today: 1 },
       })
-      // Load-bearing FAIL-ON-OLD marker assertion for the RIGHT job.
       expect(markCronOutcomeMock).toHaveBeenCalledTimes(1)
       expect(markCronOutcomeMock).toHaveBeenCalledWith(
         'generate-daily-analysis',
@@ -3506,11 +3580,35 @@ describe('api/cron/generate-daily-analysis', () => {
         'generate-daily-analysis',
         expect.objectContaining({ produced: true })
       )
+
+      // 2. Explicit mode: 'ai' still returns the stale_snapshot whole-run skip when snapshot >24h old.
+      const { generateDailyAnalyses } = await import('../../../api/cron/generate-daily-analysis.js')
+      const summary = await generateDailyAnalyses({
+        now: RUN_AT_1430_TPE,
+        token: 'rc2-test-blob-token',
+        mode: 'ai',
+        isTradingDay: () => true,
+        loadActivePortfolioIdsFn: async () => ['me'],
+        loadHistory: async () => [],
+        loadLatestSnapshot: async () => ({
+          uploadedAt: staleUploadedAt,
+          storage: createStorage(),
+        }),
+        generatePortfolio: vi.fn(),
+        readLastSuccessImpl: async () => null,
+        writeLastSuccessImpl: async () => undefined,
+        logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      })
+      expect(summary).toMatchObject({
+        processed: 0,
+        skipped: 1,
+        reasons: { stale_snapshot: 1 },
+      })
     } finally {
       vi.useRealTimers()
-      // Reset to the benign default so no custom impl bleeds into later tests in this file.
       blobListMock.mockImplementation(BLOB_STORE_EMPTY_LIST)
       blobGetMock.mockImplementation(() => null)
+      await fsPromises.rm(localDataDir, { recursive: true, force: true })
       for (const key of Object.keys(savedEnv)) {
         if (savedEnv[key] == null) delete process.env[key]
         else process.env[key] = savedEnv[key]
@@ -3937,9 +4035,9 @@ describe('RC2 resolveGenerateCronOutcome (freshness predicate)', () => {
   })
 })
 
-describe('daily-portfolio-state-corrupt/local-production', () => {
+describe('daily-holdings-corrupt/local-production', () => {
   it.each(['{bad', 'null'])(
-    'default handler consumes local %s, preserves previous success via real marker logic, and creates no daily output',
+    'default handler consumes local %s holdings.json, preserves previous success via real marker logic, and creates no daily output',
     async (raw) => {
       const root = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'daily-prefix-contract-'))
       const savedEnv = { ...process.env }
@@ -3960,16 +4058,39 @@ describe('daily-portfolio-state-corrupt/local-production', () => {
       loadActivePortfolioIdsHandlerMock.mockReset().mockResolvedValue(['me'])
       process.env.BLOB_READ_WRITE_TOKEN = 'fixture'
       process.env.CRON_SECRET = HANDLER_CRON_SECRET
-      process.env.STORAGE_PRIMARY_SNAPSHOT_PORTFOLIO_STATE = 'local'
-      process.env.STORAGE_SHADOW_READ_SNAPSHOT_PORTFOLIO_STATE = 'false'
+      process.env.PD_STORAGE_LOCAL_ONLY = '1'
       process.env.STORAGE_LOCAL_DATA_DIR = root
-      await writeCompleteLocalPortfolioStateSnapshot(root, '2026-06-12')
-      await writeCompleteLocalPortfolioStateSnapshot(root, '2026-06-15')
-      await fsPromises.writeFile(
-        path.join(root, 'snapshot/portfolio-state/2026-06-15/me/holdings.json'),
-        raw
-      )
-      const before = await fsPromises.readdir(root, { recursive: true })
+      await fsPromises.writeFile(path.join(root, 'holdings.json'), raw, 'utf8')
+      const { writeClosePrices } = await import('../../../api/_lib/close-price-store.js')
+      await writeClosePrices('2026-06-15', {
+        date: '2026-06-15',
+        asOf: '2026-06-15T13:30:00+08:00',
+        basis: 'shioaji-raw',
+        prices: {
+          2330: {
+            close: 1000,
+            previousClose: 990,
+            ts: '2026-06-15T13:30:00+08:00',
+            exchange: 'TSE',
+          },
+        },
+        errors: [],
+        meta: {
+          source: 'shioaji',
+          sourceUniverse: 'active',
+          collector: 'fixture',
+          collectedAt: '2026-06-15T14:00:00.000Z',
+          universeCount: 1,
+          trackedTotal: 1,
+          skippedNonEquity: 0,
+          noDataSkips: 0,
+          noDataSkipCodes: [],
+          diagnostics: 0,
+          priceCount: 1,
+          errorCount: 0,
+          readOnly: { SHIOAJI_READONLY: 'true', SHIOAJI_ALLOW_ORDER: 'false' },
+        },
+      })
       vi.useFakeTimers({ toFake: ['Date'] })
       vi.setSystemTime(RUN_AT_2026_06_15_1430_TPE)
       const logger = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -3985,13 +4106,12 @@ describe('daily-portfolio-state-corrupt/local-production', () => {
         const res = createHandlerResponse()
         await handler(createAuthorizedHandlerRequest(), res)
         expect(res.statusCode).toBe(500)
-        expect(res.body).toEqual({ error: expect.stringContaining('local JSON is corrupt') })
+        expect(res.body).toEqual({ error: expect.stringMatching(/corrupt|null/i) })
         const walkbackLog = logger.mock.calls.find(
           (call) => call[1]?.errorCode === 'SNAPSHOT_READ_ERROR'
         )
         expect(walkbackLog?.[1]).toMatchObject({
           failedDate: '2026-06-15',
-          scannedDates: ['2026-06-15'],
           cause: { code: 'LOCAL_CORRUPT' },
         })
         if (raw === 'null') expect(walkbackLog[1].cause.cause.code).toBe('STORED_NULL_PAYLOAD')
@@ -4000,9 +4120,10 @@ describe('daily-portfolio-state-corrupt/local-production', () => {
           lastSuccessAt: previousSuccess,
           lastAttemptStatus: 'failed',
         })
+        const { readRecentAnalysisHistory } = await import('../../../api/_lib/analysis-history.js')
+        expect(await readRecentAnalysisHistory()).toEqual([])
         expect(network).not.toHaveBeenCalled()
         expect(save).not.toHaveBeenCalled()
-        expect(await fsPromises.readdir(root, { recursive: true })).toEqual(before)
       } finally {
         network.mockRestore()
         save.mockRestore()

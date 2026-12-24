@@ -255,7 +255,7 @@ export function useAppRuntimeWorkflows({
     fallbackEvents: defaultNewsEvents,
     filterType,
     allFilterLabel: APP_LABELS.allFilter,
-  }).filter((event) => catalystFilter === '全部' || event.catalystType === catalystFilter)
+  })
 
   const panelHoldingDossiers = useMemo(() => Array.from(dossierByCode.values()), [dossierByCode])
 
@@ -371,6 +371,7 @@ export function useAppRuntimeWorkflows({
 
   const tradeCapture = useAppTradeRuntime({
     workflowArgs: {
+      activePortfolioId,
       holdings,
       tradeLog,
       marketQuotes: marketPriceCache?.prices,
@@ -453,7 +454,7 @@ export function useAppRuntimeWorkflows({
       overviewTotalPnl,
       overviewDuplicateHoldings,
       overviewPendingItems,
-      holdings,
+      holdings: H,
       watchlist: W,
       holdingDossiers: panelHoldingDossiers,
       totalVal,

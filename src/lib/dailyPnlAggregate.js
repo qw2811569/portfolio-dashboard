@@ -1,4 +1,5 @@
 // @ts-check
+import { isCashHolding } from './dayValuation.js'
 import { toNullableNumber } from './numericUtils.js'
 
 /**
@@ -6,6 +7,7 @@ import { toNullableNumber } from './numericUtils.js'
  *
  * - priced rows, including a genuine 0, are summed;
  * - missing rows are counted and excluded from the subtotal;
+ * - cash holdings are skipped (they do not have market quotes);
  * - an all-missing non-empty set returns null, never a fabricated 0;
  * - an empty set keeps the ordinary empty aggregate at 0.
  *
@@ -23,6 +25,7 @@ export function summarizeTodayPnlCoverage(changes = []) {
   let missingTodayPnlCount = 0
 
   for (const change of rows) {
+    if (isCashHolding(change)) continue
     const todayPnl = toNullableNumber(change?.todayPnl)
     if (todayPnl == null) {
       missingTodayPnlCount += 1

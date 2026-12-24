@@ -493,3 +493,41 @@ describe('computeChipVerdict · threshold boundary smoke', () => {
     expect(Object.isFrozen(CHIP_VERDICT_THRESHOLDS)).toBe(true)
   })
 })
+
+describe('computeChipVerdict · factual copy without volume or streak claims', () => {
+  it('describes actual inst/margin direction for 沉澱 in 5-state and no-big paths', () => {
+    const flatDrop = computeChipVerdict({ inst: 0, big: 0, margin: -2.0 })
+    expect(flatDrop.verdict).toBe('沉澱')
+    expect(flatDrop.reason).toBe('法人沒有明顯動作，融資減少')
+
+    const flatFlat = computeChipVerdict({ inst: 0, big: 0, margin: 1.9 })
+    expect(flatFlat.verdict).toBe('沉澱')
+    expect(flatFlat.reason).toBe('法人和融資都沒有明顯動作')
+
+    const buyFlat = computeChipVerdict({ inst: 600, big: 0, margin: 0 })
+    expect(buyFlat.verdict).toBe('沉澱')
+    expect(buyFlat.reason).toBe('法人小買，融資沒有明顯動作')
+
+    const noBigFlatDrop = computeChipVerdict({ inst: 0, big: null, margin: -2.0 })
+    expect(noBigFlatDrop.verdict).toBe('沉澱')
+    expect(noBigFlatDrop.reason).toBe('法人沒有明顯動作，融資減少')
+
+    const noBigFlatFlat = computeChipVerdict({ inst: 0, big: null, margin: 1.9 })
+    expect(noBigFlatFlat.verdict).toBe('沉澱')
+    expect(noBigFlatFlat.reason).toBe('法人和融資都沒有明顯動作')
+
+    const noBigBuyFlat = computeChipVerdict({ inst: 600, big: null, margin: 0 })
+    expect(noBigBuyFlat.verdict).toBe('沉澱')
+    expect(noBigBuyFlat.reason).toBe('法人小買，融資沒有明顯動作')
+  })
+
+  it('uses 法人 5 日買超 instead of 法人連買 for 集中', () => {
+    const withBig = computeChipVerdict({ inst: 5200, big: 1.2, margin: -3.2 })
+    expect(withBig.verdict).toBe('集中')
+    expect(withBig.reason).toBe('法人 5 日買超 + 大戶加碼')
+
+    const noBig = computeChipVerdict({ inst: 2000, big: null, margin: -2.0 })
+    expect(noBig.verdict).toBe('集中')
+    expect(noBig.reason).toBe('法人 5 日買超，融資退場')
+  })
+})

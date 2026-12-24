@@ -3,6 +3,7 @@ import { createElement as h, useEffect, useId, useRef, useState } from 'react'
 import { C } from '../../theme.js'
 import { StaleBadge, AccuracyGateBlock } from '../common'
 import { formatAsOfMonthDay } from '../../lib/asOfPresentation.js'
+import { getTaipeiClock } from '../../lib/datetime.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 import { resolveDailyPanelFreshnessLabel } from '../../lib/dailyReportHelpers.js'
 import DailyHero from './DailyHero.jsx'
@@ -20,6 +21,8 @@ import DailyReadyMetaDisclosure, { DailyReadyMetaStack } from './DailyReadyMetaD
 import SourceCompletenessBadge from './SourceCompletenessBadge.jsx'
 import { DatasetTimelineStrip } from './DatasetTimelineStrip.jsx'
 import { MorningNoteSection } from './MorningNoteSection.jsx'
+import { FixedClosingReportView } from './FixedClosingReportView.jsx'
+import { isFixedFormatDailyReport } from '../../lib/fixedClosingReport.js'
 
 const READY_STOCK_BREAKDOWN_ROW_KINDS = Object.freeze(['ai'])
 const PARTIAL_STOCK_BREAKDOWN_ROW_KINDS = Object.freeze(['ai', 'fallback'])
@@ -44,7 +47,15 @@ function renderDisabledPreliminaryPdfSlot(report, canExportPdf = false, options 
 }
 
 // First thing on the page when the newest report is not the last trading day's.
-function OutdatedReportNotice({ newestDay, lastDay, reportDay }) {
+function OutdatedReportNotice({ newestDay, lastDay, lastClosedTradingDay, reportDay }) {
+  const clock = getTaipeiClock(new Date())
+  const waitingForTonight =
+    Boolean(lastClosedTradingDay) &&
+    lastClosedTradingDay === clock.marketDate &&
+    clock.minutes < 22 * 60 + 55
+  const message = waitingForTonight
+    ? `${lastDay} 的收盤分析晚上 22:35 出${reportDay ? `，下面是 ${reportDay} 的` : ''}。`
+    : `最近一個交易日 ${lastDay} 沒有可顯示的收盤分析${reportDay ? `，下面是 ${reportDay} 的報告` : ''}。`
   return h(
     'div',
     {
@@ -53,11 +64,7 @@ function OutdatedReportNotice({ newestDay, lastDay, reportDay }) {
       role: 'note',
     },
     h('p', { className: 'serif daily-outdated-report-title' }, `最新一份是 ${newestDay}`),
-    h(
-      'p',
-      null,
-      `最近一個交易日 ${lastDay} 沒有可顯示的收盤分析${reportDay ? `，下面是 ${reportDay} 的報告` : ''}。`
-    )
+    h('p', null, message)
   )
 }
 
@@ -85,13 +92,13 @@ export function DailyReportStateRouter({
   canRunAnalysis = true,
 }) {
   // prettier-ignore
-  const { routedDailyState = 'legacy', isDailyWaiting = false, isDailyPartial = false, isDailyReady = false, isAccuracyBlockedPartialSurface = false, isInsiderCompressed = false, isCanonicalCaptureMode = false, isPreliminaryReport = false, analyzing = false, analyzeStep = '', hasPendingReview = false, viewMode = 'retail', morningNote = null, dailyExpanded = false, autoConfirmState = null, demoStateOverride = null, selectedRitualDate = '', showDiagnosticArchive = false, diagnosticArchiveCount = 0, researchAuthWarning = '', staleStatus = 'fresh', lastClosedTradingDay = null, newestOutdatedDay = null, reportDay = null } = state
+  const { routedDailyState = 'legacy', isDailyWaiting = false, isDailyPartial = false, isDailyReady = false, isAccuracyBlockedPartialSurface = false, isInsiderCompressed = false, isCanonicalCaptureMode = false, isPreliminaryReport = false, analyzing = false, analyzeStep = '', manualAiNotice = '', hasPendingReview = false, viewMode = 'retail', morningNote = null, dailyExpanded = false, autoConfirmState = null, demoStateOverride = null, selectedRitualDate = '', showDiagnosticArchive = false, diagnosticArchiveCount = 0, researchAuthWarning = '', staleStatus = 'fresh', lastClosedTradingDay = null, newestOutdatedDay = null, reportDay = null } = state
   // prettier-ignore
   const { stateSurfaceReport = null, dataSectionReport = null, visibleRitualReport = null, dailyAnalysisErrorReport = null, panelDailyReport = null, inferredYesterdayReport = null, analysisHistory = [] } = reports
   // prettier-ignore
   const { archive = [], hero = {}, copyText = '', pillars = [], holdingActions = [], hitRows = [], hitHistory = null, canShowActions = false, canShowArchive = false, canShowDataSections = false, canShowHitRate = false, isStreaming = false, report: ritualReport = null } = ritual
   // prettier-ignore
-  const { holdings: portfolioHoldings = [], weeklyHitRate = null, weeklyHitRateBreakdown = null, weeklyAccountability = null, marketSnapshot = null, previewEvents = [], portfolioFloat = null, portfolioFloatPct = null, countdownToOpenMs = null } = holdings
+  const { holdings: portfolioHoldings = [], weeklyHitRate = null, weeklyHitRateBreakdown = null, weeklyAccountability = null, marketSnapshot = null, previewEvents = [], portfolioFloat = null, portfolioFloatPct = null, portfolioFloatIsIntraday = false, countdownToOpenMs = null } = holdings
   // prettier-ignore
   const { complianceNote = '', sourceCompleteness = null, datasetStatus = null, dataSectionCrossPortfolioEvents = [], liveNeedsReview = [], dailyDemoStateToggle = null, newsEvents = [] } = cards
   // prettier-ignore
@@ -108,13 +115,15 @@ export function DailyReportStateRouter({
       ? variant
       : isDailyWaiting
         ? 'waiting'
-        : isDailyPartial && !analyzing && isAccuracyBlockedPartialSurface && !isInsiderCompressed
-          ? 'partial-gate'
-          : isDailyPartial && !analyzing
-            ? 'partial'
-            : isDailyReady && !isInsiderCompressed
-              ? 'ready'
-              : 'legacy'
+        : isFixedFormatDailyReport(visibleRitualReport)
+          ? 'fixed'
+          : isDailyPartial && !analyzing && isAccuracyBlockedPartialSurface && !isInsiderCompressed
+            ? 'partial-gate'
+            : isDailyPartial && !analyzing
+              ? 'partial'
+              : isDailyReady && !isInsiderCompressed
+                ? 'ready'
+                : 'legacy'
 
   const historyId = `daily-hit-history-${useId()}`
   const focusOnOpenRef = useRef(false)
@@ -169,6 +178,7 @@ export function DailyReportStateRouter({
             key: 'outdated-report',
             newestDay: newestOutdatedDay,
             lastDay: formatAsOfMonthDay(lastClosedTradingDay),
+            lastClosedTradingDay,
             // The waiting page shows no report, so it cannot point at one.
             reportDay: resolvedVariant === 'waiting' ? null : reportDay,
           }),
@@ -300,6 +310,34 @@ export function DailyReportStateRouter({
     }
   }
 
+  if (resolvedVariant === 'fixed') {
+    return renderPanelShell(
+      'fixed',
+      [
+        topComplianceNote,
+        h(FixedClosingReportView, {
+          report: visibleRitualReport,
+          viewMode,
+          archive: isInsiderCompressed ? [] : archive,
+          selectedArchiveDate: selectedRitualDate,
+          onSelectArchiveDate,
+          historyAction: historyShell.historyAction,
+          onExportPdf,
+          canExportPdf: canExportDailyPdf,
+          pdfExportStatus,
+          pdfExportReason,
+          onRunAnalysis: effectiveCanRunAnalysis ? onRunAnalysis : undefined,
+          canRunAnalysis: effectiveCanRunAnalysis,
+          analyzing,
+          manualAiNotice,
+          stateToggle: dailyDemoStateToggle,
+        }),
+        bottomComplianceNote,
+      ],
+      { ...historyShell, historyAction: null }
+    )
+  }
+
   if (resolvedVariant === 'waiting') {
     return renderPanelShell(
       routedDailyState,
@@ -315,6 +353,7 @@ export function DailyReportStateRouter({
           weeklyHitRateBreakdown,
           portfolioFloat,
           portfolioFloatPct,
+          portfolioFloatIsIntraday,
           countdownToOpenMs,
           onAddTradeClick,
           onViewYesterday,

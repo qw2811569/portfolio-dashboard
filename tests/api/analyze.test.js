@@ -377,4 +377,29 @@ describe('api/analyze', () => {
     expect(callAiRaw).not.toHaveBeenCalled()
     expect(callAiRawStream).not.toHaveBeenCalled()
   })
+
+  it('returns 503 with AI_NOT_CONFIGURED when AI API key is missing', async () => {
+    ensureAiConfigured.mockImplementationOnce(() => {
+      throw new Error('未設定 AI_API_KEY')
+    })
+    const req = {
+      method: 'POST',
+      query: {},
+      body: {
+        systemPrompt: 'system',
+        userPrompt: 'user',
+      },
+    }
+    const res = createMockResponse()
+
+    await handler(req, res)
+
+    expect(res.statusCode).toBe(503)
+    expect(res.payload).toEqual({
+      error: '目前未設定 AI 金鑰，無法執行手動 AI 分析。',
+      code: 'AI_NOT_CONFIGURED',
+    })
+    expect(callAiRaw).not.toHaveBeenCalled()
+    expect(callAiRawStream).not.toHaveBeenCalled()
+  })
 })

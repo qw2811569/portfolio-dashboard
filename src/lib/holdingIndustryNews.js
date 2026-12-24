@@ -18,6 +18,7 @@
 
 import { classifyNewsSource, shouldEnforceNewsSourceQuality } from './newsSourceQuality.js'
 import { formatTaipeiClockHHMM } from './datetime.js'
+import { sanitizeHref } from './safeHref.js'
 
 const TPE_DATE_FORMATTER = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Taipei',
@@ -137,7 +138,7 @@ export function dayLabel(delta) {
  * Normalize a raw event into the card row shape.
  * @param {Record<string, unknown>} event
  * @param {string} todayIso
- * @returns {{ id: string, date: string, time: string, title: string, source: string, impactLevel: 'high' | 'med' | 'low', dayDelta: number } | null}
+ * @returns {{ id: string, date: string, time: string, title: string, source: string, link: string | null, impactLevel: 'high' | 'med' | 'low', dayDelta: number } | null}
  */
 export function normalizeEventForCard(event, todayIso) {
   const rawDate = String(event?.date || '')
@@ -156,6 +157,7 @@ export function normalizeEventForCard(event, todayIso) {
     time,
     title,
     source,
+    link: sanitizeHref(event?.link || event?.url) || null,
     impactLevel: deriveImpactLevel(event),
     dayDelta: delta,
   }
@@ -278,6 +280,7 @@ function normalizeNewsEventForCard(newsEvent, todayIso) {
     time,
     title,
     source,
+    link: sanitizeHref(newsEvent?.link || newsEvent?.url) || null,
     impactLevel: deriveImpactLevel(newsEvent),
     dayDelta: delta,
     qualityTier,
@@ -409,7 +412,10 @@ export function buildIndustryNewsItemsFromNewsEvents({
     seen.add(dedupeKey)
     items.push(normalized)
   }
-  items.sort((a, b) => a.dayDelta - b.dayDelta || a.date.localeCompare(b.date))
+  items.sort(
+    (a, b) =>
+      b.dayDelta - a.dayDelta || b.date.localeCompare(a.date) || b.time.localeCompare(a.time)
+  )
   return items
 }
 

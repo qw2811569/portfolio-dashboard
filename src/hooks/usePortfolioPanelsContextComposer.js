@@ -1,4 +1,5 @@
 // @ts-check
+import { POST_CLOSE_SYNC_MINUTES } from '../constants.js'
 import { readTargetEligibility } from '../lib/targetEligibility.js'
 import { useMemo } from 'react'
 import {
@@ -30,7 +31,9 @@ import {
   resolveDailyPartialPreviewEvents,
 } from '../lib/dailyPartialSurfaceData.js'
 import { toNullableNumber, roundForSignedDisplay } from '../lib/numericUtils.js'
-import { normalizeTradingDayKey, todayStorageDate } from '../lib/datetime.js'
+import { getTaipeiClock, normalizeTradingDayKey, todayStorageDate } from '../lib/datetime.js'
+import { isMarketDateFallback } from '../lib/market.js'
+import { areAllStopLossQuotesStale } from '../lib/stopLossState.js'
 
 const EMPTY_LIST = []
 
@@ -87,16 +90,25 @@ function resolvePendingEventsCount(portfolio) {
   const explicitCount = toNullableNumber(portfolio?.pendingEventsCount)
   if (explicitCount != null) return explicitCount
 
-  if (Array.isArray(portfolio?.pendingEvents)) return portfolio.pendingEvents.length
+  if (Array.isArray(portfolio?.pendingEvents)) {
+    return portfolio.pendingEvents.filter((event) => event?.recordType !== 'news').length
+  }
 
   return toNullableNumber(portfolio?.pendingEvents) ?? 0
 }
 
-function buildNewsPriceChangePctByCode(holdings, dailyReport) {
+function buildNewsPriceChangePctByCode(holdings, quoteDayReport) {
+  if (!quoteDayReport) return {}
   const next = {}
   const rows = Array.isArray(holdings) ? holdings : EMPTY_LIST
   for (const holding of rows) {
-    const metric = resolveHoldingGlanceMetric(holding, dailyReport, 'today')
+    const dayPrice =
+      holding?.dayQuote?.current === true ? toNullableNumber(holding.dayQuote.price) : null
+    const effectiveHolding =
+      dayPrice != null && dayPrice > 0 && !(toNullableNumber(holding?.price) > 0)
+        ? { ...holding, price: dayPrice, integrityIssue: undefined }
+        : holding
+    const metric = resolveHoldingGlanceMetric(effectiveHolding, quoteDayReport, 'today')
     const code = String(metric?.code || holding?.code || '').trim()
     const pct = metric?.pct
     if (!code || !Number.isFinite(pct)) continue
@@ -242,11 +254,16 @@ export function usePortfolioPanelsContextComposer({
   )
   const valuationClockDay = todayMarketClock?.marketDate || todayTradingDay || null
   const valuationClockAfterClose =
-    typeof todayMarketClock?.minutes === 'number' ? todayMarketClock.minutes >= 13 * 60 + 30 : null
+    typeof todayMarketClock?.minutes === 'number'
+      ? todayMarketClock.minutes >= POST_CLOSE_SYNC_MINUTES
+      : null
   const valuationClock = useMemo(
     () =>
       valuationClockDay && valuationClockAfterClose != null
-        ? { marketDate: valuationClockDay, minutes: valuationClockAfterClose ? 810 : 0 }
+        ? {
+            marketDate: valuationClockDay,
+            minutes: valuationClockAfterClose ? POST_CLOSE_SYNC_MINUTES : 0,
+          }
         : null,
     [valuationClockDay, valuationClockAfterClose]
   )
@@ -362,19 +379,28 @@ export function usePortfolioPanelsContextComposer({
     dashboardMetricRead.daily?.todayRetPct,
     todayRetPct,
   ])
+  const portfolioFloatIsIntraday = useMemo(() => {
+    if (dailyReport?.totalTodayPnl != null) return false
+    if (dashboardMetricRead.status === 'confirmed') {
+      return Boolean(dashboardMetricRead.valuation?.isIntraday)
+    }
+    return summarizeDayValuation(dayQuoteHoldings).isIntraday
+  }, [
+    dailyReport?.totalTodayPnl,
+    dashboardMetricRead.status,
+    dashboardMetricRead.valuation?.isIntraday,
+    dayQuoteHoldings,
+  ])
   const marketSnapshot = useMemo(
     () =>
       buildDailyPartialMarketSnapshot(dailyReport, {
         portfolioFloat: todayTotalPnl,
         portfolioFloatPct,
+        portfolioFloatIsIntraday,
       }),
-    [dailyReport, portfolioFloatPct, todayTotalPnl]
+    [dailyReport, portfolioFloatIsIntraday, portfolioFloatPct, todayTotalPnl]
   )
   const previewEvents = useMemo(() => resolveDailyPartialPreviewEvents(dailyReport), [dailyReport])
-  const newsPriceChangePctByCode = useMemo(
-    () => buildNewsPriceChangePctByCode(safeHoldings, dailyReport),
-    [dailyReport, safeHoldings]
-  )
   const dossierByCode = useMemo(
     () => new Map(safeHoldingDossiers.map((dossier) => [dossier.code, dossier])),
     [safeHoldingDossiers]
@@ -467,9 +493,10 @@ export function usePortfolioPanelsContextComposer({
   )
 
   const operatingContext = useMemo(() => {
-    const pendingEventCount = safeNewsEvents.filter((event) => event?.status === 'pending').length
-    const trackingEventCount = safeNewsEvents.filter((event) => event?.status === 'tracking').length
-    const autoReviewedEvents = safeNewsEvents.filter((event) => event?.autoReviewed === true)
+    const realEvents = safeNewsEvents.filter((event) => event?.recordType !== 'news')
+    const pendingEventCount = realEvents.filter((event) => event?.status === 'pending').length
+    const trackingEventCount = realEvents.filter((event) => event?.status === 'tracking').length
+    const autoReviewedEvents = realEvents.filter((event) => event?.autoReviewed === true)
     const autoReviewedCorrect = autoReviewedEvents.filter((event) => event?.correct === true).length
     const autoReviewedWrong = autoReviewedEvents.filter((event) => event?.correct === false).length
 
@@ -500,7 +527,7 @@ export function usePortfolioPanelsContextComposer({
     ) {
       nextActionLabel = `事件自動驗證完成：${autoReviewedCorrect} 件正確、${autoReviewedWrong} 件錯誤`
       nextActionReason = `共 ${autoReviewedEvents.length} 件事件已自動驗證預測方向與實際走勢，可直接查看結果。`
-    } else if (pendingCount > 0 || pendingEventCount > 0 || trackingEventCount > 0) {
+    } else if (pendingCount > 0) {
       // R25: hero count must match the explicit chip definition (待驗證 = pendingCount).
       // R24 used Math.max(pendingCount, pendingEventCount) which gave 25 when chip showed 20.
       // chip OperatingContextCard.jsx:217 uses pendingCount directly, so hero must too.
@@ -595,6 +622,25 @@ export function usePortfolioPanelsContextComposer({
     holdingsDailyReportFreshness.resolvedTradingDay,
     dashboardAsOfIsFallback,
   ])
+  const newsPriceChangePctByCode = useMemo(
+    () => buildNewsPriceChangePctByCode(dayQuoteHoldings, holdingsQuoteDay?.report || null),
+    [dayQuoteHoldings, holdingsQuoteDay?.report]
+  )
+  const holdingsQuoteDayIsFallback = Boolean(
+    dashboardAsOfIsFallback ||
+    isMarketDateFallback(
+      holdingsQuoteDay?.resolvedTradingDay || dashboardResolvedTradingDay,
+      holdingsFreshnessServerToday
+    )
+  )
+  // Stop-loss defers ONLY after POST_CLOSE_SYNC_MINUTES (13:35) on a trading day when zero
+  // active holdings carry today's close. Separate from holdingsQuoteDayIsFallback so the header
+  // keeps showing「停在前一交易日」before 13:35 while stop-loss evaluates the latest close.
+  const holdingsStopLossQuotesStale = areAllStopLossQuotesStale({
+    clock: todayMarketClock || getTaipeiClock(new Date()),
+    holdings: dayQuoteHoldings,
+    quoteDay: holdingsQuoteDay?.resolvedTradingDay || dashboardResolvedTradingDay,
+  })
 
   const portfolioPanelsData = useMemo(
     () => ({
@@ -655,6 +701,7 @@ export function usePortfolioPanelsContextComposer({
         resolvedTradingDay: dashboardResolvedTradingDay,
         asOfIsFallback: dashboardAsOfIsFallback,
         asOfUpdateAvailability: dashboardAsOfUpdateAvailability,
+        stopLossQuotesStale: holdingsStopLossQuotesStale,
         marketSnapshot,
         portfolioFloatPct,
         holdingsPriceIndexState,
@@ -672,7 +719,8 @@ export function usePortfolioPanelsContextComposer({
         todayPnlIsStale,
         dailyReport: holdingsDailyReport,
         quoteDay: holdingsQuoteDay,
-        quoteDayIsFallback: Boolean(dashboardAsOfIsFallback),
+        quoteDayIsFallback: holdingsQuoteDayIsFallback,
+        stopLossQuotesStale: holdingsStopLossQuotesStale,
         dailyReportFreshness: holdingsDailyReportFreshness,
         resolvedTradingDay: holdingsDailyReportFreshness.resolvedTradingDay,
         dailyReportIsFallback: holdingsDailyReportFreshness.isFallback,
@@ -739,6 +787,7 @@ export function usePortfolioPanelsContextComposer({
       daily: {
         morningNote,
         dailyReport,
+        todayTradingDay,
         analysisHistory: safeAnalysisHistory,
         attentionCount,
         analyzing,
@@ -767,6 +816,7 @@ export function usePortfolioPanelsContextComposer({
         },
         portfolioFloat: todayTotalPnl,
         portfolioFloatPct,
+        portfolioFloatIsIntraday,
         marketSnapshot,
         previewEvents,
         portfolioName: activePortfolio?.displayName || activePortfolio?.name || '',
@@ -809,6 +859,7 @@ export function usePortfolioPanelsContextComposer({
       },
       trade: {
         ...tradeCapture,
+        portfolioId: activePortfolioId,
         targetDossiers: safeHoldingDossiers,
         watchlist: safeWatchlist,
       },
@@ -859,6 +910,8 @@ export function usePortfolioPanelsContextComposer({
       safeHoldings,
       dayQuoteHoldings,
       holdingsQuoteDay,
+      holdingsQuoteDayIsFallback,
+      holdingsStopLossQuotesStale,
       safeHoldingDossiers,
       holdingsDailyReport,
       holdingsDailyReportFreshness,
@@ -917,6 +970,7 @@ export function usePortfolioPanelsContextComposer({
       urgentCount,
       targetUpdateCount,
       todayTotalPnl,
+      todayTradingDay,
       todayPnlHasPriceData,
       todayPnlIsStale,
       todayAlertSummary,
@@ -935,6 +989,7 @@ export function usePortfolioPanelsContextComposer({
       dashboardMetricRead,
       dashboardDailyOutcome,
       portfolioFloatPct,
+      portfolioFloatIsIntraday,
       holdingsPriceIndexState,
     ]
   )
@@ -946,7 +1001,11 @@ export function usePortfolioPanelsContextComposer({
         onSwitch: switchPortfolio,
       },
       dashboard: {
-        onNavigate: setTab,
+        onNavigate: (target, options = {}) => {
+          const code = String(options?.code || '').trim()
+          if (code && typeof setDetailStockCode === 'function') setDetailStockCode(code)
+          if (target && typeof setTab === 'function') setTab(target)
+        },
         onMorningNoteHandoff: ({ target = 'daily', code = '' } = {}) => {
           if (code && typeof setDetailStockCode === 'function') setDetailStockCode(code)
           if (target && typeof setTab === 'function') setTab(target)

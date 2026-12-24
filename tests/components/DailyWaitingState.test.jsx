@@ -364,6 +364,48 @@ describe('components/DailyWaitingState', () => {
     expect(floatValue).toHaveTextContent('-42')
   })
 
+  it('labels 持倉浮動 as 盤中 only when live holdings float is intraday', () => {
+    render(
+      <DailyWaitingState
+        dailyReport={dailyReport}
+        yesterdayReport={yesterdayReport}
+        holdings={[{ code: '9901', qty: 10, dayQuote: { current: true, intraday: true } }]}
+        portfolioFloat={1200}
+        portfolioFloatPct={0.5}
+        portfolioFloatIsIntraday
+      />
+    )
+    expect(screen.getByText('持倉浮動 盤中')).toBeInTheDocument()
+
+    cleanup()
+    render(
+      <DailyWaitingState
+        dailyReport={{ ...dailyReport, totalTodayPnl: 500 }}
+        yesterdayReport={yesterdayReport}
+        holdings={[{ code: '9901', qty: 10, dayQuote: { current: true, intraday: true } }]}
+        portfolioFloat={1200}
+        portfolioFloatPct={0.5}
+        portfolioFloatIsIntraday
+      />
+    )
+    expect(screen.getByText('持倉浮動')).toBeInTheDocument()
+    expect(screen.queryByText('持倉浮動 盤中')).not.toBeInTheDocument()
+
+    cleanup()
+    render(
+      <DailyWaitingState
+        dailyReport={dailyReport}
+        yesterdayReport={yesterdayReport}
+        holdings={[{ code: '9901', qty: 10, dayQuote: { current: true, intraday: false } }]}
+        portfolioFloat={1200}
+        portfolioFloatPct={0.5}
+        portfolioFloatIsIntraday={false}
+      />
+    )
+    expect(screen.getByText('持倉浮動')).toBeInTheDocument()
+    expect(screen.queryByText('持倉浮動 盤中')).not.toBeInTheDocument()
+  })
+
   it('uses dailyReport waiting fields when yesterday and metric props are not supplied', () => {
     render(
       <DailyWaitingState
@@ -546,5 +588,34 @@ describe('components/DailyWaitingState', () => {
     const rule = ruleMatch?.[1] || ''
     expect(rule).toContain('min-height: 44px')
     expect(rule).not.toContain('min-height: 36px')
+  })
+
+  it('does not mix waiting report float amount or weekly hit rate with live fallback props', () => {
+    render(
+      <DailyWaitingState
+        dailyReport={{
+          ...dailyReport,
+          analysisStage: 'waiting',
+          totalTodayPnl: 10000,
+          weeklyHitRate: 80,
+        }}
+        yesterdayReport={null}
+        holdings={[{ code: '2330' }]}
+        portfolioFloat={-2000}
+        portfolioFloatPct={-0.35}
+        weeklyHitRate={40}
+        weeklyHitRateBreakdown={{ hits: 2, total: 5 }}
+      />
+    )
+
+    const heroCard = screen.getByTestId('daily-waiting-countdown-card')
+    const floatLabel = within(heroCard).getByText('持倉浮動')
+    expect(floatLabel.nextSibling?.textContent).toBe('+10,000')
+    expect(screen.getByTestId('daily-waiting-portfolio-float-pct')).toHaveTextContent('—')
+    expect(screen.getByTestId('daily-waiting-portfolio-float-pct')).not.toHaveTextContent('-0.35%')
+    expect(screen.getByTestId('daily-waiting-weekly-hit-rate')).toHaveTextContent('80%')
+    expect(
+      screen.queryByTestId('daily-waiting-weekly-hit-rate-breakdown')?.textContent || ''
+    ).not.toContain('2/5 天')
   })
 })

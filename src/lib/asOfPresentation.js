@@ -76,3 +76,15 @@ export function formatAsOfMonthDay(value) {
   const parsed = parseAsOfMonthDay(value)
   return parsed ? `${parsed.month}/${parsed.day}` : null
 }
+
+/**
+ * Format the suffix for a stale (non-current-day) holding price.
+ * Uses `（截至 M/D）` when the date is known and `（日期不明）` when missing.
+ *
+ * @param {unknown} asOf
+ * @returns {string}
+ */
+export function formatStalePriceSuffix(asOf) {
+  const monthDay = formatAsOfMonthDay(asOf)
+  return monthDay ? `（截至 ${monthDay}）` : '（日期不明）'
+}

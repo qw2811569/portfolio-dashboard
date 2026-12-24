@@ -491,6 +491,27 @@ describe('lib/dailyAnalysisRuntime', () => {
     expect(result.needsReview).toEqual([expect.objectContaining({ id: 'e1' })])
   })
 
+  it('excludes news records from needsReview while preserving pendingEvents for prompt selection', () => {
+    const newsItems = Array.from({ length: 5 }, (_, index) => ({
+      id: `news-${index + 1}`,
+      recordType: 'news',
+      title: `新聞 ${index + 1}`,
+      date: '2026/03/27',
+      stocks: ['台積電 2330'],
+      status: 'pending',
+    }))
+    const result = buildDailyEventCollections({
+      newsEvents: newsItems,
+      defaultNewsEvents: [],
+      isClosedEvent: (event) => event.status === 'closed',
+      changes: [],
+      today: '2026/03/28',
+    })
+
+    expect(result.needsReview).toEqual([])
+    expect(result.pendingEvents).toHaveLength(5)
+  })
+
   it('builds previous prediction review blocks and locked blind prediction block', () => {
     const prevReviewBlock = buildPreviousPredictionReviewBlock({
       date: '2026/03/27',

@@ -5,6 +5,7 @@ import { getPrivateBlobToken } from './blob-tokens.js'
 import { getSnapshotBrainPrefix } from './snapshot-brain-store.js'
 import { getSnapshotPortfolioStatePrefix } from './snapshot-portfolio-state-store.js'
 import { getSnapshotResearchPrefix } from './snapshot-research-store.js'
+import { parseRetentionDays } from './retention-days.js'
 import { blobGet } from './vercel-blob-store.js'
 
 export const DAILY_SNAPSHOT_SCHEMA_VERSION = 1
@@ -12,6 +13,18 @@ export const DAILY_SNAPSHOT_TIMEZONE = 'Asia/Taipei'
 export const DAILY_SNAPSHOT_STALE_AFTER_HOURS = 36
 export const DAILY_SNAPSHOT_HOT_RETENTION_DAYS = 30
 export const DAILY_SNAPSHOT_COLD_RETENTION_DAYS = 3650
+
+export function resolveDailySnapshotHotRetentionDays(
+  rawValue = process.env.DAILY_SNAPSHOT_HOT_RETENTION_DAYS
+) {
+  return parseRetentionDays(rawValue, DAILY_SNAPSHOT_HOT_RETENTION_DAYS)
+}
+
+export function resolveDailySnapshotColdRetentionDays(
+  rawValue = process.env.DAILY_SNAPSHOT_COLD_RETENTION_DAYS
+) {
+  return parseRetentionDays(rawValue, DAILY_SNAPSHOT_COLD_RETENTION_DAYS)
+}
 
 export const DAILY_SNAPSHOT_LOG_PREFIX = 'logs/daily-snapshot'
 export const RESTORE_REHEARSAL_LOG_PREFIX = 'logs/restore-rehearsal'

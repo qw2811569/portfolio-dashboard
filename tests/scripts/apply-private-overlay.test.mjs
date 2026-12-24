@@ -15,6 +15,7 @@ import {
   loadPrivateOverlayConfig,
   resolveOverlayPath,
 } from '../../scripts/release/apply-private-overlay.mjs'
+import { prepareOverlayWorkCopy } from '../../scripts/build-pd-release.mjs'
 
 const REPO = process.cwd()
 const CLI_SCRIPT = path.join(REPO, 'scripts', 'release', 'apply-private-overlay.mjs')
@@ -61,10 +62,7 @@ function makeFakeOverlayConfig(overrides = {}) {
         'api/_lib/portfolio-policy.js',
         'scripts/run-demoinsider-analysis.mjs',
       ],
-      preserveFiles: [
-        'tests/api/valuation.test.js',
-        'tests/lib/stockClassifier.test.js',
-      ],
+      preserveFiles: ['tests/api/valuation.test.js', 'tests/lib/stockClassifier.test.js'],
     },
     ...overrides,
   }
@@ -74,6 +72,24 @@ function writeFakeOverlayFile(dir, config = makeFakeOverlayConfig(), mode = 0o60
   const overlayPath = path.join(dir, 'private-overlay.json')
   writeFile(overlayPath, `${JSON.stringify(config, null, 2)}\n`, mode)
   return overlayPath
+}
+
+function loadDeploySection41OverlayConfig() {
+  const deployMd = fs.readFileSync(path.join(REPO, 'DEPLOY.md'), 'utf8')
+  const section41 = deployMd.split('### 4.1')[1]?.split('### 4.2')[0] || ''
+  const match = section41.match(/```json\s*\n([\s\S]*?)\n```/u)
+  if (!match) throw new Error('DEPLOY.md 4.1 JSON example not found')
+  const config = JSON.parse(match[1])
+  config.strings.zhName.to = '測試甲'
+  config.strings.enLower.to = 'fakeinsider'
+  config.strings.enPascal.to = 'Fakeinsider'
+  config.strings.enUpper.to = 'FAKEINSIDER'
+  config.stockCode.to = '1234'
+  config.fileRenames = config.fileRenames.map((entry) => ({
+    from: entry.from,
+    to: entry.to.replace('<Real_Pascal>', 'Fakeinsider').replace('<real_lower>', 'fakeinsider'),
+  }))
+  return config
 }
 
 function createReleaseCopyFixture() {
@@ -163,9 +179,15 @@ describe('apply-private-overlay：正式 release 私有覆蓋', () => {
     expect(policy).toContain("zh: '測試甲'")
 
     // 既有 2 處 9990 被保留不變；非字界數字未受影響
-    expect(fs.readFileSync(path.join(targetA, 'tests', 'api', 'valuation.test.js'), 'utf8')).toContain("'9990'")
-    expect(fs.readFileSync(path.join(targetA, 'tests', 'lib', 'stockClassifier.test.js'), 'utf8')).toContain("'9990'")
-    expect(fs.readFileSync(path.join(targetA, 'src', 'unrelated.js'), 'utf8')).toContain('19990, 99901')
+    expect(
+      fs.readFileSync(path.join(targetA, 'tests', 'api', 'valuation.test.js'), 'utf8')
+    ).toContain("'9990'")
+    expect(
+      fs.readFileSync(path.join(targetA, 'tests', 'lib', 'stockClassifier.test.js'), 'utf8')
+    ).toContain("'9990'")
+    expect(fs.readFileSync(path.join(targetA, 'src', 'unrelated.js'), 'utf8')).toContain(
+      '19990, 99901'
+    )
 
     // 決定性 digest
     expect(resA.treeDigest).toBe(resB.treeDigest)
@@ -206,9 +228,9 @@ describe('apply-private-overlay：正式 release 私有覆蓋', () => {
     writeFile(path.join(target, 'src', 'new-test-number.js'), "export const num = '9990'\n")
     const beforeSeed = fs.readFileSync(path.join(target, 'src', 'seedData.js'), 'utf8')
 
-    expect(() =>
-      applyPrivateOverlay({ targetDir: target, overlayPath, receiptPath })
-    ).toThrow(/src\/new-test-number\.js/u)
+    expect(() => applyPrivateOverlay({ targetDir: target, overlayPath, receiptPath })).toThrow(
+      /src\/new-test-number\.js/u
+    )
 
     // fail closed 前不得改動任何檔案或寫出 receipt
     expect(fs.readFileSync(path.join(target, 'src', 'seedData.js'), 'utf8')).toBe(beforeSeed)
@@ -254,16 +276,16 @@ describe('apply-private-overlay：正式 release 私有覆蓋', () => {
     ).toThrow(/symlink/u)
 
     // 3. 擁有者不符
-    expect(() =>
-      loadPrivateOverlayConfig(goodOverlay, { getUid: () => 999999 })
-    ).toThrow(/擁有者 UID/u)
+    expect(() => loadPrivateOverlayConfig(goodOverlay, { getUid: () => 999999 })).toThrow(
+      /擁有者 UID/u
+    )
 
     // 4. 對照檔位於目標目錄內
     const insideOverlay = path.join(target, 'private-overlay.json')
     writeFile(insideOverlay, `${JSON.stringify(makeFakeOverlayConfig())}\n`, 0o600)
-    expect(() =>
-      loadPrivateOverlayConfig(insideOverlay, { targetDir: target })
-    ).toThrow(/目標目錄內/u)
+    expect(() => loadPrivateOverlayConfig(insideOverlay, { targetDir: target })).toThrow(
+      /目標目錄內/u
+    )
 
     // 5. 對照檔位於 git 版本庫內
     const gitDir = makeTempDir('pd4-git-overlay-')
@@ -454,9 +476,7 @@ describe('apply-private-overlay：正式 release 私有覆蓋', () => {
 
     // 1. fileRenames[0].to 格式無效，錯誤訊息不得洩漏目標值
     const badRenameCfg = makeFakeOverlayConfig({
-      fileRenames: [
-        { from: 'src/seedDataDemoinsider.js', to: '/src/seedDataFakeinsider.js' },
-      ],
+      fileRenames: [{ from: 'src/seedDataDemoinsider.js', to: '/src/seedDataFakeinsider.js' }],
     })
     const badRenamePath = path.join(cfgDir, 'bad-rename.json')
     writeFile(badRenamePath, `${JSON.stringify(badRenameCfg)}\n`, 0o600)
@@ -494,9 +514,24 @@ describe('apply-private-overlay：正式 release 私有覆蓋', () => {
     swappedCfg.strings.enLower.from = 'fakeinsider'
     swappedCfg.stockCode.from = '1234'
     for (const [label, mutator] of [
-      ['zh', (c) => { c.strings.zhName.from = '測試甲' }],
-      ['en', (c) => { c.strings.enLower.from = 'fakeinsider' }],
-      ['code', (c) => { c.stockCode.from = '1234' }],
+      [
+        'zh',
+        (c) => {
+          c.strings.zhName.from = '測試甲'
+        },
+      ],
+      [
+        'en',
+        (c) => {
+          c.strings.enLower.from = 'fakeinsider'
+        },
+      ],
+      [
+        'code',
+        (c) => {
+          c.stockCode.from = '1234'
+        },
+      ],
     ]) {
       const cfg = makeFakeOverlayConfig()
       mutator(cfg)
@@ -519,12 +554,8 @@ describe('apply-private-overlay：正式 release 私有覆蓋', () => {
     const config = loadPrivateOverlayConfig(overlayPath)
 
     const hashWithSubstr = `${'a'.repeat(30)}1234${'b'.repeat(30)}`
-    expect(() =>
-      assertNoOverlayValuesLeaked(`sha_${hashWithSubstr}_ok`, config)
-    ).not.toThrow()
-    expect(() =>
-      assertNoOverlayValuesLeaked('code=1234', config)
-    ).toThrow(/私有對照代號/u)
+    expect(() => assertNoOverlayValuesLeaked(`sha_${hashWithSubstr}_ok`, config)).not.toThrow()
+    expect(() => assertNoOverlayValuesLeaked('code=1234', config)).toThrow(/私有對照代號/u)
 
     // CLI 輸出路徑本身含 1234 目錄名時不應在改檔後誤報失敗
     const targetParent = makeTempDir('pd4-run-1234-')
@@ -546,5 +577,51 @@ describe('apply-private-overlay：正式 release 私有覆蓋', () => {
       { encoding: 'utf8' }
     )
     expect(cli.status).toBe(0)
+  })
+
+  it('DEPLOY.md 4.1 範例的 replaceFiles 可套用真實 work copy，且移除 scripts/data/seed-security-names.json 時必須失敗並指出檔名', () => {
+    const deployConfig = loadDeploySection41OverlayConfig()
+    const cfgDir = makeTempDir('pd4-deploy-cfg-')
+    const outDir = makeTempDir('pd4-deploy-rcpt-')
+
+    const okOverlayPath = writeFakeOverlayFile(cfgDir, deployConfig)
+    const okWorkCopy = prepareOverlayWorkCopy(REPO, deployConfig, { skipBuild: false })
+    cleanups.push(() => fs.rmSync(okWorkCopy, { recursive: true, force: true }))
+    expect(() =>
+      applyPrivateOverlay({
+        targetDir: okWorkCopy,
+        overlayPath: okOverlayPath,
+        receiptPath: path.join(outDir, 'ok-receipt.json'),
+      })
+    ).not.toThrow()
+    const namesText = fs.readFileSync(
+      path.join(okWorkCopy, 'scripts', 'data', 'seed-security-names.json'),
+      'utf8'
+    )
+    expect(namesText).toContain('1234')
+    expect(namesText).toContain('測試甲')
+    expect(namesText).not.toContain('9990')
+    expect(namesText).not.toContain('示範乙')
+
+    const missingSeedConfig = {
+      ...deployConfig,
+      stockCode: {
+        ...deployConfig.stockCode,
+        replaceFiles: deployConfig.stockCode.replaceFiles.filter(
+          (rel) => rel !== 'scripts/data/seed-security-names.json'
+        ),
+      },
+    }
+    const badOverlayPath = path.join(cfgDir, 'missing-seed-overlay.json')
+    writeFile(badOverlayPath, `${JSON.stringify(missingSeedConfig, null, 2)}\n`, 0o600)
+    const badWorkCopy = prepareOverlayWorkCopy(REPO, missingSeedConfig, { skipBuild: false })
+    cleanups.push(() => fs.rmSync(badWorkCopy, { recursive: true, force: true }))
+    expect(() =>
+      applyPrivateOverlay({
+        targetDir: badWorkCopy,
+        overlayPath: badOverlayPath,
+        receiptPath: path.join(outDir, 'bad-receipt.json'),
+      })
+    ).toThrow(/scripts\/data\/seed-security-names\.json/u)
   })
 })

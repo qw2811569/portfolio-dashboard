@@ -324,6 +324,45 @@ describe('lib/reportUtils.js', () => {
     ])
   })
 
+  it('collapses same-id analysis history entries to the newest stage or generatedAt', () => {
+    const prelim = {
+      id: 501,
+      date: '2026/12/23',
+      marketDate: '2026-12-23',
+      reportFormat: 'fixed',
+      fixedMarketNote: { schemaVersion: 1, kind: 'closing', dataDate: '2026-12-23', blocks: [{}] },
+      analysisStage: 't0-preliminary',
+      analysisStatus: 'partial',
+      generatedAt: '2026-12-23T14:35:00.000Z',
+    }
+    const prelimNewer = {
+      ...prelim,
+      generatedAt: '2026-12-23T14:50:00.000Z',
+    }
+    const confirmed = {
+      ...prelim,
+      analysisStage: 't1-confirmed',
+      analysisStatus: 'succeeded',
+      generatedAt: '2026-12-23T14:55:00.000Z',
+    }
+
+    const forward = normalizeAnalysisHistoryEntries([prelim, confirmed])
+    expect(forward).toHaveLength(1)
+    expect(forward[0].analysisStage).toBe('t1-confirmed')
+
+    const backward = normalizeAnalysisHistoryEntries([confirmed, prelim])
+    expect(backward).toHaveLength(1)
+    expect(backward[0].analysisStage).toBe('t1-confirmed')
+
+    const sameStageForward = normalizeAnalysisHistoryEntries([prelim, prelimNewer])
+    expect(sameStageForward).toHaveLength(1)
+    expect(sameStageForward[0].generatedAt).toBe('2026-12-23T14:50:00.000Z')
+
+    const sameStageBackward = normalizeAnalysisHistoryEntries([prelimNewer, prelim])
+    expect(sameStageBackward).toHaveLength(1)
+    expect(sameStageBackward[0].generatedAt).toBe('2026-12-23T14:50:00.000Z')
+  })
+
   // Sprint 4 §1 R2 (Codex review) — conviction-tier meta survives report
   // normalization + rehydration. Without these fields the gate is
   // observable in the extractor but disappears when the report is

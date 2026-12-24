@@ -117,6 +117,7 @@ const EVENT_TYPE_ALIASES = Object.freeze({
   macro: 'macro',
   總經: 'macro',
   market: 'market',
+  'market-holiday': 'market',
   大盤: 'market',
   technical: 'technical',
   技術: 'technical',
@@ -180,19 +181,34 @@ export function inferEventType(event = {}) {
   const catalystType = normalizeToken(event?.catalystType)
   const text = buildEventText(event)
 
-  if (['finmind-dividend', 'finmind-capital-reduction', 'twse-ex-rights'].includes(source)) {
+  if (
+    [
+      'finmind-dividend',
+      'finmind-capital-reduction',
+      'twse-ex-rights',
+      'preannouncements',
+    ].includes(source)
+  ) {
     return 'ex-dividend'
   }
   if (['mops-shareholder', 'shareholder-announcement'].includes(source)) {
     return 'shareholding-meeting'
   }
   if (
-    ['cbc-calendar', 'cbc-news', 'dgbas-calendar', 'mof-calendar', 'fsc-rss'].includes(source) ||
+    [
+      'cbc-calendar',
+      'cbc-board',
+      'cbc-fx',
+      'cbc-news',
+      'dgbas-calendar',
+      'mof-calendar',
+      'fsc-rss',
+    ].includes(source) ||
     catalystType === 'macro'
   ) {
     return 'macro'
   }
-  if (source === 'market-cache') return 'market'
+  if (source === 'market-cache' || source === 'market-holidays') return 'market'
   if (catalystType === 'technical') return 'technical'
 
   if (SHAREHOLDER_RE.test(text)) return 'shareholding-meeting'

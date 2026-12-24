@@ -82,6 +82,22 @@ describe('components/OverviewPanel', () => {
     expect(screen.getByText('待處理事件 2 件', { exact: false })).toBeInTheDocument()
   })
 
+  it('excludes news records when counting pending events from the array', () => {
+    const props = buildProps()
+    props.portfolios[0].pendingEventsCount = null
+    props.portfolios[0].pendingEvents = Array.from({ length: 5 }, (_, index) => ({
+      id: `news-${index + 1}`,
+      recordType: 'news',
+      status: 'pending',
+    }))
+    props.pendingItems = []
+
+    render(<OverviewPanel {...props} />)
+
+    expect(screen.getByText('待處理事件 0 件', { exact: false })).toBeInTheDocument()
+    expect(screen.getByText('目前所有組合都沒有待處理事件。')).toBeInTheDocument()
+  })
+
   it('has no weekly or monthly P&L cell while the client has no data to compute one', () => {
     render(<OverviewPanel {...buildProps()} />)
 

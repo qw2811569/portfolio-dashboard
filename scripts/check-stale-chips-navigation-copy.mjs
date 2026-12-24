@@ -88,6 +88,22 @@ export const DOMAIN_ALLOWED_OCCURRENCES = Object.freeze([
     count: 1,
     justification: 'Analysis section dispatch matching the balanced framework term.',
   }),
+  Object.freeze({
+    file: 'src/lib/fixedMarketNote.js',
+    patternId: 'hardcoded-canonical-label',
+    scope: 'buildFixedMarketNote',
+    anchor: '? `${chipsMd} 籌碼`',
+    count: 1,
+    justification: 'Names the dated chip data used in the closing note, not a page destination.',
+  }),
+  Object.freeze({
+    file: 'src/lib/fixedMarketNote.js',
+    patternId: 'hardcoded-canonical-label',
+    scope: 'buildFixedMarketNote',
+    anchor: "'籌碼',",
+    count: 1,
+    justification: 'Column heading for the chip verdict in the closing note table.',
+  }),
 ])
 const ALL_ALLOWED_OCCURRENCES = [...ALLOWED_OCCURRENCES, ...DOMAIN_ALLOWED_OCCURRENCES]
 

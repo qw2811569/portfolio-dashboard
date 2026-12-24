@@ -1,5 +1,12 @@
+import { useSyncExternalStore } from 'react'
 import { useInRouterContext, useNavigate } from 'react-router-dom'
+import { OWNER_PORTFOLIO_ID } from '../../constants.js'
 import { getTaipeiClock } from '../../lib/datetime.js'
+import {
+  getHoldingsCloudSyncStatus,
+  retryHoldingsCloudSave,
+  subscribeHoldingsCloudSyncStatus,
+} from '../../lib/holdingsSync.js'
 
 // Audit Phase 2C R3 + Batch E — pre-fix the kicker either hardcoded
 // a demo time or recomputed `new Date()` during render. The display
@@ -15,9 +22,11 @@ function formatApplyTimestamp(value) {
   return `${month}/${day} ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
 }
 
-function buildPortfolioLogRoute(portfolioId = 'me') {
-  const normalizedPortfolioId = String(portfolioId || '').trim() || 'me'
-  return `/portfolio/${encodeURIComponent(normalizedPortfolioId)}/log`
+function buildPortfolioLogRoute(portfolioId) {
+  const normalizedPortfolioId = String(portfolioId || '').trim()
+  return normalizedPortfolioId
+    ? `/portfolio/${encodeURIComponent(normalizedPortfolioId)}/log`
+    : '/log'
 }
 
 function RoutedLogButton({ portfolioId }) {
@@ -53,8 +62,16 @@ function FallbackLogButton({ portfolioId }) {
   )
 }
 
-export default function TradeWizardStep4Apply({ portfolioId = 'me', result, onReset }) {
+export default function TradeWizardStep4Apply({ portfolioId, result, onReset }) {
   const inRouter = useInRouterContext()
+  const normalizedPortfolioId = String(portfolioId || '').trim()
+  const isNonOwnerPortfolio =
+    Boolean(normalizedPortfolioId) && normalizedPortfolioId !== OWNER_PORTFOLIO_ID
+  const cloudSyncStatus = useSyncExternalStore(
+    subscribeHoldingsCloudSyncStatus,
+    () => getHoldingsCloudSyncStatus(normalizedPortfolioId),
+    () => 'idle'
+  )
   const count = result?.entries?.length || 0
   const safeCount = count > 0 ? count : 0
   const timestamp = formatApplyTimestamp(result?.appliedAt)
@@ -66,6 +83,21 @@ export default function TradeWizardStep4Apply({ portfolioId = 'me', result, onRe
   // must keep the plain copy rather than grow a warning nobody can act on.
   const auditUnsaved = result?.auditSaved === false
   const auditTimedOut = auditUnsaved && result?.auditTimedOut === true
+  const syncLine = isNonOwnerPortfolio
+    ? '已記在這台。這個組合不會存到主機，換裝置看不到。'
+    : cloudSyncStatus === 'saving'
+      ? '已記在這台，正在送到主機…'
+      : cloudSyncStatus === 'failed'
+        ? '只記在這台，還沒送到主機。'
+        : cloudSyncStatus === 'blocked'
+          ? '主機先擋下來了，請看上面的提示。'
+          : cloudSyncStatus === 'adopted'
+            ? '已改回主機的持股。'
+            : cloudSyncStatus === 'local-only'
+              ? '日誌與部位已記在這台。'
+              : auditUnsaved
+                ? '部位與日誌已寫入本機。'
+                : '日誌與部位都同步好了。'
 
   return (
     <div className="trade-done-step">
@@ -74,8 +106,20 @@ export default function TradeWizardStep4Apply({ portfolioId = 'me', result, onRe
         <div data-testid="trade-wizard-applied" className="trade-done-title">
           {safeCount > 0 ? `${safeCount} 筆已記入。` : '已記入。'}
           <br />
-          {auditUnsaved ? '部位與日誌已寫入本機。' : '日誌與部位都同步好了。'}
+          {syncLine}
         </div>
+        {!isNonOwnerPortfolio && cloudSyncStatus === 'failed' && (
+          <div className="trade-done-actions" style={{ marginBottom: 8 }}>
+            <button
+              type="button"
+              data-testid="trade-sync-retry-btn"
+              className="btn ghost"
+              onClick={() => retryHoldingsCloudSave(portfolioId)}
+            >
+              再送一次
+            </button>
+          </div>
+        )}
         {auditUnsaved && (
           <p data-testid="trade-audit-unsaved" role="alert" className="trade-done-copy">
             {auditTimedOut

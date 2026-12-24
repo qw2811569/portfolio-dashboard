@@ -558,4 +558,32 @@ describe('components/DailyReportPanel', () => {
       'preliminary archive insight'
     )
   })
+
+  it('renders incoming portfolioFloatPct (+1.96%) and never falls back to totalTodayPnl / totalVal (+1.92%)', () => {
+    const { rerender } = render(
+      <DailyReportPanel
+        {...baseProps}
+        dailyReport={null}
+        totalVal={104000}
+        portfolioFloat={2000}
+        portfolioFloatPct={1.960784}
+      />
+    )
+
+    expect(screen.getByTestId('daily-waiting-portfolio-float-pct')).toHaveTextContent('+1.96%')
+    expect(screen.getByTestId('daily-waiting-portfolio-float-pct')).not.toHaveTextContent('1.92%')
+
+    rerender(
+      <DailyReportPanel
+        {...baseProps}
+        dailyReport={null}
+        totalVal={104000}
+        portfolioFloat={2000}
+        portfolioFloatPct={null}
+      />
+    )
+
+    expect(screen.getByTestId('daily-waiting-portfolio-float-pct')).toHaveTextContent('—')
+    expect(screen.getByTestId('daily-waiting-portfolio-float-pct')).not.toHaveTextContent('1.92%')
+  })
 })

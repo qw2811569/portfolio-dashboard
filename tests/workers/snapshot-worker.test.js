@@ -155,6 +155,7 @@ vi.mock('../../api/_lib/gcs-storage.js', async (importOriginal) => ({
 }))
 
 import {
+  listAllPrefixStoreObjects,
   purgeExpiredDailySnapshots,
   runSnapshotWorker,
 } from '../../agent-bridge-standalone/workers/snapshot-worker.mjs'
@@ -1572,6 +1573,92 @@ describe('snapshot-worker', () => {
     expect(delImpl).toHaveBeenCalledTimes(1)
     expect(blobs.has(oldKey)).toBe(false)
     expect(blobs.has(todayKey)).toBe(true)
+  })
+
+  it('lists 2,500 prefix-store objects in 3 calls with limit 1000', async () => {
+    const allItems = Array.from({ length: 2500 }, (_, i) => ({
+      pathname: `snapshot/brain/2026-01-01/item-${String(i).padStart(4, '0')}.json`,
+    }))
+    const calls = []
+    const listObjects = vi.fn(async (params) => {
+      calls.push(params)
+      const start = params.cursor ? Number(params.cursor) : 0
+      const slice = allItems.slice(start, start + params.limit)
+      const next = start + slice.length
+      return {
+        items: slice,
+        nextCursor: next < allItems.length ? String(next) : null,
+      }
+    })
+
+    const collected = await listAllPrefixStoreObjects(listObjects, { token: 'blob-token' })
+
+    expect(listObjects).toHaveBeenCalledTimes(3)
+    expect(calls.map((c) => c.limit)).toEqual([1000, 1000, 1000])
+    expect(collected).toHaveLength(2500)
+    expect(collected[0]).toEqual(allItems[0])
+    expect(collected[2499]).toEqual(allItems[2499])
+  })
+
+  it('treats blank, whitespace, non-numeric, and negative retention settings as default 3650 days and preserves explicit 0', async () => {
+    const oldKey = 'snapshot/daily-manifest/2026-06-07.json'
+    const blobs = new Map([[oldKey, { pathname: oldKey }]])
+    const listImpl = vi.fn(async ({ prefix = '' }) => ({
+      blobs: Array.from(blobs.values()).filter((blob) => blob.pathname.startsWith(prefix)),
+      cursor: null,
+    }))
+    const delImpl = vi.fn(async (target) => {
+      for (const pathname of Array.isArray(target) ? target : [target]) {
+        blobs.delete(pathname)
+      }
+    })
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+    const now = new Date('2026-12-24T03:00:00+08:00')
+    const prevEnv = process.env.DAILY_SNAPSHOT_COLD_RETENTION_DAYS
+
+    try {
+      for (const raw of ['', '   ', 'abc', -1]) {
+        process.env.DAILY_SNAPSHOT_COLD_RETENTION_DAYS = String(raw)
+        const result = await purgeExpiredDailySnapshots({
+          now,
+          token: 'blob-token',
+          listImpl,
+          delImpl,
+          logger,
+        })
+        expect(result.keepDays).toBe(DAILY_SNAPSHOT_COLD_RETENTION_DAYS)
+        expect(result.deletedCount).toBe(0)
+        expect(delImpl).not.toHaveBeenCalled()
+        expect(blobs.has(oldKey)).toBe(true)
+      }
+
+      const explicitBlank = await purgeExpiredDailySnapshots({
+        now,
+        token: 'blob-token',
+        keepDays: '',
+        listImpl,
+        delImpl,
+        logger,
+      })
+      expect(explicitBlank.keepDays).toBe(DAILY_SNAPSHOT_COLD_RETENTION_DAYS)
+      expect(explicitBlank.deletedCount).toBe(0)
+
+      const explicitZero = await purgeExpiredDailySnapshots({
+        now,
+        token: 'blob-token',
+        keepDays: 0,
+        listImpl,
+        delImpl,
+        logger,
+      })
+      expect(explicitZero.keepDays).toBe(0)
+      expect(explicitZero.deletedCount).toBe(1)
+      expect(delImpl).toHaveBeenCalledTimes(1)
+      expect(blobs.has(oldKey)).toBe(false)
+    } finally {
+      if (prevEnv === undefined) delete process.env.DAILY_SNAPSHOT_COLD_RETENTION_DAYS
+      else process.env.DAILY_SNAPSHOT_COLD_RETENTION_DAYS = prevEnv
+    }
   })
 
   // Codex review R2 blocker #3. The previous attempt tested writeCanonicalPortfolioSnapshots' own

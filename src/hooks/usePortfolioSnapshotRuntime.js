@@ -1,5 +1,5 @@
 import { normalizeHoldings, buildHoldingPriceHints } from '../lib/holdings.js'
-import { useCallback, useMemo } from 'react'
+import { useCallback, useMemo, useRef } from 'react'
 import {
   ACTIVE_PORTFOLIO_KEY,
   OWNER_PORTFOLIO_ID,
@@ -17,6 +17,7 @@ import {
 import { getPersistedMarketQuotes } from '../lib/market.js'
 import { PORTFOLIO_READING_FIELDS, projectReadingStatus } from './usePortfolioReadingsRuntime.js'
 import { resolveRuntimeDailyReport } from '../lib/dailyReportRuntimeSelection.js'
+import { keepCalendarEvents } from '../lib/calendarEventMerge.js'
 
 export function usePortfolioSnapshotRuntime({
   targetStore = null,
@@ -76,6 +77,7 @@ export function usePortfolioSnapshotRuntime({
   save,
   savePortfolioData,
 }) {
+  const lastAppliedPortfolioIdRef = useRef(null)
   const applyPortfolioSnapshot = useCallback(
     (snapshot) => {
       if (
@@ -112,7 +114,20 @@ export function usePortfolioSnapshotRuntime({
           projectHydratedDossierConflicts(snapshot.holdingDossiers, snapshot.targets)
         )
       )
-      setNewsEvents(normalizeNewsEvents(snapshot.newsEvents))
+      const normalizedNewsEvents = normalizeNewsEvents(snapshot.newsEvents)
+      const samePortfolioReload =
+        Boolean(snapshot.preserveCalendarEvents) &&
+        (!lastAppliedPortfolioIdRef.current ||
+          !snapshot.portfolioId ||
+          lastAppliedPortfolioIdRef.current === snapshot.portfolioId)
+      if (samePortfolioReload) {
+        setNewsEvents((prev) => keepCalendarEvents(normalizedNewsEvents, prev))
+      } else {
+        setNewsEvents(normalizedNewsEvents)
+      }
+      if (snapshot?.portfolioId) {
+        lastAppliedPortfolioIdRef.current = snapshot.portfolioId
+      }
       setAnalysisHistory(normalizedAnalysisHistory)
       setAnalysisHistoryStatus(
         snapshot.readings

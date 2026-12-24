@@ -113,13 +113,13 @@ describe('News · 契約 4 ticker chip carries pct + derives tone from price sig
     expect(__internal.formatTickerPct('NaN')).toBe('')
   })
 
-  it('deriveTickerTone returns up/warn from price sign, not event.impact severity', async () => {
+  it('deriveTickerTone returns up/warn from price sign and neutral when pct is missing', async () => {
     const { __internal } = await import('../../src/components/news/CanonicalNewsSurface.jsx')
     expect(__internal.deriveTickerTone(3.2)).toBe('up')
     expect(__internal.deriveTickerTone(-2.71)).toBe('warn')
     expect(__internal.deriveTickerTone(0)).toBe('up') // flat ⇒ up (no warn)
-    expect(__internal.deriveTickerTone(undefined)).toBe('up')
-    expect(__internal.deriveTickerTone(null)).toBe('up')
+    expect(__internal.deriveTickerTone(undefined)).toBe('neutral')
+    expect(__internal.deriveTickerTone(null)).toBe('neutral')
   })
 
   it('timelineEventToStreamItem renders ticker.pct + tone derived from priceChangePctByCode', async () => {
@@ -147,27 +147,23 @@ describe('News · 契約 4 ticker chip carries pct + derives tone from price sig
     expect(t2.tone).toBe('warn')
   })
 
-  it('timelineEventToStreamItem falls back to sentiment-derived tone when no pct map supplied', async () => {
+  it('timelineEventToStreamItem keeps neutral tone when no pct map supplied (even for high impact)', async () => {
     const { __internal } = await import('../../src/components/news/CanonicalNewsSurface.jsx')
     const event = {
       stockCodes: ['2330'],
       impact: 'high',
       raw: { id: 'evt-1' },
-      title: 't', // neutral headline (no positive/negative keywords)
+      title: '虧損擴大',
       source: 's',
       time: '13:42',
     }
     const item = __internal.timelineEventToStreamItem(event)
-    expect(item.tickers[0].pct).toBe('') // no pct ⇒ empty
-    // Neutral sentiment + impact='high' override → 'warn' per deriveFallbackTone rule.
-    expect(item.tickers[0].tone).toBe('warn')
+    expect(item.tickers[0].pct).toBe('')
+    expect(item.tickers[0].tone).toBe('neutral')
   })
 
-  it('market-context 市場 chip uses sentiment fallback, not a fixed orange tone', async () => {
+  it('market-context 市場 chip stays neutral without pct regardless of headline wording', async () => {
     const { __internal } = await import('../../src/components/news/CanonicalNewsSurface.jsx')
-    // marketContext:true forces isPublicMarketEvent → true (台股 source alone is
-    // NOT in the allowlist, which is why the old fixture was vacuous: item was
-    // null and the assertion never ran — caught in Codex review).
     const build = (title) => ({
       stockCodes: [],
       marketContext: true,
@@ -175,20 +171,11 @@ describe('News · 契約 4 ticker chip carries pct + derives tone from price sig
       title,
       time: '13:42',
     })
-    // Neutral index headline → neutral (iron), NOT the old fixed 'up' orange.
-    const neutral = __internal.timelineEventToStreamItem(build('加權指數收盤'), {})
-    expect(neutral).not.toBeNull()
-    expect(neutral.tickers[0].code).toBe('市場')
-    expect(neutral.tickers[0].pct).toBe('')
-    expect(neutral.tickers[0].tone).toBe('neutral')
-    // A negative market headline → warn; a positive one → up. Locks that the
-    // market chip varies by sentiment (the regression Codex flagged).
-    const neg = __internal.timelineEventToStreamItem(build('大盤量縮 動能衰退'), {})
-    expect(neg.tickers[0].tone).toBe('warn')
-    const pos = __internal.timelineEventToStreamItem(build('台股創高 買盤升溫'), {})
-    expect(pos.tickers[0].tone).toBe('up')
-    // The three market headlines together must NOT collapse to one tone.
-    expect(new Set([neutral, neg, pos].map((i) => i.tickers[0].tone)).size).toBeGreaterThan(1)
+    for (const title of ['加權指數收盤', '大盤量縮 動能衰退', '台股創高 買盤升溫']) {
+      const item = __internal.timelineEventToStreamItem(build(title), {})
+      expect(item).not.toBeNull()
+      expect(item.tickers[0]).toEqual({ code: '市場', pct: '', tone: 'neutral' })
+    }
   })
 })
 
@@ -203,9 +190,8 @@ describe('News · 契約 4 ticker chip carries pct + derives tone from price sig
 // feedback_test_mocks_hide_prod_integration_bugs + feedback_infra_pr_without_caller_validation.
 describe('News · 契約 4 ticker pct survives the full CanonicalNewsSurface render', () => {
   it('renders <code> +N.NN% with sign-derived tone from priceChangePctByCode', async () => {
-    const { CanonicalNewsSurface } = await import(
-      '../../src/components/news/CanonicalNewsSurface.jsx'
-    )
+    const { CanonicalNewsSurface } =
+      await import('../../src/components/news/CanonicalNewsSurface.jsx')
     // dayOffset gives normalizeTimelineEvent a deterministic date; stockCodes
     // + activeHoldingCode put the event in holding scope so it surfaces.
     const event = {
@@ -236,9 +222,8 @@ describe('News · 契約 4 ticker pct survives the full CanonicalNewsSurface ren
   })
 
   it('negative pct yields −N.NN% (U+2212) + warn tone through the full render', async () => {
-    const { CanonicalNewsSurface } = await import(
-      '../../src/components/news/CanonicalNewsSurface.jsx'
-    )
+    const { CanonicalNewsSurface } =
+      await import('../../src/components/news/CanonicalNewsSurface.jsx')
     const event = {
       id: 'evt-int-2',
       dayOffset: 0,
@@ -265,9 +250,8 @@ describe('News · 契約 4 ticker pct survives the full CanonicalNewsSurface ren
   })
 
   it('without the pct map the chip falls back to bare code (no regression)', async () => {
-    const { CanonicalNewsSurface } = await import(
-      '../../src/components/news/CanonicalNewsSurface.jsx'
-    )
+    const { CanonicalNewsSurface } =
+      await import('../../src/components/news/CanonicalNewsSurface.jsx')
     const event = {
       id: 'evt-int-3',
       dayOffset: 0,
@@ -308,67 +292,101 @@ function cssRuleBody(selector) {
 // tests above guard that. This section adds fidelity locks for the **degraded
 // state** (empty pct map) — the root cause of the monochrome bug where every
 // chip fell back to `event.impact` and rendered orange regardless of sentiment.
-describe('News · degraded-state fidelity lock (empty pct map → per-item sentiment tone)', () => {
-  it('mixed-sentiment stream with empty pct map renders >1 distinct tone (kills monochrome)', async () => {
+describe('News · missing pct stays neutral (never guesses tone from headline)', () => {
+  it('keeps misleading headlines neutral when pct map is empty and follows pct sign when present', async () => {
     const { __internal } = await import('../../src/components/news/CanonicalNewsSurface.jsx')
 
-    // Three events: positive / negative / neutral headlines, all impact='normal'.
+    const wideningLoss = {
+      stockCodes: ['2330'],
+      impact: 'normal',
+      raw: { id: 'evt-loss', title: '虧損擴大' },
+      title: '虧損擴大',
+      source: '工商',
+      time: '13:42',
+    }
+    const turnaround = {
+      stockCodes: ['2454'],
+      impact: 'normal',
+      raw: { id: 'evt-turn', title: '擺脫衰退 重返獲利' },
+      title: '擺脫衰退 重返獲利',
+      source: '工商',
+      time: '13:43',
+    }
+
+    expect(__internal.timelineEventToStreamItem(wideningLoss, {}).tickers[0]).toEqual({
+      code: '2330',
+      pct: '',
+      tone: 'neutral',
+    })
+    expect(__internal.timelineEventToStreamItem(turnaround, {}).tickers[0]).toEqual({
+      code: '2454',
+      pct: '',
+      tone: 'neutral',
+    })
+
+    // When numeric pct is supplied, tone strictly follows the price-change sign.
+    expect(
+      __internal.timelineEventToStreamItem(wideningLoss, { 2330: -2.71 }).tickers[0].tone
+    ).toBe('warn')
+    expect(__internal.timelineEventToStreamItem(turnaround, { 2454: 3.2 }).tickers[0].tone).toBe(
+      'up'
+    )
+  })
+
+  it('deriveFallbackTone always returns neutral regardless of headline keywords or impact', async () => {
+    const { __internal } = await import('../../src/components/news/CanonicalNewsSurface.jsx')
+
+    expect(__internal.deriveFallbackTone({ raw: { title: '虧損擴大' } })).toBe('neutral')
+    expect(__internal.deriveFallbackTone({ raw: { title: '擺脫衰退 重返獲利' } })).toBe('neutral')
+    expect(__internal.deriveFallbackTone({ raw: { title: '台積電接單創高，成長樂觀' } })).toBe(
+      'neutral'
+    )
+    expect(__internal.deriveFallbackTone({ raw: { title: '聯發科下修，衰退壓力大' } })).toBe(
+      'neutral'
+    )
+    expect(__internal.deriveFallbackTone({ raw: { title: '鴻海法說會' }, impact: 'high' })).toBe(
+      'neutral'
+    )
+  })
+
+  it('renders .is-neutral on misleading headlines in full CanonicalNewsSurface when pct map is empty', async () => {
+    const { CanonicalNewsSurface } =
+      await import('../../src/components/news/CanonicalNewsSurface.jsx')
     const events = [
       {
+        id: 'evt-loss-full',
+        dayOffset: 0,
         stockCodes: ['2330'],
-        impact: 'normal',
-        raw: { id: 'evt-pos', title: '台積電接單暢旺，AI創高' },
-        title: '台積電接單暢旺，AI創高',
+        impact: 'high',
+        title: '虧損擴大',
         source: '工商',
         time: '13:42',
       },
       {
+        id: 'evt-turn-full',
+        dayOffset: 0,
         stockCodes: ['2454'],
         impact: 'normal',
-        raw: { id: 'evt-neg', title: '聯發科下修目標價，衰退壓力大' },
-        title: '聯發科下修目標價，衰退壓力大',
+        title: '擺脫衰退 重返獲利',
         source: '工商',
         time: '13:43',
       },
-      {
-        stockCodes: ['2317'],
-        impact: 'normal',
-        raw: { id: 'evt-neu', title: '鴻海法說會說明 Q3 展望' },
-        title: '鴻海法說會說明 Q3 展望',
-        source: '工商',
-        time: '13:44',
-      },
     ]
-
-    // Empty pct map {} forces fallback path.
-    const tones = events.map((ev) => {
-      const item = __internal.timelineEventToStreamItem(ev, {})
-      return item.tickers[0].tone
-    })
-
-    // 紅線: must NOT be monochrome (all same tone).
-    expect(new Set(tones).size).toBeGreaterThan(1)
-    expect(tones[0]).toBe('up') // positive headline → up
-    expect(tones[1]).toBe('warn') // negative headline → warn
-    expect(tones[2]).toBe('neutral') // neutral headline → neutral
-  })
-
-  it('deriveFallbackTone returns correct tone for 4 canonical cases', async () => {
-    const { __internal } = await import('../../src/components/news/CanonicalNewsSurface.jsx')
-
-    // Positive keywords (成長/上修/擴/回溫/升溫/樂觀/接單/受惠/創高) → 'up'
-    expect(__internal.deriveFallbackTone({ raw: { title: '台積電接單創高，成長樂觀' } })).toBe('up')
-
-    // Negative keywords (下修/衰退/震盪/保守/遞延/壓力/疲弱/下滑/調降) → 'warn'
-    expect(__internal.deriveFallbackTone({ raw: { title: '聯發科下修，衰退壓力大' } })).toBe('warn')
-
-    // Neutral (no keyword match) → 'neutral'
-    expect(__internal.deriveFallbackTone({ raw: { title: '鴻海法說會' } })).toBe('neutral')
-
-    // Neutral + impact='high' override → 'warn'
-    expect(
-      __internal.deriveFallbackTone({ raw: { title: '鴻海法說會' }, impact: 'high' })
-    ).toBe('warn')
+    const { container } = render(
+      <CanonicalNewsSurface
+        newsEvents={events}
+        informationView="stream"
+        holdingCodes={['2330', '2454']}
+        priceChangePctByCode={{}}
+      />
+    )
+    const chips = Array.from(container.querySelectorAll('.news-canonical-ticker'))
+    expect(chips.length).toBe(2)
+    for (const chip of chips) {
+      expect(chip.className).toContain('is-neutral')
+      expect(chip.className).not.toContain('is-up')
+      expect(chip.className).not.toContain('is-warn')
+    }
   })
 
   it('CSS lock: .is-neutral rule exists with var(--iron color, not orange or warn', () => {

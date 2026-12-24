@@ -1827,7 +1827,8 @@ describe('components/DashboardPanel', () => {
               ],
               holdingStatus: [
                 { nested: { invalid: true } }, // no code AND no name → filtered
-                { code: '2454', name: '聯發科' },
+                { code: '2454', name: '聯發科', pillarSummary: 'AI 需求穩健' },
+                { code: '2303', name: '聯電' }, // code + name only → filtered (D-16)
               ],
               watchlistAlerts: [
                 { nested: { invalid: true } }, // filtered
@@ -1845,9 +1846,10 @@ describe('components/DashboardPanel', () => {
     // No undefined leaks anywhere in the rendered Morning Note section.
     const shell = screen.getByTestId('dashboard-morning-note-shell')
     expect(shell.textContent).not.toContain('undefined')
-    // Valid rows still render.
+    // Valid rows still render; empty holdingStatus rows stay filtered (D-16).
     expect(shell.textContent).toContain('有效事件')
     expect(shell.textContent).toContain('聯發科')
+    expect(shell.textContent).not.toContain('聯電')
   })
 
   // R3 (Codex hostile-UX R2 UX-1): wrapper must use border-box +
@@ -1927,7 +1929,10 @@ describe('components/DashboardPanel', () => {
                 { title: '台積電法說', stocks: ['2330'] },
                 { title: '聯發科股東會', stocks: ['2454'] },
               ],
-              holdingStatus: [{ code: '2330', name: '台積電' }],
+              holdingStatus: [
+                { code: '2330', name: '台積電', conviction: 'high' },
+                { code: '2303', name: '聯電' }, // code + name only → excluded from count (D-16)
+              ],
               watchlistAlerts: [],
               announcements: [],
             },
@@ -1943,6 +1948,7 @@ describe('components/DashboardPanel', () => {
     const text = description?.textContent || ''
     expect(text).toContain('2 條事件')
     expect(text).toContain('1 檔持倉狀態')
+    expect(text).not.toContain('2 檔持倉狀態')
     // SUMMARY-tier handoff label string lives in MorningNoteSection
     // and feeds the description suffix.
     expect(text).toContain('目前已有的收盤分析')

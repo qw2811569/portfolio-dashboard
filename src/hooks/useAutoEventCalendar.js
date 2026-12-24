@@ -1,6 +1,17 @@
-import { useCallback, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { API_ENDPOINTS } from '../lib/apiEndpoints.js'
 import { normalizeEventRecord } from '../lib/events.js'
+import {
+  dedupeNormalizedEvents,
+  keepCalendarEvents,
+  mergeCalendarEvents,
+} from '../lib/calendarEventMerge.js'
+import {
+  beginEventCalendarSourceStatusCycle,
+  finishEventCalendarSourceStatusCycle,
+  recordEventCalendarSourceStatus,
+  resetEventCalendarSourceStatusForPortfolio,
+} from '../lib/eventCalendarSourceStatus.js'
 import { requestSharedNewsFeed } from '../lib/sharedNewsFeed.js'
 import { recordEventCalendarMaintenance } from '../lib/finmindMaintenanceNotice.js'
 
@@ -36,101 +47,46 @@ function chunkStockCodes(stockCodes, batchSize) {
   return chunks
 }
 
-function dedupeNormalizedEvents(events = []) {
-  const seen = new Set()
-  const rows = []
-
-  for (const event of events) {
-    const key = [
-      event?.id || '',
-      event?.eventDate || event?.date || '',
-      event?.eventType || event?.type || '',
-      event?.title || '',
-      Array.isArray(event?.stocks) ? event.stocks.join(',') : '',
-    ].join('|')
-    if (!key || seen.has(key)) continue
-    seen.add(key)
-    rows.push(event)
-  }
-
-  return rows
-}
-
-function mergeNewsEvents(setNewsEvents, normalized) {
+function mergeNewsEvents(setNewsEvents, normalized, options) {
   if (normalized.length === 0) return
-
-  setNewsEvents((prev) => {
-    const current = Array.isArray(prev) ? [...prev] : []
-    const indexById = new Map(current.map((event, index) => [event?.id, index]))
-    let changed = false
-
-    for (const nextEvent of normalized) {
-      const existingIndex = indexById.get(nextEvent.id)
-      if (existingIndex == null) {
-        current.push(nextEvent)
-        indexById.set(nextEvent.id, current.length - 1)
-        changed = true
-        continue
-      }
-
-      const existing = current[existingIndex]
-      const merged = normalizeEventRecord({
-        ...existing,
-        ...nextEvent,
-        status: existing?.status || nextEvent.status,
-        trackingStart: existing?.trackingStart || nextEvent.trackingStart,
-        // Prices are observed on this side. The calendar never carries them, so a refresh must not
-        // blank the starting price or restart the observation window.
-        priceAtEvent: existing?.priceAtEvent || nextEvent.priceAtEvent,
-        priceAtExit: existing?.priceAtExit || nextEvent.priceAtExit,
-        priceHistory:
-          Array.isArray(existing?.priceHistory) && existing.priceHistory.length > 0
-            ? existing.priceHistory
-            : nextEvent.priceHistory,
-        exitDate: existing?.exitDate || nextEvent.exitDate,
-        reviewDate: existing?.reviewDate || nextEvent.reviewDate,
-        actual: existing?.actual || nextEvent.actual,
-        actualNote: existing?.actualNote || nextEvent.actualNote,
-        lessons: existing?.lessons || nextEvent.lessons,
-        correct: typeof existing?.correct === 'boolean' ? existing.correct : nextEvent.correct,
-        stockOutcomes:
-          Array.isArray(existing?.stockOutcomes) && existing.stockOutcomes.length > 0
-            ? existing.stockOutcomes
-            : nextEvent.stockOutcomes,
-      })
-
-      if (JSON.stringify(existing) !== JSON.stringify(merged)) {
-        current[existingIndex] = merged
-        changed = true
-      }
-    }
-
-    return changed ? current : prev
-  })
+  setNewsEvents((prev) => mergeCalendarEvents(prev, normalized, options))
 }
 
-async function fetchCalendarBatch({ stockCodes, timeoutMs }) {
+async function fetchCalendarBatch({ stockCodes, timeoutMs, isCurrent = () => true }) {
   const params = new URLSearchParams({ range: '60', fast: '1' })
   if (stockCodes.length > 0) params.set('codes', stockCodes.join(','))
 
   const res = await fetch(`${API_ENDPOINTS.EVENT_CALENDAR}?${params}`, {
     signal: AbortSignal.timeout(timeoutMs),
   })
-  if (!res.ok) return []
+  if (!res.ok) {
+    if (isCurrent()) {
+      recordEventCalendarSourceStatus({
+        sourceStatus: { 'event-calendar': { status: 'failed', label: '事件行事曆' } },
+      })
+    }
+    return { ok: false, events: [] }
+  }
 
   const data = await res.json()
   // PD-8: this response is what carries FinMind news events into the news page; keep its maintenance state
-  recordEventCalendarMaintenance(data)
+  if (isCurrent()) {
+    recordEventCalendarMaintenance(data)
+    recordEventCalendarSourceStatus(data)
+  }
   const sourceUpdatedAt = String(data.generatedAt || '').trim() || new Date().toISOString()
-  return (Array.isArray(data.events) ? data.events : [])
-    .map((event) =>
-      normalizeEventRecord({
-        ...event,
-        eventDate: event?.eventDate || event?.date || null,
-        sourceUpdatedAt: event?.sourceUpdatedAt || sourceUpdatedAt,
-      })
-    )
-    .filter(Boolean)
+  return {
+    ok: true,
+    events: (Array.isArray(data.events) ? data.events : [])
+      .map((event) =>
+        normalizeEventRecord({
+          ...event,
+          eventDate: event?.eventDate || event?.date || null,
+          sourceUpdatedAt: event?.sourceUpdatedAt || sourceUpdatedAt,
+        })
+      )
+      .filter(Boolean),
+  }
 }
 
 async function fetchNewsFeedEvents({ stockCodes, scope }) {
@@ -197,18 +153,32 @@ export function useAutoEventCalendar({
   const activePortfolioIdRef = useRef(activePortfolioId)
   // eslint-disable-next-line react-hooks/refs -- ticket=SCAN-R5 reason=latest-ref pattern; render-time write closes the commit→effect stale window so a mid-flight portfolio switch is detected the instant it commits (mirrors useReportRefreshWorkflow)
   activePortfolioIdRef.current = activePortfolioId
+  const latestRoundRef = useRef(0)
+  const prevPortfolioIdRef = useRef(activePortfolioId)
+  useEffect(() => {
+    if (prevPortfolioIdRef.current !== activePortfolioId) {
+      prevPortfolioIdRef.current = activePortfolioId
+      resetEventCalendarSourceStatusForPortfolio()
+    }
+  }, [activePortfolioId])
 
   const fetchAutoEvents = useCallback(
     async (stockCodes = []) => {
       const startedPortfolioId = activePortfolioIdRef.current
+      const round = latestRoundRef.current + 1
+      latestRoundRef.current = round
+      // A newer round means the holdings changed: this one still names a stock that was sold.
+      const isCurrentPortfolio = () =>
+        activePortfolioIdRef.current === startedPortfolioId && latestRoundRef.current === round
       // Drop every post-await merge if the user switched portfolios while this fan-out was in flight.
       const guardedSetNewsEvents = (updater) => {
-        if (activePortfolioIdRef.current !== startedPortfolioId) return
+        if (!isCurrentPortfolio()) return
         setNewsEvents(updater)
       }
       const codes = normalizeStockCodes(stockCodes)
       const batches = codes.length > 0 ? chunkStockCodes(codes, batchSize) : [[]]
       const collected = []
+      const cycleToken = beginEventCalendarSourceStatusCycle()
       const feedEventsPromise = startNewsFeedEventsRequest({
         stockCodes: codes,
         scope: startedPortfolioId,
@@ -216,22 +186,55 @@ export function useAutoEventCalendar({
         logFailures,
       })
 
-      for (const batch of batches) {
-        // eslint-disable-next-line codebase-rules/no-component-trycatch -- legacy/2026-05-03
-        try {
-          const batchEvents = dedupeNormalizedEvents(
-            await fetchCalendarBatch({ stockCodes: batch, timeoutMs })
-          )
-          collected.push(...batchEvents)
-          mergeNewsEvents(guardedSetNewsEvents, batchEvents)
-        } catch (error) {
-          if (logFailures) {
-            console.warn('自動事件行事曆載入失敗:', error)
+      try {
+        let hadBatchFailure = false
+        const calendarBatchEvents = []
+        for (let batchIndex = 0; batchIndex < batches.length; batchIndex += 1) {
+          const batch = batches[batchIndex]
+          // eslint-disable-next-line codebase-rules/no-component-trycatch -- legacy/2026-05-03
+          try {
+            const batchResult = await fetchCalendarBatch({
+              stockCodes: batch,
+              timeoutMs,
+              isCurrent: isCurrentPortfolio,
+            })
+            if (!batchResult.ok) {
+              hadBatchFailure = true
+              continue
+            }
+            const batchEvents = dedupeNormalizedEvents(batchResult.events)
+            calendarBatchEvents.push(...batchEvents)
+            collected.push(...batchEvents)
+            mergeNewsEvents(guardedSetNewsEvents, batchEvents)
+          } catch (error) {
+            hadBatchFailure = true
+            if (isCurrentPortfolio()) {
+              recordEventCalendarSourceStatus({
+                sourceStatus: { 'event-calendar': { status: 'failed', label: '事件行事曆' } },
+              })
+            }
+            if (logFailures) {
+              console.warn('自動事件行事曆載入失敗:', error)
+            }
           }
         }
-      }
 
-      collected.push(...(await feedEventsPromise))
+        if (!hadBatchFailure) {
+          const completeCalendarEvents = dedupeNormalizedEvents(calendarBatchEvents)
+          if (completeCalendarEvents.length > 0) {
+            mergeNewsEvents(guardedSetNewsEvents, completeCalendarEvents, {
+              replaceBatchStocks: true,
+              clearEmptyBatchStocks: codes.length > 0,
+            })
+          }
+        }
+
+        collected.push(...(await feedEventsPromise))
+      } finally {
+        if (isCurrentPortfolio()) {
+          finishEventCalendarSourceStatusCycle(cycleToken)
+        }
+      }
 
       const normalized = dedupeNormalizedEvents(collected)
       if (normalized.length === 0) {
@@ -245,3 +248,5 @@ export function useAutoEventCalendar({
 
   return { fetchAutoEvents }
 }
+
+export { dedupeNormalizedEvents, keepCalendarEvents, mergeCalendarEvents, mergeNewsEvents }

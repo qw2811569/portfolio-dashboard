@@ -162,9 +162,29 @@ export function useEventLifecycleSync({
       // A dated event without a stock code (FOMC, filing deadlines) has no price to observe, so the
       // price path below can never move it on. It ends with its date and is never a hit or a miss.
       // With a prediction of its own it stays open: the card asks for the code instead.
+      // 行事曆自動放的 neutral 不是誰的預測，日期過了就結束，不判對錯
+      const autoNeutral = (event) => Boolean(event?.source) && event?.pred === 'neutral'
       normalizedEvents = normalizedEvents.map((event) => {
-        if (event.status !== 'pending' || event.recordType === 'news') return event
-        if (getEventStockCodes(event).length > 0 || needsStockCodeForPrediction(event)) return event
+        if (event.recordType === 'news') return event
+        if (event.autoReviewed === true && event.pred === 'neutral') {
+          return {
+            ...event,
+            status: 'closed',
+            exitDate: event.exitDate || event.date,
+            correct: null,
+            autoReviewed: false,
+            autoClosed: true,
+            autoClosedReason: APP_LABELS.eventClosedWithoutPrediction,
+            verificationStatus: 'not-applicable',
+          }
+        }
+        if (event.status !== 'pending' && !(event.status === 'tracking' && autoNeutral(event)))
+          return event
+        if (
+          !autoNeutral(event) &&
+          (getEventStockCodes(event).length > 0 || needsStockCodeForPrediction(event))
+        )
+          return event
         const scheduled = parseStoredDateKey(event.date)
         if (!scheduled || scheduled >= todayKey) return event
         return {
@@ -173,7 +193,10 @@ export function useEventLifecycleSync({
           exitDate: event.date,
           correct: null,
           autoClosed: true,
-          autoClosedReason: APP_LABELS.eventClosedWithoutStock,
+          autoClosedReason:
+            getEventStockCodes(event).length > 0
+              ? APP_LABELS.eventClosedWithoutPrediction
+              : APP_LABELS.eventClosedWithoutStock,
           verificationStatus: 'not-applicable',
         }
       })
@@ -187,7 +210,8 @@ export function useEventLifecycleSync({
       })
 
       const duePending = normalizedEvents.filter((event) => {
-        if (event.status !== 'pending') return false
+        if (event.status !== 'pending' || event.recordType === 'news' || autoNeutral(event))
+          return false
         const scheduled = parseStoredDateKey(event.date)
         const elapsedDays = scheduled ? calendarDaysBetween(scheduled, todayKey) : null
         return elapsedDays != null && elapsedDays >= 0
@@ -195,7 +219,10 @@ export function useEventLifecycleSync({
 
       const trackingEvents = normalizedEvents.filter(
         (event) =>
-          event.status === 'tracking' && !autoCloseCandidates.some((item) => item.id === event.id)
+          event.status === 'tracking' &&
+          event.recordType !== 'news' &&
+          !autoNeutral(event) &&
+          !autoCloseCandidates.some((item) => item.id === event.id)
       )
 
       const priceCodes = Array.from(

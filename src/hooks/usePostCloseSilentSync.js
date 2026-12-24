@@ -71,7 +71,12 @@ export function usePostCloseSilentSync({
     if (!decision || (!decision.allowed && decision.reason !== 'backoff')) return
     let disposed = false
     const retry = () => {
-      if (disposed || document.visibilityState === 'hidden') return
+      if (
+        disposed ||
+        document.visibilityState === 'hidden' ||
+        (typeof navigator !== 'undefined' && navigator.onLine === false)
+      )
+        return
       const currentDecision = syncRef.current?.getPriceRetryDecision?.()
       if (!currentDecision?.allowed) {
         // Timers use elapsed time, decisions use wall time. Re-arm if a clock
@@ -91,10 +96,12 @@ export function usePostCloseSilentSync({
     }
     const timer = setTimeout(retry, decision.delayMs || 0)
     document.addEventListener('visibilitychange', retry)
+    if (typeof window !== 'undefined') window.addEventListener('online', retry)
     return () => {
       disposed = true
       clearTimeout(timer)
       document.removeEventListener('visibilitychange', retry)
+      if (typeof window !== 'undefined') window.removeEventListener('online', retry)
     }
   }, [
     ready,

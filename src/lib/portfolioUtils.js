@@ -37,7 +37,13 @@ import {
   isReadableDailyReportStorageValue,
 } from './localStorageCrypto.js'
 import { projectStoredPortfolioTargetDates, validationError } from './portfolioReadings.js'
-import { markHoldingsSyncDirty, saveVersionedHoldings } from './holdingsSync.js'
+import {
+  hasStoredHoldingsKey,
+  markHoldingsSyncDirty,
+  normalizeHoldingsSyncMeta,
+  saveVersionedHoldings,
+  stableHashHoldingsForCloudSync,
+} from './holdingsSync.js'
 
 export {
   projectHydratedDossierConflicts,
@@ -110,6 +116,33 @@ export function isSeedFallbackHoldings(rows) {
   return rows.every((row) => row?.[SEED_FALLBACK_FLAG] === true)
 }
 
+let cachedBuiltInHoldingsFingerprint = null
+function getBuiltInHoldingsFingerprint() {
+  if (cachedBuiltInHoldingsFingerprint == null) {
+    const builtIn = getPortfolioFallback(OWNER_PORTFOLIO_ID, 'holdings-v2')
+    cachedBuiltInHoldingsFingerprint = stableHashHoldingsForCloudSync(
+      normalizeHoldings(builtIn, {})
+    )
+  }
+  return cachedBuiltInHoldingsFingerprint
+}
+
+/**
+ * Returns true when `holdings` for the owner portfolio matches the built-in seed list
+ * verbatim and has not yet been reconciled against a non-empty or confirmed-empty cloud copy.
+ */
+export function isUnverifiedBuiltInHoldings(portfolioId, holdings, syncMeta = null) {
+  if (portfolioId !== OWNER_PORTFOLIO_ID) return false
+  if (!Array.isArray(holdings) || holdings.length === 0) return false
+  const meta = normalizeHoldingsSyncMeta(syncMeta)
+  if (meta) {
+    if (!meta.conflict && (meta.baseVersion != null || !meta.dirty)) return false
+    if (meta.conflict?.kind === 'concurrent' || meta.conflict?.kind === 'shrink') return false
+    if (meta.baseFingerprint === '[]' || meta.conflict?.cloudFingerprint === '[]') return false
+  }
+  return stableHashHoldingsForCloudSync(holdings) === getBuiltInHoldingsFingerprint()
+}
+
 export function getPortfolioFallback(pid, suffix, { tagSeedFallback = false } = {}) {
   const field = PORTFOLIO_SUFFIX_TO_FIELD[suffix]
   if (!field) return null
@@ -161,6 +194,11 @@ export async function applyTradeBackfillPatchesIfNeeded({
 
   for (const patch of TRADE_BACKFILL_PATCHES) {
     if (applied.has(patch.id)) continue
+    // A new device has no holdings of its own to correct; the sample rows must never be saved as its own.
+    if (patch.portfolioId === OWNER_PORTFOLIO_ID && !hasStoredHoldingsKey(patch.portfolioId)) {
+      applied.add(patch.id)
+      continue
+    }
 
     const tradeLog = await loadPortfolioData(
       patch.portfolioId,

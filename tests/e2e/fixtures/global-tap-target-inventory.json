@@ -2,10 +2,10 @@
   "schemaVersion": 2,
   "entry": "src/main.jsx",
   "baseline": {
-    "reachableFiles": 450,
-    "candidates": 257,
-    "jsxCandidates": 75,
-    "createElementCandidates": 182
+    "reachableFiles": 460,
+    "candidates": 265,
+    "jsxCandidates": 77,
+    "createElementCandidates": 188
   },
   "entries": [
     {
@@ -266,6 +266,16 @@
       "syntax": "createElement",
       "testId": null,
       "identity": "content={h('span', null, `${label} ${count} 件`)} {helper && h('span', { style: { color: C.textMute, fontWeight: 600 } }, helper)",
+      "scenarios": ["route.events"]
+    },
+    {
+      "fingerprint": "src/components/events/EventsPanel.jsx::EventsPanel::a::href=item.linkHref",
+      "file": "src/components/events/EventsPanel.jsx",
+      "component": "EventsPanel",
+      "tag": "a",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "href=item.linkHref",
       "scenarios": ["route.events"]
     },
     {
@@ -799,6 +809,16 @@
       "scenarios": ["route.holdings", "holdings.list"]
     },
     {
+      "fingerprint": "src/components/holdings/HoldingsPanel.jsx::HoldingsPanel::button::data-testid=holdings-seed-fallback-retry",
+      "file": "src/components/holdings/HoldingsPanel.jsx",
+      "component": "HoldingsPanel",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "holdings-seed-fallback-retry",
+      "identity": "data-testid=holdings-seed-fallback-retry",
+      "scenarios": ["route.holdings", "holdings.list"]
+    },
+    {
       "fingerprint": "src/components/holdings/HoldingsPanel.jsx::HoldingsPanel::button::type=button",
       "file": "src/components/holdings/HoldingsPanel.jsx",
       "component": "HoldingsPanel",
@@ -876,6 +896,16 @@
       "syntax": "createElement",
       "testId": null,
       "identity": "type=button",
+      "scenarios": ["route.holdings", "holdings.list"]
+    },
+    {
+      "fingerprint": "src/components/holdings/IndustryNewsCard.jsx::IndustryNewsCard::a::data-testid=industry-news-title",
+      "file": "src/components/holdings/IndustryNewsCard.jsx",
+      "component": "IndustryNewsCard",
+      "tag": "a",
+      "syntax": "jsx",
+      "testId": "industry-news-title",
+      "identity": "data-testid=industry-news-title",
       "scenarios": ["route.holdings", "holdings.list"]
     },
     {
@@ -1803,6 +1833,66 @@
       "scenarios": ["daily.waiting"]
     },
     {
+      "fingerprint": "src/components/reports/FixedClosingReportView.jsx::FixedClosingReportView::button::data-testid=daily-manual-ai-button",
+      "file": "src/components/reports/FixedClosingReportView.jsx",
+      "component": "FixedClosingReportView",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "daily-manual-ai-button",
+      "identity": "data-testid=daily-manual-ai-button",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/FixedClosingReportView.jsx::FixedClosingReportView::button::data-testid=daily-pdf-export-button",
+      "file": "src/components/reports/FixedClosingReportView.jsx",
+      "component": "FixedClosingReportView",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "daily-pdf-export-button",
+      "identity": "data-testid=daily-pdf-export-button",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/FixedClosingReportView.jsx::FixedClosingReportView::button::type=button",
+      "file": "src/components/reports/FixedClosingReportView.jsx",
+      "component": "FixedClosingReportView",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "type=button",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/FixedMarketNoteBlocks.jsx::renderBlock::a::href=item.url",
+      "file": "src/components/reports/FixedMarketNoteBlocks.jsx",
+      "component": "renderBlock",
+      "tag": "a",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "href=item.url",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
       "fingerprint": "src/components/reports/MorningNoteSection.jsx::MorningNoteSection::button::data-testid=morning-note-daily-handoff",
       "file": "src/components/reports/MorningNoteSection.jsx",
       "component": "MorningNoteSection",
@@ -2593,6 +2683,16 @@
       "syntax": "jsx",
       "testId": "trade-go-log-btn",
       "identity": "data-testid=trade-go-log-btn",
+      "scenarios": ["trade.step4"]
+    },
+    {
+      "fingerprint": "src/components/trade/TradeWizardStep4Apply.jsx::TradeWizardStep4Apply::button::data-testid=trade-sync-retry-btn",
+      "file": "src/components/trade/TradeWizardStep4Apply.jsx",
+      "component": "TradeWizardStep4Apply",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "trade-sync-retry-btn",
+      "identity": "data-testid=trade-sync-retry-btn",
       "scenarios": ["trade.step4"]
     },
     {

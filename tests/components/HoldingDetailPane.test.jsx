@@ -10,6 +10,7 @@ import {
   OverlayProvider,
 } from '../../src/components/common/AppOverlay.jsx'
 import { buildHoldingDetailDossier } from '../../src/lib/holdingDetailDossier.js'
+import { __resetHoldingShareholdingCacheForTests } from '../../src/hooks/useHoldingShareholding.js'
 import { __resetHoldingValuationCacheForTests } from '../../src/hooks/useHoldingValuation.js'
 
 const cssSource = readFileSync('src/index.css', 'utf8')
@@ -221,6 +222,7 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
     cleanup()
     vi.useRealTimers()
     __resetBodyLockForTests()
+    __resetHoldingShareholdingCacheForTests()
     Object.defineProperty(window, 'matchMedia', {
       configurable: true,
       writable: true,
@@ -425,10 +427,12 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
       'ready'
     )
     expect(screen.getByTestId('holding-drawer-shareholding-flow')).toHaveTextContent('61.85%')
-    expect(screen.getByTestId('holding-drawer-shareholding-delta')).toHaveTextContent('↑+0.55%')
+    expect(screen.getByTestId('holding-drawer-shareholding-delta')).toHaveTextContent(
+      '↑+0.55 個百分點'
+    )
     expect(screen.getByTestId('holding-drawer-shareholding-delta')).toHaveAttribute(
       'aria-label',
-      '外資持股 5 日上升 +0.55%'
+      '外資持股 5 日上升 +0.55 個百分點'
     )
     expect(screen.getByRole('img', { name: /外資持股 5 日走勢/ })).toBeInTheDocument()
     expect(screen.getByTestId('holding-drawer-shareholding-meta')).toHaveTextContent(
@@ -773,25 +777,149 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
     expect(document.querySelector('.holding-drawer-flow-bar-cell')).toBeNull()
   })
 
-  it('renders 外資持股 section with empty placeholder when shareholdingFlow is missing', () => {
-    const detailWithoutShareholding = { ...canonicalDetail, shareholdingFlow: null }
-    render(
-      <HoldingDetailPane
-        open
-        detail={detailWithoutShareholding}
-        portfolioTotalValue={93706.29}
-        onClose={() => {}}
-      />
-    )
-    expect(screen.getByText('外資持股 · 5 日')).toBeInTheDocument()
-    expect(screen.getByTestId('holding-drawer-shareholding-empty')).toHaveTextContent(
-      '尚無外資持股資料'
-    )
-    expect(screen.getByTestId('holding-drawer-shareholding-empty')).toHaveAttribute(
-      'data-state',
-      'empty'
-    )
-    expect(screen.queryByTestId('holding-drawer-shareholding-flow')).not.toBeInTheDocument()
+  it('renders 外資持股 section with empty placeholder when shareholdingFlow is missing', async () => {
+    __resetHoldingShareholdingCacheForTests()
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = vi.fn().mockImplementation(async (url) => {
+      if (String(url).includes('dataset=shareholding')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ success: true, data: [] }),
+        }
+      }
+      return { ok: true, status: 304, json: async () => ({}) }
+    })
+
+    try {
+      const detailWithoutShareholding = { ...canonicalDetail, shareholdingFlow: null }
+      render(
+        <HoldingDetailPane
+          open
+          detail={detailWithoutShareholding}
+          portfolioTotalValue={93706.29}
+          onClose={() => {}}
+        />
+      )
+      expect(screen.getByText('外資持股 · 5 日')).toBeInTheDocument()
+      await waitFor(() => {
+        expect(screen.getByTestId('holding-drawer-shareholding-empty')).toHaveTextContent(
+          '這一檔沒有外資持股資料'
+        )
+      })
+      expect(screen.getByTestId('holding-drawer-shareholding-empty')).toHaveAttribute(
+        'data-state',
+        'empty'
+      )
+      expect(screen.queryByTestId('holding-drawer-shareholding-flow')).not.toBeInTheDocument()
+    } finally {
+      globalThis.fetch = originalFetch
+      __resetHoldingShareholdingCacheForTests()
+    }
+  })
+
+  it('renders loading copy while 外資持股 fetch is in flight and never claims empty', () => {
+    __resetHoldingShareholdingCacheForTests()
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = vi.fn().mockImplementation((url) => {
+      if (String(url).includes('dataset=shareholding')) {
+        return new Promise(() => {})
+      }
+      return Promise.resolve({ ok: true, status: 304, json: async () => ({}) })
+    })
+
+    try {
+      const detailWithoutShareholding = { ...canonicalDetail, shareholdingFlow: null }
+      render(
+        <HoldingDetailPane
+          open
+          detail={detailWithoutShareholding}
+          portfolioTotalValue={93706.29}
+          onClose={() => {}}
+        />
+      )
+      const loading = screen.getByTestId('holding-drawer-shareholding-loading')
+      expect(loading).toHaveTextContent('正在讀外資持股')
+      expect(loading).toHaveAttribute('data-state', 'loading')
+      expect(screen.queryByTestId('holding-drawer-shareholding-empty')).toBeNull()
+      expect(document.body.textContent || '').not.toContain('這一檔沒有外資持股資料')
+    } finally {
+      globalThis.fetch = originalFetch
+      __resetHoldingShareholdingCacheForTests()
+    }
+  })
+
+  it('renders error copy when 外資持股 fetch fails, never caches failure, and retries on reopen', async () => {
+    __resetHoldingShareholdingCacheForTests()
+    const originalFetch = globalThis.fetch
+    let shareholdingCalls = 0
+    globalThis.fetch = vi.fn().mockImplementation(async (url) => {
+      if (String(url).includes('dataset=shareholding')) {
+        shareholdingCalls += 1
+        if (shareholdingCalls === 1) {
+          return { ok: false, status: 500, json: async () => ({ error: 'upstream down' }) }
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            data: [
+              { date: '2026-05-05', foreignShareRatio: 61.3, foreignUpperLimitRatio: 100 },
+              { date: '2026-05-09', foreignShareRatio: 61.85, foreignUpperLimitRatio: 100 },
+            ],
+          }),
+        }
+      }
+      return { ok: true, status: 304, json: async () => ({}) }
+    })
+
+    try {
+      const detailWithoutShareholding = { ...canonicalDetail, shareholdingFlow: null }
+      const { rerender } = render(
+        <HoldingDetailPane
+          open
+          detail={detailWithoutShareholding}
+          portfolioTotalValue={93706.29}
+          onClose={() => {}}
+        />
+      )
+      await waitFor(() => {
+        expect(screen.getByTestId('holding-drawer-shareholding-error')).toHaveTextContent(
+          '外資持股沒讀到，關掉再開一次會重讀'
+        )
+      })
+      expect(screen.getByTestId('holding-drawer-shareholding-error')).toHaveAttribute(
+        'data-state',
+        'error'
+      )
+      expect(document.body.textContent || '').not.toContain('這一檔沒有外資持股資料')
+
+      rerender(
+        <HoldingDetailPane
+          open={false}
+          detail={detailWithoutShareholding}
+          portfolioTotalValue={93706.29}
+          onClose={() => {}}
+        />
+      )
+      rerender(
+        <HoldingDetailPane
+          open
+          detail={detailWithoutShareholding}
+          portfolioTotalValue={93706.29}
+          onClose={() => {}}
+        />
+      )
+
+      await waitFor(() => {
+        expect(screen.getByTestId('holding-drawer-shareholding-flow')).toHaveTextContent('61.85%')
+      })
+      expect(shareholdingCalls).toBe(2)
+    } finally {
+      globalThis.fetch = originalFetch
+      __resetHoldingShareholdingCacheForTests()
+    }
   })
 
   it('locks the background scroll with body.drawer-open while mounted and restores it on close', () => {
@@ -1380,14 +1508,14 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
   // Phase 6.4 R7 (Codex R6 F2 fix): the drawer bar guard tightened from
   // `Math.round(x) >= 1` (admitted 0.5-0.99 as `$1`) to strict `x >= 1`.
   // Sub-1 targets that round to 1 must now also be suppressed from the bar.
-  it('R7: target=0.7 hides bar tick (was rendered as $1 pre-R7)', () => {
+  it('R7/P-10: target=0.7 renders bar tick with $0.70 (never rounded to $1)', () => {
     useLegalTargetClock()
 
     renderPane({
       ...canonicalDetail,
       valuation: {
         currentPrice: 3.35,
-        targetPrice: 0.7, // Math.round(0.7) = 1, pre-R7 would have rendered "$1"
+        targetPrice: 0.7,
         dividendYield: null,
       },
       targetDossier: {
@@ -1401,10 +1529,12 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
     const valuationGrid = screen.getByTestId('holding-drawer-valuation-grid')
     expect(within(valuationGrid).getByText('$0.70')).toBeInTheDocument()
 
-    // Bar suppresses the target tick (no `[data-marker="target"]`).
+    // P-10: bar preserves exact decimal label for sub-1 targets instead of rounding to $1.
     const barWrap = screen.getByTestId('holding-drawer-price-position-702157')
     const innerBar = barWrap.querySelector('[data-testid="price-position-bar"]')
-    expect(innerBar?.querySelector('[data-marker="target"]')).toBeNull()
+    expect(innerBar?.querySelector('[data-marker="target"]')).toBeTruthy()
+    expect(innerBar?.textContent || '').toContain('$0.70')
+    expect(innerBar?.textContent || '').not.toMatch(/\$1(?![.\d])/)
   })
 
   // Phase 6.4 R6 (Codex R5 P2 fix): tiny-positive target regression test.
@@ -1414,7 +1544,7 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
   // formatDrawerMoney(0.4, digits=0) rendered `$0` — misleading false zero.
   // R6 switches the target cell to formatDrawerPrice (2 decimals < 10) and
   // guards the bar's target tick from sub-1 inputs that would Math.round to 0.
-  it('R6: sub-1 broker target (e.g. 0.4) renders as $0.40 in valuation cell, hidden from bar tick', () => {
+  it('P-10: sub-1 broker target (e.g. 0.4) renders as $0.40 in valuation cell and bar tick', () => {
     useLegalTargetClock()
 
     renderPane({
@@ -1433,17 +1563,14 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
 
     const valuationGrid = screen.getByTestId('holding-drawer-valuation-grid')
     expect(within(valuationGrid).getByText('單一來源')).toBeInTheDocument()
-    // R6 fix: $0.40 (formatDrawerPrice) instead of $0 (formatDrawerMoney rounding)
     expect(within(valuationGrid).getByText('$0.40')).toBeInTheDocument()
     expect(within(valuationGrid).queryByText('$0')).not.toBeInTheDocument()
 
-    // Bar prop guard: 0.4 rounds to 0 at the bar label's Math.round precision,
-    // so the wrapper passes `null` and PricePositionBar does not render
-    // a target tick or `$0` label. (No assertion on target marker here —
-    // it's intentionally absent. Cost+current markers still present.)
     const barWrap = screen.getByTestId('holding-drawer-price-position-702157')
     const innerBar = barWrap.querySelector('[data-testid="price-position-bar"]')
-    expect(innerBar?.querySelector('[data-marker="target"]')).toBeNull()
+    expect(innerBar?.querySelector('[data-marker="target"]')).toBeTruthy()
+    expect(innerBar?.textContent || '').toContain('$0.40')
+    expect(innerBar?.textContent || '').not.toMatch(/\$0(?![.\d])/)
   })
 
   // Phase 6.4 R5 (Codex R4 P2 finding): zero-cost regression test.
@@ -1481,6 +1608,7 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
       status: 200,
       json: async () => ({
         currentPrice: 4.12,
+        currentPriceAsOf: TARGET_REPORT_DAY,
       }),
     })
 
@@ -1502,6 +1630,47 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
         expect(within(grid).getByText('$4.12')).toBeInTheDocument()
       })
       expect(within(grid).queryByText('$3.35')).not.toBeInTheDocument()
+    } finally {
+      globalThis.fetch = originalFetch
+      __resetHoldingValuationCacheForTests()
+    }
+  })
+
+  it('ignores fresh currentPrice from valuationState when it lacks its own price date', async () => {
+    __resetHoldingValuationCacheForTests()
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        currentPrice: 4.12,
+        dividendYield: 3.21,
+        updatedAt: '2026-06-14T07:15:00+08:00',
+      }),
+    })
+
+    try {
+      renderPane({
+        ...canonicalDetail,
+        position: {
+          ...canonicalDetail.position,
+          price: 3.35,
+        },
+        valuation: {
+          ...canonicalDetail.valuation,
+          currentPrice: 3.35,
+          dividendYield: null,
+        },
+      })
+
+      await waitFor(() => {
+        expect(
+          within(screen.getByTestId('holding-drawer-valuation-grid')).getByText('3.21%')
+        ).toBeInTheDocument()
+      })
+      const grid = screen.getByTestId('holding-drawer-canonical-position-grid')
+      expect(within(grid).getByText('$3.35')).toBeInTheDocument()
+      expect(within(grid).queryByText('$4.12')).not.toBeInTheDocument()
     } finally {
       globalThis.fetch = originalFetch
       __resetHoldingValuationCacheForTests()
@@ -2020,23 +2189,66 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
       useLegalTargetClock()
       __resetHoldingValuationCacheForTests()
       const originalFetch = globalThis.fetch
-      globalThis.fetch = vi
-        .fn()
-        .mockResolvedValue({ ok: true, status: 200, json: async () => ({ currentPrice: 140 }) })
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ currentPrice: 140, dividendYield: 3.21 }),
+      })
       try {
         const detail = makeDetail(['per', 'pbr'], 120)
         detail.position = { ...detail.position, asOf: TARGET_REPORT_DAY }
+        detail.valuation.dividendYield = null
+        detail.valuation.dividendYieldPercentile = null
         detail.targetDossier = {
           code: canonicalDetail.code,
           position: { ...detail.position, asOf: TARGET_REPORT_DAY },
           targets: [attestedTargetRow(120)],
         }
-        renderPane(detail)
+        const { rerender } = renderPane(detail)
         await waitFor(() =>
           expect(
-            within(screen.getByTestId('holding-drawer-canonical-position-grid')).getByText('$140')
+            within(screen.getByTestId('holding-drawer-valuation-grid')).getByText('3.21%')
           ).toBeInTheDocument()
         )
+        const grid = screen.getByTestId('holding-drawer-canonical-position-grid')
+        expect(within(grid).getByText('$3.35')).toBeInTheDocument()
+        expect(within(grid).queryByText('$140')).not.toBeInTheDocument()
+
+        const missingPriceDetail = {
+          ...detail,
+          position: {
+            ...detail.position,
+            price: null,
+            currentPrice: null,
+            asOf: TARGET_REPORT_DAY,
+          },
+          targetDossier: {
+            code: canonicalDetail.code,
+            position: {
+              ...detail.position,
+              price: null,
+              currentPrice: null,
+              asOf: TARGET_REPORT_DAY,
+            },
+            targets: [attestedTargetRow(120)],
+          },
+        }
+        rerender(
+          <HoldingDetailPane
+            open
+            detail={missingPriceDetail}
+            portfolioTotalValue={93706.29}
+            onClose={() => {}}
+          />
+        )
+        await waitFor(() =>
+          expect(
+            within(screen.getByTestId('holding-drawer-valuation-grid')).getByText('3.21%')
+          ).toBeInTheDocument()
+        )
+        expect(
+          within(screen.getByTestId('holding-drawer-canonical-position-grid')).queryByText('$140')
+        ).not.toBeInTheDocument()
         expect(screen.queryAllByTestId('holding-target-distance')).toHaveLength(0)
         expect(document.body.textContent).not.toContain('距目標價')
       } finally {

@@ -828,6 +828,29 @@ describe('scripts/server-health-report.mjs', () => {
     expect(result.exitCode).toBe(1)
   })
 
+  it('marks expired fallback morning-note API payloads unhealthy even when ok is true', async () => {
+    const now = new Date('2026-05-14T00:00:00.000Z')
+    const outputDir = await mkdtemp(path.join(os.tmpdir(), 'server-health-morning-stale-'))
+    const morningPayload = {
+      ok: true,
+      status: 'walkback-resolved',
+      snapshotStatus: 'fresh',
+      isFallback: true,
+      resolvedTradingDay: '2026-05-11',
+      note: {
+        format: 'fixed-blocks',
+        blocks: [{ id: 'summary', type: 'summary', text: '2/2 檔有報價。' }],
+      },
+    }
+
+    const result = await runServerHealthReport({
+      ...passingReportOptions(now, outputDir),
+      fetchImpl: createFetch({ morningPayload }),
+    })
+    const check = result.report.checks.find((item) => item.id === 'morning-note-status')
+    expect(check.status).toBe('fail')
+  })
+
   it('notifies when server-health has 3 consecutive failed dated reports', async () => {
     const now = new Date('2026-05-14T00:00:00.000Z')
     const outputDir = await mkdtemp(path.join(os.tmpdir(), 'server-health-streak-3-'))
@@ -1587,5 +1610,144 @@ describe('github-token lane', () => {
   it('header 解不出來 = warn 並附原文（不要靜靜當成沒到期）', async () => {
     const check = await run({ GITHUB_TOKEN: 't' }, async () => ({ ok: true, headers: headersWith('someday soon') }))
     expect(check).toMatchObject({ status: 'warn', details: { reason: 'unparseable_expiry', header: 'someday soon' } })
+  })
+})
+
+describe('fixed-format closing analysis health checks', () => {
+  it('passes local daily-analysis for a fixed-format t1-confirmed report, rejects stuck t0-preliminary & diagnostic/failed, and respects 12/25 & 1/1 holidays', async () => {
+    const localRoot = await mkdtemp(path.join(os.tmpdir(), 'health-fixed-daily-'))
+    const outputDir = await mkdtemp(path.join(os.tmpdir(), 'health-fixed-out-'))
+    try {
+      await writeFile(
+        path.join(localRoot, 'analysis-history-index.json'),
+        JSON.stringify({
+          reports: [
+            {
+              reportFormat: 'fixed',
+              fixedMarketNote: { dataDate: '2026-12-24' },
+              analysisStage: 't1-confirmed',
+              analysisStatus: 'succeeded',
+            },
+          ],
+        })
+      )
+      // On 2026-12-26 morning (day after Christmas holiday 2026-12-25), expected trading day is 2026-12-24
+      const holidayRun = await runServerHealthReport({
+        now: new Date('2026-12-26T00:30:00+08:00'),
+        localRoot,
+        outputDir,
+        writeFiles: false,
+      })
+      const holidayCheck = holidayRun.report.checks.find((c) => c.id === 'daily-analysis')
+      expect(holidayCheck.status).toBe('pass')
+
+      // New Year's Day 2027-01-01 closure -> on 2027-01-02 expected trading day is 2026-12-31
+      await writeFile(
+        path.join(localRoot, 'analysis-history-index.json'),
+        JSON.stringify({
+          reports: [
+            {
+              reportFormat: 'fixed',
+              fixedMarketNote: { dataDate: '2026-12-31' },
+              analysisStage: 't1-confirmed',
+              analysisStatus: 'succeeded',
+            },
+          ],
+        })
+      )
+      const newYearRun = await runServerHealthReport({
+        now: new Date('2027-01-02T00:30:00+08:00'),
+        localRoot,
+        outputDir,
+        writeFiles: false,
+      })
+      const newYearCheck = newYearRun.report.checks.find((c) => c.id === 'daily-analysis')
+      expect(newYearCheck.status).toBe('pass')
+
+      // Stuck at t0-preliminary must fail with explicit 22:55 confirm message
+      await writeFile(
+        path.join(localRoot, 'analysis-history-index.json'),
+        JSON.stringify({
+          reports: [
+            {
+              reportFormat: 'fixed',
+              fixedMarketNote: { dataDate: '2026-12-31' },
+              analysisStage: 't0-preliminary',
+              analysisStatus: 'partial',
+            },
+          ],
+        })
+      )
+      const stuckRun = await runServerHealthReport({
+        now: new Date('2027-01-02T00:30:00+08:00'),
+        localRoot,
+        outputDir,
+        writeFiles: false,
+      })
+      const stuckCheck = stuckRun.report.checks.find((c) => c.id === 'daily-analysis')
+      expect(stuckCheck.status).toBe('fail')
+      expect(stuckCheck.label).toBe('收盤分析停在收盤版，22:55 沒有補成確認版')
+
+      // Stuck with dataCoverage counts must include close/chips counts
+      await writeFile(
+        path.join(localRoot, 'analysis-history-index.json'),
+        JSON.stringify({
+          reports: [
+            {
+              reportFormat: 'fixed',
+              fixedMarketNote: { dataDate: '2026-12-31' },
+              analysisStage: 't0-preliminary',
+              analysisStatus: 'partial',
+              dataCoverage: {
+                closeCoveredCount: 17,
+                closeExpectedCount: 17,
+                chipsCoveredCount: 15,
+                chipsExpectedCount: 16,
+              },
+            },
+          ],
+        })
+      )
+      const stuckWithCountsRun = await runServerHealthReport({
+        now: new Date('2027-01-02T00:30:00+08:00'),
+        localRoot,
+        outputDir,
+        writeFiles: false,
+      })
+      const stuckWithCountsCheck = stuckWithCountsRun.report.checks.find(
+        (c) => c.id === 'daily-analysis'
+      )
+      expect(stuckWithCountsCheck.status).toBe('fail')
+      expect(stuckWithCountsCheck.label).toBe(
+        '收盤分析停在收盤版（收盤 17/17 檔、籌碼 15/16 檔），22:55 沒有補成確認版'
+      )
+
+      // Diagnostic-only report must fail even if date matches
+      await writeFile(
+        path.join(localRoot, 'analysis-history-index.json'),
+        JSON.stringify({
+          reports: [
+            {
+              reportFormat: 'fixed',
+              fixedMarketNote: { dataDate: '2026-12-31' },
+              analysisStage: 't1-confirmed',
+              analysisStatus: 'succeeded',
+              _diagnosticOnly: true,
+            },
+          ],
+        })
+      )
+      const diagRun = await runServerHealthReport({
+        now: new Date('2027-01-02T00:30:00+08:00'),
+        localRoot,
+        outputDir,
+        writeFiles: false,
+      })
+      const diagCheck = diagRun.report.checks.find((c) => c.id === 'daily-analysis')
+      expect(diagCheck.status).toBe('fail')
+    } finally {
+      await rm(localRoot, { recursive: true, force: true })
+      await rm(outputDir, { recursive: true, force: true })
+    }
   })
 })

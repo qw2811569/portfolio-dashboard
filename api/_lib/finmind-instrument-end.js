@@ -44,7 +44,10 @@ export function createInstrumentEvidenceLookup(codes, day) {
         requireComplete: true,
         timeoutMs: key === 'warrantSummary' ? 90000 : 8000,
       }).catch(() => [])
-      snapshots.set(key, rows.filter((row) => wanted.has(row?.stock_id)))
+      snapshots.set(
+        key,
+        rows.filter((row) => wanted.has(row?.stock_id))
+      )
     }
     return snapshots.get(key).filter((row) => row.stock_id === code)
   }
@@ -102,7 +105,7 @@ export function createInstrumentEvidenceLookup(codes, day) {
     if (!isCalendarDate(lastPriceDay) || lastPriceDay >= day) return null
     let key
     let evidence
-    if (warrantRows || /^\d{5}[0-9A-Z]$/.test(code)) {
+    if (warrantRows || (/^\d{5}[0-9A-Z]$/.test(code) && !/^00/.test(code))) {
       key = 'warrantSummary'
       evidence = warrantEnd(warrantRows ?? (await matching(key, code)), lastPriceDay, day)
     } else if (/^\d{4}$/.test(code)) {
@@ -114,7 +117,8 @@ export function createInstrumentEvidenceLookup(codes, day) {
       if (delistingDate <= lastPriceDay || delistingDate >= day) return null
       // A transfer or relisting can keep the same code on another market.
       const listings = await matching('stockInfo', code)
-      if (listings.some((row) => !isCalendarDate(row.date) || row.date >= delistingDate)) return null
+      if (listings.some((row) => !isCalendarDate(row.date) || row.date >= delistingDate))
+        return null
       if (!listings.some((row) => row.date >= lastPriceDay)) return null
       evidence = { delistingDate }
     }

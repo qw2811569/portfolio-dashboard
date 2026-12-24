@@ -13,18 +13,25 @@ import {
 } from '../constants.js'
 import { API_ENDPOINTS } from '../lib/apiEndpoints.js'
 import { APP_TOAST_MESSAGES } from '../lib/appMessages.js'
+import { getTaipeiClock, normalizeTradingDayKey } from '../lib/datetime.js'
+import { resolveLastTradingDayKey } from '../lib/market.js'
 import { createDataError, normalizeDataError } from '../lib/dataError.js'
 import { INIT_HOLDINGS, STOCK_META } from '../seedData.js'
 import { isSeedFallbackHoldings } from '../lib/portfolioUtils.js'
 import { normalizeWatchlist } from '../lib/watchlistUtils.js'
 import { readStoredWatchlist } from '../lib/watchlistSync.js'
+import { isSameDailyReportVersion } from '../lib/dailyReportContract.js'
 import { resolveRuntimeDailyReport } from '../lib/dailyReportRuntimeSelection.js'
 import {
   adoptCloudHoldingsLocally,
+  clearConflictCloudHoldings,
+  consumeImmediateHoldingsCloudSave,
   isHoldingsSyncPortfolioCurrent,
   markHoldingsSyncDirty,
   overwriteCloudHoldingsWithLocal,
+  publishHoldingsCloudSyncStatus,
   readHoldingsSyncMeta,
+  registerHoldingsCloudSaveRuntime,
   saveVersionedHoldings,
   stableHashHoldingsForCloudSync,
 } from '../lib/holdingsSync.js'
@@ -39,6 +46,9 @@ import {
 } from '../lib/localStorageCrypto.js'
 import { useTrackedStocksSync } from './useTrackedStocksSync.js'
 import { createImportEpochFetch } from './useBackupImportPause.js'
+
+const POST_CLOSING_REPORT_MINUTES = 22 * 60 + 35
+const POST_CLOSING_ANALYSIS_SYNC_TTL = 1000 * 60
 
 function mergeResearchHistory(existingReports, incomingReports) {
   return [...(existingReports || []), ...(incomingReports || [])]
@@ -146,6 +156,7 @@ export function usePortfolioPersistence({
 }) {
   const activePortfolioIdRef = useRef(activePortfolioId)
   activePortfolioIdRef.current = activePortfolioId
+  const lastAnalysisAttemptAtRef = useRef(0)
 
   useTrackedStocksSync({
     activePortfolioId,
@@ -254,14 +265,22 @@ export function usePortfolioPersistence({
     [cloudSyncStateRef, emitSaved, writeSyncAt]
   )
 
+  const latestHoldingsRef = useRef(holdings)
+  latestHoldingsRef.current = holdings
+  const holdingsSaveSeqRef = useRef(0)
+
   const scheduleHoldingsCloudSave = useCallback(
-    (data) => {
-      if (!cloudSyncStateRef.current.enabled) return
+    (data, { immediate = false } = {}) => {
+      if (!cloudSyncStateRef.current.enabled) {
+        if (immediate) publishHoldingsCloudSyncStatus(activePortfolioId, 'local-only')
+        return
+      }
 
       clearTimeout(cloudSaveTimersRef.current['save-holdings'])
       const epoch = captureImportEpoch()
-      cloudSaveTimersRef.current['save-holdings'] = setTimeout(async () => {
-        if (!isImportEpochCurrent(epoch)) return
+      const saveSeq = ++holdingsSaveSeqRef.current
+      const runSave = async () => {
+        if (!isImportEpochCurrent(epoch) || saveSeq !== holdingsSaveSeqRef.current) return
         // #1527 F6: finish the captured portfolio's save, but project its metadata and
         // receipt only while that portfolio is on screen (including a return to it).
         // The owner changes identity synchronously when navigation begins, before
@@ -269,8 +288,10 @@ export function usePortfolioPersistence({
         const currentMeta = readHoldingsSyncMeta(activePortfolioId)
         if (currentMeta?.conflict) {
           applyHoldingsSyncMeta(currentMeta)
+          publishHoldingsCloudSyncStatus(activePortfolioId, 'blocked')
           return
         }
+        publishHoldingsCloudSyncStatus(activePortfolioId, 'saving')
         // The helper awaits a load before it may save, and commits meta after the reply;
         // the same epoch gates the actual send and every commit.
         const result = await saveVersionedHoldings({
@@ -280,13 +301,21 @@ export function usePortfolioPersistence({
           fetchImpl: createImportEpochFetch(backupImportPause, epoch),
           canCommit: () => isImportEpochCurrent(epoch),
         })
-        if (
-          (result.status === 'saved' || result.status === 'clean') &&
-          isImportEpochCurrent(epoch) &&
-          isCurrentHoldingsSyncPortfolio()
-        )
-          markCloudSyncCompleted()
-      }, CLOUD_SAVE_DEBOUNCE)
+        if (!isImportEpochCurrent(epoch) || saveSeq !== holdingsSaveSeqRef.current) return
+        if (result?.status === 'saved' || result?.status === 'clean') {
+          publishHoldingsCloudSyncStatus(activePortfolioId, 'saved')
+          if (isCurrentHoldingsSyncPortfolio()) markCloudSyncCompleted()
+        } else if (result?.status === 'conflict') {
+          publishHoldingsCloudSyncStatus(activePortfolioId, 'blocked')
+        } else if (result?.status !== 'superseded') {
+          publishHoldingsCloudSyncStatus(activePortfolioId, 'failed')
+        }
+      }
+      if (immediate) {
+        void runSave()
+        return
+      }
+      cloudSaveTimersRef.current['save-holdings'] = setTimeout(runSave, CLOUD_SAVE_DEBOUNCE)
     },
     [
       activePortfolioId,
@@ -299,6 +328,19 @@ export function usePortfolioPersistence({
       isImportEpochCurrent,
       markCloudSyncCompleted,
     ]
+  )
+
+  useEffect(
+    () =>
+      registerHoldingsCloudSaveRuntime(activePortfolioId, {
+        isCloudEnabled: () => Boolean(cloudSyncStateRef.current.enabled),
+        retry: () => {
+          if (Array.isArray(latestHoldingsRef.current)) {
+            scheduleHoldingsCloudSave(latestHoldingsRef.current, { immediate: true })
+          }
+        },
+      }),
+    [activePortfolioId, cloudSyncStateRef, scheduleHoldingsCloudSave]
   )
 
   // Cloud-sync baseline per-portfolio. Suppresses redundant `save-holdings` POSTs
@@ -320,6 +362,7 @@ export function usePortfolioPersistence({
     const currentHash = stableHashHoldingsForCloudSync(holdings)
     const syncMeta = readHoldingsSyncMeta(activePortfolioId)
     const baseline = baselineMap.get(activePortfolioId)
+    const immediate = consumeImmediateHoldingsCloudSave(activePortfolioId)
 
     if (syncMeta?.conflict) setHoldingsSyncConflict(syncMeta.conflict)
 
@@ -332,39 +375,43 @@ export function usePortfolioPersistence({
       baselineMap.set(activePortfolioId, currentHash)
       setHoldingsSyncConflict(null)
       savePortfolioData(activePortfolioId, PORTFOLIO_ALIAS_TO_SUFFIX.holdings, holdings)
+      if (immediate) publishHoldingsCloudSyncStatus(activePortfolioId, 'saved')
       return
     }
 
-    if (Array.isArray(holdings) && holdings.length === 0) {
-      // Capture empty baseline so that the user adding their first holding from
-      // an empty portfolio is recognized as a mutation (not first hydration).
+    if (!immediate) {
+      if (Array.isArray(holdings) && holdings.length === 0) {
+        // Capture empty baseline so that the user adding their first holding from
+        // an empty portfolio is recognized as a mutation (not first hydration).
+        if (baseline === undefined) {
+          baselineMap.set(activePortfolioId, currentHash)
+          savePortfolioData(activePortfolioId, PORTFOLIO_ALIAS_TO_SUFFIX.holdings, holdings)
+          if (syncMeta?.dirty && !syncMeta.conflict) scheduleHoldingsCloudSave(holdings)
+          return
+        }
+      }
+
       if (baseline === undefined) {
+        // First holdings observed for this portfolio in this session → capture
+        // baseline and skip cloud save. Real user mutations will diverge from
+        // this hash and trigger save below.
         baselineMap.set(activePortfolioId, currentHash)
         savePortfolioData(activePortfolioId, PORTFOLIO_ALIAS_TO_SUFFIX.holdings, holdings)
         if (syncMeta?.dirty && !syncMeta.conflict) scheduleHoldingsCloudSave(holdings)
         return
       }
-    }
-
-    if (baseline === undefined) {
-      // First holdings observed for this portfolio in this session → capture
-      // baseline and skip cloud save. Real user mutations will diverge from
-      // this hash and trigger save below.
-      baselineMap.set(activePortfolioId, currentHash)
-      savePortfolioData(activePortfolioId, PORTFOLIO_ALIAS_TO_SUFFIX.holdings, holdings)
-      if (syncMeta?.dirty && !syncMeta.conflict) scheduleHoldingsCloudSave(holdings)
-      return
-    }
-    if (baseline === currentHash) {
-      savePortfolioData(activePortfolioId, PORTFOLIO_ALIAS_TO_SUFFIX.holdings, holdings)
-      return
+      if (baseline === currentHash) {
+        savePortfolioData(activePortfolioId, PORTFOLIO_ALIAS_TO_SUFFIX.holdings, holdings)
+        return
+      }
     }
 
     baselineMap.set(activePortfolioId, currentHash)
     const dirtyMeta = markHoldingsSyncDirty(activePortfolioId, holdings)
     setHoldingsSyncConflict(dirtyMeta.conflict)
     savePortfolioData(activePortfolioId, PORTFOLIO_ALIAS_TO_SUFFIX.holdings, holdings)
-    if (!dirtyMeta.conflict) scheduleHoldingsCloudSave(holdings)
+    if (!dirtyMeta.conflict) scheduleHoldingsCloudSave(holdings, { immediate })
+    else if (immediate) publishHoldingsCloudSyncStatus(activePortfolioId, 'blocked')
   }, [
     readingsOwner,
     activePortfolioId,
@@ -648,7 +695,7 @@ export function usePortfolioPersistence({
         if (
           typeof setDailyReport === 'function' &&
           nextDailyReport &&
-          nextDailyReport.id !== dailyReport?.id
+          !isSameDailyReportVersion(nextDailyReport, dailyReport)
         ) {
           setDailyReport(nextDailyReport)
         }
@@ -811,13 +858,38 @@ export function usePortfolioPersistence({
 
   useEffect(() => {
     const lastAnalysisSyncAt = readSyncAt('pf-analysis-cloud-sync-at')
+    const nowMs = Date.now()
+    const reportEntries = [dailyReport, ...(Array.isArray(analysisHistory) ? analysisHistory : [])]
+    const latestReportDay = reportEntries
+      .map((entry) =>
+        normalizeTradingDayKey(entry?.marketDate || entry?.displayDate || entry?.date)
+      )
+      .filter(Boolean)
+      .sort()
+      .at(-1)
+    const clock = getTaipeiClock(new Date(nowMs))
+    const lastTradingDay = resolveLastTradingDayKey(clock.marketDate)
+    const waitingForClosingReport = Boolean(
+      lastTradingDay &&
+      latestReportDay !== lastTradingDay &&
+      clock.minutes >= POST_CLOSING_REPORT_MINUTES
+    )
+    const lastCheckAt = waitingForClosingReport
+      ? Math.max(lastAnalysisSyncAt || 0, lastAnalysisAttemptAtRef.current || 0)
+      : lastAnalysisSyncAt || 0
+    const analysisSyncTtl = waitingForClosingReport
+      ? POST_CLOSING_ANALYSIS_SYNC_TTL
+      : CLOUD_SYNC_TTL
     const shouldFetchAnalysis =
       canUseCloud &&
       (tab === 'daily' || tab === 'log') &&
-      (!lastAnalysisSyncAt || Date.now() - lastAnalysisSyncAt > CLOUD_SYNC_TTL)
+      (!lastCheckAt || nowMs - lastCheckAt > analysisSyncTtl)
     if (!shouldFetchAnalysis) return undefined
+    const prevAttemptAt = lastAnalysisAttemptAtRef.current
+    lastAnalysisAttemptAtRef.current = nowMs
 
     let active = true
+    let settled = false
     const controller = typeof AbortController === 'function' ? new AbortController() : null
 
     const token = readingsOwner?.begin(activePortfolioId, ['analysisHistory'], {
@@ -833,6 +905,7 @@ export function usePortfolioPersistence({
       'analysis history sync failed'
     )
       .then((data) => {
+        if (active) settled = true
         if (!active || (token && !readingsOwner.isCurrent(token, 'analysisHistory'))) return
         if (
           token &&
@@ -845,6 +918,13 @@ export function usePortfolioPersistence({
               readingsOwner.getPortfolio(activePortfolioId).fields.analysisHistory
             )
           )
+          return
+        }
+        if (!Array.isArray(data?.history)) {
+          // Malformed cloud history payload must never overwrite local analysis-history-v1.
+          setAnalysisHistory((prev) => (Array.isArray(prev) ? prev : []))
+          setAnalysisHistoryStatus(buildHistorySyncStatus('success'))
+          writeSyncAt('pf-analysis-cloud-sync-at', Date.now())
           return
         }
         const historyRows = ensureArray(data?.history)
@@ -865,7 +945,7 @@ export function usePortfolioPersistence({
             history: projectedHistory,
             normalizeDailyReportEntry,
           })
-          if (nextDailyReport && nextDailyReport.id !== dailyReport?.id) {
+          if (nextDailyReport && !isSameDailyReportVersion(nextDailyReport, dailyReport)) {
             savePortfolioData(
               activePortfolioId,
               PORTFOLIO_ALIAS_TO_SUFFIX.dailyReport,
@@ -877,16 +957,14 @@ export function usePortfolioPersistence({
           }
           return projectedHistory
         }
+        persistProjectedHistory(uniqueHistory)
         if (token) {
           // Commit the accepted value synchronously; a later React updater must not
           // write an old request after an edit or a portfolio navigation.
-          persistProjectedHistory(uniqueHistory)
           setAnalysisHistory(uniqueHistory)
         } else {
           setAnalysisHistory((prev) =>
-            persistProjectedHistory(
-              normalizeAnalysisHistoryEntries([...(prev || []), ...historyRows])
-            )
+            normalizeAnalysisHistoryEntries([...(prev || []), ...historyRows])
           )
         }
         setAnalysisHistoryStatus(
@@ -899,6 +977,7 @@ export function usePortfolioPersistence({
         writeSyncAt('pf-analysis-cloud-sync-at', Date.now())
       })
       .catch((error) => {
+        if (active && error?.name !== 'AbortError') settled = true
         if (token)
           readingsOwner.fail(
             token,
@@ -920,6 +999,9 @@ export function usePortfolioPersistence({
 
     return () => {
       active = false
+      if (!settled && lastAnalysisAttemptAtRef.current === nowMs) {
+        lastAnalysisAttemptAtRef.current = prevAttemptAt
+      }
       if (token) readingsOwner.fail(token, 'aborted')
       controller?.abort()
     }
@@ -1125,6 +1207,7 @@ export function usePortfolioPersistence({
   ])
 
   const adoptCloudHoldings = useCallback(async () => {
+    const actionSeq = ++holdingsSaveSeqRef.current
     const token = readingsOwner?.begin(activePortfolioId, ['holdings'], {
       foreground: true,
       activatePortfolio: false,
@@ -1143,10 +1226,16 @@ export function usePortfolioPersistence({
     if (token && result.status !== 'adopted') readingsOwner.fail(token, result.status)
     if (result.status === 'adopted') {
       // Explicit adoption replaces the prior selection like a user edit; tagged seed stays failed.
+      clearConflictCloudHoldings(activePortfolioId)
       if (token && !readingsOwner.edit(activePortfolioId, 'holdings', result.holdings))
         return { status: 'superseded' }
       setHoldings(result.holdings)
+      if (actionSeq === holdingsSaveSeqRef.current) {
+        publishHoldingsCloudSyncStatus(activePortfolioId, 'adopted')
+      }
       markCloudSyncCompleted('已採用雲端持倉')
+    } else if (result.status === 'deferred' && actionSeq === holdingsSaveSeqRef.current) {
+      publishHoldingsCloudSyncStatus(activePortfolioId, 'failed')
     }
     return result
   }, [
@@ -1168,9 +1257,12 @@ export function usePortfolioPersistence({
       emitSaved(APP_TOAST_MESSAGES.importPausedActionBlocked, STATUS_MESSAGE_TIMEOUT_MS.NOTICE)
       return { status: 'superseded' }
     }
+    const sentHoldings = ensureArray(holdings)
+    const sentHash = stableHashHoldingsForCloudSync(sentHoldings)
+    const actionSeq = ++holdingsSaveSeqRef.current
     const result = await overwriteCloudHoldingsWithLocal({
       portfolioId: activePortfolioId,
-      holdings: ensureArray(holdings),
+      holdings: sentHoldings,
       onMetaChange: applyHoldingsSyncMeta,
       fetchImpl: createImportEpochFetch(backupImportPause, epoch),
       canCommit: () => isImportEpochCurrent(epoch),
@@ -1182,11 +1274,28 @@ export function usePortfolioPersistence({
       )
       return result
     }
-    if (
-      (result.status === 'saved' || result.status === 'clean') &&
-      isCurrentHoldingsSyncPortfolio()
-    ) {
-      markCloudSyncCompleted('已用本機持倉更新雲端')
+    if (result.status === 'saved' || result.status === 'clean') {
+      const currentHoldings = ensureArray(latestHoldingsRef.current)
+      const hasNewerLocalHoldings =
+        isCurrentHoldingsSyncPortfolio() &&
+        stableHashHoldingsForCloudSync(currentHoldings) !== sentHash
+      if (hasNewerLocalHoldings) {
+        clearConflictCloudHoldings(activePortfolioId)
+        markHoldingsSyncDirty(activePortfolioId, currentHoldings)
+        scheduleHoldingsCloudSave(currentHoldings, { immediate: true })
+        return result
+      }
+      if (actionSeq === holdingsSaveSeqRef.current) {
+        publishHoldingsCloudSyncStatus(activePortfolioId, 'saved')
+      }
+      if (isCurrentHoldingsSyncPortfolio()) {
+        clearConflictCloudHoldings(activePortfolioId)
+        markCloudSyncCompleted('已用本機持倉更新雲端')
+      }
+    } else if (result.status === 'conflict' && actionSeq === holdingsSaveSeqRef.current) {
+      publishHoldingsCloudSyncStatus(activePortfolioId, 'blocked')
+    } else if (result.status === 'deferred' && actionSeq === holdingsSaveSeqRef.current) {
+      publishHoldingsCloudSyncStatus(activePortfolioId, 'failed')
     }
     return result
   }, [
@@ -1199,6 +1308,7 @@ export function usePortfolioPersistence({
     isImportEpochCurrent,
     isCurrentHoldingsSyncPortfolio,
     markCloudSyncCompleted,
+    scheduleHoldingsCloudSave,
   ])
 
   useEffect(
@@ -1212,6 +1322,5 @@ export function usePortfolioPersistence({
     persistTargetTransaction,
     adoptCloudHoldings,
     overwriteCloudWithLocal,
-    saveManuallyMergedHoldings: overwriteCloudWithLocal,
   }
 }

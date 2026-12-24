@@ -282,7 +282,7 @@ function TimelineMarker({ event, onHover, onLeave, onClick }) {
   )
 }
 
-function EmptyTimelineState({ eventCount = 0 }) {
+function EmptyTimelineState({ eventCount = 0, loading = false }) {
   const hasEvents = eventCount > 0
 
   return h(
@@ -299,7 +299,11 @@ function EmptyTimelineState({ eventCount = 0 }) {
       'div',
       // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
       { style: { fontSize: 12, fontWeight: 600, color: C.text, marginBottom: 4 } },
-      hasEvents ? `事件清單仍有 ${eventCount} 件待查看` : '接下來 30 天無重大事件'
+      hasEvents
+        ? `事件清單仍有 ${eventCount} 件待查看`
+        : loading
+          ? '事件載入中'
+          : '清單裡沒有接下來 30 天的事件'
     ),
     h(
       'div',
@@ -307,12 +311,14 @@ function EmptyTimelineState({ eventCount = 0 }) {
       { style: { fontSize: 12, color: C.textSec, lineHeight: 1.7 } },
       hasEvents
         ? '這些事件落在時間軸 30 天視窗之外；下方清單仍會顯示完整事件卡。'
-        : '清單仍保留完整事件紀錄；時間軸只顯示今天前後 30 天內的重點視窗。'
+        : loading
+          ? '正在讀取行事曆與公告資料。'
+          : '時間軸只顯示今天前後 30 天內的事件。'
     )
   )
 }
 
-export function EventsTimeline({ events = [], summaryCount, holdingCodes = [] }) {
+export function EventsTimeline({ events = [], summaryCount, holdingCodes = [], loading = false }) {
   const [hoveredEvent, setHoveredEvent] = useState(null)
   const [expandedGroupKey, setExpandedGroupKey] = useState('')
 
@@ -339,10 +345,11 @@ export function EventsTimeline({ events = [], summaryCount, holdingCodes = [] })
   }
 
   if (timelineGroups.length === 0) {
-    const eventCount = toNullableNumber(summaryCount) != null
-      ? Math.max(0, Number(summaryCount))
-      : (Array.isArray(events) ? events : []).length
-    return h(EmptyTimelineState, { eventCount })
+    const eventCount =
+      toNullableNumber(summaryCount) != null
+        ? Math.max(0, Number(summaryCount))
+        : (Array.isArray(events) ? events : []).length
+    return h(EmptyTimelineState, { eventCount, loading })
   }
 
   return h(

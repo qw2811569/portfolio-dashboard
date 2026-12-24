@@ -7,11 +7,13 @@ import {
   OVERVIEW_VIEW_MODE,
   PORTFOLIOS_KEY,
   ACTIVE_PORTFOLIO_KEY,
+  POST_CLOSE_SYNC_MINUTES,
   STATUS_MESSAGE_TIMEOUT_MS,
   VIEW_MODE_KEY,
   PORTFOLIO_STORAGE_FIELDS,
   PORTFOLIO_VIEW_MODE,
 } from '../constants.js'
+import { getTaipeiClock } from '../lib/datetime.js'
 import {
   todayStorageDate,
   pfKey,
@@ -79,6 +81,7 @@ function createPortfolioDeleteState() {
  *   activePortfolioNotes?: Record<string, any>,
  *   marketPriceCache?: any,
  *   marketPriceSync?: any,
+ *   runtimeTaipeiClock?: { marketDate?: string, minutes?: number } | null,
  *   flushCurrentPortfolio?: (portfolioId?: string) => Promise<any>,
  *   restoreTabForPortfolio?: (portfolioId: string) => void,
  *   resetTransientUiState?: (opts?: { resetTab?: boolean }) => void,
@@ -100,6 +103,7 @@ export const usePortfolioManagement = ({
   activePortfolioNotes = {},
   marketPriceCache = null,
   marketPriceSync = null,
+  runtimeTaipeiClock = null,
   flushCurrentPortfolio = async () => {},
   restoreTabForPortfolio = () => {},
   resetTransientUiState = () => {},
@@ -182,13 +186,33 @@ export const usePortfolioManagement = ({
   /**
    * Calculate portfolio summaries with metrics
    */
+  const activeTaipeiClock =
+    runtimeTaipeiClock && typeof runtimeTaipeiClock === 'object'
+      ? runtimeTaipeiClock
+      : getTaipeiClock(new Date())
+  const valuationClockDay = activeTaipeiClock?.marketDate || null
+  const valuationClockAfterClose =
+    typeof activeTaipeiClock?.minutes === 'number'
+      ? activeTaipeiClock.minutes >= POST_CLOSE_SYNC_MINUTES
+      : null
+  const valuationClock = useMemo(
+    () =>
+      valuationClockDay && valuationClockAfterClose != null
+        ? {
+            marketDate: valuationClockDay,
+            minutes: valuationClockAfterClose ? POST_CLOSE_SYNC_MINUTES : 0,
+          }
+        : null,
+    [valuationClockDay, valuationClockAfterClose]
+  )
+
   const portfolioSummaries = useMemo(() => {
     if (!portfolios) return []
     return portfolios.map((portfolio) => {
       const snapshot = getPortfolioSnapshot(portfolio.id)
       const rows = snapshot.holdings
       const holdingCount = Array.isArray(rows) ? rows.length : 0
-      const aggregate = readDayValuation(rows, marketPriceCache, marketPriceSync)
+      const aggregate = readDayValuation(rows, marketPriceCache, marketPriceSync, valuationClock)
       return {
         ...portfolio,
         holdingCount,
@@ -203,7 +227,7 @@ export const usePortfolioManagement = ({
         hasIncompleteMetrics: aggregate.hasIncompleteMetrics,
       }
     })
-  }, [portfolios, getPortfolioSnapshot, marketPriceCache, marketPriceSync])
+  }, [portfolios, getPortfolioSnapshot, marketPriceCache, marketPriceSync, valuationClock])
 
   /**
    * Switch to a different portfolio

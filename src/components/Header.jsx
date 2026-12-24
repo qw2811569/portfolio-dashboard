@@ -385,6 +385,14 @@ export default function Header(props) {
             h(
               'span',
               {
+                className: 'header-headline-meta',
+                'data-testid': 'header-portfolio-pnl-label',
+              },
+              '帳面累積損益'
+            ),
+            h(
+              'span',
+              {
                 'data-testid': 'header-portfolio-pnl-money',
                 className: 'header-headline-number',
                 style: { color: headlineColor(money, 2) },
@@ -1485,7 +1493,7 @@ export default function Header(props) {
                   'div',
                   // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
                   { style: { fontSize: 12, color: C.textMute, marginTop: 4 } },
-                  `${portfolio.holdingCount} 檔 · 近期事件 ${portfolio.pendingEvents?.length || 0} 件 · 報酬 ${formatPortfolioReturnPct(portfolio)}`,
+                  `${portfolio.holdingCount} 檔 · 近期事件 ${Array.isArray(portfolio.pendingEvents) ? portfolio.pendingEvents.filter((event) => event?.recordType !== 'news').length : 0} 件 · 報酬 ${formatPortfolioReturnPct(portfolio)}`,
                   portfolio.missingPriceCount > 0
                     ? `（${formatLeftOutNote(portfolio.missingPriceCount)}）`
                     : null

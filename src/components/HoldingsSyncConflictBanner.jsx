@@ -3,12 +3,24 @@
 import { useState } from 'react'
 import { C, alpha } from '../theme.js'
 
+const qtyFormatter = new Intl.NumberFormat('en-US')
+
+/** @param {number | null | undefined} qty */
+function formatQty(qty) {
+  return qty == null ? '?' : qtyFormatter.format(qty)
+}
+
+/** @param {Array<{ code?: string, name?: string, qty?: number | null }>} items @param {number} more */
+function formatHoldingBucket(items, more) {
+  const names = items.map((item) => `${item.name || item.code} ${formatQty(item.qty)} 股`)
+  return more > 0 ? `${names.join('、')}，還有 ${more} 檔` : names.join('、')
+}
+
 /** @param {Record<string, any>} props */
 export function HoldingsSyncConflictBanner({
   conflict,
   adoptCloudHoldings,
   overwriteCloudWithLocal,
-  saveManuallyMergedHoldings,
 }) {
   const [busyAction, setBusyAction] = useState('')
   const [actionError, setActionError] = useState('')
@@ -32,23 +44,63 @@ export function HoldingsSyncConflictBanner({
   }
 
   const isMigration = conflict.kind === 'migration'
-  const actions = [
-    {
-      key: 'cloud',
-      label: '採用雲端',
-      action: adoptCloudHoldings,
-    },
-    {
-      key: 'local',
-      label: '以本機覆寫',
-      action: overwriteCloudWithLocal,
-    },
-    {
-      key: 'merge',
-      label: '手動合併後儲存',
-      action: saveManuallyMergedHoldings,
-    },
-  ]
+  const isShrink = conflict.kind === 'shrink'
+  const shrinkTitle =
+    conflict.localCount === 0
+      ? '這次會把持股清空，先擋下來等你確認'
+      : `這次會把主機的持股從 ${conflict.cloudCount ?? '?'} 檔改成 ${conflict.localCount ?? '?'} 檔，先擋下來等你確認`
+  const cloudLabel = isShrink ? '改回主機的' : '採用雲端'
+  const localLabel = isShrink ? '確定存到主機' : '以本機覆寫'
+  const actions = isShrink
+    ? [
+        {
+          key: 'local',
+          label: localLabel,
+          action: overwriteCloudWithLocal,
+        },
+        {
+          key: 'cloud',
+          label: cloudLabel,
+          action: adoptCloudHoldings,
+        },
+      ]
+    : [
+        {
+          key: 'cloud',
+          label: cloudLabel,
+          action: adoptCloudHoldings,
+        },
+        {
+          key: 'local',
+          label: localLabel,
+          action: overwriteCloudWithLocal,
+        },
+      ]
+
+  const diffIncomplete = conflict.diffIncomplete === true
+  const diff =
+    !diffIncomplete && conflict.diff && typeof conflict.diff === 'object' ? conflict.diff : null
+  const diffLines = []
+  if (diff) {
+    if (Array.isArray(diff.localOnly) && diff.localOnly.length > 0) {
+      diffLines.push(
+        `按「${cloudLabel}」，這台的 ${formatHoldingBucket(diff.localOnly, diff.localOnlyMore || 0)} 會不見。`
+      )
+    }
+    if (Array.isArray(diff.cloudOnly) && diff.cloudOnly.length > 0) {
+      diffLines.push(
+        `按「${localLabel}」，主機的 ${formatHoldingBucket(diff.cloudOnly, diff.cloudOnlyMore || 0)} 會不見。`
+      )
+    }
+    if (Array.isArray(diff.qtyChanged) && diff.qtyChanged.length > 0) {
+      const items = diff.qtyChanged.map(
+        (item) =>
+          `${item.name || item.code}（這台 ${formatQty(item.localQty)} 股／主機 ${formatQty(item.cloudQty)} 股）`
+      )
+      const tail = diff.qtyChangedMore > 0 ? `，還有 ${diff.qtyChangedMore} 檔` : ''
+      diffLines.push(`兩邊股數不同：${items.join('、')}${tail}。`)
+    }
+  }
 
   return (
     <section
@@ -72,18 +124,43 @@ export function HoldingsSyncConflictBanner({
       >
         <div>
           <div className="holdings-sync-conflict-title">
-            {isMigration ? '本機與雲端持倉第一次同步時不同' : '本機與雲端持倉同時有變更'}
+            {isShrink
+              ? shrinkTitle
+              : isMigration
+                ? '本機與雲端持倉第一次同步時不同'
+                : '本機與雲端持倉同時有變更'}
           </div>
           <div className="holdings-sync-conflict-copy" style={{ color: C.textSec }}>
-            系統沒有覆寫或自動合併任何一邊。你可以採用雲端、明確用本機覆寫，或先在持倉頁整理好內容再儲存。
+            {isShrink
+              ? '這是主動刪減部位觸發的安全確認，不是另一台同時修改。'
+              : '系統沒有覆寫或自動合併任何一邊。請確認差異後選擇採用雲端或以本機覆寫。'}
           </div>
+          {diffIncomplete ? (
+            <div
+              className="holdings-sync-conflict-diff-incomplete"
+              data-testid="holdings-sync-conflict-incomplete"
+              style={{ marginTop: 6, color: C.textSec }}
+            >
+              清單可能不完整
+            </div>
+          ) : diffLines.length > 0 ? (
+            <ul
+              className="holdings-sync-conflict-diff"
+              data-testid="holdings-sync-conflict-diff"
+              style={{ margin: '6px 0 0', paddingLeft: 18, color: C.textSec }}
+            >
+              {diffLines.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          ) : null}
           {actionError ? (
             <div
               className="holdings-sync-conflict-error"
               data-testid="holdings-sync-conflict-error"
             >
               {/* safe-error-render: controlled friendly copy set only via setActionError() above (never a raw exception/message) */}
-            {actionError}
+              {actionError}
             </div>
           ) : null}
         </div>

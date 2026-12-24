@@ -1,4 +1,5 @@
 // @ts-check
+import { hasDayQuote } from './dayValuation.js'
 import { resolveOperationalTarget } from './targetConsensus.js'
 import { readTargetEligibility, targetCompositionLabel } from './targetEligibility.js'
 /**
@@ -186,6 +187,7 @@ function detectBrokenThesis(holding, dossier, weight) {
  * @param {number} weight
  */
 function detectTargetBreach(holding, dossier, weight) {
+  if (!hasDayQuote(holding)) return null
   const price = toNullableNumber(holding?.price ?? dossier?.price)
   if (price == null) return null
   const selected = resolveOperationalTarget(holding, dossier || {})

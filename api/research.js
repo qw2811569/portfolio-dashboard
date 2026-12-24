@@ -1,5 +1,11 @@
 import { summarizeQualifiedTargetsForPrompt } from '../src/lib/targetConsensus.js'
 import { resolveOperationalTarget } from '../src/lib/targetConsensus.js'
+import {
+  formatStatisticNumber,
+  readTargetEligibility,
+  targetCompositionLabel,
+  targetConsensusLabel,
+} from '../src/lib/targetEligibility.js'
 import { withApiAuth } from './_lib/auth-middleware.js'
 // Vercel Serverless Function — AutoResearch 自主進化系統
 // 借鑒 karpathy/autoresearch：AI 自主多輪迭代，累積進化
@@ -24,7 +30,7 @@ import { loadSharedResearchPacket, selectSharedResearchRecords } from './_lib/sh
 import { formatTaipeiDate } from '../src/lib/datetime.js'
 import { normalizeStrategyBrain } from '../src/lib/brainRuntime.js'
 import { buildKnowledgeEvolutionProposal } from '../src/lib/knowledgeEvolutionRuntime.js'
-import { toNullableNumber } from '../src/lib/numericUtils.js'
+import { parseFormattedNumber, toNullableNumber } from '../src/lib/numericUtils.js'
 import { buildCompactKnowledgeContext, buildKnowledgeContext } from '../src/lib/knowledgeBase.js'
 import { buildKnowledgeDataAvailability } from '../src/lib/knowledgeAvailability.js'
 import {
@@ -48,6 +54,8 @@ import { findPromptInjectionInSlices } from '../src/lib/promptInjectionGuard.js'
 import {
   formatUnitCostForText,
   hasMissingHoldingCost,
+  INVALID_QTY_PROMPT_NOTE,
+  isInvalidQtyLike,
   isMissingPriceLike,
   isZeroCostHolding,
   MISSING_COST_PROMPT_NOTE,
@@ -212,7 +220,60 @@ function formatPromptCost(value) {
 // model does not read the research run's date as the price's date (#1105).
 const PRICE_BASIS_PROMPT_NOTE = '【部位價格由請求端提供·截至日未知】'
 
-function formatStockPnlSummary(s) {
+export function formatPromptHoldingQty(position) {
+  if (isInvalidQtyLike(position)) return '股數 讀不到'
+  const qty = parseFormattedNumber(position?.qty)
+  return `股數 ${formatPromptNumber(qty, 0)}`
+}
+
+export function formatDossierPositionLine(position) {
+  const safePosition = position && typeof position === 'object' ? position : {}
+  const qtyText = formatPromptHoldingQty(safePosition)
+  if (isInvalidQtyLike(safePosition)) {
+    const priceNum = parseFormattedNumber(safePosition.price)
+    const hasPrice = priceNum != null && priceNum > 0
+    const priceText = hasPrice ? formatPromptNumber(priceNum) : '無收盤價'
+    const costNum = parseFormattedNumber(safePosition.cost)
+    const costText = costNum == null ? '資料缺失' : formatPromptCost(costNum)
+    const basisNote = hasPrice ? ` | ${PRICE_BASIS_PROMPT_NOTE}` : ''
+    return `持倉：${safePosition.type || '股票'} | 現價 ${priceText} 成本 ${costText} | 累計 無法計算 | ${INVALID_QTY_PROMPT_NOTE} | ${qtyText}${basisNote}`
+  }
+  if (isMissingPriceLike(safePosition)) {
+    return `持倉：${safePosition.type || '股票'} | 現價 無收盤價 成本 ${hasMissingHoldingCost(safePosition) ? '資料缺失' : formatPromptCost(safePosition.cost)} | ${MISSING_PRICE_PROMPT_NOTE}${hasMissingHoldingCost(safePosition) ? ` | ${MISSING_COST_PROMPT_NOTE}` : ''} | ${qtyText}`
+  }
+  if (hasMissingHoldingCost(safePosition)) {
+    return `持倉：${safePosition.type || '股票'} | 現價 ${formatPromptNumber(safePosition.price)} 成本 資料缺失 | ${MISSING_COST_PROMPT_NOTE} | ${qtyText} | ${PRICE_BASIS_PROMPT_NOTE}`
+  }
+  // SWEEP-44: zero/missing cost basis — 現價/成本 known, return % undefined (Number(null)=0
+  // would otherwise re-fabricate `累計 +0.00%` here). Emit the honest note instead.
+  if (isZeroCostHolding(safePosition)) {
+    return `持倉：${safePosition.type || '股票'} | 現價 ${formatPromptNumber(safePosition.price)} 成本 ${formatPromptCost(safePosition.cost)} | ${ZERO_COST_PROMPT_NOTE} | ${qtyText} | ${PRICE_BASIS_PROMPT_NOTE}`
+  }
+  const pctNum = parseFormattedNumber(safePosition.pct)
+  const pctText =
+    pctNum == null
+      ? '累計 無法計算'
+      : `累計 ${pctNum >= 0 ? '+' : ''}${formatPromptNumber(pctNum, 2)}%`
+  return `持倉：${safePosition.type || '股票'} | 現價 ${formatPromptNumber(safePosition.price)} 成本 ${formatPromptCost(safePosition.cost)} | ${pctText} | ${qtyText} | ${PRICE_BASIS_PROMPT_NOTE}`
+}
+
+export function formatRound2HoldingLine(s, holdingRow) {
+  const invalidQty = isInvalidQtyLike(holdingRow) || isInvalidQtyLike(s)
+  const qtyPart = invalidQty
+    ? `${formatPromptHoldingQty(isInvalidQtyLike(holdingRow) ? holdingRow : s)}，`
+    : `持有 ${holdingRow?.qty || '?'}股，`
+  return `現有持倉：${s.code} ${qtyPart}${formatStockPnlSummary(s)}`
+}
+
+export function formatStockPnlSummary(s) {
+  if (isInvalidQtyLike(s)) {
+    const priceNum = parseFormattedNumber(s?.price)
+    const priceText = priceNum != null && priceNum > 0 ? String(priceNum) : '無收盤價'
+    const costNum = parseFormattedNumber(s?.cost)
+    const costText = costNum == null ? '資料缺失' : formatUnitCostForText(costNum)
+    const basisNote = priceNum != null && priceNum > 0 ? ` | ${PRICE_BASIS_PROMPT_NOTE}` : ''
+    return `現價：${priceText} | 成本：${costText} | 損益：股數讀不到，無法計算 | ${INVALID_QTY_PROMPT_NOTE}${basisNote}`
+  }
   const missingCost = hasMissingHoldingCost(s)
   if (isMissingPriceLike(s)) {
     return `現價：無收盤價 | 成本：${missingCost ? '資料缺失' : formatUnitCostForText(s.cost)} | ${MISSING_PRICE_PROMPT_NOTE}${missingCost ? ` | ${MISSING_COST_PROMPT_NOTE}` : ''}`
@@ -223,6 +284,10 @@ function formatStockPnlSummary(s) {
   // emit `(0%)`/`(null%)` which reads as breakeven for a pure-profit gifted holding.
   if (isZeroCostHolding(s))
     return `現價：${s.price} | 成本：${formatUnitCostForText(s.cost)} | 損益：${s.pnl >= 0 ? '+' : ''}${s.pnl} | ${ZERO_COST_PROMPT_NOTE} | ${PRICE_BASIS_PROMPT_NOTE}`
+  if (s.pnl == null)
+    return `現價：${s.price} | 成本：${formatUnitCostForText(s.cost)} | 損益：無法計算 | ${PRICE_BASIS_PROMPT_NOTE}`
+  if (s.pct == null)
+    return `現價：${s.price} | 成本：${formatUnitCostForText(s.cost)} | 損益：${s.pnl >= 0 ? '+' : ''}${s.pnl} | ${PRICE_BASIS_PROMPT_NOTE}`
   return `現價：${s.price} | 成本：${formatUnitCostForText(s.cost)} | 損益：${s.pnl >= 0 ? '+' : ''}${s.pnl}(${s.pct}%) | ${PRICE_BASIS_PROMPT_NOTE}`
 }
 
@@ -467,15 +532,7 @@ function buildResearchDossierContext(dossier, { compact = false, sharedResearch 
     `【${dossier.name}(${dossier.code})】`,
     // ROOT (missing-price boundary): an unpriced holding must not feed the research prompt a
     // fabricated 現價 0.0 / +0.00%. Structural guard → one honest note.
-    isMissingPriceLike(position)
-      ? `持倉：${position.type || '股票'} | 現價 無收盤價 成本 ${hasMissingHoldingCost(position) ? '資料缺失' : formatPromptCost(position.cost)} | ${MISSING_PRICE_PROMPT_NOTE}${hasMissingHoldingCost(position) ? ` | ${MISSING_COST_PROMPT_NOTE}` : ''} | 股數 ${formatPromptNumber(position.qty, 0)}`
-      : hasMissingHoldingCost(position)
-        ? `持倉：${position.type || '股票'} | 現價 ${formatPromptNumber(position.price)} 成本 資料缺失 | ${MISSING_COST_PROMPT_NOTE} | 股數 ${formatPromptNumber(position.qty, 0)} | ${PRICE_BASIS_PROMPT_NOTE}`
-        : isZeroCostHolding(position)
-          ? // SWEEP-44: zero/missing cost basis — 現價/成本 known, return % undefined (Number(null)=0
-            // would otherwise re-fabricate `累計 +0.00%` here). Emit the honest note instead.
-            `持倉：${position.type || '股票'} | 現價 ${formatPromptNumber(position.price)} 成本 ${formatPromptCost(position.cost)} | ${ZERO_COST_PROMPT_NOTE} | 股數 ${formatPromptNumber(position.qty, 0)} | ${PRICE_BASIS_PROMPT_NOTE}`
-          : `持倉：${position.type || '股票'} | 現價 ${formatPromptNumber(position.price)} 成本 ${formatPromptCost(position.cost)} | 累計 ${Number(position.pct) >= 0 ? '+' : ''}${formatPromptNumber(position.pct, 2)}% | 股數 ${formatPromptNumber(position.qty, 0)} | ${PRICE_BASIS_PROMPT_NOTE}`,
+    formatDossierPositionLine(position),
     `定位：${meta.industry || '未分類'} / ${meta.strategy || '未分類'} / ${meta.period || '?'}期 / ${meta.position || '未定'} / ${meta.leader || '未知'}`,
     thesis.summary ? `thesis：${thesis.summary}` : null,
     thesis.catalyst ? `催化劑：${thesis.catalyst}` : null,
@@ -540,12 +597,29 @@ function parseJsonText(text = '') {
   }
 }
 
-function buildPortfolioFallbackSummary(stock, dossier, metaEntry) {
+export function buildPortfolioFallbackSummary(stock, dossier, metaEntry) {
   const thesisText = compactInlineText(
     dossier?.thesis?.summary || dossier?.thesis?.statement || dossier?.research?.latestConclusion,
     32
   )
-  const target = resolveOperationalTarget(dossier?.position || {}, dossier)?.value ?? null
+  const selected = resolveOperationalTarget(dossier?.position || {}, dossier)
+  const expiredStatistic = selected == null ? readTargetEligibility(dossier || {}).aggregate : null
+  const targetText =
+    selected?.consensus?.source === 'aggregate' && selected.value != null
+      ? `${targetConsensusLabel(selected.consensus)} ${formatStatisticNumber(selected.value)} 元 · ${targetCompositionLabel(selected.consensus)}`
+      : selected?.value != null
+        ? `合格目標${Math.round(selected.value)}`
+        : expiredStatistic
+          ? [
+              `${targetConsensusLabel(expiredStatistic)} ${formatStatisticNumber(expiredStatistic.value)} 元`,
+              targetCompositionLabel(expiredStatistic),
+              expiredStatistic.ageDays != null && expiredStatistic.ageDays > 30
+                ? '已過 30 天，只供參考'
+                : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          : '目前無可核對的券商共識'
   const finmindReady = buildFinMindChipContext(dossier?.finmind) ? 'FinMind有' : 'FinMind缺'
   const strategy = compactInlineText(
     metaEntry?.strategy ||
@@ -555,14 +629,7 @@ function buildPortfolioFallbackSummary(stock, dossier, metaEntry) {
       '未分類',
     12
   )
-  return [
-    strategy,
-    thesisText || '需補研究',
-    target != null ? `合格目標${Math.round(target)}` : '目前無可核對的券商共識',
-    finmindReady,
-  ]
-    .filter(Boolean)
-    .join(' | ')
+  return [strategy, thesisText || '需補研究', targetText, finmindReady].filter(Boolean).join(' | ')
 }
 
 function normalizePortfolioStockSummaries(rawText, universeStocks, dossierByCode, meta) {
@@ -1011,7 +1078,7 @@ ${TYPE_AWARE_FRAMEWORK_GUIDE}`,
 4. **同業比較**：vs 同產業對手的估值差異，是否有更好的替代標的？
 5. **黑天鵝情境**：最壞情況下的股價目標和虧損金額
 
-現有持倉：${s.code} 持有 ${holdingRow?.qty || '?'}股，${formatStockPnlSummary(s)}`
+${formatRound2HoldingLine(s, holdingRow)}`
         )
 
         const brainCtx = brain ? buildResearchBrainContext(brain) : ''

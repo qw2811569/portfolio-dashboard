@@ -1,9 +1,10 @@
 // @ts-check
 import { readTargetEligibility } from './targetEligibility.js'
+import { pickActiveThesisForStock } from './portfolioListsMerge.js'
 import { summarizeQualifiedTargetsForPrompt } from './targetConsensus.js'
 
 import { DEFAULT_FUNDAMENTAL_DRAFT } from '../constants.js'
-import { roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber, roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
 import { formatFinancialMagnitude } from './financialMagnitude.js'
 import { computeFreshnessGrade } from './dateUtils.js'
 import { isSkippedTargetPriceInstrumentType } from './instrumentTypes.js'
@@ -188,11 +189,19 @@ function summarizeThesisForPrompt(thesis) {
 }
 
 export function buildThesisByCode(theses = []) {
-  return new Map(
-    (Array.isArray(theses) ? theses : [])
-      .filter((thesis) => thesis?.stockId)
-      .map((thesis) => [String(thesis.stockId), thesis])
-  )
+  const byCode = new Map()
+  for (const thesis of Array.isArray(theses) ? theses : []) {
+    const code = String(thesis?.stockId || '').trim()
+    if (!code) continue
+    if (!byCode.has(code)) byCode.set(code, [])
+    byCode.get(code).push(thesis)
+  }
+  const picked = new Map()
+  for (const [code, rows] of byCode.entries()) {
+    const winner = pickActiveThesisForStock(rows, code)
+    if (winner) picked.set(code, winner)
+  }
+  return picked
 }
 
 export function mergeThesesIntoHoldingDossiers(holdingDossiers = [], theses = [], options = {}) {
@@ -653,6 +662,52 @@ export function buildColdStartDossierSummary(
   return text.length > maxChars ? `${text.slice(0, maxChars - 1).trimEnd()}…` : text
 }
 
+function sanitizeTargetReportsForDossier(reports) {
+  if (!Array.isArray(reports)) return []
+  return reports.map((report) => {
+    if (!report || typeof report !== 'object' || Array.isArray(report)) return report
+    return {
+      ...report,
+      target: parseFormattedNumber(report.target),
+    }
+  })
+}
+
+function sanitizeThesisForDossier(thesis) {
+  if (!thesis || typeof thesis !== 'object' || Array.isArray(thesis)) return thesis ?? null
+  return {
+    ...thesis,
+    ...('targetPrice' in thesis ? { targetPrice: parseFormattedNumber(thesis.targetPrice) } : {}),
+    ...('stopLoss' in thesis ? { stopLoss: parseFormattedNumber(thesis.stopLoss) } : {}),
+    ...('stopLossPercent' in thesis
+      ? { stopLossPercent: parseFormattedNumber(thesis.stopLossPercent) }
+      : {}),
+  }
+}
+
+function sanitizeFundamentalsForDossier(entry) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry ?? null
+  return {
+    ...entry,
+    ...('revenueYoY' in entry ? { revenueYoY: parseFormattedNumber(entry.revenueYoY) } : {}),
+    ...('revenueMoM' in entry ? { revenueMoM: parseFormattedNumber(entry.revenueMoM) } : {}),
+    ...('eps' in entry ? { eps: parseFormattedNumber(entry.eps) } : {}),
+    ...('grossMargin' in entry ? { grossMargin: parseFormattedNumber(entry.grossMargin) } : {}),
+    ...('roe' in entry ? { roe: parseFormattedNumber(entry.roe) } : {}),
+  }
+}
+
+function sanitizePositionForDossier(holding) {
+  if (!holding || typeof holding !== 'object' || Array.isArray(holding)) return holding ?? null
+  return {
+    ...holding,
+    ...('price' in holding ? { price: parseFormattedNumber(holding.price) } : {}),
+    ...('pnl' in holding ? { pnl: parseFormattedNumber(holding.pnl) } : {}),
+    ...('pct' in holding ? { pct: parseFormattedNumber(holding.pct) } : {}),
+    ...('value' in holding ? { value: parseFormattedNumber(holding.value) } : {}),
+  }
+}
+
 export function buildHoldingDossiers(input, options = {}) {
   const config = Array.isArray(input)
     ? { holdings: input, ...options }
@@ -676,8 +731,10 @@ export function buildHoldingDossiers(input, options = {}) {
   const now = new Date()
   return rows
     .map((holding) => {
-      const targetReports = targets[holding.code]?.reports || []
-      const fundamentalsEntry = fundamentals[holding.code] || null
+      const targetReports = sanitizeTargetReportsForDossier(targets[holding.code]?.reports || [])
+      const fundamentalsEntry = sanitizeFundamentalsForDossier(fundamentals[holding.code] || null)
+      const thesisEntry = sanitizeThesisForDossier(thesisByCode.get(String(holding.code)) || null)
+      const positionEntry = sanitizePositionForDossier(holding)
       // Non-company instrument types do not have company-level analyst targets
       // or financial statements, so "fresh" here means "refresh not applicable".
       const isNonCompany = isSkippedTargetPriceInstrumentType(holding)
@@ -698,8 +755,8 @@ export function buildHoldingDossiers(input, options = {}) {
       return HoldingDossierSchema.parse({
         code: holding.code,
         name: holding.name,
-        position: holding,
-        thesis: thesisByCode.get(String(holding.code)) || null,
+        position: positionEntry,
+        thesis: thesisEntry,
         targets: targetReports,
         targetAggregate: targets[holding.code]?.aggregate || null,
         targetPresence: readTargetEligibility(
@@ -1085,7 +1142,10 @@ export function normalizeHoldingDossier(value) {
     ...value,
     code: String(value?.code || '').trim(),
     name: String(value?.name || value?.code || '').trim(),
-    fundamentals: normalizeFundamentalsEntry(value?.fundamentals),
+    position: sanitizePositionForDossier(value?.position),
+    thesis: sanitizeThesisForDossier(value?.thesis),
+    targets: sanitizeTargetReportsForDossier(value?.targets),
+    fundamentals: sanitizeFundamentalsForDossier(normalizeFundamentalsEntry(value?.fundamentals)),
   })
   return result.success ? result.data : null
 }

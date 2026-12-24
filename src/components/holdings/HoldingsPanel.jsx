@@ -26,7 +26,7 @@ import { Top5Holdings, WinLossSummary } from './HoldingsTopWinLoss.jsx'
 import { HoldingsFilterChipBar } from './HoldingsFilterChipBar.jsx'
 import { PortfolioHealthCheck } from './PortfolioHealthCheck.jsx'
 import { countWinsLosses, formatSignedMoney } from '../../lib/holdingsGlanceMetrics.js'
-import { summarizeStopLossCoverage } from '../../lib/stopLossState.js'
+import { STOP_LOSS_RULE_LABEL, summarizeStopLossCoverage } from '../../lib/stopLossState.js'
 
 const trackedSyncTone = {
   fresh: {
@@ -327,20 +327,22 @@ export function HoldingsPanel({
     stopLossSummary.evaluatedCount === 0
       ? unjudgedParts.length > 0
         ? unjudgedParts.join('，')
-        : '還沒有觸發停損'
+        : `還沒有${STOP_LOSS_RULE_LABEL}`
       : dangerCount === 0
         ? unjudgedParts.length > 0
-          ? `有報價的 ${stopLossSummary.evaluatedCount} 檔沒有觸發，${unjudgedParts.join('，')}`
-          : '還沒有觸發停損'
+          ? `有報價的 ${stopLossSummary.evaluatedCount} 檔沒有${STOP_LOSS_RULE_LABEL}，${unjudgedParts.join('，')}`
+          : `還沒有${STOP_LOSS_RULE_LABEL}`
         : dangerCount === 1
           ? [
-              showHoldingNames ? `只有 ${dangerNames[0] || '1 檔'} 觸發停損` : '1 檔觸發停損',
+              showHoldingNames
+                ? `只有 ${dangerNames[0] || '1 檔'} ${STOP_LOSS_RULE_LABEL}`
+                : `1 檔${STOP_LOSS_RULE_LABEL}`,
               ...unjudgedParts,
             ].join('，')
           : [
               showHoldingNames
-                ? `${dangerCount} 檔觸發停損（${dangerNames.slice(0, 2).join('、')}${dangerCount > 2 ? ' 等' : ''}）`
-                : `${dangerCount} 檔觸發停損`,
+                ? `${dangerCount} 檔${STOP_LOSS_RULE_LABEL}（${dangerNames.slice(0, 2).join('、')}${dangerCount > 2 ? ' 等' : ''}）`
+                : `${dangerCount} 檔${STOP_LOSS_RULE_LABEL}`,
               ...unjudgedParts,
             ].join('，')
   const kickerTail = String(
@@ -366,6 +368,20 @@ export function HoldingsPanel({
         .map((row) => String(row?.name || row?.code || '').trim())
         .filter(Boolean)
     : []
+  const missingCostCount = toNullableNumber(summary.missingCostCount) ?? 0
+  const missingCostNames =
+    showHoldingNames && Array.isArray(summary.missingCostHoldings)
+      ? summary.missingCostHoldings
+          .map((row) => String(row?.name || row?.code || '').trim())
+          .filter(Boolean)
+      : []
+  const invalidQtyCount = toNullableNumber(summary.invalidQtyCount) ?? 0
+  const invalidQtyNames =
+    showHoldingNames && Array.isArray(summary.invalidQtyHoldings)
+      ? summary.invalidQtyHoldings
+          .map((row) => String(row?.name || row?.code || '').trim())
+          .filter(Boolean)
+      : []
   const subline =
     reportPresentation?.subline ??
     `${winsLosses.wins} 紅 ${winsLosses.losses} 綠 · ${stopLossPhrase}`
@@ -531,8 +547,8 @@ export function HoldingsPanel({
                     unjudgedParts.length > 0
                   ? `停損（${unjudgedParts.join('，')}）。`
                   : dangerCount === 0 && unjudgedParts.length > 0
-                    ? `沒有觸發（${unjudgedParts.join('，')}）。`
-                    : '觸發停損。')
+                    ? `沒有${STOP_LOSS_RULE_LABEL}（${unjudgedParts.join('，')}）。`
+                    : `${STOP_LOSS_RULE_LABEL}。`)
           ),
           h(
             'div',
@@ -594,6 +610,36 @@ export function HoldingsPanel({
                 `沒有當天報價：${leftOutNames.slice(0, 5).join('、')}${
                   leftOutNames.length > 5 ? ` 等 ${leftOutNames.length} 檔` : ''
                 }`
+              )
+            : null,
+          !reportPresentation && !isTodayMode(metricMode) && missingCostCount > 0
+            ? h(
+                'div',
+                {
+                  'data-testid': 'holdings-glance-missing-cost',
+                  className: 'text-xs',
+                  style: { color: C.textMute },
+                },
+                missingCostNames.length > 0
+                  ? `不含 ${missingCostCount} 檔缺成本：${missingCostNames.slice(0, 5).join('、')}${
+                      missingCostNames.length > 5 ? ` 等 ${missingCostNames.length} 檔` : ''
+                    }`
+                  : `不含 ${missingCostCount} 檔缺成本`
+              )
+            : null,
+          !reportPresentation && invalidQtyCount > 0
+            ? h(
+                'div',
+                {
+                  'data-testid': 'holdings-glance-invalid-qty',
+                  className: 'text-xs',
+                  style: { color: C.textMute },
+                },
+                invalidQtyNames.length > 0
+                  ? `不含 ${invalidQtyCount} 檔股數讀不到：${invalidQtyNames.slice(0, 5).join('、')}${
+                      invalidQtyNames.length > 5 ? ` 等 ${invalidQtyNames.length} 檔` : ''
+                    }`
+                  : `不含 ${invalidQtyCount} 檔股數讀不到`
               )
             : null,
           !isCanonicalCaptureMode &&
@@ -667,14 +713,13 @@ export function HoldingsPanel({
           value: normalizedGlanceViewMode,
           onChange: onGlanceViewModeChange,
         }),
-        normalizedGlanceViewMode !== 'list' &&
-          h(SegmentedControl, {
-            label: '持倉指標',
-            testId: 'holdings-glance-metric-toggle',
-            options: metricModeOptions,
-            value: isTodayMode(metricMode) ? 'today' : metricMode,
-            onChange: onMetricModeChange,
-          })
+        h(SegmentedControl, {
+          label: '持倉指標',
+          testId: 'holdings-glance-metric-toggle',
+          options: metricModeOptions,
+          value: isTodayMode(metricMode) ? 'today' : metricMode,
+          onChange: onMetricModeChange,
+        })
       )
     ),
     h(HoldingCompletionDetails, {
@@ -683,6 +728,7 @@ export function HoldingsPanel({
       focusIntent: completionFocusIntent,
       viewMode,
       onOpenDetail: onOpenCompletionDetail,
+      onRetry: handleRetryAll,
     }),
     h(HoldingsFilterChipBar, { filterBar: holdingsFilterBar }),
     h(HoldingsIntegrityWarning, {

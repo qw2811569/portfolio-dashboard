@@ -19,10 +19,21 @@ const metricCard = {
  * `${name}(${code})` above the aggregate-only holdings panel,
  * fully defeating the compliance gate.
  *
- * @param {{ issues?: Array<{ name?: string, code: string }>, aggregateOnly?: boolean }} props
+ * @param {{ issues?: Array<{ name?: string, code: string, integrityIssue?: string | null }>, aggregateOnly?: boolean }} props
  */
 export function HoldingsIntegrityWarning({ issues, aggregateOnly = false }) {
   if (!issues || issues.length === 0) return null
+
+  const invalidQtyIssues = issues.filter((item) => item?.integrityIssue === 'invalid-qty')
+  const missingPriceIssues = issues.filter((item) => item?.integrityIssue !== 'invalid-qty')
+  const formatNames = (list) =>
+    [
+      list
+        .slice(0, 5)
+        .map((item) => `${item.name || item.code}(${item.code})`)
+        .join('、'),
+      list.length > 5 ? '…' : '',
+    ].join('')
 
   return h(
     'div',
@@ -41,16 +52,21 @@ export function HoldingsIntegrityWarning({ issues, aggregateOnly = false }) {
         lineHeight: 1.7,
       },
     },
-    aggregateOnly
-      ? `有 ${issues.length} 檔資料待補，市值先少一塊。先按一次「收盤價」重抓；如果還在，就需要手動補資料。`
-      : [
-          `有 ${issues.length} 檔現在抓不到價格，市值會先少一塊： `,
-          issues
-            .slice(0, 5)
-            .map((item) => `${item.name || item.code}(${item.code})`)
-            .join('、'),
-          issues.length > 5 ? '…' : '',
-          '。先按一次「收盤價」重抓；如果還在，就表示這幾檔要手動補資料。',
-        ]
+    missingPriceIssues.length > 0 &&
+      h(
+        'div',
+        null,
+        aggregateOnly
+          ? `有 ${missingPriceIssues.length} 檔資料待補，市值先少一塊。可按上方「同步收盤價」重抓；如果還是抓不到，代表這幾檔目前沒有當天報價（例如權證或未成交）。`
+          : `有 ${missingPriceIssues.length} 檔現在抓不到價格，市值會先少一塊： ${formatNames(missingPriceIssues)}。可按上方「同步收盤價」重抓；如果還是抓不到，代表這幾檔目前沒有當天報價（例如權證或未成交）。`
+      ),
+    invalidQtyIssues.length > 0 &&
+      h(
+        'div',
+        { 'data-testid': 'holdings-invalid-qty-warning' },
+        aggregateOnly
+          ? `有 ${invalidQtyIssues.length} 檔股數讀不到，已保留原值、沒算進合計。`
+          : `有 ${invalidQtyIssues.length} 檔股數讀不到，已保留原值、沒算進合計： ${formatNames(invalidQtyIssues)}。`
+      )
   )
 }

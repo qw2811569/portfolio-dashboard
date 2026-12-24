@@ -276,6 +276,8 @@ function resolveTeasers(dailyReport) {
  *   morningNote?: any, // MorningNoteSection returns null when this is null.
  *   viewMode?: string,
  *   holdings?: Array<unknown>,
+ *   watchlist?: Array<unknown>,
+ *   tradeLog?: Array<unknown>,
  *   weeklyHitRate?: number | string | { hitRate?: number | string | null } | null,
  *   weeklyHitRateBreakdown?: { hits?: number | null, total?: number | null, hitDays?: number | null, totalDays?: number | null } | null,
  *   portfolioFloat?: number | { value?: number | null } | null,
@@ -299,6 +301,8 @@ export function DailyWaitingState({
   morningNote = null,
   viewMode = 'retail',
   holdings = [],
+  watchlist = [],
+  tradeLog = [],
   weeklyHitRate = null,
   weeklyHitRateBreakdown = null,
   portfolioFloat = null,
@@ -319,6 +323,7 @@ export function DailyWaitingState({
   onViewUnresolvedMentions,
   stateToggle = null,
   archive = [],
+  historyLoadFailed = false,
   onSelectArchiveDate,
 }) {
   const nowMs = Date.now()
@@ -419,8 +424,10 @@ export function DailyWaitingState({
     h(DailyRitualSectionTitle, {
       id: 'daily-waiting-title',
       kicker: WAITING_KICKER,
-      title: '目前沒有可顯示的最新收盤分析。',
-      lead: '現有資料不足以顯示判斷。',
+      title: historyLoadFailed
+        ? '收盤分析讀取失敗，請稍後再試。'
+        : '目前沒有可顯示的最新收盤分析。',
+      lead: historyLoadFailed ? '這次沒有讀到伺服器上的報告。' : '現有資料不足以顯示判斷。',
     }),
     stateToggle,
     h(
@@ -549,7 +556,7 @@ export function DailyWaitingState({
     // P0-delta: MorningNoteSection returns null for missing/empty notes.
     // WAITING intentionally passes only display inputs so no Daily CTA
     // can imply today's closing report is ready.
-    h(MorningNoteSection, { morningNote, viewMode }),
+    h(MorningNoteSection, { morningNote, viewMode, holdings, watchlist, tradeLog }),
     h(
       'section',
       { className: 'daily-waiting-accountability' },
@@ -765,16 +772,18 @@ export function DailyWaitingState({
                 },
                 '看之前的分析'
               )
-            : h(
-                'p',
-                {
-                  className: 'daily-waiting-archive-empty',
-                  'data-testid': 'daily-waiting-archive-empty',
-                  role: 'status',
-                  'aria-live': 'polite',
-                },
-                '沒有可顯示的之前報告。'
-              ),
+            : historyLoadFailed
+              ? null
+              : h(
+                  'p',
+                  {
+                    className: 'daily-waiting-archive-empty',
+                    'data-testid': 'daily-waiting-archive-empty',
+                    role: 'status',
+                    'aria-live': 'polite',
+                  },
+                  '沒有可顯示的之前報告。'
+                ),
         h(
           'button',
           {

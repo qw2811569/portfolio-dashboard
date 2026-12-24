@@ -1460,14 +1460,7 @@ describe('usePortfolioDerivedData', () => {
       await waitFor(
         () => {
           const dossier = result.current.dossierByCode.get('2330')
-          expect(dossier.targets).toBeDefined()
-          expect(dossier.targets).toEqual([
-            expect.objectContaining({
-              firm: 'Cnyes 共識',
-              target: 1700,
-              targetType: 'aggregate',
-            }),
-          ])
+          expect(dossier.targets).toEqual([])
           expect(dossier.targetAggregate).toMatchObject({
             medianTarget: 1700,
             firmsCount: 7,
@@ -3393,5 +3386,60 @@ describe('wave-1 wiring: runtimeTaipeiClock threads valuationClock into totals, 
     expect(result.current.todayTotalPnl).toBeNull()
     expect(result.current.overviewPortfolios[0]?.isIntraday).toBe(false)
     expect(result.current.portfolioHeadlineEnvelope?.isIntraday).toBeFalsy()
+  })
+
+  it('Item 8: excludes expired statistic-only dossiers from dataRefreshRows', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-30T04:00:00Z'))
+    try {
+      const url =
+        'https://marketinfo.api.cnyes.com/mi/api/v1/financialIndicator/targetPrice/TWS:9901:STOCK'
+      const { result } = renderHook(() =>
+        usePortfolioDerivedData(
+          defaultProps({
+            holdings: [
+              { code: '9901', name: '測試股', type: '股票', qty: 100, cost: 90, price: 100 },
+            ],
+            watchlist: [],
+            holdingDossiers: [
+              {
+                code: '9901',
+                name: '測試股',
+                type: '股票',
+                targets: [],
+                targetAggregate: {
+                  medianTarget: 130,
+                  meanTarget: 120,
+                  min: 100,
+                  max: 160,
+                  firmsCount: 6,
+                  numEst: 6,
+                  rateDate: '2024-11-08',
+                  sourceUrl: url,
+                  provenance: {
+                    evidenceKind: 'verified-statistic',
+                    ingestionChannel: 'cnyes',
+                    sampleScope: '鉅亨網彙整的機構目標價',
+                    binding: {
+                      code: '9901',
+                      source: url,
+                      asOf: '2024-11-08',
+                      value: 120,
+                      sampleCount: 6,
+                    },
+                  },
+                },
+                stockMeta: { industry: '半導體', strategy: '成長' },
+                fundamentals: { updatedAt: '2026-12-30T04:00:00Z' },
+                freshness: { fundamentals: 'fresh' },
+              },
+            ],
+          })
+        )
+      )
+      expect(result.current.dataRefreshRows).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

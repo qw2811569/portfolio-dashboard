@@ -139,8 +139,18 @@ function buildThesisSlice(thesis = null) {
   const updatedAt = sortByDateDesc(updateCandidates.filter(Boolean).map((date) => ({ date })))[0]
     ?.date
 
+  const expectation = normalizeText(thesis?.expectation)
+  const invalidation = normalizeText(
+    thesis?.invalidation ||
+      (Array.isArray(thesis?.risks)
+        ? thesis.risks.find((risk) => risk?.id === 'r-migrated-0')?.text
+        : '')
+  )
+
   return {
     text: text || '',
+    expectation,
+    invalidation,
     pillars,
     updatedAt: normalizeText(updatedAt) || null,
   }

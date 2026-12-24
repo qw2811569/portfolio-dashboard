@@ -95,6 +95,44 @@ describe('FixedMarketNoteBlocks', () => {
     expect(screen.queryByRole('link')).toBeNull()
   })
 
+  it('shows missing close stock name for retail and strips it for insider and insider-compressed views', () => {
+    const retailNote = makeNote({
+      holdings: [
+        { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
+        { code: '2454', name: '聯發科', qty: 1000, cost: 1200, type: '股票' },
+      ],
+      closePrices: { 2330: { close: 1020, previousClose: 1000 } },
+    })
+    const retail = render(h(FixedMarketNoteBlocks, { note: retailNote }))
+    expect(screen.getByTestId('fixed-market-note-blocks-missing')).toHaveTextContent(
+      '1 檔持股沒有 12/22 收盤價，沒算進損益和市值：聯發科。'
+    )
+    retail.unmount()
+
+    const compressed = render(
+      h(FixedMarketNoteBlocks, { note: retailNote, viewMode: 'insider-compressed' })
+    )
+    expect(compressed.container.textContent).toContain(
+      '1 檔持股沒有 12/22 收盤價，沒算進損益和市值。'
+    )
+    expect(compressed.container.textContent).not.toContain('聯發科')
+    expect(compressed.container.textContent).not.toContain('2454')
+    compressed.unmount()
+
+    const insiderNote = makeNote({
+      complianceMode: 'insider',
+      holdings: [
+        { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
+        { code: '2454', name: '聯發科', qty: 1000, cost: 1200, type: '股票' },
+      ],
+      closePrices: { 2330: { close: 1020, previousClose: 1000 } },
+    })
+    const insider = render(h(FixedMarketNoteBlocks, { note: insiderNote }))
+    expect(insider.container.textContent).toContain('1 檔持股沒有 12/22 收盤價，沒算進損益和市值。')
+    expect(insider.container.textContent).not.toContain('聯發科')
+    expect(insider.container.textContent).not.toContain('2454')
+  })
+
   it('never renders unsafe href even if handed a tampered block', () => {
     const note = makeNote()
     note.blocks

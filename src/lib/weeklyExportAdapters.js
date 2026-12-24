@@ -11,8 +11,21 @@ import {
   formatUnitCostForText,
   getHoldingDisplayMetric,
   hasMissingHoldingCost,
+  isInvalidQtyLike,
 } from './holdingDisplayMetrics.js'
+import { collectPortfolioStockIdentities } from './aggregateOnlyView.js'
+import { filterAggregateOnlyEvents } from './eventUtils.js'
 import { toNullableNumber } from './numericUtils.js'
+import { isViewModeEnabled } from './viewModeContract.js'
+
+const AGGREGATE_ONLY_NOTICE_TEXT = '這個組合只看合計，不列個股明細。'
+const AGGREGATE_ONLY_WATCHLIST_NOTICE_TEXT = '這個組合只看合計，不列觀察股明細。'
+
+function canShowHoldingsRows(model) {
+  const mode =
+    model?.viewMode || (model?.complianceMode === 'insider' ? 'insider-compressed' : 'retail')
+  return isViewModeEnabled('showHoldingsRows', mode)
+}
 
 const money = (value) => toNullableNumber(value)?.toLocaleString('zh-TW') ?? '資料缺失'
 const missing = '無法計算'
@@ -24,19 +37,37 @@ function provenance(model) {
   return `收盤快照｜截至 ${formatAsOfMonthDay(snapshot.asOf)}｜${snapshot.basis || '來源未標示'}｜${priced}/${eligible} 檔有收盤價${snapshot.fallback ? AS_OF_FALLBACK_SUFFIX : ''}`
 }
 
+function formatInvalidQtyLabels(aggregate) {
+  return (Array.isArray(aggregate?.invalidQtyHoldings) ? aggregate.invalidQtyHoldings : [])
+    .map((row) => {
+      const code = String(row?.code || '').trim()
+      const name = String(row?.name || code).trim() || code
+      return code ? `${name}(${code})` : name
+    })
+    .filter(Boolean)
+    .join('、')
+}
+
 function valuationSummary(model) {
+  const showHoldingsRows = canShowHoldingsRows(model)
   const { eligible, priced } = model.valuation.coverage
   if (model.holdingValuationNeed === 'none') return '本次無需持股收盤估值。'
   if (model.valuationUnavailable) return '估值快照尚未就緒，本次匯出不含當期估值數字。'
-  if (priced === 0) return `0/${eligible} 檔有收盤價，未計持股市值。`
   const aggregate = model.valuation.aggregate
+  const invalidQtySuffix =
+    aggregate.invalidQtyCount > 0
+      ? showHoldingsRows
+        ? `（不含 ${aggregate.invalidQtyCount} 檔股數讀不到：${formatInvalidQtyLabels(aggregate)}）`
+        : `（不含 ${aggregate.invalidQtyCount} 檔股數讀不到）`
+      : ''
+  if (priced === 0) return `0/${eligible} 檔有收盤價，未計持股市值。${invalidQtySuffix}`
   const scope = priced < eligible ? `（僅含 ${priced} 檔）` : ''
   const pnl =
     aggregate.pnl == null
       ? // pnl 是 null 恰好是「有價的列全都缺成本」（aggregateHoldingMetrics），檔數同樣取自這個 aggregate
         `未實現損益／報酬率無法計算（${aggregate.missingCostCount} 檔缺成本）`
       : `未實現損益：${money(aggregate.pnl)}${aggregate.missingCostCount > 0 ? `（不含 ${aggregate.missingCostCount} 檔缺成本）` : ''}｜未實現報酬率：${returnText(aggregate)}`
-  return `持股市值：${money(aggregate.pricedValue)}${scope}｜${pnl}`
+  return `持股市值：${money(aggregate.pricedValue)}${scope}｜${pnl}${invalidQtySuffix}`
 }
 
 /**
@@ -59,7 +90,15 @@ function returnText(aggregate) {
 
 function valuationNotes(model) {
   if (model.closePrice.state !== 'certified') return ''
+  const showHoldingsRows = canShowHoldingsRows(model)
   const notes = []
+  if (model.valuation.aggregate.invalidQtyCount > 0) {
+    notes.push(
+      showHoldingsRows
+        ? `以下持股股數無法判讀，未計入市值、損益與報酬率：${formatInvalidQtyLabels(model.valuation.aggregate)}。`
+        : `有 ${model.valuation.aggregate.invalidQtyCount} 檔持股股數無法判讀，未計入市值、損益與報酬率。`
+    )
+  }
   if (model.partial) notes.push('快照部分資料未完成，估值僅涵蓋已取得的股票。')
   if (model.degraded) notes.push('沿用最近可用的本機快照。')
   return notes.join('\n')
@@ -67,6 +106,10 @@ function valuationNotes(model) {
 
 function holdingLine(row, model) {
   const cost = hasMissingHoldingCost(row) ? '資料缺失' : formatUnitCostForText(row.cost)
+  if (isInvalidQtyLike(row) || row.closeCoverage === 'invalid-qty') {
+    const rawQty = row.qty == null || String(row.qty).trim() === '' ? '空白' : row.qty
+    return `${row.name}(${row.code}) | 股數讀不到（原值：${rawQty}） | 成本${cost} | 市值與損益無法計算 | ${row.type || ''}`
+  }
   const prefix = `${row.name}(${row.code}) | 股數${row.qty} | 成本${cost}`
   // A row the shared valuation classified as outside close-price coverage (warrants and other
   // skipped instrument types) says the close does not apply, not that it is missing.
@@ -132,11 +175,25 @@ export function replaceWeeklyPdfValuationNodes(definition, replacement) {
 
 /** Keep the existing template's event, analysis, strategy, and insider copy verbatim. */
 export function renderWeeklyReportText(model) {
+  const showHoldingsRows = canShowHoldingsRows(model)
   const { rows, coverage } = model.valuation
+  const macroEvents = showHoldingsRows
+    ? model.newsEvents
+    : filterAggregateOnlyEvents(
+        model.newsEvents,
+        collectPortfolioStockIdentities({
+          holdings: rows,
+          watchlist: model.watchlistRows || model.watchlist,
+          tradeLog: model.tradeLog,
+        })
+      )
   const base = buildWeeklyReportTemplate({
     ...model,
-    holdings: rows,
+    holdings: showHoldingsRows ? rows : [],
     watchlist: [],
+    newsEvents: macroEvents,
+    strategyBrain: showHoldingsRows ? model.strategyBrain : null,
+    analysisHistory: showHoldingsRows ? model.analysisHistory : [],
     totalCost: model.valuation.aggregate.costBasis,
     totalVal: model.valuation.aggregate.pricedValue,
     totalPnl: model.valuation.aggregate.pnl,
@@ -162,26 +219,49 @@ export function renderWeeklyReportText(model) {
     (_, heading) =>
       `${heading}1. ${valuationSummary(model)}${coverage.priced === 0 && coverage.eligible > 0 ? ' Narrative 應聚焦已知事實與待驗證前提。' : ''}`
   )
+  if (!showHoldingsRows) {
+    result = result.replace(/持股數：\d+ 檔/, `持股數：${rows.length} 檔`)
+  }
   result = replaceSection(
     result,
     '## 持倉明細\n',
     '\n## 觀察股',
-    rows.length ? rows.map((row) => holdingLine(row, model)).join('\n') : '無'
+    !showHoldingsRows
+      ? AGGREGATE_ONLY_NOTICE_TEXT
+      : rows.length
+        ? rows.map((row) => holdingLine(row, model)).join('\n')
+        : '無'
   )
   result = replaceSection(
     result,
     '## 觀察股\n',
     '\n## 事件預測紀錄',
-    model.watchlistRows.length ? model.watchlistRows.map(watchlistLine).join('\n') : '無'
+    !showHoldingsRows
+      ? AGGREGATE_ONLY_WATCHLIST_NOTICE_TEXT
+      : model.watchlistRows.length
+        ? model.watchlistRows.map(watchlistLine).join('\n')
+        : '無'
   )
   return result
 }
 
 /** Return the final pdfmake definition; existing PDF data builder owns non-valuation sections. */
 export function buildWeeklyPdfDataFromViewModel(model) {
+  const showHoldingsRows = canShowHoldingsRows(model)
   const aggregate = model.valuation.aggregate
+  const macroEvents = showHoldingsRows
+    ? model.newsEvents
+    : filterAggregateOnlyEvents(
+        model.newsEvents,
+        collectPortfolioStockIdentities({
+          holdings: model.valuation.rows,
+          watchlist: model.watchlistRows || model.watchlist,
+          tradeLog: model.tradeLog,
+        })
+      )
   const data = buildWeeklyPdfData({
     ...model,
+    newsEvents: macroEvents,
     holdings: model.valuation.rows,
     totalVal: aggregate.pricedValue,
     totalPnl: aggregate.pnl,
@@ -241,16 +321,25 @@ export function buildWeeklyPdfDataFromViewModel(model) {
     kpi,
     { text: '持倉明細', style: 'section' },
     {
-      ul: model.valuation.rows.length
-        ? model.valuation.rows.map((row) => holdingLine(row, model))
-        : ['無'],
+      ul: !showHoldingsRows
+        ? [AGGREGATE_ONLY_NOTICE_TEXT]
+        : model.valuation.rows.length
+          ? model.valuation.rows.map((row) => holdingLine(row, model))
+          : ['無'],
     },
     { text: '觀察股', style: 'section' },
-    { ul: model.watchlistRows.length ? model.watchlistRows.map(watchlistLine) : ['無'] },
+    {
+      ul: !showHoldingsRows
+        ? [AGGREGATE_ONLY_WATCHLIST_NOTICE_TEXT]
+        : model.watchlistRows.length
+          ? model.watchlistRows.map(watchlistLine)
+          : ['無'],
+    },
     { text: WEEKLY_RANKING_TITLES.gains, style: 'section' },
     {
-      text:
-        canShow && data.topContributors.length
+      text: !showHoldingsRows
+        ? AGGREGATE_ONLY_NOTICE_TEXT
+        : canShow && data.topContributors.length
           ? data.topContributors
               .map((row) => `${row.name}(${row.code}) ${money(row.pnl)}`)
               .join('\n')
@@ -259,8 +348,9 @@ export function buildWeeklyPdfDataFromViewModel(model) {
     },
     { text: WEEKLY_RANKING_TITLES.losses, style: 'section' },
     {
-      text:
-        canShow && data.topDrags.length
+      text: !showHoldingsRows
+        ? AGGREGATE_ONLY_NOTICE_TEXT
+        : canShow && data.topDrags.length
           ? data.topDrags.map((row) => `${row.name}(${row.code}) ${money(row.pnl)}`).join('\n')
           : '無',
       style: 'muted',

@@ -26,6 +26,7 @@ import {
   isCountableNewsItem,
   normalizeNewsDedupeLink,
 } from '../../lib/newsItemContract.js'
+import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 
 const INFO_CTA_BANNER_STORAGE_KEY = 'info-cta-banner-dismissed'
 const INFO_CTA_BANNER_COPY = 'ℹ️ 「查看收盤分析」會帶你到收盤分析頁面，並自動聚焦個股。'
@@ -449,6 +450,7 @@ function buildStreamItems({
  *   resolvedTradingDay?: string | null,
  *   asOfIsFallback?: boolean,
  *   asOfUpdateAvailability?: 'available' | 'temporarily-unavailable',
+ *   viewMode?: string,
  * }} props
  */
 // Exported for unit testing the LOCK §「契約 4」 ticker pct + tone helpers.
@@ -486,7 +488,9 @@ export function CanonicalNewsSurface({
   // not event.impact severity or headline keywords. Caller supplies a
   // `{ [code]: number }` map; absent entries fall back to empty pct + neutral tone.
   priceChangePctByCode = {},
+  viewMode = 'retail',
 }) {
+  const showHoldingsRows = isViewModeEnabled('showHoldingsRows', viewMode)
   const [ctaBannerDismissed, setCtaBannerDismissed] = useState(readInfoCtaBannerDismissed)
   const hasKickerAsOf =
     formatAsOfMonthDay(resolvedTradingDay) != null ||
@@ -536,54 +540,72 @@ export function CanonicalNewsSurface({
           只挑跟你持倉有關的。
         </h1>
 
-        <InformationSegmentedControl value={informationView} onChange={onInformationViewChange} />
-        {informationView === 'timeline' ? (
-          <TimelineWindowPills value={timelineWindow} onChange={setTimelineWindow} />
-        ) : null}
-        {!ctaBannerDismissed ? (
-          <div className="info-cta-banner" data-testid="info-cta-banner">
-            <span>{INFO_CTA_BANNER_COPY}</span>
-            <button type="button" className="ui-btn" onClick={handleDismissCtaBanner}>
-              × 知道了
-            </button>
-          </div>
-        ) : null}
+        {showHoldingsRows ? (
+          <>
+            <InformationSegmentedControl
+              value={informationView}
+              onChange={onInformationViewChange}
+            />
+            {informationView === 'timeline' ? (
+              <TimelineWindowPills value={timelineWindow} onChange={setTimelineWindow} />
+            ) : null}
+            {!ctaBannerDismissed ? (
+              <div className="info-cta-banner" data-testid="info-cta-banner">
+                <span>{INFO_CTA_BANNER_COPY}</span>
+                <button type="button" className="ui-btn" onClick={handleDismissCtaBanner}>
+                  × 知道了
+                </button>
+              </div>
+            ) : null}
 
-        {industryScope ? (
-          <div className="news-canonical-scope-row" data-testid="news-industry-scope">
-            <span className="news-canonical-ticker">篩選：{industryScope}</span>
-            <button
-              type="button"
-              className="news-canonical-scope-clear"
-              onClick={onClearIndustryScope}
-            >
-              清除
-            </button>
-          </div>
-        ) : null}
+            {industryScope ? (
+              <div className="news-canonical-scope-row" data-testid="news-industry-scope">
+                <span className="news-canonical-ticker">篩選：{industryScope}</span>
+                <button
+                  type="button"
+                  className="news-canonical-scope-clear"
+                  onClick={onClearIndustryScope}
+                >
+                  清除
+                </button>
+              </div>
+            ) : null}
 
-        {informationView === 'stream' ? (
-          <CanonicalNewsStream
-            items={streamItems}
-            holdingCodes={streamHoldingCodes}
-            priceChangePctByCode={safePriceChangePctByCode}
-            emptyCopy={streamEmptyCopy}
-            reportedNewsKeys={reportedNewsKeys}
-            ctaBannerDismissed={ctaBannerDismissed}
-            onNavigateDaily={onNavigateDaily}
-          />
+            {informationView === 'stream' ? (
+              <CanonicalNewsStream
+                items={streamItems}
+                holdingCodes={streamHoldingCodes}
+                priceChangePctByCode={safePriceChangePctByCode}
+                emptyCopy={streamEmptyCopy}
+                reportedNewsKeys={reportedNewsKeys}
+                ctaBannerDismissed={ctaBannerDismissed}
+                onNavigateDaily={onNavigateDaily}
+              />
+            ) : (
+              <InformationTimelineSection
+                filteredEvents={scopedSources.filteredEvents}
+                newsEvents={scopedSources.newsEvents}
+                activeLane={timelineLane}
+                setActiveLane={setTimelineLane}
+                timelineWindow={timelineWindow}
+                reportedNewsKeys={reportedNewsKeys}
+                onOpenEvent={onOpenEvent}
+                holdingCodes={holdingCodes}
+                activeHoldingCode={activeHoldingCode}
+              />
+            )}
+          </>
         ) : (
-          <InformationTimelineSection
-            filteredEvents={scopedSources.filteredEvents}
-            newsEvents={scopedSources.newsEvents}
-            activeLane={timelineLane}
-            setActiveLane={setTimelineLane}
-            timelineWindow={timelineWindow}
-            reportedNewsKeys={reportedNewsKeys}
-            onOpenEvent={onOpenEvent}
-            holdingCodes={holdingCodes}
-            activeHoldingCode={activeHoldingCode}
-          />
+          <div
+            className="news-canonical-timeline-empty"
+            data-testid="news-aggregate-only-notice"
+            role="status"
+          >
+            <div className="news-canonical-timeline-empty-kicker">情報脈絡</div>
+            <div className="news-canonical-timeline-empty-title">
+              這個組合只看合計，不列個股新聞與持股相關情報。
+            </div>
+          </div>
         )}
       </div>
     </section>

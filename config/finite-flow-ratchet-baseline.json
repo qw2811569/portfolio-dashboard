@@ -5,8 +5,8 @@
     "directories": ["src", "api"],
     "rule": "codebase-rules/no-isfinite-number-coercion"
   },
-  "total": 229,
-  "fileCount": 97,
+  "total": 222,
+  "fileCount": 93,
   "flows": [
     {
       "file": "api/_lib/ai-provider.js",
@@ -366,12 +366,6 @@
       "file": "api/analyst-reports.js",
       "sourceAnchor": "const targetFromInsight = Number(insight?.target)",
       "guardAnchor": "Number.isFinite(targetFromInsight) && targetFromInsight > 0 && (targetType === 'price-target' || TARGET_CUE_REGEX.test(itemText))",
-      "count": 1
-    },
-    {
-      "file": "api/brain.js",
-      "sourceAnchor": "const parsed = Number(value)",
-      "guardAnchor": "Number.isFinite(parsed) && parsed > 0",
       "count": 1
     },
     {
@@ -819,18 +813,6 @@
       "count": 1
     },
     {
-      "file": "src/hooks/usePortfolioDerivedData.js",
-      "sourceAnchor": ": Number.isFinite(Number(aggregate.meanTarget)) && Number(aggregate.meanTarget) > 0",
-      "guardAnchor": "Number.isFinite(Number(aggregate.meanTarget)) && Number(aggregate.meanTarget) > 0",
-      "count": 1
-    },
-    {
-      "file": "src/hooks/usePortfolioDerivedData.js",
-      "sourceAnchor": "Number.isFinite(Number(aggregate.medianTarget)) && Number(aggregate.medianTarget) > 0",
-      "guardAnchor": "Number.isFinite(Number(aggregate.medianTarget)) && Number(aggregate.medianTarget) > 0",
-      "count": 1
-    },
-    {
       "file": "src/lib/accuracyGateUi.js",
       "sourceAnchor": "const nextRetryAt = Number(context.nextRetryAt)",
       "guardAnchor": "!Number.isFinite(nextRetryAt) || nextRetryAt <= 0",
@@ -918,7 +900,7 @@
       "file": "src/lib/dailyPrintPayload.js",
       "sourceAnchor": "const number = Number(value)",
       "guardAnchor": "!Number.isFinite(number)",
-      "count": 2
+      "count": 1
     },
     {
       "file": "src/lib/dailyPrintPayload.js",
@@ -1179,18 +1161,6 @@
       "count": 1
     },
     {
-      "file": "src/lib/market.js",
-      "sourceAnchor": "const price = Number(quote.price)",
-      "guardAnchor": "!Number.isFinite(price) || price <= 0",
-      "count": 1
-    },
-    {
-      "file": "src/lib/market.js",
-      "sourceAnchor": "const yesterday = Number(quote.yesterday)",
-      "guardAnchor": "Number.isFinite(yesterday) && yesterday > 0",
-      "count": 1
-    },
-    {
       "file": "src/lib/marketQuoteFallback.js",
       "sourceAnchor": "const parsed = Number(value)",
       "guardAnchor": "Number.isFinite(parsed) && parsed > 0",
@@ -1264,12 +1234,6 @@
     },
     {
       "file": "src/lib/watchlistReference.js",
-      "sourceAnchor": "number = Number(trimmed)",
-      "guardAnchor": "Number.isFinite(number) && number > 0",
-      "count": 1
-    },
-    {
-      "file": "src/lib/watchlistUtils.js",
       "sourceAnchor": "number = Number(trimmed)",
       "guardAnchor": "Number.isFinite(number) && number > 0",
       "count": 1

@@ -2,6 +2,7 @@
 import { createElement as h } from 'react'
 import { C } from '../../theme.js'
 import { inferEventType } from '../../lib/eventTypeMeta.js'
+import { isExtraordinaryShareholderText } from '../../lib/eventSemanticKey.js'
 import {
   extractPrimaryCode,
   formatEventShortDate,
@@ -62,13 +63,17 @@ export function EventContextBlock({ event }) {
 
   if (eventType === 'shareholding-meeting') {
     const souvenir = String(event?.souvenir || event?.gift || '').trim()
+    const isExtraordinary =
+      event?.eventSubType === 'extraordinary' ||
+      isExtraordinaryShareholderText(event?.title || event?.label)
+    const meetingLabel = isExtraordinary ? '股東臨時會' : '股東常會'
     return h(
       'div',
       { style: blockStyle },
-      `${code || '公司'} · ${dateLabel} 股東會`,
+      `${code || '公司'} · ${dateLabel} ${meetingLabel}`,
       souvenir ? ` · 紀念品 ${souvenir}` : '',
       h('br'),
-      '股東會屬時間點事件；若只是紀念品資訊，不直接等於論述改變。'
+      `${meetingLabel}屬時間點事件；若只是紀念品資訊，不直接等於論述改變。`
     )
   }
 

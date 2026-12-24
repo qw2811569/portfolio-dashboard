@@ -31,7 +31,8 @@ import { readValuationSnapshot } from './valuation-store.js'
 import { buildFixedCalendarEvents } from '../../src/lib/calendarFixedEvents.js'
 import { formatTaipeiDate, normalizeTradingDayKey } from '../../src/lib/datetime.js'
 import { countTradingDaysBetween, resolveLastTradingDayKey } from '../../src/lib/market.js'
-import { toNullableNumber } from '../../src/lib/numericUtils.js'
+import { isInvalidQtyLike } from '../../src/lib/holdingDisplayMetrics.js'
+import { parseFormattedNumber, toNullableNumber } from '../../src/lib/numericUtils.js'
 
 /**
  * `compute-valuations` runs daily at 07:15 (`scripts/cron/schedule.mjs`).
@@ -106,6 +107,25 @@ function hasUsableChipsSnapshot(snapshot) {
 }
 
 /**
+ * @param {unknown} row
+ * @returns {boolean}
+ */
+function isUnreadableHoldingQty(row) {
+  return (
+    isInvalidQtyLike(row) ||
+    typeof (/** @type {Record<string, any> | null} */ (row)?.qty) === 'boolean'
+  )
+}
+
+/**
+ * @param {Array<Record<string, any>>} rows
+ * @returns {boolean}
+ */
+function hasReadableHoldings(rows) {
+  return rows.some((row) => !isUnreadableHoldingQty(row))
+}
+
+/**
  * @param {unknown} rows
  * @returns {Array<Record<string, any>>}
  */
@@ -115,17 +135,33 @@ function normalizeHoldingsList(rows) {
     .filter((row) => row && typeof row === 'object')
     .map((row) => {
       const code = String(row.code || '').trim()
+      if (!code) return null
       const name = String(row.name || code).trim()
-      const qty = toNullableNumber(row.qty)
-      if (!code || qty == null) return null
+      const cost = parseFormattedNumber(row.cost)
+      const price = parseFormattedNumber(row.price)
+      const type = String(row.type || '').trim() || '股票'
+      if (isUnreadableHoldingQty(row)) {
+        return {
+          ...row,
+          code,
+          name,
+          qty: row.qty,
+          integrityIssue: 'invalid-qty',
+          cost,
+          price,
+          type,
+        }
+      }
+      const qty = parseFormattedNumber(row.qty)
+      if (qty == null) return null
       return {
         ...row,
         code,
         name,
         qty,
-        cost: toNullableNumber(row.cost),
-        price: toNullableNumber(row.price),
-        type: String(row.type || '').trim() || '股票',
+        cost,
+        price,
+        type,
       }
     })
     .filter((row) => row !== null)
@@ -138,13 +174,14 @@ function normalizeHoldingsList(rows) {
 function holdingsSignature(rows) {
   const normalized = rows
     .filter((row) => {
-      const qty = toNullableNumber(row?.qty)
-      return row && typeof row === 'object' && qty != null && qty > 0
+      if (!row || typeof row !== 'object' || isUnreadableHoldingQty(row)) return false
+      const qty = parseFormattedNumber(row?.qty)
+      return qty != null && qty > 0
     })
     .map((row) => ({
       code: String(row.code || '').trim(),
-      qty: toNullableNumber(row.qty),
-      cost: toNullableNumber(row.cost),
+      qty: parseFormattedNumber(row.qty),
+      cost: parseFormattedNumber(row.cost),
     }))
     .sort((a, b) => a.code.localeCompare(b.code))
   return JSON.stringify(normalized)
@@ -418,7 +455,7 @@ async function loadHoldingsForPortfolio(meta) {
       }
     }
     const holdings = normalizeHoldingsList(raw)
-    if (raw != null && raw.length > 0 && holdings.length === 0) {
+    if (raw != null && raw.length > 0 && !hasReadableHoldings(holdings)) {
       return {
         status: 'unreadable',
         holdings: [],
@@ -466,7 +503,7 @@ async function loadHoldingsForPortfolio(meta) {
     }
   }
   const normalized = normalizeHoldingsList(scoped.holdings)
-  if (scoped.status === 'ok' && scoped.holdings.length > 0 && normalized.length === 0) {
+  if (scoped.status === 'ok' && scoped.holdings.length > 0 && !hasReadableHoldings(normalized)) {
     return {
       status: 'unreadable',
       holdings: [],
@@ -482,7 +519,7 @@ async function loadHoldingsForPortfolio(meta) {
     }
   }
   return {
-    status: normalized.length > 0 ? 'ok' : 'missing',
+    status: hasReadableHoldings(normalized) ? 'ok' : 'missing',
     holdings: normalized,
     source: 'portfolio-holdings',
     lastChangedDate: null,
@@ -612,9 +649,17 @@ function mergeBuiltInCalendarEvents(
  * Extract honest event-source coverage from `daily-events/latest.json`'s `sourceStatus`.
  *
  * @param {unknown} sourceStatus
- * @returns {{ failedSources: string[], officialMissing: boolean, conferencesChecked: boolean }}
+ * @param {Record<string, any> | null} [snapshot]
+ * @returns {{
+ *   failedSources: string[],
+ *   officialMissing: boolean,
+ *   conferencesChecked: boolean,
+ *   meetingsFromNews?: boolean,
+ *   meetingNewsFailedCount?: number,
+ * }}
  */
-function extractEventsCoverage(sourceStatus) {
+function extractEventsCoverage(sourceStatus, snapshot = null) {
+  const meetingsFromNews = Array.isArray(snapshot?.meetingMentions)
   if (
     !sourceStatus ||
     typeof sourceStatus !== 'object' ||
@@ -625,6 +670,7 @@ function extractEventsCoverage(sourceStatus) {
       failedSources: [],
       officialMissing: true,
       conferencesChecked: false,
+      ...(meetingsFromNews ? { meetingsFromNews: true } : {}),
     }
   }
   /** @type {string[]} */
@@ -655,10 +701,25 @@ function extractEventsCoverage(sourceStatus) {
   const mopsStatus = String(mopsEntry?.status || '')
     .trim()
     .toLowerCase()
+  const finmindNewsEntry = /** @type {Record<string, any> | undefined} */ (
+    /** @type {Record<string, any>} */ (sourceStatus)['finmind-news']
+  )
+  const meetingNewsFailedCount = meetingsFromNews
+    ? Math.max(
+        0,
+        Math.trunc(
+          toNullableNumber(finmindNewsEntry?.failedCount) ??
+            toNullableNumber(snapshot?.stats?.finmindFailed) ??
+            0
+        )
+      )
+    : 0
   return {
     failedSources,
     officialMissing: false,
     conferencesChecked: mopsStatus === 'ok' || mopsStatus === 'empty',
+    ...(meetingsFromNews ? { meetingsFromNews: true } : {}),
+    ...(meetingNewsFailedCount > 0 ? { meetingNewsFailedCount } : {}),
   }
 }
 
@@ -813,7 +874,11 @@ export async function loadFixedMarketNoteData({
     new Set(
       holdingState.holdings
         .filter(
-          (row) => !isWarrantRow(row) && !isEtfRow(row) && (toNullableNumber(row.qty) ?? 0) > 0
+          (row) =>
+            !isWarrantRow(row) &&
+            !isEtfRow(row) &&
+            !isUnreadableHoldingQty(row) &&
+            (parseFormattedNumber(row.qty) ?? 0) > 0
         )
         .map((row) => String(row.code || '').trim())
         .filter(Boolean)
@@ -889,7 +954,7 @@ export async function loadFixedMarketNoteData({
         eventsStatus = 'unavailable'
       } else {
         eventsGeneratedDate = toTaipeiDateKey(eventSnap.generatedAt)
-        eventsCoverage = extractEventsCoverage(eventSnap.sourceStatus)
+        eventsCoverage = extractEventsCoverage(eventSnap.sourceStatus, eventSnap)
         sameDayCorporateActions = extractSameDayCorporateActions(eventSnap.events, dataDate)
         resolvedEvents = filterUpcomingEvents(
           eventSnap.events,

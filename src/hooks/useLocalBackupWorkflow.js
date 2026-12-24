@@ -11,9 +11,31 @@ import {
   PORTFOLIO_VIEW_MODE,
   SCHEMA_VERSION_KEY,
   STATUS_MESSAGE_TIMEOUT_MS,
+  STORAGE_KEYS,
   VIEW_MODE_KEY,
 } from '../constants.js'
+import { API_ENDPOINTS } from '../lib/apiEndpoints.js'
 import { APP_DIALOG_MESSAGES, APP_ERROR_MESSAGES, APP_TOAST_MESSAGES } from '../lib/appMessages.js'
+import {
+  ME_THESES_KEY,
+  ME_TRADE_LOG_KEY,
+  ME_WATCHLIST_DELETED_KEY,
+  ME_WATCHLIST_KEY,
+  broadcastThesesSync,
+  readMeLists,
+  readStorageJsonWithBackup,
+} from '../lib/portfolioListsLocal.js'
+import {
+  EMPTY_PORTFOLIO_LISTS,
+  isValidPortfolioListsShape,
+  mergeLists,
+  stripLegacySampleWatchlist,
+  thesisKey,
+  timeOf,
+  tradeKey,
+  watchKey,
+} from '../lib/portfolioListsMerge.js'
+import { requestPortfolioListsSync, setBackupImportReviewOpen } from '../lib/portfolioListsSync.js'
 import {
   captureBackupImportRaw,
   commitBackupImportPlan,
@@ -23,6 +45,7 @@ import {
   orderBackupImportEntries,
 } from '../lib/backupImportPlan.js'
 import { PORTFOLIO_READING_FIELDS } from './usePortfolioReadingsRuntime.js'
+import { isInvalidQtyLike } from '../lib/holdingDisplayMetrics.js'
 import { normalizeHoldings } from '../lib/holdings.js'
 import {
   HOLDINGS_SYNC_SCHEMA_VERSION,
@@ -58,6 +81,95 @@ const JsonValueSchema = z.lazy(() =>
 )
 
 const BackupStorageSchema = z.record(z.string(), JsonValueSchema)
+const BackupThesesMapSchema = z.record(z.string(), z.array(JsonValueSchema))
+const BackupDeletedMapSchema = z.record(z.string(), z.record(z.string(), z.string()))
+
+function collectBackupListsMeta(portfolios = []) {
+  /** @type {Record<string, any[]>} */
+  const theses = {}
+  const pids = new Set([
+    OWNER_PORTFOLIO_ID,
+    ...(Array.isArray(portfolios) ? portfolios.map((p) => String(p?.id || '').trim()) : []),
+  ])
+  for (const pid of pids) {
+    if (!pid) continue
+    const key = `${STORAGE_KEYS.THESIS}-${pid}`
+    const rows =
+      pid === OWNER_PORTFOLIO_ID ? readMeLists().theses : readStorageJsonWithBackup(key, [])
+    if (Array.isArray(rows) && rows.length > 0) {
+      theses[pid] = rows
+    }
+  }
+  const meDeleted = readMeLists().watchlistDeleted
+  const watchlistDeleted =
+    meDeleted && Object.keys(meDeleted).length > 0 ? { [OWNER_PORTFOLIO_ID]: meDeleted } : {}
+  return { theses, watchlistDeleted }
+}
+
+async function fetchHostMeListsForBackupMerge() {
+  if (typeof fetch !== 'function') return EMPTY_PORTFOLIO_LISTS
+  const controller = typeof AbortController === 'function' ? new AbortController() : null
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 8_000) : null
+  try {
+    const response = await fetch(API_ENDPOINTS.PORTFOLIO_LISTS, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      ...(controller ? { signal: controller.signal } : {}),
+      body: JSON.stringify({
+        portfolioId: OWNER_PORTFOLIO_ID,
+        lists: EMPTY_PORTFOLIO_LISTS,
+        first: false,
+      }),
+    })
+    if (!response?.ok) return EMPTY_PORTFOLIO_LISTS
+    const payload = await response.json().catch(() => null)
+    return isValidPortfolioListsShape(payload?.lists) ? payload.lists : EMPTY_PORTFOLIO_LISTS
+  } catch {
+    return EMPTY_PORTFOLIO_LISTS
+  } finally {
+    if (timeoutId != null) clearTimeout(timeoutId)
+  }
+}
+
+function countAddedAndSkippedOnMerge({ localLists, backupLists, mergedLists }) {
+  const localWatch = new Set(localLists.watchlist.map(watchKey))
+  const localTheses = new Set(localLists.theses.map(thesisKey))
+  const localTradeCounts = new Map()
+  for (const row of localLists.tradeLog) {
+    const key = tradeKey(row)
+    localTradeCounts.set(key, (localTradeCounts.get(key) || 0) + 1)
+  }
+
+  let addedCount = 0
+  for (const row of mergedLists.watchlist) {
+    if (!localWatch.has(watchKey(row))) addedCount += 1
+  }
+  for (const row of mergedLists.theses) {
+    if (!localTheses.has(thesisKey(row))) addedCount += 1
+  }
+  const mergedTradeCounts = new Map()
+  for (const row of mergedLists.tradeLog) {
+    const key = tradeKey(row)
+    mergedTradeCounts.set(key, (mergedTradeCounts.get(key) || 0) + 1)
+  }
+  for (const [key, count] of mergedTradeCounts.entries()) {
+    const before = localTradeCounts.get(key) || 0
+    if (count > before) addedCount += count - before
+  }
+
+  const skippedCodes = new Set()
+  const mergedWatchCodes = new Set(mergedLists.watchlist.map(watchKey))
+  for (const row of stripLegacySampleWatchlist(backupLists.watchlist)) {
+    const code = watchKey(row)
+    if (!code || mergedWatchCodes.has(code)) continue
+    const deletedAt = mergedLists.watchlistDeleted?.[code]
+    if (deletedAt && timeOf(deletedAt) > timeOf(row?.updatedAt)) {
+      skippedCodes.add(code)
+    }
+  }
+
+  return { addedCount, skippedDeletedCount: skippedCodes.size }
+}
 
 function formatBytes(bytes = 0) {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
@@ -77,7 +189,7 @@ function extractRawBackupStorage(payload) {
   return payload
 }
 
-function validateBackupImportPayload(payload) {
+export function validateBackupImportPayload(payload) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     throw createTrustedPublicError(APP_ERROR_MESSAGES.backupUnrecognizedData)
   }
@@ -117,10 +229,35 @@ function validateBackupImportPayload(payload) {
     throw createTrustedPublicError(APP_ERROR_MESSAGES.backupUnrecognizedData)
   }
 
+  const invalidQtyLabels = []
+  for (const [key, value] of Object.entries(normalizedStorage)) {
+    if (!key.endsWith(`-${PORTFOLIO_ALIAS_TO_SUFFIX.holdings}`) || !Array.isArray(value)) continue
+    for (const row of value) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) continue
+      if (isInvalidQtyLike(row) || typeof row.qty === 'boolean') {
+        const code = String(row.code || '').trim()
+        const name = String(row.name || code).trim() || code
+        invalidQtyLabels.push(code ? `${name}(${code})` : name || '未知標的')
+      }
+    }
+  }
+  if (invalidQtyLabels.length > 0) {
+    throw createTrustedPublicError(APP_ERROR_MESSAGES.backupInvalidHoldingQty(invalidQtyLabels))
+  }
+
+  const parsedTheses =
+    payload.theses !== undefined ? BackupThesesMapSchema.safeParse(payload.theses) : null
+  const parsedDeleted =
+    payload.watchlistDeleted !== undefined
+      ? BackupDeletedMapSchema.safeParse(payload.watchlistDeleted)
+      : null
+
   return {
     normalizedStorage,
     schemaVersion,
     rawKeyCount: Object.keys(parsedStorage.data).length,
+    theses: parsedTheses?.success ? parsedTheses.data : {},
+    watchlistDeleted: parsedDeleted?.success ? parsedDeleted.data : {},
   }
 }
 
@@ -202,6 +339,7 @@ export function useLocalBackupWorkflow({
   importPause = null,
 }) {
   const backupFileInputRef = useRef(null)
+  const importInFlightRef = useRef(false)
   // Success needs the React commit that carries the applied snapshot, not just the setters:
   // the marker is set in the same flushSync batch and recorded by the commit's layout effect.
   const [importCommit, setImportCommit] = useState(0)
@@ -244,12 +382,18 @@ export function useLocalBackupWorkflow({
         return
       }
 
+      // B5 / B-T6: theses & watchlistDeleted live at top level (NEVER inside `storage`)
+      // so pre-wave3 builds still pass `unsafeKeys` validation when restoring a backup.
+      const { theses, watchlistDeleted } = collectBackupListsMeta(portfolios)
+
       downloadJson(`portfolio-backup-${todayStorageDate()}.json`, {
         version: 1,
         app: 'portfolio-dashboard',
         exportedAt: new Date().toISOString(),
         origin: window.location.origin,
         storage,
+        theses,
+        watchlistDeleted,
         unverifiedEncryptedSidecars: collected.unverifiedEncryptedSidecars,
         warnings: collected.warnings,
       })
@@ -294,26 +438,95 @@ export function useLocalBackupWorkflow({
         return
       }
 
-      const confirmed = await requestConfirmation(
-        APP_DIALOG_MESSAGES.importBackup(file.name || '', formatBytes(file.size))
-      )
-      if (!confirmed) return
-
+      if (importInFlightRef.current) return
+      importInFlightRef.current = true
+      // B9 / B-T10: hold host-lists replies during the entire confirm/review/commit flow
+      // so an arriving sync response cannot mutate storage and trigger `findBackupImportDrift`.
+      setBackupImportReviewOpen(true)
       let nextPid = activePortfolioId
       // 'review' → nothing written; 'writing' → may be partial; 'written' → screen not updated.
       let phase = 'review'
+      // Memoize file parse + host fetch so pressing「下一步」runs it once while the button is busy.
+      let preparePromise = null
+      const prepareImportPlan = () => {
+        if (!preparePromise) {
+          preparePromise = (async () => {
+            const text = await file.text()
+            const parsed = JSON.parse(text)
+            const validated = validateBackupImportPayload(parsed)
+            const plan = { ...validated.normalizedStorage }
+            const importedPortfolios = buildPortfoliosFromStorage(plan)
+            // Final normalization runs before review so the equality check sees the written value.
+            for (const key of Object.keys(plan)) {
+              if (!key.endsWith(`-${PORTFOLIO_ALIAS_TO_SUFFIX.holdings}`)) continue
+              plan[key] = normalizeHoldings(plan[key], marketQuotes)
+            }
+            // Fetch host BEFORE reading localStorage so edits made while waiting are never lost.
+            const hostMeLists = await fetchHostMeListsForBackupMerge()
+            return { validated, plan, importedPortfolios, hostMeLists }
+          })()
+        }
+        return preparePromise
+      }
       // eslint-disable-next-line codebase-rules/no-component-trycatch -- legacy/2026-05-03
       try {
-        const text = await file.text()
-        const parsed = JSON.parse(text)
-        const validated = validateBackupImportPayload(parsed)
-        const plan = { ...validated.normalizedStorage }
-        const importedPortfolios = buildPortfoliosFromStorage(plan)
-        // Final normalization runs before review so the equality check sees the written value.
-        for (const key of Object.keys(plan)) {
-          if (!key.endsWith(`-${PORTFOLIO_ALIAS_TO_SUFFIX.holdings}`)) continue
-          plan[key] = normalizeHoldings(plan[key], marketQuotes)
+        const confirmed = await requestConfirmation({
+          ...APP_DIALOG_MESSAGES.importBackup(file.name || '', formatBytes(file.size)),
+          busyLabel: '正在讀主機上的清單…',
+          onBeforeConfirm: prepareImportPlan,
+        })
+        if (!confirmed) return
+
+        const { validated, plan, importedPortfolios, hostMeLists } = await prepareImportPlan()
+
+        // Three-way merge for owner (`me`) lists synchronously in the same turn as
+        // `captureBackupImportRaw` (zero awaits in between) so concurrent edits survive or drift-abort.
+        const localMeLists = readMeLists()
+        const backupMeLists = {
+          schemaVersion: 1,
+          watchlist: Array.isArray(plan[ME_WATCHLIST_KEY]) ? plan[ME_WATCHLIST_KEY] : [],
+          watchlistDeleted:
+            validated.watchlistDeleted?.[OWNER_PORTFOLIO_ID] &&
+            typeof validated.watchlistDeleted[OWNER_PORTFOLIO_ID] === 'object'
+              ? validated.watchlistDeleted[OWNER_PORTFOLIO_ID]
+              : {},
+          tradeLog: Array.isArray(plan[ME_TRADE_LOG_KEY]) ? plan[ME_TRADE_LOG_KEY] : [],
+          theses: Array.isArray(validated.theses?.[OWNER_PORTFOLIO_ID])
+            ? validated.theses[OWNER_PORTFOLIO_ID]
+            : [],
         }
+        const mergedMe = mergeLists(mergeLists(localMeLists, hostMeLists), backupMeLists)
+        const mergeStats = countAddedAndSkippedOnMerge({
+          localLists: localMeLists,
+          backupLists: backupMeLists,
+          mergedLists: mergedMe,
+        })
+        if (
+          Object.hasOwn(plan, ME_WATCHLIST_KEY) ||
+          mergedMe.watchlist.length > 0 ||
+          localMeLists.watchlist.length > 0
+        ) {
+          plan[ME_WATCHLIST_KEY] = mergedMe.watchlist
+        }
+        if (
+          Object.hasOwn(plan, ME_TRADE_LOG_KEY) ||
+          mergedMe.tradeLog.length > 0 ||
+          localMeLists.tradeLog.length > 0
+        ) {
+          plan[ME_TRADE_LOG_KEY] = mergedMe.tradeLog
+        }
+        if (Object.keys(mergedMe.watchlistDeleted).length > 0) {
+          plan[ME_WATCHLIST_DELETED_KEY] = mergedMe.watchlistDeleted
+        }
+        if (mergedMe.theses.length > 0 || Object.hasOwn(validated.theses, OWNER_PORTFOLIO_ID)) {
+          plan[ME_THESES_KEY] = mergedMe.theses
+        }
+        // B1: non-`me` theses remain full-replace when present in backup.
+        for (const [pid, rows] of Object.entries(validated.theses || {})) {
+          if (pid === OWNER_PORTFOLIO_ID || !Array.isArray(rows)) continue
+          plan[`${STORAGE_KEYS.THESIS}-${pid}`] = rows
+        }
+
         plan[PORTFOLIOS_KEY] = importedPortfolios
         plan[ACTIVE_PORTFOLIO_KEY] =
           typeof plan[ACTIVE_PORTFOLIO_KEY] === 'string' &&
@@ -424,6 +637,12 @@ export function useLocalBackupWorkflow({
           return
         }
         importPause.resume(importId)
+        broadcastThesesSync(OWNER_PORTFOLIO_ID)
+        if (nextPid !== OWNER_PORTFOLIO_ID) broadcastThesesSync(nextPid)
+        // Release the review gate before triggering immediate post-import sync (B-fix-3 #2).
+        setBackupImportReviewOpen(false, { skipResync: true })
+        // B9: backup import writes directly to localStorage; trigger host sync immediately.
+        requestPortfolioListsSync({ immediate: true })
 
         const cloudEnabled =
           registry.viewMode === PORTFOLIO_VIEW_MODE && nextPid === OWNER_PORTFOLIO_ID
@@ -434,7 +653,7 @@ export function useLocalBackupWorkflow({
         setCloudSync(cloudEnabled)
 
         flashSaved(
-          APP_TOAST_MESSAGES.backupImported(entries.length),
+          APP_TOAST_MESSAGES.backupImported(entries.length, mergeStats),
           STATUS_MESSAGE_TIMEOUT_MS.LONG
         )
       } catch (error) {
@@ -455,6 +674,8 @@ export function useLocalBackupWorkflow({
             : publicErrorMessage(error, APP_ERROR_MESSAGES.backupInvalidJson)
         flashSaved(APP_TOAST_MESSAGES.backupImportFailed(detail), STATUS_MESSAGE_TIMEOUT_MS.LONG)
       } finally {
+        importInFlightRef.current = false
+        setBackupImportReviewOpen(false)
         portfolioTransitionRef.current = {
           isHydrating: false,
           fromPid: nextPid,

@@ -40,6 +40,33 @@ function realizedSummary(realizedPnl) {
   return block?.querySelector('.trade-summary-value')
 }
 
+describe('TradeWizardStep3Preview · a blocked sale in an aggregate-only portfolio', () => {
+  const total = (aggregateOnly) => {
+    const { container } = render(
+      createElement(TradeWizardStep3Preview, {
+        aggregateOnly,
+        preview: {
+          trades: [{ action: '賣出' }],
+          changes: [],
+          after: [{ value: 1000 }, { value: 2000 }],
+          blockReasons: ['賣出股數比持有的多'],
+        },
+      })
+    )
+    return [...container.querySelectorAll('.trade-preview-summary > div')].find(
+      (block) => block.querySelector('.caps')?.textContent === '新總部位'
+    )?.textContent
+  }
+
+  it('does not print a total that gives away how much was held', () => {
+    expect(total(true)).toBe('新總部位—這批會被擋下，先不算')
+  })
+
+  it('still prints it for every other portfolio', () => {
+    expect(total(false)).toContain('$3,000')
+  })
+})
+
 describe('TradeWizardStep3Preview · ROOT-A 新總部位 total honesty', () => {
   it('sums all priced holdings when none are missing a price', () => {
     const t = totalSummary([{ value: 1000 }, { value: 2000 }])

@@ -1,5 +1,6 @@
 // @ts-check
 import { POST_CLOSE_SYNC_MINUTES } from '../constants.js'
+import { API_ENDPOINTS } from '../lib/apiEndpoints.js'
 import { readTargetEligibility } from '../lib/targetEligibility.js'
 import { useMemo } from 'react'
 import {
@@ -33,6 +34,7 @@ import {
 import { toNullableNumber, roundForSignedDisplay } from '../lib/numericUtils.js'
 import { getTaipeiClock, normalizeTradingDayKey, todayStorageDate } from '../lib/datetime.js'
 import { isMarketDateFallback } from '../lib/market.js'
+import { isViewModeEnabled } from '../lib/viewModeContract.js'
 import { areAllStopLossQuotesStale } from '../lib/stopLossState.js'
 
 const EMPTY_LIST = []
@@ -145,6 +147,7 @@ export function usePortfolioPanelsContextComposer({
   reversalConditions,
   reviewingEvent,
   attentionCount,
+  attentionBreakdown,
   attentionSummary,
   pendingCount,
   targetUpdateCount,
@@ -165,6 +168,7 @@ export function usePortfolioPanelsContextComposer({
   todayTradingDay = null,
   holdingsPriceIndexState = null,
   analysisHistory,
+  analysisHistoryStatus = null,
   analyzing,
   analyzeStep,
   stressResult,
@@ -323,7 +327,10 @@ export function usePortfolioPanelsContextComposer({
     holdingsDailyReportFreshness,
   ])
   const holdingsDailyReport = holdingsDailyReportFreshness.data
-  const latestInsight = dailyReport?.insight || dailyReport?.aiInsight || null
+  const showHoldingsRows = isViewModeEnabled('showHoldingsRows', renderViewMode)
+  const latestInsight = showHoldingsRows
+    ? dailyReport?.insight || dailyReport?.aiInsight || null
+    : null
   // An older insight may be shown with its date, but it may not become the page's next action.
   const insightDay = normalizeTradingDayKey(dailyReport?.date)
   const marketDay = normalizeTradingDayKey(marketPriceCache?.marketDate)
@@ -410,9 +417,14 @@ export function usePortfolioPanelsContextComposer({
     const rank = { fresh: 0, stale: 1, missing: 2, failed: 3 }
 
     for (const dossier of safeHoldingDossiers) {
+      const targetRead = readTargetEligibility(dossier)
+      const targetsFreshness =
+        targetRead.contributions.length === 0 && targetRead.aggregate
+          ? 'fresh'
+          : targetRead.freshness
       for (const value of Object.values({
         ...dossier?.freshness,
-        targets: readTargetEligibility(dossier).freshness,
+        targets: targetsFreshness,
       })) {
         const normalized =
           value === 'aging'
@@ -501,8 +513,10 @@ export function usePortfolioPanelsContextComposer({
     const autoReviewedWrong = autoReviewedEvents.filter((event) => event?.correct === false).length
 
     const refreshBacklogCount = actionableRefreshRows.length
-    const focusItem = watchlistFocus?.item || null
-    const focusSummary = watchlistFocus?.summary || watchlistFocus?.action || ''
+    const focusItem = showHoldingsRows ? watchlistFocus?.item || null : null
+    const focusSummary = showHoldingsRows
+      ? watchlistFocus?.summary || watchlistFocus?.action || ''
+      : ''
     // SWEEP-38b: same watchlist-focus distance label rendered by OperatingContextCard.
     // Round before choosing the sign so a sub-precision negative that rounds to zero
     // renders "距進場 +0.0%", not "距進場 -0.0%" (operator-preserving `>= 0`).
@@ -548,13 +562,14 @@ export function usePortfolioPanelsContextComposer({
       holdingsCount: safeHoldings.length,
       pendingCount,
       attentionCount,
-      attentionSummary,
+      attentionBreakdown,
+      attentionSummary: showHoldingsRows ? attentionSummary : '',
       activeEventCount: pendingEventCount + trackingEventCount,
       autoReviewedCount: autoReviewedEvents.length,
       autoReviewedCorrect,
       autoReviewedWrong,
       refreshBacklogCount,
-      refreshBacklogItems: actionableRefreshRows,
+      refreshBacklogItems: showHoldingsRows ? actionableRefreshRows : [],
       headline: dashboardHeadline.headline,
       targetComposition: dashboardHeadline.targetComposition,
       headlineTone: dashboardHeadline.tone,
@@ -577,6 +592,7 @@ export function usePortfolioPanelsContextComposer({
     activePortfolio,
     actionableRefreshRows,
     attentionCount,
+    attentionBreakdown,
     attentionSummary,
     dashboardHeadline,
     dailyReport,
@@ -585,6 +601,7 @@ export function usePortfolioPanelsContextComposer({
     insightMayLead,
     safeNewsEvents,
     pendingCount,
+    showHoldingsRows,
     watchlistFocus,
   ])
 
@@ -687,6 +704,7 @@ export function usePortfolioPanelsContextComposer({
         weeklyHitRate,
         weeklyHitRateDetails,
         attentionCount,
+        attentionBreakdown,
         winners,
         losers,
         latestInsight,
@@ -696,6 +714,7 @@ export function usePortfolioPanelsContextComposer({
         portfolioId: activePortfolioId,
         portfolioName: activePortfolio?.displayName || activePortfolio?.name || '',
         viewMode: renderViewMode,
+        tradeLog,
         reportRefreshMeta,
         marketPriceSync,
         resolvedTradingDay: dashboardResolvedTradingDay,
@@ -733,6 +752,7 @@ export function usePortfolioPanelsContextComposer({
         reversalConditions,
         reviewingEvent,
         attentionCount,
+        attentionBreakdown,
         pendingCount,
         targetUpdateCount,
         scanQuery,
@@ -770,11 +790,47 @@ export function usePortfolioPanelsContextComposer({
           ] || null,
       },
       watchlist: {
+        portfolioId: activePortfolioId,
         watchlistFocus,
         watchlistRows,
+        holdings: safeHoldings,
+        marketQuotes: quotePrices,
+        stockMeta,
+        verifyWatchlistCode: async (code) => {
+          const normalized = String(code || '')
+            .trim()
+            .toUpperCase()
+          if (!normalized || typeof fetch !== 'function') return { found: null, name: '' }
+          try {
+            const exCh = `tse_${normalized}.tw|otc_${normalized}.tw`
+            const response = await fetch(
+              `${API_ENDPOINTS.TWSE}?ex_ch=${encodeURIComponent(exCh)}`,
+              {
+                signal:
+                  typeof AbortSignal?.timeout === 'function'
+                    ? AbortSignal.timeout(6000)
+                    : undefined,
+              }
+            )
+            if (!response.ok) return { found: null, name: '' }
+            const data = await response.json().catch(() => null)
+            if (!data || data.degraded) return { found: null, name: '' }
+            const match = (Array.isArray(data.msgArray) ? data.msgArray : []).find(
+              (row) =>
+                String(row?.c || '')
+                  .trim()
+                  .toUpperCase() === normalized
+            )
+            if (!match) return { found: false, name: '' }
+            return { found: true, name: String(match?.n || '').trim() }
+          } catch {
+            return { found: null, name: '' }
+          }
+        },
         expandedStock,
         operatingContext,
         asOfUpdateAvailability: dashboardAsOfUpdateAvailability,
+        viewMode: renderViewMode,
       },
       events: {
         filterType,
@@ -783,13 +839,19 @@ export function usePortfolioPanelsContextComposer({
         catalystFilter,
         operatingContext,
         holdingCodes: safeHoldings.map((h) => h.code).filter(Boolean),
+        holdings: safeHoldings,
+        watchlist: safeWatchlist,
+        tradeLog,
+        viewMode: renderViewMode,
       },
       daily: {
         morningNote,
         dailyReport,
         todayTradingDay,
         analysisHistory: safeAnalysisHistory,
+        analysisHistoryStatus,
         attentionCount,
+        attentionBreakdown,
         analyzing,
         analyzeStep,
         stressResult,
@@ -803,6 +865,8 @@ export function usePortfolioPanelsContextComposer({
         operatingContext,
         maybeAutoConfirmDailyReport,
         viewMode: renderViewMode,
+        watchlist: safeWatchlist,
+        tradeLog,
         // §3.7 print payload bridge needs the runtime portfolio context
         // so the export button can hand a populated payload to the print
         // page (without these the schema's groupedHoldings / totalVal
@@ -862,10 +926,12 @@ export function usePortfolioPanelsContextComposer({
         portfolioId: activePortfolioId,
         targetDossiers: safeHoldingDossiers,
         watchlist: safeWatchlist,
+        viewMode: renderViewMode,
       },
       log: {
         portfolioId: activePortfolioId,
         tradeLog,
+        viewMode: renderViewMode,
       },
       news: {
         newsEvents: safeNewsEvents,
@@ -878,6 +944,9 @@ export function usePortfolioPanelsContextComposer({
         expandedNews,
         operatingContext,
         holdingCodes: safeHoldings.map((h) => h.code).filter(Boolean),
+        holdings: safeHoldings,
+        watchlist: safeWatchlist,
+        tradeLog,
         priceChangePctByCode: newsPriceChangePctByCode,
         reportedNewsKeys,
         resolvedTradingDay: dashboardResolvedTradingDay,
@@ -894,12 +963,15 @@ export function usePortfolioPanelsContextComposer({
       analyzing,
       analyzeStep,
       attentionCount,
+      attentionBreakdown,
       catalystFilter,
       dailyExpanded,
       dailyReport,
       detailDossier,
       detailStockCode,
       safeAnalysisHistory,
+      analysisHistoryStatus,
+      quotePrices,
       safeDataRefreshRows,
       dossierByCode,
       enrichingResearchCode,

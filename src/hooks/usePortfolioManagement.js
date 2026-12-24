@@ -115,6 +115,7 @@ export const usePortfolioManagement = ({
   const [activePortfolioId, setActivePortfolioId] = useState(initialActivePortfolioId)
   const [viewMode, setViewMode] = useState(initialViewMode)
   const [portfolioSwitching, setPortfolioSwitching] = useState(false)
+  const [switchingToPortfolioId, setSwitchingToPortfolioId] = useState('')
   const [showPortfolioManager, setShowPortfolioManager] = useState(false)
   const [portfolioEditorState, setPortfolioEditorState] = useState(() =>
     createPortfolioEditorState()
@@ -245,6 +246,7 @@ export const usePortfolioManagement = ({
       if (pid === resolvedPortfolioId && viewMode === PORTFOLIO_VIEW_MODE) return
 
       pendingPortfolioIdRef.current = ''
+      setSwitchingToPortfolioId(pid)
       setPortfolioSwitching(true)
       portfolioTransitionRef.current = { isHydrating: true, fromPid: activePortfolioId, toPid: pid }
 
@@ -264,6 +266,7 @@ export const usePortfolioManagement = ({
         emitSaved('❌ 組合切換失敗')
       } finally {
         portfolioTransitionRef.current = { isHydrating: false, fromPid: pid, toPid: pid }
+        setSwitchingToPortfolioId('')
         setPortfolioSwitching(false)
       }
     },
@@ -587,6 +590,7 @@ export const usePortfolioManagement = ({
     viewMode,
     setViewMode,
     portfolioSwitching,
+    switchingToPortfolioId,
     showPortfolioManager,
     setShowPortfolioManager,
     portfolioTransitionRef,

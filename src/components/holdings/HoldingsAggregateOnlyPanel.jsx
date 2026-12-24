@@ -2,7 +2,7 @@
 import { createElement as h } from 'react'
 import { C, alpha } from '../../theme.js'
 import { Card } from '../common'
-import { toNullableNumber, roundForSignedDisplay } from '../../lib/numericUtils.js'
+import { parseFormattedNumber, roundForSignedDisplay } from '../../lib/numericUtils.js'
 import {
   hasDayQuote,
   isCashHolding,
@@ -12,6 +12,7 @@ import {
 import { resolveHoldingGlanceMetric } from '../../lib/holdingsGlanceMetrics.js'
 import {
   hasMissingHoldingCost,
+  isInvalidQtyLike,
   isMissingPriceLike,
   isUnpricedAggregate,
   isZeroCostHolding,
@@ -44,10 +45,13 @@ function isTodayMode(metricMode) {
  *   missingPriceCount: number,
  *   missingCostCount: number,
  *   dualMissingCount: number,
+ *   invalidQtyCount: number,
  *   zeroCostCount: number,
  *   pricedValue: number,
  *   profitableCount: number,
  *   losingCount: number,
+ *   flatCount: number,
+ *   uncomputedCount: number,
  * }}
  */
 export function computeHoldingsAggregate(holdings, options = {}) {
@@ -66,20 +70,28 @@ export function computeHoldingsAggregate(holdings, options = {}) {
   let missingPriceCount = 0
   let missingCostCount = 0
   let dualMissingCount = 0
+  let invalidQtyCount = 0
   let zeroCostCount = 0
   let todayRetPnlSum = 0
   let todayPriorValueSum = 0
   let hasAnyPnl = false
   let profitableCount = 0
   let losingCount = 0
+  let flatCount = 0
+  let uncomputedCount = 0
   let quotedCount = 0
   for (const h0 of safeHoldings) {
-    const qty = toNullableNumber(h0?.qty) ?? 0
-    const rawCost = toNullableNumber(h0?.cost)
+    if (isInvalidQtyLike(h0)) {
+      invalidQtyCount += 1
+      uncomputedCount += 1
+      continue
+    }
+    const qty = parseFormattedNumber(h0?.qty) ?? 0
+    const rawCost = parseFormattedNumber(h0?.cost)
     const cost = rawCost ?? 0
-    const price = toNullableNumber(h0?.price) ?? 0
-    const value = toNullableNumber(h0?.value)
-    const pnl = toNullableNumber(h0?.pnl)
+    const price = parseFormattedNumber(h0?.price) ?? 0
+    const value = parseFormattedNumber(h0?.value)
+    const pnl = parseFormattedNumber(h0?.pnl)
     // Explicit zero `value` is preserved; only null (missing) falls
     // through to the `qty * price` derivation.
     const resolvedValue = value != null ? value : qty * price
@@ -87,8 +99,8 @@ export function computeHoldingsAggregate(holdings, options = {}) {
     const metric = useTodayMetrics
       ? resolveHoldingGlanceMetric(h0, dailyReport, 'today')
       : resolveHoldingGlanceMetric(h0, dailyReport, 'cumulative')
-    const metricPnl = toNullableNumber(metric?.pnl)
-    const metricPct = toNullableNumber(metric?.pct)
+    const metricPnl = parseFormattedNumber(metric?.pnl)
+    const metricPct = parseFormattedNumber(metric?.pct)
     // C1 / SWEEP-41: a missing-price holding's stored pnl is a fabricated -cost; exclude it from
     // the aggregate P&L tally (honest metric is null). Use the canonical isMissingPriceLike (also
     // catches structural qty>0/price<=0), consistent with aggregateHoldingMetrics/PDF/report.
@@ -140,8 +152,11 @@ export function computeHoldingsAggregate(holdings, options = {}) {
       hasAnyPnl = true
       if (resolvedPnl > 0) profitableCount += 1
       else if (resolvedPnl < 0) losingCount += 1
+      else flatCount += 1
       // exclude a zero-cost holding's P&L from the cumulative-return numerator (see costedPnl decl)
       if (!zeroCost) costedPnl += resolvedPnl
+    } else {
+      uncomputedCount += 1
     }
     if (useTodayMetrics && metricPnl != null && metricPct != null && resolvedValue > 0) {
       todayRetPnlSum += metricPnl
@@ -174,17 +189,21 @@ export function computeHoldingsAggregate(holdings, options = {}) {
     totalValue,
     totalCost,
     totalPnl:
-      !nothingQuoted && (hasAnyPnl || (!useTodayMetrics && missingCostCount === 0))
+      !nothingQuoted &&
+      (hasAnyPnl || (!useTodayMetrics && missingCostCount === 0 && invalidQtyCount === 0))
         ? totalPnl
         : null,
     totalReturnPct: nothingQuoted ? null : totalReturnPct,
     missingPriceCount,
     missingCostCount,
     dualMissingCount,
+    invalidQtyCount,
     zeroCostCount,
     pricedValue,
     profitableCount,
     losingCount,
+    flatCount,
+    uncomputedCount,
   }
 }
 
@@ -246,15 +265,31 @@ export function HoldingsAggregateOnlyPanel({
     : aggregate.totalPnl == null
       ? '本日'
       : quoteDayWord(dailyReport?.marketDate || dailyReport?.date, '本日')
-  const flatCount = Math.max(
-    0,
-    aggregate.holdingCount -
-      aggregate.profitableCount -
-      aggregate.losingCount -
-      aggregate.missingPriceCount -
-      aggregate.missingCostCount +
-      aggregate.dualMissingCount
-  )
+  const allInvalidQty =
+    aggregate.holdingCount > 0 && aggregate.invalidQtyCount === aggregate.holdingCount
+  const allMissingOrInvalid =
+    aggregate.holdingCount > 0 &&
+    aggregate.missingPriceCount > 0 &&
+    aggregate.invalidQtyCount > 0 &&
+    aggregate.missingPriceCount + aggregate.invalidQtyCount === aggregate.holdingCount
+  const hideAggregateNumbers =
+    isUnpricedAggregate(aggregate) || allInvalidQty || allMissingOrInvalid
+  const tallyText = allInvalidQty
+    ? `${aggregate.holdingCount} 檔部位 · 全部股數讀不到，賺虧分布無法計算`
+    : allMissingOrInvalid
+      ? `${aggregate.holdingCount} 檔部位 · ${aggregate.missingPriceCount} 檔沒有當天報價、${aggregate.invalidQtyCount} 檔股數讀不到，賺虧分布無法計算`
+      : isUnpricedAggregate(aggregate)
+        ? `${aggregate.holdingCount} 檔部位 · 全部沒有當天報價，賺虧分布無法計算${aggregate.missingCostCount > 0 ? ` · ${aggregate.missingCostCount} 檔也缺成本` : ''}`
+        : aggregate.uncomputedCount === 0
+          ? `${aggregate.holdingCount} 檔部位 · ${aggregate.profitableCount} 檔賺、${aggregate.losingCount} 檔虧、${aggregate.flatCount} 檔持平`
+          : `${aggregate.holdingCount} 檔部位 · ${[
+              `${aggregate.profitableCount} 檔賺`,
+              `${aggregate.losingCount} 檔虧`,
+              ...(aggregate.flatCount > 0 ? [`${aggregate.flatCount} 檔持平`] : []),
+              `${aggregate.uncomputedCount} 檔沒算進來`,
+            ].join(
+              '、'
+            )}${aggregate.missingPriceCount > 0 ? ` · ${aggregate.missingPriceCount} 檔沒有當天報價` : ''}${aggregate.missingCostCount > 0 ? ` · ${aggregate.missingCostCount} 檔缺成本` : ''}`
   return h(
     'div',
     {
@@ -306,18 +341,18 @@ export function HoldingsAggregateOnlyPanel({
           {
             // SWEEP-41: all-unpriced portfolio — 市值／損益／報酬 are unknown, not 0. Show —.
             label: '組合市值',
-            value: isUnpricedAggregate(aggregate) ? '—' : formatCurrency(aggregate.totalValue),
+            value: hideAggregateNumbers ? '—' : formatCurrency(aggregate.totalValue),
             testId: 'aggregate-total-value',
           },
           {
             label: `${modeLabel}損益`,
             value:
-              isUnpricedAggregate(aggregate) || aggregate.totalPnl == null
+              hideAggregateNumbers || aggregate.totalPnl == null
                 ? '—'
                 : formatSignedCurrency(aggregate.totalPnl),
             testId: 'aggregate-total-pnl',
             color:
-              isUnpricedAggregate(aggregate) || aggregate.totalPnl == null
+              hideAggregateNumbers || aggregate.totalPnl == null
                 ? C.textMute
                 : aggregate.totalPnl > 0
                   ? C.up
@@ -327,10 +362,10 @@ export function HoldingsAggregateOnlyPanel({
           },
           {
             label: '報酬率',
-            value: isUnpricedAggregate(aggregate) ? '—' : formatSignedPct(aggregate.totalReturnPct),
+            value: hideAggregateNumbers ? '—' : formatSignedPct(aggregate.totalReturnPct),
             testId: 'aggregate-return-pct',
             color:
-              isUnpricedAggregate(aggregate) || aggregate.totalReturnPct == null
+              hideAggregateNumbers || aggregate.totalReturnPct == null
                 ? C.textMute
                 : aggregate.totalReturnPct > 0
                   ? C.up
@@ -387,13 +422,7 @@ export function HoldingsAggregateOnlyPanel({
               lineHeight: 1.6,
             },
           },
-          isUnpricedAggregate(aggregate)
-            ? `${aggregate.holdingCount} 檔部位 · 全部沒有當天報價，賺虧分布無法計算${aggregate.missingCostCount > 0 ? ` · ${aggregate.missingCostCount} 檔也缺成本` : ''}`
-            : // SWEEP-45: 持平 = holdings that are neither up nor down AND priced. The old
-              // `holdingCount - profitable - losing` remainder counted incomplete holdings (excluded
-              // from profitable/losing because their P&L is unknown, not 0) as fabricated flat rows.
-              // Subtract each missing-data set, then add their intersection back once.
-              `${aggregate.holdingCount} 檔部位 · ${aggregate.profitableCount} 檔賺、${aggregate.losingCount} 檔虧、${flatCount} 檔持平${aggregate.missingPriceCount > 0 ? ` · ${aggregate.missingPriceCount} 檔沒有當天報價` : ''}${aggregate.missingCostCount > 0 ? ` · ${aggregate.missingCostCount} 檔缺成本` : ''}`
+          tallyText
         ),
       h(
         'div',

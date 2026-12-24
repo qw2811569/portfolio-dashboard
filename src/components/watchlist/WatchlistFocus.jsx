@@ -178,7 +178,11 @@ export function WatchlistFocus({ focus, asOfUpdateAvailability = 'available' }) 
           },
           roundedUpside != null
             ? `距進場 ${roundedUpside >= 0 ? '+' : ''}${roundedUpside.toFixed(1)}%`
-            : `事件 ${focus.relatedEvents.length} 筆`
+            : (focus.relatedEvents?.length ?? 0) > 0
+              ? `事件 ${focus.relatedEvents.length} 筆`
+              : focus.eventsChecked
+                ? '事件 0 筆'
+                : '還沒有查事件'
         )
       )
     )

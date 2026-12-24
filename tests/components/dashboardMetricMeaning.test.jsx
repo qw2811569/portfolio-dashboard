@@ -2,8 +2,8 @@
 // @ts-check
 /** Authority: docs/design-handoff/2026-06-09設計交接檔/project/v2/DASHBOARD-PAGE-DESIGN-LOCK.md §6/7; HOLDINGS-PAGE-DESIGN-LOCK.md §8 */
 import { createElement as h } from 'react'
-import { cleanup, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DashboardHeroMetrics } from '../../src/components/overview/DashboardHeroMetrics.jsx'
 import { HoldingsPanel } from '../../src/components/holdings/HoldingsPanel.jsx'
 import { createPortfolioReadingsOwner } from '../../src/hooks/usePortfolioReadingsRuntime.js'
@@ -59,7 +59,7 @@ for (const portfolioId of ['me', '9990'])
       [
         { holdings: [priced, { ...missing, qty: 0 }, { ...missing, qty: NaN }] },
         '40',
-        '這些錢還在市場裡，會跟著漲跌',
+        '少算 1 檔股數讀不到',
       ],
     ])('value %j', (props, value, helper) => {
       render(h(DashboardHeroMetrics, { ...base, ...props }))
@@ -108,6 +108,53 @@ for (const portfolioId of ['me', '9990'])
     ])('attention %j', (n, value, helper) => {
       render(h(DashboardHeroMetrics, { ...base, attentionCount: n }))
       pair('dashboard-attention-count-value', value, helper)
+    })
+    it('D-8: renders clickable attention breakdown links for stop-loss, alerts, and unverified events', () => {
+      const onNavigate = vi.fn()
+      render(
+        h(DashboardHeroMetrics, {
+          ...base,
+          attentionCount: 4,
+          attentionBreakdown: { stopLossCount: 1, alertCount: 2, pendingEventCount: 1 },
+          onNavigate,
+        })
+      )
+      expect(screen.getByTestId('dashboard-attention-count-value')).toHaveTextContent('4')
+      fireEvent.click(screen.getByTestId('dashboard-attention-link-stop-loss'))
+      expect(onNavigate).toHaveBeenCalledWith('holdings')
+      fireEvent.click(screen.getByTestId('dashboard-attention-link-alert'))
+      expect(onNavigate).toHaveBeenLastCalledWith('holdings')
+      fireEvent.click(screen.getByTestId('dashboard-attention-link-events'))
+      expect(onNavigate).toHaveBeenLastCalledWith('events')
+      expect(screen.getByTestId('dashboard-attention-link-stop-loss')).toHaveTextContent(
+        '從買進跌 12% 以上 1 檔'
+      )
+      expect(screen.getByTestId('dashboard-attention-link-alert')).toHaveTextContent('有提醒 2 檔')
+      expect(screen.getByTestId('dashboard-attention-link-events')).toHaveTextContent(
+        '待驗事件 1 件'
+      )
+      for (const key of ['stop-loss', 'alert', 'events']) {
+        expect(screen.getByTestId(`dashboard-attention-link-${key}`).style.minHeight).toBe('44px')
+      }
+      expect(screen.queryByTestId('dashboard-attention-overlap')).toBeNull()
+    })
+    it('F1-fix-3 minor 1: discloses overlap count when holdings have both stop-loss and alerts', () => {
+      render(
+        h(DashboardHeroMetrics, {
+          ...base,
+          attentionCount: 2,
+          attentionBreakdown: {
+            stopLossCount: 1,
+            alertCount: 1,
+            pendingEventCount: 1,
+            overlapCount: 1,
+          },
+          onNavigate: vi.fn(),
+        })
+      )
+      expect(screen.getByTestId('dashboard-attention-overlap')).toHaveTextContent(
+        '其中 1 檔兩樣都有'
+      )
     })
     it.each([
       [
@@ -180,15 +227,37 @@ it('owner endorsement rejects loading, foreign pid, revoked local read and stale
   ).toBeNull()
 })
 
-it('raw string qty cannot become effective through normalization', async () => {
+it('numeric string qty counts consistently across selection, type breakdown, and market value', async () => {
   const { metricHoldingsFromSelection, holdingTypeBreakdown } =
     await import('../../src/lib/dashboardMetricMeaning.js')
   const selected = { value: [{ ...priced, qty: '2' }, missing, { ...priced, qty: 0 }] }
   const rows = metricHoldingsFromSelection(selected, [priced, missing])
+  expect(rows).toEqual([priced, missing])
+  expect(holdingTypeBreakdown(selected.value)).toBe('ETF 1 · 股票 1')
+  render(h(DashboardHeroMetrics, { ...base, holdings: rows }))
+  pair('dashboard-total-assets-value', '40', '1 檔沒有當天報價，沒算在裡面')
+})
+
+it('unreadable string qty is excluded everywhere and discloses one missing holding', async () => {
+  const { metricHoldingsFromSelection, holdingTypeBreakdown } =
+    await import('../../src/lib/dashboardMetricMeaning.js')
+  const selected = { value: [{ ...priced, qty: '—' }, missing, { ...priced, qty: 0 }] }
+  const rows = metricHoldingsFromSelection(selected, [priced, missing])
   expect(rows).toEqual([missing])
   expect(holdingTypeBreakdown(selected.value)).toBe('ETF 1')
-  render(h(DashboardHeroMetrics, { ...base, holdings: rows }))
-  pair('dashboard-total-assets-value', '—', '1 檔沒有當天報價，不能用這格判斷完整曝險')
+  render(h(DashboardHeroMetrics, { ...base, holdings: rows, invalidQtyCount: 1 }))
+  pair(
+    'dashboard-total-assets-value',
+    '—',
+    '1 檔沒有當天報價，不能用這格判斷完整曝險；少算 1 檔股數讀不到'
+  )
+  cleanup()
+  render(h(DashboardHeroMetrics, { ...base, holdings: selected.value }))
+  pair(
+    'dashboard-total-assets-value',
+    '—',
+    '1 檔沒有當天報價，不能用這格判斷完整曝險；少算 1 檔股數讀不到'
+  )
 })
 
 function dashboardReadingProps(rows, pid = 'me') {
@@ -225,8 +294,8 @@ for (const pid of ['me', '9990'])
         portfolioReadings: props.portfolioReadings,
       })
     )
-    expect(screen.getByTestId('holdings-glance-type-breakdown')).toHaveTextContent(
-      raw.length === 2 ? 'ETF 1' : '股票 1'
+    expect(screen.getByTestId('holdings-glance-type-breakdown').textContent).toBe(
+      raw.length === 2 ? 'ETF 1 · 股票 1' : '股票 1'
     )
   })
 
@@ -386,7 +455,7 @@ for (const pid of ['me', '9990'])
         pair('dashboard-today-pnl-metric', '—', '目前無法確認這格的數字，先別據此判斷。')
       }
     )
-    it('the report path excludes a raw string qty from the same book as market value', async () => {
+    it('the report path counts a numeric string qty in the same book as market value', async () => {
       const { DashboardPanel } = await import('../../src/components/overview/DashboardPanel.jsx')
       const { normalizeHoldings } = await import('../../src/lib/holdings.js')
       const raw = [
@@ -416,12 +485,59 @@ for (const pid of ['me', '9990'])
             dataVersion: props.selected.dataVersion,
             status: 'confirmed',
             resolvedTradingDay: '2026-06-18',
-            daily: { todayTotalPnl: 5, expectedCount: 1, coveredCount: 1, isFullyCovered: true },
+            daily: {
+              todayTotalPnl: null,
+              expectedCount: 0,
+              coveredCount: 0,
+              isFullyCovered: false,
+            },
           },
         })
       )
-      pair('dashboard-today-pnl-metric', '+$5', '沒賣掉的也算，數字是估的')
-      pair('dashboard-total-assets-value', '30', '這些錢還在市場裡，會跟著漲跌')
+      pair('dashboard-today-pnl-metric', '+$105', '沒賣掉的也算，數字是估的')
+      pair('dashboard-total-assets-value', '70', '這些錢還在市場裡，會跟著漲跌')
+    })
+    it('the report path excludes an unreadable string qty from the same book as market value and discloses it', async () => {
+      const { DashboardPanel } = await import('../../src/components/overview/DashboardPanel.jsx')
+      const { normalizeHoldings } = await import('../../src/lib/holdings.js')
+      const raw = [
+        { ...priced, qty: '—' },
+        { ...missing, price: 30 },
+      ]
+      const props = dashboardReadingProps(raw, pid)
+      const report = {
+        date: '2026/06/18',
+        analysisStatus: 'succeeded',
+        changes: [
+          { code: '2330', todayPnl: 100 },
+          { code: '0050', todayPnl: 5 },
+        ],
+      }
+      render(
+        h(DashboardPanel, {
+          ...props,
+          holdings: normalizeHoldings(raw),
+          holdingsDailyReport: report,
+          holdingsDailyReportFreshness: { data: report, status: 'confirmed', isFallback: false },
+          holdingsResolvedTradingDay: '2026/06/18',
+          resolvedTradingDay: '2026/06/18',
+          dashboardMetricRead: {
+            portfolioId: pid,
+            requestId: props.selected.requestId,
+            dataVersion: props.selected.dataVersion,
+            status: 'confirmed',
+            resolvedTradingDay: '2026-06-18',
+            daily: {
+              todayTotalPnl: null,
+              expectedCount: 0,
+              coveredCount: 0,
+              isFullyCovered: false,
+            },
+          },
+        })
+      )
+      pair('dashboard-today-pnl-metric', '+$5', '1 檔股數讀不到，沒算在裡面')
+      pair('dashboard-total-assets-value', '30', '少算 1 檔股數讀不到')
     })
     it('keeps codeless positive-qty exposure in the same raw collection for value and category', async () => {
       const { DashboardPanel } = await import('../../src/components/overview/DashboardPanel.jsx')

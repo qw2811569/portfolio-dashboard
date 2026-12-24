@@ -32,6 +32,8 @@
 import { C, alpha } from '../../theme.js'
 import { toNullableNumber, roundForSignedDisplay } from '../../lib/numericUtils.js'
 
+const FULL_52W_MIN_TRADING_DAYS = 200
+
 function formatPrice(value) {
   const num = toNullableNumber(value)
   if (num == null) return ''
@@ -129,6 +131,7 @@ export function priceToPercent(value, domainMin, domainMax) {
  *   currentPrice?: number | string | null,
  *   targetPrice?: number | string | null,
  *   rangeLabel?: string | null,
+ *   rangeSampleCount?: number | string | null,
  * }} props
  */
 export function PricePositionBar({
@@ -138,6 +141,7 @@ export function PricePositionBar({
   currentPrice,
   targetPrice,
   rangeLabel = null,
+  rangeSampleCount = null,
 }) {
   const lowRaw = toNullableNumber(low52w)
   const highRaw = toNullableNumber(high52w)
@@ -145,6 +149,28 @@ export function PricePositionBar({
   const current = toNullableNumber(currentPrice)
   const targetRaw = toNullableNumber(targetPrice)
   const normalizedRangeLabel = String(rangeLabel || '').trim()
+  const sampleCount = toNullableNumber(rangeSampleCount)
+  const isShortWindow =
+    sampleCount != null && sampleCount > 0 && sampleCount < FULL_52W_MIN_TRADING_DAYS
+  const isCloseOnly = normalizedRangeLabel === '52週收盤區間'
+  const captionLabel =
+    isShortWindow && isCloseOnly
+      ? `近 ${sampleCount} 天收盤區間`
+      : normalizedRangeLabel || '價格位置'
+  const lowLabelText = isShortWindow
+    ? isCloseOnly
+      ? `近 ${sampleCount} 天收盤低`
+      : `近 ${sampleCount} 天最低`
+    : isCloseOnly
+      ? '收盤低'
+      : '52W 低'
+  const highLabelText = isShortWindow
+    ? isCloseOnly
+      ? `近 ${sampleCount} 天收盤高`
+      : `近 ${sampleCount} 天最高`
+    : isCloseOnly
+      ? '收盤高'
+      : '52W 高'
   // Audit 2026-05-18: dossier often returns targetPrice=0 for stocks
   // without analyst targets (warrants, ETFs, niche cap). target=0 is
   // semantically "no target", NOT $0. Treating it as a valid price would
@@ -272,7 +298,7 @@ export function PricePositionBar({
           marginBottom: captionMarginBottom,
         }}
       >
-        {normalizedRangeLabel || '價格位置'}
+        {captionLabel}
       </div>
 
       {/* Bar track */}
@@ -333,6 +359,7 @@ export function PricePositionBar({
         {lowPct != null && (
           <div
             data-marker="low52w"
+            aria-label={`${lowLabelText} ${formatPrice(low)}`}
             style={{
               position: 'absolute',
               left: `${lowPct}%`,
@@ -349,6 +376,7 @@ export function PricePositionBar({
         {highPct != null && (
           <div
             data-marker="high52w"
+            aria-label={`${highLabelText} ${formatPrice(high)}`}
             style={{
               position: 'absolute',
               left: `${highPct}%`,
@@ -432,7 +460,7 @@ export function PricePositionBar({
                 whiteSpace: 'nowrap',
               }}
             >
-              {normalizedRangeLabel === '52週收盤區間' ? '收盤低' : '52W 低'}
+              {lowLabelText}
             </span>
           )}
           {costPct != null && (
@@ -470,7 +498,7 @@ export function PricePositionBar({
                 whiteSpace: 'nowrap',
               }}
             >
-              {normalizedRangeLabel === '52週收盤區間' ? '收盤高' : '52W 高'}
+              {highLabelText}
             </span>
           )}
         </div>

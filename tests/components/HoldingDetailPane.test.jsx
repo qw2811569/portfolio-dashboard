@@ -365,12 +365,11 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
     const sections = screen.getAllByTestId('holding-drawer-section')
     expect(sections.map((section) => section.textContent)).toEqual([
       expect.stringContaining('部位'),
-      expect.stringContaining('買進論述'),
-      expect.stringContaining('論述支柱'),
+      expect.stringContaining('買進理由'),
       expect.stringContaining('估值'),
       expect.stringContaining('資料新鮮度'),
       expect.stringContaining('收盤判定 / 資料邊界'),
-      expect.stringContaining('近 7 日收盤提及'),
+      expect.stringContaining('最近幾次收盤提及'),
       expect.stringContaining('法人動向 · 5 日'),
       expect.stringContaining('外資持股 · 5 日'),
       expect.stringContaining('產業新聞'),
@@ -410,7 +409,7 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
     expect(screen.getByTestId('holding-drawer-thesis-text')).toHaveTextContent(
       '主力在 4/15 進場後價量同步推升'
     )
-    expect(screen.getByTestId('holding-drawer-pillars-grid')).toHaveTextContent('事件')
+    expect(screen.queryByTestId('holding-drawer-pillars-grid')).not.toBeInTheDocument()
     const freshnessList = screen.getByTestId('holding-drawer-freshness-list')
     expect(freshnessList).toHaveAttribute('data-chip-phase', 'final')
     expect(freshnessList).toHaveTextContent('收盤摘要')
@@ -445,7 +444,7 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
     // 編輯論述 lives inside Thesis section now (holding-drawer-edit-thesis-primary).
     // 技術線圖 kept as a single subtle inline link (BUG-010 dogfood preserved).
     expect(within(actions).getByRole('link', { name: /技術線圖/ })).toBeInTheDocument()
-    expect(within(actions).queryByRole('button', { name: '編輯論述' })).not.toBeInTheDocument()
+    expect(within(actions).queryByRole('button', { name: '編輯買進理由' })).not.toBeInTheDocument()
     expect(within(actions).queryByRole('button', { name: '產業新聞' })).not.toBeInTheDocument()
     expect(actions).not.toHaveTextContent('加入觀察')
     expect(actions).not.toHaveTextContent('立即下單')
@@ -1005,7 +1004,6 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
     expect(getMobileCssRule('.holding-drawer-dcell-value')).toContain('font-size: 19px')
     expect(getMobileCssRule('.holding-drawer-thesis-text')).toContain('max-width: none')
     expect(getMobileCssRule('.holding-drawer-thesis-text')).toContain('font-size: 15px')
-    expect(getMobileCssRule('.holding-drawer-pillars-grid')).toContain('grid-template-columns: 1fr')
     expect(getMobileCssRule('.holding-drawer-valuation-grid')).toContain('gap: 12px')
     expect(getMobileCssRule('.holding-drawer-completeness-chip')).toContain('padding: 8px 12px')
     expect(getMobileCssRule('.holding-drawer-recent-date')).toContain('width: 64px')
@@ -1026,15 +1024,6 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
     fireEvent.pointerUp(window)
 
     expect(onClose).toHaveBeenCalledTimes(1)
-  })
-
-  it('stacks drawer pillars into a single column on mobile', () => {
-    const mobileRule =
-      cssSource.match(
-        /@media \(max-width: 640px\)[\s\S]*?\.holding-drawer-pillars-grid\s*\{(?<rule>[\s\S]*?)\}/
-      )?.groups?.rule || ''
-
-    expect(mobileRule).toContain('grid-template-columns: 1fr')
   })
 
   it('prefers institutionalFlow.total5d for the flow summary when supplied in lots', () => {
@@ -1095,7 +1084,7 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
     expect(onOpenThesisEditor).toHaveBeenCalledWith('702157')
   })
 
-  it('shows soft empty copy and hides Flow section when dossier slices are missing', () => {
+  it('F3 P-13: shows honest empty copy without false auto-observe promises and removes unused pillars section', () => {
     renderPane({
       ...canonicalDetail,
       thesis: { text: '', pillars: [] },
@@ -1103,21 +1092,18 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
       institutionalFlow: null,
     })
 
-    expect(screen.getByTestId('holding-drawer-thesis-text')).toHaveTextContent(
-      '尚未記下買進論述。系統會在收盤分析時自動觀察'
+    expect(screen.getByTestId('holding-drawer-thesis-text')).toHaveTextContent('還沒寫買進理由。')
+    expect(screen.getByTestId('holding-drawer-thesis-text')).not.toHaveTextContent('自動觀察')
+    expect(screen.getByTestId('holding-drawer-edit-thesis-primary')).toHaveTextContent(
+      '去寫買進理由 →'
     )
-    expect(screen.getByTestId('holding-drawer-pillars-empty')).toHaveTextContent(
-      '論述支柱待補。系統仍會在收盤分析自動驗證'
-    )
-    // B-009 (full-sweep 2026-05-25): empty-state copy softened from
-    // bureaucratic 「近 7 日收盤分析未提及這檔。系統會在資料齊備時自動
-    // 納入觀察。」 to conversational 「近 7 日收盤分析還沒提到這檔。
-    // 等資料補齊就會把這檔放進觀察。」.
+    expect(screen.queryByText('論述支柱')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('holding-drawer-pillars-empty')).not.toBeInTheDocument()
     expect(screen.getByTestId('holding-drawer-recent-empty')).toHaveTextContent(
-      '近 7 日收盤分析還沒提到這檔'
+      '最近幾次收盤分析還沒提到這檔。'
     )
     expect(screen.getByTestId('holding-drawer-recent-empty')).not.toHaveTextContent(
-      '系統會在資料齊備時自動納入觀察'
+      '等資料補齊就會把這檔放進觀察'
     )
     expect(screen.queryByText(/三大法人 5 日累計/)).not.toBeInTheDocument()
   })
@@ -1922,7 +1908,7 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
       expect(root.getAttribute('data-band-count')).toBe('3')
     })
 
-    it('passes target marker through when targetPrice is available (broker source)', () => {
+    it('omits broker target marker on ValuationNumberLine per contract 9', () => {
       useLegalTargetClock()
 
       const detail = makeDetail(['per', 'pbr'], 180)
@@ -1932,9 +1918,7 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
         targets: [attestedTargetRow(180, 'Fixture brokerage')],
       }
       renderPane(detail)
-      const marker = document.querySelector('[data-testid="valuation-numberline-target-price"]')
-      expect(marker).not.toBeNull()
-      expect(marker.getAttribute('aria-label')).toContain('單一來源')
+      expect(document.querySelector('[data-testid="valuation-numberline-target-price"]')).toBeNull()
     })
 
     it('uses 手動目標價 label when target source is manual', () => {
@@ -2069,11 +2053,21 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
     it('R5: target far above bands clamps marker to coefficient exactly 1 (right edge)', () => {
       useLegalTargetClock()
 
-      const detail = makeDetail(['per', 'pbr'], 10000)
+      const detail = makeDetail(['per', 'pbr'], null)
+      detail.position = {
+        ...detail.position,
+        targetPrice: 10000,
+        targetOrigin: {
+          kind: 'owner-personal',
+          code: canonicalDetail.code,
+          value: 10000,
+          entryPoint: 'personal-target-field',
+        },
+      }
       detail.targetDossier = {
         code: canonicalDetail.code,
         position: { ...detail.position, asOf: TARGET_REPORT_DAY },
-        targets: [attestedTargetRow(10000, 'Fixture brokerage')],
+        targets: [],
       }
       renderPane(detail)
       const marker = document.querySelector('[data-testid="valuation-numberline-target-price"]')
@@ -2085,11 +2079,21 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
     it('R5: target far below bands clamps marker to coefficient exactly 0 (left edge)', () => {
       useLegalTargetClock()
 
-      const detail = makeDetail(['per', 'pbr'], 1)
+      const detail = makeDetail(['per', 'pbr'], null)
+      detail.position = {
+        ...detail.position,
+        targetPrice: 1,
+        targetOrigin: {
+          kind: 'owner-personal',
+          code: canonicalDetail.code,
+          value: 1,
+          entryPoint: 'personal-target-field',
+        },
+      }
       detail.targetDossier = {
         code: canonicalDetail.code,
         position: { ...detail.position, asOf: TARGET_REPORT_DAY },
-        targets: [attestedTargetRow(1, 'Fixture brokerage')],
+        targets: [],
       }
       renderPane(detail)
       const marker = document.querySelector('[data-testid="valuation-numberline-target-price"]')

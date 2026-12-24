@@ -1,11 +1,10 @@
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { formatTradeBlockReasonHuman } from './tradeMessages.js'
-import { toNullableNumber } from '../../lib/numericUtils.js'
+import { parseManualTradeNumericInputs } from '../../lib/tradeParseUtils.js'
 import { LOT_ISSUES } from '../../lib/tradeParser.js'
 import { isApplicableTradeRow, isTradeRowSettled, needsTick } from '../../lib/tradeRowCheck.js'
 
 const DASH = '—'
-const INVALID_TRADE_NUMERIC_WARNING = '股數/價格無效，將略過'
 
 function displayDate(value) {
   // Audit Phase 2C R3 (Codex R2 P1) — pre-fix returned hardcoded
@@ -34,12 +33,6 @@ function displayAction(value) {
   return ''
 }
 
-function hasPositiveQtyAndPrice(trade) {
-  const qty = toNullableNumber(trade?.qty)
-  const price = toNullableNumber(trade?.price)
-  return qty != null && qty > 0 && price != null && price > 0
-}
-
 function isBlank(value) {
   return value == null || String(value).trim() === ''
 }
@@ -53,7 +46,8 @@ function readNumericWarning(trade) {
     isBlank(trade?.price) ? '成交價' : '',
   ].filter(Boolean)
   if (missing.length > 0) return `讀不出${missing.join('和')}，請補上。沒補的話這筆不會套用。`
-  return hasPositiveQtyAndPrice(trade) ? '' : INVALID_TRADE_NUMERIC_WARNING
+  const numeric = parseManualTradeNumericInputs({ qty: trade?.qty, price: trade?.price })
+  return numeric.valid ? '' : numeric.error
 }
 
 function readConfidenceValue(trade) {
@@ -105,6 +99,7 @@ export default function TradeWizardStep2Parse({
   onCheckAssumedDate = null,
   checkBlockReason = '',
   sameDayOrderNote = '',
+  lateBackfillNote = '',
   resolveCodeName = null,
   // B-NEW-001 (full-sweep 2026-05-25): note state lifted to
   // `TradeWizard.jsx` so it survives Back/Next + flows into
@@ -137,6 +132,11 @@ export default function TradeWizardStep2Parse({
       {sameDayOrderNote ? (
         <div data-testid="trade-same-day-order-note" className="trade-action-warning">
           {sameDayOrderNote}
+        </div>
+      ) : null}
+      {lateBackfillNote ? (
+        <div data-testid="trade-late-backfill-note" className="trade-action-warning">
+          {lateBackfillNote}
         </div>
       ) : null}
       {assumedDate ? (
@@ -259,10 +259,9 @@ export default function TradeWizardStep2Parse({
                   <input
                     data-testid="trade-row-qty-input"
                     aria-label={`第 ${index + 1} 筆股數`}
-                    type="number"
-                    min="0"
-                    step="1"
-                    value={trade.qty ?? ''}
+                    type="text"
+                    inputMode="numeric"
+                    value={trade.qty == null ? '' : String(trade.qty)}
                     style={mobileTouchStyle}
                     onChange={(event) =>
                       // The field says 股, so a figure typed here has its unit.
@@ -278,10 +277,9 @@ export default function TradeWizardStep2Parse({
                   <input
                     data-testid="trade-row-price-input"
                     aria-label={`第 ${index + 1} 筆成交價`}
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={trade.price ?? ''}
+                    type="text"
+                    inputMode="decimal"
+                    value={trade.price == null ? '' : String(trade.price)}
                     style={mobileTouchStyle}
                     onChange={(event) => onChangeTrade(index, { price: event.target.value })}
                   />

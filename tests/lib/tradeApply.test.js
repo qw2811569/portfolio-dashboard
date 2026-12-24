@@ -561,6 +561,28 @@ describe('A4: realised profit and loss of a sale', () => {
     expect(preview.realizedUnknownCount).toBe(0)
   })
 
+  it.each([
+    ['00981A', '00981a'],
+    ['00981a', '00981A'],
+  ])('finds holding %s when the sale says %s', (heldCode, soldCode) => {
+    const preview = previewTradeApply({
+      holdings: [{ code: heldCode, name: '示範基金', qty: 2000, cost: 10, price: 12 }],
+      trades: [sell({ code: soldCode, name: '示範基金', price: 12 })],
+    })
+    expect(preview.trades[0]).toMatchObject({ realized: 2000, realizedCost: 10 })
+  })
+
+  it('checks the sale against the same row it will reduce when old data has the code twice', () => {
+    const preview = previewTradeApply({
+      holdings: [
+        { code: '00981A', name: '示範基金', qty: 1000, cost: 10, price: 12 },
+        { code: '00981a', name: '示範基金', qty: 2000, cost: 10, price: 12 },
+      ],
+      trades: [sell({ code: '00981a', name: '示範基金', qty: 1500, price: 12 })],
+    })
+    expect(preview.blockReasons).toHaveLength(1)
+  })
+
   it('uses the average cost at that moment, after an earlier purchase in the same batch', () => {
     const preview = previewTradeApply({
       holdings: HOLDINGS,
@@ -1258,5 +1280,82 @@ describe('PD-63: A-1 audit timeout, A-2 same-day ordering, A-3 warrant precision
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it('C-fix-7 #4e: previewTradeApply rejects fractional and malformed-comma share quantities', () => {
+    for (const badQty of ['1.08', 1.08, '1,08']) {
+      const preview = previewTradeApply({
+        holdings: [],
+        trades: [
+          {
+            code: '9901',
+            name: '測試甲',
+            action: '買進',
+            qty: badQty,
+            price: 100,
+            date: '2026/12/23',
+          },
+        ],
+      })
+      expect(preview.trades).toEqual([])
+      expect(preview.after).toEqual([])
+    }
+  })
+
+  it('F3: matches ticker codes case-insensitively and trimmed while preserving stored holding codes', () => {
+    const buyPreview = previewTradeApply({
+      holdings: [{ code: '00637l', name: '元大滬深300正2', qty: 1000, cost: 20, price: 20 }],
+      trades: [
+        {
+          code: '00637L',
+          name: '元大滬深300正2',
+          action: '買進',
+          qty: 1000,
+          price: 22,
+          date: '2026/12/23',
+        },
+      ],
+    })
+    expect(buyPreview.blockReasons).toEqual([])
+    expect(buyPreview.after).toHaveLength(1)
+    expect(buyPreview.after[0]).toMatchObject({ code: '00637l', qty: 2000, cost: 21 })
+    expect(buyPreview.changes).toEqual([
+      expect.objectContaining({ code: '00637l', beforeQty: 1000, afterQty: 2000 }),
+    ])
+
+    const sellPreview = previewTradeApply({
+      holdings: [{ code: ' 00637l ', name: '元大滬深300正2', qty: 1000, cost: 20, price: 20 }],
+      trades: [
+        {
+          code: '00637L',
+          name: '元大滬深300正2',
+          action: '賣出',
+          qty: 500,
+          price: 25,
+          date: '2026/12/23',
+        },
+      ],
+    })
+    expect(sellPreview.blockReasons).toEqual([])
+    expect(sellPreview.after).toHaveLength(1)
+    expect(sellPreview.after[0]).toMatchObject({ code: '00637l', qty: 500 })
+    expect(sellPreview.realizedPnl).toBe(2500)
+
+    const invalidQtyPreview = previewTradeApply({
+      holdings: [{ code: '00637l', name: '元大滬深300正2', qty: 'N/A', cost: 20 }],
+      trades: [
+        {
+          code: '00637L',
+          name: '元大滬深300正2',
+          action: '賣出',
+          qty: 500,
+          price: 25,
+          date: '2026/12/23',
+        },
+      ],
+    })
+    expect(invalidQtyPreview.warnings).toEqual([
+      expect.objectContaining({ type: 'invalid-holding-qty' }),
+    ])
   })
 })

@@ -4,7 +4,7 @@ import { C, alpha } from '../../theme.js'
 import { roundForSignedDisplay } from '../../lib/numericUtils.js'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { AsOfLabel } from '../common'
-import { formatLeftOutNote, quoteDayWord } from '../../lib/dayValuation.js'
+import { formatInvalidQtyNote, formatLeftOutNote, quoteDayWord } from '../../lib/dayValuation.js'
 import { holdingValueMeaning, recentHitMeaning } from '../../lib/dashboardMetricMeaning.js'
 
 /** Contract 6: render a value and its limitation from one resolved state, without transitional zeroes. */
@@ -15,13 +15,16 @@ export function DashboardHeroMetrics({
   tradeLog,
   weeklyHitRateDetails,
   attentionCount,
+  attentionBreakdown = null,
   todayTotalPnl,
   todayPnlHasUsableNumber,
   todayPnlDay = null,
   todayPnlLeftOutCount = 0,
+  invalidQtyCount = 0,
+  onNavigate = null,
 }) {
   const isMobileFold = useIsMobile('(max-width: 600px)')
-  const total = holdingValueMeaning(holdings, holdingsReadConfirmed, tradeLog)
+  const total = holdingValueMeaning(holdings, holdingsReadConfirmed, tradeLog, invalidQtyCount)
   const recent = recentHitMeaning(weeklyHitRateDetails)
   const attention =
     holdingsReadConfirmed && Number.isFinite(attentionCount) && attentionCount >= 0
@@ -67,6 +70,79 @@ export function DashboardHeroMetrics({
           )
         )
       : null
+  const breakdownItems = attentionBreakdown
+    ? [
+        attentionBreakdown.stopLossCount > 0
+          ? {
+              key: 'stop-loss',
+              label: `從買進跌 12% 以上 ${attentionBreakdown.stopLossCount} 檔`,
+              target: 'holdings',
+            }
+          : null,
+        attentionBreakdown.alertCount > 0
+          ? {
+              key: 'alert',
+              label: `有提醒 ${attentionBreakdown.alertCount} 檔`,
+              target: 'holdings',
+            }
+          : null,
+        attentionBreakdown.pendingEventCount > 0
+          ? {
+              key: 'events',
+              label: `待驗事件 ${attentionBreakdown.pendingEventCount} 件`,
+              target: 'events',
+            }
+          : null,
+      ].filter(Boolean)
+    : []
+  const attentionHelper =
+    attention == null
+      ? '目前無法確認待處理的數量。'
+      : attention > 0
+        ? breakdownItems.length > 0
+          ? h(
+              'span',
+              {
+                'data-testid': 'dashboard-attention-breakdown',
+                style: { display: 'flex', flexWrap: 'wrap', gap: '4px 8px' },
+              },
+              breakdownItems.map((item) =>
+                typeof onNavigate === 'function'
+                  ? h(
+                      'button',
+                      {
+                        key: item.key,
+                        type: 'button',
+                        className: 'btn ghost',
+                        'data-testid': `dashboard-attention-link-${item.key}`,
+                        onClick: () => onNavigate(item.target),
+                        style: {
+                          padding: '10px 12px',
+                          minHeight: 44,
+                          // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=PD-76 reason=compact inline breakdown link matches KPI helper text
+                          fontSize: 12,
+                          color: C.cta,
+                        },
+                      },
+                      item.label
+                    )
+                  : h('span', { key: item.key }, item.label)
+              ),
+              attentionBreakdown.overlapCount > 0
+                ? h(
+                    'span',
+                    {
+                      key: 'overlap',
+                      className: 'text-xs',
+                      'data-testid': 'dashboard-attention-overlap',
+                      style: { alignSelf: 'center', color: C.textMute },
+                    },
+                    `其中 ${attentionBreakdown.overlapCount} 檔兩樣都有`
+                  )
+                : null
+            )
+          : '今天先看這裡。'
+        : '零不代表沒有風險；價格或成本不全時，也判不了虧損。'
   const heroMetrics = [
     metric(
       pnl == null ? '今日損益' : `${quoteDayWord(todayPnlDay, '今日')}損益`,
@@ -77,7 +153,9 @@ export function DashboardHeroMetrics({
         ? todayPnlReadConfirmed
           ? '沒有數字，不代表沒有變動'
           : '目前無法確認這格的數字，先別據此判斷。'
-        : formatLeftOutNote(todayPnlLeftOutCount) || '沒賣掉的也算，數字是估的',
+        : [formatLeftOutNote(todayPnlLeftOutCount), formatInvalidQtyNote(invalidQtyCount)]
+            .filter(Boolean)
+            .join('；') || '沒賣掉的也算，數字是估的',
       'dashboard-today-pnl-metric',
       pnl == null ? C.textMute : pnl > 0 ? C.cta : pnl < 0 ? C.down : C.text
     ),
@@ -99,11 +177,7 @@ export function DashboardHeroMetrics({
     metric(
       '待處理',
       attention == null ? '—' : String(attention),
-      attention == null
-        ? '目前無法確認待處理的數量。'
-        : attention > 0
-          ? '今天先看這裡。'
-          : '零不代表沒有風險；價格或成本不全時，也判不了虧損。',
+      attentionHelper,
       'dashboard-attention-count-value',
       attention == null ? C.textMute : attention > 0 ? C.cta : C.text
     ),

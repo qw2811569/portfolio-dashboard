@@ -2,7 +2,10 @@
 
 import { OWNER_PORTFOLIO_ID } from '../constants.js'
 import { API_ENDPOINTS } from './apiEndpoints.js'
-import { toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
+import { mergeHoldingsTargetOrigin } from './targetProvenance.js'
+
+export { mergeHoldingsTargetOrigin }
 
 export const HOLDINGS_SYNC_SCHEMA_VERSION = 1
 
@@ -55,11 +58,21 @@ export function stableHashHoldingsForCloudSync(holdings) {
     .sort((left, right) => {
       const codeDelta = String(left.code).localeCompare(String(right.code))
       if (codeDelta !== 0) return codeDelta
-      // eslint-disable-next-line codebase-rules/no-missing-as-zero -- stable sort fallback only; fingerprint projection retains nulls
-      const qtyDelta = Number(left.qty ?? 0) - Number(right.qty ?? 0)
-      if (qtyDelta !== 0) return qtyDelta
-      // eslint-disable-next-line codebase-rules/no-missing-as-zero -- stable sort fallback only; fingerprint projection retains nulls
-      return Number(left.cost ?? 0) - Number(right.cost ?? 0)
+      const leftQty = parseFormattedNumber(left.qty)
+      const rightQty = parseFormattedNumber(right.qty)
+      if (leftQty != null && rightQty != null) {
+        const qtyDelta = leftQty - rightQty
+        if (qtyDelta !== 0) return qtyDelta
+      } else {
+        const rawQtyDelta = String(left.qty ?? '').localeCompare(String(right.qty ?? ''))
+        if (rawQtyDelta !== 0) return rawQtyDelta
+      }
+      const leftCost = parseFormattedNumber(left.cost)
+      const rightCost = parseFormattedNumber(right.cost)
+      if (leftCost != null && rightCost != null) {
+        return leftCost - rightCost
+      }
+      return String(left.cost ?? '').localeCompare(String(right.cost ?? ''))
     })
   return JSON.stringify(projection)
 }
@@ -100,7 +113,7 @@ export function summarizeHoldingsConflictDiff(localHoldings, cloudHoldings, { li
         .toUpperCase()
       if (!code) continue
       const name = String(row.name || code).trim() || code
-      const qty = toNullableNumber(row.qty)
+      const qty = parseFormattedNumber(row.qty)
       const prev = map.get(code)
       if (!prev) {
         map.set(code, { code, name, qty })
@@ -280,6 +293,25 @@ export function hasStoredHoldingsKey(portfolioId, storage = null) {
     return target.getItem(getHoldingsStorageKey(portfolioId)) != null
   } catch {
     return false
+  }
+}
+
+/**
+ * Read the stored holdings array for a portfolio, or `null` when missing/unreadable.
+ * @param {string} portfolioId
+ * @param {Storage | null} [storage]
+ * @returns {any[] | null}
+ */
+export function readStoredHoldingsForSync(portfolioId, storage = null) {
+  const target = resolveStorage(storage)
+  if (!target || !portfolioId) return null
+  try {
+    const raw = target.getItem(getHoldingsStorageKey(portfolioId))
+    if (raw == null) return null
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed : null
+  } catch {
+    return null
   }
 }
 
@@ -646,6 +678,30 @@ function supersededResult(portfolioId, storage) {
   return { status: 'superseded', meta: readHoldingsSyncMeta(portfolioId, storage) }
 }
 
+const MAX_LOST_RESPONSE_RETRIES = 3
+/**
+ * In-memory history of holdings fingerprints sent by this device since the current host baseVersion.
+ * Used to distinguish our own earlier in-flight saves from another device's concurrent writes when
+ * multiple quick saves race and settle out of order. Never persisted to localStorage.
+ * Keyed by the device's storage, so what another device sent is never taken for our own.
+ * @type {WeakMap<object, Map<string, { baseVersion: string | null, fingerprints: Set<string> }>>}
+ */
+let sentHoldingsSinceBase = new WeakMap()
+
+/** @param {Storage | null} storage */
+function sentHoldingsForDevice(storage) {
+  const target = resolveStorage(storage)
+  if (!target) return new Map()
+  const known = sentHoldingsSinceBase.get(target) ?? new Map()
+  sentHoldingsSinceBase.set(target, known)
+  return known
+}
+
+/** @param {string} portfolioId @param {Storage | null} storage */
+function clearSentHoldingsSinceBase(portfolioId, storage) {
+  sentHoldingsForDevice(storage).delete(String(portfolioId || '').trim())
+}
+
 /** @param {Record<string, any>} args */
 async function reconcileHoldingsVersionConflict({
   portfolioId,
@@ -653,7 +709,7 @@ async function reconcileHoldingsVersionConflict({
   previousMeta,
   expectedVersion,
   priorPendingFingerprint = null,
-  retriedLostResponse = false,
+  lostResponseRetryCount = 0,
   confirmEmpty = false,
   confirmOverwrite = false,
   fetchImpl,
@@ -661,6 +717,7 @@ async function reconcileHoldingsVersionConflict({
   now,
   onMetaChange,
   canCommit,
+  canAdvanceBase,
 }) {
   let cloud
   try {
@@ -672,8 +729,16 @@ async function reconcileHoldingsVersionConflict({
   if (!canCommit()) return supersededResult(portfolioId, storage)
 
   const cloudFingerprint = stableHashHoldingsForCloudSync(cloud.holdings)
-  if (cloudFingerprint === stableHashHoldingsForCloudSync(holdings)) {
-    const cleanMeta = createCleanHoldingsSyncMeta(cloud.version, holdings)
+  const storedLocal = readStoredHoldingsForSync(portfolioId, storage)
+  const matchingLocalHoldings =
+    cloudFingerprint === stableHashHoldingsForCloudSync(holdings)
+      ? holdings
+      : Array.isArray(storedLocal) &&
+          stableHashHoldingsForCloudSync(storedLocal) === cloudFingerprint
+        ? storedLocal
+        : null
+  if (matchingLocalHoldings) {
+    const cleanMeta = createCleanHoldingsSyncMeta(cloud.version, matchingLocalHoldings)
     clearConflictCloudHoldings(portfolioId)
     writeHoldingsSyncMeta(portfolioId, cleanMeta, storage)
     onMetaChange?.(cleanMeta)
@@ -681,13 +746,15 @@ async function reconcileHoldingsVersionConflict({
   }
 
   const sameVersion = toOpaqueVersion(cloud.version) === toOpaqueVersion(expectedVersion)
-  // If the prior save actually landed on the host before its HTTP response dropped, the host
-  // now holds `priorPendingFingerprint` at a newer version — adopt that version and retry once.
+  // If a prior save from this device landed on the host before its HTTP response dropped or while
+  // newer quick saves raced ahead, adopt the host version and retry up to MAX_LOST_RESPONSE_RETRIES.
+  const retryCount = toNullableNumber(lostResponseRetryCount) ?? 0
+  const sentFingerprints = sentHoldingsForDevice(storage).get(portfolioId)?.fingerprints
   if (
     !sameVersion &&
-    priorPendingFingerprint &&
-    cloudFingerprint === priorPendingFingerprint &&
-    !retriedLostResponse
+    ((priorPendingFingerprint && cloudFingerprint === priorPendingFingerprint) ||
+      sentFingerprints?.has(cloudFingerprint)) &&
+    retryCount < MAX_LOST_RESPONSE_RETRIES
   ) {
     return saveVersionedHoldings({
       portfolioId,
@@ -700,7 +767,8 @@ async function reconcileHoldingsVersionConflict({
       now,
       onMetaChange,
       canCommit,
-      _retriedLostResponse: true,
+      canAdvanceBase,
+      _lostResponseRetryCount: retryCount + 1,
     })
   }
   // After this device legitimately emptied the host, api/brain.js still blocks the next buy
@@ -762,7 +830,8 @@ export async function saveVersionedHoldings({
   now = new Date().toISOString(),
   onMetaChange,
   canCommit = () => true,
-  _retriedLostResponse = false,
+  canAdvanceBase = () => false,
+  _lostResponseRetryCount = 0,
 } = {}) {
   if (!portfolioId || !Array.isArray(holdings) || typeof fetchImpl !== 'function') {
     return { status: 'deferred', meta: null }
@@ -830,6 +899,16 @@ export async function saveVersionedHoldings({
     ? toOpaqueVersion(expectedVersionOverride)
     : dirtyMeta.baseVersion
 
+  const sentHoldings = sentHoldingsForDevice(storage)
+  const sentRecord = sentHoldings.get(portfolioId)
+  if (!sentRecord || (!hasExpectedOverride && sentRecord.baseVersion !== dirtyMeta.baseVersion)) {
+    sentHoldings.set(portfolioId, {
+      baseVersion: dirtyMeta.baseVersion,
+      fingerprints: new Set(),
+    })
+  }
+  sentHoldings.get(portfolioId)?.fingerprints.add(dirtyMeta.pendingFingerprint)
+
   let response
   try {
     response = await fetchImpl(API_ENDPOINTS.BRAIN, {
@@ -849,13 +928,14 @@ export async function saveVersionedHoldings({
   }
 
   if (response?.status === 409) {
+    if (!canCommit()) return supersededResult(portfolioId, storage)
     return reconcileHoldingsVersionConflict({
       portfolioId,
       holdings,
       previousMeta: dirtyMeta,
       expectedVersion,
       priorPendingFingerprint,
-      retriedLostResponse: _retriedLostResponse,
+      lostResponseRetryCount: _lostResponseRetryCount,
       confirmEmpty,
       confirmOverwrite,
       fetchImpl,
@@ -863,6 +943,7 @@ export async function saveVersionedHoldings({
       now,
       onMetaChange,
       canCommit,
+      canAdvanceBase,
     })
   }
 
@@ -885,7 +966,28 @@ export async function saveVersionedHoldings({
   }
 
   // A historical receipt is not the current sync state: never let it replace newer meta.
-  if (!canCommit()) return supersededResult(portfolioId, storage)
+  // It does prove the host now holds this older save, so move only the base forward and keep the
+  // newer rows marked unsent. Otherwise a reload mistakes our own save for another device's.
+  if (!canCommit()) {
+    const current = readHoldingsSyncMeta(portfolioId, storage)
+    if (
+      canAdvanceBase() &&
+      current?.dirty &&
+      !current.conflict &&
+      toOpaqueVersion(current.baseVersion) === expectedVersion
+    ) {
+      writeHoldingsSyncMeta(
+        portfolioId,
+        {
+          ...current,
+          baseVersion: toOpaqueVersion(body.version),
+          baseFingerprint: stableHashHoldingsForCloudSync(holdings),
+        },
+        storage
+      )
+    }
+    return supersededResult(portfolioId, storage)
+  }
   const cleanMeta = createCleanHoldingsSyncMeta(toOpaqueVersion(body.version), holdings)
   clearConflictCloudHoldings(portfolioId)
   writeHoldingsSyncMeta(portfolioId, cleanMeta, storage)
@@ -907,22 +1009,27 @@ export async function overwriteCloudHoldingsWithLocal(args = {}) {
     return { status: 'deferred', meta: readHoldingsSyncMeta(args.portfolioId, args.storage) }
   }
   if (!canCommit()) return supersededResult(args.portfolioId, args.storage)
+  const mergedLocal = mergeHoldingsTargetOrigin(args.holdings, cloud.holdings)
+  const mergedArgs = mergedLocal === args.holdings ? args : { ...args, holdings: mergedLocal }
   if (
-    stableHashHoldingsForCloudSync(cloud.holdings) === stableHashHoldingsForCloudSync(args.holdings)
+    stableHashHoldingsForCloudSync(cloud.holdings) === stableHashHoldingsForCloudSync(mergedLocal)
   ) {
-    const cleanMeta = createCleanHoldingsSyncMeta(cloud.version, args.holdings)
+    const cleanMeta = createCleanHoldingsSyncMeta(cloud.version, mergedLocal)
     writeHoldingsSyncMeta(args.portfolioId, cleanMeta, args.storage)
     args.onMetaChange?.(cleanMeta)
-    return { status: 'clean', meta: cleanMeta }
+    return mergedLocal === args.holdings
+      ? { status: 'clean', meta: cleanMeta }
+      : { status: 'clean', meta: cleanMeta, holdings: mergedLocal }
   }
-  return saveVersionedHoldings({
-    ...args,
+  const result = await saveVersionedHoldings({
+    ...mergedArgs,
     expectedVersionOverride: cloud.version,
     confirmOverwrite: true,
     confirmEmpty:
-      (Array.isArray(args.holdings) && args.holdings.length === 0) ||
+      (Array.isArray(mergedLocal) && mergedLocal.length === 0) ||
       (Array.isArray(cloud.holdings) && cloud.holdings.length === 0),
   })
+  return mergedLocal === args.holdings ? result : { ...result, holdings: mergedLocal }
 }
 
 /**
@@ -934,6 +1041,7 @@ export async function adoptCloudHoldingsLocally({
   fetchImpl = globalThis.fetch,
   normalizeHoldings = (rows) => rows,
   persistHoldings,
+  localHoldings = null,
   storage = null,
   onMetaChange,
 } = {}) {
@@ -947,16 +1055,29 @@ export async function adoptCloudHoldingsLocally({
   if (!Array.isArray(normalized) || typeof persistHoldings !== 'function') {
     return { status: 'deferred', meta: readHoldingsSyncMeta(portfolioId, storage) }
   }
-  await persistHoldings(normalized)
-  const cleanMeta = createCleanHoldingsSyncMeta(cloud.version, normalized)
+  let effectiveLocal = Array.isArray(localHoldings) ? localHoldings : null
+  if (!effectiveLocal) {
+    const target = resolveStorage(storage)
+    try {
+      const raw = target?.getItem(getHoldingsStorageKey(portfolioId))
+      const parsed = raw ? JSON.parse(raw) : null
+      if (Array.isArray(parsed)) effectiveLocal = parsed
+    } catch {
+      effectiveLocal = null
+    }
+  }
+  const merged = mergeHoldingsTargetOrigin(normalized, effectiveLocal)
+  await persistHoldings(merged)
+  const cleanMeta = createCleanHoldingsSyncMeta(cloud.version, merged)
+  clearSentHoldingsSinceBase(portfolioId, storage)
   writeHoldingsSyncMeta(portfolioId, cleanMeta, storage)
   onMetaChange?.(cleanMeta)
-  return { status: 'adopted', meta: cleanMeta, holdings: normalized }
+  return { status: 'adopted', meta: cleanMeta, holdings: merged }
 }
 
 // Lightweight module-level channel bridging tradeApply / usePortfolioPersistence / Step 4 UI
 // without editing TradeWizard.jsx.
-/** @typedef {'idle' | 'saving' | 'saved' | 'failed' | 'blocked' | 'adopted' | 'local-only'} HoldingsCloudSyncStatus */
+/** @typedef {'idle' | 'pending' | 'saving' | 'saved' | 'failed' | 'blocked' | 'adopted' | 'local-only'} HoldingsCloudSyncStatus */
 /** @type {Set<string>} */
 const immediateSaveRequests = new Set()
 /** @type {Map<string, HoldingsCloudSyncStatus>} */
@@ -1053,5 +1174,6 @@ export function __resetHoldingsCloudSyncRuntimeForTests() {
   cloudSyncStatusByPortfolio.clear()
   cloudSaveRuntimes.clear()
   conflictCloudHoldingsCache.clear()
+  sentHoldingsSinceBase = new WeakMap()
   notifyCloudSyncStatusListeners()
 }

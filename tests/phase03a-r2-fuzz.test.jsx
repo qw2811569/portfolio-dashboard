@@ -95,7 +95,9 @@ describe('Phase 3A R2 · Qwen JSDOM fuzz', () => {
       })
       const riskRow = data.insiderSection?.rows?.find((r) => r.startsWith('風險：'))
       expect(riskRow).toBeDefined()
-      expect(riskRow).toContain('台積電')
+      expect(riskRow).toContain('風險：1 檔')
+      expect(riskRow).not.toContain('台積電')
+      expect(riskRow).not.toContain('2330')
     })
 
     it('holding with alert:1 (number) does NOT mint a risk row', () => {

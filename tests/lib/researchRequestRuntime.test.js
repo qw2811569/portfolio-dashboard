@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
+  formatDossierPositionLine,
+  formatPromptHoldingQty,
+  formatRound2HoldingLine,
+  formatStockPnlSummary,
+} from '../../api/research.js'
+import {
   normalizeResearchRequestInput,
   resolveResearchMode,
   summarizeResearchRequestInput,
@@ -74,5 +80,125 @@ describe('lib/researchRequestRuntime', () => {
       analysisHistoryCount: 1,
       persist: false,
     })
+  })
+
+  it.each(['—', '', null, '12%'])(
+    'preserves unreadable qty (%j) as null without fabricating 0 or null%% (C-fix-5 #3)',
+    (rawQty) => {
+      const normalized = normalizeResearchRequestInput({
+        stocks: [
+          {
+            code: '9901',
+            name: '測試甲',
+            qty: rawQty,
+            cost: 90,
+            price: 100,
+            pnl: null,
+            pct: null,
+          },
+        ],
+      })
+      expect(normalized.stocks[0]).toMatchObject({
+        code: '9901',
+        qty: null,
+        cost: 90,
+        value: null,
+        pnl: null,
+        pct: null,
+      })
+
+      const summary = formatStockPnlSummary(normalized.stocks[0])
+      expect(summary).toContain('損益：股數讀不到，無法計算')
+      expect(summary).not.toContain('null%')
+      expect(summary).not.toContain('+0')
+    }
+  )
+
+  it('parses formatted qty and keeps normal stock summary verbatim (C-fix-5 #3)', () => {
+    const normalized = normalizeResearchRequestInput({
+      stocks: [
+        {
+          code: '9902',
+          name: '測試乙',
+          qty: '1,000',
+          cost: 50,
+          price: 55,
+          value: 55000,
+          pnl: 5000,
+          pct: 10,
+        },
+      ],
+    })
+    expect(normalized.stocks[0]).toMatchObject({
+      qty: 1000,
+      cost: 50,
+      value: 55000,
+      pnl: 5000,
+      pct: 10,
+    })
+    expect(formatStockPnlSummary(normalized.stocks[0])).toBe(
+      '現價：55 | 成本：50 | 損益：+5000(10%) | 【部位價格由請求端提供·截至日未知】'
+    )
+  })
+
+  it.each(['—', '', null, '12%'])(
+    'formats dossier position line honestly for unreadable qty (%j) (C-fix-7 #1)',
+    (rawQty) => {
+      const pos = { type: '股票', price: 100, cost: 90, pct: null, qty: rawQty }
+      expect(formatPromptHoldingQty(pos)).toBe('股數 讀不到')
+      const line = formatDossierPositionLine(pos)
+      expect(line).toContain('股數 讀不到')
+      expect(line).toContain('累計 無法計算')
+      expect(line).not.toContain('股數 0')
+      expect(line).not.toContain('+0.00%')
+      expect(line).not.toContain('+—%')
+    }
+  )
+
+  it('keeps normal dossier position line verbatim and avoids 現價 0.0 when unpriced + unreadable (C-fix-7 #1)', () => {
+    const unpricedInvalid = { type: '股票', price: 0, cost: 90, pct: null, qty: null }
+    const unpricedLine = formatDossierPositionLine(unpricedInvalid)
+    expect(unpricedLine).toContain('現價 無收盤價')
+    expect(unpricedLine).toContain('股數 讀不到')
+    expect(unpricedLine).toContain('累計 無法計算')
+    expect(unpricedLine).not.toContain('現價 0.0')
+    expect(unpricedLine).not.toContain('股數 0')
+    expect(unpricedLine).not.toContain('+—%')
+
+    expect(
+      formatDossierPositionLine({ type: '股票', price: 55, cost: 50, pct: 10, qty: 1000 })
+    ).toBe(
+      '持倉：股票 | 現價 55.0 成本 50.0 | 累計 +10.00% | 股數 1000 | 【部位價格由請求端提供·截至日未知】'
+    )
+    expect(
+      formatRound2HoldingLine(
+        { code: '9901', name: '測試甲', price: 100, cost: 90, qty: null, pnl: null, pct: null },
+        { code: '9901', name: '測試甲', qty: '—', cost: 90, price: 100 }
+      )
+    ).toBe(
+      '現有持倉：9901 股數 讀不到，現價：100 | 成本：90 | 損益：股數讀不到，無法計算 | 【此持股股數無法判讀·市值與損益無法計算】 | 【部位價格由請求端提供·截至日未知】'
+    )
+    expect(
+      formatRound2HoldingLine(
+        { code: '9902', name: '測試乙', price: 55, cost: 50, qty: 1000, pnl: 5000, pct: 10 },
+        { code: '9902', name: '測試乙', qty: 1000, cost: 50, price: 55 }
+      )
+    ).toBe(
+      '現有持倉：9902 持有 1000股，現價：55 | 成本：50 | 損益：+5000(10%) | 【部位價格由請求端提供·截至日未知】'
+    )
+  })
+
+  it('C-fix-7 #4c: formatStockPnlSummary omits percentage cleanly when pct is null', () => {
+    expect(
+      formatStockPnlSummary({
+        code: '9902',
+        name: '測試乙',
+        qty: 1000,
+        cost: 50,
+        price: 55,
+        pnl: 5000,
+        pct: null,
+      })
+    ).toBe('現價：55 | 成本：50 | 損益：+5000 | 【部位價格由請求端提供·截至日未知】')
   })
 })

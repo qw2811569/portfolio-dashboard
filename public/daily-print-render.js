@@ -246,7 +246,9 @@
   }
 
   function buildKpiTodayPnlSub(payload) {
-    return payload.portfolioReturnPct != null && isFinite(payload.portfolioReturnPct) && payload.totalVal > 0
+    return payload.portfolioReturnPct != null &&
+      isFinite(payload.portfolioReturnPct) &&
+      payload.totalVal > 0
       ? fmtSignedPct(payload.portfolioReturnPct, 2)
       : '--'
   }
@@ -255,10 +257,15 @@
     var hpi = payload.holdingsPriceIndex
     if (hpi && hpi.status === 'admitted') {
       setAllText('hpi-title', '持股價格 vs 0050（未含股息／現金）')
-      setAllText('hpi-comparison',
-        '持股 ' + fmtSignedPct(hpi.portfolioReturnPct, 2) +
-        '｜0050 ' + fmtSignedPct(hpi.benchmarkReturnPct, 2) +
-        '｜差 ' + fmtSignedPp(hpi.diffPct, 2))
+      setAllText(
+        'hpi-comparison',
+        '持股 ' +
+          fmtSignedPct(hpi.portfolioReturnPct, 2) +
+          '｜0050 ' +
+          fmtSignedPct(hpi.benchmarkReturnPct, 2) +
+          '｜差 ' +
+          fmtSignedPp(hpi.diffPct, 2)
+      )
       var parts = String(hpi.latestDate).split('-')
       setAllText('hpi-date', '截至 ' + Number(parts[1]) + '/' + Number(parts[2]))
       var disclosureCopy = [
@@ -271,11 +278,29 @@
       return
     }
     setAllText('hpi-title', '')
-    setAllText('hpi-comparison', hpi && hpi.reason === 'report_date_mismatch'
-      ? '持股 vs 0050：這份日報的日期與可核對的價格比較日期不同，不列入。'
-      : '持股 vs 0050：列印當下尚無可核對的價格比較。')
+    setAllText(
+      'hpi-comparison',
+      hpi && hpi.reason === 'report_date_mismatch'
+        ? '持股 vs 0050：這份日報的日期與可核對的價格比較日期不同，不列入。'
+        : '持股 vs 0050：列印當下尚無可核對的價格比較。'
+    )
     setAllText('hpi-date', '')
     for (var j = 0; j < 4; j += 1) setAllText('hpi-disclosure-' + j, '')
+  }
+
+  function formatOmissionSuffix(payload, prefix) {
+    var missingPriceCount =
+      typeof payload.missingPriceCount === 'number' && payload.missingPriceCount > 0
+        ? payload.missingPriceCount
+        : 0
+    var missingQtyCount =
+      typeof payload.missingQtyCount === 'number' && payload.missingQtyCount > 0
+        ? payload.missingQtyCount
+        : 0
+    var parts = []
+    if (missingPriceCount > 0) parts.push(prefix + missingPriceCount + ' 檔無報價')
+    if (missingQtyCount > 0) parts.push(prefix + missingQtyCount + ' 檔股數讀不到')
+    return parts.length > 0 ? '（' + parts.join('、') + '）' : ''
   }
 
   function bindKpis(payload) {
@@ -298,10 +323,7 @@
           top.name + ' ' + fmtSignedMoney(topPnl) + ' · 占今日 ' + contribPct + '%'
         )
       } else if (totalAbs === 0) {
-        setAllText(
-          'kpi-top-contrib-sub',
-          top.name + ' ' + fmtSignedMoney(topPnl) + ' · 今日淨額 0'
-        )
+        setAllText('kpi-top-contrib-sub', top.name + ' ' + fmtSignedMoney(topPnl) + ' · 今日淨額 0')
       } else {
         setAllText('kpi-top-contrib-sub', top.name + ' ' + fmtSignedMoney(topPnl))
       }
@@ -311,6 +333,7 @@
     }
     setAllText('kpi-total-val', fmtMoney(payload.totalVal))
     var summary = payload.changeSummary || {}
+    var omissionSuffix = formatOmissionSuffix(payload, '少算 ')
     setAllText(
       'kpi-total-val-sub',
       payload.holdingsCount +
@@ -320,15 +343,17 @@
         (summary.negativeCount || 0) +
         ' 跌 ' +
         (summary.flatCount || 0) +
-        ' 持平'
+        ' 持平' +
+        omissionSuffix
     )
   }
 
   function bindStatBlocks(payload) {
     var top = payload.topHolding
     if (top) {
+      var topOmissionSuffix = formatOmissionSuffix(payload, '未含 ')
       setAllText('stat-top-concentration', fmtPct(top.weightPct, 0))
-      setAllText('stat-top-concentration-sub', top.name + ' 一檔')
+      setAllText('stat-top-concentration-sub', top.name + ' 一檔' + topOmissionSuffix)
     } else {
       setAllText('stat-top-concentration', '--')
       setAllText('stat-top-concentration-sub', '尚無持倉')
@@ -408,7 +433,7 @@
       ' · ' +
       (Array.isArray(section.holdings) ? section.holdings.length : 0) +
       ' holdings · today ' +
-      fmtSignedMoney(section.groupContribution)
+      fmtRollCallMoney(section.groupContribution)
     )
   }
 
@@ -488,13 +513,27 @@
 
     var totals = document.createElement('div')
     totals.className = 'theme-totals-strip'
+    var groupOmission = ''
+    if (section && toRollCallNumber(section.groupContribution) != null) {
+      if (
+        (typeof section.missingPriceCount === 'number' && section.missingPriceCount > 0) ||
+        (typeof section.missingQtyCount === 'number' && section.missingQtyCount > 0)
+      ) {
+        groupOmission = formatOmissionSuffix(section, '少算 ')
+      } else if (
+        typeof section.missingTodayPnlCount === 'number' &&
+        section.missingTodayPnlCount > 0
+      ) {
+        groupOmission = '（少算 ' + section.missingTodayPnlCount + ' 檔）'
+      }
+    }
     var totalsData = [
       {
         label: '持股',
         value:
           section && Array.isArray(section.holdings) ? section.holdings.length + ' 檔' : '0 檔',
       },
-      { label: '群淨貢獻', value: fmtSignedMoney(section?.groupContribution) },
+      { label: '群淨貢獻', value: fmtRollCallMoney(section?.groupContribution) + groupOmission },
       { label: '群平均報酬', value: fmtSignedPct(section?.groupReturnPct, 2) },
     ]
     totalsData.forEach(function (item) {
@@ -730,6 +769,7 @@
           todayPnl: toRollCallNumber(row?.todayPnl),
           cumulativePnl: toRollCallNumber(row?.cumulativePnl),
           daysHeld: toRollCallNumber(row?.daysHeld),
+          invalidQty: Boolean(row?.invalidQty),
         }
       })
       .filter(function (row) {
@@ -749,11 +789,29 @@
     })
     return ROLL_CALL_GROUPS.map(function (group) {
       var groupRows = byGroup.get(group.key) || []
-      var todayTotal = groupRows.reduce(function (sum, row) {
+      var pricedCount = 0
+      var todayTotalSum = 0
+      var missingPriceCount = 0
+      var missingQtyCount = 0
+      groupRows.forEach(function (row) {
         var pnl = toRollCallNumber(row.todayPnl)
-        return sum + (pnl == null ? 0 : pnl)
-      }, 0)
-      return { key: group.key, label: group.label, rows: groupRows, todayTotal: todayTotal }
+        if (pnl == null) {
+          if (row.invalidQty) missingQtyCount += 1
+          else missingPriceCount += 1
+          return
+        }
+        pricedCount += 1
+        todayTotalSum += pnl
+      })
+      return {
+        key: group.key,
+        label: group.label,
+        rows: groupRows,
+        todayTotal: pricedCount > 0 ? todayTotalSum : null,
+        missingTodayPnlCount: missingPriceCount + missingQtyCount,
+        missingPriceCount: missingPriceCount,
+        missingQtyCount: missingQtyCount,
+      }
     }).filter(function (entry) {
       return entry.rows.length > 0
     })
@@ -878,6 +936,13 @@
       strong.className = toneClass('', entry.todayTotal).trim()
       strong.textContent = fmtRollCallMoney(entry.todayTotal)
       sum.appendChild(strong)
+      if (entry.todayTotal != null && entry.missingTodayPnlCount > 0) {
+        var rollCallOmission =
+          entry.missingPriceCount > 0 || entry.missingQtyCount > 0
+            ? formatOmissionSuffix(entry, '少算 ')
+            : '（少算 ' + entry.missingTodayPnlCount + ' 檔）'
+        sum.appendChild(document.createTextNode(rollCallOmission))
+      }
       header.appendChild(sum)
       group.appendChild(header)
 
@@ -952,7 +1017,10 @@
     if (compressed) {
       setAllText('kpi-top-contrib-code', '--')
       setAllText('kpi-top-contrib-sub', '合規壓縮模式 · 不揭露個股')
-      setAllText('kpi-total-val-sub', payload.holdingsCount + ' 檔 · 合規壓縮模式')
+      setAllText(
+        'kpi-total-val-sub',
+        payload.holdingsCount + ' 檔 · 合規壓縮模式' + formatOmissionSuffix(payload, '少算 ')
+      )
     }
   }
 

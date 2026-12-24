@@ -477,10 +477,10 @@ describe('api/_lib/fixed-market-note-data', () => {
     })
     expect(degraded).toMatchObject({ ok: false, failureCode: 'holdings_unreadable' })
 
-    // File with rows where every row is invalid (e.g. string qty with comma) is unreadable, not missing
+    // File with rows where every row is genuinely unreadable (e.g. '—') is unreadable, not missing
     fs.writeFileSync(
       path.join(policyDir, 'latest.json'),
-      JSON.stringify({ holdings: [{ code: '2317', name: '鴻海', qty: '1,000', cost: 180 }] }),
+      JSON.stringify({ holdings: [{ code: '9901', name: '測試甲', qty: '—', cost: 180 }] }),
       'utf8'
     )
     const invalidRows = await loadFixedMarketNoteData({
@@ -489,6 +489,56 @@ describe('api/_lib/fixed-market-note-data', () => {
       kind: 'morning',
     })
     expect(invalidRows).toMatchObject({ ok: false, failureCode: 'holdings_unreadable' })
+
+    // Comma-formatted qty and cost are readable and normalized to numbers.
+    fs.writeFileSync(
+      path.join(policyDir, 'latest.json'),
+      JSON.stringify({
+        holdings: [{ code: '9901', name: '測試甲', qty: '1,000', cost: '180', type: '股票' }],
+      }),
+      'utf8'
+    )
+    const formattedRows = await loadFixedMarketNoteData({
+      portfolioKey: otherKey,
+      targetDate: '2026-12-23',
+      kind: 'morning',
+    })
+    expect(formattedRows.ok).toBe(true)
+    expect(formattedRows.holdings).toHaveLength(1)
+    expect(formattedRows.holdings[0]).toMatchObject({ code: '9901', qty: 1000, cost: 180 })
+
+    // One readable row + one unreadable row: readable row stays, unreadable row is disclosed in Block 9
+    // (insider/compressed mode discloses count only without leaking stock name/code).
+    fs.writeFileSync(
+      path.join(policyDir, 'latest.json'),
+      JSON.stringify({
+        holdings: [
+          { code: '9901', name: '測試甲', qty: '1,000', cost: '180', type: '股票' },
+          { code: '9902', name: '測試乙', qty: '—', cost: 100, type: '股票' },
+        ],
+      }),
+      'utf8'
+    )
+    const partialRows = await loadFixedMarketNoteData({
+      portfolioKey: otherKey,
+      targetDate: '2026-12-23',
+      kind: 'morning',
+    })
+    expect(partialRows.ok).toBe(true)
+    expect(partialRows.holdings).toHaveLength(2)
+    expect(partialRows.holdings[1]).toMatchObject({
+      code: '9902',
+      qty: '—',
+      integrityIssue: 'invalid-qty',
+    })
+    const insiderNote = buildFixedMarketNote({
+      ...partialRows,
+      kind: 'morning',
+    })
+    const insiderMissing = insiderNote.blocks.find((b) => b.id === 'missing')?.items || []
+    expect(insiderMissing).toContain('1 檔持股股數無法判讀，沒算進市值與損益。')
+    expect(insiderMissing.join('\n')).not.toContain('測試乙')
+    expect(insiderMissing.join('\n')).not.toContain('9902')
   })
 
   it('seeds chips walkback from expectedDataDate even when close walks back, and skips code-only ETF valuations', async () => {
@@ -802,5 +852,40 @@ describe('api/_lib/fixed-market-note-data', () => {
     expect(legacyEventsLoaded.eventsCoverage.officialMissing).toBe(true)
     expect(legacyEventsLoaded.eventsStatus).toBe('ok')
     expect(legacyEventsLoaded.events.some((e) => e.date === '2026-12-25')).toBe(true)
+  })
+
+  it('PD-69: exposes meetingsFromNews and meetingNewsFailedCount when daily snapshot carries meetingMentions', async () => {
+    await portfolioHoldingsStore.write(LEGACY_HOLDINGS_KEY, [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
+    ])
+    await writeClosePrices(
+      '2026-12-22',
+      buildClosePayload('2026-12-22', { 2330: { close: 1020, previousClose: 1000 } })
+    )
+    await writeDailyEventsSnapshot({
+      generatedAt: '2026-12-22T08:10:00.000Z',
+      stockCodes: ['2330'],
+      meetingMentions: [],
+      events: [],
+      stats: { finmindFailed: 2 },
+      sourceStatus: {
+        'twse-ex-rights': { status: 'ok', count: 0, label: '證交所除權息' },
+        'finmind-news': { status: 'failed', count: 0, failedCount: 2, totalCount: 10 },
+        mops: { status: 'not_checked', label: 'MOPS 公告' },
+      },
+    })
+    const loaded = await loadFixedMarketNoteData({
+      portfolioKey: 'me',
+      targetDate: '2026-12-23',
+      kind: 'morning',
+    })
+    expect(loaded.ok).toBe(true)
+    expect(loaded.eventsCoverage).toEqual({
+      failedSources: [],
+      officialMissing: false,
+      conferencesChecked: false,
+      meetingsFromNews: true,
+      meetingNewsFailedCount: 2,
+    })
   })
 })

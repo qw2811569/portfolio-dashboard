@@ -1,5 +1,6 @@
 import { createSingletonStore } from './singleton-store.js'
 import { writeSnapshotIfNotStale } from './snapshot-generation.js'
+import { withStatisticEvidence } from './target-price-snapshot.js'
 import { projectStoredTargetReportDates } from '../../src/lib/portfolioReadings.js'
 
 const TARGET_PRICES_PREFIX = 'target-prices'
@@ -31,7 +32,7 @@ export const targetPricesStore = createSingletonStore({
 export async function readTargetPriceSnapshot(code, options = {}) {
   const snapshot = await targetPricesStore.read({ code }, options)
   if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return snapshot
-  return {
+  return withStatisticEvidence({
     ...snapshot,
     ...(Array.isArray(snapshot.targets?.reports)
       ? {
@@ -49,7 +50,7 @@ export async function readTargetPriceSnapshot(code, options = {}) {
           },
         }
       : {}),
-  }
+  })
 }
 
 export async function writeTargetPriceSnapshot(code, payload, options = {}) {

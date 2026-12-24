@@ -322,31 +322,30 @@ describe('Dashboard · DESIGN-LOCK · 契約 5 hero 相對判斷只吃 admitted 
   })
 
   it.each(['retail', 'insider-compressed'])(
-    'gate 橫幅顯示中、%s：無 headline／subcopy／口徑行／揭露',
+    'D-13: gate 橫幅顯示中、%s：保留 price headline，FinMind gate 另行顯示',
     (viewMode) => {
       setGate({ gate: { resource: 'dashboard', reason: 'quota-exceeded' } })
       render(<DashboardPanel {...heroProps({ viewMode })} />)
       const hero = within(screen.getByTestId('dashboard-poster-hero'))
       expect(hero.getByTestId('accuracy-gate-block')).toBeInTheDocument()
-      expect(hero.queryByTestId('dashboard-headline')).toBeNull()
-      expect(hero.queryByTestId('dashboard-headline-subcopy')).toBeNull()
-      assertNoComparison(null)
+      expect(hero.getByTestId('dashboard-headline')).toBeInTheDocument()
+      expect(hero.getByTestId('dashboard-headline').textContent).not.toContain('重點還沒有把握')
     }
   )
 
-  it('gate 已收合、retail、有 claim：subcopy 掛載 → 口徑行與揭露出現', () => {
+  it('gate 已收合、retail、有 claim：保留原 headline 與口徑行揭露', () => {
     setGate({ gate: { resource: 'dashboard', reason: 'quota-exceeded' }, collapse: true })
     render(<DashboardPanel {...heroProps()} />)
     assertComparisonShown({
-      headline: /重點還沒有把握，先別把這段當成結論。/,
+      headline: /大盤/,
       subcopy: '這條先記一分',
     })
   })
 
-  it('gate 已收合、insider、有 claim：沒有相對文字，也沒有口徑行與揭露', () => {
+  it('gate 已收合、insider、有 claim：D-13 財報閘門不擋跟大盤比，保留比較標題、口徑行與四揭露', () => {
     setGate({ gate: { resource: 'dashboard', reason: 'quota-exceeded' }, collapse: true })
     render(<DashboardPanel {...heroProps({ viewMode: 'insider-compressed' })} />)
-    assertNoComparison('重點還沒有把握，先別把這段當成結論。')
+    assertComparisonShown({ headline: /大盤/, subcopy: null })
   })
 
   it.each([

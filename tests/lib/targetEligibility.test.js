@@ -762,11 +762,11 @@ it('statistic range endpoints require their own binding and never inherit averag
     { code, targetAggregate: aggregate },
     { today }
   )
-  expect(unbound.upperBound).toBe(150)
+  expect(unbound.upperBound).toBeNull()
   expect(unbound.lowerBound).toBeNull()
   aggregate.provenance.binding.bounds = { upperBound: 200, lowerBound: 80 }
   const bound = resolveOperationalTarget(position, { code, targetAggregate: aggregate }, { today })
-  expect(bound.upperBound).toBe(200)
+  expect(bound.upperBound).toBeNull()
   expect(bound.lowerBound).toBe(80)
 })
 it('broker aggregate endpoints cannot masquerade as historical PER bands', () => {

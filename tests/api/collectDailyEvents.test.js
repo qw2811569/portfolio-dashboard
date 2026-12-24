@@ -3,11 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const {
   queryFinMindDataset,
+  readDailyEventsSnapshotMock,
   writeDailyEventsSnapshotMock,
   markCronOutcomeMock,
   loadTrackedStocksWithFallback,
 } = vi.hoisted(() => ({
   queryFinMindDataset: vi.fn(),
+  readDailyEventsSnapshotMock: vi.fn().mockResolvedValue(null),
   writeDailyEventsSnapshotMock: vi.fn(),
   markCronOutcomeMock: vi.fn().mockResolvedValue(undefined),
   loadTrackedStocksWithFallback: vi.fn(),
@@ -18,6 +20,7 @@ vi.mock('../../api/_lib/finmind-governor.js', () => ({
 }))
 
 vi.mock('../../api/_lib/daily-events-store.js', () => ({
+  readDailyEventsSnapshot: readDailyEventsSnapshotMock,
   writeDailyEventsSnapshot: writeDailyEventsSnapshotMock,
 }))
 
@@ -45,6 +48,7 @@ describe('api/cron/collect-daily-events', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    readDailyEventsSnapshotMock.mockResolvedValue(null)
     delete process.env.NEWS_SOURCE_QUALITY_MODE
     globalThis.fetch = vi.fn(async (input) => {
       const url = String(input || '')
@@ -258,6 +262,37 @@ describe('api/cron/collect-daily-events', () => {
     }
   })
 
+  it('handler fails closed (500, no write) when reading previous daily-events snapshot throws', async () => {
+    const savedBlob = process.env[BLOB_ENV]
+    const savedCron = process.env.CRON_SECRET
+    const savedCodes = process.env.EVENT_COLLECTION_CODES
+    process.env[BLOB_ENV] = 'test-blob-token'
+    process.env.CRON_SECRET = TEST_CRON_SECRET
+    process.env.EVENT_COLLECTION_CODES = '2330'
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      readDailyEventsSnapshotMock.mockRejectedValueOnce(new Error('disk read failed'))
+      markCronOutcomeMock.mockResolvedValue(undefined)
+
+      const handler = await importFreshHandler()
+      const { req, res } = makeReqRes()
+      await handler(req, res)
+
+      expect(res.statusCode).toBe(500)
+      expect(writeDailyEventsSnapshotMock).not.toHaveBeenCalled()
+      expect(markCronOutcomeMock).toHaveBeenCalledTimes(1)
+      expect(markCronOutcomeMock).toHaveBeenCalledWith(
+        'collect-daily-events',
+        expect.objectContaining({ produced: false, error: expect.any(Error) })
+      )
+    } finally {
+      logged.mockRestore()
+      restoreEnv(BLOB_ENV, savedBlob)
+      restoreEnv('CRON_SECRET', savedCron)
+      restoreEnv('EVENT_COLLECTION_CODES', savedCodes)
+    }
+  })
+
   // ---- RC2: healthy-empty vs total-outage (the "fixed events always produced" premise is false) --------
   describe('RC2 resolveDailyEventsCronOutcome', () => {
     it('produced:true when any events were collected (regardless of FinMind health)', () => {
@@ -327,13 +362,16 @@ describe('api/cron/collect-daily-events', () => {
       restoreEnv('EVENT_COLLECTION_CODES', saved.codes)
     })
 
-    it('collects for the tracked-stock roster the other jobs use, without ETFs or seed data', async () => {
+    // E8 (2026-12-24): ETFs pay dividends and must be in the dividend roster (only warrants are
+    // excluded). Meeting news remains stocks-only, matching collect-news.
+    it('collects dividends for stocks and ETFs (excluding warrants), while keeping news stocks-only and no seed fallback', async () => {
       loadTrackedStocksWithFallback.mockResolvedValue({
         source: 'local-live-sync',
         trackedStocks: [
           { code: '2330', name: '台積電', type: '股票' },
           { code: '2454', name: '聯發科', type: '股票' },
           { code: '0050', name: '元大台灣50', type: 'ETF' },
+          { code: '031234', name: '測試權證', type: '權證' },
         ],
       })
       const handler = await importFreshHandler()
@@ -347,10 +385,91 @@ describe('api/cron/collect-daily-events', () => {
         queryFinMindDataset.mock.calls
           .filter(([dataset]) => dataset === 'news')
           .map(([, { code }]) => code)
-      ).toEqual(['2330', '2454'])
+      ).toEqual(expect.arrayContaining(['2330', '2454']))
+      const newsCodesQueried = Array.from(
+        new Set(
+          queryFinMindDataset.mock.calls
+            .filter(([dataset]) => dataset === 'news')
+            .map(([, { code }]) => code)
+        )
+      )
+      expect(newsCodesQueried).toEqual(['2330', '2454'])
+      const dividendCodesQueried = Array.from(
+        new Set(
+          queryFinMindDataset.mock.calls
+            .filter(([dataset]) => dataset === 'dividend')
+            .map(([, { code }]) => code)
+        )
+      )
+      expect(dividendCodesQueried).toEqual(['2330', '2454', '0050'])
       expect(res.statusCode).toBe(200)
-      expect(res.body).toMatchObject({ ok: true, stockCount: 2, finmindCount: 2 })
-      expect(writeDailyEventsSnapshotMock.mock.calls[0][0].stockCodes).toEqual(['2330', '2454'])
+      expect(res.body).toMatchObject({ ok: true, stockCount: 3, newsStockCount: 2 })
+      expect(writeDailyEventsSnapshotMock.mock.calls[0][0].stockCodes).toEqual([
+        '2330',
+        '2454',
+        '0050',
+      ])
+    })
+
+    it('Test 4: includes stock and ETF ex-dividend events, excludes warrant from fetch and unchecked notice', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-12-28T16:10:00+08:00'))
+      try {
+        loadTrackedStocksWithFallback.mockResolvedValue({
+          source: 'local-live-sync',
+          trackedStocks: [
+            { code: '2330', name: '台積電', type: '股票' },
+            { code: '0050', name: '元大台灣50', type: 'ETF' },
+            { code: '031234', name: '測試權證', type: '權證' },
+          ],
+        })
+        globalThis.fetch = vi.fn(async (input) => {
+          const url = String(input || '')
+          if (url.includes('TWT48U')) {
+            return {
+              ok: true,
+              status: 200,
+              text: async () => '',
+              json: async () => ({
+                stat: 'OK',
+                fields: [
+                  '除權除息日期',
+                  '股票代號',
+                  '名稱',
+                  '除權息',
+                  '無償配股率',
+                  '現金增資配股率',
+                  '現金增資認購價',
+                  '現金股利',
+                ],
+                data: [
+                  ['116年01月05日', '2330', '台積電', '息', '0', '0', '', '4.5'],
+                  ['116年01月06日', '0050', '元大台灣50', '息', '0', '0', '', '1.2'],
+                  ['116年01月07日', '031234', '測試權證', '息', '0', '0', '', '0.5'],
+                ],
+              }),
+            }
+          }
+          return { ok: false, status: 503, text: async () => '', json: async () => ({}) }
+        })
+        queryFinMindDataset.mockResolvedValue([])
+
+        const handler = await importFreshHandler()
+        const { req, res } = makeReqRes()
+        await handler(req, res)
+
+        expect(res.statusCode).toBe(200)
+        const saved = writeDailyEventsSnapshotMock.mock.calls[0][0]
+        expect(saved.stockCodes).toEqual(['2330', '0050'])
+        const divCodes = saved.events
+          .filter((event) => event.source === 'twse-ex-rights')
+          .flatMap((event) => event.stocks)
+        expect(divCodes).toContain('2330')
+        expect(divCodes).toContain('0050')
+        expect(divCodes).not.toContain('031234')
+      } finally {
+        vi.useRealTimers()
+      }
     })
 
     it('fails with a clear reason on 0 stocks and keeps the last good snapshot', async () => {

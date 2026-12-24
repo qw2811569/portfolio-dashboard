@@ -25,6 +25,8 @@ describe('components/HoldingsIntegrityWarning · B-019 aggregate variant', () =>
     expect(warning.getAttribute('data-variant')).toBe('per-stock')
     expect(warning.textContent).toContain('台積電(2330)')
     expect(warning.textContent).toContain('示範乙(9990)')
+    expect(warning.textContent).toContain('同步收盤價')
+    expect(warning.textContent).not.toContain('手動補資料')
   })
 
   it('B-019 R2: aggregateOnly=true suppresses per-stock identity, renders count only', () => {
@@ -32,6 +34,8 @@ describe('components/HoldingsIntegrityWarning · B-019 aggregate variant', () =>
     const warning = screen.getByTestId('holdings-integrity-warning')
     expect(warning.getAttribute('data-variant')).toBe('aggregate')
     expect(warning.textContent).toContain('2 檔資料待補')
+    expect(warning.textContent).toContain('同步收盤價')
+    expect(warning.textContent).not.toContain('手動補資料')
     // NO per-stock identity in the aggregate variant.
     expect(warning.textContent).not.toContain('2330')
     expect(warning.textContent).not.toContain('9990')

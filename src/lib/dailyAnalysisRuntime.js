@@ -1,15 +1,17 @@
 // @ts-check
 import {
+  formatStatisticNumber,
   readTargetEligibility,
   resolveTargetPriceAsOf,
   targetCompositionLabel,
+  targetConsensusLabel,
 } from './targetEligibility.js'
 import { sanitizeTargetFinancialEvidence } from './targetConsensus.js'
 // @arch-page: docs/architecture/pages.md#1-dailypage--daily
 // @arch-decisions: 2026-04-11-staged-daily-analysis · 2026-05-13-daily-analysis-state-contract · 2026-05-29-row-kind-required · 2026-05-20-conviction-tier-three-state-contract
 // HIGH-RISK SURFACE: this file builds blind/main/fallback prompts (L1838, L1874, L2018), parses STOCK_SIGNALS, and assigns rowKind. Changing prompt shape, structured block order, or fallback row generation directly toggles READY vs PARTIAL state and which rows users see as "AI 結論" vs "補資料中". Read decisions before any prompt/parser change.
 import { applyAccuracyGatePrompt } from './accuracyGate.js'
-import { roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber, roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
 import { formatCompactNumber, formatFinancialMagnitude } from './financialMagnitude.js'
 import { calendarDaysBetween, formatTaipeiClockHHMM } from './datetime.js'
 import { sharesToLots, sumInstitutionalNetShares } from './institutionalUnits.js'
@@ -25,7 +27,7 @@ import { getDailyPromptNewsKey } from './dailyPromptEventSelector.js'
 import { inferRowKind } from './dailyReportContract.js'
 import { normalizeEventType } from './eventTypeMeta.js'
 import { buildValuationSlice } from './holdingDetailDossier.js'
-import { isMissingCostLike, isMissingPriceLike } from './holdingDisplayMetrics.js'
+import { isInvalidQtyLike, isMissingCostLike, isMissingPriceLike } from './holdingDisplayMetrics.js'
 import { computeTargetConsensus } from './targetConsensus.js'
 import { computeInstitutionalStreak } from './institutionalStreak.js'
 import {
@@ -437,9 +439,10 @@ export function buildDailyChanges({
           : resolvedHoldingPrice === toNullableNumber(holding.price ?? holding.currentPrice)
             ? holding.asOf || holding.priceAsOf || holding.priceDate || null
             : null
-      const qty = toNullableNumber(holding.qty) ?? 0
-      const cost = toNullableNumber(holding.cost)
-      const hasMissingCost = qty > 0 && cost == null
+      const invalidQty = isInvalidQtyLike(holding)
+      const qty = invalidQty ? null : (parseFormattedNumber(holding.qty) ?? 0)
+      const cost = parseFormattedNumber(holding.cost)
+      const hasMissingCost = !invalidQty && qty > 0 && cost == null
       return {
         code: holding.code,
         name: holding.name,
@@ -454,24 +457,28 @@ export function buildDailyChanges({
         changePct,
         cost: holding.cost,
         qty: holding.qty,
-        todayPnl: change != null ? Math.round(change * qty) : null,
-        totalPnl: hasMissingCost
-          ? null
-          : usableMarketPrice != null
-            ? Math.round((usableMarketPrice - (cost ?? 0)) * qty)
-            : getHoldingUnrealizedPnl(holding),
+        ...(invalidQty ? { integrityIssue: 'invalid-qty' } : {}),
+        todayPnl: invalidQty || change == null ? null : Math.round(change * qty),
+        totalPnl:
+          invalidQty || hasMissingCost
+            ? null
+            : usableMarketPrice != null
+              ? Math.round((usableMarketPrice - (cost ?? 0)) * qty)
+              : getHoldingUnrealizedPnl(holding),
         // SWEEP-44 (zero/missing cost-basis): mirror calculateHoldingReturnPct's contract exactly.
         // An EMPTY position (qty<=0, fully sold) has a legitimate 0 return. A HELD position (qty>0)
         // with cost<=0 (gifted/配股, missing, or corrupt) has an UNDEFINED return → null: the
         // marketPrice branch's `price / cost` would divide by 0 → Infinity (bonus P0), and the
         // getter branch is already null. Only a held, costed position gets a real %.
-        totalPct: !(qty > 0)
-          ? 0
-          : !(cost != null && cost > 0)
-            ? null
-            : usableMarketPrice != null
-              ? Math.round((usableMarketPrice / cost - 1) * 10000) / 100
-              : getHoldingReturnPct(holding),
+        totalPct: invalidQty
+          ? null
+          : !(qty > 0)
+            ? 0
+            : !(cost != null && cost > 0)
+              ? null
+              : usableMarketPrice != null
+                ? Math.round((usableMarketPrice / cost - 1) * 10000) / 100
+                : getHoldingReturnPct(holding),
       }
     })
     .sort((a, b) => (b.changePct ?? -Infinity) - (a.changePct ?? -Infinity))
@@ -480,10 +487,8 @@ export function buildDailyChanges({
 export function buildMarketContextFromIndexData(indexData) {
   if (!indexData?.msgArray?.length) return ''
   const indices = indexData.msgArray.map((item) => {
-    // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-    const price = parseFloat(item.z) || parseFloat(item.pz) || 0
-    // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-    const yesterday = parseFloat(item.y) || 0
+    const price = parseFormattedNumber(item.z) ?? parseFormattedNumber(item.pz) ?? 0
+    const yesterday = parseFormattedNumber(item.y) ?? 0
     // SWEEP-45: the index change % is UNDEFINED (null) when there is no 昨收 baseline (or no price) —
     // the old `: 0` fabricated a flat +0.00% that was fed to the daily AI as if the market were
     // genuinely unchanged, poisoning every relative-strength judgement on a data-gap day.
@@ -583,17 +588,19 @@ export function buildAnalysisDossiers({ changes = [], dossierByCode = new Map() 
           : base.position?.cost,
         qty: Object.prototype.hasOwnProperty.call(change, 'qty') ? change.qty : base.position?.qty,
       }
+      const invalidQty = isInvalidQtyLike(position)
       const missingPrice = isMissingPriceLike(position)
       const missingCost = isMissingCostLike(position)
-      const positionPrice = toNullableNumber(position.price) ?? 0
-      const positionQty = toNullableNumber(position.qty) ?? 0
+      const positionPrice = parseFormattedNumber(position.price) ?? 0
+      const positionQty = invalidQty ? 0 : (parseFormattedNumber(position.qty) ?? 0)
       return {
         ...base,
         position: {
           ...position,
-          value: missingPrice ? null : Math.round(positionPrice * positionQty),
-          pnl: missingPrice || missingCost ? null : change.totalPnl,
-          pct: missingPrice || missingCost ? null : change.totalPct,
+          ...(invalidQty ? { integrityIssue: 'invalid-qty' } : {}),
+          value: invalidQty || missingPrice ? null : Math.round(positionPrice * positionQty),
+          pnl: invalidQty || missingPrice || missingCost ? null : change.totalPnl,
+          pct: invalidQty || missingPrice || missingCost ? null : change.totalPct,
         },
       }
     })
@@ -1161,6 +1168,7 @@ function getLatestTargetInfo(dossier = {}, today = null) {
         date,
         parsed: new Date(`${date}T00:00:00Z`),
         singleReferenceValue: read.contributions.length === 1 ? latest.value : null,
+        statistic: !latest && read.aggregate ? read.aggregate : null,
       }
     : null
 }
@@ -1664,6 +1672,7 @@ export function buildTaiwanMarketSignals({
         .slice(0, 3),
       targetFreshnessDays,
       targetReferenceValue: latestTarget?.singleReferenceValue ?? null,
+      targetStatistic: latestTarget?.statistic ?? null,
       // 股 → 張. BOTH sources (TWSE T86 legacy + FinMind) report institutional
       // net in 股 (memory feedback_chip_metric_units_stocks_vs_lots), so the raw
       // 5-day sums are ~1000× the 張 the chips page shows. Without this the AI
@@ -1712,9 +1721,15 @@ function formatSignedPct(value, digits = 1) {
 function formatTargetConsensusSignal(consensus = null) {
   const avgTarget = toNullableNumber(consensus?.avgTarget)
   if (!consensus || avgTarget == null) return ''
+  const isStatistic = consensus.source === 'aggregate'
+  const composition = targetCompositionLabel(consensus)
+  const formattedAvgTarget = isStatistic
+    ? formatStatisticNumber(avgTarget)
+    : formatEvidenceNumber(avgTarget, 0)
   if (consensus.isStale) {
     // Even stale, a single source / low-coverage average must not wear the 共識 label (G5 B3).
-    const staleParts = [`${consensusTargetLabel(consensus)} ${formatEvidenceNumber(avgTarget, 0)}`]
+    const staleParts = [`${consensusTargetLabel(consensus)} ${formattedAvgTarget}`]
+    if (isStatistic && composition) staleParts.push(composition)
     const freshnessDays = toNullableNumber(consensus.freshnessDays)
     if (freshnessDays != null) {
       staleParts.push(`已過時 ${Math.max(0, Math.round(freshnessDays))} 天`)
@@ -1728,10 +1743,9 @@ function formatTargetConsensusSignal(consensus = null) {
   // is 單一來源, a 2–3 source low-coverage average is 低覆蓋均值, else a real 均目標. This stops the AI
   // prompt from ever reading one wild target OR a low-coverage split mean as a broker consensus.
   const label = consensusTargetLabel(consensus)
-  const parts = [
-    targetCompositionLabel(consensus),
-    `${label} ${formatEvidenceNumber(avgTarget, 0)}`,
-  ]
+  const parts = isStatistic
+    ? [`${label} ${formattedAvgTarget}`, composition]
+    : [composition, `${label} ${formattedAvgTarget}`]
   if (toNullableNumber(consensus.currentPrice) != null) {
     parts.push(`現價 ${formatEvidenceNumber(consensus.currentPrice, 0)}`)
   }
@@ -1739,7 +1753,7 @@ function formatTargetConsensusSignal(consensus = null) {
     parts.push(formatSignedPct(consensus.upside, 1))
   }
   const coverageCount = toNullableNumber(consensus.coverageCount)
-  if (coverageCount != null && coverageCount > 0) {
+  if (!isStatistic && coverageCount != null && coverageCount > 0) {
     parts.push(`${Math.round(coverageCount)} 家`)
   }
   // Surface outlier trimming so the model knows the average excludes wild targets, not that they
@@ -1754,8 +1768,10 @@ function formatTargetConsensusSignal(consensus = null) {
   return parts.filter(Boolean).join(' · ')
 }
 
-/** Label a target average by consensus quality: 單一來源 / 低覆蓋均值 / 均目標 (G5). */
+/** Label a target average by consensus quality: statistic label, or 單一來源 / 低覆蓋均值 / 均目標 (G5). */
 function consensusTargetLabel(consensus) {
+  const statLabel = targetConsensusLabel(consensus)
+  if (statLabel) return statLabel
   if (consensus?.isSingleSource) return '單一來源'
   if (consensus?.consensusQuality === 'sparse') return '低覆蓋均值'
   return '均目標'
@@ -1826,15 +1842,28 @@ export function formatTaiwanMarketSignals(signals = [], { now = new Date() } = {
       ? `事件窗口: ${signal.eventWindow.join('；')}`
       : '事件窗口: 未來7日無系統排程 event（法說/除權息/停資停券/原物料報告）'
     const targetConsensusText = formatTargetConsensusSignal(signal.targetConsensus)
+    const statSummary =
+      !targetConsensusText && signal.targetStatistic
+        ? [
+            `${targetConsensusLabel(signal.targetStatistic)} ${formatStatisticNumber(signal.targetStatistic.value)}`,
+            targetCompositionLabel(signal.targetStatistic),
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : ''
     const targetText = targetConsensusText
       ? `目標價: ${targetConsensusText}`
-      : signal.targetPresence === 'reference-only'
-        ? '目標價: 報告日期不明，已留作參考，不可計算距離'
-        : signal.targetFreshnessDays == null
-          ? '目標價: 無券商 cover（屬正常 · 小型股/權證/ETF 常見）'
-          : signal.targetFreshnessDays > 90
-            ? `目標價: ${signal.targetReferenceValue != null ? `單一來源 ${formatEvidenceNumber(signal.targetReferenceValue)} · ` : ''}券商 ${signal.targetFreshnessDays} 天前發報告（已過時 ${signal.targetFreshnessDays} 天，僅供參考；券商長期未更新 · 屬正常區間 · 非資料異常）`
-            : `目標價: 券商 ${signal.targetFreshnessDays} 天前更新`
+      : statSummary
+        ? signal.targetFreshnessDays > 90
+          ? `目標價: ${statSummary}（已過時 ${signal.targetFreshnessDays} 天，僅供參考；長期未更新 · 屬正常區間 · 非資料異常）`
+          : `目標價: ${statSummary}`
+        : signal.targetPresence === 'reference-only'
+          ? '目標價: 報告日期不明，已留作參考，不可計算距離'
+          : signal.targetFreshnessDays == null
+            ? '目標價: 無券商 cover（屬正常 · 小型股/權證/ETF 常見）'
+            : signal.targetFreshnessDays > 90
+              ? `目標價: ${signal.targetReferenceValue != null ? `單一來源 ${formatEvidenceNumber(signal.targetReferenceValue)} · ` : ''}券商 ${signal.targetFreshnessDays} 天前發報告（已過時 ${signal.targetFreshnessDays} 天，僅供參考；券商長期未更新 · 屬正常區間 · 非資料異常）`
+              : `目標價: 券商 ${signal.targetFreshnessDays} 天前更新`
     const flow = signal.institutionalFlow5d || {}
     const hasFlowValue = flow.foreign != null || flow.investmentTrust != null || flow.dealer != null
     const flowAsOf =

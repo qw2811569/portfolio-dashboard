@@ -1675,3 +1675,109 @@ it('reports completed items and times out a stuck directory and remaining reads'
   for (const id of ['valuation', 'analyst-reports', 'telemetry', 'ops-health'])
     expect(items[id]).toMatchObject({ status: 'read_error', detail: 'ETIMEDOUT', latest: null })
 }, 20000)
+
+it('Test 6: warns when tracked-stocks is older than holdings and missing codes, without printing any code', () => {
+  write('data/tracked-stocks__me__latest.json', {
+    updatedAt: '2026-12-10T10:00:00+08:00',
+    stocks: [{ code: '2330', name: '台積電', type: '股票' }],
+  })
+  write(
+    'data/holdings.json',
+    [
+      { code: '2330', name: '台積電', qty: 10 },
+      { code: 'PRIVATE_MARKER', name: '秘密股', qty: 5 },
+      { code: '2454', name: '已賣出', qty: 0 },
+      { code: '2881', name: '字串數量', qty: '1,000' },
+      { code: '2882', name: '字串零', qty: '0' },
+      { code: '2883', name: '壞字串', qty: '1,000abc' },
+    ],
+    '2026-12-13T12:00:00+08:00'
+  )
+  const { status, stdout, stderr } = run()
+  expect(status, stderr).toBe(0)
+  expect(stdout).not.toContain('PRIVATE_MARKER')
+  expect(stdout).not.toContain('2330')
+  expect(stdout).not.toContain('2454')
+  expect(stdout).not.toContain('2881')
+  expect(stdout).not.toContain('2882')
+  expect(stdout).not.toContain('2883')
+  const tracked = JSON.parse(stdout).items.find((item) => item.id === 'tracked-stocks')
+  expect(tracked).toMatchObject({
+    status: 'stale',
+    latest: '2026-12-10',
+    expected: '2026-12-13',
+  })
+  expect(tracked.detail).toContain('少 2 檔')
+
+  // All active holdings covered (sold-out qty:0 / '0' and invalid '1,000abc' ignored) -> ok
+  write('data/tracked-stocks__me__latest.json', {
+    updatedAt: '2026-12-10T10:00:00+08:00',
+    stocks: [
+      { code: '2330', name: '台積電', type: '股票' },
+      { code: 'PRIVATE_MARKER', name: '秘密股', type: '股票' },
+      { code: '2881', name: '字串數量', type: '股票' },
+    ],
+  })
+  expect(check()['tracked-stocks']).toMatchObject({ status: 'ok', detail: '', expected: null })
+
+  // Roster newer than holdings even when missing a code -> ok
+  write('data/tracked-stocks__me__latest.json', {
+    updatedAt: '2026-12-14T00:30:00+08:00',
+    stocks: [{ code: '2330', name: '台積電', type: '股票' }],
+  })
+  expect(check()['tracked-stocks']).toMatchObject({ status: 'ok', detail: '', expected: null })
+
+  // Non-owner portfolio holdings under portfolios/<pid>/holdings/latest.json
+  write('data/tracked-stocks__sample__latest.json', {
+    updatedAt: '2026-12-10T10:00:00+08:00',
+    stocks: [{ code: '2330', name: '台積電', type: '股票' }],
+  })
+  write(
+    'data/portfolios/sample/holdings/latest.json',
+    {
+      updatedAt: '2026-12-12T10:00:00+08:00',
+      holdings: [
+        { code: '2330', name: '台積電', qty: 1 },
+        { code: '2317', name: '鴻海', qty: 2 },
+      ],
+    },
+    '2026-12-12T10:00:00+08:00'
+  )
+  const nonOwner = check()['tracked-stocks']
+  expect(nonOwner).toMatchObject({
+    status: 'stale',
+    expected: '2026-12-12',
+  })
+  expect(nonOwner.detail).toContain('少 1 檔')
+  expect(nonOwner.detail).not.toContain('2317')
+})
+
+it('accepts collect-close completed with missing close-price count suffix while rejecting other suffixes', () => {
+  write('data/close-price/2026-12-11.json', { date: '2026-12-11' })
+  write(
+    'logs/cron-collect-close.err.log',
+    '2026-12-11T16:25:00+08:00 [cron:collect-close] daily job: worker or storage failed\n',
+    '2026-12-11T16:25:00+08:00'
+  )
+
+  write(
+    'logs/cron-collect-close.out.log',
+    'collect-close 2026-12-12 completed (2 檔今天沒有收盤價)\n',
+    '2026-12-12T16:25:00+08:00'
+  )
+  expect(check()['close-price'].status).toBe('ok')
+
+  write(
+    'logs/cron-collect-close.out.log',
+    'collect-close 2026-12-12 completed with errors\n',
+    '2026-12-12T16:26:00+08:00'
+  )
+  expect(check()['close-price'].status).toBe('log_error')
+
+  write(
+    'logs/cron-collect-close.out.log',
+    'collect-close 2026-12-12 completed (abc 檔今天沒有收盤價)\n',
+    '2026-12-12T16:27:00+08:00'
+  )
+  expect(check()['close-price'].status).toBe('log_error')
+})

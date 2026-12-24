@@ -1008,7 +1008,10 @@ export async function captureCoercionReceipt(argv = process.argv.slice(2)) {
             pathname: '/portfolio/me/holdings',
             marker: '[data-testid="holdings-panel"]',
             captureState: { tab: 'holdings' },
-            rawStorage: { 'pf-me-holdings-view-v1': 'list' },
+            rawStorage: {
+              'pf-me-holdings-view-v1': 'list',
+              'pf-me-holdings-view-mobile-v2': 'list',
+            },
           })
           await captureCheckpoint(
             page,
@@ -1083,7 +1086,10 @@ export async function captureCoercionReceipt(argv = process.argv.slice(2)) {
               'pf-active-portfolio-v1': '9990',
               'pf-9990-holdings-v2': receiptHoldings,
             },
-            rawStorage: { 'pf-9990-holdings-view-v1': 'list' },
+            rawStorage: {
+              'pf-9990-holdings-view-v1': 'list',
+              'pf-9990-holdings-view-mobile-v2': 'list',
+            },
           })
           await captureCheckpoint(
             page,

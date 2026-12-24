@@ -17,6 +17,7 @@ import {
   useBackupImportRaceHarness,
 } from '../support/backupImportHarness.js'
 import { createReportStorage } from '../support/dailyReportStorage.mjs'
+import { createPersonalTargetOrigin } from '../../src/lib/targetProvenance.js'
 import { usePortfolioPersistence } from '../../src/hooks/usePortfolioPersistence.js'
 import { createPortfolioReadingsOwner } from '../../src/hooks/usePortfolioReadingsRuntime.js'
 import * as localCrypto from '../../src/lib/localStorageCrypto.js'
@@ -2596,6 +2597,491 @@ describe('PD-33 manual conflict ownership', () => {
       expect(getHoldingsCloudSyncStatus('me')).toBe('saved')
       expect(screen.getByTestId('trade-wizard-applied')).toHaveTextContent('日誌與部位都同步好了。')
       expect(props.setSaved).toHaveBeenCalledWith('已用本機持倉更新雲端')
+    } finally {
+      cleanup()
+      __resetHoldingsCloudSyncRuntimeForTests()
+    }
+  })
+
+  it('F3 #3: marks early owner trade as pending before cloud connects and auto-resends once cloudSync flips true', async () => {
+    __resetHoldingsCloudSyncRuntimeForTests()
+    try {
+      const initialHoldings = [{ code: '2330', name: '台積電', qty: 1000, cost: 900 }]
+      const boughtHoldings = [
+        ...initialHoldings,
+        { code: '2317', name: '鴻海', qty: 1000, cost: 150 },
+      ]
+      seedHoldingsSyncMeta(initialHoldings)
+      const saveCalls = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input, init = {}) => {
+          if (String(input) === '/api/tracked-stocks') return jsonResponse({ ok: true })
+          const body = JSON.parse(init.body)
+          if (body.action === 'save-holdings') {
+            saveCalls.push(body)
+            return jsonResponse({ ok: true, version: 'cloud-v2' })
+          }
+          return jsonResponse({ ok: true })
+        })
+      )
+
+      const cloudSyncStateRef = { current: { enabled: false, syncedAt: 0 } }
+      const baseProps = createPersistenceProps({
+        holdings: initialHoldings,
+        cloudSyncStateRef,
+        cloudSync: false,
+      })
+      const { rerender } = renderHook((p) => usePortfolioPersistence(p), {
+        initialProps: baseProps,
+      })
+      render(
+        <TradeWizardStep4Apply
+          portfolioId="me"
+          result={{ entries: [{ code: '2317' }], applied: true, auditSaved: true }}
+          onReset={vi.fn()}
+        />
+      )
+
+      await act(async () => {
+        requestImmediateHoldingsCloudSave('me')
+        rerender({ ...baseProps, holdings: boughtHoldings, cloudSync: false })
+      })
+      expect(saveCalls).toHaveLength(0)
+      expect(getHoldingsCloudSyncStatus('me')).toBe('pending')
+      expect(screen.getByTestId('trade-wizard-applied')).toHaveTextContent(
+        '已記在這台，還沒送到主機。連上或下次打開會再送；跳出提示就照提示選。'
+      )
+
+      cloudSyncStateRef.current.enabled = true
+      await act(async () => {
+        rerender({ ...baseProps, holdings: boughtHoldings, cloudSync: true })
+      })
+      await vi.waitFor(() => expect(saveCalls).toHaveLength(1))
+      await vi.waitFor(() => expect(getHoldingsCloudSyncStatus('me')).toBe('saved'))
+      expect(screen.getByTestId('trade-wizard-applied')).toHaveTextContent('日誌與部位都同步好了。')
+    } finally {
+      cleanup()
+      __resetHoldingsCloudSyncRuntimeForTests()
+    }
+  })
+
+  it('F3 #5: auto-resends dirty owner holdings once when returning to me after a failed save without looping', async () => {
+    __resetHoldingsCloudSyncRuntimeForTests()
+    try {
+      const initialHoldings = [{ code: '2330', name: '台積電', qty: 1000, cost: 900 }]
+      const boughtHoldings = [
+        ...initialHoldings,
+        { code: '2454', name: '聯發科', qty: 100, cost: 1200 },
+      ]
+      seedHoldingsSyncMeta(initialHoldings)
+      const saveCalls = []
+      let shouldFail = true
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input, init = {}) => {
+          if (String(input) === '/api/tracked-stocks') return jsonResponse({ ok: true })
+          const body = JSON.parse(init.body)
+          if (body.action === 'save-holdings') {
+            saveCalls.push(body)
+            if (shouldFail) return jsonResponse({ error: 'down' }, 503)
+            return jsonResponse({ ok: true, version: 'cloud-v2' })
+          }
+          return jsonResponse({ ok: true })
+        })
+      )
+
+      const cloudSyncStateRef = { current: { enabled: true, syncedAt: 1 } }
+      const baseProps = createPersistenceProps({
+        activePortfolioId: 'me',
+        holdings: initialHoldings,
+        cloudSyncStateRef,
+        cloudSync: true,
+      })
+      const { rerender } = renderHook((p) => usePortfolioPersistence(p), {
+        initialProps: baseProps,
+      })
+
+      await act(async () => {
+        requestImmediateHoldingsCloudSave('me')
+        rerender({ ...baseProps, holdings: boughtHoldings })
+      })
+      await vi.waitFor(() => expect(saveCalls).toHaveLength(1))
+      await vi.waitFor(() => expect(getHoldingsCloudSyncStatus('me')).toBe('failed'))
+
+      // Switch to demoinsider, then return to me while host still fails -> retries once, no loop.
+      await act(async () => {
+        rerender({ ...baseProps, activePortfolioId: 'demoinsider', holdings: [] })
+      })
+      await act(async () => {
+        rerender({ ...baseProps, activePortfolioId: 'me', holdings: boughtHoldings })
+      })
+      await vi.waitFor(() => expect(saveCalls).toHaveLength(2))
+      await vi.waitFor(() => expect(getHoldingsCloudSyncStatus('me')).toBe('failed'))
+      // Staying on me does not trigger a loop.
+      await act(async () => {
+        rerender({ ...baseProps, activePortfolioId: 'me', holdings: [...boughtHoldings] })
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      })
+      expect(saveCalls).toHaveLength(2)
+
+      // Host recovers; next return to me succeeds cleanly.
+      shouldFail = false
+      await act(async () => {
+        rerender({ ...baseProps, activePortfolioId: 'demoinsider', holdings: [] })
+      })
+      await act(async () => {
+        rerender({ ...baseProps, activePortfolioId: 'me', holdings: boughtHoldings })
+      })
+      await vi.waitFor(() => expect(saveCalls).toHaveLength(3))
+      await vi.waitFor(() => expect(getHoldingsCloudSyncStatus('me')).toBe('saved'))
+    } finally {
+      cleanup()
+      __resetHoldingsCloudSyncRuntimeForTests()
+    }
+  })
+
+  it('F3 Wave 2 #7: publishes failed status and unsent Step 4 copy when adoptCloudHoldings or overwriteCloudWithLocal is deferred', async () => {
+    __resetHoldingsCloudSyncRuntimeForTests()
+    try {
+      const localHoldings = [{ code: '2330', name: '台積電', qty: 1000, cost: 900 }]
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input) => {
+          if (String(input) === '/api/tracked-stocks') return jsonResponse({ ok: true })
+          return jsonResponse({ error: 'unavailable' }, 503)
+        })
+      )
+      const props = createPersistenceProps({
+        holdings: localHoldings,
+        cloudSyncStateRef: { current: { enabled: true, syncedAt: 1 } },
+      })
+      const { result } = renderHook((p) => usePortfolioPersistence(p), { initialProps: props })
+      render(
+        <TradeWizardStep4Apply
+          portfolioId="me"
+          result={{ entries: [{ code: '2330' }], applied: true, auditSaved: true }}
+          onReset={vi.fn()}
+        />
+      )
+
+      let adoptRes
+      await act(async () => {
+        adoptRes = await result.current.adoptCloudHoldings()
+      })
+      expect(adoptRes.status).toBe('deferred')
+      expect(getHoldingsCloudSyncStatus('me')).toBe('failed')
+      expect(screen.getByTestId('trade-wizard-applied')).toHaveTextContent(
+        '只記在這台，還沒送到主機。'
+      )
+
+      __resetHoldingsCloudSyncRuntimeForTests()
+      let overwriteRes
+      await act(async () => {
+        overwriteRes = await result.current.overwriteCloudWithLocal()
+      })
+      expect(overwriteRes.status).toBe('deferred')
+      expect(getHoldingsCloudSyncStatus('me')).toBe('failed')
+      expect(screen.getByTestId('trade-wizard-applied')).toHaveTextContent(
+        '只記在這台，還沒送到主機。'
+      )
+    } finally {
+      cleanup()
+      __resetHoldingsCloudSyncRuntimeForTests()
+    }
+  })
+
+  it('F3 final minor 1: clears stale conflict and resends newer stored holdings when overwrite resolves after switching portfolios', async () => {
+    __resetHoldingsCloudSyncRuntimeForTests()
+    try {
+      const cloudHoldings = [{ code: '2330', name: '台積電', qty: 5000, cost: 900 }]
+      const sentHoldings = [{ code: '2330', name: '台積電', qty: 2000, cost: 900 }]
+      const newerHoldings = [{ code: '2330', name: '台積電', qty: 3000, cost: 900 }]
+      writeHoldingsSyncMeta('me', {
+        schemaVersion: 1,
+        baseVersion: 'v1',
+        baseFingerprint: 'base-v1',
+        dirty: true,
+        conflict: {
+          kind: 'concurrent',
+          cloudVersion: 'v2',
+          cloudFingerprint: 'cloud-fp-v2',
+          detectedAt: '2026-12-24T01:00:00.000Z',
+        },
+      })
+      const save1 = deferred()
+      const save2 = deferred()
+      const saveCalls = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input, init = {}) => {
+          if (String(input) === '/api/tracked-stocks') return jsonResponse({ ok: true })
+          const body = JSON.parse(init.body)
+          if (body.action === 'load-holdings') {
+            return jsonResponse({ holdings: cloudHoldings, version: 'v2' })
+          }
+          if (body.action === 'save-holdings') {
+            saveCalls.push(body)
+            return saveCalls.length === 1 ? save1.promise : save2.promise
+          }
+          return jsonResponse({ ok: true })
+        })
+      )
+
+      const cloudSyncStateRef = { current: { enabled: true, syncedAt: 1 } }
+      const baseProps = createPersistenceProps({
+        activePortfolioId: 'me',
+        holdings: sentHoldings,
+        cloudSyncStateRef,
+        cloudSync: true,
+      })
+      const { result, rerender } = renderHook((p) => usePortfolioPersistence(p), {
+        initialProps: baseProps,
+      })
+
+      let overwritePromise
+      await act(async () => {
+        overwritePromise = result.current.overwriteCloudWithLocal()
+        await vi.waitFor(() => expect(saveCalls).toHaveLength(1))
+      })
+
+      // Trade lands locally (3,000 shares) and user switches to demoinsider before overwrite resolves.
+      localStorage.setItem('pf-me-holdings-v2', JSON.stringify(newerHoldings))
+      await act(async () => {
+        rerender({ ...baseProps, activePortfolioId: 'demoinsider', holdings: [] })
+      })
+
+      await act(async () => {
+        save1.resolve(jsonResponse({ ok: true, version: 'v3' }))
+        await overwritePromise
+      })
+
+      await vi.waitFor(() => expect(saveCalls).toHaveLength(2))
+      expect(saveCalls[1].data).toEqual(newerHoldings)
+      expect(saveCalls[1].expectedVersion).toBe('v3')
+      expect(getHoldingsCloudSyncStatus('me')).toBe('saving')
+
+      await act(async () => {
+        save2.resolve(jsonResponse({ ok: true, version: 'v4' }))
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+      await vi.waitFor(() => expect(getHoldingsCloudSyncStatus('me')).toBe('saved'))
+      expect(readHoldingsSyncMeta('me')?.conflict).toBeNull()
+      expect(readHoldingsSyncMeta('me')?.baseVersion).toBe('v4')
+    } finally {
+      cleanup()
+      __resetHoldingsCloudSyncRuntimeForTests()
+    }
+  })
+
+  it('keeps the host target origin on the rows saved for a portfolio left during an overwrite', async () => {
+    __resetHoldingsCloudSyncRuntimeForTests()
+    try {
+      const row = (qty, extra = {}) => [
+        { code: '2330', name: '台積電', qty, cost: 900, targetPrice: 1200, ...extra },
+      ]
+      const targetOrigin = createPersonalTargetOrigin('2330', 1200)
+      seedHoldingsSyncMeta(row(1000), 'v1')
+      const firstSave = deferred()
+      const saveCalls = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input, init = {}) => {
+          if (String(input) === '/api/tracked-stocks') return jsonResponse({ ok: true })
+          const body = JSON.parse(init.body)
+          if (body.action === 'load-holdings') {
+            return jsonResponse({ holdings: row(5000, { targetOrigin }), version: 'v2' })
+          }
+          if (body.action === 'save-holdings') {
+            saveCalls.push(body)
+            if (saveCalls.length === 1) return firstSave.promise
+            return jsonResponse({ ok: true, version: 'v4' })
+          }
+          return jsonResponse({ ok: true })
+        })
+      )
+      const props = createPersistenceProps({
+        holdings: row(2000),
+        cloudSyncStateRef: { current: { enabled: true, syncedAt: 1 } },
+        cloudSync: true,
+      })
+      const { result, rerender } = renderHook((p) => usePortfolioPersistence(p), {
+        initialProps: props,
+      })
+      let overwrite
+      await act(async () => {
+        overwrite = result.current.overwriteCloudWithLocal()
+        await vi.waitFor(() => expect(saveCalls).toHaveLength(1))
+      })
+      localStorage.setItem('pf-me-holdings-v2', JSON.stringify(row(3000)))
+      await act(async () => {
+        rerender({ ...props, activePortfolioId: 'demoinsider', holdings: [] })
+      })
+      props.setHoldings.mockClear()
+      await act(async () => {
+        firstSave.resolve(jsonResponse({ ok: true, version: 'v3' }))
+        await overwrite
+      })
+      await vi.waitFor(() => expect(saveCalls).toHaveLength(2))
+      expect(saveCalls[1].data).toEqual(row(3000, { targetOrigin }))
+      expect(props.savePortfolioData).toHaveBeenCalledWith(
+        'me',
+        'holdings-v2',
+        row(3000, { targetOrigin })
+      )
+      // The other portfolio is on screen now; its rows must not be replaced.
+      expect(props.setHoldings).not.toHaveBeenCalled()
+    } finally {
+      cleanup()
+      __resetHoldingsCloudSyncRuntimeForTests()
+    }
+  })
+
+  it('F3 final minor 2: does not raise a false conflict banner when an earlier save returns 409 after a newer save landed', async () => {
+    __resetHoldingsCloudSyncRuntimeForTests()
+    try {
+      const baseHoldings = [{ code: '2330', name: '台積電', qty: 1000, cost: 900 }]
+      const save1Holdings = [...baseHoldings, { code: '9901', name: '測試甲', qty: 1000, cost: 50 }]
+      const save2Holdings = [
+        ...save1Holdings,
+        { code: '9902', name: '測試乙', qty: 3000, cost: 60 },
+      ]
+      seedHoldingsSyncMeta(baseHoldings)
+      const save1 = deferred()
+      const save2 = deferred()
+      const saveCalls = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input, init = {}) => {
+          if (String(input) === '/api/tracked-stocks') return jsonResponse({ ok: true })
+          const body = JSON.parse(init.body)
+          if (body.action === 'save-holdings') {
+            saveCalls.push(body)
+            return saveCalls.length === 1 ? save1.promise : save2.promise
+          }
+          if (body.action === 'load-holdings') {
+            return jsonResponse({ holdings: save2Holdings, version: 'cloud-v2' })
+          }
+          return jsonResponse({ ok: true })
+        })
+      )
+
+      const props = createPersistenceProps({
+        holdings: baseHoldings,
+        cloudSyncStateRef: { current: { enabled: true, syncedAt: 1 } },
+        cloudSync: true,
+      })
+      const { rerender } = renderHook((p) => usePortfolioPersistence(p), { initialProps: props })
+
+      await act(async () => {
+        requestImmediateHoldingsCloudSave('me')
+        rerender({ ...props, holdings: save1Holdings })
+      })
+      await vi.waitFor(() => expect(saveCalls).toHaveLength(1))
+
+      await act(async () => {
+        requestImmediateHoldingsCloudSave('me')
+        rerender({ ...props, holdings: save2Holdings })
+      })
+      await vi.waitFor(() => expect(saveCalls).toHaveLength(2))
+
+      // Save 2 arrives first and advances host to cloud-v2.
+      await act(async () => {
+        save2.resolve(jsonResponse({ ok: true, version: 'cloud-v2' }))
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+      await vi.waitFor(() => expect(getHoldingsCloudSyncStatus('me')).toBe('saved'))
+
+      // Save 1 arrives late with 409; must be suppressed as superseded with zero conflict banner.
+      await act(async () => {
+        save1.resolve(jsonResponse({ error: 'version mismatch' }, 409))
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+      expect(getHoldingsCloudSyncStatus('me')).toBe('saved')
+      expect(readHoldingsSyncMeta('me')?.conflict).toBeNull()
+      expect(readHoldingsSyncMeta('me')?.baseVersion).toBe('cloud-v2')
+      expect(props.setHoldingsSyncConflict).not.toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'concurrent' })
+      )
+    } finally {
+      cleanup()
+      __resetHoldingsCloudSyncRuntimeForTests()
+    }
+  })
+
+  it('an older save confirmed late moves the base forward and keeps the newer rows unsent', async () => {
+    __resetHoldingsCloudSyncRuntimeForTests()
+    try {
+      const rows = (qty) => [{ code: '2330', name: '台積電', qty, cost: 900 }]
+      seedHoldingsSyncMeta(rows(1000))
+      const replies = [deferred(), deferred()]
+      let saveCount = 0
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input, init = {}) => {
+          if (String(input) === '/api/tracked-stocks') return jsonResponse({ ok: true })
+          const body = JSON.parse(init.body)
+          if (body.action === 'save-holdings') return replies[saveCount++].promise
+          return jsonResponse({ ok: true })
+        })
+      )
+      const props = createPersistenceProps({
+        holdings: rows(1000),
+        cloudSyncStateRef: { current: { enabled: true, syncedAt: 1 } },
+        cloudSync: true,
+      })
+      const { rerender } = renderHook((p) => usePortfolioPersistence(p), { initialProps: props })
+      for (const qty of [2000, 3000]) {
+        await act(async () => {
+          requestImmediateHoldingsCloudSave('me')
+          rerender({ ...props, holdings: rows(qty) })
+        })
+      }
+      await vi.waitFor(() => expect(saveCount).toBe(2))
+      await act(async () => {
+        replies[0].resolve(jsonResponse({ ok: true, version: 'cloud-v2' }))
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+      // The second reply never comes: this is what the next page load reads.
+      expect(readHoldingsSyncMeta('me')).toMatchObject({ baseVersion: 'cloud-v2', dirty: true })
+      expect(readHoldingsSyncMeta('me')?.conflict).toBeNull()
+    } finally {
+      cleanup()
+      __resetHoldingsCloudSyncRuntimeForTests()
+    }
+  })
+
+  it('never sends the built-in sample holdings when the cloud connects', async () => {
+    __resetHoldingsCloudSyncRuntimeForTests()
+    try {
+      const sample = markSeedFallbackHoldings([
+        { code: '2330', name: '台積電', qty: 1000, cost: 900 },
+      ])
+      writeHoldingsSyncMeta('me', {
+        ...createCleanHoldingsSyncMeta('cloud-v1', [{ code: '2317', qty: 1, cost: 1 }]),
+        dirty: true,
+      })
+      let saveCount = 0
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (_input, init = {}) => {
+          if (init.body && JSON.parse(init.body).action === 'save-holdings') saveCount += 1
+          return jsonResponse({ ok: true, version: 'cloud-v2' })
+        })
+      )
+      const cloudSyncStateRef = { current: { enabled: false, syncedAt: 0 } }
+      const props = createPersistenceProps({
+        holdings: sample,
+        cloudSyncStateRef,
+        cloudSync: false,
+      })
+      const { rerender } = renderHook((p) => usePortfolioPersistence(p), { initialProps: props })
+      cloudSyncStateRef.current.enabled = true
+      await act(async () => {
+        rerender({ ...props, cloudSync: true })
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+      expect(saveCount).toBe(0)
     } finally {
       cleanup()
       __resetHoldingsCloudSyncRuntimeForTests()

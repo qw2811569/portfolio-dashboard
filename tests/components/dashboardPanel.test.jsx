@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // @ts-check
 
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createPortfolioReadingsOwner } from '../../src/hooks/usePortfolioReadingsRuntime.js'
 import { todayStorageDate } from '../../src/lib/datetime.js'
@@ -440,7 +440,9 @@ describe('components/DashboardPanel', () => {
       />
     )
 
-    expect(screen.getByText('鴻海 目前 -5.00% · 今晚先檢查論述是否破壞。')).toBeInTheDocument()
+    expect(
+      screen.getByText('鴻海從買進到現在 -5.00% · 還沒寫破壞條件，先確認買進理由。')
+    ).toBeInTheDocument()
     expect(screen.queryByText(/環球晶 目前/)).not.toBeInTheDocument()
     expect(screen.queryByText(/-100.00%/)).not.toBeInTheDocument()
   })
@@ -1122,6 +1124,7 @@ describe('components/DashboardPanel', () => {
               },
             ],
           },
+          dailyReport: { date: '2026/12/24', aiInsight: '今日觀察' },
           newsEvents: [{ id: 'evt-1', title: '台積電法說', status: 'pending' }],
         })}
       />
@@ -1130,7 +1133,26 @@ describe('components/DashboardPanel', () => {
     expect(screen.queryByTestId('dashboard-focus-card')).not.toBeInTheDocument()
     expect(screen.getByText('下一步')).toBeInTheDocument()
     expect(screen.getByText('提醒')).toBeInTheDocument()
-    expect(screen.getByText(/既有盤後事件驗證結果/)).toBeInTheDocument()
+    expect(screen.getByTestId('dashboard-next-action-link')).toHaveTextContent(
+      '查看既有盤後分析與事件驗證'
+    )
+  })
+
+  it('hides the next-step verification line when no report or tracked events exist', () => {
+    render(
+      <DashboardPanel
+        {...buildProps({
+          holdings: [{ code: '2330', name: '台積電', qty: 10, cost: 900, price: 950, value: 9500 }],
+          totalVal: 9500,
+          dailyReport: null,
+          analysisHistory: [],
+          newsEvents: [],
+        })}
+      />
+    )
+
+    expect(screen.queryByText('下一步')).toBeNull()
+    expect(screen.queryByTestId('dashboard-next-action-link')).toBeNull()
   })
 
   it('renders service failure and possible cached-data disclosure through the real producer', () => {
@@ -1139,7 +1161,13 @@ describe('components/DashboardPanel', () => {
         {...buildProps({
           portfolioId: 'me',
           holdings: [{ code: '2330', name: '台積電', qty: 1, cost: 900, price: 950 }],
-          holdingDossiers: [{ code: '2330', freshness: { fundamentals: 'missing' } }],
+          holdingDossiers: [
+            {
+              code: '2330',
+              freshness: { fundamentals: 'fresh' },
+              targetFetchError: { status: 502 },
+            },
+          ],
           marketPriceSync: { status: 'failed' },
         })}
       />
@@ -1250,7 +1278,7 @@ describe('components/DashboardPanel', () => {
     )
 
     expect(screen.queryByTestId('anxiety-metrics-panel')).not.toBeInTheDocument()
-    expect(screen.getByText(/^帳上金額最大的 \d 檔：/)).toBeInTheDocument()
+    expect(screen.getByText(/^帳上賺賠最大的 \d 檔：/)).toBeInTheDocument()
   })
 
   it('keeps the overview pending-event summary off the dashboard', () => {
@@ -1351,6 +1379,61 @@ describe('components/DashboardPanel', () => {
       'data-layout',
       'desktop-stack'
     )
+  })
+
+  it('F3: renders meeting reschedule notice inside TodayInMarketsCard for no-holdings portfolios', () => {
+    const { rerender } = render(
+      <DashboardPanel
+        {...buildProps({
+          holdings: [],
+          newsEvents: [
+            {
+              id: 'cbc-reschedule',
+              source: 'cbc-calendar',
+              type: 'macro',
+              date: '2026-12-30',
+              title: '台灣央行理監事會議',
+              detail: '第四季利率決策',
+              meetingChangeNotice: {
+                newsDate: '2026-12-23',
+                newsAt: '2026-12-23 14:30:00',
+                title: '央行會議傳可能調整議程時間',
+                link: 'https://example.com/cbc-change',
+              },
+              sourceUpdatedAt: '2026-12-23T06:30:00.000Z',
+            },
+          ],
+        })}
+      />
+    )
+
+    const notice = screen.getByTestId('today-in-markets-change-notice')
+    expect(notice).toHaveTextContent(
+      '12/23 有新聞提到這場可能改期或取消：「央行會議傳可能調整議程時間」'
+    )
+    expect(
+      within(notice).getByRole('link', { name: '央行會議傳可能調整議程時間' })
+    ).toHaveAttribute('href', 'https://example.com/cbc-change')
+
+    rerender(
+      <DashboardPanel
+        {...buildProps({
+          holdings: [],
+          newsEvents: [
+            {
+              id: 'cbc-normal',
+              source: 'cbc-calendar',
+              type: 'macro',
+              date: '2026-12-30',
+              title: '台灣央行理監事會議',
+              detail: '第四季利率決策',
+              sourceUpdatedAt: '2026-12-23T06:30:00.000Z',
+            },
+          ],
+        })}
+      />
+    )
+    expect(screen.queryByTestId('today-in-markets-change-notice')).not.toBeInTheDocument()
   })
 
   it('shows a stale badge when today in markets data is older than one day', () => {
@@ -2389,8 +2472,8 @@ describe('components/DashboardPanel', () => {
       />
     )
 
-    expect(screen.getByTestId('accuracy-gate-block')).toHaveAttribute('data-resource', 'dashboard')
-    expect(screen.queryByTestId('dashboard-headline')).toBeNull()
+    expect(screen.queryByTestId('accuracy-gate-block')).toBeNull()
+    expect(screen.getByTestId('dashboard-headline')).toBeInTheDocument()
     expect(screen.getByTestId('dashboard-today-pnl-value')).toBeInTheDocument()
   })
 

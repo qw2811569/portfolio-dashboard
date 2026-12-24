@@ -94,7 +94,16 @@ function hold(key, reply) {
 // The trade audit body carries its own `action`, so it is labelled by endpoint.
 const labelOf = (request) =>
   request.url === '/api/trade-audit' ? request.url : request.action || request.url
-const actions = (from = 0) => net.requests.slice(from).map(labelOf)
+const actions = (from = 0) =>
+  net.requests
+    .slice(from)
+    .filter(
+      (request) =>
+        request.url === '/api/brain' ||
+        request.url?.startsWith('/api/brain?') ||
+        request.url === '/api/trade-audit'
+    )
+    .map(labelOf)
 
 /** Race harness plus the three action hooks wired the way the App's workflow args wire them. */
 function useManualHarness(options) {

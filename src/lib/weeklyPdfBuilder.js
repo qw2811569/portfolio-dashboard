@@ -5,6 +5,9 @@ import { roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
 import { hasMissingHoldingCost, isMissingPriceLike } from './holdingDisplayMetrics.js'
 import { normalizeHoldings } from './holdings.js'
 import { formatTaipeiClockHHMM, formatTaipeiDate } from './datetime.js'
+import { collectPortfolioStockIdentities } from './aggregateOnlyView.js'
+import { filterAggregateOnlyEvents } from './eventUtils.js'
+import { isViewModeEnabled } from './viewModeContract.js'
 import { parseWeeklyInstant } from './weeklyReportExport.js'
 
 const WEEKLY_INSIDER_COPY =
@@ -182,12 +185,7 @@ function buildInsiderEvidenceRows({ newsEvents = [], holdings = [], isClosedEven
   }
 
   if (alertedHoldings.length > 0) {
-    const alertNames = alertedHoldings
-      .slice(0, 3)
-      .map((h) => String(h?.name || h?.code || '').trim())
-      .filter(Boolean)
-      .join('、')
-    rows.push(`風險：${alertNames} 等部位有 alert 旗標需關注流動性 / 揭露時點。`)
+    rows.push(`風險：${alertedHoldings.length} 檔部位有 alert 旗標需關注流動性 / 揭露時點。`)
   } else if (integrityIssues.length > 0) {
     rows.push(`風險：${integrityIssues.length} 筆持倉資料完整性不足，請補資料後再判讀。`)
   }
@@ -222,6 +220,9 @@ export async function registerPdfMakeCjkFonts(pdfMake, { fetchImpl = fetch } = {
  *   portfolio?: any,
  *   complianceMode?: string,
  *   holdings?: any[],
+ *   watchlist?: any[],
+ *   watchlistRows?: any[],
+ *   tradeLog?: any[],
  *   newsEvents?: any[],
  *   totalVal?: number,
  *   totalPnl?: number,
@@ -237,6 +238,9 @@ export function buildWeeklyPdfData({
   portfolio = null,
   complianceMode = 'retail',
   holdings = [],
+  watchlist = [],
+  watchlistRows = [],
+  tradeLog = [],
   newsEvents = [],
   totalVal = 0,
   totalPnl = 0,
@@ -253,6 +257,18 @@ export function buildWeeklyPdfData({
   const principle = getDailyPrinciple(now)
   const hasInsiderSection = shouldUseInsiderSection({ complianceMode, portfolio })
   const viewMode = hasInsiderSection ? 'insider-compressed' : 'retail'
+  const showHoldingsRows = isViewModeEnabled('showHoldingsRows', viewMode)
+  const visibleEvents = showHoldingsRows
+    ? newsEvents
+    : filterAggregateOnlyEvents(
+        newsEvents,
+        collectPortfolioStockIdentities({
+          holdings,
+          watchlist:
+            Array.isArray(watchlistRows) && watchlistRows.length > 0 ? watchlistRows : watchlist,
+          tradeLog,
+        })
+      )
   // SWEEP-19 (#29): count via isMissingPriceLike — the same safe export-builder predicate the markdown
   // weekly report + display metrics use (integrityIssue==='missing-price' OR qty>0 with no positive
   // price), so the PDF disclosure count matches what the aggregate excluded.
@@ -289,7 +305,7 @@ export function buildWeeklyPdfData({
         : `持股市值 ${money(totalVal)}，未實現損益 ${money(totalPnl)}，未實現報酬率 ${pct(retPct)}。${missingDisclosureText}`
   const weeklyNarrative = [
     portfolioLine,
-    eventRows(newsEvents, false, isClosedEvent)
+    eventRows(visibleEvents, false, isClosedEvent)
       .map((event) => event.title)
       .filter(Boolean)
       .join('；'),
@@ -319,10 +335,10 @@ export function buildWeeklyPdfData({
       missingPriceCount: resolvedMissingPriceCount,
       missingCostCount: resolvedMissingCostCount,
     },
-    topContributors: topByPnl(holdings, 'desc'),
-    topDrags: topByPnl(holdings, 'asc'),
-    verifiedEvents: eventRows(newsEvents, true, isClosedEvent),
-    pendingEvents: eventRows(newsEvents, false, isClosedEvent),
+    topContributors: showHoldingsRows ? topByPnl(holdings, 'desc') : [],
+    topDrags: showHoldingsRows ? topByPnl(holdings, 'asc') : [],
+    verifiedEvents: eventRows(visibleEvents, true, isClosedEvent),
+    pendingEvents: eventRows(visibleEvents, false, isClosedEvent),
     principle: {
       quote: principle.quote,
       author: principle.author,
@@ -343,7 +359,7 @@ export function buildWeeklyPdfData({
           // export. Now we derive each row from concrete inputs
           // (`newsEvents` + `holdings`) and only emit the public-info
           // boilerplate when there is anything to back it up.
-          rows: buildInsiderEvidenceRows({ newsEvents, holdings, isClosedEvent }),
+          rows: buildInsiderEvidenceRows({ newsEvents: visibleEvents, holdings, isClosedEvent }),
         }
       : null,
   }

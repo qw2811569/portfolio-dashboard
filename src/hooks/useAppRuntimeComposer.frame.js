@@ -33,6 +33,7 @@ export function composeAppShellFrameRuntime({
       message: confirmDialog.message,
       confirmLabel: confirmDialog.confirmLabel,
       cancelLabel: confirmDialog.cancelLabel,
+      confirmDisabled: Boolean(confirmDialog.confirmDisabled),
       tone: confirmDialog.tone,
       onConfirm: () => closeAppConfirmDialog(true),
       onCancel: () => closeAppConfirmDialog(false),

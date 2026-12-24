@@ -1,4 +1,5 @@
 import { withPrimaryAccountOwnerAuth } from './_lib/primary-account-auth.js'
+import { parseFormattedNumber } from '../src/lib/numericUtils.js'
 // Vercel Serverless Function — 策略大腦讀寫
 // 本地檔案優先，Blob 為備份
 import {
@@ -48,8 +49,8 @@ function hasSeedFallbackFlag(value) {
 }
 
 function toPositiveNumber(value) {
-  const parsed = Number(value)
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+  const parsed = parseFormattedNumber(value)
+  return parsed != null && parsed > 0 ? parsed : 0
 }
 
 function countLiveHoldings(rows) {

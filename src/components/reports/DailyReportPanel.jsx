@@ -7,7 +7,11 @@ import { isClosedEvent, toSlashDate } from '../../lib/eventUtils.js'
 import { pfKey, readStorageValue } from '../../lib/portfolioUtils.js'
 import { normalizeAnalysisHistoryEntries } from '../../lib/reportUtils.js'
 import { isReadableAuthSessionAvailable } from '../../lib/authSession.js'
-import { getViewModeComplianceMessage } from '../../lib/viewModeContract.js'
+import {
+  redactMorningNoteForAggregateOnly,
+  redactReportForAggregateOnly,
+} from '../../lib/aggregateOnlyView.js'
+import { getViewModeComplianceMessage, isViewModeEnabled } from '../../lib/viewModeContract.js'
 import { composeDailyReportRitual } from '../../lib/dailyReportComposer.js'
 import {
   DAILY_REPORT_USABLE_TIER,
@@ -347,6 +351,7 @@ export function DailyReportPanel({
   morningNote,
   dailyReport,
   analysisHistory = [],
+  analysisHistoryStatus = null,
   historyReadings = null,
   historyServerToday = null,
   lastClosedTradingDay = null,
@@ -377,6 +382,8 @@ export function DailyReportPanel({
   // the user's actual portfolio + report instead of the static
   // mockup fallback.
   holdings = [],
+  watchlist = [],
+  tradeLog = [],
   totalVal = 0,
   weeklyHitRate = null,
   weeklyHitRateBreakdown = null,
@@ -425,7 +432,20 @@ export function DailyReportPanel({
   // stayed true and the archive PDF button stayed disabled.
   const BENCHMARK_GATE_TIMEOUT_MS = 1200
   const [benchmarkGateExpired, setBenchmarkGateExpired] = useState(false)
-  const isInsiderCompressed = viewMode === 'insider-compressed'
+  const showHoldingsRows = isViewModeEnabled('showHoldingsRows', viewMode)
+  const isInsiderCompressed = !showHoldingsRows
+  const effectiveDailyReport = useMemo(
+    () => (showHoldingsRows ? dailyReport : redactReportForAggregateOnly(dailyReport)),
+    [dailyReport, showHoldingsRows]
+  )
+  const effectiveMorningNote = useMemo(
+    () => (showHoldingsRows ? morningNote : redactMorningNoteForAggregateOnly(morningNote)),
+    [morningNote, showHoldingsRows]
+  )
+  const effectiveYesterdayReport = useMemo(
+    () => (showHoldingsRows ? yesterdayReport : redactReportForAggregateOnly(yesterdayReport)),
+    [showHoldingsRows, yesterdayReport]
+  )
   const isCanonicalCaptureMode = readCanonicalCaptureModeFromWindow()
   const complianceNote = isInsiderCompressed
     ? '這是合規壓縮版 · 僅保留組合層級觀察 · 不顯示個股細節'
@@ -442,29 +462,32 @@ export function DailyReportPanel({
     const normalized = Array.isArray(analysisHistory)
       ? normalizeAnalysisHistoryEntries(analysisHistory)
       : []
-    if (normalized.length > 0) return normalized
-    if (!dailyReport) return normalized
-    return resolvePersistedAnalysisHistory(portfolioId)
-  }, [analysisHistory, dailyReport, portfolioId])
+    const base =
+      normalized.length > 0
+        ? normalized
+        : effectiveDailyReport
+          ? resolvePersistedAnalysisHistory(portfolioId)
+          : normalized
+    return showHoldingsRows ? base : base.map(redactReportForAggregateOnly)
+  }, [analysisHistory, effectiveDailyReport, portfolioId, showHoldingsRows])
   const selectedRuntimeDailyReport = useMemo(
     () =>
       resolveRuntimeDailyReport({
-        dailyReport,
+        dailyReport: effectiveDailyReport,
         history: resolvedAnalysisHistory,
-      }) || dailyReport,
-    [dailyReport, resolvedAnalysisHistory]
+      }) || effectiveDailyReport,
+    [effectiveDailyReport, resolvedAnalysisHistory]
   )
-  const panelDailyReport = useMemo(
-    () =>
-      sanitizeDailyReportForHoldings(
-        upgradeLegacyT1ReportContract(selectedRuntimeDailyReport),
-        holdings,
-        {
-          allowUnknownWhenEmpty: true,
-        }
-      ),
-    [holdings, selectedRuntimeDailyReport]
-  )
+  const panelDailyReport = useMemo(() => {
+    const sanitized = sanitizeDailyReportForHoldings(
+      upgradeLegacyT1ReportContract(selectedRuntimeDailyReport),
+      holdings,
+      {
+        allowUnknownWhenEmpty: true,
+      }
+    )
+    return showHoldingsRows ? sanitized : redactReportForAggregateOnly(sanitized)
+  }, [holdings, selectedRuntimeDailyReport, showHoldingsRows])
   // Phase 4A-ext F2 R4 (Codex R3 P1 + P2) — pre-filter the archive
   // date before composer call. The composer derives `dailyRitual.state`,
   // `canShowActions`, `hero.text`, and `copyText` from whichever
@@ -561,7 +584,7 @@ export function DailyReportPanel({
   // Codex R3 (deferred from Phase 2A) — `dailyAccuracyGate` also has
   // to reflect the rendered report so the gate banner + PDF block
   // match the archive being viewed instead of the panel head.
-  const exportDailyReport = selectedRitualReport ?? panelDailyReport ?? dailyReport
+  const exportDailyReport = selectedRitualReport ?? panelDailyReport ?? effectiveDailyReport
   const dailyAccuracyGate = useMemo(
     () =>
       resolveDailyAccuracyGate({
@@ -795,9 +818,9 @@ export function DailyReportPanel({
       panelDailyReport?.marketDate ||
       panelDailyReport?.displayDate ||
       panelDailyReport?.date ||
-      dailyReport?.marketDate ||
-      dailyReport?.displayDate ||
-      dailyReport?.date ||
+      effectiveDailyReport?.marketDate ||
+      effectiveDailyReport?.displayDate ||
+      effectiveDailyReport?.date ||
       ''
   )
     .replace(/-/g, '/')
@@ -896,7 +919,7 @@ export function DailyReportPanel({
   const isExplicitPartialDemoOverride = demoStateOverride === 'partial'
   const isAccuracyBlockedPartialSurface = Boolean(
     panelDailyReport &&
-    morningNote &&
+    effectiveMorningNote &&
     !isDailyReady &&
     routedDailyState === 'partial' &&
     showDailyAccuracyGate &&
@@ -904,7 +927,7 @@ export function DailyReportPanel({
     !isExplicitPartialDemoOverride
   )
   const inferredYesterdayReport = useMemo(() => {
-    if (yesterdayReport) return yesterdayReport
+    if (effectiveYesterdayReport) return effectiveYesterdayReport
     if (!Array.isArray(resolvedAnalysisHistory) || resolvedAnalysisHistory.length === 0) return null
 
     const currentId = panelDailyReport?.id
@@ -924,7 +947,7 @@ export function DailyReportPanel({
     panelDailyReport?.id,
     panelDailyReport?.marketDate,
     resolvedAnalysisHistory,
-    yesterdayReport,
+    effectiveYesterdayReport,
   ])
   // B6b-followup: when this falls back to report.totalTodayPnl, the "持倉浮動" KPI does not surface
   // report.missingTodayPnlCount, so a partial-coverage total shows without a "（N 檔未計入）" note.
@@ -1285,7 +1308,7 @@ export function DailyReportPanel({
       manualAiNotice,
       hasPendingReview,
       viewMode,
-      morningNote,
+      morningNote: effectiveMorningNote,
       dailyExpanded,
       autoConfirmState,
       demoStateOverride,
@@ -1296,6 +1319,7 @@ export function DailyReportPanel({
       staleStatus: dailyPanelStaleStatus,
       focusedStockCode: expandedStock,
       lastClosedTradingDay,
+      historyLoadFailed: analysisHistoryStatus?.status === 'error',
       newestOutdatedDay: resolveOutdatedReportDay(panelDailyReport, lastClosedTradingDay),
       reportDay: resolveOutdatedReportDay(visibleRitualReport, lastClosedTradingDay),
     },
@@ -1325,6 +1349,8 @@ export function DailyReportPanel({
     },
     holdings: {
       holdings,
+      watchlist,
+      tradeLog,
       weeklyHitRate,
       weeklyHitRateBreakdown: resolvedWeeklyHitRateBreakdown,
       weeklyAccountability,

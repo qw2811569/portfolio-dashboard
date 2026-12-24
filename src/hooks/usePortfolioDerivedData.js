@@ -35,13 +35,16 @@ import {
   mergeThesesIntoHoldingDossiers,
   normalizeFundamentalsEntry,
 } from '../lib/dossierUtils.js'
+import { formatAsOfMonthDay } from '../lib/asOfPresentation.js'
 import { isMarketDateForClock, normalizeTradingDayKey } from '../lib/datetime.js'
+import { areAllStopLossQuotesStale, isStopLossTriggered } from '../lib/stopLossState.js'
 import { isMarketDateFallback, isTradingDay } from '../lib/market.js'
 import { publicErrorMessage } from '../lib/safeErrorMessage.js'
 import { formatStaleBadgeRelativeLabel } from '../lib/staleBadge.js'
-import { resolveViewMode } from '../lib/viewModeContract.js'
+import { resolveViewMode, isViewModeEnabled } from '../lib/viewModeContract.js'
 import { normalizeWatchlist, projectWatchlistQuote } from '../lib/watchlistUtils.js'
 import { getHoldingDisplayMetric } from '../lib/holdingDisplayMetrics.js'
+import { toNullableNumber } from '../lib/numericUtils.js'
 import {
   hydrateLegacyPriceCache,
   isLiveIntradayForDay,
@@ -49,41 +52,6 @@ import {
   readDayValuation,
   readHoldingPriceDays,
 } from '../lib/dayValuation.js'
-
-function buildAggregateConsensusTargets(snapshot) {
-  const aggregate =
-    snapshot?.targets?.aggregate &&
-    typeof snapshot.targets.aggregate === 'object' &&
-    !Array.isArray(snapshot.targets.aggregate)
-      ? snapshot.targets.aggregate
-      : null
-  if (!aggregate) return []
-
-  const target =
-    Number.isFinite(Number(aggregate.medianTarget)) && Number(aggregate.medianTarget) > 0
-      ? Number(aggregate.medianTarget)
-      : Number.isFinite(Number(aggregate.meanTarget)) && Number(aggregate.meanTarget) > 0
-        ? Number(aggregate.meanTarget)
-        : null
-  if (!target) return []
-
-  const source = String(snapshot?.targets?.source || '')
-    .trim()
-    .toLowerCase()
-  const firm = source === 'cnyes' ? 'Cnyes 共識' : source === 'cmoney' ? 'CMoney 共識' : '券商共識'
-
-  return [
-    {
-      firm,
-      target,
-      date: aggregate.rateDate || snapshot?.targets?.updatedAt || null,
-      source: source ? `${source}_aggregate` : 'aggregate',
-      targetType: 'aggregate',
-      aggregate,
-      coverageState: 'aggregate-only',
-    },
-  ]
-}
 
 function compareNullableMetricDesc(left, right, field) {
   const leftMetric = getHoldingDisplayMetric(left)
@@ -147,28 +115,40 @@ function buildTargetEnrichmentState(
     fallbackDossier?.targetAggregate
   )
 
+  let usedCronTarget = false
   if (cronSnapshot && isCronTargetUsable(cronSnapshot, { now })) {
     const cronReports = Array.isArray(cronSnapshot?.targets?.reports)
       ? cronSnapshot.targets.reports
       : []
-    const aggregateTargets =
-      cronReports.length > 0 ? [] : buildAggregateConsensusTargets(cronSnapshot)
-    const cronTargets = cronReports.length > 0 ? cronReports : aggregateTargets
-    if (cronTargets.length > 0) {
+    const cronAggregate =
+      cronSnapshot?.targets?.aggregate &&
+      typeof cronSnapshot.targets.aggregate === 'object' &&
+      !Array.isArray(cronSnapshot.targets.aggregate)
+        ? cronSnapshot.targets.aggregate
+        : null
+    const cronMean = toNullableNumber(cronAggregate?.meanTarget)
+    const cronMedian = toNullableNumber(cronAggregate?.medianTarget)
+    const hasCronAggregateValue =
+      (cronMean != null && cronMean > 0) || (cronMedian != null && cronMedian > 0)
+    if (cronReports.length > 0) {
       nextTargets = dedupeTargetObservations(
-        [...(Array.isArray(d?.targets) ? d.targets : []), ...cronTargets],
+        [...(Array.isArray(d?.targets) ? d.targets : []), ...cronReports],
         d?.code
       )
-      nextTargetAggregate = newestTargetAggregate(
-        nextTargetAggregate,
-        cronSnapshot?.targets?.aggregate
-      )
+      usedCronTarget = true
+    }
+    if (cronAggregate) {
+      nextTargetAggregate = newestTargetAggregate(nextTargetAggregate, cronAggregate)
+    }
+    if (cronReports.length > 0 || hasCronAggregateValue) {
+      usedCronTarget = true
+      if (!Array.isArray(nextTargets)) nextTargets = []
       nextTargetSource =
         nextTargetSource || String(cronSnapshot?.targets?.source || '').trim() || 'analyst'
     }
   }
 
-  if (!hasExistingTargets && nextTargets === d?.targets) {
+  if (!hasExistingTargets && !usedCronTarget && nextTargets === d?.targets) {
     const perBand = includePerBand && fm ? mapFinMindToPerBandTargets(fm, { code: d?.code }) : null
     if (perBand && perBand.reports.length > 0) {
       nextTargets = perBand.reports
@@ -185,6 +165,8 @@ function buildTargetEnrichmentState(
       )
     }
   }
+
+  if (!Array.isArray(nextTargets) && nextTargetAggregate) nextTargets = []
 
   const eligibility = readTargetEligibility(
     projectTargetConflicts({ ...d, targets: nextTargets, targetAggregate: nextTargetAggregate }),
@@ -484,6 +466,8 @@ export function usePortfolioDerivedData({
   marketPriceSync,
   activePortfolioId,
   portfolioSummaries,
+  portfolioSwitching = false,
+  switchingToPortfolioId = '',
   viewMode: appViewMode,
   currentUser,
   portfolioNotes,
@@ -525,10 +509,36 @@ export function usePortfolioDerivedData({
       ) || { id: activePortfolioId, isOwner: activePortfolioId === OWNER_PORTFOLIO_ID },
     [portfolioSummaries, activePortfolioId, OWNER_PORTFOLIO_ID]
   )
-  const viewMode = useMemo(
-    () => resolveViewMode({ portfolio: activePortfolio, currentUser: effectiveCurrentUser }),
-    [activePortfolio, effectiveCurrentUser]
-  )
+  const viewMode = useMemo(() => {
+    const activeMode = resolveViewMode({
+      portfolio: activePortfolio,
+      currentUser: effectiveCurrentUser,
+    })
+    if (portfolioSwitching && switchingToPortfolioId) {
+      const targetPortfolio = (Array.isArray(portfolioSummaries) ? portfolioSummaries : []).find(
+        (portfolio) => portfolio?.id === switchingToPortfolioId
+      ) || {
+        id: switchingToPortfolioId,
+        isOwner: switchingToPortfolioId === OWNER_PORTFOLIO_ID,
+      }
+      if (
+        resolveViewMode({
+          portfolio: targetPortfolio,
+          currentUser: effectiveCurrentUser,
+        }) === 'insider-compressed'
+      ) {
+        return 'insider-compressed'
+      }
+    }
+    return activeMode
+  }, [
+    activePortfolio,
+    effectiveCurrentUser,
+    OWNER_PORTFOLIO_ID,
+    portfolioSummaries,
+    portfolioSwitching,
+    switchingToPortfolioId,
+  ])
   const coverageState = viewMode === 'insider-compressed' ? 'aggregate-only' : 'full'
   const thesisByCode = useMemo(() => buildThesisByCode(theses), [theses])
   const currentNewsEvents = useMemo(
@@ -1368,7 +1378,10 @@ export function usePortfolioDerivedData({
   // Legacy date comparison remains for the self-heal decision, never presentation.
   const isActiveMarketDateToday = isMarketDateForClock(activeMarketDate, todayMarketClock)
   const holdingsIntegrityIssues = useMemo(
-    () => H.filter((item) => item?.integrityIssue === 'missing-price'),
+    () =>
+      H.filter(
+        (item) => item?.integrityIssue === 'missing-price' || item?.integrityIssue === 'invalid-qty'
+      ),
     [H]
   )
   const missingTrackedQuoteCodes = useMemo(
@@ -1447,6 +1460,8 @@ export function usePortfolioDerivedData({
         zeroCostCount: valuation.zeroCostCount,
         missingCostCount: valuation.missingCostCount,
         missingCostHoldings: valuation.missingCostHoldings,
+        invalidQtyCount: valuation.invalidQtyCount,
+        invalidQtyHoldings: valuation.invalidQtyHoldings,
         hasIncompletePnl: valuation.hasIncompletePnl,
         hasIncompleteMetrics: valuation.hasIncompleteMetrics,
         hasIncompleteReturnBasis: valuation.hasIncompleteReturnBasis,
@@ -1581,8 +1596,13 @@ export function usePortfolioDerivedData({
       overviewPortfolios.reduce((sum, portfolio) => sum + (portfolio.missingPriceCount || 0), 0),
     [overviewPortfolios]
   )
+  const isAggregateOnlyOverviewPortfolio = (portfolio) =>
+    !isViewModeEnabled('showHoldingsRows', resolveViewMode({ portfolio }))
   const overviewUnpricedHoldings = useMemo(
-    () => overviewPortfolios.flatMap((portfolio) => portfolio.unpricedHoldings || []),
+    () =>
+      overviewPortfolios.flatMap((portfolio) =>
+        isAggregateOnlyOverviewPortfolio(portfolio) ? [] : portfolio.unpricedHoldings || []
+      ),
     [overviewPortfolios]
   )
   const overviewHasIncompleteMetrics = overviewMissingPriceCount > 0
@@ -1594,6 +1614,7 @@ export function usePortfolioDerivedData({
   const overviewDuplicateHoldings = useMemo(() => {
     const byCode = new Map()
     overviewPortfolios.forEach((portfolio) => {
+      if (isAggregateOnlyOverviewPortfolio(portfolio)) return
       const leftOut = new Set((portfolio.unpricedHoldings || []).map((item) => item.code))
       ;(portfolio.holdings || []).forEach((item) => {
         const existing = byCode.get(item.code) || {
@@ -1634,13 +1655,15 @@ export function usePortfolioDerivedData({
   const overviewPendingItems = useMemo(
     () =>
       overviewPortfolios
-        .flatMap((portfolio) =>
-          portfolio.pendingEvents.map((event) => ({
+        .flatMap((portfolio) => {
+          // The overview has no watchlist or trade log of that portfolio to screen names with.
+          if (isAggregateOnlyOverviewPortfolio(portfolio)) return []
+          return portfolio.pendingEvents.map((event) => ({
             ...event,
             portfolioId: portfolio.id,
             portfolioName: portfolio.name,
           }))
-        )
+        })
         .sort((a, b) => String(a.date || '').localeCompare(String(b.date || ''))),
     [overviewPortfolios]
   )
@@ -1651,10 +1674,10 @@ export function usePortfolioDerivedData({
         .map((item) => {
           const alertText = item.alert.replace(/^⚡\s*/, '').trim()
           if (!alertText) return null
-          if (alertText.includes('法說')) return `${item.name}${alertText}`
-          if (alertText.includes('出場區間'))
-            return `${item.name}已到${alertText.replace(/到$/, '')}`
-          return `${item.name} ${alertText}`
+          const alertDay = normalizeTradingDayKey(item.alertUpdatedAt)
+          const monthDay = alertDay ? formatAsOfMonthDay(alertDay) : null
+          const prefix = monthDay ? `${monthDay} 寫的：` : '之前寫的：'
+          return `${prefix}${item.name} ${alertText}`
         })
         .filter(Boolean),
     [H]
@@ -1671,13 +1694,16 @@ export function usePortfolioDerivedData({
   // halves belong to two different destinations, and adding them produces a
   // number that points at neither (Codex UI review).
   const urgentCount = holdingAlertCount + pendingEventsTodayCount
+  const showHoldingsRowsInSummary = isViewModeEnabled('showHoldingsRows', viewMode)
   const todayAlertSummary = (() => {
     const parts = []
     if (pendingEventsTodayCount > 0) {
-      parts.push(`${pendingEventsTodayCount} 件事件`)
+      parts.push(`今日 ${pendingEventsTodayCount} 件事件`)
     }
     if (holdingAlertCount > 0) {
-      if (holdingAlertCount > 2) {
+      if (!showHoldingsRowsInSummary) {
+        parts.push(`${holdingAlertCount} 項提醒`)
+      } else if (holdingAlertCount > 2) {
         parts.push(
           `${todayAlertItems.slice(0, 2).join(' · ')} · 另有 ${holdingAlertCount - 2} 項提醒`
         )
@@ -1688,76 +1714,87 @@ export function usePortfolioDerivedData({
     return parts.join(' · ')
   })()
 
-  const watchlistRows = useMemo(
-    () =>
-      W.map((item, index) => {
-        const relatedEvents = currentNewsEvents.filter(
-          (event) =>
-            event.recordType !== 'news' && getEventStockCodes(event).includes(String(item.code))
-        )
-        const trackingCount = relatedEvents.filter((event) => event.status === 'tracking').length
-        const pendingCount = relatedEvents.filter((event) => event.status === 'pending').length
-        const hits = relatedEvents.filter((event) => event.correct === true).length
-        const misses = relatedEvents.filter((event) => event.correct === false).length
-        const isUrgent =
-          /⚡/.test(item.status || '') ||
-          relatedEvents.some((event) => {
-            if (!event) return false
-            const eventDate = parseFlexibleDate(
-              event.eventDate || event.date || event.trackingStart || event.exitDate
-            )
-            if (!eventDate) return false
-            return formatDateToStorageDate(eventDate) === todayStorageDate()
-          })
-        const primaryEvent =
-          relatedEvents.find((event) => event.status === 'tracking') ||
-          relatedEvents.find((event) => event.status === 'pending') ||
-          relatedEvents[0] ||
-          null
-        const upside =
-          item.currentPrice > 0 && item.entryPrice > 0
-            ? ((item.currentPrice - item.entryPrice) / item.entryPrice) * 100
-            : null
-        const summary = primaryEvent?.title || item.catalyst || item.note || '持續觀察'
-        // Counts and the owner's own note only: no sentence here may tell the owner to trade.
-        const action =
-          [
-            trackingCount > 0 ? `${trackingCount} 件事件追蹤中` : '',
-            pendingCount > 0 ? `${pendingCount} 件事件還沒到` : '',
-          ]
-            .filter(Boolean)
-            .join('，') ||
-          item.note ||
-          '還沒寫觀察重點'
-        const priority =
-          (isUrgent ? 5 : 0) +
-          (trackingCount > 0 ? 3 : 0) +
-          (pendingCount > 0 ? 2 : 0) +
-          (upside != null && Math.abs(upside) <= 5 ? 1 : 0)
-        return {
-          item,
-          index,
-          relatedEvents,
-          trackingCount,
-          pendingCount,
-          hits,
-          misses,
-          primaryEvent,
-          upside,
-          summary,
-          action,
-          priority,
-        }
-      }),
-    [
-      W,
-      currentNewsEvents,
-      getEventStockCodes,
-      parseFlexibleDate,
-      formatDateToStorageDate,
-      todayStorageDate,
-    ]
-  )
+  const watchlistRows = useMemo(() => {
+    const holdingCodeSet = new Set(
+      H.map((holding) =>
+        String(holding?.code || '')
+          .trim()
+          .toUpperCase()
+      ).filter(Boolean)
+    )
+    return W.map((item, index) => {
+      const normalizedCode = String(item.code || '')
+        .trim()
+        .toUpperCase()
+      const eventsChecked = Boolean(normalizedCode && holdingCodeSet.has(normalizedCode))
+      const relatedEvents = currentNewsEvents.filter(
+        (event) =>
+          event.recordType !== 'news' && getEventStockCodes(event).includes(String(item.code))
+      )
+      const trackingCount = relatedEvents.filter((event) => event.status === 'tracking').length
+      const pendingCount = relatedEvents.filter((event) => event.status === 'pending').length
+      const hits = relatedEvents.filter((event) => event.correct === true).length
+      const misses = relatedEvents.filter((event) => event.correct === false).length
+      const isUrgent =
+        /⚡/.test(item.status || '') ||
+        relatedEvents.some((event) => {
+          if (!event) return false
+          const eventDate = parseFlexibleDate(
+            event.eventDate || event.date || event.trackingStart || event.exitDate
+          )
+          if (!eventDate) return false
+          return formatDateToStorageDate(eventDate) === todayStorageDate()
+        })
+      const primaryEvent =
+        relatedEvents.find((event) => event.status === 'tracking') ||
+        relatedEvents.find((event) => event.status === 'pending') ||
+        relatedEvents[0] ||
+        null
+      const upside =
+        item.currentPrice > 0 && item.entryPrice > 0
+          ? ((item.currentPrice - item.entryPrice) / item.entryPrice) * 100
+          : null
+      const summary = primaryEvent?.title || item.catalyst || item.note || '持續觀察'
+      // Counts and the owner's own note only: no sentence here may tell the owner to trade.
+      const action =
+        [
+          trackingCount > 0 ? `${trackingCount} 件事件追蹤中` : '',
+          pendingCount > 0 ? `${pendingCount} 件事件還沒到` : '',
+        ]
+          .filter(Boolean)
+          .join('，') ||
+        item.note ||
+        '還沒寫觀察重點'
+      const priority =
+        (isUrgent ? 5 : 0) +
+        (trackingCount > 0 ? 3 : 0) +
+        (pendingCount > 0 ? 2 : 0) +
+        (upside != null && Math.abs(upside) <= 5 ? 1 : 0)
+      return {
+        item,
+        index,
+        relatedEvents,
+        eventsChecked,
+        trackingCount,
+        pendingCount,
+        hits,
+        misses,
+        primaryEvent,
+        upside,
+        summary,
+        action,
+        priority,
+      }
+    })
+  }, [
+    H,
+    W,
+    currentNewsEvents,
+    getEventStockCodes,
+    parseFlexibleDate,
+    formatDateToStorageDate,
+    todayStorageDate,
+  ])
 
   const watchlistFocus = useMemo(
     () =>
@@ -1780,6 +1817,7 @@ export function usePortfolioDerivedData({
     [H, sortBy]
   )
 
+  const stopLossQuotesStale = areAllStopLossQuotesStale({ clock: todayMarketClock, holdings: H })
   const scanRows = useMemo(
     () =>
       sorted.map((item) => {
@@ -1790,30 +1828,25 @@ export function usePortfolioDerivedData({
             event.recordType !== 'news' && getEventStockCodes(event).includes(String(item.code))
         )
         const hasPending = relatedEvents.some((event) => event.status === 'tracking')
+        const hasAlert = Boolean(String(item?.alert || '').trim())
+        const isStopLoss = isStopLossTriggered(item, { allQuotesStale: stopLossQuotesStale })
         const displayMetric = getHoldingDisplayMetric(item)
-        const priority =
-          item.alert ||
-          (targetEntry?.isNew &&
-            readTargetEligibility(
-              dossierByCode.get(item.code) || { code: item.code, targets: targetEntry?.reports }
-            ).targetPresence === 'eligible-source')
-            ? 'A'
-            : hasPending || (displayMetric.pnl !== null && displayMetric.pnl < 0)
-              ? 'B'
-              : 'C'
-        const needsAttention = priority !== 'C'
+        const priority = hasAlert || isStopLoss ? 'A' : hasPending ? 'B' : 'C'
+        const needsAttention = Boolean(isStopLoss || hasAlert || hasPending)
         return {
           h: item,
           meta,
           T: targetEntry,
           relatedEvents,
           displayMetric,
+          hasAlert,
+          isStopLoss,
           hasPending,
           needsAttention,
           priority,
         }
       }),
-    [sorted, targets, currentNewsEvents, getEventStockCodes, STOCK_META, dossierByCode]
+    [sorted, targets, currentNewsEvents, getEventStockCodes, STOCK_META, stopLossQuotesStale]
   )
 
   const top5 = useMemo(
@@ -1841,14 +1874,26 @@ export function usePortfolioDerivedData({
     ? metricHoldingsFromSelection(attentionSelection, sorted)
     : effectiveMetricHoldings(sorted)
   const attentionCodes = new Set(attentionHoldings.map((row) => row.code))
-  const attentionCount = scanRows.filter(
-    (item) => item.needsAttention && attentionCodes.has(item.h.code)
-  ).length
+  const attentionRows = scanRows.filter((item) => attentionCodes.has(item.h.code))
+  const stopLossCodes = new Set(
+    attentionRows.filter((item) => item.isStopLoss).map((item) => item.h.code)
+  )
+  const alertCodes = new Set(
+    attentionRows.filter((item) => item.hasAlert).map((item) => item.h.code)
+  )
   const pendingCount = new Set(
     scanRows.flatMap((item) =>
       item.relatedEvents.filter((event) => event.status === 'tracking').map((event) => event.id)
     )
   ).size
+  const overlapCount = [...stopLossCodes].filter((code) => alertCodes.has(code)).length
+  const attentionBreakdown = {
+    stopLossCount: stopLossCodes.size,
+    alertCount: alertCodes.size,
+    pendingEventCount: pendingCount,
+    overlapCount,
+  }
+  const attentionCount = new Set([...stopLossCodes, ...alertCodes]).size + pendingCount
   const targetUpdateCount = scanRows.filter(
     (item) =>
       item.T?.isNew &&
@@ -1856,27 +1901,35 @@ export function usePortfolioDerivedData({
         'eligible-source'
   ).length
   const attentionSummary = useMemo(() => {
-    const alertCount = scanRows.filter((item) => String(item?.h?.alert || '').trim()).length
-    const pendingEventCount = scanRows.filter((item) => item.hasPending).length
-    const weakPnlCount = scanRows.filter((item) => {
-      const metric = item.displayMetric
-      return metric?.pnl != null && metric.pnl < 0
-    }).length
     const reasons = []
 
-    if (alertCount > 0) reasons.push(`提醒條件 ${alertCount} 檔`)
-    if (pendingEventCount > 0) reasons.push(`事件待驗證 ${pendingEventCount} 檔`)
-    if (weakPnlCount > 0) reasons.push(`走勢轉弱 ${weakPnlCount} 檔`)
+    if (attentionBreakdown.stopLossCount > 0) {
+      reasons.push(`從買進跌 12% 以上 ${attentionBreakdown.stopLossCount} 檔`)
+    }
+    if (attentionBreakdown.alertCount > 0) {
+      reasons.push(`有提醒 ${attentionBreakdown.alertCount} 檔`)
+    }
+    if (attentionBreakdown.pendingEventCount > 0) {
+      reasons.push(`待驗事件 ${attentionBreakdown.pendingEventCount} 件`)
+    }
 
-    return reasons.slice(0, 2).join(' / ')
-  }, [scanRows])
+    return reasons.join(' / ')
+  }, [
+    attentionBreakdown.alertCount,
+    attentionBreakdown.pendingEventCount,
+    attentionBreakdown.stopLossCount,
+  ])
 
   const dataRefreshRows = useMemo(
     () =>
       dossiersToUse
         .filter((dossier) => !isSkippedTargetPriceInstrumentType(dossier))
         .map((dossier) => {
-          const targetStatus = readTargetEligibility(dossier || {}).freshness
+          const targetRead = readTargetEligibility(dossier || {})
+          const targetStatus =
+            targetRead.contributions.length === 0 && targetRead.aggregate
+              ? 'fresh'
+              : targetRead.freshness
           const fundamentalStatus = dossier?.freshness?.fundamentals || 'missing'
           const finmindDegraded =
             dossier?.finmindDegraded && typeof dossier.finmindDegraded === 'object'
@@ -1893,7 +1946,6 @@ export function usePortfolioDerivedData({
           // 'analyst' = cron-collected broker report, 'per-band' = PER-band estimate,
           // 'seed' = manually seeded, null = no targets yet
           const targetSource = dossier.targetSource || null
-          const targetRead = readTargetEligibility(dossier)
           const topTarget = targetRead.rows[0] || null
           const targetLabel = topTarget
             ? `${topTarget.firm || '券商未確認'} 目標參考 ${topTarget.value ?? '—'}（${topTarget.eligible ? `本人登錄 ${formatTargetReportDay(topTarget.date)}` : '報告日期不明，已留作參考'}）`
@@ -2027,6 +2079,7 @@ export function usePortfolioDerivedData({
     winners,
     losers,
     attentionCount,
+    attentionBreakdown,
     attentionSummary,
     pendingCount,
     targetUpdateCount,

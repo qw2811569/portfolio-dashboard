@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { OWNER_PORTFOLIO_ID } from '../../constants.js'
 import {
   buildManualTrade,
   parseTradeCsvFile,
@@ -16,8 +17,10 @@ import {
   isKnownTradeCode,
   isTradeRowSettled,
   resolveKnownTradeName,
+  withSavedTradeNames,
 } from '../../lib/tradeRowCheck.js'
 import { publicErrorMessage } from '../../lib/safeErrorMessage.js'
+import { getCachedAuditTradeEntries } from '../../lib/tradeAuditCache.js'
 import { SCREENSHOT_PARSE_CODES } from '../../lib/tradeAiResponse.js'
 import TradeScreenshotPreview from './TradeScreenshotPreview.jsx'
 import TradeWizardStep1Upload from './TradeWizardStep1Upload.jsx'
@@ -36,6 +39,7 @@ import {
   shouldPromptTradeDisclaimer,
   writeTradeDisclaimerAckAt,
 } from '../../lib/tradeCompliance.js'
+import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 
 const TRADE_STEP_KEYS = ['upload', 'parse', 'preview', 'done']
 const steps = [
@@ -48,6 +52,17 @@ const NO_WATCHLIST = []
 const DAY_CHECK_MS = 60_000
 const TRADE_PARSE_ERROR = '成交單解析失敗，請改用文字或手動填單。'
 const TRADE_APPLY_ERROR = '交易寫入失敗，請稍後再試。'
+const PRE_SWITCH_APPLYING_NOTICE = '剛才那筆正在記進換組合前的那個組合，不用重填。'
+/** @type {Map<number, string>} */
+const mountedTradeWizards = new Map()
+let nextTradeWizardInstanceId = 1
+
+function isCurrentLocationPortfolio(portfolioId) {
+  if (typeof window === 'undefined' || !portfolioId) return false
+  const match = String(window.location?.pathname || '').match(/^\/portfolio\/([^/]+)(?:\/|$)/)
+  if (!match) return false
+  return match[1] === encodeURIComponent(portfolioId) || match[1] === portfolioId
+}
 // Say which row a warning is about. Lines that gave no stock quote their own text instead.
 function formatRowWarning(warning) {
   const issues = (warning?.issues || []).filter(Boolean).join('、')
@@ -88,6 +103,7 @@ function isTextTradeFile(file) {
  *   portfolioId?: string,
  *   holdings?: any[],
  *   tradeLog?: any[],
+ *   auditTrades?: any[] | null,
  *   setHoldings?: AnyFn,
  *   setTradeLog?: AnyFn,
  *   marketQuotes?: any,
@@ -95,12 +111,14 @@ function isTextTradeFile(file) {
  *   toSlashDate?: AnyFn,
  *   flashSaved?: AnyFn,
  *   disclaimerAckedAt?: string,
+ *   viewMode?: string,
  * }} props
  */
 export default function TradeWizard({
   portfolioId,
   holdings = [],
   tradeLog = [],
+  auditTrades = null,
   setHoldings = () => {},
   setTradeLog = () => {},
   marketQuotes = null,
@@ -108,7 +126,9 @@ export default function TradeWizard({
   toSlashDate = () => todayStorageDate(),
   flashSaved = () => {},
   disclaimerAckedAt = '',
+  viewMode = 'retail',
 }) {
+  const aggregateOnly = !isViewModeEnabled('showHoldingsRows', viewMode)
   // The wizard always opens empty on step 1. Trades only ever enter it through the three inputs on
   // that step (file or screenshot, pasted text, manual entry): nothing here may seed rows, because
   // whatever is on step 2 can be confirmed into the real holdings.
@@ -146,6 +166,19 @@ export default function TradeWizard({
   const normalizedPortfolioId = String(portfolioId || '').trim()
   const currentPortfolioIdRef = useRef(normalizedPortfolioId)
   currentPortfolioIdRef.current = normalizedPortfolioId
+  const instanceIdRef = useRef(0)
+  if (!instanceIdRef.current) instanceIdRef.current = nextTradeWizardInstanceId++
+  const isMountedRef = useRef(true)
+
+  useEffect(() => {
+    const id = instanceIdRef.current
+    isMountedRef.current = true
+    mountedTradeWizards.set(id, normalizedPortfolioId)
+    return () => {
+      isMountedRef.current = false
+      mountedTradeWizards.delete(id)
+    }
+  }, [normalizedPortfolioId])
   const isCurrentPortfolioApplying =
     Boolean(normalizedPortfolioId) && applyingPortfolioIds.has(normalizedPortfolioId)
   const draftPortfolioIdRef = useRef(normalizedPortfolioId)
@@ -185,7 +218,7 @@ export default function TradeWizard({
     setDisclaimerChecked(false)
     setError(
       wasApplyingPrevious
-        ? '剛才那筆正在記進換組合前的那個組合，不用重填。'
+        ? PRE_SWITCH_APPLYING_NOTICE
         : hadInProgressDraft
           ? '已切換組合，剛才填到一半的交易已清空，請重新填單。'
           : ''
@@ -224,8 +257,8 @@ export default function TradeWizard({
   }, [disclaimerAckedAt])
 
   const preview = useMemo(
-    () => previewTradeApply({ holdings, trades, marketQuotes }),
-    [holdings, marketQuotes, trades]
+    () => previewTradeApply({ holdings, trades, marketQuotes, tradeLog, aggregateOnly }),
+    [aggregateOnly, holdings, marketQuotes, tradeLog, trades]
   )
   const effectiveDisclaimerAckedAt = String(
     disclaimerAckedAt || localDisclaimerAckedAt || ''
@@ -242,9 +275,22 @@ export default function TradeWizard({
   // Every row is checked again whenever a value, the holdings or the quotes change, whichever way it
   // was typed in. A tick only covers the words it was given for.
   const today = toSlashDate()
+  const effectiveAuditTrades = useMemo(() => {
+    const cached = getCachedAuditTradeEntries(normalizedPortfolioId)
+    return Array.isArray(auditTrades) ? [...auditTrades, ...cached] : cached
+  }, [auditTrades, normalizedPortfolioId])
   const known = useMemo(
-    () => buildTradeKnowledge({ today, holdings, watchlist, marketQuotes, tradeLog }),
-    [holdings, marketQuotes, today, tradeLog, watchlist]
+    () =>
+      buildTradeKnowledge({
+        today,
+        holdings,
+        watchlist,
+        marketQuotes,
+        tradeLog,
+        auditTrades: effectiveAuditTrades,
+        aggregateOnly,
+      }),
+    [aggregateOnly, effectiveAuditTrades, holdings, marketQuotes, today, tradeLog, watchlist]
   )
   const rowProblems = useMemo(
     () => checkTradeRows(trades, known, rowWarnings),
@@ -462,9 +508,10 @@ export default function TradeWizard({
         tradeLog,
         setHoldings,
         setTradeLog,
-        trades,
+        trades: withSavedTradeNames(trades, known),
         tradeDate,
         marketQuotes,
+        aggregateOnly,
         now: appliedAt,
         disclaimerAckedAt: nextDisclaimerAckedAt,
         // B-NEW-001: forward Step 2 note (may be empty); persistTradeApply
@@ -472,42 +519,62 @@ export default function TradeWizard({
         tradeNote,
       })
       const appliedCount = result?.entries?.length || submitTradeCount
-      if (currentPortfolioIdRef.current === submitPortfolioId) {
+      const isNonOwner = submitPortfolioId !== OWNER_PORTFOLIO_ID
+      // Z-#109: the toast is the first thing the user reads. When the audit POST failed it must not
+      // say a flat 已寫入 — the split outcome is spelled out on Step 4, and the toast has to point
+      // there rather than contradict it.
+      const sameOriginToast =
+        result.auditSaved === false
+          ? isNonOwner
+            ? `已寫入 ${appliedCount} 筆成交（這個組合的日誌只留在這台）`
+            : result.auditTimedOut === true
+              ? `已寫入 ${appliedCount} 筆成交（稽核紀錄尚未收到伺服器確認，見下方說明）`
+              : `已寫入 ${appliedCount} 筆成交（稽核紀錄未寫入，見下方說明）`
+          : `已寫入 ${appliedCount} 筆成交`
+      const isBackOnSubmitPortfolio =
+        [...mountedTradeWizards.values()].includes(submitPortfolioId) ||
+        (!isMountedRef.current && isCurrentLocationPortfolio(submitPortfolioId))
+      if (isMountedRef.current && currentPortfolioIdRef.current === submitPortfolioId) {
         setApplyResult({ ...result, appliedAt: result.appliedAt || appliedAt.toISOString() })
         setStep(4)
         setError('')
-        // Z-#109: the toast is the first thing the user reads. When the audit POST failed it must not
-        // say a flat 已寫入 — the split outcome is spelled out on Step 4, and the toast has to point
-        // there rather than contradict it.
-        flashSaved?.(
-          result.auditSaved === false
-            ? result.auditTimedOut === true
-              ? `已寫入 ${appliedCount} 筆成交（稽核紀錄尚未收到伺服器確認，見下方說明）`
-              : `已寫入 ${appliedCount} 筆成交（稽核紀錄未寫入，見下方說明）`
-            : `已寫入 ${appliedCount} 筆成交`,
-          3000
-        )
+        flashSaved?.(sameOriginToast, 3000)
+      } else if (isBackOnSubmitPortfolio) {
+        flashSaved?.(sameOriginToast, 3000)
       } else {
-        setError(`剛才那 ${appliedCount} 筆已記進換組合前的那個組合，不用重填。`)
+        if (isMountedRef.current) {
+          setError((prev) => {
+            const existing = String(prev || '').trim()
+            return !existing || existing === PRE_SWITCH_APPLYING_NOTICE
+              ? `剛才那 ${appliedCount} 筆已記進換組合前的那個組合，不用重填。`
+              : prev
+          })
+        }
         flashSaved?.(
           result.auditSaved === false
-            ? result.auditTimedOut === true
-              ? `已將 ${appliedCount} 筆成交記進換組合前的那個組合（稽核紀錄尚未收到伺服器確認）`
-              : `已將 ${appliedCount} 筆成交記進換組合前的那個組合（稽核紀錄未寫入）`
+            ? isNonOwner
+              ? `已將 ${appliedCount} 筆成交記進換組合前的那個組合（這個組合的日誌只留在這台）`
+              : result.auditTimedOut === true
+                ? `已將 ${appliedCount} 筆成交記進換組合前的那個組合（稽核紀錄尚未收到伺服器確認）`
+                : `已將 ${appliedCount} 筆成交記進換組合前的那個組合（稽核紀錄未寫入）`
             : `已將 ${appliedCount} 筆成交記進換組合前的那個組合`,
           3000
         )
       }
     } catch (err) {
-      if (currentPortfolioIdRef.current === submitPortfolioId) {
-        setError(publicErrorMessage(err, TRADE_APPLY_ERROR))
-      } else {
-        setError('換組合前的那筆沒有記成功，請回那個組合看。')
+      if (isMountedRef.current) {
+        if (currentPortfolioIdRef.current === submitPortfolioId) {
+          setError(publicErrorMessage(err, TRADE_APPLY_ERROR))
+        } else {
+          setError('換組合前的那筆沒有記成功，請回那個組合看。')
+        }
       }
     } finally {
       inFlightPortfoliosRef.current.delete(submitPortfolioId)
-      if (currentPortfolioIdRef.current === submitPortfolioId) setFrozenPreview(null)
-      if (startedApplying) {
+      if (isMountedRef.current && currentPortfolioIdRef.current === submitPortfolioId) {
+        setFrozenPreview(null)
+      }
+      if (startedApplying && isMountedRef.current) {
         setApplyingPortfolioIds((prev) => {
           if (!prev.has(submitPortfolioId)) return prev
           const next = new Set(prev)
@@ -619,6 +686,7 @@ export default function TradeWizard({
             }
             checkBlockReason={checkBlockReason}
             sameDayOrderNote={preview?.sameDayOrderNote || ''}
+            lateBackfillNote={preview?.lateBackfillNote || ''}
             resolveCodeName={(code) => resolveKnownTradeName(code, known)}
             tradeNote={tradeNote}
             onChangeTradeNote={setTradeNote}
@@ -640,6 +708,7 @@ export default function TradeWizard({
             applying={isCurrentPortfolioApplying}
             blockReason={isCurrentPortfolioApplying ? '' : actionBlockReason}
             disclaimerAcked={disclaimerAcked}
+            aggregateOnly={aggregateOnly}
           />
         ) : null}
         {step === 4 ? (

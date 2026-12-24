@@ -732,4 +732,78 @@ describe('components/HoldingsPanelChunk', () => {
     // The stock deep link survives the chip prune.
     expect(new URLSearchParams(window.location.search).get('stock')).toBe('2454')
   })
+
+  it('defaults to list view on mobile ignoring legacy v1 spectrum, remembers explicit choice under mobile v2, and keeps desktop on v1 (M-3)', async () => {
+    window.localStorage.clear()
+    // Simulate legacy mobile localStorage where older builds auto-saved default spectrum.
+    window.localStorage.setItem('pf-me-holdings-view-v1', 'spectrum')
+    window.history.replaceState({}, '', '/portfolio/me/holdings')
+
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn().mockImplementation((query) => ({
+        matches: true,
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }))
+    )
+
+    try {
+      const mobile = renderChunk(<ChunkDrawerHarness />)
+      await waitFor(() => {
+        expect(screen.getByTestId('holdings-glance-view-switcher-list')).toHaveAttribute(
+          'aria-pressed',
+          'true'
+        )
+      })
+      expect(window.localStorage.getItem('pf-me-holdings-view-mobile-v2')).toBeNull()
+
+      // Explicitly switch to spectrum on mobile and verify it persists across remount.
+      fireEvent.click(screen.getByTestId('holdings-glance-view-switcher-spectrum'))
+      await waitFor(() => {
+        expect(window.localStorage.getItem('pf-me-holdings-view-mobile-v2')).toBe('spectrum')
+      })
+      mobile.unmount()
+
+      const mobileRemount = renderChunk(<ChunkDrawerHarness />)
+      await waitFor(() => {
+        expect(screen.getByTestId('holdings-glance-view-switcher-spectrum')).toHaveAttribute(
+          'aria-pressed',
+          'true'
+        )
+      })
+      mobileRemount.unmount()
+
+      vi.stubGlobal(
+        'matchMedia',
+        vi.fn().mockImplementation((query) => ({
+          matches: false,
+          media: query,
+          onchange: null,
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        }))
+      )
+
+      window.localStorage.removeItem('pf-me-holdings-view-v1')
+      renderChunk(<ChunkDrawerHarness />)
+      await waitFor(() => {
+        expect(screen.getByTestId('holdings-glance-view-switcher-spectrum')).toHaveAttribute(
+          'aria-pressed',
+          'true'
+        )
+      })
+      expect(window.localStorage.getItem('pf-me-holdings-view-v1')).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

@@ -15,6 +15,7 @@ import {
   writeHoldingsPreMigrationBackup,
   hasStoredHoldingsKey,
   isHoldingsSyncPortfolioCurrent,
+  mergeHoldingsTargetOrigin,
   readHoldingsSyncMeta,
   saveVersionedHoldings,
   setConflictCloudHoldings,
@@ -405,17 +406,32 @@ export function usePortfolioBootstrap({
             return arbitration
           }
           // No await: the meta and screen rows land in the same turn as the gate above.
+          const adoptedCloudHoldings = mergeHoldingsTargetOrigin(
+            normalizedCloudHoldings,
+            liveLocalHoldings
+          )
           clearConflictCloudHoldings(pid)
-          savePortfolioData(pid, 'holdings-v2', normalizedCloudHoldings)
+          savePortfolioData(pid, 'holdings-v2', adoptedCloudHoldings)
           writeHoldingsSyncMeta(pid, arbitration.nextMeta)
           applyBootstrapHoldingsSyncMeta(arbitration.nextMeta)
           if (isStillActivePortfolio(pid)) {
-            snapshot.holdings = normalizedCloudHoldings
-            setHoldings(normalizedCloudHoldings)
+            snapshot.holdings = adoptedCloudHoldings
+            setHoldings(adoptedCloudHoldings)
           }
           return arbitration
         }
 
+        const mergedLocalHoldings = mergeHoldingsTargetOrigin(
+          liveLocalHoldings,
+          normalizedCloudHoldings
+        )
+        if (mergedLocalHoldings !== liveLocalHoldings) {
+          savePortfolioData(pid, 'holdings-v2', mergedLocalHoldings)
+          if (isStillActivePortfolio(pid)) {
+            snapshot.holdings = mergedLocalHoldings
+            setHoldings(mergedLocalHoldings)
+          }
+        }
         acceptField('holdings', cloudRows, false, cloudResponse.version)
         if (arbitration.decision === 'conflict' && arbitration.nextMeta?.conflict) {
           setConflictCloudHoldings(pid, {
@@ -433,7 +449,7 @@ export function usePortfolioBootstrap({
         if (arbitration.canAutoSave) {
           await saveVersionedHoldings({
             portfolioId: pid,
-            holdings: liveLocalHoldings,
+            holdings: mergedLocalHoldings,
             onMetaChange: applyBootstrapHoldingsSyncMeta,
             fetchImpl: importFetch,
             canCommit: importCurrent,

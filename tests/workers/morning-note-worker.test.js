@@ -478,10 +478,10 @@ describe('morning-note-worker (fixed format, no AI)', () => {
     expect(savedAfterDegraded.portfolios.me.blocks.length).toBeGreaterThan(0)
     expect(savedAfterDegraded.portfolios[otherKey].staleStatus).toBe('failed')
 
-    // All rows invalid (e.g. string qty with comma) -> treated as unreadable, owner saved, alert logged
+    // All rows genuinely unreadable (e.g. '—') -> treated as unreadable, owner saved, alert logged
     fs.writeFileSync(
       path.join(policyDir, 'latest.json'),
-      JSON.stringify({ holdings: [{ code: '2317', name: '鴻海', qty: '1,000', cost: 180 }] }),
+      JSON.stringify({ holdings: [{ code: '9901', name: '測試甲', qty: '—', cost: 180 }] }),
       'utf8'
     )
     const invalidRowsSnap = await runMorningNoteWorker({
@@ -495,6 +495,44 @@ describe('morning-note-worker (fixed format, no AI)', () => {
     const savedAfterInvalid = await readMorningNoteSnapshot(MARKET_DATE)
     expect(savedAfterInvalid.portfolios.me.blocks.length).toBeGreaterThan(0)
     expect(savedAfterInvalid.portfolios[otherKey].staleStatus).toBe('failed')
+
+    // Formatted qty ('1,000') succeeds instead of being flagged holdings_unreadable
+    fs.writeFileSync(
+      path.join(policyDir, 'latest.json'),
+      JSON.stringify({
+        holdings: [{ code: '9901', name: '測試甲', qty: '1,000', cost: '180', type: '股票' }],
+      }),
+      'utf8'
+    )
+    const formattedSnap = await runMorningNoteWorker({
+      now: RUN_NOW,
+      logger: { info: vi.fn(), warn: vi.fn() },
+    })
+    expect(formattedSnap.status).toBe('fresh')
+    expect(formattedSnap.portfolios[otherKey].staleStatus).toBe('fresh')
+
+    // Two rows with one unreadable ('—'): portfolio still renders fresh and discloses count only
+    fs.writeFileSync(
+      path.join(policyDir, 'latest.json'),
+      JSON.stringify({
+        holdings: [
+          { code: '9901', name: '測試甲', qty: '1,000', cost: '180', type: '股票' },
+          { code: '9902', name: '測試乙', qty: '—', cost: 100, type: '股票' },
+        ],
+      }),
+      'utf8'
+    )
+    const partialSnap = await runMorningNoteWorker({
+      now: RUN_NOW,
+      logger: { info: vi.fn(), warn: vi.fn() },
+    })
+    expect(partialSnap.status).toBe('fresh')
+    expect(partialSnap.portfolios[otherKey].staleStatus).toBe('fresh')
+    const savedAfterPartial = await readMorningNoteSnapshot(MARKET_DATE)
+    const partialText = renderFixedMarketNotePlainText(savedAfterPartial.portfolios[otherKey])
+    expect(partialText).toContain('1 檔持股股數無法判讀，沒算進市值與損益。')
+    expect(partialText).not.toContain('測試乙')
+    expect(partialText).not.toContain('9902')
   })
 
   it('persists honest event-source failure copy in morning note snapshot without claiming no events', async () => {

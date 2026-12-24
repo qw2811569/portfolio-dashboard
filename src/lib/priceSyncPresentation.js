@@ -55,13 +55,48 @@ export function buildPriceSyncPresentation({ priceRead, evidence, cache, targetS
   }
 }
 
-export function priceSyncAttemptMessage(attempt) {
+function extractUniqueCodes(rows = []) {
+  return [
+    ...new Set(
+      (Array.isArray(rows) ? rows : []).map((row) => String(row?.code || '').trim()).filter(Boolean)
+    ),
+  ]
+}
+
+export function computeSyncGroupBreakdown({ holdings = [], watchlist = [], syncedCodes = [] }) {
+  const activeHoldings = Array.isArray(holdings)
+    ? holdings.filter((row) => row && typeof row === 'object' && !isCashHolding(row))
+    : []
+  const holdingCodes = extractUniqueCodes(activeHoldings)
+  const holdingSet = new Set(holdingCodes)
+  const watchlistCodes = extractUniqueCodes(watchlist).filter((code) => !holdingSet.has(code))
+  const syncedSet = new Set(
+    (Array.isArray(syncedCodes) ? syncedCodes : [])
+      .map((code) => String(code || '').trim())
+      .filter(Boolean)
+  )
+  return {
+    holdingsSynced: holdingCodes.filter((code) => syncedSet.has(code)).length,
+    holdingsTotal: holdingCodes.length,
+    watchlistSynced: watchlistCodes.filter((code) => syncedSet.has(code)).length,
+    watchlistTotal: watchlistCodes.length,
+  }
+}
+
+export function priceSyncAttemptMessage(attempt, { holdings = [], watchlist = [] } = {}) {
   if (attempt.status === 'failed') return APP_TOAST_MESSAGES.priceSyncFailedKeepCache
-  if (attempt.status === 'partial')
+  if (attempt.status === 'partial') {
+    const syncedCodes = Object.keys(attempt.rows || {})
+    const breakdown =
+      holdings.length > 0 || watchlist.length > 0
+        ? computeSyncGroupBreakdown({ holdings, watchlist, syncedCodes })
+        : null
     return APP_TOAST_MESSAGES.priceSyncSyncedPartial(
-      Object.keys(attempt.rows).length,
-      attempt.requestedCodes.length
+      syncedCodes.length,
+      attempt.requestedCodes.length,
+      breakdown
     )
+  }
   return attempt.valuationComplete
     ? APP_TOAST_MESSAGES.priceSyncSyncedAll(attempt.requestedCodes.length)
     : APP_TOAST_MESSAGES.priceSyncUnconfirmed(attempt.requestedCodes.length)
@@ -103,6 +138,7 @@ export function priceSyncGateMessage(
  *
  * @param {{
  *   holdings?: Array<Record<string, any>>,
+ *   watchlist?: Array<Record<string, any>>,
  *   cache?: any,
  *   sync?: any,
  *   clock?: { marketDate?: string, minutes?: number } | Date | null,
@@ -115,6 +151,7 @@ export function priceSyncGateMessage(
  */
 export function buildPriceSyncResultToast({
   holdings = [],
+  watchlist = [],
   cache = null,
   sync = null,
   clock = null,
@@ -166,10 +203,29 @@ export function buildPriceSyncResultToast({
 
   // Step 4: missing some holdings
   if (valuation.leftOutCount > 0) {
+    const targetDay = valuation.day || normalizedTarget
+    const watchlistSyncedCodes = Object.entries(cache?.prices || {})
+      .filter(([, quote]) => {
+        if (!quote || typeof quote !== 'object' || quote.unconfirmed === true) return false
+        const price = Number.isFinite(quote.price) && quote.price > 0
+        if (!price) return false
+        if (!targetDay) return true
+        return normalizeTradingDayKey(quote.asOf) === targetDay
+      })
+      .map(([code]) => code)
+    const breakdown =
+      Array.isArray(watchlist) && watchlist.length > 0
+        ? computeSyncGroupBreakdown({
+            holdings: activeHoldings,
+            watchlist,
+            syncedCodes: watchlistSyncedCodes,
+          })
+        : null
     return APP_TOAST_MESSAGES.priceSyncMissingCloseStillUnavailable(
       dayMd || targetMd,
       valuation.leftOutCount,
-      valuation.quotableCount
+      valuation.quotableCount,
+      breakdown
     )
   }
 

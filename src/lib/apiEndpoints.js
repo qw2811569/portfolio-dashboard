@@ -14,6 +14,7 @@ export const API_ENDPOINTS = Object.freeze({
   MORNING_NOTE: '/api/morning-note',
   NEWS_FEED: '/api/news-feed',
   PARSE: '/api/parse',
+  PORTFOLIO_LISTS: '/api/portfolio-lists',
   RESEARCH: '/api/research',
   RESEARCH_EXTRACT: '/api/research-extract',
   SILENT_DROP_LOG_SUMMARY: '/api/silent-drop-log-summary',

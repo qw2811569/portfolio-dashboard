@@ -1,6 +1,5 @@
 // @ts-check
 import { sanitizeTargetFinancialEvidence } from '../../lib/targetConsensus.js'
-import { targetCompositionLabel } from '../../lib/targetEligibility.js'
 import { createElement as h, useState } from 'react'
 import { C, alpha } from '../../theme.js'
 import { Card, Badge, Button } from '../common'
@@ -53,11 +52,10 @@ export function DailyReportSummary({ report, expanded, onToggle }) {
   const [expandedKnowledgeIds, setExpandedKnowledgeIds] = useState(() => new Set())
   if (!report || typeof report !== 'object') return null
 
-  const targetComposition = (Array.isArray(report.changes) ? report.changes : []).some((change) =>
-    targetCompositionLabel(
-      sanitizeTargetFinancialEvidence(change.financialEvidence, { code: change.code })
-        ?.targetConsensus
-    )
+  const targetComposition = (Array.isArray(report.changes) ? report.changes : []).some(
+    (change) =>
+      (sanitizeTargetFinancialEvidence(change.financialEvidence, { code: change.code })
+        ?.targetConsensus?.ownerAttestedFirmCount ?? 0) > 0
   )
     ? '目標資料含本人登錄來源，家數見個股拆解'
     : ''

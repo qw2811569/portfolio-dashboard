@@ -1,7 +1,12 @@
 // @ts-check
 import { resolveOperationalTarget } from '../../lib/targetConsensus.js'
 import { hasPersonalTargetOrigin } from '../../lib/targetProvenance.js'
-import { targetCompositionLabel } from '../../lib/targetEligibility.js'
+import {
+  formatStatisticNumber,
+  readTargetEligibility,
+  targetCompositionLabel,
+  targetConsensusLabel,
+} from '../../lib/targetEligibility.js'
 import { createElement as h, useEffect, useMemo, useRef, useState } from 'react'
 import { useHolding52wRange } from '../../hooks/useHolding52wRange.js'
 import { PricePositionBar } from './PricePositionBar.jsx'
@@ -17,11 +22,13 @@ import { API_ENDPOINTS } from '../../lib/apiEndpoints.js'
 import {
   formatHoldingDisplayValue,
   getHoldingDisplayMetric,
+  isInvalidQtyLike,
   isMissingPriceLike,
 } from '../../lib/holdingDisplayMetrics.js'
 import { hasDayQuote } from '../../lib/dayValuation.js'
-import { formatStalePriceSuffix } from '../../lib/asOfPresentation.js'
-import { resolveStopLossState } from '../../lib/stopLossState.js'
+import { formatAsOfMonthDay, formatStalePriceSuffix } from '../../lib/asOfPresentation.js'
+import { normalizeTradingDayKey } from '../../lib/datetime.js'
+import { resolveStopLossState, STOP_LOSS_RULE_LABEL } from '../../lib/stopLossState.js'
 import {
   formatSignedPct,
   normalizeHoldingCode,
@@ -32,7 +39,11 @@ import { HoldingsAggregateOnlyPanel } from './HoldingsAggregateOnlyPanel.jsx'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { readCanonicalCaptureModeFromWindow } from '../../hooks/useAppShellUiState.js'
 import { storageDateDaysAgo, todayStorageDate } from '../../lib/datetime.js'
-import { roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.js'
+import {
+  parseFormattedNumber,
+  roundForSignedDisplay,
+  toNullableNumber,
+} from '../../lib/numericUtils.js'
 
 const lbl = {
   fontSize: 12,
@@ -76,12 +87,21 @@ function formatPlainMoney(value, { digits = 0 } = {}) {
  * @returns {string}
  */
 function formatMetaMoney(value) {
-  const number = toNullableNumber(value)
+  const number = parseFormattedNumber(value)
   if (number == null) return '—'
   return number.toLocaleString('zh-TW', {
     minimumFractionDigits: 0,
     maximumFractionDigits: 2,
   })
+}
+
+function formatHoldingQtyText(holding) {
+  if (isInvalidQtyLike(holding)) {
+    const raw = holding?.qty
+    return raw == null || String(raw).trim() === '' ? '股數讀不到' : `股數讀不到（${raw}）`
+  }
+  const qty = parseFormattedNumber(holding?.qty) ?? 0
+  return `${qty.toLocaleString('zh-TW')} 股`
 }
 
 function getHoldingKindLabel(holding = {}) {
@@ -427,6 +447,11 @@ function HoldingExpandedDetails({
 }) {
   const showPerStockDiff = isViewModeEnabled('showPerStockDiff', viewMode)
   const canEditPerStockFields = showPerStockDiff && !readOnly
+  const rawPersonalTarget = toNullableNumber(holding?.targetPrice)
+  const needsOriginConfirm =
+    rawPersonalTarget != null &&
+    rawPersonalTarget > 0 &&
+    !hasPersonalTargetOrigin(holding, holding?.code)
 
   return h(
     'div',
@@ -460,9 +485,11 @@ function HoldingExpandedDetails({
           h('input', {
             type: 'number',
             value: holding.targetPrice || '',
-            title: hasPersonalTargetOrigin(holding, holding.code)
-              ? '個人目標'
-              : '來源未確認；可修改，若保留原值請先調整再改回。',
+            title: needsOriginConfirm
+              ? '來源未確認；按「這是我設的」可直接確認，或直接修改數值。'
+              : hasPersonalTargetOrigin(holding, holding.code)
+                ? '個人目標'
+                : '輸入目標價',
             onChange: (e) =>
               onUpdateTarget(holding.code, e.target.value ? Number(e.target.value) : null),
             placeholder: '輸入目標價',
@@ -480,12 +507,44 @@ function HoldingExpandedDetails({
               fontFamily: 'var(--font-mono)',
               boxSizing: 'border-box',
             },
-          })
+          }),
+          needsOriginConfirm &&
+            h(
+              'button',
+              {
+                type: 'button',
+                'data-testid': `holding-confirm-personal-target-${holding.code}`,
+                onClick: () =>
+                  onUpdateTarget(holding.code, rawPersonalTarget, { confirmOrigin: true }),
+                style: {
+                  marginTop: 6,
+                  minHeight: 44,
+                  minWidth: 44,
+                  padding: '0 12px',
+                  border: `1px solid ${C.border}`,
+                  background: C.subtle,
+                  color: C.text,
+                  cursor: 'pointer',
+                },
+              },
+              '這是我設的'
+            )
         ),
         h(
           'div',
           null,
-          h('div', { style: { ...lbl, marginBottom: 4 } }, '提醒筆記'),
+          h(
+            'div',
+            { style: { ...lbl, marginBottom: 4 } },
+            '提醒筆記',
+            String(holding.alert || '').trim()
+              ? (() => {
+                  const alertDay = normalizeTradingDayKey(holding.alertUpdatedAt)
+                  const monthDay = alertDay ? formatAsOfMonthDay(alertDay) : null
+                  return `（${monthDay ? `${monthDay} 寫的` : '之前寫的'}）`
+                })()
+              : ''
+          ),
           h('input', {
             type: 'text',
             value: holding.alert || '',
@@ -559,7 +618,29 @@ function HoldingEditorialExpandedDetails({
   // `firstPositiveNumber` zero-sentinel-skip semantics.
   const selectedTarget = resolveOperationalTarget(holding, dossier || {})
   const targetPrice = selectedTarget?.value ?? null
+  const isStatisticTarget = selectedTarget?.consensus?.source === 'aggregate'
+  const qualifiedStatistic = readTargetEligibility(dossier || {}).aggregate
   const targetComposition = targetCompositionLabel(selectedTarget?.consensus)
+  const statToDisplay = isStatisticTarget
+    ? selectedTarget.consensus
+    : !selectedTarget && qualifiedStatistic
+      ? qualifiedStatistic
+      : null
+  const statLabel = statToDisplay ? targetConsensusLabel(statToDisplay) : ''
+  const statValue = isStatisticTarget ? targetPrice : (statToDisplay?.value ?? null)
+  const statComposition = statToDisplay ? targetCompositionLabel(statToDisplay) : ''
+  const statExpired =
+    !isStatisticTarget && statToDisplay?.ageDays != null && statToDisplay.ageDays > 30
+  const targetSummaryLine =
+    statLabel && statValue != null
+      ? [
+          `${statLabel} ${formatStatisticNumber(statValue)} 元`,
+          statComposition,
+          statExpired ? '已過 30 天，只供參考' : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : targetComposition
   const fiftyTwoWeek = useHolding52wRange(holding?.code)
 
   return h(
@@ -593,9 +674,9 @@ function HoldingEditorialExpandedDetails({
         // HOLDINGS-PAGE-DESIGN-LOCK §「契約 4」 3-slot identification
         // (Qwen R2 gap). Slot 1 of 3 — 成本 vs 現價.
         'data-expanded-slot': 'price-position',
-        'aria-label': targetComposition || '持倉價格位置',
+        'aria-label': targetSummaryLine || '持倉價格位置',
       },
-      targetComposition ? h('div', null, targetComposition) : null,
+      targetSummaryLine ? h('div', null, targetSummaryLine) : null,
       h(PricePositionBar, {
         cost,
         currentPrice: price,
@@ -603,10 +684,15 @@ function HoldingEditorialExpandedDetails({
         // the drawer uses. Sub-1 manual targets (e.g. user typing `0.4`
         // into the 手動目標價 input at line 604) would otherwise render
         // as `$0` via PricePositionBar's Math.round label formatter.
-        targetPrice: targetPrice != null && targetPrice > 0 ? targetPrice : null,
+        targetPrice: isStatisticTarget
+          ? null
+          : targetPrice != null && targetPrice > 0
+            ? targetPrice
+            : null,
         low52w: fiftyTwoWeek.range?.low ?? null,
         high52w: fiftyTwoWeek.range?.high ?? null,
         rangeLabel: fiftyTwoWeek.range?.label ?? null,
+        rangeSampleCount: fiftyTwoWeek.range?.sampleCount ?? null,
       })
     ),
     h(
@@ -999,6 +1085,7 @@ export function HoldingRow({
                   className: 'holdings-canonical-signal-chip',
                   'data-testid': 'holdings-signal-pill',
                   'data-signal-tone': signalTone,
+                  title: signalTag === '停損' ? STOP_LOSS_RULE_LABEL : undefined,
                   style: {
                     // Per HOLDINGS-PAGE-DESIGN-LOCK §「契約 1」 the pill is
                     // a SOLID editorial stamp — solid tone bg + bone-soft
@@ -1054,9 +1141,10 @@ export function HoldingRow({
               const priceText = missingPrice
                 ? '—'
                 : `${formatMetaMoney(holding.price)}${staleSuffix}`
+              const qtyText = formatHoldingQtyText(holding)
               return isCompact
-                ? `${holding.code} · ${holding.qty.toLocaleString('zh-TW')} 股 · 成本 ${formatMetaMoney(holding.cost)} · 現價 ${priceText}`
-                : `${holding.qty.toLocaleString('zh-TW')} 股 · 成本 ${formatMetaMoney(holding.cost)} · 現價 ${priceText}`
+                ? `${holding.code} · ${qtyText} · 成本 ${formatMetaMoney(holding.cost)} · 現價 ${priceText}`
+                : `${qtyText} · 成本 ${formatMetaMoney(holding.cost)} · 現價 ${priceText}`
             })()
           ),
           deviationBadge &&

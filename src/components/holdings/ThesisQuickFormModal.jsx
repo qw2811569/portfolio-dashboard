@@ -14,6 +14,7 @@ import { ThesisQuickFormCard } from './ThesisQuickFormCard.jsx'
  *   values?: Record<string, string>,
  *   errors?: Record<string, string>,
  *   saving?: boolean,
+ *   hasExistingThesis?: boolean,
  *   returnFocusRef?: { current: HTMLElement | null },
  *   onChange?: (fieldKey: string, value: string) => void,
  *   onSave?: () => void,
@@ -27,6 +28,7 @@ export function ThesisQuickFormModal({
   values = {},
   errors = {},
   saving = false,
+  hasExistingThesis = false,
   returnFocusRef = { current: null },
   onChange = () => {},
   onSave = () => {},
@@ -55,7 +57,7 @@ export function ThesisQuickFormModal({
 
   if (!open || typeof document === 'undefined' || !document.body) return null
 
-  const titleText = stockName || code || '投資理由'
+  const titleText = stockName || code || '買進理由'
 
   return createPortal(
     h(
@@ -123,7 +125,7 @@ export function ThesisQuickFormModal({
                   marginBottom: 4,
                 },
               },
-              '投資理由'
+              '買進理由'
             ),
             h(
               'h2',
@@ -146,7 +148,7 @@ export function ThesisQuickFormModal({
             'button',
             {
               type: 'button',
-              'aria-label': '關閉投資理由表單',
+              'aria-label': '關閉買進理由表單',
               disabled: saving,
               onClick: onRequestClose,
               style: {
@@ -175,6 +177,7 @@ export function ThesisQuickFormModal({
           values,
           errors,
           saving,
+          hasExistingThesis,
           disableCancel: saving,
           firstTextareaRef,
           onChange,

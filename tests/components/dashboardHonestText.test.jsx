@@ -2,7 +2,7 @@
 // Every sentence on the board must come from data, and generated text must carry its own date.
 import { readFileSync } from 'node:fs'
 import { createElement as h } from 'react'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../src/hooks/useUpstreamHealth.js', () => ({
@@ -104,6 +104,118 @@ describe('sentences come from data', () => {
     expect(container.textContent).not.toMatch(/主力|順風|利多|撐住|補漲/)
   })
 
+  it('D-15: shows a single status when official close is temporarily unavailable and keeps close label unwrapped', () => {
+    board({ asOfUpdateAvailability: 'temporarily-unavailable' })
+    const status = screen.getByTestId('dashboard-hero-status')
+    expect(status.textContent).toContain('暫時無法更新')
+    expect(status.textContent).not.toContain('資料已更新')
+    expect(status.textContent.match(/暫時無法更新/g)).toHaveLength(1)
+    expect(status.querySelector('span[style*="nowrap"]')?.textContent).toContain('截至 12/22 收盤')
+  })
+
+  it('D-5: hides next-step verification line when no report or event exists and links when present', () => {
+    const onNavigate = vi.fn()
+    const { rerender } = board({
+      dailyReport: null,
+      analysisHistory: [],
+      newsEvents: [],
+      onNavigate,
+    })
+    expect(screen.queryByTestId('dashboard-next-action-link')).toBeNull()
+
+    const owner = createPortfolioReadingsOwner()
+    owner.acceptEvent(owner.begin('me', ['holdings'], { foreground: true }), 'holdings', BOOK)
+    rerender(
+      h(DashboardPanel, {
+        portfolioId: 'me',
+        portfolioReadings: { activePortfolioId: 'me', fields: owner.getPortfolio('me').fields },
+        holdings: BOOK,
+        todayTotalPnl: 80,
+        todayPnlHasPriceData: true,
+        resolvedTradingDay: DAY,
+        dailyReport: null,
+        analysisHistory: [],
+        newsEvents: [{ id: 'ev-1', recordType: 'event', status: 'tracking', title: '法說追蹤' }],
+        onNavigate,
+      })
+    )
+    const eventLink = screen.getByTestId('dashboard-next-action-link')
+    expect(eventLink).toHaveTextContent('查看既有事件驗證結果')
+    fireEvent.click(eventLink)
+    expect(onNavigate).toHaveBeenCalledWith('events')
+
+    rerender(
+      h(DashboardPanel, {
+        portfolioId: 'me',
+        portfolioReadings: { activePortfolioId: 'me', fields: owner.getPortfolio('me').fields },
+        holdings: BOOK,
+        todayTotalPnl: 80,
+        todayPnlHasPriceData: true,
+        resolvedTradingDay: DAY,
+        dailyReport: { date: DAY },
+        analysisHistory: [],
+        newsEvents: [],
+        onNavigate,
+      })
+    )
+    const dailyLink = screen.getByTestId('dashboard-next-action-link')
+    expect(dailyLink).toHaveTextContent('查看既有盤後分析與事件驗證')
+    fireEvent.click(dailyLink)
+    expect(onNavigate).toHaveBeenLastCalledWith('daily')
+  })
+
+  it('D-7: hero risk line states cumulative return and owner invalidation condition without 今晚', () => {
+    vi.setSystemTime(new Date(`${DAY}T08:00:00+08:00`))
+    board({
+      holdings: [quoted('1102', '測試乙', { cost: 100, price: 79, change: -1 })],
+      holdingDossiers: [{ code: '1102', thesis: { invalidation: '連續兩季毛利率低於 20%' } }],
+    })
+    const hero = screen.getByTestId('dashboard-poster-hero').textContent
+    expect(hero).toContain('測試乙從買進到現在 -21.00% · 破壞條件：連續兩季毛利率低於 20%')
+    expect(hero).not.toContain('今晚')
+  })
+
+  it('D-7: hero risk line explains missing invalidation condition and hides identity in insider mode', () => {
+    const { rerender } = board({
+      holdings: [quoted('1102', '測試乙', { cost: 100, price: 79, change: -1 })],
+      holdingDossiers: [],
+    })
+    expect(screen.getByTestId('dashboard-poster-hero').textContent).toContain(
+      '測試乙從買進到現在 -21.00% · 還沒寫破壞條件，先確認買進理由。'
+    )
+    const owner = createPortfolioReadingsOwner()
+    owner.acceptEvent(owner.begin('me', ['holdings'], { foreground: true }), 'holdings', [
+      quoted('1102', '測試乙', { cost: 100, price: 79, change: -1 }),
+    ])
+    rerender(
+      h(DashboardPanel, {
+        portfolioId: 'me',
+        viewMode: 'insider-compressed',
+        portfolioReadings: { activePortfolioId: 'me', fields: owner.getPortfolio('me').fields },
+        holdings: [quoted('1102', '測試乙', { cost: 100, price: 79, change: -1 })],
+        holdingDossiers: [{ code: '1102', thesis: { invalidation: '秘密破壞條件' } }],
+        todayTotalPnl: -10,
+        todayPnlHasPriceData: true,
+        resolvedTradingDay: DAY,
+      })
+    )
+    expect(screen.getByTestId('dashboard-poster-hero').textContent).not.toContain('秘密破壞條件')
+    expect(screen.getByTestId('dashboard-poster-hero').textContent).not.toContain('測試乙')
+  })
+
+  it('D-6: titles recap as largest PnL movers and counts zero PnL as flat, not gain', () => {
+    board({
+      holdings: [
+        quoted('1101', '測試甲', { cost: 100, price: 150, change: 1 }),
+        quoted('1102', '測試乙', { cost: 100, price: 70, change: -1 }),
+        quoted('1103', '測試丙', { cost: 100, price: 100, change: 0 }),
+      ],
+    })
+    const recap = within(document.querySelector('.dashboard-recap-section'))
+    expect(recap.getByText('帳上賺賠最大的 3 檔：1 檔賺、1 檔賠、1 檔打平。')).toBeInTheDocument()
+    expect(recap.getByText('帳上打平')).toBeInTheDocument()
+  })
+
   it('names the holdings that lost the most on a losing day', () => {
     board({
       holdings: [
@@ -152,7 +264,7 @@ describe('the largest cumulative results', () => {
   it('is titled as what it is and tells gains from losses', () => {
     const { container } = board()
     const recap = within(container.querySelector('.dashboard-recap-section'))
-    expect(recap.getByText('帳上金額最大的 3 檔：2 檔賺、1 檔賠。')).toBeInTheDocument()
+    expect(recap.getByText('帳上賺賠最大的 3 檔：2 檔賺、1 檔賠。')).toBeInTheDocument()
     expect(recap.getByText(/從買進算到現在/)).toHaveTextContent('截至 12/22')
     const cards = recap.getAllByTestId('dashboard-recap-item')
     expect(cards.map((card) => card.getAttribute('data-tone'))).toEqual([

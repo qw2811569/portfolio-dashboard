@@ -12,7 +12,9 @@ import {
 import { isMissingPriceLike, MISSING_METRIC_LABEL } from '../../lib/holdingDisplayMetrics.js'
 import { hasDayQuote, summarizeDayValuation } from '../../lib/dayValuation.js'
 import { formatStalePriceSuffix } from '../../lib/asOfPresentation.js'
+import { STOP_LOSS_RULE_LABEL } from '../../lib/stopLossState.js'
 import { roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.js'
+import { useIsMobile } from '../../hooks/useIsMobile.js'
 
 const SPECTRUM_TAP_TARGET_SIZE_PX = 44
 const SPECTRUM_TAP_TARGET_GAP_PX = 4
@@ -47,6 +49,21 @@ function formatSignedPlainMoney(value) {
       })
     : Math.abs(signed).toLocaleString('zh-TW')
   return `${sign}${formatted}`
+}
+
+function formatCompactWan(value, signed = false) {
+  const number = toNullableNumber(value)
+  if (number == null) return '—'
+  if (Math.abs(number) < 10000) {
+    return signed ? formatSignedPlainMoney(number) : formatPlainNumber(number)
+  }
+  const wan = roundForSignedDisplay(number / 10000, 1) ?? 0
+  const sign = signed ? (wan >= 0 ? '+' : '-') : ''
+  const formatted = Math.abs(wan).toLocaleString('zh-TW', {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  })
+  return `${sign}${formatted}萬`
 }
 
 function formatSignedPlainPct(value) {
@@ -120,7 +137,9 @@ export function SpectrumView({
   onOpenDetail = () => {},
   registerDetailTriggerRef = () => () => {},
 }) {
+  const isMobile = useIsMobile()
   const [hoveredCode, setHoveredCode] = useState('')
+  const [selectedMobileCode, setSelectedMobileCode] = useState('')
   const sortedRows = useMemo(() => [...rows].sort(comparePctAsc), [rows])
   const champion = resolveChampionHolding(holdings, metricMode, dailyReport)
   const dangerCodes = allQuotesStale
@@ -140,112 +159,140 @@ export function SpectrumView({
     Math.max(0, sortedRows.length - 1) * (SPECTRUM_TAP_TARGET_SIZE_PX + SPECTRUM_TAP_TARGET_GAP_PX)
 
   return (
-    <div
-      className="holdings-glance-surface holdings-glance-spectrum"
-      data-testid="holdings-glance-spectrum"
-      style={{ '--spectrum-half': `${half}px`, '--spectrum-height': `${half * 2 + 76}px` }}
-    >
-      <div
-        className="holdings-glance-spectrum-track"
-        data-testid="holdings-glance-spectrum-track"
-        style={{ minWidth: `${spectrumTrackMinWidth}px` }}
-      >
-        <div className="holdings-glance-spectrum-baseline" aria-hidden="true">
-          <span className="caps holdings-glance-spectrum-balance">損益平衡</span>
-          <span className="caps holdings-glance-spectrum-up">↑ 賺</span>
-          <span className="caps holdings-glance-spectrum-down">↓ 賠</span>
+    <>
+      {isMobile && (
+        <div
+          className="caps holdings-glance-spectrum-hint"
+          data-testid="holdings-glance-spectrum-hint"
+        >
+          點一根看名稱，再點一次打開
         </div>
-        {sortedRows.map((row, index) => {
-          // ROOT-A: a holding whose quote the feed missed has metric.pct/pnl = null.
-          // getMetricPct/Pnl coerce that to 0, which would render a fake "+0.0% ↑賺"
-          // on the break-even line (the default Spectrum view's most-prominent lie) —
-          // the sibling AgateRow already shows "—" for the same null row.
-          const nullablePct = getNullableMetricPct(row)
-          const hasData = nullablePct != null
-          const pct = getMetricPct(row)
-          const pnl = getMetricPnl(row)
-          const up = pct >= 0
-          const ratio = sortedRows.length > 1 ? index / (sortedRows.length - 1) : 0.5
-          const x = 3 + ratio * 94
-          const itemEdgeInset = SPECTRUM_TAP_TARGET_SIZE_PX / 2
-          const leftInset = itemEdgeInset - ratio * SPECTRUM_TAP_TARGET_SIZE_PX
-          const len = Math.min(1, Math.abs(pct) / Math.max(cap, 1)) * half * 0.9
-          const marketRatio =
-            maxMarket > 0
-              ? Math.sqrt(toNullableNumber(row.marketValue) ?? 0) / Math.sqrt(maxMarket)
-              : 0
-          const width = 3 + marketRatio * 8
-          const tone = resolveTone(row, championCode, dangerCodes)
-          const showCallout = tone === 'champ' || tone === 'danger' || hoveredCode === row.code
-          const align = x > 84 ? 'right' : x < 16 ? 'left' : 'center'
-          const calloutTop = up
-            ? Math.max(0, half - len - 44)
-            : Math.min(half * 2 + 30, half + len + 12)
-          const formattedPnl = formatSignedMoney(row.metric.pnl)
-          const formattedPct = formatSignedPct(row.metric.pct)
-          const staleLabel =
-            !isMissingPriceLike(row.holding) && !hasDayQuote(row.holding)
-              ? formatStalePriceSuffix(row.holding?.asOf)
-              : ''
+      )}
+      <div
+        className="holdings-glance-surface holdings-glance-spectrum"
+        data-testid="holdings-glance-spectrum"
+        style={{ '--spectrum-half': `${half}px`, '--spectrum-height': `${half * 2 + 76}px` }}
+      >
+        <div
+          className="holdings-glance-spectrum-track"
+          data-testid="holdings-glance-spectrum-track"
+          style={{ minWidth: `${spectrumTrackMinWidth}px` }}
+        >
+          <div className="holdings-glance-spectrum-baseline" aria-hidden="true">
+            <span className="caps holdings-glance-spectrum-balance">損益平衡</span>
+            <span className="caps holdings-glance-spectrum-up">↑ 賺</span>
+            <span className="caps holdings-glance-spectrum-down">↓ 賠</span>
+          </div>
+          {sortedRows.map((row, index) => {
+            // ROOT-A: a holding whose quote the feed missed has metric.pct/pnl = null.
+            // getMetricPct/Pnl coerce that to 0, which would render a fake "+0.0% ↑賺"
+            // on the break-even line (the default Spectrum view's most-prominent lie) —
+            // the sibling AgateRow already shows "—" for the same null row.
+            const nullablePct = getNullableMetricPct(row)
+            const hasData = nullablePct != null
+            const pct = getMetricPct(row)
+            const pnl = getMetricPnl(row)
+            const up = pct >= 0
+            const ratio = sortedRows.length > 1 ? index / (sortedRows.length - 1) : 0.5
+            const x = 3 + ratio * 94
+            const itemEdgeInset = SPECTRUM_TAP_TARGET_SIZE_PX / 2
+            const leftInset = itemEdgeInset - ratio * SPECTRUM_TAP_TARGET_SIZE_PX
+            const len = Math.min(1, Math.abs(pct) / Math.max(cap, 1)) * half * 0.9
+            const marketRatio =
+              maxMarket > 0
+                ? Math.sqrt(toNullableNumber(row.marketValue) ?? 0) / Math.sqrt(maxMarket)
+                : 0
+            const width = 3 + marketRatio * 8
+            const tone = resolveTone(row, championCode, dangerCodes)
+            const showCallout = isMobile
+              ? selectedMobileCode === row.code
+              : tone === 'champ' || tone === 'danger' || hoveredCode === row.code
+            const align = x > 84 ? 'right' : x < 16 ? 'left' : 'center'
+            const calloutTop = up
+              ? Math.max(0, half - len - 44)
+              : Math.min(half * 2 + 30, half + len + 12)
+            const formattedPnl = formatSignedMoney(row.metric.pnl)
+            const formattedPct = formatSignedPct(row.metric.pct)
+            const staleLabel =
+              !isMissingPriceLike(row.holding) && !hasDayQuote(row.holding)
+                ? formatStalePriceSuffix(row.holding?.asOf)
+                : ''
 
-          return (
-            <button
-              key={row.code}
-              type="button"
-              className="holdings-glance-spectrum-item"
-              data-testid={`holdings-glance-spectrum-bar-${row.code}`}
-              data-code={row.code}
-              data-tone={tone}
-              data-missing={hasData ? undefined : 'true'}
-              aria-label={`${row.name} ${row.code} · ${formattedPnl} · ${formattedPct}${staleLabel}`}
-              ref={registerDetailTriggerRef(row.code)}
-              onMouseEnter={() => setHoveredCode(row.code)}
-              onMouseLeave={() => setHoveredCode('')}
-              onFocus={() => setHoveredCode(row.code)}
-              onBlur={() => setHoveredCode('')}
-              onClick={() => openHolding(onOpenDetail, row.code)}
-              style={{
-                '--bar-left':
-                  sortedRows.length === 1 ? '50%' : `calc(${ratio * 100}% + ${leftInset}px)`,
-                '--bar-top': `${up ? half - len : half}px`,
-                '--bar-height': `${len}px`,
-                '--bar-width': `${width}px`,
-                '--dot-top': `${(up ? half - len : half + len) - 3}px`,
-                '--callout-top': `${calloutTop}px`,
-                '--callout-transform':
-                  align === 'right'
-                    ? 'translateX(-100%)'
-                    : align === 'left'
-                      ? 'none'
-                      : 'translateX(-50%)',
-                '--callout-align': align,
-              }}
-            >
-              <span className="holdings-glance-spectrum-bar" aria-hidden="true" />
-              <span className="holdings-glance-spectrum-dot" aria-hidden="true" />
-              <span
-                className={
-                  showCallout
-                    ? 'holdings-glance-spectrum-callout is-visible'
-                    : 'holdings-glance-spectrum-callout'
-                }
+            return (
+              <button
+                key={row.code}
+                type="button"
+                className="holdings-glance-spectrum-item"
+                data-testid={`holdings-glance-spectrum-bar-${row.code}`}
+                data-code={row.code}
+                data-tone={tone}
+                data-missing={hasData ? undefined : 'true'}
+                aria-label={`${row.name} ${row.code} · ${formattedPnl} · ${formattedPct}${staleLabel}`}
+                aria-pressed={isMobile ? selectedMobileCode === row.code : undefined}
+                ref={registerDetailTriggerRef(row.code)}
+                onMouseEnter={() => setHoveredCode(row.code)}
+                onMouseLeave={() => setHoveredCode('')}
+                onFocus={() => setHoveredCode(row.code)}
+                onBlur={() => setHoveredCode('')}
+                onClick={() => {
+                  if (isMobile && selectedMobileCode !== row.code) {
+                    setSelectedMobileCode(row.code)
+                    return
+                  }
+                  openHolding(onOpenDetail, row.code)
+                }}
+                style={{
+                  '--bar-left':
+                    sortedRows.length === 1 ? '50%' : `calc(${ratio * 100}% + ${leftInset}px)`,
+                  '--bar-top': `${up ? half - len : half}px`,
+                  '--bar-height': `${len}px`,
+                  '--bar-width': `${width}px`,
+                  '--dot-top': `${(up ? half - len : half + len) - 3}px`,
+                  '--callout-top': `${calloutTop}px`,
+                  '--callout-transform':
+                    align === 'right'
+                      ? 'translateX(-100%)'
+                      : align === 'left'
+                        ? 'none'
+                        : 'translateX(-50%)',
+                  '--callout-align': align,
+                }}
               >
-                <span className="serif holdings-glance-spectrum-callout-name">
-                  {row.name.length > 5 ? row.name.slice(0, 5) : row.name}
-                  {tone === 'danger' && (
-                    <span className="caps holdings-glance-danger-chip">停損</span>
-                  )}
+                <span className="holdings-glance-spectrum-bar" aria-hidden="true" />
+                <span className="holdings-glance-spectrum-dot" aria-hidden="true" />
+                <span
+                  className={
+                    showCallout
+                      ? 'holdings-glance-spectrum-callout is-visible'
+                      : 'holdings-glance-spectrum-callout'
+                  }
+                >
+                  <span className="serif holdings-glance-spectrum-callout-name">
+                    {row.name.length > 5 ? row.name.slice(0, 5) : row.name}
+                    {tone === 'danger' && (
+                      <span
+                        className="caps holdings-glance-danger-chip"
+                        title={STOP_LOSS_RULE_LABEL}
+                      >
+                        停損
+                      </span>
+                    )}
+                  </span>
+                  <span className="num holdings-glance-spectrum-callout-pct">
+                    {hasData
+                      ? pnl === 0
+                        ? '0.0% 打平'
+                        : `${signedPctCompact(pct)} ${pnl > 0 ? '↑賺' : '↓賠'}`
+                      : '—'}
+                    {staleLabel}
+                  </span>
                 </span>
-                <span className="num holdings-glance-spectrum-callout-pct">
-                  {hasData ? `${signedPctCompact(pct)} ${pnl >= 0 ? '↑賺' : '↓賠'}` : '—'}
-                  {staleLabel}
-                </span>
-              </span>
-            </button>
-          )
-        })}
+              </button>
+            )
+          })}
+        </div>
       </div>
-    </div>
+    </>
   )
 }
 
@@ -261,7 +308,13 @@ function AgateHead() {
   )
 }
 
-function AgateRow({ row, isDanger = false, onOpenDetail, registerDetailTriggerRef }) {
+function AgateRow({
+  row,
+  isDanger = false,
+  compactNumbers = false,
+  onOpenDetail,
+  registerDetailTriggerRef,
+}) {
   const pnl = getNullableMetricPnl(row)
   const pct = getNullableMetricPct(row)
   const positive = pnl != null && pnl > 0
@@ -271,6 +324,13 @@ function AgateRow({ row, isDanger = false, onOpenDetail, registerDetailTriggerRe
     !isMissingPriceLike(row.holding) && !hasDayQuote(row.holding)
       ? formatStalePriceSuffix(row.holding?.asOf)
       : ''
+  const marketText =
+    row.marketValue == null
+      ? '—'
+      : compactNumbers
+        ? formatCompactWan(row.marketValue, false)
+        : formatPlainNumber(row.marketValue)
+  const pnlText = compactNumbers ? formatCompactWan(pnl, true) : formatSignedPlainMoney(pnl)
 
   return (
     <button
@@ -285,18 +345,23 @@ function AgateRow({ row, isDanger = false, onOpenDetail, registerDetailTriggerRe
     >
       <span className="num holdings-glance-agate-code">{row.code}</span>
       <span className="serif holdings-glance-agate-name">
-        {row.name}
-        {danger && <span className="caps holdings-glance-danger-chip">停損</span>}
+        <span className="holdings-glance-agate-name-text">{row.name}</span>
+        {danger && (
+          <span className="caps holdings-glance-danger-chip" title={STOP_LOSS_RULE_LABEL}>
+            停損
+          </span>
+        )}
         {staleSuffix && (
-          <span className="caps" style={{ marginLeft: 6, color: 'var(--iron, #6b7672)' }}>
+          <span
+            className="caps holdings-glance-agate-stale"
+            style={{ marginLeft: 6, color: 'var(--iron, #6b7672)' }}
+          >
             {staleSuffix}
           </span>
         )}
       </span>
-      <span className="num holdings-glance-agate-market">
-        {row.marketValue == null ? '—' : formatPlainNumber(row.marketValue)}
-      </span>
-      <span className="num holdings-glance-agate-pnl">{formatSignedPlainMoney(pnl)}</span>
+      <span className="num holdings-glance-agate-market">{marketText}</span>
+      <span className="num holdings-glance-agate-pnl">{pnlText}</span>
       <span className="num holdings-glance-agate-pct">{formatSignedPlainPct(pct)}</span>
     </button>
   )
@@ -310,6 +375,7 @@ function AgateView({
   onOpenDetail = () => {},
   registerDetailTriggerRef = () => () => {},
 }) {
+  const isMobile = useIsMobile()
   const sortedRows = useMemo(() => [...rows].sort(comparePnlDesc), [rows])
   const half = Math.ceil(sortedRows.length / 2)
   const columns = [sortedRows.slice(0, half), sortedRows.slice(half)]
@@ -370,6 +436,7 @@ function AgateView({
             key={row.code}
             row={row}
             isDanger={dangerCodes.has(row.code)}
+            compactNumbers={isMobile}
             onOpenDetail={onOpenDetail}
             registerDetailTriggerRef={registerDetailTriggerRef}
           />
@@ -383,6 +450,7 @@ function AgateView({
             key={row.code}
             row={row}
             isDanger={dangerCodes.has(row.code)}
+            compactNumbers={isMobile}
             onOpenDetail={onOpenDetail}
             registerDetailTriggerRef={registerDetailTriggerRef}
           />

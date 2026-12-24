@@ -9,6 +9,9 @@ import {
   describeTradeRow,
   isKnownTradeCode,
   isTradeRowSettled,
+  needsTick,
+  resolveKnownTradeName,
+  withSavedTradeNames,
 } from '../../src/lib/tradeRowCheck.js'
 
 const TODAY = '2026/12/23'
@@ -304,6 +307,96 @@ describe('PD-63: P-3 duplicate log detection & P-4 small sell unit check', () =>
     expect(checkTradeRow({ ...GOOD, action: '賣出' }, withLog)).toEqual([])
   })
 
+  it('F3 #5: flags duplicates from host/audit trade entries and within the same batch', () => {
+    const withAudit = buildTradeKnowledge({
+      today: TODAY,
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, price: 950 }],
+      marketQuotes: { 2330: { price: 950, name: '台積電' } },
+      tradeLog: [],
+      auditTrades: [{ date: '2026/12/22', code: '2330', action: '買進', qty: 1000, price: 950 }],
+    })
+    const fromAudit = checkTradeRow(GOOD, withAudit)
+    expect(fromAudit).toContain('日誌已經有一筆一樣的，請確認不是重複上傳')
+    expect(isTradeRowSettled(GOOD, fromAudit)).toBe(false)
+    expect(isTradeRowSettled({ ...GOOD, checkedProblems: fromAudit }, fromAudit)).toBe(true)
+
+    const batch = checkTradeRows(
+      [
+        { ...GOOD, sourceRowId: 'row-1' },
+        { ...GOOD, sourceRowId: 'row-2' },
+        { ...GOOD, sourceRowId: 'row-3', price: 955 },
+      ],
+      known
+    )
+    expect(batch[0]).toContain('這一批裡已經有一筆一樣的，可能重複，請確認不是重複貼上')
+    expect(batch[1]).toContain('這一批裡已經有一筆一樣的，可能重複，請確認不是重複貼上')
+    expect(batch[2]).toEqual([])
+    expect(isTradeRowSettled({ ...GOOD, sourceRowId: 'row-1' }, batch[0])).toBe(false)
+    expect(
+      isTradeRowSettled({ ...GOOD, sourceRowId: 'row-1', checkedProblems: batch[0] }, batch[0])
+    ).toBe(true)
+
+    const afterDelete = checkTradeRows([{ ...GOOD, sourceRowId: 'row-1' }], known)
+    expect(afterDelete[0]).toEqual([])
+  })
+
+  it('F3 fix 1 #4: allows identical trades split from the same pasted line (M-4) and flags distinct sourceIndex lines', () => {
+    const sameLine = checkTradeRows(
+      [
+        { ...GOOD, sourceIndex: 0, sourceRowId: 'text-row-1' },
+        { ...GOOD, sourceIndex: 0, sourceRowId: 'text-row-1-2' },
+      ],
+      known
+    )
+    expect(sameLine).toEqual([[], []])
+
+    const distinctLines = checkTradeRows(
+      [
+        { ...GOOD, sourceIndex: 0, sourceRowId: 'text-row-1' },
+        { ...GOOD, sourceIndex: 1, sourceRowId: 'text-row-2' },
+      ],
+      known
+    )
+    expect(distinctLines[0]).toContain('這一批裡已經有一筆一樣的，可能重複，請確認不是重複貼上')
+    expect(distinctLines[1]).toContain('這一批裡已經有一筆一樣的，可能重複，請確認不是重複貼上')
+  })
+
+  it('F3: matches heldQty and invalidQtyCodes case-insensitively with trim', () => {
+    const knowledge = buildTradeKnowledge({
+      today: TODAY,
+      holdings: [
+        { code: ' 00637l ', name: '元大滬深300正2', qty: 1000, price: 20 },
+        { code: '00631l', name: '元大台灣50正2', qty: 'N/A', price: 200 },
+      ],
+      marketQuotes: { '00637L': { price: 20, name: '元大滬深300正2' } },
+    })
+    expect(
+      checkTradeRow(
+        {
+          date: '2026/12/22',
+          code: '00637L',
+          name: '元大滬深300正2',
+          action: '賣出',
+          qty: 500,
+          price: 20,
+        },
+        knowledge
+      )
+    ).toEqual([])
+    const invalidRowProblems = checkTradeRow(
+      {
+        date: '2026/12/22',
+        code: '00631L',
+        name: '元大台灣50正2',
+        action: '賣出',
+        qty: 100,
+        price: 200,
+      },
+      knowledge
+    )
+    expect(invalidRowProblems.join(' ')).toContain('存的股數讀不到')
+  })
+
   it('P-4: requires 10x headroom above held + same-batch buys before skipping sell unit question', () => {
     // Held 1000, sell 2 without unit: 2 * 1000 = 2000 <= 10 * 1000 -> must still ask.
     const smallSell = checkTradeRow(
@@ -346,5 +439,62 @@ describe('PD-63: P-3 duplicate log detection & P-4 small sell unit check', () =>
     expect(problems[0][0]).toContain('先套用買進再補記賣出')
     expect(problems[0][0]).not.toContain('把買進排在前面')
     expect(problems[0][0]).not.toContain('補上成交時間')
+  })
+
+  it('C-fix-7 #4a: Step 2 warns on buy and sell for unreadable held qty without requiring a tick', () => {
+    const badKnown = buildTradeKnowledge({
+      today: TODAY,
+      holdings: [{ code: '9901', name: '測試甲', qty: '—', cost: 90, price: 100 }],
+      marketQuotes: { 9901: { price: 100, name: '測試甲' } },
+    })
+    const expected = '9901 測試甲 存的股數讀不到，這筆先記不了。把這筆勾掉，其他筆可以照記。'
+    for (const action of ['買進', '賣出']) {
+      const row = {
+        code: '9901',
+        name: '測試甲',
+        action,
+        qty: 100,
+        price: 100,
+        date: TODAY,
+      }
+      const [problems] = checkTradeRows([row], badKnown)
+      expect(problems).toContain(expected)
+      expect(problems.join('')).not.toContain('比持有的 0 股多')
+      expect(needsTick(expected)).toBe(false)
+      expect(isTradeRowSettled(row, problems)).toBe(true)
+    }
+  })
+})
+
+describe('aggregate-only trade name resolution and save backfill', () => {
+  it('uses officialNames for display and backfills saved trade names from holdings without leaking to the screen', () => {
+    const holdings = [{ code: '9902', name: '丁戊二號', qty: 10 }]
+    const officialNames = new Map([['2330', '台積電']])
+    const agg = buildTradeKnowledge({
+      today: '2026-12-24',
+      holdings,
+      officialNames,
+      aggregateOnly: true,
+    })
+    const normal = buildTradeKnowledge({
+      today: '2026-12-24',
+      holdings,
+      officialNames,
+    })
+    expect(resolveKnownTradeName('2330', agg)).toBe('台積電')
+    expect(resolveKnownTradeName('9902', agg)).toBe('')
+    const rows = [
+      { code: '9902', name: '9902' },
+      { code: '2330', name: '2330' },
+      { code: '9902', name: '本人打的' },
+      { code: '7777', name: '7777' },
+    ]
+    expect(withSavedTradeNames(rows, agg).map((r) => r.name)).toEqual([
+      '丁戊二號',
+      '台積電',
+      '本人打的',
+      '7777',
+    ])
+    expect(withSavedTradeNames(rows, normal)).toBe(rows)
   })
 })

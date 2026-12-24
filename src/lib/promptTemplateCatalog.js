@@ -1,4 +1,7 @@
 import { applyAccuracyGatePrompt } from './accuracyGate.js'
+import { collectPortfolioStockIdentities } from './aggregateOnlyView.js'
+import { filterAggregateOnlyEvents } from './eventUtils.js'
+import { isViewModeEnabled } from './viewModeContract.js'
 // TODO(W5): migrate to `selectDailyReportForSurface('prompt-template', ctx)`
 // from `./dailyReportSurfaceSelection.js`. The intent is defined and ready;
 // prompt builders are deferred until template-specific schema settles.
@@ -282,9 +285,11 @@ ${JSON.stringify(currentBrain)}
 export function buildWeeklyReportTemplate({
   portfolioName = '主組合',
   complianceMode = 'retail',
+  viewMode = '',
   today,
   holdings = [],
   watchlist = [],
+  tradeLog = [],
   analysisHistory = [],
   newsEvents = [],
   strategyBrain = null,
@@ -298,30 +303,43 @@ export function buildWeeklyReportTemplate({
   getHoldingReturnPct = () => 0,
   brainRuleSummary = (rule) => rule?.text || '',
 } = {}) {
-  const pastEvents = newsEvents.filter(isClosedEvent)
-  const pendingEvents = newsEvents.filter((event) => !isClosedEvent(event))
+  const showHoldingsRows = isViewModeEnabled(
+    'showHoldingsRows',
+    viewMode || (complianceMode === 'insider' ? 'insider-compressed' : 'retail')
+  )
+  const visibleNewsEvents = showHoldingsRows
+    ? newsEvents
+    : filterAggregateOnlyEvents(
+        newsEvents,
+        collectPortfolioStockIdentities({ holdings, watchlist, tradeLog })
+      )
+  const pastEvents = visibleNewsEvents.filter(isClosedEvent)
+  const pendingEvents = visibleNewsEvents.filter((event) => !isClosedEvent(event))
   const hits = pastEvents.filter((event) => event.correct === true).length
   const total = pastEvents.filter((event) => event.correct !== null).length
-  const latestAnalysis = selectLatestDailyReport({
-    history: analysisHistory,
-    requiredLevel: 'summary',
-  })
-
-  const holdingLines = holdings
-    .map((holding) =>
-      formatHoldingLine({
-        holding,
-        resolveHoldingPrice,
-        getHoldingUnrealizedPnl,
-        getHoldingReturnPct,
+  const latestAnalysis = showHoldingsRows
+    ? selectLatestDailyReport({
+        history: analysisHistory,
+        requiredLevel: 'summary',
       })
-    )
-    .join('\n')
+    : null
 
-  const recentAnalyses = analysisHistory
-    .slice(0, 7)
-    .map(formatRecentAnalysisLine)
-    .join('\n\n---\n\n')
+  const holdingLines = showHoldingsRows
+    ? holdings
+        .map((holding) =>
+          formatHoldingLine({
+            holding,
+            resolveHoldingPrice,
+            getHoldingUnrealizedPnl,
+            getHoldingReturnPct,
+          })
+        )
+        .join('\n')
+    : '這個組合只看合計，不列個股明細。'
+
+  const recentAnalyses = showHoldingsRows
+    ? analysisHistory.slice(0, 7).map(formatRecentAnalysisLine).join('\n\n---\n\n')
+    : '這個組合只看合計，不列收盤分析內容。'
 
   const eventLines = pastEvents
     .map(
@@ -340,7 +358,9 @@ export function buildWeeklyReportTemplate({
     )
     .join('\n')
 
-  const brainSection = buildWeeklyReportBrainSection(strategyBrain, brainRuleSummary)
+  const brainSection = showHoldingsRows
+    ? buildWeeklyReportBrainSection(strategyBrain, brainRuleSummary)
+    : ''
   // SWEEP-41 (missing-price boundary): when EVERY holding is unpriced, market value / P&L /
   // return are unknown, not zero — mirror weeklyPdfBuilder's allMissing guard (self-count via
   // isMissingPriceLike so no aggregate plumbing is needed) so the header + narrative never
@@ -380,7 +400,9 @@ export function buildWeeklyReportTemplate({
         ? `最近一次收盤分析的主線是：${latestAnalysis.aiInsight.slice(0, 90)}${
             latestAnalysis.aiInsight.length > 90 ? '...' : ''
           }`
-        : '最近沒有可引用的收盤分析摘要，請用持倉 / 事件 / 規則三段式重建週報主線。',
+        : showHoldingsRows
+          ? '最近沒有可引用的收盤分析摘要，請用持倉 / 事件 / 規則三段式重建週報主線。'
+          : '這個組合只看合計，收盤分析內容不列進來。',
   ]
   const insiderSection =
     complianceMode === 'insider'
@@ -422,7 +444,7 @@ ${narrativeLines.map((line, index) => `${index + 1}. ${line}`).join('\n')}
 ${holdingLines}
 
 ## 觀察股
-${watchlist.length > 0 ? watchlist.map(formatWatchlistLine).filter(Boolean).join('\n') || '無' : '無'}
+${!showHoldingsRows ? '這個組合只看合計，不列觀察股明細。' : watchlist.length > 0 ? watchlist.map(formatWatchlistLine).filter(Boolean).join('\n') || '無' : '無'}
 
 ## 事件預測紀錄
 已結束（${pastEvents.length} 筆，其中 ${total} 筆已驗證）：

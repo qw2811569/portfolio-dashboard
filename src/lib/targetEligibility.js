@@ -1,6 +1,6 @@
 // @ts-check
 import { isSkippedTargetPriceInstrumentType } from './instrumentTypes.js'
-import { toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber } from './numericUtils.js'
 import { calendarDaysBetween, formatTaipeiDate } from './datetime.js'
 import { computeFreshnessGrade, TARGETS_FRESHNESS_THRESHOLDS } from './dateUtils.js'
 
@@ -30,7 +30,7 @@ function text(value) {
 }
 /** @param {unknown} value */
 function positive(value) {
-  const n = toNullableNumber(value)
+  const n = parseFormattedNumber(value)
   return n != null && n > 0 ? n : null
 }
 
@@ -279,10 +279,74 @@ export function formatTargetReportDay(day) {
 }
 
 /** @param {any} consensus */
+function isStatisticConsensus(consensus) {
+  return consensus?.source === 'aggregate' || consensus?.evidenceKind === 'verified-statistic'
+}
+
+/** @param {any} consensus */
+export function targetConsensusLabel(consensus) {
+  if (!isStatisticConsensus(consensus)) return ''
+  const stat =
+    consensus?.statistic && typeof consensus.statistic === 'object'
+      ? consensus.statistic
+      : consensus
+  const hasMean = positive(stat?.avgTarget) != null || positive(stat?.meanTarget) != null
+  return hasMean ? '機構統計平均' : '機構統計中位數'
+}
+
+/** @param {any} consensus */
 export function targetCompositionLabel(consensus) {
-  return consensus?.ownerAttestedFirmCount > 0
-    ? `含本人登錄 ${consensus.ownerAttestedFirmCount} 家`
-    : ''
+  if (consensus?.ownerAttestedFirmCount > 0) {
+    return `含本人登錄 ${consensus.ownerAttestedFirmCount} 家`
+  }
+  if (isStatisticConsensus(consensus)) {
+    const stat =
+      consensus?.statistic && typeof consensus.statistic === 'object'
+        ? consensus.statistic
+        : consensus
+    const day = formatTargetReportDay(consensus?.latestTargetDate ?? stat?.date ?? stat?.rateDate)
+    const count = positive(
+      consensus?.coverageCount ??
+        consensus?.count ??
+        stat?.count ??
+        stat?.firmsCount ??
+        stat?.numEst
+    )
+    return [day ? `統計截至 ${day}` : '', count != null ? `${Math.round(count)} 家` : '']
+      .filter(Boolean)
+      .join('，')
+  }
+  return ''
+}
+
+/** @param {any} [aggregate] @param {string} [fallbackSource] */
+export function formatStatisticSourceLabel(aggregate = null, fallbackSource = '') {
+  const channel = String(aggregate?.provenance?.ingestionChannel || '')
+    .trim()
+    .toLowerCase()
+  const rawUrl = String(aggregate?.sourceUrl || aggregate?.url || aggregate?.source || '').trim()
+  const fallback = String(fallbackSource || '')
+    .trim()
+    .toLowerCase()
+  if (channel === 'cnyes' || /cnyes/i.test(rawUrl) || fallback === 'cnyes') return '鉅亨網'
+  return rawUrl || '來源未提供'
+}
+
+/** @param {unknown} value @param {string | Date | null} [today] */
+export function isFutureTargetReportDay(value, today = null) {
+  const date = parseTargetReportDay(value)
+  const day = clockDay(today)
+  return Boolean(date && day && date > day)
+}
+
+/** @param {unknown} value */
+export function formatStatisticNumber(value) {
+  const n = parseFormattedNumber(value)
+  if (n == null) return ''
+  return n.toLocaleString('zh-TW', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: Number.isInteger(n) ? 0 : 2,
+  })
 }
 
 /** @param {any} [dossier] @param {{today?: string | Date | null, consensus?: any}} [options] */
@@ -296,15 +360,34 @@ export function summarizeTargetReadForPrompt(
       `${item.firm || '券商未確認'} ${item.value ?? '數值無效'}（${item.eligible ? `本人登錄 evidenceKind=owner-attested 報告日 ${formatTargetReportDay(item.date)}` : item.dateStatus === 'conflict' ? '同日報告數值衝突，待釐清，僅供參考，不可計算距離' : '報告日期不明，僅供參考，不可計算距離'}；${item.source || '來源未提供'}）`
   )
   const ownerAttestedFirmCount = consensus?.ownerAttestedFirmCount ?? 0
+  const summary =
+    ownerAttestedFirmCount > 0
+      ? `含本人登錄 ${ownerAttestedFirmCount} 家`
+      : consensus && isStatisticConsensus(consensus)
+        ? [
+            `${targetConsensusLabel(consensus)} ${formatStatisticNumber(consensus.avgTarget)} 元`,
+            targetCompositionLabel(consensus),
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : consensus
+          ? '可核對的統計來源'
+          : state.aggregate
+            ? [
+                `${targetConsensusLabel(state.aggregate)} ${formatStatisticNumber(state.aggregate.value)} 元`,
+                targetCompositionLabel(state.aggregate),
+                state.aggregate.ageDays != null && state.aggregate.ageDays > 90
+                  ? '已過 90 天，只供參考'
+                  : '',
+              ]
+                .filter(Boolean)
+                .join(' · ')
+            : '目前無可核對的券商共識'
   return [
     `targetPresence=${state.targetPresence}`,
     `freshness=${state.freshness}`,
     `ownerAttestedFirmCount=${ownerAttestedFirmCount}`,
-    ownerAttestedFirmCount
-      ? `含本人登錄 ${ownerAttestedFirmCount} 家`
-      : consensus
-        ? '可核對的統計來源'
-        : '目前無可核對的券商共識',
+    summary,
     ...rows,
   ].join('；')
 }

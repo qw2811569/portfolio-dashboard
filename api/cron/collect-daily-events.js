@@ -1,6 +1,27 @@
-import { collectFullCalendarEvents, dedupeCalendarEvents } from '../event-calendar.js'
+import {
+  collectFullCalendarEvents,
+  dedupeCalendarEvents,
+  extractMeetingMentionsFromNewsRows,
+  isEtfCode,
+  isWarrantCode,
+} from '../event-calendar.js'
+import {
+  MEETING_BACKFILL_DAYS,
+  MEETING_LOOKAHEAD_DAYS,
+  MEETING_RETENTION_PAST_DAYS,
+  buildDatesToQueryForCode,
+  evaluateMeetingMentions,
+  getMeetingKind,
+  getMeetingStockCode,
+  hasPersistedMeetingMentions,
+  mergeMeetingMentions,
+  normalizeMeetingDateKey,
+  projectMeetingsFromMentions,
+  readMeetingMentions,
+  readMeetingNewsCursorByCode,
+} from '../_lib/daily-event-meetings.js'
 import { queryFinMindDataset } from '../_lib/finmind-governor.js'
-import { writeDailyEventsSnapshot } from '../_lib/daily-events-store.js'
+import { readDailyEventsSnapshot, writeDailyEventsSnapshot } from '../_lib/daily-events-store.js'
 import { readLastSuccess, writeLastSuccess } from '../_lib/last-success-store.js'
 import { dedupeTrackedStocks, loadTrackedStocksWithFallback } from '../_lib/tracked-stocks.js'
 import { shouldFetchNewsForInstrument } from './collect-news.js'
@@ -21,12 +42,15 @@ import {
   FINMIND_MAINTENANCE_LABEL,
   FINMIND_MAINTENANCE_REASON,
   isFinMindMaintenanceError,
+  isFinMindMaintenanceWindow,
 } from '../_lib/finmind-maintenance.js'
 
 const LOOKAHEAD_DAYS = 30
+const MEETING_FETCH_CONCURRENCY = 4
 // F-#133: per-VM cross-process lock for the daily-events collection.
+// Matches scripts/cron/schedule.mjs limitMinutes: 15.
 const CRON_LOCK_NAME = 'collect-daily-events'
-const CRON_LOCK_TTL_MS = 10 * 60 * 1000
+const CRON_LOCK_TTL_MS = 15 * 60 * 1000
 const NO_TRACKED_STOCKS_REASON = 'no_tracked_stocks'
 
 function getCronSecret() {
@@ -44,18 +68,67 @@ function parseStockCodes() {
     .filter(Boolean)
 }
 
+export { isEtfCode }
+
 /**
- * Same roster as collect-news and the other daily jobs: holdings plus tracked stocks of the active
- * portfolios. EVENT_COLLECTION_CODES stays as an explicit override. The seed fallback is off: a
+ * @param {string | { code?: string, type?: string }} [instrument]
+ * @returns {boolean}
+ */
+export function isWarrantInstrument(instrument = {}) {
+  if (typeof instrument === 'string') {
+    return isWarrantCode(instrument)
+  }
+  const type = String(instrument?.type || '').trim()
+  if (type === '權證' || type === '權証') return true
+  return isWarrantCode(instrument?.code)
+}
+
+/**
+ * Dividend / corporate-action roster: stocks and ETFs (excludes warrants only).
+ * @param {string | { code?: string, type?: string }} [instrument]
+ * @returns {boolean}
+ */
+export function shouldCollectDividendForInstrument(instrument = {}) {
+  return !isWarrantInstrument(instrument)
+}
+
+/**
+ * Meeting-news roster: stocks only (excludes warrants and ETFs, matching collect-news).
+ * @param {string | { code?: string, type?: string }} [instrument]
+ * @returns {boolean}
+ */
+export function shouldCollectMeetingNewsForInstrument(instrument = {}) {
+  const code = typeof instrument === 'string' ? instrument : instrument?.code
+  if (isWarrantInstrument(instrument)) return false
+  if (isEtfCode(code)) return false
+  return shouldFetchNewsForInstrument(
+    typeof instrument === 'string' ? { type: '股票' } : instrument
+  )
+}
+
+/**
+ * Build dividend (stocks + ETFs, no warrants) and meeting-news (stocks only) rosters.
+ * EVENT_COLLECTION_CODES stays as an explicit override. The seed fallback is off: a
  * missing roster must fail the run, not collect events for demo stocks.
  */
-async function loadEventStockCodes() {
+async function loadEventStockRoster() {
   const configured = parseStockCodes()
-  if (configured.length > 0) return configured
+  if (configured.length > 0) {
+    return {
+      dividendStockCodes: configured.filter(shouldCollectDividendForInstrument),
+      newsStockCodes: configured.filter(shouldCollectMeetingNewsForInstrument),
+    }
+  }
   const { trackedStocks } = await loadTrackedStocksWithFallback({ allowSeedDataFallback: false })
-  return dedupeTrackedStocks(trackedStocks)
-    .filter(shouldFetchNewsForInstrument)
-    .map((stock) => stock.code)
+  const deduped = dedupeTrackedStocks(trackedStocks)
+  return {
+    dividendStockCodes: deduped
+      .filter(shouldCollectDividendForInstrument)
+      .map((stock) => stock.code),
+    newsStockCodes: deduped
+      .filter(shouldCollectMeetingNewsForInstrument)
+      .map((stock) => stock.code),
+  }
 }
 
 function generateFixedEvents(today, rangeDays) {
@@ -159,6 +232,127 @@ export async function fetchFinMindNewsEvents(
   return events
 }
 
+export async function collectDailyMeetingEvents(
+  stockCodes = [],
+  {
+    today = new Date(),
+    previousSnapshot = null,
+    qualityMode = readNewsSourceQualityMode(process.env),
+    stats = null,
+    concurrency = MEETING_FETCH_CONCURRENCY,
+  } = {}
+) {
+  const todayKey = formatDateForFinMind(today)
+  const hasMentions = hasPersistedMeetingMentions(previousSnapshot)
+  const nextCursorByCode = hasMentions ? readMeetingNewsCursorByCode(previousSnapshot) : {}
+  const previousMentions = hasMentions ? readMeetingMentions(previousSnapshot) : []
+
+  if (stats) {
+    stats.attempted = stockCodes.length
+    stats.failed = 0
+    stats.maintenance = 0
+    stats.resumeAt = null
+    stats.requests = 0
+  }
+
+  if (stockCodes.length === 0) {
+    const { events: carried, retainedMentions } = evaluateMeetingMentions(previousMentions, {
+      todayKey,
+      retainPastDays: MEETING_RETENTION_PAST_DAYS,
+      lookaheadDays: MEETING_LOOKAHEAD_DAYS,
+    })
+    return {
+      events: carried,
+      mentions: retainedMentions,
+      freshCount: 0,
+      carriedForwardCount: carried.length,
+      cursorByCode: nextCursorByCode,
+    }
+  }
+
+  const jobs = stockCodes.map((code) => ({
+    code,
+    dates: buildDatesToQueryForCode(nextCursorByCode[code], todayKey, MEETING_BACKFILL_DAYS),
+  }))
+  const failedCodes = new Set()
+  const maintenanceCodes = new Set()
+  const freshMentions = []
+  let cursor = 0
+
+  const worker = async () => {
+    while (cursor < jobs.length) {
+      const job = jobs[cursor]
+      cursor += 1
+      let stockFailed = false
+      let stockMaintenance = false
+      for (const dateKey of job.dates) {
+        if (stats) stats.requests += 1
+        try {
+          const rawRows = await queryFinMindDataset('news', {
+            code: job.code,
+            startDate: dateKey,
+            endDate: dateKey,
+            timeoutMs: 5000,
+          })
+          const mentions = extractMeetingMentionsFromNewsRows(rawRows, job.code, {
+            today,
+            qualityMode,
+          })
+          freshMentions.push(...mentions)
+        } catch (error) {
+          if (isFinMindMaintenanceError(error)) {
+            stockMaintenance = true
+            if (stats) {
+              stats.resumeAt = stats.resumeAt || error.resumeAt || null
+            }
+            break
+          }
+          stockFailed = true
+        }
+      }
+      if (stockMaintenance) {
+        maintenanceCodes.add(job.code)
+      } else if (stockFailed) {
+        failedCodes.add(job.code)
+      } else {
+        nextCursorByCode[job.code] = todayKey
+      }
+    }
+  }
+
+  const workerCount = Math.min(Math.max(1, Math.trunc(concurrency)), jobs.length)
+  await Promise.all(Array.from({ length: workerCount }, () => worker()))
+
+  if (stats) {
+    stats.failed = failedCodes.size
+    stats.maintenance = maintenanceCodes.size
+  }
+
+  const freshEvents = projectMeetingsFromMentions(freshMentions, {
+    todayKey,
+    retainPastDays: MEETING_RETENTION_PAST_DAYS,
+    lookaheadDays: MEETING_LOOKAHEAD_DAYS,
+  })
+  const combinedMentions = mergeMeetingMentions(previousMentions, freshMentions)
+  const { events: merged, retainedMentions } = evaluateMeetingMentions(combinedMentions, {
+    todayKey,
+    retainPastDays: MEETING_RETENTION_PAST_DAYS,
+    lookaheadDays: MEETING_LOOKAHEAD_DAYS,
+  })
+  const meetingKey = (event) =>
+    `${getMeetingStockCode(event)}:${getMeetingKind(event)}:${normalizeMeetingDateKey(event?.eventDate || event?.date)}`
+  const freshKeys = new Set(freshEvents.map(meetingKey))
+  const carriedForwardCount = merged.filter((event) => !freshKeys.has(meetingKey(event))).length
+
+  return {
+    events: merged,
+    mentions: retainedMentions,
+    freshCount: freshEvents.length,
+    carriedForwardCount,
+    cursorByCode: nextCursorByCode,
+  }
+}
+
 /**
  * Freshness-marker decision (pure, testable). The "fixed events are always produced" premise is FALSE —
  * generateFixedEvents can be empty on a quiet 30-day window and FinMind swallows its own errors to [].
@@ -254,7 +448,17 @@ export async function runDailyEventsJob(options = {}) {
   // lock so they serialize with the data they describe.
   return await withCronLock(CRON_LOCK_NAME, { ttlMs: CRON_LOCK_TTL_MS }, async () => {
     try {
-      const stockCodes = options.stockCodes ?? (await loadEventStockCodes())
+      const roster =
+        options.stockCodes !== undefined
+          ? {
+              dividendStockCodes: options.stockCodes.filter(shouldCollectDividendForInstrument),
+              newsStockCodes:
+                options.newsStockCodes ??
+                options.stockCodes.filter(shouldCollectMeetingNewsForInstrument),
+            }
+          : await loadEventStockRoster()
+      const stockCodes = roster.dividendStockCodes
+      const newsStockCodes = roster.newsStockCodes
       if (stockCodes.length === 0) {
         // An empty roster is a broken input, not a quiet day. Fail before any write, so the last good
         // snapshot survives and the marker shows the failure.
@@ -280,9 +484,43 @@ export async function runDailyEventsJob(options = {}) {
           },
         }
       }
+      const todayKey = formatDateForFinMind(today)
+      // Only a genuinely absent snapshot (null) means first run; read errors and malformed files
+      // must fail the job before any write — EXCEPT during FinMind's scheduled maintenance window,
+      // where nothing is written anyway and the job returns 200 deferred: true.
+      let previousSnapshot = null
+      let previousSnapshotError = null
+      try {
+        previousSnapshot =
+          options.previousSnapshot !== undefined
+            ? options.previousSnapshot
+            : await readDailyEventsSnapshot(blobToken ? { token: blobToken } : {})
+        if (
+          previousSnapshot !== null &&
+          (typeof previousSnapshot !== 'object' || Array.isArray(previousSnapshot))
+        ) {
+          previousSnapshotError = new Error('previous daily-events snapshot is malformed')
+          previousSnapshot = null
+        }
+      } catch (readError) {
+        previousSnapshotError = readError
+        previousSnapshot = null
+      }
+      const inMaintenanceWindow =
+        options.today !== undefined
+          ? isFinMindMaintenanceWindow(today)
+          : isFinMindMaintenanceWindow()
+      if (previousSnapshotError && !inMaintenanceWindow) {
+        throw previousSnapshotError
+      }
       const fixedEvents = generateFixedEvents(today, LOOKAHEAD_DAYS)
-      const finmindStats = { attempted: 0, failed: 0 }
-      const finmindEvents = await fetchFinMindNewsEvents(stockCodes, { stats: finmindStats })
+      const finmindStats = { attempted: 0, failed: 0, maintenance: 0, resumeAt: null, requests: 0 }
+      const meetingResult = await collectDailyMeetingEvents(newsStockCodes, {
+        today,
+        previousSnapshot,
+        stats: finmindStats,
+      })
+      const finmindEvents = meetingResult.events
       const geminiEvents = []
 
       // PD-8: when FinMind was refused by the maintenance window this run is incomplete, not failed: keep the
@@ -297,7 +535,8 @@ export async function runDailyEventsJob(options = {}) {
             finmindAttempted: finmindStats.attempted,
             finmindFailed: finmindStats.failed,
             fixedCount: fixedEvents.length,
-            finmindCount: finmindEvents.length,
+            finmindCount: meetingResult.freshCount,
+            finmindCarriedCount: previousSnapshotError ? null : meetingResult.carriedForwardCount,
             geminiCount: geminiEvents.length,
             total: dedupeCalendarEvents([...fixedEvents, ...finmindEvents]).length,
             generatedAt: new Date().toISOString(),
@@ -308,6 +547,10 @@ export async function runDailyEventsJob(options = {}) {
             },
           },
         }
+      }
+
+      if (previousSnapshotError) {
+        throw previousSnapshotError
       }
 
       const calendarBundle =
@@ -334,8 +577,8 @@ export async function runDailyEventsJob(options = {}) {
       const otherFixedCount = fixedEvents.length - holidayCount
       const uncoveredHolidayYears = findUncoveredHolidayYears(today, LOOKAHEAD_DAYS)
       const finmindNewsStatus = {
-        status: finmindStats.failed > 0 ? 'failed' : finmindEvents.length > 0 ? 'ok' : 'empty',
-        count: finmindEvents.length,
+        status: finmindStats.failed > 0 ? 'failed' : meetingResult.freshCount > 0 ? 'ok' : 'empty',
+        count: meetingResult.freshCount,
         label: EVENT_SOURCE_LABELS['finmind-news'] || 'FinMind 新聞',
         ...(finmindStats.failed > 0
           ? {
@@ -384,22 +627,31 @@ export async function runDailyEventsJob(options = {}) {
         generatedAt: new Date().toISOString(),
         lookaheadDays: LOOKAHEAD_DAYS,
         stockCodes,
+        meetingNewsCursorByCode: meetingResult.cursorByCode,
+        meetingMentions: meetingResult.mentions,
         sources,
         sourceStatus,
         stats: {
           stockCount: stockCodes.length,
+          newsStockCount: newsStockCodes.length,
           finmindAttempted: finmindStats.attempted,
           finmindFailed: finmindStats.failed,
           fixedCount: fixedEvents.length,
-          finmindCount: finmindEvents.length,
+          finmindCount: meetingResult.freshCount,
+          finmindCarriedCount: meetingResult.carriedForwardCount,
           geminiCount: geminiEvents.length,
           total: events.length,
         },
         events,
       }
 
+      // Carried-forward meetings are retained in the snapshot, but must not make
+      // a total fresh-fetch outage look like a productive run.
+      const freshEventCount =
+        dedupeCalendarEvents([...fixedEvents, ...(calendarBundle.events || []), ...geminiEvents])
+          .length + meetingResult.freshCount
       const outcome = resolveDailyEventsCronOutcome({
-        eventCount: events.length,
+        eventCount: freshEventCount,
         finmindAttempted: finmindStats.attempted,
         finmindFailed: finmindStats.failed,
         sourceStatus,

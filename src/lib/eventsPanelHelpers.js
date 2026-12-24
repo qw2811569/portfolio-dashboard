@@ -332,3 +332,50 @@ export function formatDividendSummary(event) {
   if (labels.length > 0) return labels.join(' · ')
   return event?.detail || '持股當日價格會依參考價調整。'
 }
+
+/** @typedef {{ id: string | number | null, title: string }} FocusedEventTarget */
+
+/** @type {FocusedEventTarget | null} */
+let pendingCmdkEventFocus = null
+
+/** @param {FocusedEventTarget | null} target */
+export function setPendingCmdkEventFocus(target) {
+  if (!target) {
+    pendingCmdkEventFocus = null
+    return
+  }
+  const hasId = target.id != null && String(target.id).trim() !== ''
+  const title = String(target.title || '').trim()
+  pendingCmdkEventFocus = hasId || title ? { id: hasId ? target.id : null, title } : null
+}
+
+/** @returns {FocusedEventTarget | null} */
+export function peekPendingCmdkEventFocus() {
+  return pendingCmdkEventFocus
+}
+
+/** @returns {FocusedEventTarget | null} */
+export function consumePendingCmdkEventFocus() {
+  const current = pendingCmdkEventFocus
+  pendingCmdkEventFocus = null
+  return current
+}
+
+/**
+ * Match a rendered event against a CmdK focus target.
+ * When the target carries an `id`, match strictly by `id` (never fall back to title,
+ * so duplicate-titled events like two 「營收公布」 entries never highlight together).
+ *
+ * @param {*} event
+ * @param {FocusedEventTarget | null} target
+ * @returns {boolean}
+ */
+export function matchesFocusedEventTarget(event, target) {
+  if (!target || !event) return false
+  if (target.id != null && String(target.id).trim() !== '') {
+    return event.id != null && String(event.id) === String(target.id)
+  }
+  const targetTitle = String(target.title || '').trim()
+  const eventTitle = String(event.label || event.title || '').trim()
+  return Boolean(targetTitle && eventTitle && eventTitle === targetTitle)
+}

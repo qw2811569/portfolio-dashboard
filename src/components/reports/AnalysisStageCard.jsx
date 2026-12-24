@@ -61,7 +61,9 @@ export function AnalysisStageCard({ report }) {
         'div',
         // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
         { style: { fontSize: 11, color: C.textMute, marginTop: 4, lineHeight: 1.7 } },
-        `${pendingLabelPrefix}：${pendingLabelCodes.slice(0, 5).join('、')}${pendingLabelCodes.length > 5 ? '…' : ''}`
+        report.aggregateOnlyRedacted
+          ? `${pendingLabelPrefix}：${pendingLabelCodes.length} 檔`
+          : `${pendingLabelPrefix}：${pendingLabelCodes.slice(0, 5).join('、')}${pendingLabelCodes.length > 5 ? '…' : ''}`
       ),
     report.rerunReason === 'finmind-confirmed' &&
       h(

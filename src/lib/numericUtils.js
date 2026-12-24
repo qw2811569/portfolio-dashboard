@@ -41,6 +41,37 @@ export function toNullableNumber(value) {
   return Number.isFinite(value) ? value : null
 }
 
+const FORMATTED_NUMBER_PATTERN = /^[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)$/
+
+/** @param {string} raw */
+function normalizeFullwidthNumberText(raw) {
+  return raw
+    .replace(/[\uFF10-\uFF19]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .replace(/\uFF0C/g, ',')
+    .replace(/\uFF0E/g, '.')
+    .replace(/\uFF0B/g, '+')
+    .replace(/\uFF0D/g, '-')
+}
+
+/**
+ * Parse numbers carrying ASCII/fullwidth digits and valid thousand-separator commas
+ * (`1,000`, `１０００`, `１，０８０．５`). Rejects booleans, objects, arrays, null,
+ * empty strings, dashes, percents (`12%`), malformed commas (`1,2`, `1,,000`),
+ * NaN, and Infinity by returning `null`. Delegates to `toNullableNumber` (zero raw `Number()`).
+ *
+ * @param {unknown} value
+ * @returns {number | null}
+ */
+export function parseFormattedNumber(value) {
+  if (typeof value === 'number') return toNullableNumber(value)
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  const normalized = normalizeFullwidthNumberText(trimmed)
+  if (!FORMATTED_NUMBER_PATTERN.test(normalized)) return null
+  return toNullableNumber(normalized.replace(/,/g, ''))
+}
+
 /**
  * Audit Phase 1 R4 (Codex R3 P1) — exported boolean-checking predicate
  * for downstream code that needs to filter array rows or guard inline

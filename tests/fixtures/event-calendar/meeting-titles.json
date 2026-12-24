@@ -630,7 +630,8 @@
       "title": "台積電3/10召開股東臨時會",
       "truth": "2027-03-10",
       "conference": null,
-      "shareholder": "2027-03-10",
+      "shareholder": null,
+      "shareholderExtraordinary": "2027-03-10",
       "rule": "must"
     },
     {

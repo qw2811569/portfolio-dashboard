@@ -253,7 +253,10 @@ export function resolveOperationalTarget(
     source: 'broker',
     asOf,
     currentPrice: consensus.currentPrice,
-    upperBound: bound('upperBound') ?? bound('highTarget') ?? consensus.avgTarget,
+    upperBound:
+      consensus.source === 'aggregate'
+        ? null
+        : (bound('upperBound') ?? bound('highTarget') ?? consensus.avgTarget),
     lowerBound: bound('lowerBound'),
     consensus,
   }

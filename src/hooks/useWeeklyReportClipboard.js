@@ -5,6 +5,7 @@ import { APP_TOAST_MESSAGES } from '../lib/appMessages.js'
 import { displayPortfolioName } from '../lib/portfolioDisplay.js'
 import { buildWeeklyReportFilename } from '../lib/weeklyReportExport.js'
 import { formatTaipeiDate } from '../lib/datetime.js'
+import { resolveViewMode } from '../lib/viewModeContract.js'
 import {
   certifyClosePriceResponse,
   buildWeeklyExportViewModel,
@@ -69,6 +70,7 @@ export function useWeeklyReportClipboard({
   portfolios = [],
   holdings = [],
   watchlist = [],
+  tradeLog = [],
   analysisHistory = [],
   newsEvents = [],
   strategyBrain = null,
@@ -117,15 +119,21 @@ export function useWeeklyReportClipboard({
     const portfolio = (Array.isArray(portfolios) ? portfolios : []).find(
       (item) => item?.id === activePortfolioId
     )
+    const viewMode = resolveViewMode({ portfolio: portfolio || { id: activePortfolioId } })
+    const rawComplianceMode = String(
+      portfolio?.compliance_mode || portfolio?.complianceMode || 'retail'
+    )
+      .trim()
+      .toLowerCase()
     const frozen = copyInput({
       activePortfolioId,
       portfolio,
       portfolioName: displayPortfolioName(portfolio || { id: activePortfolioId }),
-      complianceMode: String(portfolio?.compliance_mode || portfolio?.complianceMode || 'retail')
-        .trim()
-        .toLowerCase(),
+      viewMode,
+      complianceMode: viewMode === 'insider-compressed' ? 'insider' : rawComplianceMode,
       holdings,
       watchlist,
+      tradeLog,
       analysisHistory,
       newsEvents,
       strategyBrain,
@@ -147,6 +155,7 @@ export function useWeeklyReportClipboard({
     portfolios,
     holdings,
     watchlist,
+    tradeLog,
     analysisHistory,
     newsEvents,
     strategyBrain,

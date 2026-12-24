@@ -1,4 +1,5 @@
-import { PORTFOLIO_ALIAS_TO_SUFFIX } from '../constants.js'
+import { OWNER_PORTFOLIO_ID, PORTFOLIO_ALIAS_TO_SUFFIX } from '../constants.js'
+import { stripLegacySampleWatchlist } from './portfolioListsMerge.js'
 import { normalizeWatchlist } from './watchlistUtils.js'
 
 export const WATCHLIST_SYNC_CHANNEL = 'portfolio-watchlist-sync-v1'
@@ -40,7 +41,10 @@ export function getWatchlistStorageKey(portfolioId) {
 export function readStoredWatchlist(portfolioId) {
   const storageKey = getWatchlistStorageKey(portfolioId)
   if (!storageKey) return []
-  return normalizeWatchlist(readWatchlistStorageValue(storageKey))
+  const rows = normalizeWatchlist(readWatchlistStorageValue(storageKey))
+  return String(portfolioId || '').trim() === OWNER_PORTFOLIO_ID
+    ? stripLegacySampleWatchlist(rows)
+    : rows
 }
 
 export function broadcastWatchlistSync({ portfolioId, watchlist }) {

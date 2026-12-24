@@ -1,6 +1,7 @@
 // @ts-check
 import { todayStorageDate } from './datetime.js'
 import { getEventStockCodes } from './eventUtils.js'
+import { nextStamp } from './portfolioListsMerge.js'
 
 /**
  * Pure helper for Charter P5 #2 / SA §6.12 line 303:
@@ -488,7 +489,7 @@ export function computeThesisEventReviewPatch({ theses = [], event, snapshot = {
       ...thesis,
       pillars: workingPillars,
       updateLog: nextUpdateLog,
-      updatedAt: new Date().toISOString(),
+      updatedAt: nextStamp(Date.now(), thesis?.updatedAt),
     }
   })
 

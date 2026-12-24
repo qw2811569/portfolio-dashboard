@@ -469,3 +469,70 @@ it.each([
     expect(String(confirmMarker?.reason || '')).not.toMatch(/2330|1000|\//)
   }
 )
+
+it.each([
+  ['1 of 4 missing', '2454', 'collect-close 2026-12-14 completed (1 檔今天沒有收盤價)', 1],
+  ['all 4 on-date', null, 'collect-close 2026-12-14 completed', undefined],
+])(
+  'collect-close runCron report and receipt (%s)',
+  async (_label, offDateCode, expectedReport, expectedMissingCount) => {
+    const day = '2026-12-14'
+    const prevDay = '2026-12-11'
+    const codes = ['2330', '2317', '2454', '2308']
+    const { buildTrackedStocksSnapshot, writeTrackedStocksSnapshot } =
+      await import('../../api/_lib/tracked-stocks.js')
+
+    vi.stubEnv('WORKSPACE_ROOT', root)
+    vi.stubEnv('HOLDINGS_EVIDENCE_DATA_DIR', '')
+    vi.stubEnv('SHIOAJI_COLLECTOR_PYTHON', path.join(root, 'collector'))
+
+    const holdings = codes.map((code) => ({ code, name: `Stock${code}`, qty: 1000, cost: 100 }))
+    fs.writeFileSync(path.join(root, 'holdings.json'), JSON.stringify(holdings), 'utf8')
+    await writeTrackedStocksSnapshot(
+      'me',
+      buildTrackedStocksSnapshot({
+        portfolioId: 'me',
+        stocks: codes.map((code) => ({ code, name: `Stock${code}`, type: '股票' })),
+        now: monday,
+      })
+    )
+
+    const payload = {
+      date: day,
+      asOf: `${day}T13:30:00+08:00`,
+      prices: Object.fromEntries(
+        codes.map((code) => [
+          code,
+          {
+            close: 100,
+            ts: code === offDateCode ? `${prevDay}T13:30:00+08:00` : `${day}T13:30:00+08:00`,
+            exchange: 'TSE',
+          },
+        ])
+      ),
+      errors: [],
+    }
+    fs.writeFileSync(
+      path.join(root, 'collector'),
+      `#!/bin/sh\necho '${JSON.stringify(payload)}'\n`,
+      { mode: 0o700 }
+    )
+
+    const reports = []
+    expect(await runCron(['collect-close'], { now: monday, report: (l) => reports.push(l) })).toBe(
+      0
+    )
+    expect(reports).toEqual([expectedReport])
+
+    const receipt = JSON.parse(
+      fs.readFileSync(path.join(root, 'cron-runs', 'collect-close', `${day}.json`), 'utf8')
+    )
+    if (expectedMissingCount === undefined) {
+      expect(Object.hasOwn(receipt, 'missingCloseCount')).toBe(false)
+    } else {
+      expect(receipt.missingCloseCount).toBe(expectedMissingCount)
+    }
+    const serialized = JSON.stringify(receipt) + reports.join('\n')
+    for (const code of codes) expect(serialized).not.toContain(code)
+  }
+)

@@ -172,4 +172,26 @@ describe('twsePublicAdapter', () => {
       changePct: null,
     })
   })
+
+  it('parses comma-formatted TWSE quote prices and volumes and skips unreadable rows', async () => {
+    vi.stubGlobal('fetch', async () => ({
+      ok: true,
+      async json() {
+        return {
+          msgArray: [
+            { c: '9901', z: '1,080', y: '1,050', v: '1,234' },
+            { c: '9902', z: '—', y: '—', v: '—' },
+          ],
+        }
+      },
+    }))
+    const quotes = await fetchQuotes(['9901', '9902'])
+    expect(quotes['9901']).toEqual({
+      price: 1080,
+      change: 30,
+      changePct: (30 / 1050) * 100,
+      volume: 1234,
+    })
+    expect(quotes['9902']).toBeUndefined()
+  })
 })

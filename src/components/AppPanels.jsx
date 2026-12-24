@@ -228,6 +228,7 @@ export default function AppPanels({
     // Pass the route fallback flag too so the §1 kicker can render the 停在前一交易日
     // marker on a cold-start walk-back (deep-scan R4), matching news/overview.
     asOfIsFallback: data?.research?.asOfIsFallback ?? false,
+    viewMode: data?.research?.viewMode ?? 'retail',
   }
   const tradeProps = { ...data.trade, ...actions.trade }
   const logProps = { ...data.log, ...actions.log }

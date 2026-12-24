@@ -2,6 +2,7 @@
 import { createElement as h } from 'react'
 import { C, alpha } from '../../theme.js'
 import { resolveTone } from '../../lib/toneResolver.js'
+import { formatMeetingChangeNoticeParts } from '../../lib/meetingChangeNotice.js'
 import { toNullableNumber, roundForSignedDisplay } from '../../lib/numericUtils.js'
 import {
   getWatchlistPriceSourceLabel,
@@ -28,6 +29,7 @@ export function WatchlistRow({
   item,
   index,
   relatedEvents,
+  eventsChecked = false,
   hits,
   misses,
   pendingCount,
@@ -430,7 +432,7 @@ export function WatchlistRow({
                   padding: '8px 0',
                 },
               },
-              '尚無相關事件預測紀錄'
+              eventsChecked ? '尚無相關事件預測紀錄' : '還沒有查事件'
             )
           : h(
               'div',
@@ -476,8 +478,9 @@ export function WatchlistRow({
                     )
                 )
               ),
-              relatedEvents.map((e) =>
-                h(
+              relatedEvents.map((e) => {
+                const changeNotice = formatMeetingChangeNoticeParts(e?.meetingChangeNotice)
+                return h(
                   'div',
                   {
                     key: e.id,
@@ -501,8 +504,37 @@ export function WatchlistRow({
                         { style: { fontSize: 11, fontWeight: 500, color: C.text } },
                         e.title
                       ),
-                      // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
-                      h('div', { style: { fontSize: 11, color: C.textMute, marginTop: 4 } }, e.date)
+                      h(
+                        'div',
+                        // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                        { style: { fontSize: 11, color: C.textMute, marginTop: 4 } },
+                        e.date
+                      ),
+                      changeNotice
+                        ? h(
+                            'div',
+                            {
+                              className: 'event-card-change-notice',
+                              'data-testid': 'watchlist-event-change-notice',
+                              role: 'note',
+                            },
+                            changeNotice.prefix,
+                            changeNotice.href
+                              ? h(
+                                  'a',
+                                  {
+                                    href: changeNotice.href,
+                                    target: '_blank',
+                                    rel: 'noopener noreferrer',
+                                    className: 'event-card-change-notice-link',
+                                    onClick: (ev) => ev.stopPropagation(),
+                                  },
+                                  changeNotice.titleText
+                                )
+                              : changeNotice.titleText,
+                            changeNotice.suffix
+                          )
+                        : null
                     ),
                     h(
                       'div',
@@ -653,7 +685,7 @@ export function WatchlistRow({
                       `教訓：${e.lessons}`
                     )
                 )
-              )
+              })
             )
       )
   )

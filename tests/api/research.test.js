@@ -910,4 +910,51 @@ describe('api/research', () => {
     expect(prompt).toContain('成本：0.335')
     expect(prompt).not.toContain('成本 0.3 ')
   })
+
+  it('C-fix-7 #4b: 3-round research round-2 prompt prints 股數 讀不到 for unreadable holding qty', async () => {
+    process.env.VERCEL_ENV = 'production'
+    process.env.BRIDGE_INTERNAL_TOKEN = 'research-test-token'
+    callAiText
+      .mockResolvedValueOnce('round1 基本面')
+      .mockResolvedValueOnce('round2 風險')
+      .mockResolvedValueOnce('round3 結論')
+
+    const req = {
+      method: 'POST',
+      headers: { authorization: 'Bearer research-test-token' },
+      body: {
+        mode: 'single',
+        target: {
+          code: '9901',
+          name: '測試甲',
+          price: 100,
+          cost: 90,
+          qty: '—',
+          pnl: null,
+          pct: null,
+        },
+        holdings: [{ code: '9901', name: '測試甲', price: 100, cost: 90, qty: '—' }],
+        holdingDossiers: [
+          {
+            code: '9901',
+            name: '測試甲',
+            position: { type: '股票', price: 100, cost: 90, qty: '—', pct: null },
+          },
+        ],
+        persist: false,
+      },
+    }
+    const res = createMockResponse()
+    await handler(req, res)
+
+    expect(res.statusCode).toBe(200)
+    expect(callAiText).toHaveBeenCalledTimes(3)
+    const round2Prompt = String(callAiText.mock.calls[1]?.[0]?.user || '')
+    expect(round2Prompt).toContain('現有持倉：9901 股數 讀不到，')
+    expect(round2Prompt).toContain('損益：股數讀不到，無法計算')
+    expect(round2Prompt).not.toContain('持有 ?股')
+    expect(round2Prompt).not.toContain('持有 —股')
+    expect(round2Prompt).not.toContain('股數 0')
+    expect(round2Prompt).not.toContain('+—%')
+  })
 })

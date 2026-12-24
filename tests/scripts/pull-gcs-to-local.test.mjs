@@ -231,6 +231,7 @@ it('covers every registered keyspace with a routed object and a local file', asy
     'holdings-price-index-shadow/portfolios/sample/head.json',
     'events.json',
     'holdings.json',
+    'portfolio-lists/me.json',
     'portfolios/sample/snapshots/2025-01-01.json',
     'research-index.json',
     'silent-drop-log/2025-01/2025-01-01.json',

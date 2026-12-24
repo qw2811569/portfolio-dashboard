@@ -98,10 +98,17 @@ function mergeSourceStatusEntry(prevEntry, nextEntry, sourceKey = '') {
         ? `failed:${failedCount}/${totalCount}`
         : failedSource.reason || ''
       : ''
+    const prevSnapshotFailed = toNullableNumber(prevEntry.snapshotFailedCount)
+    const nextSnapshotFailed = toNullableNumber(nextEntry.snapshotFailedCount)
+    const mergedSnapshotFailed =
+      prevSnapshotFailed != null || nextSnapshotFailed != null
+        ? Math.max(prevSnapshotFailed ?? 0, nextSnapshotFailed ?? 0)
+        : null
     const {
       reason: _dropReason,
       failedCount: _dropFailed,
       totalCount: _dropTotal,
+      snapshotFailedCount: _dropSnapshotFailed,
       ...base
     } = winner
     return {
@@ -110,10 +117,20 @@ function mergeSourceStatusEntry(prevEntry, nextEntry, sourceKey = '') {
       ...(mergedReason ? { reason: mergedReason } : {}),
       ...(failedCount > 0 ? { failedCount } : {}),
       ...(totalCount > 0 ? { totalCount } : {}),
+      ...(mergedSnapshotFailed != null && mergedSnapshotFailed > 0
+        ? { snapshotFailedCount: mergedSnapshotFailed }
+        : {}),
     }
   }
-  if (prevRank > nextRank) return prevEntry
-  if (nextRank > prevRank) return nextEntry
+  const meetingsFromNews = Boolean(prevEntry.meetingsFromNews || nextEntry.meetingsFromNews)
+  if (prevRank > nextRank)
+    return meetingsFromNews && !prevEntry.meetingsFromNews
+      ? { ...prevEntry, meetingsFromNews: true }
+      : prevEntry
+  if (nextRank > prevRank)
+    return meetingsFromNews && !nextEntry.meetingsFromNews
+      ? { ...nextEntry, meetingsFromNews: true }
+      : nextEntry
   const prevCount = toNullableNumber(prevEntry.count)
   const nextCount = toNullableNumber(nextEntry.count)
   const mergedCount =
@@ -127,6 +144,7 @@ function mergeSourceStatusEntry(prevEntry, nextEntry, sourceKey = '') {
   return {
     ...prevEntry,
     ...nextEntry,
+    ...(meetingsFromNews ? { meetingsFromNews: true } : {}),
     ...(mergedCount != null ? { count: mergedCount } : {}),
     ...(prevFailed != null || nextFailed != null
       ? { failedCount: Math.max(prevFailed ?? 0, nextFailed ?? 0) }
@@ -262,11 +280,21 @@ export function recordEventCalendarSourceStatus(payload) {
             ? 1
             : 0
     if (nextRank >= prevRank) {
+      const hasMeetingMentions = Boolean(
+        currentDailySnapshot?.hasMeetingMentions || data.dailySnapshot.hasMeetingMentions
+      )
       nextDailySnapshot = {
         status: incomingStatus || 'missing',
         snapshotDate: data.dailySnapshot.snapshotDate || null,
         expectedTradingDay: data.dailySnapshot.expectedTradingDay || null,
+        ...(hasMeetingMentions ? { hasMeetingMentions: true } : {}),
       }
+    } else if (
+      data.dailySnapshot.hasMeetingMentions &&
+      currentDailySnapshot &&
+      !currentDailySnapshot.hasMeetingMentions
+    ) {
+      nextDailySnapshot = { ...currentDailySnapshot, hasMeetingMentions: true }
     }
   }
 
@@ -423,12 +451,32 @@ export function buildEventCalendarNotices({
       })
     }
 
+    const meetingsFromNews = Boolean(
+      sourceStatus.mops?.meetingsFromNews || dailySnapshot?.hasMeetingMentions
+    )
+    const snapshotNewsFailed = Math.max(
+      0,
+      Math.trunc(
+        toNullableNumber(sourceStatus['finmind-news']?.snapshotFailedCount) ??
+          (meetingsFromNews ? toNullableNumber(sourceStatus['finmind-news']?.failedCount) : null) ??
+          0
+      )
+    )
+    if (!finmindMaintenance && snapshotNewsFailed > 0) {
+      notices.push({
+        key: 'meeting-news-failed',
+        text: `有 ${snapshotNewsFailed} 檔這次沒問到新聞，法說會可能漏。`,
+      })
+    }
+
     if (sourceStatus.mops?.status === 'not_checked') {
       const mopsHref = String(sourceStatus.mops?.link || '').trim()
       const safeHref = /^https?:\/\//i.test(mopsHref) ? mopsHref : MOPS_CONFERENCE_URL
       notices.push({
         key: 'mops-not-checked',
-        text: '法說會、股東會沒有自動查，請看',
+        text: meetingsFromNews
+          ? '法說會、股東會是從新聞標題找的，可能有漏，請看'
+          : '法說會、股東會沒有自動查，請看',
         linkText: '公開資訊觀測站',
         linkHref: safeHref,
         suffix: '。',

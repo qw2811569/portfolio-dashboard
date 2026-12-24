@@ -263,7 +263,10 @@ const fixtureHandlers = {
       pathname: '/portfolio/me/holdings',
       marker: '[data-testid="holdings-panel"]',
       captureState: { tab: 'holdings' },
-      rawStorage: { 'pf-me-holdings-view-v1': 'list' },
+      rawStorage: {
+        'pf-me-holdings-view-v1': 'list',
+        'pf-me-holdings-view-mobile-v2': 'list',
+      },
     })
     await page.getByTestId('holdings-glance-view-switcher-list').waitFor({ state: 'visible' })
     await audit(page, 'holdings.list')
@@ -282,7 +285,10 @@ const fixtureHandlers = {
       pathname: '/portfolio/me/holdings?stock=3443',
       marker: '[data-testid="holding-drawer-canonical-title"]',
       captureState: { tab: 'holdings' },
-      rawStorage: { 'pf-me-holdings-view-v1': 'list' },
+      rawStorage: {
+        'pf-me-holdings-view-v1': 'list',
+        'pf-me-holdings-view-mobile-v2': 'list',
+      },
       jsonStorage: { 'pf-me-news-events-v1': DRAWER_EVENTS },
       events: DRAWER_EVENTS,
       targetReports: GLOBAL_TAP_TARGET_DRAWER_REPORTS,
@@ -310,7 +316,10 @@ const fixtureHandlers = {
       pathname: '/portfolio/me/holdings?stock=3443',
       marker: '[data-testid="holding-drawer-edit-thesis-primary"]',
       captureState: { tab: 'holdings' },
-      rawStorage: { 'pf-me-holdings-view-v1': 'list' },
+      rawStorage: {
+        'pf-me-holdings-view-v1': 'list',
+        'pf-me-holdings-view-mobile-v2': 'list',
+      },
     })
     await page.getByTestId('holding-drawer-edit-thesis-primary').click()
     await page.getByTestId('holding-thesis-quick-form-modal').waitFor({

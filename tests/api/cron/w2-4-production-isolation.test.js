@@ -166,8 +166,18 @@ describe('W2-4 production isolation (no BLOB_READ_WRITE_TOKEN, no GITHUB_TOKEN, 
     process.env.STORAGE_PRIMARY_OPS_LAST_SUCCESS_PUBLIC = 'local'
     process.env.STORAGE_PRIMARY_OPS_LAST_SUCCESS_PRIVATE = 'local'
 
+    const today = getTaipeiTodayIso()
+    const futureMeeting = new Date(Date.parse(`${today}T00:00:00Z`) + 10 * 86400000)
+    const meetingMonth = futureMeeting.getUTCMonth() + 1
+    const meetingDay = futureMeeting.getUTCDate()
+    // collect-daily-events now stores only meeting events (conferences / shareholder meetings),
+    // not general news headlines like 營收公告.
     queryFinMindDatasetMock.mockResolvedValue([
-      { title: '台積電營收公告', date: '2026-12-08', link: 'https://example.com/2330' },
+      {
+        title: `台積電${meetingMonth}/${meetingDay}法說會登場`,
+        date: `${today} 10:00:00`,
+        link: 'https://example.com/2330',
+      },
     ])
 
     const twt48uRaw = await readFile(

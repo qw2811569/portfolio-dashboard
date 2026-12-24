@@ -192,7 +192,8 @@ describe('R2 readings owner', () => {
         { code: '2330', qty: 1 },
         { code: 'no-price', qty: 2 },
         { code: 'sold', qty: 0 },
-        { code: 'bad', qty: '2' },
+        { code: 'text', qty: '2' },
+        { code: 'bad', qty: '—' },
       ])
     )
     localStorage.setItem('pf-a-log-v2', '[]')
@@ -201,6 +202,7 @@ describe('R2 readings owner', () => {
     expect(owner.getPortfolio('a').effectiveHoldings.map((h) => h.code)).toEqual([
       '2330',
       'no-price',
+      'text',
     ])
     expect(owner.getPortfolio('a').cohort).toBe('unknown')
     expect(owner.getPortfolio('a').fields.holdings.selected.cohort).toBe('unknown')

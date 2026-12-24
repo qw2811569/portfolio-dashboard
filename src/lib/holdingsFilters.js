@@ -3,7 +3,12 @@ import companyProfiles from '../data/companyProfiles.json' with { type: 'json' }
 import { STOCK_META } from '../seedData.js'
 import { getEventStockCodes, isClosedEvent, parseFlexibleDate } from './eventUtils.js'
 import { getTaipeiClock } from './datetime.js'
+import { hasDayQuote } from './dayValuation.js'
 import { resolveHoldingPrice } from './holdings.js'
+import {
+  HOLDINGS_GLANCE_METRIC_MODES,
+  resolveHoldingGlanceMetric,
+} from './holdingsGlanceMetrics.js'
 import { getHoldingDisplayMetric, isMissingPriceLike } from './holdingDisplayMetrics.js'
 import { getInstrumentTypeLabel } from './instrumentTypes.js'
 import { getRelevantCases } from './knowledgeBase.js'
@@ -1015,15 +1020,18 @@ function buildSearchText(row) {
     .join(' ')
 }
 
-function resolveHoldingPnlBucket(holding, dossier = null) {
-  // C1: a missing-price holding's fabricated pct=-100 must not count toward the 賠 chip /
-  // negative bucket — the loss is unknown, not real.
-  if (isMissingPriceLike(holding)) return 'flat'
-  const pnlPct = getHoldingDisplayMetric(holding, {
-    overridePrice: dossier?.position?.price || null,
-  }).pct
-  if (pnlPct > 0) return 'positive'
-  if (pnlPct < 0) return 'negative'
+function resolveHoldingPnlBucket(
+  holding,
+  _dossier = null,
+  { metricMode = HOLDINGS_GLANCE_METRIC_MODES.CUMULATIVE, dailyReport = null } = {}
+) {
+  // Match summarizeHoldingsGlance so headline wins/losses and filter chips never diverge:
+  // unquoted / stale-price rows do not enter the cumulative 賺/賠 counts.
+  const isToday = metricMode === 'today' || metricMode === 'daily'
+  if (isMissingPriceLike(holding) || (!isToday && !hasDayQuote(holding))) return 'flat'
+  const metric = resolveHoldingGlanceMetric(holding, dailyReport, metricMode)
+  if (metric.pnl != null && metric.pnl > 0) return 'positive'
+  if (metric.pnl != null && metric.pnl < 0) return 'negative'
   return 'flat'
 }
 
@@ -1114,7 +1122,7 @@ function resolveHoldingReviewFlags(holding = {}, dossier = null, reversalConditi
   if (code && hasActiveReversalCondition(reversalConditions?.[code])) return ['needsReview']
 
   const currentPrice = resolveHoldingPrice(holding, dossier?.position?.price || null)
-  const targetPrice = resolveOperationalTarget(holding, dossier || {})?.value ?? null
+  const targetPrice = resolveOperationalTarget(holding, dossier || {})?.upperBound ?? null
 
   return currentPrice != null && targetPrice != null && currentPrice >= targetPrice
     ? ['needsReview']
@@ -1371,6 +1379,7 @@ export function buildHoldingsFilterModel({
   reversalConditions = {},
   state = null,
   searchQuery = '',
+  metricMode = HOLDINGS_GLANCE_METRIC_MODES.CUMULATIVE,
 } = {}) {
   const safeHoldings = Array.isArray(holdings) ? holdings : []
   const safeHoldingDossiers = Array.isArray(holdingDossiers) ? holdingDossiers : []
@@ -1405,7 +1414,7 @@ export function buildHoldingsFilterModel({
       typeLabel: HOLDINGS_FILTER_TYPE_META[typeKey]?.label || HOLDINGS_FILTER_TYPE_META.other.label,
       sectorLabel: resolveHoldingSectorLabel(holding, dossier),
       eventWindowKeys: resolveHoldingEventWindowKeys(eventContext),
-      pnlKey: resolveHoldingPnlBucket(holding, dossier),
+      pnlKey: resolveHoldingPnlBucket(holding, dossier, { metricMode, dailyReport }),
       riskFlags: retailIntent.riskFlags,
       aiSignalKey,
       convictionKey,

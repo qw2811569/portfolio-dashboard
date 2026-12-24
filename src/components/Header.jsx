@@ -1,5 +1,5 @@
 import { CompletionAggregates, CompletionDataset } from './holdings/HoldingCompletionDetails.jsx'
-import { isViewModeEnabled } from '../lib/viewModeContract.js'
+import { isViewModeEnabled, resolveViewMode } from '../lib/viewModeContract.js'
 import { Fragment, createElement as h, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { useOverlayIsolation } from '../hooks/useOverlayIsolation.js'
@@ -68,6 +68,7 @@ export default function Header(props) {
     portfolioSummaries,
     createPortfolio,
     viewMode,
+    complianceViewMode = '',
     exitOverview,
     openOverview,
     showPortfolioManager,
@@ -307,10 +308,18 @@ export default function Header(props) {
     boxShadow: C.shellShadow,
   }
   const hasHeaderNotice = viewMode !== OVERVIEW_VIEW_MODE && workflowCue?.kind === 'data-refresh'
-  const completionShowRows = isViewModeEnabled(
-    'showHoldingsRows',
-    workflowCue?.viewMode || 'retail'
-  )
+  const resolvedPortfolioViewMode = resolveViewMode({
+    portfolio: activePortfolioSummary || (activePortfolioId ? { id: activePortfolioId } : null),
+  })
+  const effectiveComplianceViewMode =
+    viewMode === 'insider-compressed' ||
+    viewMode === 'insider' ||
+    resolvedPortfolioViewMode === 'insider-compressed' ||
+    workflowCue?.viewMode === 'insider-compressed' ||
+    props.completionDetails?.viewMode === 'insider-compressed'
+      ? 'insider-compressed'
+      : workflowCue?.viewMode || props.completionDetails?.viewMode || resolvedPortfolioViewMode
+  const completionShowRows = isViewModeEnabled('showHoldingsRows', effectiveComplianceViewMode)
   const noticeItems = Array.isArray(workflowCue?.items) ? workflowCue.items : []
   const cloudIndicator = h(
     'span',
@@ -360,7 +369,11 @@ export default function Header(props) {
                 ? '有組合資料不完整，無法合計'
                 : headline.state === 'incomplete'
                   ? '持股收盤價尚未完整確認，暫不合計'
-                  : '目前無法核對組合損益'
+                  : headline.moneyCoverage?.reason === 'invalid-quantity'
+                    ? headline.invalidQtyCount > 0
+                      ? `有 ${headline.invalidQtyCount} 檔股數讀不到，暫不合計`
+                      : '有持股股數讀不到，暫不合計'
+                    : '目前無法核對組合損益'
   const headlineColor = (value, decimals) =>
     value === null ? C.textSec : roundForSignedDisplay(value, decimals) < 0 ? C.down : C.up
   // D8: both breakpoints consume the same scope-bound, certified close valuation.
@@ -520,7 +533,8 @@ export default function Header(props) {
   // R156 #7 · insider portfolio (例 9990 示範乙) · header 加 persistent
   // 內部視角 badge · 跨 tab contract · 不只 Daily 才看到保守模式 (B-008
   // 全 站 soften: legacy 機關公文式 tokens migrated 2026-05-25).
-  const isInsiderView = viewMode === 'insider-compressed'
+  const isInsiderView =
+    viewMode === 'insider-compressed' || complianceViewMode === 'insider-compressed'
   const insiderBadge =
     isInsiderView &&
     h(
@@ -1704,7 +1718,7 @@ export default function Header(props) {
           fontWeight: 500,
         },
       },
-      `今日 · ${todayAlertSummary}`
+      completionShowRows ? todayAlertSummary : `${urgentCount} 項提醒`
     )
   const overviewNoticeBlock =
     viewMode === OVERVIEW_VIEW_MODE &&

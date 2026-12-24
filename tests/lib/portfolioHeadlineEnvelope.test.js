@@ -329,15 +329,32 @@ describe('QD synthetic verified evidence only: 2026-10-07(Wed)', () => {
     expect(
       setup([holding(), holding('2317', '1000')]).show(evidence({ 2330: 110, 2317: 60 }))
     ).toMatchObject({
+      state: 'available',
+      money: -39980,
+      percent: expect.closeTo((-39980 / 100200) * 100, 10),
+      asOf: '2026-10-07',
+      priceComplete: true,
+    })
+    expect(setup([holding('2330', '1000')]).show()).toMatchObject({
+      state: 'available',
+      money: 10000,
+      percent: 10,
+      asOf: '2026-10-07',
+      priceComplete: true,
+    })
+    expect(
+      setup([holding(), holding('2317', '—')]).show(evidence({ 2330: 110, 2317: 60 }))
+    ).toMatchObject({
       money: null,
       asOf: null,
       state: 'unavailable',
       moneyCoverage: { reason: 'invalid-quantity' },
     })
-    expect(setup([holding('2330', '1000')]).show()).toMatchObject({
+    expect(setup([holding('2330', '—')]).show()).toMatchObject({
       state: 'unavailable',
       money: null,
       asOf: null,
+      moneyCoverage: { reason: 'invalid-quantity' },
     })
   })
   it('overview overflow keeps a reason and fallback transports target session and trading-day lag', () => {

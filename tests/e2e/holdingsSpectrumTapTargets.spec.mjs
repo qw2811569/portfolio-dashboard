@@ -69,6 +69,7 @@ async function seedSpectrumStorage(page, count) {
         window.localStorage.setItem(key, JSON.stringify(value))
       }
       window.localStorage.setItem(`pf-${portfolioId}-holdings-view-v1`, 'spectrum')
+      window.localStorage.setItem(`pf-${portfolioId}-holdings-view-mobile-v2`, 'spectrum')
       window.localStorage.setItem(`pf-${portfolioId}-holdings-metric-v1`, 'cumulative')
     },
     { storage: buildStorage(count), portfolioId: PORTFOLIO_ID }

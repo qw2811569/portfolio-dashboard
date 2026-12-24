@@ -15,16 +15,6 @@
     },
     {
       "file": "src/components/holdings/HoldingDetailPane.jsx",
-      "sink": "EMPTY_MENTION_COPY",
-      "text": "近 7 日收盤分析還沒提到這檔。等資料補齊就會把這檔放進觀察。",
-      "count": 1,
-      "kind": "deferred",
-      "owner": "Claude / P1 UI",
-      "issue": "#1124",
-      "why": "HoldingDetailPane 無收盤提及時的 drawer literal；本輪 registry 範圍外，結構化 sink 尚未封閉。"
-    },
-    {
-      "file": "src/components/holdings/HoldingDetailPane.jsx",
       "sink": "EMPTY_FLOW_COPY",
       "text": "法人動向還在補，等齊了再給你看 5 日進出。",
       "count": 1,

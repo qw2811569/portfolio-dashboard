@@ -10,6 +10,7 @@ import {
 } from './dashboardWeeklyHitRate.js'
 import {
   aggregateHoldingMetrics,
+  isInvalidQtyLike,
   isMissingPriceLike,
   isUnpricedAggregate,
 } from './holdingDisplayMetrics.js'
@@ -60,12 +61,16 @@ const AI_INSIGHT_MAX_CHARS = 20_000
  *   todayPnl: number | null,
  *   cumulativePnl: number | null,
  *   daysHeld: number | null,
+ *   invalidQty?: boolean,
  * }} RollCallRow
  * @typedef {{
  *   id: RollCallIndustryGroup,
  *   title: string,
  *   holdings: RollCallRow[],
- *   groupContribution: number,
+ *   groupContribution: number | null,
+ *   missingTodayPnlCount?: number,
+ *   missingPriceCount?: number,
+ *   missingQtyCount?: number,
  *   groupReturnPct: number | null,
  *   narrative: string | null,
  * }} DailyPrintThemeSection
@@ -103,6 +108,8 @@ const AI_INSIGHT_MAX_CHARS = 20_000
  * @property {number | null} totalTodayPnl
  * @property {number | null} totalVal
  * @property {number} holdingsCount
+ * @property {number} [missingPriceCount]
+ * @property {number} [missingQtyCount]
  * @property {number | null} portfolioReturnPct  Today P&L as % of total value
  * @property {string} analysisStage
  * @property {string} analysisStageLabel
@@ -370,6 +377,28 @@ function buildChangeLookup(changes) {
 }
 
 /**
+ * Format omitted-row reasons for daily print summaries and group headers.
+ *
+ * @param {{ missingPriceCount?: number, missingQtyCount?: number } | null | undefined} counts
+ * @param {string} [prefix='少算 ']
+ * @returns {string}
+ */
+export function formatPrintOmissionSuffix(counts, prefix = '少算 ') {
+  const missingPriceCount =
+    typeof counts?.missingPriceCount === 'number' && counts.missingPriceCount > 0
+      ? counts.missingPriceCount
+      : 0
+  const missingQtyCount =
+    typeof counts?.missingQtyCount === 'number' && counts.missingQtyCount > 0
+      ? counts.missingQtyCount
+      : 0
+  const parts = []
+  if (missingPriceCount > 0) parts.push(`${prefix}${missingPriceCount} 檔無報價`)
+  if (missingQtyCount > 0) parts.push(`${prefix}${missingQtyCount} 檔股數讀不到`)
+  return parts.length > 0 ? `（${parts.join('、')}）` : ''
+}
+
+/**
  * Build the P7 roll-call roster from holdings, not changes, so a holding
  * without a today-change row still prints with placeholders.
  *
@@ -385,6 +414,7 @@ export function buildRollCallRows(holdings, changes) {
       if (!code) return null
       const change = changeByCode.get(code) || null
       const industry = rollCallIndustry(holding, change)
+      const invalidQty = isInvalidQtyLike(holding) || change?.integrityIssue === 'invalid-qty'
       return {
         code,
         name: firstNonEmptyString([holding?.name, change?.name, code]),
@@ -394,6 +424,7 @@ export function buildRollCallRows(holdings, changes) {
         todayPnl: toNullableNumber(change?.todayPnl),
         cumulativePnl: holdingCumulativePnl(holding),
         daysHeld: null,
+        ...(invalidQty ? { invalidQty: true } : {}),
       }
     })
     .filter((row) => row !== null)
@@ -444,8 +475,8 @@ function normalizeThemeNarrative(value) {
 }
 
 function formatSignedMoneyForNarrative(value) {
-  const number = Number(value)
-  if (!Number.isFinite(number)) return '--'
+  const number = toNullableNumber(value)
+  if (number == null) return '—'
   const rounded = Math.round(number)
   return `${rounded >= 0 ? '+' : ''}${rounded.toLocaleString('en-US')}`
 }
@@ -503,21 +534,30 @@ function pickThemeEdgeRow(rows, mode) {
  *
  * @param {string} groupTitle
  * @param {RollCallRow[]} holdings
- * @param {number} groupContribution
+ * @param {number | null} groupContribution
  * @param {number | null} groupReturnPct
+ * @param {{ missingPriceCount?: number, missingQtyCount?: number }} [omissions]
  * @returns {string}
  */
-function composeThemeNarrative(groupTitle, holdings, groupContribution, groupReturnPct) {
+function composeThemeNarrative(
+  groupTitle,
+  holdings,
+  groupContribution,
+  groupReturnPct,
+  omissions = {}
+) {
   const rows = safeArray(holdings)
   if (rows.length === 0) {
-    return `今天 ${groupTitle} 群 0 檔 · 群淨貢獻 ${formatSignedMoneyForNarrative(0)}。`
+    return `今天 ${groupTitle} 群 0 檔 · 群淨貢獻 ${formatSignedMoneyForNarrative(null)}。`
   }
   const champion = pickThemeEdgeRow(rows, 'champion')
   const laggard = pickThemeEdgeRow(rows, 'laggard')
+  const omissionNote =
+    groupContribution != null ? formatPrintOmissionSuffix(omissions, '少算 ') : ''
   const lines = [
     `今天 ${groupTitle} 群 ${rows.length} 檔 · 群淨貢獻 ${formatSignedMoneyForNarrative(
       groupContribution
-    )}。`,
+    )}${omissionNote}。`,
   ]
   if (rows.length === 1 && champion) {
     lines.push(
@@ -577,6 +617,10 @@ export function buildThemeSections(rollCallRows, dailyReport) {
     const code = String(rawRow.code || '').trim()
     if (!code) continue
     const industryGroup = normalizeThemeIndustryGroup(rawRow)
+    const invalidQty =
+      Boolean(rawRow.invalidQty) ||
+      rawRow.integrityIssue === 'invalid-qty' ||
+      isInvalidQtyLike(rawRow)
     const row = /** @type {RollCallRow} */ ({
       code,
       name: firstNonEmptyString([rawRow.name, code]),
@@ -586,6 +630,7 @@ export function buildThemeSections(rollCallRows, dailyReport) {
       todayPnl: toNullableNumber(rawRow.todayPnl),
       cumulativePnl: toNullableNumber(rawRow.cumulativePnl),
       daysHeld: toNullableNumber(rawRow.daysHeld),
+      ...(invalidQty ? { invalidQty: true } : {}),
     })
     byGroup.get(industryGroup)?.push(row)
   }
@@ -598,7 +643,22 @@ export function buildThemeSections(rollCallRows, dailyReport) {
   const sections = THEME_SECTION_GROUPS.map((group) => {
     const holdings = byGroup.get(group.id) || []
     if (holdings.length === 0) return null
-    const groupContribution = holdings.reduce((sum, row) => sum + themeRowTodayPnl(row), 0)
+    let pricedTodayCount = 0
+    let groupContributionSum = 0
+    let missingPriceCount = 0
+    let missingQtyCount = 0
+    for (const row of holdings) {
+      const pnl = toNullableNumber(row?.todayPnl)
+      if (pnl == null) {
+        if (row?.invalidQty) missingQtyCount += 1
+        else missingPriceCount += 1
+        continue
+      }
+      pricedTodayCount += 1
+      groupContributionSum += pnl
+    }
+    const groupContribution = pricedTodayCount > 0 ? groupContributionSum : null
+    const missingTodayPnlCount = missingPriceCount + missingQtyCount
     const groupReturnPct = computeThemeReturnPct(holdings)
     const llmNarrative = normalizeThemeNarrative(themeNarratives?.[group.id])
     return {
@@ -606,10 +666,16 @@ export function buildThemeSections(rollCallRows, dailyReport) {
       title: group.title,
       holdings,
       groupContribution,
+      missingTodayPnlCount,
+      ...(missingPriceCount > 0 ? { missingPriceCount } : {}),
+      ...(missingQtyCount > 0 ? { missingQtyCount } : {}),
       groupReturnPct,
       narrative:
         llmNarrative ||
-        composeThemeNarrative(group.title, holdings, groupContribution, groupReturnPct),
+        composeThemeNarrative(group.title, holdings, groupContribution, groupReturnPct, {
+          missingPriceCount,
+          missingQtyCount,
+        }),
     }
   }).filter((section) => section !== null)
 
@@ -623,7 +689,8 @@ export function buildThemeSections(rollCallRows, dailyReport) {
           .slice()
           .sort(
             (a, b) =>
-              Math.abs(a.groupContribution) - Math.abs(b.groupContribution) ||
+              (a.groupContribution == null ? -1 : Math.abs(a.groupContribution)) -
+                (b.groupContribution == null ? -1 : Math.abs(b.groupContribution)) ||
               THEME_SECTION_GROUPS.findIndex((group) => group.id === a.id) -
                 THEME_SECTION_GROUPS.findIndex((group) => group.id === b.id)
           )[0]?.id
@@ -984,6 +1051,10 @@ export function normalizeDailyPrintPayload(ctx) {
     : isUnpricedAggregate(holdingAggregate)
       ? null
       : (providedTotalVal ?? holdingAggregate.pricedValue)
+  const missingPriceCount = isFixedReport
+    ? safeArray(effectiveHoldings).filter(isMissingPriceLike).length
+    : holdingAggregate.missingPriceCount
+  const missingQtyCount = isFixedReport ? 0 : holdingAggregate.invalidQtyCount || 0
   const allTodayPnlMissing =
     r.pricedTodayPnlCount === 0 &&
     isFiniteNumber(r.missingTodayPnlCount) &&
@@ -1063,6 +1134,8 @@ export function normalizeDailyPrintPayload(ctx) {
     totalTodayPnl,
     totalVal,
     holdingsCount: safeArray(effectiveHoldings).length,
+    missingPriceCount,
+    missingQtyCount,
     portfolioReturnPct,
     analysisStage: String(r.analysisStage || ''),
     analysisStageLabel: String(r.analysisStageLabel || ''),
@@ -1335,7 +1408,7 @@ export function resolvePdfExportErrorMessage(reason) {
     return '瀏覽器禁用本機儲存（無痕模式或設定）。請改用一般視窗後再試。'
   }
   if (reason === 'quota-exceeded') {
-    return '瀏覽器儲存空間已滿，已嘗試清理舊資料但仍寫不進。請手動清除瀏覽器資料後重試。'
+    return '這台的儲存空間已滿，今天印不出來。先按「備份」存一份。不要清除這個網站的資料，別的投組只存在這裡。'
   }
   if (reason === 'payload-too-large') {
     // Qwen R1 A5 — actionable copy. The previous message ended in

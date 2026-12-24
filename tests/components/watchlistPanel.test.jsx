@@ -467,4 +467,68 @@ describe('components/WatchlistPanel', () => {
 
     expect(progressBarFill?.style.background).toContain(toRgbTriplet(resolveTone('olive')))
   })
+
+  it('F3: renders meeting reschedule notice with safe link on expanded watchlist related events', () => {
+    const { rerender } = render(
+      <WatchlistRow
+        item={{ code: '2330', name: '台積電', currentPrice: 950, entryPrice: 900 }}
+        index={0}
+        relatedEvents={[
+          {
+            id: 'evt-1',
+            title: '台積電法說會',
+            date: '2026/12/30',
+            pred: 'neutral',
+            meetingChangeNotice: {
+              newsDate: '2026-12-23',
+              newsAt: '2026-12-23 15:00:00',
+              title: '法說會傳出延後一週舉辦',
+              link: 'https://example.com/reschedule',
+            },
+          },
+        ]}
+        hits={0}
+        misses={0}
+        pendingCount={1}
+        trackingCount={0}
+        expanded={true}
+        onToggle={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    )
+
+    const notice = screen.getByTestId('watchlist-event-change-notice')
+    expect(notice).toHaveTextContent(
+      '12/23 有新聞提到這場可能改期或取消：「法說會傳出延後一週舉辦」'
+    )
+    expect(within(notice).getByRole('link', { name: '法說會傳出延後一週舉辦' })).toHaveAttribute(
+      'href',
+      'https://example.com/reschedule'
+    )
+
+    rerender(
+      <WatchlistRow
+        item={{ code: '2330', name: '台積電', currentPrice: 950, entryPrice: 900 }}
+        index={0}
+        relatedEvents={[
+          {
+            id: 'evt-2',
+            title: '一般會議',
+            date: '2026/12/30',
+            pred: 'neutral',
+          },
+        ]}
+        hits={0}
+        misses={0}
+        pendingCount={1}
+        trackingCount={0}
+        expanded={true}
+        onToggle={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    )
+    expect(screen.queryByTestId('watchlist-event-change-notice')).not.toBeInTheDocument()
+  })
 })

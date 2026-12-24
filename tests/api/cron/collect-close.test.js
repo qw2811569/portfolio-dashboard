@@ -451,16 +451,18 @@ describe('api/cron/collect-close', () => {
     expect(runCollector).not.toHaveBeenCalled()
   })
 
-  it('tolerates per-symbol no-data outcomes (warrant/index/delisted) without degrading', async () => {
+  it('tolerates per-symbol no-data outcomes up to half the collectible universe without degrading', async () => {
     const writeSnapshot = vi.fn(async () => undefined)
-    // 1503 returns a real close; 3443 has no daily kbar (structural reason) and a
-    // legacy marker message — both must be tolerated, not degrade the cron.
+    // HA 12/24 & asst-pd decision: pure no-data outcomes also count toward the
+    // over-half rejection gate, so 3 priced + 3 no-data (exact half of 6) writes.
     const summary = await collectClosePrices({
       ...noEvidencePortfolios(),
       trackedResult: {
         source: 'legacy-global-blob',
         trackedStocks: [
           { code: '1503', name: '士電', type: '股票' },
+          { code: '2330', name: '台積電', type: '股票' },
+          { code: '2317', name: '鴻海', type: '股票' },
           { code: '3443', name: '創意', type: '股票' },
           { code: '4946', name: '辣台北', type: '股票' },
           { code: '6488', name: '環球晶', type: '股票' },
@@ -468,7 +470,7 @@ describe('api/cron/collect-close', () => {
       },
       runCollector: vi.fn(async () =>
         pricePayload(
-          ['1503'],
+          ['1503', '2330', '2317'],
           [
             // structural reason tag (new collector)
             { code: '3443', stage: 'kbars', reason: 'no_data', message: '[redacted]' },
@@ -491,11 +493,52 @@ describe('api/cron/collect-close', () => {
     expect(writeSnapshot).toHaveBeenCalledOnce()
     expect(summary).toMatchObject({
       status: 'ok',
-      priceCount: 1,
+      priceCount: 3,
       errorCount: 0,
       noDataSkips: 3,
     })
     expect(summary.noDataSkipCodes.sort()).toEqual(['3443', '4946', '6488'])
+  })
+
+  it('rejects with too_many_missing_prices when pure no-data skips exceed half the universe', async () => {
+    const writeSnapshot = vi.fn(async () => undefined)
+    // HA 12/24 & asst-pd decision: 3 of 4 missing (even with 0 off-date rows) must
+    // refuse to seal so an incomplete contract list does not permanently lock a day.
+    await expect(
+      collectClosePrices({
+        ...noEvidencePortfolios(),
+        trackedResult: {
+          source: 'legacy-global-blob',
+          trackedStocks: [
+            { code: '1503', name: '士電', type: '股票' },
+            { code: '3443', name: '創意', type: '股票' },
+            { code: '4946', name: '辣台北', type: '股票' },
+            { code: '6488', name: '環球晶', type: '股票' },
+          ],
+        },
+        runCollector: vi.fn(async () =>
+          pricePayload(
+            ['1503'],
+            [
+              { code: '3443', stage: 'kbars', reason: 'no_data', message: '[redacted]' },
+              { code: '4946', stage: 'kbars', message: 'kbars returned no Close values' },
+              {
+                code: '6488',
+                stage: 'kbars',
+                message: 'contract not found in Stocks.TSE/Stocks.OTC',
+              },
+            ]
+          )
+        ),
+        writeSnapshotCreateOnly: writeSnapshot,
+        pruneSnapshots: vi.fn(async () => ({ deleted: [] })),
+        now: new Date('2026-06-18T14:05:00.000Z'),
+      })
+    ).rejects.toMatchObject({
+      reason: 'too_many_missing_prices',
+      summary: { degradedReason: 'too_many_missing_prices' },
+    })
+    expect(writeSnapshot).not.toHaveBeenCalled()
   })
 
   it('treats a post-collection logout failure as diagnostic, not a degraded cron', async () => {

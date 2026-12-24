@@ -2,7 +2,11 @@
 import { createElement as h } from 'react'
 import { C, alpha } from '../../theme.js'
 import { EventCard } from './EventCard.jsx'
-import { buildEventKey, splitThisWeekEvents } from '../../lib/eventsPanelHelpers.js'
+import {
+  buildEventKey,
+  matchesFocusedEventTarget,
+  splitThisWeekEvents,
+} from '../../lib/eventsPanelHelpers.js'
 
 function EventGroupSummary({ label, count, helper }) {
   return h(
@@ -43,6 +47,7 @@ export function EventsGroupSection({
   insiderViewMode,
   isInsiderSelfStock,
   defaultOpen = false,
+  focusedEventTarget = null,
 }) {
   const renderCard = (event, index, keySuffix = '') =>
     h(EventCard, {
@@ -50,10 +55,14 @@ export function EventsGroupSection({
       event,
       insiderViewMode,
       isInsiderSelfStock: isInsiderSelfStock(event),
+      isFocused: matchesFocusedEventTarget(event, focusedEventTarget),
     })
 
   if (group.key === 'this-week') {
     const { priority, rest } = splitThisWeekEvents(group.items)
+    const restHasFocused = rest.some((event) =>
+      matchesFocusedEventTarget(event, focusedEventTarget)
+    )
 
     return h(
       'section',
@@ -83,27 +92,32 @@ export function EventsGroupSection({
       rest.length > 0 &&
         h(
           'details',
-          { open: false, 'data-testid': 'events-group-this-week-rest' },
+          { open: restHasFocused, 'data-testid': 'events-group-this-week-rest' },
           h(EventGroupSummary, {
             label: '本週其餘',
             count: rest.length,
-            helper: '展開查看',
+            helper: restHasFocused ? '已展開' : '展開查看',
           }),
           rest.map((event, index) => renderCard(event, index, '::rest'))
         )
     )
   }
 
+  const groupHasFocused = group.items.some((event) =>
+    matchesFocusedEventTarget(event, focusedEventTarget)
+  )
+  const isOpen = defaultOpen || groupHasFocused
+
   return h(
     'section',
     { key: group.key, 'data-testid': `events-group-${group.key}` },
     h(
       'details',
-      { open: defaultOpen, 'data-testid': `events-group-${group.key}-details` },
+      { open: isOpen, 'data-testid': `events-group-${group.key}-details` },
       h(EventGroupSummary, {
         label: group.label,
         count: group.items.length,
-        helper: defaultOpen ? '已展開' : '展開查看',
+        helper: isOpen ? '已展開' : '展開查看',
       }),
       group.items.map((event, index) => renderCard(event, index))
     )

@@ -7,6 +7,7 @@ import { EventContextBlock } from './EventContextBlock.jsx'
 import { calculateEventCountdown } from '../../lib/eventCountdown.js'
 import { isClosedEvent, needsStockCodeForPrediction } from '../../lib/eventUtils.js'
 import { APP_LABELS } from '../../lib/appMessages.js'
+import { formatMeetingChangeNoticeParts } from '../../lib/meetingChangeNotice.js'
 import {
   IMPACT_META,
   formatEventSource,
@@ -26,6 +27,7 @@ export function NewsEventCard({
   onToggle,
   insiderViewMode = false,
   isInsiderSelfStock = false,
+  isFocused = false,
 }) {
   if (!event) return null
   const eventMeta = getEventTypeMeta(event)
@@ -39,6 +41,7 @@ export function NewsEventCard({
   const reviewSummary = [event.actualNote, event.lessons].filter(Boolean).join('｜')
   const displayDate = formatEventDisplayDate(event)
   const isScored = typeof event.correct === 'boolean'
+  const changeNotice = formatMeetingChangeNoticeParts(event.meetingChangeNotice)
   const statusNote = [
     isClosedEvent(event) ? event.autoClosedReason : null,
     isScored ? null : event.unscoredReason,
@@ -52,10 +55,12 @@ export function NewsEventCard({
   return h(
     Card,
     {
+      'data-focused': isFocused ? 'true' : undefined,
+      tabIndex: isFocused ? -1 : undefined,
       style: {
         marginBottom: 8,
-        border: `1px solid ${C.border}`,
-        borderLeft: `2px solid ${event.urgent ? C.textSec : alpha(C.charcoal, '32')}`,
+        border: `1px solid ${isFocused ? C.cta : C.border}`,
+        borderLeft: `2px solid ${isFocused ? C.cta : event.urgent ? C.textSec : alpha(C.charcoal, '32')}`,
         cursor: onToggle ? 'pointer' : 'default',
       },
       onClick: onToggle,
@@ -158,6 +163,31 @@ export function NewsEventCard({
               // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
               { style: { fontSize: 12, color: C.textMute, marginTop: 4, lineHeight: 1.6 } },
               subtitle
+            )
+          : null,
+        changeNotice
+          ? h(
+              'div',
+              {
+                className: 'event-card-change-notice',
+                'data-testid': 'event-change-notice',
+                role: 'note',
+              },
+              changeNotice.prefix,
+              changeNotice.href
+                ? h(
+                    'a',
+                    {
+                      href: changeNotice.href,
+                      target: '_blank',
+                      rel: 'noopener noreferrer',
+                      className: 'event-card-change-notice-link',
+                      onClick: (e) => e.stopPropagation(),
+                    },
+                    changeNotice.titleText
+                  )
+                : changeNotice.titleText,
+              changeNotice.suffix
             )
           : null,
         h(EventContextBlock, { event }),

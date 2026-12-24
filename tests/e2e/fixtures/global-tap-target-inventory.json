@@ -2,10 +2,10 @@
   "schemaVersion": 2,
   "entry": "src/main.jsx",
   "baseline": {
-    "reachableFiles": 460,
-    "candidates": 265,
-    "jsxCandidates": 77,
-    "createElementCandidates": 188
+    "reachableFiles": 466,
+    "candidates": 275,
+    "jsxCandidates": 78,
+    "createElementCandidates": 197
   },
   "entries": [
     {
@@ -259,6 +259,26 @@
       "scenarios": ["shell.data-error"]
     },
     {
+      "fingerprint": "src/components/events/EventCard.jsx::NewsEventCard::a::href=changeNotice.href",
+      "file": "src/components/events/EventCard.jsx",
+      "component": "NewsEventCard",
+      "tag": "a",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "href=changeNotice.href",
+      "scenarios": ["route.events"]
+    },
+    {
+      "fingerprint": "src/components/events/EventCard.jsx::NewsEventCard::Card::tabindex=isFocused ? -1 : undefined",
+      "file": "src/components/events/EventCard.jsx",
+      "component": "NewsEventCard",
+      "tag": "Card",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "tabindex=isFocused ? -1 : undefined",
+      "scenarios": ["route.events"]
+    },
+    {
       "fingerprint": "src/components/events/EventsGroupSection.jsx::EventGroupSummary::summary::content={h('span', null, `${label} ${count} 件`)} {helper && h('span', { style: { color: C.textMute, fontWeight: 600 } }, helper)",
       "file": "src/components/events/EventsGroupSection.jsx",
       "component": "EventGroupSummary",
@@ -279,13 +299,13 @@
       "scenarios": ["route.events"]
     },
     {
-      "fingerprint": "src/components/events/EventsPanel.jsx::EventsPanel::Button::content={showInformational ? '收合資訊型' : '展開資訊型'}",
+      "fingerprint": "src/components/events/EventsPanel.jsx::EventsPanel::Button::content={effectiveShowInformational ? '收合資訊型' : '展開資訊型'}",
       "file": "src/components/events/EventsPanel.jsx",
       "component": "EventsPanel",
       "tag": "Button",
       "syntax": "createElement",
       "testId": null,
-      "identity": "content={showInformational ? '收合資訊型' : '展開資訊型'}",
+      "identity": "content={effectiveShowInformational ? '收合資訊型' : '展開資訊型'}",
       "scenarios": ["route.events"]
     },
     {
@@ -619,6 +639,16 @@
       "scenarios": ["shell.base", "shell.mobile-actions", "shell.mobile-tabs"]
     },
     {
+      "fingerprint": "src/components/holdings/HoldingCompletionDetails.jsx::CompletionDataset::button::data-testid=holding-completion-retry",
+      "file": "src/components/holdings/HoldingCompletionDetails.jsx",
+      "component": "CompletionDataset",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "holding-completion-retry",
+      "identity": "data-testid=holding-completion-retry",
+      "scenarios": ["route.holdings", "holdings.list"]
+    },
+    {
       "fingerprint": "src/components/holdings/HoldingCompletionDetails.jsx::HoldingCompletionDetails::button::data-testid=holdings-completion-toggle",
       "file": "src/components/holdings/HoldingCompletionDetails.jsx",
       "component": "HoldingCompletionDetails",
@@ -697,6 +727,16 @@
       "testId": null,
       "identity": "href=sanitizeHref(item.source)",
       "scenarios": ["holdings.drawer.base", "holdings.drawer.news", "holdings.drawer.hidden-filter"]
+    },
+    {
+      "fingerprint": "src/components/holdings/HoldingDrillPane.jsx::TargetReferenceRows::button::data-testid=holding-confirm-personal-target-btn",
+      "file": "src/components/holdings/HoldingDrillPane.jsx",
+      "component": "TargetReferenceRows",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "holding-confirm-personal-target-btn",
+      "identity": "data-testid=holding-confirm-personal-target-btn",
+      "scenarios": ["route.holdings", "holdings.list"]
     },
     {
       "fingerprint": "src/components/holdings/HoldingsFilterChipBar.jsx::HoldingsFilterChipBar::button::data-testid=holdings-filter-clear",
@@ -849,6 +889,16 @@
       "scenarios": ["route.holdings", "holdings.list"]
     },
     {
+      "fingerprint": "src/components/holdings/HoldingsTable.jsx::HoldingExpandedDetails::button::data-testid=holding-confirm-personal-target-${holding.code}",
+      "file": "src/components/holdings/HoldingsTable.jsx",
+      "component": "HoldingExpandedDetails",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "holding-confirm-personal-target-${holding.code}",
+      "identity": "data-testid=holding-confirm-personal-target-${holding.code}",
+      "scenarios": ["route.holdings", "holdings.list"]
+    },
+    {
       "fingerprint": "src/components/holdings/HoldingsTable.jsx::HoldingExpandedDetails::input::placeholder=如：跌破月線",
       "file": "src/components/holdings/HoldingsTable.jsx",
       "component": "HoldingExpandedDetails",
@@ -919,7 +969,7 @@
       "scenarios": ["route.holdings", "holdings.list"]
     },
     {
-      "fingerprint": "src/components/holdings/ThesisQuickFormCard.jsx::ThesisQuickFormCard::button::type=button::variant=ab54808302",
+      "fingerprint": "src/components/holdings/ThesisQuickFormCard.jsx::ThesisQuickFormCard::button::type=button::variant=106cfb609c",
       "file": "src/components/holdings/ThesisQuickFormCard.jsx",
       "component": "ThesisQuickFormCard",
       "tag": "button",
@@ -929,7 +979,7 @@
       "scenarios": ["holdings.thesis-modal"]
     },
     {
-      "fingerprint": "src/components/holdings/ThesisQuickFormCard.jsx::ThesisQuickFormCard::button::type=button::variant=eed1393dd5",
+      "fingerprint": "src/components/holdings/ThesisQuickFormCard.jsx::ThesisQuickFormCard::button::type=button::variant=ab54808302",
       "file": "src/components/holdings/ThesisQuickFormCard.jsx",
       "component": "ThesisQuickFormCard",
       "tag": "button",
@@ -949,13 +999,13 @@
       "scenarios": ["holdings.thesis-modal"]
     },
     {
-      "fingerprint": "src/components/holdings/ThesisQuickFormModal.jsx::ThesisQuickFormModal::button::aria-label=關閉投資理由表單",
+      "fingerprint": "src/components/holdings/ThesisQuickFormModal.jsx::ThesisQuickFormModal::button::aria-label=關閉買進理由表單",
       "file": "src/components/holdings/ThesisQuickFormModal.jsx",
       "component": "ThesisQuickFormModal",
       "tag": "button",
       "syntax": "createElement",
       "testId": null,
-      "identity": "aria-label=關閉投資理由表單",
+      "identity": "aria-label=關閉買進理由表單",
       "scenarios": ["holdings.thesis-modal"]
     },
     {
@@ -1228,6 +1278,16 @@
       ]
     },
     {
+      "fingerprint": "src/components/overview/DashboardHeroMetrics.jsx::DashboardHeroMetrics::button::data-testid=dashboard-attention-link-${item.key}",
+      "file": "src/components/overview/DashboardHeroMetrics.jsx",
+      "component": "DashboardHeroMetrics",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "dashboard-attention-link-${item.key}",
+      "identity": "data-testid=dashboard-attention-link-${item.key}",
+      "scenarios": ["route.dashboard"]
+    },
+    {
       "fingerprint": "src/components/overview/DashboardHeroMetrics.jsx::DashboardHeroMetrics::summary::data-testid=dashboard-recent-hit-details-toggle",
       "file": "src/components/overview/DashboardHeroMetrics.jsx",
       "component": "DashboardHeroMetrics",
@@ -1235,6 +1295,16 @@
       "syntax": "createElement",
       "testId": "dashboard-recent-hit-details-toggle",
       "identity": "data-testid=dashboard-recent-hit-details-toggle",
+      "scenarios": ["route.dashboard"]
+    },
+    {
+      "fingerprint": "src/components/overview/DashboardPanel.jsx::DashboardNextLine::button::data-testid=testId",
+      "file": "src/components/overview/DashboardPanel.jsx",
+      "component": "DashboardNextLine",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "testId",
+      "identity": "data-testid=testId",
       "scenarios": ["route.dashboard"]
     },
     {
@@ -1255,6 +1325,16 @@
       "syntax": "createElement",
       "testId": "dashboard-old-text-toggle",
       "identity": "data-testid=dashboard-old-text-toggle",
+      "scenarios": ["route.dashboard"]
+    },
+    {
+      "fingerprint": "src/components/overview/DashboardPanel.jsx::TodayInMarketsCard::a::href=item.changeNotice.href",
+      "file": "src/components/overview/DashboardPanel.jsx",
+      "component": "TodayInMarketsCard",
+      "tag": "a",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "href=item.changeNotice.href",
       "scenarios": ["route.dashboard"]
     },
     {
@@ -1325,6 +1405,16 @@
       "syntax": "createElement",
       "testId": null,
       "identity": "content=英文原文",
+      "scenarios": ["route.dashboard"]
+    },
+    {
+      "fingerprint": "src/components/overview/TodayPriorityList.jsx::TodayPriorityList::button::data-testid=today-priority-overflow-action",
+      "file": "src/components/overview/TodayPriorityList.jsx",
+      "component": "TodayPriorityList",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "today-priority-overflow-action",
+      "identity": "data-testid=today-priority-overflow-action",
       "scenarios": ["route.dashboard"]
     },
     {
@@ -2888,6 +2978,21 @@
       "syntax": "createElement",
       "testId": "watchlist-sort",
       "identity": "data-testid=watchlist-sort",
+      "scenarios": [
+        "route.watchlist",
+        "watchlist.empty",
+        "watchlist.populated",
+        "watchlist.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/watchlist/WatchlistRow.jsx::WatchlistRow::a::href=changeNotice.href",
+      "file": "src/components/watchlist/WatchlistRow.jsx",
+      "component": "WatchlistRow",
+      "tag": "a",
+      "syntax": "createElement",
+      "testId": null,
+      "identity": "href=changeNotice.href",
       "scenarios": [
         "route.watchlist",
         "watchlist.empty",

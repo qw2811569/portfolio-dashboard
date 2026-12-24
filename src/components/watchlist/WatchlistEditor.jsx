@@ -17,7 +17,16 @@ const inputStyle = {
   boxSizing: 'border-box',
 }
 
-export function WatchlistEditor({ open, editingItem, form, setForm, onClose, onSubmit, onDelete }) {
+export function WatchlistEditor({
+  open,
+  editingItem,
+  form,
+  setForm,
+  error = '',
+  onClose,
+  onSubmit,
+  onDelete,
+}) {
   useOverlayIsolation({
     active: open,
     container: () => document.querySelector('[data-testid="watchlist-editor-card"]'),
@@ -234,6 +243,17 @@ export function WatchlistEditor({ open, editingItem, form, setForm, onClose, onS
           style: { ...inputStyle, resize: 'vertical' },
         })
       ),
+      error &&
+        h(
+          'div',
+          {
+            role: 'alert',
+            'data-testid': 'watchlist-editor-error',
+            className: 'text-xs',
+            style: { color: C.down, marginTop: 8 },
+          },
+          error
+        ),
       h(
         'div',
         {

@@ -1,5 +1,13 @@
 import { captureClientDiagnostic } from '../lib/runtimeLogger.js'
 import { createPersonalTargetOrigin } from '../lib/targetProvenance.js'
+import {
+  LOCAL_STORAGE_FULL_MESSAGE,
+  isHostSyncedPortfolio,
+  mergeAndSaveMeLists,
+  readStorageJsonWithBackup,
+  subscribeThesesSync,
+} from '../lib/portfolioListsLocal.js'
+import { nextStamp, pickActiveThesisForStock } from '../lib/portfolioListsMerge.js'
 // Thesis 追蹤系統 Hook
 // 用於記錄和追蹤投資 thesis
 
@@ -74,8 +82,12 @@ export function readPortfolioThesesFromStorage(portfolioId = OWNER_PORTFOLIO_ID)
   // eslint-disable-next-line codebase-rules/no-component-trycatch -- legacy/2026-05-03
   try {
     const key = `${STORAGE_KEYS.THESIS}-${portfolioId}`
-    const raw = localStorage.getItem(key)
-    const parsed = raw ? JSON.parse(raw) : []
+    const parsed = isHostSyncedPortfolio(portfolioId)
+      ? readStorageJsonWithBackup(key, [])
+      : (() => {
+          const raw = localStorage.getItem(key)
+          return raw ? JSON.parse(raw) : []
+        })()
     return Array.isArray(parsed) ? parsed.map(normalizeThesis).filter(Boolean) : []
   } catch {
     return []
@@ -83,20 +95,67 @@ export function readPortfolioThesesFromStorage(portfolioId = OWNER_PORTFOLIO_ID)
 }
 
 /**
- * Save thesis to localStorage
+ * Save thesis to localStorage.
+ * For `me`, routes through the single merge entry so concurrent tabs never overwrite each other.
+ * Returns `{ saved, theses }` where `theses` is the normalized merged array (B3).
  */
-function saveThesisToStorage(theses, portfolioId = OWNER_PORTFOLIO_ID) {
+function saveThesisToStorage(theses, portfolioId = OWNER_PORTFOLIO_ID, fallbackTheses = theses) {
   // eslint-disable-next-line codebase-rules/no-component-trycatch -- legacy/2026-05-03
   try {
+    if (isHostSyncedPortfolio(portfolioId)) {
+      const res = mergeAndSaveMeLists({ theses }, { immediateSync: true })
+      if (!res.written) {
+        captureClientDiagnostic('thesis-save-failed', new Error('thesis-save-failed'), {
+          errorName: res.error?.name ?? 'unknown',
+        })
+        return { saved: false, theses: fallbackTheses, error: LOCAL_STORAGE_FULL_MESSAGE }
+      }
+      return {
+        saved: true,
+        theses: res.lists.theses.map(normalizeThesis).filter(Boolean),
+        error: null,
+      }
+    }
     const key = `${STORAGE_KEYS.THESIS}-${portfolioId}`
     localStorage.setItem(key, JSON.stringify(theses))
-    return true
+    return { saved: true, theses, error: null }
   } catch (error) {
     captureClientDiagnostic('thesis-save-failed', new Error('thesis-save-failed'), {
       errorName: error?.name ?? 'unknown',
     })
-    return false
+    return { saved: false, theses: fallbackTheses, error: LOCAL_STORAGE_FULL_MESSAGE }
   }
+}
+
+/**
+ * Apply B2 synchronization on thesis updates:
+ * keep `statement` aligned with `reason`, and only rewrite the migrated
+ * single `r-migrated-0` risk item when `invalidation` changes.
+ */
+function applyThesisFieldAlignment(existing, updates) {
+  const next = { ...updates }
+  if (Object.hasOwn(updates, 'reason') && !Object.hasOwn(updates, 'statement')) {
+    next.statement = updates.reason
+  }
+  if (Object.hasOwn(updates, 'invalidation') && !Object.hasOwn(updates, 'risks')) {
+    const existingRisks = Array.isArray(existing?.risks) ? existing.risks : []
+    if (
+      existingRisks.length === 0 ||
+      (existingRisks.length === 1 && existingRisks[0]?.id === 'r-migrated-0')
+    ) {
+      const inv = String(updates.invalidation || '').trim()
+      next.risks = inv
+        ? [
+            {
+              id: 'r-migrated-0',
+              text: inv,
+              triggered: Boolean(existingRisks[0]?.triggered),
+            },
+          ]
+        : []
+    }
+  }
+  return next
 }
 
 /**
@@ -111,39 +170,69 @@ export function useThesisTracking(portfolioId = OWNER_PORTFOLIO_ID) {
   const thesesRef = useRef([])
   const [loading, setLoading] = useState(true)
 
-  // Load thesis on mount
+  // Load thesis on mount and reload whenever storage or host-sync broadcasts a change (B3 / B-T4).
   useEffect(() => {
-    const loadData = async () => {
+    const reload = () => {
       const loaded = readPortfolioThesesFromStorage(portfolioId)
       thesesRef.current = loaded
       setTheses(loaded)
       setLoading(false)
     }
 
-    loadData()
+    reload()
+
+    const storageKey = `${STORAGE_KEYS.THESIS}-${portfolioId}`
+    const handleStorage = (event) => {
+      if (event?.key === storageKey) reload()
+    }
+    const unsubscribeSync = subscribeThesesSync((payload) => {
+      if (payload?.portfolioId === portfolioId) reload()
+    })
+
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('storage', handleStorage)
+    }
+    return () => {
+      unsubscribeSync()
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('storage', handleStorage)
+      }
+    }
   }, [portfolioId])
+
+  const commitTheses = useCallback(
+    (nextDraft) => {
+      const result = saveThesisToStorage(nextDraft, portfolioId, thesesRef.current)
+      if (!result.saved) {
+        return { saved: false, error: result.error }
+      }
+      thesesRef.current = result.theses
+      setTheses(result.theses)
+      return { saved: true, error: null }
+    },
+    [portfolioId]
+  )
 
   /**
    * Add a new thesis
    */
   const addThesis = useCallback(
     async (thesis) => {
+      const nowIso = nextStamp(Date.now())
+      const aligned = applyThesisFieldAlignment(null, thesis || {})
       const newThesis = {
         ...DEFAULT_THESIS,
         id: `thesis-${Date.now()}`,
-        createdAt: new Date().toISOString(),
-        ...thesis,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        ...aligned,
         targetOrigin: createPersonalTargetOrigin(thesis.stockId, thesis.targetPrice, 'thesis-form'),
       }
 
-      const updated = [newThesis, ...theses]
-      thesesRef.current = updated
-      setTheses(updated)
-
-      const saved = saveThesisToStorage(updated, portfolioId)
-      return { success: saved, thesis: newThesis }
+      const { saved, error } = commitTheses([newThesis, ...thesesRef.current])
+      return { success: saved, thesis: newThesis, ...(error ? { error } : {}) }
     },
-    [theses, portfolioId]
+    [commitTheses]
   )
 
   /**
@@ -151,11 +240,13 @@ export function useThesisTracking(portfolioId = OWNER_PORTFOLIO_ID) {
    */
   const updateThesis = useCallback(
     async (thesisId, updates) => {
-      const updated = theses.map((t) => {
+      const updated = thesesRef.current.map((t) => {
         if (t.id === thesisId) {
+          const aligned = applyThesisFieldAlignment(t, updates || {})
           return {
             ...t,
-            ...updates,
+            ...aligned,
+            updatedAt: nextStamp(Date.now(), t?.updatedAt, aligned?.updatedAt),
             targetOrigin:
               Object.hasOwn(updates, 'targetPrice') && updates.targetPrice !== t.targetPrice
                 ? createPersonalTargetOrigin(t.stockId, updates.targetPrice, 'thesis-form')
@@ -165,12 +256,10 @@ export function useThesisTracking(portfolioId = OWNER_PORTFOLIO_ID) {
         return t
       })
 
-      thesesRef.current = updated
-      setTheses(updated)
-      const saved = saveThesisToStorage(updated, portfolioId)
-      return { success: saved }
+      const { saved, error } = commitTheses(updated)
+      return { success: saved, ...(error ? { error } : {}) }
     },
-    [theses, portfolioId]
+    [commitTheses]
   )
 
   /**
@@ -178,13 +267,11 @@ export function useThesisTracking(portfolioId = OWNER_PORTFOLIO_ID) {
    */
   const removeThesis = useCallback(
     async (thesisId) => {
-      const updated = theses.filter((t) => t.id !== thesisId)
-      thesesRef.current = updated
-      setTheses(updated)
-      const saved = saveThesisToStorage(updated, portfolioId)
-      return { success: saved }
+      const updated = thesesRef.current.filter((t) => t.id !== thesisId)
+      const { saved, error } = commitTheses(updated)
+      return { success: saved, ...(error ? { error } : {}) }
     },
-    [theses, portfolioId]
+    [commitTheses]
   )
 
   /**
@@ -192,10 +279,11 @@ export function useThesisTracking(portfolioId = OWNER_PORTFOLIO_ID) {
    */
   const addReview = useCallback(
     async (thesisId, review) => {
-      const updated = theses.map((t) => {
+      const updated = thesesRef.current.map((t) => {
         if (t.id === thesisId) {
           return {
             ...t,
+            updatedAt: nextStamp(Date.now(), t?.updatedAt),
             reviewHistory: [
               ...(t.reviewHistory || []),
               {
@@ -208,12 +296,10 @@ export function useThesisTracking(portfolioId = OWNER_PORTFOLIO_ID) {
         return t
       })
 
-      thesesRef.current = updated
-      setTheses(updated)
-      const saved = saveThesisToStorage(updated, portfolioId)
-      return { success: saved }
+      const { saved, error } = commitTheses(updated)
+      return { success: saved, ...(error ? { error } : {}) }
     },
-    [theses, portfolioId]
+    [commitTheses]
   )
 
   const addPillar = useCallback(
@@ -224,31 +310,29 @@ export function useThesisTracking(portfolioId = OWNER_PORTFOLIO_ID) {
         lastChecked: todayStorageDate(),
         ...pillar,
       }
-      const updated = theses.map((t) => {
+      const updated = thesesRef.current.map((t) => {
         if (t.id === thesisId) {
           return {
             ...t,
             pillars: [...(t.pillars || []), newPillar],
-            updatedAt: new Date().toISOString(),
+            updatedAt: nextStamp(Date.now(), t?.updatedAt),
           }
         }
         return t
       })
-      thesesRef.current = updated
-      setTheses(updated)
-      saveThesisToStorage(updated, portfolioId)
-      return { success: true, pillar: newPillar }
+      const { saved, error } = commitTheses(updated)
+      return { success: saved, pillar: newPillar, ...(error ? { error } : {}) }
     },
-    [theses, portfolioId]
+    [commitTheses]
   )
 
   const updatePillar = useCallback(
     async (thesisId, pillarId, updates) => {
-      const updated = theses.map((t) => {
+      const updated = thesesRef.current.map((t) => {
         if (t.id === thesisId) {
           return {
             ...t,
-            updatedAt: new Date().toISOString(),
+            updatedAt: nextStamp(Date.now(), t?.updatedAt),
             pillars: (t.pillars || []).map((p) =>
               p.id === pillarId ? { ...p, ...updates, lastChecked: todayStorageDate() } : p
             ),
@@ -256,12 +340,10 @@ export function useThesisTracking(portfolioId = OWNER_PORTFOLIO_ID) {
         }
         return t
       })
-      thesesRef.current = updated
-      setTheses(updated)
-      saveThesisToStorage(updated, portfolioId)
-      return { success: true }
+      const { saved, error } = commitTheses(updated)
+      return { success: saved, ...(error ? { error } : {}) }
     },
-    [theses, portfolioId]
+    [commitTheses]
   )
 
   const addRisk = useCallback(
@@ -271,27 +353,29 @@ export function useThesisTracking(portfolioId = OWNER_PORTFOLIO_ID) {
         id: `r-${Date.now()}`,
         ...risk,
       }
-      const updated = theses.map((t) => {
+      const updated = thesesRef.current.map((t) => {
         if (t.id === thesisId) {
-          return { ...t, risks: [...(t.risks || []), newRisk], updatedAt: new Date().toISOString() }
+          return {
+            ...t,
+            risks: [...(t.risks || []), newRisk],
+            updatedAt: nextStamp(Date.now(), t?.updatedAt),
+          }
         }
         return t
       })
-      thesesRef.current = updated
-      setTheses(updated)
-      saveThesisToStorage(updated, portfolioId)
-      return { success: true, risk: newRisk }
+      const { saved, error } = commitTheses(updated)
+      return { success: saved, risk: newRisk, ...(error ? { error } : {}) }
     },
-    [theses, portfolioId]
+    [commitTheses]
   )
 
   const toggleRisk = useCallback(
     async (thesisId, riskId) => {
-      const updated = theses.map((t) => {
+      const updated = thesesRef.current.map((t) => {
         if (t.id === thesisId) {
           return {
             ...t,
-            updatedAt: new Date().toISOString(),
+            updatedAt: nextStamp(Date.now(), t?.updatedAt),
             risks: (t.risks || []).map((r) =>
               r.id === riskId ? { ...r, triggered: !r.triggered } : r
             ),
@@ -299,12 +383,10 @@ export function useThesisTracking(portfolioId = OWNER_PORTFOLIO_ID) {
         }
         return t
       })
-      thesesRef.current = updated
-      setTheses(updated)
-      saveThesisToStorage(updated, portfolioId)
-      return { success: true }
+      const { saved, error } = commitTheses(updated)
+      return { success: saved, ...(error ? { error } : {}) }
     },
-    [theses, portfolioId]
+    [commitTheses]
   )
 
   const addUpdateLogEntry = useCallback(
@@ -318,29 +400,27 @@ export function useThesisTracking(portfolioId = OWNER_PORTFOLIO_ID) {
         note: '',
         ...entry,
       }
-      const updated = theses.map((t) => {
+      const updated = thesesRef.current.map((t) => {
         if (t.id === thesisId) {
           return {
             ...t,
-            updatedAt: new Date().toISOString(),
+            updatedAt: nextStamp(Date.now(), t?.updatedAt),
             updateLog: [...(t.updateLog || []), logEntry],
           }
         }
         return t
       })
-      thesesRef.current = updated
-      setTheses(updated)
-      saveThesisToStorage(updated, portfolioId)
-      return { success: true }
+      const { saved, error } = commitTheses(updated)
+      return { success: saved, ...(error ? { error } : {}) }
     },
-    [theses, portfolioId]
+    [commitTheses]
   )
 
   /**
    * Apply one event review to all matching theses, including updates queued in
    * this same event turn. Storage IO stays outside React's replayable updater.
    * @param {{ event: any, snapshot?: any, reviewDate?: string }} payload
-   * @returns {Promise<{ success: boolean, changes: { thesesUpdated: number, pillarsUpdated: number, logsAppended: number } }>}
+   * @returns {Promise<{ success: boolean, changes: { thesesUpdated: number, pillarsUpdated: number, logsAppended: number }, error?: string }>}
    */
   const applyEventReviewToTheses = useCallback(
     async (payload) => {
@@ -352,23 +432,18 @@ export function useThesisTracking(portfolioId = OWNER_PORTFOLIO_ID) {
         reviewDate: payload?.reviewDate,
       })
       if (result.nextTheses === previous) return { success: true, changes: result.changes }
-      thesesRef.current = result.nextTheses
-      setTheses(result.nextTheses)
-      const saved = saveThesisToStorage(result.nextTheses, portfolioId)
-      return { success: saved, changes: result.changes }
+      const { saved, error } = commitTheses(result.nextTheses)
+      return { success: saved, changes: result.changes, ...(error ? { error } : {}) }
     },
-    [portfolioId]
+    [commitTheses]
   )
 
   /**
-   * Get thesis for a specific stock
+   * Get thesis for a specific stock using the single canonical picker (newest active).
    */
-  const getThesisByStock = useCallback(
-    (stockId) => {
-      return theses.find((t) => t.stockId === stockId && t.status === 'active')
-    },
-    [theses]
-  )
+  const getThesisByStock = useCallback((stockId) => {
+    return pickActiveThesisForStock(thesesRef.current, stockId) || undefined
+  }, [])
 
   /**
    * Get all active theses

@@ -30,6 +30,12 @@ import { toNullableNumber } from './numericUtils.js'
 import { normalizeTradeAction } from './tradeParseUtils.js'
 import { normalizeWatchlist } from './watchlistUtils.js'
 import { broadcastWatchlistSync } from './watchlistSync.js'
+import {
+  isHostSyncedPortfolio,
+  mergeAndSaveMeLists,
+  readStorageJsonWithBackup,
+} from './portfolioListsLocal.js'
+import { stripLegacySampleWatchlist } from './portfolioListsMerge.js'
 import { broadcastPortfolioFieldSync } from './portfolioRealtimeSync.js'
 import {
   ENCRYPTED_KEY_SUFFIX,
@@ -279,16 +285,38 @@ export const writeSyncAt = (key, value) => {
   }
 }
 
-export async function savePortfolioData(pid, suffix, data) {
+export function savePortfolioDataSync(pid, suffix, data) {
+  // B9: sanitize BEFORE merge, and never re-sanitize after merge so local and host stay identical.
   const sanitized = sanitizePortfolioField(suffix, data)
   const storageKey = pfKey(pid, suffix)
   const encryptedSidecarKey = getEncryptedSidecarKeyForPortfolioStorageKey(storageKey)
-  // Plaintext writers must invalidate encrypted-first sidecars in the same
-  // synchronous transaction, but only after the new value was written.
-  // Otherwise the following read/migration sees the old sidecar as authoritative
-  // and discards the newly written plaintext value.
-  const plaintextWritten = saveLocalStorageValue(storageKey, sanitized)
-  if (plaintextWritten && encryptedSidecarKey) {
+
+  // B1: ONLY owner (`me`) watchlist/tradeLog go through the merge entry.
+  // Other portfolios keep full-overwrite semantics so deletes and renames persist.
+  let savedValue = sanitized
+  let plaintextWritten = false
+  if (
+    isHostSyncedPortfolio(pid) &&
+    (suffix === PORTFOLIO_ALIAS_TO_SUFFIX.watchlist ||
+      suffix === PORTFOLIO_ALIAS_TO_SUFFIX.tradeLog)
+  ) {
+    const field = suffix === PORTFOLIO_ALIAS_TO_SUFFIX.watchlist ? 'watchlist' : 'tradeLog'
+    const res = mergeAndSaveMeLists({ [field]: sanitized })
+    savedValue = res.lists[field]
+    plaintextWritten = res.written
+  } else {
+    // Plaintext writers must invalidate encrypted-first sidecars in the same
+    // synchronous transaction, but only after the new value was written.
+    // Otherwise the following read/migration sees the old sidecar as authoritative
+    // and discards the newly written plaintext value.
+    plaintextWritten = saveLocalStorageValue(storageKey, sanitized)
+  }
+
+  if (!plaintextWritten) {
+    return { saved: false, value: savedValue }
+  }
+
+  if (encryptedSidecarKey) {
     try {
       localStorage.removeItem(encryptedSidecarKey)
     } catch (err) {
@@ -297,22 +325,37 @@ export async function savePortfolioData(pid, suffix, data) {
   }
 
   if (suffix === PORTFOLIO_ALIAS_TO_SUFFIX.watchlist) {
-    broadcastWatchlistSync({ portfolioId: pid, watchlist: sanitized })
+    broadcastWatchlistSync({ portfolioId: pid, watchlist: savedValue })
   }
-  broadcastPortfolioFieldSync({ portfolioId: pid, suffix, value: sanitized })
+  broadcastPortfolioFieldSync({ portfolioId: pid, suffix, value: savedValue })
 
-  return sanitized
+  return { saved: true, value: savedValue }
+}
+
+export async function savePortfolioData(pid, suffix, data) {
+  return savePortfolioDataSync(pid, suffix, data).value
 }
 
 export async function loadPortfolioData(pid, suffix, fallback) {
+  const storageKey = pfKey(pid, suffix)
+  const isMeWatchlist = isHostSyncedPortfolio(pid) && suffix === PORTFOLIO_ALIAS_TO_SUFFIX.watchlist
+  const isMeTradeLog = isHostSyncedPortfolio(pid) && suffix === PORTFOLIO_ALIAS_TO_SUFFIX.tradeLog
+
+  if (isMeWatchlist || isMeTradeLog) {
+    // Preserve unreadable raw JSON before falling back (Test #12).
+    readStorageJsonWithBackup(storageKey, [])
+  }
+
   const loaded = await readPortfolioFieldWithMigration({
-    plainKey: pfKey(pid, suffix),
+    plainKey: storageKey,
     userIdentity: pid,
   })
-  if (loaded.status === 'decrypted' || loaded.status === 'plaintext') {
-    return sanitizePortfolioField(suffix, loaded.value)
-  }
-  return sanitizePortfolioField(suffix, await load(pfKey(pid, suffix), fallback))
+  const raw =
+    loaded.status === 'decrypted' || loaded.status === 'plaintext'
+      ? loaded.value
+      : await load(storageKey, fallback)
+  const sanitized = sanitizePortfolioField(suffix, raw)
+  return isMeWatchlist ? stripLegacySampleWatchlist(sanitized) : sanitized
 }
 
 export async function loadForPortfolio(pid, suffix) {

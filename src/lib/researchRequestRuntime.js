@@ -1,39 +1,37 @@
-import { isMissingCostLike, isMissingPriceLike } from './holdingDisplayMetrics.js'
-import { toNullableNumber } from './numericUtils.js'
+import { isInvalidQtyLike, isMissingCostLike, isMissingPriceLike } from './holdingDisplayMetrics.js'
+import { parseFormattedNumber } from './numericUtils.js'
 
 function normalizeResearchStock(stock) {
   if (!stock || typeof stock !== 'object') return null
   const code = String(stock.code || '').trim()
   if (!code) return null
 
-  // eslint-disable-next-line codebase-rules/no-missing-as-zero -- ticket=X4 reason=price/qty 0-default at input boundary; value/pnl/pct below preserve null for missing-price
-  const price = Number(stock.price) || 0
-  // eslint-disable-next-line codebase-rules/no-missing-as-zero -- ticket=X4 reason=qty 0-default at input boundary
-  const qty = Number(stock.qty) || 0
+  const invalidQty = isInvalidQtyLike(stock)
+  const price = parseFormattedNumber(stock.price) ?? 0
+  const parsedQty = invalidQty ? null : parseFormattedNumber(stock.qty)
+  const qty = invalidQty ? null : (parsedQty ?? 0)
   // ROOT (missing-price boundary · X4 P1): a held position with no resolvable price gets null
   // value/pnl/pct in the research request body — not Number(null)||0 = a fake 0 / +0% to the AI.
-  const missing = isMissingPriceLike({ price, qty })
-  const cost = toNullableNumber(stock.cost)
-  const missingCost = !missing && isMissingCostLike({ price, qty, cost })
-  // Single-line so the eslint-disable covers the whole expression: prettier splits a multi-line
-  // ternary onto its own line, which would move the coercion out from under `disable-next-line`.
-  // eslint-disable-next-line codebase-rules/no-missing-as-zero -- ticket=X4 reason=priced-branch input default (missing → null in the object below)
-  const pricedValue = Number(stock.value) || Number(stock.price || 0) * Number(stock.qty || 0) || 0
+  const missing = !invalidQty && isMissingPriceLike({ price, qty })
+  const cost = parseFormattedNumber(stock.cost)
+  const missingCost = !invalidQty && !missing && isMissingCostLike({ price, qty, cost })
+  const parsedValue = parseFormattedNumber(stock.value)
+  const pricedValue = parsedValue || (qty != null ? price * qty : 0) || 0
 
   return {
     code,
     name: String(stock.name || stock.label || code).trim(),
     price,
-    cost: qty > 0 ? cost : (cost ?? 0),
+    cost: invalidQty ? cost : qty > 0 ? cost : (cost ?? 0),
     qty,
-    value: missing ? null : pricedValue,
-    // eslint-disable-next-line codebase-rules/no-missing-as-zero -- ticket=X4 reason=priced branch only (missing → null above)
-    pnl: missing || missingCost ? null : Number(stock.pnl) || 0,
-    // SWEEP-44: a zero-cost holding arrives with pct=null (undefined return). `Number(null)||0`
-    // re-fabricated the exact +0% breakeven this sweep fixes at the input boundary, poisoning any
-    // downstream reader. Preserve an explicit null; a genuine numeric pct still normalizes.
-    // eslint-disable-next-line codebase-rules/no-missing-as-zero -- ticket=X4 reason=priced branch; null pct preserved, only finite numbers coerced
-    pct: missing || missingCost || stock.pct == null ? null : Number(stock.pct) || 0,
+    value: invalidQty || missing ? null : pricedValue,
+    pnl: invalidQty || missing || missingCost ? null : (parseFormattedNumber(stock.pnl) ?? 0),
+    // SWEEP-44: a zero-cost holding arrives with pct=null (undefined return). Preserve an explicit
+    // null; a genuine numeric pct still normalizes.
+    pct:
+      invalidQty || missing || missingCost || stock.pct == null
+        ? null
+        : (parseFormattedNumber(stock.pct) ?? 0),
     type: String(stock.type || '股票').trim() || '股票',
   }
 }

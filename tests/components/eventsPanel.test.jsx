@@ -852,4 +852,84 @@ describe('components/EventsPanel', () => {
     expect(screen.getByText('清單裡沒有事件')).toBeInTheDocument()
     expect(screen.queryByText('這個分類沒有事件。')).toBeNull()
   })
+
+  it('PD-69: shows news-sourced meeting notice and 16:10 failed stock count without overwriting with live success', () => {
+    render(
+      <EventsPanel
+        {...buildProps({
+          filteredEvents: [],
+          calendarDailySnapshot: {
+            status: 'fresh',
+            snapshotDate: '2026-12-28',
+            hasMeetingMentions: true,
+          },
+          calendarSourceStatus: {
+            mops: {
+              status: 'not_checked',
+              label: 'MOPS 公告',
+              meetingsFromNews: true,
+              link: 'https://mops.twse.com.tw/mops/#/web/t100sb02_1',
+            },
+            'finmind-news': {
+              status: 'ok',
+              count: 0,
+              snapshotFailedCount: 3,
+              label: 'FinMind 新聞',
+            },
+          },
+        })}
+      />
+    )
+    const notice = screen.getByTestId('events-source-status-notice')
+    expect(notice).toHaveTextContent(
+      '法說會、股東會是從新聞標題找的，可能有漏，請看公開資訊觀測站。'
+    )
+    expect(notice).toHaveTextContent('有 3 檔這次沒問到新聞，法說會可能漏。')
+    expect(notice.textContent).not.toContain('沒有自動查')
+  })
+
+  it('PD-69: renders shared meeting change notice with safe link and inert text for unsafe link', () => {
+    const notice = {
+      newsDate: '2026-12-28',
+      newsAt: '2026-12-28 09:00:00',
+      title: '台積電法說會取消 改線上舉行',
+      link: 'https://example.com/notice',
+    }
+    const baseEvent = {
+      id: 'finmind-news-2330-earnings-2027-01-14-x',
+      title: '台積電(2330) 法說會',
+      date: '2027-01-14',
+      eventDate: '2027-01-14',
+      eventType: 'earnings',
+      recordType: 'event',
+      source: 'finmind-news',
+      stocks: ['2330'],
+      impact: 'high',
+      meetingChangeNotice: notice,
+    }
+    const { rerender } = render(<EventsPanel {...buildProps({ filteredEvents: [baseEvent] })} />)
+    const noticeEl = screen.getByTestId('event-change-notice')
+    expect(noticeEl).toHaveTextContent(
+      '12/28 有新聞提到這場可能改期或取消：「台積電法說會取消 改線上舉行」'
+    )
+    const link = noticeEl.querySelector('a')
+    expect(link).toHaveAttribute('href', 'https://example.com/notice')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(screen.queryByTestId('event-rescheduled-badge')).toBeNull()
+
+    rerender(
+      <EventsPanel
+        {...buildProps({
+          filteredEvents: [
+            { ...baseEvent, meetingChangeNotice: { ...notice, link: 'javascript:alert(1)' } },
+          ],
+        })}
+      />
+    )
+    const unsafeNoticeEl = screen.getByTestId('event-change-notice')
+    expect(unsafeNoticeEl).toHaveTextContent(
+      '12/28 有新聞提到這場可能改期或取消：「台積電法說會取消 改線上舉行」'
+    )
+    expect(unsafeNoticeEl.querySelector('a')).toBeNull()
+  })
 })

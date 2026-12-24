@@ -1,5 +1,5 @@
 // @ts-check
-import { toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber } from './numericUtils.js'
 
 /**
  * @typedef {object} HoldingLike
@@ -31,7 +31,7 @@ import { toNullableNumber } from './numericUtils.js'
  * @returns {number}
  */
 export function calculateHoldingCostBasis(cost, qty) {
-  return (toNullableNumber(cost) ?? 0) * (toNullableNumber(qty) ?? 0)
+  return (parseFormattedNumber(cost) ?? 0) * (parseFormattedNumber(qty) ?? 0)
 }
 
 /**
@@ -40,7 +40,7 @@ export function calculateHoldingCostBasis(cost, qty) {
  * @returns {number}
  */
 export function calculateHoldingMarketValue(price, qty) {
-  return (toNullableNumber(price) ?? 0) * (toNullableNumber(qty) ?? 0)
+  return (parseFormattedNumber(price) ?? 0) * (parseFormattedNumber(qty) ?? 0)
 }
 
 /**
@@ -50,10 +50,10 @@ export function calculateHoldingMarketValue(price, qty) {
  * @returns {number | null}
  */
 export function calculateHoldingUnrealizedPnl(price, qty, cost) {
-  const normalizedQty = toNullableNumber(qty) ?? 0
+  const normalizedQty = parseFormattedNumber(qty) ?? 0
   // A held position without a cost basis has an unknown dollar P&L. This must stay distinct from
   // an explicit zero-cost gift/stock dividend, whose P&L really is the full market value.
-  if (normalizedQty > 0 && toNullableNumber(cost) == null) return null
+  if (normalizedQty > 0 && parseFormattedNumber(cost) == null) return null
   return calculateHoldingMarketValue(price, qty) - calculateHoldingCostBasis(cost, qty)
 }
 
@@ -73,7 +73,7 @@ export function calculateHoldingReturnPct(price, qty, cost) {
     // fabricated +0.00% that reads as "flat" for what is actually pure profit. An EMPTY position
     // (qty<=0, e.g. fully sold) keeps a legitimate 0. Missing PRICE is guarded upstream in the
     // getter chain before this is reached, so a zero-cost here still has a usable price.
-    return (toNullableNumber(qty) ?? 0) > 0 ? null : 0
+    return (parseFormattedNumber(qty) ?? 0) > 0 ? null : 0
   }
   const pnl = calculateHoldingUnrealizedPnl(price, qty, cost)
   return pnl == null ? null : (pnl / costBasis) * 100

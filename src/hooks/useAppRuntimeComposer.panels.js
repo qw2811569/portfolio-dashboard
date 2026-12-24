@@ -34,6 +34,7 @@ export function composePortfolioPanelsContextInput({
     reversalConditions: ui.reversalConditions,
     reviewingEvent: ui.reviewingEvent,
     attentionCount: ui.attentionCount,
+    attentionBreakdown: ui.attentionBreakdown,
     attentionSummary: ui.attentionSummary,
     pendingCount: ui.pendingCount,
     targetUpdateCount: ui.targetUpdateCount,

@@ -7,10 +7,22 @@ afterEach(() => window.localStorage.clear())
 
 describe('#1116 service banner disclosure', () => {
   it('keeps a single missing-data gate separate, then collapses a failed price sync', () => {
-    const holdingDossiers = [{ code: '2330', freshness: { fundamentals: 'missing' } }]
+    const holdingDossiers = [
+      {
+        code: '2330',
+        freshness: { fundamentals: 'missing' },
+        finmindDegraded: { reason: 'api-timeout' },
+      },
+    ]
+    const dataRefreshRows = [{ code: '2330', degradedReason: 'api-timeout' }]
     const { result, rerender } = renderHook(
       ({ marketPriceSync }) =>
-        useUpstreamHealth({ panel: 'dashboard', holdingDossiers, marketPriceSync }),
+        useUpstreamHealth({
+          panel: 'dashboard',
+          holdingDossiers,
+          dataRefreshRows,
+          marketPriceSync,
+        }),
       { initialProps: { marketPriceSync: null } }
     )
     expect(result.current.failureCount).toBe(1)
@@ -49,9 +61,11 @@ describe('#1116 service banner disclosure', () => {
           {
             code: '2330',
             freshness: { fundamentals: 'missing' },
+            finmindDegraded: { reason: 'api-timeout' },
             targetFetchError: { status: 503 },
           },
         ],
+        dataRefreshRows: [{ code: '2330', degradedReason: 'api-timeout' }],
       })
     )
     expect(result.current.failures.map(({ source }) => source)).toEqual([
@@ -59,5 +73,17 @@ describe('#1116 service banner disclosure', () => {
       'target-prices',
     ])
     expect(result.current.banner.headline).toBe('部分資料狀態異常或更新失敗')
+  })
+
+  it('D-13: reports failureCount 0 when fundamentals are missing without a fetch failure', () => {
+    const { result } = renderHook(() =>
+      useUpstreamHealth({
+        panel: 'dashboard',
+        holdingDossiers: [{ code: '2330', freshness: { fundamentals: 'missing' } }],
+      })
+    )
+    expect(result.current.failureCount).toBe(0)
+    expect(result.current.failures).toEqual([])
+    expect(result.current.banner).toBeNull()
   })
 })

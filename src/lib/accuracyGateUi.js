@@ -44,7 +44,7 @@ const RESOURCE_LABELS = {
   daily: '收盤分析',
   research: '深度研究',
   thesis: '投資理由',
-  dashboard: '首頁 headline',
+  dashboard: '財報／營收',
   detail: '個股摘要',
   tomorrow: '明日行動',
   weekly: '週報敘事',
@@ -160,27 +160,31 @@ function buildAuthRequiredBody(context = {}) {
   return '這輪登入 session 沒跟上，我先沿用前一版數字。請重新登入後再試一次。'
 }
 
+function buildDashboardReasonText(reason, loginAvailable = true) {
+  if (reason === 'quota-exceeded') return '查詢額度已用盡'
+  if (reason === 'api-timeout') return '查詢逾時'
+  if (reason === 'auth-required') return loginAvailable ? '需要重新登入' : '授權沒跟上'
+  if (reason === 'schema-error') return '資料格式異常'
+  return '暫時無法連線'
+}
+
 function buildDashboardBody(reason, context = {}) {
-  // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-  const holdingCount = Math.max(0, Number(context.holdingCount) || 0)
-  const lead =
-    holdingCount > 0 ? `目前有 ${holdingCount} 檔持倉的首頁依據還沒站穩` : '首頁依據還沒站穩'
   if (reason === 'auth-required') {
     if (context.loginAvailable === false) {
-      return `首頁這輪授權沒有跟上，${buildFinMindFallbackPhrase(context)}。這不是你需要手動登入的步驟，重試後會重新檢查資料。`
+      return '財報／營收這次授權沒跟上，跟大盤比不受影響。這不是你需要手動登入的步驟，重試後會重新檢查資料。'
     }
-    return `首頁這輪沒帶到可用的登入 session，${buildFinMindFallbackPhrase(context)}。請重新登入後再試一次。`
+    return '財報／營收這次沒帶到可用的登入 session，跟大盤比不受影響。請重新登入後再試一次。'
   }
-  if (context.provider === 'FinMind' && reason === 'quota-exceeded') {
-    return buildFinMindQuotaBody(context)
+  if (reason === 'quota-exceeded') {
+    return 'FinMind 本輪查詢額度已用盡，財報／營收未更新，跟大盤比不受影響。'
   }
-  if (context.provider === 'FinMind' && reason === 'api-timeout') {
-    return buildFinMindTimeoutBody(context)
+  if (reason === 'api-timeout') {
+    return 'FinMind 本輪查詢逾時，財報／營收未更新，跟大盤比不受影響。'
   }
-  if (reason === 'fundamentals-incomplete') {
-    return `${lead}，財報 / 營收欄位缺資料，現有依據不足以支持首頁重點。`
+  if (reason === 'schema-error') {
+    return 'FinMind 本輪回傳資料格式異常，財報／營收未更新，跟大盤比不受影響。'
   }
-  return `${lead}，現有資料不足以支持首頁重點。`
+  return '財報／營收這次無法取得資料，跟大盤比不受影響。'
 }
 
 export function containsInsiderActionCue(value = '') {
@@ -246,12 +250,12 @@ export function buildAccuracyGateBlockModel({ reason = '', resource = '', contex
   let body = '這輪資料還沒整理到可以安心下結論的程度，我先停在這裡。'
   let headline = ACCURACY_GATE_HEADLINE
 
-  if (normalizedReason === 'auth-required') {
+  if (normalizedResource === 'dashboard') {
+    headline = `財報／營收這次沒抓到（${buildDashboardReasonText(normalizedReason, loginAvailable)}），跟大盤比不受影響。`
+    body = buildDashboardBody(normalizedReason, { ...context, loginAvailable })
+  } else if (normalizedReason === 'auth-required') {
     headline = loginAvailable ? AUTH_REQUIRED_HEADLINE : AUTH_RETRY_HEADLINE
-    body =
-      normalizedResource === 'dashboard'
-        ? buildDashboardBody(normalizedReason, context)
-        : buildAuthRequiredBody(context)
+    body = buildAuthRequiredBody(context)
   } else if (normalizedReason === 'stale-data' && normalizedResource === 'daily') {
     body = buildDailyStaleBody(context)
   } else if (
@@ -268,8 +272,6 @@ export function buildAccuracyGateBlockModel({ reason = '', resource = '', contex
     // bureaucratic phrasing intentionally not echoed in comments so
     // the source-token grep gate stays clean.
     body = `${label}先保守看，我只留狀態與風險，不把語氣往買賣建議延伸。`
-  } else if (normalizedResource === 'dashboard') {
-    body = buildDashboardBody(normalizedReason, context)
   } else if (context.provider === 'FinMind' && normalizedReason === 'quota-exceeded') {
     body = buildFinMindQuotaBody(context)
   } else if (context.provider === 'FinMind' && normalizedReason === 'api-timeout') {
@@ -285,6 +287,7 @@ export function buildAccuracyGateBlockModel({ reason = '', resource = '', contex
   if (
     context.provider === 'FinMind' &&
     normalizedReason !== 'auth-required' &&
+    normalizedResource !== 'dashboard' &&
     context.failureRows?.length
   ) {
     body = '本輪資料查詢未完成，請參閱各筆來源與狀態。'
@@ -326,7 +329,11 @@ export function resolveDailyAccuracyGate({
       ? report.finmindConfirmation.pendingCodes
       : []
 
-  if (viewMode === 'insider-compressed' && containsInsiderActionCue(insight)) {
+  // An aggregate-only report arrives with its AI text already replaced; the flag remembers the cue.
+  if (
+    viewMode === 'insider-compressed' &&
+    (report?.insiderActionCue === true || containsInsiderActionCue(insight))
+  ) {
     return {
       reason: 'insider-compliance',
       resource: 'daily',
@@ -578,14 +585,7 @@ export function resolveDashboardAccuracyGate({ holdingDossiers = [], dataRefresh
     }
   }
 
-  return {
-    reason: missingCount > 0 ? 'fundamentals-incomplete' : 'stale-data',
-    resource: 'dashboard',
-    context: {
-      holdingCount: safeDossiers.length,
-      pendingCount: Array.isArray(dataRefreshRows) ? dataRefreshRows.length : 0,
-    },
-  }
+  return null
 }
 
 function resolveTextEntryAccuracyGate({

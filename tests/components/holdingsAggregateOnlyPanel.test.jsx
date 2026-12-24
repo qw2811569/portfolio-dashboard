@@ -110,10 +110,13 @@ describe('lib HoldingsAggregateOnlyPanel · computeHoldingsAggregate', () => {
       missingPriceCount: 0,
       missingCostCount: 0,
       dualMissingCount: 0,
+      invalidQtyCount: 0,
       zeroCostCount: 0,
       pricedValue: 0,
       profitableCount: 0,
       losingCount: 0,
+      flatCount: 0,
+      uncomputedCount: 0,
     })
   })
 
@@ -275,11 +278,11 @@ describe('components/HoldingsAggregateOnlyPanel · render contract', () => {
       />
     )
     const tally = screen.getByTestId('aggregate-tally').textContent || ''
-    // the missing holding must NOT inflate 持平 — it is disclosed separately.
+    // the missing holding must NOT inflate 持平 — it is disclosed as 沒算進來.
     expect(tally).toContain('1 檔賺')
-    expect(tally).toContain('0 檔持平')
+    expect(tally).toContain('1 檔沒算進來')
     expect(tally).toContain('1 檔沒有當天報價')
-    expect(tally).not.toContain('1 檔持平')
+    expect(tally).not.toContain('持平')
   })
 
   it('counts a dual-missing row once when deriving the flat-position remainder', () => {
@@ -334,6 +337,88 @@ describe('components/HoldingsAggregateOnlyPanel · render contract', () => {
     expect(text).not.toContain('2330')
     expect(text).not.toContain('示範乙')
     expect(text).not.toContain('台積電')
+  })
+
+  it('C-fix-5 #4: counts unreadable qty and missing cost as 沒算進來 without leaking identities', () => {
+    render(
+      <HoldingsAggregateOnlyPanel
+        holdings={[
+          { code: '9901', name: '測試甲', qty: 10, cost: 90, price: 100, value: 1000, pnl: 100 },
+          { code: '9902', name: '測試乙', qty: 10, cost: 110, price: 100, value: 1000, pnl: -100 },
+          { code: '9904', name: '測試丁', qty: '—', cost: 90, price: 100 },
+        ]}
+      />
+    )
+    const panelText = screen.getByTestId('holdings-aggregate-only-panel').textContent || ''
+    expect(screen.getByTestId('aggregate-tally').textContent).toBe(
+      '3 檔部位 · 1 檔賺、1 檔虧、1 檔沒算進來'
+    )
+    expect(panelText).not.toContain('持平')
+    expect(panelText).not.toContain('9904')
+    expect(panelText).not.toContain('測試丁')
+    cleanup()
+
+    render(
+      <HoldingsAggregateOnlyPanel
+        holdings={[
+          { code: '9901', name: '測試甲', qty: 10, cost: 90, price: 100, value: 1000, pnl: 100 },
+          { code: '9902', name: '測試乙', qty: 10, cost: 110, price: 100, value: 1000, pnl: -100 },
+          { code: '9905', name: '測試戊', qty: 10, cost: null, price: 100, value: 1000 },
+        ]}
+      />
+    )
+    expect(screen.getByTestId('aggregate-tally').textContent).toBe(
+      '3 檔部位 · 1 檔賺、1 檔虧、1 檔沒算進來 · 1 檔缺成本'
+    )
+    cleanup()
+
+    render(
+      <HoldingsAggregateOnlyPanel
+        holdings={[
+          { code: '9901', name: '測試甲', qty: 10, cost: 90, price: 100, value: 1000, pnl: 100 },
+          { code: '9902', name: '測試乙', qty: 10, cost: 110, price: 100, value: 1000, pnl: -100 },
+          { code: '9903', name: '測試丙', qty: 10, cost: 100, price: 100, value: 1000, pnl: 0 },
+        ]}
+      />
+    )
+    expect(screen.getByTestId('aggregate-tally').textContent).toBe(
+      '3 檔部位 · 1 檔賺、1 檔虧、1 檔持平'
+    )
+  })
+
+  it('C-fix-7 #3: splits mixed missing-price and invalid-qty rows without leaking identities', () => {
+    render(
+      <HoldingsAggregateOnlyPanel
+        holdings={[
+          { code: '9901', name: '測試甲', qty: 10, cost: 90, price: 0 },
+          { code: '9903', name: '測試丙', qty: '—', cost: 90, price: 100 },
+        ]}
+      />
+    )
+    const panelText = screen.getByTestId('holdings-aggregate-only-panel').textContent || ''
+    expect(screen.getByTestId('aggregate-tally').textContent).toBe(
+      '2 檔部位 · 1 檔沒有當天報價、1 檔股數讀不到，賺虧分布無法計算'
+    )
+    expect(screen.getByTestId('aggregate-total-value').textContent).toBe('—')
+    expect(screen.getByTestId('aggregate-total-pnl').textContent).toBe('—')
+    expect(screen.getByTestId('aggregate-return-pct').textContent).toBe('—')
+    expect(panelText).not.toContain('9901')
+    expect(panelText).not.toContain('測試甲')
+    expect(panelText).not.toContain('9903')
+    expect(panelText).not.toContain('測試丙')
+    cleanup()
+
+    render(
+      <HoldingsAggregateOnlyPanel
+        holdings={[
+          { code: '9901', name: '測試甲', qty: 10, cost: 90, price: 0 },
+          { code: '9905', name: '測試戊', qty: '—', cost: 90, price: 0 },
+        ]}
+      />
+    )
+    expect(screen.getByTestId('aggregate-tally').textContent).toBe(
+      '2 檔部位 · 1 檔沒有當天報價、1 檔股數讀不到，賺虧分布無法計算'
+    )
   })
 
   it('omits the profitable/losing tally when holdings array is empty', () => {

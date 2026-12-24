@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { useState } from 'react'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AppShellFrame from '../../src/components/AppShellFrame.jsx'
 import { EventsPanel } from '../../src/components/events/EventsPanel.jsx'
 
@@ -93,6 +93,12 @@ describe('S-1 · CmdK reads runtime panelsData and protects aggregate-only portf
   afterEach(() => {
     vi.useRealTimers()
     vi.restoreAllMocks()
+  })
+
+  // A closed dialog retries focus up to 20 times on zero-delay timers here (no animation frames
+  // in jsdom). Let the last one finish, or it fires after this file's document is gone.
+  afterAll(async () => {
+    for (let retry = 0; retry <= 20; retry += 1) await new Promise((done) => setTimeout(done, 5))
   })
 
   it('finds runtime holdings by code or name on desktop (1280) and opens detail drawer', () => {

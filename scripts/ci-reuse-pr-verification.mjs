@@ -299,7 +299,10 @@ export function verifyPrTree({
         ...Object.values(SEGMENT_REUSED_STEPS[seg]),
       ]) {
         const steps = segJob.steps.filter((step) => step?.name === name)
-        insist(steps.length === 1 && success(steps[0]), `PR step did not succeed in ${seg}: ${name}`)
+        insist(
+          steps.length === 1 && success(steps[0]),
+          `PR step did not succeed in ${seg}: ${name}`
+        )
       }
       segmentJobs.push(segJob)
     }
@@ -318,7 +321,8 @@ export function verifyPrTree({
       'malformed tested workflow source'
     )
     const checkout = checkedOutCommit(source.toString('utf8'), pr.head.sha)
-    for (const segJob of segmentJobs) checkoutFromLog(api(`actions/jobs/${segJob.id}/logs`), run, checkout)
+    for (const segJob of segmentJobs)
+      checkoutFromLog(api(`actions/jobs/${segJob.id}/logs`), run, checkout)
     const tested = api(`commits/${checkout}`)
     insist(
       tested?.sha === checkout && SHA.test(tested.commit?.tree?.sha),

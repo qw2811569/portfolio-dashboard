@@ -60,10 +60,14 @@ describe('main safety independently verifies PR tree reuse', () => {
   )
   it('requires cheap guards to succeed and heavy steps to be genuinely skipped', () => {
     const f = fixture()
-    f.mainSegmentJobs['verify-static'].steps.find((s) => s.name.startsWith('check:pre-delete')).conclusion = 'skipped'
+    f.mainSegmentJobs['verify-static'].steps.find((s) =>
+      s.name.startsWith('check:pre-delete')
+    ).conclusion = 'skipped'
     expect(mainCi(REPO, MAIN, 9, f.io).state).toBe('unverified')
     const g = fixture()
-    g.mainSegmentJobs['verify-browser'].steps.find((s) => s.name === 'test:launcher-smoke').conclusion = 'success'
+    g.mainSegmentJobs['verify-browser'].steps.find(
+      (s) => s.name === 'test:launcher-smoke'
+    ).conclusion = 'success'
     expect(mainCi(REPO, MAIN, 9, g.io).state).toBe('unverified')
   })
   it('keeps the original full main verification path', () => {

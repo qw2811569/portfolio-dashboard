@@ -578,9 +578,7 @@ describe('workflow wiring boundaries', () => {
       expect(ci.jobs[seg].steps.find((s) => s.id === 'runner-profile').run).toBe(
         'node scripts/ci-hosted-fallback.mjs profile'
       )
-      expect(ci.jobs[seg].steps.at(-1).run).toContain(
-        'node scripts/ci-hosted-fallback.mjs bind'
-      )
+      expect(ci.jobs[seg].steps.at(-1).run).toContain('node scripts/ci-hosted-fallback.mjs bind')
     }
     const scope = YAML.parse(readFileSync('.github/workflows/pr-scope.yml', 'utf8'))
     expect(scope.jobs['pr-scope']['runs-on']).toBe(

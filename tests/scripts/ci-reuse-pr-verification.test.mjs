@@ -103,9 +103,9 @@ describe('staged main reuse activation', () => {
   it('passes the raw repository variable into the probe without case normalization or a default true', () => {
     const workflow = YAML.parse(readFileSync('.github/workflows/ci.yml', 'utf8'))
     for (const seg of ['verify-static', 'verify-tests', 'verify-browser']) {
-      expect(
-        workflow.jobs[seg].steps.find((s) => s.id === 'npm-ci').env.CI_MAIN_TREE_REUSE
-      ).toBe('${{ vars.CI_MAIN_TREE_REUSE }}')
+      expect(workflow.jobs[seg].steps.find((s) => s.id === 'npm-ci').env.CI_MAIN_TREE_REUSE).toBe(
+        '${{ vars.CI_MAIN_TREE_REUSE }}'
+      )
     }
   })
 })

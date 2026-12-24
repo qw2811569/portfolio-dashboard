@@ -109,8 +109,7 @@ export function budgetsAt(api, headSha, workflowPath, manifestPath, jobName, obs
   }
   const declaredSteps = Array.isArray(manifest.jobs)
     ? (() => {
-        if (!manifest.jobs.includes(jobName))
-          throw new Error(`manifest 沒有宣告 job ${jobName}`)
+        if (!manifest.jobs.includes(jobName)) throw new Error(`manifest 沒有宣告 job ${jobName}`)
         return (manifest.steps ?? []).filter(
           (/** @type {any} */ step) => Array.isArray(step?.jobs) && step.jobs.includes(jobName)
         )

@@ -30,10 +30,7 @@ const ownerJob = (/** @type {string} */ id, manifest = MANIFEST) => {
 }
 
 /** 解析真的 ci.yml、改一處、再序列化——gate 讀的是解析後的值，排版不影響 */
-function mutate(
-  /** @type {(workflow: any, job: any) => void} */ edit,
-  jobName = 'verify-static'
-) {
+function mutate(/** @type {(workflow: any, job: any) => void} */ edit, jobName = 'verify-static') {
   const workflow = YAML.parse(CI)
   edit(workflow, workflow.jobs[jobName])
   return YAML.stringify(workflow)
@@ -758,8 +755,7 @@ describe('PD-35 matched budget lanes preserve the original guards', () => {
     }
     const problems = checkStepBudgets(YAML.stringify(workflow), MANIFEST).problems
     expect(problems.length).toBeGreaterThan(0)
-    if (kind === 'too-long')
-      expect(problems.join('\n')).toContain('超過 GitHub 的 360 分鐘上限')
+    if (kind === 'too-long') expect(problems.join('\n')).toContain('超過 GitHub 的 360 分鐘上限')
   })
 })
 

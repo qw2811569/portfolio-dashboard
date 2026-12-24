@@ -69,11 +69,13 @@ describe('global tap-target CI resource budget', () => {
   it.each([false, true])(
     'hosted=%s never drops verify-browser under the measured floor',
     (hosted) => {
-      const budget = resolveBudgetLane(ciWorkflow, hosted, 'verify-browser').jobs?.['verify-browser']?.[
-        'timeout-minutes'
-      ]
+      const budget = resolveBudgetLane(ciWorkflow, hosted, 'verify-browser').jobs?.[
+        'verify-browser'
+      ]?.['timeout-minutes']
 
-      expect(typeof budget, 'verify-browser must declare an explicit timeout-minutes').toBe('number')
+      expect(typeof budget, 'verify-browser must declare an explicit timeout-minutes').toBe(
+        'number'
+      )
       expect(
         budget,
         `verify-browser timeout-minutes must stay >= ${VM_MEASURED_TIMEOUT_FLOOR_MINUTES}: the 2026-07-28 VM run exhausted a 30m cap at 28/39 tap-target cases`

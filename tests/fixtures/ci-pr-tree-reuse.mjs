@@ -49,7 +49,8 @@ const STATIC_GUARDS = [
   'check:content-boundary (內容回流 guard)',
   'check:pre-delete (鐵律 17 破壞性裁決跨模型複審)',
 ]
-const guardsFor = (seg) => (seg === 'verify-static' ? [...COMMON_GUARDS, ...STATIC_GUARDS] : COMMON_GUARDS)
+const guardsFor = (seg) =>
+  seg === 'verify-static' ? [...COMMON_GUARDS, ...STATIC_GUARDS] : COMMON_GUARDS
 const step = (name, conclusion = 'success') => ({ name, status: 'completed', conclusion })
 const checkoutBlock = (name) => `  ${name}:
     steps:
@@ -141,8 +142,8 @@ export function fixture() {
       head_sha: HEAD,
       status: 'completed',
       conclusion: 'success',
-      steps: [...guardsFor('verify-browser'), ...SEGMENT_HEAVY_NAMES['verify-browser']].map((name) =>
-        step(name)
+      steps: [...guardsFor('verify-browser'), ...SEGMENT_HEAVY_NAMES['verify-browser']].map(
+        (name) => step(name)
       ),
     },
   }
@@ -286,8 +287,7 @@ export function fixture() {
 }
 
 export function rejectionCases() {
-  const segForStep = (name) =>
-    SEGMENTS.find((seg) => SEGMENT_HEAVY_NAMES[seg].includes(name))
+  const segForStep = (name) => SEGMENTS.find((seg) => SEGMENT_HEAVY_NAMES[seg].includes(name))
   return [
     [
       'malformed job inventory row',

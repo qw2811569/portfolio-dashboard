@@ -369,13 +369,30 @@ jobs:
       'actions/runs/42/attempts/1/jobs?per_page=100&page=1': {
         total_count: 3,
         jobs: [
-          job({ id: 1, name: 'verify-static', completed_at: at(100), steps: [step('step s', 0, 10)] }),
-          job({ id: 2, name: 'verify-tests', completed_at: at(100), steps: [step('step t', 0, 20)] }),
-          job({ id: 3, name: 'verify-browser', completed_at: at(100), steps: [step('step b', 0, 30)] }),
+          job({
+            id: 1,
+            name: 'verify-static',
+            completed_at: at(100),
+            steps: [step('step s', 0, 10)],
+          }),
+          job({
+            id: 2,
+            name: 'verify-tests',
+            completed_at: at(100),
+            steps: [step('step t', 0, 20)],
+          }),
+          job({
+            id: 3,
+            name: 'verify-browser',
+            completed_at: at(100),
+            steps: [step('step b', 0, 30)],
+          }),
         ],
       },
       [`contents/.github/workflows/ci.yml?ref=${HEAD}`]: b64(splitWorkflow),
-      [`contents/config/ci-verify-local-steps.json?ref=${HEAD}`]: b64(JSON.stringify(splitManifest)),
+      [`contents/config/ci-verify-local-steps.json?ref=${HEAD}`]: b64(
+        JSON.stringify(splitManifest)
+      ),
     })
     const results = readbackRunJobs(api, 42)
     expect(results.map((r) => [r.jobName, r.unmeasurable, r.rows[0]?.seconds])).toEqual([

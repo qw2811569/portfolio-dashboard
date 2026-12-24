@@ -57,8 +57,7 @@ const READY_CONDITION =
 const EXPECTED_GATE_NEEDS = Object.freeze(['detect-paths', ...VERIFY_SEGMENT_JOBS].sort())
 const EXPECTED_GATE_IF = `\${{ !cancelled() && (${READY_CONDITION}) }}`
 const EXPECTED_GATE_NAME = `\${{ (${READY_CONDITION}) && 'verify-local' || 'verify-local-deferred' }}`
-const EXPECTED_GATE_STEP_SHA256 =
-  'cbec7080c4becdcc4a7c6bf6689f37efbc57b62cfaa89bb03509f947ecc07429'
+const EXPECTED_GATE_STEP_SHA256 = 'cbec7080c4becdcc4a7c6bf6689f37efbc57b62cfaa89bb03509f947ecc07429'
 const normalizeExpr = (/** @type {unknown} */ v) =>
   String(v ?? '')
     .trim()
@@ -212,7 +211,9 @@ function checkSegmentJob(workflow, jobName, manifest, problems) {
   if (JSON.stringify(needs) !== JSON.stringify(['detect-paths']))
     problems.push(`${tag} 的 needs 必須恰為 ["detect-paths"]，實際是 ${JSON.stringify(needs)}`)
   if (normalizeExpr(job.if) !== normalizeExpr(EXPECTED_GATE_IF))
-    problems.push(`${tag} 的 if 必須是 ${EXPECTED_GATE_IF}（不准加路徑條件），實際是 ${JSON.stringify(job.if)}`)
+    problems.push(
+      `${tag} 的 if 必須是 ${EXPECTED_GATE_IF}（不准加路徑條件），實際是 ${JSON.stringify(job.if)}`
+    )
   if (/needs\.detect-paths\.outputs/u.test(String(job.if ?? '')))
     problems.push(`${tag} 的 if 不准包含路徑條件 needs.detect-paths.outputs`)
 
@@ -289,7 +290,8 @@ function checkSegmentJob(workflow, jobName, manifest, problems) {
     sum += Number(raw)
   })
   for (const key of Object.keys(env))
-    if (key.startsWith('BUDGET_') && !used.has(key)) problems.push(`${tag} job env 的 ${key} 沒有步驟使用`)
+    if (key.startsWith('BUDGET_') && !used.has(key))
+      problems.push(`${tag} job env 的 ${key} 沒有步驟使用`)
 
   // Codex R8 F8：預算是按步驟名稱對到 API 的，同名就會綁錯、被蓋掉的那一步連「缺步驟」都查不到
   const names = steps.map((step) => step?.name)
@@ -411,7 +413,8 @@ function checkResolvedStepBudgets(yamlText, manifest) {
   /** @type {Record<string, { steps: number, sum: number, cap: unknown }>} */
   const jobs = {}
   const segments = manifestJobs(manifest)
-  for (const jobName of segments) jobs[jobName] = checkSegmentJob(workflow, jobName, manifest, problems)
+  for (const jobName of segments)
+    jobs[jobName] = checkSegmentJob(workflow, jobName, manifest, problems)
 
   // Cross-segment invariants against both manifest and actual workflow steps.
   const actualWhere = new Map()
@@ -483,11 +486,15 @@ function main() {
     console.error(`${LABEL} FAILED (${problems.length})`)
     process.exit(1)
   }
-  const formatLane = (/** @type {Record<string, { steps: number, sum: number, cap: unknown }>} */ lane) =>
+  const formatLane = (
+    /** @type {Record<string, { steps: number, sum: number, cap: unknown }>} */ lane
+  ) =>
     Object.entries(lane)
       .map(([name, s]) => `${name} ${s.steps}步/${s.sum}+3=${s.cap}分`)
       .join(' · ')
-  console.log(`${LABEL} OK · ${formatLane(jobs)} · verify-local gate OK · 與 config/ci-verify-local-steps.json 一致`)
+  console.log(
+    `${LABEL} OK · ${formatLane(jobs)} · verify-local gate OK · 與 config/ci-verify-local-steps.json 一致`
+  )
   console.log(`${LABEL} hosted · ${formatLane(hostedJobs)}`)
 }
 

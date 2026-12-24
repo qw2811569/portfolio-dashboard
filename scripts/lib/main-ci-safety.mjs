@@ -63,16 +63,8 @@ export const SAFETY_TOOL_FILES = Object.freeze([
   'config/ci-verify-local-steps.json',
   '.github/workflows/ci.yml',
 ])
-export const VERIFY_SEGMENTS = Object.freeze([
-  'verify-static',
-  'verify-tests',
-  'verify-browser',
-])
-export const MAIN_JOBS = [
-  'detect-paths',
-  ...VERIFY_SEGMENTS,
-  'verify-local',
-]
+export const VERIFY_SEGMENTS = Object.freeze(['verify-static', 'verify-tests', 'verify-browser'])
+export const MAIN_JOBS = ['detect-paths', ...VERIFY_SEGMENTS, 'verify-local']
 export const SEGMENT_STEP_PREFIXES = Object.freeze({
   'verify-static': 'verify:local:static ',
   'verify-tests': 'verify:local:tests ',
@@ -602,14 +594,19 @@ export function verifyMainReuse(
       for (const name of guards) {
         const steps = segJob.steps.filter((step) => step?.name === name)
         assert(
-          steps.length === 1 && steps[0].status === 'completed' && steps[0].conclusion === 'success',
+          steps.length === 1 &&
+            steps[0].status === 'completed' &&
+            steps[0].conclusion === 'success',
           `main reuse guard did not succeed in ${seg}: ${name}`
         )
       }
       const reusedNames = Object.values(SEGMENT_REUSED_STEPS[seg])
       const statuses = reusedNames.map((name) => {
         const steps = segJob.steps.filter((step) => step?.name === name)
-        assert(steps.length === 1 && steps[0].status === 'completed', `main step missing in ${seg}: ${name}`)
+        assert(
+          steps.length === 1 && steps[0].status === 'completed',
+          `main step missing in ${seg}: ${name}`
+        )
         return steps[0].conclusion
       })
       const allSkipped = statuses.every((c) => c === 'skipped')

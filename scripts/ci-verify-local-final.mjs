@@ -326,7 +326,10 @@ export async function run({
 }) {
   const manifest = readManifest(manifestPath)
   const jobName = env.GITHUB_JOB
-  if (Array.isArray(manifest.jobs) && (typeof jobName !== 'string' || !manifest.jobs.includes(jobName))) {
+  if (
+    Array.isArray(manifest.jobs) &&
+    (typeof jobName !== 'string' || !manifest.jobs.includes(jobName))
+  ) {
     out(
       `::error::GITHUB_JOB 是 ${JSON.stringify(jobName ?? null)}，不在宣告的分段 ${JSON.stringify(manifest.jobs)} 裡`
     )
@@ -349,7 +352,9 @@ export async function run({
   if (filters) {
     const result = checkOutcomes(steps, filters, outcomes, env)
     problems.push(...result.problems)
-    out(`${LABEL} 步驟結果（${jobName ?? manifest.job}，依 config/ci-verify-local-steps.json 的 if 與 detect-paths filter）：`)
+    out(
+      `${LABEL} 步驟結果（${jobName ?? manifest.job}，依 config/ci-verify-local-steps.json 的 if 與 detect-paths filter）：`
+    )
     for (const row of result.rows)
       out(`  ${row.ok ? 'ok ' : 'BAD'} ${row.id}\t該是 ${row.expected}\t實際 ${row.outcome}`)
   }

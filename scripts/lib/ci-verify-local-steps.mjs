@@ -168,11 +168,11 @@ export const manifestJobs = (manifest) =>
  */
 export function stepsForJob(manifest, jobName) {
   if (Array.isArray(manifest?.jobs)) {
-    if (!manifest.jobs.includes(jobName))
-      throw new Error(`manifest 沒有宣告 job「${jobName}」`)
+    if (!manifest.jobs.includes(jobName)) throw new Error(`manifest 沒有宣告 job「${jobName}」`)
     return manifest.steps.filter((step) => Array.isArray(step.jobs) && step.jobs.includes(jobName))
   }
-  if (manifest?.job !== jobName) throw new Error(`manifest job 是「${manifest?.job}」，不是「${jobName}」`)
+  if (manifest?.job !== jobName)
+    throw new Error(`manifest job 是「${manifest?.job}」，不是「${jobName}」`)
   return manifest.steps
 }
 
@@ -208,9 +208,13 @@ export function readManifest(path = MANIFEST_PATH) {
     if (
       !Array.isArray(step.jobs) ||
       step.jobs.length === 0 ||
-      step.jobs.some((/** @type {unknown} */ j) => typeof j !== 'string' || !manifest.jobs.includes(j))
+      step.jobs.some(
+        (/** @type {unknown} */ j) => typeof j !== 'string' || !manifest.jobs.includes(j)
+      )
     )
-      throw new Error(`${path}: 步驟 ${step.id} 的 jobs 必須是 ${JSON.stringify(manifest.jobs)} 的非空子集合`)
+      throw new Error(
+        `${path}: 步驟 ${step.id} 的 jobs 必須是 ${JSON.stringify(manifest.jobs)} 的非空子集合`
+      )
     if (new Set(step.jobs).size !== step.jobs.length)
       throw new Error(`${path}: 步驟 ${step.id} 的 jobs 有重複`)
     if (step.jobs.length > 1 && !SHARED_STEP_IDS.has(step.id))

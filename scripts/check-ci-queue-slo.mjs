@@ -251,7 +251,10 @@ function parseArgs() {
   const jobs = []
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--job' && argv[i + 1]) {
-      for (const name of argv[i + 1].split(',').map((s) => s.trim()).filter(Boolean))
+      for (const name of argv[i + 1]
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean))
         jobs.push(name)
       i += 1
     }

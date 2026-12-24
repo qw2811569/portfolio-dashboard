@@ -630,9 +630,7 @@ describe('main workflow wiring', () => {
     for (const name of ['RAW_NUMBER_RATCHET_BASE_REF', 'FINITE_FLOW_RATCHET_BASE_REF'])
       expect(staticEnv[name]).toContain("github.event_name == 'push' && github.event.before")
     for (const seg of ['verify-static', 'verify-tests', 'verify-browser']) {
-      const checkout = workflow.jobs[seg].steps.find(
-        (step) => step.uses === 'actions/checkout@v4'
-      )
+      const checkout = workflow.jobs[seg].steps.find((step) => step.uses === 'actions/checkout@v4')
       expect(checkout.with.ref).toContain('github.sha')
     }
     const allSteps = ['verify-static', 'verify-tests', 'verify-browser'].flatMap(
@@ -748,17 +746,14 @@ describe('PD-35 observed runner budget boundaries', () => {
     const workflow = resolveBudgetLane(YAML.parse(readFileSync(file, 'utf8')), false)
     writeFileSync(
       file,
-      readFileSync(file, 'utf8').replace(
-        /^(      BUDGET_[A-Z0-9_]+: )(.+)$/gm,
-        (line, prefix) => {
-          const key = prefix.trim().slice(0, -1)
-          const value =
-            workflow.jobs['verify-static'].env[key] ??
-            workflow.jobs['verify-tests'].env[key] ??
-            workflow.jobs['verify-browser'].env[key]
-          return value === undefined ? line : `${prefix}'${value}'`
-        }
-      )
+      readFileSync(file, 'utf8').replace(/^(      BUDGET_[A-Z0-9_]+: )(.+)$/gm, (line, prefix) => {
+        const key = prefix.trim().slice(0, -1)
+        const value =
+          workflow.jobs['verify-static'].env[key] ??
+          workflow.jobs['verify-tests'].env[key] ??
+          workflow.jobs['verify-browser'].env[key]
+        return value === undefined ? line : `${prefix}'${value}'`
+      })
     )
     f.merge('a.txt', '2')
     const head = f.merge('b.txt', '2')

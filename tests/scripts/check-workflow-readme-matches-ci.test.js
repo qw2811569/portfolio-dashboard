@@ -139,9 +139,12 @@ describe('ciVerifySteps', () => {
       '    steps: []',
     ].join('\n')
     expect(ciVerifySteps(split).some((s) => s.swallowed)).toBe(true)
-    expect(unparsedVerifyLines(split + '\n      - run: npm run verify:local:build\n', ciVerifySteps(split))).toEqual([
-      '- run: npm run verify:local:build',
-    ])
+    expect(
+      unparsedVerifyLines(
+        split + '\n      - run: npm run verify:local:build\n',
+        ciVerifySteps(split)
+      )
+    ).toEqual(['- run: npm run verify:local:build'])
   })
 
   // 2026-08-27 Codex R14 的三個反例。前兩個讓整個 step 隱形或永遠綠，

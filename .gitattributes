@@ -1,4 +1,5 @@
 tests/fixtures/mops/*.html -whitespace
+tests/fixtures/event-calendar/fsc-rss-20261223.xml -whitespace
 
 # Official source bytes: retain CRLF/trailing spaces and never normalize line endings.
 config/market-calendar/raw/*.body -text -whitespace

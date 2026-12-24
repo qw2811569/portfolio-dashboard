@@ -1,0 +1,172 @@
+{
+  "schema": "raw-number-vitest-mutation/v1",
+  "note": "這不是檢查程式自己產的 consumer receipt。每一筆：把那一處改回 Number()，只跑四支 managed number 測試檔，記下哪一條變紅。red 是空的，代表新舊寫法在那裡結果相同，或整段程式已經刪掉；理由寫在 dispositions 的 override 和複審文件。",
+  "sourceManifest": [],
+  "sourceManifestHash": null,
+  "consumerManifest": null,
+  "command": "vitest run tests/components/tradePanel.managedNumbers.test.jsx tests/components/overviewPanel.managedNumbers.test.jsx tests/lib/managedNumberConversions.test.js tests/hooks/useWatchlistActions.managedNumbers.test.jsx",
+  "mutations": [
+    {
+      "file": "src/components/overview/OverviewPanel.jsx",
+      "from": "parseFormattedNumber(portfolio.qty)",
+      "to": "Number(portfolio.qty)",
+      "ran": 20,
+      "red": [
+        "holding owned by two portfolios qty: reads 1,080 shares and says so when a count cannot be read"
+      ]
+    },
+    {
+      "file": "src/components/trade/TradePanel.jsx",
+      "from": "parseFormattedNumber(fundamentalDraft.eps)",
+      "to": "Number(fundamentalDraft.eps)",
+      "ran": 20,
+      "red": ["fundamentals form eps: reads 1,080, keeps 0, and leaves a blank or a word empty"]
+    },
+    {
+      "file": "src/components/trade/TradePanel.jsx",
+      "from": "parseFormattedNumber(fundamentalDraft.grossMargin)",
+      "to": "Number(fundamentalDraft.grossMargin)",
+      "ran": 20,
+      "red": [
+        "fundamentals form grossMargin: reads 1,080, keeps 0, and leaves a blank or a word empty"
+      ]
+    },
+    {
+      "file": "src/components/trade/TradePanel.jsx",
+      "from": "parseFormattedNumber(fundamentalDraft.revenueMoM)",
+      "to": "Number(fundamentalDraft.revenueMoM)",
+      "ran": 20,
+      "red": [
+        "fundamentals form revenueMoM: reads 1,080, keeps 0, and leaves a blank or a word empty"
+      ]
+    },
+    {
+      "file": "src/components/trade/TradePanel.jsx",
+      "from": "parseFormattedNumber(fundamentalDraft.revenueYoY)",
+      "to": "Number(fundamentalDraft.revenueYoY)",
+      "ran": 20,
+      "red": [
+        "fundamentals form revenueYoY: reads 1,080, keeps 0, and leaves a blank or a word empty"
+      ]
+    },
+    {
+      "file": "src/components/trade/TradePanel.jsx",
+      "from": "parseFormattedNumber(fundamentalDraft.roe)",
+      "to": "Number(fundamentalDraft.roe)",
+      "ran": 20,
+      "red": ["fundamentals form roe: reads 1,080, keeps 0, and leaves a blank or a word empty"]
+    },
+    {
+      "file": "src/components/trade/TradePanel.jsx",
+      "from": "parseFormattedNumber(t.qty)",
+      "to": "Number(t.qty)",
+      "ran": 20,
+      "red": ["parsed trade list qty: reads 1,080 shares and never prints a missing count as 0"]
+    },
+    {
+      "file": "src/components/trade/TradeWizardStep1Upload.jsx",
+      "from": "parseManualTradeNumericInputs({ qty: manual.qty, price: manual.price })",
+      "to": "{ ...parseManualTradeNumericInputs({ qty: manual.qty, price: manual.price }), price: Number(manual.price) }",
+      "ran": 20,
+      "red": ["manual trade price: reads 1,080 and never sends a blank as 0"]
+    },
+    {
+      "file": "src/components/trade/TradeWizardStep1Upload.jsx",
+      "from": "parseManualTradeNumericInputs({ qty: manual.qty, price: manual.price })",
+      "to": "{ ...parseManualTradeNumericInputs({ qty: manual.qty, price: manual.price }), qty: Number(manual.qty) }",
+      "ran": 20,
+      "red": ["manual trade qty: reads 1,080 and never sends a blank as 0"]
+    },
+    {
+      "file": "src/hooks/usePortfolioDerivedData.js",
+      "from": "toNullableNumber(cronAggregate?.meanTarget)",
+      "to": "Number(cronAggregate?.meanTarget)",
+      "ran": 20,
+      "red": []
+    },
+    {
+      "file": "src/hooks/usePortfolioDerivedData.js",
+      "from": "toNullableNumber(cronAggregate?.medianTarget)",
+      "to": "Number(cronAggregate?.medianTarget)",
+      "ran": 20,
+      "red": []
+    },
+    {
+      "file": "src/hooks/useWatchlistActions.js",
+      "from": "parseFormattedNumber(comparisonItem.currentPrice)",
+      "to": "Number(comparisonItem.currentPrice)",
+      "ran": 20,
+      "red": []
+    },
+    {
+      "file": "src/lib/market.js",
+      "from": "parseFormattedNumber(quote.change)",
+      "to": "Number(quote.change)",
+      "ran": 20,
+      "red": ["stored quotes change: a blank is missing, a real 0 stays 0"]
+    },
+    {
+      "file": "src/lib/market.js",
+      "from": "parseFormattedNumber(quote.change) ?? 0",
+      "to": "Number(quote.change) || 0",
+      "ran": 20,
+      "red": ["stored quotes up or down: reads a change of 1,080"]
+    },
+    {
+      "file": "src/lib/market.js",
+      "from": "parseFormattedNumber(quote.changePct)",
+      "to": "Number(quote.changePct)",
+      "ran": 20,
+      "red": ["stored quotes changePct: a blank is missing, a real 0 stays 0"]
+    },
+    {
+      "file": "src/lib/market.js",
+      "from": "parseFormattedNumber(quote.price)",
+      "to": "Number(quote.price)",
+      "ran": 20,
+      "red": ["stored quotes price: reads 1,080"]
+    },
+    {
+      "file": "src/lib/market.js",
+      "from": "parseFormattedNumber(quote.yesterday)",
+      "to": "Number(quote.yesterday)",
+      "ran": 20,
+      "red": ["stored quotes yesterday: reads 1,080 and leaves a blank empty"]
+    },
+    {
+      "file": "src/lib/researchRequestRuntime.js",
+      "from": "parseFormattedNumber(stock.pct)",
+      "to": "Number(stock.pct)",
+      "ran": 20,
+      "red": ["stock sent to research pct: reads 1,080"]
+    },
+    {
+      "file": "src/lib/researchRequestRuntime.js",
+      "from": "parseFormattedNumber(stock.pnl)",
+      "to": "Number(stock.pnl)",
+      "ran": 20,
+      "red": ["stock sent to research pnl: reads 1,080"]
+    },
+    {
+      "file": "src/lib/researchRequestRuntime.js",
+      "from": "parseFormattedNumber(stock.price)",
+      "to": "Number(stock.price)",
+      "ran": 20,
+      "red": ["stock sent to research price: reads 1,080"]
+    },
+    {
+      "file": "src/lib/researchRequestRuntime.js",
+      "from": "parseFormattedNumber(stock.qty)",
+      "to": "Number(stock.qty)",
+      "ran": 20,
+      "red": ["stock sent to research qty: reads 1,080"]
+    },
+    {
+      "file": "src/lib/researchRequestRuntime.js",
+      "from": "parseFormattedNumber(stock.value)",
+      "to": "Number(stock.value)",
+      "ran": 20,
+      "red": ["stock sent to research value: reads 1,080"]
+    }
+  ]
+}

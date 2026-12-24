@@ -199,6 +199,8 @@ from verified live `heldHero = { inflow, total }`; they cannot be fixed.
    live-derived hero. Only verified live `heldHero.total > 0` renders the right
    stat/caption slot. `heldHero == null` keeps the real spine but switches the
    hero to neutral unavailable copy, with no stat/caption and no mock fallback.
+   A totals-only portfolio also keeps the real spine and gets the neutral hero, but the copy says
+   the portfolio is totals-only; it MUST NOT say the holdings data is missing.
 2. **tier 2 · verified fallback/LKG rows（including degraded source）** —
    render the actual verified rows (historical or same-day reused) with visible `截至 X/XX` and
    fallback/degraded provenance. The hero MUST use non-optimistic neutral copy;

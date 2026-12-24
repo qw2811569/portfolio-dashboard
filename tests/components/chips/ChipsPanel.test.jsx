@@ -1174,13 +1174,18 @@ describe('ChipsPanel · live data integration (PR2)', () => {
       )
       expect(screen.queryByTestId('chips-flow-unavailable')).not.toBeInTheDocument()
       expect(screen.getByTestId('chips-ink-hero-headline')).toHaveTextContent(
-        '市場資金流已更新，持倉族群判讀暫無資料。'
+        '市場資金流已更新，持倉族群不判讀。'
       )
       const panel = screen.getByTestId('chips-panel')
+      expect(panel.textContent).toContain('這個組合只看合計')
+      expect(panel.textContent).not.toContain('缺少可驗證的持倉族群對應')
       expect(panel.querySelector('[data-flow-held="true"]')).toBeNull()
       expect(screen.queryByTestId('chips-ink-hero-stat')).not.toBeInTheDocument()
       expect(screen.getByTestId('chips-aggregate-only-notice')).toBeInTheDocument()
-      for (const { code } of holdings) expect(panel.textContent).not.toContain(code)
+      for (const { code, name } of holdings) {
+        expect(panel.outerHTML).not.toContain(code)
+        expect(panel.outerHTML).not.toContain(name)
+      }
     })
 
     it('sectorFlow:null fails closed to tier 3 with no mock spine or stat', async () => {

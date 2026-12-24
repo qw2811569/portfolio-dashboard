@@ -44,6 +44,8 @@ const CHIPS_HERO_LKG_BODY =
 const CHIPS_HERO_NO_OVERLAY_HEADLINE = '市場資金流已更新，持倉族群判讀暫無資料。'
 const CHIPS_HERO_NO_OVERLAY_BODY =
   '目前缺少可驗證的持倉族群對應；保留市場資料，不以示意持倉結論替代。'
+const CHIPS_HERO_AGGREGATE_ONLY_HEADLINE = '市場資金流已更新，持倉族群不判讀。'
+const CHIPS_HERO_AGGREGATE_ONLY_BODY = '這個組合只看合計，所以只列市場資金流，不說持倉在哪些族群。'
 
 /** @param {any} provenance @returns {string | null} */
 // #1338: a date key is certain only if it is a zero-padded YYYY-MM-DD string that round-trips
@@ -427,8 +429,10 @@ export function ChipsPanel({
     }
   } else if (flowTier === 'tier1') {
     heroProps = {
-      headline: CHIPS_HERO_NO_OVERLAY_HEADLINE,
-      body: CHIPS_HERO_NO_OVERLAY_BODY,
+      headline: showHoldingsRows
+        ? CHIPS_HERO_NO_OVERLAY_HEADLINE
+        : CHIPS_HERO_AGGREGATE_ONLY_HEADLINE,
+      body: showHoldingsRows ? CHIPS_HERO_NO_OVERLAY_BODY : CHIPS_HERO_AGGREGATE_ONLY_BODY,
       showDirectionalShell: false,
       showStat: false,
     }

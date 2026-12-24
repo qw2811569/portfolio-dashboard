@@ -925,7 +925,7 @@ for (const width of [375, 1280]) {
           attributeOldValue: true,
         })
       })
-      await page.getByRole('button', { name: /編輯買進理由/ }).click()
+      await page.getByTestId('holding-drawer-edit-thesis-primary').click()
       await expect(page.getByRole('dialog')).toBeVisible()
       await replay(run, '[data-testid="holding-thesis-quick-form-modal"]', info, 'thesis')
       expect(await page.evaluate(() => window.__unlocks)).toEqual([])

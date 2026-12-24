@@ -5,8 +5,8 @@
     "directories": ["src", "api"],
     "rule": "codebase-rules/no-isfinite-number-coercion"
   },
-  "total": 227,
-  "fileCount": 96,
+  "total": 229,
+  "fileCount": 97,
   "flows": [
     {
       "file": "api/_lib/ai-provider.js",
@@ -1129,6 +1129,18 @@
       "sourceAnchor": "const per = Number(valuation?.pe ?? latest?.per)",
       "guardAnchor": "Number.isFinite(per) && per > 0",
       "count": 2
+    },
+    {
+      "file": "src/lib/eventsPanelHelpers.js",
+      "sourceAnchor": "const cashDividend = Number(event?.cashDividend)",
+      "guardAnchor": "Number.isFinite(cashDividend) && cashDividend > 0",
+      "count": 1
+    },
+    {
+      "file": "src/lib/eventsPanelHelpers.js",
+      "sourceAnchor": "const stockDividend = Number(event?.stockDividend)",
+      "guardAnchor": "Number.isFinite(stockDividend) && stockDividend > 0",
+      "count": 1
     },
     {
       "file": "src/lib/financialMagnitude.js",

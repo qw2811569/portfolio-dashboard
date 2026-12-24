@@ -11,7 +11,6 @@ import { getEventDateValue, getEventDayDistance } from './eventWindows.js'
 import { getEventStockCodes } from './eventUtils.js'
 import { selectEventLifecycleState } from './eventCountdown.js'
 import { countTradingDaysBetween } from './market.js'
-import { toNullableNumber } from './numericUtils.js'
 
 const OFFICIAL_FEED_SOURCES = new Set([
   'dgbas-calendar',
@@ -319,13 +318,13 @@ function formatTrimmedDecimal(value, maxDecimals = 4) {
 }
 
 export function formatDividendSummary(event) {
-  const cashDividend = toNullableNumber(event?.cashDividend)
-  const stockDividend = toNullableNumber(event?.stockDividend)
+  const cashDividend = Number(event?.cashDividend)
+  const stockDividend = Number(event?.stockDividend)
   const labels = []
-  if (cashDividend != null && cashDividend > 0) {
+  if (Number.isFinite(cashDividend) && cashDividend > 0) {
     labels.push(`預計配息 ${formatTrimmedDecimal(cashDividend, 4)} 元 / 股`)
   }
-  if (stockDividend != null && stockDividend > 0) {
+  if (Number.isFinite(stockDividend) && stockDividend > 0) {
     labels.push(
       `預計配股 ${formatTrimmedDecimal(stockDividend, 4)} 元（每千股配 ${formatTrimmedDecimal(stockDividend * 100, 2)} 股）`
     )

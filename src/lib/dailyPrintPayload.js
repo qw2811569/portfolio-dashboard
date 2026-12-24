@@ -978,9 +978,7 @@ export function normalizeDailyPrintPayload(ctx) {
   const holdingAggregate = hasDayQuoteTags
     ? summarizeDayValuation(effectiveHoldings)
     : aggregateHoldingMetrics(effectiveHoldings)
-  const providedTotalVal = isFiniteNumber(safeCtx.totalVal)
-    ? toNullableNumber(safeCtx.totalVal)
-    : null
+  const providedTotalVal = isFiniteNumber(safeCtx.totalVal) ? Number(safeCtx.totalVal) : null
   const totalVal = isFixedReport
     ? toNullableNumber(fixedMarketValueItem?.rawValue)
     : isUnpricedAggregate(holdingAggregate)
@@ -990,14 +988,11 @@ export function normalizeDailyPrintPayload(ctx) {
     r.pricedTodayPnlCount === 0 &&
     isFiniteNumber(r.missingTodayPnlCount) &&
     r.missingTodayPnlCount > 0
+  const reportTodayPnl =
+    !allTodayPnlMissing && isFiniteNumber(r.totalTodayPnl) ? Number(r.totalTodayPnl) : null
   const totalTodayPnl = isFixedReport
-    ? (toNullableNumber(fixedDayPnlItem?.rawValue) ??
-      (!allTodayPnlMissing && isFiniteNumber(r.totalTodayPnl)
-        ? toNullableNumber(r.totalTodayPnl)
-        : null))
-    : !allTodayPnlMissing && isFiniteNumber(r.totalTodayPnl)
-      ? toNullableNumber(r.totalTodayPnl)
-      : null
+    ? (toNullableNumber(fixedDayPnlItem?.rawValue) ?? reportTodayPnl)
+    : reportTodayPnl
   // Fixed reports copy the report's own saved return % directly without touching live holdings.
   // Legacy AI reports call the same `summarizeDayValuation` entry that daily page and home use:
   // - live dayQuote-tagged holdings (`!safeCtx.isPastArchiveExport && hasDayQuoteTags`) read
@@ -1071,7 +1066,7 @@ export function normalizeDailyPrintPayload(ctx) {
     portfolioReturnPct,
     analysisStage: String(r.analysisStage || ''),
     analysisStageLabel: String(r.analysisStageLabel || ''),
-    analysisVersion: isFiniteNumber(r.analysisVersion) ? toNullableNumber(r.analysisVersion) : 0,
+    analysisVersion: isFiniteNumber(r.analysisVersion) ? Number(r.analysisVersion) : 0,
     isQuickPdf: Boolean(safeCtx.isQuickPdf),
     finmindConfirmation:
       r.finmindConfirmation && typeof r.finmindConfirmation === 'object'

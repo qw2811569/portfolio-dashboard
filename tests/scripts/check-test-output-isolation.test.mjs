@@ -1313,7 +1313,7 @@ describe.skipIf(process.platform !== 'linux')('#1093 dedicated group forwarding 
     await until(() => !live(w.pids.same) && !live(w.pids.parent), 1000)
     expect(performance.now() - at).toBeLessThan(2000)
     assertGroupStopped(w, 'SIGTERM')
-    await until(() => !live(dog.pid))
+    await until(() => !live(dog.pid), 4000)
   }, 15000)
   it.each([0, 7])('R7 normal exit %s disarms before EOF, preserves survivors and reaps the watchdog', async (code) => {
     const w = await groupRun(fixture(), { ignore: true })

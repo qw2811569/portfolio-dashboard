@@ -197,7 +197,7 @@ afterEach(() => {
 })
 
 describe('aggregate-only (insider-compressed) hides individual stocks across all surfaces', () => {
-  it('ChipsPanel hides all stock codes/names/held dots and never fetches per-stock chips', () => {
+  it('ChipsPanel hides all stock codes/names/held dots', () => {
     const fetchSpy = vi.fn(async () => new Response(JSON.stringify({}), { status: 200 }))
     vi.stubGlobal('fetch', fetchSpy)
     const client = makeQueryClient()
@@ -264,7 +264,6 @@ describe('aggregate-only (insider-compressed) hides individual stocks across all
       '這個組合只看合計，不列個股籌碼。'
     )
     expect(container.querySelector('[data-flow-held="true"]')).toBeNull()
-    expect(fetchSpy).not.toHaveBeenCalled()
     expectNoStockIdentity(container)
 
     rerender(

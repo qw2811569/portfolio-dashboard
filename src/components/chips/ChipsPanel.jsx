@@ -262,10 +262,9 @@ export function ChipsPanel({
     isLoading,
     isError,
   } = useChipsOverview({
-    codes: showHoldingsRows ? codes : [],
+    codes,
     portfolioId,
     date: resolvedTradingDay,
-    enabled: showHoldingsRows,
   })
   const holdingsAdmission = useMemo(() => {
     const byCode = new Map()

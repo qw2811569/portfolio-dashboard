@@ -474,4 +474,33 @@ describe('buildIndustryNewsItemsFromNewsEvents', () => {
     })
     expect(items).toEqual([])
   })
+
+  it('P-16 sorts news events newest-first and preserves only safe article links', () => {
+    const items = buildIndustryNewsItemsFromNewsEvents({
+      stockCode,
+      stockName,
+      newsEvents: [
+        sampleNewsEvent({
+          title: '7天前消息',
+          pubDate: '2026-05-11T09:00:00+08:00',
+          link: 'javascript:alert(1)',
+        }),
+        sampleNewsEvent({
+          title: '今天消息',
+          pubDate: '2026-05-18T10:00:00+08:00',
+          link: 'https://example.com/today',
+        }),
+        sampleNewsEvent({
+          title: '3天前消息',
+          pubDate: '2026-05-15T09:00:00+08:00',
+          link: 'https://example.com/3d',
+        }),
+      ],
+      now: new Date('2026-05-18T12:00:00+08:00'),
+    })
+    expect(items.map((item) => item.title)).toEqual(['今天消息', '3天前消息', '7天前消息'])
+    expect(items[0].link).toBe('https://example.com/today')
+    expect(items[1].link).toBe('https://example.com/3d')
+    expect(items[2].link).toBeNull()
+  })
 })

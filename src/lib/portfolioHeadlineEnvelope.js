@@ -2,7 +2,11 @@
 import { selectCompletePrices } from './priceEnvelope.js'
 import { aggregateHoldingMetrics, isMissingPriceLike } from './holdingDisplayMetrics.js'
 import { readDayValuation } from './dayValuation.js'
-import { normalizeTradingDayKey, storageDateDaysAgo } from './datetime.js'
+import {
+  getSessionCloseTimestampMs,
+  normalizeTradingDayKey,
+  storageDateDaysAgo,
+} from './datetime.js'
 import { resolveLastTradingDayKey, computeTradingDayLag } from './market.js'
 
 // The calendar chooses a target session, never the displayed price date.
@@ -17,13 +21,60 @@ export function headlineTargetSession(clock, serverToday, postCloseMinutes) {
   return resolveLastTradingDayKey(day)
 }
 
-const SESSION_CLOSE = 'T13:30:00+08:00'
-
 /** The header says 「收盤」, so quotes read before the close of their own session do not qualify. */
 function isClosedSession(day, syncedAt, targetSession) {
   if (!day || !targetSession || day > targetSession) return false
   const readAt = Date.parse(String(syncedAt || ''))
-  return Number.isFinite(readAt) && readAt >= Date.parse(`${day}${SESSION_CLOSE}`)
+  const closeAt = getSessionCloseTimestampMs(day)
+  return Number.isFinite(readAt) && Number.isFinite(closeAt) && readAt >= closeAt
+}
+
+/**
+ * Same price-date authority as `buildPortfolioHeadlineEnvelope` so the sync
+ * confirmation dialog never reports 「收盤價日期尚未確認」 when the header shows 「截至 M/D」.
+ *
+ * @param {{
+ *   holdings?: Array<Record<string, any>>,
+ *   priceEvidence?: any,
+ *   marketPriceCache?: any,
+ *   marketPriceSync?: any,
+ *   targetSession?: string | null,
+ *   valuationClock?: { marketDate?: string, minutes?: number } | Date | null,
+ *   fallbackCodes?: string[] | null,
+ * }} [params]
+ * @returns {string | null}
+ */
+export function resolveHeadlinePriceAsOf({
+  holdings = [],
+  priceEvidence = null,
+  marketPriceCache = null,
+  marketPriceSync = null,
+  targetSession = null,
+  valuationClock = null,
+  fallbackCodes = null,
+} = {}) {
+  const rows = Array.isArray(holdings) ? holdings : []
+  const codes = rows.map((row) => String(row?.code || '').trim())
+  if (rows.length > 0 && codes.every(Boolean)) {
+    const valuation = readDayValuation(rows, marketPriceCache, marketPriceSync, valuationClock)
+    if (
+      isClosedSession(valuation.day, marketPriceCache?.syncedAt, targetSession) &&
+      valuation.quotedCount > 0
+    ) {
+      return valuation.day
+    }
+  }
+  const envelopeCodes =
+    Array.isArray(fallbackCodes) && fallbackCodes.length > 0 ? fallbackCodes : codes.filter(Boolean)
+  if (envelopeCodes.length === 0) return null
+  const prices = selectCompletePrices(
+    priceEvidence,
+    envelopeCodes,
+    targetSession ? { maxAsOf: targetSession } : undefined
+  )
+  if (!prices?.asOf) return null
+  if (targetSession && prices.asOf > targetSession) return null
+  return prices.asOf
 }
 
 function coverage(complete = false, reason = 'unconfirmed', excludedCount = 0) {

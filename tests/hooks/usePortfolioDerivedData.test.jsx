@@ -32,6 +32,7 @@ vi.mock('../../src/lib/reportRefreshRuntime.js', () => ({
 }))
 
 import { usePortfolioDerivedData } from '../../src/hooks/usePortfolioDerivedData.js'
+import { hydrateLegacyPriceCache } from '../../src/lib/dayValuation.js'
 import { buildReportRefreshCandidates } from '../../src/lib/reportRefreshRuntime.js'
 import { fetchStockDossierDataState } from '../../src/lib/dataAdapters/finmindAdapter.js'
 import {
@@ -90,7 +91,11 @@ const stubHelpers = () => ({
   applyMarketQuotesToHoldings: vi.fn((holdings) => holdings || []),
   clonePortfolioNotes: vi.fn(() => ({ riskProfile: '', preferences: '', customNotes: '' })),
   normalizeNewsEvents: vi.fn((v) => (Array.isArray(v) ? v : [])),
-  getEventStockCodes: vi.fn(() => []),
+  getEventStockCodes: vi.fn((event) =>
+    (Array.isArray(event?.stocks) ? event.stocks : [])
+      .map((stock) => String(stock || '').match(/(?<![A-Z0-9])\d{4,6}[A-Z]?L?(?![A-Z0-9])/i)?.[0])
+      .filter(Boolean)
+  ),
   isClosedEvent: vi.fn(() => false),
   parseFlexibleDate: vi.fn(() => null),
   todayStorageDate: vi.fn(() => '2026-04-04'),
@@ -443,6 +448,58 @@ describe('usePortfolioDerivedData', () => {
       })
     })
 
+    it('matches watchlist quote right after sync and after reload for an unanswered no-trade row', () => {
+      const watchlist = [
+        {
+          code: '9901',
+          name: '無成交測試股',
+          currentPrice: 70,
+          entryPrice: 68,
+          asOf: '2026-12-20',
+        },
+      ]
+      const rawMarketPriceCache = {
+        marketDate: '2026-12-24',
+        syncedAt: '2026-12-24T15:00:00+08:00',
+        prices: {
+          2330: { price: 1000, yesterday: 990, change: 10, asOf: '2026-12-24' },
+          9901: { price: 88, yesterday: 88, change: null },
+        },
+      }
+      const marketPriceSync = {
+        marketDate: '2026-12-24',
+        serverToday: '2026-12-24',
+        status: 'partial',
+        unquotedCodes: ['9901'],
+      }
+
+      const rightAfterSync = renderHook(() =>
+        usePortfolioDerivedData(
+          defaultProps({
+            watchlist,
+            marketPriceCache: rawMarketPriceCache,
+            marketPriceSync,
+          })
+        )
+      )
+      const afterReload = renderHook(() =>
+        usePortfolioDerivedData(
+          defaultProps({
+            watchlist,
+            marketPriceCache: hydrateLegacyPriceCache(rawMarketPriceCache, marketPriceSync),
+            marketPriceSync,
+          })
+        )
+      )
+
+      expect(rightAfterSync.result.current.W[0]).toMatchObject({
+        currentPrice: 70,
+        asOf: '2026-12-20',
+        priceSource: 'manual',
+      })
+      expect(afterReload.result.current.W[0]).toEqual(rightAfterSync.result.current.W[0])
+    })
+
     it('F-#92: a no-quote watchlist row stays canonical and marks its saved price as manual/stale', () => {
       const { result } = renderHook(() =>
         usePortfolioDerivedData(
@@ -592,7 +649,7 @@ describe('usePortfolioDerivedData', () => {
       const event = (id, status) => ({ id, status, stocks: ['聯發科 2454'], title: '虛構事件' })
 
       expect(actionFor(stock, [event('a', 'tracking'), event('b', 'pending')])).toBe(
-        '1 件事件追蹤中，1 件事件待驗證'
+        '1 件事件追蹤中，1 件事件還沒到'
       )
       expect(actionFor(stock, [])).toBe('等法說')
       expect(actionFor({ ...stock, note: '' }, [])).toBe('還沒寫觀察重點')
@@ -625,6 +682,34 @@ describe('usePortfolioDerivedData', () => {
       expect(result.current.overviewPortfolios[0]).toHaveProperty('holdings')
       expect(result.current.overviewPortfolios[0]).toHaveProperty('newsEvents')
       expect(result.current.overviewPortfolios[0]).toHaveProperty('pendingEvents')
+    })
+
+    it('excludes news records from overviewPortfolios pendingEvents and overviewPendingItems', () => {
+      const newsItems = Array.from({ length: 5 }, (_, index) => ({
+        id: `news-${index + 1}`,
+        recordType: 'news',
+        status: 'pending',
+        date: '2026/12/24',
+        title: `新聞 ${index + 1}`,
+      }))
+      const { result } = renderHook(() =>
+        usePortfolioDerivedData(
+          defaultProps({
+            holdings: [{ code: '2330', name: '台積電', qty: 10, cost: 90, price: 100 }],
+            newsEvents: newsItems,
+            marketPriceCache: {
+              prices: {
+                2330: { change: 1, price: 100 },
+              },
+            },
+            portfolioSummaries: [{ id: 'me', name: '我', totalValue: 1000, totalPnl: 100 }],
+          })
+        )
+      )
+
+      expect(result.current.overviewPortfolios[0].pendingEvents).toEqual([])
+      expect(result.current.overviewPortfolios[0].pendingEventsCount).toBe(0)
+      expect(result.current.overviewPendingItems).toEqual([])
     })
 
     it('adds pending event counts and daily compare metrics for overview consumers', () => {
@@ -3081,4 +3166,232 @@ it('#1478 enrichment protects derived quarterly EPS before the overlay can repai
     expect(result.current.dossierByCode.get('2330')?.fundamentals?.quarterly?.eps).toBe(3)
   )
   expect(result.current.dossierByCode.get('2330').finmind.financials[0].EPS).toBe(3)
+})
+
+describe('C-fix-14 item 1: event counts and exact code matching', () => {
+  it('excludes pending revenue events and news from attention/pending counts and matches full stock codes', () => {
+    const profitableHoldings = [
+      { code: '9901', name: '甲股', qty: 1000, cost: 100, price: 110, type: '股票' },
+      { code: '9902', name: '乙股', qty: 1000, cost: 50, price: 55, type: '股票' },
+      { code: '9903', name: '丙股', qty: 1000, cost: 20, price: 22, type: '股票' },
+    ]
+    const revenueProps = defaultProps({
+      holdings: profitableHoldings,
+      newsEvents: [
+        {
+          id: 'rev-2027-01-11',
+          status: 'pending',
+          recordType: 'event',
+          eventType: 'earnings',
+          source: 'auto-calendar',
+          pred: 'neutral',
+          date: '2027-01-11',
+          stocks: ['甲股 9901', '乙股 9902', '丙股 9903'],
+        },
+      ],
+    })
+    const { result: revResult } = renderHook(() => usePortfolioDerivedData(revenueProps))
+    expect(revResult.current.attentionCount).toBe(0)
+    expect(revResult.current.pendingCount).toBe(0)
+
+    const newsOnlyProps = defaultProps({
+      holdings: profitableHoldings,
+      watchlist: [{ code: '1234', name: '觀察甲', entryPrice: 100, currentPrice: 105 }],
+      newsEvents: [
+        { id: 'n1', status: 'pending', recordType: 'news', date: '2026-04-04', stocks: ['9901'] },
+        { id: 'n2', status: 'pending', recordType: 'news', date: '2026-04-04', stocks: ['9902'] },
+        { id: 'n3', status: 'pending', recordType: 'news', date: '2026-04-04', stocks: ['1234'] },
+        { id: 'n4', status: 'pending', recordType: 'news', date: '2026-04-05', stocks: ['9903'] },
+        { id: 'n5', status: 'pending', recordType: 'news', date: '2026-04-06', stocks: ['1234'] },
+        {
+          id: 'warrant-evt',
+          status: 'tracking',
+          recordType: 'event',
+          date: '2026-04-04',
+          stocks: ['權證 031234'],
+        },
+      ],
+    })
+    const { result: newsResult } = renderHook(() => usePortfolioDerivedData(newsOnlyProps))
+    expect(newsResult.current.pendingCount).toBe(0)
+    expect(newsResult.current.attentionCount).toBe(0)
+    expect(newsResult.current.watchlistRows[0].relatedEvents).toEqual([])
+    expect(newsResult.current.watchlistRows[0].trackingCount).toBe(0)
+    expect(newsResult.current.watchlistRows[0].pendingCount).toBe(0)
+  })
+})
+
+it('D4: expires 10:00 intraday quotes at 20:00 using POST_CLOSE_SYNC_MINUTES (815), never stuck as intraday 4/4', () => {
+  const holdings = [
+    { code: '2330', name: '台積電', qty: 1000, cost: 500, price: 980 },
+    { code: '2317', name: '鴻海', qty: 1000, cost: 180, price: 205 },
+    { code: '2454', name: '聯發科', qty: 1000, cost: 900, price: 1010 },
+    { code: '9901', name: '示範乙', qty: 1000, cost: 100, price: 105 },
+  ]
+  const quote = (price, yesterday) => ({
+    price,
+    yesterday,
+    change: price - yesterday,
+    asOf: '2026-12-29',
+    fetchedAt: '2026-12-29T10:00:00+08:00',
+    source: 'twse',
+  })
+  const props = defaultProps({
+    holdings,
+    marketPriceCache: {
+      marketDate: '2026-12-29',
+      syncedAt: '2026-12-29T10:00:00+08:00',
+      prices: {
+        2330: quote(980, 960),
+        2317: quote(205, 200),
+        2454: quote(1010, 1000),
+        9901: quote(105, 100),
+      },
+    },
+    runtimeTaipeiClock: { marketDate: '2026-12-29', minutes: 1200, isWeekend: false },
+  })
+  const { result } = renderHook(() => usePortfolioDerivedData(props))
+  expect(result.current.totalVal).toBeNull()
+  expect(result.current.missingPriceCount).toBe(4)
+})
+
+it('labels intraday watchlist quotes as intraday before close and expires them after close', () => {
+  const watchlist = [{ code: '9901', name: '盤中觀察股', entryPrice: 110, currentPrice: 0 }]
+  const intradayCache = {
+    marketDate: '2026-12-29',
+    syncedAt: '2026-12-29T10:00:00+08:00',
+    prices: {
+      9901: {
+        price: 113.4,
+        yesterday: 110,
+        change: 3.4,
+        asOf: '2026-12-29',
+        fetchedAt: '2026-12-29T10:00:00+08:00',
+        source: 'twse',
+      },
+    },
+  }
+  const closeCache = {
+    marketDate: '2026-12-29',
+    syncedAt: '2026-12-29T14:00:00+08:00',
+    prices: {
+      9901: {
+        price: 115,
+        yesterday: 110,
+        change: 5,
+        asOf: '2026-12-29',
+        fetchedAt: '2026-12-29T14:00:00+08:00',
+        source: 'twse',
+      },
+    },
+  }
+
+  const intraday = renderHook(() =>
+    usePortfolioDerivedData(
+      defaultProps({
+        watchlist,
+        marketPriceCache: intradayCache,
+        runtimeTaipeiClock: { marketDate: '2026-12-29', minutes: 600, isWeekend: false },
+      })
+    )
+  )
+  expect(intraday.result.current.W[0]).toMatchObject({
+    currentPrice: 113.4,
+    asOf: '2026-12-29',
+    priceSource: 'intraday',
+    isIntraday: true,
+  })
+
+  const expired = renderHook(() =>
+    usePortfolioDerivedData(
+      defaultProps({
+        watchlist,
+        marketPriceCache: intradayCache,
+        runtimeTaipeiClock: { marketDate: '2026-12-29', minutes: 840, isWeekend: false },
+      })
+    )
+  )
+  expect(expired.result.current.W[0]).toMatchObject({
+    currentPrice: 0,
+    priceSource: 'missing',
+    isIntraday: false,
+  })
+
+  const closed = renderHook(() =>
+    usePortfolioDerivedData(
+      defaultProps({
+        watchlist,
+        marketPriceCache: closeCache,
+        runtimeTaipeiClock: { marketDate: '2026-12-29', minutes: 840, isWeekend: false },
+      })
+    )
+  )
+  expect(closed.result.current.W[0]).toMatchObject({
+    currentPrice: 115,
+    asOf: '2026-12-29',
+    priceSource: 'market',
+    isIntraday: false,
+  })
+})
+
+describe('wave-1 wiring: runtimeTaipeiClock threads valuationClock into totals, overview, and headline envelope', () => {
+  it('switches intraday valuation across 10:00 vs 13:35 using runtimeTaipeiClock even when system Date is after close', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-29T14:00:00+08:00'))
+    const holdings = [{ code: '9901', name: '測試甲', qty: 100, cost: 90, price: 100 }]
+    const marketPriceCache = {
+      marketDate: '2026-12-29',
+      syncedAt: '2026-12-29T14:00:00+08:00',
+      prices: {
+        9901: {
+          price: 104,
+          change: 2,
+          asOf: '2026-12-29',
+          fetchedAt: '2026-12-29T10:00:00+08:00',
+        },
+      },
+    }
+    const marketPriceSync = { marketDate: '2026-12-29', serverToday: '2026-12-30' }
+    const portfolioReadings = {
+      activePortfolioId: 'me',
+      byPortfolio: {
+        me: {
+          portfolioId: 'me',
+          revision: 1,
+          effectiveHoldings: holdings,
+          fields: {
+            holdings: {
+              selected: { status: 'confirmed', portfolioId: 'me', dataVersion: 1, value: holdings },
+            },
+          },
+        },
+      },
+    }
+    const makeProps = (runtimeTaipeiClock) =>
+      defaultProps({
+        holdings,
+        watchlist: [],
+        marketPriceCache,
+        marketPriceSync,
+        portfolioReadings,
+        portfolioSummaries: [{ id: 'me', name: '測試投組' }],
+        runtimeTaipeiClock,
+      })
+
+    const { result, rerender } = renderHook((props) => usePortfolioDerivedData(props), {
+      initialProps: makeProps({ marketDate: '2026-12-29', minutes: 600, isWeekend: false }),
+    })
+
+    expect(result.current.totalVal).toBe(10400)
+    expect(result.current.todayTotalPnl).toBe(200)
+    expect(result.current.overviewPortfolios[0]?.isIntraday).toBe(true)
+    expect(result.current.portfolioHeadlineEnvelope?.isIntraday).toBe(true)
+
+    rerender(makeProps({ marketDate: '2026-12-29', minutes: 815, isWeekend: false }))
+
+    expect(result.current.totalVal).toBeNull()
+    expect(result.current.todayTotalPnl).toBeNull()
+    expect(result.current.overviewPortfolios[0]?.isIntraday).toBe(false)
+    expect(result.current.portfolioHeadlineEnvelope?.isIntraday).toBeFalsy()
+  })
 })

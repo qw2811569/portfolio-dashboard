@@ -254,15 +254,34 @@ describe('IndustryNewsCard', () => {
     expect(card.textContent).toContain('公開資訊觀測站')
   })
 
-  it('day label is +Nd for future, -Nd for past', () => {
+  it('P-16 shows calendar M/D when date is present, falling back to +Nd/-Nd only without date', () => {
     const items = [
-      buildItem({ id: 'a', dayDelta: 3, title: '三天後' }),
-      buildItem({ id: 'b', dayDelta: -2, title: '兩天前' }),
+      buildItem({ id: 'a', date: '2026-05-21', dayDelta: 3, title: '三天後有日期' }),
+      buildItem({ id: 'b', date: '2026-05-16', dayDelta: -2, title: '兩天前有日期' }),
+      buildItem({ id: 'c', date: '', dayDelta: -4, title: '無日期舊聞' }),
     ]
     render(<IndustryNewsCard items={items} stockName="台達電" />)
     const card = screen.getByTestId('industry-news-card')
-    expect(card.textContent).toContain('+3d')
-    expect(card.textContent).toContain('-2d')
+    expect(card.textContent).toContain('5/21')
+    expect(card.textContent).toContain('5/16')
+    expect(card.textContent).not.toContain('+3d')
+    expect(card.textContent).not.toContain('-2d')
+    expect(card.textContent).toContain('-4d')
+  })
+
+  it('P-16 renders safe article links as clickable anchors and drops unsafe schemes', () => {
+    const items = [
+      buildItem({ id: 'a', title: '可點擊新聞', link: 'https://example.com/news/1' }),
+      buildItem({ id: 'b', title: '不安全連結', link: 'javascript:alert(1)' }),
+    ]
+    render(<IndustryNewsCard items={items} stockName="台達電" />)
+    const titles = screen.getAllByTestId('industry-news-title')
+    expect(titles[0].tagName).toBe('A')
+    expect(titles[0]).toHaveAttribute('href', 'https://example.com/news/1')
+    expect(titles[0]).toHaveAttribute('target', '_blank')
+    expect(titles[0]).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(titles[1].tagName).toBe('SPAN')
+    expect(titles[1]).not.toHaveAttribute('href')
   })
 
   it('header shows total count of "{N} 則相關"', () => {

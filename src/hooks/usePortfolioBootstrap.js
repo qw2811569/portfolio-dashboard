@@ -7,18 +7,22 @@ import { useEffect } from 'react'
 import { CLOUD_SYNC_TTL, OWNER_PORTFOLIO_ID } from '../constants.js'
 import { APP_BOOTSTRAP_PHASE_COPY } from '../lib/appMessages.js'
 import { API_ENDPOINTS } from '../lib/apiEndpoints.js'
+import { isSameDailyReportVersion } from '../lib/dailyReportContract.js'
 import { resolveRuntimeDailyReport } from '../lib/dailyReportRuntimeSelection.js'
 import {
   arbitrateHoldingsBootstrap,
+  clearConflictCloudHoldings,
   writeHoldingsPreMigrationBackup,
   hasStoredHoldingsKey,
   isHoldingsSyncPortfolioCurrent,
   readHoldingsSyncMeta,
   saveVersionedHoldings,
+  setConflictCloudHoldings,
   writeHoldingsSyncMeta,
 } from '../lib/holdingsSync.js'
-import { isSeedFallbackHoldings } from '../lib/portfolioUtils.js'
+import { isSeedFallbackHoldings, isUnverifiedBuiltInHoldings } from '../lib/portfolioUtils.js'
 import { captureClientDiagnostic } from '../lib/runtimeLogger.js'
+import { keepCalendarEvents } from '../lib/calendarEventMerge.js'
 import { createImportEpochFetch } from './useBackupImportPause.js'
 
 const BOOTSTRAP_RUN_COUNTER_KEY = '__PORTFOLIO_BOOTSTRAP_RUN_COUNTER__'
@@ -246,7 +250,7 @@ export function usePortfolioBootstrap({
         const refreshedSnapshot = await loadPortfolioSnapshot(pid, { readToken: backfillToken })
         if (isStillActivePortfolio(pid) && refreshedSnapshot) {
           snapshot = refreshedSnapshot
-          applyPortfolioSnapshot({ ...snapshot, portfolioId: pid })
+          applyPortfolioSnapshot({ ...snapshot, preserveCalendarEvents: true, portfolioId: pid })
         }
       }
 
@@ -353,20 +357,34 @@ export function usePortfolioBootstrap({
             fallbackRows: getPortfolioFallback(pid, 'holdings-v2'),
           })
         )
+        // Brand-new browser + host has no holdings file yet ({ holdings: [], version: null }):
+        // keep showing the built-in fallback without persisting it locally or writing to host.
+        if (
+          !hasStoredHoldingsKey(pid) &&
+          normalizedCloudHoldings.length === 0 &&
+          cloudResponse.version == null
+        ) {
+          acceptField('holdings', cloudRows, false, cloudResponse.version)
+          return null
+        }
         const cloudAvailable =
           cloudResponse?.degraded !== true && cloudResponse?.storage?.writable !== false
         const currentHoldings = getCurrentHoldings?.()
         const liveLocalHoldings = Array.isArray(currentHoldings)
           ? currentHoldings
           : snapshot.holdings
+        const currentSyncMeta = readHoldingsSyncMeta(pid)
+        const isUntouchedBuiltInList =
+          normalizedCloudHoldings.length > 0 &&
+          isUnverifiedBuiltInHoldings(pid, liveLocalHoldings, currentSyncMeta)
         const arbitration = arbitrateHoldingsBootstrap({
           localHoldings: liveLocalHoldings,
           cloudHoldings: normalizedCloudHoldings,
           cloudVersion: cloudResponse.version,
           cloudAvailable,
-          localKeyExists: hasStoredHoldingsKey(pid),
+          localKeyExists: !isUntouchedBuiltInList && hasStoredHoldingsKey(pid),
           localIsSeedFallback: isSeedFallbackHoldings(liveLocalHoldings),
-          syncMeta: readHoldingsSyncMeta(pid),
+          syncMeta: isUntouchedBuiltInList ? null : currentSyncMeta,
           now: new Date().toISOString(),
         })
 
@@ -387,6 +405,7 @@ export function usePortfolioBootstrap({
             return arbitration
           }
           // No await: the meta and screen rows land in the same turn as the gate above.
+          clearConflictCloudHoldings(pid)
           savePortfolioData(pid, 'holdings-v2', normalizedCloudHoldings)
           writeHoldingsSyncMeta(pid, arbitration.nextMeta)
           applyBootstrapHoldingsSyncMeta(arbitration.nextMeta)
@@ -398,6 +417,15 @@ export function usePortfolioBootstrap({
         }
 
         acceptField('holdings', cloudRows, false, cloudResponse.version)
+        if (arbitration.decision === 'conflict' && arbitration.nextMeta?.conflict) {
+          setConflictCloudHoldings(pid, {
+            cloudVersion: cloudResponse.version,
+            cloudFingerprint: arbitration.nextMeta.conflict.cloudFingerprint,
+            holdings: normalizedCloudHoldings,
+          })
+        } else if (arbitration.nextMeta && !arbitration.nextMeta.conflict) {
+          clearConflictCloudHoldings(pid)
+        }
         if (arbitration.shouldWriteMeta && arbitration.nextMeta) {
           writeHoldingsSyncMeta(pid, arbitration.nextMeta)
           applyBootstrapHoldingsSyncMeta(arbitration.nextMeta)
@@ -513,7 +541,7 @@ export function usePortfolioBootstrap({
           const normalizedEvents = normalizeNewsEvents(cloudEventRows)
           savePortfolioData(pid, 'news-events-v1', normalizedEvents)
           if (isStillActivePortfolio(pid)) {
-            setNewsEvents(normalizedEvents)
+            setNewsEvents((prev) => keepCalendarEvents(normalizedEvents, prev))
           }
         }
 
@@ -545,10 +573,7 @@ export function usePortfolioBootstrap({
             history: uniqueHistory,
             normalizeDailyReportEntry,
           })
-          if (
-            nextDailyReport &&
-            (!snapshot.dailyReport || nextDailyReport.id !== snapshot.dailyReport?.id)
-          ) {
+          if (nextDailyReport && !isSameDailyReportVersion(nextDailyReport, snapshot.dailyReport)) {
             savePortfolioData(pid, 'daily-report-v1', nextDailyReport)
             if (isStillActivePortfolio(pid)) {
               snapshot.dailyReport = nextDailyReport

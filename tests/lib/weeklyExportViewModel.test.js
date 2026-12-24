@@ -491,3 +491,129 @@ describe('#1189 weekly watchlist declared types', () => {
     }
   )
 })
+
+describe('watchlist close price priority (not-applicable -> certified close -> manual -> missing)', () => {
+  const closePrice = certified(body({ prices: { 9901: { close: 91 }, '053848': { close: 5.5 } } }))
+
+  it('ignores certified close for not-applicable instrument without manual price', () => {
+    const { model, text } = outputs(
+      [],
+      [{ code: '053848', name: '權證甲', type: '權證', priceSource: 'manual', currentPrice: 0 }],
+      closePrice
+    )
+    expect(model.watchlistRows[0]).toMatchObject({
+      priceSource: 'not-applicable',
+      currentPrice: null,
+      segment: '不適用收盤價（權證）',
+    })
+    expect(text).toContain('權證甲(053848) | 不適用收盤價（權證）')
+  })
+
+  it('uses certified close 91 even when browser quote fell back to manual 70', () => {
+    const { model, text } = outputs(
+      [],
+      [
+        {
+          code: '9901',
+          name: '測試股',
+          priceSource: 'manual',
+          currentPrice: 70,
+          asOf: '2026-09-17',
+        },
+      ],
+      closePrice
+    )
+    expect(model.watchlistRows[0]).toMatchObject({
+      priceSource: 'market',
+      currentPrice: 91,
+      asOf: '2026-09-18',
+      segment: '收盤價91（截至 2026-09-18）',
+    })
+    expect(text).toContain('測試股(9901) | 收盤價91（截至 2026-09-18）')
+    expect(text).not.toContain('手動參考價70')
+  })
+
+  it('uses certified close 91 when watchlist row had no manual price', () => {
+    const { model, text } = outputs(
+      [],
+      [{ code: '9901', name: '測試股', priceSource: 'missing', currentPrice: 0 }],
+      closePrice
+    )
+    expect(model.watchlistRows[0]).toMatchObject({
+      priceSource: 'market',
+      currentPrice: 91,
+      asOf: '2026-09-18',
+      segment: '收盤價91（截至 2026-09-18）',
+    })
+    expect(text).toContain('測試股(9901) | 收盤價91（截至 2026-09-18）')
+  })
+
+  it('falls back to manual 70 when certified close snapshot lacks the code', () => {
+    const { model, text } = outputs(
+      [],
+      [
+        {
+          code: '9902',
+          name: '無快照股',
+          priceSource: 'manual',
+          currentPrice: 70,
+          asOf: '2026-09-17',
+        },
+      ],
+      closePrice
+    )
+    expect(model.watchlistRows[0]).toMatchObject({
+      priceSource: 'manual',
+      currentPrice: 70,
+      segment: '手動參考價70（截至 2026-09-17，偏舊）',
+    })
+    expect(text).toContain('無快照股(9902) | 手動參考價70（截至 2026-09-17，偏舊）')
+  })
+
+  it('returns missing when neither certified close nor manual price exists', () => {
+    const { model, text } = outputs(
+      [],
+      [{ code: '9902', name: '無快照股', priceSource: 'missing', currentPrice: 0 }],
+      closePrice
+    )
+    expect(model.watchlistRows[0]).toMatchObject({
+      priceSource: 'missing',
+      currentPrice: null,
+      segment: '報價未取得',
+    })
+    expect(text).toContain('無快照股(9902) | 報價未取得')
+  })
+
+  it('uses saved manualCurrentPrice for a market row missing in snapshot without treating live price as manual', () => {
+    const withManual = outputs(
+      [],
+      [
+        {
+          code: '9902',
+          name: '市場缺快照股',
+          priceSource: 'market',
+          currentPrice: 1000,
+          manualCurrentPrice: 70,
+          manualAsOf: '2026-09-17',
+        },
+      ],
+      closePrice
+    )
+    expect(withManual.model.watchlistRows[0]).toMatchObject({
+      priceSource: 'manual',
+      currentPrice: 70,
+      segment: '手動參考價70（截至 2026-09-17，偏舊）',
+    })
+
+    const withoutManual = outputs(
+      [],
+      [{ code: '9902', name: '市場缺快照無手動', priceSource: 'market', currentPrice: 1000 }],
+      closePrice
+    )
+    expect(withoutManual.model.watchlistRows[0]).toMatchObject({
+      priceSource: 'market',
+      currentPrice: null,
+      segment: '報價未取得（快照無此代碼收盤價）',
+    })
+  })
+})

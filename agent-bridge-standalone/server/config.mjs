@@ -4,6 +4,7 @@ import path from 'node:path'
 import { realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { loadDotEnvLocal } from '../../scripts/vercel-api-server-runtime.mjs'
+import { parseRetentionDays } from '../../api/_lib/retention-days.js'
 
 const explicitDeployEnvDir = String(process.env.DEPLOY_ENV_DIR || '').trim()
 if (explicitDeployEnvDir) {
@@ -11,8 +12,7 @@ if (explicitDeployEnvDir) {
 }
 
 export function readPositiveInteger(value, fallback) {
-  const parsed = Number(value)
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback
+  return parseRetentionDays(value, fallback, { allowZero: false, integer: true })
 }
 
 export const SERVER_MODULE_DIR = path.dirname(fileURLToPath(import.meta.url))

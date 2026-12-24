@@ -1,6 +1,7 @@
 // @ts-check
 import { parseFlexibleDate } from './datetime.js'
 import { resolveAccountabilityHit } from './accountabilityRow.js'
+import { isFixedFormatDailyReport } from './fixedClosingReport.js'
 import { toNullableNumber } from './numericUtils.js'
 import { resolveLastTradingDayKey } from './market.js'
 import { isMarketHoliday, MARKET_CALENDAR_RECORDS } from './twse-holidays.js'
@@ -90,6 +91,7 @@ function selectRecentRecordRows(analysisHistory, limit) {
       exclusionReasons.invalidEntry += 1
       continue
     }
+    if (isFixedFormatDailyReport(entry)) continue
     const row = getEntrySortMeta(entry, index)
     if (!row.dayKey) {
       const hasDate = [entry.date, entry.marketDate, entry.createdAt, entry.timestamp].some(
@@ -130,6 +132,7 @@ export function pickRecentTradingEntries(analysisHistory, limit = DEFAULT_RECENT
 }
 
 export function scoreEntry(entry) {
+  if (isFixedFormatDailyReport(entry)) return null
   const assessments = Array.isArray(entry?.eventAssessments) ? entry.eventAssessments : []
   // Phase 4A R2 (Codex R1 P1 F6) — share `resolveAccountabilityHit`
   // with WAITING/PARTIAL UI rows. Pre-R2 only `correct === true/false`

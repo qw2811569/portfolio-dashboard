@@ -1,8 +1,9 @@
 import { PORTFOLIO_ALIAS_TO_SUFFIX } from '../constants.js'
 import { API_ENDPOINTS } from './apiEndpoints.js'
 import { applyTradeEntryToHoldings } from './holdings.js'
+import { requestImmediateHoldingsCloudSave } from './holdingsSync.js'
 import { toNullableNumber } from './numericUtils.js'
-import { pfKey } from './portfolioUtils.js'
+import { pfKey, SEED_FALLBACK_FLAG } from './portfolioUtils.js'
 import {
   buildTradeLogEntries,
   findSameDayOrderAssumptions,
@@ -75,6 +76,14 @@ function normalizeTrades(trades = []) {
     return acc
   }, [])
   return sortTradeDraftsChronologically(normalized)
+}
+
+function createTradeMissingPortfolioIdError() {
+  return Object.assign(new Error('trade portfolioId is required'), {
+    status: 400,
+    code: 'trade_portfolio_id_required',
+    publicMessage: '不知道要記到哪個組合，這筆沒有記',
+  })
 }
 
 function createTradeDisclaimerRequiredError() {
@@ -260,6 +269,15 @@ function restoreLocalStorageValue(storage, key, previousValue) {
   storage.setItem(key, previousValue)
 }
 
+function stripSeedFallbackFlag(rows) {
+  return (Array.isArray(rows) ? rows : []).map((row) => {
+    if (!row || typeof row !== 'object' || !(SEED_FALLBACK_FLAG in row)) return row
+    const next = { ...row }
+    delete next[SEED_FALLBACK_FLAG]
+    return next
+  })
+}
+
 function persistTradeApplyStorage({ portfolioId, holdings, tradeLog }) {
   if (typeof window === 'undefined' || !window.localStorage) return
 
@@ -437,7 +455,7 @@ export function previewTradeApply({ holdings = [], trades = [], marketQuotes = n
  * }} [options]
  */
 export async function persistTradeApply({
-  portfolioId = 'me',
+  portfolioId,
   holdings,
   tradeLog,
   setHoldings,
@@ -455,6 +473,10 @@ export async function persistTradeApply({
   tradeNote = '',
   auditTimeoutMs = TRADE_AUDIT_TIMEOUT_MS,
 } = {}) {
+  const normalizedPortfolioId = String(portfolioId || '').trim()
+  if (!normalizedPortfolioId) {
+    throw createTradeMissingPortfolioIdError()
+  }
   const normalizedDisclaimerAckedAt = normalizeDisclaimerAckedAt(disclaimerAckedAt)
   const appliedAt = normalizeAppliedAt(now)
   const preview = previewTradeApply({ holdings, trades, marketQuotes })
@@ -475,12 +497,15 @@ export async function persistTradeApply({
   const beforeTradeLog = Array.isArray(tradeLog) ? tradeLog : []
   const nextTradeLog = [...entries, ...beforeTradeLog]
 
+  const nextHoldings = stripSeedFallbackFlag(preview.after)
+
   persistTradeApplyStorage({
-    portfolioId,
-    holdings: preview.after,
+    portfolioId: normalizedPortfolioId,
+    holdings: nextHoldings,
     tradeLog: nextTradeLog,
   })
-  setHoldings?.(preview.after)
+  requestImmediateHoldingsCloudSave(normalizedPortfolioId)
+  setHoldings?.(nextHoldings)
   setTradeLog?.(nextTradeLog)
 
   let auditSaved = false
@@ -495,7 +520,7 @@ export async function persistTradeApply({
         headers: { 'Content-Type': 'application/json' },
         ...(controller ? { signal: controller.signal } : {}),
         body: JSON.stringify({
-          portfolioId,
+          portfolioId: normalizedPortfolioId,
           action: 'trade.confirm',
           appliedAt,
           disclaimerAckedAt: normalizedDisclaimerAckedAt,
@@ -504,7 +529,7 @@ export async function persistTradeApply({
             tradeLogCount: beforeTradeLog.length,
           },
           after: {
-            holdings: preview.after,
+            holdings: nextHoldings,
             tradeLogCount: nextTradeLog.length,
             appendedTradeLogEntries: entries,
             targetPriceUpdates: [],
@@ -536,6 +561,7 @@ export async function persistTradeApply({
 
   return {
     ...preview,
+    after: nextHoldings,
     entries,
     nextTradeLog,
     appliedAt,

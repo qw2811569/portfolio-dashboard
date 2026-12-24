@@ -14,20 +14,19 @@ import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { useUpstreamHealth } from '../../hooks/useUpstreamHealth.js'
 import { AccuracyGateBlock, DataError, QuoteCoverageLine, UpstreamHealthBanner } from '../common'
 import { AsOfLabel, formatAsOfMonthDay } from '../common/AsOfLabel.jsx'
+import { formatTaipeiMonthDayClock } from '../../lib/datetime.js'
 import { HoldingsIntegrityWarning } from './HoldingsIntegrityWarning.jsx'
 import { hasDayQuote, quoteDayWord, summarizeDayValuation } from '../../lib/dayValuation.js'
 import { toNullableNumber } from '../../lib/numericUtils.js'
 import { getDailyReportEmptyReasonCopy } from '../../lib/dailyReportEmptyReasonCopy.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
+import { isSeedFallbackHoldings } from '../../lib/portfolioUtils.js'
 import { HoldingsSummary } from './HoldingsSummary.jsx'
 import { Top5Holdings, WinLossSummary } from './HoldingsTopWinLoss.jsx'
 import { HoldingsFilterChipBar } from './HoldingsFilterChipBar.jsx'
 import { PortfolioHealthCheck } from './PortfolioHealthCheck.jsx'
-import {
-  collectDangerHoldings,
-  countWinsLosses,
-  formatSignedMoney,
-} from '../../lib/holdingsGlanceMetrics.js'
+import { countWinsLosses, formatSignedMoney } from '../../lib/holdingsGlanceMetrics.js'
+import { summarizeStopLossCoverage } from '../../lib/stopLossState.js'
 
 const trackedSyncTone = {
   fresh: {
@@ -63,6 +62,15 @@ export {
   Top5Holdings,
   WinLossSummary,
   PortfolioHealthCheck,
+}
+
+function buildPriceSyncFailureNotice(marketPriceSync = null, fallbackDate = null) {
+  if (marketPriceSync?.status !== 'failed') return null
+  const attemptedStamp = formatTaipeiMonthDayClock(marketPriceSync?.syncedAt)
+  const fallbackDay = formatAsOfMonthDay(marketPriceSync?.marketDate || fallbackDate)
+  const head = attemptedStamp ? `${attemptedStamp} 收盤價同步失敗` : '收盤價同步失敗'
+  const label = fallbackDay ? `${head}，現在是 ${fallbackDay} 的價` : head
+  return { label, title: label }
 }
 
 function TrackedStocksSyncBadge({ badge = null }) {
@@ -217,6 +225,7 @@ export function HoldingsPanel({
   resolvedTradingDay = null,
   dailyReportIsFallback = false,
   quoteDayIsFallback = false,
+  stopLossQuotesStale = false,
   dailyReportEmptyReason = null,
   dailyReportFreshness = null,
   // B-019 R2 (Codex R1 P1 #3): viewMode propagates into the panel so
@@ -294,16 +303,46 @@ export function HoldingsPanel({
       ? { wins: summary.wins, losses: summary.losses }
       : countWinsLosses(holdings, metricMode, dailyReport)
   // G2: base the header sentence on the SAME stop-loss contract the cards use, and count
-  // every triggered holding so "只有 X" never lies when 2+ are actually cut (dogfood F2).
-  const dangerHoldings = collectDangerHoldings(holdings)
-  const dangerNames = dangerHoldings.map((h) => String(h?.name || '').trim()).filter(Boolean)
+  // only holdings with today's quote while naming stale/missing-price rows explicitly.
+  const stopLossSummary = summarizeStopLossCoverage(holdings, {
+    allQuotesStale: Boolean(stopLossQuotesStale),
+  })
+  const dangerHoldings = stopLossSummary.triggered
+  const showHoldingNames = isViewModeEnabled('showHoldingsRows', viewMode)
+  const dangerNames = showHoldingNames
+    ? dangerHoldings.map((h) => String(h?.name || '').trim()).filter(Boolean)
+    : []
   const dangerCount = dangerHoldings.length
+  const unjudgedParts = [
+    stopLossSummary.stalePriceCount > 0
+      ? stopLossSummary.evaluatedCount > 0
+        ? `另有 ${stopLossSummary.stalePriceCount} 檔用舊價，沒判`
+        : `${stopLossSummary.stalePriceCount} 檔用舊價，沒判`
+      : '',
+    stopLossSummary.missingPriceCount > 0
+      ? `${stopLossSummary.missingPriceCount} 檔沒有價格，沒判`
+      : '',
+  ].filter(Boolean)
   const stopLossPhrase =
-    dangerCount === 0
-      ? '還沒有觸發停損'
-      : dangerCount === 1
-        ? `只有 ${dangerNames[0] || '1 檔'} 觸發停損`
-        : `${dangerCount} 檔觸發停損（${dangerNames.slice(0, 2).join('、')}${dangerCount > 2 ? ' 等' : ''}）`
+    stopLossSummary.evaluatedCount === 0
+      ? unjudgedParts.length > 0
+        ? unjudgedParts.join('，')
+        : '還沒有觸發停損'
+      : dangerCount === 0
+        ? unjudgedParts.length > 0
+          ? `有報價的 ${stopLossSummary.evaluatedCount} 檔沒有觸發，${unjudgedParts.join('，')}`
+          : '還沒有觸發停損'
+        : dangerCount === 1
+          ? [
+              showHoldingNames ? `只有 ${dangerNames[0] || '1 檔'} 觸發停損` : '1 檔觸發停損',
+              ...unjudgedParts,
+            ].join('，')
+          : [
+              showHoldingNames
+                ? `${dangerCount} 檔觸發停損（${dangerNames.slice(0, 2).join('、')}${dangerCount > 2 ? ' 等' : ''}）`
+                : `${dangerCount} 檔觸發停損`,
+              ...unjudgedParts,
+            ].join('，')
   const kickerTail = String(
     portfolioName || reportRefreshMeta?.date || activePortfolioId || ''
   ).trim()
@@ -316,6 +355,10 @@ export function HoldingsPanel({
           ? 'neg'
           : 'flat-c'
   const quoteCoverage = summary.quoteCoverage || null
+  const priceSyncFailureNotice = buildPriceSyncFailureNotice(
+    marketPriceSync,
+    quoteCoverage?.day || headerResolvedTradingDay
+  )
   const isIntradayHoldings = summarizeDayValuation(holdings).isIntraday
   const leftOutNames = isViewModeEnabled('showHoldingsRows', viewMode)
     ? holdings
@@ -330,6 +373,44 @@ export function HoldingsPanel({
     if (typeof window !== 'undefined') {
       window.location.reload()
     }
+  }
+
+  if (isSeedFallbackHoldings(holdings)) {
+    return h(
+      'section',
+      {
+        'data-testid': 'holdings-panel',
+        className: 'editorial-holdings-page editorial-shell',
+        style: {
+          paddingTop: isMobileCanonicalCapture ? 34 : 'clamp(54px, 6vw, 82px)',
+          paddingBottom: isMobileCanonicalCapture ? 48 : 88,
+        },
+      },
+      h(
+        'div',
+        {
+          'data-testid': 'holdings-seed-fallback-guard',
+          className: 'card',
+          style: {
+            display: 'grid',
+            gap: 12,
+            justifyItems: 'start',
+            padding: 20,
+          },
+        },
+        h('div', { className: 'serif' }, '讀不到持倉，按重試'),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'btn ghost',
+            'data-testid': 'holdings-seed-fallback-retry',
+            onClick: handleRetryAll,
+          },
+          '重試'
+        )
+      )
+    )
   }
 
   return h(
@@ -430,10 +511,28 @@ export function HoldingsPanel({
             h(
               'span',
               { className: 'holdings-glance-headline-accent' },
-              reportPresentation?.accent ??
-                (!hasNetPnl ? '待估' : dangerCount > 0 ? `${dangerCount} 檔` : '沒有一檔')
+              reportPresentation?.prefix != null
+                ? reportPresentation.accent
+                : !hasNetPnl
+                  ? '待估'
+                  : dangerCount > 0
+                    ? `${dangerCount} 檔`
+                    : stopLossSummary.evaluatedCount === 0 && unjudgedParts.length > 0
+                      ? '暫不判斷'
+                      : unjudgedParts.length > 0
+                        ? `有報價的 ${stopLossSummary.evaluatedCount} 檔`
+                        : '沒有一檔'
             ),
-            reportPresentation?.suffix ?? (!hasNetPnl ? '暫不判斷。' : '觸發停損。')
+            reportPresentation?.suffix ??
+              (!hasNetPnl
+                ? '暫不判斷。'
+                : dangerCount === 0 &&
+                    stopLossSummary.evaluatedCount === 0 &&
+                    unjudgedParts.length > 0
+                  ? `停損（${unjudgedParts.join('，')}）。`
+                  : dangerCount === 0 && unjudgedParts.length > 0
+                    ? `沒有觸發（${unjudgedParts.join('，')}）。`
+                    : '觸發停損。')
           ),
           h(
             'div',
@@ -482,6 +581,7 @@ export function HoldingsPanel({
                 ? headerResolvedTradingDay
                 : quoteCoverage?.day,
               isFallback: isTodayMode(metricMode) ? headerIsFallback : quoteDayIsFallback,
+              isIntraday: isIntradayHoldings,
             }),
           !reportPresentation && leftOutNames.length > 0
             ? h(
@@ -497,13 +597,41 @@ export function HoldingsPanel({
               )
             : null,
           !isCanonicalCaptureMode &&
-            (trackedSyncBadge || canRefreshPrices) &&
+            (priceSyncFailureNotice || trackedSyncBadge || canRefreshPrices) &&
             h(
               'div',
               { className: 'holdings-glance-actions' },
-              h(TrackedStocksSyncBadge, {
-                badge: trackedSyncBadge,
-              }),
+              priceSyncFailureNotice
+                ? h(
+                    'span',
+                    {
+                      'data-testid': 'holdings-price-sync-failed',
+                      role: 'status',
+                      title: priceSyncFailureNotice.title,
+                      style: {
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                        borderRadius: 999,
+                        padding: '5px 10px',
+                        // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                        fontSize: 12,
+                        // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                        lineHeight: 1.2,
+                        // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                        fontWeight: 700,
+                        // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                        letterSpacing: '0.02em',
+                        border: `1px solid ${trackedSyncTone.failed.border}`,
+                        background: trackedSyncTone.failed.background,
+                        color: trackedSyncTone.failed.color,
+                      },
+                    },
+                    priceSyncFailureNotice.label
+                  )
+                : h(TrackedStocksSyncBadge, {
+                    badge: trackedSyncBadge,
+                  }),
               canRefreshPrices &&
                 h(
                   'button',

@@ -2,6 +2,13 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { persistTradeApply, previewTradeApply } from '../../src/lib/tradeApply.js'
+import { createReportStorage } from '../support/dailyReportStorage.mjs'
+import { arbitrateHoldingsBootstrap } from '../../src/lib/holdingsSync.js'
+import {
+  isSeedFallbackHoldings,
+  markSeedFallbackHoldings,
+  SEED_FALLBACK_FLAG,
+} from '../../src/lib/portfolioUtils.js'
 
 function installLocalStorageMap(initialEntries = []) {
   const storage = new Map(
@@ -978,6 +985,7 @@ describe('PD-63: A-1 audit timeout, A-2 same-day ordering, A-3 warrant precision
     try {
       global.fetch = vi.fn(() => new Promise(() => {}))
       const pending = persistTradeApply({
+        portfolioId: 'me',
         holdings: [],
         tradeLog: [],
         trades: [
@@ -999,6 +1007,7 @@ describe('PD-63: A-1 audit timeout, A-2 same-day ordering, A-3 warrant precision
 
       global.fetch = vi.fn(async () => ({ ok: false, status: 500 }))
       const failed = await persistTradeApply({
+        portfolioId: 'me',
         holdings: [],
         tradeLog: [],
         trades: [
@@ -1016,6 +1025,238 @@ describe('PD-63: A-1 audit timeout, A-2 same-day ordering, A-3 warrant precision
       expect(failed).toMatchObject({ auditSaved: false, auditTimedOut: false })
     } finally {
       vi.useRealTimers()
+    }
+  })
+
+  it('C-fix-12 item 1: buying more of an existing seed-fallback holding strips the flag and triggers conflict on next boot', async () => {
+    const cloudHoldings = [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950, value: 950000 },
+      { code: '2317', name: '鴻海', qty: 2000, cost: 150, price: 160, value: 320000 },
+    ]
+    const seedHoldings = markSeedFallbackHoldings(cloudHoldings)
+    const setHoldings = vi.fn()
+
+    await persistTradeApply({
+      portfolioId: 'me',
+      holdings: seedHoldings,
+      tradeLog: [],
+      setHoldings,
+      trades: [
+        {
+          date: '2026/12/24',
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 500,
+          price: 960,
+        },
+      ],
+      disclaimerAckedAt: '2026-12-24T01:00:00.000Z',
+    })
+
+    const persistedHoldings = JSON.parse(window.localStorage.getItem('pf-me-holdings-v2'))
+    const stateHoldings = setHoldings.mock.calls[0][0]
+    expect(persistedHoldings.every((row) => !(SEED_FALLBACK_FLAG in row))).toBe(true)
+    expect(stateHoldings.every((row) => !(SEED_FALLBACK_FLAG in row))).toBe(true)
+    expect(isSeedFallbackHoldings(persistedHoldings)).toBe(false)
+    expect(isSeedFallbackHoldings(stateHoldings)).toBe(false)
+
+    const boot = arbitrateHoldingsBootstrap({
+      localHoldings: persistedHoldings,
+      cloudHoldings,
+      cloudVersion: 'v1',
+      cloudAvailable: true,
+      localKeyExists: true,
+      localIsSeedFallback: isSeedFallbackHoldings(persistedHoldings),
+      syncMeta: null,
+      now: '2026-12-24T01:00:00.000Z',
+    })
+    expect(boot.decision).toBe('conflict')
+    expect(boot.nextMeta.conflict.kind).toBe('migration')
+    expect(boot.nextMeta.conflict.diff.qtyChanged).toEqual([
+      expect.objectContaining({ code: '2330', name: '台積電', localQty: 1500, cloudQty: 1000 }),
+    ])
+  })
+
+  it('C-fix-12 item 1: selling an existing seed-fallback holding strips the flag and triggers conflict on next boot', async () => {
+    const cloudHoldings = [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950, value: 950000 },
+      { code: '2317', name: '鴻海', qty: 2000, cost: 150, price: 160, value: 320000 },
+    ]
+    const seedHoldings = markSeedFallbackHoldings(cloudHoldings)
+    const setHoldings = vi.fn()
+
+    await persistTradeApply({
+      portfolioId: 'me',
+      holdings: seedHoldings,
+      tradeLog: [],
+      setHoldings,
+      trades: [
+        {
+          date: '2026/12/24',
+          code: '2330',
+          name: '台積電',
+          action: '賣出',
+          qty: 500,
+          price: 980,
+        },
+      ],
+      disclaimerAckedAt: '2026-12-24T01:00:00.000Z',
+    })
+
+    const persistedHoldings = JSON.parse(window.localStorage.getItem('pf-me-holdings-v2'))
+    const stateHoldings = setHoldings.mock.calls[0][0]
+    expect(persistedHoldings.every((row) => !(SEED_FALLBACK_FLAG in row))).toBe(true)
+    expect(stateHoldings.every((row) => !(SEED_FALLBACK_FLAG in row))).toBe(true)
+    expect(isSeedFallbackHoldings(persistedHoldings)).toBe(false)
+    expect(isSeedFallbackHoldings(stateHoldings)).toBe(false)
+
+    const boot = arbitrateHoldingsBootstrap({
+      localHoldings: persistedHoldings,
+      cloudHoldings,
+      cloudVersion: 'v1',
+      cloudAvailable: true,
+      localKeyExists: true,
+      localIsSeedFallback: isSeedFallbackHoldings(persistedHoldings),
+      syncMeta: null,
+      now: '2026-12-24T01:00:00.000Z',
+    })
+    expect(boot.decision).toBe('conflict')
+    expect(boot.nextMeta.conflict.kind).toBe('migration')
+    expect(boot.nextMeta.conflict.diff.qtyChanged).toEqual([
+      expect.objectContaining({ code: '2330', name: '台積電', localQty: 500, cloudQty: 1000 }),
+    ])
+  })
+
+  it('C-fix-12 item 1: untouched seed-fallback holdings still adopt cloud', () => {
+    const cloudHoldings = [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950, value: 950000 },
+      { code: '2317', name: '鴻海', qty: 2000, cost: 150, price: 160, value: 320000 },
+    ]
+    const seedHoldings = markSeedFallbackHoldings(cloudHoldings)
+    expect(isSeedFallbackHoldings(seedHoldings)).toBe(true)
+
+    const boot = arbitrateHoldingsBootstrap({
+      localHoldings: seedHoldings,
+      cloudHoldings,
+      cloudVersion: 'v1',
+      cloudAvailable: true,
+      localKeyExists: false,
+      localIsSeedFallback: isSeedFallbackHoldings(seedHoldings),
+      syncMeta: null,
+      now: '2026-12-24T01:00:00.000Z',
+    })
+    expect(boot.decision).toBe('adopt-cloud')
+    expect(boot.shouldAdoptCloud).toBe(true)
+  })
+
+  it('C-fix-16 blocker: rejects without writing anything when portfolioId is missing or blank', async () => {
+    vi.stubGlobal('localStorage', createReportStorage())
+    try {
+      const seededOwnerHoldings = JSON.stringify([
+        { code: '2330', name: '台積電', qty: 2000, cost: 900 },
+      ])
+      const seededOwnerLog = JSON.stringify([{ id: 'orig-1' }])
+      window.localStorage.setItem('pf-me-holdings-v2', seededOwnerHoldings)
+      window.localStorage.setItem('pf-me-log-v2', seededOwnerLog)
+      expect(window.localStorage.getItem('pf-me-holdings-v2')).toBe(seededOwnerHoldings)
+      expect(window.localStorage.getItem('pf-me-log-v2')).toBe(seededOwnerLog)
+      const beforeSnapshot = {
+        holdings: window.localStorage.getItem('pf-me-holdings-v2'),
+        tradeLog: window.localStorage.getItem('pf-me-log-v2'),
+      }
+      const setHoldings = vi.fn()
+      const setTradeLog = vi.fn()
+      const fetchSpy = vi.fn()
+      global.fetch = fetchSpy
+
+      for (const badPid of [undefined, '', '   ']) {
+        await expect(
+          persistTradeApply({
+            portfolioId: badPid,
+            holdings: [],
+            tradeLog: [],
+            setHoldings,
+            setTradeLog,
+            trades: [
+              {
+                date: '2026/12/24',
+                code: '9901',
+                name: '測試甲',
+                action: '買進',
+                qty: 1000,
+                price: 50,
+              },
+            ],
+            disclaimerAckedAt: '2026-12-24T01:00:00.000Z',
+          })
+        ).rejects.toMatchObject({
+          code: 'trade_portfolio_id_required',
+          publicMessage: '不知道要記到哪個組合，這筆沒有記',
+        })
+      }
+
+      expect(window.localStorage.getItem('pf-me-holdings-v2')).toBe(beforeSnapshot.holdings)
+      expect(window.localStorage.getItem('pf-me-log-v2')).toBe(beforeSnapshot.tradeLog)
+      expect(setHoldings).not.toHaveBeenCalled()
+      expect(setTradeLog).not.toHaveBeenCalled()
+      expect(fetchSpy).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('C-fix-16 blocker: writes non-owner trades only to that portfolio and sends matching audit portfolioId', async () => {
+    vi.stubGlobal('localStorage', createReportStorage())
+    try {
+      const ownerHoldings = JSON.stringify([
+        { code: '2330', name: '台積電', qty: 2000, cost: 900 },
+        { code: '2317', name: '鴻海', qty: 3000, cost: 150 },
+      ])
+      const ownerLog = JSON.stringify([{ id: 'owner-log-1' }])
+      window.localStorage.setItem('pf-me-holdings-v2', ownerHoldings)
+      window.localStorage.setItem('pf-me-log-v2', ownerLog)
+      expect(window.localStorage.getItem('pf-me-holdings-v2')).toBe(ownerHoldings)
+      expect(window.localStorage.getItem('pf-me-log-v2')).toBe(ownerLog)
+
+      const fetchSpy = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) }))
+      global.fetch = fetchSpy
+      const setHoldings = vi.fn()
+      const setTradeLog = vi.fn()
+
+      await persistTradeApply({
+        portfolioId: 'demoinsider',
+        holdings: [{ code: '9901', name: '測試甲', qty: 1000, cost: 50 }],
+        tradeLog: [],
+        setHoldings,
+        setTradeLog,
+        trades: [
+          {
+            date: '2026/12/24',
+            code: '2330',
+            name: '台積電',
+            action: '買進',
+            qty: 1000,
+            price: 960,
+          },
+        ],
+        disclaimerAckedAt: '2026-12-24T01:00:00.000Z',
+      })
+
+      expect(window.localStorage.getItem('pf-me-holdings-v2')).toBe(ownerHoldings)
+      expect(window.localStorage.getItem('pf-me-log-v2')).toBe(ownerLog)
+      const demoHoldings = JSON.parse(window.localStorage.getItem('pf-demoinsider-holdings-v2'))
+      expect(demoHoldings).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ code: '9901', qty: 1000 }),
+          expect.objectContaining({ code: '2330', qty: 1000 }),
+        ])
+      )
+      expect(JSON.parse(window.localStorage.getItem('pf-demoinsider-log-v2'))).toHaveLength(1)
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      expect(JSON.parse(fetchSpy.mock.calls[0][1].body).portfolioId).toBe('demoinsider')
+    } finally {
+      vi.unstubAllGlobals()
     }
   })
 })

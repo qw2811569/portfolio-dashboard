@@ -36,6 +36,20 @@ const cases = [
     focusLabel: '收盤價 1,500 · 截至 7/18',
   },
   {
+    state: 'intraday',
+    item: {
+      name: '盤中測試股',
+      code: '9901',
+      currentPrice: 113.4,
+      entryPrice: 110,
+      asOf: '2026-12-29',
+      priceSource: 'intraday',
+      isIntraday: true,
+    },
+    rowLabel: '盤中價',
+    focusLabel: '盤中價 113.4 · 截至 12/29',
+  },
+  {
     state: 'manual',
     item: {
       name: '聯發科',
@@ -66,7 +80,7 @@ const cases = [
 describe('watchlist rendered reference labels', () => {
   it.each(cases)('WatchlistRow renders the exact $state label', ({ item, rowLabel, state }) => {
     const { container } = render(<WatchlistRow {...rowProps} item={item} />)
-    const label = screen.getByText(/^(?:收盤價|手動參考價|報價未取得|參考價)$/u)
+    const label = screen.getByText(/^(?:收盤價|盤中價|手動參考價|報價未取得|參考價)$/u)
 
     expect(label.textContent).toBe(rowLabel)
     expect(screen.queryByText('參考價', { exact: true })).not.toBeInTheDocument()
@@ -88,7 +102,7 @@ describe('watchlist rendered reference labels', () => {
         }}
       />
     )
-    const chip = screen.getByText(/^(?:收盤價|手動參考價|報價未取得|參考價)(?: |$)/u)
+    const chip = screen.getByText(/^(?:收盤價|盤中價|手動參考價|報價未取得|參考價)(?: |$)/u)
 
     expect(chip.textContent).toBe(focusLabel)
     expect(screen.queryByText('參考價', { exact: true })).not.toBeInTheDocument()

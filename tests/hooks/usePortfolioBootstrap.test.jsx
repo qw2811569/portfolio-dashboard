@@ -9,7 +9,13 @@ import {
 } from '../support/backupImportRaceTools.js'
 import { writeEncryptedPortfolioField } from '../../src/lib/localStorageCrypto.js'
 import { readClientDiagnostics } from '../../src/lib/runtimeLogger.js'
-import { savePortfolioData, loadPortfolioData } from '../../src/lib/portfolioUtils.js'
+import {
+  applyTradeBackfillPatchesIfNeeded,
+  getPortfolioFallback,
+  savePortfolioData,
+  loadPortfolioData,
+} from '../../src/lib/portfolioUtils.js'
+import { normalizeHoldings } from '../../src/lib/holdings.js'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OWNER_PORTFOLIO_ID, PORTFOLIO_VIEW_MODE } from '../../src/constants.js'
@@ -43,6 +49,7 @@ function createBootstrapProps(overrides = {}) {
       setActivePortfolioId: vi.fn(),
       setViewMode: vi.fn(),
       portfolioTransitionRef,
+      ...(overrides.getCurrentHoldings ? { getCurrentHoldings: overrides.getCurrentHoldings } : {}),
     },
   }
 
@@ -231,9 +238,9 @@ describe('hooks/usePortfolioBootstrap.js', () => {
       rules: [{ text: 'rule' }],
       normalized: true,
     })
-    expect(props.setNewsEvents).toHaveBeenCalledWith([
-      { id: 'e1', title: '法說', normalized: true },
-    ])
+    const newsUpdater = props.setNewsEvents.mock.calls[0][0]
+    expect(typeof newsUpdater).toBe('function')
+    expect(newsUpdater([])).toEqual([{ id: 'e1', title: '法說', normalized: true }])
     expect(props.setHoldings).toHaveBeenCalledWith([{ code: '2330', qty: 2, normalized: true }])
     expect(props.setAnalysisHistory).toHaveBeenCalledWith(
       expect.arrayContaining([
@@ -457,6 +464,118 @@ describe('hooks/usePortfolioBootstrap.js', () => {
         normalized: true,
       })
     )
+  })
+
+  it('adopts a cloud-confirmed same-id report over a local t0 report', async () => {
+    const localT0Report = {
+      id: 501,
+      date: '2026/12/23',
+      analysisStage: 't0-preliminary',
+      analysisStageLabel: '固定格式收盤版',
+      reportFormat: 'fixed',
+      fixedMarketNote: { schemaVersion: 1, kind: 'closing', dataDate: '2026-12-23', blocks: [{}] },
+      analysisStatus: 'partial',
+      generatedAt: '2026-12-23T14:35:00.000Z',
+    }
+    const cloudT1Report = {
+      ...localT0Report,
+      analysisStage: 't1-confirmed',
+      analysisStageLabel: '固定格式確認版',
+      analysisStatus: 'succeeded',
+      generatedAt: '2026-12-23T14:55:00.000Z',
+    }
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: [{ code: '2330', qty: 1 }],
+        analysisHistory: [localT0Report],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: localT0Report,
+      }),
+      normalizeAnalysisHistoryEntries: vi.fn((rows) => rows),
+    })
+
+    global.fetch = vi.fn(async (input, init) => {
+      const url = String(input)
+      if (url === '/api/brain?action=brain') return { json: async () => ({ brain: null }) }
+      if (url === '/api/brain?action=history') {
+        return { json: async () => ({ history: [cloudT1Report] }) }
+      }
+      if (url === '/api/research') return { json: async () => ({ reports: [] }) }
+      const payload = JSON.parse(init.body)
+      if (payload.action === 'load-events') return { json: async () => ({ events: [] }) }
+      if (payload.action === 'load-holdings') return { json: async () => ({ holdings: [] }) }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(props.savePortfolioData).toHaveBeenCalledWith(
+      OWNER_PORTFOLIO_ID,
+      'daily-report-v1',
+      expect.objectContaining({
+        id: 501,
+        analysisStage: 't1-confirmed',
+        generatedAt: '2026-12-23T14:55:00.000Z',
+      })
+    )
+    expect(props.setDailyReport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 501,
+        analysisStage: 't1-confirmed',
+        generatedAt: '2026-12-23T14:55:00.000Z',
+      })
+    )
+  })
+
+  it('does not call setDailyReport again when cloud returns the exact same report version', async () => {
+    const confirmedReport = {
+      id: 501,
+      date: '2026/12/23',
+      analysisStage: 't1-confirmed',
+      analysisStageLabel: '固定格式確認版',
+      reportFormat: 'fixed',
+      fixedMarketNote: { schemaVersion: 1, kind: 'closing', dataDate: '2026-12-23', blocks: [{}] },
+      analysisStatus: 'succeeded',
+      generatedAt: '2026-12-23T14:55:00.000Z',
+    }
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: [{ code: '2330', qty: 1 }],
+        analysisHistory: [confirmedReport],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: confirmedReport,
+      }),
+      normalizeAnalysisHistoryEntries: vi.fn((rows) => rows),
+    })
+
+    global.fetch = vi.fn(async (input, init) => {
+      const url = String(input)
+      if (url === '/api/brain?action=brain') return { json: async () => ({ brain: null }) }
+      if (url === '/api/brain?action=history') {
+        return { json: async () => ({ history: [{ ...confirmedReport }] }) }
+      }
+      if (url === '/api/research') return { json: async () => ({ reports: [] }) }
+      const payload = JSON.parse(init.body)
+      if (payload.action === 'load-events') return { json: async () => ({ events: [] }) }
+      if (payload.action === 'load-holdings') return { json: async () => ({ holdings: [] }) }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(props.setDailyReport).not.toHaveBeenCalled()
   })
 
   it('runs owner cooldown branch with holdings-only cloud check', async () => {
@@ -1235,4 +1354,499 @@ describe('PD-33 bootstrap conflict ownership', () => {
       expect(readHoldingsSyncMeta('me').conflict).toEqual(hook.result.current.holdingsSyncConflict)
     }
   )
+
+  it('keeps calendar events already on screen when cloud sync arrives after the calendar (empty cloud and 3 saved records)', async () => {
+    const calendarEvent = {
+      id: 'fomc-2027-01-27',
+      date: '2027-01-27',
+      eventDate: '2027-01-27',
+      type: 'macro',
+      source: 'auto-calendar',
+      title: 'FOMC 利率決議',
+      stocks: [],
+      status: 'pending',
+      pred: 'neutral',
+    }
+    const savedEvents = [
+      { id: 'manual-1', date: '2026-12-28', source: 'manual', title: '自訂事件 1', stocks: [] },
+      { id: 'manual-2', date: '2026-12-29', source: 'manual', title: '自訂事件 2', stocks: [] },
+      { id: 'manual-3', date: '2026-12-30', source: 'manual', title: '自訂事件 3', stocks: [] },
+    ]
+
+    for (const cloudEvents of [[], savedEvents]) {
+      let state = [calendarEvent]
+      const props = createBootstrapProps({
+        normalizeNewsEvents: vi.fn((rows) => rows),
+        setNewsEvents: vi.fn((updater) => {
+          state = typeof updater === 'function' ? updater(state) : updater
+        }),
+      })
+      global.fetch = vi.fn(async (url, options = {}) => {
+        const body = options?.body ? JSON.parse(options.body) : {}
+        if (String(url).includes('/api/brain') && body.action === 'load-events') {
+          return { ok: true, json: async () => ({ events: cloudEvents }) }
+        }
+        return { ok: true, json: async () => ({}) }
+      })
+
+      renderHook(() => usePortfolioBootstrap(props))
+      await waitFor(() => {
+        expect(props.setCloudSync).toHaveBeenCalledWith(true)
+      })
+
+      const expectedIds =
+        cloudEvents.length === 0
+          ? ['fomc-2027-01-27']
+          : ['fomc-2027-01-27', 'manual-1', 'manual-2', 'manual-3']
+      expect(state.map((e) => e.id).sort()).toEqual(expectedIds)
+    }
+  })
+
+  it('passes preserveCalendarEvents: true on same-portfolio post-ready backfill reload', async () => {
+    const applyPortfolioSnapshot = vi.fn()
+    const props = createBootstrapProps({
+      applyTradeBackfillPatchesIfNeeded: vi.fn().mockResolvedValue(2),
+      bootRuntimeRef: {
+        current: {
+          activePortfolioId: OWNER_PORTFOLIO_ID,
+          marketPriceQuotes: { 2330: { price: 950 } },
+          applyPortfolioSnapshot,
+          setPortfolios: vi.fn(),
+          setActivePortfolioId: vi.fn(),
+          setViewMode: vi.fn(),
+          portfolioTransitionRef: {
+            current: {
+              isHydrating: false,
+              fromPid: OWNER_PORTFOLIO_ID,
+              toPid: OWNER_PORTFOLIO_ID,
+            },
+          },
+        },
+      },
+    })
+    global.fetch = vi.fn(async () => ({ ok: true, json: async () => ({}) }))
+
+    renderHook(() => usePortfolioBootstrap(props))
+    await waitFor(() => {
+      expect(applyPortfolioSnapshot).toHaveBeenCalledTimes(2)
+    })
+
+    expect(applyPortfolioSnapshot.mock.calls[1][0]).toMatchObject({
+      portfolioId: OWNER_PORTFOLIO_ID,
+      preserveCalendarEvents: true,
+    })
+  })
+})
+
+describe('fresh browser holdings adoption (real arbitrateHoldingsBootstrap)', () => {
+  const builtInRows = normalizeHoldings(getPortfolioFallback(OWNER_PORTFOLIO_ID, 'holdings-v2'), {})
+  const userOneRow = [{ code: '2330', name: '台積電', qty: 1, cost: 900 }]
+  const cloudTwoRows = [
+    { code: '2317', name: '鴻海', qty: 2, cost: 150 },
+    { code: '2454', name: '聯發科', qty: 1, cost: 1200 },
+  ]
+  const editedOneQtyRows = builtInRows.map((row, index) =>
+    index === 0 ? { ...row, qty: typeof row.qty === 'number' ? row.qty + 1 : 1 } : row
+  )
+  const editedExtraRows = [...builtInRows, { code: '2308', name: '台達電', qty: 3, cost: 350 }]
+
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', createReportStorage())
+    window.__PORTFOLIO_BOOTSTRAP_RUN_COUNTER__ = 0
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  function setupBrainFetch({ holdings, version, holdHoldingsPromise = null }) {
+    const requests = []
+    const saveBodies = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input, init = {}) => {
+        const body = init.body ? JSON.parse(init.body) : {}
+        const action = body.action || String(input)
+        requests.push(action)
+        if (action === 'load-holdings') {
+          if (holdHoldingsPromise) await holdHoldingsPromise
+          return jsonResponse({ holdings, version })
+        }
+        if (action === 'save-holdings') {
+          saveBodies.push(body)
+          return jsonResponse({ ok: true, version: 'saved-v1' })
+        }
+        if (action === 'load-events') return jsonResponse({ events: [] })
+        if (String(input).includes('history')) return jsonResponse({ history: [] })
+        if (String(input).includes('research')) return jsonResponse({ reports: [] })
+        return jsonResponse({ brain: null, ok: true })
+      })
+    )
+    return { requests, saveBodies }
+  }
+
+  it('adopts cloud holdings without conflict when browser had no stored holdings and backfill saved the built-in list', async () => {
+    setupBrainFetch({ holdings: cloudTwoRows, version: 'v2' })
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: builtInRows,
+        analysisHistory: [],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: null,
+      }),
+      applyTradeBackfillPatchesIfNeeded: vi.fn(async () => {
+        localStorage.setItem('pf-me-holdings-v2', JSON.stringify(builtInRows))
+        return 0
+      }),
+      getCurrentHoldings: vi.fn(() => builtInRows),
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(props.setHoldings).toHaveBeenCalledWith(cloudTwoRows)
+    expect(props.savePortfolioData).toHaveBeenCalledWith(
+      OWNER_PORTFOLIO_ID,
+      'holdings-v2',
+      cloudTwoRows
+    )
+    expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(null)
+  })
+
+  it('adopts cloud holdings cleanly after a prior failed boot left dirty unreconciled built-in holdings', async () => {
+    localStorage.setItem('pf-me-holdings-v2', JSON.stringify(builtInRows))
+    writeHoldingsSyncMeta(OWNER_PORTFOLIO_ID, {
+      schemaVersion: 1,
+      baseVersion: null,
+      baseFingerprint: null,
+      dirty: true,
+      conflict: null,
+    })
+    setupBrainFetch({ holdings: cloudTwoRows, version: 'v2' })
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: builtInRows,
+        analysisHistory: [],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: null,
+      }),
+      getCurrentHoldings: vi.fn(() => builtInRows),
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(props.setHoldings).toHaveBeenCalledWith(cloudTwoRows)
+    expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(null)
+  })
+
+  it('adopts cloud holdings cleanly when stored built-in list carries a migration conflict meta', async () => {
+    localStorage.setItem('pf-me-holdings-v2', JSON.stringify(builtInRows))
+    const cloudFingerprint = holdingsSync.stableHashHoldingsForCloudSync(cloudTwoRows)
+    writeHoldingsSyncMeta(OWNER_PORTFOLIO_ID, {
+      schemaVersion: 1,
+      baseVersion: 'v2',
+      baseFingerprint: cloudFingerprint,
+      dirty: true,
+      conflict: {
+        kind: 'migration',
+        cloudVersion: 'v2',
+        cloudFingerprint,
+        detectedAt: '2026-12-23T12:00:00.000Z',
+      },
+    })
+    setupBrainFetch({ holdings: cloudTwoRows, version: 'v2' })
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: builtInRows,
+        analysisHistory: [],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: null,
+      }),
+      getCurrentHoldings: vi.fn(() => builtInRows),
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(props.setHoldings).toHaveBeenCalledWith(cloudTwoRows)
+    expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(null)
+  })
+
+  it('keeps local built-in holdings and saves when browser previously reconciled at v5, edited back to built-in, and cloud is still v5', async () => {
+    localStorage.setItem('pf-me-holdings-v2', JSON.stringify(builtInRows))
+    const cloudFingerprint = holdingsSync.stableHashHoldingsForCloudSync(cloudTwoRows)
+    writeHoldingsSyncMeta(OWNER_PORTFOLIO_ID, {
+      schemaVersion: 1,
+      baseVersion: 'v5',
+      baseFingerprint: cloudFingerprint,
+      dirty: true,
+      conflict: null,
+    })
+    const { requests, saveBodies } = setupBrainFetch({ holdings: cloudTwoRows, version: 'v5' })
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: builtInRows,
+        analysisHistory: [],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: null,
+      }),
+      getCurrentHoldings: vi.fn(() => builtInRows),
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(props.setHoldings).not.toHaveBeenCalledWith(cloudTwoRows)
+    expect(requests).toContain('save-holdings')
+    expect(saveBodies[0]?.expectedVersion).toBe('v5')
+    expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(null)
+  })
+
+  it.each([null, 'v1'])(
+    'preserves existing behavior when browser had no stored holdings and cloud is empty (version: %s)',
+    async (version) => {
+      const { requests } = setupBrainFetch({ holdings: [], version })
+      const props = createBootstrapProps({
+        loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+          holdings: builtInRows,
+          analysisHistory: [],
+          researchHistory: [],
+          newsEvents: [],
+          strategyBrain: null,
+          dailyReport: null,
+        }),
+        applyTradeBackfillPatchesIfNeeded: vi.fn(async () => {
+          localStorage.setItem('pf-me-holdings-v2', JSON.stringify(builtInRows))
+          return 0
+        }),
+        getCurrentHoldings: vi.fn(() => builtInRows),
+      })
+
+      renderHook(() => usePortfolioBootstrap(props))
+      await waitFor(() => {
+        expect(props.setCloudSync).toHaveBeenCalledWith(true)
+      })
+
+      expect(props.setHoldings).not.toHaveBeenCalledWith([])
+      if (version == null) {
+        expect(requests).toContain('save-holdings')
+        expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(null)
+      } else {
+        expect(requests).not.toContain('save-holdings')
+        expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(
+          expect.objectContaining({ kind: 'migration' })
+        )
+      }
+    }
+  )
+
+  it('still raises a conflict when localStorage already had user holdings differing from cloud', async () => {
+    localStorage.setItem('pf-me-holdings-v2', JSON.stringify(userOneRow))
+    setupBrainFetch({ holdings: cloudTwoRows, version: 'v2' })
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: userOneRow,
+        analysisHistory: [],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: null,
+      }),
+      getCurrentHoldings: vi.fn(() => userOneRow),
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(props.setHoldings).not.toHaveBeenCalledWith(cloudTwoRows)
+    expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: 'migration' })
+    )
+  })
+
+  it('raises a conflict instead of overwriting when user changed a single holding qty on the built-in list', async () => {
+    localStorage.setItem('pf-me-holdings-v2', JSON.stringify(editedOneQtyRows))
+    setupBrainFetch({ holdings: cloudTwoRows, version: 'v2' })
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: editedOneQtyRows,
+        analysisHistory: [],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: null,
+      }),
+      getCurrentHoldings: vi.fn(() => editedOneQtyRows),
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(props.setHoldings).not.toHaveBeenCalledWith(cloudTwoRows)
+    expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: 'migration' })
+    )
+  })
+
+  it('does not overwrite a trade recorded while load-holdings is in flight on a fresh browser', async () => {
+    const pendingHoldings = deferred()
+    let currentRows = builtInRows
+    setupBrainFetch({
+      holdings: cloudTwoRows,
+      version: 'v2',
+      holdHoldingsPromise: pendingHoldings.promise,
+    })
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: builtInRows,
+        analysisHistory: [],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: null,
+      }),
+      applyTradeBackfillPatchesIfNeeded: vi.fn(async () => {
+        localStorage.setItem('pf-me-holdings-v2', JSON.stringify(builtInRows))
+        return 0
+      }),
+      getCurrentHoldings: vi.fn(() => currentRows),
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+    await waitFor(() => {
+      expect(global.fetch).toHaveBeenCalledWith(
+        '/api/brain',
+        expect.objectContaining({ body: JSON.stringify({ action: 'load-holdings' }) })
+      )
+    })
+
+    // User records a trade before load-holdings resolves.
+    currentRows = editedExtraRows
+    localStorage.setItem('pf-me-holdings-v2', JSON.stringify(editedExtraRows))
+    pendingHoldings.resolve()
+
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(props.setHoldings).not.toHaveBeenCalledWith(cloudTwoRows)
+    expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: 'migration' })
+    )
+  })
+
+  it('keeps local built-in holdings and preserves a concurrent conflict banner on reopen', async () => {
+    localStorage.setItem('pf-me-holdings-v2', JSON.stringify(builtInRows))
+    const cloudFingerprint = holdingsSync.stableHashHoldingsForCloudSync(cloudTwoRows)
+    writeHoldingsSyncMeta(OWNER_PORTFOLIO_ID, {
+      schemaVersion: 1,
+      baseVersion: 'v5',
+      baseFingerprint: cloudFingerprint,
+      dirty: true,
+      conflict: {
+        kind: 'concurrent',
+        cloudVersion: 'v6',
+        cloudFingerprint,
+        detectedAt: '2026-12-24T00:30:00.000Z',
+      },
+    })
+    setupBrainFetch({ holdings: cloudTwoRows, version: 'v6' })
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: builtInRows,
+        analysisHistory: [],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: null,
+      }),
+      getCurrentHoldings: vi.fn(() => builtInRows),
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(props.setHoldings).not.toHaveBeenCalledWith(cloudTwoRows)
+    expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: 'concurrent' })
+    )
+  })
+
+  it('adopts host 21 holdings with no banner and zero writes when an empty browser runs the real backfill', async () => {
+    const hostRows = [
+      ...builtInRows,
+      { code: '9901', name: '測試甲', qty: 1000, cost: 100, price: 105 },
+    ]
+    const { requests } = setupBrainFetch({ holdings: hostRows, version: 'v2' })
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: builtInRows,
+        analysisHistory: [],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: null,
+      }),
+      applyTradeBackfillPatchesIfNeeded: () => applyTradeBackfillPatchesIfNeeded(),
+      getCurrentHoldings: vi.fn(() => builtInRows),
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(props.setHoldings).toHaveBeenCalledWith(hostRows)
+    expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(null)
+    expect(requests).not.toContain('save-holdings')
+  })
+
+  it('shows built-in fallback without writing to an empty host when browser has no stored holdings and real backfill runs', async () => {
+    const { requests } = setupBrainFetch({ holdings: [], version: null })
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: builtInRows,
+        analysisHistory: [],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: null,
+      }),
+      applyTradeBackfillPatchesIfNeeded: () => applyTradeBackfillPatchesIfNeeded(),
+      getCurrentHoldings: vi.fn(() => builtInRows),
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(props.setHoldings).not.toHaveBeenCalledWith([])
+    expect(requests).not.toContain('save-holdings')
+    expect(localStorage.getItem('pf-me-holdings-v2')).toBeNull()
+  })
 })

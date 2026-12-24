@@ -55,6 +55,7 @@ export function buildTestRelease(root, sha) {
     'api/_lib/portfolio-policy.js',
     'api/_lib/trade-audit.js',
     'api/_lib/morning-note.js',
+    'scripts/data/seed-security-names.json',
     'scripts/run-demoinsider-analysis.mjs',
     'agent-bridge-standalone/workers/morning-note-worker.mjs',
     'agent-bridge-standalone/workers/tw-events-worker.mjs',

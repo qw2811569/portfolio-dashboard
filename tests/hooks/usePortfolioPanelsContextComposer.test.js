@@ -15,7 +15,11 @@ import {
   backfillHoldingNamesFromQuotes,
   usePortfolioPanelsContextComposer,
 } from '../../src/hooks/usePortfolioPanelsContextComposer.js'
-import { readDayValuation } from '../../src/lib/dayValuation.js'
+import {
+  readDayValuation,
+  summarizeDayValuation,
+  tagDayQuotes,
+} from '../../src/lib/dayValuation.js'
 import { applyMarketQuotesToHoldings } from '../../src/lib/holdings.js'
 
 describe('backfillHoldingNamesFromQuotes (6239 name fix)', () => {
@@ -437,38 +441,99 @@ describe('hooks/usePortfolioPanelsContextComposer.js', () => {
     )
   })
 
-  it('builds news priceChangePctByCode from daily today change rows only for held codes', () => {
+  it('builds news priceChangePctByCode from quote-day report only for held codes', () => {
     const { result } = renderComposer({
-      holdings: [{ code: '2330' }, { code: '2454' }, { code: '2603' }],
+      holdings: [
+        { code: '2330', qty: 100 },
+        { code: '2454', qty: 100 },
+        { code: '2603', qty: 100 },
+      ],
+      marketPriceCache: {
+        marketDate: '2026-12-29',
+        prices: {
+          2330: { price: 103.2, yesterday: 100, change: 3.2, asOf: '2026-12-29' },
+          2454: { price: 1000, yesterday: null, change: null, asOf: '2026-12-29' },
+          2603: { price: 97.29, yesterday: 100, change: -2.71, asOf: '2026-12-29' },
+          9999: { price: 109.1, yesterday: 100, change: 9.1, asOf: '2026-12-29' },
+        },
+      },
       dailyReport: {
+        date: '2026/12/28',
         changes: [
-          { code: '2330', changePct: 3.2 },
-          { code: '2454', changePct: null },
-          { code: '2603', todayPct: -2.71 },
+          { code: '2330', changePct: 9.9 },
           { code: '9999', changePct: 9.1 },
         ],
       },
     })
 
-    expect(result.current.portfolioPanelsData.news.priceChangePctByCode).toEqual({
-      2330: 3.2,
-      2603: -2.71,
-    })
+    expect(result.current.portfolioPanelsData.news.priceChangePctByCode['2330']).toBeCloseTo(3.2, 5)
+    expect(result.current.portfolioPanelsData.news.priceChangePctByCode['2603']).toBeCloseTo(
+      -2.71,
+      5
+    )
     expect(result.current.portfolioPanelsData.news.priceChangePctByCode).not.toHaveProperty('2454')
     expect(result.current.portfolioPanelsData.news.priceChangePctByCode).not.toHaveProperty('9999')
   })
 
   it('keeps zero today pct as real news ticker data', () => {
     const { result } = renderComposer({
-      holdings: [{ code: '2330' }],
-      dailyReport: {
-        changes: [{ code: '2330', changePct: 0 }],
+      holdings: [{ code: '2330', qty: 100 }],
+      marketPriceCache: {
+        marketDate: '2026-12-29',
+        prices: {
+          2330: { price: 100, yesterday: 100, change: 0, asOf: '2026-12-29' },
+        },
       },
     })
 
     expect(result.current.portfolioPanelsData.news.priceChangePctByCode).toEqual({
       2330: 0,
     })
+  })
+
+  it('matches holdings quote-day change when dailyReport is older and hides pct when quotes are missing', () => {
+    const olderReport = {
+      id: 'daily-2026-12-28',
+      date: '2026/12/28',
+      analysisStatus: 'succeeded',
+      analysisStage: 't1-confirmed',
+      finmindDataCount: 1,
+      changes: [{ code: '2330', name: '台積電', changePct: 3.16, todayPnl: 3160 }],
+    }
+
+    const withNewerQuotes = renderComposer({
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900 }],
+      dailyReport: olderReport,
+      marketPriceCache: {
+        marketDate: '2026-12-29',
+        prices: {
+          2330: {
+            price: 918.4,
+            yesterday: 1000,
+            change: -81.6,
+            asOf: '2026-12-29',
+          },
+        },
+      },
+      marketPriceSync: { marketDate: '2026-12-29', serverToday: '2026-12-29' },
+    })
+
+    const holdingsPct =
+      withNewerQuotes.result.current.portfolioPanelsData.holdings.quoteDay?.report?.changes.find(
+        (row) => row.code === '2330'
+      )?.changePct
+    expect(holdingsPct).toBeCloseTo(-8.16, 4)
+    expect(
+      withNewerQuotes.result.current.portfolioPanelsData.news.priceChangePctByCode['2330']
+    ).toBeCloseTo(holdingsPct, 4)
+
+    const withoutQuotes = renderComposer({
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900 }],
+      dailyReport: olderReport,
+      marketPriceCache: null,
+    })
+
+    expect(withoutQuotes.result.current.portfolioPanelsData.news.priceChangePctByCode).toEqual({})
   })
 
   it('treats totalTodayPnlPct=null as missing and uses home todayRetPct instead of pnl over total value', () => {
@@ -482,6 +547,66 @@ describe('hooks/usePortfolioPanelsContextComposer.js', () => {
     expect(result.current.portfolioPanelsData.dashboard.portfolioFloatPct).toBe(5)
     expect(result.current.portfolioPanelsData.daily.portfolioFloatPct).toBe(5)
     expect(result.current.portfolioPanelsData.daily.marketSnapshot.portfolioFloatPct).toBe(5)
+  })
+
+  it('returns null instead of dividing pnl by today total value when todayRetPct and totalTodayPnlPct are missing', () => {
+    const { result } = renderComposer({
+      dailyReport: { id: 'daily-2026-06-20', totalTodayPnlPct: null },
+      todayTotalPnl: 500,
+      totalVal: 20000,
+    })
+
+    expect(result.current.portfolioPanelsData.dashboard.portfolioFloatPct).toBeNull()
+    expect(result.current.portfolioPanelsData.daily.portfolioFloatPct).toBeNull()
+    expect(result.current.portfolioPanelsData.daily.marketSnapshot.portfolioFloatPct).toBe('—')
+  })
+
+  it('forwards live todayRetPct without dividing by totalVal', () => {
+    const holdings = [
+      { code: '2330', name: '台積電', qty: 100, cost: 900 },
+      { code: '2317', name: '鴻海', qty: 100, cost: 180 },
+      { code: '2454', name: '聯發科', qty: 10, cost: 1000 },
+      { code: '2308', name: '台達電', qty: 100, cost: 300 },
+    ]
+    const priceCache = {
+      marketDate: '2026-12-23',
+      prices: {
+        2330: { price: 1020, yesterday: 1000, change: 20, asOf: '2026-12-23' },
+        2317: { price: 205, yesterday: 200, change: 5, asOf: '2026-12-23' },
+        2454: { price: 1030, yesterday: 1000, change: 30, asOf: '2026-12-23' },
+        // 2308 has current price only (no yesterday/change) -> included in totalValue, excluded from today pnl
+        2308: { price: 320, asOf: '2026-12-23' },
+      },
+    }
+    const valuation = summarizeDayValuation(tagDayQuotes(holdings, priceCache))
+    const wrongTodayValuePct = (valuation.today.todayTotalPnl / valuation.totalValue) * 100
+    expect(valuation.today.todayRetPct).not.toBeNull()
+    expect(valuation.today.todayRetPct).not.toBeCloseTo(wrongTodayValuePct, 2)
+
+    const { result } = renderComposer({
+      dailyReport: { id: 'daily-2026-12-23', totalTodayPnlPct: null },
+      todayTotalPnl: valuation.today.todayTotalPnl,
+      todayRetPct: valuation.today.todayRetPct,
+      totalVal: valuation.totalValue,
+    })
+
+    expect(result.current.portfolioPanelsData.dashboard.portfolioFloatPct).toBe(
+      valuation.today.todayRetPct
+    )
+    expect(result.current.portfolioPanelsData.daily.portfolioFloatPct).toBe(
+      valuation.today.todayRetPct
+    )
+    expect(result.current.portfolioPanelsData.daily.marketSnapshot.portfolioFloatPct).toBe(
+      valuation.today.todayRetPct
+    )
+  })
+
+  it('forwards todayTradingDay to daily panel data and updates when the day changes', () => {
+    const { result, rerender } = renderComposer({ todayTradingDay: '2026-12-23' })
+    expect(result.current.portfolioPanelsData.daily.todayTradingDay).toBe('2026-12-23')
+
+    rerender({ todayTradingDay: '2026-12-24' })
+    expect(result.current.portfolioPanelsData.daily.todayTradingDay).toBe('2026-12-24')
   })
 
   it('gives dashboard and daily the exact same today pct when a warrant has no daily change', () => {
@@ -877,4 +1002,82 @@ it('an insight older than the last market day may not become the next action', (
 
   expect(nextAction('2026-12-22')).toBe('先延續最近一次收盤分析的結論')
   expect(nextAction('2026-11-26')).not.toBe('先延續最近一次收盤分析的結論')
+})
+
+it('D4: intraday 10:00 quote expires at 20:00 after POST_CLOSE_SYNC_MINUTES (815), never stuck as intraday', () => {
+  const { result } = renderComposer({
+    holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 500, price: 980 }],
+    marketPriceCache: {
+      marketDate: '2026-12-29',
+      syncedAt: '2026-12-29T10:00:00+08:00',
+      prices: {
+        2330: {
+          price: 980,
+          yesterday: 960,
+          change: 20,
+          asOf: '2026-12-29',
+          fetchedAt: '2026-12-29T10:00:00+08:00',
+          source: 'twse',
+        },
+      },
+    },
+    todayMarketClock: { marketDate: '2026-12-29', minutes: 1200, isWeekend: false },
+    todayTradingDay: '2026-12-29',
+  })
+  const rows = result.current.portfolioPanelsData.holdings.holdings
+  expect(rows[0].dayQuote.current).toBe(false)
+})
+
+it('threads todayMarketClock into dayQuoteHoldings and dashboardMetricRead valuation (10:00 vs 13:35)', () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-12-29T14:00:00+08:00'))
+  try {
+    const owner = createPortfolioReadingsOwner()
+    const token = owner.begin('me', ['holdings'], { foreground: true })
+    const holdings = [{ code: '9901', name: '測試甲', qty: 100, cost: 90, price: 100 }]
+    owner.acceptEvent(token, 'holdings', holdings)
+    owner.acceptEvent(owner.begin('me', ['analysisHistory']), 'analysisHistory', [])
+    const portfolioReadings = { activePortfolioId: 'me', fields: owner.getPortfolio('me').fields }
+    const marketPriceCache = {
+      marketDate: '2026-12-29',
+      prices: {
+        9901: {
+          price: 104,
+          change: 2,
+          asOf: '2026-12-29',
+          fetchedAt: '2026-12-29T10:00:00+08:00',
+        },
+      },
+    }
+
+    const { result, rerender } = renderComposer({
+      holdings,
+      portfolioReadings,
+      marketPriceCache,
+      todayMarketClock: { marketDate: '2026-12-29', minutes: 600, isWeekend: false },
+    })
+
+    expect(result.current.portfolioPanelsData.holdings.holdings[0]?.dayQuote).toMatchObject({
+      current: true,
+      intraday: true,
+    })
+    expect(
+      result.current.portfolioPanelsData.dashboard.dashboardMetricRead?.valuation?.isIntraday
+    ).toBe(true)
+
+    rerender({
+      holdings,
+      portfolioReadings,
+      marketPriceCache,
+      todayMarketClock: { marketDate: '2026-12-29', minutes: 815, isWeekend: false },
+    })
+
+    expect(result.current.portfolioPanelsData.holdings.holdings[0]?.dayQuote?.current).toBe(false)
+    expect(result.current.portfolioPanelsData.holdings.holdings[0]?.dayQuote?.intraday).toBeFalsy()
+    expect(
+      result.current.portfolioPanelsData.dashboard.dashboardMetricRead?.valuation?.isIntraday
+    ).toBe(false)
+  } finally {
+    vi.useRealTimers()
+  }
 })

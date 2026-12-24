@@ -942,6 +942,31 @@ describe('components/Header.jsx', () => {
     expect(screen.getByRole('textbox', { name: '自訂備註' })).toBeInTheDocument()
   })
 
+  it('excludes news records from the portfolio manager 近期事件 count', () => {
+    mockMatchMedia(false)
+    render(
+      <Header
+        {...buildProps({
+          showPortfolioManager: true,
+          portfolioSummaries: [
+            {
+              id: 'me',
+              name: '我',
+              holdingCount: 2,
+              retPct: 1.5,
+              pendingEvents: Array.from({ length: 5 }, (_, index) => ({
+                id: `news-${index + 1}`,
+                recordType: 'news',
+                status: 'pending',
+              })),
+            },
+          ],
+        })}
+      />
+    )
+    expect(screen.getByText('2 檔 · 近期事件 0 件 · 報酬 +1.5%')).toBeInTheDocument()
+  })
+
   describe('mobile drawer Escape-to-close + focus restore (family H a11y)', () => {
     const sevenTabs = [
       { k: 'dashboard', label: '首頁' },

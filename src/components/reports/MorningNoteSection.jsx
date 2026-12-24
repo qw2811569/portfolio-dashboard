@@ -5,13 +5,21 @@ import { Card } from '../common'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 import { formatSignedPct, summarizeHoldingStatus } from '../../lib/dailyReportHelpers.js'
 import { DAILY_REPORT_USABLE_TIER, getReportUsableTier } from '../../lib/dailyReportContract.js'
-import { buildMorningNoteDateLabel } from '../../lib/morningNoteBuilder.js'
+import { formatAsOfMonthDay } from '../../lib/asOfPresentation.js'
+import { normalizeTradingDayKey } from '../../lib/datetime.js'
+import { isFixedMarketNote } from '../../lib/fixedMarketNote.js'
+import { resolveLastTradingDayKey } from '../../lib/market.js'
+import {
+  buildMorningNoteDateLabel,
+  stripMorningNoteMarkdown,
+} from '../../lib/morningNoteBuilder.js'
 import { toNullableNumber } from '../../lib/numericUtils.js'
 import {
   formatWatchlistReferenceSegment,
   WATCHLIST_REFERENCE_UNAVAILABLE,
 } from '../../lib/watchlistReference.js'
 import { AggregateDailySummary } from './AggregateDailySummary.jsx'
+import { FixedMarketNoteBlocks } from './FixedMarketNoteBlocks.jsx'
 
 const dateStatusStyle = {
   fontSize: 12,
@@ -115,19 +123,24 @@ export function MorningNoteSection({
     }
     return false
   }
+  const hasText = (value) => typeof value === 'string' && value.trim() !== ''
+  const hasHoldingStatusContent = (row) =>
+    hasText(row?.conviction) ||
+    hasText(row?.pillarSummary) ||
+    toNullableNumber(row?.stopLossDistance) != null
   const todayEvents = safeArr(sections.todayEvents)
     .filter(isObjectRow)
     .filter((row) => hasAny(row, 'title', 'name'))
   const holdingStatusRows = safeArr(sections.holdingStatus)
     .filter(isObjectRow)
     .filter((row) => hasAny(row, 'code', 'name'))
+    .filter(hasHoldingStatusContent)
   const watchlistAlerts = safeArr(sections.watchlistAlerts)
     .filter(isObjectRow)
     .filter((row) => hasAny(row, 'code', 'name'))
   const announcements = safeArr(sections.announcements)
     .filter(isObjectRow)
     .filter((row) => hasAny(row, 'code', 'name', 'title'))
-  const hasText = (value) => typeof value === 'string' && value.trim() !== ''
   const formatWatchlistAlert = (row) => {
     const referencePrice = formatWatchlistReferenceSegment(row)
     if (referencePrice === WATCHLIST_REFERENCE_UNAVAILABLE) {
@@ -146,35 +159,80 @@ export function MorningNoteSection({
   // fallbackMessage as quiet-day content (Qwen PR #484 D-1/E-1 BLOCKER).
   const noteIsUnavailable =
     morningNote.staleStatus === 'missing' || morningNote.staleStatus === 'failed'
-  const isQuietDayNote =
-    !noteIsUnavailable &&
-    (hasText(morningNote.headline) || hasText(morningNote.summary) || hasText(morningNote.lead))
+  const isFixedFormat = !noteIsUnavailable && isFixedMarketNote(morningNote)
+  const legacyHeadline = noteIsUnavailable ? '' : stripMorningNoteMarkdown(morningNote.headline)
+  const legacySummary = noteIsUnavailable
+    ? ''
+    : stripMorningNoteMarkdown(morningNote.summary || morningNote.lead)
+  const legacyFocusPoints = noteIsUnavailable
+    ? []
+    : safeArr(morningNote.focusPoints)
+        .map((item) =>
+          stripMorningNoteMarkdown(
+            typeof item === 'string' ? item : item?.text || item?.title || ''
+          )
+        )
+        .filter(Boolean)
+  const hasLegacyText = Boolean(legacyHeadline || legacySummary || legacyFocusPoints.length > 0)
 
-  const hasContent =
-    todayEvents.length > 0 ||
-    holdingStatusRows.length > 0 ||
-    watchlistAlerts.length > 0 ||
-    announcements.length > 0
+  // R3 (Codex eng R2 #1 + hostile-UX R2 UX-2 + UX-3): Daily CTA must
+  // gate on the canonical report usability tier, not bare object
+  // truthiness. `dailyReport = {}` resolves to UNUSABLE per
+  // `getReportUsableTier`, so the CTA must NOT fire. Tier also drives
+  // the copy: FULL → 完整收盤分析; SUMMARY → 目前的收盤分析 (honest about
+  // partial AI); DATA_ONLY / UNUSABLE → hidden.
+  // Keep a single `h('button', ...)` site inside `MorningNoteSection` so
+  // `check-global-tap-target-inventory` matches the existing button identity.
+  const dailyUsableTier = getReportUsableTier(dailyReport)
+  const dailyHandoffReady =
+    dailyUsableTier === DAILY_REPORT_USABLE_TIER.FULL ||
+    dailyUsableTier === DAILY_REPORT_USABLE_TIER.SUMMARY
+  const dailyHandoffLabel =
+    dailyUsableTier === DAILY_REPORT_USABLE_TIER.FULL ? '看完整收盤分析' : '看目前的收盤分析'
+  const dailyHandoffButton =
+    handoffEnabled && dailyHandoffReady
+      ? h(
+          'button',
+          {
+            type: 'button',
+            'data-testid': 'morning-note-daily-handoff',
+            'aria-label': dailyHandoffLabel,
+            // B-024: only the legacy branch mounts the visually-hidden
+            // description target below; omit aria-describedby on fixed notes.
+            ...(!isFixedFormat ? { 'aria-describedby': dailyHandoffDescriptionId } : {}),
+            onClick: () => onHandoff({ target: 'daily' }),
+            style: {
+              background: 'transparent',
+              border: 'none',
+              cursor: 'pointer',
+              color: C.textSec,
+              // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=p5-morning-note reason=cta-affordance
+              fontSize: 13,
+              // R3 (hostile-UX UX-3): mobile-grade tap target — ≥44px.
+              minHeight: 44,
+              padding: '12px 4px',
+              textDecoration: 'underline',
+              textAlign: 'left',
+            },
+          },
+          `${dailyHandoffLabel} →`
+        )
+      : null
 
-  if (!hasContent) {
-    if (!isQuietDayNote && !loadIsTemporarilyUnavailable) return null
-
-    if (!isQuietDayNote) {
-      return h(
-        Card,
-        {
-          style: { marginBottom: 8, borderLeft: `3px solid ${alpha(C.ink, '40')}` },
-        },
-        dateStatusLabel
-      )
-    }
-
-    const quietDayTitle = hasText(morningNote.headline) ? morningNote.headline : '今日無顯著主題'
-    // Card shows ONLY the headline (plain) + a generic guide line. summary/lead are the
-    // verbose MARKDOWN body meant for the daily page, not the dashboard — rendering them raw
-    // here leaked「## / ** / | 代號 |」into the v3 homepage (Qwen PR #484 leak test). The
-    // headline carries the AI's quiet-day statement; the guide line points the user onward.
-    const quietDayMessage = '今天沒有需要特別留意的事件，先看持倉與觀察清單即可。'
+  if (isFixedFormat) {
+    const resolvedDay =
+      normalizeTradingDayKey(morningNote.resolvedTradingDay || morningNote.marketDate) || ''
+    const requestedDay = normalizeTradingDayKey(morningNote.requestedTradingDay) || ''
+    const expectedNoteDay = requestedDay ? resolveLastTradingDayKey(requestedDay) : ''
+    const showOutdatedNotice = Boolean(
+      !loadIsTemporarilyUnavailable &&
+      expectedNoteDay &&
+      resolvedDay &&
+      resolvedDay < expectedNoteDay
+    )
+    const resolvedMd = formatAsOfMonthDay(resolvedDay)
+    const expectedMd = formatAsOfMonthDay(expectedNoteDay)
+    const dataMd = formatAsOfMonthDay(morningNote.dataDate)
 
     return h(
       Card,
@@ -193,10 +251,71 @@ export function MorningNoteSection({
         },
         dateStatusLabel
       ),
-      h('div', { style: quietDayTitleStyle }, quietDayTitle),
-      h('div', { style: quietDayBodyStyle }, quietDayMessage)
+      showOutdatedNotice &&
+        resolvedMd &&
+        expectedMd &&
+        h(
+          'div',
+          {
+            'data-testid': 'morning-note-outdated-notice',
+            role: 'note',
+            className: 'fixed-note-callout',
+            style: {
+              marginBottom: 10,
+              borderLeftColor: C.ctaSoft,
+              background: C.amberBg || alpha(C.ctaSoft, '14'),
+              color: C.text,
+            },
+          },
+          `這份是 ${resolvedMd} 的晨報${dataMd ? `（資料日 ${dataMd}）` : ''}，${expectedMd} 的還沒產生。`
+        ),
+      h(FixedMarketNoteBlocks, {
+        note: morningNote,
+        viewMode,
+      }),
+      dailyHandoffButton &&
+        h(
+          'div',
+          { style: { marginTop: 8, paddingTop: 8, borderTop: `1px solid ${alpha(C.ink, '12')}` } },
+          dailyHandoffButton
+        )
     )
   }
+
+  const hasContent =
+    todayEvents.length > 0 ||
+    holdingStatusRows.length > 0 ||
+    watchlistAlerts.length > 0 ||
+    announcements.length > 0
+
+  if (!hasContent && !hasLegacyText && !loadIsTemporarilyUnavailable) return null
+
+  if (!hasContent && !hasLegacyText) {
+    return h(
+      Card,
+      {
+        style: { marginBottom: 8, borderLeft: `3px solid ${alpha(C.ink, '40')}` },
+      },
+      dateStatusLabel
+    )
+  }
+
+  const eventsStatus =
+    typeof morningNote.eventsStatus === 'string'
+      ? morningNote.eventsStatus.trim().toLowerCase()
+      : ''
+  const eventsVerifiedEmpty =
+    Array.isArray(sections.todayEvents) &&
+    todayEvents.length === 0 &&
+    (morningNote.eventsChecked === true ||
+      eventsStatus === 'available' ||
+      eventsStatus === 'checked' ||
+      eventsStatus === 'ok' ||
+      (hasText(morningNote.eventsGeneratedDate) &&
+        !['missing', 'stale', 'unavailable', 'error', 'failed'].includes(eventsStatus)))
+  const showVerifiedNoEventsLine =
+    !hasContent && !legacySummary && legacyFocusPoints.length === 0 && eventsVerifiedEmpty
+  const quietDayMessage = '今天沒有需要特別留意的事件，先看持倉與觀察清單即可。'
 
   // SA §6.12 handoff resolver — today events.
   // R2 (Codex eng #4): derive a DISTINCT candidate set from `stocks`
@@ -221,19 +340,6 @@ export function MorningNoteSection({
     }
     return { target: 'events' }
   }
-
-  // R3 (Codex eng R2 #1 + hostile-UX R2 UX-2 + UX-3): Daily CTA must
-  // gate on the canonical report usability tier, not bare object
-  // truthiness. `dailyReport = {}` resolves to UNUSABLE per
-  // `getReportUsableTier`, so the CTA must NOT fire. Tier also drives
-  // the copy: FULL → 完整收盤分析; SUMMARY → 目前的收盤分析 (honest about
-  // partial AI); DATA_ONLY / UNUSABLE → hidden.
-  const dailyUsableTier = getReportUsableTier(dailyReport)
-  const dailyHandoffReady =
-    dailyUsableTier === DAILY_REPORT_USABLE_TIER.FULL ||
-    dailyUsableTier === DAILY_REPORT_USABLE_TIER.SUMMARY
-  const dailyHandoffLabel =
-    dailyUsableTier === DAILY_REPORT_USABLE_TIER.FULL ? '看完整收盤分析' : '看目前的收盤分析'
 
   // B-024 (full-sweep 2026-05-25): description text for the CTA's
   // `aria-describedby` target. The id is reserved at the top of the
@@ -278,6 +384,44 @@ export function MorningNoteSection({
       },
       dateStatusLabel
     ),
+
+    hasLegacyText &&
+      h(
+        'div',
+        { style: { marginBottom: hasContent ? 8 : 0 } },
+        legacyHeadline &&
+          h(
+            'div',
+            { 'data-testid': 'morning-note-headline', style: quietDayTitleStyle },
+            legacyHeadline
+          ),
+        legacySummary &&
+          h(
+            'div',
+            { 'data-testid': 'morning-note-summary', style: quietDayBodyStyle },
+            legacySummary
+          ),
+        legacyFocusPoints.length > 0 &&
+          h(
+            'div',
+            {
+              'data-testid': 'morning-note-focus-points',
+              style: { marginTop: legacyHeadline || legacySummary ? 6 : 0 },
+            },
+            h(
+              'div',
+              // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+              { style: { fontSize: 12, color: C.textSec, fontWeight: 600, marginBottom: 4 } },
+              '重點'
+            ),
+            h(
+              'ul',
+              { className: 'fixed-note-list', style: { color: C.text } },
+              legacyFocusPoints.map((point, idx) => h('li', { key: idx }, point))
+            )
+          ),
+        showVerifiedNoEventsLine && h('div', { style: quietDayBodyStyle }, quietDayMessage)
+      ),
 
     // Today events — clickable when onHandoff is provided.
     todayEvents.length > 0 &&
@@ -531,37 +675,11 @@ export function MorningNoteSection({
     // waiting/empty Daily page despite the soft `等資料補齊` voice
     // elsewhere. Gate on `dailyHandoffReady` so we only invite the
     // handoff when there's actually a report to land on.
-    handoffEnabled &&
-      dailyHandoffReady &&
+    dailyHandoffButton &&
       h(
         'div',
         { style: { marginTop: 4, paddingTop: 8, borderTop: `1px solid ${alpha(C.ink, '12')}` } },
-        h(
-          'button',
-          {
-            type: 'button',
-            'data-testid': 'morning-note-daily-handoff',
-            'aria-label': dailyHandoffLabel,
-            // B-024: ties CTA to the visually-hidden description below
-            // so screen readers announce event/holding counts + tier.
-            'aria-describedby': dailyHandoffDescriptionId,
-            onClick: () => onHandoff({ target: 'daily' }),
-            style: {
-              background: 'transparent',
-              border: 'none',
-              cursor: 'pointer',
-              color: C.textSec,
-              // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=p5-morning-note reason=cta-affordance
-              fontSize: 13,
-              // R3 (hostile-UX UX-3): mobile-grade tap target — ≥44px.
-              minHeight: 44,
-              padding: '12px 4px',
-              textDecoration: 'underline',
-              textAlign: 'left',
-            },
-          },
-          `${dailyHandoffLabel} →`
-        ),
+        dailyHandoffButton,
         // B-024 hidden description target. Style follows the standard
         // visually-hidden sr-only pattern (1×1 inset clip) so sighted
         // users see only the CTA label while AT users get the summary.

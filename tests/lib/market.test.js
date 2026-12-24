@@ -439,6 +439,43 @@ describe('lib/market buildPostCloseSyncMeta (shared post-close writer brain, PR 
     })
     expect(twice.officialClose).not.toHaveProperty('rawCause')
   })
+
+  it('general merge (preserveExisting=false) leaves an unconfirmed cached quote date, marker, and source untouched', () => {
+    const cachedPrice = {
+      marketDate: '2026-12-28',
+      prices: {
+        9902: { price: 150, change: 3, unconfirmed: true },
+      },
+    }
+    const { cache } = buildPostCloseSyncMeta({
+      quotes: {
+        9901: {
+          price: 104,
+          change: 2,
+          asOf: '2026-12-29',
+          fetchedAt: '2026-12-29T13:40:00+08:00',
+          source: 'twse',
+        },
+      },
+      failedCodes: ['9902'],
+      observedMarketDate: '2026-12-29',
+      cachedPrice,
+      cachedSync: { marketDate: '2026-12-28' },
+      syncedAt: '2026-12-29T05:40:00.000Z',
+      trackedCodes: ['9901', '9902'],
+    })
+
+    expect(cache.marketDate).toBe('2026-12-29')
+    expect(cache.prices['9901']).toMatchObject({ asOf: '2026-12-29', source: 'twse' })
+    expect(cache.prices['9902'].asOf).toBeUndefined()
+    expect(cache.prices['9902'].unconfirmed).toBe(true)
+    expect(cache.prices['9902'].source).toBeUndefined()
+
+    const normalized = normalizeMarketPriceCache(cache)
+    expect(normalized?.prices['9902']?.asOf).toBeUndefined()
+    expect(normalized?.prices['9902']?.unconfirmed).toBe(true)
+    expect(normalized?.prices['9902']?.source).toBeUndefined()
+  })
 })
 
 describe('B-2 extractBestPrice never promotes intraday high (h) or open (o) to current price', () => {

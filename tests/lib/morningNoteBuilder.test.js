@@ -8,6 +8,7 @@ import {
   buildMorningNoteDateLabel,
   buildMorningNoteDeepLinks,
   renderMorningNotePlainText,
+  stripMorningNoteMarkdown,
 } from '../../src/lib/morningNoteBuilder.js'
 import { normalizeWatchlist } from '../../src/lib/watchlistUtils.js'
 
@@ -221,6 +222,22 @@ describe('buildWatchlistAlerts', () => {
     expect(text).not.toContain('接近進場價')
     expect(text).not.toContain('距離')
   })
+
+  it('stripMorningNoteMarkdown removes bold, heading, list dash, backticks, and links', () => {
+    const input = '# 標題\n**重點甲** 與 [經濟日報](https://example.com) 的 `2330` 追蹤\n- 項目一'
+    const output = stripMorningNoteMarkdown(input)
+    expect(output).toContain('標題')
+    expect(output).toContain('重點甲')
+    expect(output).toContain('經濟日報')
+    expect(output).toContain('2330')
+    expect(output).toContain('項目一')
+    expect(output).not.toContain('**')
+    expect(output).not.toContain('#')
+    expect(output).not.toContain('`')
+    expect(output).not.toContain('https://example.com')
+    expect(output).not.toContain('[')
+    expect(output).not.toMatch(/(?:^|\n)\s*-\s/)
+  })
 })
 
 describe('buildMorningNote', () => {
@@ -299,6 +316,19 @@ describe('buildMorningNoteDateLabel', () => {
     })
 
     expect(label).toBe('每日交易備忘 — 6/12')
+  })
+
+  it('uses dataDate for fixed-format fallback label while keeping resolvedTradingDay for legacy notes', () => {
+    expect(
+      buildMorningNoteDateLabel({
+        schemaVersion: 1,
+        kind: 'morning',
+        dataDate: '2026-12-18',
+        resolvedTradingDay: '2026-12-21',
+        isFallback: true,
+        blocks: [{ id: 'summary', type: 'summary', text: '2/2 檔有報價。' }],
+      })
+    ).toBe('每日交易備忘 — 截至 12/18')
   })
 })
 
@@ -388,5 +418,24 @@ describe('renderMorningNotePlainText', () => {
     // today in slash format (morningNoteBuilder uses todaySlashDate) must still match an ISO event date.
     const result = buildTodayEvents(events, [], '2026/03/29')
     expect(result.map((e) => e.title)).toEqual(['ISO event', 'slash event'])
+  })
+
+  it('delegates renderMorningNotePlainText to fixed-format blocks when schemaVersion and blocks exist', () => {
+    const text = renderMorningNotePlainText({
+      resolvedTradingDay: '2026-12-23',
+      isFallback: false,
+      schemaVersion: 1,
+      kind: 'morning',
+      dataDate: '2026-12-22',
+      blocks: [
+        { id: 'summary', type: 'summary', text: '2/2 檔有報價，沒有用 AI。' },
+        { id: 'missing', type: 'list', title: '這份缺什麼', items: ['缺少新聞資料。'] },
+      ],
+    })
+
+    expect(text).toContain('每日交易備忘 — 12/23')
+    expect(text).toContain('2/2 檔有報價，沒有用 AI。')
+    expect(text).toContain('── 這份缺什麼 ──')
+    expect(text).toContain('- 缺少新聞資料。')
   })
 })

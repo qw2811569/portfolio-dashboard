@@ -57,13 +57,23 @@ export function DailyHitRateHistorySection({ id, expanded, headingRef, history }
                 style: { overflowWrap: 'anywhere' },
               },
               h('p', null, row.label, ' · ', row.status),
-              h('p', null, row.rate === null ? '無法評分' : `${Math.round(row.rate)}%`),
               h(
                 'p',
                 null,
-                row.source === 'assessments'
-                  ? `命中數 ${row.hitCount} ÷ 可評分項數 ${row.scoredCount}`
-                  : '摘要紀錄，無逐項核對'
+                row.source === 'fixed-no-prediction'
+                  ? '這份沒有預測'
+                  : row.rate === null
+                    ? '無法評分'
+                    : `${Math.round(row.rate)}%`
+              ),
+              h(
+                'p',
+                null,
+                row.source === 'fixed-no-prediction'
+                  ? '固定格式（無 AI），不列入命中率平均'
+                  : row.source === 'assessments'
+                    ? `命中數 ${row.hitCount} ÷ 可評分項數 ${row.scoredCount}`
+                    : '摘要紀錄，無逐項核對'
               )
             )
           )

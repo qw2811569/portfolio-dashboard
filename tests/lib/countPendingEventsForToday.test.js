@@ -81,4 +81,18 @@ describe('lib/eventUtils · countPendingEventsForToday', () => {
       countPendingEventsForToday([{ status: 'pending', eventDate: '2026/5/22' }], '2026-05-22')
     ).toBe(1)
   })
+
+  it('excludes news items (recordType === "news") from pending event counts', () => {
+    expect(
+      countPendingEventsForToday(
+        [
+          { status: 'pending', recordType: 'news', eventDate: '2026-12-24' },
+          { status: 'pending', recordType: 'news', eventDate: '2026-12-24' },
+          { status: 'pending', recordType: 'news', eventDate: '2026-12-24' },
+          { status: 'pending', recordType: 'event', eventDate: '2026-12-24' },
+        ],
+        '2026-12-24'
+      )
+    ).toBe(1)
+  })
 })

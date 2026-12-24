@@ -93,17 +93,18 @@ export function buildWeeklyExportViewModel({
       const canonical = normalizeWatchlistItem(item)
       if (!canonical) return null
       // Only an explicit, normalized declaration can classify a watchlist row.
+      const isLiveQuote = item?.priceSource === 'market' || item?.priceSource === 'intraday'
       const notApplicable = isSkippedClosePriceInstrumentType(canonical.type)
-      if (notApplicable && (item?.priceSource === 'market' || canonical.currentPrice <= 0)) {
-        return {
-          ...canonical,
-          currentPrice: null,
-          asOf: null,
-          priceSource: 'not-applicable',
-          segment: `不適用收盤價（${canonical.type}）`,
+      if (notApplicable) {
+        if (isLiveQuote || canonical.currentPrice <= 0) {
+          return {
+            ...canonical,
+            currentPrice: null,
+            asOf: null,
+            priceSource: 'not-applicable',
+            segment: `不適用收盤價（${canonical.type}）`,
+          }
         }
-      }
-      if (item?.priceSource !== 'market') {
         return {
           ...canonical,
           priceSource: 'manual',
@@ -113,26 +114,71 @@ export function buildWeeklyExportViewModel({
           }),
         }
       }
-      // The same reading of a snapshot close as the holdings' (valueHoldingsFromCloseSnapshot), so
-      // one code in one snapshot is never priced on one side and "no close" on the other.
+      // Always prefer a certified close snapshot for eligible rows, even when a
+      // live quote was unconfirmed and the caller fell back to manual/missing.
+      // Same reading of a snapshot close as holdings (valueHoldingsFromCloseSnapshot).
       const snapshotClose =
         closePrice?.state === 'certified'
-          ? toNullableNumber(closePrice.snapshot.prices[canonical.code]?.close)
+          ? toNullableNumber(closePrice.snapshot.prices?.[canonical.code]?.close)
           : null
-      const validClose = snapshotClose != null && snapshotClose > 0
-      const close = validClose ? snapshotClose : null
+      if (snapshotClose != null && snapshotClose > 0) {
+        return {
+          ...canonical,
+          currentPrice: snapshotClose,
+          asOf: closePrice.snapshot.asOf,
+          priceSource: 'market',
+          segment: formatWatchlistReferenceSegment({
+            currentPrice: snapshotClose,
+            priceSource: 'market',
+            asOf: closePrice.snapshot.asOf,
+          }),
+        }
+      }
+      // Next, use a persisted manual price (never treating a live market or
+      // intraday price as manual when the snapshot lacks this code).
+      if (!isLiveQuote && canonical.currentPrice > 0) {
+        return {
+          ...canonical,
+          priceSource: 'manual',
+          segment: formatWatchlistReferenceSegment({
+            ...canonical,
+            priceSource: 'manual',
+          }),
+        }
+      }
+      if (isLiveQuote) {
+        const savedManualPrice = toNullableNumber(item?.manualCurrentPrice)
+        if (savedManualPrice != null && savedManualPrice > 0) {
+          const savedManualAsOf =
+            typeof item?.manualAsOf === 'string' && item.manualAsOf.trim()
+              ? item.manualAsOf.trim()
+              : null
+          return {
+            ...canonical,
+            currentPrice: savedManualPrice,
+            asOf: savedManualAsOf,
+            priceSource: 'manual',
+            segment: formatWatchlistReferenceSegment({
+              currentPrice: savedManualPrice,
+              asOf: savedManualAsOf,
+              priceSource: 'manual',
+            }),
+          }
+        }
+        return {
+          ...canonical,
+          currentPrice: null,
+          asOf: null,
+          priceSource: 'market',
+          segment: `${formatWatchlistReferenceSegment({ currentPrice: null, priceSource: 'market' })}（${closePrice?.state === 'certified' ? '快照無此代碼收盤價' : '收盤快照未就緒'}）`,
+        }
+      }
       return {
         ...canonical,
-        currentPrice: validClose ? close : null,
-        asOf: validClose ? closePrice.snapshot.asOf : null,
-        priceSource: 'market',
-        segment: validClose
-          ? formatWatchlistReferenceSegment({
-              currentPrice: close,
-              priceSource: 'market',
-              asOf: closePrice.snapshot.asOf,
-            })
-          : `${formatWatchlistReferenceSegment({ currentPrice: null, priceSource: 'market' })}（${closePrice?.state === 'certified' ? '快照無此代碼收盤價' : '收盤快照未就緒'}）`,
+        currentPrice: null,
+        asOf: null,
+        priceSource: 'missing',
+        segment: formatWatchlistReferenceSegment({ currentPrice: null, priceSource: 'missing' }),
       }
     })
     .filter(Boolean)

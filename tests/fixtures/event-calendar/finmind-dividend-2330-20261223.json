@@ -1,0 +1,30 @@
+{
+  "status": 200,
+  "msg": "success",
+  "data": [
+    {
+      "date": "2027-01-05",
+      "stock_id": "2330",
+      "year": "115年第2季",
+      "StockEarningsDistribution": 0,
+      "StockStatutorySurplus": 0,
+      "StockExDividendTradingDate": "",
+      "TotalEmployeeStockDividend": 0,
+      "TotalEmployeeStockDividendAmount": 0,
+      "RatioOfEmployeeStockDividendOfTotal": 0,
+      "RatioOfEmployeeStockDividend": 0,
+      "CashEarningsDistribution": 4.5,
+      "CashStatutorySurplus": 0,
+      "CashExDividendTradingDate": "2026-12-30",
+      "CashDividendPaymentDate": "2027-01-29",
+      "TotalEmployeeCashDividend": 0,
+      "TotalNumberOfCashCapitalIncrease": 0,
+      "CashIncreaseSubscriptionRate": 0,
+      "CashIncreaseSubscriptionpRrice": 0,
+      "RemunerationOfDirectorsAndSupervisors": 0,
+      "ParticipateDistributionOfTotalShares": 1000000,
+      "AnnouncementDate": "2026-12-10",
+      "AnnouncementTime": "15:00:00"
+    }
+  ]
+}

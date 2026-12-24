@@ -5,7 +5,8 @@ import { HISTORY_ENTRY_LIMIT } from '../constants.js'
 import { MAX_AUTO_RETRY_COUNT, clampRetryCount } from './analysisRetry.js'
 import { inferAnalysisStatus, normalizeAnalysisStatus } from './analysisStatus.js'
 import { normalizeBrainAuditBuckets } from './brainRuntime.js'
-import { inferRowKind } from './dailyReportContract.js'
+import { inferRowKind, isNewerVersionOfSameReport } from './dailyReportContract.js'
+import { FIXED_DAILY_REPORT_FORMAT, isFixedFormatDailyReport } from './fixedClosingReport.js'
 import { parseFlexibleDate } from './datetime.js'
 import { toNullableNumber } from './numericUtils.js'
 import {
@@ -295,6 +296,7 @@ function normalizeStockSignalMeta(value, fallback = {}) {
 
 export function upgradeDailyReportStockSignals(report) {
   if (!report || typeof report !== 'object' || Array.isArray(report)) return report
+  if (isFixedFormatDailyReport(report)) return report
 
   const changes = Array.isArray(report.changes) ? report.changes : []
   const existingRows = Array.isArray(report.stockBreakdownRows) ? report.stockBreakdownRows : null
@@ -358,6 +360,49 @@ export function normalizeDailyReportEntry(value) {
   const analysisStage = ['t0-preliminary', 't1-confirmed', 'legacy'].includes(value.analysisStage)
     ? value.analysisStage
     : 'legacy'
+  if (isFixedFormatDailyReport(value)) {
+    const resolvedAnalysisStatus = normalizeAnalysisStatus(value.analysisStatus, 'succeeded')
+    return {
+      ...value,
+      reportFormat: FIXED_DAILY_REPORT_FORMAT,
+      aiInsight: typeof value.aiInsight === 'string' ? value.aiInsight : '',
+      aiError: value.aiError ?? null,
+      eventAssessments: Array.isArray(value.eventAssessments) ? value.eventAssessments : [],
+      blindPredictions: Array.isArray(value.blindPredictions) ? value.blindPredictions : [],
+      predictionScores: null,
+      hitRate: null,
+      confidence: null,
+      brainAudit: value.brainAudit ?? null,
+      injectedKnowledgeIds: Array.isArray(value.injectedKnowledgeIds)
+        ? Array.from(new Set(value.injectedKnowledgeIds.filter(Boolean)))
+        : [],
+      injectedKnowledgeItems: normalizeInjectedKnowledgeItems(value.injectedKnowledgeItems),
+      crossPortfolioEvents: normalizeCrossPortfolioEvents(value.crossPortfolioEvents),
+      finmindDataCount: toNullableNumber(value.finmindDataCount) ?? 0,
+      analysisStage,
+      analysisStageLabel:
+        String(value.analysisStageLabel || '').trim() ||
+        (analysisStage === 't1-confirmed' ? '固定格式確認版' : '固定格式收盤版'),
+      analysisStatus: resolvedAnalysisStatus,
+      dataStage: ['t0-preliminary', 't1-confirmed'].includes(value.dataStage)
+        ? value.dataStage
+        : analysisStage,
+      retryCount: clampRetryCount(value.retryCount),
+      lastRetryAt: toNullableNumber(value.lastRetryAt),
+      retryable: false,
+      analysisVersion: Math.max(1, toNullableNumber(value.analysisVersion) ?? 1),
+      rerunReason: String(value.rerunReason || '').trim() || null,
+      finmindConfirmation:
+        value.finmindConfirmation && typeof value.finmindConfirmation === 'object'
+          ? value.finmindConfirmation
+          : null,
+      ritualMode: normalizeRitualMode(value.ritualMode),
+      tomorrowActionCard: null,
+      stockBreakdownRows: Array.isArray(value.stockBreakdownRows) ? value.stockBreakdownRows : [],
+      stockSignalMeta: value.stockSignalMeta ?? null,
+      accuracyDebriefAudit: null,
+    }
+  }
   const resolvedAnalysisStatus = normalizeAnalysisStatus(
     value.analysisStatus,
     inferAnalysisStatus({
@@ -416,9 +461,19 @@ export function normalizeDailyReportEntry(value) {
 export function normalizeAnalysisHistoryEntries(entries) {
   if (!Array.isArray(entries)) return []
   const byKey = new Map()
-  entries.forEach((entry) => {
-    if (!entry || typeof entry !== 'object') return
-    const normalizedEntry = normalizeDailyReportEntry(entry)
+  const newestById = new Map()
+  const normalizedEntries = entries
+    .filter((entry) => entry && typeof entry === 'object')
+    .map((entry) => normalizeDailyReportEntry(entry))
+  normalizedEntries.forEach((entry) => {
+    const id = String(entry?.id ?? '').trim()
+    if (!id) return
+    const kept = newestById.get(id)
+    if (!kept || isNewerVersionOfSameReport(entry, kept)) newestById.set(id, entry)
+  })
+  normalizedEntries.forEach((normalizedEntry) => {
+    const entryKey = String(normalizedEntry?.id ?? '').trim()
+    if (entryKey && newestById.get(entryKey) !== normalizedEntry) return
     const date = String(
       normalizedEntry?.date || normalizedEntry?.marketDate || normalizedEntry?.displayDate || ''
     ).trim()

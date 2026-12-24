@@ -74,6 +74,7 @@ export const APP_LABELS = {
   publicReportSource: '公開報告',
   eventAutoClosedAfter90Days: '追蹤已滿 90 天',
   eventClosedWithoutStock: '日期已過，沒有對應個股，不計命中',
+  eventClosedWithoutPrediction: '日期已過，沒有寫預測，不判對錯',
   eventNeedsStockCode: '日期已過，還沒有股票代號，沒辦法計分。請補上代號',
   /** @param {string} monthDay */
   eventUnscoredNoStartClose: (monthDay) => `未計分：還查不到 ${monthDay} 的收盤價`,
@@ -114,6 +115,7 @@ export const APP_DIALOG_MESSAGES = {
    *   keyCount?: number,
    *   portfolioCount?: number,
    *   conflicts?: Array<{ portfolioName: string, fieldLabel: string, incomingEmpty: boolean }>,
+   *   willSyncOwnerHoldingsToCloud?: boolean,
    * }} [options]
    */
   importBackupReview({
@@ -123,6 +125,7 @@ export const APP_DIALOG_MESSAGES = {
     keyCount = 0,
     portfolioCount = 0,
     conflicts = [],
+    willSyncOwnerHoldingsToCloud = false,
   } = {}) {
     const lines = [
       fileName ? `檔案：${fileName}` : '',
@@ -132,6 +135,7 @@ export const APP_DIALOG_MESSAGES = {
       `投組數：${portfolioCount}`,
       '',
       '這次會把通過 allowlist / schema 驗證的內容寫回本機資料。',
+      willSyncOwnerHoldingsToCloud ? '主投組的持股接著也會存到主機，蓋掉主機那份。' : '',
     ].filter(Boolean)
     if (!conflicts.length) {
       return {
@@ -170,6 +174,10 @@ export const APP_DIALOG_MESSAGES = {
 
 export const APP_TOAST_MESSAGES = {
   priceSyncBeforeClose: '⚠️ 收盤價僅在台北時間 13:35 後同步',
+  priceSyncBeforeCloseNoPrices: '⚠️ 收盤後才更新，現在還沒有價格可以顯示',
+  priceSyncCloseUnavailableNoPrices(targetDateLabel) {
+    return `⚠️ ${targetDateLabel} 收盤還沒拿到，現在還沒有價格可以顯示`
+  },
   priceSyncBeforeCloseWithDate(dateLabel) {
     return `⚠️ 收盤後才更新，現在顯示 ${dateLabel} 收盤`
   },

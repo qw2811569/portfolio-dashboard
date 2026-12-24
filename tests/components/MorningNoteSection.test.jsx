@@ -3,8 +3,8 @@
 // Codex design: harden MorningNoteSection so a remote payload missing
 // `sections` doesn't crash the daily panel via TypeError.
 
-import { cleanup, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MorningNoteSection } from '../../src/components/reports/MorningNoteSection.jsx'
 import { buildMorningNote, renderMorningNotePlainText } from '../../src/lib/morningNoteBuilder.js'
 import { buildWeeklyReportTemplate } from '../../src/lib/promptTemplateCatalog.js'
@@ -50,7 +50,7 @@ describe('components/MorningNoteSection · F8 null-guard', () => {
     expect(container.textContent).toBe('')
   })
 
-  it('renders quiet day card (headline once + supporting line) when sections empty but headline exists', () => {
+  it('renders quiet day headline without claiming no events when events were not verified empty', () => {
     const { container } = render(
       <MorningNoteSection
         morningNote={{
@@ -64,21 +64,18 @@ describe('components/MorningNoteSection · F8 null-guard', () => {
         }}
       />
     )
-    // Freshness contract R4: a quiet-day note (valid note, no section rows) must render,
-    // NOT a blank — returning null here regressed the #482 API walk-back at the UI layer.
     expect(container.textContent).not.toBe('')
     expect(container.textContent).toContain('今天市場平靜')
-    // headline appears exactly once (title), never duplicated into the message line.
     expect(container.textContent.match(/今天市場平靜/g)).toHaveLength(1)
-    // a calm supporting line is shown when there is no summary/lead/fallback body.
-    expect(container.textContent).toContain('今天沒有需要特別留意的事件')
+    expect(container.textContent).not.toContain('今天沒有需要特別留意的事件')
   })
 
-  it('quiet day card with no headline uses 今日無顯著主題 + generic line, never leaks summary markdown', () => {
-    const { container } = render(
+  it('D-17: never claims no events when summary exists or events are missing, and shows it only when verified empty', () => {
+    const { container, rerender } = render(
       <MorningNoteSection
         morningNote={{
-          summary: '## 量縮整理\n**靜待方向**',
+          headline: '甲股法說在即，乙股先看停損',
+          summary: '甲股下午兩點法說，看毛利率。',
           sections: {
             todayEvents: [],
             holdingStatus: [],
@@ -88,11 +85,113 @@ describe('components/MorningNoteSection · F8 null-guard', () => {
         }}
       />
     )
-    expect(container.textContent).toContain('今日無顯著主題')
-    expect(container.textContent).toContain('今天沒有需要特別留意的事件')
-    // summary/lead are the verbose markdown body — must NOT leak into the card.
-    expect(container.textContent).not.toContain('## ')
+    expect(container.textContent).toContain('甲股下午兩點法說，看毛利率。')
+    expect(container.textContent).not.toContain('今天沒有需要特別留意的事件')
+
+    rerender(
+      <MorningNoteSection
+        morningNote={{
+          headline: '甲股法說在即',
+          eventsStatus: 'missing',
+          sections: {
+            todayEvents: [],
+            holdingStatus: [],
+            watchlistAlerts: [],
+            announcements: [],
+          },
+        }}
+      />
+    )
+    expect(container.textContent).not.toContain('今天沒有需要特別留意的事件')
+
+    rerender(
+      <MorningNoteSection
+        morningNote={{
+          headline: '今天市場平靜',
+          eventsStatus: 'available',
+          sections: {
+            todayEvents: [],
+            holdingStatus: [],
+            watchlistAlerts: [],
+            announcements: [],
+          },
+        }}
+      />
+    )
+    expect(container.textContent).toContain('今天沒有需要特別留意的事件，先看持倉與觀察清單即可。')
+  })
+
+  it('renders markdown-stripped summary cleanly when headline is absent', () => {
+    const { container } = render(
+      <MorningNoteSection
+        morningNote={{
+          summary: '# 標題\n**量縮整理** 與 [經濟日報](https://example.com) 的 `2330`\n- 靜待方向',
+          sections: {
+            todayEvents: [],
+            holdingStatus: [],
+            watchlistAlerts: [],
+            announcements: [],
+          },
+        }}
+      />
+    )
+    expect(container.textContent).toContain('標題')
+    expect(container.textContent).toContain('量縮整理')
+    expect(container.textContent).toContain('經濟日報')
+    expect(container.textContent).toContain('2330')
+    expect(container.textContent).toContain('靜待方向')
     expect(container.textContent).not.toContain('**')
+    expect(container.textContent).not.toContain('#')
+    expect(container.textContent).not.toContain('`')
+    expect(container.textContent).not.toContain('https://example.com')
+    expect(container.textContent).not.toContain('今天沒有需要特別留意的事件')
+  })
+
+  it('D-16: renders legacy headline, stripped summary, focusPoints and drops blank holdingStatus rows', () => {
+    const { container } = render(
+      <MorningNoteSection
+        morningNote={{
+          date: '2026/06/15',
+          headline: '甲股法說在即，乙股先看停損',
+          summary: '**重點甲** [中央社](https://example.com/a) `9901`\n- 留意毛利率',
+          focusPoints: ['丙股量縮整理'],
+          sections: {
+            todayEvents: [],
+            holdingStatus: [
+              {
+                code: '9901',
+                name: '空列甲',
+                price: 100,
+                conviction: null,
+                pillarSummary: '',
+                stopLoss: null,
+                stopLossDistance: null,
+              },
+              {
+                code: '9902',
+                name: '有內容乙',
+                conviction: 'high',
+                pillarSummary: '1/1 on_track',
+                stopLossDistance: null,
+              },
+            ],
+            watchlistAlerts: [],
+            announcements: [],
+          },
+        }}
+      />
+    )
+    expect(screen.getByTestId('morning-note-headline')).toHaveTextContent(
+      '甲股法說在即，乙股先看停損'
+    )
+    expect(screen.getByTestId('morning-note-summary')).toHaveTextContent(
+      '重點甲 中央社 9901 留意毛利率'
+    )
+    expect(screen.getByTestId('morning-note-focus-points')).toHaveTextContent('丙股量縮整理')
+    expect(screen.queryByTestId('morning-note-holding-9901')).toBeNull()
+    expect(screen.getByTestId('morning-note-holding-9902')).toHaveTextContent('有內容乙')
+    expect(container.textContent).not.toContain('**')
+    expect(container.textContent).not.toContain('`')
   })
 
   it('returns null only for a true zero-history missing note', () => {
@@ -163,7 +262,7 @@ describe('components/MorningNoteSection · F8 null-guard', () => {
   it('does not render a fake +0.0% stop-loss distance when the built note has no stop loss', () => {
     const morningNote = buildMorningNote({
       holdings: [{ code: '2330', name: '台積電', price: 950 }],
-      theses: [],
+      theses: [{ stockId: '2330', conviction: 'high' }],
       today: '2026/06/20',
     })
 
@@ -374,5 +473,198 @@ describe('components/MorningNoteSection · F8 null-guard', () => {
 
     expect(screen.getByText('每日交易備忘 — 截至 6/12')).toBeInTheDocument()
     expect(screen.queryByText(/2026\/06\/14/)).not.toBeInTheDocument()
+  })
+
+  it('renders fixed-format blocks and flags outdated fallback dates explicitly', () => {
+    render(
+      <MorningNoteSection
+        morningNote={{
+          format: 'fixed-blocks',
+          schemaVersion: 1,
+          kind: 'morning',
+          dataDate: '2026-12-18',
+          marketDate: '2026-12-21',
+          requestedTradingDay: '2026-12-22',
+          resolvedTradingDay: '2026-12-21',
+          isFallback: true,
+          staleStatus: 'fresh',
+          blocks: [
+            { id: 'summary', type: 'summary', text: '2/2 檔有報價，沒有用 AI。' },
+            {
+              id: 'stats',
+              type: 'stats',
+              coverage: '2/2 檔有報價',
+              items: [
+                {
+                  key: 'dayPnl',
+                  label: '當日損益',
+                  value: '+1,000',
+                  rawValue: 1000,
+                  note: '+1.00%',
+                  rawPct: 1,
+                  tone: 'positive',
+                },
+              ],
+            },
+          ],
+        }}
+      />
+    )
+
+    expect(screen.getByText('每日交易備忘 — 截至 12/18')).toBeInTheDocument()
+    expect(screen.getByTestId('morning-note-outdated-notice')).toHaveTextContent(
+      '這份是 12/21 的晨報（資料日 12/18），12/22 的還沒產生。'
+    )
+    expect(screen.getByTestId('fixed-market-note-blocks-summary')).toHaveTextContent(
+      '2/2 檔有報價，沒有用 AI。'
+    )
+    expect(screen.getByTestId('fixed-market-note-blocks-stats')).toHaveTextContent('+1,000')
+  })
+
+  it('shows exact missing day before 08:30 and hides outdated notice on holidays, missing requestedTradingDay, or temporary load errors', () => {
+    const baseFixed = {
+      format: 'fixed-blocks',
+      schemaVersion: 1,
+      kind: 'morning',
+      dataDate: '2026-12-22',
+      marketDate: '2026-12-23',
+      resolvedTradingDay: '2026-12-23',
+      isFallback: true,
+      staleStatus: 'fresh',
+      blocks: [{ id: 'summary', type: 'summary', text: '2/2 檔有報價，沒有用 AI。' }],
+    }
+
+    const { rerender } = render(
+      <MorningNoteSection morningNote={{ ...baseFixed, requestedTradingDay: '2026-12-24' }} />
+    )
+    expect(screen.getByTestId('morning-note-outdated-notice')).toHaveTextContent(
+      '這份是 12/23 的晨報（資料日 12/22），12/24 的還沒產生。'
+    )
+
+    // Holiday 12/25: expected trading day is 12/24 -> viewing 12/24 note is NOT outdated
+    rerender(
+      <MorningNoteSection
+        morningNote={{
+          ...baseFixed,
+          dataDate: '2026-12-23',
+          marketDate: '2026-12-24',
+          resolvedTradingDay: '2026-12-24',
+          requestedTradingDay: '2026-12-25',
+        }}
+      />
+    )
+    expect(screen.queryByTestId('morning-note-outdated-notice')).not.toBeInTheDocument()
+
+    // Missing requestedTradingDay -> hide notice
+    rerender(<MorningNoteSection morningNote={{ ...baseFixed, requestedTradingDay: undefined }} />)
+    expect(screen.queryByTestId('morning-note-outdated-notice')).not.toBeInTheDocument()
+
+    // Temporary load error -> hide notice
+    rerender(
+      <MorningNoteSection
+        morningNote={{
+          ...baseFixed,
+          requestedTradingDay: '2026-12-24',
+          loadAvailability: 'temporarily-unavailable',
+        }}
+      />
+    )
+    expect(screen.queryByTestId('morning-note-outdated-notice')).not.toBeInTheDocument()
+  })
+
+  it('suppresses per-stock fixed blocks in insider-compressed mode', () => {
+    const { container } = render(
+      <MorningNoteSection
+        viewMode="insider-compressed"
+        morningNote={{
+          format: 'fixed-blocks',
+          schemaVersion: 1,
+          kind: 'morning',
+          dataDate: '2026-12-22',
+          resolvedTradingDay: '2026-12-23',
+          staleStatus: 'fresh',
+          blocks: [
+            { id: 'summary', type: 'summary', text: '2/2 檔有報價，沒有用 AI。' },
+            {
+              id: 'top-movers',
+              type: 'table',
+              title: '影響最大的六檔',
+              columns: ['股票'],
+              rows: [['台積電']],
+              emptyText: '沒有。',
+            },
+          ],
+        }}
+      />
+    )
+
+    expect(container.textContent).not.toContain('台積電')
+    expect(container.textContent).toContain('這個組合只看合計，不列個股明細。')
+  })
+
+  it('renders exactly one daily handoff button without aria-describedby in fixed format and navigates to daily on click', () => {
+    const onHandoff = vi.fn()
+    render(
+      <MorningNoteSection
+        onHandoff={onHandoff}
+        dailyReport={{
+          id: 'r1',
+          date: '2026/12/23',
+          aiInsight: '摘要',
+          analysisStatus: 'succeeded',
+        }}
+        morningNote={{
+          format: 'fixed-blocks',
+          schemaVersion: 1,
+          kind: 'morning',
+          dataDate: '2026-12-22',
+          resolvedTradingDay: '2026-12-23',
+          staleStatus: 'fresh',
+          blocks: [{ id: 'summary', type: 'summary', text: '2/2 檔有報價，沒有用 AI。' }],
+        }}
+      />
+    )
+
+    const buttons = screen.getAllByTestId('morning-note-daily-handoff')
+    expect(buttons).toHaveLength(1)
+    expect(buttons[0].getAttribute('aria-describedby')).toBeNull()
+    fireEvent.click(buttons[0])
+    expect(onHandoff).toHaveBeenCalledTimes(1)
+    expect(onHandoff).toHaveBeenCalledWith({ target: 'daily' })
+  })
+
+  it('renders exactly one daily handoff button with a resolving aria-describedby in legacy format and navigates to daily on click', () => {
+    const onHandoff = vi.fn()
+    render(
+      <MorningNoteSection
+        onHandoff={onHandoff}
+        dailyReport={{
+          id: 'r1',
+          date: '2026/12/23',
+          aiInsight: '摘要',
+          analysisStatus: 'succeeded',
+        }}
+        morningNote={{
+          date: '2026/12/23',
+          sections: {
+            todayEvents: [{ title: '台積電法說', stocks: ['2330'] }],
+            holdingStatus: [],
+            watchlistAlerts: [],
+            announcements: [],
+          },
+        }}
+      />
+    )
+
+    const buttons = screen.getAllByTestId('morning-note-daily-handoff')
+    expect(buttons).toHaveLength(1)
+    const describedBy = buttons[0].getAttribute('aria-describedby')
+    expect(describedBy).toBeTruthy()
+    const target = document.getElementById(describedBy)
+    expect(target).not.toBeNull()
+    expect(target?.textContent || '').toContain('1 條事件')
+    fireEvent.click(buttons[0])
+    expect(onHandoff).toHaveBeenCalledTimes(1)
+    expect(onHandoff).toHaveBeenCalledWith({ target: 'daily' })
   })
 })

@@ -10,6 +10,13 @@ import { normalizeWatchlistItem } from '../../src/lib/watchlistUtils.js'
 describe('watchlist price-source authority', () => {
   it.each([
     ['market', { currentPrice: 102, priceSource: 'market' }, 'market', '收盤價'],
+    ['intraday', { currentPrice: 102, priceSource: 'intraday' }, 'intraday', '盤中價'],
+    [
+      'intraday flag on market row',
+      { currentPrice: 102, priceSource: 'market', isIntraday: true },
+      'intraday',
+      '盤中價',
+    ],
     ['manual', { currentPrice: 102, priceSource: 'manual' }, 'manual', '手動參考價'],
     ['legacy manual', { currentPrice: ' 102 ' }, 'manual', '手動參考價'],
     [
@@ -36,6 +43,11 @@ describe('formatWatchlistReferenceSegment', () => {
       'dated market quote',
       { currentPrice: 102, asOf: '2026-07-18', priceSource: 'market' },
       '收盤價102（截至 2026-07-18）',
+    ],
+    [
+      'dated intraday quote',
+      { currentPrice: 113.4, asOf: '2026-12-29', priceSource: 'intraday' },
+      '盤中價113.4（截至 2026-12-29）',
     ],
     [
       'undated market quote',

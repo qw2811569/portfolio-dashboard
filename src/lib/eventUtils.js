@@ -1,5 +1,7 @@
 import { CLOSED_EVENT_STATUSES, DEFAULT_REVIEW_FORM, EVENT_HISTORY_LIMIT } from '../constants.js'
 import { STOCK_META } from '../seedData.js'
+import { NEWS_EVENTS } from '../seedDataEvents.js'
+import { APP_LABELS } from './appMessages.js'
 import { normalizeBrainEvidenceRefs } from './brainEvidenceRefs.js'
 import { matchesTaipeiCalendarDay, todayStorageDate } from './datetime.js'
 import { getEventTypeLabel, inferEventType, shouldEventNeedThesisReview } from './eventTypeMeta.js'
@@ -16,7 +18,7 @@ export function isClosedEvent(event) {
 export function countPendingEventsForToday(newsEvents = [], today = todayStorageDate()) {
   if (!Array.isArray(newsEvents) || newsEvents.length === 0) return 0
   return newsEvents.filter((event) => {
-    if (!event || event.status !== 'pending') return false
+    if (!event || event.status !== 'pending' || event.recordType === 'news') return false
     const rawDate = event.eventDate || event.date || event.trackingStart
     return matchesTaipeiCalendarDay(rawDate, today)
   }).length
@@ -342,6 +344,10 @@ export function inferEventActual(priceAtEvent, priceAtExit, weights = null) {
   return classifyEventReturnPct(pct)
 }
 
+export function isAutoNeutralEvent(event) {
+  return Boolean(event?.source) && event?.pred === 'neutral'
+}
+
 /**
  * @param {any} event
  * @param {any} priceAtExit
@@ -349,6 +355,7 @@ export function inferEventActual(priceAtEvent, priceAtExit, weights = null) {
  */
 export function autoReviewEvent(event, priceAtExit, { today } = {}) {
   if (!event || event.status !== 'tracking') return null
+  if (event.recordType === 'news' || isAutoNeutralEvent(event)) return null
   if (!event.pred) return null
   if (!event.priceAtEvent || Object.keys(event.priceAtEvent).length === 0) return null
   if (!priceAtExit || Object.keys(priceAtExit).length === 0) return null
@@ -569,8 +576,14 @@ export function inferImpact(event) {
 
 export function normalizeEventRecord(event) {
   if (!event || typeof event !== 'object') return null
-  const status =
-    event.status === 'tracking' ? 'tracking' : isClosedEvent(event) ? 'closed' : 'pending'
+  const isStoredAutoReviewedNeutral = event.autoReviewed === true && event.pred === 'neutral'
+  const status = isStoredAutoReviewedNeutral
+    ? 'closed'
+    : event.status === 'tracking'
+      ? 'tracking'
+      : isClosedEvent(event)
+        ? 'closed'
+        : 'pending'
   const priceAtEvent = normalizePriceRecord(event.priceAtEvent, event)
   const priceAtExit = normalizePriceRecord(event.priceAtExit, event)
   const reviewDate = event.reviewDate || null
@@ -596,7 +609,7 @@ export function normalizeEventRecord(event) {
   const recordType =
     event.recordType === 'news' || event.recordType === 'event'
       ? event.recordType
-      : event.pred
+      : event.pred || status === 'tracking' || event.trackingStart || priceAtEvent
         ? 'event'
         : 'news'
 
@@ -633,7 +646,19 @@ export function normalizeEventRecord(event) {
     actual: actual || null,
     actualNote: event.actualNote || '',
     stockOutcomes,
-    correct: typeof event.correct === 'boolean' ? event.correct : null,
+    ...(isStoredAutoReviewedNeutral
+      ? {
+          autoReviewed: false,
+          autoClosed: true,
+          autoClosedReason: APP_LABELS.eventClosedWithoutPrediction,
+          verificationStatus: 'not-applicable',
+        }
+      : {}),
+    correct: isStoredAutoReviewedNeutral
+      ? null
+      : typeof event.correct === 'boolean'
+        ? event.correct
+        : null,
     lessons: event.lessons || '',
     reviewDate,
     // Catalyst fields (backward compatible)
@@ -644,8 +669,23 @@ export function normalizeEventRecord(event) {
   }
 }
 
+const BUILT_IN_SEED_EVENT_TITLES = new Map(
+  NEWS_EVENTS.map((ev) => [ev.id, String(ev.title || '').trim()])
+)
+
+export function isBuiltInSeedEvent(event) {
+  if (!event || typeof event !== 'object') return false
+  if (typeof event.id !== 'number' || !Number.isInteger(event.id)) return false
+  if (!BUILT_IN_SEED_EVENT_TITLES.has(event.id)) return false
+  return String(event.title || '').trim() === BUILT_IN_SEED_EVENT_TITLES.get(event.id)
+}
+
+export function filterOutBuiltInSeedEvents(items) {
+  return (Array.isArray(items) ? items : []).filter((item) => !isBuiltInSeedEvent(item))
+}
+
 export function normalizeNewsEvents(items) {
-  return (Array.isArray(items) ? items : []).map(normalizeEventRecord).filter(Boolean)
+  return filterOutBuiltInSeedEvents(items).map(normalizeEventRecord).filter(Boolean)
 }
 
 export function buildEventReviewEvidenceRefs(event, reviewDate = toSlashDate()) {

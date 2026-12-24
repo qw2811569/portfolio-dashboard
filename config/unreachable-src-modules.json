@@ -47,15 +47,6 @@
       "importers": ["scripts/backtest.mjs"]
     },
     {
-      "path": "src/lib/calendarFixedEvents.js",
-      "reason": "runtime-import",
-      "importers": [
-        "api/cron/collect-daily-events.js",
-        "api/event-calendar.js",
-        "scripts/server-health-report.mjs"
-      ]
-    },
-    {
       "path": "src/lib/contracts/index.js",
       "reason": "cjs-twin",
       "twin": "src/lib/contracts/index.mjs"

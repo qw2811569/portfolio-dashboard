@@ -5,8 +5,8 @@
     "directories": ["src", "api"],
     "rule": "codebase-rules/no-isfinite-number-coercion"
   },
-  "total": 232,
-  "fileCount": 97,
+  "total": 227,
+  "fileCount": 96,
   "flows": [
     {
       "file": "api/_lib/ai-provider.js",
@@ -48,18 +48,6 @@
       "file": "api/_lib/brain-store.js",
       "sourceAnchor": "const millis = Number(match[1])",
       "guardAnchor": "Number.isFinite(millis)",
-      "count": 1
-    },
-    {
-      "file": "api/_lib/brain-store.js",
-      "sourceAnchor": "const parsed = Number(process.env.HOLDINGS_BACKUP_RETENTION_DAYS)",
-      "guardAnchor": "Number.isFinite(parsed) && parsed >= 0",
-      "count": 1
-    },
-    {
-      "file": "api/_lib/brain-store.js",
-      "sourceAnchor": "const parsed = Number(process.env.PERSISTENT_STATE_BACKUP_RETENTION_DAYS)",
-      "guardAnchor": "Number.isFinite(parsed) && parsed >= 0",
       "count": 1
     },
     {
@@ -540,12 +528,6 @@
       "file": "api/event-calendar.js",
       "sourceAnchor": "const offset = Number(days)",
       "guardAnchor": "!key || !Number.isFinite(offset)",
-      "count": 1
-    },
-    {
-      "file": "api/event-calendar.js",
-      "sourceAnchor": "const year = Number(todayKey?.slice(0, 4))",
-      "guardAnchor": "!todayKey || !endDate || !Number.isFinite(year)",
       "count": 1
     },
     {
@@ -1147,18 +1129,6 @@
       "sourceAnchor": "const per = Number(valuation?.pe ?? latest?.per)",
       "guardAnchor": "Number.isFinite(per) && per > 0",
       "count": 2
-    },
-    {
-      "file": "src/lib/eventsPanelHelpers.js",
-      "sourceAnchor": "const cashDividend = Number(event?.cashDividend)",
-      "guardAnchor": "Number.isFinite(cashDividend) && cashDividend > 0",
-      "count": 1
-    },
-    {
-      "file": "src/lib/eventsPanelHelpers.js",
-      "sourceAnchor": "const stockDividend = Number(event?.stockDividend)",
-      "guardAnchor": "Number.isFinite(stockDividend) && stockDividend > 0",
-      "count": 1
     },
     {
       "file": "src/lib/financialMagnitude.js",

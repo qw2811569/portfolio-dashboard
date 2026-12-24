@@ -21,6 +21,7 @@ import DailyRitualStep from './DailyRitualStep.jsx'
 import { formatSignedPct } from '../../lib/dailyReportHelpers.js'
 import { parseFlexibleDate } from '../../lib/datetime.js'
 import { MorningNoteSection } from './MorningNoteSection.jsx'
+import { summarizeDayValuation } from '../../lib/dayValuation.js'
 import { roundForSignedDisplay } from '../../lib/numericUtils.js'
 
 const WEEKDAY_LABELS = ['日', '一', '二', '三', '四', '五', '六']
@@ -279,6 +280,7 @@ function resolveTeasers(dailyReport) {
  *   weeklyHitRateBreakdown?: { hits?: number | null, total?: number | null, hitDays?: number | null, totalDays?: number | null } | null,
  *   portfolioFloat?: number | { value?: number | null } | null,
  *   portfolioFloatPct?: number | null,
+ *   portfolioFloatIsIntraday?: boolean | null,
  *   countdownToOpenMs?: number | null,
  *   onAddTradeClick?: () => void,
  *   onViewYesterday?: () => void,
@@ -301,6 +303,7 @@ export function DailyWaitingState({
   weeklyHitRateBreakdown = null,
   portfolioFloat = null,
   portfolioFloatPct = null,
+  portfolioFloatIsIntraday = null,
   countdownToOpenMs = null,
   onAddTradeClick,
   onViewYesterday,
@@ -364,26 +367,31 @@ export function DailyWaitingState({
   // B6b-followup: the report.totalTodayPnl fallbacks below feed the "持倉浮動" KPI without surfacing
   // report.missingTodayPnlCount, so a partial-coverage total renders without a "（N 檔未計入）" note.
   // Deferred from B6a (different metric label; fallback-only path). See B6b batch in fix-roadmap.
+  const reportPortfolioFloat =
+    report.portfolioFloat ?? report.totalTodayPnl ?? report.todayTotalPnl ?? null
+  const usesReportPortfolioFloat = isWaitingReport && reportPortfolioFloat != null
   const resolvedPortfolioFloat = isWaitingReport
-    ? (report.portfolioFloat ??
-      report.totalTodayPnl ??
-      report.todayTotalPnl ??
-      portfolioFloat ??
-      null)
-    : (portfolioFloat ??
-      report.portfolioFloat ??
-      report.totalTodayPnl ??
-      report.todayTotalPnl ??
-      null)
+    ? (reportPortfolioFloat ?? portfolioFloat ?? null)
+    : (portfolioFloat ?? reportPortfolioFloat ?? null)
   const resolvedPortfolioFloatPct = isWaitingReport
-    ? (report.portfolioFloatPct ?? report.totalTodayPnlPct ?? portfolioFloatPct ?? null)
+    ? usesReportPortfolioFloat
+      ? (report.portfolioFloatPct ?? report.totalTodayPnlPct ?? null)
+      : portfolioFloat != null
+        ? (portfolioFloatPct ?? null)
+        : (report.portfolioFloatPct ?? report.totalTodayPnlPct ?? portfolioFloatPct ?? null)
     : (portfolioFloatPct ?? report.portfolioFloatPct ?? report.totalTodayPnlPct ?? null)
+  const usesReportWeeklyHitRate =
+    isWaitingReport && (report.weeklyHitRate != null || report.weeklyHitRateBreakdown != null)
   const resolvedWeeklyHitRate = isWaitingReport
-    ? (report.weeklyHitRate ?? weeklyHitRate ?? null)
+    ? usesReportWeeklyHitRate
+      ? (report.weeklyHitRate ?? null)
+      : (weeklyHitRate ?? null)
     : (weeklyHitRate ?? report.weeklyHitRate ?? null)
   const resolvedWeeklyHitRateBreakdown =
     (isWaitingReport
-      ? (report.weeklyHitRateBreakdown ?? weeklyHitRateBreakdown)
+      ? usesReportWeeklyHitRate
+        ? (report.weeklyHitRateBreakdown ?? null)
+        : (weeklyHitRateBreakdown ?? null)
       : (weeklyHitRateBreakdown ?? report.weeklyHitRateBreakdown)) ?? null
   const portfolioFloatLabel = hasHoldings ? formatSignedNumber(resolvedPortfolioFloat) : '—'
   const portfolioFloatTone = toNullableNumber(
@@ -392,6 +400,12 @@ export function DailyWaitingState({
       : resolvedPortfolioFloat
   )
   const hasPositiveFloat = portfolioFloatTone != null && portfolioFloatTone >= 0
+  const isPortfolioFloatIntraday = Boolean(
+    hasHoldings &&
+    resolvedPortfolioFloat != null &&
+    !usesReportPortfolioFloat &&
+    (portfolioFloatIsIntraday ?? summarizeDayValuation(holdings).isIntraday)
+  )
   const portfolioFloatPctLabel = formatPct(resolvedPortfolioFloatPct)
   const weeklyHitRateBreakdownLabel = formatHitRateBreakdown(resolvedWeeklyHitRateBreakdown)
 
@@ -487,7 +501,7 @@ export function DailyWaitingState({
           h(
             'div',
             null,
-            h('div', { className: 'caps' }, '持倉浮動'),
+            h('div', { className: 'caps' }, '持倉浮動', isPortfolioFloatIntraday ? ' 盤中' : null),
             h(
               'div',
               {

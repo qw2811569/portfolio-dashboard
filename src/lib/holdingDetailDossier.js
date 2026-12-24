@@ -4,7 +4,7 @@ import { resolvePersonalTarget } from './targetProvenance.js'
 import { roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
 
 import { computeFreshnessGrade, parseFlexibleDate } from './dateUtils.js'
-import { formatTaipeiDate } from './datetime.js'
+import { formatTaipeiDate, normalizeTradingDayKey } from './datetime.js'
 import { getEventStockCodes } from './eventUtils.js'
 import { inferEventType } from './eventTypeMeta.js'
 import {
@@ -178,6 +178,70 @@ function buildTargetSnapshot(dossier = null) {
   }
 }
 
+export function buildAnchoredValuationBands({
+  code = '',
+  valuationHistory = [],
+  anchorClosePrice = null,
+} = {}) {
+  const history = Array.isArray(valuationHistory) ? valuationHistory : []
+  const valuation = history[0] || null
+  const validAnchor = toNullableNumber(anchorClosePrice)
+  const usableAnchor = validAnchor != null && validAnchor > 0 ? validAnchor : null
+  const currentPbrValue = toNullableNumber(valuation?.pbr)
+  const derivedBookValuePerShare =
+    usableAnchor != null && currentPbrValue != null && currentPbrValue > 0
+      ? usableAnchor / currentPbrValue
+      : null
+  const pbrBand = computeHistoricalPbrBand(code, {
+    pbrHistory: history,
+    currentPbr: currentPbrValue,
+    bookValuePerShare: derivedBookValuePerShare,
+  })
+  const yieldBand = computeHistoricalYieldBand(code, {
+    yieldHistory: history,
+    currentYield: toNullableNumber(valuation?.dividendYield),
+    currentPrice: usableAnchor,
+  })
+  return {
+    pbrBand: pbrBand.method === 'historical-percentile' ? pbrBand : null,
+    yieldBand: yieldBand.method === 'historical-percentile' ? yieldBand : null,
+  }
+}
+
+function resolveValuationDateClosePrice(valuation, dossier, position) {
+  const valuationDate = normalizeTradingDayKey(valuation?.date)
+  if (!valuationDate) return null
+
+  const embeddedClose = toNullableNumber(valuation?.close ?? valuation?.closePrice)
+  if (embeddedClose != null && embeddedClose > 0) return embeddedClose
+
+  const priceRows = Array.isArray(dossier?.finmind?.price) ? dossier.finmind.price : []
+  const matchingPriceRow = priceRows.find(
+    (row) => normalizeTradingDayKey(row?.date) === valuationDate
+  )
+  const rowClose = toNullableNumber(matchingPriceRow?.close ?? matchingPriceRow?.price)
+  if (rowClose != null && rowClose > 0) return rowClose
+
+  const dayQuote =
+    position?.dayQuote && typeof position.dayQuote === 'object' ? position.dayQuote : null
+  if (dayQuote) {
+    if (dayQuote.current === true && normalizeTradingDayKey(dayQuote.day) === valuationDate) {
+      const quotePrice = toNullableNumber(dayQuote.price)
+      if (quotePrice != null && quotePrice > 0) return quotePrice
+    }
+    return null
+  }
+
+  const positionDate = normalizeTradingDayKey(
+    position?.asOf ?? position?.priceAsOf ?? position?.priceDate
+  )
+  if (positionDate === valuationDate) {
+    const posPrice = toNullableNumber(position?.price ?? position?.currentPrice)
+    if (posPrice != null && posPrice > 0) return posPrice
+  }
+  return null
+}
+
 /**
  * @param {any} [position]
  * @param {any} [dossier]
@@ -221,37 +285,12 @@ export function buildValuationSlice(position = {}, dossier = null, code = '', { 
     yieldHistory: valuationHistory,
     currentYield: toNullableNumber(valuation?.dividendYield),
   })
-  // Phase 6.7 R3 fix (Charter P4 P1 · Codex R2 NEW-2 prerequisite for the
-  // 3-method valuation number-line): `computeHistoricalPbrBand` only
-  // returns price `lowerBound/midPoint/upperBound` when `bookValuePerShare`
-  // is passed. Pre-P4 the call omitted that argument, so PBR shipped with
-  // only the multiplier percentile — no price band for the drawer
-  // number-line visualization.
-  //
-  // FinMind doesn't expose a `BookValuePerShare` field directly, but the
-  // identity `BookValue = Price / PBR` is universal. Derive it from the
-  // current price + current PBR. When either is missing, the helper
-  // gracefully returns null bounds (existing behavior preserved).
-  const currentPbrValue = toNullableNumber(valuation?.pbr)
-  const derivedBookValuePerShare =
-    currentPrice != null && currentPbrValue != null && currentPbrValue > 0
-      ? currentPrice / currentPbrValue
-      : null
-  const pbrBand = computeHistoricalPbrBand(code, {
-    pbrHistory: valuationHistory,
-    currentPbr: currentPbrValue,
-    bookValuePerShare: derivedBookValuePerShare,
-  })
-  // Phase 6.7 R3 batch 2 commit 1 (Charter P4 R2 consensus): yield-derived
-  // price band — the 3rd method for the drawer valuation number-line.
-  // `computeHistoricalYieldBand` derives implied DPS from currentPrice ×
-  // currentYield, then inverts the yield percentiles into price bounds
-  // (high yield → low price). Together with `peBand` + `pbrBand`, this
-  // completes the 3-method valuation number-line data contract.
-  const yieldBand = computeHistoricalYieldBand(code, {
-    yieldHistory: valuationHistory,
-    currentYield: toNullableNumber(valuation?.dividendYield),
-    currentPrice,
+  const valuationDate = normalizeTradingDayKey(valuation?.date)
+  const valuationAnchorClosePrice = resolveValuationDateClosePrice(valuation, dossier, position)
+  const { pbrBand, yieldBand } = buildAnchoredValuationBands({
+    code,
+    valuationHistory,
+    anchorClosePrice: valuationAnchorClosePrice,
   })
 
   // Broker statistics never masquerade as a historical PER price band.
@@ -262,6 +301,9 @@ export function buildValuationSlice(position = {}, dossier = null, code = '', { 
 
   return {
     currentPrice,
+    valuationDate,
+    valuationAnchorClosePrice,
+    valuationHistory,
     pe: toNullableNumber(valuation?.per),
     pbr: toNullableNumber(valuation?.pbr),
     dividendYield: toNullableNumber(valuation?.dividendYield),
@@ -278,11 +320,11 @@ export function buildValuationSlice(position = {}, dossier = null, code = '', { 
     perPercentile,
     dividendYieldPercentile:
       yieldPercentile.method === 'historical-percentile' ? yieldPercentile : null,
-    pbrBand: pbrBand.method === 'historical-percentile' ? pbrBand : null,
+    pbrBand,
     // Phase 6.7 R3 batch 2 commit 1: yield band is the 3rd method for the
     // drawer valuation number-line. Same null-when-insufficient convention
     // as pbrBand.
-    yieldBand: yieldBand.method === 'historical-percentile' ? yieldBand : null,
+    yieldBand,
     targetConsensus,
     targetPrice: targetConsensus?.avgTarget ?? null,
     targetPresence: readTargetEligibility(dossier || {}, { today: now }).targetPresence,
@@ -794,7 +836,7 @@ function normalizeShareholdingFlowRow(row = null) {
   }
 }
 
-function buildShareholdingFlow(dossier = null) {
+export function buildShareholdingFlow(dossier = null) {
   const rows = resolveShareholdingRows(dossier)
   if (rows.length === 0) return null
 

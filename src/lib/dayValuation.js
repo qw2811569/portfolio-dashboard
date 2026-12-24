@@ -7,15 +7,30 @@
  * how many are missing. They are never valued with the stored price: a price from an earlier
  * session would pass as current.
  */
+import { POST_CLOSE_SYNC_MINUTES } from '../constants.js'
 import { aggregateHoldingMetrics, isMissingPriceLike } from './holdingDisplayMetrics.js'
 import { formatAsOfMonthDay } from './asOfPresentation.js'
-import { formatTaipeiDate, normalizeTradingDayKey, todayStorageDate } from './datetime.js'
+import {
+  formatTaipeiDate,
+  getSessionCloseTimestampMs,
+  normalizeTradingDayKey,
+  todayStorageDate,
+} from './datetime.js'
 import { toNullableNumber } from './numericUtils.js'
-
-const SESSION_CLOSE_TIME = 'T13:30:00+08:00'
 
 function validTimestamp(value) {
   return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : ''
+}
+
+function isReferenceOnlyQuote(quote) {
+  const price = toNullableNumber(quote?.price)
+  return Boolean(
+    quote &&
+    typeof quote === 'object' &&
+    toNullableNumber(quote.change) == null &&
+    price != null &&
+    toNullableNumber(quote.yesterday) === price
+  )
 }
 
 /**
@@ -120,6 +135,10 @@ export function hydrateLegacyPriceCache(cache, sync = null) {
       changed = true
       continue
     }
+    if (isReferenceOnlyQuote(quote)) {
+      nextPrices[code] = quote
+      continue
+    }
     if (hasOwnDates || hasPackageDayEventQuotes) {
       const cleaned = { ...quote }
       delete cleaned.asOf
@@ -145,7 +164,7 @@ export function hydrateLegacyPriceCache(cache, sync = null) {
 
 /**
  * True only when a quote is proven to come from after the session close (or official close file).
- * Intraday reads saved before 13:30 Taipei cannot stand in as a session close later.
+ * Intraday reads saved before 13:35 Taipei cannot stand in as a session close later.
  *
  * @param {any} quote
  * @param {string | null} day
@@ -159,11 +178,11 @@ export function isQuoteProvenClose(quote, day, cache = null, { strict = false } 
   const rawTimestamp = quote.fetchedAt || cache?.syncedAt || null
   if (!rawTimestamp) return !strict
   const readAt = Date.parse(String(rawTimestamp))
-  const closeAt = Date.parse(`${normalizedDay}${SESSION_CLOSE_TIME}`)
+  const closeAt = getSessionCloseTimestampMs(normalizedDay)
   return Number.isFinite(readAt) && Number.isFinite(closeAt) && readAt >= closeAt
 }
 
-function isLiveIntradayForDay(day, clock = null) {
+export function isLiveIntradayForDay(day, clock = null) {
   const normalizedDay = normalizeTradingDayKey(day)
   if (!normalizedDay) return false
   if (
@@ -173,11 +192,12 @@ function isLiveIntradayForDay(day, clock = null) {
     typeof clock.minutes === 'number'
   ) {
     return (
-      normalizeTradingDayKey(clock.marketDate) === normalizedDay && clock.minutes < 13 * 60 + 30
+      normalizeTradingDayKey(clock.marketDate) === normalizedDay &&
+      clock.minutes < POST_CLOSE_SYNC_MINUTES
     )
   }
   const now = clock instanceof Date ? clock : new Date()
-  const closeAt = Date.parse(`${normalizedDay}${SESSION_CLOSE_TIME}`)
+  const closeAt = getSessionCloseTimestampMs(normalizedDay)
   return (
     formatTaipeiDate(now) === normalizedDay && Number.isFinite(closeAt) && now.getTime() < closeAt
   )
@@ -228,6 +248,7 @@ function quoteDayReader(cache, sync) {
     // Packages saved before quotes carried a day.
     const seen = (cache?.eventQuotes?.[code] || []).find((row) => row?.price === quote.price)
     if (seen) return normalizeTradingDayKey(seen.asOf)
+    if (isReferenceOnlyQuote(quote)) return null
     return unanswered.has(code) ? null : packageDay
   }
 }
@@ -503,4 +524,28 @@ export function formatQuoteCoverage(coveredCount, expectedCount) {
 export function formatLeftOutNote(leftOutCount) {
   const count = toNullableNumber(leftOutCount)
   return count != null && count > 0 ? `${count} 檔沒有當天報價，沒算在裡面` : ''
+}
+
+/**
+ * 給分析用：只留 day 那天真的收盤的價，其他檔的價格、市值、漲跌都拿掉。跟畫面同一個 tagDayQuotes。
+ */
+export function selectDayCloses(holdings, priceMap, day) {
+  const rows = tagDayQuotes(holdings, { marketDate: day, prices: priceMap || {} })
+  const stocks = rows.filter((row) => isHeld(row) && !row.dayQuote?.exempt)
+  const closed = new Set(
+    stocks.filter((row) => row.dayQuote.current && !row.dayQuote.intraday).map((row) => row.code)
+  )
+  return {
+    day,
+    closeCount: closed.size,
+    stockCount: stocks.length,
+    priceMap: Object.fromEntries(
+      Object.entries(priceMap || {}).filter(([code]) => closed.has(code))
+    ),
+    holdings: (Array.isArray(holdings) ? holdings : []).map((row) =>
+      closed.has(row.code) || isCashHolding(row)
+        ? row
+        : { ...row, price: null, value: null, pnl: null, pct: null }
+    ),
+  }
 }

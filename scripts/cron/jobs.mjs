@@ -22,6 +22,36 @@ async function tracked() {
   return trackedStocks
 }
 
+const SAFE_DAILY_FAILURE_REASONS = new Set([
+  'close_price_not_today',
+  'no_price_data',
+  'holdings_unreadable',
+  'no_holdings',
+  'no_report',
+  'datasets_not_ready',
+  'before_confirmation_cutoff',
+])
+
+function isCorruptHoldingsError(error) {
+  if (!error || typeof error !== 'object') return false
+  return (
+    error.name === 'RemoteCorruptError' ||
+    error.name === 'LocalCorruptError' ||
+    error.code === 'REMOTE_CORRUPT' ||
+    error.code === 'LOCAL_CORRUPT' ||
+    error.code === 'SNAPSHOT_READ_ERROR'
+  )
+}
+
+function pickDailyFailureReason(result, fallback = null) {
+  const rows = Array.isArray(result?.results) ? result.results : []
+  for (const row of rows) {
+    const code = String(row?.reason || '').trim()
+    if (SAFE_DAILY_FAILURE_REASONS.has(code)) return code
+  }
+  return fallback
+}
+
 async function marked(job, now, work, failureReason) {
   return withCronLock(job, { ttlMs: 60 * 60 * 1000 }, async () => {
     const record = (produced, error) =>
@@ -41,7 +71,12 @@ async function marked(job, now, work, failureReason) {
       // Private markers persist error.message verbatim, so pass the safe
       // description and preserve the original exception for the caller.
       try {
-        await record(false, new Error(safeDiagnostic(error)))
+        const markerError = new Error(safeDiagnostic(error))
+        if (failureReason) {
+          const safeReason = failureReason()
+          if (safeReason) markerError.reason = safeReason
+        }
+        await record(false, markerError)
       } catch (markerError) {
         reportError(job + ' marker', markerError)
       }
@@ -58,7 +93,9 @@ async function marked(job, now, work, failureReason) {
 // dates or the original roster order. Unknown empties lack a day count.
 function warmFailure(result, cacheMissing = 0) {
   function summarize(rows = []) {
-    const missingDays = rows.map(row => Array.isArray(row.missingDays) ? row.missingDays.length : null)
+    const missingDays = rows.map((row) =>
+      Array.isArray(row.missingDays) ? row.missingDays.length : null
+    )
     missingDays.sort((a, b) => (a ?? -1) - (b ?? -1))
     return { count: rows.length, missingDays }
   }
@@ -214,58 +251,91 @@ export async function executeJob(job, ctx) {
       const { runFinMindHealthCheck } = await import('../../api/cron/finmind-health.js')
       return (await runFinMindHealthCheck({ now })).markerCount > 0
     }
-    case 'generate-daily-analysis':
-      return marked(job, now, async () => {
-        const {
-          generateDailyAnalyses,
-          resolveGenerateCronOutcome,
-          loadLatestLocalStorageSnapshot,
-        } = await import('../../api/cron/generate-daily-analysis.js')
-        const result = await generateDailyAnalyses({
-          now,
-          logger,
-          fetchImpl: internalFetch,
-          loadLatestSnapshot: async (opts) => {
-            const snapshot = await loadLatestLocalStorageSnapshot(opts)
-            return snapshot?.resolvedDate === day ? snapshot : null
-          },
-        })
-        return (
-          !result.failed &&
-          resolveGenerateCronOutcome(result)?.produced === true &&
-          result.results.some(
-            (row) =>
-              row.reason === 'already_generated' ||
-              (['generated', 'retried'].includes(row.status) &&
-                ['succeeded', 'partial'].includes(row.analysisStatus))
-          )
-        )
-      })
-    case 'confirm-daily-report':
-      return marked(job, now, async () => {
-        const {
-          confirmDailyReports,
-          fetchDailyConfirmationDossier,
-          isPastDailyConfirmationCutoff,
-          resolveConfirmCronOutcome,
-        } = await import('../../api/cron/confirm-daily-report.js')
-        if (!isPastDailyConfirmationCutoff(now)) return false
-        const result = await confirmDailyReports({
-          now,
-          logger,
-          fetchDossierData: (code, opts) =>
-            fetchDailyConfirmationDossier(code, { ...opts, fetchImpl: internalFetch }),
-        })
-        return (
-          resolveConfirmCronOutcome(result)?.produced === true &&
-          !result.deferred &&
-          !result.failed &&
-          !result.stillT0 &&
-          result.results.some(
-            (row) => row.status === 'upgraded' || row.reason === 'already_confirmed'
-          )
-        )
-      })
+    case 'generate-daily-analysis': {
+      let reason = null
+      return marked(
+        job,
+        now,
+        async () => {
+          const {
+            generateDailyAnalyses,
+            resolveGenerateCronOutcome,
+            loadLatestLocalStorageSnapshot,
+          } = await import('../../api/cron/generate-daily-analysis.js')
+          let result
+          try {
+            result = await generateDailyAnalyses({
+              now,
+              logger,
+              mode: 'fixed',
+              fetchImpl: internalFetch,
+              loadLatestSnapshot: async (opts) => {
+                const snapshot = await loadLatestLocalStorageSnapshot(opts)
+                return snapshot?.resolvedDate === day ? snapshot : null
+              },
+            })
+          } catch (error) {
+            if (isCorruptHoldingsError(error)) reason = 'holdings_unreadable'
+            throw error
+          }
+          const ok =
+            !result.failed &&
+            resolveGenerateCronOutcome(result)?.produced === true &&
+            result.results.some(
+              (row) =>
+                row.reason === 'already_generated' ||
+                row.reason === 'existing_report_better' ||
+                (['generated', 'retried'].includes(row.status) &&
+                  ['succeeded', 'partial'].includes(row.analysisStatus))
+            )
+          if (!ok) reason = pickDailyFailureReason(result)
+          return ok
+        },
+        () => reason
+      )
+    }
+    case 'confirm-daily-report': {
+      let reason = null
+      return marked(
+        job,
+        now,
+        async () => {
+          const {
+            confirmDailyReports,
+            fetchDailyConfirmationDossier,
+            isPastDailyConfirmationCutoff,
+            resolveConfirmCronOutcome,
+          } = await import('../../api/cron/confirm-daily-report.js')
+          if (!isPastDailyConfirmationCutoff(now)) {
+            reason = 'before_confirmation_cutoff'
+            return false
+          }
+          let result
+          try {
+            result = await confirmDailyReports({
+              now,
+              logger,
+              fetchDossierData: (code, opts) =>
+                fetchDailyConfirmationDossier(code, { ...opts, fetchImpl: internalFetch }),
+            })
+          } catch (error) {
+            if (isCorruptHoldingsError(error)) reason = 'holdings_unreadable'
+            throw error
+          }
+          const ok =
+            resolveConfirmCronOutcome(result)?.produced === true &&
+            !result.deferred &&
+            !result.failed &&
+            !result.stillT0 &&
+            result.results.some(
+              (row) => row.status === 'upgraded' || row.reason === 'already_confirmed'
+            )
+          if (!ok) reason = pickDailyFailureReason(result)
+          return ok
+        },
+        () => reason
+      )
+    }
     case 'daily-snapshot': {
       const { runSnapshotWorker } =
         await import('../../agent-bridge-standalone/workers/snapshot-worker.mjs')
@@ -281,7 +351,20 @@ export async function executeJob(job, ctx) {
       const { runMorningNoteWorker } =
         await import('../../agent-bridge-standalone/workers/morning-note-worker.mjs')
       const result = await runMorningNoteWorker({ now, logger, fetchImpl: internalFetch })
-      return !result.skipped && result.marketDate === day && result.status !== 'failed'
+      if (!result.skipped && result.status === 'failed') {
+        const ownerNote = result.portfolios?.me
+        const reasons = Array.isArray(ownerNote?.staleReasons)
+          ? ownerNote.staleReasons
+          : Array.isArray(result.staleReasons)
+            ? result.staleReasons
+            : []
+        if (reasons.includes('holdings_missing')) throw new Error('missing local holdings')
+        if (reasons.includes('holdings_unreadable'))
+          throw new Error('read failed: holdings_unreadable')
+        if (reasons.includes('close_prices_missing')) throw new Error('no close-price snapshot')
+        throw new Error(`morning-note failed: ${reasons[0] || 'unknown'}`)
+      }
+      return !result.skipped && result.marketDate === day
     }
     case 'holdings-price-index':
       return runHpi(ctx)

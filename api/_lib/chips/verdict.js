@@ -33,7 +33,7 @@
  * @typedef {{
  *   verdict: '集中' | '沉澱' | '背離' | '鬆動' | '觀察',
  *   tone: 'cta' | 'cta-soft' | 'negative' | 'iron',
- *   reason: string,              // 一行白話: 「法人連買 + 融資退場」
+ *   reason: string,              // 一行白話: 「法人 5 日買超 + 融資退場」
  *   isFallback: boolean,         // true 時前端標「推估結果」
  * }} ChipVerdict
  */
@@ -72,6 +72,13 @@ function clsBig(big) {
   if (big >= BIG_CONCENTRATION_PP) return 'concentrate'
   if (big <= BIG_LOOSEN_PP) return 'loosen'
   return 'flat'
+}
+
+function formatQuietChipReason(inst, margin) {
+  if (inst === 'buy') {
+    return margin === 'drop' ? '法人小買，融資減少' : '法人小買，融資沒有明顯動作'
+  }
+  return margin === 'drop' ? '法人沒有明顯動作，融資減少' : '法人和融資都沒有明顯動作'
 }
 
 const TONE_BY_VERDICT = {
@@ -214,7 +221,7 @@ export function computeChipVerdict(metrics) {
       return finalize({
         verdict: '集中',
         tone: TONE_BY_VERDICT['集中'],
-        reason: '法人連買 + ' + (big === 'concentrate' ? '大戶加碼' : '融資退場'),
+        reason: '法人 5 日買超 + ' + (big === 'concentrate' ? '大戶加碼' : '融資退場'),
         isFallback: false,
       })
     }
@@ -282,7 +289,7 @@ export function computeChipVerdict(metrics) {
       return finalize({
         verdict: '沉澱',
         tone: TONE_BY_VERDICT['沉澱'],
-        reason: '量縮整理，融資退場',
+        reason: formatQuietChipReason(inst, margin),
         isFallback: false,
       })
     }
@@ -297,7 +304,7 @@ export function computeChipVerdict(metrics) {
     return finalize({
       verdict: '集中',
       tone: TONE_BY_VERDICT['集中'],
-      reason: '法人連買，融資退場',
+      reason: '法人 5 日買超，融資退場',
       isFallback: !hasBig,
     })
   }
@@ -347,7 +354,7 @@ export function computeChipVerdict(metrics) {
     return finalize({
       verdict: '沉澱',
       tone: TONE_BY_VERDICT['沉澱'],
-      reason: '量縮整理，融資退場',
+      reason: formatQuietChipReason(inst, margin),
       isFallback: !hasBig,
     })
   }

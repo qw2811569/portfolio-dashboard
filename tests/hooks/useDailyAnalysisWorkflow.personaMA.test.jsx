@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const finmindAdapterMocks = vi.hoisted(() => ({
   fetchAdjustedPriceHistory: vi.fn(),
@@ -30,6 +30,11 @@ vi.mock('../../src/lib/personaEngine.js', async (importOriginal) => {
 
 import { useDailyAnalysisWorkflow } from '../../src/hooks/useDailyAnalysisWorkflow.js'
 import { PERSONA_MA_LOOKBACK_DAYS } from '../../src/lib/personaSignalWiring.js'
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-06-22T14:00:00+08:00'))
+})
 
 afterEach(() => {
   vi.useRealTimers()
@@ -71,7 +76,7 @@ function buildBrainResponse() {
     lessons: [],
     commonMistakes: [],
     stats: { hitRate: '0/0', totalAnalyses: 0 },
-    lastUpdate: '2026/06/21',
+    lastUpdate: '2026/06/22',
   })
 }
 
@@ -117,12 +122,26 @@ function createWorkflowOptions({ holdings, dossierByCode, setDailyReport }) {
     portfolioNotes: {},
     reversalConditions: {},
     reportRefreshMeta: {},
-    todayRefreshKey: '2026-06-21',
+    todayRefreshKey: '2026-06-22',
     dossierByCode,
     fetchStockDossierData: vi.fn(async () => ({})),
     getMarketQuotesForCodes: async () => ({
-      3013: { price: 75, yesterday: 80, change: -5, changePct: -6.25 },
-      6770: { price: 50, yesterday: 49, change: 1, changePct: 2.04 },
+      3013: {
+        price: 75,
+        yesterday: 80,
+        change: -5,
+        changePct: -6.25,
+        asOf: '2026-06-22',
+        fetchedAt: '2026-06-22T13:40:00+08:00',
+      },
+      6770: {
+        price: 50,
+        yesterday: 49,
+        change: 1,
+        changePct: 2.04,
+        asOf: '2026-06-22',
+        fetchedAt: '2026-06-22T13:40:00+08:00',
+      },
     }),
     resolveHoldingPrice: (holding) => holding.price,
     getHoldingUnrealizedPnl: (holding) => holding.pnl,
@@ -140,7 +159,7 @@ function createWorkflowOptions({ holdings, dossierByCode, setDailyReport }) {
     appendBrainValidationCases: (prev) => prev,
     normalizeHoldings: (rows) => rows,
     isClosedEvent: () => false,
-    toSlashDate: () => '2026/06/21',
+    toSlashDate: () => '2026/06/22',
     setDailyReport,
     setAnalysisHistory: vi.fn(),
     setStrategyBrain: vi.fn(),
@@ -201,7 +220,14 @@ describe('useDailyAnalysisWorkflow persona MA integration', () => {
       setDailyReport: vi.fn(),
     })
     options.getMarketQuotesForCodes = async () => ({
-      3013: { price: 75, yesterday: null, change: null, changePct: null },
+      3013: {
+        price: 75,
+        yesterday: null,
+        change: null,
+        changePct: null,
+        asOf: '2026-06-22',
+        fetchedAt: '2026-06-22T13:40:00+08:00',
+      },
     })
 
     const { result } = renderHook(() => useDailyAnalysisWorkflow(options))
@@ -267,14 +293,37 @@ describe('useDailyAnalysisWorkflow persona MA integration', () => {
       pct: -25,
       value: 75,
     }
+    const peerHolding = {
+      code: 6770,
+      name: '力積電',
+      cost: 100,
+      qty: 1,
+      price: 50,
+      pnl: -50,
+      pct: -50,
+      value: 50,
+    }
     const dossier = createDossier({ code: 3013, name: '欣興', price: 75 })
     delete dossier.position.price
     const options = createWorkflowOptions({
-      holdings: [holding],
-      dossierByCode: new Map([[3013, dossier]]),
+      holdings: [holding, peerHolding],
+      dossierByCode: new Map([
+        [3013, dossier],
+        [6770, createDossier({ code: 6770, name: '力積電', price: 50 })],
+      ]),
       setDailyReport: vi.fn(),
     })
-    options.getMarketQuotesForCodes = async () => ({})
+    // 3013 has no quote/position price; 6770 carries today's close so runDailyAnalysis passes the session-close gate.
+    options.getMarketQuotesForCodes = async () => ({
+      6770: {
+        price: 50,
+        yesterday: 49,
+        change: 1,
+        changePct: 2.04,
+        asOf: '2026-06-22',
+        fetchedAt: '2026-06-22T13:40:00+08:00',
+      },
+    })
 
     const { result } = renderHook(() => useDailyAnalysisWorkflow(options))
 

@@ -828,3 +828,18 @@ describe('QD header shadow isolation', () => {
     expect(props.portfolioHeadlineEnvelope).toBe(envelope)
   })
 })
+
+describe('composePortfolioPanelsContextInput clock forwarding', () => {
+  it('threads data.todayMarketClock into the panels context composer input', () => {
+    const todayMarketClock = { marketDate: '2026-12-29', minutes: 600, isWeekend: false }
+    const input = composePortfolioPanelsContextInput({
+      data: { todayMarketClock },
+      ui: {},
+      asyncState: {},
+      resources: {},
+      controls: {},
+      actions: {},
+    })
+    expect(input.todayMarketClock).toBe(todayMarketClock)
+  })
+})

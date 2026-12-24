@@ -25,6 +25,7 @@ import {
   isUsableDailyReport,
   selectLatestDailyReport,
 } from './dailyReportContract.js'
+import { isFixedFormatDailyReport } from './fixedClosingReport.js'
 import { resolveRuntimeDailyReport } from './dailyReportRuntimeSelection.js'
 
 export const DAILY_SURFACE_INTENT = Object.freeze({
@@ -302,7 +303,12 @@ function selectExportPdf(ctx) {
   // today's report. Today's runtime path still routes through the FULL
   // gate so live-in-progress reports never surface a half-finished PDF.
   const reportPrintableForPastArchive = isPastArchiveExport && isExportableDailyReport(report)
+  const reportPrintableForFixed =
+    isFixedFormatDailyReport(report) &&
+    isExportableDailyReport(report) &&
+    stagePolicyAllowsReady(report)
   const isPrintable =
+    reportPrintableForFixed ||
     (isFullUsableDailyReport(report) && stagePolicyAllowsReady(report)) ||
     reportPrintableForPastArchive
   const reportKey = reportDateKeyOf(report)

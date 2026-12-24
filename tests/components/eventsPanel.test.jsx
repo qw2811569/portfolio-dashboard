@@ -28,7 +28,7 @@ describe('components/EventsPanel', () => {
   it('shows the empty-state welcome card when no events are filtered in', () => {
     render(<EventsPanel {...buildProps()} />)
 
-    expect(screen.getByText('未來 30 天無重大事件')).toBeInTheDocument()
+    expect(screen.getByText('清單裡沒有事件')).toBeInTheDocument()
     expect(document.querySelector('[data-empty-state="events"]')).toBeTruthy()
   })
 
@@ -50,7 +50,7 @@ describe('components/EventsPanel', () => {
 
     render(<EventsPanel {...buildProps({ filteredEvents: events })} />)
 
-    expect(screen.queryByText('未來 30 天無重大事件')).not.toBeInTheDocument()
+    expect(screen.queryByText('清單裡沒有事件')).not.toBeInTheDocument()
     expect(screen.getByText('台積電法說會')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '補充結果' })).not.toBeInTheDocument()
   })
@@ -558,5 +558,298 @@ describe('components/EventsPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '展開資訊型' }))
     expect(screen.getByText('台積電紀念品領取提醒')).toBeInTheDocument()
     expect(screen.getByText('資訊備查')).toBeInTheDocument()
+  })
+
+  it('renders a single-line neutral notice only when one or more sources failed today', () => {
+    const { rerender } = render(
+      <EventsPanel
+        {...buildProps({
+          calendarSourceStatus: {
+            'dgbas-calendar': { status: 'ok', label: '主計總處' },
+            'mof-calendar': { status: 'failed', label: '財政部', reason: 'http_503' },
+            'finmind-dividend': {
+              status: 'failed',
+              label: 'FinMind 除權息',
+              failedCount: 1,
+              totalCount: 3,
+              reason: 'failed:1/3',
+            },
+            mops: {
+              status: 'not_checked',
+              label: 'MOPS 公告',
+              link: 'https://mops.twse.com.tw/mops/#/web/t100sb02_1',
+            },
+            'market-holidays': { status: 'ok', count: 2, uncoveredYears: [2028] },
+            'fsc-rss': { status: 'empty', label: '金管會' },
+          },
+          calendarAsOfDate: '2026-12-25',
+        })}
+      />
+    )
+
+    const notice = screen.getByTestId('events-source-status-notice')
+    expect(notice).toHaveAttribute('role', 'status')
+    expect(notice).toHaveTextContent(
+      '12/25 有來源沒抓到：財政部、FinMind 除權息（3 檔有 1 檔沒抓到），其餘事件照常顯示。'
+    )
+    expect(notice).toHaveTextContent('法說會、股東會沒有自動查，請看公開資訊觀測站。')
+    expect(notice).toHaveTextContent('2028 年的休市日還沒公布。')
+    expect(screen.getByRole('link', { name: '公開資訊觀測站' })).toHaveAttribute(
+      'href',
+      'https://mops.twse.com.tw/mops/#/web/t100sb02_1'
+    )
+    expect(notice.textContent).not.toMatch(/http_503|failed:1\/3|金管會|主計總處|今日部分來源/)
+
+    rerender(
+      <EventsPanel
+        {...buildProps({
+          calendarDailySnapshot: { status: 'missing', snapshotDate: null },
+        })}
+      />
+    )
+    expect(screen.getByTestId('events-source-status-notice')).toHaveTextContent(
+      '官方事件（除權息、CPI、央行、財政部）還沒收到，這裡只有固定行事曆。'
+    )
+
+    rerender(
+      <EventsPanel
+        {...buildProps({
+          calendarDailySnapshot: { status: 'stale', snapshotDate: '2026-12-16' },
+        })}
+      />
+    )
+    expect(screen.getByTestId('events-source-status-notice')).toHaveTextContent(
+      '官方事件只更新到 12/16。'
+    )
+
+    rerender(
+      <EventsPanel
+        {...buildProps({
+          calendarSourceStatus: {
+            'dgbas-calendar': { status: 'ok', label: '主計總處' },
+            'fsc-rss': { status: 'empty', label: '金管會' },
+          },
+        })}
+      />
+    )
+
+    expect(screen.queryByTestId('events-source-status-notice')).toBeNull()
+  })
+
+  it('shows 事件載入中 while loading and renders 月營收公布截止 on monthly revenue context block', () => {
+    const { rerender } = render(
+      <EventsPanel
+        {...buildProps({
+          filteredEvents: [],
+          calendarLoading: true,
+        })}
+      />
+    )
+    expect(screen.getByText('事件載入中')).toBeInTheDocument()
+    expect(screen.queryByText('清單裡沒有接下來 30 天的事件')).toBeNull()
+
+    rerender(
+      <EventsPanel
+        {...buildProps({
+          calendarLoading: false,
+          filteredEvents: [
+            {
+              id: 'rev-2027-01-11',
+              date: '2027-01-11',
+              eventDate: '2027-01-11',
+              type: 'revenue',
+              eventType: 'earnings',
+              source: 'auto-calendar',
+              title: '1/11 公布截止｜2026/12 月營收（遇假日順延）',
+              stocks: ['2330'],
+              status: 'pending',
+              pred: 'neutral',
+            },
+          ],
+        })}
+      />
+    )
+    expect(screen.getByText(/月營收公布截止/)).toBeInTheDocument()
+    expect(screen.queryByText(/財報 \/ 法說窗口/)).toBeNull()
+  })
+
+  it('aligns 資料狀態 badge/date with dailySnapshot and adapts missing notice when prior official events remain', () => {
+    const { rerender } = render(
+      <EventsPanel
+        {...buildProps({
+          calendarDailySnapshot: { status: 'fresh', snapshotDate: '2026-12-24' },
+          filteredEvents: [],
+        })}
+      />
+    )
+    expect(screen.getByText('最新')).toBeInTheDocument()
+    expect(screen.getByText('事件來源 截至 12/24')).toBeInTheDocument()
+
+    rerender(
+      <EventsPanel
+        {...buildProps({
+          calendarDailySnapshot: { status: 'stale', snapshotDate: '2026-12-22' },
+          filteredEvents: [],
+        })}
+      />
+    )
+    expect(screen.getByText('偏舊')).toBeInTheDocument()
+    expect(screen.getByText('事件來源 截至 12/22')).toBeInTheDocument()
+
+    rerender(
+      <EventsPanel
+        {...buildProps({
+          calendarDailySnapshot: { status: 'missing', snapshotDate: null },
+          filteredEvents: [],
+        })}
+      />
+    )
+    expect(screen.getByText('待補')).toBeInTheDocument()
+    expect(screen.queryByText(/事件來源 截至/)).toBeNull()
+    expect(screen.getByTestId('events-source-status-notice')).toHaveTextContent(
+      '官方事件（除權息、CPI、央行、財政部）還沒收到，這裡只有固定行事曆。'
+    )
+
+    rerender(
+      <EventsPanel
+        {...buildProps({
+          calendarDailySnapshot: { status: 'missing', snapshotDate: null },
+          filteredEvents: [
+            {
+              id: 'twse-ex-rights-2330-2026-12-28',
+              date: '2026-12-28',
+              eventDate: '2026-12-28',
+              source: 'twse-ex-rights',
+              eventType: 'ex-dividend',
+              recordType: 'event',
+              title: '台積電(2330) 除息',
+              sourceUpdatedAt: '2026-12-24T08:10:00.000Z',
+              stocks: ['2330'],
+            },
+          ],
+        })}
+      />
+    )
+    expect(screen.getByText('待補')).toBeInTheDocument()
+    expect(screen.queryByText(/事件來源 截至/)).toBeNull()
+    expect(screen.getByTestId('events-source-status-notice')).toHaveTextContent(
+      '官方事件這次沒收到，清單上的是 12/24 收到的。'
+    )
+  })
+
+  it('shows 事件載入中 before first fetch when holdings exist and never sticks on loading when holdings are empty', () => {
+    const { rerender } = render(
+      <EventsPanel {...buildProps({ holdingCodes: ['2330'], filteredEvents: [] })} />
+    )
+    expect(screen.getByText('事件載入中')).toBeInTheDocument()
+    expect(screen.queryByText('清單裡沒有接下來 30 天的事件')).toBeNull()
+
+    rerender(<EventsPanel {...buildProps({ holdingCodes: [], filteredEvents: [] })} />)
+    expect(screen.queryByText('事件載入中')).toBeNull()
+    expect(screen.getByText('清單裡沒有接下來 30 天的事件')).toBeInTheDocument()
+  })
+
+  it('uses factual empty-list copy when event-calendar fails and no events are cached', () => {
+    const { container } = render(
+      <EventsPanel
+        {...buildProps({
+          filteredEvents: [],
+          calendarSourceStatus: {
+            'event-calendar': { status: 'failed', label: '事件行事曆' },
+          },
+        })}
+      />
+    )
+
+    expect(screen.getByTestId('events-source-status-notice')).toHaveTextContent(
+      '有來源沒抓到：事件行事曆，其餘事件照常顯示。'
+    )
+    expect(screen.getByText('清單裡沒有接下來 30 天的事件')).toBeInTheDocument()
+    expect(screen.getByText('清單裡沒有事件')).toBeInTheDocument()
+    expect(container.textContent).not.toContain('無重大事件')
+  })
+
+  it('uses factual empty-list copy when a filter matches zero events', () => {
+    const { container } = render(
+      <EventsPanel
+        {...buildProps({
+          filterType: 'macro',
+          filteredEvents: [],
+          operatingContext: { activeEventCount: 12 },
+        })}
+      />
+    )
+
+    expect(screen.getByText('清單裡沒有接下來 30 天的事件')).toBeInTheDocument()
+    expect(screen.getByText('時間軸只顯示今天前後 30 天內的事件。')).toBeInTheDocument()
+    expect(screen.queryByText('事件清單仍有 12 件待查看')).toBeNull()
+    expect(screen.getByText('這個分類沒有事件。')).toBeInTheDocument()
+    expect(screen.queryByText('清單裡沒有事件')).toBeNull()
+    expect(screen.queryByText('產業')).toBeNull()
+    expect(screen.queryByText('技術')).toBeNull()
+    expect(container.textContent).not.toContain('無重大事件')
+  })
+
+  it('uses honest loading copy and omits empty-list card while calendarLoading is true', () => {
+    render(<EventsPanel {...buildProps({ filteredEvents: [], calendarLoading: true })} />)
+
+    expect(screen.getByText('事件載入中')).toBeInTheDocument()
+    expect(screen.getByText('正在讀取行事曆與公告資料。')).toBeInTheDocument()
+    expect(screen.queryByText('清單裡沒有事件')).toBeNull()
+  })
+
+  it('omits 其餘事件照常顯示 when dailySnapshot is missing and a live source also failed', () => {
+    render(
+      <EventsPanel
+        {...buildProps({
+          filteredEvents: [],
+          calendarDailySnapshot: { status: 'missing', snapshotDate: null },
+          calendarSourceStatus: {
+            'finmind-news': { status: 'failed', label: 'FinMind 新聞' },
+          },
+        })}
+      />
+    )
+
+    const notice = screen.getByTestId('events-source-status-notice')
+    expect(notice).toHaveTextContent('有來源沒抓到：FinMind 新聞。')
+    expect(notice.textContent).not.toContain('其餘事件照常顯示')
+  })
+
+  it('C-fix-14 item 5: renders unchecked dividend holdings notice when N > 0 and omits it when N === 0', () => {
+    const { rerender } = render(
+      <EventsPanel
+        {...buildProps({
+          filteredEvents: [],
+          calendarUncheckedDividendCodes: ['0050', '9901'],
+        })}
+      />
+    )
+    expect(screen.getByTestId('events-source-status-notice')).toHaveTextContent(
+      '有 2 檔還沒查除權息（含 ETF）。'
+    )
+
+    rerender(
+      <EventsPanel
+        {...buildProps({
+          filteredEvents: [],
+          calendarUncheckedDividendCodes: [],
+        })}
+      />
+    )
+    expect(screen.queryByTestId('events-source-status-notice')).toBeNull()
+  })
+
+  it('C-fix-15 item 5: treats filterType="all" as unfiltered empty state instead of filtered category empty copy', () => {
+    render(
+      <EventsPanel
+        {...buildProps({
+          filterType: 'all',
+          filteredEvents: [],
+        })}
+      />
+    )
+    expect(screen.getByText('清單裡沒有事件')).toBeInTheDocument()
+    expect(screen.queryByText('這個分類沒有事件。')).toBeNull()
   })
 })

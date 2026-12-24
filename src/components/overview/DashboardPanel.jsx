@@ -45,6 +45,7 @@ import {
   StaleBadge,
   UpstreamHealthBanner,
 } from '../common'
+import { isFixedMarketNote } from '../../lib/fixedMarketNote.js'
 import { MorningNoteSection } from '../reports/MorningNoteSection.jsx'
 import { EmptyState } from '../common/EmptyState.jsx'
 import { TodayPriorityList } from './TodayPriorityList.jsx'
@@ -445,6 +446,7 @@ function TodayPnlHero({
   lastTradingDay = null,
   asOfIsFallback = false,
   asOfUpdateAvailability = 'available',
+  stopLossQuotesStale = false,
   // Phase 6.5 R3 #6 (Charter P2 F-5, Claude R2 CC-2 upgrade P2 → P1):
   // canvas `project/v2/hero.jsx:153-156` ships TWO action buttons after
   // the NextLine grid ("現在開始復盤 →" primary + "先看 [risk-code] 細節"
@@ -625,7 +627,7 @@ function TodayPnlHero({
   // With a partial number on screen, the coverage line beside it says what is missing.
   const portfolioIncompleteNote =
     todayPnlCoverageIncomplete && !todayPnlHasUsableNumber
-      ? `${quoteDayWord(todayPnlDay, '今日')}報酬資料不全（${todayPnlCoverageCoveredCount}/${todayPnlCoverageExpectedCount} 檔取得收盤價，${todayPnlCoverageMissingCount} 檔未取得），暫不計算整組${quoteDayWord(todayPnlDay, '今日')}報酬。`
+      ? `${quoteDayWord(todayPnlDay, '今日')}報酬資料不全（${todayPnlCoverageCoveredCount}/${todayPnlCoverageExpectedCount} 檔取得${cumulativeAggregate.isIntraday ? '盤中報價' : '收盤價'}，${todayPnlCoverageMissingCount} 檔未取得），暫不計算整組${quoteDayWord(todayPnlDay, '今日')}報酬。`
       : ''
   const engineHeadline = useMemo(
     () =>
@@ -726,7 +728,9 @@ function TodayPnlHero({
         : '這個組合只看合計，不列個股。'
   const riskLineBody = !holdingsReadConfirmed
     ? '目前無法確認持倉，先別據此判斷風險。'
-    : buildDashboardRiskLine(effectiveMetricHoldings(holdings))
+    : stopLossQuotesStale
+      ? '今天收盤價尚未取得，暫不判斷停損與虧損風險。'
+      : buildDashboardRiskLine(effectiveMetricHoldings(holdings))
 
   const handleSpotlightMove = (event) => {
     const host = event.currentTarget
@@ -1046,6 +1050,7 @@ function TodayPnlHero({
               : cumulativeAggregate.quotableCount,
             resolvedTradingDay,
             isFallback: asOfIsFallback,
+            isIntraday: cumulativeAggregate.isIntraday,
           })
       ),
       pullquoteText &&
@@ -1496,6 +1501,15 @@ function hasMorningNoteText(note) {
   if ([note?.headline, note?.summary, note?.lead].some((text) => String(text || '').trim())) {
     return true
   }
+  if (
+    Array.isArray(note?.focusPoints) &&
+    note.focusPoints.some((point) =>
+      String(typeof point === 'string' ? point : point?.text || point?.title || '').trim()
+    )
+  ) {
+    return true
+  }
+  if (Array.isArray(note?.blocks) && note.blocks.length > 0) return true
   return Object.values(note?.sections || {}).some((rows) => Array.isArray(rows) && rows.length > 0)
 }
 
@@ -1849,6 +1863,7 @@ export function DashboardPanel({
   resolvedTradingDay = null,
   asOfIsFallback = false,
   asOfUpdateAvailability = 'available',
+  stopLossQuotesStale = false,
   holdingsResolvedTradingDay = null,
   holdingsDailyReportIsFallback = false,
   todayTotalPnl = 0,
@@ -1993,7 +2008,11 @@ export function DashboardPanel({
     visibleDailyReport?.marketDate || visibleDailyReport?.displayDate || visibleDailyReport?.date
   )
   const insightIsOld = !insightDay || isOlderThanTradingDay(insightDay, lastTradingDay)
-  const morningNoteDay = toMarketDateString(morningNote?.resolvedTradingDay || morningNote?.date)
+  const morningNoteDay = toMarketDateString(
+    morningNote?.resolvedTradingDay || morningNote?.marketDate || morningNote?.date
+  )
+  const morningNoteDisplayDay =
+    (isFixedMarketNote(morningNote) && toMarketDateString(morningNote?.dataDate)) || morningNoteDay
   const morningNoteIsOld = morningNoteDay
     ? isOlderThanTradingDay(morningNoteDay, lastTradingDay)
     : hasMorningNoteText(morningNote)
@@ -2137,6 +2156,7 @@ export function DashboardPanel({
       lastTradingDay,
       asOfIsFallback: heroAsOfIsFallback,
       asOfUpdateAvailability,
+      stopLossQuotesStale,
       onNavigate,
       // B-019 R3 (Codex R2 P1 follow-up): plumb viewMode so the
       // hero can suppress per-stock pullquote + risk line in
@@ -2226,7 +2246,7 @@ export function DashboardPanel({
         hasMorningNoteText(morningNote) &&
         h(
           OldGeneratedText,
-          { testId: 'dashboard-morning-note-old', label: '晨報', day: morningNoteDay },
+          { testId: 'dashboard-morning-note-old', label: '晨報', day: morningNoteDisplayDay },
           h(MorningNoteSection, { morningNote, viewMode })
         )
     )

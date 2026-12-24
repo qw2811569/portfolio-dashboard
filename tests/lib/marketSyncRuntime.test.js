@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildTwseBatchQueries,
   collectTrackedCodes,
+  collectWarrantCodes,
   extractQuotesFromTwsePayload,
   normalizeTrackedCodes,
 } from '../../src/lib/marketSyncRuntime.js'
@@ -192,5 +193,36 @@ describe('lib/marketSyncRuntime', () => {
     )
     expect(valuation.quotedCount).toBe(0)
     expect(valuation.today.todayTotalPnl).toBeNull()
+  })
+
+  it('excludes cash holdings from collectTrackedCodes and identifies warrants by type/name in collectWarrantCodes (D1/D3)', () => {
+    const liveState = {
+      holdings: [
+        { code: '2330', name: '台積電', type: '股票' },
+        { code: 'CASH', name: '現金', type: '現金' },
+        { code: '099901', name: '示範權證01', type: '權證' },
+        { code: '701234', name: '加百裕國票58購01', type: '股票' },
+        { code: '030001', name: '普通假股甲', type: '股票' },
+      ],
+      watchlist: [{ code: '041234', name: '聯發科凱基58認售', type: '股票' }],
+      newsEvents: [],
+    }
+    const baseArgs = {
+      portfolios: [{ id: 'me' }],
+      currentActivePortfolioId: 'me',
+      currentViewMode: 'portfolio',
+      liveState,
+      readStorageValue: () => null,
+      pfKey: (pid, suffix) => `pf-${pid}-${suffix}`,
+      portfolioAliasToSuffix: {
+        holdings: 'holdings-v2',
+        watchlist: 'watchlist-v1',
+        newsEvents: 'news-events-v1',
+      },
+      getEventStockCodes: () => [],
+      portfolioViewMode: 'portfolio',
+    }
+    expect(collectTrackedCodes(baseArgs)).not.toContain('CASH')
+    expect(collectWarrantCodes(baseArgs).sort()).toEqual(['041234', '099901', '701234'])
   })
 })

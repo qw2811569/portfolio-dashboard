@@ -1,4 +1,5 @@
 import { FINMIND_MAINTENANCE_REASON, buildFinmindFailureRows } from './finmindHistory.js'
+import { isFixedFormatDailyReport } from './fixedClosingReport.js'
 import { readStockSignalConvictionGateState } from './stockSignalContract.js'
 import { toNullableNumber } from './numericUtils.js'
 import { formatTaipeiMonthDayClock } from './datetime.js'
@@ -314,6 +315,7 @@ export function resolveDailyAccuracyGate({
   autoConfirmState = null,
 } = {}) {
   if (!report || typeof report !== 'object') return null
+  if (isFixedFormatDailyReport(report)) return null
 
   const insight = toText(report.aiInsight)
   const error = report.aiError

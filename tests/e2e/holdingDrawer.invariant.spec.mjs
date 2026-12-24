@@ -1140,7 +1140,7 @@ test('shareholding section renders with data-state=empty when flow data absent',
     const section = page.getByTestId('holding-drawer-shareholding-empty')
     await expect(section).toBeVisible()
     await expect(section).toHaveAttribute('data-state', 'empty')
-    await expect(section).toContainText('尚無外資持股資料')
+    await expect(section).toContainText('這一檔沒有外資持股資料')
     await expect(page.getByTestId('holding-drawer-shareholding-flow')).toHaveCount(0)
     expect([...state.consoleErrors, ...state.pageErrors, ...state.responseErrors]).toEqual([])
   } finally {

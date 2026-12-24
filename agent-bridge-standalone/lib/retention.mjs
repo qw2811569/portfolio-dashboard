@@ -8,6 +8,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { parseRetentionDays } from '../../api/_lib/retention-days.js'
 
 export const DEFAULT_DISPATCH_RETENTION_DAYS = 90
 export const DEFAULT_DISPATCH_RETENTION_MIN_KEEP = 100
@@ -34,8 +35,7 @@ export function safeFileName(value) {
  * @param {number} fallback
  */
 export function readPositiveInteger(value, fallback) {
-  const parsed = Number(value)
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback
+  return parseRetentionDays(value, fallback, { allowZero: false, integer: true })
 }
 
 /**

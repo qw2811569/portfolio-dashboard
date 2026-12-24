@@ -123,6 +123,7 @@ function normalizeFlatEventPortfolio(event = {}, portfolioById = new Map()) {
 
 function addRecord(records, seen, event, portfolio) {
   if (!event || typeof event !== 'object' || !portfolio?.id) return
+  if (event?.recordType === 'news') return
   const stockDescriptors = extractStockDescriptors(event)
   const stockCodes = stockDescriptors.map((item) => item.code)
   if (stockCodes.length === 0) return

@@ -46,7 +46,7 @@ function revokeUploadPreview(upload) {
 
 /** @param {Record<string, any>} options */
 export function useTradeCaptureRuntime({
-  portfolioId = 'me',
+  portfolioId,
   holdings = [],
   tradeLog = [],
   marketQuotes = null,
@@ -478,6 +478,11 @@ export function useTradeCaptureRuntime({
   const finalizeTradeSubmit = useCallback(
     async (memoAnswers) => {
       if (!activeUpload?.parsed?.trades?.length || submittingTradeRef.current) return
+      const normalizedPortfolioId = String(portfolioId || '').trim()
+      if (!normalizedPortfolioId) {
+        flashSaved?.('不知道要記到哪個組合，這筆沒有記')
+        return
+      }
       submittingTradeRef.current = true
       setSubmittingTrade(true)
       // #1387: the next holdings are computed from the holdings on screen now; a backup
@@ -561,6 +566,7 @@ export function useTradeCaptureRuntime({
       marketQuotes,
       memoQuestions,
       persistTradeAudit,
+      portfolioId,
       removeUpload,
       setHoldings,
       setTradeLog,

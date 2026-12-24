@@ -4,11 +4,12 @@ export const WATCHLIST_REFERENCE_UNAVAILABLE = '報價未取得'
 
 const DECIMAL_NUMBER_STRING = /^-?\d+(?:\.\d+)?$/
 
-/** @typedef {'market' | 'manual' | 'missing'} WatchlistPriceSource */
+/** @typedef {'market' | 'intraday' | 'manual' | 'missing'} WatchlistPriceSource */
 
 /** @type {Readonly<Record<WatchlistPriceSource, string>>} */
 const WATCHLIST_PRICE_SOURCE_LABELS = Object.freeze({
   market: '收盤價',
+  intraday: '盤中價',
   manual: '手動參考價',
   missing: WATCHLIST_REFERENCE_UNAVAILABLE,
 })
@@ -41,12 +42,17 @@ function toPositiveNumber(value) {
  * @param {{
  *   currentPrice?: unknown,
  *   priceSource?: unknown,
+ *   isIntraday?: unknown,
  * } | null | undefined} canonicalRow
  * @returns {WatchlistPriceSource}
  */
 export function resolveWatchlistPriceSource(canonicalRow) {
   if (toPositiveNumber(canonicalRow?.currentPrice) <= 0) return 'missing'
-  return canonicalRow?.priceSource === 'market' ? 'market' : 'manual'
+  if (canonicalRow?.priceSource === 'intraday') return 'intraday'
+  if (canonicalRow?.priceSource === 'market') {
+    return canonicalRow?.isIntraday === true ? 'intraday' : 'market'
+  }
+  return 'manual'
 }
 
 /**
@@ -57,7 +63,7 @@ export function resolveWatchlistPriceSource(canonicalRow) {
  * @returns {string}
  */
 export function getWatchlistPriceSourceLabel(priceSource) {
-  if (priceSource === 'market' || priceSource === 'manual') {
+  if (priceSource === 'market' || priceSource === 'intraday' || priceSource === 'manual') {
     return WATCHLIST_PRICE_SOURCE_LABELS[priceSource]
   }
   return WATCHLIST_PRICE_SOURCE_LABELS.missing
@@ -71,6 +77,7 @@ export function getWatchlistPriceSourceLabel(priceSource) {
  *   currentPrice?: unknown,
  *   asOf?: unknown,
  *   priceSource?: unknown,
+ *   isIntraday?: unknown,
  * } | null | undefined} canonicalRow
  * @returns {string}
  */
@@ -85,7 +92,7 @@ export function formatWatchlistReferenceSegment(canonicalRow) {
 
   // A market-sourced row without a usable price is an unavailable quote, not a
   // 收盤價0 claim: the source flag alone must never assert a price we lack.
-  if (priceSource === 'market') {
+  if (priceSource === 'market' || priceSource === 'intraday') {
     return `${priceLabel}${currentPrice}（截至 ${asOf}）`
   }
   if (priceSource === 'manual') {

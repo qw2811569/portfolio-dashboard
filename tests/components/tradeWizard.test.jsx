@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { createReportStorage } from '../support/dailyReportStorage.mjs'
 import TradeWizard from '../../src/components/trade/TradeWizard.jsx'
 import TradeWizardStep2Parse from '../../src/components/trade/TradeWizardStep2Parse.jsx'
 import TradeWizardStep3Preview from '../../src/components/trade/TradeWizardStep3Preview.jsx'
@@ -12,13 +13,29 @@ import {
   TRADE_BLOCK_REASON_HUMAN,
   TRADE_BLOCK_REASON_UNCONFIRMED,
 } from '../../src/components/trade/tradeMessages.js'
+import {
+  __resetHoldingsCloudSyncRuntimeForTests,
+  publishHoldingsCloudSyncStatus,
+  registerHoldingsCloudSaveRuntime,
+} from '../../src/lib/holdingsSync.js'
 
 const callAiImage = vi.fn()
+const tradeApplyMockState = vi.hoisted(() => ({ persistTradeApplyImpl: null }))
 vi.mock('../../api/_lib/ai-provider.js', async (importActual) => ({
   ...(await importActual()),
   callAiImage: (...args) => callAiImage(...args),
   ensureAiConfigured: () => ({ provider: 'anthropic' }),
 }))
+vi.mock('../../src/lib/tradeApply.js', async (importActual) => {
+  const actual = await importActual()
+  return {
+    ...actual,
+    persistTradeApply: (...args) =>
+      tradeApplyMockState.persistTradeApplyImpl
+        ? tradeApplyMockState.persistTradeApplyImpl(...args)
+        : actual.persistTradeApply(...args),
+  }
+})
 
 // These cases exercise an already-acknowledged wizard. A fixed calendar date
 // silently turns into an expired acknowledgement once the 90-day window passes.
@@ -66,6 +83,7 @@ function checkRowsAndPreview() {
 
 describe('components/TradeWizard', () => {
   beforeEach(() => {
+    __resetHoldingsCloudSyncRuntimeForTests()
     window.localStorage.clear()
     window.localStorage.getItem?.mockClear?.()
     window.localStorage.setItem?.mockClear?.()
@@ -75,6 +93,8 @@ describe('components/TradeWizard', () => {
   })
 
   afterEach(() => {
+    tradeApplyMockState.persistTradeApplyImpl = null
+    __resetHoldingsCloudSyncRuntimeForTests()
     vi.useRealTimers()
     vi.unstubAllGlobals()
     delete window.__designState
@@ -1014,6 +1034,54 @@ describe('components/TradeWizard', () => {
       '日誌與部位都同步好了'
     )
     expect(document.querySelector('[data-testid="trade-audit-unsaved"]')).toBeNull()
+  })
+
+  it('C-fix-11 Item 2: Step 4 reflects real cloud sync status and exposes retry when failed', () => {
+    __resetHoldingsCloudSyncRuntimeForTests()
+    const retry = vi.fn()
+    const unregister = registerHoldingsCloudSaveRuntime('me', { cloudEnabled: true, retry })
+    try {
+      publishHoldingsCloudSyncStatus('me', 'saving')
+      const { rerender } = render(
+        <TradeWizardStep4Apply
+          portfolioId="me"
+          result={{ entries: [{ code: '9901' }], applied: true, auditSaved: true }}
+          onReset={vi.fn()}
+        />
+      )
+      expect(screen.getByTestId('trade-wizard-applied')).toHaveTextContent(
+        '已記在這台，正在送到主機…'
+      )
+
+      act(() => publishHoldingsCloudSyncStatus('me', 'failed'))
+      expect(screen.getByTestId('trade-wizard-applied')).toHaveTextContent(
+        '只記在這台，還沒送到主機。'
+      )
+      expect(screen.getByTestId('trade-wizard-applied')).not.toHaveTextContent('同步好了')
+      fireEvent.click(screen.getByTestId('trade-sync-retry-btn'))
+      expect(retry).toHaveBeenCalledTimes(1)
+
+      act(() => publishHoldingsCloudSyncStatus('me', 'blocked'))
+      expect(screen.getByTestId('trade-wizard-applied')).toHaveTextContent(
+        '主機先擋下來了，請看上面的提示。'
+      )
+
+      act(() => publishHoldingsCloudSyncStatus('me', 'local-only'))
+      expect(screen.getByTestId('trade-wizard-applied')).toHaveTextContent('日誌與部位已記在這台。')
+
+      act(() => publishHoldingsCloudSyncStatus('me', 'saved'))
+      rerender(
+        <TradeWizardStep4Apply
+          portfolioId="me"
+          result={{ entries: [{ code: '9901' }], applied: true, auditSaved: true }}
+          onReset={vi.fn()}
+        />
+      )
+      expect(screen.getByTestId('trade-wizard-applied')).toHaveTextContent('日誌與部位都同步好了。')
+    } finally {
+      unregister()
+      __resetHoldingsCloudSyncRuntimeForTests()
+    }
   })
 
   it('disables Step 3 confirm when a defensive block reason is present', () => {
@@ -2134,6 +2202,335 @@ describe('components/TradeWizard', () => {
       expect(screen.getByTestId('trade-confirm-filtered-btn')).toHaveTextContent(
         '確認排除 1 筆並重新預覽'
       )
+    })
+
+    it('scrolls the step stage into view once on every step transition and never on initial mount', async () => {
+      const originalScrollIntoView = Element.prototype.scrollIntoView
+      const scrollSpy = vi.fn()
+      Element.prototype.scrollIntoView = scrollSpy
+      try {
+        render(<PD63Host />)
+        // Initial mount on step 1 must not scroll.
+        expect(scrollSpy).toHaveBeenCalledTimes(0)
+
+        // Step 1 -> 2 (parse)
+        parseText('2026/12/23 買進 2330 台積電 1000股 950元')
+        expect(scrollSpy).toHaveBeenCalledTimes(1)
+
+        // Step 2 -> 3 (preview)
+        checkRowsAndPreview()
+        expect(scrollSpy).toHaveBeenCalledTimes(2)
+
+        // Step 3 -> 4 (apply)
+        fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+        await screen.findByTestId('trade-wizard-applied')
+        expect(scrollSpy).toHaveBeenCalledTimes(3)
+
+        // Step 4 -> 1 (reset)
+        fireEvent.click(screen.getByRole('button', { name: /再上傳一筆/ }))
+        expect(scrollSpy).toHaveBeenCalledTimes(4)
+      } finally {
+        Element.prototype.scrollIntoView = originalScrollIntoView
+      }
+    })
+  })
+
+  describe('C-fix-16 portfolio isolation', () => {
+    it('blocks apply and writes nothing when portfolioId is omitted', async () => {
+      vi.stubGlobal('localStorage', createReportStorage())
+      const seededHoldings = JSON.stringify([
+        { code: '2330', name: '台積電', qty: 2000, cost: 900 },
+      ])
+      const seededLog = JSON.stringify([{ id: 'owner-log-1', code: '2330' }])
+      window.localStorage.setItem('pf-me-holdings-v2', seededHoldings)
+      window.localStorage.setItem('pf-me-log-v2', seededLog)
+      expect(window.localStorage.getItem('pf-me-holdings-v2')).toBe(seededHoldings)
+      expect(window.localStorage.getItem('pf-me-log-v2')).toBe(seededLog)
+      const before = window.localStorage.getItem('pf-me-holdings-v2')
+      const beforeLog = window.localStorage.getItem('pf-me-log-v2')
+      render(
+        <TradeWizard
+          holdings={[]}
+          tradeLog={[]}
+          setHoldings={vi.fn()}
+          setTradeLog={vi.fn()}
+          toSlashDate={() => '2026/12/24'}
+          disclaimerAckedAt={ACKED_AT}
+        />
+      )
+      fireEvent.change(screen.getByTestId('manual-trade-code-input'), { target: { value: '9901' } })
+      fireEvent.change(screen.getByTestId('manual-trade-name-input'), {
+        target: { value: '測試甲' },
+      })
+      fireEvent.change(screen.getByTestId('manual-trade-date-input'), {
+        target: { value: '2026-12-24' },
+      })
+      fireEvent.change(screen.getByTestId('manual-trade-qty-input'), { target: { value: '1' } })
+      fireEvent.change(screen.getByTestId('manual-trade-price-input'), { target: { value: '50' } })
+      fireEvent.click(screen.getByTestId('manual-trade-submit-btn'))
+      expect(screen.getByTestId('trade-parse-results')).toBeInTheDocument()
+      checkRowsAndPreview()
+      expect(screen.getByTestId('trade-preview-panel')).toBeInTheDocument()
+      fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+
+      expect(await screen.findByTestId('trade-wizard-error')).toHaveTextContent(
+        '不知道要記到哪個組合，這筆沒有記'
+      )
+      expect(window.localStorage.getItem('pf-me-holdings-v2')).toBe(before)
+      expect(window.localStorage.getItem('pf-me-log-v2')).toBe(beforeLog)
+    })
+
+    it('clears an in-progress draft and prompts re-entry when portfolioId switches mid-wizard', () => {
+      const setHoldings = vi.fn()
+      const setTradeLog = vi.fn()
+      const props = {
+        holdings: [],
+        tradeLog: [],
+        setHoldings,
+        setTradeLog,
+        toSlashDate: () => '2026/12/24',
+        disclaimerAckedAt: ACKED_AT,
+      }
+      const { rerender } = render(<TradeWizard portfolioId="me" {...props} />)
+      fireEvent.change(screen.getByTestId('manual-trade-code-input'), { target: { value: '9901' } })
+      fireEvent.change(screen.getByTestId('manual-trade-name-input'), {
+        target: { value: '測試甲' },
+      })
+      fireEvent.change(screen.getByTestId('manual-trade-date-input'), {
+        target: { value: '2026-12-24' },
+      })
+      fireEvent.change(screen.getByTestId('manual-trade-qty-input'), { target: { value: '1' } })
+      fireEvent.change(screen.getByTestId('manual-trade-price-input'), { target: { value: '50' } })
+      fireEvent.click(screen.getByTestId('manual-trade-submit-btn'))
+      expect(screen.getByTestId('trade-parse-results')).toBeInTheDocument()
+
+      rerender(<TradeWizard portfolioId="demoinsider" {...props} />)
+      expect(screen.getByTestId('trade-wizard-error')).toHaveTextContent(
+        '已切換組合，剛才填到一半的交易已清空，請重新填單。'
+      )
+      expect(document.querySelector('[data-trade-step="upload"]')).toBeTruthy()
+      expect(setHoldings).not.toHaveBeenCalled()
+      expect(setTradeLog).not.toHaveBeenCalled()
+    })
+
+    it('shows local-only copy and hides retry for non-owner Step 4', () => {
+      publishHoldingsCloudSyncStatus('demoinsider', 'failed')
+      render(
+        <TradeWizardStep4Apply
+          portfolioId="demoinsider"
+          result={{ entries: [{ code: '2330' }], applied: true, auditSaved: true }}
+          onReset={vi.fn()}
+        />
+      )
+      expect(screen.getByTestId('trade-wizard-applied')).toHaveTextContent(
+        '已記在這台。這個組合不會存到主機，換裝置看不到。'
+      )
+      expect(screen.getByTestId('trade-wizard-applied')).not.toHaveTextContent('正在送到主機')
+      expect(screen.queryByTestId('trade-sync-retry-btn')).toBeNull()
+    })
+
+    it('C-fix-16 minor 1: Step 4 replaces blocked copy after adopt or overwrite completes', () => {
+      __resetHoldingsCloudSyncRuntimeForTests()
+      try {
+        publishHoldingsCloudSyncStatus('me', 'adopted')
+        const { rerender } = render(
+          <TradeWizardStep4Apply
+            portfolioId="me"
+            result={{ entries: [{ code: '2330' }], applied: true, auditSaved: true }}
+            onReset={vi.fn()}
+          />
+        )
+        expect(screen.getByTestId('trade-wizard-applied')).toHaveTextContent('已改回主機的持股。')
+        expect(screen.getByTestId('trade-wizard-applied')).not.toHaveTextContent('主機先擋下來了')
+
+        act(() => publishHoldingsCloudSyncStatus('me', 'saved'))
+        rerender(
+          <TradeWizardStep4Apply
+            portfolioId="me"
+            result={{ entries: [{ code: '2330' }], applied: true, auditSaved: true }}
+            onReset={vi.fn()}
+          />
+        )
+        expect(screen.getByTestId('trade-wizard-applied')).toHaveTextContent(
+          '日誌與部位都同步好了。'
+        )
+        expect(screen.getByTestId('trade-wizard-applied')).not.toHaveTextContent('主機先擋下來了')
+      } finally {
+        __resetHoldingsCloudSyncRuntimeForTests()
+      }
+    })
+  })
+
+  describe('C-fix-17 item 1: switching portfolio while trade apply is in flight', () => {
+    const fillManualBuy = ({ code, name, qty, price }) => {
+      fireEvent.change(screen.getByTestId('manual-trade-code-input'), { target: { value: code } })
+      fireEvent.change(screen.getByTestId('manual-trade-name-input'), { target: { value: name } })
+      fireEvent.change(screen.getByTestId('manual-trade-date-input'), {
+        target: { value: '2026-12-24' },
+      })
+      fireEvent.change(screen.getByTestId('manual-trade-qty-input'), { target: { value: qty } })
+      fireEvent.change(screen.getByTestId('manual-trade-price-input'), { target: { value: price } })
+      fireEvent.click(screen.getByTestId('manual-trade-submit-btn'))
+      expect(screen.getByTestId('trade-parse-results')).toBeInTheDocument()
+      checkRowsAndPreview()
+      expect(screen.getByTestId('trade-preview-panel')).toBeInTheDocument()
+    }
+
+    it('keeps second portfolio editable, avoids duplicate re-entry prompt, and reports pre-switch success without showing Step 4 on the new portfolio', async () => {
+      vi.stubGlobal('localStorage', createReportStorage())
+      const ownerHoldings = JSON.stringify([{ code: '2330', name: '台積電', qty: 1000, cost: 900 }])
+      const demoHoldings = JSON.stringify([{ code: '2317', name: '鴻海', qty: 1000, cost: 150 }])
+      window.localStorage.setItem('pf-me-holdings-v2', ownerHoldings)
+      window.localStorage.setItem('pf-me-log-v2', JSON.stringify([]))
+      window.localStorage.setItem('pf-demoinsider-holdings-v2', demoHoldings)
+      window.localStorage.setItem('pf-demoinsider-log-v2', JSON.stringify([]))
+      expect(window.localStorage.getItem('pf-me-holdings-v2')).toBe(ownerHoldings)
+      expect(window.localStorage.getItem('pf-demoinsider-holdings-v2')).toBe(demoHoldings)
+
+      const audit = createDeferredAuditResponse()
+      global.fetch = vi.fn(() => audit.promise)
+      const flashSaved = vi.fn()
+      const setMeHoldings = vi.fn()
+      const setMeTradeLog = vi.fn()
+      const setDemoHoldings = vi.fn()
+      const setDemoTradeLog = vi.fn()
+      const common = {
+        toSlashDate: () => '2026/12/24',
+        disclaimerAckedAt: ACKED_AT,
+        flashSaved,
+      }
+
+      const { rerender } = render(
+        <TradeWizard
+          portfolioId="me"
+          holdings={JSON.parse(ownerHoldings)}
+          tradeLog={[]}
+          setHoldings={setMeHoldings}
+          setTradeLog={setMeTradeLog}
+          {...common}
+        />
+      )
+      fillManualBuy({ code: '9901', name: '測試甲', qty: '1000', price: '50' })
+      fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+
+      rerender(
+        <TradeWizard
+          portfolioId="demoinsider"
+          holdings={JSON.parse(demoHoldings)}
+          tradeLog={[]}
+          setHoldings={setDemoHoldings}
+          setTradeLog={setDemoTradeLog}
+          {...common}
+        />
+      )
+
+      const duringNotice = screen.getByTestId('trade-wizard-error').textContent
+      expect(duringNotice).toContain('不用重填')
+      expect(duringNotice).not.toContain('重新填單')
+
+      fillManualBuy({ code: '2330', name: '台積電', qty: '1000', price: '960' })
+      expect(screen.getByTestId('trade-confirm-btn')).not.toBeDisabled()
+
+      await act(async () => {
+        audit.resolveAudit()
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+
+      expect(screen.queryByTestId('trade-wizard-applied')).toBeNull()
+      expect(screen.getByTestId('trade-preview-panel')).toBeInTheDocument()
+      expect(screen.getByTestId('trade-wizard-error')).toHaveTextContent(
+        '剛才那 1 筆已記進換組合前的那個組合，不用重填。'
+      )
+      expect(flashSaved).toHaveBeenCalledWith(
+        expect.stringContaining('換組合前的那個組合'),
+        expect.any(Number)
+      )
+      expect(JSON.parse(window.localStorage.getItem('pf-me-log-v2'))).toHaveLength(1)
+      expect(window.localStorage.getItem('pf-demoinsider-holdings-v2')).toBe(demoHoldings)
+      expect(JSON.parse(window.localStorage.getItem('pf-demoinsider-log-v2'))).toHaveLength(0)
+      expect(setDemoHoldings).not.toHaveBeenCalled()
+      expect(setDemoTradeLog).not.toHaveBeenCalled()
+    })
+
+    it('shows Step 4 normally when switching A -> B -> A before the audit resolves', async () => {
+      vi.stubGlobal('localStorage', createReportStorage())
+      const ownerHoldings = JSON.stringify([{ code: '2330', name: '台積電', qty: 1000, cost: 900 }])
+      window.localStorage.setItem('pf-me-holdings-v2', ownerHoldings)
+      window.localStorage.setItem('pf-me-log-v2', JSON.stringify([]))
+      expect(window.localStorage.getItem('pf-me-holdings-v2')).toBe(ownerHoldings)
+
+      const audit = createDeferredAuditResponse()
+      global.fetch = vi.fn(() => audit.promise)
+      const common = {
+        holdings: JSON.parse(ownerHoldings),
+        tradeLog: [],
+        setHoldings: vi.fn(),
+        setTradeLog: vi.fn(),
+        toSlashDate: () => '2026/12/24',
+        disclaimerAckedAt: ACKED_AT,
+      }
+
+      const { rerender } = render(<TradeWizard portfolioId="me" {...common} />)
+      fillManualBuy({ code: '9901', name: '測試甲', qty: '1000', price: '50' })
+      fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+
+      rerender(<TradeWizard portfolioId="demoinsider" {...common} />)
+      rerender(<TradeWizard portfolioId="me" {...common} />)
+
+      await act(async () => {
+        audit.resolveAudit()
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+
+      expect(await screen.findByTestId('trade-wizard-applied')).toBeInTheDocument()
+      expect(JSON.parse(window.localStorage.getItem('pf-me-log-v2'))).toHaveLength(1)
+    })
+
+    it('reports pre-switch failure when persistence fails after switching portfolios and writes neither portfolio', async () => {
+      vi.stubGlobal('localStorage', createReportStorage())
+      const ownerHoldings = JSON.stringify([{ code: '2330', name: '台積電', qty: 1000, cost: 900 }])
+      const demoHoldings = JSON.stringify([{ code: '2317', name: '鴻海', qty: 1000, cost: 150 }])
+      window.localStorage.setItem('pf-me-holdings-v2', ownerHoldings)
+      window.localStorage.setItem('pf-me-log-v2', JSON.stringify([]))
+      window.localStorage.setItem('pf-demoinsider-holdings-v2', demoHoldings)
+      window.localStorage.setItem('pf-demoinsider-log-v2', JSON.stringify([]))
+      expect(window.localStorage.getItem('pf-me-holdings-v2')).toBe(ownerHoldings)
+      expect(window.localStorage.getItem('pf-demoinsider-holdings-v2')).toBe(demoHoldings)
+
+      let rejectPersist
+      tradeApplyMockState.persistTradeApplyImpl = () =>
+        new Promise((_resolve, reject) => {
+          rejectPersist = reject
+        })
+
+      const common = {
+        holdings: JSON.parse(ownerHoldings),
+        tradeLog: [],
+        setHoldings: vi.fn(),
+        setTradeLog: vi.fn(),
+        toSlashDate: () => '2026/12/24',
+        disclaimerAckedAt: ACKED_AT,
+      }
+
+      const { rerender } = render(<TradeWizard portfolioId="me" {...common} />)
+      fillManualBuy({ code: '9901', name: '測試甲', qty: '1000', price: '50' })
+      fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+
+      rerender(<TradeWizard portfolioId="demoinsider" {...common} />)
+
+      await act(async () => {
+        rejectPersist(new Error('disk full'))
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+
+      expect(screen.queryByTestId('trade-wizard-applied')).toBeNull()
+      expect(screen.getByTestId('trade-wizard-error')).toHaveTextContent(
+        '換組合前的那筆沒有記成功，請回那個組合看。'
+      )
+      expect(window.localStorage.getItem('pf-me-holdings-v2')).toBe(ownerHoldings)
+      expect(JSON.parse(window.localStorage.getItem('pf-me-log-v2'))).toHaveLength(0)
+      expect(window.localStorage.getItem('pf-demoinsider-holdings-v2')).toBe(demoHoldings)
+      expect(JSON.parse(window.localStorage.getItem('pf-demoinsider-log-v2'))).toHaveLength(0)
     })
   })
 })

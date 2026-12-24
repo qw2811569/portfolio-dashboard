@@ -98,7 +98,7 @@ function isTextTradeFile(file) {
  * }} props
  */
 export default function TradeWizard({
-  portfolioId = 'me',
+  portfolioId,
   holdings = [],
   tradeLog = [],
   setHoldings = () => {},
@@ -116,7 +116,7 @@ export default function TradeWizard({
   const [trades, setTrades] = useState([])
   const [tradeDate, setTradeDate] = useState(() => toSlashDate())
   const [parsing, setParsing] = useState(false)
-  const [applying, setApplying] = useState(false)
+  const [applyingPortfolioIds, setApplyingPortfolioIds] = useState(() => new Set())
   const [error, setError] = useState('')
   const [parseNotice, setParseNotice] = useState('')
   const [rowWarnings, setRowWarnings] = useState([])
@@ -129,7 +129,9 @@ export default function TradeWizard({
   )
   const [disclaimerModalOpen, setDisclaimerModalOpen] = useState(false)
   const [disclaimerChecked, setDisclaimerChecked] = useState(false)
-  const applyingRef = useRef(false)
+  const inFlightPortfoliosRef = useRef(new Set())
+  const stageRef = useRef(null)
+  const prevStepRef = useRef(step)
   const [frozenPreview, setFrozenPreview] = useState(null)
   // B-NEW-001 (full-sweep 2026-05-25): Step 2 free-text note. Lives
   // here so the value survives back/next navigation between steps
@@ -141,7 +143,66 @@ export default function TradeWizard({
   const [screenshotUnavailable, setScreenshotUnavailable] = useState(false)
   const uploadUrlRef = useRef('')
 
-  useEffect(() => () => revokePreviewUrl(uploadUrlRef.current), [])
+  const normalizedPortfolioId = String(portfolioId || '').trim()
+  const currentPortfolioIdRef = useRef(normalizedPortfolioId)
+  currentPortfolioIdRef.current = normalizedPortfolioId
+  const isCurrentPortfolioApplying =
+    Boolean(normalizedPortfolioId) && applyingPortfolioIds.has(normalizedPortfolioId)
+  const draftPortfolioIdRef = useRef(normalizedPortfolioId)
+  const inProgressDraftRef = useRef(false)
+  inProgressDraftRef.current =
+    step > 1 &&
+    step < 4 &&
+    trades.length > 0 &&
+    !applyResult &&
+    !inFlightPortfoliosRef.current.has(normalizedPortfolioId)
+  const toSlashDateRef = useRef(toSlashDate)
+  toSlashDateRef.current = toSlashDate
+  const uploadRef = useRef(upload)
+  uploadRef.current = upload
+
+  useEffect(() => () => revokePreviewUrl(uploadRef.current.url), [])
+
+  useEffect(() => {
+    const previousPortfolioId = draftPortfolioIdRef.current
+    if (previousPortfolioId === normalizedPortfolioId) return
+    const wasApplyingPrevious = Boolean(
+      previousPortfolioId && inFlightPortfoliosRef.current.has(previousPortfolioId)
+    )
+    const hadInProgressDraft = !wasApplyingPrevious && inProgressDraftRef.current
+    draftPortfolioIdRef.current = normalizedPortfolioId
+    setStep(1)
+    setTrades([])
+    setTradeDate(toSlashDateRef.current())
+    setParseNotice('')
+    setRowWarnings([])
+    setCheckedDateProblems([])
+    setApplyResult(null)
+    setSelectedErrorRowIds([])
+    setFrozenPreview(null)
+    setTradeNote('')
+    setDisclaimerModalOpen(false)
+    setDisclaimerChecked(false)
+    setError(
+      wasApplyingPrevious
+        ? '剛才那筆正在記進換組合前的那個組合，不用重填。'
+        : hadInProgressDraft
+          ? '已切換組合，剛才填到一半的交易已清空，請重新填單。'
+          : ''
+    )
+    if (uploadRef.current.wasRead) {
+      revokePreviewUrl(uploadRef.current.url)
+      uploadUrlRef.current = ''
+      setUpload({ file: null, url: '', wasRead: false })
+      setScreenshotUnavailable(false)
+    }
+  }, [normalizedPortfolioId])
+
+  useEffect(() => {
+    if (prevStepRef.current === step) return
+    prevStepRef.current = step
+    stageRef.current?.scrollIntoView?.({ block: 'start', behavior: 'auto' })
+  }, [step])
 
   // The page may stay open past midnight, so today is asked for again every minute.
   const [, readDayAgain] = useReducer((count) => count + 1, 0)
@@ -225,6 +286,7 @@ export default function TradeWizard({
       )
       return
     }
+    draftPortfolioIdRef.current = normalizedPortfolioId
     setTradeDate(parsed.tradeDate || nextTrades[0]?.date || toSlashDate())
     setTrades(nextTrades)
     setParseNotice(nextParseNotice)
@@ -343,8 +405,8 @@ export default function TradeWizard({
 
   const requestDisclaimerBeforeApply = () => {
     if (
-      applyingRef.current ||
-      applying ||
+      inFlightPortfoliosRef.current.has(normalizedPortfolioId) ||
+      isCurrentPortfolioApplying ||
       hasUnconfirmedActions ||
       checkBlockReason ||
       applyBlockReason ||
@@ -355,12 +417,22 @@ export default function TradeWizard({
   }
 
   const applyTrades = async ({ ackedAt = '' } = {}) => {
-    if (applyingRef.current || applyResult) return
-    applyingRef.current = true
+    const submitPortfolioId = normalizedPortfolioId
+    const submitTradeCount = Array.isArray(preview?.trades) ? preview.trades.length : trades.length
+    if (!submitPortfolioId) {
+      setError('不知道要記到哪個組合，這筆沒有記')
+      return
+    }
+    if (inFlightPortfoliosRef.current.has(submitPortfolioId) || applyResult) return
+    inFlightPortfoliosRef.current.add(submitPortfolioId)
     let startedApplying = false
 
     // eslint-disable-next-line codebase-rules/no-component-trycatch -- reason: user-facing inline error pattern (apply trade); ErrorBoundary too disruptive
     try {
+      if (draftPortfolioIdRef.current && submitPortfolioId !== draftPortfolioIdRef.current) {
+        setError('已切換組合，這筆沒有記，請重新填單。')
+        return
+      }
       if (hasUnconfirmedActions) {
         setError(`${formatTradeBlockReasonHuman(unconfirmedActionCount)}。`)
         return
@@ -377,11 +449,15 @@ export default function TradeWizard({
 
       startedApplying = true
       setFrozenPreview(preview)
-      setApplying(true)
+      setApplyingPortfolioIds((prev) => {
+        const next = new Set(prev)
+        next.add(submitPortfolioId)
+        return next
+      })
       setError('')
       const appliedAt = new Date()
       const result = await persistTradeApply({
-        portfolioId,
+        portfolioId: submitPortfolioId,
         holdings,
         tradeLog,
         setHoldings,
@@ -395,25 +471,50 @@ export default function TradeWizard({
         // skips memo wiring if normalized note is empty.
         tradeNote,
       })
-      setApplyResult({ ...result, appliedAt: result.appliedAt || appliedAt.toISOString() })
-      setStep(4)
-      // Z-#109: the toast is the first thing the user reads. When the audit POST failed it must not
-      // say a flat 已寫入 — the split outcome is spelled out on Step 4, and the toast has to point
-      // there rather than contradict it.
-      flashSaved?.(
-        result.auditSaved === false
-          ? result.auditTimedOut === true
-            ? `已寫入 ${result.entries.length} 筆成交（稽核紀錄尚未收到伺服器確認，見下方說明）`
-            : `已寫入 ${result.entries.length} 筆成交（稽核紀錄未寫入，見下方說明）`
-          : `已寫入 ${result.entries.length} 筆成交`,
-        3000
-      )
+      const appliedCount = result?.entries?.length || submitTradeCount
+      if (currentPortfolioIdRef.current === submitPortfolioId) {
+        setApplyResult({ ...result, appliedAt: result.appliedAt || appliedAt.toISOString() })
+        setStep(4)
+        setError('')
+        // Z-#109: the toast is the first thing the user reads. When the audit POST failed it must not
+        // say a flat 已寫入 — the split outcome is spelled out on Step 4, and the toast has to point
+        // there rather than contradict it.
+        flashSaved?.(
+          result.auditSaved === false
+            ? result.auditTimedOut === true
+              ? `已寫入 ${appliedCount} 筆成交（稽核紀錄尚未收到伺服器確認，見下方說明）`
+              : `已寫入 ${appliedCount} 筆成交（稽核紀錄未寫入，見下方說明）`
+            : `已寫入 ${appliedCount} 筆成交`,
+          3000
+        )
+      } else {
+        setError(`剛才那 ${appliedCount} 筆已記進換組合前的那個組合，不用重填。`)
+        flashSaved?.(
+          result.auditSaved === false
+            ? result.auditTimedOut === true
+              ? `已將 ${appliedCount} 筆成交記進換組合前的那個組合（稽核紀錄尚未收到伺服器確認）`
+              : `已將 ${appliedCount} 筆成交記進換組合前的那個組合（稽核紀錄未寫入）`
+            : `已將 ${appliedCount} 筆成交記進換組合前的那個組合`,
+          3000
+        )
+      }
     } catch (err) {
-      setError(publicErrorMessage(err, TRADE_APPLY_ERROR))
+      if (currentPortfolioIdRef.current === submitPortfolioId) {
+        setError(publicErrorMessage(err, TRADE_APPLY_ERROR))
+      } else {
+        setError('換組合前的那筆沒有記成功，請回那個組合看。')
+      }
     } finally {
-      applyingRef.current = false
-      setFrozenPreview(null)
-      if (startedApplying) setApplying(false)
+      inFlightPortfoliosRef.current.delete(submitPortfolioId)
+      if (currentPortfolioIdRef.current === submitPortfolioId) setFrozenPreview(null)
+      if (startedApplying) {
+        setApplyingPortfolioIds((prev) => {
+          if (!prev.has(submitPortfolioId)) return prev
+          const next = new Set(prev)
+          next.delete(submitPortfolioId)
+          return next
+        })
+      }
     }
   }
 
@@ -479,7 +580,11 @@ export default function TradeWizard({
         </div>
       ) : null}
 
-      <div className="trade-stage" data-trade-step={TRADE_STEP_KEYS[step - 1] || 'upload'}>
+      <div
+        ref={stageRef}
+        className="trade-stage"
+        data-trade-step={TRADE_STEP_KEYS[step - 1] || 'upload'}
+      >
         {step === 1 ? (
           <TradeWizardStep1Upload
             parsing={parsing}
@@ -521,19 +626,19 @@ export default function TradeWizard({
         ) : null}
         {step === 3 ? (
           <TradeWizardStep3Preview
-            preview={applying && frozenPreview ? frozenPreview : preview}
+            preview={isCurrentPortfolioApplying && frozenPreview ? frozenPreview : preview}
             onBack={() => {
               setSelectedErrorRowIds([])
               setStep(2)
             }}
             onApply={applyTrades}
             onRequestDisclaimer={requestDisclaimerBeforeApply}
-            rowErrors={applying ? [] : preview?.errors}
+            rowErrors={isCurrentPortfolioApplying ? [] : preview?.errors}
             selectedErrorRowIds={selectedErrorRowIds}
             onToggleErrorRow={toggleErrorRowSelection}
             onConfirmFiltered={confirmFilteredBatch}
-            applying={applying}
-            blockReason={applying ? '' : actionBlockReason}
+            applying={isCurrentPortfolioApplying}
+            blockReason={isCurrentPortfolioApplying ? '' : actionBlockReason}
             disclaimerAcked={disclaimerAcked}
           />
         ) : null}

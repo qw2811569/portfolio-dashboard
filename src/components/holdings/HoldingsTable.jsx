@@ -5,7 +5,6 @@ import { targetCompositionLabel } from '../../lib/targetEligibility.js'
 import { createElement as h, useEffect, useMemo, useRef, useState } from 'react'
 import { useHolding52wRange } from '../../hooks/useHolding52wRange.js'
 import { PricePositionBar } from './PricePositionBar.jsx'
-import { sanitizeTargetForRoundedBar } from '../../lib/numberSelection.js'
 import { C, alpha } from '../../theme.js'
 import { Button, Card, StaleBadge } from '../common'
 import { EmptyState } from '../common/EmptyState.jsx'
@@ -21,7 +20,7 @@ import {
   isMissingPriceLike,
 } from '../../lib/holdingDisplayMetrics.js'
 import { hasDayQuote } from '../../lib/dayValuation.js'
-import { formatAsOfMonthDay } from '../../lib/asOfPresentation.js'
+import { formatStalePriceSuffix } from '../../lib/asOfPresentation.js'
 import { resolveStopLossState } from '../../lib/stopLossState.js'
 import {
   formatSignedPct,
@@ -132,7 +131,7 @@ function resolveSafeHoldingGlanceMetric(
   )
 }
 
-function getHoldingSignalTag(holding = {}) {
+function getHoldingSignalTag(holding = {}, { allQuotesStale = false } = {}) {
   const explicitTag = String(holding?.tag || holding?.signalTag || '').trim()
   if (explicitTag) return explicitTag
 
@@ -142,7 +141,7 @@ function getHoldingSignalTag(holding = {}) {
 
   // G2: negative tags come from the shared stop-loss contract so the card and the glance
   // header never disagree on the SAME holding (dogfood F2). triggered → 停損; near/watch → 驗證.
-  const { level, pct } = resolveStopLossState(holding)
+  const { level, pct } = resolveStopLossState(holding, { allQuotesStale })
   if (level === 'triggered') return '停損'
   if (level === 'near' || level === 'watch') return '驗證'
   if (pct == null || !Number.isFinite(pct)) return ''
@@ -532,7 +531,7 @@ function HoldingEditorialExpandedDetails({
   // value/weight rather than $0 / 0.0%.
   const priceMissing = isMissingPriceLike(holding)
   const dayQuoteMissing = !hasDayQuote(holding)
-  const staleAsOfLabel = dayQuoteMissing && !priceMissing ? formatAsOfMonthDay(holding?.asOf) : null
+  const staleSuffix = dayQuoteMissing && !priceMissing ? formatStalePriceSuffix(holding?.asOf) : ''
   const displayMetric =
     holding?.dayQuote?.current && holding.dayQuote.price != null
       ? getHoldingDisplayMetric(holding, { overridePrice: holding.dayQuote.price })
@@ -604,8 +603,9 @@ function HoldingEditorialExpandedDetails({
         // the drawer uses. Sub-1 manual targets (e.g. user typing `0.4`
         // into the 手動目標價 input at line 604) would otherwise render
         // as `$0` via PricePositionBar's Math.round label formatter.
-        targetPrice: sanitizeTargetForRoundedBar(targetPrice),
+        targetPrice: targetPrice != null && targetPrice > 0 ? targetPrice : null,
         low52w: fiftyTwoWeek.range?.low ?? null,
+        high52w: fiftyTwoWeek.range?.high ?? null,
         rangeLabel: fiftyTwoWeek.range?.label ?? null,
       })
     ),
@@ -652,9 +652,7 @@ function HoldingEditorialExpandedDetails({
             fontSize: 12,
           },
         },
-        `市值 ${formatHoldingDisplayValue(value, formatPlainMoney)}${
-          staleAsOfLabel ? `（截至 ${staleAsOfLabel}）` : ''
-        }`
+        `市值 ${formatHoldingDisplayValue(value, formatPlainMoney)}${staleSuffix}`
       ),
       weight != null && hasUnquotedHoldings
         ? h(
@@ -787,6 +785,7 @@ function HoldingEditorialExpandedDetails({
  *   onUpdateAlert?: (code: string, alert: string) => void,
  *   portfolioTotalValue?: number,
  *   hasUnquotedHoldings?: boolean,
+ *   allQuotesStale?: boolean,
  *   viewMode?: string,
  *   readOnly?: boolean,
  *   detailButtonRef?: any,
@@ -805,6 +804,7 @@ export function HoldingRow({
   onUpdateAlert = () => {},
   portfolioTotalValue = 0,
   hasUnquotedHoldings = false,
+  allQuotesStale = false,
   viewMode = 'retail',
   readOnly = false,
   detailButtonRef = null,
@@ -843,7 +843,7 @@ export function HoldingRow({
   const badgeTone = badgeToneStyles[deviationBadge?.tone || 'muted']
   const kindBadge = getHoldingKindLabel(holding)
   const industryLabel = getHoldingIndustryLabel(holding, dossier)
-  const signalTag = getHoldingSignalTag(holding)
+  const signalTag = getHoldingSignalTag(holding, { allQuotesStale })
   const sparklineHistory = Array.isArray(priceHistory) ? priceHistory : []
   const rowTone = getHoldingRowTone(holding, signalTag, resolvedMetric)
   const signalTone = isCutSignal(holding, signalTag) ? 'cut' : 'default'
@@ -1049,11 +1049,11 @@ export function HoldingRow({
             },
             (() => {
               const missingPrice = isMissingPriceLike(holding)
-              const staleAsOf =
-                !missingPrice && !hasDayQuote(holding) ? formatAsOfMonthDay(holding?.asOf) : null
+              const staleSuffix =
+                !missingPrice && !hasDayQuote(holding) ? formatStalePriceSuffix(holding?.asOf) : ''
               const priceText = missingPrice
                 ? '—'
-                : `${formatMetaMoney(holding.price)}${staleAsOf ? `（截至 ${staleAsOf}）` : ''}`
+                : `${formatMetaMoney(holding.price)}${staleSuffix}`
               return isCompact
                 ? `${holding.code} · ${holding.qty.toLocaleString('zh-TW')} 股 · 成本 ${formatMetaMoney(holding.cost)} · 現價 ${priceText}`
                 : `${holding.qty.toLocaleString('zh-TW')} 股 · 成本 ${formatMetaMoney(holding.cost)} · 現價 ${priceText}`
@@ -1358,6 +1358,7 @@ export function resolveDefaultExpandedCode(sortedHoldings = []) {
  *   portfolioId?: string,
  *   portfolioTotalValue?: number,
  *   hasUnquotedHoldings?: boolean,
+ *   allQuotesStale?: boolean,
  *   viewMode?: string,
  *   readOnly?: boolean,
  *   onAddHoldings?: ((holdings: any[]) => void) | null,
@@ -1384,6 +1385,7 @@ export function HoldingsTable({
   portfolioId: _portfolioId = 'me',
   portfolioTotalValue = 0,
   hasUnquotedHoldings = undefined,
+  allQuotesStale = false,
   viewMode = 'retail',
   readOnly = false,
   onAddHoldings = null,
@@ -1627,6 +1629,7 @@ export function HoldingsTable({
         onUpdateAlert,
         portfolioTotalValue,
         hasUnquotedHoldings: resolvedHasUnquotedHoldings,
+        allQuotesStale,
         viewMode,
         readOnly,
         detailButtonRef: registerDetailTriggerRef(holding.code),
@@ -1728,6 +1731,7 @@ export function HoldingsTable({
               onUpdateAlert,
               portfolioTotalValue,
               hasUnquotedHoldings: resolvedHasUnquotedHoldings,
+              allQuotesStale,
               viewMode,
               readOnly,
               detailButtonRef: registerDetailTriggerRef(holding.code),

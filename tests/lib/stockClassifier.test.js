@@ -344,6 +344,21 @@ describe('stockClassifier', () => {
       expect(result.strategy.value).toBe('ETF/指數')
       expect(result.strategy.source).toBe('name-keyword')
     })
+
+    it('keeps 6-digit warrants with ETF/index keywords as 權證 while keeping 006208 and 00631L as ETF', () => {
+      expect(
+        classifyStock('030001', { holding: { name: '測試50正2某某購01' } }).strategy.value
+      ).toBe('權證')
+      expect(
+        classifyStock('070002', { holding: { name: '測試指數某某購02' } }).strategy.value
+      ).toBe('權證')
+      expect(classifyStock('006208', { holding: { name: '富邦台50' } }).strategy.value).toBe(
+        'ETF/指數'
+      )
+      expect(classifyStock('00631L', { holding: { name: '元大台灣50正2' } }).strategy.value).toBe(
+        'ETF/指數'
+      )
+    })
   })
 
   describe('mergeClassification', () => {

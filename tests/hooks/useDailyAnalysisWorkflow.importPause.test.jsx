@@ -45,6 +45,8 @@ let analyzeCalls
 let gates
 let fallbackJson
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-10-16T14:00:00+08:00'))
   fallbackJson = deferred()
   // Stock-signal repair batches (and their retry backoff) are not a sink under test here.
   vi.stubEnv('VITE_ENABLE_STOCK_SIGNALS_CONTRACT', '0')
@@ -68,6 +70,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
@@ -149,7 +152,16 @@ function harnessOptions(extra = {}) {
     watch: { on: false, daily: 0, history: 0, brain: 0 },
     dossierByCode: new Map(),
     fetchStockDossierData: async () => ({}),
-    getMarketQuotesForCodes: async () => ({}),
+    getMarketQuotesForCodes: async () => ({
+      2330: {
+        price: 905,
+        yesterday: 900,
+        change: 5,
+        changePct: 0.56,
+        asOf: '2026-10-16',
+        fetchedAt: '2026-10-16T13:40:00+08:00',
+      },
+    }),
     setAnalyzing: vi.fn(),
     ignore: () => {},
     refreshAnalystReportsRef: { current: async () => false },
@@ -238,7 +250,16 @@ describe('#1387 K4 W-D2′: a run started while the import paused, finishing aft
     const options = harnessOptions({
       getMarketQuotesForCodes: async () => {
         await quotes.promise
-        return {}
+        return {
+          2330: {
+            price: 905,
+            yesterday: 900,
+            change: 5,
+            changePct: 0.56,
+            asOf: '2026-10-16',
+            fetchedAt: '2026-10-16T13:40:00+08:00',
+          },
+        }
       },
       // The owner reader runs while the import is paused: start the run in that window.
       wrapReader: (read) => async (pid) => {

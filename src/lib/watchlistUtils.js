@@ -108,12 +108,12 @@ export function normalizeWatchlist(value) {
  * carrying an explicit source so the UI cannot call it a current market price.
  *
  * @param {any} item
- * @param {{ quote?: any, asOf?: unknown, asOfIsFallback?: boolean }} [options]
+ * @param {{ quote?: any, asOf?: unknown, asOfIsFallback?: boolean, isIntraday?: boolean }} [options]
  * @returns {any | null}
  */
 export function projectWatchlistQuote(
   item,
-  { quote = null, asOf = null, asOfIsFallback = false } = {}
+  { quote = null, asOf = null, asOfIsFallback = false, isIntraday = false } = {}
 ) {
   const canonical = normalizeWatchlistItem(item)
   if (!canonical) return null
@@ -128,7 +128,8 @@ export function projectWatchlistQuote(
       ...canonical,
       currentPrice: marketPrice,
       asOf: marketAsOf,
-      priceSource: 'market',
+      priceSource: isIntraday ? 'intraday' : 'market',
+      isIntraday: Boolean(isIntraday),
       asOfIsFallback: Boolean(asOfIsFallback),
       manualCurrentPrice: canonical.currentPrice,
       manualAsOf: canonical.asOf,
@@ -140,6 +141,7 @@ export function projectWatchlistQuote(
   return {
     ...canonical,
     priceSource: hasManualPrice ? 'manual' : 'missing',
+    isIntraday: false,
     asOfIsFallback: false,
     change: null,
     changePct: null,

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 
 import { createFlatDataPathResolver, createHybridStore } from './hybrid-store.js'
 import { resolveStorageLocalDataDir } from './local-data-root.js'
+import { parseRetentionDays } from './retention-days.js'
 
 export const STRATEGY_BRAIN_KEY = 'strategy-brain.json'
 export const LEGACY_EVENTS_KEY = 'events.json'
@@ -195,9 +196,10 @@ function formatTaipeiTimestamp(value = new Date()) {
 }
 
 export function resolveHoldingsBackupRetentionDays() {
-  const parsed = Number(process.env.HOLDINGS_BACKUP_RETENTION_DAYS)
-  if (Number.isFinite(parsed) && parsed >= 0) return parsed
-  return DEFAULT_HOLDINGS_BACKUP_RETENTION_DAYS
+  return parseRetentionDays(
+    process.env.HOLDINGS_BACKUP_RETENTION_DAYS,
+    DEFAULT_HOLDINGS_BACKUP_RETENTION_DAYS
+  )
 }
 
 export function buildHoldingsBackupKey({ portfolioId = 'me', now = new Date() } = {}) {
@@ -246,9 +248,10 @@ export function buildPersistentStateBackupKey({
 }
 
 export function resolvePersistentStateBackupRetentionDays() {
-  const parsed = Number(process.env.PERSISTENT_STATE_BACKUP_RETENTION_DAYS)
-  if (Number.isFinite(parsed) && parsed >= 0) return parsed
-  return DEFAULT_PERSISTENT_STATE_BACKUP_RETENTION_DAYS
+  return parseRetentionDays(
+    process.env.PERSISTENT_STATE_BACKUP_RETENTION_DAYS,
+    DEFAULT_PERSISTENT_STATE_BACKUP_RETENTION_DAYS
+  )
 }
 
 function parsePersistentStateBackupTime(key) {
@@ -268,8 +271,12 @@ async function purgeExpiredPersistentStateBackups({
   logger,
   ...options
 }) {
+  const effectiveRetentionDays = parseRetentionDays(
+    retentionDays,
+    DEFAULT_PERSISTENT_STATE_BACKUP_RETENTION_DAYS
+  )
   const sourcePrefix = `${PERSISTENT_STATE_BACKUP_PREFIX}${normalizeBackupSourceKey(sourceKey)}/`
-  const cutoff = now.getTime() - retentionDays * 24 * 60 * 60 * 1000
+  const cutoff = now.getTime() - effectiveRetentionDays * 24 * 60 * 60 * 1000
   const items = await store.list(sourcePrefix, options)
   const expiredKeys = items
     .map((item) => item?.key || item?.pathname)
@@ -347,7 +354,11 @@ async function purgeExpiredHoldingsBackups({
   logger = console,
   ...options
 } = {}) {
-  const cutoff = now.getTime() - retentionDays * 24 * 60 * 60 * 1000
+  const effectiveRetentionDays = parseRetentionDays(
+    retentionDays,
+    DEFAULT_HOLDINGS_BACKUP_RETENTION_DAYS
+  )
+  const cutoff = now.getTime() - effectiveRetentionDays * 24 * 60 * 60 * 1000
   const items = await store.list(HOLDINGS_BACKUP_PREFIX, options)
   const expired = items.filter((item) => {
     const key = item?.key || item?.pathname

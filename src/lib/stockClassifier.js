@@ -163,16 +163,19 @@ function classifyStrategy(code, { stockMeta, finmind, holding, industryValue } =
     }
   }
 
-  // Name-keyword heuristic for unknown stocks
+  // Name-keyword and code-prefix heuristic for unknown stocks
   const name = String(holding?.name || '').trim()
-  if (name) {
-    // 6-digit code or name contains 購/售/認 = warrant
-    if (/^\d{6}$/.test(String(code)) || /[購售認][0-9]/.test(name)) {
-      return { value: '權證', confidence: 'low', source: 'name-keyword' }
-    }
-    if (/ETF|指數|反[1一]|正[2二]|槓桿/.test(name)) {
-      return { value: 'ETF/指數', confidence: 'low', source: 'name-keyword' }
-    }
+  const codeStr = String(code || '')
+    .trim()
+    .toUpperCase()
+  if (/^00/.test(codeStr)) {
+    return { value: 'ETF/指數', confidence: 'low', source: 'name-keyword' }
+  }
+  if (/^\d{6}$/.test(codeStr) || (name && /權證|[購售認][0-9]/.test(name))) {
+    return { value: '權證', confidence: 'low', source: 'name-keyword' }
+  }
+  if (/^\d{5}L$/.test(codeStr) || (name && /ETF|指數|反[1一]|正[2二]|槓桿/.test(name))) {
+    return { value: 'ETF/指數', confidence: 'low', source: 'name-keyword' }
   }
 
   return { value: '待分類', confidence: 'low', source: 'unresolved' }

@@ -4,6 +4,8 @@ import { applyAccuracyGatePrompt } from './accuracyGate.js'
 // prompt builders are deferred until template-specific schema settles.
 // See docs/decisions/2026-06-03-daily-surface-selector.md §7 + Section 1.
 import { selectLatestDailyReport } from './dailyReportContract.js'
+import { FIXED_NO_AI_COPY, isFixedFormatDailyReport } from './fixedClosingReport.js'
+import { summarizeFixedMarketNote } from './fixedMarketNote.js'
 import { roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
 import {
   formatUnitCostForText,
@@ -61,6 +63,15 @@ function formatHoldingLine({
 }
 
 function formatRecentAnalysisLine(entry) {
+  if (isFixedFormatDailyReport(entry)) {
+    const fixedSummary =
+      String(entry?.summary || '').trim() ||
+      summarizeFixedMarketNote(entry?.fixedMarketNote).summary ||
+      FIXED_NO_AI_COPY
+    const pnl = toNullableNumber(entry?.totalTodayPnl)
+    const pnlText = pnl == null ? '資料缺失' : `${formatSignedPrefix(pnl)}${pnl}`
+    return `【${entry.date} ${entry.time}】（${FIXED_NO_AI_COPY}）損益${pnlText}\n${fixedSummary}`
+  }
   const summary = entry.aiInsight
     ? entry.aiInsight.slice(0, 500) + (entry.aiInsight.length > 500 ? '...' : '')
     : '（無 AI 分析）'
@@ -77,6 +88,7 @@ function formatWatchlistLine(item) {
   const priceSegment = formatWatchlistReferenceSegment({
     ...canonical,
     priceSource: item?.priceSource,
+    isIntraday: item?.isIntraday,
   })
   return `${canonical.name}(${canonical.code}) | ${priceSegment} | 進場${canonical.entryPrice || '未設定'} | 狀態：${canonical.status || '觀察中'}`
 }
@@ -358,11 +370,17 @@ export function buildWeeklyReportTemplate({
           .filter(Boolean)
           .join('、')}，確認它們是在延續 thesis 還是在拖累節奏。`
       : '目前沒有待結案事件，下週可把篇幅留給持倉強弱與部位紀律。',
-    latestAnalysis?.aiInsight
-      ? `最近一次收盤分析的主線是：${latestAnalysis.aiInsight.slice(0, 90)}${
-          latestAnalysis.aiInsight.length > 90 ? '...' : ''
-        }`
-      : '最近沒有可引用的收盤分析摘要，請用持倉 / 事件 / 規則三段式重建週報主線。',
+    isFixedFormatDailyReport(latestAnalysis)
+      ? `最近一次收盤分析為${FIXED_NO_AI_COPY}：${String(
+          latestAnalysis.summary ||
+            summarizeFixedMarketNote(latestAnalysis.fixedMarketNote).summary ||
+            ''
+        ).slice(0, 90)}`
+      : latestAnalysis?.aiInsight
+        ? `最近一次收盤分析的主線是：${latestAnalysis.aiInsight.slice(0, 90)}${
+            latestAnalysis.aiInsight.length > 90 ? '...' : ''
+          }`
+        : '最近沒有可引用的收盤分析摘要，請用持倉 / 事件 / 規則三段式重建週報主線。',
   ]
   const insiderSection =
     complianceMode === 'insider'
@@ -395,7 +413,7 @@ export function buildWeeklyReportTemplate({
 組合：${portfolioName}
 生成日期：${today}
 ${portfolioTotalsLine}
-持股數：${holdings.length} 檔 | 事件預測命中率：${total > 0 ? `${Math.round((hits / total) * 100)}%（${hits}/${total}）` : '尚無數據'}
+持股數：${holdings.length} 檔 | 事件預測命中率：${total > 0 ? `${Math.round((hits / total) * 100)}%（${hits}/${total}）` : '還沒有可以計分的預測'}
 
 ## Weekly Narrative
 ${narrativeLines.map((line, index) => `${index + 1}. ${line}`).join('\n')}

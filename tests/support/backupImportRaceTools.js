@@ -10,10 +10,13 @@ export const setCrypto = (value) =>
 export function deferred() {
   /** @type {(value?: any) => void} */
   let resolve = () => {}
-  const promise = new Promise((done) => {
+  /** @type {(reason?: any) => void} */
+  let reject = () => {}
+  const promise = new Promise((done, fail) => {
     resolve = done
+    reject = fail
   })
-  return { promise, resolve }
+  return { promise, resolve, reject }
 }
 
 /** WebCrypto whose encrypt/decrypt for a given AAD key can be held for the first N calls. */

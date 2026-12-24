@@ -1391,6 +1391,7 @@ describe('daily-portfolio-state-corrupt/remote-reader-seam', () => {
       const writes = vi.fn()
       const error = await generateDailyAnalyses({
         token: 'fixture',
+        mode: 'ai',
         now: new Date('2026-06-15T06:30:00.000Z'),
         logger,
         loadActivePortfolioIdsFn: async () => ['me'],

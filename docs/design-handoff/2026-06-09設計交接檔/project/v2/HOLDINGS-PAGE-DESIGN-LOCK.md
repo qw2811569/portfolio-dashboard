@@ -5,7 +5,7 @@
 - `holdings.jsx` (canonical render) at `docs/design-handoff/2026-06-09設計交接檔/project/v2/holdings.jsx`
 - `HOLDINGS-PAGE-SPEC.md` §0-7
 
-**Last reconciled**: 2026-12-23(Wed) by Claude（新增契約 14 頁首摘要的涵蓋檔數與標題句）；2026-10-24(Sat) by Codex（#881：新增契約 13 持倉補齊細節；LOCK 先行，code 待本 LOCK 合併後另 PR）；2026-10-24(Sat)（#1128：契約 10 補歷史事件的 coverage 適用界線；LOCK 先行，code 等本 LOCK 合併）； 2026-10-17(Sat)（#1478 R1：FinMind degraded 誠實文案契約候選；LOCK 先行，UI 另案且尚未驗收）； 2026-10-15(Thu)（PR-C 前置：契約 11 第 4 點補壓力測試原因文字與 selector；LOCK 先行，UI 由 PR-C 落地）； 2026-10-14(Wed)（估值三把尺 STANDARD-v1：新增契約 11 估值數線，契約 9 補「數線不畫券商 marker」；LOCK 先行，引擎與 UI 依 `docs/decisions/2026-10-14-valuation-rulers-v1.md` 後續 PR 落地）； 2026-10-12(Mon)（#1128：新增契約 10 詳情新聞空態；LOCK 先行，UI 另案）； 2026-10-10(Sat)（#1170 目標日期／來源目標契約，後續 PR 落地）； 2026-10-05（owner D3：新增契約 8 持倉頁頂部的類別分佈，依 Codex LOCK 複審 R2 改成實際可達的掛載位置；UI 由後續 PR 跟 DASHBOARD 契約 6 一起落地）；2026-06-11 by Claude against the chips-v2.1 bundle (`MLQPq0Mb9HAaqEtvljhmGA`) — same handoff bundle, holdings.jsx unchanged from prior version.
+**Last reconciled**: 2026-12-24(Thu) by Antigravity（契約 14 補舊價截至日、停損未判檔數、多檔停損牌子、H-17 收盤價同步失敗、H-2 清單篩選總計、P-7 法人日期、P-16 抽屜新聞排序日期連結；契約 10 補 P-17 舊聞重抓與更新日標示）；2026-12-23(Wed) by Claude（新增契約 14 頁首摘要的涵蓋檔數與標題句）；2026-10-24(Sat) by Codex（#881：新增契約 13 持倉補齊細節；LOCK 先行，code 待本 LOCK 合併後另 PR）；2026-10-24(Sat)（#1128：契約 10 補歷史事件的 coverage 適用界線；LOCK 先行，code 等本 LOCK 合併）； 2026-10-17(Sat)（#1478 R1：FinMind degraded 誠實文案契約候選；LOCK 先行，UI 另案且尚未驗收）； 2026-10-15(Thu)（PR-C 前置：契約 11 第 4 點補壓力測試原因文字與 selector；LOCK 先行，UI 由 PR-C 落地）； 2026-10-14(Wed)（估值三把尺 STANDARD-v1：新增契約 11 估值數線，契約 9 補「數線不畫券商 marker」；LOCK 先行，引擎與 UI 依 `docs/decisions/2026-10-14-valuation-rulers-v1.md` 後續 PR 落地）； 2026-10-12(Mon)（#1128：新增契約 10 詳情新聞空態；LOCK 先行，UI 另案）； 2026-10-10(Sat)（#1170 目標日期／來源目標契約，後續 PR 落地）； 2026-10-05（owner D3：新增契約 8 持倉頁頂部的類別分佈，依 Codex LOCK 複審 R2 改成實際可達的掛載位置；UI 由後續 PR 跟 DASHBOARD 契約 6 一起落地）；2026-06-11 by Claude against the chips-v2.1 bundle (`MLQPq0Mb9HAaqEtvljhmGA`) — same handoff bundle, holdings.jsx unchanged from prior version.
 **Test**: `tests/design-fidelity/holdings.test.jsx`
 **Trigger**: BG drift-audit `wf_9535e63d` (2026-06-11) surfaced 1 surviving HIGH drift (signal pill faded vs solid) plus 8 false-positives that need spec-anchoring for future audits.
 
@@ -140,9 +140,23 @@
 
 ### 契約 14 · 頁首摘要的涵蓋檔數與標題句（2026-12-23）
 
-**涵蓋檔數**：「累積」與「本日」兩個口徑的合計都用四頁共用的 `src/lib/dayValuation.js`（規則見 NAV／HEADER 契約 4「當天報價的共用算法」）。`[data-testid="holdings-glance-coverage"]` 逐字「17/20 檔有報價 · 截至 12/22 · 3 檔沒有當天報價，沒算在裡面」；有排除時 `[data-testid="holdings-glance-left-out"]` 列出是哪幾檔（「沒有當天報價：名稱、名稱」）。insider-compressed 組合不列名稱。
+**涵蓋檔數**：「累積」與「本日」兩個口徑的合計都用四頁共用的 `src/lib/dayValuation.js`（規則見 NAV／HEADER 契約 4「當天報價的共用算法」）。`[data-testid="holdings-glance-coverage"]` 逐字「17/20 檔有報價 · 截至 12/22 · 3 檔沒有當天報價，沒算在裡面」；當報價來自盤中即時價時（`isIntraday` 為真），「截至 M/D」後方比照首頁與總覽加上「 盤中」（例：「4/4 檔有報價 · 截至 12/29 盤中」；2026-12-24 補，原文「『17/20 檔有報價 · 截至 12/22 · 3 檔沒有當天報價，沒算在裡面』」）；有排除時 `[data-testid="holdings-glance-left-out"]` 列出是哪幾檔（「沒有當天報價：名稱、名稱」）。insider-compressed 組合不列名稱。
 
-**標題句**：`holdings-glance-headline` 是「{累積／本日}{順風／逆風／持平}，{N} 檔觸發停損。」，N 是停損規則實際算出的檔數；0 檔時寫「沒有一檔觸發停損。」。「本日」只給當天的報價；數字來自較早的交易日時改印日期，例：「12/24 順風」「12/24 損益」。不得寫死檔數，也不得寫「該收手」這類叫人買賣的句子。
+**標題句**：`holdings-glance-headline` 是「{累積／本日}{順風／逆風／持平}，{N} 檔觸發停損。」，N 是停損規則只數有當天報價持股實際算出的檔數；0 檔時寫「沒有一檔觸發停損。」（若有未判持股，寫「有報價的 M 檔沒有觸發」並列出「另有 N 檔用舊價，沒判」／「N 檔沒有價格，沒判」）。「本日」只給當天的報價；數字來自較早的交易日時改印日期，例：「12/24 順風」「12/24 損益」。不得寫死檔數，也不得寫「該收手」這類叫人買賣的句子。
+
+**舊價日期與停損牌子（2026-12-24 補）**：清單、報紙、光譜與抽屜「現價／市值」顯示舊價時，有日期一律附「（截至 M/D）」，沒有日期一律附「（日期不明）」（抽屜副標由 `資料日期待補` 改為 `日期不明`）。光譜與報紙的「停損」牌子與大標共用 `collectDangerHoldings`，觸發幾檔就掛幾檔（insider-compressed 組合仍不列任何單檔明細）。持倉頁遇到 `isSeedFallbackHoldings` 時不得列出任何預設持股或停損檔數，顯示「讀不到持倉，按重試」與重試鈕（接重新載入），待真實持倉讀回後自動恢復。
+
+**停損「全部不判」條件（2026-12-24 補 · review2 major 1）**：只有「今天是交易日（`isTradingDay`）、台北時間已達 `POST_CLOSE_SYNC_MINUTES`（13:35）、且當天收盤價一檔都沒拿到」才全部不判停損（`stopLossQuotesStale`）。13:35 以前、週末與休市日照上一個收盤日判；頁首「停在前一交易日」仍由獨立的 `quoteDayIsFallback` 控制，兩者不共用。持倉大標、光譜、報紙、清單、看板五處共用同一個 `stopLossQuotesStale`；單檔舊價規則不變。
+
+**只看合計模式的停損摘要（2026-12-24 補 · review2 minor 1）**：`!isViewModeEnabled('showHoldingsRows', viewMode)`（`insider-compressed`）時，持倉頁大標副標只寫 `1 檔觸發停損`／`N 檔觸發停損`，不得在文字或任何 DOM 屬性（`title`、`aria-label`、`data-code` 等）印出持股名稱或代號。
+
+**收盤價同步失敗狀態（2026-12-24 補 · H-17）**：`同步收盤價` 按鈕旁在 `marketPriceSync?.status === 'failed'` 時，改顯示收盤價失敗時間與目前沿用的價格日期（`M/D HH:MM 收盤價同步失敗，現在是 M/D 的價`；無時間或無價格日期時省略該段），不得繼續顯示與收盤價無關的追蹤清單 `已同步` 徽章。
+
+**清單篩選不改頁首總計（2026-12-24 補 · H-2）**：`未實現累積`／`本日損益` 與 `holdings-glance-coverage` 永遠計算整個組合（`sourceHoldings`；`insider-compressed` 模式為 `tableHoldings`），清單檢視套用篩選只縮小下方表格列，不得讓頁首總計在標題未變的情況下變成篩選子集。
+
+**法人動向日期（2026-12-24 補 · P-7）**：抽屜「法人動向 · 5 日」的 `三大法人 5 日累計` 在 `institutionalFlow.lastUpdated`（或 `series` 最後一筆日期）已知時，緊接顯示 `（截至 M/D）`（`[data-testid="holding-drawer-flow-as-of"]`）。
+
+**抽屜產業新聞排序、日期與連結（2026-12-24 補 · P-16）**：抽屜「產業新聞」改為新到舊排序（`dayDelta` 降冪，同日再依 `date`、`time` 降冪）；日期欄顯示 `今天`／`昨日`／`明天` 或實際日曆 `M/D`（僅無有效 `date` 時退回 `+Nd`／`-Nd`）；標題具備安全連結（經 `sanitizeHref` 驗證）時渲染 `<a target="_blank" rel="noopener noreferrer">` 供點擊開原文。
 
 **列上的標籤與展開列第三欄**：標籤只由停損規則（停損／驗證）或報酬率門檻（順風）決定；「本週主力」退役，因為它只看累積報酬率與排在第一列，沒有任何本週或主力的資料。第三欄印使用者自己寫的買進理由，kicker 是「買進理由」，不掛「AI 觀察 · 收盤分析提取」；沒寫時印「{名稱} 還沒寫買進理由。從買進到現在 {報酬率}。」，沒有當天報價時後半句改成「沒有當天報價，損益先不算。」。
 
@@ -193,7 +207,7 @@
 1. composer 或其共用 hook/store 持有 news-feed request/cache，情報與持倉詳情共用 request identity 的結果；identity 至少按 canonical 持倉代碼集合及既有品質模式隔離、pending 去重。抽屜顯示的原因句，必須與卡片判空所依據的新聞 items 出自同一份 news-feed 回應（同一 request identity 的同一次 resolved payload）；相同 key 但不同次回應不算同源。只有下方「歷史事件的 coverage 適用界線」明訂的窗外歷史例外得不構成阻擋，其餘做不到同源一律 state-only，不得用另一次請求的 coverage 解釋這次的空，也不得以 item 端 `sourceUpdatedAt` 或相同時間戳推定同源。成功刷新時 items 與 coverage 同批更新；股票／組合／品質模式切換、失敗與非同步亂序不得讓舊 request 文案落到新標的。
 2. coverage 僅在 runtime／authority 邊界使用。composer 用 `newsEmptyCopyByCodeFromCoverage(payload, [code])` 或對完整持倉集合的一次等價投影取得句子（抽屜與情報頁可各有一份投影，但同取此 snapshot，抽屜例外不得擴及情報頁），經既有 context／持倉入口，傳至 `HoldingDetailPane` 的獨立 `emptyCopy` prop，再傳 `IndustryNewsCard`。component 不命名或解讀 raw news reason；`buildHoldingDetailDossier()` 不添加沒有 producer 的假 reason 欄位。
 3. 不把 `buildNewsFeedResultPayload()`／錯誤 payload 的 `items` 直接送進卡片，尤其不得送入 preview 示範新聞；卡片 items 來源維持真新聞的 `newsEvents` → `buildIndustryNewsItemsFromNewsEvents`。composer（或其共用 hook/store）只把該次回應中可識別為真新聞、未混入 preview 的資料投影為 `newsEvents`，並保留同次 resolved payload 的 provenance。`metadata.usingPreview` 不得作為加入示範新聞或清除同源 coverage 的依據；無法區分真新聞與 preview 時，不得將包裝後 `items` 投影為真新聞 events。該次真新聞 items 為空但 coverage 有效時，仍可使用同批 coverage 的原因句。
-4. resolved 沿用既有 TTL：品質模式 `off` 為 60 秒、非 `off` 為 0、錯誤結果 15 秒。TTL 僅決定新需求邊界能否重用 resolved cache，不是 render／effect 自動重抓的觸發器，也不使 active view 已採用的同批 items／coverage snapshot 自動失效。active snapshot 可持續顯示同源原因句，但不宣稱資料仍 fresh；新需求邊界僅有已過期 cache、尚未取得可採用的同源成功 payload 時使用 state-only。失敗、identity 改變或參與判空的來源不再同批時，原因句退回 state-only；窗外歷史例外僅依下方適用界線。抽屜**額外發起**請求只在本檔卡片 items 為 0，且需求進入或 identity 改變（開啟／重開抽屜、切換股票／組合／品質模式）時評估 cache；每次需求邊界最多發起 1 次，pending 或仍有效的 resolved 命中新增 0 次。同一抽屜單純 rerender、TTL 自動到期均新增 0 次，不加輪詢或新刷新 UI。情報頁及既有新聞更新仍可經共用入口發起請求，不受「空抽屜開啟」限制；同 identity 的 concurrent consumers 只允許 1 次實際 fetch。工程 PR 用 fake clock、控制 promise 與請求計數驗證：固定 identity 下開／重開 N 次最多增加 N 次抽屜需求 fetch，rerender M 次增加 0 次，TTL 0 亦然；有效 cache／pending 命中可更少。全域有別檔新聞但本檔 items 為 0 仍處理本檔 coverage，不能照搬 NewsPanel 的全域 `newsEvents.length === 0` 條件。
+4. resolved 沿用既有 TTL：品質模式 `off` 為 60 秒、非 `off` 為 0、錯誤結果 15 秒。TTL 僅決定新需求邊界能否重用 resolved cache，不是 render／effect 自動重抓的觸發器，也不使 active view 已採用的同批 items／coverage snapshot 自動失效。active snapshot 可持續顯示同源原因句，但不宣稱資料仍 fresh；新需求邊界僅有已過期 cache、尚未取得可採用的同源成功 payload 時使用 state-only。失敗、identity 改變或參與判空的來源不再同批時，原因句退回 state-only；窗外歷史例外僅依下方適用界線。抽屜**額外發起**請求只在本檔卡片 items 為 0，或本 session 尚未採用 snapshot 且本檔目前快取的新聞全為過去日期（`!items.some((item) => item.dayDelta >= 0)`）時，且需求進入或 identity 改變（開啟／重開抽屜、切換股票／組合／品質模式）時評估 cache；當卡片僅顯示過去日期的新聞時，標題列附加 ` · 新聞更新到 M/D`。每次需求邊界最多發起 1 次，pending 或仍有效的 resolved 命中新增 0 次。同一抽屜單純 rerender、TTL 自動到期均新增 0 次，不加輪詢或新刷新 UI。情報頁及既有新聞更新仍可經共用入口發起請求，不受「空抽屜開啟」限制；同 identity 的 concurrent consumers 只允許 1 次實際 fetch。工程 PR 用 fake clock、控制 promise 與請求計數驗證：固定 identity 下開／重開 N 次最多增加 N 次抽屜需求 fetch，rerender M 次增加 0 次，TTL 0 亦然；有效 cache／pending 命中可更少。全域有別檔新聞但本檔 items 為 0 仍處理本檔 coverage，不能照搬 NewsPanel 的全域 `newsEvents.length === 0` 條件。
 
 #### 顯示與逐字 oracle
 

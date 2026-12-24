@@ -138,6 +138,10 @@ it('rejects premature close and never converts a failed receipt into success', a
 })
 
 it('exits after writing a fixed calendar even with the API cache loaded', () => {
+  const twt48uJson = fs.readFileSync(
+    path.resolve(process.cwd(), 'tests/fixtures/event-calendar/twt48u-20261223.json'),
+    'utf8'
+  )
   const preload = path.join(root, 'offline.mjs')
   fs.writeFileSync(
     preload,
@@ -147,7 +151,16 @@ it('exits after writing a fixed calendar even with the API cache loaded', () => 
     globalThis.Date = class extends RealDate {
       constructor(...args) { super(...(args.length ? args : ['2026-12-08T16:10:00+08:00'])) }
     }
-    globalThis.fetch = () => { throw new Error('offline') }
+    const twt48uBody = ${JSON.stringify(twt48uJson)}
+    globalThis.fetch = async (url) => {
+      if (String(url || '').includes('twse.com.tw')) {
+        return new Response(twt48uBody, {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      return new Response(JSON.stringify({ status: 200, msg: 'success', data: [] }), { status: 200 })
+    }
     // A dependency can leave a referenced handle even after all writes resolve.
     setInterval(() => {}, 60000)
   `
@@ -359,4 +372,100 @@ it.each(['daily-snapshot', 'morning-note'])(
     )
   },
   70000
+)
+
+it.each([
+  ['no_price_data', 'missing-close'],
+  ['close_price_not_today', 'stale-close'],
+  ['holdings_unreadable', 'corrupt-holdings'],
+  ['no_holdings', 'empty-holdings'],
+])(
+  'records safe failure reason %s on generate-daily-analysis and confirm-daily-report markers',
+  async (expectedReason, scenario) => {
+    const { executeJob } = await import('../../scripts/cron/jobs.mjs')
+    const { readLastSuccess } = await import('../../api/_lib/last-success-store.js')
+    const { writeClosePrices } = await import('../../api/_lib/close-price-store.js')
+    const { saveAnalysisHistoryReport } = await import('../../api/_lib/analysis-history.js')
+    const day = '2026-12-23'
+    const now = new Date('2026-12-23T22:55:00+08:00')
+
+    const holdingsPath = path.join(root, 'holdings.json')
+    if (scenario === 'corrupt-holdings') {
+      fs.writeFileSync(holdingsPath, '{not-json', 'utf8')
+    } else if (scenario === 'empty-holdings') {
+      fs.writeFileSync(holdingsPath, '[]', 'utf8')
+    } else {
+      fs.writeFileSync(
+        holdingsPath,
+        JSON.stringify([{ code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' }]),
+        'utf8'
+      )
+    }
+
+    if (
+      scenario === 'stale-close' ||
+      scenario === 'corrupt-holdings' ||
+      scenario === 'empty-holdings'
+    ) {
+      const closeDate = scenario === 'stale-close' ? '2026-12-22' : day
+      await writeClosePrices(closeDate, {
+        date: closeDate,
+        asOf: `${closeDate}T13:30:00+08:00`,
+        basis: 'shioaji-raw',
+        prices: {
+          2330: {
+            close: 1000,
+            previousClose: 990,
+            ts: `${closeDate}T13:30:00+08:00`,
+            exchange: 'TSE',
+          },
+        },
+        errors: [],
+        meta: {
+          source: 'shioaji',
+          sourceUniverse: 'active',
+          collector: 'fixture',
+          collectedAt: `${closeDate}T14:00:00.000Z`,
+          universeCount: 1,
+          trackedTotal: 1,
+          skippedNonEquity: 0,
+          noDataSkips: 0,
+          noDataSkipCodes: [],
+          diagnostics: 0,
+          priceCount: 1,
+          errorCount: 0,
+          readOnly: { SHIOAJI_READONLY: 'true', SHIOAJI_ALLOW_ORDER: 'false' },
+        },
+      })
+    }
+
+    await saveAnalysisHistoryReport({
+      id: Date.parse('2026-12-23T22:35:00+08:00'),
+      date: '2026/12/23',
+      marketDate: day,
+      time: '22:35',
+      reportFormat: 'fixed',
+      analysisStage: 't0-preliminary',
+      analysisStatus: 'partial',
+      fixedMarketNote: { schemaVersion: 1, kind: 'closing', dataDate: day, blocks: [] },
+    })
+
+    if (scenario === 'corrupt-holdings') {
+      await expect(executeJob('generate-daily-analysis', { now, day, root })).rejects.toThrow()
+    } else {
+      expect(await executeJob('generate-daily-analysis', { now, day, root })).toBe(false)
+    }
+    const genMarker = await readLastSuccess('generate-daily-analysis', null, {
+      accessOverride: 'private',
+    })
+    expect(genMarker?.reason).toBe(expectedReason)
+    expect(String(genMarker?.reason || '')).not.toMatch(/2330|1000|\//)
+
+    expect(await executeJob('confirm-daily-report', { now, day, root })).toBe(false)
+    const confirmMarker = await readLastSuccess('confirm-daily-report', null, {
+      accessOverride: 'private',
+    })
+    expect(confirmMarker?.reason).toBe(expectedReason)
+    expect(String(confirmMarker?.reason || '')).not.toMatch(/2330|1000|\//)
+  }
 )

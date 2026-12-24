@@ -260,7 +260,7 @@ export function WatchlistRow({
             { style: { fontSize: 17, fontWeight: 600, color: C.text } },
             currentPrice != null ? currentPrice.toLocaleString() : '—'
           ),
-          priceSource === 'market'
+          priceSource === 'market' || priceSource === 'intraday'
             ? h(AsOfLabel, {
                 resolvedTradingDay: asOf,
                 isFallback: asOfIsFallback,

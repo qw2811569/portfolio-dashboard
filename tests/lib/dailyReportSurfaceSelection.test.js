@@ -257,6 +257,68 @@ describe('lib/dailyReportSurfaceSelection · export-pdf intent', () => {
     expect(result.isExportable).toBe(false)
     expect(result.exportBlockReason).toBe('not-printable')
   })
+
+  it('blocks today fixed preliminary reports while allowing confirmed today and past fixed preliminary reports', () => {
+    const makeFixed = (date, stage) => ({
+      id: Date.parse(date.replace(/\//g, '-')) || 1,
+      marketDate: date,
+      displayDate: date,
+      date,
+      reportFormat: 'fixed',
+      fixedMarketNote: {
+        schemaVersion: 1,
+        kind: 'closing',
+        dataDate: date.replace(/\//g, '-'),
+        blocks: [{ id: 'summary', type: 'summary', text: '摘要' }],
+      },
+      analysisStage: stage,
+      dataStage: stage,
+      analysisStatus: stage === 't1-confirmed' ? 'succeeded' : 'partial',
+    })
+
+    const todayPrelim = selectDailyReportForSurface('export-pdf', {
+      todayDateKey: TODAY,
+      dateKey: TODAY,
+      dailyReport: makeFixed(TODAY, 't0-preliminary'),
+      holdings: [{ code: '2330' }],
+    })
+    expect(todayPrelim.isPrintable).toBe(false)
+    expect(todayPrelim.isExportable).toBe(false)
+    expect(todayPrelim.exportBlockReason).toBe('not-printable')
+
+    const todayPrelimSucceeded = selectDailyReportForSurface('export-pdf', {
+      todayDateKey: TODAY,
+      dateKey: TODAY,
+      dailyReport: {
+        ...makeFixed(TODAY, 't0-preliminary'),
+        analysisStatus: 'succeeded',
+      },
+      holdings: [{ code: '2330' }],
+    })
+    expect(todayPrelimSucceeded.isPrintable).toBe(false)
+    expect(todayPrelimSucceeded.isExportable).toBe(false)
+    expect(todayPrelimSucceeded.exportBlockReason).toBe('not-printable')
+
+    const todayConfirmed = selectDailyReportForSurface('export-pdf', {
+      todayDateKey: TODAY,
+      dateKey: TODAY,
+      dailyReport: makeFixed(TODAY, 't1-confirmed'),
+      holdings: [{ code: '2330' }],
+    })
+    expect(todayConfirmed.isPrintable).toBe(true)
+    expect(todayConfirmed.isExportable).toBe(true)
+    expect(todayConfirmed.exportBlockReason).toBeNull()
+
+    const pastPrelim = selectDailyReportForSurface('export-pdf', {
+      todayDateKey: TODAY,
+      dateKey: YESTERDAY,
+      dailyReport: makeFixed(YESTERDAY, 't0-preliminary'),
+      holdings: [{ code: '2330' }],
+    })
+    expect(pastPrelim.isPrintable).toBe(true)
+    expect(pastPrelim.isExportable).toBe(true)
+    expect(pastPrelim.exportBlockReason).toBeNull()
+  })
 })
 
 describe('lib/dailyReportSurfaceSelection · dashboard-headline intent', () => {

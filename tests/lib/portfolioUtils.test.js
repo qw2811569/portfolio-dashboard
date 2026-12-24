@@ -395,6 +395,22 @@ describe('lib/portfolioUtils.js applyTradeBackfillPatchesIfNeeded', () => {
     expect(patchedEntries).toHaveLength(1)
   })
 
+  it('skips the patch and never persists built-in rows or saves to host on a device without stored holdings', async () => {
+    localStorage.removeItem(pfKey(OWNER_PORTFOLIO_ID, PORTFOLIO_ALIAS_TO_SUFFIX.holdings))
+    localStorage.removeItem(pfKey(OWNER_PORTFOLIO_ID, PORTFOLIO_ALIAS_TO_SUFFIX.tradeLog))
+    localStorage.removeItem(APPLIED_TRADE_PATCHES_KEY)
+    const fetchImpl = vi.fn()
+
+    const changed = await applyTradeBackfillPatchesIfNeeded({ fetchImpl })
+
+    expect(changed).toBe(0)
+    expect(readStorageValue(APPLIED_TRADE_PATCHES_KEY)).toEqual(['2026-03-25-sell-039108-5000'])
+    expect(
+      localStorage.getItem(pfKey(OWNER_PORTFOLIO_ID, PORTFOLIO_ALIAS_TO_SUFFIX.holdings))
+    ).toBeNull()
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
   it('normalizes legacy watchlist tone keys when reading persisted storage', async () => {
     const watchlistKey = pfKey(OWNER_PORTFOLIO_ID, PORTFOLIO_ALIAS_TO_SUFFIX.watchlist)
     localStorage.setItem(

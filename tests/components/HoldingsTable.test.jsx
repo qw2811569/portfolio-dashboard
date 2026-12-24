@@ -889,7 +889,7 @@ describe('components/HoldingsTable', () => {
   // Pre-R7, the row had no guard while the drawer did, so the same `0.4`
   // manual target rendered as `$0.40` in the drawer cell but `$0` in the row's
   // bar. R7 applies sanitizeTargetForRoundedBar at the row's bar callsite too.
-  it('R7: sub-1 manual targetPrice in row hides bar tick (no $0 label)', async () => {
+  it('P-10: sub-1 manual targetPrice renders target marker with exact decimal ($0.40, never $0)', async () => {
     mockMatchMedia(false)
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
       Promise.resolve(
@@ -912,8 +912,14 @@ describe('components/HoldingsTable', () => {
             price: 990,
             value: 9900,
             type: '股票',
-            // Sub-1 manual target — would render as `$0` label pre-R7.
             targetPrice: 0.4,
+            asOf: '2026-06-01',
+            targetOrigin: {
+              kind: 'owner-personal',
+              code: '2330',
+              value: 0.4,
+              entryPoint: 'personal-target-field',
+            },
           },
         ]}
         dossierByCode={new Map()}
@@ -922,10 +928,9 @@ describe('components/HoldingsTable', () => {
 
     const bar = await screen.findByTestId('price-position-bar')
     expect(bar).toBeInTheDocument()
-    // No target marker — the sanitizer turned 0.4 into null at the bar prop.
-    expect(bar.querySelector('[data-marker="target"]')).toBeNull()
-    // And critically: no `$0` label leaking through.
-    expect(bar.textContent || '').not.toMatch(/\$0\b/)
+    expect(bar.querySelector('[data-marker="target"]')).toBeTruthy()
+    expect(bar.textContent || '').toContain('$0.40')
+    expect(bar.textContent || '').not.toMatch(/\$0(?![.\d])/)
 
     fetchSpy.mockRestore()
   })

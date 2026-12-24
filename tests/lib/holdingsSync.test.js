@@ -2,11 +2,20 @@
 
 import { describe, expect, it } from 'vitest'
 import {
+  __resetHoldingsCloudSyncRuntimeForTests,
   arbitrateHoldingsBootstrap,
+  clearConflictCloudHoldings,
+  consumeImmediateHoldingsCloudSave,
   createCleanHoldingsSyncMeta,
+  getHoldingsCloudSyncStatus,
   getHoldingsSyncKey,
+  markHoldingsSyncDirty,
+  overwriteCloudHoldingsWithLocal,
+  registerHoldingsCloudSaveRuntime,
+  requestImmediateHoldingsCloudSave,
   saveVersionedHoldings,
   stableHashHoldingsForCloudSync,
+  summarizeHoldingsConflictDiff,
   writeHoldingsPreMigrationBackup,
 } from '../../src/lib/holdingsSync.js'
 
@@ -312,5 +321,376 @@ describe('lib/holdingsSync.js pre-migration backup (F6 / design §6)', () => {
     })
     expect(() => writeHoldingsPreMigrationBackup('me', LOCAL, 'ts', storage)).not.toThrow()
     expect(writeHoldingsPreMigrationBackup('me', LOCAL, 'ts', storage)).toBe(false)
+  })
+})
+
+describe('lib/holdingsSync.js vanished cloud file guard (C-fix-9 Item 3)', () => {
+  it('raises a conflict instead of wiping a synced non-empty local book when cloud returns empty with null version', () => {
+    const result = arbitrate({
+      syncMeta: createCleanHoldingsSyncMeta('v5', LOCAL),
+      localHoldings: LOCAL,
+      cloudHoldings: [],
+      cloudVersion: null,
+      localKeyExists: true,
+    })
+
+    expect(result).toMatchObject({
+      decision: 'conflict',
+      shouldAdoptCloud: false,
+      canAutoSave: false,
+      nextMeta: {
+        dirty: true,
+        conflict: { kind: 'concurrent', cloudVersion: null },
+      },
+    })
+
+    // Once the host file returns, the conflict clears automatically.
+    const recovered = arbitrate({
+      syncMeta: result.nextMeta,
+      localHoldings: LOCAL,
+      cloudHoldings: LOCAL,
+      cloudVersion: 'v5',
+      localKeyExists: true,
+    })
+    expect(recovered).toMatchObject({
+      decision: 'metadata-only',
+      nextMeta: { dirty: false, conflict: null, baseVersion: 'v5' },
+    })
+  })
+
+  it('still adopts an intentional empty cloud list when cloud carries a version token', () => {
+    const result = arbitrate({
+      syncMeta: createCleanHoldingsSyncMeta('v5', LOCAL),
+      localHoldings: LOCAL,
+      cloudHoldings: [],
+      cloudVersion: 'v6',
+      localKeyExists: true,
+    })
+
+    expect(result).toMatchObject({
+      decision: 'adopt-cloud',
+      shouldAdoptCloud: true,
+      nextMeta: { baseVersion: 'v6', dirty: false, conflict: null },
+    })
+  })
+
+  it('preserves fresh-browser behavior when syncMeta is null and cloud is empty', () => {
+    const result = arbitrate({
+      syncMeta: null,
+      localHoldings: LOCAL,
+      cloudHoldings: [],
+      cloudVersion: null,
+      localKeyExists: false,
+    })
+    expect(result).toMatchObject({
+      decision: 'adopt-cloud',
+      shouldAdoptCloud: true,
+    })
+  })
+})
+
+describe('lib/holdingsSync.js same-version 409 shrink & post-empty buy (C-fix-11 Item 3)', () => {
+  it('classifies 2->0 same-version 409 as shrink, confirms empty via overwrite, and auto-confirms next buy', async () => {
+    const two = [
+      { code: '9901', name: '測試甲', qty: 1000, cost: 100 },
+      { code: '9902', name: '測試乙', qty: 2000, cost: 50 },
+    ]
+    const storage = createMemoryStorage()
+    storage.setItem(
+      getHoldingsSyncKey('me'),
+      JSON.stringify(createCleanHoldingsSyncMeta('v1', two))
+    )
+    let cloud = { holdings: two, version: 'v1' }
+    const bodies = []
+    const fetchImpl = async (_url, init) => {
+      const body = JSON.parse(String(init?.body || '{}'))
+      bodies.push(body)
+      if (body.action === 'load-holdings') {
+        return { ok: true, status: 200, json: async () => cloud }
+      }
+      if (body.action === 'save-holdings') {
+        if (body.data.length === 0 && !body.confirmEmpty) {
+          return { ok: false, status: 409, json: async () => ({ error: 'empty-blocked' }) }
+        }
+        if (cloud.holdings.length === 0 && body.data.length > 0 && !body.confirmEmpty) {
+          return { ok: false, status: 409, json: async () => ({ error: 'prior-evidence' }) }
+        }
+        cloud = { holdings: body.data, version: `v${Number(cloud.version.slice(1)) + 1}` }
+        return { ok: true, status: 200, json: async () => ({ ok: true, version: cloud.version }) }
+      }
+      throw new Error(`unexpected action ${body.action}`)
+    }
+
+    // 1. Sell all 2 -> 0: hits same-version 409 -> shrink conflict (not concurrent)
+    const soldOut = await saveVersionedHoldings({
+      portfolioId: 'me',
+      holdings: [],
+      fetchImpl,
+      storage,
+    })
+    expect(soldOut).toMatchObject({
+      status: 'conflict',
+      meta: { conflict: { kind: 'shrink', cloudCount: 2, localCount: 0 } },
+    })
+
+    // 2. Confirm overwrite: sends confirmEmpty=true and saves empty baseFingerprint='[]'
+    const confirmed = await overwriteCloudHoldingsWithLocal({
+      portfolioId: 'me',
+      holdings: [],
+      fetchImpl,
+      storage,
+    })
+    expect(confirmed).toMatchObject({
+      status: 'saved',
+      meta: { baseVersion: 'v2', baseFingerprint: '[]', dirty: false, conflict: null },
+    })
+
+    // 3. Re-buy 1 stock on empty cloud: auto-retries once with confirmEmpty=true, NO conflict!
+    const bought = await saveVersionedHoldings({
+      portfolioId: 'me',
+      holdings: [{ code: '9903', name: '測試丙', qty: 1000, cost: 80 }],
+      fetchImpl,
+      storage,
+    })
+    expect(bought).toMatchObject({
+      status: 'saved',
+      meta: { baseVersion: 'v3', dirty: false, conflict: null },
+    })
+    expect(bodies.at(-1)).toMatchObject({
+      action: 'save-holdings',
+      expectedVersion: 'v2',
+      confirmEmpty: true,
+    })
+  })
+
+  it('classifies 5->2 same-version 409 as shrink and keeps version-mismatch 409 as concurrent', async () => {
+    const five = ['9901', '9902', '9903', '9904', '9905'].map((code) => ({
+      code,
+      name: `測${code}`,
+      qty: 1000,
+      cost: 10,
+    }))
+    const two = five.slice(0, 2)
+    const storage = createMemoryStorage()
+    storage.setItem(
+      getHoldingsSyncKey('me'),
+      JSON.stringify(createCleanHoldingsSyncMeta('v5', five))
+    )
+    let cloudVersion = 'v5'
+    const fetchImpl = async (_url, init) => {
+      const body = JSON.parse(String(init?.body || '{}'))
+      if (body.action === 'load-holdings') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ holdings: five, version: cloudVersion }),
+        }
+      }
+      return { ok: false, status: 409, json: async () => ({ error: 'guard' }) }
+    }
+
+    const shrink = await saveVersionedHoldings({
+      portfolioId: 'me',
+      holdings: two,
+      fetchImpl,
+      storage,
+    })
+    expect(shrink).toMatchObject({
+      status: 'conflict',
+      meta: { conflict: { kind: 'shrink', cloudCount: 5, localCount: 2 } },
+    })
+
+    cloudVersion = 'v6'
+    const concurrent = await saveVersionedHoldings({
+      portfolioId: 'me',
+      holdings: two,
+      fetchImpl,
+      storage,
+    })
+    expect(concurrent).toMatchObject({
+      status: 'conflict',
+      meta: { conflict: { kind: 'concurrent' } },
+    })
+  })
+
+  it('summarizes local-only, cloud-only, and qty-changed rows capped at 5 per bucket', () => {
+    const local = [
+      ...['9901', '9902', '9903', '9904', '9905', '9906', '9907'].map((code) => ({
+        code,
+        name: `本${code}`,
+        qty: 1000,
+      })),
+      { code: '2330', name: '台積電', qty: 2000 },
+    ]
+    const cloud = [
+      { code: '9910', name: '雲9910', qty: 500 },
+      { code: '2330', name: '台積電', qty: 1000 },
+    ]
+    const diff = summarizeHoldingsConflictDiff(local, cloud)
+    expect(diff.localOnly).toHaveLength(5)
+    expect(diff.localOnlyMore).toBe(2)
+    expect(diff.cloudOnly).toEqual([{ code: '9910', name: '雲9910', qty: 500 }])
+    expect(diff.qtyChanged).toEqual([
+      { code: '2330', name: '台積電', localQty: 2000, cloudQty: 1000 },
+    ])
+
+    const arb = arbitrate({
+      cloudVersion: 'cloud-v2',
+      localHoldings: local,
+      cloudHoldings: cloud,
+      syncMeta: syncedMeta({ dirty: true }),
+    })
+    expect(arb.nextMeta.conflict.diff).toEqual(diff)
+  })
+})
+
+describe('lib/holdingsSync.js lost-response recovery (C-fix-11 Item 2)', () => {
+  it('auto-recovers without conflict when the previous save landed on host before its response dropped', async () => {
+    const start = [{ code: '9901', name: '測試甲', qty: 1000, cost: 100 }]
+    const firstTrade = [...start, { code: '9902', name: '測試乙', qty: 1000, cost: 50 }]
+    const secondTrade = [...firstTrade, { code: '9903', name: '測試丙', qty: 1000, cost: 80 }]
+    const storage = createMemoryStorage()
+    storage.setItem(
+      getHoldingsSyncKey('me'),
+      JSON.stringify(createCleanHoldingsSyncMeta('v1', start))
+    )
+    let cloud = { holdings: start, version: 'v1' }
+    let dropFirstResponse = true
+    const fetchImpl = async (_url, init) => {
+      const body = JSON.parse(String(init?.body || '{}'))
+      if (body.action === 'load-holdings') {
+        return { ok: true, status: 200, json: async () => cloud }
+      }
+      if (body.action === 'save-holdings') {
+        if (body.expectedVersion !== cloud.version) {
+          return { ok: false, status: 409, json: async () => ({ error: 'version-conflict' }) }
+        }
+        cloud = { holdings: body.data, version: `v${Number(cloud.version.slice(1)) + 1}` }
+        if (dropFirstResponse) {
+          dropFirstResponse = false
+          throw new Error('network dropped after write')
+        }
+        return { ok: true, status: 200, json: async () => ({ ok: true, version: cloud.version }) }
+      }
+      throw new Error(`unexpected ${body.action}`)
+    }
+
+    const firstResult = await saveVersionedHoldings({
+      portfolioId: 'me',
+      holdings: firstTrade,
+      fetchImpl,
+      storage,
+    })
+    expect(firstResult.status).toBe('deferred')
+    expect(cloud.version).toBe('v2')
+
+    const secondResult = await saveVersionedHoldings({
+      portfolioId: 'me',
+      holdings: secondTrade,
+      fetchImpl,
+      storage,
+    })
+    expect(secondResult).toMatchObject({
+      status: 'saved',
+      meta: { baseVersion: 'v3', dirty: false, conflict: null },
+    })
+    expect(cloud.holdings).toHaveLength(3)
+  })
+})
+
+describe('lib/holdingsSync.js dynamic conflict banner diff (C-fix-16 major)', () => {
+  it('recomputes localOnly and localCount when buying or selling during an active conflict, and marks diffIncomplete after memory cache is lost', async () => {
+    __resetHoldingsCloudSyncRuntimeForTests()
+    const storage = createMemoryStorage()
+    const cloudHoldings = [{ code: '2330', name: '台積電', qty: 2000, cost: 900 }]
+    const firstLocal = [
+      { code: '2330', name: '台積電', qty: 2000, cost: 900 },
+      { code: '9901', name: '測試甲', qty: 1000, cost: 50 },
+    ]
+    storage.setItem(
+      getHoldingsSyncKey('me'),
+      JSON.stringify(createCleanHoldingsSyncMeta('v1', cloudHoldings))
+    )
+    const fetchImpl = async (_url, init) => {
+      const body = JSON.parse(String(init?.body || '{}'))
+      if (body.action === 'save-holdings') {
+        return { ok: false, status: 409, json: async () => ({ error: 'version-conflict' }) }
+      }
+      if (body.action === 'load-holdings') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ holdings: cloudHoldings, version: 'v2' }),
+        }
+      }
+      throw new Error(`unexpected ${body.action}`)
+    }
+
+    const conflicted = await saveVersionedHoldings({
+      portfolioId: 'me',
+      holdings: firstLocal,
+      fetchImpl,
+      storage,
+    })
+    expect(conflicted.status).toBe('conflict')
+    expect(conflicted.meta.conflict.diff.localOnly.map((row) => row.code)).toEqual(['9901'])
+
+    // Buy 1101 while banner is still open -> diff adds 1101
+    const bought = [...firstLocal, { code: '1101', name: '測試乙', qty: 3000, cost: 30 }]
+    const afterBuy = markHoldingsSyncDirty('me', bought, storage)
+    expect(afterBuy.conflict.localCount).toBe(3)
+    expect(afterBuy.conflict.diffIncomplete).toBeUndefined()
+    expect(afterBuy.conflict.diff.localOnly.map((row) => row.code)).toEqual(['9901', '1101'])
+
+    // Sell 9901 while banner is still open -> diff drops 9901
+    const sold = [cloudHoldings[0], { code: '1101', name: '測試乙', qty: 3000, cost: 30 }]
+    const afterSell = markHoldingsSyncDirty('me', sold, storage)
+    expect(afterSell.conflict.localCount).toBe(2)
+    expect(afterSell.conflict.diff.localOnly.map((row) => row.code)).toEqual(['1101'])
+
+    // Simulate reload where in-memory cloud holdings cache is gone
+    clearConflictCloudHoldings('me')
+    const afterReloadEdit = markHoldingsSyncDirty('me', bought, storage)
+    expect(afterReloadEdit.conflict.diffIncomplete).toBe(true)
+    expect(afterReloadEdit.conflict.diff).toBeUndefined()
+    expect(afterReloadEdit.conflict.localCount).toBe(3)
+    expect(storage.getItem(getHoldingsSyncKey('me'))).not.toContain('cloudHoldings')
+  })
+
+  it('C-fix-16 round 2 A: reads live isCloudEnabled and never short-circuits owner immediate saves', () => {
+    __resetHoldingsCloudSyncRuntimeForTests()
+    try {
+      let ownerEnabled = false
+      const unregisterOwner = registerHoldingsCloudSaveRuntime('me', {
+        isCloudEnabled: () => ownerEnabled,
+        retry: () => {},
+      })
+      requestImmediateHoldingsCloudSave('me')
+      expect(getHoldingsCloudSyncStatus('me')).toBe('saving')
+      expect(consumeImmediateHoldingsCloudSave('me')).toBe(true)
+
+      ownerEnabled = true
+      requestImmediateHoldingsCloudSave('me')
+      expect(getHoldingsCloudSyncStatus('me')).toBe('saving')
+      expect(consumeImmediateHoldingsCloudSave('me')).toBe(true)
+      unregisterOwner()
+
+      let nonOwnerEnabled = false
+      const unregisterNonOwner = registerHoldingsCloudSaveRuntime('demoinsider', {
+        isCloudEnabled: () => nonOwnerEnabled,
+        retry: () => {},
+      })
+      requestImmediateHoldingsCloudSave('demoinsider')
+      expect(getHoldingsCloudSyncStatus('demoinsider')).toBe('local-only')
+      expect(consumeImmediateHoldingsCloudSave('demoinsider')).toBe(false)
+
+      nonOwnerEnabled = true
+      requestImmediateHoldingsCloudSave('demoinsider')
+      expect(getHoldingsCloudSyncStatus('demoinsider')).toBe('saving')
+      expect(consumeImmediateHoldingsCloudSave('demoinsider')).toBe(true)
+      unregisterNonOwner()
+    } finally {
+      __resetHoldingsCloudSyncRuntimeForTests()
+    }
   })
 })

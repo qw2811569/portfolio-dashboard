@@ -559,6 +559,7 @@ export function buildDailyEventCollections({
     (change) => change.changePct != null && Math.abs(change.changePct) > 3
   )
   const needsReview = pendingEvents.filter((event) => {
+    if (event?.recordType === 'news') return false
     if (!String(event?.date || '').match(/^\d{4}\/\d{2}/)) return false
     return event.date <= today
   })
@@ -2768,7 +2769,7 @@ export function buildDailyAnalysisRequest({
   anomalySummary = '無',
   eventSummary = '',
   blindPredictions = null,
-  predictionHitRate = '0/0',
+  predictionHitRate = '',
   taiwanMarketSignals = '',
   historicalAnalogs = '',
   riskStatusContext = '',
@@ -2792,6 +2793,9 @@ export function buildDailyAnalysisRequest({
     stockSignalTargetsText &&
     stockSignalTargetsText !== '無'
   )
+  const normalizedPredictionHitRate = String(predictionHitRate || '').trim()
+  const hasScoredPredictionHitRate =
+    Boolean(normalizedPredictionHitRate) && !/\/0$/.test(normalizedPredictionHitRate)
   const accuracyDebriefText = normalizePromptText(accuracyDebriefContext)
   const sharedResearchText = normalizePromptText(sharedResearchContext)
   const sourceParts = [
@@ -2893,7 +2897,9 @@ export function buildDailyAnalysisRequest({
         crossPortfolioEventsText
           ? wrapPromptSection('cross_portfolio_events', crossPortfolioEventsText)
           : '',
-        wrapPromptSection('prediction_hit_rate', predictionHitRate || '0/0'),
+        hasScoredPredictionHitRate
+          ? wrapPromptSection('prediction_hit_rate', normalizedPredictionHitRate)
+          : '',
         '</analysis_packet>',
         '',
         '<instruction>',
@@ -2968,8 +2974,7 @@ ${aiInsight}
 現有策略大腦：
 ${JSON.stringify(strategyBrain || { rules: [], lessons: [], commonMistakes: [], stats: {} })}
 
-預測命中率：${hits}/${total}
-${todayPnlLine}
+${total > 0 ? `預測命中率：${hits}/${total}\n` : ''}${todayPnlLine}
 
 請更新策略大腦，保留有效的舊規則，加入今日新教訓。`,
       {

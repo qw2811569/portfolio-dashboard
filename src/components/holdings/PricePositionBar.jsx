@@ -33,8 +33,21 @@ import { C, alpha } from '../../theme.js'
 import { toNullableNumber, roundForSignedDisplay } from '../../lib/numericUtils.js'
 
 function formatPrice(value) {
-  if (value == null) return ''
-  return `$${Math.round(value).toLocaleString('zh-TW')}`
+  const num = toNullableNumber(value)
+  if (num == null) return ''
+  const abs = Math.abs(num)
+  const maxDigits = abs < 10 ? 2 : Number.isInteger(num) ? 0 : 2
+  const minDigits = abs < 1 ? 2 : 0
+  return `$${num.toLocaleString('zh-TW', {
+    minimumFractionDigits: minDigits,
+    maximumFractionDigits: maxDigits,
+  })}`
+}
+
+function labelAnchorStyle(pct) {
+  if (pct <= 12) return { left: `${Math.max(0, pct)}%`, transform: 'none' }
+  if (pct >= 88) return { right: `${Math.max(0, 100 - pct)}%`, transform: 'none' }
+  return { left: `${pct}%`, transform: 'translateX(-50%)' }
 }
 
 function formatPercent(value) {
@@ -111,14 +124,23 @@ export function priceToPercent(value, domainMin, domainMax) {
 /**
  * @param {{
  *   low52w?: number | string | null,
+ *   high52w?: number | string | null,
  *   cost?: number | string | null,
  *   currentPrice?: number | string | null,
  *   targetPrice?: number | string | null,
  *   rangeLabel?: string | null,
  * }} props
  */
-export function PricePositionBar({ low52w, cost, currentPrice, targetPrice, rangeLabel = null }) {
+export function PricePositionBar({
+  low52w,
+  high52w = null,
+  cost,
+  currentPrice,
+  targetPrice,
+  rangeLabel = null,
+}) {
   const lowRaw = toNullableNumber(low52w)
+  const highRaw = toNullableNumber(high52w)
   const costN = toNullableNumber(cost)
   const current = toNullableNumber(currentPrice)
   const targetRaw = toNullableNumber(targetPrice)
@@ -132,6 +154,7 @@ export function PricePositionBar({ low52w, cost, currentPrice, targetPrice, rang
   // numeric 0 inputs; we need a stricter "must be positive price" gate
   // for the rendering math.
   const low = lowRaw != null && lowRaw > 0 ? lowRaw : null
+  const high = highRaw != null && highRaw > 0 ? highRaw : null
   const target = targetRaw != null && targetRaw > 0 ? targetRaw : null
 
   // Graceful degrade · audit 2026-05-18: previous gate required low52w + cost +
@@ -166,12 +189,13 @@ export function PricePositionBar({ low52w, cost, currentPrice, targetPrice, rang
   // left edge when 52w isn't available yet.
   const fallbackLow = Math.min(costN, current) * 0.9
   const domainLow = low != null ? low : fallbackLow
-  // Bar domain top: prefer target if present (gives the "距目標" segment a real
-  // right anchor); otherwise pad max(current, cost) by 5%.
-  const candidates = [target, current, costN].filter((v) => v != null)
-  const domainMax = candidates.length > 0 ? Math.max(...candidates) * 1.05 : current * 1.05
+  // Bar domain top: include 52W high when known so the current dot never looks pinned at the peak.
+  const candidates = [high, target, current, costN].filter((v) => v != null)
+  const rawMax = candidates.length > 0 ? Math.max(...candidates) : current
+  const domainMax = high != null && high >= rawMax ? high : rawMax * 1.05
 
   const lowPct = low != null ? priceToPercent(low, domainLow, domainMax) : null
+  const highPct = high != null ? priceToPercent(high, domainLow, domainMax) : null
   const costPct = priceToPercent(costN, domainLow, domainMax)
   const currentPct = priceToPercent(current, domainLow, domainMax)
   const targetPct = target != null ? priceToPercent(target, domainLow, domainMax) : null
@@ -201,11 +225,13 @@ export function PricePositionBar({ low52w, cost, currentPrice, targetPrice, rang
     { id: 'low', pct: lowPct },
     { id: 'cost', pct: costPct },
     { id: 'target', pct: targetPct },
+    { id: 'high', pct: highPct },
   ])
   const bottomRowAssignment = assignRows([
     { id: 'low', pct: lowPct },
     { id: 'current', pct: currentPct },
     { id: 'target', pct: targetPct },
+    { id: 'high', pct: highPct },
   ])
   const TOP_ROW_GAP = 16
   const BOTTOM_ROW_GAP = 18
@@ -319,6 +345,22 @@ export function PricePositionBar({ low52w, cost, currentPrice, targetPrice, rang
           />
         )}
 
+        {/* 52W high tick */}
+        {highPct != null && (
+          <div
+            data-marker="high52w"
+            style={{
+              position: 'absolute',
+              left: `${highPct}%`,
+              top: '50%',
+              transform: 'translate(-50%, -50%)',
+              width: 2,
+              height: 12,
+              background: alpha(C.ink, '60'),
+            }}
+          />
+        )}
+
         {/* Cost tick */}
         {costPct != null && (
           <div
@@ -385,9 +427,8 @@ export function PricePositionBar({ low52w, cost, currentPrice, targetPrice, rang
             <span
               style={{
                 position: 'absolute',
-                left: `${lowPct}%`,
+                ...labelAnchorStyle(lowPct),
                 top: topOffsetFor('low'),
-                transform: 'translateX(-50%)',
                 whiteSpace: 'nowrap',
               }}
             >
@@ -398,9 +439,8 @@ export function PricePositionBar({ low52w, cost, currentPrice, targetPrice, rang
             <span
               style={{
                 position: 'absolute',
-                left: `${costPct}%`,
+                ...labelAnchorStyle(costPct),
                 top: topOffsetFor('cost'),
-                transform: 'translateX(-50%)',
                 whiteSpace: 'nowrap',
                 color: C.ink,
               }}
@@ -412,14 +452,25 @@ export function PricePositionBar({ low52w, cost, currentPrice, targetPrice, rang
             <span
               style={{
                 position: 'absolute',
-                left: `${targetPct}%`,
+                ...labelAnchorStyle(targetPct),
                 top: topOffsetFor('target'),
-                transform: 'translateX(-50%)',
                 whiteSpace: 'nowrap',
                 color: accentColor,
               }}
             >
               目標
+            </span>
+          )}
+          {highPct != null && (
+            <span
+              style={{
+                position: 'absolute',
+                ...labelAnchorStyle(highPct),
+                top: topOffsetFor('high'),
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {normalizedRangeLabel === '52週收盤區間' ? '收盤高' : '52W 高'}
             </span>
           )}
         </div>
@@ -440,9 +491,8 @@ export function PricePositionBar({ low52w, cost, currentPrice, targetPrice, rang
             <span
               style={{
                 position: 'absolute',
-                left: `${lowPct}%`,
+                ...labelAnchorStyle(lowPct),
                 top: bottomOffsetFor('low'),
-                transform: 'translateX(-50%)',
                 whiteSpace: 'nowrap',
               }}
             >
@@ -454,9 +504,8 @@ export function PricePositionBar({ low52w, cost, currentPrice, targetPrice, rang
               data-testid="price-position-current-label"
               style={{
                 position: 'absolute',
-                left: `${currentPct}%`,
+                ...labelAnchorStyle(currentPct),
                 top: bottomOffsetFor('current'),
-                transform: 'translateX(-50%)',
                 whiteSpace: 'nowrap',
                 color: accentColor,
                 fontWeight: 600,
@@ -469,13 +518,24 @@ export function PricePositionBar({ low52w, cost, currentPrice, targetPrice, rang
             <span
               style={{
                 position: 'absolute',
-                left: `${targetPct}%`,
+                ...labelAnchorStyle(targetPct),
                 top: bottomOffsetFor('target'),
-                transform: 'translateX(-50%)',
                 whiteSpace: 'nowrap',
               }}
             >
               {formatPrice(target)}
+            </span>
+          )}
+          {highPct != null && (
+            <span
+              style={{
+                position: 'absolute',
+                ...labelAnchorStyle(highPct),
+                top: bottomOffsetFor('high'),
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {formatPrice(high)}
             </span>
           )}
         </div>

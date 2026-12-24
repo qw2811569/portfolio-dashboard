@@ -594,7 +594,7 @@ for (const width of [375, 1280]) {
           await page.keyboard.press('Escape')
           if (width === 1280) await page.setViewportSize({ width, height: 900 })
           await expect(page.getByTestId('chips-ink-hero-headline')).toHaveText(
-            '市場資金流已更新，持倉族群判讀暫無資料。'
+            '市場資金流已更新，持倉族群不判讀。'
           )
           await expect(page.getByTestId('chips-ink-hero-stat')).toHaveCount(0)
           await expect(panel.locator('[data-flow-held="true"]')).toHaveCount(0)

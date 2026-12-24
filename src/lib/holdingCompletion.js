@@ -6,9 +6,14 @@ import {
   readTargetEligibility,
   formatTargetReportDay,
   qualifyTargetAggregate,
+  targetConsensusLabel,
+  targetCompositionLabel,
+  formatStatisticSourceLabel,
+  formatStatisticNumber,
+  isFutureTargetReportDay,
 } from './targetEligibility.js'
 import { hasPersonalTargetOrigin } from './targetProvenance.js'
-import { toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
 import { projectHydratedDossierConflicts, readFieldOutcome } from './portfolioReadings.js'
 import { finmindFailureReason, readFinmindHistory, mergeFinmindHistory } from './finmindHistory.js'
 import { FINMIND_DATASET_REGISTRY } from './dataAdapters/finmindDatasetRegistry.js'
@@ -16,6 +21,7 @@ import { FINMIND_MONTHLY_AVAILABILITY_DATASET_KEYS } from './finmindPromptRuntim
 
 export const COMPLETION_STATES = {
   missing: '缺少可用資料',
+  failed: '這次沒抓到',
   unknown: '狀態尚未確認',
   available: '已有可用資料',
   'reference-only': '僅供參考',
@@ -45,7 +51,7 @@ export function completionBook(readings, portfolioId) {
           [
             ...new Set(
               selected.value
-                .filter((h) => !Number.isFinite(h.qty) || h.qty !== 0)
+                .filter((h) => parseFormattedNumber(h.qty) !== 0)
                 .map((h) => completionCode(h.code))
             ),
           ].sort(),
@@ -158,17 +164,39 @@ function targetState(dossier, referenceOnly = false) {
     const qualified = referenceOnly
       ? null
       : qualifyTargetAggregate(aggregate, { code: dossier.code })
+    if (qualified) {
+      const label = targetConsensusLabel(qualified)
+      const composition = targetCompositionLabel(qualified)
+      const sourceLabel = formatStatisticSourceLabel(qualified, dossier.targetSource)
+      const formattedValue = `${formatStatisticNumber(qualified.value)} 元`
+      values.push(
+        [
+          `${label} ${formattedValue}`,
+          composition,
+          qualified.ageDays != null && qualified.ageDays > 30 ? '已過 30 天，只供參考' : '',
+          sourceLabel,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      )
+      continue
+    }
+    const isFuture = isFutureTargetReportDay(aggregate.rateDate)
+    const rawCount = toNullableNumber(
+      aggregate.firmsCount ?? aggregate.numEst ?? aggregate.coverageCount
+    )
+    const isZeroFirms = rawCount != null && rawCount <= 0
+    const reasonText = isFuture
+      ? '統計日期在今天之後，先不用'
+      : isZeroFirms
+        ? '統計家數為 0，先不用'
+        : '統計來源／截至日未確認'
+    const sourceLabel = formatStatisticSourceLabel(aggregate, dossier.targetSource)
     for (const key of ['avgTarget', 'meanTarget', 'medianTarget', 'highTarget', 'max']) {
       const value = toNullableNumber(aggregate[key])
       if (value == null || value <= 0) continue
       values.push(
-        [
-          `統計參考 · ${key} ${value}`,
-          qualified
-            ? `統計截至 ${formatTargetReportDay(qualified.date)}`
-            : '統計來源／截至日未確認',
-          aggregate.sourceUrl || aggregate.source || '來源未提供',
-        ].join(' · ')
+        [`統計參考 · ${key} ${formatStatisticNumber(value)}`, reasonText, sourceLabel].join(' · ')
       )
     }
   }
@@ -192,27 +220,65 @@ function targetState(dossier, referenceOnly = false) {
   return { state, values: [...new Set(values)] }
 }
 
+const FINANCIAL_METRIC_META = {
+  revenueYoY: { label: '營收年增率', unit: '%', periodField: 'revenueMonth' },
+  revenueMoM: { label: '營收月增率', unit: '%', periodField: 'revenueMonth' },
+  eps: { label: 'EPS', unit: '', periodField: 'quarter' },
+  grossMargin: { label: '毛利率', unit: '%', periodField: 'quarter' },
+  roe: { label: 'ROE', unit: '%', periodField: 'quarter' },
+}
+const QUARTERLY_METRIC_META = {
+  eps: { label: 'EPS', unit: '' },
+  roe: { label: 'ROE', unit: '%' },
+}
+
+function formatFinancialMetricValue(label, rawValue, unit, period) {
+  const formatted = `${label} ${rawValue}${unit}`
+  return period ? `${formatted}（${period}）` : formatted
+}
+
 function financialState(entry, code) {
   const value = legalCompletionFundamentals(entry, code)
   if (!value) return null
+  const usedPeriodFields = new Set()
+  const metricValues = Object.entries(FINANCIAL_METRIC_META)
+    .filter(([key]) => toNullableNumber(value[key]) != null)
+    .map(([key, meta]) => {
+      const period = value[meta.periodField] ? String(value[meta.periodField]).trim() : ''
+      if (period) usedPeriodFields.add(meta.periodField)
+      return formatFinancialMetricValue(meta.label, value[key], meta.unit, period)
+    })
+  const quarterlyPeriod = value.quarterly?.period ? String(value.quarterly.period).trim() : ''
+  const quarterlyMetricValues = Object.entries(QUARTERLY_METRIC_META)
+    .filter(([key]) => toNullableNumber(value.quarterly?.[key]) != null)
+    .map(([key, meta]) => {
+      if (quarterlyPeriod) usedPeriodFields.add('quarterly.period')
+      return formatFinancialMetricValue(
+        meta.label,
+        value.quarterly[key],
+        meta.unit,
+        quarterlyPeriod
+      )
+    })
+  const hasKnownPeriod = Boolean(value.revenueMonth || value.quarter || quarterlyPeriod)
+  const unattachedPeriods = [
+    !usedPeriodFields.has('revenueMonth') && value.revenueMonth,
+    !usedPeriodFields.has('quarter') && value.quarter,
+    !usedPeriodFields.has('quarterly.period') && quarterlyPeriod,
+  ].filter(Boolean)
+  const values = [
+    ...unattachedPeriods,
+    ...(value.source ? [value.source] : []),
+    ...metricValues,
+    ...(value.quarterly?.source ? [value.quarterly.source] : []),
+    ...quarterlyMetricValues,
+    ...(hasKnownPeriod ? [] : ['來源日期未知']),
+  ]
   return {
     state: 'available',
     // updatedAt is a fetch/write clock in both current producers, not a source day.
     sourceDay: null,
-    values: [
-      ...['revenueMonth', 'quarter', 'source'].map((key) => value[key]).filter(Boolean),
-      ...['revenueYoY', 'revenueMoM', 'eps', 'grossMargin', 'roe']
-        .filter((key) => toNullableNumber(value[key]) != null)
-        .map(
-          (key) =>
-            `${{ revenueYoY: '營收年增率', revenueMoM: '營收月增率', eps: 'EPS', grossMargin: '毛利率', roe: 'ROE' }[key]} ${value[key]}`
-        ),
-      ...['period', 'source'].map((key) => value.quarterly?.[key]).filter(Boolean),
-      ...['eps', 'roe']
-        .filter((key) => toNullableNumber(value.quarterly?.[key]) != null)
-        .map((key) => `${{ eps: 'EPS', roe: 'ROE' }[key]} ${value.quarterly[key]}`),
-      '來源日期未知',
-    ],
+    values,
   }
 }
 
@@ -228,6 +294,7 @@ export function buildHoldingCompletion({ portfolioId, readings, history = null, 
     count: 0,
     targetCount: 0,
     financialCount: 0,
+    financialFailedCount: 0,
     unknownCount: 0,
     status: '補齊狀態尚未確認。',
   }
@@ -236,7 +303,7 @@ export function buildHoldingCompletion({ portfolioId, readings, history = null, 
   const groups = new Map()
   for (const holding of selected.value) {
     const code = completionCode(holding.code)
-    if (!code || (Number.isFinite(holding.qty) && holding.qty === 0)) continue
+    if (!code || parseFormattedNumber(holding.qty) === 0) continue
     const group = groups.get(code) || []
     group.push(holding)
     groups.set(code, group)
@@ -262,7 +329,10 @@ export function buildHoldingCompletion({ portfolioId, readings, history = null, 
   const records = []
   for (const [code, holdings] of groups) {
     const holding = holdings[0]
-    const invalidQty = holdings.some((h) => !Number.isFinite(h.qty) || h.qty < 0)
+    const invalidQty = holdings.some((h) => {
+      const qty = parseFormattedNumber(h.qty)
+      return qty == null || qty < 0
+    })
     const candidates = [...localDossiers, ...liveDossiers].filter(
       (d) =>
         completionCode(d.code) === code &&
@@ -284,12 +354,14 @@ export function buildHoldingCompletion({ portfolioId, readings, history = null, 
       ...candidates,
       ...referenceTargets,
       ...holdings
-        .filter(
-          (position) =>
-            Number.isFinite(position.qty) &&
-            position.qty > 0 &&
+        .filter((position) => {
+          const qty = parseFormattedNumber(position.qty)
+          return (
+            qty != null &&
+            qty > 0 &&
             ['stock', 'listed', 'otc'].includes(getInstrumentTypeKey(position) || type)
-        )
+          )
+        })
         .map((position) => ({ code, position })),
       { code, targets: localTarget?.reports, targetAggregate: localTarget?.aggregate },
       { code, targets: liveTarget?.reports, targetAggregate: liveTarget?.aggregate },
@@ -388,12 +460,26 @@ export function buildHoldingCompletion({ portfolioId, readings, history = null, 
         history: datasetHistory(dataset),
       })
     )
+    const typedFinancialReasons = ['quota-exceeded', 'api-timeout', 'schema-error']
+    const hasGenericFailure = fundamentals.failures.some(
+      (failure) => failure.reason && !typedFinancialReasons.includes(failure.reason)
+    )
+    const hasTypedFailure = fundamentals.failures.some((failure) =>
+      typedFinancialReasons.includes(failure.reason)
+    )
+    if (fundamentals.state === 'missing' && hasGenericFailure && !hasTypedFailure) {
+      fundamentals.state = 'failed'
+    }
     if (currentDossier?.targetFetchError)
       target.sourceError = currentDossier.targetFetchError.status || 'unknown'
-    const missing = target.state === 'missing' || fundamentals.state === 'missing'
+    const missing =
+      target.state === 'missing' ||
+      fundamentals.state === 'missing' ||
+      fundamentals.state === 'failed'
     const unknown = target.state === 'unknown' || fundamentals.state === 'unknown'
     if (target.state === 'missing') summary.targetCount++
     if (fundamentals.state === 'missing') summary.financialCount++
+    if (fundamentals.state === 'failed') summary.financialFailedCount++
     if (unknown) summary.unknownCount++
     if (missing || unknown)
       records.push({ code, name: holding.name || code, target, fundamentals, missing })
@@ -414,12 +500,14 @@ export function buildHoldingCompletion({ portfolioId, readings, history = null, 
 }
 
 export function completionAggregates(data) {
-  return [
+  const parts = [
     `待補齊 ${data.count} 檔`,
     `目標價缺 ${data.targetCount} 檔`,
     `財報缺 ${data.financialCount} 檔`,
     `狀態待確認 ${data.unknownCount} 檔`,
   ]
+  if (data.financialFailedCount > 0) parts.push(`財報這次沒抓到 ${data.financialFailedCount} 檔`)
+  return parts
 }
 
 export function buildCompletionWorkflowCue(data, allowEmpty = false) {
@@ -455,9 +543,17 @@ export function readCompletionFinancialErrors(state, requestedDatasets, rejected
           (rejectedError?.reason ||
             ((noReturnedFrame || financialOnly) && finmindFailureReason(state))))
       const classified = reason === 'schema-invalid' ? 'schema-error' : reason
-      return ['quota-exceeded', 'api-timeout', 'schema-error'].includes(classified)
-        ? [[key, { reason: classified }]]
-        : []
+      if (!classified || classified === 'finmind-maintenance') return []
+      if (['quota-exceeded', 'api-timeout', 'schema-error'].includes(classified)) {
+        return [[key, { reason: classified }]]
+      }
+      const returnedRows = state?.data?.[key]
+      const hasReturnedDataset = Array.isArray(returnedRows)
+        ? returnedRows.length > 0
+        : Boolean(
+            returnedRows && typeof returnedRows === 'object' && Object.keys(returnedRows).length > 0
+          )
+      return hasReturnedDataset ? [] : [[key, { reason: 'fetch-failed' }]]
     })
   )
 }

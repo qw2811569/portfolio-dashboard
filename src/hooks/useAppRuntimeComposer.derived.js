@@ -26,6 +26,8 @@ export function composePortfolioDerivedDataInput({ data, helperFns, constants })
     marketPriceSync: data.marketPriceSync,
     activePortfolioId: data.activePortfolioId,
     portfolioSummaries: data.portfolioSummaries,
+    portfolioSwitching: data.portfolioSwitching,
+    switchingToPortfolioId: data.switchingToPortfolioId,
     viewMode: data.viewMode,
     currentUser: data.currentUser,
     portfolioNotes: data.portfolioNotes,

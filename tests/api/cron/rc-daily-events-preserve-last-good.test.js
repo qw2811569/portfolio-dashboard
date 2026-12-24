@@ -12,17 +12,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const {
   queryFinMindDataset,
   collectFullCalendarEventsMock,
+  readDailyEventsSnapshotMock,
   writeDailyEventsSnapshotMock,
   markCronOutcomeMock,
 } = vi.hoisted(() => ({
   queryFinMindDataset: vi.fn(),
   collectFullCalendarEventsMock: vi.fn(),
+  readDailyEventsSnapshotMock: vi.fn().mockResolvedValue(null),
   writeDailyEventsSnapshotMock: vi.fn().mockResolvedValue(undefined),
   markCronOutcomeMock: vi.fn().mockResolvedValue(undefined),
 }))
 
 vi.mock('../../../api/_lib/finmind-governor.js', () => ({ queryFinMindDataset }))
 vi.mock('../../../api/_lib/daily-events-store.js', () => ({
+  readDailyEventsSnapshot: readDailyEventsSnapshotMock,
   writeDailyEventsSnapshot: writeDailyEventsSnapshotMock,
 }))
 vi.mock('../../../src/lib/cronLastSuccess.js', () => ({ markCronOutcome: markCronOutcomeMock }))
@@ -31,11 +34,18 @@ vi.mock('../../../src/lib/calendarFixedEvents.js', async (importOriginal) => ({
   ...(await importOriginal()),
   buildFixedCalendarEvents: () => [],
 }))
-vi.mock('../../../api/event-calendar.js', () => ({
-  loadGeminiCalendarEvents: async () => [],
-  dedupeCalendarEvents: (events) => events,
-  collectFullCalendarEvents: collectFullCalendarEventsMock,
-}))
+vi.mock('../../../api/event-calendar.js', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    loadGeminiCalendarEvents: async () => [],
+    dedupeCalendarEvents: (events) => events,
+    deriveEventsFromNewsRows: actual.deriveEventsFromNewsRows,
+    extractMeetingMentionsFromNewsRows: actual.extractMeetingMentionsFromNewsRows,
+    isWarrantCode: actual.isWarrantCode,
+    isEtfCode: actual.isEtfCode,
+    collectFullCalendarEvents: collectFullCalendarEventsMock,
+  }
+})
 
 const BLOB_ENV = 'PUB_BLOB_READ_WRITE_TOKEN'
 const TEST_CRON_SECRET = 'test-cron-secret'
@@ -77,6 +87,7 @@ describe('collect-daily-events preserves last-good on a total FinMind outage (N-
   const originalFetch = globalThis.fetch
   beforeEach(async () => {
     vi.clearAllMocks()
+    readDailyEventsSnapshotMock.mockResolvedValue(null)
     collectFullCalendarEventsMock.mockResolvedValue({
       events: [],
       sourceStatus: {

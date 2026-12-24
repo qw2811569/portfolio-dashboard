@@ -157,7 +157,7 @@ describe('Log · DESIGN-LOCK · editorial structure', () => {
     render(<LogPanel tradeLog={buildRows()} portfolioId="me" />)
 
     expect(screen.getByText('所有成交，一覽到底。')).toHaveClass('trade-log-title')
-    expect(screen.getByText(/本機紀錄 \+ 後台 audit 合併/)).toHaveClass('trade-log-lead')
+    expect(screen.getByText(/交易日誌 \+ 後台 audit 合併/)).toHaveClass('trade-log-lead')
     const statLabels = [...document.querySelectorAll('.trade-log-stat > .caps')].map(
       (node) => node.textContent
     )

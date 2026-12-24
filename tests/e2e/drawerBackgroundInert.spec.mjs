@@ -783,6 +783,8 @@ for (const width of [375, 1280]) {
         await page.getByRole('tab', { name: label, exact: true }).click()
         const trigger = page.getByTestId(id)
         await trigger.click()
+        // On a phone the first tap on a spectrum bar shows its name, the second opens it.
+        if (width === 375 && label === '光譜') await trigger.click()
         await expect(page.getByTestId('holding-detail-pane-close-top')).toBeFocused()
         await page.getByTestId('holding-drawer-edit-thesis-primary').click()
         await expect(
@@ -923,7 +925,7 @@ for (const width of [375, 1280]) {
           attributeOldValue: true,
         })
       })
-      await page.getByRole('button', { name: /編輯論述/ }).click()
+      await page.getByTestId('holding-drawer-edit-thesis-primary').click()
       await expect(page.getByRole('dialog')).toBeVisible()
       await replay(run, '[data-testid="holding-thesis-quick-form-modal"]', info, 'thesis')
       expect(await page.evaluate(() => window.__unlocks)).toEqual([])

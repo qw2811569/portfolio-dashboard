@@ -1,7 +1,9 @@
 // @ts-check
 import { normalizeHoldings } from './holdings.js'
 import { formatLeftOutNote, summarizeDayValuation } from './dayValuation.js'
+import { isInvalidQtyLike } from './holdingDisplayMetrics.js'
 import { getInstrumentTypeLabel } from './instrumentTypes.js'
+import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
 import { PORTFOLIO_CLOUD_FAILURE_REASONS } from '../hooks/usePortfolioReadingsRuntime.js'
 
 /** Selected values are usable only when the current attempt endorses this exact version. */
@@ -26,14 +28,12 @@ export function confirmedMetricField(readings, portfolioId, field) {
 }
 
 export function effectiveMetricHoldings(holdings) {
-  return (Array.isArray(holdings) ? holdings : []).filter(
-    (row) =>
-      row &&
-      typeof row === 'object' &&
-      !Array.isArray(row) &&
-      Number.isFinite(row.qty) &&
-      row.qty > 0
-  )
+  return (Array.isArray(holdings) ? holdings : []).filter((row) => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return false
+    if (isInvalidQtyLike(row)) return false
+    const qty = parseFormattedNumber(row.qty)
+    return qty != null && qty > 0
+  })
 }
 
 function compareUnicodeLabels(a, b) {
@@ -57,10 +57,18 @@ export function holdingTypeBreakdown(holdings) {
     .join(' · ')
 }
 
-export function holdingValueMeaning(holdings, confirmed, trades) {
+export function holdingValueMeaning(holdings, confirmed, trades, explicitInvalidQtyCount = 0) {
   if (!confirmed) return { value: null, helper: '目前無法確認持倉，先別據此判斷曝險。' }
+  const parsedExplicit = toNullableNumber(explicitInvalidQtyCount)
+  const invalidQtyCount = Math.max(
+    (Array.isArray(holdings) ? holdings : []).filter(isInvalidQtyLike).length,
+    parsedExplicit != null && parsedExplicit > 0 ? Math.trunc(parsedExplicit) : 0
+  )
   const rows = effectiveMetricHoldings(holdings)
-  if (!rows.length)
+  if (!rows.length) {
+    if (invalidQtyCount > 0) {
+      return { value: null, helper: `${invalidQtyCount} 檔股數讀不到，無法計算完整曝險` }
+    }
     return trades == null
       ? { value: null, helper: '目前無法確認持倉，先別據此判斷曝險。' }
       : {
@@ -69,12 +77,21 @@ export function holdingValueMeaning(holdings, confirmed, trades) {
             ? '目前沒有持倉部位，這格沒有市場曝險。'
             : '這裡沒有部位，先上傳成交單',
         }
+  }
   const { leftOutCount: missing, totalValue: value } = summarizeDayValuation(rows)
+  const invalidQtySuffix = invalidQtyCount > 0 ? `；少算 ${invalidQtyCount} 檔股數讀不到` : ''
   if (missing > 0)
     return value != null
-      ? { value, helper: formatLeftOutNote(missing) }
-      : { value: null, helper: `${missing} 檔沒有當天報價，不能用這格判斷完整曝險` }
-  return { value, helper: '這些錢還在市場裡，會跟著漲跌' }
+      ? { value, helper: `${formatLeftOutNote(missing)}${invalidQtySuffix}` }
+      : {
+          value: null,
+          helper: `${missing} 檔沒有當天報價，不能用這格判斷完整曝險${invalidQtySuffix}`,
+        }
+  return {
+    value,
+    helper:
+      invalidQtyCount > 0 ? `少算 ${invalidQtyCount} 檔股數讀不到` : '這些錢還在市場裡，會跟著漲跌',
+  }
 }
 
 const count = (value) => Number.isInteger(value) && value >= 0
@@ -121,7 +138,9 @@ export function metricHoldingsFromSelection(selected, displayed) {
   const rows = effectiveMetricHoldings(selected?.value)
   return rows.map((raw) => {
     const current = (Array.isArray(displayed) ? displayed : []).find(
-      (row) => String(row?.code).trim() === String(raw.code).trim() && row.qty === raw.qty
+      (row) =>
+        String(row?.code).trim() === String(raw.code).trim() &&
+        parseFormattedNumber(row?.qty) === parseFormattedNumber(raw.qty)
     )
     return current ? { ...current, type: getInstrumentTypeLabel(raw) } : raw
   })

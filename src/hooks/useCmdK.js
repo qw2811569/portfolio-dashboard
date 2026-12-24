@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { buildPortfolioTabs, CHIPS_NAV_LABEL } from '../lib/navigationTabs.js'
-import { useHoldingsStore } from '../stores/holdingsStore.js'
-import { useEventStore } from '../stores/eventStore.js'
+import { collectPortfolioStockIdentities } from '../lib/aggregateOnlyView.js'
+import { filterAggregateOnlyEvents } from '../lib/eventUtils.js'
+import { setPendingCmdkEventFocus } from '../lib/eventsPanelHelpers.js'
+import { isSeedFallbackHoldings } from '../lib/portfolioUtils.js'
+import { isViewModeEnabled } from '../lib/viewModeContract.js'
 import { useIsMobile } from './useIsMobile.js'
 import { getOverlayDialogs } from '../lib/overlayIsolation.js'
 
@@ -139,6 +142,11 @@ function findElementByText(root, patterns) {
 
 function scrollTargetIntoView(target) {
   if (!target || typeof target.scrollIntoView !== 'function') return false
+  let parent = target.closest?.('details')
+  while (parent) {
+    parent.open = true
+    parent = parent.parentElement?.closest?.('details')
+  }
   target.scrollIntoView({ block: 'center', behavior: 'smooth' })
   if (typeof target.focus === 'function') {
     // eslint-disable-next-line codebase-rules/no-component-trycatch -- legacy/2026-05-03
@@ -154,13 +162,54 @@ function scrollTargetIntoView(target) {
 /**
  * @param {{
  *   headerProps?: { setTab?: (...args: any[]) => any, openOverview?: (...args: any[]) => any, [key: string]: any },
- *   panelsActions?: { holdingsTable?: { setExpandedStock?: (...args: any[]) => any, [key: string]: any }, [key: string]: any },
+ *   panelsData?: Record<string, any> | null,
+ *   panelsActions?: { holdingsTable?: { setExpandedStock?: (...args: any[]) => any, onOpenDetail?: (...args: any[]) => any, [key: string]: any }, [key: string]: any },
  *   panelRootRef?: { current: any } | null,
  * }} options
  */
-export function useCmdK({ headerProps = {}, panelsActions = {}, panelRootRef = null }) {
-  const holdings = useHoldingsStore((state) => state.holdings)
-  const newsEvents = useEventStore((state) => state.newsEvents)
+export function useCmdK({
+  headerProps = {},
+  panelsData = null,
+  panelsActions = {},
+  panelRootRef = null,
+}) {
+  const complianceViewMode =
+    panelsData?.holdingsTable?.viewMode ?? panelsData?.dashboard?.viewMode ?? 'retail'
+  const showHoldingsRows = isViewModeEnabled('showHoldingsRows', complianceViewMode)
+  const rawHoldings = useMemo(
+    () =>
+      panelsData?.holdings?.holdings ??
+      panelsData?.holdingsTable?.holdings ??
+      panelsData?.dashboard?.holdings ??
+      [],
+    [panelsData]
+  )
+  const holdings = useMemo(() => {
+    if (!showHoldingsRows || !Array.isArray(rawHoldings) || isSeedFallbackHoldings(rawHoldings)) {
+      return []
+    }
+    return rawHoldings
+  }, [rawHoldings, showHoldingsRows])
+  const rawEvents = useMemo(
+    () =>
+      panelsData?.events?.eventSourceEvents ??
+      panelsData?.news?.newsEvents ??
+      panelsData?.dashboard?.newsEvents ??
+      [],
+    [panelsData]
+  )
+  const newsEvents = useMemo(() => {
+    const events = Array.isArray(rawEvents) ? rawEvents : []
+    if (showHoldingsRows) return events
+    return filterAggregateOnlyEvents(
+      events,
+      collectPortfolioStockIdentities({
+        holdings: rawHoldings,
+        watchlist: panelsData?.trade?.watchlist,
+        tradeLog: panelsData?.log?.tradeLog,
+      })
+    )
+  }, [panelsData, rawEvents, rawHoldings, showHoldingsRows])
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
@@ -169,6 +218,7 @@ export function useCmdK({ headerProps = {}, panelsActions = {}, panelRootRef = n
   const setTab = headerProps.setTab
   const openOverview = headerProps.openOverview
   const setExpandedStock = panelsActions?.holdingsTable?.setExpandedStock
+  const onOpenDetail = panelsActions?.holdingsTable?.onOpenDetail
 
   const scheduleScroll = (resolver, attempts = 8) => {
     let remaining = attempts
@@ -280,26 +330,50 @@ export function useCmdK({ headerProps = {}, panelsActions = {}, panelRootRef = n
     }))
 
     const eventItems = (Array.isArray(newsEvents) ? newsEvents : [])
-      .filter((event) => isWithinThirtyDayWindow(parseEventDate(event?.date || event?.eventDate)))
+      .filter((event) => {
+        if (!event || event?.recordType === 'news') return false
+        if (!isWithinThirtyDayWindow(parseEventDate(event?.eventDate || event?.date))) return false
+        return true
+      })
       .map((event, index) => ({
         id: `event:${event.id ?? index}`,
         type: 'event',
         source: SOURCE_LABELS.event,
         title: event.label || event.title || '未命名事件',
         subtitle: [
-          event.date || event.eventDate,
-          Array.isArray(event.stocks) ? event.stocks.join('、') : '',
+          event.eventDate || event.date,
+          showHoldingsRows && Array.isArray(event.stocks)
+            ? event.stocks
+                .map((stock) =>
+                  stock && typeof stock === 'object'
+                    ? `${stock.name || ''} ${stock.code || ''}`.trim()
+                    : String(stock || '').trim()
+                )
+                .filter(Boolean)
+                .join('、')
+            : '',
         ]
           .filter(Boolean)
           .join(' · '),
-        keywords: `${event.label || ''} ${event.title || ''} ${event.detail || ''} ${(event.stocks || []).join(' ')}`,
+        keywords: `${event.label || ''} ${event.title || ''} ${event.detail || ''} ${
+          showHoldingsRows && Array.isArray(event.stocks)
+            ? event.stocks
+                .map((stock) =>
+                  stock && typeof stock === 'object'
+                    ? `${stock.name || ''} ${stock.code || ''}`.trim()
+                    : String(stock || '').trim()
+                )
+                .join(' ')
+            : ''
+        }`,
         payload: {
+          id: event.id ?? null,
           title: event.label || event.title || '未命名事件',
         },
       }))
 
     return [...holdingItems, ...tabItems, ...eventItems, ...commandItems]
-  }, [commandItems, holdings, newsEvents])
+  }, [commandItems, holdings, newsEvents, showHoldingsRows])
 
   const results = useMemo(() => {
     const trimmedQuery = query.trim()
@@ -375,6 +449,7 @@ export function useCmdK({ headerProps = {}, panelsActions = {}, panelRootRef = n
 
     if (item.type === 'tab') {
       closePalette()
+      setPendingCmdkEventFocus(null)
       if (item.payload?.key === 'overview') {
         openOverview?.()
       } else {
@@ -385,8 +460,13 @@ export function useCmdK({ headerProps = {}, panelsActions = {}, panelRootRef = n
 
     if (item.type === 'holding') {
       closePalette()
-      setTab?.('holdings')
-      if (item.payload?.code) setExpandedStock?.(item.payload.code)
+      const code = String(item.payload?.code || '').trim()
+      if (code && typeof onOpenDetail === 'function') {
+        onOpenDetail(code)
+      } else {
+        setTab?.('holdings')
+        if (code) setExpandedStock?.(code)
+      }
       scheduleScroll(
         (root) =>
           findElementByText(root, [item.payload?.code, item.payload?.name].filter(Boolean)) ||
@@ -397,10 +477,20 @@ export function useCmdK({ headerProps = {}, panelsActions = {}, panelRootRef = n
 
     if (item.type === 'event') {
       closePalette()
+      const focusDetail = {
+        id: item.payload?.id ?? null,
+        title: item.payload?.title || '',
+      }
+      // Persist focus intent before switching tabs so EventsPanel receives it on mount
+      // even when it was not mounted yet when CmdK dispatched the event.
+      setPendingCmdkEventFocus(focusDetail)
       // 事件追蹤 owns its own tab since D5. Sending an event result to 情報 would
       // rebuild the very「導覽亮錯頁」the tab split removed, just from a second
       // entry point (Codex UI review).
       setTab?.('events')
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('cmdk:focus-event', { detail: focusDetail }))
+      }
       scheduleScroll((root) => findElementByText(root, [item.payload?.title].filter(Boolean)))
       return
     }
@@ -500,6 +590,7 @@ export function useCmdK({ headerProps = {}, panelsActions = {}, panelRootRef = n
 
   return {
     isMobile,
+    showHoldingsRows,
     open,
     query,
     results,

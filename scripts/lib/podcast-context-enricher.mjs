@@ -1,6 +1,11 @@
 // @ts-check
 import { computeTargetConsensus } from '../../src/lib/targetConsensus.js'
-import { readTargetEligibility, targetCompositionLabel } from '../../src/lib/targetEligibility.js'
+import {
+  formatStatisticNumber,
+  readTargetEligibility,
+  targetCompositionLabel,
+  targetConsensusLabel,
+} from '../../src/lib/targetEligibility.js'
 /**
  * podcast-context-enricher.mjs
  *
@@ -404,6 +409,10 @@ export async function fetchTargetPriceContext(code, currentPrice, opts = {}) {
       evidenceKind: consensus?.evidenceKind ?? 'unknown',
       ownerAttestedFirmCount: consensus?.ownerAttestedFirmCount ?? 0,
       contributions: consensus?.contributions ?? [],
+      coverageCount: consensus?.coverageCount ?? 0,
+      source: consensus?.source ?? '',
+      latestTargetDate: consensus?.latestTargetDate ?? null,
+      statistic: consensus?.statistic ?? null,
     }
   } catch {
     return { hasTargets: false, count: 0, median: null, upsidePct: null, lookedUpCode }
@@ -481,9 +490,11 @@ export function renderContextSummary(ctx) {
       ctx.target.upsidePct != null
         ? ` (${sign}${ctx.target.upsidePct.toFixed(0)}%)`
         : '（現價日期未確認，不計算距離）'
-    parts.push(
-      `分析師目標中位 ${ctx.target.median}${distance}${targetCompositionLabel(ctx.target) ? ` · ${targetCompositionLabel(ctx.target)}` : ''}`
-    )
+    const statLabel = targetConsensusLabel(ctx.target)
+    const label = statLabel || '分析師目標中位'
+    const valueText = statLabel ? formatStatisticNumber(ctx.target.median) : ctx.target.median
+    const composition = targetCompositionLabel(ctx.target)
+    parts.push(`${label} ${valueText}${distance}${composition ? ` · ${composition}` : ''}`)
   } else if (ctx.target?.targetPresence === 'reference-only') {
     parts.push('目標價：報告日期不明，僅供參考，不計算距離')
   }

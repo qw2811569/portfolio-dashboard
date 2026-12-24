@@ -358,9 +358,15 @@ export function FixedMarketNoteBlocks({
     if (block.type === 'list') {
       const title = toSafeText(block.title)
       if (!Array.isArray(block.items)) return null
-      const items = block.items.filter(
-        (item) => typeof item === 'string' || typeof item === 'number'
-      )
+      const items = block.items
+        .filter((item) => typeof item === 'string' || typeof item === 'number')
+        .map((item) => {
+          const text = String(item)
+          if (isInsider && block.id === 'missing') {
+            return text.replace(/(沒算進損益和市值)：[^。]+。$/u, '$1。')
+          }
+          return text
+        })
       if (block.items.length > 0 && items.length === 0) return null
       return h(
         'section',

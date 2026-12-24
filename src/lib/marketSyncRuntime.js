@@ -2,7 +2,7 @@ import { isCashHolding } from './dayValuation.js'
 import { getInstrumentTypeKey, isLikelyWarrantByName } from './instrumentTypes.js'
 import { normalizeTradingDayKey } from './datetime.js'
 import { computeTradingDayLag } from './market.js'
-import { toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber } from './numericUtils.js'
 
 /**
  * @typedef {{ [key: string]: unknown, code?: unknown }} UnknownRecord
@@ -237,13 +237,13 @@ export function extractQuotesFromTwsePayload(
     // without a 名稱 column (name === code, e.g. 6239 力成) can be backfilled to
     // its real name downstream — the app has no other code→name source.
     const name = String(item?.n || '').trim()
-    const tradePrice = Number.parseFloat(String(item?.z ?? ''))
-    const hasSessionTradePrice = Number.isFinite(tradePrice) && tradePrice > 0
+    const tradePrice = parseFormattedNumber(item?.z)
+    const hasSessionTradePrice = tradePrice != null && tradePrice > 0
     const hasDailyDelta = yesterday != null && hasSessionTradePrice
     if (includeEvidence) {
       const field = ['z', 'y'].find((key) => {
-        const value = Number.parseFloat(String(item[key] ?? ''))
-        return Number.isFinite(value) && value > 0 && value === price
+        const value = parseFormattedNumber(item[key])
+        return value != null && value > 0 && value === price
       })
       priceRows[code] = {
         code,
@@ -309,14 +309,14 @@ export function extractPreviousSessionCloseFromTwsePayload(
     const itemDay = normalizeTradingDayKey(item?.d)
     if (!itemDay || itemDay < targetDay) continue
 
-    const y = toNullableNumber(item?.y)
+    const y = parseFormattedNumber(item?.y)
     let price = null
     let yesterday = null
     if (itemDay > targetDay) {
       if (computeTradingDayLag(targetDay, itemDay) !== 1) continue
       price = y != null && y > 0 ? y : null
     } else {
-      const z = toNullableNumber(item?.z)
+      const z = parseFormattedNumber(item?.z)
       price = z != null && z > 0 ? z : null
       // The row is the target day's own, so `y` is the close right before it.
       yesterday = price != null && y != null && y > 0 ? y : null

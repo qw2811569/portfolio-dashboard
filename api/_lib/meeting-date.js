@@ -1,15 +1,26 @@
 // @ts-check
-// Strict meeting-date parser for earnings conferences and shareholder meetings.
-// Only accepts four tight headline patterns; anything ambiguous returns null (miss > wrong date).
+// Strict meeting-date parser for earnings conferences, annual shareholder meetings,
+// and extraordinary shareholder meetings, plus a simple segment-based change-notice
+// detector. Headlines containing change words never mutate, delete, or add dates.
 
-/** @typedef {'conference' | 'shareholder'} MeetingKind */
+import {
+  ANNUAL_SHAREHOLDER_KEYWORD_SRC,
+  ANNUAL_SHAREHOLDER_RE,
+  EXTRAORDINARY_SHAREHOLDER_KEYWORD_SRC,
+  EXTRAORDINARY_SHAREHOLDER_RE,
+} from '../../src/lib/eventSemanticKey.js'
+import { OFFICIAL_SECURITY_NAMES } from '../../src/lib/securityNames.js'
+
+/** @typedef {'conference' | 'shareholder' | 'shareholder-extraordinary'} MeetingKind */
 /** @typedef {{ type: 'O' | 'D' | 'K' | 'V' | 'F' | 's' | 'h' | 'x', text: string, date?: string }} HeadlineToken */
 /** @typedef {(month: number, day: number, year?: number) => string} ToIsoFn */
 
 const KEYWORD = Object.freeze({
   conference: '法人說明會|法說會',
-  shareholder: '股東(?:常|臨時)?會',
+  shareholder: ANNUAL_SHAREHOLDER_KEYWORD_SRC,
+  'shareholder-extraordinary': EXTRAORDINARY_SHAREHOLDER_KEYWORD_SRC,
 })
+const EXTRAORDINARY_PREFIX_RE = new RegExp(`^(?:${EXTRAORDINARY_SHAREHOLDER_KEYWORD_SRC})`, 'u')
 const VERB = /^(?:登場|召開|舉行|舉辦)/u
 const QUARTER = '第?[一二三四1-4]季'
 const FILLER = new RegExp(
@@ -18,12 +29,25 @@ const FILLER = new RegExp(
     `今年|明年|本季|年度|公布(?:今年|去年|20\\d{2}年)?${QUARTER}(?:財報|業績|營運)(?:並|及|暨|與))`,
   'iu'
 )
-const CALLED_OFF =
-  /取消|延期|延後|改期|改至|改到|延至|改訂|變更|順延|停開|停辦|暫緩|喊卡|提前|改(?=\d|為|在|於)/u
 const OTHER_DATE = /^(?:最後買進|最後過戶|停止過戶|電子投票|紀念品|年報|議案|委託書|日期|時間)/u
 // 「法說會前」「股東會後」: adjacent date belongs to another event.
 const NOT_THE_MEETING = /^(?:前(?!瞻)|後|行情|概念|題材|效應|倒數|在即|將至|落幕|結束)/u
 const TIME_SET = /^(?:時間|時程|日期|行程)?(?:出爐|確定|敲定|公布|曝光|底定)$/u
+
+const CHANGE_DATE_PREFIX_SRC =
+  '(?:(?:20\\d{2}|1\\d{2})\\s*[年/.-]\\s*\\d{1,2}\\s*[月/.-]\\s*\\d{1,2}|\\d{1,2}\\s*(?:月\\s*\\d{1,2}|/\\s*\\d{1,2}))'
+const CHANGE_RELATIVE_TIME_PREFIX_SRC =
+  '(?:下[週周]|本[週周]|明天|後天|(?:1[0-2]|0?[1-9])\\s*月底|上午|下午)'
+const CHANGE_TARGET_TIME_PREFIX_SRC = `(?:${CHANGE_DATE_PREFIX_SRC}|${CHANGE_RELATIVE_TIME_PREFIX_SRC})`
+const MEETING_CHANGE_WORD_SRC =
+  '改期|延期|延後|延至|延到|推遲|順延|改到|改至|改訂|改為|變更|取消|喊卡|暫緩|停辦|停開|' +
+  `(?:調整為|移至|移到|挪至|挪到)(?=\\s*${CHANGE_TARGET_TIME_PREFIX_SRC})|` +
+  '提前(?=\\s*(?:至|到|於|在|為|舉行|召開|登場|舉辦|\\d|[一二兩三四五六七八九十數半]+(?:天|日|週|周|個月)|$))|' +
+  `改(?=\\s*${CHANGE_DATE_PREFIX_SRC}|[在於])`
+export const MEETING_CHANGE_WORD_RE = new RegExp(`(?:${MEETING_CHANGE_WORD_SRC})`, 'u')
+const MEETING_CHANGE_WORD_START_RE = new RegExp(`^(?:${MEETING_CHANGE_WORD_SRC})`, 'u')
+const DATE_SEGMENT_START_RE = new RegExp(`^${CHANGE_TARGET_TIME_PREFIX_SRC}`, 'u')
+const SEGMENT_SPLIT_RE = /[\s,，、；;：:。！？!?｜|／()（）[\]【】「」『』《》〈〉"“”‘’]+/u
 
 /** @param {string} raw */
 function parseIntStrict(raw) {
@@ -75,6 +99,73 @@ export function companyAliases(officialName) {
 }
 
 /**
+ * Escape a string for safe inclusion inside a RegExp literal.
+ * @param {string} value
+ * @returns {string}
+ */
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+// Precompute 4-digit official security names & aliases once at module load.
+const FOUR_DIGIT_OFFICIAL_NAMES = [...OFFICIAL_SECURITY_NAMES.entries()]
+  .filter(([code]) => /^\d{4}$/.test(code))
+  .map(([, rawName]) => {
+    const name = String(rawName || '')
+      .normalize('NFKC')
+      .trim()
+    return { name, aliases: companyAliases(name) }
+  })
+
+/** @type {Map<string, RegExp | null>} */
+const OTHER_COMPANY_MASK_CACHE = new Map()
+
+/**
+ * Build (and cache) a regex matching any 4-digit official company name/alias
+ * that strictly contains one of `aliases` as a substring.
+ * @param {string[]} aliases
+ * @returns {RegExp | null}
+ */
+function getOtherCompanyMaskRe(aliases) {
+  if (!Array.isArray(aliases) || aliases.length === 0) return null
+  const cacheKey = aliases.join('\0')
+  if (OTHER_COMPANY_MASK_CACHE.has(cacheKey)) {
+    return OTHER_COMPANY_MASK_CACHE.get(cacheKey) || null
+  }
+  const ownSet = new Set(aliases)
+  /** @type {Set<string>} */
+  const candidates = new Set()
+  for (const entry of FOUR_DIGIT_OFFICIAL_NAMES) {
+    for (const cand of entry.aliases) {
+      if (ownSet.has(cand)) continue
+      if (aliases.some((own) => own.includes(cand))) continue
+      if (aliases.some((own) => cand.includes(own))) {
+        candidates.add(cand)
+      }
+    }
+  }
+  const sorted = [...candidates].sort((a, b) => b.length - a.length)
+  const re = sorted.length > 0 ? new RegExp(sorted.map(escapeRegExp).join('|'), 'gu') : null
+  OTHER_COMPANY_MASK_CACHE.set(cacheKey, re)
+  return re
+}
+
+/**
+ * Replace any other 4-digit official company name that contains one of `aliases`
+ * with an inert ASCII sentinel so both date parsing and notice matching share
+ * one protection path (e.g. `中華電` never triggers `華電`).
+ * @param {string} text
+ * @param {string[]} [aliases]
+ * @returns {string}
+ */
+export function maskOtherCompanyNames(text, aliases = []) {
+  const cleaned = stripPublisher(text)
+  const re = getOtherCompanyMaskRe(aliases)
+  if (!re) return cleaned
+  return cleaned.replace(re, 'OTHERCO')
+}
+
+/**
  * @param {string} title
  * @param {string[]} aliases
  * @param {MeetingKind} kind
@@ -86,7 +177,7 @@ export function tokenizeHeadline(title, aliases, kind, toIso) {
   const dates = []
   /** @param {string} iso */
   const put = (iso) => `\uE000${String.fromCharCode(0xe100 + dates.push(iso) - 1)}`
-  let rest = stripPublisher(title)
+  let rest = maskOtherCompanyNames(title, aliases)
     .replace(/\(\d{4,6}[A-Z]?(?:[-.]TW)?\)/giu, '')
     .replace(
       /(?<![\d/.])(20\d{2}|1\d{2})\s*[年/.-]\s*(\d{1,2})\s*[月/.-]\s*(\d{1,2})\s*日?(?![\d/])/gu,
@@ -141,6 +232,10 @@ export function tokenizeHeadline(title, aliases, kind, toIso) {
     } else if (alias) {
       add('O', alias)
       size = alias.length
+    } else if (kind === 'shareholder' && (match = rest.match(EXTRAORDINARY_PREFIX_RE))) {
+      // Consume 臨時股東會 / 股東臨時會 intact so slicing off 臨時 never lets 股東會 match as annual.
+      add('x', match[0])
+      size = match[0].length
     } else if ((match = rest.match(keyword))) {
       add('K', match[0])
       size = match[0].length
@@ -175,7 +270,9 @@ export function tokenizeHeadline(title, aliases, kind, toIso) {
  * @returns {string | null}
  */
 export function readMeetingDate(title, { aliases, kind, toIso }) {
-  if (!aliases.length || CALLED_OFF.test(title)) return null
+  if (!aliases.length) return null
+  const masked = maskOtherCompanyNames(title, aliases)
+  if (MEETING_CHANGE_WORD_RE.test(masked)) return null
   const tokens = tokenizeHeadline(title, aliases, kind, toIso)
   const shape = tokens.map((token) => token.type).join('')
   /** @type {Set<string>} */
@@ -229,4 +326,66 @@ export function readMeetingDate(title, { aliases, kind, toIso }) {
   scan(/(?<=^|h)DO[sF]*K/g, (_match, end) => !NOT_THE_MEETING.test(textAt(end)))
 
   return found.size === 1 ? [...found][0] : null
+}
+
+/**
+ * Split a headline into clause segments on whitespace and punctuation.
+ * If a segment begins with a meeting change word, attach it to the previous segment
+ * (e.g. `台積電1/14法說會 延至1/21` stays in one segment).
+ * @param {string} title
+ * @param {string[]} [aliases]
+ * @returns {string[]}
+ */
+export function splitHeadlineChangeSegments(title, aliases = []) {
+  const normalized = maskOtherCompanyNames(title, aliases)
+    .replace(/\(\d{4,6}[A-Z]?(?:[-.]TW)?\)/giu, '')
+    .replace(/\((?:週|周|星期|禮拜)?[一二三四五六日]\)/gu, '')
+    .replace(/\((\d{1,2}\s*[/月]\s*\d{1,2}\s*日?)\)/gu, ' $1 ')
+  const rawSegments = normalized
+    .split(SEGMENT_SPLIT_RE)
+    .map((part) => part.trim())
+    .filter(Boolean)
+
+  /** @type {string[]} */
+  const merged = []
+  for (const segment of rawSegments) {
+    if (
+      merged.length > 0 &&
+      (MEETING_CHANGE_WORD_START_RE.test(segment) ||
+        (/(?:提前|改|調整為|移至|移到|挪至|挪到)$/u.test(merged[merged.length - 1]) &&
+          DATE_SEGMENT_START_RE.test(segment)))
+    ) {
+      merged[merged.length - 1] = `${merged[merged.length - 1]} ${segment}`
+    } else {
+      merged.push(segment)
+    }
+  }
+  return merged
+}
+
+/**
+ * Whether a headline contains own company alias + meeting keyword + change word
+ * in the same segment. This only emits a reminder notice; it never alters dates.
+ * @param {string} title
+ * @param {{ aliases: string[], kind: MeetingKind }} options
+ * @returns {boolean}
+ */
+export function hasMeetingChangeNotice(title, { aliases, kind }) {
+  if (!Array.isArray(aliases) || aliases.length === 0 || !title) return false
+  const keywordRe =
+    kind === 'shareholder'
+      ? ANNUAL_SHAREHOLDER_RE
+      : kind === 'shareholder-extraordinary'
+        ? EXTRAORDINARY_SHAREHOLDER_RE
+        : kind === 'conference'
+          ? /法人說明會|法說會/u
+          : null
+  if (!keywordRe) return false
+  const segments = splitHeadlineChangeSegments(title, aliases)
+  return segments.some(
+    (segment) =>
+      aliases.some((alias) => segment.includes(alias)) &&
+      keywordRe.test(segment) &&
+      MEETING_CHANGE_WORD_RE.test(segment)
+  )
 }

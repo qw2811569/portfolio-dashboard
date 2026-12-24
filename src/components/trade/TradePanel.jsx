@@ -7,13 +7,16 @@ import { createTargetFormEditSession } from '../../lib/targetReportMerge.js'
 import { createElement as h, useState, useLayoutEffect } from 'react'
 import { C, alpha } from '../../theme.js'
 import { Card, Button, TextFieldDialog } from '../common'
+import { parseFormattedNumber } from '../../lib/numericUtils.js'
 import {
   assessTradeParseQuality,
+  parseManualTradeNumericInputs,
   resolveTradeSourceRowId,
   summarizeTradeBatch,
 } from '../../lib/tradeParseUtils.js'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { TradeDisclaimerModal } from './TradeDisclaimerModal.jsx'
+import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 import TradeWizard from './TradeWizard.jsx'
 import TradeLastUploadCard from './TradeLastUploadCard.jsx'
 
@@ -25,7 +28,7 @@ const lbl = {
   marginBottom: 4,
 }
 
-function TradeHoldingScope({ holdings = [] }) {
+function TradeHoldingScope({ holdings = [], aggregateOnly = false }) {
   const rows = Array.isArray(holdings) ? holdings.filter((holding) => holding?.code) : []
   // B-030 (Wave 5, full-sweep 2026-05-25): mobile renders holdings
   // as a vertical list instead of flex-wrap chips. Pre-fix the
@@ -40,7 +43,7 @@ function TradeHoldingScope({ holdings = [] }) {
     Card,
     {
       'data-testid': 'trade-holding-scope',
-      'data-trade-holding-layout': isMobile ? 'list' : 'chips',
+      'data-trade-holding-layout': aggregateOnly ? 'aggregate-only' : isMobile ? 'list' : 'chips',
       style: {
         marginBottom: 12,
         padding: '12px 14px',
@@ -57,7 +60,7 @@ function TradeHoldingScope({ holdings = [] }) {
           justifyContent: 'space-between',
           gap: 10,
           flexWrap: 'wrap',
-          marginBottom: 10,
+          marginBottom: aggregateOnly ? 6 : 10,
         },
       },
       h('div', { style: { ...lbl, marginBottom: 0, color: C.textSec } }, '目前持倉'),
@@ -74,107 +77,121 @@ function TradeHoldingScope({ holdings = [] }) {
         `${rows.length} 檔`
       )
     ),
-    h(
-      'div',
-      {
-        style: isMobile
-          ? {
-              display: 'grid',
-              gap: 6,
-              // B-030 R3 (Codex Wave 5 P2): the grid CONTAINER must
-              // be width-constrained AND its tracks must default to
-              // `minmax(0, 1fr)` so the row tracks don't size to
-              // content. Without this, a long name expanded the row
-              // past the card width (probed 470px in a 320px scope,
-              // body.scrollWidth=505 on a 360px viewport).
-              width: '100%',
-              minWidth: 0,
-              gridTemplateColumns: 'minmax(0, 1fr)',
-            }
-          : { display: 'flex', gap: 6, flexWrap: 'wrap' },
-      },
-      rows.map((holding) =>
-        h(
-          'span',
+    aggregateOnly
+      ? h(
+          'div',
           {
-            key: holding.code,
-            'data-trade-holding-code': holding.code,
+            'data-testid': 'trade-holding-scope-aggregate-only',
+            role: 'status',
             style: {
-              display: isMobile ? 'flex' : 'inline-flex',
-              alignItems: 'center',
-              justifyContent: isMobile ? 'space-between' : 'flex-start',
-              gap: isMobile ? 8 : 5,
-              // B-030 R2 (Codex Wave 5 P2): keep mobile rows on ONE
-              // line so the dense list reads "36px tap-target list"
-              // not "freely-wrapping multi-line cards." Long zh-TW
-              // names (e.g. 元大滬深300正2 + suffix) were expanding
-              // rows to ~59px on 390/360px viewports.
-              // B-030 R3 (Codex P2 R2): add box-sizing + width: 100%
-              // + minWidth: 0 + overflow: hidden so the grid item
-              // shrinks to its track instead of growing past the
-              // card. Without these, R2's ellipsis on the name span
-              // never fired because the row itself expanded to fit
-              // the content's natural width.
-              ...(isMobile
-                ? {
-                    boxSizing: 'border-box',
-                    width: '100%',
-                    minWidth: 0,
-                    overflow: 'hidden',
-                  }
-                : {}),
-              minHeight: isMobile ? 36 : 28,
-              maxHeight: isMobile ? 44 : undefined,
-              padding: isMobile ? '8px 10px' : '4px 8px',
-              border: `1px solid ${C.borderSub}`,
-              background: C.surface,
-              color: C.textSec,
               // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-10
               fontSize: 12,
-              // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-10
-              fontWeight: 700,
+              color: C.textMute,
             },
           },
-          h(
-            'span',
-            {
-              className: 'num',
-              // B-030 R2 (Codex P2): code stays full-width on the
-              // left and never shrinks under name truncation.
-              style: isMobile ? { flexShrink: 0 } : undefined,
-            },
-            holding.code
-          ),
-          String(holding.name || '').trim()
-            ? h(
+          '這個組合只看合計，不列現有持股明細。'
+        )
+      : h(
+          'div',
+          {
+            style: isMobile
+              ? {
+                  display: 'grid',
+                  gap: 6,
+                  // B-030 R3 (Codex Wave 5 P2): the grid CONTAINER must
+                  // be width-constrained AND its tracks must default to
+                  // `minmax(0, 1fr)` so the row tracks don't size to
+                  // content. Without this, a long name expanded the row
+                  // past the card width (probed 470px in a 320px scope,
+                  // body.scrollWidth=505 on a 360px viewport).
+                  width: '100%',
+                  minWidth: 0,
+                  gridTemplateColumns: 'minmax(0, 1fr)',
+                }
+              : { display: 'flex', gap: 6, flexWrap: 'wrap' },
+          },
+          rows.map((holding) =>
+            h(
+              'span',
+              {
+                key: holding.code,
+                'data-trade-holding-code': holding.code,
+                style: {
+                  display: isMobile ? 'flex' : 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: isMobile ? 'space-between' : 'flex-start',
+                  gap: isMobile ? 8 : 5,
+                  // B-030 R2 (Codex Wave 5 P2): keep mobile rows on ONE
+                  // line so the dense list reads "36px tap-target list"
+                  // not "freely-wrapping multi-line cards." Long zh-TW
+                  // names (e.g. 元大滬深300正2 + suffix) were expanding
+                  // rows to ~59px on 390/360px viewports.
+                  // B-030 R3 (Codex P2 R2): add box-sizing + width: 100%
+                  // + minWidth: 0 + overflow: hidden so the grid item
+                  // shrinks to its track instead of growing past the
+                  // card. Without these, R2's ellipsis on the name span
+                  // never fired because the row itself expanded to fit
+                  // the content's natural width.
+                  ...(isMobile
+                    ? {
+                        boxSizing: 'border-box',
+                        width: '100%',
+                        minWidth: 0,
+                        overflow: 'hidden',
+                      }
+                    : {}),
+                  minHeight: isMobile ? 36 : 28,
+                  maxHeight: isMobile ? 44 : undefined,
+                  padding: isMobile ? '8px 10px' : '4px 8px',
+                  border: `1px solid ${C.borderSub}`,
+                  background: C.surface,
+                  color: C.textSec,
+                  // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-10
+                  fontSize: 12,
+                  // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-10
+                  fontWeight: 700,
+                },
+              },
+              h(
                 'span',
                 {
-                  style: {
-                    color: C.textMute,
-                    // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-10
-                    fontWeight: 500,
-                    // B-030 R2 (Codex P2): name truncates with
-                    // ellipsis on mobile so long zh-TW names don't
-                    // wrap. Desktop keeps the full label (chip
-                    // layout already absorbs the width via flex-wrap).
-                    ...(isMobile
-                      ? {
-                          minWidth: 0,
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                          flex: '1 1 auto',
-                          textAlign: 'right',
-                        }
-                      : {}),
-                  },
+                  className: 'num',
+                  // B-030 R2 (Codex P2): code stays full-width on the
+                  // left and never shrinks under name truncation.
+                  style: isMobile ? { flexShrink: 0 } : undefined,
                 },
-                holding.name
-              )
-            : null
+                holding.code
+              ),
+              String(holding.name || '').trim()
+                ? h(
+                    'span',
+                    {
+                      style: {
+                        color: C.textMute,
+                        // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-10
+                        fontWeight: 500,
+                        // B-030 R2 (Codex P2): name truncates with
+                        // ellipsis on mobile so long zh-TW names don't
+                        // wrap. Desktop keeps the full label (chip
+                        // layout already absorbs the width via flex-wrap).
+                        ...(isMobile
+                          ? {
+                              minWidth: 0,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                              flex: '1 1 auto',
+                              textAlign: 'right',
+                            }
+                          : {}),
+                      },
+                    },
+                    holding.name
+                  )
+                : null
+            )
+          )
         )
-      )
-    )
   )
 }
 
@@ -499,12 +516,21 @@ export function ParseResults({
     if (!editingField) return
     const { tradeIndex, field } = editingField
     const isNumericField = field === 'qty' || field === 'price'
-    const nextValue = isNumericField ? Number(editingValue) : editingValue.trim()
+    const parsedNumber = isNumericField ? parseFormattedNumber(editingValue) : null
 
-    if (isNumericField && Number.isNaN(nextValue)) {
-      setEditingError('請輸入有效數字')
+    if (
+      field === 'qty' &&
+      (parsedNumber == null || !Number.isInteger(parsedNumber) || parsedNumber <= 0)
+    ) {
+      setEditingError('請輸入有效的正整數股數')
       return
     }
+    if (field === 'price' && (parsedNumber == null || parsedNumber <= 0)) {
+      setEditingError('請輸入大於 0 的有效成交價')
+      return
+    }
+
+    const nextValue = isNumericField ? parsedNumber : editingValue.trim()
     if (!isNumericField && !String(nextValue || '').trim()) {
       setEditingError('欄位不可留白')
       return
@@ -542,8 +568,12 @@ export function ParseResults({
         ? String(parsed.trades?.[editingField.tradeIndex]?.[editingField.field] ?? '')
         : '',
       inputMode:
-        editingField?.field === 'qty' || editingField?.field === 'price' ? 'decimal' : undefined,
-      type: editingField?.field === 'qty' || editingField?.field === 'price' ? 'number' : 'text',
+        editingField?.field === 'qty'
+          ? 'numeric'
+          : editingField?.field === 'price'
+            ? 'decimal'
+            : undefined,
+      type: 'text',
       error: editingError,
     }),
     h(
@@ -875,7 +905,10 @@ export function ParseResults({
                 },
               },
               // 2026-06-10 thousand-separator sweep (順帶修復) — was "1000股".
-              `${Number(t.qty).toLocaleString('zh-TW')} 股`
+              (() => {
+                const parsedQty = parseFormattedNumber(t.qty)
+                return `${parsedQty != null ? parsedQty.toLocaleString('zh-TW') : '—'} 股`
+              })()
             ),
             // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
             h('span', { style: { fontSize: 11, color: C.textMute } }, '@'),
@@ -1266,16 +1299,6 @@ function isValidManualTradeCode(value) {
   return /^\d{4}$/.test(normalized) || /^\d{6}$/.test(normalized) || /^\d{5}[A-Z]$/.test(normalized)
 }
 
-function isPositiveIntegerField(value) {
-  const normalized = String(value || '').trim()
-  return /^\d+$/.test(normalized) && Number(normalized) > 0
-}
-
-function isPositivePriceField(value) {
-  const normalized = String(value || '').trim()
-  return /^(?:\d+)(?:\.\d+)?$/.test(normalized) && Number(normalized) > 0
-}
-
 /**
  * Manual Trade Entry — 手動輸入買進/賣出
  */
@@ -1285,24 +1308,25 @@ export function ManualTradeEntry({ setParsed, toSlashDate }) {
   const [action, setAction] = useState('賣出')
   const [qty, setQty] = useState('')
   const [price, setPrice] = useState('')
+  const [submitError, setSubmitError] = useState('')
   const normalizedCode = normalizeManualTradeCode(code)
-  const canSubmit =
-    isValidManualTradeCode(normalizedCode) &&
-    isPositiveIntegerField(qty) &&
-    isPositivePriceField(price)
+  const numeric = parseManualTradeNumericInputs({ qty, price })
+  const numericError = numeric.error || submitError
+  const canSubmit = isValidManualTradeCode(normalizedCode) && numeric.valid
 
   const handleSubmit = () => {
-    if (!canSubmit) return
-    const q = Number.parseInt(String(qty).trim(), 10)
-    const p = Number.parseFloat(String(price).trim())
+    if (!canSubmit) {
+      setSubmitError(numeric.error || '請輸入有效股票代碼、股數與成交價')
+      return
+    }
     setParsed({
       trades: [
         {
           code: normalizedCode,
           name: name.trim() || normalizedCode,
           action,
-          qty: q,
-          price: p,
+          qty: numeric.qty,
+          price: numeric.price,
         },
       ],
       targetPriceUpdates: [],
@@ -1313,6 +1337,7 @@ export function ManualTradeEntry({ setParsed, toSlashDate }) {
     setName('')
     setQty('')
     setPrice('')
+    setSubmitError('')
   }
 
   const inputStyle = {
@@ -1348,7 +1373,10 @@ export function ManualTradeEntry({ setParsed, toSlashDate }) {
         placeholder: '股票代碼',
         value: code,
         inputMode: 'numeric',
-        onChange: (e) => setCode(e.target.value),
+        onChange: (e) => {
+          setSubmitError('')
+          setCode(e.target.value)
+        },
       }),
       h('input', {
         'data-testid': 'manual-trade-name-input',
@@ -1373,18 +1401,25 @@ export function ManualTradeEntry({ setParsed, toSlashDate }) {
         'data-testid': 'manual-trade-qty-input',
         style: inputStyle,
         placeholder: '股數',
-        type: 'number',
+        type: 'text',
+        inputMode: 'numeric',
         value: qty,
-        onChange: (e) => setQty(e.target.value),
+        onChange: (e) => {
+          setSubmitError('')
+          setQty(e.target.value)
+        },
       }),
       h('input', {
         'data-testid': 'manual-trade-price-input',
         style: inputStyle,
         placeholder: '價格',
-        type: 'number',
-        step: '0.01',
+        type: 'text',
+        inputMode: 'decimal',
         value: price,
-        onChange: (e) => setPrice(e.target.value),
+        onChange: (e) => {
+          setSubmitError('')
+          setPrice(e.target.value)
+        },
       }),
       h(
         Button,
@@ -1397,7 +1432,19 @@ export function ManualTradeEntry({ setParsed, toSlashDate }) {
         },
         '新增'
       )
-    )
+    ),
+    numericError
+      ? h(
+          'div',
+          {
+            role: 'alert',
+            'data-testid': 'manual-trade-numeric-error',
+            className: 'text-xs',
+            style: { color: C.down, marginTop: 6 },
+          },
+          numericError
+        )
+      : null
   )
 }
 
@@ -1489,13 +1536,21 @@ export function ManualUpdateForms({
     if (!code) return
     const ok = upsertFundamentalsEntry(code, {
       revenueMonth: fundamentalDraft.revenueMonth.trim() || null,
-      revenueYoY: fundamentalDraft.revenueYoY === '' ? null : Number(fundamentalDraft.revenueYoY),
-      revenueMoM: fundamentalDraft.revenueMoM === '' ? null : Number(fundamentalDraft.revenueMoM),
+      revenueYoY:
+        fundamentalDraft.revenueYoY === ''
+          ? null
+          : parseFormattedNumber(fundamentalDraft.revenueYoY),
+      revenueMoM:
+        fundamentalDraft.revenueMoM === ''
+          ? null
+          : parseFormattedNumber(fundamentalDraft.revenueMoM),
       quarter: fundamentalDraft.quarter.trim() || null,
-      eps: fundamentalDraft.eps === '' ? null : Number(fundamentalDraft.eps),
+      eps: fundamentalDraft.eps === '' ? null : parseFormattedNumber(fundamentalDraft.eps),
       grossMargin:
-        fundamentalDraft.grossMargin === '' ? null : Number(fundamentalDraft.grossMargin),
-      roe: fundamentalDraft.roe === '' ? null : Number(fundamentalDraft.roe),
+        fundamentalDraft.grossMargin === ''
+          ? null
+          : parseFormattedNumber(fundamentalDraft.grossMargin),
+      roe: fundamentalDraft.roe === '' ? null : parseFormattedNumber(fundamentalDraft.roe),
       source: fundamentalDraft.source.trim() || '手動整理',
       updatedAt: fundamentalDraft.updatedAt.trim() || toSlashDate(),
       note: fundamentalDraft.note.trim(),
@@ -1776,7 +1831,9 @@ export function TradePanel(props) {
     toSlashDate,
     flashSaved,
     readOnly = false,
+    viewMode = 'retail',
   } = props
+  const aggregateOnly = !isViewModeEnabled('showHoldingsRows', viewMode)
 
   return h(
     'div',
@@ -1827,8 +1884,8 @@ export function TradePanel(props) {
       // while). Read-only observers of another portfolio don't upload, and
       // showing their trade timing/direction/codes overshoots the read-only
       // boundary — so gate it to the owner, like the wizard below.
-      !readOnly && h(TradeLastUploadCard, { tradeLog }),
-      h(TradeHoldingScope, { holdings }),
+      !readOnly && h(TradeLastUploadCard, { tradeLog, aggregateOnly }),
+      h(TradeHoldingScope, { holdings, aggregateOnly }),
       // Owner portfolio gets the canonical upload wizard; non-owner
       // portfolios stay read-only so observation surfaces cannot mutate
       // another portfolio's holdings/log.
@@ -1844,6 +1901,7 @@ export function TradePanel(props) {
           toSlashDate,
           flashSaved,
           disclaimerAckedAt: tradeDisclaimer?.ackedAt || '',
+          viewMode,
         }),
       !readOnly && h(ManualUpdateForms, { ...props, key: portfolioId, targetOnly: true })
     )

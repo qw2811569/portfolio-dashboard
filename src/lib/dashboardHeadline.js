@@ -1,5 +1,5 @@
 import { resolveOperationalTarget } from './targetConsensus.js'
-import { readTargetEligibility, targetCompositionLabel } from './targetEligibility.js'
+import { readTargetEligibility } from './targetEligibility.js'
 import { resolveValuationBandPosition } from './valuationEngine.js'
 import { toNullableNumber } from './numericUtils.js'
 
@@ -177,8 +177,9 @@ export function buildDashboardHeadline(dossiers = [], { viewMode = 'retail' } = 
   return {
     headline: String(headline || '').trim() || '今日持倉 overview',
     tone: buildTone(summary),
-    targetComposition: safeDossiers.some((d) =>
-      targetCompositionLabel(resolveOperationalTarget(d.position || {}, d)?.consensus)
+    targetComposition: safeDossiers.some(
+      (d) =>
+        (resolveOperationalTarget(d.position || {}, d)?.consensus?.ownerAttestedFirmCount ?? 0) > 0
     )
       ? '目標相關訊號含本人登錄來源，家數見個股明細'
       : '',

@@ -146,7 +146,11 @@ describe('lib/weeklyPdfBuilder', () => {
         isClosedEvent: () => false,
       })
       const riskRow = data.insiderSection.rows.find((row) => row.startsWith('風險：'))
-      expect(riskRow).toContain('示範乙')
+      expect(riskRow).toContain('1 檔部位')
+      expect(riskRow).not.toContain('示範乙')
+      expect(riskRow).not.toContain('9990')
+      expect(data.topContributors).toEqual([])
+      expect(data.topDrags).toEqual([])
       // Pre-fix hardcoded text MUST NOT appear when no events justify it.
       const statusRow = data.insiderSection.rows.find((row) => row.startsWith('狀態：'))
       expect(statusRow).toBeUndefined()

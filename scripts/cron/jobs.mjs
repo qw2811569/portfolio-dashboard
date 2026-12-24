@@ -216,11 +216,15 @@ export async function executeJob(job, ctx) {
           loadPortfolioHoldingsImpl: (id, opts) =>
             loadPortfolioHoldings(id, { ...opts, fetchImpl: internalFetch }),
         })
-        return (
+        const ok =
           summary.status === 'ok' &&
           summary.priceCount > 0 &&
           summary.payload?.meta?.universeCoverage?.status === 'complete'
-        )
+        if (ok) {
+          const missingCount = Math.max(0, (summary.total || 0) - (summary.priceCount || 0))
+          if (missingCount > 0) ctx.recordMissingCloseCount?.(missingCount)
+        }
+        return ok
       })
     }
     case 'collect-news': {

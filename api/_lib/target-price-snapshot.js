@@ -61,6 +61,64 @@ export function normalizeTargetAggregate(value) {
   return normalized
 }
 
+const STATISTIC_KEYS = [
+  'medianTarget',
+  'meanTarget',
+  'min',
+  'max',
+  'firmsCount',
+  'numEst',
+  'rateDate',
+]
+
+/**
+ * 統計只有在這裡、讀檔的那一刻，才從同一份檔的鉅亨原始紀錄拿到憑據；檔案裡存的憑據一律不算。
+ * @param {any} snapshot
+ */
+export function withStatisticEvidence(snapshot) {
+  const stored = snapshot?.targets?.aggregate
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return snapshot
+  const code = String(snapshot.code || '').trim()
+  const raw = { ...stored }
+  delete raw.sourceUrl
+  delete raw.provenance
+  const items = Array.isArray(snapshot.analystReports?.items) ? snapshot.analystReports.items : []
+  const matchingItems = items.filter((i) => i?.source === 'cnyes_aggregate')
+  const item = matchingItems.length === 1 ? matchingItems[0] : null
+  const same =
+    Boolean(item) && STATISTIC_KEYS.every((k) => (item.aggregate?.[k] ?? null) === (raw[k] ?? null))
+  const meanVal = toNullableNumber(raw.meanTarget)
+  const medianVal = toNullableNumber(raw.medianTarget)
+  const value =
+    meanVal != null && meanVal > 0 ? meanVal : medianVal != null && medianVal > 0 ? medianVal : null
+  const url = String(item?.url || '')
+  const bound =
+    Boolean(code) &&
+    same &&
+    url.includes(`TWS:${code}:STOCK`) &&
+    Boolean(raw.rateDate) &&
+    value != null
+  const aggregate = bound
+    ? {
+        ...raw,
+        sourceUrl: url,
+        provenance: {
+          evidenceKind: 'verified-statistic',
+          ingestionChannel: 'cnyes',
+          sampleScope: '鉅亨網彙整的機構目標價',
+          binding: {
+            code,
+            source: url,
+            asOf: raw.rateDate,
+            value,
+            sampleCount: raw.firmsCount ?? raw.numEst,
+          },
+        },
+      }
+    : raw
+  return { ...snapshot, targets: { ...snapshot.targets, aggregate } }
+}
+
 export function buildTargetPriceSnapshot({ stock, analystPayload, now = new Date() }) {
   const collectedAt = now.toISOString()
   const items = Array.isArray(analystPayload?.items)

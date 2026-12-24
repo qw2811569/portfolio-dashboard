@@ -3,6 +3,10 @@ import {
   readTargetEligibility,
   formatTargetReportDay,
   targetCompositionLabel,
+  targetConsensusLabel,
+  formatStatisticSourceLabel,
+  formatStatisticNumber,
+  isFutureTargetReportDay,
 } from '../../lib/targetEligibility.js'
 import { resolveOperationalTarget, computeTargetConsensus } from '../../lib/targetConsensus.js'
 import { resolvePersonalTarget } from '../../lib/targetProvenance.js'
@@ -101,6 +105,7 @@ import { roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.
  * @typedef {object} TargetCardProps
  * @property {HoldingLike} holding
  * @property {HoldingDossierLike} dossier
+ * @property {((code: string, value: number) => void) | null} [onConfirmPersonalTarget]
  */
 
 /**
@@ -126,6 +131,7 @@ import { roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.
  * @property {HoldingLike} holding
  * @property {HoldingDossierLike | null} [dossier]
  * @property {'retail' | 'professional' | string} [viewMode]
+ * @property {((code: string, value: number) => void) | null} [onConfirmPersonalTarget]
  */
 
 const panelCard = {
@@ -593,20 +599,33 @@ function ValuationCard(props) {
   )
 }
 
+const SYNTHETIC_PER_BAND_FIRMS = new Set(['歷史PE低標', '歷史PE均值', '歷史PE高標'])
+
+function isSyntheticPerBandReferenceRow(item) {
+  const firm = String(item?.firm || item?.row?.firm || '').trim()
+  if (SYNTHETIC_PER_BAND_FIRMS.has(firm)) return true
+  const kind = String(item?.row?.targetType || item?.row?.kind || '').trim()
+  if (kind === 'per-band' || kind === 'historical-per-band') return true
+  const rowSource = String(item?.row?.source || '').trim()
+  if (rowSource === 'per-band' || rowSource === 'finmind-per-band') return true
+  return false
+}
+
 /**
  * @param {TargetCardProps} props
  * @returns {unknown}
  */
-export function TargetReferenceRows({ dossier = {}, holding = {} }) {
+export function TargetReferenceRows({
+  dossier = {},
+  holding = {},
+  onConfirmPersonalTarget = null,
+}) {
   const state = readTargetEligibility({ ...dossier, position: holding })
+  const visibleReferenceRows = state.rows.filter((item) => !isSyntheticPerBandReferenceRow(item))
   const selected = resolveOperationalTarget(holding, dossier)
   const aggregate = dossier.targetAggregate || dossier.targets?.aggregate
   const aggregateValue = toNullableNumber(
-    aggregate?.avgTarget ??
-      aggregate?.meanTarget ??
-      aggregate?.medianTarget ??
-      aggregate?.highTarget ??
-      aggregate?.max
+    aggregate?.avgTarget ?? aggregate?.meanTarget ?? aggregate?.medianTarget
   )
   const personalValue = toNullableNumber(holding?.targetPrice)
   const personal = resolvePersonalTarget(holding, dossier)
@@ -617,6 +636,24 @@ export function TargetReferenceRows({ dossier = {}, holding = {} }) {
     targetConflicts: dossier?.targetConflicts,
     freshnessDaysThreshold: 30,
   })
+  const expiredStatistic = !broker && state.aggregate ? state.aggregate : null
+  const brokerLabel = broker
+    ? targetConsensusLabel(broker) || (broker.isSingleSource ? '券商單一來源' : '合格券商共識')
+    : ''
+  const brokerSourceLabel =
+    broker?.source === 'aggregate'
+      ? formatStatisticSourceLabel(broker.statistic, dossier?.targetSource)
+      : ''
+  const expiredStatSourceLabel = expiredStatistic
+    ? formatStatisticSourceLabel(expiredStatistic, dossier?.targetSource)
+    : ''
+  const distanceTargetLabel =
+    selected?.source === 'broker'
+      ? selected?.consensus?.source === 'aggregate'
+        ? targetConsensusLabel(selected.consensus).replace(/^機構/, '')
+        : '券商目標'
+      : '個人目標'
+  const isFutureStatDate = isFutureTargetReportDay(aggregate?.rateDate)
   const price = selected?.currentPrice ?? null
   const distance =
     selected && price != null && price > 0 ? ((selected.value - price) / price) * 100 : null
@@ -626,19 +663,39 @@ export function TargetReferenceRows({ dossier = {}, holding = {} }) {
       style={{ gridTemplateColumns: 'minmax(0, 1fr)', overflowWrap: 'anywhere' }}
     >
       <div data-testid="holding-target-consensus">
-        {broker
-          ? `${broker.isSingleSource ? '券商單一來源' : '合格券商共識'} ${formatCurrency(broker.avgTarget)}`
-          : '目前無可核對的券商共識'}
-        {targetCompositionLabel(broker) ? <span> · {targetCompositionLabel(broker)}</span> : null}
+        {broker ? (
+          <>
+            {`${brokerLabel} ${
+              broker.source === 'aggregate'
+                ? `${formatStatisticNumber(broker.avgTarget)} 元`
+                : formatCurrency(broker.avgTarget)
+            }`}
+            {targetCompositionLabel(broker) ? (
+              <span> · {targetCompositionLabel(broker)}</span>
+            ) : null}
+            {brokerSourceLabel ? (
+              <>
+                {' · '}
+                <span data-testid="holding-target-source">{brokerSourceLabel}</span>
+              </>
+            ) : null}
+          </>
+        ) : expiredStatistic ? (
+          <>
+            {`${targetConsensusLabel(expiredStatistic)} ${formatStatisticNumber(expiredStatistic.value)} 元 · ${targetCompositionLabel(expiredStatistic)} · 已過 30 天，只供參考 · `}
+            <span data-testid="holding-target-source">{expiredStatSourceLabel}</span>
+          </>
+        ) : (
+          '目前無可核對的券商共識'
+        )}
       </div>
       {personal ? <div>個人目標 {formatCurrency(personal.value)}</div> : null}
       {distance != null ? (
         <div data-testid="holding-target-distance">
-          距{selected.source === 'broker' ? '券商目標' : '個人目標'}{' '}
-          <span>{formatPercent(distance)}</span>
+          距{distanceTargetLabel} <span>{formatPercent(distance)}</span>
         </div>
       ) : null}
-      {state.rows.map((item, index) => (
+      {visibleReferenceRows.map((item, index) => (
         <div
           key={index}
           data-testid="holding-target-reference-row"
@@ -682,24 +739,46 @@ export function TargetReferenceRows({ dossier = {}, holding = {} }) {
           </div>
         </div>
       ))}
-      {aggregateValue != null && aggregateValue > 0 ? (
+      {!state.aggregate && aggregateValue != null && aggregateValue > 0 ? (
         <div
           data-testid="holding-target-reference-row"
-          data-date-status={state.aggregate ? 'verified' : 'unknown'}
+          data-date-status={isFutureStatDate ? 'invalid' : 'unknown'}
         >
-          統計參考 {formatCurrency(aggregateValue)}
-          <div data-testid="holding-target-source">{aggregate?.sourceUrl || '來源未提供'}</div>
+          統計參考 {formatStatisticNumber(aggregateValue)} 元
+          <div data-testid="holding-target-source">
+            {formatStatisticSourceLabel(aggregate, dossier?.targetSource)}
+          </div>
           <div data-testid="holding-target-date-status">
-            {state.aggregate
-              ? `統計截至 ${formatTargetReportDay(state.aggregate.date)}`
-              : '報告日期不明，已留作參考'}
+            {isFutureStatDate ? '統計日期在今天之後，先不用' : '報告日期不明，已留作參考'}
           </div>
         </div>
       ) : null}
       {personalValue != null && personalValue > 0 && personal?.source !== 'personal' ? (
-        <div data-testid="holding-personal-target-reference">
-          個人欄位 {formatCurrency(personalValue)} ·
-          來源未確認；可修改個人目標，若保留原值請先調整再改回。
+        <div
+          data-testid="holding-personal-target-reference"
+          style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}
+        >
+          <span>個人欄位 {formatCurrency(personalValue)} · 來源未確認</span>
+          {typeof onConfirmPersonalTarget === 'function' ? (
+            <button
+              type="button"
+              data-testid="holding-confirm-personal-target-btn"
+              onClick={() =>
+                onConfirmPersonalTarget(String(holding?.code || dossier?.code || ''), personalValue)
+              }
+              style={{
+                minHeight: 44,
+                minWidth: 44,
+                padding: '0 12px',
+                border: `1px solid ${C.border}`,
+                background: C.subtle,
+                color: C.text,
+                cursor: 'pointer',
+              }}
+            >
+              這是我設的
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -707,7 +786,7 @@ export function TargetReferenceRows({ dossier = {}, holding = {} }) {
 }
 
 function TargetCard(props) {
-  const { holding, dossier } = props
+  const { holding, dossier, onConfirmPersonalTarget = null } = props
   const targetFetchError = normalizeDataError(dossier?.targetFetchError, {
     resource: 'target-prices',
   })
@@ -742,7 +821,11 @@ function TargetCard(props) {
           {isEmerging ? '興櫃無券商覆蓋' : '券商目標價還沒收齊，先把買進理由與估值一起看。'}
         </SoftMessage>
       ) : (
-        <TargetReferenceRows holding={holding || {}} dossier={dossier || {}} />
+        <TargetReferenceRows
+          holding={holding || {}}
+          dossier={dossier || {}}
+          onConfirmPersonalTarget={onConfirmPersonalTarget}
+        />
       )}
     </div>
   )
@@ -874,7 +957,7 @@ function CompressedHoldingPane(props) {
  * @returns {unknown}
  */
 export default function HoldingDrillPane(props) {
-  const { holding, dossier = null, viewMode = 'retail' } = props
+  const { holding, dossier = null, viewMode = 'retail', onConfirmPersonalTarget = null } = props
   const showPillarDiff = isViewModeEnabled('showPillarDiff', viewMode)
   const showValuationDetail = isViewModeEnabled('showValuationDetail', viewMode)
 
@@ -909,7 +992,11 @@ export default function HoldingDrillPane(props) {
         }}
       >
         <ValuationCard holding={holding} dossier={dossier} />
-        <TargetCard holding={holding} dossier={dossier} />
+        <TargetCard
+          holding={holding}
+          dossier={dossier}
+          onConfirmPersonalTarget={onConfirmPersonalTarget}
+        />
         <FreshnessCard holding={holding} dossier={dossier} />
       </div>
     </div>

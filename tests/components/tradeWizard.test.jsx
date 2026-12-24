@@ -10,6 +10,10 @@ import TradeWizardStep2Parse from '../../src/components/trade/TradeWizardStep2Pa
 import TradeWizardStep3Preview from '../../src/components/trade/TradeWizardStep3Preview.jsx'
 import TradeWizardStep4Apply from '../../src/components/trade/TradeWizardStep4Apply.jsx'
 import {
+  __resetTradeAuditCacheForTests,
+  recordAuditTradeEntries,
+} from '../../src/lib/tradeAuditCache.js'
+import {
   TRADE_BLOCK_REASON_HUMAN,
   TRADE_BLOCK_REASON_UNCONFIRMED,
 } from '../../src/components/trade/tradeMessages.js'
@@ -272,7 +276,7 @@ describe('components/TradeWizard', () => {
 
     expect(screen.getAllByTestId('trade-wizard-trade-row')).toHaveLength(2)
     // A2: the unread quantity is blank, not 0, and the row says what is missing.
-    expect(screen.getByLabelText('第 2 筆股數')).toHaveValue(null)
+    expect(screen.getByLabelText('第 2 筆股數')).toHaveValue('')
     expect(screen.getByTestId('trade-row-warning')).toHaveTextContent(
       '讀不出股數，請補上。沒補的話這筆不會套用。'
     )
@@ -307,8 +311,8 @@ describe('components/TradeWizard', () => {
     fireEvent.click(screen.getByTestId('trade-wizard-parse-text-btn'))
 
     expect(screen.getAllByTestId('trade-wizard-trade-row')).toHaveLength(1)
-    expect(screen.getByLabelText('第 1 筆股數')).toHaveValue(1000)
-    expect(screen.getByLabelText('第 1 筆成交價')).toHaveValue(950)
+    expect(screen.getByLabelText('第 1 筆股數')).toHaveValue('1000')
+    expect(screen.getByLabelText('第 1 筆成交價')).toHaveValue('950')
     expect(screen.getByTestId('trade-parse-notice')).toHaveTextContent(
       '第 2 行讀不出來，沒有列入：「買進 聯發科 1張 1200」（看不出哪個數字是股票代號，請把代號寫在最前面，例如 2330 買進 1000股 950元）'
     )
@@ -359,7 +363,9 @@ describe('components/TradeWizard', () => {
 
     // A figure the owner typed that cannot be a trade keeps its own wording.
     fireEvent.change(screen.getByLabelText('第 1 筆股數'), { target: { value: '0' } })
-    expect(screen.getByTestId('trade-row-warning')).toHaveTextContent('股數/價格無效，將略過')
+    expect(screen.getByTestId('trade-row-warning')).toHaveTextContent(
+      '股數格式不正確，請輸入正整數（可含千分位逗號）'
+    )
 
     fireEvent.change(screen.getByLabelText('第 1 筆股數'), { target: { value: '200' } })
     fireEvent.change(screen.getByLabelText('第 1 筆成交價'), { target: { value: '960' } })
@@ -588,7 +594,7 @@ describe('components/TradeWizard', () => {
       expect(screen.getByTestId('trade-parse-results')).toBeInTheDocument()
     })
     expect(screen.getByTestId('trade-parse-results')).toHaveTextContent('台積電')
-    expect(screen.getByLabelText('第 1 筆股數')).toHaveValue(1000)
+    expect(screen.getByLabelText('第 1 筆股數')).toHaveValue('1000')
     expect(screen.getByText('股')).toBeInTheDocument()
     expect(global.fetch).not.toHaveBeenCalled()
   })
@@ -1714,19 +1720,23 @@ describe('components/TradeWizard', () => {
     })
 
     it('M1: every example shown next to the text box is one that parses', () => {
-      render(<Host onChange={vi.fn()} />)
+      const initial = render(<Host onChange={vi.fn()} />)
       const input = screen.getByTestId('trade-wizard-text-input')
       const examples = [
         input.getAttribute('placeholder'),
         input.nextElementSibling.textContent,
       ].map((copy) => copy.match(/例如：([^。]+)/)[1])
-      parseText(examples.join('\n'))
-      expect(screen.getAllByTestId('trade-wizard-trade-row')).toHaveLength(2)
-      for (const index of [1, 2]) {
-        expect(screen.getByLabelText(`第 ${index} 筆股數`)).toHaveValue(1000)
-        expect(screen.getByLabelText(`第 ${index} 筆成交價`)).toHaveValue(950)
+      initial.unmount()
+
+      for (const example of examples) {
+        const view = render(<Host onChange={vi.fn()} />)
+        parseText(example)
+        expect(screen.getAllByTestId('trade-wizard-trade-row')).toHaveLength(1)
+        expect(screen.getByLabelText('第 1 筆股數')).toHaveValue('1000')
+        expect(screen.getByLabelText('第 1 筆成交價')).toHaveValue('950')
+        expect(screen.queryByTestId('trade-row-read-warning')).not.toBeInTheDocument()
+        view.unmount()
       }
-      expect(screen.queryByTestId('trade-row-read-warning')).not.toBeInTheDocument()
     })
   })
 
@@ -2065,7 +2075,7 @@ describe('components/TradeWizard', () => {
         target: { value: '-1000' },
       })
       expect(within(secondRow).getByTestId('trade-row-warning')).toHaveTextContent(
-        '股數/價格無效，將略過'
+        '股數格式不正確，請輸入正整數（可含千分位逗號）'
       )
 
       checkRowsAndPreview()
@@ -2149,6 +2159,58 @@ describe('components/TradeWizard', () => {
       expect(onChange.mock.lastCall[0].tradeLog).toHaveLength(2)
     })
 
+    it('F3 #5: flags same-batch duplicate rows and cached audit trades as possible duplicates without auto-deleting', async () => {
+      const onChange = vi.fn()
+      const duplicateBatch = [
+        '日期\t代號\t名稱\t買賣\t股數\t成交價',
+        '2026/12/22\t2330\t台積電\t買進\t1000\t115',
+        '2026/12/22\t2330\t台積電\t買進\t1000\t115',
+      ].join('\n')
+      const { unmount } = render(<PD63Host onChange={onChange} />)
+
+      parseText(duplicateBatch)
+      const warnings = screen.getAllByTestId('trade-row-read-warning')
+      expect(warnings).toHaveLength(2)
+      warnings.forEach((node) => {
+        expect(node).toHaveTextContent('這一批裡已經有一筆一樣的，可能重複，請確認不是重複貼上')
+      })
+      expect(screen.getByTestId('trade-wizard-to-preview')).toBeDisabled()
+      screen.getAllByTestId('trade-row-check').forEach((checkbox) => fireEvent.click(checkbox))
+      expect(screen.getByTestId('trade-wizard-to-preview')).toBeEnabled()
+      fireEvent.click(screen.getByTestId('trade-wizard-to-preview'))
+      fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+      await screen.findByTestId('trade-wizard-applied')
+      expect(onChange.mock.lastCall[0].tradeLog).toHaveLength(2)
+      unmount()
+
+      __resetTradeAuditCacheForTests()
+      recordAuditTradeEntries('me', [
+        {
+          after: {
+            appendedTradeLogEntries: [
+              {
+                date: '2026/12/21',
+                code: '2330',
+                name: '台積電',
+                action: '買進',
+                qty: 1000,
+                price: 115,
+              },
+            ],
+          },
+        },
+      ])
+      try {
+        render(<PD63Host onChange={vi.fn()} />)
+        parseText('日期\t代號\t名稱\t買賣\t股數\t成交價\n2026/12/21\t2330\t台積電\t買進\t1000\t115')
+        expect(screen.getByTestId('trade-row-read-warning')).toHaveTextContent(
+          '日誌已經有一筆一樣的，請確認不是重複上傳'
+        )
+      } finally {
+        __resetTradeAuditCacheForTests()
+      }
+    })
+
     it('minor 7 (補充二): distinguishes audit timeout copy from confirmed server failure', () => {
       const { unmount } = render(
         <TradeWizardStep4Apply
@@ -2168,7 +2230,7 @@ describe('components/TradeWizard', () => {
       expect(timedOutMsg).not.toHaveTextContent('沒有寫進伺服器')
       unmount()
 
-      render(
+      const second = render(
         <TradeWizardStep4Apply
           portfolioId="me"
           result={{
@@ -2182,6 +2244,25 @@ describe('components/TradeWizard', () => {
         />
       )
       expect(screen.getByTestId('trade-audit-unsaved')).toHaveTextContent('沒有寫進伺服器')
+      second.unmount()
+
+      render(
+        <TradeWizardStep4Apply
+          portfolioId="demoinsider"
+          result={{
+            entries: [{ code: '2330' }],
+            applied: true,
+            auditSaved: false,
+            auditTimedOut: false,
+            retryable: false,
+          }}
+          onReset={vi.fn()}
+        />
+      )
+      const nonOwnerMsg = screen.getByTestId('trade-audit-unsaved')
+      expect(nonOwnerMsg).toHaveTextContent('這個組合的日誌只留在這台。')
+      expect(nonOwnerMsg).toHaveTextContent('部位和日誌已經存好，不用再上傳；再上傳會重複計算。')
+      expect(nonOwnerMsg).not.toHaveTextContent('沒有寫進伺服器')
     })
 
     it('Step 3 (補充二): counts one row once when the same row has both invalid-date and sell-overshoot errors', () => {
@@ -2531,6 +2612,92 @@ describe('components/TradeWizard', () => {
       expect(JSON.parse(window.localStorage.getItem('pf-me-log-v2'))).toHaveLength(0)
       expect(window.localStorage.getItem('pf-demoinsider-holdings-v2')).toBe(demoHoldings)
       expect(JSON.parse(window.localStorage.getItem('pf-demoinsider-log-v2'))).toHaveLength(0)
+    })
+
+    it('F3 final minor 3: says 已寫入 after unmount/remount A -> B -> A and preserves active parse error on B', async () => {
+      vi.stubGlobal('localStorage', createReportStorage())
+      const ownerHoldings = JSON.stringify([{ code: '2330', name: '台積電', qty: 1000, cost: 900 }])
+      const demoHoldings = JSON.stringify([{ code: '2317', name: '鴻海', qty: 1000, cost: 150 }])
+      window.localStorage.setItem('pf-me-holdings-v2', ownerHoldings)
+      window.localStorage.setItem('pf-me-log-v2', JSON.stringify([]))
+      window.localStorage.setItem('pf-demoinsider-holdings-v2', demoHoldings)
+      window.localStorage.setItem('pf-demoinsider-log-v2', JSON.stringify([]))
+
+      // (a) A -> B -> A with unmount on B and remount on A before audit resolves.
+      const auditA = createDeferredAuditResponse()
+      global.fetch = vi.fn(() => auditA.promise)
+      const flashA = vi.fn()
+      const commonA = {
+        holdings: JSON.parse(ownerHoldings),
+        tradeLog: [],
+        setHoldings: vi.fn(),
+        setTradeLog: vi.fn(),
+        toSlashDate: () => '2026/12/24',
+        disclaimerAckedAt: ACKED_AT,
+        flashSaved: flashA,
+      }
+      const firstMount = render(<TradeWizard portfolioId="me" {...commonA} />)
+      fillManualBuy({ code: '9901', name: '測試甲', qty: '1000', price: '50' })
+      fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+      firstMount.unmount()
+
+      const remountA = render(<TradeWizard portfolioId="me" {...commonA} />)
+      await act(async () => {
+        auditA.resolveAudit()
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+      expect(flashA).toHaveBeenCalledWith('已寫入 1 筆成交', expect.any(Number))
+      expect(flashA.mock.calls[0][0]).not.toContain('換組合前的那個組合')
+      remountA.unmount()
+
+      // (b) A confirms -> switch to B -> parse error on B -> A resolves -> B parse error stays intact.
+      const auditB = createDeferredAuditResponse()
+      global.fetch = vi.fn(() => auditB.promise)
+      const flashB = vi.fn()
+      const commonB = {
+        toSlashDate: () => '2026/12/24',
+        disclaimerAckedAt: ACKED_AT,
+        flashSaved: flashB,
+      }
+      const { rerender } = render(
+        <TradeWizard
+          portfolioId="me"
+          holdings={JSON.parse(ownerHoldings)}
+          tradeLog={[]}
+          setHoldings={vi.fn()}
+          setTradeLog={vi.fn()}
+          {...commonB}
+        />
+      )
+      fillManualBuy({ code: '9902', name: '測試乙', qty: '1000', price: '60' })
+      fireEvent.click(screen.getByTestId('trade-confirm-btn'))
+
+      rerender(
+        <TradeWizard
+          portfolioId="demoinsider"
+          holdings={JSON.parse(demoHoldings)}
+          tradeLog={[]}
+          setHoldings={vi.fn()}
+          setTradeLog={vi.fn()}
+          {...commonB}
+        />
+      )
+      fireEvent.change(screen.getByTestId('trade-wizard-text-input'), {
+        target: { value: '這段完全看不懂' },
+      })
+      fireEvent.click(screen.getByTestId('trade-wizard-parse-text-btn'))
+      expect(screen.getByTestId('trade-wizard-error')).toHaveTextContent(
+        '沒有解析到有效交易，請改用手動填單。'
+      )
+
+      await act(async () => {
+        auditB.resolveAudit()
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+      expect(screen.getByTestId('trade-wizard-error')).toHaveTextContent(
+        '沒有解析到有效交易，請改用手動填單。'
+      )
+      expect(screen.getByTestId('trade-wizard-error')).not.toHaveTextContent('換組合前的那個組合')
     })
   })
 })

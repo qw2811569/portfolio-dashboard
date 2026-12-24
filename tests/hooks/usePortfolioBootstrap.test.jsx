@@ -1849,4 +1849,52 @@ describe('fresh browser holdings adoption (real arbitrateHoldingsBootstrap)', ()
     expect(requests).not.toContain('save-holdings')
     expect(localStorage.getItem('pf-me-holdings-v2')).toBeNull()
   })
+
+  it('F3 Wave 2 #7: caches host holdings on boot conflict so subsequent edits recompute a complete diff', async () => {
+    const syntheticLocal = [{ code: '9901', name: '測試甲', qty: 1000, cost: 100 }]
+    const syntheticEdited = [
+      ...syntheticLocal,
+      { code: '9902', name: '測試乙', qty: 500, cost: 80 },
+    ]
+    localStorage.setItem('pf-me-holdings-v2', JSON.stringify(syntheticLocal))
+    const cloudFingerprint = holdingsSync.stableHashHoldingsForCloudSync(cloudTwoRows)
+    writeHoldingsSyncMeta(OWNER_PORTFOLIO_ID, {
+      schemaVersion: 1,
+      baseVersion: 'v5',
+      baseFingerprint: cloudFingerprint,
+      dirty: true,
+      conflict: {
+        kind: 'concurrent',
+        cloudVersion: 'v6',
+        cloudFingerprint,
+        detectedAt: '2026-12-24T00:30:00.000Z',
+      },
+    })
+    setupBrainFetch({ holdings: cloudTwoRows, version: 'v6' })
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: syntheticLocal,
+        analysisHistory: [],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: null,
+      }),
+      getCurrentHoldings: vi.fn(() => syntheticLocal),
+    })
+
+    try {
+      renderHook(() => usePortfolioBootstrap(props))
+      await waitFor(() => {
+        expect(props.setCloudSync).toHaveBeenCalledWith(true)
+      })
+      const afterEdit = holdingsSync.markHoldingsSyncDirty(OWNER_PORTFOLIO_ID, syntheticEdited)
+      expect(afterEdit.conflict?.diffIncomplete).not.toBe(true)
+      expect(afterEdit.conflict?.diff?.localOnly?.map((row) => row.code)).toEqual(['9901', '9902'])
+      expect(afterEdit.conflict?.diff?.cloudOnly?.map((row) => row.code)).toEqual(['2317', '2454'])
+      expect(afterEdit.conflict?.cloudCount).toBe(cloudTwoRows.length)
+    } finally {
+      holdingsSync.clearConflictCloudHoldings(OWNER_PORTFOLIO_ID)
+    }
+  })
 })

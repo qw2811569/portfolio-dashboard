@@ -5,7 +5,7 @@ import { formatTaipeiClockHHMM } from './datetime.js'
 // pre-R14 accepted `[1200] → "1200" → 1200` (Array coerces via String()
 // concatenation). Codex repro: a malformed OCR target update array reached
 // the dossier via `useTradeCaptureRuntime → upsertTargetReport`.
-import { toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
 import { parseTargetReportDay } from './targetEligibility.js'
 import { describeNotFilled, isNotFilledNote, isUnsureStatus } from './tradeFillStatus.js'
 import { readHeaderUnit, readQuantityUnit } from './tradeTableHeader.js'
@@ -67,6 +67,36 @@ export function parseOptionalTradeNumber(value) {
     .replace(/\s/g, '')
     .trim()
   return toNullableNumber(stripped)
+}
+
+/**
+ * Parse manual trade qty (positive integer) and price (positive number) using
+ * the shared formatted-number parser so thousand separators and fullwidth
+ * digits work while unreadable strings are blocked with clear error copy.
+ *
+ * @param {{ qty?: unknown, price?: unknown }} input
+ */
+export function parseManualTradeNumericInputs({ qty, price } = {}) {
+  const qtyRaw = String(qty ?? '').trim()
+  const priceRaw = String(price ?? '').trim()
+  const parsedQty = qtyRaw === '' ? null : parseFormattedNumber(qtyRaw)
+  const parsedPrice = priceRaw === '' ? null : parseFormattedNumber(priceRaw)
+  const qtyValid = parsedQty != null && Number.isInteger(parsedQty) && parsedQty > 0
+  const priceValid = parsedPrice != null && parsedPrice > 0
+  const qtyError =
+    qtyRaw !== '' && !qtyValid ? '股數格式不正確，請輸入正整數（可含千分位逗號）' : ''
+  const priceError =
+    priceRaw !== '' && !priceValid ? '成交價格式不正確，請輸入大於 0 的數字（可含千分位逗號）' : ''
+  return {
+    qty: qtyValid ? parsedQty : null,
+    price: priceValid ? parsedPrice : null,
+    qtyValid,
+    priceValid,
+    qtyError,
+    priceError,
+    error: [qtyError, priceError].filter(Boolean).join('；'),
+    valid: qtyValid && priceValid,
+  }
 }
 
 /**
@@ -895,8 +925,10 @@ export function buildTradeLogEntries({
         a: memoAnswers[questionIndex] || '',
       })),
     }
-    if (trade.fee != null) entry.fee = normalizeTradeNumeric(trade.fee)
-    if (trade.tax != null) entry.tax = normalizeTradeNumeric(trade.tax)
+    const parsedFee = trade.fee != null ? parseOptionalTradeNumber(trade.fee) : null
+    const parsedTax = trade.tax != null ? parseOptionalTradeNumber(trade.tax) : null
+    if (parsedFee != null) entry.fee = parsedFee
+    if (parsedTax != null) entry.tax = parsedTax
     if (trade.amount != null) entry.amount = normalizeTradeNumeric(trade.amount)
     // Set by `previewTradeApply` on every sale it applies. An entry without the key
     // predates the figure, and the log page reads that as 「沒有紀錄」.

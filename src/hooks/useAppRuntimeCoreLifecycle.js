@@ -20,6 +20,7 @@ import { useAppRuntimeSyncRefs } from './useAppRuntimeSyncRefs.js'
 import { useAutoEventCalendar } from './useAutoEventCalendar.js'
 import { useDeferredAutoEventsFetch } from './useDeferredAutoEventsFetch.js'
 import { useWatchlistStorageSync } from './useWatchlistStorageSync.js'
+import { usePortfolioListsSync } from './usePortfolioListsSync.js'
 import {
   useAppBootRuntimeComposer,
   useAppLifecycleRuntimeComposer,
@@ -282,6 +283,7 @@ export function useAppRuntimeCoreLifecycle({ state, setters, ui, runtime, refs, 
     viewMode,
     setViewMode,
     portfolioSwitching,
+    switchingToPortfolioId,
     showPortfolioManager,
     setShowPortfolioManager,
     portfolioTransitionRef,
@@ -461,6 +463,7 @@ export function useAppRuntimeCoreLifecycle({ state, setters, ui, runtime, refs, 
   usePortfolioBootstrap(portfolioBootstrapArgs)
   const holdingsSyncActions = usePortfolioPersistence({
     ...portfolioPersistenceArgs,
+    cloudSync,
     targetStore,
     dailyReportWrite: state.dailyReportWrite,
   })
@@ -494,6 +497,16 @@ export function useAppRuntimeCoreLifecycle({ state, setters, ui, runtime, refs, 
     portfolioId: activePortfolioId,
     enabled: ready && viewMode === PORTFOLIO_VIEW_MODE && !portfolioSwitching,
     onWatchlistSync: setWatchlist,
+  })
+  usePortfolioListsSync({
+    ready: ready && !portfolioSwitching,
+    viewMode,
+    activePortfolioId,
+    activePortfolioIdRef,
+    isBackupImportPaused: backupImportPause.isPaused,
+    readingsOwner,
+    setWatchlist,
+    setTradeLog,
   })
 
   // 自動事件行事曆：boot 完成後載入公共事件（FOMC、央行、財報季、除權息）
@@ -550,6 +563,7 @@ export function useAppRuntimeCoreLifecycle({ state, setters, ui, runtime, refs, 
     viewMode,
     setViewMode,
     portfolioSwitching,
+    switchingToPortfolioId,
     showPortfolioManager,
     setShowPortfolioManager,
     portfolioTransitionRef,

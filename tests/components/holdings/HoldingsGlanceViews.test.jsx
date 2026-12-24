@@ -424,4 +424,227 @@ describe('components/holdings/HoldingsGlanceViews', () => {
     const footer = screen.getByTestId('holdings-glance-agate-footer')
     expect(footer).toHaveTextContent('損益可計 1/2 檔')
   })
+
+  it('formats large agate market value and PnL in 萬 on mobile while keeping exact numbers on desktop (M-1)', () => {
+    const bigHoldings = [
+      {
+        code: '2330',
+        name: '台積電',
+        qty: 1,
+        cost: 19950000,
+        price: 22403850,
+        asOf: '2026-12-23',
+        type: '股票',
+        dayQuote: { day: '2026-12-23', current: true, price: 22403850, change: 10 },
+      },
+    ]
+
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn().mockImplementation((query) => ({
+        matches: true,
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }))
+    )
+
+    try {
+      const mobile = render(
+        <HoldingsGlanceViews viewMode="agate" holdings={bigHoldings} metricMode="cumulative" />
+      )
+      const mobileRow = screen.getByTestId('holdings-glance-agate-row-2330')
+      expect(mobileRow.querySelector('.holdings-glance-agate-market')?.textContent).toBe(
+        '2,240.4萬'
+      )
+      expect(mobileRow.querySelector('.holdings-glance-agate-pnl')?.textContent).toBe('+245.4萬')
+      mobile.unmount()
+
+      vi.stubGlobal(
+        'matchMedia',
+        vi.fn().mockImplementation((query) => ({
+          matches: false,
+          media: query,
+          onchange: null,
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        }))
+      )
+
+      render(
+        <HoldingsGlanceViews viewMode="agate" holdings={bigHoldings} metricMode="cumulative" />
+      )
+      const desktopRow = screen.getByTestId('holdings-glance-agate-row-2330')
+      expect(desktopRow.querySelector('.holdings-glance-agate-market')?.textContent).toBe(
+        '22,403,850'
+      )
+      expect(desktopRow.querySelector('.holdings-glance-agate-pnl')?.textContent).toBe('+2,453,850')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('shows mobile spectrum hint, keeps aria-labels, and reveals only tapped bar callout before opening detail (M-3 / F1-fix-3)', () => {
+    const onOpenDetail = vi.fn()
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn().mockImplementation((query) => ({
+        matches: true,
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }))
+    )
+
+    try {
+      render(
+        <HoldingsGlanceViews
+          viewMode="spectrum"
+          holdings={holdings}
+          dailyReport={dailyReport}
+          metricMode="today"
+          portfolioTotalValue={16000}
+          onOpenDetail={onOpenDetail}
+        />
+      )
+      expect(screen.getByTestId('holdings-glance-spectrum-hint')).toHaveTextContent(
+        '點一根看名稱，再點一次打開'
+      )
+      // Initially no callout is visible (prevents overlapping labels on narrow mobile),
+      // while every bar keeps its name and PnL in aria-label.
+      expect(
+        document.querySelectorAll('.holdings-glance-spectrum-callout.is-visible')
+      ).toHaveLength(0)
+      const bar2330 = screen.getByTestId('holdings-glance-spectrum-bar-2330')
+      const bar2454 = screen.getByTestId('holdings-glance-spectrum-bar-2454')
+      expect(bar2330.getAttribute('aria-label')).toContain('台積電')
+      expect(bar2454.getAttribute('aria-label')).toContain('聯發科')
+
+      // First tap selects and shows only that bar's callout without opening detail.
+      expect(bar2330).toHaveAttribute('aria-pressed', 'false')
+      fireEvent.click(bar2330)
+      expect(bar2330).toHaveAttribute('aria-pressed', 'true')
+      expect(onOpenDetail).not.toHaveBeenCalled()
+      expect(
+        document.querySelectorAll('.holdings-glance-spectrum-callout.is-visible')
+      ).toHaveLength(1)
+      expect(
+        bar2330.querySelector('.holdings-glance-spectrum-callout')?.classList.contains('is-visible')
+      ).toBe(true)
+
+      // Tapping another bar switches the visible callout.
+      fireEvent.click(bar2454)
+      expect(onOpenDetail).not.toHaveBeenCalled()
+      expect(
+        document.querySelectorAll('.holdings-glance-spectrum-callout.is-visible')
+      ).toHaveLength(1)
+      expect(
+        bar2454.querySelector('.holdings-glance-spectrum-callout')?.classList.contains('is-visible')
+      ).toBe(true)
+
+      // Tapping the already-selected bar opens detail.
+      fireEvent.click(bar2454)
+      expect(onOpenDetail).toHaveBeenCalledWith('2454')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('F1-fix-3 minor 3: renders 0.0% 打平 without arrows when PnL is zero in spectrum view', () => {
+    render(
+      <HoldingsGlanceViews
+        viewMode="spectrum"
+        holdings={holdings}
+        dailyReport={dailyReport}
+        metricMode="today"
+        portfolioTotalValue={16000}
+      />
+    )
+    const flatBar = screen.getByTestId('holdings-glance-spectrum-bar-00637L')
+    const pctText =
+      flatBar.querySelector('.holdings-glance-spectrum-callout-pct')?.textContent || ''
+    expect(pctText).toBe('0.0% 打平')
+    expect(pctText).not.toMatch(/[↑↓]/)
+  })
+
+  it('F1-fix-3 minor 4: truncates long agate name in inner span so 停損 chip stays unclipped', () => {
+    render(
+      <HoldingsGlanceViews
+        viewMode="agate"
+        holdings={[
+          {
+            code: '030001',
+            name: '這是一個非常長的示範權證名稱測試截斷',
+            qty: 1000,
+            cost: 1.5,
+            price: 1.0,
+            type: '權證',
+            asOf: '2026-12-24',
+            dayQuote: { day: '2026-12-24', current: true, price: 1.0, change: -0.1 },
+          },
+        ]}
+        metricMode="cumulative"
+      />
+    )
+    const row = screen.getByTestId('holdings-glance-agate-row-030001')
+    const nameText = row.querySelector('.holdings-glance-agate-name-text')
+    const chip = row.querySelector('.holdings-glance-danger-chip')
+    expect(nameText?.textContent).toBe('這是一個非常長的示範權證名稱測試截斷')
+    expect(chip?.textContent).toBe('停損')
+    expect(nameText?.contains(chip)).toBe(false)
+  })
+
+  it('F1-fix-3: formats 9,999 exactly and switches to 萬 at 10,000 in mobile agate view', () => {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn().mockImplementation((query) => ({
+        matches: true,
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }))
+    )
+
+    try {
+      render(
+        <HoldingsGlanceViews
+          viewMode="agate"
+          metricMode="today"
+          holdings={[
+            { code: '1101', name: '甲股', qty: 9999, cost: 1, price: 1, type: '股票' },
+            { code: '1102', name: '乙股', qty: 10000, cost: 1, price: 1, type: '股票' },
+          ]}
+          dailyReport={{
+            changes: [
+              { code: '1101', todayPnl: 9999, changePct: 1 },
+              { code: '1102', todayPnl: 10000, changePct: 1 },
+            ],
+          }}
+        />
+      )
+      const below = screen.getByTestId('holdings-glance-agate-row-1101')
+      const atBoundary = screen.getByTestId('holdings-glance-agate-row-1102')
+      expect(below.querySelector('.holdings-glance-agate-market')?.textContent).toBe('9,999')
+      expect(below.querySelector('.holdings-glance-agate-pnl')?.textContent).toBe('+9,999')
+      expect(atBoundary.querySelector('.holdings-glance-agate-market')?.textContent).toBe('1.0萬')
+      expect(atBoundary.querySelector('.holdings-glance-agate-pnl')?.textContent).toBe('+1.0萬')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

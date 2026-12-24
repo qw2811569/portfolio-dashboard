@@ -3,8 +3,17 @@ import { resolveInternalApiOrigin } from './_lib/signed-url.js'
 import { getCachedResponse, setCachedResponse } from './_lib/cache.js'
 import { readDailyEventsSnapshot } from './_lib/daily-events-store.js'
 import { loadPreannouncementCalendarEvents } from './_lib/event-calendar-preannouncements.js'
+import {
+  MEETING_RETENTION_PAST_DAYS,
+  closePastMeetingEvent,
+  hasPersistedMeetingMentions,
+  mergeMeetingMentions,
+  normalizeNewsTimestamp,
+  projectMeetingsFromMentions,
+  readMeetingMentions,
+} from './_lib/daily-event-meetings.js'
 import { queryFinMindDataset } from './_lib/finmind-governor.js'
-import { companyAliases, readMeetingDate } from './_lib/meeting-date.js'
+import { companyAliases, hasMeetingChangeNotice, readMeetingDate } from './_lib/meeting-date.js'
 import {
   FINMIND_MAINTENANCE_LABEL,
   FINMIND_MAINTENANCE_REASON,
@@ -18,7 +27,12 @@ import {
   resolveNextTaiwanBusinessDay,
 } from '../src/lib/calendarFixedEvents.js'
 import { EVENT_SOURCE_LABELS } from '../src/lib/eventCalendarSourceStatus.js'
-import { buildCanonicalEventSemanticKey } from '../src/lib/eventSemanticKey.js'
+import {
+  buildCanonicalEventSemanticKey,
+  isAnnualShareholderText,
+  isDerivedMeetingEvent,
+  isExtraordinaryShareholderText,
+} from '../src/lib/eventSemanticKey.js'
 import { inferEventType } from '../src/lib/eventTypeMeta.js'
 import { toNullableNumber } from '../src/lib/numericUtils.js'
 import { formatTaipeiDate, normalizeTradingDayKey } from '../src/lib/datetime.js'
@@ -1626,6 +1640,7 @@ function buildDerivedFinMindEvent({
   impact = 'medium',
   souvenir = '',
   eventDate = '',
+  newsDate = '',
   idTitle = '',
 }) {
   const normalizedDate = eventDate || date
@@ -1650,14 +1665,130 @@ function buildDerivedFinMindEvent({
     marketSegment: 'calendar',
     stocks: code ? [code] : [],
     souvenir,
+    ...(newsDate ? { newsDate } : {}),
   })
 }
 
-function deriveEventsFromNewsRows(
+function parseNewsRowMeetingFacts(row, code, { today = new Date() } = {}) {
+  const title = normalizeText(row?.title)
+  const description = normalizeText(row?.description)
+  const combinedText = `${title} ${description}`.trim()
+  if (!combinedText) return null
+
+  const newsAt = normalizeNewsTimestamp(row?.date) || `${resolveTaipeiDateKey(today)} 00:00:00`
+  const newsDate = newsAt.slice(0, 10)
+  const anchorDate = newsDate || today
+  const souvenir = extractSouvenirText(combinedText)
+  const hasShareholderAnnualKeyword = isAnnualShareholderText(combinedText)
+  const hasShareholderExtraordinaryKeyword = isExtraordinaryShareholderText(combinedText)
+  const hasShareholderKeyword = hasShareholderAnnualKeyword || hasShareholderExtraordinaryKeyword
+  const hasConferenceKeyword = /法說會|法人說明會/u.test(combinedText)
+  const hasInformationalKeyword = /紀念品|股東贈品|股東禮/u.test(combinedText)
+  const companyName = OFFICIAL_SECURITY_NAMES.get(String(code || '').toUpperCase()) || ''
+  const aliases = companyAliases(companyName)
+  const toIso = (month, day, year) =>
+    year != null
+      ? formatIsoDate(year, month, day)
+      : coerceMonthDayToIso(month, day, anchorDate) || ''
+  const titlePrefix = companyName && !title.includes(companyName) ? `${companyName}(${code})` : code
+
+  const findMeetingInfo = (kind) => {
+    // Rules 2 & 3: if headline contains own company + meeting kind + change word in one
+    // segment, emit a reminder notice only — never add, alter, or delete a meeting date.
+    if (hasMeetingChangeNotice(title, { aliases, kind })) {
+      return { action: 'notice', date: '' }
+    }
+    const directDate =
+      readMeetingDate(title, { aliases, kind, toIso }) ||
+      (description ? readMeetingDate(description, { aliases, kind, toIso }) : null)
+    if (directDate) {
+      return { action: 'schedule', date: directDate }
+    }
+    return null
+  }
+
+  return {
+    title,
+    description,
+    combinedText,
+    newsAt,
+    newsDate,
+    souvenir,
+    hasShareholderKeyword,
+    hasConferenceKeyword,
+    hasInformationalKeyword,
+    titlePrefix,
+    conferenceInfo: hasConferenceKeyword ? findMeetingInfo('conference') : null,
+    shareholderInfo: hasShareholderAnnualKeyword ? findMeetingInfo('shareholder') : null,
+    shareholderExtraordinaryInfo: hasShareholderExtraordinaryKeyword
+      ? findMeetingInfo('shareholder-extraordinary')
+      : null,
+  }
+}
+
+export function extractMeetingMentionsFromNewsRows(
   rows = [],
   code = '',
-  { today = new Date(), rangeDays = 30, qualityMode = readNewsSourceQualityMode(process.env) } = {}
+  { today = new Date(), qualityMode = readNewsSourceQualityMode(process.env) } = {}
 ) {
+  const sourceRows = Array.isArray(rows) ? rows : []
+  const filteredRows = shouldEnforceNewsSourceQuality(qualityMode)
+    ? sourceRows.filter(
+        (row) =>
+          classifyNewsSource({
+            url: row?.link,
+            publisherUrl: row?.publisherUrl,
+            source: row?.source || 'finmind-news',
+            title: row?.title,
+          }).tier !== 'hard'
+      )
+    : sourceRows
+  const normalizedCode = String(code || '')
+    .trim()
+    .toUpperCase()
+  if (!normalizedCode) return []
+
+  const mentions = []
+  for (const row of filteredRows) {
+    const facts = parseNewsRowMeetingFacts(row, normalizedCode, { today })
+    if (!facts) continue
+    const link = String(row?.link || '').trim()
+    const detail = facts.description || facts.title
+    const pushMention = (kind, info, includeSouvenir = false) => {
+      if (!info) return
+      const isNotice = info.action === 'notice'
+      if (!isNotice && !info.date) return
+      mentions.push({
+        code: normalizedCode,
+        kind,
+        ...(isNotice ? { action: 'notice' } : {}),
+        meetingDate: isNotice ? '' : info.date,
+        newsAt: facts.newsAt,
+        title: facts.title,
+        ...(detail && detail !== facts.title ? { detail } : {}),
+        link,
+        ...(includeSouvenir && !isNotice && facts.souvenir ? { souvenir: facts.souvenir } : {}),
+      })
+    }
+    pushMention('conference', facts.conferenceInfo, false)
+    pushMention('shareholder', facts.shareholderInfo, true)
+    pushMention('shareholder-extraordinary', facts.shareholderExtraordinaryInfo, true)
+  }
+  return mergeMeetingMentions([], mentions)
+}
+
+export function deriveEventsFromNewsRows(
+  rows = [],
+  code = '',
+  {
+    today = new Date(),
+    rangeDays = 30,
+    pastDays = 0,
+    meetingsOnly = false,
+    qualityMode = readNewsSourceQualityMode(process.env),
+  } = {}
+) {
+  const windowStart = pastDays > 0 ? shiftDate(today, -pastDays) : today
   const endDate = shiftDate(today, rangeDays)
   const startDate = resolveTaipeiDateKey(today)
   const events = []
@@ -1677,40 +1808,39 @@ function deriveEventsFromNewsRows(
     /併購|收購|合併|策略聯盟|轉型|換將|董事長|總經理|執行長|主管|重大投資|擴產|減產|政策|法規|補助|關稅/u
 
   for (const row of filteredRows) {
-    const title = normalizeText(row?.title)
-    const description = normalizeText(row?.description)
-    const combinedText = `${title} ${description}`.trim()
-    if (!combinedText) continue
-
-    const newsDate = String(row?.date || '')
-      .trim()
-      .slice(0, 10)
-    const souvenir = extractSouvenirText(combinedText)
-    const hasShareholderKeyword = /股東(?:常)?會|股東臨時會/u.test(combinedText)
-    const hasConferenceKeyword = /法說會|法人說明會/u.test(combinedText)
-    const hasInformationalKeyword = /紀念品|股東贈品|股東禮/u.test(combinedText)
+    const facts = parseNewsRowMeetingFacts(row, code, { today })
+    if (!facts) continue
+    const {
+      title,
+      description,
+      combinedText,
+      newsDate,
+      souvenir,
+      hasShareholderKeyword,
+      hasConferenceKeyword,
+      hasInformationalKeyword,
+      titlePrefix,
+      conferenceInfo,
+      shareholderInfo,
+      shareholderExtraordinaryInfo,
+    } = facts
     const hasStrategicKeyword = strategicPattern.test(combinedText)
-    const companyName = OFFICIAL_SECURITY_NAMES.get(String(code || '').toUpperCase()) || ''
-    const aliases = companyAliases(companyName)
-    const toIso = (month, day, year) =>
-      year != null ? formatIsoDate(year, month, day) : coerceMonthDayToIso(month, day, today) || ''
-    const titlePrefix =
-      companyName && !title.includes(companyName) ? `${companyName}(${code})` : code
-
-    const findMeetingDate = (kind) =>
-      readMeetingDate(title, { aliases, kind, toIso }) ||
-      (description ? readMeetingDate(description, { aliases, kind, toIso }) : null)
-
-    const conferenceDate = hasConferenceKeyword ? findMeetingDate('conference') : null
-    const shareholderDate = hasShareholderKeyword ? findMeetingDate('shareholder') : null
+    const conferenceDate = conferenceInfo?.action === 'notice' ? null : conferenceInfo?.date || null
+    const shareholderDate =
+      shareholderInfo?.action === 'notice' ? null : shareholderInfo?.date || null
+    const shareholderExtraordinaryDate =
+      shareholderExtraordinaryInfo?.action === 'notice'
+        ? null
+        : shareholderExtraordinaryInfo?.date || null
     let emittedMeeting = false
 
-    if (conferenceDate && isIsoDateInWindow(conferenceDate, today, endDate)) {
+    if (conferenceDate && isIsoDateInWindow(conferenceDate, windowStart, endDate)) {
       events.push(
         buildDerivedFinMindEvent({
           code,
           date: newsDate,
           eventDate: conferenceDate,
+          newsDate,
           title: `${resolveCompanyLabel(code)} 法說會`,
           idTitle: `${code} ${title}`.trim(),
           detail: description || title,
@@ -1724,25 +1854,56 @@ function deriveEventsFromNewsRows(
       emittedMeeting = true
     }
 
-    if (shareholderDate && isIsoDateInWindow(shareholderDate, today, endDate)) {
+    if (shareholderDate && isIsoDateInWindow(shareholderDate, windowStart, endDate)) {
       events.push(
         buildDerivedFinMindEvent({
           code,
           date: newsDate,
           eventDate: shareholderDate,
+          newsDate,
           title: `${titlePrefix} ${title}`.trim(),
           idTitle: `${code} ${title}`.trim(),
           detail: description || title,
           link: String(row?.link || '').trim(),
           source: 'finmind-news',
           eventType: 'shareholding-meeting',
+          eventSubType: 'annual',
           catalystType: 'corporate',
           impact: souvenir ? 'medium' : 'high',
           souvenir,
         })
       )
       emittedMeeting = true
-    } else if (
+    }
+
+    if (
+      shareholderExtraordinaryDate &&
+      isIsoDateInWindow(shareholderExtraordinaryDate, windowStart, endDate)
+    ) {
+      events.push(
+        buildDerivedFinMindEvent({
+          code,
+          date: newsDate,
+          eventDate: shareholderExtraordinaryDate,
+          newsDate,
+          title: `${titlePrefix} ${title}`.trim(),
+          idTitle: `extraordinary-${code} ${title}`.trim(),
+          detail: description || title,
+          link: String(row?.link || '').trim(),
+          source: 'finmind-news',
+          eventType: 'shareholding-meeting',
+          eventSubType: 'extraordinary',
+          catalystType: 'corporate',
+          impact: souvenir ? 'medium' : 'high',
+          souvenir,
+        })
+      )
+      emittedMeeting = true
+    }
+
+    if (
+      !emittedMeeting &&
+      !meetingsOnly &&
       hasShareholderKeyword &&
       hasInformationalKeyword &&
       newsDate &&
@@ -1766,7 +1927,7 @@ function deriveEventsFromNewsRows(
       emittedMeeting = true
     }
 
-    if (emittedMeeting || hasConferenceKeyword || hasShareholderKeyword) {
+    if (meetingsOnly || emittedMeeting || hasConferenceKeyword || hasShareholderKeyword) {
       continue
     }
 
@@ -1814,27 +1975,43 @@ function deriveEventsFromNewsRows(
 
 async function fetchFinMindDerivedEvents(
   stockCodes = [],
-  { today = new Date(), rangeDays = 30, signal = null, maintenance = null, statusOut = null } = {}
+  {
+    today = new Date(),
+    rangeDays = 30,
+    signal = null,
+    maintenance = null,
+    statusOut = null,
+    mentionsOut = null,
+  } = {}
 ) {
-  if (stockCodes.length === 0) {
+  const newsCodes = (Array.isArray(stockCodes) ? stockCodes : []).filter(
+    (code) => !isWarrantCode(code) && !isEtfCode(code)
+  )
+  if (newsCodes.length === 0) {
     if (statusOut)
       Object.assign(statusOut, sourceStatusEntry('finmind-news', { status: 'empty', count: 0 }))
     return []
   }
 
-  const startDate = formatDateForFinMind(shiftDate(today, 90 * -1))
+  // FinMind TaiwanStockNews returns one calendar day per request; ask for today only
+  // (historical 14-day meetings are recomputed from the daily snapshot's meetingMentions).
+  const todayKey = formatDateForFinMind(today)
   let failed = 0
   let maint = 0
-  const tasks = stockCodes.map(async (code) => {
+  const tasks = newsCodes.map(async (code) => {
     try {
       throwIfDetailAborted(signal)
       const rows = await queryFinMindDataset('news', {
         code,
-        startDate,
+        startDate: todayKey,
+        endDate: todayKey,
         timeoutMs: 3000,
         signal,
       })
       throwIfDetailAborted(signal)
+      if (Array.isArray(mentionsOut)) {
+        mentionsOut.push(...extractMeetingMentionsFromNewsRows(rows, code, { today }))
+      }
       return deriveEventsFromNewsRows(rows, code, { today, rangeDays })
     } catch (error) {
       if (isAbortError(error)) throw error
@@ -1860,10 +2037,10 @@ async function fetchFinMindDerivedEvents(
       sourceStatusEntry('finmind-news', {
         status: failed > 0 ? 'failed' : events.length > 0 ? 'ok' : 'empty',
         count: events.length,
-        totalCount: stockCodes.length,
+        totalCount: newsCodes.length,
         ...(failed > 0
           ? {
-              reason: `failed:${failed}/${stockCodes.length}`,
+              reason: `failed:${failed}/${newsCodes.length}`,
               failedCount: failed,
             }
           : maint > 0
@@ -2515,8 +2692,12 @@ export function parseRequestedCodes(codes) {
   return result
 }
 
-function isWarrantCode(code) {
+export function isWarrantCode(code) {
   return /^(?:0[3-8]|7[0-3])\d{4}[A-Z]?$/i.test(String(code || '').trim())
+}
+
+export function isEtfCode(code) {
+  return /^00\d{2,4}[A-Z]?$/i.test(String(code || '').trim())
 }
 
 export async function handler(req, res) {
@@ -2548,12 +2729,14 @@ export async function handler(req, res) {
         stockCodes
       )
       const finmindNewsStatus = sourceStatusEntry('finmind-news', { status: 'empty', count: 0 })
+      const liveMentions = []
       const [finmindSettled, snapshotSettled] = await Promise.allSettled([
         fetchFinMindDerivedEvents(stockCodes, {
           today,
           rangeDays,
           maintenance,
           statusOut: finmindNewsStatus,
+          mentionsOut: liveMentions,
         }),
         readDailyEventsSnapshot().catch(() => null),
       ])
@@ -2574,16 +2757,39 @@ export async function handler(req, res) {
           ? snapshot.sourceStatus
           : {}
       const hasValidSnapshotStatus = Object.keys(snapshotStatus).length > 0
+      const snapshotHasMeetingMentions = hasPersistedMeetingMentions(snapshot)
+      const snapshotNewsFailedCount = Math.max(
+        0,
+        Math.trunc(
+          toNullableNumber(snapshotStatus['finmind-news']?.failedCount) ??
+            toNullableNumber(snapshot?.stats?.finmindFailed) ??
+            0
+        )
+      )
       const dailySnapshot =
         !snapshot || !snapshotDate || !hasValidSnapshotStatus
           ? { status: 'missing', snapshotDate: null, expectedTradingDay }
           : snapshotDate < expectedTradingDay
-            ? { status: 'stale', snapshotDate, expectedTradingDay }
-            : { status: 'fresh', snapshotDate, expectedTradingDay }
+            ? {
+                status: 'stale',
+                snapshotDate,
+                expectedTradingDay,
+                ...(snapshotHasMeetingMentions ? { hasMeetingMentions: true } : {}),
+              }
+            : {
+                status: 'fresh',
+                snapshotDate,
+                expectedTradingDay,
+                ...(snapshotHasMeetingMentions ? { hasMeetingMentions: true } : {}),
+              }
+      const todayKey = resolveTaipeiDateKey(today)
+      const pastMeetingWindowStart = shiftDate(today, -MEETING_RETENTION_PAST_DAYS)
       const snapshotEvents = (Array.isArray(snapshot?.events) ? snapshot.events : [])
         .filter((event) => {
           const eventDate = event?.eventDate || event?.date
-          if (!isIsoDateInWindow(eventDate, today, endDate)) return false
+          const isMeeting = isDerivedMeetingEvent(event)
+          const windowStart = isMeeting ? pastMeetingWindowStart : today
+          if (!isIsoDateInWindow(eventDate, windowStart, endDate)) return false
           const eventStocks = Array.isArray(event?.stocks) ? event.stocks : []
           if (eventStocks.length === 0) return true
           if (codeSet.size === 0) return false
@@ -2594,26 +2800,54 @@ export async function handler(req, res) {
             return match && codeSet.has(match[0])
           })
         })
-        .map((event) => ({
-          ...event,
-          // Keep the daily snapshot's real generation time so stale data never looks fresh.
-          sourceUpdatedAt: snapshotGeneratedAt || event?.sourceUpdatedAt || null,
-        }))
+        .map((event) => {
+          const withUpdatedAt = {
+            ...event,
+            // Keep the daily snapshot's real generation time so stale data never looks fresh.
+            sourceUpdatedAt: snapshotGeneratedAt || event?.sourceUpdatedAt || null,
+          }
+          return isDerivedMeetingEvent(withUpdatedAt)
+            ? closePastMeetingEvent(withUpdatedAt, todayKey)
+            : withUpdatedAt
+        })
+
+      const snapshotOtherEvents = snapshotEvents.filter((event) => !isDerivedMeetingEvent(event))
+      const liveOtherEvents = finmindDerivedEvents.filter((event) => !isDerivedMeetingEvent(event))
+      const snapshotMentions = readMeetingMentions(snapshot).filter(
+        (m) => codeSet.size > 0 && codeSet.has(m.code)
+      )
+      const mergedMeetings = projectMeetingsFromMentions(
+        mergeMeetingMentions(snapshotMentions, liveMentions),
+        {
+          todayKey,
+          retainPastDays: MEETING_RETENTION_PAST_DAYS,
+          lookaheadDays: fixedLookaheadDays,
+        }
+      ).map((event) =>
+        snapshotGeneratedAt ? { ...event, sourceUpdatedAt: snapshotGeneratedAt } : event
+      )
 
       const uncoveredHolidayYears = findUncoveredHolidayYears(today, fixedLookaheadDays)
+      const mergedFinMindNewsStatus =
+        snapshotNewsFailedCount > 0
+          ? { ...finmindNewsStatus, snapshotFailedCount: snapshotNewsFailedCount }
+          : finmindNewsStatus
+      const baseMopsStatus =
+        snapshotStatus.mops && typeof snapshotStatus.mops === 'object'
+          ? snapshotStatus.mops
+          : {
+              ...sourceStatusEntry('mops', { status: 'not_checked', count: 0 }),
+              link: MOPS_CONFERENCE_PAGE_URL,
+            }
       const sourceStatus = {
         ...snapshotStatus,
         ...buildLocalSourceStatuses(revenueEvents, fixedEvents, dividendSeasonEvents, {
           uncoveredHolidayYears,
         }),
-        'finmind-news': finmindNewsStatus,
-        mops:
-          snapshotStatus.mops && typeof snapshotStatus.mops === 'object'
-            ? snapshotStatus.mops
-            : {
-                ...sourceStatusEntry('mops', { status: 'not_checked', count: 0 }),
-                link: MOPS_CONFERENCE_PAGE_URL,
-              },
+        'finmind-news': mergedFinMindNewsStatus,
+        mops: snapshotHasMeetingMentions
+          ? { ...baseMopsStatus, meetingsFromNews: true }
+          : baseMopsStatus,
       }
       const snapshotCodeSet = Array.isArray(snapshot?.stockCodes)
         ? new Set(
@@ -2641,8 +2875,9 @@ export async function handler(req, res) {
           ...revenueEvents,
           ...fixedEvents,
           ...dividendSeasonEvents,
-          ...snapshotEvents,
-          ...finmindDerivedEvents,
+          ...snapshotOtherEvents,
+          ...mergedMeetings,
+          ...liveOtherEvents,
         ],
         generatedAt
       )

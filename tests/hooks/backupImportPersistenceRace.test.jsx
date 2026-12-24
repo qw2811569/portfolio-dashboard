@@ -18,6 +18,7 @@ import {
   readHoldingsSyncMeta,
   writeHoldingsSyncMeta,
 } from '../../src/lib/holdingsSync.js'
+import { syncMePortfolioListsOnce } from '../../src/lib/portfolioListsSync.js'
 import {
   HARNESS_PORTFOLIOS,
   mountRaceHarness,
@@ -338,7 +339,10 @@ describe('#1387 K2 cloud-save timers scheduled before the import (W-T, W-BT)', (
   const H1 = [{ code: '2330', name: '台積電', qty: 2, cost: 510 }]
   const switchToB = () =>
     backupFile({ ...globals('b-1'), ...B_NOTES, 'pf-me-brain-v1': IMPORTED_BRAIN })
-  const actions = () => net.requests.map((request) => request.action)
+  const actions = () =>
+    net.requests
+      .filter((request) => request.url === '/api/brain' || request.url?.startsWith('/api/brain?'))
+      .map((request) => request.action)
 
   async function brainSaveScheduled() {
     const timers = captureTimers(CLOUD_SAVE_DEBOUNCE)
@@ -560,7 +564,10 @@ describe('#1387 K2 holdings helper: a request answered after the import commits 
   const CLOUD = [{ code: '2317', name: '鴻海', qty: 9, cost: 100 }]
   const IMPORTED = [{ code: '2454', name: '聯發科', qty: 3, cost: 900 }]
   const META_KEY = 'pf-me-holdings-sync-v1'
-  const actions = () => net.requests.map((request) => request.action)
+  const actions = () =>
+    net.requests
+      .filter((request) => request.url === '/api/brain' || request.url?.startsWith('/api/brain?'))
+      .map((request) => request.action)
 
   // The timer fires before any import, so the first request goes out under a current epoch.
   async function holdingsRequestInFlight({ meta, holdAction, cloudHoldings }) {
@@ -813,5 +820,28 @@ describe('#1387 K2 holdings helper: a request answered after the import commits 
     })
     await settle(response, { error: 'version' }, fired, 409)
     expect(actions()).toEqual(['save-holdings', 'load-holdings'])
+  })
+
+  it('F3 fix 1 #9: sends zero /api/portfolio-lists requests while backup import is paused', async () => {
+    const { result } = await holdingsRequestInFlight({
+      meta: true,
+      holdAction: 'save-holdings',
+    })
+    const beforeListsCount = net.requests.filter(
+      (request) => request.url === '/api/portfolio-lists'
+    ).length
+    act(() => {
+      result.current.pause.controller.pause()
+    })
+    const syncResult = await syncMePortfolioListsOnce({
+      fetchImpl: net.fetchImpl,
+      getActivePortfolioId: () => 'me',
+      isPaused: () => result.current.pause.controller.isPaused(),
+    })
+    expect(syncResult).toMatchObject({ ok: false, skipped: 'backup-import-paused' })
+    const afterListsCount = net.requests.filter(
+      (request) => request.url === '/api/portfolio-lists'
+    ).length
+    expect(afterListsCount - beforeListsCount).toBe(0)
   })
 })

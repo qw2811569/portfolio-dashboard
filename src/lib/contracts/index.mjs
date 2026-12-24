@@ -4,6 +4,29 @@ const TrimmedString = z.string().trim()
 const NonEmptyString = z.string().trim().min(1)
 const NullableString = z.union([z.string().trim(), z.null()]).optional()
 const NumericLike = z.union([z.number(), z.string()]).pipe(z.coerce.number())
+const FORMATTED_NUMERIC_RE = /^[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)$/
+function parseFormattedContractNumber(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (typeof value !== 'string') return null
+  const normalized = value
+    .trim()
+    .replace(/[\uFF10-\uFF19]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .replace(/\uFF0C/g, ',')
+    .replace(/\uFF0E/g, '.')
+    .replace(/\uFF0B/g, '+')
+    .replace(/\uFF0D/g, '-')
+  if (!normalized || !FORMATTED_NUMERIC_RE.test(normalized)) return null
+  const parsed = Number.parseFloat(normalized.replace(/,/g, ''))
+  return Number.isFinite(parsed) ? parsed : null
+}
+const NullableNumericLike = z.unknown().transform(parseFormattedContractNumber)
+const PreserveInvalidNumericLike = z.unknown().transform((value) => {
+  if (value === undefined) return undefined
+  if (value === null) return null
+  const parsed = parseFormattedContractNumber(value)
+  if (parsed != null) return parsed
+  return typeof value === 'string' ? value : null
+})
 const KnownEventTypeSchema = z.enum([
   'earnings',
   'ex-dividend',
@@ -82,9 +105,9 @@ export const ThesisScorecardSchema = z
     pillars: ArrayOf(ThesisPillarSchema),
     risks: ArrayOf(ThesisRiskSchema),
     updateLog: ArrayOf(ThesisUpdateLogSchema),
-    targetPrice: z.union([NumericLike, z.null()]).optional(),
-    stopLoss: z.union([NumericLike, z.null()]).optional(),
-    stopLossPercent: z.union([NumericLike, z.null()]).optional(),
+    targetPrice: NullableNumericLike.optional(),
+    stopLoss: NullableNumericLike.optional(),
+    stopLossPercent: NullableNumericLike.optional(),
     invalidation: NullableString,
     expectation: NullableString,
     status: NullableString,
@@ -125,12 +148,12 @@ const HoldingPositionSchema = z
   .object({
     code: NullableString,
     name: NullableString,
-    qty: z.union([NumericLike, z.null()]).optional(),
-    cost: z.union([NumericLike, z.null()]).optional(),
-    price: z.union([NumericLike, z.null()]).optional(),
-    pnl: z.union([NumericLike, z.null()]).optional(),
-    pct: z.union([NumericLike, z.null()]).optional(),
-    value: z.union([NumericLike, z.null()]).optional(),
+    qty: PreserveInvalidNumericLike.optional(),
+    cost: PreserveInvalidNumericLike.optional(),
+    price: NullableNumericLike.optional(),
+    pnl: NullableNumericLike.optional(),
+    pct: NullableNumericLike.optional(),
+    value: NullableNumericLike.optional(),
     type: NullableString,
     note: NullableString,
   })
@@ -140,7 +163,7 @@ const HoldingPositionSchema = z
 export const TargetReportSchema = z
   .object({
     firm: NullableString,
-    target: z.union([NumericLike, z.null()]).optional(),
+    target: NullableNumericLike.optional(),
     date: NullableString,
     stance: NullableString,
     source_url: NullableString,
@@ -156,12 +179,12 @@ export const FundamentalsEntrySchema = z
   .object({
     code: NullableString,
     revenueMonth: NullableString,
-    revenueYoY: z.union([NumericLike, z.null()]).optional(),
-    revenueMoM: z.union([NumericLike, z.null()]).optional(),
+    revenueYoY: NullableNumericLike.optional(),
+    revenueMoM: NullableNumericLike.optional(),
     quarter: NullableString,
-    eps: z.union([NumericLike, z.null()]).optional(),
-    grossMargin: z.union([NumericLike, z.null()]).optional(),
-    roe: z.union([NumericLike, z.null()]).optional(),
+    eps: NullableNumericLike.optional(),
+    grossMargin: NullableNumericLike.optional(),
+    roe: NullableNumericLike.optional(),
     source: NullableString,
     updatedAt: NullableString,
     note: NullableString,

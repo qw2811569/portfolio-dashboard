@@ -324,7 +324,7 @@ describe('lib/accuracyGateUi', () => {
     expect(copy.body).toContain('不是你需要手動登入')
   })
 
-  it('resolves dashboard gates only when every dossier is stale or missing', () => {
+  it('D-13: does not emit dashboard fundamentals-incomplete or stale-data gate when FinMind has no failure', () => {
     const blocked = resolveDashboardAccuracyGate({
       holdingDossiers: [
         { code: '2330', freshness: { fundamentals: 'missing' } },
@@ -341,10 +341,7 @@ describe('lib/accuracyGateUi', () => {
       dataRefreshRows: [{ code: '2454' }],
     })
 
-    expect(blocked).toMatchObject({
-      reason: 'fundamentals-incomplete',
-      resource: 'dashboard',
-    })
+    expect(blocked).toBeNull()
     expect(passthrough).toBeNull()
   })
 
@@ -767,4 +764,25 @@ it('#1478 failure rows do not replace existing authentication guidance', () => {
   })
   expect(copy.body).toContain('重新登入')
   expect(copy.body).not.toBe('本輪資料查詢未完成，請參閱各筆來源與狀態。')
+})
+
+describe('F1-fix-1 · dashboard FinMind failure banner copy', () => {
+  it.each([
+    ['quota-exceeded', '查詢額度已用盡'],
+    ['api-timeout', '查詢逾時'],
+    ['auth-required', '需要重新登入'],
+  ])('reports fundamentals gap without contradicting headline for %s', (reason, reasonLabel) => {
+    const copy = buildAccuracyGateBlockModel({
+      reason,
+      resource: 'dashboard',
+      context: { provider: 'FinMind', loginAvailable: true },
+    })
+    expect(copy.resourceLabel).toBe('財報／營收')
+    expect(copy.headline).toBe(`財報／營收這次沒抓到（${reasonLabel}），跟大盤比不受影響。`)
+    expect(copy.body).toContain('跟大盤比不受影響')
+    const combined = `${copy.resourceLabel} ${copy.headline} ${copy.body}`
+    expect(combined).not.toContain('首頁 headline')
+    expect(combined).not.toContain('暫時不給')
+    expect(combined).not.toContain('避免幻覺')
+  })
 })

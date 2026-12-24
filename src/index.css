@@ -657,6 +657,13 @@ p {
   vertical-align: 0.16em;
 }
 
+.holdings-glance-spectrum-hint {
+  color: var(--iron, #6b7672);
+  font-size: 11px;
+  margin-top: 16px;
+  margin-bottom: -24px;
+}
+
 .holdings-glance-spectrum {
   position: relative;
   height: var(--spectrum-height, 356px);
@@ -890,11 +897,24 @@ p {
 }
 
 .holdings-glance-agate-name {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
   overflow: hidden;
   font-size: 15px;
   letter-spacing: 0 !important;
+}
+
+.holdings-glance-agate-name-text {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.holdings-glance-agate-name .holdings-glance-danger-chip,
+.holdings-glance-agate-name .holdings-glance-agate-stale {
+  flex-shrink: 0;
 }
 
 .holdings-glance-agate-market,
@@ -1009,6 +1029,12 @@ p {
     margin-top: 34px;
   }
 
+  .holdings-glance-spectrum-up,
+  .holdings-glance-spectrum-down {
+    left: 0;
+    right: auto;
+  }
+
   .holdings-glance-agate {
     grid-template-columns: minmax(0, 1fr);
     gap: 20px;
@@ -1029,8 +1055,8 @@ p {
 
   .holdings-glance-agate-head,
   .holdings-glance-agate-row {
-    grid-template-columns: 42px minmax(0, 1fr) 54px 62px 50px;
-    gap: 6px;
+    grid-template-columns: 40px minmax(0, 1fr) minmax(62px, auto) minmax(64px, auto) 46px;
+    column-gap: 8px;
   }
 
   .holdings-glance-agate-code,
@@ -1065,8 +1091,8 @@ p {
 @media (max-width: 360px) {
   .holdings-glance-agate-head,
   .holdings-glance-agate-row {
-    grid-template-columns: 40px minmax(0, 1fr) 52px 58px 48px;
-    gap: 4px;
+    grid-template-columns: 38px minmax(0, 1fr) minmax(56px, auto) minmax(58px, auto) 44px;
+    column-gap: 6px;
   }
 
   .holdings-glance-agate-head .caps {
@@ -4465,65 +4491,6 @@ textarea {
   font-size: 12px;
 }
 
-.holding-drawer-pillars-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 18px;
-}
-
-.holding-drawer-pillar {
-  padding: 14px;
-  border: 1px solid rgba(11, 18, 14, 0.08);
-  border-top: 2px solid var(--cta, #ec662d);
-  border-radius: 8px;
-  background: #fff;
-  box-shadow: 0 4px 12px rgba(11, 18, 14, 0.06);
-}
-
-.holding-drawer-pillar.is-watch {
-  border-top-color: var(--cta-soft, #c8884a);
-}
-
-.holding-drawer-pillar.is-risk {
-  border-top-color: var(--negative, #3c3c3c);
-}
-
-.holding-drawer-pillar-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.holding-drawer-pillar-symbol,
-.holding-drawer-pillar-status {
-  color: var(--cta, #ec662d);
-}
-
-.holding-drawer-pillar.is-watch .holding-drawer-pillar-symbol,
-.holding-drawer-pillar.is-watch .holding-drawer-pillar-status {
-  color: var(--cta-soft, #c8884a);
-}
-
-.holding-drawer-pillar.is-risk .holding-drawer-pillar-symbol,
-.holding-drawer-pillar.is-risk .holding-drawer-pillar-status {
-  color: var(--negative, #3c3c3c);
-}
-
-.holding-drawer-pillar-status {
-  margin-left: auto;
-  font-family: var(--font-mono, 'IBM Plex Mono', ui-monospace, monospace);
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.18em;
-}
-
-.holding-drawer-pillar-note {
-  margin-top: 8px;
-  color: var(--ink-soft, #2a312e);
-  font-size: 15px;
-  line-height: 1.65;
-}
-
 .holding-drawer-valuation-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -5015,15 +4982,6 @@ textarea {
 
   .holding-drawer-edit-thesis {
     padding: 10px 16px;
-  }
-
-  .holding-drawer-pillars-grid {
-    grid-template-columns: 1fr;
-    gap: 14px;
-  }
-
-  .holding-drawer-pillar-note {
-    font-size: 12px;
   }
 
   .holding-drawer-valuation-grid {
@@ -7511,7 +7469,9 @@ textarea {
   margin-bottom: 8px;
 }
 @media (max-width: 600px) {
-  .manual-target-report-grid { grid-template-columns: minmax(0, 1fr); }
+  .manual-target-report-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .manual-target-report-form label {
   color: var(--text-muted);
@@ -7531,7 +7491,6 @@ textarea {
   font-size: 12px;
   line-height: 1.6;
 }
-
 
 .holding-completion-details {
   border-block: 1px solid var(--border);
@@ -7565,6 +7524,24 @@ textarea {
   color: var(--text-muted);
   font-size: 12px;
   line-height: 1.6;
+}
+
+/* Event card: news reminder for possible reschedule or cancellation (date stays untouched). */
+.event-card-change-notice {
+  margin-block-start: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border-inline-start: 2px solid var(--amber, #b7791f);
+  background: rgba(183, 121, 31, 0.08);
+  color: var(--text-secondary, var(--text));
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.event-card-change-notice-link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 /* Fixed-format market note blocks (morning & closing). */

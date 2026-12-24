@@ -650,7 +650,7 @@ describe('components/AppPanels context wiring', () => {
 
     expect(await screen.findByTestId('holdings-panel')).toBeInTheDocument()
     expect(screen.getByTestId('holdings-glance-header-summary')).toHaveTextContent(
-      '0 紅 0 綠 · 還沒有觸發停損'
+      '0 紅 0 綠 · 還沒有從買進跌 12% 以上'
     )
     expect(screen.queryByText('一行就是一檔。')).not.toBeInTheDocument()
     expect(screen.queryByText('今日狀態')).not.toBeInTheDocument()
@@ -1618,7 +1618,7 @@ describe('components/AppPanels context wiring', () => {
       )
       expect(dailyRuntimePanel.getByTestId('daily-ritual-state-pill-ready')).toBeInTheDocument()
       expect(within(holdingsPanel).getByTestId('holdings-glance-header-summary')).toHaveTextContent(
-        '1 紅 0 綠 · 還沒有觸發停損'
+        '1 紅 0 綠 · 還沒有從買進跌 12% 以上'
       )
       expect(within(holdingsPanel).queryByText('一行就是一檔。')).not.toBeInTheDocument()
       expect(within(holdingsPanel).queryByText('今日狀態')).not.toBeInTheDocument()

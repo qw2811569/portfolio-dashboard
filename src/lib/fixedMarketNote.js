@@ -62,8 +62,10 @@ import {
 } from './dayValuation.js'
 import { countTradingDaysBetween, resolveLastTradingDayKey } from './market.js'
 import { isSkippedClosePriceInstrument } from './instrumentTypes.js'
+import { formatMeetingChangeNotice } from './meetingChangeNotice.js'
 import { getRelatedStockCode, normalizeNewsDedupeLink } from './newsItemContract.js'
-import { roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
+import { isInvalidQtyLike } from './holdingDisplayMetrics.js'
+import { parseFormattedNumber, roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
 
 export const FIXED_MARKET_NOTE_SCHEMA_VERSION = 1
 
@@ -211,7 +213,8 @@ export function isEtfHolding(holding) {
 export function isCloseEligibleHolding(holding) {
   if (!holding || typeof holding !== 'object') return false
   const row = /** @type {Record<string, unknown>} */ (holding)
-  const qty = toNullableNumber(row.qty)
+  if (isInvalidQtyLike(row)) return false
+  const qty = parseFormattedNumber(row.qty)
   if (qty == null || qty <= 0) return false
   if (isCashHolding(row)) return false
   if (isSkippedClosePriceInstrument(row)) return false
@@ -577,7 +580,8 @@ function formatEventLine(event) {
   const alreadyStartsWithSameDate = Boolean(dateMd && title.startsWith(`${dateMd} `))
   const prefix = dateMd && !alreadyStartsWithSameDate ? `${dateMd} ` : ''
   const suffix = impactLabel ? `（${impactLabel}）` : ''
-  return `${prefix}${title}${suffix}`
+  const noticeText = formatMeetingChangeNotice(event?.meetingChangeNotice)
+  return `${prefix}${title}${suffix}${noticeText ? `｜${noticeText}` : ''}`
 }
 
 const CORPORATE_ACTION_TYPES = new Set([
@@ -781,9 +785,11 @@ export function buildFixedMarketNote(input) {
   const expectedCloseMd = formatAsOfMonthDay(expectedCloseDate) || expectedCloseDate
 
   const rawHoldings = Array.isArray(input?.holdings) ? input.holdings : []
+  const invalidQtyHoldings = rawHoldings.filter(isInvalidQtyLike)
   const heldHoldings = rawHoldings.filter((row) => {
     if (!row || typeof row !== 'object') return false
-    const qty = toNullableNumber(row.qty)
+    if (isInvalidQtyLike(row)) return false
+    const qty = parseFormattedNumber(row.qty)
     return qty != null && qty > 0
   })
 
@@ -947,6 +953,11 @@ export function buildFixedMarketNote(input) {
   const eventsConferencesUnchecked = Boolean(
     rawEventsCoverage && rawEventsCoverage.conferencesChecked === false
   )
+  const eventsMeetingsFromNews = rawEventsCoverage?.meetingsFromNews === true
+  const eventsMeetingNewsFailedCount = Math.max(
+    0,
+    Math.trunc(toNullableNumber(rawEventsCoverage?.meetingNewsFailedCount) ?? 0)
+  )
 
   const coverage = formatQuoteCoverage(valuation.quotedCount, valuation.quotableCount)
 
@@ -1078,7 +1089,7 @@ export function buildFixedMarketNote(input) {
     hasCloseMap && valuation.leftOutCount > 0
       ? allLeftOutAreWarrants
         ? `三個數字不含 ${valuation.leftOutCount} 檔權證，收盤檔沒有收權證，所以會跟首頁不同。`
-        : `三個數字不含 ${valuation.leftOutCount} 檔沒有 ${closeMd} 收盤價的持股，所以會跟首頁不同。`
+        : `三個數字不含 ${valuation.leftOutCount} 檔沒有 ${closeMd} 收盤價的持股。`
       : ''
   const dayPnlLabel = kind === 'morning' && closeMd ? `${closeMd} 損益` : '當日損益'
   blocks.push({
@@ -1337,9 +1348,11 @@ export function buildFixedMarketNote(input) {
               ? '官方事件還沒收到，這幾天有沒有事件不知道。'
               : eventsHasFailedSources
                 ? '有來源沒抓到，這幾天有沒有事件不知道。'
-                : isInsider
-                  ? '沒有總經事件。'
-                  : '沒有。',
+                : !isInsider && eventsMeetingNewsFailedCount > 0
+                  ? '目前沒有查到事件。'
+                  : isInsider
+                    ? '沒有總經事件。'
+                    : '沒有。',
   })
 
   // Block 9: explicit missing items
@@ -1354,21 +1367,37 @@ export function buildFixedMarketNote(input) {
     missingItems.push(`缺少 ${closeMd} 收盤價資料。`)
   } else if (valuation.leftOutCount > 0) {
     const allWarrants = valuation.leftOut.every(isWarrantHolding)
-    if (allWarrants) {
-      missingItems.push(
-        `${valuation.leftOutCount} 檔權證沒有 ${closeMd} 收盤價，沒算進損益和市值。`
+    const label = allWarrants ? '權證' : '持股'
+    const leftOutNames = Array.from(
+      new Set(
+        valuation.leftOut.map((row) => String(row?.name || row?.code || '').trim()).filter(Boolean)
       )
-    } else {
-      missingItems.push(
-        `${valuation.leftOutCount} 檔持股沒有 ${closeMd} 收盤價，沒算進損益和市值。`
-      )
-    }
+    )
+    const namesSuffix =
+      !isInsider && leftOutNames.length > 0
+        ? `：${leftOutNames.slice(0, 5).join('、')}${
+            leftOutNames.length > 5 ? ` 等 ${leftOutNames.length} 檔` : ''
+          }`
+        : ''
+    missingItems.push(
+      `${valuation.leftOutCount} 檔${label}沒有 ${closeMd} 收盤價，沒算進損益和市值${namesSuffix}。`
+    )
   }
   if (valuation.zeroCostCount > 0) {
     missingItems.push(`報酬率不含 ${valuation.zeroCostCount} 檔零成本持股。`)
   }
   if (valuation.missingCostCount > 0) {
     missingItems.push(`報酬率不含 ${valuation.missingCostCount} 檔成本未確認持股。`)
+  }
+  if (invalidQtyHoldings.length > 0) {
+    const names = invalidQtyHoldings
+      .map((row) => String(row?.name || row?.code || '').trim())
+      .filter(Boolean)
+      .slice(0, 5)
+      .join('、')
+    missingItems.push(
+      `${invalidQtyHoldings.length} 檔持股股數無法判讀${!isInsider && names ? `（${names}）` : ''}，沒算進市值與損益。`
+    )
   }
   const missingPrevCloseCount = Math.max(
     0,
@@ -1466,6 +1495,8 @@ export function buildFixedMarketNote(input) {
       missingItems.push(
         kind === 'closing' ? '接下來幾天沒有總經事件。' : '今天和接下來幾天沒有總經事件。'
       )
+    } else if (eventsMeetingNewsFailedCount > 0) {
+      missingItems.push('目前沒有查到事件。')
     } else {
       missingItems.push(kind === 'closing' ? '接下來幾天沒有事件。' : '今天和接下來幾天沒有事件。')
     }
@@ -1478,8 +1509,15 @@ export function buildFixedMarketNote(input) {
     if (eventsHasFailedSources) {
       missingItems.push(`事件有來源沒抓到：${eventsFailedSources.join('、')}，可能有漏。`)
     }
+    if (!isInsider && eventsMeetingNewsFailedCount > 0) {
+      missingItems.push(`有 ${eventsMeetingNewsFailedCount} 檔這次沒問到新聞，法說會可能漏。`)
+    }
     if (eventsConferencesUnchecked) {
-      missingItems.push('法說會沒有自動查，這裡不會列。')
+      missingItems.push(
+        eventsMeetingsFromNews
+          ? '法說會、股東會是從新聞標題找的，可能有漏。'
+          : '法說會沒有自動查，這裡不會列。'
+      )
     }
   }
 

@@ -1,6 +1,6 @@
 import { MARKET_PRICE_CACHE_KEY } from '../constants.js'
 import { normalizeTradingDayKey, canRunPostClosePriceSync as sessionSyncGate } from './datetime.js'
-import { toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
 import { classifyMarketDateFor, isMarketHoliday } from './twse-holidays.js'
 import { normalizeEventQuoteHistory } from './eventQuoteHistory.js'
 import { hydrateLegacyPriceCache } from './dayValuation.js'
@@ -31,15 +31,14 @@ export function normalizeMarketPriceCache(value) {
     Object.entries(value.prices || {})
       .map(([code, quote]) => {
         if (!quote || typeof quote !== 'object' || Array.isArray(quote)) return null
-        const price = Number(quote.price)
-        const yesterday = Number(quote.yesterday)
-        // N2 round-trip: a normalized quote can be persisted then re-normalized. `Number(null)` is 0,
-        // so a missing change (which we now store as null) would resurrect as a fake flat day on the
-        // second pass. Preserve null/undefined explicitly so null→null and 0→0 survive re-normalize.
-        const change = quote.change == null ? null : Number(quote.change)
-        const changePct = quote.changePct == null ? null : Number(quote.changePct)
-        const normalizedChange = Number.isFinite(change) ? change : null
-        if (!Number.isFinite(price) || price <= 0) return null
+        const price = parseFormattedNumber(quote.price)
+        const yesterday = parseFormattedNumber(quote.yesterday)
+        // N2 round-trip: a normalized quote can be persisted then re-normalized. `Number(null)` is 0
+        // and `Number('')` is 0, so a missing/blank change would resurrect as a fake flat day on the
+        // second pass. `parseFormattedNumber` maps null/undefined/''/unreadable → null while preserving 0.
+        const normalizedChange = parseFormattedNumber(quote.change)
+        const normalizedChangePct = parseFormattedNumber(quote.changePct)
+        if (price == null || price <= 0) return null
         // Preserve the stock name (TWSE mis `n`, captured in extractQuotesFromTwsePayload).
         // Without this, normalize silently drops it and backfillHoldingNamesFromQuotes (#551)
         // dies in the live path — every quote round-trips through this normalizer before
@@ -62,15 +61,14 @@ export function normalizeMarketPriceCache(value) {
           code,
           {
             price,
-            yesterday: Number.isFinite(yesterday) && yesterday > 0 ? yesterday : null,
+            yesterday: yesterday != null && yesterday > 0 ? yesterday : null,
             // N2 flat-day: a MISSING change must be null, not 0 — otherwise a present-but-no-delta
             // quote is indistinguishable from a genuine flat day (change === 0), and downstream
             // gates that exclude `change === 0` silently drop real flat days (all-flat portfolio →
             // today P&L showed "—" instead of 0.00%). Daily pct shares the same availability:
             // change=null forces changePct=null; a genuine flat day preserves numeric 0/0.
             change: normalizedChange,
-            changePct:
-              normalizedChange == null ? null : Number.isFinite(changePct) ? changePct : null,
+            changePct: normalizedChange == null ? null : normalizedChangePct,
             ...(name ? { name } : {}),
             ...(asOf ? { asOf } : {}),
             ...(fetchedAt ? { fetchedAt } : {}),
@@ -526,8 +524,7 @@ export function getPriceStatus(code, quotes) {
   const quote = quotes[String(code).trim()]
   if (!quote) return 'flat'
 
-  // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-  const change = Number(quote.change) || 0
+  const change = parseFormattedNumber(quote.change) ?? 0
   if (change > 0) return 'up'
   if (change < 0) return 'down'
   return 'flat'
@@ -535,13 +532,13 @@ export function getPriceStatus(code, quotes) {
 
 export function extractBestPrice(item) {
   const tryParse = (value) => {
-    const parsed = parseFloat(value)
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : null
+    const parsed = parseFormattedNumber(value)
+    return parsed != null && parsed > 0 ? parsed : null
   }
   return tryParse(item?.z) || tryParse(item?.y) || null
 }
 
 export function extractYesterday(item) {
-  const parsed = parseFloat(item?.y)
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : null
+  const parsed = parseFormattedNumber(item?.y)
+  return parsed != null && parsed > 0 ? parsed : null
 }

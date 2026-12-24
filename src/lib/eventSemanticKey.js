@@ -69,14 +69,33 @@ const SCHEDULED_EVENT_SOURCE_SET = new Set([
 const SCHEDULED_EVENT_ID_PREFIX_RE =
   /^(?:rev|earnings|div-season|dgbas|market-holiday|fomc|cbc-board|cbc-fx|mof-export|twse-ex-rights|finmind-dividend|preann|mops-conf)-/i
 
+export const EXTRAORDINARY_SHAREHOLDER_KEYWORD_SRC = '股東臨時會|臨時股東會'
+export const ANNUAL_SHAREHOLDER_KEYWORD_SRC = '(?<!臨時)股東常?會'
+export const EXTRAORDINARY_SHAREHOLDER_RE = new RegExp(
+  `(?:${EXTRAORDINARY_SHAREHOLDER_KEYWORD_SRC})`,
+  'u'
+)
+export const ANNUAL_SHAREHOLDER_RE = new RegExp(`(?:${ANNUAL_SHAREHOLDER_KEYWORD_SRC})`, 'u')
+
+/** @param {unknown} text */
+export function isExtraordinaryShareholderText(text) {
+  return EXTRAORDINARY_SHAREHOLDER_RE.test(String(text || ''))
+}
+
+/** @param {unknown} text */
+export function isAnnualShareholderText(text) {
+  return ANNUAL_SHAREHOLDER_RE.test(String(text || ''))
+}
+
 /**
  * A conference or shareholder-meeting date we derived from headlines is a calendar event, not an
  * article: several headlines describe the same meeting, so it is keyed by day and stock
- * (`conf:` / `agm:`), not by id.
+ * (`conf:` / `agm:` / `egm:`), not by id.
  * @param {any} event
  * @returns {boolean}
  */
 export function isDerivedMeetingEvent(event) {
+  const title = String(event?.title || '')
   return (
     String(event?.source || '')
       .trim()
@@ -84,7 +103,9 @@ export function isDerivedMeetingEvent(event) {
     /^finmind-news-[0-9A-Z]+-(?:earnings|shareholding-meeting)-/i.test(
       String(event?.id || '').trim()
     ) &&
-    /法說會|法人說明會|股東(?:常|臨時)?會/.test(String(event?.title || ''))
+    (/(?:法說會|法人說明會)/.test(title) ||
+      isExtraordinaryShareholderText(title) ||
+      isAnnualShareholderText(title))
   )
 }
 
@@ -233,7 +254,10 @@ export function buildCanonicalEventSemanticKey(event) {
     if (type === 'conference' || /法說會|法人說明會/.test(title)) {
       return `conf:${date}:${code}`
     }
-    if (eventType === 'shareholding-meeting' || /股東(?:常|臨時)?會/.test(title)) {
+    if (eventSubType === 'extraordinary' || isExtraordinaryShareholderText(title)) {
+      return `egm:${date}:${code}`
+    }
+    if (eventType === 'shareholding-meeting' || isAnnualShareholderText(title)) {
       return `agm:${date}:${code}`
     }
   }

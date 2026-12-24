@@ -32,7 +32,9 @@ export const STOP_LOSS_LEVELS = Object.freeze({
 const LEVEL_RANK = Object.freeze({ none: 0, watch: 1, near: 2, triggered: 3 })
 
 // Thresholds carry their authority so a future migration can trace where each number came from.
-const TRIGGERED_DRAWDOWN_PCT = -12 // 停損 — authority: HoldingsTable getHoldingSignalTag
+export const STOP_LOSS_DRAWDOWN_THRESHOLD_PCT = 12 // 停損 — authority: HoldingsTable getHoldingSignalTag
+export const STOP_LOSS_RULE_LABEL = `從買進跌 ${STOP_LOSS_DRAWDOWN_THRESHOLD_PCT}% 以上`
+const TRIGGERED_DRAWDOWN_PCT = -STOP_LOSS_DRAWDOWN_THRESHOLD_PCT // 停損 — authority: HoldingsTable getHoldingSignalTag
 const NEAR_DRAWDOWN_PCT = -10 // 接近停損 — authority: holdingsActionRail risk item
 const WATCH_DRAWDOWN_PCT = -6 // 驗證 — authority: HoldingsTable getHoldingSignalTag
 

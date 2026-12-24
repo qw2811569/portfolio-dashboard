@@ -7,6 +7,7 @@ import { matchesTaipeiCalendarDay, todaySlashDate } from './datetime.js'
 import { resolveLastTradingDayKey, isMarketDateFallback } from './market.js'
 import { formatSignedPct } from './dailyReportHelpers.js'
 import { isFixedMarketNote, renderFixedMarketNotePlainText } from './fixedMarketNote.js'
+import { pickActiveThesisForStock } from './portfolioListsMerge.js'
 import { isMissingPriceLike } from './holdingDisplayMetrics.js'
 import {
   formatWatchlistReferenceSegment,
@@ -111,7 +112,7 @@ export function buildHoldingStatus(holdings, theses) {
   if (!Array.isArray(holdings)) return []
 
   return holdings.map((h) => {
-    const thesis = (theses || []).find((t) => t.stockId === h.code)
+    const thesis = pickActiveThesisForStock(theses, h.code)
     const conviction = thesis?.conviction || null
     const stopLoss = thesis?.stopLoss ?? null
     const pillars = thesis?.pillars || []

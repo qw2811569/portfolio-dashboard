@@ -1,6 +1,6 @@
 // @ts-check
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   __resetHoldingsCloudSyncRuntimeForTests,
   arbitrateHoldingsBootstrap,
@@ -11,12 +11,14 @@ import {
   getHoldingsSyncKey,
   markHoldingsSyncDirty,
   overwriteCloudHoldingsWithLocal,
+  readHoldingsSyncMeta,
   registerHoldingsCloudSaveRuntime,
   requestImmediateHoldingsCloudSave,
   saveVersionedHoldings,
   stableHashHoldingsForCloudSync,
   summarizeHoldingsConflictDiff,
   writeHoldingsPreMigrationBackup,
+  writeHoldingsSyncMeta,
 } from '../../src/lib/holdingsSync.js'
 
 function createMemoryStorage(overrides = {}) {
@@ -692,5 +694,49 @@ describe('lib/holdingsSync.js dynamic conflict banner diff (C-fix-16 major)', ()
     } finally {
       __resetHoldingsCloudSyncRuntimeForTests()
     }
+  })
+
+  it('F3 final minor 2: returns clean without conflict when 409 reconcile sees host already matches latest stored local holdings', async () => {
+    const storage = createMemoryStorage()
+    const staleHoldings = [{ code: '2330', name: '台積電', qty: 1000, cost: 900 }]
+    const latestHoldings = [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900 },
+      { code: '9902', name: '測試乙', qty: 3000, cost: 50 },
+    ]
+    writeHoldingsSyncMeta('me', createCleanHoldingsSyncMeta('v1', staleHoldings), storage)
+    storage.setItem('pf-me-holdings-v2', JSON.stringify(latestHoldings))
+
+    const fetchImpl = vi.fn(async (_url, init = {}) => {
+      const body = JSON.parse(init.body)
+      if (body.action === 'save-holdings') {
+        return { ok: false, status: 409, json: async () => ({ error: 'version mismatch' }) }
+      }
+      if (body.action === 'load-holdings') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ holdings: latestHoldings, version: 'v2' }),
+        }
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) }
+    })
+
+    const onMetaChange = vi.fn()
+    const result = await saveVersionedHoldings({
+      portfolioId: 'me',
+      holdings: staleHoldings,
+      fetchImpl,
+      storage,
+      onMetaChange,
+    })
+
+    expect(result.status).toBe('clean')
+    expect(result.meta?.conflict).toBeNull()
+    expect(result.meta?.baseVersion).toBe('v2')
+    expect(readHoldingsSyncMeta('me', storage)?.conflict).toBeNull()
+    expect(readHoldingsSyncMeta('me', storage)?.baseVersion).toBe('v2')
+    expect(onMetaChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ baseVersion: 'v2', dirty: false, conflict: null })
+    )
   })
 })

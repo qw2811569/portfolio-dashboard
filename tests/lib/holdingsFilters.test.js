@@ -643,4 +643,73 @@ describe('lib/holdingsFilters', () => {
       },
     })
   })
+
+  it('H-14: excludes unquoted warrants from win/loss filter chips to match glance headline counts', () => {
+    const holdings = [
+      {
+        code: '1101',
+        name: '甲股',
+        qty: 1000,
+        cost: 100,
+        price: 112,
+        dayQuote: { day: '2026-12-24', current: true, price: 112, change: 2 },
+      },
+      {
+        code: '1102',
+        name: '乙股',
+        qty: 1000,
+        cost: 100,
+        price: 79,
+        dayQuote: { day: '2026-12-24', current: true, price: 79, change: -1 },
+      },
+      {
+        code: '1103',
+        name: '丙股',
+        qty: 1000,
+        cost: 50,
+        price: 40,
+        dayQuote: { day: '2026-12-24', current: true, price: 40, change: -1 },
+      },
+      {
+        code: '1104',
+        name: '丁股',
+        qty: 1000,
+        cost: 200,
+        price: 198,
+        dayQuote: { day: '2026-12-24', current: true, price: 198, change: 1 },
+      },
+      {
+        code: '1105',
+        name: '戊股',
+        qty: 1000,
+        cost: 60,
+        price: 60,
+        dayQuote: { day: '2026-12-24', current: true, price: 60, change: 0 },
+      },
+      {
+        code: '030001',
+        name: '權證一',
+        type: '權證',
+        qty: 10000,
+        cost: 1,
+        price: 1.5,
+        dayQuote: { day: '2026-12-24', current: false, price: null, change: null },
+      },
+      {
+        code: '030002',
+        name: '權證二',
+        type: '權證',
+        qty: 10000,
+        cost: 2,
+        price: 0.85,
+        dayQuote: { day: '2026-12-24', current: false, price: null, change: null },
+      },
+    ]
+    const model = buildHoldingsFilterModel({ holdings, metricMode: 'cumulative' })
+    const pnlGroup = model.filterGroups.find((group) => group.key === 'pnl')
+    const positiveChip = pnlGroup?.chips.find((chip) => chip.key === 'positive')
+    const negativeChip = pnlGroup?.chips.find((chip) => chip.key === 'negative')
+    expect(positiveChip?.count).toBe(1)
+    expect(negativeChip?.count).toBe(3)
+  })
 })

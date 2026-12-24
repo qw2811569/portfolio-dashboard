@@ -1,4 +1,5 @@
 import { buildCompletionWorkflowCue } from '../lib/holdingCompletion.js'
+import { resolveViewMode } from '../lib/viewModeContract.js'
 import { useCompletionFocusIntent } from './useCompletionFocusIntent.js'
 import { composePortfolioPanelsReadingsTransport } from './useAppRuntimeComposer.panels.js'
 import { useCallback, useEffect, useState } from 'react'
@@ -258,6 +259,7 @@ export function useAppRuntime() {
     viewMode,
     setViewMode,
     portfolioSwitching,
+    switchingToPortfolioId,
     showPortfolioManager,
     setShowPortfolioManager,
     portfolioTransitionRef,
@@ -282,8 +284,22 @@ export function useAppRuntime() {
     cancelReview,
   } = useAppRuntimeCoreLifecycle(coreLifecycleArgs)
 
-  const activePortfolioName =
-    portfolios.find((portfolio) => portfolio?.id === activePortfolioId)?.name || ''
+  const activePortfolio = portfolios.find((portfolio) => portfolio?.id === activePortfolioId) || {
+    id: activePortfolioId,
+    isOwner: activePortfolioId === OWNER_PORTFOLIO_ID,
+  }
+  const activePortfolioName = activePortfolio?.name || ''
+  const targetPortfolioForMorningNote =
+    portfolioSwitching && switchingToPortfolioId
+      ? portfolios.find((portfolio) => portfolio?.id === switchingToPortfolioId) || {
+          id: switchingToPortfolioId,
+          isOwner: switchingToPortfolioId === OWNER_PORTFOLIO_ID,
+        }
+      : activePortfolio
+  const resolvedPortfolioViewMode = resolveViewMode({
+    portfolio: targetPortfolioForMorningNote,
+    currentUser: OWNER_PORTFOLIO_ID,
+  })
   // Holdings perf Item 3: signal to useMorningNoteRuntime whether the
   // portfolios array has hydrated for the active id. While false the
   // morning-note effect skips the remote fetch so we don't burn a
@@ -319,7 +335,7 @@ export function useAppRuntime() {
   const morningNote = useMorningNoteRuntime({
     portfolioId: activePortfolioId,
     portfolioName: activePortfolioName,
-    viewMode,
+    viewMode: resolvedPortfolioViewMode,
     holdings,
     theses,
     newsEvents,
@@ -372,6 +388,7 @@ export function useAppRuntime() {
     winners,
     losers,
     attentionCount,
+    attentionBreakdown,
     pendingCount,
     targetUpdateCount,
     dataRefreshRows,
@@ -397,6 +414,8 @@ export function useAppRuntime() {
       marketPriceSync,
       activePortfolioId,
       portfolioSummaries,
+      portfolioSwitching,
+      switchingToPortfolioId,
       viewMode,
       currentUser: OWNER_PORTFOLIO_ID,
       portfolioNotes,
@@ -447,6 +466,7 @@ export function useAppRuntime() {
       losers,
       top5,
       attentionCount,
+      attentionBreakdown,
       pendingCount,
       targetUpdateCount,
       dataRefreshRows,
@@ -620,6 +640,7 @@ export function useAppRuntime() {
       portfolioSummaries,
       createPortfolio,
       viewMode,
+      complianceViewMode: renderViewMode,
       exitOverview,
       openOverview,
       showPortfolioManager,

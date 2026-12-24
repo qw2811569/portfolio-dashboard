@@ -1687,4 +1687,168 @@ describe('dailyPrintPayload · v2 handoff §3.7 bridge', () => {
       expect(payload.totalVal).toBe(104000)
     })
   })
+
+  describe('PD-70 item #3 · missingPriceCount disclosure', () => {
+    it('exposes missingPriceCount when the largest holding lacks a day quote', () => {
+      const holdings = [
+        {
+          code: '9901',
+          name: '測試甲',
+          industry: '半導體',
+          qty: 1000,
+          cost: 900,
+          price: 1000,
+          value: 1000000,
+          dayQuote: { day: '2026-12-23', current: false, price: null, change: null },
+        },
+        {
+          code: '9902',
+          name: '測試乙',
+          industry: '電子',
+          qty: 1000,
+          cost: 400,
+          price: 500,
+          value: 500000,
+          dayQuote: { day: '2026-12-23', current: true, price: 500, change: 10 },
+        },
+      ]
+      const payload = normalizeDailyPrintPayload({
+        dailyReport: {
+          id: 'r-pd70-3',
+          date: '2026-12-23',
+          totalTodayPnl: 10000,
+          changes: [{ code: '9902', name: '測試乙', price: 500, changePct: 2.04, todayPnl: 10000 }],
+        },
+        holdings,
+      })
+
+      expect(payload.missingPriceCount).toBe(1)
+      expect(payload.totalVal).toBe(500000)
+      expect(payload.topHolding?.code).toBe('9902')
+    })
+  })
+
+  describe('PD-70 item #8 · unquoted group contribution is null, not 0', () => {
+    it('sets groupContribution to null and renders — for an all-unquoted theme group', () => {
+      const sections = buildThemeSections(
+        [
+          {
+            code: '9901',
+            name: '測試甲',
+            industry: '金融',
+            industryGroup: 'finance',
+            changePct: null,
+            todayPnl: null,
+            cumulativePnl: null,
+          },
+        ],
+        {}
+      )
+      expect(sections).toHaveLength(1)
+      expect(sections[0].groupContribution).toBeNull()
+      expect(sections[0].missingTodayPnlCount).toBe(1)
+      expect(sections[0].narrative).toContain('群淨貢獻 —')
+      expect(sections[0].narrative).not.toContain('群淨貢獻 +0')
+    })
+
+    it('tracks missingTodayPnlCount on partially-quoted theme groups', () => {
+      const sections = buildThemeSections(
+        [
+          {
+            code: '9902',
+            name: '測試乙',
+            industry: '半導體',
+            industryGroup: 'ai_semi',
+            changePct: 2,
+            todayPnl: 4000,
+            cumulativePnl: 10000,
+          },
+          {
+            code: '9903',
+            name: '測試丙',
+            industry: '半導體',
+            industryGroup: 'ai_semi',
+            changePct: null,
+            todayPnl: null,
+            cumulativePnl: 5000,
+          },
+        ],
+        {}
+      )
+      expect(sections[0].groupContribution).toBe(4000)
+      expect(sections[0].missingTodayPnlCount).toBe(1)
+      expect(sections[0].narrative).toContain('少算 1 檔無報價')
+    })
+
+    it('separates invalid-qty and missing-price omission reasons in theme narratives (C-fix-5 #5)', () => {
+      const onlyInvalid = buildThemeSections(
+        [
+          {
+            code: '9901',
+            name: '測試甲',
+            industry: '半導體',
+            industryGroup: 'ai_semi',
+            changePct: 2,
+            todayPnl: 4000,
+          },
+          {
+            code: '9902',
+            name: '測試乙',
+            industry: '半導體',
+            industryGroup: 'ai_semi',
+            changePct: 1,
+            todayPnl: null,
+            invalidQty: true,
+          },
+        ],
+        {}
+      )
+      expect(onlyInvalid[0].missingQtyCount).toBe(1)
+      expect(onlyInvalid[0].missingPriceCount).toBeUndefined()
+      expect(onlyInvalid[0].narrative).toContain('（少算 1 檔股數讀不到）')
+      expect(onlyInvalid[0].narrative).not.toContain('無報價')
+
+      const both = buildThemeSections(
+        [
+          {
+            code: '9901',
+            name: '測試甲',
+            industry: '半導體',
+            industryGroup: 'ai_semi',
+            changePct: 2,
+            todayPnl: 4000,
+          },
+          {
+            code: '9902',
+            name: '測試乙',
+            industry: '半導體',
+            industryGroup: 'ai_semi',
+            changePct: 1,
+            todayPnl: null,
+            invalidQty: true,
+          },
+          {
+            code: '9903',
+            name: '測試丙',
+            industry: '半導體',
+            industryGroup: 'ai_semi',
+            changePct: null,
+            todayPnl: null,
+          },
+          {
+            code: '9904',
+            name: '測試丁',
+            industry: '半導體',
+            industryGroup: 'ai_semi',
+            changePct: null,
+            todayPnl: null,
+          },
+        ],
+        {}
+      )
+      expect(both[0].missingPriceCount).toBe(2)
+      expect(both[0].missingQtyCount).toBe(1)
+      expect(both[0].narrative).toContain('（少算 2 檔無報價、少算 1 檔股數讀不到）')
+    })
+  })
 })

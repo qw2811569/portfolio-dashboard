@@ -2,6 +2,11 @@
 import { createElement as h, useId } from 'react'
 import { C, alpha } from '../../theme.js'
 import { Card } from '../common'
+import {
+  collectPortfolioStockIdentities,
+  redactMorningNoteForAggregateOnly,
+} from '../../lib/aggregateOnlyView.js'
+import { filterAggregateOnlyEvents } from '../../lib/eventUtils.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 import { formatSignedPct, summarizeHoldingStatus } from '../../lib/dailyReportHelpers.js'
 import { DAILY_REPORT_USABLE_TIER, getReportUsableTier } from '../../lib/dailyReportContract.js'
@@ -62,6 +67,7 @@ const safeArr = (value) => (Array.isArray(value) ? value : [])
  *   morningNote?: any,
  *   viewMode?: string,
  *   dailyReport?: any,
+ *   holdings?: any[],
  *   onHandoff?: ((args: { target: 'events' | 'holdings' | 'daily', code?: string }) => void) | null,
  * }} props
  */
@@ -69,6 +75,9 @@ export function MorningNoteSection({
   morningNote,
   viewMode = 'retail',
   dailyReport = null,
+  holdings = [],
+  watchlist = [],
+  tradeLog = [],
   onHandoff = null,
 }) {
   // B-024 (full-sweep 2026-05-25): `useId` MUST run before any early
@@ -77,21 +86,25 @@ export function MorningNoteSection({
   // are validated); only the id is reserved here.
   const dailyHandoffDescriptionId = useId()
   if (!morningNote) return null
+  const showHoldingsRows = isViewModeEnabled('showHoldingsRows', viewMode)
+  const effectiveNote = showHoldingsRows
+    ? morningNote
+    : redactMorningNoteForAggregateOnly(morningNote)
   // Phase 4C F8 (Codex design — harden against malformed remote
   // morning-note responses). Pre-F8 `const { sections } = morningNote`
   // then read `sections.todayEvents?.length` — if `sections` itself
   // was missing/undefined (malformed remote payload), the `sections.x`
   // read threw `TypeError: Cannot read properties of undefined`.
-  const sections = morningNote.sections || {}
-  const showPerStockDiff = isViewModeEnabled('showPerStockDiff', viewMode)
+  const sections = effectiveNote.sections || {}
+  const showPerStockDiff = showHoldingsRows && isViewModeEnabled('showPerStockDiff', viewMode)
   const handoffEnabled = typeof onHandoff === 'function'
-  const loadIsTemporarilyUnavailable = morningNote.loadAvailability === 'temporarily-unavailable'
+  const loadIsTemporarilyUnavailable = effectiveNote.loadAvailability === 'temporarily-unavailable'
   // A degraded cold start has no trustworthy as-of date. Do not let the
   // fallback note's requested date masquerade as a generated morning-note date.
   const dateLabel =
-    loadIsTemporarilyUnavailable && !morningNote.resolvedTradingDay
+    loadIsTemporarilyUnavailable && !effectiveNote.resolvedTradingDay
       ? '每日交易備忘'
-      : buildMorningNoteDateLabel(morningNote)
+      : buildMorningNoteDateLabel(effectiveNote)
   const dateStatusLabel = h(
     'div',
     { style: dateStatusStyle },
@@ -128,19 +141,32 @@ export function MorningNoteSection({
     hasText(row?.conviction) ||
     hasText(row?.pillarSummary) ||
     toNullableNumber(row?.stopLossDistance) != null
-  const todayEvents = safeArr(sections.todayEvents)
+  const portfolioStockIdentities = collectPortfolioStockIdentities({
+    holdings,
+    watchlist,
+    tradeLog,
+    extra: [...safeArr(sections.holdingStatus), ...safeArr(sections.watchlistAlerts)],
+  })
+  const rawTodayEvents = safeArr(sections.todayEvents)
     .filter(isObjectRow)
     .filter((row) => hasAny(row, 'title', 'name'))
+  const todayEvents = showPerStockDiff
+    ? rawTodayEvents
+    : filterAggregateOnlyEvents(rawTodayEvents, portfolioStockIdentities)
   const holdingStatusRows = safeArr(sections.holdingStatus)
     .filter(isObjectRow)
     .filter((row) => hasAny(row, 'code', 'name'))
     .filter(hasHoldingStatusContent)
-  const watchlistAlerts = safeArr(sections.watchlistAlerts)
-    .filter(isObjectRow)
-    .filter((row) => hasAny(row, 'code', 'name'))
-  const announcements = safeArr(sections.announcements)
-    .filter(isObjectRow)
-    .filter((row) => hasAny(row, 'code', 'name', 'title'))
+  const watchlistAlerts = showPerStockDiff
+    ? safeArr(sections.watchlistAlerts)
+        .filter(isObjectRow)
+        .filter((row) => hasAny(row, 'code', 'name'))
+    : []
+  const announcements = showPerStockDiff
+    ? safeArr(sections.announcements)
+        .filter(isObjectRow)
+        .filter((row) => hasAny(row, 'code', 'name', 'title'))
+    : []
   const formatWatchlistAlert = (row) => {
     const referencePrice = formatWatchlistReferenceSegment(row)
     if (referencePrice === WATCHLIST_REFERENCE_UNAVAILABLE) {
@@ -158,21 +184,24 @@ export function MorningNoteSection({
   // suppresses that retired fallback copy. So exclude unavailable states and do NOT count
   // fallbackMessage as quiet-day content (Qwen PR #484 D-1/E-1 BLOCKER).
   const noteIsUnavailable =
-    morningNote.staleStatus === 'missing' || morningNote.staleStatus === 'failed'
-  const isFixedFormat = !noteIsUnavailable && isFixedMarketNote(morningNote)
-  const legacyHeadline = noteIsUnavailable ? '' : stripMorningNoteMarkdown(morningNote.headline)
-  const legacySummary = noteIsUnavailable
-    ? ''
-    : stripMorningNoteMarkdown(morningNote.summary || morningNote.lead)
-  const legacyFocusPoints = noteIsUnavailable
-    ? []
-    : safeArr(morningNote.focusPoints)
-        .map((item) =>
-          stripMorningNoteMarkdown(
-            typeof item === 'string' ? item : item?.text || item?.title || ''
+    effectiveNote.staleStatus === 'missing' || effectiveNote.staleStatus === 'failed'
+  const isFixedFormat = !noteIsUnavailable && isFixedMarketNote(effectiveNote)
+  const legacyHeadline =
+    noteIsUnavailable || !showHoldingsRows ? '' : stripMorningNoteMarkdown(effectiveNote.headline)
+  const legacySummary =
+    noteIsUnavailable || !showHoldingsRows
+      ? ''
+      : stripMorningNoteMarkdown(effectiveNote.summary || effectiveNote.lead)
+  const legacyFocusPoints =
+    noteIsUnavailable || !showHoldingsRows
+      ? []
+      : safeArr(effectiveNote.focusPoints)
+          .map((item) =>
+            stripMorningNoteMarkdown(
+              typeof item === 'string' ? item : item?.text || item?.title || ''
+            )
           )
-        )
-        .filter(Boolean)
+          .filter(Boolean)
   const hasLegacyText = Boolean(legacyHeadline || legacySummary || legacyFocusPoints.length > 0)
 
   // R3 (Codex eng R2 #1 + hostile-UX R2 UX-2 + UX-3): Daily CTA must

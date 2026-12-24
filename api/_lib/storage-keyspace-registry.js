@@ -743,6 +743,40 @@ export const STORAGE_KEYSPACES = Object.freeze([
     findings: ['F5', 'F6'],
   },
   {
+    envPrefix: 'PORTFOLIO_LISTS',
+    keyspaceId: 'portfolio_lists',
+    factory: 'hybrid',
+    definedIn: 'api/_lib/portfolio-lists-store.js',
+    sites: [{ file: 'api/_lib/portfolio-lists-store.js', factory: 'hybrid' }],
+    observe: {
+      kind: 'hybrid-store',
+      module: 'api/_lib/portfolio-lists-store.js',
+      export: 'portfolioListsStore',
+    },
+    construction: {
+      authoritySource: 'remote',
+      promoteOnFallback: false,
+      storagePolicyFallback: 'gcs',
+    },
+    effectivePrimaryDefault: 'gcs',
+    envAliases: [],
+    diag: { listed: false, knownMismatch: NO_DIAG_MISMATCH },
+    roles: [
+      {
+        role: 'lists',
+        contract: 'cas',
+        writers: ['api/_lib/portfolio-lists-store.js#writePortfolioListsIfVersion'],
+        runtimeGuard: {
+          status: 'pending',
+          finding:
+            'F3 類：無 per-call guard；PD_STORAGE_LOCAL_ONLY=1 走機內 lock＋local token CAS，GCS primary 走原生 generation CAS',
+        },
+      },
+      lww('backups', ['api/_lib/portfolio-lists-store.js#writePortfolioListsBackup']),
+    ],
+    findings: ['F3', 'F5'],
+  },
+  {
     envPrefix: 'PORTFOLIO_SNAPSHOTS',
     keyspaceId: 'portfolio.snapshots',
     factory: 'hybrid',

@@ -1,7 +1,12 @@
 // @ts-check
 import { sanitizeTargetFinancialEvidence } from '../../lib/targetConsensus.js'
 import { resolveStoredDailyCopy } from '../../lib/dailyStoredCopy.js'
-import { targetCompositionLabel } from '../../lib/targetEligibility.js'
+import {
+  formatStatisticNumber,
+  readTargetEligibility,
+  targetCompositionLabel,
+  targetConsensusLabel,
+} from '../../lib/targetEligibility.js'
 // @arch-page: docs/architecture/pages.md#1-dailypage--daily
 // @arch-decisions: 2026-05-29-row-kind-required · 2026-05-20-conviction-tier-three-state-contract
 // HIGH-RISK SURFACE: acceptedRowKinds gate decides what user sees as "AI 結論" — wrong filter = user 誤把 fallback 當 AI judgment. Tri-state conviction (Absent ≠ measured-ok).
@@ -23,6 +28,7 @@ import {
 } from '../../lib/dailyReportContract.js'
 import { formatSignedPct } from '../../lib/dailyReportHelpers.js'
 import { getInstrumentTypeKey } from '../../lib/instrumentTypes.js'
+import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 import { parseNullablePercent, roundForSignedDisplay } from '../../lib/numericUtils.js'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 
@@ -283,6 +289,21 @@ function missingKpiSub(evidence, key) {
 
 /**
  * @param {Record<string, any>} evidence
+ * @returns {Record<string, any> | null}
+ */
+function resolveExpiredReportStatistic(evidence) {
+  if (
+    evidence?.targetPresence !== 'eligible-source' ||
+    evidence?.targetReadState?.freshness !== 'stale'
+  ) {
+    return null
+  }
+  const read = readTargetEligibility(evidence?.targetReadEvidence || {})
+  return read.contributions.length === 0 && read.aggregate ? read.aggregate : null
+}
+
+/**
+ * @param {Record<string, any>} evidence
  * @returns {string}
  */
 function formatTargetConsensusStrip(evidence) {
@@ -290,6 +311,16 @@ function formatTargetConsensusStrip(evidence) {
   const consensus = asRecord(evidence.targetConsensus)
   const avgTarget = parseNullablePercent(consensus.avgTarget)
   if (avgTarget == null) {
+    const expiredStat = resolveExpiredReportStatistic(evidence)
+    if (expiredStat) {
+      return [
+        `目標價：${targetConsensusLabel(expiredStat)} ${formatStatisticNumber(expiredStat.value)} 元`,
+        targetCompositionLabel(expiredStat),
+        '已過 90 天，只供參考',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    }
     if (
       evidence.targetPresence === 'eligible-source' &&
       evidence.targetReadState?.freshness === 'stale'
@@ -307,11 +338,19 @@ function formatTargetConsensusStrip(evidence) {
 
   // Label by consensus quality (G5): 單一來源 / 低覆蓋均值 / 均目標 — the strip never sells one wild
   // target or a low-coverage split mean as「均目標」, even on the stale path (B3).
-  const label = consensus.isSingleSource
-    ? '單一來源'
-    : consensus.consensusQuality === 'sparse'
-      ? '低覆蓋均值'
-      : '均目標'
+  const isStatistic = consensus.source === 'aggregate'
+  const label =
+    targetConsensusLabel(consensus) ||
+    (consensus.isSingleSource
+      ? '單一來源'
+      : consensus.consensusQuality === 'sparse'
+        ? '低覆蓋均值'
+        : '均目標')
+  const composition = targetCompositionLabel(consensus)
+
+  const formattedAvgTarget = isStatistic
+    ? formatStatisticNumber(avgTarget)
+    : formatEvidenceNumber(avgTarget)
 
   if (consensus.isStale) {
     const freshnessDays = parseNullablePercent(consensus.freshnessDays)
@@ -319,19 +358,23 @@ function formatTargetConsensusStrip(evidence) {
       freshnessDays == null
         ? '過時 · 僅參考'
         : `過時 ${Math.max(0, Math.round(freshnessDays))} 天 · 僅參考`
-    return `目標價：${label} ${formatEvidenceNumber(avgTarget)}（${staleText}）`
+    return isStatistic && composition
+      ? `目標價：${label} ${formattedAvgTarget} · ${composition}（${staleText}）`
+      : `目標價：${label} ${formattedAvgTarget}（${staleText}）`
   }
 
-  const parts = [
-    targetCompositionLabel(consensus),
-    `${label} ${formatEvidenceNumber(avgTarget)}`,
-  ].filter(Boolean)
+  const parts = (
+    isStatistic
+      ? [`${label} ${formattedAvgTarget}`, composition]
+      : [composition, `${label} ${formattedAvgTarget}`]
+  ).filter(Boolean)
   const currentPrice = parseNullablePercent(consensus.currentPrice)
   if (currentPrice != null) parts.push(`現價 ${formatEvidenceNumber(currentPrice)}`)
   const upside = formatSignedEvidencePct(consensus.upside)
   if (upside) parts.push(upside)
   const coverageCount = parseNullablePercent(consensus.coverageCount)
-  if (coverageCount != null && coverageCount > 0) parts.push(`${Math.round(coverageCount)} 家`)
+  if (!isStatistic && coverageCount != null && coverageCount > 0)
+    parts.push(`${Math.round(coverageCount)} 家`)
   const excludedOutliers = parseNullablePercent(consensus.excludedOutliers)
   if (consensus.outlierRemoved && excludedOutliers != null && excludedOutliers > 0) {
     parts.push(`已剔除 ${Math.round(excludedOutliers)} 筆離群`)
@@ -671,33 +714,56 @@ function buildKpiCells({ todayPnl, changePct, weight, dateLabel, financialEviden
   const consensus = asRecord(evidence.targetConsensus)
   const avgTarget = parseNullablePercent(consensus.avgTarget)
   if (avgTarget != null) {
+    const isStatistic = consensus.source === 'aggregate'
     const coverage = parseNullablePercent(consensus.coverageCount)
-    const subParts = [targetCompositionLabel(consensus)].filter(Boolean)
-    if (coverage != null && coverage > 0) subParts.push(`${Math.round(coverage)} 家`)
+    const subParts = (
+      isStatistic
+        ? [targetConsensusLabel(consensus), targetCompositionLabel(consensus)]
+        : [targetCompositionLabel(consensus)]
+    ).filter(Boolean)
+    if (!isStatistic && coverage != null && coverage > 0)
+      subParts.push(`${Math.round(coverage)} 家`)
     const upside = formatSignedEvidencePct(consensus.upside)
     if (upside) subParts.push(upside)
     if (consensus.isStale) subParts.push('過時 · 僅參考')
     cells.push({
       key: 'analystTarget',
       label: '法人目標',
-      value: `$${formatEvidenceNumber(avgTarget)}`,
+      value: `$${isStatistic ? formatStatisticNumber(avgTarget) : formatEvidenceNumber(avgTarget)}`,
       sub: subParts.join(' · ') || '券商共識',
       tone: 'neutral',
     })
   } else {
-    cells.push({
-      key: 'analystTarget',
-      label: '法人目標',
-      value: '—',
-      sub:
-        evidence.targetPresence === 'eligible-source' &&
-        evidence.targetReadState?.freshness === 'stale'
-          ? '過時 · 僅參考'
-          : evidence.targetPresence === 'reference-only'
-            ? '目前無可核對的券商共識'
-            : missingKpiSub(evidence, 'target'),
-      tone: 'neutral',
-    })
+    const expiredStat = resolveExpiredReportStatistic(evidence)
+    if (expiredStat) {
+      cells.push({
+        key: 'analystTarget',
+        label: '法人目標',
+        value: `$${formatStatisticNumber(expiredStat.value)}`,
+        sub: [
+          targetConsensusLabel(expiredStat),
+          targetCompositionLabel(expiredStat),
+          '已過 90 天，只供參考',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        tone: 'neutral',
+      })
+    } else {
+      cells.push({
+        key: 'analystTarget',
+        label: '法人目標',
+        value: '—',
+        sub:
+          evidence.targetPresence === 'eligible-source' &&
+          evidence.targetReadState?.freshness === 'stale'
+            ? '過時 · 僅參考'
+            : evidence.targetPresence === 'reference-only'
+              ? '目前無可核對的券商共識'
+              : missingKpiSub(evidence, 'target'),
+        tone: 'neutral',
+      })
+    }
   }
 
   // KPI 3 · 估值 (殖利率優先 → PER fallback)
@@ -1516,6 +1582,7 @@ export function StockBreakdownSection({
     focusedCardRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }, [normalizedFocusCode])
 
+  if (!isViewModeEnabled('showHoldingsRows', viewMode)) return null
   if (!canRenderStockBreakdown) return null
 
   return (

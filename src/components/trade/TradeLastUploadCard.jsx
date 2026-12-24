@@ -57,7 +57,11 @@ function buildCodeLabels(entries) {
  * since the last upload is visible at a glance. Shows an honest empty state
  * (and nudges toward screenshot upload) when nothing has been logged yet.
  */
-export default function TradeLastUploadCard({ tradeLog = [], now = new Date() }) {
+export default function TradeLastUploadCard({
+  tradeLog = [],
+  now = new Date(),
+  aggregateOnly = false,
+}) {
   const summary = summarizeLastUpload(tradeLog)
 
   if (!summary.hasUpload) {
@@ -95,7 +99,7 @@ export default function TradeLastUploadCard({ tradeLog = [], now = new Date() })
       <div className="trade-last-upload-what" data-testid="trade-last-upload-what">
         共 {summary.tradeCount} 筆 · {summary.buyCount} 買 / {summary.sellCount} 賣
       </div>
-      {shown.length > 0 ? (
+      {!aggregateOnly && shown.length > 0 ? (
         <div className="trade-last-upload-codes" data-testid="trade-last-upload-codes">
           {shown.join('、')}
           {extra > 0 ? ` 等 ${labels.length} 檔` : ''}

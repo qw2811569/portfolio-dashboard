@@ -380,6 +380,11 @@ export function summarizeHoldingsGlance(
     expectedCount,
     missingCount: Math.max(0, expectedCount - coveredCount),
     missingPriceCount,
+    missingCostCount: dailyMode ? 0 : valuation.missingCostCount,
+    missingCostHoldings: dailyMode ? [] : valuation.missingCostHoldings,
+    invalidQtyCount: valuation.invalidQtyCount || 0,
+    invalidQtyHoldings: valuation.invalidQtyHoldings || [],
+    hasIncompletePnl: dailyMode ? valuation.invalidQtyCount > 0 : valuation.hasIncompletePnl,
     isFullyCovered,
     quoteCoverage: dailyMode
       ? { coveredCount, expectedCount, day: null }

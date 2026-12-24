@@ -163,22 +163,25 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
   busy = false,
+  confirmDisabled = false,
   tone = 'danger',
 }) {
   const accent = tone === 'warning' ? C.amber : tone === 'primary' ? C.cta : C.up
   const fill = tone === 'warning' ? C.fillAmber : tone === 'primary' ? C.fillTeal : C.fillTomato
+  const isDisabled = Boolean(busy || confirmDisabled)
 
   return h(DialogShell, {
     open,
     title,
     subtitle: message,
-    onClose: onCancel,
+    onClose: isDisabled ? undefined : onCancel,
     footer: [
       h(
         Button,
         {
           key: 'cancel',
           onClick: onCancel,
+          disabled: isDisabled,
           style: { padding: '8px 12px' },
         },
         cancelLabel
@@ -188,13 +191,13 @@ export function ConfirmDialog({
         {
           key: 'confirm',
           onClick: onConfirm,
-          disabled: busy,
+          disabled: isDisabled,
           style: {
             padding: '8px 12px',
             border: 'none',
-            background: busy ? C.subtle : alpha(fill, '40'),
-            color: busy ? C.textMute : C.onFill,
-            cursor: busy ? 'not-allowed' : 'pointer',
+            background: isDisabled ? C.subtle : alpha(fill, '40'),
+            color: isDisabled ? C.textMute : C.onFill,
+            cursor: isDisabled ? 'not-allowed' : 'pointer',
             // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
             fontWeight: 600,
             // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03

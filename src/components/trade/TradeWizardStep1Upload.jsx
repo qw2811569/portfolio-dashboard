@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { todayStorageDate } from '../../lib/datetime.js'
+import { parseManualTradeNumericInputs } from '../../lib/tradeParseUtils.js'
 import TradeScreenshotPreview from './TradeScreenshotPreview.jsx'
 
 const uploadCards = Object.freeze([
@@ -87,8 +88,8 @@ export default function TradeWizardStep1Upload({
   // extraction regex, this one is anchored validation).
   const manualCodeValid = /^\d{4,6}[A-Z]?$/.test(normalizedManualCode)
   const manualCodeError = String(manual.code || '').trim() !== '' && !manualCodeValid
-  const canManual =
-    manualCodeValid && Number(manual.qty) > 0 && Number(manual.price) > 0 && Boolean(manualDate)
+  const manualNumeric = parseManualTradeNumericInputs({ qty: manual.qty, price: manual.price })
+  const canManual = manualCodeValid && manualNumeric.valid && Boolean(manualDate)
   const selectedFileKind = getSelectedFileKind(file)
   const parseFileLabel =
     selectedFileKind === 'text'
@@ -240,7 +241,8 @@ export default function TradeWizardStep1Upload({
             data-testid="manual-trade-qty-input"
             id="manual-trade-qty-input"
             value={manual.qty}
-            type="number"
+            type="text"
+            inputMode="numeric"
             onChange={(event) => setManual((prev) => ({ ...prev, qty: event.target.value }))}
             placeholder="股數"
           />
@@ -248,8 +250,8 @@ export default function TradeWizardStep1Upload({
             data-testid="manual-trade-price-input"
             id="manual-trade-price-input"
             value={manual.price}
-            type="number"
-            step="0.01"
+            type="text"
+            inputMode="decimal"
             onChange={(event) => setManual((prev) => ({ ...prev, price: event.target.value }))}
             placeholder="價格"
           />
@@ -257,7 +259,13 @@ export default function TradeWizardStep1Upload({
             data-testid="manual-trade-submit-btn"
             type="button"
             onClick={() =>
-              onManualTrade?.({ ...manual, date: manualDate, code: normalizedManualCode })
+              onManualTrade?.({
+                ...manual,
+                date: manualDate,
+                code: normalizedManualCode,
+                qty: manualNumeric.qty,
+                price: manualNumeric.price,
+              })
             }
             disabled={!canManual}
           >
@@ -268,6 +276,11 @@ export default function TradeWizardStep1Upload({
           <p className="trade-wizard-error" data-testid="manual-trade-code-error" role="alert">
             代號格式不符。請輸入 4~6 碼數字，權證或特別股可加 1
             個英文字（例：00878、00940、2891B、00637L）。
+          </p>
+        ) : null}
+        {manualNumeric.error ? (
+          <p className="trade-wizard-error" data-testid="manual-trade-numeric-error" role="alert">
+            {manualNumeric.error}
           </p>
         ) : null}
       </div>

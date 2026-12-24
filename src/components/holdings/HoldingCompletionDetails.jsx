@@ -12,8 +12,20 @@ export function CompletionAggregates({ data }) {
   )
 }
 
-export function CompletionDataset({ dataset, value }) {
+const TYPED_FINMIND_REASONS = ['quota-exceeded', 'api-timeout', 'schema-error']
+
+export function CompletionDataset({ dataset, value, onRetry = null }) {
   const label = dataset === 'target' ? '目標價' : '財報'
+  const failures = value.failures || []
+  const typedFailures = failures.filter((row) => TYPED_FINMIND_REASONS.includes(row.reason))
+  const genericFailures = failures.filter(
+    (row) => row.reason && !TYPED_FINMIND_REASONS.includes(row.reason)
+  )
+  const hasGenericFailure = value.state === 'failed' || genericFailures.length > 0
+  const headline =
+    value.state === 'failed'
+      ? `${label}：這次沒抓到，按重試`
+      : `${label}：${COMPLETION_STATES[value.state]}`
   return h(
     'div',
     {
@@ -21,19 +33,40 @@ export function CompletionDataset({ dataset, value }) {
       'data-dataset': dataset,
       'data-state': value.state,
     },
-    h('span', null, `${label}：${COMPLETION_STATES[value.state]}`),
+    h('span', null, headline),
     value.values?.map((text, i) => h('div', { className: 'completion-source', key: i }, text)),
     value.sourceError && h('div', null, `目標價來源錯誤：${value.sourceError}`),
     ['available', 'missing'].includes(value.state) &&
       h(FinmindFailureRows, {
-        rows: (value.failures || []).filter((row) =>
-          ['quota-exceeded', 'api-timeout', 'schema-error'].includes(row.reason)
-        ),
-      })
+        rows: typedFailures,
+      }),
+    hasGenericFailure &&
+      h(
+        'div',
+        { className: 'completion-failure-retry', 'data-testid': 'holding-completion-fetch-failed' },
+        value.state !== 'failed' && h('span', null, '這次沒抓到，按重試'),
+        typeof onRetry === 'function' &&
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'btn ghost',
+              'data-testid': 'holding-completion-retry',
+              onClick: onRetry,
+            },
+            '重試'
+          )
+      )
   )
 }
 
-export default function HoldingCompletionDetails({ data, focusIntent, viewMode, onOpenDetail }) {
+export default function HoldingCompletionDetails({
+  data,
+  focusIntent,
+  viewMode,
+  onOpenDetail,
+  onRetry = null,
+}) {
   const [expanded, setExpanded] = useState(false)
   const heading = useRef(null)
   const id = useId()
@@ -70,13 +103,13 @@ export default function HoldingCompletionDetails({ data, focusIntent, viewMode, 
       'li',
       { key: row.code, 'data-testid': 'holding-completion-row', 'data-code': row.code },
       h('div', null, `${row.code} ${row.name}`),
-      h(CompletionDataset, { dataset: 'target', value: row.target }),
-      h(CompletionDataset, { dataset: 'fundamentals', value: row.fundamentals }),
+      h(CompletionDataset, { dataset: 'target', value: row.target, onRetry }),
+      h(CompletionDataset, { dataset: 'fundamentals', value: row.fundamentals, onRetry }),
       h(
         'button',
         {
           type: 'button',
-          className: 'ui-btn',
+          className: 'btn ghost',
           'data-testid': 'holding-completion-open-detail',
           onClick: (event) => onOpenDetail?.(row.code, event.currentTarget),
         },
@@ -104,7 +137,7 @@ export default function HoldingCompletionDetails({ data, focusIntent, viewMode, 
       'button',
       {
         type: 'button',
-        className: 'ui-btn',
+        className: 'btn ghost',
         'data-testid': 'holdings-completion-toggle',
         'aria-expanded': expanded,
         'aria-controls': id,

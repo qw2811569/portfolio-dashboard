@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useAppRuntime } from '../../src/hooks/useAppRuntime.js'
 import { __resetHolding52wRangeCacheForTests } from '../../src/hooks/useHolding52wRange.js'
+import { __resetHoldingFinancialsCacheForTests } from '../../src/hooks/useHoldingFinancials.js'
 import { __resetHoldingShareholdingCacheForTests } from '../../src/hooks/useHoldingShareholding.js'
 import { DashboardPanel } from '../../src/components/overview/DashboardPanel.jsx'
 import HoldingsPanelChunk from '../../src/components/holdings/HoldingsPanelChunk.jsx'
@@ -56,6 +57,7 @@ vi.mock('../../src/hooks/useAppRuntimeHelperCatalog.js', async (original) => {
 
 afterEach(() => {
   __resetHolding52wRangeCacheForTests()
+  __resetHoldingFinancialsCacheForTests()
   __resetHoldingShareholdingCacheForTests()
   cleanup()
   document.body.replaceChildren()
@@ -325,8 +327,9 @@ describe('B-fix-13 Batch 1A full-page checks (P-5, P-19)', () => {
       })
       await openDrawer('9901')
       const text = getPane()?.textContent || ''
-      const match = text.match(/三法中位\s*\$([0-9,]+(?:\.[0-9]+)?)/)
+      const match = text.match(/兩法中位\s*\$([0-9,]+(?:\.[0-9]+)?)/)
       expect(match).not.toBeNull()
+      expect(text).not.toContain('三法中位')
       medians.push(match?.[1])
       cleanup()
     }
@@ -340,6 +343,7 @@ describe('B-fix-13 Batch 1A full-page checks (P-5, P-19)', () => {
       over: { price: [] },
     })
     await openDrawer('9901')
+    expect(getPane()?.textContent || '').not.toContain('兩法中位')
     expect(getPane()?.textContent || '').not.toContain('三法中位')
   })
 
@@ -368,7 +372,7 @@ describe('B-fix-13 Batch 1A full-page checks (P-5, P-19)', () => {
 
     // Only 9902 (-21%) and 9903 (-19%) have today quotes; stale warrant is excluded and noted.
     expect(within(hold()).getByTestId('holdings-glance-header-summary')).toHaveTextContent(
-      '2 檔觸發停損'
+      '2 檔從買進跌 12% 以上'
     )
     expect(within(hold()).getByTestId('holdings-glance-header-summary')).toHaveTextContent(
       '另有 1 檔用舊價，沒判'
@@ -422,7 +426,7 @@ describe('B-fix-13 Batch 1A full-page checks (P-5, P-19)', () => {
       },
     })
     expect(within(hold()).getByTestId('holdings-glance-header-summary')).not.toHaveTextContent(
-      '觸發停損'
+      '從買進跌 12% 以上'
     )
     expect(within(hold()).getByTestId('holdings-glance-header-summary')).toHaveTextContent(
       '用舊價，沒判'
@@ -466,7 +470,7 @@ describe('B-fix-13 Batch 1A full-page checks (P-5, P-19)', () => {
     await openPages({ holdings: STOCKS })
 
     expect(within(hold()).getByTestId('holdings-glance-header-summary')).toHaveTextContent(
-      '2 檔觸發停損'
+      '2 檔從買進跌 12% 以上'
     )
     const spectrumBadges = [
       ...hold().querySelectorAll('[data-testid^="holdings-glance-spectrum-bar-"]'),
@@ -495,7 +499,7 @@ describe('B-fix-13 Batch 1A full-page checks (P-5, P-19)', () => {
       '讀不到持倉，按重試'
     )
     expect(within(hold()).getByTestId('holdings-seed-fallback-retry')).toHaveTextContent('重試')
-    expect(hold().textContent || '').not.toContain('觸發停損')
+    expect(hold().textContent || '').not.toContain('從買進跌 12% 以上')
 
     cleanup()
     let resolveLoad
@@ -638,7 +642,9 @@ describe('B-fix-13 Batch 1A full-page checks (P-5, P-19)', () => {
       [...(getForm()?.querySelectorAll('textarea') || [])].map((el) => el.value)
     const clickEdit = () =>
       tap(
-        [...getPane().querySelectorAll('button')].find((b) => b.textContent?.includes('編輯論述'))
+        [...getPane().querySelectorAll('button')].find((b) =>
+          /去寫買進理由|編輯買進理由/.test(b.textContent || '')
+        )
       )
     const clickSave = () =>
       tap(
@@ -757,11 +763,11 @@ describe('B-fix-13 Batch 1A full-page checks (P-5, P-19)', () => {
     expect(bar9901.querySelector('[data-marker="high52w"]')).toBeTruthy()
     expect(bar9901).toHaveTextContent('$3,500')
     const lowLabel = [...bar9901.querySelectorAll('span')].find((el) =>
-      el.textContent?.includes('52W 低')
+      el.textContent?.includes('近 1 天最低')
     )
     expect(lowLabel?.style.transform).toBe('none')
     const highLabel = [...bar9901.querySelectorAll('span')].find((el) =>
-      el.textContent?.includes('52W 高')
+      el.textContent?.includes('近 1 天最高')
     )
     expect(highLabel?.style.transform).toBe('none')
   })

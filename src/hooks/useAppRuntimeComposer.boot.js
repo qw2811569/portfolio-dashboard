@@ -373,6 +373,7 @@ export function useAppLifecycleRuntimeComposer({
       toSlashDate,
     },
     watchlistActionsArgs: {
+      portfolioId: activePortfolioId,
       setWatchlist,
     },
     transientUiArgs: {

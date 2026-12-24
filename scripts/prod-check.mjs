@@ -7,6 +7,7 @@ import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { parseArgs, promisify } from 'node:util'
 import { isMarketHoliday } from '../src/lib/twse-holidays.js'
+import { toNullableNumber } from '../src/lib/numericUtils.js'
 import { readTrackedStocksListShape } from '../api/_lib/tracked-stocks-grammar.js'
 import { schedule } from './cron/schedule.mjs'
 
@@ -355,7 +356,7 @@ async function hasNewerCronCompletion({
         .filter(Boolean)
         .at(-1)
       const prefix = job + ' '
-      if (last?.startsWith(prefix) && (last.endsWith(' completed') || last.endsWith(' already done'))) {
+      if (last?.startsWith(prefix) && / (?:completed(?: \(\d+ 檔今天沒有收盤價\))?|already done)$/u.test(last)) {
         const rawDate = last.slice(prefix.length).split(' ', 1)[0]
         const outDay = dateOf(rawDate, today)
         if (
@@ -892,6 +893,112 @@ function formatStuckPreliminaryDetail(rows) {
   return `收盤分析停在收盤版（收盤 ${cov.closeCoveredCount}/${cov.closeExpectedCount} 檔、籌碼 ${cov.chipsCoveredCount}/${cov.chipsExpectedCount} 檔），22:55 沒有補成確認版`
 }
 
+function parsePositiveHoldingQty(value) {
+  const normalized = typeof value === 'string' ? value.replace(/,/g, '') : value
+  const parsed = toNullableNumber(normalized)
+  return parsed != null && parsed > 0
+}
+
+async function readHoldingsFileForPortfolio(data, pid) {
+  const candidates =
+    pid === 'me'
+      ? [
+          path.join(data, 'holdings.json'),
+          path.join(data, 'portfolios/me/holdings/latest.json'),
+          path.join(data, 'portfolios__me__holdings__latest.json'),
+        ]
+      : [
+          path.join(data, 'portfolios', pid, 'holdings/latest.json'),
+          path.join(data, 'portfolios__' + pid + '__holdings__latest.json'),
+        ]
+  for (const candidate of candidates) {
+    const info = await nonempty(candidate)
+    if (!info) continue
+    const payload = await json(candidate)
+    if (payload !== null) return { info, payload }
+  }
+  return null
+}
+
+// Compare each tracked-stocks roster against its portfolio's holdings file.
+// Only warn when the roster is OLDER than the holdings file AND missing at least
+// one active holding code. Never emit stock codes, portfolio IDs, or paths.
+async function checkTrackedStocksAgainstHoldings(data, today) {
+  const pattern = /^tracked-stocks__(.+)__latest\.json$/
+  if (!(await stat(data))?.isDirectory()) return null
+  let latest = null
+  let expected = null
+  const missingCodes = new Set()
+  for (const entry of await entries(data)) {
+    const { name } = entry
+    if (!entry.isFile() || name.startsWith('.') || !name.endsWith('.json')) continue
+    const match = pattern.exec(name)
+    if (!match) continue
+    const pid = match[1].trim()
+    const payload = await json(path.join(data, name))
+    if (!payload || typeof payload !== 'object') continue
+    const updatedRaw = payload.updatedAt ?? payload.lastSyncedAt
+    latest = maxDate([latest, dateOf(updatedRaw, today)])
+    // Preserve exact I/O and golden output for timestamp-only fixtures without a list.
+    const list = readTrackedStocksListShape(payload)
+    if (list.kind !== 'list') continue
+    if (!pid || pid.includes('/')) continue
+    const rosterMs = timestamp(updatedRaw)
+    if (!Number.isFinite(rosterMs)) continue
+    const holdingsEntry = await readHoldingsFileForPortfolio(data, pid)
+    if (!holdingsEntry) continue
+    const { info, payload: holdingsPayload } = holdingsEntry
+    const rows = Array.isArray(holdingsPayload)
+      ? holdingsPayload
+      : Array.isArray(holdingsPayload?.holdings)
+        ? holdingsPayload.holdings
+        : Array.isArray(holdingsPayload?.items)
+          ? holdingsPayload.items
+          : null
+    if (!rows) continue
+    const holdingsStamp =
+      !Array.isArray(holdingsPayload) && holdingsPayload && typeof holdingsPayload === 'object'
+        ? (holdingsPayload.updatedAt ??
+          holdingsPayload.savedAt ??
+          holdingsPayload.lastSyncedAt ??
+          holdingsPayload.date)
+        : null
+    const parsedHoldingsMs = holdingsStamp ? timestamp(holdingsStamp) : NaN
+    const holdingsMs = Number.isFinite(parsedHoldingsMs) ? parsedHoldingsMs : info.mtimeMs
+    if (!Number.isFinite(holdingsMs) || rosterMs >= holdingsMs) continue
+    const rosterCodes = new Set(
+      list.stocks
+        .map((stock) =>
+          String(stock.code || '')
+            .trim()
+            .toUpperCase()
+        )
+        .filter(Boolean)
+    )
+    let pidMissing = false
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue
+      const code = String(row.code || '')
+        .trim()
+        .toUpperCase()
+      if (!code) continue
+      if (row.qty !== undefined && row.qty !== null && !parsePositiveHoldingQty(row.qty)) continue
+      if (!rosterCodes.has(code)) {
+        missingCodes.add(code)
+        pidMissing = true
+      }
+    }
+    if (pidMissing) {
+      expected = maxDate([expected, dateOf(day(holdingsMs), today)])
+    }
+  }
+  return {
+    latest,
+    expected: missingCodes.size > 0 ? expected : null,
+    missingCount: missingCodes.size,
+  }
+}
+
 // Start local reads alongside the health, log and isolated store probes. Publish
 // a value only after the entire item is known (null means completed but empty).
 async function readData(data, today, values, now) {
@@ -1010,8 +1117,7 @@ async function readData(data, today, values, now) {
         failedSources,
       }
     },
-    'tracked-stocks': () =>
-      newestField(today, data, 'updatedAt', /^tracked-stocks__.+__latest\.json$/),
+    'tracked-stocks': () => checkTrackedStocksAgainstHoldings(data, today),
     'portfolio-snapshots': () => newest('portfolio-snapshots', ['*', '*', 'snapshots']),
     'holdings-evidence': () => newest('holdings-evidence/portfolios', ['*']),
     'corporate-actions': () =>
@@ -1218,7 +1324,16 @@ async function check(data, logs, now) {
   )
   page('page-events', '事件頁（每日自動事件快照讀取）', 'page-holdings', 'news-live')
   page('page-watchlist', '觀察股', 'page-holdings', 'tracked-stocks')
-  add('tracked-stocks', '追蹤清單同步', values['tracked-stocks'], null)
+  const tracked = values['tracked-stocks']
+  const trackedMissing = tracked?.missingCount ?? 0
+  add(
+    'tracked-stocks',
+    '追蹤清單同步',
+    tracked && typeof tracked === 'object' ? tracked.latest : tracked,
+    trackedMissing > 0 ? tracked.expected : null,
+    trackedMissing > 0 ? `追蹤清單比持股檔舊，少 ${trackedMissing} 檔` : '',
+    trackedMissing > 0 ? 'stale' : null
+  )
   page('page-trade', '上傳成交', 'page-trade', 'page-log')
   page('page-log', '交易日誌', 'page-log')
   add('portfolio-snapshots', '每日持倉快照', values['portfolio-snapshots'], due('daily-snapshot'))

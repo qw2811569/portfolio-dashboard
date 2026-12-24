@@ -117,6 +117,132 @@ export function getEventStockCodes(event) {
   )
 }
 
+function escapeRegExp(value) {
+  return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function normalizeMatchText(value) {
+  return String(value || '')
+    .normalize('NFKC')
+    .trim()
+}
+
+function collectEventMatchTexts(event) {
+  const texts = [
+    event?.label,
+    event?.title,
+    event?.name,
+    event?.detail,
+    event?.summary,
+    event?.description,
+    event?.sub,
+    event?.body,
+    event?.headline,
+    event?.catalyst,
+    event?.note,
+    event?.pred,
+    event?.actualNote,
+    event?.lessons,
+    event?.predReason,
+    event?.reason,
+    event?.companyName,
+    event?.changeNotice?.title,
+  ]
+  for (const list of [event?.stocks, event?.stockCodes, event?.relatedStocks]) {
+    if (!Array.isArray(list)) continue
+    for (const item of list) {
+      if (typeof item === 'string') texts.push(item)
+      else if (item && typeof item === 'object') {
+        texts.push(item.code, item.name, item.stockCode, item.ticker)
+      }
+    }
+  }
+  return texts.map(normalizeMatchText).filter(Boolean)
+}
+
+function buildPortfolioIdentityMatchers(holdings = []) {
+  const codeMatchers = []
+  const nameMatchers = []
+  const seenCodes = new Set()
+  const seenNames = new Set()
+
+  for (const entry of Array.isArray(holdings) ? holdings : []) {
+    const rawCode =
+      entry && typeof entry === 'object'
+        ? entry.code || entry.stockCode || entry.ticker || ''
+        : typeof entry === 'string'
+          ? entry
+          : ''
+    const code = normalizeMatchText(rawCode).toUpperCase()
+    if (code && !seenCodes.has(code)) {
+      seenCodes.add(code)
+      codeMatchers.push(new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(code)}(?![A-Za-z0-9])`, 'iu'))
+    }
+    const fullName = entry && typeof entry === 'object' ? normalizeMatchText(entry.name) : ''
+    // News writes 某某-KY and 某某* without the suffix.
+    for (const name of [fullName, fullName.replace(/(?:-KY|-DR|\*)+$/iu, '')]) {
+      if (!name || seenNames.has(name)) continue
+      seenNames.add(name)
+      if (/^[A-Za-z0-9._-]+$/u.test(name)) {
+        nameMatchers.push({
+          type: 'regex',
+          value: new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(name)}(?![A-Za-z0-9])`, 'iu'),
+        })
+      } else {
+        // Exact full stock name match (supports 1- and 2-char names like 甲股 / 鴻海).
+        nameMatchers.push({ type: 'includes', value: name })
+      }
+    }
+  }
+
+  return { codeMatchers, nameMatchers }
+}
+
+/**
+ * Shared aggregate-only gate for events, morning note, weekly reports, and news.
+ * Returns true when an event is tagged with any stock code/pillar or mentions a
+ * portfolio holding's code or full exact name in its title/detail/metadata text.
+ *
+ * @param {any} event
+ * @param {any[]} [holdings]
+ * @returns {boolean}
+ */
+export function isEventMentioningPortfolioStock(event, holdings = []) {
+  if (!event || typeof event !== 'object') return false
+  if (getEventStockCodes(event).length > 0) return true
+  if (Array.isArray(event.relatedPillars) && event.relatedPillars.length > 0) return true
+
+  const { codeMatchers, nameMatchers } = buildPortfolioIdentityMatchers(holdings)
+  if (codeMatchers.length === 0 && nameMatchers.length === 0) return false
+
+  const texts = collectEventMatchTexts(event)
+  for (const text of texts) {
+    for (const re of codeMatchers) {
+      if (re.test(text)) return true
+    }
+    for (const matcher of nameMatchers) {
+      if (matcher.type === 'regex' ? matcher.value.test(text) : text.includes(matcher.value)) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+/**
+ * Filter a list of events/news items for aggregate-only mode, keeping macro/general
+ * items that neither carry stock tags nor mention any portfolio code/exact name.
+ *
+ * @param {any[]} [events]
+ * @param {any[]} [holdings]
+ * @returns {any[]}
+ */
+export function filterAggregateOnlyEvents(events = [], holdings = []) {
+  return (Array.isArray(events) ? events : []).filter(
+    (event) => !isEventMentioningPortfolioStock(event, holdings)
+  )
+}
+
 /**
  * A prediction without a stock code can never be priced or scored. The calendar puts a neutral
  * placeholder on every event it creates; that is not a prediction anyone made.

@@ -507,6 +507,7 @@ async function seedStorage(page) {
         window.localStorage.setItem(key, typeof value === 'string' ? value : JSON.stringify(value))
       }
       window.localStorage.setItem(`pf-${portfolioId}-holdings-view-v1`, viewMode)
+      window.localStorage.setItem(`pf-${portfolioId}-holdings-view-mobile-v2`, viewMode)
       window.localStorage.setItem(`pf-${portfolioId}-holdings-metric-v1`, 'cumulative')
     },
     { seed: SEEDED_STORAGE, portfolioId: PORTFOLIO_ID, dossierStorageKey: DOSSIER_STORAGE_KEY }

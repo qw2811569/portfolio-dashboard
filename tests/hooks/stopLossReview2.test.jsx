@@ -261,9 +261,9 @@ function countStopLossChips(container, selector) {
 
 async function expectAllFiveSurfacesJudged(expectedCount = 2) {
   expect(within(hold()).getByTestId('holdings-glance-headline')).toHaveTextContent(
-    `${expectedCount} 檔觸發停損`
+    `${expectedCount} 檔從買進跌 12% 以上`
   )
-  expect(dash().textContent || '').toContain('台積電測試01購 目前 -25.00%')
+  expect(dash().textContent || '').toContain('台積電測試01購從買進到現在 -25.00%')
   expect(dash().textContent || '').not.toContain('今天收盤價尚未取得，暫不判斷停損與虧損風險。')
 
   await tap(within(hold()).getByTestId('holdings-glance-view-switcher-spectrum'), 30)
@@ -360,7 +360,7 @@ describe('B-fix-15-review2 full-page checks', () => {
       portfolio: { id: 'ins', name: '合規組合', type: 'insider' },
     })
     expect(within(hold()).getByTestId('holdings-glance-header-summary')).toHaveTextContent(
-      '2 檔觸發停損'
+      '2 檔從買進跌 12% 以上'
     )
     assertNoLeak(hold())
     assertNoLeak(dash())
@@ -372,7 +372,7 @@ describe('B-fix-15-review2 full-page checks', () => {
       portfolio: { id: 'ins', name: '合規組合', type: 'insider' },
     })
     expect(within(hold()).getByTestId('holdings-glance-header-summary')).toHaveTextContent(
-      '1 檔觸發停損'
+      '1 檔從買進跌 12% 以上'
     )
     assertNoLeak(hold())
     assertNoLeak(dash())

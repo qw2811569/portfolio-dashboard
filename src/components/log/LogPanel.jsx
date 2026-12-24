@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
+import { OWNER_PORTFOLIO_ID } from '../../constants.js'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { readCanonicalCaptureStateFromWindow } from '../../hooks/useAppShellUiState.js'
 import { API_ENDPOINTS } from '../../lib/apiEndpoints.js'
 import { getTaipeiClock } from '../../lib/datetime.js'
 import { toNullableNumber } from '../../lib/numericUtils.js'
 import { publicErrorMessage } from '../../lib/safeErrorMessage.js'
-import { Skeleton, SoftStateMessage } from '../common'
+import { recordAuditTradeEntries } from '../../lib/tradeAuditCache.js'
+import { tradeDuplicateKey } from '../../lib/tradeRowCheck.js'
+import { ListsSyncNotice, Skeleton, SoftStateMessage } from '../common'
+import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 
 const LOG_AUDIT_VISIBLE_LIMIT = 80
 const LOG_AUDIT_REQUEST_LIMIT = LOG_AUDIT_VISIBLE_LIMIT + 1
@@ -722,6 +726,7 @@ function resolveSyncPresentation({
   hasMore = false,
   isCanonicalCapture = false,
   hasPortfolio = false,
+  isNonOwnerPortfolio = false,
 }) {
   if (status === 'loading') {
     return { value: '同步中…', sub: '正在讀取 audit', quality: 'loading' }
@@ -737,6 +742,9 @@ function resolveSyncPresentation({
     return { value: '✓ 已同步', sub: resolveSyncSubLabel(items, summary), quality: 'ok' }
   }
   if (status === 'error') {
+    if (isNonOwnerPortfolio) {
+      return { value: '只留這台', sub: '這個組合的日誌只留在這台', quality: 'idle' }
+    }
     return { value: '同步失敗', sub: 'audit 讀取失敗', quality: 'error' }
   }
   if (isCanonicalCapture) {
@@ -785,7 +793,7 @@ function DetailCell({ label, value, small = false, tone = '' }) {
   )
 }
 
-function LogRow({ item, active, onSelect }) {
+function LogRow({ item, active, onSelect, possibleDuplicate = false }) {
   const isAuditEvent = item.kind === 'audit-event'
   const tradeSummary =
     isAuditEvent || item.qty == null || item.price == null
@@ -817,6 +825,11 @@ function LogRow({ item, active, onSelect }) {
         <span className="trade-log-row-heading">
           {item.code ? <span className="trade-log-row-code">{item.code}</span> : null}
           <span className="trade-log-row-name">{item.name}</span>
+          {possibleDuplicate ? (
+            <span className="trade-log-dup-badge" data-testid="trade-log-possible-duplicate">
+              可能重複
+            </span>
+          ) : null}
         </span>
         <span className="trade-log-row-memo">{item.memo}</span>
       </span>
@@ -911,7 +924,7 @@ function LogDetail({ item }) {
         <div className="trade-log-audit-block" data-testid="trade-log-audit-detail">
           <div className="caps">Trade Audit</div>
           {item.auditOnly ? (
-            <div className="trade-log-audit-line">這台裝置沒有這筆紀錄，內容來自後台稽核。</div>
+            <div className="trade-log-audit-line">交易日誌沒有這筆紀錄，內容來自後台稽核。</div>
           ) : null}
           <div className="trade-log-audit-line">免責聲明確認</div>
           <div className="trade-log-audit-line">{item.disclaimerAckedAt || '尚未記錄'}</div>
@@ -922,13 +935,16 @@ function LogDetail({ item }) {
   )
 }
 
-export function LogPanel({ tradeLog = null, portfolioId = '' }) {
+export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail' }) {
+  const showHoldingsRows = isViewModeEnabled('showHoldingsRows', viewMode)
   const isMobile = useIsMobile()
   const captureState = readCanonicalCaptureStateFromWindow()
   const selectedLogId = String(captureState?.selectedLogId || '').trim()
   const isCanonicalCapture = Boolean(captureState?.captureMode)
   const normalizedPortfolioId = String(portfolioId || '').trim()
-  const shouldFetchAudit = Boolean(normalizedPortfolioId && !isCanonicalCapture)
+  const isNonOwnerPortfolio =
+    Boolean(normalizedPortfolioId) && normalizedPortfolioId !== OWNER_PORTFOLIO_ID
+  const shouldFetchAudit = showHoldingsRows && Boolean(normalizedPortfolioId && !isCanonicalCapture)
   const [auditPayload, setAuditPayload] = useState({
     entries: [],
     summary: null,
@@ -993,6 +1009,7 @@ export function LogPanel({ tradeLog = null, portfolioId = '' }) {
           summary?.degraded === true ||
           hasMore
         )
+        recordAuditTradeEntries(normalizedPortfolioId, entries)
         setAuditPayload({
           entries,
           summary,
@@ -1096,6 +1113,22 @@ export function LogPanel({ tradeLog = null, portfolioId = '' }) {
   const buyCountLabel = auditDataDegraded ? `買 至少 ${buyCount}` : `買 ${buyCount}`
   const sellCountLabel = auditDataDegraded ? `賣 至少 ${sellCount}` : `賣 ${sellCount}`
   const normalizedQuery = query.trim().toLowerCase()
+  const duplicateKeyCounts = useMemo(() => {
+    const counts = new Map()
+    for (const item of items) {
+      if (item.kind === 'audit-event') continue
+      const key = tradeDuplicateKey({
+        date: item.dateFull,
+        code: item.code,
+        action: item.action === 'BUY' ? '買進' : item.action === 'SELL' ? '賣出' : item.action,
+        qty: item.qty,
+        price: item.price,
+      })
+      if (!key) continue
+      counts.set(key, (counts.get(key) || 0) + 1)
+    }
+    return counts
+  }, [items])
   const filteredItems = items.filter((item) => {
     if (filter !== 'all' && item.actionFilter !== filter) return false
     if (normalizedQuery && !item.searchText.includes(normalizedQuery)) return false
@@ -1121,6 +1154,7 @@ export function LogPanel({ tradeLog = null, portfolioId = '' }) {
     hasMore: auditHasMore,
     isCanonicalCapture,
     hasPortfolio: Boolean(normalizedPortfolioId),
+    isNonOwnerPortfolio,
   })
 
   if (shouldShowSkeleton) {
@@ -1138,9 +1172,11 @@ export function LogPanel({ tradeLog = null, portfolioId = '' }) {
           <div className="caps trade-log-kicker">交易日誌 · TradeLog{logCountSuffix}</div>
           <h2 className="trade-log-title">{heroTitle}</h2>
           <p className="trade-log-lead">
-            本機紀錄 + 後台 audit 合併。每筆可查 memo、解析來源、套用後部位。
+            交易日誌 + 後台 audit 合併。每筆可查 memo、解析來源、套用後部位。
           </p>
         </header>
+
+        <ListsSyncNotice portfolioId={normalizedPortfolioId} isListEmpty={items.length === 0} />
 
         <div className="trade-log-stat-grid" aria-label="交易日誌統計">
           <StatCell
@@ -1162,12 +1198,14 @@ export function LogPanel({ tradeLog = null, portfolioId = '' }) {
             tone={realizedPresentation.tone}
             quality={aggregateQuality}
           />
-          <StatCell
-            label="後台同步"
-            value={syncPresentation.value}
-            sub={syncPresentation.sub}
-            quality={syncPresentation.quality}
-          />
+          {showHoldingsRows ? (
+            <StatCell
+              label="後台同步"
+              value={syncPresentation.value}
+              sub={syncPresentation.sub}
+              quality={syncPresentation.quality}
+            />
+          ) : null}
         </div>
 
         {auditDataDegraded ? (
@@ -1185,71 +1223,109 @@ export function LogPanel({ tradeLog = null, portfolioId = '' }) {
 
         {unlistedAuditTradeCount > 0 ? (
           <SoftStateMessage state="degraded" testId="trade-log-unlisted-audit">
-            {`後台另有 ${auditDataDegraded ? '至少 ' : ''}${unlistedAuditTradeCount} 筆成交不在這台裝置的日誌裡，沒有列出，也沒算進累積損益。`}
+            {`後台另有 ${auditDataDegraded ? '至少 ' : ''}${unlistedAuditTradeCount} 筆成交不在交易日誌裡，沒有列出，也沒算進累積損益。`}
           </SoftStateMessage>
         ) : null}
 
-        <div className="trade-log-controls" data-testid="trade-log-filters">
-          <div className="tabs trade-log-tabs" role="tablist" aria-label="交易動作">
-            {[
-              ['all', '全部'],
-              ['buy', buyCountLabel],
-              ['sell', sellCountLabel],
-            ].map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                className={`tab ${filter === key ? 'active' : ''}`}
-                aria-selected={filter === key}
-                data-count-quality={key === 'all' ? 'ok' : aggregateQuality}
-                data-testid={`trade-log-filter-${key}`}
-                onClick={() => setFilter(key)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <input
-            className="trade-log-search"
-            data-testid="trade-log-search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜尋代號 / 名稱"
-          />
-        </div>
-
-        {activeAuditStatus === 'error' ? (
-          <div className="trade-log-warning">
-            交易稽核暫時讀不到，先用本機日誌撐住畫面。
-            {safeAuditErrorMessage ? ` ${safeAuditErrorMessage}` : ''}
-          </div>
-        ) : null}
-
-        {items.length === 0 ? (
-          <div className="trade-log-empty" data-testid="trade-log-empty">
-            還沒有交易紀錄
+        {!showHoldingsRows ? (
+          <div
+            className="trade-log-empty"
+            data-testid="trade-log-aggregate-only-notice"
+            role="status"
+          >
+            這個組合只看合計，不列逐筆個股交易明細。
           </div>
         ) : (
-          <div className="trade-log-layout" data-testid="trade-log-layout">
-            <div className="trade-log-list" data-testid="trade-log-list">
-              {filteredItems.length > 0 ? (
-                filteredItems.map((item) => (
-                  <LogRow
-                    key={item.id}
-                    item={item}
-                    active={selectedItem?.id === item.id}
-                    onSelect={setSelectedItemId}
-                  />
-                ))
-              ) : (
-                <div className="trade-log-filter-empty" data-testid="trade-log-filter-empty">
-                  篩出來是空的，換個關鍵字試試。
-                </div>
-              )}
+          <>
+            <div className="trade-log-controls" data-testid="trade-log-filters">
+              <div className="tabs trade-log-tabs" role="tablist" aria-label="交易動作">
+                {[
+                  ['all', '全部'],
+                  ['buy', buyCountLabel],
+                  ['sell', sellCountLabel],
+                ].map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    className={`tab ${filter === key ? 'active' : ''}`}
+                    aria-selected={filter === key}
+                    data-count-quality={key === 'all' ? 'ok' : aggregateQuality}
+                    data-testid={`trade-log-filter-${key}`}
+                    onClick={() => setFilter(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <input
+                className="trade-log-search"
+                data-testid="trade-log-search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="搜尋代號 / 名稱"
+              />
             </div>
-            {selectedItem ? <LogDetail item={selectedItem} /> : null}
-          </div>
+
+            {activeAuditStatus === 'error' ? (
+              <div className="trade-log-warning">
+                {isNonOwnerPortfolio ? (
+                  '這個組合的日誌只留在這台。'
+                ) : (
+                  <>
+                    交易稽核暫時讀不到，先用本機日誌撐住畫面。
+                    {safeAuditErrorMessage ? ` ${safeAuditErrorMessage}` : ''}
+                  </>
+                )}
+              </div>
+            ) : null}
+
+            {items.length === 0 ? (
+              <div className="trade-log-empty" data-testid="trade-log-empty">
+                還沒有交易紀錄
+              </div>
+            ) : (
+              <div className="trade-log-layout" data-testid="trade-log-layout">
+                <div className="trade-log-list" data-testid="trade-log-list">
+                  {filteredItems.length > 0 ? (
+                    filteredItems.map((item) => {
+                      const dupKey =
+                        item.kind === 'audit-event'
+                          ? ''
+                          : tradeDuplicateKey({
+                              date: item.dateFull,
+                              code: item.code,
+                              action:
+                                item.action === 'BUY'
+                                  ? '買進'
+                                  : item.action === 'SELL'
+                                    ? '賣出'
+                                    : item.action,
+                              qty: item.qty,
+                              price: item.price,
+                            })
+                      return (
+                        <LogRow
+                          key={item.id}
+                          item={item}
+                          active={selectedItem?.id === item.id}
+                          onSelect={setSelectedItemId}
+                          possibleDuplicate={Boolean(
+                            dupKey && (duplicateKeyCounts.get(dupKey) || 0) > 1
+                          )}
+                        />
+                      )
+                    })
+                  ) : (
+                    <div className="trade-log-filter-empty" data-testid="trade-log-filter-empty">
+                      篩出來是空的，換個關鍵字試試。
+                    </div>
+                  )}
+                </div>
+                {selectedItem ? <LogDetail item={selectedItem} /> : null}
+              </div>
+            )}
+          </>
         )}
       </div>
     </section>

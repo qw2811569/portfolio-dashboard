@@ -27,7 +27,7 @@ import {
   getHoldingReturnPct,
   getHoldingUnrealizedPnl,
 } from './holdings.js'
-import { toNullableNumber, roundForSignedDisplay } from './numericUtils.js'
+import { parseFormattedNumber, toNullableNumber, roundForSignedDisplay } from './numericUtils.js'
 
 /** The honest sentinel a UI surface renders when a metric is unknown (never `$0` / `-100%`). */
 export const MISSING_METRIC_LABEL = '—'
@@ -38,6 +38,26 @@ export const MISSING_PRICE_PROMPT_NOTE = '【此持股無收盤價·損益無法
 
 /** Missing cost means both dollar P&L and return % are unknown. */
 export const MISSING_COST_PROMPT_NOTE = '【此持股缺少成本資料·損益與報酬率無法計算】'
+
+/** Unreadable qty means market value, dollar P&L, and return % are all unknown. */
+export const INVALID_QTY_PROMPT_NOTE = '【此持股股數無法判讀·市值與損益無法計算】'
+
+/**
+ * Distinguish an unreadable `qty` field (e.g. `'—'`, `'12%'`, `''`, `null`) from a legitimate
+ * `0`, negative number, or absent `qty` property (which keeps the legacy 0 default for sold rows).
+ * Boolean `qty` keeps its existing `invalid-numeric-field` path.
+ *
+ * @param {unknown} obj a holding or dossier position
+ * @returns {boolean}
+ */
+export function isInvalidQtyLike(obj) {
+  if (!obj || typeof obj !== 'object') return false
+  const row = /** @type {{ integrityIssue?: string, qty?: unknown }} */ (obj)
+  if (row.integrityIssue === 'invalid-qty') return true
+  if (!Object.prototype.hasOwnProperty.call(row, 'qty') || row.qty === undefined) return false
+  if (typeof row.qty === 'boolean') return false
+  return parseFormattedNumber(row.qty) == null
+}
 
 /**
  * SWEEP-44: note for a zero/missing cost-basis holding (gifted/stock-dividend shares) in an AI
@@ -59,11 +79,12 @@ export const ZERO_COST_PROMPT_NOTE = '【此持股成本基準為零·報酬率�
  */
 export function isMissingPriceLike(obj) {
   if (!obj || typeof obj !== 'object') return false
+  if (isInvalidQtyLike(obj)) return false
   if (/** @type {{integrityIssue?: string}} */ (obj).integrityIssue === 'missing-price') return true
   // Strict coercion (rejects boolean/null/'N/A') so a corrupt `{qty:true}` backup — where
   // Number(true)===1 — is NOT mis-flagged as missing-price. Matches the getters' contract.
-  const qty = toNullableNumber(/** @type {{qty?: unknown}} */ (obj).qty)
-  const price = toNullableNumber(/** @type {{price?: unknown}} */ (obj).price)
+  const qty = parseFormattedNumber(/** @type {{qty?: unknown}} */ (obj).qty)
+  const price = parseFormattedNumber(/** @type {{price?: unknown}} */ (obj).price)
   return qty != null && qty > 0 && !(price != null && price > 0)
 }
 
@@ -75,10 +96,11 @@ export function isMissingPriceLike(obj) {
  */
 export function hasMissingHoldingCost(obj) {
   if (!obj || typeof obj !== 'object') return false
+  if (isInvalidQtyLike(obj)) return false
   const row = /** @type {{integrityIssue?: string, qty?: unknown, cost?: unknown}} */ (obj)
   if (row.integrityIssue === 'missing-cost') return true
-  const qty = toNullableNumber(row.qty)
-  return qty != null && qty > 0 && toNullableNumber(row.cost) == null
+  const qty = parseFormattedNumber(row.qty)
+  return qty != null && qty > 0 && parseFormattedNumber(row.cost) == null
 }
 
 /**
@@ -109,15 +131,16 @@ export function isZeroCostHolding(obj) {
   // holding with no resolvable price is a data gap, not a zero-cost gift. Codex/Qwen R2 flagged
   // that a value-only holding ({price:null, value>0, cost:0}) would otherwise classify as
   // zero-cost if a caller forgot to check missing-price first.
+  if (isInvalidQtyLike(obj)) return false
   if (isMissingPriceLike(obj)) return false
   if (isMissingCostLike(obj)) return false
-  const qty = toNullableNumber(/** @type {{qty?: unknown}} */ (obj).qty)
+  const qty = parseFormattedNumber(/** @type {{qty?: unknown}} */ (obj).qty)
   if (!(qty != null && qty > 0)) return false
   // must have a usable price OR value — otherwise it is the missing-price case (that guard wins)
-  const price = toNullableNumber(/** @type {{price?: unknown}} */ (obj).price)
-  const value = toNullableNumber(/** @type {{value?: unknown}} */ (obj).value)
+  const price = parseFormattedNumber(/** @type {{price?: unknown}} */ (obj).price)
+  const value = parseFormattedNumber(/** @type {{value?: unknown}} */ (obj).value)
   if (!((price != null && price > 0) || (value != null && value > 0))) return false
-  const cost = toNullableNumber(/** @type {{cost?: unknown}} */ (obj).cost)
+  const cost = parseFormattedNumber(/** @type {{cost?: unknown}} */ (obj).cost)
   return cost != null && cost * qty <= 0
 }
 
@@ -154,6 +177,13 @@ const MISSING_METRIC = Object.freeze({
 export function getHoldingDisplayMetric(holding, options = {}) {
   if (!holding || typeof holding !== 'object') {
     return { ...MISSING_METRIC, hasMissingPrice: false }
+  }
+  if (isInvalidQtyLike(holding)) {
+    return {
+      ...MISSING_METRIC,
+      hasMissingPrice: false,
+      hasInvalidQty: true,
+    }
   }
   if (isMissingPriceLike(holding)) {
     return { ...MISSING_METRIC, hasMissingCost: hasMissingHoldingCost(holding) }
@@ -200,7 +230,7 @@ export function getHoldingDisplayMetric(holding, options = {}) {
  * @returns {string}
  */
 export function formatUnitCostForText(value) {
-  const num = toNullableNumber(value)
+  const num = parseFormattedNumber(value)
   if (num == null) return MISSING_METRIC_TEXT
   const factor = Math.abs(num) > 0 && Math.abs(num) < 10 ? 10000 : 100
   const rounded = Math.round(num * factor) / factor
@@ -265,7 +295,10 @@ export function formatPortfolioReturnPct(portfolio) {
  * @property {boolean} hasIncompleteReturnBasis true when retPct excludes ≥1 zero-cost holding
  * @property {number} missingCostCount   how many held rows have no cost (including dual missing price+cost)
  * @property {Array<object>} missingCostHoldings the missing-cost rows
- * @property {boolean} hasIncompletePnl  true when P&L excludes ≥1 missing-cost row
+ * @property {number} invalidQtyCount    how many rows have an unreadable qty field
+ * @property {Array<object>} invalidQtyHoldings the unreadable-qty rows
+ * @property {boolean} hasInvalidQty     true when ≥1 row has an unreadable qty field
+ * @property {boolean} hasIncompletePnl  true when P&L excludes ≥1 missing-cost or invalid-qty row
  */
 
 /**
@@ -292,12 +325,19 @@ export function aggregateHoldingMetrics(holdings) {
   let missingPriceCount = 0
   let zeroCostCount = 0
   let missingCostCount = 0
+  let invalidQtyCount = 0
   const unpricedHoldings = []
   const zeroCostHoldings = []
   const missingCostHoldings = []
+  const invalidQtyHoldings = []
 
   for (const holding of rows) {
     if (!holding || typeof holding !== 'object') continue
+    if (isInvalidQtyLike(holding)) {
+      invalidQtyCount += 1
+      invalidQtyHoldings.push(holding)
+      continue
+    }
     const missingCost = hasMissingHoldingCost(holding)
     if (isMissingPriceLike(holding)) {
       missingPriceCount += 1
@@ -334,7 +374,7 @@ export function aggregateHoldingMetrics(holdings) {
   return {
     pricedValue,
     costBasis,
-    pnl: knownPnlCount > 0 || missingCostCount === 0 ? pnl : null,
+    pnl: knownPnlCount > 0 || (missingCostCount === 0 && invalidQtyCount === 0) ? pnl : null,
     // costedPnl matches the costBasis denominator (excludes zero-cost) — exposed so cross-portfolio
     // overview return can be aggregated with the SAME scope instead of re-deriving from total pnl.
     costedPnl,
@@ -345,11 +385,14 @@ export function aggregateHoldingMetrics(holdings) {
     zeroCostHoldings,
     missingCostCount,
     missingCostHoldings,
-    hasIncompletePnl: missingCostCount > 0,
-    hasIncompleteMetrics: missingPriceCount > 0,
+    invalidQtyCount,
+    invalidQtyHoldings,
+    hasInvalidQty: invalidQtyCount > 0,
+    hasIncompletePnl: missingCostCount > 0 || invalidQtyCount > 0,
+    hasIncompleteMetrics: missingPriceCount > 0 || invalidQtyCount > 0,
     // retPct excludes ≥1 zero-cost holding whose $P&L IS still in `pnl` → the % and the $ cover
     // different sets; consumers can disclose "報酬率不含 N 檔零成本持股".
-    hasIncompleteReturnBasis: zeroCostCount > 0 || missingCostCount > 0,
+    hasIncompleteReturnBasis: zeroCostCount > 0 || missingCostCount > 0 || invalidQtyCount > 0,
   }
 }
 

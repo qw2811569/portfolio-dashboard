@@ -52,7 +52,7 @@ The pct number color follows the same palette (pos → cta, neg → cta-soft).
 > 持倉看板是盤後工具：hero **禁止**用 client 時鐘印「剛剛更新 · HH:MM」假裝即時，必須標 close 資料的 as-of 交易日。週末 / 盤中 / 假日仍顯示「上一個完整交易日」。
 > resolved date 來源 = `marketPriceCache.marketDate || marketPriceSync.marketDate`；server-today freshness 基準來源 = `/api/twse` 回傳的 `marketPriceSync.serverToday`。真零歷史（無 cache）時退化為純「資料已更新」不印日期，**不得退回 today**。
 
-Hard rule: hero status 顯示 `資料已更新 · 截至 M/D 收盤`（盤中寫「截至 M/D 盤中」）（resolved 交易日的 `<AsOfLabel>`）；當 normalized `resolvedTradingDay < serverToday`（顯示的收盤日比 server 當天**舊**）且兩者都存在時，`<AsOfLabel isFallback>` 顯示 `· 停在前一交易日`。**禁止**出現 `資料剛剛更新` 或任何 client-clock `HH:MM` 時戳。資料待補時用 `資料待補 N 檔`。
+Hard rule: hero status 顯示 `資料已更新 · 截至 M/D 收盤`（盤中寫「截至 M/D 盤中」）（resolved 交易日的 `<AsOfLabel>`）；當 `asOfUpdateAvailability === 'temporarily-unavailable'` 時狀態只說一次 `暫時無法更新 · 截至 M/D 收盤`，禁止與「資料已更新」並存（2026-12-24 補 D-15）；「截至 M/D 收盤」需包在同一 `whiteSpace: 'nowrap'` 內避免手機折成直排。當 normalized `resolvedTradingDay < serverToday`（顯示的收盤日比 server 當天**舊**）且兩者都存在時，`<AsOfLabel isFallback>` 顯示 `· 停在前一交易日`。**禁止**出現 `資料剛剛更新` 或任何 client-clock `HH:MM` 時戳。資料待補時用 `資料待補 N 檔`。
 
 **Selector**: `[data-testid="dashboard-hero-status"]` — 斷言 caption 含 `截至 M/D`、fallback fixture 含 `停在前一交易日`，且**不含** `資料剛剛更新`（`tests/design-fidelity/dashboard.test.jsx`）。
 
@@ -83,7 +83,7 @@ Hard rule: hero status 顯示 `資料已更新 · 截至 M/D 收盤`（盤中寫
 
 其餘句子（第二行、`upStrong` 第一句、`smallDownStrong`、`upSoftDown`）不改。subcopy：`missed`「的判斷今天沒有被市場買單」→「的判斷今天沒有得到價格支持」；`pending`「，相對大盤 {relative}」→「，持股價格相對大盤 {relative}」（`{relative}` 維持 `±x.xpp`）。
 
-**口徑行與揭露（比較可見時必出、不可見時不出）**：可見條件只在 hero **實際顯示** HPI 比較句（候選比較標題或 claim subcopy）時成立：`showComparisonBasis = !showHeadlineGate && (candidateHeadlineVisible || claimSubcopyMounted)`，其中 `candidateHeadlineVisible = !headlineGate && !engineIsConservative && engineHeadline?.hasUsableDailyEvidence === true && Boolean(hpiComparison)`、`claimSubcopyMounted = !engineIsConservative && showHoldingsRowsInHero && Boolean(engineHeadline?.subcopy) && engineHeadline?.hasUsableDailyEvidence === true && Boolean(hpiComparison)`；`hpiComparison` 只在 engine 以 admitted HPI pair 產出比較時非 null（保守標題時為 null）。所以兩者的前提含 `vsBenchmark.admitted`，但 `admitted` 本身不是可見條件。（此公式原載於已刪的過渡期契約 4，名為 `showCompositionNote`；PR-HPI-6b 起以本段為準。）
+**口徑行與揭露（比較可見時必出、不可見時不出）**：可見條件只在 hero **實際顯示** HPI 比較句（候選比較標題或 claim subcopy）時成立：`showComparisonBasis = candidateHeadlineVisible || claimSubcopyMounted`（2026-12-24 補 D-13：首頁股價與大盤比較標題不因 FinMind 財報閘門被隱藏或替換），其中 `candidateHeadlineVisible = !engineIsConservative && engineHeadline?.hasUsableDailyEvidence === true && Boolean(hpiComparison)`、`claimSubcopyMounted = !engineIsConservative && showHoldingsRowsInHero && Boolean(engineHeadline?.subcopy) && engineHeadline?.hasUsableDailyEvidence === true && Boolean(hpiComparison)`；`hpiComparison` 只在 engine 以 admitted HPI pair 產出比較時非 null（保守標題時為 null）。所以兩者的前提含 `vsBenchmark.admitted`，但 `admitted` 本身不是可見條件。（此公式原載於已刪的過渡期契約 4，名為 `showCompositionNote`；PR-HPI-6b 起以本段為準。）
 
 - 口徑行：「持股 vs 大盤（價格）｜大盤＝0050 價格報酬」＋`<AsOfLabel>` 印 `截至 M/D`（`vsBenchmark.latestDate`）。
 - 揭露：同一 hero 內四個可朗讀文字節點，依 §1.1 token 固定順序逐字：「只看持股價格」「不含股息、現金與入出金」「權證 {coverage.excludedWarrantCount} 檔不計入」「假設每日收盤後依當時持股換倉，不反映日內成交時點與成交價」。四個 token 必須恰各一次、順序正確；缺失、重複、未知或錯序，以及權證數缺或不是非負整數 → 不顯示任何比較 claim（走保守標題；admission 函式不驗 disclosures，由 hero 自己 gate）。不得自數、換寫、合併成一句、截斷、折疊或只在 hover 才見。
@@ -171,13 +171,13 @@ Hard rule: hero status 顯示 `資料已更新 · 截至 M/D 收盤`（盤中寫
 
 **待處理**（計數＝動畫結束後的同一個有效計數；非有限值不是 0）
 
-| 狀態                   | value | 小字                                               |
-| ---------------------- | ----- | -------------------------------------------------- |
-| 計數非有限（無法確認） | `—`   | 目前無法確認待處理的數量。                         |
-| > 0                    | 計數  | 今天先看這裡。                                     |
-| = 0                    | `0`   | 零不代表沒有風險；價格或成本不全時，也判不了虧損。 |
+| 狀態                   | value | 小字                                                                                                                                                          |
+| ---------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 計數非有限（無法確認） | `—`   | 目前無法確認待處理的數量。                                                                                                                                    |
+| > 0                    | 計數  | 有 breakdown 時列出可點擊的細項（從買進跌 12% 以上 X 檔／有提醒 Y 檔／待驗事件 Z 件，分別導向 `holdings`／`events`）；若同時停損與有提醒的檔數 N > 0，另標「其中 N 檔兩樣都有」（2026-12-24 補 F1 修正三）；無 breakdown 相容顯示「今天先看這裡。」 |
+| = 0                    | `0`   | 零不代表沒有風險；價格或成本不全時，也判不了虧損。                                                                                                            |
 
-（待處理的觸發是 `alert`／新目標價／正在追蹤的事件／`displayMetric.pnl !== null && pnl < 0`；虧損那條對缺價或缺成本的部位看不見，所以 0 的那句說盲區，不斷言目前一定有缺價。）
+（2026-12-24 補 D-8：待處理只算觸發停損（從買進跌 12% 以上）、有寫提醒筆記、以及有未驗證（`tracking`）事件，不再把僅虧 1 元的持股或新目標價算進去；個股以代號去重。）
 
 **退役文案（出現在可達文案＝紅）**：即時報價推估／先看持倉總值／需今晚補資料的部位（描述一個不存在的系統行為）／今天都已對齊／缺收盤價的部位不會算進來／提醒、目標價、未結事件或虧損／這幾天多半是估的／這個數字整段都是估的／今天先看這裡，其他的可以放著。
 
@@ -191,18 +191,19 @@ Hard rule: hero status 顯示 `資料已更新 · 截至 M/D 收盤`（盤中寫
 
 **Hard rule**：首頁不得承諾缺失的資料會由系統稍後補到，也不得以等待取代已可用的完整歷史。可以描述現有缺口、或指引使用者修正輸入（例：「請在成交單欄位補齊成本資料」不是系統承諾），但不能把未確認的原因當成事實。詞幹掃描（資料補齊中、資料更新中、尚未產出、資料未齊、稍後補、稍候、正在計算、還在算、今晚會補、今晚補、再補、「回來，再做判斷」、明天補、自動補正、還在補齊、等資料回來、等更新後）是**輔助檢查**；命中後依「是否承諾未來補件、是否取代已有適用歷史」作語意判定（例：「資料待補 N 檔」描述現有缺口，不算承諾）：掃 `DashboardPanel` 去掉註解後的原文，掃描前先斷言抓到的範圍非空；它不等於掃到所有可達文案（imported registry 的回傳、字串拼接都可能漏），所以下面四處另以 render witness 驗輸出與 as-of。「今晚先確認論述與資料是否完整」是使用者行動，不算違規。
 
-| 位置                                                                           | 狀態                                                                                                                         | 文案                                                             |
-| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| hero 重點（`safeHeadlineText`）                                                | `Boolean(headlineGate)`（banner 被 dismiss 後只要 gate 還在也算；版面沒掛標題就不印）                                        | 重點還沒有把握，先別把這段當成結論。                             |
-| 風險行（只在 `showHoldingsRowsInHero` 時；insider 的 aggregate-safe 替代不變） | 讀取中或讀取失敗                                                                                                             | 目前無法確認持倉，先別據此判斷風險。                             |
-| 同上                                                                           | 已確認零有效持倉                                                                                                             | 目前沒有持倉部位可供查看。                                       |
-| 同上                                                                           | 已確認有有效持倉、沒有可用的負報酬部位、也沒有正市值部位（優先序：先負報酬句、再最大部位句，最後才這列）                     | 目前沒有可比較的有效持倉市值，不能據此判定沒有虧損。             |
-| hero pull-quote                                                                | 今日損益有值（含 walk-back 回退）：依當天逐檔損益排出，賺錢日列賺最多的、賠錢日列賠最多的，最多 3 檔；一檔都沒有就不印這一句 | 今天賺最多的是 {名稱}、{名稱}。／今天賠最多的是 {名稱}、{名稱}。 |
-| 同上                                                                           | insider-compressed 組合、今日損益有值                                                                                        | 這個組合只看合計，不列個股。                                     |
-| 同上                                                                           | 沒有可用的單日值、但大字是有依據的累積損益                                                                                   | 上方是累積損益，不能當成單日變動。                               |
-| 同上                                                                           | 單日與累積都沒有可用值                                                                                                       | 目前沒有可核對的完整單日損益，先別據此判斷單日變動。             |
-| 提醒行                                                                         | 讀數真的只計了部分持倉、且被排除的集合／數量已知                                                                             | 有部位未計入這個損益讀數，先別把它當成整個組合的變動。           |
-| 同上                                                                           | 讀數不完整、但排除集合不可核對                                                                                               | 先別把不完整的損益讀數當成整個組合的變動。                       |
+| 位置                                                                           | 狀態                                                                                                                                                                                                                                | 文案                                                                                                                                                                       |
+| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| hero 重點（`safeHeadlineText`）                                                | 2026-12-24 補 D-13／F1 修正一：FinMind 財報／營收未齊不再替換首頁價格標題；真實 FinMind 失敗橫幅獨立顯示於標題上方，標題逐字「財報／營收這次沒抓到（{原因}），跟大盤比不受影響。」，禁用「首頁 headline」「暫時不給」「避免幻覺」。 | 沿用 `v3HeadlineText` 或 `headlineText`（不替換為「重點還沒有把握」）。                                                                                                    |
+| 風險行（只在 `showHoldingsRowsInHero` 時；insider 的 aggregate-safe 替代不變） | 已確認有負報酬持股                                                                                                                                                                                                                  | `{名稱}從買進到現在 {pct}% · 破壞條件：{invalidation}`；未寫破壞條件時為 `{名稱}從買進到現在 {pct}% · 還沒寫破壞條件，先確認買進理由。`（禁用「今晚」，2026-12-24 補 D-7） |
+| 同上                                                                           | 讀取中或讀取失敗                                                                                                                                                                                                                    | 目前無法確認持倉，先別據此判斷風險。                                                                                                                                       |
+| 同上                                                                           | 已確認零有效持倉                                                                                                                                                                                                                    | 目前沒有持倉部位可供查看。                                                                                                                                                 |
+| 同上                                                                           | 已確認有有效持倉、沒有可用的負報酬部位、也沒有正市值部位（優先序：先負報酬句、再最大部位句，最後才這列）                                                                                                                            | 目前沒有可比較的有效持倉市值，不能據此判定沒有虧損。                                                                                                                       |
+| hero pull-quote                                                                | 今日損益有值（含 walk-back 回退）：依當天逐檔損益排出，賺錢日列賺最多的、賠錢日列賠最多的，最多 3 檔；一檔都沒有就不印這一句                                                                                                        | 今天賺最多的是 {名稱}、{名稱}。／今天賠最多的是 {名稱}、{名稱}。                                                                                                           |
+| 同上                                                                           | insider-compressed 組合、今日損益有值                                                                                                                                                                                               | 這個組合只看合計，不列個股。                                                                                                                                               |
+| 同上                                                                           | 沒有可用的單日值、但大字是有依據的累積損益                                                                                                                                                                                          | 上方是累積損益，不能當成單日變動。                                                                                                                                         |
+| 同上                                                                           | 單日與累積都沒有可用值                                                                                                                                                                                                              | 目前沒有可核對的完整單日損益，先別據此判斷單日變動。                                                                                                                       |
+| 提醒行                                                                         | 讀數真的只計了部分持倉、且被排除的集合／數量已知                                                                                                                                                                                    | 有部位未計入這個損益讀數，先別把它當成整個組合的變動。                                                                                                                     |
+| 同上                                                                           | 讀數不完整、但排除集合不可核對                                                                                                                                                                                                      | 先別把不完整的損益讀數當成整個組合的變動。                                                                                                                                 |
 
 缺目標價不是損益被排除的原因，不得寫進上面兩句；若要提醒，另列評價資訊缺口。
 
@@ -217,6 +218,8 @@ Hard rule: hero status 顯示 `資料已更新 · 截至 M/D 收盤`（盤中寫
 **Authority**：HOLDINGS LOCK 契約 9 的共用資格；本人 2026-10-10(Sat) 裁決。以下為後續讀側 PR 目標，非現行已完成聲明。
 
 `dashboardHeadline`、`TodayPriorityList` 的 `todayPriorityRanking` 價格越界／stale-data 分類、首頁 attention 摘要凡依券商 target 產生「接近／到上緣」或新目標待處理訊號，必須使用同一合格 target 集合；未知、待釐清、過期或 PER 推估不可造成券商到價判斷。個人目標只有明確本人 origin 才走個人語意，不能以 legacy scalar 或 OCR 券商值代替。broker 統計與個人目標不得混叫「估值上緣」；個人來源只標「個人目標」。reference-only 不算待補目標或 stale-data，但獨立缺價、損益、alert 與事件摘要仍依原契約。`upperBound/highTarget` 雖在本輪 main 尚無已確認 producer，讀 consumer 仍須 gate，不能等 writer 啟用才補。
+
+**今天該關注什麼排序與近 3 天新聞（2026-12-24 補 · D-12／D-3／F1 修正一）**：前三列嚴格先排種類（`stop-loss`、`broken-thesis`、`daily-move`、`target-breach`、`news-impact`），**種類之間不受部位大小影響**。同類排序：`stop-loss` 依累積虧損金額大到小；`daily-move` 依當日影響金額大到小；其他依部位權重。當停損有 3 檔以上且同時存在**沒有停損**的 `daily-move` 時，第三列保留給今天影響金額最大的那檔非停損 `daily-move`；沒有這種檔時第三列照排停損。停損股若當天也過大漲大跌門檻，證據後補「· {M/D 或 今天}{漲/跌} X.X%」。列出的停損數＋另外還有的停損數必須等於待處理停損總檔數（2026-12-24 補 F1 修正三 M1）。未列出的停損／大漲大跌於下方收成單行 `[data-testid="today-priority-overflow"]`（「另外還有停損 N 檔、大漲大跌 N 檔」，可點前往持倉；無則不顯示）。副標逐字「先看停損（賠多在前）與大漲大跌（影響金額大在前），再看越界與近 3 天消息」；收盤價整批未更新（`allQuotesStale`）時副標改「收盤價還沒更新，先不判停損」（2026-12-24 補 F1 修正三）。`daily-move` 必依 `holding.dayQuote.day` 標記日期：資料日等於台北今天寫「今天大漲／大跌」，否寫「M/D 大漲／大跌」，證據寫「漲跌幅 ±X.XX%」，缺資料日不列（2026-12-24 補 F1 修正三 M2）。目標價未補齊（`stale-data`）收成單行 `[data-testid="today-priority-stale-summary"]`，不得佔滿前三列；`insider-compressed` 計算全部去重項目之分類檔數，不露代號或名稱。`news-impact` 先從「名稱 代號」格式抽出代號，且只計入台北日曆今天到 3 天內（不含未來日與無日期）的新聞。
 
 **Selector／oracle**：`[data-testid="dashboard-hero-status"]` 的截至日保留既有規則；後續新增 `[data-testid="dashboard-target-verdict"]` 以便核對實際 headline 目標判斷。只有未知報告時該目標判斷不存在；混合 fixture 只改未知數值不得改變 headline 的目標判斷。owner／示範乙與桌面／375px 各驗。不得用錯來源值先分類，再僅遮掉百分比。
 
@@ -288,7 +291,7 @@ Hard rule: hero status 顯示 `資料已更新 · 截至 M/D 收盤`（盤中寫
 
 **判斷句**：首頁任何一句說「做對、撐住、順風、主力、信心」的話，都必須由同屏資料算出來；算不出來就不印。退役並禁止再出現：「看好利多剛兌現，主力沒收手」「你的部位在順風帶」「三檔權值補漲」「先不用急著重寫整個組合」「組合整體先撐住」、標題旁的信心百分比（78／86／92 是寫死的三個常數）、今日市場卡片依分類套用的盤面預測句。今日市場只印該則資料自己的內容，沒有內容就只印標題。
 
-**累積損益三檔**（`.dashboard-recap-section`）：標題逐字「帳上金額最大的 {N} 檔：{a} 檔賺、{b} 檔賠。」（為 0 的那一半不印），kicker「未實現損益，從買進算到現在 · 截至 M/D」。賺的排前面、賠的排後面，各印「帳上賺 {金額} 元」／「帳上賠 {金額} 元」；使用者寫過買進理由才印理由。沒有當天報價的持股不進這一區。不得再稱「本週」：前端沒有逐檔每日齊全的損益，算不出一週。
+**累積損益三檔**（`.dashboard-recap-section`）：標題逐字「帳上賺賠最大的 {N} 檔：{a} 檔賺、{b} 檔賠、{c} 檔打平。」（為 0 的那一段不印；損益為 0 的持股歸「打平」，不算賺；2026-12-24 補 D-6），kicker「未實現損益，從買進算到現在 · 截至 M/D」。賺的排前面、打平居中、賠的排後面，各印「帳上賺 {金額} 元」／「帳上打平」／「帳上賠 {金額} 元」；使用者寫過買進理由才印理由。沒有當天報價的持股不進這一區。不得再稱「本週」：前端沒有逐檔每日齊全的損益，算不出一週。
 
 **產生的文字**（AI 快評、晨報、hero subcopy）：每一段都要印自己的日期。固定格式晨報（具非空 `blocks`）與舊格式晨報同樣適用：日期取 `resolvedTradingDay || marketDate || date`。判斷新舊用這個日期；固定格式晨報印出來的「截至」用 `dataDate`。日期早於最後交易日時是舊文字：
 

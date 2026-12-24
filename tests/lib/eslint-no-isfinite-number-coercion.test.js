@@ -21,7 +21,7 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..')
 const RULE = 'codebase-rules/no-isfinite-number-coercion'
 const STRICT_BOUNDARY_FILE = path.join(REPO_ROOT, 'src', 'lib', 'newsTimelineHelpers.js')
 const GENERAL_SCOPE_FILE = path.join(REPO_ROOT, 'src', 'lib', 'reportUtils.js')
-const DERIVED_TARGET_FILE = path.join(REPO_ROOT, 'src', 'hooks', 'usePortfolioDerivedData.js')
+const GRANDFATHERED_GUARD_FILE = path.join(REPO_ROOT, 'src', 'hooks', 'useDailyAnalysisWorkflow.js')
 
 async function lintSource({ filePath, source }) {
   const eslint = new ESLint({
@@ -201,13 +201,15 @@ describe('canary gate · codebase-rules/no-isfinite-number-coercion', () => {
   )
 
   it('general scope mutation · changing only the downstream target guard invalidates its finite-flow fingerprint', async () => {
-    const original = readFileSync(DERIVED_TARGET_FILE, 'utf8')
-    const before = await lintSource({ filePath: DERIVED_TARGET_FILE, source: original })
+    const original = readFileSync(GRANDFATHERED_GUARD_FILE, 'utf8')
+    const before = await lintSource({ filePath: GRANDFATHERED_GUARD_FILE, source: original })
     expect(hits(before)).toHaveLength(0)
-    const mutated = original.replace('Number(aggregate.medianTarget) > 0', 'true')
-    expect(mutated, 'mutation fixture must remove the positive-target guard').not.toBe(original)
+    // buildAggregateConsensusTargets was removed in PD-73; use a grandfathered positive guard
+    // from config/finite-flow-ratchet-baseline.json (useDailyAnalysisWorkflow.js:804-807).
+    const mutated = original.replace('hydrationTimeoutMs > 0', 'true')
+    expect(mutated, 'mutation fixture must remove the positive-number guard').not.toBe(original)
 
-    const result = await lintSource({ filePath: DERIVED_TARGET_FILE, source: mutated })
+    const result = await lintSource({ filePath: GRANDFATHERED_GUARD_FILE, source: mutated })
     expect(hits(result)).toHaveLength(1)
     expect(hits(result)[0]).toMatchObject({ severity: 2, messageId: 'isFiniteCoercion' })
   }, 20000)

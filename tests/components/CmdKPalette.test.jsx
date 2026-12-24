@@ -1,8 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AppShellFrame from '../../src/components/AppShellFrame.jsx'
-import { useEventStore } from '../../src/stores/eventStore.js'
-import { useHoldingsStore } from '../../src/stores/holdingsStore.js'
 
 vi.mock('../../src/components/Header.jsx', () => ({
   default: () => <div>header</div>,
@@ -31,10 +29,36 @@ vi.mock('../../src/components/AppPanels.jsx', () => ({
   ),
 }))
 
+const SAMPLE_HOLDINGS = [
+  { code: '2330', name: '台積電' },
+  { code: '2317', name: '鴻海' },
+]
+
+const SAMPLE_EVENTS = [
+  {
+    id: 1,
+    date: '2026/04/10',
+    title: '台燿 Q4財報法說會',
+    detail: '法說焦點',
+    stocks: ['台燿 6274'],
+  },
+  {
+    id: 2,
+    date: '2026/02/01',
+    title: '過期事件',
+    detail: '不該出現在最近 30 天',
+    stocks: ['台積電 2330'],
+  },
+]
+
 function renderShell({
   setTab = vi.fn(),
   openOverview = vi.fn(),
   setExpandedStock = vi.fn(),
+  onOpenDetail = vi.fn(),
+  holdings = SAMPLE_HOLDINGS,
+  events = SAMPLE_EVENTS,
+  viewMode = 'retail',
 } = {}) {
   const view = render(
     <AppShellFrame
@@ -43,8 +67,12 @@ function renderShell({
       loadingState={null}
       headerBoundaryCopy={{ title: 'header', description: 'desc' }}
       headerProps={{ setTab, openOverview }}
-      panelsData={{}}
-      panelsActions={{ holdingsTable: { setExpandedStock } }}
+      panelsData={{
+        holdings: { holdings },
+        holdingsTable: { holdings, viewMode },
+        events: { eventSourceEvents: events },
+      }}
+      panelsActions={{ holdingsTable: { setExpandedStock, onOpenDetail } }}
       panelsProps={{
         viewMode: 'portfolio',
         overviewViewMode: 'overview',
@@ -55,7 +83,7 @@ function renderShell({
     />
   )
 
-  return { ...view, setTab, openOverview, setExpandedStock }
+  return { ...view, setTab, openOverview, setExpandedStock, onOpenDetail }
 }
 
 describe('components/CmdKPalette integration', () => {
@@ -63,32 +91,6 @@ describe('components/CmdKPalette integration', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-04-16T08:00:00Z'))
     window.history.replaceState({}, '', '/holdings')
-
-    useHoldingsStore.setState({
-      holdings: [
-        { code: '2330', name: '台積電' },
-        { code: '2317', name: '鴻海' },
-      ],
-    })
-
-    useEventStore.setState({
-      newsEvents: [
-        {
-          id: 1,
-          date: '2026/04/10',
-          title: '台燿 Q4財報法說會',
-          detail: '法說焦點',
-          stocks: ['台燿 6274'],
-        },
-        {
-          id: 2,
-          date: '2026/02/01',
-          title: '過期事件',
-          detail: '不該出現在最近 30 天',
-          stocks: ['台積電 2330'],
-        },
-      ],
-    })
 
     Object.defineProperty(window.HTMLElement.prototype, 'scrollIntoView', {
       configurable: true,
@@ -270,16 +272,15 @@ describe('components/CmdKPalette integration', () => {
     expect(screen.getByRole('button', { name: '開啟全局搜尋' })).toHaveFocus()
   })
 
-  it('enters a holding result and scrolls to the row', () => {
-    const { setTab, setExpandedStock } = renderShell()
+  it('enters a holding result, opens detail drawer, and scrolls to the row', () => {
+    const { onOpenDetail } = renderShell()
     const scrollIntoView = window.HTMLElement.prototype.scrollIntoView
 
     fireEvent.keyDown(window, { key: 'k', metaKey: true })
     fireEvent.change(screen.getByLabelText('搜尋內容'), { target: { value: '2330' } })
     fireEvent.keyDown(screen.getByLabelText('搜尋內容'), { key: 'Enter' })
 
-    expect(setTab).toHaveBeenCalledWith('holdings')
-    expect(setExpandedStock).toHaveBeenCalledWith('2330')
+    expect(onOpenDetail).toHaveBeenCalledWith('2330')
 
     vi.runAllTimers()
     expect(scrollIntoView).toHaveBeenCalled()

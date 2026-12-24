@@ -5,7 +5,7 @@
 - `holdings.jsx` (canonical render) at `docs/design-handoff/2026-06-09設計交接檔/project/v2/holdings.jsx`
 - `HOLDINGS-PAGE-SPEC.md` §0-7
 
-**Last reconciled**: 2026-12-24(Thu) by Antigravity（契約 14 補舊價截至日、停損未判檔數、多檔停損牌子、H-17 收盤價同步失敗、H-2 清單篩選總計、P-7 法人日期、P-16 抽屜新聞排序日期連結；契約 10 補 P-17 舊聞重抓與更新日標示）；2026-12-23(Wed) by Claude（新增契約 14 頁首摘要的涵蓋檔數與標題句）；2026-10-24(Sat) by Codex（#881：新增契約 13 持倉補齊細節；LOCK 先行，code 待本 LOCK 合併後另 PR）；2026-10-24(Sat)（#1128：契約 10 補歷史事件的 coverage 適用界線；LOCK 先行，code 等本 LOCK 合併）； 2026-10-17(Sat)（#1478 R1：FinMind degraded 誠實文案契約候選；LOCK 先行，UI 另案且尚未驗收）； 2026-10-15(Thu)（PR-C 前置：契約 11 第 4 點補壓力測試原因文字與 selector；LOCK 先行，UI 由 PR-C 落地）； 2026-10-14(Wed)（估值三把尺 STANDARD-v1：新增契約 11 估值數線，契約 9 補「數線不畫券商 marker」；LOCK 先行，引擎與 UI 依 `docs/decisions/2026-10-14-valuation-rulers-v1.md` 後續 PR 落地）； 2026-10-12(Mon)（#1128：新增契約 10 詳情新聞空態；LOCK 先行，UI 另案）； 2026-10-10(Sat)（#1170 目標日期／來源目標契約，後續 PR 落地）； 2026-10-05（owner D3：新增契約 8 持倉頁頂部的類別分佈，依 Codex LOCK 複審 R2 改成實際可達的掛載位置；UI 由後續 PR 跟 DASHBOARD 契約 6 一起落地）；2026-06-11 by Claude against the chips-v2.1 bundle (`MLQPq0Mb9HAaqEtvljhmGA`) — same handoff bundle, holdings.jsx unchanged from prior version.
+**Last reconciled**: 2026-12-24(Thu) by Antigravity（F3 修正一 #10：抽屜空態對齊 F2 改為「最近幾次收盤分析還沒提到這檔。」）；2026-12-24(Thu) by Antigravity（F3 P-13：移除抽屜空白時虛假「會自動觀察／驗證／放進觀察」句子與永遠空白的「論述支柱」區段；買進理由空白時顯示「還沒寫買進理由。」並將按鈕改為「去寫買進理由 →」）；2026-12-24(Thu) by Antigravity（契約 9 補合格統計顯示、30/90 天門檻、不觸發提醒與頂部偏舊標籤規則）；2026-12-24(Thu) by Antigravity（契約 14 補舊價截至日、停損未判檔數、多檔停損牌子、H-17 收盤價同步失敗、H-2 清單篩選總計、P-7 法人日期、P-16 抽屜新聞排序日期連結；契約 10 補 P-17 舊聞重抓與更新日標示）；2026-12-23(Wed) by Claude（新增契約 14 頁首摘要的涵蓋檔數與標題句）；2026-10-24(Sat) by Codex（#881：新增契約 13 持倉補齊細節；LOCK 先行，code 待本 LOCK 合併後另 PR）；2026-10-24(Sat)（#1128：契約 10 補歷史事件的 coverage 適用界線；LOCK 先行，code 等本 LOCK 合併）； 2026-10-17(Sat)（#1478 R1：FinMind degraded 誠實文案契約候選；LOCK 先行，UI 另案且尚未驗收）； 2026-10-15(Thu)（PR-C 前置：契約 11 第 4 點補壓力測試原因文字與 selector；LOCK 先行，UI 由 PR-C 落地）； 2026-10-14(Wed)（估值三把尺 STANDARD-v1：新增契約 11 估值數線，契約 9 補「數線不畫券商 marker」；LOCK 先行，引擎與 UI 依 `docs/decisions/2026-10-14-valuation-rulers-v1.md` 後續 PR 落地）； 2026-10-12(Mon)（#1128：新增契約 10 詳情新聞空態；LOCK 先行，UI 另案）； 2026-10-10(Sat)（#1170 目標日期／來源目標契約，後續 PR 落地）； 2026-10-05（owner D3：新增契約 8 持倉頁頂部的類別分佈，依 Codex LOCK 複審 R2 改成實際可達的掛載位置；UI 由後續 PR 跟 DASHBOARD 契約 6 一起落地）；2026-06-11 by Claude against the chips-v2.1 bundle (`MLQPq0Mb9HAaqEtvljhmGA`) — same handoff bundle, holdings.jsx unchanged from prior version.
 **Test**: `tests/design-fidelity/holdings.test.jsx`
 **Trigger**: BG drift-audit `wf_9535e63d` (2026-06-11) surfaced 1 surviving HIGH drift (signal pill faded vs solid) plus 8 false-positives that need spec-anchoring for future audits.
 
@@ -142,23 +142,40 @@
 
 **涵蓋檔數**：「累積」與「本日」兩個口徑的合計都用四頁共用的 `src/lib/dayValuation.js`（規則見 NAV／HEADER 契約 4「當天報價的共用算法」）。`[data-testid="holdings-glance-coverage"]` 逐字「17/20 檔有報價 · 截至 12/22 · 3 檔沒有當天報價，沒算在裡面」；當報價來自盤中即時價時（`isIntraday` 為真），「截至 M/D」後方比照首頁與總覽加上「 盤中」（例：「4/4 檔有報價 · 截至 12/29 盤中」；2026-12-24 補，原文「『17/20 檔有報價 · 截至 12/22 · 3 檔沒有當天報價，沒算在裡面』」）；有排除時 `[data-testid="holdings-glance-left-out"]` 列出是哪幾檔（「沒有當天報價：名稱、名稱」）。insider-compressed 組合不列名稱。
 
-**標題句**：`holdings-glance-headline` 是「{累積／本日}{順風／逆風／持平}，{N} 檔觸發停損。」，N 是停損規則只數有當天報價持股實際算出的檔數；0 檔時寫「沒有一檔觸發停損。」（若有未判持股，寫「有報價的 M 檔沒有觸發」並列出「另有 N 檔用舊價，沒判」／「N 檔沒有價格，沒判」）。「本日」只給當天的報價；數字來自較早的交易日時改印日期，例：「12/24 順風」「12/24 損益」。不得寫死檔數，也不得寫「該收手」這類叫人買賣的句子。
+**標題句**：`holdings-glance-headline` 是「{累積／本日}{順風／逆風／持平}，{N} 檔從買進跌 12% 以上。」，N 是停損規則（`STOP_LOSS_RULE_LABEL`＝「從買進跌 12% 以上」，2026-12-24 補 H-5）只數有當天報價持股實際算出的檔數；0 檔時寫「沒有一檔從買進跌 12% 以上。」（若有未判持股，寫「有報價的 M 檔沒有從買進跌 12% 以上」並列出「另有 N 檔用舊價，沒判」／「N 檔沒有價格，沒判」）。「本日」只給當天的報價；數字來自較早的交易日時改印日期，例：「12/24 順風」「12/24 損益」。不得寫死檔數，也不得寫「該收手」這類叫人買賣的句子。
 
 **舊價日期與停損牌子（2026-12-24 補）**：清單、報紙、光譜與抽屜「現價／市值」顯示舊價時，有日期一律附「（截至 M/D）」，沒有日期一律附「（日期不明）」（抽屜副標由 `資料日期待補` 改為 `日期不明`）。光譜與報紙的「停損」牌子與大標共用 `collectDangerHoldings`，觸發幾檔就掛幾檔（insider-compressed 組合仍不列任何單檔明細）。持倉頁遇到 `isSeedFallbackHoldings` 時不得列出任何預設持股或停損檔數，顯示「讀不到持倉，按重試」與重試鈕（接重新載入），待真實持倉讀回後自動恢復。
 
 **停損「全部不判」條件（2026-12-24 補 · review2 major 1）**：只有「今天是交易日（`isTradingDay`）、台北時間已達 `POST_CLOSE_SYNC_MINUTES`（13:35）、且當天收盤價一檔都沒拿到」才全部不判停損（`stopLossQuotesStale`）。13:35 以前、週末與休市日照上一個收盤日判；頁首「停在前一交易日」仍由獨立的 `quoteDayIsFallback` 控制，兩者不共用。持倉大標、光譜、報紙、清單、看板五處共用同一個 `stopLossQuotesStale`；單檔舊價規則不變。
 
-**只看合計模式的停損摘要（2026-12-24 補 · review2 minor 1）**：`!isViewModeEnabled('showHoldingsRows', viewMode)`（`insider-compressed`）時，持倉頁大標副標只寫 `1 檔觸發停損`／`N 檔觸發停損`，不得在文字或任何 DOM 屬性（`title`、`aria-label`、`data-code` 等）印出持股名稱或代號。
+**只看合計模式的停損摘要（2026-12-24 補 · review2 minor 1／H-5）**：`!isViewModeEnabled('showHoldingsRows', viewMode)`（`insider-compressed`）時，持倉頁大標副標只寫 `1 檔從買進跌 12% 以上`／`N 檔從買進跌 12% 以上`，不得在文字或任何 DOM 屬性（`title`、`aria-label`、`data-code` 等）印出持股名稱或代號。
 
 **收盤價同步失敗狀態（2026-12-24 補 · H-17）**：`同步收盤價` 按鈕旁在 `marketPriceSync?.status === 'failed'` 時，改顯示收盤價失敗時間與目前沿用的價格日期（`M/D HH:MM 收盤價同步失敗，現在是 M/D 的價`；無時間或無價格日期時省略該段），不得繼續顯示與收盤價無關的追蹤清單 `已同步` 徽章。
 
 **清單篩選不改頁首總計（2026-12-24 補 · H-2）**：`未實現累積`／`本日損益` 與 `holdings-glance-coverage` 永遠計算整個組合（`sourceHoldings`；`insider-compressed` 模式為 `tableHoldings`），清單檢視套用篩選只縮小下方表格列，不得讓頁首總計在標題未變的情況下變成篩選子集。
 
+**賺賠檔數單一算法（2026-12-24 補 · H-14）**：大標的賺賠檔數與篩選鈕「賺／賠」共用 `resolveHoldingGlanceMetric` 與 `hasDayQuote` 規則；累積口徑下無當天報價（或舊價）的持股兩邊都不計入賺賠。
+
+**本日／累積切換（2026-12-24 補 · H-6）**：光譜、報紙與清單三種檢視都保留 `[data-testid="holdings-glance-metric-toggle"]`（本日／累積切換），避免在清單檢視無法切回累積口徑。
+
+**手機報紙檢視大數字防重疊（2026-12-24 補 · M-1）**：手機（`useIsMobile`）報紙檢視中，絕對值達 10,000 以上的市值與損益改顯示為 `萬`（例：`2,240.4萬`、`+245.4萬`），`aria-label` 保留精確損益與報酬率，欄位使用 `minmax(..., auto)` 與 `column-gap` 避免數字黏在一起；桌面維持精確數字。
+
+**手機預設清單與光譜標註（2026-12-24 補 · M-3／F1 修正一／修正三／修正四）**：手機改用獨立存放鍵 `pf-{id}-holdings-view-mobile-v2`，不把舊版自動存進 `pf-{id}-holdings-view-v1` 的 `'spectrum'` 當成本人選擇；手機未保存新偏好時預設開啟「清單」（不靜默寫入 `localStorage`），之後本人選什麼就記什麼。使用者手動切到光譜時：手機上方顯示「點一根看名稱，再點一次打開」，點選哪一根才顯示該根名稱與漲跌幅（避免字疊住），再點同一根開詳情，未點時每根 `aria-label` 仍保留名稱與漲跌，且「↑ 賺」「↓ 賠」圖例貼齊左側。桌機維持 `pf-{id}-holdings-view-v1`、預設光譜，冠軍／停損與 hover／焦點顯示標註。
+
 **法人動向日期（2026-12-24 補 · P-7）**：抽屜「法人動向 · 5 日」的 `三大法人 5 日累計` 在 `institutionalFlow.lastUpdated`（或 `series` 最後一筆日期）已知時，緊接顯示 `（截至 M/D）`（`[data-testid="holding-drawer-flow-as-of"]`）。
 
 **抽屜產業新聞排序、日期與連結（2026-12-24 補 · P-16）**：抽屜「產業新聞」改為新到舊排序（`dayDelta` 降冪，同日再依 `date`、`time` 降冪）；日期欄顯示 `今天`／`昨日`／`明天` 或實際日曆 `M/D`（僅無有效 `date` 時退回 `+Nd`／`-Nd`）；標題具備安全連結（經 `sanitizeHref` 驗證）時渲染 `<a target="_blank" rel="noopener noreferrer">` 供點擊開原文。
 
+**抽屜近期收盤提及、短窗高低點、估值中位與 PER 帶（2026-12-24 補 · P-6／P-11／P-20／P-21）**：
+
+- **P-6**：抽屜標題由「近 7 日收盤提及」改為「最近幾次收盤提及」（空態文案同步為「最近幾次收盤分析還沒提到這檔。等資料補齊就會把這檔放進觀察。」），反映資料實際只取最近三份收盤分析。
+- **P-11**：`PricePositionBar` 接收 `rangeSampleCount`；有效交易日數 `< 200` 時，兩端標籤與 `aria-label` 由「52W 低／52W 高」改印「近 N 天最低／近 N 天最高」（收盤區間模式為「近 N 天收盤低／近 N 天收盤高」，標題改印「近 N 天收盤區間」）；滿 200 個交易日或樣本數未知時維持「52W 低／52W 高」。
+- **P-20**：`ValuationNumberLine` 底部摘要依實際條數動態顯示「兩法中位」／「三法中位」（一般情況為 `{N} 法中位`），不得在 2 條時印「三法中位」。
+- **P-21**：抽屜在缺少預計算 `historicalPerBand` 且具 `valuationHistory` 時，按需載入該檔 `financials` 並以共用 `computeEpsTTM`／`computeHistoricalPerBand` 補齊本益比估值帶；`TargetReferenceRows` 過濾系統推導的「歷史PE低標／均值／高標」（含 `per-band`／`historical-per-band`／`finmind-per-band` 標記），避免將系統估值當成來源不明的券商報告列出。
+
 **列上的標籤與展開列第三欄**：標籤只由停損規則（停損／驗證）或報酬率門檻（順風）決定；「本週主力」退役，因為它只看累積報酬率與排在第一列，沒有任何本週或主力的資料。第三欄印使用者自己寫的買進理由，kicker 是「買進理由」，不掛「AI 觀察 · 收盤分析提取」；沒寫時印「{名稱} 還沒寫買進理由。從買進到現在 {報酬率}。」，沒有當天報價時後半句改成「沒有當天報價，損益先不算。」。
+
+**抽屜買進理由與表單統一用詞（2026-12-24 補 · T-2／T-3）**：抽屜「買進理由」區塊同時顯示已儲存的「買進理由」、「預期」、「破壞條件」三欄（有填才印）；按鈕統一為「編輯買進理由 →」。表單與標題統一稱為「買進理由」（不再混用「投資理由／買進論述」）。已有買進理由時開啟編輯表單，副標不得顯示「還沒整理投資理由」，改顯示「修改 {名稱} 的買進理由、預期與破壞條件。」。
 
 **Test**：`tests/components/holdingsPanel.test.jsx`、`tests/components/HoldingsTable.test.jsx`、`tests/components/holdingsAggregateOnlyPanel.test.jsx`、`tests/hooks/dayValuationFourPlaces.test.jsx`。
 
@@ -176,7 +193,7 @@
 2. 拒寫目標值不等於遺忘衝突；衝突證據／隔離紀錄須跨 refresh、序列化、hydrate 與重新載入保留，直到原始來源證明取代關係。既有目標值照留，但被隔離券商不貢獻；不得因拒寫新值或 reload 恢復其貢獻。每家券商只取一份最新合格報告；同券商同日異值且沒有可驗取代證據為待釐清，該券商不貢獻，不按採集順序選勝者。匿名外資、媒體名、OCR、手動、本次深度研究、歷史 PE 區間不能當可辨識券商。
 3. 個別 broker report 與統計值分型。統計資料使用可核對的統計截至日、統計來源與實際樣本口徑；不得稱截至日為各券商報告發布日，也不得把統計樣本數與逐份報告列數混成券商家數。
 4. 距離使用同一選中 target 的資格與來源 metadata，以及有截至日的同一現價基準。不得選未知 target 卻借別份合格共識的日期或距離；不得把新聞原文的上檔百分比混入計算。沿用既有各用途 freshness 門檻；未知、衝突、過期皆不顯示可操作距離。只有合格貢獻值能形成可操作共識；未知觀測不加入任何「參考均值」。
-5. 舊三欄 broker 資料在讀取時投影為未知。缺 origin 的 scalar 標「登錄目標（來源未確認）」而不是「報告日期不明」，原數字照留、不回補不刪，不冒稱本人設定或券商共識，也不顯示可操作距離。既有「手動目標價」受控欄沒有保存按鈕，PR1 以使用者 onChange 造成的實際有效值變更建立 owner origin（同值不觸發）；來源未確認標籤旁逐字提示「在手動目標價欄修改數值即設為個人目標；要保留原數字，可先調整再改回。」；不新增確認按鈕、不用與 broker 值相同或不同來猜來源。由上述本人欄位值變更建立 owner origin 的個人目標、及依固定 main 現行唯一論述表單 targetPrice 寫入點推定的 thesis 目標（不要求舊 thesis 逐筆 origin；static gate 限制此寫入入口，main 以前的來源歷史未稽核，風險另列），保留其個人距離語意、明標「個人目標／論述目標」，不加入券商共識；OCR 券商值不得寫成個人目標。
+5. 舊三欄 broker 資料在讀取時投影為未知。缺 origin 的 scalar 標「登錄目標（來源未確認）」而不是「報告日期不明」，原數字照留、不回補不刪，不冒稱本人設定或券商共識，也不顯示可操作距離。既有「手動目標價」受控欄沒有保存按鈕，PR1 以使用者 onChange 造成的實際有效值變更建立 owner origin（同值不觸發）；來源未確認時於個人目標參考列與手動目標價欄旁提供「這是我設的」一鍵確認按鈕（觸發 `onUpdateTarget(code, value, { confirmOrigin: true })` 建立 owner origin，不必先改別的數字再改回），亦可直接修改數值；不以與 broker 值相同或不同來猜來源。（2026-12-24 補 · P-18；原句「來源未確認標籤旁逐字提示『在手動目標價欄修改數值即設為個人目標；要保留原數字，可先調整再改回。』；不新增確認按鈕、不用與 broker 值相同或不同來猜來源。」）由上述本人欄位值變更或確認按鈕建立 owner origin 的個人目標、及依固定 main 現行唯一論述表單 targetPrice 寫入點推定的 thesis 目標（不要求舊 thesis 逐筆 origin；static gate 限制此寫入入口，main 以前的來源歷史未稽核，風險另列），保留其個人距離語意、明標「個人目標／論述目標」，不加入券商共識；OCR 券商值不得寫成個人目標。
 6. 可信新聞日只有在來源證明該報告當時已存在時才可作發布上界，不能作發布日。新聞較晚或數字不同不足以判定既有報告被取代；原始來源明言修訂且次序可核對時，該券商貢獻暫列待釐清。不拿不可驗 legacy date 宣稱已證過期。
 
 **狀態模型**：日期解析／精度、來源證據資格、數值衝突是三個獨立軸；日期已證與數值衝突可以同時成立。`data-date-status`／呈現摘要 enum 不得取代 underlying evidence；legacy projection 不改原始證據。
@@ -191,6 +208,7 @@
 - 未知／待釐清／過期值保留參考列；同一列及其圖表、price-position bar、tooltip 不顯示距離百分比或以該值形成「到價／接近目標／估值上緣」的判斷。未知列不畫成新鮮綠標；給 `PricePositionBar`／`ValuationNumberLine` 的該目標值必須是 null，不畫 marker（原始數字另在參考列可見）。合格集合為空時顯示「目前無可核對的券商共識」，不得用未知均值填位。
 - 同日異值顯示「同日報告數值衝突，待釐清」；實際 transaction 回報 conflict／invalid 時不得顯示目標儲存成功。新聞保存與目標保存結果分列。
 - **（2026-10-14 補，契約 11）** 依 STANDARD-v1，券商目標只當附註：`ValuationNumberLine` 一律不畫券商 marker，**合格目標也不畫**；合格目標照本契約的資格、距離與揭露規則，只出現在參考列。本段其他規則不變。
+- **（2026-12-24 補）** 合格統計的顯示：「機構統計平均 {數字} 元 · 統計截至 {完整西元年＋星期}，N 家」；只有中位數時寫「機構統計中位數」。任何家數都不稱共識、單一來源、券商均目標。持倉頁和詳情超過 30 天加「已過 30 天，只供參考」，不算距離；報告沿用 90 天，但一定要印統計截至日。統計不產生到價、上緣、需復盤的判斷。「目前無可核對的券商共識」只在沒有合格報告、也沒有合格統計時顯示。來源寫「鉅亨網」。持倉頁上方的「偏舊」標籤不看統計。
 
 **Selector／oracle**：沿用 `holding-detail-pane-desktop`／`holding-detail-pane-mobile`、`holding-drill-{code}`；後續 PR 新增 `holding-target-reference-row`（每筆 `data-date-status`）、`holding-target-source`、`holding-target-date-status`、`holding-target-distance`、`holding-target-consensus`，兩個 pane 用相同子 selector。未知 fixture 的 reference row 及 source 可見、date-status 為 unknown、distance count 為 0；混合 fixture 只由合格不同券商計均值，未知列仍在。以 drawer、drill、清單真入口各驗；owner 與示範乙、375px 與桌面皆驗。測試不得 mock 共用 qualification。
 
@@ -398,7 +416,7 @@ canonical exact row 指 `coverage.byStock` 的 raw key 與此次投影的 canoni
 
 #### 13.1 集合、掛載與互動
 
-- **掛載**：持倉頁獨立區段標題逐字為 **「資料補齊細節」**，放在 `HoldingsPanel` 的 `holdings-glance-header` 區塊之後、`HoldingsFilterChipBar` 之前；不放進可能為 null 的 `holdingsFilterBar` slot。list／glance／insider 模式都可達；清單式視覺，不插入持股 row／expanded row 的三槽或增加 row 按鈕。一般進入或切換組合時預設收合，頁首 CTA 導入時展開；同頁資料重算不重設展開狀態。收合時仍顯示標題、N/T/F/K 四句彙總（文字／數字定義如下）及 13.2 適用的區段狀態句，只隱藏逐檔清單與詳情／說明內容。切換按鈕逐字為「展開補齊細節」／「收合補齊細節」，提供 aria-expanded 與 aria-controls；篩選／橫幅收合不移除本區段。
+- **掛載**：持倉頁獨立區段標題逐字為 **「資料補齊細節」**，放在 `HoldingsPanel` 的 `holdings-glance-header` 區塊之後、`HoldingsFilterChipBar` 之前；不放進可能為 null 的 `holdingsFilterBar` slot。list／glance／insider 模式都可達；清單式視覺，不插入持股 row／expanded row 的三槽或增加 row 按鈕。一般進入或切換組合時預設收合，頁首 CTA 導入時展開；同頁資料重算不重設展開狀態。收合時仍顯示標題、N/T/F/K 四句彙總（文字／數字定義如下）及 13.2 適用的區段狀態句，只隱藏逐檔清單與詳情／說明內容。切換按鈕逐字為「展開補齊細節」／「收合補齊細節」，提供 aria-expanded 與 aria-controls；「展開補齊細節／收合補齊細節」與「展開完整詳情 →」共用 `btn ghost` 按鈕樣式（2026-12-24 補 M-5）；篩選／橫幅收合不移除本區段。
 - **集合**：沿契約 8 已確認有效持倉集合（finite qty>0、每 code 一列、整組合、不受篩選），只取 activePortfolioId 的目前持股。qty=0 已清倉不列；非法 qty 不猜成清倉或有效持倉，列入「狀態待確認」，不算已確認缺件；同 code 多列先依既有 canonical 持倉 authority 合併判定，不按 dossier 列數重複計數。僅目標價／財報兩類，沿既有標的適用性 authority；ETF／權證等不適用項目不因 null 當缺件。分類、新聞、估值不足不納入；收盤價缺件仍由 `HoldingsIntegrityWarning` 處理，不搬入本區段。
 - **可見內容**：允許個股顯示時，每列印代碼、名稱與兩類別狀態，名稱固定「目標價」「財報」，文字依 13.2 表。一檔只出現一列：有至少一類已確認缺件即進缺件清單，另一類未知也印在同列；未知子清單標題 **「狀態待確認」**，只放沒有已確認缺件但存在未知的股票。Header 檔數為缺件清單股票去重數 N；未知不得混算，也不能用未知句取代已知缺件清單。完整缺件清單與 Header 預覽一律依正規化 code 的 Unicode 碼位升冪，未知子清單亦同；不按 locale、實作輸入順序或請求返回先後排序。
 - **遮罩分支**：以既有 `isViewModeEnabled('showHoldingsRows', viewMode)` 判定，不靠 persona 名稱硬編。false 時，本區段及 Header 預覽都只印 `待補齊 N 檔`、`目標價缺 T 檔`、`財報缺 F 檔`、`狀態待確認 K 檔`，四句各一個文字節點且 0 也印。N 是缺件股票聯集去重數，T／F 是各類缺件股票數，雙缺各類各計一次但 N 只計一次；K 是有任一未知的股票去重數，可能與 N 重疊。無逐檔列／詳情按鈕，DOM 文字及所有 attribute（含 data-code、title、aria-label）不得含持股 code／name，不能用隱藏 DOM 保留。已齊／無股／未知提示仍依 13.2，不因遮罩變成空目的地。
@@ -411,13 +429,14 @@ canonical exact row 指 `coverage.byStock` 的 raw key 與此次投影的 canoni
 
 每列兩個類別各有 `[data-dataset="target"]` 或 `[data-dataset="fundamentals"]` 節點；主文字 `{類別}：{下表逐字}`，資料值／來源／錯誤訊息放另外節點，不拼成新的錯誤分類。
 
-| data-state       | 可見狀態逐字   | 使用條件與補充文字                                                                                                     |
-| ---------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `missing`        | `缺少可用資料` | 已確認缺件；若本輪失敗，財報失敗附契約 12 對應 H-Z\* 原句，目標失敗保留既有來源錯誤分類，不暗示自動補齊。              |
-| `unknown`        | `狀態尚未確認` | 尚未載入、適用性／狀態未知；不算已確認缺件。非法 qty 的股票其兩類都為 unknown。                                        |
-| `available`      | `已有可用資料` | 有合法當期或歷史；保留值與來源日，無來源日另印 `來源日期未知`；財報本輪失敗附契約 12 H-K*／H-U*，較舊依原 provenance。 |
-| `reference-only` | `僅供參考`     | 只適用目標價，沿契約 9：有限正值觀測但無合格來源不計目標缺件；日期／來源參考原句亦沿契約 9。                           |
-| `not-applicable` | `不適用`       | 經既有 authority 確認不適用，不算缺件或未知。                                                                          |
+| data-state       | 可見狀態逐字   | 使用條件與補充文字                                                                                                                                                                                                                                                   |
+| ---------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `missing`        | `缺少可用資料` | 已確認缺件；若本輪失敗，財報失敗附契約 12 對應 H-Z\* 原句，目標失敗保留既有來源錯誤分類，不暗示自動補齊。                                                                                                                                                            |
+| `failed`         | `這次沒抓到`   | 非 quota/timeout/schema 的一般抓取失敗（如 HTTP 502／`analysis-unavailable`）且無合法資料時，顯示「財報：這次沒抓到，按重試」並附重試鈕，不得誤稱「缺少可用資料」（2026-12-24 補 H-15）；彙總僅在 >0 時加印「財報這次沒抓到 N 檔」。                                 |
+| `unknown`        | `狀態尚未確認` | 尚未載入、適用性／狀態未知；不算已確認缺件。非法 qty 的股票其兩類都為 unknown。                                                                                                                                                                                      |
+| `available`      | `已有可用資料` | 有合法當期或歷史；保留值與來源日，百分比欄位（營收年增／月增、毛利率、ROE）加 `%` 並將已知期別附於該指標旁（例：`營收年增率 10%（2026-11）`）；無任何期別時才另印 `來源日期未知`（2026-12-24 補 S-3）。財報本輪失敗仍維持 `sourceDay: null` 並附契約 12 H-K*／H-U*。 |
+| `reference-only` | `僅供參考`     | 只適用目標價，沿契約 9：有限正值觀測但無合格來源不計目標缺件；日期／來源參考原句亦沿契約 9。                                                                                                                                                                         |
+| `not-applicable` | `不適用`       | 經既有 authority 確認不適用，不算缺件或未知。                                                                                                                                                                                                                        |
 
 上表僅定主狀態字樣，不覆蓋契約 9 的資格／參考句或契約 12 的錯誤全文。只有 reference-only 且財報正常 → 缺件 0；reference-only 且財報缺件 → N=1、只計財報。完整清單不截成 6 筆，也不隨持倉篩選漏項；Header 預覽沿相同主狀態字樣，不能以缺目標價的 fallback 代替其他狀態。
 

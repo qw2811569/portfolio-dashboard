@@ -1,6 +1,11 @@
 // @ts-check
 import { resolveOperationalTarget } from '../../lib/targetConsensus.js'
-import { resolveTargetPriceAsOf } from '../../lib/targetEligibility.js'
+import {
+  formatStatisticNumber,
+  readTargetEligibility,
+  resolveTargetPriceAsOf,
+  targetConsensusLabel,
+} from '../../lib/targetEligibility.js'
 import { TargetReferenceRows } from './HoldingDrillPane.jsx'
 import { useOverlayIsolation } from '../../hooks/useOverlayIsolation.js'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -8,7 +13,10 @@ import { createPortal } from 'react-dom'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { useHoldingValuation } from '../../hooks/useHoldingValuation.js'
 import { useHolding52wRange } from '../../hooks/useHolding52wRange.js'
+import { useHoldingFinancials } from '../../hooks/useHoldingFinancials.js'
 import { useHoldingShareholding } from '../../hooks/useHoldingShareholding.js'
+import { computeEpsTTM } from '../../lib/dataAdapters/finmindValuationAdapter.js'
+import { computeHistoricalPerBand } from '../../lib/valuationEngine.js'
 import { IndustryNewsCard } from './IndustryNewsCard.jsx'
 import { PricePositionBar } from './PricePositionBar.jsx'
 import ValuationNumberLine from './ValuationNumberLine.jsx'
@@ -21,6 +29,7 @@ import { firstFiniteNumber } from '../../lib/numberSelection.js'
 import { roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.js'
 import { sanitizeHref } from '../../lib/safeHref.js'
 import { isMissingPriceLike } from '../../lib/holdingDisplayMetrics.js'
+import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 import { hasDayQuote } from '../../lib/dayValuation.js'
 import { formatAsOfMonthDay, formatStalePriceSuffix } from '../../lib/asOfPresentation.js'
 import { AccuracyGateBlock } from '../common'
@@ -158,16 +167,14 @@ import {
 
 const WEEKDAY_LABELS = ['日', '一', '二', '三', '四', '五', '六']
 
-const EMPTY_THESIS_COPY = '尚未記下買進論述。系統會在收盤分析時自動觀察，等你補登。'
-const EMPTY_PILLARS_COPY = '論述支柱待補。系統仍會在收盤分析自動驗證，不影響觀察。'
-const EMPTY_MENTION_COPY = '近 7 日收盤分析還沒提到這檔。等資料補齊就會把這檔放進觀察。'
+const EMPTY_THESIS_COPY = '還沒寫買進理由。'
+const EMPTY_MENTION_COPY = '最近幾次收盤分析還沒提到這檔。'
 const EMPTY_FLOW_COPY = '法人動向還在補，等齊了再給你看 5 日進出。'
 const LOADING_SHAREHOLDING_COPY = '正在讀外資持股'
 const ERROR_SHAREHOLDING_COPY = '外資持股沒讀到，關掉再開一次會重讀'
 const EMPTY_SHAREHOLDING_COPY = '這一檔沒有外資持股資料'
 const EMPTY_VALUATION_COPY =
   '估值資料尚待券商更新（衍生性商品或冷門標的常見），目前暫無券商目標 / PER 分位 / 殖利率可呈現。'
-const PILLAR_LABEL_DEFAULT = '論述支柱'
 
 // Phase 6.4 R5: the shared first-value selectors live in numberSelection.js so
 // HoldingsTable and this drawer keep the same zero-sentinel-skip semantics.
@@ -555,37 +562,19 @@ function resolveDrawerPositionMetrics(detail, portfolioTotalValue, freshValuatio
 
 /**
  * @param {HoldingDetail} detail
- * @returns {string}
+ * @returns {boolean}
  */
-function resolveThesisText(detail) {
+function hasExplicitThesis(detail) {
   const explicit = normalizeText(detail?.thesis?.text)
-  if (explicit && !['主線仍在', '尚未整理', '未設定'].includes(explicit)) return explicit
-  return EMPTY_THESIS_COPY
-}
-
-/**
- * Map dossier pillar status (intact / wobbly / broken) → drawer chip status (ok / watch / risk).
- * @param {string | undefined} status
- * @returns {'ok' | 'watch' | 'risk'}
- */
-function mapPillarChipStatus(status) {
-  if (status === 'broken') return 'risk'
-  if (status === 'wobbly') return 'watch'
-  return 'ok'
+  return Boolean(explicit && !['主線仍在', '尚未整理', '未設定'].includes(explicit))
 }
 
 /**
  * @param {HoldingDetail} detail
- * @returns {Array<{ id: string, label: string, status: 'ok' | 'watch' | 'risk', note: string }>}
+ * @returns {string}
  */
-function resolvePillars(detail) {
-  const pillars = Array.isArray(detail?.thesis?.pillars) ? detail.thesis.pillars : []
-  return pillars.map((pillar, index) => ({
-    id: normalizeText(pillar?.id) || `pillar-${index}`,
-    label: normalizeText(pillar?.label) || PILLAR_LABEL_DEFAULT,
-    status: mapPillarChipStatus(normalizeText(pillar?.status)),
-    note: normalizeText(pillar?.trend) || '',
-  }))
+function resolveThesisText(detail) {
+  return hasExplicitThesis(detail) ? normalizeText(detail?.thesis?.text) : EMPTY_THESIS_COPY
 }
 
 /**
@@ -665,21 +654,30 @@ function resolveDrawerTargetPriceWithSource(detail, freshValuation = null) {
   }
 }
 
-/**
- * Convenience wrapper returning only the scalar value (back-compat — some
- * call-sites only need the price, not the source). Always prefer
- * `resolveDrawerTargetPriceWithSource` when downstream UX depends on which
- * source won.
- *
- * @param {HoldingDetail} detail
- * @param {{ data?: any } | null | undefined} freshValuation
- * @returns {number | null}
- */
-function resolveDrawerTargetPrice(detail, freshValuation = null) {
-  return resolveDrawerTargetPriceWithSource(detail, freshValuation).value
+function resolveEffectiveHistoricalPerBand(detail, liveFinancials = null) {
+  const dossierBand = detail?.valuation?.historicalPerBand || null
+  if (dossierBand) return dossierBand
+  if (
+    liveFinancials?.status !== 'ready' ||
+    !Array.isArray(liveFinancials.rows) ||
+    liveFinancials.rows.length === 0
+  ) {
+    return null
+  }
+  const valuationHistory = Array.isArray(detail?.valuation?.valuationHistory)
+    ? detail.valuation.valuationHistory
+    : []
+  if (valuationHistory.length === 0) return null
+  const epsTtm = computeEpsTTM(liveFinancials.rows, { now: new Date() })
+  if (epsTtm == null || epsTtm <= 0) return null
+  const band = computeHistoricalPerBand(detail?.code, {
+    perHistory: valuationHistory,
+    epsTTM: epsTtm,
+  })
+  return band?.method === 'historical-per-band' ? band : null
 }
 
-function resolveValuationCells(detail, freshValuation = null) {
+function resolveValuationCells(detail, freshValuation = null, overridePerBand = undefined) {
   const dossierValuation = detail?.valuation || {}
   const fresh = resolveFreshValuationData(freshValuation)
   // R10: removed orphaned `const targetConsensus = ...` that became unused
@@ -734,20 +732,31 @@ function resolveValuationCells(detail, freshValuation = null) {
     // G5: a broker-class target that is really a single source / low-coverage split average must not
     // wear the「券商均目標」consensus label in the detail pane either.
     const brokerConsensus = qualifiedConsensus || {}
-    const brokerLabel = brokerConsensus.isSingleSource
-      ? '單一來源'
-      : brokerConsensus.consensusQuality === 'sparse'
-        ? '低覆蓋均值'
-        : '券商均目標'
+    const brokerLabel =
+      targetConsensusLabel(qualifiedConsensus) ||
+      (brokerConsensus.isSingleSource
+        ? '單一來源'
+        : brokerConsensus.consensusQuality === 'sparse'
+          ? '低覆蓋均值'
+          : '券商均目標')
     const targetLabel =
       targetSource === 'manual'
         ? '個人目標價'
         : targetSource === 'thesis'
           ? '論述目標價'
           : brokerLabel
-    cells.push({ label: targetLabel, value: formatDrawerPrice(targetPrice) })
+    const isStatisticTarget =
+      targetSource === 'consensus' && qualifiedConsensus?.source === 'aggregate'
     cells.push({
-      label: '距目標價',
+      label: targetLabel,
+      value: isStatisticTarget
+        ? `$${formatStatisticNumber(targetPrice)}`
+        : formatDrawerPrice(targetPrice),
+    })
+    cells.push({
+      label: isStatisticTarget
+        ? `距${targetConsensusLabel(qualifiedConsensus).replace(/^機構/, '')}`
+        : '距目標價',
       value:
         roundedDistancePct == null
           ? '—'
@@ -756,7 +765,8 @@ function resolveValuationCells(detail, freshValuation = null) {
   }
 
   // Card 1 · 歷史 PER 分位 + 估值區間
-  const perBand = dossierValuation?.historicalPerBand
+  const perBand =
+    overridePerBand !== undefined ? overridePerBand : dossierValuation?.historicalPerBand
   if (perBand && perBand.midPoint != null && perBand.perMid != null) {
     const currentPe = toNullableNumber(dossierValuation.pe)
     // FinMind's daily TaiwanStockPER emits PER=0 for loss-making / zero-trailing-EPS stocks. A
@@ -828,7 +838,12 @@ function resolveValuationCells(detail, freshValuation = null) {
  *   usableBandCount: number,
  * }}
  */
-function resolveValuationNumberLineProps(detail, freshValuation = null, closeByDate = null) {
+function resolveValuationNumberLineProps(
+  detail,
+  freshValuation = null,
+  closeByDate = null,
+  overridePerBand = undefined
+) {
   const dossierValuation = detail?.valuation || {}
   const hasDayQuoteTag = detail?.position?.dayQuote && typeof detail.position.dayQuote === 'object'
   const effectivePrice = hasDayQuoteTag ? resolveDrawerEffectivePrice(detail, freshValuation) : null
@@ -851,18 +866,21 @@ function resolveValuationNumberLineProps(detail, freshValuation = null, closeByD
   } = resolveDrawerTargetPriceWithSource(detail, freshValuation)
   // G5 B4: the number-line broker label is a second consumer — quality-gate it too.
   const numberLineConsensus = qualifiedConsensus || {}
-  const brokerLabel = numberLineConsensus.isSingleSource
-    ? '單一來源'
-    : numberLineConsensus.consensusQuality === 'sparse'
-      ? '低覆蓋均值'
-      : '券商均目標'
+  const brokerLabel =
+    targetConsensusLabel(qualifiedConsensus) ||
+    (numberLineConsensus.isSingleSource
+      ? '單一來源'
+      : numberLineConsensus.consensusQuality === 'sparse'
+        ? '低覆蓋均值'
+        : '券商均目標')
   const targetLabel =
     targetSource === 'manual'
       ? '個人目標價'
       : targetSource === 'thesis'
         ? '論述目標價'
         : brokerLabel
-  const perBand = dossierValuation?.historicalPerBand || null
+  const perBand =
+    overridePerBand !== undefined ? overridePerBand : dossierValuation?.historicalPerBand || null
   let pbrBand = dossierValuation?.pbrBand || null
   let yieldBand = dossierValuation?.yieldBand || null
   if (
@@ -896,7 +914,7 @@ function resolveValuationNumberLineProps(detail, freshValuation = null, closeByD
     pbrBand,
     yieldBand,
     currentPrice,
-    targetPrice,
+    targetPrice: targetSource === 'consensus' ? null : targetPrice,
     targetLabel,
     usableBandCount,
   }
@@ -1528,25 +1546,6 @@ function DCell({ label, value, small = false }) {
   )
 }
 
-function Pillar({ label, status, note }) {
-  const map = {
-    ok: { symbol: '●', text: 'OK' },
-    watch: { symbol: '◐', text: 'WATCH' },
-    risk: { symbol: '◆', text: 'RISK' },
-  }
-  const meta = map[status] || map.ok
-  return (
-    <div className={`holding-drawer-pillar is-${status}`}>
-      <div className="holding-drawer-pillar-head">
-        <span className="holding-drawer-pillar-symbol">{meta.symbol}</span>
-        <span className="holding-drawer-section-caps">{label}</span>
-        <span className="holding-drawer-pillar-status">{meta.text}</span>
-      </div>
-      <div className="holding-drawer-pillar-note">{note}</div>
-    </div>
-  )
-}
-
 function FreshChip({ label, status, sub, testId }) {
   const text =
     status === 'unverified'
@@ -1797,6 +1796,8 @@ export default function HoldingDetailPane(props) {
     onClearFilters = null,
     thesisWriteEnabled = false,
     onOpenThesisEditor = null,
+    onUpdateTarget = null,
+    readOnly = false,
     newsEvents = null,
     emptyCopy = null,
     dailyReport = null,
@@ -1907,6 +1908,13 @@ export default function HoldingDetailPane(props) {
   const liveShareholding = useHoldingShareholding(
     open && !hasDossierShareholding ? detail?.code : null
   )
+  const hasDossierHistoricalPerBand = Boolean(detail?.valuation?.historicalPerBand)
+  const hasValuationHistory =
+    Array.isArray(detail?.valuation?.valuationHistory) &&
+    detail.valuation.valuationHistory.length > 0
+  const liveFinancials = useHoldingFinancials(
+    open && !hasDossierHistoricalPerBand && hasValuationHistory ? detail?.code : null
+  )
   // newsEvents is a plain array reference whose identity changes when the
   // canonical panels context rebuilds the upstream stream, so plain
   // dependency tracking is sufficient — no per-field signal needed.
@@ -1942,14 +1950,22 @@ export default function HoldingDetailPane(props) {
     ['price', '現價', `${formatDrawerPrice(metrics.price)}${stalePriceSuffix}`],
   ]
   // valuationState was fetched above the early-return so hook order is stable.
-  const valuationCells = resolveValuationCells(detail, valuationState)
+  const effectiveHistoricalPerBand = resolveEffectiveHistoricalPerBand(detail, liveFinancials)
+  const valuationCells = resolveValuationCells(detail, valuationState, effectiveHistoricalPerBand)
   const valuationNumberLineProps = resolveValuationNumberLineProps(
     detail,
     valuationState,
-    fiftyTwoWeek.range?.closeByDate
+    fiftyTwoWeek.range?.closeByDate,
+    effectiveHistoricalPerBand
   )
-  const drawerTargetPrice = resolveDrawerTargetPrice(detail, valuationState)
-  const pillars = resolvePillars(detail)
+  const drawerTargetInfo = resolveDrawerTargetPriceWithSource(detail, valuationState)
+  const hasTargetStatistic = Boolean(readTargetEligibility(detail?.targetDossier || {}).aggregate)
+  const drawerBarTargetPrice =
+    drawerTargetInfo.consensus?.source === 'aggregate'
+      ? null
+      : drawerTargetInfo.value != null && drawerTargetInfo.value > 0
+        ? drawerTargetInfo.value
+        : null
   const completenessChip = resolveCompletenessChip(detail)
   const freshnessView = resolveFreshnessChipView(detail)
   const recentMentions = resolveRecentMentions(detail)
@@ -2225,20 +2241,37 @@ export default function HoldingDetailPane(props) {
                 // labels (100% display error at the boundary). The valuation
                 // cell uses formatDrawerPrice (2 decimals < 10) so sub-1
                 // targets still surface there with proper precision.
-                targetPrice={
-                  drawerTargetPrice != null && drawerTargetPrice > 0 ? drawerTargetPrice : null
-                }
+                targetPrice={drawerBarTargetPrice}
                 low52w={fiftyTwoWeek.range?.low ?? null}
                 high52w={fiftyTwoWeek.range?.high ?? null}
                 rangeLabel={fiftyTwoWeek.range?.label ?? null}
+                rangeSampleCount={fiftyTwoWeek.range?.sampleCount ?? null}
               />
             </div>
           </DSection>
 
-          <DSection caps="買進論述">
+          <DSection caps="買進理由">
             <p className="holding-drawer-thesis-text" data-testid="holding-drawer-thesis-text">
               {resolveThesisText(detail)}
             </p>
+            {detail?.thesis?.expectation ? (
+              <div
+                className="holding-drawer-thesis-extra"
+                data-testid="holding-drawer-thesis-expectation"
+              >
+                <div className="caps">預期</div>
+                <p>{detail.thesis.expectation}</p>
+              </div>
+            ) : null}
+            {detail?.thesis?.invalidation ? (
+              <div
+                className="holding-drawer-thesis-extra"
+                data-testid="holding-drawer-thesis-invalidation"
+              >
+                <div className="caps">破壞條件</div>
+                <p>{detail.thesis.invalidation}</p>
+              </div>
+            ) : null}
             <button
               type="button"
               className="btn ghost holding-drawer-edit-thesis"
@@ -2246,30 +2279,8 @@ export default function HoldingDetailPane(props) {
               disabled={!canEditThesis}
               onClick={handleOpenThesisEditor}
             >
-              編輯論述 →
+              {hasExplicitThesis(detail) ? '編輯買進理由 →' : '去寫買進理由 →'}
             </button>
-          </DSection>
-
-          <DSection caps="論述支柱">
-            {pillars.length > 0 ? (
-              <div
-                className="holding-drawer-pillars-grid"
-                data-testid="holding-drawer-pillars-grid"
-              >
-                {pillars.map((pillar) => (
-                  <Pillar
-                    key={pillar.id}
-                    label={pillar.label}
-                    status={pillar.status}
-                    note={pillar.note}
-                  />
-                ))}
-              </div>
-            ) : (
-              <p className="holding-drawer-empty-copy" data-testid="holding-drawer-pillars-empty">
-                {EMPTY_PILLARS_COPY}
-              </p>
-            )}
           </DSection>
 
           <DSection caps="估值">
@@ -2291,6 +2302,13 @@ export default function HoldingDetailPane(props) {
                 asOf: null,
                 marketAsOf: null,
               }}
+              onConfirmPersonalTarget={
+                !readOnly &&
+                isViewModeEnabled('showPerStockDiff', viewMode) &&
+                typeof onUpdateTarget === 'function'
+                  ? (code, value) => onUpdateTarget(code, value, { confirmOrigin: true })
+                  : null
+              }
             />
             {valuationCells.length > 0 ? (
               <div
@@ -2302,7 +2320,8 @@ export default function HoldingDetailPane(props) {
                 ))}
               </div>
             ) : valuationNumberLineProps.usableBandCount < 2 &&
-              detail?.valuation?.targetPresence !== 'reference-only' ? (
+              detail?.valuation?.targetPresence !== 'reference-only' &&
+              !hasTargetStatistic ? (
               <p className="holding-drawer-empty-copy" data-testid="holding-drawer-valuation-empty">
                 {EMPTY_VALUATION_COPY}
               </p>
@@ -2401,7 +2420,7 @@ export default function HoldingDetailPane(props) {
             )}
           </DSection>
 
-          <DSection caps="近 7 日收盤提及">
+          <DSection caps="最近幾次收盤提及">
             {recentMentionsGate ? (
               <AccuracyGateBlock
                 reason={recentMentionsGate.reason}

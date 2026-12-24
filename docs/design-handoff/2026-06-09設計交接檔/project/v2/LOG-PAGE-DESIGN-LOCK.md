@@ -11,8 +11,12 @@
    - 後台紀錄只載入一部分時，標題改為「先看近期成交，更早紀錄尚未列入。」；不得保留「所有成交」的完整宣稱。
    - 後台紀錄完整但有日期不明時，標題改為「成交都在，部分日期待確認。」
    - 後台紀錄只載入一部分且同時有日期不明時，標題改為「先看近期成交，部分日期也待確認。」
-   - lead 固定保留「本機紀錄 + 後台 audit 合併」的資料來源 framing。
-   - Selector: `.trade-log-title`, `.trade-log-lead`
+   - lead 固定保留「交易日誌 + 後台 audit 合併」的資料來源 framing（2026-12-24 改；原文：「lead 固定保留『本機紀錄 + 後台 audit 合併』的資料來源 framing。」；因為 `me` 交易日誌已同步至主機，不再限於單一瀏覽器）。
+   - 單筆詳情與未列提示同步改口：不得寫死「這台裝置沒有這筆紀錄」或「不在這台裝置的日誌裡」，改為「交易日誌沒有這筆紀錄，內容來自後台稽核。」與「後台另有 N 筆成交不在交易日誌裡，沒有列出，也沒算進累積損益。」。
+   - 非擁有者組合（`portfolioId !== 'me'`）不稱「稽核紀錄沒有寫進伺服器」或「暫時讀不到」，改寫「這個組合的日誌只留在這台。」（2026-12-24 F3 補；與記成交完成頁一致）。
+   - 標題（`.trade-log-hero`）正下方顯示清單同步狀態 `[data-testid="lists-sync-notice"]`（文案與觀察股頁契約 5 相同；全部存好時不顯示；不得出現「衝突」「版本」「同步失敗」）。
+   - 同一批或跨裝置重複上傳造成五欄位（日期／代號／買賣／股數／價格）相同的多筆成交，標示 `[data-testid="trade-log-possible-duplicate"]`「可能重複」，不自動刪除。
+   - Selector: `.trade-log-title`, `.trade-log-lead`, `[data-testid="lists-sync-notice"]`
 
 2. **統計列維持四格**
    - 順序固定為「今年總筆數 / 本月 / 累積實現損益 / 後台同步」。
@@ -36,3 +40,6 @@
 
 任一條失守，`tests/design-fidelity/log.test.jsx` 或 `tests/e2e/logPanel.spec.mjs`
 必須紅燈，不能只靠人工看圖。
+
+6. **只看合計組合隱藏逐筆明細**
+   - `!isViewModeEnabled('showHoldingsRows', viewMode)`（`insider-compressed`）時，交易日誌保留 hero 與四格合計統計，不抓後台逐筆稽核、隱藏篩選與逐筆清單／詳情，改顯示 `trade-log-aggregate-only-notice`（「這個組合只看合計，不列逐筆個股交易明細。」）。

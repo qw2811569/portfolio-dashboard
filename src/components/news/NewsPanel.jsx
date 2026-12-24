@@ -14,6 +14,8 @@ import { InformationEventDrawer } from './InformationEventDrawer.jsx'
 import { ViewModeNotice } from './ViewModeNotice.jsx'
 import { useFinMindMaintenanceNotice } from '../../hooks/useFinMindMaintenanceNotice.js'
 import { FINMIND_MAINTENANCE_NEWS_NOTICE } from '../../lib/finmindMaintenanceNotice.js'
+import { collectPortfolioStockIdentities } from '../../lib/aggregateOnlyView.js'
+import { filterAggregateOnlyEvents } from '../../lib/eventUtils.js'
 import { getRelatedStockCode } from '../../lib/newsItemContract.js'
 
 export const __resetNewsFeedRequestCacheForTests = __resetNewsFeedRequestCacheForTestsInner
@@ -96,6 +98,10 @@ export function NewsAnalysisPanel({
   emptyCopyByCode = {},
   onLoadCoverage = null,
   holdingCodes = [],
+  holdings = [],
+  watchlist = [],
+  watchlistRows = [],
+  tradeLog = [],
   priceChangePctByCode = {},
   reportedNewsKeys = undefined,
   resolvedTradingDay = null,
@@ -104,6 +110,7 @@ export function NewsAnalysisPanel({
   viewMode = 'retail',
 }) {
   const complianceNote = getViewModeComplianceMessage(viewMode, operatingContext?.portfolioLabel)
+  const showHoldingsRows = isViewModeEnabled('showHoldingsRows', viewMode)
   const [informationView, setInformationView] = useState(readInitialInformationView)
   const [informationScope, setInformationScope] = useState(readInitialInformationScope)
   const [timelineLane, setTimelineLane] = useState('all')
@@ -124,6 +131,7 @@ export function NewsAnalysisPanel({
     typeof emptyCopyByCode === 'object' &&
     Object.keys(emptyCopyByCode).length > 0
   const shouldLoadCoverage =
+    showHoldingsRows &&
     Boolean(coverageCodesKey) &&
     !hasProvidedEmptyReasons &&
     (filteredEvents.length === 0 || informationScope.activeHoldingCode) &&
@@ -203,6 +211,30 @@ export function NewsAnalysisPanel({
 
   const [eventTrigger, setEventTrigger] = useState(null)
   const finmindMaintenance = useFinMindMaintenanceNotice()
+  const portfolioStockIdentities = useMemo(
+    () =>
+      collectPortfolioStockIdentities({
+        holdings,
+        holdingCodes,
+        watchlist: Array.isArray(watchlist) && watchlist.length > 0 ? watchlist : watchlistRows,
+        tradeLog,
+      }),
+    [holdingCodes, holdings, tradeLog, watchlist, watchlistRows]
+  )
+  const visibleFilteredEvents = useMemo(
+    () =>
+      showHoldingsRows
+        ? filteredEvents
+        : filterAggregateOnlyEvents(filteredEvents, portfolioStockIdentities),
+    [filteredEvents, portfolioStockIdentities, showHoldingsRows]
+  )
+  const visibleNewsEvents = useMemo(
+    () =>
+      showHoldingsRows
+        ? newsEvents
+        : filterAggregateOnlyEvents(newsEvents, portfolioStockIdentities),
+    [newsEvents, portfolioStockIdentities, showHoldingsRows]
+  )
 
   return h(
     'div',
@@ -223,8 +255,8 @@ export function NewsAnalysisPanel({
       setTimelineLane,
       timelineWindow,
       setTimelineWindow,
-      filteredEvents,
-      newsEvents,
+      filteredEvents: visibleFilteredEvents,
+      newsEvents: visibleNewsEvents,
       emptyCopyByCode: resolvedEmptyCopyByCode,
       holdingCodes,
       priceChangePctByCode,
@@ -235,14 +267,17 @@ export function NewsAnalysisPanel({
       activeHoldingCode: informationScope.activeHoldingCode,
       activeIndustry: informationScope.activeIndustry,
       onClearIndustryScope: clearIndustryScope,
-      onOpenEvent: (event, trigger) => {
-        setEventTrigger(trigger || document.activeElement)
-        setSelectedTimelineEvent(event)
-      },
+      onOpenEvent: showHoldingsRows
+        ? (event, trigger) => {
+            setEventTrigger(trigger || document.activeElement)
+            setSelectedTimelineEvent(event)
+          }
+        : () => {},
       onNavigateDaily,
+      viewMode,
     }),
     h(InformationEventDrawer, {
-      event: selectedTimelineEvent,
+      event: showHoldingsRows ? selectedTimelineEvent : null,
       returnFocus: eventTrigger,
       onClose: () => setSelectedTimelineEvent(null),
       onNavigateDaily,

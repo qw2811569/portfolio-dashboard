@@ -28,13 +28,14 @@ import { formatTaipeiClockHHMM, getTaipeiClock } from '../src/lib/datetime.js'
 import { valueHoldingsFromCloseSnapshot } from '../src/lib/closeSnapshotValuation.js'
 import { isSkippedClosePriceInstrument } from '../src/lib/instrumentTypes.js'
 import { resolveLastTradingDayKey } from '../src/lib/market.js'
-import { toNullableNumber } from '../src/lib/numericUtils.js'
+import { parseFormattedNumber, toNullableNumber } from '../src/lib/numericUtils.js'
 import { FIXED_NO_AI_COPY, isFixedFormatDailyReport } from '../src/lib/fixedClosingReport.js'
 import { renderFixedMarketNotePlainText } from '../src/lib/fixedMarketNote.js'
 import {
   formatUnitCostForText,
   getHoldingDisplayMetric,
   formatHoldingDisplayValue,
+  isInvalidQtyLike,
   isUnpricedAggregate,
 } from '../src/lib/holdingDisplayMetrics.js'
 
@@ -407,9 +408,11 @@ async function handler(req, res) {
         agg.retPct == null ? '—' : `${agg.retPct >= 0 ? '+' : ''}${agg.retPct.toFixed(2)}%`
       const noClose = priced.excluded.filter((item) => item.reason === 'no-close')
       const notCovered = priced.excluded.filter((item) => item.reason === 'not-covered')
+      const invalidQty = priced.excluded.filter((item) => item.reason === 'invalid-qty')
       const missingParts = [
         noClose.length > 0 ? `${noClose.length} 檔在截至日無收盤價未計入` : '',
         notCovered.length > 0 ? `${notCovered.length} 檔此來源不涵蓋未估值` : '',
+        invalidQty.length > 0 ? `${invalidQty.length} 檔股數讀不到未計入` : '',
         agg.missingCostCount > 0 ? `${agg.missingCostCount} 檔缺成本未計入損益／報酬` : '',
       ].filter(Boolean)
       const missingNote = missingParts.length > 0 ? `（另有 ${missingParts.join('；')}）` : ''
@@ -427,20 +430,27 @@ async function handler(req, res) {
       if (notCovered.length > 0) {
         html += `<p>以下 ${notCovered.length} 檔此來源不涵蓋（權證／指數／債券），市場日期未知，未估值：${notCovered.map(describeHoldingIdentity).join('、')}</p>`
       }
+      if (invalidQty.length > 0) {
+        html += `<p>以下 ${invalidQty.length} 檔股數讀不到，未計入：${invalidQty.map(describeHoldingIdentity).join('、')}</p>`
+      }
 
       html +=
         '<h2>持倉明細</h2><table><tr><th>名稱</th><th>類型</th><th>數量</th><th>成本</th><th>現價</th><th>市值</th><th>損益</th><th>報酬率</th></tr>'
       rows.forEach((holding) => {
         const m = getHoldingDisplayMetric(holding)
         // The row's own classification: two rows can share a code, so a lookup by code is wrong.
+        const qtyCell =
+          isInvalidQtyLike(holding) || holding.closeCoverage === 'invalid-qty'
+            ? '股數讀不到'
+            : `${holding.qty}股`
         const priceCell =
           holding.closeCoverage === 'not-covered'
             ? '此來源不涵蓋；市場日期未知'
-            : m.hasMissingPrice
+            : m.hasMissingPrice || holding.price == null
               ? '無收盤價'
               : holding.price
         const costCell = m.hasMissingCost ? '資料缺失' : formatUnitCostForText(holding.cost)
-        html += `<tr><td>${esc(holding.name)}(${esc(holding.code)})</td><td>${esc(holding.type)}</td><td>${holding.qty}股</td><td>${costCell}</td><td>${priceCell}</td><td>${money(m.value)}</td><td>${signed(m.pnl)}</td><td>${signed(m.pct, '%')}</td></tr>`
+        html += `<tr><td>${esc(holding.name)}(${esc(holding.code)})</td><td>${esc(holding.type)}</td><td>${qtyCell}</td><td>${costCell}</td><td>${priceCell}</td><td>${money(m.value)}</td><td>${signed(m.pnl)}</td><td>${signed(m.pct, '%')}</td></tr>`
       })
       html += '</table>'
 
@@ -471,8 +481,10 @@ async function handler(req, res) {
         const reasonCell = isSkippedClosePriceInstrument(item)
           ? '此來源不涵蓋；市場日期未知'
           : '無法證明資料截至日'
-        const cost = toNullableNumber(item?.cost)
-        html += `<tr><td>${describeHoldingIdentity(item)}</td><td>${esc(item?.type)}</td><td>${toNullableNumber(item?.qty) ?? '—'}股</td><td>${cost == null ? '資料缺失' : formatUnitCostForText(cost)}</td><td>${reasonCell}</td></tr>`
+        const parsedQty = isInvalidQtyLike(item) ? null : parseFormattedNumber(item?.qty)
+        const qtyCell = parsedQty != null ? `${parsedQty}股` : '股數讀不到'
+        const cost = parseFormattedNumber(item?.cost)
+        html += `<tr><td>${describeHoldingIdentity(item)}</td><td>${esc(item?.type)}</td><td>${qtyCell}</td><td>${cost == null ? '資料缺失' : formatUnitCostForText(cost)}</td><td>${reasonCell}</td></tr>`
       })
       html += '</table>'
     } else {

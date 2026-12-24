@@ -8,7 +8,11 @@
  * session would pass as current.
  */
 import { POST_CLOSE_SYNC_MINUTES } from '../constants.js'
-import { aggregateHoldingMetrics, isMissingPriceLike } from './holdingDisplayMetrics.js'
+import {
+  aggregateHoldingMetrics,
+  isInvalidQtyLike,
+  isMissingPriceLike,
+} from './holdingDisplayMetrics.js'
 import { formatAsOfMonthDay } from './asOfPresentation.js'
 import {
   formatTaipeiDate,
@@ -16,7 +20,7 @@ import {
   normalizeTradingDayKey,
   todayStorageDate,
 } from './datetime.js'
-import { toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
 
 function validTimestamp(value) {
   return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : ''
@@ -348,7 +352,8 @@ export function tagDayQuotes(holdings, cache, sync = null, clock = null) {
 }
 
 function isHeld(row) {
-  const qty = toNullableNumber(row?.qty)
+  if (isInvalidQtyLike(row)) return false
+  const qty = parseFormattedNumber(row?.qty)
   return qty != null && qty > 0
 }
 
@@ -367,7 +372,9 @@ function priceWithDayQuote(row) {
  * @param {unknown} rows
  */
 export function summarizeDayValuation(rows) {
-  const held = (Array.isArray(rows) ? rows : []).filter(isHeld)
+  const allRows = Array.isArray(rows) ? rows : []
+  const invalidQtyRows = allRows.filter(isInvalidQtyLike)
+  const held = allRows.filter(isHeld)
   const priced = []
   const leftOut = []
   let day = null
@@ -398,7 +405,7 @@ export function summarizeDayValuation(rows) {
     priced.push(quote ? priceWithDayQuote(row) : row)
     if (quote?.change == null || quote.price == null) continue
 
-    const qty = toNullableNumber(row.qty) ?? 0
+    const qty = parseFormattedNumber(row.qty) ?? 0
     const move = quote.change * qty
     todayCount += 1
     todayPnl += move
@@ -416,10 +423,13 @@ export function summarizeDayValuation(rows) {
   const aggregate = aggregateHoldingMetrics([
     ...priced,
     ...leftOut.map((row) => ({ ...row, price: null, integrityIssue: 'missing-price' })),
+    ...invalidQtyRows,
   ])
-  const nothingPriced = leftOut.length > 0 && !(aggregate.pricedValue > 0)
+  const nothingPriced =
+    (leftOut.length > 0 && !(aggregate.pricedValue > 0)) ||
+    (invalidQtyRows.length > 0 && priced.length === 0 && quotedCount === 0)
   // Cash has a value but no gain. On its own it must not turn an unknown P&L into 0.
-  const nothingQuoted = leftOut.length > 0 && quotedCount === 0
+  const nothingQuoted = (leftOut.length > 0 || invalidQtyRows.length > 0) && quotedCount === 0
   const hasToday = todayCount > 0
 
   return {
@@ -431,7 +441,9 @@ export function summarizeDayValuation(rows) {
     leftOut,
     missingPriceCount: leftOut.length,
     unpricedHoldings: leftOut,
-    hasIncompleteMetrics: leftOut.length > 0,
+    invalidQtyCount: invalidQtyRows.length,
+    invalidQtyHoldings: invalidQtyRows,
+    hasIncompleteMetrics: leftOut.length > 0 || invalidQtyRows.length > 0,
     isIntraday: quotedCount > 0 && intradayCount === quotedCount,
     totalValue: nothingPriced ? null : aggregate.pricedValue,
     totalPnl: nothingPriced || nothingQuoted ? null : aggregate.pnl,
@@ -440,7 +452,10 @@ export function summarizeDayValuation(rows) {
       day,
       expectedCount: quotableCount,
       coveredCount: todayCount,
-      isFullyCovered: quotableCount > 0 && todayCount === quotableCount,
+      invalidQtyCount: invalidQtyRows.length,
+      invalidQtyHoldings: invalidQtyRows,
+      isFullyCovered:
+        quotableCount > 0 && todayCount === quotableCount && invalidQtyRows.length === 0,
       todayTotalPnl: hasToday ? Math.round(todayPnl) : null,
       todayRetPct: hasToday && priorCloseValue > 0 ? (todayPnl / priorCloseValue) * 100 : null,
       todayTopContributor: topContributor,
@@ -481,7 +496,7 @@ export function buildQuoteDayReport(rows) {
         price,
         change,
         changePct: previousClose > 0 ? (change / previousClose) * 100 : null,
-        todayPnl: change * (toNullableNumber(row.qty) ?? 0),
+        todayPnl: change * (parseFormattedNumber(row.qty) ?? 0),
       }
     }),
   }
@@ -524,6 +539,14 @@ export function formatQuoteCoverage(coveredCount, expectedCount) {
 export function formatLeftOutNote(leftOutCount) {
   const count = toNullableNumber(leftOutCount)
   return count != null && count > 0 ? `${count} 檔沒有當天報價，沒算在裡面` : ''
+}
+
+/** 「1 檔股數讀不到，沒算在裡面」. Empty when every row has a valid qty. */
+export function formatInvalidQtyNote(invalidQtyCountOrHoldings) {
+  const count = Array.isArray(invalidQtyCountOrHoldings)
+    ? invalidQtyCountOrHoldings.length
+    : toNullableNumber(invalidQtyCountOrHoldings)
+  return count != null && count > 0 ? `${count} 檔股數讀不到，沒算在裡面` : ''
 }
 
 /**

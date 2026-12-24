@@ -17,6 +17,7 @@ import {
   handleCollectClose,
   loadPriorHoldingsEvidence,
   previousTradingDayKey,
+  rowMarketDate,
   sealHoldingsEvidenceForRun,
   taipeiDateKey,
   reconcileEvidenceWithStore,
@@ -564,7 +565,10 @@ describe('collectClosePrices · evidence first, then the union universe, then th
           activePortfolioIds: ['me', 'retired'],
           records: [
             ...tracked.records,
-            { portfolioId: 'retired', trackedStocks: [{ code: '1101', name: '台泥', type: '股票' }] },
+            {
+              portfolioId: 'retired',
+              trackedStocks: [{ code: '1101', name: '台泥', type: '股票' }],
+            },
           ],
         },
       }
@@ -579,22 +583,65 @@ describe('collectClosePrices · evidence first, then the union universe, then th
   it('Codex R14: a records source whose registry view matches but whose per-pid acquisition is missing, or shows a pid absent / malformed / read-error, is refused — a requested view is not proof of acquisition', async () => {
     const store = fakeEvidenceStore()
     const cases = [
-      ['no receipt at all', { ...tracked, acquisition: undefined }, 'no per-portfolio acquisition receipt'],
-      ['p2 absent', { ...tracked, acquisition: { me: { state: 'live' }, p2: { state: 'absent' } } }, 'acquisition not proven for p2 (absent)'],
-      ['me malformed behind a retired survivor', { ...tracked, acquisition: { me: { state: 'malformed' }, p2: { state: 'live' } } }, 'acquisition not proven for me (malformed)'],
-      ['p2 read-error', { ...tracked, acquisition: { me: { state: 'live' }, p2: { state: 'read-error' } } }, 'acquisition not proven for p2 (read-error)'],
+      [
+        'no receipt at all',
+        { ...tracked, acquisition: undefined },
+        'no per-portfolio acquisition receipt',
+      ],
+      [
+        'p2 absent',
+        { ...tracked, acquisition: { me: { state: 'live' }, p2: { state: 'absent' } } },
+        'acquisition not proven for p2 (absent)',
+      ],
+      [
+        'me malformed behind a retired survivor',
+        { ...tracked, acquisition: { me: { state: 'malformed' }, p2: { state: 'live' } } },
+        'acquisition not proven for me (malformed)',
+      ],
+      [
+        'p2 read-error',
+        { ...tracked, acquisition: { me: { state: 'live' }, p2: { state: 'read-error' } } },
+        'acquisition not proven for p2 (read-error)',
+      ],
       // Codex R16: the receipt's key set must EQUAL the strict registry — a receipt that also
       // names p3 was produced for a different acquisition, even if me / p2 look proven
-      ['a pid outside the registry (p3) in the receipt', { ...tracked, acquisition: { ...tracked.acquisition, p3: { state: 'live' } } }, "outside this run's strict registry: p3"],
+      [
+        'a pid outside the registry (p3) in the receipt',
+        { ...tracked, acquisition: { ...tracked.acquisition, p3: { state: 'live' } } },
+        "outside this run's strict registry: p3",
+      ],
       // Codex R18: keys must be CANONICAL before set-equal — a trimmed duplicate of a strict
       // id, a padded-only key and an empty key are refused; case is a different id
-      ['trim-collision: me and " me "', { ...tracked, acquisition: { ...tracked.acquisition, ' me ': { state: 'read-error' } } }, 'acquisition receipt key(s) not canonical: " me "'],
-      ['padded-only key', { ...tracked, acquisition: { ' me ': { state: 'live' }, p2: { state: 'confirmed-empty' } } }, 'not canonical: " me "'],
-      ['empty key', { ...tracked, acquisition: { ...tracked.acquisition, '': { state: 'live' } } }, 'not canonical: ""'],
-      ['uppercase is a foreign id', { ...tracked, acquisition: { ME: { state: 'live' }, p2: { state: 'confirmed-empty' } } }, "outside this run's strict registry: ME"],
+      [
+        'trim-collision: me and " me "',
+        { ...tracked, acquisition: { ...tracked.acquisition, ' me ': { state: 'read-error' } } },
+        'acquisition receipt key(s) not canonical: " me "',
+      ],
+      [
+        'padded-only key',
+        {
+          ...tracked,
+          acquisition: { ' me ': { state: 'live' }, p2: { state: 'confirmed-empty' } },
+        },
+        'not canonical: " me "',
+      ],
+      [
+        'empty key',
+        { ...tracked, acquisition: { ...tracked.acquisition, '': { state: 'live' } } },
+        'not canonical: ""',
+      ],
+      [
+        'uppercase is a foreign id',
+        { ...tracked, acquisition: { ME: { state: 'live' }, p2: { state: 'confirmed-empty' } } },
+        "outside this run's strict registry: ME",
+      ],
     ]
     for (const [label, trackedResult, why] of cases) {
-      const options = baseOptions(store, { me: [{ code: '2330', qty: 1 }], p2: [{ code: '2317', qty: 1 }] }, { trackedResult })
+      const options = baseOptions(
+        store,
+        { me: [{ code: '2330', qty: 1 }], p2: [{ code: '2317', qty: 1 }] },
+        { trackedResult }
+      )
       options.loadActivePortfolioIdsImpl = vi.fn(async () => ['me', 'p2'])
       await expect(collectClosePrices(options), label).rejects.toMatchObject({
         reason: 'universe_source_unreadable',
@@ -625,21 +672,31 @@ describe('collectClosePrices · evidence first, then the union universe, then th
 
   it('Codex R18: a receipt without a string state is refused AND the summary still names the pid as `unknown` — through collectClosePrices and through the handler JSON', async () => {
     const store = fakeEvidenceStore()
-    const options = baseOptions(store, { me: [{ code: '2330', qty: 1 }] }, {
-      trackedResult: { ...trackedFor(['me']), acquisition: { me: {} } },
-    })
+    const options = baseOptions(
+      store,
+      { me: [{ code: '2330', qty: 1 }] },
+      {
+        trackedResult: { ...trackedFor(['me']), acquisition: { me: {} } },
+      }
+    )
     options.loadActivePortfolioIdsImpl = vi.fn(async () => ['me'])
     await expect(collectClosePrices(options)).rejects.toMatchObject({
       reason: 'universe_source_unreadable',
       summary: {
         trackedAcquisition: { me: 'unknown' },
-        trackedSource: { why: expect.stringContaining('acquisition not proven for me (no receipt)') },
+        trackedSource: {
+          why: expect.stringContaining('acquisition not proven for me (no receipt)'),
+        },
       },
     })
     expect(options.runCollector).not.toHaveBeenCalled()
     // on the wire: `undefined` would have dropped the pid from the JSON summary
     process.env.CRON_SECRET = 'secret'
-    const req = { method: 'POST', headers: { authorization: 'Bearer secret', host: '127.0.0.1:3000' }, url: '/api/cron/collect-close' }
+    const req = {
+      method: 'POST',
+      headers: { authorization: 'Bearer secret', host: '127.0.0.1:3000' },
+      url: '/api/cron/collect-close',
+    }
     const res = {
       statusCode: 0,
       headers: {},
@@ -720,15 +777,28 @@ describe('collectClosePrices · evidence first, then the union universe, then th
     dressed.loadActivePortfolioIdsImpl = vi.fn(async () => [])
     await expect(collectClosePrices(dressed)).rejects.toMatchObject({
       reason: 'universe_source_unreadable',
-      summary: { trackedSource: { source: 'seedData-fallback', why: expect.stringContaining('seedData') } },
+      summary: {
+        trackedSource: { source: 'seedData-fallback', why: expect.stringContaining('seedData') },
+      },
     })
     // a pid-less source that is not the legacy global blob is refused too
-    const unknown = baseOptions(store, {}, { trackedResult: { source: 'unit-test', trackedStocks: [{ code: '2330', name: '台積電', type: '股票' }] } })
+    const unknown = baseOptions(
+      store,
+      {},
+      {
+        trackedResult: {
+          source: 'unit-test',
+          trackedStocks: [{ code: '2330', name: '台積電', type: '股票' }],
+        },
+      }
+    )
     unknown.loadActivePortfolioIdsImpl = vi.fn(async () => [])
-    await expect(collectClosePrices(unknown)).rejects.toMatchObject({ reason: 'universe_source_unreadable' })
+    await expect(collectClosePrices(unknown)).rejects.toMatchObject({
+      reason: 'universe_source_unreadable',
+    })
     // and the real loader is asked with the strict ids and without the seedData fallback
     const asked = baseOptions(store, { me: [{ code: '2330', qty: 1 }] }, { trackedResult: null })
-    asked.loadTrackedStocksImpl = vi.fn(async () => (trackedFor(['me'])))
+    asked.loadTrackedStocksImpl = vi.fn(async () => trackedFor(['me']))
     asked.loadActivePortfolioIdsImpl = vi.fn(async () => ['me'])
     await collectClosePrices(asked)
     expect(asked.loadTrackedStocksImpl.mock.calls[0][0]).toMatchObject({
@@ -867,30 +937,45 @@ describe('collectClosePrices · fail closed when the universe is unknowable (HPI
     expect(options.writeSnapshotCreateOnly).not.toHaveBeenCalled()
   })
 
-  it('Codex R4: a single batch whose rows carry two market dates is refused row by row — nothing written', async () => {
+  it('HA 12/24: a single batch with 1 of 2 rows off-date (exactly half) strips the off-date row into noDataSkipCodes and writes 1 price', async () => {
     const store = fakeEvidenceStore()
-    const options = baseOptions(store, {
-      me: [
-        { code: '2330', qty: 1 },
-        { code: '2454', qty: 1 },
-      ],
-    })
-    // the Python collector returns each code's LATEST row in a 14-day window: 2454's
-    // latest is yesterday; the batch date / asOf still say today
+    const infoLog = vi.fn()
+    const options = baseOptions(
+      store,
+      {
+        me: [
+          { code: '2330', qty: 1 },
+          { code: '2454', qty: 1 },
+        ],
+      },
+      { logger: { info: infoLog, warn() {}, error() {} } }
+    )
+    // HA 12/24 02:00 rule change (supersedes Codex R4 single-batch whole-reject):
+    // when at most half of codes.length are not on-date, drop stale rows from `prices`,
+    // record them in `meta.noDataSkipCodes`, and write the valid on-date rows.
     options.runCollector = vi.fn(async (codes) => {
       const payload = pricePayload(codes)
       payload.prices['2454'].ts = `${T_MINUS_1}T13:30:00+08:00`
       return payload
     })
-    await expect(collectClosePrices(options)).rejects.toMatchObject({
-      reason: 'economic_date_mismatch',
-      summary: {
-        degradedReason: 'economic_date_mismatch',
-        date: T,
-        offDateRows: [{ code: '2454', ts: `${T_MINUS_1}T13:30:00+08:00`, marketDate: T_MINUS_1 }],
-      },
+    const summary = await collectClosePrices(options)
+    expect(summary).toMatchObject({
+      status: 'ok',
+      priceCount: 1,
+      noDataSkips: 1,
+      noDataSkipCodes: ['2454'],
     })
-    expect(options.writeSnapshotCreateOnly).not.toHaveBeenCalled()
+    expect(options.writeSnapshotCreateOnly).toHaveBeenCalledTimes(1)
+    const [writtenDate, writtenPayload] = options.writeSnapshotCreateOnly.mock.calls[0]
+    expect(writtenDate).toBe(T)
+    expect(Object.keys(writtenPayload.prices)).toEqual(['2330'])
+    expect(writtenPayload.prices['2454']).toBeUndefined()
+    expect(writtenPayload.meta.priceCount).toBe(1)
+    expect(writtenPayload.meta.noDataSkips).toBe(1)
+    expect(writtenPayload.meta.noDataSkipCodes).toEqual(['2454'])
+    const logged = infoLog.mock.calls.map((args) => args.join(' ')).join('\n')
+    expect(logged).toContain('1 檔今天沒有收盤價')
+    expect(logged).not.toContain('2454')
   })
 
   it('Codex R4: two batches from different market days are not washed to the largest asOf — nothing written', async () => {
@@ -1041,7 +1126,9 @@ describe('collectClosePrices · evidence(t) is read back from the store (HPI §2
       await expect(collectClosePrices(options)).rejects.toMatchObject({
         reason: 'universe_source_unreadable',
         summary: {
-          evidenceReadbackMismatch: [expect.objectContaining({ portfolioId: 'me', reason: expectReason })],
+          evidenceReadbackMismatch: [
+            expect.objectContaining({ portfolioId: 'me', reason: expectReason }),
+          ],
         },
       })
       expect(options.runCollector).not.toHaveBeenCalled()
@@ -1076,12 +1163,20 @@ describe('collectClosePrices · evidence(t) is read back from the store (HPI §2
     expect(notifyAlertImpl).not.toHaveBeenCalled()
     expect(options.runCollector).not.toHaveBeenCalled()
     // positive control: with a faithful readback the same conflict alerts exactly once, before pricing
-    const ok = baseOptions(store, { me: [{ code: '2330', qty: 999 }] }, { notifyAlertImpl: vi.fn(async () => {}) })
+    const ok = baseOptions(
+      store,
+      { me: [{ code: '2330', qty: 999 }] },
+      { notifyAlertImpl: vi.fn(async () => {}) }
+    )
     setRegistry(ok, ['me'])
     await collectClosePrices(ok)
     expect(ok.notifyAlertImpl).toHaveBeenCalledTimes(1)
-    expect(ok.notifyAlertImpl.mock.calls[0][0].dedupeKey).toBe(`collect-close-evidence-conflict-${T}`)
-    expect(ok.notifyAlertImpl.mock.invocationCallOrder[0]).toBeLessThan(ok.runCollector.mock.invocationCallOrder[0])
+    expect(ok.notifyAlertImpl.mock.calls[0][0].dedupeKey).toBe(
+      `collect-close-evidence-conflict-${T}`
+    )
+    expect(ok.notifyAlertImpl.mock.invocationCallOrder[0]).toBeLessThan(
+      ok.runCollector.mock.invocationCallOrder[0]
+    )
   })
 
   it('reconcileEvidenceWithStore: rows-bearing receipts must match the store; row-less receipts take the store seal', () => {
@@ -1091,7 +1186,12 @@ describe('collectClosePrices · evidence(t) is read back from the store (HPI §2
     ])
     const { results, mismatched } = reconcileEvidenceWithStore(
       [
-        { portfolioId: 'me', outcome: 'sealed', rows: [{ code: '2330', qty: '1' }], sourceRecordHash: 'h-me' },
+        {
+          portfolioId: 'me',
+          outcome: 'sealed',
+          rows: [{ code: '2330', qty: '1' }],
+          sourceRecordHash: 'h-me',
+        },
         { portfolioId: 'p2', outcome: 'holdings_unavailable' },
         { portfolioId: 'p3', outcome: 'holdings_unavailable' },
       ],
@@ -1473,5 +1573,499 @@ describe('handleCollectClose · forwards the resolved origin and the evidence se
     expect(runCollector).not.toHaveBeenCalled()
     const keys = notifyAlertImpl.mock.calls.map(([alert]) => alert.dedupeKey)
     expect(keys.some((k) => String(k).startsWith('collect-close-evidence-conflict-'))).toBe(false)
+  })
+})
+
+describe('collectClosePrices · suspended / off-date close rows (HA 12/24)', () => {
+  const CODES_20 = [
+    '2330',
+    '2317',
+    '2454',
+    '2308',
+    '2881',
+    '2882',
+    '2891',
+    '2412',
+    '3711',
+    '2303',
+    '2002',
+    '1301',
+    '1303',
+    '1216',
+    '2207',
+    '2382',
+    '2357',
+    '3008',
+    '2603',
+    '0050',
+  ]
+
+  function universeOptions(store, codes, extra = {}) {
+    const trackedStocks = codes.map((code) => ({ code, name: `Stock${code}`, type: '股票' }))
+    const holdings = codes.map((code) => ({ code, qty: 1 }))
+    return baseOptions(
+      store,
+      { me: holdings },
+      {
+        loadActivePortfolioIdsImpl: vi.fn(async () => ['me']),
+        trackedResult: {
+          source: 'unit-test',
+          activePortfolioIds: ['me'],
+          acquisition: { me: { state: 'live' } },
+          records: [{ portfolioId: 'me', trackedStocks }],
+        },
+        ...extra,
+      }
+    )
+  }
+
+  it('20 codes with 1 suspended (off-date) writes 19 prices, puts the code in noDataSkipCodes, logs count only, and succeeds via handler', async () => {
+    const store = fakeEvidenceStore()
+    const infoLog = vi.fn()
+    const options = universeOptions(store, CODES_20, {
+      logger: { info: infoLog, warn() {}, error() {} },
+      runCollector: vi.fn(async (codes) => {
+        const payload = pricePayload(codes)
+        payload.prices['2454'].ts = `${T_MINUS_1}T13:30:00+08:00`
+        return payload
+      }),
+    })
+    const summary = await collectClosePrices(options)
+    expect(summary).toMatchObject({
+      status: 'ok',
+      priceCount: 19,
+      noDataSkips: 1,
+      noDataSkipCodes: ['2454'],
+    })
+    expect(options.writeSnapshotCreateOnly).toHaveBeenCalledTimes(1)
+    const written = options.writeSnapshotCreateOnly.mock.calls[0][1]
+    expect(Object.keys(written.prices)).toHaveLength(19)
+    expect(written.prices['2454']).toBeUndefined()
+    expect(written.meta.priceCount).toBe(19)
+    expect(written.meta.noDataSkips).toBe(1)
+    expect(written.meta.noDataSkipCodes).toEqual(['2454'])
+    const logged = infoLog.mock.calls.map((args) => args.join(' ')).join('\n')
+    expect(logged).toContain('1 檔今天沒有收盤價')
+    expect(logged).not.toContain('2454')
+
+    process.env.CRON_SECRET = 'secret'
+    const handlerStore = fakeEvidenceStore()
+    const markCronSuccessImpl = vi.fn(async () => {})
+    const markCronFailureImpl = vi.fn(async () => {})
+    const req = {
+      method: 'POST',
+      headers: { authorization: 'Bearer secret', host: '127.0.0.1:3000' },
+      url: '/api/cron/collect-close',
+    }
+    const res = {
+      statusCode: 0,
+      headers: {},
+      setHeader(k, v) {
+        this.headers[k] = v
+      },
+      status(code) {
+        this.statusCode = code
+        return this
+      },
+      json(payload) {
+        this.payload = payload
+        return this
+      },
+      end() {},
+    }
+    const trackedStocks = CODES_20.map((code) => ({ code, name: `Stock${code}`, type: '股票' }))
+    await handleCollectClose(req, res, {
+      trackedResult: {
+        source: 'unit-test',
+        activePortfolioIds: ['me'],
+        acquisition: { me: { state: 'live' } },
+        records: [{ portfolioId: 'me', trackedStocks }],
+      },
+      runCollector: vi.fn(async (codes) => {
+        const payload = pricePayload(codes)
+        payload.prices['2454'].ts = `${T_MINUS_1}T13:30:00+08:00`
+        return payload
+      }),
+      writeSnapshotCreateOnly: vi.fn(async (_date, payload) => ({
+        outcome: 'sealed',
+        sourceRecordHash: hashRecord(payload),
+      })),
+      pruneSnapshots: async () => ({ deleted: [] }),
+      now: NOW,
+      loadActivePortfolioIds: async () => ['me'],
+      loadPortfolioHoldings: async () => CODES_20.map((code) => ({ code, qty: 1 })),
+      sealEvidence: handlerStore.sealEvidenceImpl,
+      readEvidence: handlerStore.readEvidenceImpl,
+      markCronSuccessImpl,
+      markCronFailureImpl,
+      notifyAlertImpl: vi.fn(async () => ({ ok: true })),
+      logger: { info() {}, warn() {}, error() {} },
+    })
+    delete process.env.CRON_SECRET
+    expect(res.statusCode).toBe(200)
+    expect(res.payload).toMatchObject({ status: 'ok', priceCount: 19, noDataSkips: 1 })
+    expect(markCronSuccessImpl).toHaveBeenCalledTimes(1)
+    expect(markCronFailureImpl).not.toHaveBeenCalled()
+  })
+
+  it('20 codes with 10 off-date (exact half) still writes 10 prices', async () => {
+    const store = fakeEvidenceStore()
+    const offCodes = CODES_20.slice(10)
+    const options = universeOptions(store, CODES_20, {
+      runCollector: vi.fn(async (codes) => {
+        const payload = pricePayload(codes)
+        for (const code of offCodes) payload.prices[code].ts = `${T_MINUS_1}T13:30:00+08:00`
+        return payload
+      }),
+    })
+    const summary = await collectClosePrices(options)
+    expect(summary.status).toBe('ok')
+    expect(summary.priceCount).toBe(10)
+    expect(summary.noDataSkips).toBe(10)
+    expect([...summary.noDataSkipCodes].sort()).toEqual([...offCodes].sort())
+    expect(options.writeSnapshotCreateOnly).toHaveBeenCalledTimes(1)
+    const written = options.writeSnapshotCreateOnly.mock.calls[0][1]
+    expect(Object.keys(written.prices)).toHaveLength(10)
+  })
+
+  it('20 codes with 11 off-date (> half) rejects with economic_date_mismatch and writes nothing', async () => {
+    const store = fakeEvidenceStore()
+    const offCodes = CODES_20.slice(9)
+    const options = universeOptions(store, CODES_20, {
+      runCollector: vi.fn(async (codes) => {
+        const payload = pricePayload(codes)
+        for (const code of offCodes) payload.prices[code].ts = `${T_MINUS_1}T13:30:00+08:00`
+        return payload
+      }),
+    })
+    await expect(collectClosePrices(options)).rejects.toMatchObject({
+      reason: 'economic_date_mismatch',
+      summary: { degradedReason: 'economic_date_mismatch' },
+    })
+    expect(options.writeSnapshotCreateOnly).not.toHaveBeenCalled()
+  })
+
+  it('20 codes with 8 off-date + 3 pre-existing noDataSkips (11/20 not today) rejects with economic_date_mismatch', async () => {
+    const store = fakeEvidenceStore()
+    const preSkip = CODES_20.slice(0, 3)
+    const offCodes = CODES_20.slice(3, 11)
+    const okCodes = CODES_20.slice(11)
+    const options = universeOptions(store, CODES_20, {
+      runCollector: vi.fn(async () => {
+        const payload = pricePayload([...offCodes, ...okCodes])
+        payload.errors = preSkip.map((code) => ({
+          code,
+          stage: 'kbars',
+          reason: 'no_data',
+          message: 'no data',
+        }))
+        for (const code of offCodes) payload.prices[code].ts = `${T_MINUS_1}T13:30:00+08:00`
+        return payload
+      }),
+    })
+    await expect(collectClosePrices(options)).rejects.toMatchObject({
+      reason: 'economic_date_mismatch',
+      summary: { degradedReason: 'economic_date_mismatch' },
+    })
+    expect(options.writeSnapshotCreateOnly).not.toHaveBeenCalled()
+  })
+
+  it('1 holding and it is suspended (off-date) rejects with economic_date_mismatch and writes nothing', async () => {
+    const store = fakeEvidenceStore()
+    const options = universeOptions(store, ['2330'], {
+      runCollector: vi.fn(async (codes) => {
+        const payload = pricePayload(codes)
+        payload.prices['2330'].ts = `${T_MINUS_1}T13:30:00+08:00`
+        return payload
+      }),
+    })
+    await expect(collectClosePrices(options)).rejects.toMatchObject({
+      reason: 'economic_date_mismatch',
+      summary: { degradedReason: 'economic_date_mismatch' },
+    })
+    expect(options.writeSnapshotCreateOnly).not.toHaveBeenCalled()
+  })
+
+  it('suspended stock already in noDataSkipCodes is deduplicated (count stays 1)', async () => {
+    const store = fakeEvidenceStore()
+    const options = universeOptions(store, CODES_20, {
+      runCollector: vi.fn(async (codes) => {
+        const payload = pricePayload(codes)
+        payload.errors = [{ code: '2454', stage: 'kbars', reason: 'no_data', message: 'no data' }]
+        payload.prices['2454'].ts = `${T_MINUS_1}T13:30:00+08:00`
+        return payload
+      }),
+    })
+    const summary = await collectClosePrices(options)
+    expect(summary).toMatchObject({
+      status: 'ok',
+      priceCount: 19,
+      noDataSkips: 1,
+      noDataSkipCodes: ['2454'],
+    })
+    const written = options.writeSnapshotCreateOnly.mock.calls[0][1]
+    expect(written.meta.noDataSkips).toBe(1)
+    expect(written.meta.noDataSkipCodes).toEqual(['2454'])
+  })
+
+  it('malformed row carrying an off-date ts still rejects as collector_bug with zero writes', async () => {
+    const store = fakeEvidenceStore()
+    const options = universeOptions(store, ['2330', '2454'], {
+      runCollector: vi.fn(async () => ({
+        date: T,
+        asOf: `${T}T13:30:00+08:00`,
+        prices: {
+          2330: { close: 100, ts: `${T}T13:30:00+08:00`, exchange: 'TSE' },
+          2454: { close: Number.NaN, ts: `${T_MINUS_1}T13:30:00+08:00`, exchange: 'TSE' },
+        },
+        errors: [],
+      })),
+    })
+    await expect(collectClosePrices(options)).rejects.toMatchObject({
+      reason: COLLECTOR_BUG,
+      summary: { degradedReason: COLLECTOR_BUG },
+    })
+    expect(options.writeSnapshotCreateOnly).not.toHaveBeenCalled()
+  })
+
+  it('excludes skippedNonEquity instruments from the over-half denominator', async () => {
+    const warrants = Array.from({ length: 10 }, (_, i) => ({
+      code: `70520${i}`,
+      name: `Warrant${i}`,
+      type: '權證',
+    }))
+
+    // 2 equities + 10 warrants, 1 equity missing -> 1/2 (exact half) writes 1 price
+    const storeHalf = fakeEvidenceStore()
+    const halfOptions = baseOptions(
+      storeHalf,
+      {
+        me: [
+          { code: '2330', qty: 1 },
+          { code: '2454', qty: 1 },
+        ],
+      },
+      {
+        loadActivePortfolioIdsImpl: vi.fn(async () => ['me']),
+        trackedResult: {
+          source: 'unit-test',
+          activePortfolioIds: ['me'],
+          acquisition: { me: { state: 'live' } },
+          records: [
+            {
+              portfolioId: 'me',
+              trackedStocks: [
+                { code: '2330', name: 'Stock2330', type: '股票' },
+                { code: '2454', name: 'Stock2454', type: '股票' },
+                ...warrants,
+              ],
+            },
+          ],
+        },
+        runCollector: vi.fn(async () => {
+          const payload = pricePayload(['2330'])
+          payload.errors = [{ code: '2454', stage: 'kbars', reason: 'no_data', message: 'none' }]
+          return payload
+        }),
+      }
+    )
+    const halfSummary = await collectClosePrices(halfOptions)
+    expect(halfSummary).toMatchObject({
+      status: 'ok',
+      skippedNonEquity: 10,
+      total: 2,
+      priceCount: 1,
+    })
+    expect(halfOptions.writeSnapshotCreateOnly).toHaveBeenCalledTimes(1)
+
+    // 3 equities + 10 warrants, 2 equities missing -> 2/3 (> half, not 2/13) rejects
+    const storeOver = fakeEvidenceStore()
+    const overOptions = baseOptions(
+      storeOver,
+      {
+        me: [
+          { code: '2330', qty: 1 },
+          { code: '2454', qty: 1 },
+          { code: '2317', qty: 1 },
+        ],
+      },
+      {
+        loadActivePortfolioIdsImpl: vi.fn(async () => ['me']),
+        trackedResult: {
+          source: 'unit-test',
+          activePortfolioIds: ['me'],
+          acquisition: { me: { state: 'live' } },
+          records: [
+            {
+              portfolioId: 'me',
+              trackedStocks: [
+                { code: '2330', name: 'Stock2330', type: '股票' },
+                { code: '2454', name: 'Stock2454', type: '股票' },
+                { code: '2317', name: 'Stock2317', type: '股票' },
+                ...warrants,
+              ],
+            },
+          ],
+        },
+        runCollector: vi.fn(async () => {
+          const payload = pricePayload(['2330'])
+          payload.errors = [
+            { code: '2454', stage: 'kbars', reason: 'no_data', message: 'none' },
+            { code: '2317', stage: 'kbars', reason: 'no_data', message: 'none' },
+          ]
+          return payload
+        }),
+      }
+    )
+    await expect(collectClosePrices(overOptions)).rejects.toMatchObject({
+      reason: 'too_many_missing_prices',
+      summary: { degradedReason: 'too_many_missing_prices' },
+    })
+    expect(overOptions.writeSnapshotCreateOnly).not.toHaveBeenCalled()
+  })
+
+  it('over-half rejections omit stock codes from both error.message and error.summary', async () => {
+    const offCodes = CODES_20.slice(9)
+    const storeOff = fakeEvidenceStore()
+    const offOptions = universeOptions(storeOff, CODES_20, {
+      runCollector: vi.fn(async (codes) => {
+        const payload = pricePayload(codes)
+        for (const code of offCodes) payload.prices[code].ts = `${T_MINUS_1}T13:30:00+08:00`
+        return payload
+      }),
+    })
+    let offErr = null
+    try {
+      await collectClosePrices(offOptions)
+    } catch (error) {
+      offErr = error
+    }
+    expect(offErr?.reason).toBe('economic_date_mismatch')
+    const offText = `${offErr?.message}\n${JSON.stringify(offErr?.summary)}`
+    for (const code of CODES_20) expect(offText).not.toContain(code)
+
+    const storeMissing = fakeEvidenceStore()
+    const missingOptions = universeOptions(storeMissing, CODES_20, {
+      runCollector: vi.fn(async () => {
+        const payload = pricePayload(CODES_20.slice(0, 9))
+        payload.errors = offCodes.map((code) => ({
+          code,
+          stage: 'kbars',
+          reason: 'no_data',
+          message: 'none',
+        }))
+        return payload
+      }),
+    })
+    let missingErr = null
+    try {
+      await collectClosePrices(missingOptions)
+    } catch (error) {
+      missingErr = error
+    }
+    expect(missingErr?.reason).toBe('too_many_missing_prices')
+    const missingText = `${missingErr?.message}\n${JSON.stringify(missingErr?.summary)}`
+    for (const code of CODES_20) expect(missingText).not.toContain(code)
+  })
+
+  it('rowMarketDate classifies timestamps by Asia/Taipei calendar day across UTC midnight', async () => {
+    expect(rowMarketDate('2026-09-08T15:59:59.000Z')).toBe('2026-09-08')
+    expect(rowMarketDate('2026-09-08T16:00:00.000Z')).toBe('2026-09-09')
+    expect(rowMarketDate('2026-09-08T16:30:00.000Z')).toBe('2026-09-09')
+    expect(rowMarketDate('2026-09-09T15:59:59.000Z')).toBe('2026-09-09')
+    expect(rowMarketDate('2026-09-09T16:30:00.000Z')).toBe('2026-09-10')
+
+    const store = fakeEvidenceStore()
+    const options = universeOptions(store, ['2330', '2317', '2454'], {
+      runCollector: vi.fn(async (codes) => {
+        const payload = pricePayload(codes)
+        // UTC 2026-09-08 16:30 is already Taipei 2026-09-09 00:30 -> must stay on-date.
+        payload.prices['2330'].ts = '2026-09-08T16:30:00.000Z'
+        // UTC 2026-09-09 16:30 is already Taipei 2026-09-10 00:30 -> must be stripped as off-date.
+        payload.prices['2454'].ts = '2026-09-09T16:30:00.000Z'
+        return payload
+      }),
+    })
+    const summary = await collectClosePrices(options)
+    expect(summary).toMatchObject({
+      status: 'ok',
+      priceCount: 2,
+      noDataSkips: 1,
+      noDataSkipCodes: ['2454'],
+    })
+    const written = options.writeSnapshotCreateOnly.mock.calls[0][1]
+    expect(Object.keys(written.prices).sort()).toEqual(['2317', '2330'])
+    expect(written.prices['2454']).toBeUndefined()
+  })
+
+  it('handleCollectClose logs only reason and counts on failure (no raw error objects or stock codes)', async () => {
+    const offCodes = CODES_20.slice(9)
+    const errorLog = vi.fn()
+    const store = fakeEvidenceStore()
+    process.env.CRON_SECRET = 'secret'
+    const req = {
+      method: 'POST',
+      headers: { authorization: 'Bearer secret', host: '127.0.0.1:3000' },
+      url: '/api/cron/collect-close',
+    }
+    const res = {
+      statusCode: 0,
+      headers: {},
+      setHeader(k, v) {
+        this.headers[k] = v
+      },
+      status(code) {
+        this.statusCode = code
+        return this
+      },
+      json(payload) {
+        this.payload = payload
+        return this
+      },
+      end() {},
+    }
+    try {
+      await handleCollectClose(req, res, {
+        now: NOW,
+        trackedResult: {
+          source: 'unit-test',
+          activePortfolioIds: ['me'],
+          acquisition: { me: { state: 'live' } },
+          records: [
+            {
+              portfolioId: 'me',
+              trackedStocks: CODES_20.map((code) => ({ code, name: `Stock${code}`, type: '股票' })),
+            },
+          ],
+        },
+        loadActivePortfolioIds: async () => ['me'],
+        loadPortfolioHoldings: async () => CODES_20.map((code) => ({ code, qty: 1 })),
+        sealEvidence: store.sealEvidenceImpl,
+        readEvidence: store.readEvidenceImpl,
+        runCollector: vi.fn(async (codes) => {
+          const payload = pricePayload(codes)
+          for (const code of offCodes) payload.prices[code].ts = `${T_MINUS_1}T13:30:00+08:00`
+          return payload
+        }),
+        writeSnapshotCreateOnly: vi.fn(),
+        pruneSnapshots: async () => ({ deleted: [] }),
+        markCronSuccessImpl: async () => {},
+        markCronFailureImpl: async () => {},
+        notifyAlertImpl: async () => ({ ok: true }),
+        logger: { info() {}, warn() {}, error: errorLog },
+      })
+    } finally {
+      delete process.env.CRON_SECRET
+    }
+    expect(errorLog).toHaveBeenCalled()
+    for (const args of errorLog.mock.calls) {
+      for (const arg of args) {
+        expect(typeof arg).toBe('string')
+        for (const code of CODES_20) expect(arg).not.toContain(code)
+      }
+    }
+    const logged = errorLog.mock.calls.flat().join('\n')
+    expect(logged).toContain('reason=economic_date_mismatch')
+    expect(logged).toContain('offDateCount=11')
   })
 })

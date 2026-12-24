@@ -9,6 +9,7 @@
  *   /api/mops-announcements — 重大訊息
  */
 import { API_ENDPOINTS } from '../apiEndpoints.js'
+import { parseFormattedNumber } from '../numericUtils.js'
 import { createEmptyCompanyData } from './types.js'
 
 function resolveInternalApiOrigin(origin = '') {
@@ -37,24 +38,23 @@ export async function fetchQuotes(codes) {
 
   for (const item of items) {
     const code = item.c
-    // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-    const price = parseFloat(item.z) || parseFloat(item.y) || 0
+    const tradePrice = parseFormattedNumber(item.z)
+    const hasSessionTradePrice = tradePrice != null && tradePrice > 0
+    const parsedYesterday = parseFormattedNumber(item.y)
+    const yesterday = parsedYesterday != null && parsedYesterday > 0 ? parsedYesterday : null
+    const price = hasSessionTradePrice ? tradePrice : yesterday
     // Skip price-less rows + first valid-price writer wins (Qwen P2). Querying both tse_ and otc_
     // per code means each OTC code also gets an empty tse_ row (z/y:'-') and vice-versa; without
     // this guard that price-less row could overwrite the real cross-exchange quote depending on
     // msgArray order. Mirrors extractQuotesFromTwsePayload's `!price || quotes[code]` skip.
-    if (!price || result[code]) continue
-    // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-    const yesterday = parseFloat(item.y) || 0
-    const tradePrice = Number.parseFloat(String(item.z ?? ''))
-    const hasSessionTradePrice = Number.isFinite(tradePrice) && tradePrice > 0
+    if (price == null || result[code]) continue
     // A y-only halted/no-trade row has a valid reference price but no observable daily movement.
     // Keep both change fields null; only a genuine 0/0 from a traded row means flat.
-    const hasDailyDelta = yesterday > 0 && hasSessionTradePrice
+    const hasDailyDelta = yesterday != null && hasSessionTradePrice
     const change = hasDailyDelta ? price - yesterday : null
     const changePct = hasDailyDelta ? (change / yesterday) * 100 : null
-    // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-    const volume = parseInt(item.v, 10) || 0
+    const parsedVolume = parseFormattedNumber(item.v)
+    const volume = parsedVolume != null && parsedVolume >= 0 ? Math.trunc(parsedVolume) : 0
 
     result[code] = { price, change, changePct, volume }
   }

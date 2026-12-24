@@ -53,6 +53,10 @@ const IGNORED_RESPONSE_PATTERNS = [
   // containment if a custom APP_URL points at an auth-protected environment.
   /\/api\/session\/bootstrap/,
 ];
+// 2026-12-24: 買進理由、觀察名單、交易日誌 are merged on the host through /api/portfolio-lists. The CI
+// checkout has no storage configured, so that write answers 503 and the lists stay on this device
+// until the host is back. Only that 503 is expected here; any other status still fails smoke.
+const EXPECTED_STATUS_PATTERNS = [{ status: 503, pattern: /\/api\/portfolio-lists$/ }];
 const NAVIGATION_TIMEOUT_MS = 20000;
 const MARKER_TIMEOUT_MS = 90000;
 
@@ -82,6 +86,12 @@ async function main() {
     if (response.status() < 400) return;
     const url = response.url();
     if (IGNORED_RESPONSE_PATTERNS.some((pattern) => pattern.test(url))) return;
+    if (
+      EXPECTED_STATUS_PATTERNS.some(
+        (rule) => rule.status === response.status() && rule.pattern.test(url)
+      )
+    )
+      return;
     issues.push(`response:${response.status()}: ${url}`);
   });
 

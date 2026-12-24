@@ -2,7 +2,7 @@
 // Authority: docs/design-handoff/2026-06-09設計交接檔/project/v2/WATCHLIST-PAGE-DESIGN-LOCK.md 契約 2
 import { useState } from 'react'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { WatchlistPanel } from '../../src/components/watchlist/WatchlistPanel.jsx'
 import { WatchlistRow } from '../../src/components/watchlist/WatchlistRow.jsx'
 import { WatchlistFocus } from '../../src/components/watchlist/WatchlistFocus.jsx'
@@ -17,15 +17,33 @@ const base = {
   entryPrice: 80,
   asOf: '2026-09-18',
 }
+function createRealStorage() {
+  const store = new Map()
+  return {
+    get length() {
+      return store.size
+    },
+    key: (i) => Array.from(store.keys())[i] ?? null,
+    getItem: (k) => (store.has(String(k)) ? store.get(String(k)) : null),
+    setItem: (k, v) => store.set(String(k), String(v)),
+    removeItem: (k) => store.delete(String(k)),
+    clear: () => store.clear(),
+  }
+}
+
 function Harness({ initial = [] }) {
-  const [rows, setWatchlist] = useState(initial)
-  const actions = useWatchlistActions({ setWatchlist })
+  const [rows, setWatchlist] = useState(() => {
+    localStorage.setItem('pf-p2-watchlist-v1', JSON.stringify(initial))
+    return initial
+  })
+  const actions = useWatchlistActions({ portfolioId: 'p2', setWatchlist })
   const projected = normalizeWatchlist(rows).map((item) => projectWatchlistQuote(item))
   return (
     <>
       <output data-testid="stored">{JSON.stringify(rows)}</output>
       <output data-testid="projected">{JSON.stringify(projected)}</output>
       <WatchlistPanel
+        portfolioId="p2"
         watchlistRows={projected.map((item) => ({ item, relatedEvents: [] }))}
         onUpsertItem={actions.upsertWatchlist}
         handleWatchlistDelete={actions.removeWatchlist}
@@ -45,7 +63,23 @@ const expectType = (value) => {
   open()
   expect(screen.getByTestId('watchlist-type-select')).toHaveValue(value)
 }
-afterEach(cleanup)
+let prevStorage
+beforeEach(() => {
+  prevStorage = globalThis.localStorage
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: createRealStorage(),
+    configurable: true,
+    writable: true,
+  })
+})
+afterEach(() => {
+  cleanup()
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: prevStorage,
+    configurable: true,
+    writable: true,
+  })
+})
 
 describe('WATCHLIST LOCK 契約 2', () => {
   it('places exactly six native options after name and before manual price, with the same style', () => {
@@ -103,16 +137,19 @@ describe('WATCHLIST LOCK 契約 2', () => {
     expectType('')
   })
 
-  it.each(['指數', ''])('uses the edited declaration %j on a code collision', (type) => {
-    render(<Harness initial={[base, { ...base, code: 'DEST', name: '目的列', type: '權證' }]} />)
-    open()
-    fireEvent.change(screen.getByLabelText('代碼'), { target: { value: 'DEST' } })
-    fireEvent.change(screen.getByLabelText('商品類型'), { target: { value: type } })
-    save()
-    expect(stored()).toHaveLength(1)
-    expect(stored()[0].code).toBe('DEST')
-    expectType(type)
-  })
+  it.each(['指數', ''])(
+    'blocks renaming onto an existing code and preserves destination type %j',
+    (type) => {
+      render(<Harness initial={[base, { ...base, code: 'DEST', name: '目的列', type: '權證' }]} />)
+      open()
+      fireEvent.change(screen.getByLabelText('代碼'), { target: { value: 'DEST' } })
+      fireEvent.change(screen.getByLabelText('商品類型'), { target: { value: type } })
+      save()
+      expect(screen.getByTestId('watchlist-editor-error')).toHaveTextContent('清單裡已經有這一檔')
+      expect(stored()).toHaveLength(2)
+      expect(stored().find((r) => r.code === 'DEST').type).toBe('權證')
+    }
+  )
 
   it.each(['指數', '權證'])(
     'keeps search and complete row/focus text identical for type %s',

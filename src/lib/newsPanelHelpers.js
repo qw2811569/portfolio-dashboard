@@ -216,8 +216,13 @@ function extractAllStockCodesForPriority(item) {
   return [
     ...new Set(
       source
-        .map((stock) => {
-          if (typeof stock === 'string' || typeof stock === 'number') return String(stock)
+        .flatMap((stock) => {
+          if (typeof stock === 'string' || typeof stock === 'number') {
+            const raw = String(stock).trim()
+            if (!raw) return []
+            const codeMatch = raw.match(/(?<![A-Za-z0-9])(\d{4,6}[A-Z]?L?)(?![A-Za-z0-9])/i)
+            return codeMatch ? [raw, codeMatch[1]] : [raw]
+          }
           if (stock && typeof stock === 'object') {
             const record = /** @type {Record<string, unknown>} */ (stock)
             // SWEEP-14 (#27): include `stockCode` for parity with todayPriorityRanking.indexNewsByCode's
@@ -225,9 +230,14 @@ function extractAllStockCodesForPriority(item) {
             // bucketed by code yet classified 'general', so the holding-tier / news-impact signal missed
             // those events. newsTimelineHelpers.normalizeTimelineStockCodes is fixed in lockstep (R2) so
             // all three canonical extractors agree.
-            return String(record.code || record.stockCode || record.ticker || record.id || '')
+            const raw = String(
+              record.code || record.stockCode || record.ticker || record.id || ''
+            ).trim()
+            if (!raw) return []
+            const codeMatch = raw.match(/(?<![A-Za-z0-9])(\d{4,6}[A-Z]?L?)(?![A-Za-z0-9])/i)
+            return codeMatch ? [raw, codeMatch[1]] : [raw]
           }
-          return ''
+          return []
         })
         .map((code) => code.trim())
         .filter(Boolean)

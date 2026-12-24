@@ -154,22 +154,11 @@ test('accuracy gate hard-blocks only affected sections and keeps CTA flows worki
   const dashboardBlock = page.locator(
     '[data-testid="accuracy-gate-block"][data-resource="dashboard"]'
   )
-  await expect(dashboardBlock).toBeVisible()
-  // Q-D4's "explicit reason" is the copy the user reads, so it is pinned word for word. Expected text is
-  // the copy registry in src/lib/accuracyGateUi.js (RESOURCE_LABELS.dashboard, REASON_LABELS
-  // 'fundamentals-incomplete', buildDashboardBody) applied to this fixture: one dossier whose
-  // fundamentals are 'missing' — written out here, not computed from the model at runtime.
-  await expect(dashboardBlock).toHaveAttribute('data-reason', 'fundamentals-incomplete')
-  await expect(dashboardBlock).toContainText('首頁 headline · 財報 / 營收未齊')
-  await expect(dashboardBlock).toContainText(
-    '目前有 1 檔持倉的首頁依據還沒站穩，財報 / 營收欄位缺資料，現有依據不足以支持首頁重點。'
-  )
-  // DASHBOARD-PAGE-DESIGN-LOCK (PR-HPI-6 table): 「gate 橫幅顯示中 | 無 headline／subcopy／口徑行／揭露」
-  await expect(page.getByTestId('dashboard-headline')).toHaveCount(0)
-  await expect(page.getByTestId('dashboard-headline-subcopy')).toHaveCount(0)
-  await expect(page.getByTestId('dashboard-hero-comparison-basis')).toHaveCount(0)
-  await expect(page.getByTestId('dashboard-hero-disclosure')).toHaveCount(0)
-  // The hero cells sit outside the blocked headline (LOCK 契約 6), so the block is not page-wide.
+  // D-13: missing fundamentals with no FinMind failure no longer mounts a dashboard
+  // accuracy-gate block or hides the price-vs-benchmark headline.
+  await expect(dashboardBlock).toHaveCount(0)
+  await expect(page.getByTestId('dashboard-headline')).toBeVisible()
+  // The hero cells remain visible and unaffected.
   await expect(page.getByTestId('dashboard-total-assets-value')).toBeVisible()
 
   await clickTabById(page, 'daily')

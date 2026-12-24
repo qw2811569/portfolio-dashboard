@@ -167,8 +167,15 @@ export function useHoldingsThesisFormState() {
           result === false ||
           (typeof result === 'object' && result !== null && result.success === false)
         if (isFailure) {
+          const errorMessage =
+            typeof result === 'object' &&
+            result !== null &&
+            typeof result.error === 'string' &&
+            result.error.trim()
+              ? result.error.trim()
+              : '這次沒有存進去，稍後再試一次。'
           setThesisQuickFormErrors({
-            reason: '這次沒有存進去，稍後再試一次。',
+            reason: errorMessage,
           })
           return false
         }

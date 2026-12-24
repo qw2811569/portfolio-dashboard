@@ -94,6 +94,7 @@ async function loadStores() {
     'api/_lib/holdings-evidence-store.js': await import('../api/_lib/holdings-evidence-store.js'),
     'api/_lib/holdings-price-index-store.js':
       await import('../api/_lib/holdings-price-index-store.js'),
+    'api/_lib/portfolio-lists-store.js': await import('../api/_lib/portfolio-lists-store.js'),
     'api/_lib/portfolio-snapshots-store.js':
       await import('../api/_lib/portfolio-snapshots-store.js'),
     'api/_lib/research-store.js': await import('../api/_lib/research-store.js'),
@@ -252,6 +253,7 @@ async function makeRoutes(stores) {
   hybrid('holdings_evidence', 'holdings-evidence/portfolios/**.json')
   hybrid('holdings_price_index', 'holdings-price-index/**.json')
   hybrid('holdings_price_index_shadow', 'holdings-price-index-shadow/**.json')
+  hybrid('portfolio_lists', '*.json')
   hybrid('portfolio.snapshots', 'portfolios/*/snapshots/*.json')
   hybrid('research', 'research-index.json', 'research/**.json', 'brain-proposals/*.json')
   hybrid('silent_drop_log', 'silent-drop-log/**.json')

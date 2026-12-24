@@ -1,6 +1,8 @@
 // @ts-check
 import { useMemo, useState, useSyncExternalStore } from 'react'
 import { PORTFOLIO_ALIAS_TO_SUFFIX } from '../constants.js'
+import { isInvalidQtyLike } from '../lib/holdingDisplayMetrics.js'
+import { parseFormattedNumber } from '../lib/numericUtils.js'
 import { loadPortfolioSnapshotReadings } from '../lib/portfolioReadings.js'
 import {
   getPortfolioFallback,
@@ -42,14 +44,12 @@ export function projectReadingStatus(record) {
 
 export function selectEffectiveHoldings(record) {
   if (record?.selected?.status !== 'confirmed') return []
-  return record.selected.value.filter(
-    (row) =>
-      row &&
-      typeof row === 'object' &&
-      !Array.isArray(row) &&
-      Number.isFinite(row.qty) &&
-      row.qty > 0
-  )
+  return record.selected.value.filter((row) => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return false
+    if (isInvalidQtyLike(row) || typeof row.qty === 'boolean') return false
+    const qty = parseFormattedNumber(row.qty)
+    return qty != null && qty > 0
+  })
 }
 
 function validStructure(field, value) {

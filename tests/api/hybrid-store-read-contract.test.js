@@ -507,6 +507,7 @@ it('hybrid-factory-inventory: tracked AST sites and actual instance null grammar
       ['api/_lib/finmind-health-store.js', 1],
       ['api/_lib/holdings-evidence-store.js', 1],
       ['api/_lib/holdings-price-index-store.js', 1],
+      ['api/_lib/portfolio-lists-store.js', 1],
       ['api/_lib/portfolio-snapshots-store.js', 1],
       ['api/_lib/research-store.js', 1],
       ['api/_lib/silent-drop-mute-store.js', 1],
@@ -516,11 +517,11 @@ it('hybrid-factory-inventory: tracked AST sites and actual instance null grammar
     ].sort()
   )
   expect(result).toMatchObject({
-    domainModules: 17,
-    callSites: 19,
-    runtimeInstances: 20,
-    descriptorCases: 37,
-    customInstances: 12,
+    domainModules: 18,
+    callSites: 20,
+    runtimeInstances: 21,
+    descriptorCases: 38,
+    customInstances: 13,
     accepted: [],
     ioCalls: 0,
   })

@@ -1,6 +1,10 @@
 // @ts-check
 import { selectCompletePrices } from './priceEnvelope.js'
-import { aggregateHoldingMetrics, isMissingPriceLike } from './holdingDisplayMetrics.js'
+import {
+  aggregateHoldingMetrics,
+  isInvalidQtyLike,
+  isMissingPriceLike,
+} from './holdingDisplayMetrics.js'
 import { readDayValuation } from './dayValuation.js'
 import {
   getSessionCloseTimestampMs,
@@ -150,11 +154,19 @@ export function buildPortfolioHeadlineEnvelope({
       targetSession
     )
   // This is R2's unfiltered, confirmed effective scope, not legacy H or a request's captured codes.
-  if (!Array.isArray(selected.value) || selected.value.some((row) => !Number.isFinite(row?.qty)))
+  const invalidQtyRows = Array.isArray(selected.value)
+    ? selected.value.filter((row) => isInvalidQtyLike(row) || typeof row?.qty === 'boolean')
+    : []
+  if (!Array.isArray(selected.value) || invalidQtyRows.length > 0)
     return finish(
       {
         ...result,
         state: 'unavailable',
+        invalidQtyCount: invalidQtyRows.length,
+        invalidQtyHoldings: invalidQtyRows.map((row) => ({
+          code: String(row?.code || ''),
+          name: String(row?.name || row?.code || ''),
+        })),
         moneyCoverage: coverage(false, 'invalid-quantity'),
         percentCoverage: coverage(false, 'invalid-quantity'),
       },

@@ -1150,6 +1150,44 @@ describe('ChipsPanel · live data integration (PR2)', () => {
       expect(screen.queryByTestId('chips-ink-hero-stat')).not.toBeInTheDocument()
     })
 
+    it('aggregate-only keeps the market flow and says nothing about single holdings', async () => {
+      const holdings = makeHoldings()
+      fetchSpy.mockResolvedValue(
+        liveResponse({
+          sectorFlow: { ...liveSectorFlow, heldHero: { inflow: 1, total: 2 } },
+          holdings: holdings.map(({ code, name }) => ({
+            code,
+            name,
+            inst: 10,
+            big: 1,
+            margin: -5,
+          })),
+        })
+      )
+      renderWithQuery(
+        <ChipsPanel holdings={holdings} portfolioId="me" viewMode="insider-compressed" />
+      )
+
+      const spine = await screen.findByTestId('chips-flow-spine')
+      expect(within(spine).getAllByTestId('chips-flow-row')).toHaveLength(
+        liveSectorFlow.rows.length
+      )
+      expect(screen.queryByTestId('chips-flow-unavailable')).not.toBeInTheDocument()
+      expect(screen.getByTestId('chips-ink-hero-headline')).toHaveTextContent(
+        '市場資金流已更新，持倉族群不判讀。'
+      )
+      const panel = screen.getByTestId('chips-panel')
+      expect(panel.textContent).toContain('這個組合只看合計')
+      expect(panel.textContent).not.toContain('缺少可驗證的持倉族群對應')
+      expect(panel.querySelector('[data-flow-held="true"]')).toBeNull()
+      expect(screen.queryByTestId('chips-ink-hero-stat')).not.toBeInTheDocument()
+      expect(screen.getByTestId('chips-aggregate-only-notice')).toBeInTheDocument()
+      for (const { code, name } of holdings) {
+        expect(panel.outerHTML).not.toContain(code)
+        expect(panel.outerHTML).not.toContain(name)
+      }
+    })
+
     it('sectorFlow:null fails closed to tier 3 with no mock spine or stat', async () => {
       fetchSpy.mockResolvedValue(liveResponse({ sectorFlow: null }))
       renderWithQuery(<ChipsPanel holdings={makeHoldings()} portfolioId="me" />)

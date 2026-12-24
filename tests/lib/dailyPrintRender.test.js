@@ -265,33 +265,61 @@ describe('public/daily-print-render.js · §3.6.B renderer', () => {
     )
   })
 
-  it.each(['admitted', 'unavailable', 'timeout', 'error', 'report_date_mismatch'])('renders HPI %s in its own comparison section and keeps KPI portfolio-only', (kind) => {
-    seedDom()
-    const hpi = kind === 'admitted' ? {
-      status: 'admitted', reason: null, latestDate: '2026-05-07',
-      portfolioReturnPct: 0.61, benchmarkReturnPct: 0.4, diffPct: 0.21, excludedWarrantCount: 1,
-      disclosures: ['price_return_only', 'excludes_dividends_cash_and_flows', 'excludes_warrants', 'previous_close_rebalance'],
-    } : { status: kind === 'report_date_mismatch' ? 'unavailable' : kind, reason: kind }
-    renderDailyPrint({ ...SAMPLE_PAYLOAD, holdingsPriceIndex: hpi })
-    const sub = document.querySelector('[data-print-bind="kpi-today-pnl-sub"]').textContent
-    const comparison = document.querySelector('[data-print-bind="hpi-comparison"]').textContent
-    expect(sub).toBe('+0.42%')
-    expect(sub).not.toContain('0050')
-    if (kind === 'admitted') {
-      expect(document.querySelector('[data-print-bind="hpi-title"]').textContent).toBe('持股價格 vs 0050（未含股息／現金）')
-      expect(comparison).toBe('持股 +0.61%｜0050 +0.40%｜差 +0.21pp')
-      expect(document.querySelector('[data-print-bind="hpi-date"]').textContent).toBe('截至 5/7')
-      expect(Array.from({ length: 4 }, (_, i) => document.querySelector(`[data-print-bind="hpi-disclosure-${i}"]`).textContent)).toEqual([
-        '只看持股價格', '不含股息、現金與入出金', '權證 1 檔不計入', '假設每日收盤後依當時持股換倉，不反映日內成交時點與成交價',
-      ])
-    } else {
-      expect(comparison).toBe(kind === 'report_date_mismatch'
-        ? '持股 vs 0050：這份日報的日期與可核對的價格比較日期不同，不列入。'
-        : '持股 vs 0050：列印當下尚無可核對的價格比較。')
-      expect(document.querySelector('[data-print-bind="hpi-disclosure-0"]').textContent).toBe('')
-      expect(comparison).not.toMatch(/跑贏|落後|同步於|pp/)
+  it.each(['admitted', 'unavailable', 'timeout', 'error', 'report_date_mismatch'])(
+    'renders HPI %s in its own comparison section and keeps KPI portfolio-only',
+    (kind) => {
+      seedDom()
+      const hpi =
+        kind === 'admitted'
+          ? {
+              status: 'admitted',
+              reason: null,
+              latestDate: '2026-05-07',
+              portfolioReturnPct: 0.61,
+              benchmarkReturnPct: 0.4,
+              diffPct: 0.21,
+              excludedWarrantCount: 1,
+              disclosures: [
+                'price_return_only',
+                'excludes_dividends_cash_and_flows',
+                'excludes_warrants',
+                'previous_close_rebalance',
+              ],
+            }
+          : { status: kind === 'report_date_mismatch' ? 'unavailable' : kind, reason: kind }
+      renderDailyPrint({ ...SAMPLE_PAYLOAD, holdingsPriceIndex: hpi })
+      const sub = document.querySelector('[data-print-bind="kpi-today-pnl-sub"]').textContent
+      const comparison = document.querySelector('[data-print-bind="hpi-comparison"]').textContent
+      expect(sub).toBe('+0.42%')
+      expect(sub).not.toContain('0050')
+      if (kind === 'admitted') {
+        expect(document.querySelector('[data-print-bind="hpi-title"]').textContent).toBe(
+          '持股價格 vs 0050（未含股息／現金）'
+        )
+        expect(comparison).toBe('持股 +0.61%｜0050 +0.40%｜差 +0.21pp')
+        expect(document.querySelector('[data-print-bind="hpi-date"]').textContent).toBe('截至 5/7')
+        expect(
+          Array.from(
+            { length: 4 },
+            (_, i) => document.querySelector(`[data-print-bind="hpi-disclosure-${i}"]`).textContent
+          )
+        ).toEqual([
+          '只看持股價格',
+          '不含股息、現金與入出金',
+          '權證 1 檔不計入',
+          '假設每日收盤後依當時持股換倉，不反映日內成交時點與成交價',
+        ])
+      } else {
+        expect(comparison).toBe(
+          kind === 'report_date_mismatch'
+            ? '持股 vs 0050：這份日報的日期與可核對的價格比較日期不同，不列入。'
+            : '持股 vs 0050：列印當下尚無可核對的價格比較。'
+        )
+        expect(document.querySelector('[data-print-bind="hpi-disclosure-0"]').textContent).toBe('')
+        expect(comparison).not.toMatch(/跑贏|落後|同步於|pp/)
+      }
     }
-  })
+  )
 
   it('renders P6 stat blocks from topHolding / changeSummary / portfolioReturnPct', () => {
     seedDom()
@@ -457,10 +485,19 @@ describe('public/daily-print-render.js · §3.6.B renderer', () => {
 
   it('keeps HPI comparison in compressed mode without adding benchmark to the KPI', () => {
     seedDom()
-    renderDailyPrint({ ...SAMPLE_PAYLOAD, viewMode: 'insider-compressed', changes: [], holdingsPriceIndex: { status: 'timeout', reason: 'timeout' } })
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      viewMode: 'insider-compressed',
+      changes: [],
+      holdingsPriceIndex: { status: 'timeout', reason: 'timeout' },
+    })
     expect(document.body.classList.contains('print-compressed')).toBe(true)
-    expect(document.querySelector('[data-print-bind="kpi-today-pnl-sub"]').textContent).toBe('+0.42%')
-    expect(document.querySelector('[data-print-bind="hpi-comparison"]').textContent).toContain('尚無可核對')
+    expect(document.querySelector('[data-print-bind="kpi-today-pnl-sub"]').textContent).toBe(
+      '+0.42%'
+    )
+    expect(document.querySelector('[data-print-bind="hpi-comparison"]').textContent).toContain(
+      '尚無可核對'
+    )
   })
 
   it('roman year is computed dynamically across decades (Codex C2 R1 #2)', () => {
@@ -1003,5 +1040,207 @@ describe('public/daily-print-render.js · §3.6.B renderer', () => {
     expect(document.querySelector('[data-print-bind="roll-call-title"]').textContent).toBe(
       '2 檔的今日成績'
     )
+  })
+
+  it('PD-70 item #3: discloses missingPriceCount in kpi-total-val-sub and stat-top-concentration-sub', () => {
+    seedDom()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      holdingsCount: 5,
+      missingPriceCount: 1,
+      topHolding: { code: '9902', name: '測試乙', weightPct: 44, industry: '電子', value: 500000 },
+    })
+
+    expect(document.querySelector('[data-print-bind="kpi-total-val-sub"]').textContent).toContain(
+      '少算 1 檔無報價'
+    )
+    expect(
+      document.querySelector('[data-print-bind="stat-top-concentration-sub"]').textContent
+    ).toBe('測試乙 一檔（未含 1 檔無報價）')
+  })
+
+  it('PD-70 item #8: renders — instead of +0 for unquoted theme and roll-call groups', () => {
+    seedDomWithThemes()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      themeSections: [
+        {
+          id: 'finance',
+          title: '金融',
+          holdings: [
+            {
+              code: '9901',
+              name: '測試甲',
+              industry: '金融',
+              industryGroup: 'finance',
+              changePct: null,
+              todayPnl: null,
+              cumulativePnl: null,
+            },
+          ],
+          groupContribution: null,
+          missingTodayPnlCount: 1,
+          groupReturnPct: null,
+          narrative: '今天 金融 群 1 檔 · 群淨貢獻 —。',
+        },
+      ],
+      rollCallRows: [
+        {
+          code: '9901',
+          name: '測試甲',
+          industry: '金融',
+          industryGroup: 'finance',
+          changePct: null,
+          todayPnl: null,
+          cumulativePnl: null,
+        },
+        {
+          code: '9902',
+          name: '測試乙',
+          industry: '半導體',
+          industryGroup: 'ai_semi',
+          changePct: 2,
+          todayPnl: 4000,
+          cumulativePnl: 10000,
+        },
+        {
+          code: '9903',
+          name: '測試丙',
+          industry: '半導體',
+          industryGroup: 'ai_semi',
+          changePct: null,
+          todayPnl: null,
+          cumulativePnl: 5000,
+        },
+      ],
+      changes: [],
+    })
+
+    const themeText = document.querySelectorAll('[data-print-list="theme-section"]')[0].textContent
+    expect(themeText).toContain('群淨貢獻—')
+    expect(themeText).not.toContain('+0')
+
+    const rollCallText = document.querySelector('[data-print-list="roll-call-rows"]').textContent
+    expect(rollCallText).toContain('今日合計 —')
+    expect(rollCallText).not.toContain('今日合計 +0')
+    expect(rollCallText).toContain('少算 1 檔')
+  })
+
+  it('C-fix-5 #5: renders separated missing-price and invalid-qty reasons in themes and roll call', () => {
+    seedDomWithThemes()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      schemaVersion: 1,
+      reportDate: '2026-12-23',
+      themeSections: [
+        {
+          id: 'ai_semi',
+          title: 'AI · 半導體',
+          holdings: [
+            { code: '9901', name: '測試甲', industry: '半導體', changePct: 2, todayPnl: 4000 },
+            {
+              code: '9902',
+              name: '測試乙',
+              industry: '半導體',
+              changePct: 1,
+              todayPnl: null,
+              invalidQty: true,
+            },
+            { code: '9903', name: '測試丙', industry: '半導體', changePct: null, todayPnl: null },
+            { code: '9904', name: '測試丁', industry: '半導體', changePct: null, todayPnl: null },
+          ],
+          groupContribution: 4000,
+          missingTodayPnlCount: 3,
+          missingPriceCount: 2,
+          missingQtyCount: 1,
+          groupReturnPct: 2,
+          narrative:
+            '今天 AI · 半導體 群 4 檔 · 群淨貢獻 +4,000（少算 2 檔無報價、少算 1 檔股數讀不到）。',
+        },
+      ],
+      rollCallRows: [
+        {
+          code: '9901',
+          name: '測試甲',
+          industry: '半導體',
+          industryGroup: 'ai_semi',
+          changePct: 2,
+          todayPnl: 4000,
+        },
+        {
+          code: '9902',
+          name: '測試乙',
+          industry: '半導體',
+          industryGroup: 'ai_semi',
+          changePct: 1,
+          todayPnl: null,
+          invalidQty: true,
+        },
+        {
+          code: '9903',
+          name: '測試丙',
+          industry: '半導體',
+          industryGroup: 'ai_semi',
+          changePct: null,
+          todayPnl: null,
+        },
+        {
+          code: '9904',
+          name: '測試丁',
+          industry: '半導體',
+          industryGroup: 'ai_semi',
+          changePct: null,
+          todayPnl: null,
+        },
+      ],
+      changes: [],
+    })
+
+    const themeText = document.querySelectorAll('[data-print-list="theme-section"]')[0].textContent
+    expect(themeText).toContain('（少算 2 檔無報價、少算 1 檔股數讀不到）')
+
+    const rollCallText = document.querySelector('[data-print-list="roll-call-rows"]').textContent
+    expect(rollCallText).toContain('（少算 2 檔無報價、少算 1 檔股數讀不到）')
+  })
+
+  it('C-fix-7 #4d: theme totals strip renders separated omission reasons independently of narrative', () => {
+    seedDomWithThemes()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      schemaVersion: 1,
+      reportDate: '2026-12-23',
+      themeSections: [
+        {
+          id: 'ai_semi',
+          title: 'AI · 半導體',
+          holdings: [
+            { code: '9901', name: '測試甲', industry: '半導體', changePct: 2, todayPnl: 4000 },
+            {
+              code: '9902',
+              name: '測試乙',
+              industry: '半導體',
+              changePct: 1,
+              todayPnl: null,
+              invalidQty: true,
+            },
+            { code: '9903', name: '測試丙', industry: '半導體', changePct: null, todayPnl: null },
+            { code: '9904', name: '測試丁', industry: '半導體', changePct: null, todayPnl: null },
+          ],
+          groupContribution: 4000,
+          missingTodayPnlCount: 3,
+          missingPriceCount: 2,
+          missingQtyCount: 1,
+          groupReturnPct: 2,
+          narrative: '今天 AI · 半導體 群 4 檔。',
+        },
+      ],
+      rollCallRows: [],
+      changes: [],
+    })
+
+    const stripText = document
+      .querySelectorAll('[data-print-list="theme-section"]')[0]
+      .querySelector('.theme-totals-strip').textContent
+    expect(stripText).toContain('（少算 2 檔無報價、少算 1 檔股數讀不到）')
   })
 })

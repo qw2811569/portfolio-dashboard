@@ -85,8 +85,20 @@ describe('#881 completion presence and scope, independent of freshness', () => {
       }),
     })
     expect(data.financialCount).toBe(0)
-    expect(data.rows[0].fundamentals.values).toContain('EPS 0')
-    expect(data.rows[0].fundamentals.values).toContain('來源日期未知')
+    expect(data.rows[0].fundamentals.values).toContain('EPS 0（2026Q2）')
+    expect(data.rows[0].fundamentals.values).not.toContain('來源日期未知')
+
+    const undated = build([holding()], {
+      history: history({
+        holdingDossiers: {
+          terminal: true,
+          value: [{ code: '2330', fundamentals: { code: '2330', eps: 0 } }],
+        },
+      }),
+    })
+    expect(undated.financialCount).toBe(0)
+    expect(undated.rows[0].fundamentals.values).toContain('EPS 0')
+    expect(undated.rows[0].fundamentals.values).toContain('來源日期未知')
   })
   it('rejects old portfolio / old holdings-version live data even for the same code', () => {
     const readings = completionReadings([holding()])

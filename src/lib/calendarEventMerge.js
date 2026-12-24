@@ -2,6 +2,7 @@
 import { normalizeEventRecord } from './events.js'
 import { isClosedEvent } from './eventUtils.js'
 import { buildCanonicalEventSemanticKey, isDerivedMeetingEvent } from './eventSemanticKey.js'
+import { pickNewerMeetingChangeNotice } from './meetingChangeNotice.js'
 
 /**
  * @param {any[]} [events]
@@ -292,11 +293,16 @@ export function mergeCalendarEvents(
         )
       : nextEvent.detail
 
+    const mergedChangeNotice = pickNewerMeetingChangeNotice(
+      existing?.meetingChangeNotice,
+      nextEvent?.meetingChangeNotice
+    )
     const merged = normalizeEventRecord({
       ...existing,
       ...nextEvent,
       id: existing?.id || nextEvent.id,
       ...(batchUnion ? { stocks: mergedStocks, detail: mergedDetail, sub: mergedDetail } : {}),
+      ...(mergedChangeNotice ? { meetingChangeNotice: mergedChangeNotice } : {}),
       pred: preserveUserPred ? existing.pred : (nextEvent.pred ?? existing?.pred),
       predReason: preserveUserPred
         ? existing?.predReason || nextEvent.predReason

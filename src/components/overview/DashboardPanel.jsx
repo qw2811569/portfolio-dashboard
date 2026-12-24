@@ -10,9 +10,14 @@ import {
   todayStorageDate,
 } from '../../lib/datetime.js'
 import { normalizeEventType } from '../../lib/eventTypeMeta.js'
+import { formatMeetingChangeNoticeParts } from '../../lib/meetingChangeNotice.js'
 import { displayPortfolioName } from '../../lib/portfolioDisplay.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
-import { getHoldingDisplayMetric, isMissingPriceLike } from '../../lib/holdingDisplayMetrics.js'
+import {
+  getHoldingDisplayMetric,
+  isInvalidQtyLike,
+  isMissingPriceLike,
+} from '../../lib/holdingDisplayMetrics.js'
 import {
   buildQuoteDayReport,
   hasDayQuote,
@@ -334,13 +339,18 @@ function resolveTodayInMarketsFreshness(items = []) {
 /**
  * Hero summary — total assets with supporting context
  */
-function buildDashboardRiskLine(allHoldings = []) {
+function buildDashboardRiskLine(allHoldings = [], holdingDossiers = []) {
   const holdings = allHoldings.filter(hasDayQuote)
+  const dossierByCode = new Map(
+    (Array.isArray(holdingDossiers) ? holdingDossiers : [])
+      .filter((dossier) => dossier && dossier.code != null)
+      .map((dossier) => [String(dossier.code).trim().toUpperCase(), dossier])
+  )
   const riskHolding = holdings
     .map((holding) => {
       const metric = getHoldingDisplayMetric(holding)
       return {
-        code: holding.code || holding.stockCode || '',
+        code: String(holding.code || holding.stockCode || '').trim(),
         name: holding.name || holding.displayName || holding.code || '這檔',
         pct: metric.pct,
       }
@@ -349,7 +359,13 @@ function buildDashboardRiskLine(allHoldings = []) {
     .sort((a, b) => a.pct - b.pct)[0]
 
   if (riskHolding && riskHolding.pct < 0) {
-    return `${riskHolding.name} 目前 ${riskHolding.pct.toFixed(2)}% · 今晚先檢查論述是否破壞。`
+    const dossier = dossierByCode.get(riskHolding.code.toUpperCase())
+    const invalidation = String(
+      dossier?.thesis?.invalidation || dossier?.thesis?.invalidationCondition || ''
+    ).trim()
+    return invalidation
+      ? `${riskHolding.name}從買進到現在 ${riskHolding.pct.toFixed(2)}% · 破壞條件：${invalidation}`
+      : `${riskHolding.name}從買進到現在 ${riskHolding.pct.toFixed(2)}% · 還沒寫破壞條件，先確認買進理由。`
   }
 
   const largestHolding = holdings
@@ -369,8 +385,8 @@ function buildDashboardRiskLine(allHoldings = []) {
   if (largestHolding) {
     const hasUnquoted = holdings.length < allHoldings.length || allHoldings.some(isMissingPriceLike)
     return hasUnquoted
-      ? `有報價的持股裡，${largestHolding.name} 部位最大；今晚先確認論述與資料是否完整。`
-      : `${largestHolding.name} 是目前最大部位；今晚先確認論述與資料是否完整。`
+      ? `有報價的持股裡，${largestHolding.name} 部位最大；先確認論述與資料是否完整。`
+      : `${largestHolding.name} 是目前最大部位；先確認論述與資料是否完整。`
   }
 
   return allHoldings.length
@@ -421,6 +437,7 @@ function TodayPnlHero({
   weeklyHitRateDetails = null,
   tradeLog = null,
   attentionCount = 0,
+  attentionBreakdown = null,
   todayTotalPnl = 0,
   todayPnlHasPriceData = true,
   // #46: the canonical day-over-day pct, computed upstream against the PRIOR-CLOSE book
@@ -430,6 +447,7 @@ function TodayPnlHero({
   todayPnlIsStale = false,
   valuation = null,
   holdings = [],
+  holdingDossiers = [],
   portfolioName = '',
   headline = '',
   headlineGate = null,
@@ -441,6 +459,7 @@ function TodayPnlHero({
   dailyReport = null,
   holdingsDailyReport = null,
   analysisHistory = [],
+  newsEvents = [],
   holdingsPriceIndexState = null,
   resolvedTradingDay = null,
   lastTradingDay = null,
@@ -694,7 +713,6 @@ function TodayPnlHero({
   )
   const hpiComparison = engineIsConservative ? null : engineHeadline?.hpiComparison || null
   const candidateHeadlineVisible =
-    !headlineGate &&
     !engineIsConservative &&
     engineHeadline?.hasUsableDailyEvidence === true &&
     Boolean(hpiComparison)
@@ -707,11 +725,10 @@ function TodayPnlHero({
     Boolean(engineHeadline?.subcopy) &&
     engineHeadline?.hasUsableDailyEvidence === true &&
     Boolean(hpiComparison)
-  // DASHBOARD 契約 5: basis line + four §1.1 disclosures only while an HPI comparison is on screen
-  const showComparisonBasis = !showHeadlineGate && (candidateHeadlineVisible || claimSubcopyMounted)
-  const safeHeadlineText = headlineGate
-    ? '重點還沒有把握，先別把這段當成結論。'
-    : v3HeadlineText || headlineText
+  // DASHBOARD 契約 5: basis line + four §1.1 disclosures only while an HPI comparison is on screen.
+  // D-13: price-vs-0050 comparison does not depend on FinMind fundamentals gates.
+  const showComparisonBasis = candidateHeadlineVisible || claimSubcopyMounted
+  const safeHeadlineText = v3HeadlineText || headlineText
   const headlineColor = C.text
   // `holdingsDailyReport` is set only when the report, not the quotes, produced the day's number.
   const dayReport = holdingsDailyReport
@@ -730,7 +747,7 @@ function TodayPnlHero({
     ? '目前無法確認持倉，先別據此判斷風險。'
     : stopLossQuotesStale
       ? '今天收盤價尚未取得，暫不判斷停損與虧損風險。'
-      : buildDashboardRiskLine(effectiveMetricHoldings(holdings))
+      : buildDashboardRiskLine(effectiveMetricHoldings(holdings), holdingDossiers)
 
   const handleSpotlightMove = (event) => {
     const host = event.currentTarget
@@ -742,6 +759,17 @@ function TodayPnlHero({
   const handleSpotlightLeave = (event) => {
     event.currentTarget.style.setProperty('--spotlight-opacity', '0')
   }
+  const hasDailyReport = Boolean(
+    dailyReport || (Array.isArray(analysisHistory) && analysisHistory.length > 0)
+  )
+  const hasEventVerification =
+    Array.isArray(newsEvents) &&
+    newsEvents.some(
+      (event) =>
+        event &&
+        event.recordType !== 'news' &&
+        (event.status === 'tracking' || typeof event.correct === 'boolean')
+    )
 
   return h(
     'section',
@@ -812,7 +840,6 @@ function TodayPnlHero({
                   resolvedTradingDay,
                   isFallback: asOfIsFallback,
                   label: '持倉看板 ·',
-                  updateAvailability: asOfUpdateAvailability,
                 }),
                 cumulativeAggregate.isIntraday ? ' 盤中' : null,
               ]
@@ -829,21 +856,29 @@ function TodayPnlHero({
               color: C.cta,
               display: 'inline-flex',
               alignItems: 'center',
-              gap: 10,
+              flexWrap: 'wrap',
+              gap: '4px 8px',
             },
           },
           '● ',
-          pendingDataCount > 0 ? `資料待補 ${pendingDataCount} 檔` : '資料已更新',
+          pendingDataCount > 0
+            ? `資料待補 ${pendingDataCount} 檔`
+            : asOfUpdateAvailability === 'temporarily-unavailable'
+              ? '暫時無法更新'
+              : '資料已更新',
           showAsOfLabel
             ? [
                 ' · ',
-                h(AsOfLabel, {
-                  key: 'as-of',
-                  resolvedTradingDay,
-                  isFallback: asOfIsFallback,
-                  updateAvailability: asOfUpdateAvailability,
-                }),
-                cumulativeAggregate.isIntraday ? ' 盤中' : ' 收盤',
+                h(
+                  'span',
+                  { key: 'as-of-wrap', style: { whiteSpace: 'nowrap' } },
+                  h(AsOfLabel, {
+                    key: 'as-of',
+                    resolvedTradingDay,
+                    isFallback: asOfIsFallback,
+                  }),
+                  cumulativeAggregate.isIntraday ? ' 盤中' : ' 收盤'
+                ),
               ]
             : null
         )
@@ -856,149 +891,144 @@ function TodayPnlHero({
           aggregateOnly: !showHoldingsRowsInHero,
         }),
       holdingsReadConfirmed &&
-        (showHeadlineGate
-          ? h(AccuracyGateBlock, {
-              reason: headlineGate.reason,
-              resource: headlineGate.resource,
-              context: headlineGate.context,
-              onRetry: typeof onRefreshReminder === 'function' ? onRefreshReminder : null,
-              onDismiss: () => setDismissedGateKey(headlineGateKey),
-            })
-          : h(
-              'div',
-              { className: 'fade-up delay-1', style: { display: 'grid', gap: 12 } },
+        showHeadlineGate &&
+        h(AccuracyGateBlock, {
+          reason: headlineGate.reason,
+          resource: headlineGate.resource,
+          context: headlineGate.context,
+          onRetry: typeof onRefreshReminder === 'function' ? onRefreshReminder : null,
+          onDismiss: () => setDismissedGateKey(headlineGateKey),
+        }),
+      holdingsReadConfirmed &&
+        h(
+          'div',
+          { className: 'fade-up delay-1', style: { display: 'grid', gap: 12 } },
+          h(
+            'h2',
+            {
+              'data-testid': 'dashboard-headline',
+              className: 'serif display-headline',
+              style: {
+                margin: 0,
+                ...(isMobileFold ? { fontSize: 42 } : {}),
+                color: headlineColor,
+                maxWidth: isMobileFold ? 342 : 1080,
+                whiteSpace: 'pre-line',
+              },
+              'aria-label': safeHeadlineText,
+            },
+            // PR #416: wrap the dynamic headline body in a `key`-changed
+            // span so React unmounts the previous version and remounts
+            // the new one.
+            h(
+              'span',
+              {
+                key: v3HeadlineText,
+                className: 'dashboard-headline-body',
+                style: { display: 'inline' },
+              },
+              v3HeadlineParts[0],
               h(
-                'h2',
+                'span',
                 {
-                  'data-testid': 'dashboard-headline',
-                  className: 'serif display-headline',
+                  key: 'kw',
+                  'data-testid': 'dashboard-headline-highlight',
+                  style: { color: C.cta },
+                },
+                v3HeadlineParts[1]
+              ),
+              v3HeadlineParts[2]
+            )
+          ),
+          // Charter P5 fix (Codex R1 §B.5 item #2 · 2026-05-24): spec
+          // `docs/specs/2026-05-12-dashboard-headline-engine.md` §8 step 2
+          // requires DashboardPanel to render `headline`, `highlight`, AND
+          // `subcopy`. Pre-fix only headline+highlight were rendered; the
+          // engine-computed `subcopy` (sourceDate + claim + contributors)
+          // was dropped on the floor. Renders below the highlight in a
+          // smaller editorial register, distinct from the PnL pullquote
+          // below (which serves an emotional-anchor role, different
+          // purpose).
+          // B-019 R5 (Codex R4 P1 #1): `engineHeadline.subcopy` is
+          // built from `report.aiInsight` + `summarizeHoldingsPair`
+          // — it interpolates raw in-portfolio names/codes that
+          // `sanitizeDailyReportForHoldings` intentionally
+          // preserves. Suppress the subcopy mount in insider mode.
+          !engineIsConservative &&
+            showHoldingsRowsInHero &&
+            !claimIsOld &&
+            engineHeadline?.subcopy &&
+            h(
+              'p',
+              {
+                'data-testid': 'dashboard-headline-subcopy',
+                className: 'serif',
+                style: {
+                  margin: 0,
+                  marginTop: isMobileFold ? 8 : 10,
+                  maxWidth: isMobileFold ? 342 : 760,
+                  // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=charter-p5 reason=dashboard-subcopy/2026-05-24
+                  fontSize: isMobileFold ? 15 : 17,
+                  // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=charter-p5 reason=dashboard-subcopy/2026-05-24
+                  lineHeight: 1.55,
+                  color: C.textSec,
+                },
+              },
+              engineHeadline.subcopy
+            ),
+          showComparisonBasis &&
+            h(
+              'p',
+              {
+                'data-testid': 'dashboard-hero-comparison-basis',
+                className: 'serif',
+                style: {
+                  margin: 0,
+                  maxWidth: isMobileFold ? 342 : 760,
+                  color: C.textMute,
+                },
+              },
+              '持股 vs 大盤（價格）｜大盤＝0050 價格報酬 ',
+              h(AsOfLabel, { resolvedTradingDay: hpiComparison.latestDate })
+            ),
+          showComparisonBasis &&
+            hpiComparison.disclosures.map((line) =>
+              h(
+                'p',
+                {
+                  key: line.token,
+                  'data-testid': 'dashboard-hero-disclosure',
+                  'data-token': line.token,
+                  className: 'serif',
                   style: {
                     margin: 0,
-                    ...(isMobileFold ? { fontSize: 42 } : {}),
-                    color: headlineColor,
-                    maxWidth: isMobileFold ? 342 : 1080,
-                    whiteSpace: 'pre-line',
+                    maxWidth: isMobileFold ? 342 : 760,
+                    color: C.textMute,
                   },
-                  'aria-label': safeHeadlineText,
                 },
-                headlineGate
-                  ? safeHeadlineText
-                  : // PR #416: wrap the dynamic headline body in a `key`-changed
-                    // span so React unmounts the previous version and remounts
-                    // the new one. The CSS animation `dashboard-headline-reveal`
-                    // (transform-only, no opacity, per v2 §7.99) gives the
-                    // new headline a 4px slide-up reveal — smooths the
-                    // ~1.5 s no-claim → has-claim transition that used to
-                    // pop in instantly once the AI claim resolved.
-                    h(
-                      'span',
-                      {
-                        key: v3HeadlineText,
-                        className: 'dashboard-headline-body',
-                        style: { display: 'inline' },
-                      },
-                      v3HeadlineParts[0],
-                      h(
-                        'span',
-                        {
-                          key: 'kw',
-                          'data-testid': 'dashboard-headline-highlight',
-                          style: { color: C.cta },
-                        },
-                        v3HeadlineParts[1]
-                      ),
-                      v3HeadlineParts[2]
-                    )
-              ),
-              // Charter P5 fix (Codex R1 §B.5 item #2 · 2026-05-24): spec
-              // `docs/specs/2026-05-12-dashboard-headline-engine.md` §8 step 2
-              // requires DashboardPanel to render `headline`, `highlight`, AND
-              // `subcopy`. Pre-fix only headline+highlight were rendered; the
-              // engine-computed `subcopy` (sourceDate + claim + contributors)
-              // was dropped on the floor. Renders below the highlight in a
-              // smaller editorial register, distinct from the PnL pullquote
-              // below (which serves an emotional-anchor role, different
-              // purpose).
-              // B-019 R5 (Codex R4 P1 #1): `engineHeadline.subcopy` is
-              // built from `report.aiInsight` + `summarizeHoldingsPair`
-              // — it interpolates raw in-portfolio names/codes that
-              // `sanitizeDailyReportForHoldings` intentionally
-              // preserves. Suppress the subcopy mount in insider mode.
-              !engineIsConservative &&
-                showHoldingsRowsInHero &&
-                !claimIsOld &&
-                engineHeadline?.subcopy &&
-                h(
-                  'p',
-                  {
-                    'data-testid': 'dashboard-headline-subcopy',
-                    className: 'serif',
-                    style: {
-                      margin: 0,
-                      marginTop: isMobileFold ? 8 : 10,
-                      maxWidth: isMobileFold ? 342 : 760,
-                      // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=charter-p5 reason=dashboard-subcopy/2026-05-24
-                      fontSize: isMobileFold ? 15 : 17,
-                      // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=charter-p5 reason=dashboard-subcopy/2026-05-24
-                      lineHeight: 1.55,
-                      color: C.textSec,
-                    },
-                  },
-                  engineHeadline.subcopy
-                ),
-              showComparisonBasis &&
-                h(
-                  'p',
-                  {
-                    'data-testid': 'dashboard-hero-comparison-basis',
-                    className: 'serif',
-                    style: {
-                      margin: 0,
-                      maxWidth: isMobileFold ? 342 : 760,
-                      color: C.textMute,
-                    },
-                  },
-                  '持股 vs 大盤（價格）｜大盤＝0050 價格報酬 ',
-                  h(AsOfLabel, { resolvedTradingDay: hpiComparison.latestDate })
-                ),
-              showComparisonBasis &&
-                hpiComparison.disclosures.map((line) =>
-                  h(
-                    'p',
-                    {
-                      key: line.token,
-                      'data-testid': 'dashboard-hero-disclosure',
-                      'data-token': line.token,
-                      className: 'serif',
-                      style: {
-                        margin: 0,
-                        maxWidth: isMobileFold ? 342 : 760,
-                        color: C.textMute,
-                      },
-                    },
-                    line.text
-                  )
-                ),
-              portfolioIncompleteNote &&
-                h(
-                  'p',
-                  {
-                    'data-testid': 'dashboard-portfolio-incomplete-note',
-                    className: 'serif',
-                    style: {
-                      margin: 0,
-                      marginTop: isMobileFold ? 8 : 10,
-                      maxWidth: isMobileFold ? 342 : 760,
-                      // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=sweep-42 reason=portfolio-return-incomplete-note
-                      fontSize: isMobileFold ? 15 : 17,
-                      // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=sweep-42 reason=portfolio-return-incomplete-note
-                      lineHeight: 1.55,
-                      color: C.textSec,
-                    },
-                  },
-                  portfolioIncompleteNote
-                )
-            )),
+                line.text
+              )
+            ),
+          portfolioIncompleteNote &&
+            h(
+              'p',
+              {
+                'data-testid': 'dashboard-portfolio-incomplete-note',
+                className: 'serif',
+                style: {
+                  margin: 0,
+                  marginTop: isMobileFold ? 8 : 10,
+                  maxWidth: isMobileFold ? 342 : 760,
+                  // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=sweep-42 reason=portfolio-return-incomplete-note
+                  fontSize: isMobileFold ? 15 : 17,
+                  // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=sweep-42 reason=portfolio-return-incomplete-note
+                  lineHeight: 1.55,
+                  color: C.textSec,
+                },
+              },
+              portfolioIncompleteNote
+            )
+        ),
       h(
         'div',
         {
@@ -1051,7 +1081,25 @@ function TodayPnlHero({
             resolvedTradingDay,
             isFallback: asOfIsFallback,
             isIntraday: cumulativeAggregate.isIntraday,
-          })
+          }),
+        cumulativeAggregate.invalidQtyCount > 0 &&
+          h(
+            'div',
+            {
+              'data-testid': 'dashboard-invalid-qty-note',
+              className: 'text-xs',
+              style: { color: C.textMute },
+            },
+            showHoldingsRowsInHero
+              ? `不含 ${cumulativeAggregate.invalidQtyCount} 檔股數讀不到：${(
+                  cumulativeAggregate.invalidQtyHoldings || []
+                )
+                  .map((row) => String(row?.name || row?.code || '').trim())
+                  .filter(Boolean)
+                  .slice(0, 5)
+                  .join('、')}`
+              : `不含 ${cumulativeAggregate.invalidQtyCount} 檔股數讀不到`
+          )
       ),
       pullquoteText &&
         h(
@@ -1079,11 +1127,14 @@ function TodayPnlHero({
         tradeLog,
         weeklyHitRateDetails,
         attentionCount,
+        attentionBreakdown,
         todayTotalPnl: todayPnlNumber,
         todayPnlHasUsableNumber,
         todayPnlDay,
         todayPnlLeftOutCount: todayPnlCoverageMissingCount,
+        invalidQtyCount: cumulativeAggregate.invalidQtyCount || 0,
         todayPnlReadConfirmed,
+        onNavigate,
       }),
       h(
         'div',
@@ -1097,11 +1148,23 @@ function TodayPnlHero({
             paddingTop: isMobileFold ? 18 : 24,
           },
         },
-        h(DashboardNextLine, {
-          kind: 'action',
-          label: '下一步',
-          body: '查看既有盤後事件驗證結果',
-        }),
+        hasDailyReport
+          ? h(DashboardNextLine, {
+              kind: 'action',
+              label: '下一步',
+              body: '查看既有盤後分析與事件驗證',
+              onClick: typeof onNavigate === 'function' ? () => onNavigate('daily') : null,
+              testId: 'dashboard-next-action-link',
+            })
+          : hasEventVerification
+            ? h(DashboardNextLine, {
+                kind: 'action',
+                label: '下一步',
+                body: '查看既有事件驗證結果',
+                onClick: typeof onNavigate === 'function' ? () => onNavigate('events') : null,
+                testId: 'dashboard-next-action-link',
+              })
+            : null,
         holdingsReadConfirmed &&
           holdings.length > 0 &&
           (!todayPnlHasUsableNumber || todayPnlCoverageIncomplete) &&
@@ -1180,7 +1243,7 @@ function TodayPnlHero({
   )
 }
 
-function DashboardNextLine({ kind = 'action', label, body }) {
+function DashboardNextLine({ kind = 'action', label, body, onClick = null, testId = undefined }) {
   const color = kind === 'warn' ? C.ctaSoft || C.amber : C.cta
   const symbol = kind === 'warn' ? '!' : '›'
   return h(
@@ -1214,20 +1277,43 @@ function DashboardNextLine({ kind = 'action', label, body }) {
       'div',
       { style: { minWidth: 0 } },
       h('div', { className: 'caps', style: { color } }, label),
-      h(
-        'div',
-        {
-          style: {
-            marginTop: 6,
-            // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
-            fontSize: 16,
-            // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
-            lineHeight: 1.5,
-            color: C.text,
-          },
-        },
-        body
-      )
+      typeof onClick === 'function'
+        ? h(
+            'button',
+            {
+              type: 'button',
+              className: 'btn ghost',
+              'data-testid': testId,
+              onClick,
+              style: {
+                marginTop: 6,
+                minHeight: 44,
+                padding: '6px 12px',
+                cursor: 'pointer',
+                // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=PD-76 reason=clickable next-step link matches hero next-line text scale
+                fontSize: 16,
+                // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=PD-76 reason=clickable next-step link matches hero next-line text scale
+                lineHeight: 1.5,
+                color: C.text,
+              },
+            },
+            `${body} →`
+          )
+        : h(
+            'div',
+            {
+              'data-testid': testId,
+              style: {
+                marginTop: 6,
+                // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                fontSize: 16,
+                // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                lineHeight: 1.5,
+                color: C.text,
+              },
+            },
+            body
+          )
     )
   )
 }
@@ -1273,7 +1359,8 @@ function DashboardRecapSection({
     .filter(Boolean)
     .sort((a, b) => Math.abs(b.pnl) - Math.abs(a.pnl))
     .slice(0, 3)
-  const gains = candidates.filter((item) => item.pnl >= 0)
+  const gains = candidates.filter((item) => item.pnl > 0)
+  const flats = candidates.filter((item) => item.pnl === 0)
   const losses = candidates.filter((item) => item.pnl < 0)
 
   if (candidates.length === 0) return null
@@ -1281,6 +1368,7 @@ function DashboardRecapSection({
   const countLabel = [
     gains.length > 0 ? `${gains.length} 檔賺` : '',
     losses.length > 0 ? `${losses.length} 檔賠` : '',
+    flats.length > 0 ? `${flats.length} 檔打平` : '',
   ]
     .filter(Boolean)
     .join('、')
@@ -1318,7 +1406,7 @@ function DashboardRecapSection({
             lineHeight: 1.05,
           },
         },
-        `帳上金額最大的 ${candidates.length} 檔：${countLabel}。`
+        `帳上賺賠最大的 ${candidates.length} 檔：${countLabel}。`
       )
     ),
     h(
@@ -1330,7 +1418,7 @@ function DashboardRecapSection({
           gap: 'clamp(24px, 3vw, 40px)',
         },
       },
-      [...gains, ...losses].map((item) =>
+      [...gains, ...flats, ...losses].map((item) =>
         h(DashboardRecapItem, { key: item.code || item.name, item })
       )
     ),
@@ -1556,6 +1644,7 @@ export function buildTodayInMarketsItems(newsEvents = []) {
         categoryMeta: category,
         categoryOrder: category.order,
         dateDistance,
+        changeNotice: formatMeetingChangeNoticeParts(event?.meetingChangeNotice),
       }
     })
     .filter(Boolean)
@@ -1819,6 +1908,30 @@ function TodayInMarketsCard({ newsEvents = [] }) {
                         },
                       },
                       item.copy
+                    ),
+                  item.changeNotice &&
+                    h(
+                      'div',
+                      {
+                        className: 'event-card-change-notice',
+                        'data-testid': 'today-in-markets-change-notice',
+                        role: 'note',
+                      },
+                      item.changeNotice.prefix,
+                      item.changeNotice.href
+                        ? h(
+                            'a',
+                            {
+                              href: item.changeNotice.href,
+                              target: '_blank',
+                              rel: 'noopener noreferrer',
+                              className: 'event-card-change-notice-link',
+                              onClick: (ev) => ev.stopPropagation(),
+                            },
+                            item.changeNotice.titleText
+                          )
+                        : item.changeNotice.titleText,
+                      item.changeNotice.suffix
                     )
                 ),
                 item.dateLabel || item.windowLabel
@@ -1851,6 +1964,8 @@ export function DashboardPanel({
   portfolioReadings = null,
   dashboardMetricRead = null,
   holdings = [],
+  watchlist = [],
+  tradeLog = [],
   holdingDossiers = [],
   dataRefreshRows = [],
   morningNote = null,
@@ -1875,6 +1990,7 @@ export function DashboardPanel({
   totalCost = 0,
   weeklyHitRateDetails = null,
   attentionCount = 0,
+  attentionBreakdown = null,
   winners = [],
   losers = [],
   latestInsight = null,
@@ -1908,6 +2024,14 @@ export function DashboardPanel({
     () => metricHoldingsFromSelection(holdingsSelection, holdings),
     [holdingsSelection, holdings]
   )
+  const selectionInvalidQtyRows = useMemo(() => {
+    const source = Array.isArray(holdingsSelection?.value)
+      ? holdingsSelection.value
+      : Array.isArray(holdings)
+        ? holdings
+        : []
+    return source.filter(isInvalidQtyLike)
+  }, [holdingsSelection, holdings])
   const visibleDailyReport = useMemo(() => {
     const selectedReport = resolveRuntimeDailyReport({
       dailyReport,
@@ -1974,8 +2098,8 @@ export function DashboardPanel({
   const bookValuation = useMemo(
     () =>
       (metricReadMatches && dashboardMetricRead?.valuation) ||
-      summarizeDayValuation(metricHoldings),
-    [metricReadMatches, dashboardMetricRead, metricHoldings]
+      summarizeDayValuation([...metricHoldings, ...selectionInvalidQtyRows]),
+    [metricReadMatches, dashboardMetricRead, metricHoldings, selectionInvalidQtyRows]
   )
   const heroHoldingsDailyReport = useHoldingsTodaySummary ? holdingsDailyReport : null
   const heroResolvedTradingDay = useHoldingsTodaySummary
@@ -2087,9 +2211,11 @@ export function DashboardPanel({
         tradeLog: confirmedMetricField(portfolioReadings, portfolioId, 'tradeLog')?.value ?? null,
         weeklyHitRateDetails,
         attentionCount,
+        attentionBreakdown,
         todayTotalPnl: null,
         todayPnlHasUsableNumber: false,
         todayPnlReadConfirmed: dailyReadConfirmed,
+        onNavigate,
       }),
       h(PrincipleCards),
       h(TodayInMarketsCard, { newsEvents })
@@ -2119,6 +2245,7 @@ export function DashboardPanel({
         newsEvents,
         totalVal,
         viewMode,
+        allQuotesStale: stopLossQuotesStale,
         onNavigate,
       }),
     h(TodayPnlHero, {
@@ -2126,6 +2253,7 @@ export function DashboardPanel({
       holdingsHaveConfirmedValues,
       todayPnlReadConfirmed: dailyReadConfirmed,
       holdings: metricHoldings,
+      holdingDossiers,
       headline: [dashboardHeadline.headline, dashboardHeadline.targetComposition]
         .filter(Boolean)
         .join(' · '),
@@ -2140,6 +2268,7 @@ export function DashboardPanel({
       tradeLog: confirmedMetricField(portfolioReadings, portfolioId, 'tradeLog')?.value ?? null,
       weeklyHitRateDetails,
       attentionCount,
+      attentionBreakdown,
       todayTotalPnl: heroTodayTotalPnl,
       todayPnlHasPriceData: heroTodayPnlHasPriceData,
       todayRetPct: heroTodayRetPct,
@@ -2151,6 +2280,7 @@ export function DashboardPanel({
       dailyReport,
       holdingsDailyReport: heroHoldingsDailyReport,
       analysisHistory,
+      newsEvents,
       holdingsPriceIndexState,
       resolvedTradingDay: heroResolvedTradingDay,
       lastTradingDay,
@@ -2194,6 +2324,9 @@ export function DashboardPanel({
           morningNote,
           viewMode,
           dailyReport,
+          holdings,
+          watchlist,
+          tradeLog,
           onHandoff: onMorningNoteHandoff,
         })
       ),
@@ -2247,7 +2380,7 @@ export function DashboardPanel({
         h(
           OldGeneratedText,
           { testId: 'dashboard-morning-note-old', label: '晨報', day: morningNoteDisplayDay },
-          h(MorningNoteSection, { morningNote, viewMode })
+          h(MorningNoteSection, { morningNote, viewMode, holdings, watchlist, tradeLog })
         )
     )
   )

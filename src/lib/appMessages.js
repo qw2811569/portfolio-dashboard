@@ -98,7 +98,7 @@ export const APP_DIALOG_MESSAGES = {
     return {
       title: '匯入本機備份',
       message:
-        '匯入會覆蓋這個瀏覽器目前的本機資料；未包含在備份檔內的項目不會被改動。' +
+        '匯入後，主投組的觀察名單、交易日誌與買進理由會與現有資料及主機資料合併保留（之前刪過的觀察股不會加回來）；其他項目會覆蓋這個瀏覽器目前的本機資料。未包含在備份檔內的項目不會被改動。' +
         [fileName ? `\n\n檔案：${fileName}` : '', sizeLabel ? `\n大小：${sizeLabel}` : '']
           .filter(Boolean)
           .join(''),
@@ -199,7 +199,15 @@ export const APP_TOAST_MESSAGES = {
   priceSyncCaughtUpPartial(dateLabel, successCount, totalCount) {
     return `⚠️ 已更新到 ${dateLabel} 收盤（${successCount}/${totalCount} 檔）`
   },
-  priceSyncMissingCloseStillUnavailable(dateLabel, missingCount, totalCount) {
+  priceSyncMissingCloseStillUnavailable(
+    dateLabel,
+    missingCount,
+    totalCount,
+    watchlistBreakdown = null
+  ) {
+    if (watchlistBreakdown && watchlistBreakdown.watchlistTotal > 0) {
+      return `⚠️ 持股 ${totalCount - missingCount}/${totalCount}、觀察股 ${watchlistBreakdown.watchlistSynced}/${watchlistBreakdown.watchlistTotal}（還有 ${missingCount} 檔持股沒拿到 ${dateLabel} 收盤）`
+    }
     return `⚠️ 還有 ${missingCount} 檔沒拿到 ${dateLabel} 收盤（${totalCount - missingCount}/${totalCount} 檔）`
   },
   priceSyncAlreadyAttempted: '⚠️ 今日已嘗試同步收盤價，本次未重新抓取',
@@ -213,7 +221,10 @@ export const APP_TOAST_MESSAGES = {
   priceSyncNoTrackedCodes: '⚠️ 目前沒有可同步的股票代碼',
   priceSyncFailedKeepCache: '⚠️ 收盤價同步失敗',
   priceSyncFailedRetry: '❌ 收盤價同步失敗，請稍後再試',
-  priceSyncSyncedPartial(successCount, totalCount) {
+  priceSyncSyncedPartial(successCount, totalCount, breakdown = null) {
+    if (breakdown && breakdown.watchlistTotal > 0) {
+      return `⚠️ 收盤價部分同步（持股 ${breakdown.holdingsSynced}/${breakdown.holdingsTotal}、觀察股 ${breakdown.watchlistSynced}/${breakdown.watchlistTotal}）`
+    }
     return `⚠️ 收盤價部分同步（${successCount}/${totalCount} 檔）`
   },
   priceSyncSyncedAll(totalCount) {
@@ -251,8 +262,15 @@ export const APP_TOAST_MESSAGES = {
   backupNoExportableData: '⚠️ 目前沒有可匯出的本機資料',
   backupExported: '✅ 本機備份已匯出',
   backupExportFailed: '❌ 匯出失敗',
-  backupImported(itemCount) {
-    return `✅ 已匯入 ${itemCount} 項本機資料`
+  backupImported(itemCount, { addedCount = null, skippedDeletedCount = 0 } = {}) {
+    let message = `✅ 已匯入 ${itemCount} 項本機資料`
+    if (typeof addedCount === 'number' && addedCount > 0) {
+      message += `，清單多了 ${addedCount} 筆`
+    }
+    if (skippedDeletedCount > 0) {
+      message += `；有 ${skippedDeletedCount} 檔你之前刪過，沒有加回來`
+    }
+    return message
   },
   backupImportFailed(detail) {
     return `❌ 匯入失敗：${detail}`
@@ -316,6 +334,11 @@ export const APP_ERROR_MESSAGES = {
   },
   backupUnsafeKeys(keys = []) {
     return `備份檔包含未允許 key：${keys.slice(0, 5).join(', ')}`
+  },
+  backupInvalidHoldingQty(labels = []) {
+    const shown = labels.slice(0, 5).join('、')
+    const suffix = labels.length > 5 ? ` 等 ${labels.length} 檔` : ''
+    return `備份檔有持股股數無法判讀（${shown}${suffix}），已拒絕匯入`
   },
   researchSyncTimeout: '同步逾時，稍後再試',
   researchSyncFallback: '同步失敗',

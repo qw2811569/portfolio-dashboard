@@ -32,7 +32,9 @@ import { getFixtureFlag } from '../../lib/fixtureFlags.js'
 // `muted` tone (the row is a watchlist hint, not an alert).
 const KIND_TONE = /** @type {const} */ (
   Object.freeze({
+    'stop-loss': 'negative',
     'broken-thesis': 'negative',
+    'daily-move': 'warning',
     'target-breach': 'warning',
     'news-impact': 'positive',
     'stale-data': 'muted',
@@ -42,7 +44,9 @@ const KIND_TONE = /** @type {const} */ (
 // Wave 4c R2 (hostile-UX C1): row chip labels now use retail-investor
 // voice. Old labels read like internal research tooling.
 const KIND_LABEL = Object.freeze({
+  'stop-loss': '停損',
   'broken-thesis': '理由亮燈',
+  'daily-move': '大漲大跌',
   'target-breach': '價格越界',
   'news-impact': '持股動態',
   'stale-data': '資料待補',
@@ -55,6 +59,7 @@ const KIND_LABEL = Object.freeze({
  *   newsEvents?: ReadonlyArray<*>,
  *   totalVal?: number | null,
  *   viewMode?: string | null,
+ *   allQuotesStale?: boolean,
  *   onNavigate?: ((target: string, payload?: any) => void) | null,
  * }} props
  */
@@ -64,6 +69,7 @@ export function TodayPriorityList({
   newsEvents = [],
   totalVal = null,
   viewMode = null,
+  allQuotesStale = false,
   onNavigate = null,
 }) {
   // R1 P3 risk (locked by Wave 4b R2 test): fixture override drains
@@ -83,8 +89,9 @@ export function TodayPriorityList({
       newsEvents,
       totalVal,
       viewMode,
+      allQuotesStale,
     })
-  }, [fixtureFlag, holdings, holdingDossiers, newsEvents, totalVal, viewMode])
+  }, [allQuotesStale, fixtureFlag, holdings, holdingDossiers, newsEvents, totalVal, viewMode])
 
   // ?todayPriority=off suppresses the entire mount (memo above
   // returned `null` without invoking `rankTodayPriority`).
@@ -100,15 +107,18 @@ export function TodayPriorityList({
     // rows under flat "需要注意". Severity copy mirrors the per-kind
     // labels but stays aggregate-only — no identity leak.
     const severityParts = []
+    if (counts['stop-loss']) severityParts.push(`${counts['stop-loss']} 檔從買進跌 12% 以上`)
     if (counts['broken-thesis']) severityParts.push(`${counts['broken-thesis']} 檔投資理由亮燈`)
+    if (counts['daily-move']) severityParts.push(`${counts['daily-move']} 檔大漲大跌`)
     if (counts['target-breach']) severityParts.push(`${counts['target-breach']} 檔價格越界`)
     if (counts['news-impact']) severityParts.push(`${counts['news-impact']} 檔有新消息`)
-    if (counts['stale-data']) severityParts.push(`${counts['stale-data']} 檔資料待補`)
+    if (counts['stale-data']) severityParts.push(`${counts['stale-data']} 檔目標價還沒補齊`)
     const summaryText = severityParts.length
       ? severityParts.join(' · ')
       : `${totalSignals} 檔需要關注`
     return h(TodayPrioritySection, {
       testId: 'today-priority-insider',
+      allQuotesStale,
       children: h(
         'div',
         {
@@ -144,9 +154,11 @@ export function TodayPriorityList({
     })
   }
 
-  if (snapshot.items.length === 0) {
+  const staleSummary = snapshot.staleDataSummary || null
+  if (snapshot.items.length === 0 && !staleSummary?.count) {
     return h(TodayPrioritySection, {
       testId: 'today-priority-empty',
+      allQuotesStale,
       children: h(SoftStateMessage, {
         surface: 'overview',
         state: 'empty',
@@ -155,8 +167,27 @@ export function TodayPriorityList({
     })
   }
 
+  const overflowSummary = snapshot.overflowSummary || null
+  const overflowParts = overflowSummary
+    ? [
+        overflowSummary.stopLossCount > 0 ? `停損 ${overflowSummary.stopLossCount} 檔` : null,
+        overflowSummary.dailyMoveCount > 0 ? `大漲大跌 ${overflowSummary.dailyMoveCount} 檔` : null,
+      ].filter(Boolean)
+    : []
+  const overflowLineText = overflowParts.length > 0 ? `另外還有${overflowParts.join('、')}` : ''
+
+  const staleNames = Array.isArray(staleSummary?.names) ? staleSummary.names.filter(Boolean) : []
+  const staleLineText = staleSummary?.count
+    ? `目標價還沒補齊：${staleSummary.count} 檔${
+        staleNames.length > 0
+          ? `（${staleNames.slice(0, 3).join('、')}${staleSummary.count > 3 ? ' 等' : ''}）`
+          : ''
+      }`
+    : ''
+
   return h(TodayPrioritySection, {
     testId: 'today-priority-list',
+    allQuotesStale,
     children: h(
       'div',
       { style: { display: 'grid', gap: 12 }, 'data-testid': 'today-priority-rows' },
@@ -167,12 +198,77 @@ export function TodayPriorityList({
           index,
           onNavigate,
         })
-      )
+      ),
+      overflowLineText &&
+        h(
+          'div',
+          {
+            'data-testid': 'today-priority-overflow',
+            style: {
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              flexWrap: 'wrap',
+              padding: '8px 12px',
+              // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=PD-76 reason=compact overflow summary for undisplayed stop-loss and daily-move rows
+              fontSize: 13,
+              color: C.textSec,
+              borderTop: `1px solid ${alpha(C.ink, '10')}`,
+            },
+          },
+          h('span', null, overflowLineText),
+          onNavigate
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn ghost',
+                  'data-testid': 'today-priority-overflow-action',
+                  onClick: () => onNavigate('holdings'),
+                  style: { minHeight: 44, padding: '10px 14px' },
+                },
+                '看持倉'
+              )
+            : null
+        ),
+      staleSummary?.count > 0 &&
+        h(
+          'div',
+          {
+            'data-testid': 'today-priority-stale-summary',
+            style: {
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              flexWrap: 'wrap',
+              padding: '8px 12px',
+              // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=PD-76 reason=compact single-line summary for missing targets
+              fontSize: 13,
+              color: C.textSec,
+              borderTop: snapshot.items.length > 0 ? `1px solid ${alpha(C.ink, '10')}` : 'none',
+            },
+          },
+          h('span', null, staleLineText),
+          onNavigate
+            ? h(
+                Chip,
+                {
+                  tone: 'neutral',
+                  onClick: () => onNavigate('holdings'),
+                  testId: 'today-priority-stale-action',
+                  'aria-label': '前往持倉補目標價',
+                },
+                '看持倉'
+              )
+            : null
+        )
     ),
   })
 }
 
-function TodayPrioritySection({ testId, children }) {
+function TodayPrioritySection({ testId, allQuotesStale = false, children }) {
   return h(
     'section',
     {
@@ -219,7 +315,9 @@ function TodayPrioritySection({ testId, children }) {
           // Wave 4c R2 (hostile-UX A2): caption is for retail users,
           // not engineers. The math under the hood doesn't belong on
           // the surface; just say what the order means.
-          '部位越大、變化越急 · 排越前面'
+          allQuotesStale
+            ? '收盤價還沒更新，先不判停損'
+            : '先看停損（賠多在前）與大漲大跌（影響金額大在前），再看越界與近 3 天消息'
         )
       ),
       children

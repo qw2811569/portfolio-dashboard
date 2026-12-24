@@ -12,6 +12,7 @@ const THESIS_QUICK_FORM_FIELDS = ['reason', 'expectation', 'invalidation']
  *   values?: Record<string, string>,
  *   errors?: Record<string, string>,
  *   saving?: boolean,
+ *   hasExistingThesis?: boolean,
  *   disableCancel?: boolean,
  *   firstTextareaRef?: any,
  *   onChange?: (fieldKey: string, value: string) => void,
@@ -25,6 +26,7 @@ export function ThesisQuickFormCard({
   values = {},
   errors = {},
   saving = false,
+  hasExistingThesis = false,
   disableCancel = false,
   firstTextareaRef = null,
   onChange = () => {},
@@ -58,7 +60,7 @@ export function ThesisQuickFormCard({
           marginBottom: 6,
         },
       },
-      '寫理由'
+      '買進理由'
     ),
     h(
       'div',
@@ -72,7 +74,9 @@ export function ThesisQuickFormCard({
           marginBottom: 10,
         },
       },
-      `${name || code} 還沒整理投資理由，先補最小版本也夠用。`
+      hasExistingThesis
+        ? `修改 ${name || code} 的買進理由、預期與破壞條件。`
+        : `${name || code} 還沒寫買進理由，先補最小版本也夠用。`
     ),
     ...THESIS_QUICK_FORM_FIELDS.map((fieldKey, index) => {
       const field = THESIS_FORM_FIELDS[fieldKey]
@@ -182,7 +186,7 @@ export function ThesisQuickFormCard({
             fontWeight: 700,
           },
         },
-        saving ? '儲存中...' : '存為投資理由'
+        saving ? '儲存中...' : '存為買進理由'
       )
     )
   )

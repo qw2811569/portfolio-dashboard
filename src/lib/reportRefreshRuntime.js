@@ -68,9 +68,13 @@ export function buildReportRefreshCandidates({
       const relatedEvents = (Array.isArray(newsEvents) ? newsEvents : []).filter(
         (event) => getEventStockCodes(event).includes(holding.code) && !isClosedEvent(event)
       )
-      const targetStatus = readTargetEligibility(
-        dossier || { code: holding.code, position: holding }
-      ).freshness
+      const targetRead = readTargetEligibility(dossier || { code: holding.code, position: holding })
+      const targetStatus =
+        targetRead.contributions.length === 0 &&
+        targetRead.aggregate &&
+        targetRead.freshness === 'stale'
+          ? 'fresh'
+          : targetRead.freshness
       const analystStatus = dossier?.freshness?.analyst || 'missing'
       const score =
         (targetStatus === 'missing' ? 5 : targetStatus === 'stale' ? 3 : 0) +

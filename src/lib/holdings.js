@@ -15,8 +15,8 @@ import {
 // is a bidirectional ESM cycle. Safe ONLY because isMissingPriceLike is a pure function called at
 // runtime (never at module-eval time) and depends solely on numericUtils — do NOT make it reference
 // any holdings.js export or the load-time TDZ will silently break this import.
-import { isMissingPriceLike } from './holdingDisplayMetrics.js'
-import { toNullableNumber } from './numericUtils.js'
+import { isInvalidQtyLike, isMissingPriceLike } from './holdingDisplayMetrics.js'
+import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
 
 // ── Price resolution ─────────────────────────────────────────────────────
 
@@ -33,17 +33,17 @@ export function resolveHoldingPrice(item, overridePrice = null) {
 
   // Priority 1: Override price (from API quotes)
   if (overridePrice != null) {
-    const candidate = toNullableNumber(overridePrice)
+    const candidate = parseFormattedNumber(overridePrice)
     if (candidate != null && candidate > 0) return candidate
   }
 
   // Priority 2: Stored price
-  const storedPrice = toNullableNumber(item?.price)
+  const storedPrice = parseFormattedNumber(item?.price)
   if (storedPrice != null && storedPrice > 0) return storedPrice
 
   // Priority 3: Derive from value / qty
-  const qty = toNullableNumber(item?.qty) ?? 0
-  const storedValue = toNullableNumber(item?.value)
+  const qty = parseFormattedNumber(item?.qty) ?? 0
+  const storedValue = parseFormattedNumber(item?.value)
   if (qty > 0 && storedValue != null && storedValue > 0) {
     return storedValue / qty
   }
@@ -66,6 +66,7 @@ export function getHoldingCostBasis(item) {
  */
 export function getHoldingMarketValue(item, overridePrice = null) {
   if (!item || typeof item !== 'object') return 0
+  if (isInvalidQtyLike(item)) return null
   const price = resolveHoldingPrice(item, overridePrice)
   if (isMissingPriceForGetter(item, price)) return null
   return calculateHoldingMarketValue(price, item?.qty)
@@ -86,7 +87,7 @@ export function getHoldingMarketValue(item, overridePrice = null) {
  * @returns {boolean}
  */
 function isMissingPriceForGetter(item, price) {
-  const qty = toNullableNumber(item?.qty) ?? 0
+  const qty = parseFormattedNumber(item?.qty) ?? 0
   return qty > 0 && !(price > 0)
 }
 
@@ -95,8 +96,8 @@ function isMissingPriceForGetter(item, price) {
  * pnl/pct shortcuts so legacy derived numbers cannot revive the old `null → 0` fabrication.
  */
 function isMissingCostForGetter(item) {
-  const qty = toNullableNumber(item?.qty) ?? 0
-  return qty > 0 && toNullableNumber(item?.cost) == null
+  const qty = parseFormattedNumber(item?.qty) ?? 0
+  return qty > 0 && parseFormattedNumber(item?.cost) == null
 }
 
 /**
@@ -104,6 +105,7 @@ function isMissingCostForGetter(item) {
  */
 export function getHoldingUnrealizedPnl(item, overridePrice = null) {
   if (!item || typeof item !== 'object') return 0
+  if (isInvalidQtyLike(item)) return null
 
   const price = resolveHoldingPrice(item, overridePrice)
   if (isMissingPriceForGetter(item, price)) return null
@@ -120,6 +122,7 @@ export function getHoldingUnrealizedPnl(item, overridePrice = null) {
  */
 export function getHoldingReturnPct(item, overridePrice = null) {
   if (!item || typeof item !== 'object') return 0
+  if (isInvalidQtyLike(item)) return null
 
   const price = resolveHoldingPrice(item, overridePrice)
   if (isMissingPriceForGetter(item, price)) return null
@@ -138,11 +141,20 @@ export function normalizeHoldingMetrics(item, overridePrice = null) {
   if (!item || typeof item !== 'object') return item
 
   const price = resolveHoldingPrice(item, overridePrice)
+  if (isInvalidQtyLike(item)) {
+    return {
+      ...item,
+      price,
+      value: null,
+      pnl: null,
+      pct: null,
+    }
+  }
   // Audit Phase 3A — strict numeric coercion so booleans / null /
   // 'N/A' don't fabricate 1-share / 0-cost positions in the central
   // metrics path. Real 0 (no qty / no cost) is still preserved.
-  const qty = toNullableNumber(item?.qty) ?? 0
-  const cost = toNullableNumber(item?.cost)
+  const qty = parseFormattedNumber(item?.qty) ?? 0
+  const cost = parseFormattedNumber(item?.cost)
 
   // ROOT (missing-price boundary): when a held position (qty>0) has no resolvable
   // price (all sources failed → price<=0), the derived metrics are UNKNOWN, not 0 /
@@ -201,12 +213,30 @@ export function normalizeHoldingRow(item, overridePrice = null) {
   // `Number(null) === 0` collapsed missing target prices into 0.
   // Now strict coercion rejects boolean / null / 'N/A' / 'Infinity';
   // Missing held-position cost stays null; qty<=0 retains its legitimate zero default.
-  const rawQty = toNullableNumber(item.qty)
-  const rawCost = toNullableNumber(item.cost)
-  const qty = rawQty ?? 0
-  const cost = rawCost ?? (qty > 0 ? null : 0)
-  const targetPrice = toNullableNumber(item.targetPrice)
-  const hasBooleanField = typeof item.qty === 'boolean' || typeof item.cost === 'boolean'
+  const hasBooleanQty = typeof item.qty === 'boolean'
+  const hasBooleanCost = typeof item.cost === 'boolean'
+  const hasBooleanField = hasBooleanQty || hasBooleanCost
+  const hasInvalidQty = !hasBooleanQty && isInvalidQtyLike(item)
+  const rawQty = hasBooleanQty ? null : parseFormattedNumber(item.qty)
+  const rawCost = hasBooleanCost ? null : parseFormattedNumber(item.cost)
+  const qty = hasInvalidQty ? item.qty : (rawQty ?? 0)
+  const hasUnreadableCost = typeof item.cost === 'string' && rawCost == null
+  const cost =
+    rawCost ??
+    (hasBooleanCost
+      ? !hasInvalidQty && qty > 0
+        ? null
+        : hasInvalidQty
+          ? null
+          : 0
+      : hasUnreadableCost
+        ? item.cost
+        : !hasInvalidQty && qty > 0
+          ? null
+          : hasInvalidQty
+            ? (item.cost ?? null)
+            : 0)
+  const targetPrice = parseFormattedNumber(item.targetPrice)
 
   const normalized = normalizeHoldingMetrics(
     {
@@ -217,6 +247,7 @@ export function normalizeHoldingRow(item, overridePrice = null) {
       cost,
       type: item.type || '股票',
       alert: item.alert || '',
+      alertUpdatedAt: item.alertUpdatedAt || null,
       expire: item.expire || null,
     },
     overridePrice
@@ -224,11 +255,13 @@ export function normalizeHoldingRow(item, overridePrice = null) {
 
   const integrityIssue = hasBooleanField
     ? 'invalid-numeric-field'
-    : qty > 0 && normalized.price <= 0
-      ? 'missing-price'
-      : qty > 0 && rawCost == null
-        ? 'missing-cost'
-        : null
+    : hasInvalidQty
+      ? 'invalid-qty'
+      : qty > 0 && normalized.price <= 0
+        ? 'missing-price'
+        : qty > 0 && rawCost == null
+          ? 'missing-cost'
+          : null
 
   return {
     ...normalized,
@@ -279,6 +312,12 @@ function roundMoney(value) {
   return Math.round(value * 10000) / 10000
 }
 
+function normalizeCodeKey(code) {
+  return String(code || '')
+    .trim()
+    .toUpperCase()
+}
+
 /**
  * Apply a trade entry to holdings (buy/sell)
  */
@@ -292,27 +331,29 @@ export function applyTradeEntryToHoldings(rows, trade, quotes = null) {
   // `{qty: true, price: true}` trade entry minted a 1-share / $1
   // holding via `Number(true) === 1`. Strict coercion now drops
   // invalid trades before they enter the holdings array.
-  const qty = toNullableNumber(trade.qty)
-  const price = toNullableNumber(trade.price)
+  const qty = parseFormattedNumber(trade.qty)
+  const price = parseFormattedNumber(trade.price)
   if (qty == null || qty <= 0 || price == null || price <= 0) {
     return normalizeHoldings(rows, quotes)
   }
-  const fee = Math.max(0, toNullableNumber(trade.fee) ?? 0)
-  const tax = Math.max(0, toNullableNumber(trade.tax) ?? 0)
+  const fee = Math.max(0, parseFormattedNumber(trade.fee) ?? 0)
+  const tax = Math.max(0, parseFormattedNumber(trade.tax) ?? 0)
   const buyCostBasis = price * qty + fee + tax
   const buyUnitCost = buyCostBasis / qty
 
   const arr = [...(Array.isArray(rows) ? rows : [])]
-  const idx = arr.findIndex((h) => h.code === trade.code)
+  const tradeCodeKey = normalizeCodeKey(trade.code)
+  const idx = arr.findIndex((h) => normalizeCodeKey(h?.code) === tradeCodeKey)
 
   if (trade.action === '買進') {
     if (idx >= 0) {
       const h = arr[idx]
-      const existingQty = toNullableNumber(h.qty) ?? 0
+      if (isInvalidQtyLike(h)) return normalizeHoldings(arr, quotes)
+      const existingQty = parseFormattedNumber(h.qty) ?? 0
       const nq = existingQty + qty
       if (nq === 0) return normalizeHoldings(arr, quotes)
 
-      const existingCost = toNullableNumber(h.cost)
+      const existingCost = parseFormattedNumber(h.cost)
       // A known-cost buy cannot make an older held position's unknown cost basis knowable.
       // Keep the combined basis nullable so normalization also preserves the missing-cost
       // integrity state; only an actually empty prior position may take the new buy's cost.
@@ -343,7 +384,8 @@ export function applyTradeEntryToHoldings(rows, trade, quotes = null) {
   // Sell action
   if (idx >= 0) {
     const h = arr[idx]
-    const currentQty = toNullableNumber(h.qty) ?? 0
+    if (isInvalidQtyLike(h)) return normalizeHoldings(arr, quotes)
+    const currentQty = parseFormattedNumber(h.qty) ?? 0
     const nq = Math.max(0, currentQty - qty)
 
     if (nq === 0) {
@@ -401,7 +443,10 @@ export function buildHoldingPriceHints({ analysisHistory = [], fallbackRows = []
  */
 export function getPortfolioValue(holdings, overridePrice = null) {
   if (!Array.isArray(holdings)) return 0
-  return holdings.reduce((sum, item) => sum + getHoldingMarketValue(item, overridePrice), 0)
+  return holdings.reduce((sum, item) => {
+    const val = getHoldingMarketValue(item, overridePrice)
+    return sum + (val == null ? 0 : val)
+  }, 0)
 }
 
 /**
@@ -624,4 +669,14 @@ export function getHoldingsMissingPrices(holdings) {
  */
 export function isMissingPriceHolding(holding) {
   return holding?.integrityIssue === 'missing-price'
+}
+
+/**
+ * True when a holding row carries an unreadable `qty` string/null that must stay excluded from
+ * totals without being rewritten to 0.
+ * @param {unknown} holding
+ * @returns {boolean}
+ */
+export function isInvalidQtyHolding(holding) {
+  return isInvalidQtyLike(holding)
 }

@@ -77,6 +77,17 @@
       "exitCriteria": "wired into the runtime logger / ErrorBoundary, or the error-handling decision superseded"
     },
     {
+      "path": "src/lib/eventPredictionEngine.js",
+      "reason": "test-fed",
+      "tests": [
+        "tests/lib/eventPredictionEngine.test.js",
+        "tests/lib/eventPredictionEngine.unwired-feedback.test.js"
+      ],
+      "disposition": "delete",
+      "trackingIssue": "#1126",
+      "exitCriteria": "unwired after S-1 moved CmdK search to runtime events; before deleting, update tests/e2e/drawerBackgroundInert.spec.mjs, tests/e2e/marketFeedbackLoop.spec.mjs, scripts/check-target-read-eligibility.mjs, and scripts/vitest-shadow-smoke.json; then delete with eventStore and tests"
+    },
+    {
       "path": "src/lib/freshness.js",
       "reason": "runtime-import",
       "importers": [
@@ -138,6 +149,22 @@
       "importers": ["scripts/lib/missing-data-schedule-sources.mjs"],
       "trackingIssue": "#1124",
       "exitCriteria": "wire into visible consumers only after per-page LOCK migration"
+    },
+    {
+      "path": "src/stores/eventStore.js",
+      "reason": "test-fed",
+      "tests": ["tests/stores/event.test.js"],
+      "disposition": "delete",
+      "trackingIssue": "#1126",
+      "exitCriteria": "unwired after S-1 moved CmdK search to runtime events; before deleting, update tests/e2e/drawerBackgroundInert.spec.mjs, tests/e2e/marketFeedbackLoop.spec.mjs, scripts/check-target-read-eligibility.mjs, and scripts/vitest-shadow-smoke.json; then delete with tests"
+    },
+    {
+      "path": "src/stores/holdingsStore.js",
+      "reason": "test-fed",
+      "tests": ["tests/stores/holdings.test.js", "tests/stores/holdingsStore.test.js"],
+      "disposition": "delete",
+      "trackingIssue": "#1126",
+      "exitCriteria": "unwired after S-1 moved CmdK search to runtime holdings; before deleting, update tests/e2e/drawerBackgroundInert.spec.mjs, tests/e2e/marketFeedbackLoop.spec.mjs, scripts/check-target-read-eligibility.mjs, and scripts/vitest-shadow-smoke.json; then delete with tests"
     }
   ]
 }

@@ -2,7 +2,11 @@ import { createElement as h } from 'react'
 import { displayPortfolioName } from '../../lib/portfolioDisplay.js'
 import { formatPortfolioReturnPct, isUnpricedAggregate } from '../../lib/holdingDisplayMetrics.js'
 import { formatLeftOutNote } from '../../lib/dayValuation.js'
-import { roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.js'
+import {
+  parseFormattedNumber,
+  roundForSignedDisplay,
+  toNullableNumber,
+} from '../../lib/numericUtils.js'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { C, alpha } from '../../theme.js'
 import {
@@ -139,6 +143,8 @@ export function OverviewHeader({
   totalPnl,
   // SWEEP-41: true when no portfolio has any priced value — overview total P&L is unknown, not 0.
   allUnpriced = false,
+  missingCostCount = 0,
+  invalidQtyCount = 0,
   quoteCoverage = null,
   watchlistCount = 0,
   missingTargetCount = 0,
@@ -379,6 +385,28 @@ export function OverviewHeader({
             tone: allUnpriced || totalPnl == null ? 'muted' : totalPnl >= 0 ? 'up' : 'down',
           })
         ),
+        missingCostCount > 0
+          ? h(
+              'div',
+              {
+                'data-testid': 'overview-missing-cost-note',
+                className: 'text-xs',
+                style: { color: C.textMute, marginTop: 4 },
+              },
+              `總損益不含 ${missingCostCount} 檔缺成本`
+            )
+          : null,
+        invalidQtyCount > 0
+          ? h(
+              'div',
+              {
+                'data-testid': 'overview-invalid-qty-note',
+                className: 'text-xs',
+                style: { color: C.textMute, marginTop: 4 },
+              },
+              `總損益不含 ${invalidQtyCount} 檔股數讀不到`
+            )
+          : null,
         h(
           'div',
           // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
@@ -465,6 +493,26 @@ export function PortfolioSummaryList({ portfolios, activePortfolioId, onSwitch }
                     style: { color: C.textMute, marginTop: 4 },
                   },
                   leftOutNote
+                ),
+              (portfolio.missingCostCount || 0) > 0 &&
+                h(
+                  'div',
+                  {
+                    'data-testid': `overview-missing-cost-${portfolio.id}`,
+                    className: 'text-xs',
+                    style: { color: C.textMute, marginTop: 4 },
+                  },
+                  `損益不含 ${portfolio.missingCostCount} 檔缺成本`
+                ),
+              (portfolio.invalidQtyCount || 0) > 0 &&
+                h(
+                  'div',
+                  {
+                    'data-testid': `overview-invalid-qty-${portfolio.id}`,
+                    className: 'text-xs',
+                    style: { color: C.textMute, marginTop: 4 },
+                  },
+                  `損益不含 ${portfolio.invalidQtyCount} 檔股數讀不到`
                 ),
               noteSummary &&
                 h(
@@ -594,7 +642,10 @@ export function DuplicateHoldings({ holdings }) {
                 // own guard misses it and renders '+0' — a fabricated flat P&L. Guard on the
                 // entry's hasMissingPrice flag (parity with the :323/:422 sibling badges), so an
                 // unpriced leg shows '—' not '+0'.
-                `${displayPortfolioName(portfolio)} · ${Number(portfolio.qty).toLocaleString('zh-TW')} 股 · ${portfolio.hasMissingPrice ? '—' : formatSignedWholeNumber(portfolio.pnl, 'zh-TW')}`
+                `${displayPortfolioName(portfolio)} · ${(() => {
+                  const qtyNum = parseFormattedNumber(portfolio.qty)
+                  return qtyNum == null ? '股數讀不到' : `${qtyNum.toLocaleString('zh-TW')} 股`
+                })()} · ${portfolio.hasMissingPrice ? '—' : formatSignedWholeNumber(portfolio.pnl, 'zh-TW')}`
               )
             )
           )
@@ -790,6 +841,14 @@ export function OverviewPanel({
         : null
     )
   }
+  const totalMissingCostCount = portfolioList.reduce(
+    (sum, portfolio) => sum + (portfolio?.missingCostCount || 0),
+    0
+  )
+  const totalInvalidQtyCount = portfolioList.reduce(
+    (sum, portfolio) => sum + (portfolio?.invalidQtyCount || 0),
+    0
+  )
   return h(
     'div',
     null,
@@ -798,6 +857,8 @@ export function OverviewPanel({
       totalValue,
       totalPnl,
       allUnpriced: overviewAllUnpriced,
+      missingCostCount: totalMissingCostCount,
+      invalidQtyCount: totalInvalidQtyCount,
       quoteCoverage: sumQuoteCoverage(portfolioList),
       watchlistCount,
       staleStatus,

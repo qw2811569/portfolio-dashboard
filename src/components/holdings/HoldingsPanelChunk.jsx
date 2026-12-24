@@ -49,18 +49,28 @@ const LEGACY_PNL_FILTERS = Object.freeze({
   negative: 'negative',
 })
 
-function readStoredChoice(storageKey, allowedValues, fallback) {
-  if (typeof window === 'undefined' || !window.localStorage || !storageKey) return fallback
+function readStoredChoiceState(storageKey, allowedValues) {
+  if (typeof window === 'undefined' || !window.localStorage || !storageKey) {
+    return { stored: null, migrated: false }
+  }
 
   // eslint-disable-next-line codebase-rules/no-component-trycatch -- reason: localStorage defensive read; corrupt browser state falls back to default view.
   try {
     const raw = String(window.localStorage.getItem(storageKey) || '').trim()
-    if (allowedValues.has(raw)) return raw
+    if (!raw) return { stored: null, migrated: false }
+    if (allowedValues.has(raw)) return { stored: raw, migrated: false }
     const migrated = STORED_CHOICE_MIGRATIONS.get(raw)
-    return migrated && allowedValues.has(migrated) ? migrated : fallback
+    if (migrated && allowedValues.has(migrated)) {
+      return { stored: migrated, migrated: true }
+    }
+    return { stored: null, migrated: false }
   } catch {
-    return fallback
+    return { stored: null, migrated: false }
   }
+}
+
+function readStoredChoice(storageKey, allowedValues, fallback) {
+  return readStoredChoiceState(storageKey, allowedValues).stored ?? fallback
 }
 
 function writeStoredChoice(storageKey, value, allowedValues) {
@@ -372,7 +382,11 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
   const storageKeyV2 = activePortfolioId ? `pf-${activePortfolioId}-holdings-filters-v2` : ''
   const legacyStorageKey = activePortfolioId ? `pf-${activePortfolioId}-holdings-filters-v1` : ''
   const savedFiltersKey = activePortfolioId ? `pf-${activePortfolioId}-saved-filters-v1` : ''
-  const glanceViewStorageKey = activePortfolioId ? `pf-${activePortfolioId}-holdings-view-v1` : ''
+  const glanceViewStorageKey = activePortfolioId
+    ? isMobile
+      ? `pf-${activePortfolioId}-holdings-view-mobile-v2`
+      : `pf-${activePortfolioId}-holdings-view-v1`
+    : ''
   const metricModeStorageKey = activePortfolioId ? `pf-${activePortfolioId}-holdings-metric-v1` : ''
   const routeSearch = searchParams.toString()
   const routeSearchWithPrefix = routeSearch ? `?${routeSearch}` : ''
@@ -400,9 +414,13 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
   )
   const [hydratedFilterStorageKey, setHydratedFilterStorageKey] = useState(storageKeyV2)
   const [hydratedSavedFiltersKey, setHydratedSavedFiltersKey] = useState(savedFiltersKey)
-  const [glanceViewMode, setGlanceViewMode] = useState(() =>
-    readStoredChoice(glanceViewStorageKey, GLANCE_VIEW_VALUES, HOLDINGS_GLANCE_VIEW_MODES.SPECTRUM)
+  const [glanceViewChoice, setGlanceViewChoice] = useState(
+    () => readStoredChoiceState(glanceViewStorageKey, GLANCE_VIEW_VALUES).stored
   )
+  const defaultGlanceViewMode = isMobile
+    ? HOLDINGS_GLANCE_VIEW_MODES.LIST
+    : HOLDINGS_GLANCE_VIEW_MODES.SPECTRUM
+  const glanceViewMode = glanceViewChoice ?? defaultGlanceViewMode
   const [metricMode, setMetricMode] = useState(() =>
     readStoredChoice(
       metricModeStorageKey,
@@ -410,8 +428,6 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
       HOLDINGS_GLANCE_METRIC_MODES.CUMULATIVE
     )
   )
-  const [hydratedGlanceViewStorageKey, setHydratedGlanceViewStorageKey] =
-    useState(glanceViewStorageKey)
   const [hydratedMetricModeStorageKey, setHydratedMetricModeStorageKey] =
     useState(metricModeStorageKey)
   const detailTriggerRefs = useRef(new Map())
@@ -440,14 +456,11 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
   }, [savedFiltersKey])
 
   useEffect(() => {
-    setGlanceViewMode(
-      readStoredChoice(
-        glanceViewStorageKey,
-        GLANCE_VIEW_VALUES,
-        HOLDINGS_GLANCE_VIEW_MODES.SPECTRUM
-      )
-    )
-    setHydratedGlanceViewStorageKey(glanceViewStorageKey)
+    const state = readStoredChoiceState(glanceViewStorageKey, GLANCE_VIEW_VALUES)
+    setGlanceViewChoice(state.stored)
+    if (state.migrated && state.stored) {
+      writeStoredChoice(glanceViewStorageKey, state.stored, GLANCE_VIEW_VALUES)
+    }
   }, [glanceViewStorageKey])
 
   useEffect(() => {
@@ -485,14 +498,16 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
       holdings: sourceHoldings,
       holdingDossiers: safeHoldingDossiers,
       newsEvents: safeNewsEvents,
-      dailyReport: panelDailyReport,
+      dailyReport: glanceReport,
       reversalConditions: panelReversalConditions,
       state: safeFilterState,
       searchQuery: debouncedSearchQuery,
+      metricMode,
     })
   }, [
     debouncedSearchQuery,
-    panelDailyReport,
+    glanceReport,
+    metricMode,
     panelHoldingDossiers,
     panelNewsEvents,
     panelReversalConditions,
@@ -540,10 +555,12 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
     )
   }, [hydratedSavedFiltersKey, savedFilters, savedFiltersKey])
 
-  useEffect(() => {
-    if (hydratedGlanceViewStorageKey !== glanceViewStorageKey) return
-    writeStoredChoice(glanceViewStorageKey, glanceViewMode, GLANCE_VIEW_VALUES)
-  }, [glanceViewMode, glanceViewStorageKey, hydratedGlanceViewStorageKey])
+  const handleGlanceViewModeChange = (nextMode) => {
+    const normalized = STORED_CHOICE_MIGRATIONS.get(nextMode) || nextMode
+    if (!GLANCE_VIEW_VALUES.has(normalized)) return
+    setGlanceViewChoice(normalized)
+    writeStoredChoice(glanceViewStorageKey, normalized, GLANCE_VIEW_VALUES)
+  }
 
   useEffect(() => {
     if (hydratedMetricModeStorageKey !== metricModeStorageKey) return
@@ -969,7 +986,7 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
           }}
           viewMode={complianceViewMode}
           glanceViewMode={glanceViewMode}
-          onGlanceViewModeChange={setGlanceViewMode}
+          onGlanceViewModeChange={handleGlanceViewModeChange}
           metricMode={metricMode}
           onMetricModeChange={setMetricMode}
           resolvedTradingDay={panelResolvedTradingDay}
@@ -1058,6 +1075,8 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
           // the thesis editor must be reachable from every glance view,
           // not just the legacy list.
           onOpenThesisEditor={handleOpenDetailThesisEditor}
+          onUpdateTarget={tableProps?.onUpdateTarget}
+          readOnly={Boolean(tableProps?.readOnly)}
           hiddenByFilters={detailHiddenByFilters}
           onClearFilters={handleClearAll}
           newsEvents={tableProps?.newsEvents || null}
@@ -1072,6 +1091,12 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
           values={thesisFormState.thesisQuickForm || {}}
           errors={thesisFormState.thesisQuickFormErrors}
           saving={thesisFormState.thesisSaving}
+          hasExistingThesis={Boolean(
+            thesisModalDossier?.thesis?.reason ||
+            thesisModalDossier?.thesis?.statement ||
+            thesisModalDossier?.thesis?.expectation ||
+            thesisModalDossier?.thesis?.invalidation
+          )}
           returnFocusRef={thesisModalReturnFocusRef}
           onChange={thesisFormState.change}
           onSave={handleSaveThesisQuickForm}

@@ -429,7 +429,14 @@ export default function ValuationNumberLine({
             marginTop: 4,
           }}
         >
-          <span style={{ color: C.text, fontWeight: 600 }}>三法中位 {formatPrice(medianFair)}</span>
+          <span style={{ color: C.text, fontWeight: 600 }}>
+            {bands.length === 3
+              ? '三法中位'
+              : bands.length === 2
+                ? '兩法中位'
+                : `${bands.length} 法中位`}{' '}
+            {formatPrice(medianFair)}
+          </span>
           {distanceDisplayPct != null && (
             <>
               <span style={{ margin: '0 8px', color: C.iron }}>·</span>

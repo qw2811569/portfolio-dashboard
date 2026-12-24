@@ -57,6 +57,7 @@ export default function TradeWizardStep3Preview({
   applying = false,
   blockReason = '',
   disclaimerAcked = false,
+  aggregateOnly = false,
 }) {
   const hasTrades = Boolean(preview?.trades?.length)
   const applicableTradeCount = Array.isArray(preview?.trades) ? preview.trades.length : 0
@@ -141,11 +142,16 @@ export default function TradeWizardStep3Preview({
     ? afterRows.map((item) => toNullableNumber(item?.value)).filter((value) => value != null)
     : []
   const hasMissingPrice = afterRows ? pricedValues.length < afterRows.length : false
-  const totalSum = afterRows ? pricedValues.reduce((sum, value) => sum + value, 0) : null
+  // A blocked sale would take out the whole holding, and the difference tells how much was held.
+  const hidesBlockedTotal = aggregateOnly && Boolean(preview?.blockReasons?.length)
+  const totalSum =
+    afterRows && !hidesBlockedTotal ? pricedValues.reduce((sum, value) => sum + value, 0) : null
   const totalValue = totalSum == null ? '—' : `$${totalSum.toLocaleString()}`
   const totalSub =
     totalSum == null
-      ? '待計算'
+      ? hidesBlockedTotal
+        ? '這批會被擋下，先不算'
+        : '待計算'
       : hasMissingPrice
         ? '套用後估算（部分標的缺價，未計入）'
         : '套用後估算'
@@ -159,6 +165,11 @@ export default function TradeWizardStep3Preview({
           {preview.sameDayOrderNote}
         </div>
       ) : null}
+      {preview?.lateBackfillNote ? (
+        <div data-testid="trade-preview-late-backfill-note" className="trade-action-warning">
+          {preview.lateBackfillNote}
+        </div>
+      ) : null}
 
       <div className="trade-diff-grid">
         {cards.length ? (
@@ -166,18 +177,26 @@ export default function TradeWizardStep3Preview({
             <div key={card.code} data-testid="trade-wizard-diff-row" className="trade-diff-card">
               <div className="trade-diff-head">
                 <span className="caps">{card.code}</span>
-                <span className="trade-diff-name">{card.name}</span>
-                {card.isNew ? (
+                {!aggregateOnly || (card.name && card.name !== card.code) ? (
+                  <span className="trade-diff-name">{card.name}</span>
+                ) : null}
+                {!aggregateOnly && card.isNew ? (
                   <span className="trade-diff-new" data-testid="trade-diff-new">
                     新標的
                   </span>
                 ) : null}
-                <span className={`num trade-diff-delta ${card.tone === 'add' ? 'is-add' : ''}`}>
-                  {card.delta}
-                </span>
+                {!aggregateOnly ? (
+                  <span className={`num trade-diff-delta ${card.tone === 'add' ? 'is-add' : ''}`}>
+                    {card.delta}
+                  </span>
+                ) : null}
               </div>
-              <div className="num trade-diff-before">前：{card.before}</div>
-              <div className="num trade-diff-after">後：{card.after}</div>
+              {!aggregateOnly ? (
+                <>
+                  <div className="num trade-diff-before">前：{card.before}</div>
+                  <div className="num trade-diff-after">後：{card.after}</div>
+                </>
+              ) : null}
             </div>
           ))
         ) : (
@@ -192,10 +211,23 @@ export default function TradeWizardStep3Preview({
         </div>
         <div>
           <div className="caps">實現損益</div>
-          <div className={['num', 'trade-summary-value', realizedTone].filter(Boolean).join(' ')}>
-            {realizedValue}
-          </div>
-          <div className="num trade-summary-sub">{realizedSub}</div>
+          {aggregateOnly ? (
+            <div
+              className="num trade-summary-value"
+              data-testid="trade-preview-realized-aggregate-only"
+            >
+              這個組合不列單筆損益
+            </div>
+          ) : (
+            <>
+              <div
+                className={['num', 'trade-summary-value', realizedTone].filter(Boolean).join(' ')}
+              >
+                {realizedValue}
+              </div>
+              <div className="num trade-summary-sub">{realizedSub}</div>
+            </>
+          )}
         </div>
         <div>
           <div className="caps">新總部位</div>
@@ -252,7 +284,14 @@ export default function TradeWizardStep3Preview({
                 Number.isInteger(rowError.sourceIndex) && rowError.sourceIndex >= 0
                   ? rowError.sourceIndex + 1
                   : null
-              const label = [rowError.code, rowError.name].filter(Boolean).join(' ')
+              const label = [
+                rowError.code,
+                !aggregateOnly || (rowError.name && rowError.name !== rowError.code)
+                  ? rowError.name
+                  : '',
+              ]
+                .filter(Boolean)
+                .join(' ')
               return (
                 <label key={sourceRowId} className="trade-apply-row-error">
                   <input

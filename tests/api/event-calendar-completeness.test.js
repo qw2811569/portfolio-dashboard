@@ -1485,7 +1485,7 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
     expect(await runNews('台積電3/5奈米產能滿載，法說會前市場關注')).toEqual([])
     expect(await runNews('台積電傳將於3/5公告新廠進度，外界預期法說會釋利多')).toEqual([])
     expect((await runNews('台積電1/14法說會登場'))[0]?.date).toBe('2027-01-14')
-    // Strict meeting-date rule intentionally drops rescheduled ("改到") headlines.
+    // Fix Round 7 Rule 3: change-word headlines ("改到") never add a new meeting.
     expect(await runNews('台積電法說會改到1/21')).toEqual([])
     expect((await runNews('台積電法說會1/14登場'))[0]?.date).toBe('2027-01-14')
   })

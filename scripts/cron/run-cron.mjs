@@ -88,6 +88,7 @@ async function runDay(job, day, now, execute, report) {
     if (await completed()) return 0
     if (job === 'collect-close' && now < new Date(day + 'T22:00:00+08:00')) return 3
     const receipt = { job, day, ok: true }
+    let completionNote = ''
     const success = await execute(job, {
       day,
       now,
@@ -96,10 +97,16 @@ async function runDay(job, day, now, execute, report) {
       recordInstrumentEvidence(entries) {
         receipt.confirmedEmptyEvidence = entries
       },
+      recordMissingCloseCount(count) {
+        if (Number.isInteger(count) && count > 0) {
+          receipt.missingCloseCount = count
+          completionNote = ` (${count} 檔今天沒有收盤價)`
+        }
+      },
     })
     if (success !== true) return 3
     await writeJsonFile(file, { ...receipt, finishedAt: new Date().toISOString() })
-    report(job + ' ' + day + ' completed')
+    report(job + ' ' + day + ' completed' + completionNote)
     return 0
   })
 }

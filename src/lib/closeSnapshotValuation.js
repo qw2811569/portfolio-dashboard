@@ -1,6 +1,6 @@
 // @ts-check
 import { normalizeHoldings } from './holdings.js'
-import { aggregateHoldingMetrics } from './holdingDisplayMetrics.js'
+import { aggregateHoldingMetrics, isInvalidQtyLike } from './holdingDisplayMetrics.js'
 import { isSkippedClosePriceInstrument } from './instrumentTypes.js'
 import { toNullableNumber } from './numericUtils.js'
 
@@ -26,7 +26,7 @@ import { toNullableNumber } from './numericUtils.js'
  * @returns {{
  *   rows: any[],
  *   aggregate: ReturnType<typeof aggregateHoldingMetrics>,
- *   excluded: Array<{ code: string, name: unknown, reason: 'not-covered' | 'no-close' }>,
+ *   excluded: Array<{ code: string, name: unknown, reason: 'not-covered' | 'no-close' | 'invalid-qty' }>,
  *   coverage: { eligible: number, priced: number },
  * }}
  */
@@ -44,6 +44,14 @@ export function valueHoldingsFromCloseSnapshot(rawHoldings, snapshot) {
     }
     eligible += 1
     const close = toNullableNumber(prices[code]?.close)
+    if (isInvalidQtyLike(item)) {
+      excluded.push({ code, name: item?.name, reason: 'invalid-qty' })
+      return {
+        ...base,
+        price: close != null && close > 0 ? close : null,
+        closeCoverage: 'invalid-qty',
+      }
+    }
     if (close != null && close > 0) {
       priced += 1
       return { ...base, price: close, closeCoverage: 'priced' }

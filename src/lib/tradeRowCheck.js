@@ -5,13 +5,15 @@
 // waits for the owner to tick 「我核對過這筆」.
 
 import { normalizeTradingDayKey } from './datetime.js'
+import { isInvalidQtyLike } from './holdingDisplayMetrics.js'
 import { getCurrentPrice, isTradingDay } from './market.js'
-import { toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
 import { OFFICIAL_SECURITY_NAMES } from './securityNames.js'
 import { LOT_ISSUES, MISSING_PRICE_ISSUE, MISSING_QTY_ISSUE } from './tradeParser.js'
 import {
   normalizeTradeAction,
   normalizeTradeNumber,
+  parseManualTradeNumericInputs,
   parseTradeTimeSortKey,
   sortTradeDraftsChronologically,
 } from './tradeParseUtils.js'
@@ -30,6 +32,7 @@ const MINIMUM_FEE = 25
 const SETTLED_HERE = new Set([...LOT_ISSUES, MISSING_QTY_ISSUE, MISSING_PRICE_ISSUE, AMOUNT_ISSUE])
 // A tick does not change this one: such a sale is refused at the next step whatever the owner says.
 const REFUSED_LATER = '套用時會被擋下'
+const UNAPPLICABLE_HOLDING_QTY_SUFFIX = '這筆先記不了。把這筆勾掉，其他筆可以照記。'
 
 /**
  * @typedef {{
@@ -38,7 +41,10 @@ const REFUSED_LATER = '套用時會被擋下'
  *   codesByName: Map<string, Set<string>>,
  *   priceOf: (code: string) => number | null,
  *   heldQty: Map<string, number>,
+ *   invalidQtyCodes: Set<string>,
  *   loggedTradeKeys: Set<string>,
+ *   officialNames?: ReadonlyMap<string, string>,
+ *   aggregateOnly?: boolean,
  * }} TradeKnowledge
  */
 
@@ -73,7 +79,7 @@ function positive(value) {
  * @param {any} entry
  * @returns {string}
  */
-function tradeDuplicateKey(entry) {
+export function tradeDuplicateKey(entry) {
   const day = parseRawCalendarDate(entry?.date)
   const code = text(entry?.code).toUpperCase()
   const action = normalizeTradeAction(entry?.action)
@@ -82,6 +88,8 @@ function tradeDuplicateKey(entry) {
   if (!day || !code || !action || qty == null || price == null) return ''
   return `${day}|${code}|${action}|${qty}|${price}`
 }
+
+const SAME_BATCH_DUPLICATE_ISSUE = '這一批裡已經有一筆一樣的，可能重複，請確認不是重複貼上'
 
 /**
  * Everything the app knows about securities, gathered once per screen.
@@ -92,7 +100,9 @@ function tradeDuplicateKey(entry) {
  *   watchlist?: any[],
  *   marketQuotes?: Record<string, any> | null,
  *   tradeLog?: any[],
+ *   auditTrades?: any[],
  *   officialNames?: ReadonlyMap<string, string>,
+ *   aggregateOnly?: boolean,
  * }} sources
  * @returns {TradeKnowledge}
  */
@@ -102,7 +112,9 @@ export function buildTradeKnowledge({
   watchlist = [],
   marketQuotes = null,
   tradeLog = [],
+  auditTrades = [],
   officialNames = OFFICIAL_SECURITY_NAMES,
+  aggregateOnly = false,
 }) {
   /** @type {Map<string, Set<string>>} */
   const names = new Map()
@@ -125,6 +137,19 @@ export function buildTradeKnowledge({
   for (const [code, quote] of Object.entries(marketQuotes ?? {})) learn(code, quote?.name)
   for (const [code, name] of officialNames) learn(code, name)
 
+  const heldQty = new Map()
+  const invalidQtyCodes = new Set()
+  for (const item of holdings ?? []) {
+    const code = text(item?.code).toUpperCase()
+    // Old data can hold one code twice; the sale reduces the first row, so check that one.
+    if (!code || heldQty.has(code) || invalidQtyCodes.has(code)) continue
+    if (isInvalidQtyLike(item)) {
+      invalidQtyCodes.add(code)
+      continue
+    }
+    heldQty.set(code, parseFormattedNumber(item?.qty) ?? 0)
+  }
+
   return {
     today: normalizeTradingDayKey(today) ?? '',
     names,
@@ -133,16 +158,19 @@ export function buildTradeKnowledge({
       const saved = own.find((item) => text(item.code).toUpperCase() === code && item.price)
       return positive(getCurrentPrice(code, marketQuotes, saved?.price))
     },
-    heldQty: new Map(
-      (holdings ?? []).map((item) => [text(item?.code), toNullableNumber(item?.qty) ?? 0])
+    heldQty,
+    invalidQtyCodes,
+    loggedTradeKeys: new Set(
+      [...(tradeLog ?? []), ...(auditTrades ?? [])].map(tradeDuplicateKey).filter(Boolean)
     ),
-    loggedTradeKeys: new Set((tradeLog ?? []).map(tradeDuplicateKey).filter(Boolean)),
+    officialNames,
+    aggregateOnly: Boolean(aggregateOnly),
   }
 }
 
 /** @param {string} code @param {TradeKnowledge} known */
 export function isKnownTradeCode(code, known) {
-  return known.names.has(code)
+  return known.names.has(text(code).toUpperCase())
 }
 
 /** @param {string} code @param {TradeKnowledge} known */
@@ -152,12 +180,32 @@ function nameOf(code, known) {
 
 /** @param {string} code @param {TradeKnowledge} known */
 function label(code, known) {
+  if (known.aggregateOnly) return code
   return [code, nameOf(code, known)].filter(Boolean).join(' ')
 }
 
 /** @param {string} code @param {TradeKnowledge} known */
 export function resolveKnownTradeName(code, known) {
-  return nameOf(text(code).toUpperCase(), known)
+  const key = text(code).toUpperCase()
+  // The official list is public; a name taken from the holdings would say what is held.
+  if (known?.aggregateOnly) return text(known.officialNames?.get(key))
+  return nameOf(key, known)
+}
+
+/**
+ * The rows to save. An aggregate-only wizard never shows a name it looked up in the holdings,
+ * but the saved trade still needs one: events are hidden by matching saved names.
+ * @param {any[]} rows @param {TradeKnowledge} known
+ */
+export function withSavedTradeNames(rows, known) {
+  if (!known?.aggregateOnly) return rows
+  return rows.map((row) => {
+    const code = text(row?.code).toUpperCase()
+    const written = text(row?.name)
+    if (written && written.toUpperCase() !== code) return row
+    const name = nameOf(code, known)
+    return name ? { ...row, name } : row
+  })
 }
 
 /**
@@ -208,17 +256,29 @@ function checkCode(row, known) {
     const ownNames = [...(known.names.get(code) ?? [])].map(nameKey)
     const isSame = ownNames.some((own) => own.includes(written) || written.includes(own))
     if (owners.length > 0 && !owners.includes(code)) {
-      problems.push(`${name} 的代號是 ${owners.join('、')}，這筆寫的是 ${code}`)
+      problems.push(
+        known.aggregateOnly
+          ? '代號和股名對不起來，請核對'
+          : `${name} 的代號是 ${owners.join('、')}，這筆寫的是 ${code}`
+      )
     } else if (owners.length === 0 && ownNames.length > 0 && !isSame) {
-      problems.push(`${code} 是 ${nameOf(code, known)}，這筆寫的是「${name}」`)
+      problems.push(
+        known.aggregateOnly
+          ? '代號和股名對不起來，請核對'
+          : `${code} 是 ${nameOf(code, known)}，這筆寫的是「${name}」`
+      )
     }
   }
   const others = (row.otherCodes ?? []).filter(
     (/** @type {string} */ other) => other !== code && known.names.has(other)
   )
   if (others.length > 0) {
-    const list = others.map((/** @type {string} */ other) => label(other, known)).join('、')
-    problems.push(`這行還有 ${list}，請核對哪一個才是代號`)
+    if (known.aggregateOnly) {
+      problems.push('這行還有其他代號，請核對哪一個才是代號')
+    } else {
+      const list = others.map((/** @type {string} */ other) => label(other, known)).join('、')
+      problems.push(`這行還有 ${list}，請核對哪一個才是代號`)
+    }
   }
   return problems
 }
@@ -236,11 +296,17 @@ function checkPrice(row, day, known) {
   if (last == null) return [`沒有這檔的價格可以比，請核對每股 ${figure(price)} 元`]
   if (day && daysBetween(day, known.today) > PRICE_COMPARABLE_DAYS) {
     return [
-      `成交日超過 ${PRICE_COMPARABLE_DAYS} 天，沒辦法核對每股 ${figure(price)} 元（最近的價格是 ${figure(last)} 元）`,
+      known.aggregateOnly
+        ? `成交日超過 ${PRICE_COMPARABLE_DAYS} 天，沒辦法核對每股 ${figure(price)} 元`
+        : `成交日超過 ${PRICE_COMPARABLE_DAYS} 天，沒辦法核對每股 ${figure(price)} 元（最近的價格是 ${figure(last)} 元）`,
     ]
   }
   if (Math.abs(price - last) <= last * MAX_PRICE_GAP) return []
-  return [`每股 ${figure(price)} 元，和最近的價格 ${figure(last)} 元差超過 25%`]
+  return [
+    known.aggregateOnly
+      ? '和最近的價格差很多，請核對'
+      : `每股 ${figure(price)} 元，和最近的價格 ${figure(last)} 元差超過 25%`,
+  ]
 }
 
 /**
@@ -277,13 +343,14 @@ function isSurelyShares(row, qty, heldQty, boughtInBatch = 0) {
   return row.action === '賣出' && qty <= heldQty && qty * 1000 > 10 * (heldQty + boughtInBatch)
 }
 
-/** @param {any} row @param {number} heldQty @param {number} [laterSameDayBuyQty] @param {number} [boughtInBatch] @param {boolean} [hasExplicitLaterBuyTime] */
+/** @param {any} row @param {number} heldQty @param {number} [laterSameDayBuyQty] @param {number} [boughtInBatch] @param {boolean} [hasExplicitLaterBuyTime] @param {boolean} [aggregateOnly] */
 function checkQuantity(
   row,
   heldQty,
   laterSameDayBuyQty = 0,
   boughtInBatch = 0,
-  hasExplicitLaterBuyTime = false
+  hasExplicitLaterBuyTime = false,
+  aggregateOnly = false
 ) {
   const qty = positive(row.qty)
   if (qty == null) return []
@@ -296,11 +363,17 @@ function checkQuantity(
     const orderHint =
       laterSameDayBuyQty > 0 && heldQty + laterSameDayBuyQty >= qty
         ? hasExplicitLaterBuyTime
-          ? `（同日較晚有買進 ${figure(laterSameDayBuyQty)} 股，成交時間在賣出之後；系統不支援先賣後買的負庫存，若是先賣後買當沖請分成兩批先套用買進再補記賣出，或核對成交時間是否寫錯）`
-          : `（同日後面有買進 ${figure(laterSameDayBuyQty)} 股，可能是順序把賣出排在買進前面；若實際是先買後賣請把買進排在前面或補上成交時間，若是先賣後買當沖請先套用買進再補記賣出）`
+          ? aggregateOnly
+            ? '（同日較晚有買進，成交時間在賣出之後；系統不支援先賣後買的負庫存，若是先賣後買當沖請分成兩批先套用買進再補記賣出，或核對成交時間是否寫錯）'
+            : `（同日較晚有買進 ${figure(laterSameDayBuyQty)} 股，成交時間在賣出之後；系統不支援先賣後買的負庫存，若是先賣後買當沖請分成兩批先套用買進再補記賣出，或核對成交時間是否寫錯）`
+          : aggregateOnly
+            ? '（同日後面有買進，可能是順序把賣出排在買進前面；若實際是先買後賣請把買進排在前面或補上成交時間，若是先賣後買當沖請先套用買進再補記賣出）'
+            : `（同日後面有買進 ${figure(laterSameDayBuyQty)} 股，可能是順序把賣出排在買進前面；若實際是先買後賣請把買進排在前面或補上成交時間，若是先賣後買當沖請先套用買進再補記賣出）`
         : ''
     problems.push(
-      `賣出 ${figure(qty)} 股，比持有的 ${figure(heldQty)} 股多${orderHint}，${REFUSED_LATER}`
+      aggregateOnly
+        ? `賣出股數比持有的多${orderHint}，${REFUSED_LATER}`
+        : `賣出 ${figure(qty)} 股，比持有的 ${figure(heldQty)} 股多${orderHint}，${REFUSED_LATER}`
     )
   }
   return problems
@@ -392,11 +465,24 @@ export function checkTradeRow(
 ) {
   const day = parseRawCalendarDate(row?.date)
   const comparableDay = normalizeTradingDayKey(row?.date)
-  const held = heldQty ?? known.heldQty.get(text(row?.code)) ?? 0
+  const code = text(row?.code).toUpperCase()
+  const hasInvalidHeldQty =
+    Boolean(known.invalidQtyCodes?.has(code)) && (row?.action === '買進' || row?.action === '賣出')
+  const held = heldQty ?? known.heldQty.get(code) ?? 0
+  const qtyProblems = hasInvalidHeldQty
+    ? [`${label(code, known)} 存的股數讀不到，${UNAPPLICABLE_HOLDING_QTY_SUFFIX}`]
+    : checkQuantity(
+        row,
+        held,
+        laterSameDayBuyQty,
+        boughtInBatch,
+        hasExplicitLaterBuyTime,
+        Boolean(known.aggregateOnly)
+      )
   const problems = [
     ...readerIssues.filter((issue) => !SETTLED_HERE.has(issue)),
     ...checkCode(row, known),
-    ...checkQuantity(row, held, laterSameDayBuyQty, boughtInBatch, hasExplicitLaterBuyTime),
+    ...qtyProblems,
     ...checkPrice(row, comparableDay, known),
     ...checkAmount(row),
     ...checkDate(row, day, known),
@@ -407,7 +493,8 @@ export function checkTradeRow(
 
 /** Rows without a code, a quantity or a price are never applied. @param {any} row */
 export function isApplicableTradeRow(row) {
-  return text(row?.code) !== '' && positive(row?.qty) != null && positive(row?.price) != null
+  if (text(row?.code) === '') return false
+  return parseManualTradeNumericInputs({ qty: row?.qty, price: row?.price }).valid
 }
 
 /**
@@ -421,12 +508,23 @@ export function isApplicableTradeRow(row) {
  */
 export function checkTradeRows(rows, known, rowWarnings = []) {
   const running = new Map(known.heldQty)
+  /** @type {Map<string, Set<number>>} */
+  const batchKeySources = new Map()
+  for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+    const row = rows[rowIndex]
+    const key = tradeDuplicateKey(row)
+    if (!key) continue
+    const sourceLine = Number.isInteger(row?.sourceIndex) ? row.sourceIndex : rowIndex
+    const sources = batchKeySources.get(key) ?? new Set()
+    sources.add(sourceLine)
+    batchKeySources.set(key, sources)
+  }
   /** @type {Map<any, string[]>} */
   const found = new Map()
   const ordered = /** @type {any[]} */ (sortTradeDraftsChronologically(rows))
   for (let orderIndex = 0; orderIndex < ordered.length; orderIndex += 1) {
     const row = ordered[orderIndex]
-    const code = text(row?.code)
+    const code = text(row?.code).toUpperCase()
     const rowDay = parseRawCalendarDate(row?.date)
     const heldQty = running.get(code) ?? 0
     const sellTimeKey = parseTradeTimeSortKey(row?.time)
@@ -436,7 +534,7 @@ export function checkTradeRows(rows, known, rowWarnings = []) {
             .slice(orderIndex + 1)
             .filter(
               (later) =>
-                text(later?.code) === code &&
+                text(later?.code).toUpperCase() === code &&
                 parseRawCalendarDate(later?.date) === rowDay &&
                 later?.action === '買進' &&
                 isApplicableTradeRow(later)
@@ -456,7 +554,9 @@ export function checkTradeRows(rows, known, rowWarnings = []) {
     const boughtInBatch = ordered
       .filter(
         (other) =>
-          other?.action === '買進' && text(other?.code) === code && isApplicableTradeRow(other)
+          other?.action === '買進' &&
+          text(other?.code).toUpperCase() === code &&
+          isApplicableTradeRow(other)
       )
       .reduce(
         (sum, other) => sum + (positive(other?.qty) ?? 0) * (other?.qtyUnitAssumed ? 1000 : 1),
@@ -465,19 +565,24 @@ export function checkTradeRows(rows, known, rowWarnings = []) {
     const readerIssues = rowWarnings
       .filter((warning) => warning?.sourceRowId && warning.sourceRowId === row?.sourceRowId)
       .flatMap((warning) => warning.issues ?? [])
-    found.set(
-      row,
-      checkTradeRow(row, known, {
-        heldQty,
-        laterSameDayBuyQty,
-        hasExplicitLaterBuyTime,
-        boughtInBatch,
-        readerIssues,
-      })
-    )
+    const rowProblems = checkTradeRow(row, known, {
+      heldQty,
+      laterSameDayBuyQty,
+      hasExplicitLaterBuyTime,
+      boughtInBatch,
+      readerIssues,
+    })
+    const batchKey = tradeDuplicateKey(row)
+    if (batchKey && (batchKeySources.get(batchKey)?.size ?? 0) > 1) {
+      found.set(row, [...new Set([...rowProblems, SAME_BATCH_DUPLICATE_ISSUE])])
+    } else {
+      found.set(row, rowProblems)
+    }
     const qty = isApplicableTradeRow(row) ? (positive(row.qty) ?? 0) : 0
-    if (row?.action === '買進') running.set(code, heldQty + qty)
-    if (row?.action === '賣出' && qty <= heldQty) running.set(code, heldQty - qty)
+    if (!known.invalidQtyCodes?.has(code)) {
+      if (row?.action === '買進') running.set(code, heldQty + qty)
+      if (row?.action === '賣出' && qty <= heldQty) running.set(code, heldQty - qty)
+    }
   }
   return rows.map((row) => found.get(row) ?? [])
 }
@@ -489,7 +594,7 @@ function withoutFigures(problem) {
 
 /** @param {string} problem */
 export function needsTick(problem) {
-  return !problem.endsWith(REFUSED_LATER)
+  return !problem.endsWith(REFUSED_LATER) && !problem.endsWith(UNAPPLICABLE_HOLDING_QTY_SUFFIX)
 }
 
 /** @param {string[]} problems @param {unknown} checked the problems on screen when the tick was given */
@@ -522,7 +627,12 @@ export function describeTradeRow(row, known) {
   const shownDay = day.slice(isThisYear ? 5 : 0).replaceAll('-', '/')
   const code = text(row?.code)
   const written = text(row?.name)
-  const name = written && written !== code ? written : nameOf(code.toUpperCase(), known)
+  const name =
+    written && written !== code
+      ? written
+      : known?.aggregateOnly
+        ? ''
+        : nameOf(code.toUpperCase(), known)
   const qty = positive(row?.qty)
   const price = positive(row?.price)
   const stock = [name, code].filter(Boolean).join(' ')

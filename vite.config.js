@@ -102,6 +102,7 @@ const LOCAL_API_ROUTE_MODULES = {
   '/api/morning-note': './api/morning-note.js',
   '/api/news-feed': './api/news-feed.js',
   '/api/parse': './api/parse.js',
+  '/api/portfolio-lists': './api/portfolio-lists.js',
   '/api/research-extract': './api/research-extract.js',
   '/api/research': './api/research.js',
   '/api/session/bootstrap': './api/session/bootstrap.js',

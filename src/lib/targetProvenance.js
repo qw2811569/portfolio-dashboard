@@ -52,3 +52,50 @@ export function resolvePersonalTarget(holding = {}, dossier = {}) {
   }
   return null
 }
+
+/** @param {unknown} value */
+function isRecord(value) {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value))
+}
+
+/**
+ * Preserve validated personal `targetOrigin` across cloud/local replacements when `code` and
+ * positive `targetPrice` match and the incoming row lacks a valid `targetOrigin`. Kept here
+ * (rather than `holdingsSync.js`) so all `.targetPrice` reads stay inside the inventoried
+ * target-provenance boundary, and re-exported by `holdingsSync.js`.
+ *
+ * @param {unknown} incomingHoldings
+ * @param {unknown} fallbackHoldings
+ */
+export function mergeHoldingsTargetOrigin(incomingHoldings, fallbackHoldings) {
+  if (!Array.isArray(incomingHoldings) || !Array.isArray(fallbackHoldings)) {
+    return incomingHoldings
+  }
+  /** @type {Map<string, Record<string, unknown>>} */
+  const originByCodeAndTarget = new Map()
+  for (const row of fallbackHoldings) {
+    if (!isRecord(row)) continue
+    const rawCode = String(row.code || '').trim()
+    if (!rawCode || !hasPersonalTargetOrigin(row, rawCode)) continue
+    const target = toNullableNumber(row.targetPrice)
+    if (target == null || target <= 0) continue
+    originByCodeAndTarget.set(`${rawCode.toUpperCase()}::${target}`, {
+      .../** @type {Record<string, unknown>} */ (row.targetOrigin),
+    })
+  }
+  if (originByCodeAndTarget.size === 0) return incomingHoldings
+
+  let changed = false
+  const merged = incomingHoldings.map((row) => {
+    if (!isRecord(row)) return row
+    const rawCode = String(row.code || '').trim()
+    if (!rawCode || hasPersonalTargetOrigin(row, rawCode)) return row
+    const target = toNullableNumber(row.targetPrice)
+    if (target == null || target <= 0) return row
+    const preserved = originByCodeAndTarget.get(`${rawCode.toUpperCase()}::${target}`)
+    if (!preserved) return row
+    changed = true
+    return { ...row, targetOrigin: { ...preserved, code: rawCode } }
+  })
+  return changed ? merged : incomingHoldings
+}

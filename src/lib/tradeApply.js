@@ -1,8 +1,12 @@
 import { PORTFOLIO_ALIAS_TO_SUFFIX } from '../constants.js'
 import { API_ENDPOINTS } from './apiEndpoints.js'
+import { isInvalidQtyLike } from './holdingDisplayMetrics.js'
 import { applyTradeEntryToHoldings } from './holdings.js'
 import { requestImmediateHoldingsCloudSave } from './holdingsSync.js'
-import { toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
+import { isHostSyncedPortfolio, readMeLists } from './portfolioListsLocal.js'
+import { EMPTY_PORTFOLIO_LISTS, mergeLists } from './portfolioListsMerge.js'
+import { requestPortfolioListsSync } from './portfolioListsSync.js'
 import { pfKey, SEED_FALLBACK_FLAG } from './portfolioUtils.js'
 import {
   buildTradeLogEntries,
@@ -15,9 +19,15 @@ import {
   parseTradeTimeSortKey,
   sortTradeDraftsChronologically,
 } from './tradeParseUtils.js'
-import { todayStorageDate } from './datetime.js'
+import { normalizeTradingDayKey, todayStorageDate } from './datetime.js'
 
 export const TRADE_AUDIT_TIMEOUT_MS = 10_000
+
+function normalizeCodeKey(code) {
+  return String(code || '')
+    .trim()
+    .toUpperCase()
+}
 
 // What the reader and the row check note about a row on its way in. None of it is part of the trade.
 const CHECK_NOTES = [
@@ -43,9 +53,16 @@ function normalizeTrades(trades = []) {
     if (!String(trade?.code || '').trim()) return acc
     const rawQtyUnit = normalizeTradeNumericText(trade?.qtyUnit).trim().toLowerCase()
     const qtyMultiplier = /^(?:張|lots?)$/.test(rawQtyUnit) ? 1000 : 1
-    const signedQty = normalizeTradeNumber(trade?.qty) * qtyMultiplier
-    const qty = signedQty > 0 ? signedQty : null
-    const price = normalizeTradeNumber(trade?.price)
+    const rawQtyHasUnit = typeof trade?.qty === 'string' && /[股張元$]/.test(trade.qty)
+    const parsedQty =
+      qtyMultiplier === 1 && !rawQtyHasUnit
+        ? parseFormattedNumber(trade?.qty)
+        : normalizeTradeNumber(trade?.qty) * qtyMultiplier
+    const qty = parsedQty != null && parsedQty > 0 && Number.isInteger(parsedQty) ? parsedQty : null
+    const rawPriceHasUnit = typeof trade?.price === 'string' && /[股張元$]/.test(trade.price)
+    const price = rawPriceHasUnit
+      ? normalizeTradeNumber(trade?.price)
+      : parseFormattedNumber(trade?.price)
     const action = normalizeTradeAction(trade?.action)
     if (qty == null || price == null || price <= 0 || !action) return acc
     const sourceIndex =
@@ -115,15 +132,22 @@ function buildSellOvershootWarning({
   requestedQty,
   laterSameDayBuyQty = 0,
   hasExplicitLaterBuyTime = false,
+  aggregateOnly = false,
+  userTypedName = '',
 }) {
   const code = String(trade?.code || '').trim()
-  const name = String(trade?.name || code).trim()
+  const rawName = aggregateOnly ? userTypedName : String(trade?.name || code).trim()
+  const name = rawName && rawName !== code ? rawName : aggregateOnly ? '' : code
   const label = name && name !== code ? `${code} ${name}` : code
   const orderSuspected = laterSameDayBuyQty > 0 && availableQty + laterSameDayBuyQty >= requestedQty
   const orderNote = orderSuspected
     ? hasExplicitLaterBuyTime
-      ? `同日較晚有 ${label} 買進 ${laterSameDayBuyQty.toLocaleString()} 股（成交時間在賣出之後）。系統不支援盤中先賣後買的負庫存；若是先賣後買當沖，請先勾選排除這筆賣出並套用買進，完成後再單獨補記這筆賣出（或確認成交時間是否填錯）。`
-      : `同日後面有 ${label} 買進 ${laterSameDayBuyQty.toLocaleString()} 股，可能是順序把賣出排在買進前面；若實際是先買後賣，請返回重貼把買進排在前面或補上成交時間，不要直接排除賣出；若是先賣後買當沖，請先套用買進再補記賣出。`
+      ? aggregateOnly
+        ? `同日較晚有 ${label} 買進（成交時間在賣出之後）。系統不支援盤中先賣後買的負庫存；若是先賣後買當沖，請先勾選排除這筆賣出並套用買進，完成後再單獨補記這筆賣出（或確認成交時間是否填錯）。`
+        : `同日較晚有 ${label} 買進 ${laterSameDayBuyQty.toLocaleString()} 股（成交時間在賣出之後）。系統不支援盤中先賣後買的負庫存；若是先賣後買當沖，請先勾選排除這筆賣出並套用買進，完成後再單獨補記這筆賣出（或確認成交時間是否填錯）。`
+      : aggregateOnly
+        ? `同日後面有 ${label} 買進，可能是順序把賣出排在買進前面；若實際是先買後賣，請返回重貼把買進排在前面或補上成交時間，不要直接排除賣出；若是先賣後買當沖，請先套用買進再補記賣出。`
+        : `同日後面有 ${label} 買進 ${laterSameDayBuyQty.toLocaleString()} 股，可能是順序把賣出排在買進前面；若實際是先買後賣，請返回重貼把買進排在前面或補上成交時間，不要直接排除賣出；若是先賣後買當沖，請先套用買進再補記賣出。`
     : ''
   return {
     type: 'sell-overshoot',
@@ -135,7 +159,9 @@ function buildSellOvershootWarning({
     requestedQty,
     availableQty,
     ...(orderSuspected ? { orderSuspected: true } : {}),
-    message: `${label} 賣出 ${requestedQty.toLocaleString()} 股，但目前持有 ${availableQty.toLocaleString()} 股。${orderNote}`,
+    message: aggregateOnly
+      ? `賣出股數比持有的多，套用時會被擋下。${orderNote}`
+      : `${label} 賣出 ${requestedQty.toLocaleString()} 股，但目前持有 ${availableQty.toLocaleString()} 股。${orderNote}`,
   }
 }
 
@@ -158,39 +184,94 @@ function buildInvalidDateWarning({ trade, index }) {
   }
 }
 
+function buildInvalidHoldingQtyWarning({
+  trade,
+  holding,
+  index,
+  aggregateOnly = false,
+  userTypedName = '',
+}) {
+  const code = String(trade?.code || holding?.code || '').trim()
+  const rawName = aggregateOnly
+    ? userTypedName
+    : String(holding?.name || trade?.name || code).trim()
+  const name = rawName && rawName !== code ? rawName : aggregateOnly ? '' : code
+  const label = name && name !== code ? `${code} ${name}` : code
+  return {
+    type: 'invalid-holding-qty',
+    index,
+    sourceIndex: Number.isInteger(trade?.sourceIndex) ? trade.sourceIndex : index,
+    sourceRowId: String(trade?.sourceRowId || '').trim() || `source-row-${index + 1}`,
+    code,
+    name,
+    message: `${label} 存的股數讀不到，這筆先記不了。把這筆勾掉，其他筆可以照記。`,
+  }
+}
+
 function buildTradeApplyRowError(warning) {
   return {
     ...warning,
     errorCode:
-      warning?.type === 'sell-overshoot'
-        ? 'sell_overshoot'
-        : warning?.type === 'invalid-date'
-          ? 'trade_date_invalid'
-          : 'trade_row_invalid',
+      warning?.type === 'invalid-holding-qty'
+        ? 'holding_qty_invalid'
+        : warning?.type === 'sell-overshoot'
+          ? 'sell_overshoot'
+          : warning?.type === 'invalid-date'
+            ? 'trade_date_invalid'
+            : 'trade_row_invalid',
     selectable: true,
   }
 }
 
-function detectTradeApplyWarnings({ holdings = [], trades = [] } = {}) {
-  const qtyByCode = new Map(
-    (Array.isArray(holdings) ? holdings : []).map((holding) => [
-      String(holding?.code || '').trim(),
-      toNullableNumber(holding?.qty) ?? 0,
-    ])
-  )
+function detectTradeApplyWarnings({
+  holdings = [],
+  trades = [],
+  aggregateOnly = false,
+  userTypedNameByCode = new Map(),
+} = {}) {
+  const invalidQtyHoldingByCode = new Map()
+  const qtyByCode = new Map()
+  for (const holding of Array.isArray(holdings) ? holdings : []) {
+    const codeKey = normalizeCodeKey(holding?.code)
+    if (!codeKey) continue
+    // Same row applyTradeEntryToHoldings will change: the first one with this code.
+    if (qtyByCode.has(codeKey) || invalidQtyHoldingByCode.has(codeKey)) continue
+    if (isInvalidQtyLike(holding)) {
+      invalidQtyHoldingByCode.set(codeKey, holding)
+      continue
+    }
+    qtyByCode.set(codeKey, parseFormattedNumber(holding?.qty) ?? 0)
+  }
+  const warnedInvalidQtyCodes = new Set()
   const warnings = []
 
   trades.forEach((trade, index) => {
-    const code = String(trade?.code || '').trim()
-    if (!code) return
+    const codeKey = normalizeCodeKey(trade?.code)
+    if (!codeKey) return
     if (trade?.rawInvalidDate) {
       warnings.push(buildInvalidDateWarning({ trade, index }))
     }
-    const currentQty = qtyByCode.get(code) ?? 0
+    const invalidHolding = invalidQtyHoldingByCode.get(codeKey)
+    if (invalidHolding && (trade.action === '買進' || trade.action === '賣出')) {
+      if (!warnedInvalidQtyCodes.has(codeKey)) {
+        warnedInvalidQtyCodes.add(codeKey)
+        warnings.push(
+          buildInvalidHoldingQtyWarning({
+            trade,
+            holding: invalidHolding,
+            index,
+            aggregateOnly,
+            userTypedName: userTypedNameByCode.get(codeKey) || '',
+          })
+        )
+      }
+      return
+    }
+    const currentQty = qtyByCode.get(codeKey) ?? 0
     const qty = toNullableNumber(trade?.qty) ?? 0
 
     if (trade.action === '買進') {
-      qtyByCode.set(code, currentQty + qty)
+      qtyByCode.set(codeKey, currentQty + qty)
       return
     }
 
@@ -201,7 +282,7 @@ function detectTradeApplyWarnings({ holdings = [], trades = [] } = {}) {
           .slice(index + 1)
           .filter(
             (later) =>
-              String(later?.code || '').trim() === code &&
+              normalizeCodeKey(later?.code) === codeKey &&
               String(later?.date || '').trim() === String(trade?.date || '').trim() &&
               later?.action === '買進'
           )
@@ -224,11 +305,13 @@ function detectTradeApplyWarnings({ holdings = [], trades = [] } = {}) {
             requestedQty: qty,
             laterSameDayBuyQty,
             hasExplicitLaterBuyTime,
+            aggregateOnly,
+            userTypedName: userTypedNameByCode.get(codeKey) || '',
           })
         )
         return
       }
-      qtyByCode.set(code, currentQty - qty)
+      qtyByCode.set(codeKey, currentQty - qty)
     }
   })
 
@@ -279,15 +362,18 @@ function stripSeedFallbackFlag(rows) {
 }
 
 function persistTradeApplyStorage({ portfolioId, holdings, tradeLog }) {
-  if (typeof window === 'undefined' || !window.localStorage) return
+  if (typeof window === 'undefined' || !window.localStorage) return tradeLog
 
   const storage = window.localStorage
   const holdingsKey = pfKey(portfolioId, PORTFOLIO_ALIAS_TO_SUFFIX.holdings)
   const tradeLogKey = pfKey(portfolioId, PORTFOLIO_ALIAS_TO_SUFFIX.tradeLog)
   const previousHoldings = storage.getItem(holdingsKey)
   const previousTradeLog = storage.getItem(tradeLogKey)
+  const nextTradeLog = isHostSyncedPortfolio(portfolioId)
+    ? mergeLists(readMeLists(), { ...EMPTY_PORTFOLIO_LISTS, tradeLog }).tradeLog
+    : tradeLog
   const holdingsPayload = JSON.stringify(holdings)
-  const tradeLogPayload = JSON.stringify(tradeLog)
+  const tradeLogPayload = JSON.stringify(nextTradeLog)
   let wroteHoldings = false
 
   try {
@@ -305,6 +391,7 @@ function persistTradeApplyStorage({ portfolioId, holdings, tradeLog }) {
     }
     throw createTradeApplyStorageError(err)
   }
+  return nextTradeLog
 }
 
 /**
@@ -323,7 +410,8 @@ function withSaleResult(rows, trade, exactAverageCost) {
   delete rest.realizedCost
   delete rest.realizedNote
   if (rest.action !== '賣出') return rest
-  const held = rows.find((row) => String(row?.code || '').trim() === rest.code)
+  const restCodeKey = normalizeCodeKey(rest.code)
+  const held = rows.find((row) => normalizeCodeKey(row?.code) === restCodeKey)
   const averageCost =
     exactAverageCost !== undefined ? exactAverageCost : toNullableNumber(held?.cost)
   if (averageCost == null) return { ...rest, realized: null, realizedNote: 'cost-unknown' }
@@ -344,17 +432,63 @@ function summarizeSaleResults(trades) {
   }
 }
 
-export function previewTradeApply({ holdings = [], trades = [], marketQuotes = null } = {}) {
+export const LATE_BACKFILL_TRADE_NOTE = '這筆比日誌裡最近一筆早，損益會用現在的均價算。'
+
+/**
+ * Pure detector for late-backfilled trades (#6): warns (without changing PnL math)
+ * when any trade in the batch is dated strictly earlier than the newest entry in `tradeLog`.
+ *
+ * @param {{ trades?: any[], tradeLog?: any[] }} params
+ * @returns {string}
+ */
+export function detectLateBackfillTradeNote({ trades = [], tradeLog = [] } = {}) {
+  const latestLoggedDay = (Array.isArray(tradeLog) ? tradeLog : [])
+    .map((entry) => normalizeTradingDayKey(entry?.date))
+    .filter(Boolean)
+    .sort()
+    .at(-1)
+  if (!latestLoggedDay) return ''
+
+  const hasEarlierTrade = (Array.isArray(trades) ? trades : []).some((trade) => {
+    const day = normalizeTradingDayKey(trade?.date)
+    return Boolean(day && day < latestLoggedDay)
+  })
+  return hasEarlierTrade ? LATE_BACKFILL_TRADE_NOTE : ''
+}
+
+export function previewTradeApply({
+  holdings = [],
+  trades = [],
+  marketQuotes = null,
+  tradeLog = [],
+  aggregateOnly = false,
+} = {}) {
+  const userTypedNameByCode = new Map()
+  for (const rawTrade of Array.isArray(trades) ? trades : []) {
+    const code = normalizeCodeKey(rawTrade?.code)
+    const rawName = String(rawTrade?.name || '').trim()
+    if (code && rawName && normalizeCodeKey(rawName) !== code)
+      userTypedNameByCode.set(code, rawName)
+  }
   const normalizedTrades = normalizeTrades(trades)
   const before = Array.isArray(holdings) ? holdings : []
   const sameDayOrderAssumptions = findSameDayOrderAssumptions(normalizedTrades)
   const sameDayOrderNote = formatSameDayOrderNote(sameDayOrderAssumptions)
-  const warnings = detectTradeApplyWarnings({ holdings: before, trades: normalizedTrades })
+  const lateBackfillNote = detectLateBackfillTradeNote({
+    trades: normalizedTrades,
+    tradeLog,
+  })
+  const warnings = detectTradeApplyWarnings({
+    holdings: before,
+    trades: normalizedTrades,
+    aggregateOnly,
+    userTypedNameByCode,
+  })
   const errors = warnings.map(buildTradeApplyRowError)
   const blockReasons = warnings.map((warning) => warning.message)
   const exactBook = new Map(
     before.map((holding) => [
-      String(holding?.code || '').trim(),
+      normalizeCodeKey(holding?.code),
       {
         qty: toNullableNumber(holding?.qty) ?? 0,
         cost: toNullableNumber(holding?.cost),
@@ -363,7 +497,7 @@ export function previewTradeApply({ holdings = [], trades = [], marketQuotes = n
   )
   const appliedTrades = []
   const after = normalizedTrades.reduce((rows, trade) => {
-    const code = String(trade?.code || '').trim()
+    const code = normalizeCodeKey(trade?.code)
     const current = exactBook.get(code) ?? { qty: 0, cost: null }
     const qty = toNullableNumber(trade?.qty) ?? 0
     const price = toNullableNumber(trade?.price) ?? 0
@@ -387,8 +521,8 @@ export function previewTradeApply({ holdings = [], trades = [], marketQuotes = n
     return applyTradeEntryToHoldings(rows, trade, marketQuotes)
   }, before)
   const saleSummary = summarizeSaleResults(appliedTrades)
-  const beforeByCode = new Map(before.map((holding) => [String(holding.code), holding]))
-  const afterByCode = new Map(after.map((holding) => [String(holding.code), holding]))
+  const beforeByCode = new Map(before.map((holding) => [normalizeCodeKey(holding?.code), holding]))
+  const afterByCode = new Map(after.map((holding) => [normalizeCodeKey(holding?.code), holding]))
   const codes = Array.from(new Set([...beforeByCode.keys(), ...afterByCode.keys()])).sort()
 
   return {
@@ -398,6 +532,7 @@ export function previewTradeApply({ holdings = [], trades = [], marketQuotes = n
     sameDayOrderAssumptions,
     sameDayOrderAssumed: sameDayOrderAssumptions.length > 0,
     sameDayOrderNote,
+    lateBackfillNote,
     // A blocked batch sells more than is held, so no part of it has a result yet.
     realizedPnl: blockReasons.length > 0 ? null : saleSummary.realizedPnl,
     realizedUnknownCount: saleSummary.realizedUnknownCount,
@@ -428,8 +563,10 @@ export function previewTradeApply({ holdings = [], trades = [], marketQuotes = n
         // null === null (both missing) counts as "unchanged"; a missing↔priced flip is a real change.
         if (prevQty === nextQty && beforeValue === afterValue) return null
         return {
-          code,
-          name: next?.name || prev?.name || code,
+          code: next?.code || prev?.code || code,
+          name: aggregateOnly
+            ? userTypedNameByCode.get(code) || ''
+            : next?.name || prev?.name || code,
           beforeQty: prevQty,
           afterQty: nextQty,
           beforeValue,
@@ -463,6 +600,7 @@ export async function persistTradeApply({
   trades = [],
   tradeDate = todayStorageDate(),
   marketQuotes = null,
+  aggregateOnly = false,
   now = new Date(),
   disclaimerAckedAt = '',
   // B-NEW-001 (full-sweep 2026-05-25): optional free-text note from
@@ -479,7 +617,7 @@ export async function persistTradeApply({
   }
   const normalizedDisclaimerAckedAt = normalizeDisclaimerAckedAt(disclaimerAckedAt)
   const appliedAt = normalizeAppliedAt(now)
-  const preview = previewTradeApply({ holdings, trades, marketQuotes })
+  const preview = previewTradeApply({ holdings, trades, marketQuotes, aggregateOnly })
   if (preview.blockReasons.length > 0) {
     throw createTradeApplyBlockedError(preview.blockReasons, preview.errors)
   }
@@ -499,14 +637,17 @@ export async function persistTradeApply({
 
   const nextHoldings = stripSeedFallbackFlag(preview.after)
 
-  persistTradeApplyStorage({
+  const persistedTradeLog = persistTradeApplyStorage({
     portfolioId: normalizedPortfolioId,
     holdings: nextHoldings,
     tradeLog: nextTradeLog,
   })
   requestImmediateHoldingsCloudSave(normalizedPortfolioId)
+  if (isHostSyncedPortfolio(normalizedPortfolioId)) {
+    requestPortfolioListsSync({ immediate: true })
+  }
   setHoldings?.(nextHoldings)
-  setTradeLog?.(nextTradeLog)
+  setTradeLog?.(persistedTradeLog)
 
   let auditSaved = false
   let auditTimedOut = false
@@ -563,7 +704,7 @@ export async function persistTradeApply({
     ...preview,
     after: nextHoldings,
     entries,
-    nextTradeLog,
+    nextTradeLog: persistedTradeLog,
     appliedAt,
     applied: true,
     auditSaved,

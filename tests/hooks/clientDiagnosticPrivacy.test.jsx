@@ -101,12 +101,16 @@ describe('terminating operation owners emit one private-safe diagnostic (#1123/#
     }
   )
   it('thesis storage consumes the exception once and returns a failed save result', async () => {
-    const { result } = renderHook(() => useThesisTracking('me'), { wrapper: StrictMode })
-    const setItem = localStorage.setItem.bind(localStorage)
+    const store = new Map()
+    vi.spyOn(localStorage, 'getItem').mockImplementation((key) => store.get(String(key)) ?? null)
+    vi.spyOn(localStorage, 'removeItem').mockImplementation((key) => {
+      store.delete(String(key))
+    })
     vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
       if (key.startsWith('pf-thesis')) throw privateError()
-      return setItem(key, value)
+      store.set(String(key), String(value))
     })
+    const { result } = renderHook(() => useThesisTracking('me'), { wrapper: StrictMode })
     let outcome
     await act(async () => {
       outcome = await result.current.addThesis({ stockId: '2330', statement: privateText })

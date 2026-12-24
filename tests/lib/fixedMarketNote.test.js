@@ -351,8 +351,65 @@ describe('fixedMarketNote', () => {
       '—',
     ])
     expect(allWarrants.blocks.find((b) => b.id === 'missing').items).toContain(
-      '1 檔權證沒有 12/22 收盤價，沒算進損益和市值。'
+      '1 檔權證沒有 12/22 收盤價，沒算進損益和市值：示範權證。'
     )
+  })
+
+  it('lists missing close stock names up to 5 (then 等 N 檔) for retail morning and closing notes, and hides them in insider mode', () => {
+    const holdings = [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
+      { code: '2317', name: '鴻海', qty: 1000, cost: 180, type: '股票' },
+      { code: '2454', name: '聯發科', qty: 1000, cost: 1200, type: '股票' },
+      { code: '2308', name: '台達電', qty: 1000, cost: 400, type: '股票' },
+      { code: '2881', name: '富邦金', qty: 1000, cost: 80, type: '股票' },
+      { code: '2882', name: '國泰金', qty: 1000, cost: 60, type: '股票' },
+      { code: '2891', name: '中信金', qty: 1000, cost: 35, type: '股票' },
+    ]
+    for (const kind of ['morning', 'closing']) {
+      const single = buildFixedMarketNote(
+        buildSampleInput({
+          kind,
+          holdings: holdings.slice(0, 3),
+          closePrices: {
+            2330: { close: 1000, previousClose: 990 },
+            2317: { close: 190, previousClose: 185 },
+          },
+        })
+      )
+      expect(single.blocks.find((b) => b.id === 'missing').items).toContain(
+        '1 檔持股沒有 12/22 收盤價，沒算進損益和市值：聯發科。'
+      )
+
+      const six = buildFixedMarketNote(
+        buildSampleInput({
+          kind,
+          holdings,
+          closePrices: { 2891: { close: 36, previousClose: 35 } },
+        })
+      )
+      expect(six.blocks.find((b) => b.id === 'missing').items).toContain(
+        '6 檔持股沒有 12/22 收盤價，沒算進損益和市值：台積電、鴻海、聯發科、台達電、富邦金 等 6 檔。'
+      )
+
+      const insider = buildFixedMarketNote(
+        buildSampleInput({
+          kind,
+          complianceMode: 'insider',
+          holdings: holdings.slice(0, 3),
+          closePrices: {
+            2330: { close: 1000, previousClose: 990 },
+            2317: { close: 190, previousClose: 185 },
+          },
+          events: [],
+        })
+      )
+      expect(insider.blocks.find((b) => b.id === 'missing').items).toContain(
+        '1 檔持股沒有 12/22 收盤價，沒算進損益和市值。'
+      )
+      const serialized = JSON.stringify(insider) + renderFixedMarketNotePlainText(insider)
+      expect(serialized).not.toContain('聯發科')
+      expect(serialized).not.toContain('2454')
+    }
   })
 
   it('suppresses per-stock details in insider compliance mode', () => {
@@ -1438,7 +1495,7 @@ describe('fixedMarketNote', () => {
       })
     )
     expect(nonWarrantMissing.blocks.find((b) => b.id === 'stats').footnote).toBe(
-      '三個數字不含 1 檔沒有 12/22 收盤價的持股，所以會跟首頁不同。'
+      '三個數字不含 1 檔沒有 12/22 收盤價的持股。'
     )
     const fullQuoted = buildFixedMarketNote(
       buildSampleInput({
@@ -1723,5 +1780,91 @@ describe('fixedMarketNote', () => {
       .items.find((item) => item.key === 'marketValue')
     expect(marketValue.rawValue).toBe(120000)
     expect(marketValue.value).toBe('120,000')
+  })
+
+  it('PD-69: uses news-sourced meeting copy and 目前沒有查到事件 when 16:10 meeting news failed', () => {
+    for (const kind of ['morning', 'closing']) {
+      const note = buildFixedMarketNote(
+        buildSampleInput({
+          kind,
+          events: [],
+          eventsStatus: 'empty',
+          eventsGeneratedDate: '2026-12-22',
+          eventsCoverage: {
+            failedSources: [],
+            officialMissing: false,
+            conferencesChecked: false,
+            meetingsFromNews: true,
+            meetingNewsFailedCount: 2,
+          },
+        })
+      )
+      expect(note.blocks.find((b) => b.id === 'events').emptyText).toBe('目前沒有查到事件。')
+      const missing = note.blocks.find((b) => b.id === 'missing').items
+      expect(missing).toContain('目前沒有查到事件。')
+      expect(missing).not.toContain('今天和接下來幾天沒有事件。')
+      expect(missing).not.toContain('接下來幾天沒有事件。')
+      expect(missing).toContain('有 2 檔這次沒問到新聞，法說會可能漏。')
+      expect(missing).toContain('法說會、股東會是從新聞標題找的，可能有漏。')
+      expect(missing).not.toContain('法說會沒有自動查，這裡不會列。')
+    }
+  })
+
+  it('PD-69: appends shared meeting change notice with 40-char truncation across morning and closing notes', () => {
+    const longTitle = '台積電'.repeat(20)
+    const truncated = `${Array.from(longTitle).slice(0, 40).join('')}…`
+    for (const kind of ['morning', 'closing']) {
+      const note = buildFixedMarketNote(
+        buildSampleInput({
+          kind,
+          eventsStatus: 'ok',
+          eventsGeneratedDate: '2026-12-22',
+          events: [
+            {
+              id: 'finmind-news-2330-earnings-2026-12-24-a',
+              date: '2026-12-24',
+              eventDate: '2026-12-24',
+              eventType: 'earnings',
+              source: 'finmind-news',
+              title: '台積電(2330) 法說會',
+              stocks: ['2330'],
+              impact: 'high',
+              meetingChangeNotice: {
+                newsDate: '2026-12-22',
+                newsAt: '2026-12-22 10:00:00',
+                title: '台積電法說會取消 改線上舉行',
+                link: 'https://example.com/notice',
+              },
+            },
+            {
+              id: 'finmind-news-2330-shareholding-meeting-extraordinary-2026-12-25-b',
+              date: '2026-12-25',
+              eventDate: '2026-12-25',
+              eventType: 'shareholding-meeting',
+              eventSubType: 'extraordinary',
+              source: 'finmind-news',
+              title: '台積電(2330) 股東臨時會',
+              stocks: ['2330'],
+              impact: 'high',
+              meetingChangeNotice: {
+                newsDate: '2026-12-22',
+                newsAt: '2026-12-22 11:00:00',
+                title: longTitle,
+                link: 'https://example.com/long',
+              },
+            },
+          ],
+        })
+      )
+      const items = note.blocks.find((b) => b.id === 'events').items
+      expect(
+        items.some((line) =>
+          line.includes('12/22 有新聞提到這場可能改期或取消：「台積電法說會取消 改線上舉行」')
+        )
+      ).toBe(true)
+      expect(
+        items.some((line) => line.includes(`12/22 有新聞提到這場可能改期或取消：「${truncated}」`))
+      ).toBe(true)
+    }
   })
 })

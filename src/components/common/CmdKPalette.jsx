@@ -21,6 +21,7 @@ function groupResults(results) {
 /**
  * @param {{
  *   mobileRestoreFocusRef?: { current: HTMLElement | null } | null,
+ *   aggregateOnly?: boolean,
  *   open?: any,
  *   query?: any,
  *   results?: any,
@@ -34,6 +35,7 @@ function groupResults(results) {
  */
 export default function CmdKPalette({
   mobileRestoreFocusRef = null,
+  aggregateOnly = false,
   open = false,
   query = '',
   results = [],
@@ -247,7 +249,9 @@ export default function CmdKPalette({
                   value={query}
                   onChange={(event) => onQueryChange(event.target.value)}
                   onKeyDown={onKeyDown}
-                  placeholder="搜尋持股代碼、事件、報告或指令"
+                  placeholder={
+                    aggregateOnly ? '搜尋事件、頁面或指令' : '搜尋持股代碼、事件、報告或指令'
+                  }
                   aria-label="搜尋內容"
                   aria-autocomplete="list"
                   aria-expanded="true"
@@ -399,7 +403,9 @@ export default function CmdKPalette({
                   lineHeight: 1.7,
                 }}
               >
-                找不到符合結果，試試股票代碼、事件名稱或頁面名稱。
+                {aggregateOnly
+                  ? '找不到符合結果，試試事件名稱或頁面名稱。'
+                  : '找不到符合結果，試試股票代碼、事件名稱或頁面名稱。'}
               </div>
             ) : null}
           </div>

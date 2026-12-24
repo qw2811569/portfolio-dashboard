@@ -47,15 +47,24 @@ function renderDisabledPreliminaryPdfSlot(report, canExportPdf = false, options 
 }
 
 // First thing on the page when the newest report is not the last trading day's.
-function OutdatedReportNotice({ newestDay, lastDay, lastClosedTradingDay, reportDay }) {
+function OutdatedReportNotice({
+  newestDay,
+  lastDay,
+  lastClosedTradingDay,
+  reportDay,
+  historyLoadFailed = false,
+}) {
   const clock = getTaipeiClock(new Date())
   const waitingForTonight =
     Boolean(lastClosedTradingDay) &&
     lastClosedTradingDay === clock.marketDate &&
     clock.minutes < 22 * 60 + 55
-  const message = waitingForTonight
-    ? `${lastDay} 的收盤分析晚上 22:35 出${reportDay ? `，下面是 ${reportDay} 的` : ''}。`
-    : `最近一個交易日 ${lastDay} 沒有可顯示的收盤分析${reportDay ? `，下面是 ${reportDay} 的報告` : ''}。`
+  const fallbackDay = reportDay || newestDay
+  const message = historyLoadFailed
+    ? `收盤分析讀取失敗${fallbackDay ? `，下面是這台裝置上次存的 ${fallbackDay}` : ''}。`
+    : waitingForTonight
+      ? `${lastDay} 的收盤分析晚上 22:35 出${reportDay ? `，下面是 ${reportDay} 的` : ''}。`
+      : `最近一個交易日 ${lastDay} 沒有可顯示的收盤分析${reportDay ? `，下面是 ${reportDay} 的報告` : ''}。`
   return h(
     'div',
     {
@@ -63,7 +72,11 @@ function OutdatedReportNotice({ newestDay, lastDay, lastClosedTradingDay, report
       'data-testid': 'daily-outdated-report',
       role: 'note',
     },
-    h('p', { className: 'serif daily-outdated-report-title' }, `最新一份是 ${newestDay}`),
+    h(
+      'p',
+      { className: 'serif daily-outdated-report-title' },
+      historyLoadFailed ? '收盤分析讀取失敗' : `最新一份是 ${newestDay}`
+    ),
     h('p', null, message)
   )
 }
@@ -92,13 +105,13 @@ export function DailyReportStateRouter({
   canRunAnalysis = true,
 }) {
   // prettier-ignore
-  const { routedDailyState = 'legacy', isDailyWaiting = false, isDailyPartial = false, isDailyReady = false, isAccuracyBlockedPartialSurface = false, isInsiderCompressed = false, isCanonicalCaptureMode = false, isPreliminaryReport = false, analyzing = false, analyzeStep = '', manualAiNotice = '', hasPendingReview = false, viewMode = 'retail', morningNote = null, dailyExpanded = false, autoConfirmState = null, demoStateOverride = null, selectedRitualDate = '', showDiagnosticArchive = false, diagnosticArchiveCount = 0, researchAuthWarning = '', staleStatus = 'fresh', lastClosedTradingDay = null, newestOutdatedDay = null, reportDay = null } = state
+  const { routedDailyState = 'legacy', isDailyWaiting = false, isDailyPartial = false, isDailyReady = false, isAccuracyBlockedPartialSurface = false, isInsiderCompressed = false, isCanonicalCaptureMode = false, isPreliminaryReport = false, analyzing = false, analyzeStep = '', manualAiNotice = '', hasPendingReview = false, viewMode = 'retail', morningNote = null, dailyExpanded = false, autoConfirmState = null, demoStateOverride = null, selectedRitualDate = '', showDiagnosticArchive = false, diagnosticArchiveCount = 0, researchAuthWarning = '', staleStatus = 'fresh', lastClosedTradingDay = null, historyLoadFailed = false, newestOutdatedDay = null, reportDay = null } = state
   // prettier-ignore
   const { stateSurfaceReport = null, dataSectionReport = null, visibleRitualReport = null, dailyAnalysisErrorReport = null, panelDailyReport = null, inferredYesterdayReport = null, analysisHistory = [] } = reports
   // prettier-ignore
   const { archive = [], hero = {}, copyText = '', pillars = [], holdingActions = [], hitRows = [], hitHistory = null, canShowActions = false, canShowArchive = false, canShowDataSections = false, canShowHitRate = false, isStreaming = false, report: ritualReport = null } = ritual
   // prettier-ignore
-  const { holdings: portfolioHoldings = [], weeklyHitRate = null, weeklyHitRateBreakdown = null, weeklyAccountability = null, marketSnapshot = null, previewEvents = [], portfolioFloat = null, portfolioFloatPct = null, portfolioFloatIsIntraday = false, countdownToOpenMs = null } = holdings
+  const { holdings: portfolioHoldings = [], watchlist = [], tradeLog = [], weeklyHitRate = null, weeklyHitRateBreakdown = null, weeklyAccountability = null, marketSnapshot = null, previewEvents = [], portfolioFloat = null, portfolioFloatPct = null, portfolioFloatIsIntraday = false, countdownToOpenMs = null } = holdings
   // prettier-ignore
   const { complianceNote = '', sourceCompleteness = null, datasetStatus = null, dataSectionCrossPortfolioEvents = [], liveNeedsReview = [], dailyDemoStateToggle = null, newsEvents = [] } = cards
   // prettier-ignore
@@ -173,14 +186,15 @@ export function DailyReportStateRouter({
     renderDailyShell(
       shellState,
       [
-        newestOutdatedDay &&
+        (newestOutdatedDay || (historyLoadFailed && resolvedVariant !== 'waiting')) &&
           h(OutdatedReportNotice, {
             key: 'outdated-report',
-            newestDay: newestOutdatedDay,
+            newestDay: newestOutdatedDay || reportDay || '',
             lastDay: formatAsOfMonthDay(lastClosedTradingDay),
             lastClosedTradingDay,
             // The waiting page shows no report, so it cannot point at one.
             reportDay: resolvedVariant === 'waiting' ? null : reportDay,
+            historyLoadFailed,
           }),
         ...children,
       ],
@@ -349,6 +363,8 @@ export function DailyReportStateRouter({
           morningNote,
           viewMode,
           holdings: portfolioHoldings,
+          watchlist,
+          tradeLog,
           weeklyHitRate,
           weeklyHitRateBreakdown,
           portfolioFloat,
@@ -361,6 +377,7 @@ export function DailyReportStateRouter({
           historyButtonProps,
           stateToggle: dailyDemoStateToggle,
           archive: isInsiderCompressed ? [] : archive,
+          historyLoadFailed,
           onSelectArchiveDate: onSelectWaitingArchiveDate,
         }),
         bottomComplianceNote,
@@ -505,6 +522,7 @@ export function DailyReportStateRouter({
             pendingReviewItems: liveNeedsReview,
             onNavigateReview: onNavigateNeedsReview,
             actionLabel: '收盤分析',
+            viewMode,
           }),
         h(DailyReadyState, {
           dailyReport: stateSurfaceReport,
@@ -584,7 +602,9 @@ export function DailyReportStateRouter({
             },
           },
           routedDailyState === 'waiting'
-            ? '目前沒有可顯示的最新收盤分析。'
+            ? historyLoadFailed
+              ? '收盤分析讀取失敗，請稍後再試。'
+              : '目前沒有可顯示的最新收盤分析。'
             : routedDailyState === 'partial'
               ? '不是完整確認版。'
               : '盤後兩步驟。'
@@ -639,7 +659,13 @@ export function DailyReportStateRouter({
           title: 'daily panel freshness',
         })
       ),
-      h(MorningNoteSection, { morningNote, viewMode }),
+      h(MorningNoteSection, {
+        morningNote,
+        viewMode,
+        holdings: portfolioHoldings,
+        watchlist,
+        tradeLog,
+      }),
       h(
         'div',
         {
@@ -668,6 +694,7 @@ export function DailyReportStateRouter({
               pendingReviewItems: liveNeedsReview,
               onNavigateReview: onNavigateNeedsReview,
               actionLabel: '重新分析',
+              viewMode,
             }),
           h(DailyReadyMetaStack, {
             ...buildDailyReadyMetaProps({

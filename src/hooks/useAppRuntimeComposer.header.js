@@ -39,6 +39,7 @@ export function composeAppHeaderProps({
     portfolioSummaries: portfolio.portfolioSummaries,
     createPortfolio: portfolio.createPortfolio,
     viewMode: portfolio.viewMode,
+    complianceViewMode: portfolio.complianceViewMode ?? '',
     exitOverview: portfolio.exitOverview,
     openOverview: portfolio.openOverview,
     showPortfolioManager: portfolio.showPortfolioManager,

@@ -879,6 +879,7 @@ export function useMarketData({
             }
             const message = buildPriceSyncResultToast({
               holdings,
+              watchlist,
               cache: eventCache,
               sync: nextSync,
               clock: gate.clock,
@@ -1090,6 +1091,7 @@ export function useMarketData({
               }
               const message = buildPriceSyncResultToast({
                 holdings,
+                watchlist,
                 cache: nextCache,
                 sync: nextSync,
                 clock: gate.clock,
@@ -1118,6 +1120,7 @@ export function useMarketData({
             })
             const message = buildPriceSyncResultToast({
               holdings,
+              watchlist,
               cache: refreshedCachedPrice,
               sync: cachedSync,
               clock: gate.clock,
@@ -1230,6 +1233,7 @@ export function useMarketData({
             message: isBackfillOnly
               ? buildPriceSyncResultToast({
                   holdings,
+                  watchlist,
                   cache: cachedPrice,
                   sync: cachedSync,
                   clock: gate.clock,
@@ -1242,7 +1246,7 @@ export function useMarketData({
                     cachedMarketDate
                   ),
                 })
-              : priceSyncAttemptMessage(attempt),
+              : priceSyncAttemptMessage(attempt, { holdings, watchlist }),
             outcome: isBackfillOnly ? priorOutcome : attempt,
             attempted: true,
           }
@@ -1257,6 +1261,7 @@ export function useMarketData({
         const message = isBackfillOnly
           ? buildPriceSyncResultToast({
               holdings,
+              watchlist,
               cache: eventCache,
               sync: nextSync,
               clock: gate.clock,
@@ -1266,9 +1271,10 @@ export function useMarketData({
               fallbackMessage: priceSyncGateMessage(gate.reason, priorOutcome, cachedMarketDate),
             })
           : fetchedCount === 0 || attempt.status === 'failed'
-            ? priceSyncAttemptMessage(attempt)
+            ? priceSyncAttemptMessage(attempt, { holdings, watchlist })
             : buildPriceSyncResultToast({
                 holdings,
+                watchlist,
                 cache: eventCache,
                 sync: nextSync,
                 clock: gate.clock,
@@ -1303,6 +1309,7 @@ export function useMarketData({
       fetchOfficialCloseCatchup,
       fetchPostCloseQuotes,
       holdings,
+      watchlist,
       marketPriceCache,
       marketPriceSync,
       notifySaved,

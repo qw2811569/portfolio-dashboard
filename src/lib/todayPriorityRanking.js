@@ -1,5 +1,5 @@
 // @ts-check
-import { hasDayQuote } from './dayValuation.js'
+import { hasDayQuote, quoteDayWord } from './dayValuation.js'
 import { resolveOperationalTarget } from './targetConsensus.js'
 import { readTargetEligibility, targetCompositionLabel } from './targetEligibility.js'
 /**
@@ -84,7 +84,7 @@ import { readTargetEligibility, targetCompositionLabel } from './targetEligibili
  */
 
 /**
- * @typedef {'broken-thesis' | 'target-breach' | 'news-impact' | 'stale-data'} PrioritySignalKind
+ * @typedef {'stop-loss' | 'broken-thesis' | 'daily-move' | 'target-breach' | 'news-impact' | 'stale-data'} PrioritySignalKind
  * @typedef {{
  *   code: string,
  *   name: string,
@@ -93,11 +93,24 @@ import { readTargetEligibility, targetCompositionLabel } from './targetEligibili
  *   evidence: string,
  *   score: number,
  *   weight: number,
+ *   sortValue?: number,
  * }} PriorityItem
+ * @typedef {{
+ *   count: number,
+ *   codes?: ReadonlyArray<string>,
+ *   names?: ReadonlyArray<string>,
+ * }} StaleDataSummary
+ * @typedef {{
+ *   stopLossCount: number,
+ *   dailyMoveCount: number,
+ *   totalCount: number,
+ * }} OverflowSummary
  * @typedef {{
  *   items: ReadonlyArray<PriorityItem>,
  *   insiderCompressed: boolean,
  *   aggregateCounts?: Readonly<Partial<Record<PrioritySignalKind, number>>>,
+ *   staleDataSummary?: StaleDataSummary | null,
+ *   overflowSummary?: OverflowSummary | null,
  *   generatedAt: string,
  * }} PrioritySnapshot
  */
@@ -105,16 +118,33 @@ import { readTargetEligibility, targetCompositionLabel } from './targetEligibili
 // SWEEP-14 (#27): re-derive a news event's priority tier the same way the News surface does, instead
 // of reading a phantom `priorityTier` field that is only assigned at render time and never reaches the
 // raw newsEvents this ranker sees. `classifyNewsPriority` + `inferImpact` are the canonical classifiers.
+import { calendarDaysBetween, formatTaipeiDate, normalizeTradingDayKey } from './datetime.js'
+import { getEventStockCodes } from './eventUtils.js'
 import { classifyNewsPriority, inferImpact } from './newsPanelHelpers.js'
-import { toNullableNumber } from './numericUtils.js'
+import { roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
+import { resolveStopLossState, STOP_LOSS_LEVELS, STOP_LOSS_RULE_LABEL } from './stopLossState.js'
 
 /** Base score per signal kind. */
 const BASE_SCORE = Object.freeze({
+  'stop-loss': 110,
   'broken-thesis': 100,
+  'daily-move': 90,
   'target-breach': 80,
   'news-impact': 60,
   'stale-data': 40,
 })
+
+/** Strict kind order (never overridden by position weight). */
+const URGENT_KIND_RANK = Object.freeze({
+  'stop-loss': 0,
+  'broken-thesis': 1,
+  'daily-move': 2,
+  'target-breach': 3,
+  'news-impact': 4,
+})
+
+const DAILY_MOVE_THRESHOLD_PCT = 5
+const NEWS_RECENCY_MAX_DAYS = 3
 
 /** Broken / invalidated pillar statuses (matches `dashboardHeadline.js`). */
 const BROKEN_PILLAR_STATUSES = new Set(['broken', 'invalidated'])
@@ -142,11 +172,128 @@ function weightMultiplier(weight) {
   return Math.min(2.0, Math.max(0.5, m))
 }
 
+function computeStopLossAmount(holding) {
+  const qty = toNullableNumber(holding?.qty)
+  const price = toNullableNumber(holding?.dayQuote?.price ?? holding?.price)
+  const cost = toNullableNumber(holding?.cost)
+  if (qty != null && qty > 0 && price != null && cost != null) {
+    return Math.max(0, (cost - price) * qty)
+  }
+  const pnl = toNullableNumber(holding?.pnl)
+  return pnl != null ? Math.max(0, -pnl) : 0
+}
+
+function computeDailyImpactAmount(holding, dailyPct) {
+  const qty = toNullableNumber(holding?.qty)
+  const change = toNullableNumber(holding?.dayQuote?.change ?? holding?.change)
+  if (qty != null && qty > 0 && change != null) {
+    return Math.abs(change * qty)
+  }
+  const todayPnl = toNullableNumber(holding?.todayPnl)
+  if (todayPnl != null) {
+    return Math.abs(todayPnl)
+  }
+  const price = toNullableNumber(holding?.dayQuote?.price ?? holding?.price)
+  if (qty != null && qty > 0 && price != null && dailyPct != null && 100 + dailyPct !== 0) {
+    return Math.abs(qty * price * (dailyPct / (100 + dailyPct)))
+  }
+  return Math.abs(dailyPct ?? 0)
+}
+
 function isInsiderCompressed(viewMode) {
   const value = String(viewMode || '')
     .trim()
     .toLowerCase()
   return value === 'insider-compressed' || value === 'insider'
+}
+
+/**
+ * Resolve date-qualified daily move info when a holding has a current, dated quote exceeding ±5%.
+ * @param {*} holding
+ * @param {{ allQuotesStale?: boolean, todayDay?: string | null }} [options]
+ * @returns {{ quoteDay: string, dayWord: string, dailyPct: number } | null}
+ */
+function resolveDailyMoveInfo(holding, { allQuotesStale = false, todayDay = null } = {}) {
+  if (allQuotesStale || !hasDayQuote(holding)) return null
+  const quoteDay = normalizeTradingDayKey(holding?.dayQuote?.day)
+  if (!quoteDay) return null
+  let dailyPct = toNullableNumber(
+    holding?.dayQuote?.changePct ?? holding?.changePct ?? holding?.todayPct
+  )
+  if (dailyPct == null) {
+    const price = toNullableNumber(holding?.dayQuote?.price)
+    const change = toNullableNumber(holding?.dayQuote?.change)
+    if (price != null && change != null) {
+      const prevClose = price - change
+      if (prevClose > 0) dailyPct = (change / prevClose) * 100
+    }
+  }
+  if (dailyPct == null || Math.abs(dailyPct) < DAILY_MOVE_THRESHOLD_PCT) return null
+  const resolvedToday = todayDay || formatTaipeiDate(new Date())
+  const dayWord = quoteDayWord(quoteDay, '今天', resolvedToday)
+  return { quoteDay, dayWord, dailyPct }
+}
+
+/**
+ * Detect a stop-loss signal using the shared stop-loss contract (`-12%` from cost or cut/danger).
+ * @param {*} holding
+ * @param {*} dossier
+ * @param {number} weight
+ * @param {{ allQuotesStale?: boolean, todayDay?: string | null }} [options]
+ */
+function detectStopLoss(
+  holding,
+  dossier,
+  weight,
+  { allQuotesStale = false, todayDay = null } = {}
+) {
+  const state = resolveStopLossState(holding, { allQuotesStale })
+  if (state.level !== STOP_LOSS_LEVELS.triggered) return null
+  const baseEvidence = state.pct != null ? `從買進累積 ${state.pct.toFixed(2)}%` : '已標記停損條件'
+  const move = resolveDailyMoveInfo(holding, { allQuotesStale, todayDay })
+  const moveNote = move
+    ? ` · ${move.dayWord}${move.dailyPct > 0 ? '漲' : '跌'} ${Math.abs(
+        roundForSignedDisplay(move.dailyPct, 1) ?? 0
+      ).toFixed(1)}%`
+    : ''
+  return {
+    code: normalizeCode(holding?.code || dossier?.code),
+    name: String(holding?.name || dossier?.name || holding?.code || ''),
+    kind: /** @type {PrioritySignalKind} */ ('stop-loss'),
+    signal: STOP_LOSS_RULE_LABEL,
+    evidence: `${baseEvidence}${moveNote}`,
+    score: BASE_SCORE['stop-loss'],
+    weight,
+    sortValue: computeStopLossAmount(holding),
+  }
+}
+
+/**
+ * Detect a sharp daily move (>= ±5%) on holdings with a current, dated day quote.
+ * @param {*} holding
+ * @param {*} dossier
+ * @param {number} weight
+ * @param {{ allQuotesStale?: boolean, todayDay?: string | null }} [options]
+ */
+function detectDailyMove(
+  holding,
+  dossier,
+  weight,
+  { allQuotesStale = false, todayDay = null } = {}
+) {
+  const move = resolveDailyMoveInfo(holding, { allQuotesStale, todayDay })
+  if (!move) return null
+  const roundedPct = roundForSignedDisplay(move.dailyPct, 2) ?? 0
+  return {
+    code: normalizeCode(holding?.code || dossier?.code),
+    name: String(holding?.name || dossier?.name || holding?.code || ''),
+    kind: /** @type {PrioritySignalKind} */ ('daily-move'),
+    signal: `${move.dayWord}${move.dailyPct > 0 ? '大漲' : '大跌'}`,
+    evidence: `漲跌幅 ${roundedPct >= 0 ? '+' : '-'}${Math.abs(roundedPct).toFixed(2)}%`,
+    score: BASE_SCORE['daily-move'],
+    weight,
+    sortValue: computeDailyImpactAmount(holding, move.dailyPct),
+  }
 }
 
 /**
@@ -174,8 +321,9 @@ function detectBrokenThesis(holding, dossier, weight) {
     // research-ops register, not retail-investor register.
     signal: '投資理由亮紅燈',
     evidence: String(broken?.label || broken?.title || '').slice(0, 60) || '主要支柱已標記為破口',
-    score: BASE_SCORE['broken-thesis'] * weightMultiplier(weight),
+    score: BASE_SCORE['broken-thesis'],
     weight,
+    sortValue: weight,
   }
 }
 
@@ -214,8 +362,9 @@ function detectTargetBreach(holding, dossier, weight) {
       direction === 'above'
         ? `現價 ${price} 已超過${selected?.source === 'broker' ? '券商目標' : '個人目標'} ${bound} ${targetCompositionLabel(selected?.consensus)}`
         : `現價 ${price} 已跌破下緣 ${bound}`,
-    score: BASE_SCORE['target-breach'] * weightMultiplier(weight),
+    score: BASE_SCORE['target-breach'],
     weight,
+    sortValue: weight,
   }
 }
 
@@ -249,8 +398,9 @@ function detectNewsImpact(holding, dossier, newsEventsByCode, weight, holdingCod
     evidence:
       String(holdingEvent?.title || holdingEvent?.headline || '').slice(0, 80) ||
       '今日有跟持股相關的新消息',
-    score: BASE_SCORE['news-impact'] * weightMultiplier(weight),
+    score: BASE_SCORE['news-impact'],
     weight,
+    sortValue: weight,
   }
 }
 
@@ -291,12 +441,38 @@ function detectStaleData(holding, dossier, weight) {
 }
 
 /**
- * Extract a stock code from a candidate value that may be a string,
- * a number, or an object (canonical news rows nest codes inside
- * `{ code | stockCode | ticker | id }`). Mirrors the contract used
- * by `src/lib/newsPanelHelpers.js` per the B-015 R3 classifier audit
- * — keeping these in sync is what makes the ranking detect the same
- * `news-impact` signals the news priority tier highlights.
+ * Parse a news event's calendar day (Asia/Taipei) into `YYYY-MM-DD`, or null if undated/invalid.
+ * @param {*} event
+ * @returns {string | null}
+ */
+function resolveNewsEventDay(event) {
+  const candidates = [event?.pubDate, event?.publishedAt, event?.date, event?.eventDate]
+  for (const raw of candidates) {
+    if (raw == null || raw === '') continue
+    const dayKey = normalizeTradingDayKey(raw)
+    if (dayKey) return dayKey
+    const parsed = new Date(raw)
+    if (!Number.isNaN(parsed.getTime())) return formatTaipeiDate(parsed)
+  }
+  return null
+}
+
+/**
+ * True only when the event carries a valid day within `[today - 3d, today]` (no future, no stale).
+ * @param {*} event
+ * @param {string} todayDay
+ * @returns {boolean}
+ */
+function isRecentNewsEvent(event, todayDay) {
+  const eventDay = resolveNewsEventDay(event)
+  if (!eventDay || !todayDay) return false
+  const ageDays = calendarDaysBetween(eventDay, todayDay)
+  return ageDays != null && ageDays >= 0 && ageDays <= NEWS_RECENCY_MAX_DAYS
+}
+
+/**
+ * Extract a stock code from a candidate value that may be a string (including `'甲股 1101'`),
+ * a number, or an object (canonical news rows nest codes inside `{ code | stockCode | ticker | id }`).
  *
  * @param {*} value
  * @returns {string}
@@ -304,40 +480,59 @@ function detectStaleData(holding, dossier, weight) {
 function extractCode(value) {
   if (value == null) return ''
   if (typeof value === 'string' || typeof value === 'number') {
-    return String(value).trim()
+    const raw = String(value).trim()
+    if (!raw) return ''
+    const codeMatch = raw.match(/(?<![A-Za-z0-9])(\d{4,6}[A-Z]?L?)(?![A-Za-z0-9])/i)
+    return codeMatch ? codeMatch[1] : raw
   }
   if (typeof value === 'object') {
-    return String(value.code || value.stockCode || value.ticker || value.id || '').trim()
+    const raw = String(value.code || value.stockCode || value.ticker || value.id || '').trim()
+    if (!raw) return ''
+    const codeMatch = raw.match(/(?<![A-Za-z0-9])(\d{4,6}[A-Z]?L?)(?![A-Za-z0-9])/i)
+    return codeMatch ? codeMatch[1] : raw
   }
   return ''
 }
 
-/** @param {Array<*>} newsEvents */
-function indexNewsByCode(newsEvents) {
+/**
+ * @param {Array<*>} newsEvents
+ * @param {string} todayDay
+ */
+function indexNewsByCode(newsEvents, todayDay) {
   /** @type {Map<string, Array<*>>} */
   const map = new Map()
   for (const event of Array.isArray(newsEvents) ? newsEvents : []) {
-    const candidates = [
+    if (!isRecentNewsEvent(event, todayDay)) continue
+    const candidates = new Set([
+      ...getEventStockCodes(event),
       extractCode(event?.code),
       extractCode(event?.ticker),
       extractCode(event?.stockCode),
       ...(Array.isArray(event?.stockCodes) ? event.stockCodes.map(extractCode) : []),
       ...(Array.isArray(event?.stocks) ? event.stocks.map(extractCode) : []),
       ...(Array.isArray(event?.relatedStocks) ? event.relatedStocks.map(extractCode) : []),
-    ]
+    ])
     for (const code of candidates) {
       if (!code) continue
       if (!map.has(code)) map.set(code, [])
       map.get(code).push(event)
     }
   }
+  for (const events of map.values()) {
+    events.sort((a, b) => {
+      const dayA = resolveNewsEventDay(a) || ''
+      const dayB = resolveNewsEventDay(b) || ''
+      return dayB.localeCompare(dayA)
+    })
+  }
   return map
 }
 
 /**
  * Pure ranking function. Walk each holding, fire every applicable
- * signal as a candidate, then pick the top 3 by score with
- * one-per-code dedup. See file header for the contract.
+ * urgent signal (`stop-loss`, `broken-thesis`, `daily-move`, `target-breach`, `news-impact`)
+ * into the top 3 (one per code). `stale-data` (missing targets) is collected separately into
+ * `staleDataSummary` so it collapses into a single line instead of crowding out real alerts.
  *
  * @param {{
  *   holdings?: ReadonlyArray<*>,
@@ -346,6 +541,7 @@ function indexNewsByCode(newsEvents) {
  *   totalVal?: number | null,
  *   viewMode?: string | null,
  *   now?: Date | string | null,
+ *   allQuotesStale?: boolean,
  * }} input
  * @returns {PrioritySnapshot}
  */
@@ -356,12 +552,18 @@ export function rankTodayPriority({
   totalVal = null,
   viewMode = null,
   now = null,
+  allQuotesStale = false,
 } = {}) {
-  const generatedAt = (() => {
-    if (now instanceof Date) return now.toISOString()
-    if (typeof now === 'string' && now) return now
-    return new Date().toISOString()
+  const nowDate = (() => {
+    if (now instanceof Date && !Number.isNaN(now.getTime())) return now
+    if (typeof now === 'string' && now) {
+      const parsed = new Date(now)
+      if (!Number.isNaN(parsed.getTime())) return parsed
+    }
+    return new Date()
   })()
+  const generatedAt = typeof now === 'string' && now ? now : nowDate.toISOString()
+  const todayDay = formatTaipeiDate(nowDate)
 
   /** @type {Map<string, *>} */
   const dossierByCode = new Map()
@@ -370,7 +572,7 @@ export function rankTodayPriority({
     if (code) dossierByCode.set(code, dossier)
   }
 
-  const newsByCode = indexNewsByCode(newsEvents || [])
+  const newsByCode = indexNewsByCode(newsEvents || [], todayDay)
   // SWEEP-14 (#27): the full set of held codes, so detectNewsImpact can classify a news event as
   // 'holding' tier the same way the News surface does (classifyNewsPriority checks code overlap).
   const holdingCodes = (Array.isArray(holdings) ? holdings : [])
@@ -378,54 +580,102 @@ export function rankTodayPriority({
     .filter(Boolean)
 
   /** @type {Array<PriorityItem>} */
-  const candidates = []
+  const urgentCandidates = []
+  /** @type {Array<PriorityItem>} */
+  const staleCandidates = []
   for (const holding of Array.isArray(holdings) ? holdings : []) {
     const code = normalizeCode(holding?.code)
     if (!code) continue
     const dossier = dossierByCode.get(code) || {}
     const weight = positionWeight(holding, totalVal)
-    const detected = [
+    const urgent = [
+      detectStopLoss(holding, dossier, weight, { allQuotesStale, todayDay }),
       detectBrokenThesis(holding, dossier, weight),
+      detectDailyMove(holding, dossier, weight, { allQuotesStale, todayDay }),
       detectTargetBreach(holding, dossier, weight),
       detectNewsImpact(holding, dossier, newsByCode, weight, holdingCodes),
-      detectStaleData(holding, dossier, weight),
     ].filter(Boolean)
-    candidates.push(...detected)
+    urgentCandidates.push(...urgent)
+    const stale = detectStaleData(holding, dossier, weight)
+    if (stale) staleCandidates.push(stale)
   }
 
-  candidates.sort((a, b) => {
-    if (b.score !== a.score) return b.score - a.score
+  urgentCandidates.sort((a, b) => {
+    const rankDiff = (URGENT_KIND_RANK[a.kind] ?? 99) - (URGENT_KIND_RANK[b.kind] ?? 99)
+    if (rankDiff !== 0) return rankDiff
+    const aSort = a.sortValue ?? a.weight
+    const bSort = b.sortValue ?? b.weight
+    if (bSort !== aSort) return bSort - aSort
+    if (b.weight !== a.weight) return b.weight - a.weight
+    return a.code.localeCompare(b.code)
+  })
+  staleCandidates.sort((a, b) => {
     if (b.weight !== a.weight) return b.weight - a.weight
     return a.code.localeCompare(b.code)
   })
 
   /** @type {Array<PriorityItem>} */
-  const top = []
+  const deduped = []
   const seenCodes = new Set()
-  for (const candidate of candidates) {
-    if (top.length >= 3) break
+  for (const candidate of urgentCandidates) {
     if (seenCodes.has(candidate.code)) continue
     seenCodes.add(candidate.code)
-    top.push(candidate)
+    deduped.push(candidate)
+  }
+
+  /** @type {Array<PriorityItem>} */
+  let top = deduped.slice(0, 3)
+  if (deduped.length >= 3 && deduped.slice(0, 3).every((item) => item.kind === 'stop-loss')) {
+    const bestDailyMove = deduped.find((candidate) => candidate.kind === 'daily-move')
+    if (bestDailyMove) {
+      top = [deduped[0], deduped[1], bestDailyMove]
+    }
   }
 
   if (isInsiderCompressed(viewMode)) {
     /** @type {Partial<Record<PrioritySignalKind, number>>} */
     const aggregateCounts = {}
-    for (const item of top) {
+    for (const item of deduped) {
       aggregateCounts[item.kind] = (aggregateCounts[item.kind] || 0) + 1
+    }
+    if (staleCandidates.length > 0) {
+      aggregateCounts['stale-data'] = staleCandidates.length
     }
     return {
       items: [],
       insiderCompressed: true,
       aggregateCounts,
+      staleDataSummary: staleCandidates.length > 0 ? { count: staleCandidates.length } : null,
+      overflowSummary: null,
       generatedAt,
     }
   }
 
+  const shownCodes = new Set(top.map((item) => item.code))
+  const remaining = deduped.filter((item) => !shownCodes.has(item.code))
+  const overflowStopLossCount = remaining.filter((item) => item.kind === 'stop-loss').length
+  const overflowDailyMoveCount = remaining.filter((item) => item.kind === 'daily-move').length
+  const overflowTotalCount = overflowStopLossCount + overflowDailyMoveCount
+
   return {
     items: top,
     insiderCompressed: false,
+    staleDataSummary:
+      staleCandidates.length > 0
+        ? {
+            count: staleCandidates.length,
+            codes: staleCandidates.map((item) => item.code),
+            names: staleCandidates.map((item) => item.name),
+          }
+        : null,
+    overflowSummary:
+      overflowTotalCount > 0
+        ? {
+            stopLossCount: overflowStopLossCount,
+            dailyMoveCount: overflowDailyMoveCount,
+            totalCount: overflowTotalCount,
+          }
+        : null,
     generatedAt,
   }
 }
@@ -503,7 +753,9 @@ export function applyTodayPriorityFixtureOverride(flag, options = {}) {
 
 export const TODAY_PRIORITY_SIGNAL_KINDS = Object.freeze(
   /** @type {ReadonlyArray<PrioritySignalKind>} */ ([
+    'stop-loss',
     'broken-thesis',
+    'daily-move',
     'target-breach',
     'news-impact',
     'stale-data',

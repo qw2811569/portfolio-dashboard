@@ -23,6 +23,7 @@ import {
 } from '../../lib/chipsProvenance.js'
 
 import { classifyChipRecordGap } from '../../lib/chipsSourceResult.js'
+import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 
 const CHIPS_FLOW_MOCK_LABEL = '示意資料 · 市場級資金流串接中'
 const CHIPS_FLOW_UNAVAILABLE_COPY = '市場級資金流暫無可驗證資料。'
@@ -43,6 +44,8 @@ const CHIPS_HERO_LKG_BODY =
 const CHIPS_HERO_NO_OVERLAY_HEADLINE = '市場資金流已更新，持倉族群判讀暫無資料。'
 const CHIPS_HERO_NO_OVERLAY_BODY =
   '目前缺少可驗證的持倉族群對應；保留市場資料，不以示意持倉結論替代。'
+const CHIPS_HERO_AGGREGATE_ONLY_HEADLINE = '市場資金流已更新，持倉族群不判讀。'
+const CHIPS_HERO_AGGREGATE_ONLY_BODY = '這個組合只看合計，所以只列市場資金流，不說持倉在哪些族群。'
 
 /** @param {any} provenance @returns {string | null} */
 // #1338: a date key is certain only if it is a zero-padded YYYY-MM-DD string that round-trips
@@ -229,6 +232,7 @@ function buildLiveHeroHeadline(hero) {
  *   } | null,
  *   resolvedTradingDay?: string | null,
  *   asOfIsFallback?: boolean,
+ *   viewMode?: string,
  * }} props
  */
 export function ChipsPanel({
@@ -237,7 +241,9 @@ export function ChipsPanel({
   isDemo = false,
   demoData = null,
   resolvedTradingDay = null,
+  viewMode = 'retail',
 }) {
+  const showHoldingsRows = isViewModeEnabled('showHoldingsRows', viewMode)
   // Qwen R1 #8: spec footnote says「手機版省略大戶與融資欄」 — the
   // shipped page must actually drop those columns at mobile widths,
   // otherwise the 6-col grid overflows on iPhone-class viewports.
@@ -340,9 +346,11 @@ export function ChipsPanel({
   const coverageCopy = sectorCoverageCopy(sectorSectionProvenance)
   const visibleFlowRows =
     flowTier === 'tier4'
-      ? demoFlow
+      ? !showHoldingsRows
+        ? demoFlow.map((row) => ({ ...row, held: false }))
+        : demoFlow
       : flowTier === 'tier1' || flowTier === 'tier2'
-        ? overlayUnavailable
+        ? overlayUnavailable || !showHoldingsRows
           ? liveSectorRows.map((row) => ({ ...row, held: false }))
           : liveSectorRows
         : []
@@ -352,7 +360,7 @@ export function ChipsPanel({
   const hasDirectionalFlow = measuredFlowAmounts.some((amount) => amount !== 0)
   const hasMeasuredFlow = measuredFlowAmounts.length > 0
   const heldHero =
-    flowTier === 'tier1' && !overlayUnavailable
+    flowTier === 'tier1' && !overlayUnavailable && showHoldingsRows
       ? normalizeHeldHero(live?.sectorFlow?.heldHero)
       : null
   const sectorSourceStatus = String(sectorSectionProvenance?.status || '')
@@ -421,8 +429,10 @@ export function ChipsPanel({
     }
   } else if (flowTier === 'tier1') {
     heroProps = {
-      headline: CHIPS_HERO_NO_OVERLAY_HEADLINE,
-      body: CHIPS_HERO_NO_OVERLAY_BODY,
+      headline: showHoldingsRows
+        ? CHIPS_HERO_NO_OVERLAY_HEADLINE
+        : CHIPS_HERO_AGGREGATE_ONLY_HEADLINE,
+      body: showHoldingsRows ? CHIPS_HERO_NO_OVERLAY_BODY : CHIPS_HERO_AGGREGATE_ONLY_BODY,
       showDirectionalShell: false,
       showStat: false,
     }
@@ -453,8 +463,11 @@ export function ChipsPanel({
     isDemo && demoData?.holdingsByCode && typeof demoData.holdingsByCode === 'object'
       ? demoData.holdingsByCode
       : null
-  const demoRadarCards = isDemo && Array.isArray(demoData?.radarCards) ? demoData.radarCards : null
-  const { stocks, skipped } = partitionHoldingsForChips(holdings, liveByCode, demoHoldingsByCode)
+  const demoRadarCards =
+    showHoldingsRows && isDemo && Array.isArray(demoData?.radarCards) ? demoData.radarCards : null
+  const { stocks, skipped } = showHoldingsRows
+    ? partitionHoldingsForChips(holdings, liveByCode, demoHoldingsByCode)
+    : { stocks: [], skipped: 0 }
   // §1 盤後更新 = daily snapshot date (法人/融資). §3 大戶 本期 = TDCC weekly
   // date from meta.bigAsOf — a SEPARATE date, shown ONLY when the API resolved a
   // single consistent 大戶 week (all dated holdings agree). When absent/mixed the
@@ -610,7 +623,9 @@ export function ChipsPanel({
             ? sectorHistoryUnknown
               ? '產業資金流的讀取狀態暫時未確認；不以示意數字替代。'
               : '無可驗證的市場級資料時，不以示意數字替代。'
-            : '三大法人近 5 個交易日的買賣超（上市），攤成一條資金光譜——軸線右邊是錢進來的地方，左邊的斜紋是錢離開的。橘點代表你有持倉。',
+            : showHoldingsRows
+              ? '三大法人近 5 個交易日的買賣超（上市），攤成一條資金光譜——軸線右邊是錢進來的地方，左邊的斜紋是錢離開的。橘點代表你有持倉。'
+              : '三大法人近 5 個交易日的買賣超（上市），攤成一條資金光譜——軸線右邊是錢進來的地方，左邊的斜紋是錢離開的。',
       }),
       flowTier === 'tier4'
         ? h(
@@ -730,300 +745,352 @@ export function ChipsPanel({
         : null,
 
       // ── §3 你的股票，誰在買賣 ──
-      h(DailyRitualSectionTitle, {
-        kicker: focusSeries
-          ? h(
-              'span',
-              null,
-              h(AsOfLabel, {
-                resolvedTradingDay: focusSeries.asOf,
-                isFallback: chipsTradingDayLag(focusSeries.asOf, live?.date) > 0,
-                fallbackLag: chipsTradingDayLag(focusSeries.asOf, live?.date),
-                label: '籌碼焦點 ·',
-              }),
-              ` · ${bigKicker}`
-            )
-          : bigKicker,
-        title: '你的股票，誰在買賣。',
-        // 「不是買進建議」disclaimer required by the focus honesty contract
-        // (Qwen R27 AV6 — §2 had it, §3 didn't).
-        lead: '先看「價」和「籌碼」說不同故事的——黑線是股價、橘虛線是籌碼，兩條線分岔就是故事——再掃一遍全部持倉的籌碼體檢。這是觀察名單，不是買進建議。',
-      }),
-      snapshotDate
-        ? h(
-            'div',
-            { 'data-testid': 'chips-core-as-of', style: { marginTop: 16 } },
-            h(AsOfLabel, {
-              resolvedTradingDay: snapshotDate,
-              label: '持倉籌碼 ·',
-              isFallback: !isResponseDegraded && chipsTradingDayLag(snapshotDate, live?.date) > 0,
-              fallbackLag: chipsTradingDayLag(snapshotDate, live?.date),
-            })
-          )
-        : null,
-      // §3 focus cards (W1): production honest states.
-      //   live cards  → render them (real, per-portfolio, scope-checked by API)
-      //   empty/missing → unavailable, no named fake stock stories
-      //   isDemo        → optional fixture cards for visual contract tests only
-      focusCards && focusCards.length > 0
-        ? h(
-            'div',
-            {
-              'data-testid': 'chips-focus-list',
-              'data-focus-source': 'live',
-              style: { marginTop: 40 },
-            },
-            // Partial-scan honesty (Qwen R46 #1): a budget-cut scan may have
-            // ranked only part of the holdings — say so above the cards.
-            focusSeries?.provenance?.coverage?.mode === 'sampled'
+      showHoldingsRows
+        ? [
+            h(DailyRitualSectionTitle, {
+              key: 'chips-section-3-title',
+              kicker: focusSeries
+                ? h(
+                    'span',
+                    null,
+                    h(AsOfLabel, {
+                      resolvedTradingDay: focusSeries.asOf,
+                      isFallback: chipsTradingDayLag(focusSeries.asOf, live?.date) > 0,
+                      fallbackLag: chipsTradingDayLag(focusSeries.asOf, live?.date),
+                      label: '籌碼焦點 ·',
+                    }),
+                    ` · ${bigKicker}`
+                  )
+                : bigKicker,
+              title: '你的股票，誰在買賣。',
+              // 「不是買進建議」disclaimer required by the focus honesty contract
+              // (Qwen R27 AV6 — §2 had it, §3 didn't).
+              lead: '先看「價」和「籌碼」說不同故事的——黑線是股價、橘虛線是籌碼，兩條線分岔就是故事——再掃一遍全部持倉的籌碼體檢。這是觀察名單，不是買進建議。',
+            }),
+            snapshotDate
               ? h(
-                  'span',
+                  'div',
                   {
-                    className: 'caps',
-                    'data-testid': 'chips-focus-sampled',
-                    style: { display: 'inline-block', marginBottom: 16, color: 'var(--iron)' },
+                    key: 'chips-core-as-of',
+                    'data-testid': 'chips-core-as-of',
+                    style: { marginTop: 16 },
                   },
-                  `本期僅掃描 ${focusSeries.provenance.coverage.scanned ?? '?'}/${focusSeries.provenance.coverage.of ?? '?'} 檔持倉`
+                  h(AsOfLabel, {
+                    resolvedTradingDay: snapshotDate,
+                    label: '持倉籌碼 ·',
+                    isFallback:
+                      !isResponseDegraded && chipsTradingDayLag(snapshotDate, live?.date) > 0,
+                    fallbackLag: chipsTradingDayLag(snapshotDate, live?.date),
+                  })
                 )
               : null,
-            focusCards.map((item, i) => h(ChipFocusCard, { key: item.code, item, idx: i }))
-          )
-        : focusTemporarilyUnavailable
-          ? h(
+            // §3 focus cards (W1): production honest states.
+            //   live cards  → render them (real, per-portfolio, scope-checked by API)
+            //   empty/missing → unavailable, no named fake stock stories
+            //   isDemo        → optional fixture cards for visual contract tests only
+            focusCards && focusCards.length > 0
+              ? h(
+                  'div',
+                  {
+                    key: 'chips-focus-list-live',
+                    'data-testid': 'chips-focus-list',
+                    'data-focus-source': 'live',
+                    style: { marginTop: 40 },
+                  },
+                  // Partial-scan honesty (Qwen R46 #1): a budget-cut scan may have
+                  // ranked only part of the holdings — say so above the cards.
+                  focusSeries?.provenance?.coverage?.mode === 'sampled'
+                    ? h(
+                        'span',
+                        {
+                          className: 'caps',
+                          'data-testid': 'chips-focus-sampled',
+                          style: {
+                            display: 'inline-block',
+                            marginBottom: 16,
+                            color: 'var(--iron)',
+                          },
+                        },
+                        `本期僅掃描 ${focusSeries.provenance.coverage.scanned ?? '?'}/${focusSeries.provenance.coverage.of ?? '?'} 檔持倉`
+                      )
+                    : null,
+                  focusCards.map((item, i) => h(ChipFocusCard, { key: item.code, item, idx: i }))
+                )
+              : focusTemporarilyUnavailable
+                ? h(
+                    'div',
+                    {
+                      key: 'chips-focus-degraded',
+                      'data-testid': 'chips-focus-degraded',
+                      'data-focus-source': 'degraded',
+                      className: 'chips-focus-unavailable chips-holdings-footnote-text',
+                      style: {
+                        marginTop: 40,
+                        padding: '18px 0',
+                        borderTop: '1px solid rgba(11,18,14,0.08)',
+                        color: 'var(--iron)',
+                      },
+                    },
+                    h(
+                      'span',
+                      {
+                        className: 'caps',
+                        style: { display: 'inline-block', marginBottom: 8, color: 'var(--iron)' },
+                      },
+                      '盤後更新'
+                    ),
+                    h(
+                      'p',
+                      { style: { margin: 0 } },
+                      '焦點資料暫時無法更新；上次成功內容可用時會自動顯示。'
+                    )
+                  )
+                : demoFocusCards && demoFocusCards.length > 0
+                  ? h(
+                      'div',
+                      {
+                        key: 'chips-focus-list-demo',
+                        'data-testid': 'chips-focus-list',
+                        'data-focus-source': 'demo',
+                        style: { marginTop: 40 },
+                      },
+                      h(
+                        'span',
+                        {
+                          className: 'caps',
+                          'data-testid': 'chips-focus-source-demo',
+                          style: {
+                            display: 'inline-block',
+                            marginBottom: 16,
+                            color: 'var(--iron)',
+                          },
+                        },
+                        '視覺契約資料'
+                      ),
+                      demoFocusCards.map((item, i) =>
+                        h(ChipFocusCard, { key: item.code, item, idx: i })
+                      )
+                    )
+                  : Array.isArray(focusCards) && focusCards.length === 0
+                    ? // cron RAN and found no qualified divergence — honest "nothing to
+                      // flag" message. Distinct from null (cron has not run / unavailable);
+                      // collapsing the two would tell a clean portfolio "尚未產出" (Qwen
+                      // C1: a mild honesty lie). Restores the pre-leak-fix distinction.
+                      h(
+                        'div',
+                        {
+                          key: 'chips-focus-empty',
+                          'data-testid': 'chips-focus-empty',
+                          'data-focus-source': 'empty',
+                          className: 'chips-focus-unavailable chips-holdings-footnote-text',
+                          style: {
+                            marginTop: 40,
+                            padding: '18px 0',
+                            borderTop: '1px solid rgba(11,18,14,0.08)',
+                            color: 'var(--iron)',
+                          },
+                        },
+                        h(
+                          'span',
+                          {
+                            className: 'caps',
+                            'data-testid': 'chips-focus-empty-kicker',
+                            style: {
+                              display: 'inline-block',
+                              marginBottom: 8,
+                              color: 'var(--iron)',
+                            },
+                          },
+                          '盤後掃描'
+                        ),
+                        h('p', { style: { margin: 0 } }, '本期持倉中沒有價與籌碼明顯背離的標的。')
+                      )
+                    : h(
+                        'div',
+                        {
+                          key: 'chips-focus-unavailable',
+                          'data-testid': 'chips-focus-unavailable',
+                          'data-focus-source': 'unavailable',
+                          className: 'chips-focus-unavailable chips-holdings-footnote-text',
+                          style: {
+                            marginTop: 40,
+                            padding: '18px 0',
+                            borderTop: '1px solid rgba(11,18,14,0.08)',
+                            color: 'var(--iron)',
+                          },
+                        },
+                        h(
+                          'span',
+                          {
+                            className: 'caps',
+                            'data-testid': 'chips-focus-unavailable-kicker',
+                            style: {
+                              display: 'inline-block',
+                              marginBottom: 8,
+                              color: 'var(--iron)',
+                            },
+                          },
+                          isLoading ? '資料更新中' : '盤後更新'
+                        ),
+                        h(
+                          'p',
+                          { style: { margin: 0 } },
+                          isLoading
+                            ? '本期焦點分析尚未產出（盤後更新），資料更新中。'
+                            : '本期焦點分析尚未產出（盤後更新）。'
+                        )
+                      ),
+            h(
               'div',
               {
-                'data-testid': 'chips-focus-degraded',
-                'data-focus-source': 'degraded',
-                className: 'chips-focus-unavailable chips-holdings-footnote-text',
-                style: {
-                  marginTop: 40,
-                  padding: '18px 0',
-                  borderTop: '1px solid rgba(11,18,14,0.08)',
-                  color: 'var(--iron)',
-                },
+                key: 'chips-holdings-section',
+                'data-testid': 'chips-holdings-section',
+                style: { marginTop: 56 },
               },
               h(
-                'span',
+                'div',
                 {
-                  className: 'caps',
-                  style: { display: 'inline-block', marginBottom: 8, color: 'var(--iron)' },
+                  style: {
+                    display: 'flex',
+                    alignItems: 'baseline',
+                    gap: 8,
+                    marginBottom: 16,
+                    flexWrap: 'wrap',
+                  },
                 },
-                '盤後更新'
+                h(
+                  'span',
+                  { className: 'caps chips-holdings-kicker' },
+                  `全持倉籌碼體檢 · ${stocks.length} 檔`
+                ),
+                showLiveBadge
+                  ? h(
+                      'span',
+                      {
+                        className: 'caps',
+                        'data-testid': 'chips-holdings-source-live',
+                        style: { color: 'var(--cta)' },
+                      },
+                      '已驗證盤後資料'
+                    )
+                  : null,
+                isLoading
+                  ? h(
+                      'span',
+                      {
+                        className: 'caps',
+                        'data-testid': 'chips-holdings-loading',
+                        style: { color: 'var(--iron)' },
+                      },
+                      '更新中…'
+                    )
+                  : null,
+                isError
+                  ? h(
+                      'span',
+                      {
+                        className: 'caps',
+                        'data-testid': 'chips-holdings-error',
+                        style: { color: 'var(--negative, #3C3C3C)' },
+                      },
+                      '連線異常，資料未齊'
+                    )
+                  : null
+              ),
+              // Header row. Mobile drops 大戶 + 融資 columns per footnote spec.
+              h(
+                'div',
+                {
+                  className: 'chip-grid chips-holdings-header',
+                  'data-testid': 'chips-holdings-header',
+                  'data-mobile': isMobile ? 'true' : 'false',
+                  role: 'row',
+                  'aria-hidden': 'true',
+                  style: {
+                    display: 'grid',
+                    gridTemplateColumns: holdingsGridColumns,
+                    gap: 14,
+                    padding: '0 4px 10px',
+                    borderBottom: '1px solid rgba(11,18,14,0.12)',
+                  },
+                },
+                h('span', { className: 'caps' }, '代號'),
+                h('span', { className: 'caps' }, '個股'),
+                h('span', { className: 'caps', style: { textAlign: 'right' } }, '法人 5 日'),
+                isMobile
+                  ? null
+                  : h(
+                      'span',
+                      { className: 'caps', 'data-chip-col': 'big', style: { textAlign: 'right' } },
+                      '大戶 3 週'
+                    ),
+                isMobile
+                  ? null
+                  : h(
+                      'span',
+                      {
+                        className: 'caps',
+                        'data-chip-col': 'margin',
+                        style: { textAlign: 'right' },
+                      },
+                      '融資 5 日'
+                    ),
+                h('span', { className: 'caps', style: { textAlign: 'right' } }, '評語')
+              ),
+              h(
+                'div',
+                { className: 'chips-holdings-rows', role: 'rowgroup' },
+                stocks.length === 0
+                  ? h('div', { className: 'chips-holdings-empty' }, '尚無可顯示的持倉股票籌碼資料')
+                  : stocks.map((row) =>
+                      h(ChipHoldingRow, {
+                        key: row.code,
+                        h: { code: row.code, name: row.name },
+                        c: row.chip,
+                        maxes,
+                        verdictTone: row.verdictTone,
+                        isMobile,
+                        isFallback: row.isFallback === true,
+                        owningDay: liveByCode.has(row.code) ? rowDays[row.code] : null,
+                        sectionDay: snapshotDate,
+                      })
+                    )
               ),
               h(
                 'p',
-                { style: { margin: 0 } },
-                '焦點資料暫時無法更新；上次成功內容可用時會自動顯示。'
-              )
-            )
-          : demoFocusCards && demoFocusCards.length > 0
-            ? h(
-                'div',
                 {
-                  'data-testid': 'chips-focus-list',
-                  'data-focus-source': 'demo',
-                  style: { marginTop: 40 },
+                  'data-testid': 'chips-holdings-footnote',
+                  className: 'chips-holdings-footnote chips-holdings-footnote-text',
                 },
+                '每格下方的小軸線以 0 為中心，右為增、左為減；橘色代表籌碼往健康方向走（融資以「減少」為健康）。',
+                skipped > 0 ? `權證與 ETF 不適用個股籌碼，已略過 ${skipped} 檔。` : '',
+                coreGapCount > 0 ? `${coreGapCount} 檔法人／融資資料未齊或來源完整度未確認。` : '',
+                partialCount > 0 ? `${partialCount} 檔大戶資料補齊中（TDCC 週更）。` : '',
+                failedCount > 0 ? `${failedCount} 檔籌碼資料未齊。` : '',
+                dayLagCount > 0 ? `${dayLagCount} 檔法人／融資停在較早交易日，已逐列標示。` : '',
                 h(
                   'span',
-                  {
-                    className: 'caps',
-                    'data-testid': 'chips-focus-source-demo',
-                    style: { display: 'inline-block', marginBottom: 16, color: 'var(--iron)' },
-                  },
-                  '視覺契約資料'
-                ),
-                demoFocusCards.map((item, i) => h(ChipFocusCard, { key: item.code, item, idx: i }))
-              )
-            : Array.isArray(focusCards) && focusCards.length === 0
-              ? // cron RAN and found no qualified divergence — honest "nothing to
-                // flag" message. Distinct from null (cron has not run / unavailable);
-                // collapsing the two would tell a clean portfolio "尚未產出" (Qwen
-                // C1: a mild honesty lie). Restores the pre-leak-fix distinction.
-                h(
-                  'div',
-                  {
-                    'data-testid': 'chips-focus-empty',
-                    'data-focus-source': 'empty',
-                    className: 'chips-focus-unavailable chips-holdings-footnote-text',
-                    style: {
-                      marginTop: 40,
-                      padding: '18px 0',
-                      borderTop: '1px solid rgba(11,18,14,0.08)',
-                      color: 'var(--iron)',
-                    },
-                  },
-                  h(
-                    'span',
-                    {
-                      className: 'caps',
-                      'data-testid': 'chips-focus-empty-kicker',
-                      style: { display: 'inline-block', marginBottom: 8, color: 'var(--iron)' },
-                    },
-                    '盤後掃描'
-                  ),
-                  h('p', { style: { margin: 0 } }, '本期持倉中沒有價與籌碼明顯背離的標的。')
+                  { className: 'chip-mobile-note' },
+                  ' 手機版省略大戶與融資欄，轉橫向或桌機看完整體檢。'
                 )
-              : h(
-                  'div',
-                  {
-                    'data-testid': 'chips-focus-unavailable',
-                    'data-focus-source': 'unavailable',
-                    className: 'chips-focus-unavailable chips-holdings-footnote-text',
-                    style: {
-                      marginTop: 40,
-                      padding: '18px 0',
-                      borderTop: '1px solid rgba(11,18,14,0.08)',
-                      color: 'var(--iron)',
-                    },
-                  },
-                  h(
-                    'span',
-                    {
-                      className: 'caps',
-                      'data-testid': 'chips-focus-unavailable-kicker',
-                      style: { display: 'inline-block', marginBottom: 8, color: 'var(--iron)' },
-                    },
-                    isLoading ? '資料更新中' : '盤後更新'
-                  ),
-                  h(
-                    'p',
-                    { style: { margin: 0 } },
-                    isLoading
-                      ? '本期焦點分析尚未產出（盤後更新），資料更新中。'
-                      : '本期焦點分析尚未產出（盤後更新）。'
-                  )
-                ),
-      h(
-        'div',
-        {
-          'data-testid': 'chips-holdings-section',
-          style: { marginTop: 56 },
-        },
-        h(
-          'div',
-          {
-            style: {
-              display: 'flex',
-              alignItems: 'baseline',
-              gap: 8,
-              marginBottom: 16,
-              flexWrap: 'wrap',
+              )
+            ),
+          ]
+        : h(
+            'div',
+            {
+              'data-testid': 'chips-aggregate-only-notice',
+              role: 'status',
+              className: 'chips-focus-unavailable chips-holdings-footnote-text',
+              style: {
+                marginTop: 24,
+                padding: '18px 0',
+                borderTop: '1px solid rgba(11,18,14,0.08)',
+                color: 'var(--iron)',
+              },
             },
-          },
-          h(
-            'span',
-            { className: 'caps chips-holdings-kicker' },
-            `全持倉籌碼體檢 · ${stocks.length} 檔`
-          ),
-          showLiveBadge
-            ? h(
-                'span',
-                {
-                  className: 'caps',
-                  'data-testid': 'chips-holdings-source-live',
-                  style: { color: 'var(--cta)' },
-                },
-                '已驗證盤後資料'
-              )
-            : null,
-          isLoading
-            ? h(
-                'span',
-                {
-                  className: 'caps',
-                  'data-testid': 'chips-holdings-loading',
-                  style: { color: 'var(--iron)' },
-                },
-                '更新中…'
-              )
-            : null,
-          isError
-            ? h(
-                'span',
-                {
-                  className: 'caps',
-                  'data-testid': 'chips-holdings-error',
-                  style: { color: 'var(--negative, #3C3C3C)' },
-                },
-                '連線異常，資料未齊'
-              )
-            : null
-        ),
-        // Header row. Mobile drops 大戶 + 融資 columns per footnote spec.
-        h(
-          'div',
-          {
-            className: 'chip-grid chips-holdings-header',
-            'data-testid': 'chips-holdings-header',
-            'data-mobile': isMobile ? 'true' : 'false',
-            role: 'row',
-            'aria-hidden': 'true',
-            style: {
-              display: 'grid',
-              gridTemplateColumns: holdingsGridColumns,
-              gap: 14,
-              padding: '0 4px 10px',
-              borderBottom: '1px solid rgba(11,18,14,0.12)',
-            },
-          },
-          h('span', { className: 'caps' }, '代號'),
-          h('span', { className: 'caps' }, '個股'),
-          h('span', { className: 'caps', style: { textAlign: 'right' } }, '法人 5 日'),
-          isMobile
-            ? null
-            : h(
-                'span',
-                { className: 'caps', 'data-chip-col': 'big', style: { textAlign: 'right' } },
-                '大戶 3 週'
-              ),
-          isMobile
-            ? null
-            : h(
-                'span',
-                { className: 'caps', 'data-chip-col': 'margin', style: { textAlign: 'right' } },
-                '融資 5 日'
-              ),
-          h('span', { className: 'caps', style: { textAlign: 'right' } }, '評語')
-        ),
-        h(
-          'div',
-          { className: 'chips-holdings-rows', role: 'rowgroup' },
-          stocks.length === 0
-            ? h('div', { className: 'chips-holdings-empty' }, '尚無可顯示的持倉股票籌碼資料')
-            : stocks.map((row) =>
-                h(ChipHoldingRow, {
-                  key: row.code,
-                  h: { code: row.code, name: row.name },
-                  c: row.chip,
-                  maxes,
-                  verdictTone: row.verdictTone,
-                  isMobile,
-                  isFallback: row.isFallback === true,
-                  owningDay: liveByCode.has(row.code) ? rowDays[row.code] : null,
-                  sectionDay: snapshotDate,
-                })
-              )
-        ),
-        h(
-          'p',
-          {
-            'data-testid': 'chips-holdings-footnote',
-            className: 'chips-holdings-footnote chips-holdings-footnote-text',
-          },
-          '每格下方的小軸線以 0 為中心，右為增、左為減；橘色代表籌碼往健康方向走（融資以「減少」為健康）。',
-          skipped > 0 ? `權證與 ETF 不適用個股籌碼，已略過 ${skipped} 檔。` : '',
-          coreGapCount > 0 ? `${coreGapCount} 檔法人／融資資料未齊或來源完整度未確認。` : '',
-          partialCount > 0 ? `${partialCount} 檔大戶資料補齊中（TDCC 週更）。` : '',
-          failedCount > 0 ? `${failedCount} 檔籌碼資料未齊。` : '',
-          dayLagCount > 0 ? `${dayLagCount} 檔法人／融資停在較早交易日，已逐列標示。` : '',
-          h(
-            'span',
-            { className: 'chip-mobile-note' },
-            ' 手機版省略大戶與融資欄，轉橫向或桌機看完整體檢。'
+            h('p', { style: { margin: 0 } }, '這個組合只看合計，不列個股籌碼。')
           )
-        )
-      )
     )
   )
 }

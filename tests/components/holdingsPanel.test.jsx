@@ -139,7 +139,7 @@ describe('components/HoldingsPanel', () => {
       />
     )
     expect(screen.getByTestId('holdings-glance-headline')).toHaveTextContent(
-      '累積順風，沒有一檔觸發停損。'
+      '累積順風，沒有一檔從買進跌 12% 以上。'
     )
 
     // A KNOWN negative net P&L reads 逆風.
@@ -149,7 +149,7 @@ describe('components/HoldingsPanel', () => {
       />
     )
     expect(screen.getByTestId('holdings-glance-headline')).toHaveTextContent(
-      '累積逆風，沒有一檔觸發停損。'
+      '累積逆風，沒有一檔從買進跌 12% 以上。'
     )
   })
 
@@ -171,10 +171,10 @@ describe('components/HoldingsPanel', () => {
 
     expect(screen.getByTestId('holdings-glance-net-value')).toHaveTextContent('+$500')
     expect(screen.getByTestId('holdings-glance-headline')).toHaveTextContent(
-      '累積順風，沒有一檔觸發停損。'
+      '累積順風，沒有一檔從買進跌 12% 以上。'
     )
     expect(screen.getByTestId('holdings-glance-header-summary')).toHaveTextContent(
-      '0 紅 0 綠 · 還沒有觸發停損'
+      '0 紅 0 綠 · 還沒有從買進跌 12% 以上'
     )
     expect(screen.queryByText(/預設只展開最該看的一檔/)).not.toBeInTheDocument()
   })
@@ -189,15 +189,15 @@ describe('components/HoldingsPanel', () => {
     })
     const { rerender } = render(<HoldingsPanel {...props} resolvedTradingDay="2026-12-24" />)
     const headline = screen.getByTestId('holdings-glance-headline')
-    expect(headline).toHaveTextContent('12/24 順風，沒有一檔觸發停損。')
+    expect(headline).toHaveTextContent('12/24 順風，沒有一檔從買進跌 12% 以上。')
     expect(screen.getByText('12/24 損益')).toBeInTheDocument()
     expect(screen.queryByText('本日損益')).toBeNull()
 
     rerender(<HoldingsPanel {...props} resolvedTradingDay="2026-12-25" />)
-    expect(headline).toHaveTextContent('本日順風，沒有一檔觸發停損。')
+    expect(headline).toHaveTextContent('本日順風，沒有一檔從買進跌 12% 以上。')
 
     rerender(<HoldingsPanel {...props} resolvedTradingDay={null} />)
-    expect(headline).toHaveTextContent('當天順風，沒有一檔觸發停損。')
+    expect(headline).toHaveTextContent('當天順風，沒有一檔從買進跌 12% 以上。')
   })
 
   it('renders canonical glance header copy for today and cumulative metrics', () => {
@@ -220,10 +220,10 @@ describe('components/HoldingsPanel', () => {
     )
 
     expect(screen.getByTestId('holdings-glance-headline')).toHaveTextContent(
-      '本日順風，1 檔觸發停損。'
+      '本日順風，1 檔從買進跌 12% 以上。'
     )
     expect(screen.getByTestId('holdings-glance-header-summary')).toHaveTextContent(
-      '2 紅 1 綠 · 只有 晟銘電 觸發停損'
+      '2 紅 1 綠 · 只有 晟銘電 從買進跌 12% 以上'
     )
     expect(screen.getByText('本日損益')).toBeInTheDocument()
 
@@ -244,7 +244,7 @@ describe('components/HoldingsPanel', () => {
     )
 
     expect(screen.getByTestId('holdings-glance-headline')).toHaveTextContent(
-      '累積順風，1 檔觸發停損。'
+      '累積順風，1 檔從買進跌 12% 以上。'
     )
     expect(screen.getByText('未實現累積')).toBeInTheDocument()
   })
@@ -266,7 +266,7 @@ describe('components/HoldingsPanel', () => {
       />
     )
     expect(screen.getByTestId('holdings-glance-headline')).toHaveTextContent(
-      '累積順風，9 檔觸發停損。'
+      '累積順風，9 檔從買進跌 12% 以上。'
     )
     expect(screen.getByTestId('holdings-panel')).not.toHaveTextContent('收手')
   })
@@ -360,7 +360,7 @@ describe('components/HoldingsPanel', () => {
     )
     // One triggered by drawdown (pct<=-12), one by signal — both counted, names listed.
     expect(screen.getByTestId('holdings-glance-header-summary')).toHaveTextContent(
-      '1 紅 2 綠 · 2 檔觸發停損（深跌股、晟銘電）'
+      '1 紅 2 綠 · 2 檔從買進跌 12% 以上（深跌股、晟銘電）'
     )
 
     // 3+ triggered → first two names then 等, never a false 只有 X.
@@ -383,7 +383,7 @@ describe('components/HoldingsPanel', () => {
       />
     )
     expect(screen.getByTestId('holdings-glance-header-summary')).toHaveTextContent(
-      '3 檔觸發停損（深跌股、晟銘電 等）'
+      '3 檔從買進跌 12% 以上（深跌股、晟銘電 等）'
     )
   })
 
@@ -533,6 +533,33 @@ describe('components/HoldingsPanel', () => {
 
     expect(onGlanceViewModeChange).toHaveBeenCalledWith('agate')
     expect(onMetricModeChange).toHaveBeenCalledWith('today')
+  })
+
+  it('keeps the today/cumulative metric toggle visible and interactive in list view (H-6)', () => {
+    const onMetricModeChange = vi.fn()
+
+    render(
+      <HoldingsPanel
+        {...buildProps({
+          glanceViewMode: 'list',
+          metricMode: 'today',
+          onMetricModeChange,
+          glanceSummary: {
+            headline: '本日順風',
+            netPnl: 1200,
+            totalCount: 1,
+          },
+        })}
+      />
+    )
+
+    expect(screen.getByTestId('holdings-glance-metric-toggle')).toBeInTheDocument()
+    expect(screen.getByTestId('holdings-glance-metric-toggle-today')).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    fireEvent.click(screen.getByTestId('holdings-glance-metric-toggle-cumulative'))
+    expect(onMetricModeChange).toHaveBeenCalledWith('cumulative')
   })
 
   it('keeps tracked-stocks sync status visible in the v3 holdings shell', () => {

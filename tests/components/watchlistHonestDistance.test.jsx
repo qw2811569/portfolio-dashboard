@@ -2,7 +2,11 @@
 
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { WatchlistPanel, WatchlistRow } from '../../src/components/watchlist/WatchlistPanel.jsx'
+import {
+  WatchlistFocus,
+  WatchlistPanel,
+  WatchlistRow,
+} from '../../src/components/watchlist/WatchlistPanel.jsx'
 import { getPortfolioFallback, loadForPortfolio } from '../../src/lib/portfolioUtils.js'
 
 afterEach(() => {
@@ -105,5 +109,95 @@ describe('watchlist on a new device', () => {
     )
     expect(screen.getByText('還沒有觀察股')).toBeInTheDocument()
     expect(screen.queryByText(/看好的還沒出手/)).toBeNull()
+  })
+})
+
+describe('W14 watchlist unchecked events copy', () => {
+  it('WatchlistFocus shows 還沒有查事件 when unchecked and no events exist', () => {
+    const { container } = render(
+      <WatchlistFocus
+        focus={{
+          item: { code: '2454', name: '聯發科', entryPrice: 0, currentPrice: 0 },
+          summary: '觀察中',
+          action: '還沒寫觀察重點',
+          trackingCount: 0,
+          upside: null,
+          relatedEvents: [],
+        }}
+      />
+    )
+    expect(container.textContent).toContain('還沒有查事件')
+    expect(container.textContent).not.toContain('事件 0 筆')
+  })
+
+  it('WatchlistFocus keeps 事件 N 筆 when events exist and 事件 0 筆 when checked', () => {
+    const { rerender, container } = render(
+      <WatchlistFocus
+        focus={{
+          item: { code: '2330', name: '台積電', entryPrice: 0, currentPrice: 0 },
+          summary: '觀察中',
+          action: '還沒寫觀察重點',
+          trackingCount: 0,
+          upside: null,
+          relatedEvents: [{ id: 'e1' }, { id: 'e2' }],
+        }}
+      />
+    )
+    expect(container.textContent).toContain('事件 2 筆')
+
+    rerender(
+      <WatchlistFocus
+        focus={{
+          item: { code: '2330', name: '台積電', entryPrice: 0, currentPrice: 0 },
+          summary: '觀察中',
+          action: '還沒寫觀察重點',
+          trackingCount: 0,
+          upside: null,
+          relatedEvents: [],
+          eventsChecked: true,
+        }}
+      />
+    )
+    expect(container.textContent).toContain('事件 0 筆')
+    expect(container.textContent).not.toContain('還沒有查事件')
+  })
+
+  it('WatchlistRow shows 還沒有查事件 when expanded with no events and unchecked, and 尚無相關事件預測紀錄 when checked', () => {
+    const { rerender, container } = render(
+      <WatchlistRow
+        item={{ code: '2454', name: '聯發科', entryPrice: 0, currentPrice: 0 }}
+        index={0}
+        relatedEvents={[]}
+        hits={0}
+        misses={0}
+        pendingCount={0}
+        trackingCount={0}
+        expanded
+        onToggle={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    )
+    expect(container.textContent).toContain('還沒有查事件')
+    expect(container.textContent).not.toContain('尚無相關事件預測紀錄')
+
+    rerender(
+      <WatchlistRow
+        item={{ code: '2330', name: '台積電', entryPrice: 0, currentPrice: 0 }}
+        index={0}
+        relatedEvents={[]}
+        eventsChecked
+        hits={0}
+        misses={0}
+        pendingCount={0}
+        trackingCount={0}
+        expanded
+        onToggle={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    )
+    expect(container.textContent).toContain('尚無相關事件預測紀錄')
+    expect(container.textContent).not.toContain('還沒有查事件')
   })
 })

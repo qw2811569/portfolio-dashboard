@@ -1081,3 +1081,91 @@ it('threads todayMarketClock into dayQuoteHoldings and dashboardMetricRead valua
     vi.useRealTimers()
   }
 })
+
+it('M4: sharedStaleStatus ignores expired statistic-only target freshness (stays fresh)', () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-12-30T04:00:00Z'))
+  try {
+    const url =
+      'https://marketinfo.api.cnyes.com/mi/api/v1/financialIndicator/targetPrice/TWS:9901:STOCK'
+    const { result } = renderComposer({
+      holdingDossiers: [
+        {
+          code: '9901',
+          targets: [],
+          targetAggregate: {
+            medianTarget: 130,
+            meanTarget: 120,
+            min: 100,
+            max: 160,
+            firmsCount: 6,
+            numEst: 6,
+            rateDate: '2024-11-08',
+            sourceUrl: url,
+            provenance: {
+              evidenceKind: 'verified-statistic',
+              ingestionChannel: 'cnyes',
+              sampleScope: '鉅亨網彙整的機構目標價',
+              binding: {
+                code: '9901',
+                source: url,
+                asOf: '2024-11-08',
+                value: 120,
+                sampleCount: 6,
+              },
+            },
+          },
+          freshness: { prices: 'fresh', fundamentals: 'fresh' },
+        },
+      ],
+    })
+    expect(result.current.portfolioPanelsData.overview.staleStatus).toBe('fresh')
+    expect(result.current.portfolioPanelsData.holdingsTable.staleStatus).toBe('fresh')
+    expect(result.current.portfolioPanelsData.daily.staleStatus).toBe('fresh')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('M4 control: sharedStaleStatus becomes stale when an owner-attested broker report is expired', () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-12-30T04:00:00Z'))
+  try {
+    const sourceUrl = 'https://reports.example/9901'
+    const { result } = renderComposer({
+      holdingDossiers: [
+        {
+          code: '9901',
+          targets: [
+            {
+              code: '9901',
+              firm: '測試券商',
+              target: 140,
+              date: '2026-11-01',
+              sourceUrl,
+              provenance: {
+                evidenceKind: 'owner-attested',
+                ingestionChannel: 'owner-form',
+                attestedBy: 'owner',
+                attestationId: 'att-9901-stale',
+                binding: {
+                  code: '9901',
+                  firm: '測試券商',
+                  target: 140,
+                  reportDate: '2026-11-01',
+                  source: sourceUrl,
+                },
+              },
+            },
+          ],
+          freshness: { prices: 'fresh', fundamentals: 'fresh' },
+        },
+      ],
+    })
+    expect(result.current.portfolioPanelsData.overview.staleStatus).toBe('stale')
+    expect(result.current.portfolioPanelsData.holdingsTable.staleStatus).toBe('stale')
+    expect(result.current.portfolioPanelsData.daily.staleStatus).toBe('stale')
+  } finally {
+    vi.useRealTimers()
+  }
+})

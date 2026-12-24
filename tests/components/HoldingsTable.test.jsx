@@ -750,6 +750,14 @@ describe('components/HoldingsTable', () => {
 
   it('B7c Z-28: carries a close-only 52w basis through the hook into the visible label', async () => {
     mockMatchMedia(false)
+    const closeOnlyRows = Array.from({ length: 210 }, (_, idx) => {
+      const d = new Date('2026-05-15T00:00:00Z')
+      d.setUTCDate(d.getUTCDate() - idx)
+      return {
+        date: d.toISOString().slice(0, 10),
+        close: idx === 0 ? 98 : idx === 209 ? 70 : 85,
+      }
+    }).reverse()
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
       Promise.resolve(
         /** @type {Response} */ ({
@@ -759,11 +767,7 @@ describe('components/HoldingsTable', () => {
             Promise.resolve({
               source: 'tpex',
               degraded: true,
-              data: [
-                { date: '2025-06-01', close: 70 },
-                { date: '2026-01-15', close: 85 },
-                { date: '2026-05-15', close: 98 },
-              ],
+              data: closeOnlyRows,
             }),
         })
       )
@@ -788,6 +792,50 @@ describe('components/HoldingsTable', () => {
     )
 
     expect(await screen.findByText('52週收盤區間')).toBeInTheDocument()
+    fetchSpy.mockRestore()
+  })
+
+  it('B7c Z-28 (F2-fix-1): labels close-only range under 200 days as 近 N 天收盤區間', async () => {
+    mockMatchMedia(false)
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
+      Promise.resolve(
+        /** @type {Response} */ ({
+          ok: true,
+          status: 200,
+          json: () =>
+            Promise.resolve({
+              source: 'tpex',
+              degraded: true,
+              data: [
+                { date: '2026-05-13', close: 70 },
+                { date: '2026-05-14', close: 85 },
+                { date: '2026-05-15', close: 98 },
+              ],
+            }),
+        })
+      )
+    )
+
+    render(
+      <HoldingsTableHarness
+        holdings={[
+          {
+            code: '6489',
+            name: '測試短窗',
+            qty: 10,
+            cost: 90,
+            price: 99,
+            value: 990,
+            type: '股票',
+            targetPrice: 120,
+          },
+        ]}
+        dossierByCode={new Map()}
+      />
+    )
+
+    expect(await screen.findByText('近 3 天收盤區間')).toBeInTheDocument()
+    expect(screen.queryByText('52週收盤區間')).toBeNull()
     fetchSpy.mockRestore()
   })
 

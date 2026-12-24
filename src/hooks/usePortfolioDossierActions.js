@@ -3,9 +3,10 @@ import {
   describeSubmittedTargetReports,
   manualTargetTransactionMessage,
 } from '../lib/ownerTargetReport.js'
-import { createPersonalTargetOrigin } from '../lib/targetProvenance.js'
+import { createPersonalTargetOrigin, hasPersonalTargetOrigin } from '../lib/targetProvenance.js'
 import { useCallback } from 'react'
 import { STATUS_MESSAGE_TIMEOUT_MS } from '../constants.js'
+import { todayStorageDate } from '../lib/datetime.js'
 import { toNullableNumber } from '../lib/numericUtils.js'
 import { APP_LABELS, APP_TOAST_MESSAGES } from '../lib/appMessages.js'
 import { normalizeHoldings } from '../lib/holdings.js'
@@ -38,14 +39,22 @@ export function usePortfolioDossierActions({
   toSlashDate = () => new Date().toLocaleDateString('zh-TW', { timeZone: 'Asia/Taipei' }),
 }) {
   const updateTargetPrice = useCallback(
-    (code, targetPrice) => {
+    (code, targetPrice, options = {}) => {
       if (!code) return
 
       const normalizedTarget = toNullableNumber(targetPrice)
+      const confirmOrigin = Boolean(options?.confirmOrigin)
+      const needsOriginConfirmation = (record) =>
+        confirmOrigin &&
+        normalizedTarget != null &&
+        normalizedTarget > 0 &&
+        !hasPersonalTargetOrigin(record, code)
       setHoldings((prev) =>
         normalizeHoldings(
           (prev || []).map((holding) =>
-            holding.code === code && toNullableNumber(holding.targetPrice) !== normalizedTarget
+            holding.code === code &&
+            (toNullableNumber(holding.targetPrice) !== normalizedTarget ||
+              needsOriginConfirmation(holding))
               ? {
                   ...holding,
                   targetPrice: normalizedTarget,
@@ -58,7 +67,12 @@ export function usePortfolioDossierActions({
       )
       setTargets((prev) => {
         const existing = (prev || {})[code] || {}
-        if (toNullableNumber(existing.targetPrice) === normalizedTarget) return prev || {}
+        if (
+          toNullableNumber(existing.targetPrice) === normalizedTarget &&
+          !needsOriginConfirmation(existing)
+        ) {
+          return prev || {}
+        }
         return {
           ...(prev || {}),
           [code]: {
@@ -76,11 +90,18 @@ export function usePortfolioDossierActions({
   const updateAlert = useCallback(
     (code, alert) => {
       if (!code) return
-
+      const nextAlert = String(alert || '')
+      const hasContent = Boolean(nextAlert.trim())
       setHoldings((prev) =>
         normalizeHoldings(
           (prev || []).map((holding) =>
-            holding.code === code ? { ...holding, alert: String(alert || '') } : holding
+            holding.code === code
+              ? {
+                  ...holding,
+                  alert: nextAlert,
+                  alertUpdatedAt: hasContent ? todayStorageDate() : null,
+                }
+              : holding
           ),
           marketQuotes
         )

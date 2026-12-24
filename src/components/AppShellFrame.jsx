@@ -68,6 +68,7 @@ export default function AppShellFrame({
   }
   const cmdK = useCmdK({
     headerProps,
+    panelsData,
     panelsActions,
     panelRootRef,
   })
@@ -316,6 +317,7 @@ export default function AppShellFrame({
       {!isCanonicalCaptureMode && (
         <CmdKPalette
           mobileRestoreFocusRef={mobileSearchTriggerRef}
+          aggregateOnly={!cmdK.showHoldingsRows}
           open={cmdK.open}
           query={cmdK.query}
           results={cmdK.results}

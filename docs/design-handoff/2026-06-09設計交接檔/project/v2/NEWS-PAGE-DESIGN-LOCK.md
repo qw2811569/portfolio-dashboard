@@ -116,3 +116,9 @@ Token allowlist：`cta` / `positive` / `negative`(= 灰) / `charcoal` / `ink` / 
 
 - Decision: `docs/decisions/2026-06-11-design-fidelity-gate.md`
 - Spec: `NEWS-PAGE-SPEC.md`
+
+---
+
+### 契約 7 · 只看合計組合隱藏個股新聞與情報（2026-12-24）
+
+- `!isViewModeEnabled('showHoldingsRows', viewMode)`（`insider-compressed`）時，情報頁（`stream` 與 `timeline` 檢視）不載入個股 coverage、不開啟事件抽屜、不渲染個股代碼／名稱或 `news-holding-scope` 篩選列，改顯示 `news-aggregate-only-notice`（「這個組合只看合計，不列個股新聞與持股相關情報。」）。

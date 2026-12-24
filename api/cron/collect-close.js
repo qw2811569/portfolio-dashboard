@@ -338,7 +338,9 @@ export async function sealHoldingsEvidenceForRun({
       }
     } catch (error) {
       if (error?.code === EVIDENCE_STORE_NOT_REMOTE) {
-        logger.error?.(`[collect-close] evidence store not remote for ${portfolioId}:`, error)
+        logger.error?.(
+          `[collect-close] evidence store not remote for ${portfolioId}: ${describeError(error)}`
+        )
         results.push({
           portfolioId,
           outcome: EVIDENCE_STORE_NOT_REMOTE,
@@ -380,7 +382,9 @@ async function notifyEvidenceConflict(
       labels: ['ops-alert', 'collect-close', 'hpi-evidence'],
     })
   } catch (notifyError) {
-    logger.warn?.('[collect-close] evidence-conflict notifyAlert failed:', notifyError)
+    logger.warn?.(
+      `[collect-close] evidence-conflict notifyAlert failed: ${describeError(notifyError)}`
+    )
   }
 }
 
@@ -763,6 +767,25 @@ export function isDiagnosticOnly(error) {
   return error?.stage === 'logout'
 }
 
+function isCandidatePriceRow(row) {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return false
+  if (typeof row.close !== 'number' || !Number.isFinite(row.close) || row.close <= 0) {
+    return false
+  }
+  if (typeof row.ts !== 'string' || !row.ts) return false
+  if (typeof row.exchange !== 'string' || !row.exchange) return false
+  if (Object.prototype.hasOwnProperty.call(row, 'previousClose')) {
+    if (
+      typeof row.previousClose !== 'number' ||
+      !Number.isFinite(row.previousClose) ||
+      row.previousClose <= 0
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
 export function buildClosePricePayload({
   merged,
   universeCount,
@@ -845,7 +868,7 @@ async function notifyCollectCloseFailure(
       labels: ['ops-alert', 'collect-close', 'shioaji'],
     })
   } catch (notifyError) {
-    logger.warn?.('[collect-close] notifyAlert failed:', notifyError)
+    logger.warn?.(`[collect-close] notifyAlert failed: ${describeError(notifyError)}`)
   }
 }
 
@@ -922,7 +945,7 @@ export async function collectClosePrices({
     // strict: a registry that cannot be read throws (not an empty registry), and only
     // an EXISTING registry whose id array is empty is the genuine `[]` that may price
     // tracked-only; an absent registry is the owner in both modes
-    logger.error?.('[collect-close] active portfolio registry unreadable:', error)
+    logger.error?.(`[collect-close] active portfolio registry unreadable: ${describeError(error)}`)
     throw failClosed(
       'universe_source_unreadable',
       `[collect-close] active portfolio registry unreadable; refusing to seal or price: ${describeError(error)}`,
@@ -944,7 +967,7 @@ export async function collectClosePrices({
     })
   } catch (error) {
     if (error?.code !== 'EVIDENCE_SEAL_ERROR') throw error
-    logger.error?.('[collect-close] evidence seal error:', error)
+    logger.error?.(`[collect-close] evidence seal error: ${describeError(error)}`)
     throw failClosed(EVIDENCE_SEAL_ERROR, error.message, {
       activePortfolioIds: portfolioIds,
       evidenceSealError: { portfolioId: error.portfolioId, detail: describeError(error.cause) },
@@ -1018,7 +1041,7 @@ export async function collectClosePrices({
       trackedResult ||
       (await loadTrackedStocksImpl({ logger, origin, portfolioIds, allowSeedDataFallback: false }))
   } catch (error) {
-    logger.error?.('[collect-close] tracked-stocks source unreadable:', error)
+    logger.error?.(`[collect-close] tracked-stocks source unreadable: ${describeError(error)}`)
     // the loader's per-pid receipt crosses the failure boundary (Codex R16): the summary of
     // a run that refused to price still says WHICH portfolio was malformed / unreadable /
     // absent, exactly as a priced run's `trackedAcquisition` does
@@ -1201,7 +1224,9 @@ export async function collectClosePrices({
         stage: 'collector_batch',
         message: redactText(error?.message || error).slice(0, 500),
       })
-      logger.error?.('[collect-close] collector batch failed:', error)
+      logger.error?.(
+        `[collect-close] collector batch failed (exitCode=${error?.exitCode ?? 'unknown'})`
+      )
     }
   }
 
@@ -1257,17 +1282,64 @@ export async function collectClosePrices({
     )
   }
 
+  // HA 12/24: a single suspended stock's stale row (latest inside the 14-day kbar
+  // window) must not black out the entire close snapshot. Valid-shaped off-date
+  // rows are stripped from `prices` and recorded in `meta.noDataSkipCodes` BEFORE
+  // the write schema gate. Malformed rows stay in `prices` so schema validation
+  // still rejects them as `collector_bug`. Reject the whole snapshot when the
+  // collector/payload date differs from `economicDate`, when batches carry
+  // different dates, or when more than half of `codes.length` are not on-date.
+  const offDateRows = Object.entries(merged.prices)
+    .filter(([, row]) => isCandidatePriceRow(row))
+    .map(([code, row]) => ({ code, ts: row.ts, marketDate: rowMarketDate(row.ts) }))
+    .filter((row) => row.marketDate !== economicDate)
+    .sort((a, b) => (a.code < b.code ? -1 : a.code > b.code ? 1 : 0))
+  const batchDates = new Set(payloads.map((item) => item?.date).filter(Boolean))
+  const hasCrossDateBatches = batchDates.size > 1
+  const offDateCodeSet = new Set(offDateRows.map((row) => row.code))
+  const filteredPrices = Object.fromEntries(
+    Object.entries(merged.prices).filter(([code]) => !offDateCodeSet.has(code))
+  )
+  const filteredPriceCount = Object.keys(filteredPrices).length
+  const mergedNoDataSkipCodes = Array.from(
+    new Set([...noDataSkips.map((error) => error.code), ...offDateRows.map((row) => row.code)])
+  )
+  const onDateRequestedCount = codes.filter((code) =>
+    Object.prototype.hasOwnProperty.call(filteredPrices, code)
+  ).length
+  const notTodayCount = Math.max(0, codes.length - onDateRequestedCount)
+  // Reject the whole run when more than half of `codes.length` are not on-date
+  // (stale off-date rows plus pre-existing no-data codes). `skippedNonEquity`
+  // instruments are already excluded from `codes`. Pure no-data over-half runs
+  // report `too_many_missing_prices` instead of `economic_date_mismatch`.
+  const tooManyNotToday = notTodayCount * 2 > codes.length
+  const hasDateMismatch =
+    merged.date !== economicDate ||
+    hasCrossDateBatches ||
+    (tooManyNotToday && offDateRows.length > 0)
+  const hasWholeRunRejection = hasDateMismatch || tooManyNotToday
+  const useFilteredPayload = !hasWholeRunRejection && filteredPriceCount > 0
+  const effectiveMerged = useFilteredPayload ? { ...merged, prices: filteredPrices } : merged
+  const effectiveNoDataSkipCodes = useFilteredPayload
+    ? mergedNoDataSkipCodes
+    : summary.noDataSkipCodes
+  if (useFilteredPayload) {
+    summary.priceCount = filteredPriceCount
+    summary.noDataSkips = mergedNoDataSkipCodes.length
+    summary.noDataSkipCodes = mergedNoDataSkipCodes
+  }
+
   // Construction belongs to the same collector-bug boundary as schema
   // validation: malformed rows must never become an infrastructure failure.
   let payload
   try {
     payload = buildPayloadImpl({
-      merged,
+      merged: effectiveMerged,
       universeCount: codes.length,
       trackedTotal: trackedUniverse.length,
       skippedNonEquity,
-      noDataSkips: noDataSkips.length,
-      noDataSkipCodes: summary.noDataSkipCodes,
+      noDataSkips: effectiveNoDataSkipCodes.length,
+      noDataSkipCodes: effectiveNoDataSkipCodes,
       diagnostics: diagnostics.length,
       infraErrors,
       source,
@@ -1285,33 +1357,110 @@ export async function collectClosePrices({
     bugError.cause = error
     throw bugError
   }
-  // evidence(t) may only bind to close(t) (HPI §2.2 v12): the collector's market date
-  // AND every price row's own market date must be the economic date. The Python
-  // collector returns each code's latest row inside a 14-day window and the batch
-  // merge takes the largest asOf, so without the per-row check a stale row would be
-  // washed into close(t) (Codex R4 on #1125). Refused after the schema gate, before
-  // the write; nothing is written.
-  const offDateRows = Object.entries(payload.prices)
+  // evidence(t) may only bind to close(t) (HPI §2.2 v12): defense-in-depth check
+  // after buildPayloadImpl + schema gate in case a builder hook injected or rewrote
+  // an off-date row or date. The write key below is always `economicDate`.
+  const postBuildOffDateRows = Object.entries(payload.prices)
     .map(([code, row]) => ({ code, ts: row.ts, marketDate: rowMarketDate(row.ts) }))
     .filter((row) => row.marketDate !== economicDate)
     .sort((a, b) => (a.code < b.code ? -1 : a.code > b.code ? 1 : 0))
-  // the payload's own `date` is pinned too — a payload built for t−1 must not be sealed
-  // under the close(t) key (Codex R8); the write key below is the ECONOMIC date, never
-  // a date read back from the payload
-  if (merged.date !== economicDate || payload.date !== economicDate || offDateRows.length > 0) {
+  const effectiveOffDateRows = offDateRows.length > 0 ? offDateRows : postBuildOffDateRows
+  if (
+    merged.date !== economicDate ||
+    hasCrossDateBatches ||
+    tooManyNotToday ||
+    payload.date !== economicDate ||
+    postBuildOffDateRows.length > 0
+  ) {
+    const rejectionReason =
+      merged.date !== economicDate ||
+      payload.date !== economicDate ||
+      hasCrossDateBatches ||
+      postBuildOffDateRows.length > 0 ||
+      (tooManyNotToday && offDateRows.length > 0)
+        ? 'economic_date_mismatch'
+        : 'too_many_missing_prices'
+    const keepOffDateRows =
+      hasCrossDateBatches || effectiveOffDateRows.some((row) => row.marketDate === null)
+    const isCodeFreeOverHalf =
+      tooManyNotToday &&
+      merged.date === economicDate &&
+      payload.date === economicDate &&
+      !keepOffDateRows
     const why =
       merged.date !== economicDate
         ? `collector market date ${merged.date} is not the evidence economic date ${economicDate}`
         : payload.date !== economicDate
           ? `payload date ${payload.date} is not the evidence economic date ${economicDate}`
-          : `${offDateRows.length} price row(s) carry another market date (${offDateRows
-              .map((r) => `${r.code}@${r.marketDate ?? 'invalid'}`)
-              .join(', ')})`
+          : hasCrossDateBatches
+            ? `collector batches carry multiple market dates (${[...batchDates].sort().join(', ')})`
+            : rejectionReason === 'too_many_missing_prices'
+              ? `${notTodayCount}/${codes.length} code(s) have no close data for ${economicDate} (more than half)`
+              : tooManyNotToday
+                ? `${notTodayCount}/${codes.length} code(s) have no close for ${economicDate} (more than half)`
+                : `${postBuildOffDateRows.length} price row(s) carry another market date (${postBuildOffDateRows
+                    .map((r) => `${r.code}@${r.marketDate ?? 'invalid'}`)
+                    .join(', ')})`
+    let failureSummary
+    if (isCodeFreeOverHalf) {
+      const { noDataSkipCodes: _omittedSkipCodes, universe: rawUniverse, ...safeSummary } = summary
+      const safeUniverse =
+        rawUniverse && typeof rawUniverse === 'object'
+          ? {
+              trackedCount: rawUniverse.trackedCount,
+              evidenceCodeCount: rawUniverse.evidenceCodeCount,
+              priorEvidenceCodeCount: rawUniverse.priorEvidenceCodeCount,
+              evidenceOnlyCount: rawUniverse.evidenceOnlyCount,
+              unresolvedIdentityCount: Array.isArray(rawUniverse.unresolvedIdentityCodes)
+                ? rawUniverse.unresolvedIdentityCodes.length
+                : 0,
+            }
+          : rawUniverse
+      const safeCoverage =
+        safeSummary.universeCoverage && typeof safeSummary.universeCoverage === 'object'
+          ? {
+              ...safeSummary.universeCoverage,
+              unresolvedIdentityCodes: [],
+              unresolvedIdentityCount: Array.isArray(
+                safeSummary.universeCoverage.unresolvedIdentityCodes
+              )
+                ? safeSummary.universeCoverage.unresolvedIdentityCodes.length
+                : 0,
+            }
+          : safeSummary.universeCoverage
+      failureSummary = {
+        ...safeSummary,
+        ...(safeUniverse ? { universe: safeUniverse } : {}),
+        universeCoverage: safeCoverage,
+        status: 'degraded',
+        degradedReason: rejectionReason,
+        offDateCount: effectiveOffDateRows.length,
+        notTodayCount,
+      }
+    } else {
+      failureSummary = {
+        ...summary,
+        status: 'degraded',
+        degradedReason: rejectionReason,
+        offDateRows: effectiveOffDateRows,
+      }
+    }
     throw buildCronFailureError(
-      { ...summary, status: 'degraded', degradedReason: 'economic_date_mismatch', offDateRows },
-      'economic_date_mismatch',
+      failureSummary,
+      rejectionReason,
       `[collect-close] ${why}; refusing to bind evidence(${economicDate}) to close(${economicDate})`
     )
+  }
+  if (Object.keys(payload.prices).length === 0) {
+    throw buildCronFailureError(
+      summary,
+      'no_prices',
+      `[collect-close] collector produced no usable prices for ${economicDate} ` +
+        `(${infraErrors.length} infra errors, ${effectiveNoDataSkipCodes.length} no-data skips)`
+    )
+  }
+  if (offDateRows.length > 0) {
+    logger.info?.(`[collect-close] ${offDateRows.length} 檔今天沒有收盤價`)
   }
   try {
     const closeResult = await writeSnapshotCreateOnly(economicDate, payload)
@@ -1373,7 +1522,7 @@ async function markCollectCloseFailure(error, options = {}) {
   try {
     await markFailureImpl(CRON_JOB, error, getCronMarkerOptions(options))
   } catch (markerError) {
-    logger.error?.('[collect-close] failed to write failure marker:', markerError)
+    logger.error?.(`[collect-close] failed to write failure marker: ${describeError(markerError)}`)
   }
 }
 
@@ -1429,7 +1578,20 @@ export async function handleCollectClose(req, res, options = {}) {
     await markSuccessImpl(CRON_JOB, getCronMarkerOptions(options))
     return res.status(200).json(summary)
   } catch (error) {
-    logger.error?.('[collect-close] handler degraded:', error)
+    const reason = error?.reason || error?.summary?.degradedReason || 'collector_failed'
+    const total = Number.isInteger(error?.summary?.total) ? error.summary.total : 0
+    const priceCount = Number.isInteger(error?.summary?.priceCount) ? error.summary.priceCount : 0
+    const offDateCount = Array.isArray(error?.summary?.offDateRows)
+      ? error.summary.offDateRows.length
+      : Number.isInteger(error?.summary?.offDateCount)
+        ? error.summary.offDateCount
+        : 0
+    const noDataSkips = Number.isInteger(error?.summary?.noDataSkips)
+      ? error.summary.noDataSkips
+      : 0
+    logger.error?.(
+      `[collect-close] handler degraded: reason=${reason} priceCount=${priceCount}/${total} offDateCount=${offDateCount} noDataSkips=${noDataSkips}`
+    )
     await markCollectCloseFailure(error, options)
     await notifyCollectCloseFailure(error, options)
     return res.status(200).json({

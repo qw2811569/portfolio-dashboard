@@ -152,20 +152,21 @@ test('375: Header keyboard feedback exposes new AT messages and synchronous clip
       .getByRole('button', { name: '同步收盤價', exact: true })
       .focus()
     await page.keyboard.press('Enter')
-    const syncedMessage = await expectMessage(/^⚠️ 已取得 \d+ 檔價格，但還不是同一天的完整收盤價$/)
+    const syncedMessage = await expectMessage('✅ 已更新到 10/8 收盤（1 檔）')
+    expect(syncedMessage).toBe('✅ 已更新到 10/8 收盤（1 檔）')
     expect(syncRequests.some((codes) => codes.includes('3443') && codes.length > 1)).toBe(true)
     const nativeAccessibility = await nativeStatusTree(page)
     expect(
       nativeAccessibility.find((channel) => channel.testid === 'header-saved-status').accessibleText
     ).toContain(syncedMessage)
     run.receipt.steps.push({
-      name: 'price-sync-unconfirmed',
+      name: 'price-sync-caught-up',
       message: syncedMessage,
       syncRequests,
       nativeAccessibility,
     })
     await page.screenshot(
-      guardScreenshotOptions({ path: info.outputPath('price-sync-unconfirmed.png') })
+      guardScreenshotOptions({ path: info.outputPath('price-sync-caught-up.png') })
     )
     for (const id of ['header-saved-status', 'header-price-sync-status'])
       expect(

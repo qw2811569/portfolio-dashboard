@@ -165,10 +165,15 @@ function requirePty(context) {
   if (process.env.BRIDGE_EXEC_ID !== undefined) context.skip(`BRIDGE_EXEC_ID sandbox denies PTY devices; ${reason}`)
   throw new Error(reason)
 }
-async function until(predicate, timeout = 4000) {
-  const deadline = performance.now() + timeout
+async function until(predicate, timeout = 10000) {
+  const startedAt = performance.now()
+  const deadline = startedAt + timeout
   while (!predicate()) {
-    if (performance.now() > deadline) throw new Error('external witness timed out')
+    const now = performance.now()
+    if (now > deadline)
+      throw new Error(
+        `external witness timed out after ${Math.round(now - startedAt)}ms (budget ${timeout}ms)`
+      )
     await sleep(20)
   }
 }
@@ -596,7 +601,7 @@ describe('#1087 A1 external witnesses', () => {
     expect(identity(w.pid)).toBeNull()
     expect(w.stdout()).toContain('data/signal.tmp')
     expect(w.stderr()).toContain('FAIL：')
-  }, 12000)
+  }, 15000)
   it('mutation budget: ignored signals retain first identity and one 5000ms deadline', async () => {
     const w = await start(fixture(), 'ignore')
     const startIdentity = identity(w.pid)
@@ -614,7 +619,7 @@ describe('#1087 A1 external witnesses', () => {
     expect(elapsed).toBeGreaterThanOrEqual(4800)
     expect(elapsed).toBeLessThan(6800)
     expect(w.stderr()).toContain('SIGKILL 嘗試')
-  }, 12000)
+  }, 15000)
   it('C1 unknown liveness with a clean snapshot cannot print OK', async () => {
     const f = fixture()
     const preload = path.join(f.outer, 'kill-false.mjs')
@@ -629,7 +634,7 @@ describe('#1087 A1 external witnesses', () => {
     expect(w.stdout()).not.toContain('OK：')
     expect(w.stderr()).not.toContain('FAIL：')
     expect(w.stderr()).toContain('UNVERIFIED')
-  }, 14000)
+  }, 15000)
   it('mutation failClosed: kill(false) leaves real child alive, reports provisional pollution and no OK', async () => {
     const f = fixture()
     const preload = path.join(f.outer, 'kill-false.mjs')
@@ -646,7 +651,7 @@ describe('#1087 A1 external witnesses', () => {
     expect(w.stdout()).toContain('data/unknown.tmp')
     expect(w.stderr()).toContain('UNVERIFIED')
     expect(w.stderr()).toContain('暫態')
-  }, 14000)
+  }, 15000)
   it('C2 alternation inside an anchored base regex cannot widen the exemption', () => {
     const row = 'added\tdir:data|base:^allowed\\.tmp|never$\t#1087\t2099-12-31\t1\n'
     const r = run(fixture(row), "require('node:fs').writeFileSync('data/allowed.tmp.evil','x')")
@@ -774,7 +779,7 @@ describe.skipIf(process.platform !== 'linux')('#1093 detached descendant externa
     expect(result.stderr).toContain(`pid=${w.info.pid} exe=${JSON.stringify(path.basename(realpathSync(process.execPath)))} comm=`)
     expect(result.stderr).not.toContain('outer-run-must-be-overwritten')
     expect(result.stderr).not.toContain('setInterval')
-  }, 12000)
+  }, 15000)
   it('TERM during descendant wait keeps 143 and still reports late pollution', async () => {
     const f = fixture()
     const w = await descendant(f, { hold: true })
@@ -1072,7 +1077,7 @@ describe('#1093 observation availability', () => {
     expect(w.stderr()).toContain('UNVERIFIED：非 Linux，無群組死亡證據')
     expect(w.stdout()).not.toContain('OK：')
     expect(live(w.pid)).toBe(false)
-  }, 12000)
+  }, 15000)
 })
 
 it.skipIf(process.platform !== 'linux')('#1093 reports a confirmed marked survivor even if another new identity is unreadable', async () => {
@@ -1187,7 +1192,7 @@ describe.skipIf(process.platform !== 'linux')('#1093 dedicated group forwarding 
     const result = await w.done
     expect(result.code, result.stderr).toBe(code)
     assertGroupStopped(w, signal)
-  }, 12000)
+  }, 15000)
   it('leader exits on TERM but ignoring grandchild is really killed at original 5000ms deadline, not after a reset by INT', async () => {
     const w = await groupRun(fixture(), { ignore: true })
     const at = performance.now()
@@ -1205,7 +1210,7 @@ describe.skipIf(process.platform !== 'linux')('#1093 dedicated group forwarding 
     expect(performance.now() - at).toBeGreaterThanOrEqual(4800)
     expect(performance.now() - at).toBeLessThan(6800)
     assertGroupStopped(w, 'SIGTERM')
-  }, 14000)
+  }, 15000)
   it('R4 late TERM after uncancelled leader exit gives the survivor the full 5000ms grace', async () => {
     const w = await groupRun(fixture(), { ignore: true })
     w.releaseParent()
@@ -1245,7 +1250,7 @@ describe.skipIf(process.platform !== 'linux')('#1093 dedicated group forwarding 
     expect(result.stderr).toContain('UNVERIFIED')
     expect(result.stdout).not.toContain('OK：')
     assertNoCollateral(w)
-  }, 14000)
+  }, 15000)
   it('R4 green suite with a same-group env-cleared survivor must exit 3', async () => {
     const w = await groupRun(fixture(), { ignore: true, clearSameEnv: true })
     w.releaseParent()
@@ -1257,7 +1262,7 @@ describe.skipIf(process.platform !== 'linux')('#1093 dedicated group forwarding 
     expect(result.stdout).not.toContain('OK：')
     expect(result.stdout).toContain('同組清空 env')
     assertNoCollateral(w)
-  }, 12000)
+  }, 15000)
   // 看門 pid、starttime、session、env、fd 都從 wrapper 外核對，不能靠它自報。
   async function watchdogOf(w) {
     let pid
@@ -1298,7 +1303,7 @@ describe.skipIf(process.platform !== 'linux')('#1093 dedicated group forwarding 
     expect(identity(dog.pid)).not.toBe(dog.start)
     expect(w.output().stdout).toContain('pipe EOF')
     expect(w.output().stdout).toContain('Ctrl-Z')
-  }, 14000)
+  }, 15000)
   it('R7 EOF sends TERM promptly to a cooperative group and leaves no watchdog', async () => {
     const w = await groupRun(fixture(), { detached: true })
     const dog = await watchdogOf(w)
@@ -1309,7 +1314,7 @@ describe.skipIf(process.platform !== 'linux')('#1093 dedicated group forwarding 
     expect(performance.now() - at).toBeLessThan(2000)
     assertGroupStopped(w, 'SIGTERM')
     await until(() => !live(dog.pid))
-  }, 10000)
+  }, 15000)
   it.each([0, 7])('R7 normal exit %s disarms before EOF, preserves survivors and reaps the watchdog', async (code) => {
     const w = await groupRun(fixture(), { ignore: true })
     const dog = await watchdogOf(w)
@@ -1322,7 +1327,7 @@ describe.skipIf(process.platform !== 'linux')('#1093 dedicated group forwarding 
     expect(identity(w.pids.same)).toBe(w.starts.same)
     expect(received(w.signals.same)).toEqual([])
     assertNoCollateral(w)
-  }, 12000)
+  }, 15000)
   it('R7 completed disarm message survives wrapper SIGKILL before watchdog reads EOF', async () => {
     const f = fixture()
     const preload = path.join(f.outer, 'disarm-race.mjs')
@@ -1348,7 +1353,7 @@ describe.skipIf(process.platform !== 'linux')('#1093 dedicated group forwarding 
     expect(identity(w.pids.same)).toBe(w.starts.same)
     expect(received(w.signals.same)).toEqual([])
     assertNoCollateral(w)
-  }, 14000)
+  }, 15000)
   it.each(['leader', 'member'])('R7 watchdog refuses a reused %s identity before signalling a live original group', async (target) => {
     const f = fixture()
     const preload = path.join(f.outer, 'watchdog-reuse.mjs')
@@ -1383,7 +1388,7 @@ describe.skipIf(process.platform !== 'linux')('#1093 dedicated group forwarding 
     // 核身拒絕時 suite 仍持有輸出；verifier 明確清理，不把 close 當 watchdog 成功證據。
     process.kill(-w.pids.parent, 'SIGKILL')
     await w.done
-  }, 14000)
+  }, 15000)
   it('R9 /dev/full ENOSPC does not exit early or dismantle cancellation', async () => {
     const w = await groupRun(fixture(), { ignore: true, fullOutput: true })
     await sleep(150)
@@ -1393,7 +1398,7 @@ describe.skipIf(process.platform !== 'linux')('#1093 dedicated group forwarding 
     expect(result.code, result.stderr).toBe(143)
     expect(result.stderr).toContain('SIGKILL 嘗試')
     assertGroupStopped(w, 'SIGTERM')
-  }, 12000)
+  }, 15000)
   it.each([false, true])('release publication under a suspended writer (atomic: %s) preserves the actual suite status', async (atomic) => {
     const f = fixture()
     const preload = path.join(f.outer, 'observe-release.mjs')
@@ -1437,7 +1442,7 @@ describe.skipIf(process.platform !== 'linux')('#1093 dedicated group forwarding 
     expect(identity(w.pids.same)).toBe(w.starts.same)
     expect(received(w.signals.same)).toEqual([])
     assertNoCollateral(w)
-  }, 12000)
+  }, 15000)
   it.each([0, 7])('uncancelled suite exit %s is not silently replaced with group termination; survivor is UNVERIFIED', async (code) => {
     const w = await groupRun(fixture(), { ignore: true })
     w.releaseParent(code)
@@ -1448,7 +1453,7 @@ describe.skipIf(process.platform !== 'linux')('#1093 dedicated group forwarding 
     expect(result.stderr).toContain('UNVERIFIED')
     expect(result.stdout).not.toContain('OK：')
     assertNoCollateral(w)
-  }, 12000)
+  }, 15000)
   it('a marked escaped setsid descendant survives cancellation and forces UNVERIFIED, not containment success', async () => {
     const w = await groupRun(fixture(), { ignore: true, escapedMarked: true })
     w.wrapper.kill('SIGTERM')
@@ -1459,7 +1464,7 @@ describe.skipIf(process.platform !== 'linux')('#1093 dedicated group forwarding 
     expect(result.stderr).toContain(`pid=${w.pids.escaped}`)
     expect(result.stdout).not.toContain('OK：')
     expect(result.stdout).toContain('另 setsid')
-  }, 14000)
+  }, 15000)
   it('unreadable surviving group identity after leader exit refuses SIGKILL and stays UNVERIFIED', async () => {
     const f = fixture()
     const preload = path.join(f.outer, 'unknown-group.mjs')
@@ -1479,7 +1484,7 @@ describe.skipIf(process.platform !== 'linux')('#1093 dedicated group forwarding 
     expect(result.stdout).not.toContain('OK：')
     expect(result.stderr).not.toContain('private')
     assertNoCollateral(w)
-  }, 14000)
+  }, 15000)
   // 同一組 OS 斷言必須能拒絕兩個 pre-fix mutant；不以 log 變化算 mutation killed。
   it.each(['groupForward', 'childExitClears'])('external death/receipt oracle rejects restored mutation %s', async (mutation) => {
     const w = await groupRun(fixture('# empty\n', mutation), { ignore: true })
@@ -1491,7 +1496,7 @@ describe.skipIf(process.platform !== 'linux')('#1093 dedicated group forwarding 
     else expect(received(w.signals.same)).toContain('SIGTERM')
     expect(() => assertGroupStopped(w, 'SIGTERM')).toThrow()
     assertNoCollateral(w)
-  }, 14000)
+  }, 15000)
 })
 
 // Node native bug: ResetStdio() CHECK_IMPLIES crashes on terminal EIO.

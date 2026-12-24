@@ -24,7 +24,7 @@ import { parseStrictJson } from './strict-json-projection.mjs'
 import { MergePrReadError } from './gh-read-errors.mjs'
 import { resolveBudgetValue } from './ci-verify-local-steps.mjs'
 import {
-  REUSED_STEPS,
+  SEGMENT_REUSED_STEPS,
   PROOF_STEP_NAME,
   proofFromLog,
   verifyPrTree,
@@ -63,7 +63,21 @@ export const SAFETY_TOOL_FILES = Object.freeze([
   'config/ci-verify-local-steps.json',
   '.github/workflows/ci.yml',
 ])
-export const MAIN_JOBS = ['detect-paths', 'verify-local']
+export const VERIFY_SEGMENTS = Object.freeze([
+  'verify-static',
+  'verify-tests',
+  'verify-browser',
+])
+export const MAIN_JOBS = [
+  'detect-paths',
+  ...VERIFY_SEGMENTS,
+  'verify-local',
+]
+export const SEGMENT_STEP_PREFIXES = Object.freeze({
+  'verify-static': 'verify:local:static ',
+  'verify-tests': 'verify:local:tests ',
+  'verify-browser': 'verify:local:build ',
+})
 export const MAIN_STEP_PREFIXES = [
   'verify:local:static ',
   'verify:local:tests ',
@@ -446,63 +460,79 @@ function pinnedProfiles() {
   }
 }
 
+function jobSection(workflow, jobName) {
+  const lines = workflow.split('\n')
+  const start = lines.findIndex((line) => line === `  ${jobName}:`)
+  if (start < 0) return ''
+  let end = start + 1
+  while (end < lines.length && !/^  [a-z][\w-]*:\s*$/u.test(lines[end])) end++
+  return lines.slice(start, end).join('\n')
+}
+
 function hasCodeFailure(jobs, profiles) {
-  const heavy = jobs.find((job) => job.name === 'verify-local')
-  if (
-    !heavy ||
-    heavy.conclusion !== 'failure' ||
-    !Number.isSafeInteger(heavy.runner_id) ||
-    heavy.runner_id <= 0 ||
-    !Array.isArray(heavy.steps)
-  )
-    return false
   for (const name of MAIN_JOBS) {
     const matching = jobs.filter((job) => job.name === name)
-    if (
-      matching.length !== 1 ||
-      matching[0].status !== 'completed' ||
-      matching[0].conclusion !== (name === 'verify-local' ? 'failure' : 'success')
-    )
-      return false
+    if (matching.length !== 1 || matching[0].status !== 'completed') return false
+    if (name === 'detect-paths' && matching[0].conclusion !== 'success') return false
+    if (name === 'verify-local' && matching[0].conclusion !== 'failure') return false
   }
+  const failedSegments = VERIFY_SEGMENTS.map((name) =>
+    jobs.find((job) => job.name === name)
+  ).filter((job) => job?.conclusion !== 'success')
+  if (failedSegments.length === 0) return false
   const { stepIds, workflow } = profiles ?? pinnedProfiles()
   let verdict = false
-  for (const step of heavy.steps) {
-    if (step.conclusion === 'success' || step.conclusion === 'skipped') continue
-    const id = stepIds.get(step.name)
-    if (id === 'final-guard') continue
-    // Unknown, infrastructure and cancelled steps never authorize compensation.
-    if (step.conclusion !== 'failure' || !VERDICT_IDS.has(id)) return false
-    const key = `BUDGET_${id.toUpperCase().replaceAll('-', '_')}_MIN`
-    const matches = [...workflow.matchAll(new RegExp(`^      ${key}: (.+)$`, 'gm'))]
-    if (matches.length !== 1) return false
-    const raw = matches[0][1]
-    const literal = /^'([0-9]+)'$/.exec(raw)
-    let budget
-    if (literal) budget = Number(literal[1])
-    else {
-      // Select the completed job's lane, never the repository's current variable.
-      // Unknown runners cannot authorize compensation using a larger hosted budget.
-      if (!raw.startsWith('${{') || !Array.isArray(heavy.labels)) return false
-      const selfHosted = heavy.labels.includes('self-hosted')
-      // 2026-11-16 (PD-31): new routes use ubuntu-24.04; older completed runs
-      // retain their labels. Preserve verdict classification, never select runners here.
-      const hosted = heavy.labels.some((label) =>
-        ['ubuntu-latest', 'ubuntu-24.04', 'ubuntu-22.04'].includes(label)
-      )
-      if (!selfHosted && !hosted) return false
-      try {
-        budget = Number(resolveBudgetValue(raw, !selfHosted, true))
-      } catch {
-        return false
-      }
-    }
-    if (!Number.isSafeInteger(budget) || budget < 1) return false
-    const start = typeof step.started_at === 'string' ? Date.parse(step.started_at) : NaN
-    const end = typeof step.completed_at === 'string' ? Date.parse(step.completed_at) : NaN
-    const threshold = budget * 60_000 - 60_000
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || end - start >= threshold)
+  for (const seg of failedSegments) {
+    if (
+      seg.conclusion !== 'failure' ||
+      !Number.isSafeInteger(seg.runner_id) ||
+      seg.runner_id <= 0 ||
+      !Array.isArray(seg.steps)
+    )
       return false
+    const section = jobSection(workflow, seg.name)
+    if (!section) return false
+    let segVerdict = false
+    for (const step of seg.steps) {
+      if (step.conclusion === 'success' || step.conclusion === 'skipped') continue
+      const id = stepIds.get(step.name)
+      if (id === 'final-guard') continue
+      // Unknown, infrastructure and cancelled steps never authorize compensation.
+      if (step.conclusion !== 'failure' || !VERDICT_IDS.has(id)) return false
+      const key = `BUDGET_${id.toUpperCase().replaceAll('-', '_')}_MIN`
+      const matches = [...section.matchAll(new RegExp(`^      ${key}: (.+)$`, 'gm'))]
+      if (matches.length !== 1) return false
+      const raw = matches[0][1]
+      const literal = /^'([0-9]+)'$/.exec(raw)
+      let budget
+      if (literal) budget = Number(literal[1])
+      else {
+        if (!raw.startsWith('${{') || !Array.isArray(seg.labels)) return false
+        const selfHosted = seg.labels.includes('self-hosted')
+        const hosted = seg.labels.some((label) =>
+          ['ubuntu-latest', 'ubuntu-24.04', 'ubuntu-22.04'].includes(label)
+        )
+        if (!selfHosted && !hosted) return false
+        try {
+          budget = Number(resolveBudgetValue(raw, !selfHosted, true))
+        } catch {
+          return false
+        }
+      }
+      if (!Number.isSafeInteger(budget) || budget < 1) return false
+      const start = typeof step.started_at === 'string' ? Date.parse(step.started_at) : NaN
+      const end = typeof step.completed_at === 'string' ? Date.parse(step.completed_at) : NaN
+      const threshold = budget * 60_000 - 60_000
+      if (
+        !Number.isFinite(start) ||
+        !Number.isFinite(end) ||
+        end < start ||
+        end - start >= threshold
+      )
+        return false
+      segVerdict = true
+    }
+    if (!segVerdict) return false
     verdict = true
   }
   return verdict
@@ -525,6 +555,22 @@ function errorMessage(error) {
   return error instanceof Error ? error.message : String(error)
 }
 
+const COMMON_GUARDS = Object.freeze([
+  'Refuse to pass when detect-paths did not succeed',
+  'Checkout',
+  'Setup Node.js',
+  'Bind recovery identity and report runner capacity',
+  'Install dependencies',
+  PROOF_STEP_NAME,
+  'Step outcomes and time budget report',
+])
+const STATIC_GUARDS = Object.freeze([
+  'check:no-gitlink-entries (embedded repo guard)',
+  'check:agent-skill-adapters (Codex skill 入口 guard)',
+  'check:content-boundary (內容回流 guard)',
+  'check:pre-delete (鐵律 17 破壞性裁決跨模型複審)',
+])
+
 /** Reuse text only locates evidence; every source fact is freshly read from GitHub.
  * Dependency injection is for the same API boundary the controller uses, not a verdict override.
  */
@@ -533,59 +579,61 @@ export function verifyMainReuse(
   head,
   workflowId,
   run,
-  heavy,
+  jobs,
   readApi = api,
   readJobLog = (repository, job) =>
     githubReader(repository, { binary: process.env.GH_BIN || 'gh' })(`actions/jobs/${job}/logs`)
 ) {
   try {
-    assert(
-      positiveInteger(heavy.id) &&
-        heavy.run_id === run.id &&
-        heavy.run_attempt === run.run_attempt &&
-        heavy.head_sha === head,
-      'main reuse job identity mismatch'
-    )
-    for (const name of Object.values(REUSED_STEPS)) {
-      const steps = heavy.steps.filter((step) => step?.name === name)
+    let verifiedProof = null
+    for (const seg of VERIFY_SEGMENTS) {
+      const segMatches = jobs.filter((job) => job?.name === seg)
+      assert(segMatches.length === 1, `main reuse lacks unique ${seg}`)
+      const segJob = segMatches[0]
       assert(
-        steps.length === 1 && steps[0].status === 'completed' && steps[0].conclusion === 'skipped',
-        `main reuse step is not truly skipped: ${name}`
+        positiveInteger(segJob.id) &&
+          segJob.run_id === run.id &&
+          segJob.run_attempt === run.run_attempt &&
+          segJob.head_sha === head &&
+          Array.isArray(segJob.steps),
+        `main reuse job identity mismatch: ${seg}`
       )
+      const guards = seg === 'verify-static' ? [...COMMON_GUARDS, ...STATIC_GUARDS] : COMMON_GUARDS
+      for (const name of guards) {
+        const steps = segJob.steps.filter((step) => step?.name === name)
+        assert(
+          steps.length === 1 && steps[0].status === 'completed' && steps[0].conclusion === 'success',
+          `main reuse guard did not succeed in ${seg}: ${name}`
+        )
+      }
+      const reusedNames = Object.values(SEGMENT_REUSED_STEPS[seg])
+      const statuses = reusedNames.map((name) => {
+        const steps = segJob.steps.filter((step) => step?.name === name)
+        assert(steps.length === 1 && steps[0].status === 'completed', `main step missing in ${seg}: ${name}`)
+        return steps[0].conclusion
+      })
+      const allSkipped = statuses.every((c) => c === 'skipped')
+      const allSuccess = statuses.every((c) => c === 'success')
+      assert(allSkipped || allSuccess, `main reuse step state mismatch in ${seg}`)
+      if (allSkipped) {
+        const claim = proofFromLog(readJobLog(repo, segJob.id))
+        // Never accept the claim without independently validating the cited PR run.
+        const verification = verifyPrTree({
+          api: (resource) => {
+            const log = /^actions\/jobs\/([1-9][0-9]*)\/logs$/u.exec(resource)
+            return log ? readJobLog(repo, Number(log[1])) : readApi(repo, resource)
+          },
+          repo,
+          mainSha: head,
+          workflowId,
+          claim,
+        })
+        assert(verification.reuse, verification.reason)
+        verifiedProof = verification.proof
+      }
     }
-    for (const name of [
-      'Refuse to pass when detect-paths did not succeed',
-      'Checkout',
-      'Setup Node.js',
-      'Bind recovery identity and report runner capacity',
-      'check:no-gitlink-entries (embedded repo guard)',
-      'check:agent-skill-adapters (Codex skill 入口 guard)',
-      'check:content-boundary (內容回流 guard)',
-      'check:pre-delete (鐵律 17 破壞性裁決跨模型複審)',
-      'Install dependencies',
-      PROOF_STEP_NAME,
-      'Step outcomes and time budget report',
-    ]) {
-      const steps = heavy.steps.filter((step) => step?.name === name)
-      assert(
-        steps.length === 1 && steps[0].status === 'completed' && steps[0].conclusion === 'success',
-        `main reuse guard did not succeed: ${name}`
-      )
-    }
-    const claim = proofFromLog(readJobLog(repo, heavy.id))
-    // Never accept the claim without independently validating the cited PR run.
-    const verification = verifyPrTree({
-      api: (resource) => {
-        const log = /^actions\/jobs\/([1-9][0-9]*)\/logs$/u.exec(resource)
-        return log ? readJobLog(repo, Number(log[1])) : readApi(repo, resource)
-      },
-      repo,
-      mainSha: head,
-      workflowId,
-      claim,
-    })
-    assert(verification.reuse, verification.reason)
-    return { state: 'success', run: run.id, attempt: run.run_attempt, reuse: verification.proof }
+    assert(verifiedProof, 'main CI has neither full success nor verified reuse')
+    return { state: 'success', run: run.id, attempt: run.run_attempt, reuse: verifiedProof }
   } catch (error) {
     return {
       state: 'unverified',
@@ -668,15 +716,17 @@ export function mainCi(repo, head, workflowId, io = {}) {
         reason: `main job ${name} did not succeed`,
       }
   }
-  const heavy = jobs.jobs.find((job) => job.name === 'verify-local')
-  assert(Array.isArray(heavy.steps), 'main CI has no full step readback')
-  for (const prefix of MAIN_STEP_PREFIXES) {
-    const matched = heavy.steps.filter(
+  let allFull = true
+  for (const seg of VERIFY_SEGMENTS) {
+    const segJob = jobs.jobs.find((job) => job.name === seg)
+    assert(Array.isArray(segJob.steps), `main CI ${seg} has no full step readback`)
+    const prefix = SEGMENT_STEP_PREFIXES[seg]
+    const matched = segJob.steps.filter(
       (step) => typeof step.name === 'string' && step.name.startsWith(prefix)
     )
-    if (matched.length !== 1 || matched[0].conclusion !== 'success')
-      return verifyMainReuse(repo, head, workflowId, run, heavy, readApi, io.jobLog)
+    if (matched.length !== 1 || matched[0].conclusion !== 'success') allFull = false
   }
+  if (!allFull) return verifyMainReuse(repo, head, workflowId, run, jobs.jobs, readApi, io.jobLog)
   return { state: 'success', run: run.id, attempt: run.run_attempt }
 }
 

@@ -60,19 +60,32 @@ describe('main safety independently verifies PR tree reuse', () => {
   )
   it('requires cheap guards to succeed and heavy steps to be genuinely skipped', () => {
     const f = fixture()
-    f.mainJob.steps.find((s) => s.name.startsWith('check:pre-delete')).conclusion = 'skipped'
+    f.mainSegmentJobs['verify-static'].steps.find((s) => s.name.startsWith('check:pre-delete')).conclusion = 'skipped'
     expect(mainCi(REPO, MAIN, 9, f.io).state).toBe('unverified')
     const g = fixture()
-    g.mainJob.steps.find((s) => s.name === 'test:launcher-smoke').conclusion = 'success'
+    g.mainSegmentJobs['verify-browser'].steps.find((s) => s.name === 'test:launcher-smoke').conclusion = 'success'
     expect(mainCi(REPO, MAIN, 9, g.io).state).toBe('unverified')
   })
   it('keeps the original full main verification path', () => {
     const f = fixture()
-    for (const step of f.mainJob.steps) step.conclusion = 'success'
+    for (const seg of Object.values(f.mainSegmentJobs)) {
+      for (const step of seg.steps) step.conclusion = 'success'
+    }
     f.io.jobLog = () => {
       throw new Error('full runs need no proof log')
     }
     expect(mainCi(REPO, MAIN, 9, f.io)).toEqual({ state: 'success', run: 200, attempt: 1 })
     expect(f.calls.some((path) => path.startsWith('commits/'))).toBe(false)
+  })
+  it('allows independent segment reuse results when every reused segment has valid proof', () => {
+    const f = fixture()
+    for (const step of f.mainSegmentJobs['verify-static'].steps) step.conclusion = 'success'
+    expect(mainCi(REPO, MAIN, 9, f.io)).toMatchObject({ state: 'success', run: 200, attempt: 1 })
+  })
+  it('refuses a reused segment when its proof log is missing', () => {
+    const f = fixture()
+    const orig = f.io.jobLog
+    f.io.jobLog = (repo, job) => (job === 212 ? '' : orig(repo, job))
+    expect(mainCi(REPO, MAIN, 9, f.io).state).toBe('unverified')
   })
 })

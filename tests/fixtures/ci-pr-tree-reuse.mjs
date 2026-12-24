@@ -5,6 +5,22 @@ export const TREE = 'c'.repeat(40)
 export const OTHER_TREE = 'd'.repeat(40)
 export const MERGE = 'e'.repeat(40)
 export const REPO = 'witness/repo'
+export const SEGMENTS = ['verify-static', 'verify-tests', 'verify-browser']
+export const SEGMENT_HEAVY_NAMES = {
+  'verify-static': ['verify:local:static (lint + typecheck + checks)'],
+  'verify-tests': ['Install Playwright Chromium', 'verify:local:tests (vitest)'],
+  'verify-browser': [
+    'test:launcher-smoke',
+    'Install Playwright Chromium',
+    'Start local dev server',
+    'a11y e2e (browser accessibility tree)',
+    'HPI consumers e2e (hook to three surfaces)',
+    'chips verdict geometry e2e (375 / 1280)',
+    'e2e evidence output witness (screenshots stay out of tracked trees)',
+    'verify:local:build (build + health + smoke + spectrum + global tap-target + overlay)',
+    'Stop local dev server',
+  ],
+}
 export const HEAVY_NAMES = [
   'verify:local:static (lint + typecheck + checks)',
   'test:launcher-smoke',
@@ -18,30 +34,40 @@ export const HEAVY_NAMES = [
   'verify:local:build (build + health + smoke + spectrum + global tap-target + overlay)',
   'Stop local dev server',
 ]
-const GUARDS = [
+const COMMON_GUARDS = [
   'Refuse to pass when detect-paths did not succeed',
   'Checkout',
   'Setup Node.js',
   'Bind recovery identity and report runner capacity',
-  'check:no-gitlink-entries (embedded repo guard)',
-  'check:agent-skill-adapters (Codex skill 入口 guard)',
-  'check:content-boundary (內容回流 guard)',
-  'check:pre-delete (鐵律 17 破壞性裁決跨模型複審)',
   'Install dependencies',
   'Check @ts-check on new src files',
   'Step outcomes and time budget report',
 ]
+const STATIC_GUARDS = [
+  'check:no-gitlink-entries (embedded repo guard)',
+  'check:agent-skill-adapters (Codex skill 入口 guard)',
+  'check:content-boundary (內容回流 guard)',
+  'check:pre-delete (鐵律 17 破壞性裁決跨模型複審)',
+]
+const guardsFor = (seg) => (seg === 'verify-static' ? [...COMMON_GUARDS, ...STATIC_GUARDS] : COMMON_GUARDS)
 const step = (name, conclusion = 'success') => ({ name, status: 'completed', conclusion })
-export const WORKFLOW = `name: CI
-jobs:
-  verify-local:
+const checkoutBlock = (name) => `  ${name}:
     steps:
       - name: Checkout
         id: checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          ref: \${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          ref: \${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}`
+export const WORKFLOW = `name: CI
+jobs:
+${SEGMENTS.map(checkoutBlock).join('\n')}
+  verify-local:
+    needs: [detect-paths, verify-static, verify-tests, verify-browser]
+    steps:
+      - name: detect-paths and all three verify jobs must be success
+        id: verify-gate
+        run: 'true'
 `
 
 export function fixture() {
@@ -80,7 +106,45 @@ export function fixture() {
     head_sha: HEAD,
     status: 'completed',
     conclusion: 'success',
-    steps: [...GUARDS, ...HEAVY_NAMES].map((name) => step(name)),
+    steps: [step('detect-paths and all three verify jobs must be success')],
+  }
+  const sourceSegmentJobs = {
+    'verify-static': {
+      id: 111,
+      name: 'verify-static',
+      run_id: 100,
+      run_attempt: 1,
+      head_sha: HEAD,
+      status: 'completed',
+      conclusion: 'success',
+      steps: [...guardsFor('verify-static'), ...SEGMENT_HEAVY_NAMES['verify-static']].map((name) =>
+        step(name)
+      ),
+    },
+    'verify-tests': {
+      id: 112,
+      name: 'verify-tests',
+      run_id: 100,
+      run_attempt: 1,
+      head_sha: HEAD,
+      status: 'completed',
+      conclusion: 'success',
+      steps: [...guardsFor('verify-tests'), ...SEGMENT_HEAVY_NAMES['verify-tests']].map((name) =>
+        step(name)
+      ),
+    },
+    'verify-browser': {
+      id: 113,
+      name: 'verify-browser',
+      run_id: 100,
+      run_attempt: 1,
+      head_sha: HEAD,
+      status: 'completed',
+      conclusion: 'success',
+      steps: [...guardsFor('verify-browser'), ...SEGMENT_HEAVY_NAMES['verify-browser']].map((name) =>
+        step(name)
+      ),
+    },
   }
   const mainRun = { ...sourceRun, id: 200, event: 'push', head_branch: 'main', head_sha: MAIN }
   const mainJob = {
@@ -88,11 +152,49 @@ export function fixture() {
     id: 201,
     run_id: 200,
     head_sha: MAIN,
-    steps: [
-      ...GUARDS.map((name) => step(name)),
-      ...HEAVY_NAMES.map((name) => step(name, 'skipped')),
-    ],
   }
+  const mainSegmentJobs = {
+    'verify-static': {
+      id: 211,
+      name: 'verify-static',
+      run_id: 200,
+      run_attempt: 1,
+      head_sha: MAIN,
+      status: 'completed',
+      conclusion: 'success',
+      steps: [
+        ...guardsFor('verify-static').map((name) => step(name)),
+        ...SEGMENT_HEAVY_NAMES['verify-static'].map((name) => step(name, 'skipped')),
+      ],
+    },
+    'verify-tests': {
+      id: 212,
+      name: 'verify-tests',
+      run_id: 200,
+      run_attempt: 1,
+      head_sha: MAIN,
+      status: 'completed',
+      conclusion: 'success',
+      steps: [
+        ...guardsFor('verify-tests').map((name) => step(name)),
+        ...SEGMENT_HEAVY_NAMES['verify-tests'].map((name) => step(name, 'skipped')),
+      ],
+    },
+    'verify-browser': {
+      id: 213,
+      name: 'verify-browser',
+      run_id: 200,
+      run_attempt: 1,
+      head_sha: MAIN,
+      status: 'completed',
+      conclusion: 'success',
+      steps: [
+        ...guardsFor('verify-browser').map((name) => step(name)),
+        ...SEGMENT_HEAVY_NAMES['verify-browser'].map((name) => step(name, 'skipped')),
+      ],
+    },
+  }
+  const sourceLog = `2026-11-16T01:00:00.1234567Z [verify-local final] run 100 attempt 1 · checkout HEAD ${HEAD} · 預期 head ${HEAD}\n`
   const responses = {
     [`commits/${MAIN}`]: { sha: MAIN, commit: { tree: { sha: TREE } } },
     [`commits/${HEAD}`]: { sha: HEAD, commit: { tree: { sha: TREE } } },
@@ -116,11 +218,27 @@ export function fixture() {
     sourceRuns: { total_count: 1, workflow_runs: [{ id: 100 }] },
     mainRuns: { total_count: 1, workflow_runs: [mainRun] },
     'actions/runs/100': sourceRun,
-    'actions/jobs/101/logs': `2026-11-16T01:00:00.1234567Z [verify-local final] run 100 attempt 1 · checkout HEAD ${HEAD} · 預期 head ${HEAD}\n`,
-    'actions/runs/100/attempts/1/jobs': { total_count: 1, jobs: [sourceJob] },
+    'actions/jobs/111/logs': sourceLog,
+    'actions/jobs/112/logs': sourceLog,
+    'actions/jobs/113/logs': sourceLog,
+    'actions/runs/100/attempts/1/jobs': {
+      total_count: 4,
+      jobs: [
+        sourceSegmentJobs['verify-static'],
+        sourceSegmentJobs['verify-tests'],
+        sourceSegmentJobs['verify-browser'],
+        sourceJob,
+      ],
+    },
     'actions/runs/200/attempts/1/jobs': {
-      total_count: 2,
-      jobs: [{ name: 'detect-paths', status: 'completed', conclusion: 'success' }, mainJob],
+      total_count: 5,
+      jobs: [
+        { name: 'detect-paths', status: 'completed', conclusion: 'success' },
+        mainSegmentJobs['verify-static'],
+        mainSegmentJobs['verify-tests'],
+        mainSegmentJobs['verify-browser'],
+        mainJob,
+      ],
     },
     'contents/.github/workflows/ci.yml': {
       type: 'file',
@@ -147,7 +265,7 @@ export function fixture() {
       return api(resource)
     },
     jobLog: (_repo, job) =>
-      job === 201
+      [211, 212, 213].includes(job)
         ? `2026-11-16T02:01:00.1234567Z PD32_REUSE_PROOF=${JSON.stringify(proof)}\n`
         : api(`actions/jobs/${job}/logs`),
   }
@@ -155,8 +273,10 @@ export function fixture() {
     proof,
     sourceRun,
     sourceJob,
+    sourceSegmentJobs,
     mainRun,
     mainJob,
+    mainSegmentJobs,
     responses,
     calls,
     api,
@@ -166,12 +286,31 @@ export function fixture() {
 }
 
 export function rejectionCases() {
+  const segForStep = (name) =>
+    SEGMENTS.find((seg) => SEGMENT_HEAVY_NAMES[seg].includes(name))
   return [
     [
       'malformed job inventory row',
       (f) => {
         f.responses['actions/runs/100/attempts/1/jobs'].jobs.push(null)
         f.responses['actions/runs/100/attempts/1/jobs'].total_count++
+      },
+    ],
+    [
+      'legacy single-job PR run without segments',
+      (f) => {
+        f.responses['actions/runs/100/attempts/1/jobs'] = {
+          total_count: 1,
+          jobs: [f.sourceJob],
+        }
+      },
+    ],
+    [
+      'missing one segment job',
+      (f) => {
+        const inv = f.responses['actions/runs/100/attempts/1/jobs']
+        inv.jobs = inv.jobs.filter((j) => j.name !== 'verify-tests')
+        inv.total_count = inv.jobs.length
       },
     ],
     [
@@ -297,26 +436,28 @@ export function rejectionCases() {
     [
       'job inventory incomplete',
       (f) => {
-        f.responses['actions/runs/100/attempts/1/jobs'].total_count = 2
+        f.responses['actions/runs/100/attempts/1/jobs'].total_count = 5
       },
     ],
     [
       'duplicate verify-local jobs',
       (f) => {
         f.responses['actions/runs/100/attempts/1/jobs'].jobs.push(structuredClone(f.sourceJob))
-        f.responses['actions/runs/100/attempts/1/jobs'].total_count = 2
+        f.responses['actions/runs/100/attempts/1/jobs'].total_count = 5
       },
     ],
     [
       'missing heavy step',
       (f) => {
-        f.sourceJob.steps = f.sourceJob.steps.filter((s) => s.name !== HEAVY_NAMES[0])
+        f.sourceSegmentJobs['verify-static'].steps = f.sourceSegmentJobs[
+          'verify-static'
+        ].steps.filter((s) => s.name !== HEAVY_NAMES[0])
       },
     ],
     [
       'duplicate heavy step',
       (f) => {
-        f.sourceJob.steps.push(step(HEAVY_NAMES[0]))
+        f.sourceSegmentJobs['verify-static'].steps.push(step(HEAVY_NAMES[0]))
       },
     ],
     [
@@ -345,28 +486,28 @@ export function rejectionCases() {
     [
       'actual run checked out merge commit despite head checkout source',
       (f) => {
-        f.responses['actions/jobs/101/logs'] = f.responses['actions/jobs/101/logs'].replace(
+        f.responses['actions/jobs/112/logs'] = f.responses['actions/jobs/112/logs'].replace(
           `checkout HEAD ${HEAD}`,
           `checkout HEAD ${MERGE}`
         )
       },
     ],
     [
-      'actual checkout log unavailable',
+      'actual checkout log unavailable on one segment',
       (f) => {
-        f.responses['actions/jobs/101/logs'] = new Error('log API unavailable')
+        f.responses['actions/jobs/113/logs'] = new Error('log API unavailable')
       },
     ],
     [
       'actual checkout log missing',
       (f) => {
-        f.responses['actions/jobs/101/logs'] = ''
+        f.responses['actions/jobs/111/logs'] = ''
       },
     ],
     [
       'actual checkout log from another attempt',
       (f) => {
-        f.responses['actions/jobs/101/logs'] = f.responses['actions/jobs/101/logs'].replace(
+        f.responses['actions/jobs/111/logs'] = f.responses['actions/jobs/111/logs'].replace(
           'attempt 1',
           'attempt 2'
         )
@@ -375,7 +516,7 @@ export function rejectionCases() {
     [
       'actual checkout log duplicated',
       (f) => {
-        f.responses['actions/jobs/101/logs'] += f.responses['actions/jobs/101/logs']
+        f.responses['actions/jobs/111/logs'] += f.responses['actions/jobs/111/logs']
       },
     ],
     [
@@ -419,7 +560,8 @@ export function rejectionCases() {
       ['skipped', 'failure', 'cancelled'].map((outcome) => [
         `${name}: ${outcome}`,
         (f) => {
-          f.sourceJob.steps.find((s) => s.name === name).conclusion = outcome
+          const seg = segForStep(name)
+          f.sourceSegmentJobs[seg].steps.find((s) => s.name === name).conclusion = outcome
         },
       ])
     ),

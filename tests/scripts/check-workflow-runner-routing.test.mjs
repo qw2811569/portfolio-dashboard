@@ -33,7 +33,7 @@ describe('actual workflow runner routing against the immutable main', () => {
     const result = auditRouting(current, baseline)
     expect(result.errors).toEqual([])
     expect(current.size).toBe(13)
-    expect(new Set(result.rows.map((row) => `${row.file}:${row.id}`)).size).toBe(19)
+    expect(new Set(result.rows.map((row) => `${row.file}:${row.id}`)).size).toBe(22)
     const shadow = result.rows.filter((row) => row.id === 'vitest-shadow')
     expect(shadow.find((row) => row.event === 'workflow_run←pull_request')).toMatchObject({
       file: 'vitest-shadow.yml',
@@ -59,6 +59,9 @@ describe('actual workflow runner routing against the immutable main', () => {
   }, 30000)
 
   it.each([
+    ['ci.yml', 'verify-static'],
+    ['ci.yml', 'verify-tests'],
+    ['ci.yml', 'verify-browser'],
     ['ci.yml', 'verify-local'],
     ['visual-canonical-gate.yml', 'canonical-visual'],
     ['pr-scope.yml', 'pr-scope'],
@@ -263,9 +266,9 @@ describe('review regression: reject unproved predicate and producer changes', ()
 
 it('preserves default budgets even if both job cap and step budget are rebalanced', () => {
   const workflows = subset(current, 'ci.yml')
-  const job = workflows.get('ci.yml').jobs['verify-local']
+  const job = workflows.get('ci.yml').jobs['verify-static']
   job.env.BUDGET_STATIC_MIN = job.env.BUDGET_STATIC_MIN.replace("|| '96'", "|| '95'")
-  job['timeout-minutes'] = job['timeout-minutes'].replace('|| 360', '|| 359')
+  job['timeout-minutes'] = job['timeout-minutes'].replace('|| 135', '|| 134')
   expect(auditRouting(workflows, subset(baseline, 'ci.yml')).errors.join('\n')).toContain(
     'BASELINE unset/false budget changed'
   )

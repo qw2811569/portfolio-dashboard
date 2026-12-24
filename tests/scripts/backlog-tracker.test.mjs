@@ -347,13 +347,26 @@ const ciBacklogWiringViolations = (source) => {
   if (narrowsRequiredJob(verifyLocal?.if, verifyLocal?.name)) {
     violations.push('required jobs.verify-local must not be path-gated')
   }
-  const targeted = Array.isArray(verifyLocal?.steps)
-    ? verifyLocal.steps.filter((step) => step?.run === SENTINEL_COMMAND)
+  const verifyStatic = workflow?.jobs?.['verify-static']
+  const targeted = Array.isArray(verifyStatic?.steps)
+    ? verifyStatic.steps.filter((step) => step?.run === SENTINEL_COMMAND)
     : []
   if (targeted.length !== 1) {
-    violations.push(`verify-local must run exactly one targeted step: ${SENTINEL_COMMAND}`)
+    violations.push(`verify-static must run exactly one targeted step: ${SENTINEL_COMMAND}`)
   } else if (targeted[0]?.if !== "needs.detect-paths.outputs.backlog-tracker == 'true'") {
-    violations.push('verify-local targeted backlog step must use the backlog-tracker output')
+    violations.push('verify-static targeted backlog step must use the backlog-tracker output')
+  }
+  for (const seg of ['verify-static', 'verify-tests', 'verify-browser']) {
+    const segJob = workflow?.jobs?.[seg]
+    const requested =
+      "github.event_name != 'pull_request' && !inputs.source_run || github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'ci:merge-ready'"
+    const norm = (value) =>
+      String(value ?? '')
+        .replace(/^\s*\$\{\{([\s\S]*)\}\}\s*$/, '$1')
+        .replace(/'(?:[^']|'')*'|\s+/g, (token) => (token.startsWith("'") ? token : ''))
+    if (!segJob || norm(segJob.if) !== `!cancelled()&&(${norm(requested)})`) {
+      violations.push(`segment job ${seg} must not be path-gated`)
+    }
   }
   return violations
 }
@@ -1604,7 +1617,7 @@ describe('PR-stage backlog sentinel wiring mutation tooth', () => {
     expect(mutant).not.toBe(source)
     expect(ciBacklogWiringViolations(source)).toEqual([])
     expect(ciBacklogWiringViolations(mutant)).toContain(
-      `verify-local must run exactly one targeted step: ${SENTINEL_COMMAND}`
+      `verify-static must run exactly one targeted step: ${SENTINEL_COMMAND}`
     )
   })
 

@@ -68,7 +68,7 @@ else if(args[0]==='api') {
  }
  else if(route.endsWith('/actions/workflows/ci.yml')) reply({id:9,path:'.github/workflows/ci.yml',state:'active'})
  else if(route.includes('/actions/workflows/9/runs?')) reply({total_count:1,workflow_runs:[{id:10,run_attempt:1,workflow_id:9,path:'.github/workflows/ci.yml',event:'push',head_branch:'main',head_sha:base,repository:{full_name:'witness/repo'},status:'completed',conclusion:'success'}]})
- else if(route.includes('/actions/runs/10/attempts/1/jobs')) reply({total_count:2,jobs:[{name:'detect-paths',status:'completed',conclusion:'success'},{name:'verify-local',runner_id:1,status:'completed',conclusion:'success',steps:JSON.parse(readFileSync(root+'/config/ci-verify-local-steps.json')).steps.map(s=>({name:s.name,conclusion:'success',started_at:'2026-10-25T00:00:00Z',completed_at:'2026-10-25T00:00:01Z'}))}]})
+ else if(route.includes('/actions/runs/10/attempts/1/jobs')) { const m=JSON.parse(readFileSync(root+'/config/ci-verify-local-steps.json')); const seg=n=>({name:n,runner_id:1,status:'completed',conclusion:'success',steps:m.steps.filter(s=>s.jobs.includes(n)).map(s=>({name:s.name,conclusion:'success',started_at:'2026-10-25T00:00:00Z',completed_at:'2026-10-25T00:00:01Z'}))}); reply({total_count:5,jobs:[{name:'detect-paths',status:'completed',conclusion:'success'},seg('verify-static'),seg('verify-tests'),seg('verify-browser'),{name:'verify-local',runner_id:1,status:'completed',conclusion:'success',steps:[{name:'detect-paths and all three verify jobs must be success',conclusion:'success'}]}]}) }
  else if(route.includes('/check-runs')) reply({total_count:1,check_runs:[{id:1,name:'verify-local',status:'completed',conclusion:'success',started_at:'2026-10-25T00:00:00Z',completed_at:'2026-10-25T00:01:00Z',app:{id:15368,slug:'github-actions'}}]})
  else if(route.split('?')[0].endsWith('/status')) reply({total_count:0,state:'success',statuses:[]})
  else throw Error('unexpected hermetic gh route '+route)
@@ -614,8 +614,10 @@ describe('non-CI errors retain their original CLI diagnostics', () => {
     const [run] = responses.mainRuns.workflow_runs
     run.conclusion = 'failure'
     const { jobs } = responses[`actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`]
-    const heavy = jobs.find((job) => job.name === 'verify-local')
+    const heavy = jobs.find((job) => job.name === 'verify-static')
+    const gate = jobs.find((job) => job.name === 'verify-local')
     Object.assign(heavy, { conclusion: 'failure', runner_id: 1 })
+    Object.assign(gate, { conclusion: 'failure', runner_id: 1 })
     // A failed infrastructure step: the verdict needs the profile and is unverified.
     heavy.steps.find((step) => step.name === 'Checkout').conclusion = 'failure'
     writeFileSync(f.env.ENTRY_REUSE, JSON.stringify(responses))

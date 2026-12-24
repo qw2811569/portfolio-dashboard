@@ -108,12 +108,28 @@ const SELF_HOSTED_REMEDY =
  * 起算的初值、待線上實測校準**；校準只能依同口徑實測，不得為了讓它綠而放寬。
  */
 export const WATCHED = Object.freeze({
-  'verify-local': Object.freeze({
+  'verify-static': Object.freeze({
     thresholdSeconds: 1800,
     needs: Object.freeze(['detect-paths']),
     baseline:
-      '本口徑（self-hosted、起點＝依賴完成、排除 skipped）2026-10-01 起實測 p50 3:18 · p90 59:59 · max 94:18 / 39 樣本' +
-      '（2026-10-16 量）；2026-08-30 單點 run 建立→開始 3:05:00、佇列一度 16 深（#1064）',
+      '本口徑（self-hosted、起點＝依賴完成、排除 skipped）原 verify-local 2026-10-01 起實測 p50 3:18 · p90 59:59 · max 94:18 / 39 樣本' +
+      '（2026-10-16 量）；2026-08-30 單點 run 建立→開始 3:05:00、佇列一度 16 深（#1064）；拆三段後個別重基線',
+    remedy: SELF_HOSTED_REMEDY,
+  }),
+  'verify-tests': Object.freeze({
+    thresholdSeconds: 1800,
+    needs: Object.freeze(['detect-paths']),
+    baseline:
+      '本口徑（self-hosted、起點＝依賴完成、排除 skipped）原 verify-local 2026-10-01 起實測 p50 3:18 · p90 59:59 · max 94:18 / 39 樣本' +
+      '（2026-10-16 量）；2026-08-30 單點 run 建立→開始 3:05:00、佇列一度 16 深（#1064）；拆三段後個別重基線',
+    remedy: SELF_HOSTED_REMEDY,
+  }),
+  'verify-browser': Object.freeze({
+    thresholdSeconds: 1800,
+    needs: Object.freeze(['detect-paths']),
+    baseline:
+      '本口徑（self-hosted、起點＝依賴完成、排除 skipped）原 verify-local 2026-10-01 起實測 p50 3:18 · p90 59:59 · max 94:18 / 39 樣本' +
+      '（2026-10-16 量）；2026-08-30 單點 run 建立→開始 3:05:00、佇列一度 16 深（#1064）；拆三段後個別重基線',
     remedy: SELF_HOSTED_REMEDY,
   }),
   'verify-agent-bridge': Object.freeze({
@@ -121,12 +137,13 @@ export const WATCHED = Object.freeze({
     needs: Object.freeze(['detect-paths']),
     baseline:
       '本口徑（排除 skipped）2026-10-01 起實測 p50 4:17 · p90 55:49 · max 113:47 / 19 樣本（2026-10-16 量，未達 20 樣本門檻）；' +
-      '與 verify-local 共用 self-hosted heavy pool',
+      '與 verify-static／verify-tests／verify-browser 共用 self-hosted heavy pool',
     remedy: SELF_HOSTED_REMEDY,
   }),
 })
 
-export const DEFAULT_JOB = 'verify-local'
+export const DEFAULT_JOBS = Object.freeze(['verify-static', 'verify-tests', 'verify-browser'])
+export const DEFAULT_JOB = 'verify-static'
 
 /** GitHub-hosted runner 在 jobs API 的 `runner_group_name`。 */
 const HOSTED_RUNNER_GROUP = 'GitHub Actions'
@@ -231,13 +248,19 @@ function parseArgs() {
     const index = argv.indexOf(flag)
     return index === -1 ? fallback : argv[index + 1]
   }
-  const job = value('--job', DEFAULT_JOB)
-  const watched = WATCHED[job]
+  const jobs = []
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === '--job' && argv[i + 1]) {
+      for (const name of argv[i + 1].split(',').map((s) => s.trim()).filter(Boolean))
+        jobs.push(name)
+      i += 1
+    }
+  }
+  const targets = jobs.length > 0 ? jobs : [...DEFAULT_JOBS]
+  const rawThreshold = value('--threshold', undefined)
   return {
-    job,
-    // 沒被 WATCHED 收錄的 job 也量得動，只是沒有門檻可比——那時要求明確傳 --threshold。
-    threshold: Number(value('--threshold', watched ? watched.thresholdSeconds : NaN)),
-    needs: watched ? watched.needs : [],
+    jobs: targets,
+    explicitThreshold: rawThreshold === undefined ? undefined : Number(rawThreshold),
     since: value('--since', null),
     limit: value('--limit', '100'),
     json: argv.includes('--json'),
@@ -318,7 +341,7 @@ function main() {
 }
 
 function measure() {
-  const { job, threshold, needs, since, limit: rawLimit, json } = parseArgs()
+  const { jobs, explicitThreshold, since, limit: rawLimit, json } = parseArgs()
   const limit = Number(rawLimit)
   if (
     !/^\d+$/.test(String(rawLimit)) ||
@@ -332,219 +355,216 @@ function measure() {
     process.exit(2)
   }
 
-  if (!Number.isFinite(threshold)) {
-    console.error(
-      `check-ci-queue-slo: "${job}" 不在受監控清單裡（${Object.keys(WATCHED).join(', ')}），` +
-        '要量它請明確傳 --threshold <秒>。'
-    )
-    process.exit(2)
+  for (const job of jobs) {
+    const watched = WATCHED[job]
+    const threshold = explicitThreshold ?? (watched ? watched.thresholdSeconds : NaN)
+    if (!Number.isFinite(threshold)) {
+      console.error(
+        `check-ci-queue-slo: "${job}" 不在受監控清單裡（${Object.keys(WATCHED).join(', ')}），` +
+          '要量它請明確傳 --threshold <秒>。'
+      )
+      process.exit(2)
+    }
   }
 
   const { runs, duplicateRuns, truncated } = recentRuns({ since, limit })
-  /** @type {{run: number, waited: number}[]} */
-  const samples = []
-  /** @type {{run: number, conclusion: string}[]} */
-  const neverStarted = []
-  /** @type {number[]} labels 缺漏或互相矛盾、判斷不了池的 run */
-  const unclassified = []
-  /** @type {number[]} 有起跑但找不到依賴錨點的 run */
-  const unanchored = []
-  /** @type {number[]} started 早於排隊起點或時間戳讀不了：資料矛盾，fail closed */
-  const invalidWait = []
-  let hostedSkipped = 0
-  let skipped = 0
-  let runsWithoutJob = 0
-  let cancelledSamples = 0
-  let pending = 0
-
-  for (const run of runs) {
+  const runJobs = runs.map((run) => {
     const payload = gh(['api', `repos/${REPOSITORY}/actions/runs/${run.id}/jobs?per_page=100`])
     if (!Array.isArray(payload?.jobs))
       throw new ApiShapeError(`run ${run.id} 的 jobs 回應缺 jobs 陣列`)
     if (Number.isFinite(payload.total_count) && payload.total_count > payload.jobs.length) {
       throw new ApiShapeError(`run ${run.id} 的 jobs 超過一頁（${payload.total_count}）`)
     }
-    const siblings = payload.jobs
-    if (!siblings.some((entry) => entry.name === job)) runsWithoutJob += 1
-    for (const entry of siblings) {
-      if (entry.name !== job) continue
+    return { run, siblings: payload.jobs }
+  })
 
-      // skipped＝沒有執行（path filter／needs 沒過），**不論 started_at 有沒有值**。
-      // 真 API 的 skipped 會把 started_at 填成 created_at（甚至 completed_at 早於它），
-      // 若不先擋，它會變成 waited≈0 的假樣本稀釋 p90、湊滿 MIN_SAMPLES（#1064 FIX1）。
-      // 只排除 skipped；已執行的 failure／cancelled 仍有真實的排隊時間。
-      if (entry.conclusion === 'skipped') {
-        skipped += 1
-        continue
-      }
+  const results = []
+  let hasFail = false
+  let hasUnmeasurable = false
+  const single = jobs.length === 1
 
-      // 先分池。hosted 樣本不算排隊（結構上不會排），只計數；判斷不了的
-      // 不猜，記下來讓整支 fail closed（#1064）。
-      const pool = runnerPool(entry)
-      if (pool === 'unknown') {
-        unclassified.push(run.id)
-        continue
-      }
-      if (pool === 'hosted') {
-        hostedSkipped += 1
-        continue
-      }
+  for (const job of jobs) {
+    const watched = WATCHED[job]
+    const threshold = explicitThreshold ?? (watched ? watched.thresholdSeconds : NaN)
+    const needs = watched ? watched.needs : []
+    /** @type {{run: number, waited: number}[]} */
+    const samples = []
+    /** @type {{run: number, conclusion: string}[]} */
+    const neverStarted = []
+    /** @type {number[]} labels 缺漏或互相矛盾、判斷不了池的 run */
+    const unclassified = []
+    /** @type {number[]} 有起跑但找不到依賴錨點的 run */
+    const unanchored = []
+    /** @type {number[]} started 早於排隊起點或時間戳讀不了：資料矛盾，fail closed */
+    const invalidWait = []
+    let hostedSkipped = 0
+    let skipped = 0
+    let runsWithoutJob = 0
+    let cancelledSamples = 0
+    let pending = 0
 
-      // 沒 started_at 的 job **不是「等很久」，是「根本沒跑」**。
-      //
-      // 第一版把它們 `continue` 掉，結果這支 evaluator 對「拿不到 runner」完全瞎了
-      // （Codex 複驗實證：20 個正常樣本加 1 個 `started_at=null / conclusion=failure`
-      // 的 job，CLI 回 RC=0「✓ 目標達成」）。所以分開處理：延遲統計只看有起跑的，
-      // 「沒起跑卻有結論」另外記成 availability 事件，單獨讓這支非零退出。
-      if (!entry.started_at) {
-        const conclusion = entry.conclusion ?? entry.status ?? 'unknown'
-        // 只有這些結論代表「排到最後拿不到 runner」。其餘一律不算：
-        //
-        //   queued / in_progress  正常的進行中
-        //   cancelled             `cancel-in-progress` 的正常 churn（Qwen 第二輪 NF1）
-        //   skipped               path filter 判定不用跑，不是拿不到資源。
-        //
-        // 用 allowlist 不用 denylist：GitHub 之後新增結論值時，預設是「不算」
-        // 而不是「算成拿不到 runner」——誤報比漏報更快讓人不理這支。
-        if (conclusion === 'failure' || conclusion === 'timed_out') {
-          neverStarted.push({ run: run.id, conclusion })
-        } else if (entry.status === 'queued' || entry.status === 'in_progress') {
-          pending += 1
+    for (const { run, siblings } of runJobs) {
+      if (!siblings.some((entry) => entry.name === job)) runsWithoutJob += 1
+      for (const entry of siblings) {
+        if (entry.name !== job) continue
+        if (entry.conclusion === 'skipped') {
+          skipped += 1
+          continue
         }
-        continue
+        const pool = runnerPool(entry)
+        if (pool === 'unknown') {
+          unclassified.push(run.id)
+          continue
+        }
+        if (pool === 'hosted') {
+          hostedSkipped += 1
+          continue
+        }
+        if (!entry.started_at) {
+          const conclusion = entry.conclusion ?? entry.status ?? 'unknown'
+          if (conclusion === 'failure' || conclusion === 'timed_out') {
+            neverStarted.push({ run: run.id, conclusion })
+          } else if (entry.status === 'queued' || entry.status === 'in_progress') {
+            pending += 1
+          }
+          continue
+        }
+        const start = queueStartMs(entry, siblings, needs)
+        if (!Number.isFinite(start)) {
+          unanchored.push(run.id)
+          continue
+        }
+        const waited = (Date.parse(entry.started_at) - start) / 1000
+        if (!Number.isFinite(waited) || waited < 0) {
+          invalidWait.push(run.id)
+          continue
+        }
+        samples.push({ run: run.id, waited })
+        if (entry.conclusion === 'cancelled') cancelledSamples += 1
       }
+    }
 
-      const start = queueStartMs(entry, siblings, needs)
-      if (!Number.isFinite(start)) {
-        unanchored.push(run.id)
-        continue
+    const waits = samples.map((s) => s.waited)
+    const result = {
+      job,
+      workflow: CI_WORKFLOW,
+      event: 'pull_request',
+      pool: 'self-hosted',
+      queueStart: `max(job.created_at, needs[${needs.join(',')}].completed_at)`,
+      thresholdSeconds: threshold,
+      samples: waits.length,
+      hostedSkipped,
+      skipped,
+      unclassified: unclassified.length,
+      unanchored: unanchored.length,
+      neverStarted: neverStarted.length,
+      invalidWait: invalidWait.length,
+      cancelledSamples,
+      pending,
+      runsScanned: runs.length,
+      runsWithoutJob,
+      duplicateRuns,
+      limit,
+      truncated,
+      windowNewest: runs[0]?.created_at ?? null,
+      windowOldest: runs.at(-1)?.created_at ?? null,
+      p50: percentile(waits, 0.5),
+      p90: percentile(waits, 0.9),
+      max: waits.length ? Math.max(...waits) : NaN,
+      since,
+    }
+    results.push(result)
+
+    if (neverStarted.length > 0) {
+      console.error(
+        `check-ci-queue-slo: ${job} 有 ${neverStarted.length} 次在 self-hosted 上` +
+          '**完全沒有起跑**就結束（拿不到 runner）。這不是排隊慢，是拿不到資源——' +
+          'runner 離線、被移除，或 job 在佇列裡等到逾時。'
+      )
+      for (const { run, conclusion } of neverStarted.slice(0, 10)) {
+        console.error(`  ✗ run ${run} — conclusion=${conclusion}, 無 started_at`)
       }
-      const waited = (Date.parse(entry.started_at) - start) / 1000
-      if (!Number.isFinite(waited) || waited < 0) {
-        invalidWait.push(run.id)
-        continue
+      if (watched) console.error(`  · 處置：${watched.remedy}`)
+      hasFail = true
+      continue
+    }
+    if (unclassified.length > 0) {
+      console.error(
+        `check-ci-queue-slo: ${job} 有 ${unclassified.length} 個 job 的 labels 缺漏或與 ` +
+          'runner group 矛盾，判斷不了它跑在哪個 runner 池——不猜，fail closed。' +
+          `（run ${unclassified.slice(0, 10).join(', ')}）`
+      )
+      hasUnmeasurable = true
+      continue
+    }
+    if (invalidWait.length > 0) {
+      console.error(
+        `check-ci-queue-slo: ${job} 有 ${invalidWait.length} 個 job 的 started_at 早於排隊起點或讀不了——` +
+          `資料矛盾，不丟掉也不猜，fail closed。（run ${invalidWait.slice(0, 10).join(', ')}）`
+      )
+      hasUnmeasurable = true
+      continue
+    }
+    if (waits.length === 0 && hostedSkipped > 0) {
+      console.error(
+        `check-ci-queue-slo: ${job} 沒有任何 self-hosted 樣本（${hostedSkipped} 個都跑在 hosted）。` +
+          'hosted job 結構上不會排隊，量它只會得到假綠燈（#1064）。' +
+          '被量的 job 搬了 runs-on 的話，改量真正跑在 self-hosted 的 job。'
+      )
+      hasUnmeasurable = true
+      continue
+    }
+
+    const notes =
+      (waits.length === 0 ? '（沒有任何 self-hosted 樣本）' : '') +
+      (skipped ? `排除 skipped ${skipped} 個。` : '') +
+      (unanchored.length
+        ? `另有 ${unanchored.length} 個樣本找不到依賴 job（${needs.join(', ')}）的完成時間，已排除。`
+        : '') +
+      `掃了 ${runs.length} 個 CI pull_request run（${runs.at(-1)?.created_at ?? 'n/a'} ～ ${runs[0]?.created_at ?? 'n/a'}），` +
+      `${runsWithoutJob} 個沒有 ${job}（未求值／deferred）。` +
+      (truncated ? `已到 --limit ${limit} 上限，更舊的 run 沒掃。` : '')
+    if (waits.length < MIN_SAMPLES) {
+      console.error(
+        `check-ci-queue-slo: ${job} 只有 ${waits.length} 個 self-hosted 樣本（需要 ${MIN_SAMPLES}）——` +
+          `判斷不了。這是「量不到」，不是「合格」。${notes}`
+      )
+      hasUnmeasurable = true
+      continue
+    }
+
+    const excluded =
+      (hostedSkipped ? `；排除 hosted ${hostedSkipped} 個` : '') +
+      (skipped ? `；排除 skipped ${skipped} 個` : '') +
+      (unanchored.length ? `；排除找不到依賴 job 錨點 ${unanchored.length} 個` : '')
+    const line =
+      `check-ci-queue-slo: ${job} 排隊 p50 ${formatSeconds(result.p50)} · ` +
+      `p90 ${formatSeconds(result.p90)} · max ${formatSeconds(result.max)} ` +
+      `（${waits.length} 個 self-hosted pull_request 樣本${excluded}，門檻 ${formatSeconds(threshold)}；` +
+      `掃 ${runs.length} 個 CI run ${result.windowOldest} ～ ${result.windowNewest}${truncated ? '，已到 --limit 上限' : ''}）`
+
+    if (result.p90 > threshold) {
+      console.error(`${line}\n  ✗ p90 超過門檻。`)
+      if (watched) {
+        console.error(`  · 基準：${watched.baseline}`)
+        console.error(`  · 處置：${watched.remedy}`)
       }
-      samples.push({ run: run.id, waited })
-      if (entry.conclusion === 'cancelled') cancelledSamples += 1
+      hasFail = true
+      continue
     }
+    const say = json ? console.error : console.log
+    say(line)
+    if (watched) say(`  ✓ 目標達成（基準 ${watched.baseline}）`)
   }
 
-  const waits = samples.map((s) => s.waited)
-  const result = {
-    job,
-    workflow: CI_WORKFLOW,
-    event: 'pull_request',
-    pool: 'self-hosted',
-    queueStart: `max(job.created_at, needs[${needs.join(',')}].completed_at)`,
-    thresholdSeconds: threshold,
-    samples: waits.length,
-    hostedSkipped,
-    skipped,
-    unclassified: unclassified.length,
-    unanchored: unanchored.length,
-    neverStarted: neverStarted.length,
-    invalidWait: invalidWait.length,
-    cancelledSamples,
-    pending,
-    runsScanned: runs.length,
-    runsWithoutJob,
-    duplicateRuns,
-    limit,
-    truncated,
-    windowNewest: runs[0]?.created_at ?? null,
-    windowOldest: runs.at(-1)?.created_at ?? null,
-    p50: percentile(waits, 0.5),
-    p90: percentile(waits, 0.9),
-    max: waits.length ? Math.max(...waits) : NaN,
-    since,
+  if (json) {
+    const payload = single
+      ? results[0]
+      : { workflow: CI_WORKFLOW, event: 'pull_request', pool: 'self-hosted', jobs: results }
+    console.log(JSON.stringify(payload, null, 2))
   }
-
-  if (json) console.log(JSON.stringify(result, null, 2))
-
-  const watched = WATCHED[job]
-
-  // availability 先判：一個 job 拿不到 runner 就結束，比它排隊多久嚴重得多。
-  // 刻意排在樣本數檢查**之前**——拿不到 runner 的時候樣本本來就會變少，
-  // 讓「樣本不足」把「拿不到 runner」蓋掉就是本末倒置。
-  if (neverStarted.length > 0) {
-    console.error(
-      `check-ci-queue-slo: ${job} 有 ${neverStarted.length} 次在 self-hosted 上` +
-        '**完全沒有起跑**就結束（拿不到 runner）。這不是排隊慢，是拿不到資源——' +
-        'runner 離線、被移除，或 job 在佇列裡等到逾時。'
-    )
-    for (const { run, conclusion } of neverStarted.slice(0, 10)) {
-      console.error(`  ✗ run ${run} — conclusion=${conclusion}, 無 started_at`)
-    }
-    if (watched) console.error(`  · 處置：${watched.remedy}`)
-    process.exit(1)
-  }
-
-  if (unclassified.length > 0) {
-    console.error(
-      `check-ci-queue-slo: ${job} 有 ${unclassified.length} 個 job 的 labels 缺漏或與 ` +
-        'runner group 矛盾，判斷不了它跑在哪個 runner 池——不猜，fail closed。' +
-        `（run ${unclassified.slice(0, 10).join(', ')}）`
-    )
-    process.exit(2)
-  }
-
-  if (invalidWait.length > 0) {
-    console.error(
-      `check-ci-queue-slo: ${job} 有 ${invalidWait.length} 個 job 的 started_at 早於排隊起點或讀不了——` +
-        `資料矛盾，不丟掉也不猜，fail closed。（run ${invalidWait.slice(0, 10).join(', ')}）`
-    )
-    process.exit(2)
-  }
-
-  if (waits.length === 0 && hostedSkipped > 0) {
-    console.error(
-      `check-ci-queue-slo: ${job} 沒有任何 self-hosted 樣本（${hostedSkipped} 個都跑在 hosted）。` +
-        'hosted job 結構上不會排隊，量它只會得到假綠燈（#1064）。' +
-        '被量的 job 搬了 runs-on 的話，改量真正跑在 self-hosted 的 job。'
-    )
-    process.exit(2)
-  }
-
-  const notes =
-    (waits.length === 0 ? '（沒有任何 self-hosted 樣本）' : '') +
-    (skipped ? `排除 skipped ${skipped} 個。` : '') +
-    (unanchored.length
-      ? `另有 ${unanchored.length} 個樣本找不到依賴 job（${needs.join(', ')}）的完成時間，已排除。`
-      : '') +
-    `掃了 ${runs.length} 個 CI pull_request run（${runs.at(-1)?.created_at ?? 'n/a'} ～ ${runs[0]?.created_at ?? 'n/a'}），` +
-    `${runsWithoutJob} 個沒有 ${job}（未求值／deferred）。` +
-    (truncated ? `已到 --limit ${limit} 上限，更舊的 run 沒掃。` : '')
-  if (waits.length < MIN_SAMPLES) {
-    console.error(
-      `check-ci-queue-slo: ${job} 只有 ${waits.length} 個 self-hosted 樣本（需要 ${MIN_SAMPLES}）——` +
-        `判斷不了。這是「量不到」，不是「合格」。${notes}`
-    )
-    process.exit(2)
-  }
-
-  const excluded =
-    (hostedSkipped ? `；排除 hosted ${hostedSkipped} 個` : '') +
-    (skipped ? `；排除 skipped ${skipped} 個` : '') +
-    (unanchored.length ? `；排除找不到依賴 job 錨點 ${unanchored.length} 個` : '')
-  const line =
-    `check-ci-queue-slo: ${job} 排隊 p50 ${formatSeconds(result.p50)} · ` +
-    `p90 ${formatSeconds(result.p90)} · max ${formatSeconds(result.max)} ` +
-    `（${waits.length} 個 self-hosted pull_request 樣本${excluded}，門檻 ${formatSeconds(threshold)}；` +
-    `掃 ${runs.length} 個 CI run ${result.windowOldest} ～ ${result.windowNewest}${truncated ? '，已到 --limit 上限' : ''}）`
-
-  if (result.p90 > threshold) {
-    console.error(`${line}\n  ✗ p90 超過門檻。`)
-    if (watched) {
-      console.error(`  · 基準：${watched.baseline}`)
-      console.error(`  · 處置：${watched.remedy}`)
-    }
-    process.exit(1)
-  }
-
-  // --json 時 stdout 只放 JSON（workflow 把 stdout tee 成 artifact queue-slo.json），人讀的行走 stderr。
-  const say = json ? console.error : console.log
-  say(line)
-  if (watched) say(`  ✓ 目標達成（基準 ${watched.baseline}）`)
+  if (hasFail) process.exit(1)
+  if (hasUnmeasurable) process.exit(2)
 }
 
 // import 進來只拿 helper，不要順便打 GitHub API（測試會被網路綁架，

@@ -474,6 +474,40 @@ describe('hosted refusal and exact-head recovery', () => {
       null
     )
   })
+  it('split topology: detect-guard failures across all three segments + gate recover; real segment failure never recovers', () => {
+    const segGuardJobs = ['verify-static', 'verify-tests', 'verify-browser'].map((name) => ({
+      name,
+      runner_id: 21,
+      conclusion: 'failure',
+      steps: [
+        { name: 'Refuse to pass when detect-paths did not succeed', conclusion: 'failure' },
+        { name: 'Checkout', conclusion: 'skipped' },
+      ],
+    }))
+    const gateJob = {
+      name: 'verify-local',
+      runner_id: 22,
+      conclusion: 'failure',
+      steps: [
+        { name: 'detect-paths and all three verify jobs must be success', conclusion: 'failure' },
+      ],
+    }
+    expect(refusalReason(source(), [refused(), ...segGuardJobs, gateJob], [], now)).toBe(
+      'hosted-refused-before-setup'
+    )
+    const realFailure = segGuardJobs.map((j) =>
+      j.name === 'verify-tests'
+        ? {
+            ...j,
+            steps: [
+              { name: 'Checkout', conclusion: 'success' },
+              { name: 'verify:local:tests (vitest)', conclusion: 'failure' },
+            ],
+          }
+        : j
+    )
+    expect(refusalReason(source(), [refused(), ...realFailure, gateJob], [], now)).toBe(null)
+  })
 })
 
 const dirs = []
@@ -540,12 +574,14 @@ describe('workflow wiring boundaries', () => {
       expect(ci.jobs['detect-paths'].outputs[key]).toContain(
         "github.event_name == 'workflow_dispatch' && 'true'"
       )
-    expect(ci.jobs['verify-local'].steps.find((s) => s.id === 'runner-profile').run).toBe(
-      'node scripts/ci-hosted-fallback.mjs profile'
-    )
-    expect(ci.jobs['verify-local'].steps.at(-1).run).toContain(
-      'node scripts/ci-hosted-fallback.mjs bind'
-    )
+    for (const seg of ['verify-static', 'verify-tests', 'verify-browser']) {
+      expect(ci.jobs[seg].steps.find((s) => s.id === 'runner-profile').run).toBe(
+        'node scripts/ci-hosted-fallback.mjs profile'
+      )
+      expect(ci.jobs[seg].steps.at(-1).run).toContain(
+        'node scripts/ci-hosted-fallback.mjs bind'
+      )
+    }
     const scope = YAML.parse(readFileSync('.github/workflows/pr-scope.yml', 'utf8'))
     expect(scope.jobs['pr-scope']['runs-on']).toBe(
       `\${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON('["self-hosted","jcv-code-dev-ci"]') }}`
@@ -624,7 +660,7 @@ it.each(['no-source-run', 'no-source-base', 'forged-source-base'])(
     const dir = mkdtempSync(path.join(os.tmpdir(), 'recovery-ratchet-'))
     try {
       const ci = YAML.parse(readFileSync('.github/workflows/ci.yml', 'utf8'))
-      const steps = ci.jobs['verify-local'].steps
+      const steps = ci.jobs['verify-static'].steps
       const index = steps.findIndex((s) => s.id === 'runner-profile')
       expect(index).toBeGreaterThan(-1)
       expect(index).toBeLessThan(steps.findIndex((s) => s.id === 'static'))

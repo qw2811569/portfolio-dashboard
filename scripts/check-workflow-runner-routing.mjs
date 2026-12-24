@@ -400,6 +400,81 @@ export function loadBaseline() {
     const key = `BUDGET_${name}_MIN`
     heavy.env[key] = heavy.env[key].replace(/\|\| '[1-9][0-9]*'/u, `|| '${minutes}'`)
   }
+  // PD-72: explicit 3-segment parallel split + verify-local gate overlay.
+  const pickEnv = (keys) =>
+    Object.fromEntries(keys.map((name) => [`BUDGET_${name}_MIN`, heavy.env[`BUDGET_${name}_MIN`]]))
+  const segmentBudgets = {
+    'verify-static': {
+      cap: 135,
+      keys: [
+        'DETECT_GUARD',
+        'CHECKOUT',
+        'SETUP_NODE',
+        'RUNNER_PROFILE',
+        'NO_GITLINK',
+        'SKILL_ADAPTERS',
+        'CONTENT_BOUNDARY',
+        'PRE_DELETE',
+        'NPM_CI',
+        'TSCHECK_NEW',
+        'STATIC',
+        'BACKLOG_TRACKER',
+        'FINAL_GUARD',
+      ],
+    },
+    'verify-tests': {
+      cap: 129,
+      keys: [
+        'DETECT_GUARD',
+        'CHECKOUT',
+        'SETUP_NODE',
+        'RUNNER_PROFILE',
+        'NPM_CI',
+        'TSCHECK_NEW',
+        'PLAYWRIGHT_INSTALL',
+        'TESTS',
+        'FINAL_GUARD',
+      ],
+    },
+    'verify-browser': {
+      cap: 164,
+      keys: [
+        'DETECT_GUARD',
+        'CHECKOUT',
+        'SETUP_NODE',
+        'RUNNER_PROFILE',
+        'NPM_CI',
+        'TSCHECK_NEW',
+        'LAUNCHER_SMOKE',
+        'PLAYWRIGHT_INSTALL',
+        'DEV_SERVER_START',
+        'A11Y_E2E',
+        'HPI_E2E',
+        'CHIPS_VERDICT_E2E',
+        'EVIDENCE_WITNESS',
+        'BUILD',
+        'DEV_SERVER_STOP',
+        'FINAL_GUARD',
+      ],
+    },
+  }
+  for (const [seg, spec] of Object.entries(segmentBudgets)) {
+    ci.jobs[seg] = {
+      needs: 'detect-paths',
+      if: heavy.if,
+      'runs-on': heavy['runs-on'],
+      'timeout-minutes': `\${{ vars.CI_HOSTED_AVAILABLE == 'true' && ${spec.cap} || ${spec.cap} }}`,
+      env: pickEnv(spec.keys),
+    }
+  }
+  ci.jobs['verify-local'] = {
+    needs: ['detect-paths', 'verify-static', 'verify-tests', 'verify-browser'],
+    name: heavy.name,
+    if: heavy.if,
+    'runs-on': heavy['runs-on'],
+    'timeout-minutes': 5,
+    env: {},
+  }
   return baseline
 }
 
@@ -488,6 +563,9 @@ function* scenarios(doc, job, original) {
                                       result: status,
                                       outputs: { pool: '', 'agent-bridge': output, visual: output },
                                     },
+                                    'verify-static': { result: status, outputs: {} },
+                                    'verify-tests': { result: status, outputs: {} },
+                                    'verify-browser': { result: status, outputs: {} },
                                     'runner-canary-preflight': {
                                       result: status,
                                       outputs: { eligible: output },

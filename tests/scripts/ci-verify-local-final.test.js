@@ -12,7 +12,8 @@ import {
 } from '../../scripts/ci-verify-local-final.mjs'
 import { readManifest } from '../../scripts/lib/ci-verify-local-steps.mjs'
 
-const STEPS = readManifest().steps
+const MANIFEST = readManifest()
+const STEPS = MANIFEST.steps
 
 // 期望值獨立寫死，不從 manifest 的 if 推：dashboard＋tests-changed 的 PR（例如只改測試）
 const FILTERS_TESTS_ONLY = {
@@ -515,14 +516,21 @@ describe('checkHead（Codex R6 F4：只印不比等於沒驗）', () => {
 })
 
 describe('run：成敗只看步驟結果，API 失敗不改 exit code', () => {
+  const staticSteps = MANIFEST.steps.filter((s) => s.jobs?.includes('verify-static'))
   const baseEnv = {
     ...ENV,
+    GITHUB_JOB: 'verify-static',
     DETECT_DASHBOARD: 'true',
     DETECT_APP_CHANGED: 'false',
     DETECT_TESTS_CHANGED: 'true',
     DETECT_A11Y_E2E: 'false',
     DETECT_BACKLOG_TRACKER: 'false',
-    STEP_OUTCOMES: JSON.stringify(outcomesFor(RUN_TESTS_ONLY, SKIP_TESTS_ONLY)),
+    STEP_OUTCOMES: JSON.stringify(
+      outcomesFor(
+        RUN_TESTS_ONLY.filter((id) => staticSteps.some((s) => s.id === id)),
+        SKIP_TESTS_ONLY.filter((id) => staticSteps.some((s) => s.id === id))
+      )
+    ),
   }
   const failingApi = /** @type {typeof fetch} */ (async () => jsonResponse({}, 503))
   const readHead = () => 'a'.repeat(40)
@@ -541,7 +549,7 @@ describe('run：成敗只看步驟結果，API 失敗不改 exit code', () => {
   })
 
   it('該跑的步驟被跳過 → exit 1', async () => {
-    const outcomes = outcomesFor(RUN_TESTS_ONLY, SKIP_TESTS_ONLY)
+    const outcomes = JSON.parse(baseEnv.STEP_OUTCOMES)
     outcomes.static = { outcome: 'skipped', conclusion: 'skipped', outputs: {} }
     const lines = []
     const code = await run({
@@ -558,13 +566,17 @@ describe('run：成敗只看步驟結果，API 失敗不改 exit code', () => {
   it.each(['skipped', 'failure', 'cancelled', 'timed_out', '(missing)'])(
     'PR-1 required launcher outcome %s → final exit 1',
     async (outcome) => {
-      expect(STEPS.filter((s) => s.id === 'launcher-smoke')).toHaveLength(1)
-      const outcomes = outcomesFor(RUN_TESTS_ONLY, SKIP_TESTS_ONLY)
+      const browserSteps = MANIFEST.steps.filter((s) => s.jobs?.includes('verify-browser'))
+      expect(browserSteps.filter((s) => s.id === 'launcher-smoke')).toHaveLength(1)
+      const outcomes = outcomesFor(
+        RUN_TESTS_ONLY.filter((id) => browserSteps.some((s) => s.id === id)),
+        SKIP_TESTS_ONLY.filter((id) => browserSteps.some((s) => s.id === id))
+      )
       if (outcome === '(missing)') delete outcomes['launcher-smoke']
       else outcomes['launcher-smoke'] = { outcome, conclusion: 'success', outputs: {} }
       const lines = []
       const code = await run({
-        env: { ...baseEnv, STEP_OUTCOMES: JSON.stringify(outcomes) },
+        env: { ...baseEnv, GITHUB_JOB: 'verify-browser', STEP_OUTCOMES: JSON.stringify(outcomes) },
         fetchImpl: failingApi,
         out: (l) => lines.push(l),
         waitMs: 0,
@@ -611,5 +623,30 @@ describe('run：成敗只看步驟結果，API 失敗不改 exit code', () => {
       readHead,
     })
     expect(code).toBe(1)
+  })
+
+  it('缺或未知的 GITHUB_JOB → fail closed exit 1', async () => {
+    for (const badJob of [undefined, 'verify-local', 'unknown-job']) {
+      const code = await run({
+        env: { ...baseEnv, GITHUB_JOB: badJob },
+        fetchImpl: failingApi,
+        out: () => {},
+        waitMs: 0,
+        readHead,
+      })
+      expect(code, String(badJob)).toBe(1)
+    }
+  })
+
+  it('fetchThisJob 依 GITHUB_JOB 從多段 jobs 中挑出自己', async () => {
+    const jobs = ['verify-static', 'verify-tests', 'verify-browser', 'verify-local'].map(
+      (name, i) => myJob({ id: 10 + i, name })
+    )
+    const fetchImpl = /** @type {typeof fetch} */ (async () => jsonResponse(page(jobs)))
+    const { job } = await fetchThisJob({ ...ENV, GITHUB_JOB: 'verify-tests' }, fetchImpl, {
+      waitMs: 0,
+    })
+    expect(job?.name).toBe('verify-tests')
+    expect(job?.id).toBe(11)
   })
 })

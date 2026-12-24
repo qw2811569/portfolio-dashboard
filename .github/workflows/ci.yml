@@ -356,13 +356,10 @@ jobs:
               - 'vitest.config.*'
               - '.github/workflows/backlog-sentinel.yml'
 
-  verify-local:
+  # 三段之一：小檢查＋靜態檢查。三段同時跑；名字 `verify-local` 留給最後的總開關。
+  verify-static:
     needs: detect-paths
-    # PD-23: ordinary pushes leave the required context ABSENT, never skipped-success.
-    # A retained label is not authorization: only its labeled event requests full CI.
-    name: ${{ (github.event_name != 'pull_request' && !inputs.source_run || github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'ci:merge-ready') && 'verify-local' || 'verify-local-deferred' }}
     if: ${{ !cancelled() && (github.event_name != 'pull_request' && !inputs.source_run || github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'ci:merge-ready') }}
-    # The opt-in hosted route takes precedence; unset/false preserves the shared pool.
     runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON(needs.detect-paths.outputs.pool || '["self-hosted","jcv-code-dev-ci"]') }}
     # 時間預算（docs/decisions/2026-10-04-ci-step-budgets.md；.tmp/ci-time-budget R1–R4）：
     # 50m 是 2026-07-29 #902 從 30m 調上來的「backstop」，2026-10-04 兩次被加總越線
@@ -373,20 +370,15 @@ jobs:
     # 越線時是那一步自己 timeout，失敗訊息指名步驟，不再吃別段的餘裕。
     # 2026-07-28(Tue) 那次 30m 撞線的逐案分析見 #902（`8b6e39249`）。
     # PD-35: the four-core development runner uses the reviewed hosted budgets too.
-    timeout-minutes: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 360 || 360 }}
+    timeout-minutes: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 135 || 135 }}
     permissions:
       contents: read
       pull-requests: read
-      # 最後一步讀本 job 的 steps API 印使用率（只讀；scripts/ci-verify-local-final.mjs）
       actions: read
       checks: read
     env:
       TZ: Asia/Taipei
-      # PD-35 第四輪：兩台 P1 runner 共用 4 核配額，各 2 個 worker；hosted 留空＝照可用 CPU。
       VITEST_MAX_WORKERS: ${{ vars.CI_HOSTED_AVAILABLE != 'true' && '2' || '' }}
-      # 每一步的原生 timeout（分鐘）。步驟只准寫 `timeout-minutes: ${{ fromJSON(env.BUDGET_<ID>_MIN) }}`，
-      # <ID> 由步驟 id 換成大寫底線。初版政策：max(2, ceil(1.3 × 近期成功最大秒數 / 60))；
-      # PD-35 第二輪：自架的條件式 Y 比照 hosted；數字與樣本 run 見 decision。
       BUDGET_DETECT_GUARD_MIN: '2'
       BUDGET_CHECKOUT_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '4' || '4' }}
       BUDGET_SETUP_NODE_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '4' || '4' }}
@@ -397,32 +389,15 @@ jobs:
       BUDGET_PRE_DELETE_MIN: '2'
       BUDGET_NPM_CI_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '10' || '10' }}
       BUDGET_TSCHECK_NEW_MIN: '2'
-      # #941 PR-1 FIX4: R4 estimates FIX3 CI static at 1333–1444s (2026-10-16(Fri));
-      # Original calibration was 32m; PD-35 attempt 2 timed out there, so use 96m.
       BUDGET_STATIC_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '96' || '96' }}
-      BUDGET_LAUNCHER_SMOKE_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '26' || '26' }}
-      BUDGET_TESTS_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '90' || '90' }}
       BUDGET_BACKLOG_TRACKER_MIN: '2'
-      BUDGET_PLAYWRIGHT_INSTALL_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '10' || '10' }}
-      BUDGET_DEV_SERVER_START_MIN: '2'
-      BUDGET_A11Y_E2E_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '4' || '4' }}
-      BUDGET_HPI_E2E_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '4' || '4' }}
-      BUDGET_CHIPS_VERDICT_E2E_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '12' || '12' }}
-      BUDGET_EVIDENCE_WITNESS_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '9' || '9' }}
-      BUDGET_BUILD_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '66' || '66' }}
-      BUDGET_DEV_SERVER_STOP_MIN: '2'
       BUDGET_FINAL_GUARD_MIN: '2'
-      # detect-paths 的結果與 verify-local 用到的五個 filter，第一步與最後一步都讀這裡
       DETECT_RESULT: ${{ needs.detect-paths.result }}
       DETECT_DASHBOARD: ${{ needs.detect-paths.outputs.dashboard }}
       DETECT_APP_CHANGED: ${{ needs.detect-paths.outputs.app-changed }}
       DETECT_TESTS_CHANGED: ${{ needs.detect-paths.outputs.tests-changed }}
       DETECT_A11Y_E2E: ${{ needs.detect-paths.outputs.a11y-e2e }}
       DETECT_BACKLOG_TRACKER: ${{ needs.detect-paths.outputs.backlog-tracker }}
-      # 2026-05-23 (R3, Codex R2 P3): the webhook test now picks its own
-      # high random port inside the test file (tests/scripts/vmDeployWebhook.test.js)
-      # to avoid VM-global port reservation. No CI-level WEBHOOK_PORT env
-      # needed any more.
     steps:
       # 這一步必須是**第一步**，而且在 checkout 之前——上游沒過的時候，
       # 這支唯一該做的事就是紅掉，不是先花時間 clone。
@@ -571,12 +546,139 @@ jobs:
             npm run check:raw-number-ratchet-closure
           fi
 
-      # Same dashboard condition as the original full static chain; no path-based skip.
-      - name: 'test:launcher-smoke'
-        id: launcher-smoke
-        timeout-minutes: ${{ fromJSON(env.BUDGET_LAUNCHER_SMOKE_MIN) }}
-        if: steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.dashboard == 'true')
-        run: npm run test:launcher-smoke
+      - name: 'backlog-tracker targeted contract'
+        id: backlog-tracker
+        timeout-minutes: ${{ fromJSON(env.BUDGET_BACKLOG_TRACKER_MIN) }}
+        if: needs.detect-paths.outputs.backlog-tracker == 'true'
+        run: npx vitest run tests/scripts/backlog-tracker.test.mjs
+
+      # 最後一步（ci-time-budget R4）：
+      # ① 成功守門——依 config/ci-verify-local-steps.json 每一步的 if 與上面五個 filter，
+      #    算出「該跑」的步驟，`steps.<id>.outcome` 必須是 success；不該跑的必須是 skipped。
+      #    該跑卻 skipped（if 被改成恆假、前一步失敗）一律紅，不靠 job 自然結論。
+      # ② 使用率——讀本 run／attempt 的 jobs API，逐步印「實際秒數／預算／使用率」，≥80% 發
+      #    warning；讀不到就印「無法量測」並 warning，不當作 0%。它只量到此前已完成的步驟。
+      - name: 'Step outcomes and time budget report'
+        id: final-guard
+        timeout-minutes: ${{ fromJSON(env.BUDGET_FINAL_GUARD_MIN) }}
+        if: always()
+        env:
+          STEP_OUTCOMES: ${{ toJSON(steps) }}
+          GITHUB_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        # checkout 沒跑時（前面已失敗）腳本不存在：說清楚原因再紅，不要只留 `Cannot find module`
+        # （隔離 fixture run 37192951911 只印出 `cp: cannot stat`）。
+        run: |
+          if [ ! -f scripts/ci-verify-local-final.mjs ]; then
+            printf '::error::checkout 沒有跑（前面的步驟已失敗），無法依步驟結果判定；以前面那個失敗為準。\n' >&2
+            exit 1
+          fi
+          node scripts/ci-hosted-fallback.mjs bind
+          node scripts/ci-verify-local-final.mjs
+
+  # 三段之二：單元測試（要裝 Chromium，測試裡有真的瀏覽器）。
+  verify-tests:
+    needs: detect-paths
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' && !inputs.source_run || github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'ci:merge-ready') }}
+    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON(needs.detect-paths.outputs.pool || '["self-hosted","jcv-code-dev-ci"]') }}
+    # 各步預算總和 126＋3（scripts/check-ci-step-budgets.mjs 核對相等）
+    timeout-minutes: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 129 || 129 }}
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+      checks: read
+    env:
+      TZ: Asia/Taipei
+      VITEST_MAX_WORKERS: ${{ vars.CI_HOSTED_AVAILABLE != 'true' && '2' || '' }}
+      BUDGET_DETECT_GUARD_MIN: '2'
+      BUDGET_CHECKOUT_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '4' || '4' }}
+      BUDGET_SETUP_NODE_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '4' || '4' }}
+      BUDGET_RUNNER_PROFILE_MIN: '2'
+      BUDGET_NPM_CI_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '10' || '10' }}
+      BUDGET_TSCHECK_NEW_MIN: '2'
+      BUDGET_PLAYWRIGHT_INSTALL_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '10' || '10' }}
+      BUDGET_TESTS_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '90' || '90' }}
+      BUDGET_FINAL_GUARD_MIN: '2'
+      DETECT_RESULT: ${{ needs.detect-paths.result }}
+      DETECT_DASHBOARD: ${{ needs.detect-paths.outputs.dashboard }}
+      DETECT_APP_CHANGED: ${{ needs.detect-paths.outputs.app-changed }}
+      DETECT_TESTS_CHANGED: ${{ needs.detect-paths.outputs.tests-changed }}
+      DETECT_A11Y_E2E: ${{ needs.detect-paths.outputs.a11y-e2e }}
+      DETECT_BACKLOG_TRACKER: ${{ needs.detect-paths.outputs.backlog-tracker }}
+    steps:
+      - name: Refuse to pass when detect-paths did not succeed
+        id: detect-guard
+        timeout-minutes: ${{ fromJSON(env.BUDGET_DETECT_GUARD_MIN) }}
+        run: |
+          if [ "$DETECT_RESULT" != 'success' ]; then
+            printf '::error::detect-paths 的結論是 %s，不是 success。\n' "$DETECT_RESULT" >&2
+            printf '::error::這支是 ruleset 唯一 require 的 check。讓它被 skip 等於讓 GitHub\n' >&2
+            printf '::error::把「沒跑」當成「通過」（skipped required check 視為成功）。\n' >&2
+            printf '::error::常見原因：帳戶 Actions 額度／spending limit 用盡，hosted job 拿不到 runner\n' >&2
+            printf '::error::私有庫回退：先確認 CI_HOSTED_AVAILABLE 未設／false，再於同 PR branch 選 runner=self-hosted。\n' >&2
+            printf '::error::true 時此選項不會回退；公開庫禁止以關閉變數讓 PR 回到 VM。\n' >&2
+            exit 1
+          fi
+          bad=0
+          for pair in "dashboard=$DETECT_DASHBOARD" "app-changed=$DETECT_APP_CHANGED" \
+            "tests-changed=$DETECT_TESTS_CHANGED" "a11y-e2e=$DETECT_A11Y_E2E" \
+            "backlog-tracker=$DETECT_BACKLOG_TRACKER"; do
+            case "${pair#*=}" in
+              true | false) ;;
+              *)
+                printf '::error::detect-paths 的 %s 是「%s」，不是 true／false。\n' "${pair%%=*}" "${pair#*=}" >&2
+                bad=1
+                ;;
+            esac
+          done
+          exit "$bad"
+
+      - name: Checkout
+        id: checkout
+        timeout-minutes: ${{ fromJSON(env.BUDGET_CHECKOUT_MIN) }}
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+
+      - name: Setup Node.js
+        id: setup-node
+        timeout-minutes: ${{ fromJSON(env.BUDGET_SETUP_NODE_MIN) }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Bind recovery identity and report runner capacity
+        id: runner-profile
+        timeout-minutes: ${{ fromJSON(env.BUDGET_RUNNER_PROFILE_MIN) }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/ci-hosted-fallback.mjs profile
+
+      - name: Install dependencies
+        id: npm-ci
+        timeout-minutes: ${{ fromJSON(env.BUDGET_NPM_CI_MIN) }}
+        if: needs.detect-paths.outputs.dashboard == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CI_MAIN_TREE_REUSE: ${{ vars.CI_MAIN_TREE_REUSE }}
+        run: |
+          npm ci
+          node scripts/ci-reuse-pr-verification.mjs probe
+
+      # 這一步三段都要有：它印出「沿用 PR 結果」的證明，收尾那一步靠它判斷，少了會紅。檢查本身不到 1 秒。
+      - name: Check @ts-check on new src files
+        id: tscheck-new
+        timeout-minutes: ${{ fromJSON(env.BUDGET_TSCHECK_NEW_MIN) }}
+        if: needs.detect-paths.outputs.dashboard == 'true'
+        env:
+          PR_TREE_REUSE_PROOF: ${{ steps.npm-ci.outputs.proof }}
+        run: |
+          npm run check:tscheck-new
+          node scripts/ci-reuse-pr-verification.mjs report
 
       # #1126: Vitest includes real Chromium build witnesses. Install before tests,
       # including tests-only PRs; a missing browser is a failure, never a skip.
@@ -594,11 +696,146 @@ jobs:
         if: steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.tests-changed == 'true')
         run: npm run verify:local:tests
 
-      - name: 'backlog-tracker targeted contract'
-        id: backlog-tracker
-        timeout-minutes: ${{ fromJSON(env.BUDGET_BACKLOG_TRACKER_MIN) }}
-        if: needs.detect-paths.outputs.backlog-tracker == 'true'
-        run: npx vitest run tests/scripts/backlog-tracker.test.mjs
+      - name: 'Step outcomes and time budget report'
+        id: final-guard
+        timeout-minutes: ${{ fromJSON(env.BUDGET_FINAL_GUARD_MIN) }}
+        if: always()
+        env:
+          STEP_OUTCOMES: ${{ toJSON(steps) }}
+          GITHUB_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        # checkout 沒跑時（前面已失敗）腳本不存在：說清楚原因再紅，不要只留 `Cannot find module`
+        # （隔離 fixture run 37192951911 只印出 `cp: cannot stat`）。
+        run: |
+          if [ ! -f scripts/ci-verify-local-final.mjs ]; then
+            printf '::error::checkout 沒有跑（前面的步驟已失敗），無法依步驟結果判定；以前面那個失敗為準。\n' >&2
+            exit 1
+          fi
+          node scripts/ci-hosted-fallback.mjs bind
+          node scripts/ci-verify-local-final.mjs
+
+  # 三段之三：啟動測試＋瀏覽器測試＋建置（共用一台開發伺服器，不能再拆）。
+  verify-browser:
+    needs: detect-paths
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' && !inputs.source_run || github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'ci:merge-ready') }}
+    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON(needs.detect-paths.outputs.pool || '["self-hosted","jcv-code-dev-ci"]') }}
+    # 各步預算總和 161＋3（scripts/check-ci-step-budgets.mjs 核對相等）
+    timeout-minutes: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 164 || 164 }}
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+      checks: read
+    env:
+      TZ: Asia/Taipei
+      VITEST_MAX_WORKERS: ${{ vars.CI_HOSTED_AVAILABLE != 'true' && '2' || '' }}
+      BUDGET_DETECT_GUARD_MIN: '2'
+      BUDGET_CHECKOUT_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '4' || '4' }}
+      BUDGET_SETUP_NODE_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '4' || '4' }}
+      BUDGET_RUNNER_PROFILE_MIN: '2'
+      BUDGET_NPM_CI_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '10' || '10' }}
+      BUDGET_TSCHECK_NEW_MIN: '2'
+      BUDGET_LAUNCHER_SMOKE_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '26' || '26' }}
+      BUDGET_PLAYWRIGHT_INSTALL_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '10' || '10' }}
+      BUDGET_DEV_SERVER_START_MIN: '2'
+      BUDGET_A11Y_E2E_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '4' || '4' }}
+      BUDGET_HPI_E2E_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '4' || '4' }}
+      BUDGET_CHIPS_VERDICT_E2E_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '12' || '12' }}
+      BUDGET_EVIDENCE_WITNESS_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '9' || '9' }}
+      BUDGET_BUILD_MIN: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && '66' || '66' }}
+      BUDGET_DEV_SERVER_STOP_MIN: '2'
+      BUDGET_FINAL_GUARD_MIN: '2'
+      DETECT_RESULT: ${{ needs.detect-paths.result }}
+      DETECT_DASHBOARD: ${{ needs.detect-paths.outputs.dashboard }}
+      DETECT_APP_CHANGED: ${{ needs.detect-paths.outputs.app-changed }}
+      DETECT_TESTS_CHANGED: ${{ needs.detect-paths.outputs.tests-changed }}
+      DETECT_A11Y_E2E: ${{ needs.detect-paths.outputs.a11y-e2e }}
+      DETECT_BACKLOG_TRACKER: ${{ needs.detect-paths.outputs.backlog-tracker }}
+    steps:
+      - name: Refuse to pass when detect-paths did not succeed
+        id: detect-guard
+        timeout-minutes: ${{ fromJSON(env.BUDGET_DETECT_GUARD_MIN) }}
+        run: |
+          if [ "$DETECT_RESULT" != 'success' ]; then
+            printf '::error::detect-paths 的結論是 %s，不是 success。\n' "$DETECT_RESULT" >&2
+            printf '::error::這支是 ruleset 唯一 require 的 check。讓它被 skip 等於讓 GitHub\n' >&2
+            printf '::error::把「沒跑」當成「通過」（skipped required check 視為成功）。\n' >&2
+            printf '::error::常見原因：帳戶 Actions 額度／spending limit 用盡，hosted job 拿不到 runner\n' >&2
+            printf '::error::私有庫回退：先確認 CI_HOSTED_AVAILABLE 未設／false，再於同 PR branch 選 runner=self-hosted。\n' >&2
+            printf '::error::true 時此選項不會回退；公開庫禁止以關閉變數讓 PR 回到 VM。\n' >&2
+            exit 1
+          fi
+          bad=0
+          for pair in "dashboard=$DETECT_DASHBOARD" "app-changed=$DETECT_APP_CHANGED" \
+            "tests-changed=$DETECT_TESTS_CHANGED" "a11y-e2e=$DETECT_A11Y_E2E" \
+            "backlog-tracker=$DETECT_BACKLOG_TRACKER"; do
+            case "${pair#*=}" in
+              true | false) ;;
+              *)
+                printf '::error::detect-paths 的 %s 是「%s」，不是 true／false。\n' "${pair%%=*}" "${pair#*=}" >&2
+                bad=1
+                ;;
+            esac
+          done
+          exit "$bad"
+
+      - name: Checkout
+        id: checkout
+        timeout-minutes: ${{ fromJSON(env.BUDGET_CHECKOUT_MIN) }}
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+
+      - name: Setup Node.js
+        id: setup-node
+        timeout-minutes: ${{ fromJSON(env.BUDGET_SETUP_NODE_MIN) }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Bind recovery identity and report runner capacity
+        id: runner-profile
+        timeout-minutes: ${{ fromJSON(env.BUDGET_RUNNER_PROFILE_MIN) }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/ci-hosted-fallback.mjs profile
+
+      - name: Install dependencies
+        id: npm-ci
+        timeout-minutes: ${{ fromJSON(env.BUDGET_NPM_CI_MIN) }}
+        if: needs.detect-paths.outputs.dashboard == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CI_MAIN_TREE_REUSE: ${{ vars.CI_MAIN_TREE_REUSE }}
+        run: |
+          npm ci
+          node scripts/ci-reuse-pr-verification.mjs probe
+
+      - name: Check @ts-check on new src files
+        id: tscheck-new
+        timeout-minutes: ${{ fromJSON(env.BUDGET_TSCHECK_NEW_MIN) }}
+        if: needs.detect-paths.outputs.dashboard == 'true'
+        env:
+          PR_TREE_REUSE_PROOF: ${{ steps.npm-ci.outputs.proof }}
+        run: |
+          npm run check:tscheck-new
+          node scripts/ci-reuse-pr-verification.mjs report
+
+      # Same dashboard condition as the original full static chain; no path-based skip.
+      - name: 'test:launcher-smoke'
+        id: launcher-smoke
+        timeout-minutes: ${{ fromJSON(env.BUDGET_LAUNCHER_SMOKE_MIN) }}
+        if: steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.dashboard == 'true')
+        run: npm run test:launcher-smoke
+
+      - name: Install Playwright Chromium
+        id: playwright-install
+        timeout-minutes: ${{ fromJSON(env.BUDGET_PLAYWRIGHT_INSTALL_MIN) }}
+        if: steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.tests-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')
+        run: npx playwright install --with-deps chromium
 
       # PD-42：每個 job 一個 port。start 核對 listener 屬於自己後才輸出 url；用到 server 的步驟各自宣告 env。
       # 輸出是空的就落到解析不到的 .invalid——不能讓 spec 退回 3002（別的 job）或正式機。
@@ -778,12 +1015,7 @@ jobs:
           # start 被跳過（outcome=skipped）時 stop 不讀舊 state；其餘情況都要有本輪 state 才清
           START_OUTCOME: ${{ steps.dev-server-start.outcome }}
         run: node scripts/ci-dev-server.mjs stop
-      # 最後一步（ci-time-budget R4）：
-      # ① 成功守門——依 config/ci-verify-local-steps.json 每一步的 if 與上面五個 filter，
-      #    算出「該跑」的步驟，`steps.<id>.outcome` 必須是 success；不該跑的必須是 skipped。
-      #    該跑卻 skipped（if 被改成恆假、前一步失敗）一律紅，不靠 job 自然結論。
-      # ② 使用率——讀本 run／attempt 的 jobs API，逐步印「實際秒數／預算／使用率」，≥80% 發
-      #    warning；讀不到就印「無法量測」並 warning，不當作 0%。它只量到此前已完成的步驟。
+
       - name: 'Step outcomes and time budget report'
         id: final-guard
         timeout-minutes: ${{ fromJSON(env.BUDGET_FINAL_GUARD_MIN) }}
@@ -801,6 +1033,29 @@ jobs:
           fi
           node scripts/ci-hosted-fallback.mjs bind
           node scripts/ci-verify-local-final.mjs
+
+  # 總開關。名字和意思跟拆之前一樣：綠＝三段全部真的跑完而且都過。
+  # 換版（deploy/cd.json 的 required_checks）和合併都只看這個名字。
+  # 用 !cancelled()：前面任何一段失敗、被跳過、逾時，這個工作照樣會跑，然後紅。
+  # 整個 run 被取消時它的結論是 cancelled，也不是綠。不要改成 always()、success() 或拿掉。
+  verify-local:
+    needs: [detect-paths, verify-static, verify-tests, verify-browser]
+    name: ${{ (github.event_name != 'pull_request' && !inputs.source_run || github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'ci:merge-ready') && 'verify-local' || 'verify-local-deferred' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' && !inputs.source_run || github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'ci:merge-ready') }}
+    runs-on: ${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON(needs.detect-paths.outputs.pool || '["self-hosted","jcv-code-dev-ci"]') }}
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      # 只有一步、沒有 if:。needs 少寫一段（名單對不上）或任何一段不是 success（failure／cancelled／skipped）都紅。
+      - name: 'detect-paths and all three verify jobs must be success'
+        id: verify-gate
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -rn 'env.NEEDS | fromjson | to_entries[] | "\(.key)\t\(.value.result)"'
+          jq -en 'env.NEEDS | fromjson
+            | (keys == ["detect-paths", "verify-browser", "verify-static", "verify-tests"])
+              and all(.[]; .result == "success")'
 
   verify-agent-bridge:
     needs: detect-paths

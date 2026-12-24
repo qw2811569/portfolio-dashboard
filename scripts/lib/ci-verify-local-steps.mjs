@@ -8,6 +8,33 @@ import { readFileSync } from 'node:fs'
 import { REUSE_CONDITION } from '../ci-reuse-pr-verification.mjs'
 
 export const MANIFEST_PATH = 'config/ci-verify-local-steps.json'
+export const VERIFY_GATE_JOB = 'verify-local'
+export const VERIFY_SEGMENT_JOBS = Object.freeze([
+  'verify-static',
+  'verify-tests',
+  'verify-browser',
+])
+export const SHARED_STEP_IDS = Object.freeze(
+  new Set([
+    'detect-guard',
+    'checkout',
+    'setup-node',
+    'runner-profile',
+    'npm-ci',
+    'tscheck-new',
+    'playwright-install',
+    'final-guard',
+  ])
+)
+export const REQUIRED_SEGMENT_STEPS = Object.freeze([
+  'detect-guard',
+  'checkout',
+  'setup-node',
+  'runner-profile',
+  'npm-ci',
+  'tscheck-new',
+  'final-guard',
+])
 
 /** verify-local 用到的 detect-paths filter，與 ci.yml 的 DETECT_* env 一一對應 */
 export const FILTERS = Object.freeze({
@@ -42,17 +69,21 @@ export function resolveBudgetValue(raw, hosted, quoted) {
 }
 
 /** Resolve only PD-22's exact opt-in budget shape, without executing expressions.
+ * When jobName is omitted, resolves every segment job and the gate job present in the workflow.
  * @param {any} workflow
  * @param {boolean} hosted
  * @param {string} [jobName]
  */
-export function resolveBudgetLane(workflow, hosted, jobName = 'verify-local') {
+export function resolveBudgetLane(workflow, hosted, jobName = undefined) {
   const resolved = structuredClone(workflow)
-  const job = resolved?.jobs?.[jobName]
-  if (!job) return resolved
-  job['timeout-minutes'] = resolveBudgetValue(job['timeout-minutes'], hosted, false)
-  for (const key of Object.keys(job.env ?? {}))
-    if (key.startsWith('BUDGET_')) job.env[key] = resolveBudgetValue(job.env[key], hosted, true)
+  const targets = jobName ? [jobName] : [...VERIFY_SEGMENT_JOBS, VERIFY_GATE_JOB]
+  for (const name of targets) {
+    const job = resolved?.jobs?.[name]
+    if (!job) continue
+    job['timeout-minutes'] = resolveBudgetValue(job['timeout-minutes'], hosted, false)
+    for (const key of Object.keys(job.env ?? {}))
+      if (key.startsWith('BUDGET_')) job.env[key] = resolveBudgetValue(job.env[key], hosted, true)
+  }
   return resolved
 }
 
@@ -121,18 +152,44 @@ export function stepShape(/** @type {Record<string, unknown>} */ step) {
 }
 
 /**
- * @typedef {{ id: string, name: string, if: string | null, sha256: string }} ManifestStep
- * @typedef {{ job: string, reserveMinutes: number, steps: ManifestStep[] }} Manifest
+ * @typedef {{ id: string, name: string, if: string | null, sha256: string, jobs?: string[] }} ManifestStep
+ * @typedef {{ job: string, jobs?: string[], reserveMinutes: number, steps: ManifestStep[] }} Manifest
  */
+
+/** @param {Manifest} manifest */
+export const manifestJobs = (manifest) =>
+  Array.isArray(manifest?.jobs) ? manifest.jobs : [manifest.job]
+
+/**
+ * 選出指定 job 的步驟清單（相容舊單 job 清單）。
+ * @param {Manifest} manifest
+ * @param {string} jobName
+ * @returns {ManifestStep[]}
+ */
+export function stepsForJob(manifest, jobName) {
+  if (Array.isArray(manifest?.jobs)) {
+    if (!manifest.jobs.includes(jobName))
+      throw new Error(`manifest 沒有宣告 job「${jobName}」`)
+    return manifest.steps.filter((step) => Array.isArray(step.jobs) && step.jobs.includes(jobName))
+  }
+  if (manifest?.job !== jobName) throw new Error(`manifest job 是「${manifest?.job}」，不是「${jobName}」`)
+  return manifest.steps
+}
 
 /** @returns {Manifest} */
 export function readManifest(path = MANIFEST_PATH) {
   const manifest = JSON.parse(readFileSync(path, 'utf8'))
-  if (manifest?.job !== 'verify-local') throw new Error(`${path}: job 必須是 verify-local`)
+  if (manifest?.job !== VERIFY_GATE_JOB) throw new Error(`${path}: job 必須是 ${VERIFY_GATE_JOB}`)
   if (!Number.isInteger(manifest.reserveMinutes) || manifest.reserveMinutes < 1)
     throw new Error(`${path}: reserveMinutes 必須是正整數`)
   if (!Array.isArray(manifest.steps) || manifest.steps.length === 0)
     throw new Error(`${path}: steps 是空的`)
+  if (
+    !Array.isArray(manifest.jobs) ||
+    manifest.jobs.length !== VERIFY_SEGMENT_JOBS.length ||
+    !VERIFY_SEGMENT_JOBS.every((name, i) => manifest.jobs[i] === name)
+  )
+    throw new Error(`${path}: jobs 必須恰為 ${JSON.stringify(VERIFY_SEGMENT_JOBS)}`)
   for (const key of /** @type {const} */ (['id', 'name'])) {
     const values = manifest.steps.map((/** @type {any} */ step) => step?.[key])
     const dup = values.find((v, i) => values.indexOf(v) !== i)
@@ -148,7 +205,22 @@ export function readManifest(path = MANIFEST_PATH) {
       throw new Error(`${path}: 步驟格式不符：${JSON.stringify(step)}`)
     if (step.if !== null && typeof step.if !== 'string')
       throw new Error(`${path}: ${step.id} 的 if 必須是字串或 null`)
+    if (
+      !Array.isArray(step.jobs) ||
+      step.jobs.length === 0 ||
+      step.jobs.some((/** @type {unknown} */ j) => typeof j !== 'string' || !manifest.jobs.includes(j))
+    )
+      throw new Error(`${path}: 步驟 ${step.id} 的 jobs 必須是 ${JSON.stringify(manifest.jobs)} 的非空子集合`)
+    if (new Set(step.jobs).size !== step.jobs.length)
+      throw new Error(`${path}: 步驟 ${step.id} 的 jobs 有重複`)
+    if (step.jobs.length > 1 && !SHARED_STEP_IDS.has(step.id))
+      throw new Error(`${path}: 步驟 ${step.id} 不在共用白名單，只能屬於一個 job`)
     parseCondition(step.if)
+  }
+  for (const requiredId of REQUIRED_SEGMENT_STEPS) {
+    const found = manifest.steps.find((/** @type {any} */ step) => step.id === requiredId)
+    if (!found || !VERIFY_SEGMENT_JOBS.every((j) => found.jobs.includes(j)))
+      throw new Error(`${path}: 共用步驟 ${requiredId} 必須出現在所有分段 job`)
   }
   return manifest
 }

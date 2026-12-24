@@ -288,54 +288,68 @@ const CI = '.github/workflows/ci.yml'
 const README = '.github/README-workflows.md'
 const BEGIN = '<!-- ci-contract:begin -->'
 const END = '<!-- ci-contract:end -->'
+export const VERIFY_SEGMENT_JOBS = Object.freeze([
+  'verify-static',
+  'verify-tests',
+  'verify-browser',
+])
+
+function targetVerifyJobNames(doc) {
+  const jobs = doc?.jobs ?? {}
+  if (VERIFY_SEGMENT_JOBS.some((name) => Object.hasOwn(jobs, name))) {
+    for (const name of [...VERIFY_SEGMENT_JOBS, 'verify-local']) {
+      if (!Object.hasOwn(jobs, name)) throw new Error(`${CI}: 找不到 ${name} job`)
+    }
+    return [...VERIFY_SEGMENT_JOBS, 'verify-local']
+  }
+  if (!jobs['verify-local']) throw new Error(`${CI}: 找不到 verify-local job`)
+  return ['verify-local']
+}
 
 /**
- * 從 ci.yml 抓 verify-local job 底下的 `npm run verify:local*` step。
+ * 從 ci.yml 抓 verify-local（或拆成三段後的 verify-static / verify-tests / verify-browser / verify-local）底下的 `npm run verify:local*` step。
  * @returns {{command: string, if: string|null, continueOnErrorRisk: 'on'|'off'|'unknown'}[]}
  */
 export function ciVerifySteps(yamlText) {
   const doc = YAML.parse(yamlText)
-  const job = doc?.jobs?.['verify-local']
-  if (!job) throw new Error(`${CI}: 找不到 verify-local job`)
-  const jobIf = job.if === undefined || job.if === null ? null : String(job.if).trim()
+  const names = targetVerifyJobNames(doc)
   const steps = []
-  // 2026-08-27 Codex R14：job 層的 `continue-on-error` 原本沒讀，
-  // 只讀 step 層。job 層設 true，底下每個 step 都永遠綠。
-  const jobRisk = classifyContinueOnError(job['continue-on-error'])
-  // 吞錯模型建立在 `set -e` 上（見檔頭）。shell 的解析順序跟 Actions 一致：
-  // step > job defaults > workflow defaults。
-  const defaultShell = job?.defaults?.run?.shell ?? doc?.defaults?.run?.shell
+  for (const jobName of names) {
+    const job = doc.jobs[jobName]
+    const jobIf = job.if === undefined || job.if === null ? null : String(job.if).trim()
+    // 2026-08-27 Codex R14：job 層的 `continue-on-error` 原本沒讀，
+    // 只讀 step 層。job 層設 true，底下每個 step 都永遠綠。
+    const jobRisk = classifyContinueOnError(job['continue-on-error'])
+    // 吞錯模型建立在 `set -e` 上（見檔頭）。shell 的解析順序跟 Actions 一致：
+    // step > job defaults > workflow defaults。
+    const defaultShell = job?.defaults?.run?.shell ?? doc?.defaults?.run?.shell
 
-  for (const step of job.steps || []) {
-    const stepRisk = classifyContinueOnError(step?.['continue-on-error'])
-    // job 層與 step 層合併：任一 `on` 就 `on`，否則任一 `unknown` 就 `unknown`。
-    // 2026-08-28 R15b：上一版把合併抽成 `mergeRisk(a, b)` 並且只在
-    // `stepRisk !== 'off'` 的分支呼叫，於是它的 `'off'` 與 `b === 'unknown'`
-    // 兩條分支**永遠走不到**——三種 mutation 全綠的死碼。攤平之後每一格都有人走。
-    const risk =
-      jobRisk === 'on' || stepRisk === 'on'
-        ? 'on'
-        : jobRisk === 'unknown' || stepRisk === 'unknown'
-          ? 'unknown'
-          : 'off'
-    // 訊息要能指出「是誰寫的哪個值」——不然使用者看到「我看不懂」卻不知道去改哪一層。
-    const riskWhere = stepRisk === 'off' ? 'job' : 'step'
-    const riskRaw = riskWhere === 'job' ? job['continue-on-error'] : step['continue-on-error']
-    const shell = step?.shell ?? defaultShell
+    for (const step of job.steps || []) {
+      const stepRisk = classifyContinueOnError(step?.['continue-on-error'])
+      const risk =
+        jobRisk === 'on' || stepRisk === 'on'
+          ? 'on'
+          : jobRisk === 'unknown' || stepRisk === 'unknown'
+            ? 'unknown'
+            : 'off'
+      const riskWhere = stepRisk === 'off' ? 'job' : 'step'
+      const riskRaw = riskWhere === 'job' ? job['continue-on-error'] : step['continue-on-error']
+      const shell = step?.shell ?? defaultShell
 
-    const rawRun = String(step?.run ?? '')
-    for (const found of runVerifyCommands(rawRun)) {
-      steps.push({
-        command: found.command,
-        if: step.if === undefined || step.if === null ? null : String(step.if).trim(),
-        jobIf,
-        continueOnErrorRisk: risk,
-        continueOnErrorRaw: String(riskRaw ?? '').trim(),
-        continueOnErrorWhere: riskWhere,
-        shell: shell === undefined || shell === null ? null : String(shell).trim(),
-        swallowed: found.swallowed,
-        raw: found.raw,
-      })
+      const rawRun = String(step?.run ?? '')
+      for (const found of runVerifyCommands(rawRun)) {
+        steps.push({
+          command: found.command,
+          if: step.if === undefined || step.if === null ? null : String(step.if).trim(),
+          jobIf,
+          continueOnErrorRisk: risk,
+          continueOnErrorRaw: String(riskRaw ?? '').trim(),
+          continueOnErrorWhere: riskWhere,
+          shell: shell === undefined || shell === null ? null : String(shell).trim(),
+          swallowed: found.swallowed,
+          raw: found.raw,
+        })
+      }
     }
   }
   return steps
@@ -1103,51 +1117,52 @@ export function runVerifyCommands(runText) {
  * 兩條 filter 是刻意的：沒有它們，`if:` 條件、YAML 註解、散文都會被算成「殘留」。
  */
 export function unparsedVerifyLines(yamlText, parsedSteps) {
-  // 縮排不寫死。原本是 `indexOf('\n  verify-local:')`，剛好兩格才找得到；
-  // 縮排一變（或 job 改名）就回空陣列——**fail-closed 的殘留掃描自己 fail-open**，
-  // 而且是最安靜的那種：它會回報「沒有殘留」。
-  const m = /^([ \t]*)verify-local:[ \t]*$/mu.exec(yamlText)
-  if (!m) {
-    throw new Error(
-      `${CI}: 找不到 verify-local job。這支 gate 靠它定位掃描範圍，` +
-        '找不到就不能假裝「沒有殘留」——那是把漏檢報成通過。'
-    )
-  }
-  const indent = m[1].length
-  const start = m.index
-  const rest = yamlText.slice(start)
-  // 下一個同層 job：同樣縮排、行首、非本行
-  const nextJob = rest.slice(1).search(new RegExp(`\\n {${indent}}[a-z][\\w-]*:[ \\t]*\\n`, 'u'))
-  const block = nextJob > 0 ? rest.slice(0, nextJob + 1) : rest
+  const hasSegments = VERIFY_SEGMENT_JOBS.some((name) =>
+    new RegExp(`^[ \\t]*${name}:[ \\t]*$`, 'mu').test(yamlText)
+  )
+  const targetNames = hasSegments ? [...VERIFY_SEGMENT_JOBS, 'verify-local'] : ['verify-local']
   const seen = new Set(parsedSteps.map((s) => s.command))
-  // heredoc 內文是資料不是命令（見檔頭）。YAML block scalar 把縮排剝掉之後，內文行跟
-  // 真命令長得一模一樣，殘留掃描不排掉的話，「內文裡提到某個 verify:local」的合法
-  // workflow 會被報成「有一行沒被解析成 step」——而那一行本來就不該是 step。
-  // 解不出 YAML 就不排除：寧可多報，也不要讓這條 fail-closed 的掃描自己 fail-open。
   const heredocLines = new Set()
   try {
-    for (const st of YAML.parse(yamlText)?.jobs?.['verify-local']?.steps ?? []) {
-      if (typeof st?.run !== 'string') continue
-      for (const l of heredocBodyLines(st.run)) heredocLines.add(l)
+    const doc = YAML.parse(yamlText)
+    for (const name of targetNames) {
+      for (const st of doc?.jobs?.[name]?.steps ?? []) {
+        if (typeof st?.run !== 'string') continue
+        for (const l of heredocBodyLines(st.run)) heredocLines.add(l)
+      }
     }
   } catch {
     /* 這支的職責是掃殘留，不是驗 YAML；解析失敗由 ciVerifySteps 那邊報 */
   }
   const leftovers = []
-  for (const line of block.split('\n')) {
-    const m =
-      /\b(?:npm run (?:verify:local[\w:-]*|test:launcher-smoke)|node scripts\/ci-static-without-launcher\.mjs)/u.exec(
-        line
+  for (const jobName of targetNames) {
+    const m = new RegExp(`^([ \\t]*)${jobName}:[ \\t]*$`, 'mu').exec(yamlText)
+    if (!m) {
+      throw new Error(
+        `${CI}: 找不到 ${jobName} job。這支 gate 靠它定位掃描範圍，` +
+          '找不到就不能假裝「沒有殘留」——那是把漏檢報成通過。'
       )
-    if (!m) continue
-    if (
-      !/^\s*(?:-\s*)?run:/u.test(line) &&
-      !/^\s{8,}(?:npm run|node scripts\/ci-static-without-launcher\.mjs)/u.test(line)
-    )
-      continue
-    if (seen.has(m[0])) continue
-    if (heredocLines.has(line.trim())) continue
-    leftovers.push(line.trim())
+    }
+    const indent = m[1].length
+    const start = m.index
+    const rest = yamlText.slice(start)
+    const nextJob = rest.slice(1).search(new RegExp(`\\n {${indent}}[a-z][\\w-]*:[ \\t]*\\n`, 'u'))
+    const block = nextJob > 0 ? rest.slice(0, nextJob + 1) : rest
+    for (const line of block.split('\n')) {
+      const hit =
+        /\b(?:npm run (?:verify:local[\w:-]*|test:launcher-smoke)|node scripts\/ci-static-without-launcher\.mjs)/u.exec(
+          line
+        )
+      if (!hit) continue
+      if (
+        !/^\s*(?:-\s*)?run:/u.test(line) &&
+        !/^\s{8,}(?:npm run|node scripts\/ci-static-without-launcher\.mjs)/u.test(line)
+      )
+        continue
+      if (seen.has(hit[0])) continue
+      if (heredocLines.has(line.trim())) continue
+      leftovers.push(line.trim())
+    }
   }
   return leftovers
 }

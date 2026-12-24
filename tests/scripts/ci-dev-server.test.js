@@ -770,7 +770,7 @@ it.skipIf(process.platform !== 'linux')(
 
 describe('PD-42：用到 dev server 的步驟都跟著 start 輸出的網址', () => {
   const read = (/** @type {string} */ file) => fs.readFileSync(path.resolve(file), 'utf8')
-  const { steps } = YAML.parse(read('.github/workflows/ci.yml')).jobs['verify-local']
+  const { steps } = YAML.parse(read('.github/workflows/ci.yml')).jobs['verify-browser']
   const { scripts } = JSON.parse(read('package.json'))
   const at = (/** @type {string} */ id) =>
     steps.findIndex((/** @type {any} */ step) => step.id === id)

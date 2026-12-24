@@ -120,6 +120,30 @@ describe('ciVerifySteps', () => {
     expect(() => ciVerifySteps('jobs:\n  other:\n')).toThrow(/verify-local/u)
   })
 
+  it('拆成三段時缺任一段就丟錯，且會抓各段 swallow / continue-on-error', () => {
+    expect(() =>
+      ciVerifySteps('jobs:\n  verify-static:\n    steps: []\n  verify-local:\n    steps: []\n')
+    ).toThrow(/找不到 verify-tests job/u)
+    const split = [
+      'jobs:',
+      '  verify-static:',
+      '    steps:',
+      '      - run: node scripts/ci-static-without-launcher.mjs',
+      '  verify-tests:',
+      '    steps:',
+      '      - run: npm run verify:local:tests || true',
+      '  verify-browser:',
+      '    steps:',
+      '      - run: npm run test:launcher-smoke',
+      '  verify-local:',
+      '    steps: []',
+    ].join('\n')
+    expect(ciVerifySteps(split).some((s) => s.swallowed)).toBe(true)
+    expect(unparsedVerifyLines(split + '\n      - run: npm run verify:local:build\n', ciVerifySteps(split))).toEqual([
+      '- run: npm run verify:local:build',
+    ])
+  })
+
   // 2026-08-27 Codex R14 的三個反例。前兩個讓整個 step 隱形或永遠綠，
   // 第三個讓底下每個 step 都永遠綠。
   const BS = String.fromCharCode(92) // 真的反斜線，避開多層跳脫

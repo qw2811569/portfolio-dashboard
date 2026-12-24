@@ -37,6 +37,7 @@ import { budgetKey, resolveBudgetLane } from './lib/ci-verify-local-steps.mjs'
 const GH = process.env.GH_BIN || '/opt/homebrew/bin/gh'
 const REPOSITORY = process.env.GITHUB_REPOSITORY || 'qw2811569/portfolio-dashboard'
 const WARN_AT = 0.8
+export const DEFAULT_JOBS = Object.freeze(['verify-static', 'verify-tests', 'verify-browser'])
 
 /** @typedef {(path: string) => any} Api  repo 內的 REST 路徑（不含 `repos/<owner>/<repo>/`）→ JSON */
 
@@ -105,7 +106,16 @@ export function budgetsAt(api, headSha, workflowPath, manifestPath, jobName, obs
     )
     if (dup !== undefined) throw new Error(`步驟宣告的 ${key}「${dup}」重複——按名稱綁預算會綁錯`)
   }
-  for (const step of manifest.steps ?? []) {
+  const declaredSteps = Array.isArray(manifest.jobs)
+    ? (() => {
+        if (!manifest.jobs.includes(jobName))
+          throw new Error(`manifest 沒有宣告 job ${jobName}`)
+        return (manifest.steps ?? []).filter(
+          (/** @type {any} */ step) => Array.isArray(step?.jobs) && step.jobs.includes(jobName)
+        )
+      })()
+    : (manifest.steps ?? [])
+  for (const step of declaredSteps) {
     const budget = Number(env[budgetKey(step.id)])
     if (!Number.isInteger(budget) || budget < 1)
       throw new Error(`${step.id} 的預算 ${budgetKey(step.id)} 不是正整數`)
@@ -149,9 +159,10 @@ export function readbackRun(api, runId, options = {}) {
     manifestPath = 'config/ci-verify-local-steps.json',
     jobName = 'verify-local',
   } = options
-  /** @type {{ runId: number, attempt: number | null, headSha: string | null, rows: any[], job: any, unmeasurable: string | null }} */
+  /** @type {{ runId: number, jobName: string, attempt: number | null, headSha: string | null, rows: any[], job: any, unmeasurable: string | null }} */
   const base = {
     runId: Number(runId),
+    jobName,
     attempt: null,
     headSha: null,
     rows: [],
@@ -246,6 +257,17 @@ export function readbackRun(api, runId, options = {}) {
   }
 }
 
+/**
+ * 讀回同一個 run 的多個分段 job（預設三段）。
+ * @param {Api} api
+ * @param {string | number} runId
+ * @param {{ attempt?: number, workflowPath?: string, manifestPath?: string, jobNames?: readonly string[] }} [options]
+ */
+export function readbackRunJobs(api, runId, options = {}) {
+  const { jobNames = DEFAULT_JOBS, ...rest } = options
+  return jobNames.map((jobName) => readbackRun(api, runId, { ...rest, jobName }))
+}
+
 /** 0／1／2，見檔頭 */
 export function exitCode(/** @type {ReturnType<typeof readbackRun>[]} */ results) {
   if (results.length === 0 || results.some((r) => r.unmeasurable)) return 2
@@ -254,7 +276,7 @@ export function exitCode(/** @type {ReturnType<typeof readbackRun>[]} */ results
 }
 
 export function format(/** @type {ReturnType<typeof readbackRun>} */ result) {
-  const head = `run ${result.runId} attempt ${result.attempt ?? '?'} head ${String(result.headSha ?? '?').slice(0, 8)}`
+  const head = `run ${result.runId} attempt ${result.attempt ?? '?'} head ${String(result.headSha ?? '?').slice(0, 8)}${result.jobName ? ` (${result.jobName})` : ''}`
   if (result.unmeasurable) return [`${head}：量不到——${result.unmeasurable}`]
   const pct = (/** @type {number | null} */ u) => (u === null ? '' : `${(u * 100).toFixed(0)}%`)
   const mark = (/** @type {string | null} */ l) =>
@@ -305,19 +327,21 @@ function main() {
     console.error('用法：--run <id> [--attempt N] 或 --recent N（見檔頭）')
     process.exit(2)
   }
-  const results = runIds.map((id) =>
-    readbackRun(ghApi, id, {
+  const results = runIds.flatMap((id) => {
+    const common = {
       ...(options.attempt === undefined ? {} : { attempt: options.attempt }),
       ...(options.workflowPath ? { workflowPath: options.workflowPath } : {}),
       ...(options.manifestPath ? { manifestPath: options.manifestPath } : {}),
-      ...(options.jobName ? { jobName: options.jobName } : {}),
-    })
-  )
+    }
+    return options.jobName
+      ? [readbackRun(ghApi, id, { ...common, jobName: options.jobName })]
+      : readbackRunJobs(ghApi, id, common)
+  })
   if (options.json) console.log(JSON.stringify(results, null, 2))
   else for (const result of results) for (const line of format(result)) console.log(line)
   const code = exitCode(results)
   console.log(
-    `[ci-step-budget-readback] ${results.length} 個 run · ${code === 0 ? 'OK，都在 80% 內' : code === 1 ? '有步驟或 job ≥80%' : '有量不到的 run'}`
+    `[ci-step-budget-readback] ${results.length} 個 job 結果 · ${code === 0 ? 'OK，都在 80% 內' : code === 1 ? '有步驟或 job ≥80%' : '有量不到的 job'}`
   )
   process.exit(code)
 }

@@ -92,7 +92,7 @@ describe('Vitest shadow full-suite provenance', () => {
     [
       'a checkout of another ref',
       (y) =>
-        y.replace(
+        y.replaceAll(
           'github.event.pull_request.head.sha || github.sha }}\n\n      - name: Setup',
           'github.sha }}\n\n      - name: Setup'
         ),
@@ -105,7 +105,7 @@ describe('Vitest shadow full-suite provenance', () => {
 
   const run = { id: 7, run_attempt: 2, head_sha: 'a'.repeat(40) }
   const job = (over = {}, step = {}) => ({
-    name: 'verify-local',
+    name: 'verify-tests',
     run_id: 7,
     run_attempt: 2,
     head_sha: 'a'.repeat(40),
@@ -115,9 +115,10 @@ describe('Vitest shadow full-suite provenance', () => {
   })
   const inv = (...jobs) => ({ total_count: jobs.length, jobs })
 
-  it('accepts only one completed verify-local attempt with a finished full-suite step', () => {
+  it('accepts only one completed verify-tests attempt with a finished full-suite step', () => {
     expect(judgeSourceJobs(run, inv(job()))).toEqual({ measured: true, conclusion: 'failure' })
     for (const bad of [
+      inv(job({ name: 'verify-local' })),
       inv(job({ run_attempt: 1 })),
       inv(job({ head_sha: 'b'.repeat(40) })),
       inv(job({}, { conclusion: 'skipped' })),
@@ -193,7 +194,7 @@ export async function createVitest() {
     const source = join(root, 'source.json')
     const sourceRun = { id: 7, run_attempt: 2, head_sha: headSha }
     const sourceJob = {
-      name: 'verify-local',
+      name: 'verify-tests',
       run_id: 7,
       run_attempt: 2,
       head_sha: headSha,
@@ -273,7 +274,7 @@ export async function createVitest() {
   it.each([
     ['the same step name runs a different command', { base: notFull }],
     [
-      'main changed the verify-local job after the fork',
+      'main changed the verify-tests job after the fork',
       {
         mainAfter: { [CI]: realCi.replace(fullRun, fullRun + '        # changed\n') },
       },
@@ -378,7 +379,7 @@ exec "$REAL_GIT" "$@"
     const source = join(root, 'source.json')
     const run = { id: 7, run_attempt: 2, head_sha: head }
     const job = {
-      name: 'verify-local',
+      name: 'verify-tests',
       run_id: 7,
       run_attempt: 2,
       head_sha: head,
@@ -407,7 +408,7 @@ exec "$REAL_GIT" "$@"
     return { receipt: JSON.parse(stdout), next: readFileSync(output, 'utf8').trim() }
   }
 
-  it('keeps a complete non-empty history with an unchanged verify-local job measured', () => {
+  it('keeps a complete non-empty history with an unchanged verify-tests job measured', () => {
     const fx = setup()
     expect(
       git(fx.repo, 'log', '--format=%H', `${fx.mergeBase}..${fx.trusted}`, '--', CI).split('\n')

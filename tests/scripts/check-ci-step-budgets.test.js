@@ -24,10 +24,18 @@ const RAW_CI = readFileSync('.github/workflows/ci.yml', 'utf8')
 const CI = YAML.stringify(resolveBudgetLane(YAML.parse(RAW_CI), false))
 const MANIFEST = readManifest()
 
+const ownerJob = (/** @type {string} */ id, manifest = MANIFEST) => {
+  const step = manifest.steps.find((s) => s.id === id)
+  return step?.jobs?.[0] ?? 'verify-static'
+}
+
 /** 解析真的 ci.yml、改一處、再序列化——gate 讀的是解析後的值，排版不影響 */
-function mutate(/** @type {(workflow: any, job: any) => void} */ edit) {
+function mutate(
+  /** @type {(workflow: any, job: any) => void} */ edit,
+  jobName = 'verify-static'
+) {
   const workflow = YAML.parse(CI)
-  edit(workflow, workflow.jobs['verify-local'])
+  edit(workflow, workflow.jobs[jobName])
   return YAML.stringify(workflow)
 }
 const stepById = (/** @type {any} */ job, /** @type {string} */ id) =>
@@ -36,10 +44,15 @@ const problemsOf = (/** @type {string} */ yamlText, manifest = MANIFEST) =>
   checkStepBudgets(yamlText, manifest).problems
 
 describe('check-ci-step-budgets：真的 ci.yml', () => {
-  it('23 步、預算總和 357、job 上限 360，沒有問題', () => {
-    const { problems, summary } = checkStepBudgets(CI, MANIFEST)
+  it('三段 13/9/16 步（共 23 個唯一聲明步）、總和 132/126/161、上限 135/129/164，沒有問題', () => {
+    const { problems, jobs, summary } = checkStepBudgets(CI, MANIFEST)
     expect(problems).toEqual([])
-    expect(summary).toEqual({ steps: 23, sum: 357, cap: 360 })
+    expect(summary.steps).toBe(23)
+    expect(jobs).toEqual({
+      'verify-static': { steps: 13, sum: 132, cap: 135 },
+      'verify-tests': { steps: 9, sum: 126, cap: 129 },
+      'verify-browser': { steps: 16, sum: 161, cap: 164 },
+    })
   })
 })
 
@@ -54,17 +67,17 @@ describe('#1126 Chromium prerequisite contract', () => {
         job.steps.splice(job.steps.indexOf(install), 1)
         job.steps.splice(job.steps.findIndex((step) => step.id === 'tests') + 1, 0, install)
       }
-    })
+    }, 'verify-tests')
     expect(problemsOf(text).length).toBeGreaterThan(0)
   })
 })
 
 describe('check-ci-step-budgets：job 上限由步驟預算推導', () => {
   it.each([
-    ['只調高 job 上限', 361],
-    ['調低 job 上限', 359],
-    ['上限寫成字串', '360'],
-    ['上限改成 expression', '${{ 360 }}'],
+    ['只調高 job 上限', 136],
+    ['調低 job 上限', 134],
+    ['上限寫成字串', '135'],
+    ['上限改成 expression', '${{ 135 }}'],
   ])('%s → 紅', (_label, cap) => {
     const text = mutate((_w, job) => {
       job['timeout-minutes'] = cap
@@ -72,7 +85,7 @@ describe('check-ci-step-budgets：job 上限由步驟預算推導', () => {
     expect(problemsOf(text).join('\n')).toContain(
       typeof cap === 'string' && cap.includes('${{')
         ? 'unsupported hosted budget expression'
-        : '必須等於步驟預算總和 357 ＋ reserve 3 ＝ 360'
+        : '必須等於步驟預算總和 132 ＋ reserve 3 ＝ 135'
     )
   })
 
@@ -80,13 +93,13 @@ describe('check-ci-step-budgets：job 上限由步驟預算推導', () => {
     const text = mutate((_w, job) => {
       job.env.BUDGET_STATIC_MIN = '97'
     })
-    expect(problemsOf(text).join('\n')).toContain('步驟預算總和 358 ＋ reserve 3 ＝ 361')
+    expect(problemsOf(text).join('\n')).toContain('步驟預算總和 133 ＋ reserve 3 ＝ 136')
   })
 
   it('某一步預算與 job 上限一起調低且仍相等 → 綠', () => {
     const text = mutate((_w, job) => {
       job.env.BUDGET_STATIC_MIN = '95'
-      job['timeout-minutes'] = 359
+      job['timeout-minutes'] = 134
     })
     expect(problemsOf(text)).toEqual([])
   })
@@ -106,7 +119,7 @@ describe('check-ci-step-budgets：每一步的預算', () => {
   it('某一步沒有 timeout-minutes → 紅', () => {
     const text = mutate((_w, job) => {
       delete stepById(job, 'tests')['timeout-minutes']
-    })
+    }, 'verify-tests')
     expect(problemsOf(text).join('\n')).toContain(
       'verify:local:tests (vitest)」 的 timeout-minutes 必須是'
     )
@@ -136,7 +149,7 @@ describe('check-ci-step-budgets：每一步的預算', () => {
   it('步驟 env 重新定義預算 → 紅', () => {
     const text = mutate((_w, job) => {
       stepById(job, 'tests').env = { BUDGET_TESTS_MIN: '300' }
-    })
+    }, 'verify-tests')
     expect(problemsOf(text).join('\n')).toContain('在步驟 env 重新定義 BUDGET_TESTS_MIN')
   })
 
@@ -152,7 +165,7 @@ describe('check-ci-step-budgets：continue-on-error 會把 timeout 變綠', () =
   it.each([[true], [false], ['${{ true }}']])('步驟 continue-on-error: %j → 紅', (value) => {
     const text = mutate((_w, job) => {
       stepById(job, 'build')['continue-on-error'] = value
-    })
+    }, 'verify-browser')
     expect(problemsOf(text).join('\n')).toContain('有 continue-on-error')
   })
 
@@ -168,14 +181,14 @@ describe('check-ci-step-budgets：步驟內容與宣告一致', () => {
   it('run 尾巴加 || true → 紅（內容變了）', () => {
     const text = mutate((_w, job) => {
       stepById(job, 'tests').run = 'npm run verify:local:tests || true'
-    })
+    }, 'verify-tests')
     expect(problemsOf(text).join('\n')).toContain('（tests）的內容與宣告不同')
   })
 
   it('if 改成恆假 → 紅（與宣告不同，且形狀認不得）', () => {
     const text = mutate((_w, job) => {
       stepById(job, 'tests').if = '${{ false }}'
-    })
+    }, 'verify-tests')
     const all = problemsOf(text).join('\n')
     expect(all).toContain('（tests）的 if 是 "${{ false }}"')
     expect(all).toContain('認不得的 if 形狀')
@@ -185,8 +198,8 @@ describe('check-ci-step-budgets：步驟內容與宣告一致', () => {
     const text = mutate((_w, job) => {
       const i = job.steps.findIndex((/** @type {any} */ s) => s.id === 'static')
       ;[job.steps[i], job.steps[i + 1]] = [job.steps[i + 1], job.steps[i]]
-    })
-    expect(problemsOf(text).join('\n')).toContain('是 "launcher-smoke"，宣告是 "static"')
+    }, 'verify-static')
+    expect(problemsOf(text).join('\n')).toContain('是 "backlog-tracker"，宣告是 "static"')
   })
 
   it('多一步沒宣告 → 紅', () => {
@@ -198,22 +211,22 @@ describe('check-ci-step-budgets：步驟內容與宣告一致', () => {
         'timeout-minutes': '${{ fromJSON(env.BUDGET_EXTRA_MIN) }}',
       })
       job.env.BUDGET_EXTRA_MIN = '2'
-      job['timeout-minutes'] = 139
+      job['timeout-minutes'] = 137
     })
     expect(problemsOf(text).join('\n')).toContain(
-      '有 24 步，config/ci-verify-local-steps.json 宣告 23 步'
+      'verify-static 有 14 步，config/ci-verify-local-steps.json 宣告 13 步'
     )
   })
 
   // Codex R8 F8：同名步驟讓按名稱綁定的預算綁錯
   it('兩步同名（宣告一起改）→ 紅', () => {
     const { text, manifest } = coChange('tscheck-new', (step) => {
-      step.name = "'verify:local:tests (vitest)'".slice(1, -1)
+      step.name = 'verify:local:static (lint + typecheck + checks)'
     })
     manifest.steps.find((s) => s.id === 'tscheck-new').name =
-      'verify:local:tests (vitest)-declared-copy'
+      'verify:local:static (lint + typecheck + checks)-declared-copy'
     expect(problemsOf(text, manifest).join('\n')).toContain(
-      '步驟名稱「verify:local:tests (vitest)」出現不只一次'
+      '步驟名稱「verify:local:static (lint + typecheck + checks)」出現不只一次'
     )
   })
 
@@ -238,15 +251,20 @@ function negateA11yGuard(/** @type {string} */ run) {
 
 function coChange(/** @type {string} */ id, /** @type {(step: any) => void} */ edit) {
   const workflow = YAML.parse(CI)
-  const step = workflow.jobs['verify-local'].steps.find((/** @type {any} */ s) => s.id === id)
-  const before = stepShape(step)
-  edit(step)
-  // R10：負控的 regex 沒對上時 edit 什麼都沒改，測試照樣綠——那不是攔住，是沒測
-  if (stepShape(step) === before) throw new Error(`coChange(${id})：edit 沒有改到步驟`)
   const manifest = structuredClone(MANIFEST)
   const declared = manifest.steps.find((s) => s.id === id)
   if (!declared) throw new Error(`no ${id}`)
-  declared.sha256 = stepShape(step)
+  const jobName = ownerJob(id, manifest)
+  const targetJobs = declared.jobs ?? [jobName]
+  let shape = ''
+  for (const jn of targetJobs) {
+    const step = workflow.jobs[jn].steps.find((/** @type {any} */ s) => s.id === id)
+    const before = stepShape(step)
+    edit(step)
+    if (stepShape(step) === before) throw new Error(`coChange(${id})：edit 沒有改到步驟`)
+    shape = stepShape(step)
+  }
+  declared.sha256 = shape
   return { text: YAML.stringify(workflow), manifest }
 }
 
@@ -493,7 +511,7 @@ describe('check-ci-step-budgets：shell 政策寫在 gate，連宣告一起改�
 describe('a11y evidence guard 的雙輸入見證（R18 F17）', () => {
   const ZERO = JSON.stringify({ suites: [] })
   const ONE = JSON.stringify({ suites: [{ specs: [{ tests: [{ status: 'expected' }] }] }] })
-  const realRun = () => stepById(YAML.parse(CI).jobs['verify-local'], 'a11y-e2e').run
+  const realRun = () => stepById(YAML.parse(CI).jobs['verify-browser'], 'a11y-e2e').run
   let dir = ''
   afterEach(() => {
     if (dir) rmSync(dir, { recursive: true, force: true })
@@ -695,17 +713,21 @@ describe('readManifest', () => {
 
 it('OVERLAY browser gate shares the declared build budget and sealed runner step', () => {
   const workflow = YAML.parse(readFileSync('.github/workflows/ci.yml', 'utf8'))
-  const step = workflow.jobs['verify-local'].steps.find((candidate) => candidate.id === 'build')
+  const step = workflow.jobs['verify-browser'].steps.find((candidate) => candidate.id === 'build')
   expect(step.run).toBe('npm run verify:local:build')
   expect(step.name).toContain('overlay')
 })
 
 describe('PD-35 matched budget lanes preserve the original guards', () => {
-  it('checks both real lanes with the same reviewed six-hour cap', () => {
+  it('checks both real lanes across all three segments', () => {
     const result = checkStepBudgets(RAW_CI, MANIFEST)
     expect(result.problems).toEqual([])
-    expect(result.summary).toEqual({ steps: 23, sum: 357, cap: 360 })
-    expect(result.hostedSummary).toEqual({ steps: 23, sum: 357, cap: 360 })
+    expect(result.jobs).toEqual({
+      'verify-static': { steps: 13, sum: 132, cap: 135 },
+      'verify-tests': { steps: 9, sum: 126, cap: 129 },
+      'verify-browser': { steps: 16, sum: 161, cap: 164 },
+    })
+    expect(result.hostedJobs).toEqual(result.jobs)
   })
   it.each([
     'hosted-cap',
@@ -717,13 +739,13 @@ describe('PD-35 matched budget lanes preserve the original guards', () => {
     'leading-zero',
   ])('rejects breaking only %s', (kind) => {
     const workflow = YAML.parse(RAW_CI),
-      job = workflow.jobs['verify-local']
+      job = workflow.jobs['verify-static']
     if (kind === 'leading-zero')
-      job['timeout-minutes'] = job['timeout-minutes'].replace('360', '0360')
+      job['timeout-minutes'] = job['timeout-minutes'].replace('135', '0135')
     if (kind === 'hosted-cap')
-      job['timeout-minutes'] = job['timeout-minutes'].replace('&& 360', '&& 359')
+      job['timeout-minutes'] = job['timeout-minutes'].replace('&& 135', '&& 134')
     if (kind === 'default-cap')
-      job['timeout-minutes'] = job['timeout-minutes'].replace('|| 360', '|| 359')
+      job['timeout-minutes'] = job['timeout-minutes'].replace('|| 135', '|| 134')
     if (kind === 'hosted-step')
       job.env.BUDGET_STATIC_MIN = job.env.BUDGET_STATIC_MIN.replace("&& '96'", "&& '95'")
     if (kind === 'default-step')
@@ -732,8 +754,155 @@ describe('PD-35 matched budget lanes preserve the original guards', () => {
       job.env.BUDGET_STATIC_MIN = job.env.BUDGET_STATIC_MIN.replace("== 'true'", "!= 'false'")
     if (kind === 'too-long') {
       job.env.BUDGET_STATIC_MIN = job.env.BUDGET_STATIC_MIN.replace("&& '96'", "&& '97'")
-      job['timeout-minutes'] = job['timeout-minutes'].replace('&& 360', '&& 361')
+      job['timeout-minutes'] = job['timeout-minutes'].replace('&& 135', '&& 136')
     }
     expect(checkStepBudgets(YAML.stringify(workflow), MANIFEST).problems.length).toBeGreaterThan(0)
+  })
+})
+
+describe('PD-72 three-segment split and verify-local gate guards', () => {
+  it.each([
+    [
+      'all 4 success',
+      {
+        'detect-paths': { result: 'success' },
+        'verify-static': { result: 'success' },
+        'verify-tests': { result: 'success' },
+        'verify-browser': { result: 'success' },
+      },
+      true,
+    ],
+    [
+      'one failure',
+      {
+        'detect-paths': { result: 'success' },
+        'verify-static': { result: 'failure' },
+        'verify-tests': { result: 'success' },
+        'verify-browser': { result: 'success' },
+      },
+      false,
+    ],
+    [
+      'one skipped',
+      {
+        'detect-paths': { result: 'success' },
+        'verify-static': { result: 'success' },
+        'verify-tests': { result: 'skipped' },
+        'verify-browser': { result: 'success' },
+      },
+      false,
+    ],
+    [
+      'one cancelled',
+      {
+        'detect-paths': { result: 'success' },
+        'verify-static': { result: 'success' },
+        'verify-tests': { result: 'success' },
+        'verify-browser': { result: 'cancelled' },
+      },
+      false,
+    ],
+    [
+      'missing segment',
+      {
+        'detect-paths': { result: 'success' },
+        'verify-static': { result: 'success' },
+        'verify-tests': { result: 'success' },
+      },
+      false,
+    ],
+    ['empty needs', {}, false],
+  ])('executes real verify-gate jq script: %s', (_label, needs, ok) => {
+    const gateRun = YAML.parse(RAW_CI).jobs['verify-local'].steps[0].run
+    const res = spawnSync('bash', ['-eo', 'pipefail', '-c', gateRun], {
+      env: { ...process.env, NEEDS: JSON.stringify(needs) },
+      encoding: 'utf8',
+    })
+    if (ok) expect(res.status, res.stderr).toBe(0)
+    else expect(res.status).not.toBe(0)
+  })
+
+  it.each([
+    [
+      'verify-local needs missing a segment',
+      (w) => {
+        w.jobs['verify-local'].needs = ['detect-paths', 'verify-static', 'verify-tests']
+      },
+    ],
+    [
+      'verify-gate step adds if:',
+      (w) => {
+        w.jobs['verify-local'].steps[0].if = 'always()'
+      },
+    ],
+    [
+      'segment job adds path condition in if:',
+      (w) => {
+        w.jobs['verify-static'].if =
+          "${{ !cancelled() && needs.detect-paths.outputs.dashboard == 'true' }}"
+      },
+    ],
+    [
+      'segment job declares name:',
+      (w) => {
+        w.jobs['verify-tests'].name = 'verify-tests'
+      },
+    ],
+    [
+      'non-shared step placed in two segments',
+      (w) => {
+        const dup = structuredClone(w.jobs['verify-static'].steps.find((s) => s.id === 'static'))
+        w.jobs['verify-tests'].steps.splice(6, 0, dup)
+        w.jobs['verify-tests'].env.BUDGET_STATIC_MIN = '96'
+        w.jobs['verify-tests']['timeout-minutes'] = 225
+      },
+    ],
+    [
+      'tscheck-new removed from verify-tests',
+      (w) => {
+        w.jobs['verify-tests'].steps = w.jobs['verify-tests'].steps.filter(
+          (s) => s.id !== 'tscheck-new'
+        )
+        delete w.jobs['verify-tests'].env.BUDGET_TSCHECK_NEW_MIN
+        w.jobs['verify-tests']['timeout-minutes'] = 127
+      },
+    ],
+    [
+      'tscheck-new removed from verify-browser',
+      (w) => {
+        w.jobs['verify-browser'].steps = w.jobs['verify-browser'].steps.filter(
+          (s) => s.id !== 'tscheck-new'
+        )
+        delete w.jobs['verify-browser'].env.BUDGET_TSCHECK_NEW_MIN
+        w.jobs['verify-browser']['timeout-minutes'] = 162
+      },
+    ],
+  ])('rejects %s', (_label, edit) => {
+    const workflow = YAML.parse(CI)
+    edit(workflow)
+    expect(problemsOf(YAML.stringify(workflow)).length).toBeGreaterThan(0)
+  })
+
+  it('rejects manifest missing a step or putting a non-shared step in two jobs', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'ci-manifest-split-'))
+    try {
+      const badDup = structuredClone(MANIFEST)
+      badDup.steps.find((s) => s.id === 'static').jobs = ['verify-static', 'verify-tests']
+      const f1 = path.join(dir, 'dup.json')
+      writeFileSync(f1, JSON.stringify(badDup))
+      expect(() => readManifest(f1)).toThrow('不在共用白名單')
+
+      const badTscheck = structuredClone(MANIFEST)
+      badTscheck.steps.find((s) => s.id === 'tscheck-new').jobs = ['verify-static']
+      const f2 = path.join(dir, 'tscheck.json')
+      writeFileSync(f2, JSON.stringify(badTscheck))
+      expect(() => readManifest(f2)).toThrow('tscheck-new')
+
+      const missingStep = structuredClone(MANIFEST)
+      missingStep.steps = missingStep.steps.filter((s) => s.id !== 'static')
+      expect(problemsOf(CI, missingStep).length).toBeGreaterThan(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

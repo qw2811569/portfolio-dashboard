@@ -11,6 +11,7 @@ export const WORKFLOW_PATH = '.github/workflows/ci.yml'
 export const PROOF_MARKER = 'PD32_REUSE_PROOF='
 export const PROOF_STEP_NAME = 'Check @ts-check on new src files'
 export const REUSE_CONDITION = "steps.npm-ci.outputs.reuse != 'true' && "
+export const SEGMENT_JOBS = Object.freeze(['verify-static', 'verify-tests', 'verify-browser'])
 export const REUSED_STEPS = Object.freeze({
   static: 'verify:local:static (lint + typecheck + checks)',
   'launcher-smoke': 'test:launcher-smoke',
@@ -23,6 +24,26 @@ export const REUSED_STEPS = Object.freeze({
   'evidence-witness': 'e2e evidence output witness (screenshots stay out of tracked trees)',
   build: 'verify:local:build (build + health + smoke + spectrum + global tap-target + overlay)',
   'dev-server-stop': 'Stop local dev server',
+})
+export const SEGMENT_REUSED_STEPS = Object.freeze({
+  'verify-static': Object.freeze({
+    static: REUSED_STEPS.static,
+  }),
+  'verify-tests': Object.freeze({
+    'playwright-install': REUSED_STEPS['playwright-install'],
+    tests: REUSED_STEPS.tests,
+  }),
+  'verify-browser': Object.freeze({
+    'launcher-smoke': REUSED_STEPS['launcher-smoke'],
+    'playwright-install': REUSED_STEPS['playwright-install'],
+    'dev-server-start': REUSED_STEPS['dev-server-start'],
+    'a11y-e2e': REUSED_STEPS['a11y-e2e'],
+    'hpi-e2e': REUSED_STEPS['hpi-e2e'],
+    'chips-verdict-e2e': REUSED_STEPS['chips-verdict-e2e'],
+    'evidence-witness': REUSED_STEPS['evidence-witness'],
+    build: REUSED_STEPS.build,
+    'dev-server-stop': REUSED_STEPS['dev-server-stop'],
+  }),
 })
 const SHA = /^[0-9a-f]{40}$/u
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u
@@ -82,22 +103,26 @@ export function inventory(api, resource, key) {
  */
 export function checkedOutCommit(workflowText, head) {
   const workflow = require('yaml').parse(workflowText)
-  const steps = workflow?.jobs?.['verify-local']?.steps
-  insist(Array.isArray(steps), 'workflow has no verify-local steps')
-  const checkouts = steps.filter((step) => String(step?.uses ?? '').startsWith('actions/checkout@'))
-  insist(checkouts.length === 1, 'workflow checkout is not unique')
-  const checkout = checkouts[0]
-  insist(
-    checkout.id === 'checkout' && checkout.name === 'Checkout' && checkout.if === undefined,
-    'unsupported workflow checkout step'
-  )
-  insist(
-    [
-      "${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}",
-      '${{ github.event.pull_request.head.sha || github.sha }}',
-    ].includes(checkout.with?.ref),
-    'workflow does not explicitly checkout PR head'
-  )
+  for (const jobName of SEGMENT_JOBS) {
+    const steps = workflow?.jobs?.[jobName]?.steps
+    insist(Array.isArray(steps), `workflow has no ${jobName} steps`)
+    const checkouts = steps.filter((step) =>
+      String(step?.uses ?? '').startsWith('actions/checkout@')
+    )
+    insist(checkouts.length === 1, `workflow ${jobName} checkout is not unique`)
+    const checkout = checkouts[0]
+    insist(
+      checkout.id === 'checkout' && checkout.name === 'Checkout' && checkout.if === undefined,
+      `unsupported workflow checkout step in ${jobName}`
+    )
+    insist(
+      [
+        "${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}",
+        '${{ github.event.pull_request.head.sha || github.sha }}',
+      ].includes(checkout.with?.ref),
+      `workflow ${jobName} does not explicitly checkout PR head`
+    )
+  }
   insist(SHA.test(head), 'invalid checkout commit')
   return head
 }
@@ -240,28 +265,46 @@ export function verifyPrTree({
       )
     }
     const jobs = inventory(api, `actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`, 'jobs')
-    const matches = jobs.filter((job) => job?.name === 'verify-local')
+    const gates = jobs.filter((job) => job?.name === 'verify-local')
     insist(
-      matches.length === 1 && !jobs.some((job) => job?.name === 'verify-local-deferred'),
+      gates.length === 1 && !jobs.some((job) => job?.name === 'verify-local-deferred'),
       'PR run is deferred or lacks unique verify-local'
     )
-    const job = matches[0]
+    const gate = gates[0]
     insist(
-      positive(job.id) &&
-        job.run_id === run.id &&
-        job.run_attempt === run.run_attempt &&
-        job.head_sha === pr.head.sha &&
-        success(job) &&
-        Array.isArray(job.steps),
+      positive(gate.id) &&
+        gate.run_id === run.id &&
+        gate.run_attempt === run.run_attempt &&
+        gate.head_sha === pr.head.sha &&
+        success(gate),
       'PR verify-local job did not succeed at exact head/attempt'
     )
-    for (const name of [
-      'Checkout',
-      'Step outcomes and time budget report',
-      ...Object.values(REUSED_STEPS),
-    ]) {
-      const steps = job.steps.filter((step) => step?.name === name)
-      insist(steps.length === 1 && success(steps[0]), `PR step did not succeed: ${name}`)
+    const segmentJobs = []
+    for (const seg of SEGMENT_JOBS) {
+      const segMatches = jobs.filter((job) => job?.name === seg)
+      insist(segMatches.length === 1, `PR run lacks unique ${seg}`)
+      const segJob = segMatches[0]
+      insist(
+        positive(segJob.id) &&
+          segJob.run_id === run.id &&
+          segJob.run_attempt === run.run_attempt &&
+          segJob.head_sha === pr.head.sha &&
+          success(segJob) &&
+          Array.isArray(segJob.steps),
+        `PR ${seg} job did not succeed at exact head/attempt`
+      )
+      for (const name of [
+        'Checkout',
+        'Step outcomes and time budget report',
+        ...Object.values(SEGMENT_REUSED_STEPS[seg]),
+      ]) {
+        const steps = segJob.steps.filter((step) => step?.name === name)
+        insist(
+          steps.length === 1 && success(steps[0]),
+          `PR step did not succeed in ${seg}: ${name}`
+        )
+      }
+      segmentJobs.push(segJob)
     }
     const file = api(`contents/${WORKFLOW_PATH}?ref=${pr.head.sha}`)
     insist(
@@ -278,7 +321,8 @@ export function verifyPrTree({
       'malformed tested workflow source'
     )
     const checkout = checkedOutCommit(source.toString('utf8'), pr.head.sha)
-    checkoutFromLog(api(`actions/jobs/${job.id}/logs`), run, checkout)
+    for (const segJob of segmentJobs)
+      checkoutFromLog(api(`actions/jobs/${segJob.id}/logs`), run, checkout)
     const tested = api(`commits/${checkout}`)
     insist(
       tested?.sha === checkout && SHA.test(tested.commit?.tree?.sha),
@@ -301,7 +345,7 @@ export function verifyPrTree({
       pr: pr.number,
       run: run.id,
       attempt: run.run_attempt,
-      job: job.id,
+      job: gate.id,
       head: pr.head.sha,
       checkout,
       mainTree: main.commit.tree.sha,
@@ -355,13 +399,17 @@ export function reportProof(raw, env, out = console.log) {
       env.GITHUB_REPOSITORY === proof.repo,
     'proof does not belong to this main push'
   )
+  const skipped =
+    env.GITHUB_JOB && Object.hasOwn(SEGMENT_REUSED_STEPS, env.GITHUB_JOB)
+      ? Object.keys(SEGMENT_REUSED_STEPS[env.GITHUB_JOB])
+      : Object.keys(REUSED_STEPS)
   const lines = [
     '### PR tree verification reused',
     '',
     `PR #${proof.pr}; run ${proof.run}, attempt ${proof.attempt}, job ${proof.job}.`,
     `PR head / tested checkout: ${proof.head} / ${proof.checkout}.`,
     `Main tree: ${proof.mainTree}; tested tree: ${proof.testedTree}.`,
-    `Not rerun on this push: ${Object.keys(REUSED_STEPS).join(', ')}.`,
+    `Not rerun on this push: ${skipped.join(', ')}.`,
     '',
   ]
   for (const line of lines) out(line)

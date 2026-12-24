@@ -1,6 +1,6 @@
 # CI Workflows
 
-**最後更新**：2026-11-14
+**最後更新**：2026-12-24
 
 正式 workflow：`.github/workflows/ci.yml`（`CI`）與 `.github/workflows/pr-scope.yml`（`pr-scope`）。
 
@@ -12,7 +12,10 @@
   包括 heavy 與 dispatch；未設／false 保留既有 self-hosted 路由及 dispatch 的 light override。
   全部 job、native 例外、PR 來源事件與未啟用相容檢查見下方 runner 總表。
 - Jobs：每次 PR 更新跑 `detect-paths` 與獨立 `pr-scope`（含 quick syntax checks）；
-  只有 `ci:merge-ready` 的 **labeled 事件**、main push 或不帶 recovery 身分的明確 dispatch 跑 `verify-local` / `verify-agent-bridge`。
+  只有 `ci:merge-ready` 的 **labeled 事件**、main push 或不帶 recovery 身分的明確 dispatch 跑
+  `verify-static`、`verify-tests`、`verify-browser` 三段並行、`verify-local` 總開關與 `verify-agent-bridge`。
+  三段各自帶齊共用步驟（`detect-guard`、`checkout`、`setup-node`、`runner-profile`、`npm-ci`、`tscheck-new`、`final-guard`）
+  且不宣告 `name:`（由 `GITHUB_JOB` 對齊 jobs API）；`verify-local` 只看 `detect-paths` 與三段是不是全部 `success`（5 分鐘上限，1 步無 `if:`）。
   原有 label 留在 PR 上不會讓下一次 push 跑 heavy。
 
 ### `verify-local` **不是**跑 aggregate `npm run verify:local`
@@ -85,7 +88,8 @@ dev server 起來後、`verify:local:build` 之前有四個瀏覽器 step（不�
 
 ### `verify-local` 每一步有自己的時間預算
 
-每一步的 `timeout-minutes` 都寫成 `${{ fromJSON(env.BUDGET_<ID>_MIN) }}`，預算表在 job `env`；job 上限必須**等於**步驟預算總和＋3 分鐘（`npm run check:ci-step-budgets` 核對）。哪一步變慢就調那一步的預算，只調高 job 上限會紅。步驟的 id／name／if／內容另宣告在 `config/ci-verify-local-steps.json`，改步驟時一起改。最後一步（`always()`）依各步 outcome 判定該跑的都跑了，並印出每步用了預算的幾成。全文：`docs/decisions/2026-10-04-ci-step-budgets.md`。
+PD-72 起原 23 步拆成三段並行（`verify-static` 13 步／132+3＝135 分、`verify-tests` 9 步／126+3＝129 分、`verify-browser` 16 步／161+3＝164 分），`verify-local` 為總開關（5 分、1 步無 `if:`、`needs` 固定 `[detect-paths, verify-static, verify-tests, verify-browser]`，只有四項全部 `success` 才綠）。
+每一步的 `timeout-minutes` 都寫成 `${{ fromJSON(env.BUDGET_<ID>_MIN) }}`，預算表在各分段 job `env`；各段 job 上限必須**等於**該段步驟預算總和＋3 分鐘（`npm run check:ci-step-budgets` 核對）。哪一步變慢就調那一步的預算，只調高 job 上限會紅。步驟的 id／name／if／jobs／內容另宣告在 `config/ci-verify-local-steps.json`（單一清單，`jobs` 陣列標示屬於哪些分段），改步驟時一起改。各段最後一步（`always()`）用 `GITHUB_JOB` 辨識自己，依各步 outcome 判定該跑的都跑了，並印出每步用了預算的幾成。全文：`docs/decisions/2026-10-04-ci-step-budgets.md`。
 
 PR-1 的重算公式、最近成功樣本窗、各步預算及 job 上限見 [時間預算決策 §3](../docs/decisions/2026-10-04-ci-step-budgets.md#3-預算與重校)。拆分後須按 PR body 的 Test plan 讀回真 CI，才有新入口的 live 證據。
 
@@ -121,7 +125,9 @@ GitHub label API 並非 compare-and-swap；最後讀回 head 若變動會拒絕�
 
 PD-32：main 的每顆 push 仍按 SHA 分組、不互相取消。repository variable `CI_MAIN_TREE_REUSE`
 原始值必須恰為 `true`，且與最新完整成功 PR CI 實際 checkout 相同的 tree，才跳過重步驟；
-unset、false、大小寫不同或其他情況完整跑。便宜 guard、依賴安裝與最後守門保留，tscheck 步驟
+unset、false、大小寫不同或其他情況完整跑。PD-72 拆成三段後，三段各自做一次唯讀查詢與報告（三段都保留 `tscheck-new` 作為證明步驟），
+PR 來源證據要求 `verify-local` 與三段都剛好一筆、都成功、同 head／attempt，且三段紀錄都要讀得到 checkout HEAD。
+任一段看到舊單工作紀錄或不明狀態一律整段重跑。便宜 guard、依賴安裝與最後守門保留，tscheck 步驟
 另印引用證明與未重跑清單。watch 從本次 log 取得引用後，自己向 GitHub 重驗 PR/run/job/checkout/tree；
 缺證明或任何錯誤均 unverified。整合後 tree 不同仍須完整 CI 與紅燈回退。
 契約見 [main tree reuse decision](../docs/decisions/2026-11-16-main-push-reuses-pr-tree-verification.md)。
@@ -223,7 +229,10 @@ ignored 檔案的淨零建立／刪除因此仍有盲區。這不是原子掃描
 | workflow                      | job                     | 觸發事件                                         | true 時 runner／結果                        | 分類與原因                                                                    |
 | ----------------------------- | ----------------------- | ------------------------------------------------ | ------------------------------------------- | ----------------------------------------------------------------------------- |
 | ci.yml                        | detect-paths            | PR / main push / dispatch                        | ubuntu-latest                               | 能搬：path filter                                                             |
-| ci.yml                        | verify-local            | PR / main push / dispatch                        | ubuntu-latest                               | 能搬：保留 static、tests、build 與既有 Chromium 安裝                          |
+| ci.yml                        | verify-static           | PR / main push / dispatch                        | ubuntu-latest                               | 能搬：共用步驟、四個無條件小檢查、static 與 backlog-tracker（135 分）         |
+| ci.yml                        | verify-tests            | PR / main push / dispatch                        | ubuntu-latest                               | 能搬：共用步驟、Chromium 安裝與單元測試（129 分）                             |
+| ci.yml                        | verify-browser          | PR / main push / dispatch                        | ubuntu-latest                               | 能搬：共用步驟、launcher-smoke、Chromium、dev server、e2e 與 build（164 分）  |
+| ci.yml                        | verify-local            | PR / main push / dispatch                        | ubuntu-latest                               | 能搬：總開關，確認 detect-paths 與三段全部 success（5 分）                    |
 | ci.yml                        | verify-agent-bridge     | PR / main push / dispatch；path gate             | ubuntu-latest                               | 能搬：離線 lint / typecheck / tests                                           |
 | pr-scope.yml                  | pr-scope                | PR，含 edited                                    | ubuntu-latest                               | 能搬：scope 檢查                                                              |
 | visual-canonical-gate.yml     | detect-paths            | PR 的準備事件                                    | ubuntu-latest                               | 能搬：原 visual 路徑判斷                                                      |

@@ -155,3 +155,16 @@ reserve 3 分鐘不變，所以 job 上限由 154 改為 360 分鐘。保留 `CI
 免費額度恢復且主責確認可用後，由主責把 `CI_HOSTED_AVAILABLE` 設回 `true`，一般 jobs 就回到 hosted；
 bootstrap 與取消 canary 維持原本的專用路由。本票只交來源變更與本機證據，不改 repo variable、不操作 runner、不觸發或重跑 CI。
 前文的正式機測量與 run 收據保留為歷史，不能當新 runner 的執行證據；合併後仍須本人 repin main safety watch。
+
+## 2026-12-24(Thu) PD-72：拆成三段並行與總開關
+
+在不刪減任何測試與步驟的前提下，將原本串行的 23 步拆為三段並行：
+
+- `verify-static`（13 步，預算總和 132＋reserve 3＝job 上限 135 分）：7 個共用步驟、四個無條件小檢查（`no-gitlink`、`skill-adapters`、`content-boundary`、`pre-delete`）、`static`、`backlog-tracker`。
+- `verify-tests`（9 步，預算總和 126＋reserve 3＝job 上限 129 分）：7 個共用步驟、`playwright-install`、`tests`。
+- `verify-browser`（16 步，預算總和 161＋reserve 3＝job 上限 164 分）：7 個共用步驟、`launcher-smoke`、`playwright-install`、`dev-server-start`、`a11y-e2e`、`hpi-e2e`、`chips-verdict-e2e`、`evidence-witness`、`build`、`dev-server-stop`。
+- `verify-local` 總開關（上限 5 分）：不跑測試，維持 `!cancelled()` 與 `verify-local-deferred` 改名邏輯，只有 1 個無 `if:` 的步驟，用 `toJSON(needs)` 確認 `detect-paths` 與三段都在且全部為 `success`；跳過、取消、逾時、缺段均紅。
+
+`config/ci-verify-local-steps.json` 維持單一清單、原 23 步 `sha256` 一字不改，頂層加 `jobs`、每一步加 `jobs` 陣列；8 步共用白名單（含 `playwright-install` 與必須三段都有的 `tscheck-new`）可跨段出現，其餘 15 步各屬唯一分段。三段不宣告 `name:`，`scripts/ci-verify-local-final.mjs` 改以 `GITHUB_JOB` 識別自身；`scripts/ci-step-budget-readback.mjs` 與 `scripts/check-ci-queue-slo.mjs` 預設改量三段。
+
+還原方式：revert 該張 PR 即回到單一 `verify-local` 工作。

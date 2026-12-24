@@ -12,9 +12,27 @@
     },
     {
       "workflow": "ci.yml",
+      "job": "verify-static",
+      "disposition": "pending-development-ci",
+      "purpose": "common guards, static checks and backlog-tracker"
+    },
+    {
+      "workflow": "ci.yml",
+      "job": "verify-tests",
+      "disposition": "pending-development-ci",
+      "purpose": "common guards, Playwright Chromium and unit tests"
+    },
+    {
+      "workflow": "ci.yml",
+      "job": "verify-browser",
+      "disposition": "pending-development-ci",
+      "purpose": "common guards, launcher-smoke, browser e2e and build"
+    },
+    {
+      "workflow": "ci.yml",
       "job": "verify-local",
       "disposition": "pending-development-ci",
-      "purpose": "install, static checks, tests, build"
+      "purpose": "required gate: detect-paths and all three verify segments"
     },
     {
       "workflow": "ci.yml",
@@ -97,6 +115,9 @@
     "ci-hosted-fallback.yml:recover": "${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON('[\"self-hosted\",\"jcv-code-dev-ci\"]') }}",
     "ci-queue-slo.yml:queue-slo": "${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON('[\"self-hosted\",\"jcv-code-dev-ci\"]') }}",
     "ci.yml:detect-paths": "${{ (vars.CI_HOSTED_AVAILABLE == 'true' || github.event_name == 'workflow_dispatch' && inputs.runner == 'hosted') && 'ubuntu-24.04' || fromJSON('[\"self-hosted\",\"jcv-code-dev-ci\"]') }}",
+    "ci.yml:verify-static": "${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON(needs.detect-paths.outputs.pool || '[\"self-hosted\",\"jcv-code-dev-ci\"]') }}",
+    "ci.yml:verify-tests": "${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON(needs.detect-paths.outputs.pool || '[\"self-hosted\",\"jcv-code-dev-ci\"]') }}",
+    "ci.yml:verify-browser": "${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON(needs.detect-paths.outputs.pool || '[\"self-hosted\",\"jcv-code-dev-ci\"]') }}",
     "ci.yml:verify-local": "${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON(needs.detect-paths.outputs.pool || '[\"self-hosted\",\"jcv-code-dev-ci\"]') }}",
     "ci.yml:verify-agent-bridge": "${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON(needs.detect-paths.outputs.pool || '[\"self-hosted\",\"jcv-code-dev-ci\"]') }}",
     "nightly-health.yml:health": "${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON('[\"self-hosted\",\"jcv-code-dev-ci\"]') }}",
@@ -117,7 +138,7 @@
   },
   "runner21Retained": true,
   "baselineWorkflowDigests": {
-    "ci.yml": "2e48209a3193a434b54ff67fb554eb4a767637c258d4ec1f453eda1304da7855",
+    "ci.yml": "8afe421213bd15fffa67e01f74c3ec70c5dc41ac3be81f56e058a5fcbfe5e964",
     "backlog-sentinel.yml": "730f933f02772f367b8b522880f6ad36ed2500d8ff7eb640ed7f1c434638d1ff",
     "nightly-health.yml": "cb6f9a765a14e5125fe3e31aea9a7bc832990e0c47d17215de882a83e349020c",
     "runner-cancel-canary.yml": "69fe79bf42416a75c085c621273d02df185fc2d37ed333cb474f970fe6f82efb",

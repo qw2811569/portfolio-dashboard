@@ -24,6 +24,7 @@ import {
   parseCondition,
   readManifest,
   shouldRun,
+  stepsForJob,
 } from './lib/ci-verify-local-steps.mjs'
 
 const LABEL = '[verify-local final]'
@@ -184,6 +185,7 @@ export async function fetchThisJob(
     RUNNER_NAME,
     EXPECTED_HEAD_SHA,
   } = env
+  const jobName = env.GITHUB_JOB || 'verify-local'
   if (
     !GITHUB_API_URL ||
     !GITHUB_REPOSITORY ||
@@ -233,10 +235,10 @@ export async function fetchThisJob(
       if (jobs.length !== total)
         throw new Error(`jobs 清單不完整（total_count ${total}，讀到 ${jobs.length}）`)
       const mine = jobs.filter(
-        (job) => job?.name === 'verify-local' && (!RUNNER_NAME || job?.runner_name === RUNNER_NAME)
+        (job) => job?.name === jobName && (!RUNNER_NAME || job?.runner_name === RUNNER_NAME)
       )
       if (mine.length !== 1)
-        throw new Error(`本 attempt 的 jobs 裡 verify-local 有 ${mine.length} 筆`)
+        throw new Error(`本 attempt 的 jobs 裡 ${jobName} 有 ${mine.length} 筆`)
       const job = mine[0]
       if (
         String(job.run_id) !== GITHUB_RUN_ID ||
@@ -323,6 +325,20 @@ export async function run({
   readHead = readGitHead,
 }) {
   const manifest = readManifest(manifestPath)
+  const jobName = env.GITHUB_JOB
+  if (
+    Array.isArray(manifest.jobs) &&
+    (typeof jobName !== 'string' || !manifest.jobs.includes(jobName))
+  ) {
+    out(
+      `::error::GITHUB_JOB 是 ${JSON.stringify(jobName ?? null)}，不在宣告的分段 ${JSON.stringify(manifest.jobs)} 裡`
+    )
+    out(`${LABEL} FAILED (1)`)
+    return 1
+  }
+  const steps = Array.isArray(manifest.jobs)
+    ? stepsForJob(manifest, /** @type {string} */ (jobName))
+    : manifest.steps
   const problems = []
   const { filters, problems: filterProblems } = readFilters(env)
   problems.push(...filterProblems)
@@ -334,9 +350,11 @@ export async function run({
     problems.push('STEP_OUTCOMES 不是 JSON')
   }
   if (filters) {
-    const result = checkOutcomes(manifest.steps, filters, outcomes, env)
+    const result = checkOutcomes(steps, filters, outcomes, env)
     problems.push(...result.problems)
-    out(`${LABEL} 步驟結果（依 config/ci-verify-local-steps.json 的 if 與 detect-paths filter）：`)
+    out(
+      `${LABEL} 步驟結果（${jobName ?? manifest.job}，依 config/ci-verify-local-steps.json 的 if 與 detect-paths filter）：`
+    )
     for (const row of result.rows)
       out(`  ${row.ok ? 'ok ' : 'BAD'} ${row.id}\t該是 ${row.expected}\t實際 ${row.outcome}`)
   }
@@ -349,21 +367,23 @@ export async function run({
   const { job, reason } = await fetchThisJob(env, fetchImpl, {
     ...(waitMs === undefined ? {} : { waitMs }),
     ...(deadlineMs === undefined ? {} : { deadlineMs }),
-    settled: apiCaughtUp(manifest.steps, outcomes),
+    settled: apiCaughtUp(steps, outcomes),
   })
   if (!job) out(`::warning::使用率無法量測：${reason}（不是 0%）`)
   else {
     out(
       `${LABEL} 使用率（job id ${job.id}；只含此前已完成的步驟，本步與 job 總時間要等 run 結束後讀 API）：`
     )
-    const report = usageReport(manifest.steps, env, job, outcomes)
+    const report = usageReport(steps, env, job, outcomes)
     for (const line of report.lines) out(`  ${line}`)
     for (const warning of report.warnings) out(`::warning::${warning}`)
     if (env.GITHUB_STEP_SUMMARY) {
       try {
         appendFileSync(
           env.GITHUB_STEP_SUMMARY,
-          ['### verify-local 時間預算', '', '```', ...report.lines, '```', ''].join('\n')
+          [`### ${jobName ?? manifest.job} 時間預算`, '', '```', ...report.lines, '```', ''].join(
+            '\n'
+          )
         )
       } catch {}
     }

@@ -45,7 +45,9 @@ it.each([undefined, ''])(
 )
 
 it.each([
-  ['ci.yml', 'verify-local'],
+  ['ci.yml', 'verify-static'],
+  ['ci.yml', 'verify-tests'],
+  ['ci.yml', 'verify-browser'],
   ['ci.yml', 'verify-agent-bridge'],
   ['backlog-sentinel.yml', 'backlog-tracker'],
 ])(

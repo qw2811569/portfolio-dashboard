@@ -86,21 +86,33 @@ else if(args[0]==='api') {
     if(!receipt) throw Error('unknown SHA/run/attempt jobs')
     log({event:'jobs-read',head:receipt.head,run:Number(match[1]),attempt:Number(match[2])})
     const kind=receipt.kind||'tests', failed=receipt.conclusion==='failure'
-    const steps=f.stepProfiles.map(({id,name,budget})=>{
-      let conclusion='success', seconds=1
-      if(failed) {
-        if(id==='final-guard') conclusion='failure'
-        if(id===(kind==='static-timeout'?'static':kind)) conclusion='failure'
-        if(kind==='final-only'&&id==='tests') conclusion='skipped'
-        if(['checkout','detect-guard'].includes(kind)&&['static','tests','build'].includes(id)) conclusion='skipped'
-        if(kind==='tests'&&id==='build') conclusion='skipped'
-        if(kind==='static-timeout'&&id==='static') seconds=budget*60-60
-      }
-      const step={name,conclusion,started_at:'2026-10-25T00:00:00Z',completed_at:new Date(Date.parse('2026-10-25T00:00:00Z')+seconds*1000).toISOString()}
-      if(kind==='missing-time'&&id==='tests') {step.conclusion='failure';delete step.started_at}
-      return step
-    })
-    json({total_count:2,jobs:[{name:'detect-paths',status:'completed',conclusion:kind==='detect-guard'&&failed?'failure':'success'},{name:'verify-local',runner_id:1,labels:f.runnerLabels,status:'completed',conclusion:f.skippedJob?'skipped':receipt.conclusion,steps}]})
+    const segNameFor = (id) => (f.stepProfiles.find((p) => p.id === id)?.jobs || ['verify-static'])[0]
+    const buildSegJobs = (seg) => {
+      const steps = f.stepProfiles.filter((p) => !p.jobs || p.jobs.includes(seg)).map(({id,name,budget})=>{
+        let conclusion='success', seconds=1
+        if(failed) {
+          if(id==='final-guard') conclusion='failure'
+          if(id===(kind==='static-timeout'?'static':kind)) conclusion='failure'
+          if(kind==='final-only'&&id==='tests') conclusion='skipped'
+          if(['checkout','detect-guard'].includes(kind)&&['static','tests','build'].includes(id)) conclusion='skipped'
+          if(kind==='tests'&&id==='build') conclusion='skipped'
+          if(kind==='static-timeout'&&id==='static') seconds=budget*60-60
+        }
+        const step={name,conclusion,started_at:'2026-10-25T00:00:00Z',completed_at:new Date(Date.parse('2026-10-25T00:00:00Z')+seconds*1000).toISOString()}
+        if(kind==='missing-time'&&id==='tests') {step.conclusion='failure';delete step.started_at}
+        return step
+      })
+      const segFailed = failed && (
+        ['checkout','detect-guard'].includes(kind) ||
+        (kind==='static-timeout' && seg==='verify-static') ||
+        (kind==='final-only' && seg==='verify-tests') ||
+        (kind==='missing-time' && seg==='verify-tests') ||
+        (segNameFor(kind)===seg)
+      )
+      return {name:seg,runner_id:1,labels:f.runnerLabels,status:'completed',conclusion:f.skippedJob?'skipped':(segFailed?'failure':'success'),steps}
+    }
+    const segJobs = ['verify-static','verify-tests','verify-browser'].map(buildSegJobs)
+    json({total_count:5,jobs:[{name:'detect-paths',status:'completed',conclusion:kind==='detect-guard'&&failed?'failure':'success'},...segJobs,{name:'verify-local',runner_id:1,labels:f.runnerLabels,status:'completed',conclusion:f.skippedJob?'skipped':receipt.conclusion,steps:[{name:'detect-paths and all three verify jobs must be success',conclusion:receipt.conclusion}]}]})
   } else if(route.includes('/pulls?')) {
     const head=route.split('/commits/')[1].split('/')[0]
     json(f.commits[head]?[{labels:(f.labels||[]).map(name=>({name})),merged_at:'2026-10-25T00:00:00Z',merge_commit_sha:head,base:{ref:'main',repo:{full_name:'witness/repo'}}}]:[])
@@ -183,17 +195,20 @@ function fixture({ hosted = false } = {}) {
     YAML.parse(readFileSync(join(controller, '.github/workflows/ci.yml'), 'utf8')),
     hosted
   )
-  expect(Number(workflow.jobs['verify-local'].env.BUDGET_STATIC_MIN)).toBe(96)
-  expect(Number(workflow.jobs['verify-local'].env.BUDGET_TESTS_MIN)).toBe(90)
+  expect(Number(workflow.jobs['verify-static'].env.BUDGET_STATIC_MIN)).toBe(96)
+  expect(Number(workflow.jobs['verify-tests'].env.BUDGET_TESTS_MIN)).toBe(90)
   const runnerLabels = hosted ? ['ubuntu-24.04'] : ['self-hosted', 'jcv-code-dev-ci']
   const stepProfiles = JSON.parse(
     readFileSync(join(controller, 'config/ci-verify-local-steps.json'), 'utf8')
-  ).steps.map((step) => ({
-    ...step,
-    budget: Number(
-      workflow.jobs['verify-local'].env[`BUDGET_${step.id.toUpperCase().replaceAll('-', '_')}_MIN`]
-    ),
-  }))
+  ).steps.map((step) => {
+    const seg = step.jobs?.[0] ?? 'verify-static'
+    return {
+      ...step,
+      budget: Number(
+        workflow.jobs[seg].env[`BUDGET_${step.id.toUpperCase().replaceAll('-', '_')}_MIN`]
+      ),
+    }
+  })
   const fake = join(root, 'gh.mjs'),
     adapter = join(root, 'git.mjs'),
     data = join(root, 'fixture.json'),

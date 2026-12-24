@@ -17,6 +17,7 @@ import { parse as parseYaml } from 'yaml'
 
 import {
   DEFAULT_JOB,
+  DEFAULT_JOBS,
   MIN_SAMPLES,
   WATCHED,
   formatSeconds,
@@ -148,17 +149,22 @@ describe('check-ci-queue-slo', () => {
   it('受監控的是 self-hosted heavy job，門檻 30:00，且帶著處置', () => {
     // #1064：原本只量 hosted 的 detect-paths，結構上不會排隊，SLO 永遠綠。
     // 門檻是依 self-hosted 現實起算的初值；改它要附同口徑實測，不能改完程式就算數。
-    expect(DEFAULT_JOB, '預設量的不是 ruleset require 的 verify-local').toBe('verify-local')
+    expect(DEFAULT_JOB, '預設量的不是 verify-static').toBe('verify-static')
+    expect(DEFAULT_JOBS, '預設三段清單被改了').toEqual([
+      'verify-static',
+      'verify-tests',
+      'verify-browser',
+    ])
     expect(
       WATCHED,
       'hosted 的 detect-paths 又回到受監控清單 —— #1064 那個假綠儀表'
     ).not.toHaveProperty('detect-paths')
-    for (const name of ['verify-local', 'verify-agent-bridge']) {
+    for (const name of ['verify-static', 'verify-tests', 'verify-browser', 'verify-agent-bridge']) {
       const watched = WATCHED[name]
       expect(watched, `${name} 從受監控清單掉出去了`).toBeTruthy()
       expect(watched.thresholdSeconds, `${name} 門檻被改了`).toBe(1800)
       expect(watched.remedy, '沒有處置的門檻只是一個會叫的鬧鐘').toMatch(/self-hosted/)
-      expect(watched.baseline, '沒有基準就講不出「有沒有變好」').toMatch(/3:05:00|verify-local/)
+      expect(watched.baseline, '沒有基準就講不出「有沒有變好」').toMatch(/3:05:00|verify-local|verify-static/)
     }
   })
 
@@ -211,18 +217,6 @@ describe('check-ci-queue-slo', () => {
       Number.isNaN(queueStartMs({ created_at: '2026-08-01T00:20:00Z' }, [], ['detect-paths']))
     ).toBe(true)
     expect(Number.isNaN(queueStartMs({}, siblings, []))).toBe(true)
-  })
-
-  it('樣本不足回 2，不回 0', () => {
-    // 「量不到」跟「量過而且合格」必須長得不一樣。回 0 的話，CI 完全沒跑的
-    // 那兩週會拿到綠燈，而那正是最該警覺的狀態。
-    expect(MIN_SAMPLES).toBeGreaterThanOrEqual(20)
-
-    const source = readFileSync(SCRIPT, 'utf8')
-    const index = source.indexOf(`waits.length < MIN_SAMPLES`)
-    expect(index, '樣本數下限的判斷不見了').toBeGreaterThan(0)
-    const block = source.slice(index, index + 400)
-    expect(block, '樣本不足時沒有 exit 2').toMatch(/process\.exit\(2\)/)
   })
 
   it('認不得的 job 沒有預設門檻，要求明確傳 --threshold', () => {
@@ -369,7 +363,7 @@ describe('check-ci-queue-slo', () => {
   })
 
   /** self-hosted 上的重 job；`created` 預設在 detect-paths 結束之後一秒 */
-  const heavyJob = ({ name = 'verify-local', created = 14, started, ...rest }) => ({
+  const heavyJob = ({ name = 'verify-static', created = 14, started, ...rest }) => ({
     name,
     status: 'completed',
     conclusion: 'success',
@@ -381,19 +375,32 @@ describe('check-ci-queue-slo', () => {
   })
 
   const runOf = (...jobs) => ({ jobs })
-  /** 排隊 46 秒（started 60 − anchor 14）的健康 run */
-  const healthyRun = () => runOf(detectJob(), heavyJob({ started: 60 }))
+  /** 排隊 46 秒（started 60 − anchor 14）的健康 run（涵蓋三段） */
+  const healthyRun = () =>
+    runOf(
+      detectJob(),
+      heavyJob({ name: 'verify-static', started: 60 }),
+      heavyJob({ name: 'verify-tests', started: 60 }),
+      heavyJob({ name: 'verify-browser', started: 60 })
+    )
   const repeat = (count, make) => Array.from({ length: count }, make)
 
   it('self-hosted 排隊 3 小時必須紅 —— 不能拿 hosted 的 detect-paths 印「目標達成」', () => {
     // #1064 的原始症狀：detect-paths（hosted）p90 0:05「✓ 目標達成」，同一時間
-    // verify-local（self-hosted）從 run 建立到真正開始排了 3:05:00。
+    // verify-static（self-hosted）從 run 建立到真正開始排了 3:05:00。
     // 3:05:00 = 11100 秒；anchor = detect-paths 完成的第 13 秒與 job 建立的第 14 秒取大 = 14。
-    const runs = repeat(MIN_SAMPLES, () => runOf(detectJob(), heavyJob({ started: 14 + 11100 })))
-    const result = runWithFakeGh(runs)
+    const runs = repeat(MIN_SAMPLES, () =>
+      runOf(
+        detectJob(),
+        heavyJob({ name: 'verify-static', started: 14 + 11100 }),
+        heavyJob({ name: 'verify-tests', started: 60 }),
+        heavyJob({ name: 'verify-browser', started: 60 })
+      )
+    )
+    const result = runWithFakeGh(runs, ['--job', 'verify-static'])
 
     expect(result.status, `3 小時佇列卻沒紅：\n${result.output}`).toBe(1)
-    expect(result.output).toMatch(/verify-local/)
+    expect(result.output).toMatch(/verify-static/)
     expect(result.output).toMatch(/p90 超過門檻/)
     expect(result.output).toContain('CI_HOSTED_AVAILABLE 設為 false（或刪除）')
     expect(result.output).toContain('PR detect-paths／pr-scope 使用 [self-hosted, jcv-code-dev-ci]')
@@ -412,10 +419,19 @@ describe('check-ci-queue-slo', () => {
     expect(result.output).toMatch(/p90 0:46/)
   })
 
+  it('樣本不足回 2，不回 0', () => {
+    // 「量不到」跟「量過而且合格」必須長得不一樣。回 0 的話，CI 完全沒跑的
+    // 那兩週會拿到綠燈，而那正是最該警覺的狀態。
+    expect(MIN_SAMPLES).toBeGreaterThanOrEqual(20)
+    const result = runWithFakeGh(repeat(MIN_SAMPLES - 1, healthyRun))
+    expect(result.status, `樣本不足卻沒回 2：\n${result.output}`).toBe(2)
+    expect(result.output).not.toMatch(/目標達成/)
+  })
+
   it('被量的 job 只在 hosted 上跑（沒有任何 self-hosted 樣本）→ exit 2，不印綠', () => {
-    // 有人把 verify-local 的 runs-on 搬到 hosted 時，這支不能靜靜去量一個不會排隊的東西。
+    // 有人把 verify-static 的 runs-on 搬到 hosted 時，這支不能靜靜去量一個不會排隊的東西。
     const runs = repeat(MIN_SAMPLES, () => runOf(detectJob(), heavyJob({ started: 20, ...HOSTED })))
-    const result = runWithFakeGh(runs)
+    const result = runWithFakeGh(runs, ['--job', 'verify-static'])
     expect(result.status, `hosted-only 卻沒有 fail closed：\n${result.output}`).toBe(2)
     expect(result.output).toMatch(/沒有任何 self-hosted 樣本/)
     expect(result.output).not.toMatch(/目標達成/)
@@ -437,7 +453,12 @@ describe('check-ci-queue-slo', () => {
     // 第 2420 秒開始。真正排隊（等 runner）= 2420 − max(0, 2400) = 20 秒 = 0:20。
     // 舊口徑（started − run.created_at）會算成 40:20，超過門檻假紅。
     const runs = repeat(MIN_SAMPLES, () =>
-      runOf(detectJob({ completed: 2400 }), heavyJob({ created: 0, started: 2420 }))
+      runOf(
+        detectJob({ completed: 2400 }),
+        heavyJob({ name: 'verify-static', created: 0, started: 2420 }),
+        heavyJob({ name: 'verify-tests', created: 0, started: 2420 }),
+        heavyJob({ name: 'verify-browser', created: 0, started: 2420 })
+      )
     )
     const result = runWithFakeGh(runs)
     expect(result.status, `依賴等待被算成排隊：\n${result.output}`).toBe(0)
@@ -448,7 +469,12 @@ describe('check-ci-queue-slo', () => {
     // run 在 T0 建立，verify-local 隔天（第 86400 秒）re-run，30 秒後開始。
     // 舊口徑會算成 24 小時。
     const runs = repeat(MIN_SAMPLES, () =>
-      runOf(detectJob(), heavyJob({ created: 86400, started: 86430 }))
+      runOf(
+        detectJob(),
+        heavyJob({ name: 'verify-static', created: 86400, started: 86430 }),
+        heavyJob({ name: 'verify-tests', created: 86400, started: 86430 }),
+        heavyJob({ name: 'verify-browser', created: 86400, started: 86430 })
+      )
     )
     const result = runWithFakeGh(runs)
     expect(result.status, `re-run 被算成排隊一整天：\n${result.output}`).toBe(0)
@@ -475,7 +501,7 @@ describe('check-ci-queue-slo', () => {
         ...repeat(MIN_SAMPLES, healthyRun),
         runOf(detectJob(), heavyJob({ started: 60, ...patch })),
       ]
-      const result = runWithFakeGh(runs)
+      const result = runWithFakeGh(runs, ['--job', 'verify-static'])
       expect(result.status, `${label} 卻給了結論：\n${result.output}`).toBe(2)
       expect(result.output).toMatch(/判斷不了它跑在哪個 runner 池/)
       expect(result.output).not.toMatch(/目標達成/)
@@ -504,11 +530,32 @@ describe('check-ci-queue-slo', () => {
     // 拿不到 runner 的真實形狀就是樣本變少；讓「樣本不足（exit 2）」蓋掉
     // 「拿不到 runner（exit 1）」就是本末倒置。
     const runs = [...repeat(3, healthyRun), runOf(detectJob(), neverStartedJob('failure'))]
-    const result = runWithFakeGh(runs)
+    const result = runWithFakeGh(runs, ['--job', 'verify-static'])
 
     expect(result.status, `樣本不足時把拿不到 runner 蓋掉了：\n${result.output}`).toBe(1)
     expect(result.output, '報成「量不到」而不是「拿不到 runner」').toMatch(/完全沒有起跑/)
     expect(result.output, '不該報成樣本不足').not.toMatch(/判斷不了/)
+  })
+
+  it('預設三段中任一段慢／拿不到 runner／樣本不足都會讓整支 CLI 非零', () => {
+    const slowBrowser = repeat(MIN_SAMPLES, () =>
+      runOf(
+        detectJob(),
+        heavyJob({ name: 'verify-static', started: 60 }),
+        heavyJob({ name: 'verify-tests', started: 60 }),
+        heavyJob({ name: 'verify-browser', started: 14 + 3600 })
+      )
+    )
+    expect(runWithFakeGh(slowBrowser).status).toBe(1)
+
+    const missingTests = repeat(MIN_SAMPLES, () =>
+      runOf(
+        detectJob(),
+        heavyJob({ name: 'verify-static', started: 60 }),
+        heavyJob({ name: 'verify-browser', started: 60 })
+      )
+    )
+    expect(runWithFakeGh(missingTests).status).toBe(2)
   })
 
   it('cancelled／還在排隊 不算拿不到 runner（skipped 另見下方 native 形狀）', () => {
@@ -530,7 +577,7 @@ describe('check-ci-queue-slo', () => {
   // started_at 有值（= created_at）、completed_at 早於 started_at、
   // runner_id=null、steps=[]、runner_group_name=null。
   // 以 `started_at` 非空判斷「有起跑」會把它算成 waited≈0 的樣本。
-  const nativeSkippedJob = (name = 'verify-local') => ({
+  const nativeSkippedJob = (name = 'verify-static') => ({
     name,
     status: 'completed',
     conclusion: 'skipped',
@@ -549,7 +596,7 @@ describe('check-ci-queue-slo', () => {
 
   it('FIX1：全是 native skipped × MIN_SAMPLES → exit 2、有效樣本 0、不印目標達成', () => {
     const runs = repeat(MIN_SAMPLES, () => runOf(detectJob(), nativeSkippedJob()))
-    const result = runWithFakeGh(runs)
+    const result = runWithFakeGh(runs, ['--job', 'verify-static'])
     expect(result.status, `skipped 湊滿樣本印了綠：\n${result.output}`).toBe(2)
     expect(result.output).not.toMatch(/目標達成/)
     expect(result.output).toMatch(/只有 0 個 self-hosted 樣本/)
@@ -561,7 +608,7 @@ describe('check-ci-queue-slo', () => {
       ...repeat(18, () => runOf(detectJob(), nativeSkippedJob())),
       ...repeat(2, () => runOf(detectJob(), heavyJob({ started: 14 + 10800 }))),
     ]
-    const result = runWithFakeGh(runs)
+    const result = runWithFakeGh(runs, ['--job', 'verify-static'])
     expect(result.status, `skipped 稀釋 p90 後放行：\n${result.output}`).toBe(2)
     expect(result.output).toMatch(/只有 2 個 self-hosted 樣本/)
     expect(result.output).not.toMatch(/目標達成/)
@@ -575,7 +622,7 @@ describe('check-ci-queue-slo', () => {
       ...repeat(5, () => runOf(detectJob(), executedJob('failure', 60))),
       ...repeat(5, () => runOf(detectJob(), executedJob('cancelled', 60))),
     ]
-    const result = runWithFakeGh(runs, ['--json'])
+    const result = runWithFakeGh(runs, ['--job', 'verify-static', '--json'])
     expect(result.status, `已執行的 failure／cancelled 被排除：\n${result.output}`).toBe(0)
     expect(result.output).toMatch(/"samples": 20/)
     expect(result.output).toMatch(/目標達成/)
@@ -586,7 +633,7 @@ describe('check-ci-queue-slo', () => {
       ...repeat(MIN_SAMPLES, healthyRun),
       ...repeat(5, () => runOf(detectJob(), nativeSkippedJob())),
     ]
-    const result = runWithFakeGh(runs, ['--json'])
+    const result = runWithFakeGh(runs, ['--job', 'verify-static', '--json'])
     expect(result.status, `skipped 干擾了判決：\n${result.output}`).toBe(0)
     expect(result.output).toMatch(/"samples": 20/)
     expect(result.output).toMatch(/"skipped": 5/)
@@ -601,7 +648,7 @@ describe('check-ci-queue-slo', () => {
       ...repeat(5, () => runOf(detectJob(), heavyJob({ started: 14 + 3600 }))),
       ...repeat(40, () => runOf(detectJob(), nativeSkippedJob())),
     ]
-    const result = runWithFakeGh(runs)
+    const result = runWithFakeGh(runs, ['--job', 'verify-static'])
     expect(result.status, `skipped 稀釋了 p90：\n${result.output}`).toBe(1)
     expect(result.output).toMatch(/p90 超過門檻/)
   })
@@ -613,7 +660,7 @@ describe('check-ci-queue-slo', () => {
       ...repeat(17, healthyRun),
       ...repeat(3, () => runOf(detectJob(), heavyJob({ started: 14 + 3600 }))),
     ]
-    const result = runWithFakeGh(runs, ['--json'])
+    const result = runWithFakeGh(runs, ['--job', 'verify-static', '--json'])
     expect(result.output).toMatch(/"p50": 46/)
     expect(result.output).toMatch(/"p90": 3600/)
     expect(result.status, `p50 合格、p90 超標卻放行：\n${result.output}`).toBe(1)
@@ -642,7 +689,7 @@ describe('check-ci-queue-slo', () => {
   it('集合：只掃 CI workflow 的 pull_request run —— 別的 workflow 不得吃掉 --limit', () => {
     // 100 筆較新的 pr-scope run ＋ 20 筆 CI healthy。舊查詢單頁 100 筆全是 pr-scope → 0 樣本。
     const runs = [...repeat(100, otherRun), ...repeat(MIN_SAMPLES, healthyRun)]
-    const result = runWithFakeGh(runs, ['--limit', '100', '--json'])
+    const result = runWithFakeGh(runs, ['--job', 'verify-static', '--limit', '100', '--json'])
     expect(result.status, `別的 workflow 吃掉了量測窗：\n${result.output}`).toBe(0)
     const list = result.requested.filter((url) => !/\/jobs/.test(url))
     expect(list.length).toBeGreaterThan(0)
@@ -657,9 +704,9 @@ describe('check-ci-queue-slo', () => {
   })
 
   it('頁界：--limit >100 必須真的分頁，不能默默只拿第一頁', () => {
-    // 130 筆 deferred（沒有 verify-local）＋ 20 筆 healthy，共 150。舊碼 per_page=100 單頁 → 0 樣本。
+    // 130 筆 deferred（沒有 verify-static）＋ 20 筆 healthy，共 150。舊碼 per_page=100 單頁 → 0 樣本。
     const runs = [...repeat(130, deferredRun), ...repeat(MIN_SAMPLES, healthyRun)]
-    const result = runWithFakeGh(runs, ['--limit', '150', '--json'])
+    const result = runWithFakeGh(runs, ['--job', 'verify-static', '--limit', '150', '--json'])
     expect(result.status, `第二頁沒拿：\n${result.output}`).toBe(0)
     const json = parseJson(result.output)
     expect(json.runsScanned).toBe(150)
@@ -671,7 +718,7 @@ describe('check-ci-queue-slo', () => {
 
   it('上限：--limit 是上限，不是「拿到夠為止」—— 截斷照實標示、樣本不足仍紅', () => {
     const runs = [...repeat(130, deferredRun), ...repeat(MIN_SAMPLES, healthyRun)]
-    const result = runWithFakeGh(runs, ['--limit', '100', '--json'])
+    const result = runWithFakeGh(runs, ['--job', 'verify-static', '--limit', '100', '--json'])
     expect(result.status, `超過上限去湊樣本：\n${result.output}`).toBe(2)
     const json = parseJson(result.output)
     expect(json.runsScanned).toBe(100)
@@ -685,7 +732,7 @@ describe('check-ci-queue-slo', () => {
   it('防重：分頁期間新 run 插入造成跨頁重複 → 同一 run 只算一次', () => {
     // 110 筆 healthy。duplicateAcrossPages 讓第 2 頁開頭重複第 1 頁最後一筆（新 run 插到最前面的形狀）。
     const runs = [...repeat(110, healthyRun)]
-    const result = runWithFakeGh(runs, ['--limit', '110', '--json'], { duplicateAcrossPages: true })
+    const result = runWithFakeGh(runs, ['--job', 'verify-static', '--limit', '110', '--json'], { duplicateAcrossPages: true })
     expect(result.status, result.output).toBe(0)
     const json = parseJson(result.output)
     expect(json.duplicateRuns).toBe(1)
@@ -705,7 +752,7 @@ describe('check-ci-queue-slo', () => {
         created_at: day(10),
       })),
     ]
-    const result = runWithFakeGh(runs, ['--limit', '1000', '--since', '2026-11-20', '--json'])
+    const result = runWithFakeGh(runs, ['--job', 'verify-static', '--limit', '1000', '--since', '2026-11-20', '--json'])
     expect(result.status, result.output).toBe(0)
     const json = parseJson(result.output)
     expect(json.runsScanned).toBe(60)
@@ -716,11 +763,11 @@ describe('check-ci-queue-slo', () => {
 
   it('多頁下的 20 樣本下限：19 筆仍是量不到（exit 2），20 筆才有判決', () => {
     const nineteen = [...repeat(120, deferredRun), ...repeat(MIN_SAMPLES - 1, healthyRun)]
-    const short = runWithFakeGh(nineteen, ['--limit', '1000'])
+    const short = runWithFakeGh(nineteen, ['--job', 'verify-static', '--limit', '1000'])
     expect(short.status, short.output).toBe(2)
     expect(short.output).toMatch(/只有 19 個 self-hosted 樣本（需要 20）/)
     const twenty = [...repeat(120, deferredRun), ...repeat(MIN_SAMPLES, healthyRun)]
-    expect(runWithFakeGh(twenty, ['--limit', '1000']).status).toBe(0)
+    expect(runWithFakeGh(twenty, ['--job', 'verify-static', '--limit', '1000']).status).toBe(0)
   }, MULTI_PAGE_TIMEOUT_MS)
 
   it('門檻上下：多頁下 p90 恰 1800 放行、1801 紅（門檻不動）', () => {
@@ -732,8 +779,8 @@ describe('check-ci-queue-slo', () => {
       ...repeat(120, deferredRun),
       ...repeat(MIN_SAMPLES, () => runOf(detectJob(), heavyJob({ started: 14 + 1801 }))),
     ]
-    expect(runWithFakeGh(at1800, ['--limit', '1000']).status).toBe(0)
-    const red = runWithFakeGh(at1801, ['--limit', '1000'])
+    expect(runWithFakeGh(at1800, ['--job', 'verify-static', '--limit', '1000']).status).toBe(0)
+    const red = runWithFakeGh(at1801, ['--job', 'verify-static', '--limit', '1000'])
     expect(red.status, red.output).toBe(1)
     expect(red.output).toMatch(/p90 超過門檻/)
   }, MULTI_PAGE_TIMEOUT_MS)
@@ -745,7 +792,7 @@ describe('check-ci-queue-slo', () => {
       ...repeat(3, () => runOf(detectJob(), heavyJob({ started: 20, ...HOSTED }))),
       ...repeat(2, () => runOf(heavyJob({ created: 0, started: 9000 }))),
     ]
-    const result = runWithFakeGh(runs, ['--limit', '1000', '--json'])
+    const result = runWithFakeGh(runs, ['--job', 'verify-static', '--limit', '1000', '--json'])
     expect(result.status, result.output).toBe(0)
     const json = parseJson(result.output)
     expect(json).toMatchObject({
@@ -763,13 +810,13 @@ describe('check-ci-queue-slo', () => {
       runOf(detectJob(), executedJob('cancelled', 60)),
       runOf(detectJob(), neverStartedJob(null, 'queued')),
     ]
-    const ok = parseJson(runWithFakeGh(runs, ['--json']).output)
+    const ok = parseJson(runWithFakeGh(runs, ['--job', 'verify-static', '--json']).output)
     expect(ok).toMatchObject({ samples: 21, cancelledSamples: 1, pending: 1, invalidWait: 0 })
 
     // started 早於排隊起點：資料矛盾，記下並 fail closed，不當成「沒這筆」。
     const bad = runWithFakeGh(
       [...runs, runOf(detectJob({ completed: 500 }), heavyJob({ started: 100 }))],
-      ['--json']
+      ['--job', 'verify-static', '--json']
     )
     expect(bad.status, bad.output).toBe(2)
     expect(parseJson(bad.output).invalidWait).toBe(1)
@@ -779,7 +826,11 @@ describe('check-ci-queue-slo', () => {
   it('--json 綠燈時 stdout 仍是純 JSON —— artifact queue-slo.json 要能 parse', () => {
     const result = runWithFakeGh(repeat(MIN_SAMPLES, healthyRun), ['--json'])
     expect(result.status, result.output).toBe(0)
-    expect(JSON.parse(result.stdout).samples).toBe(MIN_SAMPLES)
+    expect(JSON.parse(result.stdout).jobs.map((j) => [j.job, j.samples])).toEqual([
+      ['verify-static', MIN_SAMPLES],
+      ['verify-tests', MIN_SAMPLES],
+      ['verify-browser', MIN_SAMPLES],
+    ])
     expect(result.stderr).toMatch(/目標達成/)
   })
 
@@ -876,7 +927,13 @@ describe('check-ci-queue-slo', () => {
 
   it('heavy lane keeps both runners eligible while runner21 is retained', () => {
     const ci = parseYaml(readFileSync(path.join(REPO, '.github/workflows/ci.yml'), 'utf8'))
-    for (const name of ['verify-local', 'verify-agent-bridge']) {
+    for (const name of [
+      'verify-static',
+      'verify-tests',
+      'verify-browser',
+      'verify-local',
+      'verify-agent-bridge',
+    ]) {
       for (const [pool, expected] of [
         [undefined, ['self-hosted', 'jcv-code-dev-ci']],
         ['', ['self-hosted', 'jcv-code-dev-ci']],
@@ -970,9 +1027,13 @@ describe('check-ci-queue-slo', () => {
     const jobFlags = tokens.flatMap((token, index) =>
       token === '--job' ? [tokens[index + 1]] : []
     )
-    expect(jobFlags, 'measure step 的 --job 必須恰好出現一次').toHaveLength(1)
-    expect(jobFlags[0], 'workflow 量的不是 verify-local').toBe('verify-local')
-    expect(Object.keys(WATCHED), '--job 的對象不在 WATCHED').toContain(jobFlags[0])
+    expect(jobFlags, 'measure step 的 --job 必須恰好涵蓋三段').toEqual([
+      'verify-static',
+      'verify-tests',
+      'verify-browser',
+    ])
+    for (const target of jobFlags)
+      expect(Object.keys(WATCHED), '--job 的對象不在 WATCHED').toContain(target)
 
     expect(
       runner.env?.GH_BIN,
@@ -1091,7 +1152,7 @@ describe('check-ci-queue-slo', () => {
       const loaded = loadMeasure()
       const result = runMeasure(String(loaded.step.run), code, effectiveShell(loaded))
       expect(result.args, 'stub 沒被呼叫 —— run 沒有真的走到 node').toMatch(
-        /check-ci-queue-slo\.mjs.*--job verify-local.*--limit 100.*--json/
+        /check-ci-queue-slo\.mjs.*--job verify-static --job verify-tests --job verify-browser.*--limit 100.*--json/
       )
       expect(result.status, `CLI exit ${code} 被 pipeline 吞掉 —— 少了 pipefail，排程會假綠`).toBe(
         code

@@ -1,6 +1,12 @@
 // @ts-check
 import { describe, expect, it } from 'vitest'
-import { budgetsAt, exitCode, readbackRun } from '../../scripts/ci-step-budget-readback.mjs'
+import {
+  DEFAULT_JOBS,
+  budgetsAt,
+  exitCode,
+  readbackRun,
+  readbackRunJobs,
+} from '../../scripts/ci-step-budget-readback.mjs'
 
 const HEAD = 'd'.repeat(40)
 const WORKFLOW = `
@@ -331,5 +337,69 @@ describe('PD-22 budget readback uses the observed runner, not the current variab
   it('refuses missing or unknown runner identity', () => {
     for (const observed of [null, { labels: ['unknown'] }])
       expect(() => budgetsAt(api, HEAD, 'workflow', 'manifest', 'verify-local', observed)).toThrow()
+  })
+})
+
+describe('PD-72 readback defaults to the three segments', () => {
+  it('DEFAULT_JOBS is the three segments and readbackRunJobs measures all three', () => {
+    expect(DEFAULT_JOBS).toEqual(['verify-static', 'verify-tests', 'verify-browser'])
+    const splitManifest = {
+      job: 'verify-local',
+      jobs: ['verify-static', 'verify-tests', 'verify-browser'],
+      reserveMinutes: 3,
+      steps: [
+        { id: 's', name: 'step s', if: null, jobs: ['verify-static'], sha256: '0'.repeat(64) },
+        { id: 't', name: 'step t', if: null, jobs: ['verify-tests'], sha256: '0'.repeat(64) },
+        { id: 'b', name: 'step b', if: null, jobs: ['verify-browser'], sha256: '0'.repeat(64) },
+      ],
+    }
+    const splitWorkflow = `
+jobs:
+  verify-static:
+    timeout-minutes: 5
+    env: { BUDGET_S_MIN: '2' }
+  verify-tests:
+    timeout-minutes: 5
+    env: { BUDGET_T_MIN: '2' }
+  verify-browser:
+    timeout-minutes: 5
+    env: { BUDGET_B_MIN: '2' }
+`
+    const api = fakeApi({
+      'actions/runs/42/attempts/1/jobs?per_page=100&page=1': {
+        total_count: 3,
+        jobs: [
+          job({
+            id: 1,
+            name: 'verify-static',
+            completed_at: at(100),
+            steps: [step('step s', 0, 10)],
+          }),
+          job({
+            id: 2,
+            name: 'verify-tests',
+            completed_at: at(100),
+            steps: [step('step t', 0, 20)],
+          }),
+          job({
+            id: 3,
+            name: 'verify-browser',
+            completed_at: at(100),
+            steps: [step('step b', 0, 30)],
+          }),
+        ],
+      },
+      [`contents/.github/workflows/ci.yml?ref=${HEAD}`]: b64(splitWorkflow),
+      [`contents/config/ci-verify-local-steps.json?ref=${HEAD}`]: b64(
+        JSON.stringify(splitManifest)
+      ),
+    })
+    const results = readbackRunJobs(api, 42)
+    expect(results.map((r) => [r.jobName, r.unmeasurable, r.rows[0]?.seconds])).toEqual([
+      ['verify-static', null, 10],
+      ['verify-tests', null, 20],
+      ['verify-browser', null, 30],
+    ])
+    expect(exitCode(results)).toBe(0)
   })
 })

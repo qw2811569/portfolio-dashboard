@@ -159,16 +159,19 @@ describe('瀏覽器 gate 的輸入必須觸發瀏覽器 step', () => {
     const file = 'tests/scripts/check-no-test-fixtures-in-build.test.mjs'
     expect(picomatch(filterPatterns('tests-changed'), { dot: true })(file)).toBe(true)
     const doc = YAML.parse(readFileSync(CI, 'utf8'))
-    const install = doc.jobs['verify-local'].steps.find((step) => step.id === 'playwright-install')
-    expect(install.if).toBe(
-      "steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.tests-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')"
-    )
+    for (const seg of ['verify-tests', 'verify-browser']) {
+      const install = doc.jobs[seg].steps.find((step) => step.id === 'playwright-install')
+      expect(install, `${CI}: ${seg} 找不到 playwright-install`).toBeTruthy()
+      expect(install.if).toBe(
+        "steps.npm-ci.outputs.reuse != 'true' && (needs.detect-paths.outputs.app-changed == 'true' || needs.detect-paths.outputs.tests-changed == 'true' || needs.detect-paths.outputs.a11y-e2e == 'true')"
+      )
+    }
   })
 
   it.each(BROWSER_STEPS)('「%s」的 if 與其他瀏覽器 step 相同', (name) => {
     const doc = YAML.parse(readFileSync(CI, 'utf8'))
-    const step = (doc?.jobs?.['verify-local']?.steps ?? []).find((s) => s?.name === name)
-    expect(step, `${CI}: verify-local 找不到 step「${name}」`).toBeTruthy()
+    const step = (doc?.jobs?.['verify-browser']?.steps ?? []).find((s) => s?.name === name)
+    expect(step, `${CI}: verify-browser 找不到 step「${name}」`).toBeTruthy()
     expect(step.if).toBe(BROWSER_IF)
   })
 })

@@ -484,7 +484,7 @@ export function wiringSuite() {
     const chain = splitStaticChain(pkg)
     const step = parseYaml(
       readFileSync(path.join(TOOL_ROOT, '.github/workflows/ci.yml'), 'utf8')
-    ).jobs['verify-local'].steps.find((s) => s.id === 'static')
+    ).jobs['verify-static'].steps.find((s) => s.id === 'static')
     write(root, 'step.sh', step.run)
     const required = [
       'check:raw-number-ratchet',

@@ -47,7 +47,13 @@ describe('legacy heavy flag cannot enable scanning or override the hosted opt-in
       expect(detector.outputs.pool).toBe('${{ steps.pool.outputs.pool }}')
       for (const value of [undefined, '', 'false', 'true'])
         for (const pool of [undefined, '["self-hosted","jcv-code-dev-ci"]'])
-          for (const name of ['verify-local', 'verify-agent-bridge']) {
+          for (const name of [
+            'verify-static',
+            'verify-tests',
+            'verify-browser',
+            'verify-local',
+            'verify-agent-bridge',
+          ]) {
             const selected = evaluate(workflow.jobs[name]['runs-on'], {
               vars: { CI_HOSTED_AVAILABLE: value },
               needs: { 'detect-paths': { outputs: { pool } } },

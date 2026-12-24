@@ -102,9 +102,11 @@ describe('staged main reuse activation', () => {
   })
   it('passes the raw repository variable into the probe without case normalization or a default true', () => {
     const workflow = YAML.parse(readFileSync('.github/workflows/ci.yml', 'utf8'))
-    expect(
-      workflow.jobs['verify-local'].steps.find((s) => s.id === 'npm-ci').env.CI_MAIN_TREE_REUSE
-    ).toBe('${{ vars.CI_MAIN_TREE_REUSE }}')
+    for (const seg of ['verify-static', 'verify-tests', 'verify-browser']) {
+      expect(workflow.jobs[seg].steps.find((s) => s.id === 'npm-ci').env.CI_MAIN_TREE_REUSE).toBe(
+        '${{ vars.CI_MAIN_TREE_REUSE }}'
+      )
+    }
   })
 })
 
@@ -246,15 +248,42 @@ describe('workflow outcomes on reuse', () => {
   })
   it('every heavy condition retains the original path gate when reuse is false', () => {
     const workflow = YAML.parse(readFileSync('.github/workflows/ci.yml', 'utf8'))
-    for (const step of workflow.jobs['verify-local'].steps.filter((s) => skipIds.includes(s.id))) {
-      const parsed = parseCondition(step.if)
-      expect(shouldRun(parsed, filters, false)).toBe(true)
-      expect(shouldRun(parsed, filters, true)).toBe(false)
+    for (const seg of ['verify-static', 'verify-tests', 'verify-browser']) {
+      for (const step of workflow.jobs[seg].steps.filter((s) => skipIds.includes(s.id))) {
+        const parsed = parseCondition(step.if)
+        expect(shouldRun(parsed, filters, false)).toBe(true)
+        expect(shouldRun(parsed, filters, true)).toBe(false)
+      }
     }
     expect(() =>
       parseCondition(
         "steps.npm-ci.outputs.reuse == 'true' && (needs.detect-paths.outputs.dashboard == 'true')"
       )
     ).toThrow()
+  })
+  it('opening reuse passes on all three segments and fails if any segment drops tscheck-new proof', () => {
+    const manifest = readManifest()
+    for (const seg of manifest.jobs ?? []) {
+      const segSteps = manifest.steps.filter((s) => s.jobs?.includes(seg))
+      const segOutcomes = () => {
+        const table = Object.fromEntries(
+          segSteps.map((s) => [
+            s.id,
+            { outcome: skipIds.includes(s.id) ? 'skipped' : 'success', outputs: {} },
+          ])
+        )
+        const proof = JSON.stringify(fixture().proof)
+        table['npm-ci'].outputs = { reuse: 'true', proof }
+        table['tscheck-new'].outputs = { proof }
+        return table
+      }
+      expect(checkOutcomes(segSteps, filters, segOutcomes(), env).problems, seg).toEqual([])
+      const missingProof = segOutcomes()
+      delete missingProof['tscheck-new'].outputs.proof
+      expect(
+        checkOutcomes(segSteps, filters, missingProof, env).problems.length,
+        `${seg} missing tscheck-new proof`
+      ).toBeGreaterThan(0)
+    }
   })
 })

@@ -206,7 +206,7 @@ describe('PR-1 launcher split', () => {
     'launcher workflow preserves shell=%i and deny-read=%i exits',
     (shellExit, denyExit, expected, denyRan) => {
       const workflow = ciWorkflow()
-      const job = workflow.jobs['verify-local']
+      const job = workflow.jobs['verify-browser']
       const steps = job.steps.filter((s) => s.id === 'launcher-smoke')
       expect(steps).toHaveLength(1)
       const step = steps[0]
@@ -770,9 +770,9 @@ describe('verify:local:static gate wiring（T5）', () => {
     // 整條 static gate 被跳過而沒有東西會紅。
     // `check-fidelity-skips` 的 KNOWN GAP F4b 也明載它管不到 CI 呼叫。
     const workflow = ciWorkflow()
-    const steps = workflow.jobs['verify-local'].steps
+    const steps = workflow.jobs['verify-static'].steps
     const staticSteps = steps.filter((s) => s.id === 'static')
-    expect(staticSteps, 'ci.yml 的 verify-local 必須恰有一個 static step').toHaveLength(1)
+    expect(staticSteps, 'ci.yml 的 verify-static 必須恰有一個 static step').toHaveLength(1)
     expect(staticSteps[0].run, 'static step 必須執行 CI static runner').toBe(
       [
         'node scripts/ci-static-without-launcher.mjs',
@@ -796,17 +796,22 @@ describe('verify:local:static gate wiring（T5）', () => {
 
   it('verify-local 的其他 required step 也不得有 continue-on-error', () => {
     // 同理適用於 tests 與 build——只擋 static 那一格等於留兩扇後門。
-    const steps = ciWorkflow().jobs['verify-local'].steps
+    const wf = ciWorkflow()
+    const steps = ['verify-static', 'verify-tests', 'verify-browser'].flatMap(
+      (name) => wf.jobs[name].steps
+    )
     const guarded = steps.filter((s) =>
       ['static', 'launcher-smoke', 'tests', 'build'].includes(s.id)
     )
-    expect(guarded.length, 'verify-local 應有 static/launcher/tests/build 四個 gate step').toBe(4)
+    expect(guarded.length, '三段應共有 static/launcher/tests/build 四個 gate step').toBe(4)
     for (const step of guarded) {
       expect(
         step['continue-on-error'],
         `${step.run} 加了 continue-on-error＝失敗不擋 job`
       ).toBeUndefined()
     }
+    expect(wf.jobs['verify-local']['continue-on-error']).toBeUndefined()
+    expect(wf.jobs['verify-local'].steps[0]['continue-on-error']).toBeUndefined()
   })
 
   // 註：「兩支 checker 的掃描範圍不得被縮小」改在 Python 側驗
@@ -1067,8 +1072,11 @@ describe('verify:local:static gate wiring（T5）', () => {
       return (
         filterRefs.length === 1 &&
         filterRefs[0] === 'a11y-e2e' &&
-        workflow.jobs['verify-local'].env?.DETECT_A11Y_E2E ===
-          '${{ needs.detect-paths.outputs.a11y-e2e }}'
+        ['verify-static', 'verify-tests', 'verify-browser'].every(
+          (name) =>
+            workflow.jobs[name].env?.DETECT_A11Y_E2E ===
+            '${{ needs.detect-paths.outputs.a11y-e2e }}'
+        )
       )
     }
     expect(wired(raw)).toBe(true)
@@ -1088,7 +1096,7 @@ describe('verify:local:static gate wiring（T5）', () => {
     const filters = parseYaml(filterStep.with.filters)
 
     // vitest 這步的 if: 決定了哪些 filter 算數，從 workflow 讀出來而不是寫死。
-    const vitestStep = workflow.jobs['verify-local'].steps.find(
+    const vitestStep = workflow.jobs['verify-tests'].steps.find(
       (candidate) => candidate.run === 'npm run verify:local:tests'
     )
     expect(vitestStep).toBeDefined()
@@ -1103,7 +1111,7 @@ describe('verify:local:static gate wiring（T5）', () => {
 
   it('verify:local:build 由 app-changed 或 a11y-e2e 觸發', () => {
     const workflow = ciWorkflow()
-    const step = workflow.jobs['verify-local'].steps.find(
+    const step = workflow.jobs['verify-browser'].steps.find(
       (candidate) => candidate.run === 'npm run verify:local:build'
     )
 
@@ -1186,34 +1194,40 @@ describe('required check 不得被 skip 成綠燈（Codex review #931 F1）', ()
     // 只是「會起跑」不夠：起跑之後所有 `needs.detect-paths.outputs.*` 都是空字串，
     // 於是每一個 path-gated 步驟都被跳過，job 反而**綠著結束**——比 skip 更糟，
     // 因為它看起來真的跑過。所以要有一步無條件把它打紅。
+    for (const seg of ['verify-static', 'verify-tests', 'verify-browser']) {
+      const job = ciWorkflow().jobs[seg]
+      const first = job.steps[0]
+      expect(first.name, `${seg} 第一步是「${first.name}」，不是 detect-paths 的守衛`).toMatch(
+        /detect-paths/
+      )
+      expect(first.if, `${seg} 守衛有 if —— 它必須每次都跑，成功時也要驗 filter`).toBeUndefined()
+      expect(job.env.DETECT_RESULT, `${seg} job env 沒有把 detect-paths 的 result 交給守衛`).toBe(
+        '${{ needs.detect-paths.result }}'
+      )
+      expect(first.run, `${seg} 守衛沒有比對 detect-paths 的 result`).toMatch(
+        /\[ "\$DETECT_RESULT" != 'success' \]/
+      )
+      expect(first.run, `${seg} 守衛沒有 exit 1 —— 它只是印字，job 照樣綠`).toMatch(/exit\s+1/)
+      for (const variable of [
+        'DETECT_DASHBOARD',
+        'DETECT_APP_CHANGED',
+        'DETECT_TESTS_CHANGED',
+        'DETECT_A11Y_E2E',
+        'DETECT_BACKLOG_TRACKER',
+      ])
+        expect(first.run, `${seg} 守衛沒有驗 ${variable}`).toContain(`$${variable}`)
+      expect(first.run, `${seg} 守衛驗 filter 之後沒有用 exit 交出結果`).toMatch(/exit "\$bad"/)
+      expect(
+        job.steps.findIndex((step) => step.uses && step.uses.startsWith('actions/checkout')),
+        `${seg} 守衛必須在 checkout 之前 —— 上游沒過的時候不該先花時間 clone`
+      ).toBeGreaterThan(0)
+    }
     const job = ciWorkflow().jobs['verify-local']
     const first = job.steps[0]
-    expect(first.name, `第一步是「${first.name}」，不是 detect-paths 的守衛`).toMatch(
-      /detect-paths/
-    )
-    // ci-time-budget R4：守衛**沒有 if**，成功時也要驗五個 filter 都是完整的 'true'／'false'——
-    // filter 缺值時所有 path-gated 步驟被跳過、job 綠著結束，跟 detect-paths 失敗是同一種假綠。
-    expect(first.if, '守衛有 if —— 它必須每次都跑，成功時也要驗 filter').toBeUndefined()
-    expect(job.env.DETECT_RESULT, 'job env 沒有把 detect-paths 的 result 交給守衛').toBe(
-      '${{ needs.detect-paths.result }}'
-    )
-    expect(first.run, '守衛沒有比對 detect-paths 的 result').toMatch(
-      /\[ "\$DETECT_RESULT" != 'success' \]/
-    )
-    expect(first.run, '守衛沒有 exit 1 —— 它只是印字，job 照樣綠').toMatch(/exit\s+1/)
-    for (const variable of [
-      'DETECT_DASHBOARD',
-      'DETECT_APP_CHANGED',
-      'DETECT_TESTS_CHANGED',
-      'DETECT_A11Y_E2E',
-      'DETECT_BACKLOG_TRACKER',
-    ])
-      expect(first.run, `守衛沒有驗 ${variable}`).toContain(`$${variable}`)
-    expect(first.run, '守衛驗 filter 之後沒有用 exit 交出結果').toMatch(/exit "\$bad"/)
-    expect(
-      job.steps.findIndex((step) => step.uses && step.uses.startsWith('actions/checkout')),
-      '守衛必須在 checkout 之前 —— 上游沒過的時候不該先花時間 clone'
-    ).toBeGreaterThan(0)
+    expect(first.name).toMatch(/detect-paths/)
+    expect(first.if).toBeUndefined()
+    expect(first.env?.NEEDS).toBe('${{ toJSON(needs) }}')
+    expect(job.steps.length).toBe(1)
   })
 })
 
@@ -1333,7 +1347,7 @@ describe('OVERLAY #1057 browser witness wiring', () => {
 // #1296 UI/browser witness follows the existing geometry CI entry, including spec-only changes.
 it('#1296 disclosure browser witnesses run from the chips geometry CI entry', () => {
   const workflow = ciWorkflow()
-  const step = workflow.jobs['verify-local'].steps.find((s) => s.id === 'chips-verdict-e2e')
+  const step = workflow.jobs['verify-browser'].steps.find((s) => s.id === 'chips-verdict-e2e')
   expect(step.run).toContain('tests/e2e/chipsVerdictTrack.spec.mjs')
   expect(step.run).toContain('skipped > 0')
   expect(step.run).toContain('tests.length === 0')
@@ -1358,7 +1372,7 @@ describe('#1087 A1 test output wrapper wiring', () => {
       'node scripts/check-test-output-isolation.mjs -- vitest run --exclude tests/scripts/check-append-only-prettier-stable.test.mjs && node scripts/check-test-output-isolation.mjs -- vitest run tests/scripts/check-append-only-prettier-stable.test.mjs --maxWorkers=1'
     )
     expect(scripts['verify:local:static']).not.toContain('check:test-output-isolation')
-    const steps = ciWorkflow().jobs['verify-local'].steps
+    const steps = ciWorkflow().jobs['verify-tests'].steps
     const step = steps.find((s) => s.run === 'npm run verify:local:tests')
     expect(step).toBeDefined()
     expect(staticallyDefeated(step)).toEqual([])
@@ -1492,14 +1506,20 @@ describe('#1170 check:target-report-merge 接線', () => {
 
 // #1126: exercise every filter combination, especially tests-only on a fresh runner.
 describe('#1126 Chromium before Vitest', () => {
-  const steps = ciWorkflow().jobs['verify-local'].steps
-  const install = steps.find((step) => step.id === 'playwright-install')
+  const testSteps = ciWorkflow().jobs['verify-tests'].steps
+  const browserSteps = ciWorkflow().jobs['verify-browser'].steps
+  const install = testSteps.find((step) => step.id === 'playwright-install')
   it('installs Chromium exactly once after dependencies and before the full test chain', () => {
-    expect(steps.filter((step) => step.run?.includes('playwright install'))).toEqual([install])
+    expect(testSteps.filter((step) => step.run?.includes('playwright install'))).toEqual([install])
     expect(install.run).toBe('npx playwright install --with-deps chromium')
     expect(staticallyDefeated(install)).toEqual([])
-    expect(steps.findIndex((step) => step.id === 'npm-ci')).toBeLessThan(steps.indexOf(install))
-    expect(steps.indexOf(install)).toBeLessThan(steps.findIndex((step) => step.id === 'tests'))
+    expect(testSteps.findIndex((step) => step.id === 'npm-ci')).toBeLessThan(
+      testSteps.indexOf(install)
+    )
+    expect(testSteps.indexOf(install)).toBeLessThan(
+      testSteps.findIndex((step) => step.id === 'tests')
+    )
+    expect(browserSteps.filter((step) => step.run?.includes('playwright install'))).toHaveLength(1)
   })
   it.each(
     Array.from({ length: 8 }, (_, mask) => [
@@ -1511,13 +1531,14 @@ describe('#1126 Chromium before Vitest', () => {
     'app=%s tests=%s a11y=%s covers tests while preserving the build/server gate',
     (app, tests, a11y) => {
       const filters = { 'app-changed': app, 'tests-changed': tests, 'a11y-e2e': a11y }
-      const runs = (id) =>
-        shouldRun(parseCondition(steps.find((step) => step.id === id).if), filters)
-      expect(runs('playwright-install')).toBe(app || tests || a11y)
-      expect(runs('tests')).toBe(app || tests)
-      if (runs('tests')) expect(runs('playwright-install')).toBe(true)
-      expect(runs('dev-server-start')).toBe(app || a11y)
-      expect(runs('build')).toBe(app || a11y)
+      const runs = (list, id) =>
+        shouldRun(parseCondition(list.find((step) => step.id === id).if), filters)
+      expect(runs(testSteps, 'playwright-install')).toBe(app || tests || a11y)
+      expect(runs(testSteps, 'tests')).toBe(app || tests)
+      if (runs(testSteps, 'tests')) expect(runs(testSteps, 'playwright-install')).toBe(true)
+      expect(runs(browserSteps, 'playwright-install')).toBe(app || tests || a11y)
+      expect(runs(browserSteps, 'dev-server-start')).toBe(app || a11y)
+      expect(runs(browserSteps, 'build')).toBe(app || a11y)
     }
   )
 })

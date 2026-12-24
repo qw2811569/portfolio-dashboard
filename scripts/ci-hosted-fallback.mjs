@@ -73,6 +73,9 @@ function hostedJob(job) {
  * @param {any} job */
 const unassigned = (job) => job.runner_id === 0 || job.runner_id === null
 
+const GUARD_JOBS = new Set(['verify-local', 'verify-static', 'verify-tests', 'verify-browser'])
+const GATE_STEP = 'detect-paths and all three verify jobs must be success'
+
 /** @param {any} run @param {any[]} jobs @param {any[]} annotations @param {number} now */
 export function refusalReason(run, jobs, annotations, now) {
   if (run.event !== 'pull_request' || run.path !== CI_PATH) return null
@@ -86,12 +89,13 @@ export function refusalReason(run, jobs, annotations, now) {
         (/** @type {any} */ step) =>
           ['failure', 'cancelled', 'timed_out'].includes(step.conclusion) &&
           !(
-            job.name === 'verify-local' &&
             step.conclusion === 'failure' &&
-            [
-              'Refuse to pass when detect-paths did not succeed',
-              'Step outcomes and time budget report',
-            ].includes(step.name)
+            ((GUARD_JOBS.has(job.name) &&
+              [
+                'Refuse to pass when detect-paths did not succeed',
+                'Step outcomes and time budget report',
+              ].includes(step.name)) ||
+              (job.name === 'verify-local' && step.name === GATE_STEP))
           )
       )
     )
@@ -107,9 +111,11 @@ export function refusalReason(run, jobs, annotations, now) {
       (job) =>
         !unstarted(job) &&
         !(
-          job.name === 'verify-local' &&
+          GUARD_JOBS.has(job.name) &&
           job.steps?.find(
-            (/** @type {any} */ s) => s.name === 'Refuse to pass when detect-paths did not succeed'
+            (/** @type {any} */ s) =>
+              s.name === 'Refuse to pass when detect-paths did not succeed' ||
+              (job.name === 'verify-local' && s.name === GATE_STEP)
           )?.conclusion === 'failure' &&
           !job.steps?.some(
             (/** @type {any} */ s) => s.name === 'Checkout' && s.conclusion === 'success'

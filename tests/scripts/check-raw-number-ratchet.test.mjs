@@ -32,7 +32,7 @@ describe('raw Number AST policy and actual CI routing', () => {
       '.github/workflows/ci.yml',
     ])
       expect(matches(file), file).toBe(true)
-    const step = w.jobs['verify-local'].steps.find((s) => s.id === 'static')
+    const step = w.jobs['verify-static'].steps.find((s) => s.id === 'static')
     expect(step.env.RAW_NUMBER_RATCHET_BASE_REF).toBe(
       "${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha || inputs.source_base }}"
     )

@@ -46,7 +46,7 @@ const unmeasured = (reason) => ({ measured: false, reason })
 export function judgeSourceJobs(run, inventory) {
   if (!Array.isArray(inventory?.jobs) || inventory.total_count !== inventory.jobs.length)
     return unmeasured('incomplete source job inventory')
-  const jobs = inventory.jobs.filter((job) => job?.name === 'verify-local')
+  const jobs = inventory.jobs.filter((job) => job?.name === 'verify-tests')
   const job = jobs[0]
   const tests = job?.steps?.filter((step) => step?.name === TESTS_STEP) ?? []
   if (
@@ -67,13 +67,13 @@ const stepAllowed = /^(?:      - name: .+|        (?:name|id|timeout-minutes|if|
 const checkoutRef =
   "          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}"
 
-// Returns the verify-local job text up to its full-suite step, or a reason it can't be bound.
+// Returns the verify-tests job text up to its full-suite step, or a reason it can't be bound.
 export function ciTestsBinding(yaml) {
   const lines = String(yaml).split('\n')
   if (lines.some((line) => /^(?:env|defaults):/.test(line)))
     return { reason: 'workflow-level env or defaults' }
-  const starts = lines.flatMap((line, i) => (line === '  verify-local:' ? [i] : []))
-  if (starts.length !== 1) return { reason: 'no unique verify-local job' }
+  const starts = lines.flatMap((line, i) => (line === '  verify-tests:' ? [i] : []))
+  if (starts.length !== 1) return { reason: 'no unique verify-tests job' }
   let end = starts[0] + 1
   while (end < lines.length && !/^ {0,2}\S/.test(lines[end])) end++
   const job = lines.slice(starts[0], end)
@@ -102,7 +102,7 @@ export function ciTestsBinding(yaml) {
     checkouts[0].at > tests[0].at ||
     !checkouts[0].lines.includes(checkoutRef)
   )
-    return { reason: 'verify-local does not check out the PR head before the full suite' }
+    return { reason: 'verify-tests does not check out the PR head before the full suite' }
   const testsEnd = tests[0].at + tests[0].lines.length
   return { fingerprint: job.slice(0, testsEnd).join('\n') }
 }
@@ -195,7 +195,7 @@ function provenance({ base, from, head, trusted, changes }, sourcePath) {
     const binding = text === null ? { reason: 'missing workflow' } : ciTestsBinding(text)
     if (binding.reason) return unmeasured(`ci.yml at ${commit}: ${binding.reason}`)
     if (fingerprint !== undefined && binding.fingerprint !== fingerprint)
-      return unmeasured('main changed the verify-local job between the fork point and trusted main')
+      return unmeasured('main changed the verify-tests job between the fork point and trusted main')
     fingerprint = binding.fingerprint
   }
 

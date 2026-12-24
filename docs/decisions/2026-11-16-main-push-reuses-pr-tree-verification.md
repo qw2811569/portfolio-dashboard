@@ -47,3 +47,7 @@ watch 遇到 main 重步驟 skipped 時，先確認本次便宜 guard 與獨立�
 - 唯讀重播 #1760、#1759 與一筆實際樹不同的 main；不得觸發或 rerun CI。
 - 既有 routing、step budget、workflow README、final guard 與相關 safety 測試不降低門檻。完整 static 與相關 Vitest 若受沙箱限制，留下原命令，由 Assistant 在 exact commit 代跑。
 - 回復本票 workflow 與 script 變更即回原本完整跑模式；watch digest 變更仍須重新 pin。尚未經 main 的真實 push、watch 重新 pin 或正式部署驗證時，不宣稱已節省分鐘或已正式驗收。
+
+## 2026-12-24(Thu) PD-72：拆成三段後的沿用契約
+
+`verify-local` 拆成 `verify-static`、`verify-tests`、`verify-browser` 三段並行與 `verify-local` 總開關後，三段各自執行一次唯讀 `probe`／`report`（三段都保留 `tscheck-new` 作為證明步驟，少了任何一段的證明在開啟沿用時收尾守門都會紅）；三段沿用結果彼此獨立，任一段缺證據或看到舊單一工作格式就整段照跑。PR 來源證據要求 `verify-local` 與三段都剛好一筆、都成功、同 head 與 attempt，每段各自的重步驟與 `checkout`／`final-guard` 都成功，且三段的紀錄都讀得到唯一且相符的 `checkout HEAD`。原本要等的舊監看程式已不再安裝，但相關程式與測試仍同步更新以維持契約一致。

@@ -455,14 +455,28 @@ it.each([
 it('#1126 browser prerequisite keeps the accepted heavy runner route and budgets', () => {
   const ci = YAML.parse(fs.readFileSync('.github/workflows/ci.yml', 'utf8'))
   const manifest = JSON.parse(fs.readFileSync('config/ci-runner-migration.json', 'utf8'))
-  const job = ci.jobs['verify-local']
-  expect(job['runs-on']).toBe(manifest.baselineRoutes['ci.yml:verify-local'])
-  expect(job.env.BUDGET_PLAYWRIGHT_INSTALL_MIN).toBe(
+  for (const name of ['verify-static', 'verify-tests', 'verify-browser', 'verify-local']) {
+    expect(ci.jobs[name]['runs-on']).toBe(manifest.baselineRoutes[`ci.yml:${name}`])
+  }
+  expect(ci.jobs['verify-static']['timeout-minutes']).toBe(
+    "${{ vars.CI_HOSTED_AVAILABLE == 'true' && 135 || 135 }}"
+  )
+  const testsJob = ci.jobs['verify-tests']
+  expect(testsJob.env.BUDGET_PLAYWRIGHT_INSTALL_MIN).toBe(
     "${{ vars.CI_HOSTED_AVAILABLE == 'true' && '10' || '10' }}"
   )
-  expect(job['timeout-minutes']).toBe("${{ vars.CI_HOSTED_AVAILABLE == 'true' && 360 || 360 }}")
-  expect(job.steps.findIndex((step) => step.id === 'playwright-install')).toBeLessThan(
-    job.steps.findIndex((step) => step.id === 'tests')
+  expect(testsJob['timeout-minutes']).toBe(
+    "${{ vars.CI_HOSTED_AVAILABLE == 'true' && 129 || 129 }}"
+  )
+  expect(testsJob.steps.findIndex((step) => step.id === 'playwright-install')).toBeLessThan(
+    testsJob.steps.findIndex((step) => step.id === 'tests')
+  )
+  const browserJob = ci.jobs['verify-browser']
+  expect(browserJob.env.BUDGET_PLAYWRIGHT_INSTALL_MIN).toBe(
+    "${{ vars.CI_HOSTED_AVAILABLE == 'true' && '10' || '10' }}"
+  )
+  expect(browserJob['timeout-minutes']).toBe(
+    "${{ vars.CI_HOSTED_AVAILABLE == 'true' && 164 || 164 }}"
   )
   expect(run(fixture()).status).toBe(0)
 })

@@ -57,7 +57,7 @@ jobs:
         with:
           node-version: 20
 
-      - name: Measure verify-local (self-hosted) queue p90
+      - name: Measure verify segments (self-hosted) queue p90
         env:
           # 腳本預設 `/opt/homebrew/bin/gh`（開發機的 Homebrew 路徑）。
           # runner 上的 gh 在 PATH 上，要明講——不然這支會 spawn 失敗，
@@ -67,7 +67,7 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/check-ci-queue-slo.mjs \
-            --job verify-local \
+            --job verify-static --job verify-tests --job verify-browser \
             --limit "${{ github.event.inputs.limit || '100' }}" \
             --json | tee queue-slo.json
 

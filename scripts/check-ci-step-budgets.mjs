@@ -35,17 +35,33 @@ import process from 'node:process'
 import YAML from 'yaml'
 import { shellRisks, tokenizeShell } from './check-workflow-readme-matches-ci.mjs'
 import {
+  REQUIRED_SEGMENT_STEPS,
+  SHARED_STEP_IDS,
+  VERIFY_GATE_JOB,
+  VERIFY_SEGMENT_JOBS,
   budgetKey,
+  manifestJobs,
   parseCondition,
   readManifest,
   resolveBudgetLane,
   stepShape,
+  stepsForJob,
   timeoutExpression,
 } from './lib/ci-verify-local-steps.mjs'
 
 const LABEL = '[check-ci-step-budgets]'
 const WORKFLOW = '.github/workflows/ci.yml'
 const MAX_MINUTES = 360
+const READY_CONDITION =
+  "github.event_name != 'pull_request' && !inputs.source_run || github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'ci:merge-ready'"
+const EXPECTED_GATE_NEEDS = Object.freeze(['detect-paths', ...VERIFY_SEGMENT_JOBS].sort())
+const EXPECTED_GATE_IF = `\${{ !cancelled() && (${READY_CONDITION}) }}`
+const EXPECTED_GATE_NAME = `\${{ (${READY_CONDITION}) && 'verify-local' || 'verify-local-deferred' }}`
+const EXPECTED_GATE_STEP_SHA256 = 'cbec7080c4becdcc4a7c6bf6689f37efbc57b62cfaa89bb03509f947ecc07429'
+const normalizeExpr = (/** @type {unknown} */ v) =>
+  String(v ?? '')
+    .trim()
+    .replace(/\s+/gu, ' ')
 
 /**
  * 把 run 文字裡的引號內容與註解換掉，留下 shell 結構（R14 F12：先剝單引號、再剝雙引號是兩個獨立狀態，
@@ -173,26 +189,33 @@ export function orFallbacks(runText) {
 export const SHELL_EXCEPTIONS = Object.freeze({})
 
 /**
- * @param {string} yamlText
+ * Check one segment job's budgets, shell policy, and declared step order/content.
+ * @param {any} workflow
+ * @param {string} jobName
  * @param {import('./lib/ci-verify-local-steps.mjs').Manifest} manifest
- * @returns {{ problems: string[], summary: { steps: number, sum: number, cap: unknown } }}
+ * @param {string[]} problems
+ * @returns {{ steps: number, sum: number, cap: unknown }}
  */
-function checkResolvedStepBudgets(yamlText, manifest) {
-  /** @type {string[]} */
-  const problems = []
-  const workflow = YAML.parse(yamlText)
-  const job = workflow?.jobs?.[manifest.job]
-  if (!job)
-    return {
-      problems: [`${WORKFLOW}: 找不到 job ${manifest.job}`],
-      summary: { steps: 0, sum: 0, cap: null },
-    }
-
-  for (const key of Object.keys(workflow.env ?? {}))
-    if (key.startsWith('BUDGET_'))
-      problems.push(`workflow 層的 env 不准定義 ${key}（預算只在 ${manifest.job} 的 job env）`)
+function checkSegmentJob(workflow, jobName, manifest, problems) {
+  const job = workflow?.jobs?.[jobName]
+  if (!job) {
+    problems.push(`${WORKFLOW}: 找不到 job ${jobName}`)
+    return { steps: 0, sum: 0, cap: null }
+  }
+  const tag = `[${jobName}]`
   if (Object.hasOwn(job, 'continue-on-error'))
-    problems.push(`${manifest.job} 有 job 層 continue-on-error——它會把原生 timeout 變成綠`)
+    problems.push(`${tag} 有 job 層 continue-on-error——它會把原生 timeout 變成綠`)
+  if (Object.hasOwn(job, 'name'))
+    problems.push(`${tag} 不准宣告 name:——收尾腳本用 GITHUB_JOB 對齊 jobs API 的 job name`)
+  const needs = [job.needs ?? []].flat()
+  if (JSON.stringify(needs) !== JSON.stringify(['detect-paths']))
+    problems.push(`${tag} 的 needs 必須恰為 ["detect-paths"]，實際是 ${JSON.stringify(needs)}`)
+  if (normalizeExpr(job.if) !== normalizeExpr(EXPECTED_GATE_IF))
+    problems.push(
+      `${tag} 的 if 必須是 ${EXPECTED_GATE_IF}（不准加路徑條件），實際是 ${JSON.stringify(job.if)}`
+    )
+  if (/needs\.detect-paths\.outputs/u.test(String(job.if ?? '')))
+    problems.push(`${tag} 的 if 不准包含路徑條件 needs.detect-paths.outputs`)
 
   const env = job.env ?? {}
   const steps = Array.isArray(job.steps) ? job.steps : []
@@ -200,7 +223,7 @@ function checkResolvedStepBudgets(yamlText, manifest) {
   const used = new Set()
   let sum = 0
   steps.forEach((step, index) => {
-    const where = `步驟 ${index + 1}「${step?.name ?? '(無名)'}」`
+    const where = `${tag} 步驟 ${index + 1}「${step?.name ?? '(無名)'}」`
     const id = step?.id
     if (typeof id !== 'string' || !/^[a-z][a-z0-9-]*$/.test(id)) {
       problems.push(`${where} 沒有 id 或 id 不是小寫 kebab-case`)
@@ -267,32 +290,33 @@ function checkResolvedStepBudgets(yamlText, manifest) {
     sum += Number(raw)
   })
   for (const key of Object.keys(env))
-    if (key.startsWith('BUDGET_') && !used.has(key)) problems.push(`job env 的 ${key} 沒有步驟使用`)
+    if (key.startsWith('BUDGET_') && !used.has(key))
+      problems.push(`${tag} job env 的 ${key} 沒有步驟使用`)
 
   // Codex R8 F8：預算是按步驟名稱對到 API 的，同名就會綁錯、被蓋掉的那一步連「缺步驟」都查不到
   const names = steps.map((step) => step?.name)
   for (const name of new Set(names.filter((n, i) => names.indexOf(n) !== i)))
-    problems.push(`步驟名稱「${name}」出現不只一次——使用率按名稱對到 API，同名會綁錯預算`)
+    problems.push(`${tag} 步驟名稱「${name}」出現不只一次——使用率按名稱對到 API，同名會綁錯預算`)
 
   const cap = job['timeout-minutes']
   const expected = sum + manifest.reserveMinutes
   if (typeof cap === 'number' && cap > MAX_MINUTES)
-    problems.push(`${manifest.job} 的 timeout-minutes 超過 GitHub 的 ${MAX_MINUTES} 分鐘上限`)
+    problems.push(`${jobName} 的 timeout-minutes 超過 GitHub 的 ${MAX_MINUTES} 分鐘上限`)
   if (cap !== expected)
     problems.push(
-      `${manifest.job} 的 timeout-minutes 是 ${JSON.stringify(cap)}，必須等於步驟預算總和 ${sum} ＋ reserve ${manifest.reserveMinutes} ＝ ${expected}` +
+      `${jobName} 的 timeout-minutes 是 ${JSON.stringify(cap)}，必須等於步驟預算總和 ${sum} ＋ reserve ${manifest.reserveMinutes} ＝ ${expected}` +
         '（只調高 job 上限不算修好：找出是哪一步變胖、調那一步的預算）'
     )
 
-  const declared = manifest.steps
+  const declared = stepsForJob(manifest, jobName)
   if (steps.length !== declared.length)
     problems.push(
-      `${manifest.job} 有 ${steps.length} 步，${'config/ci-verify-local-steps.json'} 宣告 ${declared.length} 步`
+      `${jobName} 有 ${steps.length} 步，config/ci-verify-local-steps.json 宣告 ${declared.length} 步`
     )
   declared.forEach((want, index) => {
     const step = steps[index]
     if (!step) return
-    const where = `第 ${index + 1} 步`
+    const where = `${tag} 第 ${index + 1} 步`
     if (step.id !== want.id)
       problems.push(
         `${where} 是 ${JSON.stringify(step.id)}，宣告是 ${JSON.stringify(want.id)}（順序或 id 變了）`
@@ -317,7 +341,111 @@ function checkResolvedStepBudgets(yamlText, manifest) {
         `${where}（${want.id}）的內容與宣告不同（sha256 ${shape}）。審過改動後，把 config/ci-verify-local-steps.json 這一步的 sha256 改成它`
       )
   })
-  return { problems, summary: { steps: steps.length, sum, cap } }
+  return { steps: steps.length, sum, cap }
+}
+
+/**
+ * Validate the verify-local gate job: no path filters, !cancelled(), deferred name, single
+ * unconditional jq step checking all four needs are exact and success.
+ * @param {any} workflow
+ * @param {string[]} problems
+ */
+function checkVerifyGate(workflow, problems) {
+  const gate = workflow?.jobs?.[VERIFY_GATE_JOB]
+  if (!gate) {
+    problems.push(`${WORKFLOW}: 找不到 job ${VERIFY_GATE_JOB}`)
+    return
+  }
+  const tag = `[${VERIFY_GATE_JOB}]`
+  if (Object.hasOwn(gate, 'continue-on-error'))
+    problems.push(`${tag} 有 job 層 continue-on-error——它會把紅燈變成綠`)
+  const needs = [gate.needs ?? []].flat().sort()
+  if (JSON.stringify(needs) !== JSON.stringify(EXPECTED_GATE_NEEDS))
+    problems.push(
+      `${tag} 的 needs 必須恰為 ${JSON.stringify(EXPECTED_GATE_NEEDS)}，實際是 ${JSON.stringify(needs)}`
+    )
+  if (normalizeExpr(gate.if) !== normalizeExpr(EXPECTED_GATE_IF))
+    problems.push(`${tag} 的 if 必須是 ${EXPECTED_GATE_IF}，實際是 ${JSON.stringify(gate.if)}`)
+  if (/needs\.detect-paths\.outputs/u.test(String(gate.if ?? '')))
+    problems.push(`${tag} 的 if 不准包含路徑條件 needs.detect-paths.outputs`)
+  if (normalizeExpr(gate.name) !== normalizeExpr(EXPECTED_GATE_NAME))
+    problems.push(
+      `${tag} 的 name 必須是 ${EXPECTED_GATE_NAME}，實際是 ${JSON.stringify(gate.name)}`
+    )
+  const steps = Array.isArray(gate.steps) ? gate.steps : []
+  if (steps.length !== 1) {
+    problems.push(`${tag} 必須恰有 1 步（總開關），實際有 ${steps.length} 步`)
+    return
+  }
+  const step = steps[0]
+  if (step?.if !== undefined) problems.push(`${tag} 總開關步驟不准加 if:`)
+  if (Object.hasOwn(step ?? {}, 'continue-on-error'))
+    problems.push(`${tag} 總開關步驟不准有 continue-on-error`)
+  if (step?.env?.NEEDS !== '${{ toJSON(needs) }}')
+    problems.push(`${tag} 總開關步驟的 env.NEEDS 必須是 \${{ toJSON(needs) }}`)
+  const run = String(step?.run ?? '')
+  if (
+    !run.includes('jq -en') ||
+    !run.includes('keys == ["detect-paths", "verify-browser", "verify-static", "verify-tests"]') ||
+    !run.includes('all(.[]; .result == "success")')
+  )
+    problems.push(`${tag} 總開關步驟必須用 jq -en 確認四個 needs 都在且全為 success`)
+  const gateShape = stepShape(step)
+  if (gateShape !== EXPECTED_GATE_STEP_SHA256)
+    problems.push(
+      `${tag} 總開關步驟內容與釘死的 sha256 不符（實際 ${gateShape}，預期 ${EXPECTED_GATE_STEP_SHA256}）`
+    )
+}
+
+/**
+ * @param {string} yamlText
+ * @param {import('./lib/ci-verify-local-steps.mjs').Manifest} manifest
+ * @returns {{ problems: string[], jobs: Record<string, { steps: number, sum: number, cap: unknown }>, summary: { steps: number, jobs: Record<string, { steps: number, sum: number, cap: unknown }> } }}
+ */
+function checkResolvedStepBudgets(yamlText, manifest) {
+  /** @type {string[]} */
+  const problems = []
+  const workflow = YAML.parse(yamlText)
+  for (const key of Object.keys(workflow?.env ?? {}))
+    if (key.startsWith('BUDGET_'))
+      problems.push(`workflow 層的 env 不准定義 ${key}（預算只在各分段 job 的 env）`)
+
+  /** @type {Record<string, { steps: number, sum: number, cap: unknown }>} */
+  const jobs = {}
+  const segments = manifestJobs(manifest)
+  for (const jobName of segments)
+    jobs[jobName] = checkSegmentJob(workflow, jobName, manifest, problems)
+
+  // Cross-segment invariants against both manifest and actual workflow steps.
+  const actualWhere = new Map()
+  for (const jobName of segments) {
+    for (const step of Array.isArray(workflow?.jobs?.[jobName]?.steps)
+      ? workflow.jobs[jobName].steps
+      : []) {
+      if (typeof step?.id !== 'string') continue
+      const list = actualWhere.get(step.id) ?? []
+      list.push(jobName)
+      actualWhere.set(step.id, list)
+    }
+  }
+  for (const step of manifest.steps) {
+    const hits = actualWhere.get(step.id) ?? []
+    if (hits.length === 0) problems.push(`步驟 ${step.id} 沒有出現在任何分段 job`)
+    if (hits.length > 1 && !SHARED_STEP_IDS.has(step.id))
+      problems.push(`步驟 ${step.id} 不在共用白名單，卻重複出現在 ${hits.join(', ')}`)
+    if (new Set(hits).size !== hits.length)
+      problems.push(`步驟 ${step.id} 在同一個 job 出現不只一次：${hits.join(', ')}`)
+  }
+  for (const requiredId of REQUIRED_SEGMENT_STEPS) {
+    const hits = actualWhere.get(requiredId) ?? []
+    for (const seg of VERIFY_SEGMENT_JOBS) {
+      if (!hits.includes(seg))
+        problems.push(`共用步驟 ${requiredId} 缺少於 ${seg}（tscheck-new 等共用步驟三段都要有）`)
+    }
+  }
+
+  checkVerifyGate(workflow, problems)
+  return { problems, jobs, summary: { steps: manifest.steps.length, jobs } }
 }
 
 /** Run every existing budget/shell/step guard on both lanes, independently.
@@ -328,27 +456,28 @@ export function checkStepBudgets(yamlText, manifest) {
   try {
     const workflow = YAML.parse(yamlText)
     const results = [false, true].map((hosted) =>
-      checkResolvedStepBudgets(
-        YAML.stringify(resolveBudgetLane(workflow, hosted, manifest.job)),
-        manifest
-      )
+      checkResolvedStepBudgets(YAML.stringify(resolveBudgetLane(workflow, hosted)), manifest)
     )
     return {
       problems: [...new Set(results.flatMap((result) => result.problems))],
+      jobs: results[0].jobs,
+      hostedJobs: results[1].jobs,
       summary: results[0].summary,
       hostedSummary: results[1].summary,
     }
   } catch (error) {
     return {
       problems: [String(error.message)],
-      summary: { steps: 0, sum: 0, cap: null },
-      hostedSummary: { steps: 0, sum: 0, cap: null },
+      jobs: {},
+      hostedJobs: {},
+      summary: { steps: 0, jobs: {} },
+      hostedSummary: { steps: 0, jobs: {} },
     }
   }
 }
 
 function main() {
-  const { problems, summary, hostedSummary } = checkStepBudgets(
+  const { problems, jobs, hostedJobs } = checkStepBudgets(
     readFileSync(WORKFLOW, 'utf8'),
     readManifest()
   )
@@ -357,12 +486,16 @@ function main() {
     console.error(`${LABEL} FAILED (${problems.length})`)
     process.exit(1)
   }
+  const formatLane = (
+    /** @type {Record<string, { steps: number, sum: number, cap: unknown }>} */ lane
+  ) =>
+    Object.entries(lane)
+      .map(([name, s]) => `${name} ${s.steps}步/${s.sum}+3=${s.cap}分`)
+      .join(' · ')
   console.log(
-    `${LABEL} OK · verify-local ${summary.steps} 步，各有原生 timeout · 預算總和 ${summary.sum} 分＋reserve ＝ job 上限 ${summary.cap} 分 · 步驟內容與 config/ci-verify-local-steps.json 一致`
+    `${LABEL} OK · ${formatLane(jobs)} · verify-local gate OK · 與 config/ci-verify-local-steps.json 一致`
   )
-  console.log(
-    `${LABEL} hosted · 預算總和 ${hostedSummary.sum} 分＋reserve ＝ job 上限 ${hostedSummary.cap} 分`
-  )
+  console.log(`${LABEL} hosted · ${formatLane(hostedJobs)}`)
 }
 
 if (process.argv[1] && process.argv[1].endsWith('check-ci-step-budgets.mjs')) main()

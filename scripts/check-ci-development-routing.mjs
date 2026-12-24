@@ -62,7 +62,13 @@ if (
   errors.push('hosted light lane requires P1 development routes and separately reviewed admission')
 const ci = YAML.parse(fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8'))
 const heavyRoute = `\${{ vars.CI_HOSTED_AVAILABLE == 'true' && 'ubuntu-24.04' || fromJSON(needs.detect-paths.outputs.pool || '["self-hosted","${runnerLabel}"]') }}`
-for (const key of ['verify-local', 'verify-agent-bridge'])
+for (const key of [
+  'verify-static',
+  'verify-tests',
+  'verify-browser',
+  'verify-local',
+  'verify-agent-bridge',
+])
   if (ci.jobs?.[key]?.['runs-on'] !== heavyRoute)
     errors.push(`${key}: P1 self-hosted heavy/fallback route drift`)
 const detector = ci.jobs?.['detect-paths']
@@ -168,6 +174,9 @@ if (
   errors.push('bootstrap action is not pinned to a full commit')
 const developmentJobs = new Set([
   'ci.yml:detect-paths',
+  'ci.yml:verify-static',
+  'ci.yml:verify-tests',
+  'ci.yml:verify-browser',
   'ci.yml:verify-local',
   'ci.yml:verify-agent-bridge',
   'pr-scope.yml:pr-scope',

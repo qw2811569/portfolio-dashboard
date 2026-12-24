@@ -753,10 +753,13 @@ describe('PD-35 matched budget lanes preserve the original guards', () => {
     if (kind === 'condition')
       job.env.BUDGET_STATIC_MIN = job.env.BUDGET_STATIC_MIN.replace("== 'true'", "!= 'false'")
     if (kind === 'too-long') {
-      job.env.BUDGET_STATIC_MIN = job.env.BUDGET_STATIC_MIN.replace("&& '96'", "&& '97'")
-      job['timeout-minutes'] = job['timeout-minutes'].replace('&& 135', '&& 136')
+      job.env.BUDGET_STATIC_MIN = job.env.BUDGET_STATIC_MIN.replace("&& '96'", "&& '322'")
+      job['timeout-minutes'] = job['timeout-minutes'].replace('&& 135', '&& 361')
     }
-    expect(checkStepBudgets(YAML.stringify(workflow), MANIFEST).problems.length).toBeGreaterThan(0)
+    const problems = checkStepBudgets(YAML.stringify(workflow), MANIFEST).problems
+    expect(problems.length).toBeGreaterThan(0)
+    if (kind === 'too-long')
+      expect(problems.join('\n')).toContain('超過 GitHub 的 360 分鐘上限')
   })
 })
 
@@ -875,6 +878,25 @@ describe('PD-72 three-segment split and verify-local gate guards', () => {
         )
         delete w.jobs['verify-browser'].env.BUDGET_TSCHECK_NEW_MIN
         w.jobs['verify-browser']['timeout-minutes'] = 162
+      },
+    ],
+    [
+      'verify-gate appends || true',
+      (w) => {
+        w.jobs['verify-local'].steps[0].run =
+          w.jobs['verify-local'].steps[0].run.trimEnd() + ' || true\n'
+      },
+    ],
+    [
+      'verify-gate appends exit 0',
+      (w) => {
+        w.jobs['verify-local'].steps[0].run += 'exit 0\n'
+      },
+    ],
+    [
+      'verify-gate overrides shell:',
+      (w) => {
+        w.jobs['verify-local'].steps[0].shell = 'sh'
       },
     ],
   ])('rejects %s', (_label, edit) => {

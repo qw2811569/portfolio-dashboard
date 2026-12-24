@@ -219,18 +219,6 @@ describe('check-ci-queue-slo', () => {
     expect(Number.isNaN(queueStartMs({}, siblings, []))).toBe(true)
   })
 
-  it('樣本不足回 2，不回 0', () => {
-    // 「量不到」跟「量過而且合格」必須長得不一樣。回 0 的話，CI 完全沒跑的
-    // 那兩週會拿到綠燈，而那正是最該警覺的狀態。
-    expect(MIN_SAMPLES).toBeGreaterThanOrEqual(20)
-
-    const source = readFileSync(SCRIPT, 'utf8')
-    const index = source.indexOf(`waits.length < MIN_SAMPLES`)
-    expect(index, '樣本數下限的判斷不見了').toBeGreaterThan(0)
-    const block = source.slice(index, index + 400)
-    expect(block, '樣本不足時沒有 exit 2').toMatch(/process\.exit\(2\)/)
-  })
-
   it('認不得的 job 沒有預設門檻，要求明確傳 --threshold', () => {
     // 預設一個門檻給沒人量過的 job，等於憑空發明一個 SLO。
     const result = spawnSync(process.execPath, [SCRIPT, '--job', 'no-such-job'], {
@@ -429,6 +417,15 @@ describe('check-ci-queue-slo', () => {
     expect(result.output).toMatch(/目標達成/)
     // 46 秒 = 0:46，手算
     expect(result.output).toMatch(/p90 0:46/)
+  })
+
+  it('樣本不足回 2，不回 0', () => {
+    // 「量不到」跟「量過而且合格」必須長得不一樣。回 0 的話，CI 完全沒跑的
+    // 那兩週會拿到綠燈，而那正是最該警覺的狀態。
+    expect(MIN_SAMPLES).toBeGreaterThanOrEqual(20)
+    const result = runWithFakeGh(repeat(MIN_SAMPLES - 1, healthyRun))
+    expect(result.status, `樣本不足卻沒回 2：\n${result.output}`).toBe(2)
+    expect(result.output).not.toMatch(/目標達成/)
   })
 
   it('被量的 job 只在 hosted 上跑（沒有任何 self-hosted 樣本）→ exit 2，不印綠', () => {

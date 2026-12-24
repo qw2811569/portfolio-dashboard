@@ -13,7 +13,7 @@
  *
  * - 預算與步驟宣告讀 **run 的 head commit 那一版**（contents API），不讀執行期環境——
  *   執行期能被 GITHUB_ENV 改寫，commit 裡的才是宣告。
- * - jobs 讀**指定 attempt**，`total_count` 核對讀完；`verify-local` 必須唯一，且 run_id／run_attempt／
+ * - jobs 讀**指定 attempt**，`total_count` 核對讀完；目標 job（預設三段）必須各自唯一，且 run_id／run_attempt／
  *   head_sha 都是這個 run 的。對不上就是量不到（exit 2），不從不完整或不對的資料算出數字。
  * - 「Set up job」、「Post …」、「Complete job」沒有預算，照列秒數；job 總秒數對 job 上限。
  *
@@ -21,6 +21,7 @@
  *
  *     node scripts/ci-step-budget-readback.mjs --run <id> [--attempt N] [--json]
  *     node scripts/ci-step-budget-readback.mjs --recent 10      # 最近 10 個完成的 pull_request CI run
+ *     # 拆三段前的舊 run 須明確指定 --job verify-local
  *     # 隔離 fixture：--workflow-path .github/workflows/ci-budget-fixture-pass.yml --manifest-path fixtures/ci-budget/pass.json
  *
  * exit 0 = 每一步與 job 都在預算 80% 內；1 = 有步驟或 job ≥80%（≥100% 標「超過」）；

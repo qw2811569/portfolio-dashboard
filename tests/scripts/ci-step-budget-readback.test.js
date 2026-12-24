@@ -369,9 +369,9 @@ jobs:
       'actions/runs/42/attempts/1/jobs?per_page=100&page=1': {
         total_count: 3,
         jobs: [
-          job({ id: 1, name: 'verify-static', steps: [step('step s', 0, 10)] }),
-          job({ id: 2, name: 'verify-tests', steps: [step('step t', 0, 20)] }),
-          job({ id: 3, name: 'verify-browser', steps: [step('step b', 0, 30)] }),
+          job({ id: 1, name: 'verify-static', completed_at: at(100), steps: [step('step s', 0, 10)] }),
+          job({ id: 2, name: 'verify-tests', completed_at: at(100), steps: [step('step t', 0, 20)] }),
+          job({ id: 3, name: 'verify-browser', completed_at: at(100), steps: [step('step b', 0, 30)] }),
         ],
       },
       [`contents/.github/workflows/ci.yml?ref=${HEAD}`]: b64(splitWorkflow),

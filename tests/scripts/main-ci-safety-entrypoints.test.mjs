@@ -299,7 +299,9 @@ function replayMainReuse(f, { proofLog, rawRunList, runListStderr } = {}) {
     responses,
     JSON.stringify({
       ...reuse.responses,
-      'actions/jobs/201/logs': proofLog ?? reuse.io.jobLog(REPO, 201),
+      'actions/jobs/211/logs': proofLog ?? reuse.io.jobLog(REPO, 211),
+      'actions/jobs/212/logs': proofLog ?? reuse.io.jobLog(REPO, 212),
+      'actions/jobs/213/logs': proofLog ?? reuse.io.jobLog(REPO, 213),
       rawRunList,
       runListStderr,
     })
@@ -373,7 +375,7 @@ describe('unverified main CI reuse diagnostics', () => {
     expect(tick.stderr).toContain(state.incident.ci.reason)
     expect(state.incident).not.toHaveProperty('rollback')
     const calls = f.calls()
-    expect(calls).toContainEqual(['api', `repos/${REPO}/actions/jobs/201/logs`])
+    expect(calls).toContainEqual(['api', `repos/${REPO}/actions/jobs/211/logs`])
     const issues = calls.filter(([command]) => command === 'issue')
     expect(issues).toHaveLength(1)
     expect(issues[0][issues[0].indexOf('--body') + 1]).toContain(state.incident.ci.reason)
@@ -471,7 +473,7 @@ describe('unverified main CI reuse diagnostics', () => {
     if (testCase.suffix) expect(reason.endsWith(testCase.suffix)).toBe(true)
     if (testCase.length) expect(reason.length).toBe(testCase.length)
     const calls = f.calls()
-    if (testCase.reuse) expect(calls).toContainEqual(['api', `repos/${REPO}/actions/jobs/201/logs`])
+    if (testCase.reuse) expect(calls).toContainEqual(['api', `repos/${REPO}/actions/jobs/211/logs`])
     const issues = calls.filter(([command]) => command === 'issue')
     expect(issues).toHaveLength(1)
     expect(issues[0][issues[0].indexOf('--body') + 1]).toBe(

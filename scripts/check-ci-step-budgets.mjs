@@ -57,6 +57,8 @@ const READY_CONDITION =
 const EXPECTED_GATE_NEEDS = Object.freeze(['detect-paths', ...VERIFY_SEGMENT_JOBS].sort())
 const EXPECTED_GATE_IF = `\${{ !cancelled() && (${READY_CONDITION}) }}`
 const EXPECTED_GATE_NAME = `\${{ (${READY_CONDITION}) && 'verify-local' || 'verify-local-deferred' }}`
+const EXPECTED_GATE_STEP_SHA256 =
+  'cbec7080c4becdcc4a7c6bf6689f37efbc57b62cfaa89bb03509f947ecc07429'
 const normalizeExpr = (/** @type {unknown} */ v) =>
   String(v ?? '')
     .trim()
@@ -386,6 +388,11 @@ function checkVerifyGate(workflow, problems) {
     !run.includes('all(.[]; .result == "success")')
   )
     problems.push(`${tag} 總開關步驟必須用 jq -en 確認四個 needs 都在且全為 success`)
+  const gateShape = stepShape(step)
+  if (gateShape !== EXPECTED_GATE_STEP_SHA256)
+    problems.push(
+      `${tag} 總開關步驟內容與釘死的 sha256 不符（實際 ${gateShape}，預期 ${EXPECTED_GATE_STEP_SHA256}）`
+    )
 }
 
 /**

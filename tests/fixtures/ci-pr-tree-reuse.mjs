@@ -565,5 +565,13 @@ export function rejectionCases() {
         },
       ])
     ),
+    ...['skipped', 'failure', 'cancelled'].map((outcome) => [
+      `verify-browser / Install Playwright Chromium: ${outcome}`,
+      (f) => {
+        f.sourceSegmentJobs['verify-browser'].steps.find(
+          (s) => s.name === 'Install Playwright Chromium'
+        ).conclusion = outcome
+      },
+    ]),
   ]
 }

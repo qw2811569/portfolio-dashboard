@@ -262,6 +262,12 @@ const SERVER_HEALTH_CHECK_LABELS = new Map([
   ['cron-marker-warm-finmind-shareholding', '外資持股預熱'],
 ])
 
+function truncateText(text, max, ellipsis = false) {
+  const chars = Array.from(text)
+  if (chars.length <= max) return text
+  return ellipsis ? chars.slice(0, max - 1).join('') + '…' : chars.slice(0, max).join('')
+}
+
 async function readOpsHealth(data, today, now) {
   const dir = path.join(data, 'server-health')
   let latestJsonDate = null
@@ -341,7 +347,8 @@ async function readOpsHealth(data, today, now) {
     return { latest, status: 'read_error', detail: '報告讀不到內容' }
   }
   const labelOf = (item) =>
-    SERVER_HEALTH_CHECK_LABELS.get(item.id) ?? item.id.trim().replace(/\s+/g, ' ')
+    SERVER_HEALTH_CHECK_LABELS.get(item.id) ??
+    truncateText(item.id.trim().replace(/\s+/g, ' '), 40)
   const parts = []
   if (failed.length > 0) {
     parts.push(`${parsed.checks.length} 項有 ${failed.length} 項沒過：${failed.map(labelOf).join('、')}`)
@@ -352,7 +359,7 @@ async function readOpsHealth(data, today, now) {
   return {
     latest,
     status: failed.length > 0 ? 'stale' : null,
-    detail: parts.join('；'),
+    detail: truncateText(parts.join('；'), 200, true),
   }
 }
 
@@ -1427,6 +1434,7 @@ async function check(data, logs, now) {
       const period = recent && legacy ? '含無時間戳' : legacy ? '本程序啟動後' : '近七天'
       detail = [detail, `[${label}] ${period} ${recent + legacy} 次`].filter(Boolean).join('，')
     }
+    detail = truncateText(detail, 200, true)
     items.push({ id, name, status, latest, expected, detail })
   }
   function page(id, name, ...sources) {

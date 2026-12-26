@@ -2620,3 +2620,45 @@ it('finmind-health requires complete timestamps and strictly newer success to cl
     })
   }
 })
+
+it('ops-health caps unmapped check ids to 40 chars and detail to 200 chars with ellipsis', async () => {
+  const { report } = await generateRealServerHealthReport('2026-12-13T02:00:00+08:00')
+
+  // 1. Single 65,536-char unknown id -> capped to 40 chars, all 31 items emitted, exit 0
+  const hugeId = structuredClone(report)
+  hugeId.checks[0].id = 'x'.repeat(65536)
+  hugeId.checks[0].status = 'fail'
+  hugeId.ok = false
+  hugeId.summary = {
+    ok: false,
+    total: hugeId.checks.length,
+    passed: hugeId.checks.length - 1,
+    failed: 1,
+  }
+  write('data/server-health/2026-12-13.json', hugeId, '2026-12-13T02:00:00+08:00')
+  write('data/server-health/latest.md', 'report', '2026-12-13T02:00:00+08:00')
+  expect(check('2026-12-13T03:00:00+08:00')['ops-health']).toMatchObject({
+    status: 'stale',
+    latest: '2026-12-13',
+    detail: '13 項有 1 項沒過：' + 'x'.repeat(40),
+  })
+
+  // 2. 100 unmapped failing checks -> detail capped to 200 chars ending with ellipsis, exit 0
+  const manyFails = structuredClone(report)
+  manyFails.checks = Array.from({ length: 100 }, (_, i) => ({
+    id: `unmapped-check-${String(i + 1).padStart(3, '0')}`,
+    label: 'x',
+    status: 'fail',
+    severity: 'error',
+    details: {},
+  }))
+  manyFails.ok = false
+  manyFails.summary = { ok: false, total: 100, passed: 0, failed: 100 }
+  write('data/server-health/2026-12-13.json', manyFails, '2026-12-13T02:00:00+08:00')
+  write('data/server-health/latest.md', 'report', '2026-12-13T02:00:00+08:00')
+  const item = check('2026-12-13T03:00:00+08:00')['ops-health']
+  expect(item.status).toBe('stale')
+  expect(item.detail.startsWith('100 項有 100 項沒過：')).toBe(true)
+  expect(Array.from(item.detail)).toHaveLength(200)
+  expect(item.detail.endsWith('…')).toBe(true)
+})

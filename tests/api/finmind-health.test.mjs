@@ -197,4 +197,76 @@ describe('finmind-health cron helpers', () => {
       expect.any(Object)
     )
   })
+
+  it.each(['SponsorYear', 'Sponsor'])(
+    'treats %s without expiry date as healthy rather than degraded',
+    (levelTitle) => {
+      const markers = evaluateFinMindTierHealth(
+        { level_title: levelTitle },
+        { now: new Date('2026-12-26T07:05:00+08:00') }
+      )
+
+      expect(markers).toEqual([
+        expect.objectContaining({
+          key: 'finmind-tier-status',
+          status: 'healthy',
+          severity: 'info',
+          tier: levelTitle,
+          levelTitle,
+          expiresAt: null,
+        }),
+      ])
+    }
+  )
+
+  it.each([
+    ['Register', 'Register'],
+    ['', 'unknown'],
+    ['   ', 'unknown'],
+    ['Basic', 'Basic'],
+  ])('creates a degraded marker for tier %j', (rawTier, expectedTier) => {
+    const markers = evaluateFinMindTierHealth(
+      { level_title: rawTier },
+      { now: new Date('2026-12-26T07:05:00+08:00') }
+    )
+
+    expect(markers).toEqual([
+      expect.objectContaining({
+        key: 'finmind-tier-degraded',
+        severity: 'critical',
+        tier: expectedTier,
+        levelTitle: expectedTier,
+        expiresAt: null,
+      }),
+    ])
+  })
+
+  it('returns markerCount 1 for SponsorYear without BackerInfo', async () => {
+    const writeHealthMarker = vi.fn(async () => ({ ok: true }))
+    const result = await runFinMindHealthCheck({
+      token: 'test-token',
+      now: new Date('2026-12-26T07:05:00+08:00'),
+      fetchImpl: vi.fn(async () =>
+        jsonResponse({
+          status: 200,
+          level_title: 'SponsorYear',
+        })
+      ),
+      writeHealthMarker,
+    })
+
+    expect(result.ok).toBe(true)
+    expect(result.markerCount).toBe(1)
+    expect(result.markers).toEqual([
+      expect.objectContaining({
+        key: 'finmind-tier-status',
+        status: 'healthy',
+        severity: 'info',
+        tier: 'SponsorYear',
+        levelTitle: 'SponsorYear',
+        expiresAt: null,
+      }),
+    ])
+    expect(writeHealthMarker).toHaveBeenCalledTimes(1)
+  })
 })

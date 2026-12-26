@@ -12,6 +12,7 @@ import {
   computeThemeReturnPct,
   formatSignedPctForNarrative,
   isPrintableDailyReport,
+  normalizeCutoffDateKey,
   pruneExpiredPrintPayloads,
   pruneOldestPrintPayloads,
   resolvePdfExportErrorMessage,
@@ -2255,5 +2256,49 @@ describe('PD-80 TDD · payload honesty (P-T3, P-T4, STOCK_META, laggard, popup-b
       flatCount: 2,
       alertCount: 1,
     })
+  })
+
+  it('fix-4: past-archive legacy r.totalVal matches old behavior across all 13 numeric/edge inputs', () => {
+    /** @type {Array<{ label: string, input: unknown, expected: number | null }>} */
+    const cases = [
+      { label: 'number', input: 125000, expected: 125000 },
+      { label: 'zero', input: 0, expected: 0 },
+      { label: 'negative', input: -500, expected: -500 },
+      { label: 'numeric-string', input: '1050', expected: null },
+      { label: 'empty-string', input: '', expected: null },
+      { label: 'space-string', input: ' ', expected: null },
+      { label: 'null', input: null, expected: null },
+      { label: 'undefined', input: undefined, expected: null },
+      { label: 'NaN', input: NaN, expected: null },
+      { label: 'Infinity', input: Infinity, expected: null },
+      { label: 'alpha-string', input: 'abc', expected: null },
+      { label: 'boolean-true', input: true, expected: null },
+      { label: 'array', input: [], expected: null },
+    ]
+    for (const c of cases) {
+      const payload = normalizeDailyPrintPayload({
+        dailyReport: /** @type {any} */ ({
+          id: `fix4-${c.label}`,
+          date: '2026/12/18',
+          marketDate: '2026-12-18',
+          analysisStage: 't1-confirmed',
+          totalVal: c.input,
+          changes: [],
+        }),
+        isPastArchiveExport: true,
+      })
+      expect(payload.totalVal, c.label).toBe(c.expected)
+    }
+  })
+
+  it('fix-4: normalizeCutoffDateKey string comparison matches old behavior on valid/invalid/blank dates', () => {
+    expect(normalizeCutoffDateKey('2026-1-5')).toBe('2026-01-05')
+    expect(normalizeCutoffDateKey('2026/01/05')).toBe('2026-01-05')
+    expect(normalizeCutoffDateKey('2026-13-01')).toBe('')
+    expect(normalizeCutoffDateKey('2026-01-32')).toBe('')
+    expect(normalizeCutoffDateKey('2026-00-10')).toBe('')
+    expect(normalizeCutoffDateKey('')).toBe('')
+    expect(normalizeCutoffDateKey('   ')).toBe('')
+    expect(normalizeCutoffDateKey(null)).toBe('')
   })
 })

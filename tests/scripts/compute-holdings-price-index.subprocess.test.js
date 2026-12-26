@@ -84,25 +84,37 @@ async function waitGone(pid, ms = 5_000) {
   await waitFor(() => !alive(pid), `pid ${pid} to exit`, ms)
 }
 
-function start({ args = [], steps = [], roster = null, onTerm = 'ignore', noise = false } = {}) {
+function start({
+  args = [],
+  steps = [],
+  roster = null,
+  onTerm = 'ignore',
+  noise = false,
+  env: extraEnv = {},
+} = {}) {
   const acceptLog = path.join(dir, 'accepted.log')
+  const env = {
+    ...process.env,
+    HPI_TEST_TIMINGS: JSON.stringify(TIMINGS),
+    HPI_TEST_POLICY: JSON.stringify(POLICY),
+    HPI_TEST_ACCEPT_LOG: acceptLog,
+    HPI_FAKE_STEPS: JSON.stringify(steps),
+    ...(roster ? { HPI_FAKE_ROSTER: JSON.stringify(roster) } : {}),
+    HPI_FAKE_ON_TERM: onTerm,
+    ...(noise ? { HPI_FAKE_STDOUT_NOISE: '1' } : {}),
+    HPI_FAKE_PID_DIR: dir,
+    HPI_FAKE_LOG: path.join(dir, 'fake.log'),
+    ...extraEnv,
+  }
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined) delete env[key]
+  }
   const child = spawn(
     process.execPath,
     [entry, '--mode', 'shadow', '--target-date', TARGET, ...args],
     {
       cwd: repoRoot,
-      env: {
-        ...process.env,
-        HPI_TEST_TIMINGS: JSON.stringify(TIMINGS),
-        HPI_TEST_POLICY: JSON.stringify(POLICY),
-        HPI_TEST_ACCEPT_LOG: acceptLog,
-        HPI_FAKE_STEPS: JSON.stringify(steps),
-        ...(roster ? { HPI_FAKE_ROSTER: JSON.stringify(roster) } : {}),
-        HPI_FAKE_ON_TERM: onTerm,
-        ...(noise ? { HPI_FAKE_STDOUT_NOISE: '1' } : {}),
-        HPI_FAKE_PID_DIR: dir,
-        HPI_FAKE_LOG: path.join(dir, 'fake.log'),
-      },
+      env,
       stdio: ['ignore', 'pipe', 'pipe'],
     }
   )
@@ -374,6 +386,67 @@ describe('compute-holdings-price-index · stdout carries only the journal', () =
     expect(result.stderr).toMatch(/NOISE from worker/u)
     expect(result.stderr).toMatch(/NOISE from enumerator/u)
   }, 30_000)
+
+  it.each([
+    [
+      'caller sets FINMIND_HOURLY_CAP=4000',
+      '4000',
+      { FINMIND_HOURLY_CAP: '4000', governorCapacity: 4000 },
+    ],
+    [
+      'caller leaves FINMIND_HOURLY_CAP unset',
+      undefined,
+      { FINMIND_HOURLY_CAP: null, governorCapacity: 1600 },
+    ],
+  ])(
+    'worker subprocess inherits caller FINMIND_HOURLY_CAP (%s)',
+    async (_label, callerCap, expectedEnv) => {
+      const terminal = {
+        schema: 'hpi-journal-receipt-v1',
+        runId: '$runId',
+        mode: 'shadow',
+        targetDate: TARGET,
+        stage: 'run',
+        exitCode: 0,
+        outcome: 'up_to_date',
+        blockers: [],
+        portfolios: [upToDate],
+        interrupted: [],
+        detail: null,
+      }
+      const result = await start({
+        env: { HPI_FAKE_ENV_DIR: dir, FINMIND_HOURLY_CAP: callerCap },
+        steps: [
+          AUTH,
+          SCOPE_ME,
+          { waitAck: true },
+          frame('preflight_done', 'preflight', { portfolioId: 'me', verdict: 'ok' }),
+          frame('preflight_ok', 'preflight', { checked: ['me'], blockers: [] }),
+          frame('portfolio_done', 'run', upToDate),
+          frame('terminal', 'run', terminal),
+          { exitCode: 0 },
+        ],
+      }).done
+      expect({ timedOut: result.timedOut, code: result.code }).toEqual({
+        timedOut: false,
+        code: 0,
+      })
+      const workerEnv = JSON.parse(readFileSync(path.join(dir, 'worker.env.json'), 'utf8'))
+      expect(workerEnv).toEqual(expectedEnv)
+    },
+    30_000
+  )
+
+  it('cron path and supervisor never set FINMIND_HOURLY_CAP', () => {
+    for (const rel of [
+      'scripts/compute-holdings-price-index.mjs',
+      'scripts/cron/run-cron.mjs',
+      'scripts/cron/jobs.mjs',
+    ]) {
+      const source = readFileSync(path.join(repoRoot, rel), 'utf8')
+      expect(source, rel).not.toContain('FINMIND_HOURLY_CAP')
+    }
+  })
 })
 
 describe('compute-holdings-price-index · canary flags from outside (G9)', () => {

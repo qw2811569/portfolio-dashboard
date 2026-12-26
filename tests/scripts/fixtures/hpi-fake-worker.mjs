@@ -25,6 +25,16 @@ const role = arg('--role') === 'enumerate' ? 'enumerator' : 'worker'
 const runId = arg('--run-id')
 if (process.env.HPI_FAKE_PID_DIR)
   writeFileSync(path.join(process.env.HPI_FAKE_PID_DIR, `${role}.pid`), String(process.pid))
+if (process.env.HPI_FAKE_ENV_DIR) {
+  const { getFinMindGovernorState } = await import('../../../api/_lib/finmind-governor.js')
+  writeFileSync(
+    path.join(process.env.HPI_FAKE_ENV_DIR, `${role}.env.json`),
+    JSON.stringify({
+      FINMIND_HOURLY_CAP: process.env.FINMIND_HOURLY_CAP ?? null,
+      governorCapacity: getFinMindGovernorState().capacity,
+    })
+  )
+}
 // a child that writes to its own stdout must never reach the supervisor's journal stream
 if (process.env.HPI_FAKE_STDOUT_NOISE === '1') process.stdout.write(`NOISE from ${role}\n`)
 

@@ -674,7 +674,7 @@ export function analyzeLogAuditHonesty(source) {
     const current = unwrapExpression(expression)
     return (
       ts.isConditionalExpression(current) &&
-      isPath(current.condition, 'isOwnerPortfolio') &&
+      isPath(current.condition, 'useOwnerLocalTradeLog') &&
       isPath(current.whenTrue, 'ownerListsUnsynced') &&
       isPath(current.whenFalse, 'auditDataDegraded')
     )

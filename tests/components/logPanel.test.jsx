@@ -356,10 +356,7 @@ describe('components/LogPanel', () => {
       expect(detail).toHaveTextContent('後台 AUDIT')
       expect(detail).toHaveTextContent('交易日誌沒有這筆紀錄，內容來自後台稽核。')
       expect(detail).toHaveTextContent('−$269')
-      const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
-      expect(realizedStat).toHaveAttribute('data-quality', 'degraded')
-      expect(realizedStat).toHaveTextContent('—')
-      expect(realizedStat).toHaveTextContent('日誌還沒跟主機對完，先不加總')
+      expect(screen.getByText('累積實現損益').closest('.trade-log-stat')).toHaveTextContent('−$269')
     })
 
     it('gives every trade of one record its own row', async () => {
@@ -1833,52 +1830,46 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
         }),
       })
 
-    it('suppresses realized PnL when owner tradeLog is empty and unsynced (never falls back to audit)', async () => {
+    it('M01 (R4): owner synced with empty tradeLog includes audit sell in realized PnL', async () => {
       mockAuditWithSell(50000)
-      const { act } = await import('@testing-library/react')
+      setPortfolioListsSyncState({
+        status: 'synced',
+        portfolioId: 'me',
+        hasLoadedOnce: true,
+        lastSyncedAt: Date.now(),
+        pendingCount: 0,
+      })
       render(<LogPanel tradeLog={[]} portfolioId="me" />)
 
       await waitFor(() => {
         const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
-        expect(realizedStat).toHaveAttribute('data-quality', 'degraded')
-        expect(realizedStat).toHaveTextContent('—')
-        expect(realizedStat).toHaveTextContent('日誌還沒跟主機對完，先不加總')
-      })
-
-      act(() => {
-        setPortfolioListsSyncState({
-          status: 'synced',
-          portfolioId: 'me',
-          hasLoadedOnce: true,
-          lastSyncedAt: Date.now(),
-        })
-      })
-
-      await waitFor(() => {
-        const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
         expect(realizedStat).toHaveAttribute('data-quality', 'ok')
-        expect(realizedStat).toHaveTextContent('$0')
-        expect(realizedStat).toHaveTextContent('還沒有賣出紀錄')
-        expect(realizedStat).not.toHaveTextContent('+$50,000')
+        expect(realizedStat).toHaveTextContent('+$50,000')
       })
     })
 
-    it('suppresses realized PnL when owner tradeLog only has patchId correction rows', async () => {
+    it('M01 (R4): owner synced with patchId-only tradeLog includes audit sell in realized PnL', async () => {
       mockAuditWithSell(50000)
       const patchRow = buildTradeLogEntry({
         id: 'm04-patch-1',
         patchId: 'patch-2026-12',
-        action: 'SELL',
+        action: 'BUY',
         code: '2330',
-        realized: 12000,
+        realized: null,
+      })
+      setPortfolioListsSyncState({
+        status: 'synced',
+        portfolioId: 'me',
+        hasLoadedOnce: true,
+        lastSyncedAt: Date.now(),
+        pendingCount: 0,
       })
       render(<LogPanel tradeLog={[patchRow]} portfolioId="me" />)
 
       await waitFor(() => {
         const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
-        expect(realizedStat).toHaveAttribute('data-quality', 'degraded')
-        expect(realizedStat).toHaveTextContent('—')
-        expect(realizedStat).toHaveTextContent('日誌還沒跟主機對完，先不加總')
+        expect(realizedStat).toHaveAttribute('data-quality', 'ok')
+        expect(realizedStat).toHaveTextContent('+$50,000')
       })
     })
 

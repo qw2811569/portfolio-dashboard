@@ -588,7 +588,7 @@ function collectLogItems({ tradeLog = [], auditEntries = [] }) {
     )
   }
 
-  return { items: items.sort(compareLogItems), unlistedAuditTradeCount }
+  return { items: items.sort(compareLogItems), unlistedAuditTradeCount, hasLocalTradeLog }
 }
 
 export function mergeLogItems(input) {
@@ -1139,7 +1139,7 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
       ? auditPayload.status
       : 'loading'
 
-  const { items, unlistedAuditTradeCount } = useMemo(
+  const { items, unlistedAuditTradeCount, hasLocalTradeLog } = useMemo(
     () =>
       collectLogItems({
         tradeLog: Array.isArray(tradeLog) ? tradeLog : [],
@@ -1188,16 +1188,17 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
       ? '成交都在，部分日期待確認。'
       : '所有成交，一覽到底。'
   const aggregateQuality = auditDataDegraded ? 'degraded' : 'ok'
+  const useOwnerLocalTradeLog = isOwnerPortfolio && hasLocalTradeLog
   const ownerListsSynced =
     isCanonicalCapture ||
     (listsSync.portfolioId === OWNER_PORTFOLIO_ID &&
       listsSync.status === 'synced' &&
       listsSync.lastSyncedAt != null &&
       !(listsSync.pendingCount > 0))
-  const ownerListsUnsynced = isOwnerPortfolio && !ownerListsSynced
-  const realizedDegraded = isOwnerPortfolio ? ownerListsUnsynced : auditDataDegraded
+  const ownerListsUnsynced = useOwnerLocalTradeLog && !ownerListsSynced
+  const realizedDegraded = useOwnerLocalTradeLog ? ownerListsUnsynced : auditDataDegraded
   const realizedQuality = realizedDegraded ? 'degraded' : 'ok'
-  const ownerRealizedItems = isOwnerPortfolio
+  const ownerRealizedItems = useOwnerLocalTradeLog
     ? (Array.isArray(tradeLog) ? tradeLog : []).map((entry, idx) =>
         normalizeLogItem({
           trade: entry,
@@ -1210,10 +1211,10 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
   const realizedPresentation = realizedDegraded
     ? {
         value: '—',
-        sub: isOwnerPortfolio ? '日誌還沒跟主機對完，先不加總' : '資料不完整，暫不加總',
+        sub: useOwnerLocalTradeLog ? '日誌還沒跟主機對完，先不加總' : '資料不完整，暫不加總',
         tone: '',
       }
-    : summarizeRealized(isOwnerPortfolio ? ownerRealizedItems : items)
+    : summarizeRealized(useOwnerLocalTradeLog ? ownerRealizedItems : items)
   const buyCountLabel = auditDataDegraded ? `買 至少 ${buyCount}` : `買 ${buyCount}`
   const sellCountLabel = auditDataDegraded ? `賣 至少 ${sellCount}` : `賣 ${sellCount}`
   const normalizedQuery = query.trim().toLowerCase()
@@ -1314,12 +1315,12 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
         {auditDataDegraded ? (
           <SoftStateMessage state="degraded" testId="trade-log-degraded">
             {auditHasMore
-              ? isOwnerPortfolio && !ownerListsUnsynced
+              ? useOwnerLocalTradeLog && !ownerListsUnsynced
                 ? `目前只列最近 ${activeAuditEntries.length} 批後台紀錄。更早紀錄尚未列入，標示「至少」的筆數不是完整統計；累積實現損益依完整交易日誌計算。`
-                : isOwnerPortfolio
+                : useOwnerLocalTradeLog
                   ? `目前只列最近 ${activeAuditEntries.length} 批後台紀錄。更早紀錄尚未列入，標示「至少」的筆數不是完整統計；日誌還沒跟主機對完，累積損益先不加總。`
-                  : `目前只列最近 ${activeAuditEntries.length} 批後台紀錄。更早紀錄尚未計入，標示「至少」的筆數不是完整統計，累積損益暫不加總。`
-              : isOwnerPortfolio
+                  : `目前只載入最近 ${activeAuditEntries.length} 筆後台紀錄。更早紀錄尚未計入，標示「至少」的筆數不是完整統計，累積損益暫不加總。`
+              : useOwnerLocalTradeLog
                 ? ownerListsUnsynced
                   ? '後台紀錄目前只讀到一部分。標示「至少」的筆數不是完整統計；日誌還沒跟主機對完，累積損益先不加總。'
                   : '後台紀錄目前只讀到一部分。標示「至少」的筆數不是完整統計；累積實現損益依完整交易日誌計算。'

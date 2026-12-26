@@ -1969,6 +1969,13 @@ describe('PD-80 TDD · payload honesty (P-T3, P-T4, STOCK_META, laggard, popup-b
     expect(resolvePdfExportErrorMessage('payload-too-large')).not.toContain('預覽報告')
   })
 
+  it('m3: payload-too-large says report is too long and drops clean-tabs advice', () => {
+    const msg = resolvePdfExportErrorMessage('payload-too-large')
+    expect(msg).toContain('這份報告太長，沒辦法用列印頁輸出')
+    expect(msg).not.toContain('清理')
+    expect(msg).not.toContain('分頁')
+  })
+
   it('M2: omits topHolding and all weightPct when market value is null/0 or quotes are partial (legacy AI)', () => {
     const legacyNoMv = normalizeDailyPrintPayload({
       dailyReport: {

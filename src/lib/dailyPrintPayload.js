@@ -1576,7 +1576,7 @@ export function resolvePdfExportErrorMessage(reason) {
     return '這台的儲存空間已滿，今天印不出來。先按「備份」存一份。不要清除這個網站的資料，別的投組只存在這裡。'
   }
   if (reason === 'payload-too-large') {
-    return '今日報告體積超過瀏覽器列印傳遞上限，請先清理瀏覽器中舊的列印分頁再重試。'
+    return '這份報告太長，沒辦法用列印頁輸出。'
   }
   if (reason === 'popup-blocked') {
     return '瀏覽器擋住了新分頁。'

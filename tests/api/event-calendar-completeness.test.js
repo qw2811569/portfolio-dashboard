@@ -1797,4 +1797,54 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
       expect(eventsSerialized).not.toContain(forbidden)
     }
   })
+
+  it('handles 60-day events page window on 2027-01-12 and replaces stale server snapshot 2/11 with 2/15', async () => {
+    vi.setSystemTime(new Date('2027-01-12T10:00:00+08:00'))
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ status: 200, data: [] }),
+    }))
+
+    // Empty snapshot + range=60 (real events page lookahead)
+    const emptyReq = createMockReq({ codes: '2330,2882', range: '60', fast: '1' })
+    const emptyRes = createMockRes()
+    await eventCalendarHandler(emptyReq, emptyRes)
+    expect(emptyRes.statusCode).toBe(200)
+    expect(JSON.stringify(emptyRes.payload)).not.toContain('2027-02-11')
+    expect(emptyRes.payload.events.filter((e) => e.type === 'revenue').map((e) => e.date)).toEqual([
+      '2027-02-15',
+      '2027-03-10',
+    ])
+
+    // Stale server snapshot seeded with old 2/11 event -> fast=1 response keeps only 2/15
+    await writeDailyEventsSnapshot({
+      generatedAt: '2027-01-11T08:10:00.000Z',
+      sourceStatus: { 'twse-ex-rights': { status: 'ok', count: 0 } },
+      events: [
+        {
+          id: 'rev-2027-02-11',
+          date: '2027-02-11',
+          eventDate: '2027-02-11',
+          type: 'revenue',
+          eventType: 'earnings',
+          source: 'auto-calendar',
+          title: '2/11 公布截止｜2027/01 月營收（遇假日順延）',
+          detail: '原定 2/10，遇假日順延至 2/11 公布截止 · 關注：台積電(2330)',
+          stocks: ['2330'],
+        },
+      ],
+    })
+    const staleReq = createMockReq({ codes: '2330,2882', range: '60', fast: '1' })
+    const staleRes = createMockRes()
+    await eventCalendarHandler(staleReq, staleRes)
+    expect(staleRes.statusCode).toBe(200)
+    expect(JSON.stringify(staleRes.payload)).not.toContain('2027-02-11')
+    const jan2027Rev = staleRes.payload.events.filter(
+      (e) => e.type === 'revenue' && String(e.title || '').includes('2027/01')
+    )
+    expect(jan2027Rev).toHaveLength(1)
+    expect(jan2027Rev[0].date).toBe('2027-02-15')
+    expect(jan2027Rev[0].detail).toContain('最晚 2/19')
+  })
 })

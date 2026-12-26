@@ -2289,9 +2289,9 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
       code: '2330',
       name: '台積電',
       qty: 1000,
-      price: 985,
+      price: 950,
       date: '2026/12/25',
-      time: '10:00',
+      time: '09:30',
       realized: 45000,
     })
 
@@ -2348,12 +2348,12 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
       id: '6002',
       action: 'SELL',
       code: '2317',
-      name: '鴻海',
+      name: '台積電',
       qty: 1000,
-      price: 200,
+      price: 950,
       date: '2026/12/26',
       time: '09:30',
-      realized: 5000,
+      realized: 12000,
     })
 
     setPortfolioListsSyncState({
@@ -2385,6 +2385,6 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
     const sellBtn = within(list).getByText('台積賣出').closest('button')
     expect(sellBtn).toHaveTextContent('2330')
     expect(sellBtn).not.toHaveAttribute('data-source', 'trade-audit')
-    expect(within(list).queryByText('鴻海')).not.toBeInTheDocument()
+    expect(within(list).queryByText('2317')).not.toBeInTheDocument()
   })
 })

@@ -329,6 +329,100 @@ describe('dashboardHeadlineEngine', () => {
     expect(omitted.hpiComparison).toBeTruthy()
   })
 
+  it('aggregateOnly omits 0050 from conservative copy and keeps all states free of 0050', () => {
+    const cases = [
+      [
+        'unavailable without count',
+        buildHpi({
+          portfolio: 1.5,
+          benchmark: 0.5,
+          vsBenchmark: { status: 'unavailable', reason: 'insufficient_history' },
+        }),
+        '目前沒有可核對的持股價格與大盤比較。',
+      ],
+      [
+        'alignedDayCount null',
+        buildHpi({
+          portfolio: 1.5,
+          benchmark: 0.5,
+          index: {
+            observationDate: '2026-05-12',
+            previousDate: '2026-05-11',
+            alignedDayCount: null,
+          },
+          vsBenchmark: { status: 'unavailable', reason: 'insufficient_history' },
+        }),
+        '目前沒有可核對的持股價格與大盤比較。',
+      ],
+      [
+        'alignedDayCount 21 while unavailable',
+        buildHpi({
+          portfolio: 1.5,
+          benchmark: 0.5,
+          index: { observationDate: '2026-05-12', previousDate: '2026-05-11', alignedDayCount: 21 },
+          vsBenchmark: { status: 'unavailable', reason: 'period_mismatch' },
+        }),
+        '目前沒有可核對的持股價格與大盤比較。',
+      ],
+      [
+        'alignedDayCount 6',
+        buildHpi({
+          portfolio: 1.5,
+          benchmark: 0.5,
+          index: { observationDate: '2026-05-12', previousDate: '2026-05-11', alignedDayCount: 6 },
+          vsBenchmark: { status: 'unavailable', reason: 'insufficient_history' },
+        }),
+        '已累積 6 天，要 21 天',
+      ],
+      [
+        'lead',
+        buildHpi({
+          portfolio: 1.8,
+          benchmark: 0.4,
+          index: { observationDate: '2026-05-12', previousDate: '2026-05-11', alignedDayCount: 21 },
+        }),
+        null,
+      ],
+      [
+        'lag',
+        buildHpi({
+          portfolio: -0.8,
+          benchmark: 0.4,
+          index: { observationDate: '2026-05-12', previousDate: '2026-05-11', alignedDayCount: 21 },
+        }),
+        null,
+      ],
+      [
+        'old date',
+        buildHpi({
+          portfolio: 1.2,
+          benchmark: 0.4,
+          latestDate: '2026-05-08',
+          previousDate: '2026-05-07',
+          index: { observationDate: '2026-05-08', previousDate: '2026-05-07', alignedDayCount: 21 },
+        }),
+        null,
+      ],
+    ]
+    for (const [label, holdingsPriceIndex, expectedSubheadline] of cases) {
+      const result = buildDashboardHeroHeadline({
+        today: '2026-05-12',
+        holdingsPriceIndex,
+        aggregateOnly: true,
+      })
+      const text = [result.headline, result.highlight, result.subheadline, result.subcopy]
+        .filter(Boolean)
+        .join('\n')
+      expect(text, label).not.toContain('0050')
+      if (expectedSubheadline !== null) {
+        expect(result.subheadline, label).toBe(expectedSubheadline)
+        expect(result.subcopy, label).toBe(expectedSubheadline)
+      }
+    }
+    const retailFallback = buildDashboardHeroHeadline({ holdingsPriceIndex: null })
+    expect(retailFallback.subheadline).toBe('目前沒有可核對的持股價格與大盤（0050）比較。')
+  })
+
   // expected pairs are written out from DASHBOARD 契約 5's table, not read from the source
   it('locks all 22 {headline, highlight} pairs; no 指數／市場／盤面 subject survives', () => {
     const pairs = Object.values(HEADLINE_CANDIDATES).flat()

@@ -546,6 +546,7 @@ function buildSubcopy({
 }
 
 const CONSERVATIVE_SUBCOPY_DEFAULT = '目前沒有可核對的持股價格與大盤（0050）比較。'
+const CONSERVATIVE_SUBCOPY_AGGREGATE_ONLY = '目前沒有可核對的持股價格與大盤比較。'
 const HPI_REQUIRED_DAYS = 21
 
 function resolveAlignedDayCount(holdingsPriceIndex) {
@@ -563,11 +564,14 @@ function buildConservativeHeadline({
   marketReturnPct = null,
   hasUsableDailyEvidence = false,
   alignedDayCount = null,
+  aggregateOnly = false,
 } = {}) {
   const detail =
     Number.isInteger(alignedDayCount) && alignedDayCount >= 0 && alignedDayCount < HPI_REQUIRED_DAYS
       ? `已累積 ${alignedDayCount} 天，要 ${HPI_REQUIRED_DAYS} 天`
-      : CONSERVATIVE_SUBCOPY_DEFAULT
+      : aggregateOnly
+        ? CONSERVATIVE_SUBCOPY_AGGREGATE_ONLY
+        : CONSERVATIVE_SUBCOPY_DEFAULT
   return {
     headline: '今天先不跟大盤比',
     highlight: '先不跟大盤比',
@@ -594,6 +598,7 @@ export function buildDashboardHeroHeadline({
   holdingsPriceIndex = null,
   // The current day in Taipei. With it, a comparison from an earlier session is not called 今天.
   today = null,
+  aggregateOnly = false,
 } = {}) {
   const usableDailyReport = selectLatestDailyReport({
     dailyReport,
@@ -610,6 +615,7 @@ export function buildDashboardHeroHeadline({
       marketReturnPct,
       hasUsableDailyEvidence: Boolean(usableDailyReport),
       alignedDayCount: resolveAlignedDayCount(holdingsPriceIndex),
+      aggregateOnly,
     })
   }
 

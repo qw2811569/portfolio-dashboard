@@ -656,8 +656,16 @@ function TodayPnlHero({
         analysisHistory: holdingsReadConfirmed ? analysisHistory : [],
         holdingsPriceIndex: holdingsReadConfirmed ? holdingsPriceIndexState : null,
         today: todayStorageDate(),
+        aggregateOnly: !showHoldingsRowsInHero,
       }),
-    [holdingsReadConfirmed, holdings, dailyReport, analysisHistory, holdingsPriceIndexState]
+    [
+      holdingsReadConfirmed,
+      holdings,
+      dailyReport,
+      analysisHistory,
+      holdingsPriceIndexState,
+      showHoldingsRowsInHero,
+    ]
   )
   // Audit Phase 3A (Codex Phase 3 finding 2) — pre-fix the conservative
   // path (no daily report, no market snapshot) rendered hardcoded
@@ -997,7 +1005,9 @@ function TodayPnlHero({
                   color: C.textMute,
                 },
               },
-              '持股 vs 大盤（價格）｜大盤＝0050 價格報酬 ',
+              showHoldingsRowsInHero
+                ? '持股 vs 大盤（價格）｜大盤＝0050 價格報酬 '
+                : '持股 vs 大盤（價格） ',
               h(AsOfLabel, { resolvedTradingDay: hpiComparison.latestDate })
             ),
           showComparisonBasis &&

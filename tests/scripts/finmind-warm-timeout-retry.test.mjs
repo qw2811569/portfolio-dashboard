@@ -17,6 +17,7 @@ const warmDatasets = ['price', 'institutional', 'margin', 'valuation', 'sharehol
 
 let root
 let cache
+const readonlyDirs = new Set()
 
 const receiptPath = (dataset, targetDay = day) =>
   path.join(root, 'cron-runs', `warm-finmind-dataset@${dataset}`, `${targetDay}.json`)
@@ -160,6 +161,14 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  for (const dir of readonlyDirs) {
+    try {
+      fs.chmodSync(dir, 0o700)
+    } catch {
+      /* ignore */
+    }
+  }
+  readonlyDirs.clear()
   abortTimers.clear()
   vi.restoreAllMocks()
   vi.useRealTimers()
@@ -181,6 +190,8 @@ function setupShareholdingIncident({
   delayAttempts = [1],
   delayMs = 1500,
   onSecondPass = null,
+  onBeforeRetryFetch = null,
+  ratioForAttempt = null,
   emptyCodes = new Set(),
   officialFailCodes = new Set(),
   retryMissingTargetDay = false,
@@ -198,6 +209,9 @@ function setupShareholdingIncident({
     if (!firstCode) firstCode = code
     if (onSecondPass && code !== firstCode && count === 1) {
       await onSecondPass(code)
+    }
+    if (onBeforeRetryFetch && count === 2) {
+      await onBeforeRetryFetch(code)
     }
     return { code, count }
   }
@@ -254,6 +268,7 @@ function setupShareholdingIncident({
     const isMissingToday =
       retryMissingTargetDay && currentCode === firstCode && attempt >= 2 && parsed.date === day
     const found = !emptyCodes.has(currentCode) && (isListedMatch || isOtcMatch) && !isMissingToday
+    const foreignShareRatio = ratioForAttempt ? ratioForAttempt(currentCode, attempt) : 2
     const row = [
       ...(parsed.isOtc
         ? ['', currentCode, `Stock${currentCode}`]
@@ -262,7 +277,7 @@ function setupShareholdingIncident({
       98,
       2,
       98,
-      2,
+      foreignShareRatio,
       100,
     ]
     const table = { date: parsed.raw, data: found ? [row] : [] }
@@ -347,6 +362,44 @@ describe('FinMind warmer timeout retry', () => {
     expect(harness.attemptsByCode.get(firstCode)).toBe(2)
     expect(fs.existsSync(receiptPath('shareholding'))).toBe(false)
   })
+
+  it.each([
+    ['different content (B !== A)', (code, attempt) => (attempt >= 2 ? 7 : 2)],
+    ['identical content (B === A)', () => 2],
+  ])(
+    'exits 3 when timed-out attempt wrote A and retry returns %s but target-day cache write fails',
+    async (_label, ratioForAttempt) => {
+      const codes = ['9701', '2330']
+      await writeTrackedRoster(codes)
+      const harness = setupShareholdingIncident({
+        codes,
+        delayAttempts: [1],
+        delayMs: 1500,
+        ratioForAttempt,
+        onBeforeRetryFetch: (code) => {
+          const dir = path.dirname(dayFile('shareholding', code))
+          readonlyDirs.add(dir)
+          fs.chmodSync(dir, 0o500)
+        },
+      })
+      await harness.attachInternalFetchSpy()
+
+      const exit = await driveTimers(runWarmCron('warm-finmind-dataset@shareholding', runAt))
+
+      const firstCode = harness.getFirstCode()
+      expect(exit).toBe(3)
+      expect(harness.attemptsByCode.get(firstCode)).toBe(2)
+      expect(fs.existsSync(receiptPath('shareholding'))).toBe(false)
+      expect(readJson(dayFile('shareholding', firstCode)).row.foreignShareRatio).toBe(2)
+      const markerPath = path.join(root, 'last-success-warm-finmind-shareholding.json')
+      const markerRaw = fs.readFileSync(markerPath, 'utf8')
+      const marker = JSON.parse(markerRaw)
+      expect(marker.lastAttemptStatus).toBe('failed')
+      expect(marker.reason.cacheMissing).toBe(1)
+      expect(markerRaw).not.toContain('9701')
+      expect(markerRaw).not.toContain('2330')
+    }
+  )
 
   it('exits 3 on non-shareholding dataset when timed-out attempt wrote today file but retry returns older rows only', async () => {
     const codes = ['2330', '2317']

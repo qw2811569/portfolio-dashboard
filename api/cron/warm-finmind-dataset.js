@@ -189,6 +189,14 @@ async function warmStock(dataset, code, ctx) {
     }
     const result = { ...outcome, ok: outcome.complete, error: outcome.reason }
     if (
+      outcome.status === 'available' &&
+      outcome.complete &&
+      !outcome.missingDays?.includes(ctx.endDate)
+    ) {
+      const targetRow = payload.data.find((row) => row?.date === ctx.endDate)
+      if (targetRow) return { ...result, targetRow }
+    }
+    if (
       ((outcome.status === 'available' && outcome.complete) ||
         (dataset !== 'price' && outcome.status === 'unknown-empty')) &&
       outcome.missingDays?.includes(ctx.endDate) &&
@@ -313,6 +321,7 @@ async function pruneFinMindCaches(summary, opts, { dataset, now, logger }) {
  *   cacheDir?: string,
  *   pruneDayCacheImpl?: typeof pruneOldDayCache,
  *   pruneServerCacheImpl?: typeof pruneStaleServerCache,
+ *   onRetriedTargetRow?: (info: { code: string, row: unknown, startedAt: number }) => void,
  * }} opts
  * @returns {Promise<{ dataset: string, warmed: number, retriedCount?: number, coverageGaps?: Array<{code: string, missingDays: string[]}>, available?: number, confirmedEmpty?: number, confirmedEmptyEvidence?: ConfirmedEmptyEvidence[], unknownEmpty?: number, unknowns?: Array<{code: string, reason: string}>, incomplete?: Array<{code: string, missingDays?: string[], reason: string}>, degraded?: boolean, skipped: number, deferred?: number, failures: Array<{ code: string, error: string }>, durationMs: number, applicable: boolean, reason?: string, codeSource?: string, prunedDayFiles: number, prunedServerFiles: number, pruneBytesFreed: number, pruneError?: string }>}
  */
@@ -441,7 +450,7 @@ export async function runWarmer(opts) {
   const timedOutRetries = []
   const failures = []
 
-  async function recordOutcome(code, result, { retried = false } = {}) {
+  async function recordOutcome(code, result, { retried = false, retryStartedAt = 0 } = {}) {
     // This proves absence only on the requested day. Preserve historical
     // gap diagnostics and never excuse a failed write of a returned row.
     if (result.status === 'available' && result.missingDays?.length) {
@@ -456,7 +465,12 @@ export async function runWarmer(opts) {
       available += 1
       if (result.ok && !result.missingDays?.includes(range.endDate)) {
         warmed += 1
-        if (retried) retriedCount += 1
+        if (retried) {
+          retriedCount += 1
+          if (result.targetRow !== undefined) {
+            opts.onRetriedTargetRow?.({ code, row: result.targetRow, startedAt: retryStartedAt })
+          }
+        }
       } else {
         incomplete.push({
           code,
@@ -521,6 +535,7 @@ export async function runWarmer(opts) {
     if (perStockPauseMs > 0) {
       await pause(perStockPauseMs)
     }
+    const retryStartedAt = Date.now()
     const retryResult = await warmStock(dataset, code, {
       startDate: range.startDate,
       endDate: range.endDate,
@@ -528,7 +543,7 @@ export async function runWarmer(opts) {
       fetchImpl: opts.fetchImpl,
       now,
     })
-    await recordOutcome(code, retryResult, { retried: true })
+    await recordOutcome(code, retryResult, { retried: true, retryStartedAt })
   }
 
   const summary = {

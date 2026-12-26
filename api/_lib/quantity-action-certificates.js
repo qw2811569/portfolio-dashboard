@@ -298,9 +298,12 @@ export function validateArchiveResult(archived, { code, family, effectiveDate })
     : { ok: false, why: `preannouncement archive tuple mismatch (${mismatches.join('; ')})` }
 }
 
+const TWSE_NO_DATA_STAT = '很抱歉，沒有符合條件的資料!'
+
 /**
  * Parse a TWSE RWD summary table against the requested window (pure): stat OK, scalar
  * unique fields including the endpoint's required ones, an exact range echo.
+ * An exact single-key `{ stat: "很抱歉，沒有符合條件的資料!" }` reply carries no echo and means zero events.
  */
 export function parseTwseSummary(endpoint, payload, window) {
   const family = TWSE_SUMMARY_FAMILY[endpoint]
@@ -308,6 +311,10 @@ export function parseTwseSummary(endpoint, payload, window) {
   const base = { endpoint }
   if (!payload || typeof payload !== 'object' || Array.isArray(payload))
     return { ...base, status: 'failed', why: 'response is not an object' }
+  const keys = Object.keys(payload)
+  if (keys.length === 1 && keys[0] === 'stat' && payload.stat === TWSE_NO_DATA_STAT) {
+    return { ...base, status: 'ok', echo: null, fields: [], rows: [] }
+  }
   if (typeof payload.stat !== 'string' || payload.stat.toUpperCase() !== 'OK')
     return { ...base, status: 'failed', why: `stat ${JSON.stringify(payload.stat)}` }
   const fields =
@@ -860,7 +867,9 @@ export async function buildQuantityActionCertificate(input) {
       coverageText = result.rawText
       if (result.status === 'ok') {
         ok = true
-        echoedRange = { start: iso(result.echo.start), end: iso(result.echo.end) }
+        echoedRange = result.echo
+          ? { start: iso(result.echo.start), end: iso(result.echo.end) }
+          : null
         assertions = await extractTwseAssertions(endpoint, result, {
           code,
           loadDetail: (url) => fetchJsonText(url, fetchImpl, timeoutMs),

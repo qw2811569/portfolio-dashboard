@@ -179,6 +179,23 @@ describe('quantity-action · TWSE summary + detail against the real fixtures', (
     expect(parsed.status).toBe('range-mismatch')
     expect(await extractTwseAssertions('TWT49U', parsed, { code: '1773', loadDetail: async () => null })).toEqual([])
   })
+
+  it('Q-T1/Q-T2: exact 51-byte TWSE no-data reply is ok with echo null; extra key or missing ! stays failed', () => {
+    const window = { startDate: '2026-12-22', endDate: '2026-12-23' }
+    const exactNoDataRaw = '{"stat":"很抱歉，沒有符合條件的資料!"}'
+    expect(Buffer.byteLength(exactNoDataRaw, 'utf8')).toBe(51)
+    for (const endpoint of ['TWT49U', 'TWTAUU']) {
+      expect(parseTwseSummary(endpoint, JSON.parse(exactNoDataRaw), window)).toEqual({
+        endpoint,
+        status: 'ok',
+        echo: null,
+        fields: [],
+        rows: [],
+      })
+    }
+    expect(parseTwseSummary('TWTAUU', { stat: '很抱歉，沒有符合條件的資料!', total: 0 }, window).status).toBe('failed')
+    expect(parseTwseSummary('TWTAUU', { stat: '很抱歉，沒有符合條件的資料' }, window).status).toBe('failed')
+  })
 })
 
 describe('quantity-action · TWSE detail token grammar is not laundered (Codex R13 fix 8)', () => {
@@ -505,6 +522,73 @@ describe('quantity-action · end to end through the real manifests store', () =>
     expect(mismatched.status).toBe('incomplete')
     expect(mismatched.problems.join('\n')).toMatch(/preannouncement archive tuple mismatch \(family "reverseSplit" ≠ split\)/u)
     expect(mismatched.corporateActions).toEqual([])
+  })
+
+  it('Q-T1/Q-T2: TWSE equity with exact TWTAUU no-data reply is complete (echoedRange null); extra key or missing ! stays incomplete', async () => {
+    const startDate = '2026-12-22'
+    const endDate = '2026-12-23'
+    const twt49uFields = readJson('twse/twt49u-2025-06.json').fields
+    const twtb8uFields = readJson('twse/twtb8u-2019-2026.json').fields
+    const emptyTwt49u = JSON.stringify({
+      stat: 'OK',
+      strDate: '20261222',
+      endDate: '20261223',
+      title: '115年12月22日 至 115年12月23日 除權除息計算結果表',
+      fields: twt49uFields,
+      data: [],
+    })
+    const emptyTwtb8u = JSON.stringify({
+      stat: 'OK',
+      params: { startDate: '20261222', endDate: '20261223' },
+      fields: twtb8uFields,
+      data: [],
+    })
+    const runWithTwtauu = async (twtauuBody) => {
+      const gcs = createFakeGcs()
+      const fetchImpl = vi.fn(async (url) => {
+        const text = String(url)
+        if (text.includes('TWT49U')) return new Response(emptyTwt49u, { status: 200 })
+        if (text.includes('TWTAUU')) return new Response(twtauuBody, { status: 200 })
+        if (text.includes('TWTB8U')) return new Response(emptyTwtb8u, { status: 200 })
+        return new Response('not found', { status: 404 })
+      })
+      const result = await buildQuantityActionCertificate({
+        code: '2330',
+        market: 'twse',
+        instrumentType: 'equity',
+        periodStart: startDate,
+        periodEnd: endDate,
+        fetchImpl,
+        queryFinMindDatasetImpl: async () => ({ data: [] }),
+        storeOptions: storeOptions(gcs),
+      })
+      return { gcs, result }
+    }
+
+    const exactNoData = '{"stat":"很抱歉，沒有符合條件的資料!"}'
+    const ok = await runWithTwtauu(exactNoData)
+    expect(ok.result.problems).toEqual([])
+    expect(ok.result.status).toBe('complete')
+    const officialRef = ok.result.certificate.sources.find((s) => s.sourceKey.includes('/official/'))
+    const official = await readManifestVersion(officialRef.sourceKey, {
+      ...storeOptions(ok.gcs),
+      expectedHash: officialRef.sourceRecordHash,
+    })
+    const capRed = official?.manifest.coverages.find((c) => c.family === 'capitalReduction')
+    expect(capRed).toMatchObject({
+      endpointOrDataset: 'TWTAUU',
+      echoedRange: null,
+      zeroEventAssertion: true,
+    })
+    expect(replayCoverageBytes(capRed, exactNoData, [])).toEqual({ ok: true })
+
+    const withExtraField = await runWithTwtauu('{"stat":"很抱歉，沒有符合條件的資料!","total":0}')
+    expect(withExtraField.result.status).toBe('incomplete')
+    expect(withExtraField.result.problems.join('\n')).toMatch(/capitalReduction\/TWTAUU: failed/u)
+
+    const missingBang = await runWithTwtauu('{"stat":"很抱歉，沒有符合條件的資料"}')
+    expect(missingBang.result.status).toBe('incomplete')
+    expect(missingBang.result.problems.join('\n')).toMatch(/capitalReduction\/TWTAUU: failed/u)
   })
 
   it('Codex R15 finding 2: the BUILDER runs the replay over the bytes it holds — a store override that never calls the callback cannot yield an unreplayed `complete`, and a failing builder replay is incomplete', async () => {

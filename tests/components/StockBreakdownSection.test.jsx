@@ -652,7 +652,7 @@ describe('components/StockBreakdownSection', () => {
     expect(`${strip.textContent || ''} ${targetCell.textContent || ''}`).not.toMatch(/[−-]0\.0%/)
   })
 
-  it('renders stale target with "過時 X 天" not upside %', () => {
+  it('renders stale target with "距今 X 天" not upside %', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-10-09T04:00:00Z'))
     renderStockBreakdownRows([
@@ -676,7 +676,12 @@ describe('components/StockBreakdownSection', () => {
       },
     ])
 
-    expect(screen.getByText(/過時 500 天/)).toBeInTheDocument()
+    expect(screen.getByTestId('stock-breakdown-evidence-strip')).toHaveTextContent(
+      '目標價：報告日 2025-05-27(Tue) · 距今 500 天 · 已過 90 天，只供參考'
+    )
+    expect(getKpiCell('analystTarget')).toHaveTextContent(
+      '報告日 2025-05-27(Tue) · 已過 90 天，只供參考'
+    )
     expect(screen.queryByText(/\+100\.0%/)).not.toBeInTheDocument()
   })
 

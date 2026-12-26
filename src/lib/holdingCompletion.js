@@ -3,6 +3,7 @@ import { confirmedMetricField } from './dashboardMetricMeaning.js'
 import { getInstrumentTypeKey, isSkippedTargetPriceInstrumentType } from './instrumentTypes.js'
 import { FundamentalsEntrySchema } from './contracts/index.mjs'
 import {
+  formatTargetPriceStaleLabel,
   readTargetEligibility,
   formatTargetReportDay,
   qualifyTargetAggregate,
@@ -147,6 +148,7 @@ function targetState(dossier, referenceOnly = false) {
         : r.dateStatus === 'conflict'
           ? '同日報告數值衝突，待釐清'
           : '報告日期不明，已留作參考',
+      r.eligible ? formatTargetPriceStaleLabel(r.ageDays) : '',
       !r.eligible && r.row?.date
         ? `原登錄日期（未核對）${formatTargetReportDay(r.row.date) || '日期無效'}`
         : '',
@@ -173,7 +175,7 @@ function targetState(dossier, referenceOnly = false) {
         [
           `${label} ${formattedValue}`,
           composition,
-          qualified.ageDays != null && qualified.ageDays > 30 ? '已過 30 天，只供參考' : '',
+          formatTargetPriceStaleLabel(qualified.ageDays),
           sourceLabel,
         ]
           .filter(Boolean)

@@ -3,6 +3,9 @@ import { sanitizeTargetFinancialEvidence } from '../../lib/targetConsensus.js'
 import { resolveStoredDailyCopy } from '../../lib/dailyStoredCopy.js'
 import {
   formatStatisticNumber,
+  formatTargetPriceStaleLabel,
+  formatTargetReportDay,
+  isTargetPriceStale,
   readTargetEligibility,
   targetCompositionLabel,
   targetConsensusLabel,
@@ -299,7 +302,11 @@ function resolveExpiredReportStatistic(evidence) {
     return null
   }
   const read = readTargetEligibility(evidence?.targetReadEvidence || {})
-  return read.contributions.length === 0 && read.aggregate ? read.aggregate : null
+  return read.contributions.length === 0 &&
+    read.aggregate &&
+    isTargetPriceStale(read.aggregate.ageDays)
+    ? read.aggregate
+    : null
 }
 
 /**
@@ -316,7 +323,7 @@ function formatTargetConsensusStrip(evidence) {
       return [
         `目標價：${targetConsensusLabel(expiredStat)} ${formatStatisticNumber(expiredStat.value)} 元`,
         targetCompositionLabel(expiredStat),
-        '已過 90 天，只供參考',
+        formatTargetPriceStaleLabel(expiredStat.ageDays),
       ]
         .filter(Boolean)
         .join(' · ')
@@ -325,10 +332,21 @@ function formatTargetConsensusStrip(evidence) {
       evidence.targetPresence === 'eligible-source' &&
       evidence.targetReadState?.freshness === 'stale'
     ) {
-      const days = parseNullablePercent(evidence.targetReadState.freshnessDays)
-      return days == null
-        ? '目標價：過時 · 僅參考'
-        : `目標價：過時 ${Math.max(0, Math.round(days))} 天 · 僅參考`
+      const days = parseNullablePercent(
+        evidence.targetReadState.brokerFreshnessDays ?? evidence.targetReadState.freshnessDays
+      )
+      const reportDay = formatTargetReportDay(
+        evidence.targetReadState.latestBrokerReportDate ?? evidence.targetReadState.latestReportDate
+      )
+      const staleLabel = formatTargetPriceStaleLabel(days) || '僅參考'
+      const body = [
+        reportDay ? `報告日 ${reportDay}` : '',
+        days != null ? `距今 ${Math.max(0, Math.round(days))} 天` : '',
+        staleLabel,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+      return `目標價：${body}`
     }
     if (evidence.targetPresence === 'reference-only') return '目標價：報告日期不明，已留作參考'
     return isSourceExplicitlyUncovered(evidence, 'target')
@@ -743,13 +761,20 @@ function buildKpiCells({ todayPnl, changePct, weight, dateLabel, financialEviden
         sub: [
           targetConsensusLabel(expiredStat),
           targetCompositionLabel(expiredStat),
-          '已過 90 天，只供參考',
+          formatTargetPriceStaleLabel(expiredStat.ageDays),
         ]
           .filter(Boolean)
           .join(' · '),
         tone: 'neutral',
       })
     } else {
+      const reportDay = formatTargetReportDay(
+        evidence.targetReadState?.latestBrokerReportDate ??
+          evidence.targetReadState?.latestReportDate
+      )
+      const staleLabel = formatTargetPriceStaleLabel(
+        evidence.targetReadState?.brokerFreshnessDays ?? evidence.targetReadState?.freshnessDays
+      )
       cells.push({
         key: 'analystTarget',
         label: '法人目標',
@@ -757,7 +782,9 @@ function buildKpiCells({ todayPnl, changePct, weight, dateLabel, financialEviden
         sub:
           evidence.targetPresence === 'eligible-source' &&
           evidence.targetReadState?.freshness === 'stale'
-            ? '過時 · 僅參考'
+            ? [reportDay ? `報告日 ${reportDay}` : '', staleLabel || '過時 · 僅參考']
+                .filter(Boolean)
+                .join(' · ')
             : evidence.targetPresence === 'reference-only'
               ? '目前無可核對的券商共識'
               : missingKpiSub(evidence, 'target'),

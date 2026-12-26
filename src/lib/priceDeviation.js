@@ -54,6 +54,13 @@ export function buildPriceDeviationBadgeMeta(holding = {}) {
   if (currentPrice == null || currentPrice <= 0 || targetPrice == null) return null
 
   const selected = resolveOperationalTarget(holding, holding)
+  if (
+    !selected ||
+    selected.consensus?.source === 'aggregate' ||
+    selected.consensus?.evidenceKind === 'verified-statistic'
+  ) {
+    return null
+  }
   const count = selected?.consensus?.coverageCount ?? 0
   const result = calculatePriceDeviation({ currentPrice, targetPrice, count })
   if (!result || result.level === 'aligned') return null

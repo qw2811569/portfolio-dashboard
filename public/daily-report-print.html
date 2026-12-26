@@ -990,7 +990,7 @@
 
 <div class="toolbar">
   <div class="toolbar-row">
-    <div class="meta" data-print-bind="cover-toolbar-meta">收盤分析 · 2025.04.28（一）</div>
+    <div class="meta" data-print-bind="cover-toolbar-meta">收盤分析</div>
     <div class="actions">
       <div class="cover-toggle" role="tablist" aria-label="封面樣式">
         <button id="btn-c" class="active" onclick="setCover('c')">C 版 · 書脊</button>
@@ -1040,7 +1040,7 @@
 
   <div class="bot-rules"></div>
   <div class="colophon">
-    <span data-print-bind="cover-colophon">Mon · 28 Apr · MMXXV</span>
+    <span data-print-bind="cover-colophon">--</span>
     <span>Edition for 你</span>
   </div>
 </div>
@@ -1082,7 +1082,7 @@
 <!-- ===== P2 · 今日場上 ===== -->
 <div class="page is-content">
   <div class="ph">
-    <span data-print-bind="page-header-date">28 · IV · MMXXV</span>
+    <span data-print-bind="page-header-date">--</span>
     <span class="mid">§ 1 · the day in brief</span>
     <span>p. 02</span>
   </div>
@@ -1137,7 +1137,7 @@
 <!-- ===== P3 · §2.1 AI 章節 ===== -->
 <div class="page is-content compressed-hide">
   <div class="ph">
-    <span data-print-bind="page-header-date">28 · IV · MMXXV</span>
+    <span data-print-bind="page-header-date">--</span>
     <span class="mid" data-print-bind="theme-0-page-header">§ 2.1 · theme</span>
     <span>p. 03</span>
   </div>
@@ -1154,7 +1154,7 @@
 <!-- ===== P4 · §2.2 半導體下游 章節 ===== -->
 <div class="page is-content compressed-hide">
   <div class="ph">
-    <span data-print-bind="page-header-date">28 · IV · MMXXV</span>
+    <span data-print-bind="page-header-date">--</span>
     <span class="mid" data-print-bind="theme-1-page-header">§ 2.2 · theme</span>
     <span>p. 04</span>
   </div>
@@ -1171,7 +1171,7 @@
 <!-- ===== P5 · §2.3 金融 章節 ===== -->
 <div class="page is-content compressed-hide">
   <div class="ph">
-    <span data-print-bind="page-header-date">28 · IV · MMXXV</span>
+    <span data-print-bind="page-header-date">--</span>
     <span class="mid" data-print-bind="theme-2-page-header">§ 2.3 · theme</span>
     <span>p. 05</span>
   </div>
@@ -1188,7 +1188,7 @@
 <!-- ===== P6 · §3 持有狀態速寫 ===== -->
 <div class="page is-content">
   <div class="ph">
-    <span data-print-bind="page-header-date">28 · IV · MMXXV</span>
+    <span data-print-bind="page-header-date">--</span>
     <span class="mid">§ 3 · the shape of holding</span>
     <span>p. 06</span>
   </div>
@@ -1229,7 +1229,7 @@
 <!-- ===== P7 · §4 群像成績單 ===== -->
 <div class="page is-content">
   <div class="ph">
-    <span data-print-bind="page-header-date">28 · IV · MMXXV</span>
+    <span data-print-bind="page-header-date">--</span>
     <span class="mid">§ 4 · the roll call</span>
     <span>p. 07</span>
   </div>
@@ -1256,7 +1256,7 @@
      PD-80 renamed the middle block to match the actual daily movers list. -->
 <div class="page is-content">
   <div class="ph">
-    <span data-print-bind="page-header-date">28 · IV · MMXXV</span>
+    <span data-print-bind="page-header-date">--</span>
     <span class="mid" data-print-bind="p8-page-header">§ 5 · editor's note &amp; top movers</span>
     <span>p. 08</span>
   </div>
@@ -1359,11 +1359,35 @@ if (initialCoverChoice) setCover(initialCoverChoice);
 // `?payloadKey=` is present set loadState='expired'.
 window.__DAILY_PRINT_LOAD_STATE__ = 'no-key';
 (function loadDailyPrintPayload() {
+  function isValidReportDate(value) {
+    if (!value) return false;
+    var raw = String(value).replace(/\//g, '-').slice(0, 10);
+    var m = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return false;
+    var y = parseInt(m[1], 10);
+    var mo = parseInt(m[2], 10);
+    var d = parseInt(m[3], 10);
+    if (y < 1900 || y > 2999 || mo < 1 || mo > 12 || d < 1 || d > 31) return false;
+    var dt = new Date(y, mo - 1, d);
+    return dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d;
+  }
+  function isValidPayloadObject(obj) {
+    if (!obj || typeof obj !== 'object' || obj.schemaVersion !== 1) return false;
+    if (!isValidReportDate(obj.reportDate)) return false;
+    if (typeof obj.holdingsCount !== 'number' || !isFinite(obj.holdingsCount) || obj.holdingsCount < 0) {
+      return false;
+    }
+    return true;
+  }
   try {
     var params = new URLSearchParams(window.location.search);
-    var key = params.get('payloadKey');
-    if (!key) {
+    if (!params.has('payloadKey')) {
       window.__DAILY_PRINT_LOAD_STATE__ = 'no-key';
+      return;
+    }
+    var key = String(params.get('payloadKey') || '').trim();
+    if (!key) {
+      window.__DAILY_PRINT_LOAD_STATE__ = 'expired';
       return;
     }
     var storeKey = 'pf-daily-print-payload-' + key;
@@ -1381,7 +1405,7 @@ window.__DAILY_PRINT_LOAD_STATE__ = 'no-key';
       return;
     }
     var expiresAtMs = parsed && typeof parsed.expiresAtMs === 'number' ? parsed.expiresAtMs : 0;
-    if (!parsed || expiresAtMs <= Date.now()) {
+    if (!isValidPayloadObject(parsed) || expiresAtMs <= Date.now()) {
       localStorage.removeItem(storeKey);
       window.__DAILY_PRINT_LOAD_STATE__ = 'expired';
       return;
@@ -1407,7 +1431,11 @@ if (typeof window.renderDailyPrint === 'function') {
       loadState: window.__DAILY_PRINT_LOAD_STATE__,
     });
   } catch (err) {
-    document.body.innerHTML = '<div class="daily-print-blank"><span>今日分析未完成 · 請從持倉看板重新進入 PDF 輸出流程</span><a class="daily-print-back-link" href="/portfolio/me/daily">回收盤分析</a></div>';
+    var msg =
+      window.__DAILY_PRINT_LOAD_STATE__ !== 'no-key'
+        ? '這個列印頁過期了，回收盤分析再按一次輸出 PDF'
+        : '今日分析未完成 · 請從持倉看板重新進入 PDF 輸出流程';
+    document.body.innerHTML = '<div class="daily-print-blank"><span>' + msg + '</span><a class="daily-print-back-link" href="/portfolio/me/daily">回收盤分析</a></div>';
   }
 }
 

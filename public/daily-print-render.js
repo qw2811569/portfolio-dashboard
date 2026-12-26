@@ -107,8 +107,31 @@
     return typeof payload.expiresAtMs === 'number' && payload.expiresAtMs <= Date.now()
   }
 
+  function parseReportDate(reportDate) {
+    if (!reportDate) return null
+    var raw = String(reportDate).replace(/\//g, '-').slice(0, 10)
+    var m = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+    if (!m) return null
+    var y = parseInt(m[1], 10)
+    var mo = parseInt(m[2], 10)
+    var d = parseInt(m[3], 10)
+    if (y < 1900 || y > 2999 || mo < 1 || mo > 12 || d < 1 || d > 31) return null
+    var dt = new Date(y, mo - 1, d)
+    if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return null
+    return { year: y, month: mo, day: d }
+  }
+
   function isPrintablePayload(payload) {
-    return Boolean(payload && typeof payload === 'object' && payload.schemaVersion === 1)
+    if (!payload || typeof payload !== 'object' || payload.schemaVersion !== 1) return false
+    if (!parseReportDate(payload.reportDate)) return false
+    if (
+      typeof payload.holdingsCount !== 'number' ||
+      !isFinite(payload.holdingsCount) ||
+      payload.holdingsCount < 0
+    ) {
+      return false
+    }
+    return true
   }
 
   function sanitizeDailyReturnPath(rawPath, fallbackPid) {
@@ -188,18 +211,6 @@
     if (!document.body) return
     document.body.classList.toggle('print-quick', Boolean(quick))
     setAllText('quick-pdf-label', quick ? '快版' : '')
-  }
-
-  function parseReportDate(reportDate) {
-    if (!reportDate) return null
-    var raw = String(reportDate).replace(/\//g, '-').slice(0, 10)
-    var parts = raw.split('-')
-    if (parts.length !== 3) return null
-    var y = parseInt(parts[0], 10)
-    var m = parseInt(parts[1], 10)
-    var d = parseInt(parts[2], 10)
-    if (!y || !m || !d) return null
-    return { year: y, month: m, day: d }
   }
 
   var ROMAN_MONTH = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII']
@@ -1328,36 +1339,52 @@
     }
   }
 
+  function hasPayloadKeyInUrl() {
+    try {
+      if (typeof window !== 'undefined' && window.location && typeof URLSearchParams === 'function') {
+        return new URLSearchParams(window.location.search || '').has('payloadKey')
+      }
+    } catch (e) {
+      /* ignore */
+    }
+    return false
+  }
+
   function renderDailyPrint(payload, options) {
     var loadState = options && options.loadState ? options.loadState : null
+    var hasKey = loadState === 'expired' || loadState === 'loaded' || hasPayloadKeyInUrl()
     if (loadState === 'expired') {
       renderBlankState(EXPIRED_COPY, payload)
       return
     }
     if (!isPrintablePayload(payload)) {
-      renderBlankState(BLANK_COPY, payload)
+      renderBlankState(hasKey ? EXPIRED_COPY : BLANK_COPY, payload)
       return
     }
     if (isExpired(payload)) {
       renderBlankState(EXPIRED_COPY, payload)
       return
     }
-    var compressed = payload.viewMode === 'insider-compressed'
-    applyCompressedMode(compressed)
-    applyQuickMode(Boolean(payload.isQuickPdf))
-    bindCoverDates(payload.reportDate)
-    bindPortfolioMeta(payload)
-    bindKpis(payload)
-    bindHoldingsPriceIndex(payload)
-    bindStatBlocks(payload)
-    bindP2FixedBrief(payload)
-    bindP6FixedBody(payload)
-    bindThemes(payload)
-    bindP8(payload)
-    renderRollCallTable(payload)
-    if (compressed) {
-      setAllText('kpi-top-contrib-code', '--')
-      setAllText('kpi-top-contrib-sub', '合規壓縮模式 · 不揭露個股')
+    try {
+      var compressed = payload.viewMode === 'insider-compressed'
+      applyCompressedMode(compressed)
+      applyQuickMode(Boolean(payload.isQuickPdf))
+      bindCoverDates(payload.reportDate)
+      bindPortfolioMeta(payload)
+      bindKpis(payload)
+      bindHoldingsPriceIndex(payload)
+      bindStatBlocks(payload)
+      bindP2FixedBrief(payload)
+      bindP6FixedBody(payload)
+      bindThemes(payload)
+      bindP8(payload)
+      renderRollCallTable(payload)
+      if (compressed) {
+        setAllText('kpi-top-contrib-code', '--')
+        setAllText('kpi-top-contrib-sub', '合規壓縮模式 · 不揭露個股')
+      }
+    } catch (err) {
+      renderBlankState(hasKey ? EXPIRED_COPY : BLANK_COPY, payload)
     }
   }
 

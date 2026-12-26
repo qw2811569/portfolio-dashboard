@@ -1397,6 +1397,23 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
     expect(document.body.textContent).toContain('今日分析未完成')
   })
 
+  it('M5: routes wrong-schema, invalid-date, missing-holdingsCount, and render errors with payloadKey to expired screen', () => {
+    const expiredText = '這個列印頁過期了，回收盤分析再按一次輸出 PDF'
+    const badCases = [
+      { schemaVersion: 99, reportDate: '2026/12/23', holdingsCount: 1, expiresAtMs: Date.now() + 60_000 },
+      { schemaVersion: 1, reportDate: '', holdingsCount: 1, expiresAtMs: Date.now() + 60_000 },
+      { schemaVersion: 1, reportDate: '2026-99-99', holdingsCount: 1, expiresAtMs: Date.now() + 60_000 },
+      { schemaVersion: 1, reportDate: '2026/12/23', expiresAtMs: Date.now() + 60_000 },
+    ]
+    for (const bad of badCases) {
+      seedDom()
+      renderDailyPrint(bad, { loadState: 'loaded' })
+      expect(document.body.textContent).toContain(expiredText)
+      expect(document.body.textContent).not.toContain('今日分析未完成')
+      expect(document.getElementById('btn-print')).toBeNull()
+    }
+  })
+
   it('legacy AI report without stored market value displays missing market value notice', () => {
     seedDom()
     renderDailyPrint({

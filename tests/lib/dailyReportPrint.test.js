@@ -342,6 +342,7 @@ describe('public/daily-report-print.html · v2 handoff §3.6.A skeleton', () => 
     const validPayload = {
       schemaVersion: 1,
       reportDate: '2026/12/23',
+      holdingsCount: 3,
       expiresAtMs: Date.now() + 10 * 60_000,
     }
     const dom = new JSDOM(html, {
@@ -377,6 +378,47 @@ describe('public/daily-report-print.html · v2 handoff §3.6.A skeleton', () => 
     expect(html).toContain("params.get('payloadKey')")
     expect(html).toContain("'pf-daily-print-payload-' + key")
     expect(html).toMatch(/expiresAtMs\s*<=\s*Date\.now\(\)/)
+  })
+
+  it('M5: strips hardcoded mockup dates and treats empty/bad-schema/missing-date/missing-count keyed payloads as expired', () => {
+    expect(html).not.toContain('2025.04.28')
+    expect(html).not.toContain('28 Apr')
+    expect(html).not.toContain('MMXXV')
+    expect(html).not.toContain('28 · IV')
+
+    const emptyKeyDom = new JSDOM(html, {
+      runScripts: 'dangerously',
+      url: 'http://127.0.0.1/daily-report-print.html?payloadKey=',
+    })
+    try {
+      expect(emptyKeyDom.window.__DAILY_PRINT_LOAD_STATE__).toBe('expired')
+    } finally {
+      emptyKeyDom.window.close()
+    }
+
+    const badPayloads = [
+      { schemaVersion: 99, reportDate: '2026/12/23', holdingsCount: 1, expiresAtMs: Date.now() + 60_000 },
+      { schemaVersion: 1, reportDate: '', holdingsCount: 1, expiresAtMs: Date.now() + 60_000 },
+      { schemaVersion: 1, reportDate: '2026-02-31', holdingsCount: 1, expiresAtMs: Date.now() + 60_000 },
+      { schemaVersion: 1, reportDate: '2026/12/23', expiresAtMs: Date.now() + 60_000 },
+    ]
+    badPayloads.forEach((bad, idx) => {
+      const key = `bad-key-${idx}`
+      const dom = new JSDOM(html, {
+        runScripts: 'dangerously',
+        url: `http://127.0.0.1/daily-report-print.html?payloadKey=${key}`,
+        beforeParse(window) {
+          window.localStorage.setItem(`pf-daily-print-payload-${key}`, JSON.stringify(bad))
+        },
+      })
+      try {
+        expect(dom.window.__DAILY_PRINT_LOAD_STATE__, `case ${idx}`).toBe('expired')
+        expect(dom.window.__DAILY_PRINT_PAYLOAD__, `case ${idx}`).toBeUndefined()
+        expect(dom.window.localStorage.getItem(`pf-daily-print-payload-${key}`)).toBeNull()
+      } finally {
+        dom.window.close()
+      }
+    })
   })
 
   it('renders the 5 §-section TOC entries on cover C', () => {

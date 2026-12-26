@@ -110,7 +110,7 @@ function classify(priceNetSign, chipsNetSign) {
   return {
     tone: 'warn',
     tag: '走勢不同步',
-    conclusion: '價與籌碼起訖持平但過程不同步，僅供判讀。',
+    conclusion: '價與籌碼走勢不同步，僅供判讀。',
   }
 }
 

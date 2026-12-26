@@ -165,6 +165,33 @@ describe('buildFocusCard', () => {
     expect(accumulation.tag).toBe('有人低接')
     expect(accumulation.body).toContain('價與籌碼背離')
   })
+
+  it('C12: does not claim both series are flat when only one side returns to its start', () => {
+    const sixDates = weeklyDates(6)
+    const priceFlat = buildFocusCard({
+      code: '2330',
+      name: '台積電',
+      priceSeries: priceSeries([100, 160, 150, 140, 130, 100], sixDates),
+      chipsSeries: chipsSeries([50, 52, 54, 56, 58, 60], sixDates),
+      chipsSource: 'tdcc',
+    })
+    expect(priceFlat).not.toBeNull()
+    expect(priceFlat.tag).toBe('走勢不同步')
+    expect(priceFlat.body).toContain('價與籌碼走勢不同步，僅供判讀。')
+    expect(priceFlat.body).not.toContain('起訖持平')
+
+    const chipsFlat = buildFocusCard({
+      code: '2317',
+      name: '鴻海',
+      priceSeries: priceSeries([100, 110, 120, 130, 140, 150], sixDates),
+      chipsSeries: chipsSeries([50, 60, 58, 56, 54, 50], sixDates),
+      chipsSource: 'tdcc',
+    })
+    expect(chipsFlat).not.toBeNull()
+    expect(chipsFlat.tag).toBe('走勢不同步')
+    expect(chipsFlat.body).toContain('價與籌碼走勢不同步，僅供判讀。')
+    expect(chipsFlat.body).not.toContain('起訖持平')
+  })
 })
 
 describe('buildFocusCards', () => {

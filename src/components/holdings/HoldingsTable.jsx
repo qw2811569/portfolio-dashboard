@@ -1854,7 +1854,8 @@ export function HoldingsTable({
               rowIndex: index,
               priceHistory: getHoldingSparklineHistory(holding, remotePriceHistoryByCode),
               metric: getRowMetric(holding),
-              exRightsBadge: exRightsView?.rowBadgeByCode?.get(String(holding.code || '').trim()) || '',
+              exRightsBadge:
+                exRightsView?.rowBadgeByCode?.get(String(holding.code || '').trim()) || '',
             })
           )
         : h(HoldingsAggregateOnlyPanel, { holdings: sorted, dailyReport, metricMode })

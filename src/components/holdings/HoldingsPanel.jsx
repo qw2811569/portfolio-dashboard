@@ -644,18 +644,20 @@ export function HoldingsPanel({
               )
             : null,
           ...(exRightsView
-            ? (isTodayMode(metricMode) ? exRightsView.todayLines : exRightsView.cumulativeLines).map(
-                (line, idx) =>
-                  h(
-                    'div',
-                    {
-                      key: `ex-rights-${idx}`,
-                      'data-testid': 'holdings-ex-rights-note',
-                      className: 'text-xs',
-                      style: { color: C.textMute },
-                    },
-                    line
-                  )
+            ? (isTodayMode(metricMode)
+                ? exRightsView.todayLines
+                : exRightsView.cumulativeLines
+              ).map((line, idx) =>
+                h(
+                  'div',
+                  {
+                    key: `ex-rights-${idx}`,
+                    'data-testid': 'holdings-ex-rights-note',
+                    className: 'text-xs',
+                    style: { color: C.textMute },
+                  },
+                  line
+                )
               )
             : []),
           !isCanonicalCaptureMode &&

@@ -1075,7 +1075,14 @@ export async function buildQuantityActionCertificate(input) {
   }
   if (failFastOnUnavailable && unavailableSources.length > 0) return unavailableResult()
   // ---- persist buffered coverages ----
-  for (const { family, endpoint, requestRange, echoedRange, coverageText, assertions } of pendingOfficial) {
+  for (const {
+    family,
+    endpoint,
+    requestRange,
+    echoedRange,
+    coverageText,
+    assertions,
+  } of pendingOfficial) {
     const coverageObjectKey = await rawFor(coverageText, 'json')
     const rawObjectKeys = []
     const orderedRowHashes = []

@@ -1116,3 +1116,117 @@ describe('breakdown 今日 meta-stat KPI · round-first, no signed-zero (SWEEP-3
     expect(valueCell.classList.contains('pos')).toBe(true)
   })
 })
+
+describe('D7 collapsed-row summary copy describes actual moves truthfully', () => {
+  it('never says 跟你預期一樣，沒有異動 when collapsed rows include +3.20% and +4.76% anomalies under 逆風', () => {
+    renderStockBreakdownRows([
+      {
+        code: '2330',
+        name: '台積電',
+        signal: '順風 · 加碼有理',
+        rowKind: 'ai',
+        isAnomaly: true,
+        todayPct: 3.2,
+        weight: 0.2,
+        verdict: '漲幅顯著。',
+      },
+      {
+        code: '2317',
+        name: '鴻海',
+        signal: '順風 · 加碼有理',
+        rowKind: 'ai',
+        isAnomaly: true,
+        todayPct: 4.76,
+        weight: 0.2,
+        verdict: '放量上漲。',
+      },
+      {
+        code: '2454',
+        name: '聯發科',
+        signal: '逆風 · 留意停損',
+        rowKind: 'ai',
+        isAnomaly: false,
+        todayPct: -1.5,
+        weight: 0.2,
+        verdict: '小幅回檔。',
+      },
+    ])
+
+    fireEvent.click(screen.getByTestId('stock-breakdown-filter-chip-headwind'))
+    const collapsed = screen.getByTestId('stock-breakdown-collapsed')
+    expect(collapsed.textContent).toContain('另外 2 檔')
+    expect(collapsed.textContent).not.toContain('跟你預期一樣')
+    expect(collapsed.textContent).not.toContain('沒有異動')
+    expect(collapsed.textContent).toContain('不在「逆風」分類')
+    expect(collapsed.textContent).toContain('含 2 檔今日異常')
+    expect(collapsed.textContent).toContain('2 檔上漲')
+  })
+
+  it('reports missing percentage data truthfully when collapsed rows lack todayPct', () => {
+    renderStockBreakdownRows([
+      {
+        code: '2330',
+        name: '台積電',
+        signal: '順風 · 加碼有理',
+        rowKind: 'ai',
+        isAnomaly: true,
+        todayPct: 3.2,
+        weight: 0.2,
+        verdict: '漲幅顯著。',
+      },
+      {
+        code: '2317',
+        name: '鴻海',
+        signal: '穩 · 按計畫檢查',
+        rowKind: 'ai',
+        isAnomaly: false,
+        todayPct: null,
+        weight: 0.2,
+        verdict: '缺當日漲跌。',
+      },
+    ])
+
+    const collapsed = screen.getByTestId('stock-breakdown-collapsed')
+    expect(collapsed.textContent).not.toContain('跟你預期一樣')
+    expect(collapsed.textContent).toContain('未列入「今日異常」')
+    expect(collapsed.textContent).toContain('1 檔缺少漲跌資料')
+  })
+
+  it('normal control: summarizes flat/small non-anomaly collapsed rows accurately', () => {
+    renderStockBreakdownRows([
+      {
+        code: '2330',
+        name: '台積電',
+        signal: '順風 · 加碼有理',
+        rowKind: 'ai',
+        isAnomaly: true,
+        todayPct: 3.5,
+        weight: 0.2,
+        verdict: '漲幅顯著。',
+      },
+      {
+        code: '1101',
+        name: '台泥',
+        signal: '穩 · 按計畫檢查',
+        rowKind: 'ai',
+        isAnomaly: false,
+        todayPct: 0,
+        weight: 0.1,
+        verdict: '平盤。',
+      },
+      {
+        code: '1102',
+        name: '亞泥',
+        signal: '穩 · 按計畫檢查',
+        rowKind: 'ai',
+        isAnomaly: false,
+        todayPct: -0.4,
+        weight: 0.1,
+        verdict: '小跌。',
+      },
+    ])
+
+    const collapsed = screen.getByTestId('stock-breakdown-collapsed')
+    expect(collapsed.textContent).toContain('未列入「今日異常」：1 檔下跌、1 檔平盤。')
+  })
+})

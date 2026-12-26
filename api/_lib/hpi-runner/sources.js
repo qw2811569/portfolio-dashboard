@@ -7,7 +7,7 @@ import {
 import { readClosePricesWithHash, readClosePriceSupersession } from '../close-price-store.js'
 import { certifyHoldingsIdentities } from '../instrument-identity-certificates.js'
 import { buildQuantityActionCertificate } from '../quantity-action-certificates.js'
-import { queryFinMindDataset } from '../finmind-governor.js'
+import * as finmindGovernor from '../finmind-governor.js'
 import { fetchListedStocksCatalog } from '../twse-market-data.js'
 import { anySignal } from '../abort-signals.js'
 import { createOfficialRunFetch } from './official-run-fetch.js'
@@ -41,7 +41,7 @@ const certifyIdentitiesWith =
       deps: {
         queryFinMindDatasetImpl: (dataset, options = {}) =>
           remember(`finmind:${dataset}`, () =>
-            queryFinMindDataset(dataset, {
+            finmindGovernor.queryFinMindDataset(dataset, {
               ...options,
               timeoutMs: options.timeoutMs ?? IDENTITY_SOURCE_TIMEOUT_MS,
               signal,
@@ -138,9 +138,81 @@ export const realSources = {
   certificateFor: (input, options) => createRealSources().certificateFor(input, options),
 }
 
+/**
+ * Canonical cache key for a single FinMind query within one run.
+ * @param {string} dataset
+ * @param {{ code?: string, startDate?: string, endDate?: string }} [options]
+ */
+function finmindQueryKey(dataset, options = {}) {
+  return JSON.stringify([
+    String(dataset || '').trim(),
+    String(options.code || '').trim(),
+    String(options.startDate || '').trim(),
+    String(options.endDate || '').trim(),
+  ])
+}
+
+/**
+ * Only complete FinMind responses may be reused within a run.
+ * Failures, cancellations, `isPartial: true` responses, and empty arrays without
+ * provider-reported-empty evidence are never cached.
+ * @param {any} result
+ */
+function isCompleteFinMindResult(result) {
+  if (!Array.isArray(result)) return false
+  if (result.isPartial === true) return false
+  if (
+    result.length === 0 &&
+    typeof finmindGovernor.readFinMindEmptyEvidence === 'function' &&
+    !finmindGovernor.readFinMindEmptyEvidence(result)
+  ) {
+    return false
+  }
+  return true
+}
+
+/**
+ * Return an isolated deep clone while keeping provider-reported-empty evidence attached.
+ * @param {any[]} rawRows
+ */
+function cloneFinMindRows(rawRows) {
+  const cloned = structuredClone(rawRows)
+  if (typeof finmindGovernor.carryFinMindEmptyEvidence === 'function') {
+    finmindGovernor.carryFinMindEmptyEvidence(rawRows, cloned)
+  }
+  return cloned
+}
+
+/**
+ * Cache completed FinMind queries for one worker run (by dataset, code, startDate, endDate).
+ * In-flight promises are intentionally NOT shared so one caller's abort cannot fail another.
+ * @param {{ queryFinMindDatasetImpl?: typeof finmindGovernor.queryFinMindDataset }} [options]
+ */
+export function createFinMindRunQuery({ queryFinMindDatasetImpl } = {}) {
+  /** @type {Map<string, any[]>} */
+  const completed = new Map()
+  return async (dataset, options = {}) => {
+    const signal = options.signal ?? null
+    if (signal?.aborted) throw signal.reason
+    const key = finmindQueryKey(dataset, options)
+    if (completed.has(key)) {
+      return cloneFinMindRows(/** @type {any[]} */ (completed.get(key)))
+    }
+    const callQuery = queryFinMindDatasetImpl ?? finmindGovernor.queryFinMindDataset
+    const result = await callQuery(dataset, options)
+    if (signal?.aborted) throw signal.reason
+    if (isCompleteFinMindResult(result)) {
+      if (!completed.has(key)) completed.set(key, result)
+      return cloneFinMindRows(/** @type {any[]} */ (completed.get(key)))
+    }
+    return result
+  }
+}
+
 /** A worker execution owns this cache, shared across its portfolios, dates and certificate calls. */
 export function createRealSources(options = {}) {
   const fetchForRun = createOfficialRunFetch(options)
+  const queryFinMindForRun = createFinMindRunQuery(options)
   return {
     ...realSources,
     // A catch-up asks for the identities of every date it writes. Without this each date downloaded the whole
@@ -153,7 +225,7 @@ export function createRealSources(options = {}) {
         fetchImpl: (url, options = {}) =>
           fetchForRun(url, { ...options, signal: anySignal([options.signal, signal]) }),
         queryFinMindDatasetImpl: (dataset, options = {}) =>
-          queryFinMindDataset(dataset, { ...options, signal }),
+          queryFinMindForRun(dataset, { ...options, signal }),
         storeOptions: { signal },
       }),
   }

@@ -618,6 +618,13 @@ describe('public/daily-print-render.js · §3.6.B renderer', () => {
     expect(document.querySelector('[data-print-bind="theme-2-page-header"]').textContent).toBe(
       '§ 2.3 · 金融'
     )
+    // V6: internal group IDs must not appear in theme subtitles
+    const theme0Kicker = document.querySelector('[data-print-bind="theme-0-zh-en"]').textContent
+    const theme1Kicker = document.querySelector('[data-print-bind="theme-1-zh-en"]').textContent
+    expect(theme0Kicker).toBe('2 holdings · today +4,110')
+    expect(theme1Kicker).toBe('1 holdings · today -200')
+    expect(theme0Kicker).not.toMatch(/ai_semi|_/)
+    expect(theme1Kicker).not.toMatch(/semi_downstream|_/)
     expect(document.body.textContent).not.toMatch(/mockup AI|the AI current|法說會|摩根|央行/)
     expect(document.body.textContent).not.toMatch(/NaN|undefined/)
   })

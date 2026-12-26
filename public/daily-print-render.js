@@ -623,8 +623,6 @@
   function themeSectionKicker(section) {
     if (!section) return 'No theme strong enough to lead this slot today.'
     return (
-      section.id +
-      ' · ' +
       (Array.isArray(section.holdings) ? section.holdings.length : 0) +
       ' holdings · today ' +
       fmtRollCallMoney(section.groupContribution)

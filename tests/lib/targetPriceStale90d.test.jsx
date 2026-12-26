@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import fs from 'node:fs'
 import { cleanup, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildCnyesAggregateItem } from '../../api/_lib/cnyes-target-price.js'
@@ -1068,5 +1069,16 @@ describe('PD-82 target price 90-day staleness unification and date display', () 
     expect(strip.split(STALE_LABEL).length - 1).toBe(1)
     expect(strip).not.toMatch(/過時 \d+ 天|僅參考/)
     bv.unmount()
+  })
+
+  it('O3: src/index.css styles .holding-drawer-dcell-sub with label scale and theme variables', () => {
+    const css = fs.readFileSync('src/index.css', 'utf8')
+    const match = css.match(/\.holding-drawer-dcell-sub\s*\{([^}]*)\}/)
+    expect(match, '.holding-drawer-dcell-sub rule missing').not.toBeNull()
+    const body = match[1]
+    expect(body).toContain('font-size: 11px')
+    expect(body).toContain('color: var(--ink-soft)')
+    expect(body).toContain('font-family: var(--font-mono)')
+    expect(body).not.toContain('#')
   })
 })

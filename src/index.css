@@ -4447,6 +4447,16 @@ textarea {
   font-size: 18px;
 }
 
+.holding-drawer-dcell-sub {
+  margin-top: 4px;
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.4;
+}
+
 .holding-drawer-canonical-weight {
   margin-top: 18px;
 }

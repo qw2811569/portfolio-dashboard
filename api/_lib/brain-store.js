@@ -236,7 +236,7 @@ export function parseHoldingsBackupTime(key) {
     Number(hour),
     Number(minute),
     Number(second),
-    millisPart ? Number(millisPart) : 0
+    millisPart ? Number.parseInt(millisPart, 10) : 0
   )
   const TAIPEI_UTC_OFFSET_MS = 8 * 60 * 60 * 1000
   return Number.isFinite(millis) ? millis - TAIPEI_UTC_OFFSET_MS : null

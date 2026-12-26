@@ -670,9 +670,12 @@ export function analyzeLogAuditHonesty(source) {
   const aggregateQualityUsesDegraded = hasVariable(index, 'aggregateQuality', (expression) =>
     isConditionalStrings(expression, 'auditDataDegraded', 'degraded', 'ok')
   )
+  const realizedQualityUsesDegraded = hasVariable(index, 'realizedQuality', (expression) =>
+    isConditionalStrings(expression, 'realizedDegraded', 'degraded', 'ok')
+  )
   const realizedHidesPartialTotal = hasVariable(index, 'realizedPresentation', (expression) => {
     const current = unwrapExpression(expression)
-    if (!ts.isConditionalExpression(current) || !isPath(current.condition, 'auditDataDegraded')) {
+    if (!ts.isConditionalExpression(current) || !isPath(current.condition, 'realizedDegraded')) {
       return false
     }
     const degradedPresentation = asObjectLiteral(current.whenTrue)
@@ -690,8 +693,9 @@ export function analyzeLogAuditHonesty(source) {
     ) &&
     isPath(
       jsxAttributeExpression(realizedStat.attributes, 'quality') ?? undefined,
-      'aggregateQuality'
-    )
+      'realizedQuality'
+    ) &&
+    realizedQualityUsesDegraded
   const syncReceivesCanonicalDegraded = callsNamed(index, 'resolveSyncPresentation').some(
     (call) => {
       const options = asObjectLiteral(call.arguments[0])

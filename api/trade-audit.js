@@ -1,8 +1,10 @@
 import { withApiAuth } from './_lib/auth-middleware.js'
-import { getAuthClaimFromRequest, normalizeAuthClaim } from './_lib/portfolio-policy.js'
+import { getAuthClaimFromRequest, normalizeAuthClaim, resolvePolicyPortfolioId } from './_lib/portfolio-policy.js'
+import { getPortfolioListsKey, portfolioListsStore } from './_lib/portfolio-lists-store.js'
 import { PortfolioAccessError, requirePortfolioOrLocalDev } from './_lib/require-portfolio.js'
 import {
   appendTradeAuditEntry,
+  computeAuditOnlySellCount,
   readTradeAuditEntries,
   TradeAuditScopeError,
 } from './_lib/trade-audit.js'
@@ -29,14 +31,27 @@ async function handler(req, res) {
       // under production runtime detection.
       requirePortfolioOrLocalDev(req, portfolioId, { allowMissing: false })
       const entries = await readTradeAuditEntries({ portfolioId, limit })
+      const summary = {
+        portfolioId,
+        count: entries.length,
+        lastUpdatedAt: entries[0]?.ts || '',
+      }
+      if (resolvePolicyPortfolioId(portfolioId) === 'me') {
+        try {
+          const hostLists = await portfolioListsStore.read(getPortfolioListsKey('me'))
+          const hostTradeLog = Array.isArray(hostLists?.tradeLog) ? hostLists.tradeLog : []
+          summary.auditOnlySellCount = await computeAuditOnlySellCount({
+            portfolioId,
+            tradeLog: hostTradeLog,
+          })
+        } catch {
+          // Omit auditOnlySellCount on host lists read error instead of fabricating 0.
+        }
+      }
 
       return res.status(200).json({
         entries,
-        summary: {
-          portfolioId,
-          count: entries.length,
-          lastUpdatedAt: entries[0]?.ts || '',
-        },
+        summary,
       })
     }
 

@@ -897,19 +897,35 @@ const SALE_COST_NOTE = '沒扣賣出的手續費和交易稅'
 
 // Entries written before the figure existed have no value. They stay out of the
 // total and are counted, so a missing value never reads as a result of 0.
-function summarizeRealized(items = []) {
+function summarizeRealized(items = [], { auditOnlySellCount = 0 } = {}) {
   const activeItems = items.filter((item) => !item?.isUndone)
   const sales = activeItems.filter((item) => item.action === 'SELL')
   const known = sales.filter((item) => item.realized != null)
   const missingCount = sales.length - known.length
-  if (sales.length === 0) return { value: '$0', sub: '還沒有賣出紀錄', tone: '' }
+  const auditOnlyNote =
+    auditOnlySellCount > 0 ? `另有 ${auditOnlySellCount} 筆只在後台紀錄，沒算進去` : ''
+  if (sales.length === 0) {
+    return {
+      value: '$0',
+      sub: auditOnlyNote || '還沒有賣出紀錄',
+      tone: '',
+    }
+  }
   if (known.length === 0) {
-    return { value: '沒有紀錄', sub: `${missingCount} 筆賣出都沒有損益紀錄`, tone: '' }
+    return {
+      value: '沒有紀錄',
+      sub: [`${missingCount} 筆賣出都沒有損益紀錄`, auditOnlyNote].filter(Boolean).join('。'),
+      tone: '',
+    }
   }
   const total = Math.round(known.reduce((sum, item) => sum + item.realized, 0) * 100) / 100
   return {
     value: formatMoney(total, { signed: true }),
-    sub: [SALE_COST_NOTE, missingCount > 0 ? `另有 ${missingCount} 筆賣出沒有紀錄，沒算進去` : '']
+    sub: [
+      SALE_COST_NOTE,
+      missingCount > 0 ? `另有 ${missingCount} 筆賣出沒有紀錄，沒算進去` : '',
+      auditOnlyNote,
+    ]
       .filter(Boolean)
       .join('。'),
     tone: total < 0 ? 'neg' : '',
@@ -1300,13 +1316,33 @@ export function LogPanel({
       ? '成交都在，部分日期待確認。'
       : '所有成交，一覽到底。'
   const aggregateQuality = auditDataDegraded ? 'degraded' : 'ok'
-  const realizedPresentation = auditDataDegraded
+  const isOwnerPortfolio = normalizedPortfolioId === OWNER_PORTFOLIO_ID
+  const hasFullTradeLogForRealized =
+    Array.isArray(tradeLog) && tradeLog.some((entry) => entry && !entry?.patchId)
+  const summaryAuditOnlySellCount = resolveSummaryCount(activeAuditSummary, 'auditOnlySellCount')
+  const canSumRealizedFromFullTradeLog = isOwnerPortfolio && hasFullTradeLogForRealized
+  const realizedDegraded = auditDataDegraded && !canSumRealizedFromFullTradeLog
+  const realizedQuality = realizedDegraded ? 'degraded' : 'ok'
+  const ownerRealizedItems = canSumRealizedFromFullTradeLog
+    ? tradeLog.map((entry, idx) =>
+        normalizeLogItem({
+          trade: entry,
+          source: 'trade-log',
+          index: idx,
+          mergeIndex: idx,
+          undoneLoggedAts: collectUndoneBatchLoggedAts(activeAuditEntries),
+        })
+      )
+    : items
+  const realizedPresentation = realizedDegraded
     ? {
         value: '—',
         sub: '資料不完整，暫不加總',
         tone: '',
       }
-    : summarizeRealized(items)
+    : summarizeRealized(canSumRealizedFromFullTradeLog ? ownerRealizedItems : items, {
+        auditOnlySellCount: canSumRealizedFromFullTradeLog ? (summaryAuditOnlySellCount ?? 0) : 0,
+      })
   const buyCountLabel = auditDataDegraded ? `買 至少 ${buyCount}` : `買 ${buyCount}`
   const sellCountLabel = auditDataDegraded ? `賣 至少 ${sellCount}` : `賣 ${sellCount}`
   const normalizedQuery = query.trim().toLowerCase()
@@ -1494,7 +1530,7 @@ export function LogPanel({
             value={realizedPresentation.value}
             sub={realizedPresentation.sub}
             tone={realizedPresentation.tone}
-            quality={aggregateQuality}
+            quality={realizedQuality}
           />
           {showHoldingsRows ? (
             <StatCell
@@ -1509,7 +1545,9 @@ export function LogPanel({
         {auditDataDegraded ? (
           <SoftStateMessage state="degraded" testId="trade-log-degraded">
             {auditHasMore
-              ? `目前只載入最近 ${activeAuditEntries.length} 筆後台紀錄。更早紀錄尚未計入，標示「至少」的筆數不是完整統計，累積損益暫不加總。`
+              ? canSumRealizedFromFullTradeLog
+                ? `目前只列最近 ${activeAuditEntries.length} 批後台紀錄。更早紀錄尚未列入，標示「至少」的筆數不是完整統計；累積實現損益依完整交易日誌計算。`
+                : `目前只列最近 ${activeAuditEntries.length} 批後台紀錄。更早紀錄尚未計入，標示「至少」的筆數不是完整統計，累積損益暫不加總。`
               : '後台紀錄目前只讀到一部分。標示「至少」的筆數不是完整統計，累積損益暫不加總。'}
           </SoftStateMessage>
         ) : null}

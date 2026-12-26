@@ -1060,7 +1060,7 @@ describe('components/LogPanel', () => {
     const degradedNotice = screen.getByTestId('trade-log-degraded')
     expect(degradedNotice).toHaveAttribute('data-soft-state', 'degraded')
     expect(degradedNotice).toHaveTextContent(
-      '目前只載入最近 80 筆後台紀錄。更早紀錄尚未計入，標示「至少」的筆數不是完整統計，累積損益暫不加總。'
+      '目前只列最近 80 批後台紀錄。更早紀錄尚未列入，標示「至少」的筆數不是完整統計；累積實現損益依完整交易日誌計算。'
     )
     expect(screen.getByText('先看近期成交，更早紀錄尚未列入。')).toHaveClass('trade-log-title')
     expect(screen.queryByText('所有成交，一覽到底。')).not.toBeInTheDocument()
@@ -1079,11 +1079,10 @@ describe('components/LogPanel', () => {
     expect(within(monthStat).getByText('只計目前載入紀錄')).toBeInTheDocument()
     expect(monthStat).not.toHaveTextContent('比上月')
 
+    // PD-83 Item 4: owner (me) sums realized PnL from its full tradeLog even over >80 audit batches.
     const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
-    expect(realizedStat).toHaveAttribute('data-quality', 'degraded')
-    expect(within(realizedStat).getByText('—')).toBeInTheDocument()
-    expect(within(realizedStat).getByText('資料不完整，暫不加總')).toBeInTheDocument()
-    expect(realizedStat).not.toHaveTextContent('+$25')
+    expect(realizedStat).toHaveAttribute('data-quality', 'ok')
+    expect(within(realizedStat).getByText('+$25')).toBeInTheDocument()
 
     const syncStat = screen.getByText('後台同步').closest('.trade-log-stat')
     expect(syncStat).toHaveAttribute('data-quality', 'degraded')
@@ -1145,7 +1144,7 @@ describe('components/LogPanel', () => {
     expect(screen.queryByText('先看近期成交，更早紀錄尚未列入。')).not.toBeInTheDocument()
 
     expect(screen.getByTestId('trade-log-degraded')).toHaveTextContent(
-      '目前只載入最近 80 筆後台紀錄。更早紀錄尚未計入，標示「至少」的筆數不是完整統計，累積損益暫不加總。'
+      '目前只列最近 80 批後台紀錄。更早紀錄尚未列入，標示「至少」的筆數不是完整統計；累積實現損益依完整交易日誌計算。'
     )
     expect(screen.getByTestId('trade-log-date-warning')).toHaveTextContent(
       '有 1 筆成交日期不明，暫未計入年度與月份統計。'
@@ -1165,9 +1164,8 @@ describe('components/LogPanel', () => {
     expect(screen.queryByText('另有 1 筆日期不明')).not.toBeInTheDocument()
 
     const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
-    expect(realizedStat).toHaveAttribute('data-quality', 'degraded')
-    expect(within(realizedStat).getByText('—')).toBeInTheDocument()
-    expect(within(realizedStat).getByText('資料不完整，暫不加總')).toBeInTheDocument()
+    expect(realizedStat).toHaveAttribute('data-quality', 'ok')
+    expect(within(realizedStat).getByText('$0')).toBeInTheDocument()
   })
 
   it('keeps exactly 80 audit rows complete when the N+1 probe finds no 81st row', async () => {
@@ -1718,5 +1716,75 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
     const badges = screen.getAllByTestId('trade-log-financing-badge').map((el) => el.textContent)
     expect(badges).toEqual(['融資', '融券'])
     expect(screen.getByTestId('trade-log-detail-financing-badge')).toHaveTextContent('融資')
+  })
+
+  it('PD-83: owner me sums full tradeLog excluding undone sells and shows auditOnlySellCount over >80 batches, while non-owner stays suppressed', async () => {
+    const entries = Array.from({ length: 81 }, (_, index) =>
+      buildAuditEntry(undefined, {
+        ts: `2026-12-20T06:${String(index % 60).padStart(2, '0')}:00.000Z`,
+        action: 'portfolio.reconcile',
+        after: { holdings: [], tradeLogCount: index + 1, targetPriceUpdates: [] },
+      })
+    )
+    const activeSell = buildTradeLogEntry({
+      id: 'sum-active',
+      action: 'SELL',
+      code: '2330',
+      realized: 50000,
+      date: '2026/12/20',
+      loggedAt: '2026-12-20T06:00:00.000Z',
+    })
+    const undoneSell = buildTradeLogEntry({
+      id: 'sum-undone',
+      action: 'SELL',
+      code: '2317',
+      realized: 20000,
+      date: '2026/12/21',
+      loggedAt: '2026-12-21T06:00:00.000Z',
+      undoneAt: '2026-12-21T07:00:00.000Z',
+    })
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        entries,
+        summary: {
+          portfolioId: 'me',
+          count: 81,
+          auditOnlySellCount: 2,
+          lastUpdatedAt: '2026-12-20T06:00:00.000Z',
+        },
+      }),
+    })
+
+    const view = render(<LogPanel tradeLog={[activeSell, undoneSell]} portfolioId="me" />)
+    await waitFor(() => {
+      const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
+      expect(realizedStat).toHaveTextContent('+$50,000')
+    })
+    const ownerRealized = screen.getByText('累積實現損益').closest('.trade-log-stat')
+    expect(ownerRealized).not.toHaveTextContent('+$70,000')
+    expect(ownerRealized).toHaveTextContent('另有 2 筆只在後台紀錄，沒算進去')
+    expect(screen.getByTestId('trade-log-degraded')).toHaveTextContent('只列最近 80 批')
+
+    fetchSpy.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        entries,
+        summary: {
+          portfolioId: 'demoinsider',
+          count: 81,
+          lastUpdatedAt: '2026-12-20T06:00:00.000Z',
+        },
+      }),
+    })
+    view.rerender(
+      <LogPanel tradeLog={[activeSell, undoneSell]} portfolioId="demoinsider" viewMode="retail" />
+    )
+    await waitFor(() => {
+      const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
+      expect(realizedStat).toHaveAttribute('data-quality', 'degraded')
+      expect(realizedStat).toHaveTextContent('資料不完整，暫不加總')
+    })
   })
 })

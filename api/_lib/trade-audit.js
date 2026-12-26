@@ -4,6 +4,7 @@ import fsPromises from 'node:fs/promises'
 import path from 'node:path'
 
 import { resolvePolicyPortfolioId } from './portfolio-policy.js'
+import { parseFormattedNumber } from '../../src/lib/numericUtils.js'
 
 // null-prototype for the same reason as PORTFOLIO_ID_ALIASES: an inherited key must not resolve.
 const AUDIT_USER_ALIASES = Object.freeze(
@@ -242,6 +243,116 @@ export async function readTradeAuditEntries({
   }
 
   return entries
+}
+
+function normalizeAuditSellAction(value = '') {
+  const raw = String(value || '')
+    .trim()
+    .toUpperCase()
+  return raw === 'SELL' || raw === '賣出' || raw === '賣' ? 'SELL' : ''
+}
+
+function normalizeAuditShortDate(value = '') {
+  const raw = String(value || '').trim().replace(/-/g, '/')
+  const fullMatch = raw.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/)
+  if (fullMatch) return `${fullMatch[2].padStart(2, '0')}/${fullMatch[3].padStart(2, '0')}`
+  const shortMatch = raw.match(/^(\d{1,2})\/(\d{1,2})$/)
+  if (shortMatch) return `${shortMatch[1].padStart(2, '0')}/${shortMatch[2].padStart(2, '0')}`
+  return raw
+}
+
+function buildAuditSellMatchKey(entry = {}) {
+  const action = normalizeAuditSellAction(entry?.action)
+  if (!action) return ''
+  const code = String(entry?.code || '')
+    .trim()
+    .toUpperCase()
+  const qty = parseFormattedNumber(entry?.qty ?? entry?.shares)
+  const price = parseFormattedNumber(entry?.price)
+  const date = normalizeAuditShortDate(entry?.date || entry?.tradeDate || '')
+  return [action, code, qty ?? '', price ?? '', date].join('|')
+}
+
+/**
+ * Scan ALL audit log files for `portfolioId` (no 80-batch cap) and count active (non-undone)
+ * SELL entries present in `trade.confirm` audit records that are absent from `tradeLog`.
+ */
+export async function computeAuditOnlySellCount({
+  portfolioId = '',
+  tradeLog = [],
+  filePaths = null,
+} = {}) {
+  const normalizedPortfolioId = normalizeTradeAuditPortfolioFilter(portfolioId)
+  if (!normalizedPortfolioId) {
+    throw new TradeAuditScopeError('portfolioId is required')
+  }
+  const targetFilePaths =
+    Array.isArray(filePaths) && filePaths.length > 0 ? filePaths : await listTradeAuditLogPaths()
+
+  const records = []
+  const undoneLoggedAts = new Set()
+
+  for (const filePath of targetFilePaths) {
+    let content = ''
+    try {
+      content = await fsPromises.readFile(filePath, 'utf8')
+    } catch (error) {
+      if (error?.code === 'ENOENT') continue
+      throw error
+    }
+    for (const line of content.split(/\r?\n/u)) {
+      const parsed = parseTradeAuditJsonLine(line)
+      if (!parsed) continue
+      if (normalizeTradeAuditPortfolioFilter(parsed?.portfolioId) !== normalizedPortfolioId) {
+        continue
+      }
+      if (String(parsed.action || '').trim() === 'trade.undo') {
+        const target = String(
+          parsed?.after?.undoneLoggedAt || parsed?.before?.targetLoggedAt || ''
+        ).trim()
+        if (target) undoneLoggedAts.add(target)
+        continue
+      }
+      records.push(parsed)
+    }
+  }
+
+  // Build available occurrence counts from active (non-undone) tradeLog SELL rows.
+  const remainingByKey = new Map()
+  for (const row of Array.isArray(tradeLog) ? tradeLog : []) {
+    if (!row || typeof row !== 'object') continue
+    if (typeof row.undoneAt === 'string' && row.undoneAt.trim()) continue
+    const key = buildAuditSellMatchKey(row)
+    if (!key) continue
+    remainingByKey.set(key, (remainingByKey.get(key) || 0) + 1)
+  }
+
+  let auditOnlySellCount = 0
+  for (const record of records) {
+    const appended = Array.isArray(record?.after?.appendedTradeLogEntries)
+      ? record.after.appendedTradeLogEntries
+      : []
+    if (appended.length === 0) continue
+    const isBatchUndone =
+      undoneLoggedAts.size > 0 &&
+      appended.some((entry) => {
+        const stamp = String(entry?.loggedAt || '').trim()
+        return Boolean(stamp && undoneLoggedAts.has(stamp))
+      })
+    if (isBatchUndone) continue
+    for (const entry of appended) {
+      const key = buildAuditSellMatchKey(entry)
+      if (!key) continue
+      const remaining = remainingByKey.get(key) || 0
+      if (remaining > 0) {
+        remainingByKey.set(key, remaining - 1)
+      } else {
+        auditOnlySellCount += 1
+      }
+    }
+  }
+
+  return auditOnlySellCount
 }
 
 /**

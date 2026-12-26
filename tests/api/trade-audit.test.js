@@ -644,4 +644,165 @@ describe('api/_lib/trade-audit · one portfolio, two id labels', () => {
     expect(second.deduped).toBe(true)
     expect(readJsonlLines(auditFilePath)).toHaveLength(1)
   })
+
+  it('PD-83: returns summary.auditOnlySellCount across >80 audit batches for owner me and omits it for non-owner', async () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'trade-audit-lists-'))
+    process.env.PD_STORAGE_LOCAL_ONLY = '1'
+    process.env.STORAGE_LOCAL_DATA_DIR = dataDir
+    try {
+      const { mergeAndPersistPortfolioLists } = await import('../../api/_lib/portfolio-lists-store.js')
+      const { appendTradeAuditEntry } = await import('../../api/_lib/trade-audit.js')
+      const { default: handler } = await import('../../api/trade-audit.js')
+
+      const inLogSell = {
+        id: 1,
+        loggedAt: '2026-12-01T01:00:00.000Z',
+        date: '2026/12/01',
+        time: '',
+        action: '賣出',
+        code: '2330',
+        name: '台積電',
+        qty: 1000,
+        price: 1000,
+        realized: 50000,
+        qa: [],
+      }
+      await mergeAndPersistPortfolioLists({
+        portfolioId: 'me',
+        lists: {
+          schemaVersion: 1,
+          watchlist: [],
+          watchlistDeleted: {},
+          tradeLog: [inLogSell],
+          theses: [],
+        },
+      })
+
+      const auditFilePath = path.join(workspaceRoot, 'logs', 'trade-audit-2026-12.jsonl')
+      // 83 non-sell batches so total exceeds 80.
+      for (let i = 0; i < 83; i += 1) {
+        await appendTradeAuditEntry(
+          createAuditPayload({
+            portfolioId: 'me',
+            ts: `2026-12-02T00:${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}.000Z`,
+            action: 'trade.confirm',
+            disclaimerAckedAt: `2026-12-02T00:00:00.000Z`,
+            after: {
+              holdings: [],
+              tradeLogCount: i + 1,
+              appendedTradeLogEntries: [
+                {
+                  loggedAt: `2026-12-02T00:00:${String(i % 60).padStart(2, '0')}.${String(i).padStart(3, '0')}Z`,
+                  code: '2317',
+                  action: '買進',
+                  qty: 100,
+                  price: 180 + i,
+                  date: '2026/12/02',
+                },
+              ],
+            },
+          }),
+          { filePath: auditFilePath }
+        )
+      }
+      // 1 sell present in host tradeLog -> should NOT count as audit-only.
+      await appendTradeAuditEntry(
+        createAuditPayload({
+          portfolioId: 'me',
+          ts: '2026-12-01T01:00:01.000Z',
+          after: { holdings: [], tradeLogCount: 1, appendedTradeLogEntries: [inLogSell] },
+        }),
+        { filePath: auditFilePath }
+      )
+      // 2 active sells ONLY in audit -> MUST count as 2.
+      for (const [idx, price] of [
+        [1, 1010],
+        [2, 1020],
+      ]) {
+        await appendTradeAuditEntry(
+          createAuditPayload({
+            portfolioId: 'me',
+            ts: `2026-12-01T02:0${idx}:00.000Z`,
+            after: {
+              holdings: [],
+              tradeLogCount: idx,
+              appendedTradeLogEntries: [
+                {
+                  loggedAt: `2026-12-01T02:0${idx}:00.000Z`,
+                  date: '2026/12/01',
+                  action: '賣出',
+                  code: '2454',
+                  qty: 500,
+                  price,
+                },
+              ],
+            },
+          }),
+          { filePath: auditFilePath }
+        )
+      }
+      // 1 undone sell ONLY in audit -> MUST NOT count.
+      const undoneStamp = '2026-12-01T03:00:00.000Z'
+      await appendTradeAuditEntry(
+        createAuditPayload({
+          portfolioId: 'me',
+          ts: '2026-12-01T03:00:01.000Z',
+          after: {
+            holdings: [],
+            tradeLogCount: 10,
+            appendedTradeLogEntries: [
+              {
+                loggedAt: undoneStamp,
+                date: '2026/12/01',
+                action: '賣出',
+                code: '2330',
+                qty: 1000,
+                price: 999,
+              },
+            ],
+          },
+        }),
+        { filePath: auditFilePath }
+      )
+      await appendTradeAuditEntry(
+        createAuditPayload({
+          portfolioId: 'me',
+          ts: '2026-12-01T03:05:00.000Z',
+          action: 'trade.undo',
+          before: { holdings: [], targetLoggedAt: undoneStamp },
+          after: { holdings: [], undoneLoggedAt: undoneStamp },
+        }),
+        { filePath: auditFilePath }
+      )
+
+      const meRes = createMockResponse()
+      await handler(
+        createRequest({
+          method: 'GET',
+          headers: { host: 'localhost:3002' },
+          query: { portfolioId: 'me', limit: '81' },
+        }),
+        meRes
+      )
+      expect(meRes.statusCode).toBe(200)
+      expect(meRes.payload.entries).toHaveLength(81)
+      expect(meRes.payload.summary.auditOnlySellCount).toBe(2)
+
+      const otherRes = createMockResponse()
+      await handler(
+        createRequest({
+          method: 'GET',
+          headers: { host: 'localhost:3002' },
+          query: { portfolioId: '9990', limit: '81' },
+        }),
+        otherRes
+      )
+      expect(otherRes.statusCode).toBe(200)
+      expect(otherRes.payload.summary).not.toHaveProperty('auditOnlySellCount')
+    } finally {
+      delete process.env.PD_STORAGE_LOCAL_ONLY
+      delete process.env.STORAGE_LOCAL_DATA_DIR
+      fs.rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
 })

@@ -63,27 +63,27 @@
 }
 
 :root {
-  --app-bg: #FAFAFA;
-  --bone: #F4F1EC;
-  --bone-soft: #FAFAF7;
-  --bone-deep: #E5E2DD;
-  --ink: #0B120E;
-  --ink-soft: #2A312E;
-  --iron: #6B7672;
-  --cta: #EC662D;
-  --cta-soft: #C8884A;
+  --app-bg: #fafafa;
+  --bone: #f4f1ec;
+  --bone-soft: #fafaf7;
+  --bone-deep: #e5e2dd;
+  --ink: #0b120e;
+  --ink-soft: #2a312e;
+  --iron: #6b7672;
+  --cta: #ec662d;
+  --cta-soft: #c8884a;
   /* 2026-05-24 Charter P2 R3 #2: deep gray, NOT red. See tokens.css for full rationale. */
-  --negative: #3C3C3C;
-  --pos: #2F7A45;
-  --neg-strong: #B83A3A;
-  --surface: #F2EDE5;
-  --surface-muted: #E5E2DD;
-  --paper: #E5E2DD;
-  --raised: #FFFFFF;
-  --dark-panel: #0B120E;
-  --text: #0B120E;
-  --text-secondary: #2A312E;
-  --text-muted: #6B7672;
+  --negative: #3c3c3c;
+  --pos: #2f7a45;
+  --neg-strong: #b83a3a;
+  --surface: #f2ede5;
+  --surface-muted: #e5e2dd;
+  --paper: #e5e2dd;
+  --raised: #ffffff;
+  --dark-panel: #0b120e;
+  --text: #0b120e;
+  --text-secondary: #2a312e;
+  --text-muted: #6b7672;
   --border: rgba(11, 18, 14, 0.14);
   --border-soft: rgba(11, 18, 14, 0.08);
   --mobile-bottom-nav-height: 88px;
@@ -122,27 +122,27 @@
 }
 
 [data-theme='light'] {
-  --app-bg: #FAFAFA;
-  --bone: #F4F1EC;
-  --bone-soft: #FAFAF7;
-  --bone-deep: #E5E2DD;
-  --ink: #0B120E;
-  --ink-soft: #2A312E;
-  --iron: #6B7672;
-  --cta: #EC662D;
-  --cta-soft: #C8884A;
+  --app-bg: #fafafa;
+  --bone: #f4f1ec;
+  --bone-soft: #fafaf7;
+  --bone-deep: #e5e2dd;
+  --ink: #0b120e;
+  --ink-soft: #2a312e;
+  --iron: #6b7672;
+  --cta: #ec662d;
+  --cta-soft: #c8884a;
   /* 2026-05-24 Charter P2 R3 #2: deep gray duplicate of :root. */
-  --negative: #3C3C3C;
-  --pos: #2F7A45;
-  --neg-strong: #B83A3A;
-  --surface: #F2EDE5;
-  --surface-muted: #E5E2DD;
-  --paper: #E5E2DD;
-  --raised: #FFFFFF;
-  --dark-panel: #0B120E;
-  --text: #0B120E;
-  --text-secondary: #2A312E;
-  --text-muted: #6B7672;
+  --negative: #3c3c3c;
+  --pos: #2f7a45;
+  --neg-strong: #b83a3a;
+  --surface: #f2ede5;
+  --surface-muted: #e5e2dd;
+  --paper: #e5e2dd;
+  --raised: #ffffff;
+  --dark-panel: #0b120e;
+  --text: #0b120e;
+  --text-secondary: #2a312e;
+  --text-muted: #6b7672;
   --border: rgba(11, 18, 14, 0.14);
   --border-soft: rgba(11, 18, 14, 0.08);
 }

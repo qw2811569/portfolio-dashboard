@@ -276,7 +276,11 @@ describe('tradeUndo', () => {
 
   it('marks undoneAt and advances updatedAt via nextStamp without changing tradeKey or row count', () => {
     const s = makeScenario()
-    const marked = markTradeBatchUndone(s.tradeLog, s.batch2LoggedAt, new Date('2026-12-25T01:00:00Z'))
+    const marked = markTradeBatchUndone(
+      s.tradeLog,
+      s.batch2LoggedAt,
+      new Date('2026-12-25T01:00:00Z')
+    )
     expect(marked).toHaveLength(s.tradeLog.length)
     expect(tradeKey(marked[0])).toBe(tradeKey(s.tradeLog[0]))
     expect(marked[0].undoneAt).toBe('2026-12-25T01:00:00.000Z')
@@ -295,7 +299,9 @@ describe('tradeUndo', () => {
 
   it('undoes mistake buy+sell scenario back to 1000 shares @ 900 and realized 0 via two-step undo', async () => {
     const buyStamp = '2026-12-24T06:00:00.000Z'
-    const baseHoldings = [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 900, type: '股票' }]
+    const baseHoldings = [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900, price: 900, type: '股票' },
+    ]
     const afterBuySellHoldings = [
       { code: '2330', name: '台積電', qty: 1000, cost: 950, price: 1000, type: '股票' },
     ]
@@ -417,7 +423,11 @@ describe('tradeUndo', () => {
     const s = makeScenario()
     const storage = createMemoryStorage()
     storage.setItem(getHoldingsStorageKey('me'), JSON.stringify(s.sellBatchAfterHoldings))
-    writeHoldingsSyncMeta('me', createCleanHoldingsSyncMeta('v1', s.sellBatchAfterHoldings), storage)
+    writeHoldingsSyncMeta(
+      'me',
+      createCleanHoldingsSyncMeta('v1', s.sellBatchAfterHoldings),
+      storage
+    )
     const setHoldings = vi.fn()
     const setTradeLog = vi.fn()
 
@@ -475,13 +485,25 @@ describe('tradeUndo', () => {
           hostHoldings = body.data
           return { ok: true, status: 200, json: async () => ({ ok: true, version: hostVersion }) }
         }
-        return { ok: true, status: 200, json: async () => ({ saved: true, lists: EMPTY_PORTFOLIO_LISTS }) }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ saved: true, lists: EMPTY_PORTFOLIO_LISTS }),
+        }
       })
 
     const storageA = createMemoryStorage()
     const storageB = createMemoryStorage()
-    writeHoldingsSyncMeta('me', createCleanHoldingsSyncMeta('v1', s.sellBatchAfterHoldings), storageA)
-    writeHoldingsSyncMeta('me', createCleanHoldingsSyncMeta('v1', s.sellBatchAfterHoldings), storageB)
+    writeHoldingsSyncMeta(
+      'me',
+      createCleanHoldingsSyncMeta('v1', s.sellBatchAfterHoldings),
+      storageA
+    )
+    writeHoldingsSyncMeta(
+      'me',
+      createCleanHoldingsSyncMeta('v1', s.sellBatchAfterHoldings),
+      storageB
+    )
 
     const [resA, resB] = await Promise.all([
       executeTradeBatchUndo({
@@ -513,7 +535,11 @@ describe('tradeUndo', () => {
 
   it('skips undone rows across duplicate checks, audit cache, metrics, last upload, backfill, and identities', () => {
     const s = makeScenario()
-    const undoneLog = markTradeBatchUndone(s.tradeLog, s.batch2LoggedAt, new Date('2026-12-25T00:00:00Z'))
+    const undoneLog = markTradeBatchUndone(
+      s.tradeLog,
+      s.batch2LoggedAt,
+      new Date('2026-12-25T00:00:00Z')
+    )
     const auditWithUndo = [
       {
         ts: '2026-12-25T00:00:00.000Z',
@@ -547,14 +573,18 @@ describe('tradeUndo', () => {
       loggedAt: '2026-12-26T01:00:00.000Z',
       date: '2026/12/26',
     }
-    expect(findLatestTradeBatch([newBatch, ...undoneLog])?.loggedAt).toBe('2026-12-26T01:00:00.000Z')
+    expect(findLatestTradeBatch([newBatch, ...undoneLog])?.loggedAt).toBe(
+      '2026-12-26T01:00:00.000Z'
+    )
     expect(findLatestTradeBatch([newBatch, ...undoneLog])?.alreadyUndone).toBe(false)
 
     // summarizeLastUpload ignores undone batch and shows batch 1.
     expect(summarizeLastUpload(undoneLog).loggedAt).toBe(s.batch1LoggedAt)
 
     // detectLateBackfillTradeNote ignores undone later date.
-    expect(detectLateBackfillTradeNote({ trades: [{ date: '2026/12/21' }], tradeLog: undoneLog })).toBe('')
+    expect(
+      detectLateBackfillTradeNote({ trades: [{ date: '2026/12/21' }], tradeLog: undoneLog })
+    ).toBe('')
 
     // collectPortfolioStockIdentities ignores undone-only tickers.
     const undoneOnly = [

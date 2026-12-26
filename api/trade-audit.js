@@ -1,5 +1,9 @@
 import { withApiAuth } from './_lib/auth-middleware.js'
-import { getAuthClaimFromRequest, normalizeAuthClaim, resolvePolicyPortfolioId } from './_lib/portfolio-policy.js'
+import {
+  getAuthClaimFromRequest,
+  normalizeAuthClaim,
+  resolvePolicyPortfolioId,
+} from './_lib/portfolio-policy.js'
 import { getPortfolioListsKey, portfolioListsStore } from './_lib/portfolio-lists-store.js'
 import { PortfolioAccessError, requirePortfolioOrLocalDev } from './_lib/require-portfolio.js'
 import {

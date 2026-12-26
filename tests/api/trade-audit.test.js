@@ -650,7 +650,8 @@ describe('api/_lib/trade-audit · one portfolio, two id labels', () => {
     process.env.PD_STORAGE_LOCAL_ONLY = '1'
     process.env.STORAGE_LOCAL_DATA_DIR = dataDir
     try {
-      const { mergeAndPersistPortfolioLists } = await import('../../api/_lib/portfolio-lists-store.js')
+      const { mergeAndPersistPortfolioLists } =
+        await import('../../api/_lib/portfolio-lists-store.js')
       const { appendTradeAuditEntry } = await import('../../api/_lib/trade-audit.js')
       const { default: handler } = await import('../../api/trade-audit.js')
 

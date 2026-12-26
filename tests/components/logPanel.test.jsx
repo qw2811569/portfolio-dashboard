@@ -1644,9 +1644,7 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
       vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
         ok: true,
         json: async () => ({
-          entries: [
-            buildAuditEntry(blankTime, { ts: '2026-12-20T06:01:00.000Z' }),
-          ],
+          entries: [buildAuditEntry(blankTime, { ts: '2026-12-20T06:01:00.000Z' })],
           summary: {
             portfolioId: 'me',
             count: 1,

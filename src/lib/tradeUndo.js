@@ -14,10 +14,7 @@
 import { PORTFOLIO_ALIAS_TO_SUFFIX } from '../constants.js'
 import { API_ENDPOINTS } from './apiEndpoints.js'
 import { isInvalidQtyLike } from './holdingDisplayMetrics.js'
-import {
-  calculateHoldingReturnPct,
-  calculateHoldingUnrealizedPnl,
-} from './holdingMath.js'
+import { calculateHoldingReturnPct, calculateHoldingUnrealizedPnl } from './holdingMath.js'
 import {
   fetchCloudHoldingsSnapshot,
   readHoldingsSyncMeta,
@@ -71,9 +68,9 @@ function isValidIsoTimestamp(value) {
 export function isUndoneTradeEntry(entry) {
   return Boolean(
     entry &&
-      typeof entry === 'object' &&
-      typeof entry.undoneAt === 'string' &&
-      entry.undoneAt.trim().length > 0
+    typeof entry === 'object' &&
+    typeof entry.undoneAt === 'string' &&
+    entry.undoneAt.trim().length > 0
   )
 }
 
@@ -206,7 +203,11 @@ export function findLatestTradeBatch(tradeLog) {
  */
 function batchRowMatchKey(entry) {
   const code = normalizeCodeKey(entry?.code)
-  const action = normalizeTradeAction(entry?.action) || String(entry?.action || '').trim().toUpperCase()
+  const action =
+    normalizeTradeAction(entry?.action) ||
+    String(entry?.action || '')
+      .trim()
+      .toUpperCase()
   const qty = parseFormattedNumber(entry?.qty) ?? ''
   const price = parseFormattedNumber(entry?.price) ?? ''
   return `${code}|${action}|${qty}|${price}`
@@ -352,7 +353,11 @@ function sumKnownRealizedPnl(entries) {
   let total = 0
   for (const entry of entries) {
     if (!entry || isUndoneTradeEntry(entry)) continue
-    const action = normalizeTradeAction(entry.action) || String(entry.action || '').trim().toUpperCase()
+    const action =
+      normalizeTradeAction(entry.action) ||
+      String(entry.action || '')
+        .trim()
+        .toUpperCase()
     if (action !== '賣出' && action !== 'SELL') continue
     const realized = toNullableNumber(entry.realized)
     if (realized != null) total += realized
@@ -494,11 +499,7 @@ export function evaluateLatestBatchUndo({
     }
   }
 
-  if (
-    !audit ||
-    !Array.isArray(audit?.before?.holdings) ||
-    !Array.isArray(audit?.after?.holdings)
-  ) {
+  if (!audit || !Array.isArray(audit?.before?.holdings) || !Array.isArray(audit?.after?.holdings)) {
     return {
       hasBatch: true,
       batch,
@@ -517,7 +518,8 @@ export function evaluateLatestBatchUndo({
       batch,
       canUndo: false,
       alreadyUndone: false,
-      reason: '現在的持股和這批套用後不一樣（可能中間改過成本、記過別批，或另一台寫過），不能直接復原',
+      reason:
+        '現在的持股和這批套用後不一樣（可能中間改過成本、記過別批，或另一台寫過），不能直接復原',
       matchedAudit: audit,
       restoredHoldings: null,
       preview: null,
@@ -708,7 +710,12 @@ export async function executeTradeBatchUndo({
     syncMeta,
     aggregateOnly,
   })
-  if (!evaluation.canUndo || !evaluation.batch || !evaluation.matchedAudit || !evaluation.restoredHoldings) {
+  if (
+    !evaluation.canUndo ||
+    !evaluation.batch ||
+    !evaluation.matchedAudit ||
+    !evaluation.restoredHoldings
+  ) {
     return {
       ok: false,
       code: evaluation.alreadyUndone ? 'already_undone' : 'not_eligible',
@@ -726,7 +733,9 @@ export async function executeTradeBatchUndo({
 
   const restoredHoldings = evaluation.restoredHoldings
   const nextTradeLog = markTradeBatchUndone(tradeLog, evaluation.batch.loggedAt, nowDate)
-  const undoneEntryIds = evaluation.batch.entries.map((entry) => entry?.id).filter((id) => id != null)
+  const undoneEntryIds = evaluation.batch.entries
+    .map((entry) => entry?.id)
+    .filter((id) => id != null)
 
   if (isHostSyncedPortfolio(normalizedPortfolioId)) {
     let expectedVersion = syncMeta?.baseVersion ?? null

@@ -1043,7 +1043,9 @@ export function LogPanel({
     Boolean(normalizedPortfolioId) && normalizedPortfolioId !== OWNER_PORTFOLIO_ID
   const shouldFetchAudit = showHoldingsRows && Boolean(normalizedPortfolioId && !isCanonicalCapture)
   const canShowUndoControl =
-    typeof setHoldings === 'function' && typeof setTradeLog === 'function' && Boolean(normalizedPortfolioId)
+    typeof setHoldings === 'function' &&
+    typeof setTradeLog === 'function' &&
+    Boolean(normalizedPortfolioId)
   const [auditReloadNonce, setAuditReloadNonce] = useState(0)
   const [undoConfirmOpen, setUndoConfirmOpen] = useState(false)
   const [undoBusy, setUndoBusy] = useState(false)
@@ -1444,12 +1446,17 @@ export function LogPanel({
               </div>
             ) : null}
             {undoNotice ? (
-              <div className="trade-log-undo-notice" data-testid="trade-log-undo-notice" role="status">
+              <div
+                className="trade-log-undo-notice"
+                data-testid="trade-log-undo-notice"
+                role="status"
+              >
                 {undoNotice}
               </div>
             ) : null}
             {undoError && !undoConfirmOpen ? (
               <div className="trade-log-undo-error" data-testid="trade-log-undo-error" role="alert">
+                {/* safe-error-render: undoError only holds curated zh-TW strings from tradeUndo.js */}
                 {undoError}
               </div>
             ) : null}
@@ -1481,6 +1488,7 @@ export function LogPanel({
                     data-testid="trade-log-undo-error"
                     role="alert"
                   >
+                    {/* safe-error-render: undoError only holds curated zh-TW strings from tradeUndo.js */}
                     {undoError}
                   </div>
                 ) : null}

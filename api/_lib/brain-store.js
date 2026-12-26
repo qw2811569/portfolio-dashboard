@@ -446,10 +446,11 @@ export async function backupHoldingsBeforeWrite({
   const MAX_COLLISION_ATTEMPTS = 25
   try {
     const useExclusiveLocal =
-      localOnly() && store === portfolioHoldingsStore && typeof store?.resolveDescriptor === 'function'
+      localOnly() &&
+      store === portfolioHoldingsStore &&
+      typeof store?.resolveDescriptor === 'function'
     for (let attempt = 0; attempt < MAX_COLLISION_ATTEMPTS; attempt += 1) {
-      const collisionSeq =
-        attempt < 20 ? attempt : randomUUID().replace(/-/g, '').slice(0, 8)
+      const collisionSeq = attempt < 20 ? attempt : randomUUID().replace(/-/g, '').slice(0, 8)
       key = buildHoldingsBackupKey({ portfolioId, now, collisionSeq })
       if (useExclusiveLocal) {
         const descriptor = store.resolveDescriptor(key)

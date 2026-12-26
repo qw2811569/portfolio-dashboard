@@ -476,7 +476,9 @@ describe('lib/tradeParseUtils', () => {
   it('preserves explicit 24-hour fill time when provided', () => {
     const entries = buildTradeLogEntries({
       parsed: {
-        trades: [{ action: '買進', code: '2330', name: '台積電', qty: 1, price: 100, time: '下午 1:30' }],
+        trades: [
+          { action: '買進', code: '2330', name: '台積電', qty: 1, price: 100, time: '下午 1:30' },
+        ],
       },
       tradeDate: '2026/07/04',
       now: new Date('2026-07-04T05:30:00.000Z'),
@@ -489,7 +491,14 @@ describe('lib/tradeParseUtils', () => {
     const entries = buildTradeLogEntries({
       parsed: {
         trades: [
-          { action: '買進', code: '2330', name: '台積電', qty: 1000, price: 950, financing: '融資' },
+          {
+            action: '買進',
+            code: '2330',
+            name: '台積電',
+            qty: 1000,
+            price: 950,
+            financing: '融資',
+          },
           { action: '賣出', code: '2317', name: '鴻海', qty: 1000, price: 180, financing: '融券' },
           { action: '買進', code: '2454', name: '聯發科', qty: 1000, price: 1200 },
         ],

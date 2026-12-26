@@ -253,7 +253,9 @@ function normalizeAuditSellAction(value = '') {
 }
 
 function normalizeAuditShortDate(value = '') {
-  const raw = String(value || '').trim().replace(/-/g, '/')
+  const raw = String(value || '')
+    .trim()
+    .replace(/-/g, '/')
   const fullMatch = raw.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/)
   if (fullMatch) return `${fullMatch[2].padStart(2, '0')}/${fullMatch[3].padStart(2, '0')}`
   const shortMatch = raw.match(/^(\d{1,2})\/(\d{1,2})$/)

@@ -80,9 +80,12 @@
    `node scripts/compute-holdings-price-index.mjs --mode shadow --target-date 2026-12-31`
    （不帶日期會預設算 `2026-12-30`，而舊版 22:20 已經把試算區 head 推到 `2026-12-31`，會直接回 `target_behind_head`、exit `1`。）
    預期結果：結束碼 `0`，stdout 收據 JSON 為 `mode: "shadow"`、`targetDate: "2026-12-31"`、`exitCode: 0`、`outcome: "up_to_date"`（若當晚有修訂則為 `"written"`），且各 `portfolios[].head.latestObservationDate === "2026-12-31"`、`headReadback === "verified"`。接著檢查 `holdings-price-index-shadow/portfolios/*/generations/<planHash>/observations/`，確認 `2026-12-18` 起每個交易日都是 `kind: "candidate"`（契約要求連續 7 筆）。
+   （第 1 步 `shadow` 寫 `holdings-price-index-shadow/`，第 2 步 `promote` 寫 `holdings-price-index/`，**兩者不是同一份租約**，第 1 步結束後可直接跑第 2 步。）
 2. 手動建立正式區起點：`node scripts/compute-holdings-price-index.mjs --mode promote --target-date 2026-12-18`。
-3. 成功後，再跑一次接到 `12/30`：`node scripts/compute-holdings-price-index.mjs --mode promote --target-date 2026-12-30`。
-4. 讀回正式區 head 與 `/api/holdings-price-index`：`index.alignedDayCount`（N）應該是 `6`。之後每晚 23:25 排程自動往後接。
+3. **等 5 分鐘**：第 2 步程序結束後不會提前解除正式區租約（租約 240 秒＋接管餘裕 30 秒＝270 秒）；馬上跑第 3 步會回 `plan_busy`。
+4. 再跑一次接到 `12/30`：`node scripts/compute-holdings-price-index.mjs --mode promote --target-date 2026-12-30`。
+   （**看到 `plan_busy` 就等 5 分鐘，用同一條指令重跑，不要刪鎖、不要改檔。**）
+5. 逐組確認所有適用組合的正式區 head 都已到 `2026-12-30`，再讀回 `/api/holdings-price-index`：`index.alignedDayCount`（N）應該是 `6`。之後每晚 23:25 排程自動往後接。
 
 ## 自 2026-11-28(Sat) 補資料
 

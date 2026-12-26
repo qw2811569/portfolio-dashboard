@@ -921,6 +921,132 @@ it('M4: shadow precheck on 12/31 requires --target-date 2026-12-31; omitting it 
   })
 }, 35000)
 
+it('M5: immediate second promote returns plan_busy without changing canonical head; waiting 5m advances to 12/30 with N=6', async () => {
+  const dates = [
+    '2026-12-18',
+    '2026-12-21',
+    '2026-12-22',
+    '2026-12-23',
+    '2026-12-24',
+    '2026-12-28',
+    '2026-12-29',
+    '2026-12-30',
+  ]
+  const runHpiCli = await setupHpiOfflineEnv(dates)
+
+  // Step 2: bootstrap canonical head at 2026-12-18.
+  const first = runHpiCli(
+    ['--mode', 'promote', '--target-date', '2026-12-18'],
+    '2026-12-31T23:10:00+08:00'
+  )
+  expect(first.status, `${first.stdout}\n${first.stderr}`).toBe(0)
+  const headPath = 'holdings-price-index/portfolios/me/heads/current.json'
+  const headAfterFirst = read(headPath)
+  expect(JSON.parse(headAfterFirst).latestObservationDate).toBe('2026-12-18')
+
+  // Immediately re-running (1m later, inside 240s + 30s lease window) → plan_busy, head untouched.
+  const tooSoon = runHpiCli(
+    ['--mode', 'promote', '--target-date', '2026-12-30'],
+    '2026-12-31T23:11:00+08:00'
+  )
+  expect(tooSoon.status, `${tooSoon.stdout}\n${tooSoon.stderr}`).toBe(2)
+  expect(JSON.parse(tooSoon.stdout.trim())).toMatchObject({
+    mode: 'promote',
+    targetDate: '2026-12-30',
+    exitCode: 2,
+    outcome: 'plan_busy',
+  })
+  expect(read(headPath)).toBe(headAfterFirst)
+
+  // Waiting 5 minutes (23:15:00 >= 23:14:00 + 30s) → advances canonical head to 2026-12-30.
+  const afterWait = runHpiCli(
+    ['--mode', 'promote', '--target-date', '2026-12-30'],
+    '2026-12-31T23:15:00+08:00'
+  )
+  expect(afterWait.status, `${afterWait.stdout}\n${afterWait.stderr}`).toBe(0)
+  const headAfterWait = JSON.parse(read(headPath))
+  expect(headAfterWait.latestObservationDate).toBe('2026-12-30')
+
+  // Verify N = 6 with 5 verified benchmark links (12/22→12/23 .. 12/29→12/30).
+  const { buildPayloadFromHead } = await import('../../api/_lib/holdings-price-index-reader.js')
+  const { readObservation } = await import('../../api/_lib/holdings-price-index-store.js')
+  const { buildPriceReturnLaneForTarget, normalizeBenchmarkSnapshot } =
+    await import('../../api/_lib/benchmark-snapshots.js')
+  const { mergeBenchmarkSnapshotForWrite } =
+    await import('../../api/_lib/benchmark-price-return-writer.js')
+  const { buildBenchmarkVerdict, classifyStorageDate } =
+    await import('../../api/_lib/benchmark-lane-verifier.js')
+
+  const checkedAt = '2026-12-31T23:16:00.000Z'
+  const links = [
+    ['2026-12-22', '2026-12-23', '2026-12-24'],
+    ['2026-12-23', '2026-12-24', '2026-12-25'],
+    ['2026-12-24', '2026-12-28', '2026-12-29'],
+    ['2026-12-28', '2026-12-29', '2026-12-30'],
+    ['2026-12-29', '2026-12-30', '2026-12-31'],
+  ]
+  const benchmarks = new Map()
+  const verdicts = new Map()
+  const identity = { releaseSha: 'a'.repeat(40), calendarFingerprint: null }
+  const addDays = (d, n) =>
+    new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10)
+  links.forEach(([previous, target, storageDate], i) => {
+    const rows = [
+      { date: previous, close: 100 },
+      { date: target, close: 101 },
+    ]
+    const { lane } = buildPriceReturnLaneForTarget({ rows, target, previous })
+    const incoming = normalizeBenchmarkSnapshot({
+      schemaVersion: 1,
+      date: storageDate,
+      basis: 'total-return',
+      inputBasis: 'adjusted',
+      close: 101,
+      prevClose: 100,
+      returnPct: 1,
+      fetchedAt: checkedAt,
+    })
+    const payload = mergeBenchmarkSnapshotForWrite({
+      incoming,
+      lane,
+      observation: { target, previous },
+      isCurrentDate: true,
+      identity,
+      attemptAt: checkedAt,
+    }).payload
+    const benchmark = {
+      payload,
+      versionToken: `local:${String(500 + i).padStart(64, '0')}`,
+    }
+    const calendar = {
+      resolveLastTradingDay: (k) =>
+        k === addDays(storageDate, -1) ? target : k === addDays(target, -1) ? previous : k,
+      isTradingDayKey: () => true,
+      coveredThrough: '2026-12-31',
+    }
+    const classified = classifyStorageDate({ storageDate, benchmark, raw: { rows }, calendar })
+    const verdict = {
+      payload: buildBenchmarkVerdict(classified, { runId: 'm5-test', checkedAt }),
+      versionToken: `local:${String(900 + i).padStart(64, '0')}`,
+    }
+    expect(verdict.payload.verdict).toBe('verified')
+    benchmarks.set(storageDate, benchmark)
+    verdicts.set(storageDate, verdict)
+  })
+
+  const payload = await buildPayloadFromHead({
+    portfolioId: 'me',
+    head: headAfterWait,
+    readObservation: (planHash, d) => readObservation('canonical', 'me', planHash, d),
+    readBenchmark: async (storageDate) => benchmarks.get(storageDate) ?? null,
+    readVerdict: async (storageDate) => verdicts.get(storageDate) ?? null,
+    now: () => new Date('2026-12-31T23:20:00.000Z'),
+    responseNow: () => new Date('2026-12-31T23:20:00.000Z'),
+  })
+  expect(payload.status).toBe('ready')
+  expect(payload.index.alignedDayCount).toBe(6)
+}, 60000)
+
 it.each(warmDatasets)(
   'backfills %s without changing today’s success marker',
   async (dataset) => {

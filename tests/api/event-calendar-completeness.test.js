@@ -28,6 +28,7 @@ import {
 } from '../../api/cron/collect-daily-events.js'
 import { formatDividendSummary } from '../../src/lib/eventsPanelHelpers.js'
 import { formatFailedEventSourcesNotice } from '../../src/lib/eventCalendarSourceStatus.js'
+import { buildFixedMarketNote } from '../../src/lib/fixedMarketNote.js'
 import { clearCache } from '../../api/_lib/cache.js'
 
 const FIXTURE_DIR = path.resolve(process.cwd(), 'tests/fixtures/event-calendar')
@@ -412,7 +413,7 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
     const jan08Rev = generateRevenueAnnouncementEvents('2027-01-08', 40, ['2330', '2317'])
     expect(jan08Rev.map((e) => [e.date, e.title])).toEqual([
       ['2027-01-11', '1/11 公布截止｜2026/12 月營收（遇假日順延）'],
-      ['2027-02-11', '2/11 公布截止｜2027/01 月營收（遇假日順延）'],
+      ['2027-02-15', '2/15 公布截止｜2027/01 月營收（春節展延）'],
     ])
 
     // 2027-02 Lunar New Year window: official CPI dates from PageSize=50
@@ -1675,5 +1676,125 @@ describe('event-calendar completeness (real public fixtures & 6 required dates)'
     const souvenir = await runOne('2027-04-20', '台積電股東會紀念品出爐！6/3前領取')
     expect(souvenir).toHaveLength(1)
     expect(souvenir[0].eventType).toBe('informational')
+  })
+
+  it('handles 2027/01 Lunar New Year revenue extension, insurance deadlines, and aggregate-only mode', async () => {
+    // 2027-01-12: only one event (2/15), insurance latest 2/19 before · 關注：, no 2027-02-11
+    const jan12Rev = generateRevenueAnnouncementEvents('2027-01-12', 45, ['2330', '2882'])
+    expect(jan12Rev).toHaveLength(1)
+    expect(jan12Rev[0]).toMatchObject({
+      id: 'rev-2027-02-15',
+      date: '2027-02-15',
+      eventDate: '2027-02-15',
+      title: '2/15 公布截止｜2027/01 月營收（春節展延）',
+    })
+    expect(jan12Rev[0].detail).toContain('原定 2/10，因春節延到 2/15（金管會公告）')
+    expect(jan12Rev[0].detail).toContain('保險業和有保險子公司的公司最晚 2/19')
+    expect(jan12Rev[0].detail).not.toContain('如遇春節專案展延以主管機關公告為準')
+    expect(jan12Rev[0].detail.indexOf('保險業和有保險子公司的公司最晚 2/19')).toBeLessThan(
+      jan12Rev[0].detail.indexOf(' · 關注：')
+    )
+
+    // Handler fast=1 responses on 2027-01-12 (both range=45 and range=30) must never contain 2027-02-11
+    vi.setSystemTime(new Date('2027-01-12T10:00:00+08:00'))
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ status: 200, data: [] }),
+    }))
+    const req45 = createMockReq({ codes: '2330,2882', range: '45', fast: '1' })
+    const res45 = createMockRes()
+    await eventCalendarHandler(req45, res45)
+    expect(res45.statusCode).toBe(200)
+    const revEvents45 = res45.payload.events.filter((e) => e.type === 'revenue')
+    expect(revEvents45).toHaveLength(1)
+    expect(revEvents45[0].date).toBe('2027-02-15')
+    expect(revEvents45[0].detail).toContain('最晚 2/19')
+    expect(JSON.stringify(res45.payload)).not.toContain('2027-02-11')
+
+    const req30 = createMockReq({ codes: '2330,2882', range: '30', fast: '1' })
+    const res30 = createMockRes()
+    await eventCalendarHandler(req30, res30)
+    expect(res30.statusCode).toBe(200)
+    expect(JSON.stringify(res30.payload)).not.toContain('2027-02-11')
+
+    // 2026-12-28: 1/11 deadline, insurance latest 1/15 before · 關注：
+    const dec28Rev = generateRevenueAnnouncementEvents('2026-12-28', 30, ['2330', '2882'])
+    expect(dec28Rev).toHaveLength(1)
+    expect(dec28Rev[0]).toMatchObject({
+      date: '2027-01-11',
+      title: '1/11 公布截止｜2026/12 月營收（遇假日順延）',
+    })
+    expect(dec28Rev[0].detail).toContain('保險業和有保險子公司的公司最晚 1/15')
+    expect(dec28Rev[0].detail.indexOf('保險業和有保險子公司的公司最晚 1/15')).toBeLessThan(
+      dec28Rev[0].detail.indexOf(' · 關注：')
+    )
+
+    // Normal rolled month 2027-04: 4/10 Sat -> 4/12 Mon, insurance 4/15 Thu
+    const aprRev = generateRevenueAnnouncementEvents('2027-04-01', 30, ['2330'])
+    expect(aprRev).toHaveLength(1)
+    expect(aprRev[0]).toMatchObject({
+      date: '2027-04-12',
+      title: '4/12 公布截止｜2027/03 月營收（遇假日順延）',
+    })
+    expect(aprRev[0].detail).toContain('保險業和有保險子公司的公司最晚 4/15')
+    expect(aprRev[0].detail).not.toContain('如遇春節專案展延')
+    expect(aprRev[0].detail.indexOf('保險業和有保險子公司的公司最晚 4/15')).toBeLessThan(
+      aprRev[0].detail.indexOf(' · 關注：')
+    )
+
+    // Non-rolled month 2027-03: 3/10 Wed, insurance 3/15 Mon, no "所有"
+    const marRev = generateRevenueAnnouncementEvents('2027-03-01', 30, ['2330'])
+    expect(marRev).toHaveLength(1)
+    expect(marRev[0].date).toBe('2027-03-10')
+    expect(marRev[0].detail).toContain('上市櫃公司 2027/02 月營收公布截止')
+    expect(marRev[0].detail).not.toContain('所有')
+    expect(marRev[0].detail).toContain('保險業和有保險子公司的公司最晚 3/15')
+    expect(marRev[0].detail.indexOf('保險業和有保險子公司的公司最晚 3/15')).toBeLessThan(
+      marRev[0].detail.indexOf(' · 關注：')
+    )
+
+    // Rolled insurance deadline month 2027-05: 5/10 Mon, 5/15 Sat -> 5/17 Mon
+    const mayRev = generateRevenueAnnouncementEvents('2027-05-01', 30, [])
+    expect(mayRev).toHaveLength(1)
+    expect(mayRev[0].date).toBe('2027-05-10')
+    expect(mayRev[0].detail).toContain('保險業和有保險子公司的公司最晚 5/17')
+
+    // Unmapped February (2026/01 in Feb 2026): keep Lunar New Year caveat, insurance rolls past LNY to 2/23
+    const feb2026Rev = generateRevenueAnnouncementEvents('2026-02-01', 20, [])
+    expect(feb2026Rev).toHaveLength(1)
+    expect(feb2026Rev[0].detail).toContain('如遇春節專案展延以主管機關公告為準')
+    expect(feb2026Rev[0].detail).toContain('保險業和有保險子公司的公司最晚 2/23')
+
+    // Aggregate-only portfolio: no stock names, codes, or counts
+    const aggregateRev = generateRevenueAnnouncementEvents('2027-01-12', 45, [])
+    expect(aggregateRev).toHaveLength(1)
+    expect(aggregateRev[0].stocks).toEqual([])
+    const aggText = `${aggregateRev[0].title} ${aggregateRev[0].detail}`
+    for (const forbidden of ['台積電', '國泰金', '2330', '2882', '關注：', '檔']) {
+      expect(aggText).not.toContain(forbidden)
+    }
+
+    const insiderNote = buildFixedMarketNote({
+      kind: 'morning',
+      dataDate: '2027-02-12',
+      complianceMode: 'insider',
+      holdings: [
+        { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
+        { code: '2882', name: '國泰金', qty: 1000, cost: 60, type: '股票' },
+      ],
+      closePrices: {
+        2330: { close: 1000, previousClose: 990 },
+        2882: { close: 70, previousClose: 69 },
+      },
+      events: generateRevenueAnnouncementEvents('2027-02-12', 10, []),
+      eventsStatus: 'ok',
+    })
+    const eventsBlock = insiderNote.blocks.find((b) => b.id === 'events')
+    expect(eventsBlock.items).toContain('2/15 公布截止｜2027/01 月營收（春節展延）（中影響）')
+    const eventsSerialized = JSON.stringify(eventsBlock)
+    for (const forbidden of ['台積電', '國泰金', '2330', '2882', '檔']) {
+      expect(eventsSerialized).not.toContain(forbidden)
+    }
   })
 })

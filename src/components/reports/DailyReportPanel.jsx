@@ -427,7 +427,7 @@ export function DailyReportPanel({
   // when localStorage write fails.
   const [pdfExportStatus, setPdfExportStatus] = useState('idle')
   const [pdfExportReason, setPdfExportReason] = useState(null)
-  const [pdfBlockedUrl, setPdfBlockedUrl] = useState(null)
+  const [pdfBlockedEntry, setPdfBlockedEntry] = useState(null)
   const [pdfCoverVariant, setPdfCoverVariant] = useState('C')
   const [manualAiNotice, setManualAiNotice] = useState('')
 
@@ -725,6 +725,20 @@ export function DailyReportPanel({
   const isBenchmarkWaiting = benchmarkStatus === 'idle' || benchmarkStatus === 'loading'
   const shouldRunBenchmarkGate = exportReportStage === 't1-confirmed' || isPastArchiveExport
   const benchmarkSelectionKey = `${portfolioId}|${benchmarkGateReportKey}|${exportReportStage}|${isPastArchiveExport}`
+  const pdfExportScopeKey = [
+    String(portfolioId ?? '').trim(),
+    String(viewMode ?? '').trim(),
+    String(exportDailyReport?.id ?? '').trim(),
+    String(exportSurfaceDateKey || '').trim(),
+    exportReportStage,
+    String(exportDailyReport?.generatedAt ?? '').trim(),
+  ].join('|')
+  const isBlockedUrlCurrent =
+    Boolean(pdfBlockedEntry?.url) && pdfBlockedEntry.scopeKey === pdfExportScopeKey
+  const isStalePopupBlocked = pdfExportReason === 'popup-blocked' && !isBlockedUrlCurrent
+  const effectivePdfBlockedUrl = isBlockedUrlCurrent ? pdfBlockedEntry.url : null
+  const effectivePdfExportReason = isStalePopupBlocked ? null : pdfExportReason
+  const effectivePdfExportStatus = isStalePopupBlocked ? 'idle' : pdfExportStatus
   useEffect(() => {
     if (!shouldRunBenchmarkGate || !isBenchmarkWaiting) return undefined
     const activeKey = benchmarkSelectionKey
@@ -1116,7 +1130,7 @@ export function DailyReportPanel({
     setSelectedArchiveDate(normalized)
     setPdfExportStatus('idle')
     setPdfExportReason(null)
-    setPdfBlockedUrl(null)
+    setPdfBlockedEntry(null)
     // R4 fix (Qwen R3 F1): also clear the IN-MEMORY `demoStateOverride`. R3a
     // cleared the URL `dailyDemoState`, but `demoStateOverride` was already
     // hydrated to React state on mount via `getInitialDailyDemoState`. The 3
@@ -1175,7 +1189,7 @@ export function DailyReportPanel({
     if (!canExportDailyPdf) return
     if (benchmarkPending) return
     setPdfExportReason(null)
-    setPdfBlockedUrl(null)
+    setPdfBlockedEntry(null)
     if (rawExportResolution.notFound || !rawExportDailyReport) {
       setPdfExportStatus('error')
       setPdfExportReason('source-report-not-found')
@@ -1233,12 +1247,12 @@ export function DailyReportPanel({
     if (!opened) {
       setPdfExportStatus('error')
       setPdfExportReason('popup-blocked')
-      setPdfBlockedUrl(printUrl)
+      setPdfBlockedEntry({ url: printUrl, scopeKey: pdfExportScopeKey })
       return
     }
     setPdfExportStatus('idle')
     setPdfExportReason(null)
-    setPdfBlockedUrl(null)
+    setPdfBlockedEntry(null)
   }
   const handlePreviewReport =
     typeof onPreviewReport === 'function' ? onPreviewReport : handleExportPdf
@@ -1452,9 +1466,9 @@ export function DailyReportPanel({
       // DailyReportStateRouter hidden slot) can show the right
       // disabled-state copy without duplicating gate logic.
       exportBlockReason: surfaceExportBlockReason,
-      pdfExportStatus,
-      pdfExportReason,
-      pdfBlockedUrl,
+      pdfExportStatus: effectivePdfExportStatus,
+      pdfExportReason: effectivePdfExportReason,
+      pdfBlockedUrl: effectivePdfBlockedUrl,
       coverVariant: pdfCoverVariant,
       onCoverVariantChange: (nextVariant) =>
         setPdfCoverVariant(normalizePdfCoverVariant(nextVariant)),

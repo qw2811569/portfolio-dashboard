@@ -1678,4 +1678,170 @@ describe('PD-80 TDD · P-T1, P-T2, P-T5, P-T6, sync open & preview parity', () =
       vi.useRealTimers()
     }
   })
+
+  it('fix-5: clears popup-blocked link and error immediately on rerender across portfolio, viewMode, report, and date switches (FixedClosingReportView)', () => {
+    openSpy.mockImplementation(() => null)
+    const reportA = buildFixedClosingFixture({
+      id: 'fixed-a',
+      date: '2026/12/21',
+      marketDate: '2026-12-21',
+      displayDate: '2026/12/21',
+    })
+    const reportB = buildFixedClosingFixture({
+      id: 'fixed-b',
+      date: '2026/12/21',
+      marketDate: '2026-12-21',
+      displayDate: '2026/12/21',
+    })
+    const reportDateB = buildFixedClosingFixture({
+      id: 'fixed-a',
+      date: '2026/12/19',
+      marketDate: '2026-12-19',
+      displayDate: '2026/12/19',
+    })
+    const propsFor = (overrides = {}) => ({
+      ...baseProps,
+      operatingContext: { portfolio: { id: 'me' }, portfolioLabel: '小奎主要投資' },
+      viewMode: 'retail',
+      dailyReport: reportA,
+      analysisHistory: [reportA],
+      holdingsPriceIndexState: { status: 'unavailable', data: null },
+      ...overrides,
+    })
+
+    // (a) switch portfolio
+    const v1 = render(<DailyReportPanel {...propsFor()} />)
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    expect(screen.getByTestId('daily-pdf-blocked-link')).toBeTruthy()
+    expect(screen.getByTestId('daily-pdf-export-error')).toHaveTextContent('瀏覽器擋住了新分頁')
+    // unchanged rerender keeps both
+    v1.rerender(<DailyReportPanel {...propsFor()} />)
+    expect(screen.getByTestId('daily-pdf-blocked-link')).toBeTruthy()
+    expect(screen.getByTestId('daily-pdf-export-error')).toHaveTextContent('瀏覽器擋住了新分頁')
+    // portfolio switch clears both immediately
+    v1.rerender(
+      <DailyReportPanel
+        {...propsFor({
+          operatingContext: { portfolio: { id: '9990' }, portfolioLabel: '第二投組' },
+        })}
+      />
+    )
+    expect(screen.queryByTestId('daily-pdf-blocked-link')).toBeNull()
+    expect(screen.queryByTestId('daily-pdf-export-error')).toBeNull()
+    v1.unmount()
+
+    // (b) switch viewMode to insider-compressed
+    const v2 = render(<DailyReportPanel {...propsFor()} />)
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    expect(screen.getByTestId('daily-pdf-blocked-link')).toBeTruthy()
+    v2.rerender(<DailyReportPanel {...propsFor({ viewMode: 'insider-compressed' })} />)
+    expect(screen.queryByTestId('daily-pdf-blocked-link')).toBeNull()
+    expect(screen.queryByTestId('daily-pdf-export-error')).toBeNull()
+    v2.unmount()
+
+    // (c) switch report (same date, portfolio, viewMode)
+    const v3 = render(<DailyReportPanel {...propsFor()} />)
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    expect(screen.getByTestId('daily-pdf-blocked-link')).toBeTruthy()
+    v3.rerender(
+      <DailyReportPanel {...propsFor({ dailyReport: reportB, analysisHistory: [reportB] })} />
+    )
+    expect(screen.queryByTestId('daily-pdf-blocked-link')).toBeNull()
+    expect(screen.queryByTestId('daily-pdf-export-error')).toBeNull()
+    v3.unmount()
+
+    // (d) switch date (same id, portfolio, viewMode)
+    const v4 = render(<DailyReportPanel {...propsFor()} />)
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    expect(screen.getByTestId('daily-pdf-blocked-link')).toBeTruthy()
+    v4.rerender(
+      <DailyReportPanel
+        {...propsFor({ dailyReport: reportDateB, analysisHistory: [reportDateB] })}
+      />
+    )
+    expect(screen.queryByTestId('daily-pdf-blocked-link')).toBeNull()
+    expect(screen.queryByTestId('daily-pdf-export-error')).toBeNull()
+    v4.unmount()
+  })
+
+  it('fix-5: clears popup-blocked link and error immediately on rerender (DailyReadyState)', () => {
+    openSpy.mockImplementation(() => null)
+    const aiReport = buildReport({ id: 'ready-a' })
+    const propsFor = (overrides = {}) => ({
+      ...baseProps,
+      operatingContext: { portfolio: { id: 'me' }, portfolioLabel: '小奎主要投資' },
+      viewMode: 'retail',
+      dailyReport: aiReport,
+      analysisHistory: [aiReport],
+      holdingsPriceIndexState: { status: 'unavailable', data: null },
+      ...overrides,
+    })
+
+    const v1 = render(<DailyReportPanel {...propsFor()} />)
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    expect(screen.getByTestId('daily-pdf-blocked-link')).toBeTruthy()
+    // unchanged rerender keeps both
+    v1.rerender(<DailyReportPanel {...propsFor()} />)
+    expect(screen.getByTestId('daily-pdf-blocked-link')).toBeTruthy()
+    // portfolio switch clears both
+    v1.rerender(
+      <DailyReportPanel
+        {...propsFor({
+          operatingContext: { portfolio: { id: '9990' }, portfolioLabel: '第二投組' },
+        })}
+      />
+    )
+    expect(screen.queryByTestId('daily-pdf-blocked-link')).toBeNull()
+    expect(screen.queryByTestId('daily-pdf-export-error')).toBeNull()
+    v1.unmount()
+
+    const v2 = render(<DailyReportPanel {...propsFor()} />)
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    expect(screen.getByTestId('daily-pdf-blocked-link')).toBeTruthy()
+    v2.rerender(<DailyReportPanel {...propsFor({ viewMode: 'insider-compressed' })} />)
+    expect(screen.queryByTestId('daily-pdf-blocked-link')).toBeNull()
+    expect(screen.queryByTestId('daily-pdf-export-error')).toBeNull()
+    v2.unmount()
+  })
+
+  it('fix-5: clears popup-blocked link and error immediately on rerender (DailyReportEvidenceSections)', () => {
+    openSpy.mockImplementation(() => null)
+    const evA = buildReport({ id: 'ev-a' })
+    const evB = buildReport({ id: 'ev-b' })
+    const propsFor = (overrides = {}) => ({
+      ...baseProps,
+      operatingContext: { portfolio: { id: '9990' }, portfolioLabel: '第二投組' },
+      viewMode: 'insider-compressed',
+      dailyReport: evA,
+      analysisHistory: [evA],
+      holdingsPriceIndexState: { status: 'unavailable', data: null },
+      ...overrides,
+    })
+
+    const v1 = render(<DailyReportPanel {...propsFor()} />)
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    expect(screen.getByTestId('daily-pdf-blocked-link')).toBeTruthy()
+    // unchanged rerender keeps both
+    v1.rerender(<DailyReportPanel {...propsFor()} />)
+    expect(screen.getByTestId('daily-pdf-blocked-link')).toBeTruthy()
+    // portfolio switch clears both
+    v1.rerender(
+      <DailyReportPanel
+        {...propsFor({
+          operatingContext: { portfolio: { id: '9991' }, portfolioLabel: '第三投組' },
+        })}
+      />
+    )
+    expect(screen.queryByTestId('daily-pdf-blocked-link')).toBeNull()
+    expect(screen.queryByTestId('daily-pdf-export-error')).toBeNull()
+    v1.unmount()
+
+    const v2 = render(<DailyReportPanel {...propsFor()} />)
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    expect(screen.getByTestId('daily-pdf-blocked-link')).toBeTruthy()
+    v2.rerender(<DailyReportPanel {...propsFor({ dailyReport: evB, analysisHistory: [evB] })} />)
+    expect(screen.queryByTestId('daily-pdf-blocked-link')).toBeNull()
+    expect(screen.queryByTestId('daily-pdf-export-error')).toBeNull()
+    v2.unmount()
+  })
 })

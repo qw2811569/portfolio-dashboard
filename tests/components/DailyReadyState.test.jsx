@@ -952,6 +952,33 @@ describe('components/DailyReadyState', () => {
     }
   )
 
+  it.each([
+    ['null', null],
+    ['undefined', undefined],
+    ['empty string', ''],
+  ])(
+    'PD-85 #19: renders FinMind 檔數不明 (not /0 or -3 ratio) when requestedCodes is %s and missingCodes is 3',
+    (_label, badRequested) => {
+      const hydration = { ms: 120, missingCodes: 3 }
+      if (badRequested !== undefined) hydration.requestedCodes = badRequested
+      renderReady({
+        dailyReport: {
+          ...dailyReport,
+          analysisTrace: {
+            totalMs: 480,
+            steps: { finmindHydration: hydration },
+          },
+        },
+      })
+
+      const diagnostics = screen.getByTestId('daily-analysis-diagnostics')
+      expect(diagnostics).toHaveTextContent('FinMind 檔數不明')
+      expect(diagnostics).not.toHaveTextContent('/0')
+      expect(diagnostics).not.toHaveTextContent('-3')
+      expect(diagnostics).not.toHaveTextContent('NaN')
+    }
+  )
+
   it('PD-85 #19: formats 1,234 and preserves genuine 3/5 and 5/5 FinMind trace counts', () => {
     const { rerender } = renderReady({
       dailyReport: {

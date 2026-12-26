@@ -1,0 +1,76 @@
+name: Raw number report (throwaway)
+
+# 只放在用完就丟的分支上，不進 main：把裸數字檢查的完整報告和重產的基準檔放成附件。
+on:
+  push:
+    branches: ['raw-report/**']
+
+concurrency:
+  group: raw-number-report-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  raw-number-report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
+      RAW_NUMBER_RATCHET_BASE_REF: 6e3f9a67ab9fac3b8dac5de9e860d8b9995dcaff
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Simulate signatures in this runner only
+        if: hashFiles('.github/raw-number-trial/sim-sign.mjs') != ''
+        run: node .github/raw-number-trial/sim-sign.mjs
+
+      - name: Write the full report
+        run: |
+          mkdir -p .tmp/raw-number
+          node scripts/check-raw-number-ratchet.mjs --report > .tmp/raw-number/raw-report.json
+
+      - name: Keep only the verdicts
+        if: always()
+        run: |
+          node -e "const fs=require('fs');const r=JSON.parse(fs.readFileSync('.tmp/raw-number/raw-report.json','utf8'));delete r.KLedger;delete r.inputs;delete r.coverage;delete r.inventory;delete r.watchInventory;fs.mkdirSync('.tmp/raw-slim',{recursive:true});fs.writeFileSync('.tmp/raw-slim/verdicts.json',JSON.stringify(r,null,1))"
+
+      - name: Regenerate the baseline
+        if: always()
+        run: |
+          node scripts/check-raw-number-ratchet.mjs --update 2>&1 | tee .tmp/raw-number/update.log
+          cp config/raw-number-ratchet-baseline.json .tmp/raw-number/
+          cp config/raw-number-ratchet-baseline.json .tmp/raw-number/update.log .tmp/raw-slim/
+
+      - name: Upload the report and baseline
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: raw-number-report
+          path: .tmp/raw-number/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload the verdicts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: raw-number-verdicts
+          path: .tmp/raw-slim/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14

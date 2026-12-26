@@ -1989,8 +1989,11 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
 
       await waitFor(() => {
         const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
+        const syncStat = screen.getByText('後台同步').closest('.trade-log-stat')
+        expect(syncStat).toHaveTextContent('✓ 已同步')
         expect(realizedStat).toHaveTextContent('+$50,000')
-        expect(realizedStat).toHaveTextContent('後台紀錄這次讀不到，沒辦法核對')
+        expect(realizedStat).toHaveTextContent('這次沒辦法跟後台紀錄核對')
+        expect(realizedStat).not.toHaveTextContent('後台紀錄這次讀不到')
       })
     })
 
@@ -2012,6 +2015,7 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
         const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
         expect(realizedStat).toHaveTextContent('+$50,000')
         expect(realizedStat).toHaveTextContent('後台紀錄這次讀不到，沒辦法核對')
+        expect(realizedStat).not.toHaveTextContent('這次沒辦法跟後台紀錄核對')
       })
     })
 
@@ -2033,8 +2037,11 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
 
       await waitFor(() => {
         const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
+        const syncStat = screen.getByText('後台同步').closest('.trade-log-stat')
+        expect(syncStat).toHaveTextContent('✓ 已同步')
         expect(realizedStat).toHaveTextContent('+$50,000')
-        expect(realizedStat).toHaveTextContent('後台紀錄這次讀不到，沒辦法核對')
+        expect(realizedStat).toHaveTextContent('這次沒辦法跟後台紀錄核對')
+        expect(realizedStat).not.toHaveTextContent('後台紀錄這次讀不到')
       })
     })
 

@@ -879,15 +879,17 @@ function summarizeRealized(
   {
     auditOnlySellCount = 0,
     auditOnlySellUnverifiableCount = 0,
-    auditOnlySellUnavailable = false,
+    auditOnlySellUnavailableKind = '',
   } = {}
 ) {
   const sales = items.filter((item) => item.action === 'SELL')
   const known = sales.filter((item) => item.realized != null)
   const missingCount = sales.length - known.length
   const auditNotes = []
-  if (auditOnlySellUnavailable) {
+  if (auditOnlySellUnavailableKind === 'fetch-failed') {
     auditNotes.push('後台紀錄這次讀不到，沒辦法核對')
+  } else if (auditOnlySellUnavailableKind === 'compare-unavailable') {
+    auditNotes.push('這次沒辦法跟後台紀錄核對')
   } else {
     if (auditOnlySellCount > 0) {
       auditNotes.push(`另有 ${auditOnlySellCount} 筆只在後台紀錄，沒算進去`)
@@ -1209,12 +1211,15 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
     currentAuditSummary,
     'auditOnlySellUnverifiableCount'
   )
-  const auditOnlySellUnavailable =
-    isOwnerPortfolio &&
-    !isCanonicalCapture &&
-    (activeAuditStatus === 'error' ||
-      summaryAuditOnlySellStatus === 'unavailable' ||
-      (activeAuditStatus === 'ready' && summaryAuditOnlySellCount == null))
+  const auditOnlySellUnavailableKind =
+    !isOwnerPortfolio || isCanonicalCapture
+      ? ''
+      : activeAuditStatus === 'error'
+        ? 'fetch-failed'
+        : activeAuditStatus === 'ready' &&
+            (summaryAuditOnlySellStatus === 'unavailable' || summaryAuditOnlySellCount == null)
+          ? 'compare-unavailable'
+          : ''
   const realizedDegraded = isOwnerPortfolio ? ownerListsUnsynced : auditDataDegraded
   const realizedQuality = realizedDegraded ? 'degraded' : 'ok'
   const ownerRealizedItems = isOwnerPortfolio
@@ -1238,7 +1243,7 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
         auditOnlySellUnverifiableCount: isOwnerPortfolio
           ? (summaryAuditOnlySellUnverifiableCount ?? 0)
           : 0,
-        auditOnlySellUnavailable,
+        auditOnlySellUnavailableKind,
       })
   const buyCountLabel = auditDataDegraded ? `買 至少 ${buyCount}` : `買 ${buyCount}`
   const sellCountLabel = auditDataDegraded ? `賣 至少 ${sellCount}` : `賣 ${sellCount}`

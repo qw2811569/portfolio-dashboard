@@ -1552,7 +1552,9 @@ function DCell({ label, value, sub = null, small = false }) {
     <div className={`holding-drawer-dcell${small ? ' is-small' : ''}`}>
       <div className="holding-drawer-dcell-label">{label}</div>
       <div className="holding-drawer-dcell-value">{value}</div>
-      {sub ? <div className="holding-drawer-dcell-sub">{renderTextWithNoWrapDates(sub)}</div> : null}
+      {sub ? (
+        <div className="holding-drawer-dcell-sub">{renderTextWithNoWrapDates(sub)}</div>
+      ) : null}
     </div>
   )
 }

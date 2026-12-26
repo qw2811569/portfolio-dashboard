@@ -1260,7 +1260,10 @@ describe('PD-82 target price 90-day staleness unification and date display', () 
     const mobileGridMatch = css.match(
       /\.holding-drawer-valuation-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);[^}]*gap:\s*12px;/
     )
-    expect(mobileGridMatch, 'mobile 2-col .holding-drawer-valuation-grid rule missing').not.toBeNull()
+    expect(
+      mobileGridMatch,
+      'mobile 2-col .holding-drawer-valuation-grid rule missing'
+    ).not.toBeNull()
 
     const holding = makeHolding({ code: '2317', price: 180 })
     const expiredStat = buildStatisticSnapshot({
@@ -1324,7 +1327,9 @@ describe('PD-82 target price 90-day staleness unification and date display', () 
       targetAggregate: activeStat.targets.aggregate,
       targetSource: 'cnyes',
     }
-    const drillActive = render(<TargetReferenceRows holding={activeHolding} dossier={activeDossier} />)
+    const drillActive = render(
+      <TargetReferenceRows holding={activeHolding} dossier={activeDossier} />
+    )
     const drillActiveDates = [...drillActive.container.querySelectorAll('.target-date-nowrap')].map(
       (el) => el.textContent
     )
@@ -1348,12 +1353,7 @@ describe('PD-82 target price 90-day staleness unification and date display', () 
     })
     const drawerView = render(
       <OverlayProvider>
-        <HoldingDetailPane
-          open
-          detail={detail}
-          portfolioTotalValue={100000}
-          onClose={() => {}}
-        />
+        <HoldingDetailPane open detail={detail} portfolioTotalValue={100000} onClose={() => {}} />
         <OverlayPortal />
       </OverlayProvider>
     )

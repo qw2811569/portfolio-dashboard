@@ -1156,7 +1156,9 @@ describe('api/research', () => {
       expect(start, `block ${code}`).toBeGreaterThanOrEqual(0)
       const tail = scanPrompt.slice(start + marker.length)
       const nextMatch = tail.match(/\n【[^】]+\(\d{4,6}\)】/)
-      return nextMatch ? scanPrompt.slice(start, start + marker.length + nextMatch.index) : scanPrompt.slice(start)
+      return nextMatch
+        ? scanPrompt.slice(start, start + marker.length + nextMatch.index)
+        : scanPrompt.slice(start)
     }
     expect(blockFor('2330', '台積電')).toContain('目標價稍舊')
     expect(blockFor('2330', '台積電')).not.toContain('目標價缺')

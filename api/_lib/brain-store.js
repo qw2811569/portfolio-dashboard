@@ -2,6 +2,7 @@
 import { localOnly } from './local-authority.js'
 import { randomUUID } from 'node:crypto'
 import fsPromises from 'node:fs/promises'
+import path from 'node:path'
 
 import { createFlatDataPathResolver, createHybridStore } from './hybrid-store.js'
 import { writeJsonFileExclusive } from './local-json-store.js'
@@ -242,9 +243,24 @@ export function parseHoldingsBackupTime(key) {
   return Number.isFinite(millis) ? millis - TAIPEI_UTC_OFFSET_MS : null
 }
 
+function backupPayloadHasPriorHoldings(payload) {
+  // Fail closed when backup content is unreadable or does not match expected schema.
+  if (
+    !payload ||
+    typeof payload !== 'object' ||
+    Array.isArray(payload) ||
+    !Array.isArray(payload.previousHoldings)
+  ) {
+    return true
+  }
+  return payload.previousHoldings.length > 0
+}
+
 /**
- * Returns true if at least one holdings backup file exists on disk/store for `portfolioId`.
- * Distinguishes a genuinely new portfolio (no backups ever) from a vanished `holdings.json`.
+ * Returns true if at least one holdings backup for `portfolioId` records non-empty
+ * `previousHoldings` (checked newest-first, stopping at the first non-empty hit).
+ * Empty `previousHoldings: []` backups from a failed first-time save are ignored so a new
+ * portfolio can retry cleanly; unreadable/corrupt backups fail closed (return true).
  */
 export async function hasHoldingsBackupForPortfolio(
   portfolioId = 'me',
@@ -257,16 +273,54 @@ export async function hasHoldingsBackupForPortfolio(
       if (error?.code === 'ENOENT') return []
       throw error
     })
-    return entries.some((name) => {
+    const candidates = []
+    for (const name of entries) {
       const match = String(name).match(FLAT_HOLDINGS_BACKUP_RE)
-      return Boolean(match && match[2].endsWith(suffix))
-    })
+      if (!match || !match[2].endsWith(suffix)) continue
+      const key = `${HOLDINGS_BACKUP_PREFIX}${match[1]}/${match[2]}`
+      candidates.push({
+        name: String(name),
+        ts: parseHoldingsBackupTime(key) ?? Number.MAX_SAFE_INTEGER,
+      })
+    }
+    candidates.sort((a, b) => b.ts - a.ts || b.name.localeCompare(a.name))
+    for (const candidate of candidates) {
+      let raw = ''
+      try {
+        raw = await fsPromises.readFile(path.join(dir, candidate.name), 'utf8')
+      } catch (error) {
+        if (error?.code === 'ENOENT') continue
+        return true
+      }
+      try {
+        if (backupPayloadHasPriorHoldings(JSON.parse(raw))) return true
+      } catch {
+        return true
+      }
+    }
+    return false
   }
   const listed = await store.list(HOLDINGS_BACKUP_PREFIX, options)
-  return (Array.isArray(listed) ? listed : []).some((item) => {
-    const key = String(item?.key || item?.pathname || '').trim()
-    return Boolean(key && key.endsWith(suffix))
-  })
+  const candidates = (Array.isArray(listed) ? listed : [])
+    .map((item) => String(item?.key || item?.pathname || '').trim())
+    .filter((key) => Boolean(key && key.endsWith(suffix)))
+    .map((key) => ({
+      key,
+      ts: parseHoldingsBackupTime(key) ?? Number.MAX_SAFE_INTEGER,
+    }))
+  candidates.sort((a, b) => b.ts - a.ts || b.key.localeCompare(a.key))
+  if (candidates.length === 0) return false
+  if (typeof store?.read !== 'function') return true
+  for (const candidate of candidates) {
+    let payload
+    try {
+      payload = await store.read(candidate.key, options)
+    } catch {
+      return true
+    }
+    if (backupPayloadHasPriorHoldings(payload)) return true
+  }
+  return false
 }
 
 function normalizeBackupSourceKey(value) {

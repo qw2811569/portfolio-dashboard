@@ -19,6 +19,7 @@ import {
   isExtraordinaryShareholderText,
 } from '../../src/lib/eventSemanticKey.js'
 import { OFFICIAL_SECURITY_NAMES } from '../../src/lib/securityNames.js'
+import { resolveMeetingDateForCompany } from './meeting-date.js'
 
 export const MEETING_BACKFILL_DAYS = 14
 export const MEETING_LOOKAHEAD_DAYS = 180
@@ -29,33 +30,6 @@ const CANONICAL_TS_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/
 const LOCAL_TS_RE = /^(\d{4})[-/](\d{2})[-/](\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?$/
 const STOCK_CODE_RE = /\d{4,6}[A-Z]?L?/i
 const TAIPEI_OFFSET_MS = 8 * 3600000
-const MAX_YEARLESS_MEETING_LEAD_DAYS = 183
-const EXPLICIT_YEAR_RE =
-  /(?:(?<!\d)20\d{2}\s*年|(?:民國\s*|(?<!\d))1\d{2}\s*年|(?<![\d/.])(?:20\d{2}|1\d{2})\s*[/.-]\s*(?:0?[1-9]|1[0-2])\s*[/.-]\s*(?:0?[1-9]|[12]\d|3[01])(?![\d/]))/u
-
-/**
- * Whether text explicitly writes a Western (20xx) or ROC (1xx) year.
- * Requires year syntax so stock codes like `2027` or phrases like `10年新高` do not match.
- * @param {unknown} text
- * @returns {boolean}
- */
-export function hasExplicitYearInText(text) {
-  const normalized = String(text || '').normalize('NFKC')
-  if (!normalized) return false
-  return EXPLICIT_YEAR_RE.test(normalized)
-}
-
-/**
- * Drop persisted yearless mentions whose meetingDate is > 183 days after newsAt
- * (signature of the pre-fix `-30` rollover bug that pushed past meetings into next year).
- * @param {{ meetingDate: string, newsAt: string, title: string, detail?: string }} mention
- * @returns {boolean}
- */
-function isImplausibleYearlessMention(mention) {
-  const leadDays = diffCalendarDays(mention.newsAt.slice(0, 10), mention.meetingDate)
-  if (leadDays == null || leadDays <= MAX_YEARLESS_MEETING_LEAD_DAYS) return false
-  return !hasExplicitYearInText(mention.title) && !hasExplicitYearInText(mention.detail)
-}
 
 /**
  * @typedef {'conference' | 'shareholder' | 'shareholder-extraordinary'} MeetingKind
@@ -295,15 +269,25 @@ export function normalizeMeetingMention(raw) {
     .toUpperCase()
   const kind = normalizeMeetingKind(raw.kind)
   const isNotice = raw.action === 'notice'
-  const meetingDate = isNotice ? '' : normalizeMeetingDateKey(raw.meetingDate)
+  const storedMeetingDate = isNotice ? '' : normalizeMeetingDateKey(raw.meetingDate)
   const newsAt = normalizeNewsTimestamp(raw.newsAt)
   const title = String(raw.title || '').trim()
   if (!code || !kind || !newsAt || !title) return null
-  if (!isNotice && !meetingDate) return null
+  if (!isNotice && !storedMeetingDate) return null
 
   const detail = String(raw.detail || '').trim()
-  if (!isNotice && isImplausibleYearlessMention({ meetingDate, newsAt, title, detail })) {
-    return null
+  let meetingDate = storedMeetingDate
+  if (!isNotice) {
+    const recomputedDate = resolveMeetingDateForCompany({
+      code,
+      kind,
+      title,
+      detail,
+      anchorDate: newsAt,
+    })
+    if (recomputedDate && recomputedDate !== storedMeetingDate) {
+      meetingDate = recomputedDate
+    }
   }
   const link = String(raw.link || '').trim()
   const souvenir = String(raw.souvenir || '').trim()

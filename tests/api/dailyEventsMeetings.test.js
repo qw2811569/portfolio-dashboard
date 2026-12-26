@@ -1754,12 +1754,9 @@ describe('E7 daily 16:10 meeting event persistence', () => {
     expect(resolveDate('2026-12-31 10:00:00', '台積電1月2日法說會')).toBe('2027-01-02')
     expect(resolveDate('2027-01-01 10:00:00', '台積電12月31日法說會')).toBe('2026-12-31')
 
-    // Leap day must never throw:
-    // - yearless 2/29 from 2027-02-20 resolves to 2028-02-29 (374d > 183d), then normalizeMeetingMention prunes it as implausible
-    // - explicit 2028年2月29日 is kept
-    // - from 2026-02-20, no year in [2025, 2026, 2027] is a leap year -> null
+    // Leap day must never throw (2027-02-20 picks 2028-02-29; 2026-02-20 has no leap year in [2025,2026,2027])
     expect(() => resolveDate('2027-02-20 10:00:00', '台積電2月29日法說會')).not.toThrow()
-    expect(resolveDate('2027-02-20 10:00:00', '台積電2月29日法說會')).toBeNull()
+    expect(resolveDate('2027-02-20 10:00:00', '台積電2月29日法說會')).toBe('2028-02-29')
     expect(resolveDate('2027-02-20 10:00:00', '台積電2028年2月29日法說會')).toBe('2028-02-29')
     expect(() => resolveDate('2026-02-20 10:00:00', '台積電2月29日法說會')).not.toThrow()
     expect(resolveDate('2026-02-20 10:00:00', '台積電2月29日法說會')).toBeNull()
@@ -1775,31 +1772,7 @@ describe('E7 daily 16:10 meeting event persistence', () => {
     expect(resolveDate('2027-01-01 00:30:00', '台積電7月2日法說會登場')).toBe('2027-07-02')
     expect(resolveDate('2026-12-31T16:30:00Z', '台積電12月31日法說會登場')).toBe('2026-12-31')
 
-    // Boundary on persisted yearless lead days: 183 kept, 184 dropped
-    const boundaryResult = evaluateMeetingMentions(
-      [
-        {
-          code: '2330',
-          kind: 'conference',
-          meetingDate: '2027-07-01', // 183 days after 2026-12-30
-          newsAt: '2026-12-30 10:00:00',
-          title: '台積電7月1日法說會登場',
-          link: 'https://example.com/183',
-        },
-        {
-          code: '2454',
-          kind: 'conference',
-          meetingDate: '2027-07-02', // 184 days after 2026-12-30
-          newsAt: '2026-12-30 10:00:00',
-          title: '聯發科7月2日法說會登場',
-          link: 'https://example.com/184',
-        },
-      ],
-      { todayKey: '2027-02-01' }
-    )
-    expect(boundaryResult.retainedMentions.map((m) => m.code)).toEqual(['2330'])
-
-    // Persisted meetingMentions self-cleaning across runDailyEventsJob
+    // Persisted meetingMentions self-cleaning across runDailyEventsJob via shared parser recomputation
     vi.useFakeTimers({ toFake: ['Date'] })
     const runToday = new Date('2027-02-01T16:10:00+08:00')
     vi.setSystemTime(runToday)
@@ -1833,28 +1806,19 @@ describe('E7 daily 16:10 meeting event persistence', () => {
         kind: 'conference',
         meetingDate: '2027-07-30',
         newsAt: '2026-12-30 10:00:00',
-        title: '國泰金7月30日法說會登場',
-        detail: '預計 2027/07/30 召開法人說明會',
+        title: '國泰金法說會時間公布',
+        detail: '國泰金2027/7月30日法說會登場',
         link: 'https://example.com/good-detail',
-      },
-      {
-        code: '2027',
-        kind: 'conference',
-        meetingDate: '2027-07-30',
-        newsAt: '2026-12-30 10:00:00',
-        title: '大成鋼(2027)創10年新高 7月30日法說會',
-        link: 'https://example.com/bad-stock-code',
       },
     ]
     const previousSnapshot = {
       generatedAt: '2027-01-31T08:10:00.000Z',
-      stockCodes: ['2330', '2454', '2317', '2882', '2027'],
+      stockCodes: ['2330', '2454', '2317', '2882'],
       meetingNewsCursorByCode: {
         2330: '2027-01-31',
         2454: '2027-01-31',
         2317: '2027-01-31',
         2882: '2027-01-31',
-        2027: '2027-01-31',
       },
       meetingMentions: seededMentions,
       events: [],
@@ -1863,7 +1827,7 @@ describe('E7 daily 16:10 meeting event persistence', () => {
     queryFinMindDataset.mockResolvedValue([])
 
     const run = await runDailyEventsJob({
-      stockCodes: ['2330', '2454', '2317', '2882', '2027'],
+      stockCodes: ['2330', '2454', '2317', '2882'],
       previousSnapshot,
       today: runToday,
       dataDir: tempDir,
@@ -1878,6 +1842,173 @@ describe('E7 daily 16:10 meeting event persistence', () => {
       .flatMap((e) => e.stocks)
       .sort()
     expect(storedMeetingCodes).toEqual(['2317', '2454', '2882'])
+  })
+
+  it('PD-84 R1-2: recomputes persisted meeting dates with the shared parser across fresh and stored paths', () => {
+    const newsAt = '2026-12-30 10:00:00'
+    const storedMeetingDate = '2027-07-30'
+    const today = new Date('2026-12-30T12:00:00+08:00')
+    const todayKey = '2027-02-01'
+
+    // 1. All 6 headlines from review-1.md 代跑 B — fresh and stored paths must agree identically
+    const reviewCases = [
+      { text: '明年7月30日法說會', expectedDate: '2027-07-30', expectedVisible: 1 },
+      { text: '2027年7月30日法說會', expectedDate: '2027-07-30', expectedVisible: 1 },
+      { text: '116年7月30日法說會', expectedDate: '2027-07-30', expectedVisible: 1 },
+      { text: '2027/7月30日法說會', expectedDate: '2027-07-30', expectedVisible: 1 },
+      { text: '116/7月30日法說會', expectedDate: '2027-07-30', expectedVisible: 1 },
+      { text: '7月30日法說會', expectedDate: '2026-07-30', expectedVisible: 0 },
+    ]
+    for (const { text, expectedDate, expectedVisible } of reviewCases) {
+      const title = `台積電${text}`
+      const fresh = extractMeetingMentionsFromNewsRows(
+        [{ title, date: newsAt, link: 'https://example.com/n' }],
+        '2330',
+        { today }
+      )
+      const stored = normalizeMeetingMention({
+        code: '2330',
+        kind: 'conference',
+        title,
+        newsAt,
+        meetingDate: storedMeetingDate,
+        link: 'https://example.com/n',
+      })
+      expect(fresh[0]?.meetingDate ?? null, `fresh ${title}`).toBe(expectedDate)
+      expect(stored?.meetingDate ?? null, `stored ${title}`).toBe(expectedDate)
+      expect(
+        evaluateMeetingMentions(fresh, { todayKey }).events,
+        `fresh visible ${title}`
+      ).toHaveLength(expectedVisible)
+      expect(
+        evaluateMeetingMentions(stored ? [stored] : [], { todayKey }).events,
+        `stored visible ${title}`
+      ).toHaveLength(expectedVisible)
+    }
+
+    // 2. Quarter-year text does NOT keep a bogus next-year meeting date
+    const bogusQuarter = normalizeMeetingMention({
+      code: '2330',
+      kind: 'conference',
+      title: '台積電2026年第二季 7月30日法說會',
+      newsAt,
+      meetingDate: storedMeetingDate,
+      link: 'https://example.com/q2',
+    })
+    expect(bogusQuarter?.meetingDate).toBe('2026-07-30')
+    expect(evaluateMeetingMentions([bogusQuarter], { todayKey })).toEqual({
+      events: [],
+      retainedMentions: [],
+    })
+
+    // 3. Unparseable title/detail keeps stored date intact (never drops)
+    const unparseable = normalizeMeetingMention({
+      code: '2330',
+      kind: 'conference',
+      title: '台積電法說會重點摘要',
+      newsAt,
+      meetingDate: storedMeetingDate,
+      link: 'https://example.com/unparseable',
+    })
+    expect(unparseable?.meetingDate).toBe(storedMeetingDate)
+
+    // 4. Detail has date while title has no date
+    const detailKeep = normalizeMeetingMention({
+      code: '2882',
+      kind: 'conference',
+      title: '國泰金法說會時間公布',
+      detail: '國泰金2027/7月30日法說會登場',
+      newsAt,
+      meetingDate: storedMeetingDate,
+      link: 'https://example.com/detail-keep',
+    })
+    expect(detailKeep?.meetingDate).toBe('2027-07-30')
+    expect(evaluateMeetingMentions([detailKeep], { todayKey }).events).toHaveLength(1)
+
+    const detailFix = normalizeMeetingMention({
+      code: '2882',
+      kind: 'conference',
+      title: '國泰金法說會重點整理',
+      detail: '國泰金7月30日法說會登場',
+      newsAt,
+      meetingDate: storedMeetingDate,
+      link: 'https://example.com/detail-fix',
+    })
+    expect(detailFix?.meetingDate).toBe('2026-07-30')
+    expect(evaluateMeetingMentions([detailFix], { todayKey })).toEqual({
+      events: [],
+      retainedMentions: [],
+    })
+
+    // 5. Annual shareholder and extraordinary shareholder meetings
+    const agmFix = normalizeMeetingMention({
+      code: '2317',
+      kind: 'shareholder',
+      title: '鴻海7月30日股東常會',
+      newsAt,
+      meetingDate: storedMeetingDate,
+      link: 'https://example.com/agm-fix',
+    })
+    expect(agmFix?.meetingDate).toBe('2026-07-30')
+    expect(evaluateMeetingMentions([agmFix], { todayKey }).events).toHaveLength(0)
+
+    const agmKeep = normalizeMeetingMention({
+      code: '2317',
+      kind: 'shareholder',
+      title: '鴻海明年7月30日股東常會',
+      newsAt,
+      meetingDate: storedMeetingDate,
+      link: 'https://example.com/agm-keep',
+    })
+    expect(agmKeep?.meetingDate).toBe('2027-07-30')
+    expect(evaluateMeetingMentions([agmKeep], { todayKey }).events).toHaveLength(1)
+
+    const egmFix = normalizeMeetingMention({
+      code: '2454',
+      kind: 'shareholder-extraordinary',
+      title: '聯發科7月30日股東臨時會',
+      newsAt,
+      meetingDate: storedMeetingDate,
+      link: 'https://example.com/egm-fix',
+    })
+    expect(egmFix?.meetingDate).toBe('2026-07-30')
+    expect(evaluateMeetingMentions([egmFix], { todayKey }).events).toHaveLength(0)
+
+    const egmKeep = normalizeMeetingMention({
+      code: '2454',
+      kind: 'shareholder-extraordinary',
+      title: '聯發科116/7月30日股東臨時會',
+      newsAt,
+      meetingDate: storedMeetingDate,
+      link: 'https://example.com/egm-keep',
+    })
+    expect(egmKeep?.meetingDate).toBe('2027-07-30')
+    expect(evaluateMeetingMentions([egmKeep], { todayKey }).events).toHaveLength(1)
+
+    // 6. When recomputed date collides with an existing meeting, merge into one event
+    const mergedAfterFix = evaluateMeetingMentions(
+      [
+        {
+          code: '2330',
+          kind: 'conference',
+          title: '台積電1月14日法說會登場',
+          newsAt: '2026-12-28 10:00:00',
+          meetingDate: '2027-07-30',
+          link: 'https://example.com/wrong-date',
+        },
+        {
+          code: '2330',
+          kind: 'conference',
+          title: '台積電1月14日法說會登場',
+          newsAt: '2026-12-29 10:00:00',
+          meetingDate: '2027-01-14',
+          link: 'https://example.com/right-date',
+        },
+      ],
+      { todayKey: '2026-12-30' }
+    )
+    expect(mergedAfterFix.events).toHaveLength(1)
+    expect(mergedAfterFix.events[0].date).toBe('2027-01-14')
   })
 
   it('PD-84 R1-1: recognizes 明年/今年/去年 directly before meeting dates and ignores non-date uses', () => {

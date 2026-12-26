@@ -189,6 +189,7 @@ function setupShareholdingIncident({
   codes,
   delayAttempts = [1],
   delayCodeFirstAttempt = new Set(),
+  delayCodeRetryAttempt = new Set(),
   delayMs = 1500,
   onSecondPass = null,
   onBeforeRetryFetch = null,
@@ -258,7 +259,8 @@ function setupShareholdingIncident({
     const attempt = currentCode ? attemptsByCode.get(currentCode) || 1 : 1
     const isDelayedFirst =
       (currentCode === firstCode && delayAttempts.includes(attempt)) ||
-      (delayCodeFirstAttempt.has(currentCode) && attempt === 1)
+      (delayCodeFirstAttempt.has(currentCode) && attempt === 1) ||
+      (delayCodeRetryAttempt.has(currentCode) && attempt === 2)
     if (isDelayedFirst) {
       await fakeDelay(delayMs)
     }
@@ -650,6 +652,31 @@ describe('FinMind warmer timeout retry', () => {
     const receipt = readJson(receiptPath('shareholding'))
     expect(receipt).toMatchObject({ job: 'warm-finmind-dataset@shareholding', day, ok: true })
     expect(Object.hasOwn(receipt, 'retriedCount')).toBe(false)
+  })
+
+  it('retries each of three timed-out stocks once and exits 3 with failures: 1 when one fails again', async () => {
+    const codes = ['2330', '2317', '2454']
+    await writeTrackedRoster(codes)
+    const harness = setupShareholdingIncident({
+      codes,
+      delayAttempts: [],
+      delayCodeFirstAttempt: new Set(codes),
+      delayCodeRetryAttempt: new Set(['2454']),
+      // Listed stocks only query TWSE (13 waves at concurrency 5): 13 * 3000ms = 39s > 30s.
+      delayMs: 3000,
+    })
+    await harness.attachInternalFetchSpy()
+
+    const exit = await driveTimers(runWarmCron('warm-finmind-dataset@shareholding', runAt))
+
+    expect(exit).toBe(3)
+    for (const code of codes) {
+      expect(harness.attemptsByCode.get(code), code).toBe(2)
+    }
+    expect(fs.existsSync(receiptPath('shareholding'))).toBe(false)
+    const marker = readJson(path.join(root, 'last-success-warm-finmind-shareholding.json'))
+    expect(marker.lastAttemptStatus).toBe('failed')
+    expect(marker.reason.failures).toBe(1)
   })
 
   it.each(warmDatasets)(

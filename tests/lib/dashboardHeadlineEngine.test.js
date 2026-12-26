@@ -287,6 +287,46 @@ describe('dashboardHeadlineEngine', () => {
     expect(result.subcopy).toBe(expected)
   })
 
+  it('m4: ready vsBenchmark with alignedDayCount 20 stays conservative (已累積 20 天，要 21 天); 21 or omitted compares', () => {
+    const at20 = buildDashboardHeroHeadline({
+      today: '2027-01-22',
+      dailyReport: null,
+      analysisHistory: [],
+      holdingsPriceIndex: buildHpi({
+        portfolio: 1.84,
+        benchmark: 1.8,
+        index: { observationDate: '2026-05-12', previousDate: '2026-05-11', alignedDayCount: 20 },
+      }),
+    })
+    expect(at20.headline).toBe('今天先不跟大盤比')
+    expect(at20.subheadline).toBe('已累積 20 天，要 21 天')
+    expect(at20.hpiComparison).toBeUndefined()
+
+    const at21 = buildDashboardHeroHeadline({
+      today: '2027-01-22',
+      dailyReport: null,
+      analysisHistory: [],
+      holdingsPriceIndex: buildHpi({
+        portfolio: 1.84,
+        benchmark: 1.8,
+        index: { observationDate: '2026-05-12', previousDate: '2026-05-11', alignedDayCount: 21 },
+      }),
+    })
+    expect(at21.hpiComparison).toBeTruthy()
+    expect(at21.headline).not.toBe('今天先不跟大盤比')
+
+    const omitted = buildDashboardHeroHeadline({
+      today: '2027-01-22',
+      dailyReport: null,
+      analysisHistory: [],
+      holdingsPriceIndex: buildHpi({
+        portfolio: 1.84,
+        benchmark: 1.8,
+      }),
+    })
+    expect(omitted.hpiComparison).toBeTruthy()
+  })
+
   // expected pairs are written out from DASHBOARD 契約 5's table, not read from the source
   it('locks all 22 {headline, highlight} pairs; no 指數／市場／盤面 subject survives', () => {
     const pairs = Object.values(HEADLINE_CANDIDATES).flat()

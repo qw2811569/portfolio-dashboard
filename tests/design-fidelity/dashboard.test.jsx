@@ -327,6 +327,13 @@ describe('Dashboard · DESIGN-LOCK · 契約 5 hero 相對判斷只吃 admitted 
     render(
       <DashboardPanel
         {...heroProps({
+          holdingsPriceIndexState: hpi({
+            index: {
+              observationDate: '2026-06-13',
+              previousDate: '2026-06-12',
+              alignedDayCount: 21,
+            },
+          }),
           dailyReport: null,
           analysisHistory: [
             {
@@ -350,6 +357,33 @@ describe('Dashboard · DESIGN-LOCK · 契約 5 hero 相對判斷只吃 admitted 
     const heroText = screen.getByTestId('dashboard-poster-hero').textContent
     expect(heroText).not.toContain('補原因')
     expect(heroText).not.toContain('今日先看資料完整度')
+  })
+
+  it('m4: vsBenchmark ready 但 alignedDayCount 20 → 保守標題與「已累積 20 天，要 21 天」，無比較口徑或揭露', () => {
+    setGate()
+    render(
+      <DashboardPanel
+        {...heroProps({
+          holdingsPriceIndexState: hpi({
+            portfolio: 1.84,
+            benchmark: 1.8,
+            index: {
+              observationDate: '2026-06-13',
+              previousDate: '2026-06-12',
+              alignedDayCount: 20,
+            },
+          }),
+          dailyReport: null,
+          analysisHistory: [],
+        })}
+      />
+    )
+    assertNoComparison()
+    const hero = within(screen.getByTestId('dashboard-poster-hero'))
+    expect(hero.getByTestId('dashboard-hero-comparison-note')).toHaveTextContent(
+      '已累積 20 天，要 21 天'
+    )
+    expect(hero.queryByTestId('dashboard-headline-subcopy')).toBeNull()
   })
 
   it.each([

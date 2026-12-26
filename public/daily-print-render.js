@@ -337,12 +337,35 @@
     return parts.length > 0 ? '（' + parts.join('、') + '）' : ''
   }
 
-  function countUnpricedHoldings(payload) {
+  function buildCoverageStatusText(payload) {
+    if (payload.viewMode === 'insider-compressed') {
+      return '合規壓縮模式' + formatOmissionSuffix(payload, '少算 ')
+    }
     var summary = payload.changeSummary || {}
-    var counted =
-      (summary.positiveCount || 0) + (summary.negativeCount || 0) + (summary.flatCount || 0)
-    var total = typeof payload.holdingsCount === 'number' ? payload.holdingsCount : 0
-    return Math.max(0, total - counted)
+    var base =
+      (summary.positiveCount || 0) +
+      ' 漲 ' +
+      (summary.negativeCount || 0) +
+      ' 跌 ' +
+      (summary.flatCount || 0) +
+      ' 持平'
+    var missingPriceCount =
+      typeof payload.missingPriceCount === 'number' && payload.missingPriceCount > 0
+        ? payload.missingPriceCount
+        : 0
+    var missingQtyCount =
+      typeof payload.missingQtyCount === 'number' && payload.missingQtyCount > 0
+        ? payload.missingQtyCount
+        : 0
+    var missingPrevCloseCount =
+      typeof payload.missingPrevCloseCount === 'number' && payload.missingPrevCloseCount > 0
+        ? payload.missingPrevCloseCount
+        : 0
+    var notes = []
+    if (missingPriceCount > 0) notes.push('少算 ' + missingPriceCount + ' 檔無報價')
+    if (missingQtyCount > 0) notes.push('少算 ' + missingQtyCount + ' 檔股數讀不到')
+    if (missingPrevCloseCount > 0) notes.push(missingPrevCloseCount + ' 檔缺前一天收盤，不算漲跌')
+    return notes.length > 0 ? base + '（' + notes.join('、') + '）' : base
   }
 
   function bindKpis(payload) {
@@ -377,20 +400,12 @@
     setAllText('kpi-total-val', fmtMoney(payload.totalVal))
     setAllText('kpi-total-val-note', payload.fixedMarketValueNote || '')
     setAllText('p2-stats-footnote', payload.fixedStatsFootnote || '')
-    var summary = payload.changeSummary || {}
-    var omissionSuffix = formatOmissionSuffix(payload, '少算 ')
-    var unpriced = countUnpricedHoldings(payload)
-    var subText =
-      payload.holdingsCount +
-      ' 檔 · ' +
-      (summary.positiveCount || 0) +
-      ' 漲 ' +
-      (summary.negativeCount || 0) +
-      ' 跌 ' +
-      (summary.flatCount || 0) +
-      ' 持平' +
-      (omissionSuffix || (unpriced > 0 ? '（' + unpriced + ' 檔無報價）' : ''))
-    if (!isFixed && payload.totalVal == null) {
+    var subText = payload.holdingsCount + ' 檔 · ' + buildCoverageStatusText(payload)
+    if (
+      payload.viewMode !== 'insider-compressed' &&
+      !isFixed &&
+      (payload.totalVal == null || payload.totalVal <= 0)
+    ) {
       subText += ' · 這份報告沒有存當天市值'
     }
     setAllText('kpi-total-val-sub', subText)
@@ -431,18 +446,7 @@
     }
     setAllText('stat-holdings-count', '' + payload.holdingsCount)
     setAllText('stat-portfolio-return', fmtSignedPct(payload.portfolioReturnPct, 2))
-    var summary = payload.changeSummary || {}
-    var unpriced = countUnpricedHoldings(payload)
-    setAllText(
-      'stat-change-counts',
-      (summary.positiveCount || 0) +
-        ' 漲 / ' +
-        (summary.negativeCount || 0) +
-        ' 跌 / ' +
-        (summary.flatCount || 0) +
-        ' 持平' +
-        (unpriced > 0 ? ' / ' + unpriced + ' 檔無報價' : '')
-    )
+    setAllText('stat-change-counts', buildCoverageStatusText(payload))
   }
 
   function resolveDisplayStageLabel(payload) {
@@ -1330,10 +1334,6 @@
     if (compressed) {
       setAllText('kpi-top-contrib-code', '--')
       setAllText('kpi-top-contrib-sub', '合規壓縮模式 · 不揭露個股')
-      setAllText(
-        'kpi-total-val-sub',
-        payload.holdingsCount + ' 檔 · 合規壓縮模式' + formatOmissionSuffix(payload, '少算 ')
-      )
     }
   }
 

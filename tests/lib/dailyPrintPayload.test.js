@@ -2024,4 +2024,38 @@ describe('PD-80 TDD · payload honesty (P-T3, P-T4, STOCK_META, laggard, popup-b
     expect(legacyPartial.industryAllocation.every((row) => row.weightPct === null)).toBe(true)
     expect(legacyPartial.changes.every((row) => row.weightPct === null)).toBe(true)
   })
+
+  it('M3: distinguishes missingPriceCount from missingPrevCloseCount when close exists without prior close', () => {
+    const payload = normalizeDailyPrintPayload({
+      dailyReport: {
+        id: 'm3-missing-prev-close',
+        date: '2026/12/18',
+        marketDate: '2026-12-18',
+        reportFormat: 'fixed',
+        analysisStage: 't1-confirmed',
+        changes: [
+          { code: '2330', name: '台積電', qty: 1000, price: 1000, changePct: 1, todayPnl: 10000 },
+          { code: '2317', name: '鴻海', qty: 1000, price: 185, changePct: null, todayPnl: null },
+        ],
+        fixedMarketNote: {
+          schemaVersion: 1,
+          kind: 'closing',
+          dataDate: '2026-12-18',
+          blocks: [
+            {
+              id: 'stats',
+              type: 'stats',
+              coverage: '2/2 檔有報價',
+              items: [
+                { key: 'marketValue', rawValue: 1185000, note: '2/2 檔有報價' },
+                { key: 'dayPnl', rawValue: 10000, rawPct: 0.85 },
+              ],
+            },
+          ],
+        },
+      },
+    })
+    expect(payload.missingPriceCount).toBe(0)
+    expect(payload.missingPrevCloseCount).toBe(1)
+  })
 })

@@ -1138,6 +1138,29 @@ export function normalizeDailyPrintPayload(ctx) {
       : holdingAggregate.missingPriceCount
   const missingQtyCount =
     isFixedReport || isPastLegacyArchive ? 0 : holdingAggregate.invalidQtyCount || 0
+  const changeByCode = new Map()
+  for (const c of safeChanges) {
+    const code = String(c?.code || '').trim()
+    if (code) changeByCode.set(code, c)
+  }
+  const computedMissingPrevCloseCount = safeArray(effectiveHoldings).filter((h) => {
+    const code = String(h?.code || '').trim()
+    if (!code) return false
+    const priceVal = toNullableNumber(h?.price ?? h?.dayQuote?.price)
+    const hasClose = !isMissingPriceLike(h) && priceVal != null && priceVal > 0
+    if (!hasClose) return false
+    const ch = changeByCode.get(code)
+    if (!ch) return false
+    const pctVal = toNullableNumber(ch.changePct)
+    return pctVal == null
+  }).length
+  const coverageMissingPrevClose =
+    isFixedReport &&
+    isFiniteNumber(r.dataCoverage?.quotedCount) &&
+    isFiniteNumber(r.dataCoverage?.todayCoveredCount)
+      ? Math.max(0, Number(r.dataCoverage.quotedCount) - Number(r.dataCoverage.todayCoveredCount))
+      : 0
+  const missingPrevCloseCount = Math.max(computedMissingPrevCloseCount, coverageMissingPrevClose)
   const fixedHasPartialQuotes =
     isFixedReport &&
     (missingPriceCount > 0 ||
@@ -1248,6 +1271,7 @@ export function normalizeDailyPrintPayload(ctx) {
     holdingsCount: safeArray(effectiveHoldings).length,
     missingPriceCount,
     missingQtyCount,
+    missingPrevCloseCount,
     portfolioReturnPct,
     analysisStage: String(r.analysisStage || ''),
     analysisStageLabel: String(r.analysisStageLabel || ''),

@@ -340,7 +340,7 @@ describe('public/daily-print-render.js · §3.6.B renderer', () => {
       '+0.42%'
     )
     expect(document.querySelector('[data-print-bind="stat-change-counts"]').textContent).toBe(
-      '3 漲 / 1 跌 / 1 持平'
+      '3 漲 1 跌 1 持平'
     )
   })
 
@@ -1338,6 +1338,7 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
     renderDailyPrint({
       ...SAMPLE_PAYLOAD,
       holdingsCount: 7,
+      missingPriceCount: 1,
       aiInsight: '## 今日總結\n\n權值股領漲。',
       changeSummary: { positiveCount: 2, negativeCount: 4, flatCount: 0, alertCount: 1 },
     })
@@ -1451,6 +1452,73 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
     expect(
       document.querySelector('[data-print-bind="stat-top-concentration-sub"]').textContent
     ).toBe('有 2 檔沒有報價，不算占比')
+  })
+
+  it('M3: reads missingPriceCount directly, reports missingPrevCloseCount, hides counts in compressed mode, and keeps P2 and P6 identical', () => {
+    const cases = [
+      {
+        name: 'complete',
+        payload: {
+          ...SAMPLE_PAYLOAD,
+          holdingsCount: 2,
+          missingPriceCount: 0,
+          missingPrevCloseCount: 0,
+          changeSummary: { positiveCount: 1, negativeCount: 1, flatCount: 0, alertCount: 0 },
+        },
+        expectP6: '1 漲 1 跌 0 持平',
+        forbid: ['無報價', '缺前一天收盤'],
+      },
+      {
+        name: 'missing price',
+        payload: {
+          ...SAMPLE_PAYLOAD,
+          holdingsCount: 3,
+          missingPriceCount: 1,
+          missingPrevCloseCount: 0,
+          changeSummary: { positiveCount: 1, negativeCount: 1, flatCount: 0, alertCount: 0 },
+        },
+        expectP6: '1 漲 1 跌 0 持平（少算 1 檔無報價）',
+        forbid: ['缺前一天收盤'],
+      },
+      {
+        name: 'missing prev close',
+        payload: {
+          ...SAMPLE_PAYLOAD,
+          holdingsCount: 2,
+          missingPriceCount: 0,
+          missingPrevCloseCount: 1,
+          changeSummary: { positiveCount: 1, negativeCount: 0, flatCount: 0, alertCount: 0 },
+        },
+        expectP6: '1 漲 0 跌 0 持平（1 檔缺前一天收盤，不算漲跌）',
+        forbid: ['無報價'],
+      },
+      {
+        name: 'insider compressed',
+        payload: {
+          ...SAMPLE_PAYLOAD,
+          viewMode: 'insider-compressed',
+          holdingsCount: 2,
+          missingPriceCount: 0,
+          missingPrevCloseCount: 0,
+          changeSummary: { positiveCount: 0, negativeCount: 0, flatCount: 0, alertCount: 0 },
+        },
+        expectP6: '合規壓縮模式',
+        forbid: ['漲', '跌', '持平', '無報價'],
+      },
+    ]
+
+    for (const tc of cases) {
+      seedDom()
+      renderDailyPrint(tc.payload)
+      const p2 = document.querySelector('[data-print-bind="kpi-total-val-sub"]').textContent
+      const p6 = document.querySelector('[data-print-bind="stat-change-counts"]').textContent
+      expect(p6, tc.name).toBe(tc.expectP6)
+      expect(p2, tc.name).toBe(tc.payload.holdingsCount + ' 檔 · ' + p6)
+      for (const word of tc.forbid) {
+        expect(p2, `${tc.name} p2 forbids ${word}`).not.toContain(word)
+        expect(p6, `${tc.name} p6 forbids ${word}`).not.toContain(word)
+      }
+    }
   })
 
   it('omits cumulativePnl column in P7 and 累積 label in P3-P5 cards for fixed-format reports', () => {

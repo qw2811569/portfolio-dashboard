@@ -156,8 +156,9 @@
     --bone-deep: #E5E2DD;
     --cta: #EC662D;
     --cta-soft: #C8884A;
-    --pos: #2F7A45;
-    --neg: #B83A3A;
+    --pos: #EC662D;
+    --neg: #3C3C3C;
+    --neg-on-dark: #D6D2CB;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
@@ -526,6 +527,8 @@
   .p2-hero .kpi .val.val-len-11 { font-size: 21px; }
   .p2-hero .kpi .val.val-len-12 { font-size: 18px; }
   .p2-hero .kpi .val.cta { color: var(--cta); }
+  .p2-hero .kpi .val.pos { color: var(--pos); }
+  .p2-hero .kpi .val.neg { color: var(--neg); }
   .p2-hero .kpi .sub {
     font-family: 'Noto Serif TC', serif; font-size: 12px;
     color: var(--ink-soft); line-height: 1.5;
@@ -576,9 +579,10 @@
   .stock-card .contri {
     font-family: 'Noto Sans TC', 'Noto Sans TC Full', sans-serif;
     font-weight: 900; font-size: 32px; line-height: 1;
-    letter-spacing: -0.03em; color: var(--cta);
+    letter-spacing: -0.03em; color: #FFFFFF;
   }
-  .stock-card .contri.neg { color: var(--neg); }
+  .stock-card .contri.pos { color: var(--pos); }
+  .stock-card .contri.neg { color: var(--neg-on-dark); }
   .stock-card .contri.muted { color: rgba(255,255,255,0.5); }
   .stock-card .name {
     margin-top: auto;
@@ -681,6 +685,8 @@
     font-weight: 900; font-size: 48px; line-height: 1;
     letter-spacing: -0.03em; color: var(--ink);
   }
+  .stat-block .val.pos { color: var(--pos); }
+  .stat-block .val.neg { color: var(--neg); }
   .stat-block .sub {
     margin-top: 4mm;
     font-family: 'Noto Serif TC', serif; font-size: 12px;
@@ -855,12 +861,12 @@
     font-family: 'Noto Sans TC', sans-serif; font-weight: 600;
     max-width: 12em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  .industry-row .pct, .industry-row .contri, .industry-row .cum, .industry-row .days {
-    font-family: 'DM Mono', monospace; text-align: right;
+  .industry-row .pct, .industry-row .contri, .industry-row .cum {
+    font-family: 'DM Mono', monospace; text-align: right; color: var(--ink);
   }
-  .industry-row .pct.pos, .industry-row .contri.pos, .industry-row .cum.pos { color: var(--pos); }
-  .industry-row .pct.neg, .industry-row .contri.neg, .industry-row .cum.neg { color: var(--neg); }
-  .industry-row .days { color: var(--iron); }
+  .industry-row .days {
+    font-family: 'DM Mono', monospace; text-align: right; color: var(--iron);
+  }
   .industry-row.is-collapsed { color: var(--iron); font-style: italic; }
   .is-no-cum .industry-row {
     grid-template-columns: 44px minmax(0, 1fr) 56px 72px 44px;
@@ -1138,7 +1144,7 @@
   <div class="p2-hero">
     <div class="kpi">
       <div class="lbl">今日 P&amp;L</div>
-      <div class="val cta" data-print-bind="kpi-today-pnl">--</div>
+      <div class="val" data-print-bind="kpi-today-pnl">--</div>
       <div class="sub" data-print-bind="kpi-today-pnl-sub">--</div>
     </div>
     <div class="kpi">
@@ -1254,7 +1260,7 @@
     </div>
     <div class="stat-block">
       <div class="lbl">今日報酬率</div>
-      <div class="val cta" style="color: var(--cta);" data-print-bind="stat-portfolio-return">--</div>
+      <div class="val" data-print-bind="stat-portfolio-return">--</div>
       <div class="sub">本日 P&amp;L 占總部位的百分比。</div>
     </div>
   </div>

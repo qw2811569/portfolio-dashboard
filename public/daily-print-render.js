@@ -436,10 +436,21 @@
     }
   }
 
+  function applyToneClasses(bindKey, value) {
+    var nodes = document.querySelectorAll('[data-print-bind="' + bindKey + '"]')
+    var num = typeof value === 'number' && isFinite(value) ? value : null
+    for (var i = 0; i < nodes.length; i += 1) {
+      nodes[i].classList.remove('pos', 'neg', 'cta')
+      if (num != null && num > 0) nodes[i].classList.add('pos')
+      else if (num != null && num < 0) nodes[i].classList.add('neg')
+    }
+  }
+
   function bindKpis(payload) {
     var todayPnlText = fmtSignedMoney(payload.totalTodayPnl)
     setAllText('kpi-today-pnl', todayPnlText)
     applyKpiValueFit('kpi-today-pnl', todayPnlText)
+    applyToneClasses('kpi-today-pnl', payload.totalTodayPnl)
     setAllText('kpi-today-pnl-sub', buildKpiTodayPnlSub(payload))
     if (payload.topContributors && payload.topContributors[0]) {
       var top = payload.topContributors[0]
@@ -521,6 +532,7 @@
     }
     setAllText('stat-holdings-count', '' + payload.holdingsCount)
     setAllText('stat-portfolio-return', fmtSignedPct(payload.portfolioReturnPct, 2))
+    applyToneClasses('stat-portfolio-return', payload.portfolioReturnPct)
     setAllText('stat-change-counts', buildCoverageStatusText(payload))
   }
 

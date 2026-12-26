@@ -1619,6 +1619,54 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
     }
   })
 
+  it('V3: toggles pos/neg classes dynamically on kpi-today-pnl and stat-portfolio-return without clobbering val-len classes', () => {
+    seedDom()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalTodayPnl: 1234567,
+      portfolioReturnPct: 1.5,
+    })
+    const pnlEl = document.querySelector('[data-print-bind="kpi-today-pnl"]')
+    const retEl = document.querySelector('[data-print-bind="stat-portfolio-return"]')
+    expect(pnlEl.classList.contains('pos')).toBe(true)
+    expect(pnlEl.classList.contains('neg')).toBe(false)
+    expect(pnlEl.classList.contains('cta')).toBe(false)
+    expect(pnlEl.classList.contains('val-len-10')).toBe(true)
+    expect(retEl.classList.contains('pos')).toBe(true)
+    expect(retEl.classList.contains('neg')).toBe(false)
+    expect(retEl.classList.contains('cta')).toBe(false)
+
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalTodayPnl: -1234567,
+      portfolioReturnPct: -1.5,
+    })
+    expect(pnlEl.classList.contains('neg')).toBe(true)
+    expect(pnlEl.classList.contains('pos')).toBe(false)
+    expect(retEl.classList.contains('neg')).toBe(true)
+    expect(retEl.classList.contains('pos')).toBe(false)
+
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalTodayPnl: 0,
+      portfolioReturnPct: 0,
+    })
+    expect(pnlEl.classList.contains('pos')).toBe(false)
+    expect(pnlEl.classList.contains('neg')).toBe(false)
+    expect(retEl.classList.contains('pos')).toBe(false)
+    expect(retEl.classList.contains('neg')).toBe(false)
+
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalTodayPnl: null,
+      portfolioReturnPct: null,
+    })
+    expect(pnlEl.classList.contains('pos')).toBe(false)
+    expect(pnlEl.classList.contains('neg')).toBe(false)
+    expect(retEl.classList.contains('pos')).toBe(false)
+    expect(retEl.classList.contains('neg')).toBe(false)
+  })
+
   it('omits cumulativePnl column in P7 and 累積 label in P3-P5 cards for fixed-format reports', () => {
     seedDomWithThemes()
     renderDailyPrint({

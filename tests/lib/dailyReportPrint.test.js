@@ -495,6 +495,22 @@ describe('public/daily-report-print.html · v2 handoff §3.6.A skeleton', () => 
     expect(tocEntries.length).toBeGreaterThanOrEqual(5)
   })
 
+  it('V3: uses design-lock tone tokens (orange pos, deep gray neg, high-contrast dark card neg, black tables, no red/green)', () => {
+    expect(html).toContain('--pos: #EC662D;')
+    expect(html).toContain('--neg: #3C3C3C;')
+    expect(html).toContain('--neg-on-dark: #D6D2CB;')
+    expect(html).not.toContain('#2F7A45')
+    expect(html).not.toContain('#B83A3A')
+    expect(html).toMatch(/\.stock-card \.contri\.neg\s*\{[^}]*var\(--neg-on-dark\)/)
+    expect(html).not.toMatch(/\.industry-row\s+\.pct\.pos/)
+    expect(html).not.toMatch(/\.industry-row\s+\.pct\.neg/)
+    expect(html).toMatch(
+      /\.industry-row\s+\.pct,\s*\.industry-row\s+\.contri,\s*\.industry-row\s+\.cum\s*\{[^}]*color:\s*var\(--ink\)/
+    )
+    expect(html).not.toMatch(/class="val cta"[^>]*data-print-bind="kpi-today-pnl"/)
+    expect(html).not.toMatch(/style="color:\s*var\(--cta\);"[^>]*data-print-bind="stat-portfolio-return"/)
+  })
+
   describe('§3.6.E2 layout safety (Codex R0 / E1 VM verify push-back)', () => {
     it('locks the .ph header so left date + right page-num never shrink and the middle slot has ellipsis fallback', () => {
       // Anchor the outer slots so a long industry name in `.mid` cannot

@@ -260,9 +260,10 @@ function normalizeMeetingKind(raw) {
 /**
  * Sanitize one raw mention record, returning null if required fields are missing/invalid.
  * @param {any} raw
+ * @param {{ onDateRecomputed?: () => void }} [options]
  * @returns {MeetingMention | null}
  */
-export function normalizeMeetingMention(raw) {
+export function normalizeMeetingMention(raw, options = {}) {
   if (!raw || typeof raw !== 'object') return null
   const code = String(raw.code || '')
     .trim()
@@ -287,6 +288,7 @@ export function normalizeMeetingMention(raw) {
     })
     if (recomputedDate && recomputedDate !== storedMeetingDate) {
       meetingDate = recomputedDate
+      options?.onDateRecomputed?.()
     }
   }
   const link = String(raw.link || '').trim()
@@ -310,16 +312,26 @@ export function normalizeMeetingMention(raw) {
 /**
  * Read sanitized `meetingMentions` from a snapshot (empty array when absent).
  * @param {any} snapshot
+ * @param {{ recomputedCount?: number } | null} [statsOut]
  * @returns {MeetingMention[]}
  */
-export function readMeetingMentions(snapshot) {
-  if (!Array.isArray(snapshot?.meetingMentions)) return []
+export function readMeetingMentions(snapshot, statsOut = null) {
+  if (!Array.isArray(snapshot?.meetingMentions)) {
+    if (statsOut) statsOut.recomputedCount = 0
+    return []
+  }
+  let recomputedCount = 0
   /** @type {MeetingMention[]} */
   const list = []
   for (const raw of snapshot.meetingMentions) {
-    const normalized = normalizeMeetingMention(raw)
+    const normalized = normalizeMeetingMention(raw, {
+      onDateRecomputed: () => {
+        recomputedCount += 1
+      },
+    })
     if (normalized) list.push(normalized)
   }
+  if (statsOut) statsOut.recomputedCount = recomputedCount
   return list
 }
 

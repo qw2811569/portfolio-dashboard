@@ -245,7 +245,8 @@ export async function collectDailyMeetingEvents(
   const todayKey = formatDateForFinMind(today)
   const hasMentions = hasPersistedMeetingMentions(previousSnapshot)
   const nextCursorByCode = hasMentions ? readMeetingNewsCursorByCode(previousSnapshot) : {}
-  const previousMentions = hasMentions ? readMeetingMentions(previousSnapshot) : []
+  const readStats = { recomputedCount: 0 }
+  const previousMentions = hasMentions ? readMeetingMentions(previousSnapshot, readStats) : []
 
   if (stats) {
     stats.attempted = stockCodes.length
@@ -253,6 +254,7 @@ export async function collectDailyMeetingEvents(
     stats.maintenance = 0
     stats.resumeAt = null
     stats.requests = 0
+    stats.recomputedCount = readStats.recomputedCount
   }
 
   if (stockCodes.length === 0) {
@@ -266,6 +268,7 @@ export async function collectDailyMeetingEvents(
       mentions: retainedMentions,
       freshCount: 0,
       carriedForwardCount: carried.length,
+      recomputedCount: readStats.recomputedCount,
       cursorByCode: nextCursorByCode,
     }
   }
@@ -349,6 +352,7 @@ export async function collectDailyMeetingEvents(
     mentions: retainedMentions,
     freshCount: freshEvents.length,
     carriedForwardCount,
+    recomputedCount: readStats.recomputedCount,
     cursorByCode: nextCursorByCode,
   }
 }
@@ -639,6 +643,7 @@ export async function runDailyEventsJob(options = {}) {
           fixedCount: fixedEvents.length,
           finmindCount: meetingResult.freshCount,
           finmindCarriedCount: meetingResult.carriedForwardCount,
+          meetingDateRecomputedCount: meetingResult.recomputedCount,
           geminiCount: geminiEvents.length,
           total: events.length,
         },

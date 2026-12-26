@@ -2050,4 +2050,73 @@ describe('E7 daily 16:10 meeting event persistence', () => {
     expect(resolveFresh('2026-12-31T16:30:00Z', '台積電今年7月30日法說會')).toBe('2027-07-30')
     expect(resolveFresh('2026-12-31T16:30:00Z', '台積電去年12月29日法說會')).toBe('2026-12-29')
   })
+
+  it('PD-84 R1-3: records meetingDateRecomputedCount in daily collection stats without company details', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const runToday = new Date('2027-02-01T16:10:00+08:00')
+    vi.setSystemTime(runToday)
+    const previousSnapshot = {
+      generatedAt: '2027-01-31T08:10:00.000Z',
+      stockCodes: ['2330', '2454'],
+      meetingNewsCursorByCode: { 2330: '2027-01-31', 2454: '2027-01-31' },
+      meetingMentions: [
+        {
+          code: '2330',
+          kind: 'conference',
+          meetingDate: '2027-07-30',
+          newsAt: '2026-12-30 10:00:00',
+          title: '台積電7月30日法說會',
+          link: 'https://example.com/fix-1',
+        },
+        {
+          code: '2330',
+          kind: 'conference',
+          meetingDate: '2027-07-30',
+          newsAt: '2026-12-30 11:00:00',
+          title: '台積電2026年第二季 7月30日法說會',
+          link: 'https://example.com/fix-2',
+        },
+        {
+          code: '2454',
+          kind: 'conference',
+          meetingDate: '2027-07-30',
+          newsAt: '2026-12-30 10:00:00',
+          title: '聯發科2027/7月30日法說會',
+          link: 'https://example.com/ok',
+        },
+      ],
+      events: [],
+      sourceStatus: { 'twse-ex-rights': { status: 'ok', count: 0 } },
+    }
+    queryFinMindDataset.mockResolvedValue([])
+
+    const run1 = await runDailyEventsJob({
+      stockCodes: ['2330', '2454'],
+      previousSnapshot,
+      today: runToday,
+      dataDir: tempDir,
+      blobToken: '',
+    })
+    expect(run1.status).toBe(200)
+    expect(run1.body.meetingDateRecomputedCount).toBe(2)
+
+    const stored1 = await readDailyEventsSnapshot()
+    expect(stored1.stats.meetingDateRecomputedCount).toBe(2)
+    expect(typeof stored1.stats.meetingDateRecomputedCount).toBe('number')
+    const statsText = JSON.stringify(stored1.stats)
+    for (const forbidden of ['2330', '2454', '台積電', '聯發科']) {
+      expect(statsText).not.toContain(forbidden)
+    }
+
+    const run2 = await runDailyEventsJob({
+      stockCodes: ['2330', '2454'],
+      today: runToday,
+      dataDir: tempDir,
+      blobToken: '',
+    })
+    expect(run2.status).toBe(200)
+    expect(run2.body.meetingDateRecomputedCount).toBe(0)
+    const stored2 = await readDailyEventsSnapshot()
+    expect(stored2.stats.meetingDateRecomputedCount).toBe(0)
+  })
 })

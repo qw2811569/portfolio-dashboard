@@ -1915,7 +1915,9 @@ describe('fixedMarketNote', () => {
     // Normal control: all 5 arrived and unchanged
     const allUnchanged = buildFixedMarketNote({
       ...baseInput,
-      chips: Object.fromEntries(fiveHoldings.map((h) => [h.code, { verdict: '觀察', reason: '平' }])),
+      chips: Object.fromEntries(
+        fiveHoldings.map((h) => [h.code, { verdict: '觀察', reason: '平' }])
+      ),
       previousChips: Object.fromEntries(
         fiveHoldings.map((h) => [h.code, { verdict: '觀察', reason: '平' }])
       ),

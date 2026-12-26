@@ -172,9 +172,7 @@ describe('N14 newsEventRetention', () => {
     })
     vi.stubGlobal('localStorage', storage2)
     Object.defineProperty(window, 'localStorage', { configurable: true, value: storage2 })
-    savePortfolioDataSync('me', 'news-events-v1', [
-      makeNews('old-keep-when-corrupt', '2026-11-01'),
-    ])
+    savePortfolioDataSync('me', 'news-events-v1', [makeNews('old-keep-when-corrupt', '2026-11-01')])
     expect(JSON.parse(storage2.getItem('pf-me-news-events-v1') || '[]').map((e) => e.id)).toEqual([
       'old-keep-when-corrupt',
     ])

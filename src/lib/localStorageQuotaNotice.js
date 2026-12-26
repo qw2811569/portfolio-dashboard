@@ -44,6 +44,7 @@ export function isQuotaExceededError(err) {
   const e = /** @type {{ name?: unknown, code?: unknown, message?: unknown }} */ (err)
   if (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED') return true
   if (e.code === 22 || e.code === 1014) return true
+  // safe-error-render: boolean quota classifier only; never renders raw error message
   return /quota/i.test(String(e.message || ''))
 }
 

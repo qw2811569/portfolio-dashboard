@@ -47,10 +47,7 @@ import {
   isQuotaExceededError,
   reportLocalStorageWriteFailure,
 } from './localStorageQuotaNotice.js'
-import {
-  pruneExpiredNewsEvents,
-  readProtectedNewsRefsFromStorage,
-} from './newsEventRetention.js'
+import { pruneExpiredNewsEvents, readProtectedNewsRefsFromStorage } from './newsEventRetention.js'
 import { projectStoredPortfolioTargetDates, validationError } from './portfolioReadings.js'
 import {
   hasStoredHoldingsKey,
@@ -201,7 +198,10 @@ function prunePortfolioNewsEventsIfSafe(pid, events) {
   if (!Array.isArray(events) || events.length === 0) {
     return { events, prunedCount: 0 }
   }
-  const refs = readProtectedNewsRefsFromStorage(pid, typeof localStorage === 'undefined' ? null : localStorage)
+  const refs = readProtectedNewsRefsFromStorage(
+    pid,
+    typeof localStorage === 'undefined' ? null : localStorage
+  )
   if (!refs.ok) {
     return { events, prunedCount: 0 }
   }

@@ -1749,4 +1749,23 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
     expect(out.sources.twse.from).toBe('2026-08-01')
     expect(out.sources.twse.through).toBe('2026-08-10')
   })
+
+  it('CLI skips cleanly with exitCode 0 when resolved startDate is today (no window to backfill)', async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new Error('should not fetch')
+    })
+    const logs = []
+    const report = await runCollectExRightsCli([], {
+      now: new Date('2026-12-31T18:00:00+08:00'),
+      loadPortfolioHoldings: async () => [{ code: '2330', qty: 1000 }],
+      resolveStartDate: async () => ({ date: '2026-12-31', exact: true }),
+      fetchImpl,
+      logger: { log: (msg) => logs.push(String(msg)), error: (msg) => logs.push(String(msg)) },
+    })
+    expect(fetchImpl).toHaveBeenCalledTimes(0)
+    expect(report.wrote).toBe(false)
+    expect(report.exitCode).toBe(0)
+    expect(await readExRightsSnapshot()).toBeNull()
+    expect(logs.join('\n')).toContain('[collect-ex-rights] 起算日是今天，沒有要補的區間')
+  })
 })

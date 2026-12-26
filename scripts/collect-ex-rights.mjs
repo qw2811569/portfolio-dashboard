@@ -59,6 +59,16 @@ export async function runCollectExRightsCli(argv = [], deps = {}) {
     startDate = ISO_DATE_RE.test(String(ownerStart || ''))
       ? shiftCalendarDay(String(ownerStart), 1)
       : shiftCalendarDay(endDate, -10)
+    if (startDate > endDate) {
+      logger.log(`[${JOB}] 起算日是今天，沒有要補的區間`)
+      return {
+        skipped: true,
+        wrote: false,
+        exitCode: 0,
+        counts: { twse: 0, tpex: 0 },
+        sources: { twse: { ok: true }, tpex: { ok: true } },
+      }
+    }
   }
 
   const result = await collectExRights({
@@ -83,13 +93,14 @@ export async function runCollectExRightsCli(argv = [], deps = {}) {
   logger.log(
     `[${JOB}] tpex ok=${result.sources.tpex.ok} count=${result.counts.tpex} through=${formatDateWithWeekday(result.sources.tpex.through)}`
   )
-  return result
+  const exitCode = result.sources.twse.ok && result.sources.tpex.ok ? 0 : 1
+  return { ...result, exitCode }
 }
 
 if (isMainModule(import.meta.url)) {
   runCollectExRightsCli(process.argv.slice(2))
     .then((result) => {
-      process.exit(result.sources.twse.ok && result.sources.tpex.ok ? 0 : 1)
+      process.exit(result.exitCode)
     })
     .catch((error) => {
       console.error(`[${JOB}] fatal:`, String(error?.message || error))

@@ -20,6 +20,7 @@
   'use strict'
 
   var BLANK_COPY = '今日分析未完成 · 請從持倉看板重新進入 PDF 輸出流程，等資料齊全後再輸出'
+  var EXPIRED_COPY = '這個列印頁過期了，回收盤分析再按一次輸出 PDF'
   var ROLL_CALL_PLACEHOLDER = '—'
   var ROLL_CALL_GROUP_ROW_CAP = 5
   var ROLL_CALL_GROUPS = [
@@ -110,13 +111,47 @@
     return Boolean(payload && typeof payload === 'object' && payload.schemaVersion === 1)
   }
 
-  function renderBlankState() {
+  function resolveSafeReturnUrl(payload) {
+    var candidate =
+      payload && typeof payload.returnUrl === 'string' ? payload.returnUrl.trim() : ''
+    if (candidate && candidate.charAt(0) === '/' && candidate.charAt(1) !== '/') {
+      return candidate
+    }
+    var portfolioId =
+      payload && typeof payload.portfolioId === 'string' ? payload.portfolioId.trim() : ''
+    if (portfolioId) {
+      return '/portfolio/' + encodeURIComponent(portfolioId) + '/daily'
+    }
+    try {
+      if (typeof document !== 'undefined' && document.referrer && typeof window !== 'undefined') {
+        var refUrl = new URL(document.referrer, window.location.origin)
+        if (
+          refUrl.origin === window.location.origin &&
+          (/^\/portfolio\/[^/]+\/daily/.test(refUrl.pathname) || /^\/daily/.test(refUrl.pathname))
+        ) {
+          return refUrl.pathname + refUrl.search
+        }
+      }
+    } catch (e) {
+      /* ignore malformed referrer */
+    }
+    return '/portfolio/me/daily'
+  }
+
+  function renderBlankState(message, payload) {
     if (!document.body) return
     document.body.className = ''
     document.body.innerHTML = ''
     var blank = document.createElement('div')
     blank.className = 'daily-print-blank'
-    blank.textContent = BLANK_COPY
+    var text = document.createElement('span')
+    text.textContent = message || BLANK_COPY
+    blank.appendChild(text)
+    var link = document.createElement('a')
+    link.className = 'daily-print-back-link'
+    link.href = resolveSafeReturnUrl(payload)
+    link.textContent = '回收盤分析'
+    blank.appendChild(link)
     document.body.appendChild(blank)
   }
 
@@ -303,6 +338,14 @@
     return parts.length > 0 ? '（' + parts.join('、') + '）' : ''
   }
 
+  function countUnpricedHoldings(payload) {
+    var summary = payload.changeSummary || {}
+    var counted =
+      (summary.positiveCount || 0) + (summary.negativeCount || 0) + (summary.flatCount || 0)
+    var total = typeof payload.holdingsCount === 'number' ? payload.holdingsCount : 0
+    return Math.max(0, total - counted)
+  }
+
   function bindKpis(payload) {
     setAllText('kpi-today-pnl', fmtSignedMoney(payload.totalTodayPnl))
     setAllText('kpi-today-pnl-sub', buildKpiTodayPnlSub(payload))
@@ -331,21 +374,27 @@
       setAllText('kpi-top-contrib-code', '--')
       setAllText('kpi-top-contrib-sub', '今日無顯著貢獻者')
     }
+    var isFixed = payload && payload.reportFormat === 'fixed'
     setAllText('kpi-total-val', fmtMoney(payload.totalVal))
+    setAllText('kpi-total-val-note', payload.fixedMarketValueNote || '')
+    setAllText('p2-stats-footnote', payload.fixedStatsFootnote || '')
     var summary = payload.changeSummary || {}
     var omissionSuffix = formatOmissionSuffix(payload, '少算 ')
-    setAllText(
-      'kpi-total-val-sub',
+    var unpriced = countUnpricedHoldings(payload)
+    var subText =
       payload.holdingsCount +
-        ' 檔 · ' +
-        (summary.positiveCount || 0) +
-        ' 漲 ' +
-        (summary.negativeCount || 0) +
-        ' 跌 ' +
-        (summary.flatCount || 0) +
-        ' 持平' +
-        omissionSuffix
-    )
+      ' 檔 · ' +
+      (summary.positiveCount || 0) +
+      ' 漲 ' +
+      (summary.negativeCount || 0) +
+      ' 跌 ' +
+      (summary.flatCount || 0) +
+      ' 持平' +
+      (omissionSuffix || (unpriced > 0 ? '（' + unpriced + ' 檔無報價）' : ''))
+    if (!isFixed && payload.totalVal == null) {
+      subText += ' · 這份報告沒有存當天市值'
+    }
+    setAllText('kpi-total-val-sub', subText)
   }
 
   function bindStatBlocks(payload) {
@@ -354,6 +403,9 @@
       var topOmissionSuffix = formatOmissionSuffix(payload, '未含 ')
       setAllText('stat-top-concentration', fmtPct(top.weightPct, 0))
       setAllText('stat-top-concentration-sub', top.name + ' 一檔' + topOmissionSuffix)
+    } else if (payload.partialQuotes || (payload.missingPriceCount || 0) > 0) {
+      setAllText('stat-top-concentration', '--')
+      setAllText('stat-top-concentration-sub', '部分持股無報價，不計算最大一檔占比')
     } else {
       setAllText('stat-top-concentration', '--')
       setAllText('stat-top-concentration-sub', '尚無持倉')
@@ -361,6 +413,7 @@
     setAllText('stat-holdings-count', '' + payload.holdingsCount)
     setAllText('stat-portfolio-return', fmtSignedPct(payload.portfolioReturnPct, 2))
     var summary = payload.changeSummary || {}
+    var unpriced = countUnpricedHoldings(payload)
     setAllText(
       'stat-change-counts',
       (summary.positiveCount || 0) +
@@ -368,17 +421,39 @@
         (summary.negativeCount || 0) +
         ' 跌 / ' +
         (summary.flatCount || 0) +
-        ' 持平'
+        ' 持平' +
+        (unpriced > 0 ? ' / ' + unpriced + ' 檔無報價' : '')
     )
+  }
+
+  function resolveDisplayStageLabel(payload) {
+    var stageLabel = payload.analysisStageLabel || ''
+    if (payload.isQuickPdf && stageLabel) return stageLabel + ' · 快版'
+    if (payload.analysisStage === 't0-preliminary') return '收盤版（籌碼還沒確認）'
+    if (payload.analysisStage === 't1-confirmed') return '確認版'
+    return stageLabel
+  }
+
+  function resolveTitleStageWord(payload) {
+    if (payload.analysisStage === 't0-preliminary') return '收盤版'
+    if (payload.analysisStage === 't1-confirmed') return '確認版'
+    return payload.analysisStageLabel || ''
   }
 
   function bindPortfolioMeta(payload) {
     setAllText('portfolio-name', payload.portfolioName || '我的組合')
-    var stageLabel = payload.analysisStageLabel || ''
-    setAllText(
-      'analysis-stage-label',
-      payload.isQuickPdf && stageLabel ? stageLabel + ' · 快版' : stageLabel
-    )
+    setAllText('analysis-stage-label', resolveDisplayStageLabel(payload))
+    var backBtn = document.getElementById('btn-back')
+    if (backBtn) backBtn.setAttribute('href', resolveSafeReturnUrl(payload))
+    var parsed = parseReportDate(payload.reportDate)
+    if (parsed) {
+      var pad = function (v) {
+        return v < 10 ? '0' + v : '' + v
+      }
+      var iso = parsed.year + '-' + pad(parsed.month) + '-' + pad(parsed.day)
+      var stageWord = resolveTitleStageWord(payload)
+      document.title = stageWord ? '收盤分析 ' + iso + ' ' + stageWord : '收盤分析 ' + iso
+    }
   }
 
   function themeHoldingMagnitude(row) {
@@ -437,7 +512,7 @@
     )
   }
 
-  function appendThemeHoldingCard(container, row) {
+  function appendThemeHoldingCard(container, row, hideCumulative) {
     var card = document.createElement('div')
     card.className = 'stock-card theme-holding-card'
     var contri = document.createElement('div')
@@ -452,8 +527,11 @@
     name.appendChild(document.createTextNode(String(row?.name || row?.code || '未命名持倉')))
     var meta = document.createElement('div')
     meta.className = 'meta'
+    var cumVal = toRollCallNumber(row?.cumulativePnl)
     meta.textContent =
-      '累積 ' + fmtRollCallMoney(row?.cumulativePnl) + ' · 今日 ' + fmtRollCallPct(row?.changePct)
+      hideCumulative || cumVal == null
+        ? '今日 ' + fmtRollCallPct(row?.changePct)
+        : '累積 ' + fmtRollCallMoney(cumVal) + ' · 今日 ' + fmtRollCallPct(row?.changePct)
     card.appendChild(contri)
     card.appendChild(name)
     card.appendChild(meta)
@@ -467,7 +545,7 @@
     container.appendChild(card)
   }
 
-  function renderThemeSection(section, pageNumber) {
+  function renderThemeSection(section, pageNumber, isFixed) {
     var rank = pageNumber - 1
     var wrapper = document.createElement('div')
     wrapper.className = 'theme-section-card' + (section ? '' : ' is-empty')
@@ -495,7 +573,7 @@
       appendThemeEmptyCard(cards)
     } else {
       holdings.forEach(function (row) {
-        appendThemeHoldingCard(cards, row)
+        appendThemeHoldingCard(cards, row, isFixed)
       })
     }
 
@@ -561,6 +639,7 @@
   }
 
   function bindThemes(payload) {
+    var isFixed = Boolean(payload && payload.reportFormat === 'fixed')
     var containers = document.querySelectorAll('[data-print-list="theme-section"]')
     var sections = Array.isArray(payload.themeSections) ? payload.themeSections : []
     for (var rank = 0; rank < 3; rank += 1) {
@@ -573,7 +652,7 @@
       var container = containers[rank]
       if (!container) continue
       container.innerHTML = ''
-      container.appendChild(renderThemeSection(section, rank + 1))
+      container.appendChild(renderThemeSection(section, rank + 1, isFixed))
     }
   }
 
@@ -598,17 +677,35 @@
     return '今日逆風'
   }
 
+  function stripMarkdownForPrint(raw) {
+    return String(raw || '')
+      .split('\n')
+      .map(function (line) {
+        var trimmed = line.trim()
+        if (!trimmed || /^```/.test(trimmed)) return ''
+        return trimmed
+          .replace(/^#{1,6}\s+/, '')
+          .replace(/^>\s?/, '')
+          .replace(/^[-*]\s+/, '')
+          .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+          .replace(/(\*\*|__)(.+?)\1/g, '$2')
+          .replace(/`([^`]+)`/g, '$1')
+      })
+      .filter(Boolean)
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+  }
+
   /**
-   * v3 PR-G — §5 split into editor reflection / tomorrow preview /
+   * v3 PR-G — §5 split into editor reflection / biggest movers /
    * accountability log per user decision on UI-UX-SPEC realignment.
-   * Three independent slots replace the prior single「明日之問」
-   * lead/checks pair:
+   * Three independent slots:
    *
    *   - p8-editor-reflection  ← AI's narrative reflection (uses
    *     `payload.aiInsight` when present; falls back to a derived
    *     1-line summary).
-   *   - p8-checks-list        ← still 4 deterministic facts (existing
-   *     contract preserved; rendered under the「明日預告」 heading).
+   *   - p8-checks-list        ← 4 deterministic facts from today's biggest movers.
    *   - p8-accountability-summary ← real 7d / 30d accuracy from
    *     `analysisHistory`, with an honest accumulating state when no
    *     scored history exists yet.
@@ -632,11 +729,9 @@
             : '固定格式收盤分析（無 AI，無預測）。'
         editorEl.textContent = fixedSummary
       } else if (aiInsight) {
-        // First paragraph (or first 280 chars) of the AI insight as
-        // the editor reflection. Avoids rendering the full multi-page
-        // analysis here.
-        var firstPara = aiInsight.split(/\n{2,}/)[0]
-        var summary = firstPara.length > 280 ? firstPara.slice(0, 280).trim() + '…' : firstPara
+        // Strip heading/emphasis markers so raw markdown symbols never print.
+        var cleaned = stripMarkdownForPrint(aiInsight)
+        var summary = cleaned.length > 280 ? cleaned.slice(0, 280).trim() + '…' : cleaned
         editorEl.textContent = summary
       } else if (topContrib) {
         editorEl.textContent =
@@ -697,14 +792,14 @@
       }
     }
 
-    // B · 明日預告 (preserves existing p8-checks-list contract)
+    // B · 今天影響最大的幾檔 (preserves existing p8-checks-list contract)
     var listEl = document.querySelector('[data-print-list="p8-checks-list"]')
     if (!listEl) return
     listEl.innerHTML = ''
     var sorted = (Array.isArray(payload.changes) ? payload.changes : [])
       .slice()
       // SWEEP-45: a holding with no today move (todayPnl null/unknown — e.g. no 昨收 baseline) is NOT
-      // a 明日預告 contributor. Exclude it so pickP8Tag never tags an unknown as 貢獻最大/今日順風.
+      // a biggest-mover contributor. Exclude it so pickP8Tag never tags an unknown as 貢獻最大/今日順風.
       .filter(function (c) {
         return c && c.todayPnl != null && Number.isFinite(Number(c.todayPnl))
       })
@@ -852,7 +947,7 @@
     return visible
   }
 
-  function appendRollCallDataRow(group, data) {
+  function appendRollCallDataRow(group, data, omitCum) {
     var row = document.createElement('div')
     row.className = 'industry-row'
     var code = document.createElement('span')
@@ -868,9 +963,6 @@
     var contri = document.createElement('span')
     contri.className = toneClass('contri', data.todayPnl)
     contri.textContent = fmtRollCallMoney(data.todayPnl)
-    var cumulative = document.createElement('span')
-    cumulative.className = toneClass('cum', data.cumulativePnl)
-    cumulative.textContent = fmtRollCallMoney(data.cumulativePnl)
     var days = document.createElement('span')
     days.className = 'days'
     days.textContent =
@@ -879,12 +971,17 @@
     row.appendChild(name)
     row.appendChild(pct)
     row.appendChild(contri)
-    row.appendChild(cumulative)
+    if (!omitCum) {
+      var cumulative = document.createElement('span')
+      cumulative.className = toneClass('cum', data.cumulativePnl)
+      cumulative.textContent = fmtRollCallMoney(data.cumulativePnl)
+      row.appendChild(cumulative)
+    }
     row.appendChild(days)
     group.appendChild(row)
   }
 
-  function appendRollCallCollapseRow(group, hiddenCount) {
+  function appendRollCallCollapseRow(group, hiddenCount, omitCum) {
     var row = document.createElement('div')
     row.className = 'industry-row is-collapsed'
     var cells = [
@@ -892,9 +989,9 @@
       { className: 'name', text: '同組其餘持股' },
       { className: 'pct', text: ROLL_CALL_PLACEHOLDER },
       { className: 'contri', text: ROLL_CALL_PLACEHOLDER },
-      { className: 'cum', text: ROLL_CALL_PLACEHOLDER },
-      { className: 'days', text: ROLL_CALL_PLACEHOLDER },
     ]
+    if (!omitCum) cells.push({ className: 'cum', text: ROLL_CALL_PLACEHOLDER })
+    cells.push({ className: 'days', text: ROLL_CALL_PLACEHOLDER })
     cells.forEach(function (cell) {
       var span = document.createElement('span')
       span.className = cell.className
@@ -907,6 +1004,8 @@
   function renderRollCallTable(payload) {
     var container = document.querySelector('[data-print-list="roll-call-rows"]')
     if (!container) return
+    var omitCum = Boolean(payload && payload.reportFormat === 'fixed')
+    container.classList.toggle('is-no-cum', omitCum)
     var rows = normalizeRollCallRows(payload)
     container.innerHTML = '' // safe: we are about to write trusted, normalized text
     if (rows.length === 0) {
@@ -947,8 +1046,8 @@
       group.appendChild(header)
 
       displayRollCallRows(entry.rows, shouldCapRows).forEach(function (item) {
-        if (item.kind === 'collapse') appendRollCallCollapseRow(group, item.hiddenCount)
-        else appendRollCallDataRow(group, item.row)
+        if (item.kind === 'collapse') appendRollCallCollapseRow(group, item.hiddenCount, omitCum)
+        else appendRollCallDataRow(group, item.row, omitCum)
       })
       container.appendChild(group)
     })
@@ -997,9 +1096,207 @@
     }
   }
 
-  function renderDailyPrint(payload) {
-    if (!isPrintablePayload(payload) || isExpired(payload)) {
-      renderBlankState()
+  function isSafePrintHttpUrl(value) {
+    if (typeof value !== 'string') return false
+    var trimmed = value.trim()
+    if (!trimmed) return false
+    return /^https?:\/\//i.test(trimmed)
+  }
+
+  function appendFixedCellContent(td, cell) {
+    if (cell && typeof cell === 'object' && 'emphasis' in cell) {
+      var strong = document.createElement('strong')
+      strong.textContent = cell.emphasis == null ? '' : String(cell.emphasis)
+      td.appendChild(strong)
+      if (cell.text != null && String(cell.text).trim() !== '') {
+        td.appendChild(document.createTextNode(' ' + String(cell.text)))
+      }
+      return
+    }
+    td.textContent = cell == null ? '' : String(cell)
+  }
+
+  function bindP6FixedBody(payload) {
+    var host = document.querySelector('[data-print-bind="p6-fixed-body"]')
+    if (!host) return
+    host.innerHTML = ''
+    var page = host.closest ? host.closest('.page') : null
+    var statGrid = page ? page.querySelector('.stat-grid-2') : null
+    if (page) page.classList.remove('has-fixed-body')
+    if (statGrid) statGrid.classList.remove('is-fixed-compact')
+    if (!payload || payload.reportFormat !== 'fixed' || payload.viewMode === 'insider-compressed') {
+      return
+    }
+    var blocks = Array.isArray(payload.fixedBodyBlocks) ? payload.fixedBodyBlocks : []
+    var renderedAny = false
+    if (blocks.length > 0) {
+      blocks.forEach(function (block) {
+        if (!block || typeof block !== 'object') return
+        if (block.type === 'callout') {
+          var callout = document.createElement('div')
+          callout.className = 'p6-fixed-callout'
+          if (block.title) {
+            var cTitle = document.createElement('div')
+            cTitle.className = 'p6-fixed-callout-title'
+            cTitle.textContent = String(block.title)
+            callout.appendChild(cTitle)
+          }
+          if (block.text) {
+            var cText = document.createElement('p')
+            cText.className = 'p6-fixed-text'
+            cText.textContent = String(block.text)
+            callout.appendChild(cText)
+          }
+          host.appendChild(callout)
+          renderedAny = true
+          return
+        }
+        var section = document.createElement('section')
+        section.className = 'p6-fixed-section'
+        if (block.title) {
+          var h3 = document.createElement('h3')
+          h3.className = 'p6-fixed-heading'
+          h3.textContent = String(block.title)
+          section.appendChild(h3)
+        }
+        if (block.type === 'notice') {
+          var np = document.createElement('p')
+          np.className = 'p6-fixed-text'
+          np.textContent = String(block.text || '')
+          section.appendChild(np)
+        } else if (block.type === 'table') {
+          var cols = Array.isArray(block.columns) ? block.columns : []
+          var rows = Array.isArray(block.rows) ? block.rows : []
+          if (rows.length === 0) {
+            var ep = document.createElement('p')
+            ep.className = 'p6-fixed-text'
+            ep.textContent = String(block.emptyText || '沒有。')
+            section.appendChild(ep)
+          } else {
+            var table = document.createElement('table')
+            table.className = 'p6-fixed-table'
+            var thead = document.createElement('thead')
+            var htr = document.createElement('tr')
+            cols.forEach(function (col) {
+              var th = document.createElement('th')
+              var isRight = col && typeof col === 'object' && col.align === 'right'
+              if (isRight) th.className = 'is-right'
+              th.textContent =
+                typeof col === 'string'
+                  ? col
+                  : col && col.label != null
+                    ? String(col.label)
+                    : ''
+              htr.appendChild(th)
+            })
+            thead.appendChild(htr)
+            table.appendChild(thead)
+            var tbody = document.createElement('tbody')
+            rows.forEach(function (row) {
+              if (!Array.isArray(row)) return
+              var tr = document.createElement('tr')
+              row.forEach(function (cell, cellIdx) {
+                var td = document.createElement('td')
+                var col = cols[cellIdx]
+                if (col && typeof col === 'object' && col.align === 'right') {
+                  td.className = 'is-right'
+                }
+                appendFixedCellContent(td, cell)
+                tr.appendChild(td)
+              })
+              tbody.appendChild(tr)
+            })
+            table.appendChild(tbody)
+            section.appendChild(table)
+          }
+        } else if (block.type === 'links') {
+          var items = Array.isArray(block.items) ? block.items : []
+          if (items.length === 0) {
+            var lp = document.createElement('p')
+            lp.className = 'p6-fixed-text'
+            lp.textContent = String(block.emptyText || '沒有。')
+            section.appendChild(lp)
+          } else {
+            var ul = document.createElement('ul')
+            ul.className = 'p6-fixed-list'
+            items.forEach(function (item) {
+              if (!item || typeof item !== 'object') return
+              var li = document.createElement('li')
+              if (item.stockName) {
+                li.appendChild(document.createTextNode(String(item.stockName) + '：'))
+              }
+              var titleText = String(item.title || '')
+              if (isSafePrintHttpUrl(item.url)) {
+                var a = document.createElement('a')
+                a.className = 'p6-fixed-link'
+                a.href = String(item.url).trim()
+                a.textContent = titleText
+                li.appendChild(a)
+              } else {
+                li.appendChild(document.createTextNode(titleText))
+              }
+              if (item.source) {
+                var src = document.createElement('span')
+                src.className = 'p6-fixed-meta'
+                src.textContent = '（' + String(item.source) + '）'
+                li.appendChild(src)
+              }
+              if (item.dateMd) {
+                var dm = document.createElement('span')
+                dm.className = 'p6-fixed-meta'
+                dm.textContent = ' ' + String(item.dateMd)
+                li.appendChild(dm)
+              }
+              ul.appendChild(li)
+            })
+            section.appendChild(ul)
+          }
+        } else if (block.type === 'list') {
+          var listItems = Array.isArray(block.items) ? block.items : []
+          if (listItems.length === 0) {
+            var mp = document.createElement('p')
+            mp.className = 'p6-fixed-text'
+            mp.textContent = String(block.emptyText || '沒有。')
+            section.appendChild(mp)
+          } else {
+            var mul = document.createElement('ul')
+            mul.className = 'p6-fixed-list'
+            listItems.forEach(function (entry) {
+              var li = document.createElement('li')
+              li.textContent = String(entry)
+              mul.appendChild(li)
+            })
+            section.appendChild(mul)
+          }
+        }
+        host.appendChild(section)
+        renderedAny = true
+      })
+    } else if (typeof payload.plainText === 'string' && payload.plainText.trim().length > 0) {
+      var pre = document.createElement('pre')
+      pre.className = 'p6-fixed-plaintext'
+      pre.textContent = payload.plainText.trim()
+      host.appendChild(pre)
+      renderedAny = true
+    }
+    if (renderedAny) {
+      if (page) page.classList.add('has-fixed-body')
+      if (statGrid) statGrid.classList.add('is-fixed-compact')
+    }
+  }
+
+  function renderDailyPrint(payload, options) {
+    var loadState = options && options.loadState ? options.loadState : null
+    if (loadState === 'expired') {
+      renderBlankState(EXPIRED_COPY, payload)
+      return
+    }
+    if (!isPrintablePayload(payload)) {
+      renderBlankState(BLANK_COPY, payload)
+      return
+    }
+    if (isExpired(payload)) {
+      renderBlankState(EXPIRED_COPY, payload)
       return
     }
     var compressed = payload.viewMode === 'insider-compressed'
@@ -1011,6 +1308,7 @@
     bindHoldingsPriceIndex(payload)
     bindStatBlocks(payload)
     bindP2FixedBrief(payload)
+    bindP6FixedBody(payload)
     bindThemes(payload)
     bindP8(payload)
     renderRollCallTable(payload)

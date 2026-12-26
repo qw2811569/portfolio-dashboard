@@ -143,10 +143,12 @@
   /* ========== Toolbar (screen only) ========== */
   .toolbar {
     position: sticky; top: 0; z-index: 100;
-    display: flex; justify-content: space-between; align-items: center;
-    padding: 14px 32px;
     background: rgba(11,18,14,0.96); color: var(--bone-soft);
     backdrop-filter: blur(12px);
+    padding: 12px 32px;
+  }
+  .toolbar-row {
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
   }
   .toolbar .meta { font-size: 12px; letter-spacing: 0.06em; opacity: 0.7; }
   .toolbar .actions { display: flex; gap: 10px; align-items: center; }
@@ -158,15 +160,32 @@
     padding: 8px 16px; font-size: 11px; letter-spacing: 0.06em;
     border: 0; background: transparent; color: var(--bone-soft);
     cursor: pointer; font-family: inherit;
+    white-space: nowrap;
   }
   .toolbar .cover-toggle button.active { background: var(--cta); color: white; }
-  .toolbar > .actions > button {
-    padding: 8px 18px; border-radius: 999px; font-size: 12px;
+  .toolbar > .toolbar-row > .actions > button,
+  .toolbar-link {
+    min-height: 44px; padding: 0 18px; border-radius: 999px; font-size: 13px;
     border: 1px solid rgba(250,250,250,0.2); background: transparent; color: var(--bone-soft);
     cursor: pointer; font-family: inherit; letter-spacing: 0.05em;
+    display: inline-flex; align-items: center; justify-content: center;
+    text-decoration: none; white-space: nowrap; flex-shrink: 0;
   }
-  .toolbar > .actions > button.primary {
-    background: var(--cta); border-color: var(--cta);
+  .toolbar > .toolbar-row > .actions > button.primary {
+    background: var(--cta); border-color: var(--cta); font-weight: 700;
+  }
+  .toolbar-mobile-hint {
+    display: none;
+    margin-top: 8px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: rgba(250,250,247,0.86);
+  }
+  .print-viewport {
+    width: 100%;
+  }
+  .print-stage {
+    transform-origin: top left;
   }
 
   /* ========== Page base ========== */
@@ -222,6 +241,7 @@
   }
   .cover-c .top-rules::before, .cover-c .top-rules::after {
     content: ''; display: block; height: 1px; background: var(--ink);
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
   }
   .cover-c .top-rules::after { margin-top: 4px; }
   .cover-c .masthead {
@@ -235,6 +255,7 @@
   .cover-c .spine {
     position: absolute; top: 130px; left: 56px;
     width: 56px; height: 580px; background: var(--ink); color: white;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
     display: flex; flex-direction: column; justify-content: space-between;
     align-items: center; padding: 24px 0;
   }
@@ -313,6 +334,7 @@
   }
   .cover-c .bot-rules::before, .cover-c .bot-rules::after {
     content: ''; display: block; height: 1px; background: var(--ink);
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
   }
   .cover-c .bot-rules::after { margin-top: 4px; }
   .cover-c .colophon {
@@ -468,6 +490,17 @@
     /* Keep long numeric runs inside the column. */
     overflow-wrap: anywhere;
   }
+  .p2-stage-tag {
+    margin-top: 6px;
+    font-family: 'DM Mono', monospace; font-size: 10px;
+    letter-spacing: 0.14em; color: var(--iron);
+  }
+  .p2-stats-footnote {
+    margin-top: 4mm;
+    font-family: 'Noto Serif TC', serif; font-size: 11px;
+    line-height: 1.5; color: var(--iron);
+  }
+  .p2-stats-footnote:empty { display: none; }
   .p2-hpi { margin-top: 5mm; font-size: 10px; line-height: 1.45; color: var(--ink-soft); }
   .p2-hpi .title { font-weight: 700; }
   .p2-hpi .comparison { margin-top: 1mm; }
@@ -494,6 +527,7 @@
   .card-row.three { grid-template-columns: repeat(3, 1fr); }
   .stock-card {
     background: var(--ink); color: white;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
     padding: 5mm; display: flex; flex-direction: column; gap: 3mm;
     min-height: 36mm;
   }
@@ -554,6 +588,7 @@
     font-family: 'Cormorant Garamond', serif; font-style: italic;
     font-size: 18px; line-height: 1.55; color: var(--ink);
     background: var(--bone-soft);
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
   }
   .theme-totals-strip {
     margin-top: 7mm;
@@ -631,6 +666,116 @@
     font-family: 'DM Mono', monospace; font-size: 10px; color: var(--iron);
   }
 
+  .stat-grid-2.is-fixed-compact {
+    margin-top: 5mm;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6mm;
+  }
+  .stat-grid-2.is-fixed-compact .stat-block {
+    padding-top: 3mm;
+  }
+  .stat-grid-2.is-fixed-compact .stat-block .val {
+    font-size: 26px;
+  }
+  .stat-grid-2.is-fixed-compact .stat-block .sub {
+    margin-top: 2mm;
+    font-size: 10px;
+  }
+  .page.has-fixed-body {
+    overflow: visible;
+    padding-bottom: 18mm;
+  }
+  .page.has-fixed-body .pf {
+    position: static;
+    margin-top: 8mm;
+  }
+  .p6-fixed-body {
+    margin-top: 6mm;
+    display: flex;
+    flex-direction: column;
+    gap: 4.5mm;
+  }
+  .p6-fixed-body:empty { display: none; }
+  .p6-fixed-section {
+    border-top: 1px solid rgba(11, 18, 14, 0.16);
+    padding-top: 3mm;
+    break-inside: avoid;
+  }
+  .p6-fixed-heading {
+    font-family: 'Noto Sans TC', sans-serif;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--ink);
+    margin-bottom: 2mm;
+  }
+  .p6-fixed-callout {
+    border-left: 3px solid var(--cta-soft);
+    background: var(--bone-soft);
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+    padding: 2.5mm 3.5mm;
+  }
+  .p6-fixed-callout-title {
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--ink);
+    margin-bottom: 1mm;
+  }
+  .p6-fixed-text {
+    font-family: 'Noto Serif TC', serif;
+    font-size: 10px;
+    line-height: 1.5;
+    color: var(--ink-soft);
+  }
+  .p6-fixed-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 9.5px;
+    line-height: 1.35;
+  }
+  .p6-fixed-table th {
+    text-align: left;
+    font-weight: 700;
+    color: var(--iron);
+    background: var(--bone-soft);
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+    padding: 1.4mm 1.8mm;
+    border-bottom: 1px solid var(--ink);
+  }
+  .p6-fixed-table td {
+    padding: 1.4mm 1.8mm;
+    border-bottom: 1px solid var(--bone-deep);
+    color: var(--ink);
+    vertical-align: top;
+  }
+  .p6-fixed-table .is-right {
+    text-align: right;
+    font-family: 'DM Mono', monospace;
+    white-space: nowrap;
+  }
+  .p6-fixed-list {
+    padding-left: 16px;
+    font-family: 'Noto Serif TC', serif;
+    font-size: 9.5px;
+    line-height: 1.5;
+    color: var(--ink);
+  }
+  .p6-fixed-list li + li { margin-top: 1mm; }
+  .p6-fixed-link {
+    color: var(--ink);
+    text-decoration: underline;
+  }
+  .p6-fixed-meta {
+    color: var(--iron);
+    font-size: 9px;
+  }
+  .p6-fixed-plaintext {
+    white-space: pre-wrap;
+    font-family: 'Noto Serif TC', serif;
+    font-size: 9.5px;
+    line-height: 1.55;
+    color: var(--ink-soft);
+  }
+
   /* ========== P7 群像成績單 ========== */
   .industry-group { margin-top: 4mm; }
   .industry-header {
@@ -670,6 +815,9 @@
   .industry-row .pct.neg, .industry-row .contri.neg, .industry-row .cum.neg { color: var(--neg); }
   .industry-row .days { color: var(--iron); }
   .industry-row.is-collapsed { color: var(--iron); font-style: italic; }
+  .is-no-cum .industry-row {
+    grid-template-columns: 44px minmax(0, 1fr) 56px 72px 44px;
+  }
 
   /* ========== P8 closing ========== */
   .p8-question {
@@ -744,9 +892,31 @@
 
   /* ========== Print ========== */
   @page { size: A4; margin: 0; }
+  @media screen {
+    html, body { overflow-x: clip; }
+  }
+  @media screen and (max-width: 820px) {
+    .toolbar { padding: 10px 14px; }
+    .toolbar-row { flex-direction: column; align-items: stretch; gap: 8px; }
+    .toolbar .meta { font-size: 11px; }
+    .toolbar .cover-toggle { display: none; }
+    .toolbar .actions { width: 100%; justify-content: space-between; gap: 8px; }
+    .toolbar > .toolbar-row > .actions > button.primary { flex: 1 1 auto; }
+    .toolbar-mobile-hint { display: block; }
+    .print-viewport { overflow: hidden; }
+    .print-stage { width: 210mm; }
+    .page { margin: 12px 0; }
+  }
   @media print {
     html, body { background: white; }
-    .toolbar { display: none !important; }
+    .toolbar, .toolbar-mobile-hint { display: none !important; }
+    .print-viewport, .print-stage {
+      transform: none !important;
+      width: auto !important;
+      height: auto !important;
+      padding: 0 !important;
+      overflow: visible !important;
+    }
     .page {
       margin: 0; box-shadow: none;
       width: 210mm; min-height: 297mm;
@@ -782,8 +952,11 @@
 	  }
 	  .daily-print-blank {
     min-height: 100vh;
-    display: grid;
-    place-items: center;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    align-items: center;
+    justify-content: center;
     padding: 24px;
     box-sizing: border-box;
     font-family: 'Noto Sans TC', system-ui, sans-serif;
@@ -793,28 +966,47 @@
     background: var(--bone);
     text-align: center;
   }
+  .daily-print-back-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding: 0 22px;
+    border-radius: 999px;
+    background: var(--ink);
+    color: var(--bone-soft);
+    text-decoration: none;
+    font-size: 14px;
+    font-weight: 600;
+  }
 </style>
 </head>
 <body>
 
 <div class="toolbar">
-  <div class="meta" data-print-bind="cover-toolbar-meta">收盤分析 · 2025.04.28（一）</div>
-  <div class="actions">
-    <div class="cover-toggle" role="tablist" aria-label="封面樣式">
-      <button id="btn-c" class="active" onclick="setCover('c')">C 版 · 書脊</button>
-      <button id="btn-d" onclick="setCover('d')">D 版 · 大字</button>
+  <div class="toolbar-row">
+    <div class="meta" data-print-bind="cover-toolbar-meta">收盤分析 · 2025.04.28（一）</div>
+    <div class="actions">
+      <div class="cover-toggle" role="tablist" aria-label="封面樣式">
+        <button id="btn-c" class="active" onclick="setCover('c')">C 版 · 書脊</button>
+        <button id="btn-d" onclick="setCover('d')">D 版 · 大字</button>
+      </div>
+      <a id="btn-back" class="toolbar-link" href="/portfolio/me/daily">回收盤分析</a>
+      <button id="btn-print" class="primary" onclick="window.print()" disabled aria-busy="true">字型載入中…</button>
     </div>
-    <button onclick="window.close()">關閉</button>
-    <button id="btn-print" class="primary" onclick="window.print()" disabled aria-busy="true">字型載入中…</button>
   </div>
+  <p class="toolbar-mobile-hint" data-testid="print-mobile-hint">沒有跳出列印？用瀏覽器的分享 → 列印。在 LINE 裡打開的，請先用 Safari 或 Chrome 打開持倉看板，再按一次輸出 PDF。</p>
 </div>
+
+<div class="print-viewport" id="pages-viewport">
+<div class="print-stage" id="pages-stage">
 
 <!-- ===== P1 · COVER C — 黑色窄高條書脊 ===== -->
 <div class="page cover-c" id="cover-c">
   <div class="top-rules"></div>
   <div class="masthead">
     <span>順 · Shun</span>
-    <span></span>
+    <span data-print-bind="analysis-stage-label"></span>
   </div>
 
   <div class="spine">
@@ -838,7 +1030,7 @@
     <div class="toc-item"><span class="sec">§2</span><span>主題策展 · Three currents</span><span class="pn">03</span></div>
     <div class="toc-item"><span class="sec">§3</span><span>持有狀態 · The shape of holding</span><span class="pn">06</span></div>
     <div class="toc-item"><span class="sec">§4</span><span>群像成績 · The roll call</span><span class="pn">07</span></div>
-    <div class="toc-item"><span class="sec">§5</span><span>編輯反思 · 明日預告 · 課責記錄</span><span class="pn">08</span></div>
+    <div class="toc-item"><span class="sec">§5</span><span>編輯反思 · 今天影響最大的幾檔 · 課責記錄</span><span class="pn">08</span></div>
   </div>
 
   <div class="bot-rules"></div>
@@ -852,7 +1044,7 @@
 <div class="page cover-d hidden" id="cover-d">
   <div class="masthead">
     <span>順 · Shun</span>
-    <span></span>
+    <span data-print-bind="analysis-stage-label"></span>
   </div>
 
   <div class="ym" data-print-bind="cover-ym">--</div>
@@ -869,7 +1061,7 @@
     <div class="toc-item"><span class="sec">§2</span><span>主題策展</span><span class="pn">03</span></div>
     <div class="toc-item"><span class="sec">§3</span><span>持有狀態</span><span class="pn">06</span></div>
     <div class="toc-item"><span class="sec">§4</span><span>群像成績</span><span class="pn">07</span></div>
-    <div class="toc-item"><span class="sec">§5</span><span>編輯反思 · 明日預告 · 課責記錄</span><span class="pn">08</span></div>
+    <div class="toc-item"><span class="sec">§5</span><span>編輯反思 · 今天影響最大的幾檔 · 課責記錄</span><span class="pn">08</span></div>
   </div>
 
   <div class="for-you">
@@ -893,6 +1085,7 @@
   <div style="margin-top: 14mm;">
     <div class="section-num">§ 1</div>
     <h2 class="section-title">今天的三個數字</h2>
+    <div class="p2-stage-tag" data-print-bind="analysis-stage-label"></div>
   </div>
 
   <div class="p2-hero">
@@ -909,9 +1102,11 @@
     <div class="kpi">
       <div class="lbl">總部位</div>
       <div class="val" data-print-bind="kpi-total-val">--</div>
+      <div class="sub" data-print-bind="kpi-total-val-note"></div>
       <div class="sub" data-print-bind="kpi-total-val-sub">--</div>
     </div>
   </div>
+  <p class="p2-stats-footnote" data-print-bind="p2-stats-footnote"></p>
 
   <div class="p2-hpi">
     <div class="title" data-print-bind="hpi-title"></div>
@@ -1017,6 +1212,8 @@
     </div>
   </div>
 
+  <div class="p6-fixed-body compressed-hide" data-print-bind="p6-fixed-body"></div>
+
   <div class="pf">
     <span>順 · Shun</span>
     <span class="mid">a quiet daily</span>
@@ -1049,32 +1246,29 @@
   </div>
 </div>
 
-<!-- ===== P8 · §5 編輯反思 + 明日預告 + 課責記錄 + 封底 ===== -->
-<!-- v3 UI-UX-SPEC §4 user decision: P8 splits into three named blocks
-     instead of the prior single「明日之問」 surface. Editorial
-     reflection sets context, tomorrow preview lists what to watch,
-     accountability log records past hits/misses so the AI is held to
-     account. -->
+<!-- ===== P8 · §5 編輯反思 + 今天影響最大的幾檔 + 課責記錄 + 封底 ===== -->
+<!-- v3 UI-UX-SPEC §4 user decision: P8 splits into three named blocks.
+     PD-80 renamed the middle block to match the actual daily movers list. -->
 <div class="page is-content">
   <div class="ph">
     <span data-print-bind="page-header-date">28 · IV · MMXXV</span>
-    <span class="mid" data-print-bind="p8-page-header">§ 5 · editor's note for tomorrow</span>
+    <span class="mid" data-print-bind="p8-page-header">§ 5 · editor's note &amp; top movers</span>
     <span>p. 08</span>
   </div>
 
   <div style="margin-top: 12mm;">
     <div class="section-num">§ 5</div>
-    <h2 class="section-title">編輯反思 · <em>明日預告</em> · 課責記錄。</h2>
-    <div class="section-zh-en">Editor's note · Tomorrow preview · Accountability log.</div>
+    <h2 class="section-title">編輯反思 · <em>今天影響最大的幾檔</em> · 課責記錄。</h2>
+    <div class="section-zh-en">Editor's note · Today's biggest movers · Accountability log.</div>
   </div>
 
   <!-- A · 編輯反思 (was the p8-question lead) -->
   <div class="p8-editor compressed-hide" data-print-bind="p8-editor-reflection"></div>
 
-  <!-- B · 明日預告 (re-purposes p8-checks-list shape) -->
+  <!-- B · 今天影響最大的幾檔 (re-purposes p8-checks-list shape) -->
   <div class="p8-tomorrow-heading compressed-hide">
-    <span>明日預告</span>
-    <span class="zh-en">Tomorrow preview</span>
+    <span>今天影響最大的幾檔</span>
+    <span class="zh-en">Today's biggest movers</span>
   </div>
   <div class="p8-checks compressed-hide" data-print-list="p8-checks-list"></div>
 
@@ -1098,6 +1292,9 @@
   </div>
 </div>
 
+</div><!-- /.print-stage -->
+</div><!-- /.print-viewport -->
+
 <script>
 function setCover(which) {
   const cover = which === 'd' || which === 'c' ? which : 'c';
@@ -1117,6 +1314,7 @@ function setCover(which) {
     bc.classList.remove('active');
     bd.classList.add('active');
   }
+  if (typeof window.fitPagesToViewport === 'function') window.fitPagesToViewport();
   // Only UI-owned C/D values are durable; bad callers fall back to C for this paint.
   if (!shouldPersist) return;
   try {
@@ -1139,8 +1337,6 @@ function readInitialCoverChoice() {
   } catch (e) {
     /* ignore */
   }
-  const injectedCover = normalizeCoverChoice(window.__DAILY_PRINT_COVER__);
-  if (injectedCover) return injectedCover;
   try {
     return normalizeCoverChoice(localStorage.getItem('pf-shun-cover-v1'));
   } catch (e) {
@@ -1148,42 +1344,47 @@ function readInitialCoverChoice() {
   }
 }
 
-// restore explicit URL / VM-render choice first, then namespaced product preference.
+// restore explicit URL choice first, then namespaced product preference.
 const initialCoverChoice = readInitialCoverChoice();
 if (initialCoverChoice) setCover(initialCoverChoice);
 
-// v2 handoff §3.7 — load the normalized daily print payload from
-// localStorage on first paint. The DailyReportPanel button writes a
-// uuid-keyed entry under `pf-daily-print-payload-<id>` and opens
-// `/daily-report-print.html?payloadKey=<id>`. We hand the parsed object
-// to `window.__DAILY_PRINT_PAYLOAD__` (read by §3.6.B-C dynamic
-// renderers, not yet active). The key is removed read-once so the
-// payload never lingers; missing / corrupt / expired entries fall
-// through to the renderer blank state instead of the static mockup.
+// v2 handoff §3.7 (updated PD-80): load the normalized daily print payload from
+// localStorage and keep it until its 15-minute TTL expires so page reload and
+// mobile tab restore keep working. Missing / corrupt / expired entries when
+// `?payloadKey=` is present set loadState='expired'.
+window.__DAILY_PRINT_LOAD_STATE__ = 'no-key';
 (function loadDailyPrintPayload() {
   try {
     var params = new URLSearchParams(window.location.search);
     var key = params.get('payloadKey');
-    if (!key) return;
+    if (!key) {
+      window.__DAILY_PRINT_LOAD_STATE__ = 'no-key';
+      return;
+    }
     var storeKey = 'pf-daily-print-payload-' + key;
     var raw = localStorage.getItem(storeKey);
-    if (!raw) return;
+    if (!raw) {
+      window.__DAILY_PRINT_LOAD_STATE__ = 'expired';
+      return;
+    }
     var parsed = null;
     try {
       parsed = JSON.parse(raw);
     } catch (err) {
       localStorage.removeItem(storeKey);
+      window.__DAILY_PRINT_LOAD_STATE__ = 'expired';
       return;
     }
     var expiresAtMs = parsed && typeof parsed.expiresAtMs === 'number' ? parsed.expiresAtMs : 0;
     if (!parsed || expiresAtMs <= Date.now()) {
       localStorage.removeItem(storeKey);
+      window.__DAILY_PRINT_LOAD_STATE__ = 'expired';
       return;
     }
     window.__DAILY_PRINT_PAYLOAD__ = parsed;
-    localStorage.removeItem(storeKey);
+    window.__DAILY_PRINT_LOAD_STATE__ = 'loaded';
   } catch (err) {
-    /* localStorage disabled / quota — renderer will show blank state */
+    window.__DAILY_PRINT_LOAD_STATE__ = 'expired';
   }
 })();
 </script>
@@ -1192,20 +1393,69 @@ if (initialCoverChoice) setCover(initialCoverChoice);
 <script src="/daily-print-render.js"></script>
 
 <script>
-// §3.6.B bootstrap · always invoke renderer. `window.__DAILY_PRINT_PAYLOAD__`
-// is populated by the loader IIFE above when `?payloadKey=` is set; otherwise
-// the renderer replaces the static mockup with the incomplete-analysis blank.
+// §3.6.B bootstrap · always invoke renderer with explicit loadState so
+// missing `?payloadKey=` shows incomplete analysis while expired/corrupt keys
+// show the expired-link copy with a link back to the daily panel.
 if (typeof window.renderDailyPrint === 'function') {
   try {
-    if (window.__DAILY_PRINT_PAYLOAD__) {
-      window.renderDailyPrint(window.__DAILY_PRINT_PAYLOAD__);
-    } else {
-      window.renderDailyPrint(null);
-    }
+    window.renderDailyPrint(window.__DAILY_PRINT_PAYLOAD__ || null, {
+      loadState: window.__DAILY_PRINT_LOAD_STATE__,
+    });
   } catch (err) {
-    document.body.innerHTML = '<div class="daily-print-blank">今日分析未完成 · 請從持倉看板重新進入 PDF 輸出流程，等資料齊全後再輸出</div>';
+    document.body.innerHTML = '<div class="daily-print-blank"><span>今日分析未完成 · 請從持倉看板重新進入 PDF 輸出流程</span><a class="daily-print-back-link" href="/portfolio/me/daily">回收盤分析</a></div>';
   }
 }
+
+(function setupMobileViewportFit() {
+  var printing = false;
+  function clearStage() {
+    var viewport = document.getElementById('pages-viewport');
+    var stage = document.getElementById('pages-stage');
+    if (stage) {
+      stage.style.transform = '';
+      stage.style.width = '';
+    }
+    if (viewport) {
+      viewport.style.height = '';
+    }
+  }
+  function fitPagesToViewport() {
+    var viewport = document.getElementById('pages-viewport');
+    var stage = document.getElementById('pages-stage');
+    if (!viewport || !stage) return;
+    if (printing) {
+      clearStage();
+      return;
+    }
+    var visiblePage = stage.querySelector('.page:not(.hidden)');
+    if (!visiblePage) {
+      clearStage();
+      return;
+    }
+    var vw = document.documentElement.clientWidth || window.innerWidth || 0;
+    var pageWidth = visiblePage.offsetWidth || 794;
+    if (vw >= pageWidth || vw <= 0) {
+      clearStage();
+      return;
+    }
+    var scale = vw / pageWidth;
+    stage.style.width = pageWidth + 'px';
+    stage.style.transform = 'scale(' + scale + ')';
+    viewport.style.height = Math.ceil(stage.scrollHeight * scale + 24) + 'px';
+  }
+  window.fitPagesToViewport = fitPagesToViewport;
+  window.addEventListener('resize', fitPagesToViewport);
+  window.addEventListener('beforeprint', function () {
+    printing = true;
+    clearStage();
+  });
+  window.addEventListener('afterprint', function () {
+    printing = false;
+    fitPagesToViewport();
+  });
+  fitPagesToViewport();
+  setTimeout(fitPagesToViewport, 100);
+})();
 
 // Gate print button on `document.fonts.ready` (Codex Retro R1 #2). Prevents
 // the user pressing 列印 / 存為 PDF before self-hosted Latin display fonts

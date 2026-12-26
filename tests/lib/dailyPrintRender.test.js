@@ -188,7 +188,11 @@ describe('public/daily-print-render.js · §3.6.B renderer', () => {
 
     seedDomWithBlankLeakFixtures()
     renderDailyPrint({ ...SAMPLE_PAYLOAD, expiresAtMs: Date.now() - 1 })
-    expectBlankStateWithoutSampleLeakage()
+    expect(document.querySelector('.daily-print-blank')).not.toBeNull()
+    expect(document.body.textContent).toContain('這個列印頁過期了，回收盤分析再按一次輸出 PDF')
+    BLANK_FORBIDDEN_COPY.forEach((copy) => {
+      expect(document.body.textContent || '').not.toContain(copy)
+    })
   })
 
   it('binds every cover/header date surface from `reportDate` (Codex R0 #5)', () => {
@@ -1242,5 +1246,205 @@ describe('public/daily-print-render.js · §3.6.B renderer', () => {
       .querySelectorAll('[data-print-list="theme-section"]')[0]
       .querySelector('.theme-totals-strip').textContent
     expect(stripText).toContain('（少算 2 檔無報價、少算 1 檔股數讀不到）')
+  })
+})
+
+describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, legacy missing stats)', () => {
+  it('P-T4: renders quote coverage note and footnote and hides top-1 % on partial quotes', () => {
+    document.body.innerHTML = `
+      <span data-print-bind="kpi-today-pnl">--</span>
+      <span data-print-bind="kpi-today-pnl-sub">--</span>
+      <span data-print-bind="kpi-total-val">--</span>
+      <span data-print-bind="kpi-total-val-sub">--</span>
+      <span data-print-bind="kpi-total-val-note"></span>
+      <p data-print-bind="p2-stats-footnote"></p>
+      <span data-print-bind="stat-top-concentration">--</span>
+      <span data-print-bind="stat-top-concentration-sub">--</span>
+      <span data-print-bind="stat-holdings-count">--</span>
+      <span data-print-bind="stat-portfolio-return">--</span>
+      <span data-print-bind="stat-change-counts">--</span>
+    `
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      reportFormat: 'fixed',
+      totalVal: 100000,
+      holdingsCount: 2,
+      missingPriceCount: 1,
+      partialQuotes: true,
+      topHolding: null,
+      fixedMarketValueNote: '1/2 檔有報價',
+      fixedStatsFootnote: '三個數字不含 1 檔沒有 12/21 收盤價的持股。',
+      changeSummary: { positiveCount: 1, negativeCount: 0, flatCount: 0, alertCount: 0 },
+    })
+    expect(document.querySelector('[data-print-bind="kpi-total-val-note"]').textContent).toBe(
+      '1/2 檔有報價'
+    )
+    expect(document.querySelector('[data-print-bind="p2-stats-footnote"]').textContent).toBe(
+      '三個數字不含 1 檔沒有 12/21 收盤價的持股。'
+    )
+    expect(
+      document.querySelector('[data-print-bind="stat-top-concentration"]').textContent
+    ).not.toContain('%')
+    expect(document.querySelector('[data-print-bind="stat-change-counts"]').textContent).toContain(
+      '1 檔無報價'
+    )
+  })
+
+  it('P4: renders fixed closing body (movers, chips, news) in p6-fixed-body and suppresses in insider-compressed', () => {
+    document.body.innerHTML = `
+      <div class="page"><div class="stat-grid-2"></div><div data-print-bind="p6-fixed-body"></div></div>
+    `
+    const payload = {
+      ...SAMPLE_PAYLOAD,
+      reportFormat: 'fixed',
+      fixedBodyBlocks: [
+        {
+          id: 'top-movers',
+          type: 'table',
+          title: '影響最大的六檔',
+          columns: ['股票', '漲跌'],
+          rows: [['台積電', '+4.2%']],
+          emptyText: '沒有。',
+        },
+        {
+          id: 'news',
+          type: 'links',
+          title: '跟你持股有關的新聞',
+          items: [
+            {
+              code: '2330',
+              stockName: '台積電',
+              title: '法說會重點',
+              url: 'https://example.com/n',
+              source: '測試報',
+            },
+          ],
+          emptyText: '沒有。',
+        },
+      ],
+    }
+    renderDailyPrint(payload)
+    const body = document.querySelector('[data-print-bind="p6-fixed-body"]')
+    expect(body.textContent).toContain('影響最大的六檔')
+    expect(body.textContent).toContain('台積電')
+    expect(body.textContent).toContain('法說會重點')
+
+    renderDailyPrint({ ...payload, viewMode: 'insider-compressed' })
+    expect(body.textContent).toBe('')
+  })
+
+  it('P8: strips ## markdown heading from AI insight and discloses unquoted count in change summary', () => {
+    seedDomWithThemes()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      holdingsCount: 7,
+      aiInsight: '## 今日總結\n\n權值股領漲。',
+      changeSummary: { positiveCount: 2, negativeCount: 4, flatCount: 0, alertCount: 1 },
+    })
+    expect(
+      document.querySelector('[data-print-bind="p8-editor-reflection"]').textContent
+    ).not.toContain('##')
+    expect(document.querySelector('[data-print-bind="p8-editor-reflection"]').textContent).toContain(
+      '今日總結'
+    )
+    expect(document.querySelector('[data-print-bind="kpi-total-val-sub"]').textContent).toContain(
+      '1 檔無報價'
+    )
+    expect(document.querySelector('[data-print-bind="stat-change-counts"]').textContent).toContain(
+      '1 檔無報價'
+    )
+  })
+
+  it('sets document.title with date and stage and binds stage wording', () => {
+    seedDom()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      reportDate: '2026/12/23',
+      analysisStage: 't1-confirmed',
+      analysisStageLabel: '固定格式確認版',
+    })
+    expect(document.title).toBe('收盤分析 2026-12-23 確認版')
+    expect(document.querySelector('[data-print-bind="analysis-stage-label"]').textContent).toBe(
+      '確認版'
+    )
+
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      reportDate: '2026/12/23',
+      analysisStage: 't0-preliminary',
+      analysisStageLabel: '固定格式收盤版',
+    })
+    expect(document.title).toBe('收盤分析 2026-12-23 收盤版')
+    expect(document.querySelector('[data-print-bind="analysis-stage-label"]').textContent).toBe(
+      '收盤版（籌碼還沒確認）'
+    )
+  })
+
+  it('renders expired copy with back link for expired loadState or expired payload, and incomplete copy for missing', () => {
+    seedDom()
+    renderDailyPrint(null, { loadState: 'expired' })
+    expect(document.body.textContent).toContain('這個列印頁過期了，回收盤分析再按一次輸出 PDF')
+    expect(document.querySelector('a[href="/portfolio/me/daily"]')).not.toBeNull()
+
+    seedDom()
+    renderDailyPrint({ ...SAMPLE_PAYLOAD, expiresAtMs: Date.now() - 10 })
+    expect(document.body.textContent).toContain('這個列印頁過期了，回收盤分析再按一次輸出 PDF')
+    expect(document.body.textContent).not.toContain('今日分析未完成')
+
+    seedDom()
+    renderDailyPrint(null, { loadState: 'no-key' })
+    expect(document.body.textContent).toContain('今日分析未完成')
+  })
+
+  it('legacy AI report without stored market value displays missing market value notice', () => {
+    seedDom()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      reportFormat: undefined,
+      totalVal: null,
+    })
+    expect(document.querySelector('[data-print-bind="kpi-total-val-sub"]').textContent).toContain(
+      '這份報告沒有存當天市值'
+    )
+  })
+
+  it('omits cumulativePnl column in P7 and 累積 label in P3-P5 cards for fixed-format reports', () => {
+    seedDomWithThemes()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      reportFormat: 'fixed',
+      rollCallRows: [
+        {
+          code: '2330',
+          name: '台積電',
+          industry: '半導體',
+          industryGroup: 'ai_semi',
+          changePct: 4.2,
+          todayPnl: 4200,
+          cumulativePnl: null,
+        },
+      ],
+      themeSections: [
+        makeThemeSection('ai_semi', 'AI · 半導體', {
+          groupContribution: 4200,
+          groupReturnPct: 4.2,
+          holdings: [
+            {
+              code: '2330',
+              name: '台積電',
+              changePct: 4.2,
+              todayPnl: 4200,
+              cumulativePnl: null,
+            },
+          ],
+        }),
+      ],
+    })
+    const rollCall = document.querySelector('[data-print-list="roll-call-rows"]')
+    expect(rollCall.classList.contains('is-no-cum')).toBe(true)
+    expect(rollCall.querySelectorAll('.cum')).toHaveLength(0)
+    const themeMeta = document.querySelector('[data-print-list="theme-0-cards"] .stock-card .meta')
+    expect(themeMeta.textContent).toBe('今日 +4.20%')
+    expect(themeMeta.textContent).not.toContain('累積')
   })
 })

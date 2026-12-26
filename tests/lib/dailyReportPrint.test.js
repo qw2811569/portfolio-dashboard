@@ -139,10 +139,9 @@ describe('public/daily-report-print.html · v2 handoff §3.6.A skeleton', () => 
     }
   })
 
-  it('applies the VM-render injected cover selection before stored cover preference', () => {
+  it('restores stored D preference when no URL cover param is provided', () => {
     const dom = createPrintDomWithBootstrap(html, {
-      storedCover: 'c',
-      injectedCover: 'd',
+      storedCover: 'd',
     })
     try {
       expectActiveCoverD(dom.window)
@@ -184,11 +183,15 @@ describe('public/daily-report-print.html · v2 handoff §3.6.A skeleton', () => 
     })
   })
 
-  it('keeps the print stylesheet and toolbar contract intact', () => {
+  it('keeps the print stylesheet, mobile hint, exact print colors, and back-link toolbar contract', () => {
     expect(html).toMatch(/@page\s*\{[\s\S]*size:\s*A4;[\s\S]*margin:\s*0;/)
     expect(html).toMatch(/@media print \{/)
     expect(html).toContain('window.print()')
-    expect(html).toContain('window.close()')
+    expect(html).not.toContain('window.close()')
+    expect(html).toContain('id="btn-back"')
+    expect(html).toContain('回收盤分析')
+    expect(html).toContain('print-color-adjust: exact')
+    expect(html).toContain('在 LINE 裡打開的，請先用 Safari 或 Chrome 打開持倉看板，再按一次輸出 PDF。')
   })
 
   it('declares one real static weight per CJK @font-face (Codex R1 #1 — no broad ranges)', () => {
@@ -268,12 +271,10 @@ describe('public/daily-report-print.html · v2 handoff §3.6.A skeleton', () => 
     expect(html).toContain('btn.disabled = false')
   })
 
-  it('loads `/daily-print-render.js` and bootstraps `renderDailyPrint(payload)` (§3.6.B)', () => {
-    // Static file must include the renderer <script> tag and a
-    // bootstrap call that invokes `window.renderDailyPrint(payload)`
-    // once the loader IIFE has populated `window.__DAILY_PRINT_PAYLOAD__`.
+  it('loads `/daily-print-render.js` and bootstraps `renderDailyPrint(payload, { loadState })` (§3.6.B)', () => {
     expect(html).toContain('<script src="/daily-print-render.js"></script>')
-    expect(html).toMatch(/window\.renderDailyPrint\(window\.__DAILY_PRINT_PAYLOAD__\)/)
+    expect(html).toMatch(/window\.renderDailyPrint\(window\.__DAILY_PRINT_PAYLOAD__ \|\| null/)
+    expect(html).toContain('loadState: window.__DAILY_PRINT_LOAD_STATE__')
   })
 
   it('hides P3-P5 + P8 individual-stock blocks in compressed mode (Codex §3.6.B C2 R1 #1)', () => {
@@ -334,16 +335,45 @@ describe('public/daily-report-print.html · v2 handoff §3.6.A skeleton', () => 
     expect(html).toContain('.theme-pullquote')
   })
 
-  it('parses the §3.7 daily print payload from `?payloadKey=` and removes the key read-once', () => {
-    // Payload bridge contract: read `payloadKey` query param, lookup
-    // `pf-daily-print-payload-<key>` in localStorage, expose parsed object
-    // as `window.__DAILY_PRINT_PAYLOAD__`, then remove the storage key so
-    // the payload is read-once and does not linger in storage.
+  it('keeps the §3.7 daily print payload in localStorage until TTL expires and marks missing/expired keys', () => {
+    const validKey = 'reloadable-key-1'
+    const validPayload = {
+      schemaVersion: 1,
+      reportDate: '2026/12/23',
+      expiresAtMs: Date.now() + 10 * 60_000,
+    }
+    const dom = new JSDOM(html, {
+      runScripts: 'dangerously',
+      url: `http://127.0.0.1/daily-report-print.html?payloadKey=${validKey}`,
+      beforeParse(window) {
+        window.localStorage.setItem(
+          `pf-daily-print-payload-${validKey}`,
+          JSON.stringify(validPayload)
+        )
+      },
+    })
+    try {
+      expect(dom.window.__DAILY_PRINT_LOAD_STATE__).toBe('loaded')
+      expect(dom.window.__DAILY_PRINT_PAYLOAD__?.reportDate).toBe('2026/12/23')
+      // Retained for reload until 15-min TTL expires
+      expect(dom.window.localStorage.getItem(`pf-daily-print-payload-${validKey}`)).not.toBeNull()
+    } finally {
+      dom.window.close()
+    }
+
+    const missingDom = new JSDOM(html, {
+      runScripts: 'dangerously',
+      url: 'http://127.0.0.1/daily-report-print.html?payloadKey=missing-after-expiry',
+    })
+    try {
+      expect(missingDom.window.__DAILY_PRINT_LOAD_STATE__).toBe('expired')
+      expect(missingDom.window.__DAILY_PRINT_PAYLOAD__).toBeUndefined()
+    } finally {
+      missingDom.window.close()
+    }
+
     expect(html).toContain("params.get('payloadKey')")
     expect(html).toContain("'pf-daily-print-payload-' + key")
-    expect(html).toMatch(/window\.__DAILY_PRINT_PAYLOAD__\s*=\s*parsed/)
-    expect(html).toContain('localStorage.removeItem(storeKey)')
-    // expiresAtMs check — drops stale entries instead of rendering them
     expect(html).toMatch(/expiresAtMs\s*<=\s*Date\.now\(\)/)
   })
 

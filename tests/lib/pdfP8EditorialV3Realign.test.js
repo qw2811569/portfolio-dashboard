@@ -26,18 +26,22 @@ const PRINT_HTML = readFileSync(join(REPO_ROOT, 'public/daily-report-print.html'
 const RENDER_JS = readFileSync(join(REPO_ROOT, 'public/daily-print-render.js'), 'utf-8')
 
 describe('v3 PR-G · PDF P8 editor reflection / tomorrow preview / accountability', () => {
-  it('TOC entries name §5 as 編輯反思 + 明日預告 + 課責記錄 (was 明日之問)', () => {
-    expect(PRINT_HTML).toContain('編輯反思 · 明日預告 · 課責記錄')
+  it('TOC entries name §5 as 編輯反思 + 今天影響最大的幾檔 + 課責記錄 (PD-80 rename)', () => {
+    expect(PRINT_HTML).toContain('編輯反思 · 今天影響最大的幾檔 · 課責記錄')
     // Both TOC blocks (cover-c long form + cover-d short) updated.
-    const tocMatches = PRINT_HTML.match(/§5[\s\S]*?編輯反思 · 明日預告 · 課責記錄/g) || []
+    const tocMatches = PRINT_HTML.match(/§5[\s\S]*?編輯反思 · 今天影響最大的幾檔 · 課責記錄/g) || []
     expect(tocMatches.length).toBeGreaterThanOrEqual(2)
-    // The legacy「明日之問」 vocabulary must be gone from §5 entries.
+    // Legacy「明日之問」 and misleading「明日預告」 must be gone.
     expect(PRINT_HTML).not.toMatch(/§5[^§]*明日之問/)
+    expect(PRINT_HTML).not.toContain('明日預告')
+    expect(PRINT_HTML).not.toContain('Tomorrow preview')
   })
 
   it('P8 page wrapper carries the new section title + zh-en kicker', () => {
-    expect(PRINT_HTML).toContain('編輯反思 · <em>明日預告</em> · 課責記錄。')
-    expect(PRINT_HTML).toContain("Editor's note · Tomorrow preview · Accountability log.")
+    expect(PRINT_HTML).toContain('編輯反思 · <em>今天影響最大的幾檔</em> · 課責記錄。')
+    expect(PRINT_HTML).toContain("Editor's note · Today's biggest movers · Accountability log.")
+    expect(PRINT_HTML).toContain("Today's biggest movers")
+    expect(PRINT_HTML).toContain("editor's note &amp; top movers")
   })
 
   it('three new bind sites exist + the legacy p8-lead is gone', () => {

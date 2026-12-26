@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   HEADLINE_CANDIDATES,
@@ -358,6 +360,27 @@ describe('dashboardHeadlineEngine', () => {
       expect(headline).toContain(highlight)
       expect(headline).not.toMatch(/指數|市場|盤面|對比大盤/)
     }
+  })
+
+  it('registers every HEADLINE_CANDIDATES highlight in CANDIDATE_DIRECTION_BY_HIGHLIGHT', () => {
+    const source = readFileSync(
+      path.join(process.cwd(), 'src/lib/dashboardHeadlineEngine.js'),
+      'utf8'
+    )
+    const block = source.match(/const CANDIDATE_DIRECTION_BY_HIGHLIGHT = \{([\s\S]*?)\}/)?.[1]
+    expect(block).toBeTruthy()
+    const entries = [...block.matchAll(/^\s*([^:\s]+)\s*:\s*'([^']+)'/gm)].map((m) => [m[1], m[2]])
+    const registry = new Map(entries)
+    expect(registry.size).toBe(entries.length)
+    for (const [key, direction] of registry) {
+      expect(['lead', 'lag', 'neutral'], `${key} direction`).toContain(direction)
+    }
+    const highlights = Object.values(HEADLINE_CANDIDATES)
+      .flat()
+      .map((item) => item.highlight)
+    expect(highlights).toHaveLength(22)
+    expect(new Set(highlights).size).toBe(22)
+    expect([...registry.keys()].sort()).toEqual([...highlights].sort())
   })
 
   it('missed and pending subcopy use the HPI wording', () => {

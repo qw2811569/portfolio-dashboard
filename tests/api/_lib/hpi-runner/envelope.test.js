@@ -4,7 +4,7 @@
 // quantity-action certificates) must reproduce the pinned envelope and therefore the pinned recordHash.
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { build } from '../../../../api/_lib/holdings-price-index-record.js'
 import { hashRecord } from '../../../../api/_lib/jcs.js'
 import {
@@ -14,6 +14,7 @@ import {
   predecessorFromRecord,
   supersessionView,
 } from '../../../../api/_lib/hpi-runner/envelope.js'
+import { createRealSources } from '../../../../api/_lib/hpi-runner/sources.js'
 
 const fixture = (name) =>
   JSON.parse(readFileSync(path.join(process.cwd(), 'tests/fixtures/hpi', `${name}.json`), 'utf8'))
@@ -427,5 +428,75 @@ describe('hpi-runner/envelope · composition reproduces the golden bytes', () =>
         signal: new AbortController().signal,
       })
     ).rejects.toThrow(RangeError)
+  })
+
+  it('real createRealSources().certificateFor passes failFastOnUnavailable: true through composeEnvelope', async () => {
+    const twt49uFields = JSON.parse(
+      readFileSync(
+        path.join(process.cwd(), 'tests/fixtures/corporate-actions/twse/twt49u-2025-06.json'),
+        'utf8'
+      )
+    ).fields
+    const twtb8uFields = JSON.parse(
+      readFileSync(
+        path.join(process.cwd(), 'tests/fixtures/corporate-actions/twse/twtb8u-2019-2026.json'),
+        'utf8'
+      )
+    ).fields
+    const realSources = createRealSources()
+    const deps = depsFor(link.envelope)
+    deps.certifyIdentities = async () => ({
+      status: 'certified',
+      instrumentIdentities: link.envelope.instrumentIdentities.filter((row) => row.code === '2330'),
+    })
+    deps.certificateFor = realSources.certificateFor
+
+    vi.stubGlobal('fetch', async (input) => {
+      const u = new URL(String(input))
+      if (u.searchParams.has('dataset')) {
+        return Response.json({ status: 200, msg: 'success', data: [] })
+      }
+      if (u.pathname.includes('TWT49U')) {
+        return Response.json({
+          stat: 'OK',
+          strDate: u.searchParams.get('startDate'),
+          endDate: u.searchParams.get('endDate'),
+          fields: twt49uFields,
+          data: [],
+        })
+      }
+      if (u.pathname.includes('TWTAUU')) {
+        return new Response('service unavailable', { status: 503 })
+      }
+      if (u.pathname.includes('TWTB8U')) {
+        return Response.json({
+          stat: 'OK',
+          params: {
+            startDate: u.searchParams.get('startDate'),
+            endDate: u.searchParams.get('endDate'),
+          },
+          fields: twtb8uFields,
+          data: [],
+        })
+      }
+      return new Response('not found', { status: 404 })
+    })
+    try {
+      await expect(
+        composeEnvelope({
+          pid: 'golden',
+          observationDate: '2026-06-02',
+          predecessorRecord: seed.expectedRecord,
+          deps,
+          signal: new AbortController().signal,
+        })
+      ).rejects.toMatchObject({
+        code: 'ENVELOPE_SOURCE_UNAVAILABLE',
+        constructor: EnvelopeSourceUnavailable,
+        message: expect.stringContaining('TWTAUU'),
+      })
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

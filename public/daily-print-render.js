@@ -65,7 +65,8 @@
   }
 
   function toRollCallNumber(value) {
-    if (value == null || value === '' || typeof value === 'boolean') return null
+    if (value == null || typeof value === 'boolean') return null
+    if (typeof value === 'string' && value.trim() === '') return null
     var num = Number(value)
     return Number.isFinite(num) ? num : null
   }
@@ -123,15 +124,47 @@
     return { year: y, month: mo, day: d }
   }
 
+  function isNonNegativeInt(v) {
+    return typeof v === 'number' && isFinite(v) && Math.floor(v) === v && v >= 0
+  }
+
   function isPrintablePayload(payload) {
     if (!payload || typeof payload !== 'object' || payload.schemaVersion !== 1) return false
     if (!parseReportDate(payload.reportDate)) return false
+    if (!isNonNegativeInt(payload.holdingsCount)) return false
+    if (payload.viewMode === 'insider-compressed') {
+      if (typeof payload.portfolioName !== 'string') return false
+      if (
+        payload.totalVal !== null &&
+        (typeof payload.totalVal !== 'number' || !isFinite(payload.totalVal))
+      ) {
+        return false
+      }
+      if (
+        payload.totalTodayPnl !== null &&
+        (typeof payload.totalTodayPnl !== 'number' || !isFinite(payload.totalTodayPnl))
+      ) {
+        return false
+      }
+      return true
+    }
+    var summary = payload.changeSummary
+    if (!summary || typeof summary !== 'object') return false
     if (
-      typeof payload.holdingsCount !== 'number' ||
-      !isFinite(payload.holdingsCount) ||
-      payload.holdingsCount < 0
+      !isNonNegativeInt(summary.positiveCount) ||
+      !isNonNegativeInt(summary.negativeCount) ||
+      !isNonNegativeInt(summary.flatCount)
     ) {
       return false
+    }
+    if (payload.themeSections != null) {
+      if (!Array.isArray(payload.themeSections)) return false
+      for (var i = 0; i < payload.themeSections.length; i += 1) {
+        var sec = payload.themeSections[i]
+        if (sec != null && (!sec || typeof sec !== 'object' || !Array.isArray(sec.holdings))) {
+          return false
+        }
+      }
     }
     return true
   }
@@ -415,14 +448,9 @@
     if (payload.viewMode === 'insider-compressed') {
       return '合規壓縮模式' + formatOmissionSuffix(payload, '少算 ')
     }
-    var summary = payload.changeSummary || {}
+    var summary = payload.changeSummary
     var base =
-      (summary.positiveCount || 0) +
-      ' 漲 ' +
-      (summary.negativeCount || 0) +
-      ' 跌 ' +
-      (summary.flatCount || 0) +
-      ' 持平'
+      summary.positiveCount + ' 漲 ' + summary.negativeCount + ' 跌 ' + summary.flatCount + ' 持平'
     return base + formatOmissionSuffix(payload, '少算 ')
   }
 
@@ -646,9 +674,7 @@
   function themeSectionKicker(section) {
     if (!section) return 'No theme strong enough to lead this slot today.'
     return (
-      (Array.isArray(section.holdings) ? section.holdings.length : 0) +
-      ' holdings · today ' +
-      fmtRollCallMoney(section.groupContribution)
+      section.holdings.length + ' holdings · today ' + fmtRollCallMoney(section.groupContribution)
     )
   }
 
@@ -751,8 +777,7 @@
     var totalsData = [
       {
         label: '持股',
-        value:
-          section && Array.isArray(section.holdings) ? section.holdings.length + ' 檔' : '0 檔',
+        value: section ? section.holdings.length + ' 檔' : '0 檔',
       },
       { label: '群淨貢獻', value: fmtRollCallMoney(section?.groupContribution) + groupOmission },
       { label: '群平均報酬', value: fmtSignedPct(section?.groupReturnPct, 2) },
@@ -1491,6 +1516,7 @@
   if (typeof window !== 'undefined') {
     window.renderDailyPrint = renderDailyPrint
     window.fitKpiValues = fitAllKpiValues
+    window.isValidDailyPrintPayload = isPrintablePayload
   }
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = { renderDailyPrint: renderDailyPrint }

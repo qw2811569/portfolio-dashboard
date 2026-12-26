@@ -410,6 +410,7 @@ describe('public/daily-report-print.html · v2 handoff §3.6.A skeleton', () => 
       schemaVersion: 1,
       reportDate: '2026/12/23',
       holdingsCount: 3,
+      changeSummary: { positiveCount: 2, negativeCount: 1, flatCount: 0 },
       expiresAtMs: Date.now() + 10 * 60_000,
     }
     const dom = new JSDOM(html, {
@@ -478,6 +479,42 @@ describe('public/daily-report-print.html · v2 handoff §3.6.A skeleton', () => 
         expiresAtMs: Date.now() + 60_000,
       },
       { schemaVersion: 1, reportDate: '2026/12/23', expiresAtMs: Date.now() + 60_000 },
+      // M5/V5: normal mode requires changeSummary with 3 non-negative integer counts & valid themeSections holdings arrays
+      {
+        schemaVersion: 1,
+        reportDate: '2026/12/23',
+        holdingsCount: 2,
+        expiresAtMs: Date.now() + 60_000,
+      },
+      {
+        schemaVersion: 1,
+        reportDate: '2026/12/23',
+        holdingsCount: 2,
+        changeSummary: { positiveCount: 1, negativeCount: 1 },
+        expiresAtMs: Date.now() + 60_000,
+      },
+      {
+        schemaVersion: 1,
+        reportDate: '2026/12/23',
+        holdingsCount: 2,
+        changeSummary: { positiveCount: -1, negativeCount: 1, flatCount: 0 },
+        expiresAtMs: Date.now() + 60_000,
+      },
+      {
+        schemaVersion: 1,
+        reportDate: '2026/12/23',
+        holdingsCount: 2,
+        changeSummary: { positiveCount: 1.5, negativeCount: 0, flatCount: 0 },
+        expiresAtMs: Date.now() + 60_000,
+      },
+      {
+        schemaVersion: 1,
+        reportDate: '2026/12/23',
+        holdingsCount: 2,
+        changeSummary: { positiveCount: 1, negativeCount: 1, flatCount: 0 },
+        themeSections: [{ id: 'ai_semi', title: 'AI', holdings: null }],
+        expiresAtMs: Date.now() + 60_000,
+      },
     ]
     badPayloads.forEach((bad, idx) => {
       const key = `bad-key-${idx}`
@@ -496,6 +533,33 @@ describe('public/daily-report-print.html · v2 handoff §3.6.A skeleton', () => 
         dom.window.close()
       }
     })
+
+    // Valid insider-compressed payload does NOT require changeSummary
+    const compKey = 'valid-compressed-key'
+    const compDom = new JSDOM(html, {
+      runScripts: 'dangerously',
+      url: `http://127.0.0.1/daily-report-print.html?payloadKey=${compKey}`,
+      beforeParse(window) {
+        window.localStorage.setItem(
+          `pf-daily-print-payload-${compKey}`,
+          JSON.stringify({
+            schemaVersion: 1,
+            viewMode: 'insider-compressed',
+            reportDate: '2026/12/23',
+            portfolioName: '測試組合',
+            holdingsCount: 2,
+            totalVal: 100000,
+            totalTodayPnl: 1000,
+            expiresAtMs: Date.now() + 60_000,
+          })
+        )
+      },
+    })
+    try {
+      expect(compDom.window.__DAILY_PRINT_LOAD_STATE__).toBe('loaded')
+    } finally {
+      compDom.window.close()
+    }
   })
 
   it('renders the 5 §-section TOC entries on cover C', () => {

@@ -1421,14 +1421,81 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
         expiresAtMs: Date.now() + 60_000,
       },
       { schemaVersion: 1, reportDate: '2026/12/23', expiresAtMs: Date.now() + 60_000 },
+      {
+        schemaVersion: 1,
+        reportDate: '2026/12/23',
+        holdingsCount: 2,
+        expiresAtMs: Date.now() + 60_000,
+      },
+      {
+        schemaVersion: 1,
+        reportDate: '2026/12/23',
+        holdingsCount: 2,
+        changeSummary: { positiveCount: 1, negativeCount: 1 },
+        expiresAtMs: Date.now() + 60_000,
+      },
+      {
+        schemaVersion: 1,
+        reportDate: '2026/12/23',
+        holdingsCount: 2,
+        changeSummary: { positiveCount: -1, negativeCount: 1, flatCount: 0 },
+        expiresAtMs: Date.now() + 60_000,
+      },
+      {
+        schemaVersion: 1,
+        reportDate: '2026/12/23',
+        holdingsCount: 2,
+        changeSummary: { positiveCount: 1.5, negativeCount: 0, flatCount: 0 },
+        expiresAtMs: Date.now() + 60_000,
+      },
+      {
+        schemaVersion: 1,
+        reportDate: '2026/12/23',
+        holdingsCount: 2,
+        changeSummary: { positiveCount: 1, negativeCount: 1, flatCount: 0 },
+        themeSections: [{ id: 'ai_semi', title: 'AI', holdings: null }],
+        expiresAtMs: Date.now() + 60_000,
+      },
     ]
     for (const bad of badCases) {
       seedDom()
       renderDailyPrint(bad, { loadState: 'loaded' })
+      expect(document.querySelector('.daily-print-blank')).not.toBeNull()
       expect(document.body.textContent).toContain(expiredText)
       expect(document.body.textContent).not.toContain('今日分析未完成')
+      expect(document.body.textContent).not.toContain('0 漲 0 跌 0 持平')
       expect(document.getElementById('btn-print')).toBeNull()
     }
+
+    // Valid insider-compressed without changeSummary renders normally
+    seedDom()
+    renderDailyPrint(
+      {
+        schemaVersion: 1,
+        viewMode: 'insider-compressed',
+        reportDate: '2026/12/23',
+        portfolioName: '測試組合',
+        holdingsCount: 2,
+        totalVal: 100000,
+        totalTodayPnl: 1000,
+        expiresAtMs: Date.now() + 60_000,
+      },
+      { loadState: 'loaded' }
+    )
+    expect(document.querySelector('.daily-print-blank')).toBeNull()
+    expect(document.querySelector('[data-print-bind="stat-change-counts"]').textContent).toBe(
+      '合規壓縮模式'
+    )
+
+    // Genuine 0/0/0 changeSummary still prints 0 漲 0 跌 0 持平
+    seedDom()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      changeSummary: { positiveCount: 0, negativeCount: 0, flatCount: 0, alertCount: 0 },
+    })
+    expect(document.querySelector('[data-print-bind="stat-change-counts"]').textContent).toBe(
+      '0 漲 0 跌 0 持平'
+    )
   })
 
   it('legacy AI report without stored market value displays missing market value notice', () => {

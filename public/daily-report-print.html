@@ -1422,11 +1422,43 @@ window.__DAILY_PRINT_LOAD_STATE__ = 'no-key';
     var dt = new Date(y, mo - 1, d);
     return dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d;
   }
+  function isNonNegativeInt(v) {
+    return typeof v === 'number' && isFinite(v) && Math.floor(v) === v && v >= 0;
+  }
   function isValidPayloadObject(obj) {
     if (!obj || typeof obj !== 'object' || obj.schemaVersion !== 1) return false;
     if (!isValidReportDate(obj.reportDate)) return false;
-    if (typeof obj.holdingsCount !== 'number' || !isFinite(obj.holdingsCount) || obj.holdingsCount < 0) {
+    if (!isNonNegativeInt(obj.holdingsCount)) return false;
+    if (obj.viewMode === 'insider-compressed') {
+      if (typeof obj.portfolioName !== 'string') return false;
+      if (obj.totalVal !== null && (typeof obj.totalVal !== 'number' || !isFinite(obj.totalVal))) {
+        return false;
+      }
+      if (
+        obj.totalTodayPnl !== null &&
+        (typeof obj.totalTodayPnl !== 'number' || !isFinite(obj.totalTodayPnl))
+      ) {
+        return false;
+      }
+      return true;
+    }
+    var summary = obj.changeSummary;
+    if (!summary || typeof summary !== 'object') return false;
+    if (
+      !isNonNegativeInt(summary.positiveCount) ||
+      !isNonNegativeInt(summary.negativeCount) ||
+      !isNonNegativeInt(summary.flatCount)
+    ) {
       return false;
+    }
+    if (obj.themeSections != null) {
+      if (!Array.isArray(obj.themeSections)) return false;
+      for (var i = 0; i < obj.themeSections.length; i += 1) {
+        var sec = obj.themeSections[i];
+        if (sec != null && (!sec || typeof sec !== 'object' || !Array.isArray(sec.holdings))) {
+          return false;
+        }
+      }
     }
     return true;
   }

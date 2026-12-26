@@ -1226,8 +1226,8 @@ export function buildFixedMarketNote(input) {
             ? '缺少籌碼資料，無法比對。'
             : incompleteChipsCount > 0
               ? unchangedChipsCount > 0
-                ? `${unchangedChipsCount} 檔沒變，${incompleteChipsCount} 檔缺前後兩天的籌碼，無法比對。`
-                : `${incompleteChipsCount} 檔缺前後兩天的籌碼，無法比對。`
+                ? `${unchangedChipsCount} 檔沒變，${incompleteChipsCount} 檔前後兩天的籌碼不齊，無法比對。`
+                : `${incompleteChipsCount} 檔前後兩天的籌碼不齊，無法比對。`
               : '沒有。',
     })
   }

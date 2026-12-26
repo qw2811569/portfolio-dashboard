@@ -23,6 +23,7 @@ import {
   BAD_DAILY_REPORT_2026_05_13,
   GOOD_DAILY_REPORT_2026_05_12,
 } from '../fixtures/dailyReports.js'
+import { STOCK_SIGNAL_LABELS } from '../../src/lib/stockSignalContract.js'
 
 describe('lib/dailyReportContract.js', () => {
   it.each([
@@ -869,6 +870,52 @@ describe('lib/dailyReportContract.js', () => {
           requiredLevel: 'summary',
         })?.generatedAt
       ).toBe('2026-12-23T14:50:00.000Z')
+    })
+  })
+
+  describe('PD-85 M7 legacy stockSignalMeta usability', () => {
+    it('keeps FULL tier when targetCount is full-width 1 and validCount is null with valid AI rows', () => {
+      expect(
+        getReportUsableTier({
+          aiInsight: '測試摘要',
+          stockSignalMeta: {
+            contractEnabled: true,
+            source: 'ai-stock-signals',
+            targetCount: '１',
+            validCount: null,
+          },
+          stockBreakdownRows: [{ rowKind: 'ai', signal: STOCK_SIGNAL_LABELS[0] }],
+        })
+      ).toBe(DAILY_REPORT_USABLE_TIER.FULL)
+    })
+
+    it('keeps SUMMARY tier when targetCount is 5 and validCount is 3.5 with valid AI rows', () => {
+      expect(
+        getReportUsableTier({
+          aiInsight: '測試摘要',
+          stockSignalMeta: {
+            contractEnabled: true,
+            source: 'ai-stock-signals',
+            targetCount: 5,
+            validCount: 3.5,
+          },
+          stockBreakdownRows: [{ rowKind: 'ai', signal: STOCK_SIGNAL_LABELS[0] }],
+        })
+      ).toBe(DAILY_REPORT_USABLE_TIER.SUMMARY)
+    })
+
+    it('still classifies targetCount 5 and validCount 0 without rows as UNUSABLE', () => {
+      expect(
+        getReportUsableTier({
+          aiInsight: '測試摘要',
+          stockSignalMeta: {
+            contractEnabled: true,
+            source: 'ai-stock-signals',
+            targetCount: 5,
+            validCount: 0,
+          },
+        })
+      ).toBe(DAILY_REPORT_USABLE_TIER.UNUSABLE)
     })
   })
 })

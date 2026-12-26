@@ -1566,7 +1566,7 @@ describe('fixedMarketNote', () => {
     ).toBe(true)
     // 10. Chips flips incomplete count when 0 flips (9902「示範權證乙」is excluded as a warrant by isSkippedClosePriceInstrument, leaving 2330 unchanged + 2317/2454/9901 = 3 eligible without both days)
     expect(edgeNote.blocks.find((b) => b.id === 'chips-flips').emptyText).toBe(
-      '1 檔沒變，3 檔還沒到。'
+      '1 檔沒變，3 檔缺前後兩天的籌碼，無法比對。'
     )
     // Block 9 disclosures
     const edgeMissing = edgeNote.blocks.find((b) => b.id === 'missing').items
@@ -1892,24 +1892,40 @@ describe('fixedMarketNote', () => {
       previousChipsDate: '2026-12-21',
     }
 
-    // 1 unchanged, 4 pending
+    // 3 unchanged, 2 missing previous day (today complete, previous day missing 2)
+    const missingPrior = buildFixedMarketNote({
+      ...baseInput,
+      chips: Object.fromEntries(
+        fiveHoldings.map((h) => [h.code, { verdict: '觀察', reason: '平' }])
+      ),
+      previousChips: {
+        2330: { verdict: '觀察', reason: '平' },
+        2317: { verdict: '觀察', reason: '平' },
+        2454: { verdict: '觀察', reason: '平' },
+      },
+    })
+    expect(missingPrior.blocks.find((b) => b.id === 'chips-flips').emptyText).toBe(
+      '3 檔沒變，2 檔缺前後兩天的籌碼，無法比對。'
+    )
+
+    // 1 unchanged, 4 missing
     const partial = buildFixedMarketNote({
       ...baseInput,
       chips: { 2330: { verdict: '觀察', reason: '平' } },
       previousChips: { 2330: { verdict: '觀察', reason: '平' } },
     })
     expect(partial.blocks.find((b) => b.id === 'chips-flips').emptyText).toBe(
-      '1 檔沒變，4 檔還沒到。'
+      '1 檔沒變，4 檔缺前後兩天的籌碼，無法比對。'
     )
 
-    // 0 compared (current and previous do not overlap), all 5 pending
+    // 0 compared (current and previous do not overlap), all 5 missing a side
     const noneArrived = buildFixedMarketNote({
       ...baseInput,
       chips: { 2330: { verdict: '觀察', reason: '平' } },
       previousChips: { 2317: { verdict: '觀察', reason: '平' } },
     })
     expect(noneArrived.blocks.find((b) => b.id === 'chips-flips').emptyText).toBe(
-      '5 檔籌碼還沒到，無法比對。'
+      '5 檔缺前後兩天的籌碼，無法比對。'
     )
 
     // Normal control: all 5 arrived and unchanged

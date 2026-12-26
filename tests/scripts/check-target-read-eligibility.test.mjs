@@ -14,6 +14,7 @@ function withTree(fn) {
       ...Object.keys(TARGET_READ_CONSUMERS),
       'src/lib/targetEligibility.js',
       'src/lib/targetStaleness.js',
+      'src/lib/dateUtils.js',
     ])
     for (const file of required) {
       fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
@@ -199,6 +200,16 @@ describe('target staleness constant and copy ratchet', () => {
       'hardcoded stale target copy literal',
     ],
     ['api/research.js', "\nconst bad7 = '過期，僅參考'\n", 'hardcoded stale target copy literal'],
+    [
+      'src/lib/holdingCompletion.js',
+      "\nconst bad8 = (item) => item['ageDays'] > 90\n",
+      'hardcoded target age threshold 90',
+    ],
+    [
+      'src/lib/holdingCompletion.js',
+      '\nconst bad9 = (item) => (item.ageDays ?? 0) > 30\n',
+      'hardcoded target age threshold 30',
+    ],
   ])('rejects hardcoded target staleness %#', (file, snippet, reason) =>
     withTree((root) => {
       const target = path.join(root, file)
@@ -206,6 +217,20 @@ describe('target staleness constant and copy ratchet', () => {
       expect(checkTargetReadEligibility(root).some((error) => error.includes(reason))).toBe(true)
     })
   )
+
+  it('rejects hardcoded aging: 30 in dateUtils TARGETS_FRESHNESS_THRESHOLDS', () =>
+    withTree((root) => {
+      const file = path.join(root, 'src/lib/dateUtils.js')
+      const source = fs
+        .readFileSync(file, 'utf8')
+        .replace('aging: TARGET_PRICE_STALE_DAYS', 'aging: 30')
+      fs.writeFileSync(file, source)
+      expect(
+        checkTargetReadEligibility(root).some((error) =>
+          error.includes('hardcoded TARGETS_FRESHNESS_THRESHOLDS aging: 30')
+        )
+      ).toBe(true)
+    }))
 
   it('allows cronTargetsAdapter.js fetch-age maxAgeDays = 30', () =>
     withTree((root) => {

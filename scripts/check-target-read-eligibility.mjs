@@ -194,12 +194,26 @@ const BANNED_STALE_DAYS = new Set([30, 90])
 const BANNED_STALE_COPY_PATTERN = /已過\s*(?:30|90)\s*天|過期，僅參考/u
 const STALE_CONST_NAME_PATTERN = /TARGET.*(?:STALE|FRESHNESS|EXPIRE).*DAYS/iu
 
-function identifierName(node) {
-  if (!node) return ''
-  if (node.type === 'Identifier') return node.name
-  if (node.type === 'MemberExpression' && !node.computed && node.property?.type === 'Identifier')
-    return node.property.name
-  return ''
+function referencesAgeIdentifier(node) {
+  if (!node) return false
+  if (node.type === 'Identifier') return AGE_IDENTIFIER_NAMES.has(node.name)
+  if (node.type === 'MemberExpression') {
+    const key = node.computed
+      ? node.property?.type === 'Literal' && typeof node.property.value === 'string'
+        ? node.property.value
+        : ''
+      : node.property?.type === 'Identifier'
+        ? node.property.name
+        : ''
+    return AGE_IDENTIFIER_NAMES.has(key)
+  }
+  if (node.type === 'LogicalExpression') {
+    return referencesAgeIdentifier(node.left) || referencesAgeIdentifier(node.right)
+  }
+  if (node.type === 'ConditionalExpression') {
+    return referencesAgeIdentifier(node.consequent) || referencesAgeIdentifier(node.alternate)
+  }
+  return false
 }
 
 function isBannedDayLiteral(node) {
@@ -290,8 +304,8 @@ function checkTargetStalenessAst(file, ast, errors) {
       }
     }
     if (node.type === 'BinaryExpression' && ['>', '>=', '<', '<='].includes(node.operator)) {
-      const leftAge = AGE_IDENTIFIER_NAMES.has(identifierName(node.left))
-      const rightAge = AGE_IDENTIFIER_NAMES.has(identifierName(node.right))
+      const leftAge = referencesAgeIdentifier(node.left)
+      const rightAge = referencesAgeIdentifier(node.right)
       if (leftAge && isBannedDayLiteral(node.right)) {
         errors.push(`${file}: hardcoded target age threshold ${node.right.value}`)
       }
@@ -301,6 +315,19 @@ function checkTargetStalenessAst(file, ast, errors) {
     }
     if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier') {
       const name = node.id.name
+      if (
+        name === 'TARGETS_FRESHNESS_THRESHOLDS' &&
+        node.init?.type === 'ObjectExpression'
+      ) {
+        for (const prop of node.init.properties) {
+          const propKey = prop?.key?.name || prop?.key?.value
+          if (propKey === 'aging' && isBannedDayLiteral(prop.value)) {
+            errors.push(
+              `${file}: hardcoded TARGETS_FRESHNESS_THRESHOLDS aging: ${prop.value.value}`
+            )
+          }
+        }
+      }
       if (STALE_CONST_NAME_PATTERN.test(name) && isBannedDayLiteral(node.init)) {
         if (!(isAuthority && name === 'TARGET_PRICE_STALE_DAYS' && node.init.value === 90)) {
           errors.push(`${file}: hardcoded target staleness constant ${name} = ${node.init.value}`)
@@ -323,7 +350,11 @@ function checkTargetStalenessAst(file, ast, errors) {
 
 export function checkTargetReadEligibility(root = process.cwd()) {
   const errors = []
-  const targetFiles = new Set([...TARGET_FIELD_INVENTORY, ...Object.keys(TARGET_READ_CONSUMERS)])
+  const targetFiles = new Set([
+    ...TARGET_FIELD_INVENTORY,
+    ...Object.keys(TARGET_READ_CONSUMERS),
+    'src/lib/dateUtils.js',
+  ])
   for (const full of ['src', 'api', 'scripts/lib'].flatMap((dir) =>
     sourceFiles(path.join(root, dir))
   )) {

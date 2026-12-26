@@ -1369,11 +1369,18 @@ function buildFinancialEvidenceForStock({
       targetConflicts: dossier?.targetConflicts,
     }) || null
   const targetRead = readTargetEligibility(dossier || {}, { today })
-  const latestQualifiedDay =
-    [...targetRead.contributions.map((row) => row.date), targetRead.aggregate?.date]
+  const latestBrokerReportDate =
+    targetRead.contributions
+      .map((row) => row.date)
       .filter(Boolean)
       .sort()
       .at(-1) || null
+  const statisticAsOf = targetRead.aggregate?.date || null
+  const displayTargetDate = latestBrokerReportDate || statisticAsOf || null
+  const brokerFreshnessDays = latestBrokerReportDate
+    ? calendarDaysBetween(latestBrokerReportDate, today)
+    : null
+  const statisticFreshnessDays = statisticAsOf ? calendarDaysBetween(statisticAsOf, today) : null
   const institutionalRows = filterDatedDailyRows(dossier?.finmind?.institutional)
   const institutionalStreak = computeInstitutionalStreak(institutionalRows)
 
@@ -1382,8 +1389,12 @@ function buildFinancialEvidenceForStock({
     targetPresence: targetRead.targetPresence,
     targetReadState: {
       freshness: targetRead.freshness,
-      latestReportDate: latestQualifiedDay,
-      freshnessDays: latestQualifiedDay ? calendarDaysBetween(latestQualifiedDay, today) : null,
+      latestBrokerReportDate,
+      statisticAsOf,
+      latestReportDate: displayTargetDate,
+      freshnessDays: displayTargetDate ? calendarDaysBetween(displayTargetDate, today) : null,
+      brokerFreshnessDays,
+      statisticFreshnessDays,
     },
     targetReadEvidence: {
       code,

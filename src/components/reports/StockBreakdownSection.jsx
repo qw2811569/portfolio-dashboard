@@ -332,8 +332,12 @@ function formatTargetConsensusStrip(evidence) {
       evidence.targetPresence === 'eligible-source' &&
       evidence.targetReadState?.freshness === 'stale'
     ) {
-      const days = parseNullablePercent(evidence.targetReadState.freshnessDays)
-      const reportDay = formatTargetReportDay(evidence.targetReadState.latestReportDate)
+      const days = parseNullablePercent(
+        evidence.targetReadState.brokerFreshnessDays ?? evidence.targetReadState.freshnessDays
+      )
+      const reportDay = formatTargetReportDay(
+        evidence.targetReadState.latestBrokerReportDate ?? evidence.targetReadState.latestReportDate
+      )
       const staleLabel = formatTargetPriceStaleLabel(days) || '僅參考'
       return days == null
         ? [`目標價：過時`, reportDay ? `報告日 ${reportDay}` : '', staleLabel]
@@ -767,8 +771,13 @@ function buildKpiCells({ todayPnl, changePct, weight, dateLabel, financialEviden
         tone: 'neutral',
       })
     } else {
-      const reportDay = formatTargetReportDay(evidence.targetReadState?.latestReportDate)
-      const staleLabel = formatTargetPriceStaleLabel(evidence.targetReadState?.freshnessDays)
+      const reportDay = formatTargetReportDay(
+        evidence.targetReadState?.latestBrokerReportDate ??
+          evidence.targetReadState?.latestReportDate
+      )
+      const staleLabel = formatTargetPriceStaleLabel(
+        evidence.targetReadState?.brokerFreshnessDays ?? evidence.targetReadState?.freshnessDays
+      )
       cells.push({
         key: 'analystTarget',
         label: '法人目標',

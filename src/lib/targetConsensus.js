@@ -305,16 +305,28 @@ export function sanitizeTargetFinancialEvidence(evidence, { today = null, code =
   const matchingSource = !code || !sourceCode || code === sourceCode
   const read = readTargetEligibility(matchingSource ? source : {}, { today })
   const targetConsensus = matchingSource ? computeTargetConsensus({ ...source, today }) : null
-  const dates = read.contributions.map((row) => row.date)
-  if (read.aggregate) dates.push(read.aggregate.date)
-  const latestReportDate = dates.sort().at(-1) || null
+  const latestBrokerReportDate =
+    read.contributions
+      .map((row) => row.date)
+      .filter(Boolean)
+      .sort()
+      .at(-1) || null
+  const statisticAsOf = read.aggregate?.date || null
+  const displayDate = latestBrokerReportDate || statisticAsOf || null
+  const clock = today || new Date()
+  const brokerFreshnessDays = latestBrokerReportDate
+    ? calendarDaysBetween(latestBrokerReportDate, clock)
+    : null
+  const statisticFreshnessDays = statisticAsOf ? calendarDaysBetween(statisticAsOf, clock) : null
   const targetReadState = {
     targetPresence: read.targetPresence,
     freshness: read.freshness,
-    latestReportDate,
-    freshnessDays: latestReportDate
-      ? calendarDaysBetween(latestReportDate, today || new Date())
-      : null,
+    latestBrokerReportDate,
+    statisticAsOf,
+    latestReportDate: displayDate,
+    freshnessDays: displayDate ? calendarDaysBetween(displayDate, clock) : null,
+    brokerFreshnessDays,
+    statisticFreshnessDays,
   }
   return {
     ...evidence,

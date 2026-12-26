@@ -33,6 +33,7 @@ import {
 import {
   computeTargetConsensus,
   resolveOperationalTarget,
+  sanitizeTargetFinancialEvidence,
   summarizeQualifiedTargetsForPrompt,
 } from '../../src/lib/targetConsensus.js'
 import {
@@ -819,5 +820,113 @@ describe('PD-82 target price 90-day staleness unification and date display', () 
       now: TODAY_CLOCK,
     })
     expect(personalFarActions.dontItems.map((i) => i.body).join(' ')).toContain('尚未到加碼條件')
+  })
+
+  it('M3: mixed expired broker report (92d, 2026-10-04) and statistic (91d, 2026-10-05) never cross-label dates across all four surfaces', () => {
+    const M3_TODAY = '2027-01-04'
+    const M3_CLOCK = new Date('2027-01-04T04:00:00Z')
+    vi.useFakeTimers()
+    vi.setSystemTime(M3_CLOCK)
+
+    const holding = makeHolding({ code: '9901', price: 100, asOf: M3_TODAY })
+    const reportResult = buildOwnerTargetReport(
+      {
+        code: '9901',
+        firm: '測試券商',
+        target: 140,
+        date: '2026-10-04',
+        sourceUrl: 'https://reports.example/9901/m3',
+      },
+      { today: M3_TODAY }
+    )
+    if (!reportResult.row) throw new Error(reportResult.error || 'failed to build owner report')
+    const snap = buildStatisticSnapshot({
+      code: '9901',
+      meanTarget: 120,
+      firmsCount: 6,
+      rateDate: '2026-10-05',
+    })
+    const dossier = {
+      code: '9901',
+      name: '測試股',
+      position: holding,
+      targets: [reportResult.row],
+      targetAggregate: snap.targets.aggregate,
+      targetSource: 'cnyes',
+    }
+
+    const sanitized = sanitizeTargetFinancialEvidence(
+      {
+        targetReadEvidence: {
+          code: '9901',
+          targets: dossier.targets,
+          targetAggregate: dossier.targetAggregate,
+          currentPrice: 100,
+          currentPriceAsOf: M3_TODAY,
+        },
+        targetConsensus: { code: '9901', currentPrice: 100, currentPriceAsOf: M3_TODAY },
+      },
+      { code: '9901', today: M3_TODAY }
+    )
+    expect(sanitized.targetReadState.latestBrokerReportDate).toBe('2026-10-04')
+    expect(sanitized.targetReadState.statisticAsOf).toBe('2026-10-05')
+
+    // StockBreakdownSection: non-statistic expired branch uses broker report date
+    const breakdownView = renderBreakdown(dossier, { currentPrice: 100, today: M3_TODAY })
+    const stripText = screen.getByTestId('stock-breakdown-evidence-strip').textContent || ''
+    const kpiText =
+      within(document.body)
+        .getAllByTestId('stock-breakdown-kpi-cell')
+        .find((el) => el.getAttribute('data-kpi-key') === 'analystTarget')?.textContent || ''
+    expect(stripText).toContain('報告日 2026-10-04(Sun)')
+    expect(stripText).not.toContain('報告日 2026-10-05')
+    expect(kpiText).toContain('報告日 2026-10-04(Sun)')
+    expect(kpiText).not.toContain('報告日 2026-10-05')
+    breakdownView.unmount()
+
+    // HoldingsTable: statistic summary shows statistic as-of date
+    const tableView = render(
+      <HoldingsTable
+        holdings={[holding]}
+        dossierByCode={new Map([['9901', dossier]])}
+        expandedStock="9901"
+        setExpandedStock={() => {}}
+        onOpenDetail={() => {}}
+        portfolioTotalValue={10000}
+      />
+    )
+    const tableText = screen.getByTestId('holding-price-position-9901').textContent || ''
+    expect(tableText).toContain('機構統計平均 120 元')
+    expect(tableText).toContain('統計截至 2026-10-05(Mon)')
+    expect(tableText).not.toContain('統計截至 2026-10-04')
+    tableView.unmount()
+
+    // TargetReferenceRows: consensus header shows statistic as-of; report row shows report date
+    const drillView = render(<TargetReferenceRows holding={holding} dossier={dossier} />)
+    expect(screen.getByTestId('holding-target-consensus').textContent || '').toContain(
+      '統計截至 2026-10-05(Mon)'
+    )
+    expect(screen.getByTestId('holding-target-date-status').textContent || '').toContain(
+      '本人登錄 · 2026-10-04(Sun)'
+    )
+    drillView.unmount()
+
+    // dailyAnalysisRuntime: prioritizes broker report, prints broker report date
+    const dailyText = formatTaiwanMarketSignals(
+      buildTaiwanMarketSignals({
+        holdings: [holding],
+        dossiers: [dossier],
+        newsEvents: [],
+        today: M3_TODAY,
+      }),
+      { now: M3_TODAY }
+    )
+    expect(dailyText).toContain('報告日 2026-10-04(Sun)')
+    expect(dailyText).not.toContain('報告日 2026-10-05')
+
+    // summarizeQualifiedTargetsForPrompt: statistic summary uses statistic date, row uses report date
+    const promptText = summarizeQualifiedTargetsForPrompt(dossier, { today: M3_TODAY })
+    expect(promptText).toContain('統計截至 2026-10-05(Mon)')
+    expect(promptText).toContain('報告日 2026-10-04(Sun)')
   })
 })

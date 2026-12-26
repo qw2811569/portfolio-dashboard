@@ -253,7 +253,7 @@ const SERVER_HEALTH_CHECK_LABELS = Object.freeze({
   'cron-marker-warm-finmind-shareholding': '外資持股預熱',
 })
 
-async function readOpsHealth(data, today) {
+async function readOpsHealth(data, today, now) {
   const dir = path.join(data, 'server-health')
   let latestJsonDate = null
   if ((await stat(dir))?.isDirectory()) {
@@ -271,11 +271,18 @@ async function readOpsHealth(data, today) {
   if (!latest) return null
 
   const parsed = await json(path.join(dir, `${latest}.json`))
+  const generatedMs = timestamp(parsed?.generatedAt)
   const validChecks =
     parsed &&
     typeof parsed === 'object' &&
     !Array.isArray(parsed) &&
-    dateOf(parsed.generatedAt, today) === latest &&
+    typeof parsed.ok === 'boolean' &&
+    parsed.summary &&
+    typeof parsed.summary === 'object' &&
+    !Array.isArray(parsed.summary) &&
+    Number.isFinite(generatedMs) &&
+    generatedMs <= now &&
+    day(generatedMs) === latest &&
     Array.isArray(parsed.checks) &&
     parsed.checks.length > 0 &&
     parsed.checks.every(
@@ -290,9 +297,19 @@ async function readOpsHealth(data, today) {
   if (!validChecks) {
     return { latest, status: 'read_error', detail: '報告讀不到內容' }
   }
+  const uniqueIds = new Set(parsed.checks.map((item) => item.id.trim()))
   const failed = parsed.checks.filter((item) => item.status === 'fail')
   const warned = parsed.checks.filter((item) => item.status === 'warn')
-  if ((parsed.ok === false || parsed.summary?.ok === false) && failed.length === 0) {
+  const expectedOk = failed.length === 0
+  const expectedPassed = parsed.checks.length - failed.length
+  const consistent =
+    uniqueIds.size === parsed.checks.length &&
+    parsed.ok === expectedOk &&
+    parsed.summary.ok === expectedOk &&
+    parsed.summary.total === parsed.checks.length &&
+    parsed.summary.failed === failed.length &&
+    parsed.summary.passed === expectedPassed
+  if (!consistent) {
     return { latest, status: 'read_error', detail: '報告讀不到內容' }
   }
   const labelOf = (item) =>
@@ -1275,7 +1292,7 @@ async function readData(data, today, values, now) {
         'receivedAt'
       )
     },
-    'ops-health': () => readOpsHealth(data, today),
+    'ops-health': () => readOpsHealth(data, today, now),
   }
   for (const [id, read] of Object.entries(readers)) {
     if (!remaining()) break

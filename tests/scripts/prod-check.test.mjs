@@ -11,6 +11,7 @@ import { buildRelease } from '../../scripts/build-pd-release.mjs'
 import { schedule } from '../../scripts/cron/schedule.mjs'
 import { runServerHealthReport } from '../../scripts/server-health-report.mjs'
 import { evaluateFinMindTierHealth } from '../../api/cron/finmind-health.js'
+import { resolveLastTradingDayKey } from '../../src/lib/market.js'
 
 const script = path.resolve('scripts/prod-check.mjs')
 const now = '2026-12-14T01:00:00+08:00'
@@ -586,21 +587,62 @@ function writeHealthyFinMindTier(date) {
   )
 }
 
-function writePassingServerHealth(date) {
-  const generatedAt = `${date}T02:00:00+08:00`
-  write(
-    `data/server-health/${date}.json`,
-    {
-      ok: true,
-      generatedAt,
-      apiOrigin: 'local',
-      publicOrigin: 'local',
-      summary: { ok: true, total: 1, passed: 1, failed: 0 },
-      checks: [{ id: 'close-price', label: 'close-price', status: 'pass', severity: 'error', details: {} }],
-    },
-    generatedAt
-  )
-  write('data/server-health/latest.md', 'healthy', generatedAt)
+async function writePassingServerHealth(date) {
+  const reportAt = `${date}T02:00:00+08:00`
+  const yesterday = new Date(Date.parse(`${date}T00:00:00Z`) - 86400000)
+    .toISOString()
+    .slice(0, 10)
+  const marketDate = resolveLastTradingDayKey(yesterday)
+  const seedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sh-seed-'))
+  const seedWrite = (rel, value) => {
+    const file = path.join(seedDir, rel)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, JSON.stringify(value))
+  }
+  try {
+    seedWrite(`close-price/${marketDate}.json`, { date: marketDate })
+    seedWrite(`snapshot/daily-manifest/${yesterday}.json`, { snapshotDate: yesterday })
+    seedWrite('analysis-history-index.json', {
+      reports: [
+        { finmindConfirmation: { expectedMarketDate: marketDate }, analysisStatus: 'succeeded' },
+      ],
+    })
+    seedWrite(`snapshot/morning-note/${marketDate}.json`, validMorningNote(marketDate))
+    seedWrite('news-feed/latest.json', { collectedAt: marketDate })
+    seedWrite('daily-events/latest.json', { generatedAt: marketDate, stockCodes: ['2330'] })
+    const checkedAt = `${yesterday}T07:05:00+08:00`
+    seedWrite('finmind-health/finmind-tier-health.json', {
+      schemaVersion: 1,
+      updatedAt: checkedAt,
+      markers: {
+        'finmind-tier-status': {
+          ...evaluateFinMindTierHealth({ level_title: 'SponsorYear' }, { now: new Date(checkedAt) })[0],
+          updatedAt: checkedAt,
+        },
+      },
+    })
+    seedWrite('chips-correctness/latest.json', {
+      targetDate: marketDate,
+      ran: true,
+      status: 'live',
+    })
+    for (const dataset of warmKeys) {
+      seedWrite(`last-success-warm-finmind-${dataset}.json`, {
+        lastSuccessAt: `${marketDate}T12:00:00Z`,
+      })
+    }
+    const { report, output } = await runServerHealthReport({
+      localRoot: seedDir,
+      outputDir: path.join(root, 'data/server-health'),
+      now: new Date(reportAt),
+    })
+    expect(report.ok).toBe(true)
+    const stamp = new Date(reportAt)
+    fs.utimesSync(output.jsonPath, stamp, stamp)
+    fs.utimesSync(output.mdPath, stamp, stamp)
+  } finally {
+    fs.rmSync(seedDir, { recursive: true, force: true })
+  }
 }
 
 it('reads ops-health from the local job output, ignoring the VM report', async () => {
@@ -981,7 +1023,7 @@ it('uses API startup to exclude untimed entries but retains dated errors from th
   expect(items['page-holdings'].status).toBe('log_error')
 })
 
-it('runs read-only from / with minimal env, checks every item and prioritizes empty > stale > log_error', () => {
+it('runs read-only from / with minimal env, checks every item and prioritizes empty > stale > log_error', async () => {
   write('data/chips-snapshot/2026-11-27.json', {})
   write('data/chips-snapshot/2026-12-11.json', '')
   write('data/close-price/2026-12-11.json', {})
@@ -1009,7 +1051,7 @@ it('runs read-only from / with minimal env, checks every item and prioritizes em
   write('data/holdings-price-index-shadow/portfolios/a/heads/current.json', {
     latestObservationDate: '2026-12-11',
   })
-  writePassingServerHealth('2026-12-13')
+  await writePassingServerHealth('2026-12-13')
   write(
     'logs/pd-api.err.log',
     `[chips-overview] exact snapshot read failed PRIVATE_MARKER
@@ -1243,9 +1285,9 @@ function deferredLog(job, ...args) {
   return stderr
 }
 
-it('warm health attributes exit 3 only to the tagged job and ignores old untagged lines', () => {
+it('warm health attributes exit 3 only to the tagged job and ignores old untagged lines', async () => {
   warmTree()
-  writePassingServerHealth('2026-12-13')
+  await writePassingServerHealth('2026-12-13')
   write('data/valuation/sample.json', { computedAt: '2026-12-13' })
   write('logs/cron-compute-valuations.err.log', [
     'daily job: incomplete or deferred',
@@ -1285,10 +1327,10 @@ it('reads cron-*.err.log per job and ignores cron:* lines in pd-api.err.log', ()
   expect(items['finmind-day-cache'].status).toBe('log_error')
 })
 
-it('reads only the latest run segment of each cron-*.err.log', () => {
+it('reads only the latest run segment of each cron-*.err.log', async () => {
   warmTree()
   write('data/valuation/sample.json', { computedAt: '2026-12-13' })
-  writePassingServerHealth('2026-12-13')
+  await writePassingServerHealth('2026-12-13')
   write(
     'logs/cron-compute-valuations.err.log',
     [
@@ -1382,10 +1424,10 @@ it('clears an old cron error when a newer run completed silently', () => {
   expect(check().valuation.status).toBe('log_error')
 })
 
-it('counts untagged daily job failures in cron-*.err.log while keeping audit exit 3 non-failing and ignoring foreign tags', () => {
+it('counts untagged daily job failures in cron-*.err.log while keeping audit exit 3 non-failing and ignoring foreign tags', async () => {
   warmTree()
   write('data/valuation/sample.json', { computedAt: '2026-12-13' })
-  writePassingServerHealth('2026-12-13')
+  await writePassingServerHealth('2026-12-13')
   write('data/snapshot/morning-note/2026-12-11.json', validMorningNote('2026-12-11'))
   write(
     'logs/cron-compute-valuations.err.log',
@@ -1571,7 +1613,7 @@ const measureIO = `
   syncBuiltinESMExports()
 `
 
-it('bounds directory entries, stats and reads on a large synthetic data tree', () => {
+it('bounds directory entries, stats and reads on a large synthetic data tree', async () => {
   // All bulk files are nonempty. Hard links keep the fixture cheap to create.
   write('bulk', {})
   const dirs = new Set()
@@ -1645,7 +1687,7 @@ it('bounds directory entries, stats and reads on a large synthetic data tree', (
   write('data/holdings-price-index-shadow/portfolios/x/heads/current.json', {
     latestObservationDate: date(2),
   })
-  writePassingServerHealth(date(0))
+  await writePassingServerHealth(date(0))
   write('logs/pd-api.err.log', '[valuation] failed')
   write('logs/local-preview-3002.err.log', '{"event":"listening"}')
   const start = performance.now()
@@ -1958,13 +2000,18 @@ it('ops-health keeps warn green, prints unknown ids, fails closed on corrupt JSO
 
   // Unmapped check ids print verbatim instead of being dropped
   const withUnknown = JSON.parse(fs.readFileSync(warned.output.jsonPath, 'utf8'))
-  withUnknown.ok = false
-  withUnknown.summary = { ok: false, total: 15, passed: 13, failed: 1 }
   withUnknown.checks = [
     ...withUnknown.checks.filter((c) => c.status !== 'warn'),
     { id: 'custom-unmapped-check', label: 'custom', status: 'fail', severity: 'error', details: {} },
     { id: 'custom-warn-check', label: 'w', status: 'warn', severity: 'warn', details: {} },
   ]
+  withUnknown.ok = false
+  withUnknown.summary = {
+    ok: false,
+    total: withUnknown.checks.length,
+    passed: withUnknown.checks.length - 1,
+    failed: 1,
+  }
   write('data/server-health/2026-12-13.json', withUnknown, '2026-12-13T02:00:00+08:00')
   write('data/server-health/latest.md', 'stale md', '2026-12-13T02:00:00+08:00')
   expect(check('2026-12-13T03:00:00+08:00')['ops-health']).toMatchObject({
@@ -2158,5 +2205,57 @@ it('finmind-health evaluates only the latest marker by checkedAt, SponsorYear, e
   expect(check()['finmind-health']).toMatchObject({
     status: 'read_error',
     detail: '額度紀錄讀不到內容',
+  })
+})
+
+it('ops-health rejects missing check, duplicate id, summary mismatch, missing ok/summary, and future same-day generatedAt', async () => {
+  const { report } = await generateRealServerHealthReport('2026-12-13T02:00:00+08:00')
+  const writeAndCheck = (value, at = '2026-12-13T08:00:00+08:00') => {
+    write('data/server-health/2026-12-13.json', value, '2026-12-13T02:00:00+08:00')
+    write('data/server-health/latest.md', 'report', '2026-12-13T02:00:00+08:00')
+    return check(at)['ops-health']
+  }
+
+  // 1. Missing check while summary.total stays 13
+  const missing = structuredClone(report)
+  missing.checks.pop()
+  expect(writeAndCheck(missing)).toMatchObject({ status: 'read_error', detail: '報告讀不到內容' })
+
+  // 2. Duplicate check id
+  const duplicate = structuredClone(report)
+  duplicate.checks.at(-1).id = duplicate.checks[0].id
+  expect(writeAndCheck(duplicate)).toMatchObject({ status: 'read_error', detail: '報告讀不到內容' })
+
+  // 3. Summary mismatches
+  const badFailed = structuredClone(report)
+  badFailed.summary.failed = 1
+  expect(writeAndCheck(badFailed)).toMatchObject({ status: 'read_error', detail: '報告讀不到內容' })
+
+  const badPassed = structuredClone(report)
+  badPassed.summary.passed -= 1
+  expect(writeAndCheck(badPassed)).toMatchObject({ status: 'read_error', detail: '報告讀不到內容' })
+
+  const okTrueWithFail = structuredClone(report)
+  okTrueWithFail.checks[0].status = 'fail'
+  expect(writeAndCheck(okTrueWithFail)).toMatchObject({
+    status: 'read_error',
+    detail: '報告讀不到內容',
+  })
+
+  // 4. Missing top-level ok or missing summary
+  const noOk = structuredClone(report)
+  delete noOk.ok
+  expect(writeAndCheck(noOk)).toMatchObject({ status: 'read_error', detail: '報告讀不到內容' })
+
+  const noSummary = structuredClone(report)
+  delete noSummary.summary
+  expect(writeAndCheck(noSummary)).toMatchObject({ status: 'read_error', detail: '報告讀不到內容' })
+
+  // 5. Same-day generatedAt later than check time
+  const futureSameDay = structuredClone(report)
+  futureSameDay.generatedAt = '2026-12-13T23:00:00+08:00'
+  expect(writeAndCheck(futureSameDay, '2026-12-13T08:00:00+08:00')).toMatchObject({
+    status: 'read_error',
+    detail: '報告讀不到內容',
   })
 })

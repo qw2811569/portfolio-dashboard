@@ -9,6 +9,7 @@ import { parseArgs, promisify } from 'node:util'
 import { isMarketHoliday } from '../src/lib/twse-holidays.js'
 import { toNullableNumber } from '../src/lib/numericUtils.js'
 import { readTrackedStocksListShape } from '../api/_lib/tracked-stocks-grammar.js'
+import { isHealthyFinMindTier } from '../api/_lib/finmind-tier.js'
 import { schedule } from './cron/schedule.mjs'
 
 const runtime = '/Volumes/JCV-Projects/runtime/portfolio-dashboard'
@@ -35,6 +36,15 @@ function timestamp(value) {
     return NaN
   if (value.length === 10) return Date.parse(date + 'T00:00:00+08:00')
   return Date.parse(/(?:Z|[+-]\d\d:?\d\d)$/.test(value) ? value : value + '+08:00')
+}
+
+function completeTimestamp(value) {
+  if (
+    typeof value !== 'string' ||
+    !/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)$/.test(value)
+  )
+    return NaN
+  return timestamp(value)
 }
 
 function dateOf(value, today) {
@@ -235,6 +245,218 @@ const DAILY_EVENT_SOURCE_LABELS = Object.freeze({
   'finmind-news': 'FinMind 新聞',
   mops: '法說會',
 })
+
+const SERVER_HEALTH_CHECK_LABELS = new Map([
+  ['close-price', '官方收盤價'],
+  ['daily-snapshot', '每日持倉快照'],
+  ['daily-analysis', '收盤分析'],
+  ['morning-note', '晨報'],
+  ['news', '持倉新聞'],
+  ['events', '每日自動事件'],
+  ['finmind', '資料額度與等級'],
+  ['chips', '籌碼正確性'],
+  ['cron-marker-warm-finmind-price', '股價預熱'],
+  ['cron-marker-warm-finmind-institutional', '法人預熱'],
+  ['cron-marker-warm-finmind-margin', '融資券預熱'],
+  ['cron-marker-warm-finmind-valuation', '估值預熱'],
+  ['cron-marker-warm-finmind-shareholding', '外資持股預熱'],
+])
+
+function truncateText(text, max, ellipsis = false) {
+  const chars = Array.from(text)
+  if (chars.length <= max) return text
+  return ellipsis ? chars.slice(0, max - 1).join('') + '…' : chars.slice(0, max).join('')
+}
+
+async function readOpsHealth(data, today, now) {
+  const dir = path.join(data, 'server-health')
+  let latestJsonDate = null
+  let dirReadError = false
+  try {
+    if ((await stat(dir))?.isDirectory()) {
+      for (const entry of await entries(dir)) {
+        if (!entry.isFile()) continue
+        const match = entry.name.match(/^(\d{4}-\d\d-\d\d)\.json$/)
+        if (!match) continue
+        const date = dateOf(match[1], today)
+        if (date) latestJsonDate = maxDate([latestJsonDate, date])
+      }
+    }
+  } catch {
+    dirReadError = true
+  }
+  let latestMdDate = null
+  let mdReadError = false
+  try {
+    const mdInfo = await nonempty(path.join(dir, 'latest.md'))
+    latestMdDate = mdInfo && day(mdInfo.mtimeMs) <= today ? day(mdInfo.mtimeMs) : null
+  } catch {
+    mdReadError = true
+  }
+  const latest = maxDate([latestJsonDate, latestMdDate])
+  if (dirReadError || mdReadError) {
+    return { latest: latest ?? null, status: 'read_error', detail: '報告讀不到內容' }
+  }
+  if (!latest) return null
+
+  let parsed
+  try {
+    parsed = await json(path.join(dir, `${latest}.json`))
+  } catch {
+    return { latest, status: 'read_error', detail: '報告讀不到內容' }
+  }
+  const generatedMs = timestamp(parsed?.generatedAt)
+  const validChecks =
+    parsed &&
+    typeof parsed === 'object' &&
+    !Array.isArray(parsed) &&
+    typeof parsed.ok === 'boolean' &&
+    parsed.summary &&
+    typeof parsed.summary === 'object' &&
+    !Array.isArray(parsed.summary) &&
+    Number.isFinite(generatedMs) &&
+    generatedMs <= now &&
+    day(generatedMs) === latest &&
+    Array.isArray(parsed.checks) &&
+    parsed.checks.length > 0 &&
+    parsed.checks.every(
+      (item) =>
+        item &&
+        typeof item === 'object' &&
+        !Array.isArray(item) &&
+        typeof item.id === 'string' &&
+        item.id.trim().length > 0 &&
+        ['pass', 'warn', 'fail'].includes(item.status)
+    )
+  if (!validChecks) {
+    return { latest, status: 'read_error', detail: '報告讀不到內容' }
+  }
+  const uniqueIds = new Set(parsed.checks.map((item) => item.id.trim()))
+  const failed = parsed.checks.filter((item) => item.status === 'fail')
+  const warned = parsed.checks.filter((item) => item.status === 'warn')
+  const expectedOk = failed.length === 0
+  const expectedPassed = parsed.checks.length - failed.length
+  const consistent =
+    uniqueIds.size === parsed.checks.length &&
+    parsed.ok === expectedOk &&
+    parsed.summary.ok === expectedOk &&
+    parsed.summary.total === parsed.checks.length &&
+    parsed.summary.failed === failed.length &&
+    parsed.summary.passed === expectedPassed
+  if (!consistent) {
+    return { latest, status: 'read_error', detail: '報告讀不到內容' }
+  }
+  const labelOf = (item) =>
+    SERVER_HEALTH_CHECK_LABELS.get(item.id) ??
+    truncateText(item.id.trim().replace(/\s+/g, ' '), 40)
+  const parts = []
+  if (failed.length > 0) {
+    parts.push(`${parsed.checks.length} 項有 ${failed.length} 項沒過：${failed.map(labelOf).join('、')}`)
+  }
+  if (warned.length > 0) {
+    parts.push(`警告：${warned.map(labelOf).join('、')}`)
+  }
+  return {
+    latest,
+    status: failed.length > 0 ? 'stale' : null,
+    detail: truncateText(parts.join('；'), 200, true),
+  }
+}
+
+async function readFinMindHealth(data, today, now) {
+  const filePath = path.join(data, 'finmind-health/finmind-tier-health.json')
+  let saved
+  try {
+    if (!(await nonempty(filePath))) return null
+    saved = await json(filePath)
+  } catch {
+    return { latest: null, status: 'read_error', detail: '額度紀錄讀不到內容' }
+  }
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) {
+    return { latest: null, status: 'read_error', detail: '額度紀錄讀不到內容' }
+  }
+  const fileDate = dateOf(saved.updatedAt, today)
+  const isCheckFailed = (key, marker) =>
+    key === 'finmind-health-check-failed' || marker?.key === 'finmind-health-check-failed'
+  const successes = []
+  const failedEntries = []
+  if (saved.markers && typeof saved.markers === 'object' && !Array.isArray(saved.markers)) {
+    for (const [key, marker] of Object.entries(saved.markers)) {
+      if (isCheckFailed(key, marker)) {
+        const ms =
+          marker && typeof marker === 'object' && !Array.isArray(marker)
+            ? completeTimestamp(marker.checkedAt)
+            : NaN
+        failedEntries.push(ms)
+        continue
+      }
+      if (!marker || typeof marker !== 'object' || Array.isArray(marker)) continue
+      const ms = completeTimestamp(marker.checkedAt)
+      if (Number.isFinite(ms) && ms <= now) successes.push({ key, marker, ms })
+    }
+  }
+  const maxSuccessMs = successes.length ? Math.max(...successes.map((entry) => entry.ms)) : null
+  if (failedEntries.length > 0) {
+    if (failedEntries.some((ms) => !Number.isFinite(ms) || ms > now)) {
+      return {
+        latest: maxSuccessMs !== null ? day(maxSuccessMs) : fileDate,
+        status: 'read_error',
+        detail: '額度失敗紀錄的時間讀不懂，要人看',
+      }
+    }
+    const maxFailedMs = Math.max(...failedEntries)
+    if (maxSuccessMs === null || maxSuccessMs <= maxFailedMs) {
+      return {
+        latest: day(maxFailedMs),
+        status: 'stale',
+        detail: '最近一次額度檢查失敗',
+      }
+    }
+  }
+  if (successes.length === 0) {
+    if (!fileDate) return null
+    return { latest: fileDate, status: 'stale', detail: '等級異常：空白，到期日讀不到' }
+  }
+  const latestMarkers = successes.filter((entry) => entry.ms === maxSuccessMs)
+  const latest = day(maxSuccessMs)
+  const tiers = new Set()
+  const expiryDays = new Set()
+  for (const { marker } of latestMarkers) {
+    for (const candidate of [marker.levelTitle, marker.tier]) {
+      if (typeof candidate === 'string' && candidate.trim()) {
+        tiers.add(candidate.trim().replace(/\s+/g, ' ').slice(0, 40))
+      }
+    }
+    if (typeof marker.expiresAt === 'string' && marker.expiresAt.trim()) {
+      const expiryMs = timestamp(marker.expiresAt.trim())
+      if (Number.isFinite(expiryMs)) expiryDays.add(day(expiryMs))
+    }
+  }
+  if (tiers.size > 1 || expiryDays.size > 1) {
+    return { latest, status: 'read_error', detail: '額度紀錄前後不一致' }
+  }
+  const tier = [...tiers][0] ?? ''
+  const expiryDay = [...expiryDays][0] ?? null
+  const daysLeft = expiryDay ? Math.round((Date.parse(expiryDay) - Date.parse(today)) / dayMs) : null
+  const tierHealthy = isHealthyFinMindTier(tier)
+  const tierText = !tier
+    ? '等級異常：空白'
+    : tierHealthy
+      ? `等級 ${tier}`
+      : `等級降級：${tier}`
+  const expiryText =
+    daysLeft === null
+      ? '到期日讀不到'
+      : daysLeft < 0
+        ? `已到期 ${Math.abs(daysLeft)} 天`
+        : `還有 ${daysLeft} 天`
+  const expiringSoon = daysLeft !== null && daysLeft <= 14
+  return {
+    latest,
+    status: !tierHealthy || expiringSoon ? 'stale' : null,
+    detail: `${tierText}，${expiryText}`,
+  }
+}
 
 // Match only known tags. Never copy a tag, path, identifier or message from the input to stdout.
 const failure = /failed|failure|error|unavailable|timed?[- ]?out|exception|rejected|degraded/i
@@ -1122,7 +1344,7 @@ async function readData(data, today, values, now) {
     'holdings-evidence': () => newest('holdings-evidence/portfolios', ['*']),
     'corporate-actions': () =>
       newestFile(today, file('corporate-actions'), ['*', '*', '*', '*'], true),
-    'finmind-health': () => field('finmind-health/finmind-tier-health.json', 'updatedAt'),
+    'finmind-health': () => readFinMindHealth(data, today, now),
     telemetry: async () => {
       const telemetry = await json(file('telemetry-events.json'))
       return newestRow(
@@ -1131,10 +1353,7 @@ async function readData(data, today, values, now) {
         'receivedAt'
       )
     },
-    'ops-health': async () => {
-      const report = await nonempty(file('server-health/latest.md'))
-      return report && day(report.mtimeMs) <= today ? day(report.mtimeMs) : null
-    },
+    'ops-health': () => readOpsHealth(data, today, now),
   }
   for (const [id, read] of Object.entries(readers)) {
     if (!remaining()) break
@@ -1215,6 +1434,7 @@ async function check(data, logs, now) {
       const period = recent && legacy ? '含無時間戳' : legacy ? '本程序啟動後' : '近七天'
       detail = [detail, `[${label}] ${period} ${recent + legacy} 次`].filter(Boolean).join('，')
     }
+    detail = truncateText(detail, 200, true)
     items.push({ id, name, status, latest, expected, detail })
   }
   function page(id, name, ...sources) {
@@ -1340,9 +1560,25 @@ async function check(data, logs, now) {
   add('holdings-evidence', '持倉收盤證據', values['holdings-evidence'], close)
   const actions = due('collect-corporate-action-preannouncements')
   add('corporate-actions', '公司行動預告', values['corporate-actions'], actions)
-  add('finmind-health', '資料額度與等級', values['finmind-health'], due('finmind-health'))
+  const finmind = values['finmind-health']
+  add(
+    'finmind-health',
+    '資料額度與等級',
+    finmind && typeof finmind === 'object' ? (finmind.latest ?? null) : finmind,
+    due('finmind-health'),
+    finmind?.detail ?? '',
+    finmind?.status ?? null
+  )
   add('telemetry', '前端錯誤回報', values.telemetry, null)
-  add('ops-health', '伺服器健康報告', values['ops-health'], due('server-health'))
+  const opsHealth = values['ops-health']
+  add(
+    'ops-health',
+    '伺服器健康報告',
+    opsHealth && typeof opsHealth === 'object' ? (opsHealth.latest ?? null) : opsHealth,
+    due('server-health'),
+    opsHealth?.detail ?? '',
+    opsHealth?.status ?? null
+  )
   add('podcast-snapshot', '盤後節目快照', null, null, '歸 Podcast', 'ok')
   return {
     schema: 'jcv.prod-check/v1',

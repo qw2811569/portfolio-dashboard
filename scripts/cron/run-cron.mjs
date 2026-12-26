@@ -63,7 +63,7 @@ async function runDay(job, day, now, execute, report) {
     (job === 'deep-scan' && new Date(day + 'T00:00:00Z').getUTCDay() !== 1)
   ) {
     report(job + ' ' + day + ' skipped')
-    return 0
+    return { code: 0, note: '' }
   }
   const root = resolveStorageLocalDataDir()
   const file = path.join(root, 'cron-runs', job, day + '.json')
@@ -80,15 +80,18 @@ async function runDay(job, day, now, execute, report) {
     }
   }
   // A maintenance retry is read-only, even when the storage root is still empty.
-  if (await completed()) return 0
-  if (job !== 'server-health' && job !== 'deep-scan' && isFinMindMaintenanceWindow(now)) return 3
+  if (await completed()) return { code: 0, note: '' }
+  if (job !== 'server-health' && job !== 'deep-scan' && isFinMindMaintenanceWindow(now))
+    return { code: 3, note: '' }
   // Serialize the completion check with the job and the atomic receipt. Worker
   // locks (e.g. collect-news) remain independent of this outer scheduler lock.
   return withCronLock('daily-' + job, { ttlMs: 2 * 60 * 60 * 1000 }, async () => {
-    if (await completed()) return 0
-    if (job === 'collect-close' && now < new Date(day + 'T22:00:00+08:00')) return 3
+    if (await completed()) return { code: 0, note: '' }
+    if (job === 'collect-close' && now < new Date(day + 'T22:00:00+08:00'))
+      return { code: 3, note: '' }
     const receipt = { job, day, ok: true }
     let completionNote = ''
+    let stopNote = ''
     const success = await execute(job, {
       day,
       now,
@@ -108,11 +111,19 @@ async function runDay(job, day, now, execute, report) {
           receipt.retriedCount = count
         }
       },
+      recordReportSummary({ total, failed } = {}) {
+        if (Number.isInteger(failed) && failed > 0) {
+          stopNote =
+            Number.isInteger(total) && total > 0
+              ? `（報告已寫好，${total} 項有 ${failed} 項沒過）`
+              : `（報告已寫好，${failed} 項沒過）`
+        }
+      },
     })
-    if (success !== true) return 3
+    if (success !== true) return { code: 3, note: stopNote }
     await writeJsonFile(file, { ...receipt, finishedAt: new Date().toISOString() })
     report(job + ' ' + day + ' completed' + completionNote)
-    return 0
+    return { code: 0, note: '' }
   })
 }
 
@@ -135,7 +146,7 @@ export async function runCron(
     const cursor = new Date(range[0] + 'T00:00:00Z')
     for (;;) {
       day = cursor.toISOString().slice(0, 10)
-      const code = await runDay(
+      const { code, note } = await runDay(
         job,
         day,
         now,
@@ -143,7 +154,7 @@ export async function runCron(
         report
       )
       if (code !== 0) {
-        report(job + ' ' + day + ' stopped (exit ' + code + ')')
+        report(job + ' ' + day + ' stopped (exit ' + code + ')' + note)
         return code
       }
       if (day === range[1]) return 0

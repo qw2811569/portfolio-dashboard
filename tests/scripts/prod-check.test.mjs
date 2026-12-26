@@ -9,6 +9,9 @@ import { resolveDegradedFreshness } from '../../src/lib/freshness.js'
 import { completeFixture } from '../fixtures/chips-complete-day.js'
 import { buildRelease } from '../../scripts/build-pd-release.mjs'
 import { schedule } from '../../scripts/cron/schedule.mjs'
+import { runServerHealthReport } from '../../scripts/server-health-report.mjs'
+import { evaluateFinMindTierHealth } from '../../api/cron/finmind-health.js'
+import { resolveLastTradingDayKey } from '../../src/lib/market.js'
 
 const script = path.resolve('scripts/prod-check.mjs')
 const now = '2026-12-14T01:00:00+08:00'
@@ -566,10 +569,87 @@ it.each([
   })
 })
 
-it('reads ops-health from the local job output, ignoring the VM report', () => {
+function writeHealthyFinMindTier(date) {
+  const checkedAt = `${date}T07:05:00+08:00`
+  write(
+    'data/finmind-health/finmind-tier-health.json',
+    {
+      schemaVersion: 1,
+      updatedAt: checkedAt,
+      markers: {
+        'finmind-tier-status': {
+          ...evaluateFinMindTierHealth({ level_title: 'SponsorYear' }, { now: new Date(checkedAt) })[0],
+          updatedAt: checkedAt,
+        },
+      },
+    },
+    checkedAt
+  )
+}
+
+async function writePassingServerHealth(date) {
+  const reportAt = `${date}T02:00:00+08:00`
+  const yesterday = new Date(Date.parse(`${date}T00:00:00Z`) - 86400000)
+    .toISOString()
+    .slice(0, 10)
+  const marketDate = resolveLastTradingDayKey(yesterday)
+  const seedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sh-seed-'))
+  const seedWrite = (rel, value) => {
+    const file = path.join(seedDir, rel)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, JSON.stringify(value))
+  }
+  try {
+    seedWrite(`close-price/${marketDate}.json`, { date: marketDate })
+    seedWrite(`snapshot/daily-manifest/${yesterday}.json`, { snapshotDate: yesterday })
+    seedWrite('analysis-history-index.json', {
+      reports: [
+        { finmindConfirmation: { expectedMarketDate: marketDate }, analysisStatus: 'succeeded' },
+      ],
+    })
+    seedWrite(`snapshot/morning-note/${marketDate}.json`, validMorningNote(marketDate))
+    seedWrite('news-feed/latest.json', { collectedAt: marketDate })
+    seedWrite('daily-events/latest.json', { generatedAt: marketDate, stockCodes: ['2330'] })
+    const checkedAt = `${yesterday}T07:05:00+08:00`
+    seedWrite('finmind-health/finmind-tier-health.json', {
+      schemaVersion: 1,
+      updatedAt: checkedAt,
+      markers: {
+        'finmind-tier-status': {
+          ...evaluateFinMindTierHealth({ level_title: 'SponsorYear' }, { now: new Date(checkedAt) })[0],
+          updatedAt: checkedAt,
+        },
+      },
+    })
+    seedWrite('chips-correctness/latest.json', {
+      targetDate: marketDate,
+      ran: true,
+      status: 'live',
+    })
+    for (const dataset of warmKeys) {
+      seedWrite(`last-success-warm-finmind-${dataset}.json`, {
+        lastSuccessAt: `${marketDate}T12:00:00Z`,
+      })
+    }
+    const { report, output } = await runServerHealthReport({
+      localRoot: seedDir,
+      outputDir: path.join(root, 'data/server-health'),
+      now: new Date(reportAt),
+    })
+    expect(report.ok).toBe(true)
+    const stamp = new Date(reportAt)
+    fs.utimesSync(output.jsonPath, stamp, stamp)
+    fs.utimesSync(output.mdPath, stamp, stamp)
+  } finally {
+    fs.rmSync(seedDir, { recursive: true, force: true })
+  }
+}
+
+it('reads ops-health from the local job output, ignoring the VM report', async () => {
   write('.tmp/server-health/latest.md', 'old', '2026-12-01')
-  write('data/server-health/latest.md', 'fresh', '2026-12-13')
-  expect(check()['ops-health']).toMatchObject({ latest: '2026-12-13', status: 'ok' })
+  write('.tmp/server-health/2026-12-14.json', '{broken', '2026-12-14')
+  await generateRealServerHealthReport('2026-12-13T02:00:00+08:00')
+  expect(check()['ops-health']).toMatchObject({ latest: '2026-12-13', status: 'ok', detail: '' })
 })
 
 it('uses the confirmed market day for page-daily ahead of the legacy field', () => {
@@ -943,7 +1023,7 @@ it('uses API startup to exclude untimed entries but retains dated errors from th
   expect(items['page-holdings'].status).toBe('log_error')
 })
 
-it('runs read-only from / with minimal env, checks every item and prioritizes empty > stale > log_error', () => {
+it('runs read-only from / with minimal env, checks every item and prioritizes empty > stale > log_error', async () => {
   write('data/chips-snapshot/2026-11-27.json', {})
   write('data/chips-snapshot/2026-12-11.json', '')
   write('data/close-price/2026-12-11.json', {})
@@ -956,7 +1036,7 @@ it('runs read-only from / with minimal env, checks every item and prioritizes em
   write('data/target-prices/b.json', { collectedAt: '2026-10-01' })
   write('data/analyst-reports/a.json', { fetchedAt: '2026-12-11' })
   write('data/daily-events/latest.json', { generatedAt: '2026-12-11', stockCodes: ['9999'] })
-  write('data/finmind-health/finmind-tier-health.json', { updatedAt: '2026-12-13' })
+  writeHealthyFinMindTier('2026-12-13')
   write('data/tracked-stocks__PRIVATE_MARKER__latest.json', { updatedAt: '2024-01-03' })
   write('data/telemetry-events.json', { entries: [{ receivedAt: '2024-01-02' }] })
   write('data/tdcc-large-holder/tdcc-large-holder-snapshot.json', {
@@ -971,7 +1051,7 @@ it('runs read-only from / with minimal env, checks every item and prioritizes em
   write('data/holdings-price-index-shadow/portfolios/a/heads/current.json', {
     latestObservationDate: '2026-12-11',
   })
-  write('data/server-health/latest.md', 'healthy', '2026-12-13')
+  await writePassingServerHealth('2026-12-13')
   write(
     'logs/pd-api.err.log',
     `[chips-overview] exact snapshot read failed PRIVATE_MARKER
@@ -1205,9 +1285,9 @@ function deferredLog(job, ...args) {
   return stderr
 }
 
-it('warm health attributes exit 3 only to the tagged job and ignores old untagged lines', () => {
+it('warm health attributes exit 3 only to the tagged job and ignores old untagged lines', async () => {
   warmTree()
-  write('data/server-health/latest.md', 'report', '2026-12-13')
+  await writePassingServerHealth('2026-12-13')
   write('data/valuation/sample.json', { computedAt: '2026-12-13' })
   write('logs/cron-compute-valuations.err.log', [
     'daily job: incomplete or deferred',
@@ -1247,10 +1327,10 @@ it('reads cron-*.err.log per job and ignores cron:* lines in pd-api.err.log', ()
   expect(items['finmind-day-cache'].status).toBe('log_error')
 })
 
-it('reads only the latest run segment of each cron-*.err.log', () => {
+it('reads only the latest run segment of each cron-*.err.log', async () => {
   warmTree()
   write('data/valuation/sample.json', { computedAt: '2026-12-13' })
-  write('data/server-health/latest.md', 'report', '2026-12-13')
+  await writePassingServerHealth('2026-12-13')
   write(
     'logs/cron-compute-valuations.err.log',
     [
@@ -1344,10 +1424,10 @@ it('clears an old cron error when a newer run completed silently', () => {
   expect(check().valuation.status).toBe('log_error')
 })
 
-it('counts untagged daily job failures in cron-*.err.log while keeping audit exit 3 non-failing and ignoring foreign tags', () => {
+it('counts untagged daily job failures in cron-*.err.log while keeping audit exit 3 non-failing and ignoring foreign tags', async () => {
   warmTree()
   write('data/valuation/sample.json', { computedAt: '2026-12-13' })
-  write('data/server-health/latest.md', 'report', '2026-12-13')
+  await writePassingServerHealth('2026-12-13')
   write('data/snapshot/morning-note/2026-12-11.json', validMorningNote('2026-12-11'))
   write(
     'logs/cron-compute-valuations.err.log',
@@ -1533,7 +1613,7 @@ const measureIO = `
   syncBuiltinESMExports()
 `
 
-it('bounds directory entries, stats and reads on a large synthetic data tree', () => {
+it('bounds directory entries, stats and reads on a large synthetic data tree', async () => {
   // All bulk files are nonempty. Hard links keep the fixture cheap to create.
   write('bulk', {})
   const dirs = new Set()
@@ -1590,10 +1670,10 @@ it('bounds directory entries, stats and reads on a large synthetic data tree', (
     'target-prices/a': 'collectedAt',
     'analyst-reports/a': 'fetchedAt',
     'news-feed/latest': 'collectedAt',
-    'finmind-health/finmind-tier-health': 'updatedAt',
     'tracked-stocks__sample__latest': 'updatedAt',
   }))
     write('data/' + file + '.json', { [key]: date(0) })
+  writeHealthyFinMindTier(date(0))
   write('data/daily-events/latest.json', { generatedAt: date(0), stockCodes: ['x'] })
   write('data/analysis-history-index.json', { reports: [{ expectedMarketDate: date(0) }] })
   write('data/telemetry-events.json', [{ receivedAt: date(0) }])
@@ -1607,7 +1687,7 @@ it('bounds directory entries, stats and reads on a large synthetic data tree', (
   write('data/holdings-price-index-shadow/portfolios/x/heads/current.json', {
     latestObservationDate: date(2),
   })
-  write('data/server-health/latest.md', 'ok')
+  await writePassingServerHealth(date(0))
   write('logs/pd-api.err.log', '[valuation] failed')
   write('logs/local-preview-3002.err.log', '{"event":"listening"}')
   const start = performance.now()
@@ -1627,9 +1707,10 @@ it('bounds directory entries, stats and reads on a large synthetic data tree', (
     })
   )
   for (const item of JSON.parse(stdout).items) expect(item.status, item.id).not.toBe('read_error')
-  // Derived from the verified main golden. The timestamp-only fixture has no usable
-  // roster, so only finmind-day-cache changes to status "empty" and detail "缺追蹤清單".
-  expect(digest).toBe('61030ee996d0ab517cc8e6d7c863519be307a16f347ba75900e8c48edd73df05')
+  // Derived from the verified main golden. Updated for PD-81: finmind-health now reports
+  // the latest SponsorYear marker detail ("等級 SponsorYear，到期日讀不到"), and ops-health
+  // validates the matching dated server-health JSON report.
+  expect(digest).toBe('37bce8add744a4c4488030abf33517f92b05131db2cbe6f23059762e964abaad')
   expect(rows.stores.reads).toBeGreaterThan(0)
   expect(rows['corporate-actions'].entries).toBeLessThan(220)
   expect(total('entries')).toBeLessThan(5300)
@@ -1780,4 +1861,804 @@ it('accepts collect-close completed with missing close-price count suffix while 
     '2026-12-12T16:27:00+08:00'
   )
   expect(check()['close-price'].status).toBe('log_error')
+})
+
+async function seedServerHealthLocalRoot(
+  marketDate,
+  yesterday,
+  { omit = [], warnChips = false } = {}
+) {
+  const skip = new Set(omit)
+  const codes = ['2330', '2317']
+  if (!skip.has('close-price')) write(`data/close-price/${marketDate}.json`, { date: marketDate })
+  if (!skip.has('daily-snapshot')) {
+    write(`data/snapshot/daily-manifest/${yesterday}.json`, { snapshotDate: yesterday })
+  }
+  if (!skip.has('daily-analysis')) {
+    write('data/analysis-history-index.json', {
+      reports: [
+        { finmindConfirmation: { expectedMarketDate: marketDate }, analysisStatus: 'succeeded' },
+      ],
+    })
+  }
+  if (!skip.has('morning-note')) {
+    write(`data/snapshot/morning-note/${marketDate}.json`, validMorningNote(marketDate))
+  }
+  if (!skip.has('news')) write('data/news-feed/latest.json', { collectedAt: marketDate })
+  if (!skip.has('events')) {
+    write('data/daily-events/latest.json', { generatedAt: marketDate, stockCodes: ['2330'] })
+  }
+  if (!skip.has('finmind')) {
+    write('data/finmind-health/finmind-tier-health.json', {
+      schemaVersion: 1,
+      updatedAt: `${yesterday}T07:05:00+08:00`,
+      markers: {
+        'finmind-tier-status': {
+          ...evaluateFinMindTierHealth(
+            { level_title: 'SponsorYear' },
+            { now: new Date(`${yesterday}T07:05:00+08:00`) }
+          )[0],
+          updatedAt: `${yesterday}T07:05:00+08:00`,
+        },
+      },
+    })
+  }
+  if (warnChips) {
+    write('data/chips-correctness/latest.json', {
+      targetDate: marketDate,
+      ran: false,
+      status: 'live',
+      skipReason: 'no_today_snapshot',
+    })
+    write(`data/chips-snapshot/${marketDate}.json`, {
+      date: marketDate,
+      meta: { localCollection: 'clean', coreUniverseCodes: codes },
+      holdings: Object.fromEntries(
+        codes.map((code) => [code, completeFixture({ code, inst: 1, margin: 2 }, marketDate)])
+      ),
+    })
+  } else if (!skip.has('chips')) {
+    write('data/chips-correctness/latest.json', {
+      targetDate: marketDate,
+      ran: true,
+      status: 'live',
+    })
+  }
+  for (const dataset of warmKeys) {
+    if (skip.has(`warm-${dataset}`)) continue
+    write(`data/last-success-warm-finmind-${dataset}.json`, {
+      lastSuccessAt: `${marketDate}T12:00:00Z`,
+    })
+  }
+}
+
+async function generateRealServerHealthReport(reportAt, { omit = [], warnChips = false } = {}) {
+  const reportDate = new Date(Date.parse(reportAt) + 8 * 3600000).toISOString().slice(0, 10)
+  const yesterday = new Date(Date.parse(`${reportDate}T00:00:00Z`) - 86400000)
+    .toISOString()
+    .slice(0, 10)
+  const marketDate = '2026-12-11'
+  await seedServerHealthLocalRoot(marketDate, yesterday, { omit, warnChips })
+  const outputDir = path.join(root, 'data/server-health')
+  const { report, output } = await runServerHealthReport({
+    localRoot: path.join(root, 'data'),
+    outputDir,
+    now: new Date(reportAt),
+  })
+  const stamp = new Date(reportAt)
+  fs.utimesSync(output.jsonPath, stamp, stamp)
+  fs.utimesSync(output.mdPath, stamp, stamp)
+  return { report, output, reportDate }
+}
+
+function writeTierHealthMarkers(markers, updatedAt) {
+  write('data/finmind-health/finmind-tier-health.json', {
+    schemaVersion: 1,
+    updatedAt,
+    markers,
+  })
+}
+
+it('ops-health reads real server-health JSON: all pass', async () => {
+  const passed = await generateRealServerHealthReport('2026-12-13T02:00:00+08:00')
+  expect(passed.report.ok).toBe(true)
+  expect(passed.report.summary).toMatchObject({ total: 13, passed: 13, failed: 0 })
+  expect(check('2026-12-13T03:00:00+08:00')['ops-health']).toMatchObject({
+    status: 'ok',
+    latest: '2026-12-13',
+    expected: '2026-12-13',
+    detail: '',
+  })
+})
+
+it('ops-health turns red with Chinese labels for 三項沒過', async () => {
+  const failed = await generateRealServerHealthReport('2026-12-13T02:00:00+08:00', {
+    omit: ['daily-analysis', 'morning-note', 'warm-shareholding'],
+  })
+  expect(failed.report.ok).toBe(false)
+  expect(failed.report.summary).toMatchObject({ total: 13, passed: 10, failed: 3 })
+  expect(check('2026-12-13T03:00:00+08:00')['ops-health']).toMatchObject({
+    status: 'stale',
+    latest: '2026-12-13',
+    expected: '2026-12-13',
+    detail: '13 項有 3 項沒過：收盤分析、晨報、外資持股預熱',
+  })
+})
+
+it('ops-health keeps warn green, prints unknown ids, fails closed on corrupt JSON, and flags yesterday', async () => {
+  // Warn only (backfilled chips) stays green and lists the warning
+  const warned = await generateRealServerHealthReport('2026-12-13T02:00:00+08:00', {
+    warnChips: true,
+  })
+  expect(warned.report.ok).toBe(true)
+  expect(warned.report.checks.find((c) => c.id === 'chips')?.status).toBe('warn')
+  expect(check('2026-12-13T03:00:00+08:00')['ops-health']).toMatchObject({
+    status: 'ok',
+    latest: '2026-12-13',
+    detail: '警告：籌碼正確性',
+  })
+
+  // Unmapped check ids print verbatim instead of being dropped
+  const withUnknown = JSON.parse(fs.readFileSync(warned.output.jsonPath, 'utf8'))
+  withUnknown.checks = [
+    ...withUnknown.checks.filter((c) => c.status !== 'warn'),
+    { id: 'custom-unmapped-check', label: 'custom', status: 'fail', severity: 'error', details: {} },
+    { id: 'custom-warn-check', label: 'w', status: 'warn', severity: 'warn', details: {} },
+  ]
+  withUnknown.ok = false
+  withUnknown.summary = {
+    ok: false,
+    total: withUnknown.checks.length,
+    passed: withUnknown.checks.length - 1,
+    failed: 1,
+  }
+  write('data/server-health/2026-12-13.json', withUnknown, '2026-12-13T02:00:00+08:00')
+  write('data/server-health/latest.md', 'stale md', '2026-12-13T02:00:00+08:00')
+  expect(check('2026-12-13T03:00:00+08:00')['ops-health']).toMatchObject({
+    status: 'stale',
+    latest: '2026-12-13',
+    detail: '14 項有 1 項沒過：custom-unmapped-check；警告：custom-warn-check',
+  })
+
+  // Corrupt JSON, missing JSON, empty checks, and mismatched generatedAt all report read_error
+  write('data/server-health/2026-12-13.json', '{broken', '2026-12-13T02:00:00+08:00')
+  expect(check('2026-12-13T03:00:00+08:00')['ops-health']).toMatchObject({
+    status: 'read_error',
+    latest: '2026-12-13',
+    detail: '報告讀不到內容',
+  })
+  fs.unlinkSync(path.join(root, 'data/server-health/2026-12-13.json'))
+  expect(check('2026-12-13T03:00:00+08:00')['ops-health']).toMatchObject({
+    status: 'read_error',
+    latest: '2026-12-13',
+    detail: '報告讀不到內容',
+  })
+  write(
+    'data/server-health/2026-12-13.json',
+    { ...warned.report, checks: [] },
+    '2026-12-13T02:00:00+08:00'
+  )
+  expect(check('2026-12-13T03:00:00+08:00')['ops-health']).toMatchObject({
+    status: 'read_error',
+    latest: '2026-12-13',
+    detail: '報告讀不到內容',
+  })
+  write(
+    'data/server-health/2026-12-13.json',
+    { ...warned.report, generatedAt: '2026-12-12T02:00:00+08:00' },
+    '2026-12-13T02:00:00+08:00'
+  )
+  expect(check('2026-12-13T03:00:00+08:00')['ops-health']).toMatchObject({
+    status: 'read_error',
+    latest: '2026-12-13',
+    detail: '報告讀不到內容',
+  })
+
+  // Yesterday's valid JSON is reported as stale
+  fs.rmSync(path.join(root, 'data'), { recursive: true, force: true })
+  await generateRealServerHealthReport('2026-12-12T02:00:00+08:00')
+  expect(check('2026-12-13T03:00:00+08:00')['ops-health']).toMatchObject({
+    status: 'stale',
+    latest: '2026-12-12',
+    expected: '2026-12-13',
+    detail: '',
+  })
+})
+
+it('finmind-health evaluates only the latest marker by checkedAt, SponsorYear, expiry windows, and bad tiers', () => {
+  const checkedAt = '2026-12-13T07:05:00+08:00'
+
+  // SponsorYear without expiry (both new finmind-tier-status and pre-deploy finmind-tier-degraded)
+  const sponsorYearMarker = evaluateFinMindTierHealth(
+    { level_title: 'SponsorYear' },
+    { now: new Date(checkedAt) }
+  )[0]
+  writeTierHealthMarkers({ [sponsorYearMarker.key]: sponsorYearMarker }, checkedAt)
+  expect(check()['finmind-health']).toMatchObject({
+    status: 'ok',
+    latest: '2026-12-13',
+    detail: '等級 SponsorYear，到期日讀不到',
+  })
+  writeTierHealthMarkers(
+    {
+      'finmind-tier-degraded': {
+        key: 'finmind-tier-degraded',
+        severity: 'critical',
+        checkedAt,
+        fetchedAt: checkedAt,
+        tier: 'SponsorYear',
+        levelTitle: 'SponsorYear',
+        expiresAt: null,
+      },
+    },
+    checkedAt
+  )
+  expect(check()['finmind-health']).toMatchObject({
+    status: 'ok',
+    latest: '2026-12-13',
+    detail: '等級 SponsorYear，到期日讀不到',
+  })
+
+  // Sponsor without expiry
+  const sponsorMarker = evaluateFinMindTierHealth(
+    { level_title: 'Sponsor' },
+    { now: new Date(checkedAt) }
+  )[0]
+  writeTierHealthMarkers({ [sponsorMarker.key]: sponsorMarker }, checkedAt)
+  expect(check()['finmind-health']).toMatchObject({
+    status: 'ok',
+    detail: '等級 Sponsor，到期日讀不到',
+  })
+
+  // Backer expiry boundaries relative to now (2026-12-14)
+  for (const [expiresAt, expectedStatus, expectedDetail] of [
+    ['2026-12-19', 'stale', '等級 Backer，還有 5 天'],
+    ['2026-12-28', 'stale', '等級 Backer，還有 14 天'],
+    ['2026-12-29', 'ok', '等級 Backer，還有 15 天'],
+    ['2026-12-10', 'stale', '等級 Backer，已到期 4 天'],
+  ]) {
+    const markers = evaluateFinMindTierHealth(
+      { level_title: 'Backer', BackerInfo: { subscription_expired_date: expiresAt } },
+      { now: new Date(checkedAt) }
+    )
+    writeTierHealthMarkers(
+      Object.fromEntries(markers.map((marker) => [marker.key, marker])),
+      checkedAt
+    )
+    expect(check()['finmind-health']).toMatchObject({
+      status: expectedStatus,
+      detail: expectedDetail,
+    })
+  }
+
+  // Free, Register, blank, unseen tier names all turn red and print the name
+  for (const [rawTier, expectedLabel] of [
+    ['Free', 'Free'],
+    ['Register', 'Register'],
+    ['', 'unknown'],
+    ['Starter', 'Starter'],
+  ]) {
+    const marker = evaluateFinMindTierHealth(
+      { level_title: rawTier },
+      { now: new Date(checkedAt) }
+    )[0]
+    writeTierHealthMarkers({ [marker.key]: marker }, checkedAt)
+    expect(check()['finmind-health']).toMatchObject({
+      status: 'stale',
+      detail: `等級降級：${expectedLabel}，到期日讀不到`,
+    })
+  }
+  writeTierHealthMarkers(
+    {
+      'finmind-tier-degraded': {
+        key: 'finmind-tier-degraded',
+        severity: 'critical',
+        checkedAt,
+        levelTitle: '   ',
+        expiresAt: null,
+      },
+    },
+    checkedAt
+  )
+  expect(check()['finmind-health']).toMatchObject({
+    status: 'stale',
+    detail: '等級異常：空白，到期日讀不到',
+  })
+
+  // Fresh healthy SponsorYear ignores stale July warnings without modifying the file
+  writeTierHealthMarkers(
+    {
+      'finmind-tier-status': {
+        key: 'finmind-tier-status',
+        status: 'healthy',
+        severity: 'info',
+        checkedAt: '2026-07-19T22:00:10.071Z',
+        levelTitle: 'Backer',
+        expiresAt: '2026-08-15',
+      },
+      'finmind-tier-expiry-warning': {
+        key: 'finmind-tier-expiry-warning',
+        severity: 'warning',
+        checkedAt: '2026-07-14T22:00:10.678Z',
+        levelTitle: 'Free',
+        expiresAt: '2026-07-07',
+        daysRemaining: -8.25,
+      },
+      'finmind-tier-degraded': {
+        ...sponsorYearMarker,
+        key: 'finmind-tier-degraded',
+        checkedAt,
+      },
+    },
+    checkedAt
+  )
+  const before = digest()
+  expect(check()['finmind-health']).toMatchObject({
+    status: 'ok',
+    latest: '2026-12-13',
+    detail: '等級 SponsorYear，到期日讀不到',
+  })
+  expect(digest()).toBe(before)
+
+  // Corrupt JSON reports read_error
+  write('data/finmind-health/finmind-tier-health.json', '{broken')
+  expect(check()['finmind-health']).toMatchObject({
+    status: 'read_error',
+    detail: '額度紀錄讀不到內容',
+  })
+})
+
+it('ops-health rejects missing check, duplicate id, summary mismatch, missing ok/summary, and future same-day generatedAt', async () => {
+  const { report } = await generateRealServerHealthReport('2026-12-13T02:00:00+08:00')
+  const writeAndCheck = (value, at = '2026-12-13T08:00:00+08:00') => {
+    write('data/server-health/2026-12-13.json', value, '2026-12-13T02:00:00+08:00')
+    write('data/server-health/latest.md', 'report', '2026-12-13T02:00:00+08:00')
+    return check(at)['ops-health']
+  }
+
+  // 1. Missing check while summary.total stays 13
+  const missing = structuredClone(report)
+  missing.checks.pop()
+  expect(writeAndCheck(missing)).toMatchObject({ status: 'read_error', detail: '報告讀不到內容' })
+
+  // 2. Duplicate check id
+  const duplicate = structuredClone(report)
+  duplicate.checks.at(-1).id = duplicate.checks[0].id
+  expect(writeAndCheck(duplicate)).toMatchObject({ status: 'read_error', detail: '報告讀不到內容' })
+
+  // 3. Summary mismatches
+  const badFailed = structuredClone(report)
+  badFailed.summary.failed = 1
+  expect(writeAndCheck(badFailed)).toMatchObject({ status: 'read_error', detail: '報告讀不到內容' })
+
+  const badPassed = structuredClone(report)
+  badPassed.summary.passed -= 1
+  expect(writeAndCheck(badPassed)).toMatchObject({ status: 'read_error', detail: '報告讀不到內容' })
+
+  const okTrueWithFail = structuredClone(report)
+  okTrueWithFail.checks[0].status = 'fail'
+  expect(writeAndCheck(okTrueWithFail)).toMatchObject({
+    status: 'read_error',
+    detail: '報告讀不到內容',
+  })
+
+  // 4. Missing top-level ok or missing summary
+  const noOk = structuredClone(report)
+  delete noOk.ok
+  expect(writeAndCheck(noOk)).toMatchObject({ status: 'read_error', detail: '報告讀不到內容' })
+
+  const noSummary = structuredClone(report)
+  delete noSummary.summary
+  expect(writeAndCheck(noSummary)).toMatchObject({ status: 'read_error', detail: '報告讀不到內容' })
+
+  // 5. Same-day generatedAt later than check time
+  const futureSameDay = structuredClone(report)
+  futureSameDay.generatedAt = '2026-12-13T23:00:00+08:00'
+  expect(writeAndCheck(futureSameDay, '2026-12-13T08:00:00+08:00')).toMatchObject({
+    status: 'read_error',
+    detail: '報告讀不到內容',
+  })
+})
+
+it('isolates ops-health and finmind-health I/O errors without aborting the 31-item report', async () => {
+  await writePassingServerHealth('2026-12-13')
+  writeHealthyFinMindTier('2026-12-13')
+  const reportDir = path.join(root, 'data/server-health')
+  const reportFile = path.join(reportDir, '2026-12-13.json')
+  const tierFile = path.join(root, 'data/finmind-health/finmind-tier-health.json')
+
+  const makeIoPreload = ({ denyReadFile, denyReaddir }) => `
+    import fs from 'node:fs'
+    const origReadFile = fs.promises.readFile.bind(fs.promises)
+    fs.promises.readFile = async (file, ...args) => {
+      if (${JSON.stringify(denyReadFile ?? '')} && String(file) === ${JSON.stringify(denyReadFile ?? '')}) {
+        throw Object.assign(new Error('denied'), { code: 'EACCES' })
+      }
+      return origReadFile(file, ...args)
+    }
+    const origReaddir = fs.promises.readdir.bind(fs.promises)
+    fs.promises.readdir = async (dir, ...args) => {
+      if (${JSON.stringify(denyReaddir ?? '')} && String(dir) === ${JSON.stringify(denyReaddir ?? '')}) {
+        throw Object.assign(new Error('io error'), { code: 'EIO' })
+      }
+      return origReaddir(dir, ...args)
+    }
+  `
+
+  // 1. JSON read denied via EACCES
+  const deniedJson = check(now, undefined, script, 200, makeIoPreload({ denyReadFile: reportFile }))
+  expect(deniedJson['ops-health']).toMatchObject({
+    status: 'read_error',
+    latest: '2026-12-13',
+    detail: '報告讀不到內容',
+  })
+  expect(deniedJson['finmind-health'].status).toBe('ok')
+  expect(deniedJson['svc-api'].status).toBe('ok')
+
+  // 2. server-health directory readdir throws EIO
+  const deniedDir = check(now, undefined, script, 200, makeIoPreload({ denyReaddir: reportDir }))
+  expect(deniedDir['ops-health']).toMatchObject({
+    status: 'read_error',
+    latest: '2026-12-13',
+    detail: '報告讀不到內容',
+  })
+  expect(deniedDir['finmind-health'].status).toBe('ok')
+  expect(deniedDir['svc-api'].status).toBe('ok')
+
+  // 3. finmind-tier-health.json read denied via EACCES
+  const deniedTier = check(now, undefined, script, 200, makeIoPreload({ denyReadFile: tierFile }))
+  expect(deniedTier['finmind-health']).toMatchObject({
+    status: 'read_error',
+    latest: null,
+    detail: '額度紀錄讀不到內容',
+  })
+  expect(deniedTier['ops-health'].status).toBe('ok')
+  expect(deniedTier['svc-api'].status).toBe('ok')
+
+  // 4. Real filesystem permission errors (non-root only)
+  if (typeof process.getuid === 'function' && process.getuid() !== 0) {
+    fs.chmodSync(reportFile, 0o000)
+    try {
+      const chmodJson = check()
+      expect(chmodJson['ops-health']).toMatchObject({
+        status: 'read_error',
+        latest: '2026-12-13',
+        detail: '報告讀不到內容',
+      })
+      expect(chmodJson['finmind-health'].status).toBe('ok')
+    } finally {
+      fs.chmodSync(reportFile, 0o644)
+    }
+
+    fs.chmodSync(reportDir, 0o000)
+    try {
+      const chmodDir = check()
+      expect(chmodDir['ops-health']).toMatchObject({
+        status: 'read_error',
+        latest: null,
+        detail: '報告讀不到內容',
+      })
+      expect(chmodDir['finmind-health'].status).toBe('ok')
+    } finally {
+      fs.chmodSync(reportDir, 0o755)
+    }
+  }
+})
+
+it('finmind-health fails on same-batch check-failed, tier conflicts, and unreadable failure checkedAt regardless of key order', () => {
+  const checkedAt = '2026-12-13T07:05:00.000+08:00'
+  const healthy = {
+    key: 'finmind-tier-status',
+    status: 'healthy',
+    severity: 'info',
+    levelTitle: 'SponsorYear',
+    tier: 'SponsorYear',
+    checkedAt,
+    expiresAt: null,
+  }
+  const failed = {
+    key: 'finmind-health-check-failed',
+    severity: 'critical',
+    checkedAt,
+  }
+  const assertBothOrders = (entries, expected) => {
+    for (const ordered of [entries, [...entries].reverse()]) {
+      writeTierHealthMarkers(Object.fromEntries(ordered), checkedAt)
+      expect(check()['finmind-health']).toMatchObject(expected)
+    }
+  }
+
+  // 1. Same-batch healthy + finmind-health-check-failed -> stale '最近一次額度檢查失敗'
+  assertBothOrders(
+    [
+      ['finmind-tier-status', healthy],
+      ['finmind-health-check-failed', failed],
+    ],
+    {
+      status: 'stale',
+      latest: '2026-12-13',
+      detail: '最近一次額度檢查失敗',
+    }
+  )
+
+  // 2. Conflicting tiers in the same batch -> read_error '額度紀錄前後不一致'
+  assertBothOrders(
+    [
+      ['finmind-tier-status', healthy],
+      [
+        'finmind-tier-degraded',
+        {
+          key: 'finmind-tier-degraded',
+          severity: 'critical',
+          levelTitle: 'Free',
+          tier: 'Free',
+          checkedAt,
+          expiresAt: null,
+        },
+      ],
+    ],
+    {
+      status: 'read_error',
+      latest: '2026-12-13',
+      detail: '額度紀錄前後不一致',
+    }
+  )
+
+  // 3. Unreadable or missing checkedAt on finmind-health-check-failed -> read_error
+  assertBothOrders(
+    [
+      ['finmind-tier-status', healthy],
+      ['finmind-health-check-failed', { ...failed, checkedAt: 'invalid' }],
+    ],
+    {
+      status: 'read_error',
+      latest: '2026-12-13',
+      detail: '額度失敗紀錄的時間讀不懂，要人看',
+    }
+  )
+  const noCheckedAt = { key: 'finmind-health-check-failed', severity: 'critical' }
+  assertBothOrders(
+    [
+      ['finmind-tier-status', healthy],
+      ['finmind-health-check-failed', noCheckedAt],
+    ],
+    {
+      status: 'read_error',
+      latest: '2026-12-13',
+      detail: '額度失敗紀錄的時間讀不懂，要人看',
+    }
+  )
+
+  // 4. Fresh healthy SponsorYear with older July records in reversed order -> ok
+  assertBothOrders(
+    [
+      ['finmind-tier-status', healthy],
+      [
+        'finmind-tier-expiry-warning',
+        {
+          key: 'finmind-tier-expiry-warning',
+          severity: 'warning',
+          levelTitle: 'Free',
+          checkedAt: '2026-07-14T22:00:10.678Z',
+          expiresAt: '2026-07-07',
+        },
+      ],
+      [
+        'finmind-tier-degraded',
+        {
+          key: 'finmind-tier-degraded',
+          severity: 'info',
+          levelTitle: 'Backer',
+          checkedAt: '2026-07-19T22:00:10.071Z',
+          expiresAt: '2026-08-15',
+        },
+      ],
+    ],
+    {
+      status: 'ok',
+      latest: '2026-12-13',
+      detail: '等級 SponsorYear，到期日讀不到',
+    }
+  )
+})
+
+it('ops-health prints prototype property ids like constructor and __proto__ verbatim', async () => {
+  const { report } = await generateRealServerHealthReport('2026-12-13T02:00:00+08:00')
+  const mutated = structuredClone(report)
+  mutated.checks[0].id = 'constructor'
+  mutated.checks[0].status = 'fail'
+  mutated.checks[1].id = '__proto__'
+  mutated.checks[1].status = 'warn'
+  mutated.ok = false
+  mutated.summary = {
+    ok: false,
+    total: mutated.checks.length,
+    passed: mutated.checks.length - 1,
+    failed: 1,
+  }
+  write('data/server-health/2026-12-13.json', mutated, '2026-12-13T02:00:00+08:00')
+  write('data/server-health/latest.md', 'report', '2026-12-13T02:00:00+08:00')
+  expect(check('2026-12-13T03:00:00+08:00')['ops-health']).toMatchObject({
+    status: 'stale',
+    latest: '2026-12-13',
+    detail: '13 項有 1 項沒過：constructor；警告：__proto__',
+  })
+})
+
+it('does not let audit stopped (exit 3) stdout summary clear a prior cron worker failure', async () => {
+  await writePassingServerHealth('2026-12-13')
+  for (const job of ['server-health', 'deep-scan']) {
+    write(
+      `logs/cron-${job}.err.log`,
+      `2026-12-12T02:01:00+08:00 [cron:${job}] daily job: worker or storage failed\n`,
+      '2026-12-12T02:01:00+08:00'
+    )
+    write(
+      `logs/cron-${job}.out.log`,
+      `${job} 2026-12-13 stopped (exit 3)（報告已寫好，13 項有 3 項沒過）\n`,
+      '2026-12-13T02:01:00+08:00'
+    )
+    expect(check()['ops-health']).toMatchObject({
+      status: 'log_error',
+      detail: expect.stringContaining(`cron:${job}`),
+    })
+    fs.unlinkSync(path.join(root, `logs/cron-${job}.err.log`))
+    fs.unlinkSync(path.join(root, `logs/cron-${job}.out.log`))
+  }
+})
+
+it('finmind-health requires complete timestamps and strictly newer success to clear failure across matrix and key orders', () => {
+  const successTime = '2026-12-13T07:05:00+08:00'
+  const healthy = {
+    key: 'finmind-tier-status',
+    status: 'healthy',
+    severity: 'info',
+    levelTitle: 'SponsorYear',
+    tier: 'SponsorYear',
+    checkedAt: successTime,
+    expiresAt: null,
+  }
+  const failCases = [
+    [
+      'complete earlier',
+      { key: 'finmind-health-check-failed', severity: 'critical', checkedAt: '2026-12-13T06:00:00+08:00' },
+      { status: 'ok', latest: '2026-12-13', detail: '等級 SponsorYear，到期日讀不到' },
+      { status: 'stale', latest: '2026-12-13', detail: '最近一次額度檢查失敗' },
+    ],
+    [
+      'complete equal',
+      { key: 'finmind-health-check-failed', severity: 'critical', checkedAt: successTime },
+      { status: 'stale', latest: '2026-12-13', detail: '最近一次額度檢查失敗' },
+      { status: 'stale', latest: '2026-12-13', detail: '最近一次額度檢查失敗' },
+    ],
+    [
+      'complete later',
+      { key: 'finmind-health-check-failed', severity: 'critical', checkedAt: '2026-12-13T08:00:00+08:00' },
+      { status: 'stale', latest: '2026-12-13', detail: '最近一次額度檢查失敗' },
+      { status: 'stale', latest: '2026-12-13', detail: '最近一次額度檢查失敗' },
+    ],
+    [
+      'date-only',
+      { key: 'finmind-health-check-failed', severity: 'critical', checkedAt: '2026-12-13' },
+      { status: 'read_error', latest: '2026-12-13', detail: '額度失敗紀錄的時間讀不懂，要人看' },
+      { status: 'read_error', latest: '2026-12-13', detail: '額度失敗紀錄的時間讀不懂，要人看' },
+    ],
+    [
+      'future',
+      { key: 'finmind-health-check-failed', severity: 'critical', checkedAt: '2026-12-14T09:00:00+08:00' },
+      { status: 'read_error', latest: '2026-12-13', detail: '額度失敗紀錄的時間讀不懂，要人看' },
+      { status: 'read_error', latest: '2026-12-13', detail: '額度失敗紀錄的時間讀不懂，要人看' },
+    ],
+    [
+      'empty string',
+      { key: 'finmind-health-check-failed', severity: 'critical', checkedAt: '' },
+      { status: 'read_error', latest: '2026-12-13', detail: '額度失敗紀錄的時間讀不懂，要人看' },
+      { status: 'read_error', latest: '2026-12-13', detail: '額度失敗紀錄的時間讀不懂，要人看' },
+    ],
+    [
+      'invalid',
+      { key: 'finmind-health-check-failed', severity: 'critical', checkedAt: 'invalid' },
+      { status: 'read_error', latest: '2026-12-13', detail: '額度失敗紀錄的時間讀不懂，要人看' },
+      { status: 'read_error', latest: '2026-12-13', detail: '額度失敗紀錄的時間讀不懂，要人看' },
+    ],
+    [
+      'null entry',
+      null,
+      { status: 'read_error', latest: '2026-12-13', detail: '額度失敗紀錄的時間讀不懂，要人看' },
+      { status: 'read_error', latest: '2026-12-13', detail: '額度失敗紀錄的時間讀不懂，要人看' },
+    ],
+  ]
+
+  for (const [label, failedMarker, expectedWithSuccess, expectedWithoutSuccess] of failCases) {
+    // Without success (both orders are identical for 1 key, keep shape uniform)
+    writeTierHealthMarkers({ 'finmind-health-check-failed': failedMarker }, successTime)
+    expect(check()['finmind-health'], `${label} without success`).toMatchObject(
+      expectedWithoutSuccess
+    )
+
+    // With success in both key orders
+    const pair = [
+      ['finmind-tier-status', healthy],
+      ['finmind-health-check-failed', failedMarker],
+    ]
+    for (const [orderName, ordered] of [
+      ['success-first', pair],
+      ['failure-first', [...pair].reverse()],
+    ]) {
+      writeTierHealthMarkers(Object.fromEntries(ordered), successTime)
+      expect(check()['finmind-health'], `${label} with success (${orderName})`).toMatchObject(
+        expectedWithSuccess
+      )
+    }
+  }
+
+  // Non-failure markers with incomplete timestamps must not count as evidence
+  for (const badSuccessTime of ['2026-12-13', '2026-12-13T07:05:00']) {
+    writeTierHealthMarkers(
+      { 'finmind-tier-status': { ...healthy, checkedAt: badSuccessTime } },
+      successTime
+    )
+    expect(check()['finmind-health'], `standalone bad success ${badSuccessTime}`).toMatchObject({
+      status: 'stale',
+      detail: '等級異常：空白，到期日讀不到',
+    })
+
+    writeTierHealthMarkers(
+      {
+        'finmind-health-check-failed': {
+          key: 'finmind-health-check-failed',
+          severity: 'critical',
+          checkedAt: '2026-12-13T06:00:00+08:00',
+        },
+        'finmind-tier-status': { ...healthy, checkedAt: badSuccessTime },
+      },
+      successTime
+    )
+    expect(check()['finmind-health'], `bad success ${badSuccessTime} with earlier failure`).toMatchObject({
+      status: 'stale',
+      detail: '最近一次額度檢查失敗',
+    })
+  }
+})
+
+it('ops-health caps unmapped check ids to 40 chars and detail to 200 chars with ellipsis', async () => {
+  const { report } = await generateRealServerHealthReport('2026-12-13T02:00:00+08:00')
+
+  // 1. Single 65,536-char unknown id -> capped to 40 chars, all 31 items emitted, exit 0
+  const hugeId = structuredClone(report)
+  hugeId.checks[0].id = 'x'.repeat(65536)
+  hugeId.checks[0].status = 'fail'
+  hugeId.ok = false
+  hugeId.summary = {
+    ok: false,
+    total: hugeId.checks.length,
+    passed: hugeId.checks.length - 1,
+    failed: 1,
+  }
+  write('data/server-health/2026-12-13.json', hugeId, '2026-12-13T02:00:00+08:00')
+  write('data/server-health/latest.md', 'report', '2026-12-13T02:00:00+08:00')
+  expect(check('2026-12-13T03:00:00+08:00')['ops-health']).toMatchObject({
+    status: 'stale',
+    latest: '2026-12-13',
+    detail: '13 項有 1 項沒過：' + 'x'.repeat(40),
+  })
+
+  // 2. 100 unmapped failing checks -> detail capped to 200 chars ending with ellipsis, exit 0
+  const manyFails = structuredClone(report)
+  manyFails.checks = Array.from({ length: 100 }, (_, i) => ({
+    id: `unmapped-check-${String(i + 1).padStart(3, '0')}`,
+    label: 'x',
+    status: 'fail',
+    severity: 'error',
+    details: {},
+  }))
+  manyFails.ok = false
+  manyFails.summary = { ok: false, total: 100, passed: 0, failed: 100 }
+  write('data/server-health/2026-12-13.json', manyFails, '2026-12-13T02:00:00+08:00')
+  write('data/server-health/latest.md', 'report', '2026-12-13T02:00:00+08:00')
+  const item = check('2026-12-13T03:00:00+08:00')['ops-health']
+  expect(item.status).toBe('stale')
+  expect(item.detail.startsWith('100 項有 100 項沒過：')).toBe(true)
+  expect(Array.from(item.detail)).toHaveLength(200)
+  expect(item.detail.endsWith('…')).toBe(true)
 })

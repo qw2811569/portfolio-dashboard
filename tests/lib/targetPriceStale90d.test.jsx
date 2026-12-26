@@ -1193,7 +1193,10 @@ describe('PD-82 target price 90-day staleness unification and date display', () 
     const mobileGridPlainMatch = css.match(
       /\.holding-drawer-valuation-grid\s*\{\s*gap:\s*12px;([^}]*)\}/
     )
-    expect(mobileGridPlainMatch, 'plain mobile .holding-drawer-valuation-grid rule missing').not.toBeNull()
+    expect(
+      mobileGridPlainMatch,
+      'plain mobile .holding-drawer-valuation-grid rule missing'
+    ).not.toBeNull()
     expect(mobileGridPlainMatch[0]).not.toContain('repeat(2,')
     const mobileGridDatedMatch = css.match(
       /\.holding-drawer-valuation-grid:has\(\.holding-drawer-dcell-sub\)\s*\{([^}]*)\}/

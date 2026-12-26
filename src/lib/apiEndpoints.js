@@ -6,6 +6,7 @@ export const API_ENDPOINTS = Object.freeze({
   CLOSE_PRICE: '/api/close-price',
   DAILY_SNAPSHOT_STATUS: '/api/daily-snapshot-status',
   EVENT_CALENDAR: '/api/event-calendar',
+  EX_RIGHTS: '/api/ex-rights',
   FINMIND: '/api/finmind',
   GEMINI_RESEARCH: '/api/gemini-research',
   HOLDINGS_PRICE_INDEX: '/api/holdings-price-index',

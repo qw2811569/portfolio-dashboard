@@ -416,7 +416,7 @@ async function readScopedNonOwnerHoldings(meta) {
  * @param {typeof MORNING_NOTE_PORTFOLIOS[keyof typeof MORNING_NOTE_PORTFOLIOS]} meta
  * @returns {Promise<{ status: 'ok' | 'missing' | 'unreadable', holdings: Array<Record<string, any>>, source: string, lastChangedDate: string | null, lastChangedExact: boolean, readError?: Error | null }>}
  */
-async function loadHoldingsForPortfolio(meta) {
+export async function loadHoldingsForPortfolio(meta) {
   if (meta.policyId === MORNING_NOTE_PORTFOLIOS.me.policyId) {
     let raw = null
     try {

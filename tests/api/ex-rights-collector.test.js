@@ -1,0 +1,680 @@
+// @vitest-environment node
+// @ts-check
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const { queryFinMindDataset } = vi.hoisted(() => ({
+  queryFinMindDataset: vi.fn(),
+}))
+
+vi.mock('../../api/_lib/finmind-governor.js', () => ({
+  queryFinMindDataset,
+}))
+
+vi.mock('../../src/lib/cronLastSuccess.js', () => ({
+  markCronOutcome: vi.fn().mockResolvedValue(undefined),
+}))
+
+import {
+  collectExRights,
+  parseTpexExRightsRows,
+  parseTwseExRightsRows,
+} from '../../api/_lib/ex-rights-collector.js'
+import { parseTwseSummary } from '../../api/_lib/quantity-action-certificates.js'
+import { parseTpexBulletin } from '../../api/_lib/adapters/tpex-corporate-actions.js'
+import { readExRightsSnapshot, writeExRightsSnapshot } from '../../api/_lib/ex-rights-store.js'
+import { createExRightsHandler } from '../../api/ex-rights.js'
+import { runDailyEventsJob } from '../../api/cron/collect-daily-events.js'
+import { runCollectExRightsCli } from '../../scripts/collect-ex-rights.mjs'
+
+const FIXTURE_DIR = path.resolve(process.cwd(), 'tests/fixtures/corporate-actions')
+const TWT48U_PATH = path.resolve(
+  process.cwd(),
+  'tests/fixtures/event-calendar/twt48u-20261223.json'
+)
+
+function jsonResponse(payload, status = 200) {
+  const raw = typeof payload === 'string' ? payload : JSON.stringify(payload)
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    text: async () => raw,
+    json: async () => JSON.parse(raw),
+  }
+}
+
+function createMockRes() {
+  return {
+    statusCode: 200,
+    payload: null,
+    status(code) {
+      this.statusCode = code
+      return this
+    },
+    json(body) {
+      this.payload = body
+      return this
+    },
+    setHeader() {},
+    end() {},
+  }
+}
+
+describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
+  const originalFetch = globalThis.fetch
+  let tempDir = ''
+  let savedLocalOnly
+  let savedDataDir
+  let savedCronLockDir
+  let savedNodeEnv
+  let twt49uRaw = ''
+  let twt49uDetail1773Raw = ''
+  let exdailyq2024Raw = ''
+  let exdailyq2026Raw = ''
+  let twt48uRaw = ''
+
+  beforeEach(async () => {
+    vi.clearAllMocks()
+    queryFinMindDataset.mockResolvedValue([])
+    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pd87-ex-rights-'))
+    twt49uRaw = await fs.readFile(path.join(FIXTURE_DIR, 'twse/twt49u-2025-06.json'), 'utf8')
+    twt49uDetail1773Raw = await fs.readFile(
+      path.join(FIXTURE_DIR, 'twse/twt49u-detail-1773-2025-06-13.json'),
+      'utf8'
+    )
+    exdailyq2024Raw = await fs.readFile(
+      path.join(FIXTURE_DIR, 'tpex/exdailyq-2024-12-26.json'),
+      'utf8'
+    )
+    exdailyq2026Raw = await fs.readFile(
+      path.join(FIXTURE_DIR, 'tpex/exdailyq-2026-08-14.json'),
+      'utf8'
+    )
+    twt48uRaw = await fs.readFile(TWT48U_PATH, 'utf8')
+
+    savedLocalOnly = process.env.PD_STORAGE_LOCAL_ONLY
+    savedDataDir = process.env.STORAGE_LOCAL_DATA_DIR
+    savedCronLockDir = process.env.CRON_LOCK_DIR
+    savedNodeEnv = process.env.NODE_ENV
+    process.env.PD_STORAGE_LOCAL_ONLY = '1'
+    process.env.STORAGE_LOCAL_DATA_DIR = tempDir
+    process.env.CRON_LOCK_DIR = path.join(tempDir, 'locks')
+    process.env.NODE_ENV = 'test'
+  })
+
+  afterEach(async () => {
+    globalThis.fetch = originalFetch
+    if (savedLocalOnly === undefined) delete process.env.PD_STORAGE_LOCAL_ONLY
+    else process.env.PD_STORAGE_LOCAL_ONLY = savedLocalOnly
+    if (savedDataDir === undefined) delete process.env.STORAGE_LOCAL_DATA_DIR
+    else process.env.STORAGE_LOCAL_DATA_DIR = savedDataDir
+    if (savedCronLockDir === undefined) delete process.env.CRON_LOCK_DIR
+    else process.env.CRON_LOCK_DIR = savedCronLockDir
+    if (savedNodeEnv === undefined) delete process.env.NODE_ENV
+    else process.env.NODE_ENV = savedNodeEnv
+    if (tempDir) await fs.rm(tempDir, { recursive: true, force: true })
+  })
+
+  it('parses real TWSE TWT49U + detail and TPEx exDailyQ fixtures accurately', async () => {
+    const twseParsed = parseTwseSummary('TWT49U', JSON.parse(twt49uRaw), {
+      startDate: '2025-06-01',
+      endDate: '2025-06-30',
+    })
+    expect(twseParsed.status).toBe('ok')
+    const detailCalls = []
+    const sleeps = []
+    const twseRows = await parseTwseExRightsRows(twseParsed, {
+      heldCodes: new Set(['1773']),
+      fetchDetail: async (url) => {
+        detailCalls.push(url)
+        return { ok: true, payload: JSON.parse(twt49uDetail1773Raw) }
+      },
+      detailDelayMs: 3000,
+      sleep: async (ms) => sleeps.push(ms),
+    })
+
+    // Detail fetched ONLY for held code 1773 (not 1605, 6423, 2545, 3311...)
+    expect(detailCalls).toHaveLength(1)
+    expect(detailCalls[0]).toContain('STK_NO=1773')
+    expect(sleeps).toHaveLength(0)
+
+    const row1598 = twseRows.find((r) => r.code === '1598')
+    expect(row1598).toEqual({
+      market: 'twse',
+      code: '1598',
+      date: '2025-06-02',
+      kind: 'cash',
+      cashPerShare: 0.5,
+      stockPerThousand: null,
+    })
+
+    const row1773 = twseRows.find((r) => r.code === '1773')
+    expect(row1773).toEqual({
+      market: 'twse',
+      code: '1773',
+      date: '2025-06-13',
+      kind: 'both',
+      cashPerShare: 2.5,
+      stockPerThousand: 200,
+    })
+
+    const row1605 = twseRows.find((r) => r.code === '1605')
+    expect(row1605).toEqual({
+      market: 'twse',
+      code: '1605',
+      date: '2025-06-04',
+      kind: 'unknown',
+      cashPerShare: null,
+      stockPerThousand: null,
+    })
+
+    // Rights-issue-only & unreadable numbers become null (never 0)
+    const fakeSummary = {
+      status: 'ok',
+      fields: ['資料日期', '股票代號', '權/息', '權值+息值', '詳細資料'],
+      rows: [
+        ['114年06月10日', '2330', '權', '1.0', '2330,20250610'],
+        ['114年06月11日', '2317', '息', 'N/A', '2317,20250611'],
+        ['114年06月12日', '2454', '權', '2.0', '2454,20250612'],
+      ],
+    }
+    const syntheticSleeps = []
+    const syntheticRows = await parseTwseExRightsRows(fakeSummary, {
+      heldCodes: new Set(['2330', '2454']),
+      fetchDetail: async (url) => {
+        if (url.includes('STK_NO=2330')) {
+          return {
+            ok: true,
+            payload: {
+              stat: 'ok',
+              fields: [
+                '(每股配發現金股利)除息',
+                'A. 按普通股股東持股比例每千股無償配股',
+                'C. (有償) 現金增資',
+                '按股東持股比例每千股認購',
+              ],
+              data: [['', '0 股', '5000 股', '10.00000000 股']],
+            },
+          }
+        }
+        return {
+          ok: true,
+          payload: {
+            stat: 'ok',
+            fields: [
+              '(每股配發現金股利)除息',
+              'A. 按普通股股東持股比例每千股無償配股',
+              'C. (有償) 現金增資',
+              '按股東持股比例每千股認購',
+            ],
+            data: [['', 'bad', '0 股', '0 股']],
+          },
+        }
+      },
+      detailDelayMs: 3000,
+      sleep: async (ms) => syntheticSleeps.push(ms),
+    })
+    expect(syntheticSleeps).toEqual([3000])
+    expect(syntheticRows.find((r) => r.code === '2330')).toEqual({
+      market: 'twse',
+      code: '2330',
+      date: '2025-06-10',
+      kind: 'rights-issue',
+      cashPerShare: null,
+      stockPerThousand: null,
+    })
+    expect(syntheticRows.find((r) => r.code === '2317')).toEqual({
+      market: 'twse',
+      code: '2317',
+      date: '2025-06-11',
+      kind: 'cash',
+      cashPerShare: null,
+      stockPerThousand: null,
+    })
+    expect(syntheticRows.find((r) => r.code === '2454')).toEqual({
+      market: 'twse',
+      code: '2454',
+      date: '2025-06-12',
+      kind: 'unknown',
+      cashPerShare: null,
+      stockPerThousand: null,
+    })
+
+    // TPEx 2024-12-26 (both cash & decimal stock)
+    const tpex2024 = parseTpexBulletin('exDailyQ', JSON.parse(exdailyq2024Raw), {
+      startDate: '2024-12-26',
+      endDate: '2024-12-26',
+    })
+    expect(tpex2024.status).toBe('ok')
+    expect(parseTpexExRightsRows(tpex2024)).toEqual([
+      {
+        market: 'tpex',
+        code: '5543',
+        date: '2024-12-26',
+        kind: 'both',
+        cashPerShare: 0.09401978,
+        stockPerThousand: 28.20593851,
+      },
+    ])
+
+    // TPEx 2026-08-14 (stock-only & cash-only)
+    const tpex2026 = parseTpexBulletin('exDailyQ', JSON.parse(exdailyq2026Raw), {
+      startDate: '2026-08-14',
+      endDate: '2026-08-14',
+    })
+    expect(tpex2026.status).toBe('ok')
+    expect(parseTpexExRightsRows(tpex2026)).toEqual([
+      {
+        market: 'tpex',
+        code: '5314',
+        date: '2026-08-14',
+        kind: 'stock',
+        cashPerShare: null,
+        stockPerThousand: 3157.02936097,
+      },
+      {
+        market: 'tpex',
+        code: '6179',
+        date: '2026-08-14',
+        kind: 'cash',
+        cashPerShare: 0.5,
+        stockPerThousand: null,
+      },
+      {
+        market: 'tpex',
+        code: '6188',
+        date: '2026-08-14',
+        kind: 'cash',
+        cashPerShare: 0.8,
+        stockPerThousand: null,
+      },
+    ])
+  })
+
+  it('Test 1: treats TWSE no-data message as empty ok: true', async () => {
+    const fetchImpl = vi.fn(async (url) => {
+      if (String(url).includes('TWT49U')) {
+        return jsonResponse({ stat: '很抱歉，沒有符合條件的資料!' })
+      }
+      return jsonResponse({
+        date: '20261220~20261226',
+        stat: 'ok',
+        tables: [
+          {
+            totalCount: 0,
+            fields: [
+              '除權息日期',
+              '代號',
+              '名稱',
+              '現金股利',
+              '每仟股無償配股',
+              '現金增資股數',
+              '按持股比例仟股認購',
+              '權/息',
+            ],
+            data: [],
+          },
+        ],
+      })
+    })
+
+    const out = await collectExRights({
+      startDate: '2026-12-20',
+      endDate: '2026-12-26',
+      portfolioIds: ['me'],
+      loadPortfolioHoldings: async () => [],
+      resolveStartDate: async () => ({ date: '2026-12-01', exact: true }),
+      fetchImpl,
+      now: new Date('2026-12-26T16:10:00+08:00'),
+    })
+
+    expect(out.sources.twse.ok).toBe(true)
+    expect(out.sources.twse.through).toBe('2026-12-26')
+    expect(out.sources.twse.why).toBeNull()
+    expect(out.counts.twse).toBe(0)
+    expect(out.wrote).toBe(true)
+  })
+
+  it('Test 2: partial failure saves TPEx, preserves TWSE old rows & through, and does not fail daily events', async () => {
+    await writeExRightsSnapshot({
+      results: [
+        {
+          market: 'twse',
+          code: '2330',
+          date: '2026-08-01',
+          kind: 'cash',
+          cashPerShare: 4,
+          stockPerThousand: null,
+        },
+      ],
+      sources: {
+        twse: {
+          through: '2026-08-10',
+          fetchedAt: '2026-08-10T08:10:00.000Z',
+          ok: true,
+          why: null,
+        },
+        tpex: {
+          through: '2026-08-10',
+          fetchedAt: '2026-08-10T08:10:00.000Z',
+          ok: true,
+          why: null,
+        },
+      },
+      startDateByPortfolio: { me: '2026-07-01' },
+    })
+
+    const fetchImpl = vi.fn(async (url) => {
+      if (String(url).includes('TWT49U')) {
+        return jsonResponse('server error', 500)
+      }
+      return jsonResponse(exdailyq2026Raw)
+    })
+
+    const out = await collectExRights({
+      startDate: '2026-08-14',
+      endDate: '2026-08-14',
+      portfolioIds: ['me'],
+      loadPortfolioHoldings: async () => [],
+      resolveStartDate: async () => ({ date: '2026-12-01', exact: true }),
+      fetchImpl,
+      now: new Date('2026-08-14T16:10:00+08:00'),
+    })
+
+    expect(out.wrote).toBe(true)
+    const saved = await readExRightsSnapshot()
+    expect(saved.sources.twse.ok).toBe(false)
+    expect(saved.sources.twse.through).toBe('2026-08-10')
+    expect(saved.sources.twse.why).toContain('500')
+    expect(saved.sources.tpex.ok).toBe(true)
+    expect(saved.sources.tpex.through).toBe('2026-08-14')
+    expect(saved.results.find((r) => r.market === 'twse' && r.code === '2330')).toBeTruthy()
+    expect(saved.results.find((r) => r.market === 'tpex' && r.code === '5314')).toBeTruthy()
+
+    // runDailyEventsJob stays 200 even when collectExRights throws
+    globalThis.fetch = vi.fn(async (input) => {
+      if (String(input).includes('TWT48U')) return jsonResponse(twt48uRaw)
+      return jsonResponse({}, 503)
+    })
+    const dailyRes = await runDailyEventsJob({
+      stockCodes: ['2330'],
+      today: new Date('2026-12-28T16:10:00+08:00'),
+      dataDir: tempDir,
+      blobToken: '',
+      collectExRightsImpl: async () => {
+        throw new Error('ex-rights boom')
+      },
+    })
+    expect(dailyRes.status).toBe(200)
+    expect(dailyRes.body.ok).toBe(true)
+    expect(dailyRes.body.exRights.twse.ok).toBe(false)
+    expect(dailyRes.body.exRights.tpex.ok).toBe(false)
+  })
+
+  it('Test 3: deduplicates same (market, code, date) with new overwriting old and keeps rows older than 10 days', async () => {
+    await writeExRightsSnapshot({
+      results: [
+        {
+          market: 'twse',
+          code: '2330',
+          date: '2026-08-01',
+          kind: 'cash',
+          cashPerShare: 3.5,
+          stockPerThousand: null,
+        },
+        {
+          market: 'tpex',
+          code: '6179',
+          date: '2026-08-14',
+          kind: 'cash',
+          cashPerShare: 0.1,
+          stockPerThousand: null,
+        },
+      ],
+      sources: {
+        twse: { through: '2026-08-10', fetchedAt: '2026-08-10T08:10:00.000Z', ok: true, why: null },
+        tpex: { through: '2026-08-10', fetchedAt: '2026-08-10T08:10:00.000Z', ok: true, why: null },
+      },
+      startDateByPortfolio: { me: '2026-07-01' },
+    })
+
+    const fetchImpl = vi.fn(async (url) => {
+      if (String(url).includes('TWT49U')) {
+        return jsonResponse({ stat: '很抱歉，沒有符合條件的資料!' })
+      }
+      return jsonResponse(exdailyq2026Raw)
+    })
+
+    await collectExRights({
+      startDate: '2026-08-14',
+      endDate: '2026-08-14',
+      portfolioIds: ['me'],
+      loadPortfolioHoldings: async () => [],
+      resolveStartDate: async () => ({ date: '2026-09-01', exact: true }),
+      fetchImpl,
+      now: new Date('2026-08-14T16:10:00+08:00'),
+    })
+
+    const saved = await readExRightsSnapshot()
+    const matches6179 = saved.results.filter(
+      (r) => r.market === 'tpex' && r.code === '6179' && r.date === '2026-08-14'
+    )
+    expect(matches6179).toHaveLength(1)
+    expect(matches6179[0].cashPerShare).toBe(0.5)
+    expect(saved.results.find((r) => r.code === '2330' && r.date === '2026-08-01')).toBeTruthy()
+  })
+
+  it('Test 4: computes startDate once per portfolio and never overwrites it on later runs', async () => {
+    const resolveStartDate = vi
+      .fn()
+      .mockResolvedValueOnce({ date: '2026-07-20', exact: true })
+      .mockResolvedValueOnce({ date: null, exact: false })
+      .mockResolvedValue({ date: '2026-12-01', exact: true })
+
+    const emptyFetch = async (url) => {
+      if (String(url).includes('TWT49U')) {
+        return jsonResponse({ stat: '很抱歉，沒有符合條件的資料!' })
+      }
+      return jsonResponse({
+        date: '20260801~20260810',
+        stat: 'ok',
+        tables: [
+          {
+            totalCount: 0,
+            fields: [
+              '除權息日期',
+              '代號',
+              '名稱',
+              '現金股利',
+              '每仟股無償配股',
+              '現金增資股數',
+              '按持股比例仟股認購',
+              '權/息',
+            ],
+            data: [],
+          },
+        ],
+      })
+    }
+
+    await collectExRights({
+      startDate: '2026-08-01',
+      endDate: '2026-08-10',
+      portfolioIds: ['me', '9990'],
+      loadPortfolioHoldings: async () => [],
+      resolveStartDate,
+      fetchImpl: emptyFetch,
+      now: new Date('2026-08-10T16:10:00+08:00'),
+    })
+
+    let saved = await readExRightsSnapshot()
+    expect(saved.startDateByPortfolio).toEqual({ me: '2026-07-20', 9990: null })
+    expect(resolveStartDate).toHaveBeenCalledTimes(2)
+
+    await collectExRights({
+      startDate: '2026-08-01',
+      endDate: '2026-08-10',
+      portfolioIds: ['me', '9990'],
+      loadPortfolioHoldings: async () => [{ code: '2330', qty: 2000 }],
+      resolveStartDate,
+      fetchImpl: emptyFetch,
+      now: new Date('2026-08-11T16:10:00+08:00'),
+    })
+
+    saved = await readExRightsSnapshot()
+    expect(saved.startDateByPortfolio).toEqual({ me: '2026-07-20', 9990: null })
+    expect(resolveStartDate).toHaveBeenCalledTimes(2)
+  })
+
+  it('API: handles missing snapshot, strict startDate filter, code filter, validation, and errors', async () => {
+    const handler = createExRightsHandler({
+      readSnapshot: async () => null,
+    })
+
+    const badMethodRes = createMockRes()
+    await handler({ method: 'POST', query: { portfolioId: 'me' } }, badMethodRes)
+    expect(badMethodRes.statusCode).toBe(405)
+
+    const missingIdRes = createMockRes()
+    await handler({ method: 'GET', query: {} }, missingIdRes)
+    expect(missingIdRes.statusCode).toBe(400)
+
+    const missingRes = createMockRes()
+    await handler({ method: 'GET', query: { portfolioId: 'me', codes: '2330' } }, missingRes)
+    expect(missingRes.statusCode).toBe(200)
+    expect(missingRes.payload.status).toBe('missing')
+
+    const readyHandler = createExRightsHandler({
+      readSnapshot: async () => ({
+        results: [
+          {
+            market: 'twse',
+            code: '2330',
+            date: '2026-08-01',
+            kind: 'cash',
+            cashPerShare: 3.5,
+            stockPerThousand: null,
+          },
+          {
+            market: 'twse',
+            code: '2330',
+            date: '2026-08-02',
+            kind: 'cash',
+            cashPerShare: 4,
+            stockPerThousand: null,
+          },
+          {
+            market: 'twse',
+            code: '2317',
+            date: '2026-08-05',
+            kind: 'cash',
+            cashPerShare: 5,
+            stockPerThousand: null,
+          },
+        ],
+        sources: {
+          twse: { through: '2026-08-10', fetchedAt: '2026-08-10T08:10:00Z', ok: true, why: null },
+          tpex: { through: '2026-08-10', fetchedAt: '2026-08-10T08:10:00Z', ok: true, why: null },
+        },
+        startDateByPortfolio: { me: '2026-08-01' },
+      }),
+    })
+
+    const readyRes = createMockRes()
+    await readyHandler({ method: 'GET', query: { portfolioId: 'me', codes: '2330' } }, readyRes)
+    expect(readyRes.statusCode).toBe(200)
+    expect(readyRes.payload.status).toBe('ready')
+    expect(readyRes.payload.startDate).toBe('2026-08-01')
+    expect(readyRes.payload.results.map((r) => `${r.code}:${r.date}`)).toEqual(['2330:2026-08-02'])
+
+    const errorHandler = createExRightsHandler({
+      readSnapshot: async () => {
+        throw new Error('disk fail')
+      },
+    })
+    const errRes = createMockRes()
+    await errorHandler({ method: 'GET', query: { portfolioId: 'me', codes: '2330' } }, errRes)
+    expect(errRes.statusCode).toBe(500)
+  })
+
+  it('CLI: supports --dry-run, defaults --from to startDate+1, and never prints stock codes', async () => {
+    await writeExRightsSnapshot({
+      results: [],
+      sources: {
+        twse: { through: '2026-08-10', fetchedAt: '2026-08-10T08:10:00Z', ok: true, why: null },
+        tpex: { through: '2026-08-10', fetchedAt: '2026-08-10T08:10:00Z', ok: true, why: null },
+      },
+      startDateByPortfolio: { me: '2026-08-13' },
+    })
+
+    const logs = []
+    const requestedUrls = []
+    const report = await runCollectExRightsCli(['--dry-run'], {
+      now: new Date('2026-08-14T16:10:00+08:00'),
+      loadPortfolioHoldings: async () => [{ code: '2330', qty: 1000 }],
+      logger: { log: (msg) => logs.push(String(msg)), error: (msg) => logs.push(String(msg)) },
+      fetchImpl: async (url) => {
+        requestedUrls.push(String(url))
+        if (String(url).includes('TWT49U')) {
+          return jsonResponse({ stat: '很抱歉，沒有符合條件的資料!' })
+        }
+        return jsonResponse(exdailyq2026Raw)
+      },
+    })
+
+    expect(
+      requestedUrls.some((u) => u.includes('startDate=20260814') && u.includes('endDate=20260814'))
+    ).toBe(true)
+    expect(report.wrote).toBe(false)
+    const saved = await readExRightsSnapshot()
+    expect(saved.results).toHaveLength(0)
+
+    const output = logs.join('\n')
+    expect(output).toContain('twse')
+    expect(output).toContain('tpex')
+    expect(output).toContain('2026-08-14(Fri)')
+    expect(output).not.toMatch(/\b(?:2330|5314|6179|6188)\b/)
+  })
+
+  it('CLI fresh run: resolves startDate when snapshot is absent and fetches from startDate+1', async () => {
+    const requestedUrls = []
+    const report = await runCollectExRightsCli(['--dry-run'], {
+      now: new Date('2026-12-31T18:00:00+08:00'),
+      loadPortfolioHoldings: async () => [{ code: '2330', qty: 1000 }],
+      resolveStartDate: async (id) => ({ date: id === 'me' ? '2026-11-20' : null, exact: true }),
+      logger: { log: () => {}, error: () => {} },
+      fetchImpl: async (url) => {
+        requestedUrls.push(String(url))
+        if (String(url).includes('TWT49U')) {
+          return jsonResponse({ stat: '很抱歉，沒有符合條件的資料!' })
+        }
+        return jsonResponse({
+          date: '20261121~20261231',
+          stat: 'ok',
+          tables: [
+            {
+              totalCount: 0,
+              fields: [
+                '除權息日期',
+                '代號',
+                '名稱',
+                '現金股利',
+                '每仟股無償配股',
+                '現金增資股數',
+                '按持股比例仟股認購',
+                '權/息',
+              ],
+              data: [],
+            },
+          ],
+        })
+      },
+    })
+    expect(
+      requestedUrls.some((u) => u.includes('startDate=20261121') && u.includes('endDate=20261231'))
+    ).toBe(true)
+    expect(report.wrote).toBe(false)
+  })
+})

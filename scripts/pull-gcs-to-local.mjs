@@ -273,6 +273,7 @@ async function makeRoutes(stores) {
   }
   direct('report.analyst_reports', 'analyst-reports/*.json', 'public')
   direct('event.daily_events', 'daily-events/latest.json', 'public')
+  direct('event.ex_rights', 'ex-rights/latest.json', 'private')
   direct('snapshot.morning_note', 'snapshot/morning-note/*.json')
   direct('news.feed', 'news-feed/latest.json', 'public')
   direct('news.feed.coverage', 'news-feed/coverage/latest.json', 'public')

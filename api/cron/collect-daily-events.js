@@ -22,6 +22,8 @@ import {
 } from '../_lib/daily-event-meetings.js'
 import { queryFinMindDataset } from '../_lib/finmind-governor.js'
 import { readDailyEventsSnapshot, writeDailyEventsSnapshot } from '../_lib/daily-events-store.js'
+import { collectExRights } from '../_lib/ex-rights-collector.js'
+import { shiftCalendarDay } from '../_lib/fixed-market-note-data.js'
 import { readLastSuccess, writeLastSuccess } from '../_lib/last-success-store.js'
 import { dedupeTrackedStocks, loadTrackedStocksWithFallback } from '../_lib/tracked-stocks.js'
 import { shouldFetchNewsForInstrument } from './collect-news.js'
@@ -668,6 +670,32 @@ export async function runDailyEventsJob(options = {}) {
         logger: console,
       })
 
+      const exRightsRunner = options.collectExRightsImpl ?? collectExRights
+      let exRightsSources = {
+        twse: { through: null, fetchedAt: new Date().toISOString(), ok: false, why: 'not_run' },
+        tpex: { through: null, fetchedAt: new Date().toISOString(), ok: false, why: 'not_run' },
+      }
+      try {
+        const exStartDate = shiftCalendarDay(todayKey, -10)
+        const exOutcome = await exRightsRunner({
+          startDate: exStartDate,
+          endDate: todayKey,
+          heldCodes: new Set(stockCodes),
+          now: today,
+        })
+        if (exOutcome?.sources?.twse && exOutcome?.sources?.tpex) {
+          exRightsSources = { twse: exOutcome.sources.twse, tpex: exOutcome.sources.tpex }
+        }
+      } catch (exRightsError) {
+        const why = String(exRightsError?.message || exRightsError || 'ex_rights_failed')
+        console.error('[collect-daily-events] ex-rights collection failed:', why)
+        const fetchedAt = new Date().toISOString()
+        exRightsSources = {
+          twse: { through: null, fetchedAt, ok: false, why },
+          tpex: { through: null, fetchedAt, ok: false, why },
+        }
+      }
+
       return {
         status: outcome.produced ? 200 : 500,
         body: {
@@ -675,6 +703,7 @@ export async function runDailyEventsJob(options = {}) {
           ...snapshot.stats,
           sources,
           sourceStatus,
+          exRights: exRightsSources,
           generatedAt: snapshot.generatedAt,
         },
       }

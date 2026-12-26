@@ -739,7 +739,7 @@ function isRateLimitError(error) {
   )
 }
 
-async function fetchTwseSummary(endpoint, window, fetchImpl, timeoutMs) {
+export async function fetchTwseSummary(endpoint, window, fetchImpl, timeoutMs) {
   const { url } = buildTwseSummaryUrl(endpoint, window)
   try {
     const response = await fetchImpl(url, {
@@ -788,7 +788,7 @@ async function fetchTwseSummary(endpoint, window, fetchImpl, timeoutMs) {
   }
 }
 
-async function fetchJsonText(url, fetchImpl, timeoutMs) {
+export async function fetchJsonText(url, fetchImpl, timeoutMs) {
   try {
     const response = await fetchImpl(url, {
       headers: { Accept: 'application/json', 'User-Agent': 'portfolio-dashboard/1.0' },

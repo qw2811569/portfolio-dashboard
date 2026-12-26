@@ -2076,4 +2076,100 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
     fireEvent.click(within(list).getByText('舊版同分推測').closest('button'))
     expect(screen.getByTestId('trade-log-detail')).toHaveTextContent('12/26 · 沒寫成交時間')
   })
+
+  it('M06: matches audit entry to tradeLog row by id (number or string) before signature so same-day blank-time rows never swap id, memo, or realized PnL', async () => {
+    const newerRow = buildTradeLogEntry({
+      id: 2002,
+      action: 'SELL',
+      code: '2330',
+      name: '台積電',
+      qty: 1000,
+      price: 950,
+      date: '2026/12/26',
+      time: '',
+      loggedAt: '2026-12-26T06:10:00.000Z',
+      memo: '較新那批備註',
+      realized: 20000,
+    })
+    const olderRow = buildTradeLogEntry({
+      id: 1001,
+      action: 'SELL',
+      code: '2330',
+      name: '台積電',
+      qty: 1000,
+      price: 950,
+      date: '2026/12/26',
+      time: '',
+      loggedAt: '2026-12-26T06:00:00.000Z',
+      memo: '較早那批備註',
+      realized: 10000,
+    })
+    const olderAudit = buildAuditEntry({
+      id: '1001',
+      action: 'SELL',
+      code: '2330',
+      name: '台積電',
+      qty: 1000,
+      price: 950,
+      date: '2026/12/26',
+      time: '',
+      qa: [{ q: '理由', a: '較早那批備註' }],
+      realized: 10000,
+    })
+
+    const merged = mergeLogItems({ tradeLog: [newerRow, olderRow], auditEntries: [olderAudit] })
+    expect(new Set(merged.map((item) => item.id))).toEqual(new Set(['2002', '1001']))
+    expect(merged).toHaveLength(2)
+    expect(merged.find((item) => item.id === '2002')).toMatchObject({
+      memo: '較新那批備註',
+      realized: 20000,
+      dataSource: 'parse',
+    })
+    expect(merged.find((item) => item.id === '1001')).toMatchObject({
+      memo: '較早那批備註',
+      realized: 10000,
+      dataSource: 'trade-audit',
+    })
+
+    setPortfolioListsSyncState({
+      status: 'synced',
+      portfolioId: 'me',
+      hasLoadedOnce: true,
+      lastSyncedAt: Date.now(),
+      pendingCount: 0,
+    })
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        entries: [olderAudit],
+        summary: {
+          portfolioId: 'me',
+          count: 1,
+          lastUpdatedAt: '2026-12-26T06:00:00.000Z',
+        },
+      }),
+    })
+
+    render(<LogPanel tradeLog={[newerRow, olderRow]} portfolioId="me" />)
+    const list = await screen.findByTestId('trade-log-list')
+    await waitFor(() => {
+      const buttons = within(list).getAllByTestId('trade-log-entry-button')
+      expect(buttons).toHaveLength(2)
+      expect(buttons.filter((btn) => btn.getAttribute('data-source') === 'trade-audit')).toHaveLength(
+        1
+      )
+    })
+
+    const newerBtn = within(list).getByText('較新那批備註').closest('button')
+    expect(newerBtn).not.toHaveAttribute('data-source', 'trade-audit')
+    fireEvent.click(newerBtn)
+    expect(screen.getByTestId('trade-log-detail')).toHaveTextContent('較新那批備註')
+    expect(screen.getByTestId('trade-log-detail')).toHaveTextContent('+$20,000')
+
+    const olderBtn = within(list).getByText('較早那批備註').closest('button')
+    expect(olderBtn).toHaveAttribute('data-source', 'trade-audit')
+    fireEvent.click(olderBtn)
+    expect(screen.getByTestId('trade-log-detail')).toHaveTextContent('較早那批備註')
+    expect(screen.getByTestId('trade-log-detail')).toHaveTextContent('+$10,000')
+  })
 })

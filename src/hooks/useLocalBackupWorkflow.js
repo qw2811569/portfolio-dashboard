@@ -218,7 +218,7 @@ export function validateBackupImportPayload(payload) {
   }
 
   const schemaVersion = parseFormattedNumber(parsedStorage.data[SCHEMA_VERSION_KEY])
-  if (schemaVersion == null) {
+  if (schemaVersion == null || !Number.isSafeInteger(schemaVersion) || schemaVersion < 0) {
     throw createTrustedPublicError(APP_ERROR_MESSAGES.backupSchemaMissing)
   }
   if (schemaVersion > CURRENT_SCHEMA_VERSION) {

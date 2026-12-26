@@ -77,6 +77,10 @@ describe('PD-85 item #20 · backup import schemaVersion validation', () => {
     ['boolean true', true],
     ['array', []],
     ['omitted key', undefined],
+    ['fullwidth negative －１', '－１'],
+    ['fullwidth decimal １．５', '１．５'],
+    ['negative -1', -1],
+    ['decimal 1.5', 1.5],
   ])(
     'rejects backup import when pf-schema-version is %s without showing schemaVersion：0',
     async (_label, badVersion) => {
@@ -123,10 +127,12 @@ describe('PD-85 item #20 · backup import schemaVersion validation', () => {
   )
 
   it.each([
-    ['numeric 3', 3, 3],
-    ['string 3', '3', 3],
-    ['fullwidth ３', '３', 3],
     ['genuine numeric 0', 0, 0],
+    ['string 1', '1', 1],
+    ['numeric 1', 1, 1],
+    ['numeric 2', 2, 2],
+    ['numeric 3', 3, 3],
+    ['fullwidth ３', '３', 3],
   ])(
     'accepts valid pf-schema-version %s and displays it in the review dialog',
     async (_label, input, expected) => {
@@ -191,6 +197,19 @@ describe('PD-85 item #20 · backup import schemaVersion validation', () => {
       ).toThrow(APP_ERROR_MESSAGES.backupUnsupportedVersion(badPayloadVersion))
     }
   )
+
+  it('rejects pf-schema-version=4 with backupSchemaTooNew', () => {
+    expect(() =>
+      validateBackupImportPayload({
+        version: 1,
+        app: 'portfolio-dashboard',
+        storage: {
+          'pf-schema-version': 4,
+          'pf-me-holdings-v2': [{ code: '9901', name: '測試甲', qty: 300, cost: 100 }],
+        },
+      })
+    ).toThrow(APP_ERROR_MESSAGES.backupSchemaTooNew(4))
+  })
 
   it.each([1, '1'])('accepts backup payload.version=%j', (validVersion) => {
     const validated = validateBackupImportPayload({

@@ -7,6 +7,7 @@
  */
 import fsPromises from 'node:fs/promises'
 import {
+  FLAT_HOLDINGS_BACKUP_RE,
   HOLDINGS_BACKUP_PREFIX,
   LEGACY_HOLDINGS_KEY,
   parseHoldingsBackupTime,
@@ -47,8 +48,6 @@ const HOLDINGS_BACKUP_SCAN_LIMIT = 200
 const WARRANT_TYPE_RE = /權證|warrant/i
 const ETF_TYPE_RE = /\betf\b|指數型基金/iu
 const ETF_CODE_RE = /^00\d{2,4}[A-Z]?$/iu
-const FLAT_HOLDINGS_BACKUP_RE =
-  /^holdings-backup__(\d{4}-\d{2})__(\d{4}-\d{2}-\d{2}-\d{6}-[^/]+\.json)$/
 
 /**
  * @param {string} dateKey YYYY-MM-DD

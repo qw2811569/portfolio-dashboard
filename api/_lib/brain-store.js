@@ -1,8 +1,10 @@
 // @ts-check
 import { localOnly } from './local-authority.js'
 import { randomUUID } from 'node:crypto'
+import fsPromises from 'node:fs/promises'
 
 import { createFlatDataPathResolver, createHybridStore } from './hybrid-store.js'
+import { writeJsonFileExclusive } from './local-json-store.js'
 import { resolveStorageLocalDataDir } from './local-data-root.js'
 import { parseRetentionDays } from './retention-days.js'
 
@@ -202,27 +204,69 @@ export function resolveHoldingsBackupRetentionDays() {
   )
 }
 
-export function buildHoldingsBackupKey({ portfolioId = 'me', now = new Date() } = {}) {
+export const FLAT_HOLDINGS_BACKUP_RE =
+  /^holdings-backup__(\d{4}-\d{2})__(\d{4}-\d{2}-\d{2}-\d{6}(?:\.\d{3}(?:\.[a-zA-Z0-9]+)?)?-[^/]+\.json)$/
+
+export function buildHoldingsBackupKey({
+  portfolioId = 'me',
+  now = new Date(),
+  collisionSeq = 0,
+} = {}) {
   const { yearMonth, timestamp } = formatTaipeiTimestamp(now)
-  return `${HOLDINGS_BACKUP_PREFIX}${yearMonth}/${timestamp}-${normalizePortfolioId(portfolioId)}.json`
+  const ms = String(now.getMilliseconds()).padStart(3, '0')
+  const seqSuffix =
+    typeof collisionSeq === 'string' && collisionSeq.trim()
+      ? `.${collisionSeq.trim().replace(/[^a-zA-Z0-9]+/g, '')}`
+      : Number.isInteger(collisionSeq) && collisionSeq > 0
+        ? `.${String(collisionSeq).padStart(2, '0')}`
+        : ''
+  return `${HOLDINGS_BACKUP_PREFIX}${yearMonth}/${timestamp}.${ms}${seqSuffix}-${normalizePortfolioId(portfolioId)}.json`
 }
 
 export function parseHoldingsBackupTime(key) {
   const match = String(key || '').match(
-    /^holdings-backup\/\d{4}-\d{2}\/(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})-[^/]+\.json$/
+    /^holdings-backup\/\d{4}-\d{2}\/(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})(?:\.(\d{3})(?:\.[a-zA-Z0-9]+)?)?-[^/]+\.json$/
   )
   if (!match) return null
-  const [, year, month, day, hour, minute, second] = match
+  const [, year, month, day, hour, minute, second, millisPart] = match
   const millis = Date.UTC(
     Number(year),
     Number(month) - 1,
     Number(day),
     Number(hour),
     Number(minute),
-    Number(second)
+    Number(second),
+    millisPart ? Number(millisPart) : 0
   )
   const TAIPEI_UTC_OFFSET_MS = 8 * 60 * 60 * 1000
   return Number.isFinite(millis) ? millis - TAIPEI_UTC_OFFSET_MS : null
+}
+
+/**
+ * Returns true if at least one holdings backup file exists on disk/store for `portfolioId`.
+ * Distinguishes a genuinely new portfolio (no backups ever) from a vanished `holdings.json`.
+ */
+export async function hasHoldingsBackupForPortfolio(
+  portfolioId = 'me',
+  { store = portfolioHoldingsStore, ...options } = {}
+) {
+  const suffix = `-${normalizePortfolioId(portfolioId)}.json`
+  if (localOnly() && store === portfolioHoldingsStore) {
+    const dir = resolveStorageLocalDataDir()
+    const entries = await fsPromises.readdir(dir).catch((error) => {
+      if (error?.code === 'ENOENT') return []
+      throw error
+    })
+    return entries.some((name) => {
+      const match = String(name).match(FLAT_HOLDINGS_BACKUP_RE)
+      return Boolean(match && match[2].endsWith(suffix))
+    })
+  }
+  const listed = await store.list(HOLDINGS_BACKUP_PREFIX, options)
+  return (Array.isArray(listed) ? listed : []).some((item) => {
+    const key = String(item?.key || item?.pathname || '').trim()
+    return Boolean(key && key.endsWith(suffix))
+  })
 }
 
 function normalizeBackupSourceKey(value) {
@@ -385,7 +429,6 @@ export async function backupHoldingsBeforeWrite({
   logger = console,
   ...options
 } = {}) {
-  const key = buildHoldingsBackupKey({ portfolioId, now })
   const payload = {
     version: 1,
     type: 'holdings-prewrite-backup',
@@ -396,13 +439,56 @@ export async function backupHoldingsBeforeWrite({
     nextHoldingsCount: Array.isArray(nextHoldings) ? nextHoldings.length : null,
   }
 
+  let key = ''
   let writeResult = null
   let remoteErrors = []
   let remoteResults = []
+  const MAX_COLLISION_ATTEMPTS = 25
   try {
-    writeResult = await store.write(key, payload, { logger, ...options })
-    remoteErrors = Array.isArray(writeResult?.remoteErrors) ? writeResult.remoteErrors : []
-    remoteResults = Array.isArray(writeResult?.remoteResults) ? writeResult.remoteResults : []
+    const useExclusiveLocal =
+      localOnly() && store === portfolioHoldingsStore && typeof store?.resolveDescriptor === 'function'
+    for (let attempt = 0; attempt < MAX_COLLISION_ATTEMPTS; attempt += 1) {
+      const collisionSeq =
+        attempt < 20 ? attempt : randomUUID().replace(/-/g, '').slice(0, 8)
+      key = buildHoldingsBackupKey({ portfolioId, now, collisionSeq })
+      if (useExclusiveLocal) {
+        const descriptor = store.resolveDescriptor(key)
+        try {
+          const localResult = await writeJsonFileExclusive(descriptor.localFilePath, payload, {
+            logger,
+            loggerPrefix: 'brain-store',
+          })
+          writeResult = {
+            key,
+            localPath: localResult.filePath,
+            versionToken: localResult.versionToken,
+            remoteErrors: [],
+            remoteResults: [],
+          }
+          break
+        } catch (error) {
+          if (error?.code === 'EEXIST' && attempt < MAX_COLLISION_ATTEMPTS - 1) {
+            continue
+          }
+          throw error
+        }
+      }
+      // Custom/remote store: probe before writing so we never overwrite an existing backup key.
+      const exists =
+        typeof store?.head === 'function'
+          ? (await store.head(key, options).catch(() => null)) != null
+          : typeof store?.read === 'function'
+            ? (await store.read(key, options).catch(() => null)) != null
+            : false
+      if (exists && attempt < MAX_COLLISION_ATTEMPTS - 1) continue
+      writeResult = await store.write(key, payload, { logger, ...options })
+      remoteErrors = Array.isArray(writeResult?.remoteErrors) ? writeResult.remoteErrors : []
+      remoteResults = Array.isArray(writeResult?.remoteResults) ? writeResult.remoteResults : []
+      break
+    }
+    if (!writeResult) {
+      throw new Error(`Could not allocate non-colliding holdings backup key for ${portfolioId}`)
+    }
   } catch (error) {
     logger.warn?.(`[brain-store] holdings backup write failed for ${key}:`, error)
     return { ok: false, key, error }

@@ -7,6 +7,7 @@ const store = vi.hoisted(() => ({
   backupHoldingsBeforeWrite: vi.fn(),
   backupPersistentStateBeforeWrite: vi.fn(),
   deleteStoredAnalysisHistoryReport: vi.fn(),
+  hasHoldingsBackupForPortfolio: vi.fn(async () => false),
   isHoldingsRemoteAuthorityMisconfigured: vi.fn(() => false),
   readBrainObjectWithMeta: vi.fn(),
   readBrainWithMeta: vi.fn(),
@@ -31,6 +32,7 @@ vi.mock('../../api/_lib/brain-store.js', () => ({
   PORTFOLIO_HOLDINGS_AUTHORITY_SOURCE: 'remote',
   backupHoldingsBeforeWrite: store.backupHoldingsBeforeWrite,
   backupPersistentStateBeforeWrite: store.backupPersistentStateBeforeWrite,
+  hasHoldingsBackupForPortfolio: store.hasHoldingsBackupForPortfolio,
   isHoldingsRemoteAuthorityMisconfigured: store.isHoldingsRemoteAuthorityMisconfigured,
   readBrainObjectWithMeta: store.readBrainObjectWithMeta,
   readBrainWithMeta: store.readBrainWithMeta,
@@ -980,5 +982,54 @@ describe('api/brain persistent-state write guards', () => {
     expect(res.statusCode).toBe(400)
     expect(res.payload).toEqual({ error: '缺少要儲存的分析記錄資訊' })
     expect(store.saveAnalysisHistoryReport).not.toHaveBeenCalled()
+  })
+
+  it('returns 503 for load-holdings when local holdings.json is missing but backup exists', async () => {
+    store.readBrainObjectWithMeta.mockResolvedValue({
+      payload: null,
+      meta: {
+        source: 'local',
+        degraded: false,
+        degradedReason: null,
+        cacheUpdatedAt: null,
+        remoteGeneration: null,
+        writable: true,
+      },
+    })
+    store.hasHoldingsBackupForPortfolio.mockResolvedValueOnce(true)
+
+    const res = await callPost({ action: 'load-holdings' })
+
+    expect(res.statusCode).toBe(503)
+    expect(res.payload).toMatchObject({
+      ok: false,
+      error: 'storage-unavailable',
+      degraded: true,
+      version: null,
+      storage: {
+        source: 'local',
+        degradedReason: 'holdings-file-missing-with-backup',
+      },
+    })
+  })
+
+  it('returns 200 empty array for load-holdings when local portfolio is genuinely new (no backups)', async () => {
+    store.readBrainObjectWithMeta.mockResolvedValue({
+      payload: null,
+      meta: {
+        source: 'local',
+        degraded: false,
+        degradedReason: null,
+        cacheUpdatedAt: null,
+        remoteGeneration: null,
+        writable: true,
+      },
+    })
+    store.hasHoldingsBackupForPortfolio.mockResolvedValueOnce(false)
+
+    const res = await callPost({ action: 'load-holdings' })
+
+    expect(res.statusCode).toBe(200)
+    expect(res.payload).toEqual({ holdings: [], version: null })
   })
 })

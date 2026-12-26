@@ -363,6 +363,70 @@ describe('dashboardHeadlineEngine', () => {
     expect(result.subcopy).toMatch(/奇鋐|晟銘電|散熱鏈|收盤分析/)
   })
 
+  const LEAD_COPY_RE =
+    /跑得更快|直接超車|只退半步|沒有完全失守|反而有火|自己往前走|沒有跟著退|自己交了成績/
+  const LAG_COPY_RE = /還沒跟上|沒有接住|還在原地|沒有表態|比大盤還重|跌得像有事|走反了|先往後退/
+
+  it('M1: enforces relative direction across the entire -4.0% to +4.0% grid (0.1% step, no claim)', () => {
+    const violations = []
+    for (let p = -40; p <= 40; p += 1) {
+      for (let m = -40; m <= 40; m += 1) {
+        const portfolio = p / 10
+        const benchmark = m / 10
+        const result = buildDashboardHeroHeadline({
+          today: '2027-01-22',
+          dailyReport: null,
+          analysisHistory: [],
+          holdingsPriceIndex: buildHpi({ portfolio, benchmark }),
+        })
+        const hasLead = LEAD_COPY_RE.test(result.headline)
+        const hasLag = LAG_COPY_RE.test(result.headline)
+        if (p > m && hasLag) {
+          violations.push(`lead(${portfolio} vs ${benchmark}) got lag: ${result.headline}`)
+        } else if (p < m && hasLead) {
+          violations.push(`lag(${portfolio} vs ${benchmark}) got lead: ${result.headline}`)
+        } else if (p === m && (hasLead || hasLag)) {
+          violations.push(`tie(${portfolio} vs ${benchmark}) got directional: ${result.headline}`)
+        }
+        if (violations.length >= 10) break
+      }
+      if (violations.length >= 10) break
+    }
+    expect(violations).toEqual([])
+  })
+
+  it.each([
+    ['+1.8 vs +3.0 (strong-up lag)', 1.8, 3, 'lag'],
+    ['-0.5 vs -0.3 (small-down lag)', -0.5, -0.3, 'lag'],
+    ['-2.0 vs -3.0 (strong-down lead)', -2, -3, 'lead'],
+    ['+2.0 vs +2.0 (tie)', 2, 2, 'tie'],
+    ['-2.0 vs -2.0 (tie)', -2, -2, 'tie'],
+    ['+0.2 vs +0.2 (tie)', 0.2, 0.2, 'tie'],
+    ['-0.2 vs -0.2 (tie)', -0.2, -0.2, 'tie'],
+    ['0.0 vs 0.0 (tie)', 0, 0, 'tie'],
+  ])(
+    'M1: %s keeps headline direction consistent with and without claim',
+    (_label, portfolio, benchmark, expectedDir) => {
+      for (const analysisHistory of [[], baseHistory]) {
+        const result = buildDashboardHeroHeadline({
+          today: '2027-01-22',
+          dailyReport: null,
+          analysisHistory,
+          holdingsPriceIndex: buildHpi({ portfolio, benchmark }),
+        })
+        expect(result.hpiComparison).toBeTruthy()
+        if (expectedDir === 'lead') {
+          expect(result.headline).not.toMatch(LAG_COPY_RE)
+        } else if (expectedDir === 'lag') {
+          expect(result.headline).not.toMatch(LEAD_COPY_RE)
+        } else {
+          expect(result.headline).not.toMatch(LEAD_COPY_RE)
+          expect(result.headline).not.toMatch(LAG_COPY_RE)
+        }
+      }
+    }
+  )
+
   it('uses evidence copy when prior analysis is confirmed', () => {
     const result = buildDashboardHeroHeadline({
       holdings: [{ code: '3017', name: '奇鋐', todayPnl: 1200 }],

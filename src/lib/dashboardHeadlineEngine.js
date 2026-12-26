@@ -431,18 +431,64 @@ export const HEADLINE_CANDIDATES = {
   flatLag: [{ headline: '大盤沒有太大動作。\n持倉先往後退。', highlight: '先往後退' }],
 }
 
-function resolveCandidateKey({ marketRegime, portfolioRegime }) {
+const CANDIDATE_DIRECTION_BY_HIGHLIGHT = {
+  跑得更快: 'lead',
+  直接超車: 'lead',
+  只退半步: 'lead',
+  沒有完全失守: 'lead',
+  反而有火: 'lead',
+  自己往前走: 'lead',
+  沒有跟著退: 'lead',
+  自己交了成績: 'lead',
+  還沒跟上: 'lag',
+  沒有接住: 'lag',
+  還在原地: 'lag',
+  沒有表態: 'lag',
+  比大盤還重: 'lag',
+  跌得像有事: 'lag',
+  走反了: 'lag',
+  先往後退: 'lag',
+  有接到: 'neutral',
+  沒有漏接: 'neutral',
+  有打出去: 'neutral',
+  一起帶下去: 'neutral',
+  只是小退: 'neutral',
+  還沒表態: 'neutral',
+}
+
+function resolveRelativeDirection(portfolioReturnPct, marketReturnPct) {
+  if (portfolioReturnPct > marketReturnPct) return 'lead'
+  if (portfolioReturnPct < marketReturnPct) return 'lag'
+  return 'tie'
+}
+
+function selectDirectionSafeCandidates(candidateKey, direction) {
+  const candidates = HEADLINE_CANDIDATES[candidateKey] ?? []
+  const safe = candidates.filter((item) => {
+    const itemDirection = CANDIDATE_DIRECTION_BY_HIGHLIGHT[item.highlight] ?? 'neutral'
+    return itemDirection === 'neutral' || itemDirection === direction
+  })
+  return safe.length > 0 ? safe : HEADLINE_CANDIDATES.flatNeutral
+}
+
+function resolveCandidateKey({
+  marketRegime,
+  portfolioRegime,
+  portfolioReturnPct,
+  marketReturnPct,
+}) {
+  const direction = resolveRelativeDirection(portfolioReturnPct, marketReturnPct)
   if (marketRegime === 'strong-up' || marketRegime === 'small-up') {
-    if (portfolioRegime === 'strong-up') return 'upStrong'
+    if (portfolioRegime === 'strong-up') return direction === 'lead' ? 'upStrong' : 'upWith'
     if (portfolioRegime === 'up') return 'upWith'
-    if (portfolioRegime === 'flat') return 'upFlat'
+    if (portfolioRegime === 'flat') return direction === 'lag' ? 'upFlat' : 'upWith'
     if (portfolioRegime === 'soft-down') return 'upSoftDown'
     return 'upLag'
   }
 
   if (marketRegime === 'strong-down' || marketRegime === 'small-down') {
     if (portfolioRegime === 'strong-up' || portfolioRegime === 'up') return 'downOutperform'
-    if (portfolioRegime === 'flat') return 'downFlat'
+    if (portfolioRegime === 'flat') return direction === 'lead' ? 'downFlat' : 'smallDownSmall'
     if (portfolioRegime === 'soft-down') {
       return marketRegime === 'strong-down' ? 'downSoft' : 'smallDownSmall'
     }
@@ -600,9 +646,15 @@ export function buildDashboardHeroHeadline({
     relativeReturnPct,
     dayWord,
   })
-  const candidateKey = resolveCandidateKey({ marketRegime, portfolioRegime })
+  const direction = resolveRelativeDirection(portfolioReturnPct, marketReturnPct)
+  const candidateKey = resolveCandidateKey({
+    marketRegime,
+    portfolioRegime,
+    portfolioReturnPct,
+    marketReturnPct,
+  })
   const picked = pickStable(
-    HEADLINE_CANDIDATES[candidateKey],
+    selectDirectionSafeCandidates(candidateKey, direction),
     [marketDate, sourceDate, claim, marketRegime, portfolioRegime, validationStatus].join(':')
   )
 

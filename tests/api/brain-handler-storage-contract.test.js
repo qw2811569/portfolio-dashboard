@@ -1032,4 +1032,61 @@ describe('api/brain persistent-state write guards', () => {
     expect(res.statusCode).toBe(200)
     expect(res.payload).toEqual({ holdings: [], version: null })
   })
+
+  it('M07: checks owner me backups on load-holdings even when request names another portfolioId or omits it', async () => {
+    store.readBrainObjectWithMeta.mockResolvedValue({
+      payload: null,
+      meta: {
+        source: 'local',
+        degraded: false,
+        degradedReason: null,
+        cacheUpdatedAt: null,
+        remoteGeneration: null,
+        writable: true,
+      },
+    })
+    store.hasHoldingsBackupForPortfolio.mockImplementation(async (pid) => pid === 'me')
+
+    const otherRes = await callPost({ action: 'load-holdings', portfolioId: 'demoinsider' })
+    expect(otherRes.statusCode).toBe(503)
+    expect(store.hasHoldingsBackupForPortfolio).toHaveBeenLastCalledWith('me')
+
+    const omitRes = await callPost({ action: 'load-holdings' })
+    expect(omitRes.statusCode).toBe(503)
+    expect(store.hasHoldingsBackupForPortfolio).toHaveBeenLastCalledWith('me')
+  })
+
+  it('M07: checks owner me backups on save-holdings even when request names another portfolioId or omits it', async () => {
+    store.readBrainObjectWithMeta.mockResolvedValue({
+      payload: null,
+      meta: {
+        source: 'local',
+        degraded: false,
+        degradedReason: null,
+        cacheUpdatedAt: null,
+        remoteGeneration: null,
+        writable: true,
+      },
+    })
+    store.hasHoldingsBackupForPortfolio.mockImplementation(async (pid) => pid === 'me')
+
+    const otherRes = await callPost({
+      action: 'save-holdings',
+      portfolioId: 'demoinsider',
+      expectedVersion: null,
+      data: { holdings: [{ code: '2330', qty: 1000, cost: 900 }] },
+    })
+    expect(otherRes.statusCode).toBe(503)
+    expect(store.hasHoldingsBackupForPortfolio).toHaveBeenLastCalledWith('me')
+    expect(store.writePortfolioHoldingsIfVersion).not.toHaveBeenCalled()
+
+    const omitRes = await callPost({
+      action: 'save-holdings',
+      expectedVersion: null,
+      data: { holdings: [{ code: '2330', qty: 1000, cost: 900 }] },
+    })
+    expect(omitRes.statusCode).toBe(503)
+    expect(store.hasHoldingsBackupForPortfolio).toHaveBeenLastCalledWith('me')
+    expect(store.writePortfolioHoldingsIfVersion).not.toHaveBeenCalled()
+  })
 })

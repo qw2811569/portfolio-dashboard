@@ -22,6 +22,8 @@ import {
   writePortfolioHoldingsIfVersion,
 } from './_lib/brain-store.js'
 
+const OWNER_PORTFOLIO_ID = 'me'
+
 const EMPTY_BRAIN = {
   version: 4,
   rules: [],
@@ -246,7 +248,7 @@ function mapHoldingsMetaReadResult({ payload, meta }) {
   }
 }
 
-export async function mapHoldingsReadAction({ portfolioId = 'me' } = {}) {
+export async function mapHoldingsReadAction() {
   let result
   try {
     result = await readBrainObjectWithMeta(LEGACY_HOLDINGS_KEY, {
@@ -258,11 +260,12 @@ export async function mapHoldingsReadAction({ portfolioId = 'me' } = {}) {
 
   // Local-only mode reports `source: 'local'` when `holdings.json` is absent.
   // Distinguish a genuinely new portfolio (no backups ever) from a vanished file (backups exist).
+  // `LEGACY_HOLDINGS_KEY` is always the single owner holdings file, so check owner backups only.
   const storage = normalizeStorageMarker(result?.meta)
   if (result?.payload == null && storage.degraded !== true && storage.source === 'local') {
     let hasBackup = false
     try {
-      hasBackup = await hasHoldingsBackupForPortfolio(portfolioId)
+      hasBackup = await hasHoldingsBackupForPortfolio(OWNER_PORTFOLIO_ID)
     } catch (error) {
       const body = createStorageUnavailableBody({
         ...storage,
@@ -700,13 +703,12 @@ async function handler(req, res) {
           includeSidecarOnMiss: true,
         })
         const previousStorage = normalizeStorageMarker(previousResult?.meta)
-        const targetPortfolioId = req.body?.portfolioId || data?.portfolioId || 'me'
         if (
           previousResult?.payload == null &&
           previousStorage.degraded !== true &&
           previousStorage.source === 'local'
         ) {
-          const hasBackup = await hasHoldingsBackupForPortfolio(targetPortfolioId)
+          const hasBackup = await hasHoldingsBackupForPortfolio(OWNER_PORTFOLIO_ID)
           if (hasBackup) {
             throw createStorageUnavailableError('save-holdings blocked: holdings object vanished', {
               ...previousStorage,

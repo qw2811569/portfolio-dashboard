@@ -783,30 +783,30 @@ describe('PD-73 target statistic evidence and display rules', () => {
     expect(screen.getByTestId('holding-target-source')).toHaveTextContent('鉅亨網')
     expect(screen.queryByText(/https:\/\//)).toBeNull()
 
-    const s30 = buildStatisticSnapshot({ rateDate: '2026-11-30', firmsCount: 6 })
-    const s31 = buildStatisticSnapshot({ rateDate: '2026-11-29', firmsCount: 6 })
-    const c30 = buildReportRefreshCandidates({
+    const s90 = buildStatisticSnapshot({ rateDate: '2026-10-01', firmsCount: 6 })
+    const s91 = buildStatisticSnapshot({ rateDate: '2026-09-30', firmsCount: 6 })
+    const c90 = buildReportRefreshCandidates({
       holdings: [{ code: '9901', name: '測試股', qty: 10, price: 100 }],
       dossierByCode: new Map([
-        ['9901', { code: '9901', targets: [], targetAggregate: s30.targets.aggregate }],
+        ['9901', { code: '9901', targets: [], targetAggregate: s90.targets.aggregate }],
       ]),
     })
-    const c31 = buildReportRefreshCandidates({
+    const c91 = buildReportRefreshCandidates({
       holdings: [{ code: '9901', name: '測試股', qty: 10, price: 100 }],
       dossierByCode: new Map([
-        ['9901', { code: '9901', targets: [], targetAggregate: s31.targets.aggregate }],
+        ['9901', { code: '9901', targets: [], targetAggregate: s91.targets.aggregate }],
       ]),
     })
-    expect(c31[0].score).toBe(c30[0].score)
+    expect(c91[0].score).toBe(c90[0].score)
 
-    // Non-statistic owner-attested report keeps original boost & empty targetConsensusLabel
-    const r31 = buildReportRefreshCandidates({
+    // Non-statistic owner-attested report keeps original boost (>90d) & empty targetConsensusLabel
+    const r91 = buildReportRefreshCandidates({
       holdings: [{ code: '9901', name: '測試股', qty: 10, price: 100 }],
       dossierByCode: new Map([
-        ['9901', { code: '9901', targets: [ownerAttestedRow({ date: '2026-11-29' })] }],
+        ['9901', { code: '9901', targets: [ownerAttestedRow({ date: '2026-09-30' })] }],
       ]),
     })
-    expect(r31[0].score).toBe(c30[0].score + 3)
+    expect(r91[0].score).toBe(c90[0].score + 3)
     expect(targetConsensusLabel({ source: 'reports', evidenceKind: 'owner-attested' })).toBe('')
   })
 

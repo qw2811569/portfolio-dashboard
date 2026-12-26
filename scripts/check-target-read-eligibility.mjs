@@ -167,7 +167,8 @@ for (const file of [
   'src/lib/stockSignalBatchRunner.js',
 ])
   TARGET_FIELD_INVENTORY.add(file)
-const STALE_AUTHORITY_FILE = 'src/lib/targetEligibility.js'
+const STALE_AUTHORITY_FILE = 'src/lib/targetStaleness.js'
+const STALE_REEXPORT_FILE = 'src/lib/targetEligibility.js'
 const STALE_FETCH_AGE_ALLOWLIST = new Set(['src/lib/dataAdapters/cronTargetsAdapter.js'])
 const STALE_HELPER_EXPORTS = new Set([
   'TARGET_PRICE_STALE_DAYS',
@@ -247,6 +248,29 @@ function checkStalenessAuthority(root, errors) {
   }
   if (!hasStaleLabelFn) {
     errors.push(`${STALE_AUTHORITY_FILE}: must export formatTargetPriceStaleLabel`)
+  }
+  const reexportFull = path.join(root, STALE_REEXPORT_FILE)
+  try {
+    const reexportAst = parse(fs.readFileSync(reexportFull, 'utf8'), {
+      ecmaVersion: 'latest',
+      sourceType: 'module',
+      ecmaFeatures: { jsx: true },
+    })
+    const reexported = new Set()
+    visit(reexportAst, (node) => {
+      if (node.type === 'ExportNamedDeclaration' && Array.isArray(node.specifiers)) {
+        node.specifiers.forEach((spec) => {
+          if (spec.exported?.name) reexported.add(spec.exported.name)
+        })
+      }
+    })
+    for (const sym of STALE_HELPER_EXPORTS) {
+      if (!reexported.has(sym)) {
+        errors.push(`${STALE_REEXPORT_FILE}: must re-export ${sym} from ${STALE_AUTHORITY_FILE}`)
+      }
+    }
+  } catch {
+    errors.push(`${STALE_REEXPORT_FILE}: missing or unparseable staleness re-export`)
   }
 }
 

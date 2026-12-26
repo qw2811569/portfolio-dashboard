@@ -3,20 +3,13 @@ import { isSkippedTargetPriceInstrumentType } from './instrumentTypes.js'
 import { parseFormattedNumber } from './numericUtils.js'
 import { calendarDaysBetween, formatTaipeiDate } from './datetime.js'
 import { computeFreshnessGrade, TARGETS_FRESHNESS_THRESHOLDS } from './dateUtils.js'
+import {
+  TARGET_PRICE_STALE_DAYS,
+  formatTargetPriceStaleLabel,
+  isTargetPriceStale,
+} from './targetStaleness.js'
 
-export const TARGET_PRICE_STALE_DAYS = 90
-
-/** @param {unknown} ageDays */
-export function isTargetPriceStale(ageDays) {
-  return (
-    typeof ageDays === 'number' && Number.isFinite(ageDays) && ageDays > TARGET_PRICE_STALE_DAYS
-  )
-}
-
-/** @param {unknown} ageDays */
-export function formatTargetPriceStaleLabel(ageDays) {
-  return isTargetPriceStale(ageDays) ? `已過 ${TARGET_PRICE_STALE_DAYS} 天，只供參考` : ''
-}
+export { TARGET_PRICE_STALE_DAYS, formatTargetPriceStaleLabel, isTargetPriceStale }
 
 /** Report calendar days only: no timestamps, month precision or collection-date fallback. */
 /** @param {unknown} value */

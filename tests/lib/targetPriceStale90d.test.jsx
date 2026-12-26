@@ -13,6 +13,7 @@ import { TargetReferenceRows } from '../../src/components/holdings/HoldingDrillP
 import { HoldingsTable } from '../../src/components/holdings/HoldingsTable.jsx'
 import StockBreakdownSection from '../../src/components/reports/StockBreakdownSection.jsx'
 import { buildDashboardHeadline } from '../../src/lib/dashboardHeadline.js'
+import { TARGETS_FRESHNESS_THRESHOLDS } from '../../src/lib/dateUtils.js'
 import { buildTodayActions } from '../../src/lib/holdingsActionRail.js'
 import {
   buildTaiwanMarketSignals,
@@ -960,5 +961,51 @@ describe('PD-82 target price 90-day staleness unification and date display', () 
     expect(researchText).toContain('報告日 2026-10-04(Sun)')
     expect(researchText).toContain(STALE_LABEL)
     expect(researchText).not.toContain('2026-10-05')
+  })
+
+  it('F1: TARGETS_FRESHNESS_THRESHOLDS aligns aging to 90d so day 31–90 is aging and day 91 is stale', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(TODAY_CLOCK)
+
+    expect(TARGETS_FRESHNESS_THRESHOLDS).toEqual({ fresh: 7, aging: 90 })
+
+    const makeCase = (date) => {
+      const holding = makeHolding({ code: '9901', price: 100 })
+      const dossier = {
+        code: '9901',
+        name: '測試股',
+        position: holding,
+        targets: [ownerAttestedRow({ code: '9901', firm: '測試券商', target: 140, date })],
+      }
+      return { holding, dossier }
+    }
+
+    const d31 = makeCase('2026-11-29')
+    expect(summarizeQualifiedTargetsForPrompt(d31.dossier, { today: TODAY })).toContain(
+      'freshness=aging'
+    )
+    expect(summarizeQualifiedTargetsForPrompt(d31.dossier, { today: TODAY })).not.toContain(
+      'freshness=stale'
+    )
+
+    const d90 = makeCase('2026-10-01')
+    expect(summarizeQualifiedTargetsForPrompt(d90.dossier, { today: TODAY })).toContain(
+      'freshness=aging'
+    )
+    const v90 = renderDetail(d90.dossier, d90.holding)
+    expect(
+      screen.getByTestId('holding-drawer-freshness-chip-targets').textContent || ''
+    ).not.toContain('偏舊')
+    v90.unmount()
+
+    const d91 = makeCase('2026-09-30')
+    expect(summarizeQualifiedTargetsForPrompt(d91.dossier, { today: TODAY })).toContain(
+      'freshness=stale'
+    )
+    const v91 = renderDetail(d91.dossier, d91.holding)
+    expect(screen.getByTestId('holding-drawer-freshness-chip-targets').textContent || '').toContain(
+      '偏舊'
+    )
+    v91.unmount()
   })
 })

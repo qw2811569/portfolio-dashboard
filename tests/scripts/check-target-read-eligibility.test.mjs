@@ -13,6 +13,7 @@ function withTree(fn) {
     const required = new Set([
       ...Object.keys(TARGET_READ_CONSUMERS),
       'src/lib/targetEligibility.js',
+      'src/lib/targetStaleness.js',
     ])
     for (const file of required) {
       fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })

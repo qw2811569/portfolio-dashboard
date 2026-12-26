@@ -17,6 +17,7 @@
  */
 
 import { calendarDaysBetween } from './datetime.js'
+import { TARGET_PRICE_STALE_DAYS } from './targetStaleness.js'
 
 const SLASH_DATE_REGEX = /^(\d{4})\/(\d{1,2})(?:\/(\d{1,2}))?$/
 const DASH_DATE_REGEX = /^(\d{4})-(\d{1,2})-(\d{1,2})$/
@@ -89,7 +90,7 @@ export function daysBetween(a, b) {
  *   >120 days → 'stale' (Codex tiebreaker: old but present stays stale)
  *   none parseable → 'missing'
  */
-export const TARGETS_FRESHNESS_THRESHOLDS = { fresh: 7, aging: 30 }
+export const TARGETS_FRESHNESS_THRESHOLDS = { fresh: 7, aging: TARGET_PRICE_STALE_DAYS }
 
 /**
  * @param {any[]} dates

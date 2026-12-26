@@ -53,15 +53,18 @@ const sampleHoldings = [
   },
 ]
 
-const readyExRights = (results, { startDate = '2026-07-01', through = '2027-01-04' } = {}) => ({
+const readyExRights = (
+  results,
+  { startDate = '2026-07-01', from = '2026-07-02', through = '2027-01-04' } = {}
+) => ({
   status: 'ready',
   data: {
     status: 'ready',
     startDate,
     results,
     sources: {
-      twse: { through, fetchedAt: '2027-01-04T08:10:00Z', ok: true, why: null },
-      tpex: { through, fetchedAt: '2027-01-04T08:10:00Z', ok: true, why: null },
+      twse: { from, through, fetchedAt: '2027-01-04T08:10:00Z', ok: true, why: null },
+      tpex: { from, through, fetchedAt: '2027-01-04T08:10:00Z', ok: true, why: null },
     },
   },
 })

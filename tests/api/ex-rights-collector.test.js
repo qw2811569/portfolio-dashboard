@@ -806,4 +806,112 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
       stockPerThousand: null,
     })
   })
+
+  it('Note 1-3: tracks continuous from per market across connected, abutting, disconnected, and failed runs', async () => {
+    const emptyFetch = (start, end) => async (url) => {
+      if (String(url).includes('TWT49U')) {
+        return jsonResponse({ stat: '很抱歉，沒有符合條件的資料!' })
+      }
+      return jsonResponse({
+        date: `${start.replaceAll('-', '')}~${end.replaceAll('-', '')}`,
+        stat: 'ok',
+        tables: [
+          {
+            totalCount: 0,
+            fields: [
+              '除權息日期',
+              '代號',
+              '名稱',
+              '現金股利',
+              '每仟股無償配股',
+              '現金增資股數',
+              '按持股比例仟股認購',
+              '權/息',
+            ],
+            data: [],
+          },
+        ],
+      })
+    }
+
+    // Initial run
+    await collectExRights({
+      startDate: '2026-07-19',
+      endDate: '2026-08-10',
+      portfolioIds: ['me'],
+      loadPortfolioHoldings: async () => [],
+      resolveStartDate: async () => ({ date: '2026-07-18', exact: true }),
+      fetchImpl: emptyFetch('2026-07-19', '2026-08-10'),
+      now: new Date('2026-08-10T16:10:00+08:00'),
+    })
+    let saved = await readExRightsSnapshot()
+    expect(saved.sources.twse.from).toBe('2026-07-19')
+    expect(saved.sources.twse.through).toBe('2026-08-10')
+    expect(saved.sources.tpex.from).toBe('2026-07-19')
+
+    // Overlapping run keeps earlier from
+    await collectExRights({
+      startDate: '2026-08-05',
+      endDate: '2026-08-14',
+      portfolioIds: ['me'],
+      loadPortfolioHoldings: async () => [],
+      fetchImpl: emptyFetch('2026-08-05', '2026-08-14'),
+      now: new Date('2026-08-14T16:10:00+08:00'),
+    })
+    saved = await readExRightsSnapshot()
+    expect(saved.sources.twse.from).toBe('2026-07-19')
+    expect(saved.sources.twse.through).toBe('2026-08-14')
+
+    // Abutting next-day run keeps earlier from
+    await collectExRights({
+      startDate: '2026-08-15',
+      endDate: '2026-08-20',
+      portfolioIds: ['me'],
+      loadPortfolioHoldings: async () => [],
+      fetchImpl: emptyFetch('2026-08-15', '2026-08-20'),
+      now: new Date('2026-08-20T16:10:00+08:00'),
+    })
+    saved = await readExRightsSnapshot()
+    expect(saved.sources.twse.from).toBe('2026-07-19')
+    expect(saved.sources.twse.through).toBe('2026-08-20')
+
+    // Failed TWSE run preserves both old from and old through; TPEx disconnected run resets from
+    await collectExRights({
+      startDate: '2026-09-01',
+      endDate: '2026-09-10',
+      portfolioIds: ['me'],
+      loadPortfolioHoldings: async () => [],
+      fetchImpl: async (url) => {
+        if (String(url).includes('TWT49U')) return jsonResponse('boom', 500)
+        return jsonResponse({
+          date: '20260901~20260910',
+          stat: 'ok',
+          tables: [
+            {
+              totalCount: 0,
+              fields: [
+                '除權息日期',
+                '代號',
+                '名稱',
+                '現金股利',
+                '每仟股無償配股',
+                '現金增資股數',
+                '按持股比例仟股認購',
+                '權/息',
+              ],
+              data: [],
+            },
+          ],
+        })
+      },
+      now: new Date('2026-09-10T16:10:00+08:00'),
+    })
+    saved = await readExRightsSnapshot()
+    expect(saved.sources.twse.ok).toBe(false)
+    expect(saved.sources.twse.from).toBe('2026-07-19')
+    expect(saved.sources.twse.through).toBe('2026-08-20')
+    expect(saved.sources.tpex.ok).toBe(true)
+    expect(saved.sources.tpex.from).toBe('2026-09-01')
+    expect(saved.sources.tpex.through).toBe('2026-09-10')
+  })
 })

@@ -2,14 +2,17 @@
 import { describe, expect, it } from 'vitest'
 import { buildExRightsViewModel, formatExRightsNumber } from '../../src/lib/exRightsNote.js'
 
-const freshSources = (through = '2026-12-30') => ({
-  twse: { through, fetchedAt: '2026-12-30T08:10:00.000Z', ok: true, why: null },
-  tpex: { through, fetchedAt: '2026-12-30T08:10:00.000Z', ok: true, why: null },
+const freshSources = (through = '2026-12-30', from = '2026-07-02') => ({
+  twse: { from, through, fetchedAt: '2026-12-30T08:10:00.000Z', ok: true, why: null },
+  tpex: { from, through, fetchedAt: '2026-12-30T08:10:00.000Z', ok: true, why: null },
 })
 
-const readyState = (results, { startDate = '2026-07-01', through = '2026-12-30' } = {}) => ({
+const readyState = (
+  results,
+  { startDate = '2026-07-01', through = '2026-12-30', from = '2026-07-02' } = {}
+) => ({
   status: 'ready',
-  data: { status: 'ready', startDate, results, sources: freshSources(through) },
+  data: { status: 'ready', startDate, results, sources: freshSources(through, from) },
 })
 
 describe('exRightsNote', () => {
@@ -46,7 +49,7 @@ describe('exRightsNote', () => {
             stockPerThousand: null,
           },
         ],
-        { startDate: '2026-08-12' }
+        { startDate: '2026-08-12', from: '2026-08-13' }
       ),
     })
     expect(vm.rowBadgeByCode.get('2330')).toBe('除息 4 元')
@@ -418,5 +421,46 @@ describe('exRightsNote', () => {
     })
     expect(nullStart.cumulativeLines).toEqual(['不知道從哪天算起，除權息沒有標。'])
     expect(nullStart.todayLines).toEqual(['不知道從哪天算起，除權息沒有標。'])
+  })
+
+  it('Note 1-3: warns when market from is missing or later than startDate+1 while keeping captured badges', () => {
+    const holdings = [{ code: '2330', qty: 1000 }]
+    const events = [
+      {
+        market: 'twse',
+        code: '2330',
+        date: '2026-09-12',
+        kind: 'cash',
+        cashPerShare: 3.5,
+        stockPerThousand: null,
+      },
+    ]
+
+    const lateFrom = buildExRightsViewModel({
+      holdings,
+      displayDate: '2026-12-30',
+      exRightsState: readyState(events, {
+        startDate: '2026-07-01',
+        from: '2026-09-01',
+        through: '2026-12-30',
+      }),
+    })
+    expect(lateFrom.rowBadgeByCode.get('2330')).toBe('除息 3.5 元')
+    expect(lateFrom.detailLinesByCode.get('2330')).toEqual(['9/12 除息 3.5 元，成本沒有扣這筆。'])
+    expect(lateFrom.cumulativeLines).toContain('除權息資料還沒收到，累積損益可能少算股息。')
+    expect(lateFrom.todayLines).toContain('除權息資料還沒收到，累積損益可能少算股息。')
+
+    const missingFrom = buildExRightsViewModel({
+      holdings,
+      displayDate: '2026-12-30',
+      exRightsState: readyState(events, {
+        startDate: '2026-07-01',
+        from: null,
+        through: '2026-12-30',
+      }),
+    })
+    expect(missingFrom.rowBadgeByCode.get('2330')).toBe('除息 3.5 元')
+    expect(missingFrom.cumulativeLines).toContain('除權息資料還沒收到，累積損益可能少算股息。')
+    expect(missingFrom.todayLines).toContain('除權息資料還沒收到，累積損益可能少算股息。')
   })
 })

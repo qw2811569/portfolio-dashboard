@@ -22,11 +22,11 @@ const formatMd = (iso) => {
   return `${parseInt(m, 10)}/${parseInt(d, 10)}`
 }
 
-const prevCalendarDay = (iso) => {
+const shiftUtcDay = (iso, delta) => {
   const key = normalizeTradingDayKey(iso)
   if (!key) return ''
   const [y, m, d] = key.split('-')
-  return new Date(Date.UTC(parseInt(y, 10), parseInt(m, 10) - 1, parseInt(d, 10) - 1))
+  return new Date(Date.UTC(parseInt(y, 10), parseInt(m, 10) - 1, parseInt(d, 10) + delta))
     .toISOString()
     .slice(0, 10)
 }
@@ -85,18 +85,32 @@ const formatDetailLine = (event) => {
   return `${md} 除權息，內容不知道。`
 }
 
-const resolveFreshnessLines = (sources, displayKey) => {
-  if (!displayKey) return []
-  const prevDay = resolveLastTradingDayKey(prevCalendarDay(displayKey))
-  if (!prevDay) return []
-  const throughs = [sources?.twse?.through, sources?.tpex?.through]
-  const stale = throughs
-    .map((v) => normalizeTradingDayKey(v))
-    .filter((v) => v && v < prevDay)
-    .sort()
-  if (stale.length > 0) return [`除權息資料只到 ${formatMd(stale[0])}，之後有沒有不知道。`]
-  if (throughs.some((v) => !normalizeTradingDayKey(v))) return [MISSING_COPY]
-  return []
+const resolveFreshnessLines = (sources, displayKey, startDate) => {
+  const lines = new Set()
+  const requiredFrom = shiftUtcDay(startDate, 1)
+  const markets = [sources?.twse, sources?.tpex]
+  if (
+    requiredFrom &&
+    markets.some((src) => {
+      const from = normalizeTradingDayKey(src?.from)
+      return !from || from > requiredFrom
+    })
+  ) {
+    lines.add(MISSING_COPY)
+  }
+  if (displayKey) {
+    const prevDay = resolveLastTradingDayKey(shiftUtcDay(displayKey, -1))
+    if (prevDay) {
+      const throughs = markets.map((src) => src?.through)
+      const stale = throughs
+        .map((v) => normalizeTradingDayKey(v))
+        .filter((v) => v && v < prevDay)
+        .sort()
+      if (stale.length > 0) lines.add(`除權息資料只到 ${formatMd(stale[0])}，之後有沒有不知道。`)
+      else if (throughs.some((v) => !normalizeTradingDayKey(v))) lines.add(MISSING_COPY)
+    }
+  }
+  return Array.from(lines)
 }
 
 /**
@@ -131,7 +145,7 @@ export function buildExRightsViewModel({
     return { ...empty, cumulativeLines: [NULL_START_COPY], todayLines: [NULL_START_COPY] }
   }
   const displayKey = normalizeTradingDayKey(displayDate)
-  const freshnessLines = resolveFreshnessLines(exRightsState.data.sources, displayKey)
+  const freshnessLines = resolveFreshnessLines(exRightsState.data.sources, displayKey, startDate)
   const holdingQtyByCode = new Map()
   for (const row of Array.isArray(holdings) ? holdings : []) {
     const code = String(row?.code || '').trim()

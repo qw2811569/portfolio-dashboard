@@ -10,6 +10,7 @@ import { readExRightsSnapshot, writeExRightsSnapshot } from './ex-rights-store.j
 import {
   loadHoldingsForPortfolio,
   resolveHoldingsLastChangedDate,
+  shiftCalendarDay,
 } from './fixed-market-note-data.js'
 import { MORNING_NOTE_PORTFOLIOS } from './morning-note.js'
 import { parseRwdDate } from '../../scripts/lib/official-corporate-actions.mjs'
@@ -156,6 +157,11 @@ const maxIso = (prev, next) => {
   const b = isoOrNull(next)
   return !a ? b : !b || a >= b ? a : b
 }
+const minIso = (prev, next) => {
+  const a = isoOrNull(prev)
+  const b = isoOrNull(next)
+  return !a ? b : !b || a <= b ? a : b
+}
 const rowKey = (row) => `${row.market}:${row.code}:${row.date}`
 
 const shouldKeepPrevious = (prev, next) =>
@@ -165,11 +171,23 @@ const shouldKeepPrevious = (prev, next) =>
       (next.kind === 'cash' && next.cashPerShare == null && prev.cashPerShare != null))
   )
 
-function mergeMarket(parsed, rows, prevThrough, endDate, fetchedAt, mergedByKey, fallbackWhy) {
+function mergeMarket(
+  parsed,
+  rows,
+  prevSource,
+  startDate,
+  endDate,
+  fetchedAt,
+  mergedByKey,
+  fallbackWhy
+) {
+  const prevFrom = isoOrNull(prevSource?.from)
+  const prevThrough = isoOrNull(prevSource?.through)
   if (parsed.status !== 'ok') {
     return {
       source: {
-        through: isoOrNull(prevThrough),
+        from: prevFrom,
+        through: prevThrough,
         fetchedAt,
         ok: false,
         why: String(parsed.why || parsed.status || fallbackWhy),
@@ -181,8 +199,10 @@ function mergeMarket(parsed, rows, prevThrough, endDate, fetchedAt, mergedByKey,
     const key = rowKey(row)
     if (!shouldKeepPrevious(mergedByKey.get(key), row)) mergedByKey.set(key, row)
   }
+  const nextDay = prevThrough ? shiftCalendarDay(prevThrough, 1) : ''
+  const from = prevFrom && nextDay && startDate <= nextDay ? minIso(prevFrom, startDate) : startDate
   return {
-    source: { through: maxIso(prevThrough, endDate), fetchedAt, ok: true, why: null },
+    source: { from, through: maxIso(prevThrough, endDate), fetchedAt, ok: true, why: null },
     count: rows.length,
   }
 }
@@ -285,7 +305,8 @@ export async function collectExRights({
   const twse = mergeMarket(
     twseParsed,
     twseRows,
-    prev?.sources?.twse?.through,
+    prev?.sources?.twse,
+    startDate,
     endDate,
     fetchedAt,
     mergedByKey,
@@ -294,7 +315,8 @@ export async function collectExRights({
   const tpex = mergeMarket(
     tpexParsed,
     tpexParsed.status === 'ok' ? parseTpexExRightsRows(tpexParsed) : [],
-    prev?.sources?.tpex?.through,
+    prev?.sources?.tpex,
+    startDate,
     endDate,
     fetchedAt,
     mergedByKey,

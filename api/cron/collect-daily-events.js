@@ -672,8 +672,20 @@ export async function runDailyEventsJob(options = {}) {
 
       const exRightsRunner = options.collectExRightsImpl ?? collectExRights
       let exRightsSources = {
-        twse: { through: null, fetchedAt: new Date().toISOString(), ok: false, why: 'not_run' },
-        tpex: { through: null, fetchedAt: new Date().toISOString(), ok: false, why: 'not_run' },
+        twse: {
+          from: null,
+          through: null,
+          fetchedAt: new Date().toISOString(),
+          ok: false,
+          why: 'not_run',
+        },
+        tpex: {
+          from: null,
+          through: null,
+          fetchedAt: new Date().toISOString(),
+          ok: false,
+          why: 'not_run',
+        },
       }
       try {
         const exStartDate = shiftCalendarDay(todayKey, -10)
@@ -691,8 +703,8 @@ export async function runDailyEventsJob(options = {}) {
         console.error('[collect-daily-events] ex-rights collection failed:', why)
         const fetchedAt = new Date().toISOString()
         exRightsSources = {
-          twse: { through: null, fetchedAt, ok: false, why },
-          tpex: { through: null, fetchedAt, ok: false, why },
+          twse: { from: null, through: null, fetchedAt, ok: false, why },
+          tpex: { from: null, through: null, fetchedAt, ok: false, why },
         }
       }
 

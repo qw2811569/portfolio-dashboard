@@ -1247,4 +1247,119 @@ describe('PD-82 target price 90-day staleness unification and date display', () 
       }
     )
   })
+
+  it('V1: wraps YYYY-MM-DD(Day) target dates in .target-date-nowrap across table, drill, and drawer', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(TODAY_CLOCK)
+
+    const css = fs.readFileSync('src/index.css', 'utf8')
+    const match = css.match(/\.target-date-nowrap\s*\{([^}]*)\}/)
+    expect(match, '.target-date-nowrap rule missing').not.toBeNull()
+    expect(match[1]).toContain('white-space: nowrap')
+    expect(match[1]).toContain('overflow-wrap: normal')
+    const mobileGridMatch = css.match(
+      /\.holding-drawer-valuation-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);[^}]*gap:\s*12px;/
+    )
+    expect(mobileGridMatch, 'mobile 2-col .holding-drawer-valuation-grid rule missing').not.toBeNull()
+
+    const holding = makeHolding({ code: '2317', price: 180 })
+    const expiredStat = buildStatisticSnapshot({
+      code: '2317',
+      name: '鴻海',
+      meanTarget: 220,
+      medianTarget: 225,
+      min: 180,
+      max: 260,
+      firmsCount: 5,
+      rateDate: '2026-09-22',
+    })
+    const activeStat = buildStatisticSnapshot({
+      code: '2330',
+      name: '台積電',
+      meanTarget: 1200,
+      medianTarget: 1220,
+      min: 1100,
+      max: 1300,
+      firmsCount: 6,
+      rateDate: '2026-11-11',
+    })
+    const expiredDossier = {
+      code: '2317',
+      name: '鴻海',
+      position: holding,
+      targets: [],
+      targetAggregate: expiredStat.targets.aggregate,
+      targetSource: 'cnyes',
+    }
+    const tableView = render(
+      <HoldingsTable
+        holdings={[holding]}
+        dossierByCode={new Map([['2317', expiredDossier]])}
+        expandedStock="2317"
+        setExpandedStock={() => {}}
+        onOpenDetail={() => {}}
+        portfolioTotalValue={18000}
+      />
+    )
+    const tableNoWrap = tableView.container.querySelector('.target-date-nowrap')
+    expect(tableNoWrap?.textContent).toBe('2026-09-22(Tue)')
+    expect(screen.getByTestId('holding-price-position-2317').textContent || '').toContain(
+      '2026-09-22(Tue)'
+    )
+    tableView.unmount()
+
+    const drillExpired = render(<TargetReferenceRows holding={holding} dossier={expiredDossier} />)
+    const drillExpiredNoWrap = drillExpired.container.querySelector('.target-date-nowrap')
+    expect(drillExpiredNoWrap?.textContent).toBe('2026-09-22(Tue)')
+    drillExpired.unmount()
+
+    const activeHolding = makeHolding({ code: '2330', price: 1000 })
+    const activeDossier = {
+      code: '2330',
+      name: '台積電',
+      position: activeHolding,
+      targets: [
+        ownerAttestedRow({ code: '2330', firm: '測試券商', target: 1250, date: '2026-11-11' }),
+      ],
+      targetAggregate: activeStat.targets.aggregate,
+      targetSource: 'cnyes',
+    }
+    const drillActive = render(<TargetReferenceRows holding={activeHolding} dossier={activeDossier} />)
+    const drillActiveDates = [...drillActive.container.querySelectorAll('.target-date-nowrap')].map(
+      (el) => el.textContent
+    )
+    expect(drillActiveDates.length).toBeGreaterThanOrEqual(2)
+    expect(drillActiveDates.every((txt) => txt === '2026-11-11(Wed)')).toBe(true)
+    drillActive.unmount()
+
+    const statOnlyHolding = makeHolding({ code: '2330', price: 1000 })
+    const statOnlyDossier = {
+      code: '2330',
+      name: '台積電',
+      position: statOnlyHolding,
+      targets: [],
+      targetAggregate: activeStat.targets.aggregate,
+      targetSource: 'cnyes',
+    }
+    const detail = buildHoldingDetailDossier({
+      code: '2330',
+      holdings: [statOnlyHolding],
+      holdingDossiers: [statOnlyDossier],
+    })
+    const drawerView = render(
+      <OverlayProvider>
+        <HoldingDetailPane
+          open
+          detail={detail}
+          portfolioTotalValue={100000}
+          onClose={() => {}}
+        />
+        <OverlayPortal />
+      </OverlayProvider>
+    )
+    const subEl = document.querySelector('.holding-drawer-dcell-sub')
+    expect(subEl?.textContent).toBe('統計截至 2026-11-11(Wed)')
+    expect(subEl?.querySelector('.target-date-nowrap')?.textContent).toBe('2026-11-11(Wed)')
+    drawerView.unmount()
+  })
 })

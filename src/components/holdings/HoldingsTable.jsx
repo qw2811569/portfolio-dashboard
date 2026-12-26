@@ -14,6 +14,7 @@ import { useHolding52wRange } from '../../hooks/useHolding52wRange.js'
 import { PricePositionBar } from './PricePositionBar.jsx'
 import { C, alpha } from '../../theme.js'
 import { Button, Card, StaleBadge } from '../common'
+import { renderTextWithNoWrapDates } from '../common/targetDateFormat.jsx'
 import { EmptyState } from '../common/EmptyState.jsx'
 import { Skeleton } from '../common/Skeleton.jsx'
 import { buildPriceDeviationBadgeMeta } from '../../lib/priceDeviation.js'
@@ -687,7 +688,7 @@ function HoldingEditorialExpandedDetails({
         'data-expanded-slot': 'price-position',
         'aria-label': targetSummaryLine || '持倉價格位置',
       },
-      targetSummaryLine ? h('div', null, targetSummaryLine) : null,
+      targetSummaryLine ? h('div', null, renderTextWithNoWrapDates(targetSummaryLine)) : null,
       h(PricePositionBar, {
         cost,
         currentPrice: price,

@@ -15,6 +15,7 @@ import { resolvePersonalTarget } from '../../lib/targetProvenance.js'
 import { sanitizeHref } from '../../lib/safeHref.js'
 import { C, alpha } from '../../theme.js'
 import { DataError, SoftMessage, StaleBadge } from '../common/index.js'
+import { renderTextWithNoWrapDates } from '../common/targetDateFormat.jsx'
 import { useHoldingValuation } from '../../hooks/useHoldingValuation.js'
 import { formatStaleBadgeRelativeLabel } from '../../lib/staleBadge.js'
 import { getViewModeComplianceMessage, isViewModeEnabled } from '../../lib/viewModeContract.js'
@@ -676,7 +677,7 @@ export function TargetReferenceRows({
                 : formatCurrency(broker.avgTarget)
             }`}
             {targetCompositionLabel(broker) ? (
-              <span> · {targetCompositionLabel(broker)}</span>
+              <span> · {renderTextWithNoWrapDates(targetCompositionLabel(broker))}</span>
             ) : null}
             {brokerSourceLabel ? (
               <>
@@ -687,13 +688,15 @@ export function TargetReferenceRows({
           </>
         ) : expiredStatistic ? (
           <>
-            {[
-              `${targetConsensusLabel(expiredStatistic)} ${formatStatisticNumber(expiredStatistic.value)} 元`,
-              targetCompositionLabel(expiredStatistic),
-              expiredStatStaleLabel,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
+            {renderTextWithNoWrapDates(
+              [
+                `${targetConsensusLabel(expiredStatistic)} ${formatStatisticNumber(expiredStatistic.value)} 元`,
+                targetCompositionLabel(expiredStatistic),
+                expiredStatStaleLabel,
+              ]
+                .filter(Boolean)
+                .join(' · ')
+            )}
             {' · '}
             <span data-testid="holding-target-source">{expiredStatSourceLabel}</span>
           </>
@@ -740,7 +743,7 @@ export function TargetReferenceRows({
             {item.dateStatus === 'conflict'
               ? '同日報告數值衝突，待釐清'
               : item.eligible
-                ? `本人登錄 · ${formatTargetReportDay(item.date)}`
+                ? renderTextWithNoWrapDates(`本人登錄 · ${formatTargetReportDay(item.date)}`)
                 : '報告日期不明，已留作參考'}
             {!item.eligible &&
             !(item.dateStatus === 'conflict' && item.dateEvidenceKind === 'owner-attested') &&

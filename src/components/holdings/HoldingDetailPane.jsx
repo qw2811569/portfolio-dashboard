@@ -8,6 +8,7 @@ import {
   targetConsensusLabel,
 } from '../../lib/targetEligibility.js'
 import { TargetReferenceRows } from './HoldingDrillPane.jsx'
+import { renderTextWithNoWrapDates } from '../common/targetDateFormat.jsx'
 import { useOverlayIsolation } from '../../hooks/useOverlayIsolation.js'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -1551,7 +1552,7 @@ function DCell({ label, value, sub = null, small = false }) {
     <div className={`holding-drawer-dcell${small ? ' is-small' : ''}`}>
       <div className="holding-drawer-dcell-label">{label}</div>
       <div className="holding-drawer-dcell-value">{value}</div>
-      {sub ? <div className="holding-drawer-dcell-sub">{sub}</div> : null}
+      {sub ? <div className="holding-drawer-dcell-sub">{renderTextWithNoWrapDates(sub)}</div> : null}
     </div>
   )
 }

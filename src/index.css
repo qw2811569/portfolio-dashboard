@@ -4457,6 +4457,12 @@ textarea {
   line-height: 1.4;
 }
 
+.target-date-nowrap {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: keep-all;
+}
+
 .holding-drawer-canonical-weight {
   margin-top: 18px;
 }
@@ -4995,6 +5001,7 @@ textarea {
   }
 
   .holding-drawer-valuation-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
   }
 

@@ -65,7 +65,7 @@ function resolveFundamentalEvidenceRows(report) {
         finmindCount == null
           ? '筆數不明'
           : finmindCount === 0
-            ? '0 筆資料'
+            ? '報告內沒有資料'
             : `${finmindCount.toLocaleString()} 筆資料`,
     },
     { key: 'fundamentals', label: '基本面', value: fundamentalText },

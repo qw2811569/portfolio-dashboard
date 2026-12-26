@@ -48,7 +48,11 @@ function resolveFundamentalEvidenceRows(report) {
   const hasFundamentals = hasFundamentalEvidence(report)
   const fundamentalText =
     String(report?.fundamentalSummary || report?.fundamentalInsight || '').trim() ||
-    (hasFundamentals ? '基本面資料已收錄。' : finmindCount == null ? '不知道有沒有收錄' : '基本面缺')
+    (hasFundamentals
+      ? '基本面資料已收錄。'
+      : finmindCount == null
+        ? '不知道有沒有收錄'
+        : '基本面缺')
   const eventCount =
     (Array.isArray(report?.eventCorrelations) ? report.eventCorrelations.length : 0) +
     (Array.isArray(report?.eventAssessments) ? report.eventAssessments.length : 0) +

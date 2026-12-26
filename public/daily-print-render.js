@@ -112,8 +112,7 @@
   }
 
   function resolveSafeReturnUrl(payload) {
-    var candidate =
-      payload && typeof payload.returnUrl === 'string' ? payload.returnUrl.trim() : ''
+    var candidate = payload && typeof payload.returnUrl === 'string' ? payload.returnUrl.trim() : ''
     if (candidate && candidate.charAt(0) === '/' && candidate.charAt(1) !== '/') {
       return candidate
     }
@@ -1182,11 +1181,7 @@
               var isRight = col && typeof col === 'object' && col.align === 'right'
               if (isRight) th.className = 'is-right'
               th.textContent =
-                typeof col === 'string'
-                  ? col
-                  : col && col.label != null
-                    ? String(col.label)
-                    : ''
+                typeof col === 'string' ? col : col && col.label != null ? String(col.label) : ''
               htr.appendChild(th)
             })
             thead.appendChild(htr)

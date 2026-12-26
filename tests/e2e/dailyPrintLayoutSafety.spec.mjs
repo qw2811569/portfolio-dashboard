@@ -96,10 +96,20 @@ const STRESS_BASE = {
   ],
   viewMode: 'retail',
   holdingsPriceIndex: {
-    status: 'admitted', reason: null, latestDate: '2026-05-07', previousDate: '2026-05-06',
-    portfolioReturnPct: 0.61, benchmarkReturnPct: 0.4, diffPct: 0.21,
+    status: 'admitted',
+    reason: null,
+    latestDate: '2026-05-07',
+    previousDate: '2026-05-06',
+    portfolioReturnPct: 0.61,
+    benchmarkReturnPct: 0.4,
+    diffPct: 0.21,
     excludedWarrantCount: 1,
-    disclosures: ['price_return_only', 'excludes_dividends_cash_and_flows', 'excludes_warrants', 'previous_close_rebalance'],
+    disclosures: [
+      'price_return_only',
+      'excludes_dividends_cash_and_flows',
+      'excludes_warrants',
+      'previous_close_rebalance',
+    ],
   },
 }
 

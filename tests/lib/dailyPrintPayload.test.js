@@ -1832,10 +1832,7 @@ describe('PD-80 TDD · payload honesty (P-T3, P-T4, STOCK_META, laggard, popup-b
       analysisHistory: history,
     })
     expect(payload.accountability.pastDays[0].date).toBe('2026/12/18')
-    expect(payload.accountability.pastDays.map((d) => d.date)).toEqual([
-      '2026/12/18',
-      '2026/12/14',
-    ])
+    expect(payload.accountability.pastDays.map((d) => d.date)).toEqual(['2026/12/18', '2026/12/14'])
     expect(payload.accountability.hitRate7d).toBe(50)
     expect(payload.accountability.hitRate30d).toBe(50)
   })

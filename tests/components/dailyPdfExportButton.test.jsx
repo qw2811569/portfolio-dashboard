@@ -238,9 +238,9 @@ describe('components/DailyReportPanel · §3.7 daily PDF export button', () => {
 
     // window.open called synchronously with payloadKey URL (no noopener so popup-block is detectable)
     expect(openSpy).toHaveBeenCalledTimes(1)
-    expect(
-      fetchSpy.mock.calls.some(([u]) => String(u).includes('/api/daily-report-pdf'))
-    ).toBe(false)
+    expect(fetchSpy.mock.calls.some(([u]) => String(u).includes('/api/daily-report-pdf'))).toBe(
+      false
+    )
     const [url, target, features] = openSpy.mock.calls[0]
     const id = keys[0].slice(PRINT_PAYLOAD_KEY_PREFIX.length)
     expect(url).toBe(`/daily-report-print.html?payloadKey=${id}&cover=c`)
@@ -256,9 +256,9 @@ describe('components/DailyReportPanel · §3.7 daily PDF export button', () => {
 
     await clickAsync(screen.getByTestId('daily-pdf-export-button'))
 
-    expect(
-      fetchSpy.mock.calls.some(([u]) => String(u).includes('/api/daily-report-pdf'))
-    ).toBe(false)
+    expect(fetchSpy.mock.calls.some(([u]) => String(u).includes('/api/daily-report-pdf'))).toBe(
+      false
+    )
     const keys = getPrintPayloadKeys()
     expect(keys).toHaveLength(1)
     const id = keys[0].slice(PRINT_PAYLOAD_KEY_PREFIX.length)
@@ -644,9 +644,9 @@ describe('components/DailyReportPanel · §3.7 daily PDF export button', () => {
       const btn = screen.getByTestId('daily-pdf-export-button')
       expect(btn).toBeDisabled()
       fireEvent.click(btn)
-      expect(
-        fetchSpy.mock.calls.some(([u]) => String(u).includes('/api/daily-report-pdf'))
-      ).toBe(false)
+      expect(fetchSpy.mock.calls.some(([u]) => String(u).includes('/api/daily-report-pdf'))).toBe(
+        false
+      )
       act(() => {
         vi.advanceTimersByTime(1199)
       })
@@ -675,9 +675,9 @@ describe('components/DailyReportPanel · §3.7 daily PDF export button', () => {
         />
       )
       await clickAsync(screen.getByTestId('daily-pdf-export-button'))
-      expect(
-        fetchSpy.mock.calls.some(([u]) => String(u).includes('/api/daily-report-pdf'))
-      ).toBe(false)
+      expect(fetchSpy.mock.calls.some(([u]) => String(u).includes('/api/daily-report-pdf'))).toBe(
+        false
+      )
       const payload = JSON.parse(localStorage.getItem(getPrintPayloadKeys()[0]))
       expect(payload.portfolioId).toBe(portfolioId)
       expect(payload.holdingsPriceIndex).toMatchObject({ status: 'admitted', diffPct: 0.21 })
@@ -694,9 +694,9 @@ describe('components/DailyReportPanel · §3.7 daily PDF export button', () => {
       />
     )
     await clickAsync(screen.getByTestId('daily-pdf-export-button'))
-    expect(
-      fetchSpy.mock.calls.some(([u]) => String(u).includes('/api/daily-report-pdf'))
-    ).toBe(false)
+    expect(fetchSpy.mock.calls.some(([u]) => String(u).includes('/api/daily-report-pdf'))).toBe(
+      false
+    )
     const payload = JSON.parse(localStorage.getItem(getPrintPayloadKeys()[0]))
     expect(payload.portfolioId).toBe('9990')
     expect(payload.holdingsPriceIndex).toMatchObject({
@@ -1044,7 +1044,9 @@ describe('PD-80 TDD · P-T1, P-T2, P-T5, P-T6, sync open & preview parity', () =
   beforeEach(() => {
     originalLocalStorage = globalThis.localStorage
     globalThis.localStorage = makeMemoryStorage()
-    openSpy = vi.spyOn(window, 'open').mockImplementation(() => /** @type {any} */ ({ closed: false }))
+    openSpy = vi
+      .spyOn(window, 'open')
+      .mockImplementation(() => /** @type {any} */ ({ closed: false }))
     fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(() => {}))
   })
 
@@ -1205,9 +1207,9 @@ describe('PD-80 TDD · P-T1, P-T2, P-T5, P-T6, sync open & preview parity', () =
     )
     fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
 
-    expect(
-      fetchSpy.mock.calls.some(([u]) => String(u).includes('/api/daily-report-pdf'))
-    ).toBe(false)
+    expect(fetchSpy.mock.calls.some(([u]) => String(u).includes('/api/daily-report-pdf'))).toBe(
+      false
+    )
     expect(openSpy).toHaveBeenCalledTimes(1)
     const [url, target, features] = openSpy.mock.calls[0]
     expect(url).toMatch(/^\/daily-report-print\.html\?payloadKey=.+&cover=c$/)
@@ -1250,7 +1252,9 @@ describe('PD-80 TDD · P-T1, P-T2, P-T5, P-T6, sync open & preview parity', () =
     const err1 = screen.getByTestId('daily-pdf-export-error')
     expect(err1).toHaveTextContent('瀏覽器擋住了新分頁')
     const link1 = screen.getByTestId('daily-pdf-blocked-link')
-    expect(link1.getAttribute('href')).toMatch(/^\/daily-report-print\.html\?payloadKey=.+&cover=c$/)
+    expect(link1.getAttribute('href')).toMatch(
+      /^\/daily-report-print\.html\?payloadKey=.+&cover=c$/
+    )
     expect(link1.getAttribute('target')).toBeNull()
     p1.unmount()
 

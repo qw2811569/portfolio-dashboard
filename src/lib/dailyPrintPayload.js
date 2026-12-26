@@ -561,7 +561,11 @@ function composeThemeNarrative(
   const laggard = pickThemeEdgeRow(rows, 'laggard')
   const laggardTodayPnl = toNullableNumber(laggard?.todayPnl)
   const showLaggard = Boolean(
-    laggard && champion && laggard.code !== champion.code && laggardTodayPnl != null && laggardTodayPnl < 0
+    laggard &&
+    champion &&
+    laggard.code !== champion.code &&
+    laggardTodayPnl != null &&
+    laggardTodayPnl < 0
   )
   const omissionNote =
     groupContribution != null ? formatPrintOmissionSuffix(omissions, '少算 ') : ''
@@ -1200,7 +1204,9 @@ export function normalizeDailyPrintPayload(ctx) {
     fixedMissingBlock && Array.isArray(fixedMissingBlock.items)
       ? fixedMissingBlock.items.map((item) => String(item || '').trim()).filter(Boolean)
       : []
-  const resolvedPortfolioId = String(safeCtx.renderContext?.portfolioId || safeCtx.portfolioId || '')
+  const resolvedPortfolioId = String(
+    safeCtx.renderContext?.portfolioId || safeCtx.portfolioId || ''
+  )
   const resolvedReturnUrl = resolveSafePrintReturnUrl(safeCtx.returnUrl, resolvedPortfolioId)
   const rawIndustryAllocation = isCompressed
     ? []

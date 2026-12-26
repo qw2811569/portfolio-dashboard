@@ -1344,9 +1344,9 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
     expect(
       document.querySelector('[data-print-bind="p8-editor-reflection"]').textContent
     ).not.toContain('##')
-    expect(document.querySelector('[data-print-bind="p8-editor-reflection"]').textContent).toContain(
-      '今日總結'
-    )
+    expect(
+      document.querySelector('[data-print-bind="p8-editor-reflection"]').textContent
+    ).toContain('今日總結')
     expect(document.querySelector('[data-print-bind="kpi-total-val-sub"]').textContent).toContain(
       '1 檔無報價'
     )

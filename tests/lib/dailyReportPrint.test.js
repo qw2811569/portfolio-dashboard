@@ -191,7 +191,9 @@ describe('public/daily-report-print.html · v2 handoff §3.6.A skeleton', () => 
     expect(html).toContain('id="btn-back"')
     expect(html).toContain('回收盤分析')
     expect(html).toContain('print-color-adjust: exact')
-    expect(html).toContain('在 LINE 裡打開的，請先用 Safari 或 Chrome 打開持倉看板，再按一次輸出 PDF。')
+    expect(html).toContain(
+      '在 LINE 裡打開的，請先用 Safari 或 Chrome 打開持倉看板，再按一次輸出 PDF。'
+    )
   })
 
   it('declares one real static weight per CJK @font-face (Codex R1 #1 — no broad ranges)', () => {

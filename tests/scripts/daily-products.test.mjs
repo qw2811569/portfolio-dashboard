@@ -782,6 +782,145 @@ it('runs HPI promote in a separate Node process without cloud credentials', asyn
   ).toBe(day)
 }, 35000)
 
+async function setupHpiOfflineEnv(dates) {
+  const { writeClosePrices } = await import('../../api/_lib/close-price-store.js')
+  const { sealHoldingsEvidence } = await import('../../api/_lib/holdings-evidence-store.js')
+  for (const d of dates) {
+    await writeClosePrices(d, {
+      date: d,
+      asOf: `${d}T13:30:00+08:00`,
+      basis: 'shioaji-raw',
+      prices: {
+        [code]: { close: 100, previousClose: 99, ts: `${d}T13:30:00+08:00`, exchange: 'TSE' },
+      },
+      errors: [],
+      meta: {
+        source: 'shioaji',
+        sourceUniverse: 'active',
+        collector: 'fixture',
+        collectedAt: `${d}T14:00:00.000Z`,
+        universeCount: 1,
+        trackedTotal: 1,
+        skippedNonEquity: 0,
+        noDataSkips: 0,
+        noDataSkipCodes: [],
+        diagnostics: 0,
+        priceCount: 1,
+        errorCount: 0,
+        readOnly: { SHIOAJI_READONLY: 'true', SHIOAJI_ALLOW_ORDER: 'false' },
+      },
+    })
+    await sealHoldingsEvidence({
+      schemaVersion: 1,
+      portfolioId: 'me',
+      economicDate: d,
+      rows: [{ code, qty: '10' }],
+      sourceKind: 'brain',
+      sourceSha256: '0'.repeat(64),
+      runId: `hpi-fixture-${d}`,
+      sealedAt: `${d}T14:00:00.000Z`,
+    })
+  }
+  const twt49uFields = JSON.parse(
+    fs.readFileSync(
+      path.resolve(process.cwd(), 'tests/fixtures/corporate-actions/twse/twt49u-2025-06.json'),
+      'utf8'
+    )
+  ).fields
+  const twtb8uFields = JSON.parse(
+    fs.readFileSync(
+      path.resolve(process.cwd(), 'tests/fixtures/corporate-actions/twse/twtb8u-2019-2026.json'),
+      'utf8'
+    )
+  ).fields
+  const preload = path.join(root, 'hpi-offline-rollout.mjs')
+  fs.writeFileSync(
+    preload,
+    `
+ const RealDate=Date
+ const fixedNow=RealDate.parse(process.env.TEST_FIXED_NOW||'2026-12-31T23:10:00+08:00')
+ globalThis.Date=class extends RealDate{
+   constructor(...args){super(...(args.length?args:[fixedNow]))}
+   static now(){return fixedNow}
+ }
+ const twt49uFields=${JSON.stringify(twt49uFields)}
+ const twtb8uFields=${JSON.stringify(twtb8uFields)}
+ globalThis.fetch=async input=>{
+   const u=new URL(input)
+   const dataset=u.searchParams.get('dataset')
+   if(dataset==='TaiwanStockInfo'||dataset==='TaiwanStockInfoWithWarrant'){
+     const warrant=dataset.endsWith('Warrant')
+     return Response.json({status:200,msg:'success',data:[{stock_id:warrant?'999999':'9999',stock_name:'測試',type:'twse',industry_category:warrant?'權證':'測試產業'}]})
+   }
+   if(dataset==='TaiwanStockDividend'||dataset==='TaiwanStockCapitalReductionReferencePrice'||dataset==='TaiwanStockParValueChange'||dataset==='TaiwanStockSplitPrice'){
+     return Response.json({status:200,msg:'success',data:[]})
+   }
+   if(u.pathname.endsWith('t187ap03_L'))return Response.json([{'公司代號':'9999','公司名稱':'測試','公司簡稱':'測試','出表日期':'1151231','產業別':'01','上市日期':'1090101'}])
+   if(u.pathname.includes('TWT49U')){
+     return Response.json({stat:'OK',strDate:u.searchParams.get('startDate'),endDate:u.searchParams.get('endDate'),fields:twt49uFields,data:[]})
+   }
+   if(u.pathname.includes('TWTAUU')){
+     return new Response('{"stat":"很抱歉，沒有符合條件的資料!"}',{status:200})
+   }
+   if(u.pathname.includes('TWTB8U')){
+     return Response.json({stat:'OK',params:{startDate:u.searchParams.get('startDate'),endDate:u.searchParams.get('endDate')},fields:twtb8uFields,data:[]})
+   }
+   throw new Error('offline')
+ }
+ `
+  )
+  return (args, fixedNowIso) =>
+    spawnSync(process.execPath, ['scripts/compute-holdings-price-index.mjs', ...args], {
+      env: {
+        PD_STORAGE_LOCAL_ONLY: '1',
+        STORAGE_LOCAL_DATA_DIR: root,
+        NODE_OPTIONS: '--import=' + preload,
+        TEST_FIXED_NOW: fixedNowIso,
+        PATH: root,
+      },
+      encoding: 'utf8',
+      timeout: 30000,
+    })
+}
+
+it('M4: shadow precheck on 12/31 requires --target-date 2026-12-31; omitting it hits target_behind_head', async () => {
+  const runHpiCli = await setupHpiOfflineEnv(['2026-12-31'])
+
+  // Simulate old 22:20 shadow run moving shadow head to 2026-12-31.
+  const first = runHpiCli(['--mode', 'shadow', '--target-date', '2026-12-31'], '2026-12-31T22:20:00+08:00')
+  expect(first.status, `${first.stdout}\n${first.stderr}`).toBe(0)
+  expect(
+    JSON.parse(read('holdings-price-index-shadow/portfolios/me/heads/current.json'))
+      .latestObservationDate
+  ).toBe('2026-12-31')
+
+  // Without --target-date, default target is 2026-12-30 → target_behind_head / exit 1.
+  const omitted = runHpiCli(['--mode', 'shadow'], '2026-12-31T23:10:00+08:00')
+  expect(omitted.status).toBe(1)
+  expect(JSON.parse(omitted.stdout.trim())).toMatchObject({
+    mode: 'shadow',
+    targetDate: '2026-12-30',
+    exitCode: 1,
+    outcome: 'target_behind_head',
+  })
+
+  // Explicit --target-date 2026-12-31 on an already-2026-12-31 shadow head → exit 0, up_to_date.
+  const explicit = runHpiCli(['--mode', 'shadow', '--target-date', '2026-12-31'], '2026-12-31T23:10:00+08:00')
+  expect(explicit.status, `${explicit.stdout}\n${explicit.stderr}`).toBe(0)
+  const receipt = JSON.parse(explicit.stdout.trim())
+  expect(receipt).toMatchObject({
+    mode: 'shadow',
+    targetDate: '2026-12-31',
+    exitCode: 0,
+    outcome: 'up_to_date',
+  })
+  expect(receipt.portfolios[0]).toMatchObject({
+    portfolioId: 'me',
+    headReadback: 'verified',
+    head: expect.objectContaining({ latestObservationDate: '2026-12-31' }),
+  })
+}, 35000)
+
 it.each(warmDatasets)(
   'backfills %s without changing today’s success marker',
   async (dataset) => {

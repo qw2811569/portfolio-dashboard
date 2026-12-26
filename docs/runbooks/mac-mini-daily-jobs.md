@@ -76,7 +76,10 @@
 
 12/31 換版當晚要由 HA 手動執行（舊版 22:20 已經留下 `cron-runs/holdings-price-index/2026-12-31.json`，所以新版 23:25 排程會印 `already done`、不會自己跑）：
 
-1. 先手動跑試算（`--mode shadow`），確認 `2026-12-18` 起每個交易日都合格（契約要求連續 7 筆）。
+1. 先手動跑試算，**必須明寫目標日期 `2026-12-31`**：
+   `node scripts/compute-holdings-price-index.mjs --mode shadow --target-date 2026-12-31`
+   （不帶日期會預設算 `2026-12-30`，而舊版 22:20 已經把試算區 head 推到 `2026-12-31`，會直接回 `target_behind_head`、exit `1`。）
+   預期結果：結束碼 `0`，stdout 收據 JSON 為 `mode: "shadow"`、`targetDate: "2026-12-31"`、`exitCode: 0`、`outcome: "up_to_date"`（若當晚有修訂則為 `"written"`），且各 `portfolios[].head.latestObservationDate === "2026-12-31"`、`headReadback === "verified"`。接著檢查 `holdings-price-index-shadow/portfolios/*/generations/<planHash>/observations/`，確認 `2026-12-18` 起每個交易日都是 `kind: "candidate"`（契約要求連續 7 筆）。
 2. 手動建立正式區起點：`node scripts/compute-holdings-price-index.mjs --mode promote --target-date 2026-12-18`。
 3. 成功後，再跑一次接到 `12/30`：`node scripts/compute-holdings-price-index.mjs --mode promote --target-date 2026-12-30`。
 4. 讀回正式區 head 與 `/api/holdings-price-index`：`index.alignedDayCount`（N）應該是 `6`。之後每晚 23:25 排程自動往後接。

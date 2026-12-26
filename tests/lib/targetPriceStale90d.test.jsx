@@ -807,7 +807,9 @@ describe('PD-82 target price 90-day staleness unification and date display', () 
     const reportNearHolding = makeHolding({ code: '9901', price: 114 })
     const reportNearActions = buildTodayActions({
       holdings: [reportNearHolding],
-      dossiers: [{ code: '9901', name: '測試股', position: reportNearHolding, targets: [reportRow] }],
+      dossiers: [
+        { code: '9901', name: '測試股', position: reportNearHolding, targets: [reportRow] },
+      ],
       now: TODAY_CLOCK,
     })
     expect(reportNearActions.doItems.map((i) => i.body).join(' ')).toContain('接近券商目標價')
@@ -815,7 +817,9 @@ describe('PD-82 target price 90-day staleness unification and date display', () 
     const reportFarHolding = makeHolding({ code: '9901', price: 100 })
     const reportFarActions = buildTodayActions({
       holdings: [reportFarHolding],
-      dossiers: [{ code: '9901', name: '測試股', position: reportFarHolding, targets: [reportRow] }],
+      dossiers: [
+        { code: '9901', name: '測試股', position: reportFarHolding, targets: [reportRow] },
+      ],
       now: TODAY_CLOCK,
     })
     expect(reportFarActions.dontItems.map((i) => i.body).join(' ')).toContain('尚未到加碼條件')
@@ -954,11 +958,7 @@ describe('PD-82 target price 90-day staleness unification and date display', () 
     expect(promptText).toContain('報告日 2026-10-04(Sun)')
 
     // buildPortfolioFallbackSummary: prioritizes broker report date
-    const researchText = buildPortfolioFallbackSummary(
-      { code: '9901', type: '股票' },
-      dossier,
-      {}
-    )
+    const researchText = buildPortfolioFallbackSummary({ code: '9901', type: '股票' }, dossier, {})
     expect(researchText).toContain('報告日 2026-10-04(Sun)')
     expect(researchText).toContain(STALE_LABEL)
     expect(researchText).not.toContain('2026-10-05')
@@ -1046,7 +1046,9 @@ describe('PD-82 target price 90-day staleness unification and date display', () 
       code: '9901',
       name: '測試股',
       position: holding,
-      targets: [ownerAttestedRow({ code: '9901', firm: '測試券商', target: 140, date: '2026-09-30' })],
+      targets: [
+        ownerAttestedRow({ code: '9901', firm: '測試券商', target: 140, date: '2026-09-30' }),
+      ],
     }
     const reportDaily = formatTaiwanMarketSignals(
       buildTaiwanMarketSignals({

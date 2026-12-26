@@ -315,10 +315,7 @@ function checkTargetStalenessAst(file, ast, errors) {
     }
     if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier') {
       const name = node.id.name
-      if (
-        name === 'TARGETS_FRESHNESS_THRESHOLDS' &&
-        node.init?.type === 'ObjectExpression'
-      ) {
+      if (name === 'TARGETS_FRESHNESS_THRESHOLDS' && node.init?.type === 'ObjectExpression') {
         for (const prop of node.init.properties) {
           const propKey = prop?.key?.name || prop?.key?.value
           if (propKey === 'aging' && isBannedDayLiteral(prop.value)) {

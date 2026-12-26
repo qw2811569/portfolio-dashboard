@@ -2344,3 +2344,120 @@ it('isolates ops-health and finmind-health I/O errors without aborting the 31-it
     }
   }
 })
+
+it('finmind-health fails on same-batch check-failed, tier conflicts, and unreadable failure checkedAt regardless of key order', () => {
+  const checkedAt = '2026-12-13T07:05:00.000+08:00'
+  const healthy = {
+    key: 'finmind-tier-status',
+    status: 'healthy',
+    severity: 'info',
+    levelTitle: 'SponsorYear',
+    tier: 'SponsorYear',
+    checkedAt,
+    expiresAt: null,
+  }
+  const failed = {
+    key: 'finmind-health-check-failed',
+    severity: 'critical',
+    checkedAt,
+  }
+  const assertBothOrders = (entries, expected) => {
+    for (const ordered of [entries, [...entries].reverse()]) {
+      writeTierHealthMarkers(Object.fromEntries(ordered), checkedAt)
+      expect(check()['finmind-health']).toMatchObject(expected)
+    }
+  }
+
+  // 1. Same-batch healthy + finmind-health-check-failed -> stale '最近一次額度檢查失敗'
+  assertBothOrders(
+    [
+      ['finmind-tier-status', healthy],
+      ['finmind-health-check-failed', failed],
+    ],
+    {
+      status: 'stale',
+      latest: '2026-12-13',
+      detail: '最近一次額度檢查失敗',
+    }
+  )
+
+  // 2. Conflicting tiers in the same batch -> read_error '額度紀錄前後不一致'
+  assertBothOrders(
+    [
+      ['finmind-tier-status', healthy],
+      [
+        'finmind-tier-degraded',
+        {
+          key: 'finmind-tier-degraded',
+          severity: 'critical',
+          levelTitle: 'Free',
+          tier: 'Free',
+          checkedAt,
+          expiresAt: null,
+        },
+      ],
+    ],
+    {
+      status: 'read_error',
+      latest: '2026-12-13',
+      detail: '額度紀錄前後不一致',
+    }
+  )
+
+  // 3. Unreadable or missing checkedAt on finmind-health-check-failed -> read_error
+  assertBothOrders(
+    [
+      ['finmind-tier-status', healthy],
+      ['finmind-health-check-failed', { ...failed, checkedAt: 'invalid' }],
+    ],
+    {
+      status: 'read_error',
+      latest: '2026-12-13',
+      detail: '額度紀錄讀不到內容',
+    }
+  )
+  const noCheckedAt = { key: 'finmind-health-check-failed', severity: 'critical' }
+  assertBothOrders(
+    [
+      ['finmind-tier-status', healthy],
+      ['finmind-health-check-failed', noCheckedAt],
+    ],
+    {
+      status: 'read_error',
+      latest: '2026-12-13',
+      detail: '額度紀錄讀不到內容',
+    }
+  )
+
+  // 4. Fresh healthy SponsorYear with older July records in reversed order -> ok
+  assertBothOrders(
+    [
+      ['finmind-tier-status', healthy],
+      [
+        'finmind-tier-expiry-warning',
+        {
+          key: 'finmind-tier-expiry-warning',
+          severity: 'warning',
+          levelTitle: 'Free',
+          checkedAt: '2026-07-14T22:00:10.678Z',
+          expiresAt: '2026-07-07',
+        },
+      ],
+      [
+        'finmind-tier-degraded',
+        {
+          key: 'finmind-tier-degraded',
+          severity: 'info',
+          levelTitle: 'Backer',
+          checkedAt: '2026-07-19T22:00:10.071Z',
+          expiresAt: '2026-08-15',
+        },
+      ],
+    ],
+    {
+      status: 'ok',
+      latest: '2026-12-13',
+      detail: '等級 SponsorYear，到期日讀不到',
+    }
+  )
+})

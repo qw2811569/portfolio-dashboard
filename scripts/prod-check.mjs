@@ -360,13 +360,27 @@ async function readFinMindHealth(data, today, now) {
     return { latest: null, status: 'read_error', detail: '額度紀錄讀不到內容' }
   }
   const fileDate = dateOf(saved.updatedAt, today)
+  const isCheckFailed = (key, marker) =>
+    key === 'finmind-health-check-failed' || marker?.key === 'finmind-health-check-failed'
   const valid = []
+  let unreadableFailed = false
   if (saved.markers && typeof saved.markers === 'object' && !Array.isArray(saved.markers)) {
     for (const [key, marker] of Object.entries(saved.markers)) {
-      if (!marker || typeof marker !== 'object' || Array.isArray(marker)) continue
+      if (!marker || typeof marker !== 'object' || Array.isArray(marker)) {
+        if (key === 'finmind-health-check-failed') unreadableFailed = true
+        continue
+      }
       const ms = timestamp(marker.checkedAt)
-      if (Number.isFinite(ms) && ms <= now) valid.push({ key, marker, ms })
+      if (!Number.isFinite(ms)) {
+        if (isCheckFailed(key, marker)) unreadableFailed = true
+        continue
+      }
+      if (ms <= now) valid.push({ key, marker, ms, isFailed: isCheckFailed(key, marker) })
     }
+  }
+  if (unreadableFailed) {
+    const latest = valid.length ? day(Math.max(...valid.map((entry) => entry.ms))) : fileDate
+    return { latest: latest ?? null, status: 'read_error', detail: '額度紀錄讀不到內容' }
   }
   if (valid.length === 0) {
     if (!fileDate) return null
@@ -375,32 +389,28 @@ async function readFinMindHealth(data, today, now) {
   const maxCheckedMs = Math.max(...valid.map((entry) => entry.ms))
   const latestMarkers = valid.filter((entry) => entry.ms === maxCheckedMs)
   const latest = day(maxCheckedMs)
-  if (
-    latestMarkers.every(
-      (entry) =>
-        entry.key === 'finmind-health-check-failed' ||
-        entry.marker.key === 'finmind-health-check-failed'
-    )
-  ) {
+  if (latestMarkers.some((entry) => entry.isFailed)) {
     return { latest, status: 'stale', detail: '最近一次額度檢查失敗' }
   }
-  const rawTier = latestMarkers.reduce((found, { marker }) => {
-    if (found) return found
-    if (typeof marker.levelTitle === 'string' && marker.levelTitle.trim()) return marker.levelTitle
-    if (typeof marker.tier === 'string' && marker.tier.trim()) return marker.tier
-    return ''
-  }, '')
-  const tier = rawTier ? rawTier.trim().replace(/\s+/g, ' ').slice(0, 40) : ''
-  const expiryRaw = latestMarkers.reduce((found, { marker }) => {
-    if (found) return found
-    return typeof marker.expiresAt === 'string' && marker.expiresAt.trim()
-      ? marker.expiresAt.trim()
-      : ''
-  }, '')
-  const expiryMs = expiryRaw ? timestamp(expiryRaw) : NaN
-  const daysLeft = Number.isFinite(expiryMs)
-    ? Math.round((Date.parse(day(expiryMs)) - Date.parse(today)) / dayMs)
-    : null
+  const tiers = new Set()
+  const expiryDays = new Set()
+  for (const { marker } of latestMarkers) {
+    for (const candidate of [marker.levelTitle, marker.tier]) {
+      if (typeof candidate === 'string' && candidate.trim()) {
+        tiers.add(candidate.trim().replace(/\s+/g, ' ').slice(0, 40))
+      }
+    }
+    if (typeof marker.expiresAt === 'string' && marker.expiresAt.trim()) {
+      const expiryMs = timestamp(marker.expiresAt.trim())
+      if (Number.isFinite(expiryMs)) expiryDays.add(day(expiryMs))
+    }
+  }
+  if (tiers.size > 1 || expiryDays.size > 1) {
+    return { latest, status: 'read_error', detail: '額度紀錄前後不一致' }
+  }
+  const tier = [...tiers][0] ?? ''
+  const expiryDay = [...expiryDays][0] ?? null
+  const daysLeft = expiryDay ? Math.round((Date.parse(expiryDay) - Date.parse(today)) / dayMs) : null
   const tierHealthy = isHealthyFinMindTier(tier)
   const tierText = !tier
     ? '等級異常：空白'

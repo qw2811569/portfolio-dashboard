@@ -2484,3 +2484,25 @@ it('ops-health prints prototype property ids like constructor and __proto__ verb
     detail: '13 項有 1 項沒過：constructor；警告：__proto__',
   })
 })
+
+it('does not let audit stopped (exit 3) stdout summary clear a prior cron worker failure', async () => {
+  await writePassingServerHealth('2026-12-13')
+  for (const job of ['server-health', 'deep-scan']) {
+    write(
+      `logs/cron-${job}.err.log`,
+      `2026-12-12T02:01:00+08:00 [cron:${job}] daily job: worker or storage failed\n`,
+      '2026-12-12T02:01:00+08:00'
+    )
+    write(
+      `logs/cron-${job}.out.log`,
+      `${job} 2026-12-13 stopped (exit 3)（報告已寫好，13 項有 3 項沒過）\n`,
+      '2026-12-13T02:01:00+08:00'
+    )
+    expect(check()['ops-health']).toMatchObject({
+      status: 'log_error',
+      detail: expect.stringContaining(`cron:${job}`),
+    })
+    fs.unlinkSync(path.join(root, `logs/cron-${job}.err.log`))
+    fs.unlinkSync(path.join(root, `logs/cron-${job}.out.log`))
+  }
+})

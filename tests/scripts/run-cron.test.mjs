@@ -618,7 +618,15 @@ it.each(['server-health', 'deep-scan'])(
     })
     const failing = runAuditCli()
     expect(failing.status, failing.stderr).toBe(3)
-    expect(failing.stderr).toContain(`[cron:${job}] daily job: incomplete or deferred`)
+    const dailyJobLines = failing.stderr
+      .split(/\r?\n/)
+      .filter((line) => line.includes('daily job:'))
+    expect(dailyJobLines).toHaveLength(1)
+    expect(dailyJobLines[0]).toMatch(
+      new RegExp(
+        `^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}\\+08:00 \\[cron:${job}\\] daily job: incomplete or deferred$`
+      )
+    )
     expect(failing.stdout).toContain(
       `${job} ${day} stopped (exit 3)（報告已寫好，13 項有 3 項沒過）`
     )

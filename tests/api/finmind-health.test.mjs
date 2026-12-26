@@ -269,4 +269,53 @@ describe('finmind-health cron helpers', () => {
     ])
     expect(writeHealthMarker).toHaveBeenCalledTimes(1)
   })
+
+  it('writes exactly one healthy status marker at the 7-day boundary', () => {
+    const markers = evaluateFinMindTierHealth(
+      {
+        level_title: 'Backer',
+        BackerInfo: {
+          subscription_expired_date: '2027-01-12',
+        },
+      },
+      { now: new Date('2027-01-05T00:00:00+08:00') }
+    )
+
+    expect(markers).toHaveLength(1)
+    expect(markers[0]).toMatchObject({
+      key: 'finmind-tier-status',
+      status: 'healthy',
+      severity: 'info',
+      levelTitle: 'Backer',
+      expiresAt: '2027-01-12',
+      daysRemaining: 7,
+    })
+  })
+
+  it('returns markerCount 1 for Backer without expiry date', async () => {
+    const writeHealthMarker = vi.fn(async () => ({ ok: true }))
+    const result = await runFinMindHealthCheck({
+      token: 'test-token',
+      now: new Date('2027-01-05T07:05:00+08:00'),
+      fetchImpl: vi.fn(async () =>
+        jsonResponse({
+          status: 200,
+          level_title: 'Backer',
+        })
+      ),
+      writeHealthMarker,
+    })
+
+    expect(result.ok).toBe(true)
+    expect(result.markerCount).toBe(1)
+    expect(result.markers).toHaveLength(1)
+    expect(result.markers[0]).toMatchObject({
+      key: 'finmind-tier-status',
+      status: 'healthy',
+      severity: 'info',
+      levelTitle: 'Backer',
+      expiresAt: null,
+    })
+    expect(writeHealthMarker).toHaveBeenCalledTimes(1)
+  })
 })

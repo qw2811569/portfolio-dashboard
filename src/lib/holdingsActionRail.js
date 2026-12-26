@@ -25,7 +25,7 @@ function pickHoldingName(holding, dossier = null) {
 }
 
 function resolveTargetPrice(holding, dossier = null) {
-  return resolveOperationalTarget(holding, dossier || {})?.value ?? null
+  return resolveOperationalTarget(holding, dossier || {})?.upperBound ?? null
 }
 
 function getPositionPrice(holding, dossier = null) {
@@ -103,7 +103,7 @@ export function buildTodayActions({
     const name = pickHoldingName(holding, dossier)
     const price = getPositionPrice(holding, dossier)
     const selectedTarget = resolveOperationalTarget(holding, dossier || {})
-    const target = resolveTargetPrice(holding, dossier)
+    const target = selectedTarget?.upperBound ?? null
     const targetLabel = selectedTarget?.source === 'broker' ? '券商目標價' : '個人目標'
     const targetComposition = targetCompositionLabel(selectedTarget?.consensus)
     // ROOT (missing-price boundary): an unpriced holding has no real return — don't emit a

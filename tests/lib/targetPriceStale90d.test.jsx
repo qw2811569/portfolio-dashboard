@@ -13,6 +13,7 @@ import { TargetReferenceRows } from '../../src/components/holdings/HoldingDrillP
 import { HoldingsTable } from '../../src/components/holdings/HoldingsTable.jsx'
 import StockBreakdownSection from '../../src/components/reports/StockBreakdownSection.jsx'
 import { buildDashboardHeadline } from '../../src/lib/dashboardHeadline.js'
+import { buildTodayActions } from '../../src/lib/holdingsActionRail.js'
 import {
   buildTaiwanMarketSignals,
   formatTaiwanMarketSignals,
@@ -40,6 +41,7 @@ import {
   isTargetPriceStale,
 } from '../../src/lib/targetEligibility.js'
 import { createPersonalTargetOrigin } from '../../src/lib/targetProvenance.js'
+import { buildOwnerTargetReport } from '../../src/lib/ownerTargetReport.js'
 import { rankTodayPriority } from '../../src/lib/todayPriorityRanking.js'
 
 const TODAY = '2026-12-30'
@@ -86,21 +88,18 @@ function ownerAttestedRow({
   target = 140,
   date = '2026-12-25',
 } = {}) {
-  const sourceUrl = `https://reports.example/${code}/${encodeURIComponent(firm)}`
-  return {
-    code,
-    firm,
-    target,
-    date,
-    sourceUrl,
-    provenance: {
-      evidenceKind: 'owner-attested',
-      ingestionChannel: 'owner-form',
-      attestedBy: 'owner',
-      attestationId: `att-${code}-${firm}-${date}`,
-      binding: { code, firm, target, reportDate: date, source: sourceUrl },
+  const result = buildOwnerTargetReport(
+    {
+      code,
+      firm,
+      target,
+      date,
+      sourceUrl: `https://reports.example/${code}/${encodeURIComponent(firm)}`,
     },
-  }
+    { today: TODAY }
+  )
+  if (!result.row) throw new Error(result.error || 'failed to build owner report')
+  return result.row
 }
 
 function makeHolding({ code = '9901', price = 100, asOf = TODAY, extra = {} } = {}) {
@@ -716,5 +715,109 @@ describe('PD-82 target price 90-day staleness unification and date display', () 
     expect(
       resolveOperationalTarget(dChristmas.position, dChristmas, { today: '2027-01-04' })
     ).toBeNull()
+  })
+
+  it('M1/O1: holdingsActionRail suppresses buy/trim cues for statistics (mean and median) at 10d/31d/90d while keeping broker reports and personal targets', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(TODAY_CLOCK)
+
+    const statDates = ['2026-12-20', '2026-11-29', '2026-10-01']
+    for (const rateDate of statDates) {
+      for (const variant of [
+        { label: 'mean', meanTarget: 120, medianTarget: 130 },
+        { label: 'median', meanTarget: null, medianTarget: 120 },
+      ]) {
+        const snap = buildStatisticSnapshot({
+          code: '9901',
+          meanTarget: variant.meanTarget,
+          medianTarget: variant.medianTarget,
+          firmsCount: 6,
+          rateDate,
+        })
+        const nearHolding = makeHolding({ code: '9901', price: 114 })
+        const nearDossier = {
+          code: '9901',
+          name: '測試股',
+          position: nearHolding,
+          targets: [],
+          targetAggregate: snap.targets.aggregate,
+        }
+        const nearActions = buildTodayActions({
+          holdings: [nearHolding],
+          dossiers: [nearDossier],
+          now: TODAY_CLOCK,
+        })
+        expect(
+          nearActions.doItems.map((i) => i.body).join(' '),
+          `${variant.label} ${rateDate} near`
+        ).not.toMatch(/接近券商目標價|分批調節/)
+
+        const farHolding = makeHolding({ code: '9901', price: 100 })
+        const farDossier = {
+          code: '9901',
+          name: '測試股',
+          position: farHolding,
+          targets: [],
+          targetAggregate: snap.targets.aggregate,
+        }
+        const farActions = buildTodayActions({
+          holdings: [farHolding],
+          dossiers: [farDossier],
+          now: TODAY_CLOCK,
+        })
+        expect(
+          farActions.dontItems.map((i) => i.body).join(' '),
+          `${variant.label} ${rateDate} far`
+        ).not.toContain('尚未到加碼條件')
+      }
+    }
+
+    // Owner-attested broker report keeps both action-rail cues
+    const reportRow = ownerAttestedRow({
+      code: '9901',
+      firm: '測試券商',
+      target: 120,
+      date: '2026-11-29',
+    })
+    const reportNearHolding = makeHolding({ code: '9901', price: 114 })
+    const reportNearActions = buildTodayActions({
+      holdings: [reportNearHolding],
+      dossiers: [{ code: '9901', name: '測試股', position: reportNearHolding, targets: [reportRow] }],
+      now: TODAY_CLOCK,
+    })
+    expect(reportNearActions.doItems.map((i) => i.body).join(' ')).toContain('接近券商目標價')
+
+    const reportFarHolding = makeHolding({ code: '9901', price: 100 })
+    const reportFarActions = buildTodayActions({
+      holdings: [reportFarHolding],
+      dossiers: [{ code: '9901', name: '測試股', position: reportFarHolding, targets: [reportRow] }],
+      now: TODAY_CLOCK,
+    })
+    expect(reportFarActions.dontItems.map((i) => i.body).join(' ')).toContain('尚未到加碼條件')
+
+    // Personal target keeps both action-rail cues
+    const personalNearHolding = makeHolding({
+      code: '9901',
+      price: 114,
+      extra: { targetPrice: 120, targetOrigin: createPersonalTargetOrigin('9901', 120) },
+    })
+    const personalNearActions = buildTodayActions({
+      holdings: [personalNearHolding],
+      dossiers: [{ code: '9901', name: '測試股', position: personalNearHolding, targets: [] }],
+      now: TODAY_CLOCK,
+    })
+    expect(personalNearActions.doItems.map((i) => i.body).join(' ')).toContain('接近個人目標')
+
+    const personalFarHolding = makeHolding({
+      code: '9901',
+      price: 100,
+      extra: { targetPrice: 120, targetOrigin: createPersonalTargetOrigin('9901', 120) },
+    })
+    const personalFarActions = buildTodayActions({
+      holdings: [personalFarHolding],
+      dossiers: [{ code: '9901', name: '測試股', position: personalFarHolding, targets: [] }],
+      now: TODAY_CLOCK,
+    })
+    expect(personalFarActions.dontItems.map((i) => i.body).join(' ')).toContain('尚未到加碼條件')
   })
 })

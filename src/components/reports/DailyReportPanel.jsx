@@ -39,7 +39,7 @@ import {
   resolveDailyAnalysisErrorGate,
 } from '../../lib/dailyReportHelpers.js'
 import { resolvePartialPreviewRows } from './DailyPartialState.jsx'
-import { toNullableNumber } from '../../lib/numericUtils.js'
+import { parseNonNegativeCount, toNullableNumber } from '../../lib/numericUtils.js'
 import { normalizeDailyHoldingsPriceIndex } from '../../lib/dailyHoldingsPriceIndex.js'
 import { isFixedFormatDailyReport } from '../../lib/fixedClosingReport.js'
 import {
@@ -138,7 +138,8 @@ function hasFundamentalEvidenceForBadge(report) {
   if (!report || typeof report !== 'object') return false
   if (hasNonEmptyText(report.fundamentalSummary || report.fundamentalInsight)) return true
   if (hasNonEmptyObject(report.fundamentals) || hasNonEmptyArray(report.fundamentals)) return true
-  if (Number(report.finmindDataCount) > 0) return true
+  const finmindCount = parseNonNegativeCount(report.finmindDataCount)
+  if (finmindCount != null && finmindCount > 0) return true
   const finmind = report.finmind && typeof report.finmind === 'object' ? report.finmind : null
   return Boolean(
     finmind &&
@@ -217,10 +218,8 @@ function upgradeLegacyT1ReportContract(report) {
     stockSignalMeta: {
       ...signalMeta,
       contractEnabled: signalMeta?.contractEnabled ?? false,
-      // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-      targetCount: Number(signalMeta?.targetCount) || 0,
-      // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-      validCount: Number(signalMeta?.validCount) || 0,
+      targetCount: parseNonNegativeCount(signalMeta?.targetCount),
+      validCount: parseNonNegativeCount(signalMeta?.validCount),
       source: signalMeta?.source || 'legacy-t1-compatible',
     },
   }

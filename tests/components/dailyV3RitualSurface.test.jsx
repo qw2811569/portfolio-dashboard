@@ -3,6 +3,7 @@
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { DailyV3RitualSurface } from '../../src/components/reports/DailyV3RitualSurface.jsx'
+import { normalizeDailyReportEntry } from '../../src/lib/reportUtils.js'
 
 describe('components/DailyV3RitualSurface · v2 handoff §3.2 ritual stepper', () => {
   afterEach(() => cleanup())
@@ -94,5 +95,45 @@ describe('components/DailyV3RitualSurface · v2 handoff §3.2 ritual stepper', (
     )
     expect(screen.getByText('檔數不明')).toBeInTheDocument()
     expect(screen.queryByText('-3 / 20 檔')).toBeNull()
+  })
+
+  it.each([
+    ['missing', undefined],
+    ['null', null],
+    ['empty string', ''],
+    ['em-dash', '—'],
+  ])(
+    'PD-85 #13: renders 檔數不明 (not 0 / 5 檔) after normalizeDailyReportEntry when validCount is %s',
+    (_label, badValidCount) => {
+      const rawMeta = { contractEnabled: true, targetCount: 5, source: 'ai-stock-signals' }
+      if (badValidCount !== undefined) rawMeta.validCount = badValidCount
+      const normalized = normalizeDailyReportEntry({
+        id: 'partial-bad-valid',
+        date: '2026/05/20',
+        analysisStage: 't0-preliminary',
+        aiInsight: '摘要',
+        stockSignalMeta: rawMeta,
+      })
+      render(<DailyV3RitualSurface state="partial" stockSignalMeta={normalized.stockSignalMeta} />)
+      expect(screen.getByText('檔數不明')).toBeInTheDocument()
+      expect(screen.queryByText('0 / 5 檔')).toBeNull()
+    }
+  )
+
+  it('PD-85 #13: renders formatted 1,234 / 1,234 檔 after normalizeDailyReportEntry', () => {
+    const normalized = normalizeDailyReportEntry({
+      id: 'partial-formatted-valid',
+      date: '2026/05/20',
+      analysisStage: 't0-preliminary',
+      aiInsight: '摘要',
+      stockSignalMeta: {
+        contractEnabled: true,
+        targetCount: '1,234',
+        validCount: '1,234',
+        source: 'ai-stock-signals',
+      },
+    })
+    render(<DailyV3RitualSurface state="partial" stockSignalMeta={normalized.stockSignalMeta} />)
+    expect(screen.getByText('1,234 / 1,234 檔')).toBeInTheDocument()
   })
 })

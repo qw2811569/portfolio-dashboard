@@ -917,4 +917,93 @@ describe('components/DailyReadyState', () => {
       within(screen.getByTestId('daily-analysis-diagnostics')).getByText(label)
     ).toBeInTheDocument()
   })
+
+  it.each([
+    ['missing', undefined],
+    ['null', null],
+    ['empty string', ''],
+    ['em-dash', '—'],
+  ])(
+    'PD-85 #19: renders FinMind 筆數不明 (not FinMind 5/5) when missingCodes is %s',
+    (_label, badMissing) => {
+      const hydration = { ms: 120, requestedCodes: 5 }
+      if (badMissing !== undefined) hydration.missingCodes = badMissing
+      renderReady({
+        dailyReport: {
+          ...dailyReport,
+          analysisTrace: {
+            totalMs: 480,
+            steps: { finmindHydration: hydration },
+          },
+        },
+      })
+
+      const diagnostics = screen.getByTestId('daily-analysis-diagnostics')
+      expect(diagnostics).toHaveTextContent('FinMind 筆數不明')
+      expect(diagnostics).not.toHaveTextContent('FinMind 5/5')
+    }
+  )
+
+  it('PD-85 #19: formats 1,234 and preserves genuine 3/5 and 5/5 FinMind trace counts', () => {
+    const { rerender } = renderReady({
+      dailyReport: {
+        ...dailyReport,
+        analysisTrace: {
+          totalMs: 480,
+          steps: {
+            finmindHydration: { ms: 120, requestedCodes: '1,234', missingCodes: '1,234' },
+          },
+        },
+      },
+    })
+    expect(screen.getByTestId('daily-analysis-diagnostics')).toHaveTextContent('FinMind 0/1,234')
+
+    rerender(
+      <DailyReadyState
+        dailyReport={{
+          ...dailyReport,
+          analysisTrace: {
+            totalMs: 480,
+            steps: { finmindHydration: { ms: 120, requestedCodes: 5, missingCodes: 2 } },
+          },
+        }}
+        holdings={holdings}
+        analysisHistory={[]}
+        viewMode="retail"
+        analyzing={false}
+        analyzeStep=""
+        onPreviewReport={vi.fn()}
+        onExportPdf={vi.fn()}
+        pdfExportStatus="idle"
+        printGateBenchmarkStatus="ready"
+        benchmarkPending={false}
+        accuracyGate={null}
+      />
+    )
+    expect(screen.getByTestId('daily-analysis-diagnostics')).toHaveTextContent('FinMind 3/5')
+
+    rerender(
+      <DailyReadyState
+        dailyReport={{
+          ...dailyReport,
+          analysisTrace: {
+            totalMs: 480,
+            steps: { finmindHydration: { ms: 120, requestedCodes: 5, missingCodes: 0 } },
+          },
+        }}
+        holdings={holdings}
+        analysisHistory={[]}
+        viewMode="retail"
+        analyzing={false}
+        analyzeStep=""
+        onPreviewReport={vi.fn()}
+        onExportPdf={vi.fn()}
+        pdfExportStatus="idle"
+        printGateBenchmarkStatus="ready"
+        benchmarkPending={false}
+        accuracyGate={null}
+      />
+    )
+    expect(screen.getByTestId('daily-analysis-diagnostics')).toHaveTextContent('FinMind 5/5')
+  })
 })

@@ -586,4 +586,33 @@ describe('components/DailyReportPanel', () => {
     expect(screen.getByTestId('daily-waiting-portfolio-float-pct')).toHaveTextContent('—')
     expect(screen.getByTestId('daily-waiting-portfolio-float-pct')).not.toHaveTextContent('1.92%')
   })
+
+  it('PD-85 #12/#13: treats formatted finmindDataCount="1,234" as fundamentals evidence and renders 檔數不明 for unreadable legacy validCount', () => {
+    const { container } = render(
+      <DailyReportPanel
+        {...baseProps}
+        dailyReport={buildReport({
+          finmindDataCount: '1,234',
+          fundamentalSummary: '',
+          fundamentalInsight: '',
+          finmind: null,
+          analysisStatus: 'partial',
+          stockBreakdownRows: [],
+          stockSignalMeta: {
+            contractEnabled: true,
+            targetCount: 5,
+            validCount: '—',
+            source: 'legacy-upgrade',
+          },
+        })}
+        analyzing
+        analyzeStep="AI 策略分析中..."
+      />
+    )
+
+    const fundamentalsDot = container.querySelector('[data-source-key="fundamentals"]')
+    expect(fundamentalsDot).toHaveAttribute('data-source-state', 'complete')
+    expect(container.textContent || '').toContain('檔數不明')
+    expect(container.textContent || '').not.toContain('0 / 5 檔')
+  })
 })

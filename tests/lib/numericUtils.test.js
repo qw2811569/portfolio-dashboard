@@ -4,6 +4,7 @@ import {
   booleanSortKey,
   toNullableNumber,
   isUsableNumeric,
+  parseNonNegativeCount,
   parseNullablePercent,
   roundForSignedDisplay,
 } from '../../src/lib/numericUtils.js'
@@ -176,5 +177,27 @@ describe('roundForSignedDisplay — signed-zero safe display rounding (SCAN-R4)'
     expect(roundForSignedDisplay('N/A', 1)).toBeNull()
     expect(roundForSignedDisplay(NaN, 1)).toBeNull()
     expect(roundForSignedDisplay([5], 1)).toBeNull()
+  })
+})
+
+describe('PD-85 · parseNonNegativeCount', () => {
+  it('parses zero, formatted integers, and fullwidth digits', () => {
+    expect(parseNonNegativeCount(0)).toBe(0)
+    expect(parseNonNegativeCount('0')).toBe(0)
+    expect(parseNonNegativeCount('1,234')).toBe(1234)
+    expect(parseNonNegativeCount('１２３４')).toBe(1234)
+    expect(parseNonNegativeCount(12)).toBe(12)
+  })
+
+  it('returns null for negative, nullish, empty, dash, percent, and booleans', () => {
+    expect(parseNonNegativeCount(-1)).toBeNull()
+    expect(parseNonNegativeCount(null)).toBeNull()
+    expect(parseNonNegativeCount(undefined)).toBeNull()
+    expect(parseNonNegativeCount('')).toBeNull()
+    expect(parseNonNegativeCount('   ')).toBeNull()
+    expect(parseNonNegativeCount('—')).toBeNull()
+    expect(parseNonNegativeCount('12%')).toBeNull()
+    expect(parseNonNegativeCount(true)).toBeNull()
+    expect(parseNonNegativeCount(false)).toBeNull()
   })
 })

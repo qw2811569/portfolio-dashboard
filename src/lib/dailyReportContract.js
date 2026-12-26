@@ -2,7 +2,7 @@
 import { inferAnalysisStatus, normalizeAnalysisStatus } from './analysisStatus.js'
 import { isFixedFormatDailyReport } from './fixedClosingReport.js'
 import { isFixedMarketNote } from './fixedMarketNote.js'
-import { toNullableNumber } from './numericUtils.js'
+import { parseNonNegativeCount, toNullableNumber } from './numericUtils.js'
 import { normalizeStockSignalLabel } from './stockSignalContract.js'
 
 export const DAILY_REPORT_USABLE_TIER = Object.freeze({
@@ -174,7 +174,7 @@ function countValidSignalRows(report) {
 
 export function getDailyReportStockSignalValidCount(report) {
   const meta = asRecord(report?.stockSignalMeta)
-  const metaValidCount = toNullableNumber(meta?.validCount) ?? 0
+  const metaValidCount = parseNonNegativeCount(meta?.validCount) ?? 0
   if (metaValidCount > 0) return metaValidCount
   return countValidSignalRows(report)
 }
@@ -217,13 +217,13 @@ export function hasGenuineAiStockSignals(report) {
   // Rowless pre-normalization shape. Only the explicit genuine source
   // allow-list is trusted to mint FULL purely from meta count.
   if (GENUINE_AI_STOCK_SIGNAL_SOURCES.has(source)) {
-    return (toNullableNumber(meta?.validCount) ?? 0) > 0
+    return (parseNonNegativeCount(meta?.validCount) ?? 0) > 0
   }
   return false
 }
 
 function hasFundamentalEvidence(report) {
-  if ((toNullableNumber(report?.finmindDataCount) ?? 0) > 0) return true
+  if ((parseNonNegativeCount(report?.finmindDataCount) ?? 0) > 0) return true
   if (asText(report?.fundamentalSummary || report?.fundamentalInsight)) return true
   if (hasNonEmptyObject(report?.fundamentals)) return true
   if (hasNonEmptyArray(report?.fundamentals)) return true

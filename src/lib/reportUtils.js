@@ -8,7 +8,7 @@ import { normalizeBrainAuditBuckets } from './brainRuntime.js'
 import { inferRowKind, isNewerVersionOfSameReport } from './dailyReportContract.js'
 import { FIXED_DAILY_REPORT_FORMAT, isFixedFormatDailyReport } from './fixedClosingReport.js'
 import { parseFlexibleDate } from './datetime.js'
-import { toNullableNumber } from './numericUtils.js'
+import { parseNonNegativeCount, toNullableNumber } from './numericUtils.js'
 import {
   STOCK_SIGNAL_CONVICTION_GATE_STATUS,
   STOCK_SIGNAL_PARSER_VERSION,
@@ -228,18 +228,18 @@ function normalizeAccuracyDebriefAudit(value) {
 function normalizeStockSignalMeta(value, fallback = {}) {
   const record = value && typeof value === 'object' && !Array.isArray(value) ? value : {}
   const has = (key) => Object.prototype.hasOwnProperty.call(record, key)
-  const requiredCount = (key) => toNullableNumber(record[key] ?? fallback[key]) ?? 0
-  const optionalCount = (key) => toNullableNumber(has(key) ? record[key] : fallback[key])
+  const nullableCount = (key) => parseNonNegativeCount(has(key) ? record[key] : fallback[key])
+  const optionalCount = (key) => parseNonNegativeCount(has(key) ? record[key] : fallback[key])
   const meta = {
     schemaVersion: Number(record.schemaVersion) || STOCK_SIGNAL_SCHEMA_VERSION,
     parserVersion: Number(record.parserVersion) || STOCK_SIGNAL_PARSER_VERSION,
     contractEnabled: Boolean(record.contractEnabled ?? fallback.contractEnabled),
-    targetCount: requiredCount('targetCount'),
-    parsedCount: requiredCount('parsedCount'),
-    validCount: requiredCount('validCount'),
-    missingCount: requiredCount('missingCount'),
-    invalidCount: requiredCount('invalidCount'),
-    extraCount: requiredCount('extraCount'),
+    targetCount: nullableCount('targetCount'),
+    parsedCount: nullableCount('parsedCount'),
+    validCount: nullableCount('validCount'),
+    missingCount: nullableCount('missingCount'),
+    invalidCount: nullableCount('invalidCount'),
+    extraCount: nullableCount('extraCount'),
     source: String(record.source || fallback.source || '').trim() || 'unknown',
     status: String(record.status || fallback.status || '').trim(),
     parseError: record.parseError ? String(record.parseError).slice(0, 160) : null,
@@ -378,7 +378,7 @@ export function normalizeDailyReportEntry(value) {
         : [],
       injectedKnowledgeItems: normalizeInjectedKnowledgeItems(value.injectedKnowledgeItems),
       crossPortfolioEvents: normalizeCrossPortfolioEvents(value.crossPortfolioEvents),
-      finmindDataCount: toNullableNumber(value.finmindDataCount) ?? 0,
+      finmindDataCount: parseNonNegativeCount(value.finmindDataCount),
       analysisStage,
       analysisStageLabel:
         String(value.analysisStageLabel || '').trim() ||
@@ -420,8 +420,7 @@ export function normalizeDailyReportEntry(value) {
       : [],
     injectedKnowledgeItems: normalizeInjectedKnowledgeItems(value.injectedKnowledgeItems),
     crossPortfolioEvents: normalizeCrossPortfolioEvents(value.crossPortfolioEvents),
-    // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-    finmindDataCount: Number(value.finmindDataCount) || 0,
+    finmindDataCount: parseNonNegativeCount(value.finmindDataCount),
     analysisStage,
     analysisStageLabel:
       String(value.analysisStageLabel || '').trim() ||

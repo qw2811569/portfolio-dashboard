@@ -1,6 +1,6 @@
 // @ts-check
 
-import { toNullableNumber } from './numericUtils.js'
+import { parseNonNegativeCount } from './numericUtils.js'
 
 export const ANALYSIS_STATUS = Object.freeze({
   PENDING: 'pending',
@@ -39,8 +39,8 @@ export function inferAnalysisStatus({
   const contractEnabled = Boolean(meta?.contractEnabled)
   if (!contractEnabled) return ANALYSIS_STATUS.SUCCEEDED
 
-  const targetCount = toNullableNumber(meta?.targetCount) ?? 0
-  const validCount = toNullableNumber(meta?.validCount) ?? 0
+  const targetCount = parseNonNegativeCount(meta?.targetCount) ?? 0
+  const validCount = parseNonNegativeCount(meta?.validCount) ?? 0
   if (targetCount === 0) return ANALYSIS_STATUS.SUCCEEDED
   if (validCount === 0 && targetCount > 0) return ANALYSIS_STATUS.FAILED
   if (validCount < targetCount) return ANALYSIS_STATUS.PARTIAL

@@ -355,4 +355,94 @@ describe('lib/dailyReportDiff.js', () => {
       expect(`${pnlChange?.previous}${pnlChange?.current}`).not.toContain('-0')
     })
   })
+
+  describe('PD-85 #12 · finmindDataCount diff honesty', () => {
+    it.each([
+      ['missing', undefined],
+      ['null', null],
+      ['empty string', ''],
+      ['em-dash', '—'],
+    ])('reports 筆數不明 (not 0) when current finmindDataCount is %s', (_label, badCount) => {
+      const currentReport = {
+        id: 202,
+        date: '2026/04/11',
+        time: '18:40',
+        analysisStage: 't1-confirmed',
+        analysisVersion: 2,
+        aiInsight: 'note A',
+      }
+      if (badCount !== undefined) currentReport.finmindDataCount = badCount
+      const diff = buildSameDayDailyReportDiff({
+        currentReport,
+        analysisHistory: [
+          {
+            id: 101,
+            date: '2026/04/11',
+            time: '14:03',
+            analysisStage: 't0-preliminary',
+            analysisVersion: 1,
+            aiInsight: 'note A',
+            finmindDataCount: 7,
+          },
+        ],
+      })
+      const countChange = diff?.changes.find((item) => item.key === 'finmindDataCount')
+      expect(countChange).toMatchObject({ previous: '7', current: '筆數不明' })
+    })
+
+    it('formats 1,234 and preserves genuine 0 vs 7', () => {
+      const formattedDiff = buildSameDayDailyReportDiff({
+        currentReport: {
+          id: 202,
+          date: '2026/04/11',
+          time: '18:40',
+          analysisStage: 't1-confirmed',
+          analysisVersion: 2,
+          aiInsight: 'note A',
+          finmindDataCount: '1,234',
+        },
+        analysisHistory: [
+          {
+            id: 101,
+            date: '2026/04/11',
+            time: '14:03',
+            analysisStage: 't0-preliminary',
+            analysisVersion: 1,
+            aiInsight: 'note A',
+            finmindDataCount: 7,
+          },
+        ],
+      })
+      expect(
+        formattedDiff?.changes.find((item) => item.key === 'finmindDataCount')
+      ).toMatchObject({ previous: '7', current: '1,234' })
+
+      const zeroDiff = buildSameDayDailyReportDiff({
+        currentReport: {
+          id: 202,
+          date: '2026/04/11',
+          time: '18:40',
+          analysisStage: 't1-confirmed',
+          analysisVersion: 2,
+          aiInsight: 'note A',
+          finmindDataCount: 0,
+        },
+        analysisHistory: [
+          {
+            id: 101,
+            date: '2026/04/11',
+            time: '14:03',
+            analysisStage: 't0-preliminary',
+            analysisVersion: 1,
+            aiInsight: 'note A',
+            finmindDataCount: 7,
+          },
+        ],
+      })
+      expect(zeroDiff?.changes.find((item) => item.key === 'finmindDataCount')).toMatchObject({
+        previous: '7',
+        current: '0',
+      })
+    })
+  })
 })

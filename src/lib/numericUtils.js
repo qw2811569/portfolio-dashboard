@@ -73,6 +73,19 @@ export function parseFormattedNumber(value) {
 }
 
 /**
+ * Parse a non-negative count (supports formatted numbers like `1,234` and fullwidth digits,
+ * preserves genuine `0`, returns `null` for null/undefined/empty/dash/percent/negative/unreadable).
+ *
+ * @param {unknown} value
+ * @returns {number | null}
+ */
+export function parseNonNegativeCount(value) {
+  const parsed = parseFormattedNumber(value)
+  if (parsed == null || parsed < 0) return null
+  return parsed
+}
+
+/**
  * Audit Phase 1 R4 (Codex R3 P1) — exported boolean-checking predicate
  * for downstream code that needs to filter array rows or guard inline
  * coercions. Returns `true` ONLY when `value` represents a real,

@@ -11,6 +11,10 @@ import {
   resolveLogSourceChip,
 } from '../../src/components/log/LogPanel.jsx'
 import { mergeLists, tradeKey, EMPTY_PORTFOLIO_LISTS } from '../../src/lib/portfolioListsMerge.js'
+import {
+  __resetPortfolioListsSyncForTests,
+  setPortfolioListsSyncState,
+} from '../../src/lib/portfolioListsSync.js'
 import { tradeDuplicateKey } from '../../src/lib/tradeRowCheck.js'
 import { persistTradeApply } from '../../src/lib/tradeApply.js'
 
@@ -147,6 +151,7 @@ describe('components/LogPanel', () => {
   afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
+    __resetPortfolioListsSyncForTests()
     window.history.replaceState(null, '', '/')
     if (typeof originalMatchMedia === 'function') {
       Object.defineProperty(window, 'matchMedia', {
@@ -351,7 +356,10 @@ describe('components/LogPanel', () => {
       expect(detail).toHaveTextContent('後台 AUDIT')
       expect(detail).toHaveTextContent('交易日誌沒有這筆紀錄，內容來自後台稽核。')
       expect(detail).toHaveTextContent('−$269')
-      expect(screen.getByText('累積實現損益').closest('.trade-log-stat')).toHaveTextContent('−$269')
+      const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
+      expect(realizedStat).toHaveAttribute('data-quality', 'degraded')
+      expect(realizedStat).toHaveTextContent('—')
+      expect(realizedStat).toHaveTextContent('日誌還沒跟主機對完，先不加總')
     })
 
     it('gives every trade of one record its own row', async () => {
@@ -1049,6 +1057,12 @@ describe('components/LogPanel', () => {
       }
     })
 
+    setPortfolioListsSyncState({
+      status: 'synced',
+      portfolioId: 'me',
+      hasLoadedOnce: true,
+      lastSyncedAt: Date.now(),
+    })
     render(<LogPanel tradeLog={[buyTrade, sellTrade]} portfolioId="me" />)
 
     await waitFor(() => {
@@ -1134,6 +1148,12 @@ describe('components/LogPanel', () => {
       realized: null,
     })
 
+    setPortfolioListsSyncState({
+      status: 'synced',
+      portfolioId: 'me',
+      hasLoadedOnce: true,
+      lastSyncedAt: Date.now(),
+    })
     render(<LogPanel tradeLog={[unknownDateTrade]} portfolioId="me" />)
 
     await waitFor(() => {
@@ -1323,6 +1343,12 @@ describe('components/LogPanel', () => {
 })
 
 describe('components/LogPanel sort key (#1106 Codex R6)', () => {
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+    __resetPortfolioListsSyncForTests()
+  })
+
   const permutations = (list) =>
     list.length <= 1
       ? [list]
@@ -1562,6 +1588,12 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
       expect(persistedAfterSync).toHaveLength(2)
       expect(appliedAfterSync.nextTradeLog).toHaveLength(2)
 
+      setPortfolioListsSyncState({
+        status: 'synced',
+        portfolioId: 'me',
+        hasLoadedOnce: true,
+        lastSyncedAt: Date.now(),
+      })
       const { unmount } = render(<LogPanel tradeLog={persistedAfterSync} portfolioId="me" />)
       const listA = await screen.findByTestId('trade-log-list')
       await waitFor(() => expect(within(listA).getByText('台積電')).toBeInTheDocument())
@@ -1746,6 +1778,12 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
       }),
     })
 
+    setPortfolioListsSyncState({
+      status: 'synced',
+      portfolioId: 'me',
+      hasLoadedOnce: true,
+      lastSyncedAt: Date.now(),
+    })
     const view = render(<LogPanel tradeLog={[activeSell]} portfolioId="me" />)
     await waitFor(() => {
       const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
@@ -1771,6 +1809,145 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
       const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
       expect(realizedStat).toHaveAttribute('data-quality', 'degraded')
       expect(realizedStat).toHaveTextContent('資料不完整，暫不加總')
+    })
+  })
+
+  describe('M04: owner realized PnL gated strictly on host-synced portfolioListsSync', () => {
+    const mockAuditWithSell = (realized = 99999) =>
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          entries: [
+            buildAuditEntry(
+              buildTradeLogEntry({
+                id: 'm04-audit-sell',
+                action: 'SELL',
+                code: '2330',
+                name: '台積電',
+                realized,
+              })
+            ),
+          ],
+          summary: {
+            portfolioId: 'me',
+            count: 1,
+            lastUpdatedAt: '2026-12-26T04:00:00.000Z',
+          },
+        }),
+      })
+
+    it('suppresses realized PnL when owner tradeLog is empty and unsynced (never falls back to audit)', async () => {
+      mockAuditWithSell(50000)
+      const { act } = await import('@testing-library/react')
+      render(<LogPanel tradeLog={[]} portfolioId="me" />)
+
+      await waitFor(() => {
+        const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
+        expect(realizedStat).toHaveAttribute('data-quality', 'degraded')
+        expect(realizedStat).toHaveTextContent('—')
+        expect(realizedStat).toHaveTextContent('日誌還沒跟主機對完，先不加總')
+      })
+
+      act(() => {
+        setPortfolioListsSyncState({
+          status: 'synced',
+          portfolioId: 'me',
+          hasLoadedOnce: true,
+          lastSyncedAt: Date.now(),
+        })
+      })
+
+      await waitFor(() => {
+        const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
+        expect(realizedStat).toHaveAttribute('data-quality', 'ok')
+        expect(realizedStat).toHaveTextContent('$0')
+        expect(realizedStat).toHaveTextContent('還沒有賣出紀錄')
+        expect(realizedStat).not.toHaveTextContent('+$50,000')
+      })
+    })
+
+    it('suppresses realized PnL when owner tradeLog only has patchId correction rows', async () => {
+      mockAuditWithSell(50000)
+      const patchRow = buildTradeLogEntry({
+        id: 'm04-patch-1',
+        patchId: 'patch-2026-12',
+        action: 'SELL',
+        code: '2330',
+        realized: 12000,
+      })
+      render(<LogPanel tradeLog={[patchRow]} portfolioId="me" />)
+
+      await waitFor(() => {
+        const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
+        expect(realizedStat).toHaveAttribute('data-quality', 'degraded')
+        expect(realizedStat).toHaveTextContent('—')
+        expect(realizedStat).toHaveTextContent('日誌還沒跟主機對完，先不加總')
+      })
+    })
+
+    it('suppresses partial local tradeLog while loading and updates automatically once synced', async () => {
+      mockAuditWithSell(50000)
+      const partialSell = buildTradeLogEntry({
+        id: 'm04-local-1',
+        action: 'SELL',
+        code: '2330',
+        name: '台積電',
+        realized: 15000,
+      })
+      setPortfolioListsSyncState({
+        status: 'loading',
+        portfolioId: 'me',
+        lastSyncedAt: null,
+      })
+      const { act } = await import('@testing-library/react')
+      render(<LogPanel tradeLog={[partialSell]} portfolioId="me" />)
+
+      await waitFor(() => {
+        const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
+        expect(realizedStat).toHaveAttribute('data-quality', 'degraded')
+        expect(realizedStat).toHaveTextContent('—')
+        expect(realizedStat).toHaveTextContent('日誌還沒跟主機對完，先不加總')
+      })
+
+      act(() => {
+        setPortfolioListsSyncState({
+          status: 'synced',
+          portfolioId: 'me',
+          hasLoadedOnce: true,
+          lastSyncedAt: Date.now(),
+        })
+      })
+
+      await waitFor(() => {
+        const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
+        expect(realizedStat).toHaveAttribute('data-quality', 'ok')
+        expect(realizedStat).toHaveTextContent('+$15,000')
+      })
+    })
+
+    it('suppresses realized PnL when owner lists sync failed offline', async () => {
+      mockAuditWithSell(50000)
+      const localSell = buildTradeLogEntry({
+        id: 'm04-offline-1',
+        action: 'SELL',
+        code: '2317',
+        name: '鴻海',
+        realized: 8000,
+      })
+      setPortfolioListsSyncState({
+        status: 'error',
+        errorKind: 'network',
+        portfolioId: 'me',
+        lastSyncedAt: null,
+      })
+      render(<LogPanel tradeLog={[localSell]} portfolioId="me" />)
+
+      await waitFor(() => {
+        const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
+        expect(realizedStat).toHaveAttribute('data-quality', 'degraded')
+        expect(realizedStat).toHaveTextContent('—')
+        expect(realizedStat).toHaveTextContent('日誌還沒跟主機對完，先不加總')
+      })
     })
   })
 })

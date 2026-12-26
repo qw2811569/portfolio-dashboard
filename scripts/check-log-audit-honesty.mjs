@@ -670,9 +670,20 @@ export function analyzeLogAuditHonesty(source) {
   const aggregateQualityUsesDegraded = hasVariable(index, 'aggregateQuality', (expression) =>
     isConditionalStrings(expression, 'auditDataDegraded', 'degraded', 'ok')
   )
-  const realizedQualityUsesDegraded = hasVariable(index, 'realizedQuality', (expression) =>
-    isConditionalStrings(expression, 'realizedDegraded', 'degraded', 'ok')
-  )
+  const realizedDegradedUsesOwnerSync = hasVariable(index, 'realizedDegraded', (expression) => {
+    const current = unwrapExpression(expression)
+    return (
+      ts.isConditionalExpression(current) &&
+      isPath(current.condition, 'isOwnerPortfolio') &&
+      isPath(current.whenTrue, 'ownerListsUnsynced') &&
+      isPath(current.whenFalse, 'auditDataDegraded')
+    )
+  })
+  const realizedQualityUsesDegraded =
+    realizedDegradedUsesOwnerSync &&
+    hasVariable(index, 'realizedQuality', (expression) =>
+      isConditionalStrings(expression, 'realizedDegraded', 'degraded', 'ok')
+    )
   const realizedHidesPartialTotal = hasVariable(index, 'realizedPresentation', (expression) => {
     const current = unwrapExpression(expression)
     if (!ts.isConditionalExpression(current) || !isPath(current.condition, 'realizedDegraded')) {

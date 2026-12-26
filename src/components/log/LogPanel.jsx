@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { OWNER_PORTFOLIO_ID } from '../../constants.js'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { readCanonicalCaptureStateFromWindow } from '../../hooks/useAppShellUiState.js'
@@ -9,6 +9,10 @@ import { publicErrorMessage } from '../../lib/safeErrorMessage.js'
 import { recordAuditTradeEntries } from '../../lib/tradeAuditCache.js'
 import { tradeDuplicateKey } from '../../lib/tradeRowCheck.js'
 import { ListsSyncNotice, Skeleton, SoftStateMessage } from '../common'
+import {
+  getPortfolioListsSyncSnapshot,
+  subscribePortfolioListsSync,
+} from '../../lib/portfolioListsSync.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 
 const LOG_AUDIT_VISIBLE_LIMIT = 80
@@ -991,6 +995,11 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
   const selectedLogId = String(captureState?.selectedLogId || '').trim()
   const isCanonicalCapture = Boolean(captureState?.captureMode)
   const normalizedPortfolioId = String(portfolioId || '').trim()
+  const listsSync = useSyncExternalStore(
+    subscribePortfolioListsSync,
+    getPortfolioListsSyncSnapshot,
+    getPortfolioListsSyncSnapshot
+  )
   const isNonOwnerPortfolio =
     Boolean(normalizedPortfolioId) && normalizedPortfolioId !== OWNER_PORTFOLIO_ID
   const shouldFetchAudit = showHoldingsRows && Boolean(normalizedPortfolioId && !isCanonicalCapture)
@@ -1157,14 +1166,17 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
       : '所有成交，一覽到底。'
   const aggregateQuality = auditDataDegraded ? 'degraded' : 'ok'
   const isOwnerPortfolio = normalizedPortfolioId === OWNER_PORTFOLIO_ID
-  const hasFullTradeLogForRealized =
-    Array.isArray(tradeLog) && tradeLog.some((entry) => entry && !entry?.patchId)
+  const ownerListsSynced =
+    isCanonicalCapture ||
+    (listsSync.portfolioId === OWNER_PORTFOLIO_ID &&
+      listsSync.status === 'synced' &&
+      listsSync.lastSyncedAt != null)
+  const ownerListsUnsynced = isOwnerPortfolio && !ownerListsSynced
   const summaryAuditOnlySellCount = resolveSummaryCount(activeAuditSummary, 'auditOnlySellCount')
-  const canSumRealizedFromFullTradeLog = isOwnerPortfolio && hasFullTradeLogForRealized
-  const realizedDegraded = auditDataDegraded && !canSumRealizedFromFullTradeLog
+  const realizedDegraded = isOwnerPortfolio ? ownerListsUnsynced : auditDataDegraded
   const realizedQuality = realizedDegraded ? 'degraded' : 'ok'
-  const ownerRealizedItems = canSumRealizedFromFullTradeLog
-    ? tradeLog.map((entry, idx) =>
+  const ownerRealizedItems = isOwnerPortfolio
+    ? (Array.isArray(tradeLog) ? tradeLog : []).map((entry, idx) =>
         normalizeLogItem({
           trade: entry,
           source: 'trade-log',
@@ -1176,11 +1188,11 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
   const realizedPresentation = realizedDegraded
     ? {
         value: '—',
-        sub: '資料不完整，暫不加總',
+        sub: isOwnerPortfolio ? '日誌還沒跟主機對完，先不加總' : '資料不完整，暫不加總',
         tone: '',
       }
-    : summarizeRealized(canSumRealizedFromFullTradeLog ? ownerRealizedItems : items, {
-        auditOnlySellCount: canSumRealizedFromFullTradeLog ? (summaryAuditOnlySellCount ?? 0) : 0,
+    : summarizeRealized(isOwnerPortfolio ? ownerRealizedItems : items, {
+        auditOnlySellCount: isOwnerPortfolio ? (summaryAuditOnlySellCount ?? 0) : 0,
       })
   const buyCountLabel = auditDataDegraded ? `買 至少 ${buyCount}` : `買 ${buyCount}`
   const sellCountLabel = auditDataDegraded ? `賣 至少 ${sellCount}` : `賣 ${sellCount}`
@@ -1282,10 +1294,16 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
         {auditDataDegraded ? (
           <SoftStateMessage state="degraded" testId="trade-log-degraded">
             {auditHasMore
-              ? canSumRealizedFromFullTradeLog
+              ? isOwnerPortfolio && !ownerListsUnsynced
                 ? `目前只列最近 ${activeAuditEntries.length} 批後台紀錄。更早紀錄尚未列入，標示「至少」的筆數不是完整統計；累積實現損益依完整交易日誌計算。`
-                : `目前只列最近 ${activeAuditEntries.length} 批後台紀錄。更早紀錄尚未計入，標示「至少」的筆數不是完整統計，累積損益暫不加總。`
-              : '後台紀錄目前只讀到一部分。標示「至少」的筆數不是完整統計，累積損益暫不加總。'}
+                : isOwnerPortfolio
+                  ? `目前只列最近 ${activeAuditEntries.length} 批後台紀錄。更早紀錄尚未列入，標示「至少」的筆數不是完整統計；日誌還沒跟主機對完，累積損益先不加總。`
+                  : `目前只列最近 ${activeAuditEntries.length} 批後台紀錄。更早紀錄尚未計入，標示「至少」的筆數不是完整統計，累積損益暫不加總。`
+              : isOwnerPortfolio
+                ? ownerListsUnsynced
+                  ? '後台紀錄目前只讀到一部分。標示「至少」的筆數不是完整統計；日誌還沒跟主機對完，累積損益先不加總。'
+                  : '後台紀錄目前只讀到一部分。標示「至少」的筆數不是完整統計；累積實現損益依完整交易日誌計算。'
+                : '後台紀錄目前只讀到一部分。標示「至少」的筆數不是完整統計，累積損益暫不加總。'}
           </SoftStateMessage>
         ) : null}
         {hasUndatedRecords ? (

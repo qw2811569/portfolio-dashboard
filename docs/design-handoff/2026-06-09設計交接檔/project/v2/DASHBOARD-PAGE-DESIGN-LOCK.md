@@ -85,12 +85,12 @@ Hard rule: hero status 顯示 `資料已更新 · 截至 M/D 收盤`（盤中寫
 
 **口徑行與揭露（比較可見時必出、不可見時不出）**：可見條件只在 hero **實際顯示** HPI 比較句（候選比較標題或 claim subcopy）時成立：`showComparisonBasis = candidateHeadlineVisible || claimSubcopyMounted`（2026-12-24 補 D-13：首頁股價與大盤比較標題不因 FinMind 財報閘門被隱藏或替換），其中 `candidateHeadlineVisible = !engineIsConservative && Boolean(hpiComparison)`、`claimSubcopyMounted = !engineIsConservative && showHoldingsRowsInHero && !claimIsOld && Boolean(engineHeadline?.subcopy) && Boolean(hpiComparison)`（`claimIsOld` 同時涵蓋早於最後交易日與無具日期的舊格式 claim）；`hpiComparison` 只在 engine 以 admitted HPI pair 產出比較時非 null（保守標題時為 null）。所以兩者的前提含 `vsBenchmark.admitted`，但 `admitted` 本身不是可見條件。（此公式原載於已刪的過渡期契約 4，名為 `showCompositionNote`；PR-HPI-6b 起以本段為準。）
 
-- 口徑行：「持股 vs 大盤（價格）｜大盤＝0050 價格報酬」＋`<AsOfLabel>` 印 `截至 M/D`（`vsBenchmark.latestDate`）。
+- 口徑行：「持股 vs 大盤（價格）｜大盤＝0050 價格報酬」（只看合計時寫「持股 vs 大盤（價格）」，不出現 0050）＋`<AsOfLabel>` 印 `截至 M/D`（`vsBenchmark.latestDate`）。
 - 揭露：同一 hero 內四個可朗讀文字節點，依 §1.1 token 固定順序逐字：「只看持股價格」「不含股息、現金與入出金」「權證 {coverage.excludedWarrantCount} 檔不計入」「假設每日收盤後依當時持股換倉，不反映日內成交時點與成交價」。四個 token 必須恰各一次、順序正確；缺失、重複、未知或錯序，以及權證數缺或不是非負整數 → 不顯示任何比較 claim（走保守標題；admission 函式不驗 disclosures，由 hero 自己 gate）。不得自數、換寫、合併成一句、截斷、折疊或只在 hover 才見。
 - 位置：`dashboard-poster-hero` 內、subcopy 之後。可換行；hero 允許自然增高；375px 真 viewport 與列印目視驗全文、順序、不橫溢、不蓋 CTA、不被 sticky UI 遮住。
 - 無比較 claim 時口徑行與揭露都不顯示。
 
-**保守標題（vsBenchmark 未 admitted）**：`buildConservativeHeadline` 改為 headline「今天先不跟大盤比」、highlight「先不跟大盤比」；大標下方 `[data-testid="dashboard-hero-comparison-note"]`（`subheadline` 與 `subcopy`）：當 `holdingsPriceIndex.status === 'ready'`、`data.status === 'ready'` 且 `index.alignedDayCount` 為 `0..20` 的整數時寫「已累積 N 天，要 21 天」；API 沒給 `alignedDayCount`（含 `null` 或讀不到指數），或 `alignedDayCount >= 21` 仍沒有比較時，寫「目前沒有可核對的持股價格與大盤（0050）比較。」不得說「資料尚未齊全」「等資料更新」、哪一天會好或任何會自己恢復的承諾（freshness R4；暖機期長短無法保證）。`DashboardPanel` 在 engine 未回傳時的 `conservativeFallbackParts`（「今日先看資料完整度。不把未完成分析當結論。」）不含比較，維持。
+**保守標題（vsBenchmark 未 admitted）**：`buildConservativeHeadline` 改為 headline「今天先不跟大盤比」、highlight「先不跟大盤比」；大標下方 `[data-testid="dashboard-hero-comparison-note"]`（`subheadline` 與 `subcopy`）：當 `holdingsPriceIndex.status === 'ready'`、`data.status === 'ready'` 且 `index.alignedDayCount` 為 `0..20` 的整數時寫「已累積 N 天，要 21 天」；API 沒給 `alignedDayCount`（含 `null` 或讀不到指數），或 `alignedDayCount >= 21` 仍沒有比較時，寫「目前沒有可核對的持股價格與大盤（0050）比較。」（只看合計時不寫（0050），為「目前沒有可核對的持股價格與大盤比較。」）不得說「資料尚未齊全」「等資料更新」、哪一天會好或任何會自己恢復的承諾（freshness R4；暖機期長短無法保證）。`DashboardPanel` 在 engine 未回傳時的 `conservativeFallbackParts`（「今日先看資料完整度。不把未完成分析當結論。」）不含比較，維持。
 
 **Selector**：`[data-testid="dashboard-hero-comparison-note"]`（未 admitted 時大標下方的累積天數或預設說明）、`[data-testid="dashboard-hero-comparison-basis"]`（口徑行）、`[data-testid="dashboard-hero-disclosure"]`（四個節點，`data-token` 依序為 `price_return_only`／`excludes_dividends_cash_and_flows`／`excludes_warrants`／`previous_close_rebalance`）。
 
@@ -101,7 +101,7 @@ Hard rule: hero status 顯示 `資料已更新 · 截至 M/D 收盤`（盤中寫
 | admitted、有 claim，但那份報告早於最後交易日（契約 11） | 比較標題、口徑行、四揭露照印；不印 subcopy |
 | admitted、無 claim | 比較標題、口徑行、四揭露照印；不印 subcopy |
 | gate 橫幅顯示中 | 無 headline／subcopy／口徑行／揭露 |
-| vsBenchmark `insufficient_history`／`benchmark_missing`／`period_mismatch`／hook loading／error | 保守標題逐字；API 給出不足 21 的 `alignedDayCount` 時大標下方印「已累積 N 天，要 21 天」，未給或達 21 印原本那句；無口徑行、無揭露 |
+| vsBenchmark `insufficient_history`／`benchmark_missing`／`period_mismatch`／hook loading／error | 保守標題逐字；API 給出不足 21 的 `alignedDayCount` 時大標下方印「已累積 N 天，要 21 天」，未給或達 21 印原本那句（只看合計時不寫（0050））；無口徑行、無揭露 |
 | 未 admitted，但上列每個舊來源各自給數值 | 保守標題（逐來源一支） |
 | admitted 但 `excludedWarrantCount` 缺／負數，或 token 缺／重複／未知／錯序 | 保守標題 |
 | drawdown ready、vsBenchmark 不可用 | hero 保守，Overview 卡仍 ready（跨面 witness） |

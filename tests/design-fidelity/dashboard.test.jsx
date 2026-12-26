@@ -178,6 +178,7 @@ describe('Dashboard · DESIGN-LOCK · 契約 3 hero status caption (Qwen R1 STRI
 
 const CLAIM = '台積電 AI 鏈條繼續放量。'
 const BASIS_COPY = '持股 vs 大盤（價格）｜大盤＝0050 價格報酬'
+const BASIS_COPY_AGGREGATE_ONLY = '持股 vs 大盤（價格）'
 const DISCLOSURE_TOKENS = [
   'price_return_only',
   'excludes_dividends_cash_and_flows',
@@ -250,7 +251,7 @@ function setGate({ gate = null, collapse = false } = {}) {
   heroHookOverrides.health = { accuracyGate: gate, shouldCollapseBanners: collapse }
 }
 
-function assertComparisonShown({ headline, subcopy }) {
+function assertComparisonShown({ headline, subcopy, basisCopy = BASIS_COPY }) {
   const hero = within(screen.getByTestId('dashboard-poster-hero'))
   const title = hero.getByTestId('dashboard-headline')
   expect(title.textContent.replace(/\s+/g, ' ')).toMatch(headline)
@@ -258,7 +259,10 @@ function assertComparisonShown({ headline, subcopy }) {
   if (subcopy) expect(detail).toHaveTextContent(subcopy)
   else expect(detail).toBeNull()
   const basis = hero.getByTestId('dashboard-hero-comparison-basis')
-  expect(basis).toHaveTextContent(BASIS_COPY)
+  expect(basis).toHaveTextContent(basisCopy)
+  if (basisCopy === BASIS_COPY_AGGREGATE_ONLY) {
+    expect(basis.textContent).not.toContain('0050')
+  }
   expect(basis).toHaveTextContent('截至 6/13')
   const lines = hero.getAllByTestId('dashboard-hero-disclosure')
   expect(lines.map((node) => node.getAttribute('data-token'))).toEqual(DISCLOSURE_TOKENS)
@@ -312,7 +316,12 @@ describe('Dashboard · DESIGN-LOCK · 契約 5 hero 相對判斷只吃 admitted 
   it('admitted、insider-compressed、有 claim：候選比較標題可見 → 口徑行與揭露出現', () => {
     setGate()
     render(<DashboardPanel {...heroProps({ viewMode: 'insider-compressed' })} />)
-    assertComparisonShown({ headline: /大盤/, subcopy: null })
+    assertComparisonShown({
+      headline: /大盤/,
+      subcopy: null,
+      basisCopy: BASIS_COPY_AGGREGATE_ONLY,
+    })
+    expect(screen.getByTestId('dashboard-poster-hero').textContent).not.toContain('0050')
   })
 
   it('admitted、無 claim：比較標題、口徑行、四揭露照印；不印 subcopy', () => {
@@ -475,7 +484,113 @@ describe('Dashboard · DESIGN-LOCK · 契約 5 hero 相對判斷只吃 admitted 
   it('gate 已收合、insider、有 claim：D-13 財報閘門不擋跟大盤比，保留比較標題、口徑行與四揭露', () => {
     setGate({ gate: { resource: 'dashboard', reason: 'quota-exceeded' }, collapse: true })
     render(<DashboardPanel {...heroProps({ viewMode: 'insider-compressed' })} />)
-    assertComparisonShown({ headline: /大盤/, subcopy: null })
+    assertComparisonShown({
+      headline: /大盤/,
+      subcopy: null,
+      basisCopy: BASIS_COPY_AGGREGATE_ONLY,
+    })
+    expect(screen.getByTestId('dashboard-poster-hero').textContent).not.toContain('0050')
+  })
+
+  it('insider-compressed 全狀態皆不出現 0050（大標、說明、累積天數、領先、落後、資料不全、舊資料）', () => {
+    setGate()
+    const states = [
+      [
+        '領先',
+        hpi({
+          portfolio: 1.8,
+          benchmark: 0.4,
+          index: { observationDate: '2026-06-13', previousDate: '2026-06-12', alignedDayCount: 21 },
+        }),
+        null,
+      ],
+      [
+        '落後',
+        hpi({
+          portfolio: -0.8,
+          benchmark: 0.4,
+          index: { observationDate: '2026-06-13', previousDate: '2026-06-12', alignedDayCount: 21 },
+        }),
+        null,
+      ],
+      [
+        '舊資料',
+        hpi({
+          portfolio: 1.2,
+          benchmark: 0.4,
+          index: { observationDate: '2026-06-12', previousDate: '2026-06-11', alignedDayCount: 21 },
+          vsBenchmark: {
+            status: 'ready',
+            reason: null,
+            latestDate: '2026-06-12',
+            previousDate: '2026-06-11',
+            portfolioReturnPct: 1.2,
+            benchmarkReturnPct: 0.4,
+          },
+        }),
+        null,
+      ],
+      [
+        '累積天數',
+        hpi({
+          index: { observationDate: '2026-06-13', previousDate: '2026-06-12', alignedDayCount: 6 },
+          vsBenchmark: { status: 'unavailable', reason: 'insufficient_history' },
+        }),
+        '已累積 6 天，要 21 天',
+      ],
+      [
+        '資料不全（無天數）',
+        hpi({
+          index: {
+            observationDate: '2026-06-13',
+            previousDate: '2026-06-12',
+            alignedDayCount: null,
+          },
+          vsBenchmark: { status: 'unavailable', reason: 'insufficient_history' },
+        }),
+        '目前沒有可核對的持股價格與大盤比較。',
+      ],
+      [
+        '資料不全（滿 21 天仍不可用）',
+        hpi({
+          index: { observationDate: '2026-06-13', previousDate: '2026-06-12', alignedDayCount: 21 },
+          vsBenchmark: { status: 'unavailable', reason: 'period_mismatch' },
+        }),
+        '目前沒有可核對的持股價格與大盤比較。',
+      ],
+      [
+        'hook loading',
+        { status: 'loading', data: null, error: null },
+        '目前沒有可核對的持股價格與大盤比較。',
+      ],
+      [
+        'hook error',
+        { status: 'error', data: null, error: new Error('x') },
+        '目前沒有可核對的持股價格與大盤比較。',
+      ],
+    ]
+    for (const [label, holdingsPriceIndexState, expectedNote] of states) {
+      const { unmount } = render(
+        <DashboardPanel
+          {...heroProps({
+            viewMode: 'insider-compressed',
+            holdingsPriceIndexState,
+            ...(label === '舊資料' ? { report: { date: '2026-06-11' } } : {}),
+          })}
+        />
+      )
+      const hero = screen.getByTestId('dashboard-poster-hero')
+      const attrs = [...hero.querySelectorAll('*')].flatMap((el) =>
+        [...el.attributes].map((attr) => attr.value)
+      )
+      expect(`${hero.textContent || ''}\n${attrs.join('\n')}`, label).not.toContain('0050')
+      if (expectedNote) {
+        expect(screen.getByTestId('dashboard-hero-comparison-note'), label).toHaveTextContent(
+          expectedNote
+        )
+      }
+      unmount()
+    }
   })
 
   it.each([

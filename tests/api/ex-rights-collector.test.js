@@ -1440,4 +1440,88 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
     const saved = await readExRightsSnapshot()
     expect(saved.results.find((r) => r.code === '2454').kind).toBe('unknown')
   })
+
+  it('uses 90s summary timeout when window exceeds 31 days and keeps 20s for short windows and details', async () => {
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout')
+    const makeFetch = (startDate, endDate) => async (url) => {
+      const s = String(url)
+      if (s.includes('TWT49UDetail')) {
+        return jsonResponse({
+          stat: 'ok',
+          fields: [
+            '股票代號',
+            '(每股配發現金股利)除息',
+            'A. 按普通股股東持股比例每千股無償配股',
+            'C. (有償) 現金增資',
+            '按股東持股比例每千股認購',
+          ],
+          data: [['2330', '1.0 元／股', '50 股', '0 股', '0 股']],
+        })
+      }
+      if (s.includes('TWT49U')) {
+        return jsonResponse({
+          stat: 'OK',
+          strDate: startDate.replaceAll('-', ''),
+          endDate: endDate.replaceAll('-', ''),
+          fields: [
+            '資料日期',
+            '股票代號',
+            '除權息前收盤價',
+            '除權息參考價',
+            '權/息',
+            '權值+息值',
+            '詳細資料',
+          ],
+          data: [['115年08月12日', '2330', '900', '850', '權息', '50', '2330,20260812']],
+        })
+      }
+      return jsonResponse({
+        date: `${startDate.replaceAll('-', '')}~${endDate.replaceAll('-', '')}`,
+        stat: 'ok',
+        tables: [
+          {
+            totalCount: 0,
+            fields: [
+              '除權息日期',
+              '代號',
+              '名稱',
+              '現金股利',
+              '每仟股無償配股',
+              '現金增資股數',
+              '按持股比例仟股認購',
+              '權/息',
+            ],
+            data: [],
+          },
+        ],
+      })
+    }
+
+    try {
+      await collectExRights({
+        startDate: '2026-08-01',
+        endDate: '2026-08-31',
+        heldCodes: new Set(['2330']),
+        detailDelayMs: 0,
+        fetchImpl: makeFetch('2026-08-01', '2026-08-31'),
+        now: new Date('2026-08-31T16:10:00+08:00'),
+      })
+      const shortTimeouts = timeoutSpy.mock.calls.map((args) => args[0])
+      expect(shortTimeouts).toEqual([20000, 20000, 20000])
+
+      timeoutSpy.mockClear()
+      await collectExRights({
+        startDate: '2026-07-01',
+        endDate: '2026-12-20',
+        heldCodes: new Set(['2330']),
+        detailDelayMs: 0,
+        fetchImpl: makeFetch('2026-07-01', '2026-12-20'),
+        now: new Date('2026-12-20T16:10:00+08:00'),
+      })
+      const longTimeouts = timeoutSpy.mock.calls.map((args) => args[0])
+      expect(longTimeouts).toEqual([90000, 90000, 20000])
+    } finally {
+      timeoutSpy.mockRestore()
+    }
+  })
 })

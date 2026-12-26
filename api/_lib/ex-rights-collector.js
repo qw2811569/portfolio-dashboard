@@ -20,6 +20,7 @@ import { parseFormattedNumber } from '../../src/lib/numericUtils.js'
 const OWNER_META = MORNING_NOTE_PORTFOLIOS[OWNER_PORTFOLIO_ID]
 
 const FETCH_TIMEOUT_MS = 20000
+const LONG_SUMMARY_TIMEOUT_MS = 90000
 const DEFAULT_DETAIL_DELAY_MS = 3000
 const DEFAULT_DETAIL_BUDGET_MS = 120000
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/u
@@ -364,9 +365,11 @@ export async function collectExRights({
     resolveStartDate,
   })
   const fetchedAt = now.toISOString()
+  const summaryTimeoutMs =
+    endDate > shiftCalendarDay(startDate, 31) ? LONG_SUMMARY_TIMEOUT_MS : FETCH_TIMEOUT_MS
   const [twseParsed, tpexParsed] = await Promise.all([
-    fetchTwseSummary('TWT49U', { startDate, endDate }, fetchImpl, FETCH_TIMEOUT_MS),
-    fetchTpexBulletin('exDailyQ', { startDate, endDate, fetchImpl, timeoutMs: FETCH_TIMEOUT_MS }),
+    fetchTwseSummary('TWT49U', { startDate, endDate }, fetchImpl, summaryTimeoutMs),
+    fetchTpexBulletin('exDailyQ', { startDate, endDate, fetchImpl, timeoutMs: summaryTimeoutMs }),
   ])
   const mergedByKey = new Map()
   for (const row of Array.isArray(prev?.results) ? prev.results : []) {

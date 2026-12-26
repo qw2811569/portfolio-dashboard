@@ -2,6 +2,7 @@ import { createElement as h } from 'react'
 import { AsOfLabel, Button, Card, StaleBadge } from '../common/index.js'
 import { C, alpha } from '../../theme.js'
 import { calculateAnnualizedReturnFromHoldings } from '../../lib/portfolioMetrics.js'
+import { filterActiveTradeLog } from '../../lib/tradeUndo.js'
 import { admitHoldingsPriceIndex } from '../../lib/holdingsPriceIndexAdmission.js'
 import {
   isHpiCalendarDate,
@@ -39,7 +40,9 @@ function buildAnnualizedCard(holdings, tradeLog, portfolioCount) {
       disabled: true,
     }
   }
-  const result = calculateAnnualizedReturnFromHoldings(holdings, { tradeLog })
+  const result = calculateAnnualizedReturnFromHoldings(holdings, {
+    tradeLog: filterActiveTradeLog(tradeLog),
+  })
   if (result.status !== 'ok' || !Number.isFinite(result.annualizedReturn)) {
     const reason = {
       trade_log_missing: '缺少交易現金流',

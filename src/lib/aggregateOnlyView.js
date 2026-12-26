@@ -2,6 +2,7 @@
 import { containsInsiderActionCue } from './accuracyGateUi.js'
 import { isFixedFormatDailyReport } from './fixedClosingReport.js'
 import { isFixedMarketNote } from './fixedMarketNote.js'
+import { filterActiveTradeLog } from './tradeUndo.js'
 
 export const AGGREGATE_ONLY_REPORT_REDACTED_COPY =
   '這個組合只看合計。這份分析會寫到個股，所以不列。'
@@ -186,7 +187,7 @@ export function collectPortfolioStockIdentities({
   }
 
   if (Array.isArray(tradeLog)) {
-    for (const entry of tradeLog) {
+    for (const entry of filterActiveTradeLog(tradeLog)) {
       add(entry)
       if (Array.isArray(entry?.trades)) {
         for (const trade of entry.trades) add(trade)

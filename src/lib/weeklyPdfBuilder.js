@@ -9,6 +9,7 @@ import { collectPortfolioStockIdentities } from './aggregateOnlyView.js'
 import { filterAggregateOnlyEvents } from './eventUtils.js'
 import { isViewModeEnabled } from './viewModeContract.js'
 import { parseWeeklyInstant } from './weeklyReportExport.js'
+import { filterActiveTradeLog } from './tradeUndo.js'
 
 const WEEKLY_INSIDER_COPY =
   '本區僅列風險、狀態與公開資訊整理；不輸出 AI 買賣建議，不提供加碼、減碼或出場指令。'
@@ -266,7 +267,7 @@ export function buildWeeklyPdfData({
           holdings,
           watchlist:
             Array.isArray(watchlistRows) && watchlistRows.length > 0 ? watchlistRows : watchlist,
-          tradeLog,
+          tradeLog: filterActiveTradeLog(tradeLog),
         })
       )
   // SWEEP-19 (#29): count via isMissingPriceLike — the same safe export-builder predicate the markdown

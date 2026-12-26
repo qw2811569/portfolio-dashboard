@@ -2,6 +2,7 @@ import { applyAccuracyGatePrompt } from './accuracyGate.js'
 import { collectPortfolioStockIdentities } from './aggregateOnlyView.js'
 import { filterAggregateOnlyEvents } from './eventUtils.js'
 import { isViewModeEnabled } from './viewModeContract.js'
+import { filterActiveTradeLog } from './tradeUndo.js'
 // TODO(W5): migrate to `selectDailyReportForSurface('prompt-template', ctx)`
 // from `./dailyReportSurfaceSelection.js`. The intent is defined and ready;
 // prompt builders are deferred until template-specific schema settles.
@@ -311,7 +312,11 @@ export function buildWeeklyReportTemplate({
     ? newsEvents
     : filterAggregateOnlyEvents(
         newsEvents,
-        collectPortfolioStockIdentities({ holdings, watchlist, tradeLog })
+        collectPortfolioStockIdentities({
+          holdings,
+          watchlist,
+          tradeLog: filterActiveTradeLog(tradeLog),
+        })
       )
   const pastEvents = visibleNewsEvents.filter(isClosedEvent)
   const pendingEvents = visibleNewsEvents.filter((event) => !isClosedEvent(event))

@@ -23,6 +23,7 @@ import {
   INIT_HOLDINGS_DEMOINSIDER,
   INIT_TARGETS_DEMOINSIDER,
 } from '../seedDataDemoinsider.js'
+import { filterActiveTradeLog } from './tradeUndo.js'
 import { applyTradeEntryToHoldings, buildHoldingPriceHints, normalizeHoldings } from './holdings.js'
 import { getPersistedMarketQuotes } from './market.js'
 import { normalizeTradingDayKey, todayStorageDate } from './datetime.js'
@@ -677,7 +678,7 @@ function recoverHoldingCostFromTradeLog(holding, tradeLog) {
     return null
   }
 
-  const relevant = (Array.isArray(tradeLog) ? tradeLog : []).filter(
+  const relevant = filterActiveTradeLog(tradeLog).filter(
     (entry) => normalizeStoredHoldingCode(entry) === code
   )
   if (relevant.length === 0) return null

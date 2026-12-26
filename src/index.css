@@ -6792,6 +6792,151 @@ textarea {
   line-height: 1.5;
 }
 
+.trade-log-row.is-undone {
+  opacity: 0.62;
+}
+
+.trade-log-undone-badge,
+.trade-log-financing-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+.trade-log-undone-badge {
+  background: rgba(107, 118, 114, 0.14);
+  color: var(--iron, #6b7672);
+}
+
+.trade-log-financing-badge {
+  background: rgba(236, 102, 45, 0.12);
+  color: var(--cta, #ec662d);
+}
+
+.trade-log-undo-bar {
+  display: grid;
+  gap: 10px;
+  margin-top: 20px;
+  padding: 14px 16px;
+  border: 1px solid rgba(11, 18, 14, 0.1);
+  border-radius: 10px;
+  background: var(--surface, #f2ede5);
+}
+
+.trade-log-undo-bar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.trade-log-undo-meta {
+  color: var(--ink-soft, #2a312e);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.trade-log-undo-btn,
+.trade-log-undo-confirm-btn,
+.trade-log-undo-cancel-btn {
+  min-height: 44px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.trade-log-undo-btn {
+  border: 1px solid rgba(11, 18, 14, 0.18);
+  background: transparent;
+  color: var(--ink, #0b120e);
+}
+
+.trade-log-undo-btn:disabled,
+.trade-log-undo-confirm-btn:disabled,
+.trade-log-undo-cancel-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.trade-log-undo-reason {
+  color: var(--iron, #6b7672);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.trade-log-undo-notice {
+  color: var(--ink, #0b120e);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.trade-log-undo-error {
+  color: var(--cta, #ec662d);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.trade-log-undo-confirm {
+  display: grid;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(11, 18, 14, 0.1);
+}
+
+.trade-log-undo-confirm-title {
+  color: var(--ink, #0b120e);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.trade-log-undo-confirm-summary {
+  color: var(--ink-soft, #2a312e);
+  font-family: var(--font-mono, monospace);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.trade-log-undo-changes {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--ink-soft, #2a312e);
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.trade-log-undo-confirm-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.trade-log-undo-confirm-btn {
+  border: none;
+  background: var(--cta, #ec662d);
+  color: #fff;
+}
+
+.trade-log-undo-cancel-btn {
+  border: 1px solid rgba(11, 18, 14, 0.18);
+  background: transparent;
+  color: var(--ink-soft, #2a312e);
+}
+
 @media (max-width: 768px), (pointer: coarse) and (max-height: 500px) {
   .trade-log-canonical {
     padding: 36px 0 80px;

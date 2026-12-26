@@ -931,6 +931,8 @@ export function usePortfolioPanelsContextComposer({
       log: {
         portfolioId: activePortfolioId,
         tradeLog,
+        holdings: rawHoldings,
+        disclaimerAckedAt: tradeCapture?.tradeDisclaimer?.ackedAt || '',
         viewMode: renderViewMode,
       },
       news: {
@@ -1004,6 +1006,7 @@ export function usePortfolioPanelsContextComposer({
       holdingNewsEmptyCopyByCode,
       loadNewsCoverage,
       operatingContext,
+      rawHoldings,
       renderViewMode,
       safeOverviewDuplicateHoldings,
       safeOverviewPendingItems,
@@ -1164,6 +1167,11 @@ export function usePortfolioPanelsContextComposer({
         onApplyProposal: applyBrainProposal,
         onDiscardProposal: discardBrainProposal,
         onSelectHistory: setResearchResults,
+      },
+      log: {
+        setHoldings: tradeCapture.setHoldings,
+        setTradeLog: tradeCapture.setTradeLog,
+        flashSaved: tradeCapture.flashSaved,
       },
       trade: {
         setDragOver: tradeCapture.setDragOver,

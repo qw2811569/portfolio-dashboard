@@ -53,13 +53,25 @@ export function parseUnitDecimal(raw) {
 }
 
 function classifyRow({ cashVal, stockVal, rightsVal, rightsPer1k, rawKind = '' }) {
+  const expectsCash = rawKind.includes('息')
+  const expectsRights = rawKind.includes('權')
+  if (expectsCash && expectsRights && (cashVal == null || stockVal == null)) {
+    return { kind: 'unknown', cashPerShare: null, stockPerThousand: null }
+  }
+  if (expectsRights && stockVal == null) {
+    return { kind: 'unknown', cashPerShare: null, stockPerThousand: null }
+  }
+  const hasRights = (rightsVal != null && rightsVal > 0) || (rightsPer1k != null && rightsPer1k > 0)
+  if (expectsRights && stockVal === 0 && !hasRights && (rightsVal == null || rightsPer1k == null)) {
+    return { kind: 'unknown', cashPerShare: null, stockPerThousand: null }
+  }
   const cash = cashVal != null && cashVal > 0 ? cashVal : null
   const stock = stockVal != null && stockVal > 0 ? stockVal : null
   if (cash != null && stock != null)
     return { kind: 'both', cashPerShare: cash, stockPerThousand: stock }
   if (stock != null) return { kind: 'stock', cashPerShare: null, stockPerThousand: stock }
   if (cash != null) return { kind: 'cash', cashPerShare: cash, stockPerThousand: null }
-  if ((rightsVal != null && rightsVal > 0) || (rightsPer1k != null && rightsPer1k > 0)) {
+  if (hasRights) {
     return { kind: 'rights-issue', cashPerShare: null, stockPerThousand: null }
   }
   if (rawKind === '息' || rawKind === '除息') {
@@ -124,6 +136,7 @@ export async function parseTwseExRightsRows(
         stockVal: parseUnitDecimal(map.get('A. 按普通股股東持股比例每千股無償配股')),
         rightsVal: parseUnitDecimal(map.get('C. (有償) 現金增資')),
         rightsPer1k: parseUnitDecimal(map.get('按股東持股比例每千股認購')),
+        rawKind,
       }),
     })
   }

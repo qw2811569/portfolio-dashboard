@@ -1005,4 +1005,177 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
     expect(savedAfterEmpty.startDateByPortfolio.me).toBe('2026-07-15')
     expect(resolveStartDate).toHaveBeenCalledTimes(1)
   })
+
+  it('M4: marks unknown when rawKind expects cash/stock but field is unreadable, preserving prior known row', async () => {
+    await writeExRightsSnapshot({
+      results: [
+        {
+          market: 'twse',
+          code: '2330',
+          date: '2026-08-20',
+          kind: 'both',
+          cashPerShare: 2.5,
+          stockPerThousand: 200,
+        },
+        {
+          market: 'twse',
+          code: '2317',
+          date: '2026-08-20',
+          kind: 'both',
+          cashPerShare: 1.5,
+          stockPerThousand: 50,
+        },
+      ],
+      sources: {
+        twse: {
+          from: '2026-08-01',
+          through: '2026-08-20',
+          fetchedAt: '2026-08-20T08:10:00Z',
+          ok: true,
+          why: null,
+        },
+        tpex: {
+          from: '2026-08-01',
+          through: '2026-08-20',
+          fetchedAt: '2026-08-20T08:10:00Z',
+          ok: true,
+          why: null,
+        },
+      },
+      startDateByPortfolio: { me: '2026-07-01' },
+    })
+
+    const twseSummary = {
+      status: 'ok',
+      fields: ['資料日期', '股票代號', '權/息', '權值+息值', '詳細資料'],
+      rows: [
+        // 2330: 權息, cash readable, stock unreadable -> unknown
+        ['115年08月20日', '2330', '權息', '3.0', '2330,20260820'],
+        // 2317: 權息, cash unreadable, stock readable -> unknown
+        ['115年08月20日', '2317', '權息', '3.0', '2317,20260820'],
+        // 2454: 權息, explicit official 0 股 stock -> updates to cash
+        ['115年08月20日', '2454', '權息', '2.5', '2454,20260820'],
+        // 0050: 權, stock unreadable even with rights issue -> unknown
+        ['115年08月20日', '0050', '權', '1.0', '0050,20260820'],
+      ],
+    }
+    const detailFields = [
+      '股票代號',
+      '(每股配發現金股利)除息',
+      'A. 按普通股股東持股比例每千股無償配股',
+      'C. (有償) 現金增資',
+      '按股東持股比例每千股認購',
+    ]
+    const detailMap = {
+      2330: [['2330', '2.5 元／股', '', '0 股', '0 股']],
+      2317: [['2317', '', '50 股', '0 股', '0 股']],
+      2454: [['2454', '2.5 元／股', '0 股', '0 股', '0 股']],
+      '0050': [['0050', '0 元／股', '--', '1000 股', '10 股']],
+    }
+    const parsedTwse = await parseTwseExRightsRows(twseSummary, {
+      heldCodes: new Set(['2330', '2317', '2454', '0050']),
+      detailDelayMs: 0,
+      fetchDetail: async (url) => {
+        const code = new URL(url).searchParams.get('STK_NO')
+        return { ok: true, payload: { stat: 'ok', fields: detailFields, data: detailMap[code] } }
+      },
+    })
+    expect(parsedTwse.find((r) => r.code === '2330').kind).toBe('unknown')
+    expect(parsedTwse.find((r) => r.code === '2317').kind).toBe('unknown')
+    expect(parsedTwse.find((r) => r.code === '2454')).toEqual({
+      market: 'twse',
+      code: '2454',
+      date: '2026-08-20',
+      kind: 'cash',
+      cashPerShare: 2.5,
+      stockPerThousand: null,
+    })
+    expect(parsedTwse.find((r) => r.code === '0050').kind).toBe('unknown')
+
+    // TPEx 除權息 with unreadable cash -> unknown (not downgraded to stock)
+    const tpexRows = parseTpexExRightsRows({
+      status: 'ok',
+      fields: [
+        '除權息日期',
+        '代號',
+        '現金股利',
+        '每仟股無償配股',
+        '現金增資股數',
+        '按持股比例仟股認購',
+        '權/息',
+      ],
+      rows: [['115/08/20', '2330', '', '28.2', '0', '0', '除權息']],
+    })
+    expect(tpexRows[0].kind).toBe('unknown')
+
+    // End-to-end merge keeps previous known both row when new detail has unreadable stock
+    await collectExRights({
+      startDate: '2026-08-20',
+      endDate: '2026-08-20',
+      heldCodes: new Set(['2330', '2317']),
+      detailDelayMs: 0,
+      fetchImpl: async (url) => {
+        const s = String(url)
+        if (s.includes('TWT49UDetail')) {
+          const code = new URL(s).searchParams.get('STK_NO')
+          return jsonResponse({ stat: 'ok', fields: detailFields, data: detailMap[code] })
+        }
+        if (s.includes('TWT49U')) {
+          return jsonResponse({
+            stat: 'OK',
+            strDate: '20260820',
+            endDate: '20260820',
+            fields: [
+              '資料日期',
+              '股票代號',
+              '除權息前收盤價',
+              '除權息參考價',
+              '權/息',
+              '權值+息值',
+              '詳細資料',
+            ],
+            data: twseSummary.rows.slice(0, 2).map((r) => [r[0], r[1], '100', '97', r[2], r[3], r[4]]),
+          })
+        }
+        return jsonResponse({
+          date: '20260820~20260820',
+          stat: 'ok',
+          tables: [
+            {
+              totalCount: 0,
+              fields: [
+                '除權息日期',
+                '代號',
+                '名稱',
+                '現金股利',
+                '每仟股無償配股',
+                '現金增資股數',
+                '按持股比例仟股認購',
+                '權/息',
+              ],
+              data: [],
+            },
+          ],
+        })
+      },
+      now: new Date('2026-08-20T16:10:00+08:00'),
+    })
+    const saved = await readExRightsSnapshot()
+    expect(saved.results.find((r) => r.code === '2330')).toEqual({
+      market: 'twse',
+      code: '2330',
+      date: '2026-08-20',
+      kind: 'both',
+      cashPerShare: 2.5,
+      stockPerThousand: 200,
+    })
+    expect(saved.results.find((r) => r.code === '2317')).toEqual({
+      market: 'twse',
+      code: '2317',
+      date: '2026-08-20',
+      kind: 'both',
+      cashPerShare: 1.5,
+      stockPerThousand: 50,
+    })
+  })
 })

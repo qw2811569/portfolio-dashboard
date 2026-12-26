@@ -457,7 +457,6 @@ describe('PD-82 target price 90-day staleness unification and date display', () 
         { now: TODAY }
       )
       for (const aiText of [promptText, researchText, dailyText]) {
-        if (stale && aiText === researchText) continue
         expect(aiText).toContain(expectedDay)
         if (stale) expect(aiText).toContain(STALE_LABEL)
         else expect(aiText).not.toContain(STALE_LABEL)
@@ -554,6 +553,21 @@ describe('PD-82 target price 90-day staleness unification and date display', () 
       expect(rowEl.textContent || '').toContain('2026-11-15(Sun)')
     }
     v2.unmount()
+    // Case 3: 45-day-old owner-attested report with missing asOf in research fallback
+    const reportNoAsOf = buildPortfolioFallbackSummary(
+      { code: '9901', type: '股票' },
+      {
+        code: '9901',
+        name: '測試股',
+        position: noAsOfHolding,
+        targets: [
+          ownerAttestedRow({ code: '9901', firm: '測試券商', target: 140, date: '2026-11-15' }),
+        ],
+      },
+      {}
+    )
+    expect(reportNoAsOf).not.toContain(STALE_LABEL)
+    expect(reportNoAsOf).toContain('2026-11-15(Sun)')
   })
 
   it('31–90d verified statistics still never trigger 上緣 / 到價 / 需復盤 judgments', () => {
@@ -936,5 +950,15 @@ describe('PD-82 target price 90-day staleness unification and date display', () 
     const promptText = summarizeQualifiedTargetsForPrompt(dossier, { today: M3_TODAY })
     expect(promptText).toContain('統計截至 2026-10-05(Mon)')
     expect(promptText).toContain('報告日 2026-10-04(Sun)')
+
+    // buildPortfolioFallbackSummary: prioritizes broker report date
+    const researchText = buildPortfolioFallbackSummary(
+      { code: '9901', type: '股票' },
+      dossier,
+      {}
+    )
+    expect(researchText).toContain('報告日 2026-10-04(Sun)')
+    expect(researchText).toContain(STALE_LABEL)
+    expect(researchText).not.toContain('2026-10-05')
   })
 })

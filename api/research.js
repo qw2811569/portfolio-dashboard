@@ -3,6 +3,7 @@ import { resolveOperationalTarget } from '../src/lib/targetConsensus.js'
 import {
   formatStatisticNumber,
   formatTargetPriceStaleLabel,
+  formatTargetReportDay,
   readTargetEligibility,
   targetCompositionLabel,
   targetConsensusLabel,
@@ -604,7 +605,12 @@ export function buildPortfolioFallbackSummary(stock, dossier, metaEntry) {
     32
   )
   const selected = resolveOperationalTarget(dossier?.position || {}, dossier)
-  const expiredStatistic = selected == null ? readTargetEligibility(dossier || {}).aggregate : null
+  const eligibility = selected == null ? readTargetEligibility(dossier || {}) : null
+  const expiredReport =
+    eligibility && eligibility.contributions.length > 0
+      ? [...eligibility.contributions].sort((a, b) => a.date.localeCompare(b.date)).at(-1)
+      : null
+  const expiredStatistic = !expiredReport && eligibility ? eligibility.aggregate : null
   const selectedComposition =
     selected?.source === 'broker' ? targetCompositionLabel(selected?.consensus) : ''
   const targetText =
@@ -612,15 +618,25 @@ export function buildPortfolioFallbackSummary(stock, dossier, metaEntry) {
       ? `${targetConsensusLabel(selected.consensus)} ${formatStatisticNumber(selected.value)} 元 · ${targetCompositionLabel(selected.consensus)}`
       : selected?.value != null
         ? [`合格目標${Math.round(selected.value)}`, selectedComposition].filter(Boolean).join(' · ')
-        : expiredStatistic
+        : expiredReport
           ? [
-              `${targetConsensusLabel(expiredStatistic)} ${formatStatisticNumber(expiredStatistic.value)} 元`,
-              targetCompositionLabel(expiredStatistic),
-              formatTargetPriceStaleLabel(expiredStatistic.ageDays),
+              `含本人登錄 ${eligibility.contributions.length} 家`,
+              formatTargetReportDay(expiredReport.date)
+                ? `報告日 ${formatTargetReportDay(expiredReport.date)}`
+                : '',
+              formatTargetPriceStaleLabel(expiredReport.ageDays),
             ]
               .filter(Boolean)
               .join(' · ')
-          : '目前無可核對的券商共識'
+          : expiredStatistic
+            ? [
+                `${targetConsensusLabel(expiredStatistic)} ${formatStatisticNumber(expiredStatistic.value)} 元`,
+                targetCompositionLabel(expiredStatistic),
+                formatTargetPriceStaleLabel(expiredStatistic.ageDays),
+              ]
+                .filter(Boolean)
+                .join(' · ')
+            : '目前無可核對的券商共識'
   const finmindReady = buildFinMindChipContext(dossier?.finmind) ? 'FinMind有' : 'FinMind缺'
   const strategy = compactInlineText(
     metaEntry?.strategy ||

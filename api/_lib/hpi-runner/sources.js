@@ -144,11 +144,13 @@ export const realSources = {
  * @param {{ code?: string, startDate?: string, endDate?: string }} [options]
  */
 function finmindQueryKey(dataset, options = {}) {
+  const startDate = options.startDate ?? ''
+  const endDate = options.endDate ?? ''
   return JSON.stringify([
-    String(dataset || '').trim(),
+    String(dataset ?? ''),
     String(options.code || '').trim(),
-    String(options.startDate || '').trim(),
-    String(options.endDate || '').trim(),
+    String(startDate),
+    String(endDate),
   ])
 }
 
@@ -199,7 +201,7 @@ export function createFinMindRunQuery({ queryFinMindDatasetImpl } = {}) {
       return cloneFinMindRows(/** @type {any[]} */ (completed.get(key)))
     }
     const callQuery = queryFinMindDatasetImpl ?? finmindGovernor.queryFinMindDataset
-    const result = await callQuery(dataset, options)
+    const result = await callQuery(dataset, { ...options, requireComplete: true })
     if (signal?.aborted) throw signal.reason
     if (isCompleteFinMindResult(result)) {
       if (!completed.has(key)) completed.set(key, result)
@@ -225,7 +227,7 @@ export function createRealSources(options = {}) {
         fetchImpl: (url, options = {}) =>
           fetchForRun(url, { ...options, signal: anySignal([options.signal, signal]) }),
         queryFinMindDatasetImpl: (dataset, options = {}) =>
-          queryFinMindForRun(dataset, { ...options, signal }),
+          queryFinMindForRun(dataset, { ...options, requireComplete: true, signal }),
         storeOptions: { signal },
       }),
   }

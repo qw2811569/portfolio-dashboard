@@ -13,12 +13,7 @@ import {
   readMeetingMentions,
 } from './_lib/daily-event-meetings.js'
 import { queryFinMindDataset } from './_lib/finmind-governor.js'
-import {
-  coerceMonthDayToIso,
-  companyAliases,
-  hasMeetingChangeNotice,
-  resolveMeetingDateForCompany,
-} from './_lib/meeting-date.js'
+import { companyAliases, hasMeetingChangeNotice, readMeetingDate } from './_lib/meeting-date.js'
 import {
   FINMIND_MAINTENANCE_LABEL,
   FINMIND_MAINTENANCE_REASON,
@@ -464,7 +459,16 @@ function formatDateForFinMind(value = new Date()) {
   return resolveTaipeiDateKey(value) || ''
 }
 
-export { coerceMonthDayToIso }
+function coerceMonthDayToIso(month, day, baseDate = new Date()) {
+  const baseKey = resolveTaipeiDateKey(baseDate)
+  if (!baseKey) return null
+  const currentYear = Number(baseKey.slice(0, 4))
+  let candidate = formatIsoDate(currentYear, month, day)
+  if (candidate < addDateOnlyDays(baseKey, -30)) {
+    candidate = formatIsoDate(currentYear + 1, month, day)
+  }
+  return candidate
+}
 
 function extractFullDate(raw) {
   const isoMatch = raw.match(/(20\d{2})[\/-](\d{1,2})[\/-](\d{1,2})/)
@@ -498,7 +502,7 @@ function extractFullDate(raw) {
   return null
 }
 
-export function extractIsoDateFromText(text = '', baseDate = new Date()) {
+function extractIsoDateFromText(text = '', baseDate = new Date()) {
   const raw = normalizeText(text)
   if (!raw) return null
   const withYear = extractFullDate(raw)
@@ -506,11 +510,7 @@ export function extractIsoDateFromText(text = '', baseDate = new Date()) {
 
   const monthDayMatch = raw.match(/(\d{1,2})\s*月\s*(\d{1,2})\s*日/)
   if (monthDayMatch) {
-    return coerceMonthDayToIso(
-      Number.parseInt(monthDayMatch[1], 10),
-      Number.parseInt(monthDayMatch[2], 10),
-      baseDate
-    )
+    return coerceMonthDayToIso(Number(monthDayMatch[1]), Number(monthDayMatch[2]), baseDate)
   }
 
   return null
@@ -1686,6 +1686,10 @@ function parseNewsRowMeetingFacts(row, code, { today = new Date() } = {}) {
   const hasInformationalKeyword = /紀念品|股東贈品|股東禮/u.test(combinedText)
   const companyName = OFFICIAL_SECURITY_NAMES.get(String(code || '').toUpperCase()) || ''
   const aliases = companyAliases(companyName)
+  const toIso = (month, day, year) =>
+    year != null
+      ? formatIsoDate(year, month, day)
+      : coerceMonthDayToIso(month, day, anchorDate) || ''
   const titlePrefix = companyName && !title.includes(companyName) ? `${companyName}(${code})` : code
 
   const findMeetingInfo = (kind) => {
@@ -1694,13 +1698,9 @@ function parseNewsRowMeetingFacts(row, code, { today = new Date() } = {}) {
     if (hasMeetingChangeNotice(title, { aliases, kind })) {
       return { action: 'notice', date: '' }
     }
-    const directDate = resolveMeetingDateForCompany({
-      code,
-      kind,
-      title,
-      detail: description,
-      anchorDate,
-    })
+    const directDate =
+      readMeetingDate(title, { aliases, kind, toIso }) ||
+      (description ? readMeetingDate(description, { aliases, kind, toIso }) : null)
     if (directDate) {
       return { action: 'schedule', date: directDate }
     }

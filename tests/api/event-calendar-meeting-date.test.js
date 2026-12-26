@@ -5,7 +5,6 @@ import { describe, expect, it } from 'vitest'
 import {
   companyAliases,
   hasMeetingChangeNotice,
-  makeMeetingDateToIso,
   readMeetingDate,
 } from '../../api/_lib/meeting-date.js'
 import { OFFICIAL_SECURITY_NAMES } from '../../src/lib/securityNames.js'
@@ -19,7 +18,19 @@ const fixture = JSON.parse(
 
 /** @param {string} baseIso */
 function makeToIso(baseIso) {
-  return makeMeetingDateToIso(baseIso)
+  const baseYear = Number.parseInt(baseIso.slice(0, 4), 10)
+  const base = new Date(`${baseIso}T12:00:00Z`)
+  const floor = new Date(base.getTime() - 30 * 86400000).toISOString().slice(0, 10)
+  const format = (year, month, day) => {
+    const lastDay = new Date(year, month, 0).getDate()
+    const clamped = Math.min(Math.max(day, 1), lastDay)
+    return `${year}-${String(month).padStart(2, '0')}-${String(clamped).padStart(2, '0')}`
+  }
+  return (month, day, year) => {
+    if (year != null) return format(year, month, day)
+    const candidate = format(baseYear, month, day)
+    return candidate < floor ? format(baseYear + 1, month, day) : candidate
+  }
 }
 
 describe('api/_lib/meeting-date.js — meeting-titles.json (175 cases × 9 publisher tails)', () => {

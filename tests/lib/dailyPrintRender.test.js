@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 // @ts-check
 
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 /**
@@ -2049,5 +2051,106 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
     expect(document.querySelector('[data-print-bind="hpi-comparison"]').textContent).not.toContain(
       '0.00pp'
     )
+  })
+
+  it('fix-5: uses 大盤 instead of 0050 across entire print page in insider-compressed mode while keeping normal mode verbatim', () => {
+    const rawHtml = readFileSync(resolve('public/daily-report-print.html'), 'utf8')
+    const parsedBody = new DOMParser().parseFromString(rawHtml, 'text/html').body.innerHTML
+    const makeHpi = (kind) =>
+      kind === 'admitted'
+        ? {
+            status: 'admitted',
+            reason: null,
+            latestDate: '2026-05-07',
+            previousDate: '2026-05-06',
+            portfolioReturnPct: 0.61,
+            benchmarkReturnPct: 0.4,
+            diffPct: 0.21,
+            excludedWarrantCount: 1,
+            disclosures: [
+              'price_return_only',
+              'excludes_dividends_cash_and_flows',
+              'excludes_warrants',
+              'previous_close_rebalance',
+            ],
+          }
+        : { status: 'unavailable', reason: kind }
+
+    const readVisibleText = () => {
+      const clone = /** @type {HTMLElement} */ (document.body.cloneNode(true))
+      clone.querySelectorAll('script, style').forEach((el) => el.remove())
+      return clone.textContent || ''
+    }
+
+    const compressedCases = [
+      {
+        kind: 'admitted',
+        title: '持股價格 vs 大盤（未含股息／現金）',
+        comparison: '持股 +0.61%｜大盤 +0.40%｜差 +0.21pp',
+      },
+      {
+        kind: 'report_date_mismatch',
+        title: '',
+        comparison: '持股 vs 大盤：這份日報的日期與可核對的價格比較日期不同，不列入。',
+      },
+      {
+        kind: 'unavailable',
+        title: '',
+        comparison: '持股 vs 大盤：列印當下尚無可核對的價格比較。',
+      },
+    ]
+    for (const c of compressedCases) {
+      document.body.innerHTML = parsedBody
+      renderDailyPrint({
+        ...SAMPLE_PAYLOAD,
+        viewMode: 'insider-compressed',
+        changes: [],
+        topContributors: [],
+        topHolding: null,
+        industryAllocation: [],
+        themeSections: [],
+        rollCallRows: [],
+        holdingsPriceIndex: makeHpi(c.kind),
+      })
+      expect(document.querySelector('[data-print-bind="hpi-title"]').textContent, c.kind).toBe(
+        c.title
+      )
+      expect(document.querySelector('[data-print-bind="hpi-comparison"]').textContent, c.kind).toBe(
+        c.comparison
+      )
+      expect(readVisibleText(), `compressed-${c.kind}`).not.toContain('0050')
+    }
+
+    const retailCases = [
+      {
+        kind: 'admitted',
+        title: '持股價格 vs 0050（未含股息／現金）',
+        comparison: '持股 +0.61%｜0050 +0.40%｜差 +0.21pp',
+      },
+      {
+        kind: 'report_date_mismatch',
+        title: '',
+        comparison: '持股 vs 0050：這份日報的日期與可核對的價格比較日期不同，不列入。',
+      },
+      {
+        kind: 'unavailable',
+        title: '',
+        comparison: '持股 vs 0050：列印當下尚無可核對的價格比較。',
+      },
+    ]
+    for (const c of retailCases) {
+      document.body.innerHTML = parsedBody
+      renderDailyPrint({
+        ...SAMPLE_PAYLOAD,
+        viewMode: 'retail',
+        holdingsPriceIndex: makeHpi(c.kind),
+      })
+      expect(document.querySelector('[data-print-bind="hpi-title"]').textContent, c.kind).toBe(
+        c.title
+      )
+      expect(document.querySelector('[data-print-bind="hpi-comparison"]').textContent, c.kind).toBe(
+        c.comparison
+      )
+    }
   })
 })

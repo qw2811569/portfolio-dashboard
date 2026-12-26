@@ -177,6 +177,7 @@ editorial line. BG audit wf_9535e63d HIGH-visibility user-facing typo.
 - admitted：標題「持股價格 vs 0050（未含股息／現金）」；內容「持股 {portfolioReturnPct}｜0050 {benchmarkReturnPct}｜差 {diffPct}pp」（兩位小數、帶正負號）＋「截至 M/D」（`latestDate`）；下方 §1.1 四句逐字、固定順序（權證數只填 `excludedWarrantCount`）。
 - `report_date_mismatch`：「持股 vs 0050：這份日報的日期與可核對的價格比較日期不同，不列入。」
 - 其他非 admitted（`timeout`／`unavailable`／`error`）：「持股 vs 0050：列印當下尚無可核對的價格比較。」
+- 只看合計（`viewMode === 'insider-compressed'`）時，上述四句的 `0050` 改寫為「大盤」。
 - 非 admitted 一律不印任何比較數字、不印「跑贏／落後／同步於」。
 
 **KPI「今日損益」副標只剩單日非比較**：`buildKpiTodayPnlSub` 不再折入 benchmark（刪「跑贏／落後／同步於 0050 ±x.xxpp」與「基準暫無」）；副標只印 payload 自己的今日損益 `±x.xx%`（或 `--`）。比較只出現在上面那一段，全份 print 不得有第二套相對數字。

@@ -357,13 +357,16 @@
 
   function bindHoldingsPriceIndex(payload) {
     var hpi = payload.holdingsPriceIndex
+    var benchmarkLabel = payload.viewMode === 'insider-compressed' ? '大盤' : '0050'
     if (hpi && hpi.status === 'admitted') {
-      setAllText('hpi-title', '持股價格 vs 0050（未含股息／現金）')
+      setAllText('hpi-title', '持股價格 vs ' + benchmarkLabel + '（未含股息／現金）')
       setAllText(
         'hpi-comparison',
         '持股 ' +
           fmtSignedPct(hpi.portfolioReturnPct, 2) +
-          '｜0050 ' +
+          '｜' +
+          benchmarkLabel +
+          ' ' +
           fmtSignedPct(hpi.benchmarkReturnPct, 2) +
           '｜差 ' +
           fmtSignedPp(hpi.diffPct, 2)
@@ -383,8 +386,8 @@
     setAllText(
       'hpi-comparison',
       hpi && hpi.reason === 'report_date_mismatch'
-        ? '持股 vs 0050：這份日報的日期與可核對的價格比較日期不同，不列入。'
-        : '持股 vs 0050：列印當下尚無可核對的價格比較。'
+        ? '持股 vs ' + benchmarkLabel + '：這份日報的日期與可核對的價格比較日期不同，不列入。'
+        : '持股 vs ' + benchmarkLabel + '：列印當下尚無可核對的價格比較。'
     )
     setAllText('hpi-date', '')
     for (var j = 0; j < 4; j += 1) setAllText('hpi-disclosure-' + j, '')

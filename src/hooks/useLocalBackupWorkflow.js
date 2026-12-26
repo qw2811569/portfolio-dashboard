@@ -47,6 +47,7 @@ import {
 import { PORTFOLIO_READING_FIELDS } from './usePortfolioReadingsRuntime.js'
 import { isInvalidQtyLike } from '../lib/holdingDisplayMetrics.js'
 import { normalizeHoldings } from '../lib/holdings.js'
+import { parseFormattedNumber } from '../lib/numericUtils.js'
 import {
   HOLDINGS_SYNC_SCHEMA_VERSION,
   readHoldingsSyncMeta,
@@ -199,7 +200,7 @@ export function validateBackupImportPayload(payload) {
     throw createTrustedPublicError(APP_ERROR_MESSAGES.backupUnsupportedApp(appName))
   }
 
-  if (payload.version != null && Number(payload.version) !== 1) {
+  if (payload.version != null && parseFormattedNumber(payload.version) !== 1) {
     throw createTrustedPublicError(APP_ERROR_MESSAGES.backupUnsupportedVersion(payload.version))
   }
 
@@ -216,8 +217,8 @@ export function validateBackupImportPayload(payload) {
     throw createTrustedPublicError(APP_ERROR_MESSAGES.backupUnsafeKeys(unsafeKeys))
   }
 
-  const schemaVersion = Number(parsedStorage.data[SCHEMA_VERSION_KEY])
-  if (!Number.isFinite(schemaVersion)) {
+  const schemaVersion = parseFormattedNumber(parsedStorage.data[SCHEMA_VERSION_KEY])
+  if (schemaVersion == null) {
     throw createTrustedPublicError(APP_ERROR_MESSAGES.backupSchemaMissing)
   }
   if (schemaVersion > CURRENT_SCHEMA_VERSION) {

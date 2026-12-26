@@ -509,4 +509,98 @@ describe('ex-rights UI integration', () => {
     expect(beforeRow).toContain('成本 1,000')
     expect(screen.getByTestId('holding-row-2330').textContent).toContain('1,000 股 · 成本 1,000')
   })
+
+  it('shows unavailable copy, renders no badges, and leaves metrics unchanged on HTTP 503', async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: false,
+      status: 503,
+      json: async () => ({
+        error: 'Ex-rights storage unavailable',
+        code: 'ex_rights_unavailable',
+      }),
+    }))
+    globalThis.fetch = fetchMock
+
+    const { result, unmount: unmountHook } = renderHook(() =>
+      useExRights('me', ['2330', '2317'], { viewMode: 'owner', refreshKey: '2027-01-04' })
+    )
+    await waitFor(() => expect(result.current.status).toBe('error'))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    const { unmount: unmountBaseline } = render(
+      <HoldingsTable
+        holdings={sampleHoldings}
+        totalHoldingsCount={sampleHoldings.length}
+        dossierByCode={new Map()}
+        expandedStock={null}
+        setExpandedStock={() => {}}
+        onOpenDetail={() => {}}
+        registerDetailTriggerRef={() => () => {}}
+      />
+    )
+    const beforePnl = screen.getByTestId('holding-pnl-hero-2330').textContent
+    const beforeRow = screen.getByTestId('holding-row-2330').textContent
+    const beforePill = within(screen.getByTestId('holding-row-2330')).getByTestId(
+      'holdings-signal-pill'
+    ).textContent
+    unmountBaseline()
+
+    const exRightsView = buildExRightsViewModel({
+      holdings: sampleHoldings,
+      tradeLog: [],
+      exRightsState: result.current,
+      displayDate: '2027-01-04',
+    })
+    const { unmount: unmountHoldings } = render(
+      <HoldingsPanel
+        activePortfolioId="me"
+        holdings={sampleHoldings}
+        metricMode="cumulative"
+        resolvedTradingDay="2027-01-04"
+        exRightsView={exRightsView}
+      >
+        <HoldingsTable
+          holdings={sampleHoldings}
+          totalHoldingsCount={sampleHoldings.length}
+          dossierByCode={new Map()}
+          expandedStock={null}
+          setExpandedStock={() => {}}
+          onOpenDetail={() => {}}
+          registerDetailTriggerRef={() => () => {}}
+          exRightsView={exRightsView}
+        />
+      </HoldingsPanel>
+    )
+    expect(screen.getByTestId('holdings-ex-rights-note')).toHaveTextContent(
+      '除權息資料還沒收到，累積損益可能少算股息。'
+    )
+    expect(screen.queryByTestId('holding-ex-rights-badge-2330')).toBeNull()
+    expect(screen.queryByTestId('holding-ex-rights-badge-2317')).toBeNull()
+    expect(screen.getByTestId('holding-pnl-hero-2330').textContent).toBe(beforePnl)
+    expect(
+      within(screen.getByTestId('holding-row-2330')).getByTestId('holdings-signal-pill').textContent
+    ).toBe(beforePill)
+    expect(beforeRow).toContain('成本 1,000')
+    expect(screen.getByTestId('holding-row-2330').textContent).toContain('1,000 股 · 成本 1,000')
+    unmountHoldings()
+
+    const { unmount: unmountDash } = render(
+      <DashboardPanel
+        portfolioId="me"
+        portfolioReadings={buildDashboardReadings(sampleHoldings, 'me')}
+        holdings={sampleHoldings}
+        totalVal={1030000}
+        totalCost={1150000}
+        todayTotalPnl={0}
+        todayPnlHasPriceData={false}
+        resolvedTradingDay="2027-01-04"
+        exRightsState={result.current}
+      />
+    )
+    expect(screen.getByTestId('dashboard-ex-rights-note')).toHaveTextContent(
+      '除權息資料還沒收到，累積損益可能少算股息。'
+    )
+    unmountDash()
+    unmountHook()
+  })
 })

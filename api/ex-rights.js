@@ -88,7 +88,10 @@ export function createExRightsHandler(deps = {}) {
       })
     } catch (error) {
       logger.error?.('[ex-rights] read failed:', error)
-      return res.status(500).json({ error: 'Internal error' })
+      return res.status(503).json({
+        error: 'Ex-rights storage unavailable',
+        code: 'ex_rights_unavailable',
+      })
     }
   }
 }

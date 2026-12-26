@@ -56,7 +56,14 @@ const IGNORED_RESPONSE_PATTERNS = [
 // 2026-12-24: 買進理由、觀察名單、交易日誌 are merged on the host through /api/portfolio-lists. The CI
 // checkout has no storage configured, so that write answers 503 and the lists stay on this device
 // until the host is back. Only that 503 is expected here; any other status still fails smoke.
-const EXPECTED_STATUS_PATTERNS = [{ status: 503, pattern: /\/api\/portfolio-lists$/ }];
+// 2026-12-26: /api/ex-rights reads from ex-rights storage, which is not configured in CI, so it
+// answers 503 and the UI displays the missing-data note without badges or metric changes. Only a
+// 503 on the exact /api/ex-rights path (with or without query string) is expected here; 500 or
+// lookalike paths still fail smoke.
+const EXPECTED_STATUS_PATTERNS = [
+  { status: 503, pattern: /\/api\/portfolio-lists$/ },
+  { status: 503, pattern: /^https?:\/\/[^/?#]+\/api\/ex-rights(?:\?[^#]*)?$/ },
+];
 const NAVIGATION_TIMEOUT_MS = 20000;
 const MARKER_TIMEOUT_MS = 90000;
 

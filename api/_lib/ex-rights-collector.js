@@ -96,8 +96,7 @@ function isValidSummaryRow(code, date, startDate, endDate) {
   if (!STOCK_CODE_RE.test(code) || !ISO_DATE_RE.test(String(date || ''))) return false
   const [y, m, d] = date.split('-').map((p) => parseInt(p, 10))
   const dt = new Date(Date.UTC(y, m - 1, d))
-  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d)
-    return false
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return false
   return (!startDate || date >= startDate) && (!endDate || date <= endDate)
 }
 

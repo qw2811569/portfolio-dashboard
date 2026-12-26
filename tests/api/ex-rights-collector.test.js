@@ -1768,4 +1768,101 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
     expect(await readExRightsSnapshot()).toBeNull()
     expect(logs.join('\n')).toContain('[collect-ex-rights] 起算日是今天，沒有要補的區間')
   })
+
+  it('M2-R2: warns and exits 3 with real loader when holdings file is missing or corrupt, unless --from is given', async () => {
+    const emptyOkFetch = async (url) => {
+      if (String(url).includes('TWT49U')) {
+        return jsonResponse({ stat: '很抱歉，沒有符合條件的資料!' })
+      }
+      return jsonResponse({
+        date: '20261221~20261231',
+        stat: 'ok',
+        tables: [
+          {
+            totalCount: 0,
+            fields: [
+              '除權息日期',
+              '代號',
+              '名稱',
+              '現金股利',
+              '每仟股無償配股',
+              '現金增資股數',
+              '按持股比例仟股認購',
+              '權/息',
+            ],
+            data: [],
+          },
+        ],
+      })
+    }
+
+    // Subcase A: missing holdings.json (real loader)
+    const missingLogs = []
+    const missingReport = await runCollectExRightsCli([], {
+      now: new Date('2026-12-31T18:00:00+08:00'),
+      fetchImpl: emptyOkFetch,
+      logger: {
+        log: (msg) => missingLogs.push(String(msg)),
+        error: (msg) => missingLogs.push(String(msg)),
+      },
+    })
+    expect(missingReport.exitCode).toBe(3)
+    expect(missingLogs.join('\n')).toContain(
+      '[collect-ex-rights] 不知道起算日，只抓最近 10 天，請補 --from'
+    )
+
+    // Subcase B: corrupt holdings.json (`{"broken`) with real loader
+    await fs.rm(path.join(tempDir, 'ex-rights/latest.json'), { force: true })
+    await fs.writeFile(path.join(tempDir, 'holdings.json'), '{"broken', 'utf8')
+    const brokenLogs = []
+    const brokenReport = await runCollectExRightsCli([], {
+      now: new Date('2026-12-31T18:00:00+08:00'),
+      fetchImpl: emptyOkFetch,
+      logger: {
+        log: (msg) => brokenLogs.push(String(msg)),
+        error: (msg) => brokenLogs.push(String(msg)),
+      },
+    })
+    expect(brokenReport.exitCode).toBe(3)
+    expect(brokenLogs.join('\n')).toContain(
+      '[collect-ex-rights] 不知道起算日，只抓最近 10 天，請補 --from'
+    )
+
+    // Subcase C: explicit --from is unaffected
+    const explicitLogs = []
+    const explicitReport = await runCollectExRightsCli(['--from', '2026-12-20'], {
+      now: new Date('2026-12-31T18:00:00+08:00'),
+      fetchImpl: async (url) => {
+        if (String(url).includes('TWT49U')) {
+          return jsonResponse({ stat: '很抱歉，沒有符合條件的資料!' })
+        }
+        return jsonResponse({
+          date: '20261220~20261231',
+          stat: 'ok',
+          tables: [
+            {
+              totalCount: 0,
+              fields: [
+                '除權息日期',
+                '代號',
+                '名稱',
+                '現金股利',
+                '每仟股無償配股',
+                '現金增資股數',
+                '按持股比例仟股認購',
+                '權/息',
+              ],
+              data: [],
+            },
+          ],
+        })
+      },
+      logger: {
+        log: (msg) => explicitLogs.push(String(msg)),
+        error: (msg) => explicitLogs.push(String(msg)),
+      },
+    })
+    expect(explicitReport.exitCode).toBe(0)
+    expect(explicitLogs.join('\n')).not.toContain('不知道起算日')
+  })
 })

@@ -47,6 +47,7 @@ export async function runCollectExRightsCli(argv = [], deps = {}) {
   const readSnapshot = deps.readSnapshot ?? (() => readExRightsSnapshot())
   const endDate = toArg || todayTaipeiIso(now)
   let startDate = fromArg
+  let missingStartDate = false
 
   if (!startDate) {
     const existing = await readSnapshot()
@@ -56,9 +57,13 @@ export async function runCollectExRightsCli(argv = [], deps = {}) {
       ...(deps.resolveStartDate ? { resolveStartDate: deps.resolveStartDate } : {}),
     })
     const ownerStart = resolved.startDateByPortfolio[OWNER_PORTFOLIO_ID]
-    startDate = ISO_DATE_RE.test(String(ownerStart || ''))
-      ? shiftCalendarDay(String(ownerStart), 1)
-      : shiftCalendarDay(endDate, -10)
+    if (ISO_DATE_RE.test(String(ownerStart || ''))) {
+      startDate = shiftCalendarDay(String(ownerStart), 1)
+    } else {
+      missingStartDate = true
+      startDate = shiftCalendarDay(endDate, -10)
+      logger.log(`[${JOB}] 不知道起算日，只抓最近 10 天，請補 --from`)
+    }
     if (startDate > endDate) {
       logger.log(`[${JOB}] 起算日是今天，沒有要補的區間`)
       return {
@@ -93,7 +98,11 @@ export async function runCollectExRightsCli(argv = [], deps = {}) {
   logger.log(
     `[${JOB}] tpex ok=${result.sources.tpex.ok} count=${result.counts.tpex} through=${formatDateWithWeekday(result.sources.tpex.through)}`
   )
-  const exitCode = result.sources.twse.ok && result.sources.tpex.ok ? 0 : 1
+  const exitCode = !(result.sources.twse.ok && result.sources.tpex.ok)
+    ? 1
+    : missingStartDate
+      ? 3
+      : 0
   return { ...result, exitCode }
 }
 

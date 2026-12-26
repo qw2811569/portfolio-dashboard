@@ -13,7 +13,12 @@ import {
   readMeetingMentions,
 } from './_lib/daily-event-meetings.js'
 import { queryFinMindDataset } from './_lib/finmind-governor.js'
-import { companyAliases, hasMeetingChangeNotice, readMeetingDate } from './_lib/meeting-date.js'
+import {
+  coerceMonthDayToIso,
+  companyAliases,
+  hasMeetingChangeNotice,
+  resolveMeetingDateForCompany,
+} from './_lib/meeting-date.js'
 import {
   FINMIND_MAINTENANCE_LABEL,
   FINMIND_MAINTENANCE_REASON,
@@ -459,51 +464,7 @@ function formatDateForFinMind(value = new Date()) {
   return resolveTaipeiDateKey(value) || ''
 }
 
-export function coerceMonthDayToIso(month, day, baseDate = new Date()) {
-  const m = toNullableNumber(month)
-  const d = toNullableNumber(day)
-  if (
-    m == null ||
-    d == null ||
-    !Number.isInteger(m) ||
-    !Number.isInteger(d) ||
-    m < 1 ||
-    m > 12 ||
-    d < 1 ||
-    d > 31
-  ) {
-    return null
-  }
-  const normalizedTs = typeof baseDate === 'string' ? normalizeNewsTimestamp(baseDate) : ''
-  const baseKey = (normalizedTs ? normalizedTs.slice(0, 10) : '') || resolveTaipeiDateKey(baseDate)
-  if (!baseKey) return null
-  const [baseYear, baseMonth, baseDay] = baseKey.split('-').map((part) => Number.parseInt(part, 10))
-  const baseMs = Date.UTC(baseYear, baseMonth - 1, baseDay)
-
-  let bestIso = null
-  let bestAbsDiff = Infinity
-  let bestMs = -Infinity
-
-  for (const year of [baseYear - 1, baseYear, baseYear + 1]) {
-    const candidateMs = Date.UTC(year, m - 1, d)
-    const probe = new Date(candidateMs)
-    if (
-      probe.getUTCFullYear() !== year ||
-      probe.getUTCMonth() !== m - 1 ||
-      probe.getUTCDate() !== d
-    ) {
-      continue
-    }
-    const absDiff = Math.abs(candidateMs - baseMs)
-    if (absDiff < bestAbsDiff || (absDiff === bestAbsDiff && candidateMs > bestMs)) {
-      bestAbsDiff = absDiff
-      bestMs = candidateMs
-      bestIso = `${year}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
-    }
-  }
-
-  return bestIso
-}
+export { coerceMonthDayToIso }
 
 function extractFullDate(raw) {
   const isoMatch = raw.match(/(20\d{2})[\/-](\d{1,2})[\/-](\d{1,2})/)
@@ -1725,10 +1686,6 @@ function parseNewsRowMeetingFacts(row, code, { today = new Date() } = {}) {
   const hasInformationalKeyword = /紀念品|股東贈品|股東禮/u.test(combinedText)
   const companyName = OFFICIAL_SECURITY_NAMES.get(String(code || '').toUpperCase()) || ''
   const aliases = companyAliases(companyName)
-  const toIso = (month, day, year) =>
-    year != null
-      ? formatIsoDate(year, month, day)
-      : coerceMonthDayToIso(month, day, anchorDate) || ''
   const titlePrefix = companyName && !title.includes(companyName) ? `${companyName}(${code})` : code
 
   const findMeetingInfo = (kind) => {
@@ -1737,9 +1694,13 @@ function parseNewsRowMeetingFacts(row, code, { today = new Date() } = {}) {
     if (hasMeetingChangeNotice(title, { aliases, kind })) {
       return { action: 'notice', date: '' }
     }
-    const directDate =
-      readMeetingDate(title, { aliases, kind, toIso }) ||
-      (description ? readMeetingDate(description, { aliases, kind, toIso }) : null)
+    const directDate = resolveMeetingDateForCompany({
+      code,
+      kind,
+      title,
+      detail: description,
+      anchorDate,
+    })
     if (directDate) {
       return { action: 'schedule', date: directDate }
     }

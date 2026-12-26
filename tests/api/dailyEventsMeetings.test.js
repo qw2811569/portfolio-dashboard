@@ -19,6 +19,7 @@ vi.mock('../../src/lib/cronLastSuccess.js', () => ({
 
 import { readDailyEventsSnapshot } from '../../api/_lib/daily-events-store.js'
 import { createFinMindMaintenanceError } from '../../api/_lib/finmind-maintenance.js'
+import { resolveMeetingDateForCompany } from '../../api/_lib/meeting-date.js'
 import {
   MEETING_LOOKAHEAD_DAYS,
   MEETING_RETENTION_PAST_DAYS,
@@ -26,6 +27,7 @@ import {
   evaluateMeetingMentions,
   getMeetingKind,
   mergeMeetingMentions,
+  normalizeMeetingMention,
   projectMeetingsFromMentions,
 } from '../../api/_lib/daily-event-meetings.js'
 import { runDailyEventsJob } from '../../api/cron/collect-daily-events.js'
@@ -1876,5 +1878,45 @@ describe('E7 daily 16:10 meeting event persistence', () => {
       .flatMap((e) => e.stocks)
       .sort()
     expect(storedMeetingCodes).toEqual(['2317', '2454', '2882'])
+  })
+
+  it('PD-84 R1-1: recognizes 明年/今年/去年 directly before meeting dates and ignores non-date uses', () => {
+    const resolveFresh = (newsDate, title) =>
+      resolveMeetingDateForCompany({
+        code: '2330',
+        kind: 'conference',
+        title,
+        anchorDate: newsDate,
+      })
+
+    // 2026-12-30: explicit relative year directly before date
+    expect(resolveFresh('2026-12-30 10:00:00', '台積電明年7月30日法說會')).toBe('2027-07-30')
+    expect(resolveFresh('2026-12-30 10:00:00', '台積電明年的7月30日法說會')).toBe('2027-07-30')
+    expect(resolveFresh('2026-12-30 10:00:00', '台積電 明年 的 7/30 法說會')).toBe('2027-07-30')
+    expect(resolveFresh('2026-12-30 10:00:00', '台積電今年12月30日法說會')).toBe('2026-12-30')
+
+    // Explicit 今年 / 去年 overrides nearest-year heuristic
+    expect(resolveFresh('2026-01-05 10:00:00', '台積電今年12月30日法說會')).toBe('2026-12-30')
+    expect(resolveFresh('2027-08-20 10:00:00', '台積電去年12月29日法說會')).toBe('2026-12-29')
+
+    // Non-date uses of 明年 / 去年 must NOT shift the meeting date
+    expect(resolveFresh('2027-01-05 10:00:00', '台積電去年12月29日法說會')).toBe('2026-12-29')
+    expect(resolveFresh('2027-01-05 10:00:00', '明年展望 台積電1月14日法說會')).toBe('2027-01-14')
+    expect(resolveFresh('2027-01-05 10:00:00', '去年同期 台積電1月14日法說會')).toBe('2027-01-14')
+    expect(resolveFresh('2027-01-05 10:00:00', '台積電法說會談明年展望，1月14日登場')).toBe(
+      '2027-01-14'
+    )
+    expect(resolveFresh('2027-01-05 10:00:00', '台積電法說會較去年同期增，1月14日登場')).toBe(
+      '2027-01-14'
+    )
+
+    // Quarter-year mention before a date does not override the meeting year
+    expect(resolveFresh('2027-01-20 10:00:00', '台積電2026年第四季法說會 2月20日')).toBe(
+      '2027-02-20'
+    )
+
+    // Taipei timezone anchor for relative years (2026-12-31T16:30:00Z === 2027-01-01 00:30+08:00)
+    expect(resolveFresh('2026-12-31T16:30:00Z', '台積電今年7月30日法說會')).toBe('2027-07-30')
+    expect(resolveFresh('2026-12-31T16:30:00Z', '台積電去年12月29日法說會')).toBe('2026-12-29')
   })
 })

@@ -9,11 +9,148 @@ import {
   EXTRAORDINARY_SHAREHOLDER_KEYWORD_SRC,
   EXTRAORDINARY_SHAREHOLDER_RE,
 } from '../../src/lib/eventSemanticKey.js'
+import { formatTaipeiDate, normalizeTradingDayKey } from '../../src/lib/datetime.js'
+import { toNullableNumber } from '../../src/lib/numericUtils.js'
 import { OFFICIAL_SECURITY_NAMES } from '../../src/lib/securityNames.js'
 
 /** @typedef {'conference' | 'shareholder' | 'shareholder-extraordinary'} MeetingKind */
 /** @typedef {{ type: 'O' | 'D' | 'K' | 'V' | 'F' | 's' | 'h' | 'x', text: string, date?: string }} HeadlineToken */
-/** @typedef {(month: number, day: number, year?: number) => string} ToIsoFn */
+/** @typedef {(month: number, day: number, year?: number, relativeYearOffset?: number) => string} ToIsoFn */
+
+const NAIVE_TAIPEI_DATE_RE =
+  /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?$/
+
+/**
+ * Format a strict calendar ISO date (YYYY-MM-DD), or '' if the date does not exist
+ * (e.g. Feb 29 in a non-leap year).
+ * @param {number} year
+ * @param {number} month
+ * @param {number} day
+ * @returns {string}
+ */
+function formatStrictIsoDate(year, month, day) {
+  if (
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    !Number.isInteger(day) ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31
+  ) {
+    return ''
+  }
+  const ms = Date.UTC(year, month - 1, day)
+  const probe = new Date(ms)
+  if (
+    probe.getUTCFullYear() !== year ||
+    probe.getUTCMonth() !== month - 1 ||
+    probe.getUTCDate() !== day
+  ) {
+    return ''
+  }
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+}
+
+/**
+ * Resolve a base date/timestamp into a Taipei `YYYY-MM-DD` key.
+ * Naive date/datetime strings are treated as Asia/Taipei local time; timezone-bearing
+ * ISO strings and `Date` instances are converted to Asia/Taipei.
+ * @param {unknown} value
+ * @returns {string}
+ */
+function resolveTaipeiBaseDateKey(value) {
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed) return ''
+    const naiveMatch = NAIVE_TAIPEI_DATE_RE.exec(trimmed)
+    if (naiveMatch) {
+      return formatStrictIsoDate(
+        Number.parseInt(naiveMatch[1], 10),
+        Number.parseInt(naiveMatch[2], 10),
+        Number.parseInt(naiveMatch[3], 10)
+      )
+    }
+    const direct = normalizeTradingDayKey(trimmed)
+    if (direct) return direct
+    const parsedMs = Date.parse(trimmed)
+    return Number.isFinite(parsedMs) ? formatTaipeiDate(new Date(parsedMs)) : ''
+  }
+  if (value instanceof Date && Number.isFinite(value.getTime())) {
+    return formatTaipeiDate(value)
+  }
+  const direct = normalizeTradingDayKey(value)
+  if (direct) return direct
+  return ''
+}
+
+/**
+ * Resolve a yearless month/day against `[baseYear - 1, baseYear, baseYear + 1]`,
+ * picking the calendar date closest to the Taipei base date (future wins on tie).
+ * Nonexistent candidates (e.g. Feb 29 in a non-leap year) are skipped.
+ * @param {unknown} month
+ * @param {unknown} day
+ * @param {unknown} [baseDate]
+ * @returns {string | null}
+ */
+export function coerceMonthDayToIso(month, day, baseDate = new Date()) {
+  const m = toNullableNumber(month)
+  const d = toNullableNumber(day)
+  if (
+    m == null ||
+    d == null ||
+    !Number.isInteger(m) ||
+    !Number.isInteger(d) ||
+    m < 1 ||
+    m > 12 ||
+    d < 1 ||
+    d > 31
+  ) {
+    return null
+  }
+  const baseKey = resolveTaipeiBaseDateKey(baseDate)
+  if (!baseKey) return null
+  const [baseYear, baseMonth, baseDay] = baseKey.split('-').map((part) => Number.parseInt(part, 10))
+  const baseMs = Date.UTC(baseYear, baseMonth - 1, baseDay)
+
+  /** @type {string | null} */
+  let bestIso = null
+  let bestAbsDiff = Infinity
+  let bestMs = -Infinity
+
+  for (const year of [baseYear - 1, baseYear, baseYear + 1]) {
+    const iso = formatStrictIsoDate(year, m, d)
+    if (!iso) continue
+    const candidateMs = Date.UTC(year, m - 1, d)
+    const absDiff = Math.abs(candidateMs - baseMs)
+    if (absDiff < bestAbsDiff || (absDiff === bestAbsDiff && candidateMs > bestMs)) {
+      bestAbsDiff = absDiff
+      bestMs = candidateMs
+      bestIso = iso
+    }
+  }
+
+  return bestIso
+}
+
+/**
+ * Build a `ToIsoFn` anchored to `baseDate` (Asia/Taipei) for `readMeetingDate`.
+ * @param {unknown} [baseDate]
+ * @returns {ToIsoFn}
+ */
+export function makeMeetingDateToIso(baseDate = new Date()) {
+  const baseKey = resolveTaipeiBaseDateKey(baseDate)
+  const baseYear = baseKey ? Number.parseInt(baseKey.slice(0, 4), 10) : null
+  return (month, day, year, relativeYearOffset) => {
+    if (year != null) {
+      return formatStrictIsoDate(year, month, day)
+    }
+    if (relativeYearOffset != null) {
+      return baseYear != null ? formatStrictIsoDate(baseYear + relativeYearOffset, month, day) : ''
+    }
+    return coerceMonthDayToIso(month, day, baseKey || baseDate) || ''
+  }
+}
 
 const KEYWORD = Object.freeze({
   conference: '法人說明會|法說會',
@@ -191,6 +328,16 @@ export function tokenizeHeadline(title, aliases, kind, toIso) {
       }
     )
     .replace(
+      /(今年|明年|去年)(?:\s*的)?\s*(\d{1,2})\s*(?:月\s*(\d{1,2})\s*日|\/\s*(\d{1,2})(?![\d/.])(?!\s*(?:奈米|nm|%|倍|成|分)))/giu,
+      (all, relYear, rawMonth, rawDay1, rawDay2) => {
+        const month = parseIntStrict(rawMonth)
+        const day = parseIntStrict(rawDay1 ?? rawDay2 ?? '')
+        if (!isValidMonthDay(month, day)) return all
+        const relOffset = relYear === '明年' ? 1 : relYear === '去年' ? -1 : 0
+        return put(toIso(month, day, undefined, relOffset))
+      }
+    )
+    .replace(
       /(?<![\d/.])(\d{1,2})\s*(?:月\s*(\d{1,2})\s*日|\/\s*(\d{1,2})(?![\d/.])(?!\s*(?:奈米|nm|%|倍|成|分)))/giu,
       (all, rawMonth, rawDay1, rawDay2) => {
         const month = parseIntStrict(rawMonth)
@@ -326,6 +473,29 @@ export function readMeetingDate(title, { aliases, kind, toIso }) {
   scan(/(?<=^|h)DO[sF]*K/g, (_match, end) => !NOT_THE_MEETING.test(textAt(end)))
 
   return found.size === 1 ? [...found][0] : null
+}
+
+/**
+ * Single shared entry point for resolving a company's meeting date from title/detail
+ * anchored to `anchorDate` (Asia/Taipei). Used by both fresh collection and readback.
+ * @param {{ code: string, kind: MeetingKind, title: string, detail?: string, anchorDate: unknown }} params
+ * @returns {string | null}
+ */
+export function resolveMeetingDateForCompany({ code, kind, title, detail = '', anchorDate }) {
+  const normalizedCode = String(code || '')
+    .trim()
+    .toUpperCase()
+  const companyName = OFFICIAL_SECURITY_NAMES.get(normalizedCode) || ''
+  const aliases = companyAliases(companyName)
+  if (!aliases.length) return null
+  const toIso = makeMeetingDateToIso(anchorDate)
+  const cleanTitle = String(title || '').trim()
+  const cleanDetail = String(detail || '').trim()
+  return (
+    (cleanTitle ? readMeetingDate(cleanTitle, { aliases, kind, toIso }) : null) ||
+    (cleanDetail ? readMeetingDate(cleanDetail, { aliases, kind, toIso }) : null) ||
+    null
+  )
 }
 
 /**

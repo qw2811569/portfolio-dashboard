@@ -384,7 +384,7 @@ function buildChangeLookup(changes) {
 /**
  * Format omitted-row reasons for daily print summaries and group headers.
  *
- * @param {{ missingPriceCount?: number, missingQtyCount?: number } | null | undefined} counts
+ * @param {{ missingPriceCount?: number, missingQtyCount?: number, missingPrevCloseCount?: number, missingOtherCount?: number } | null | undefined} counts
  * @param {string} [prefix='少算 ']
  * @returns {string}
  */
@@ -397,10 +397,70 @@ export function formatPrintOmissionSuffix(counts, prefix = '少算 ') {
     typeof counts?.missingQtyCount === 'number' && counts.missingQtyCount > 0
       ? counts.missingQtyCount
       : 0
+  const missingPrevCloseCount =
+    typeof counts?.missingPrevCloseCount === 'number' && counts.missingPrevCloseCount > 0
+      ? counts.missingPrevCloseCount
+      : 0
+  const missingOtherCount =
+    typeof counts?.missingOtherCount === 'number' && counts.missingOtherCount > 0
+      ? counts.missingOtherCount
+      : 0
   const parts = []
   if (missingPriceCount > 0) parts.push(`${prefix}${missingPriceCount} 檔無報價`)
   if (missingQtyCount > 0) parts.push(`${prefix}${missingQtyCount} 檔股數讀不到`)
+  if (missingPrevCloseCount > 0) parts.push(`${missingPrevCloseCount} 檔缺前一天收盤，不算漲跌`)
+  if (missingOtherCount > 0) parts.push(`${prefix}${missingOtherCount} 檔缺今日損益`)
   return parts.length > 0 ? `（${parts.join('、')}）` : ''
+}
+
+/**
+ * Single canonical missing-data classification for a roll-call row.
+ * Returns null when today's move is present.
+ *
+ * @param {Record<string, any>} holding
+ * @param {Record<string, any> | null} change
+ * @param {boolean} invalidQty
+ * @param {number | null} changePct
+ * @param {number | null} todayPnl
+ * @returns {'missing-qty' | 'missing-price' | 'missing-prev-close' | 'other' | null}
+ */
+function resolveRollCallMissingReason(holding, change, invalidQty, changePct, todayPnl) {
+  if (invalidQty) return 'missing-qty'
+  const priceVal = toNullableNumber(holding?.price ?? holding?.dayQuote?.price)
+  const hasClose =
+    !isMissingPriceLike(holding) && hasDayQuote(holding) && priceVal != null && priceVal > 0
+  if (!hasClose) return 'missing-price'
+  if (todayPnl != null) return null
+  if (change && changePct == null) return 'missing-prev-close'
+  return 'other'
+}
+
+/**
+ * Count missing reasons strictly from each row's `missingReason` field.
+ *
+ * @param {Array<Record<string, any>> | null | undefined} rows
+ * @returns {{ missingPriceCount: number, missingQtyCount: number, missingPrevCloseCount: number, missingOtherCount: number }}
+ */
+function countRollCallMissingReasons(rows) {
+  let missingPriceCount = 0
+  let missingQtyCount = 0
+  let missingPrevCloseCount = 0
+  let missingOtherCount = 0
+  for (const row of safeArray(rows)) {
+    const reason =
+      row?.missingReason !== undefined
+        ? row.missingReason
+        : row?.invalidQty
+          ? 'missing-qty'
+          : toNullableNumber(row?.todayPnl) == null
+            ? 'missing-price'
+            : null
+    if (reason === 'missing-qty') missingQtyCount += 1
+    else if (reason === 'missing-price') missingPriceCount += 1
+    else if (reason === 'missing-prev-close') missingPrevCloseCount += 1
+    else if (reason === 'other') missingOtherCount += 1
+  }
+  return { missingPriceCount, missingQtyCount, missingPrevCloseCount, missingOtherCount }
 }
 
 /**
@@ -420,15 +480,25 @@ export function buildRollCallRows(holdings, changes) {
       const change = changeByCode.get(code) || null
       const industry = rollCallIndustry(holding, change)
       const invalidQty = isInvalidQtyLike(holding) || change?.integrityIssue === 'invalid-qty'
+      const changePct = toNullableNumber(change?.changePct)
+      const todayPnl = toNullableNumber(change?.todayPnl)
+      const missingReason = resolveRollCallMissingReason(
+        holding,
+        change,
+        invalidQty,
+        changePct,
+        todayPnl
+      )
       return {
         code,
         name: firstNonEmptyString([holding?.name, change?.name, code]),
         industry,
         industryGroup: rollCallIndustryGroup(industry),
-        changePct: toNullableNumber(change?.changePct),
-        todayPnl: toNullableNumber(change?.todayPnl),
+        changePct,
+        todayPnl,
         cumulativePnl: holdingCumulativePnl(holding),
         daysHeld: null,
+        missingReason,
         ...(invalidQty ? { invalidQty: true } : {}),
       }
     })
@@ -649,6 +719,7 @@ export function buildThemeSections(rollCallRows, dailyReport) {
       todayPnl: toNullableNumber(rawRow.todayPnl),
       cumulativePnl: toNullableNumber(rawRow.cumulativePnl),
       daysHeld: toNullableNumber(rawRow.daysHeld),
+      ...(rawRow.missingReason !== undefined ? { missingReason: rawRow.missingReason } : {}),
       ...(invalidQty ? { invalidQty: true } : {}),
     })
     byGroup.get(industryGroup)?.push(row)
@@ -664,20 +735,17 @@ export function buildThemeSections(rollCallRows, dailyReport) {
     if (holdings.length === 0) return null
     let pricedTodayCount = 0
     let groupContributionSum = 0
-    let missingPriceCount = 0
-    let missingQtyCount = 0
     for (const row of holdings) {
       const pnl = toNullableNumber(row?.todayPnl)
-      if (pnl == null) {
-        if (row?.invalidQty) missingQtyCount += 1
-        else missingPriceCount += 1
-        continue
-      }
+      if (pnl == null) continue
       pricedTodayCount += 1
       groupContributionSum += pnl
     }
+    const { missingPriceCount, missingQtyCount, missingPrevCloseCount, missingOtherCount } =
+      countRollCallMissingReasons(holdings)
     const groupContribution = pricedTodayCount > 0 ? groupContributionSum : null
-    const missingTodayPnlCount = missingPriceCount + missingQtyCount
+    const missingTodayPnlCount =
+      missingPriceCount + missingQtyCount + missingPrevCloseCount + missingOtherCount
     const groupReturnPct = computeThemeReturnPct(holdings)
     const llmNarrative = normalizeThemeNarrative(themeNarratives?.[group.id])
     return {
@@ -688,12 +756,16 @@ export function buildThemeSections(rollCallRows, dailyReport) {
       missingTodayPnlCount,
       ...(missingPriceCount > 0 ? { missingPriceCount } : {}),
       ...(missingQtyCount > 0 ? { missingQtyCount } : {}),
+      ...(missingPrevCloseCount > 0 ? { missingPrevCloseCount } : {}),
+      ...(missingOtherCount > 0 ? { missingOtherCount } : {}),
       groupReturnPct,
       narrative:
         llmNarrative ||
         composeThemeNarrative(group.title, holdings, groupContribution, groupReturnPct, {
           missingPriceCount,
           missingQtyCount,
+          missingPrevCloseCount,
+          missingOtherCount,
         }),
     }
   }).filter((section) => section !== null)
@@ -1155,35 +1227,14 @@ export function normalizeDailyPrintPayload(ctx) {
       : isUnpricedAggregate(holdingAggregate)
         ? null
         : (providedTotalVal ?? holdingAggregate.pricedValue)
-  const missingPriceCount =
-    isFixedReport || isPastLegacyArchive
-      ? safeArray(effectiveHoldings).filter(isMissingPriceLike).length
-      : holdingAggregate.missingPriceCount
-  const missingQtyCount =
-    isFixedReport || isPastLegacyArchive ? 0 : holdingAggregate.invalidQtyCount || 0
-  const changeByCode = new Map()
-  for (const c of safeChanges) {
-    const code = String(c?.code || '').trim()
-    if (code) changeByCode.set(code, c)
-  }
-  const computedMissingPrevCloseCount = safeArray(effectiveHoldings).filter((h) => {
-    const code = String(h?.code || '').trim()
-    if (!code) return false
-    const priceVal = toNullableNumber(h?.price ?? h?.dayQuote?.price)
-    const hasClose = !isMissingPriceLike(h) && priceVal != null && priceVal > 0
-    if (!hasClose) return false
-    const ch = changeByCode.get(code)
-    if (!ch) return false
-    const pctVal = toNullableNumber(ch.changePct)
-    return pctVal == null
-  }).length
-  const coverageMissingPrevClose =
-    isFixedReport &&
-    isFiniteNumber(r.dataCoverage?.quotedCount) &&
-    isFiniteNumber(r.dataCoverage?.todayCoveredCount)
-      ? Math.max(0, Number(r.dataCoverage.quotedCount) - Number(r.dataCoverage.todayCoveredCount))
-      : 0
-  const missingPrevCloseCount = Math.max(computedMissingPrevCloseCount, coverageMissingPrevClose)
+  const rollCallRows = buildRollCallRows(effectiveHoldings, r.changes).map((row) =>
+    isFixedReport ? { ...row, cumulativePnl: null } : row
+  )
+  const rollCallCounts = countRollCallMissingReasons(rollCallRows)
+  const missingPriceCount = rollCallCounts.missingPriceCount
+  const missingQtyCount = rollCallCounts.missingQtyCount
+  const missingPrevCloseCount = rollCallCounts.missingPrevCloseCount
+  const missingOtherCount = rollCallCounts.missingOtherCount
   const fixedHasPartialQuotes =
     isFixedReport &&
     (missingPriceCount > 0 ||
@@ -1235,9 +1286,6 @@ export function normalizeDailyPrintPayload(ctx) {
   const hasValidMarketValue = totalVal != null && Number.isFinite(totalVal) && totalVal > 0
   const hideWeights = !hasValidMarketValue || hasPartialQuotes
   const enrichedChanges = enrichChangeRows(safeChanges, effectiveHoldings, totalVal, hideWeights)
-  const rollCallRows = buildRollCallRows(effectiveHoldings, r.changes).map((row) =>
-    isFixedReport ? { ...row, cumulativePnl: null } : row
-  )
   const fixedSummary =
     isFixedReport && !isCompressed
       ? String(r.summary || '').trim() || summarizeFixedMarketNote(r.fixedMarketNote).summary
@@ -1302,6 +1350,7 @@ export function normalizeDailyPrintPayload(ctx) {
     missingPriceCount,
     missingQtyCount,
     missingPrevCloseCount,
+    missingOtherCount,
     portfolioReturnPct,
     analysisStage: String(r.analysisStage || ''),
     analysisStageLabel: isCompressed ? '' : String(r.analysisStageLabel || ''),

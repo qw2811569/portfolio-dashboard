@@ -357,18 +357,57 @@
     for (var j = 0; j < 4; j += 1) setAllText('hpi-disclosure-' + j, '')
   }
 
+  function countMissingReasons(rows) {
+    var missingPriceCount = 0
+    var missingQtyCount = 0
+    var missingPrevCloseCount = 0
+    var missingOtherCount = 0
+    var list = Array.isArray(rows) ? rows : []
+    for (var i = 0; i < list.length; i += 1) {
+      var row = list[i]
+      var reason =
+        row && row.missingReason !== undefined
+          ? row.missingReason
+          : row && row.invalidQty
+            ? 'missing-qty'
+            : toRollCallNumber(row && row.todayPnl) == null
+              ? 'missing-price'
+              : null
+      if (reason === 'missing-qty') missingQtyCount += 1
+      else if (reason === 'missing-price') missingPriceCount += 1
+      else if (reason === 'missing-prev-close') missingPrevCloseCount += 1
+      else if (reason === 'other') missingOtherCount += 1
+    }
+    return {
+      missingPriceCount: missingPriceCount,
+      missingQtyCount: missingQtyCount,
+      missingPrevCloseCount: missingPrevCloseCount,
+      missingOtherCount: missingOtherCount,
+    }
+  }
+
   function formatOmissionSuffix(payload, prefix) {
     var missingPriceCount =
-      typeof payload.missingPriceCount === 'number' && payload.missingPriceCount > 0
+      typeof payload?.missingPriceCount === 'number' && payload.missingPriceCount > 0
         ? payload.missingPriceCount
         : 0
     var missingQtyCount =
-      typeof payload.missingQtyCount === 'number' && payload.missingQtyCount > 0
+      typeof payload?.missingQtyCount === 'number' && payload.missingQtyCount > 0
         ? payload.missingQtyCount
+        : 0
+    var missingPrevCloseCount =
+      typeof payload?.missingPrevCloseCount === 'number' && payload.missingPrevCloseCount > 0
+        ? payload.missingPrevCloseCount
+        : 0
+    var missingOtherCount =
+      typeof payload?.missingOtherCount === 'number' && payload.missingOtherCount > 0
+        ? payload.missingOtherCount
         : 0
     var parts = []
     if (missingPriceCount > 0) parts.push(prefix + missingPriceCount + ' 檔無報價')
     if (missingQtyCount > 0) parts.push(prefix + missingQtyCount + ' 檔股數讀不到')
+    if (missingPrevCloseCount > 0) parts.push(missingPrevCloseCount + ' 檔缺前一天收盤，不算漲跌')
+    if (missingOtherCount > 0) parts.push(prefix + missingOtherCount + ' 檔缺今日損益')
     return parts.length > 0 ? '（' + parts.join('、') + '）' : ''
   }
 
@@ -384,23 +423,7 @@
       ' 跌 ' +
       (summary.flatCount || 0) +
       ' 持平'
-    var missingPriceCount =
-      typeof payload.missingPriceCount === 'number' && payload.missingPriceCount > 0
-        ? payload.missingPriceCount
-        : 0
-    var missingQtyCount =
-      typeof payload.missingQtyCount === 'number' && payload.missingQtyCount > 0
-        ? payload.missingQtyCount
-        : 0
-    var missingPrevCloseCount =
-      typeof payload.missingPrevCloseCount === 'number' && payload.missingPrevCloseCount > 0
-        ? payload.missingPrevCloseCount
-        : 0
-    var notes = []
-    if (missingPriceCount > 0) notes.push('少算 ' + missingPriceCount + ' 檔無報價')
-    if (missingQtyCount > 0) notes.push('少算 ' + missingQtyCount + ' 檔股數讀不到')
-    if (missingPrevCloseCount > 0) notes.push(missingPrevCloseCount + ' 檔缺前一天收盤，不算漲跌')
-    return notes.length > 0 ? base + '（' + notes.join('、') + '）' : base
+    return base + formatOmissionSuffix(payload, '少算 ')
   }
 
   function applyKpiValueFit(bindKey, text) {
@@ -710,12 +733,15 @@
     totals.className = 'theme-totals-strip'
     var groupOmission = ''
     if (section && toRollCallNumber(section.groupContribution) != null) {
+      var hasExplicitReasons =
+        Array.isArray(section.holdings) &&
+        section.holdings.some(function (h) {
+          return h && h.missingReason !== undefined
+        })
+      var sectionCounts = hasExplicitReasons ? countMissingReasons(section.holdings) : section
+      groupOmission = formatOmissionSuffix(sectionCounts, '少算 ')
       if (
-        (typeof section.missingPriceCount === 'number' && section.missingPriceCount > 0) ||
-        (typeof section.missingQtyCount === 'number' && section.missingQtyCount > 0)
-      ) {
-        groupOmission = formatOmissionSuffix(section, '少算 ')
-      } else if (
+        !groupOmission &&
         typeof section.missingTodayPnlCount === 'number' &&
         section.missingTodayPnlCount > 0
       ) {
@@ -983,6 +1009,7 @@
           todayPnl: toRollCallNumber(row?.todayPnl),
           cumulativePnl: toRollCallNumber(row?.cumulativePnl),
           daysHeld: toRollCallNumber(row?.daysHeld),
+          missingReason: row?.missingReason,
           invalidQty: Boolean(row?.invalidQty),
         }
       })
@@ -1005,26 +1032,28 @@
       var groupRows = byGroup.get(group.key) || []
       var pricedCount = 0
       var todayTotalSum = 0
-      var missingPriceCount = 0
-      var missingQtyCount = 0
       groupRows.forEach(function (row) {
         var pnl = toRollCallNumber(row.todayPnl)
-        if (pnl == null) {
-          if (row.invalidQty) missingQtyCount += 1
-          else missingPriceCount += 1
-          return
-        }
+        if (pnl == null) return
         pricedCount += 1
         todayTotalSum += pnl
       })
+      var counts = countMissingReasons(groupRows)
+      var totalMissing =
+        counts.missingPriceCount +
+        counts.missingQtyCount +
+        counts.missingPrevCloseCount +
+        counts.missingOtherCount
       return {
         key: group.key,
         label: group.label,
         rows: groupRows,
         todayTotal: pricedCount > 0 ? todayTotalSum : null,
-        missingTodayPnlCount: missingPriceCount + missingQtyCount,
-        missingPriceCount: missingPriceCount,
-        missingQtyCount: missingQtyCount,
+        missingTodayPnlCount: totalMissing,
+        missingPriceCount: counts.missingPriceCount,
+        missingQtyCount: counts.missingQtyCount,
+        missingPrevCloseCount: counts.missingPrevCloseCount,
+        missingOtherCount: counts.missingOtherCount,
       }
     }).filter(function (entry) {
       return entry.rows.length > 0
@@ -1160,9 +1189,7 @@
       sum.appendChild(strong)
       if (entry.todayTotal != null && entry.missingTodayPnlCount > 0) {
         var rollCallOmission =
-          entry.missingPriceCount > 0 || entry.missingQtyCount > 0
-            ? formatOmissionSuffix(entry, '少算 ')
-            : '（少算 ' + entry.missingTodayPnlCount + ' 檔）'
+          formatOmissionSuffix(entry, '少算 ') || '（少算 ' + entry.missingTodayPnlCount + ' 檔）'
         sum.appendChild(document.createTextNode(rollCallOmission))
       }
       header.appendChild(sum)

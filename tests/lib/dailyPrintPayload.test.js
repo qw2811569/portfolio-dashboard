@@ -2034,7 +2034,7 @@ describe('PD-80 TDD · payload honesty (P-T3, P-T4, STOCK_META, laggard, popup-b
     expect(legacyPartial.changes.every((row) => row.weightPct === null)).toBe(true)
   })
 
-  it('M3: distinguishes missingPriceCount from missingPrevCloseCount when close exists without prior close', () => {
+  it('M3: classifies each rollCallRow missingReason consistently across payload counts, themes, and ignores quotedCount-todayCoveredCount subtraction', () => {
     const payload = normalizeDailyPrintPayload({
       dailyReport: {
         id: 'm3-missing-prev-close',
@@ -2043,8 +2043,8 @@ describe('PD-80 TDD · payload honesty (P-T3, P-T4, STOCK_META, laggard, popup-b
         reportFormat: 'fixed',
         analysisStage: 't1-confirmed',
         changes: [
-          { code: '2330', name: '台積電', qty: 1000, price: 1000, changePct: 1, todayPnl: 10000 },
-          { code: '2317', name: '鴻海', qty: 1000, price: 185, changePct: null, todayPnl: null },
+          { code: '3017', name: '奇鋐', qty: 1000, price: 600, changePct: 3.45, todayPnl: 8000 },
+          { code: '2308', name: '台達電', qty: 1000, price: 420, changePct: null, todayPnl: null },
         ],
         fixedMarketNote: {
           schemaVersion: 1,
@@ -2056,8 +2056,8 @@ describe('PD-80 TDD · payload honesty (P-T3, P-T4, STOCK_META, laggard, popup-b
               type: 'stats',
               coverage: '2/2 檔有報價',
               items: [
-                { key: 'marketValue', rawValue: 1185000, note: '2/2 檔有報價' },
-                { key: 'dayPnl', rawValue: 10000, rawPct: 0.85 },
+                { key: 'marketValue', rawValue: 1020000, note: '2/2 檔有報價' },
+                { key: 'dayPnl', rawValue: 8000, rawPct: 0.79 },
               ],
             },
           ],
@@ -2066,6 +2066,74 @@ describe('PD-80 TDD · payload honesty (P-T3, P-T4, STOCK_META, laggard, popup-b
     })
     expect(payload.missingPriceCount).toBe(0)
     expect(payload.missingPrevCloseCount).toBe(1)
+    const row2308 = payload.rollCallRows.find((r) => r.code === '2308')
+    const row3017 = payload.rollCallRows.find((r) => r.code === '3017')
+    expect(row2308.missingReason).toBe('missing-prev-close')
+    expect(row3017.missingReason).toBeNull()
+    expect(payload.themeSections[0].missingPrevCloseCount).toBe(1)
+    expect(payload.themeSections[0].missingPriceCount).toBeUndefined()
+    expect(payload.themeSections[0].narrative).toContain('缺前一天收盤')
+    expect(payload.themeSections[0].narrative).not.toContain('無報價')
+
+    // Missing price only
+    const missingPriceOnly = normalizeDailyPrintPayload({
+      dailyReport: {
+        id: 'm3-missing-price',
+        date: '2026/12/18',
+        marketDate: '2026-12-18',
+        reportFormat: 'fixed',
+        analysisStage: 't1-confirmed',
+        changes: [
+          { code: '3017', name: '奇鋐', qty: 1000, price: 600, changePct: 2, todayPnl: 4000 },
+          { code: '2308', name: '台達電', qty: 1000, price: null, changePct: null, todayPnl: null },
+        ],
+      },
+    })
+    expect(missingPriceOnly.missingPriceCount).toBe(1)
+    expect(missingPriceOnly.missingPrevCloseCount).toBe(0)
+    expect(missingPriceOnly.rollCallRows.find((r) => r.code === '2308').missingReason).toBe(
+      'missing-price'
+    )
+    expect(missingPriceOnly.themeSections[0].narrative).toContain('無報價')
+    expect(missingPriceOnly.themeSections[0].narrative).not.toContain('缺前一天收盤')
+
+    // Both missing price AND missing prev close in same industry
+    const both = normalizeDailyPrintPayload({
+      dailyReport: {
+        id: 'm3-both',
+        date: '2026/12/18',
+        marketDate: '2026-12-18',
+        reportFormat: 'fixed',
+        analysisStage: 't1-confirmed',
+        changes: [
+          { code: '3017', name: '奇鋐', qty: 1000, price: 600, changePct: 2, todayPnl: 4000 },
+          { code: '2308', name: '台達電', qty: 1000, price: 420, changePct: null, todayPnl: null },
+          { code: '2313', name: '華通', qty: 1000, price: 0, changePct: null, todayPnl: null },
+        ],
+      },
+    })
+    expect(both.missingPriceCount).toBe(1)
+    expect(both.missingPrevCloseCount).toBe(1)
+    const semi = both.themeSections.find((s) => s.id === 'semi_downstream')
+    expect(semi.narrative).toContain('1 檔無報價')
+    expect(semi.narrative).toContain('1 檔缺前一天收盤')
+
+    // dataCoverage subtraction quotedCount - todayCoveredCount must NOT fabricate missingPrevCloseCount
+    const noSub = normalizeDailyPrintPayload({
+      dailyReport: {
+        id: 'm3-no-subtraction',
+        date: '2026/12/18',
+        marketDate: '2026-12-18',
+        reportFormat: 'fixed',
+        analysisStage: 't1-confirmed',
+        dataCoverage: { totalCount: 2, quotedCount: 2, todayCoveredCount: 1 },
+        changes: [
+          { code: '3017', name: '奇鋐', qty: 1000, price: 600, changePct: 2, todayPnl: 4000 },
+          { code: '2308', name: '台達電', qty: 1000, price: 420, changePct: 1, todayPnl: 4200 },
+        ],
+      },
+    })
+    expect(noSub.missingPrevCloseCount).toBe(0)
   })
 
   it('M4: scrubs PRIVATE_SENTINEL from entire compressed payload and strips arbitrary query params from returnUrl for all portfolios', () => {

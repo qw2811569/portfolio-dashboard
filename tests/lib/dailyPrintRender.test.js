@@ -1555,6 +1555,155 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
     }
   })
 
+  it('M3 (R3): P2, P3, P6, and P7 report identical missingReason copy (missing-prev-close vs missing-price vs both)', () => {
+    const scenarios = [
+      {
+        name: 'prev close only',
+        rollCallRows: [
+          {
+            code: '3017',
+            name: '奇鋐',
+            industry: '散熱',
+            industryGroup: 'semi_downstream',
+            changePct: 3.45,
+            todayPnl: 8000,
+            missingReason: null,
+          },
+          {
+            code: '2308',
+            name: '台達電',
+            industry: '散熱',
+            industryGroup: 'semi_downstream',
+            changePct: null,
+            todayPnl: null,
+            missingReason: 'missing-prev-close',
+          },
+        ],
+        missingPriceCount: 0,
+        missingPrevCloseCount: 1,
+        missingQtyCount: 0,
+        missingOtherCount: 0,
+        changeSummary: { positiveCount: 1, negativeCount: 0, flatCount: 0, alertCount: 1 },
+        expectContains: '1 檔缺前一天收盤，不算漲跌',
+        forbid: ['無報價'],
+      },
+      {
+        name: 'missing price only',
+        rollCallRows: [
+          {
+            code: '3017',
+            name: '奇鋐',
+            industry: '散熱',
+            industryGroup: 'semi_downstream',
+            changePct: 2,
+            todayPnl: 4000,
+            missingReason: null,
+          },
+          {
+            code: '2308',
+            name: '台達電',
+            industry: '散熱',
+            industryGroup: 'semi_downstream',
+            changePct: null,
+            todayPnl: null,
+            missingReason: 'missing-price',
+          },
+        ],
+        missingPriceCount: 1,
+        missingPrevCloseCount: 0,
+        missingQtyCount: 0,
+        missingOtherCount: 0,
+        changeSummary: { positiveCount: 1, negativeCount: 0, flatCount: 0, alertCount: 0 },
+        expectContains: '少算 1 檔無報價',
+        forbid: ['缺前一天收盤'],
+      },
+      {
+        name: 'both missing price and missing prev close',
+        rollCallRows: [
+          {
+            code: '3017',
+            name: '奇鋐',
+            industry: '散熱',
+            industryGroup: 'semi_downstream',
+            changePct: 2,
+            todayPnl: 4000,
+            missingReason: null,
+          },
+          {
+            code: '2308',
+            name: '台達電',
+            industry: '散熱',
+            industryGroup: 'semi_downstream',
+            changePct: null,
+            todayPnl: null,
+            missingReason: 'missing-prev-close',
+          },
+          {
+            code: '2317',
+            name: '鴻海',
+            industry: '散熱',
+            industryGroup: 'semi_downstream',
+            changePct: null,
+            todayPnl: null,
+            missingReason: 'missing-price',
+          },
+        ],
+        missingPriceCount: 1,
+        missingPrevCloseCount: 1,
+        missingQtyCount: 0,
+        missingOtherCount: 0,
+        changeSummary: { positiveCount: 1, negativeCount: 0, flatCount: 0, alertCount: 0 },
+        expectContains: '少算 1 檔無報價、1 檔缺前一天收盤，不算漲跌',
+        forbid: [],
+      },
+    ]
+
+    for (const sc of scenarios) {
+      seedDomWithThemes()
+      renderDailyPrint({
+        ...SAMPLE_PAYLOAD,
+        reportFormat: 'fixed',
+        holdingsCount: sc.rollCallRows.length,
+        missingPriceCount: sc.missingPriceCount,
+        missingPrevCloseCount: sc.missingPrevCloseCount,
+        missingQtyCount: sc.missingQtyCount,
+        missingOtherCount: sc.missingOtherCount,
+        changeSummary: sc.changeSummary,
+        rollCallRows: sc.rollCallRows,
+        themeSections: [
+          makeThemeSection('semi_downstream', '半導體下游', {
+            holdings: sc.rollCallRows,
+            groupContribution: 8000,
+            missingTodayPnlCount: sc.missingPriceCount + sc.missingPrevCloseCount,
+            missingPriceCount: sc.missingPriceCount,
+            missingPrevCloseCount: sc.missingPrevCloseCount,
+            missingQtyCount: sc.missingQtyCount,
+            missingOtherCount: sc.missingOtherCount,
+            narrative: '群測試敘事。',
+          }),
+        ],
+      })
+      const p2 = document.querySelector('[data-print-bind="kpi-total-val-sub"]').textContent
+      const p3Strip = document
+        .querySelectorAll('[data-print-list="theme-section"]')[0]
+        .querySelector('.theme-totals-strip').textContent
+      const p6 = document.querySelector('[data-print-bind="stat-change-counts"]').textContent
+      const p7Header = document.querySelector(
+        '[data-print-list="roll-call-rows"] .industry-header'
+      ).textContent
+      expect(p2, `${sc.name} P2`).toContain(sc.expectContains)
+      expect(p3Strip, `${sc.name} P3`).toContain(sc.expectContains)
+      expect(p6, `${sc.name} P6`).toContain(sc.expectContains)
+      expect(p7Header, `${sc.name} P7`).toContain(sc.expectContains)
+      for (const word of sc.forbid) {
+        expect(p2, `${sc.name} P2 forbids ${word}`).not.toContain(word)
+        expect(p3Strip, `${sc.name} P3 forbids ${word}`).not.toContain(word)
+        expect(p6, `${sc.name} P6 forbids ${word}`).not.toContain(word)
+        expect(p7Header, `${sc.name} P7 forbids ${word}`).not.toContain(word)
+      }
+    }
+  })
+
   it('M4: sanitizes returnUrl and referrer fallback and keeps compressed DOM free of PRIVATE_SENTINEL', () => {
     const SENTINEL = 'PRIVATE_SENTINEL'
     const originalReferrer = Object.getOwnPropertyDescriptor(document, 'referrer')

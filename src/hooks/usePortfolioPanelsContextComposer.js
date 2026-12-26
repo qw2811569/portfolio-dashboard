@@ -163,6 +163,7 @@ export function usePortfolioPanelsContextComposer({
   todayMarketClock = null,
   todayTradingDay = null,
   holdingsPriceIndexState = null,
+  exRightsState = null,
   analysisHistory,
   analysisHistoryStatus = null,
   analyzing,
@@ -720,6 +721,7 @@ export function usePortfolioPanelsContextComposer({
         marketSnapshot,
         portfolioFloatPct,
         holdingsPriceIndexState,
+        exRightsState,
       },
       holdings: {
         portfolioReadings,
@@ -760,6 +762,8 @@ export function usePortfolioPanelsContextComposer({
         reportRefreshMeta,
         marketPriceSync,
         refreshing,
+        tradeLog,
+        exRightsState,
       },
       holdingsTable: {
         holdings: dayQuoteHoldings,
@@ -1058,6 +1062,7 @@ export function usePortfolioPanelsContextComposer({
       portfolioFloatPct,
       portfolioFloatIsIntraday,
       holdingsPriceIndexState,
+      exRightsState,
     ]
   )
 

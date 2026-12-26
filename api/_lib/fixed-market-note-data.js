@@ -33,6 +33,7 @@ import { buildFixedCalendarEvents } from '../../src/lib/calendarFixedEvents.js'
 import { formatTaipeiDate, normalizeTradingDayKey } from '../../src/lib/datetime.js'
 import { countTradingDaysBetween, resolveLastTradingDayKey } from '../../src/lib/market.js'
 import { isInvalidQtyLike } from '../../src/lib/holdingDisplayMetrics.js'
+import { ETF_CODE_RE } from '../../src/lib/instrumentTypes.js'
 import { parseFormattedNumber, toNullableNumber } from '../../src/lib/numericUtils.js'
 
 /**
@@ -47,7 +48,6 @@ const DEFAULT_EVENT_RANGE_DAYS = 5
 const HOLDINGS_BACKUP_SCAN_LIMIT = 200
 const WARRANT_TYPE_RE = /權證|warrant/i
 const ETF_TYPE_RE = /\betf\b|指數型基金/iu
-const ETF_CODE_RE = /^00\d{2,4}[A-Z]?$/iu
 
 /**
  * @param {string} dateKey YYYY-MM-DD
@@ -415,7 +415,7 @@ async function readScopedNonOwnerHoldings(meta) {
  * @param {typeof MORNING_NOTE_PORTFOLIOS[keyof typeof MORNING_NOTE_PORTFOLIOS]} meta
  * @returns {Promise<{ status: 'ok' | 'missing' | 'unreadable', holdings: Array<Record<string, any>>, source: string, lastChangedDate: string | null, lastChangedExact: boolean, readError?: Error | null }>}
  */
-async function loadHoldingsForPortfolio(meta) {
+export async function loadHoldingsForPortfolio(meta) {
   if (meta.policyId === MORNING_NOTE_PORTFOLIOS.me.policyId) {
     let raw = null
     try {

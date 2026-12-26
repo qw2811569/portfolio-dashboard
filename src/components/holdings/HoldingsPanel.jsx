@@ -235,6 +235,7 @@ export function HoldingsPanel({
   completionData = null,
   completionFocusIntent = null,
   onOpenCompletionDetail = null,
+  exRightsView = null,
   children,
 }) {
   const selected = confirmedMetricField(portfolioReadings, activePortfolioId, 'holdings')
@@ -642,6 +643,21 @@ export function HoldingsPanel({
                   : `不含 ${invalidQtyCount} 檔股數讀不到`
               )
             : null,
+          ...(exRightsView
+            ? (isTodayMode(metricMode) ? exRightsView.todayLines : exRightsView.cumulativeLines).map(
+                (line, idx) =>
+                  h(
+                    'div',
+                    {
+                      key: `ex-rights-${idx}`,
+                      'data-testid': 'holdings-ex-rights-note',
+                      className: 'text-xs',
+                      style: { color: C.textMute },
+                    },
+                    line
+                  )
+              )
+            : []),
           !isCanonicalCaptureMode &&
             (priceSyncFailureNotice || trackedSyncBadge || canRefreshPrices) &&
             h(

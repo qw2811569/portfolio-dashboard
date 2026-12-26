@@ -889,6 +889,8 @@ function HoldingEditorialExpandedDetails({
  *   detailButtonRef?: any,
  *   rowIndex?: number,
  *   priceHistory?: any[],
+ *   metric?: any,
+ *   exRightsBadge?: string,
  * }} props
  */
 export function HoldingRow({
@@ -909,6 +911,7 @@ export function HoldingRow({
   rowIndex = 0,
   priceHistory = [],
   metric = null,
+  exRightsBadge = '',
 }) {
   const isCompact = useIsMobile('(max-width: 640px)')
   const isCanonicalCaptureMode = readCanonicalCaptureModeFromWindow()
@@ -1124,6 +1127,16 @@ export function HoldingRow({
                   },
                 },
                 signalTag
+              ),
+            exRightsBadge &&
+              h(
+                'span',
+                {
+                  className: 'text-xs',
+                  'data-testid': `holding-ex-rights-badge-${holding.code}`,
+                  style: { color: C.textMute, whiteSpace: 'nowrap', flexShrink: 0 },
+                },
+                exRightsBadge
               )
           ),
           h(
@@ -1463,6 +1476,7 @@ export function resolveDefaultExpandedCode(sortedHoldings = []) {
  *   readOnly?: boolean,
  *   onAddHoldings?: ((holdings: any[]) => void) | null,
  *   registerDetailTriggerRef?: (code: string) => (node: any) => void,
+ *   exRightsView?: any,
  * }} props
  */
 export function HoldingsTable({
@@ -1485,6 +1499,7 @@ export function HoldingsTable({
   portfolioId: _portfolioId = 'me',
   portfolioTotalValue = 0,
   hasUnquotedHoldings = undefined,
+  exRightsView = null,
   allQuotesStale = false,
   viewMode = 'retail',
   readOnly = false,
@@ -1736,6 +1751,7 @@ export function HoldingsTable({
         rowIndex: index,
         priceHistory: getHoldingSparklineHistory(holding, remotePriceHistoryByCode),
         metric: getRowMetric(holding),
+        exRightsBadge: exRightsView?.rowBadgeByCode?.get(String(holding.code || '').trim()) || '',
       })
 
     return h(
@@ -1838,6 +1854,7 @@ export function HoldingsTable({
               rowIndex: index,
               priceHistory: getHoldingSparklineHistory(holding, remotePriceHistoryByCode),
               metric: getRowMetric(holding),
+              exRightsBadge: exRightsView?.rowBadgeByCode?.get(String(holding.code || '').trim()) || '',
             })
           )
         : h(HoldingsAggregateOnlyPanel, { holdings: sorted, dailyReport, metricMode })

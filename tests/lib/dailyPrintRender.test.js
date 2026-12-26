@@ -1706,4 +1706,36 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
     expect(themeMeta.textContent).toBe('今日 +4.20%')
     expect(themeMeta.textContent).not.toContain('累積')
   })
+
+  it('V4: omits empty days column on fixed-format P7 rows and collapse row', () => {
+    seedDomWithThemes()
+    const rows = Array.from({ length: 22 }, (_, i) => ({
+      code: String(2300 + i),
+      name: `測試股${i}`,
+      industry: '半導體',
+      industryGroup: 'ai_semi',
+      changePct: 1.5,
+      todayPnl: 1500,
+      cumulativePnl: null,
+      daysHeld: null,
+    }))
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      reportFormat: 'fixed',
+      rollCallRows: rows,
+    })
+    const rollCall = document.querySelector('[data-print-list="roll-call-rows"]')
+    expect(rollCall.classList.contains('is-no-cum')).toBe(true)
+    expect(rollCall.classList.contains('is-no-days')).toBe(true)
+    expect(rollCall.querySelectorAll('.cum')).toHaveLength(0)
+    expect(rollCall.querySelectorAll('.days')).toHaveLength(0)
+    const dataRows = rollCall.querySelectorAll('.industry-row:not(.is-collapsed)')
+    expect(dataRows.length).toBeGreaterThan(0)
+    dataRows.forEach((row) => {
+      expect(row.textContent).not.toContain('—')
+    })
+    const collapseRow = rollCall.querySelector('.industry-row.is-collapsed')
+    expect(collapseRow).not.toBeNull()
+    expect(collapseRow.querySelectorAll('.days')).toHaveLength(0)
+  })
 })

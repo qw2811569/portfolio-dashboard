@@ -511,6 +511,12 @@ describe('public/daily-report-print.html · v2 handoff §3.6.A skeleton', () => 
     expect(html).not.toMatch(/style="color:\s*var\(--cta\);"[^>]*data-print-bind="stat-portfolio-return"/)
   })
 
+  it('V4: defines 4-column grid layout when both cum and days columns are omitted', () => {
+    expect(html).toMatch(
+      /\.is-no-cum\.is-no-days\s+\.industry-row\s*\{[^}]*grid-template-columns:\s*44px minmax\(0, 1fr\) 64px 84px/
+    )
+  })
+
   describe('§3.6.E2 layout safety (Codex R0 / E1 VM verify push-back)', () => {
     it('locks the .ph header so left date + right page-num never shrink and the middle slot has ellipsis fallback', () => {
       // Anchor the outer slots so a long industry name in `.mid` cannot

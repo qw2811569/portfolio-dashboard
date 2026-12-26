@@ -1059,7 +1059,7 @@
     return visible
   }
 
-  function appendRollCallDataRow(group, data, omitCum) {
+  function appendRollCallDataRow(group, data, omitCum, omitDays) {
     var row = document.createElement('div')
     row.className = 'industry-row'
     var code = document.createElement('span')
@@ -1075,10 +1075,6 @@
     var contri = document.createElement('span')
     contri.className = toneClass('contri', data.todayPnl)
     contri.textContent = fmtRollCallMoney(data.todayPnl)
-    var days = document.createElement('span')
-    days.className = 'days'
-    days.textContent =
-      data.daysHeld == null ? ROLL_CALL_PLACEHOLDER : Math.max(0, Math.round(data.daysHeld)) + 'd'
     row.appendChild(code)
     row.appendChild(name)
     row.appendChild(pct)
@@ -1089,11 +1085,17 @@
       cumulative.textContent = fmtRollCallMoney(data.cumulativePnl)
       row.appendChild(cumulative)
     }
-    row.appendChild(days)
+    if (!omitDays) {
+      var days = document.createElement('span')
+      days.className = 'days'
+      days.textContent =
+        data.daysHeld == null ? ROLL_CALL_PLACEHOLDER : Math.max(0, Math.round(data.daysHeld)) + 'd'
+      row.appendChild(days)
+    }
     group.appendChild(row)
   }
 
-  function appendRollCallCollapseRow(group, hiddenCount, omitCum) {
+  function appendRollCallCollapseRow(group, hiddenCount, omitCum, omitDays) {
     var row = document.createElement('div')
     row.className = 'industry-row is-collapsed'
     var cells = [
@@ -1103,7 +1105,7 @@
       { className: 'contri', text: ROLL_CALL_PLACEHOLDER },
     ]
     if (!omitCum) cells.push({ className: 'cum', text: ROLL_CALL_PLACEHOLDER })
-    cells.push({ className: 'days', text: ROLL_CALL_PLACEHOLDER })
+    if (!omitDays) cells.push({ className: 'days', text: ROLL_CALL_PLACEHOLDER })
     cells.forEach(function (cell) {
       var span = document.createElement('span')
       span.className = cell.className
@@ -1117,7 +1119,9 @@
     var container = document.querySelector('[data-print-list="roll-call-rows"]')
     if (!container) return
     var omitCum = Boolean(payload && payload.reportFormat === 'fixed')
+    var omitDays = omitCum
     container.classList.toggle('is-no-cum', omitCum)
+    container.classList.toggle('is-no-days', omitDays)
     var rows = normalizeRollCallRows(payload)
     container.innerHTML = '' // safe: we are about to write trusted, normalized text
     if (rows.length === 0) {
@@ -1158,8 +1162,9 @@
       group.appendChild(header)
 
       displayRollCallRows(entry.rows, shouldCapRows).forEach(function (item) {
-        if (item.kind === 'collapse') appendRollCallCollapseRow(group, item.hiddenCount, omitCum)
-        else appendRollCallDataRow(group, item.row, omitCum)
+        if (item.kind === 'collapse')
+          appendRollCallCollapseRow(group, item.hiddenCount, omitCum, omitDays)
+        else appendRollCallDataRow(group, item.row, omitCum, omitDays)
       })
       container.appendChild(group)
     })

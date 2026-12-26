@@ -39,26 +39,28 @@
   }
 
   function fmtMoney(n) {
-    if (n == null || isNaN(Number(n))) return '--'
-    return Number(Math.round(n)).toLocaleString()
+    var num = toRollCallNumber(n)
+    if (num == null) return '--'
+    return Number(Math.round(num)).toLocaleString()
   }
 
   function fmtSignedMoney(n) {
-    if (n == null || isNaN(Number(n))) return '--'
-    var num = Number(Math.round(n))
-    return (num >= 0 ? '+' : '') + num.toLocaleString()
+    var num = toRollCallNumber(n)
+    if (num == null) return '--'
+    var rounded = Number(Math.round(num))
+    return (rounded >= 0 ? '+' : '') + rounded.toLocaleString()
   }
 
   function fmtSignedPct(n, digits) {
-    if (n == null || isNaN(Number(n))) return '--'
-    var num = Number(n)
+    var num = toRollCallNumber(n)
+    if (num == null) return '--'
     var fixed = num.toFixed(typeof digits === 'number' ? digits : 2)
     return (num >= 0 ? '+' : '') + fixed + '%'
   }
 
   function fmtPct(n, digits) {
-    if (n == null || isNaN(Number(n))) return '--'
-    var num = Number(n)
+    var num = toRollCallNumber(n)
+    if (num == null) return '--'
     return num.toFixed(typeof digits === 'number' ? digits : 0) + '%'
   }
 
@@ -304,9 +306,11 @@
   }
 
   function fmtSignedPp(value, fractionDigits) {
-    var fixed = Math.abs(value).toFixed(fractionDigits)
-    if (value > 0) return '+' + fixed + 'pp'
-    if (value < 0) return '-' + fixed + 'pp'
+    var num = toRollCallNumber(value)
+    if (num == null) return '--'
+    var fixed = Math.abs(num).toFixed(fractionDigits)
+    if (num > 0) return '+' + fixed + 'pp'
+    if (num < 0) return '-' + fixed + 'pp'
     return '+0.' + new Array(fractionDigits + 1).join('0') + 'pp'
   }
 
@@ -458,17 +462,23 @@
       // Codex §3.6.B C2 R1 #4 — when the portfolio's net P&L is 0, or the single
       // contributor exceeds 100% of the net move or has the opposite sign, omit the
       // meaningless "占今日 N%" share (it would print values like 10000%).
-      var totalPnl = payload.totalTodayPnl
-      var totalAbs = Math.abs(totalPnl)
-      var topPnl = top.todayPnl
-      var sameSign = (totalPnl > 0 && topPnl > 0) || (totalPnl < 0 && topPnl < 0)
-      var contribPct = totalAbs > 0 ? Math.round((Math.abs(topPnl) / totalAbs) * 100) : null
-      if (totalAbs > 0 && sameSign && contribPct <= 100) {
+      var totalPnl = toRollCallNumber(payload.totalTodayPnl)
+      var totalAbs = totalPnl != null ? Math.abs(totalPnl) : null
+      var topPnl = toRollCallNumber(top.todayPnl)
+      var sameSign =
+        totalPnl != null &&
+        topPnl != null &&
+        ((totalPnl > 0 && topPnl > 0) || (totalPnl < 0 && topPnl < 0))
+      var contribPct =
+        totalAbs != null && totalAbs > 0 && topPnl != null
+          ? Math.round((Math.abs(topPnl) / totalAbs) * 100)
+          : null
+      if (totalAbs != null && totalAbs > 0 && sameSign && contribPct <= 100) {
         setAllText(
           'kpi-top-contrib-sub',
           top.name + ' ' + fmtSignedMoney(topPnl) + ' · 占今日 ' + contribPct + '%'
         )
-      } else if (totalAbs === 0) {
+      } else if (totalPnl === 0) {
         setAllText('kpi-top-contrib-sub', top.name + ' ' + fmtSignedMoney(topPnl) + ' · 今日淨額 0')
       } else {
         setAllText('kpi-top-contrib-sub', top.name + ' ' + fmtSignedMoney(topPnl))

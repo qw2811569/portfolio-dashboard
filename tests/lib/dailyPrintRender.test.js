@@ -1763,4 +1763,68 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
     expect(collapseRow).not.toBeNull()
     expect(collapseRow.querySelectorAll('.days')).toHaveLength(0)
   })
+
+  it('V5: does not coerce missing totalTodayPnl or empty/non-finite numeric fields to 0', () => {
+    seedDom()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalTodayPnl: null,
+      totalVal: null,
+      portfolioReturnPct: null,
+      topContributors: [{ code: '2330', name: '台積電', todayPnl: 15000 }],
+    })
+    expect(document.querySelector('[data-print-bind="kpi-today-pnl"]').textContent).toBe('--')
+    expect(document.querySelector('[data-print-bind="kpi-top-contrib-sub"]').textContent).toBe(
+      '台積電 +15,000'
+    )
+    expect(
+      document.querySelector('[data-print-bind="kpi-top-contrib-sub"]').textContent
+    ).not.toContain('今日淨額 0')
+
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalTodayPnl: undefined,
+      topContributors: [{ code: '2330', name: '台積電', todayPnl: 15000 }],
+    })
+    expect(document.querySelector('[data-print-bind="kpi-top-contrib-sub"]').textContent).toBe(
+      '台積電 +15,000'
+    )
+
+    // Truly 0 totalTodayPnl still prints 今日淨額 0
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalTodayPnl: 0,
+      topContributors: [{ code: '2330', name: '台積電', todayPnl: 15000 }],
+    })
+    expect(document.querySelector('[data-print-bind="kpi-top-contrib-sub"]').textContent).toBe(
+      '台積電 +15,000 · 今日淨額 0'
+    )
+
+    // Empty strings / null diffPct must render '--', never 0 / +0 / +0.00% / +0.00pp
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalVal: '',
+      totalTodayPnl: '',
+      portfolioReturnPct: '',
+      holdingsPriceIndex: {
+        status: 'admitted',
+        latestDate: '2026-05-07',
+        portfolioReturnPct: 1.0,
+        benchmarkReturnPct: 0.5,
+        diffPct: null,
+        excludedWarrantCount: 0,
+      },
+    })
+    expect(document.querySelector('[data-print-bind="kpi-total-val"]').textContent).toBe('--')
+    expect(document.querySelector('[data-print-bind="kpi-today-pnl"]').textContent).toBe('--')
+    expect(document.querySelector('[data-print-bind="stat-portfolio-return"]').textContent).toBe(
+      '--'
+    )
+    expect(document.querySelector('[data-print-bind="hpi-comparison"]').textContent).toContain(
+      '差 --'
+    )
+    expect(document.querySelector('[data-print-bind="hpi-comparison"]').textContent).not.toContain(
+      '0.00pp'
+    )
+  })
 })

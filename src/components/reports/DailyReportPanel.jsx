@@ -437,7 +437,7 @@ export function DailyReportPanel({
   // is t0-preliminary never started the timeout — `benchmarkPending`
   // stayed true and the archive PDF button stayed disabled.
   const BENCHMARK_GATE_TIMEOUT_MS = 1200
-  const [benchmarkGateExpired, setBenchmarkGateExpired] = useState(false)
+  const [expiredBenchmarkGateToken, setExpiredBenchmarkGateToken] = useState(null)
   const showHoldingsRows = isViewModeEnabled('showHoldingsRows', viewMode)
   const isInsiderCompressed = !showHoldingsRows
   const effectiveDailyReport = useMemo(
@@ -661,22 +661,19 @@ export function DailyReportPanel({
   const exportReportStage = String(exportDailyReport?.analysisStage || '').trim()
   const benchmarkGateReportKey =
     exportDailyReport?.id || exportDailyReport?.date || exportDailyReport?.marketDate || ''
-  useEffect(() => {
-    if (exportReportStage !== 't1-confirmed' && !isPastArchiveExport) {
-      setBenchmarkGateExpired(false)
-      return undefined
-    }
-    setBenchmarkGateExpired(false)
-    const t = setTimeout(() => setBenchmarkGateExpired(true), BENCHMARK_GATE_TIMEOUT_MS)
-    return () => clearTimeout(t)
-  }, [
-    benchmarkGateReportKey,
-    exportReportStage,
-    isPastArchiveExport,
-    portfolioId,
-    holdingsPriceIndexState?.status,
-  ])
   const benchmarkStatus = holdingsPriceIndexState?.status || 'idle'
+  const shouldRunBenchmarkGate = exportReportStage === 't1-confirmed' || isPastArchiveExport
+  const benchmarkGateToken = `${portfolioId}|${benchmarkGateReportKey}|${exportReportStage}|${isPastArchiveExport}|${benchmarkStatus}`
+  useEffect(() => {
+    if (!shouldRunBenchmarkGate) return undefined
+    const t = setTimeout(
+      () => setExpiredBenchmarkGateToken(benchmarkGateToken),
+      BENCHMARK_GATE_TIMEOUT_MS
+    )
+    return () => clearTimeout(t)
+  }, [benchmarkGateToken, shouldRunBenchmarkGate])
+  const benchmarkGateExpired =
+    shouldRunBenchmarkGate && expiredBenchmarkGateToken === benchmarkGateToken
   const benchmarkPending =
     !benchmarkGateExpired && (benchmarkStatus === 'idle' || benchmarkStatus === 'loading')
   const printGateBenchmarkStatus = benchmarkPending

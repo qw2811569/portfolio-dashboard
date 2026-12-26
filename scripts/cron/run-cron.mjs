@@ -22,6 +22,7 @@ const daily = new Set([
   'finmind-health',
   'server-health',
   'benchmark-lane-verify',
+  'holdings-price-index',
 ])
 const trading = new Set([
   'collect-close',
@@ -31,7 +32,6 @@ const trading = new Set([
   'generate-daily-analysis',
   'confirm-daily-report',
   'morning-note',
-  'holdings-price-index',
   'chips-correctness-gate',
   'collect-corporate-action-preannouncements',
   ...['price', 'institutional', 'shareholding', 'valuation', 'margin'].map(

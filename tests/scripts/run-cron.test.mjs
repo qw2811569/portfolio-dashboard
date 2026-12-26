@@ -18,6 +18,7 @@ const daily = [
   'benchmark-lane-verify',
   'finmind-health',
   'compute-valuations',
+  'holdings-price-index',
 ]
 const monday = new Date('2026-12-14T22:00:00+08:00')
 const saturday = new Date('2026-12-12T22:00:00+08:00')
@@ -64,9 +65,312 @@ it('stops HPI at the first error and resumes without repeating completed dates',
   expect(await runCron(args, { now: monday, execute })).toBe(0)
   expect(execute.mock.calls.map(([, ctx]) => ctx.day)).toEqual([
     '2026-12-11',
-    '2026-12-14',
+    '2026-12-12',
+    '2026-12-12',
+    '2026-12-13',
     '2026-12-14',
   ])
+})
+
+it('Q-T3: Saturday 23:25 runs holdings-price-index in promote mode targeting Friday (and skips if target inputs missing)', async () => {
+  vi.stubEnv('HOLDINGS_EVIDENCE_DATA_DIR', '')
+  const { executeJob } = await import('../../scripts/cron/jobs.mjs')
+  const { writeClosePrices } = await import('../../api/_lib/close-price-store.js')
+  const { sealHoldingsEvidence } = await import('../../api/_lib/holdings-evidence-store.js')
+  const satNow = new Date('2026-12-12T23:25:00+08:00')
+  const runSupervisor = vi.fn(async ({ argv, writeLine }) => {
+    await writeLine(JSON.stringify({ mode: argv[1], targetDate: argv[3], exitCode: 0 }))
+    return 0
+  })
+  const writeInputs = async (date) => {
+    await writeClosePrices(date, {
+      date,
+      asOf: `${date}T13:30:00+08:00`,
+      basis: 'shioaji-raw',
+      prices: {
+        2330: { close: 1000, previousClose: 990, ts: `${date}T13:30:00+08:00`, exchange: 'TSE' },
+      },
+      errors: [],
+      meta: {
+        source: 'shioaji',
+        sourceUniverse: 'active',
+        collector: 'fixture',
+        collectedAt: `${date}T14:00:00.000Z`,
+        universeCount: 1,
+        trackedTotal: 1,
+        skippedNonEquity: 0,
+        noDataSkips: 0,
+        noDataSkipCodes: [],
+        diagnostics: 0,
+        priceCount: 1,
+        errorCount: 0,
+        readOnly: { SHIOAJI_READONLY: 'true', SHIOAJI_ALLOW_ORDER: 'false' },
+      },
+    })
+    await sealHoldingsEvidence({
+      schemaVersion: 1,
+      portfolioId: 'me',
+      economicDate: date,
+      rows: [{ code: '2330', qty: '1000' }],
+      sourceKind: 'brain',
+      sourceSha256: '0'.repeat(64),
+      runId: `test-${date}`,
+      sealedAt: `${date}T14:00:00.000Z`,
+    })
+  }
+  const runOnce = () =>
+    runCron(['holdings-price-index'], {
+      now: satNow,
+      execute: (job, ctx) => executeJob(job, { ...ctx, runSupervisor }),
+    })
+
+  // Seed canonical head so M3 bootstrap guard allows scheduled runs.
+  const seedHead = async (date, pid = 'me') => {
+    const { writeHead } = await import('../../api/_lib/holdings-price-index-store.js')
+    await writeHead(
+      'canonical',
+      pid,
+      {
+        planHash: 'a'.repeat(64),
+        latestObservationDate: date,
+        latestRecordKind: 'candidate',
+        latestRecordHash: 'b'.repeat(64),
+        seriesId: '0123456789abcdef',
+        seriesStartDate: date,
+        previousSeriesCount: 0,
+        stalePending: false,
+        updatedAt: `${date}T14:00:00.000Z`,
+      },
+      null
+    )
+  }
+  await seedHead('2026-12-10')
+
+  // Having Saturday's files does not satisfy Friday's target.
+  await writeInputs('2026-12-12')
+  expect(await runOnce()).toBe(3)
+  expect(runSupervisor).not.toHaveBeenCalled()
+
+  await writeInputs('2026-12-11')
+  expect(await runOnce()).toBe(0)
+  expect(runSupervisor).toHaveBeenCalledTimes(1)
+  expect(runSupervisor.mock.calls[0][0].argv).toEqual(['--mode', 'promote', '--target-date', '2026-12-11'])
+  expect(fs.existsSync(path.join(root, 'cron-runs', 'holdings-price-index', '2026-12-12.json'))).toBe(true)
+  expect(JSON.parse(fs.readFileSync(path.join(root, 'hpi-receipts', '2026-12-12.json'), 'utf8'))).toMatchObject({
+    mode: 'promote',
+    targetDate: '2026-12-11',
+    exitCode: 0,
+  })
+})
+
+it('M3: scheduled HPI refuses empty canonical store, runs if any portfolio is active, and fails closed on head read error', async () => {
+  vi.stubEnv('HOLDINGS_EVIDENCE_DATA_DIR', '')
+  const { executeJob } = await import('../../scripts/cron/jobs.mjs')
+  const { writeClosePrices } = await import('../../api/_lib/close-price-store.js')
+  const { sealHoldingsEvidence } = await import('../../api/_lib/holdings-evidence-store.js')
+  const { writeHead } = await import('../../api/_lib/holdings-price-index-store.js')
+  const target = '2026-12-11'
+  const runDay = '2026-12-12'
+  const satNow = new Date(`${runDay}T23:25:00+08:00`)
+
+  await writeClosePrices(target, {
+    date: target,
+    asOf: `${target}T13:30:00+08:00`,
+    basis: 'shioaji-raw',
+    prices: {
+      2330: { close: 1000, previousClose: 990, ts: `${target}T13:30:00+08:00`, exchange: 'TSE' },
+    },
+    errors: [],
+    meta: {
+      source: 'shioaji',
+      sourceUniverse: 'active',
+      collector: 'fixture',
+      collectedAt: `${target}T14:00:00.000Z`,
+      universeCount: 1,
+      trackedTotal: 1,
+      skippedNonEquity: 0,
+      noDataSkips: 0,
+      noDataSkipCodes: [],
+      diagnostics: 0,
+      priceCount: 1,
+      errorCount: 0,
+      readOnly: { SHIOAJI_READONLY: 'true', SHIOAJI_ALLOW_ORDER: 'false' },
+    },
+  })
+  await sealHoldingsEvidence({
+    schemaVersion: 1,
+    portfolioId: 'me',
+    economicDate: target,
+    rows: [{ code: '2330', qty: '1000' }],
+    sourceKind: 'brain',
+    sourceSha256: '0'.repeat(64),
+    runId: 'm3-test',
+    sealedAt: `${target}T14:00:00.000Z`,
+  })
+
+  // 1. Empty canonical store → exit 3, supervisor not called, no receipt, explicit message logged.
+  const logs = []
+  const runSupervisor = vi.fn(async ({ argv, writeLine }) => {
+    await writeLine(JSON.stringify({ mode: argv[1], targetDate: argv[3], exitCode: 0 }))
+    return 0
+  })
+  expect(
+    await runCron(['holdings-price-index'], {
+      now: satNow,
+      execute: (job, ctx) =>
+        executeJob(job, { ...ctx, runSupervisor, log: (line) => logs.push(line) }),
+    })
+  ).toBe(3)
+  expect(runSupervisor).not.toHaveBeenCalled()
+  expect(fs.existsSync(path.join(root, 'cron-runs', 'holdings-price-index', `${runDay}.json`))).toBe(false)
+  expect(logs).toContain('holdings-price-index 正式區還沒啟用，要先手動跑一次')
+
+  // 2. Read failure even if another portfolio has a head → exit 3, NOT treated as unbootstrapped.
+  const readErrorLogs = []
+  const readHeadThrowing = vi.fn(async (_mode, pid) => {
+    if (pid === 'me') throw new Error('corrupt head json')
+    return { payload: { latestObservationDate: target } }
+  })
+  expect(
+    await runCron(['holdings-price-index'], {
+      now: satNow,
+      execute: (job, ctx) =>
+        executeJob(job, {
+          ...ctx,
+          runSupervisor,
+          readHead: readHeadThrowing,
+          log: (line) => readErrorLogs.push(line),
+        }),
+    })
+  ).toBe(3)
+  expect(runSupervisor).not.toHaveBeenCalled()
+  expect(fs.existsSync(path.join(root, 'cron-runs', 'holdings-price-index', `${runDay}.json`))).toBe(false)
+  expect(readErrorLogs.some((line) => line.includes('正式區還沒啟用'))).toBe(false)
+
+  // 3. Corrupt head JSON on disk → exit 3, supervisor not called, no receipt.
+  const corruptPath = path.join(root, 'holdings-price-index', 'portfolios', 'me', 'heads', 'current.json')
+  fs.mkdirSync(path.dirname(corruptPath), { recursive: true })
+  fs.writeFileSync(corruptPath, '{not valid json')
+  const corruptLogs = []
+  expect(
+    await runCron(['holdings-price-index'], {
+      now: satNow,
+      execute: (job, ctx) =>
+        executeJob(job, { ...ctx, runSupervisor, log: (line) => corruptLogs.push(line) }),
+    })
+  ).toBe(3)
+  expect(runSupervisor).not.toHaveBeenCalled()
+  expect(corruptLogs.some((line) => line.includes('正式區還沒啟用'))).toBe(false)
+
+  // 4. Valid canonical head on disk → runs normally.
+  fs.rmSync(corruptPath)
+  await writeHead(
+    'canonical',
+    'me',
+    {
+      planHash: 'a'.repeat(64),
+      latestObservationDate: '2026-12-10',
+      latestRecordKind: 'candidate',
+      latestRecordHash: 'b'.repeat(64),
+      seriesId: '0123456789abcdef',
+      seriesStartDate: '2026-12-10',
+      previousSeriesCount: 0,
+      stalePending: false,
+      updatedAt: '2026-12-10T14:00:00.000Z',
+    },
+    null
+  )
+  expect(
+    await runCron(['holdings-price-index'], {
+      now: satNow,
+      execute: (job, ctx) => executeJob(job, { ...ctx, runSupervisor }),
+    })
+  ).toBe(0)
+  expect(runSupervisor).toHaveBeenCalledTimes(1)
+})
+
+it('Q-T4: --from 2027-01-06 --to 2027-01-08 targets 1/5, 1/6, 1/7 in order with day-keyed receipts', async () => {
+  vi.stubEnv('HOLDINGS_EVIDENCE_DATA_DIR', '')
+  const { executeJob } = await import('../../scripts/cron/jobs.mjs')
+  const { writeClosePrices } = await import('../../api/_lib/close-price-store.js')
+  const { sealHoldingsEvidence } = await import('../../api/_lib/holdings-evidence-store.js')
+  const { writeHead } = await import('../../api/_lib/holdings-price-index-store.js')
+  await writeHead(
+    'canonical',
+    'me',
+    {
+      planHash: 'a'.repeat(64),
+      latestObservationDate: '2027-01-04',
+      latestRecordKind: 'candidate',
+      latestRecordHash: 'b'.repeat(64),
+      seriesId: '0123456789abcdef',
+      seriesStartDate: '2027-01-04',
+      previousSeriesCount: 0,
+      stalePending: false,
+      updatedAt: '2027-01-04T14:00:00.000Z',
+    },
+    null
+  )
+  for (const date of ['2027-01-05', '2027-01-06', '2027-01-07']) {
+    await writeClosePrices(date, {
+      date,
+      asOf: `${date}T13:30:00+08:00`,
+      basis: 'shioaji-raw',
+      prices: {
+        2330: { close: 1000, previousClose: 990, ts: `${date}T13:30:00+08:00`, exchange: 'TSE' },
+      },
+      errors: [],
+      meta: {
+        source: 'shioaji',
+        sourceUniverse: 'active',
+        collector: 'fixture',
+        collectedAt: `${date}T14:00:00.000Z`,
+        universeCount: 1,
+        trackedTotal: 1,
+        skippedNonEquity: 0,
+        noDataSkips: 0,
+        noDataSkipCodes: [],
+        diagnostics: 0,
+        priceCount: 1,
+        errorCount: 0,
+        readOnly: { SHIOAJI_READONLY: 'true', SHIOAJI_ALLOW_ORDER: 'false' },
+      },
+    })
+    await sealHoldingsEvidence({
+      schemaVersion: 1,
+      portfolioId: 'me',
+      economicDate: date,
+      rows: [{ code: '2330', qty: '1000' }],
+      sourceKind: 'brain',
+      sourceSha256: '0'.repeat(64),
+      runId: `test-${date}`,
+      sealedAt: `${date}T14:00:00.000Z`,
+    })
+  }
+  const runSupervisor = vi.fn(async ({ argv, writeLine }) => {
+    await writeLine(JSON.stringify({ mode: argv[1], targetDate: argv[3], exitCode: 0 }))
+    return 0
+  })
+  expect(
+    await runCron(['holdings-price-index', '--from', '2027-01-06', '--to', '2027-01-08'], {
+      now: new Date('2027-01-08T23:25:00+08:00'),
+      execute: (job, ctx) => executeJob(job, { ...ctx, runSupervisor }),
+    })
+  ).toBe(0)
+  expect(runSupervisor.mock.calls.map(([opts]) => opts.argv)).toEqual([
+    ['--mode', 'promote', '--target-date', '2027-01-05'],
+    ['--mode', 'promote', '--target-date', '2027-01-06'],
+    ['--mode', 'promote', '--target-date', '2027-01-07'],
+  ])
+  for (const [receiptDay, targetDate] of [
+    ['2027-01-06', '2027-01-05'],
+    ['2027-01-07', '2027-01-06'],
+    ['2027-01-08', '2027-01-07'],
+  ]) {
+    expect(
+      JSON.parse(fs.readFileSync(path.join(root, 'hpi-receipts', `${receiptDay}.json`), 'utf8'))
+    ).toMatchObject({ mode: 'promote', targetDate, exitCode: 0 })
+  }
 })
 it('timestamps CLI errors without echoing arguments', () => {
   const result = spawnSync(process.execPath, ['scripts/cron/run-cron.mjs', 'invalid-argument'], {

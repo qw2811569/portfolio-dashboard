@@ -28,7 +28,7 @@ export function admitHoldingsPriceIndex(state) {
       ? { admitted: true, reason: null }
       : { admitted: false, reason: 'layer_unavailable' }
   if (vsBenchmark.admitted) {
-    const { observationDate, previousDate } = payload.index ?? {}
+    const { observationDate, previousDate, alignedDayCount } = payload.index ?? {}
     if (
       !observationDate ||
       !previousDate ||
@@ -36,6 +36,8 @@ export function admitHoldingsPriceIndex(state) {
       payload.vsBenchmark.previousDate !== previousDate
     ) {
       vsBenchmark = { admitted: false, reason: 'period_misaligned' }
+    } else if (Number.isInteger(alignedDayCount) && alignedDayCount >= 0 && alignedDayCount < 21) {
+      vsBenchmark = { admitted: false, reason: 'insufficient_history' }
     }
   }
 

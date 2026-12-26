@@ -6,7 +6,7 @@
 - `docs/design-handoff/2026-06-09設計交接檔/project/v2/panes.jsx` (canonical RecapItem render)
 - `hero.jsx` for the hero status caption
 
-**Last reconciled**: 2026-12-23(Wed)（新增契約 11 判斷句與舊文字；契約 6、7：部分持股沒有當天報價時照印有報價的部分，並標涵蓋檔數與日期）； 2026-10-17(Sat)（#1478 R1：FinMind degraded 誠實文案契約候選；LOCK 先行，UI 另案且尚未驗收）； 2026-10-15(Thu)（PR-C 前置：新增契約 9「上緣」句子附註；LOCK 先行，UI 由 PR-C 落地）； 2026-10-10(Sat)（#1170 目標日期／來源目標契約，後續 PR 落地）； 2026-10-05（owner D3：新增契約 6 hero 四格小字說意義、契約 7 首頁不得承諾資料會補，依 Codex LOCK 複審 R2 改寫狀態定義與文案；UI 由後續 PR 落地）；2026-09-30（PR-HPI-6b：契約 5 生效，依其生效範圍刪除過渡期契約 4 與其 selector `dashboard-hero-composition-note`；契約 5 的比較可見條件改寫為自足定義，不再引用已刪的契約 4）
+**Last reconciled**: 2026-12-26(Sat)（契約 5：admitted 無舊格式 claim 時照印比較標題、口徑行與四揭露且不印 subcopy；未 admitted 且 API 回傳不足 21 天的 alignedDayCount 時，大標下方顯示「已累積 N 天，要 21 天」，無 N 或滿 21 仍無比較寫原本那句）； 2026-12-23(Wed)（新增契約 11 判斷句與舊文字；契約 6、7：部分持股沒有當天報價時照印有報價的部分，並標涵蓋檔數與日期）； 2026-10-17(Sat)（#1478 R1：FinMind degraded 誠實文案契約候選；LOCK 先行，UI 另案且尚未驗收）； 2026-10-15(Thu)（PR-C 前置：新增契約 9「上緣」句子附註；LOCK 先行，UI 由 PR-C 落地）； 2026-10-10(Sat)（#1170 目標日期／來源目標契約，後續 PR 落地）； 2026-10-05（owner D3：新增契約 6 hero 四格小字說意義、契約 7 首頁不得承諾資料會補，依 Codex LOCK 複審 R2 改寫狀態定義與文案；UI 由後續 PR 落地）；2026-09-30（PR-HPI-6b：契約 5 生效，依其生效範圍刪除過渡期契約 4 與其 selector `dashboard-hero-composition-note`；契約 5 的比較可見條件改寫為自足定義，不再引用已刪的契約 4）
 **Test**: `tests/design-fidelity/dashboard.test.jsx`
 **Trigger**: BG drift-audit `wf_9535e63d` MED finding (RecapItem warn-tone painted in negative gray, breaking the brand-orange editorial accent rule).
 
@@ -83,25 +83,25 @@ Hard rule: hero status 顯示 `資料已更新 · 截至 M/D 收盤`（盤中寫
 
 其餘句子（第二行、`upStrong` 第一句、`smallDownStrong`、`upSoftDown`）不改。subcopy：`missed`「的判斷今天沒有被市場買單」→「的判斷今天沒有得到價格支持」；`pending`「，相對大盤 {relative}」→「，持股價格相對大盤 {relative}」（`{relative}` 維持 `±x.xpp`）。
 
-**口徑行與揭露（比較可見時必出、不可見時不出）**：可見條件只在 hero **實際顯示** HPI 比較句（候選比較標題或 claim subcopy）時成立：`showComparisonBasis = candidateHeadlineVisible || claimSubcopyMounted`（2026-12-24 補 D-13：首頁股價與大盤比較標題不因 FinMind 財報閘門被隱藏或替換），其中 `candidateHeadlineVisible = !engineIsConservative && engineHeadline?.hasUsableDailyEvidence === true && Boolean(hpiComparison)`、`claimSubcopyMounted = !engineIsConservative && showHoldingsRowsInHero && Boolean(engineHeadline?.subcopy) && engineHeadline?.hasUsableDailyEvidence === true && Boolean(hpiComparison)`；`hpiComparison` 只在 engine 以 admitted HPI pair 產出比較時非 null（保守標題時為 null）。所以兩者的前提含 `vsBenchmark.admitted`，但 `admitted` 本身不是可見條件。（此公式原載於已刪的過渡期契約 4，名為 `showCompositionNote`；PR-HPI-6b 起以本段為準。）
+**口徑行與揭露（比較可見時必出、不可見時不出）**：可見條件只在 hero **實際顯示** HPI 比較句（候選比較標題或 claim subcopy）時成立：`showComparisonBasis = candidateHeadlineVisible || claimSubcopyMounted`（2026-12-24 補 D-13：首頁股價與大盤比較標題不因 FinMind 財報閘門被隱藏或替換），其中 `candidateHeadlineVisible = !engineIsConservative && Boolean(hpiComparison)`、`claimSubcopyMounted = !engineIsConservative && showHoldingsRowsInHero && !claimIsOld && Boolean(engineHeadline?.subcopy) && Boolean(hpiComparison)`（`claimIsOld` 同時涵蓋早於最後交易日與無具日期的舊格式 claim）；`hpiComparison` 只在 engine 以 admitted HPI pair 產出比較時非 null（保守標題時為 null）。所以兩者的前提含 `vsBenchmark.admitted`，但 `admitted` 本身不是可見條件。（此公式原載於已刪的過渡期契約 4，名為 `showCompositionNote`；PR-HPI-6b 起以本段為準。）
 
 - 口徑行：「持股 vs 大盤（價格）｜大盤＝0050 價格報酬」＋`<AsOfLabel>` 印 `截至 M/D`（`vsBenchmark.latestDate`）。
 - 揭露：同一 hero 內四個可朗讀文字節點，依 §1.1 token 固定順序逐字：「只看持股價格」「不含股息、現金與入出金」「權證 {coverage.excludedWarrantCount} 檔不計入」「假設每日收盤後依當時持股換倉，不反映日內成交時點與成交價」。四個 token 必須恰各一次、順序正確；缺失、重複、未知或錯序，以及權證數缺或不是非負整數 → 不顯示任何比較 claim（走保守標題；admission 函式不驗 disclosures，由 hero 自己 gate）。不得自數、換寫、合併成一句、截斷、折疊或只在 hover 才見。
 - 位置：`dashboard-poster-hero` 內、subcopy 之後。可換行；hero 允許自然增高；375px 真 viewport 與列印目視驗全文、順序、不橫溢、不蓋 CTA、不被 sticky UI 遮住。
 - 無比較 claim 時口徑行與揭露都不顯示。
 
-**保守標題（vsBenchmark 未 admitted）**：`buildConservativeHeadline` 改為 headline「今天先不跟大盤比」、highlight「先不跟大盤比」、subheadline 與 subcopy「目前沒有可核對的持股價格與大盤（0050）比較。」不得說「資料尚未齊全」「等資料更新」或任何會自己恢復的承諾（freshness R4；暖機期長短無法保證）。`DashboardPanel` 在 engine 未回傳時的 `conservativeFallbackParts`（「今日先看資料完整度。不把未完成分析當結論。」）不含比較，維持。
+**保守標題（vsBenchmark 未 admitted）**：`buildConservativeHeadline` 改為 headline「今天先不跟大盤比」、highlight「先不跟大盤比」；大標下方 `[data-testid="dashboard-hero-comparison-note"]`（`subheadline` 與 `subcopy`）：當 `holdingsPriceIndex.status === 'ready'`、`data.status === 'ready'` 且 `index.alignedDayCount` 為 `0..20` 的整數時寫「已累積 N 天，要 21 天」；API 沒給 `alignedDayCount`（含 `null` 或讀不到指數），或 `alignedDayCount >= 21` 仍沒有比較時，寫「目前沒有可核對的持股價格與大盤（0050）比較。」不得說「資料尚未齊全」「等資料更新」、哪一天會好或任何會自己恢復的承諾（freshness R4；暖機期長短無法保證）。`DashboardPanel` 在 engine 未回傳時的 `conservativeFallbackParts`（「今日先看資料完整度。不把未完成分析當結論。」）不含比較，維持。
 
-**Selector**：`[data-testid="dashboard-hero-comparison-basis"]`（口徑行）、`[data-testid="dashboard-hero-disclosure"]`（四個節點，`data-token` 依序為 `price_return_only`／`excludes_dividends_cash_and_flows`／`excludes_warrants`／`previous_close_rebalance`）。
+**Selector**：`[data-testid="dashboard-hero-comparison-note"]`（未 admitted 時大標下方的累積天數或預設說明）、`[data-testid="dashboard-hero-comparison-basis"]`（口徑行）、`[data-testid="dashboard-hero-disclosure"]`（四個節點，`data-token` 依序為 `price_return_only`／`excludes_dividends_cash_and_flows`／`excludes_warrants`／`previous_close_rebalance`）。
 
 **Test（PR-HPI-6）**：`tests/design-fidelity/dashboard.test.jsx`：
 | 情境 | 預期 |
 | --- | --- |
 | admitted、有 claim（confirmed／mixed／missed／pending 各一） | 比較標題與 subcopy、口徑行、四揭露全文與順序 |
 | admitted、有 claim，但那份報告早於最後交易日（契約 11） | 比較標題、口徑行、四揭露照印；不印 subcopy |
-| admitted、無 claim | 通用無 claim 標題；不產生候選比較句、claim subcopy、口徑行或四揭露；若日後要在此態顯示比較，須先明定新 claim 條件並重審同屏揭露 |
+| admitted、無 claim | 比較標題、口徑行、四揭露照印；不印 subcopy |
 | gate 橫幅顯示中 | 無 headline／subcopy／口徑行／揭露 |
-| vsBenchmark `insufficient_history`／`benchmark_missing`／`period_mismatch`／hook loading／error | 保守標題逐字；無口徑行、無揭露 |
+| vsBenchmark `insufficient_history`／`benchmark_missing`／`period_mismatch`／hook loading／error | 保守標題逐字；API 給出不足 21 的 `alignedDayCount` 時大標下方印「已累積 N 天，要 21 天」，未給或達 21 印原本那句；無口徑行、無揭露 |
 | 未 admitted，但上列每個舊來源各自給數值 | 保守標題（逐來源一支） |
 | admitted 但 `excludedWarrantCount` 缺／負數，或 token 缺／重複／未知／錯序 | 保守標題 |
 | drawdown ready、vsBenchmark 不可用 | hero 保守，Overview 卡仍 ready（跨面 witness） |

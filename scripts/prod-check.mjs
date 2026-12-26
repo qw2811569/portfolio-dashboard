@@ -75,6 +75,13 @@ function expectedDate(now, job) {
   return day(ms)
 }
 
+function previousTradingDayBefore(dateStr) {
+  let ms = Date.parse(dateStr + 'T00:00:00+08:00') - dayMs
+  const weekday = () => new Date(day(ms)).getUTCDay()
+  while ([0, 6].includes(weekday()) || isMarketHoliday(day(ms))) ms -= dayMs
+  return day(ms)
+}
+
 function confirmExpectedDate(now) {
   let ms = now - (23 * 60 + 10) * 60000
   const weekday = () => new Date(day(ms)).getUTCDay()
@@ -1233,7 +1240,7 @@ async function readData(data, today, values, now) {
     valuation: () => newestField(today, file('valuation'), 'computedAt'),
     'analyst-reports': () => newestField(today, file('analyst-reports'), 'fetchedAt'),
     'finmind-day-cache': () => warmCoverage(data, today, now).catch(readFailure),
-    hpi: () => newestHead(today, file('holdings-price-index-shadow/portfolios')),
+    hpi: () => newestHead(today, file('holdings-price-index/portfolios')),
     benchmark: async () =>
       maxDate(
         await Promise.all([
@@ -1471,7 +1478,7 @@ async function check(data, logs, now) {
   const cache = values['finmind-day-cache']
   const warm = due(...datasets.map((key) => 'warm-finmind-dataset@' + key))
   add('finmind-day-cache', '個股日快取', cache ? cache.latest ?? null : undefined, warm, cache?.detail, cache?.status)
-  add('hpi', '持倉報酬指數', values.hpi, due('holdings-price-index'))
+  add('hpi', '持倉報酬指數', values.hpi, previousTradingDayBefore(due('holdings-price-index')))
   const benchmark = due('daily-snapshot', 'benchmark-lane-verify')
   add('benchmark', '大盤比較快照與驗證', values.benchmark, benchmark)
   const analysis = due('generate-daily-analysis', 'confirm-daily-report')

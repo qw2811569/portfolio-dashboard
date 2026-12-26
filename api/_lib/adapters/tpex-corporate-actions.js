@@ -221,6 +221,15 @@ export function extractTpexQuantityAssertions(parsed, { code } = {}) {
   return out
 }
 
+function isTimeoutError(error) {
+  return (
+    error?.name === 'TimeoutError' ||
+    error?.name === 'AbortError' ||
+    error?.code === 'ETIMEDOUT' ||
+    error?.code === 'ABORT_ERR'
+  )
+}
+
 /**
  * The only I/O. Returns the parse result plus the raw response TEXT (for content-addressed
  * storage) — the text is what was hashed, the parse is derived from it.
@@ -239,15 +248,15 @@ export async function fetchTpexBulletin(bulletin, { startDate, endDate, fetchImp
   try {
     const response = await fetchImpl(url, { headers: { Accept: 'application/json', 'User-Agent': 'portfolio-dashboard/1.0' }, signal: AbortSignal.timeout(timeoutMs) })
     const rawText = await response.text()
-    if (!response.ok) return { status: 'failed', bulletin, family: spec.family, url, rawText, why: `HTTP ${response.status}` }
+    if (!response.ok) return { status: 'failed', sourceUnavailable: true, failureKind: 'http', statusCode: response.status, bulletin, family: spec.family, url, rawText, why: `HTTP ${response.status}` }
     let payload
     try {
       payload = JSON.parse(rawText)
     } catch {
-      return { status: 'failed', bulletin, family: spec.family, url, rawText, why: 'response is not JSON' }
+      return { status: 'failed', sourceUnavailable: true, failureKind: 'non_json', statusCode: response.status, bulletin, family: spec.family, url, rawText, why: 'response is not JSON' }
     }
     return { ...parseTpexBulletin(bulletin, payload, { startDate, endDate }), url, rawText }
   } catch (error) {
-    return { status: 'failed', bulletin, family: spec.family, url, rawText: null, why: String(error?.message || error) }
+    return { status: 'failed', sourceUnavailable: true, failureKind: isTimeoutError(error) ? 'timeout' : 'network', statusCode: null, bulletin, family: spec.family, url, rawText: null, why: String(error?.message || error) }
   }
 }

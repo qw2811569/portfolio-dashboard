@@ -712,18 +712,15 @@ function TodayPnlHero({
     headlineGate && !collapseUpstreamBanners && dismissedGateKey !== headlineGateKey
   )
   const hpiComparison = engineIsConservative ? null : engineHeadline?.hpiComparison || null
-  const candidateHeadlineVisible =
-    !engineIsConservative &&
-    engineHeadline?.hasUsableDailyEvidence === true &&
-    Boolean(hpiComparison)
-  // An older report may not speak here. Its text is folded, with its date, at the end of the page.
-  const claimIsOld = isOlderThanTradingDay(engineHeadline?.claimDay, lastTradingDay)
+  const candidateHeadlineVisible = !engineIsConservative && Boolean(hpiComparison)
+  // An older report (or no dated legacy claim) may not speak here. Its text is folded, with its date, at the end of the page.
+  const claimIsOld =
+    !engineHeadline?.claimDay || isOlderThanTradingDay(engineHeadline?.claimDay, lastTradingDay)
   const claimSubcopyMounted =
     !engineIsConservative &&
     showHoldingsRowsInHero &&
     !claimIsOld &&
     Boolean(engineHeadline?.subcopy) &&
-    engineHeadline?.hasUsableDailyEvidence === true &&
     Boolean(hpiComparison)
   // DASHBOARD 契約 5: basis line + four §1.1 disclosures only while an HPI comparison is on screen.
   // D-13: price-vs-0050 comparison does not depend on FinMind fundamentals gates.
@@ -940,6 +937,21 @@ function TodayPnlHero({
               v3HeadlineParts[2]
             )
           ),
+          engineIsConservative &&
+            engineHeadline?.subheadline &&
+            h(
+              'p',
+              {
+                'data-testid': 'dashboard-hero-comparison-note',
+                className: 'serif',
+                style: {
+                  margin: 0,
+                  maxWidth: isMobileFold ? 342 : 760,
+                  color: C.textSec,
+                },
+              },
+              engineHeadline.subheadline
+            ),
           // Charter P5 fix (Codex R1 §B.5 item #2 · 2026-05-24): spec
           // `docs/specs/2026-05-12-dashboard-headline-engine.md` §8 step 2
           // requires DashboardPanel to render `headline`, `highlight`, AND
@@ -954,10 +966,7 @@ function TodayPnlHero({
           // — it interpolates raw in-portfolio names/codes that
           // `sanitizeDailyReportForHoldings` intentionally
           // preserves. Suppress the subcopy mount in insider mode.
-          !engineIsConservative &&
-            showHoldingsRowsInHero &&
-            !claimIsOld &&
-            engineHeadline?.subcopy &&
+          claimSubcopyMounted &&
             h(
               'p',
               {

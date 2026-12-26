@@ -431,18 +431,64 @@ export const HEADLINE_CANDIDATES = {
   flatLag: [{ headline: '大盤沒有太大動作。\n持倉先往後退。', highlight: '先往後退' }],
 }
 
-function resolveCandidateKey({ marketRegime, portfolioRegime }) {
+const CANDIDATE_DIRECTION_BY_HIGHLIGHT = {
+  跑得更快: 'lead',
+  直接超車: 'lead',
+  只退半步: 'lead',
+  沒有完全失守: 'lead',
+  反而有火: 'lead',
+  自己往前走: 'lead',
+  沒有跟著退: 'lead',
+  自己交了成績: 'lead',
+  還沒跟上: 'lag',
+  沒有接住: 'lag',
+  還在原地: 'lag',
+  沒有表態: 'lag',
+  比大盤還重: 'lag',
+  跌得像有事: 'lag',
+  走反了: 'lag',
+  先往後退: 'lag',
+  有接到: 'neutral',
+  沒有漏接: 'neutral',
+  有打出去: 'neutral',
+  一起帶下去: 'neutral',
+  只是小退: 'neutral',
+  還沒表態: 'neutral',
+}
+
+function resolveRelativeDirection(portfolioReturnPct, marketReturnPct) {
+  if (portfolioReturnPct > marketReturnPct) return 'lead'
+  if (portfolioReturnPct < marketReturnPct) return 'lag'
+  return 'tie'
+}
+
+function selectDirectionSafeCandidates(candidateKey, direction) {
+  const candidates = HEADLINE_CANDIDATES[candidateKey] ?? []
+  const safe = candidates.filter((item) => {
+    const itemDirection = CANDIDATE_DIRECTION_BY_HIGHLIGHT[item.highlight] ?? 'neutral'
+    return itemDirection === 'neutral' || itemDirection === direction
+  })
+  return safe.length > 0 ? safe : HEADLINE_CANDIDATES.flatNeutral
+}
+
+function resolveCandidateKey({
+  marketRegime,
+  portfolioRegime,
+  portfolioReturnPct,
+  marketReturnPct,
+}) {
+  const direction = resolveRelativeDirection(portfolioReturnPct, marketReturnPct)
   if (marketRegime === 'strong-up' || marketRegime === 'small-up') {
-    if (portfolioRegime === 'strong-up') return 'upStrong'
+    if (portfolioRegime === 'strong-up') return direction === 'lead' ? 'upStrong' : 'upWith'
     if (portfolioRegime === 'up') return 'upWith'
-    if (portfolioRegime === 'flat') return 'upFlat'
+    if (portfolioRegime === 'flat') return direction === 'lag' ? 'upFlat' : 'upWith'
     if (portfolioRegime === 'soft-down') return 'upSoftDown'
     return 'upLag'
   }
 
   if (marketRegime === 'strong-down' || marketRegime === 'small-down') {
     if (portfolioRegime === 'strong-up' || portfolioRegime === 'up') return 'downOutperform'
-    if (portfolioRegime === 'flat') return 'downFlat'
+    if (portfolioRegime === 'flat') return direction === 'lead' ? 'downFlat' : 'smallDownSmall'
     if (portfolioRegime === 'soft-down') {
       return marketRegime === 'strong-down' ? 'downSoft' : 'smallDownSmall'
     }
@@ -499,17 +545,34 @@ function buildSubcopy({
   return `今天沒有可引用的前幾日判斷。先把最強的 ${top} 和最弱的 ${weak} 各抓一組，晚上收盤分析補原因。`
 }
 
+const CONSERVATIVE_SUBCOPY_DEFAULT = '目前沒有可核對的持股價格與大盤（0050）比較。'
+const HPI_REQUIRED_DAYS = 21
+
+function resolveAlignedDayCount(holdingsPriceIndex) {
+  if (holdingsPriceIndex?.status !== 'ready' || holdingsPriceIndex?.data?.status !== 'ready') {
+    return null
+  }
+  const value = holdingsPriceIndex.data.index?.alignedDayCount
+  if (!Number.isInteger(value) || value < 0 || value > HPI_REQUIRED_DAYS) return null
+  return value
+}
+
 function buildConservativeHeadline({
   reason = 'pending',
   portfolioReturnPct = null,
   marketReturnPct = null,
   hasUsableDailyEvidence = false,
+  alignedDayCount = null,
 } = {}) {
+  const detail =
+    Number.isInteger(alignedDayCount) && alignedDayCount >= 0 && alignedDayCount < HPI_REQUIRED_DAYS
+      ? `已累積 ${alignedDayCount} 天，要 ${HPI_REQUIRED_DAYS} 天`
+      : CONSERVATIVE_SUBCOPY_DEFAULT
   return {
     headline: '今天先不跟大盤比',
     highlight: '先不跟大盤比',
-    subheadline: '目前沒有可核對的持股價格與大盤（0050）比較。',
-    subcopy: '目前沒有可核對的持股價格與大盤（0050）比較。',
+    subheadline: detail,
+    subcopy: detail,
     tone: 'neutral',
     state: reason,
     marketRegime: 'pending',
@@ -546,6 +609,7 @@ export function buildDashboardHeroHeadline({
       portfolioReturnPct,
       marketReturnPct,
       hasUsableDailyEvidence: Boolean(usableDailyReport),
+      alignedDayCount: resolveAlignedDayCount(holdingsPriceIndex),
     })
   }
 
@@ -582,26 +646,15 @@ export function buildDashboardHeroHeadline({
     relativeReturnPct,
     dayWord,
   })
-  if (!claim) {
-    return {
-      headline: '今日先看資料完整度。\n不把未完成分析當結論。',
-      highlight: '不把未完成分析當結論',
-      subcopy,
-      marketRegime,
-      portfolioRegime,
-      relativeRegime,
-      validationStatus,
-      marketReturnPct,
-      portfolioReturnPct,
-      relativeReturnPct,
-      hasUsableDailyEvidence: false,
-      evidenceRefs: [],
-    }
-  }
-
-  const candidateKey = resolveCandidateKey({ marketRegime, portfolioRegime })
+  const direction = resolveRelativeDirection(portfolioReturnPct, marketReturnPct)
+  const candidateKey = resolveCandidateKey({
+    marketRegime,
+    portfolioRegime,
+    portfolioReturnPct,
+    marketReturnPct,
+  })
   const picked = pickStable(
-    HEADLINE_CANDIDATES[candidateKey],
+    selectDirectionSafeCandidates(candidateKey, direction),
     [marketDate, sourceDate, claim, marketRegime, portfolioRegime, validationStatus].join(':')
   )
 
@@ -621,9 +674,10 @@ export function buildDashboardHeroHeadline({
     marketReturnPct,
     portfolioReturnPct,
     relativeReturnPct,
-    hasUsableDailyEvidence: true,
-    claimDay,
-    evidenceRefs: sourceDate ? [{ date: sourceDate, type: 'daily-report', label: claim }] : [],
+    hasUsableDailyEvidence: Boolean(claim),
+    claimDay: claim ? claimDay : null,
+    evidenceRefs:
+      claim && sourceDate ? [{ date: sourceDate, type: 'daily-report', label: claim }] : [],
     hpiComparison: comparison,
   }
 }

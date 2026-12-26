@@ -37,13 +37,13 @@
 | 22:01 | `collect-close` | 交易 | `SHIOAJI_COLLECTOR_PYTHON`、`SHIOAJI_API_KEY`、`SHIOAJI_SECRET_KEY` | 1–6／10 | `close-price/D.json`、`holdings-evidence/portfolios/*/D.json` | 僅當日，唯讀採集。已封存有異動就報衝突，不覆蓋 |
 | 22:05 | `warm-finmind-dataset@margin` | 交易 | F | 5–20／35 | `finmind-cache/day/margin/*/D.json` | 可補區間，重查日快取 |
 | 22:10 | `daily-snapshot` | 每天 | F | 1–5／10 | `portfolio-snapshots/portfolios__*__snapshots__D.json`、`snapshot/{research,brain,portfolio-state,localStorage-checkpoint,daily-manifest}/`、`benchmark-snapshots/` | 只存當日狀態，重試會重建，另執行原保留期清理 |
-| 22:20 | `holdings-price-index` | 交易 | F、告警 | 1–8／25 | `holdings-price-index-shadow/portfolios/*/`、`hpi-receipts/D.json` | 有當日收盤與封存持倉才能補區間，只跑 shadow |
 | 22:30 | `chips-correctness-gate` | 交易 | F、告警 | 1–5／15 | `chips-correctness/{latest.json,latest.md,D.json}` | 只驗當日籌碼，過期需先修上游，保留原比對及變異偵測設定 |
 | 22:35 | `generate-daily-analysis` | 交易 | AI、F、`PORTFOLIO_AUTH_SECRET` | 2–12／20 | `analysis-history-index.json`、分帳戶分析紀錄 | 只讀當日快照，已有可用分析跳過，失敗可能再叫模型 |
 | 22:55 | `confirm-daily-report` | 交易 | F | 1–5／10 | 同上，更新報告階段與確認證據 | 僅當日，已定稿跳過，資料未齊稍後再試 |
 | 23:05 | `benchmark-lane-verify` | 每天 | 告警 | 1–5／15 | `benchmark-verify/` 的判定、state、receipt | 自動回看 60 天，重查現有快照，不生成遺失的觀測 |
+| 23:25 | `holdings-price-index` | 每天 | F、告警 | 1–8／25 | `holdings-price-index/portfolios/*/`、`hpi-receipts/D.json` | 每日自動算到前一個交易日並寫入正式區（`--mode promote`），須有該目標交易日的收盤與封存持倉才能執行或補區間 |
 
-交易日主線為收盤價 → 當日快照 → HPI → 收盤分析 → 定稿。收盤價在 22:00 前拒絕封存，定稿至少要過 21:30。HPI 為 shadow，歷史缺口須獨立記錄，不能以過期快照取代主線當日輸入。大盤驗證也要等快照。休市日快照照跑，用原有最近交易日回查邏輯。籌碼檢查須等 PD-35 的 `collect-chips` 當日產物。週日估值及額度檢查延後到維護結束，t8 的過期告警門檻也要按新時間調整。
+交易日主線為收盤價 → 當日快照 → 收盤分析 → 定稿 → 大盤驗證 → HPI。收盤價在 22:00 前拒絕封存，定稿至少要過 21:30。HPI 每日 23:25 以 `--mode promote` 計算前一個交易日並寫入正式區，對齊同晚大盤快照的資料日；歷史缺口須獨立記錄，不能以過期快照取代主線輸入。休市日快照與 HPI 照跑，用原有最近交易日回查邏輯。籌碼檢查須等 PD-35 的 `collect-chips` 當日產物。週日估值及額度檢查延後到維護結束，t8 的過期告警門檻也要按新時間調整。
 
 換版日 23:08 前預留停止啟動工作的時間。若某列可能跨版，先等新版本就緒，再從新版本執行該列，避免兩版並跑。跨午夜後不要將新觀測改填前一天。
 
@@ -70,12 +70,29 @@
 
 夜間健康檢查讀昨天的快照、FinMind，以及截至昨天最近交易日的收盤、分析、晨報、新聞、事件與籌碼檢查。週一深掃彙整本機結果。這兩項不測 HTTP、舊 VM 服務或排程是否真的觸發。t8 另核對每列啟動時間、結束碼、資料日期與帳戶覆蓋。晨報可能使用既有降級內容，分析可能為 partial，快取有可靠空資料證據時可無列。驗收須看狀態與缺項。
 
+## 第一次啟用（HPI 正式區）
+
+自動排程 `runHpi` 會先檢查所有適用組合的正式區 head。**若全部組合都還沒有正式區**，排程不啟動子程序、exit 3、不寫完成紀錄，並在 stderr 記「`holdings-price-index 正式區還沒啟用，要先手動跑一次`」；讀正式區 head 失敗時同樣直接 exit 3。12/31 換版當晚舊版 22:20 已留下 `cron-runs/holdings-price-index/2026-12-31.json`，23:25 排程會印 `already done`、不會自己跑，實際啟用由安裝包腳本逐步驗收，本節只留規則。
+
+- `exit 0` 和 `written` 也可能是退件（`rejected`），每一步都必須確認紀錄種類是 `candidate`。
+- `shadow` 和 `promote` 不是同一份租約，第 1 步過關後可以直接做第 2 步。
+
+**任何一步沒過就停，不可以跳到下一步。起點設錯不能倒退。** 第 2 步沒過，不可以改跑第 4 步。
+
+| 指令 | 過關條件 | 沒過怎麼辦 |
+| --- | --- | --- |
+| 1. `node scripts/compute-holdings-price-index.mjs --mode shadow --target-date 2026-12-31` | exit `0`；每組 `headReadback` 是 `verified`、head 到 `2026-12-31`；且該 head 目前 `planHash` 底下，`2026-12-18` 起每個交易日都是 `candidate`（9 個交易日）。 | 停止並查收據與試算觀測檔；不得進第 2 步。 |
+| 2. `node scripts/compute-holdings-price-index.mjs --mode promote --target-date 2026-12-18` | exit `0`；每組正式 head 是 `2026-12-18`、`latestRecordKind` 是 `candidate`。 | 停止並查收據；**不可以改跑第 4 步**。 |
+| 3. `sleep 300`（從第 2 步結束起算） | 第 2 步已過關，且自程序結束起滿 300 秒（正式區租約 240 秒＋接管餘裕 30 秒＝270 秒）。 | 補足剩餘秒數再做第 4 步。 |
+| 4. `node scripts/compute-holdings-price-index.mjs --mode promote --target-date 2026-12-30` | exit `0`；每組正式 head 是 `2026-12-30`、`latestRecordKind` 是 `candidate`。 | 若為 `plan_busy`（exit `2`），等 5 分鐘用同一條指令重跑（不刪鎖、不改檔）；其餘失敗停止查收據。 |
+| 5. `GET /api/holdings-price-index?portfolioId=<組合>`（每個適用組合各查一次） | HTTP `200`、`status` 是 `ready`、`index.observationDate` 是 `2026-12-30`、`alignedDayCount` 是 `6`。 | 停止並查正式 head、大盤驗證與 API 紀錄；不視為啟用完成。 |
+
 ## 自 2026-11-28(Sat) 補資料
 
 截至盤點的最新完整交易日是 2026-12-11(Fri)。依專案行事曆，區間有 2026-11-30(Mon) 至 2026-12-04(Fri)、2026-12-07(Mon) 至 2026-12-11(Fri) 共十個交易日。實際補跑時，把下列終日延至上游已完整的最新交易日，包含首尾。2026-12-14(Mon) 收盤及各來源就緒後才納入。
 
 1. 先核對真實持倉、追蹤清單和既有備份。籌碼歷史按 PD-35 補。五項預熱依上表逐項跑，避免同時耗用額度。每個日期沿用原查詢視窗，依當前名單填日快取，歷史補跑不推進今日成功標記。長區間依額度拆日。
-2. HPI 先核對各日收盤、各帳戶的原始持倉證據、公司行動紀錄與既有 shadow head。沒有原始證據的日子保留缺口。區間在第一個失敗日停止，修復後用相同參數重跑已成功日會跳過。不要倒退 head。
+2. HPI 的 `--date`／`--from`／`--to` 代表**執行日（哪一晚跑）**，每次實際計算的是**該執行日之前最近的交易日**（不是執行日當天）。執行前先核對各目標交易日收盤、各帳戶的原始持倉證據、公司行動紀錄與既有正式區 head。沒有原始證據的日子保留缺口。區間在第一個失敗日停止，修復後用相同參數重跑已成功日會跳過。不要倒退 head。**這批不補 2026-11-28 至 2026-12-11 的 HPI 歷史資料**，下方只保留預熱範例。
 3. 表內其餘項目不接受歷史日期。大盤驗證重看現有視窗，其餘依列出的時段跑一次更新當下資料。新聞、報告、目標價、估值、事件、晨報、收盤分析及快照的新產物都不能證明過去十天已補齊。健康報告無法還原停機時的狀態。
 
 ```sh
@@ -83,10 +100,9 @@ for dataset in price institutional shareholding valuation margin
 do
   node scripts/cron/run-cron.mjs "warm-finmind-dataset@$dataset" --from 2026-11-28 --to 2026-12-11 || exit $?
 done
-node scripts/cron/run-cron.mjs holdings-price-index --from 2026-11-28 --to 2026-12-11
 ```
 
-單日可將區間參數換成 `--date 2026-12-11`。不接受未來日、反向區間或無效日期。
+單日可將區間參數換成 `--date 2026-12-11`（對 HPI 而言，`--date D` 指執行日 `D`，實際算的是 `D` 前一個交易日；若要指定目標交易日，請改用 `scripts/compute-holdings-price-index.mjs --mode promote --target-date <目標交易日>`）。不接受未來日、反向區間或無效日期。
 
 ## L3 semantic-class
 

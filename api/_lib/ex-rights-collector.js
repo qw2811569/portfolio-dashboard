@@ -275,7 +275,8 @@ function mergeMarket(
     prevThrough &&
     endDate >= shiftCalendarDay(prevFrom, -1) &&
     startDate <= shiftCalendarDay(prevThrough, 1)
-  const from = !prevFrom || !prevThrough ? startDate : connects ? minIso(prevFrom, startDate) : prevFrom
+  const from =
+    !prevFrom || !prevThrough ? startDate : connects ? minIso(prevFrom, startDate) : prevFrom
   const through =
     !prevFrom || !prevThrough ? endDate : connects ? maxIso(prevThrough, endDate) : prevThrough
   return {
@@ -416,7 +417,8 @@ export async function collectExRights({
     startDateByPortfolio,
   }
   const wrote =
-    !dryRun && (twse.source.ok || tpex.source.ok || prev != null || twse.count > 0 || tpex.count > 0)
+    !dryRun &&
+    (twse.source.ok || tpex.source.ok || prev != null || twse.count > 0 || tpex.count > 0)
   if (wrote) await writeSnapshot(snapshot)
   return {
     snapshot,

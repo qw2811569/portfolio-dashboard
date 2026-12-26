@@ -818,11 +818,10 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
     () =>
       buildExRightsViewModel({
         holdings: headerHoldings,
-        tradeLog: panelProps?.tradeLog ?? tableProps?.tradeLog ?? null,
-        exRightsState: panelProps?.exRightsState ?? tableProps?.exRightsState ?? null,
+        tradeLog: panelProps?.tradeLog ?? null,
+        exRightsState: panelProps?.exRightsState ?? null,
         displayDate:
           panelResolvedTradingDay ||
-          quoteDay?.resolvedTradingDay ||
           headerHoldings.find((row) => row?.dayQuote?.day)?.dayQuote?.day ||
           null,
         isAggregateOnly: !showHoldingsRows,
@@ -831,10 +830,7 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
       headerHoldings,
       panelProps?.tradeLog,
       panelProps?.exRightsState,
-      tableProps?.tradeLog,
-      tableProps?.exRightsState,
       panelResolvedTradingDay,
-      quoteDay?.resolvedTradingDay,
       showHoldingsRows,
     ]
   )

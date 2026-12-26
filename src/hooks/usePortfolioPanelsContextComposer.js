@@ -771,8 +771,6 @@ export function usePortfolioPanelsContextComposer({
       },
       holdingsTable: {
         holdings: dayQuoteHoldings,
-        tradeLog,
-        exRightsState,
         portfolioId: activePortfolioId,
         expandedStock,
         detailStockCode,

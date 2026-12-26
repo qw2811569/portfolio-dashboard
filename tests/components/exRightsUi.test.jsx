@@ -131,7 +131,9 @@ describe('ex-rights UI integration', () => {
     )
     await waitFor(() => expect(meHook.result.current.status).toBe('ready'))
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(String(fetchMock.mock.calls[0][0])).toBe('/api/ex-rights?portfolioId=me&codes=2317%2C2330')
+    expect(String(fetchMock.mock.calls[0][0])).toBe(
+      '/api/ex-rights?portfolioId=me&codes=2317%2C2330'
+    )
 
     // m3: display date change triggers a refetch
     meHook.rerender({ refreshKey: '2027-01-05' })

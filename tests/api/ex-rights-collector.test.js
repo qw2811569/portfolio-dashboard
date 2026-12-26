@@ -608,10 +608,7 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
 
     for (const nonMe of ['9990', 'demoinsider', 'p-custom']) {
       const nonMeRes = createMockRes()
-      await readyHandler(
-        { method: 'GET', query: { portfolioId: nonMe, codes: '2330' } },
-        nonMeRes
-      )
+      await readyHandler({ method: 'GET', query: { portfolioId: nonMe, codes: '2330' } }, nonMeRes)
       expect(nonMeRes.statusCode).toBe(200)
       expect(nonMeRes.payload).toEqual({
         status: 'ready',
@@ -1157,7 +1154,9 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
               '權值+息值',
               '詳細資料',
             ],
-            data: twseSummary.rows.slice(0, 2).map((r) => [r[0], r[1], '100', '97', r[2], r[3], r[4]]),
+            data: twseSummary.rows
+              .slice(0, 2)
+              .map((r) => [r[0], r[1], '100', '97', r[2], r[3], r[4]]),
           })
         }
         return jsonResponse({

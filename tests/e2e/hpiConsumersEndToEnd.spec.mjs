@@ -165,9 +165,12 @@ async function installApp(page, hpi, viewMode) {
     }
     const url = new URL(request.url())
     if (url.pathname === '/api/daily-report-pdf') {
-      seen.printPosts.push(JSON.parse(request.postData() || '{}'))
-      // no VM renderer here: the export falls back to the print page, which is what we read
-      await route.fulfill({ status: 500, contentType: 'application/json', body: '{}' })
+      seen.printPosts.push(url.href)
+      await route.fulfill({
+        status: 404,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'Not found' }),
+      })
       return
     }
     // #1214: the two legacy performance endpoints are retired; none of the three surfaces may request
@@ -329,8 +332,10 @@ for (const variant of VARIANTS) {
       const [printPage] = await Promise.all([context.waitForEvent('page'), exportButton.click()])
       await printPage.waitForLoadState('domcontentloaded')
 
-      expect(seen.printPosts).toHaveLength(1)
-      const posted = seen.printPosts[0].payload.holdingsPriceIndex
+      expect(seen.printPosts).toEqual([])
+      const posted = await printPage.evaluate(
+        () => window.__DAILY_PRINT_PAYLOAD__?.holdingsPriceIndex ?? null
+      )
       const comparison = printPage.locator('[data-print-bind="hpi-comparison"]').first()
       if (variant.comparison === 'shown') {
         expect(posted).toMatchObject({

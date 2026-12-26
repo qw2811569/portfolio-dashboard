@@ -24,8 +24,8 @@ async function handler(req, res) {
       const limit = getQueryValue(req, 'limit')
       // B1 #123: authorise before reading. Previously an authenticated caller could omit portfolioId and
       // receive every persona's audit detail (position snapshots included), or name someone else's
-      // portfolio and receive theirs. `OrLocalDev` matches the house pattern (see api/daily-report-pdf.js
-      // :182) — it only relaxes the missing-claim case, and only when isLocalRequest, which is hard-false
+      // portfolio and receive theirs. `OrLocalDev` matches the house pattern (see api/holdings-price-index.js
+      // :180) — it only relaxes the missing-claim case, and only when isLocalRequest, which is hard-false
       // under production runtime detection.
       requirePortfolioOrLocalDev(req, portfolioId, { allowMissing: false })
       const entries = await readTradeAuditEntries({ portfolioId, limit })

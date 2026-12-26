@@ -270,6 +270,7 @@ describe('§4 payload exact allowlists (ready)', () => {
     )
     expect(Object.keys(body.index).sort()).toEqual(
       [
+        'alignedDayCount',
         'dailyReturnPct',
         'level',
         'linkedReturnCount',
@@ -338,6 +339,7 @@ describe('§4 payload exact allowlists (ready)', () => {
       asOf: records.at(-1).payload.observationDate,
     })
     expect(body.index).toMatchObject({
+      alignedDayCount: 21,
       observationCount: 25,
       linkedReturnCount: 24,
       previousSeriesCount: 0,
@@ -1016,6 +1018,105 @@ describe('R11-1 the byte budget counts UTF-8 bytes, not string length', () => {
     const held = [...cache.values()].reduce((sum, entry) => sum + utf8(entry.read.payload), 0)
     expect(cache.size).toBeGreaterThan(0)
     expect(held).toBeLessThanOrEqual(budget)
+  })
+})
+
+describe('v36 alignedDayCount (PD-79, Q-T6)', () => {
+  it('Q-T6: 22-day series with newest 19 links aligned and 20th link missing → alignedDayCount 20, benchmark_missing', async () => {
+    const records = buildSeries('2026-08-03', LEVELS_25.slice(0, 22))
+    const world = benchmarkWorld(records)
+    const missingLink = records.at(-20).payload
+    world.benchmarks.delete(addDays(missingLink.observationDate, 1))
+    world.verdicts.delete(addDays(missingLink.observationDate, 1))
+    const { handler } = makeHandler({ records, head: headFor(records), world })
+    const { body } = await call(handler)
+    expect(body.index.alignedDayCount).toBe(20)
+    expect(body.vsBenchmark).toMatchObject({ status: 'unavailable', reason: 'benchmark_missing' })
+  })
+
+  it('6-day series (5 links all aligned) → alignedDayCount 6, insufficient_history', async () => {
+    const records = buildSeries('2026-08-03', LEVELS_25.slice(0, 6))
+    const { handler } = makeHandler({
+      records,
+      head: headFor(records),
+      world: benchmarkWorld(records),
+    })
+    const { body } = await call(handler)
+    expect(body.index.alignedDayCount).toBe(6)
+    expect(body.vsBenchmark).toMatchObject({
+      status: 'unavailable',
+      reason: 'insufficient_history',
+    })
+  })
+
+  it('1-day seed series (0 links) → alignedDayCount 0, insufficient_history', async () => {
+    const records = buildSeries('2026-08-03', [1])
+    const { handler } = makeHandler({
+      records,
+      head: headFor(records),
+      world: benchmarkWorld(records),
+    })
+    const { body } = await call(handler)
+    expect(body.index.alignedDayCount).toBe(0)
+    expect(body.vsBenchmark).toMatchObject({
+      status: 'unavailable',
+      reason: 'insufficient_history',
+    })
+  })
+
+  it('25-day series with 0 benchmarks → alignedDayCount 0, benchmark_missing, 16 benchmark reads', async () => {
+    const records = buildSeries('2026-08-03', LEVELS_25)
+    const readBenchmark = vi.fn(async () => null)
+    const { handler } = makeHandler({
+      records,
+      head: headFor(records),
+      overrides: { readBenchmark, readVerdict: async () => null },
+    })
+    const { body } = await call(handler)
+    expect(body.index.alignedDayCount).toBe(0)
+    expect(body.vsBenchmark).toMatchObject({ status: 'unavailable', reason: 'benchmark_missing' })
+    expect(readBenchmark).toHaveBeenCalledTimes(16)
+  })
+
+  it('newest 5 links aligned and 6th-from-newest period_mismatch (older links ok) → alignedDayCount 6, period_mismatch', async () => {
+    const records = buildSeries('2026-08-03', LEVELS_25)
+    const world = benchmarkWorld(records)
+    const link = records.at(-6).payload
+    const t1 = addDays(link.observationDate, 1)
+    const wrongP = addDays(link.previousDate, -1)
+    const odd = benchmarkAt(t1, { previous: wrongP, target: link.observationDate })
+    const calendar = {
+      resolveLastTradingDay: (k) => (k === addDays(link.observationDate, -1) ? wrongP : k),
+      isTradingDayKey: () => true,
+      coveredThrough: '2026-12-31',
+    }
+    world.benchmarks.set(t1, odd.read)
+    world.verdicts.set(t1, verdictFor(t1, odd.read, odd.rows, '2026-12-01T00:00:00.000Z', calendar))
+    const { handler } = makeHandler({ records, head: headFor(records), world })
+    const { body } = await call(handler)
+    expect(body.index.alignedDayCount).toBe(6)
+    expect(body.vsBenchmark).toMatchObject({ status: 'unavailable', reason: 'period_mismatch' })
+  })
+
+  it('verdict expiry at responseNow resets alignedDayCount to 0 and returns benchmark_missing', async () => {
+    const records = buildSeries('2026-08-03', LEVELS_25)
+    const world = benchmarkWorld(records, { checkedAt: '2026-12-01T00:00:00.000Z' })
+    const before = new Date('2026-12-02T23:59:59.000Z')
+    const after = new Date('2026-12-03T00:00:01.000Z')
+    let calls = 0
+    const clock = () => (++calls <= 20 ? before : after)
+    const { handler } = makeHandler({ records, head: headFor(records), world, clock })
+    const { body } = await call(handler)
+    expect(body.index.alignedDayCount).toBe(0)
+    expect(body.vsBenchmark).toMatchObject({ status: 'unavailable', reason: 'benchmark_missing' })
+  })
+
+  it('head_missing and stale_pending keep index null', async () => {
+    const none = makeHandler({ records: [], head: null })
+    expect((await call(none.handler)).body.index).toBeNull()
+    const records = buildSeries('2026-08-03', LEVELS_25)
+    const stale = makeHandler({ records, head: headFor(records, { stalePending: true }) })
+    expect((await call(stale.handler)).body.index).toBeNull()
   })
 })
 

@@ -1,4 +1,10 @@
 import {
+  compareSameDayReportRecency,
+  normalizeReportIdKey,
+  parseAnalysisVersion,
+  parseReportSavedTimeMs,
+} from './dailyReportContract.js'
+import {
   normalizeAnalysisHistoryEntries,
   normalizeDailyReportEntry,
   normalizeReportDateKey,
@@ -74,16 +80,35 @@ function sameList(a = [], b = []) {
 function formatStageLabel(report) {
   if (!report) return '未知版本'
   const stageLabel = String(report.analysisStageLabel || '').trim() || '既有版本'
-  const version = Math.max(1, Number(report.analysisVersion) || 1)
+  const version = parseAnalysisVersion(report.analysisVersion)
   const time = String(report.time || '').trim()
-  return [stageLabel, `v${version}`, time].filter(Boolean).join(' · ')
+  return [stageLabel, version != null ? `v${version}` : '', time].filter(Boolean).join(' · ')
 }
 
 function sortCandidates(a, b) {
-  const versionDiff = (Number(b?.analysisVersion) || 1) - (Number(a?.analysisVersion) || 1)
-  if (versionDiff !== 0) return versionDiff
-  // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-  return (Number(b?.id) || 0) - (Number(a?.id) || 0)
+  return compareSameDayReportRecency(a, b)
+}
+
+function isSameReportEntry(a, b) {
+  if (a === b) return true
+  const idA = normalizeReportIdKey(a?.id)
+  const idB = normalizeReportIdKey(b?.id)
+  const verA = parseAnalysisVersion(a?.analysisVersion)
+  const verB = parseAnalysisVersion(b?.analysisVersion)
+  const stageA = String(a?.analysisStage || 'legacy').trim() || 'legacy'
+  const stageB = String(b?.analysisStage || 'legacy').trim() || 'legacy'
+  if (idA && idB) {
+    return idA === idB && stageA === stageB && verA === verB
+  }
+  return (
+    stageA === stageB &&
+    verA === verB &&
+    parseReportSavedTimeMs(a) === parseReportSavedTimeMs(b) &&
+    String(a?.time || '').trim() === String(b?.time || '').trim() &&
+    normalizeText(a?.aiInsight) === normalizeText(b?.aiInsight) &&
+    parseNonNegativeCount(a?.finmindDataCount) === parseNonNegativeCount(b?.finmindDataCount) &&
+    parseFormattedNumber(a?.totalTodayPnl) === parseFormattedNumber(b?.totalTodayPnl)
+  )
 }
 
 function buildRerunReasonLabel(report = null) {
@@ -148,26 +173,22 @@ export function findPreviousSameDayReport({ currentReport, analysisHistory = [] 
   const currentDate = reportDateKey(normalizedCurrent)
   if (!currentDate) return null
 
-  // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-  const currentId = Number(normalizedCurrent?.id) || 0
-  const currentVersion = Math.max(1, Number(normalizedCurrent?.analysisVersion) || 1)
+  const currentVersion = parseAnalysisVersion(normalizedCurrent?.analysisVersion)
 
   const candidates = collectSameDayReports({
     currentReport: normalizedCurrent,
     analysisHistory,
   })
-    .filter((entry) => {
-      if (!entry) return false
-      // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-      const entryId = Number(entry?.id) || 0
-      const entryVersion = Math.max(1, Number(entry?.analysisVersion) || 1)
-      return entryId !== currentId || entryVersion !== currentVersion
-    })
+    .filter((entry) => entry && !isSameReportEntry(entry, normalizedCurrent))
     .sort(sortCandidates)
 
-  const previousVersion = candidates.find(
-    (entry) => Math.max(1, Number(entry?.analysisVersion) || 1) < currentVersion
-  )
+  const previousVersion =
+    currentVersion != null
+      ? candidates.find((entry) => {
+          const entryVersion = parseAnalysisVersion(entry?.analysisVersion)
+          return entryVersion != null && entryVersion < currentVersion
+        })
+      : null
 
   return previousVersion || candidates[0] || null
 }

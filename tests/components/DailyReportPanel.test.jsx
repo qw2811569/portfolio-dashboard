@@ -615,4 +615,35 @@ describe('components/DailyReportPanel', () => {
     expect(container.textContent || '').toContain('檔數不明')
     expect(container.textContent || '').not.toContain('0 / 5 檔')
   })
+
+  it.each([
+    ['missing', undefined],
+    ['null', null],
+    ['empty string', ''],
+    ['em-dash', '—'],
+    ['formatted 1,234', '1,234'],
+  ])('PD-85 #17: DailyReportPanel displays newer same-day report (+999) when id=%s', (_label, badId) => {
+    const older = buildReport({
+      id: 100,
+      date: '2026/05/16',
+      time: '14:30',
+      analysisVersion: 1,
+      totalTodayPnl: 100,
+      aiInsight: 'older insight 100',
+    })
+    const newer = buildReport({
+      date: '2026/05/16',
+      time: '18:40',
+      analysisVersion: 1,
+      totalTodayPnl: 999,
+      aiInsight: 'newer insight 999',
+    })
+    if (badId !== undefined) newer.id = badId
+    else delete newer.id
+
+    render(<DailyReportPanel {...baseProps} dailyReport={older} analysisHistory={[older, newer]} />)
+
+    expect(screen.getByTestId('daily-ready-state')).toHaveTextContent('newer insight 999')
+    expect(screen.getByTestId('daily-ready-state')).not.toHaveTextContent('older insight 100')
+  })
 })

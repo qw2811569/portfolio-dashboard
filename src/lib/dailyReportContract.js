@@ -2,7 +2,7 @@
 import { inferAnalysisStatus, normalizeAnalysisStatus } from './analysisStatus.js'
 import { isFixedFormatDailyReport } from './fixedClosingReport.js'
 import { isFixedMarketNote } from './fixedMarketNote.js'
-import { parseNonNegativeCount, toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber, parseNonNegativeCount, toNullableNumber } from './numericUtils.js'
 import { normalizeStockSignalLabel } from './stockSignalContract.js'
 
 export const DAILY_REPORT_USABLE_TIER = Object.freeze({
@@ -360,13 +360,104 @@ function reportDateKey(report) {
   return normalizeDateKey(report?.marketDate || report?.displayDate || report?.date)
 }
 
-function reportSortValue(report) {
-  const id = toNullableNumber(report?.id) ?? 0
-  if (id > 0) return id
-  const date = Date.parse(
-    asText(report?.generatedAt) || asText(report?.marketDate) || asText(report?.date)
-  )
-  return Number.isFinite(date) ? date : 0
+const UNREADABLE_REPORT_IDS = new Set(['-', '--', '—', '–', 'N/A', 'n/a', 'null', 'undefined'])
+
+/**
+ * Parse a positive report version (>= 1), supporting formatted integers like `'1,234'`.
+ * Returns `null` when missing or unreadable — never falls back to `1`.
+ *
+ * @param {unknown} value
+ * @returns {number | null}
+ */
+export function parseAnalysisVersion(value) {
+  const parsed = parseFormattedNumber(value)
+  if (parsed == null || parsed < 1) return null
+  return parsed
+}
+
+/**
+ * Normalize a report id into a canonical non-empty key, or `''` if missing/unreadable.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function normalizeReportIdKey(value) {
+  if (value == null) return ''
+  const numeric = parseFormattedNumber(value)
+  if (numeric != null) return String(numeric)
+  if (typeof value !== 'string') return ''
+  const trimmed = value.trim()
+  if (!trimmed || UNREADABLE_REPORT_IDS.has(trimmed)) return ''
+  return trimmed
+}
+
+/**
+ * Extract saved timestamp in epoch ms from a report without coercing missing values to 0.
+ *
+ * @param {unknown} report
+ * @returns {number | null}
+ */
+export function parseReportSavedTimeMs(report) {
+  const record = asRecord(report)
+  if (!record) return null
+  for (const field of ['generatedAt', 'savedAt', 'updatedAt', 'createdAt', 'timestamp']) {
+    const raw = record[field]
+    if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return raw
+    if (typeof raw === 'string') {
+      const trimmed = raw.trim()
+      if (trimmed && /[-/:T]/.test(trimmed)) {
+        const parsed = Date.parse(trimmed.replace(/\//g, '-'))
+        if (Number.isFinite(parsed)) return parsed
+      }
+    }
+  }
+  const dateRaw =
+    asText(record.marketDate) || asText(record.displayDate) || asText(record.date)
+  const dateMatch = dateRaw.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})/)
+  const timeMatch = asText(record.time).match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?/)
+  if (dateMatch && timeMatch) {
+    const iso = `${dateMatch[1]}-${dateMatch[2].padStart(2, '0')}-${dateMatch[3].padStart(2, '0')}T${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}:${timeMatch[3] || '00'}+08:00`
+    const parsed = Date.parse(iso)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  const numericId = parseFormattedNumber(record.id)
+  if (numericId != null && numericId >= 1e11) return numericId
+  return null
+}
+
+/**
+ * Compare same-day report recency (`< 0` means `left` is newer).
+ * Order: version -> saved time -> stage rank -> numeric id -> 0 (keep original order).
+ * Never coerces missing version to 1 or missing id to 0.
+ *
+ * @param {unknown} left
+ * @param {unknown} right
+ * @returns {number}
+ */
+export function compareSameDayReportRecency(left, right) {
+  const leftRec = asRecord(left)
+  const rightRec = asRecord(right)
+  const leftVersion = parseAnalysisVersion(leftRec?.analysisVersion)
+  const rightVersion = parseAnalysisVersion(rightRec?.analysisVersion)
+  if (leftVersion != null && rightVersion != null && leftVersion !== rightVersion) {
+    return rightVersion - leftVersion
+  }
+  const leftTime = parseReportSavedTimeMs(leftRec)
+  const rightTime = parseReportSavedTimeMs(rightRec)
+  if (leftTime != null && rightTime != null && leftTime !== rightTime) {
+    return rightTime - leftTime
+  }
+  const leftStage = ANALYSIS_STAGE_RANK[asText(leftRec?.analysisStage)] || 0
+  const rightStage = ANALYSIS_STAGE_RANK[asText(rightRec?.analysisStage)] || 0
+  if (leftStage > 0 && rightStage > 0 && leftStage !== rightStage) {
+    return rightStage - leftStage
+  }
+  const leftId = parseFormattedNumber(leftRec?.id)
+  const rightId = parseFormattedNumber(rightRec?.id)
+  if (leftId != null && rightId != null && leftId !== rightId) {
+    return rightId - leftId
+  }
+  return 0
 }
 
 function reportDateSortValue(report) {
@@ -381,10 +472,13 @@ function reportDateSortValue(report) {
 }
 
 function reportFingerprint(report) {
-  if (report?.id) return `id:${report.id}`
+  const idKey = normalizeReportIdKey(report?.id)
+  if (idKey) return `id:${idKey}`
   const date = report?.marketDate || report?.displayDate || report?.date || ''
-  const timestamp = report?.generatedAt || ''
-  return `fp:${date}|${timestamp}`
+  const stage = asText(report?.analysisStage) || 'legacy'
+  const version = parseAnalysisVersion(report?.analysisVersion)
+  const timestamp = asText(report?.generatedAt) || asText(report?.time)
+  return `fp:${date}|${stage}|${version ?? 'no-ver'}|${timestamp}`
 }
 
 /**
@@ -392,20 +486,22 @@ function reportFingerprint(report) {
  * cannot tell the two versions apart.
  */
 export function isNewerVersionOfSameReport(next, prev) {
-  if (!next || !prev || !next.id || String(next.id) !== String(prev.id)) return false
+  const nextId = normalizeReportIdKey(next?.id)
+  const prevId = normalizeReportIdKey(prev?.id)
+  if (!next || !prev || !nextId || nextId !== prevId) return false
   const stageDelta =
     (ANALYSIS_STAGE_RANK[asText(next.analysisStage)] || 0) -
     (ANALYSIS_STAGE_RANK[asText(prev.analysisStage)] || 0)
   if (stageDelta !== 0) return stageDelta > 0
-  const nextAt = Date.parse(asText(next.generatedAt))
-  const prevAt = Date.parse(asText(prev.generatedAt))
-  return Number.isFinite(nextAt) && Number.isFinite(prevAt) && nextAt > prevAt
+  const nextAt = parseReportSavedTimeMs(next)
+  const prevAt = parseReportSavedTimeMs(prev)
+  return nextAt != null && prevAt != null && nextAt > prevAt
 }
 
 export function isSameDailyReportVersion(left, right) {
   if (!left || !right) return !left && !right
   return (
-    left.id === right.id &&
+    normalizeReportIdKey(left.id) === normalizeReportIdKey(right.id) &&
     !isNewerVersionOfSameReport(left, right) &&
     !isNewerVersionOfSameReport(right, left)
   )
@@ -449,7 +545,7 @@ export function compareDailyReportsByCanonicalPriority(left, right) {
     (ANALYSIS_STAGE_RANK[asText(right?.analysisStage)] || 0) -
     (ANALYSIS_STAGE_RANK[asText(left?.analysisStage)] || 0)
   if (stageDelta !== 0) return stageDelta
-  return reportSortValue(right) - reportSortValue(left)
+  return compareSameDayReportRecency(left, right)
 }
 
 export function selectLatestDailyReport({

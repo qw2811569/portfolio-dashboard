@@ -870,5 +870,61 @@ describe('lib/dailyReportContract.js', () => {
         })?.generatedAt
       ).toBe('2026-12-23T14:50:00.000Z')
     })
+
+    it.each([
+      ['missing', undefined],
+      ['null', null],
+      ['empty string', ''],
+      ['em-dash', '—'],
+      ['formatted 1,234', '1,234'],
+    ])('PD-85 #17: picks newer same-day report (+999) over id=100 (+100) when id=%s', (_label, badId) => {
+      const older = {
+        id: 100,
+        date: '2026/05/16',
+        time: '14:30',
+        analysisStage: 't1-confirmed',
+        analysisStatus: 'succeeded',
+        aiInsight: 'older report',
+        totalTodayPnl: 100,
+        stockSignalMeta: { contractEnabled: true, targetCount: 1, validCount: 1 },
+        stockBreakdownRows: [{ code: '2330', name: '台積電', signal: '穩 · 按計畫檢查', rowKind: 'ai' }],
+      }
+      const newer = {
+        date: '2026/05/16',
+        time: '18:40',
+        analysisStage: 't1-confirmed',
+        analysisStatus: 'succeeded',
+        aiInsight: 'newer report',
+        totalTodayPnl: 999,
+        stockSignalMeta: { contractEnabled: true, targetCount: 1, validCount: 1 },
+        stockBreakdownRows: [{ code: '2330', name: '台積電', signal: '穩 · 按計畫檢查', rowKind: 'ai' }],
+      }
+      if (badId !== undefined) newer.id = badId
+
+      const picked = selectLatestDailyReport({
+        dailyReport: older,
+        history: [older, newer],
+        requiredLevel: 'full',
+      })
+      expect(picked?.totalTodayPnl).toBe(999)
+    })
+
+    it('PD-85 #17: preserves original order when version, savedTime, stage, and id are all unreadable', () => {
+      const first = {
+        date: '2026/05/16',
+        analysisStage: 'legacy',
+        analysisStatus: 'succeeded',
+        aiInsight: 'first',
+        totalTodayPnl: 111,
+      }
+      const second = {
+        date: '2026/05/16',
+        analysisStage: 'legacy',
+        analysisStatus: 'succeeded',
+        aiInsight: 'second',
+        totalTodayPnl: 222,
+      }
+      expect(compareDailyReportsByCanonicalPriority(first, second)).toBe(0)
+    })
   })
 })

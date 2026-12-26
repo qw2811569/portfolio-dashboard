@@ -34,6 +34,7 @@ import {
 } from '../../src/lib/holdingsFilters.js'
 import {
   computeTargetConsensus,
+  resolveDisplayTarget,
   resolveOperationalTarget,
   sanitizeTargetFinancialEvidence,
   summarizeQualifiedTargetsForPrompt,
@@ -1082,5 +1083,168 @@ describe('PD-82 target price 90-day staleness unification and date display', () 
     expect(body).toContain('color: var(--ink-soft)')
     expect(body).toContain('font-family: var(--font-mono)')
     expect(body).not.toContain('#')
+  })
+
+  describe('M7: resolveDisplayTarget and buildPortfolioFallbackSummary 18-cell matrix', () => {
+    const M7_TODAY = '2027-01-04'
+    const M7_CLOCK = new Date('2027-01-04T06:00:00Z')
+
+    const makeM7Report = (date, target = 650) => {
+      const built = buildOwnerTargetReport(
+        {
+          code: '2330',
+          firm: '測試券商',
+          target,
+          date,
+          sourceUrl: 'https://reports.example/2330',
+        },
+        { today: M7_TODAY }
+      )
+      if (!built.row) throw new Error(built.error || 'failed to build owner report')
+      return built.row
+    }
+
+    const makeM7Stat = (rateDate, meanTarget = 1200, firmsCount = 6) => {
+      const aggregate = {
+        meanTarget,
+        medianTarget: meanTarget + 20,
+        min: meanTarget - 100,
+        max: meanTarget + 100,
+        firmsCount,
+        numEst: firmsCount,
+        rateDate,
+      }
+      const item = buildCnyesAggregateItem({ code: '2330', name: '台積電' }, aggregate)
+      return withStatisticEvidence(
+        buildTargetPriceSnapshot({
+          stock: { code: '2330', name: '台積電', type: '股票' },
+          analystPayload: {
+            items: [item],
+            aggregate,
+            targetPriceSource: 'cnyes',
+            fetchedAt: M7_CLOCK.toISOString(),
+          },
+          now: M7_CLOCK,
+        })
+      ).targets.aggregate
+    }
+
+    const m7Cases = []
+    for (const report of ['active', 'expired', 'none']) {
+      for (const stat of ['active', 'expired', 'none']) {
+        for (const hasQuoteDate of [true, false]) {
+          let expectedKind = 'none'
+          let expectedText = '目前無可核對的券商共識'
+          let expectedCanDistance = false
+          if (report === 'active') {
+            expectedKind = 'active-report'
+            expectedText = '合格目標650 · 含本人登錄 1 家 · 報告日 2026-12-04(Fri)'
+            expectedCanDistance = hasQuoteDate
+          } else if (stat === 'active') {
+            expectedKind = 'active-statistic'
+            expectedText = '機構統計平均 1,200 元 · 統計截至 2026-12-25(Fri)，6 家'
+            expectedCanDistance = hasQuoteDate
+          } else if (report === 'expired') {
+            expectedKind = 'expired-report'
+            expectedText = `含本人登錄 1 家 · 報告日 2026-10-04(Sun) · ${STALE_LABEL}`
+            expectedCanDistance = false
+          } else if (stat === 'expired') {
+            expectedKind = 'expired-statistic'
+            expectedText = `機構統計平均 1,200 元 · 統計截至 2026-10-05(Mon)，6 家 · ${STALE_LABEL}`
+            expectedCanDistance = false
+          }
+          m7Cases.push({
+            report,
+            stat,
+            hasQuoteDate,
+            expectedKind,
+            expectedText,
+            expectedCanDistance,
+          })
+        }
+      }
+    }
+
+    it.each(m7Cases)(
+      'M7 matrix: report=$report stat=$stat quoteDate=$hasQuoteDate -> $expectedKind',
+      ({ report, stat, hasQuoteDate, expectedKind, expectedText, expectedCanDistance }) => {
+        vi.useFakeTimers()
+        vi.setSystemTime(M7_CLOCK)
+        const holding = {
+          code: '2330',
+          name: '台積電',
+          type: '股票',
+          qty: 100,
+          cost: 900,
+          price: 1000,
+          value: 100000,
+          pnl: 10000,
+          pct: 11.11,
+          asOf: hasQuoteDate ? M7_TODAY : null,
+        }
+        const targets =
+          report === 'active'
+            ? [makeM7Report('2026-12-04', 650)]
+            : report === 'expired'
+              ? [makeM7Report('2026-10-04', 650)]
+              : []
+        const targetAggregate =
+          stat === 'active'
+            ? makeM7Stat('2026-12-25', 1200, 6)
+            : stat === 'expired'
+              ? makeM7Stat('2026-10-05', 1200, 6)
+              : null
+        const dossier = {
+          code: '2330',
+          name: '台積電',
+          position: holding,
+          targets,
+          targetAggregate,
+        }
+
+        const display = resolveDisplayTarget(holding, dossier, { today: M7_TODAY })
+        expect(display.kind).toBe(expectedKind)
+        expect(display.canComputeDistance).toBe(expectedCanDistance)
+
+        const summary = buildPortfolioFallbackSummary({ code: '2330', type: '股票' }, dossier, {})
+        expect(summary).toContain(expectedText)
+        if (expectedKind === 'active-report' || expectedKind === 'active-statistic') {
+          expect(summary).not.toContain(STALE_LABEL)
+        }
+      }
+    )
+
+    it.each([true, false])(
+      'M7 personal target with quoteDate=%s never falls back to 目前無可核對的券商共識',
+      (hasQuoteDate) => {
+        vi.useFakeTimers()
+        vi.setSystemTime(M7_CLOCK)
+        const holding = {
+          code: '2454',
+          name: '聯發科',
+          type: '股票',
+          qty: 50,
+          cost: 1100,
+          price: 1200,
+          value: 60000,
+          pnl: 5000,
+          pct: 9.09,
+          asOf: hasQuoteDate ? M7_TODAY : null,
+          targetPrice: 1500,
+          targetOrigin: createPersonalTargetOrigin('2454', 1500),
+        }
+        const dossier = { code: '2454', name: '聯發科', position: holding, targets: [] }
+
+        const display = resolveDisplayTarget(holding, dossier, { today: M7_TODAY })
+        expect(display.kind).toBe('personal')
+        expect(display.canComputeDistance).toBe(hasQuoteDate)
+
+        const summary = buildPortfolioFallbackSummary({ code: '2454', type: '股票' }, dossier, {})
+        expect(summary).toContain('合格目標1500')
+        expect(summary).not.toContain('目前無可核對的券商共識')
+        expect(summary).not.toContain(STALE_LABEL)
+        expect(summary).not.toMatch(/\d{4}-\d{2}-\d{2}/)
+      }
+    )
   })
 })

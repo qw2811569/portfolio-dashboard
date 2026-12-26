@@ -2119,4 +2119,79 @@ describe('E7 daily 16:10 meeting event persistence', () => {
     const stored2 = await readDailyEventsSnapshot()
     expect(stored2.stats.meetingDateRecomputedCount).toBe(0)
   })
+
+  it('PD-84 R2-3: prefers explicit/relative year in detail when title only has month/day, keeps title otherwise', () => {
+    const resolve = (anchorDate, title, detail = '') =>
+      resolveMeetingDateForCompany({
+        code: '2882',
+        kind: 'conference',
+        title,
+        detail,
+        anchorDate,
+      })
+
+    const extract = (date, title, description = '') =>
+      extractMeetingMentionsFromNewsRows(
+        [{ date, title, description, link: 'https://example.com/r2-3' }],
+        '2882',
+        { today: new Date('2026-12-30T12:00:00+08:00') }
+      )[0]?.meetingDate ?? null
+
+    // 1. Exact restored 2882 case: yearless title + Western AD year in detail (no company name in detail)
+    expect(
+      resolve('2026-12-30 10:00:00', '國泰金7月30日法說會登場', '預計 2027/07/30 召開法人說明會')
+    ).toBe('2027-07-30')
+    expect(
+      extract('2026-12-30 10:00:00', '國泰金7月30日法說會登場', '預計 2027/07/30 召開法人說明會')
+    ).toBe('2027-07-30')
+
+    // 2. ROC year in detail
+    expect(
+      resolve(
+        '2026-12-30 10:00:00',
+        '國泰金7月30日法說會登場',
+        '預計 116 年 7 月 30 日召開法人說明會'
+      )
+    ).toBe('2027-07-30')
+    expect(
+      extract(
+        '2026-12-30 10:00:00',
+        '國泰金7月30日法說會登場',
+        '預計 116 年 7 月 30 日召開法人說明會'
+      )
+    ).toBe('2027-07-30')
+
+    // 3. Relative years in detail (明年, 今年, 去年)
+    expect(resolve('2026-12-30 10:00:00', '國泰金7月30日法說會登場', '預計明年7月30日召開')).toBe(
+      '2027-07-30'
+    )
+    expect(resolve('2026-01-05 10:00:00', '國泰金12月30日法說會登場', '預計今年12月30日召開')).toBe(
+      '2026-12-30'
+    )
+    expect(
+      resolve('2027-08-20 10:00:00', '國泰金12月29日法說會登場', '回顧去年12月29日法說會')
+    ).toBe('2026-12-29')
+
+    // 4. Different month/day in detail -> keep title's nearest-year result
+    expect(
+      resolve('2026-12-30 10:00:00', '國泰金7月30日法說會登場', '2027/08/15 財報公布，法說會重點')
+    ).toBe('2026-07-30')
+
+    // 5. Explicit/relative year in title + different year in detail -> keep title
+    expect(
+      resolve(
+        '2026-12-30 10:00:00',
+        '國泰金2026年7月30日法說會登場',
+        '預計 2027/07/30 召開法人說明會'
+      )
+    ).toBe('2026-07-30')
+    expect(
+      resolve('2026-12-30 10:00:00', '國泰金明年7月30日法說會登場', '回顧 2026/07/30 法說會')
+    ).toBe('2027-07-30')
+
+    // 6. Conflicting explicit years for same month/day in detail -> keep title
+    expect(
+      resolve('2026-12-30 10:00:00', '國泰金7月30日法說會登場', '去年7月30日與明年7月30日對照')
+    ).toBe('2026-07-30')
+  })
 })

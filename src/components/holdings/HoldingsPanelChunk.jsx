@@ -827,7 +827,16 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
           null,
         isAggregateOnly: !showHoldingsRows,
       }),
-    [headerHoldings, panelProps?.tradeLog, panelProps?.exRightsState, tableProps?.tradeLog, tableProps?.exRightsState, panelResolvedTradingDay, quoteDay?.resolvedTradingDay, showHoldingsRows]
+    [
+      headerHoldings,
+      panelProps?.tradeLog,
+      panelProps?.exRightsState,
+      tableProps?.tradeLog,
+      tableProps?.exRightsState,
+      panelResolvedTradingDay,
+      quoteDay?.resolvedTradingDay,
+      showHoldingsRows,
+    ]
   )
   const normalizedDetailStockCode = normalizeHoldingCode(tableProps?.detailStockCode)
   useEffect(() => {

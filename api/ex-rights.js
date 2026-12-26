@@ -42,7 +42,13 @@ export function createExRightsHandler(deps = {}) {
     }
     const policyId = resolveMetricStoragePolicyId(portfolioId)
     if (!policyId) {
-      return res.status(200).json(buildMissingPayload(portfolioId))
+      return res.status(200).json({
+        status: 'ready',
+        portfolioId,
+        startDate: null,
+        results: [],
+        sources: { twse: null, tpex: null },
+      })
     }
     try {
       requirePortfolioOrLocalDev(req, policyId, { allowMissing: false })

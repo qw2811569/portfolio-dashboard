@@ -561,6 +561,20 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
     expect(missingRes.statusCode).toBe(200)
     expect(missingRes.payload.status).toBe('missing')
 
+    const unregisteredRes = createMockRes()
+    await handler(
+      { method: 'GET', query: { portfolioId: 'custom-user-pf', codes: '2330' } },
+      unregisteredRes
+    )
+    expect(unregisteredRes.statusCode).toBe(200)
+    expect(unregisteredRes.payload).toEqual({
+      status: 'ready',
+      portfolioId: 'custom-user-pf',
+      startDate: null,
+      results: [],
+      sources: { twse: null, tpex: null },
+    })
+
     const readyHandler = createExRightsHandler({
       readSnapshot: async () => ({
         results: [

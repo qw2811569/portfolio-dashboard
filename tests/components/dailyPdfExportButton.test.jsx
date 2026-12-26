@@ -1464,4 +1464,90 @@ describe('PD-80 TDD · P-T1, P-T2, P-T5, P-T6, sync open & preview parity', () =
       '找不到這一天的原始報告，沒辦法輸出'
     )
   })
+
+  it('m2: keeps single 1200ms deadline across idle->loading, resets on A->B->A switch, and resets on ready->loading refetch', () => {
+    vi.useFakeTimers()
+    try {
+      const reportA = buildFixedClosingFixture({
+        id: 'm2-a',
+        date: '2026/12/21',
+        marketDate: '2026-12-21',
+        displayDate: '2026/12/21',
+      })
+      const reportB = buildFixedClosingFixture({
+        id: 'm2-b',
+        date: '2026/12/19',
+        marketDate: '2026-12-19',
+        displayDate: '2026/12/19',
+      })
+
+      // (a) idle 1000ms -> loading 200ms => unlocks at 1200ms total (NOT 2200ms)
+      const { rerender, unmount } = render(
+        <DailyReportPanel
+          {...baseProps}
+          dailyReport={reportA}
+          analysisHistory={[reportB, reportA]}
+          holdingsPriceIndexState={{ status: 'idle', data: null }}
+        />
+      )
+      expect(screen.getByTestId('daily-pdf-export-button')).toBeDisabled()
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      expect(screen.getByTestId('daily-pdf-export-button')).toBeDisabled()
+      rerender(
+        <DailyReportPanel
+          {...baseProps}
+          dailyReport={reportA}
+          analysisHistory={[reportB, reportA]}
+          holdingsPriceIndexState={{ status: 'loading', data: null }}
+        />
+      )
+      act(() => {
+        vi.advanceTimersByTime(200)
+      })
+      expect(screen.getByTestId('daily-pdf-export-button')).not.toBeDisabled()
+
+      // (b) A expires -> switch B -> immediately switch back to A => A starts fresh 1200ms wait
+      fireEvent.click(screen.getByRole('button', { name: '12/19' }))
+      expect(screen.getByTestId('daily-pdf-export-button')).toBeDisabled()
+      fireEvent.click(screen.getByRole('button', { name: '12/21' }))
+      expect(screen.getByTestId('daily-pdf-export-button')).toBeDisabled()
+      act(() => {
+        vi.advanceTimersByTime(1199)
+      })
+      expect(screen.getByTestId('daily-pdf-export-button')).toBeDisabled()
+      act(() => {
+        vi.advanceTimersByTime(1)
+      })
+      expect(screen.getByTestId('daily-pdf-export-button')).not.toBeDisabled()
+
+      // (c) ready -> loading refetch starts a fresh 1200ms wait
+      rerender(
+        <DailyReportPanel
+          {...baseProps}
+          dailyReport={reportA}
+          analysisHistory={[reportB, reportA]}
+          holdingsPriceIndexState={{ status: 'ready', data: null }}
+        />
+      )
+      expect(screen.getByTestId('daily-pdf-export-button')).not.toBeDisabled()
+      rerender(
+        <DailyReportPanel
+          {...baseProps}
+          dailyReport={reportA}
+          analysisHistory={[reportB, reportA]}
+          holdingsPriceIndexState={{ status: 'loading', data: null }}
+        />
+      )
+      expect(screen.getByTestId('daily-pdf-export-button')).toBeDisabled()
+      act(() => {
+        vi.advanceTimersByTime(1200)
+      })
+      expect(screen.getByTestId('daily-pdf-export-button')).not.toBeDisabled()
+      unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

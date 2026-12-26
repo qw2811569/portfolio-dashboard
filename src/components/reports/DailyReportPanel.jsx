@@ -438,7 +438,7 @@ export function DailyReportPanel({
   // is t0-preliminary never started the timeout — `benchmarkPending`
   // stayed true and the archive PDF button stayed disabled.
   const BENCHMARK_GATE_TIMEOUT_MS = 1200
-  const [expiredBenchmarkGateToken, setExpiredBenchmarkGateToken] = useState(null)
+  const [expiredGateSelection, setExpiredGateSelection] = useState(null)
   const showHoldingsRows = isViewModeEnabled('showHoldingsRows', viewMode)
   const isInsiderCompressed = !showHoldingsRows
   const effectiveDailyReport = useMemo(
@@ -664,20 +664,23 @@ export function DailyReportPanel({
   const benchmarkGateReportKey =
     exportDailyReport?.id || exportDailyReport?.date || exportDailyReport?.marketDate || ''
   const benchmarkStatus = holdingsPriceIndexState?.status || 'idle'
+  const isBenchmarkWaiting = benchmarkStatus === 'idle' || benchmarkStatus === 'loading'
   const shouldRunBenchmarkGate = exportReportStage === 't1-confirmed' || isPastArchiveExport
-  const benchmarkGateToken = `${portfolioId}|${benchmarkGateReportKey}|${exportReportStage}|${isPastArchiveExport}|${benchmarkStatus}`
+  const benchmarkSelectionKey = `${portfolioId}|${benchmarkGateReportKey}|${exportReportStage}|${isPastArchiveExport}`
   useEffect(() => {
-    if (!shouldRunBenchmarkGate) return undefined
-    const t = setTimeout(
-      () => setExpiredBenchmarkGateToken(benchmarkGateToken),
-      BENCHMARK_GATE_TIMEOUT_MS
-    )
-    return () => clearTimeout(t)
-  }, [benchmarkGateToken, shouldRunBenchmarkGate])
+    if (!shouldRunBenchmarkGate || !isBenchmarkWaiting) return undefined
+    const activeKey = benchmarkSelectionKey
+    const t = setTimeout(() => {
+      setExpiredGateSelection(activeKey)
+    }, BENCHMARK_GATE_TIMEOUT_MS)
+    return () => {
+      clearTimeout(t)
+      setExpiredGateSelection(null)
+    }
+  }, [benchmarkSelectionKey, isBenchmarkWaiting, shouldRunBenchmarkGate])
   const benchmarkGateExpired =
-    shouldRunBenchmarkGate && expiredBenchmarkGateToken === benchmarkGateToken
-  const benchmarkPending =
-    !benchmarkGateExpired && (benchmarkStatus === 'idle' || benchmarkStatus === 'loading')
+    shouldRunBenchmarkGate && isBenchmarkWaiting && expiredGateSelection === benchmarkSelectionKey
+  const benchmarkPending = !benchmarkGateExpired && isBenchmarkWaiting
   const printGateBenchmarkStatus = benchmarkPending
     ? 'loading'
     : benchmarkStatus === 'ready' ||
@@ -1053,6 +1056,7 @@ export function DailyReportPanel({
       .replace(/-/g, '/')
     if (!normalized) return
     setSelectedArchiveDate(normalized)
+    setExpiredGateSelection(null)
     setPdfExportStatus('idle')
     setPdfExportReason(null)
     setPdfBlockedUrl(null)

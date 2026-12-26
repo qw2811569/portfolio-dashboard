@@ -1,0 +1,469 @@
+{
+  "schema": "raw-number-vitest-mutation/v1",
+  "note": "這不是檢查程式自己產的 consumer receipt。每一筆：把那一處改回 Number()，只跑 tests 列的測試檔，記下哪幾條變紅。前 20 筆是上一批退場的重新確認，後 15 筆是這批。red 是空的，代表新舊寫法在那裡看不出差別；理由寫在 dispositions 的 override 和複審文件。整段已刪掉的不在這裡，因為沒有地方可以改回去。手動記成交的數量和價格兩筆，是在畫面呼叫的地方蓋掉解析結果，沒有改 helper 內部；它證明的是送出去的值會不同。",
+  "sourceCommit": "d23aa5b50067e786e4a1d9775f026eadd41219d2",
+  "sourceManifest": [],
+  "sourceManifestHash": null,
+  "consumerManifest": null,
+  "command": "vitest run <tests>",
+  "mutations": [
+    {
+      "file": "src/components/trade/TradePanel.jsx",
+      "from": "parseFormattedNumber(fundamentalDraft.revenueYoY)",
+      "to": "Number(fundamentalDraft.revenueYoY)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": [
+        "fundamentals form revenueYoY: reads 1,080, keeps 0, and leaves a blank or a word empty"
+      ]
+    },
+    {
+      "file": "src/components/trade/TradePanel.jsx",
+      "from": "parseFormattedNumber(fundamentalDraft.revenueMoM)",
+      "to": "Number(fundamentalDraft.revenueMoM)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": [
+        "fundamentals form revenueMoM: reads 1,080, keeps 0, and leaves a blank or a word empty"
+      ]
+    },
+    {
+      "file": "src/components/trade/TradePanel.jsx",
+      "from": "parseFormattedNumber(fundamentalDraft.eps)",
+      "to": "Number(fundamentalDraft.eps)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["fundamentals form eps: reads 1,080, keeps 0, and leaves a blank or a word empty"]
+    },
+    {
+      "file": "src/components/trade/TradePanel.jsx",
+      "from": "parseFormattedNumber(fundamentalDraft.grossMargin)",
+      "to": "Number(fundamentalDraft.grossMargin)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": [
+        "fundamentals form grossMargin: reads 1,080, keeps 0, and leaves a blank or a word empty"
+      ]
+    },
+    {
+      "file": "src/components/trade/TradePanel.jsx",
+      "from": "parseFormattedNumber(fundamentalDraft.roe)",
+      "to": "Number(fundamentalDraft.roe)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["fundamentals form roe: reads 1,080, keeps 0, and leaves a blank or a word empty"]
+    },
+    {
+      "file": "src/components/trade/TradePanel.jsx",
+      "from": "parseFormattedNumber(t.qty)",
+      "to": "Number(t.qty)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["parsed trade list qty: reads 1,080 shares and never prints a missing count as 0"]
+    },
+    {
+      "file": "src/components/trade/TradeWizardStep1Upload.jsx",
+      "from": "parseManualTradeNumericInputs({ qty: manual.qty, price: manual.price })",
+      "to": "{ ...parseManualTradeNumericInputs({ qty: manual.qty, price: manual.price }), qty: Number(manual.qty) }",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["manual trade qty: reads 1,080 and never sends a blank as 0"]
+    },
+    {
+      "file": "src/components/trade/TradeWizardStep1Upload.jsx",
+      "from": "parseManualTradeNumericInputs({ qty: manual.qty, price: manual.price })",
+      "to": "{ ...parseManualTradeNumericInputs({ qty: manual.qty, price: manual.price }), price: Number(manual.price) }",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["manual trade price: reads 1,080 and never sends a blank as 0"]
+    },
+    {
+      "file": "src/hooks/useWatchlistActions.js",
+      "from": "parseFormattedNumber(comparisonItem.currentPrice)",
+      "to": "Number(comparisonItem.currentPrice)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": []
+    },
+    {
+      "file": "src/lib/market.js",
+      "from": "parseFormattedNumber(quote.price)",
+      "to": "Number(quote.price)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["stored quotes price: reads 1,080"]
+    },
+    {
+      "file": "src/lib/market.js",
+      "from": "parseFormattedNumber(quote.yesterday)",
+      "to": "Number(quote.yesterday)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["stored quotes yesterday: reads 1,080 and leaves a blank empty"]
+    },
+    {
+      "file": "src/lib/market.js",
+      "from": "parseFormattedNumber(quote.change)",
+      "to": "Number(quote.change)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["stored quotes change: a blank is missing, a real 0 stays 0"]
+    },
+    {
+      "file": "src/lib/market.js",
+      "from": "parseFormattedNumber(quote.changePct)",
+      "to": "Number(quote.changePct)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["stored quotes changePct: a blank is missing, a real 0 stays 0"]
+    },
+    {
+      "file": "src/lib/market.js",
+      "from": "parseFormattedNumber(quote.change) ?? 0",
+      "to": "Number(quote.change) || 0",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["stored quotes up or down: reads a change of 1,080"]
+    },
+    {
+      "file": "src/lib/researchRequestRuntime.js",
+      "from": "parseFormattedNumber(stock.price)",
+      "to": "Number(stock.price)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["stock sent to research price: reads 1,080"]
+    },
+    {
+      "file": "src/lib/researchRequestRuntime.js",
+      "from": "parseFormattedNumber(stock.qty)",
+      "to": "Number(stock.qty)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["stock sent to research qty: reads 1,080"]
+    },
+    {
+      "file": "src/lib/researchRequestRuntime.js",
+      "from": "parseFormattedNumber(stock.value)",
+      "to": "Number(stock.value)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["stock sent to research value: reads 1,080"]
+    },
+    {
+      "file": "src/lib/researchRequestRuntime.js",
+      "from": "parseFormattedNumber(stock.pnl)",
+      "to": "Number(stock.pnl)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["stock sent to research pnl: reads 1,080"]
+    },
+    {
+      "file": "src/lib/researchRequestRuntime.js",
+      "from": "parseFormattedNumber(stock.pct)",
+      "to": "Number(stock.pct)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["stock sent to research pct: reads 1,080"]
+    },
+    {
+      "file": "src/components/overview/OverviewPanel.jsx",
+      "from": "parseFormattedNumber(portfolio.qty)",
+      "to": "Number(portfolio.qty)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": [
+        "holding owned by two portfolios qty: reads 1,080 shares and says so when a count cannot be read"
+      ]
+    },
+    {
+      "file": "src/components/reports/DailyReadyState.jsx",
+      "from": "parseNonNegativeCount(steps.finmindHydration?.requestedCodes)",
+      "to": "Number(steps.finmindHydration?.requestedCodes)",
+      "tests": ["tests/components/DailyReadyState.test.jsx"],
+      "ran": 56,
+      "red": [
+        "components/DailyReadyState PD-85 #19: renders FinMind 檔數不明 (not /0 or -3 ratio) when requestedCodes is null and missingCodes is 3",
+        "components/DailyReadyState PD-85 #19: renders FinMind 檔數不明 (not /0 or -3 ratio) when requestedCodes is undefined and missingCodes is 3",
+        "components/DailyReadyState PD-85 #19: renders FinMind 檔數不明 (not /0 or -3 ratio) when requestedCodes is empty string and missingCodes is 3",
+        "components/DailyReadyState PD-85 #19: formats 1,234 and preserves genuine 3/5 and 5/5 FinMind trace counts"
+      ]
+    },
+    {
+      "file": "src/components/reports/DailyReadyState.jsx",
+      "from": "parseNonNegativeCount(steps.finmindHydration?.missingCodes)",
+      "to": "Number(steps.finmindHydration?.missingCodes)",
+      "tests": ["tests/components/DailyReadyState.test.jsx"],
+      "ran": 56,
+      "red": [
+        "components/DailyReadyState PD-85 #19: renders FinMind 檔數不明 (not FinMind 5/5) when missingCodes is missing",
+        "components/DailyReadyState PD-85 #19: renders FinMind 檔數不明 (not FinMind 5/5) when missingCodes is null",
+        "components/DailyReadyState PD-85 #19: renders FinMind 檔數不明 (not FinMind 5/5) when missingCodes is empty string",
+        "components/DailyReadyState PD-85 #19: renders FinMind 檔數不明 (not FinMind 5/5) when missingCodes is em-dash",
+        "components/DailyReadyState PD-85 #19: formats 1,234 and preserves genuine 3/5 and 5/5 FinMind trace counts"
+      ]
+    },
+    {
+      "file": "src/components/reports/DailyReportEvidenceSections.jsx",
+      "from": "parseNonNegativeCount(report.finmindDataCount)",
+      "to": "Number(report.finmindDataCount)",
+      "tests": ["tests/components/DailyReportEvidenceSections.test.jsx"],
+      "ran": 15,
+      "red": [
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is decimal string 0.0001",
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is decimal 3.5",
+        "components/DailyReportEvidenceSections PD-85 #12: parses formatted finmindDataCount=\"1,234\" and preserves genuine 0 and normal 3"
+      ]
+    },
+    {
+      "file": "src/components/reports/DailyReportEvidenceSections.jsx",
+      "from": "parseNonNegativeCount(report?.finmindDataCount)",
+      "to": "Number(report?.finmindDataCount)",
+      "tests": ["tests/components/DailyReportEvidenceSections.test.jsx"],
+      "ran": 15,
+      "red": [
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is missing",
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is null",
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is empty string",
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is em-dash",
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is decimal string 0.0001",
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is fullwidth decimal ０．０００１",
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is decimal 3.5",
+        "components/DailyReportEvidenceSections PD-85 #12: parses formatted finmindDataCount=\"1,234\" and preserves genuine 0 and normal 3"
+      ]
+    },
+    {
+      "file": "src/components/reports/DailyReportPanel.jsx",
+      "from": "parseNonNegativeCount(report.finmindDataCount)",
+      "to": "Number(report.finmindDataCount)",
+      "tests": ["tests/components/DailyReportPanel.test.jsx"],
+      "ran": 16,
+      "red": []
+    },
+    {
+      "file": "src/components/reports/DailyReportPanel.jsx",
+      "from": "parseNonNegativeCount(signalMeta?.targetCount)",
+      "to": "Number(signalMeta?.targetCount)",
+      "tests": ["tests/components/DailyReportPanel.test.jsx"],
+      "ran": 16,
+      "red": []
+    },
+    {
+      "file": "src/components/reports/DailyReportPanel.jsx",
+      "from": "parseNonNegativeCount(signalMeta?.validCount)",
+      "to": "Number(signalMeta?.validCount)",
+      "tests": ["tests/components/DailyReportPanel.test.jsx"],
+      "ran": 16,
+      "red": [
+        "components/DailyReportPanel PD-85 #12/#13: treats formatted finmindDataCount=\"1,234\" as fundamentals evidence and renders 檔數不明 for unreadable legacy validCount"
+      ]
+    },
+    {
+      "file": "src/components/reports/DailyV3RitualSurface.jsx",
+      "from": "parseNonNegativeCount(meta?.targetCount)",
+      "to": "Number(meta?.targetCount)",
+      "tests": ["tests/components/dailyV3RitualSurface.test.jsx"],
+      "ran": 13,
+      "red": []
+    },
+    {
+      "file": "src/components/reports/DailyV3RitualSurface.jsx",
+      "from": "parseNonNegativeCount(meta?.validCount)",
+      "to": "Number(meta?.validCount)",
+      "tests": ["tests/components/dailyV3RitualSurface.test.jsx"],
+      "ran": 13,
+      "red": [
+        "components/DailyV3RitualSurface · v2 handoff §3.2 ritual stepper PD-85 #13: renders 檔數不明 (not 0 / 5 檔) after normalizeDailyReportEntry when validCount is missing",
+        "components/DailyV3RitualSurface · v2 handoff §3.2 ritual stepper PD-85 #13: renders 檔數不明 (not 0 / 5 檔) after normalizeDailyReportEntry when validCount is null",
+        "components/DailyV3RitualSurface · v2 handoff §3.2 ritual stepper PD-85 #13: renders 檔數不明 (not 0 / 5 檔) after normalizeDailyReportEntry when validCount is empty string",
+        "components/DailyV3RitualSurface · v2 handoff §3.2 ritual stepper PD-85 #13: renders 檔數不明 (not 0 / 5 檔) after normalizeDailyReportEntry when validCount is em-dash"
+      ]
+    },
+    {
+      "file": "src/lib/dailyReportDiff.js",
+      "from": "parseNonNegativeCount(resolvedCurrentReport?.finmindDataCount)",
+      "to": "Number(resolvedCurrentReport?.finmindDataCount)",
+      "tests": ["tests/lib/dailyReportDiff.test.js", "tests/components/SameDayDiffCard.test.jsx"],
+      "ran": 30,
+      "red": [
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is empty string",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is whitespace string",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is em-dash",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is null",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is undefined",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is boolean false",
+        "lib/dailyReportDiff.js pairs the same market day across mixed separators and marketDate-only history",
+        "lib/dailyReportDiff.js returns zero-diff metadata when only the stage label changed",
+        "lib/dailyReportDiff.js uses the latest same-day staged pair even when the mounted report is still t0",
+        "lib/dailyReportDiff.js PD-85 #12 · finmindDataCount diff honesty reports 筆數不明 (not 0) when current finmindDataCount is missing",
+        "lib/dailyReportDiff.js PD-85 #12 · finmindDataCount diff honesty reports 筆數不明 (not 0) when current finmindDataCount is null",
+        "lib/dailyReportDiff.js PD-85 #12 · finmindDataCount diff honesty reports 筆數不明 (not 0) when current finmindDataCount is empty string",
+        "lib/dailyReportDiff.js PD-85 #12 · finmindDataCount diff honesty reports 筆數不明 (not 0) when current finmindDataCount is em-dash"
+      ]
+    },
+    {
+      "file": "src/lib/dailyReportDiff.js",
+      "from": "parseNonNegativeCount(previousReport?.finmindDataCount)",
+      "to": "Number(previousReport?.finmindDataCount)",
+      "tests": ["tests/lib/dailyReportDiff.test.js", "tests/components/SameDayDiffCard.test.jsx"],
+      "ran": 30,
+      "red": [
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is empty string",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is whitespace string",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is em-dash",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is null",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is undefined",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is boolean false",
+        "lib/dailyReportDiff.js pairs the same market day across mixed separators and marketDate-only history",
+        "lib/dailyReportDiff.js returns zero-diff metadata when only the stage label changed",
+        "lib/dailyReportDiff.js uses the latest same-day staged pair even when the mounted report is still t0"
+      ]
+    },
+    {
+      "file": "src/lib/reportUtils.js",
+      "from": "parseNonNegativeCount(value.finmindDataCount)",
+      "to": "Number(value.finmindDataCount)",
+      "tests": ["tests/lib/reportUtils.test.js"],
+      "ran": 38,
+      "red": [
+        "lib/reportUtils.js PD-85 #12/#13: preserves null for unreadable finmindDataCount and parses formatted 1,234"
+      ]
+    },
+    {
+      "file": "src/hooks/useLocalBackupWorkflow.js",
+      "from": "parseFormattedNumber(payload.version)",
+      "to": "Number(payload.version)",
+      "tests": ["tests/hooks/useLocalBackupWorkflow.schemaVersion.test.jsx"],
+      "ran": 23,
+      "red": [
+        "PD-85 item #20 · backup import schemaVersion validation rejects backup payload.version=boolean true with backupUnsupportedVersion"
+      ]
+    },
+    {
+      "file": "src/hooks/useLocalBackupWorkflow.js",
+      "from": "parseFormattedNumber(parsedStorage.data[SCHEMA_VERSION_KEY])",
+      "to": "Number(parsedStorage.data[SCHEMA_VERSION_KEY])",
+      "tests": ["tests/hooks/useLocalBackupWorkflow.schemaVersion.test.jsx"],
+      "ran": 23,
+      "red": [
+        "PD-85 item #20 · backup import schemaVersion validation rejects backup import when pf-schema-version is null without showing schemaVersion：0",
+        "PD-85 item #20 · backup import schemaVersion validation rejects backup import when pf-schema-version is empty string without showing schemaVersion：0",
+        "PD-85 item #20 · backup import schemaVersion validation rejects backup import when pf-schema-version is whitespace string without showing schemaVersion：0",
+        "PD-85 item #20 · backup import schemaVersion validation rejects backup import when pf-schema-version is boolean false without showing schemaVersion：0",
+        "PD-85 item #20 · backup import schemaVersion validation rejects backup import when pf-schema-version is boolean true without showing schemaVersion：0",
+        "PD-85 item #20 · backup import schemaVersion validation rejects backup import when pf-schema-version is array without showing schemaVersion：0",
+        "PD-85 item #20 · backup import schemaVersion validation accepts valid pf-schema-version fullwidth ３ and displays it in the review dialog"
+      ]
+    },
+    {
+      "file": "src/lib/dailyPrintPayload.js",
+      "from": "toNullableNumber(c?.changePct)",
+      "to": "Number(c.changePct)",
+      "tests": ["tests/lib/dailyPrintPayload.test.js"],
+      "ran": 102,
+      "red": [
+        "dailyPrintPayload · v2 handoff §3.7 bridge §3.6.B derived schema (Codex §3.6.B R0 corrections) SWEEP-45: buckets +/-/real-0; an UNKNOWN delta (null/garbage) is skipped, NOT counted as 持平",
+        "PD-80 TDD · payload honesty (P-T3, P-T4, STOCK_META, laggard, popup-blocked) O6: summarizeChangeCounts treats blank/missing/-- changePct as unknown, not flat, while keeping real 0 and numeric strings"
+      ]
+    }
+  ]
+}

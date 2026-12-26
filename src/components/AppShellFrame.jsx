@@ -6,6 +6,7 @@ import { Skeleton } from './common/Skeleton.jsx'
 import CmdKPalette from './common/CmdKPalette.jsx'
 import Header from './Header.jsx'
 import { HoldingsSyncConflictBanner } from './HoldingsSyncConflictBanner.jsx'
+import { LocalStorageWriteNotice } from './common/LocalStorageWriteNotice.jsx'
 import { ErrorBoundary } from './ErrorBoundary.jsx'
 import { PortfolioPanelsProvider } from '../contexts/PortfolioPanelsContext.jsx'
 import { useCmdK } from '../hooks/useCmdK.js'
@@ -299,6 +300,7 @@ export default function AppShellFrame({
       </ErrorBoundary>
 
       <HoldingsSyncConflictBanner {...holdingsSync} />
+      <LocalStorageWriteNotice />
 
       <main
         className="app-shell route-content"

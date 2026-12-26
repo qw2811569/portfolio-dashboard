@@ -2,7 +2,7 @@
 import { inferAnalysisStatus, normalizeAnalysisStatus } from './analysisStatus.js'
 import { isFixedFormatDailyReport } from './fixedClosingReport.js'
 import { isFixedMarketNote } from './fixedMarketNote.js'
-import { toNullableNumber } from './numericUtils.js'
+import { parseNonNegativeCount, toNullableNumber } from './numericUtils.js'
 import { normalizeStockSignalLabel } from './stockSignalContract.js'
 
 export const DAILY_REPORT_USABLE_TIER = Object.freeze({
@@ -174,7 +174,7 @@ function countValidSignalRows(report) {
 
 export function getDailyReportStockSignalValidCount(report) {
   const meta = asRecord(report?.stockSignalMeta)
-  const metaValidCount = toNullableNumber(meta?.validCount) ?? 0
+  const metaValidCount = parseNonNegativeCount(meta?.validCount) ?? 0
   if (metaValidCount > 0) return metaValidCount
   return countValidSignalRows(report)
 }
@@ -217,13 +217,13 @@ export function hasGenuineAiStockSignals(report) {
   // Rowless pre-normalization shape. Only the explicit genuine source
   // allow-list is trusted to mint FULL purely from meta count.
   if (GENUINE_AI_STOCK_SIGNAL_SOURCES.has(source)) {
-    return (toNullableNumber(meta?.validCount) ?? 0) > 0
+    return (parseNonNegativeCount(meta?.validCount) ?? 0) > 0
   }
   return false
 }
 
 function hasFundamentalEvidence(report) {
-  if ((toNullableNumber(report?.finmindDataCount) ?? 0) > 0) return true
+  if ((parseNonNegativeCount(report?.finmindDataCount) ?? 0) > 0) return true
   if (asText(report?.fundamentalSummary || report?.fundamentalInsight)) return true
   if (hasNonEmptyObject(report?.fundamentals)) return true
   if (hasNonEmptyArray(report?.fundamentals)) return true
@@ -340,16 +340,35 @@ export function isExportableDailyReport(report) {
   return tier === DAILY_REPORT_USABLE_TIER.FULL || tier === DAILY_REPORT_USABLE_TIER.SUMMARY
 }
 
+const RAW_REPORT_PARENT = new WeakMap()
+
+/**
+ * Resolve the original source report object by following provenance links recorded when
+ * `withDailyReportUsability` wraps a candidate report. Stops at the first match in `sourceMap`.
+ */
+export function resolveReportSource(report, sourceMap) {
+  let current = report
+  const visited = new Set()
+  while (current && typeof current === 'object' && !visited.has(current)) {
+    visited.add(current)
+    if (sourceMap && sourceMap.has(current)) return sourceMap.get(current)
+    current = RAW_REPORT_PARENT.get(current) || null
+  }
+  return null
+}
+
 export function withDailyReportUsability(report) {
   const record = asRecord(report)
   if (!record) return report
   const usableTier = getReportUsableTier(record)
-  return {
+  const wrapped = {
     ...record,
     usableTier,
     usable: usableTier !== DAILY_REPORT_USABLE_TIER.UNUSABLE,
     canonical: usableTier === DAILY_REPORT_USABLE_TIER.FULL,
   }
+  RAW_REPORT_PARENT.set(wrapped, record)
+  return wrapped
 }
 
 function normalizeDateKey(value) {

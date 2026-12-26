@@ -249,6 +249,7 @@ it('covers every registered keyspace with a routed object and a local file', asy
     'logs/morning-note-2025-01.jsonl',
     'logs/restore-rehearsal-2025-01.jsonl',
     'tracked-stocks/sample/latest.json',
+    'ex-rights/latest.json',
   ]
   for (const key of keys) remote(key)
   for (const key of [

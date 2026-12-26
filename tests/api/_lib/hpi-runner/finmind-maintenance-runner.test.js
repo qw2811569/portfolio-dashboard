@@ -2,15 +2,21 @@
 // PD-8 R1 blocker (re-checked in R2, now that the governor's transport raises the refusal): a HPI run that reaches FinMind's Sunday [00:00, 07:00) Asia/Taipei window mid-run must not
 // seal a `corporate_action_uncertified` rejection or advance the head. Real runner + real store + in-memory GCS
 // (the #1384 harness); the certificate / identity sources answer the governor's typed maintenance refusal.
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { runPortfolio } from '../../../../api/_lib/hpi-runner/runner.js'
 import { realSources } from '../../../../api/_lib/hpi-runner/sources.js'
 import * as store from '../../../../api/_lib/holdings-price-index-store.js'
-import { __resetCorporateActionManifestsStoreForTest } from '../../../../api/_lib/corporate-action-manifests-store.js'
+import {
+  __resetCorporateActionManifestsStoreForTest,
+  publishManifest,
+  putRawObject,
+  readManifestHead,
+} from '../../../../api/_lib/corporate-action-manifests-store.js'
 import {
   __setFinMindMaintenanceClockForTests,
   createFinMindMaintenanceError,
@@ -22,6 +28,40 @@ import {
   storeOptionsFor,
   useIsolatedStore,
 } from './helpers/fake-store.js'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const FIX = path.resolve(here, '../../../fixtures/corporate-actions')
+const readFixtureText = (rel) => readFileSync(path.join(FIX, rel), 'utf8')
+const readFixtureJson = (rel) => JSON.parse(readFixtureText(rel))
+
+function isolatedManifestStore() {
+  const objects = new Map()
+  let generation = 1000
+  const options = {
+    storagePolicyOverride: { primary: 'gcs', shadowRead: false, shadowWrite: false },
+    gcsWriteIfGenerationImpl: vi.fn(async (_bucket, key, body, expected) => {
+      const current = objects.get(key)?.generation ?? 0
+      if (String(expected) !== String(current)) {
+        const error = new Error(`412 ${key}`)
+        // @ts-ignore
+        error.code = 412
+        throw error
+      }
+      generation += 1
+      objects.set(key, { body: String(body), generation })
+      return { generation }
+    }),
+    gcsReadWithVersionImpl: vi.fn(async (_bucket, key) => {
+      const existing = objects.get(key)
+      return existing ? { body: Buffer.from(existing.body), generation: existing.generation } : null
+    }),
+  }
+  return {
+    putRawObject: (raw, o = {}) => putRawObject(raw, { ...o, ...options }),
+    readManifestHead: (key, o = {}) => readManifestHead(key, { ...o, ...options }),
+    publishManifest: (manifest, o = {}) => publishManifest(manifest, { ...o, ...options }),
+  }
+}
 
 const MODE = 'shadow'
 const PID = 'golden'
@@ -166,15 +206,34 @@ describe('quantity-action certificate builder · real governor in the window', (
     process.env.STORAGE_LOCAL_DATA_DIR = mkdtempSync(path.join(tmpdir(), 'pd8-cert-'))
     __resetCorporateActionManifestsStoreForTest()
     finmindCalls.length = 0
+    const revivt = readFixtureJson('tpex/revivt-2024.json')
+    const pvchg = readFixtureJson('tpex/pvchgrslt-2020-2026.json')
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url) => {
-        if (String(url).includes('api.finmindtrade.com')) {
-          finmindCalls.push(String(url))
+        const href = String(url)
+        if (href.includes('api.finmindtrade.com')) {
+          finmindCalls.push(href)
           return new Response(JSON.stringify({ status: 200, msg: 'success', data: [] }), {
             status: 200,
           })
         }
+        if (href.includes('exDailyQ'))
+          return new Response(
+            readFixtureText('tpex/exdailyq-2024-12-26.json').replace(
+              '20241226~20241226',
+              '20241225~20241226'
+            ),
+            { status: 200 }
+          )
+        if (href.includes('revivt'))
+          return new Response(JSON.stringify({ ...revivt, date: '20241225~20241226' }), {
+            status: 200,
+          })
+        if (href.includes('pvChgRslt'))
+          return new Response(JSON.stringify({ ...pvchg, date: '20241225~20241226' }), {
+            status: 200,
+          })
         return new Response('not stubbed', { status: 404 })
       })
     )
@@ -197,6 +256,7 @@ describe('quantity-action certificate builder · real governor in the window', (
           instrumentType: 'equity',
           periodStart: '2024-12-25',
           periodEnd: '2024-12-26',
+          store: isolatedManifestStore(),
         },
         { signal: new AbortController().signal }
       )

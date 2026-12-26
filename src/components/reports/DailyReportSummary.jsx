@@ -4,7 +4,7 @@ import { createElement as h, useState } from 'react'
 import { C, alpha } from '../../theme.js'
 import { Card, Badge, Button } from '../common'
 import { pc, buildDailyStageMeta } from '../../lib/dailyReportHelpers.js'
-import { roundForSignedDisplay } from '../../lib/numericUtils.js'
+import { parseNonNegativeCount, roundForSignedDisplay } from '../../lib/numericUtils.js'
 
 const lbl = {
   fontSize: 12,
@@ -64,7 +64,7 @@ export function DailyReportSummary({ report, expanded, onToggle }) {
   const eventCount = report.eventCorrelations?.length || 0
   const injectedKnowledgeItems = normalizeKnowledgeItems(report.injectedKnowledgeItems)
   const knowledgeCount = injectedKnowledgeItems.length || report.injectedKnowledgeIds?.length || 0
-  const finmindCount = report.finmindDataCount || 0
+  const finmindCount = parseNonNegativeCount(report.finmindDataCount)
   const stageMeta = buildDailyStageMeta(report)
   const hasLegacyKnowledgeRefs = knowledgeCount > 0 && injectedKnowledgeItems.length === 0
   const missingTodayPnlCount = Number.isFinite(report.missingTodayPnlCount)
@@ -240,8 +240,14 @@ export function DailyReportSummary({ report, expanded, onToggle }) {
               knowledgeExpanded ? '收起引用' : '展開引用'
             )
         ),
-        // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
-        h('div', { style: { fontSize: 11, color: C.textSec } }, `${finmindCount} 筆 FinMind 數據`),
+        h(
+          'div',
+          // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+          { style: { fontSize: 11, color: C.textSec } },
+          finmindCount == null
+            ? 'FinMind 數據筆數不明'
+            : `${finmindCount.toLocaleString()} 筆 FinMind 數據`
+        ),
         // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
         h('div', { style: { fontSize: 11, color: C.textSec } }, stageMeta.summary),
         knowledgeExpanded &&

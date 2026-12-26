@@ -3,6 +3,8 @@ import { resolveOperationalTarget } from '../../lib/targetConsensus.js'
 import { hasPersonalTargetOrigin } from '../../lib/targetProvenance.js'
 import {
   formatStatisticNumber,
+  formatTargetPriceStaleLabel,
+  formatTargetReportDay,
   readTargetEligibility,
   targetCompositionLabel,
   targetConsensusLabel,
@@ -12,6 +14,7 @@ import { useHolding52wRange } from '../../hooks/useHolding52wRange.js'
 import { PricePositionBar } from './PricePositionBar.jsx'
 import { C, alpha } from '../../theme.js'
 import { Button, Card, StaleBadge } from '../common'
+import { renderTextWithNoWrapDates } from '../common/targetDateFormat.jsx'
 import { EmptyState } from '../common/EmptyState.jsx'
 import { Skeleton } from '../common/Skeleton.jsx'
 import { buildPriceDeviationBadgeMeta } from '../../lib/priceDeviation.js'
@@ -619,7 +622,8 @@ function HoldingEditorialExpandedDetails({
   const selectedTarget = resolveOperationalTarget(holding, dossier || {})
   const targetPrice = selectedTarget?.value ?? null
   const isStatisticTarget = selectedTarget?.consensus?.source === 'aggregate'
-  const qualifiedStatistic = readTargetEligibility(dossier || {}).aggregate
+  const targetEligibility = readTargetEligibility(dossier || {})
+  const qualifiedStatistic = targetEligibility.aggregate
   const targetComposition = targetCompositionLabel(selectedTarget?.consensus)
   const statToDisplay = isStatisticTarget
     ? selectedTarget.consensus
@@ -629,18 +633,26 @@ function HoldingEditorialExpandedDetails({
   const statLabel = statToDisplay ? targetConsensusLabel(statToDisplay) : ''
   const statValue = isStatisticTarget ? targetPrice : (statToDisplay?.value ?? null)
   const statComposition = statToDisplay ? targetCompositionLabel(statToDisplay) : ''
-  const statExpired =
-    !isStatisticTarget && statToDisplay?.ageDays != null && statToDisplay.ageDays > 30
+  const statStaleLabel = !isStatisticTarget
+    ? formatTargetPriceStaleLabel(statToDisplay?.ageDays)
+    : ''
+  const latestExpiredContribution =
+    !selectedTarget && !statToDisplay && targetEligibility.contributions.length > 0
+      ? [...targetEligibility.contributions].sort((a, b) => a.date.localeCompare(b.date)).at(-1)
+      : null
+  const expiredReportStaleLabel = latestExpiredContribution
+    ? formatTargetPriceStaleLabel(latestExpiredContribution.ageDays)
+    : ''
+  const expiredReportSummary =
+    latestExpiredContribution && expiredReportStaleLabel
+      ? `含本人登錄 ${targetEligibility.contributions.length} 家 · 報告日 ${formatTargetReportDay(latestExpiredContribution.date)} · ${expiredReportStaleLabel}`
+      : ''
   const targetSummaryLine =
     statLabel && statValue != null
-      ? [
-          `${statLabel} ${formatStatisticNumber(statValue)} 元`,
-          statComposition,
-          statExpired ? '已過 30 天，只供參考' : '',
-        ]
+      ? [`${statLabel} ${formatStatisticNumber(statValue)} 元`, statComposition, statStaleLabel]
           .filter(Boolean)
           .join(' · ')
-      : targetComposition
+      : targetComposition || expiredReportSummary
   const fiftyTwoWeek = useHolding52wRange(holding?.code)
 
   return h(
@@ -676,7 +688,7 @@ function HoldingEditorialExpandedDetails({
         'data-expanded-slot': 'price-position',
         'aria-label': targetSummaryLine || '持倉價格位置',
       },
-      targetSummaryLine ? h('div', null, targetSummaryLine) : null,
+      targetSummaryLine ? h('div', null, renderTextWithNoWrapDates(targetSummaryLine)) : null,
       h(PricePositionBar, {
         cost,
         currentPrice: price,
@@ -877,6 +889,8 @@ function HoldingEditorialExpandedDetails({
  *   detailButtonRef?: any,
  *   rowIndex?: number,
  *   priceHistory?: any[],
+ *   metric?: any,
+ *   exRightsBadge?: string,
  * }} props
  */
 export function HoldingRow({
@@ -897,6 +911,7 @@ export function HoldingRow({
   rowIndex = 0,
   priceHistory = [],
   metric = null,
+  exRightsBadge = '',
 }) {
   const isCompact = useIsMobile('(max-width: 640px)')
   const isCanonicalCaptureMode = readCanonicalCaptureModeFromWindow()
@@ -1112,6 +1127,16 @@ export function HoldingRow({
                   },
                 },
                 signalTag
+              ),
+            exRightsBadge &&
+              h(
+                'span',
+                {
+                  className: 'text-xs',
+                  'data-testid': `holding-ex-rights-badge-${holding.code}`,
+                  style: { color: C.textMute, whiteSpace: 'nowrap', flexShrink: 0 },
+                },
+                exRightsBadge
               )
           ),
           h(
@@ -1451,6 +1476,7 @@ export function resolveDefaultExpandedCode(sortedHoldings = []) {
  *   readOnly?: boolean,
  *   onAddHoldings?: ((holdings: any[]) => void) | null,
  *   registerDetailTriggerRef?: (code: string) => (node: any) => void,
+ *   exRightsView?: any,
  * }} props
  */
 export function HoldingsTable({
@@ -1473,6 +1499,7 @@ export function HoldingsTable({
   portfolioId: _portfolioId = 'me',
   portfolioTotalValue = 0,
   hasUnquotedHoldings = undefined,
+  exRightsView = null,
   allQuotesStale = false,
   viewMode = 'retail',
   readOnly = false,
@@ -1724,6 +1751,7 @@ export function HoldingsTable({
         rowIndex: index,
         priceHistory: getHoldingSparklineHistory(holding, remotePriceHistoryByCode),
         metric: getRowMetric(holding),
+        exRightsBadge: exRightsView?.rowBadgeByCode?.get(String(holding.code || '').trim()) || '',
       })
 
     return h(
@@ -1826,6 +1854,8 @@ export function HoldingsTable({
               rowIndex: index,
               priceHistory: getHoldingSparklineHistory(holding, remotePriceHistoryByCode),
               metric: getRowMetric(holding),
+              exRightsBadge:
+                exRightsView?.rowBadgeByCode?.get(String(holding.code || '').trim()) || '',
             })
           )
         : h(HoldingsAggregateOnlyPanel, { holdings: sorted, dailyReport, metricMode })

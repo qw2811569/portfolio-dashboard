@@ -25,7 +25,7 @@ import {
   normalizeRitualText,
   parseConfidencePct,
 } from '../../lib/dailyRitualHelpers.js'
-import { toNullableNumber } from '../../lib/numericUtils.js'
+import { parseNonNegativeCount, toNullableNumber } from '../../lib/numericUtils.js'
 
 const READY_KICKER = RITUAL_KICKER
 const NARRATIVE_FALLBACK = READY_FALLBACKS.narrative
@@ -58,7 +58,7 @@ const normalizeText = normalizeRitualText
 
 export function openDailyReportPrintPage() {
   if (typeof window === 'undefined' || typeof window.open !== 'function') return
-  window.open(DAILY_REPORT_PRINT_PATH, '_blank', 'noopener,noreferrer')
+  window.open(DAILY_REPORT_PRINT_PATH, '_blank')
 }
 
 /**
@@ -145,18 +145,19 @@ function resolveAnalysisTrace(report, analysisTrace) {
 
 function buildTraceRows(analysisTrace) {
   const steps = asRecord(analysisTrace?.steps)
-  // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-  const finmindRequested = Number(steps.finmindHydration?.requestedCodes) || 0
-  // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-  const finmindMissing = Number(steps.finmindHydration?.missingCodes) || 0
-  const finmindReady = Math.max(0, finmindRequested - finmindMissing)
+  const finmindRequested = parseNonNegativeCount(steps.finmindHydration?.requestedCodes)
+  const finmindMissing = parseNonNegativeCount(steps.finmindHydration?.missingCodes)
+  const finmindLabel =
+    finmindRequested == null || finmindMissing == null
+      ? 'FinMind 檔數不明'
+      : `FinMind ${Math.max(0, finmindRequested - finmindMissing).toLocaleString()}/${finmindRequested.toLocaleString()}`
   const aiBlindRowValue = steps.aiBlind?.skipped ? '—' : formatTraceMs(steps.aiBlind?.ms)
   const fallbackBrainStatusLabel = resolveFallbackBrainStatusLabel(steps.aiFallbackBrain?.status)
   const fallbackRowValue = fallbackBrainStatusLabel || formatTraceMs(steps.aiFallbackBrain?.ms)
   return [
     ['報價同步', steps.quoteSync?.ms],
     ['大盤指數', steps.indexFetch?.ms],
-    [`FinMind ${finmindReady}/${finmindRequested}`, steps.finmindHydration?.ms],
+    [finmindLabel, steps.finmindHydration?.ms],
     [resolveBlindTraceLabel(steps.aiBlind), aiBlindRowValue],
     [
       `主分析 AI${steps.aiMain?.firstDeltaMs ? ` · 首字 ${formatTraceMs(steps.aiMain.firstDeltaMs)}` : ''}`,
@@ -502,6 +503,7 @@ export function HoldingsPerfBars({ holdings = [], dailyReport = null }) {
  *   exportBlockReason?: string | null,
  *   pdfExportStatus?: string,
  *   pdfExportReason?: string | null,
+ *   pdfBlockedUrl?: string | null,
  *   coverVariant?: string,
  *   onCoverVariantChange?: (variant: string) => void,
  *   printGateBenchmarkStatus?: string,
@@ -530,6 +532,7 @@ export function DailyReadyState({
   exportBlockReason = null,
   pdfExportStatus = 'idle',
   pdfExportReason = null,
+  pdfBlockedUrl = null,
   coverVariant = 'C',
   onCoverVariantChange,
   printGateBenchmarkStatus = 'idle',
@@ -815,13 +818,21 @@ export function DailyReadyState({
             type="button"
             className="btn ghost daily-ready-preview"
             data-testid="daily-preview-report-button"
-            disabled={actionDisabled}
+            disabled={exportDisabled}
+            aria-disabled={exportDisabled ? 'true' : undefined}
+            title={exportTitle}
+            style={{
+              cursor: exportDisabled ? 'not-allowed' : 'pointer',
+              opacity: exportDisabled ? 0.55 : 1,
+            }}
             onClick={() => {
+              if (exportDisabled) return
               if (onPreviewReport) onPreviewReport()
+              else if (onExportPdf) onExportPdf()
               else openDailyReportPrintPage()
             }}
           >
-            預覽報告
+            {benchmarkPending ? '大盤比較載入中…' : '預覽報告'}
           </button>
           <button
             type="button"
@@ -854,6 +865,15 @@ export function DailyReadyState({
           role="status"
         >
           {resolvePdfExportErrorMessage(pdfExportReason)}
+          {pdfExportReason === 'popup-blocked' && pdfBlockedUrl ? (
+            <a
+              href={pdfBlockedUrl}
+              className="daily-pdf-blocked-link"
+              data-testid="daily-pdf-blocked-link"
+            >
+              直接開啟列印頁
+            </a>
+          ) : null}
         </div>
       ) : null}
     </section>

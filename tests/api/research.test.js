@@ -1,4 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { buildCnyesAggregateItem } from '../../api/_lib/cnyes-target-price.js'
+import {
+  buildTargetPriceSnapshot,
+  withStatisticEvidence,
+} from '../../api/_lib/target-price-snapshot.js'
+import { buildHoldingDossiers } from '../../src/lib/dossierUtils.js'
+import { buildOwnerTargetReport } from '../../src/lib/ownerTargetReport.js'
 
 const put = vi.fn()
 const list = vi.fn()
@@ -27,7 +34,11 @@ vi.mock('../../src/lib/knowledgeEvolutionRuntime.js', () => ({
   buildKnowledgeEvolutionProposal,
 }))
 
-const { default: handler, formatFundamentalsSummary } = await import('../../api/research.js')
+const {
+  default: handler,
+  formatFreshnessLabel,
+  formatFundamentalsSummary,
+} = await import('../../api/research.js')
 
 function encodeClaimCookie(claim) {
   return `pf_auth_claim=${encodeURIComponent(JSON.stringify(claim))}`
@@ -909,6 +920,359 @@ describe('api/research', () => {
     expect(prompt).toContain('成本 0.335')
     expect(prompt).toContain('成本：0.335')
     expect(prompt).not.toContain('成本 0.3 ')
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('M6: formatFreshnessLabel maps fresh/aging/stale/missing to exact drawer words', () => {
+    expect(formatFreshnessLabel('fresh')).toBe('新')
+    expect(formatFreshnessLabel('aging')).toBe('稍舊')
+    expect(formatFreshnessLabel('stale')).toBe('舊')
+    expect(formatFreshnessLabel('missing')).toBe('缺')
+    expect(formatFreshnessLabel('unknown')).toBe('缺')
+    expect(formatFreshnessLabel(undefined)).toBe('缺')
+  })
+
+  it('M6: single-stock research prompt passed to callAiText renders 稍舊 for 31d/90d, 舊 for 91d, 缺 for missing', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2027-01-04T06:00:00Z'))
+    const today = '2027-01-04'
+    const now = new Date('2027-01-04T06:00:00Z')
+
+    const makeOwnerReport = (code, date, target = 1200) => {
+      const built = buildOwnerTargetReport(
+        { code, firm: '測試券商', target, date, sourceUrl: `https://reports.example/${code}` },
+        { today }
+      )
+      if (!built.row) throw new Error(built.error || 'failed to build owner report')
+      return built.row
+    }
+    const makeStat = (code, rateDate) => {
+      const aggregate = {
+        meanTarget: 1200,
+        medianTarget: 1210,
+        min: 1100,
+        max: 1300,
+        firmsCount: 6,
+        numEst: 6,
+        rateDate,
+      }
+      const item = buildCnyesAggregateItem({ code, name: '台積電' }, aggregate)
+      return withStatisticEvidence(
+        buildTargetPriceSnapshot({
+          stock: { code, name: '台積電', type: '股票' },
+          analystPayload: {
+            items: [item],
+            aggregate,
+            targetPriceSource: 'cnyes',
+            fetchedAt: now.toISOString(),
+          },
+          now,
+        })
+      ).targets.aggregate
+    }
+
+    const cases = [
+      { label: '31d report', targets: [makeOwnerReport('2330', '2026-12-04')], expected: '稍舊' },
+      {
+        label: '31d statistic',
+        targetAggregate: makeStat('2330', '2026-12-04'),
+        expected: '稍舊',
+      },
+      { label: '90d report', targets: [makeOwnerReport('2330', '2026-10-06')], expected: '稍舊' },
+      { label: '91d report', targets: [makeOwnerReport('2330', '2026-10-05')], expected: '舊' },
+      { label: 'missing', expected: '缺' },
+    ]
+
+    for (let i = 0; i < cases.length; i += 1) {
+      const item = cases[i]
+      callAiText.mockResolvedValueOnce(`single-${item.label}`)
+      const holding = {
+        code: '2330',
+        name: '台積電',
+        type: '股票',
+        price: 1000,
+        cost: 900,
+        qty: 10,
+        pnl: 1000,
+        pct: 11.11,
+        asOf: today,
+      }
+      const [dossier] = buildHoldingDossiers({
+        holdings: [holding],
+        targets: {
+          2330: {
+            reports: item.targets || [],
+            aggregate: item.targetAggregate || null,
+          },
+        },
+        fundamentals: {
+          2330: { revenueMonth: '2026/12', revenueYoY: 12, updatedAt: '2026-11-20' },
+        },
+      })
+      const req = {
+        method: 'POST',
+        body: {
+          mode: 'single',
+          target: holding,
+          holdings: [holding],
+          holdingDossiers: [dossier],
+          persist: false,
+        },
+      }
+      const res = createMockResponse()
+      await handler(req, res)
+      expect(res.statusCode).toBe(200)
+      const prompt = String(callAiText.mock.calls[i]?.[0]?.user || '')
+      expect(prompt, item.label).toContain(`目標價${item.expected}`)
+      if (item.expected !== '缺') {
+        expect(prompt, item.label).not.toContain('目標價缺')
+      }
+      if (item.label === '31d report') {
+        expect(prompt).toContain('財報稍舊')
+      }
+    }
+  })
+
+  it('M6: portfolio research prompt passed to callAiText renders 稍舊 for 31d/90d, 舊 for 91d, 缺 for missing', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2027-01-04T06:00:00Z'))
+    const today = '2027-01-04'
+    const now = new Date('2027-01-04T06:00:00Z')
+
+    const makeOwnerReport = (code, date, target = 500) => {
+      const built = buildOwnerTargetReport(
+        { code, firm: '測試券商', target, date, sourceUrl: `https://reports.example/${code}` },
+        { today }
+      )
+      if (!built.row) throw new Error(built.error || 'failed to build owner report')
+      return built.row
+    }
+    const holdings = [
+      {
+        code: '2330',
+        name: '台積電',
+        type: '股票',
+        price: 1000,
+        cost: 900,
+        qty: 10,
+        pnl: 1000,
+        pct: 11.11,
+        asOf: today,
+      },
+      {
+        code: '2317',
+        name: '鴻海',
+        type: '股票',
+        price: 180,
+        cost: 160,
+        qty: 20,
+        pnl: 400,
+        pct: 12.5,
+        asOf: today,
+      },
+      {
+        code: '2454',
+        name: '聯發科',
+        type: '股票',
+        price: 1200,
+        cost: 1100,
+        qty: 5,
+        pnl: 500,
+        pct: 9.09,
+        asOf: today,
+      },
+      {
+        code: '2308',
+        name: '台達電',
+        type: '股票',
+        price: 380,
+        cost: 350,
+        qty: 10,
+        pnl: 300,
+        pct: 8.57,
+        asOf: today,
+      },
+    ]
+    const holdingDossiers = buildHoldingDossiers({
+      holdings,
+      targets: {
+        2330: { reports: [makeOwnerReport('2330', '2026-12-04', 1200)], aggregate: null },
+        2317: { reports: [makeOwnerReport('2317', '2026-10-06', 220)], aggregate: null },
+        2454: { reports: [makeOwnerReport('2454', '2026-10-05', 1400)], aggregate: null },
+        2308: { reports: [], aggregate: null },
+      },
+      fundamentals: {
+        2330: { revenueMonth: '2026/12', revenueYoY: 10, updatedAt: now.toISOString() },
+      },
+    })
+
+    callAiText
+      .mockResolvedValueOnce(
+        JSON.stringify(
+          holdings.map((h) => ({
+            code: h.code,
+            name: h.name,
+            thesisStatus: '觀察',
+            actionBias: '續抱',
+            validationPoint: '營收',
+            confidence: 7,
+          }))
+        )
+      )
+      .mockResolvedValueOnce('diag')
+      .mockResolvedValueOnce('advice')
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          rules: [],
+          candidateRules: [],
+          lessons: [],
+          stats: { hitRate: '0/0' },
+          lastUpdate: '2027/01/04',
+          evolution: 'test',
+        })
+      )
+
+    const req = {
+      method: 'POST',
+      body: {
+        mode: 'evolve',
+        stocks: holdings,
+        holdings,
+        holdingDossiers,
+        persist: false,
+      },
+    }
+    const res = createMockResponse()
+    await handler(req, res)
+    expect(res.statusCode).toBe(200)
+    expect(callAiText).toHaveBeenCalledTimes(4)
+    const scanPrompt = String(callAiText.mock.calls[0]?.[0]?.user || '')
+    const blockFor = (code, name) => {
+      const marker = `【${name}(${code})】`
+      const start = scanPrompt.indexOf(marker)
+      expect(start, `block ${code}`).toBeGreaterThanOrEqual(0)
+      const tail = scanPrompt.slice(start + marker.length)
+      const nextMatch = tail.match(/\n【[^】]+\(\d{4,6}\)】/)
+      return nextMatch
+        ? scanPrompt.slice(start, start + marker.length + nextMatch.index)
+        : scanPrompt.slice(start)
+    }
+    expect(blockFor('2330', '台積電')).toContain('目標價稍舊')
+    expect(blockFor('2330', '台積電')).not.toContain('目標價缺')
+    expect(blockFor('2317', '鴻海')).toContain('目標價稍舊')
+    expect(blockFor('2317', '鴻海')).not.toContain('目標價缺')
+    expect(blockFor('2454', '聯發科')).toContain('目標價舊')
+    expect(blockFor('2454', '聯發科')).not.toContain('目標價缺')
+    expect(blockFor('2308', '台達電')).toContain('目標價缺')
+  })
+
+  it("M8: crossing day 90->91 with yesterday's dossier recomputes target freshness as 舊 in single and portfolio prompts", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2027-01-03T06:00:00Z'))
+    const builtReport = buildOwnerTargetReport(
+      {
+        code: '2330',
+        firm: '測試券商',
+        target: 1200,
+        date: '2026-10-05',
+        sourceUrl: 'https://reports.example/2330',
+      },
+      { today: '2027-01-03' }
+    )
+    if (!builtReport.row) throw new Error(builtReport.error || 'failed to build owner report')
+
+    const holding = {
+      code: '2330',
+      name: '台積電',
+      type: '股票',
+      price: 1000,
+      cost: 900,
+      qty: 10,
+      pnl: 1000,
+      pct: 11.11,
+      asOf: '2027-01-03',
+    }
+    const [yesterdayDossier] = buildHoldingDossiers({
+      holdings: [holding],
+      targets: { 2330: { reports: [builtReport.row], aggregate: null } },
+    })
+    expect(yesterdayDossier.freshness?.targets).toBe('aging')
+
+    // Advance to the next day: 2026-10-05 is now 91 days old (stale).
+    vi.setSystemTime(new Date('2027-01-04T06:00:00Z'))
+
+    // Single-stock mode
+    callAiText.mockResolvedValueOnce('single-m8')
+    const singleRes = createMockResponse()
+    await handler(
+      {
+        method: 'POST',
+        body: {
+          mode: 'single',
+          target: holding,
+          holdings: [holding],
+          holdingDossiers: [yesterdayDossier],
+          persist: false,
+        },
+      },
+      singleRes
+    )
+    expect(singleRes.statusCode).toBe(200)
+    const singlePrompt = String(callAiText.mock.calls[0]?.[0]?.user || '')
+    expect(singlePrompt).toContain('freshness=stale')
+    expect(singlePrompt).toContain('已過 90 天，只供參考')
+    expect(singlePrompt).toContain('目標價舊')
+    expect(singlePrompt).not.toContain('目標價稍舊')
+
+    // Portfolio (evolve) mode
+    callAiText
+      .mockResolvedValueOnce(
+        JSON.stringify([
+          {
+            code: '2330',
+            name: '台積電',
+            thesisStatus: '觀察',
+            actionBias: '續抱',
+            validationPoint: '營收',
+            confidence: 7,
+          },
+        ])
+      )
+      .mockResolvedValueOnce('diag')
+      .mockResolvedValueOnce('advice')
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          rules: [],
+          candidateRules: [],
+          lessons: [],
+          stats: { hitRate: '0/0' },
+          lastUpdate: '2027/01/04',
+          evolution: 'test',
+        })
+      )
+    const evolveRes = createMockResponse()
+    await handler(
+      {
+        method: 'POST',
+        body: {
+          mode: 'evolve',
+          stocks: [holding],
+          holdings: [holding],
+          holdingDossiers: [yesterdayDossier],
+          persist: false,
+        },
+      },
+      evolveRes
+    )
+    expect(evolveRes.statusCode).toBe(200)
+    const scanPrompt = String(callAiText.mock.calls[1]?.[0]?.user || '')
+    expect(scanPrompt).toContain('freshness=stale')
+    expect(scanPrompt).toContain('已過 90 天，只供參考')
+    expect(scanPrompt).toContain('目標價舊')
+    expect(scanPrompt).not.toContain('目標價稍舊')
   })
 
   it('C-fix-7 #4b: 3-round research round-2 prompt prints 股數 讀不到 for unreadable holding qty', async () => {

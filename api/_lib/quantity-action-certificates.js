@@ -298,9 +298,12 @@ export function validateArchiveResult(archived, { code, family, effectiveDate })
     : { ok: false, why: `preannouncement archive tuple mismatch (${mismatches.join('; ')})` }
 }
 
+const TWSE_NO_DATA_STAT = '很抱歉，沒有符合條件的資料!'
+
 /**
  * Parse a TWSE RWD summary table against the requested window (pure): stat OK, scalar
  * unique fields including the endpoint's required ones, an exact range echo.
+ * An exact single-key `{ stat: "很抱歉，沒有符合條件的資料!" }` reply carries no echo and means zero events.
  */
 export function parseTwseSummary(endpoint, payload, window) {
   const family = TWSE_SUMMARY_FAMILY[endpoint]
@@ -308,6 +311,10 @@ export function parseTwseSummary(endpoint, payload, window) {
   const base = { endpoint }
   if (!payload || typeof payload !== 'object' || Array.isArray(payload))
     return { ...base, status: 'failed', why: 'response is not an object' }
+  const keys = Object.keys(payload)
+  if (keys.length === 1 && keys[0] === 'stat' && payload.stat === TWSE_NO_DATA_STAT) {
+    return { ...base, status: 'ok', echo: null, fields: [], rows: [] }
+  }
   if (typeof payload.stat !== 'string' || payload.stat.toUpperCase() !== 'OK')
     return { ...base, status: 'failed', why: `stat ${JSON.stringify(payload.stat)}` }
   const fields =
@@ -714,7 +721,25 @@ export function reconcileQuantityEvents({
 // orchestration: fetch → raw objects → assertions → reconcile → manifests → certificate
 // ---------------------------------------------------------------------------------------
 
-async function fetchTwseSummary(endpoint, window, fetchImpl, timeoutMs) {
+function isTimeoutError(error) {
+  return (
+    error?.name === 'TimeoutError' ||
+    error?.name === 'AbortError' ||
+    error?.code === 'ETIMEDOUT' ||
+    error?.code === 'ABORT_ERR'
+  )
+}
+
+function isRateLimitError(error) {
+  return (
+    error?.status === 429 ||
+    error?.statusCode === 429 ||
+    error?.response?.status === 429 ||
+    error?.code === 429
+  )
+}
+
+export async function fetchTwseSummary(endpoint, window, fetchImpl, timeoutMs) {
   const { url } = buildTwseSummaryUrl(endpoint, window)
   try {
     const response = await fetchImpl(url, {
@@ -723,30 +748,80 @@ async function fetchTwseSummary(endpoint, window, fetchImpl, timeoutMs) {
     })
     const rawText = await response.text()
     if (!response.ok)
-      return { status: 'failed', endpoint, url, rawText, why: `HTTP ${response.status}` }
+      return {
+        status: 'failed',
+        sourceUnavailable: true,
+        failureKind: 'http',
+        statusCode: response.status,
+        endpoint,
+        url,
+        rawText,
+        why: `HTTP ${response.status}`,
+      }
     let payload
     try {
       payload = JSON.parse(rawText)
     } catch {
-      return { status: 'failed', endpoint, url, rawText, why: 'response is not JSON' }
+      return {
+        status: 'failed',
+        sourceUnavailable: true,
+        failureKind: 'non_json',
+        statusCode: response.status,
+        endpoint,
+        url,
+        rawText,
+        why: 'response is not JSON',
+      }
     }
     return { ...parseTwseSummary(endpoint, payload, window), url, rawText }
   } catch (error) {
-    return { status: 'failed', endpoint, url, rawText: null, why: String(error?.message || error) }
+    return {
+      status: 'failed',
+      sourceUnavailable: true,
+      failureKind: isTimeoutError(error) ? 'timeout' : 'network',
+      statusCode: null,
+      endpoint,
+      url,
+      rawText: null,
+      why: String(error?.message || error),
+    }
   }
 }
 
-async function fetchJsonText(url, fetchImpl, timeoutMs) {
+export async function fetchJsonText(url, fetchImpl, timeoutMs) {
   try {
     const response = await fetchImpl(url, {
       headers: { Accept: 'application/json', 'User-Agent': 'portfolio-dashboard/1.0' },
       signal: AbortSignal.timeout(timeoutMs),
     })
     const rawText = await response.text()
-    if (!response.ok) return null
-    return { rawText, payload: JSON.parse(rawText) }
-  } catch {
-    return null
+    if (!response.ok)
+      return {
+        ok: false,
+        sourceUnavailable: true,
+        failureKind: 'http',
+        statusCode: response.status,
+        why: `HTTP ${response.status}`,
+      }
+    try {
+      return { ok: true, rawText, payload: JSON.parse(rawText) }
+    } catch {
+      return {
+        ok: false,
+        sourceUnavailable: true,
+        failureKind: 'non_json',
+        statusCode: response.status,
+        why: 'response is not JSON',
+      }
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      sourceUnavailable: true,
+      failureKind: isTimeoutError(error) ? 'timeout' : 'network',
+      statusCode: null,
+      why: String(error?.message || error),
+    }
   }
 }
 
@@ -754,7 +829,7 @@ async function fetchJsonText(url, fetchImpl, timeoutMs) {
  * Build (and publish) the certificate for one instrument and window.
  * @param {{
  *   code: string, market: 'twse' | 'tpex', instrumentType: 'equity' | 'etf', periodStart: string, periodEnd: string,
- *   fetchImpl?: typeof fetch, timeoutMs?: number,
+ *   fetchImpl?: typeof fetch, timeoutMs?: number, failFastOnUnavailable?: boolean,
  *   queryFinMindDatasetImpl: (datasetKey: string, options?: any) => Promise<{ data?: any[] } | any[]>,
  *   archiveRatioFor?: (event: { code: string, family: string, effectiveDate: string }) => Promise<{ oldPar?: string, newPar?: string, exchangeRatio?: string, ratio?: string, objectKey: string } | null>,
  *   store?: { putRawObject?: typeof putRawObject, publishManifest?: typeof publishManifest, readManifestHead?: typeof readManifestHead },
@@ -774,6 +849,7 @@ export async function buildQuantityActionCertificate(input) {
     periodEnd,
     fetchImpl = fetch,
     timeoutMs = 15000,
+    failFastOnUnavailable = false,
     queryFinMindDatasetImpl,
     archiveRatioFor = null,
   } = input
@@ -791,9 +867,13 @@ export async function buildQuantityActionCertificate(input) {
       status: 'incomplete',
       reason: CORPORATE_ACTION_UNCERTIFIED,
       why: `no applicability for ${instrumentType}/${market}`,
+      unavailableSources: [],
     }
   const window = { startDate: periodStart, endDate: periodEnd }
   const problems = []
+  const unavailableSources = []
+  const pendingOfficial = []
+  const pendingFinmind = []
   const officialAssertions = []
   const officialCoverages = []
   const finmindAssertions = []
@@ -803,7 +883,16 @@ export async function buildQuantityActionCertificate(input) {
     await store.putRawObject(raw, storeOptions)
     return getRawObjectKey(raw.sha256)
   }
-  // ---- official coverages ----
+  const unavailableResult = () => ({
+    status: 'unavailable',
+    reason: 'source_unavailable',
+    certificate: null,
+    corporateActions: [],
+    problems,
+    diagnostics: [],
+    unavailableSources,
+  })
+  // ---- official coverages (buffer in memory before any store write) ----
   for (const { family, endpoint } of matrix.official) {
     let coverageText = null
     let echoedRange = null
@@ -822,7 +911,19 @@ export async function buildQuantityActionCertificate(input) {
         ok = true
         echoedRange = { start: iso(result.echo.start), end: iso(result.echo.end) }
         assertions = extractTpexQuantityAssertions(result, { code })
-      } else problems.push(`${family}/${endpoint}: ${result.status} (${result.why})`)
+      } else {
+        if (result.sourceUnavailable) {
+          unavailableSources.push({
+            source: 'official',
+            family,
+            endpointOrDataset: endpoint,
+            kind: result.failureKind,
+            statusCode: result.statusCode ?? null,
+            why: result.why,
+          })
+        }
+        problems.push(`${family}/${endpoint}: ${result.status} (${result.why})`)
+      }
     } else if (instrumentType === 'etf') {
       const result = await fetchTwseEtfSplitTable('TWTCAU', {
         startDate: periodStart,
@@ -854,21 +955,134 @@ export async function buildQuantityActionCertificate(input) {
                 : 'no preannouncement archive ratio (TWTCAU carries none)',
           })
         }
-      } else problems.push(`${family}/${endpoint}: ${result.status} (${result.why})`)
+      } else {
+        if (result.sourceUnavailable) {
+          unavailableSources.push({
+            source: 'official',
+            family,
+            endpointOrDataset: endpoint,
+            kind: result.failureKind,
+            statusCode: result.statusCode ?? null,
+            why: result.why,
+          })
+        }
+        problems.push(`${family}/${endpoint}: ${result.status} (${result.why})`)
+      }
     } else {
       const result = await fetchTwseSummary(endpoint, window, fetchImpl, timeoutMs)
       coverageText = result.rawText
       if (result.status === 'ok') {
         ok = true
-        echoedRange = { start: iso(result.echo.start), end: iso(result.echo.end) }
+        echoedRange = result.echo
+          ? { start: iso(result.echo.start), end: iso(result.echo.end) }
+          : null
         assertions = await extractTwseAssertions(endpoint, result, {
           code,
-          loadDetail: (url) => fetchJsonText(url, fetchImpl, timeoutMs),
+          loadDetail: async (url) => {
+            const detail = await fetchJsonText(url, fetchImpl, timeoutMs)
+            if (!detail.ok) {
+              unavailableSources.push({
+                source: 'official',
+                family,
+                endpointOrDataset: `${endpoint}:detail`,
+                kind: detail.failureKind,
+                statusCode: detail.statusCode ?? null,
+                why: detail.why,
+              })
+              return null
+            }
+            return { rawText: detail.rawText, payload: detail.payload }
+          },
           archiveRatioFor,
         })
-      } else problems.push(`${family}/${endpoint}: ${result.status} (${result.why})`)
+      } else {
+        if (result.sourceUnavailable) {
+          unavailableSources.push({
+            source: 'official',
+            family,
+            endpointOrDataset: endpoint,
+            kind: result.failureKind,
+            statusCode: result.statusCode ?? null,
+            why: result.why,
+          })
+        }
+        problems.push(`${family}/${endpoint}: ${result.status} (${result.why})`)
+      }
     }
+    if (failFastOnUnavailable && unavailableSources.length > 0) return unavailableResult()
     if (!coverageText || !ok) continue
+    pendingOfficial.push({ family, endpoint, requestRange, echoedRange, coverageText, assertions })
+  }
+  // ---- finmind coverages (buffer in memory before any store write) ----
+  for (const { family, dataset } of matrix.finmind) {
+    // FinMind filters by its top-level `date`, which is NOT the effective date: a dividend row's
+    // `date` lands after StockExDividendTradingDate (5543: 2025-01-01 vs 2024-12-26), so the
+    // discovery request must reach past periodEnd or the row never arrives at the extractor.
+    const discovery = finmindDiscoveryRange(periodStart, periodEnd)
+    let payload
+    try {
+      payload = await queryFinMindDatasetImpl(datasetKeyFor(dataset), {
+        code: dataset === 'TaiwanStockParValueChange' ? '' : code,
+        startDate: discovery.start,
+        endDate: discovery.end,
+        fetchImpl,
+        timeoutMs,
+      })
+    } catch (error) {
+      // PD-8: a FinMind maintenance refusal is a DEFERRAL of the whole certificate, not evidence that the
+      // source is incomplete — an `incomplete` certificate would seal a `corporate_action_uncertified`
+      // rejection and advance the head. Propagate it to the runner, which stops before any write.
+      if (isFinMindMaintenanceError(error)) throw error
+      const rateLimited = isRateLimitError(error)
+      unavailableSources.push({
+        source: 'finmind',
+        family,
+        endpointOrDataset: dataset,
+        kind: rateLimited
+          ? 'finmind_rate_limit'
+          : isTimeoutError(error)
+            ? 'timeout'
+            : 'finmind_error',
+        statusCode: rateLimited
+          ? 429
+          : typeof error?.status === 'number'
+            ? error.status
+            : typeof error?.statusCode === 'number'
+              ? error.statusCode
+              : null,
+        why: String(error?.message || error),
+      })
+      problems.push(`${family}/${dataset}: fetch failed (${String(error?.message || error)})`)
+      if (failFastOnUnavailable) return unavailableResult()
+      continue
+    }
+    const rows = Array.isArray(payload)
+      ? payload
+      : Array.isArray(payload?.data)
+        ? payload.data
+        : null
+    if (!rows) {
+      problems.push(`${family}/${dataset}: response carries no rows`)
+      continue
+    }
+    const text = JSON.stringify(rows)
+    const assertions = extractFinMindAssertions(dataset, rows, {
+      code,
+      periodStart,
+      periodEnd,
+    }).filter((row) => row.family === family)
+    pendingFinmind.push({ family, dataset, discovery, text, assertions })
+  }
+  if (failFastOnUnavailable && unavailableSources.length > 0) return unavailableResult()
+  // ---- persist buffered coverages ----
+  for (const {
+    family,
+    endpoint,
+    requestRange,
+    echoedRange,
+    coverageText,
+    assertions,
+  } of pendingOfficial) {
     const coverageObjectKey = await rawFor(coverageText, 'json')
     const rawObjectKeys = []
     const orderedRowHashes = []
@@ -912,45 +1126,8 @@ export async function buildQuantityActionCertificate(input) {
     officialCoverages.push(officialCoverage)
     bytesOf.set(officialCoverage, { coverageBody: coverageText, bundles: bundleBytes })
   }
-  // ---- finmind coverages ----
-  for (const { family, dataset } of matrix.finmind) {
-    // FinMind filters by its top-level `date`, which is NOT the effective date: a dividend row's
-    // `date` lands after StockExDividendTradingDate (5543: 2025-01-01 vs 2024-12-26), so the
-    // discovery request must reach past periodEnd or the row never arrives at the extractor.
-    const discovery = finmindDiscoveryRange(periodStart, periodEnd)
-    let payload
-    try {
-      payload = await queryFinMindDatasetImpl(datasetKeyFor(dataset), {
-        code: dataset === 'TaiwanStockParValueChange' ? '' : code,
-        startDate: discovery.start,
-        endDate: discovery.end,
-        fetchImpl,
-        timeoutMs,
-      })
-    } catch (error) {
-      // PD-8: a FinMind maintenance refusal is a DEFERRAL of the whole certificate, not evidence that the
-      // source is incomplete — an `incomplete` certificate would seal a `corporate_action_uncertified`
-      // rejection and advance the head. Propagate it to the runner, which stops before any write.
-      if (isFinMindMaintenanceError(error)) throw error
-      problems.push(`${family}/${dataset}: fetch failed (${String(error?.message || error)})`)
-      continue
-    }
-    const rows = Array.isArray(payload)
-      ? payload
-      : Array.isArray(payload?.data)
-        ? payload.data
-        : null
-    if (!rows) {
-      problems.push(`${family}/${dataset}: response carries no rows`)
-      continue
-    }
-    const text = JSON.stringify(rows)
+  for (const { family, dataset, discovery, text, assertions } of pendingFinmind) {
     const coverageObjectKey = await rawFor(text, 'json')
-    const assertions = extractFinMindAssertions(dataset, rows, {
-      code,
-      periodStart,
-      periodEnd,
-    }).filter((row) => row.family === family)
     const rawObjectKeys = []
     const orderedRowHashes = []
     const bundleBytes = []
@@ -1095,6 +1272,7 @@ export async function buildQuantityActionCertificate(input) {
     corporateActions,
     problems,
     diagnostics: events.map((event) => event.diagnostic).filter(Boolean),
+    unavailableSources,
   }
 }
 

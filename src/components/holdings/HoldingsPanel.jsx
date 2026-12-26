@@ -235,6 +235,7 @@ export function HoldingsPanel({
   completionData = null,
   completionFocusIntent = null,
   onOpenCompletionDetail = null,
+  exRightsView = null,
   children,
 }) {
   const selected = confirmedMetricField(portfolioReadings, activePortfolioId, 'holdings')
@@ -384,7 +385,7 @@ export function HoldingsPanel({
       : []
   const subline =
     reportPresentation?.subline ??
-    `${winsLosses.wins} 紅 ${winsLosses.losses} 綠 · ${stopLossPhrase}`
+    `${winsLosses.wins} 賺 ${winsLosses.losses} 賠 · ${stopLossPhrase}`
   const handleRetryAll = () => {
     if (typeof window !== 'undefined') {
       window.location.reload()
@@ -642,6 +643,23 @@ export function HoldingsPanel({
                   : `不含 ${invalidQtyCount} 檔股數讀不到`
               )
             : null,
+          ...(exRightsView
+            ? (isTodayMode(metricMode)
+                ? exRightsView.todayLines
+                : exRightsView.cumulativeLines
+              ).map((line, idx) =>
+                h(
+                  'div',
+                  {
+                    key: `ex-rights-${idx}`,
+                    'data-testid': 'holdings-ex-rights-note',
+                    className: 'text-xs',
+                    style: { color: C.textMute },
+                  },
+                  line
+                )
+              )
+            : []),
           !isCanonicalCaptureMode &&
             (priceSyncFailureNotice || trackedSyncBadge || canRefreshPrices) &&
             h(

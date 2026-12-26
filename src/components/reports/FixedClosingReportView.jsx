@@ -4,6 +4,7 @@ import { FIXED_NO_AI_COPY } from '../../lib/fixedClosingReport.js'
 import { buildDailyStageMeta } from '../../lib/dailyReportHelpers.js'
 import { buildInlineConfirmationStatus } from '../../lib/dailyConfirmationStatus.js'
 import { formatAsOfMonthDay } from '../../lib/asOfPresentation.js'
+import { resolvePdfExportErrorMessage } from '../../lib/dailyPrintPayload.js'
 import { FixedMarketNoteBlocks } from './FixedMarketNoteBlocks.jsx'
 
 /**
@@ -22,6 +23,9 @@ import { FixedMarketNoteBlocks } from './FixedMarketNoteBlocks.jsx'
  *   canExportPdf?: boolean,
  *   pdfExportStatus?: string,
  *   pdfExportReason?: string | null,
+ *   pdfBlockedUrl?: string | null,
+ *   benchmarkPending?: boolean,
+ *   printGateBenchmarkStatus?: string,
  *   onRunAnalysis?: () => void,
  *   canRunAnalysis?: boolean,
  *   analyzing?: boolean,
@@ -40,6 +44,9 @@ export function FixedClosingReportView({
   canExportPdf = false,
   pdfExportStatus = 'idle',
   pdfExportReason = null,
+  pdfBlockedUrl = null,
+  benchmarkPending = false,
+  printGateBenchmarkStatus = 'idle',
   onRunAnalysis,
   canRunAnalysis = true,
   analyzing = false,
@@ -102,10 +109,18 @@ export function FixedClosingReportView({
               type: 'button',
               className: 'btn ghost',
               'data-testid': 'daily-pdf-export-button',
-              disabled: pdfExportStatus === 'writing',
-              onClick: onExportPdf,
+              'data-benchmark-gate': printGateBenchmarkStatus,
+              disabled: pdfExportStatus === 'writing' || benchmarkPending,
+              'aria-disabled':
+                pdfExportStatus === 'writing' || benchmarkPending ? 'true' : undefined,
+              title: benchmarkPending ? '正在載入大盤比較資料…' : '在新分頁開啟列印頁存為 PDF',
+              onClick: pdfExportStatus === 'writing' || benchmarkPending ? undefined : onExportPdf,
             },
-            pdfExportStatus === 'writing' ? '產生 PDF 中…' : '輸出 PDF'
+            benchmarkPending
+              ? '大盤比較載入中…'
+              : pdfExportStatus === 'writing'
+                ? '產生 PDF 中…'
+                : '輸出 PDF'
           )
         : null,
       historyAction,
@@ -137,8 +152,23 @@ export function FixedClosingReportView({
     pdfExportStatus === 'error' && pdfExportReason
       ? h(
           'p',
-          { role: 'alert', className: 'fixed-closing-notice' },
-          '目前無法輸出 PDF，請稍後再試。'
+          {
+            role: 'alert',
+            className: 'fixed-closing-notice',
+            'data-testid': 'daily-pdf-export-error',
+          },
+          resolvePdfExportErrorMessage(pdfExportReason),
+          pdfExportReason === 'popup-blocked' && pdfBlockedUrl
+            ? h(
+                'a',
+                {
+                  href: pdfBlockedUrl,
+                  className: 'daily-pdf-blocked-link',
+                  'data-testid': 'daily-pdf-blocked-link',
+                },
+                '直接開啟列印頁'
+              )
+            : null
         )
       : null,
     Array.isArray(archive) && archive.length > 0 && typeof onSelectArchiveDate === 'function'

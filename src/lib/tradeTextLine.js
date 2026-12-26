@@ -11,7 +11,12 @@
 
 import { toNullableNumber } from './numericUtils.js'
 import { isFillStated as statesFill, saysNotFilled, saysOrderOnly } from './tradeFillStatus.js'
-import { TRADE_TIME_REGEX_SOURCE, formatMatchedTradeClock } from './tradeParseUtils.js'
+import {
+  MARGIN_TRADE_RE,
+  SHORT_SALE_REASON,
+  TRADE_TIME_REGEX_SOURCE,
+  formatMatchedTradeClock,
+} from './tradeParseUtils.js'
 
 const SHARES_PER_LOT = 1000
 // Consumed text is overwritten with this character, so positions stay valid and a name or a pair of
@@ -55,7 +60,7 @@ const SHORT_SALE = /融券|借券|券賣|券買/
 const SELL_FIRST = /先賣/
 const TRADE_KIND = '盤中零股|盤後零股|現股|零股|整股|普通股|盤後|盤中|定盤|融資|當沖|現沖'
 // The one-character forms (現買, 沖賣) only count when they touch the verb: a name may end in one.
-const KIND_PREFIX = `(?:(?:${TRADE_KIND})\\s*|[現資沖])?`
+const KIND_PREFIX = `(?:(?:${TRADE_KIND})\\s*|(?:[現沖]|(?<![外投])資))?`
 const BUY_WORD = new RegExp(
   `${KIND_PREFIX}(?:買進|買入|買)|(?<![a-z])(?:buy|bought)(?![a-z])`,
   'gi'
@@ -82,6 +87,7 @@ const SELL_WORD = new RegExp(`${KIND_PREFIX}(?:賣出|賣)|(?<![a-z])(?:sell|sol
  *   otherCodes: string[],
  *   hasUnreadText: boolean,
  *   hasUnreadNumber: boolean,
+ *   financing?: '融券' | '融資' | '',
  *   notes: string[],
  *   secondFill?: { qty: number, price: number },
  * }} TradeLineRead
@@ -381,10 +387,11 @@ function findName(text, code) {
 
 /**
  * @param {string} text
- * @returns {{ text: string, action: string, needsActionConfirmation: boolean, hasWord: boolean, isMixed: boolean, isShortSale: boolean, isSellFirst: boolean }}
+ * @returns {{ text: string, action: string, needsActionConfirmation: boolean, hasWord: boolean, isMixed: boolean, isShortSale: boolean, isMargin: boolean, isSellFirst: boolean }}
  */
 function takeAction(text) {
   const shortSale = SHORT_SALE.test(text)
+  const isMargin = !shortSale && MARGIN_TRADE_RE.test(text)
   const sellFirst = SELL_FIRST.test(text)
   let next = take(text, /融券|借券|券(?=[買賣])/g)
   let buys = 0
@@ -409,6 +416,7 @@ function takeAction(text) {
     hasWord,
     isMixed,
     isShortSale: shortSale,
+    isMargin,
     isSellFirst: sellFirst,
   }
 }
@@ -635,11 +643,12 @@ export function readTradeTextLine(
   let qty = statedQuantities[0] ?? null
   /** @type {number | null} */
   let price = null
+  const financing = direction.isShortSale ? '融券' : direction.isMargin ? '融資' : ''
   /** @type {string[]} */
   const notes = [
     ...(withoutCommas.isGlued ? ['數字緊貼在名稱後面，請核對股數'] : []),
     ...(direction.isShortSale
-      ? ['這筆是融券／借券，不會直接當一般買賣套用，請手動確認方向']
+      ? [SHORT_SALE_REASON]
       : direction.isSellFirst
         ? ['這筆寫到先賣，請手動確認買賣方向']
         : []),
@@ -710,6 +719,7 @@ export function readTradeTextLine(
       otherCodes: code.others,
       hasUnreadText: false,
       hasUnreadNumber: false,
+      ...(financing ? { financing } : {}),
       notes,
     }
   }
@@ -831,6 +841,7 @@ export function readTradeTextLine(
     otherCodes: code.others,
     hasUnreadText: hasUnread(rest) || unexplained.length > 0,
     hasUnreadNumber: unexplained.length > 0 || /\d/.test(rest),
+    ...(financing ? { financing } : {}),
     notes,
   }
 }

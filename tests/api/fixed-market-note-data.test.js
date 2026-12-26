@@ -888,4 +888,49 @@ describe('api/_lib/fixed-market-note-data', () => {
       meetingNewsFailedCount: 2,
     })
   })
+
+  it('recognizes both legacy and millisecond-suffixed flat backup files in resolveHoldingsLastChangedDate', async () => {
+    const oldHoldings = [{ code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' }]
+    const currentHoldings = [{ code: '2330', name: '台積電', qty: 2000, cost: 950, type: '股票' }]
+
+    // Legacy key (no milliseconds) on 2026-12-05
+    fs.writeFileSync(
+      path.join(dataDir, 'holdings-backup__2026-12__2026-12-05-100000-me.json'),
+      JSON.stringify({
+        version: 1,
+        type: 'holdings-prewrite-backup',
+        portfolioId: 'me',
+        createdAt: '2026-12-05T02:00:00.000Z',
+        previousHoldings: oldHoldings,
+      })
+    )
+    // New millisecond-suffixed key with collision sequence on 2026-12-10
+    fs.writeFileSync(
+      path.join(dataDir, 'holdings-backup__2026-12__2026-12-10-100000.250.01-me.json'),
+      JSON.stringify({
+        version: 1,
+        type: 'holdings-prewrite-backup',
+        portfolioId: 'me',
+        createdAt: '2026-12-10T02:00:00.250Z',
+        previousHoldings: currentHoldings,
+      })
+    )
+
+    const legacyResult = await resolveHoldingsLastChangedDate('me', currentHoldings)
+    expect(legacyResult).toEqual({ date: '2026-12-05', exact: true })
+
+    // When a newer ms-suffixed backup records the change, it wins as the exact date.
+    fs.writeFileSync(
+      path.join(dataDir, 'holdings-backup__2026-12__2026-12-12-100000.750-me.json'),
+      JSON.stringify({
+        version: 1,
+        type: 'holdings-prewrite-backup',
+        portfolioId: 'me',
+        createdAt: '2026-12-12T02:00:00.750Z',
+        previousHoldings: oldHoldings,
+      })
+    )
+    const newResult = await resolveHoldingsLastChangedDate('me', currentHoldings)
+    expect(newResult).toEqual({ date: '2026-12-12', exact: true })
+  })
 })

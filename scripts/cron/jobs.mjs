@@ -1,10 +1,12 @@
 import { fork } from 'node:child_process'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { withCronLock } from '../../api/_lib/cron-lock.js'
 import {
   loadActivePortfolioIds,
   loadPortfolioHoldings,
 } from '../../api/cron/snapshot-portfolios.js'
+import { isTradingDay, resolveLastTradingDayKey } from '../../src/lib/market.js'
 import { markCronOutcome } from '../../src/lib/cronLastSuccess.js'
 import { readLastSuccess, writeLastSuccess } from '../../api/_lib/last-success-store.js'
 import { internalFetch } from './in-process.mjs'
@@ -109,20 +111,59 @@ function warmFailure(result, cacheMissing = 0) {
   }
 }
 
-async function runHpi({ day, root, now }) {
+export function resolveHpiTargetDate(day) {
+  const prevCalendarDay = new Date(Date.parse(day + 'T00:00:00Z') - 86400000)
+    .toISOString()
+    .slice(0, 10)
+  const target = resolveLastTradingDayKey(prevCalendarDay)
+  return target && target <= prevCalendarDay && isTradingDay(target) ? target : null
+}
+
+async function runHpi({
+  day,
+  root,
+  now,
+  runSupervisor: runSupervisorImpl,
+  readHead: readHeadImpl,
+  log,
+}) {
+  const target = resolveHpiTargetDate(day)
+  if (!target) return false
   const { readHoldingsEvidence } = await import('../../api/_lib/holdings-evidence-store.js')
   const { readClosePrices } = await import('../../api/_lib/close-price-store.js')
   const { writeTextFile } = await import('../../api/_lib/local-json-store.js')
-  const { runSupervisor } = await import('../compute-holdings-price-index.mjs')
+  const runSupervisor =
+    runSupervisorImpl ?? (await import('../compute-holdings-price-index.mjs')).runSupervisor
   // Do not let an early/manual run create a permanent holdings_missing record.
   const { resolveMetricStoragePolicyId } = await import('../../api/_lib/portfolio-policy.js')
   const ids = (await loadActivePortfolioIds({ strict: true })).filter(
     (id) => resolveMetricStoragePolicyId(id) != null
   )
-  if (!ids.length || (await readClosePrices(day))?.date !== day) return false
-  for (const id of ids) if (!(await readHoldingsEvidence(id, day))) return false
+  if (!ids.length) return false
+  // Refuse to auto-bootstrap canonical HPI before the first manual promote.
+  // A read failure must fail closed rather than look like an unbootstrapped store.
+  const readHead =
+    readHeadImpl ?? (await import('../../api/_lib/holdings-price-index-store.js')).readHead
+  let hasCanonicalHead = false
+  for (const id of ids) {
+    let head
+    try {
+      head = await readHead('canonical', id)
+    } catch (error) {
+      reportError('holdings-price-index canonical head', error)
+      return false
+    }
+    if (head?.payload) hasCanonicalHead = true
+  }
+  if (!hasCanonicalHead) {
+    const writeLog = log ?? ((line) => process.stderr.write(line + '\n'))
+    writeLog('holdings-price-index 正式區還沒啟用，要先手動跑一次')
+    return false
+  }
+  if ((await readClosePrices(target))?.date !== target) return false
+  for (const id of ids) if (!(await readHoldingsEvidence(id, target))) return false
   const code = await runSupervisor({
-    argv: ['--mode', 'shadow', '--target-date', day],
+    argv: ['--mode', 'promote', '--target-date', target],
     now: () => now.getTime(),
     // The worker speaks IPC. Its diagnostic stderr can include private roster data.
     fork: (module, args, options) =>
@@ -133,7 +174,8 @@ async function runHpi({ day, root, now }) {
   return code === 0
 }
 
-async function localReport(job, { now, root }) {
+async function localReport(job, ctx) {
+  const { now, root } = ctx
   const { runServerHealthReport } = await import('../server-health-report.mjs')
   const serverHealthRunner = ({ writeFiles }) =>
     runServerHealthReport({
@@ -142,14 +184,30 @@ async function localReport(job, { now, root }) {
       localRoot: root,
       outputDir: path.join(root, 'server-health'),
     })
-  if (job === 'server-health') return (await serverHealthRunner({ writeFiles: true })).report.ok
+  if (job === 'server-health') {
+    const { report, output } = await serverHealthRunner({ writeFiles: true })
+    if (!report.ok && output && report.summary) {
+      ctx.recordReportSummary?.({
+        total: report.summary.total,
+        failed: report.summary.failed,
+      })
+    }
+    return report.ok
+  }
   const { runDeepScan } = await import('../deep-scan.mjs')
-  const { report } = await runDeepScan({
+  const { report, output } = await runDeepScan({
     now,
     targets: [{ name: 'local', apiOrigin: 'local', publicOrigin: 'local' }],
     serverHealthRunner,
     outputDir: path.join(root, 'deep-scan'),
   })
+  if (report.problems.length > 0 && output) {
+    const healthSummary = report.evidence?.serverHealth?.[0]?.summary
+    ctx.recordReportSummary?.({
+      total: healthSummary?.total,
+      failed: report.problems.length,
+    })
+  }
   return report.problems.length === 0
 }
 
@@ -169,6 +227,7 @@ export async function executeJob(job, ctx) {
       // Only the query window changes. Cache I/O, TTL and maintenance use wall time.
       const windowEnd = ctx.historical ? new Date(day + 'T22:00:00+08:00') : now
       const codes = (await tracked()).map((stock) => stock.code)
+      const retriedTargets = new Map()
       const result = await runWarmer({
         dataset,
         logger,
@@ -176,6 +235,9 @@ export async function executeJob(job, ctx) {
         origin: 'https://internal.invalid',
         fetchImpl: internalFetch,
         codes,
+        onRetriedTargetRow({ code, row, startedAt }) {
+          retriedTargets.set(code, { row, startedAt })
+        },
       })
       if (!shouldMarkWarmSuccess(result)) {
         gaps = warmFailure(result)
@@ -183,14 +245,24 @@ export async function executeJob(job, ctx) {
       }
       // The API can return good data after a failed cache write. Require each
       // positive day's file, except for evidence-backed empty responses.
+      // For retried codes, also require the on-disk row to match this retry's
+      // write time and content so a stale file from attempt 1 cannot mask it.
       const empty = new Set(result.confirmedEmptyEvidence?.map((entry) => entry.code))
       let cacheMissing = 0
       for (const code of codes) {
-        if (
-          !empty.has(code) &&
-          !(await readDayCacheEntry(cacheDir, dataset, code, day, { now }))?.row
-        )
+        if (empty.has(code)) continue
+        const entry = await readDayCacheEntry(cacheDir, dataset, code, day, { now })
+        if (!entry?.row) {
           cacheMissing++
+          continue
+        }
+        const retried = retriedTargets.get(code)
+        if (
+          retried &&
+          (entry.ts < retried.startedAt || !isDeepStrictEqual(entry.row, retried.row))
+        ) {
+          cacheMissing++
+        }
       }
       if (cacheMissing) {
         gaps = warmFailure(result, cacheMissing)
@@ -198,6 +270,7 @@ export async function executeJob(job, ctx) {
       }
       const evidence = result.confirmedEmptyEvidence
       if (evidence?.length) ctx.recordInstrumentEvidence?.(evidence)
+      if (result.retriedCount > 0) ctx.recordRetriedCount?.(result.retriedCount)
       return true
     }
     const name = 'warm-finmind-' + dataset

@@ -22,9 +22,13 @@ import { formatSignedPct } from '../../lib/dailyReportHelpers.js'
 import { parseFlexibleDate } from '../../lib/datetime.js'
 import { MorningNoteSection } from './MorningNoteSection.jsx'
 import { summarizeDayValuation } from '../../lib/dayValuation.js'
+import { isTradingDay } from '../../lib/market.js'
 import { roundForSignedDisplay } from '../../lib/numericUtils.js'
 
 const WEEKDAY_LABELS = ['日', '一', '二', '三', '四', '五', '六']
+const CLOSING_ANALYSIS_UTC_HOUR = 14
+const CLOSING_ANALYSIS_MINUTE = 35
+const MAX_NEXT_TRADING_DAY_LOOKAHEAD = 20
 const DEFAULT_TEASERS = []
 // Phase 4A · pull copy / helpers from shared module so 3 state files
 // can't drift again.
@@ -68,25 +72,37 @@ function getTaipeiParts(date) {
 }
 
 /**
+ * Format a UTC Date's calendar day as `YYYY-MM-DD`.
+ * @param {Date} date
+ * @returns {string}
+ */
+function formatUtcDateKey(date) {
+  return `${date.getUTCFullYear()}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`
+}
+
+/**
+ * Returns milliseconds until the next scheduled closing analysis (22:35 Asia/Taipei
+ * on the next trading day per `isTradingDay`).
  * @param {number} nowMs
  * @returns {number}
  */
 export function getMsUntilNextDailyRitual(nowMs = Date.now()) {
-  const now = new Date(nowMs)
-  const parts = getTaipeiParts(now)
-  const isBeforeRitual = parts.hour < 8 || (parts.hour === 8 && parts.minute < 30)
-  const ritualDayOffset = isBeforeRitual ? 0 : 1
-  const nextRitualUtcMs = Date.UTC(
-    parts.year,
-    parts.month - 1,
-    parts.day + ritualDayOffset,
-    0,
-    30,
-    0,
-    0
-  )
-
-  return Math.max(0, nextRitualUtcMs - nowMs)
+  const parts = getTaipeiParts(new Date(nowMs))
+  for (let offset = 0; offset <= MAX_NEXT_TRADING_DAY_LOOKAHEAD; offset += 1) {
+    const candidate = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + offset))
+    if (!isTradingDay(formatUtcDateKey(candidate))) continue
+    const targetUtcMs = Date.UTC(
+      candidate.getUTCFullYear(),
+      candidate.getUTCMonth(),
+      candidate.getUTCDate(),
+      CLOSING_ANALYSIS_UTC_HOUR,
+      CLOSING_ANALYSIS_MINUTE,
+      0,
+      0
+    )
+    if (targetUtcMs > nowMs) return targetUtcMs - nowMs
+  }
+  return 0
 }
 
 /**

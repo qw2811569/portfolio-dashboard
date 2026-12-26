@@ -29,7 +29,7 @@ import {
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 
 const INFO_CTA_BANNER_STORAGE_KEY = 'info-cta-banner-dismissed'
-const INFO_CTA_BANNER_COPY = 'ℹ️ 「查看收盤分析」會帶你到收盤分析頁面，並自動聚焦個股。'
+const INFO_CTA_BANNER_COPY = 'ℹ️ 「查看收盤分析」會帶你到收盤分析頁面。'
 
 function readInfoCtaBannerDismissed() {
   if (typeof window === 'undefined') return false

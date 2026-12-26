@@ -23,7 +23,7 @@ import {
 import DailyRitualSectionTitle from './DailyRitualSectionTitle.jsx'
 import DailyRitualStep from './DailyRitualStep.jsx'
 import { formatSignedPct } from '../../lib/dailyReportHelpers.js'
-import { roundForSignedDisplay } from '../../lib/numericUtils.js'
+import { parseNonNegativeCount, roundForSignedDisplay } from '../../lib/numericUtils.js'
 
 const DASH = '—'
 const INLINE_CONFIRMATION_STATUS_STYLE = Object.freeze({
@@ -148,8 +148,8 @@ function resolveAnalysisTrace(report, analysisTrace) {
 
 function buildTraceRows(analysisTrace) {
   const steps = asRecord(analysisTrace?.steps)
-  const finmindRequested = toNullableNumber(steps.finmindHydration?.requestedCodes)
-  const finmindMissing = toNullableNumber(steps.finmindHydration?.missingCodes)
+  const finmindRequested = parseNonNegativeCount(steps.finmindHydration?.requestedCodes)
+  const finmindMissing = parseNonNegativeCount(steps.finmindHydration?.missingCodes)
   const finmindReady =
     finmindRequested == null || finmindMissing == null
       ? null

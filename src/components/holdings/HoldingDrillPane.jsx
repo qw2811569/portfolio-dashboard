@@ -1,5 +1,7 @@
 // @ts-check
 import {
+  TARGET_PRICE_STALE_DAYS,
+  formatTargetPriceStaleLabel,
   readTargetEligibility,
   formatTargetReportDay,
   targetCompositionLabel,
@@ -13,6 +15,7 @@ import { resolvePersonalTarget } from '../../lib/targetProvenance.js'
 import { sanitizeHref } from '../../lib/safeHref.js'
 import { C, alpha } from '../../theme.js'
 import { DataError, SoftMessage, StaleBadge } from '../common/index.js'
+import { renderTextWithNoWrapDates } from '../common/targetDateFormat.jsx'
 import { useHoldingValuation } from '../../hooks/useHoldingValuation.js'
 import { formatStaleBadgeRelativeLabel } from '../../lib/staleBadge.js'
 import { getViewModeComplianceMessage, isViewModeEnabled } from '../../lib/viewModeContract.js'
@@ -634,9 +637,10 @@ export function TargetReferenceRows({
     targets: dossier?.targets,
     targetAggregate: aggregate,
     targetConflicts: dossier?.targetConflicts,
-    freshnessDaysThreshold: 30,
+    freshnessDaysThreshold: TARGET_PRICE_STALE_DAYS,
   })
   const expiredStatistic = !broker && state.aggregate ? state.aggregate : null
+  const expiredStatStaleLabel = formatTargetPriceStaleLabel(expiredStatistic?.ageDays)
   const brokerLabel = broker
     ? targetConsensusLabel(broker) || (broker.isSingleSource ? '券商單一來源' : '合格券商共識')
     : ''
@@ -663,7 +667,9 @@ export function TargetReferenceRows({
       style={{ gridTemplateColumns: 'minmax(0, 1fr)', overflowWrap: 'anywhere' }}
     >
       <div data-testid="holding-target-consensus">
-        {broker ? (
+        {broker?.highDispersion ? (
+          '券商目標價差很大，不算平均'
+        ) : broker ? (
           <>
             {`${brokerLabel} ${
               broker.source === 'aggregate'
@@ -671,7 +677,7 @@ export function TargetReferenceRows({
                 : formatCurrency(broker.avgTarget)
             }`}
             {targetCompositionLabel(broker) ? (
-              <span> · {targetCompositionLabel(broker)}</span>
+              <span> · {renderTextWithNoWrapDates(targetCompositionLabel(broker))}</span>
             ) : null}
             {brokerSourceLabel ? (
               <>
@@ -682,7 +688,16 @@ export function TargetReferenceRows({
           </>
         ) : expiredStatistic ? (
           <>
-            {`${targetConsensusLabel(expiredStatistic)} ${formatStatisticNumber(expiredStatistic.value)} 元 · ${targetCompositionLabel(expiredStatistic)} · 已過 30 天，只供參考 · `}
+            {renderTextWithNoWrapDates(
+              [
+                `${targetConsensusLabel(expiredStatistic)} ${formatStatisticNumber(expiredStatistic.value)} 元`,
+                targetCompositionLabel(expiredStatistic),
+                expiredStatStaleLabel,
+              ]
+                .filter(Boolean)
+                .join(' · ')
+            )}
+            {' · '}
             <span data-testid="holding-target-source">{expiredStatSourceLabel}</span>
           </>
         ) : (
@@ -728,14 +743,16 @@ export function TargetReferenceRows({
             {item.dateStatus === 'conflict'
               ? '同日報告數值衝突，待釐清'
               : item.eligible
-                ? `本人登錄 · ${formatTargetReportDay(item.date)}`
+                ? renderTextWithNoWrapDates(`本人登錄 · ${formatTargetReportDay(item.date)}`)
                 : '報告日期不明，已留作參考'}
             {!item.eligible &&
             !(item.dateStatus === 'conflict' && item.dateEvidenceKind === 'owner-attested') &&
             item.row?.date
               ? ` · 原登錄日期（未核對）${String(item.row.date)}`
               : ''}
-            {item.eligible && item.ageDays > 30 ? ' · 過期，僅參考' : ''}
+            {item.eligible && formatTargetPriceStaleLabel(item.ageDays)
+              ? ` · ${formatTargetPriceStaleLabel(item.ageDays)}`
+              : ''}
           </div>
         </div>
       ))}

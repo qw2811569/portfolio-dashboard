@@ -176,7 +176,7 @@ describe('realSources.certificateFor · production wiring through the real gover
     expect(result.problems.join('\n')).toMatch(/no preannouncement archive ratio/u)
   })
 
-  it('a FinMind source failure is an incomplete certificate naming the dataset, never a complete one', async () => {
+  it('a FinMind source failure is unavailable (not sealed) naming the dataset, never a complete certificate', async () => {
     stubNetwork({ failFinMind: 'TaiwanStockDividend' })
     const result = await realSources.certificateFor(
       {
@@ -189,7 +189,8 @@ describe('realSources.certificateFor · production wiring through the real gover
       },
       { signal: signal() }
     )
-    expect(result.status).toBe('incomplete')
+    expect(result.status).toBe('unavailable')
+    expect(result.certificate).toBeNull()
     expect(result.problems.join('\n')).toMatch(/stockDividend\/TaiwanStockDividend: fetch failed/u)
     expect(result.problems.join('\n')).not.toMatch(/Unsupported FinMind dataset/u)
   })

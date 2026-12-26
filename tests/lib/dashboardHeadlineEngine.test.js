@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   HEADLINE_CANDIDATES,
@@ -208,13 +210,217 @@ describe('dashboardHeadlineEngine', () => {
     ])
   })
 
-  it('the no-claim path shows no comparison basis', () => {
+  it('the no-claim path still produces the comparison basis without a dated claim', () => {
     const result = buildDashboardHeroHeadline({
       holdings: [{ code: '3017', name: '奇鋐', todayPnl: 1200 }],
       holdingsPriceIndex: buildHpi({ portfolio: 1.5, benchmark: 0.5 }),
     })
     expect(result.hasUsableDailyEvidence).toBe(false)
-    expect(result.hpiComparison).toBeUndefined()
+    expect(result.claimDay).toBeNull()
+    expect(result.headline).toMatch(/大盤/)
+    expect(result.hpiComparison.latestDate).toBe('2026-05-12')
+  })
+
+  it.each([
+    [
+      'alignedDayCount 0',
+      buildHpi({
+        portfolio: 1.5,
+        benchmark: 0.5,
+        index: { observationDate: '2026-05-12', previousDate: '2026-05-11', alignedDayCount: 0 },
+        vsBenchmark: { status: 'unavailable', reason: 'insufficient_history' },
+      }),
+      '已累積 0 天，要 21 天',
+    ],
+    [
+      'alignedDayCount 20',
+      buildHpi({
+        portfolio: 1.5,
+        benchmark: 0.5,
+        index: { observationDate: '2026-05-12', previousDate: '2026-05-11', alignedDayCount: 20 },
+        vsBenchmark: { status: 'unavailable', reason: 'benchmark_missing' },
+      }),
+      '已累積 20 天，要 21 天',
+    ],
+    [
+      'alignedDayCount omitted',
+      buildHpi({
+        portfolio: 1.5,
+        benchmark: 0.5,
+        vsBenchmark: { status: 'unavailable', reason: 'insufficient_history' },
+      }),
+      '目前沒有可核對的持股價格與大盤（0050）比較。',
+    ],
+    [
+      'alignedDayCount null',
+      buildHpi({
+        portfolio: 1.5,
+        benchmark: 0.5,
+        index: { observationDate: '2026-05-12', previousDate: '2026-05-11', alignedDayCount: null },
+        vsBenchmark: { status: 'unavailable', reason: 'insufficient_history' },
+      }),
+      '目前沒有可核對的持股價格與大盤（0050）比較。',
+    ],
+    [
+      'alignedDayCount 21 while unavailable',
+      buildHpi({
+        portfolio: 1.5,
+        benchmark: 0.5,
+        index: { observationDate: '2026-05-12', previousDate: '2026-05-11', alignedDayCount: 21 },
+        vsBenchmark: { status: 'unavailable', reason: 'period_mismatch' },
+      }),
+      '目前沒有可核對的持股價格與大盤（0050）比較。',
+    ],
+    [
+      'payload unavailable with alignedDayCount',
+      buildHpi({
+        portfolio: 1.5,
+        benchmark: 0.5,
+        status: 'unavailable',
+        index: { observationDate: '2026-05-12', previousDate: '2026-05-11', alignedDayCount: 6 },
+        vsBenchmark: { status: 'unavailable', reason: 'insufficient_history' },
+      }),
+      '目前沒有可核對的持股價格與大盤（0050）比較。',
+    ],
+  ])('conservative subheadline/subcopy for %s', (_label, holdingsPriceIndex, expected) => {
+    const result = buildDashboardHeroHeadline({ holdingsPriceIndex })
+    expect(result.headline).toBe('今天先不跟大盤比')
+    expect(result.subheadline).toBe(expected)
+    expect(result.subcopy).toBe(expected)
+  })
+
+  it('m4: ready vsBenchmark with alignedDayCount 20 stays conservative (已累積 20 天，要 21 天); 21 or omitted compares', () => {
+    const at20 = buildDashboardHeroHeadline({
+      today: '2027-01-22',
+      dailyReport: null,
+      analysisHistory: [],
+      holdingsPriceIndex: buildHpi({
+        portfolio: 1.84,
+        benchmark: 1.8,
+        index: { observationDate: '2026-05-12', previousDate: '2026-05-11', alignedDayCount: 20 },
+      }),
+    })
+    expect(at20.headline).toBe('今天先不跟大盤比')
+    expect(at20.subheadline).toBe('已累積 20 天，要 21 天')
+    expect(at20.hpiComparison).toBeUndefined()
+
+    const at21 = buildDashboardHeroHeadline({
+      today: '2027-01-22',
+      dailyReport: null,
+      analysisHistory: [],
+      holdingsPriceIndex: buildHpi({
+        portfolio: 1.84,
+        benchmark: 1.8,
+        index: { observationDate: '2026-05-12', previousDate: '2026-05-11', alignedDayCount: 21 },
+      }),
+    })
+    expect(at21.hpiComparison).toBeTruthy()
+    expect(at21.headline).not.toBe('今天先不跟大盤比')
+
+    const omitted = buildDashboardHeroHeadline({
+      today: '2027-01-22',
+      dailyReport: null,
+      analysisHistory: [],
+      holdingsPriceIndex: buildHpi({
+        portfolio: 1.84,
+        benchmark: 1.8,
+      }),
+    })
+    expect(omitted.hpiComparison).toBeTruthy()
+  })
+
+  it('aggregateOnly omits 0050 from conservative copy and keeps all states free of 0050', () => {
+    const cases = [
+      [
+        'unavailable without count',
+        buildHpi({
+          portfolio: 1.5,
+          benchmark: 0.5,
+          vsBenchmark: { status: 'unavailable', reason: 'insufficient_history' },
+        }),
+        '目前沒有可核對的持股價格與大盤比較。',
+      ],
+      [
+        'alignedDayCount null',
+        buildHpi({
+          portfolio: 1.5,
+          benchmark: 0.5,
+          index: {
+            observationDate: '2026-05-12',
+            previousDate: '2026-05-11',
+            alignedDayCount: null,
+          },
+          vsBenchmark: { status: 'unavailable', reason: 'insufficient_history' },
+        }),
+        '目前沒有可核對的持股價格與大盤比較。',
+      ],
+      [
+        'alignedDayCount 21 while unavailable',
+        buildHpi({
+          portfolio: 1.5,
+          benchmark: 0.5,
+          index: { observationDate: '2026-05-12', previousDate: '2026-05-11', alignedDayCount: 21 },
+          vsBenchmark: { status: 'unavailable', reason: 'period_mismatch' },
+        }),
+        '目前沒有可核對的持股價格與大盤比較。',
+      ],
+      [
+        'alignedDayCount 6',
+        buildHpi({
+          portfolio: 1.5,
+          benchmark: 0.5,
+          index: { observationDate: '2026-05-12', previousDate: '2026-05-11', alignedDayCount: 6 },
+          vsBenchmark: { status: 'unavailable', reason: 'insufficient_history' },
+        }),
+        '已累積 6 天，要 21 天',
+      ],
+      [
+        'lead',
+        buildHpi({
+          portfolio: 1.8,
+          benchmark: 0.4,
+          index: { observationDate: '2026-05-12', previousDate: '2026-05-11', alignedDayCount: 21 },
+        }),
+        null,
+      ],
+      [
+        'lag',
+        buildHpi({
+          portfolio: -0.8,
+          benchmark: 0.4,
+          index: { observationDate: '2026-05-12', previousDate: '2026-05-11', alignedDayCount: 21 },
+        }),
+        null,
+      ],
+      [
+        'old date',
+        buildHpi({
+          portfolio: 1.2,
+          benchmark: 0.4,
+          latestDate: '2026-05-08',
+          previousDate: '2026-05-07',
+          index: { observationDate: '2026-05-08', previousDate: '2026-05-07', alignedDayCount: 21 },
+        }),
+        null,
+      ],
+    ]
+    for (const [label, holdingsPriceIndex, expectedSubheadline] of cases) {
+      const result = buildDashboardHeroHeadline({
+        today: '2026-05-12',
+        holdingsPriceIndex,
+        aggregateOnly: true,
+      })
+      const text = [result.headline, result.highlight, result.subheadline, result.subcopy]
+        .filter(Boolean)
+        .join('\n')
+      expect(text, label).not.toContain('0050')
+      if (expectedSubheadline !== null) {
+        expect(result.subheadline, label).toBe(expectedSubheadline)
+        expect(result.subcopy, label).toBe(expectedSubheadline)
+      }
+    }
+    const retailFallback = buildDashboardHeroHeadline({ holdingsPriceIndex: null })
+    expect(retailFallback.subheadline).toBe('目前沒有可核對的持股價格與大盤（0050）比較。')
   })
 
   // expected pairs are written out from DASHBOARD 契約 5's table, not read from the source
@@ -248,6 +454,27 @@ describe('dashboardHeadlineEngine', () => {
       expect(headline).toContain(highlight)
       expect(headline).not.toMatch(/指數|市場|盤面|對比大盤/)
     }
+  })
+
+  it('registers every HEADLINE_CANDIDATES highlight in CANDIDATE_DIRECTION_BY_HIGHLIGHT', () => {
+    const source = readFileSync(
+      path.join(process.cwd(), 'src/lib/dashboardHeadlineEngine.js'),
+      'utf8'
+    )
+    const block = source.match(/const CANDIDATE_DIRECTION_BY_HIGHLIGHT = \{([\s\S]*?)\}/)?.[1]
+    expect(block).toBeTruthy()
+    const entries = [...block.matchAll(/^\s*([^:\s]+)\s*:\s*'([^']+)'/gm)].map((m) => [m[1], m[2]])
+    const registry = new Map(entries)
+    expect(registry.size).toBe(entries.length)
+    for (const [key, direction] of registry) {
+      expect(['lead', 'lag', 'neutral'], `${key} direction`).toContain(direction)
+    }
+    const highlights = Object.values(HEADLINE_CANDIDATES)
+      .flat()
+      .map((item) => item.highlight)
+    expect(highlights).toHaveLength(22)
+    expect(new Set(highlights).size).toBe(22)
+    expect([...registry.keys()].sort()).toEqual([...highlights].sort())
   })
 
   it('missed and pending subcopy use the HPI wording', () => {
@@ -292,6 +519,70 @@ describe('dashboardHeadlineEngine', () => {
     expect(result.subcopy).not.toContain('{')
     expect(result.subcopy).toMatch(/奇鋐|晟銘電|散熱鏈|收盤分析/)
   })
+
+  const LEAD_COPY_RE =
+    /跑得更快|直接超車|只退半步|沒有完全失守|反而有火|自己往前走|沒有跟著退|自己交了成績/
+  const LAG_COPY_RE = /還沒跟上|沒有接住|還在原地|沒有表態|比大盤還重|跌得像有事|走反了|先往後退/
+
+  it('M1: enforces relative direction across the entire -4.0% to +4.0% grid (0.1% step, no claim)', () => {
+    const violations = []
+    for (let p = -40; p <= 40; p += 1) {
+      for (let m = -40; m <= 40; m += 1) {
+        const portfolio = p / 10
+        const benchmark = m / 10
+        const result = buildDashboardHeroHeadline({
+          today: '2027-01-22',
+          dailyReport: null,
+          analysisHistory: [],
+          holdingsPriceIndex: buildHpi({ portfolio, benchmark }),
+        })
+        const hasLead = LEAD_COPY_RE.test(result.headline)
+        const hasLag = LAG_COPY_RE.test(result.headline)
+        if (p > m && hasLag) {
+          violations.push(`lead(${portfolio} vs ${benchmark}) got lag: ${result.headline}`)
+        } else if (p < m && hasLead) {
+          violations.push(`lag(${portfolio} vs ${benchmark}) got lead: ${result.headline}`)
+        } else if (p === m && (hasLead || hasLag)) {
+          violations.push(`tie(${portfolio} vs ${benchmark}) got directional: ${result.headline}`)
+        }
+        if (violations.length >= 10) break
+      }
+      if (violations.length >= 10) break
+    }
+    expect(violations).toEqual([])
+  })
+
+  it.each([
+    ['+1.8 vs +3.0 (strong-up lag)', 1.8, 3, 'lag'],
+    ['-0.5 vs -0.3 (small-down lag)', -0.5, -0.3, 'lag'],
+    ['-2.0 vs -3.0 (strong-down lead)', -2, -3, 'lead'],
+    ['+2.0 vs +2.0 (tie)', 2, 2, 'tie'],
+    ['-2.0 vs -2.0 (tie)', -2, -2, 'tie'],
+    ['+0.2 vs +0.2 (tie)', 0.2, 0.2, 'tie'],
+    ['-0.2 vs -0.2 (tie)', -0.2, -0.2, 'tie'],
+    ['0.0 vs 0.0 (tie)', 0, 0, 'tie'],
+  ])(
+    'M1: %s keeps headline direction consistent with and without claim',
+    (_label, portfolio, benchmark, expectedDir) => {
+      for (const analysisHistory of [[], baseHistory]) {
+        const result = buildDashboardHeroHeadline({
+          today: '2027-01-22',
+          dailyReport: null,
+          analysisHistory,
+          holdingsPriceIndex: buildHpi({ portfolio, benchmark }),
+        })
+        expect(result.hpiComparison).toBeTruthy()
+        if (expectedDir === 'lead') {
+          expect(result.headline).not.toMatch(LAG_COPY_RE)
+        } else if (expectedDir === 'lag') {
+          expect(result.headline).not.toMatch(LEAD_COPY_RE)
+        } else {
+          expect(result.headline).not.toMatch(LEAD_COPY_RE)
+          expect(result.headline).not.toMatch(LAG_COPY_RE)
+        }
+      }
+    }
+  )
 
   it('uses evidence copy when prior analysis is confirmed', () => {
     const result = buildDashboardHeroHeadline({
@@ -387,7 +678,8 @@ describe('dashboardHeadlineEngine', () => {
 
     expect(result.validationStatus).toBe('none')
     expect(result.hasUsableDailyEvidence).toBe(false)
-    expect(result.headline).toContain('不把未完成分析當結論')
+    expect(result.headline).toMatch(/大盤/)
+    expect(result.hpiComparison?.latestDate).toBe('2026-05-12')
     expect(result.subcopy).toContain('今天沒有可引用的前幾日判斷')
     expect(result.subcopy).toContain('台積電')
     // R3 (Codex-as-Qwen substitute R2 · 2026-05-24): with only 2 distinct

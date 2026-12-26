@@ -4,7 +4,10 @@
 import { createElement as h } from 'react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DashboardHeroMetrics } from '../../src/components/overview/DashboardHeroMetrics.jsx'
+import {
+  DashboardHeroMetrics,
+  resolveHeroMetricValueStyle,
+} from '../../src/components/overview/DashboardHeroMetrics.jsx'
 import { HoldingsPanel } from '../../src/components/holdings/HoldingsPanel.jsx'
 import { createPortfolioReadingsOwner } from '../../src/hooks/usePortfolioReadingsRuntime.js'
 import { confirmedMetricField } from '../../src/lib/dashboardMetricMeaning.js'
@@ -558,3 +561,64 @@ for (const pid of ['me', '9990'])
       pair('dashboard-total-assets-value', '40', '1 檔沒有當天報價，沒算在裡面')
     })
   })
+
+describe('M-6 hero metric value sizing avoids overlap for 8+ digit figures', () => {
+  it('scales down 8-digit P&L and 9-digit total value and sets minWidth: 0 on grid cells', () => {
+    const bigHolding = { code: '2330', type: '股票', qty: 100000, cost: 1000, price: 1250 }
+    render(
+      h(DashboardHeroMetrics, {
+        ...base,
+        holdings: [bigHolding],
+        todayTotalPnl: 12646600,
+      })
+    )
+    const pnlEl = screen.getByTestId('dashboard-today-pnl-metric')
+    const assetsEl = screen.getByTestId('dashboard-total-assets-value')
+    expect(pnlEl.textContent).toBe('+$12,646,600')
+    expect(assetsEl.textContent).toBe('125,000,000')
+    expect(resolveHeroMetricValueStyle(pnlEl.textContent, false)).toEqual({
+      fontSize: 'clamp(20px, 2.0vw, 26px)',
+      whiteSpace: 'nowrap',
+      overflowWrap: 'normal',
+    })
+    expect(resolveHeroMetricValueStyle(assetsEl.textContent, false)).toEqual({
+      fontSize: 'clamp(20px, 2.0vw, 26px)',
+      whiteSpace: 'nowrap',
+      overflowWrap: 'normal',
+    })
+    expect(pnlEl.parentElement?.style.minWidth).toBe('0px')
+    expect(assetsEl.parentElement?.style.minWidth).toBe('0px')
+  })
+
+  it('normal control: preserves default clamp(34px, 3.8vw, 48px) for short values', () => {
+    render(h(DashboardHeroMetrics, { ...base, todayTotalPnl: 2000 }))
+    const pnlEl = screen.getByTestId('dashboard-today-pnl-metric')
+    expect(pnlEl.textContent).toBe('+$2,000')
+    expect(resolveHeroMetricValueStyle(pnlEl.textContent, false)).toEqual({
+      fontSize: 'clamp(34px, 3.8vw, 48px)',
+      whiteSpace: 'nowrap',
+      overflowWrap: 'normal',
+    })
+    expect(resolveHeroMetricValueStyle(pnlEl.textContent, true).fontSize).toBe(28)
+  })
+
+  it('allows wrapping for extreme 14+ character values', () => {
+    const hugeHolding = { code: '2330', type: '股票', qty: 1000000, cost: 1000, price: 1250 }
+    render(
+      h(DashboardHeroMetrics, {
+        ...base,
+        holdings: [hugeHolding],
+        todayTotalPnl: 1234567890,
+      })
+    )
+    const pnlEl = screen.getByTestId('dashboard-today-pnl-metric')
+    expect(pnlEl.textContent).toBe('+$1,234,567,890')
+    expect(pnlEl.style.whiteSpace).toBe('normal')
+    expect(pnlEl.style.overflowWrap).toBe('anywhere')
+    expect(resolveHeroMetricValueStyle(pnlEl.textContent, true)).toEqual({
+      fontSize: 22,
+      whiteSpace: 'normal',
+      overflowWrap: 'anywhere',
+    })
+  })
+})

@@ -5,9 +5,11 @@ import { dirname, join } from 'node:path'
 import { openSync as openFont } from 'fontkit'
 import { JSDOM } from 'jsdom'
 import { describe, expect, it } from 'vitest'
+import { STOCK_META } from '../../src/seedData.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const PRINT_HTML_PATH = join(__dirname, '..', '..', 'public', 'daily-report-print.html')
+const PRINT_RENDER_PATH = join(__dirname, '..', '..', 'public', 'daily-print-render.js')
 const COVER_PREF_KEY = 'pf-shun-cover-v1'
 
 function createPrintDom(html, storedCover) {
@@ -139,10 +141,9 @@ describe('public/daily-report-print.html · v2 handoff §3.6.A skeleton', () => 
     }
   })
 
-  it('applies the VM-render injected cover selection before stored cover preference', () => {
+  it('restores stored D preference when no URL cover param is provided', () => {
     const dom = createPrintDomWithBootstrap(html, {
-      storedCover: 'c',
-      injectedCover: 'd',
+      storedCover: 'd',
     })
     try {
       expectActiveCoverD(dom.window)
@@ -174,8 +175,8 @@ describe('public/daily-report-print.html · v2 handoff §3.6.A skeleton', () => 
   })
 
   it('aliases CJK to self-hosted Source Han under /fonts/ (no Google CJK)', () => {
-    expect(html).toContain('/fonts/SourceHanSansTC-Regular.woff2')
-    expect(html).toContain('/fonts/SourceHanSerifTC-Regular.woff2')
+    expect(html).toContain('/fonts/SourceHanSansTC-Full-Regular.woff2')
+    expect(html).toContain('/fonts/SourceHanSansTC-Full-Bold.woff2')
     // The Google Fonts URL must not import Noto Sans/Serif TC any more —
     // those are self-hosted via @font-face aliasing in §3.6.A.
     const googleHref = html.match(/fonts\.googleapis\.com\/css2\?[^"]+/g) || []
@@ -184,11 +185,81 @@ describe('public/daily-report-print.html · v2 handoff §3.6.A skeleton', () => 
     })
   })
 
-  it('keeps the print stylesheet and toolbar contract intact', () => {
+  it('keeps the print stylesheet, mobile hint, exact print colors, and back-link toolbar contract', () => {
     expect(html).toMatch(/@page\s*\{[\s\S]*size:\s*A4;[\s\S]*margin:\s*0;/)
     expect(html).toMatch(/@media print \{/)
     expect(html).toContain('window.print()')
-    expect(html).toContain('window.close()')
+    expect(html).not.toContain('window.close()')
+    expect(html).toContain('id="btn-back"')
+    expect(html).toContain('回收盤分析')
+    expect(html).toContain('print-color-adjust: exact')
+    expect(html).toContain(
+      '在 LINE 裡打開的，請先用 Safari 或 Chrome 打開持倉看板，再按一次輸出 PDF。'
+    )
+  })
+
+  it('V1: declared CJK font faces cover every static print character and all STOCK_META stock/industry names with 900 fallback', () => {
+    const renderJs = readFileSync(PRINT_RENDER_PATH, 'utf8')
+    const stripComments = (src) =>
+      src
+        .replace(/<!--[\s\S]*?-->/g, '')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/(^|\s)\/\/.*$/gm, '$1')
+    const corpus = new Set()
+    const collectCjk = (text) => {
+      for (const ch of String(text || '')) {
+        if (/[\u4E00-\u9FFF\u3400-\u4DBF]/u.test(ch)) corpus.add(ch)
+      }
+    }
+    collectCjk(stripComments(html))
+    collectCjk(stripComments(renderJs))
+    for (const meta of Object.values(STOCK_META)) {
+      collectCjk(meta?.name)
+      collectCjk(meta?.industry)
+    }
+    // Common runtime fixed-format closing report chars
+    collectCjk('貢獻順風逆風籌碼投信外資自營買賣偏多偏空權證維持高檔法人說明會')
+
+    const fontFaceBlocks = html.match(/@font-face\s*\{[\s\S]*?\}/g) || []
+    const findFontFile = (family, weight) => {
+      const block = fontFaceBlocks.find(
+        (b) =>
+          b.includes(`font-family: '${family}'`) && new RegExp(`font-weight:\\s*${weight};`).test(b)
+      )
+      const urlMatch = block?.match(/url\('(\/fonts\/[^']+\.woff2)'\)/)
+      return urlMatch ? join(__dirname, '..', '..', 'public', urlMatch[1]) : null
+    }
+    const hasPrintableGlyph = (font, ch) => {
+      const glyph = font.glyphForCodePoint(ch.codePointAt(0))
+      return Boolean(glyph && glyph.id !== 0 && glyph.path.commands.length > 0)
+    }
+
+    for (const [family, weight] of [
+      ['Noto Sans TC', 400],
+      ['Noto Sans TC', 700],
+      ['Noto Serif TC', 400],
+      ['Noto Serif TC', 700],
+    ]) {
+      const fontPath = findFontFile(family, weight)
+      expect(fontPath, `missing @font-face for ${family} ${weight}`).not.toBeNull()
+      const font = openFont(fontPath)
+      const missing = [...corpus].filter((ch) => !hasPrintableGlyph(font, ch))
+      expect(
+        missing,
+        `${family} ${weight} (${fontPath}) missing ${missing.length} glyphs: ${missing.slice(0, 20).join('')}`
+      ).toEqual([])
+    }
+
+    const heavyPath = findFontFile('Noto Sans TC', 900)
+    const fallback900Path = findFontFile('Noto Sans TC Full', 900)
+    expect(heavyPath).not.toBeNull()
+    expect(fallback900Path).not.toBeNull()
+    const heavyFont = openFont(heavyPath)
+    const fallback900Font = openFont(fallback900Path)
+    const heavyMissing = [...corpus].filter((ch) => !hasPrintableGlyph(heavyFont, ch))
+    const fallbackMissing = heavyMissing.filter((ch) => !hasPrintableGlyph(fallback900Font, ch))
+    expect(fallbackMissing).toEqual([])
+    expect(html).toContain("'Noto Sans TC', 'Noto Sans TC Full'")
   })
 
   it('declares one real static weight per CJK @font-face (Codex R1 #1 — no broad ranges)', () => {
@@ -264,16 +335,15 @@ describe('public/daily-report-print.html · v2 handoff §3.6.A skeleton', () => 
   it('gates the 列印 / 存為 PDF button on `document.fonts.ready` (Codex R1 #2)', () => {
     expect(html).toContain('id="btn-print"')
     expect(html).toMatch(/id="btn-print"[^>]*\bdisabled\b/)
-    expect(html).toMatch(/document\.fonts\.ready\.then\(/)
+    expect(html).toContain('document.fonts.ready')
+    expect(html).toContain('document.fonts.load(')
     expect(html).toContain('btn.disabled = false')
   })
 
-  it('loads `/daily-print-render.js` and bootstraps `renderDailyPrint(payload)` (§3.6.B)', () => {
-    // Static file must include the renderer <script> tag and a
-    // bootstrap call that invokes `window.renderDailyPrint(payload)`
-    // once the loader IIFE has populated `window.__DAILY_PRINT_PAYLOAD__`.
+  it('loads `/daily-print-render.js` and bootstraps `renderDailyPrint(payload, { loadState })` (§3.6.B)', () => {
     expect(html).toContain('<script src="/daily-print-render.js"></script>')
-    expect(html).toMatch(/window\.renderDailyPrint\(window\.__DAILY_PRINT_PAYLOAD__\)/)
+    expect(html).toMatch(/window\.renderDailyPrint\(window\.__DAILY_PRINT_PAYLOAD__ \|\| null/)
+    expect(html).toContain('loadState: window.__DAILY_PRINT_LOAD_STATE__')
   })
 
   it('hides P3-P5 + P8 individual-stock blocks in compressed mode (Codex §3.6.B C2 R1 #1)', () => {
@@ -334,23 +404,192 @@ describe('public/daily-report-print.html · v2 handoff §3.6.A skeleton', () => 
     expect(html).toContain('.theme-pullquote')
   })
 
-  it('parses the §3.7 daily print payload from `?payloadKey=` and removes the key read-once', () => {
-    // Payload bridge contract: read `payloadKey` query param, lookup
-    // `pf-daily-print-payload-<key>` in localStorage, expose parsed object
-    // as `window.__DAILY_PRINT_PAYLOAD__`, then remove the storage key so
-    // the payload is read-once and does not linger in storage.
+  it('keeps the §3.7 daily print payload in localStorage until TTL expires and marks missing/expired keys', () => {
+    const validKey = 'reloadable-key-1'
+    const validPayload = {
+      schemaVersion: 1,
+      reportDate: '2026/12/23',
+      holdingsCount: 3,
+      changeSummary: { positiveCount: 2, negativeCount: 1, flatCount: 0 },
+      expiresAtMs: Date.now() + 10 * 60_000,
+    }
+    const dom = new JSDOM(html, {
+      runScripts: 'dangerously',
+      url: `http://127.0.0.1/daily-report-print.html?payloadKey=${validKey}`,
+      beforeParse(window) {
+        window.localStorage.setItem(
+          `pf-daily-print-payload-${validKey}`,
+          JSON.stringify(validPayload)
+        )
+      },
+    })
+    try {
+      expect(dom.window.__DAILY_PRINT_LOAD_STATE__).toBe('loaded')
+      expect(dom.window.__DAILY_PRINT_PAYLOAD__?.reportDate).toBe('2026/12/23')
+      // Retained for reload until 15-min TTL expires
+      expect(dom.window.localStorage.getItem(`pf-daily-print-payload-${validKey}`)).not.toBeNull()
+    } finally {
+      dom.window.close()
+    }
+
+    const missingDom = new JSDOM(html, {
+      runScripts: 'dangerously',
+      url: 'http://127.0.0.1/daily-report-print.html?payloadKey=missing-after-expiry',
+    })
+    try {
+      expect(missingDom.window.__DAILY_PRINT_LOAD_STATE__).toBe('expired')
+      expect(missingDom.window.__DAILY_PRINT_PAYLOAD__).toBeUndefined()
+    } finally {
+      missingDom.window.close()
+    }
+
     expect(html).toContain("params.get('payloadKey')")
     expect(html).toContain("'pf-daily-print-payload-' + key")
-    expect(html).toMatch(/window\.__DAILY_PRINT_PAYLOAD__\s*=\s*parsed/)
-    expect(html).toContain('localStorage.removeItem(storeKey)')
-    // expiresAtMs check — drops stale entries instead of rendering them
     expect(html).toMatch(/expiresAtMs\s*<=\s*Date\.now\(\)/)
+  })
+
+  it('M5: strips hardcoded mockup dates and treats empty/bad-schema/missing-date/missing-count keyed payloads as expired', () => {
+    expect(html).not.toContain('2025.04.28')
+    expect(html).not.toContain('28 Apr')
+    expect(html).not.toContain('MMXXV')
+    expect(html).not.toContain('28 · IV')
+
+    const emptyKeyDom = new JSDOM(html, {
+      runScripts: 'dangerously',
+      url: 'http://127.0.0.1/daily-report-print.html?payloadKey=',
+    })
+    try {
+      expect(emptyKeyDom.window.__DAILY_PRINT_LOAD_STATE__).toBe('expired')
+    } finally {
+      emptyKeyDom.window.close()
+    }
+
+    const badPayloads = [
+      {
+        schemaVersion: 99,
+        reportDate: '2026/12/23',
+        holdingsCount: 1,
+        expiresAtMs: Date.now() + 60_000,
+      },
+      { schemaVersion: 1, reportDate: '', holdingsCount: 1, expiresAtMs: Date.now() + 60_000 },
+      {
+        schemaVersion: 1,
+        reportDate: '2026-02-31',
+        holdingsCount: 1,
+        expiresAtMs: Date.now() + 60_000,
+      },
+      { schemaVersion: 1, reportDate: '2026/12/23', expiresAtMs: Date.now() + 60_000 },
+      // M5/V5: normal mode requires changeSummary with 3 non-negative integer counts & valid themeSections holdings arrays
+      {
+        schemaVersion: 1,
+        reportDate: '2026/12/23',
+        holdingsCount: 2,
+        expiresAtMs: Date.now() + 60_000,
+      },
+      {
+        schemaVersion: 1,
+        reportDate: '2026/12/23',
+        holdingsCount: 2,
+        changeSummary: { positiveCount: 1, negativeCount: 1 },
+        expiresAtMs: Date.now() + 60_000,
+      },
+      {
+        schemaVersion: 1,
+        reportDate: '2026/12/23',
+        holdingsCount: 2,
+        changeSummary: { positiveCount: -1, negativeCount: 1, flatCount: 0 },
+        expiresAtMs: Date.now() + 60_000,
+      },
+      {
+        schemaVersion: 1,
+        reportDate: '2026/12/23',
+        holdingsCount: 2,
+        changeSummary: { positiveCount: 1.5, negativeCount: 0, flatCount: 0 },
+        expiresAtMs: Date.now() + 60_000,
+      },
+      {
+        schemaVersion: 1,
+        reportDate: '2026/12/23',
+        holdingsCount: 2,
+        changeSummary: { positiveCount: 1, negativeCount: 1, flatCount: 0 },
+        themeSections: [{ id: 'ai_semi', title: 'AI', holdings: null }],
+        expiresAtMs: Date.now() + 60_000,
+      },
+    ]
+    badPayloads.forEach((bad, idx) => {
+      const key = `bad-key-${idx}`
+      const dom = new JSDOM(html, {
+        runScripts: 'dangerously',
+        url: `http://127.0.0.1/daily-report-print.html?payloadKey=${key}`,
+        beforeParse(window) {
+          window.localStorage.setItem(`pf-daily-print-payload-${key}`, JSON.stringify(bad))
+        },
+      })
+      try {
+        expect(dom.window.__DAILY_PRINT_LOAD_STATE__, `case ${idx}`).toBe('expired')
+        expect(dom.window.__DAILY_PRINT_PAYLOAD__, `case ${idx}`).toBeUndefined()
+        expect(dom.window.localStorage.getItem(`pf-daily-print-payload-${key}`)).toBeNull()
+      } finally {
+        dom.window.close()
+      }
+    })
+
+    // Valid insider-compressed payload does NOT require changeSummary
+    const compKey = 'valid-compressed-key'
+    const compDom = new JSDOM(html, {
+      runScripts: 'dangerously',
+      url: `http://127.0.0.1/daily-report-print.html?payloadKey=${compKey}`,
+      beforeParse(window) {
+        window.localStorage.setItem(
+          `pf-daily-print-payload-${compKey}`,
+          JSON.stringify({
+            schemaVersion: 1,
+            viewMode: 'insider-compressed',
+            reportDate: '2026/12/23',
+            portfolioName: '測試組合',
+            holdingsCount: 2,
+            totalVal: 100000,
+            totalTodayPnl: 1000,
+            expiresAtMs: Date.now() + 60_000,
+          })
+        )
+      },
+    })
+    try {
+      expect(compDom.window.__DAILY_PRINT_LOAD_STATE__).toBe('loaded')
+    } finally {
+      compDom.window.close()
+    }
   })
 
   it('renders the 5 §-section TOC entries on cover C', () => {
     // Each entry has `<span class="sec">§N` — keep at least 5 of them.
     const tocEntries = html.match(/<span class="sec">§\d/g) || []
     expect(tocEntries.length).toBeGreaterThanOrEqual(5)
+  })
+
+  it('V3: uses design-lock tone tokens (orange pos, deep gray neg, high-contrast dark card neg, black tables, no red/green)', () => {
+    expect(html).toContain('--pos: #EC662D;')
+    expect(html).toContain('--neg: #3C3C3C;')
+    expect(html).toContain('--neg-on-dark: #D6D2CB;')
+    expect(html).not.toContain('#2F7A45')
+    expect(html).not.toContain('#B83A3A')
+    expect(html).toMatch(/\.stock-card \.contri\.neg\s*\{[^}]*var\(--neg-on-dark\)/)
+    expect(html).not.toMatch(/\.industry-row\s+\.pct\.pos/)
+    expect(html).not.toMatch(/\.industry-row\s+\.pct\.neg/)
+    expect(html).toMatch(
+      /\.industry-row\s+\.pct,\s*\.industry-row\s+\.contri,\s*\.industry-row\s+\.cum\s*\{[^}]*color:\s*var\(--ink\)/
+    )
+    expect(html).not.toMatch(/class="val cta"[^>]*data-print-bind="kpi-today-pnl"/)
+    expect(html).not.toMatch(
+      /style="color:\s*var\(--cta\);"[^>]*data-print-bind="stat-portfolio-return"/
+    )
+  })
+
+  it('V4: defines 4-column grid layout when both cum and days columns are omitted', () => {
+    expect(html).toMatch(
+      /\.is-no-cum\.is-no-days\s+\.industry-row\s*\{[^}]*grid-template-columns:\s*44px minmax\(0, 1fr\) 64px 84px/
+    )
   })
 
   describe('§3.6.E2 layout safety (Codex R0 / E1 VM verify push-back)', () => {

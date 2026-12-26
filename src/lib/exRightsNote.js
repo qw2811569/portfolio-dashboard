@@ -171,24 +171,34 @@ export function buildExRightsViewModel({
     holdingQtyByCode.set(code, (holdingQtyByCode.get(code) ?? 0) + qty)
   }
   const tradesByCode = new Map()
+  const invalidTradeCodes = new Set()
   for (const entry of Array.isArray(tradeLog) ? tradeLog : []) {
     const code = String(entry?.code || '').trim()
+    const action = String(entry?.action || '').trim()
+    if (!code || (action !== '買進' && action !== '賣出')) continue
     const date = normalizeTradingDayKey(String(entry?.date || '').replaceAll('/', '-'))
     const qty = parseFormattedNumber(entry?.qty)
-    const action = String(entry?.action || '').trim()
-    if (!code || !date || qty == null || qty <= 0 || (action !== '買進' && action !== '賣出'))
+    if (!date || qty == null || qty <= 0) {
+      invalidTradeCodes.add(code)
       continue
+    }
     if (!tradesByCode.has(code)) tradesByCode.set(code, [])
     tradesByCode.get(code).push({ date, action, qty })
   }
   const eventsByCode = new Map()
+  const unreadableTradeCodes = new Set()
   const results = Array.isArray(exRightsState.data.results) ? exRightsState.data.results : []
   for (const ev of results) {
     const code = String(ev?.code || '').trim()
     const date = normalizeTradingDayKey(ev?.date)
     if (!code || !date || date <= startDate || ev.kind === 'rights-issue') continue
     const currentQty = holdingQtyByCode.get(code)
-    if (currentQty == null || !heldBeforeExDate(code, currentQty, date, tradesByCode)) continue
+    if (currentQty == null) continue
+    if (invalidTradeCodes.has(code)) {
+      unreadableTradeCodes.add(code)
+      continue
+    }
+    if (!heldBeforeExDate(code, currentQty, date, tradesByCode)) continue
     if (!eventsByCode.has(code)) eventsByCode.set(code, [])
     eventsByCode.get(code).push({ ...ev, code, date })
   }
@@ -214,6 +224,9 @@ export function buildExRightsViewModel({
     cashCodes.size > 0 ? `累積損益沒有算進 ${cashCodes.size} 檔的股息` : '',
     stockCodes.size > 0 ? `${stockCodes.size} 檔配過股，股數要自己加` : '',
     unknownCodes.size > 0 ? `${unknownCodes.size} 檔除權息內容不知道` : '',
+    unreadableTradeCodes.size > 0
+      ? `${unreadableTradeCodes.size} 檔成交日期看不懂，除權息沒有標`
+      : '',
   ].filter(Boolean)
   const cumulativeLines = [
     ...(parts.length > 0 ? [`${parts.join('；')}。`] : []),

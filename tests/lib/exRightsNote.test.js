@@ -584,4 +584,60 @@ describe('exRightsNote', () => {
     expect(canFetchExRights('p-demo', 'insider-compressed')).toBe(false)
     expect(canFetchExRights('9990', 'insider-compressed')).toBe(false)
   })
+
+  it('M3: skips marking and warns when a holding with an ex-rights event has an unreadable trade entry', () => {
+    const vm = buildExRightsViewModel({
+      holdings: [
+        { code: '2330', qty: 1000 },
+        { code: '2317', qty: 1000 },
+        { code: '2454', qty: 1000 },
+        { code: '0050', qty: 1000 },
+      ],
+      tradeLog: [
+        { code: '2330', action: '買進', date: '01/04', qty: 1000 },
+        { code: '2454', action: '賣出', date: '2026-08-10', qty: 'abc' },
+        // Held stock with bad trade but NO ex-rights event must NOT trigger warning
+        { code: '0050', action: '買進', date: 'bad-date', qty: 1000 },
+      ],
+      displayDate: '2027-01-04',
+      exRightsState: readyState(
+        [
+          {
+            market: 'twse',
+            code: '2330',
+            date: '2027-01-04',
+            kind: 'cash',
+            cashPerShare: 3.5,
+            stockPerThousand: null,
+          },
+          {
+            market: 'twse',
+            code: '2317',
+            date: '2026-08-12',
+            kind: 'cash',
+            cashPerShare: 2,
+            stockPerThousand: null,
+          },
+          {
+            market: 'twse',
+            code: '2454',
+            date: '2026-08-20',
+            kind: 'stock',
+            cashPerShare: null,
+            stockPerThousand: 50,
+          },
+        ],
+        { through: '2027-01-04' }
+      ),
+    })
+    expect(vm.rowBadgeByCode.has('2330')).toBe(false)
+    expect(vm.detailLinesByCode.has('2330')).toBe(false)
+    expect(vm.rowBadgeByCode.has('2454')).toBe(false)
+    expect(vm.detailLinesByCode.has('2454')).toBe(false)
+    expect(vm.rowBadgeByCode.get('2317')).toBe('除息 2 元')
+    expect(vm.todayLines).toEqual([])
+    expect(vm.cumulativeLines).toEqual([
+      '累積損益沒有算進 1 檔的股息；2 檔成交日期看不懂，除權息沒有標。',
+    ])
+  })
 })

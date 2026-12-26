@@ -181,6 +181,13 @@ test.describe('§3.6.E2 daily print layout safety stress', () => {
         kpis: kpis.map((r) => ({ left: r.left, right: r.right, width: r.width })),
         kpiSubText:
           document.querySelector('[data-print-bind="kpi-today-pnl-sub"]')?.textContent ?? null,
+        hpiComparison:
+          document.querySelector('[data-print-bind="hpi-comparison"]')?.textContent ?? null,
+        hpiDisclosures: Array.from(
+          { length: 4 },
+          (_, i) =>
+            document.querySelector(`[data-print-bind="hpi-disclosure-${i}"]`)?.textContent ?? ''
+        ),
       }
     })
 
@@ -190,8 +197,15 @@ test.describe('§3.6.E2 daily print layout safety stress', () => {
     for (let i = 1; i < result.kpis.length; i += 1) {
       expect(result.kpis[i].left).toBeGreaterThanOrEqual(result.kpis[i - 1].right - 0.5)
     }
-    // KPI sub successfully shows HPI disclosure copy (renderer + wrap guard work).
-    expect(result.kpiSubText).toContain('VERY_LONG_BENCHMARK_CODE_LOCALIZED_2026')
+    // KPI sub stays portfolio-only while HPI comparison + disclosures render in their own section.
+    expect(result.kpiSubText).toBe('+0.42%')
+    expect(result.hpiComparison).toBe('持股 +0.61%｜0050 +0.40%｜差 +0.21pp')
+    expect(result.hpiDisclosures).toEqual([
+      '只看持股價格',
+      '不含股息、現金與入出金',
+      '權證 1 檔不計入',
+      '假設每日收盤後依當時持股換倉，不反映日內成交時點與成交價',
+    ])
     // Section title never extends past page right edge (max-width + word-break).
     expect(result.sectionRect?.right).toBeLessThanOrEqual(result.p3.right + 1)
     // .ph header outer slots (date + page-num) maintain non-zero width

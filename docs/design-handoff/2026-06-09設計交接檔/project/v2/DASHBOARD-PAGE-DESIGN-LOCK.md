@@ -301,6 +301,19 @@ Hard rule: hero status 顯示 `資料已更新 · 截至 M/D 收盤`（盤中寫
 
 **Selector 與 Test**：`dashboard-day-contributors`、`dashboard-ai-summary[data-old]`、`dashboard-morning-note-old`、`dashboard-old-text-toggle`；`tests/components/dashboardHonestText.test.jsx`。
 
+### 契約 12 · 首頁合計旁除權息說明（第四批 C · 2026-12-26）
+
+文案唯一來源為 `src/lib/exRightsNote.js`，沿用 `text-xs` / `C.textMute`，不加新顏色；**損益與報酬率一律不改**。
+
+- 累積合計旁（有股息、有配股；只有一種只印那一半）：`累積損益沒有算進 3 檔的股息；2 檔配過股，股數要自己加。`
+- 今日損益旁（畫面資料日剛好有持股除權息）：`1/4 有 1 檔除權息，這天的漲跌可能含除權息。`
+- 缺檔或 API 失敗：`除權息資料還沒收到，累積損益可能少算股息。`
+- 某市場 `through` 早於畫面資料日前一個交易日：`除權息資料只到 12/28，之後有沒有不知道。`
+- 起算日 `null`：`不知道從哪天算起，除權息沒有標。`
+- 只看合計組合（有任何一筆算數）：`有持股除權息，累積損益可能少算。`（禁出現代號、名稱、幾檔、每股幾元）
+
+---
+
 ## 紅線（do NOT do）
 
 1. **No `C.down` on recap border** — warn-tone is `cta-soft`, not generic gray.

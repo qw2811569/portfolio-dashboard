@@ -147,6 +147,7 @@ import {
 /**
  * @typedef {object} HoldingDetailPaneProps
  * @property {string | null} [emptyCopy]
+ * @property {string[] | null} [exRightsLines]
  * @property {boolean} [open]
  * @property {HoldingDetail | null} [detail]
  * @property {number | string | null | undefined} [portfolioTotalValue]
@@ -1800,6 +1801,7 @@ export default function HoldingDetailPane(props) {
     readOnly = false,
     newsEvents = null,
     emptyCopy = null,
+    exRightsLines = null,
     dailyReport = null,
     // P5 #3 (SA §10.3): viewMode drives AccuracyGate verdict on the
     // 近 7 日收盤提及 dossier surface (insider-compressed gate-and-hides).
@@ -2210,6 +2212,19 @@ export default function HoldingDetailPane(props) {
                 <DCell key={key} label={label} value={value} />
               ))}
             </div>
+            {Array.isArray(exRightsLines) && exRightsLines.length > 0 ? (
+              <div
+                className="text-xs"
+                data-testid="holding-drawer-ex-rights-notes"
+                style={{ color: 'var(--text-mute)', marginTop: 8, display: 'grid', gap: 4 }}
+              >
+                {exRightsLines.map((line, index) => (
+                  <div key={`${index}-${line}`} data-testid="holding-drawer-ex-rights-note">
+                    {line}
+                  </div>
+                ))}
+              </div>
+            ) : null}
             <div
               className="holding-drawer-canonical-weight"
               data-testid="holding-drawer-canonical-weight"

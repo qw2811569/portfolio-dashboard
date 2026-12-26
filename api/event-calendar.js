@@ -34,6 +34,7 @@ import {
   isExtraordinaryShareholderText,
 } from '../src/lib/eventSemanticKey.js'
 import { inferEventType } from '../src/lib/eventTypeMeta.js'
+import { ETF_CODE_RE } from '../src/lib/instrumentTypes.js'
 import { toNullableNumber } from '../src/lib/numericUtils.js'
 import { formatTaipeiDate, normalizeTradingDayKey } from '../src/lib/datetime.js'
 import { OFFICIAL_SECURITY_NAMES } from '../src/lib/securityNames.js'
@@ -2697,7 +2698,7 @@ export function isWarrantCode(code) {
 }
 
 export function isEtfCode(code) {
-  return /^00\d{2,4}[A-Z]?$/i.test(String(code || '').trim())
+  return ETF_CODE_RE.test(String(code || '').trim())
 }
 
 export async function handler(req, res) {

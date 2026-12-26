@@ -11,6 +11,7 @@ import { useAppWeeklyReportRuntime } from './useAppWeeklyReportRuntime.js'
 import { useAppLocalBackupRuntime } from './useAppLocalBackupRuntime.js'
 import { useAppPanelsRuntime } from './useAppPanelsRuntime.js'
 import { useHoldingsPriceIndex } from './useHoldingsPriceIndex.js'
+import { useExRights } from './useExRights.js'
 import { brainRuleSummary } from '../lib/brainRuntime.js'
 
 export function useAppRuntimeWorkflows({
@@ -54,6 +55,14 @@ export function useAppRuntimeWorkflows({
 
   // HPI（decision §5）: one fetch per active portfolio, shared by Overview／hero／Daily
   const holdingsPriceIndexState = useHoldingsPriceIndex(activePortfolioId)
+  const holdingCodes = useMemo(
+    () =>
+      (Array.isArray(holdings) ? holdings : [])
+        .map((row) => String(row?.code || '').trim())
+        .filter(Boolean),
+    [holdings]
+  )
+  const exRightsState = useExRights(activePortfolioId, holdingCodes)
 
   const {
     todayMarketClock,
@@ -480,6 +489,7 @@ export function useAppRuntimeWorkflows({
       analysisHistory,
       analysisHistoryStatus,
       holdingsPriceIndexState,
+      exRightsState,
       newsEvents,
       strategyBrain,
       reportRefreshMeta,

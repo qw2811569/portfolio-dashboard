@@ -4,6 +4,7 @@ import { createElement as h, useMemo, useState } from 'react'
 import { C, alpha } from '../../theme.js'
 import { buildDashboardHeadline } from '../../lib/dashboardHeadline.js'
 import { buildDashboardHeroHeadline } from '../../lib/dashboardHeadlineEngine.js'
+import { buildExRightsViewModel } from '../../lib/exRightsNote.js'
 import {
   calendarDaysBetween,
   formatTaipeiMonthDayClock,
@@ -461,6 +462,7 @@ function TodayPnlHero({
   analysisHistory = [],
   newsEvents = [],
   holdingsPriceIndexState = null,
+  exRightsState = null,
   resolvedTradingDay = null,
   lastTradingDay = null,
   asOfIsFallback = false,
@@ -1091,6 +1093,28 @@ function TodayPnlHero({
             isFallback: asOfIsFallback,
             isIntraday: cumulativeAggregate.isIntraday,
           }),
+        ...(() => {
+          const exView = buildExRightsViewModel({
+            holdings,
+            tradeLog,
+            exRightsState,
+            displayDate: todayPnlDay || resolvedTradingDay,
+            isAggregateOnly: !showHoldingsRowsInHero,
+          })
+          const lines = todayPnlHasUsableNumber ? exView.todayLines : exView.cumulativeLines
+          return lines.map((line, idx) =>
+            h(
+              'div',
+              {
+                key: `ex-rights-${idx}`,
+                'data-testid': 'dashboard-ex-rights-note',
+                className: 'text-xs',
+                style: { color: C.textMute },
+              },
+              line
+            )
+          )
+        })(),
         cumulativeAggregate.invalidQtyCount > 0 &&
           h(
             'div',
@@ -1984,6 +2008,7 @@ export function DashboardPanel({
   holdingsDailyReportFreshness = null,
   analysisHistory = [],
   holdingsPriceIndexState = null,
+  exRightsState = null,
   resolvedTradingDay = null,
   asOfIsFallback = false,
   asOfUpdateAvailability = 'available',
@@ -2291,6 +2316,7 @@ export function DashboardPanel({
       analysisHistory,
       newsEvents,
       holdingsPriceIndexState,
+      exRightsState,
       resolvedTradingDay: heroResolvedTradingDay,
       lastTradingDay,
       asOfIsFallback: heroAsOfIsFallback,

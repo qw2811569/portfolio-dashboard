@@ -23,6 +23,7 @@ import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 import { isSeedFallbackHoldings } from '../../lib/portfolioUtils.js'
 import { hasDayQuote } from '../../lib/dayValuation.js'
 import { isMissingPriceLike } from '../../lib/holdingDisplayMetrics.js'
+import { buildExRightsViewModel } from '../../lib/exRightsNote.js'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { useHoldingsThesisFormState } from '../../hooks/useHoldingsThesisFormState.js'
 import { HoldingsPanel, HoldingsTable } from './index.js'
@@ -813,6 +814,21 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
     () => summarizeHoldingsGlance(headerHoldings, glanceReport, metricMode),
     [headerHoldings, metricMode, glanceReport]
   )
+  const exRightsView = useMemo(
+    () =>
+      buildExRightsViewModel({
+        holdings: headerHoldings,
+        tradeLog: panelProps?.tradeLog ?? tableProps?.tradeLog ?? null,
+        exRightsState: panelProps?.exRightsState ?? tableProps?.exRightsState ?? null,
+        displayDate:
+          panelResolvedTradingDay ||
+          quoteDay?.resolvedTradingDay ||
+          headerHoldings.find((row) => row?.dayQuote?.day)?.dayQuote?.day ||
+          null,
+        isAggregateOnly: !showHoldingsRows,
+      }),
+    [headerHoldings, panelProps?.tradeLog, panelProps?.exRightsState, tableProps?.tradeLog, tableProps?.exRightsState, panelResolvedTradingDay, quoteDay?.resolvedTradingDay, showHoldingsRows]
+  )
   const normalizedDetailStockCode = normalizeHoldingCode(tableProps?.detailStockCode)
   useEffect(() => {
     // A later history/deeplink opening has no explicit row activation.
@@ -991,6 +1007,7 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
           onMetricModeChange={setMetricMode}
           resolvedTradingDay={panelResolvedTradingDay}
           dailyReportIsFallback={panelDailyReportIsFallback}
+          exRightsView={exRightsView}
           glanceSummary={
             showHoldingsRows
               ? glanceSummary
@@ -1043,6 +1060,7 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
               onOpenDetail={handleOpenDetail}
               registerDetailTriggerRef={registerDetailTriggerRef}
               onOpenDirectThesisEditor={handleOpenDirectThesisEditor}
+              exRightsView={exRightsView}
             />
           )}
         </HoldingsPanel>
@@ -1083,6 +1101,11 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
           emptyCopy={tableProps?.emptyCopy || null}
           dailyReport={panelDailyReport}
           viewMode={complianceViewMode}
+          exRightsLines={
+            normalizedDetailStockCode
+              ? exRightsView.detailLinesByCode.get(normalizedDetailStockCode) || null
+              : null
+          }
         />
         <ThesisQuickFormModal
           open={Boolean(thesisQuickFormCode)}

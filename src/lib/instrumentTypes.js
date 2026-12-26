@@ -136,3 +136,8 @@ export function isLikelyWarrantByName(value) {
 export function isSkippedClosePriceInstrument(value) {
   return isSkippedClosePriceInstrumentType(value) || isLikelyWarrantByName(value)
 }
+
+export const ETF_CODE_RE = /^00\d{2,4}[A-Z]?$/iu
+export const WARRANT_CODE_RE = /^(?:0[3-8]|7[0-3])\d{4}[A-Z]?$/iu
+export const isEtfCode = (code) => ETF_CODE_RE.test(String(code || '').trim())
+export const isWarrantCode = (code) => WARRANT_CODE_RE.test(String(code || '').trim())

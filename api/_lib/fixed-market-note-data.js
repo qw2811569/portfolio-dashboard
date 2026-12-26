@@ -32,6 +32,7 @@ import { buildFixedCalendarEvents } from '../../src/lib/calendarFixedEvents.js'
 import { formatTaipeiDate, normalizeTradingDayKey } from '../../src/lib/datetime.js'
 import { countTradingDaysBetween, resolveLastTradingDayKey } from '../../src/lib/market.js'
 import { isInvalidQtyLike } from '../../src/lib/holdingDisplayMetrics.js'
+import { ETF_CODE_RE } from '../../src/lib/instrumentTypes.js'
 import { parseFormattedNumber, toNullableNumber } from '../../src/lib/numericUtils.js'
 
 /**
@@ -46,7 +47,6 @@ const DEFAULT_EVENT_RANGE_DAYS = 5
 const HOLDINGS_BACKUP_SCAN_LIMIT = 200
 const WARRANT_TYPE_RE = /權證|warrant/i
 const ETF_TYPE_RE = /\betf\b|指數型基金/iu
-const ETF_CODE_RE = /^00\d{2,4}[A-Z]?$/iu
 const FLAT_HOLDINGS_BACKUP_RE =
   /^holdings-backup__(\d{4}-\d{2})__(\d{4}-\d{2}-\d{2}-\d{6}-[^/]+\.json)$/
 

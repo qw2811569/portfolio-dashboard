@@ -2155,9 +2155,9 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
     await waitFor(() => {
       const buttons = within(list).getAllByTestId('trade-log-entry-button')
       expect(buttons).toHaveLength(2)
-      expect(buttons.filter((btn) => btn.getAttribute('data-source') === 'trade-audit')).toHaveLength(
-        1
-      )
+      expect(
+        buttons.filter((btn) => btn.getAttribute('data-source') === 'trade-audit')
+      ).toHaveLength(1)
     })
 
     const newerBtn = within(list).getByText('較新那批備註').closest('button')

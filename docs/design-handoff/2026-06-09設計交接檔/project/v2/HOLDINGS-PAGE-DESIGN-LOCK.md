@@ -208,7 +208,7 @@
 - 未知／待釐清／過期值保留參考列；同一列及其圖表、price-position bar、tooltip 不顯示距離百分比或以該值形成「到價／接近目標／估值上緣」的判斷。未知列不畫成新鮮綠標；給 `PricePositionBar`／`ValuationNumberLine` 的該目標值必須是 null，不畫 marker（原始數字另在參考列可見）。合格集合為空時顯示「目前無可核對的券商共識」，不得用未知均值填位。
 - 同日異值顯示「同日報告數值衝突，待釐清」；實際 transaction 回報 conflict／invalid 時不得顯示目標儲存成功。新聞保存與目標保存結果分列。
 - **（2026-10-14 補，契約 11）** 依 STANDARD-v1，券商目標只當附註：`ValuationNumberLine` 一律不畫券商 marker，**合格目標也不畫**；合格目標照本契約的資格、距離與揭露規則，只出現在參考列。本段其他規則不變。
-- **（2026-12-24 補）** 合格統計的顯示：「機構統計平均 {數字} 元 · 統計截至 {完整西元年＋星期}，N 家」；只有中位數時寫「機構統計中位數」。任何家數都不稱共識、單一來源、券商均目標。持倉頁和詳情超過 30 天加「已過 30 天，只供參考」，不算距離；報告沿用 90 天，但一定要印統計截至日。統計不產生到價、上緣、需復盤的判斷。「目前無可核對的券商共識」只在沒有合格報告、也沒有合格統計時顯示。來源寫「鉅亨網」。持倉頁上方的「偏舊」標籤不看統計。
+- **（2026-12-24 補；2026-12-26 候選修訂，待獨立簽）** 合格統計的顯示：「機構統計平均 {數字} 元 · 統計截至 {完整西元年＋星期}，N 家」；只有中位數時寫「機構統計中位數」。任何家數都不稱共識、單一來源、券商均目標。持倉頁、詳情與報告全部統一為 90 天（剛好第 90 天不算舊，第 91 天才算）：超過 90 天加「已過 90 天，只供參考」，不算距離，且有目標價的地方一定印完整西元年月日（個人自己填的目標價無日期，不標舊、不印日期）。統計不產生到價、上緣、需復盤的判斷。「目前無可核對的券商共識」只在沒有合格報告、也沒有合格統計時顯示。來源寫「鉅亨網」。持倉頁上方的「偏舊」標籤不看統計。
 
 **Selector／oracle**：沿用 `holding-detail-pane-desktop`／`holding-detail-pane-mobile`、`holding-drill-{code}`；後續 PR 新增 `holding-target-reference-row`（每筆 `data-date-status`）、`holding-target-source`、`holding-target-date-status`、`holding-target-distance`、`holding-target-consensus`，兩個 pane 用相同子 selector。未知 fixture 的 reference row 及 source 可見、date-status 為 unknown、distance count 為 0；混合 fixture 只由合格不同券商計均值，未知列仍在。以 drawer、drill、清單真入口各驗；owner 與示範乙、375px 與桌面皆驗。測試不得 mock 共用 qualification。
 

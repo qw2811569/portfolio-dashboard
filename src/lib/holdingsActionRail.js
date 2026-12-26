@@ -24,10 +24,6 @@ function pickHoldingName(holding, dossier = null) {
   return normalizeText(holding?.name || dossier?.name || holding?.code || '持倉')
 }
 
-function resolveTargetPrice(holding, dossier = null) {
-  return resolveOperationalTarget(holding, dossier || {})?.upperBound ?? null
-}
-
 function getPositionPrice(holding, dossier = null) {
   return (
     toFiniteNumber(holding?.price) ??

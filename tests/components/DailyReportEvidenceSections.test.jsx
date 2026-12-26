@@ -285,6 +285,7 @@ describe('components/DailyReportEvidenceSections', () => {
 
       const evidence = screen.getByTestId('daily-fundamentals-evidence')
       expect(evidence).toHaveTextContent('筆數不明')
+      expect(evidence).toHaveTextContent('不知道有沒有收錄')
       expect(evidence).not.toHaveTextContent('0 筆資料')
       expect(evidence).not.toHaveTextContent('基本面缺')
       expect(evidence).not.toHaveTextContent('基本面資料已收錄。')

@@ -149,7 +149,7 @@ function buildTraceRows(analysisTrace) {
   const finmindMissing = parseNonNegativeCount(steps.finmindHydration?.missingCodes)
   const finmindLabel =
     finmindRequested == null || finmindMissing == null
-      ? 'FinMind 筆數不明'
+      ? 'FinMind 檔數不明'
       : `FinMind ${Math.max(0, finmindRequested - finmindMissing).toLocaleString()}/${finmindRequested.toLocaleString()}`
   const aiBlindRowValue = steps.aiBlind?.skipped ? '—' : formatTraceMs(steps.aiBlind?.ms)
   const fallbackBrainStatusLabel = resolveFallbackBrainStatusLabel(steps.aiFallbackBrain?.status)

@@ -924,7 +924,7 @@ describe('components/DailyReadyState', () => {
     ['empty string', ''],
     ['em-dash', '—'],
   ])(
-    'PD-85 #19: renders FinMind 筆數不明 (not FinMind 5/5) when missingCodes is %s',
+    'PD-85 #19: renders FinMind 檔數不明 (not FinMind 5/5) when missingCodes is %s',
     (_label, badMissing) => {
       const hydration = { ms: 120, requestedCodes: 5 }
       if (badMissing !== undefined) hydration.missingCodes = badMissing
@@ -939,7 +939,8 @@ describe('components/DailyReadyState', () => {
       })
 
       const diagnostics = screen.getByTestId('daily-analysis-diagnostics')
-      expect(diagnostics).toHaveTextContent('FinMind 筆數不明')
+      expect(diagnostics).toHaveTextContent('FinMind 檔數不明')
+      expect(diagnostics).not.toHaveTextContent('FinMind 筆數不明')
       expect(diagnostics).not.toHaveTextContent('FinMind 5/5')
     }
   )

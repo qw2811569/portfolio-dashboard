@@ -1,11 +1,8 @@
-import {
-  resolveDisplayTarget,
-  summarizeQualifiedTargetsForPrompt,
-} from '../src/lib/targetConsensus.js'
+import { summarizeQualifiedTargetsForPrompt } from '../src/lib/targetConsensus.js'
+import { resolveOperationalTarget } from '../src/lib/targetConsensus.js'
 import {
   formatStatisticNumber,
   formatTargetPriceStaleLabel,
-  formatTargetReportDay,
   readTargetEligibility,
   targetCompositionLabel,
   targetConsensusLabel,
@@ -609,38 +606,22 @@ export function buildPortfolioFallbackSummary(stock, dossier, metaEntry) {
     dossier?.thesis?.summary || dossier?.thesis?.statement || dossier?.research?.latestConclusion,
     32
   )
-  const display = resolveDisplayTarget(dossier?.position || {}, dossier)
-  let targetText = '目前無可核對的券商共識'
-  if (display.kind === 'personal' && display.value != null) {
-    targetText = `合格目標${Math.round(display.value)}`
-  } else if (display.kind === 'active-report' && display.value != null) {
-    targetText = [`合格目標${Math.round(display.value)}`, targetCompositionLabel(display.consensus)]
-      .filter(Boolean)
-      .join(' · ')
-  } else if (display.kind === 'high-dispersion-reports') {
-    targetText = ['券商目標價差很大，不算平均', targetCompositionLabel(display.consensus)]
-      .filter(Boolean)
-      .join(' · ')
-  } else if (display.kind === 'active-statistic' && display.value != null) {
-    targetText = `${targetConsensusLabel(display.consensus)} ${formatStatisticNumber(display.value)} 元 · ${targetCompositionLabel(display.consensus)}`
-  } else if (display.kind === 'expired-report' && display.report) {
-    const reportDay = formatTargetReportDay(display.report.date)
-    targetText = [
-      `含本人登錄 ${display.reportCount} 家`,
-      reportDay ? `報告日 ${reportDay}` : '',
-      formatTargetPriceStaleLabel(display.report.ageDays),
-    ]
-      .filter(Boolean)
-      .join(' · ')
-  } else if (display.kind === 'expired-statistic' && display.statistic) {
-    targetText = [
-      `${targetConsensusLabel(display.statistic)} ${formatStatisticNumber(display.statistic.value)} 元`,
-      targetCompositionLabel(display.statistic),
-      formatTargetPriceStaleLabel(display.statistic.ageDays),
-    ]
-      .filter(Boolean)
-      .join(' · ')
-  }
+  const selected = resolveOperationalTarget(dossier?.position || {}, dossier)
+  const expiredStatistic = selected == null ? readTargetEligibility(dossier || {}).aggregate : null
+  const targetText =
+    selected?.consensus?.source === 'aggregate' && selected.value != null
+      ? `${targetConsensusLabel(selected.consensus)} ${formatStatisticNumber(selected.value)} 元 · ${targetCompositionLabel(selected.consensus)}`
+      : selected?.value != null
+        ? `合格目標${Math.round(selected.value)}`
+        : expiredStatistic
+          ? [
+              `${targetConsensusLabel(expiredStatistic)} ${formatStatisticNumber(expiredStatistic.value)} 元`,
+              targetCompositionLabel(expiredStatistic),
+              formatTargetPriceStaleLabel(expiredStatistic.ageDays),
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          : '目前無可核對的券商共識'
   const finmindReady = buildFinMindChipContext(dossier?.finmind) ? 'FinMind有' : 'FinMind缺'
   const strategy = compactInlineText(
     metaEntry?.strategy ||

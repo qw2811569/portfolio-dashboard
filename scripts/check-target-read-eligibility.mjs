@@ -36,7 +36,7 @@ export const TARGET_READ_CONSUMERS = {
   'src/components/reports/StockBreakdownSection.jsx': ['sanitizeTargetFinancialEvidence'],
   'src/components/reports/DailyReportSummary.jsx': ['sanitizeTargetFinancialEvidence'],
   'api/cron/generate-daily-analysis.js': ['readTargetEligibility'],
-  'api/research.js': ['summarizeQualifiedTargetsForPrompt', 'resolveDisplayTarget'],
+  'api/research.js': ['summarizeQualifiedTargetsForPrompt', 'resolveOperationalTarget'],
   'scripts/lib/podcast-context-enricher.mjs': ['computeTargetConsensus', 'readTargetEligibility'],
 }
 
@@ -133,7 +133,6 @@ const SINKS = {
   'src/lib/targetConsensus.js': {
     computeTargetConsensus: 'readTargetEligibility',
     resolveOperationalTarget: 'computeTargetConsensus',
-    resolveDisplayTarget: 'readTargetEligibility',
   },
   'src/lib/dashboardHeadline.js': {
     resolveValuationState: 'resolveOperationalTarget',

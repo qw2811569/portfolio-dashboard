@@ -677,4 +677,118 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
     ).toBe(true)
     expect(report.wrote).toBe(false)
   })
+
+  it('Note 1-1: never overwrites known rows with unknown or null-amount cash', async () => {
+    await writeExRightsSnapshot({
+      results: [
+        {
+          market: 'twse',
+          code: '2330',
+          date: '2026-08-20',
+          kind: 'stock',
+          cashPerShare: null,
+          stockPerThousand: 50,
+        },
+        {
+          market: 'twse',
+          code: '2317',
+          date: '2026-08-12',
+          kind: 'cash',
+          cashPerShare: 3.5,
+          stockPerThousand: null,
+        },
+        {
+          market: 'twse',
+          code: '2454',
+          date: '2026-08-15',
+          kind: 'cash',
+          cashPerShare: 3.5,
+          stockPerThousand: null,
+        },
+      ],
+      sources: {
+        twse: { through: '2026-08-25', fetchedAt: '2026-08-25T08:10:00Z', ok: true, why: null },
+        tpex: { through: '2026-08-25', fetchedAt: '2026-08-25T08:10:00Z', ok: true, why: null },
+      },
+      startDateByPortfolio: { me: '2026-07-01' },
+    })
+
+    await collectExRights({
+      startDate: '2026-08-10',
+      endDate: '2026-08-25',
+      heldCodes: new Set([]),
+      portfolioIds: ['me'],
+      loadPortfolioHoldings: async () => [],
+      fetchImpl: async (url) => {
+        if (String(url).includes('TWT49U')) {
+          return jsonResponse({
+            stat: 'OK',
+            strDate: '20260810',
+            endDate: '20260825',
+            fields: [
+              '資料日期',
+              '股票代號',
+              '除權息前收盤價',
+              '除權息參考價',
+              '權/息',
+              '權值+息值',
+              '詳細資料',
+            ],
+            data: [
+              ['115年08月20日', '2330', '1000', '950', '權', '50', '2330,20260820'],
+              ['115年08月12日', '2317', '150', '146.5', '息', 'N/A', '2317,20260812'],
+              ['115年08月15日', '2454', '1200', '1196', '息', '4.0', '2454,20260815'],
+            ],
+          })
+        }
+        return jsonResponse({
+          date: '20260810~20260825',
+          stat: 'ok',
+          tables: [
+            {
+              totalCount: 0,
+              fields: [
+                '除權息日期',
+                '代號',
+                '名稱',
+                '現金股利',
+                '每仟股無償配股',
+                '現金增資股數',
+                '按持股比例仟股認購',
+                '權/息',
+              ],
+              data: [],
+            },
+          ],
+        })
+      },
+      now: new Date('2026-08-25T16:10:00+08:00'),
+    })
+
+    const saved = await readExRightsSnapshot()
+    expect(saved.results.find((r) => r.code === '2330')).toEqual({
+      market: 'twse',
+      code: '2330',
+      date: '2026-08-20',
+      kind: 'stock',
+      cashPerShare: null,
+      stockPerThousand: 50,
+    })
+    expect(saved.results.find((r) => r.code === '2317')).toEqual({
+      market: 'twse',
+      code: '2317',
+      date: '2026-08-12',
+      kind: 'cash',
+      cashPerShare: 3.5,
+      stockPerThousand: null,
+    })
+    expect(saved.results.find((r) => r.code === '2454')).toEqual({
+      market: 'twse',
+      code: '2454',
+      date: '2026-08-15',
+      kind: 'cash',
+      cashPerShare: 4,
+      stockPerThousand: null,
+    })
+  })
 })

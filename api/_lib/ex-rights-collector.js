@@ -158,6 +158,13 @@ const maxIso = (prev, next) => {
 }
 const rowKey = (row) => `${row.market}:${row.code}:${row.date}`
 
+const shouldKeepPrevious = (prev, next) =>
+  Boolean(
+    prev &&
+    ((next.kind === 'unknown' && prev.kind !== 'unknown') ||
+      (next.kind === 'cash' && next.cashPerShare == null && prev.cashPerShare != null))
+  )
+
 function mergeMarket(parsed, rows, prevThrough, endDate, fetchedAt, mergedByKey, fallbackWhy) {
   if (parsed.status !== 'ok') {
     return {
@@ -170,7 +177,10 @@ function mergeMarket(parsed, rows, prevThrough, endDate, fetchedAt, mergedByKey,
       count: 0,
     }
   }
-  for (const row of rows) mergedByKey.set(rowKey(row), row)
+  for (const row of rows) {
+    const key = rowKey(row)
+    if (!shouldKeepPrevious(mergedByKey.get(key), row)) mergedByKey.set(key, row)
+  }
   return {
     source: { through: maxIso(prevThrough, endDate), fetchedAt, ok: true, why: null },
     count: rows.length,

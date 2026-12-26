@@ -1,5 +1,6 @@
 import { fork } from 'node:child_process'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { withCronLock } from '../../api/_lib/cron-lock.js'
 import {
   loadActivePortfolioIds,
@@ -169,6 +170,7 @@ export async function executeJob(job, ctx) {
       // Only the query window changes. Cache I/O, TTL and maintenance use wall time.
       const windowEnd = ctx.historical ? new Date(day + 'T22:00:00+08:00') : now
       const codes = (await tracked()).map((stock) => stock.code)
+      const retriedTargets = new Map()
       const result = await runWarmer({
         dataset,
         logger,
@@ -176,6 +178,9 @@ export async function executeJob(job, ctx) {
         origin: 'https://internal.invalid',
         fetchImpl: internalFetch,
         codes,
+        onRetriedTargetRow({ code, row, startedAt }) {
+          retriedTargets.set(code, { row, startedAt })
+        },
       })
       if (!shouldMarkWarmSuccess(result)) {
         gaps = warmFailure(result)
@@ -183,14 +188,24 @@ export async function executeJob(job, ctx) {
       }
       // The API can return good data after a failed cache write. Require each
       // positive day's file, except for evidence-backed empty responses.
+      // For retried codes, also require the on-disk row to match this retry's
+      // write time and content so a stale file from attempt 1 cannot mask it.
       const empty = new Set(result.confirmedEmptyEvidence?.map((entry) => entry.code))
       let cacheMissing = 0
       for (const code of codes) {
-        if (
-          !empty.has(code) &&
-          !(await readDayCacheEntry(cacheDir, dataset, code, day, { now }))?.row
-        )
+        if (empty.has(code)) continue
+        const entry = await readDayCacheEntry(cacheDir, dataset, code, day, { now })
+        if (!entry?.row) {
           cacheMissing++
+          continue
+        }
+        const retried = retriedTargets.get(code)
+        if (
+          retried &&
+          (entry.ts < retried.startedAt || !isDeepStrictEqual(entry.row, retried.row))
+        ) {
+          cacheMissing++
+        }
       }
       if (cacheMissing) {
         gaps = warmFailure(result, cacheMissing)
@@ -198,6 +213,7 @@ export async function executeJob(job, ctx) {
       }
       const evidence = result.confirmedEmptyEvidence
       if (evidence?.length) ctx.recordInstrumentEvidence?.(evidence)
+      if (result.retriedCount > 0) ctx.recordRetriedCount?.(result.retriedCount)
       return true
     }
     const name = 'warm-finmind-' + dataset

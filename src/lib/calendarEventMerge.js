@@ -30,7 +30,7 @@ export function dedupeNormalizedEvents(events = []) {
 }
 
 /** @param {any} event @param {string} [semanticKey] */
-export function isNewsLikeEvent(event, semanticKey = '') {
+function isNewsLikeEvent(event, semanticKey = '') {
   if (isDerivedMeetingEvent(event)) return false
   if (String(semanticKey || '').startsWith('news:')) return true
   const id = String(event?.id || '').trim()

@@ -44,10 +44,8 @@ import {
 } from './localStorageCrypto.js'
 import {
   clearLocalStorageWriteFailure,
-  isQuotaExceededError,
   reportLocalStorageWriteFailure,
 } from './localStorageQuotaNotice.js'
-import { pruneExpiredNewsEvents, readProtectedNewsRefsFromStorage } from './newsEventRetention.js'
 import { projectStoredPortfolioTargetDates, validationError } from './portfolioReadings.js'
 import {
   hasStoredHoldingsKey,
@@ -175,54 +173,14 @@ export async function load(key, fallback) {
   }
 }
 
-function writeLocalStorageValue(key, data) {
+function saveLocalStorageValue(key, data) {
   try {
     localStorage.setItem(key, JSON.stringify(data))
     clearLocalStorageWriteFailure(key)
-    return { ok: true, error: null }
+    return true
   } catch (err) {
     console.warn(`localStorage save error for key "${key}":`, err)
-    return { ok: false, error: err }
-  }
-}
-
-function saveLocalStorageValue(key, data) {
-  const result = writeLocalStorageValue(key, data)
-  if (!result.ok) {
-    reportLocalStorageWriteFailure({ key, error: result.error })
-  }
-  return result.ok
-}
-
-function prunePortfolioNewsEventsIfSafe(pid, events) {
-  if (!Array.isArray(events) || events.length === 0) {
-    return { events, prunedCount: 0 }
-  }
-  const refs = readProtectedNewsRefsFromStorage(
-    pid,
-    typeof localStorage === 'undefined' ? null : localStorage
-  )
-  if (!refs.ok) {
-    return { events, prunedCount: 0 }
-  }
-  return pruneExpiredNewsEvents(events, {
-    todayKey: todayStorageDate(),
-    protectedKeys: refs.keys,
-    protectedIds: refs.ids,
-  })
-}
-
-function tryRecoverQuotaByPruningNews(pid) {
-  const newsKey = pfKey(pid, PORTFOLIO_ALIAS_TO_SUFFIX.newsEvents)
-  try {
-    const raw = localStorage.getItem(newsKey)
-    if (!raw) return false
-    const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed) || parsed.length === 0) return false
-    const { events: pruned, prunedCount } = prunePortfolioNewsEventsIfSafe(pid, parsed)
-    if (prunedCount <= 0) return false
-    return writeLocalStorageValue(newsKey, pruned).ok
-  } catch {
+    reportLocalStorageWriteFailure({ key, error: err })
     return false
   }
 }
@@ -335,10 +293,7 @@ export const writeSyncAt = (key, value) => {
 
 export function savePortfolioDataSync(pid, suffix, data) {
   // B9: sanitize BEFORE merge, and never re-sanitize after merge so local and host stay identical.
-  let sanitized = sanitizePortfolioField(suffix, data)
-  if (suffix === PORTFOLIO_ALIAS_TO_SUFFIX.newsEvents && Array.isArray(sanitized)) {
-    sanitized = prunePortfolioNewsEventsIfSafe(pid, sanitized).events
-  }
+  const sanitized = sanitizePortfolioField(suffix, data)
   const storageKey = pfKey(pid, suffix)
   const encryptedSidecarKey = getEncryptedSidecarKeyForPortfolioStorageKey(storageKey)
 
@@ -360,20 +315,7 @@ export function savePortfolioDataSync(pid, suffix, data) {
     // synchronous transaction, but only after the new value was written.
     // Otherwise the following read/migration sees the old sidecar as authoritative
     // and discards the newly written plaintext value.
-    let writeResult = writeLocalStorageValue(storageKey, sanitized)
-    if (
-      !writeResult.ok &&
-      isQuotaExceededError(writeResult.error) &&
-      suffix !== PORTFOLIO_ALIAS_TO_SUFFIX.newsEvents
-    ) {
-      if (tryRecoverQuotaByPruningNews(pid)) {
-        writeResult = writeLocalStorageValue(storageKey, sanitized)
-      }
-    }
-    if (!writeResult.ok) {
-      reportLocalStorageWriteFailure({ key: storageKey, error: writeResult.error })
-    }
-    plaintextWritten = writeResult.ok
+    plaintextWritten = saveLocalStorageValue(storageKey, sanitized)
   }
 
   if (!plaintextWritten) {

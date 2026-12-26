@@ -928,4 +928,82 @@ describe('api/_lib/trade-audit · one portfolio, two id labels', () => {
       vi.resetModules()
     }
   })
+
+  it('O5: returns auditOnlySellStatus=unavailable when host portfolio-lists file does not exist (null), and ready when file exists with empty tradeLog', async () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'trade-audit-o5-'))
+    process.env.PD_STORAGE_LOCAL_ONLY = '1'
+    process.env.STORAGE_LOCAL_DATA_DIR = dataDir
+    try {
+      const { appendTradeAuditEntry } = await import('../../api/_lib/trade-audit.js')
+      const { mergeAndPersistPortfolioLists } =
+        await import('../../api/_lib/portfolio-lists-store.js')
+      const { default: handler } = await import('../../api/trade-audit.js')
+
+      const auditFilePath = path.join(workspaceRoot, 'logs', 'trade-audit-2026-12.jsonl')
+      await appendTradeAuditEntry(
+        createAuditPayload({
+          portfolioId: 'me',
+          ts: '2026-12-26T04:00:00.000Z',
+          after: {
+            holdings: [],
+            tradeLogCount: 1,
+            appendedTradeLogEntries: [
+              {
+                date: '2026/12/26',
+                time: '09:30',
+                action: '賣出',
+                code: '2330',
+                qty: 1000,
+                price: 950,
+              },
+            ],
+          },
+        }),
+        { filePath: auditFilePath }
+      )
+
+      const missingRes = createMockResponse()
+      await handler(
+        createRequest({
+          method: 'GET',
+          headers: { host: 'localhost:3002' },
+          query: { portfolioId: 'me', limit: '81' },
+        }),
+        missingRes
+      )
+      expect(missingRes.statusCode).toBe(200)
+      expect(missingRes.payload.summary.auditOnlySellStatus).toBe('unavailable')
+      expect(missingRes.payload.summary).not.toHaveProperty('auditOnlySellCount')
+      expect(missingRes.payload.summary).not.toHaveProperty('auditOnlySellUnverifiableCount')
+
+      // Now persist an actual empty lists file on disk -> count is legitimately 1.
+      await mergeAndPersistPortfolioLists({
+        portfolioId: 'me',
+        lists: {
+          schemaVersion: 1,
+          watchlist: [],
+          watchlistDeleted: {},
+          tradeLog: [],
+          theses: [],
+        },
+      })
+
+      const emptyRes = createMockResponse()
+      await handler(
+        createRequest({
+          method: 'GET',
+          headers: { host: 'localhost:3002' },
+          query: { portfolioId: 'me', limit: '81' },
+        }),
+        emptyRes
+      )
+      expect(emptyRes.statusCode).toBe(200)
+      expect(emptyRes.payload.summary.auditOnlySellStatus).toBe('ready')
+      expect(emptyRes.payload.summary.auditOnlySellCount).toBe(1)
+    } finally {
+      delete process.env.PD_STORAGE_LOCAL_ONLY
+      delete process.env.STORAGE_LOCAL_DATA_DIR
+      fs.rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
 })

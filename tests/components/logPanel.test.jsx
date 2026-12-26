@@ -2100,4 +2100,95 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
     fireEvent.click(within(list).getByText('舊版同分推測').closest('button'))
     expect(screen.getByTestId('trade-log-detail')).toHaveTextContent('12/26 · 沒寫成交時間')
   })
+
+  it('O5: refetches audit after owner lists sync completes without showing stale pre-sync count or refetching repeatedly', async () => {
+    const { act } = await import('@testing-library/react')
+    const sellRow = buildTradeLogEntry({
+      id: 'o5-sell-1',
+      action: 'SELL',
+      code: '2330',
+      name: '台積電',
+      realized: 50000,
+      date: '2026/12/26',
+      time: '09:30',
+      timeSource: 'explicit',
+    })
+    let resolveSecondFetch
+    const secondFetchPromise = new Promise((resolve) => {
+      resolveSecondFetch = resolve
+    })
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          entries: [],
+          summary: {
+            portfolioId: 'me',
+            count: 0,
+            auditOnlySellStatus: 'ready',
+            auditOnlySellCount: 1,
+            auditOnlySellUnverifiableCount: 0,
+            lastUpdatedAt: '',
+          },
+        }),
+      })
+      .mockImplementationOnce(() => secondFetchPromise)
+
+    setPortfolioListsSyncState({
+      status: 'loading',
+      portfolioId: 'me',
+      lastSyncedAt: null,
+    })
+
+    const view = render(<LogPanel tradeLog={[sellRow]} portfolioId="me" />)
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+    })
+
+    act(() => {
+      setPortfolioListsSyncState({
+        status: 'synced',
+        portfolioId: 'me',
+        hasLoadedOnce: true,
+        lastSyncedAt: 1766700001000,
+      })
+    })
+
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledTimes(2)
+    })
+    // While the post-sync refetch is in flight, show the total without the stale pre-sync count.
+    const inflightStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
+    expect(inflightStat).toHaveTextContent('+$50,000')
+    expect(inflightStat).not.toHaveTextContent('另有 1 筆只在後台紀錄，沒算進去')
+
+    await act(async () => {
+      resolveSecondFetch({
+        ok: true,
+        json: async () => ({
+          entries: [],
+          summary: {
+            portfolioId: 'me',
+            count: 0,
+            auditOnlySellStatus: 'ready',
+            auditOnlySellCount: 0,
+            auditOnlySellUnverifiableCount: 0,
+            lastUpdatedAt: '',
+          },
+        }),
+      })
+      await Promise.resolve()
+    })
+
+    await waitFor(() => {
+      const doneStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
+      expect(doneStat).toHaveTextContent('+$50,000')
+      expect(doneStat).not.toHaveTextContent('另有 1 筆只在後台紀錄，沒算進去')
+    })
+
+    // Rerendering with no new lastSyncedAt must not trigger another fetch.
+    view.rerender(<LogPanel tradeLog={[sellRow]} portfolioId="me" />)
+    expect(fetchSpy).toHaveBeenCalledTimes(2)
+  })
 })

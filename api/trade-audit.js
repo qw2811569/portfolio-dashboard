@@ -43,14 +43,17 @@ async function handler(req, res) {
       if (resolvePolicyPortfolioId(portfolioId) === 'me') {
         try {
           const hostLists = await portfolioListsStore.read(getPortfolioListsKey('me'))
-          const hostTradeLog = Array.isArray(hostLists?.tradeLog) ? hostLists.tradeLog : []
-          const sellSummary = await computeAuditOnlySellSummary({
-            portfolioId,
-            tradeLog: hostTradeLog,
-          })
-          summary.auditOnlySellStatus = 'ready'
-          summary.auditOnlySellCount = sellSummary.auditOnlySellCount
-          summary.auditOnlySellUnverifiableCount = sellSummary.auditOnlySellUnverifiableCount
+          if (!hostLists || typeof hostLists !== 'object' || !Array.isArray(hostLists.tradeLog)) {
+            summary.auditOnlySellStatus = 'unavailable'
+          } else {
+            const sellSummary = await computeAuditOnlySellSummary({
+              portfolioId,
+              tradeLog: hostLists.tradeLog,
+            })
+            summary.auditOnlySellStatus = 'ready'
+            summary.auditOnlySellCount = sellSummary.auditOnlySellCount
+            summary.auditOnlySellUnverifiableCount = sellSummary.auditOnlySellUnverifiableCount
+          }
         } catch {
           // Report unavailable explicitly instead of fabricating 0.
           summary.auditOnlySellStatus = 'unavailable'

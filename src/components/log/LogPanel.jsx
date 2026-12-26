@@ -1040,9 +1040,18 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
   // B1 #123: the audit read is now scoped server-side, so an unresolved portfolio can no longer be
   // answered with "everyone's entries". Hold the request until we know which portfolio to ask for
   // rather than firing one that comes back 400.
+  const isOwnerPortfolio = normalizedPortfolioId === OWNER_PORTFOLIO_ID
+  const ownerListsSyncStamp =
+    isOwnerPortfolio &&
+    listsSync.portfolioId === OWNER_PORTFOLIO_ID &&
+    listsSync.lastSyncedAt != null
+      ? String(listsSync.lastSyncedAt)
+      : 'unsynced'
   const auditRequestKey =
     shouldFetchAudit && normalizedPortfolioId
-      ? `${normalizedPortfolioId}:${auditVersionKey || 'empty'}`
+      ? isOwnerPortfolio
+        ? `${normalizedPortfolioId}:${auditVersionKey || 'empty'}:sync-${ownerListsSyncStamp}`
+        : `${normalizedPortfolioId}:${auditVersionKey || 'empty'}`
       : ''
 
   useEffect(() => {
@@ -1183,17 +1192,21 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
       ? '成交都在，部分日期待確認。'
       : '所有成交，一覽到底。'
   const aggregateQuality = auditDataDegraded ? 'degraded' : 'ok'
-  const isOwnerPortfolio = normalizedPortfolioId === OWNER_PORTFOLIO_ID
+  const auditSummaryMatchesRequest =
+    Boolean(auditRequestKey) &&
+    auditPayload.key === auditRequestKey &&
+    auditPayload.status === 'ready'
+  const currentAuditSummary = auditSummaryMatchesRequest ? auditPayload.summary : null
   const ownerListsSynced =
     isCanonicalCapture ||
     (listsSync.portfolioId === OWNER_PORTFOLIO_ID &&
       listsSync.status === 'synced' &&
       listsSync.lastSyncedAt != null)
   const ownerListsUnsynced = isOwnerPortfolio && !ownerListsSynced
-  const summaryAuditOnlySellStatus = String(activeAuditSummary?.auditOnlySellStatus || '').trim()
-  const summaryAuditOnlySellCount = resolveSummaryCount(activeAuditSummary, 'auditOnlySellCount')
+  const summaryAuditOnlySellStatus = String(currentAuditSummary?.auditOnlySellStatus || '').trim()
+  const summaryAuditOnlySellCount = resolveSummaryCount(currentAuditSummary, 'auditOnlySellCount')
   const summaryAuditOnlySellUnverifiableCount = resolveSummaryCount(
-    activeAuditSummary,
+    currentAuditSummary,
     'auditOnlySellUnverifiableCount'
   )
   const auditOnlySellUnavailable =

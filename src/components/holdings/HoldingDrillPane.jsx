@@ -666,7 +666,9 @@ export function TargetReferenceRows({
       style={{ gridTemplateColumns: 'minmax(0, 1fr)', overflowWrap: 'anywhere' }}
     >
       <div data-testid="holding-target-consensus">
-        {broker ? (
+        {broker?.highDispersion ? (
+          '券商目標價差很大，不算平均'
+        ) : broker ? (
           <>
             {`${brokerLabel} ${
               broker.source === 'aggregate'

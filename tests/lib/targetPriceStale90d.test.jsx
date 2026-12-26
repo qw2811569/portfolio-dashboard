@@ -543,8 +543,16 @@ describe('PD-82 target price 90-day staleness unification and date display', () 
     }
     const v2 = render(<TargetReferenceRows holding={holding} dossier={dispDossier} />)
     expect(screen.queryByTestId('holding-target-distance')).toBeNull()
+    const dispConsensus = screen.getByTestId('holding-target-consensus').textContent || ''
+    expect(dispConsensus).toContain('券商目標價差很大，不算平均')
+    expect(dispConsensus).not.toMatch(/合格券商共識|低覆蓋均值|618/)
     expect(document.body.textContent || '').not.toContain(STALE_LABEL)
     expect(document.body.textContent || '').not.toContain('過期，僅參考')
+    const dispRows = screen.getAllByTestId('holding-target-reference-row')
+    expect(dispRows).toHaveLength(2)
+    for (const rowEl of dispRows) {
+      expect(rowEl.textContent || '').toContain('2026-11-15(Sun)')
+    }
     v2.unmount()
   })
 

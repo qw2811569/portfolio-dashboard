@@ -198,6 +198,7 @@ export async function executeJob(job, ctx) {
       }
       const evidence = result.confirmedEmptyEvidence
       if (evidence?.length) ctx.recordInstrumentEvidence?.(evidence)
+      if (result.retriedCount > 0) ctx.recordRetriedCount?.(result.retriedCount)
       return true
     }
     const name = 'warm-finmind-' + dataset

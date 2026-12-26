@@ -103,6 +103,11 @@ async function runDay(job, day, now, execute, report) {
           completionNote = ` (${count} 檔今天沒有收盤價)`
         }
       },
+      recordRetriedCount(count) {
+        if (Number.isInteger(count) && count > 0) {
+          receipt.retriedCount = count
+        }
+      },
     })
     if (success !== true) return 3
     await writeJsonFile(file, { ...receipt, finishedAt: new Date().toISOString() })

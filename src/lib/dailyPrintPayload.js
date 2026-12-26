@@ -1,6 +1,6 @@
 // @ts-check
 import { sanitizeTargetFinancialEvidence } from './targetConsensus.js'
-import { isUsableDailyReport } from './dailyReportContract.js'
+import { isNewerVersionOfSameReport, isUsableDailyReport } from './dailyReportContract.js'
 import { FIXED_DAILY_REPORT_FORMAT, isFixedFormatDailyReport } from './fixedClosingReport.js'
 import { renderFixedMarketNotePlainText, summarizeFixedMarketNote } from './fixedMarketNote.js'
 import {
@@ -1597,10 +1597,13 @@ export function resolvePdfExportErrorMessage(reason) {
 }
 
 /**
- * PD-80 M1: Select the unique raw report matching `targetReport` before exporting PDF.
- * Always filters by calendar date first, then narrows by id, stage, version, and generatedAt.
- * Returns `{ report: null, notFound: true }` when zero or multiple distinct candidates match,
- * never substituting a report from a different date.
+ * PD-80 M1 + O5: Select the raw report matching `targetReport` before exporting PDF.
+ * Always filters by calendar date first, then narrows by id and stage.
+ * - When multiple candidates share the same non-empty `id` (same report written by browser
+ *   and server), picks the newest version via `isNewerVersionOfSameReport`; if tied, picks
+ *   the raw counterpart matching `targetReport` shown on screen.
+ * - When candidates have different or missing `id`s and cannot be narrowed to a unique match,
+ *   returns `{ report: null, notFound: true }`, never substituting another report or date.
  *
  * @param {{ targetReport: any, candidates: any[] }} params
  * @returns {{ report: any | null, notFound: boolean }}
@@ -1650,6 +1653,58 @@ export function selectUniqueRawExportReport({ targetReport, candidates }) {
   if (targetStage) {
     pool = pool.filter((item) => String(item.analysisStage ?? '').trim() === targetStage)
     if (pool.length === 0) return { report: null, notFound: true }
+  }
+
+  if (pool.length === 1) return { report: pool[0], notFound: false }
+
+  const firstId = String(pool[0]?.id ?? '').trim()
+  const allSameNonEmptyId =
+    firstId !== '' && pool.every((item) => String(item?.id ?? '').trim() === firstId)
+  if (allSameNonEmptyId) {
+    const newest = pool.filter(
+      (item) => !pool.some((other) => other !== item && isNewerVersionOfSameReport(other, item))
+    )
+    if (newest.length === 1) return { report: newest[0], notFound: false }
+
+    let tied = newest.length > 0 ? newest : pool
+    const exactMatch = tied.find((item) => item === targetReport)
+    if (exactMatch) return { report: exactMatch, notFound: false }
+
+    if (tied.length > 1 && isFiniteNumber(targetReport.analysisVersion)) {
+      const distinctVersions = new Set(
+        tied
+          .filter((item) => isFiniteNumber(item.analysisVersion))
+          .map((item) => Number(item.analysisVersion))
+      )
+      if (distinctVersions.size > 1) {
+        const targetVersion = Number(targetReport.analysisVersion)
+        const byVersion = tied.filter(
+          (item) =>
+            isFiniteNumber(item.analysisVersion) && Number(item.analysisVersion) === targetVersion
+        )
+        if (byVersion.length > 0) tied = byVersion
+      }
+    }
+
+    if (tied.length > 1) {
+      const targetGeneratedAt = String(targetReport.generatedAt ?? '').trim()
+      if (targetGeneratedAt) {
+        const byGeneratedAt = tied.filter(
+          (item) => String(item.generatedAt ?? '').trim() === targetGeneratedAt
+        )
+        if (byGeneratedAt.length > 0) tied = byGeneratedAt
+      }
+    }
+
+    for (const field of ['summary', 'plainText', 'aiInsight']) {
+      if (tied.length <= 1) break
+      const targetVal = String(targetReport[field] ?? '').trim()
+      if (!targetVal) continue
+      const byField = tied.filter((item) => String(item?.[field] ?? '').trim() === targetVal)
+      if (byField.length > 0) tied = byField
+    }
+
+    return { report: tied[0], notFound: false }
   }
 
   if (pool.length > 1 && isFiniteNumber(targetReport.analysisVersion)) {

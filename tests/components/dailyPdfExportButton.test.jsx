@@ -1341,7 +1341,7 @@ describe('PD-80 TDD · P-T1, P-T2, P-T5, P-T6, sync open & preview parity', () =
     ).toEqual({ report: null, notFound: true })
   })
 
-  it('M1: same date with t0-preliminary and t1-confirmed matches the selected stage, and ambiguous versions refuse export', () => {
+  it('M1/O5: same date matches stage; same-id versions pick newer or screen report; different ids refuse export', () => {
     const prelim = buildFixedClosingFixture({
       id: 'stage-id-1',
       date: '2026/12/21',
@@ -1382,9 +1382,36 @@ describe('PD-80 TDD · P-T1, P-T2, P-T5, P-T6, sync open & preview parity', () =
     expect(payload.analysisStage).toBe('t1-confirmed')
     p1.unmount()
 
+    // O5 (a): same id/date/stage, different generatedAt -> pick newer via isNewerVersionOfSameReport
+    const olderCopy = buildFixedClosingFixture({
+      id: 'same-id-newer',
+      date: '2026/12/21',
+      marketDate: '2026-12-21',
+      displayDate: '2026/12/21',
+      analysisStage: 't1-confirmed',
+      generatedAt: '2026-12-21T22:50:00+08:00',
+      summary: '較舊版本',
+    })
+    const newerCopy = buildFixedClosingFixture({
+      id: 'same-id-newer',
+      date: '2026/12/21',
+      marketDate: '2026-12-21',
+      displayDate: '2026/12/21',
+      analysisStage: 't1-confirmed',
+      generatedAt: '2026-12-21T22:59:00+08:00',
+      summary: '較新版本',
+    })
+    expect(
+      selectUniqueRawExportReport({
+        targetReport: olderCopy,
+        candidates: [olderCopy, newerCopy],
+      })
+    ).toEqual({ report: newerCopy, notFound: false })
+
+    // O5 (b): same id/date/stage, tied generatedAt -> pick screen report (targetReport) and export
     openSpy.mockClear()
     globalThis.localStorage = makeMemoryStorage()
-    const ambigA = buildFixedClosingFixture({
+    const tiedA = buildFixedClosingFixture({
       id: 'ambig-id',
       date: '2026/12/21',
       marketDate: '2026-12-21',
@@ -1394,7 +1421,7 @@ describe('PD-80 TDD · P-T1, P-T2, P-T5, P-T6, sync open & preview parity', () =
       generatedAt: '2026-12-21T22:55:00+08:00',
       summary: '版本 A',
     })
-    const ambigB = buildFixedClosingFixture({
+    const tiedB = buildFixedClosingFixture({
       id: 'ambig-id',
       date: '2026/12/21',
       marketDate: '2026-12-21',
@@ -1404,11 +1431,67 @@ describe('PD-80 TDD · P-T1, P-T2, P-T5, P-T6, sync open & preview parity', () =
       generatedAt: '2026-12-21T22:55:00+08:00',
       summary: '版本 B',
     })
+    expect(
+      selectUniqueRawExportReport({
+        targetReport: tiedB,
+        candidates: [tiedA, tiedB],
+      })
+    ).toEqual({ report: tiedB, notFound: false })
+
+    const p2 = render(
+      <DailyReportPanel
+        {...baseProps}
+        dailyReport={tiedA}
+        analysisHistory={[tiedA, tiedB]}
+        holdingsPriceIndexState={{ status: 'unavailable', data: null }}
+      />
+    )
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    expect(openSpy).toHaveBeenCalledTimes(1)
+    const o5Keys = getPrintPayloadKeys()
+    expect(o5Keys).toHaveLength(1)
+    const o5Payload = JSON.parse(localStorage.getItem(o5Keys[0]) || 'null')
+    expect(o5Payload.fixedSummary).toBe('版本 A')
+    p2.unmount()
+
+    // O5 (c): different ids on same date when targetReport has no id -> STILL refuse export
+    openSpy.mockClear()
+    globalThis.localStorage = makeMemoryStorage()
+    const diffA = buildFixedClosingFixture({
+      id: 'report-a',
+      date: '2026/12/21',
+      marketDate: '2026-12-21',
+      displayDate: '2026/12/21',
+      analysisStage: 't1-confirmed',
+      summary: '報告甲',
+    })
+    const diffB = buildFixedClosingFixture({
+      id: 'report-b',
+      date: '2026/12/21',
+      marketDate: '2026-12-21',
+      displayDate: '2026/12/21',
+      analysisStage: 't1-confirmed',
+      summary: '報告乙',
+    })
+    const noIdTarget = buildFixedClosingFixture({
+      id: '',
+      date: '2026/12/21',
+      marketDate: '2026-12-21',
+      displayDate: '2026/12/21',
+      analysisStage: 't1-confirmed',
+    })
+    expect(
+      selectUniqueRawExportReport({
+        targetReport: noIdTarget,
+        candidates: [diffA, diffB],
+      })
+    ).toEqual({ report: null, notFound: true })
+
     render(
       <DailyReportPanel
         {...baseProps}
-        dailyReport={ambigA}
-        analysisHistory={[ambigA, ambigB]}
+        dailyReport={noIdTarget}
+        analysisHistory={[diffA, diffB]}
         holdingsPriceIndexState={{ status: 'unavailable', data: null }}
       />
     )

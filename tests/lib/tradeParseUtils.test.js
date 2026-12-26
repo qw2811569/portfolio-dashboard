@@ -495,7 +495,14 @@ describe('lib/tradeParseUtils', () => {
         trades: [
           { action: '買進', code: '2330', name: '台積電', qty: 1000, price: 950, time: '14:08' },
           { action: '買進', code: '2317', name: '鴻海', qty: 1000, price: 180, time: '' },
-          { action: '買進', code: '2454', name: '聯發科', qty: 1000, price: 1200, time: 'not-a-time' },
+          {
+            action: '買進',
+            code: '2454',
+            name: '聯發科',
+            qty: 1000,
+            price: 1200,
+            time: 'not-a-time',
+          },
         ],
       },
       tradeDate: '2026/12/26',

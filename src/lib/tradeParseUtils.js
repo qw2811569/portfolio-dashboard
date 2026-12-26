@@ -522,9 +522,7 @@ function normalizeTradeRow(
     explicitFinancing === '融券'
   const isMargin =
     !isShort &&
-    (MARGIN_TRADE_RE.test(shortContext) ||
-      isStandaloneMarginKind ||
-      explicitFinancing === '融資')
+    (MARGIN_TRADE_RE.test(shortContext) || isStandaloneMarginKind || explicitFinancing === '融資')
   const financing = isShort ? '融券' : isMargin ? '融資' : ''
   if (isShort) {
     const alreadyExplained = rowWarnings.some(

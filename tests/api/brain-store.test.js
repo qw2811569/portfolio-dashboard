@@ -1,4 +1,4 @@
-import { mkdtemp, stat } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -10,6 +10,7 @@ import {
   buildHoldingsBackupKey,
   DEFAULT_HOLDINGS_BACKUP_RETENTION_DAYS,
   DEFAULT_PERSISTENT_STATE_BACKUP_RETENTION_DAYS,
+  hasHoldingsBackupForPortfolio,
   isHoldingsRemoteAuthorityMisconfigured,
   LEGACY_EVENTS_KEY,
   LEGACY_HOLDINGS_KEY,
@@ -273,7 +274,7 @@ describe('api/_lib/brain-store.js', () => {
       key: buildHoldingsBackupKey({ portfolioId: 'me', now }),
     })
     expect(store.write).toHaveBeenCalledWith(
-      'holdings-backup/2026-05/2026-05-31-000015-me.json',
+      'holdings-backup/2026-05/2026-05-31-000015.000-me.json',
       expect.objectContaining({
         type: 'holdings-prewrite-backup',
         previousHoldings: [{ code: '2308', qty: 1 }],
@@ -292,11 +293,20 @@ describe('api/_lib/brain-store.js', () => {
     )
   })
 
-  it('round-trips Taipei backup timestamps to the originating UTC epoch', () => {
-    const now = new Date('2026-05-31T00:00:15+08:00')
+  it('round-trips Taipei backup timestamps to the originating UTC epoch (new + legacy)', () => {
+    const now = new Date('2026-05-31T00:00:15.234+08:00')
     const key = buildHoldingsBackupKey({ portfolioId: 'me', now })
+    expect(key).toBe('holdings-backup/2026-05/2026-05-31-000015.234-me.json')
+    expect(parseHoldingsBackupTime(key)).toBe(now.getTime())
 
-    expect(parseHoldingsBackupTime(key)).toBe(Math.floor(now.getTime() / 1000) * 1000)
+    const seqKey = buildHoldingsBackupKey({ portfolioId: 'me', now, collisionSeq: 1 })
+    expect(seqKey).toBe('holdings-backup/2026-05/2026-05-31-000015.234.01-me.json')
+    expect(parseHoldingsBackupTime(seqKey)).toBe(now.getTime())
+
+    // Legacy key without milliseconds still parses cleanly.
+    expect(parseHoldingsBackupTime('holdings-backup/2026-05/2026-05-31-000015-me.json')).toBe(
+      Math.floor(now.getTime() / 1000) * 1000
+    )
   })
 
   it('backs up the exact prior persistent-state payload before overwrite', async () => {
@@ -471,5 +481,198 @@ describe('api/_lib/brain-store.js', () => {
     expect(result.ok).toBe(true)
     expect(store.delete).not.toHaveBeenCalled()
     expect(objects.has(oldBackupKey)).toBe(true)
+  })
+
+  it('writes distinct non-overwriting holdings backup files when called twice in the same millisecond (local-only)', async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), 'brain-backup-collision-'))
+    vi.stubEnv('PD_STORAGE_LOCAL_ONLY', '1')
+    vi.stubEnv('STORAGE_LOCAL_DATA_DIR', tempDir)
+    const now = new Date('2026-12-26T12:00:00.500+08:00')
+
+    const first = await backupHoldingsBeforeWrite({
+      portfolioId: 'me',
+      previousHoldings: [{ code: '2330', qty: 1000, cost: 900 }],
+      nextHoldings: [{ code: '2330', qty: 2000, cost: 950 }],
+      now,
+      logger: { warn: vi.fn() },
+    })
+    const second = await backupHoldingsBeforeWrite({
+      portfolioId: 'me',
+      previousHoldings: [{ code: '2330', qty: 2000, cost: 950 }],
+      nextHoldings: [{ code: '2330', qty: 1000, cost: 950 }],
+      now,
+      logger: { warn: vi.fn() },
+    })
+
+    expect(first.ok).toBe(true)
+    expect(second.ok).toBe(true)
+    expect(first.key).not.toBe(second.key)
+    expect(first.key.endsWith('-me.json')).toBe(true)
+    expect(second.key.endsWith('-me.json')).toBe(true)
+
+    const files = (await readdir(tempDir)).filter((name) => name.endsWith('-me.json'))
+    expect(files).toHaveLength(2)
+    const contents = await Promise.all(
+      files.map(async (name) => JSON.parse(await readFile(path.join(tempDir, name), 'utf8')))
+    )
+    const qtys = contents.map((item) => item.previousHoldings[0].qty).sort((a, b) => a - b)
+    expect(qtys).toEqual([1000, 2000])
+  })
+
+  it('M04: ignores empty previousHoldings backups, stops at newest non-empty backup, and fails closed on corrupt backup', async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), 'brain-backup-m04-'))
+    vi.stubEnv('PD_STORAGE_LOCAL_ONLY', '1')
+    vi.stubEnv('STORAGE_LOCAL_DATA_DIR', tempDir)
+    try {
+      // Only an empty previousHoldings backup -> NOT considered prior holdings.
+      await backupHoldingsBeforeWrite({
+        portfolioId: 'me',
+        previousHoldings: [],
+        nextHoldings: [{ code: '2330', qty: 1000, cost: 900 }],
+        now: new Date('2026-12-26T10:00:00.000+08:00'),
+        logger: { warn: vi.fn() },
+      })
+      expect(await hasHoldingsBackupForPortfolio('me')).toBe(false)
+
+      // Add an older non-empty backup -> MUST return true.
+      await backupHoldingsBeforeWrite({
+        portfolioId: 'me',
+        previousHoldings: [{ code: '2330', qty: 1000, cost: 900 }],
+        nextHoldings: [{ code: '2330', qty: 2000, cost: 950 }],
+        now: new Date('2026-12-25T10:00:00.000+08:00'),
+        logger: { warn: vi.fn() },
+      })
+      expect(await hasHoldingsBackupForPortfolio('me')).toBe(true)
+
+      // Replace with a corrupt/unreadable JSON backup -> fail closed (true).
+      const corruptDir = await mkdtemp(path.join(os.tmpdir(), 'brain-backup-corrupt-'))
+      vi.stubEnv('STORAGE_LOCAL_DATA_DIR', corruptDir)
+      try {
+        await writeFile(
+          path.join(corruptDir, 'holdings-backup__2026-12__2026-12-26-120000.000-me.json'),
+          '{not valid json',
+          'utf8'
+        )
+        expect(await hasHoldingsBackupForPortfolio('me')).toBe(true)
+      } finally {
+        await rm(corruptDir, { recursive: true, force: true })
+      }
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('M04: first-save backup-ok / primary-write-fail still loads empty list and retries save cleanly, while vanished holdings with non-empty backup returns 503', async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), 'brain-first-save-m04-'))
+    vi.stubEnv('PD_STORAGE_LOCAL_ONLY', '1')
+    vi.stubEnv('STORAGE_LOCAL_DATA_DIR', tempDir)
+    const createMockRes = () => ({
+      statusCode: 200,
+      payload: null,
+      setHeader() {},
+      status(code) {
+        this.statusCode = code
+        return this
+      },
+      json(body) {
+        this.payload = body
+        return this
+      },
+      end(body) {
+        this.payload = body
+        return this
+      },
+    })
+    try {
+      const { default: brainHandler } = await import('../../api/brain.js')
+      // Step 1: simulate first save where pre-write backup succeeded (previousHoldings: [])
+      // but primary holdings.json write failed.
+      const firstBackup = await backupHoldingsBeforeWrite({
+        portfolioId: 'me',
+        previousHoldings: [],
+        nextHoldings: [{ code: '2330', qty: 1000, cost: 900 }],
+        now: new Date('2026-12-26T09:00:00.000+08:00'),
+        logger: { warn: vi.fn() },
+      })
+      expect(firstBackup.ok).toBe(true)
+
+      // Step 2: load-holdings returns 200 [] (not 503).
+      const loadRes = createMockRes()
+      await brainHandler(
+        {
+          method: 'POST',
+          headers: { host: 'localhost:3002' },
+          body: { action: 'load-holdings' },
+          query: {},
+        },
+        loadRes
+      )
+      expect(loadRes.statusCode).toBe(200)
+      expect(loadRes.payload).toEqual({ holdings: [], version: null })
+
+      // Step 3: retry save-holdings succeeds.
+      const saveRes = createMockRes()
+      await brainHandler(
+        {
+          method: 'POST',
+          headers: { host: 'localhost:3002' },
+          body: {
+            action: 'save-holdings',
+            expectedVersion: null,
+            data: { holdings: [{ code: '2330', qty: 1000, cost: 900 }] },
+          },
+          query: {},
+        },
+        saveRes
+      )
+      expect(saveRes.statusCode).toBe(200)
+      expect(saveRes.payload.ok).toBe(true)
+      expect(saveRes.payload.version).toBeTruthy()
+
+      // Step 4: non-empty backup exists while holdings.json vanished -> both read & write 503.
+      await backupHoldingsBeforeWrite({
+        portfolioId: 'me',
+        previousHoldings: [{ code: '2330', qty: 1000, cost: 900 }],
+        nextHoldings: [{ code: '2330', qty: 2000, cost: 950 }],
+        now: new Date('2026-12-26T09:05:00.000+08:00'),
+        logger: { warn: vi.fn() },
+      })
+      const entries = await readdir(tempDir)
+      for (const name of entries) {
+        if (name.endsWith('.json') && !name.startsWith('holdings-backup__')) {
+          await rm(path.join(tempDir, name), { force: true })
+        }
+      }
+
+      const vanishedLoadRes = createMockRes()
+      await brainHandler(
+        {
+          method: 'POST',
+          headers: { host: 'localhost:3002' },
+          body: { action: 'load-holdings' },
+          query: {},
+        },
+        vanishedLoadRes
+      )
+      expect(vanishedLoadRes.statusCode).toBe(503)
+
+      const vanishedSaveRes = createMockRes()
+      await brainHandler(
+        {
+          method: 'POST',
+          headers: { host: 'localhost:3002' },
+          body: {
+            action: 'save-holdings',
+            expectedVersion: null,
+            data: { holdings: [{ code: '2330', qty: 1000, cost: 900 }] },
+          },
+          query: {},
+        },
+        vanishedSaveRes
+      )
+      expect(vanishedSaveRes.statusCode).toBe(503)
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
   })
 })

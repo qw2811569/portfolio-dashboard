@@ -293,9 +293,11 @@ export function formatStockPnlSummary(s) {
   return `現價：${s.price} | 成本：${formatUnitCostForText(s.cost)} | 損益：${s.pnl >= 0 ? '+' : ''}${s.pnl}(${s.pct}%) | ${PRICE_BASIS_PROMPT_NOTE}`
 }
 
-function formatFreshnessLabel(status) {
+export function formatFreshnessLabel(status) {
   if (status === 'fresh') return '新'
+  if (status === 'aging') return '稍舊'
   if (status === 'stale') return '舊'
+  if (status === 'missing') return '缺'
   return '缺'
 }
 
@@ -523,6 +525,7 @@ function buildResearchDossierContext(dossier, { compact = false, sharedResearch 
   const research = dossier.research || {}
   const brainContext = dossier.brainContext || {}
   const freshness = dossier.freshness || {}
+  const targetFreshness = freshness.targets || readTargetEligibility(dossier).freshness
   const finmind = dossier.finmind || {}
   const dataAvailability = buildKnowledgeDataAvailability({ finmind, dossier })
   const knowledgeContext = compact
@@ -568,7 +571,7 @@ function buildResearchDossierContext(dossier, { compact = false, sharedResearch 
     finmindContext ? `FinMind：\n${finmindContext}` : null,
     knowledgeContext ? `知識庫參考：\n${knowledgeContext}` : null,
     sharedResearchLine,
-    `資料新鮮度：價格${formatFreshnessLabel(freshness.price)} / 目標價${formatFreshnessLabel(freshness.targets)} / 財報${formatFreshnessLabel(freshness.fundamentals)} / 研究${formatFreshnessLabel(freshness.research)}`,
+    `資料新鮮度：價格${formatFreshnessLabel(freshness.price)} / 目標價${formatFreshnessLabel(targetFreshness)} / 財報${formatFreshnessLabel(freshness.fundamentals)} / 研究${formatFreshnessLabel(freshness.research)}`,
   ]
     .filter(Boolean)
     .join('\n')

@@ -118,7 +118,14 @@ export function resolveHpiTargetDate(day) {
   return target && target <= prevCalendarDay && isTradingDay(target) ? target : null
 }
 
-async function runHpi({ day, root, now, runSupervisor: runSupervisorImpl }) {
+async function runHpi({
+  day,
+  root,
+  now,
+  runSupervisor: runSupervisorImpl,
+  readHead: readHeadImpl,
+  log,
+}) {
   const target = resolveHpiTargetDate(day)
   if (!target) return false
   const { readHoldingsEvidence } = await import('../../api/_lib/holdings-evidence-store.js')
@@ -131,7 +138,28 @@ async function runHpi({ day, root, now, runSupervisor: runSupervisorImpl }) {
   const ids = (await loadActivePortfolioIds({ strict: true })).filter(
     (id) => resolveMetricStoragePolicyId(id) != null
   )
-  if (!ids.length || (await readClosePrices(target))?.date !== target) return false
+  if (!ids.length) return false
+  // Refuse to auto-bootstrap canonical HPI before the first manual promote.
+  // A read failure must fail closed rather than look like an unbootstrapped store.
+  const readHead =
+    readHeadImpl ?? (await import('../../api/_lib/holdings-price-index-store.js')).readHead
+  let hasCanonicalHead = false
+  for (const id of ids) {
+    let head
+    try {
+      head = await readHead('canonical', id)
+    } catch (error) {
+      reportError('holdings-price-index canonical head', error)
+      return false
+    }
+    if (head?.payload) hasCanonicalHead = true
+  }
+  if (!hasCanonicalHead) {
+    const writeLog = log ?? ((line) => process.stderr.write(line + '\n'))
+    writeLog('holdings-price-index 正式區還沒啟用，要先手動跑一次')
+    return false
+  }
+  if ((await readClosePrices(target))?.date !== target) return false
   for (const id of ids) if (!(await readHoldingsEvidence(id, target))) return false
   const code = await runSupervisor({
     argv: ['--mode', 'promote', '--target-date', target],

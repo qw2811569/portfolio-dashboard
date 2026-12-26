@@ -640,15 +640,68 @@ it('confirms a preliminary report', async () => {
 it('runs HPI promote in a separate Node process without cloud credentials', async () => {
   await close()
   const runDay = '2026-12-15'
+  const bootstrapDay = '2026-12-11'
+  const { writeClosePrices } = await import('../../api/_lib/close-price-store.js')
+  const { sealHoldingsEvidence } = await import('../../api/_lib/holdings-evidence-store.js')
+  await writeClosePrices(bootstrapDay, {
+    date: bootstrapDay,
+    asOf: `${bootstrapDay}T13:30:00+08:00`,
+    basis: 'shioaji-raw',
+    prices: {
+      [code]: { close: 100, previousClose: 99, ts: `${bootstrapDay}T13:30:00+08:00`, exchange: 'TSE' },
+    },
+    errors: [],
+    meta: {
+      source: 'shioaji',
+      sourceUniverse: 'active',
+      collector: 'fixture',
+      collectedAt: `${bootstrapDay}T14:00:00.000Z`,
+      universeCount: 1,
+      trackedTotal: 1,
+      skippedNonEquity: 0,
+      noDataSkips: 0,
+      noDataSkipCodes: [],
+      diagnostics: 0,
+      priceCount: 1,
+      errorCount: 0,
+      readOnly: { SHIOAJI_READONLY: 'true', SHIOAJI_ALLOW_ORDER: 'false' },
+    },
+  })
+  await sealHoldingsEvidence({
+    schemaVersion: 1,
+    portfolioId: 'me',
+    economicDate: bootstrapDay,
+    rows: [{ code, qty: '10' }],
+    sourceKind: 'brain',
+    sourceSha256: '0'.repeat(64),
+    runId: 'bootstrap-fixture',
+    sealedAt: `${bootstrapDay}T14:00:00.000Z`,
+  })
+  const twt49uFields = JSON.parse(
+    fs.readFileSync(
+      path.resolve(process.cwd(), 'tests/fixtures/corporate-actions/twse/twt49u-2025-06.json'),
+      'utf8'
+    )
+  ).fields
+  const twtb8uFields = JSON.parse(
+    fs.readFileSync(
+      path.resolve(process.cwd(), 'tests/fixtures/corporate-actions/twse/twtb8u-2019-2026.json'),
+      'utf8'
+    )
+  ).fields
   const { spawnSync } = await import('node:child_process')
   const preload = path.join(root, 'offline.mjs')
   fs.writeFileSync(
     preload,
     `
  const RealDate=Date
+ const fixedNow=RealDate.parse(process.env.TEST_FIXED_NOW||'2026-12-15T23:25:00+08:00')
  globalThis.Date=class extends RealDate{
-   constructor(...args){super(...(args.length?args:['2026-12-15T23:25:00+08:00']))}
+   constructor(...args){super(...(args.length?args:[fixedNow]))}
+   static now(){return fixedNow}
  }
+ const twt49uFields=${JSON.stringify(twt49uFields)}
+ const twtb8uFields=${JSON.stringify(twtb8uFields)}
  globalThis.fetch=async input=>{
    const u=new URL(input)
    const dataset=u.searchParams.get('dataset')
@@ -656,7 +709,19 @@ it('runs HPI promote in a separate Node process without cloud credentials', asyn
      const warrant=dataset.endsWith('Warrant')
      return Response.json({status:200,msg:'success',data:[{stock_id:warrant?'999999':'9999',stock_name:'測試',type:'twse',industry_category:warrant?'權證':'測試產業'}]})
    }
+   if(dataset==='TaiwanStockDividend'||dataset==='TaiwanStockCapitalReductionReferencePrice'||dataset==='TaiwanStockParValueChange'||dataset==='TaiwanStockSplitPrice'){
+     return Response.json({status:200,msg:'success',data:[]})
+   }
    if(u.pathname.endsWith('t187ap03_L'))return Response.json([{'公司代號':'9999','公司名稱':'測試','公司簡稱':'測試','出表日期':'1151214','產業別':'01','上市日期':'1090101'}])
+   if(u.pathname.includes('TWT49U')){
+     return Response.json({stat:'OK',strDate:u.searchParams.get('startDate'),endDate:u.searchParams.get('endDate'),fields:twt49uFields,data:[]})
+   }
+   if(u.pathname.includes('TWTAUU')){
+     return new Response('{"stat":"很抱歉，沒有符合條件的資料!"}',{status:200})
+   }
+   if(u.pathname.includes('TWTB8U')){
+     return Response.json({stat:'OK',params:{startDate:u.searchParams.get('startDate'),endDate:u.searchParams.get('endDate')},fields:twtb8uFields,data:[]})
+   }
    throw new Error('offline')
  }
  `
@@ -677,13 +742,40 @@ it('runs HPI promote in a separate Node process without cloud credentials', asyn
       ['scripts/cron/run-cron.mjs', 'holdings-price-index', '--date', runDay],
       options
     )
+  // Empty canonical store: scheduled run must refuse to auto-bootstrap.
+  const unbootstrapped = invoke()
+  expect(unbootstrapped.status).toBe(3)
+  expect(unbootstrapped.stderr).toContain('正式區還沒啟用，要先手動跑一次')
+  expect(fs.existsSync(path.join(root, 'hpi-receipts', runDay + '.json'))).toBe(false)
+  expect(
+    fs.existsSync(path.join(root, 'holdings-price-index', 'portfolios', 'me', 'heads', 'current.json'))
+  ).toBe(false)
+
+  // Manual bootstrap on 2026-12-11 creates the canonical head (15m earlier so its lease expires).
+  const bootstrap = spawnSync(
+    process.execPath,
+    ['scripts/compute-holdings-price-index.mjs', '--mode', 'promote', '--target-date', bootstrapDay],
+    {
+      ...options,
+      env: { ...options.env, TEST_FIXED_NOW: '2026-12-15T23:10:00+08:00' },
+    }
+  )
+  expect(bootstrap.status, `${bootstrap.stdout}\n${bootstrap.stderr}`).toBe(0)
+  expect(
+    JSON.parse(read('holdings-price-index/portfolios/me/heads/current.json')).latestObservationDate
+  ).toBe(bootstrapDay)
+
+  // Scheduled run now proceeds and advances head from 2026-12-11 to 2026-12-14.
   const result = invoke()
+  const receiptText = fs.existsSync(path.join(root, 'hpi-receipts', runDay + '.json'))
+    ? read('hpi-receipts/' + runDay + '.json')
+    : 'NO_RECEIPT'
+  expect(result.status, `${result.stdout}\n${result.stderr}\n${receiptText}`).toBe(0)
   expect(JSON.parse(read('hpi-receipts/' + runDay + '.json'))).toMatchObject({
     targetDate: day,
     mode: 'promote',
     exitCode: 0,
   })
-  expect(result.status).toBe(0)
   expect(invoke().stdout).toContain('already done')
   expect(
     JSON.parse(read('holdings-price-index/portfolios/me/heads/current.json')).latestObservationDate

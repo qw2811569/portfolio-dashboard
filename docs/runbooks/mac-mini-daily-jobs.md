@@ -70,6 +70,17 @@
 
 夜間健康檢查讀昨天的快照、FinMind，以及截至昨天最近交易日的收盤、分析、晨報、新聞、事件與籌碼檢查。週一深掃彙整本機結果。這兩項不測 HTTP、舊 VM 服務或排程是否真的觸發。t8 另核對每列啟動時間、結束碼、資料日期與帳戶覆蓋。晨報可能使用既有降級內容，分析可能為 partial，快取有可靠空資料證據時可無列。驗收須看狀態與缺項。
 
+## 第一次啟用（HPI 正式區）
+
+自動排程 `runHpi` 會先檢查所有適用組合的正式區 head。**若全部組合都還沒有正式區**，排程不會啟動子程序、exit 3、不寫完成紀錄，並在 stderr 記「`holdings-price-index 正式區還沒啟用，要先手動跑一次`」；讀正式區 head 失敗時也直接 exit 3（不當成空正式區）。只要至少一個組合已啟用，之後排程就照常往下接。
+
+12/31 換版當晚要由 HA 手動執行（舊版 22:20 已經留下 `cron-runs/holdings-price-index/2026-12-31.json`，所以新版 23:25 排程會印 `already done`、不會自己跑）：
+
+1. 先手動跑試算（`--mode shadow`），確認 `2026-12-18` 起每個交易日都合格（契約要求連續 7 筆）。
+2. 手動建立正式區起點：`node scripts/compute-holdings-price-index.mjs --mode promote --target-date 2026-12-18`。
+3. 成功後，再跑一次接到 `12/30`：`node scripts/compute-holdings-price-index.mjs --mode promote --target-date 2026-12-30`。
+4. 讀回正式區 head 與 `/api/holdings-price-index`：`index.alignedDayCount`（N）應該是 `6`。之後每晚 23:25 排程自動往後接。
+
 ## 自 2026-11-28(Sat) 補資料
 
 截至盤點的最新完整交易日是 2026-12-11(Fri)。依專案行事曆，區間有 2026-11-30(Mon) 至 2026-12-04(Fri)、2026-12-07(Mon) 至 2026-12-11(Fri) 共十個交易日。實際補跑時，把下列終日延至上游已完整的最新交易日，包含首尾。2026-12-14(Mon) 收盤及各來源就緒後才納入。

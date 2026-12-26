@@ -6,7 +6,10 @@ import { DailyReportPanel } from '../../src/components/reports/DailyReportPanel.
 import { DailyReadyState } from '../../src/components/reports/DailyReadyState.jsx'
 import { DailyReportEvidenceSections } from '../../src/components/reports/DailyReportEvidenceSections.jsx'
 import { FixedClosingReportView } from '../../src/components/reports/FixedClosingReportView.jsx'
-import { PRINT_PAYLOAD_KEY_PREFIX } from '../../src/lib/dailyPrintPayload.js'
+import {
+  PRINT_PAYLOAD_KEY_PREFIX,
+  selectUniqueRawExportReport,
+} from '../../src/lib/dailyPrintPayload.js'
 import { HPI_DISCLOSURE_ORDER } from '../../src/lib/holdingsPriceIndexDisclosures.js'
 
 const baseProps = {
@@ -1305,5 +1308,160 @@ describe('PD-80 TDD · P-T1, P-T2, P-T5, P-T6, sync open & preview parity', () =
     expect(link4.getAttribute('href')).toBe(blockedUrl)
     expect(link4.getAttribute('target')).toBeNull()
     p4.unmount()
+  })
+
+  it('M1: same id on different dates selects the exact target date only and never substitutes another date', () => {
+    const older1219 = buildFixedClosingFixture({
+      id: 'shared-report-id',
+      date: '2026/12/19',
+      marketDate: '2026-12-19',
+      displayDate: '2026/12/19',
+      analysisStage: 't1-confirmed',
+      generatedAt: '2026-12-19T22:55:00+08:00',
+    })
+    const newer1221 = buildFixedClosingFixture({
+      id: 'shared-report-id',
+      date: '2026/12/21',
+      marketDate: '2026-12-21',
+      displayDate: '2026/12/21',
+      analysisStage: 't1-confirmed',
+      generatedAt: '2026-12-21T22:55:00+08:00',
+    })
+    expect(
+      selectUniqueRawExportReport({
+        targetReport: older1219,
+        candidates: [newer1221, older1219],
+      })
+    ).toEqual({ report: older1219, notFound: false })
+    expect(
+      selectUniqueRawExportReport({
+        targetReport: older1219,
+        candidates: [newer1221],
+      })
+    ).toEqual({ report: null, notFound: true })
+  })
+
+  it('M1: same date with t0-preliminary and t1-confirmed matches the selected stage, and ambiguous versions refuse export', () => {
+    const prelim = buildFixedClosingFixture({
+      id: 'stage-id-1',
+      date: '2026/12/21',
+      marketDate: '2026-12-21',
+      displayDate: '2026/12/21',
+      analysisStage: 't0-preliminary',
+      analysisStageLabel: '固定格式收盤版',
+      generatedAt: '2026-12-21T16:30:00+08:00',
+    })
+    const confirmed = buildFixedClosingFixture({
+      id: 'stage-id-1',
+      date: '2026/12/21',
+      marketDate: '2026-12-21',
+      displayDate: '2026/12/21',
+      analysisStage: 't1-confirmed',
+      analysisStageLabel: '固定格式確認版',
+      generatedAt: '2026-12-21T22:55:00+08:00',
+    })
+    expect(
+      selectUniqueRawExportReport({ targetReport: prelim, candidates: [confirmed, prelim] })
+    ).toEqual({ report: prelim, notFound: false })
+    expect(
+      selectUniqueRawExportReport({ targetReport: confirmed, candidates: [prelim, confirmed] })
+    ).toEqual({ report: confirmed, notFound: false })
+
+    const p1 = render(
+      <DailyReportPanel
+        {...baseProps}
+        dailyReport={prelim}
+        analysisHistory={[prelim, confirmed]}
+        holdingsPriceIndexState={{ status: 'unavailable', data: null }}
+      />
+    )
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    const keys = getPrintPayloadKeys()
+    expect(keys).toHaveLength(1)
+    const payload = JSON.parse(localStorage.getItem(keys[0]) || 'null')
+    expect(payload.analysisStage).toBe('t1-confirmed')
+    p1.unmount()
+
+    openSpy.mockClear()
+    globalThis.localStorage = makeMemoryStorage()
+    const ambigA = buildFixedClosingFixture({
+      id: 'ambig-id',
+      date: '2026/12/21',
+      marketDate: '2026-12-21',
+      displayDate: '2026/12/21',
+      analysisStage: 't1-confirmed',
+      analysisVersion: 0,
+      generatedAt: '2026-12-21T22:55:00+08:00',
+      summary: '版本 A',
+    })
+    const ambigB = buildFixedClosingFixture({
+      id: 'ambig-id',
+      date: '2026/12/21',
+      marketDate: '2026-12-21',
+      displayDate: '2026/12/21',
+      analysisStage: 't1-confirmed',
+      analysisVersion: 0,
+      generatedAt: '2026-12-21T22:55:00+08:00',
+      summary: '版本 B',
+    })
+    render(
+      <DailyReportPanel
+        {...baseProps}
+        dailyReport={ambigA}
+        analysisHistory={[ambigA, ambigB]}
+        holdingsPriceIndexState={{ status: 'unavailable', data: null }}
+      />
+    )
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    expect(openSpy).not.toHaveBeenCalled()
+    expect(getPrintPayloadKeys()).toHaveLength(0)
+    expect(screen.getByTestId('daily-pdf-export-error')).toHaveTextContent(
+      '找不到這一天的原始報告，沒辦法輸出'
+    )
+  })
+
+  it('M1: refuses export with explicit message when same-date raw report is missing from candidates', () => {
+    const todayOtherDate = buildFixedClosingFixture({
+      id: 'shared-missing',
+      date: '2026/12/23',
+      marketDate: '2026-12-23',
+      displayDate: '2026/12/23',
+      analysisStage: 't1-confirmed',
+    })
+    const staleDateView = buildFixedClosingFixture({
+      id: 'shared-missing',
+      date: '2026/12/20',
+      marketDate: '2026-12-20',
+      displayDate: '2026/12/20',
+      analysisStage: 't1-confirmed',
+    })
+    expect(
+      selectUniqueRawExportReport({
+        targetReport: staleDateView,
+        candidates: [todayOtherDate],
+      })
+    ).toEqual({ report: null, notFound: true })
+
+    const noDateReport = buildFixedClosingFixture({
+      id: 'no-date-id',
+      date: '',
+      marketDate: '',
+      displayDate: '',
+      analysisStage: 't1-confirmed',
+    })
+    render(
+      <DailyReportPanel
+        {...baseProps}
+        dailyReport={noDateReport}
+        analysisHistory={[]}
+        holdingsPriceIndexState={{ status: 'unavailable', data: null }}
+      />
+    )
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    expect(openSpy).not.toHaveBeenCalled()
+    expect(getPrintPayloadKeys()).toHaveLength(0)
+    expect(screen.getByTestId('daily-pdf-export-error')).toHaveTextContent(
+      '找不到這一天的原始報告，沒辦法輸出'
+    )
   })
 })

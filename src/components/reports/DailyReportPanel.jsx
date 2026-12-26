@@ -4,6 +4,7 @@ import { resolveDailyAccuracyGate } from '../../lib/accuracyGateUi.js'
 import {
   isPrintableDailyReport,
   normalizeDailyPrintPayload,
+  selectUniqueRawExportReport,
   writeDailyPrintPayload,
 } from '../../lib/dailyPrintPayload.js'
 import { buildDailyEventCollections } from '../../lib/dailyAnalysisRuntime.js'
@@ -591,38 +592,39 @@ export function DailyReportPanel({
   // to reflect the rendered report so the gate banner + PDF block
   // match the archive being viewed instead of the panel head.
   const exportDailyReport = selectedRitualReport ?? panelDailyReport ?? effectiveDailyReport
-  // PD-80 P1: Pull the unsanitized report for PDF export so sold holdings stay in the report
-  // instead of being stripped by live `holdings`. Text filtering stays scoped to the report's
-  // own `changes` list. Screen display (`panelDailyReport`) and `insider-compressed` stay unchanged.
-  const rawExportDailyReport = useMemo(() => {
-    if (!exportDailyReport || typeof exportDailyReport !== 'object') return exportDailyReport
-    const targetId = exportDailyReport.id
-    const targetDate = normalizeArchiveDateKey(
-      exportDailyReport.marketDate || exportDailyReport.displayDate || exportDailyReport.date
-    )
-    const candidates = [
-      upgradeLegacyT1ReportContract(selectedRuntimeDailyReport),
-      ...resolvedAnalysisHistory,
-    ].filter((item) => item && typeof item === 'object')
-    let matched = targetId != null ? candidates.find((item) => item.id === targetId) || null : null
-    if (!matched && targetDate) {
-      const sameDate = candidates.filter(
-        (item) =>
-          normalizeArchiveDateKey(item.marketDate || item.displayDate || item.date) === targetDate
-      )
-      if (sameDate.length > 0) {
-        sameDate.sort((a, b) => compareDailyReportsByCanonicalPriority(a, b))
-        matched = sameDate[0]
-      }
+  // PD-80 P1 + M1: Pull the unique unsanitized raw report for the exact target date, id, stage,
+  // and version so sold holdings stay in the report and a different date is never substituted.
+  // Screen display (`panelDailyReport`) and `insider-compressed` stay unchanged.
+  const rawExportResolution = useMemo(() => {
+    if (!exportDailyReport || typeof exportDailyReport !== 'object') {
+      return { report: null, notFound: true }
     }
-    const source = upgradeLegacyT1ReportContract(matched || exportDailyReport)
-    if (!showHoldingsRows) return redactReportForAggregateOnly(source)
-    return sanitizeDailyReportForHoldings(
-      source,
-      Array.isArray(source?.changes) ? source.changes : [],
-      { allowUnknownWhenEmpty: true }
+    const rawHistory = Array.isArray(analysisHistory)
+      ? analysisHistory.filter((item) => item && typeof item === 'object')
+      : []
+    const baseHistory =
+      rawHistory.length > 0
+        ? rawHistory.map((item) => upgradeLegacyT1ReportContract(item))
+        : resolvedAnalysisHistory
+    const candidates = [upgradeLegacyT1ReportContract(dailyReport), ...baseHistory].filter(
+      (item) => item && typeof item === 'object'
     )
-  }, [exportDailyReport, resolvedAnalysisHistory, selectedRuntimeDailyReport, showHoldingsRows])
+    const selection = selectUniqueRawExportReport({
+      targetReport: exportDailyReport,
+      candidates,
+    })
+    if (selection.notFound || !selection.report) {
+      return { report: null, notFound: true }
+    }
+    const source = upgradeLegacyT1ReportContract(selection.report)
+    const filtered = !showHoldingsRows
+      ? redactReportForAggregateOnly(source)
+      : sanitizeDailyReportForHoldings(source, Array.isArray(source?.changes) ? source.changes : [], {
+          allowUnknownWhenEmpty: true,
+        })
+    return { report: filtered, notFound: false }
+  }, [analysisHistory, dailyReport, exportDailyReport, resolvedAnalysisHistory, showHoldingsRows])
+  const rawExportDailyReport = rawExportResolution.report
   const exportSurfaceTodayKey = String(
     (isFixedFormatDailyReport(exportDailyReport) && todayTradingDay) ||
       panelDailyReport?.marketDate ||
@@ -1113,7 +1115,12 @@ export function DailyReportPanel({
     if (benchmarkPending) return
     setPdfExportReason(null)
     setPdfBlockedUrl(null)
-    const reportForPdf = rawExportDailyReport || exportDailyReport
+    if (rawExportResolution.notFound || !rawExportDailyReport) {
+      setPdfExportStatus('error')
+      setPdfExportReason('source-report-not-found')
+      return
+    }
+    const reportForPdf = rawExportDailyReport
     const currentReturnUrl =
       typeof window !== 'undefined' &&
       window.location?.pathname &&

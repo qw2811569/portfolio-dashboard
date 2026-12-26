@@ -1526,10 +1526,99 @@ export function resolvePdfExportErrorMessage(reason) {
   if (reason === 'write-failed') {
     return '瀏覽器儲存寫入失敗（可能權限被擋）。請重新整理或改用一般視窗後重試。'
   }
+  if (reason === 'source-report-not-found') {
+    return '找不到這一天的原始報告，沒辦法輸出'
+  }
   if (reason === 'archive-context-not-synced') {
     return '歷史持倉快照尚未同步，暫不輸出 PDF。請切回今日報告再試。'
   }
   return '瀏覽器儲存空間暫時不可用，無法傳今日資料給列印頁。請按一次後重試。'
+}
+
+/**
+ * PD-80 M1: Select the unique raw report matching `targetReport` before exporting PDF.
+ * Always filters by calendar date first, then narrows by id, stage, version, and generatedAt.
+ * Returns `{ report: null, notFound: true }` when zero or multiple distinct candidates match,
+ * never substituting a report from a different date.
+ *
+ * @param {{ targetReport: any, candidates: any[] }} params
+ * @returns {{ report: any | null, notFound: boolean }}
+ */
+export function selectUniqueRawExportReport({ targetReport, candidates }) {
+  if (!targetReport || typeof targetReport !== 'object') {
+    return { report: null, notFound: true }
+  }
+  const targetDate = normalizeCutoffDateKey(
+    targetReport.marketDate || targetReport.displayDate || targetReport.date
+  )
+  if (!targetDate) return { report: null, notFound: true }
+
+  const seenFingerprints = new Set()
+  /** @type {any[]} */
+  const uniqueCandidates = []
+  for (const item of safeArray(candidates)) {
+    if (!item || typeof item !== 'object') continue
+    const itemDate = normalizeCutoffDateKey(item.marketDate || item.displayDate || item.date)
+    if (!itemDate || itemDate !== targetDate) continue
+    const fingerprint = [
+      itemDate,
+      String(item.id ?? '').trim(),
+      String(item.analysisStage ?? '').trim(),
+      isFiniteNumber(item.analysisVersion) ? String(item.analysisVersion) : '',
+      String(item.generatedAt ?? '').trim(),
+      String(item.reportFormat ?? '').trim(),
+      String(item.summary ?? '').trim(),
+      String(item.plainText ?? '').trim(),
+      String(Array.isArray(item.changes) ? item.changes.length : -1),
+    ].join('|')
+    if (seenFingerprints.has(fingerprint)) continue
+    seenFingerprints.add(fingerprint)
+    uniqueCandidates.push(item)
+  }
+
+  if (uniqueCandidates.length === 0) return { report: null, notFound: true }
+
+  let pool = uniqueCandidates
+  const targetId = targetReport.id != null ? String(targetReport.id).trim() : ''
+  if (targetId) {
+    pool = pool.filter((item) => String(item.id ?? '').trim() === targetId)
+    if (pool.length === 0) return { report: null, notFound: true }
+  }
+
+  const targetStage = String(targetReport.analysisStage ?? '').trim()
+  if (targetStage) {
+    pool = pool.filter((item) => String(item.analysisStage ?? '').trim() === targetStage)
+    if (pool.length === 0) return { report: null, notFound: true }
+  }
+
+  if (pool.length > 1 && isFiniteNumber(targetReport.analysisVersion)) {
+    const distinctVersions = new Set(
+      pool
+        .filter((item) => isFiniteNumber(item.analysisVersion))
+        .map((item) => Number(item.analysisVersion))
+    )
+    if (distinctVersions.size > 1) {
+      const targetVersion = Number(targetReport.analysisVersion)
+      const byVersion = pool.filter(
+        (item) =>
+          isFiniteNumber(item.analysisVersion) && Number(item.analysisVersion) === targetVersion
+      )
+      if (byVersion.length > 0) pool = byVersion
+    }
+  }
+
+  if (pool.length > 1) {
+    const targetGeneratedAt = String(targetReport.generatedAt ?? '').trim()
+    if (targetGeneratedAt) {
+      const byGeneratedAt = pool.filter(
+        (item) => String(item.generatedAt ?? '').trim() === targetGeneratedAt
+      )
+      if (byGeneratedAt.length > 0) pool = byGeneratedAt
+    }
+  }
+
+  if (pool.length !== 1) return { report: null, notFound: true }
+  return { report: pool[0], notFound: false }
 }
 
 /**

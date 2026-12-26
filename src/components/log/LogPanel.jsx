@@ -158,6 +158,7 @@ function formatTime(value = '') {
 export function resolveDisplayedTradeTime(trade = {}) {
   const formatted = formatTime(trade?.time || '')
   if (!formatted) return ''
+  if (trade?.timeSource === 'explicit') return formatted
   const loggedAtRaw = String(trade?.loggedAt || '').trim()
   if (!loggedAtRaw) return ''
   const loggedAtDate = new Date(loggedAtRaw)

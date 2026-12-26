@@ -368,7 +368,7 @@ export function isTimeOnlyCell(value) {
 function normalizeTradeTime(value) {
   const raw = String(value || '').trim()
   if (!raw) return ''
-  return parseTradeClockTime(raw) || raw
+  return parseTradeClockTime(raw)
 }
 
 // The kinds of an ordinary trade a broker prints in front of the verb. 融券 and 借券 are left out on
@@ -927,11 +927,13 @@ export function buildTradeLogEntries({
   const loggedAt = now.toISOString()
 
   return trades.map((trade, index) => {
+    const parsedTime = normalizeTradeTime(trade.time)
     const entry = {
       id: Number(`${now.getTime()}${index}`),
       loggedAt,
       date: normalizeTradeDate(trade.date || tradeDate, tradeDate),
-      time: normalizeTradeTime(trade.time),
+      time: parsedTime,
+      ...(parsedTime ? { timeSource: 'explicit' } : {}),
       action: normalizeTradeAction(trade.action),
       code: String(trade.code || '').trim(),
       name: String(trade.name || '').trim(),

@@ -16,6 +16,8 @@ import {
   summarizeTradeBatch,
 } from '../../src/lib/tradeParseUtils.js'
 import { parseTradesFromText } from '../../src/lib/tradeParser.js'
+import { tradeKey } from '../../src/lib/portfolioListsMerge.js'
+import { tradeDuplicateKey } from '../../src/lib/tradeRowCheck.js'
 
 describe('lib/tradeParseUtils', () => {
   it('resolves one canonical source row id from explicit ids or source-index fallback', () => {
@@ -485,6 +487,32 @@ describe('lib/tradeParseUtils', () => {
     })
     expect(entries[0].time).toBe('13:30')
     expect(entries[0].time).not.toMatch(/上午|下午/)
+  })
+
+  it('m02: marks timeSource=explicit only for valid explicit clock times without changing identity keys', () => {
+    const entries = buildTradeLogEntries({
+      parsed: {
+        trades: [
+          { action: '買進', code: '2330', name: '台積電', qty: 1000, price: 950, time: '14:08' },
+          { action: '買進', code: '2317', name: '鴻海', qty: 1000, price: 180, time: '' },
+          { action: '買進', code: '2454', name: '聯發科', qty: 1000, price: 1200, time: 'not-a-time' },
+        ],
+      },
+      tradeDate: '2026/12/26',
+      now: new Date('2026-12-26T06:08:00.000Z'), // 14:08 Taipei (same minute!)
+    })
+
+    expect(entries[0].time).toBe('14:08')
+    expect(entries[0].timeSource).toBe('explicit')
+    const withoutSource = { ...entries[0] }
+    delete withoutSource.timeSource
+    expect(tradeKey(entries[0])).toBe(tradeKey(withoutSource))
+    expect(tradeDuplicateKey(entries[0])).toBe(tradeDuplicateKey(withoutSource))
+
+    expect(entries[1].time).toBe('')
+    expect(entries[1]).not.toHaveProperty('timeSource')
+    expect(entries[2].time).toBe('')
+    expect(entries[2]).not.toHaveProperty('timeSource')
   })
 
   it('PD-83: preserves financing tag (融資/融券) in buildTradeLogEntries', () => {

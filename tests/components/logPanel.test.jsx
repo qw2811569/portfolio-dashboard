@@ -2069,4 +2069,35 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
       })
     })
   })
+
+  it('m02: shows explicit same-minute trade time when timeSource=explicit, while legacy same-minute row stays hidden', () => {
+    const explicitRow = buildTradeLogEntry({
+      id: 'm02-explicit',
+      action: 'BUY',
+      code: '2330',
+      name: '顯式同分成交',
+      date: '2026/12/26',
+      time: '14:08',
+      timeSource: 'explicit',
+      loggedAt: '2026-12-26T06:08:00.000Z', // 14:08 Taipei
+    })
+    const legacyRow = buildTradeLogEntry({
+      id: 'm02-legacy',
+      action: 'BUY',
+      code: '2317',
+      name: '舊版同分推測',
+      date: '2026/12/26',
+      time: '14:08',
+      loggedAt: '2026-12-26T06:08:00.000Z', // 14:08 Taipei
+    })
+
+    render(<LogPanel tradeLog={[explicitRow, legacyRow]} portfolioId="" />)
+    const list = screen.getByTestId('trade-log-list')
+
+    fireEvent.click(within(list).getByText('顯式同分成交').closest('button'))
+    expect(screen.getByTestId('trade-log-detail')).toHaveTextContent('12/26 · 14:08')
+
+    fireEvent.click(within(list).getByText('舊版同分推測').closest('button'))
+    expect(screen.getByTestId('trade-log-detail')).toHaveTextContent('12/26 · 沒寫成交時間')
+  })
 })

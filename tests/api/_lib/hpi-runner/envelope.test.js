@@ -307,10 +307,11 @@ describe('hpi-runner/envelope · composition reproduces the golden bytes', () =>
       message: expect.stringContaining('TWTAUU'),
     })
 
-    const unavailableList = depsFor(link.envelope)
-    unavailableList.certificateFor = async () => ({
+    const nonFailFastIncomplete = depsFor(link.envelope)
+    nonFailFastIncomplete.certificateFor = async (input) => ({
+      status: 'incomplete',
       certificate: {
-        ...link.envelope.coverageCertificates[0],
+        ...link.envelope.coverageCertificates.find((row) => row.code === input.code),
         status: 'incomplete',
         sources: [],
       },
@@ -326,18 +327,16 @@ describe('hpi-runner/envelope · composition reproduces the golden bytes', () =>
         },
       ],
     })
-    await expect(
-      composeEnvelope({
-        pid: 'golden',
-        observationDate: '2026-06-02',
-        predecessorRecord: seed.expectedRecord,
-        deps: unavailableList,
-        signal: new AbortController().signal,
-      })
-    ).rejects.toMatchObject({
-      code: 'ENVELOPE_SOURCE_UNAVAILABLE',
-      constructor: EnvelopeSourceUnavailable,
+    const incompleteEnvelope = await composeEnvelope({
+      pid: 'golden',
+      observationDate: '2026-06-02',
+      predecessorRecord: seed.expectedRecord,
+      deps: nonFailFastIncomplete,
+      signal: new AbortController().signal,
     })
+    const incompleteRecord = build(incompleteEnvelope)
+    expect(incompleteRecord.kind).toBe('rejected')
+    expect(incompleteRecord.payload.reason).toBe('corporate_action_uncertified')
 
     const contentIncomplete = depsFor(link.envelope)
     contentIncomplete.certificateFor = async (input) => ({

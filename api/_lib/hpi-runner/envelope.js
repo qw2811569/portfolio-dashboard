@@ -168,10 +168,7 @@ export async function composeEnvelope({ pid, observationDate, predecessorRecord,
       { signal }
     )
     if (!result) continue
-    if (
-      result.status === 'unavailable' ||
-      (Array.isArray(result.unavailableSources) && result.unavailableSources.length > 0)
-    ) {
+    if (result.status === 'unavailable') {
       const first = result.unavailableSources?.[0]
       throw new EnvelopeSourceUnavailable(
         first

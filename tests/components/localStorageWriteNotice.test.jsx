@@ -112,4 +112,62 @@ describe('N14 LocalStorageWriteNotice', () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it('tracks failures per key: B recovering keeps A warning; dismissing silences A repeat but new C re-alerts', () => {
+    render(h(LocalStorageWriteNotice))
+    const quotaErr = new Error('Storage full')
+    quotaErr.name = 'QuotaExceededError'
+
+    // A and B fail; B succeeds -> notice must stay up because A is still unsaved.
+    act(() => {
+      reportLocalStorageWriteFailure({ key: 'pf-me-key-a', error: quotaErr })
+      reportLocalStorageWriteFailure({ key: 'pf-me-key-b', error: new Error('SecurityError') })
+    })
+    expect(screen.getByTestId('local-storage-write-notice').textContent).toContain('儲存空間已滿')
+
+    act(() => {
+      clearLocalStorageWriteFailure('pf-me-key-b')
+    })
+    expect(screen.getByTestId('local-storage-write-notice').textContent).toContain('儲存空間已滿')
+
+    // A also succeeds -> notice disappears.
+    act(() => {
+      clearLocalStorageWriteFailure('pf-me-key-a')
+    })
+    expect(screen.queryByTestId('local-storage-write-notice')).toBeNull()
+
+    // Non-quota remains accurate when a quota-failed key clears first.
+    act(() => {
+      reportLocalStorageWriteFailure({ key: 'pf-me-key-q', error: quotaErr })
+      reportLocalStorageWriteFailure({ key: 'pf-me-key-s', error: new Error('SecurityError') })
+    })
+    expect(screen.getByTestId('local-storage-write-notice').textContent).toContain('儲存空間已滿')
+    act(() => {
+      clearLocalStorageWriteFailure('pf-me-key-q')
+    })
+    expect(screen.getByTestId('local-storage-write-notice').textContent).toContain(
+      '無法寫入這台的瀏覽器儲存空間'
+    )
+    act(() => {
+      clearLocalStorageWriteFailure('pf-me-key-s')
+    })
+    expect(screen.queryByTestId('local-storage-write-notice')).toBeNull()
+
+    // Dismissing silences repeat failure on A, but a new failing key C re-opens.
+    act(() => {
+      reportLocalStorageWriteFailure({ key: 'pf-me-key-a', error: quotaErr })
+    })
+    fireEvent.click(screen.getByTestId('local-storage-write-notice-dismiss'))
+    expect(screen.queryByTestId('local-storage-write-notice')).toBeNull()
+
+    act(() => {
+      reportLocalStorageWriteFailure({ key: 'pf-me-key-a', error: quotaErr })
+    })
+    expect(screen.queryByTestId('local-storage-write-notice')).toBeNull()
+
+    act(() => {
+      reportLocalStorageWriteFailure({ key: 'pf-me-key-c', error: quotaErr })
+    })
+    expect(screen.getByTestId('local-storage-write-notice').textContent).toContain('儲存空間已滿')
+  })
 })

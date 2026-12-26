@@ -104,6 +104,7 @@ async function loadStores() {
     'api/_lib/telemetry-store.js': await import('../api/_lib/telemetry-store.js'),
     'api/_lib/analyst-reports-store.js': await import('../api/_lib/analyst-reports-store.js'),
     'api/_lib/daily-events-store.js': await import('../api/_lib/daily-events-store.js'),
+    'api/_lib/ex-rights-store.js': await import('../api/_lib/ex-rights-store.js'),
     'api/_lib/morning-note-snapshot-store.js':
       await import('../api/_lib/morning-note-snapshot-store.js'),
     'api/_lib/news-feed-store.js': await import('../api/_lib/news-feed-store.js'),

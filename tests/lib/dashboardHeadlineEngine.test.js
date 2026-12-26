@@ -208,13 +208,83 @@ describe('dashboardHeadlineEngine', () => {
     ])
   })
 
-  it('the no-claim path shows no comparison basis', () => {
+  it('the no-claim path still produces the comparison basis without a dated claim', () => {
     const result = buildDashboardHeroHeadline({
       holdings: [{ code: '3017', name: '奇鋐', todayPnl: 1200 }],
       holdingsPriceIndex: buildHpi({ portfolio: 1.5, benchmark: 0.5 }),
     })
     expect(result.hasUsableDailyEvidence).toBe(false)
-    expect(result.hpiComparison).toBeUndefined()
+    expect(result.claimDay).toBeNull()
+    expect(result.headline).toMatch(/大盤/)
+    expect(result.hpiComparison.latestDate).toBe('2026-05-12')
+  })
+
+  it.each([
+    [
+      'alignedDayCount 0',
+      buildHpi({
+        portfolio: 1.5,
+        benchmark: 0.5,
+        index: { observationDate: '2026-05-12', previousDate: '2026-05-11', alignedDayCount: 0 },
+        vsBenchmark: { status: 'unavailable', reason: 'insufficient_history' },
+      }),
+      '已累積 0 天，要 21 天',
+    ],
+    [
+      'alignedDayCount 20',
+      buildHpi({
+        portfolio: 1.5,
+        benchmark: 0.5,
+        index: { observationDate: '2026-05-12', previousDate: '2026-05-11', alignedDayCount: 20 },
+        vsBenchmark: { status: 'unavailable', reason: 'benchmark_missing' },
+      }),
+      '已累積 20 天，要 21 天',
+    ],
+    [
+      'alignedDayCount omitted',
+      buildHpi({
+        portfolio: 1.5,
+        benchmark: 0.5,
+        vsBenchmark: { status: 'unavailable', reason: 'insufficient_history' },
+      }),
+      '目前沒有可核對的持股價格與大盤（0050）比較。',
+    ],
+    [
+      'alignedDayCount null',
+      buildHpi({
+        portfolio: 1.5,
+        benchmark: 0.5,
+        index: { observationDate: '2026-05-12', previousDate: '2026-05-11', alignedDayCount: null },
+        vsBenchmark: { status: 'unavailable', reason: 'insufficient_history' },
+      }),
+      '目前沒有可核對的持股價格與大盤（0050）比較。',
+    ],
+    [
+      'alignedDayCount 21 while unavailable',
+      buildHpi({
+        portfolio: 1.5,
+        benchmark: 0.5,
+        index: { observationDate: '2026-05-12', previousDate: '2026-05-11', alignedDayCount: 21 },
+        vsBenchmark: { status: 'unavailable', reason: 'period_mismatch' },
+      }),
+      '目前沒有可核對的持股價格與大盤（0050）比較。',
+    ],
+    [
+      'payload unavailable with alignedDayCount',
+      buildHpi({
+        portfolio: 1.5,
+        benchmark: 0.5,
+        status: 'unavailable',
+        index: { observationDate: '2026-05-12', previousDate: '2026-05-11', alignedDayCount: 6 },
+        vsBenchmark: { status: 'unavailable', reason: 'insufficient_history' },
+      }),
+      '目前沒有可核對的持股價格與大盤（0050）比較。',
+    ],
+  ])('conservative subheadline/subcopy for %s', (_label, holdingsPriceIndex, expected) => {
+    const result = buildDashboardHeroHeadline({ holdingsPriceIndex })
+    expect(result.headline).toBe('今天先不跟大盤比')
+    expect(result.subheadline).toBe(expected)
+    expect(result.subcopy).toBe(expected)
   })
 
   // expected pairs are written out from DASHBOARD 契約 5's table, not read from the source
@@ -387,7 +457,8 @@ describe('dashboardHeadlineEngine', () => {
 
     expect(result.validationStatus).toBe('none')
     expect(result.hasUsableDailyEvidence).toBe(false)
-    expect(result.headline).toContain('不把未完成分析當結論')
+    expect(result.headline).toMatch(/大盤/)
+    expect(result.hpiComparison?.latestDate).toBe('2026-05-12')
     expect(result.subcopy).toContain('今天沒有可引用的前幾日判斷')
     expect(result.subcopy).toContain('台積電')
     // R3 (Codex-as-Qwen substitute R2 · 2026-05-24): with only 2 distinct

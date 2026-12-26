@@ -197,6 +197,7 @@ function hpi({
   benchmark = 0.4,
   status = 'ready',
   vsBenchmark = null,
+  index = null,
   disclosures = DISCLOSURE_TOKENS,
   excludedWarrantCount = 1,
   drawdown = { status: 'ready', reason: null },
@@ -209,7 +210,7 @@ function hpi({
       reason: null,
       basis: 'price-return',
       asOf: '2026-06-13',
-      index: { observationDate: '2026-06-13', previousDate: '2026-06-12' },
+      index: index ?? { observationDate: '2026-06-13', previousDate: '2026-06-12' },
       drawdown,
       vsBenchmark: vsBenchmark ?? {
         status: 'ready',
@@ -314,12 +315,107 @@ describe('Dashboard · DESIGN-LOCK · 契約 5 hero 相對判斷只吃 admitted 
     assertComparisonShown({ headline: /大盤/, subcopy: null })
   })
 
-  it('admitted、無 claim：通用無 claim 標題，沒有比較句、口徑行或揭露', () => {
+  it('admitted、無 claim：比較標題、口徑行、四揭露照印；不印 subcopy', () => {
     setGate()
     render(<DashboardPanel {...heroProps({ report: { aiInsight: '' }, dailyReport: null })} />)
-    assertNoComparison(null)
-    expect(screen.getByTestId('dashboard-headline').textContent).not.toMatch(/大盤/)
+    assertComparisonShown({ headline: /大盤/, subcopy: null })
+    expect(screen.getByTestId('dashboard-poster-hero').textContent).not.toContain('補原因')
   })
+
+  it('Q-T7: admitted 21 天、歷史只有固定格式報告：有比較大標、口徑行、四揭露；沒有「補原因」', () => {
+    setGate()
+    render(
+      <DashboardPanel
+        {...heroProps({
+          dailyReport: null,
+          analysisHistory: [
+            {
+              id: 'fixed-1',
+              date: '2026-06-13',
+              reportFormat: 'fixed',
+              analysisStatus: 'succeeded',
+              aiInsight: '',
+              fixedMarketNote: {
+                schemaVersion: 1,
+                kind: 'closing',
+                dataDate: '2026-06-13',
+                blocks: [],
+              },
+            },
+          ],
+        })}
+      />
+    )
+    assertComparisonShown({ headline: /大盤/, subcopy: null })
+    const heroText = screen.getByTestId('dashboard-poster-hero').textContent
+    expect(heroText).not.toContain('補原因')
+    expect(heroText).not.toContain('今日先看資料完整度')
+  })
+
+  it.each([
+    [
+      'Q-T6 alignedDayCount 20 (retail)',
+      'retail',
+      hpi({
+        index: {
+          observationDate: '2026-06-13',
+          previousDate: '2026-06-12',
+          alignedDayCount: 20,
+        },
+        vsBenchmark: { status: 'unavailable', reason: 'benchmark_missing' },
+      }),
+      '已累積 20 天，要 21 天',
+    ],
+    [
+      'alignedDayCount 6 (insider-compressed)',
+      'insider-compressed',
+      hpi({
+        index: {
+          observationDate: '2026-06-13',
+          previousDate: '2026-06-12',
+          alignedDayCount: 6,
+        },
+        vsBenchmark: { status: 'unavailable', reason: 'insufficient_history' },
+      }),
+      '已累積 6 天，要 21 天',
+    ],
+    [
+      'alignedDayCount omitted',
+      'retail',
+      hpi({
+        vsBenchmark: { status: 'unavailable', reason: 'insufficient_history' },
+      }),
+      '目前沒有可核對的持股價格與大盤（0050）比較。',
+    ],
+    [
+      'alignedDayCount 21 while unavailable',
+      'retail',
+      hpi({
+        index: {
+          observationDate: '2026-06-13',
+          previousDate: '2026-06-12',
+          alignedDayCount: 21,
+        },
+        vsBenchmark: { status: 'unavailable', reason: 'period_mismatch' },
+      }),
+      '目前沒有可核對的持股價格與大盤（0050）比較。',
+    ],
+    [
+      'hook loading',
+      'retail',
+      { status: 'loading', data: null, error: null },
+      '目前沒有可核對的持股價格與大盤（0050）比較。',
+    ],
+  ])(
+    'Q-T6: %s (%s) → 保守標題下方顯示正確說明且無口徑行／subcopy',
+    (_label, viewMode, state, expected) => {
+      setGate()
+      render(<DashboardPanel {...heroProps({ viewMode, holdingsPriceIndexState: state })} />)
+      assertNoComparison()
+      expect(screen.getByTestId('dashboard-hero-comparison-note')).toHaveTextContent(expected)
+      expect(screen.queryByTestId('dashboard-headline-subcopy')).toBeNull()
+    }
+  )
 
   it.each(['retail', 'insider-compressed'])(
     'D-13: gate 橫幅顯示中、%s：保留 price headline，FinMind gate 另行顯示',

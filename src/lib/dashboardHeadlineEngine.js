@@ -499,17 +499,34 @@ function buildSubcopy({
   return `今天沒有可引用的前幾日判斷。先把最強的 ${top} 和最弱的 ${weak} 各抓一組，晚上收盤分析補原因。`
 }
 
+const CONSERVATIVE_SUBCOPY_DEFAULT = '目前沒有可核對的持股價格與大盤（0050）比較。'
+const HPI_REQUIRED_DAYS = 21
+
+function resolveAlignedDayCount(holdingsPriceIndex) {
+  if (holdingsPriceIndex?.status !== 'ready' || holdingsPriceIndex?.data?.status !== 'ready') {
+    return null
+  }
+  const value = holdingsPriceIndex.data.index?.alignedDayCount
+  if (!Number.isInteger(value) || value < 0 || value > HPI_REQUIRED_DAYS) return null
+  return value
+}
+
 function buildConservativeHeadline({
   reason = 'pending',
   portfolioReturnPct = null,
   marketReturnPct = null,
   hasUsableDailyEvidence = false,
+  alignedDayCount = null,
 } = {}) {
+  const detail =
+    Number.isInteger(alignedDayCount) && alignedDayCount >= 0 && alignedDayCount < HPI_REQUIRED_DAYS
+      ? `已累積 ${alignedDayCount} 天，要 ${HPI_REQUIRED_DAYS} 天`
+      : CONSERVATIVE_SUBCOPY_DEFAULT
   return {
     headline: '今天先不跟大盤比',
     highlight: '先不跟大盤比',
-    subheadline: '目前沒有可核對的持股價格與大盤（0050）比較。',
-    subcopy: '目前沒有可核對的持股價格與大盤（0050）比較。',
+    subheadline: detail,
+    subcopy: detail,
     tone: 'neutral',
     state: reason,
     marketRegime: 'pending',
@@ -546,6 +563,7 @@ export function buildDashboardHeroHeadline({
       portfolioReturnPct,
       marketReturnPct,
       hasUsableDailyEvidence: Boolean(usableDailyReport),
+      alignedDayCount: resolveAlignedDayCount(holdingsPriceIndex),
     })
   }
 
@@ -582,23 +600,6 @@ export function buildDashboardHeroHeadline({
     relativeReturnPct,
     dayWord,
   })
-  if (!claim) {
-    return {
-      headline: '今日先看資料完整度。\n不把未完成分析當結論。',
-      highlight: '不把未完成分析當結論',
-      subcopy,
-      marketRegime,
-      portfolioRegime,
-      relativeRegime,
-      validationStatus,
-      marketReturnPct,
-      portfolioReturnPct,
-      relativeReturnPct,
-      hasUsableDailyEvidence: false,
-      evidenceRefs: [],
-    }
-  }
-
   const candidateKey = resolveCandidateKey({ marketRegime, portfolioRegime })
   const picked = pickStable(
     HEADLINE_CANDIDATES[candidateKey],
@@ -621,9 +622,10 @@ export function buildDashboardHeroHeadline({
     marketReturnPct,
     portfolioReturnPct,
     relativeReturnPct,
-    hasUsableDailyEvidence: true,
-    claimDay,
-    evidenceRefs: sourceDate ? [{ date: sourceDate, type: 'daily-report', label: claim }] : [],
+    hasUsableDailyEvidence: Boolean(claim),
+    claimDay: claim ? claimDay : null,
+    evidenceRefs:
+      claim && sourceDate ? [{ date: sourceDate, type: 'daily-report', label: claim }] : [],
     hpiComparison: comparison,
   }
 }

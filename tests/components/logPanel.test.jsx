@@ -1748,7 +1748,7 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
     expect(screen.getByTestId('trade-log-detail-financing-badge')).toHaveTextContent('融資')
   })
 
-  it('PD-83: owner me sums full tradeLog and shows auditOnlySellCount over >80 batches, while non-owner stays suppressed', async () => {
+  it('PD-83: owner me sums full tradeLog over >80 audit batches, while non-owner stays suppressed', async () => {
     const entries = Array.from({ length: 81 }, (_, index) =>
       buildAuditEntry(undefined, {
         ts: `2026-12-20T06:${String(index % 60).padStart(2, '0')}:00.000Z`,
@@ -1772,7 +1772,6 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
         summary: {
           portfolioId: 'me',
           count: 81,
-          auditOnlySellCount: 2,
           lastUpdatedAt: '2026-12-20T06:00:00.000Z',
         },
       }),
@@ -1789,8 +1788,6 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
       const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
       expect(realizedStat).toHaveTextContent('+$50,000')
     })
-    const ownerRealized = screen.getByText('累積實現損益').closest('.trade-log-stat')
-    expect(ownerRealized).toHaveTextContent('另有 2 筆只在後台紀錄，沒算進去')
     expect(screen.getByTestId('trade-log-degraded')).toHaveTextContent('只列最近 80 批')
 
     fetchSpy.mockResolvedValueOnce({
@@ -1831,9 +1828,6 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
           summary: {
             portfolioId: 'me',
             count: 1,
-            auditOnlySellStatus: 'ready',
-            auditOnlySellCount: 0,
-            auditOnlySellUnverifiableCount: 0,
             lastUpdatedAt: '2026-12-26T04:00:00.000Z',
           },
         }),
@@ -1954,127 +1948,59 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
     })
   })
 
-  describe('M05: audit-only sell unavailable and unverifiable copy', () => {
-    const syncedSell = () =>
-      buildTradeLogEntry({
-        id: 'm05-sell-1',
-        action: 'SELL',
-        code: '2330',
-        name: '台積電',
-        realized: 50000,
-        date: '2026/12/20',
-        time: '09:30',
-      })
-
-    it('shows unavailable copy when summary.auditOnlySellStatus is unavailable', async () => {
-      setPortfolioListsSyncState({
-        status: 'synced',
-        portfolioId: 'me',
-        hasLoadedOnce: true,
-        lastSyncedAt: Date.now(),
-      })
-      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          entries: [],
-          summary: {
-            portfolioId: 'me',
-            count: 0,
-            auditOnlySellStatus: 'unavailable',
-            lastUpdatedAt: '',
-          },
-        }),
-      })
-      render(<LogPanel tradeLog={[syncedSell()]} portfolioId="me" />)
-
-      await waitFor(() => {
-        const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
-        const syncStat = screen.getByText('後台同步').closest('.trade-log-stat')
-        expect(syncStat).toHaveTextContent('✓ 已同步')
-        expect(realizedStat).toHaveTextContent('+$50,000')
-        expect(realizedStat).toHaveTextContent('這次沒辦法跟後台紀錄核對')
-        expect(realizedStat).not.toHaveTextContent('後台紀錄這次讀不到')
-      })
+  it('PD-83: owner me shows existing unlisted audit notice when audit has an extra sell while keeping realized PnL from tradeLog unchanged', async () => {
+    const sellInLog = buildTradeLogEntry({
+      id: 'in-log-sell-1',
+      action: 'SELL',
+      code: '2330',
+      name: '台積電',
+      qty: 1000,
+      price: 950,
+      realized: 50000,
+      date: '2026/12/20',
+      time: '09:30',
+      timeSource: 'explicit',
+    })
+    const extraAuditSell = buildTradeLogEntry({
+      id: 'audit-extra-sell-2',
+      action: 'SELL',
+      code: '2317',
+      name: '鴻海',
+      qty: 1000,
+      price: 200,
+      realized: 99000,
+      date: '2026/12/21',
+      time: '10:00',
+    })
+    setPortfolioListsSyncState({
+      status: 'synced',
+      portfolioId: 'me',
+      hasLoadedOnce: true,
+      lastSyncedAt: Date.now(),
+    })
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        entries: [buildAuditEntry(sellInLog), buildAuditEntry(extraAuditSell)],
+        summary: {
+          portfolioId: 'me',
+          count: 2,
+          lastUpdatedAt: '2026-12-21T02:00:00.000Z',
+        },
+      }),
     })
 
-    it('shows unavailable copy when audit fetch fails (500)', async () => {
-      setPortfolioListsSyncState({
-        status: 'synced',
-        portfolioId: 'me',
-        hasLoadedOnce: true,
-        lastSyncedAt: Date.now(),
-      })
-      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
-        ok: false,
-        status: 500,
-        json: async () => ({ error: 'boom' }),
-      })
-      render(<LogPanel tradeLog={[syncedSell()]} portfolioId="me" />)
+    render(<LogPanel tradeLog={[sellInLog]} portfolioId="me" />)
 
-      await waitFor(() => {
-        const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
-        expect(realizedStat).toHaveTextContent('+$50,000')
-        expect(realizedStat).toHaveTextContent('後台紀錄這次讀不到，沒辦法核對')
-        expect(realizedStat).not.toHaveTextContent('這次沒辦法跟後台紀錄核對')
-      })
+    await waitFor(() => {
+      expect(screen.getByTestId('trade-log-unlisted-audit')).toHaveTextContent(
+        '後台另有 1 筆成交不在交易日誌裡，沒有列出，也沒算進累積損益。'
+      )
     })
-
-    it('shows unavailable copy when auditOnlySellCount is omitted on a ready owner response', async () => {
-      setPortfolioListsSyncState({
-        status: 'synced',
-        portfolioId: 'me',
-        hasLoadedOnce: true,
-        lastSyncedAt: Date.now(),
-      })
-      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          entries: [],
-          summary: { portfolioId: 'me', count: 0, lastUpdatedAt: '' },
-        }),
-      })
-      render(<LogPanel tradeLog={[syncedSell()]} portfolioId="me" />)
-
-      await waitFor(() => {
-        const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
-        const syncStat = screen.getByText('後台同步').closest('.trade-log-stat')
-        expect(syncStat).toHaveTextContent('✓ 已同步')
-        expect(realizedStat).toHaveTextContent('+$50,000')
-        expect(realizedStat).toHaveTextContent('這次沒辦法跟後台紀錄核對')
-        expect(realizedStat).not.toHaveTextContent('後台紀錄這次讀不到')
-      })
-    })
-
-    it('shows unverifiable count copy when auditOnlySellUnverifiableCount > 0', async () => {
-      setPortfolioListsSyncState({
-        status: 'synced',
-        portfolioId: 'me',
-        hasLoadedOnce: true,
-        lastSyncedAt: Date.now(),
-      })
-      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          entries: [],
-          summary: {
-            portfolioId: 'me',
-            count: 0,
-            auditOnlySellStatus: 'ready',
-            auditOnlySellCount: 1,
-            auditOnlySellUnverifiableCount: 3,
-            lastUpdatedAt: '',
-          },
-        }),
-      })
-      render(<LogPanel tradeLog={[syncedSell()]} portfolioId="me" />)
-
-      await waitFor(() => {
-        const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
-        expect(realizedStat).toHaveTextContent('+$50,000')
-        expect(realizedStat).toHaveTextContent('另有 1 筆只在後台紀錄，沒算進去')
-        expect(realizedStat).toHaveTextContent('另有 3 筆後台賣出核對不了')
-      })
-    })
+    const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
+    expect(realizedStat).toHaveAttribute('data-quality', 'ok')
+    expect(realizedStat).toHaveTextContent('+$50,000')
+    expect(realizedStat).not.toHaveTextContent('+$149,000')
   })
 
   it('m02: shows explicit same-minute trade time when timeSource=explicit, while legacy same-minute row stays hidden', () => {
@@ -2106,96 +2032,5 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
 
     fireEvent.click(within(list).getByText('舊版同分推測').closest('button'))
     expect(screen.getByTestId('trade-log-detail')).toHaveTextContent('12/26 · 沒寫成交時間')
-  })
-
-  it('O5: refetches audit after owner lists sync completes without showing stale pre-sync count or refetching repeatedly', async () => {
-    const { act } = await import('@testing-library/react')
-    const sellRow = buildTradeLogEntry({
-      id: 'o5-sell-1',
-      action: 'SELL',
-      code: '2330',
-      name: '台積電',
-      realized: 50000,
-      date: '2026/12/26',
-      time: '09:30',
-      timeSource: 'explicit',
-    })
-    let resolveSecondFetch
-    const secondFetchPromise = new Promise((resolve) => {
-      resolveSecondFetch = resolve
-    })
-    const fetchSpy = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          entries: [],
-          summary: {
-            portfolioId: 'me',
-            count: 0,
-            auditOnlySellStatus: 'ready',
-            auditOnlySellCount: 1,
-            auditOnlySellUnverifiableCount: 0,
-            lastUpdatedAt: '',
-          },
-        }),
-      })
-      .mockImplementationOnce(() => secondFetchPromise)
-
-    setPortfolioListsSyncState({
-      status: 'loading',
-      portfolioId: 'me',
-      lastSyncedAt: null,
-    })
-
-    const view = render(<LogPanel tradeLog={[sellRow]} portfolioId="me" />)
-    await waitFor(() => {
-      expect(fetchSpy).toHaveBeenCalledTimes(1)
-    })
-
-    act(() => {
-      setPortfolioListsSyncState({
-        status: 'synced',
-        portfolioId: 'me',
-        hasLoadedOnce: true,
-        lastSyncedAt: 1766700001000,
-      })
-    })
-
-    await waitFor(() => {
-      expect(fetchSpy).toHaveBeenCalledTimes(2)
-    })
-    // While the post-sync refetch is in flight, show the total without the stale pre-sync count.
-    const inflightStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
-    expect(inflightStat).toHaveTextContent('+$50,000')
-    expect(inflightStat).not.toHaveTextContent('另有 1 筆只在後台紀錄，沒算進去')
-
-    await act(async () => {
-      resolveSecondFetch({
-        ok: true,
-        json: async () => ({
-          entries: [],
-          summary: {
-            portfolioId: 'me',
-            count: 0,
-            auditOnlySellStatus: 'ready',
-            auditOnlySellCount: 0,
-            auditOnlySellUnverifiableCount: 0,
-            lastUpdatedAt: '',
-          },
-        }),
-      })
-      await Promise.resolve()
-    })
-
-    await waitFor(() => {
-      const doneStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
-      expect(doneStat).toHaveTextContent('+$50,000')
-      expect(doneStat).not.toHaveTextContent('另有 1 筆只在後台紀錄，沒算進去')
-    })
-
-    // Rerendering with no new lastSyncedAt must not trigger another fetch.
-    view.rerender(<LogPanel tradeLog={[sellRow]} portfolioId="me" />)
-    expect(fetchSpy).toHaveBeenCalledTimes(2)
   })
 })

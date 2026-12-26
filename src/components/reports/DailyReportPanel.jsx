@@ -4,13 +4,15 @@ import { resolveDailyAccuracyGate } from '../../lib/accuracyGateUi.js'
 import {
   isPrintableDailyReport,
   normalizeDailyPrintPayload,
-  selectUniqueRawExportReport,
   writeDailyPrintPayload,
 } from '../../lib/dailyPrintPayload.js'
 import { buildDailyEventCollections } from '../../lib/dailyAnalysisRuntime.js'
 import { isClosedEvent, toSlashDate } from '../../lib/eventUtils.js'
 import { pfKey, readStorageValue } from '../../lib/portfolioUtils.js'
-import { normalizeAnalysisHistoryEntries } from '../../lib/reportUtils.js'
+import {
+  normalizeAnalysisHistoryEntries,
+  normalizeDailyReportEntry,
+} from '../../lib/reportUtils.js'
 import { isReadableAuthSessionAvailable } from '../../lib/authSession.js'
 import {
   redactMorningNoteForAggregateOnly,
@@ -20,11 +22,11 @@ import { getViewModeComplianceMessage, isViewModeEnabled } from '../../lib/viewM
 import { composeDailyReportRitual } from '../../lib/dailyReportComposer.js'
 import {
   DAILY_REPORT_USABLE_TIER,
-  compareDailyReportsByCanonicalPriority,
   getReportUsableTier,
   isDiagnosticDailyReport,
   isFullUsableDailyReport,
   isExportableDailyReport,
+  resolveReportSource,
 } from '../../lib/dailyReportContract.js'
 import {
   resolveOutdatedReportDay,
@@ -465,9 +467,14 @@ export function DailyReportPanel({
     today: toSlashDate(),
   }).needsReview
   const hasPendingReview = Array.isArray(liveNeedsReview) && liveNeedsReview.length > 0
-  const resolvedAnalysisHistory = useMemo(() => {
+  const resolvedHistoryState = useMemo(() => {
+    const sourceMap = new Map()
     const normalized = Array.isArray(analysisHistory)
-      ? normalizeAnalysisHistoryEntries(analysisHistory)
+      ? normalizeAnalysisHistoryEntries(analysisHistory, {
+          onNormalized: (norm, raw) => {
+            if (norm && typeof norm === 'object') sourceMap.set(norm, raw)
+          },
+        })
       : []
     const base =
       normalized.length > 0
@@ -475,16 +482,50 @@ export function DailyReportPanel({
         : effectiveDailyReport
           ? resolvePersistedAnalysisHistory(portfolioId)
           : normalized
-    return showHoldingsRows ? base : base.map(redactReportForAggregateOnly)
+    if (normalized.length === 0) {
+      base.forEach((entry) => {
+        if (entry && typeof entry === 'object') sourceMap.set(entry, entry)
+      })
+    }
+    if (showHoldingsRows) return { history: base, sourceMap }
+    const redacted = base.map((item) => {
+      const next = redactReportForAggregateOnly(item)
+      if (next && typeof next === 'object') {
+        sourceMap.set(next, sourceMap.get(item) ?? item)
+      }
+      return next
+    })
+    return { history: redacted, sourceMap }
   }, [analysisHistory, effectiveDailyReport, portfolioId, showHoldingsRows])
-  const selectedRuntimeDailyReport = useMemo(
-    () =>
+  const resolvedAnalysisHistory = resolvedHistoryState.history
+  const runtimeDailyState = useMemo(() => {
+    const localMap = new Map(resolvedHistoryState.sourceMap)
+    if (effectiveDailyReport && typeof effectiveDailyReport === 'object') {
+      localMap.set(effectiveDailyReport, dailyReport)
+    }
+    if (dailyReport && typeof dailyReport === 'object') {
+      localMap.set(dailyReport, dailyReport)
+    }
+    const trackNormalize = (entry) => {
+      const normalized = normalizeDailyReportEntry(entry)
+      if (normalized && typeof normalized === 'object') {
+        localMap.set(normalized, resolveReportSource(entry, localMap) ?? entry)
+      }
+      return normalized
+    }
+    const selected =
       resolveRuntimeDailyReport({
         dailyReport: effectiveDailyReport,
         history: resolvedAnalysisHistory,
-      }) || effectiveDailyReport,
-    [effectiveDailyReport, resolvedAnalysisHistory]
-  )
+        normalizeDailyReportEntry: trackNormalize,
+      }) || effectiveDailyReport
+    const rawSource =
+      selected && typeof selected === 'object'
+        ? (resolveReportSource(selected, localMap) ?? null)
+        : null
+    return { report: selected, rawSource }
+  }, [dailyReport, effectiveDailyReport, resolvedAnalysisHistory, resolvedHistoryState.sourceMap])
+  const selectedRuntimeDailyReport = runtimeDailyState.report
   const panelDailyReport = useMemo(() => {
     const sanitized = sanitizeDailyReportForHoldings(
       upgradeLegacyT1ReportContract(selectedRuntimeDailyReport),
@@ -592,31 +633,37 @@ export function DailyReportPanel({
   // to reflect the rendered report so the gate banner + PDF block
   // match the archive being viewed instead of the panel head.
   const exportDailyReport = selectedRitualReport ?? panelDailyReport ?? effectiveDailyReport
-  // PD-80 P1 + M1: Pull the unique unsanitized raw report for the exact target date, id, stage,
-  // and version so sold holdings stay in the report and a different date is never substituted.
-  // Screen display (`panelDailyReport`) and `insider-compressed` stay unchanged.
+  // PD-80 P1 + M1/O5: Export directly from the unsanitized raw source object recorded when the
+  // displayed report was built — never search candidate arrays by metadata fields.
   const rawExportResolution = useMemo(() => {
     if (!exportDailyReport || typeof exportDailyReport !== 'object') {
       return { report: null, notFound: true }
     }
-    const rawHistory = Array.isArray(analysisHistory)
-      ? analysisHistory.filter((item) => item && typeof item === 'object')
-      : []
-    const baseHistory =
-      rawHistory.length > 0
-        ? rawHistory.map((item) => upgradeLegacyT1ReportContract(item))
-        : resolvedAnalysisHistory
-    const candidates = [upgradeLegacyT1ReportContract(dailyReport), ...baseHistory].filter(
-      (item) => item && typeof item === 'object'
-    )
-    const selection = selectUniqueRawExportReport({
-      targetReport: exportDailyReport,
-      candidates,
-    })
-    if (selection.notFound || !selection.report) {
+    const toDateKey = (r) =>
+      String(r?.marketDate || r?.displayDate || r?.date || '')
+        .trim()
+        .replace(/-/g, '/')
+        .slice(0, 10)
+    const exportDate = toDateKey(exportDailyReport)
+    if (!exportDate) return { report: null, notFound: true }
+
+    const sourceKey = dailyRitual.sourceReport ?? exportDailyReport
+    let rawSource = null
+    if (sourceKey === panelDailyReport) {
+      rawSource = runtimeDailyState.rawSource
+    } else if (resolvedHistoryState.sourceMap.has(sourceKey)) {
+      rawSource = resolvedHistoryState.sourceMap.get(sourceKey)
+    } else if (sourceKey === effectiveDailyReport || sourceKey === dailyReport) {
+      rawSource = dailyReport
+    }
+    if (!rawSource || typeof rawSource !== 'object') {
       return { report: null, notFound: true }
     }
-    const source = upgradeLegacyT1ReportContract(selection.report)
+    const rawDate = toDateKey(rawSource)
+    if (!rawDate || rawDate !== exportDate) {
+      return { report: null, notFound: true }
+    }
+    const source = upgradeLegacyT1ReportContract(rawSource)
     const filtered = !showHoldingsRows
       ? redactReportForAggregateOnly(source)
       : sanitizeDailyReportForHoldings(
@@ -627,7 +674,16 @@ export function DailyReportPanel({
           }
         )
     return { report: filtered, notFound: false }
-  }, [analysisHistory, dailyReport, exportDailyReport, resolvedAnalysisHistory, showHoldingsRows])
+  }, [
+    dailyReport,
+    dailyRitual.sourceReport,
+    effectiveDailyReport,
+    exportDailyReport,
+    panelDailyReport,
+    resolvedHistoryState.sourceMap,
+    runtimeDailyState.rawSource,
+    showHoldingsRows,
+  ])
   const rawExportDailyReport = rawExportResolution.report
   const exportSurfaceTodayKey = String(
     (isFixedFormatDailyReport(exportDailyReport) && todayTradingDay) ||

@@ -340,16 +340,35 @@ export function isExportableDailyReport(report) {
   return tier === DAILY_REPORT_USABLE_TIER.FULL || tier === DAILY_REPORT_USABLE_TIER.SUMMARY
 }
 
+const RAW_REPORT_PARENT = new WeakMap()
+
+/**
+ * Resolve the original source report object by following provenance links recorded when
+ * `withDailyReportUsability` wraps a candidate report. Stops at the first match in `sourceMap`.
+ */
+export function resolveReportSource(report, sourceMap) {
+  let current = report
+  const visited = new Set()
+  while (current && typeof current === 'object' && !visited.has(current)) {
+    visited.add(current)
+    if (sourceMap && sourceMap.has(current)) return sourceMap.get(current)
+    current = RAW_REPORT_PARENT.get(current) || null
+  }
+  return null
+}
+
 export function withDailyReportUsability(report) {
   const record = asRecord(report)
   if (!record) return report
   const usableTier = getReportUsableTier(record)
-  return {
+  const wrapped = {
     ...record,
     usableTier,
     usable: usableTier !== DAILY_REPORT_USABLE_TIER.UNUSABLE,
     canonical: usableTier === DAILY_REPORT_USABLE_TIER.FULL,
   }
+  RAW_REPORT_PARENT.set(wrapped, record)
+  return wrapped
 }
 
 function normalizeDateKey(value) {

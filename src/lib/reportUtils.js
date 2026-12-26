@@ -458,13 +458,17 @@ export function normalizeDailyReportEntry(value) {
   })
 }
 
-export function normalizeAnalysisHistoryEntries(entries) {
+export function normalizeAnalysisHistoryEntries(entries, { onNormalized } = {}) {
   if (!Array.isArray(entries)) return []
   const byKey = new Map()
   const newestById = new Map()
   const normalizedEntries = entries
     .filter((entry) => entry && typeof entry === 'object')
-    .map((entry) => normalizeDailyReportEntry(entry))
+    .map((entry) => {
+      const normalized = normalizeDailyReportEntry(entry)
+      if (typeof onNormalized === 'function') onNormalized(normalized, entry)
+      return normalized
+    })
   normalizedEntries.forEach((entry) => {
     const id = String(entry?.id ?? '').trim()
     if (!id) return

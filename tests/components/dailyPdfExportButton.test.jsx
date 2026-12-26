@@ -6,10 +6,7 @@ import { DailyReportPanel } from '../../src/components/reports/DailyReportPanel.
 import { DailyReadyState } from '../../src/components/reports/DailyReadyState.jsx'
 import { DailyReportEvidenceSections } from '../../src/components/reports/DailyReportEvidenceSections.jsx'
 import { FixedClosingReportView } from '../../src/components/reports/FixedClosingReportView.jsx'
-import {
-  PRINT_PAYLOAD_KEY_PREFIX,
-  selectUniqueRawExportReport,
-} from '../../src/lib/dailyPrintPayload.js'
+import { PRINT_PAYLOAD_KEY_PREFIX } from '../../src/lib/dailyPrintPayload.js'
 import { HPI_DISCLOSURE_ORDER } from '../../src/lib/holdingsPriceIndexDisclosures.js'
 
 const baseProps = {
@@ -1310,221 +1307,225 @@ describe('PD-80 TDD · P-T1, P-T2, P-T5, P-T6, sync open & preview parity', () =
     p4.unmount()
   })
 
-  it('M1: same id on different dates selects the exact target date only and never substitutes another date', () => {
+  it('M1/O5: exports the exact raw source behind the displayed report even when metadata matches (both orders, with/without id, today/archive, normal/compressed, sold holdings, version 0)', () => {
+    const makeAiReport = (overrides = {}) =>
+      buildReport({
+        id: 'shared-m1-id',
+        date: '2026/12/21',
+        marketDate: '2026-12-21',
+        displayDate: '2026/12/21',
+        time: '22:55',
+        analysisStage: 't1-confirmed',
+        analysisStageLabel: '資料確認版',
+        analysisVersion: 1,
+        generatedAt: '2026-12-21T22:55:00+08:00',
+        summary: '相同摘要',
+        plainText: '相同純文字',
+        aiInsight: 'FIRST AI INSIGHT',
+        stockBreakdownRows: [
+          { code: '9901', name: '甲股', signal: '順風 · 加碼有理', rowKind: 'ai', aiStatus: 'ok' },
+          { code: '9902', name: '乙股', signal: '逆風 · 留意停損', rowKind: 'ai', aiStatus: 'ok' },
+        ],
+        changes: [
+          {
+            code: '9901',
+            name: '甲股',
+            qty: 1000,
+            price: 100,
+            close: 100,
+            changePct: 2,
+            todayPnl: 2000,
+            type: '股票',
+          },
+          {
+            code: '9902',
+            name: '乙股',
+            qty: 1000,
+            price: 100,
+            close: 100,
+            changePct: 1,
+            todayPnl: 1000,
+            type: '股票',
+          },
+        ],
+        ...overrides,
+      })
+
+    // (a) Same metadata (date, id, stage, version, generatedAt, summary, plainText),
+    // differing ONLY in aiInsight: exports the exact raw source behind the displayed report
+    // in both candidate orders, with or without id, while keeping sold holding 9901 (P1).
+    for (const id of ['shared-m1-id', '']) {
+      for (const order of ['ab', 'ba']) {
+        openSpy.mockClear()
+        globalThis.localStorage = makeMemoryStorage()
+        const first = makeAiReport({ id, aiInsight: 'FIRST_BODY_ONLY' })
+        const second = makeAiReport({ id, aiInsight: 'SECOND_BODY_ONLY' })
+        const history = order === 'ab' ? [first, second] : [second, first]
+        const { unmount } = render(
+          <DailyReportPanel
+            {...baseProps}
+            holdings={[{ code: '9902', name: '乙股', qty: 1000, price: 100 }]}
+            dailyReport={second}
+            analysisHistory={history}
+            holdingsPriceIndexState={{ status: 'unavailable', data: null }}
+          />
+        )
+        fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+        const keys = getPrintPayloadKeys()
+        expect(keys, `id=${id} order=${order}`).toHaveLength(1)
+        const payload = JSON.parse(localStorage.getItem(keys[0]) || 'null')
+        expect(payload.aiInsight, `id=${id} order=${order}`).toBe('SECOND_BODY_ONLY')
+        expect(payload.changes.map((c) => c.code)).toContain('9901')
+        unmount()
+      }
+    }
+
+    // (b) Same metadata, differing ONLY in changes content (fixed/AI)
+    openSpy.mockClear()
+    globalThis.localStorage = makeMemoryStorage()
+    const chFirst = makeAiReport({
+      id: 'shared-changes-id',
+      aiInsight: 'SAME_INSIGHT',
+      changes: [
+        {
+          code: '2330',
+          name: '台積電',
+          qty: 1000,
+          price: 1000,
+          close: 1000,
+          changePct: 1,
+          todayPnl: 10000,
+          type: '股票',
+        },
+      ],
+    })
+    const chSecond = makeAiReport({
+      id: 'shared-changes-id',
+      aiInsight: 'SAME_INSIGHT',
+      changes: [
+        {
+          code: '2454',
+          name: '聯發科',
+          qty: 1000,
+          price: 1200,
+          close: 1200,
+          changePct: 2,
+          todayPnl: 24000,
+          type: '股票',
+        },
+      ],
+    })
+    const pChanges = render(
+      <DailyReportPanel
+        {...baseProps}
+        holdings={[]}
+        dailyReport={chSecond}
+        analysisHistory={[chFirst, chSecond]}
+        holdingsPriceIndexState={{ status: 'unavailable', data: null }}
+      />
+    )
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    const chKeys = getPrintPayloadKeys()
+    expect(chKeys).toHaveLength(1)
+    const chPayload = JSON.parse(localStorage.getItem(chKeys[0]) || 'null')
+    expect(chPayload.changes.map((c) => c.code)).toEqual(['2454'])
+    pChanges.unmount()
+
+    // (c) Archive selection (past report) + insider-compressed mode + missing analysisVersion stays 0 (not 1)
+    openSpy.mockClear()
+    globalThis.localStorage = makeMemoryStorage()
+    const todayFixed = buildFixedClosingFixture({
+      id: 'today-fixed-id',
+      date: '2026/12/23',
+      marketDate: '2026-12-23',
+      displayDate: '2026/12/23',
+    })
+    const archiveNoVersion = makeAiReport({
+      id: 'archive-no-ver-id',
+      date: '2026/12/19',
+      marketDate: '2026-12-19',
+      displayDate: '2026/12/19',
+      aiInsight: 'ARCHIVE_NO_VER_BODY',
+      analysisVersion: undefined,
+    })
+    const pArchive = render(
+      <DailyReportPanel
+        {...baseProps}
+        holdings={[{ code: '9902', name: '乙股', qty: 1000, price: 100 }]}
+        dailyReport={todayFixed}
+        analysisHistory={[archiveNoVersion, todayFixed]}
+        holdingsPriceIndexState={{ status: 'unavailable', data: null }}
+      />
+    )
+    fireEvent.click(screen.getByRole('button', { name: '12/19' }))
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    const archKeys = getPrintPayloadKeys()
+    expect(archKeys).toHaveLength(1)
+    const archPayload = JSON.parse(localStorage.getItem(archKeys[0]) || 'null')
+    expect(archPayload.aiInsight).toBe('ARCHIVE_NO_VER_BODY')
+    expect(archPayload.analysisVersion).toBe(0)
+    expect(archPayload.changes.map((c) => c.code)).toContain('9901')
+    pArchive.unmount()
+
+    openSpy.mockClear()
+    globalThis.localStorage = makeMemoryStorage()
+    const pComp = render(
+      <DailyReportPanel
+        {...baseProps}
+        viewMode="insider-compressed"
+        holdings={[{ code: '9902', name: '乙股', qty: 1000, price: 100 }]}
+        dailyReport={archiveNoVersion}
+        analysisHistory={[archiveNoVersion]}
+        holdingsPriceIndexState={{ status: 'unavailable', data: null }}
+      />
+    )
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    const compKeys = getPrintPayloadKeys()
+    expect(compKeys).toHaveLength(1)
+    const compPayload = JSON.parse(localStorage.getItem(compKeys[0]) || 'null')
+    expect(compPayload.viewMode).toBe('insider-compressed')
+    expect(compPayload.aiInsight).toBe('')
+    expect(compPayload.changes).toEqual([])
+    expect(compPayload.analysisVersion).toBe(0)
+    pComp.unmount()
+  })
+
+  it('M1: same id on different dates exports the displayed date only and never substitutes another date', () => {
     const older1219 = buildFixedClosingFixture({
-      id: 'shared-report-id',
+      id: 'shared-date-id',
       date: '2026/12/19',
       marketDate: '2026-12-19',
       displayDate: '2026/12/19',
       analysisStage: 't1-confirmed',
-      generatedAt: '2026-12-19T22:55:00+08:00',
+      summary: '12/19 報告',
     })
     const newer1221 = buildFixedClosingFixture({
-      id: 'shared-report-id',
+      id: 'shared-date-id',
       date: '2026/12/21',
       marketDate: '2026-12-21',
       displayDate: '2026/12/21',
       analysisStage: 't1-confirmed',
-      generatedAt: '2026-12-21T22:55:00+08:00',
+      summary: '12/21 報告',
     })
-    expect(
-      selectUniqueRawExportReport({
-        targetReport: older1219,
-        candidates: [newer1221, older1219],
-      })
-    ).toEqual({ report: older1219, notFound: false })
-    expect(
-      selectUniqueRawExportReport({
-        targetReport: older1219,
-        candidates: [newer1221],
-      })
-    ).toEqual({ report: null, notFound: true })
-  })
-
-  it('M1/O5: same date matches stage; same-id versions pick newer or screen report; different ids refuse export', () => {
-    const prelim = buildFixedClosingFixture({
-      id: 'stage-id-1',
-      date: '2026/12/21',
-      marketDate: '2026-12-21',
-      displayDate: '2026/12/21',
-      analysisStage: 't0-preliminary',
-      analysisStageLabel: '固定格式收盤版',
-      generatedAt: '2026-12-21T16:30:00+08:00',
-    })
-    const confirmed = buildFixedClosingFixture({
-      id: 'stage-id-1',
-      date: '2026/12/21',
-      marketDate: '2026-12-21',
-      displayDate: '2026/12/21',
-      analysisStage: 't1-confirmed',
-      analysisStageLabel: '固定格式確認版',
-      generatedAt: '2026-12-21T22:55:00+08:00',
-    })
-    expect(
-      selectUniqueRawExportReport({ targetReport: prelim, candidates: [confirmed, prelim] })
-    ).toEqual({ report: prelim, notFound: false })
-    expect(
-      selectUniqueRawExportReport({ targetReport: confirmed, candidates: [prelim, confirmed] })
-    ).toEqual({ report: confirmed, notFound: false })
-
-    const p1 = render(
+    render(
       <DailyReportPanel
         {...baseProps}
-        dailyReport={prelim}
-        analysisHistory={[prelim, confirmed]}
+        todayTradingDay="2027-01-04"
+        dailyReport={newer1221}
+        analysisHistory={[older1219, newer1221]}
         holdingsPriceIndexState={{ status: 'unavailable', data: null }}
       />
     )
+    fireEvent.click(screen.getByRole('button', { name: '12/19' }))
     fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
     const keys = getPrintPayloadKeys()
     expect(keys).toHaveLength(1)
     const payload = JSON.parse(localStorage.getItem(keys[0]) || 'null')
-    expect(payload.analysisStage).toBe('t1-confirmed')
-    p1.unmount()
-
-    // O5 (a): same id/date/stage, different generatedAt -> pick newer via isNewerVersionOfSameReport
-    const olderCopy = buildFixedClosingFixture({
-      id: 'same-id-newer',
-      date: '2026/12/21',
-      marketDate: '2026-12-21',
-      displayDate: '2026/12/21',
-      analysisStage: 't1-confirmed',
-      generatedAt: '2026-12-21T22:50:00+08:00',
-      summary: '較舊版本',
-    })
-    const newerCopy = buildFixedClosingFixture({
-      id: 'same-id-newer',
-      date: '2026/12/21',
-      marketDate: '2026-12-21',
-      displayDate: '2026/12/21',
-      analysisStage: 't1-confirmed',
-      generatedAt: '2026-12-21T22:59:00+08:00',
-      summary: '較新版本',
-    })
-    expect(
-      selectUniqueRawExportReport({
-        targetReport: olderCopy,
-        candidates: [olderCopy, newerCopy],
-      })
-    ).toEqual({ report: newerCopy, notFound: false })
-
-    // O5 (b): same id/date/stage, tied generatedAt -> pick screen report (targetReport) and export
-    openSpy.mockClear()
-    globalThis.localStorage = makeMemoryStorage()
-    const tiedA = buildFixedClosingFixture({
-      id: 'ambig-id',
-      date: '2026/12/21',
-      marketDate: '2026-12-21',
-      displayDate: '2026/12/21',
-      analysisStage: 't1-confirmed',
-      analysisVersion: 0,
-      generatedAt: '2026-12-21T22:55:00+08:00',
-      summary: '版本 A',
-    })
-    const tiedB = buildFixedClosingFixture({
-      id: 'ambig-id',
-      date: '2026/12/21',
-      marketDate: '2026-12-21',
-      displayDate: '2026/12/21',
-      analysisStage: 't1-confirmed',
-      analysisVersion: 0,
-      generatedAt: '2026-12-21T22:55:00+08:00',
-      summary: '版本 B',
-    })
-    expect(
-      selectUniqueRawExportReport({
-        targetReport: tiedB,
-        candidates: [tiedA, tiedB],
-      })
-    ).toEqual({ report: tiedB, notFound: false })
-
-    const p2 = render(
-      <DailyReportPanel
-        {...baseProps}
-        dailyReport={tiedA}
-        analysisHistory={[tiedA, tiedB]}
-        holdingsPriceIndexState={{ status: 'unavailable', data: null }}
-      />
-    )
-    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
-    expect(openSpy).toHaveBeenCalledTimes(1)
-    const o5Keys = getPrintPayloadKeys()
-    expect(o5Keys).toHaveLength(1)
-    const o5Payload = JSON.parse(localStorage.getItem(o5Keys[0]) || 'null')
-    expect(o5Payload.fixedSummary).toBe('版本 A')
-    p2.unmount()
-
-    // O5 (c): different ids on same date when targetReport has no id -> STILL refuse export
-    openSpy.mockClear()
-    globalThis.localStorage = makeMemoryStorage()
-    const diffA = buildFixedClosingFixture({
-      id: 'report-a',
-      date: '2026/12/21',
-      marketDate: '2026-12-21',
-      displayDate: '2026/12/21',
-      analysisStage: 't1-confirmed',
-      summary: '報告甲',
-    })
-    const diffB = buildFixedClosingFixture({
-      id: 'report-b',
-      date: '2026/12/21',
-      marketDate: '2026-12-21',
-      displayDate: '2026/12/21',
-      analysisStage: 't1-confirmed',
-      summary: '報告乙',
-    })
-    const noIdTarget = buildFixedClosingFixture({
-      id: '',
-      date: '2026/12/21',
-      marketDate: '2026-12-21',
-      displayDate: '2026/12/21',
-      analysisStage: 't1-confirmed',
-    })
-    expect(
-      selectUniqueRawExportReport({
-        targetReport: noIdTarget,
-        candidates: [diffA, diffB],
-      })
-    ).toEqual({ report: null, notFound: true })
-
-    render(
-      <DailyReportPanel
-        {...baseProps}
-        dailyReport={noIdTarget}
-        analysisHistory={[diffA, diffB]}
-        holdingsPriceIndexState={{ status: 'unavailable', data: null }}
-      />
-    )
-    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
-    expect(openSpy).not.toHaveBeenCalled()
-    expect(getPrintPayloadKeys()).toHaveLength(0)
-    expect(screen.getByTestId('daily-pdf-export-error')).toHaveTextContent(
-      '找不到這一天的原始報告，沒辦法輸出'
-    )
+    expect(payload.reportDate).toBe('2026/12/19')
+    expect(payload.fixedSummary).toBe('12/19 報告')
   })
 
-  it('M1: refuses export with explicit message when same-date raw report is missing from candidates', () => {
-    const todayOtherDate = buildFixedClosingFixture({
-      id: 'shared-missing',
-      date: '2026/12/23',
-      marketDate: '2026-12-23',
-      displayDate: '2026/12/23',
-      analysisStage: 't1-confirmed',
-    })
-    const staleDateView = buildFixedClosingFixture({
-      id: 'shared-missing',
-      date: '2026/12/20',
-      marketDate: '2026-12-20',
-      displayDate: '2026/12/20',
-      analysisStage: 't1-confirmed',
-    })
-    expect(
-      selectUniqueRawExportReport({
-        targetReport: staleDateView,
-        candidates: [todayOtherDate],
-      })
-    ).toEqual({ report: null, notFound: true })
-
+  it('M1: refuses export with explicit message when displayed report has no valid date', () => {
     const noDateReport = buildFixedClosingFixture({
       id: 'no-date-id',
       date: '',

@@ -830,7 +830,9 @@
         var scoredDays7 = past7.filter(function (d) {
           return d && (d.correct === true || d.correct === false)
         }).length
-        if (scoredDays7 === 0 && hr7 == null && hr30 == null) {
+        if (acc && acc.insufficientData) {
+          accountabilityEl.textContent = '資料不足：報告日期無法判讀，不計算歷史命中率。'
+        } else if (scoredDays7 === 0 && hr7 == null && hr30 == null) {
           accountabilityEl.textContent = '資料累積中：尚未有足夠的歷史命中紀錄可計算。'
         } else {
           var parts = []

@@ -1000,10 +1000,14 @@ const FIXED_BODY_BLOCK_IDS = new Set([
   'events',
 ])
 
-export function buildAccountabilityDigest(analysisHistory, maxReportDate = null) {
+export function buildAccountabilityDigest(analysisHistory, maxReportDate) {
   const empty = { pastDays: [], hitRate7d: null, hitRate30d: null, streakCorrect: 0 }
   if (!Array.isArray(analysisHistory) || analysisHistory.length === 0) return empty
-  const cutoffKey = normalizeCutoffDateKey(maxReportDate)
+  const hasCutoffArg = arguments.length >= 2 && maxReportDate !== undefined
+  const cutoffKey = hasCutoffArg ? normalizeCutoffDateKey(maxReportDate) : ''
+  if (hasCutoffArg && !cutoffKey) {
+    return { ...empty, insufficientData: true }
+  }
   const scopedHistory = cutoffKey
     ? analysisHistory.filter((entry) => {
         const entryKey = normalizeCutoffDateKey(
@@ -1345,7 +1349,7 @@ export function normalizeDailyPrintPayload(ctx) {
       ? { pastDays: [], hitRate7d: null, hitRate30d: null, streakCorrect: 0 }
       : buildAccountabilityDigest(
           safeCtx.analysisHistory,
-          r.marketDate || r.displayDate || r.date || null
+          r.marketDate || r.displayDate || r.date || ''
         ),
     // Sprint 5 Phase 2 C1 R4 (Codex + Qwen P3) — include the accuracy
     // debrief audit so print / PDF consumers can render "AI cited X of Y

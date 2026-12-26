@@ -1581,6 +1581,24 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
     }
   })
 
+  it('§11.5: renders 資料不足 when accountability has insufficientData flag', () => {
+    seedDomWithThemes()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      reportFormat: undefined,
+      accountability: {
+        pastDays: [],
+        hitRate7d: null,
+        hitRate30d: null,
+        streakCorrect: 0,
+        insufficientData: true,
+      },
+    })
+    expect(
+      document.querySelector('[data-print-bind="p8-accountability-summary"]').textContent
+    ).toContain('資料不足')
+  })
+
   it('omits cumulativePnl column in P7 and 累積 label in P3-P5 cards for fixed-format reports', () => {
     seedDomWithThemes()
     renderDailyPrint({

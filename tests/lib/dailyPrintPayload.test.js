@@ -1115,7 +1115,9 @@ describe('dailyPrintPayload · v2 handoff §3.7 bridge', () => {
       expect(resolvePdfExportErrorMessage('not-printable')).toContain('今日報告未滿足列印條件')
       expect(resolvePdfExportErrorMessage('no-storage')).toContain('瀏覽器禁用本機儲存')
       expect(resolvePdfExportErrorMessage('write-failed')).toContain('瀏覽器儲存寫入失敗')
-      expect(resolvePdfExportErrorMessage('payload-too-large')).toContain('體積超過')
+      expect(resolvePdfExportErrorMessage('payload-too-large')).toContain(
+        '這份報告太長，沒辦法用列印頁輸出'
+      )
       expect(resolvePdfExportErrorMessage('payload-too-large')).not.toContain('預覽報告')
       expect(resolvePdfExportErrorMessage('payload-too-large')).not.toContain('請聯絡開發')
       expect(resolvePdfExportErrorMessage('popup-blocked')).toContain('瀏覽器擋住了新分頁')
@@ -2133,5 +2135,28 @@ describe('PD-80 TDD · payload honesty (P-T3, P-T4, STOCK_META, laggard, popup-b
       returnUrl: '/portfolio/me/daily?expandedStock=2330&date=2026-12-18&extra=bad',
     })
     expect(retail.returnUrl).toBe('/portfolio/me/daily?date=2026-12-18')
+  })
+
+  it('§11.5: unreadable report date yields insufficientData accountability instead of full history', () => {
+    const payload = normalizeDailyPrintPayload({
+      dailyReport: {
+        id: 'bad-date-acc',
+        date: 'invalid-date',
+        marketDate: '',
+        analysisStage: 't1-confirmed',
+        changes: [],
+      },
+      analysisHistory: [
+        { date: '2026/12/18', hitRate: 80 },
+        { date: '2026/12/23', hitRate: 100 },
+      ],
+    })
+    expect(payload.accountability).toEqual({
+      pastDays: [],
+      hitRate7d: null,
+      hitRate30d: null,
+      streakCorrect: 0,
+      insufficientData: true,
+    })
   })
 })

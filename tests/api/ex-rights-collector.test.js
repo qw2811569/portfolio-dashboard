@@ -125,7 +125,7 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
     expect(twseParsed.status).toBe('ok')
     const detailCalls = []
     const sleeps = []
-    const twseRows = await parseTwseExRightsRows(twseParsed, {
+    const { rows: twseRows } = await parseTwseExRightsRows(twseParsed, {
       heldCodes: new Set(['1773']),
       fetchDetail: async (url) => {
         detailCalls.push(url)
@@ -181,7 +181,7 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
       ],
     }
     const syntheticSleeps = []
-    const syntheticRows = await parseTwseExRightsRows(fakeSummary, {
+    const { rows: syntheticRows } = await parseTwseExRightsRows(fakeSummary, {
       heldCodes: new Set(['2330', '2454']),
       fetchDetail: async (url) => {
         if (url.includes('STK_NO=2330')) {
@@ -248,7 +248,7 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
       endDate: '2024-12-26',
     })
     expect(tpex2024.status).toBe('ok')
-    expect(parseTpexExRightsRows(tpex2024)).toEqual([
+    expect(parseTpexExRightsRows(tpex2024).rows).toEqual([
       {
         market: 'tpex',
         code: '5543',
@@ -265,7 +265,7 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
       endDate: '2026-08-14',
     })
     expect(tpex2026.status).toBe('ok')
-    expect(parseTpexExRightsRows(tpex2026)).toEqual([
+    expect(parseTpexExRightsRows(tpex2026).rows).toEqual([
       {
         market: 'tpex',
         code: '5314',
@@ -1072,7 +1072,7 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
       2454: [['2454', '2.5 元／股', '0 股', '0 股', '0 股']],
       '0050': [['0050', '0 元／股', '--', '1000 股', '10 股']],
     }
-    const parsedTwse = await parseTwseExRightsRows(twseSummary, {
+    const { rows: parsedTwse } = await parseTwseExRightsRows(twseSummary, {
       heldCodes: new Set(['2330', '2317', '2454', '0050']),
       detailDelayMs: 0,
       fetchDetail: async (url) => {
@@ -1093,7 +1093,7 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
     expect(parsedTwse.find((r) => r.code === '0050').kind).toBe('unknown')
 
     // TPEx 除權息 with unreadable cash -> unknown (not downgraded to stock)
-    const tpexRows = parseTpexExRightsRows({
+    const { rows: tpexRows } = parseTpexExRightsRows({
       status: 'ok',
       fields: [
         '除權息日期',
@@ -1197,7 +1197,7 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
         },
       }
     })
-    const rows = await parseTwseExRightsRows(
+    const { rows } = await parseTwseExRightsRows(
       {
         status: 'ok',
         fields: ['資料日期', '股票代號', '權/息', '權值+息值', '詳細資料'],
@@ -1225,6 +1225,93 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
         cashPerShare: null,
         stockPerThousand: null,
       })
+    }
+  })
+
+  it('M6: merges valid rows but marks market ok:false without advancing from/through when any summary row is malformed', async () => {
+    await writeExRightsSnapshot({
+      results: [],
+      sources: {
+        twse: {
+          from: '2026-08-01',
+          through: '2026-08-10',
+          fetchedAt: '2026-08-10T08:10:00Z',
+          ok: true,
+          why: null,
+        },
+        tpex: {
+          from: '2026-08-01',
+          through: '2026-08-10',
+          fetchedAt: '2026-08-10T08:10:00Z',
+          ok: true,
+          why: null,
+        },
+      },
+      startDateByPortfolio: { me: '2026-07-01' },
+    })
+
+    const out = await collectExRights({
+      startDate: '2026-08-11',
+      endDate: '2026-08-14',
+      loadPortfolioHoldings: async () => [],
+      fetchImpl: async (url) => {
+        if (String(url).includes('TWT49U')) {
+          return jsonResponse({
+            stat: 'OK',
+            strDate: '20260811',
+            endDate: '20260814',
+            fields: [
+              '資料日期',
+              '股票代號',
+              '除權息前收盤價',
+              '除權息參考價',
+              '權/息',
+              '權值+息值',
+              '詳細資料',
+            ],
+            data: [
+              ['115年08月12日', '2330', '900', '896.5', '息', '3.5', '2330,20260812'],
+              ['bad-date', '2317', '150', '149', '息', '1.0', '2317,bad'],
+            ],
+          })
+        }
+        return jsonResponse({
+          date: '20260811~20260814',
+          stat: 'ok',
+          tables: [
+            {
+              totalCount: 2,
+              fields: [
+                '除權息日期',
+                '代號',
+                '名稱',
+                '現金股利',
+                '每仟股無償配股',
+                '現金增資股數',
+                '按持股比例仟股認購',
+                '權/息',
+              ],
+              data: [
+                ['115/08/14', '2454', '聯發科', '2.0', '0', '0', '0', '除息'],
+                ['115/08/14', '', '缺代號', '1.0', '0', '0', '0', '除息'],
+              ],
+            },
+          ],
+        })
+      },
+      now: new Date('2026-08-14T16:10:00+08:00'),
+    })
+
+    expect(out.wrote).toBe(true)
+    const saved = await readExRightsSnapshot()
+    expect(saved.results.find((r) => r.market === 'twse' && r.code === '2330')).toBeTruthy()
+    expect(saved.results.find((r) => r.market === 'tpex' && r.code === '2454')).toBeTruthy()
+    for (const market of ['twse', 'tpex']) {
+      expect(saved.sources[market].ok).toBe(false)
+      expect(saved.sources[market].from).toBe('2026-08-01')
+      expect(saved.sources[market].through).toBe('2026-08-10')
+      expect(saved.sources[market].why).toContain('malformed_summary_rows:1')
+      expect(saved.sources[market].why).not.toMatch(/\b(?:2330|2317|2454)\b/)
     }
   })
 })

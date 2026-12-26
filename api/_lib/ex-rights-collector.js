@@ -99,14 +99,18 @@ export async function parseTwseExRightsRows(
     sleep = defaultSleep,
   } = {}
 ) {
-  if (!parsed || parsed.status !== 'ok') return []
+  if (!parsed || parsed.status !== 'ok') return { rows: [], malformedCount: 0 }
   const { fields, rows } = parsed
   const out = []
+  let malformedCount = 0
   let fetched = 0
   for (const row of rows) {
     const code = cell(row, fields, '股票代號')
     const date = parseRwdDate(cell(row, fields, '資料日期'))
-    if (!code || !date) continue
+    if (!code || !date) {
+      malformedCount += 1
+      continue
+    }
     const rawKind = cell(row, fields, '權/息')
     if (rawKind === '息') {
       const cashVal = parseUnitDecimal(cell(row, fields, '權值+息值'))
@@ -151,32 +155,36 @@ export async function parseTwseExRightsRows(
       }),
     })
   }
-  return out
+  return { rows: out, malformedCount }
 }
 
 /** @param {any} parsed */
 export function parseTpexExRightsRows(parsed) {
-  if (!parsed || parsed.status !== 'ok') return []
+  if (!parsed || parsed.status !== 'ok') return { rows: [], malformedCount: 0 }
   const { fields, rows } = parsed
-  return rows.flatMap((row) => {
+  const out = []
+  let malformedCount = 0
+  for (const row of rows) {
     const code = cell(row, fields, '代號')
     const date = parseTpexDate(cell(row, fields, '除權息日期'))
-    if (!code || !date) return []
-    return [
-      {
-        market: 'tpex',
-        code,
-        date,
-        ...classifyRow({
-          cashVal: parseUnitDecimal(cell(row, fields, '現金股利')),
-          stockVal: parseUnitDecimal(cell(row, fields, '每仟股無償配股')),
-          rightsVal: parseUnitDecimal(cell(row, fields, '現金增資股數')),
-          rightsPer1k: parseUnitDecimal(cell(row, fields, '按持股比例仟股認購')),
-          rawKind: cell(row, fields, '權/息'),
-        }),
-      },
-    ]
-  })
+    if (!code || !date) {
+      malformedCount += 1
+      continue
+    }
+    out.push({
+      market: 'tpex',
+      code,
+      date,
+      ...classifyRow({
+        cashVal: parseUnitDecimal(cell(row, fields, '現金股利')),
+        stockVal: parseUnitDecimal(cell(row, fields, '每仟股無償配股')),
+        rightsVal: parseUnitDecimal(cell(row, fields, '現金增資股數')),
+        rightsPer1k: parseUnitDecimal(cell(row, fields, '按持股比例仟股認購')),
+        rawKind: cell(row, fields, '權/息'),
+      }),
+    })
+  }
+  return { rows: out, malformedCount }
 }
 
 const maxIso = (prev, next) => {
@@ -200,7 +208,7 @@ const shouldKeepPrevious = (prev, next) =>
 
 function mergeMarket(
   parsed,
-  rows,
+  parsedResult,
   prevSource,
   startDate,
   endDate,
@@ -222,9 +230,22 @@ function mergeMarket(
       count: 0,
     }
   }
+  const rows = parsedResult.rows
   for (const row of rows) {
     const key = rowKey(row)
     if (!shouldKeepPrevious(mergedByKey.get(key), row)) mergedByKey.set(key, row)
+  }
+  if (parsedResult.malformedCount > 0) {
+    return {
+      source: {
+        from: prevFrom,
+        through: prevThrough,
+        fetchedAt,
+        ok: false,
+        why: `malformed_summary_rows:${parsedResult.malformedCount}`,
+      },
+      count: rows.length,
+    }
   }
   const nextDay = prevThrough ? shiftCalendarDay(prevThrough, 1) : ''
   const from = prevFrom && nextDay && startDate <= nextDay ? minIso(prevFrom, startDate) : startDate
@@ -319,7 +340,7 @@ export async function collectExRights({
   for (const row of Array.isArray(prev?.results) ? prev.results : []) {
     if (row && row.market && row.code && row.date) mergedByKey.set(rowKey(row), row)
   }
-  const twseRows =
+  const twseResult =
     twseParsed.status === 'ok'
       ? await parseTwseExRightsRows(twseParsed, {
           heldCodes: mergedHeldCodes,
@@ -327,10 +348,10 @@ export async function collectExRights({
           detailDelayMs,
           sleep,
         })
-      : []
+      : { rows: [], malformedCount: 0 }
   const twse = mergeMarket(
     twseParsed,
-    twseRows,
+    twseResult,
     prev?.sources?.twse,
     startDate,
     endDate,
@@ -338,9 +359,11 @@ export async function collectExRights({
     mergedByKey,
     'twse_failed'
   )
+  const tpexResult =
+    tpexParsed.status === 'ok' ? parseTpexExRightsRows(tpexParsed) : { rows: [], malformedCount: 0 }
   const tpex = mergeMarket(
     tpexParsed,
-    tpexParsed.status === 'ok' ? parseTpexExRightsRows(tpexParsed) : [],
+    tpexResult,
     prev?.sources?.tpex,
     startDate,
     endDate,
@@ -359,7 +382,8 @@ export async function collectExRights({
     sources: { twse: twse.source, tpex: tpex.source },
     startDateByPortfolio,
   }
-  const wrote = !dryRun && (twse.source.ok || tpex.source.ok || prev != null)
+  const wrote =
+    !dryRun && (twse.source.ok || tpex.source.ok || prev != null || twse.count > 0 || tpex.count > 0)
   if (wrote) await writeSnapshot(snapshot)
   return {
     snapshot,

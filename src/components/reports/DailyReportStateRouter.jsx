@@ -117,7 +117,7 @@ export function DailyReportStateRouter({
   // prettier-ignore
   const { dailyAccuracyGate = null, dailyAccuracyGateKey = '', showDailyAccuracyGate = false, onRetryDailyAccuracyGate = noop, onDismissDailyAccuracyGate = noop } = accuracy
   // prettier-ignore
-  const { canExportDailyPdf = false, exportBlockReason = null, pdfExportStatus = 'idle', pdfExportReason = null, coverVariant = 'C', onCoverVariantChange = noop, benchmarkPending = false, printGateBenchmarkStatus = 'idle', onExportPdf = noop } = pdf
+  const { canExportDailyPdf = false, exportBlockReason = null, pdfExportStatus = 'idle', pdfExportReason = null, pdfBlockedUrl = null, coverVariant = 'C', onCoverVariantChange = noop, benchmarkPending = false, printGateBenchmarkStatus = 'idle', onExportPdf = noop } = pdf
   // prettier-ignore
   const { onAddTradeClick = noop, onViewYesterday = noop, onSelectWaitingArchiveDate = noop, onReviewHoldings = noop, onDelayAnalysis = noop, onRunAnalysis = noop, onPreviewReport = noop, onNavigateNeedsReview = noop, onFeedback = noop, onResearch = noop, onToggleDailyExpanded = noop, onNavigate = noop, onNavigateExpand = noop, onSelectArchiveDate = noop, onShowDiagnosticArchiveChange = noop } = actions
   const effectiveCanRunAnalysis = manualAnalysisEnabled !== false && canRunAnalysis !== false
@@ -260,6 +260,7 @@ export function DailyReportStateRouter({
     diagnosticArchiveCount,
     pdfExportStatus,
     pdfExportReason,
+    pdfBlockedUrl,
     benchmarkPending,
     printGateBenchmarkStatus,
     onExportPdf,
@@ -340,6 +341,9 @@ export function DailyReportStateRouter({
           canExportPdf: canExportDailyPdf,
           pdfExportStatus,
           pdfExportReason,
+          pdfBlockedUrl,
+          benchmarkPending,
+          printGateBenchmarkStatus,
           onRunAnalysis: effectiveCanRunAnalysis ? onRunAnalysis : undefined,
           canRunAnalysis: effectiveCanRunAnalysis,
           analyzing,
@@ -539,6 +543,7 @@ export function DailyReportStateRouter({
           exportBlockReason,
           pdfExportStatus,
           pdfExportReason,
+          pdfBlockedUrl,
           coverVariant,
           onCoverVariantChange,
           printGateBenchmarkStatus,

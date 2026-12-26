@@ -1,7 +1,11 @@
 // @ts-check
 import { createElement as h, Fragment, useEffect, useMemo, useState } from 'react'
 import { resolveDailyAccuracyGate } from '../../lib/accuracyGateUi.js'
-import { writeDailyPrintPayload } from '../../lib/dailyPrintPayload.js'
+import {
+  isPrintableDailyReport,
+  normalizeDailyPrintPayload,
+  writeDailyPrintPayload,
+} from '../../lib/dailyPrintPayload.js'
 import { buildDailyEventCollections } from '../../lib/dailyAnalysisRuntime.js'
 import { isClosedEvent, toSlashDate } from '../../lib/eventUtils.js'
 import { pfKey, readStorageValue } from '../../lib/portfolioUtils.js'
@@ -15,6 +19,7 @@ import { getViewModeComplianceMessage, isViewModeEnabled } from '../../lib/viewM
 import { composeDailyReportRitual } from '../../lib/dailyReportComposer.js'
 import {
   DAILY_REPORT_USABLE_TIER,
+  compareDailyReportsByCanonicalPriority,
   getReportUsableTier,
   isDiagnosticDailyReport,
   isFullUsableDailyReport,
@@ -420,6 +425,7 @@ export function DailyReportPanel({
   // when localStorage write fails.
   const [pdfExportStatus, setPdfExportStatus] = useState('idle')
   const [pdfExportReason, setPdfExportReason] = useState(null)
+  const [pdfBlockedUrl, setPdfBlockedUrl] = useState(null)
   const [pdfCoverVariant, setPdfCoverVariant] = useState('C')
   const [manualAiNotice, setManualAiNotice] = useState('')
 
@@ -585,6 +591,58 @@ export function DailyReportPanel({
   // to reflect the rendered report so the gate banner + PDF block
   // match the archive being viewed instead of the panel head.
   const exportDailyReport = selectedRitualReport ?? panelDailyReport ?? effectiveDailyReport
+  // PD-80 P1: Pull the unsanitized report for PDF export so sold holdings stay in the report
+  // instead of being stripped by live `holdings`. Text filtering stays scoped to the report's
+  // own `changes` list. Screen display (`panelDailyReport`) and `insider-compressed` stay unchanged.
+  const rawExportDailyReport = useMemo(() => {
+    if (!exportDailyReport || typeof exportDailyReport !== 'object') return exportDailyReport
+    const targetId = exportDailyReport.id
+    const targetDate = normalizeArchiveDateKey(
+      exportDailyReport.marketDate || exportDailyReport.displayDate || exportDailyReport.date
+    )
+    const candidates = [
+      upgradeLegacyT1ReportContract(selectedRuntimeDailyReport),
+      ...resolvedAnalysisHistory,
+    ].filter((item) => item && typeof item === 'object')
+    let matched = targetId != null ? candidates.find((item) => item.id === targetId) || null : null
+    if (!matched && targetDate) {
+      const sameDate = candidates.filter(
+        (item) =>
+          normalizeArchiveDateKey(item.marketDate || item.displayDate || item.date) === targetDate
+      )
+      if (sameDate.length > 0) {
+        sameDate.sort((a, b) => compareDailyReportsByCanonicalPriority(a, b))
+        matched = sameDate[0]
+      }
+    }
+    const source = upgradeLegacyT1ReportContract(matched || exportDailyReport)
+    if (!showHoldingsRows) return redactReportForAggregateOnly(source)
+    return sanitizeDailyReportForHoldings(
+      source,
+      Array.isArray(source?.changes) ? source.changes : [],
+      { allowUnknownWhenEmpty: true }
+    )
+  }, [exportDailyReport, resolvedAnalysisHistory, selectedRuntimeDailyReport, showHoldingsRows])
+  const exportSurfaceTodayKey = String(
+    (isFixedFormatDailyReport(exportDailyReport) && todayTradingDay) ||
+      panelDailyReport?.marketDate ||
+      panelDailyReport?.displayDate ||
+      panelDailyReport?.date ||
+      effectiveDailyReport?.marketDate ||
+      effectiveDailyReport?.displayDate ||
+      effectiveDailyReport?.date ||
+      ''
+  )
+    .replace(/-/g, '/')
+    .slice(0, 10)
+  const exportSurfaceDateKey = String(
+    exportDailyReport?.marketDate || exportDailyReport?.displayDate || exportDailyReport?.date || ''
+  )
+    .replace(/-/g, '/')
+    .slice(0, 10)
+  const isPastArchiveExport = Boolean(
+    exportSurfaceDateKey && exportSurfaceTodayKey && exportSurfaceDateKey !== exportSurfaceTodayKey
+  )
   const dailyAccuracyGate = useMemo(
     () =>
       resolveDailyAccuracyGate({
@@ -598,21 +656,26 @@ export function DailyReportPanel({
   )
   // Audit Phase 2B R3 (Codex R2 P2 #1) — benchmark gate effect now
   // keys off the visible/exported report's stage and identity, not
-  // the raw `dailyReport` prop. This lets the timeout start correctly
-  // when the user selects a t1-confirmed archive while today's head
-  // is t0-preliminary.
+  // the raw `dailyReport` prop. PD-80: also run the 1200ms timeout for
+  // past archive exports (including past preliminary fixed closing reports).
   const exportReportStage = String(exportDailyReport?.analysisStage || '').trim()
   const benchmarkGateReportKey =
     exportDailyReport?.id || exportDailyReport?.date || exportDailyReport?.marketDate || ''
   useEffect(() => {
-    if (exportReportStage !== 't1-confirmed') {
+    if (exportReportStage !== 't1-confirmed' && !isPastArchiveExport) {
       setBenchmarkGateExpired(false)
       return undefined
     }
     setBenchmarkGateExpired(false)
     const t = setTimeout(() => setBenchmarkGateExpired(true), BENCHMARK_GATE_TIMEOUT_MS)
     return () => clearTimeout(t)
-  }, [benchmarkGateReportKey, exportReportStage, portfolioId, holdingsPriceIndexState?.status])
+  }, [
+    benchmarkGateReportKey,
+    exportReportStage,
+    isPastArchiveExport,
+    portfolioId,
+    holdingsPriceIndexState?.status,
+  ])
   const benchmarkStatus = holdingsPriceIndexState?.status || 'idle'
   const benchmarkPending =
     !benchmarkGateExpired && (benchmarkStatus === 'idle' || benchmarkStatus === 'loading')
@@ -813,23 +876,6 @@ export function DailyReportPanel({
   // the panel head, matching W2's actual archive selection semantics.
   //
   // Decision doc: docs/decisions/2026-06-03-daily-surface-selector.md
-  const exportSurfaceTodayKey = String(
-    (isFixedFormatDailyReport(exportDailyReport) && todayTradingDay) ||
-      panelDailyReport?.marketDate ||
-      panelDailyReport?.displayDate ||
-      panelDailyReport?.date ||
-      effectiveDailyReport?.marketDate ||
-      effectiveDailyReport?.displayDate ||
-      effectiveDailyReport?.date ||
-      ''
-  )
-    .replace(/-/g, '/')
-    .slice(0, 10)
-  const exportSurfaceDateKey = String(
-    exportDailyReport?.marketDate || exportDailyReport?.displayDate || exportDailyReport?.date || ''
-  )
-    .replace(/-/g, '/')
-    .slice(0, 10)
   const printHoldingsPriceIndex = useMemo(
     () =>
       normalizeDailyHoldingsPriceIndex({
@@ -894,9 +940,6 @@ export function DailyReportPanel({
   // the stage gate for those past-archive cases. Today's report still
   // requires t1-confirmed so live in-progress reports don't surface a
   // half-finished PDF.
-  const isPastArchiveExport = Boolean(
-    exportSurfaceDateKey && exportSurfaceTodayKey && exportSurfaceDateKey !== exportSurfaceTodayKey
-  )
   const canExportDailyPdf = Boolean(
     exportDailyReport &&
     exportReportIsExportable &&
@@ -1011,6 +1054,9 @@ export function DailyReportPanel({
       .replace(/-/g, '/')
     if (!normalized) return
     setSelectedArchiveDate(normalized)
+    setPdfExportStatus('idle')
+    setPdfExportReason(null)
+    setPdfBlockedUrl(null)
     // R4 fix (Qwen R3 F1): also clear the IN-MEMORY `demoStateOverride`. R3a
     // cleared the URL `dailyDemoState`, but `demoStateOverride` was already
     // hydrated to React state on mount via `getInitialDailyDemoState`. The 3
@@ -1064,51 +1110,45 @@ export function DailyReportPanel({
     }
     handleReviewHoldings()
   }
-  const handlePreviewReport =
-    typeof onPreviewReport === 'function'
-      ? onPreviewReport
-      : () => {
-          window.open('/daily-report-print.html', '_blank', 'noopener,noreferrer')
-        }
-  const handleExportPdf = async (ev) => {
+  const handleExportPdf = (ev) => {
     ev?.stopPropagation?.()
     if (!canExportDailyPdf) return
     if (benchmarkPending) return
-    setPdfExportStatus('writing')
     setPdfExportReason(null)
-    // 2026-06-10 user dogfood pain point: localStorage 5 MB quota was
-    // tripping under the writer's shared origin. New primary path is
-    // VM-rendered PDF (POST to /api/daily-report-pdf, get binary blob,
-    // browser-download). localStorage path retained as explicit fallback
-    // for the 2-week deprecation window per Qwen R0 consensus.
+    setPdfBlockedUrl(null)
+    const reportForPdf = rawExportDailyReport || exportDailyReport
+    const currentReturnUrl =
+      typeof window !== 'undefined' &&
+      window.location?.pathname &&
+      window.location.pathname.startsWith('/') &&
+      !window.location.pathname.startsWith('//')
+        ? `${window.location.pathname}${window.location.search || ''}`
+        : `/portfolio/${encodeURIComponent(String(portfolioId || 'me').trim() || 'me')}/daily`
     const exportCtx = {
-      dailyReport: exportDailyReport,
+      dailyReport: reportForPdf,
       renderContext: exportSurfaceResult.renderContext,
-      // PR #414 archive support stays — same gate semantics.
       isPastArchiveExport,
       portfolioName,
+      portfolioId,
+      returnUrl: currentReturnUrl,
       totalVal,
       holdings,
       viewMode,
       holdingsPriceIndex: exportSurfaceResult.renderContext?.holdingsPriceIndex,
       analysisHistory: resolvedAnalysisHistory,
     }
-    // Normalize once on the client so the VM render path receives the
-    // same shape the print HTML's `renderDailyPrint(payload)` accepts.
-    // (Same normalize call writeDailyPrintPayload performs internally.)
+    if (
+      !isPrintableDailyReport(reportForPdf, {
+        isPastArchiveExport: Boolean(isPastArchiveExport),
+      })
+    ) {
+      setPdfExportStatus('error')
+      setPdfExportReason('not-printable')
+      return
+    }
     let normalized = null
+    // eslint-disable-next-line codebase-rules/no-component-trycatch -- surface unexpected payload normalization failure cleanly
     try {
-      const { normalizeDailyPrintPayload, isPrintableDailyReport } =
-        await import('../../lib/dailyPrintPayload.js')
-      if (
-        !isPrintableDailyReport(exportDailyReport, {
-          isPastArchiveExport: Boolean(isPastArchiveExport),
-        })
-      ) {
-        setPdfExportStatus('error')
-        setPdfExportReason('not-printable')
-        return
-      }
       normalized = normalizeDailyPrintPayload(exportCtx)
     } catch (err) {
       console.warn('[pdf-export] normalize failed', err)
@@ -1116,64 +1156,27 @@ export function DailyReportPanel({
       setPdfExportReason('write-failed')
       return
     }
-
-    // Absolute URL via window.location.origin so jsdom + node fetch can
-    // parse the request. A relative-URL fetch throws "Failed to parse URL"
-    // in jsdom and rejects entirely in worker-thread node test env.
-    const origin =
-      typeof window !== 'undefined' && window.location?.origin ? window.location.origin : ''
-    if (normalized && origin) {
-      try {
-        const controller = new AbortController()
-        const timeoutId = setTimeout(() => controller.abort(), 25_000)
-        const coverVariant = normalizePdfCoverVariant(pdfCoverVariant)
-        const resp = await fetch(`${origin}/api/daily-report-pdf`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            payload: normalized,
-            portfolioId,
-            date: normalized.reportDate || '',
-            coverVariant,
-          }),
-          signal: controller.signal,
-        })
-        clearTimeout(timeoutId)
-        if (resp.ok) {
-          const blob = await resp.blob()
-          const url = URL.createObjectURL(blob)
-          window.open(url, '_blank', 'noopener,noreferrer')
-          setTimeout(() => URL.revokeObjectURL(url), 60_000)
-          setPdfExportStatus('idle')
-          setPdfExportReason(null)
-          return
-        }
-        console.warn(
-          '[pdf-export] VM render returned',
-          resp.status,
-          '— falling back to localStorage'
-        )
-      } catch (err) {
-        console.warn('[pdf-export] VM render failed, falling back to localStorage', err)
-      }
-    }
-
-    // Legacy localStorage fallback — kept until 2026-06-24 then removed.
     const { id, reason } = writeDailyPrintPayload(exportCtx, undefined, normalized)
     if (!id) {
       setPdfExportStatus('error')
       setPdfExportReason(reason)
       return
     }
+    const coverParam = normalizePdfCoverVariant(pdfCoverVariant).toLowerCase()
+    const printUrl = `/daily-report-print.html?payloadKey=${encodeURIComponent(id)}&cover=${coverParam}`
+    const opened = window.open(printUrl, '_blank')
+    if (!opened) {
+      setPdfExportStatus('error')
+      setPdfExportReason('popup-blocked')
+      setPdfBlockedUrl(printUrl)
+      return
+    }
     setPdfExportStatus('idle')
     setPdfExportReason(null)
-    const coverParam = normalizePdfCoverVariant(pdfCoverVariant).toLowerCase()
-    window.open(
-      `/daily-report-print.html?payloadKey=${encodeURIComponent(id)}&cover=${coverParam}`,
-      '_blank',
-      'noopener,noreferrer'
-    )
+    setPdfBlockedUrl(null)
   }
+  const handlePreviewReport =
+    typeof onPreviewReport === 'function' ? onPreviewReport : handleExportPdf
 
   useEffect(() => {
     let active = true
@@ -1386,6 +1389,7 @@ export function DailyReportPanel({
       exportBlockReason: surfaceExportBlockReason,
       pdfExportStatus,
       pdfExportReason,
+      pdfBlockedUrl,
       coverVariant: pdfCoverVariant,
       onCoverVariantChange: (nextVariant) =>
         setPdfCoverVariant(normalizePdfCoverVariant(nextVariant)),

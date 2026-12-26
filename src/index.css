@@ -7770,6 +7770,18 @@ textarea {
   padding-top: 8px;
   border-top: 1px solid rgba(11, 18, 14, 0.08);
 }
+.fixed-closing-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.daily-pdf-blocked-link {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 6px 0;
+  color: var(--cta, #ec662d);
+  font-weight: 700;
+  text-decoration: underline;
+}
 .fixed-closing-notice {
   margin: 0;
   padding: 10px 12px;

@@ -795,18 +795,8 @@ describe('components/DailyReadyState', () => {
     fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
 
     expect(open).toHaveBeenCalledTimes(2)
-    expect(open).toHaveBeenNthCalledWith(
-      1,
-      '/daily-report-print.html',
-      '_blank',
-      'noopener,noreferrer'
-    )
-    expect(open).toHaveBeenNthCalledWith(
-      2,
-      '/daily-report-print.html',
-      '_blank',
-      'noopener,noreferrer'
-    )
+    expect(open).toHaveBeenNthCalledWith(1, '/daily-report-print.html', '_blank')
+    expect(open).toHaveBeenNthCalledWith(2, '/daily-report-print.html', '_blank')
     vi.unstubAllGlobals()
   })
 

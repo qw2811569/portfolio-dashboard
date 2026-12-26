@@ -287,6 +287,7 @@ function renderArchiveSection({
  *   showPdfExport?: boolean,
  *   pdfExportStatus?: string,
  *   pdfExportReason?: any,
+ *   pdfBlockedUrl?: string | null,
  *   benchmarkPending?: boolean,
  *   printGateBenchmarkStatus?: string,
  *   isQuickPdf?: boolean,
@@ -322,6 +323,7 @@ export function DailyReportEvidenceSections({
   showPdfExport = false,
   pdfExportStatus = 'idle',
   pdfExportReason = null,
+  pdfBlockedUrl = null,
   benchmarkPending = false,
   printGateBenchmarkStatus = 'idle',
   isQuickPdf = false,
@@ -423,7 +425,18 @@ export function DailyReportEvidenceSections({
             color: C.down,
           },
         },
-        resolvePdfExportErrorMessage(pdfExportReason)
+        resolvePdfExportErrorMessage(pdfExportReason),
+        pdfExportReason === 'popup-blocked' && pdfBlockedUrl
+          ? h(
+              'a',
+              {
+                href: pdfBlockedUrl,
+                className: 'daily-pdf-blocked-link',
+                'data-testid': 'daily-pdf-blocked-link',
+              },
+              '直接開啟列印頁'
+            )
+          : null
       ),
     dailyExpanded &&
       h(

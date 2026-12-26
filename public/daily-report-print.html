@@ -517,7 +517,14 @@
     font-family: 'Noto Sans TC', 'Noto Sans TC Full', sans-serif;
     font-weight: 900; font-size: 44px; line-height: 1;
     letter-spacing: -0.03em; color: var(--ink);
+    white-space: nowrap;
   }
+  .p2-hero .kpi .val.val-len-7 { font-size: 36px; }
+  .p2-hero .kpi .val.val-len-8 { font-size: 31px; }
+  .p2-hero .kpi .val.val-len-9 { font-size: 27px; }
+  .p2-hero .kpi .val.val-len-10 { font-size: 24px; }
+  .p2-hero .kpi .val.val-len-11 { font-size: 21px; }
+  .p2-hero .kpi .val.val-len-12 { font-size: 18px; }
   .p2-hero .kpi .val.cta { color: var(--cta); }
   .p2-hero .kpi .sub {
     font-family: 'Noto Serif TC', serif; font-size: 12px;
@@ -1538,6 +1545,7 @@ if (typeof window.renderDailyPrint === 'function') {
   const enable = () => {
     if (enabled) return;
     enabled = true;
+    if (typeof window.fitKpiValues === 'function') window.fitKpiValues();
     btn.disabled = false;
     btn.removeAttribute('aria-busy');
     btn.textContent = '列印 / 存為 PDF';

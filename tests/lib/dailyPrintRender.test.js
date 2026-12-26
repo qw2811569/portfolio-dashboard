@@ -1599,6 +1599,26 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
     ).toContain('資料不足')
   })
 
+  it('V2: applies length-scaling classes to 7/8/9-digit and negative 7-digit KPI values so they stay on one line', () => {
+    const cases = [
+      { totalVal: 3_054_000, pnl: -1_234_567, expectedTotalClass: 'val-len-9', expectedPnlClass: 'val-len-10' },
+      { totalVal: 12_345_678, pnl: 500_000, expectedTotalClass: 'val-len-10', expectedPnlClass: 'val-len-8' },
+      { totalVal: 123_456_789, pnl: 1_234_567, expectedTotalClass: 'val-len-11', expectedPnlClass: 'val-len-10' },
+    ]
+    for (const tc of cases) {
+      seedDom()
+      renderDailyPrint({
+        ...SAMPLE_PAYLOAD,
+        totalVal: tc.totalVal,
+        totalTodayPnl: tc.pnl,
+      })
+      const totalEl = document.querySelector('[data-print-bind="kpi-total-val"]')
+      const pnlEl = document.querySelector('[data-print-bind="kpi-today-pnl"]')
+      expect(totalEl.classList.contains(tc.expectedTotalClass), `${tc.totalVal}`).toBe(true)
+      expect(pnlEl.classList.contains(tc.expectedPnlClass), `${tc.pnl}`).toBe(true)
+    }
+  })
+
   it('omits cumulativePnl column in P7 and 累積 label in P3-P5 cards for fixed-format reports', () => {
     seedDomWithThemes()
     renderDailyPrint({

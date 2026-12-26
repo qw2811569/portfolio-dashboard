@@ -400,12 +400,51 @@
     return notes.length > 0 ? base + '（' + notes.join('、') + '）' : base
   }
 
+  function applyKpiValueFit(bindKey, text) {
+    var nodes = document.querySelectorAll('[data-print-bind="' + bindKey + '"]')
+    var len = String(text == null ? '' : text).length
+    var cls = len >= 12 ? 'val-len-12' : len >= 7 ? 'val-len-' + len : ''
+    for (var i = 0; i < nodes.length; i += 1) {
+      var el = nodes[i]
+      el.style.fontSize = ''
+      for (var n = 7; n <= 12; n += 1) {
+        el.classList.remove('val-len-' + n)
+      }
+      if (cls) el.classList.add(cls)
+      fitSingleKpiElement(el)
+    }
+  }
+
+  function fitSingleKpiElement(el) {
+    if (!el || typeof window === 'undefined' || !el.clientWidth) return
+    if (el.scrollWidth <= el.clientWidth) return
+    var cs = window.getComputedStyle ? window.getComputedStyle(el) : null
+    var size = cs && parseFloat(cs.fontSize) ? parseFloat(cs.fontSize) : 24
+    while (el.scrollWidth > el.clientWidth && size > 14) {
+      size = Math.max(14, size - 1)
+      el.style.fontSize = size + 'px'
+    }
+  }
+
+  function fitAllKpiValues() {
+    var keys = ['kpi-today-pnl', 'kpi-top-contrib-code', 'kpi-total-val']
+    for (var k = 0; k < keys.length; k += 1) {
+      var nodes = document.querySelectorAll('[data-print-bind="' + keys[k] + '"]')
+      for (var i = 0; i < nodes.length; i += 1) {
+        fitSingleKpiElement(nodes[i])
+      }
+    }
+  }
+
   function bindKpis(payload) {
-    setAllText('kpi-today-pnl', fmtSignedMoney(payload.totalTodayPnl))
+    var todayPnlText = fmtSignedMoney(payload.totalTodayPnl)
+    setAllText('kpi-today-pnl', todayPnlText)
+    applyKpiValueFit('kpi-today-pnl', todayPnlText)
     setAllText('kpi-today-pnl-sub', buildKpiTodayPnlSub(payload))
     if (payload.topContributors && payload.topContributors[0]) {
       var top = payload.topContributors[0]
       setAllText('kpi-top-contrib-code', top.code)
+      applyKpiValueFit('kpi-top-contrib-code', top.code)
       // Codex §3.6.B C2 R1 #4 — when the portfolio's net P&L is 0, or the single
       // contributor exceeds 100% of the net move or has the opposite sign, omit the
       // meaningless "占今日 N%" share (it would print values like 10000%).
@@ -426,11 +465,14 @@
       }
     } else {
       setAllText('kpi-top-contrib-code', '--')
+      applyKpiValueFit('kpi-top-contrib-code', '--')
       setAllText('kpi-top-contrib-sub', '今日無顯著貢獻者')
     }
     var isFixed = payload && payload.reportFormat === 'fixed'
     var isCompressed = payload && payload.viewMode === 'insider-compressed'
-    setAllText('kpi-total-val', fmtMoney(payload.totalVal))
+    var totalValText = fmtMoney(payload.totalVal)
+    setAllText('kpi-total-val', totalValText)
+    applyKpiValueFit('kpi-total-val', totalValText)
     setAllText('kpi-total-val-note', isCompressed ? '' : payload.fixedMarketValueNote || '')
     setAllText('p2-stats-footnote', isCompressed ? '' : payload.fixedStatsFootnote || '')
     var subText = payload.holdingsCount + ' 檔 · ' + buildCoverageStatusText(payload)
@@ -1393,6 +1435,7 @@
   // Expose for the print page bootstrap script + jsdom unit tests.
   if (typeof window !== 'undefined') {
     window.renderDailyPrint = renderDailyPrint
+    window.fitKpiValues = fitAllKpiValues
   }
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = { renderDailyPrint: renderDailyPrint }

@@ -1946,6 +1946,49 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
         expect(realizedStat).toHaveTextContent('日誌還沒跟主機對完，先不加總')
       })
     })
+
+    it('M01: suppresses realized PnL when status is synced but pendingCount > 0, and reveals total once pendingCount drops to 0', async () => {
+      mockAuditWithSell(50000)
+      const localSell = buildTradeLogEntry({
+        id: 'm01-pending-1',
+        action: 'SELL',
+        code: '2330',
+        name: '台積電',
+        realized: 15000,
+      })
+      setPortfolioListsSyncState({
+        status: 'synced',
+        portfolioId: 'me',
+        hasLoadedOnce: true,
+        lastSyncedAt: Date.now(),
+        pendingCount: 1,
+      })
+      const { act } = await import('@testing-library/react')
+      render(<LogPanel tradeLog={[localSell]} portfolioId="me" />)
+
+      await waitFor(() => {
+        const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
+        expect(realizedStat).toHaveAttribute('data-quality', 'degraded')
+        expect(realizedStat).toHaveTextContent('—')
+        expect(realizedStat).toHaveTextContent('日誌還沒跟主機對完，先不加總')
+      })
+
+      act(() => {
+        setPortfolioListsSyncState({
+          status: 'synced',
+          portfolioId: 'me',
+          hasLoadedOnce: true,
+          lastSyncedAt: Date.now(),
+          pendingCount: 0,
+        })
+      })
+
+      await waitFor(() => {
+        const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
+        expect(realizedStat).toHaveAttribute('data-quality', 'ok')
+        expect(realizedStat).toHaveTextContent('+$15,000')
+      })
+    })
   })
 
   it('PD-83: owner me shows existing unlisted audit notice when audit has an extra sell while keeping realized PnL from tradeLog unchanged', async () => {

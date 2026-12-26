@@ -1166,7 +1166,8 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
     isCanonicalCapture ||
     (listsSync.portfolioId === OWNER_PORTFOLIO_ID &&
       listsSync.status === 'synced' &&
-      listsSync.lastSyncedAt != null)
+      listsSync.lastSyncedAt != null &&
+      !(listsSync.pendingCount > 0))
   const ownerListsUnsynced = isOwnerPortfolio && !ownerListsSynced
   const realizedDegraded = isOwnerPortfolio ? ownerListsUnsynced : auditDataDegraded
   const realizedQuality = realizedDegraded ? 'degraded' : 'ok'

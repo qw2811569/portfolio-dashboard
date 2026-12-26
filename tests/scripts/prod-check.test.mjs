@@ -2413,7 +2413,7 @@ it('finmind-health fails on same-batch check-failed, tier conflicts, and unreada
     {
       status: 'read_error',
       latest: '2026-12-13',
-      detail: '額度紀錄讀不到內容',
+      detail: '額度失敗紀錄的時間讀不懂，要人看',
     }
   )
   const noCheckedAt = { key: 'finmind-health-check-failed', severity: 'critical' }
@@ -2425,7 +2425,7 @@ it('finmind-health fails on same-batch check-failed, tier conflicts, and unreada
     {
       status: 'read_error',
       latest: '2026-12-13',
-      detail: '額度紀錄讀不到內容',
+      detail: '額度失敗紀錄的時間讀不懂，要人看',
     }
   )
 
@@ -2540,32 +2540,32 @@ it('finmind-health requires complete timestamps and strictly newer success to cl
     [
       'date-only',
       { key: 'finmind-health-check-failed', severity: 'critical', checkedAt: '2026-12-13' },
-      { status: 'read_error', latest: '2026-12-13' },
-      { status: 'read_error', latest: '2026-12-13' },
+      { status: 'read_error', latest: '2026-12-13', detail: '額度失敗紀錄的時間讀不懂，要人看' },
+      { status: 'read_error', latest: '2026-12-13', detail: '額度失敗紀錄的時間讀不懂，要人看' },
     ],
     [
       'future',
       { key: 'finmind-health-check-failed', severity: 'critical', checkedAt: '2026-12-14T09:00:00+08:00' },
-      { status: 'read_error', latest: '2026-12-13' },
-      { status: 'read_error', latest: '2026-12-13' },
+      { status: 'read_error', latest: '2026-12-13', detail: '額度失敗紀錄的時間讀不懂，要人看' },
+      { status: 'read_error', latest: '2026-12-13', detail: '額度失敗紀錄的時間讀不懂，要人看' },
     ],
     [
       'empty string',
       { key: 'finmind-health-check-failed', severity: 'critical', checkedAt: '' },
-      { status: 'read_error', latest: '2026-12-13' },
-      { status: 'read_error', latest: '2026-12-13' },
+      { status: 'read_error', latest: '2026-12-13', detail: '額度失敗紀錄的時間讀不懂，要人看' },
+      { status: 'read_error', latest: '2026-12-13', detail: '額度失敗紀錄的時間讀不懂，要人看' },
     ],
     [
       'invalid',
       { key: 'finmind-health-check-failed', severity: 'critical', checkedAt: 'invalid' },
-      { status: 'read_error', latest: '2026-12-13' },
-      { status: 'read_error', latest: '2026-12-13' },
+      { status: 'read_error', latest: '2026-12-13', detail: '額度失敗紀錄的時間讀不懂，要人看' },
+      { status: 'read_error', latest: '2026-12-13', detail: '額度失敗紀錄的時間讀不懂，要人看' },
     ],
     [
       'null entry',
       null,
-      { status: 'read_error', latest: '2026-12-13' },
-      { status: 'read_error', latest: '2026-12-13' },
+      { status: 'read_error', latest: '2026-12-13', detail: '額度失敗紀錄的時間讀不懂，要人看' },
+      { status: 'read_error', latest: '2026-12-13', detail: '額度失敗紀錄的時間讀不懂，要人看' },
     ],
   ]
 

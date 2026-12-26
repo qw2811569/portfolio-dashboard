@@ -394,7 +394,7 @@ async function readFinMindHealth(data, today, now) {
       return {
         latest: maxSuccessMs !== null ? day(maxSuccessMs) : fileDate,
         status: 'read_error',
-        detail: '額度紀錄讀不到內容',
+        detail: '額度失敗紀錄的時間讀不懂，要人看',
       }
     }
     const maxFailedMs = Math.max(...failedEntries)

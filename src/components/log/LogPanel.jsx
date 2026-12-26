@@ -377,6 +377,8 @@ function normalizeLogItem({
   const undoneAt = String(safeTrade.undoneAt || '').trim()
   const isUndone =
     isUndoneTradeEntry(safeTrade) || Boolean(loggedAt && undoneLoggedAts?.has?.(loggedAt))
+  const financing =
+    safeTrade.financing === '融資' || safeTrade.financing === '融券' ? safeTrade.financing : ''
   const id =
     String(safeTrade.id || '').trim() ||
     `${audit ? 'audit' : 'local'}-${date || 'date'}-${safeTrade.code || 'item'}-${index}`
@@ -397,6 +399,7 @@ function normalizeLogItem({
     loggedAt,
     undoneAt,
     isUndone,
+    financing,
     date,
     dateFull,
     time,
@@ -418,7 +421,7 @@ function normalizeLogItem({
     tradeSourceIndex: index,
     auditIndex,
     mergeIndex,
-    searchText: [safeTrade.code, safeTrade.name, memo].join(' ').toLowerCase(),
+    searchText: [safeTrade.code, safeTrade.name, financing, memo].join(' ').toLowerCase(),
   }
 }
 
@@ -864,6 +867,11 @@ function LogRow({ item, active, onSelect, possibleDuplicate = false }) {
         <span className="trade-log-row-heading">
           {item.code ? <span className="trade-log-row-code">{item.code}</span> : null}
           <span className="trade-log-row-name">{item.name}</span>
+          {item.financing ? (
+            <span className="trade-log-financing-badge" data-testid="trade-log-financing-badge">
+              {item.financing}
+            </span>
+          ) : null}
           {item.isUndone ? (
             <span className="trade-log-undone-badge" data-testid="trade-log-undone-badge">
               已復原
@@ -924,6 +932,14 @@ function LogDetail({ item }) {
       <div className="trade-log-detail-identity">
         <span className={`trade-log-detail-action is-${item.actionFilter}`}>{item.action}</span>
         {item.code ? <span className="trade-log-detail-code">{item.code}</span> : null}
+        {item.financing ? (
+          <span
+            className="trade-log-financing-badge"
+            data-testid="trade-log-detail-financing-badge"
+          >
+            {item.financing}
+          </span>
+        ) : null}
         {item.isUndone ? (
           <span className="trade-log-undone-badge" data-testid="trade-log-detail-undone-badge">
             已復原

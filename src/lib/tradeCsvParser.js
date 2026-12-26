@@ -2,6 +2,7 @@
 
 import { todayStorageDate } from './datetime.js'
 import {
+  SHORT_SALE_REASON,
   extractTradeTime,
   isTimeOnlyCell,
   normalizeTradeDate,
@@ -462,8 +463,18 @@ export function parseTradeTableRow({ record, sourceIndex, columns, headerRow, ro
       isTradeKindColumnHeader(headerRow[index]) &&
       normalizeText(cell) === '券'
   )
+  const hasStandaloneMarginKind = row.some(
+    (cell, index) =>
+      index !== columns.code &&
+      index !== columns.name &&
+      !isNoteColumnHeader(headerRow[index]) &&
+      isTradeKindColumnHeader(headerRow[index]) &&
+      normalizeText(cell) === '資'
+  )
   const isShort = /融券|借券|券賣|券買/.test(rowWords) || hasStandaloneShortKind
-  const shortNote = isShort ? '這筆是融券／借券，不會直接當一般買賣套用，請手動確認方向' : ''
+  const isMargin = !isShort && (/融資|資買|資賣/.test(rowWords) || hasStandaloneMarginKind)
+  const financing = isShort ? '融券' : isMargin ? '融資' : ''
+  const shortNote = isShort ? SHORT_SALE_REASON : ''
   const notes = [quantity.lotNote, quantity.conflict, kindConflict, statusNote, shortNote].filter(
     Boolean
   )
@@ -481,6 +492,7 @@ export function parseTradeTableRow({ record, sourceIndex, columns, headerRow, ro
     price,
     date: readRowDate(row, columns),
     time: readRowTime(row, columns, headerRow),
+    ...(financing ? { financing } : {}),
     confidence: direction.needsActionConfirmation || isShort ? 'low' : 'high',
     needsActionConfirmation: direction.needsActionConfirmation || isShort,
   }

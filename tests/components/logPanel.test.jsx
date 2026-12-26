@@ -10,7 +10,8 @@ import {
   resolveCalendarDateTime,
   resolveLogSourceChip,
 } from '../../src/components/log/LogPanel.jsx'
-import { mergeLists, EMPTY_PORTFOLIO_LISTS } from '../../src/lib/portfolioListsMerge.js'
+import { mergeLists, tradeKey, EMPTY_PORTFOLIO_LISTS } from '../../src/lib/portfolioListsMerge.js'
+import { tradeDuplicateKey } from '../../src/lib/tradeRowCheck.js'
 import { persistTradeApply } from '../../src/lib/tradeApply.js'
 
 const originalMatchMedia = window.matchMedia
@@ -1683,5 +1684,39 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('shows 融資 and 融券 badges without changing tradeKey or tradeDuplicateKey', () => {
+    const margin = buildTradeLogEntry({
+      id: 'fin-1',
+      action: 'BUY',
+      code: '2330',
+      name: '台積電',
+      date: '2026/12/24',
+      time: '09:30',
+      loggedAt: '2026-12-24T06:00:00.000Z',
+      financing: '融資',
+    })
+    const plain = { ...margin }
+    delete plain.financing
+    expect(tradeKey(margin)).toBe(tradeKey(plain))
+    expect(tradeDuplicateKey(margin)).toBe(tradeDuplicateKey(plain))
+
+    const shortRow = buildTradeLogEntry({
+      id: 'fin-2',
+      action: 'SELL',
+      code: '2317',
+      name: '鴻海',
+      date: '2026/12/23',
+      time: '10:30',
+      loggedAt: '2026-12-23T06:00:00.000Z',
+      financing: '融券',
+    })
+
+    render(<LogPanel tradeLog={[margin, shortRow]} portfolioId="" />)
+
+    const badges = screen.getAllByTestId('trade-log-financing-badge').map((el) => el.textContent)
+    expect(badges).toEqual(['融資', '融券'])
+    expect(screen.getByTestId('trade-log-detail-financing-badge')).toHaveTextContent('融資')
   })
 })

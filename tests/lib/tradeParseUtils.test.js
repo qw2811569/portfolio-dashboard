@@ -485,6 +485,23 @@ describe('lib/tradeParseUtils', () => {
     expect(entries[0].time).not.toMatch(/上午|下午/)
   })
 
+  it('PD-83: preserves financing tag (融資/融券) in buildTradeLogEntries', () => {
+    const entries = buildTradeLogEntries({
+      parsed: {
+        trades: [
+          { action: '買進', code: '2330', name: '台積電', qty: 1000, price: 950, financing: '融資' },
+          { action: '賣出', code: '2317', name: '鴻海', qty: 1000, price: 180, financing: '融券' },
+          { action: '買進', code: '2454', name: '聯發科', qty: 1000, price: 1200 },
+        ],
+      },
+      tradeDate: '2026/12/24',
+      now: new Date('2026-12-24T06:00:00.000Z'),
+    })
+    expect(entries[0].financing).toBe('融資')
+    expect(entries[1].financing).toBe('融券')
+    expect(entries[2].financing).toBeUndefined()
+  })
+
   it('applies every parsed trade to holdings sequentially and detects mixed batches', () => {
     const applyTradeEntryToHoldings = vi.fn((rows, trade) => [...rows, trade.code])
     const nextHoldings = applyParsedTradesToHoldings({

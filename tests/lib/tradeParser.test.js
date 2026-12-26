@@ -886,8 +886,47 @@ describe('lib/tradeParser', () => {
     const parsed = parseTradesFromText('融券賣出 2330 台積電 1張 950', {
       fallbackDate: '2026/12/23',
     })
-    expect(parsed.trades[0]).toMatchObject({ action: '', needsActionConfirmation: true })
+    expect(parsed.trades[0]).toMatchObject({
+      action: '',
+      needsActionConfirmation: true,
+      financing: '融券',
+    })
     expect(parsed.rowWarnings[0]?.issues?.join(' ')).toContain('融券')
+    expect(parsed.rowWarnings[0]?.issues?.join(' ')).toContain('選賣出會從現股扣')
+  })
+
+  it('PD-83: preserves 融資 and 融券 across text and CSV parsers and warns about deducting spot shares', () => {
+    const textMargin = parseTradesFromText('融資買進 2330 台積電 1張 950', {
+      fallbackDate: '2026/12/23',
+    })
+    expect(textMargin.trades[0]).toMatchObject({
+      action: '買進',
+      financing: '融資',
+      needsActionConfirmation: false,
+    })
+
+    const csvParsed = parseTradeCsv(
+      [
+        '成交日期,種類,代號,名稱,買賣,股數,成交價',
+        '2026/12/23,融資,2330,台積電,買進,1000,950',
+        '2026/12/23,融券,2317,鴻海,賣出,1000,180',
+      ].join('\n'),
+      { fallbackDate: '2026/12/23' }
+    )
+    expect(csvParsed.trades[0]).toMatchObject({
+      action: '買進',
+      code: '2330',
+      financing: '融資',
+    })
+    expect(csvParsed.trades[1]).toMatchObject({
+      action: '',
+      code: '2317',
+      financing: '融券',
+      needsActionConfirmation: true,
+    })
+    expect(csvParsed.rowWarnings.map((w) => w.issues.join(' ')).join(' ')).toContain(
+      '選賣出會從現股扣'
+    )
   })
 
   it('M-2 (補充二): CSV parses 上午/下午/AM/PM timestamps and keeps trade date', () => {

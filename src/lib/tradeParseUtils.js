@@ -299,7 +299,14 @@ export const TRADE_TIME_REGEX_SOURCE = `(?:${PREFIX_MERIDIEM}\\s*)?(?<![\\d:])(\
 
 const TRADE_TIME_MATCH_RE = new RegExp(TRADE_TIME_REGEX_SOURCE, 'i')
 const TRADE_TIME_EXACT_RE = new RegExp(`^${TRADE_TIME_REGEX_SOURCE}$`, 'i')
-const SHORT_SALE_REASON = '這筆是融券／借券，不會直接當一般買賣套用，請手動確認方向'
+export const SHORT_SALE_REASON =
+  '這筆是融券／借券，不會直接當一般買賣套用，請手動確認方向（選賣出會從現股扣，本系統不做融券部位計算）'
+
+export function normalizeTradeFinancing(value) {
+  const raw = String(value || '').trim()
+  if (raw === '融券' || raw === '融資') return raw
+  return ''
+}
 
 /**
  * Convert matched clock components (including optional 上午/下午/AM/PM) into a
@@ -505,7 +512,18 @@ function normalizeTradeRow(
   const isStandaloneShortKind = [row.type, row.category, row.tradeType].some(
     (field) => String(field ?? '').trim() === '券'
   )
-  const isShort = /融券|借券|券賣|券買/.test(shortContext) || isStandaloneShortKind
+  const isStandaloneMarginKind = [row.type, row.category, row.tradeType].some(
+    (field) => String(field ?? '').trim() === '資'
+  )
+  const explicitFinancing = normalizeTradeFinancing(row.financing)
+  const isShort =
+    /融券|借券|券賣|券買/.test(shortContext) ||
+    isStandaloneShortKind ||
+    explicitFinancing === '融券'
+  const isMargin =
+    !isShort &&
+    (/融資|資買|資賣/.test(shortContext) || isStandaloneMarginKind || explicitFinancing === '融資')
+  const financing = isShort ? '融券' : isMargin ? '融資' : ''
   if (isShort) {
     const alreadyExplained = rowWarnings.some(
       (warning) =>
@@ -560,6 +578,7 @@ function normalizeTradeRow(
     tax: tax == null ? null : parseOptionalTradeNumber(tax),
     date: dateInfo.date,
     time: parseTradeClockTime(row.time ?? row.tradeTime ?? ''),
+    ...(financing ? { financing } : {}),
     cost: row.cost != null ? normalizeTradeNumeric(row.cost ?? row.avgCost) : null,
     confidence: normalizeConfidence(row.confidence ?? row.conf),
     needsActionConfirmation:
@@ -929,6 +948,8 @@ export function buildTradeLogEntries({
     if (parsedFee != null) entry.fee = parsedFee
     if (parsedTax != null) entry.tax = parsedTax
     if (trade.amount != null) entry.amount = normalizeTradeNumeric(trade.amount)
+    const parsedFinancing = normalizeTradeFinancing(trade.financing)
+    if (parsedFinancing) entry.financing = parsedFinancing
     // Set by `previewTradeApply` on every sale it applies. An entry without the key
     // predates the figure, and the log page reads that as 「沒有紀錄」.
     if (entry.action === '賣出' && trade.realized !== undefined) {
